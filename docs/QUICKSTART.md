@@ -110,6 +110,7 @@ make smoke-test
 | `make help` | List all available `edu-oss` starter targets |
 | `make bootstrap` | Copy `.env.example` → `.env`, create Python 3.12 `.venv` via `uv`, and install dependencies |
 | `make quickstart` / `quickstart-full` | One-command core stack or full 7-phase platform launch |
+| `make start` / `make start-core` | Fast-resume an already-initialized stack after `make stop` / `make down` (no re-seeding) |
 | `make smoke-test` | Health-check all 6 live consoles and verify EduAI role-scoped RLS |
 | `make live-e2e` | Run live E2E injection check across EduAI, Superset & Frappe (`STAGE=baseline\|m0.2.1..m0.2.5`) |
 | `make phase1-up` / `phase1-down` | Start or stop Phase 1 containers (`sis-postgres`, `sis-pgbouncer`, `minio`) |
@@ -131,13 +132,17 @@ make smoke-test
 
 ---
 
-## Stopping & Resetting the Stack
+## Stopping, Resuming & Resetting the Stack
 
 - **Pause at end of day (preserves all seeded data, dashboards, tickets & MinIO buckets):**
   ```bash
   make stop
   # Optional on macOS to reclaim Docker VM RAM:
   colima stop
+  ```
+- **Resume the next day in seconds without re-seeding (`make start-core` for Phase 1 + Dagster + EduAI only):**
+  ```bash
+  make start
   ```
 - **Full container & network teardown (preserves named database/MinIO volumes):**
   ```bash

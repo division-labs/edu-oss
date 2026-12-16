@@ -4,7 +4,7 @@ PYTHON ?= python3
 VENV_BIN ?= .venv/bin
 EDGE_BIN ?= /Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge
 
-.PHONY: help bootstrap quickstart quickstart-full prod-up validate-env compliance-audit stop down reset eduai dagster phase1-up phase1-down minio-init seed-ci seed-full dbt-build lint test smoke-test live-e2e pdf clean
+.PHONY: help bootstrap quickstart quickstart-full start start-core prod-up validate-env compliance-audit stop down reset eduai dagster phase1-up phase1-down minio-init seed-ci seed-full dbt-build lint test smoke-test live-e2e pdf clean
 
 help: ## Show available edu-oss starter commands
 	@awk 'BEGIN {FS = ":.*##"; printf "\n\033[1medu-oss — Higher-Education Data & Analytics Stack Commands\033[0m\n\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2} END {print ""}' $(MAKEFILE_LIST)
@@ -14,6 +14,12 @@ quickstart: ## One-command fast core quickstart (Postgres, MinIO, dlt, dbt, Phas
 
 quickstart-full: ## One-command full stack (+ OpenMetadata, Superset, Frappe Helpdesk, Dagster, EduAI)
 	./scripts/quickstart.sh --full
+
+start: ## Fast-resume initialized full stack after make stop/down (no re-seeding)
+	$(VENV_BIN)/python scripts/start_stack.py
+
+start-core: ## Fast-resume initialized Phase 1 + Dagster + EduAI without re-seeding
+	$(VENV_BIN)/python scripts/start_stack.py --core
 
 prod-up: ## Start unified containerized v0.2.0 stack (deploy/docker-compose.prod.yml)
 	@$(VENV_BIN)/python scripts/validate_env.py

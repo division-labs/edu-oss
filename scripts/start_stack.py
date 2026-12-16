@@ -1,0 +1,294 @@
+#!/usr/bin/env python3
+"""Fast, non-destructive resume launcher for an initialized edu-oss stack (Issue #38)."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import requests
+from dotenv import dotenv_values
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+LOGS_DIR = REPO_ROOT / "logs"
+DATA_DIR = REPO_ROOT / "data"
+VENV_PYTHON = REPO_ROOT / ".venv" / "bin" / "python"
+VENV_DAGSTER = REPO_ROOT / ".venv" / "bin" / "dagster"
+
+# Ordered long-running Compose services per phase (omitting one-shot init containers on start)
+PHASE_COMPOSE_SPECS: dict[str, tuple[str, str, tuple[str, ...]]] = {
+    "phase1": (
+        "01-oltp-olap-and-dba/docker-compose.yml",
+        "phase1",
+        ("sis-postgres", "sis-pgbouncer", "minio"),
+    ),
+    "governance": (
+        "03-data-governance/openmetadata/docker-compose.yml",
+        "governance",
+        ("openmetadata-mysql", "openmetadata-elasticsearch", "openmetadata-server"),
+    ),
+    "bi": (
+        "04-bi-and-analytics/superset/docker-compose.superset.yml",
+        "bi",
+        ("superset-redis", "superset"),
+    ),
+    "itsm": (
+        "05-service-delivery-and-pm/ticketing/docker-compose.itsm.yml",
+        "itsm",
+        (
+            "frappe-mariadb",
+            "frappe-redis-cache",
+            "frappe-redis-queue",
+            "frappe-backend",
+            "frappe-websocket",
+            "frappe-queue-short",
+            "frappe-scheduler",
+            "frappe-frontend",
+        ),
+    ),
+}
+
+PROD_COMPOSE_FILE = "deploy/docker-compose.prod.yml"
+
+
+def check_initialized(mode: str, repo_root: Path = REPO_ROOT) -> None:
+    """Fail fast if Docker daemon is down or stack has not been initialized via quickstart."""
+    docker_chk = subprocess.run(["docker", "info"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    if docker_chk.returncode != 0:
+        raise RuntimeError("Docker daemon is not running (run 'colima start --cpu 4 --memory 12' on macOS).")
+
+    env_path = repo_root / ".env"
+    if not env_path.exists():
+        raise RuntimeError("Missing .env. Run 'make quickstart-full' (or 'make bootstrap') first.")
+
+    if mode == "prod":
+        return
+
+    venv_py = repo_root / ".venv" / "bin" / "python"
+    if not venv_py.exists():
+        raise RuntimeError("Missing Python .venv. Run 'make quickstart-full' first.")
+
+    lakehouse_db = repo_root / "data" / "university_lakehouse.duckdb"
+    if not lakehouse_db.exists():
+        hint = "make quickstart-full" if mode == "full" else "make quickstart"
+        raise RuntimeError(f"Lakehouse DuckDB not initialized ({lakehouse_db}). Run '{hint}' first.")
+
+    if mode == "full":
+        bi_db = repo_root / "data" / "university_lakehouse_bi.duckdb"
+        if not bi_db.exists():
+            raise RuntimeError(f"BI DuckDB snapshot not initialized ({bi_db}). Run 'make quickstart-full' first.")
+
+
+def _containers_exist(compose_path: Path, profile: str, services: tuple[str, ...]) -> bool:
+    """Return True if all target Compose services have existing containers (e.g., paused via make stop)."""
+    res = subprocess.run(
+        ["docker", "compose", "-f", str(compose_path), "--profile", profile, "ps", "-a", "--format", "{{.Service}}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        return False
+    present = {ln.strip() for ln in res.stdout.splitlines() if ln.strip()}
+    return set(services).issubset(present)
+
+
+def start_compose_phase(phase: str, repo_root: Path = REPO_ROOT) -> None:
+    """Resume paused containers with `start`, or recreate over preserved volumes with `up -d`."""
+    rel_file, profile, services = PHASE_COMPOSE_SPECS[phase]
+    compose_path = repo_root / rel_file
+    base = ["docker", "compose", "-f", str(compose_path), "--profile", profile]
+    if _containers_exist(compose_path, profile, services):
+        if phase == "governance":
+            subprocess.run([*base, "start", "openmetadata-mysql", "openmetadata-elasticsearch"], cwd=repo_root, check=True)
+            time.sleep(3)
+            subprocess.run([*base, "start", "openmetadata-server"], cwd=repo_root, check=True)
+            return
+        if phase == "itsm":
+            subprocess.run(
+                [*base, "start", "frappe-mariadb", "frappe-redis-cache", "frappe-redis-queue"],
+                cwd=repo_root,
+                check=True,
+            )
+            time.sleep(3)
+            subprocess.run(
+                [
+                    *base,
+                    "start",
+                    "frappe-backend",
+                    "frappe-websocket",
+                    "frappe-queue-short",
+                    "frappe-scheduler",
+                    "frappe-frontend",
+                ],
+                cwd=repo_root,
+                check=True,
+            )
+            return
+        cmd = [*base, "start", *services]
+    else:
+        cmd = [*base, "up", "-d", *services]
+    subprocess.run(cmd, cwd=repo_root, check=True)
+
+
+def wait_for_http(url: str, label: str, timeout_s: int = 90) -> None:
+    """Poll an HTTP endpoint until it returns 200 or 302."""
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        try:
+            resp = requests.get(url, timeout=3, allow_redirects=False)
+            if resp.status_code in (200, 302):
+                return
+        except requests.RequestException:
+            pass
+        time.sleep(2)
+    raise RuntimeError(f"Timed out waiting for {label} at {url}")
+
+
+def wait_for_postgres(env_map: dict[str, str], timeout_s: int = 60) -> None:
+    """Wait until eduoss-sis-postgres accepts connections."""
+    user = env_map.get("SIS_POSTGRES_USER", "sis_admin")
+    db = env_map.get("SIS_POSTGRES_DB", "sis_oltp")
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        res = subprocess.run(
+            ["docker", "exec", "eduoss-sis-postgres", "pg_isready", "-U", user, "-d", db],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        if res.returncode == 0:
+            return
+        time.sleep(2)
+    raise RuntimeError("Timed out waiting for eduoss-sis-postgres readiness.")
+
+
+def _is_http_up(url: str) -> bool:
+    try:
+        return requests.get(url, timeout=2, allow_redirects=False).status_code in (200, 302)
+    except requests.RequestException:
+        return False
+
+
+def _build_host_env(env_map: dict[str, str], repo_root: Path = REPO_ROOT) -> dict[str, str]:
+    merged = {**os.environ, **env_map}
+    raw_dagster = merged.get("DAGSTER_HOME", "").strip()
+    if not raw_dagster:
+        dagster_home = repo_root / ".dagster"
+    elif not Path(raw_dagster).is_absolute():
+        dagster_home = (repo_root / raw_dagster).resolve()
+    else:
+        dagster_home = Path(raw_dagster)
+    dagster_home.mkdir(parents=True, exist_ok=True)
+    merged["DAGSTER_HOME"] = str(dagster_home)
+
+    raw_duck = merged.get("DUCKDB_PATH", "data/university_lakehouse.duckdb").strip()
+    duck_path = Path(raw_duck) if Path(raw_duck).is_absolute() else (repo_root / raw_duck).resolve()
+    merged["DUCKDB_PATH"] = str(duck_path)
+    return merged
+
+
+def start_host_services(env_map: dict[str, str], repo_root: Path = REPO_ROOT) -> None:
+    r"""Start Dagster (:3000) and EduAI (:8502) in new process groups with PID tracking."""
+    logs_dir = repo_root / "logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    proc_env = _build_host_env(env_map, repo_root=repo_root)
+
+    if not _is_http_up("http://127.0.0.1:3000/"):
+        dagster_env = {**proc_env, "PYTHONPATH": str(repo_root / "02-elt-and-orchestration")}
+        with (logs_dir / "dagster.log").open("ab") as logf:
+            proc = subprocess.Popen(
+                [str(repo_root / ".venv" / "bin" / "dagster"), "dev", "-f", "orchestration/definitions.py", "-h", "127.0.0.1", "-p", "3000"],
+                cwd=repo_root / "02-elt-and-orchestration",
+                env=dagster_env,
+                stdin=subprocess.DEVNULL,
+                stdout=logf,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+            (logs_dir / "dagster.pid").write_text(f"{proc.pid}\n", encoding="utf-8")
+        wait_for_http("http://127.0.0.1:3000/", "Dagster UI", timeout_s=60)
+
+    ai_port = proc_env.get("IR_AI_PORT", "8502")
+    if not _is_http_up(f"http://127.0.0.1:{ai_port}/healthz"):
+        with (logs_dir / "eduai.log").open("ab") as logf:
+            proc = subprocess.Popen(
+                [str(repo_root / ".venv" / "bin" / "python"), "04-bi-and-analytics/ai_assistant/web_app.py"],
+                cwd=repo_root,
+                env=proc_env,
+                stdin=subprocess.DEVNULL,
+                stdout=logf,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+            (logs_dir / "eduai.pid").write_text(f"{proc.pid}\n", encoding="utf-8")
+        wait_for_http(f"http://127.0.0.1:{ai_port}/healthz", "EduAI", timeout_s=45)
+
+
+def start_stack(mode: str = "full", repo_root: Path = REPO_ROOT) -> None:
+    r"""Resume all configured edu-oss services without re-seeding or rebuilding dbt."""
+    check_initialized(mode=mode, repo_root=repo_root)
+    raw_env = dotenv_values(repo_root / ".env")
+    env_map = {k: v for k, v in raw_env.items() if k and v is not None}
+
+    if mode == "prod":
+        subprocess.run([str(repo_root / ".venv" / "bin" / "python"), "scripts/validate_env.py"], cwd=repo_root, check=True)
+        subprocess.run(
+            ["docker", "compose", "-f", str(repo_root / PROD_COMPOSE_FILE), "up", "-d"],
+            cwd=repo_root,
+            check=True,
+        )
+        print("Started unified containerized stack (deploy/docker-compose.prod.yml).")
+        return
+
+    print("==> Resuming Phase 1 (PostgreSQL 16 + PgBouncer + MinIO)...")
+    start_compose_phase("phase1", repo_root=repo_root)
+    wait_for_postgres(env_map, timeout_s=60)
+    wait_for_http("http://127.0.0.1:9000/minio/health/live", "MinIO", timeout_s=60)
+
+    if mode == "full":
+        print("==> Resuming OpenMetadata (:8585), Apache Superset (:8088), and Frappe Helpdesk (:8089)...")
+        start_compose_phase("governance", repo_root=repo_root)
+        start_compose_phase("bi", repo_root=repo_root)
+        start_compose_phase("itsm", repo_root=repo_root)
+        wait_for_http("http://127.0.0.1:8585/api/v1/system/version", "OpenMetadata", timeout_s=150)
+        wait_for_http("http://127.0.0.1:8088/health", "Apache Superset", timeout_s=90)
+        wait_for_http("http://127.0.0.1:8089/api/method/ping", "Frappe Helpdesk", timeout_s=150)
+
+    print("==> Starting Dagster (:3000) & EduAI (:8502)...")
+    start_host_services(env_map, repo_root=repo_root)
+
+    pg_port = env_map.get("SIS_POSTGRES_PORT", "5432")
+    print(f"\n✅ edu-oss resumed ({mode}) without re-seeding:")
+    print(f"   - Postgres / PgBouncer : 127.0.0.1:{pg_port} / :6432")
+    print("   - MinIO Console        : http://127.0.0.1:9001")
+    print("   - Dagster UI           : http://127.0.0.1:3000")
+    print("   - EduAI (Local Chat)   : http://127.0.0.1:8502")
+    if mode == "full":
+        print("   - OpenMetadata         : http://127.0.0.1:8585")
+        print("   - Apache Superset      : http://127.0.0.1:8088")
+        print("   - Frappe Helpdesk      : http://127.0.0.1:8089/helpdesk")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Resume an initialized edu-oss stack without re-seeding.")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--core", action="store_true", help="Resume core Phase 1 + Dagster + EduAI only")
+    group.add_argument("--prod", action="store_true", help="Resume deploy/docker-compose.prod.yml stack")
+    args = parser.parse_args()
+
+    mode = "prod" if args.prod else ("core" if args.core else "full")
+    try:
+        start_stack(mode=mode)
+    except (RuntimeError, subprocess.CalledProcessError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -461,13 +461,17 @@ Open the repository in VS Code and install the pure-OSS recommendations in [`.vs
   make pdf          # Re-render edu-oss-playbook.pdf from docs/edu-oss-playbook.html
   ```
 
-### 10.3 Stopping, Exiting & Resetting the Stack
+### 10.3 Stopping, Resuming & Resetting the Stack
 
 - **End-of-day pause (gracefully stops Dagster/EduAI via PID files and pauses all 4 Compose stacks while preserving data):**
   ```bash
   make stop
   # Optional on macOS to reclaim VM memory:
   colima stop
+  ```
+- **Fast resume without re-seeding (resumes paused/preserved Compose stacks + PID-tracked Dagster & EduAI; use `make start-core` for Phase 1 only):**
+  ```bash
+  make start
   ```
 - **Clean teardown (removes Compose containers and bridge networks while preserving named DB/MinIO volumes):**
   ```bash
