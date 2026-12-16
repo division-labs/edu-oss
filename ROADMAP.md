@@ -88,11 +88,11 @@ M0.2.1 (Docker Runtime) ──► M0.2.2 (Zero-Trust, OIDC & BI Filter) ──�
 - **Acceptance Criteria:**
   - `make stop` cleanly terminates host/containerized Dagster & EduAI with zero orphaned children; `make down` preserves volumes; `make reset` performs a clean factory reset.
 
-### `M0.2.1-05` — Container Image Pinning, Supply-Chain Scanning & Compose CI Gate
+### `M0.2.1-05` — Container Image Pinning, Supply-Chain Scanning & Compose CI Gate *(Completed — [#18](https://github.com/division-labs/edu-oss/issues/18))*
 - **Labels:** `milestone:v0.2`, `area:docker`, `priority:P1`, `enhancement`
 - **Scope:**
-  - Pin floating container tags (e.g., `ghcr.io/frappe/helpdesk:main`, `cgr.dev/chainguard/minio:latest`) to immutable releases or SHA256 digests.
-  - Align `.github/workflows/dbt_ci.yml` Postgres credentials with `.env.example`, run `01-oltp-olap-and-dba/tests/test_rls_isolation.py` in CI, validate `docker compose -f deploy/docker-compose.prod.yml config`, and add `pip-audit` + Trivy image scans.
+  - Pinned mutable container references in [`deploy/docker-compose.prod.yml`](./deploy/docker-compose.prod.yml) (`frappe/helpdesk`, `chainguard/minio`, `edoburu/pgbouncer`) to immutable SHA256 digests and added `test_prod_compose_has_no_mutable_main_or_latest_tags` in [`04-bi-and-analytics/tests/test_bi_semantic_guardrails.py`](./04-bi-and-analytics/tests/test_bi_semantic_guardrails.py).
+  - Aligned [`.github/workflows/dbt_ci.yml`](./.github/workflows/dbt_ci.yml) Postgres credentials with `.env.example`, applied `rls_policies.sql` and ran the full `pytest` suite (including `test_rls_isolation.py`), added `docker compose config --quiet` checks across all Compose manifests, and added `pip-audit` + Trivy `config` scanning.
 - **Acceptance Criteria:**
   - Zero `:main` or `:latest` mutable tags in production Compose manifests; CI gates Python/SQL/RLS/Compose config/CVEs on every PR.
 

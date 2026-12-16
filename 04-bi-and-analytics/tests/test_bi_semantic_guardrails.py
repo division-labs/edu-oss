@@ -102,6 +102,17 @@ def test_live_e2e_stage_harness_payloads() -> None:
         assert "sis_person_identity" in str(payload["blocked_prompt"])
 
 
+def test_prod_compose_has_no_mutable_main_or_latest_tags() -> None:
+    import yaml
+
+    compose = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
+    for svc_name, svc in compose.get("services", {}).items():
+        img = str(svc.get("image", ""))
+        if not img:
+            continue
+        assert not img.endswith((":main", ":latest")), f"Mutable image tag in prod compose {svc_name}: {img}"
+
+
 def test_eduai_escalate_routes_to_frappe_and_superset(monkeypatch: object) -> None:
     import io
     import sys

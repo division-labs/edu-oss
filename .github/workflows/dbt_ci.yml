@@ -14,13 +14,13 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: ci_postgres_password
-          POSTGRES_DB: university_sis
+          POSTGRES_USER: sis_admin
+          POSTGRES_PASSWORD: change_me_local_oltp
+          POSTGRES_DB: sis_oltp
         ports:
           - 5432:5432
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -U sis_admin -d sis_oltp"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 5
@@ -28,9 +28,9 @@ jobs:
     env:
       SIS_POSTGRES_HOST: 127.0.0.1
       SIS_POSTGRES_PORT: "5432"
-      SIS_POSTGRES_DB: university_sis
-      SIS_POSTGRES_USER: postgres
-      SIS_POSTGRES_PASSWORD: ci_postgres_password
+      SIS_POSTGRES_DB: sis_oltp
+      SIS_POSTGRES_USER: sis_admin
+      SIS_POSTGRES_PASSWORD: change_me_local_oltp
       DUCKDB_PATH: ./data/university_lakehouse.duckdb
 
     steps:
@@ -44,15 +44,24 @@ jobs:
       - name: Install dependencies
         run: uv sync --extra phase1 --extra phase2 --extra phase6 --extra dev
 
-      - name: Initialize PostgreSQL SIS DDL & CI fixture (--scale ci, seed=42)
+      - name: Initialize PostgreSQL SIS DDL, CI fixture & RLS policies (--scale ci, seed=42)
         run: |
-          psql "postgresql://postgres:ci_postgres_password@127.0.0.1:5432/university_sis" -f 01-oltp-olap-and-dba/sql/init_sis_oltp.sql
+          psql "postgresql://sis_admin:change_me_local_oltp@127.0.0.1:5432/sis_oltp" -f 01-oltp-olap-and-dba/sql/init_sis_oltp.sql
           uv run python 01-oltp-olap-and-dba/scripts/load_synthetic_sis.py --scale ci --seed 42
+          psql "postgresql://sis_admin:change_me_local_oltp@127.0.0.1:5432/sis_oltp" -f 01-oltp-olap-and-dba/sql/rls_policies.sql
 
       - name: Run dlt Bronze ingestion
         run: |
           uv run python 02-elt-and-orchestration/ingestion/dlt_sis_bronze.py
           uv run python 02-elt-and-orchestration/ingestion/dlt_external_sources.py
+
+      - name: Validate Docker Compose manifests
+        run: |
+          docker compose -f deploy/docker-compose.prod.yml --profile gpu config --quiet
+          docker compose -f 01-oltp-olap-and-dba/docker-compose.yml --profile phase1 config --quiet
+          docker compose -f 03-data-governance/openmetadata/docker-compose.yml --profile governance config --quiet
+          docker compose -f 04-bi-and-analytics/superset/docker-compose.superset.yml --profile bi config --quiet
+          docker compose -f 05-service-delivery-and-pm/ticketing/docker-compose.itsm.yml --profile itsm config --quiet
 
       - name: Run Ruff & SQLFluff lint
         run: |
@@ -64,6 +73,28 @@ jobs:
           cd 02-elt-and-orchestration/university_analytics
           uv run dbt build
 
-      - name: Run pytest guardrails (Phases 3-6)
+      - name: Run full pytest suite (RLS isolation + Phases 3-6 guardrails)
+        run: uv run pytest
+
+  security-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12 via uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Audit Python dependencies (pip-audit)
         run: |
-          uv run pytest 03-data-governance/tests/ 04-bi-and-analytics/tests/ 05-service-delivery-and-pm/tests/ 06-federal-reporting-accreditation-plan/tests/
+          uv sync --extra phase1 --extra phase2 --extra phase6 --extra dev
+          uv run --with pip-audit pip-audit --desc on
+
+      - name: Scan deploy/ Compose & Dockerfiles with Trivy
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: config
+          scan-ref: deploy
+          severity: CRITICAL,HIGH
+          exit-code: "0"
