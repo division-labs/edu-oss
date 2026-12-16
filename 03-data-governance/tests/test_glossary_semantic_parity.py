@@ -79,3 +79,35 @@ def test_gold_and_semantic_marts_have_glossary_and_dual_axis_parity() -> None:
                 f"{name} invalid meta.domain_owner {meta.get('domain_owner')}"
             )
             assert name in glossary_models, f"{name} is not mapped in higher_ed_business_glossary.yaml"
+
+
+def test_column_governance_catalog_covers_gold_semantic_and_blocks_l3_l4_samples() -> None:
+    import json
+    import runpy
+
+    col_catalog_path = REPO_ROOT / "03-data-governance/glossary/column_governance_catalog.yaml"
+    col_catalog = yaml.safe_load(col_catalog_path.read_text(encoding="utf-8"))["columns"]
+    glossary = yaml.safe_load(GLOSSARY_PATH.read_text(encoding="utf-8"))
+    valid_glossary_fqns = {f"{glossary['glossary']['name']}.{t['id']}" for t in glossary["glossary"]["terms"]}
+
+    for cname, meta in col_catalog.items():
+        assert str(meta.get("description", "")).strip(), f"Column '{cname}' missing description"
+        for g_fqn in meta.get("glossary_terms", []) or []:
+            assert g_fqn in valid_glossary_fqns, f"Column '{cname}' references unknown glossary term '{g_fqn}'"
+
+    catalog_path = REPO_ROOT / "02-elt-and-orchestration/university_analytics/target/catalog.json"
+    if catalog_path.exists():
+        cat_nodes = json.loads(catalog_path.read_text(encoding="utf-8")).get("nodes", {})
+        for node in cat_nodes.values():
+            schema = node.get("metadata", {}).get("schema", "")
+            if schema in {"main_gold", "main_semantic"}:
+                for col_name in node.get("columns", {}):
+                    assert col_name.lower() in col_catalog, (
+                        f"Gold/Semantic column '{schema}.{node['metadata']['name']}.{col_name}' missing from column_governance_catalog.yaml"
+                    )
+
+    loader = runpy.run_path(str(REPO_ROOT / "03-data-governance/scripts/load_openmetadata_governance.py"))
+    assert loader["is_sample_data_allowed"]("L1_Public") is True
+    assert loader["is_sample_data_allowed"]("L2_Internal") is True
+    assert loader["is_sample_data_allowed"]("L3_Confidential") is False
+    assert loader["is_sample_data_allowed"]("L4_Restricted") is False

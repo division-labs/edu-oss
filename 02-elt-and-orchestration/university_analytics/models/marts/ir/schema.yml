@@ -9,10 +9,13 @@ models:
       accreditation_standards: ["HLC_4B", "IPEDS_EF"]
     columns:
       - name: calendar_date
+        description: "Calendar date (YYYY-MM-DD) forming the gap-free daily spine with career_code."
         tests: [not_null]
       - name: career_code
+        description: "Academic career level (UG=Undergraduate, GR=Graduate, ND=Non-Degree/Dual Enrolled)."
         tests: [not_null]
       - name: term_code
+        description: "Authoritative 5-character academic term key (YYYY1=Spring, YYYY2=Summer, YYYY3=Fall)."
         tests: [not_null]
 
   - name: mart_census_control_totals
