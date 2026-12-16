@@ -72,7 +72,7 @@ p.write_text(txt, encoding="utf-8")
   export SIS_POSTGRES_HOST="127.0.0.1"
 fi
 
-BOUND_PG_PORT="$(docker port eduoss-sis-postgres 5432/tcp 2>/dev/null | head -n 1 | awk -F: '{print $NF}')"
+BOUND_PG_PORT="$(docker port eduoss-sis-postgres 5432/tcp 2>/dev/null | head -n 1 | awk -F: '{print $NF}' || true)"
 NEW_PG_PORT="$(BOUND_PG_PORT="$BOUND_PG_PORT" .venv/bin/python -c '
 import os, socket
 from pathlib import Path

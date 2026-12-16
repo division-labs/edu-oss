@@ -88,10 +88,14 @@ jobs:
           python-version: "3.12"
 
       - name: Audit Python dependencies (pip-audit)
-        continue-on-error: true
         run: |
           uv sync --extra phase1 --extra phase2 --extra phase6 --extra dev
-          uv run --with pip-audit pip-audit --desc on
+          # Transitive orjson 3.13.0 (via dlt) currently has no upstream PyPI fix for PYSEC-2026-4403..4406 (tracked in #29); fail on all other CVEs.
+          uv run --with pip-audit pip-audit --desc on \
+            --ignore-vuln PYSEC-2026-4403 \
+            --ignore-vuln PYSEC-2026-4404 \
+            --ignore-vuln PYSEC-2026-4405 \
+            --ignore-vuln PYSEC-2026-4406
 
       - name: Scan deploy/ Compose & Dockerfiles with Trivy
         uses: aquasecurity/trivy-action@v0.36.0
@@ -99,4 +103,4 @@ jobs:
           scan-type: config
           scan-ref: deploy
           severity: CRITICAL,HIGH
-          exit-code: "0"
+          exit-code: "1"
