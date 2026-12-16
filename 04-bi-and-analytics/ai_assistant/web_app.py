@@ -641,8 +641,9 @@ class AssistantHandler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
+    host = os.getenv("IR_AI_HOST", "127.0.0.1")
     port = int(os.getenv("IR_AI_PORT", "8502"))
-    server = ThreadingHTTPServer(("127.0.0.1", port), AssistantHandler)
+    server = ThreadingHTTPServer((host, port), AssistantHandler)
     stop_event = threading.Event()
 
     def _request_shutdown(_signum: int, _frame: object) -> None:
@@ -653,7 +654,7 @@ def main() -> None:
 
     server_thread = threading.Thread(target=server.serve_forever, daemon=True)
     server_thread.start()
-    print(f"edu-oss Self-Service IR Assistant running at http://127.0.0.1:{port}", flush=True)
+    print(f"edu-oss Self-Service IR Assistant running at http://{host}:{port}", flush=True)
     stop_event.wait()
     server.shutdown()
     server.server_close()
