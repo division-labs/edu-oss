@@ -492,6 +492,55 @@ def test_start_stack_preflight_compose_resume_and_pid_tracking(tmp_path: Path, m
     assert (tmp_path / "logs" / "eduai.pid").read_text(encoding="utf-8").strip() == "41002"
 
 
+def test_openmetadata_compose_persists_opensearch_and_reindexes(monkeypatch: object) -> None:
+    import runpy
+
+    import yaml
+
+    for compose_rel in (
+        "03-data-governance/openmetadata/docker-compose.yml",
+        "deploy/docker-compose.prod.yml",
+    ):
+        doc = yaml.safe_load((REPO_ROOT / compose_rel).read_text(encoding="utf-8"))
+        vols = doc["services"]["openmetadata-elasticsearch"].get("volumes", [])
+        assert any("/usr/share/opensearch/data" in str(v) for v in vols), (
+            f"{compose_rel} must persist /usr/share/opensearch/data"
+        )
+        assert "om_search_data" in doc.get("volumes", {})
+
+    mod = runpy.run_path(str(REPO_ROOT / "scripts/start_stack.py"))
+    search_hits = iter([0, 71])
+    triggered: list[str] = []
+
+    class FakeResp:
+        def __init__(self, payload: dict[str, object], ok: bool = True) -> None:
+            self._payload = payload
+            self.ok = ok
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, object]:
+            return self._payload
+
+    class FakeSession:
+        def post(self, url: str, **kwargs: object) -> FakeResp:
+            if "login" in url:
+                return FakeResp({"accessToken": "tok"})
+            triggered.append(url)
+            return FakeResp({"status": "triggered"})
+
+        def get(self, url: str, **kwargs: object) -> FakeResp:
+            if "tables" in url:
+                return FakeResp({"paging": {"total": 71}})
+            return FakeResp({"hits": {"total": {"value": next(search_hits)}}})
+
+    monkeypatch.setattr(mod["requests"], "Session", FakeSession)  # type: ignore[attr-defined]
+    monkeypatch.setattr(mod["time"], "sleep", lambda _s: None)  # type: ignore[attr-defined]
+    assert mod["ensure_openmetadata_search_index"]({}) is True
+    assert any("SearchIndexingApplication" in u for u in triggered)
+
+
 def test_eduai_escalate_routes_to_frappe_and_superset(monkeypatch: object) -> None:
     import io
     import sys
