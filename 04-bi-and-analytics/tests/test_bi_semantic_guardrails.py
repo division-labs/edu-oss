@@ -339,6 +339,54 @@ def test_frappe_oidc_payload_builder() -> None:
     assert payload["authorize_url"] == "https://sso.university.edu/realms/eduoss/protocol/openid-connect/auth"
 
 
+def test_runtime_secrets_file_and_prod_minio_guard(tmp_path: Path, monkeypatch: object) -> None:
+    import runpy
+
+    import pytest
+
+    mod = runpy.run_path(str(REPO_ROOT / "scripts/runtime_secrets.py"))
+    pg_pw_file = tmp_path / "pg_pw"
+    pg_pw_file.write_text("Tls_Pg_Secret_2026!\n", encoding="utf-8")
+    monkeypatch.setenv("SIS_POSTGRES_PASSWORD_FILE", str(pg_pw_file))  # type: ignore[attr-defined]
+    monkeypatch.setenv("EDUOSS_ENV", "production")  # type: ignore[attr-defined]
+    monkeypatch.delenv("SIS_POSTGRES_SSLMODE", raising=False)  # type: ignore[attr-defined]
+
+    pg_kwargs = mod["get_pg_connect_kwargs"]()
+    assert pg_kwargs["password"] == "Tls_Pg_Secret_2026!"
+    assert pg_kwargs["sslmode"] == "require"
+
+    # Production refuses to fall back to MINIO_ROOT_USER for scoped service account roles
+    monkeypatch.delenv("MINIO_BRONZE_WRITER_ACCESS_KEY", raising=False)  # type: ignore[attr-defined]
+    monkeypatch.delenv("MINIO_BRONZE_WRITER_SECRET_KEY", raising=False)  # type: ignore[attr-defined]
+    with pytest.raises(RuntimeError, match="scoped MinIO credentials"):
+        mod["get_minio_credentials"]("bronze-writer")
+
+    monkeypatch.setenv("MINIO_BRONZE_WRITER_ACCESS_KEY", "svc-bronze-writer")  # type: ignore[attr-defined]
+    monkeypatch.setenv("MINIO_BRONZE_WRITER_SECRET_KEY", "Svc_Bronze_Secret_2026")  # type: ignore[attr-defined]
+    assert mod["get_minio_credentials"]("bronze-writer") == ("svc-bronze-writer", "Svc_Bronze_Secret_2026")
+
+
+def test_minio_iam_policies_least_privilege() -> None:
+    import runpy
+
+    mod = runpy.run_path(str(REPO_ROOT / "scripts/provision_minio_iam.py"))
+    policies = mod["build_iam_policies"]()
+    assert set(policies) == {"bronze-writer", "gold-reader", "gold-writer", "backup-writer"}
+    gold_reader_actions = policies["gold-reader"]["Statement"][1]["Action"]
+    assert gold_reader_actions == ["s3:GetObject"]
+    backup_resources = policies["backup-writer"]["Statement"][1]["Resource"]
+    assert backup_resources == ["arn:aws:s3:::lakehouse-backups/*"]
+
+
+def test_scram_userlist_hashing() -> None:
+    import runpy
+
+    mod = runpy.run_path(str(REPO_ROOT / "deploy/pgbouncer/generate_userlist.py"))
+    out = mod["render_userlist"]({"sis_admin": "My_Strong_Pg_Secret_2026!"})
+    assert out.startswith('"sis_admin" "SCRAM-SHA-256$4096:')
+    assert "My_Strong_Pg_Secret_2026!" not in out
+
+
 def test_eduai_escalate_routes_to_frappe_and_superset(monkeypatch: object) -> None:
     import io
     import sys
