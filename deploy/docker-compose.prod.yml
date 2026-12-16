@@ -1,0 +1,564 @@
+x-logging: &default_logging
+  driver: "json-file"
+  options:
+    max-size: "50m"
+    max-file: "5"
+
+x-common-env: &common_env
+  EDUOSS_ENV: ${EDUOSS_ENV:-dev}
+  SOURCE_MODE: ${SOURCE_MODE:-synthetic}
+  DAGSTER_HOME: /app/.dagster
+  DUCKDB_PATH: /app/data/university_lakehouse.duckdb
+  SIS_POSTGRES_HOST: sis-postgres
+  SIS_POSTGRES_PORT: "5432"
+  SIS_POSTGRES_DB: ${SIS_POSTGRES_DB:-sis_oltp}
+  SIS_POSTGRES_USER: ${SIS_POSTGRES_USER:-sis_admin}
+  SIS_POSTGRES_PASSWORD: ${SIS_POSTGRES_PASSWORD:-change_me_local_oltp}
+  MINIO_ENDPOINT: http://minio:9000
+  MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+  MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-change_me_local_minio}
+  MINIO_BUCKET_BRONZE: ${MINIO_BUCKET_BRONZE:-lakehouse-bronze}
+  MINIO_BUCKET_SILVER: ${MINIO_BUCKET_SILVER:-lakehouse-silver}
+  MINIO_BUCKET_GOLD: ${MINIO_BUCKET_GOLD:-lakehouse-gold}
+  OPENMETADATA_HOST: http://openmetadata-server:8585
+  OPENMETADATA_API_URL: http://openmetadata-server:8585/api/v1
+  SUPERSET_URL: http://superset:8088
+  SUPERSET_PUBLIC_URL: ${SUPERSET_PUBLIC_URL:-http://127.0.0.1:8088}
+  SUPERSET_USER: ${SUPERSET_USER:-admin}
+  SUPERSET_PASSWORD: ${SUPERSET_PASSWORD:-admin}
+  FRAPPE_URL: http://frappe-frontend:8080
+  FRAPPE_PUBLIC_URL: ${FRAPPE_PUBLIC_URL:-http://127.0.0.1:8089}
+  FRAPPE_USER: ${FRAPPE_USER:-Administrator}
+  FRAPPE_PASSWORD: ${FRAPPE_PASSWORD:-admin}
+  DAGSTER_URL: http://dagster-webserver:3000
+  OLLAMA_HOST: ${OLLAMA_HOST:-http://host.docker.internal:11434}
+  OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma4:26b}
+  IR_AI_ROLE: ${IR_AI_ROLE:-provost_user}
+
+x-frappe-image: &frappe_image
+  image: ghcr.io/frappe/helpdesk:main
+
+services:
+  sis-postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    logging: *default_logging
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      POSTGRES_DB: ${SIS_POSTGRES_DB:-sis_oltp}
+      POSTGRES_USER: ${SIS_POSTGRES_USER:-sis_admin}
+      POSTGRES_PASSWORD: ${SIS_POSTGRES_PASSWORD:-change_me_local_oltp}
+    command:
+      - postgres
+      - -c
+      - wal_level=logical
+      - -c
+      - max_wal_senders=4
+      - -c
+      - max_replication_slots=4
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - log_statement=ddl
+      - -c
+      - autovacuum_vacuum_scale_factor=0.05
+      - -c
+      - autovacuum_analyze_scale_factor=0.02
+    ports:
+      - "${SIS_POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - sis_postgres_data:/var/lib/postgresql/data
+      - ../01-oltp-olap-and-dba/sql/init_sis_oltp.sql:/docker-entrypoint-initdb.d/01_init_sis_oltp.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SIS_POSTGRES_USER:-sis_admin} -d ${SIS_POSTGRES_DB:-sis_oltp}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - eduoss_internal
+
+  sis-pgbouncer:
+    image: edoburu/pgbouncer:latest
+    restart: unless-stopped
+    logging: *default_logging
+    depends_on:
+      sis-postgres:
+        condition: service_healthy
+    environment:
+      DB_HOST: sis-postgres
+      DB_PORT: 5432
+      DB_NAME: ${SIS_POSTGRES_DB:-sis_oltp}
+      DB_USER: ${SIS_POSTGRES_USER:-sis_admin}
+      DB_PASSWORD: ${SIS_POSTGRES_PASSWORD:-change_me_local_oltp}
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: 200
+      DEFAULT_POOL_SIZE: 25
+      AUTH_TYPE: scram-sha-256
+    ports:
+      - "6432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U ${SIS_POSTGRES_USER:-sis_admin}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - eduoss_internal
+
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    restart: unless-stopped
+    logging: *default_logging
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-change_me_local_minio}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    networks:
+      - eduoss_internal
+
+  openmetadata-mysql:
+    image: docker.io/openmetadata/db:1.5.10
+    restart: unless-stopped
+    logging: *default_logging
+    environment:
+      MYSQL_ROOT_PASSWORD: ${OM_DB_PASSWORD:-openmetadata_local_pw}
+    volumes:
+      - om_db_data:/var/lib/mysql
+    networks:
+      - eduoss_internal
+
+  openmetadata-elasticsearch:
+    image: docker.io/opensearchproject/opensearch:2.15.0
+    restart: unless-stopped
+    logging: *default_logging
+    environment:
+      - discovery.type=single-node
+      - DISABLE_SECURITY_PLUGIN=true
+      - OPENSEARCH_JAVA_OPTS=-Xms1g -Xmx1g
+    volumes:
+      - om_search_data:/usr/share/opensearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9200/_cluster/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks:
+      - eduoss_internal
+
+  openmetadata-migrate:
+    image: docker.io/openmetadata/server:1.5.10
+    restart: "no"
+    logging: *default_logging
+    depends_on:
+      openmetadata-mysql:
+        condition: service_healthy
+      openmetadata-elasticsearch:
+        condition: service_healthy
+    environment:
+      DB_HOST: openmetadata-mysql
+      DB_PORT: 3306
+      SEARCH_TYPE: opensearch
+      ELASTICSEARCH_HOST: openmetadata-elasticsearch
+      ELASTICSEARCH_PORT: 9200
+    command: ["/opt/openmetadata/bootstrap/openmetadata-ops.sh", "migrate"]
+    networks:
+      - eduoss_internal
+
+  openmetadata-server:
+    image: docker.io/openmetadata/server:1.5.10
+    restart: unless-stopped
+    logging: *default_logging
+    depends_on:
+      openmetadata-mysql:
+        condition: service_healthy
+      openmetadata-elasticsearch:
+        condition: service_healthy
+      openmetadata-migrate:
+        condition: service_completed_successfully
+    environment:
+      DB_HOST: openmetadata-mysql
+      DB_PORT: 3306
+      SEARCH_TYPE: opensearch
+      ELASTICSEARCH_HOST: openmetadata-elasticsearch
+      ELASTICSEARCH_PORT: 9200
+    ports:
+      - "8585:8585"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8585/api/v1/system/version >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - eduoss_internal
+
+  superset-redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    logging: *default_logging
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - eduoss_internal
+
+  superset:
+    build:
+      context: ..
+      dockerfile: deploy/superset.Dockerfile
+    image: eduoss-superset:4.1.1
+    restart: unless-stopped
+    logging: *default_logging
+    depends_on:
+      superset-redis:
+        condition: service_healthy
+    environment:
+      SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY:-change_me_superset_secret_key}
+      SUPERSET_CONFIG_PATH: /app/pythonpath/superset_config.py
+      SUPERSET_LOAD_EXAMPLES: "no"
+      REDIS_HOST: superset-redis
+      REDIS_PORT: 6379
+    ports:
+      - "8088:8088"
+    volumes:
+      - ../04-bi-and-analytics/superset/superset_config.py:/app/pythonpath/superset_config.py:ro
+      - ../data:/app/data:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8088/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - eduoss_internal
+
+  frappe-mariadb:
+    image: mariadb:11.8
+    restart: unless-stopped
+    logging: *default_logging
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      start_period: 5s
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --skip-character-set-client-handshake
+      - --innodb-snapshot-isolation=OFF
+    environment:
+      MYSQL_ROOT_PASSWORD: admin
+      MARIADB_ROOT_PASSWORD: admin
+    volumes:
+      - frappe_mariadb_data:/var/lib/mysql
+    networks:
+      - eduoss_internal
+
+  frappe-redis-cache:
+    image: redis:7-alpine
+    restart: unless-stopped
+    logging: *default_logging
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - eduoss_internal
+
+  frappe-redis-queue:
+    image: redis:7-alpine
+    restart: unless-stopped
+    logging: *default_logging
+    volumes:
+      - frappe_redis_queue_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - eduoss_internal
+
+  frappe-configurator:
+    <<: *frappe_image
+    restart: "no"
+    logging: *default_logging
+    entrypoint: ["bash", "-c"]
+    command:
+      - >
+        ls -1 apps > sites/apps.txt;
+        bench set-config -g db_host $$DB_HOST;
+        bench set-config -gp db_port $$DB_PORT;
+        bench set-config -g redis_cache "redis://$$REDIS_CACHE";
+        bench set-config -g redis_queue "redis://$$REDIS_QUEUE";
+        bench set-config -g redis_socketio "redis://$$REDIS_QUEUE";
+        bench set-config -gp socketio_port $$SOCKETIO_PORT;
+    environment:
+      DB_HOST: frappe-mariadb
+      DB_PORT: "3306"
+      REDIS_CACHE: frappe-redis-cache:6379
+      REDIS_QUEUE: frappe-redis-queue:6379
+      SOCKETIO_PORT: "9000"
+    volumes:
+      - frappe_sites:/home/frappe/frappe-bench/sites
+      - frappe_logs:/home/frappe/frappe-bench/logs
+    networks:
+      - eduoss_internal
+
+  frappe-create-site:
+    <<: *frappe_image
+    restart: "no"
+    logging: *default_logging
+    depends_on:
+      frappe-mariadb:
+        condition: service_healthy
+      frappe-configurator:
+        condition: service_completed_successfully
+    entrypoint: ["bash", "-c"]
+    command:
+      - >
+        if [ -d "sites/frontend" ]; then
+          echo "Site frontend already exists, skipping creation";
+        else
+          bench new-site --mariadb-user-host-login-scope='%' --admin-password=admin --db-root-username=root --db-root-password=admin --install-app helpdesk --set-default frontend;
+        fi;
+    volumes:
+      - frappe_sites:/home/frappe/frappe-bench/sites
+      - frappe_logs:/home/frappe/frappe-bench/logs
+    networks:
+      - eduoss_internal
+
+  frappe-backend:
+    <<: *frappe_image
+    restart: unless-stopped
+    logging: *default_logging
+    depends_on:
+      frappe-create-site:
+        condition: service_completed_successfully
+      frappe-redis-cache:
+        condition: service_healthy
+      frappe-redis-queue:
+        condition: service_healthy
+    environment:
+      DB_HOST: frappe-mariadb
+      DB_PORT: "3306"
+      MYSQL_ROOT_PASSWORD: admin
+      MARIADB_ROOT_PASSWORD: admin
+    volumes:
+      - frappe_sites:/home/frappe/frappe-bench/sites
+      - frappe_logs:/home/frappe/frappe-bench/logs
+    networks:
+      - eduoss_internal
+
+  frappe-websocket:
+    <<: *frappe_image
+    restart: unless-stopped
+    logging: *default_logging
+    depends_on:
+      frappe-create-site:
+        condition: service_completed_successfully
+    command: ["node", "/home/frappe/frappe-bench/apps/frappe/socketio.js"]
+    volumes:
+      - frappe_sites:/home/frappe/frappe-bench/sites
+      - frappe_logs:/home/frappe/frappe-bench/logs
+    networks:
+      - eduoss_internal
+
+  frappe-queue-short:
+    <<: *frappe_image
+    restart: unless-stopped
+    logging: *default_logging
+    depends_on:
+      frappe-create-site:
+        condition: service_completed_successfully
+    command: ["bench", "worker", "--queue", "short,default"]
+    environment:
+      FRAPPE_REDIS_CACHE: redis://frappe-redis-cache:6379
+      FRAPPE_REDIS_QUEUE: redis://frappe-redis-queue:6379
+    volumes:
+      - frappe_sites:/home/frappe/frappe-bench/sites
+      - frappe_logs:/home/frappe/frappe-bench/logs
+    networks:
+      - eduoss_internal
+
+  frappe-scheduler:
+    <<: *frappe_image
+    restart: unless-stopped
+    logging: *default_logging
+    depends_on:
+      frappe-create-site:
+        condition: service_completed_successfully
+    command: ["bench", "schedule"]
+    volumes:
+      - frappe_sites:/home/frappe/frappe-bench/sites
+      - frappe_logs:/home/frappe/frappe-bench/logs
+    networks:
+      - eduoss_internal
+
+  frappe-frontend:
+    <<: *frappe_image
+    restart: unless-stopped
+    logging: *default_logging
+    depends_on:
+      - frappe-backend
+      - frappe-websocket
+    command: ["nginx-entrypoint.sh"]
+    environment:
+      BACKEND: frappe-backend:8000
+      FRAPPE_SITE_NAME_HEADER: frontend
+      SOCKETIO: frappe-websocket:9000
+      UPSTREAM_REAL_IP_ADDRESS: 127.0.0.1
+      UPSTREAM_REAL_IP_HEADER: X-Forwarded-For
+      UPSTREAM_REAL_IP_RECURSIVE: "off"
+      PROXY_READ_TIMEOUT: "120"
+      CLIENT_MAX_BODY_SIZE: 50m
+    volumes:
+      - frappe_sites:/home/frappe/frappe-bench/sites
+      - frappe_logs:/home/frappe/frappe-bench/logs
+    ports:
+      - "8089:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/api/method/ping >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - eduoss_internal
+
+  dagster-webserver:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: eduoss-runtime:0.2.0
+    restart: unless-stopped
+    logging: *default_logging
+    command: ["dagster-webserver"]
+    depends_on:
+      sis-postgres:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      <<: *common_env
+    ports:
+      - "3000:3000"
+    volumes:
+      - ../data:/app/data:rw
+      - dagster_home:/app/.dagster
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:3000/server_info >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    networks:
+      - eduoss_internal
+
+  dagster-daemon:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: eduoss-runtime:0.2.0
+    restart: unless-stopped
+    logging: *default_logging
+    command: ["dagster-daemon"]
+    depends_on:
+      sis-postgres:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      <<: *common_env
+    volumes:
+      - ../data:/app/data:rw
+      - dagster_home:/app/.dagster
+    healthcheck:
+      test: ["CMD-SHELL", "dagster-daemon liveness-check || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+    networks:
+      - eduoss_internal
+
+  eduai:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: eduoss-runtime:0.2.0
+    restart: unless-stopped
+    logging: *default_logging
+    command: ["eduai"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      <<: *common_env
+      IR_AI_HOST: 0.0.0.0
+      IR_AI_PORT: "8502"
+    ports:
+      - "8502:8502"
+    volumes:
+      - ../data:/app/data:ro
+      - ../data/exports:/app/data/exports:rw
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8502/healthz >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - eduoss_internal
+
+  ollama:
+    image: ollama/ollama:0.6.8
+    profiles: ["gpu"]
+    restart: unless-stopped
+    logging: *default_logging
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+    networks:
+      - eduoss_internal
+
+volumes:
+  sis_postgres_data:
+  minio_data:
+  om_db_data:
+  om_search_data:
+  frappe_mariadb_data:
+  frappe_redis_queue_data:
+  frappe_sites:
+  frappe_logs:
+  dagster_home:
+  ollama_models:
+
+networks:
+  eduoss_internal:
+    driver: bridge

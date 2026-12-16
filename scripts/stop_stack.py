@@ -14,6 +14,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PID_FILES = (REPO_ROOT / "logs" / "dagster.pid", REPO_ROOT / "logs" / "eduai.pid")
 COMPOSE_STACKS = (
+    ("deploy/docker-compose.prod.yml", None),
     ("05-service-delivery-and-pm/ticketing/docker-compose.itsm.yml", "itsm"),
     ("04-bi-and-analytics/superset/docker-compose.superset.yml", "bi"),
     ("03-data-governance/openmetadata/docker-compose.yml", "governance"),
@@ -61,12 +62,17 @@ def stop_host_processes() -> None:
 
 
 def stop_compose_stacks(action: str = "stop", remove_volumes: bool = False) -> None:
-    """Run docker compose stop/down across all edu-oss Compose profiles."""
+    """Run docker compose stop/down across all edu-oss Compose stacks (prod + phase profiles)."""
     for rel_file, profile in COMPOSE_STACKS:
         compose_path = REPO_ROOT / rel_file
         if not compose_path.exists():
             continue
-        cmd = ["docker", "compose", "-f", str(compose_path), "--profile", profile, action]
+        cmd = ["docker", "compose", "-f", str(compose_path)]
+        if profile is not None:
+            cmd.extend(["--profile", profile])
+        else:
+            cmd.extend(["--profile", "gpu"])
+        cmd.append(action)
         if action == "down" and remove_volumes:
             cmd.append("-v")
         subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)

@@ -22,7 +22,9 @@ load_dotenv()
 AI_MOD_PATH = Path(__file__).resolve().parent / "eduai_engine.py"
 SUPERSET_MOD_PATH = Path(__file__).resolve().parents[1] / "superset" / "bootstrap_superset.py"
 FRAPPE_URL = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+FRAPPE_PUBLIC_URL = os.getenv("FRAPPE_PUBLIC_URL", FRAPPE_URL).rstrip("/")
 SUPERSET_URL = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
+SUPERSET_PUBLIC_URL = os.getenv("SUPERSET_PUBLIC_URL", SUPERSET_URL).rstrip("/")
 OPENMETADATA_URL = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").rstrip("/")
 LEDGER_PATH = Path(__file__).resolve().parents[2] / "data" / "exports" / "ai_query_ledger.jsonl"
 AUDIT_PATH = Path(__file__).resolve().parents[2] / "data" / "exports" / "ai_query_audit.jsonl"
@@ -490,7 +492,7 @@ def _create_superset_sandbox_query(role: str, question: str, sql: str) -> str | 
                 f"OpenMetadata: {OPENMETADATA_URL}/ | Frappe Helpdesk: {FRAPPE_URL}/helpdesk"
             ),
         )
-        return f"{SUPERSET_URL}/sqllab/?savedQueryId={sq_id}"
+        return f"{SUPERSET_PUBLIC_URL}/sqllab/?savedQueryId={sq_id}"
     except (requests.RequestException, KeyError, ValueError):
         return None
 
@@ -525,7 +527,7 @@ def _submit_to_frappe(role: str, question: str, sql: str, superset_url: str | No
     ).raise_for_status()
     sup_line = f"\n\nSuperset SQL Lab Draft:\n{superset_url}" if superset_url else ""
     links = (
-        f"\nSuperset Certified Dashboard:\n{SUPERSET_URL}/superset/dashboard/eduoss-executive-command-center/\n"
+        f"\nSuperset Certified Dashboard:\n{SUPERSET_PUBLIC_URL}/superset/dashboard/eduoss-executive-command-center/\n"
         f"OpenMetadata Governance Catalog:\n{OPENMETADATA_URL}/"
     )
     q_snip = (question or "Sandbox Query")[:48]
@@ -592,7 +594,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
             try:
                 superset_url = _create_superset_sandbox_query(role, question, sql)
                 ticket_id, steward = _submit_to_frappe(role, question, sql, superset_url=superset_url)
-                ticket_url = f"{FRAPPE_URL}/helpdesk/tickets/{ticket_id}"
+                ticket_url = f"{FRAPPE_PUBLIC_URL}/helpdesk/tickets/{ticket_id}"
                 out = json.dumps(
                     {
                         "ticket_id": ticket_id,

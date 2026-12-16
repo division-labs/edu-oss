@@ -4,7 +4,7 @@ PYTHON ?= python3
 VENV_BIN ?= .venv/bin
 EDGE_BIN ?= /Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge
 
-.PHONY: help bootstrap quickstart quickstart-full stop down reset eduai dagster phase1-up phase1-down minio-init seed-ci seed-full dbt-build lint test smoke-test live-e2e pdf clean
+.PHONY: help bootstrap quickstart quickstart-full prod-up stop down reset eduai dagster phase1-up phase1-down minio-init seed-ci seed-full dbt-build lint test smoke-test live-e2e pdf clean
 
 help: ## Show available edu-oss starter commands
 	@awk 'BEGIN {FS = ":.*##"; printf "\n\033[1medu-oss — Higher-Education Data & Analytics Stack Commands\033[0m\n\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2} END {print ""}' $(MAKEFILE_LIST)
@@ -14,6 +14,9 @@ quickstart: ## One-command fast core quickstart (Postgres, MinIO, dlt, dbt, Phas
 
 quickstart-full: ## One-command full stack (+ OpenMetadata, Superset, Frappe Helpdesk, Dagster, EduAI)
 	./scripts/quickstart.sh --full
+
+prod-up: ## Start unified containerized v0.2.0 stack (deploy/docker-compose.prod.yml)
+	docker compose -f deploy/docker-compose.prod.yml up -d --build
 
 eduai: ## Start EduAI local sensitivity-gated chat UI on http://127.0.0.1:8502
 	$(VENV_BIN)/python 04-bi-and-analytics/ai_assistant/web_app.py
