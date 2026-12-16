@@ -24,15 +24,20 @@ This playbook establishes three foundational shifts so lean campus data and IR t
 
 ---
 
-## Quickstart & Live Consoles
+## Quickstart, Daily Lifecycle & Live Consoles
 
-Stand up the core local stack in one command (`make quickstart`), or bring up every governance, BI, ITSM, and AI service with `make quickstart-full` (see [`docs/QUICKSTART.md`](./docs/QUICKSTART.md) and [`docs/WALKTHROUGH.md`](./docs/WALKTHROUGH.md)):
+Stand up the stack for the first time with `make quickstart` (core) or `make quickstart-full` (all 7 phases), then pause and resume daily in seconds without re-seeding (see [`docs/QUICKSTART.md`](./docs/QUICKSTART.md) and [`docs/WALKTHROUGH.md`](./docs/WALKTHROUGH.md)):
 
 ```bash
-make bootstrap          # Copy .env.example -> .env, create Python 3.12 .venv, install deps
-make quickstart         # Start Postgres/PgBouncer, MinIO, Dagster, dbt build & seed data
-make quickstart-full    # Add OpenMetadata, Superset, Frappe Helpdesk & EduAI (:8502)
-make start              # Fast-resume after `make stop` or `make down` (no re-seeding)
+# First-time setup (creates .env/.venv, seeds data, runs dlt + dbt + tests)
+make bootstrap
+make quickstart-full    # Or `make quickstart` for core Postgres + MinIO + dbt only
+
+# Daily workflow (preserves Postgres, MinIO, OpenMetadata, Superset, Frappe & DuckDB state)
+make stop               # End of day: stop Dagster/EduAI & pause all containers
+make start              # Next day: fast-resume everything without re-seeding (`make start-core` for Phase 1)
+make down               # Tear down containers/networks while keeping all data volumes
+make reset              # Factory reset: delete all volumes, DuckDB files, exports & logs
 ```
 
 | Console | URL | Role in the Stack |

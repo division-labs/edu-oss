@@ -95,7 +95,7 @@ make smoke-test
 | **MinIO Console** | `http://127.0.0.1:9001` | `minioadmin` / `change_me_local_minio` |
 | **Dagster UI** | `http://127.0.0.1:3000` | — |
 | **OpenMetadata** | `http://127.0.0.1:8585` | `admin@open-metadata.org` / `admin` (`ir_analyst`, `provost_user`, `dean_eng_user`, `dean_arts_user`) |
-| **Apache Superset** | `http://127.0.0.1:8088` | `admin` / `admin` (`provost_user`/`provost`, `dean_eng_user`/`deaneng`) |
+| **Apache Superset** | `http://127.0.0.1:8088` | `admin` / `admin` (`provost_user`/`provost`, `dean_eng_user`/`deaneng`, `dean_arts_user`/`deanarts`) |
 | **Frappe Helpdesk** | `http://127.0.0.1:8089/helpdesk` | `Administrator` / `admin` (`ir_analyst@eduoss.local` / `eduoss_demo_2026`, `provost_user@eduoss.local`, `dean_*`) |
 | **EduAI (Local Chat)** | `http://127.0.0.1:8502` | Server-enforced RBAC (`X-Eduoss-Role` / `IR_AI_ROLE`) |
 
@@ -134,21 +134,23 @@ make smoke-test
 
 ## Stopping, Resuming & Resetting the Stack
 
-- **Pause at end of day (preserves all seeded data, dashboards, tickets & MinIO buckets):**
+All persistent state lives in named Docker volumes (`sis_postgres_data`, `minio_data`, `om_db_data`, `om_search_data`, `superset_home`, `frappe_mariadb_data`, `frappe_sites`, `frappe_redis_queue_data`) plus local `data/` and `.dagster/` directories:
+
+- **Pause at end of day (preserves all containers, seeded data, dashboards, tickets & MinIO buckets):**
   ```bash
   make stop
   # Optional on macOS to reclaim Docker VM RAM:
   colima stop
   ```
-- **Resume the next day in seconds without re-seeding (`make start-core` for Phase 1 + Dagster + EduAI only):**
+- **Resume the next day in ~60s without re-seeding (`make start-core` for Phase 1 + Dagster + EduAI only):**
   ```bash
   make start
   ```
-- **Full container & network teardown (preserves named database/MinIO volumes):**
+- **Full container & network teardown (preserves all named database, MinIO, OpenSearch & Superset volumes):**
   ```bash
   make down
   ```
-- **Clean factory reset (wipes volumes, DuckDB snapshots, exports & logs):**
+- **Clean factory reset (deletes all named volumes, DuckDB snapshots, exports & logs; keeps `.env` and `.venv`):**
   ```bash
   make reset
   ```
