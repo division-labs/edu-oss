@@ -133,6 +133,7 @@ def verify_audit_chain(audit_path: Path = AUDIT_PATH) -> tuple[bool, int]:
             if "entry_sha256" not in rec and "prev_sha256" not in rec:
                 if chain_started:
                     return False, count
+                expected_prev = hashlib.sha256(ln.encode("utf-8")).hexdigest()
                 count += 1
                 continue
             chain_started = True
