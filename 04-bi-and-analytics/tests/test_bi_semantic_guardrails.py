@@ -430,6 +430,68 @@ def test_compliance_audit_report_summarizes_blocked_pii_and_bi_perimeter(tmp_pat
     assert "Quarterly FERPA & Security Compliance Audit" in md_path.read_text(encoding="utf-8")
 
 
+def test_start_stack_preflight_compose_resume_and_pid_tracking(tmp_path: Path, monkeypatch: object) -> None:
+    import runpy
+    from types import SimpleNamespace
+
+    import pytest
+
+    mod = runpy.run_path(str(REPO_ROOT / "scripts/start_stack.py"))
+
+    # 1. Fails fast when stack is not initialized yet
+    monkeypatch.setattr(  # type: ignore[attr-defined]
+        mod["subprocess"],
+        "run",
+        lambda *a, **kw: SimpleNamespace(returncode=0, stdout=""),
+    )
+    with pytest.raises(RuntimeError, match="Missing .env"):
+        mod["check_initialized"]("full", repo_root=tmp_path)
+
+    (tmp_path / ".env").write_text("SIS_POSTGRES_PORT=5432\n", encoding="utf-8")
+    (tmp_path / ".venv" / "bin").mkdir(parents=True)
+    (tmp_path / ".venv" / "bin" / "python").write_text("", encoding="utf-8")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "university_lakehouse.duckdb").write_text("", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="BI DuckDB snapshot"):
+        mod["check_initialized"]("full", repo_root=tmp_path)
+    mod["check_initialized"]("core", repo_root=tmp_path)
+
+    # 2. Uses `start` when containers exist vs. `up -d` when containers were removed (`make down`)
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: object) -> SimpleNamespace:
+        calls.append(cmd)
+        if "ps" in cmd:
+            return SimpleNamespace(returncode=0, stdout="sis-postgres\nsis-pgbouncer\nminio\n")
+        return SimpleNamespace(returncode=0, stdout="")
+
+    monkeypatch.setattr(mod["subprocess"], "run", fake_run)  # type: ignore[attr-defined]
+    mod["start_compose_phase"]("phase1", repo_root=REPO_ROOT)
+    assert any("start" in c and "sis-postgres" in c for c in calls)
+
+    calls.clear()
+    monkeypatch.setattr(  # type: ignore[attr-defined]
+        mod["subprocess"],
+        "run",
+        lambda cmd, **kw: (calls.append(cmd), SimpleNamespace(returncode=0, stdout=""))[1],
+    )
+    mod["start_compose_phase"]("phase1", repo_root=REPO_ROOT)
+    assert any("up" in c and "-d" in c and "sis-postgres" in c for c in calls)
+
+    # 3. Host launcher writes PID files and skips already-listening services
+    monkeypatch.setitem(mod["start_host_services"].__globals__, "_is_http_up", lambda url: False)  # type: ignore[attr-defined]
+    monkeypatch.setitem(mod["start_host_services"].__globals__, "wait_for_http", lambda *a, **kw: None)  # type: ignore[attr-defined]
+    pids = iter([41001, 41002])
+    monkeypatch.setattr(  # type: ignore[attr-defined]
+        mod["subprocess"],
+        "Popen",
+        lambda *a, **kw: SimpleNamespace(pid=next(pids)),
+    )
+    mod["start_host_services"]({}, repo_root=tmp_path)
+    assert (tmp_path / "logs" / "dagster.pid").read_text(encoding="utf-8").strip() == "41001"
+    assert (tmp_path / "logs" / "eduai.pid").read_text(encoding="utf-8").strip() == "41002"
+
+
 def test_eduai_escalate_routes_to_frappe_and_superset(monkeypatch: object) -> None:
     import io
     import sys

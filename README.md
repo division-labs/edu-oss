@@ -32,6 +32,7 @@ Stand up the core local stack in one command (`make quickstart`), or bring up ev
 make bootstrap          # Copy .env.example -> .env, create Python 3.12 .venv, install deps
 make quickstart         # Start Postgres/PgBouncer, MinIO, Dagster, dbt build & seed data
 make quickstart-full    # Add OpenMetadata, Superset, Frappe Helpdesk & EduAI (:8502)
+make start              # Fast-resume after `make stop` or `make down` (no re-seeding)
 ```
 
 | Console | URL | Role in the Stack |
