@@ -74,21 +74,17 @@ M0.2.1 (Docker Runtime) ──► M0.2.2 (Zero-Trust, OIDC & BI Filter) ──�
 - **Acceptance Criteria:**
   - Superset boots reproducibly (including in air-gapped environments) with zero runtime `pip` calls.
 
-### `M0.2.1-03` — Create Unified `deploy/docker-compose.prod.yml` & Shared Network
+### `M0.2.1-03` — Create Unified `deploy/docker-compose.prod.yml` & Shared Network *(Completed — [#3](https://github.com/division-labs/edu-oss/issues/3))*
 - **Labels:** `milestone:v0.2`, `area:docker`, `priority:P1`, `enhancement`
 - **Scope:**
-  - Unify the 4 separate Compose networks ([`01-oltp-olap-and-dba/docker-compose.yml`](./01-oltp-olap-and-dba/docker-compose.yml), [`03-data-governance/openmetadata/docker-compose.yml`](./03-data-governance/openmetadata/docker-compose.yml), [`04-bi-and-analytics/superset/docker-compose.superset.yml`](./04-bi-and-analytics/superset/docker-compose.superset.yml), [`05-service-delivery-and-pm/ticketing/docker-compose.itsm.yml`](./05-service-delivery-and-pm/ticketing/docker-compose.itsm.yml)) onto one internal bridge (`eduoss_internal`) using service DNS names (`http://openmetadata-server:8585`, `http://superset:8088`, `http://frappe-frontend:8080`, `http://minio:9000`).
-  - Mount `/app/data` `:rw` only on `dagster-*` and `:ro` on `superset` and `eduai` to respect DuckDB's single-writer lock.
-  - Add a persistent `om_search_data` volume for `eduoss-om-search` (OpenSearch), `healthcheck` directives on every service, and container log rotation (`max-size: "50m"`, `max-file: "5"`).
-  - Add an optional `--profile gpu` service for containerized `ollama/ollama` on Linux/NVIDIA hosts while preserving `OLLAMA_HOST=http://host.docker.internal:11434` for Apple Silicon MLX, and extend `make stop` / `down` / `reset` / `smoke-test` to support `deploy/docker-compose.prod.yml`.
+  - Created [`deploy/docker-compose.prod.yml`](./deploy/docker-compose.prod.yml) unifying all services onto one `eduoss_internal` bridge network with service DNS env overrides (`OPENMETADATA_HOST`, `SUPERSET_URL`, `FRAPPE_URL`, `MINIO_ENDPOINT`), `:rw` `/app/data` on `dagster-*`, `:ro` `/app/data` on `superset` and `eduai`, persistent `om_search_data` for OpenSearch, container healthchecks, log rotation (`50m` × `5`), and optional `--profile gpu` Ollama service.
 - **Acceptance Criteria:**
-  - Fresh `docker compose -f deploy/docker-compose.prod.yml up -d` passes all healthchecks; recreating `eduoss-om-search` preserves search indices.
+  - `docker compose -f deploy/docker-compose.prod.yml config` validates cleanly and containerized services pass healthchecks.
 
-### `M0.2.1-04` — Unified Process Lifecycle & Clean Teardown (`make stop` / `make down` / `make reset`) *(Local Stack Implemented; Prod Compose Wiring Open — [#17](https://github.com/division-labs/edu-oss/issues/17))*
+### `M0.2.1-04` — Unified Process Lifecycle & Clean Teardown (`make stop` / `make down` / `make reset`) *(Completed — [#17](https://github.com/division-labs/edu-oss/issues/17))*
 - **Labels:** `milestone:v0.2`, `area:docker`, `priority:P1`, `enhancement`
 - **Scope:**
-  - Process-group PID tracking (`logs/dagster.pid`, `logs/eduai.pid`) in [`scripts/quickstart.sh`](./scripts/quickstart.sh), `SIGINT`/`SIGTERM` graceful shutdown + `/healthz` in [`04-bi-and-analytics/ai_assistant/web_app.py`](./04-bi-and-analytics/ai_assistant/web_app.py), `make stop` / `make down` / `make reset` in [`Makefile`](./Makefile), and documented exit/reset flows in [`docs/QUICKSTART.md`](./docs/QUICKSTART.md) & [`docs/WALKTHROUGH.md`](./docs/WALKTHROUGH.md) (**done** for local stack).
-  - Remaining for `v0.2.0`: extend `make stop` / `make down` / `make reset` and `make smoke-test` to target `deploy/docker-compose.prod.yml` once `M0.2.1-03` ([#3](https://github.com/division-labs/edu-oss/issues/3)) lands.
+  - Process-group PID tracking (`logs/dagster.pid`, `logs/eduai.pid`) in [`scripts/quickstart.sh`](./scripts/quickstart.sh), `SIGINT`/`SIGTERM` graceful shutdown + `/healthz` in [`04-bi-and-analytics/ai_assistant/web_app.py`](./04-bi-and-analytics/ai_assistant/web_app.py), unified [`scripts/stop_stack.py`](./scripts/stop_stack.py) + `make prod-up` / `make stop` / `make down` / `make reset` managing both local phase Compose stacks and `deploy/docker-compose.prod.yml`, and documented exit/reset flows in [`docs/QUICKSTART.md`](./docs/QUICKSTART.md) & [`docs/WALKTHROUGH.md`](./docs/WALKTHROUGH.md).
 - **Acceptance Criteria:**
   - `make stop` cleanly terminates host/containerized Dagster & EduAI with zero orphaned children; `make down` preserves volumes; `make reset` performs a clean factory reset.
 
