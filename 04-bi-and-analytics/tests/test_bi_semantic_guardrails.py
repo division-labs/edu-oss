@@ -592,6 +592,29 @@ def test_superset_compose_persists_home_and_bootstraps_when_missing(monkeypatch:
     assert any("bootstrap_superset.py" in " ".join(c) for c in cmds)
 
 
+def test_eduai_resolves_installed_gemma_model_fallback(monkeypatch: object) -> None:
+    import runpy
+    from types import SimpleNamespace
+
+    mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/ai_assistant/eduai_engine.py"))
+    monkeypatch.setattr(  # type: ignore[attr-defined]
+        mod["requests"],
+        "get",
+        lambda *a, **kw: SimpleNamespace(
+            ok=True,
+            json=lambda: {
+                "models": [
+                    {"name": "embeddinggemma-2:740m-mxfp8"},
+                    {"name": "gemma4:e4b"},
+                    {"name": "gemma4:26b-a4b-it-q8_0"},
+                ]
+            },
+        ),
+    )
+    assert mod["resolve_ollama_model"]("gemma4:26b") == "gemma4:26b-a4b-it-q8_0"
+    assert mod["resolve_ollama_model"]("gemma4:e4b") == "gemma4:e4b"
+
+
 def test_eduai_escalate_routes_to_frappe_and_superset(monkeypatch: object) -> None:
     import io
     import sys
