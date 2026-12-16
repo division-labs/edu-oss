@@ -91,6 +91,17 @@ def test_eduai_role_scoped_ledger_and_audit(tmp_path: Path, monkeypatch: object)
     assert len(audit.read_text(encoding="utf-8").splitlines()) == 23
 
 
+def test_live_e2e_stage_harness_payloads() -> None:
+    import runpy
+
+    mod = runpy.run_path(str(REPO_ROOT / "scripts/verify_stage_e2e.py"))
+    for stage in ("baseline", "m0.2.1", "m0.2.2", "m0.2.3", "m0.2.4", "m0.2.5"):
+        payload = mod["build_stage_payloads"](stage, "TEST")
+        assert payload["stage"] == stage
+        assert "sem_enrollment_kpis" in str(payload["sql"])
+        assert "sis_person_identity" in str(payload["blocked_prompt"])
+
+
 def test_eduai_escalate_routes_to_frappe_and_superset(monkeypatch: object) -> None:
     import io
     import sys
