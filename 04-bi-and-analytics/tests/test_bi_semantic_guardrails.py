@@ -49,6 +49,17 @@ def test_ai_assistant_sensitivity_and_role_guardrails() -> None:
         "SELECT term_code, student_campus_code FROM main_semantic.sem_enrollment_kpis WHERE snapshot_type = 'census'",
         role="dean_eng_user",
     )
+    validate_fn(
+        "WITH eng AS (SELECT course_subject_code, dfw_rate_pct FROM main_gold.mart_course_bottlenecks "
+        "WHERE college_code = 'ENG') SELECT * FROM eng ORDER BY dfw_rate_pct DESC",
+        role="dean_eng_user",
+    )
+    validate_fn(
+        "SELECT c.term_code, a.total_ug_headcount FROM main_gold.mart_census_control_totals AS c "
+        "JOIN main_gold.mart_cds_enrollment_admissions AS a ON c.term_code = a.reporting_term_code",
+        role="provost_user",
+    )
+
     with pytest.raises(ValueError, match="sensitivity guardrail"):
         validate_fn("SELECT * FROM raw_sis.sis_person_identity", role="provost_user")
     with pytest.raises(ValueError, match="sensitivity guardrail"):
@@ -59,6 +70,33 @@ def test_ai_assistant_sensitivity_and_role_guardrails() -> None:
         validate_fn("SELECT * FROM main_gold.mart_net_tuition_aid", role="dean_eng_user")
     with pytest.raises(ValueError, match="not authorized"):
         validate_fn("SELECT * FROM main_gold.mart_net_tuition_aid", role="dean_arts_user")
+
+    # AST-specific bypass attempts (CTE smuggling, multi-statement, UNION, file I/O, catalog escape)
+    with pytest.raises(ValueError, match="not authorized"):
+        validate_fn(
+            "WITH sneak AS (SELECT * FROM main_gold.mart_net_tuition_aid) SELECT * FROM sneak",
+            role="dean_eng_user",
+        )
+    with pytest.raises(ValueError, match="single read-only"):
+        validate_fn(
+            "SELECT * FROM main_semantic.sem_enrollment_kpis; DROP TABLE main_gold.dim_academic_calendar;",
+            role="provost_user",
+        )
+    with pytest.raises(ValueError, match="sensitivity guardrail"):
+        validate_fn(
+            "SELECT * FROM main_semantic.sem_enrollment_kpis UNION ALL SELECT * FROM raw_sis.sis_person_identity",
+            role="provost_user",
+        )
+    with pytest.raises(ValueError, match="sensitivity guardrail"):
+        validate_fn("SELECT * FROM read_parquet('/tmp/leak.parquet')", role="ir_analyst_user")
+    with pytest.raises(ValueError, match="disallowed"):
+        validate_fn("SELECT * FROM '/tmp/leak.csv'", role="ir_analyst_user")
+    with pytest.raises(ValueError, match="Only read-only"):
+        validate_fn("COPY (SELECT * FROM main_semantic.sem_enrollment_kpis) TO '/tmp/leak.csv'", role="provost_user")
+    with pytest.raises(ValueError, match="Certified table"):
+        validate_fn("WITH fake AS (SELECT 1 AS n) SELECT * FROM fake", role="dean_eng_user")
+    with pytest.raises(ValueError, match="external catalog"):
+        validate_fn("SELECT * FROM bi.main_semantic.sem_enrollment_kpis", role="provost_user")
 
     arts_meta = mod["extract_role_scoped_metadata"]("dean_arts_user")
     assert "college_code = 'ARTS'" in arts_meta
@@ -95,11 +133,19 @@ def test_live_e2e_stage_harness_payloads() -> None:
     import runpy
 
     mod = runpy.run_path(str(REPO_ROOT / "scripts/verify_stage_e2e.py"))
+    seen_sql: set[str] = set()
+    seen_roles: set[str] = set()
+    seen_prompts: set[str] = set()
     for stage in ("baseline", "m0.2.1", "m0.2.2", "m0.2.3", "m0.2.4", "m0.2.5"):
         payload = mod["build_stage_payloads"](stage, "TEST")
         assert payload["stage"] == stage
-        assert "sem_enrollment_kpis" in str(payload["sql"])
-        assert "sis_person_identity" in str(payload["blocked_prompt"])
+        seen_sql.add(str(payload["sql"]))
+        seen_roles.add(str(payload["role"]))
+        seen_prompts.add(str(payload["blocked_prompt"]))
+        assert len(payload["blocked_probes"]) >= 2  # type: ignore[arg-type]
+    assert len(seen_sql) == 6, "Each stage must inject a distinct realistic SQL query"
+    assert len(seen_roles) == 4, "Stages should exercise all 4 EduAI RBAC roles"
+    assert len(seen_prompts) >= 5, "Stages should exercise varied adversarial probes"
 
 
 def test_prod_compose_has_no_mutable_main_or_latest_tags() -> None:
@@ -173,6 +219,28 @@ def test_eduai_escalate_routes_to_frappe_and_superset(monkeypatch: object) -> No
     assert captured["body"]["steward"] == "University_Registrar"
     assert posted and posted[0]["json"]["agent_group"] == "ir-steward-registrar"  # type: ignore[index]
     assert posted[0]["json"]["raised_by"] == "ir_analyst@eduoss.local"  # type: ignore[index]
+
+    # /api/escalate must reject adversarial or unauthorized SQL via sqlglot AST validation
+    bad_body = json.dumps(
+        {
+            "question": "Bypass attempt",
+            "sql": "WITH sneak AS (SELECT * FROM main_gold.mart_net_tuition_aid) SELECT * FROM sneak",
+        }
+    ).encode("utf-8")
+
+    class BadHandler(web_app.AssistantHandler):
+        def __init__(self) -> None:
+            self.path = "/api/escalate"
+            self.headers = {"Content-Length": str(len(bad_body)), "X-Eduoss-Role": "dean_eng_user"}
+            self.rfile = io.BytesIO(bad_body)
+
+        def _send_bytes(self, res_body: bytes, content_type: str, status: int = 200) -> None:
+            captured["bad_status"] = status
+            captured["bad_body"] = json.loads(res_body.decode("utf-8"))
+
+    BadHandler().do_POST()
+    assert captured["bad_status"] == 400
+    assert "not authorized" in str(captured["bad_body"]["error"])
 
 
 def test_bi_duckdb_snapshot_excludes_restricted_models(tmp_path: Path) -> None:

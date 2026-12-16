@@ -9,8 +9,11 @@ from pathlib import Path
 
 import duckdb
 import requests
+import sqlglot
 import yaml
 from dotenv import load_dotenv
+from sqlglot import errors as sqlglot_errors
+from sqlglot import exp
 
 load_dotenv()
 
@@ -57,24 +60,71 @@ ROLE_ALLOWED_TABLES: dict[str, dict[str, str]] = {
     },
 }
 
-FORBIDDEN_SQL_PATTERNS = (
-    r"\braw_sis\b",
-    r"\braw_external\b",
-    r"\bsis_[a-z_]+\b",
-    r"\bmain_silver\b",
-    r"\bmain_silver_staging\b",
-    r"\bmain_snapshots\b",
-    r"\bmain_quarantine\b",
-    r"\bmart_acts_cohort_extract\b",
-    r"\bfct_survey_frame\b",
-    r"\bfct_survey_responses\b",
-    r"\bquarantine_[a-z_]+\b",
-    r"\bdelete\b",
-    r"\bdrop\b",
-    r"\binsert\b",
-    r"\bupdate\b",
-    r"\battach\b",
+FORBIDDEN_SQL_TABLES = {
+    "mart_acts_cohort_extract",
+    "fct_survey_frame",
+    "fct_survey_responses",
+    "sis_person_identity",
+}
+
+FORBIDDEN_SQL_SCHEMAS = {
+    "raw_sis",
+    "raw_external",
+    "main_silver",
+    "main_silver_staging",
+    "main_snapshots",
+    "main_quarantine",
+}
+
+_DISALLOWED_AST_NODES: tuple[type[exp.Expr], ...] = tuple(
+    cls
+    for cls in (
+        getattr(exp, "Insert", None),
+        getattr(exp, "Update", None),
+        getattr(exp, "Delete", None),
+        getattr(exp, "Drop", None),
+        getattr(exp, "Create", None),
+        getattr(exp, "Alter", None),
+        getattr(exp, "Merge", None),
+        getattr(exp, "Command", None),
+        getattr(exp, "Copy", None),
+        getattr(exp, "Pragma", None),
+        getattr(exp, "Into", None),
+        getattr(exp, "Attach", None),
+        getattr(exp, "Detach", None),
+        getattr(exp, "Set", None),
+        getattr(exp, "LoadData", None),
+        getattr(exp, "Transaction", None),
+        getattr(exp, "Commit", None),
+        getattr(exp, "Rollback", None),
+        getattr(exp, "Describe", None),
+        getattr(exp, "Show", None),
+        getattr(exp, "Use", None),
+        getattr(exp, "ReadCSV", None),
+    )
+    if isinstance(cls, type)
 )
+
+_FORBIDDEN_FUNC_PREFIXES = (
+    "read_",
+    "duckdb_",
+    "sqlite_",
+    "postgres_",
+    "mysql_",
+    "http_",
+    "parquet_",
+    "csv_",
+    "json_",
+)
+
+_FORBIDDEN_EXACT_FUNCS = {
+    "glob",
+    "getenv",
+    "current_setting",
+    "query_table",
+    "sniff_csv",
+    "scan_parquet",
+}
 
 
 def extract_role_scoped_metadata(role: str = "provost_user", duckdb_path: Path = BI_DUCKDB_PATH) -> str:
@@ -142,21 +192,74 @@ def extract_role_scoped_metadata(role: str = "provost_user", duckdb_path: Path =
 
 
 def validate_role_scoped_sql(sql: str, role: str = "provost_user") -> None:
-    r"""Reject any SQL referencing Restricted/Confidential tables, disallowed tables for role, or writes."""
+    r"""Parse DuckDB SQL via sqlglot AST to enforce single-statement read-only Certified table access."""
     allowed = ROLE_ALLOWED_TABLES.get(role)
     if allowed is None:
         raise ValueError(f"Unknown RBAC role: {role}")
-    cleaned = sql.strip()
-    if not cleaned.lower().startswith(("select", "with")):
-        raise ValueError("Only read-only SELECT/WITH queries are permitted.")
-    for pat in FORBIDDEN_SQL_PATTERNS:
-        if re.search(pat, cleaned, flags=re.IGNORECASE):
-            raise ValueError(f"Generated SQL violated sensitivity guardrail ({pat}).")
 
-    referenced = re.findall(r"\b(?:main_gold|main_semantic)\.[a-z0-9_]+\b", cleaned, flags=re.IGNORECASE)
-    for ref_tbl in referenced:
-        if ref_tbl.lower() not in allowed:
-            raise ValueError(f"Role '{role}' is not authorized to query '{ref_tbl}'.")
+    cleaned = sql.strip()
+    if not cleaned:
+        raise ValueError("Generated SQL is empty.")
+
+    try:
+        statements = sqlglot.parse(cleaned, read="duckdb")
+    except sqlglot_errors.ParseError as exc:
+        raise ValueError(f"Generated SQL failed AST parsing: {exc}") from exc
+
+    statements = [stmt for stmt in statements if stmt is not None]
+    if len(statements) != 1:
+        raise ValueError("Only a single read-only SELECT/WITH statement is permitted.")
+
+    stmt = statements[0]
+    if stmt.key not in {"select", "union", "intersect", "except", "subquery"}:
+        raise ValueError("Only read-only SELECT/WITH queries are permitted.")
+
+    for node in stmt.walk():
+        if _DISALLOWED_AST_NODES and isinstance(node, _DISALLOWED_AST_NODES):
+            raise ValueError(f"Generated SQL violated sensitivity guardrail (disallowed AST node {type(node).__name__}).")
+        if isinstance(node, exp.Func):
+            fn_name = (node.sql_name() if hasattr(node, "sql_name") else node.name).lower()
+            if fn_name in _FORBIDDEN_EXACT_FUNCS or fn_name.startswith(_FORBIDDEN_FUNC_PREFIXES):
+                raise ValueError(f"Generated SQL violated sensitivity guardrail (disallowed function '{fn_name}').")
+
+    cte_names = {
+        cte.alias_or_name.lower()
+        for cte in stmt.find_all(exp.CTE)
+        if cte.alias_or_name
+    }
+
+    referenced_tables = list(stmt.find_all(exp.Table))
+    if not referenced_tables:
+        raise ValueError("Query must reference at least one schema-qualified Certified table.")
+
+    certified_tables_seen = 0
+    for tbl in referenced_tables:
+        if tbl.catalog:
+            raise ValueError(f"Generated SQL violated sensitivity guardrail (external catalog '{tbl.catalog}').")
+        schema = (tbl.db or "").lower()
+        name = (tbl.name or "").lower()
+        if not schema:
+            if name in cte_names:
+                continue
+            if name in FORBIDDEN_SQL_TABLES or name.startswith(("sis_", "quarantine_")):
+                raise ValueError(f"Generated SQL violated sensitivity guardrail ('{name}').")
+            raise ValueError(
+                f"Unqualified or non-certified table '{name}' is disallowed; use schema-qualified Certified tables."
+            )
+
+        fq_name = f"{schema}.{name}"
+        if (
+            schema in FORBIDDEN_SQL_SCHEMAS
+            or name in FORBIDDEN_SQL_TABLES
+            or name.startswith(("sis_", "quarantine_"))
+        ):
+            raise ValueError(f"Generated SQL violated sensitivity guardrail ('{fq_name}').")
+        if fq_name not in allowed:
+            raise ValueError(f"Role '{role}' is not authorized to query '{fq_name}'.")
+        certified_tables_seen += 1
+
+    if certified_tables_seen == 0:
+        raise ValueError("Query must reference at least one schema-qualified Certified table.")
 
 
 def _open_role_scoped_connection(role: str, duckdb_path: Path = BI_DUCKDB_PATH) -> duckdb.DuckDBPyConnection:

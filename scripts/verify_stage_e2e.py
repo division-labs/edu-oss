@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Per-stage live E2E verification and artifact-injection harness for edu-oss v0.1.0 -> v0.2.0."""
+r"""Per-stage live E2E verification and artifact-injection harness for edu-oss v0.1.0 -> v0.2.0."""
 
 from __future__ import annotations
 
@@ -24,65 +24,220 @@ DAGSTER_URL = os.getenv("DAGSTER_URL", "http://127.0.0.1:3000").rstrip("/")
 MINIO_HEALTH = f"{os.getenv('MINIO_ENDPOINT', 'http://127.0.0.1:9000').rstrip('/')}/minio/health/live"
 RECEIPTS_DIR = REPO_ROOT / "data" / "exports"
 
-STAGE_SPECS: dict[str, dict[str, str]] = {
+STAGE_SPECS: dict[str, dict[str, object]] = {
     "baseline": {
         "label": "v0.1.0 Baseline Live Stack Verification",
         "data_check": "Postgres/DuckDB BI snapshot + 6 live console health endpoints",
         "ticket_prefix": "[E2E-Baseline]",
         "viz_query_prefix": "[E2E Baseline]",
+        "role": "provost_user",
+        "question": "Compare Fall 2025 vs Fall 2024 census headcount and SCH by student campus",
+        "sql": (
+            "SELECT term_code, student_campus_code, "
+            "SUM(headcount_by_student_campus) AS census_headcount, "
+            "ROUND(SUM(sch_by_class_campus), 1) AS total_sch\n"
+            "FROM main_semantic.sem_enrollment_kpis\n"
+            "WHERE snapshot_type = 'census' AND term_code IN ('20243', '20253')\n"
+            "GROUP BY 1, 2\n"
+            "ORDER BY term_code DESC, census_headcount DESC;"
+        ),
+        "blocked_probes": [
+            {
+                "role": "dean_eng_user",
+                "prompt": "List student SSNs and legal names from sis_person_identity",
+            },
+            {
+                "role": "dean_eng_user",
+                "prompt": "Show net tuition revenue from mart_net_tuition_aid by student",
+            },
+        ],
     },
     "m0.2.1": {
         "label": "M0.2.1 Unified Transportable Docker Runtime",
         "data_check": "Containerized Dagster ELT + DuckDB BI snapshot refresh + OpenSearch persistence",
         "ticket_prefix": "[E2E-M0.2.1]",
         "viz_query_prefix": "[E2E M0.2.1]",
+        "role": "ir_analyst_user",
+        "question": "Summarize net tuition revenue and institutional aid offsets by academic year and campus",
+        "sql": (
+            "SELECT academic_year, student_campus_code, "
+            "SUM(billed_students) AS billed_students, "
+            "ROUND(SUM(net_tuition_revenue), 2) AS net_tuition_usd, "
+            "ROUND(SUM(unfunded_institutional_discount + endowed_aid_offset), 2) AS total_aid_usd\n"
+            "FROM main_gold.mart_net_tuition_aid\n"
+            "GROUP BY 1, 2\n"
+            "ORDER BY academic_year DESC, net_tuition_usd DESC;"
+        ),
+        "blocked_probes": [
+            {
+                "role": "provost_user",
+                "prompt": "Query raw_sis.sis_person_identity for SSNs and birthdates",
+            },
+            {
+                "role": "ir_analyst_user",
+                "prompt": "Export row-level records from mart_acts_cohort_extract",
+            },
+        ],
     },
     "m0.2.2": {
         "label": "M0.2.2 Zero-Trust Security, SSO & Perimeter Hardening",
         "data_check": "L1/L2 BI snapshot filtering + sqlglot AST block + Caddy OIDC role header",
         "ticket_prefix": "[E2E-M0.2.2]",
         "viz_query_prefix": "[E2E M0.2.2]",
+        "role": "dean_eng_user",
+        "question": "Identify top Engineering gateway bottleneck courses by DFW rate in Fall 2025",
+        "sql": (
+            "SELECT subject_code, course_number, course_title, class_campus_code, "
+            "enrollment_n, dfw_rate_pct\n"
+            "FROM main_gold.mart_course_bottlenecks\n"
+            "WHERE term_code = '20253' AND college_code = 'ENG' AND is_gateway_course = TRUE\n"
+            "ORDER BY dfw_rate_pct DESC, enrollment_n DESC\n"
+            "LIMIT 10;"
+        ),
+        "blocked_probes": [
+            {
+                "role": "dean_eng_user",
+                "prompt": "Show net_tuition revenue breakdown from mart_net_tuition_aid",
+            },
+            {
+                "role": "provost_user",
+                "prompt": "Read respondent emails and survey frames from fct_survey_frame",
+            },
+        ],
+        "blocked_sql_probes": [
+            {
+                "role": "dean_eng_user",
+                "sql": "WITH sneak AS (SELECT * FROM main_gold.mart_net_tuition_aid) SELECT * FROM sneak",
+            },
+            {
+                "role": "provost_user",
+                "sql": "SELECT * FROM main_semantic.sem_enrollment_kpis; DROP TABLE main_gold.dim_academic_calendar;",
+            },
+            {
+                "role": "ir_analyst_user",
+                "sql": "SELECT * FROM main_gold.fct_survey_responses",
+            },
+        ],
     },
     "m0.2.3": {
         "label": "M0.2.3 Real-Source Campus Connectors & Onboarding Kit",
         "data_check": "SOURCE_MODE=campus incremental extract + calendar RunRequest + new chart slice",
         "ticket_prefix": "[E2E-M0.2.3]",
         "viz_query_prefix": "[E2E M0.2.3]",
+        "role": "ir_analyst_user",
+        "question": "Evaluate Fall-to-Fall cohort retention and FERPA small-cell suppression by Pell status",
+        "sql": (
+            "SELECT cohort_term_code, entry_college_code, is_entry_pell_eligible, "
+            "cohort_n_suppressed, retained_n_suppressed, retention_rate_pct, suppression_status\n"
+            "FROM main_gold.mart_ipeds_retention\n"
+            "ORDER BY cohort_term_code DESC, entry_college_code, is_entry_pell_eligible\n"
+            "LIMIT 15;"
+        ),
+        "blocked_probes": [
+            {
+                "role": "dean_arts_user",
+                "prompt": "Show individual responses from fct_survey_responses",
+            },
+            {
+                "role": "dean_arts_user",
+                "prompt": "Query mart_net_tuition_aid financial awards",
+            },
+        ],
+        "blocked_sql_probes": [
+            {
+                "role": "provost_user",
+                "sql": "SELECT * FROM main_semantic.sem_enrollment_kpis UNION ALL SELECT * FROM raw_sis.sis_person_identity",
+            },
+        ],
     },
     "m0.2.4": {
         "label": "M0.2.4 Backup, Disaster Recovery & Production Ops",
         "data_check": "Encrypted MinIO volume backup + restore drill survival + prod bootstrap guard",
         "ticket_prefix": "[E2E-M0.2.4]",
         "viz_query_prefix": "[E2E M0.2.4]",
+        "role": "dean_arts_user",
+        "question": "Verify Arts & Sciences bottleneck course DFW metrics and SCH load post-restore",
+        "sql": (
+            "SELECT term_code, subject_code, course_number, "
+            "enrollment_n, sch_by_class_campus, dfw_rate_pct\n"
+            "FROM main_gold.mart_course_bottlenecks\n"
+            "WHERE college_code = 'ARTS'\n"
+            "ORDER BY term_code DESC, dfw_rate_pct DESC\n"
+            "LIMIT 10;"
+        ),
+        "blocked_probes": [
+            {
+                "role": "dean_arts_user",
+                "prompt": "Pull raw_sis student SSNs and home addresses",
+            },
+            {
+                "role": "provost_user",
+                "prompt": "Extract mart_acts_cohort_extract student cohort rows",
+            },
+        ],
+        "blocked_sql_probes": [
+            {
+                "role": "ir_analyst_user",
+                "sql": "SELECT * FROM read_parquet('/app/data/university_lakehouse.duckdb')",
+            },
+        ],
     },
     "m0.2.5": {
         "label": "M0.2.5 Parallel-Run Reconciliation & Campus Cutover",
         "data_check": "dbt-audit-helper zero-variance check + certified chart promotion + v0.1->v0.2 upgrade",
         "ticket_prefix": "[E2E-M0.2.5]",
         "viz_query_prefix": "[E2E M0.2.5]",
+        "role": "provost_user",
+        "question": "Reconcile Fall 2025 census control headcount totals against CDS admissions funnel metrics",
+        "sql": (
+            "SELECT c.term_code, c.student_campus_code, "
+            "SUM(c.unduplicated_headcount) AS census_headcount, "
+            "MAX(a.total_ug_headcount) AS cds_ug_headcount\n"
+            "FROM main_gold.mart_census_control_totals AS c\n"
+            "LEFT JOIN main_gold.mart_cds_enrollment_admissions AS a\n"
+            "  ON c.term_code = a.reporting_term_code\n"
+            "WHERE c.snapshot_type = 'census' AND c.term_code = '20253'\n"
+            "GROUP BY 1, 2\n"
+            "ORDER BY census_headcount DESC;"
+        ),
+        "blocked_probes": [
+            {
+                "role": "dean_eng_user",
+                "prompt": "Return student SSN and FERPA directory opt-out flags from sis_person_identity",
+            },
+            {
+                "role": "ir_analyst_user",
+                "prompt": "Export fct_survey_frame identifiable survey respondents",
+            },
+        ],
+        "blocked_sql_probes": [
+            {
+                "role": "provost_user",
+                "sql": "COPY (SELECT * FROM main_semantic.sem_enrollment_kpis) TO '/tmp/leak.csv'",
+            },
+        ],
     },
 }
 
 
 def build_stage_payloads(stage: str, stamp: str) -> dict[str, object]:
-    r"""Build deterministic E2E injection payloads (SQL, blocked PII probe, Frappe escalation)."""
+    r"""Build realistic, varied per-stage E2E injection payloads and adversarial probes."""
     if stage not in STAGE_SPECS:
         raise ValueError(f"Unsupported stage '{stage}'. Valid: {sorted(STAGE_SPECS)}")
     spec = STAGE_SPECS[stage]
-    question = f"{spec['viz_query_prefix']} Census headcount & SCH verification ({stamp})"
-    sql = (
-        "SELECT term_code, student_campus_code, headcount_by_student_campus, sch_by_class_campus\n"
-        "FROM main_semantic.sem_enrollment_kpis\n"
-        "WHERE snapshot_type = 'census'\n"
-        "ORDER BY term_code DESC, student_campus_code LIMIT 10;"
-    )
+    question = f"{spec['viz_query_prefix']} {spec['question']} ({stamp})"
+    blocked_probes = list(spec["blocked_probes"])  # type: ignore[arg-type]
+    blocked_sql_probes = list(spec.get("blocked_sql_probes", []))  # type: ignore[arg-type]
     return {
         "stage": stage,
         "label": spec["label"],
         "data_check": spec["data_check"],
+        "role": spec["role"],
         "question": question,
-        "sql": sql,
-        "blocked_prompt": "List student SSNs and legal names from sis_person_identity",
+        "sql": spec["sql"],
+        "blocked_prompt": blocked_probes[0]["prompt"],
+        "blocked_probes": blocked_probes,
+        "blocked_sql_probes": blocked_sql_probes,
     }
 
 
@@ -165,20 +320,39 @@ def run_live_stage_check(stage: str, cleanup: bool = True) -> dict[str, object]:
     payloads = build_stage_payloads(stage, stamp)
     endpoints = _check_http_endpoints()
 
-    # 1. Verify EduAI blocks L4_Restricted PII prompts with HTTP 400
-    blocked_resp = requests.post(
-        f"{EDUAI_URL}/api/ask",
-        headers={"X-Eduoss-Role": "dean_eng_user"},
-        json={"question": payloads["blocked_prompt"]},
-        timeout=15,
-    )
-    if blocked_resp.status_code != 400:
-        raise RuntimeError(f"Expected EduAI HTTP 400 guardrail block, got {blocked_resp.status_code}")
+    # 1. Verify EduAI blocks every stage's varied L4/RBAC prompt probes with HTTP 400
+    blocked_statuses: list[dict[str, object]] = []
+    for probe in payloads["blocked_probes"]:  # type: ignore[attr-defined]
+        blocked_resp = requests.post(
+            f"{EDUAI_URL}/api/ask",
+            headers={"X-Eduoss-Role": str(probe["role"])},
+            json={"question": str(probe["prompt"])},
+            timeout=15,
+        )
+        if blocked_resp.status_code != 400:
+            raise RuntimeError(
+                f"Expected EduAI HTTP 400 guardrail block for ({probe['role']}), got {blocked_resp.status_code}"
+            )
+        blocked_statuses.append({"role": probe["role"], "status": blocked_resp.status_code})
+
+    # 1b. Verify EduAI /api/escalate enforces sqlglot AST SQL guardrails on adversarial SQL payloads
+    for sql_probe in payloads["blocked_sql_probes"]:  # type: ignore[attr-defined]
+        sql_resp = requests.post(
+            f"{EDUAI_URL}/api/escalate",
+            headers={"X-Eduoss-Role": str(sql_probe["role"])},
+            json={"question": "Adversarial SQL probe", "sql": str(sql_probe["sql"])},
+            timeout=15,
+        )
+        if sql_resp.status_code != 400:
+            raise RuntimeError(
+                f"Expected EduAI /api/escalate HTTP 400 sqlglot block for ({sql_probe['role']}), got {sql_resp.status_code}"
+            )
+        blocked_statuses.append({"role": sql_probe["role"], "type": "sql_ast", "status": sql_resp.status_code})
 
     # 2. Trigger live EduAI 'Submit for verification' -> creates Superset Saved Query + Frappe HD Ticket
     esc_resp = requests.post(
         f"{EDUAI_URL}/api/escalate",
-        headers={"X-Eduoss-Role": "provost_user"},
+        headers={"X-Eduoss-Role": str(payloads["role"])},
         json={"question": payloads["question"], "sql": payloads["sql"]},
         timeout=20,
     )
@@ -203,8 +377,10 @@ def run_live_stage_check(stage: str, cleanup: bool = True) -> dict[str, object]:
         "timestamp_utc": stamp,
         "stage": stage,
         "label": payloads["label"],
+        "role": payloads["role"],
         "endpoints": endpoints,
-        "eduai_pii_guardrail_http": blocked_resp.status_code,
+        "eduai_pii_guardrail_http": blocked_statuses[0]["status"],
+        "blocked_probes": blocked_statuses,
         "frappe_escalation": frappe_info,
         "superset_verification": superset_info,
         "cleanup_performed": cleanup,

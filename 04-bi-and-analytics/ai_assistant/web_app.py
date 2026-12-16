@@ -591,7 +591,9 @@ class AssistantHandler(BaseHTTPRequestHandler):
 
         if self.path == "/api/escalate":
             sql = str(payload.get("sql", ""))
+            mod = runpy.run_path(str(AI_MOD_PATH))
             try:
+                mod["validate_role_scoped_sql"](sql, role=role)
                 superset_url = _create_superset_sandbox_query(role, question, sql)
                 ticket_id, steward = _submit_to_frappe(role, question, sql, superset_url=superset_url)
                 ticket_url = f"{FRAPPE_PUBLIC_URL}/helpdesk/tickets/{ticket_id}"
@@ -604,6 +606,9 @@ class AssistantHandler(BaseHTTPRequestHandler):
                     }
                 ).encode("utf-8")
                 self._send_bytes(out, "application/json")
+            except ValueError as exc:
+                out = json.dumps({"error": str(exc)}).encode("utf-8")
+                self._send_bytes(out, "application/json", HTTPStatus.BAD_REQUEST)
             except requests.RequestException as exc:
                 out = json.dumps({"error": str(exc)}).encode("utf-8")
                 self._send_bytes(out, "application/json", HTTPStatus.BAD_GATEWAY)
