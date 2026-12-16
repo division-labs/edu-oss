@@ -21,10 +21,15 @@ RUN uv pip install --no-cache -e ".[phase1,phase2,phase6]" python-dotenv markdow
 
 COPY . .
 
-RUN mkdir -p /app/.dagster /app/data/exports /app/logs \
+RUN groupadd --gid 10001 eduoss \
+    && useradd --uid 10001 --gid eduoss --create-home --shell /bin/bash eduoss \
+    && mkdir -p /app/.dagster /app/data/exports /app/logs \
     && cd /app/02-elt-and-orchestration/university_analytics \
     && dbt parse --target lint \
-    && chmod +x /app/deploy/entrypoint.sh
+    && chmod +x /app/deploy/entrypoint.sh \
+    && chown -R eduoss:eduoss /app
+
+USER eduoss
 
 EXPOSE 3000 8502
 
