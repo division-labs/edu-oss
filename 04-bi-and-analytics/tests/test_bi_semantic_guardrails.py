@@ -387,6 +387,33 @@ def test_scram_userlist_hashing() -> None:
     assert "My_Strong_Pg_Secret_2026!" not in out
 
 
+def test_compliance_audit_report_summarizes_blocked_pii_and_bi_perimeter(tmp_path: Path, monkeypatch: object) -> None:
+    import runpy
+    import sys
+
+    sys.path.insert(0, str(REPO_ROOT / "04-bi-and-analytics/ai_assistant"))
+    import web_app  # type: ignore[import-not-found]
+
+    ledger = tmp_path / "ai_query_ledger.jsonl"
+    audit = tmp_path / "ai_query_audit.jsonl"
+    monkeypatch.setattr(web_app, "LEDGER_PATH", ledger)  # type: ignore[attr-defined]
+    monkeypatch.setattr(web_app, "AUDIT_PATH", audit)  # type: ignore[attr-defined]
+    web_app._append_ledger({"role": "provost_user", "question": "Fall 2025 headcount", "status": "ok"})
+    web_app._append_ledger({"role": "dean_eng_user", "question": "SSN lookup", "status": "blocked: sensitivity"})
+
+    mod = runpy.run_path(str(REPO_ROOT / "scripts/compliance_audit_report.py"))
+    json_path, md_path, report = mod["generate_compliance_report"](
+        out_dir=tmp_path / "out",
+        audit_path=audit,
+        bi_duckdb_path=tmp_path / "missing_bi.duckdb",
+    )
+    assert json_path.exists() and md_path.exists()
+    assert report["eduai_audit_summary"]["chain_valid"] is True
+    assert report["eduai_audit_summary"]["blocked_total"] == 1
+    assert report["eduai_audit_summary"]["blocked_by_role"] == {"dean_eng_user": 1}
+    assert "Quarterly FERPA & Security Compliance Audit" in md_path.read_text(encoding="utf-8")
+
+
 def test_eduai_escalate_routes_to_frappe_and_superset(monkeypatch: object) -> None:
     import io
     import sys

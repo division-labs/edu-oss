@@ -108,13 +108,13 @@ M0.2.1 (Docker Runtime) ──► M0.2.2 (Zero-Trust, OIDC & BI Filter) ──�
 - **Acceptance Criteria:**
   - Automated `pytest` check (`test_bi_duckdb_snapshot_excludes_restricted_models`) verifies `university_lakehouse_bi.duckdb` contains zero `L3_Confidential` or `L4_Restricted` tables.
 
-### `M0.2.2-02` — Replace Regex-Only SQL Guardrails with `sqlglot` AST Validation
+### `M0.2.2-02` — Replace Regex-Only SQL Guardrails with `sqlglot` AST Validation *(Completed — [#5](https://github.com/division-labs/edu-oss/issues/5))*
 - **Labels:** `milestone:v0.2`, `area:security-sso`, `priority:P1`, `enhancement`
 - **Scope:** Upgrade `validate_role_scoped_sql()` in [`04-bi-and-analytics/ai_assistant/eduai_engine.py`](./04-bi-and-analytics/ai_assistant/eduai_engine.py) using `sqlglot` (already installed via `dbt-core` / `sqlfluff`, DuckDB dialect) to enforce single-statement read-only `SELECT` ASTs and exact allowlisted `Table` nodes instead of relying solely on regex patterns.
 - **Acceptance Criteria:**
   - Guardrail tests reject CTE aliasing tricks, multi-statement injection, DDL/DML, and non-allowlisted schemas/tables.
 
-### `M0.2.2-03` — Wire `caddy` + `oauth2-proxy` Zero-Trust Ingress
+### `M0.2.2-03` — Wire `caddy` + `oauth2-proxy` Zero-Trust Ingress *(Completed — [#6](https://github.com/division-labs/edu-oss/issues/6))*
 - **Labels:** `milestone:v0.2`, `area:security-sso`, `priority:P1`, `enhancement`
 - **Scope:**
   - Promote [`docs/Caddyfile.example`](./docs/Caddyfile.example) to `deploy/Caddyfile` paired with `oauth2-proxy` in `deploy/docker-compose.prod.yml`, exposing **only `:443` (and `:80` → `:443` redirect)** externally and removing direct host port exposures (`:3000`, `:8088`, `:8089`, `:8502`, `:8585`, `:9000/:9001`).
@@ -122,7 +122,7 @@ M0.2.1 (Docker Runtime) ──► M0.2.2 (Zero-Trust, OIDC & BI Filter) ──�
 - **Acceptance Criteria:**
   - Direct unauthenticated requests fail; client-spoofed `X-Eduoss-Role` headers are stripped at ingress.
 
-### `M0.2.2-04` — Native OIDC Configuration & Production Env Preflight (`pydantic`)
+### `M0.2.2-04` — Native OIDC Configuration & Production Env Preflight (`pydantic`) *(Completed — [#7](https://github.com/division-labs/edu-oss/issues/7))*
 - **Labels:** `milestone:v0.2`, `area:security-sso`, `priority:P2`, `enhancement`
 - **Scope:**
   - Add OIDC config templates (`AUTH_TYPE = AUTH_OAUTH`) in [`04-bi-and-analytics/superset/superset_config.py`](./04-bi-and-analytics/superset/superset_config.py), OpenMetadata, and Frappe Helpdesk, gated by `EDUOSS_ENV=production`.
@@ -130,21 +130,21 @@ M0.2.1 (Docker Runtime) ──► M0.2.2 (Zero-Trust, OIDC & BI Filter) ──�
 - **Acceptance Criteria:**
   - `EDUOSS_ENV=production` refuses to boot with `.env.example` placeholder secrets.
 
-### `M0.2.2-05` — Dynamic `manifest.json` `L1_Public` / `L2_Internal` Parity in EduAI
+### `M0.2.2-05` — Dynamic `manifest.json` `L1_Public` / `L2_Internal` Parity in EduAI *(Completed — [#19](https://github.com/division-labs/edu-oss/issues/19))*
 - **Labels:** `milestone:v0.2`, `area:security-sso`, `priority:P1`, `enhancement`
 - **Scope:**
   - Replace hardcoded `ROLE_ALLOWED_TABLES` in [`04-bi-and-analytics/ai_assistant/eduai_engine.py`](./04-bi-and-analytics/ai_assistant/eduai_engine.py) with dynamic `manifest.json` / schema YAML filtering (`meta.sensitivity_level in ("L1_Public", "L2_Internal")`) matching `bootstrap_superset.py` ([#4](https://github.com/division-labs/edu-oss/issues/4)), plus log rotation/retention for `ai_query_audit.jsonl`.
 - **Acceptance Criteria:**
   - Adding `L3_Confidential` or `L4_Restricted` metadata to any dbt model automatically excludes it from both Superset BI snapshots and EduAI without editing Python dicts.
 
-### `M0.2.2-06` — Scoped MinIO IAM Service Accounts, Docker `_FILE` Secrets & DB TLS
+### `M0.2.2-06` — Scoped MinIO IAM Service Accounts, Docker `_FILE` Secrets & DB TLS *(Completed — [#20](https://github.com/division-labs/edu-oss/issues/20))*
 - **Labels:** `milestone:v0.2`, `area:security-sso`, `priority:P2`, `enhancement`
 - **Scope:**
   - Replace shared `minioadmin` root usage in `dlt`, export, and backup jobs with scoped MinIO service accounts (`bronze-writer`, `gold-reader`, `backup-writer`), support Docker `_FILE` secret mounts, and enforce Postgres/PgBouncer internal TLS (`sslmode=require`) + hardened `userlist.txt`.
 - **Acceptance Criteria:**
   - Pipeline jobs operate with least-privilege bucket policies and zero root S3 credentials.
 
-### `M0.2.2-07` — Automated Quarterly FERPA, `pgaudit` & Sandbox Compliance Audit Report
+### `M0.2.2-07` — Automated Quarterly FERPA, `pgaudit` & Sandbox Compliance Audit Report *(Completed — [#21](https://github.com/division-labs/edu-oss/issues/21))*
 - **Labels:** `milestone:v0.2`, `area:security-sso`, `priority:P2`, `enhancement`
 - **Scope:**
   - Implement `scripts/compliance_audit_report.py` (CLI + quarterly Dagster asset) summarizing PostgreSQL `pg_roles` privileges, `pgaudit` DDL/role activity, 90-day stale Superset Sandboxes, and blocked EduAI PII attempts per [`03-data-governance/Data-Governance-Charter-and-FERPA-Policy.md`](./03-data-governance/Data-Governance-Charter-and-FERPA-Policy.md).

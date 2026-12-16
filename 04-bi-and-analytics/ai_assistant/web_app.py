@@ -120,6 +120,7 @@ def verify_audit_chain(audit_path: Path = AUDIT_PATH) -> tuple[bool, int]:
         return True, 0
 
     expected_prev = "GENESIS"
+    chain_started = False
     count = 0
     for fpath in files:
         for ln in fpath.read_text(encoding="utf-8").splitlines():
@@ -129,6 +130,12 @@ def verify_audit_chain(audit_path: Path = AUDIT_PATH) -> tuple[bool, int]:
                 rec = dict(json.loads(ln))
             except json.JSONDecodeError:
                 return False, count
+            if "entry_sha256" not in rec and "prev_sha256" not in rec:
+                if chain_started:
+                    return False, count
+                count += 1
+                continue
+            chain_started = True
             sig = rec.pop("entry_sha256", None)
             if rec.get("prev_sha256") != expected_prev:
                 return False, count
