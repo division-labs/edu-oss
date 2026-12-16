@@ -26,6 +26,7 @@ DATA_CACHE_CONFIG = {
 
 PUBLIC_ROLE_LIKE = None
 ENABLE_PROXY_FIX = True
+FAB_ADD_SECURITY_API = True
 
 EDUOSS_ENV = os.getenv("EDUOSS_ENV", "dev").strip().lower()
 OIDC_ISSUER_URL = os.getenv("OIDC_ISSUER_URL", "").rstrip("/")

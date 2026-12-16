@@ -27,8 +27,12 @@ services:
     volumes:
       - ./superset_config.py:/app/pythonpath/superset_config.py:ro
       - ../../data:/app/data:ro
+      - superset_home:/app/superset_home
     networks:
       - eduoss_bi_net
+
+volumes:
+  superset_home:
 
 networks:
   eduoss_bi_net:

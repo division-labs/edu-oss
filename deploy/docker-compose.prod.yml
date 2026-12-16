@@ -243,6 +243,7 @@ services:
     volumes:
       - ../04-bi-and-analytics/superset/superset_config.py:/app/pythonpath/superset_config.py:ro
       - ../data:/app/data:ro
+      - superset_home:/app/superset_home
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8088/health >/dev/null || exit 1"]
       interval: 15s
@@ -614,6 +615,7 @@ volumes:
   ollama_models:
   caddy_data:
   caddy_config:
+  superset_home:
 
 networks:
   eduoss_internal:

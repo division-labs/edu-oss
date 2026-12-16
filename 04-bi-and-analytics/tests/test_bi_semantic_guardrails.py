@@ -541,6 +541,57 @@ def test_openmetadata_compose_persists_opensearch_and_reindexes(monkeypatch: obj
     assert any("SearchIndexingApplication" in u for u in triggered)
 
 
+def test_superset_compose_persists_home_and_bootstraps_when_missing(monkeypatch: object) -> None:
+    import runpy
+    from types import SimpleNamespace
+
+    import yaml
+
+    for compose_rel in (
+        "04-bi-and-analytics/superset/docker-compose.superset.yml",
+        "deploy/docker-compose.prod.yml",
+    ):
+        doc = yaml.safe_load((REPO_ROOT / compose_rel).read_text(encoding="utf-8"))
+        vols = doc["services"]["superset"].get("volumes", [])
+        assert any("/app/superset_home" in str(v) for v in vols), (
+            f"{compose_rel} must persist /app/superset_home"
+        )
+        assert "superset_home" in doc.get("volumes", {})
+
+    mod = runpy.run_path(str(REPO_ROOT / "scripts/start_stack.py"))
+
+    # Skips bootstrap when login succeeds and duckdb_engine is installed
+    monkeypatch.setattr(  # type: ignore[attr-defined]
+        mod["requests"],
+        "post",
+        lambda *a, **kw: SimpleNamespace(ok=True, json=lambda: {"access_token": "jwt"}),
+    )
+    monkeypatch.setattr(  # type: ignore[attr-defined]
+        mod["subprocess"],
+        "run",
+        lambda *a, **kw: SimpleNamespace(returncode=0),
+    )
+    assert mod["ensure_superset_bootstrapped"]({}) is False
+
+    # Bootstraps when login fails
+    cmds: list[list[str]] = []
+    monkeypatch.setattr(  # type: ignore[attr-defined]
+        mod["requests"],
+        "post",
+        lambda *a, **kw: SimpleNamespace(ok=False, json=dict),
+    )
+
+    def fake_run(cmd: list[str], **kw: object) -> SimpleNamespace:
+        cmds.append(cmd)
+        if "duckdb_engine" in " ".join(cmd):
+            return SimpleNamespace(returncode=1)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(mod["subprocess"], "run", fake_run)  # type: ignore[attr-defined]
+    assert mod["ensure_superset_bootstrapped"]({}, repo_root=REPO_ROOT) is True
+    assert any("bootstrap_superset.py" in " ".join(c) for c in cmds)
+
+
 def test_eduai_escalate_routes_to_frappe_and_superset(monkeypatch: object) -> None:
     import io
     import sys
