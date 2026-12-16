@@ -4,6 +4,10 @@ set -euo pipefail
 ROLE="${1:-dagster-webserver}"
 mkdir -p "${DAGSTER_HOME:-/app/.dagster}" /app/data/exports /app/logs
 
+if [[ "$ROLE" == "dagster-webserver" || "$ROLE" == "dagster-daemon" || "$ROLE" == "eduai" ]]; then
+  python /app/scripts/validate_env.py --quiet
+fi
+
 case "$ROLE" in
   dagster-webserver)
     cd /app/02-elt-and-orchestration

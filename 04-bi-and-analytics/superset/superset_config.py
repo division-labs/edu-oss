@@ -27,6 +27,37 @@ DATA_CACHE_CONFIG = {
 PUBLIC_ROLE_LIKE = None
 ENABLE_PROXY_FIX = True
 
+EDUOSS_ENV = os.getenv("EDUOSS_ENV", "dev").strip().lower()
+OIDC_ISSUER_URL = os.getenv("OIDC_ISSUER_URL", "").rstrip("/")
+OIDC_CLIENT_ID = os.getenv("OIDC_CLIENT_ID", "eduoss-superset")
+OIDC_CLIENT_SECRET = os.getenv("OIDC_CLIENT_SECRET", "")
+
+if EDUOSS_ENV == "production":
+    AUTH_TYPE = 4  # flask_appbuilder.security.manager.AUTH_OAUTH
+    AUTH_USER_REGISTRATION = True
+    AUTH_USER_REGISTRATION_ROLE = "Gamma"
+    AUTH_ROLES_SYNC_AT_LOGIN = True
+    AUTH_ROLES_MAPPING = {
+        "eduoss-admin": ["Admin"],
+        "eduoss-provost": ["Alpha"],
+        "eduoss-ir-analyst": ["Alpha"],
+        "eduoss-dean-eng": ["Gamma"],
+        "eduoss-dean-arts": ["Gamma"],
+    }
+    OAUTH_PROVIDERS = [
+        {
+            "name": "eduoss_oidc",
+            "icon": "fa-university",
+            "token_key": "access_token",
+            "remote_app": {
+                "client_id": OIDC_CLIENT_ID,
+                "client_secret": OIDC_CLIENT_SECRET,
+                "server_metadata_url": f"{OIDC_ISSUER_URL}/.well-known/openid-configuration",
+                "client_kwargs": {"scope": "openid email profile groups"},
+            },
+        }
+    ]
+
 FEATURE_FLAGS = {
     "DASHBOARD_RBAC": True,
     "ENABLE_TEMPLATE_PROCESSING": True,

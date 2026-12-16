@@ -271,6 +271,74 @@ def test_eduai_resolves_oidc_groups_to_rbac_role() -> None:
     assert FakeReq({"X-Auth-Request-Groups": "unmapped-group", "X-Eduoss-Role": "dean_arts_user"})._resolve_role() == "dean_arts_user"
 
 
+def test_validate_env_allows_dev_and_blocks_prod_placeholders(tmp_path: Path) -> None:
+    import runpy
+
+    import pytest
+    from pydantic import ValidationError
+
+    mod = runpy.run_path(str(REPO_ROOT / "scripts/validate_env.py"))
+    validate_fn = mod["validate_environment"]
+
+    # Dev mode permits .env.example defaults
+    dev_cfg = validate_fn({"EDUOSS_ENV": "dev"})
+    assert dev_cfg.eduoss_env == "dev"
+
+    # Production mode rejects placeholder/weak secrets
+    with pytest.raises(ValidationError, match="placeholder"):
+        validate_fn({"EDUOSS_ENV": "production", "OIDC_ISSUER_URL": "https://idp.edu.test", "OIDC_CLIENT_ID": "eduoss"})
+
+    secret_file = tmp_path / "pg_pw"
+    secret_file.write_text("S3cur3_Pg_Prod_Pass_2026!", encoding="utf-8")
+    prod_cfg = validate_fn(
+        {
+            "EDUOSS_ENV": "production",
+            "SIS_POSTGRES_PASSWORD_FILE": str(secret_file),
+            "MINIO_ROOT_PASSWORD": "Prod_Minio_Secret_9988",
+            "SUPERSET_SECRET_KEY": "Prod_Superset_Key_9988",
+            "SUPERSET_PASSWORD": "Prod_Superset_Adm_9988",
+            "FRAPPE_PASSWORD": "Prod_Frappe_Adm_9988",
+            "OM_DB_PASSWORD": "Prod_OM_Mysql_Pw_9988",
+            "OIDC_ISSUER_URL": "https://sso.university.edu/realms/eduoss",
+            "OIDC_CLIENT_ID": "eduoss-portal",
+            "OIDC_CLIENT_SECRET": "Prod_Oidc_Secret_9988",
+            "OAUTH2_PROXY_COOKIE_SECRET": "UHJvZF9Db29raWVfU2VjcmV0XzMyX0J5dGVzIQ==",
+        }
+    )
+    assert prod_cfg.eduoss_env == "production"
+    assert prod_cfg.sis_postgres_password == "S3cur3_Pg_Prod_Pass_2026!"
+
+
+def test_superset_config_gates_oidc_on_production(monkeypatch: object) -> None:
+    import runpy
+
+    monkeypatch.setenv("EDUOSS_ENV", "dev")  # type: ignore[attr-defined]
+    dev_cfg = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/superset_config.py"))
+    assert "OAUTH_PROVIDERS" not in dev_cfg
+
+    monkeypatch.setenv("EDUOSS_ENV", "production")  # type: ignore[attr-defined]
+    monkeypatch.setenv("OIDC_ISSUER_URL", "https://sso.university.edu/realms/eduoss")  # type: ignore[attr-defined]
+    monkeypatch.setenv("OIDC_CLIENT_ID", "eduoss-superset")  # type: ignore[attr-defined]
+    monkeypatch.setenv("OIDC_CLIENT_SECRET", "Prod_Oidc_Secret_9988")  # type: ignore[attr-defined]
+    prod_cfg = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/superset_config.py"))
+    assert prod_cfg["AUTH_TYPE"] == 4
+    assert prod_cfg["OAUTH_PROVIDERS"][0]["remote_app"]["client_id"] == "eduoss-superset"
+    assert "eduoss-dean-eng" in prod_cfg["AUTH_ROLES_MAPPING"]
+
+
+def test_frappe_oidc_payload_builder() -> None:
+    import runpy
+
+    mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm/ticketing/configure_oidc.py"))
+    payload = mod["build_frappe_oidc_payload"](
+        "https://sso.university.edu/realms/eduoss",
+        "eduoss-frappe",
+        "Prod_Oidc_Secret_9988",
+    )
+    assert payload["doctype"] == "Social Login Key"
+    assert payload["authorize_url"] == "https://sso.university.edu/realms/eduoss/protocol/openid-connect/auth"
+
+
 def test_eduai_escalate_routes_to_frappe_and_superset(monkeypatch: object) -> None:
     import io
     import sys
