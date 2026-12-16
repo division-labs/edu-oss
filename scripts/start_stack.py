@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import os
 import subprocess
 import sys
@@ -174,6 +175,43 @@ def _is_http_up(url: str) -> bool:
         return False
 
 
+def ensure_openmetadata_search_index(env_map: dict[str, str], om_url: str = "http://127.0.0.1:8585") -> bool:
+    """Reindex OpenMetadata OpenSearch if MySQL contains tables while search index has 0 hits."""
+    email = env_map.get("OPENMETADATA_ADMIN_EMAIL", "admin@open-metadata.org")
+    password = env_map.get("OPENMETADATA_ADMIN_PASSWORD", "admin")
+    pw_b64 = base64.b64encode(password.encode("utf-8")).decode("ascii")
+    try:
+        sess = requests.Session()
+        login = sess.post(f"{om_url}/api/v1/users/login", json={"email": email, "password": pw_b64}, timeout=10)
+        if not login.ok:
+            return False
+        tok = login.json().get("accessToken")
+        if not tok:
+            return False
+        hdrs = {"Authorization": f"Bearer {tok}"}
+
+        tbls = sess.get(f"{om_url}/api/v1/tables?limit=1", headers=hdrs, timeout=10).json()
+        mysql_total = int(tbls.get("paging", {}).get("total", 0) or 0)
+        if mysql_total == 0:
+            return False
+
+        search = sess.get(f"{om_url}/api/v1/search/query?q=*&index=table_search_index&size=1", headers=hdrs, timeout=10).json()
+        search_total = int(search.get("hits", {}).get("total", {}).get("value", 0) or 0)
+        if search_total > 0:
+            return False
+
+        sess.post(f"{om_url}/api/v1/apps/trigger/SearchIndexingApplication", headers=hdrs, json={}, timeout=15).raise_for_status()
+        deadline = time.time() + 45
+        while time.time() < deadline:
+            time.sleep(2)
+            chk = sess.get(f"{om_url}/api/v1/search/query?q=*&index=table_search_index&size=1", headers=hdrs, timeout=10).json()
+            if int(chk.get("hits", {}).get("total", {}).get("value", 0) or 0) > 0:
+                return True
+    except (requests.RequestException, ValueError, KeyError):
+        return False
+    return False
+
+
 def _build_host_env(env_map: dict[str, str], repo_root: Path = REPO_ROOT) -> dict[str, str]:
     merged = {**os.environ, **env_map}
     raw_dagster = merged.get("DAGSTER_HOME", "").strip()
@@ -256,6 +294,8 @@ def start_stack(mode: str = "full", repo_root: Path = REPO_ROOT) -> None:
         start_compose_phase("bi", repo_root=repo_root)
         start_compose_phase("itsm", repo_root=repo_root)
         wait_for_http("http://127.0.0.1:8585/api/v1/system/version", "OpenMetadata", timeout_s=150)
+        if ensure_openmetadata_search_index(env_map):
+            print("    Reindexed OpenMetadata OpenSearch catalog from preserved MySQL state.")
         wait_for_http("http://127.0.0.1:8088/health", "Apache Superset", timeout_s=90)
         wait_for_http("http://127.0.0.1:8089/api/method/ping", "Frappe Helpdesk", timeout_s=150)
 
