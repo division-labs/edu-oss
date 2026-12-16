@@ -68,9 +68,9 @@ M0.2.1 (Docker Runtime) ──► M0.2.2 (Zero-Trust, OIDC & BI Filter) ──�
 - **Acceptance Criteria:**
   - `docker compose` runs `dagster-webserver` (`:3000`), `dagster-daemon` (executing `daily_overnight_elt_schedule` and sensors automatically), and [`04-bi-and-analytics/ai_assistant/web_app.py`](./04-bi-and-analytics/ai_assistant/web_app.py) (`:8502`) without host Python setup.
 
-### `M0.2.1-02` — Bake `deploy/superset.Dockerfile` (`duckdb-engine`)
+### `M0.2.1-02` — Bake `deploy/superset.Dockerfile` (`duckdb-engine`) *(Completed — [#2](https://github.com/division-labs/edu-oss/issues/2))*
 - **Labels:** `milestone:v0.2`, `area:docker`, `priority:P1`, `enhancement`
-- **Scope:** Replace the runtime `docker exec -u 0 eduoss-superset pip install --no-cache-dir duckdb-engine` step in [`scripts/quickstart.sh`](./scripts/quickstart.sh) with a pinned `FROM apache/superset:4.1.1` image that pre-installs `duckdb-engine`.
+- **Scope:** Added [`deploy/superset.Dockerfile`](./deploy/superset.Dockerfile) (`FROM apache/superset:4.1.1` with pinned `duckdb==1.5.6` and `duckdb-engine==0.17.0`) and updated [`scripts/quickstart.sh`](./scripts/quickstart.sh) to skip runtime `pip install` when `duckdb_engine` is pre-installed.
 - **Acceptance Criteria:**
   - Superset boots reproducibly (including in air-gapped environments) with zero runtime `pip` calls.
 
