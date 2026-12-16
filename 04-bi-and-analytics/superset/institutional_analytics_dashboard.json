@@ -1,0 +1,47 @@
+{
+  "dashboard_title": "edu-oss Institutional Analytics (Certified)",
+  "certification_badge": "Institutionally Certified",
+  "domain_owner": "IR_Director",
+  "snapshot_watermark": "snapshot_type = 'census' | snapshot_version = 1",
+  "color_palette": {
+    "name": "Okabe-Ito Colorblind-Safe",
+    "colors": ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#D55E00", "#56B4E9", "#F0E442", "#000000"]
+  },
+  "accessibility": {
+    "target_standard": "ADA Title II / WCAG 2.1 AA",
+    "summary_table_fallback": true,
+    "csv_export_policy": "Pre-aggregated complementary-suppressed Gold datasets only for non-IR roles"
+  },
+  "rls_roles": {
+    "provost_user": "Unrestricted university-wide Gold semantic access",
+    "dean_eng_user": "college_code = 'ENG' (raw student-grain CSV export disabled)"
+  },
+  "tabs": [
+    {
+      "id": "tab_enrollment_census",
+      "title": "Tab 1 — Enrollment & Census Overview",
+      "datasets": ["main_semantic.sem_enrollment_kpis", "main_gold.mart_census_control_totals"],
+      "charts": [
+        {"title": "Unduplicated Census Headcount by Student Campus", "metric": "headcount_by_student_campus", "snapshot_type": "census"},
+        {"title": "Instructional SCH by Class Campus", "metric": "sch_by_class_campus", "snapshot_type": "census"},
+        {"title": "Mid-Year Major Migration (Sankey)", "source": "sis_student_program_plan_stack + sis_degree_completions"}
+      ]
+    },
+    {
+      "id": "tab_retention_equity",
+      "title": "Tab 2 — Retention & Equity Gaps",
+      "datasets": ["main_gold.mart_ipeds_retention"],
+      "charts": [
+        {"title": "Fall-to-Fall FTFT Retention by College & Pell", "metrics": ["cohort_n_suppressed", "retained_n_suppressed", "retention_rate_pct", "suppression_status"]}
+      ]
+    },
+    {
+      "id": "tab_course_bottlenecks",
+      "title": "Tab 3 — Course Bottlenecks & DFW Analysis",
+      "datasets": ["main_gold.mart_course_bottlenecks"],
+      "charts": [
+        {"title": "Gateway & Developmental Enrollment vs. DFW Rate", "metrics": ["enrollment_n", "dfw_rate_pct", "sch_by_class_campus"]}
+      ]
+    }
+  ]
+}

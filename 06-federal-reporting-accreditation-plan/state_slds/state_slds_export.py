@@ -1,0 +1,177 @@
+r"""State SLDS pipe-delimited unit-record exporter and 10-rule pre-submission edit checks."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import TypedDict
+
+import duckdb
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DUCKDB_PATH = REPO_ROOT / "data" / "university_lakehouse.duckdb"
+EXPORT_DIR = REPO_ROOT / "data" / "exports"
+
+CIP_RE = re.compile(r"^\d{6}$")
+TERM_RE = re.compile(r"^\d{4}[123]$")
+
+
+class EditCheckResult(TypedDict):
+    """Structured result of a single State SLDS pre-submission edit rule."""
+
+    rule_id: str
+    description: str
+    passed: bool
+    violation_count: int
+
+
+def extract_slds_rows(term_code: str, duckdb_path: Path = DUCKDB_PATH) -> list[dict[str, object]]:
+    """Query census-frozen student term records from DuckDB Gold/Silver for SLDS export."""
+    con = duckdb.connect(str(duckdb_path), read_only=True)
+    try:
+        rel = con.execute(
+            """
+            SELECT
+                t.canonical_person_id AS person_id,
+                t.term_code,
+                t.student_campus_code,
+                t.career_code,
+                t.cohort_admit_type_code AS admit_type_code,
+                REPLACE(COALESCE(c.entry_cip_code_6, '000000'), '.', '') AS cip_code_6,
+                CAST(ROUND(COALESCE(t.attempted_credits, 0.0), 2) AS DOUBLE) AS attempted_credits,
+                COALESCE(c.ipeds_race_ethnicity_code, 9) AS ipeds_race_ethnicity_code,
+                COALESCE(c.sex_code, 'U') AS sex_code,
+                COALESCE(t.is_pell_eligible, FALSE) AS is_pell_eligible
+            FROM main_silver.int_student_term_cohort AS t
+            LEFT JOIN main_silver.int_cohort_entry AS c
+                ON t.career_id = c.career_id
+            WHERE t.term_code = ?
+              AND t.counts_in_census IS TRUE
+            QUALIFY ROW_NUMBER() OVER (
+                PARTITION BY t.canonical_person_id, t.term_code, t.career_code, t.student_campus_code
+                ORDER BY t.attempted_credits DESC
+            ) = 1
+            ORDER BY t.canonical_person_id, t.career_code
+            """,
+            [term_code],
+        )
+        cols = [d[0] for d in rel.description]
+        return [dict(zip(cols, row, strict=True)) for row in rel.fetchall()]
+    finally:
+        con.close()
+
+
+def run_10_rule_edit_checks(
+    rows: list[dict[str, object]],
+    expected_control_headcount: int | None = None,
+) -> list[EditCheckResult]:
+    """Execute 10 pre-submission State SLDS edit checks on extracted unit-record rows."""
+    seen_keys: set[tuple[str, str, str, str]] = set()
+    dup_count = 0
+    bad_term = 0
+    bad_cip = 0
+    bad_campus = 0
+    bad_credits = 0
+    bad_race = 0
+    bad_sex = 0
+    bad_career = 0
+
+    for r in rows:
+        pid = str(r.get("person_id", ""))
+        term = str(r.get("term_code", ""))
+        career = str(r.get("career_code", ""))
+        campus = str(r.get("student_campus_code", ""))
+        key = (pid, term, career, campus)
+        if key in seen_keys:
+            dup_count += 1
+        seen_keys.add(key)
+
+        if not TERM_RE.match(term):
+            bad_term += 1
+        if not CIP_RE.match(str(r.get("cip_code_6", ""))):
+            bad_cip += 1
+        if not str(r.get("student_campus_code", "")).startswith("CAMP_"):
+            bad_campus += 1
+        credits = float(r.get("attempted_credits", -1.0))
+        if credits < 0.0 or credits > 30.0:
+            bad_credits += 1
+        race = int(r.get("ipeds_race_ethnicity_code", 0))
+        if race not in range(1, 10):
+            bad_race += 1
+        if str(r.get("sex_code", "")) not in {"M", "F", "X", "U"}:
+            bad_sex += 1
+        if career not in {"UG", "GR", "PB", "ND", "LAW", "MED"}:
+            bad_career += 1
+
+    unique_person_campus = len({(str(r.get("person_id", "")), str(r.get("student_campus_code", ""))) for r in rows})
+    ctrl_delta = 0 if expected_control_headcount is None else abs(unique_person_campus - expected_control_headcount)
+
+    return [
+        {"rule_id": "SLDS-01", "description": "Non-empty census extract", "passed": len(rows) > 0, "violation_count": 0 if rows else 1},
+        {"rule_id": "SLDS-02", "description": "Zero duplicate (person_id, term_code, career_code, student_campus_code)", "passed": dup_count == 0, "violation_count": dup_count},
+        {"rule_id": "SLDS-03", "description": "Valid YYYY1/2/3 term_code format", "passed": bad_term == 0, "violation_count": bad_term},
+        {"rule_id": "SLDS-04", "description": "Valid 6-digit CIP code", "passed": bad_cip == 0, "violation_count": bad_cip},
+        {"rule_id": "SLDS-05", "description": "Valid student_campus_code prefix", "passed": bad_campus == 0, "violation_count": bad_campus},
+        {"rule_id": "SLDS-06", "description": "Attempted credits within [0, 30]", "passed": bad_credits == 0, "violation_count": bad_credits},
+        {"rule_id": "SLDS-07", "description": "Valid IPEDS race/ethnicity code (1..9)", "passed": bad_race == 0, "violation_count": bad_race},
+        {"rule_id": "SLDS-08", "description": "Valid sex code (M/F/X/U)", "passed": bad_sex == 0, "violation_count": bad_sex},
+        {"rule_id": "SLDS-09", "description": "Valid academic career_code", "passed": bad_career == 0, "violation_count": bad_career},
+        {"rule_id": "SLDS-10", "description": "100% headcount reconciliation vs census control", "passed": ctrl_delta == 0, "violation_count": ctrl_delta},
+    ]
+
+
+def export_slds_pipe_delimited(term_code: str = "20253", duckdb_path: Path = DUCKDB_PATH) -> Path:
+    r"""Write pipe-delimited State SLDS flat file and 10-rule edit-check receipt."""
+    EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+    rows = extract_slds_rows(term_code, duckdb_path=duckdb_path)
+
+    con = duckdb.connect(str(duckdb_path), read_only=True)
+    try:
+        ctrl = con.execute(
+            "SELECT COALESCE(SUM(unduplicated_headcount), 0) FROM main_gold.mart_census_control_totals "
+            "WHERE term_code = ? AND snapshot_type = 'census'",
+            [term_code],
+        ).fetchone()
+        expected_hc = int(ctrl[0]) if ctrl else 0
+    finally:
+        con.close()
+
+    checks = run_10_rule_edit_checks(rows, expected_control_headcount=expected_hc)
+    out_psv = EXPORT_DIR / f"state_slds_{term_code}.psv"
+    headers = [
+        "person_id",
+        "term_code",
+        "student_campus_code",
+        "career_code",
+        "admit_type_code",
+        "cip_code_6",
+        "attempted_credits",
+        "ipeds_race_ethnicity_code",
+        "sex_code",
+        "is_pell_eligible",
+    ]
+    lines = ["|".join(headers)]
+    for r in rows:
+        lines.append("|".join(str(r[h]) for h in headers))
+    out_psv.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    receipt_path = EXPORT_DIR / f"state_slds_{term_code}_edit_checks.json"
+    receipt_path.write_text(
+        json.dumps(
+            {
+                "term_code": term_code,
+                "row_count": len(rows),
+                "all_passed": all(c["passed"] for c in checks),
+                "checks": checks,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    return out_psv
+
+
+if __name__ == "__main__":
+    psv = export_slds_pipe_delimited("20253")
+    print(f"Exported State SLDS flat file: {psv}")

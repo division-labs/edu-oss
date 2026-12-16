@@ -1,0 +1,10 @@
+ipeds_race_ethnicity_code,ipeds_category_label,is_urm,reporting_order
+1,Nonresident Alien,false,1
+2,Hispanic/Latino,true,2
+3,American Indian or Alaska Native,true,3
+4,Asian,false,4
+5,Black or African American,true,5
+6,Native Hawaiian or Other Pacific Islander,true,6
+7,White,false,7
+8,Two or more races,true,8
+9,Race and ethnicity unknown,false,9

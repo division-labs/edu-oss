@@ -1,0 +1,19 @@
+select
+    career_id,
+    person_id,
+    career_code,
+    career_seq,
+    student_campus_code,
+    admit_term_code,
+    admit_type_code,
+    career_status_code,
+    completed_term_code,
+    cum_gpa,
+    cum_earned_credits,
+    source_system_code,
+    source_user_id,
+    created_at,
+    created_by,
+    updated_at,
+    updated_by
+from {{ source('raw_sis', 'sis_student_career') }}

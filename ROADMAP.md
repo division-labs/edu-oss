@@ -1,0 +1,233 @@
+# `edu-oss` Roadmap (`v0.1.0` → `v0.2.0`)
+
+This roadmap tracks the evolution of **`edu-oss`** from its `v0.1.0` single-workstation reference implementation ("University in a Box") to **`v0.2.0` — the Production & Campus Migration Package**: a transportable, Docker-native, zero-trust, source-pluggable higher-education deployment built with minimal external dependencies.
+
+> **Companion Documents:** [`README.md`](./README.md) · [`CHANGELOG.md`](./CHANGELOG.md) · [`01-oltp-olap-and-dba/ADR-001-Dual-Server-Lakehouse.md`](./01-oltp-olap-and-dba/ADR-001-Dual-Server-Lakehouse.md) · [`docs/Caddyfile.example`](./docs/Caddyfile.example)
+
+---
+
+## Release Overview
+
+| Version | Focus | Status |
+| :--- | :--- | :--- |
+| **`v0.1.0`** | 7-phase synthetic reference stack (`phase-1-oltp-olap` through `phase-7-executive-capstone`), dbt Core Medallion warehouse, Dagster OSS, OpenMetadata dual-axis governance (`L1`–`L4` Sensitivity × `T1`–`T4` FERPA), Superset Certified BI, local EduAI, Frappe Helpdesk ITSM, IPEDS/ACTS/SLDS/NSC/SEM, and `edu-oss-playbook.pdf` | **Released** ([`v0.1.0`](https://github.com/division-labs/edu-oss/releases/tag/v0.1.0)) |
+| **`v0.2.0`** | **Production & Campus Migration Package** — unified Docker runtime, zero-trust OIDC/TLS ingress, incremental campus SIS/API connectors, automated encrypted backups & restore drills, and shadow parallel-run reconciliation | **Planned (`M0.2.1`–`M0.2.5`)** |
+
+---
+
+## Guiding Design Principles for `v0.2.0`
+
+1. **Preserve the `v0.1.0` Playground:** Keep `make quickstart` / `make quickstart-full` (`SOURCE_MODE=synthetic`) intact for local evaluation, onboarding, and GitHub Actions CI.
+2. **Synergy-First OSS Footprint:** Reuse packages already in the stack (`dlt`, `sqlglot`, `pydantic`, `MinIO`, `Dagster`, `Frappe Helpdesk`) and introduce only **three** high-leverage open-source additions:
+   - **`caddy` + `oauth2-proxy`** (Apache-2.0 / MIT) — zero-trust TLS ingress and verified IdP header auth matching [`docs/Caddyfile.example`](./docs/Caddyfile.example)
+   - **`offen/docker-volume-backup`** (MPL-2.0) — lightweight sidecar pausing stateful Compose containers and pushing GPG-encrypted, rotated volume archives to MinIO (`lakehouse-backups`)
+   - **`dbt-labs/dbt-audit-helper`** (Apache-2.0) — pure Jinja/SQL dbt package for row- and column-level parallel-run reconciliation
+3. **Bronze Contract Stability:** Real campus connectors write into the existing `raw_sis.*` and `raw_external.*` schemas so the 29 Silver, Gold, and Semantic dbt models require little to no SQL rewrite.
+
+---
+
+## Dependency Graph
+
+```text
+M0.2.1 (Docker Runtime) ──► M0.2.2 (Zero-Trust, OIDC & BI Filter) ──► M0.2.4 (Backups, DR & Prod Bootstrap)
+        │                                                                      │
+        └──────────────────► M0.2.3 (Real Campus dlt Connectors) ──► M0.2.5 (dbt-audit-helper Parallel Cutover)
+```
+
+---
+
+## Milestone `M0.2.1` — Unified Transportable Docker Runtime (`v0.2.0-m1-runtime`)
+
+**Goal:** Every service runs cleanly inside one portable, reproducible Docker Compose stack on any Linux/macOS host with persistent volumes, healthchecks, and zero host `.venv` background processes.
+
+### `M0.2.1-01` — Build `deploy/Dockerfile` (Python Runtime for Dagster & EduAI)
+- **Labels:** `milestone:v0.2`, `area:docker`, `priority:P1`, `enhancement`
+- **Scope:** Package Python 3.12, `uv`, [`pyproject.toml`](./pyproject.toml) extras, `dbt-duckdb`, and repository code into a multi-entrypoint image (`dagster-webserver`, `dagster-daemon`, `eduai`).
+- **Acceptance Criteria:**
+  - `docker compose` runs `dagster-webserver` (`:3000`), `dagster-daemon` (executing `daily_overnight_elt_schedule` and sensors automatically), and [`04-bi-and-analytics/ai_assistant/web_app.py`](./04-bi-and-analytics/ai_assistant/web_app.py) (`:8502`) without host Python setup.
+
+### `M0.2.1-02` — Bake `deploy/superset.Dockerfile` (`duckdb-engine`)
+- **Labels:** `milestone:v0.2`, `area:docker`, `priority:P1`, `enhancement`
+- **Scope:** Replace the runtime `docker exec -u 0 eduoss-superset pip install --no-cache-dir duckdb-engine` step in [`scripts/quickstart.sh`](./scripts/quickstart.sh) with a pinned `FROM apache/superset:4.1.1` image that pre-installs `duckdb-engine`.
+- **Acceptance Criteria:**
+  - Superset boots reproducibly (including in air-gapped environments) with zero runtime `pip` calls.
+
+### `M0.2.1-03` — Create Unified `deploy/docker-compose.prod.yml` & Shared Network
+- **Labels:** `milestone:v0.2`, `area:docker`, `priority:P1`, `enhancement`
+- **Scope:**
+  - Unify the 4 separate Compose networks ([`01-oltp-olap-and-dba/docker-compose.yml`](./01-oltp-olap-and-dba/docker-compose.yml), [`03-data-governance/openmetadata/docker-compose.yml`](./03-data-governance/openmetadata/docker-compose.yml), [`04-bi-and-analytics/superset/docker-compose.superset.yml`](./04-bi-and-analytics/superset/docker-compose.superset.yml), [`05-service-delivery-and-pm/ticketing/docker-compose.itsm.yml`](./05-service-delivery-and-pm/ticketing/docker-compose.itsm.yml)) onto one internal bridge (`eduoss_internal`) using service DNS names (`http://openmetadata-server:8585`, `http://superset:8088`, `http://frappe-frontend:8080`, `http://minio:9000`).
+  - Mount `/app/data` `:rw` only on `dagster-*` and `:ro` on `superset` and `eduai` to respect DuckDB's single-writer lock.
+  - Add a persistent `om_search_data` volume for `eduoss-om-search` (OpenSearch), `healthcheck` directives on every service, and container log rotation (`max-size: "50m"`, `max-file: "5"`).
+  - Add an optional `--profile gpu` service for containerized `ollama/ollama` on Linux/NVIDIA hosts while preserving `OLLAMA_HOST=http://host.docker.internal:11434` for Apple Silicon MLX, and extend `make stop` / `down` / `reset` / `smoke-test` to support `deploy/docker-compose.prod.yml`.
+- **Acceptance Criteria:**
+  - Fresh `docker compose -f deploy/docker-compose.prod.yml up -d` passes all healthchecks; recreating `eduoss-om-search` preserves search indices.
+
+### `M0.2.1-04` — Unified Process Lifecycle & Clean Teardown (`make stop` / `make down` / `make reset`) *(Local Stack Implemented; Prod Compose Wiring Open — [#17](https://github.com/division-labs/edu-oss/issues/17))*
+- **Labels:** `milestone:v0.2`, `area:docker`, `priority:P1`, `enhancement`
+- **Scope:**
+  - Process-group PID tracking (`logs/dagster.pid`, `logs/eduai.pid`) in [`scripts/quickstart.sh`](./scripts/quickstart.sh), `SIGINT`/`SIGTERM` graceful shutdown + `/healthz` in [`04-bi-and-analytics/ai_assistant/web_app.py`](./04-bi-and-analytics/ai_assistant/web_app.py), `make stop` / `make down` / `make reset` in [`Makefile`](./Makefile), and documented exit/reset flows in [`docs/QUICKSTART.md`](./docs/QUICKSTART.md) & [`docs/WALKTHROUGH.md`](./docs/WALKTHROUGH.md) (**done** for local stack).
+  - Remaining for `v0.2.0`: extend `make stop` / `make down` / `make reset` and `make smoke-test` to target `deploy/docker-compose.prod.yml` once `M0.2.1-03` ([#3](https://github.com/division-labs/edu-oss/issues/3)) lands.
+- **Acceptance Criteria:**
+  - `make stop` cleanly terminates host/containerized Dagster & EduAI with zero orphaned children; `make down` preserves volumes; `make reset` performs a clean factory reset.
+
+### `M0.2.1-05` — Container Image Pinning, Supply-Chain Scanning & Compose CI Gate
+- **Labels:** `milestone:v0.2`, `area:docker`, `priority:P1`, `enhancement`
+- **Scope:**
+  - Pin floating container tags (e.g., `ghcr.io/frappe/helpdesk:main`, `cgr.dev/chainguard/minio:latest`) to immutable releases or SHA256 digests.
+  - Align `.github/workflows/dbt_ci.yml` Postgres credentials with `.env.example`, run `01-oltp-olap-and-dba/tests/test_rls_isolation.py` in CI, validate `docker compose -f deploy/docker-compose.prod.yml config`, and add `pip-audit` + Trivy image scans.
+- **Acceptance Criteria:**
+  - Zero `:main` or `:latest` mutable tags in production Compose manifests; CI gates Python/SQL/RLS/Compose config/CVEs on every PR.
+
+---
+
+## Milestone `M0.2.2` — Zero-Trust Security, SSO & Perimeter Hardening (`v0.2.0-m2-security`)
+
+**Goal:** Lock down all ports, credentials, OIDC authentication, SQL AST guardrails, and the DuckDB BI export boundary before real student data enters the platform.
+
+### `M0.2.2-01` — Enforce `L1_Public` / `L2_Internal` Filtering in BI DuckDB Snapshot *(Completed — [#4](https://github.com/division-labs/edu-oss/issues/4))*
+- **Labels:** `milestone:v0.2`, `area:security-sso`, `priority:P1`, `bug`
+- **Scope:** Updated `build_bi_duckdb_snapshot()` in [`04-bi-and-analytics/superset/bootstrap_superset.py`](./04-bi-and-analytics/superset/bootstrap_superset.py) to filter exported `main_gold` / `main_semantic` tables strictly via `manifest.json` (and YAML fallback) where `meta.sensitivity_level in ("L1_Public", "L2_Internal")` and atomically replace `university_lakehouse_bi.duckdb` so `L4_Restricted` tables (`mart_acts_cohort_extract`, `fct_survey_frame`, `fct_survey_responses`) never enter the BI snapshot.
+- **Acceptance Criteria:**
+  - Automated `pytest` check (`test_bi_duckdb_snapshot_excludes_restricted_models`) verifies `university_lakehouse_bi.duckdb` contains zero `L3_Confidential` or `L4_Restricted` tables.
+
+### `M0.2.2-02` — Replace Regex-Only SQL Guardrails with `sqlglot` AST Validation
+- **Labels:** `milestone:v0.2`, `area:security-sso`, `priority:P1`, `enhancement`
+- **Scope:** Upgrade `validate_role_scoped_sql()` in [`04-bi-and-analytics/ai_assistant/eduai_engine.py`](./04-bi-and-analytics/ai_assistant/eduai_engine.py) using `sqlglot` (already installed via `dbt-core` / `sqlfluff`, DuckDB dialect) to enforce single-statement read-only `SELECT` ASTs and exact allowlisted `Table` nodes instead of relying solely on regex patterns.
+- **Acceptance Criteria:**
+  - Guardrail tests reject CTE aliasing tricks, multi-statement injection, DDL/DML, and non-allowlisted schemas/tables.
+
+### `M0.2.2-03` — Wire `caddy` + `oauth2-proxy` Zero-Trust Ingress
+- **Labels:** `milestone:v0.2`, `area:security-sso`, `priority:P1`, `enhancement`
+- **Scope:**
+  - Promote [`docs/Caddyfile.example`](./docs/Caddyfile.example) to `deploy/Caddyfile` paired with `oauth2-proxy` in `deploy/docker-compose.prod.yml`, exposing **only `:443` (and `:80` → `:443` redirect)** externally and removing direct host port exposures (`:3000`, `:8088`, `:8089`, `:8502`, `:8585`, `:9000/:9001`).
+  - Map verified campus IdP groups to `X-Auth-Request-Role` → `X-Eduoss-Role` for EduAI and `forward_auth` for Dagster.
+- **Acceptance Criteria:**
+  - Direct unauthenticated requests fail; client-spoofed `X-Eduoss-Role` headers are stripped at ingress.
+
+### `M0.2.2-04` — Native OIDC Configuration & Production Env Preflight (`pydantic`)
+- **Labels:** `milestone:v0.2`, `area:security-sso`, `priority:P2`, `enhancement`
+- **Scope:**
+  - Add OIDC config templates (`AUTH_TYPE = AUTH_OAUTH`) in [`04-bi-and-analytics/superset/superset_config.py`](./04-bi-and-analytics/superset/superset_config.py), OpenMetadata, and Frappe Helpdesk, gated by `EDUOSS_ENV=production`.
+  - Add `scripts/validate_env.py` using `pydantic` (already installed) to fail container startup in `production` mode if any `change_me_*`, `admin`/`admin`, or default secret keys remain.
+- **Acceptance Criteria:**
+  - `EDUOSS_ENV=production` refuses to boot with `.env.example` placeholder secrets.
+
+### `M0.2.2-05` — Dynamic `manifest.json` `L1_Public` / `L2_Internal` Parity in EduAI
+- **Labels:** `milestone:v0.2`, `area:security-sso`, `priority:P1`, `enhancement`
+- **Scope:**
+  - Replace hardcoded `ROLE_ALLOWED_TABLES` in [`04-bi-and-analytics/ai_assistant/eduai_engine.py`](./04-bi-and-analytics/ai_assistant/eduai_engine.py) with dynamic `manifest.json` / schema YAML filtering (`meta.sensitivity_level in ("L1_Public", "L2_Internal")`) matching `bootstrap_superset.py` ([#4](https://github.com/division-labs/edu-oss/issues/4)), plus log rotation/retention for `ai_query_audit.jsonl`.
+- **Acceptance Criteria:**
+  - Adding `L3_Confidential` or `L4_Restricted` metadata to any dbt model automatically excludes it from both Superset BI snapshots and EduAI without editing Python dicts.
+
+### `M0.2.2-06` — Scoped MinIO IAM Service Accounts, Docker `_FILE` Secrets & DB TLS
+- **Labels:** `milestone:v0.2`, `area:security-sso`, `priority:P2`, `enhancement`
+- **Scope:**
+  - Replace shared `minioadmin` root usage in `dlt`, export, and backup jobs with scoped MinIO service accounts (`bronze-writer`, `gold-reader`, `backup-writer`), support Docker `_FILE` secret mounts, and enforce Postgres/PgBouncer internal TLS (`sslmode=require`) + hardened `userlist.txt`.
+- **Acceptance Criteria:**
+  - Pipeline jobs operate with least-privilege bucket policies and zero root S3 credentials.
+
+### `M0.2.2-07` — Automated Quarterly FERPA, `pgaudit` & Sandbox Compliance Audit Report
+- **Labels:** `milestone:v0.2`, `area:security-sso`, `priority:P2`, `enhancement`
+- **Scope:**
+  - Implement `scripts/compliance_audit_report.py` (CLI + quarterly Dagster asset) summarizing PostgreSQL `pg_roles` privileges, `pgaudit` DDL/role activity, 90-day stale Superset Sandboxes, and blocked EduAI PII attempts per [`03-data-governance/Data-Governance-Charter-and-FERPA-Policy.md`](./03-data-governance/Data-Governance-Charter-and-FERPA-Policy.md).
+- **Acceptance Criteria:**
+  - Produces a timestamped Markdown/JSON compliance artifact for CISO & General Counsel review.
+
+---
+
+## Milestone `M0.2.3` — Real-Source Campus Connectors & Onboarding Kit (`v0.2.0-m3-connectors`)
+
+**Goal:** Swap mock extractors and synthetic crosswalks for incremental, contract-validated campus pipelines without breaking synthetic CI mode.
+
+### `M0.2.3-01` — Introduce `SOURCE_MODE=synthetic|campus` Abstraction
+- **Labels:** `milestone:v0.2`, `area:connectors`, `priority:P1`, `enhancement`
+- **Scope:** Refactor `sis_and_external_bronze` in [`02-elt-and-orchestration/orchestration/definitions.py`](./02-elt-and-orchestration/orchestration/definitions.py) to route between `synthetic` ([`dlt_sis_bronze.py`](./02-elt-and-orchestration/ingestion/dlt_sis_bronze.py) / [`dlt_external_sources.py`](./02-elt-and-orchestration/ingestion/dlt_external_sources.py)) and pluggable `campus` extractors under `02-elt-and-orchestration/ingestion/connectors/`.
+- **Acceptance Criteria:**
+  - `SOURCE_MODE=synthetic` preserves existing CI behavior; `SOURCE_MODE=campus` invokes configured production connectors.
+
+### `M0.2.3-02` — Incremental `dlt` `sql_database` SIS Connectors
+- **Labels:** `milestone:v0.2`, `area:connectors`, `priority:P1`, `enhancement`
+- **Scope:** Implement incremental watermark (`updated_at` / `activity_date`) `dlt` `sql_database` connector templates for **PostgreSQL**, **Oracle (Ellucian Banner)** (`oracledb`), and **SQL Server / PeopleSoft** (`pymssql`), projecting institution tables/views into the canonical `raw_sis.*` Bronze schema.
+- **Acceptance Criteria:**
+  - Incremental runs extract only changed rows after initial backfill (`write_disposition="merge"` on natural primary keys).
+
+### `M0.2.3-03` — Declarative `dlt` `rest_api` & `filesystem` External Connectors
+- **Labels:** `milestone:v0.2`, `area:connectors`, `priority:P2`, `enhancement`
+- **Scope:** Implement `dlt` `rest_api` pipelines for **Canvas LMS REST v1** (paginated enrollments/submissions) and **Technolutions Slate Query Web Service**, plus `dlt` `filesystem` (SFTP/MinIO) pipelines for **NSC StudentTracker 3.0** and **PowerFAIDS / COD** flat files.
+- **Acceptance Criteria:**
+  - Dry-run fixture tests pass against recorded JSON/CSV payloads matching production Canvas, Slate, and NSC schemas.
+
+### `M0.2.3-04` — Bronze Contract Gate, Seed Onboarding Kit & Calendar Sensor Trigger
+- **Labels:** `milestone:v0.2`, `area:connectors`, `priority:P2`, `enhancement`
+- **Scope:**
+  - Add a pre-dbt Bronze schema contract check asserting every column referenced by `models/staging/` exists with compatible types before `dbt build` runs, plus a `make init-campus` checklist for customizing the 6 crosswalk seeds (`seed_program_plan_crosswalk.csv`, `seed_tuition_rates.csv`, etc.) and institution `UNITID`.
+  - Wire `academic_calendar_milestone_sensor` in [`02-elt-and-orchestration/orchestration/definitions.py`](./02-elt-and-orchestration/orchestration/definitions.py) to yield `RunRequest`s on census/midterm/EOT dates (rather than returning `SkipReason` only).
+- **Acceptance Criteria:**
+  - Missing upstream columns fail fast with actionable diagnostics before dbt runs; calendar milestone dates trigger snapshot runs automatically.
+
+### `M0.2.3-05` — Optional `[campus]` Python Extras & Mocked Connector Integration Suite
+- **Labels:** `milestone:v0.2`, `area:connectors`, `priority:P2`, `enhancement`
+- **Scope:**
+  - Add `[project.optional-dependencies] campus` (`oracledb`, `pymssql`, `paramiko`) to [`pyproject.toml`](./pyproject.toml) and CI-safe mocked integration tests for all `SOURCE_MODE=campus` connectors without bloating `make quickstart`.
+- **Acceptance Criteria:**
+  - `pytest` covers `SOURCE_MODE=campus` routing, incremental watermarks, and SFTP/REST pagination offline in CI.
+
+---
+
+## Milestone `M0.2.4` — Backup, Disaster Recovery & Production Ops (`v0.2.0-m4-ops`)
+
+**Goal:** Close the remaining production readiness checklist item in [`01-oltp-olap-and-dba/ADR-001-Dual-Server-Lakehouse.md`](./01-oltp-olap-and-dba/ADR-001-Dual-Server-Lakehouse.md) with automated encrypted backups, verified restore drills, and idempotent production bootstrapping.
+
+### `M0.2.4-01` — Automated Encrypted Backups via `offen/docker-volume-backup` → MinIO
+- **Labels:** `milestone:v0.2`, `area:ops-dr`, `priority:P1`, `enhancement`
+- **Scope:** Add `offen/docker-volume-backup` (`~25 MB`) to `deploy/docker-compose.prod.yml` with `docker-volume-backup.stop-during-backup=true` labels on stateful volumes (`sis-postgres`, `frappe-mariadb`, `openmetadata-mysql`, `.dagster`), GPG encryption, retention rotation, and S3 upload to a versioned `lakehouse-backups` bucket in MinIO (plus optional off-box S3/SSH target).
+- **Acceptance Criteria:**
+  - Scheduled backups pause stateful DB containers cleanly, rotate old archives, and upload verifiable GPG-encrypted tarballs to `lakehouse-backups`.
+
+### `M0.2.4-02` — Automated Restore Drill & Smoke Verification (`scripts/restore_drill.sh`)
+- **Labels:** `milestone:v0.2`, `area:ops-dr`, `priority:P2`, `enhancement`
+- **Scope:** Script and document a non-destructive restore verification spinning up temporary volumes from the latest MinIO backup archive and running `pg_isready`, `dbt build`, and `make smoke-test`.
+- **Acceptance Criteria:**
+  - Restore drill succeeds end-to-end and logs verified RPO/RTO metrics.
+
+### `M0.2.4-03` — Production-Safe Idempotent Governance & ITSM Bootstrapping
+- **Labels:** `milestone:v0.2`, `area:ops-dr`, `priority:P2`, `enhancement`
+- **Scope:** Add `EDUOSS_ENV=production` guards to [`bootstrap_superset.py`](./04-bi-and-analytics/superset/bootstrap_superset.py), [`load_openmetadata_governance.py`](./03-data-governance/scripts/load_openmetadata_governance.py), and [`seed_frappe_helpdesk.py`](./05-service-delivery-and-pm/ticketing/seed_frappe_helpdesk.py) so synthetic demo tickets and local demo accounts are skipped in production while SLA tiers, ticket types, KB articles, and steward queues remain idempotently provisioned.
+- **Acceptance Criteria:**
+  - Re-running bootstrap scripts with `EDUOSS_ENV=production` leaves real campus tickets and users untouched.
+
+---
+
+## Milestone `M0.2.5` — Parallel-Run Reconciliation & Campus Cutover (`v0.2.0-m5-cutover`)
+
+**Goal:** Provide institutional proof that `edu-oss` matches legacy ERP/ODS numbers to the penny and student before retiring legacy reports.
+
+### `M0.2.5-01` — Integrate `dbt-labs/dbt-audit-helper` for Shadow Reconciliation
+- **Labels:** `milestone:v0.2`, `area:cutover`, `priority:P1`, `enhancement`
+- **Scope:** Add `02-elt-and-orchestration/university_analytics/packages.yml` with `dbt-labs/audit_helper` and author shadow comparison analyses/operations (`legacy_ods` vs. `mart_census_control_totals`, `mart_ipeds_retention`, `mart_net_tuition_aid`).
+- **Acceptance Criteria:**
+  - `dbt deps && dbt run-operation compare_census_totals` outputs row-count and column-level variance reports during the shadow run.
+
+### `M0.2.5-02` — Author `docs/MIGRATION-V0.2.md` & Update Playbook / ADR-001
+- **Labels:** `milestone:v0.2`, `area:cutover`, `priority:P2`, `documentation`
+- **Scope:** Publish the step-by-step campus cutover runbook (2–4 week parallel run, Domain Steward glossary sign-off, dashboard promotion `Sandbox` → `Institutionally Certified`, legacy report decommission), complete the production checklist in [`ADR-001-Dual-Server-Lakehouse.md`](./01-oltp-olap-and-dba/ADR-001-Dual-Server-Lakehouse.md), and release `v0.2.0` in [`CHANGELOG.md`](./CHANGELOG.md).
+- **Acceptance Criteria:**
+  - Complete migration walkthrough verified end-to-end and linked from [`README.md`](./README.md) and [`docs/edu-oss-playbook.html`](./docs/edu-oss-playbook.html).
+
+### `M0.2.5-03` — Scripted `v0.1.0` → `v0.2.0` Volume & DuckDB Upgrade Path (`scripts/migrate_v0.1_to_v0.2.sh`)
+- **Labels:** `milestone:v0.2`, `area:cutover`, `priority:P2`, `enhancement`
+- **Scope:** Provide a non-destructive upgrade script migrating `v0.1.0` separate-network Compose volumes (`sis_postgres_data`, `om_db_data`, `frappe_mariadb_data`), `.dagster/`, and `data/*.duckdb` into the unified `deploy/docker-compose.prod.yml` stack with pre/post `make smoke-test` checks.
+- **Acceptance Criteria:**
+  - Existing `v0.1.0` pilot deployments upgrade to `v0.2.0` without losing Frappe tickets, OpenMetadata lineage, or Superset saved queries.
+
+---
+
+## Issue Tracking Summary
+
+| Milestone | Issues | Primary Focus |
+| :--- | :--- | :--- |
+| **`M0.2.1`** ([`v0.2.0-m1-runtime`](https://github.com/division-labs/edu-oss/milestone/1)) | `M0.2.1-01` ([#1](https://github.com/division-labs/edu-oss/issues/1)) .. `M0.2.1-03` ([#3](https://github.com/division-labs/edu-oss/issues/3)), `M0.2.1-04` ([#17](https://github.com/division-labs/edu-oss/issues/17)), `M0.2.1-05` ([#18](https://github.com/division-labs/edu-oss/issues/18)) | Unified Dockerfiles, shared network, OpenSearch persistence, GPU profile, unified stop/down/reset lifecycle, pinning & CI |
+| **`M0.2.2`** ([`v0.2.0-m2-security`](https://github.com/division-labs/edu-oss/milestone/2)) | `M0.2.2-01` ([#4](https://github.com/division-labs/edu-oss/issues/4)) .. `M0.2.2-04` ([#7](https://github.com/division-labs/edu-oss/issues/7)), `M0.2.2-05` ([#19](https://github.com/division-labs/edu-oss/issues/19)) .. `M0.2.2-07` ([#21](https://github.com/division-labs/edu-oss/issues/21)) | BI `L1`/`L2` filter fix, `sqlglot` AST, Caddy + `oauth2-proxy`, OIDC & env check, EduAI manifest parity, MinIO IAM/DB TLS, quarterly compliance audit |
+| **`M0.2.3`** ([`v0.2.0-m3-connectors`](https://github.com/division-labs/edu-oss/milestone/3)) | `M0.2.3-01` ([#8](https://github.com/division-labs/edu-oss/issues/8)) .. `M0.2.3-04` ([#11](https://github.com/division-labs/edu-oss/issues/11)), `M0.2.3-05` ([#22](https://github.com/division-labs/edu-oss/issues/22)) | `SOURCE_MODE`, `dlt` SIS/REST/SFTP connectors, contract gate, calendar trigger, `[campus]` extras & tests |
+| **`M0.2.4`** ([`v0.2.0-m4-ops`](https://github.com/division-labs/edu-oss/milestone/4)) | `M0.2.4-01` ([#12](https://github.com/division-labs/edu-oss/issues/12)) .. `M0.2.4-03` ([#14](https://github.com/division-labs/edu-oss/issues/14)) | `docker-volume-backup` → MinIO, restore drill, production-safe bootstrap |
+| **`M0.2.5`** ([`v0.2.0-m5-cutover`](https://github.com/division-labs/edu-oss/milestone/5)) | `M0.2.5-01` ([#15](https://github.com/division-labs/edu-oss/issues/15)) .. `M0.2.5-02` ([#16](https://github.com/division-labs/edu-oss/issues/16)), `M0.2.5-03` ([#23](https://github.com/division-labs/edu-oss/issues/23)) | `dbt-audit-helper` parallel-run reconciliation, `MIGRATION-V0.2.md`, `v0.1`→`v0.2` volume upgrade, release |

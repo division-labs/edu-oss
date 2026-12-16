@@ -1,0 +1,69 @@
+name: edu-oss dbt & Python CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_postgres_password
+          POSTGRES_DB: university_sis
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      SIS_POSTGRES_HOST: 127.0.0.1
+      SIS_POSTGRES_PORT: "5432"
+      SIS_POSTGRES_DB: university_sis
+      SIS_POSTGRES_USER: postgres
+      SIS_POSTGRES_PASSWORD: ci_postgres_password
+      DUCKDB_PATH: ./data/university_lakehouse.duckdb
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12 via uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: uv sync --extra phase1 --extra phase2 --extra phase6 --extra dev
+
+      - name: Initialize PostgreSQL SIS DDL & CI fixture (--scale ci, seed=42)
+        run: |
+          psql "postgresql://postgres:ci_postgres_password@127.0.0.1:5432/university_sis" -f 01-oltp-olap-and-dba/sql/init_sis_oltp.sql
+          uv run python 01-oltp-olap-and-dba/scripts/load_synthetic_sis.py --scale ci --seed 42
+
+      - name: Run dlt Bronze ingestion
+        run: |
+          uv run python 02-elt-and-orchestration/ingestion/dlt_sis_bronze.py
+          uv run python 02-elt-and-orchestration/ingestion/dlt_external_sources.py
+
+      - name: Run Ruff & SQLFluff lint
+        run: |
+          uv run ruff check .
+          uv run sqlfluff lint 02-elt-and-orchestration/university_analytics/models
+
+      - name: Run dbt build (models, snapshots, schema & singular tests)
+        run: |
+          cd 02-elt-and-orchestration/university_analytics
+          uv run dbt build
+
+      - name: Run pytest guardrails (Phases 3-6)
+        run: |
+          uv run pytest 03-data-governance/tests/ 04-bi-and-analytics/tests/ 05-service-delivery-and-pm/tests/ 06-federal-reporting-accreditation-plan/tests/

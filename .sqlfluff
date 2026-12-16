@@ -1,0 +1,23 @@
+[sqlfluff]
+dialect = duckdb
+templater = dbt
+max_line_length = 100
+exclude_rules = LT05,AM04
+
+[sqlfluff:templater:dbt]
+project_dir = 02-elt-and-orchestration/university_analytics
+profiles_dir = 02-elt-and-orchestration/university_analytics
+target = lint
+
+[sqlfluff:indentation]
+indent_unit = space
+tab_space_size = 4
+
+[sqlfluff:rules:capitalisation.keywords]
+capitalisation_policy = lower
+
+[sqlfluff:rules:capitalisation.identifiers]
+extended_capitalisation_policy = lower
+
+[sqlfluff:rules:capitalisation.functions]
+extended_capitalisation_policy = lower

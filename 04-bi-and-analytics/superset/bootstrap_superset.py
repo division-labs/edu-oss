@@ -1,0 +1,1124 @@
+"""Bootstrap Apache Superset with the edu-oss DuckDB BI snapshot, datasets, charts, and dashboard."""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from pathlib import Path
+
+import duckdb
+import requests
+import yaml
+from dotenv import load_dotenv
+
+load_dotenv()
+
+SUPERSET_URL = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
+SUPERSET_USER = os.getenv("SUPERSET_USER", "admin")
+SUPERSET_PASSWORD = os.getenv("SUPERSET_PASSWORD", "admin")
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SRC_DUCKDB = REPO_ROOT / "data" / "university_lakehouse.duckdb"
+BI_DUCKDB = REPO_ROOT / "data" / "university_lakehouse_bi.duckdb"
+DBT_ANALYTICS_DIR = REPO_ROOT / "02-elt-and-orchestration" / "university_analytics"
+DBT_MANIFEST = DBT_ANALYTICS_DIR / "target" / "manifest.json"
+BI_ALLOWED_SENSITIVITY = frozenset({"L1_Public", "L2_Internal"})
+BI_SCHEMAS = ("main_gold", "main_semantic")
+
+
+def get_bi_eligible_models(
+    manifest_path: Path = DBT_MANIFEST,
+    analytics_dir: Path = DBT_ANALYTICS_DIR,
+) -> set[tuple[str, str]]:
+    """Return (schema, table_name) pairs strictly in L1_Public or L2_Internal."""
+    eligible: set[tuple[str, str]] = set()
+    if manifest_path.exists():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        for node in manifest.get("nodes", {}).values():
+            if node.get("resource_type") != "model":
+                continue
+            schema = node.get("schema")
+            if schema not in BI_SCHEMAS:
+                continue
+            meta = node.get("meta") or node.get("config", {}).get("meta", {})
+            if meta.get("sensitivity_level") in BI_ALLOWED_SENSITIVITY:
+                tbl_name = str(node.get("alias") or node["name"])
+                eligible.add((str(schema), tbl_name))
+    else:
+        schema_files = (
+            ("main_gold", analytics_dir / "models" / "marts" / "ir" / "schema.yml"),
+            ("main_gold", analytics_dir / "models" / "marts" / "federal" / "schema.yml"),
+            ("main_gold", analytics_dir / "models" / "marts" / "cds" / "schema.yml"),
+            ("main_semantic", analytics_dir / "models" / "semantic" / "schema.yml"),
+        )
+        for schema_name, yml_path in schema_files:
+            if not yml_path.exists():
+                continue
+            doc = yaml.safe_load(yml_path.read_text(encoding="utf-8")) or {}
+            for model in doc.get("models", []):
+                meta = model.get("meta", {})
+                if meta.get("sensitivity_level") in BI_ALLOWED_SENSITIVITY:
+                    eligible.add((schema_name, str(model["name"])))
+
+    if not eligible:
+        raise RuntimeError("No L1_Public/L2_Internal Gold or Semantic models found for BI export.")
+    return eligible
+
+
+def build_bi_duckdb_snapshot(
+    src_duckdb: Path = SRC_DUCKDB,
+    bi_duckdb: Path = BI_DUCKDB,
+    manifest_path: Path = DBT_MANIFEST,
+) -> list[str]:
+    """Export strictly L1_Public/L2_Internal Gold & Semantic models into a v1.4.0 DuckDB file."""
+    if not src_duckdb.exists():
+        raise FileNotFoundError(f"Source warehouse not found: {src_duckdb}")
+
+    eligible = get_bi_eligible_models(manifest_path=manifest_path)
+    tmp_duckdb = bi_duckdb.with_name(f"{bi_duckdb.name}.tmp")
+    if tmp_duckdb.exists():
+        tmp_duckdb.unlink()
+
+    exported: list[str] = []
+    conn = duckdb.connect(":memory:")
+    try:
+        conn.execute(f"ATTACH '{src_duckdb}' AS src (READ_ONLY)")
+        conn.execute(f"ATTACH '{tmp_duckdb}' AS bi (STORAGE_VERSION 'v1.4.0')")
+        for schema in BI_SCHEMAS:
+            conn.execute(f"CREATE SCHEMA IF NOT EXISTS bi.{schema}")
+            tables = conn.execute(
+                "SELECT table_name FROM information_schema.tables "
+                "WHERE table_catalog = 'src' AND table_schema = ? "
+                "ORDER BY table_name",
+                [schema],
+            ).fetchall()
+            for (table_name,) in tables:
+                if (schema, str(table_name)) not in eligible:
+                    continue
+                conn.execute(
+                    f"CREATE OR REPLACE TABLE bi.{schema}.{table_name} "
+                    f"AS SELECT * FROM src.{schema}.{table_name}"
+                )
+                exported.append(f"{schema}.{table_name}")
+    finally:
+        conn.close()
+
+    os.replace(tmp_duckdb, bi_duckdb)
+    return exported
+
+
+class SupersetClient:
+    """Minimal authenticated client for the Apache Superset v1 REST API."""
+
+    def __init__(self, base_url: str, username: str, password: str) -> None:
+        self.base_url = base_url
+        self.session = requests.Session()
+        resp = self.session.post(
+            f"{self.base_url}/api/v1/security/login",
+            json={
+                "username": username,
+                "password": password,
+                "provider": "db",
+                "refresh": True,
+            },
+            timeout=30,
+        )
+        resp.raise_for_status()
+        token = resp.json()["access_token"]
+        self.session.headers.update({"Authorization": f"Bearer {token}"})
+        csrf_resp = self.session.get(
+            f"{self.base_url}/api/v1/security/csrf_token/",
+            timeout=30,
+        )
+        csrf_resp.raise_for_status()
+        self.session.headers.update({"X-CSRFToken": csrf_resp.json()["result"]})
+
+    def ensure_database(self, name: str, sqlalchemy_uri: str) -> int:
+        r = self.session.get(
+            f"{self.base_url}/api/v1/database/",
+            params={"q": "(page_size:200)"},
+            timeout=30,
+        )
+        r.raise_for_status()
+        for item in r.json().get("result", []):
+            if item.get("database_name") == name:
+                return int(item["id"])
+        create_resp = self.session.post(
+            f"{self.base_url}/api/v1/database/",
+            json={
+                "database_name": name,
+                "sqlalchemy_uri": sqlalchemy_uri,
+                "expose_in_sqllab": True,
+                "allow_run_async": False,
+                "extra": json.dumps({"engine_params": {"connect_args": {"read_only": True}}}),
+            },
+            timeout=30,
+        )
+        create_resp.raise_for_status()
+        return int(create_resp.json()["id"])
+
+    def ensure_dataset(self, database_id: int, schema: str, table_name: str) -> int:
+        r = self.session.get(
+            f"{self.base_url}/api/v1/dataset/",
+            params={"q": "(page_size:200)"},
+            timeout=30,
+        )
+        r.raise_for_status()
+        for item in r.json().get("result", []):
+            if item.get("table_name") == table_name and item.get("schema") == schema:
+                return int(item["id"])
+        create_resp = self.session.post(
+            f"{self.base_url}/api/v1/dataset/",
+            json={
+                "database": database_id,
+                "schema": schema,
+                "table_name": table_name,
+            },
+            timeout=30,
+        )
+        create_resp.raise_for_status()
+        return int(create_resp.json()["id"])
+
+    def ensure_chart(
+        self,
+        slice_name: str,
+        datasource_id: int,
+        viz_type: str,
+        params: dict[str, object],
+        queries: list[dict[str, object]] | None = None,
+        description: str = "",
+    ) -> int:
+        if queries is None:
+            all_cols = params.get("all_columns", [])
+            queries = [{"columns": all_cols, "row_limit": 1000}]
+        query_context = {
+            "datasource": {"id": datasource_id, "type": "table"},
+            "force": False,
+            "queries": queries,
+            "form_data": {
+                **params,
+                "datasource": f"{datasource_id}__table",
+                "viz_type": viz_type,
+            },
+            "result_format": "json",
+            "result_type": "full",
+        }
+        payload = {
+            "slice_name": slice_name,
+            "description": description,
+            "datasource_id": datasource_id,
+            "datasource_type": "table",
+            "viz_type": viz_type,
+            "params": json.dumps(params),
+            "query_context": json.dumps(query_context),
+        }
+        time.sleep(0.12)
+        r = self.session.get(
+            f"{self.base_url}/api/v1/chart/",
+            params={"q": "(page_size:200)"},
+            timeout=30,
+        )
+        r.raise_for_status()
+        for item in r.json().get("result", []):
+            if item.get("slice_name") == slice_name:
+                chart_id = int(item["id"])
+                upd_resp = self.session.put(
+                    f"{self.base_url}/api/v1/chart/{chart_id}",
+                    json=payload,
+                    timeout=30,
+                )
+                upd_resp.raise_for_status()
+                return chart_id
+        create_resp = self.session.post(
+            f"{self.base_url}/api/v1/chart/",
+            json=payload,
+            timeout=30,
+        )
+        create_resp.raise_for_status()
+        return int(create_resp.json()["id"])
+
+    def ensure_dashboard(
+        self,
+        title: str,
+        slug: str,
+        position_json: dict[str, object],
+        json_metadata: dict[str, object],
+        css: str = "",
+    ) -> int:
+        payload = {
+            "dashboard_title": title,
+            "slug": slug,
+            "published": True,
+            "certified_by": "IR_Director",
+            "certification_details": "Institutionally Certified | snapshot_type = 'census' | snapshot_version = 1",
+            "position_json": json.dumps(position_json),
+            "json_metadata": json.dumps(json_metadata),
+            "css": css,
+        }
+        r = self.session.get(
+            f"{self.base_url}/api/v1/dashboard/",
+            params={"q": "(page_size:200)"},
+            timeout=30,
+        )
+        r.raise_for_status()
+        for item in r.json().get("result", []):
+            if item.get("slug") == slug or item.get("dashboard_title") == title:
+                dash_id = int(item["id"])
+                upd_resp = self.session.put(
+                    f"{self.base_url}/api/v1/dashboard/{dash_id}",
+                    json=payload,
+                    timeout=30,
+                )
+                upd_resp.raise_for_status()
+                return dash_id
+
+        create_resp = self.session.post(
+            f"{self.base_url}/api/v1/dashboard/",
+            json=payload,
+            timeout=30,
+        )
+        create_resp.raise_for_status()
+        return int(create_resp.json()["id"])
+
+    def ensure_saved_query(
+        self,
+        label: str,
+        db_id: int,
+        schema: str,
+        sql: str,
+        description: str,
+    ) -> int:
+        payload = {
+            "label": label,
+            "db_id": db_id,
+            "schema": schema,
+            "sql": sql,
+            "description": description,
+        }
+        time.sleep(0.12)
+        r = self.session.get(
+            f"{self.base_url}/api/v1/saved_query/",
+            params={"q": "(page_size:200)"},
+            timeout=30,
+        )
+        r.raise_for_status()
+        for item in r.json().get("result", []):
+            if item.get("label") == label:
+                sq_id = int(item["id"])
+                upd_resp = self.session.put(
+                    f"{self.base_url}/api/v1/saved_query/{sq_id}",
+                    json=payload,
+                    timeout=30,
+                )
+                upd_resp.raise_for_status()
+                return sq_id
+        create_resp = self.session.post(
+            f"{self.base_url}/api/v1/saved_query/",
+            json=payload,
+            timeout=30,
+        )
+        create_resp.raise_for_status()
+        return int(create_resp.json()["id"])
+
+
+def _simple_metric(col: str, agg: str = "SUM", label: str | None = None) -> dict[str, object]:
+    return {
+        "expressionType": "SIMPLE",
+        "column": {"column_name": col},
+        "aggregate": agg,
+        "label": label or f"{agg}({col})",
+    }
+
+
+def _census_filter() -> list[dict[str, object]]:
+    return [
+        {
+            "clause": "WHERE",
+            "expressionType": "SIMPLE",
+            "subject": "snapshot_type",
+            "operator": "==",
+            "comparator": "census",
+        }
+    ]
+
+
+def main() -> None:
+    build_bi_duckdb_snapshot()
+    client = SupersetClient(SUPERSET_URL, SUPERSET_USER, SUPERSET_PASSWORD)
+    db_id = client.ensure_database(
+        "eduoss_duckdb_bi",
+        "duckdb:////app/data/university_lakehouse_bi.duckdb",
+    )
+
+    datasets = {
+        "sem_enrollment_kpis": client.ensure_dataset(db_id, "main_semantic", "sem_enrollment_kpis"),
+        "mart_census_control_totals": client.ensure_dataset(db_id, "main_gold", "mart_census_control_totals"),
+        "mart_ipeds_retention": client.ensure_dataset(db_id, "main_gold", "mart_ipeds_retention"),
+        "mart_course_bottlenecks": client.ensure_dataset(db_id, "main_gold", "mart_course_bottlenecks"),
+        "mart_net_tuition_aid": client.ensure_dataset(db_id, "main_gold", "mart_net_tuition_aid"),
+        "mart_cds_enrollment_admissions": client.ensure_dataset(db_id, "main_gold", "mart_cds_enrollment_admissions"),
+        "mart_ipeds_fall_enrollment_gr": client.ensure_dataset(db_id, "main_gold", "mart_ipeds_fall_enrollment_gr"),
+    }
+
+    census_eq = _census_filter()
+    latest_term_filter = [
+        *census_eq,
+        {
+            "clause": "WHERE",
+            "expressionType": "SIMPLE",
+            "subject": "term_code",
+            "operator": "==",
+            "comparator": "20253",
+        },
+    ]
+
+    # Tab 1: Enrollment & Census
+    m_hc = _simple_metric("headcount_by_student_campus", "SUM", "Census Headcount")
+    m_sch = _simple_metric("sch_by_class_campus", "SUM", "Instructional SCH")
+    m_net = _simple_metric("net_tuition_revenue", "SUM", "Net Tuition Revenue")
+    kpi_headcount = client.ensure_chart(
+        "Latest Fall Census Headcount (Term 20253)",
+        datasets["sem_enrollment_kpis"],
+        "big_number_total",
+        {
+            "viz_type": "big_number_total",
+            "metric": m_hc,
+            "subheader": "Unduplicated Student Campus Headcount (snapshot_type = 'census')",
+            "y_axis_format": ",d",
+            "adhoc_filters": latest_term_filter,
+        },
+        queries=[
+            {
+                "metrics": [m_hc],
+                "filters": [
+                    {"col": "snapshot_type", "op": "==", "val": "census"},
+                    {"col": "term_code", "op": "==", "val": "20253"},
+                ],
+            }
+        ],
+        description="Official 10th-day census unduplicated headcount across all campuses for Fall 2025 (20253).",
+    )
+    kpi_sch = client.ensure_chart(
+        "Latest Fall Instructional SCH (Term 20253)",
+        datasets["sem_enrollment_kpis"],
+        "big_number_total",
+        {
+            "viz_type": "big_number_total",
+            "metric": m_sch,
+            "subheader": "Total Attempted Student Credit Hours (snapshot_type = 'census')",
+            "y_axis_format": ",d",
+            "adhoc_filters": latest_term_filter,
+        },
+        queries=[
+            {
+                "metrics": [m_sch],
+                "filters": [
+                    {"col": "snapshot_type", "op": "==", "val": "census"},
+                    {"col": "term_code", "op": "==", "val": "20253"},
+                ],
+            }
+        ],
+        description="Official 10th-day census attempted student credit hours (SCH) for Fall 2025 (20253).",
+    )
+    kpi_net_tuition = client.ensure_chart(
+        "Latest Official Net Tuition Revenue (AY 2025)",
+        datasets["mart_net_tuition_aid"],
+        "big_number_total",
+        {
+            "viz_type": "big_number_total",
+            "metric": m_net,
+            "subheader": "Gross Tuition minus Unfunded Institutional Discounts (AY 2025)",
+            "y_axis_format": "$,.0f",
+            "adhoc_filters": [
+                {
+                    "clause": "WHERE",
+                    "expressionType": "SIMPLE",
+                    "subject": "academic_year",
+                    "operator": "==",
+                    "comparator": "2025",
+                }
+            ],
+        },
+        queries=[
+            {
+                "metrics": [m_net],
+                "filters": [{"col": "academic_year", "op": "==", "val": 2025}],
+            }
+        ],
+        description="Official net tuition revenue for Academic Year 2025 after unfunded institutional discounts.",
+    )
+    bar_headcount = client.ensure_chart(
+        "Unduplicated Census Headcount by Student Campus",
+        datasets["sem_enrollment_kpis"],
+        "echarts_timeseries_bar",
+        {
+            "viz_type": "echarts_timeseries_bar",
+            "x_axis": "term_code",
+            "metrics": [m_hc],
+            "groupby": ["student_campus_code"],
+            "adhoc_filters": census_eq,
+            "stack": "Stack",
+            "show_legend": True,
+            "show_value": False,
+            "rich_tooltip": True,
+            "color_scheme": "okabeIto",
+            "y_axis_format": ",d",
+            "x_axis_title": "Term Code",
+            "x_axis_title_margin": 30,
+            "y_axis_title": "Headcount",
+            "y_axis_title_position": "Top",
+            "y_axis_title_margin": 20,
+        },
+        queries=[
+            {
+                "columns": ["term_code", "student_campus_code"],
+                "metrics": [m_hc],
+                "filters": [{"col": "snapshot_type", "op": "==", "val": "census"}],
+                "orderby": [["term_code", True]],
+                "row_limit": 1000,
+            }
+        ],
+        description="Stacked bar trajectory of official census headcount by student_campus_code (2018-2025).",
+    )
+    bar_sch = client.ensure_chart(
+        "Instructional SCH by Class Campus",
+        datasets["sem_enrollment_kpis"],
+        "echarts_timeseries_bar",
+        {
+            "viz_type": "echarts_timeseries_bar",
+            "x_axis": "term_code",
+            "metrics": [m_sch],
+            "groupby": ["student_campus_code"],
+            "adhoc_filters": census_eq,
+            "stack": "Stack",
+            "show_legend": True,
+            "show_value": False,
+            "rich_tooltip": True,
+            "color_scheme": "okabeIto",
+            "y_axis_format": ",d",
+            "x_axis_title": "Term Code",
+            "x_axis_title_margin": 30,
+            "y_axis_title": "SCH",
+            "y_axis_title_position": "Top",
+            "y_axis_title_margin": 20,
+        },
+        queries=[
+            {
+                "columns": ["term_code", "student_campus_code"],
+                "metrics": [m_sch],
+                "filters": [{"col": "snapshot_type", "op": "==", "val": "census"}],
+                "orderby": [["term_code", True]],
+                "row_limit": 1000,
+            }
+        ],
+        description="Stacked bar view of official census instructional SCH by campus across academic terms.",
+    )
+    tbl_census = client.ensure_chart(
+        "Census Control Totals Summary",
+        datasets["mart_census_control_totals"],
+        "table",
+        {
+            "viz_type": "table",
+            "query_mode": "raw",
+            "all_columns": [
+                "term_code",
+                "student_campus_code",
+                "unduplicated_headcount",
+                "total_attempted_credits",
+                "pell_career_records",
+            ],
+            "adhoc_filters": census_eq,
+            "page_length": 15,
+            "include_search": True,
+        },
+        description="Accessible WCAG 2.1 AA summary table of census control totals and Pell career counts.",
+    )
+
+    # Tab 2: Retention & Equity Gaps
+    m_ret = _simple_metric("retention_rate_pct", "AVG", "Avg Retention Rate (%)")
+    pell_expr = {
+        "expressionType": "SQL",
+        "sqlExpression": "CASE WHEN is_entry_pell_eligible THEN 'Pell Eligible' ELSE 'Non-Pell' END",
+        "label": "Pell Status",
+    }
+    bar_retention = client.ensure_chart(
+        "FTFT Retention Rate (%) by College & Pell",
+        datasets["mart_ipeds_retention"],
+        "echarts_timeseries_bar",
+        {
+            "viz_type": "echarts_timeseries_bar",
+            "x_axis": "entry_college_code",
+            "metrics": [m_ret],
+            "groupby": [pell_expr],
+            "show_legend": True,
+            "show_value": True,
+            "rich_tooltip": True,
+            "color_scheme": "okabeIto",
+            "y_axis_format": ".1f",
+            "y_axis_bounds": [0, 100],
+            "x_axis_title": "Entry College",
+            "x_axis_title_margin": 30,
+            "y_axis_title": "Retention (%)",
+            "y_axis_title_position": "Top",
+            "y_axis_title_margin": 20,
+        },
+        queries=[
+            {
+                "columns": ["entry_college_code", pell_expr],
+                "metrics": [m_ret],
+                "orderby": [["entry_college_code", True]],
+                "row_limit": 500,
+            }
+        ],
+        description="Grouped comparison of FTFT Fall-to-Fall retention by entry college and Pell eligibility.",
+    )
+    tbl_retention = client.ensure_chart(
+        "Fall-to-Fall FTFT Retention by College & Pell",
+        datasets["mart_ipeds_retention"],
+        "table",
+        {
+            "viz_type": "table",
+            "query_mode": "raw",
+            "all_columns": [
+                "cohort_term_code",
+                "entry_college_code",
+                "is_entry_pell_eligible",
+                "cohort_n_suppressed",
+                "retained_n_suppressed",
+                "retention_rate_pct",
+                "suppression_status",
+            ],
+            "page_length": 15,
+            "include_search": True,
+        },
+        description="FERPA small-cell suppressed (n < 10) cohort retention table paired with the equity gap chart.",
+    )
+
+    # Tab 3: Course Bottlenecks & DFW
+    m_dfw = _simple_metric("dfw_rate_pct", "AVG", "Avg DFW Rate (%)")
+    bar_dfw = client.ensure_chart(
+        "Gateway & Developmental DFW Rate (%) by Subject",
+        datasets["mart_course_bottlenecks"],
+        "echarts_timeseries_bar",
+        {
+            "viz_type": "echarts_timeseries_bar",
+            "orientation": "horizontal",
+            "x_axis": "subject_code",
+            "metrics": [m_dfw],
+            "groupby": ["class_campus_code"],
+            "show_legend": True,
+            "show_value": False,
+            "rich_tooltip": True,
+            "color_scheme": "okabeIto",
+            "y_axis_format": ".1f",
+            "x_axis_title": "Subject",
+            "x_axis_title_margin": 30,
+            "y_axis_title": "DFW (%)",
+            "y_axis_title_position": "Top",
+            "y_axis_title_margin": 20,
+        },
+        queries=[
+            {
+                "columns": ["subject_code", "class_campus_code"],
+                "metrics": [m_dfw],
+                "orderby": [[m_dfw, False]],
+                "row_limit": 200,
+            }
+        ],
+        description="Horizontal bar chart ranking gateway and developmental subjects by average DFW rate.",
+    )
+    tbl_dfw = client.ensure_chart(
+        "Gateway & Developmental Enrollment vs. DFW Rate",
+        datasets["mart_course_bottlenecks"],
+        "table",
+        {
+            "viz_type": "table",
+            "query_mode": "raw",
+            "all_columns": [
+                "term_code",
+                "subject_code",
+                "course_number",
+                "class_campus_code",
+                "enrollment_n",
+                "sch_by_class_campus",
+                "dfw_rate_pct",
+            ],
+            "page_length": 15,
+            "include_search": True,
+        },
+        description="Course-level bottleneck table showing enrollment volume, SCH, and DFW rate.",
+    )
+
+    # Tab 4: Net Tuition & Aid
+    m_gross = _simple_metric("gross_tuition_fees", "SUM", "Gross Tuition & Fees")
+    m_disc = _simple_metric("unfunded_institutional_discount", "SUM", "Unfunded Institutional Discount")
+    bar_tuition = client.ensure_chart(
+        "Net Tuition Revenue & Institutional Discount by Academic Year",
+        datasets["mart_net_tuition_aid"],
+        "echarts_timeseries_bar",
+        {
+            "viz_type": "echarts_timeseries_bar",
+            "x_axis": "academic_year",
+            "metrics": [m_gross, m_disc, m_net],
+            "show_legend": True,
+            "show_value": False,
+            "rich_tooltip": True,
+            "color_scheme": "okabeIto",
+            "y_axis_format": "$,.0f",
+            "x_axis_title": "Academic Year",
+            "x_axis_title_margin": 30,
+            "y_axis_title": "USD ($)",
+            "y_axis_title_position": "Top",
+            "y_axis_title_margin": 20,
+        },
+        queries=[
+            {
+                "columns": ["academic_year"],
+                "metrics": [m_gross, m_disc, m_net],
+                "orderby": [["academic_year", True]],
+                "row_limit": 100,
+            }
+        ],
+        description="Multi-series financial comparison of gross tuition, unfunded institutional discount, and net tuition revenue.",
+    )
+    donut_tuition_campus = client.ensure_chart(
+        "Gross Tuition Share by Student Campus",
+        datasets["mart_net_tuition_aid"],
+        "pie",
+        {
+            "viz_type": "pie",
+            "groupby": ["student_campus_code"],
+            "metric": m_gross,
+            "donut": True,
+            "innerRadius": 45,
+            "outerRadius": 75,
+            "show_labels": True,
+            "label_type": "key_value_percent",
+            "show_legend": True,
+            "color_scheme": "okabeIto",
+            "number_format": "$,.0f",
+        },
+        queries=[
+            {
+                "columns": ["student_campus_code"],
+                "metrics": [m_gross],
+                "orderby": [[m_gross, False]],
+                "row_limit": 50,
+            }
+        ],
+        description="Donut breakdown of cumulative gross tuition & fees by student_campus_code with direct % labels.",
+    )
+
+    # Tab 5: Admissions Funnel (CDS) & IPEDS 6-Yr Graduation
+    m_apps = _simple_metric("cds_c1_applicants", "SUM", "Applicants")
+    m_admit = _simple_metric("cds_c1_admitted", "SUM", "Admitted")
+    m_enr = _simple_metric("cds_c1_enrolled", "SUM", "Enrolled (FTFT)")
+    bar_cds_funnel = client.ensure_chart(
+        "CDS Section C — FTFT Admissions Funnel by Term",
+        datasets["mart_cds_enrollment_admissions"],
+        "echarts_timeseries_bar",
+        {
+            "viz_type": "echarts_timeseries_bar",
+            "x_axis": "reporting_term_code",
+            "metrics": [m_apps, m_admit, m_enr],
+            "show_legend": True,
+            "show_value": False,
+            "rich_tooltip": True,
+            "color_scheme": "okabeIto",
+            "y_axis_format": ",d",
+            "x_axis_title": "Reporting Term",
+            "x_axis_title_margin": 30,
+            "y_axis_title": "Students",
+            "y_axis_title_position": "Top",
+            "y_axis_title_margin": 20,
+        },
+        queries=[
+            {
+                "columns": ["reporting_term_code"],
+                "metrics": [m_apps, m_admit, m_enr],
+                "orderby": [["reporting_term_code", True]],
+                "row_limit": 100,
+            }
+        ],
+        description="Common Data Set (CDS) Section C applicants, admitted, and matriculated FTFT students.",
+    )
+
+    m_grad150 = _simple_metric("grad_rate_150_pct", "AVG", "Avg 150% Grad Rate (%)")
+    bar_ipeds_gr = client.ensure_chart(
+        "IPEDS 150% 6-Year Graduation Rate (%) by Pell & FT/PT",
+        datasets["mart_ipeds_fall_enrollment_gr"],
+        "echarts_timeseries_bar",
+        {
+            "viz_type": "echarts_timeseries_bar",
+            "x_axis": "full_time_part_time",
+            "metrics": [m_grad150],
+            "groupby": ["is_entry_pell_eligible"],
+            "show_legend": True,
+            "show_value": True,
+            "rich_tooltip": True,
+            "color_scheme": "okabeIto",
+            "y_axis_format": ".1f",
+            "y_axis_bounds": [0, 100],
+            "x_axis_title": "Attendance Status",
+            "x_axis_title_margin": 30,
+            "y_axis_title": "150% Grad Rate (%)",
+            "y_axis_title_position": "Top",
+            "y_axis_title_margin": 20,
+        },
+        queries=[
+            {
+                "columns": ["full_time_part_time", "is_entry_pell_eligible"],
+                "metrics": [m_grad150],
+                "orderby": [["full_time_part_time", True]],
+                "row_limit": 100,
+            }
+        ],
+        description="IPEDS GR 150% completion rate by FT/PT attendance and entering Pell eligibility.",
+    )
+
+    all_chart_ids = [
+        kpi_headcount,
+        kpi_sch,
+        kpi_net_tuition,
+        bar_headcount,
+        bar_sch,
+        tbl_census,
+        bar_retention,
+        tbl_retention,
+        bar_dfw,
+        tbl_dfw,
+        bar_tuition,
+        donut_tuition_campus,
+        bar_cds_funnel,
+        bar_ipeds_gr,
+    ]
+
+    def _chart_node(cid: int, width: int, height: int, parents: list[str]) -> dict[str, object]:
+        return {
+            "type": "CHART",
+            "id": f"CHART-{cid}",
+            "children": [],
+            "parents": parents,
+            "meta": {"width": width, "height": height, "chartId": cid},
+        }
+
+    position_json: dict[str, object] = {
+        "DASHBOARD_VERSION_KEY": "v2",
+        "ROOT_ID": {"type": "ROOT", "id": "ROOT_ID", "children": ["GRID_ID"]},
+        "HEADER_ID": {
+            "type": "HEADER",
+            "id": "HEADER_ID",
+            "meta": {"text": "edu-oss Institutional Analytics (Certified)"},
+        },
+        "GRID_ID": {
+            "type": "GRID",
+            "id": "GRID_ID",
+            "children": ["ROW-BANNER", "TABS-MAIN"],
+            "parents": ["ROOT_ID"],
+        },
+        "ROW-BANNER": {
+            "type": "ROW",
+            "id": "ROW-BANNER",
+            "children": ["MARKDOWN-BANNER"],
+            "parents": ["ROOT_ID", "GRID_ID"],
+            "meta": {"background": "BACKGROUND_TRANSPARENT"},
+        },
+        "MARKDOWN-BANNER": {
+            "type": "MARKDOWN",
+            "id": "MARKDOWN-BANNER",
+            "children": [],
+            "parents": ["ROOT_ID", "GRID_ID", "ROW-BANNER"],
+            "meta": {
+                "width": 12,
+                "height": 13,
+                "code": (
+                    "**Institutionally Certified IR Analytics** | `snapshot_type = 'census'` | `snapshot_version = 1`  \n"
+                    "All retention cells with `n < 10` apply **FERPA complementary suppression**. "
+                    "Charts use the **Okabe-Ito** colorblind-safe palette with direct data labels and accessible summary tables (ADA Title II / WCAG 2.1 AA)."
+                ),
+            },
+        },
+        "TABS-MAIN": {
+            "type": "TABS",
+            "id": "TABS-MAIN",
+            "children": ["TAB-1", "TAB-2", "TAB-3", "TAB-4", "TAB-5"],
+            "parents": ["ROOT_ID", "GRID_ID"],
+        },
+        # Tab 1
+        "TAB-1": {
+            "type": "TAB",
+            "id": "TAB-1",
+            "children": ["ROW-T1-KPI", "ROW-T1-BARS", "ROW-T1-TBL"],
+            "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN"],
+            "meta": {"text": "Enrollment & Census"},
+        },
+        "ROW-T1-KPI": {
+            "type": "ROW",
+            "id": "ROW-T1-KPI",
+            "children": [f"CHART-{kpi_headcount}", f"CHART-{kpi_sch}", f"CHART-{kpi_net_tuition}"],
+            "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-1"],
+            "meta": {"background": "BACKGROUND_TRANSPARENT"},
+        },
+        f"CHART-{kpi_headcount}": _chart_node(kpi_headcount, 4, 20, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-1", "ROW-T1-KPI"]),
+        f"CHART-{kpi_sch}": _chart_node(kpi_sch, 4, 20, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-1", "ROW-T1-KPI"]),
+        f"CHART-{kpi_net_tuition}": _chart_node(kpi_net_tuition, 4, 20, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-1", "ROW-T1-KPI"]),
+        "ROW-T1-BARS": {
+            "type": "ROW",
+            "id": "ROW-T1-BARS",
+            "children": [f"CHART-{bar_headcount}", f"CHART-{bar_sch}"],
+            "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-1"],
+            "meta": {"background": "BACKGROUND_TRANSPARENT"},
+        },
+        f"CHART-{bar_headcount}": _chart_node(bar_headcount, 6, 44, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-1", "ROW-T1-BARS"]),
+        f"CHART-{bar_sch}": _chart_node(bar_sch, 6, 44, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-1", "ROW-T1-BARS"]),
+        "ROW-T1-TBL": {
+            "type": "ROW",
+            "id": "ROW-T1-TBL",
+            "children": [f"CHART-{tbl_census}"],
+            "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-1"],
+            "meta": {"background": "BACKGROUND_TRANSPARENT"},
+        },
+        f"CHART-{tbl_census}": _chart_node(tbl_census, 12, 48, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-1", "ROW-T1-TBL"]),
+        # Tab 2
+        "TAB-2": {
+            "type": "TAB",
+            "id": "TAB-2",
+            "children": ["ROW-T2-MAIN"],
+            "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN"],
+            "meta": {"text": "Retention & Equity Gaps"},
+        },
+        "ROW-T2-MAIN": {
+            "type": "ROW",
+            "id": "ROW-T2-MAIN",
+            "children": [f"CHART-{bar_retention}", f"CHART-{tbl_retention}"],
+            "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-2"],
+            "meta": {"background": "BACKGROUND_TRANSPARENT"},
+        },
+        f"CHART-{bar_retention}": _chart_node(bar_retention, 5, 52, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-2", "ROW-T2-MAIN"]),
+        f"CHART-{tbl_retention}": _chart_node(tbl_retention, 7, 52, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-2", "ROW-T2-MAIN"]),
+        # Tab 3
+        "TAB-3": {
+            "type": "TAB",
+            "id": "TAB-3",
+            "children": ["ROW-T3-MAIN"],
+            "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN"],
+            "meta": {"text": "Course Bottlenecks & DFW"},
+        },
+        "ROW-T3-MAIN": {
+            "type": "ROW",
+            "id": "ROW-T3-MAIN",
+            "children": [f"CHART-{bar_dfw}", f"CHART-{tbl_dfw}"],
+            "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-3"],
+            "meta": {"background": "BACKGROUND_TRANSPARENT"},
+        },
+        f"CHART-{bar_dfw}": _chart_node(bar_dfw, 6, 58, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-3", "ROW-T3-MAIN"]),
+        f"CHART-{tbl_dfw}": _chart_node(tbl_dfw, 6, 58, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-3", "ROW-T3-MAIN"]),
+        # Tab 4
+        "TAB-4": {
+            "type": "TAB",
+            "id": "TAB-4",
+            "children": ["ROW-T4-MAIN"],
+            "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN"],
+            "meta": {"text": "Net Tuition & Aid"},
+        },
+        "ROW-T4-MAIN": {
+            "type": "ROW",
+            "id": "ROW-T4-MAIN",
+            "children": [f"CHART-{bar_tuition}", f"CHART-{donut_tuition_campus}"],
+            "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-4"],
+            "meta": {"background": "BACKGROUND_TRANSPARENT"},
+        },
+        f"CHART-{bar_tuition}": _chart_node(bar_tuition, 8, 56, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-4", "ROW-T4-MAIN"]),
+        f"CHART-{donut_tuition_campus}": _chart_node(donut_tuition_campus, 4, 56, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-4", "ROW-T4-MAIN"]),
+        # Tab 5
+        "TAB-5": {
+            "type": "TAB",
+            "id": "TAB-5",
+            "children": ["ROW-T5-MAIN"],
+            "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN"],
+            "meta": {"text": "Admissions & 6-Yr Grad"},
+        },
+        "ROW-T5-MAIN": {
+            "type": "ROW",
+            "id": "ROW-T5-MAIN",
+            "children": [f"CHART-{bar_cds_funnel}", f"CHART-{bar_ipeds_gr}"],
+            "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-5"],
+            "meta": {"background": "BACKGROUND_TRANSPARENT"},
+        },
+        f"CHART-{bar_cds_funnel}": _chart_node(bar_cds_funnel, 6, 56, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-5", "ROW-T5-MAIN"]),
+        f"CHART-{bar_ipeds_gr}": _chart_node(bar_ipeds_gr, 6, 56, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-5", "ROW-T5-MAIN"]),
+    }
+
+    json_metadata: dict[str, object] = {
+        "cross_filters_enabled": True,
+        "color_scheme": "okabeIto",
+        "label_colors": {
+            "CAMP_01": "#0072B2",
+            "CAMP_02": "#E69F00",
+            "CAMP_03": "#009E73",
+            "CAMP_ONL": "#CC79A7",
+            "true": "#0072B2",
+            "false": "#D55E00",
+            "Pell Eligible": "#0072B2",
+            "Non-Pell": "#D55E00",
+            "True": "#0072B2",
+            "False": "#D55E00",
+            "Gross Tuition & Fees": "#0072B2",
+            "Unfunded Institutional Discount": "#D55E00",
+            "Net Tuition Revenue": "#009E73",
+            "Applicants": "#56B4E9",
+            "Admitted": "#E69F00",
+            "Enrolled (FTFT)": "#009E73",
+        },
+        "native_filter_configuration": [
+            {
+                "id": "NATIVE_FILTER-TERM",
+                "name": "Term Code",
+                "filterType": "filter_select",
+                "type": "NATIVE_FILTER",
+                "targets": [{"datasetId": datasets["sem_enrollment_kpis"], "column": {"name": "term_code"}}],
+                "defaultDataMask": {"extraFormData": {}, "filterState": {}, "ownState": {}},
+                "controlValues": {"enableEmptyFilter": False, "multiSelect": True},
+                "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
+                "chartsInScope": all_chart_ids,
+            },
+            {
+                "id": "NATIVE_FILTER-CAMPUS",
+                "name": "Student Campus",
+                "filterType": "filter_select",
+                "type": "NATIVE_FILTER",
+                "targets": [{"datasetId": datasets["sem_enrollment_kpis"], "column": {"name": "student_campus_code"}}],
+                "defaultDataMask": {"extraFormData": {}, "filterState": {}, "ownState": {}},
+                "controlValues": {"enableEmptyFilter": False, "multiSelect": True},
+                "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
+                "chartsInScope": all_chart_ids,
+            },
+        ],
+    }
+
+    dashboard_css = """
+    .dashboard-component-chart-holder {
+        border-radius: 8px;
+        border: 1px solid #e2e8f0;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+        background: #ffffff;
+    }
+    .dashboard-markdown {
+        border-left: 4px solid #0072B2;
+        background: #f8fafc;
+        border-radius: 6px;
+        padding: 10px 16px;
+    }
+    """
+
+    dash_id = client.ensure_dashboard(
+        "edu-oss Institutional Analytics (Certified)",
+        "eduoss-executive-command-center",
+        position_json,
+        json_metadata,
+        css=dashboard_css,
+    )
+    for cid in all_chart_ids:
+        link_resp = client.session.put(
+            f"{client.base_url}/api/v1/chart/{cid}",
+            json={"dashboards": [dash_id]},
+            timeout=30,
+        )
+        link_resp.raise_for_status()
+
+    saved_queries = [
+        (
+            "Official Census Headcount & SCH by Campus",
+            "main_semantic",
+            (
+                "SELECT term_code,\n"
+                "       student_campus_code,\n"
+                "       headcount_by_student_campus,\n"
+                "       sch_by_class_campus\n"
+                "FROM main_semantic.sem_enrollment_kpis\n"
+                "WHERE snapshot_type = 'census'\n"
+                "ORDER BY term_code DESC, student_campus_code;"
+            ),
+            "Governed semantic query separating headcount_by_student_campus from sch_by_class_campus (snapshot_type='census'). Dashboard: http://127.0.0.1:8088/superset/dashboard/eduoss-executive-command-center/ | Glossary & Lineage: http://127.0.0.1:8585/ | KB: http://127.0.0.1:8089/helpdesk/kb",
+        ),
+        (
+            "Fall-to-Fall FTFT Retention (FERPA Suppressed)",
+            "main_gold",
+            (
+                "SELECT cohort_term_code,\n"
+                "       entry_college_code,\n"
+                "       is_entry_pell_eligible,\n"
+                "       cohort_n_suppressed,\n"
+                "       retained_n_suppressed,\n"
+                "       retention_rate_pct,\n"
+                "       suppression_status\n"
+                "FROM main_gold.mart_ipeds_retention\n"
+                "ORDER BY cohort_term_code DESC, entry_college_code;"
+            ),
+            "Disaggregated FTFT retention by college and entering Pell status with FERPA n < 10 suppression. Dashboard Tab 2: http://127.0.0.1:8088/superset/dashboard/eduoss-executive-command-center/ | OpenMetadata: http://127.0.0.1:8585/",
+        ),
+        (
+            "Gateway & Developmental Course DFW Bottlenecks",
+            "main_gold",
+            (
+                "SELECT term_code,\n"
+                "       class_campus_code,\n"
+                "       subject_code,\n"
+                "       course_number,\n"
+                "       enrollment_n,\n"
+                "       sch_by_class_campus,\n"
+                "       dfw_rate_pct\n"
+                "FROM main_gold.mart_course_bottlenecks\n"
+                "WHERE is_gateway_course IS TRUE OR is_developmental IS TRUE\n"
+                "ORDER BY dfw_rate_pct DESC, enrollment_n DESC;"
+            ),
+            "Primary-component census enrollment and DFW rate using effective_final_grade. Dashboard Tab 3: http://127.0.0.1:8088/superset/dashboard/eduoss-executive-command-center/ | OpenMetadata: http://127.0.0.1:8585/",
+        ),
+        (
+            "Net Tuition Revenue (Unfunded Discount vs Endowed Aid)",
+            "main_gold",
+            (
+                "SELECT academic_year,\n"
+                "       student_campus_code,\n"
+                "       billed_students,\n"
+                "       gross_tuition_fees,\n"
+                "       unfunded_institutional_discount,\n"
+                "       endowed_aid_offset,\n"
+                "       net_tuition_revenue\n"
+                "FROM main_gold.mart_net_tuition_aid\n"
+                "ORDER BY academic_year DESC, student_campus_code;"
+            ),
+            "Gross tuition/fees minus UNRESTRICTED_OP discounts, with RESTRICTED_ENDOW aid shown separately. Dashboard Tab 4: http://127.0.0.1:8088/superset/dashboard/eduoss-executive-command-center/ | OpenMetadata: http://127.0.0.1:8585/",
+        ),
+        (
+            "Census Control Totals & Pell Career Audit",
+            "main_gold",
+            (
+                "SELECT term_code,\n"
+                "       snapshot_type,\n"
+                "       snapshot_version,\n"
+                "       is_official_filing,\n"
+                "       student_campus_code,\n"
+                "       unduplicated_headcount,\n"
+                "       total_attempted_credits,\n"
+                "       pell_career_records\n"
+                "FROM main_gold.mart_census_control_totals\n"
+                "WHERE snapshot_type = 'census'\n"
+                "ORDER BY term_code DESC, student_campus_code;"
+            ),
+            "Official 10th-day census control totals for reconciliation against IPEDS / state reporting. Frappe KB: http://127.0.0.1:8089/helpdesk/kb | OpenMetadata: http://127.0.0.1:8585/",
+        ),
+    ]
+    for sq_label, sq_schema, sq_sql, sq_desc in saved_queries:
+        time.sleep(0.05)
+        client.ensure_saved_query(sq_label, db_id, sq_schema, sq_sql, sq_desc)
+
+    print(
+        f"Superset bootstrapped: db_id={db_id}, datasets={len(datasets)}, "
+        f"charts={len(all_chart_ids)}, saved_queries={len(saved_queries)}, dashboard_id={dash_id}"
+    )
+
+
+if __name__ == "__main__":
+    main()

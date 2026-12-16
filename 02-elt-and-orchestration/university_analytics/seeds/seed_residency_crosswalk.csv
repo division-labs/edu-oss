@@ -1,0 +1,7 @@
+residency_code,residency_desc,state_slds_residency_code,tuition_rate_tier,is_in_state_pbf_eligible
+IN,In-State Resident,R,RESIDENT,true
+OUT,Out-of-State Non-Resident,N,NON_RESIDENT,false
+REC,Regional Tuition Exchange / Reciprocity,E,RECIPROCITY,true
+INT,International Visa Holder,F,NON_RESIDENT,false
+MIL,Military / Veteran Tuition Waiver,M,RESIDENT,true
+UNK,Missing / Unverified Residency,U,NON_RESIDENT,false

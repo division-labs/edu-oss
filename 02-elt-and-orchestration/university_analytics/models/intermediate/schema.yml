@@ -1,0 +1,30 @@
+version: 2
+
+models:
+  - name: int_student_identity_resolved
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: University_Registrar
+    description: "Silver entity resolution linking Slate/Common App IDs and duplicate person_id records to canonical_person_id."
+
+  - name: int_program_plan_stack_ranked
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: University_Registrar
+    description: "Silver effective-dated (effdt, effseq) program-plan stack ranked per career_id and joined to CIP/award crosswalks."
+
+  - name: int_cohort_entry
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: IR_Director
+    description: "Silver immutable entering cohort attribution separating entry college, admit type, and entry Pell eligibility from term grain."
+
+  - name: int_student_term_cohort
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: IR_Director
+    description: "Silver term-level student enrollment, 15/30/60/90 credit momentum, and Title IV SAP 67%-pace/2.0-GPA flags."

@@ -1,0 +1,6 @@
+enrollment_status_code,enrollment_status_desc,counts_as_enrolled,counts_in_census,is_term_withdrawal
+ENRL,Enrolled for Term,true,true,false
+WDRL,Withdrawn from Term (Institutional),false,true,true
+CANC,Cancelled Prior to Term Start,false,false,false
+LOA,Approved Leave of Absence,false,false,false
+DEFR,Deferred Admission / Enrollment,false,false,false

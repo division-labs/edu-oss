@@ -1,0 +1,51 @@
+name: university_analytics
+version: "0.1.0"
+config-version: 2
+
+profile: university_analytics
+
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+models:
+  university_analytics:
+    staging:
+      +materialized: view
+      +schema: silver_staging
+    intermediate:
+      +materialized: table
+      +schema: silver
+    marts:
+      +materialized: table
+      +schema: gold
+    semantic:
+      +materialized: view
+      +schema: semantic
+
+snapshots:
+  university_analytics:
+    +target_schema: snapshots
+
+seeds:
+  university_analytics:
+    seed_program_plan_crosswalk:
+      +column_types:
+        subplan_code: varchar(16)
+        subplan_title: varchar(100)
+        effective_from_term: varchar(6)
+        effective_to_term: varchar(6)
+        cip_code_6: varchar(7)
+        hegis_code: varchar(4)
+        ipeds_award_level_code: varchar(4)
+    seed_tuition_rates:
+      +column_types:
+        effective_from_term: varchar(6)
+        effective_to_term: varchar(6)

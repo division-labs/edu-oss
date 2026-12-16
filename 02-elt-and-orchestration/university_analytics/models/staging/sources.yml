@@ -1,0 +1,38 @@
+version: 2
+
+sources:
+  - name: raw_sis
+    schema: raw_sis
+    tables:
+      - name: ref_terms
+      - name: xw_term_year
+      - name: ref_term_calendar
+      - name: ref_campuses
+      - name: ref_tuition_rates
+      - name: ref_ipeds_race_ethnicity
+      - name: ref_residency_codes
+      - name: ref_reg_status_codes
+      - name: ref_enrollment_status_codes
+      - name: ref_grade_codes
+      - name: ref_aid_fund_codes
+      - name: xw_program_plan
+      - name: sis_person_identity
+      - name: sis_student_career
+      - name: sis_student_term_record
+      - name: sis_student_program_plan_stack
+      - name: sis_course_catalog
+      - name: sis_class_sections
+      - name: sis_student_registrations
+      - name: sis_financial_aid_awards
+      - name: sis_admissions_applications
+      - name: sis_degree_completions
+      - name: sis_faculty_appointments
+      - name: sis_transfer_credits
+
+  - name: raw_external
+    schema: raw_external
+    tables:
+      - name: crm_prospects_apps
+      - name: canvas_enrollments
+      - name: canvas_submissions
+      - name: nsc_student_tracker

@@ -1,0 +1,16 @@
+version: 2
+
+models:
+  - name: quarantine_unmapped_programs
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: University_Registrar
+    description: "Student-level Silver exception queue capturing unmapped (program_code, plan_code, subplan_code) stacks for Frappe Helpdesk triage."
+
+  - name: quarantine_orphan_aid
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L4_Restricted
+      domain_owner: Financial_Aid_Director
+    description: "Student-level GLBA/Title IV exception queue capturing disbursed financial aid records with zero matching enrolled term records."

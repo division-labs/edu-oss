@@ -1,0 +1,11 @@
+university_analytics:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "../../data/university_lakehouse.duckdb"
+      threads: 4
+    lint:
+      type: duckdb
+      path: ":memory:"
+      threads: 1

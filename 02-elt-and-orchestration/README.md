@@ -1,0 +1,92 @@
+# Phase 2: CDC / ELT Ingestion, Analytics Engineering (dbt) & Orchestration
+
+- **Timeline:** Weeks 6–10
+- **Phase Milestone:** `phase-2-elt-dbt-dagster`
+- **Architectural & Operational Rationale:** Many campus reporting workflows still rely on fragile overnight stored procedures or manual CSV extracts that silently break whenever an upstream system adds a field or changes a code. Replacing them with version-controlled, tested, term-partitioned pipelines — and using local AI assistants via Ollama (model-agnostic; defaulting to `gemma4:26b`) to draft boilerplate schema tests, SQL linting rules, and REST normalizers — lets a small IR team ship with confidence and focus on interpretation rather than pipeline firefighting.
+
+---
+
+## Core Technical Competencies & Medallion Architecture
+
+- **CDC vs. Incremental API Ingestion:** Logical replication (Debezium) or watermark-based incremental loads (`dlt`) to replicate OLTP SIS changes into the OLAP Bronze layer without impacting registration, alongside semi-structured JSON ingestion from SaaS platforms (Canvas LMS, Slate Admissions CRM).
+- **Analytics Engineering & Census Snapshots (dbt Core):** Strict three-layer Medallion SQL architecture (**Bronze → Silver → Gold**), `dbt snapshot` (SCD Type 2) for immutable 10th-day census freezes, and automated data quality gates in GitHub Actions CI/CD.
+- **Asset-Based Orchestration:** Dagster Software-Defined Assets partitioned by `term_code`, enabling one-click historical backfills and automated SLA breach alerts.
+
+### Medallion Layer Mechanics, Schemas & Security Boundaries
+
+| Medallion Layer | DuckDB Schemas & MinIO Buckets | Materialization & Key Logic | Sensitivity & Access Boundary |
+| :--- | :--- | :--- | :--- |
+| **Bronze (Raw Immutable Landing)** | DuckDB `raw_sis.*`, `raw_external.*`; MinIO `lakehouse-bronze/sis/` (`Zstd` Parquet partitioned by `term_code`) | `dlt` extractors (`dlt_sis_bronze.py`, `dlt_external_sources.py`) and `export_and_benchmark.py`; preserves exact upstream schema, CDC ledgers, and multi-select booleans with zero silent row drops | `L3_Confidential` / `L4_Restricted` (`T4_FERPA_Record`); **never** exposed to BI or EduAI |
+| **Silver (Staging, Conformed, Snapshots & Quarantine)** | DuckDB `main_silver_staging` (`view`), `main_silver` (`table`), `main_snapshots` (`SCD2`), `main_quarantine` (`table`); MinIO `lakehouse-silver` (reserved interchange bucket) | `staging/` cleans types & derives Two-Question race; `intermediate/` resolves 2% duplicate identities (`canonical_person_id`), ranks `effdt`/`effseq` stacks, separates entry cohort from term grain, and computes 15/30/60/90 momentum + SAP; `snapshots/` freezes SCD2 inputs; `quarantine/` captures unmapped CIPs & orphan aid | `L3_Confidential` / `L4_Restricted` (`T4_FERPA_Record`, student-level grain); triggers Frappe Helpdesk triage (`frappe_quarantine_triage_sensor`), **blocked** from BI & EduAI |
+| **Gold & Semantic (Certified Analytical & Statutory Marts)** | DuckDB `main_gold` (`table`), `main_semantic` (`view`); MinIO `lakehouse-gold/marts/` (S3 versioning enabled); BI export `data/university_lakehouse_bi.duckdb` (`v1.4.0`) | `marts/{ir,federal,cds}/` + `semantic/` enforce contracts, `snapshot_type = 'census'`, `headcount_by_student_campus` vs. `sch_by_class_campus`, and `n < 10` suppression (`macros/ferpa_suppression.sql`) | `L1_Public` & `L2_Internal` (`T1_Non_FERPA` / `T2_Deidentified_Suppressed`) flow into Superset RLS & EduAI `:memory:` RLS; student-level statutory/IRB marts (`mart_acts_cohort_extract`, `fct_survey_frame`, `fct_survey_responses`) remain `L4_Restricted` (`T4_FERPA_Record`) and are **blocked** from BI & EduAI |
+
+---
+
+## Directory Layout
+
+```text
+02-elt-and-orchestration/
+├── README.md                                  # This guide & deliverable checklist
+├── ingestion/
+│   ├── dlt_sis_bronze.py                      # Incremental/CDC Postgres SIS Bronze extractor
+│   ├── dlt_external_sources.py                # Slate/Common App, Canvas LMS & NSC StudentTracker extractors
+│   └── ai_workflow_notes.md                   # Notes on AI-assisted JSON normalizer & test scaffolding
+├── university_analytics/                      # Unified dbt Core project (Phases 2 & 6) targeting Server 2 (DuckDB/Iceberg)
+│   ├── dbt_project.yml
+│   ├── macros/
+│   │   └── ferpa_suppression.sql              # Shared primary (n < 10) & secondary suppression macro
+│   ├── models/
+│   │   ├── staging/                           # 11 staging views (SIS, CRM, LMS, NSC)
+│   │   ├── intermediate/                      # Identity resolution, program-plan stack, cohort entry & term cohort
+│   │   ├── quarantine/                        # quarantine_unmapped_programs, quarantine_orphan_aid
+│   │   ├── marts/
+│   │   │   ├── ir/                            # Retention, bottlenecks, NTR, census control, survey frame/responses
+│   │   │   ├── federal/                       # Phase 6 IPEDS EF/GR, EF1 DCS upload & ACTS marts
+│   │   │   └── cds/                           # Phase 6 Common Data Set B & C mart
+│   │   └── semantic/                          # sem_enrollment_kpis governed semantic view
+│   ├── snapshots/
+│   │   ├── snp_student_term_snapshots.sql     # Term snapshots (snapshot_type = 'census' | 'midterm' | 'eot')
+│   │   └── snp_financial_aid_snapshots.sql    # Aid snapshots driven by reporting & IP business needs
+│   ├── seeds/                                 # 6 statutory/crosswalk CSVs
+│   └── tests/                                 # 7 singular SQL reconciliation & quality gates
+└── orchestration/
+    ├── definitions.py                         # 62 Dagster assets, schedules & Frappe/failure sensors
+    └── metadata_drift_profiler.py             # Dynamic Iglewicz & Hoaglin MAD anomaly profiler
+```
+
+---
+
+## Deliverables Checklist
+
+- [x] **Upstream `dlt` / CDC Ingestion Pipelines (`ingestion/`):**
+  - Incremental + CDC event extractor (`dlt_sis_bronze.py`) reading Server 1 PostgreSQL SIS tables & CDC ledgers into DuckDB Bronze (`raw_sis.*`).
+  - API-aligned mock extractors (`dlt_external_sources.py`) for **Slate / Common App** (upstream source of Two-Question race/ethnicity & applicant demographics), **Canvas LMS REST API v1** (enrollments & submissions), and **NSC StudentTracker 3.0** (`raw_external.*`).
+  - Document local **Ollama** (model-agnostic; defaulting to `gemma4:26b`) AI-assisted scaffolding of the nested JSON normalizer and unit tests in `ingestion/ai_workflow_notes.md`.
+- [x] **Unified dbt Core Project & Semantic Layer (`university_analytics/`):** (Shared across Phases 2 and 6 to maintain one unbroken lineage graph; verified via `make dbt-build` with `PASS=64 WARN=0 ERROR=0`.)
+  - `models/staging/`: 1-to-1 views cleaning column names, casting types, deriving `ipeds_race_ethnicity_code` from raw multi-select race/ethnicity booleans (`is_hispanic_latino`, `is_race_*`) while preserving raw indicators, and staging SIS career/program–plan stack, campus, and CRM/LMS/NSC feeds (`stg_sis__students.sql`, `stg_sis__careers.sql`, `stg_sis__program_plan_stack.sql`, `stg_sis__enrollments.sql`, `stg_crm__prospects_apps.sql`, `stg_lms__activity.sql`, `stg_nsc__outcomes.sql`).
+  - `models/intermediate/int_student_identity_resolved.sql`: Links external Slate/Common App IDs to `person_id` and deterministically maps the injected 2% duplicate identities to a `canonical_person_id` rather than silently dropping rows in staging.
+  - `models/intermediate/int_program_plan_stack_ranked.sql`: Resolves the long, effective-dated (`effdt`, `effseq`) program–plan stack per `career_id` at each snapshot cut (`'census'`, `'midterm'`, `'eot'`), joining effective-dated `seed_program_plan_crosswalk.csv` (mapping local `program_code`/`plan_code`/`subplan_code`/`campus_code` to 6-digit CIP, IPEDS award level, state program, HEGIS, accreditation, and primary SOC).
+  - `snapshots/snp_student_term_snapshots.sql` & `snp_financial_aid_snapshots.sql`: Implements a **Two-Layer Snapshot & Restatement Architecture** — Layer 1 freezes point-in-time source inputs using SCD Type 2 effective dates (`dbt_valid_from`, `dbt_valid_to`) and effective-dated `ref_*`/`xw_*` tables (`effective_from_term`, `effective_to_term`); Layer 2 materializes immutable Gold snapshot partitions keyed by `(term_code, snapshot_type, snapshot_version)` (`'census'`, `'midterm'`, `'eot'`, and aid reporting cycles) with `is_official_filing`, `git_commit_sha`, and `invocation_id`. Routine post-EOT grade changes are captured via `amended_grade` (`NULL` until populated) without altering `'eot'` snapshots; `snapshot_version` increments **only** for formal institutional restatements (`is_restated`, `restatement_reason`).
+  - `models/intermediate/int_cohort_entry.sql`, `int_student_term_cohort.sql` & `quarantine_*`: Strictly separates immutable **entering cohort attribution** (`cohort_term_code`, `entry_college_code`, `is_entry_pell_eligible`) from **term-level facts** (career-scoped current program/plan, 15/30/60/90 credit momentum, zero-credit lab deduplication, Title IV SAP 67%-pace / 2.0-GPA midterm early-warning flags, embedded-credential completion detection, and grading edge cases: `W` vs. `WF`, `I`, `P/NP` / `S/U`, course repeats/grade forgiveness, and dual-enrolled high schoolers), while routing unmapped program/plan/CIP/residency codes or orphan aid into a first-class `quarantine_*` schema instead of silently dropping rows.
+  - `models/marts/ir/` & `models/semantic/`: Materializes Gold tables (`dim_academic_calendar` gap-free `(calendar_date, career_code)` date spine, `fct_survey_frame` [eligibility, `stratum_code`, `exclusion_reason_code`, cooldowns] + `fct_survey_responses` [multi-wave `wave_seq`, `aapor_disposition_code`, `design_weight`, `poststrat_weight`], `mart_ipeds_retention.sql`, `mart_course_bottlenecks.sql`, `mart_net_tuition_aid.sql`, `mart_census_control_totals.sql`) with **dbt model contracts (`contract: {enforced: true}`)** and a governed semantic layer (**MetricFlow / Cube OSS / semantic views**) requiring `snapshot_type` (defaulting to `'census'`) and explicitly separating `headcount_by_student_campus` vs. `sch_by_class_campus` and `headcount_primary_plan` vs. `headcount_all_plans_duplicated`.
+  - `macros/ferpa_suppression.sql`: Reusable macro implementing primary (`n < 10`) and complementary (secondary) small-cell suppression.
+- [x] **Automated Data Quality & Reconciliation Gates:**
+  - YAML schema tests (`unique`, `not_null`, `relationships`, `accepted_values`) + enforced Gold model contracts + `meta:` FERPA tags.
+  - Singular SQL tests:
+    - `assert_credit_load_reasonable.sql` (flags students enrolled in >24 credit hours)
+    - `assert_no_orphan_aid.sql` (flags disbursed financial aid for students with zero active enrollments)
+    - `assert_no_aid_fanout.sql` (guards `aid_year` → `term_code` joins against duplicating student aid awards)
+    - `assert_100pct_program_plan_crosswalk_coverage.sql` (ensures every active `(program_code, plan_code, subplan_code)` resolves to `seed_program_plan_crosswalk.csv`)
+    - `assert_completion_matches_stack_status.sql` (verifies `sis_degree_completions.stack_id` links to a `COMP` stack row and distinguishes double-major `ipeds_major_num` vs. dual-degree awards)
+    - `assert_census_control_reconciliation.sql` (zero-variance gate using DuckDB `postgres_scanner` to verify OLTP-to-Gold parity)
+    - `assert_census_headcount_variance.sql` (warns if term-over-term headcount shifts >15%)
+- [x] **Dagster OSS, Cross-Stack Sensors & `division-labs` GitHub Actions CI:**
+  - Wrap `dlt` ingestion and dbt models as Dagster Software-Defined Assets partitioned by `term_code`, with calendar-driven snapshot sensors querying `ref_academic_calendar` (`is_census_day`, `midterm_date`, `end_date` per `career_code`) so `'census'`, `'midterm'`, and `'eot'` snapshots and Integrated Planning review gates fire on each career's actual milestone dates rather than static cron schedules. Include a daily schedule, Iceberg compaction/snapshot-expiration job, a **Frappe Helpdesk** sensor auto-opening `P2`/`P3` Data Steward tickets on `quarantine_*` / quality-gate failures (including Title IV R2T4 / unofficial-withdrawal exposure checks), and a **Superset Redis cache-warming** asset triggered only after reconciliation passes.
+  - Add `.github/workflows/dbt_ci.yml` running `sqlfluff` linting (via root `.sqlfluff`) and `dbt build` on every Pull Request using the fast `--scale ci` fixture (`seed=42`).
+
+---
+
+## Reference Guides & Stakeholder Alignment
+
+- **Technical Guides:** dbt Learn (*dbt Fundamentals*, *Refactoring SQL for Modularity*), Dagster University (*Dagster Essentials*, *Dagster + dbt*), `dlthub.com/docs`.
+- **Stakeholder Value (IR & Technical Staff):** Replaces brittle ad-hoc scripts with CI-tested pipelines, term-partitioned backfills, and immutable census snapshots.

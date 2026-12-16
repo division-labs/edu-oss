@@ -1,0 +1,69 @@
+"""Frappe Helpdesk intake validator and Dagster quarantine webhook router for Phase 5."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import TypedDict
+
+import yaml
+
+SCHEMA_PATH = Path(__file__).resolve().parent / "intake_schemas.yaml"
+
+
+class RoutedTicket(TypedDict):
+    """Structured ticket payload ready for Frappe Helpdesk REST API."""
+
+    subject: str
+    priority: str
+    domain: str
+    assigned_steward: str
+    queue: str
+    dual_control_required: bool
+    runbook: str
+    details: str
+
+
+def load_intake_config(path: Path = SCHEMA_PATH) -> dict[str, object]:
+    """Load declarative Frappe Helpdesk intake and routing configuration."""
+    return dict(yaml.safe_load(path.read_text(encoding="utf-8")))
+
+
+def route_quarantine_alert(
+    alert_code: str,
+    details: str,
+    config: dict[str, object] | None = None,
+) -> RoutedTicket:
+    """Map a Dagster quarantine or failure event to the owning Domain Steward ticket."""
+    cfg = config or load_intake_config()
+    routes = cfg.get("quarantine_webhook_routing", [])
+    stewards = cfg.get("steward_routing_by_domain", {})
+
+    if not isinstance(routes, list) or not isinstance(stewards, dict):
+        raise TypeError("Invalid intake_schemas.yaml structure.")
+
+    for rule in routes:
+        if isinstance(rule, dict) and rule.get("alert_code") == alert_code:
+            domain = str(rule["target_domain"])
+            domain_meta = stewards.get(domain, {})
+            queue = str(domain_meta.get("queue", "ir-core-analytics")) if isinstance(domain_meta, dict) else "ir-core-analytics"
+            return RoutedTicket(
+                subject=f"[{rule['default_sla']}] Automated Quarantine Alert: {alert_code}",
+                priority=str(rule["default_sla"]),
+                domain=domain,
+                assigned_steward=str(rule["steward_role"]),
+                queue=queue,
+                dual_control_required=bool(rule.get("dual_control_required", False)),
+                runbook=str(rule.get("auto_attach_runbook", "")),
+                details=details,
+            )
+
+    return RoutedTicket(
+        subject=f"[P2_Urgent] Unclassified Pipeline Alert: {alert_code}",
+        priority="P2_Urgent",
+        domain="Institutional_Reporting_and_KPIs",
+        assigned_steward="IR_Director",
+        queue="ir-core-analytics",
+        dual_control_required=False,
+        runbook="FAQ-Census-vs-Live-Data.md",
+        details=details,
+    )

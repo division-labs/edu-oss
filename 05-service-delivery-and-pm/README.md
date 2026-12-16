@@ -1,0 +1,56 @@
+# Phase 5: Service Delivery (ITSM), Knowledge Bases & Agile PM
+
+- **Timeline:** Weeks 19–22
+- **Phase Milestone:** `phase-5-itsm-and-pm`
+- **Architectural & Operational Rationale:** Even the strongest data warehouse stalls when an IR team's weekly capacity is consumed by unscheduled ad-hoc data pulls. Clear SLA tiers, structured intake forms, a searchable Wiki.js knowledge base addressing recurring questions upfront (such as why certified census figures differ from live Banner screens), and Kanban WIP limits protect both statutory deadlines and analyst focus.
+
+---
+
+## Directory Layout
+
+```text
+05-service-delivery-and-pm/
+├── README.md                                  # This guide, 4-Tier SLA Matrix & deliverable checklist
+├── ticketing/
+│   ├── docker-compose.itsm.yml                # Frappe Helpdesk production stack (--profile itsm)
+│   ├── intake_schemas.yaml                    # Frappe Helpdesk 5-form intake & SLA schemas
+│   ├── frappe_webhook_router.py               # Dagster quarantine & restatement ticket router
+│   └── seed_frappe_helpdesk.py                # Provisions teams, users, SLAs, KB, Kanban & PM Dashboard
+├── kb-sops/
+│   ├── SOP-01-IPEDS-Fall-Enrollment.md        # Annual IPEDS Fall Enrollment runbook
+│   ├── Policy-Data-Request-Prioritization.md  # Public campus prioritization & SLA policy
+│   ├── Onboarding-New-Analytics-Engineer.md   # 30-60-90 day onboarding checklist
+│   └── FAQ-Census-vs-Live-Data.md             # Deflection guide for Banner vs. dashboard deltas
+└── roadmap/
+    └── slate_crm_migration_roadmap.md         # Scrumban WIP board & 12-week Slate CRM roadmap
+```
+
+---
+
+## 4-Tier SLA Matrix
+
+| Priority Tier | Request Category | First Response | Target Resolution | Approval / Escalation |
+| :--- | :--- | :--- | :--- | :--- |
+| **P1 – Critical** | Pipeline outage during registration/census; FERPA data exposure | ≤ 1 Business Hr | ≤ 4 Business Hrs | Auto-page Director & ISO |
+| **P2 – Urgent** | President/Board/Provost briefing; statutory federal/state deadline | ≤ 4 Business Hrs | 1–2 Business Days | Director triage & WIP swap |
+| **P3 – Standard** | Ad-hoc departmental pull; grant support; dashboard access | ≤ 1 Business Day | 5–7 Business Days | Data Steward FERPA sign-off |
+| **P4 – Strategic** | New SaaS integration, enterprise dashboard, predictive model | Scheduled Intake | Quarterly / Sprint Roadmap | Executive Data Committee |
+
+---
+
+## Deliverables Checklist
+
+- [x] **Ticketing & Intake Triage (`ticketing/`):** Declarative YAML/JSON schemas (`ticketing/intake_schemas.yaml`), `--profile itsm` Compose overlay (`ticketing/docker-compose.itsm.yml` for **Frappe Helpdesk** + **Wiki.js**), and Dagster `quarantine_*` webhook router (`ticketing/frappe_webhook_router.py`) covering all 5 structured intake forms, 4-Tier SLA timers, Domain Steward auto-assignment, Dual-Track Survey Governance, and `P2` dual-control snapshot restatement routing.
+- [x] **Team & Campus Knowledge Base (`kb-sops/`):** Authored four production-ready Markdown SOPs committed in Git for Frappe Helpdesk KB deflection:
+  - [`kb-sops/SOP-01-IPEDS-Fall-Enrollment.md`](./kb-sops/SOP-01-IPEDS-Fall-Enrollment.md)
+  - [`kb-sops/Policy-Data-Request-Prioritization.md`](./kb-sops/Policy-Data-Request-Prioritization.md)
+  - [`kb-sops/Onboarding-New-Analytics-Engineer.md`](./kb-sops/Onboarding-New-Analytics-Engineer.md)
+  - [`kb-sops/FAQ-Census-vs-Live-Data.md`](./kb-sops/FAQ-Census-vs-Live-Data.md)
+- [x] **Scrumban & 12-Week Roadmap (`roadmap/`):** Authored [`roadmap/slate_crm_migration_roadmap.md`](./roadmap/slate_crm_migration_roadmap.md) with Kanban WIP limits (`WIP Limit: 2/analyst`) and a 12-week milestone roadmap for the **Slate Admissions CRM to Cloud Lakehouse Migration** (4 Epics, 16 User Stories, cross-team dependencies with IT Security & Admissions Ops).
+
+---
+
+## Reference Frameworks & Stakeholder Alignment
+
+- **Frameworks & Texts:** DeGrandis (2022) *Making Work Visible*; Fournier (2017) *The Manager's Path* (Ch. 6–8); ITIL 4 & Atlassian ITSM Practice Guides.
+- **Stakeholder Value (IR & Technical Staff):** Demonstrates how WIP limits, structured intake, and Wiki.js self-service deflect unplanned work and protect analytical focus.

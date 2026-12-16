@@ -1,0 +1,25 @@
+source:
+  type: postgres
+  serviceName: eduoss_sis_oltp
+  serviceConnection:
+    config:
+      type: Postgres
+      username: ${SIS_POSTGRES_USER:-sis_admin}
+      authType:
+        password: ${SIS_POSTGRES_PASSWORD:-change_me_local_oltp}
+      hostPort: ${SIS_POSTGRES_HOST:-localhost}:${SIS_POSTGRES_PORT:-5432}
+      database: ${SIS_POSTGRES_DB:-sis_oltp}
+  sourceConfig:
+    config:
+      type: DatabaseMetadata
+      includeViews: true
+      includeTables: true
+      schemaFilterPattern:
+        includes: ["public"]
+sink:
+  type: metadata-rest
+  config: {}
+workflowConfig:
+  openMetadataServerConfig:
+    hostPort: ${OPENMETADATA_HOST:-http://localhost:8585}/api
+    authProvider: openmetadata

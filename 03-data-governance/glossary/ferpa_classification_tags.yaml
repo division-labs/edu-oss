@@ -1,0 +1,82 @@
+version: "1.0"
+taxonomy:
+  name: ferpa_classification_tags
+  # Axis 1: Operational Data Sensitivity Classification (mutually exclusive; statute-agnostic security & BI/AI perimeter)
+  # Grounded in NIST IR 8496, UC BFB IS-3 (P1-P4), U-M SPG 601.12, Penn State AD95, and EDUCAUSE (2025).
+  sensitivity_mutually_exclusive: true
+  sensitivity_levels:
+    - tag: L4_Restricted
+      level: 4
+      ai_allowed: false
+      bi_self_service_allowed: false
+      description: "Level 4 (Restricted / High-Risk): SSN/hashes, GLBA/Title IV financial aid & SAI, HIPAA PHI, and IRB human-subjects RHI (including student-level ACTS/survey frames). Strictly isolated; never exposed to BI or AI."
+    - tag: L3_Confidential
+      level: 3
+      ai_allowed: false
+      bi_self_service_allowed: false
+      description: "Level 3 (Confidential): Individual-level non-public operational and student records without Level 4 elements (grades, registrations, admissions, Silver layers, and any directory-opted-out record). Role authorization + RLS required; blocked from self-service BI and AI."
+    - tag: L2_Internal
+      level: 2
+      ai_allowed: metadata_only_rls
+      bi_self_service_allowed: rls_scoped
+      description: "Level 2 (Internal): Campus-internal aggregated or departmental operational datasets (including internal financial/budget strategy and FERPA small-cell-suppressed Gold marts). Requires campus auth + Superset RLS; AI receives metadata-only schema under :memory: RLS."
+    - tag: L1_Public
+      level: 1
+      ai_allowed: metadata_only_rls
+      bi_self_service_allowed: true
+      opt_out_escalation: L3_Confidential
+      description: "Level 1 (Public): Approved public institutional aggregates, reference schedules, and calendars (census totals, CDS, calendar, reference crosswalks). Open internally & externally; AI receives metadata-only schema (snapshot_type = 'census')."
+  # Axis 2: Orthogonal Statutory FERPA Privacy Classification (34 CFR Part 99, ordered T1 -> T4)
+  # Maps strictly to 34 CFR Part 99 privacy categories independently from operational Sensitivity (L1-L4).
+  tiers:
+    - tag: T4_FERPA_Record
+      level: 4
+      legal_basis: "34 CFR § 99.3, § 99.30 & § 99.31"
+      description: "T4 (FERPA Record): Protected non-directory individual student education records (SSNs, Title IV aid/SAI, grades, registrations, admissions, Silver layers, quarantine queues, IRB/ACTS frames). Consent or § 99.31 exception required; opted-out T3 rows revert here."
+      controls:
+        - "PostgreSQL RBAC + RLS (sql/rls_policies.sql); revoked from deans and PUBLIC"
+        - "Signed consent (§ 99.30) or documented § 99.31 exception; strictly blocked from self-service BI and AI"
+      covered_columns:
+        - ssn_hash
+        - sai_index
+        - offered_amount
+        - disbursed_amount
+        - final_grade
+        - amended_grade
+        - is_pell_eligible
+
+    - tag: T3_Directory_Info
+      level: 3
+      legal_basis: "34 CFR § 99.37"
+      description: "T3 (Directory Information): FERPA directory-eligible individual student attributes releasable ONLY while has_ferpa_directory_opt_out = false. Any opt-out immediately revokes directory status, reverting the row to T4_FERPA_Record and escalating Sensitivity to L3_Confidential."
+      controls:
+        - "Check has_ferpa_directory_opt_out = false before any release; opt-out immediately escalates to T4_FERPA_Record + L3_Confidential"
+      covered_columns:
+        - university_id
+        - legal_first_name
+        - legal_last_name
+        - preferred_name
+        - enrollment_status_code
+
+    - tag: T2_Deidentified_Suppressed
+      level: 2
+      legal_basis: "34 CFR § 99.31(b)(1)"
+      description: "T2 (De-Identified / Suppressed Aggregate): Aggregated student outcomes stripped of PII and carrying primary (n < 10) + complementary small-cell suppression to prevent indirect subgroup re-identification."
+      controls:
+        - "Primary (n < 10) and complementary small-cell suppression via macros/ferpa_suppression.sql"
+        - "Permitted in BI and metadata-only AI when paired with L1_Public or L2_Internal sensitivity"
+      covered_columns:
+        - unduplicated_headcount
+        - retention_rate_pct
+        - dfw_rate_pct
+
+    - tag: T1_Non_FERPA
+      level: 1
+      legal_basis: "Outside 34 CFR Part 99"
+      description: "T1 (Non-FERPA Institutional): Non-student reference, calendar, curriculum metadata, faculty HR, and aggregated finance/budget records containing zero student education records or re-identification risk (may still carry L2_Internal sensitivity)."
+      controls:
+        - "Governed solely by operational Sensitivity level (L1_Public or L2_Internal) and institutional finance/HR RBAC"
+      covered_columns:
+        - calendar_date
+        - tuition_rate_per_credit
+        - net_tuition_revenue

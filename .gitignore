@@ -1,0 +1,64 @@
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# Python virtual environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+build/
+
+# dbt Core artifacts & packages
+university_analytics/target/
+university_analytics/dbt_packages/
+university_analytics/logs/
+**/target/
+**/dbt_packages/
+**/logs/
+profiles.yml
+!02-elt-and-orchestration/university_analytics/profiles.yml
+
+# Local lakehouse, database & Docker volume data
+*.duckdb
+*.duckdb.wal
+*.parquet
+*.db
+*.sqlite
+data/
+volumes/
+minio-data/
+postgres-data/
+openmetadata-data/
+superset-data/
+
+# Dagster local state & pipeline state
+.dagster/
+.tmp_dagster_home*/
+storage/
+logs/
+.pipeline_scratch/
+.pipeline_state.json
+
+# State SLDS flat-file exports & error logs (generated outputs)
+06-federal-reporting-accreditation-plan/state_slds/output/
+*.txt.log
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+!.vscode/eduoss.code-snippets
+!.vscode/tasks.json
+.idea/
+*.swp
+*.swo

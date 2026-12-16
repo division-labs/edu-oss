@@ -1,0 +1,15 @@
+version: 2
+
+models:
+  - name: mart_cds_enrollment_admissions
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L1_Public
+      domain_owner: IR_Director
+      accreditation_standards: ["CDS_B", "CDS_C", "HLC_4B"]
+      ip_goal: "Goal-1-Enrollment-Mix"
+    columns:
+      - name: reporting_term_code
+        tests: [not_null, unique]
+      - name: total_ug_headcount
+        tests: [not_null]

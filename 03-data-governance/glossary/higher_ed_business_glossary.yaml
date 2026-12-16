@@ -1,0 +1,194 @@
+version: "1.0"
+glossary:
+  name: higher_ed_business_glossary
+  domain_committee: Executive Data Committee (Provost, CFO, CIO, General Counsel)
+  stewardship_standard: "Canonical Domain Steward teams act as OpenMetadata owners; IR Data Stewards act as operational reviewers."
+  terms:
+    - id: ftft_cohort
+      name: FTFT Cohort
+      domain_owner: IR_Director
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      snapshot_rule: census
+      dbt_models: ["mart_ipeds_retention", "mart_ipeds_fall_enrollment_gr", "mart_acts_cohort_extract", "mart_cds_enrollment_admissions"]
+      definition: "First-Time, Full-Time degree-seeking undergraduate students entering in Fall (or prior Summer) with admit_type_code = 'FTFT' and enrollment_load_code = 'FT'."
+      variants:
+        - name: IPEDS Official FTFT Cohort
+          rule: "career_code = 'UG' AND cohort_admit_type_code = 'FTFT' AND enrollment_load_code = 'FT' AND counts_in_census = true"
+        - name: All Entering Undergraduates (FTFT + Transfer)
+          rule: "career_code = 'UG' AND cohort_admit_type_code IN ('FTFT', 'TRNS') AND counts_in_census = true"
+
+    - id: fall_to_fall_retention
+      name: Fall-to-Fall Retention Rate
+      domain_owner: IR_Director
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      snapshot_rule: census
+      dbt_models: ["mart_ipeds_retention"]
+      definition: "Percentage of Fall FTFT cohort enrolled at official census in the subsequent Fall term (major_term_seq + 2)."
+      formula: "COUNT(DISTINCT retained_n) / COUNT(DISTINCT cohort_n)"
+
+    - id: six_year_graduation_rate
+      name: 6-Year Graduation Rate (150% Time)
+      domain_owner: IR_Director
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      snapshot_rule: eot
+      dbt_models: ["mart_ipeds_retention", "mart_ipeds_fall_enrollment_gr"]
+      definition: "Percentage of Fall FTFT Bachelor's-seeking cohort completing an award within 6 academic years (completion.academic_year - cohort.academic_year <= 6)."
+
+    - id: official_census_headcount
+      name: Official Census Headcount
+      domain_owner: University_Registrar
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L1_Public
+      snapshot_rule: census
+      dbt_models: ["mart_census_control_totals", "sem_enrollment_kpis", "mart_ipeds_ef_key_value_upload"]
+      definition: "Unduplicated count of distinct canonical_person_id enrolled at the career census milestone (counts_in_census = true)."
+      variants:
+        - name: headcount_by_student_campus
+          rule: "Unduplicated distinct canonical_person_id attributed to student_campus_code (sums to system headcount)"
+        - name: headcount_primary_plan
+          rule: "Unduplicated headcount attributed to stack_rn = 1 primary active plan"
+        - name: headcount_all_plans_duplicated
+          rule: "Duplicated plan-level enrollment count across all active MAJ/MIN/CERT stack rows"
+
+    - id: student_credit_hours
+      name: Student Credit Hours (SCH)
+      domain_owner: University_Registrar
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L1_Public
+      snapshot_rule: census
+      dbt_models: ["mart_course_bottlenecks", "sem_enrollment_kpis"]
+      definition: "Total credit_hours_billed for census-counted registrations, attributed to class_campus_code (sch_by_class_campus) for instructional workload."
+
+    - id: fte_student
+      name: FTE Student
+      domain_owner: IR_Director
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L1_Public
+      snapshot_rule: census
+      dbt_models: ["mart_census_control_totals"]
+      definition: "Full-Time Equivalent student load: 1.0 per FT student + (PT credits / career FT threshold [12 UG, 9 GR])."
+
+    - id: dual_enrolled_student
+      name: Dual-Enrolled / High School Student
+      domain_owner: University_Registrar
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      snapshot_rule: census
+      dbt_models: ["mart_census_control_totals", "mart_ipeds_fall_enrollment_gr"]
+      definition: "Non-degree-seeking high school student concurrently enrolled in college coursework (career_code = 'ND' / student_type_code = 'DUAL_HS'); included in total headcount/SCH but excluded from degree-seeking FTFT cohorts."
+
+    - id: dfw_rate
+      name: DFW Rate
+      domain_owner: Provost_Academic_Affairs
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      snapshot_rule: eot
+      dbt_models: ["mart_course_bottlenecks"]
+      definition: "Share of primary-component census registrations resulting in D, F, WF, NP, or post-census withdrawal (W/WD) using effective_final_grade = COALESCE(amended_grade, final_grade)."
+      variants:
+        - name: final_grade_eot
+          rule: "Frozen end-of-term grade captured in 'eot' snapshot"
+        - name: amended_grade
+          rule: "Post-EOT grade change with amended_grade_at, amended_grade_by, and amended_grade_reason_code (NULL unless amended)"
+
+    - id: net_tuition_revenue
+      name: Net Tuition Revenue (NTR)
+      domain_owner: CFO_Budget
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L2_Internal
+      snapshot_rule: census
+      dbt_models: ["mart_net_tuition_aid"]
+      definition: "Gross tuition and mandatory fees (ref_tuition_rates) minus unfunded institutional aid & waivers (gl_fund_type_code = 'UNRESTRICTED_OP'). Donor-funded RESTRICTED_ENDOW aid is tracked separately as an offset."
+
+    - id: institutional_discount_rate
+      name: Institutional Discount Rate
+      domain_owner: CFO_Budget
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L2_Internal
+      snapshot_rule: census
+      dbt_models: ["mart_net_tuition_aid"]
+      definition: "Unfunded institutional aid & waivers (UNRESTRICTED_OP) divided by gross tuition & mandatory fees."
+
+    - id: pell_first_gen_flag
+      name: Pell / First-Gen Flag
+      domain_owner: Financial_Aid_Director
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      snapshot_rule: census
+      dbt_models: ["mart_ipeds_retention", "mart_census_control_totals"]
+      definition: "Disaggregated equity indicators separating entering-cohort Pell eligibility (is_entry_pell_eligible) from term-level Pell status. Student-level Title IV records remain L4_Restricted (T4_FERPA_Record); small-cell-suppressed (n < 10) aggregate outputs sit at L2_Internal (T2_Deidentified_Suppressed)."
+
+    - id: equity_gap
+      name: Equity Gap
+      domain_owner: Provost_Academic_Affairs
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      snapshot_rule: census
+      dbt_models: ["mart_ipeds_retention"]
+      definition: "Percentage-point difference in retention or graduation between Pell/First-Gen/URM cohorts and the overall or non-Pell peer group."
+
+    - id: small_cell_suppression
+      name: Small-Cell Suppression Threshold
+      domain_owner: IR_Director
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      snapshot_rule: census
+      dbt_models: ["mart_ipeds_retention", "mart_ipeds_fall_enrollment_gr"]
+      definition: "Primary suppression for any disaggregated subgroup with 0 < n < 10 plus complementary (secondary) suppression on non-IR BI exports."
+
+    - id: academic_fiscal_calendar
+      name: Academic, Aid & Fiscal Calendar Spine
+      domain_owner: University_Registrar
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L1_Public
+      snapshot_rule: census
+      dbt_models: ["dim_academic_calendar"]
+      definition: "Gap-free (calendar_date, career_code) spine mapping term_code (YYYY1=Spring, YYYY2=Summer, YYYY3=Fall), Jul-Jun fiscal_year, federal aid_year, planning_cycle_code, and days_from_census."
+
+    - id: admissions_funnel_yield
+      name: Admissions Funnel, Admit Rate & Yield Rate
+      domain_owner: University_Registrar
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L1_Public
+      snapshot_rule: census
+      dbt_models: ["mart_cds_enrollment_admissions"]
+      definition: "Cumulative admissions lifecycle milestones (Prospect -> Apply -> Admit -> Confirm -> Registered -> Matriculate) measuring Admit Rate (admitted / applied), Yield Rate (matriculated / admitted), and Summer Melt (confirmed but not matriculated) for Common Data Set Sections B & C."
+
+    - id: ipeds_race_ethnicity_two_question
+      name: IPEDS Two-Question Race/Ethnicity Rollup
+      domain_owner: IR_Director
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      snapshot_rule: census
+      dbt_models: ["mart_ipeds_fall_enrollment_gr", "mart_ipeds_ef_key_value_upload", "mart_acts_cohort_extract"]
+      definition: "Federal NCES 1-9 race/ethnicity rollup derived in Silver staging from raw multi-select booleans (is_hispanic_latino, is_race_aian, is_race_asian, is_race_black, is_race_nhpi, is_race_white) and nonresident alien citizenship status."
+
+    - id: acts_six_year_cohort
+      name: NCES ACTS 6-Year Admissions-to-Completion Cohort
+      domain_owner: IR_Director
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L4_Restricted
+      snapshot_rule: eot
+      dbt_models: ["mart_acts_cohort_extract"]
+      definition: "Student-level 6-year undergraduate cohort linking admissions test-score quintiles, HS GPA, SAI/income bands, aid awards, and 4-/6-year completion outcomes under 34 CFR § 99.31(a)(6) studies exception for the local NCES ACTS Aggregator Tool (never exposed to BI or AI)."
+
+    - id: survey_eligibility_cooldown
+      name: Dual-Track Survey Frame, IRB & Contact Cooldown
+      domain_owner: IR_Director
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L4_Restricted
+      snapshot_rule: census
+      dbt_models: ["fct_survey_frame", "fct_survey_responses"]
+      definition: "Human-subjects survey governance separating external statutory/consortia filings from campus/IRB surveys, enforcing has_ferpa_directory_opt_out exclusions, 30-day contact cooldowns, AAPOR disposition codes, and post-stratification weights (T4_FERPA_Record / L4_Restricted IRB RHI)."
+
+    - id: snapshot_restatement_policy
+      name: Two-Layer Term Snapshot & Dual-Control Restatement
+      domain_owner: IR_Director
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L1_Public
+      snapshot_rule: census
+      dbt_models: ["mart_census_control_totals", "sem_enrollment_kpis"]
+      definition: "Immutable point-in-time snapshot partitions keyed by (term_code, snapshot_type, snapshot_version). Routine post-EOT grade updates flow through amended_grade; snapshot_version increments only upon dual-control sign-off (Domain Steward + IR Director)."

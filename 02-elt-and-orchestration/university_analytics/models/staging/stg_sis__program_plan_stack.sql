@@ -1,0 +1,21 @@
+select
+    stack_id,
+    person_id,
+    career_id,
+    term_code,
+    program_seq,
+    plan_seq,
+    effdt,
+    effseq,
+    program_code,
+    plan_code,
+    program_campus_code,
+    program_status_code,
+    action_code,
+    action_reason_code,
+    is_primary_for_career,
+    is_frozen,
+    frozen_at,
+    frozen_by,
+    coalesce(subplan_code, '') as subplan_code
+from {{ source('raw_sis', 'sis_student_program_plan_stack') }}

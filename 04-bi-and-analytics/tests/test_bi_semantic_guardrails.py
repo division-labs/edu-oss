@@ -1,0 +1,198 @@
+"""BI Semantic Layer, FERPA Suppression & Accessibility Guardrail Tests."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DASHBOARD_PATH = REPO_ROOT / "04-bi-and-analytics/superset/institutional_analytics_dashboard.json"
+
+
+def test_dashboard_uses_only_semantic_and_gold_datasets() -> None:
+    dash = json.loads(DASHBOARD_PATH.read_text())
+    assert dash["certification_badge"] == "Institutionally Certified"
+    assert "snapshot_type = 'census'" in dash["snapshot_watermark"]
+
+    for tab in dash["tabs"]:
+        for ds in tab["datasets"]:
+            assert ds.startswith(("main_semantic.", "main_gold.")), f"Disallowed dataset {ds}"
+            assert not ds.endswith("_vw"), f"Live OLTP view {ds} disallowed in Superset"
+
+
+def test_dashboard_enforces_ferpa_suppression_rls_and_accessibility() -> None:
+    dash = json.loads(DASHBOARD_PATH.read_text())
+    assert dash["accessibility"]["summary_table_fallback"] is True
+    assert "Okabe-Ito" in dash["color_palette"]["name"]
+    assert "provost_user" in dash["rls_roles"]
+    assert "dean_eng_user" in dash["rls_roles"]
+
+    ret_tab = next(t for t in dash["tabs"] if t["id"] == "tab_retention_equity")
+    metrics = ret_tab["charts"][0]["metrics"]
+    assert "cohort_n_suppressed" in metrics
+    assert "suppression_status" in metrics
+
+
+def test_ai_assistant_sensitivity_and_role_guardrails() -> None:
+    import runpy
+
+    import pytest
+
+    mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/ai_assistant/eduai_engine.py"))
+    dean_meta = mod["extract_role_scoped_metadata"]("dean_eng_user")
+    assert "mart_net_tuition_aid" not in dean_meta
+    assert "mart_acts_cohort_extract" not in dean_meta
+    assert "raw_sis" not in dean_meta
+
+    validate_fn = mod["validate_role_scoped_sql"]
+    validate_fn(
+        "SELECT term_code, student_campus_code FROM main_semantic.sem_enrollment_kpis WHERE snapshot_type = 'census'",
+        role="dean_eng_user",
+    )
+    with pytest.raises(ValueError, match="sensitivity guardrail"):
+        validate_fn("SELECT * FROM raw_sis.sis_person_identity", role="provost_user")
+    with pytest.raises(ValueError, match="sensitivity guardrail"):
+        validate_fn("SELECT * FROM main_gold.mart_acts_cohort_extract", role="provost_user")
+    with pytest.raises(ValueError, match="sensitivity guardrail"):
+        validate_fn("SELECT * FROM main_gold.fct_survey_responses", role="provost_user")
+    with pytest.raises(ValueError, match="not authorized"):
+        validate_fn("SELECT * FROM main_gold.mart_net_tuition_aid", role="dean_eng_user")
+    with pytest.raises(ValueError, match="not authorized"):
+        validate_fn("SELECT * FROM main_gold.mart_net_tuition_aid", role="dean_arts_user")
+
+    arts_meta = mod["extract_role_scoped_metadata"]("dean_arts_user")
+    assert "college_code = 'ARTS'" in arts_meta
+    ir_meta = mod["extract_role_scoped_metadata"]("ir_analyst_user")
+    assert "mart_net_tuition_aid" in ir_meta
+
+    suppressed = mod["_suppress_small_cells"](
+        [{"headcount": 0, "cohort_n": 7, "enrolled": 15, "pct": 5.2}]
+    )
+    assert suppressed == [{"headcount": 0, "cohort_n": "Suppressed (n < 10)", "enrolled": 15, "pct": 5.2}]
+
+
+def test_eduai_role_scoped_ledger_and_audit(tmp_path: Path, monkeypatch: object) -> None:
+    import sys
+
+    sys.path.insert(0, str(REPO_ROOT / "04-bi-and-analytics/ai_assistant"))
+    import web_app  # type: ignore[import-not-found]
+
+    ledger = tmp_path / "ai_query_ledger.jsonl"
+    audit = tmp_path / "ai_query_audit.jsonl"
+    monkeypatch.setattr(web_app, "LEDGER_PATH", ledger)  # type: ignore[attr-defined]
+    monkeypatch.setattr(web_app, "AUDIT_PATH", audit)  # type: ignore[attr-defined]
+
+    for i in range(22):
+        web_app._append_ledger({"role": "provost_user", "question": f"P{i}", "status": "ok"})
+    web_app._append_ledger({"role": "dean_eng_user", "question": "E0", "status": "ok"})
+
+    assert len(web_app._read_ledger(limit=50, role="provost_user")) == 20
+    assert len(web_app._read_ledger(limit=50, role="dean_eng_user")) == 1
+    assert len(audit.read_text(encoding="utf-8").splitlines()) == 23
+
+
+def test_eduai_escalate_routes_to_frappe_and_superset(monkeypatch: object) -> None:
+    import io
+    import sys
+
+    sys.path.insert(0, str(REPO_ROOT / "04-bi-and-analytics/ai_assistant"))
+    import web_app  # type: ignore[import-not-found]
+
+    posted: list[dict[str, object]] = []
+
+    class FakeResp:
+        def __init__(self, payload: dict[str, object]) -> None:
+            self._payload = payload
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, object]:
+            return self._payload
+
+    class FakeSession:
+        def post(self, url: str, **kwargs: object) -> FakeResp:
+            if "HD Ticket" in url:
+                posted.append({"url": url, "json": kwargs.get("json")})
+                return FakeResp({"data": {"name": "0099"}})
+            return FakeResp({"ok": True})
+
+    monkeypatch.setattr(web_app.requests, "Session", FakeSession)  # type: ignore[attr-defined]
+    monkeypatch.setattr(  # type: ignore[attr-defined]
+        web_app,
+        "_create_superset_sandbox_query",
+        lambda role, question, sql: "http://127.0.0.1:8088/sqllab/?savedQueryId=42",
+    )
+
+    body = json.dumps(
+        {
+            "question": "Check Fall 2025 census headcount",
+            "sql": "SELECT * FROM main_semantic.sem_enrollment_kpis WHERE snapshot_type = 'census'",
+        }
+    ).encode("utf-8")
+
+    captured: dict[str, object] = {}
+
+    class DummyHandler(web_app.AssistantHandler):
+        def __init__(self) -> None:
+            self.path = "/api/escalate"
+            self.headers = {"Content-Length": str(len(body)), "X-Eduoss-Role": "ir_analyst_user"}
+            self.rfile = io.BytesIO(body)
+
+        def _send_bytes(self, res_body: bytes, content_type: str, status: int = 200) -> None:
+            captured["status"] = status
+            captured["body"] = json.loads(res_body.decode("utf-8"))
+
+    DummyHandler().do_POST()
+    assert captured["status"] == 200
+    assert captured["body"]["ticket_id"] == "0099"
+    assert captured["body"]["ticket_url"] == f"{web_app.FRAPPE_URL}/helpdesk/tickets/0099"
+    assert captured["body"]["superset_url"] == "http://127.0.0.1:8088/sqllab/?savedQueryId=42"
+    assert captured["body"]["steward"] == "University_Registrar"
+    assert posted and posted[0]["json"]["agent_group"] == "ir-steward-registrar"  # type: ignore[index]
+    assert posted[0]["json"]["raised_by"] == "ir_analyst@eduoss.local"  # type: ignore[index]
+
+
+def test_bi_duckdb_snapshot_excludes_restricted_models(tmp_path: Path) -> None:
+    import runpy
+
+    import duckdb
+
+    mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py"))
+    src_db = tmp_path / "src.duckdb"
+    bi_db = tmp_path / "bi.duckdb"
+
+    con = duckdb.connect(str(src_db))
+    con.execute("CREATE SCHEMA main_gold")
+    con.execute("CREATE SCHEMA main_semantic")
+    con.execute("CREATE TABLE main_gold.dim_academic_calendar AS SELECT 1 AS id")
+    con.execute("CREATE TABLE main_gold.mart_ipeds_retention AS SELECT 1 AS id")
+    con.execute("CREATE TABLE main_gold.mart_acts_cohort_extract AS SELECT 1 AS id")
+    con.execute("CREATE TABLE main_gold.fct_survey_frame AS SELECT 1 AS id")
+    con.execute("CREATE TABLE main_gold.fct_survey_responses AS SELECT 1 AS id")
+    con.execute("CREATE TABLE main_semantic.sem_enrollment_kpis AS SELECT 1 AS id")
+    con.close()
+
+    # Pre-populate a stale L4 table in bi_db to confirm atomic replacement removes it
+    stale = duckdb.connect(str(bi_db))
+    stale.execute("CREATE SCHEMA main_gold")
+    stale.execute("CREATE TABLE main_gold.fct_survey_frame AS SELECT 99 AS id")
+    stale.close()
+
+    exported = mod["build_bi_duckdb_snapshot"](src_duckdb=src_db, bi_duckdb=bi_db)
+    assert set(exported) == {
+        "main_gold.dim_academic_calendar",
+        "main_gold.mart_ipeds_retention",
+        "main_semantic.sem_enrollment_kpis",
+    }
+
+    chk = duckdb.connect(str(bi_db), read_only=True)
+    actual = {
+        f"{r[0]}.{r[1]}"
+        for r in chk.execute("SELECT table_schema, table_name FROM information_schema.tables").fetchall()
+    }
+    chk.close()
+    assert actual == set(exported)
+    assert "main_gold.mart_acts_cohort_extract" not in actual
+    assert "main_gold.fct_survey_frame" not in actual
+    assert "main_gold.fct_survey_responses" not in actual

@@ -1,0 +1,17 @@
+version: 2
+
+models:
+  - name: sem_enrollment_kpis
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L1_Public
+      domain_owner: IR_Director
+      accreditation_standards: ["HLC_4B", "IPEDS_EF"]
+    description: "Certified semantic view enforcing snapshot_type = 'census' and separating headcount_by_student_campus from sch_by_class_campus."
+    columns:
+      - name: term_code
+        tests: [not_null]
+      - name: snapshot_type
+        tests: [not_null]
+      - name: student_campus_code
+        tests: [not_null]

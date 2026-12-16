@@ -1,0 +1,90 @@
+version: 2
+
+models:
+  - name: dim_academic_calendar
+    meta:
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L1_Public
+      domain_owner: University_Registrar
+      accreditation_standards: ["HLC_4B", "IPEDS_EF"]
+    columns:
+      - name: calendar_date
+        tests: [not_null]
+      - name: career_code
+        tests: [not_null]
+      - name: term_code
+        tests: [not_null]
+
+  - name: mart_census_control_totals
+    config:
+      contract:
+        enforced: true
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L1_Public
+      domain_owner: University_Registrar
+      accreditation_standards: ["HLC_4B", "IPEDS_EF"]
+    columns:
+      - name: term_code
+        data_type: varchar
+        tests: [not_null]
+      - name: snapshot_type
+        data_type: varchar
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["census", "midterm", "eot"]
+      - name: snapshot_version
+        data_type: integer
+        tests: [not_null]
+      - name: is_official_filing
+        data_type: boolean
+      - name: is_restated
+        data_type: boolean
+      - name: invocation_id
+        data_type: varchar
+      - name: student_campus_code
+        data_type: varchar
+        tests: [not_null]
+      - name: unduplicated_headcount
+        data_type: bigint
+      - name: total_attempted_credits
+        data_type: decimal(18, 2)
+      - name: pell_career_records
+        data_type: bigint
+
+  - name: mart_ipeds_retention
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      domain_owner: IR_Director
+      accreditation_standards: ["HLC_4C", "IPEDS_EF"]
+
+  - name: mart_course_bottlenecks
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      domain_owner: Provost_Academic_Affairs
+      accreditation_standards: ["HLC_4B", "ABET_SO1"]
+
+  - name: mart_net_tuition_aid
+    meta:
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L2_Internal
+      domain_owner: CFO_Budget
+      accreditation_standards: ["HLC_5A"]
+
+  - name: fct_survey_frame
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L4_Restricted
+      domain_owner: IR_Director
+      accreditation_standards: ["HLC_4B"]
+
+  - name: fct_survey_responses
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L4_Restricted
+      domain_owner: IR_Director
+      accreditation_standards: ["HLC_4B"]

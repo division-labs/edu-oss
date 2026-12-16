@@ -1,0 +1,11 @@
+{
+  "recommendations": [
+    "mtxr.sqltools",
+    "mtxr.sqltools-driver-pg",
+    "Evidence.sqltools-duckdb-driver",
+    "bastienboutonnet.vscode-dbt",
+    "sqlfluff.vscode-sqlfluff",
+    "charliermarsh.ruff",
+    "ms-python.python"
+  ]
+}

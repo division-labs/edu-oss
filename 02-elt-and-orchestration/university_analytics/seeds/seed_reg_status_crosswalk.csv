@@ -1,0 +1,8 @@
+reg_status_code,reg_status_desc,counts_as_enrolled,counts_in_census,counts_as_withdrawal,is_active_registration
+RE,Registered (Enrolled),true,true,false,true
+RW,Registered via Web,true,true,false,true
+DD,Dropped Prior to Census,false,false,false,false
+DC,Dropped by Department / Administrative,false,false,false,false
+WD,Withdrawn Post-Census,false,true,true,false
+WF,Withdrawn Failing Post-Census,false,true,true,false
+AU,Audit Registration (Non-Credit Bearing),true,true,false,true

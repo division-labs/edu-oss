@@ -1,0 +1,30 @@
+select
+    str.person_id,
+    str.career_id,
+    str.term_code,
+    str.student_campus_code,
+    str.student_type_code,
+    str.enrollment_status_code,
+    es.counts_as_enrolled,
+    es.counts_in_census,
+    es.is_term_withdrawal,
+    str.term_withdrawn_at,
+    str.term_withdrawn_by,
+    str.term_withdrawal_reason_code,
+    str.last_attendance_date,
+    str.residency_code,
+    str.academic_standing_code,
+    str.enrollment_load_code,
+    str.attempted_credits,
+    str.earned_credits,
+    str.term_gpa,
+    str.cum_gpa,
+    str.is_pell_eligible,
+    str.advisor_id,
+    str.is_frozen,
+    str.frozen_at,
+    str.frozen_by,
+    str.updated_at
+from {{ source('raw_sis', 'sis_student_term_record') }} as str
+left join {{ source('raw_sis', 'ref_enrollment_status_codes') }} as es
+    on str.enrollment_status_code = es.enrollment_status_code

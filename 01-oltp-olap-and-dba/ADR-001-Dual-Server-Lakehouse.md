@@ -1,0 +1,47 @@
+# ADR-001: Dual-Server OLTP / OLAP Lakehouse Architecture
+
+- **Status:** Accepted
+- **Date:** 2026-12-13
+- **Phase / Week:** Phase 1 (Weeks 1–5)
+- **Authors:** `edu-oss` Architecture & Institutional Research Engineering
+- **Stakeholders:** CIO, Provost, CFO, Registrar, Information Security Officer
+
+---
+
+## 1. Context & Problem Statement
+
+Running IPEDS, multi-year retention, and BI queries directly against transactional Student Information System (SIS) replicas creates lock contention during course registration while driving high commercial warehouse licensing costs.
+
+## 2. Considered Options
+
+1. **Option 1 (Selected): AI-Assisted Open-Source Dual-Server Lakehouse** — PostgreSQL 16 (OLTP) + MinIO / Parquet / Apache Iceberg / DuckDB (OLAP).
+2. **Option 2: On-Premises Banner ODS / Read Replica** — Monolithic row-store reporting replica coupled to ERP upgrade cycles.
+3. **Option 3: Managed Cloud Data Warehouse (Snowflake)** — Elastic commercial SaaS warehouse with recurring licensing and compute spend.
+
+## 3. Architectural Decision & Trade-Offs
+
+- **Workload Isolation:** Transactional SIS writes (`sis_student_registrations`, `sis_financial_aid_awards`, `sis_student_program_plan_stack`) stay on Server 1 behind PgBouncer (`:6432`) with declarative `term_code` partitioning, while analytical scans run on Server 2 - **Workload Isolation:** Transactional SIS writes (`sis_student_registrations`, `sis_financial_aid_awards`, `sis_student_program_plan_stack`) stay on Server 1 behind PgBouncer (`:6432`) with declarative `term_code` partitioning, while analytical scans run on Server 2 (MinIO + Zstd Parquet/Iceberg + DuckDB — measured **30.8x faster** on 8-year DFW aggregation across 603k+ registrations, **15.9x** on-disk compression from `209.34 MB` Postgres partitions/indexes to `13.128 MB` Zstd Parquet, and **~324 MiB** total container RAM with **0 analytical blocks** on Server 1).
+- **Immutable Snapshots & Blame Provenance:** OLTP `is_frozen` captures the Registrar census lock, `amended_grade` / `amended_grade_by` preserves post-EOT grade changes without mutating `'eot'` snapshots, and `source_user_id` / `created_by` / `updated_by` + `RANGE (event_ts)` CDC ledgers provide full provenance.
+- **Trade-Offs:** Requires explicit `dlt` / CDC sync discipline and Iceberg compaction hygiene, which are automated in Phase 2 via Dagster.
+
+## 4. Security & FERPA Controls
+
+- PostgreSQL RBAC & Row-Level Security (`role_ir_admin`, `role_dean_engineering`, `role_dean_arts`, `role_finaid_analyst`) with `security_invoker = true` on `*_vw` views, verified via `pytest` (`tests/test_rls_isolation.py`).
+- Dynamic masking / hash isolation for `ssn_hash` and `sis_financial_aid_awards` (all privileges revoked from deans and `PUBLIC`).
+- `wal_level=logical` for non-intrusive Change Data Capture.
+
+## 5. FinOps & Operational Readiness Checklist
+
+- [x] Query statement timeouts and role boundaries defined (`sql/rls_policies.sql`)
+- [x] PgBouncer connection pooling (`:6432`) and registration-burst autovacuum thresholds tuned (`docker-compose.yml`)
+- [x] Phased Docker Compose profiles (`--profile phase1`) sized for local/low-cost compute
+- [x] Partition pruning enforced on `(term_code, college_code)` Parquet exports and declarative OLTP `term_code` partitions
+- [x] Iceberg compaction & snapshot-expiration policy documented (`benchmarks.md`)
+- [ ] Automated `pg_dump`/WAL backup schedule and budget alerts configured for production deployment
+
+## 6. References
+
+- Stonebraker et al. (2005), *C-Store: A Column-Oriented DBMS*
+- Armbrust et al. (2021), *Lakehouse: A New Generation of Open Platforms*
+- Dageville et al. (2016), *The Snowflake Elastic Data Warehouse*
+- Internal benchmark evidence: [`benchmarks.md`](./benchmarks.md)

@@ -1,0 +1,44 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "edu-oss: dbt build",
+      "type": "shell",
+      "command": "make dbt-build",
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "edu-oss: Refresh Superset BI Snapshot & Dashboard",
+      "type": "shell",
+      "command": "./.venv/bin/python 04-bi-and-analytics/superset/bootstrap_superset.py",
+      "problemMatcher": []
+    },
+    {
+      "label": "edu-oss: Sync OpenMetadata Governance",
+      "type": "shell",
+      "command": "./.venv/bin/python 03-data-governance/scripts/load_openmetadata_governance.py",
+      "problemMatcher": []
+    },
+    {
+      "label": "edu-oss: Run Phase 6 SLDS + SEM + Accreditation",
+      "type": "shell",
+      "command": "./.venv/bin/python 06-federal-reporting-accreditation-plan/state_slds/state_slds_export.py && ./.venv/bin/python 06-federal-reporting-accreditation-plan/sem_forecast/sem_cohort_forecast.py && ./.venv/bin/python 06-federal-reporting-accreditation-plan/dbt_marts/render_accreditation_matrix.py",
+      "problemMatcher": []
+    },
+    {
+      "label": "edu-oss: Start EduAI (:8502)",
+      "type": "shell",
+      "command": "make eduai",
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "edu-oss: Run All Lint & Pytest Guardrails",
+      "type": "shell",
+      "command": "make lint && make test",
+      "group": { "kind": "test", "isDefault": true },
+      "problemMatcher": []
+    }
+  ]
+}

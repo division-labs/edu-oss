@@ -1,0 +1,88 @@
+{
+  "IR Census Headcount & SCH by Campus": {
+    "scope": "sql",
+    "prefix": "ir-census-hc",
+    "description": "Governed semantic query separating headcount_by_student_campus from sch_by_class_campus (snapshot_type='census').",
+    "body": [
+      "SELECT",
+      "    term_code,",
+      "    student_campus_code,",
+      "    headcount_by_student_campus,",
+      "    sch_by_class_campus",
+      "FROM main_semantic.sem_enrollment_kpis",
+      "WHERE snapshot_type = 'census'",
+      "ORDER BY term_code DESC, student_campus_code;"
+    ]
+  },
+  "IR FTFT Retention (FERPA Suppressed)": {
+    "scope": "sql",
+    "prefix": "ir-ftft-retention",
+    "description": "Disaggregated FTFT retention by college and entering Pell status with FERPA n < 10 suppression.",
+    "body": [
+      "SELECT",
+      "    cohort_term_code,",
+      "    entry_college_code,",
+      "    is_entry_pell_eligible,",
+      "    cohort_n_suppressed,",
+      "    retained_n_suppressed,",
+      "    retention_rate_pct,",
+      "    suppression_status",
+      "FROM main_gold.mart_ipeds_retention",
+      "ORDER BY cohort_term_code DESC, entry_college_code;"
+    ]
+  },
+  "IR Gateway & Developmental DFW Bottlenecks": {
+    "scope": "sql",
+    "prefix": "ir-dfw-bottlenecks",
+    "description": "Primary-component census enrollment and DFW rate using effective_final_grade.",
+    "body": [
+      "SELECT",
+      "    term_code,",
+      "    class_campus_code,",
+      "    subject_code,",
+      "    course_number,",
+      "    enrollment_n,",
+      "    sch_by_class_campus,",
+      "    dfw_rate_pct",
+      "FROM main_gold.mart_course_bottlenecks",
+      "WHERE is_gateway_course IS TRUE OR is_developmental IS TRUE",
+      "ORDER BY dfw_rate_pct DESC, enrollment_n DESC;"
+    ]
+  },
+  "IR Net Tuition Revenue (Unfunded Discount vs Endowed Aid)": {
+    "scope": "sql",
+    "prefix": "ir-net-tuition",
+    "description": "Gross tuition/fees minus UNRESTRICTED_OP discounts, with RESTRICTED_ENDOW aid shown separately.",
+    "body": [
+      "SELECT",
+      "    academic_year,",
+      "    student_campus_code,",
+      "    billed_students,",
+      "    gross_tuition_fees,",
+      "    unfunded_institutional_discount,",
+      "    endowed_aid_offset,",
+      "    net_tuition_revenue",
+      "FROM main_gold.mart_net_tuition_aid",
+      "ORDER BY academic_year DESC, student_campus_code;"
+    ]
+  },
+  "IR Census Control Totals & Pell Audit": {
+    "scope": "sql",
+    "prefix": "ir-census-control",
+    "description": "Official 10th-day census control totals for reconciliation against IPEDS / state reporting.",
+    "body": [
+      "SELECT",
+      "    term_code,",
+      "    snapshot_type,",
+      "    snapshot_version,",
+      "    is_official_filing,",
+      "    student_campus_code,",
+      "    unduplicated_headcount,",
+      "    total_attempted_credits,",
+      "    pell_career_records",
+      "FROM main_gold.mart_census_control_totals",
+      "WHERE snapshot_type = 'census'",
+      "ORDER BY term_code DESC, student_campus_code;"
+    ]
+  }
+}

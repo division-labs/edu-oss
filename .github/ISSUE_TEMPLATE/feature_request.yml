@@ -1,0 +1,29 @@
+name: Metric or Integration Proposal
+description: Propose a new higher-ed metric, dbt mart, connector, or governance rule
+labels: ["enhancement"]
+body:
+  - type: input
+    id: metric-name
+    attributes:
+      label: Proposed Metric / Feature
+    validations:
+      required: true
+  - type: dropdown
+    id: domain-steward
+    attributes:
+      label: Owning Domain Steward
+      options:
+        - "University_Registrar"
+        - "Financial_Aid_Director"
+        - "Provost_Academic_Affairs"
+        - "CFO_Budget"
+        - "IR_Director"
+        - "CISO_Security"
+    validations:
+      required: true
+  - type: textarea
+    id: definition
+    attributes:
+      label: Operational Definition & Statutory Reference (IPEDS / CDS / SLDS / HLC)
+    validations:
+      required: true

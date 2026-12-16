@@ -1,0 +1,160 @@
+version: "1.0"
+platform: "Frappe Helpdesk (AGPL-3.0, Self-Hosted)"
+knowledge_base_deflection:
+  primary_faq: "05-service-delivery-and-pm/kb-sops/FAQ-Census-vs-Live-Data.md"
+  policy_doc: "05-service-delivery-and-pm/kb-sops/Policy-Data-Request-Prioritization.md"
+
+sla_tiers:
+  P1_Critical:
+    first_response_hours: 1
+    target_resolution_hours: 4
+    escalation: ["IR_Director", "CISO"]
+    examples:
+      - "Pipeline outage during registration or 10th-day census"
+      - "Suspected FERPA / GLBA data exposure"
+  P2_Urgent:
+    first_response_hours: 4
+    target_resolution_hours: 48
+    escalation: ["IR_Director"]
+    dual_control_approval_required_for:
+      - "Formal snapshot restatement (snapshot_version increment)"
+      - "Census control reconciliation variance"
+  P3_Standard:
+    first_response_hours: 24
+    target_resolution_hours: 168
+    escalation: ["Domain_Data_Steward"]
+  P4_Strategic:
+    first_response_hours: 72
+    target_resolution_hours: null
+    review_cadence: "Quarterly / Sprint Roadmap"
+    escalation: ["Executive_Data_Committee"]
+
+steward_routing_by_domain:
+  Student_Enrollment_Records:
+    openmetadata_domain: "Student_Records"
+    steward_role: "University_Registrar"
+    queue: "ir-steward-registrar"
+  Financial_Aid_and_Billing:
+    openmetadata_domain: "Financial_Aid"
+    steward_role: "Financial_Aid_Director"
+    queue: "ir-steward-finaid"
+  Curriculum_and_Outcomes:
+    openmetadata_domain: "Curriculum_and_Classes"
+    steward_role: "Provost_Academic_Affairs"
+    queue: "ir-steward-curriculum"
+  Institutional_Reporting_and_KPIs:
+    openmetadata_domain: "Institutional_Reporting"
+    steward_role: "IR_Director"
+    queue: "ir-core-analytics"
+
+quarantine_webhook_routing:
+  - alert_code: "UNMAPPED_PROGRAM_CODE"
+    default_sla: "P3_Standard"
+    target_domain: "Student_Enrollment_Records"
+    steward_role: "University_Registrar"
+    auto_attach_runbook: "SOP-01-IPEDS-Fall-Enrollment.md"
+  - alert_code: "UNMAPPED_FUND_CODE"
+    default_sla: "P3_Standard"
+    target_domain: "Financial_Aid_and_Billing"
+    steward_role: "Financial_Aid_Director"
+    auto_attach_runbook: "Policy-Data-Request-Prioritization.md"
+  - alert_code: "TITLE_IV_R2T4_OR_SAP_ALERT"
+    default_sla: "P2_Urgent"
+    target_domain: "Financial_Aid_and_Billing"
+    steward_role: "Financial_Aid_Director"
+    auto_attach_runbook: "Policy-Data-Request-Prioritization.md"
+  - alert_code: "CENSUS_CONTROL_RECONCILIATION_VARIANCE"
+    default_sla: "P2_Urgent"
+    target_domain: "Institutional_Reporting_and_KPIs"
+    steward_role: "IR_Director"
+    dual_control_required: true
+    auto_attach_runbook: "FAQ-Census-vs-Live-Data.md"
+
+intake_forms:
+  - id: "ad_hoc_data_request"
+    title: "1. Ad-Hoc Data Request"
+    default_sla: "P3_Standard"
+    kb_deflection_articles:
+      - "FAQ-Census-vs-Live-Data.md"
+      - "Policy-Data-Request-Prioritization.md"
+    required_fields:
+      - name: "business_question"
+        type: "string"
+        description: "Specific decision or operational question the dataset will inform."
+      - name: "target_audience"
+        type: "enum"
+        values: ["Internal_Department", "Dean_Provost", "Board_Executive", "External_Public"]
+      - name: "external_public_release"
+        type: "boolean"
+        description: "Triggers FERPA n < 10 complementary suppression & IR Director sign-off."
+      - name: "ferpa_data_steward_approval"
+        type: "boolean"
+        required_value: true
+      - name: "hard_deadline"
+        type: "date"
+
+  - id: "dashboard_access_or_bug"
+    title: "2. Dashboard Access / Bug Report"
+    default_sla: "P3_Standard"
+    required_fields:
+      - name: "superset_dashboard_slug"
+        type: "string"
+      - name: "openmetadata_certification_tier"
+        type: "enum"
+        values: ["Institutionally_Certified", "Department_Verified", "Sandbox"]
+      - name: "requested_superset_role"
+        type: "enum"
+        values: ["EduOSS_Provost", "EduOSS_Dean_ENG", "Campus_Analyst"]
+      - name: "issue_summary"
+        type: "string"
+
+  - id: "external_institutional_survey"
+    title: "3. External Institutional Survey / IPEDS / Accreditation Support"
+    default_sla: "P2_Urgent"
+    survey_track: "External_Institutional_Survey"
+    contact_cooldown_exempt: true
+    calendar_reference: "06-federal-reporting-accreditation-plan/Master-Reporting-Calendar.md"
+    required_fields:
+      - name: "survey_instrument_name"
+        type: "enum"
+        values: ["IPEDS_EF", "IPEDS_GR", "Common_Data_Set", "US_News", "Accreditation_SACSCOC_HLC"]
+      - name: "canonical_snapshot_version"
+        type: "integer"
+      - name: "git_commit_sha"
+        type: "string"
+      - name: "steward_or_provost_signoff"
+        type: "boolean"
+        required_value: true
+
+  - id: "campus_human_subjects_survey"
+    title: "4. Campus / Human-Subjects Survey Request"
+    default_sla: "P3_Standard"
+    survey_track: "Campus_Human_Subjects_Survey"
+    automated_governance_checks:
+      - "ref_survey_instruments_cooldown_check"
+      - "fct_survey_frame_ferpa_opt_out_exclusion"
+      - "irb_protocol_verification"
+    required_fields:
+      - name: "instrument_code"
+        type: "string"
+        examples: ["NSSE", "CAMPUS_CLIMATE", "NACE_FIRST_DEST"]
+      - name: "target_population"
+        type: "string"
+      - name: "irb_approval_number"
+        type: "string"
+      - name: "cooldown_window_days"
+        type: "integer"
+        minimum: 30
+
+  - id: "strategic_project_proposal"
+    title: "5. New Integration / Strategic Project Proposal"
+    default_sla: "P4_Strategic"
+    required_fields:
+      - name: "proposed_source_system"
+        type: "string"
+      - name: "executive_sponsor"
+        type: "string"
+      - name: "hecvat_4_glba_review_initiated"
+        type: "boolean"
+      - name: "strategic_kpi_alignment"
+        type: "string"

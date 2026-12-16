@@ -1,0 +1,380 @@
+#!/usr/bin/env python3
+"""Dagster OSS Software-Defined Assets & calendar-driven sensors for edu-oss Phase 2."""
+
+import json
+import os
+import runpy
+from datetime import UTC, datetime
+from pathlib import Path
+
+import duckdb
+import requests
+from dagster import (
+    AssetExecutionContext,
+    AssetSelection,
+    DefaultScheduleStatus,
+    DefaultSensorStatus,
+    Definitions,
+    RunFailureSensorContext,
+    ScheduleDefinition,
+    SkipReason,
+    asset,
+    define_asset_job,
+    run_failure_sensor,
+    sensor,
+)
+from dagster_dbt import DbtCliResource, DbtProject, dbt_assets
+from dotenv import load_dotenv
+
+load_dotenv()
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DBT_PROJECT_DIR = Path(__file__).resolve().parent.parent / "university_analytics"
+dbt_project = DbtProject(project_dir=DBT_PROJECT_DIR)
+
+
+def _duckdb_path() -> Path:
+    raw = Path(os.getenv("DUCKDB_PATH", "data/university_lakehouse.duckdb"))
+    return raw if raw.is_absolute() else (REPO_ROOT / raw).resolve()
+
+
+@asset(group_name="bronze_ingestion")
+def sis_and_external_bronze(context: AssetExecutionContext) -> str:
+    """Run dlt Postgres SIS + external Slate/Common App/Canvas/NSC Bronze extractors."""
+    from ingestion.dlt_external_sources import run_external_bronze
+    from ingestion.dlt_sis_bronze import run_sis_bronze
+
+    run_sis_bronze()
+    run_external_bronze()
+    context.log.info("Loaded raw_sis and raw_external into DuckDB Bronze.")
+    return "bronze_loaded"
+
+
+@dbt_assets(manifest=dbt_project.manifest_path)
+def university_analytics_dbt_assets(
+    context: AssetExecutionContext, dbt: DbtCliResource
+) -> object:
+    yield from dbt.cli(["build"], context=context).stream()
+
+
+@asset(
+    group_name="gold_distribution",
+    deps=[university_analytics_dbt_assets],
+)
+def gold_marts_to_minio_parquet(context: AssetExecutionContext) -> str:
+    """Export Gold marts from DuckDB to MinIO lakehouse-gold as Zstd Parquet."""
+    import io
+
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from minio import Minio
+
+    duckdb_path = _duckdb_path()
+    endpoint = os.getenv("MINIO_ENDPOINT", "http://localhost:9000").replace("http://", "").replace("https://", "")
+    client = Minio(
+        endpoint,
+        access_key=os.getenv("MINIO_ROOT_USER", "minioadmin"),
+        secret_key=os.getenv("MINIO_ROOT_PASSWORD", "change_me_local_minio"),
+        secure=False,
+    )
+    bucket = os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold")
+    if not client.bucket_exists(bucket):
+        client.make_bucket(bucket)
+
+    marts = [
+        "dim_academic_calendar",
+        "mart_census_control_totals",
+        "mart_ipeds_retention",
+        "mart_course_bottlenecks",
+        "mart_net_tuition_aid",
+    ]
+    con = duckdb.connect(str(duckdb_path), read_only=True)
+    try:
+        for mart in marts:
+            rel = con.execute(f"SELECT * FROM main_gold.{mart};")
+            cols = [d[0] for d in rel.description]
+            rows = rel.fetchall()
+            table = pa.table({c: [r[i] for r in rows] for i, c in enumerate(cols)})
+            buf = io.BytesIO()
+            pq.write_table(table, buf, compression="zstd")
+            data = buf.getvalue()
+            buf.seek(0)
+            client.put_object(
+                bucket,
+                f"marts/{mart}.parquet",
+                buf,
+                length=len(data),
+                content_type="application/octet-stream",
+            )
+            context.log.info(f"Exported main_gold.{mart} ({len(rows)} rows) -> s3://{bucket}/marts/{mart}.parquet")
+    finally:
+        con.close()
+    return "gold_exported"
+
+
+@asset(
+    group_name="bi_serving",
+    deps=[university_analytics_dbt_assets],
+)
+def bi_duckdb_snapshot(context: AssetExecutionContext) -> str:
+    """Refresh read-only v1.4.0 DuckDB BI snapshot and warm Superset Redis cache."""
+    script = REPO_ROOT / "04-bi-and-analytics" / "superset" / "bootstrap_superset.py"
+    mod = runpy.run_path(str(script))
+    mod["build_bi_duckdb_snapshot"]()
+    context.log.info("Refreshed data/university_lakehouse_bi.duckdb for Superset.")
+
+    superset_url = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
+    try:
+        health = requests.get(f"{superset_url}/health", timeout=3)
+        if health.ok:
+            client = mod["SupersetClient"](
+                superset_url,
+                os.getenv("SUPERSET_USER", "admin"),
+                os.getenv("SUPERSET_PASSWORD", "admin"),
+            )
+            charts = client.session.get(f"{superset_url}/api/v1/chart/?q=(page_size:50)", timeout=10).json().get("result", [])
+            warmed = 0
+            for ch in charts:
+                r = client.session.get(f"{superset_url}/api/v1/chart/{ch['id']}/data/", timeout=15)
+                if r.ok:
+                    warmed += 1
+            context.log.info(f"Warmed Superset Redis cache for {warmed} charts.")
+    except requests.RequestException as exc:
+        context.log.warning(f"Superset cache warming skipped ({exc}).")
+    return "bi_snapshot_refreshed"
+
+
+@asset(
+    group_name="data_governance",
+    deps=[university_analytics_dbt_assets, bi_duckdb_snapshot],
+)
+def openmetadata_governance_sync(context: AssetExecutionContext) -> str:
+    """Sync dbt manifest, lineage, Superset dashboards, and dbt test results to OpenMetadata."""
+    om_url = os.getenv("OPENMETADATA_API_URL", "http://localhost:8585/api/v1").rstrip("/")
+    try:
+        health = requests.get(f"{om_url}/system/version", timeout=5)
+        health.raise_for_status()
+    except requests.RequestException as exc:
+        if os.getenv("OM_STRICT_SYNC", "false").lower() == "true":
+            raise RuntimeError(f"OpenMetadata unreachable at {om_url}: {exc}") from exc
+        context.log.warning(f"OpenMetadata unreachable at {om_url}; skipping sync ({exc}).")
+        return "openmetadata_skipped"
+
+    script = REPO_ROOT / "03-data-governance" / "scripts" / "load_openmetadata_governance.py"
+    mod = runpy.run_path(str(script))
+    mod["main"]()
+    context.log.info("Synced lineage, Superset dashboards, dbt test results, and APIs to OpenMetadata.")
+    return "openmetadata_synced"
+
+
+@asset(
+    group_name="statutory_reporting",
+    deps=[university_analytics_dbt_assets],
+)
+def phase6_statutory_and_sem_exports(context: AssetExecutionContext) -> str:
+    """Generate State SLDS, SEM 5-yr forecast, NSC ST3 exchange, and Evidence-as-Code, then archive to MinIO."""
+    from minio import Minio
+
+    slds_mod = runpy.run_path(str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "state_slds" / "state_slds_export.py"))
+    sem_mod = runpy.run_path(str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "sem_forecast" / "sem_cohort_forecast.py"))
+    nsc_mod = runpy.run_path(str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "nsc" / "nsc_studenttracker_exchange.py"))
+    acc_mod = runpy.run_path(str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "dbt_marts" / "render_accreditation_matrix.py"))
+
+    psv_path = slds_mod["export_slds_pipe_delimited"]("20253")
+    sem_path = sem_mod["main"]()
+    nsc_req = nsc_mod["generate_nsc_request_file"]("20203")
+    nsc_aud = nsc_mod["validate_nsc_return_file"]()
+    acc_mod["main"]()
+
+    endpoint = os.getenv("MINIO_ENDPOINT", "http://localhost:9000").replace("http://", "").replace("https://", "")
+    client = Minio(
+        endpoint,
+        access_key=os.getenv("MINIO_ROOT_USER", "minioadmin"),
+        secret_key=os.getenv("MINIO_ROOT_PASSWORD", "change_me_local_minio"),
+        secure=False,
+    )
+    bucket = os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold")
+    for fpath in (psv_path, sem_path, nsc_req, nsc_aud):
+        client.fput_object(bucket, f"compliance/{fpath.name}", str(fpath))
+        context.log.info(f"Archived {fpath.name} -> s3://{bucket}/compliance/{fpath.name}")
+
+    drift_mod = runpy.run_path(str(REPO_ROOT / "02-elt-and-orchestration" / "orchestration" / "metadata_drift_profiler.py"))
+    drift_path = drift_mod["main"]()
+    client.fput_object(bucket, f"compliance/{drift_path.name}", str(drift_path))
+    context.log.info(f"Archived {drift_path.name} -> s3://{bucket}/compliance/{drift_path.name}")
+    return "phase6_archived"
+
+
+full_elt_job = define_asset_job(
+    name="eduoss_daily_elt_job",
+    selection=AssetSelection.all(),
+)
+
+# Staggered overnight schedule: runs at 03:30 AM local after PowerFAIDS/COD (02:30-03:00 AM),
+# SIS OLTP nightly batch (01:00-03:00 AM), and Slate overnight exports (02:00 AM) settle.
+daily_elt_schedule = ScheduleDefinition(
+    name="daily_overnight_elt_schedule",
+    job=full_elt_job,
+    cron_schedule="30 3 * * *",
+    execution_timezone="America/New_York",
+    default_status=DefaultScheduleStatus.RUNNING,
+)
+
+# Monthly external cohort pull aligned to NSC StudentTracker 3.0 batch cadence.
+monthly_nsc_cohort_schedule = ScheduleDefinition(
+    name="monthly_nsc_cohort_schedule",
+    job=full_elt_job,
+    cron_schedule="0 5 1 * *",
+    execution_timezone="America/New_York",
+)
+
+
+@run_failure_sensor(
+    monitored_jobs=[full_elt_job],
+    default_status=DefaultSensorStatus.RUNNING,
+)
+def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
+    r"""Emit structured JSONL incident alert and optional webhook when the ELT job fails."""
+    alert = {
+        "timestamp_utc": datetime.now(UTC).isoformat(),
+        "job_name": context.dagster_run.job_name,
+        "run_id": context.dagster_run.run_id,
+        "error": context.failure_event.message,
+    }
+    log_dir = REPO_ROOT / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    alert_file = log_dir / "dagster_failure_alerts.jsonl"
+    with alert_file.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(alert) + "\n")
+    context.log.error(f"ELT FAILURE ALERT recorded to {alert_file}: {alert}")
+
+    webhook_url = os.getenv("ALERT_WEBHOOK_URL", "").strip()
+    if webhook_url:
+        try:
+            requests.post(
+                webhook_url,
+                json={
+                    "text": f"[edu-oss ALERT] Dagster job `{alert['job_name']}` failed (run `{alert['run_id']}`): {alert['error']}"
+                },
+                timeout=10,
+            ).raise_for_status()
+        except requests.RequestException as exc:
+            context.log.warning(f"Failed to deliver alert webhook to {webhook_url}: {exc}")
+
+    frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+    try:
+        sess = requests.Session()
+        sess.post(
+            f"{frappe_url}/api/method/login",
+            data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": os.getenv("FRAPPE_PASSWORD", "admin")},
+            timeout=5,
+        ).raise_for_status()
+        sess.post(
+            f"{frappe_url}/api/resource/HD Ticket",
+            json={
+                "subject": f"[P1_Critical] Dagster Failure: {alert['job_name']} ({alert['run_id'][:8]})",
+                "description": alert["error"],
+                "priority": "Urgent",
+                "agent_group": "ir-core-analytics",
+                "ticket_type": "Dashboard Access or Bug",
+                "raised_by": "dagster-alerts@eduoss.local",
+            },
+            timeout=10,
+        ).raise_for_status()
+    except requests.RequestException as exc:
+        context.log.warning(f"Frappe failure ticket skipped ({exc}).")
+
+
+@sensor(job=full_elt_job)
+def academic_calendar_milestone_sensor():
+    """Trigger snapshot & reporting builds when today matches a career census/EOT milestone."""
+    duckdb_path = _duckdb_path()
+    if not duckdb_path.exists():
+        return SkipReason("Lakehouse DuckDB not initialized yet.")
+    con = duckdb.connect(str(duckdb_path), read_only=True)
+    try:
+        hits = con.execute(
+            """
+            SELECT career_code, term_code
+            FROM main_gold.dim_academic_calendar
+            WHERE calendar_date = CURRENT_DATE AND is_census_day IS TRUE;
+            """
+        ).fetchall()
+    finally:
+        con.close()
+    if not hits:
+        return SkipReason("No career census milestone scheduled for today.")
+    return SkipReason(f"Detected census milestone for: {hits}")
+
+
+@sensor(minimum_interval_seconds=3600)
+def frappe_quarantine_triage_sensor():
+    """Auto-open Frappe Helpdesk steward tickets if dbt quarantine_* tables contain rows."""
+    duckdb_path = _duckdb_path()
+    if not duckdb_path.exists():
+        return SkipReason("Lakehouse DuckDB not initialized yet.")
+
+    con = duckdb.connect(str(duckdb_path), read_only=True)
+    findings: list[tuple[str, int]] = []
+    try:
+        for tbl, code in (
+            ("main_quarantine.quarantine_unmapped_programs", "UNMAPPED_PROGRAM_CODE"),
+            ("main_quarantine.quarantine_orphan_aid", "UNMAPPED_FUND_CODE"),
+        ):
+            try:
+                cnt = con.execute(f"SELECT COUNT(*) FROM {tbl};").fetchone()[0]
+                if cnt and cnt > 0:
+                    findings.append((code, int(cnt)))
+            except duckdb.Error:
+                continue
+    finally:
+        con.close()
+
+    if not findings:
+        return SkipReason("Zero quarantined rows in main_quarantine.")
+
+    router_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing" / "frappe_webhook_router.py"))
+    route_alert = router_mod["route_quarantine_alert"]
+    frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+    try:
+        sess = requests.Session()
+        sess.post(
+            f"{frappe_url}/api/method/login",
+            data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": os.getenv("FRAPPE_PASSWORD", "admin")},
+            timeout=5,
+        ).raise_for_status()
+        for code, cnt in findings:
+            ticket = route_alert(code, f"Detected {cnt} quarantined records in DuckDB main_quarantine.")
+            sess.post(
+                f"{frappe_url}/api/resource/HD Ticket",
+                json={
+                    "subject": ticket["subject"],
+                    "description": ticket["details"],
+                    "priority": "High" if ticket["priority"] == "P2_Urgent" else "Medium",
+                    "agent_group": ticket["queue"],
+                    "raised_by": "dagster-alerts@eduoss.local",
+                },
+                timeout=10,
+            ).raise_for_status()
+    except requests.RequestException as exc:
+        return SkipReason(f"Quarantine findings {findings}; Frappe unreachable ({exc}).")
+    return SkipReason(f"Opened Frappe Helpdesk tickets for quarantine findings: {findings}")
+
+
+_VENV_DBT = REPO_ROOT / ".venv" / "bin" / "dbt"
+_DBT_EXECUTABLE = str(_VENV_DBT) if _VENV_DBT.exists() else "dbt"
+
+defs = Definitions(
+    assets=[
+        sis_and_external_bronze,
+        university_analytics_dbt_assets,
+        gold_marts_to_minio_parquet,
+        bi_duckdb_snapshot,
+        openmetadata_governance_sync,
+        phase6_statutory_and_sem_exports,
+    ],
+    jobs=[full_elt_job],
+    schedules=[daily_elt_schedule, monthly_nsc_cohort_schedule],
+    sensors=[academic_calendar_milestone_sensor, elt_failure_alert_sensor, frappe_quarantine_triage_sensor],
+    resources={"dbt": DbtCliResource(project_dir=os.fspath(DBT_PROJECT_DIR), dbt_executable=_DBT_EXECUTABLE)},
+)

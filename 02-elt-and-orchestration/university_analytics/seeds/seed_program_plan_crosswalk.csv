@@ -1,0 +1,57 @@
+program_code,plan_code,subplan_code,campus_code,effective_from_term,effective_to_term,program_title,plan_title,plan_type_code,subplan_title,degree_code,ipeds_award_level_code,college_code,dept_code,cip_code_6,cip_title,cip_version_year,is_dhs_stem_designated,is_stem_pbf_eligible,state_program_code,hegis_code,accreditation_body_code,primary_soc_code,offering_status_code
+BS-ENG,CSCI,,*,20183,,Bachelor of Science in Engineering,Computer Science,MAJ,,BS,5,ENG,CS,11.0701,Computer Science,2020,true,true,ST-110701,0701,ABET,15-1252,ACTV
+BS-ENG,CSCI,CYBR,*,20183,,Bachelor of Science in Engineering,Computer Science,CONC,Cybersecurity Concentration,BS,5,ENG,CS,11.1003,Computer and Information Systems Security,2020,true,true,ST-111003,0701,ABET,15-1212,ACTV
+BS-ENG,CSCI,AI_ML,CAMP_ONL,20223,,Bachelor of Science in Engineering,Computer Science,CONC,Applied AI & Machine Learning,BS,5,ENG,CS,11.0102,Artificial Intelligence,2020,true,true,ST-110102,0701,ABET,15-2051,ACTV
+BS-ENG,MECH,,*,20183,,Bachelor of Science in Engineering,Mechanical Engineering,MAJ,,BS,5,ENG,ME,14.1901,Mechanical Engineering,2020,true,true,ST-141901,0910,ABET,17-2141,ACTV
+BS-ENG,ELEC,,*,20183,,Bachelor of Science in Engineering,Electrical Engineering,MAJ,,BS,5,ENG,EE,14.1001,Electrical and Electronics Engineering,2020,true,true,ST-141001,0909,ABET,17-2071,ACTV
+BS-ENG,CIVL,,*,20183,,Bachelor of Science in Engineering,Civil Engineering,MAJ,,BS,5,ENG,CE,14.0801,Civil Engineering General,2020,true,true,ST-140801,0908,ABET,17-2051,ACTV
+BS-ENG,BIOM,,*,20183,,Bachelor of Science in Engineering,Biomedical Engineering,MAJ,,BS,5,ENG,BME,14.0501,Bioengineering and Biomedical Engineering,2020,true,true,ST-140501,0905,ABET,17-2031,ACTV
+BS-ENG,INDE,,*,20183,20221,Bachelor of Science in Engineering,Industrial Engineering,MAJ,,BS,5,ENG,IE,14.3501,Industrial Engineering,2020,true,true,ST-143501,0913,ABET,17-2112,TOUT
+BSN-HLTH,NURS,,*,20183,,Bachelor of Science in Nursing,Nursing (BSN),MAJ,,BSN,5,HLTH,NUR,51.3801,Registered Nursing/Registered Nurse,2020,false,true,ST-513801,1203,CCNE,29-1141,ACTV
+BSN-HLTH,NURS,RN_BSN,CAMP_ONL,20203,,Bachelor of Science in Nursing,Nursing (BSN),CONC,RN-to-BSN Online Completion,BSN,5,HLTH,NUR,51.3801,Registered Nursing/Registered Nurse,2020,false,true,ST-513802,1203,CCNE,29-1141,ACTV
+BS-HLTH,PUBH,,*,20183,,Bachelor of Science in Health Sciences,Public Health,MAJ,,BS,5,HLTH,PH,51.2201,Public Health General,2020,false,true,ST-512201,1214,CEPH,21-1091,ACTV
+BS-HLTH,KINE,,*,20183,,Bachelor of Science in Health Sciences,Kinesiology & Exercise Science,MAJ,,BS,5,HLTH,KIN,31.0505,Exercise Science and Kinesiology,2020,false,false,ST-310505,1299,,29-1128,ACTV
+AS-HLTH,RADT,,CAMP_02,20183,,Associate of Science in Health,Radiologic Technology,MAJ,,AS,3,HLTH,ALLH,51.0911,Radiologic Technology/Science,2020,false,true,ST-510911,5207,JRCERT,29-2034,ACTV
+BS-ARTS,BIOL,,*,20183,,Bachelor of Science,Biology,MAJ,,BS,5,ARTS,BIO,26.0101,Biology/Biological Sciences General,2020,true,true,ST-260101,0401,,19-1029,ACTV
+BS-ARTS,BIOL,MOLC,*,20183,,Bachelor of Science,Biology,CONC,Molecular & Cellular Biology,BS,5,ARTS,BIO,26.0204,Molecular Biology,2020,true,true,ST-260204,0414,,19-1029,ACTV
+BS-ARTS,CHEM,,*,20183,,Bachelor of Science,Chemistry,MAJ,,BS,5,ARTS,CHEM,40.0501,Chemistry General,2020,true,true,ST-400501,1905,ACS,19-2031,ACTV
+BS-ARTS,MATH,,*,20183,,Bachelor of Science,Mathematics,MAJ,,BS,5,ARTS,MATH,27.0101,Mathematics General,2020,true,true,ST-270101,1701,,15-2021,ACTV
+BS-ARTS,PHYS,,*,20183,,Bachelor of Science,Physics,MAJ,,BS,5,ARTS,PHYS,40.0801,Physics General,2020,true,true,ST-400801,1902,,19-2012,ACTV
+BA-ARTS,PSYC,,*,20183,,Bachelor of Arts,Psychology,MAJ,,BA,5,ARTS,PSY,42.0101,Psychology General,2020,false,false,ST-420101,2001,,19-3039,ACTV
+BA-ARTS,ENGL,,*,20183,,Bachelor of Arts,English Literature,MAJ,,BA,5,ARTS,ENG_LIT,23.0101,English Language and Literature General,2020,false,false,ST-230101,1501,,25-1123,ACTV
+BA-ARTS,HIST,,*,20183,,Bachelor of Arts,History,MAJ,,BA,5,ARTS,HIST,54.0101,History General,2020,false,false,ST-540101,2205,,25-1125,ACTV
+BA-ARTS,SOCI,,*,20183,,Bachelor of Arts,Sociology,MAJ,,BA,5,ARTS,SOC,45.1101,Sociology General,2020,false,false,ST-451101,2208,,19-3041,ACTV
+BA-ARTS,POLS,,*,20183,,Bachelor of Arts,Political Science,MAJ,,BA,5,ARTS,POL,45.1001,Political Science and Government General,2020,false,false,ST-451001,2207,,19-3094,ACTV
+BA-ARTS,ECON,,*,20183,,Bachelor of Arts,Economics,MAJ,,BA,5,ARTS,ECON,45.0603,Econometrics and Quantitative Economics,2020,true,false,ST-450603,2204,,19-3011,ACTV
+BFA-ARTS,ARTD,,*,20183,,Bachelor of Fine Arts,Graphic Design & Studio Art,MAJ,,BFA,5,ARTS,ART,50.0409,Graphic Design,2020,false,false,ST-500409,1009,NASAD,27-1024,ACTV
+BS-BUS,ACCT,,*,20183,,Bachelor of Science in Business,Accounting,MAJ,,BS,5,BUS,ACC,52.0301,Accounting,2020,false,false,ST-520301,0502,AACSB,13-2011,ACTV
+BS-BUS,FINA,,*,20183,,Bachelor of Science in Business,Finance,MAJ,,BS,5,BUS,FIN,52.0801,Finance General,2020,false,false,ST-520801,0504,AACSB,13-2051,ACTV
+BS-BUS,MKTG,,*,20183,,Bachelor of Science in Business,Marketing,MAJ,,BS,5,BUS,MKT,52.1401,Marketing/Marketing Management General,2020,false,false,ST-521401,0509,AACSB,11-2021,ACTV
+BS-BUS,MGMT,,*,20183,,Bachelor of Science in Business,Management & Supply Chain,MAJ,,BS,5,BUS,MGT,52.0203,Logistics Materials and Supply Chain Management,2020,false,false,ST-520203,0506,AACSB,11-3071,ACTV
+BS-BUS,BANA,,*,20203,,Bachelor of Science in Business,Business Analytics,MAJ,,BS,5,BUS,MIS,52.1301,Management Science,2020,true,true,ST-521301,0507,AACSB,15-2031,ACTV
+BS-EDU,EDUC,,*,20183,,Bachelor of Science in Education,Elementary Education,MAJ,,BS,5,EDU,TED,13.1202,Elementary Education and Teaching,2020,false,false,ST-131202,0802,CAEP,25-2021,TOUT
+BS-EDU,SPED,,*,20183,,Bachelor of Science in Education,Special Education,MAJ,,BS,5,EDU,SPED,13.1001,Special Education and Teaching General,2020,false,true,ST-131001,0808,CAEP,25-2052,ACTV
+BS-EDU,SECD,,*,20183,,Bachelor of Science in Education,Secondary STEM Education,MAJ,,BS,5,EDU,TED,13.1205,Secondary Education and Teaching,2020,false,true,ST-131205,0803,CAEP,25-2031,ACTV
+MS-ENG,DATA,,*,20183,20201,Master of Science,Data Science & Analytics (MS),MAJ,,MS,7,ENG,CS,11.0104,Informatics,2010,true,true,ST-110104,0701,,15-2051,INAC
+MS-ENG,DATA,,*,20203,,Master of Science,Data Science & Analytics (MS),MAJ,,MS,7,ENG,CS,30.7001,Data Science General,2020,true,true,ST-307001,0701,,15-2051,ACTV
+MS-ENG,CSCI_MS,,*,20183,,Master of Science,Computer Science (MS),MAJ,,MS,7,ENG,CS,11.0701,Computer Science,2020,true,true,ST-110702,0701,,15-1221,ACTV
+MS-ENG,MECH_MS,,*,20183,,Master of Science,Mechanical Engineering (MS),MAJ,,MS,7,ENG,ME,14.1901,Mechanical Engineering,2020,true,true,ST-141902,0910,,17-2141,ACTV
+MBA-BUS,MBA,,*,20183,,Master of Business Administration,Business Administration (MBA),MAJ,,MBA,7,BUS,MBA,52.0201,Business Administration and Management General,2020,false,false,ST-520201,0506,AACSB,11-1021,ACTV
+MBA-BUS,MBA,HC_ADM,CAMP_ONL,20213,,Master of Business Administration,Business Administration (MBA),CONC,Healthcare Administration,MBA,7,BUS,MBA,51.0701,Health/Health Care Administration/Management,2020,false,false,ST-510701,1202,AACSB,11-9111,ACTV
+MSN-HLTH,MSN,,*,20183,,Master of Science in Nursing,Nursing Practice & Leadership (MSN),MAJ,,MSN,7,HLTH,NUR,51.3808,Nursing Science,2020,false,true,ST-513808,1203,CCNE,29-1171,ACTV
+MPH-HLTH,MPH,,*,20183,,Master of Public Health,Public Health (MPH),MAJ,,MPH,7,HLTH,PH,51.2201,Public Health General,2020,false,true,ST-512202,1214,CEPH,19-1041,ACTV
+MED-EDU,MED_LDR,,*,20183,,Master of Education,Educational Leadership (MEd),MAJ,,MED,7,EDU,EDL,13.0401,Educational Leadership and Administration General,2020,false,false,ST-130401,0827,CAEP,11-9032,ACTV
+MA-ARTS,PSYC_MA,,*,20183,,Master of Arts,Clinical Psychology (MA),MAJ,,MA,7,ARTS,PSY,42.2801,Clinical Psychology,2020,false,false,ST-422801,2003,,19-3033,ACTV
+PHD-ENG,CSCI_PHD,,*,20183,,Doctor of Philosophy,Computer Science (PhD),MAJ,,PHD,17,ENG,CS,11.0701,Computer Science,2020,true,true,ST-110799,0701,,15-1221,ACTV
+PHD-ARTS,BIOL_PHD,,*,20183,,Doctor of Philosophy,Biological Sciences (PhD),MAJ,,PHD,17,ARTS,BIO,26.0101,Biology/Biological Sciences General,2020,true,true,ST-260199,0401,,19-1029,ACTV
+DNP-HLTH,DNP,,*,20193,,Doctor of Nursing Practice,Nursing Practice (DNP),MAJ,,DNP,18,HLTH,NUR,51.3818,Nursing Practice,2020,false,true,ST-513818,1203,CCNE,29-1171,ACTV
+JD-LAW,LAW_JD,,*,20183,,Juris Doctor,Law (JD),MAJ,,JD,18,LAW,LAW,22.0101,Law,2020,false,false,ST-220101,1401,ABA,23-1011,ACTV
+PB-CERT,DATA-PB,,*,20183,,Post-Baccalaureate Certificate,Applied Data Analytics (Post-Bacc),CERT,,CERT,6,ENG,CS,30.7001,Data Science General,2020,true,true,ST-307002,,,15-2051,ACTV
+PB-CERT,CYBR-PB,,CAMP_ONL,20213,,Post-Baccalaureate Certificate,Cybersecurity Foundations (Post-Bacc),CERT,,CERT,6,ENG,CS,11.1003,Computer and Information Systems Security,2020,true,true,ST-111004,,,15-1212,ACTV
+UG-CERT,GIS-CERT,,*,20183,,Undergraduate Certificate,Geographic Information Systems,CERT,,CERT,2,ARTS,GEO,45.0702,Geographic Information Science and Cartography,2020,true,false,ST-450702,,,17-1022,ACTV
+MIN-ARTS,PSYC-MIN,,*,20183,,Undergraduate Minor,Psychology Minor,MIN,,ND,5,ARTS,PSY,42.0101,Psychology General,2020,false,false,,2001,,,ACTV
+MIN-ENG,CSCI-MIN,,*,20183,,Undergraduate Minor,Computer Science Minor,MIN,,ND,5,ENG,CS,11.0701,Computer Science,2020,true,false,,0701,,,ACTV
+MIN-BUS,FINA-MIN,,*,20183,,Undergraduate Minor,Finance Minor,MIN,,ND,5,BUS,FIN,52.0801,Finance General,2020,false,false,,0504,,,ACTV
+MIN-ARTS,MATH-MIN,,*,20183,,Undergraduate Minor,Mathematics Minor,MIN,,ND,5,ARTS,MATH,27.0101,Mathematics General,2020,true,false,,1701,,,ACTV
+ND-UG,UNDC,,*,20183,,Exploratory / Non-Degree,Undeclared / Exploratory,MAJ,,ND,5,ARTS,ADV,24.0102,General Studies,2020,false,false,,4901,,,ACTV
+BS-ARTS,COMM_EOL,,*,20183,20201,Bachelor of Arts,Broadcast Communication (Retired),MAJ,,BA,5,ARTS,COMM,09.0701,Radio and Television,2010,false,false,ST-090701,0603,,27-4011,EOL

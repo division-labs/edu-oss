@@ -1,0 +1,28 @@
+name: Bug Report
+description: Report a bug in edu-oss pipelines, SQL models, containers, or UIs
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "Never paste real student PII/FERPA/GLBA data. Use synthetic `--scale ci` examples only."
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the issue and include exact command output.
+    validations:
+      required: true
+  - type: dropdown
+    id: phase
+    attributes:
+      label: Affected Phase
+      options:
+        - "Phase 1: OLTP/OLAP & DBA"
+        - "Phase 2: ELT, dbt & Dagster"
+        - "Phase 3: OpenMetadata Governance"
+        - "Phase 4: Superset & EduAI"
+        - "Phase 5: Frappe Helpdesk & PM"
+        - "Phase 6: Federal/State Reporting & SEM"
+        - "Phase 7: Executive Strategy & Docs"
+    validations:
+      required: true

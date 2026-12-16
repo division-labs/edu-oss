@@ -1,0 +1,16 @@
+version: 2
+
+snapshots:
+  - name: snp_student_term_snapshots
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: University_Registrar
+    description: "SCD Type 2 Silver snapshot freezing point-in-time student term enrollment inputs (census, midterm, eot)."
+
+  - name: snp_financial_aid_snapshots
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L4_Restricted
+      domain_owner: Financial_Aid_Director
+    description: "SCD Type 2 Silver snapshot freezing point-in-time GLBA/Title IV financial aid awards and disbursements."

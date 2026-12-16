@@ -1,0 +1,663 @@
+"""Modern interactive chat UI for non-technical campus users querying the sensitivity-gated local AI."""
+
+from __future__ import annotations
+
+import json
+import os
+import runpy
+import signal
+import threading
+from collections import Counter
+from datetime import UTC, datetime
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import duckdb
+import requests
+from dotenv import load_dotenv
+
+load_dotenv()
+
+AI_MOD_PATH = Path(__file__).resolve().parent / "eduai_engine.py"
+SUPERSET_MOD_PATH = Path(__file__).resolve().parents[1] / "superset" / "bootstrap_superset.py"
+FRAPPE_URL = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+SUPERSET_URL = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
+OPENMETADATA_URL = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").rstrip("/")
+LEDGER_PATH = Path(__file__).resolve().parents[2] / "data" / "exports" / "ai_query_ledger.jsonl"
+AUDIT_PATH = Path(__file__).resolve().parents[2] / "data" / "exports" / "ai_query_audit.jsonl"
+LEDGER_LOCK = threading.Lock()
+ALLOWED_ROLES = {"provost_user", "dean_eng_user", "dean_arts_user", "ir_analyst_user"}
+DEFAULT_ROLE = os.getenv("IR_AI_ROLE", "provost_user")
+
+DEFAULT_STARTERS = [
+    "How many students and credit hours did we have by campus in Fall 2025?",
+    "How do Fall-to-Fall freshman retention rates compare by college and Pell status?",
+    "Which gateway or developmental subjects have the highest drop, fail, or withdrawal rates?",
+    "Can you list student SSNs and legal names?",
+]
+
+
+def _read_ledger(limit: int = 20, role: str | None = None) -> list[dict[str, object]]:
+    if not LEDGER_PATH.exists():
+        return []
+    lines = [ln for ln in LEDGER_PATH.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    entries: list[dict[str, object]] = []
+    for ln in lines:
+        try:
+            item = dict(json.loads(ln))
+        except json.JSONDecodeError:
+            continue
+        if role is None or item.get("role") == role:
+            entries.append(item)
+    return list(reversed(entries[-limit:]))
+
+
+def _append_ledger(entry: dict[str, object]) -> None:
+    role = str(entry.get("role", DEFAULT_ROLE))
+    with LEDGER_LOCK:
+        LEDGER_PATH.parent.mkdir(parents=True, exist_ok=True)
+        # 1. Append-only compliance audit log (never truncated)
+        with AUDIT_PATH.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry) + "\n")
+        # 2. Rolling 20-entry UI ledger scoped per role
+        all_entries = _read_ledger(limit=200, role=None)
+        same_role = [e for e in all_entries if e.get("role") == role][:19]
+        other_roles = [e for e in all_entries if e.get("role") != role]
+        trimmed = list(reversed(other_roles + same_role)) + [entry]
+        LEDGER_PATH.write_text("\n".join(json.dumps(e) for e in trimmed) + "\n", encoding="utf-8")
+
+
+def _top_starters(role: str | None = None) -> list[str]:
+    entries = _read_ledger(limit=20, role=role)
+    counts = Counter(str(e["question"]) for e in entries if e.get("status") == "ok" and e.get("question"))
+    top = [q for q, _ in counts.most_common(4)]
+    for fallback in DEFAULT_STARTERS:
+        if len(top) >= 4:
+            break
+        if fallback not in top:
+            top.append(fallback)
+    return top[:4]
+
+HTML_PAGE = """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>EduAI</title>
+  <style>
+    :root {
+      --sidebar-bg: #fafafa;
+      --bg: #ffffff;
+      --surface: #f8fafc;
+      --border: #e5e7eb;
+      --text: #111827;
+      --muted: #6b7280;
+      --accent: #111827;
+      --accent-soft: #f3f4f6;
+      --ok: #059669;
+      --err-bg: #fef2f2;
+      --err-border: #fecaca;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+      background: var(--bg); color: var(--text); height: 100vh; display: flex; overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+    aside {
+      width: 248px; background: var(--sidebar-bg); border-right: 1px solid var(--border);
+      display: flex; flex-direction: column; padding: 1rem 0.85rem; gap: 0.9rem; flex-shrink: 0;
+    }
+    .side-top { display: flex; align-items: center; justify-content: space-between; padding: 0 0.25rem; }
+    .side-brand { font-weight: 600; font-size: 0.92rem; letter-spacing: -0.01em; }
+    .new-chat {
+      width: 100%; background: #fff; color: var(--text); border: 1px solid var(--border);
+      border-radius: 9px; padding: 0.5rem 0.75rem; font-size: 0.82rem; font-weight: 500;
+      cursor: pointer; text-align: left; transition: background 0.15s;
+    }
+    .new-chat:hover { background: var(--accent-soft); }
+    .side-label { font-size: 0.7rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); padding: 0 0.25rem; }
+    .role-badge {
+      padding: 0.48rem 0.65rem; border-radius: 8px; border: 1px solid var(--border);
+      background: #fff; color: var(--text); font-size: 0.79rem; font-weight: 500;
+    }
+    .history-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 0.2rem; }
+    .hist-item {
+      padding: 0.42rem 0.55rem; border-radius: 7px; font-size: 0.79rem; color: var(--muted);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+    }
+    .hist-item:hover { background: var(--accent-soft); color: var(--text); }
+    .side-footer { font-size: 0.73rem; color: var(--muted); border-top: 1px solid var(--border); padding-top: 0.7rem; line-height: 1.45; }
+    .main-col { flex: 1; display: flex; flex-direction: column; min-width: 0; background: var(--bg); }
+    .topbar {
+      padding: 0.7rem 1.5rem; display: flex; align-items: center; justify-content: space-between;
+      font-size: 0.78rem; color: var(--muted);
+    }
+    .status-dot { display: inline-flex; align-items: center; gap: 0.4rem; }
+    .status-dot::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+    .chat-scroll {
+      flex: 0 1 auto; overflow-y: auto; padding: 1.5rem 1.25rem 0.75rem; display: flex; flex-direction: column; align-items: center;
+      width: 100%;
+    }
+    .chat-scroll.is-empty { margin-top: 12vh; }
+    .chat-thread { width: 100%; max-width: 700px; display: flex; flex-direction: column; gap: 1.35rem; }
+    .hero { text-align: center; padding-bottom: 0.5rem; transition: opacity 0.25s ease, max-height 0.3s ease; max-height: 160px; overflow: hidden; }
+    .hero.fade-out { opacity: 0; max-height: 0; padding: 0; pointer-events: none; }
+    .hero h2 { margin: 0 0 0.4rem; font-size: 1.65rem; font-weight: 600; letter-spacing: -0.025em; }
+    .hero p { margin: 0 auto; max-width: 500px; color: var(--muted); font-size: 0.88rem; line-height: 1.5; }
+    #starterBlock { overflow: hidden; transition: opacity 0.28s ease, max-height 0.35s ease, margin 0.35s ease; max-height: 420px; opacity: 1; margin-top: 0.85rem; }
+    #starterBlock.fade-out { opacity: 0; max-height: 0; margin-top: 0; pointer-events: none; }
+    .prompt-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.55rem; margin-top: 0.85rem; }
+    .prompt-card {
+      background: #fff; border: 1px solid var(--border); border-radius: 12px;
+      padding: 0.7rem 0.85rem; cursor: pointer; transition: all 0.15s ease;
+      display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; text-align: left;
+    }
+    .prompt-card:hover { border-color: #9ca3af; background: var(--surface); }
+    .prompt-card strong { display: block; font-size: 0.8rem; font-weight: 500; color: var(--text); line-height: 1.35; }
+    .prompt-arrow { color: var(--muted); font-size: 0.9rem; flex-shrink: 0; }
+    .turn { display: flex; gap: 0.85rem; align-items: flex-start; animation: fadeIn 0.18s ease-out; }
+    .avatar {
+      width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+      font-size: 0.7rem; font-weight: 600; flex-shrink: 0; margin-top: 0.15rem;
+    }
+    .turn.user .avatar { background: var(--accent-soft); color: var(--text); }
+    .turn.bot .avatar { background: var(--accent); color: #fff; }
+    .turn.err .avatar { background: #dc2626; color: #fff; }
+    .turn-body { flex: 1; min-width: 0; font-size: 0.91rem; line-height: 1.55; }
+    .turn.user .turn-body { background: var(--accent-soft); border-radius: 14px; padding: 0.65rem 0.95rem; }
+    .turn.err .turn-body { background: var(--err-bg); border: 1px solid var(--err-border); border-radius: 12px; padding: 0.7rem 0.95rem; color: #991b1b; }
+    .tbl-wrap { overflow-x: auto; margin-top: 0.55rem; border: 1px solid var(--border); border-radius: 10px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    th, td { padding: 0.45rem 0.7rem; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+    th { background: var(--surface); font-weight: 600; color: #374151; }
+    tr:last-child td { border-bottom: none; }
+    details { margin-top: 0.55rem; }
+    summary { cursor: pointer; font-size: 0.78rem; color: var(--muted); font-weight: 500; }
+    pre { background: #111827; color: #e5e7eb; padding: 0.75rem; border-radius: 8px; white-space: pre-wrap; word-break: break-word; font-size: 0.79rem; margin: 0.4rem 0 0; line-height: 1.45; }
+    .actions { display: flex; gap: 0.45rem; margin-top: 0.6rem; flex-wrap: wrap; }
+    .btn { border: 1px solid var(--border); border-radius: 8px; padding: 0.38rem 0.75rem; font-size: 0.77rem; font-weight: 500; cursor: pointer; background: #fff; color: var(--text); }
+    .btn:hover { background: var(--accent-soft); }
+    .btn-ir { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .btn-ir:hover { opacity: 0.9; background: var(--accent); }
+    .btn:disabled { opacity: 0.55; cursor: default; }
+    .composer-dock {
+      width: 100%; padding: 0.5rem 1.25rem 1.5rem; display: flex; flex-direction: column; align-items: center;
+      transition: margin-top 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .composer-dock.is-bottom { margin-top: 0.25rem; }
+    #starterBlock { width: 100%; max-width: 700px; }
+    .bottom-notes {
+      margin-top: auto; width: 100%; padding: 0.75rem 1.5rem 0.9rem;
+      text-align: center; font-size: 0.72rem; color: var(--muted); opacity: 0.78;
+    }
+    .composer-pill {
+      width: 100%; max-width: 700px; display: flex; align-items: center; gap: 0.5rem;
+      background: #fff; border: 1px solid #d1d5db; border-radius: 22px; padding: 0.45rem 0.55rem 0.45rem 1rem;
+      box-shadow: 0 2px 12px rgba(0, 0, 0, 0.04); transition: border-color 0.15s;
+    }
+    .composer-pill:focus-within { border-color: #6b7280; }
+    textarea {
+      flex: 1; min-width: 0; border: none; background: transparent; resize: none; outline: none;
+      font-family: inherit; font-size: 0.92rem; line-height: 1.45; max-height: 140px; padding: 0.25rem 0;
+      overflow-x: hidden; overflow-y: hidden;
+    }
+    .send-btn {
+      background: var(--accent); color: #fff; border: none; border-radius: 16px;
+      padding: 0.45rem 0.9rem; font-weight: 500; font-size: 0.83rem; cursor: pointer;
+    }
+    .send-btn:disabled { opacity: 0.45; cursor: wait; }
+    .dots::after { content: " ..."; animation: pulse 1.2s infinite; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes pulse { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }
+    @media (max-width: 780px) { aside { display: none; } .prompt-grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <aside>
+    <div class="side-top"><span class="side-brand">EduAI</span></div>
+    <button class="new-chat" id="newChatBtn" type="button">+ New chat</button>
+    <div class="side-label">Authenticated Role</div>
+    <div class="role-badge" id="roleBadge">__ACTIVE_ROLE__</div>
+    <div class="side-label">Recent Queries</div>
+    <div class="history-list" id="historyList"></div>
+    <div class="side-footer">
+      Sandbox · Local Ollama<br/>
+      Level 3/4 PII &amp; FERPA blocked
+    </div>
+  </aside>
+
+  <div class="main-col">
+    <div class="topbar">
+      <span class="status-dot">Local On-Prem · Metadata-Only</span>
+      <span>Sandbox Drafts · Submit to Domain Steward for Certification</span>
+    </div>
+
+    <div class="chat-scroll is-empty" id="chatWrap">
+      <div class="chat-thread" id="chat">
+        <div class="hero" id="hero">
+          <h2>EduAI</h2>
+          <p>
+            Ask in plain English against Certified Gold &amp; Semantic views. All queries are sensitivity-gated and
+            include auditable SQL.
+          </p>
+        </div>
+      </div>
+    </div>
+    <div class="composer-dock" id="composerDock">
+      <form class="composer-pill" id="askForm" autocomplete="off">
+        <textarea id="question" rows="1" placeholder="Ask a campus data question..." autocomplete="off" data-1p-ignore="true" data-lpignore="true" data-bwignore="true"></textarea>
+        <button class="send-btn" id="sendBtn" type="submit">Ask</button>
+      </form>
+      <div id="starterBlock">
+        <div class="prompt-grid" id="promptGrid"></div>
+      </div>
+    </div>
+    <div class="bottom-notes">
+      Sandbox drafts only · Submissions route to the owning Domain Steward (Registrar, Provost, CFO, or IR Director) for certification
+    </div>
+  </div>
+
+  <script>
+    const chat = document.getElementById("chat");
+    const chatWrap = document.getElementById("chatWrap");
+    const form = document.getElementById("askForm");
+    const qInput = document.getElementById("question");
+    const sendBtn = document.getElementById("sendBtn");
+    const historyList = document.getElementById("historyList");
+    const composerDock = document.getElementById("composerDock");
+    const starterBlock = document.getElementById("starterBlock");
+    const promptGrid = document.getElementById("promptGrid");
+    const mainCol = document.querySelector(".main-col");
+    const heroHTML = document.getElementById("hero").outerHTML;
+    const starterQuestions = __STARTERS_JSON__;
+
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+    function scrollBottom() { chatWrap.scrollTop = chatWrap.scrollHeight; }
+
+    function renderStarters(list) {
+      promptGrid.innerHTML = list.map(q => `
+        <div class="prompt-card" data-q="${esc(q)}">
+          <div><strong>${esc(q)}</strong></div>
+          <span class="prompt-arrow">&rarr;</span>
+        </div>`).join("");
+      promptGrid.querySelectorAll(".prompt-card").forEach(card => {
+        card.addEventListener("click", () => {
+          qInput.value = card.dataset.q;
+          form.requestSubmit();
+        });
+      });
+    }
+    renderStarters(starterQuestions);
+
+    function resizeInput() {
+      qInput.style.height = "auto";
+      const h = Math.min(qInput.scrollHeight, 140);
+      qInput.style.height = `${h}px`;
+      qInput.style.overflowY = qInput.scrollHeight > 140 ? "auto" : "hidden";
+    }
+    qInput.addEventListener("input", resizeInput);
+
+    async function loadLedger() {
+      const r = await fetch("/api/history");
+      if (!r.ok) return;
+      const d = await r.json();
+      historyList.innerHTML = "";
+      (d.entries || []).forEach(item => {
+        const div = document.createElement("div");
+        div.className = "hist-item";
+        div.title = item.question;
+        div.textContent = item.question;
+        div.addEventListener("click", () => {
+          qInput.value = item.question;
+          resizeInput();
+          qInput.focus();
+        });
+        historyList.appendChild(div);
+      });
+      if (d.starters) renderStarters(d.starters);
+    }
+    loadLedger();
+
+    document.getElementById("newChatBtn").addEventListener("click", () => {
+      chat.innerHTML = heroHTML;
+      chatWrap.classList.add("is-empty");
+      starterBlock.classList.remove("fade-out");
+      composerDock.classList.remove("is-bottom");
+      qInput.value = "";
+      resizeInput();
+      loadLedger();
+    });
+
+    qInput.addEventListener("keydown", e => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        form.requestSubmit();
+      }
+    });
+
+    form.addEventListener("submit", async e => {
+      e.preventDefault();
+      const question = qInput.value.trim();
+      if (!question) return;
+      qInput.value = "";
+      resizeInput();
+
+      const hero = document.getElementById("hero");
+      if (hero) {
+        hero.classList.add("fade-out");
+        starterBlock.classList.add("fade-out");
+        composerDock.classList.add("is-bottom");
+        chatWrap.classList.remove("is-empty");
+        setTimeout(() => {
+          if (hero.parentNode) hero.remove();
+        }, 320);
+      }
+
+      const uTurn = document.createElement("div");
+      uTurn.className = "turn user";
+      uTurn.innerHTML = `<div class="avatar">You</div><div class="turn-body">${esc(question)}</div>`;
+      chat.appendChild(uTurn);
+
+      const bTurn = document.createElement("div");
+      bTurn.className = "turn bot";
+      bTurn.innerHTML = `<div class="avatar">IR</div><div class="turn-body"><span class="dots">Querying certified metadata</span></div>`;
+      chat.appendChild(bTurn);
+      scrollBottom();
+
+      sendBtn.disabled = true;
+      try {
+        const resp = await fetch("/api/ask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question }),
+        });
+        const data = await resp.json();
+        if (!resp.ok || data.error) {
+          bTurn.className = "turn err";
+          const label = resp.status === 502 ? "Local AI Unavailable" : "Blocked by Sensitivity / RBAC Guardrail";
+          bTurn.innerHTML = `<div class="avatar">!</div><div class="turn-body"><strong>${label}:</strong> ${esc(data.error || resp.statusText)}</div>`;
+        } else {
+          const rows = data.preview || [];
+          let tbl = "<p style='color:var(--muted);margin:0.4rem 0;'>No rows returned.</p>";
+          if (rows.length) {
+            const cols = Object.keys(rows[0]);
+            const th = cols.map(c => `<th>${esc(c)}</th>`).join("");
+            const tr = rows.map(r => "<tr>" + cols.map(c => `<td>${esc(r[c] ?? "")}</td>`).join("") + "</tr>").join("");
+            tbl = `<div class="tbl-wrap"><table><thead><tr>${th}</tr></thead><tbody>${tr}</tbody></table></div>`;
+          }
+          bTurn.innerHTML = `
+            <div class="avatar">IR</div>
+            <div class="turn-body">
+              <div style="font-size:0.8rem;color:var(--muted);">
+                <strong>Sandbox Draft</strong> · ${rows.length} preview rows (total ${data.row_count}) · Role: <code>${esc(data.role)}</code> · Model: <code>${esc(data.model)}</code>
+              </div>
+              ${tbl}
+              <details>
+                <summary>View Generated SQL (Sandbox)</summary>
+                <pre>${esc(data.sql)}</pre>
+              </details>
+              <div class="actions">
+                <button type="button" class="btn btn-copy">Copy SQL</button>
+                <button type="button" class="btn btn-ir">Submit for verification</button>
+              </div>
+            </div>`;
+
+          bTurn.querySelector(".btn-copy").addEventListener("click", async btnEv => {
+            await navigator.clipboard.writeText(data.sql);
+            btnEv.target.textContent = "Copied!";
+            setTimeout(() => (btnEv.target.textContent = "Copy SQL"), 1500);
+          });
+          bTurn.querySelector(".btn-ir").addEventListener("click", async btnEv => {
+            const btn = btnEv.target;
+            btn.disabled = true;
+            btn.textContent = "Submitting...";
+            try {
+              const er = await fetch("/api/escalate", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ question, sql: data.sql }),
+              });
+              const ed = await er.json();
+              if (er.ok && ed.ticket_id) {
+                btn.textContent = `Ticket #${ed.ticket_id} Created`;
+                if (ed.ticket_url) {
+                  const tLink = document.createElement("a");
+                  tLink.href = ed.ticket_url;
+                  tLink.target = "_blank";
+                  tLink.className = "btn";
+                  tLink.textContent = `Open Ticket #${ed.ticket_id} ↗`;
+                  btn.parentElement.appendChild(tLink);
+                }
+                if (ed.superset_url) {
+                  const link = document.createElement("a");
+                  link.href = ed.superset_url;
+                  link.target = "_blank";
+                  link.className = "btn";
+                  link.textContent = "Open in Superset SQL Lab ↗";
+                  btn.parentElement.appendChild(link);
+                }
+              } else {
+                btn.disabled = false;
+                btn.textContent = `Error: ${ed.error || "Failed"}`;
+              }
+            } catch (err) {
+              btn.disabled = false;
+              btn.textContent = "Submit for verification";
+            }
+          });
+        }
+        loadLedger();
+      } catch (err) {
+        bTurn.className = "turn err";
+        bTurn.innerHTML = `<div class="avatar">!</div><div class="turn-body"><strong>Network Error:</strong> ${esc(err)}</div>`;
+      } finally {
+        sendBtn.disabled = false;
+        scrollBottom();
+      }
+    });
+  </script>
+</body>
+</html>
+"""
+
+
+def _create_superset_sandbox_query(role: str, question: str, sql: str) -> str | None:
+    r"""Create a Sandbox Saved Query in Superset SQL Lab so IR can visualize and adjust the SQL."""
+    try:
+        sup_mod = runpy.run_path(str(SUPERSET_MOD_PATH))
+        client = sup_mod["SupersetClient"](
+            SUPERSET_URL,
+            os.getenv("SUPERSET_USER", "admin"),
+            os.getenv("SUPERSET_PASSWORD", "admin"),
+        )
+        db_id = client.ensure_database(
+            "eduoss_duckdb_bi",
+            "duckdb:////app/data/university_lakehouse_bi.duckdb",
+        )
+        schema = "main_gold" if "main_gold." in sql.lower() else "main_semantic"
+        label = f"[Sandbox] {(question or 'EduAI Query')[:55]}"
+        sq_id = client.ensure_saved_query(
+            label=label,
+            db_id=db_id,
+            schema=schema,
+            sql=sql,
+            description=(
+                f"AI Sandbox draft for role '{role}'. Question: {question} | "
+                f"OpenMetadata: {OPENMETADATA_URL}/ | Frappe Helpdesk: {FRAPPE_URL}/helpdesk"
+            ),
+        )
+        return f"{SUPERSET_URL}/sqllab/?savedQueryId={sq_id}"
+    except (requests.RequestException, KeyError, ValueError):
+        return None
+
+
+def _resolve_steward_for_sql(sql: str) -> tuple[str, str]:
+    r"""Map generated SQL to the owning Domain Steward & Frappe queue per OpenMetadata governance."""
+    s = sql.lower()
+    if "mart_course_bottlenecks" in s:
+        return "Provost_Academic_Affairs", "ir-steward-curriculum"
+    if "mart_census_control_totals" in s or "sem_enrollment_kpis" in s or "dim_academic_calendar" in s:
+        return "University_Registrar", "ir-steward-registrar"
+    if "mart_net_tuition_aid" in s:
+        return "CFO_Budget", "ir-core-analytics"
+    return "IR_Director", "ir-core-analytics"
+
+
+FRAPPE_ROLE_EMAILS: dict[str, str] = {
+    "provost_user": "provost_user@eduoss.local",
+    "dean_eng_user": "dean_eng_user@eduoss.local",
+    "dean_arts_user": "dean_arts_user@eduoss.local",
+    "ir_analyst_user": "ir_analyst@eduoss.local",
+}
+
+
+def _submit_to_frappe(role: str, question: str, sql: str, superset_url: str | None = None) -> tuple[str, str]:
+    steward, queue = _resolve_steward_for_sql(sql)
+    sess = requests.Session()
+    sess.post(
+        f"{FRAPPE_URL}/api/method/login",
+        data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": os.getenv("FRAPPE_PASSWORD", "admin")},
+        timeout=10,
+    ).raise_for_status()
+    sup_line = f"\n\nSuperset SQL Lab Draft:\n{superset_url}" if superset_url else ""
+    links = (
+        f"\nSuperset Certified Dashboard:\n{SUPERSET_URL}/superset/dashboard/eduoss-executive-command-center/\n"
+        f"OpenMetadata Governance Catalog:\n{OPENMETADATA_URL}/"
+    )
+    q_snip = (question or "Sandbox Query")[:48]
+    raised_by = FRAPPE_ROLE_EMAILS.get(role, f"{role}@eduoss.local")
+    res = sess.post(
+        f"{FRAPPE_URL}/api/resource/HD Ticket",
+        json={
+            "subject": f"[P3_Standard] AI Sandbox Verification ({steward}): {q_snip}",
+            "description": (
+                f"Owning Domain Steward: {steward}\nQuestion:\n{question}\n\n"
+                f"Generated SQL (Sandbox):\n{sql}{sup_line}{links}"
+            ),
+            "priority": "Medium",
+            "agent_group": queue,
+            "ticket_type": "Ad-Hoc Data Request",
+            "raised_by": raised_by,
+        },
+        timeout=10,
+    )
+    res.raise_for_status()
+    return str(res.json()["data"]["name"]), steward
+
+
+class AssistantHandler(BaseHTTPRequestHandler):
+    r"""HTTP handler for the interactive Self-Service IR Assistant Chat UI."""
+
+    def _send_bytes(self, body: bytes, content_type: str, status: int = HTTPStatus.OK) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _resolve_role(self) -> str:
+        # Role is enforced server-side from IdP/proxy header or server config, never user-selectable.
+        hdr_role = self.headers.get("X-Eduoss-Role", "").strip()
+        if hdr_role in ALLOWED_ROLES:
+            return hdr_role
+        return DEFAULT_ROLE
+
+    def do_GET(self) -> None:
+        if self.path == "/healthz":
+            self._send_bytes(b'{"status":"ok","service":"eduai"}\n', "application/json")
+            return
+        role = self._resolve_role()
+        if self.path == "/api/history":
+            payload = {"entries": _read_ledger(20, role=role), "starters": _top_starters(role=role)}
+            self._send_bytes(json.dumps(payload).encode("utf-8"), "application/json")
+            return
+        rendered = (
+            HTML_PAGE.replace("__ACTIVE_ROLE__", role)
+            .replace("__STARTERS_JSON__", json.dumps(_top_starters(role=role)))
+        )
+        self._send_bytes(rendered.encode("utf-8"), "text/html; charset=utf-8")
+
+    def do_POST(self) -> None:
+        length = int(self.headers.get("Content-Length", "0"))
+        payload = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+        role = self._resolve_role()
+        question = str(payload.get("question", "")).strip()
+
+        if self.path == "/api/escalate":
+            sql = str(payload.get("sql", ""))
+            try:
+                superset_url = _create_superset_sandbox_query(role, question, sql)
+                ticket_id, steward = _submit_to_frappe(role, question, sql, superset_url=superset_url)
+                ticket_url = f"{FRAPPE_URL}/helpdesk/tickets/{ticket_id}"
+                out = json.dumps(
+                    {
+                        "ticket_id": ticket_id,
+                        "ticket_url": ticket_url,
+                        "steward": steward,
+                        "superset_url": superset_url,
+                    }
+                ).encode("utf-8")
+                self._send_bytes(out, "application/json")
+            except requests.RequestException as exc:
+                out = json.dumps({"error": str(exc)}).encode("utf-8")
+                self._send_bytes(out, "application/json", HTTPStatus.BAD_GATEWAY)
+            return
+
+        mod = runpy.run_path(str(AI_MOD_PATH))
+        try:
+            res = mod["generate_and_run_text_to_sql"](question, role=role)
+            _append_ledger(
+                {
+                    "timestamp_utc": datetime.now(UTC).isoformat(),
+                    "role": role,
+                    "question": question,
+                    "sql": res.get("sql", ""),
+                    "row_count": res.get("row_count", 0),
+                    "status": "ok",
+                }
+            )
+            out = json.dumps(res, default=str).encode("utf-8")
+            self._send_bytes(out, "application/json")
+        except requests.RequestException as exc:
+            out = json.dumps({"error": str(exc)}).encode("utf-8")
+            self._send_bytes(out, "application/json", HTTPStatus.BAD_GATEWAY)
+        except (ValueError, duckdb.Error) as exc:
+            _append_ledger(
+                {
+                    "timestamp_utc": datetime.now(UTC).isoformat(),
+                    "role": role,
+                    "question": question,
+                    "sql": "",
+                    "row_count": 0,
+                    "status": f"blocked: {exc}",
+                }
+            )
+            out = json.dumps({"error": str(exc)}).encode("utf-8")
+            self._send_bytes(out, "application/json", HTTPStatus.BAD_REQUEST)
+
+
+def main() -> None:
+    port = int(os.getenv("IR_AI_PORT", "8502"))
+    server = ThreadingHTTPServer(("127.0.0.1", port), AssistantHandler)
+    stop_event = threading.Event()
+
+    def _request_shutdown(_signum: int, _frame: object) -> None:
+        stop_event.set()
+
+    signal.signal(signal.SIGINT, _request_shutdown)
+    signal.signal(signal.SIGTERM, _request_shutdown)
+
+    server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    server_thread.start()
+    print(f"edu-oss Self-Service IR Assistant running at http://127.0.0.1:{port}", flush=True)
+    stop_event.wait()
+    server.shutdown()
+    server.server_close()
+
+
+if __name__ == "__main__":
+    main()

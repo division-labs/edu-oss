@@ -1,0 +1,50 @@
+[project]
+name = "eduoss-higher-ed-blueprint"
+version = "0.1.0"
+description = "28-Week Higher-Education Data Platform Blueprint (University in a Box)"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+phase1 = [
+  "faker>=25.0",
+  "psycopg2-binary>=2.9",
+  "duckdb>=1.1",
+  "pyarrow>=16.0",
+  "minio>=7.2",
+  "pytest>=8.0",
+]
+phase2 = [
+  "dlt[duckdb,filesystem,postgres]>=1.0",
+  "dbt-core>=1.8",
+  "dbt-duckdb>=1.8",
+  "dagster>=1.8",
+  "dagster-dbt>=0.24",
+  "dagster-webserver>=1.8",
+]
+phase6 = [
+  "pandas>=2.2",
+  "numpy>=1.26",
+]
+dev = [
+  "ruff>=0.6",
+  "sqlfluff>=3.1",
+  "sqlfluff-templater-dbt>=3.1",
+  "pytest>=8.0",
+]
+
+[tool.setuptools]
+packages = []
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.pytest.ini_options]
+testpaths = [
+  "01-oltp-olap-and-dba/tests",
+  "03-data-governance/tests",
+  "04-bi-and-analytics/tests",
+  "06-federal-reporting-accreditation-plan/state_slds",
+]

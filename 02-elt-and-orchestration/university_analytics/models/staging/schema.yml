@@ -1,0 +1,79 @@
+version: 2
+
+models:
+  - name: stg_sis__students
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: University_Registrar
+    description: "Silver staging view cleaning sis_person_identity and deriving IPEDS Two-Question race_ethnicity_code."
+
+  - name: stg_sis__careers
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: University_Registrar
+    description: "Silver staging view for student career lifecycles (UG, GR, PB, LAW, MED, ND)."
+
+  - name: stg_sis__program_plan_stack
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: University_Registrar
+    description: "Silver staging view for effective-dated (effdt, effseq) program, plan, and subplan stack rows."
+
+  - name: stg_sis__term_records
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: University_Registrar
+    description: "Silver staging view for student term enrollment, attempted/earned credits, GPA, and census freeze flags."
+
+  - name: stg_sis__enrollments
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: University_Registrar
+    description: "Silver staging view for class section registrations, grading basis, final/amended grades, and DFW flags."
+
+  - name: stg_sis__admissions
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: University_Registrar
+    description: "Silver staging view for admissions funnel milestones and decision outcomes."
+
+  - name: stg_sis__completions
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: University_Registrar
+    description: "Silver staging view for conferred degrees and certificates linked to stack_id."
+
+  - name: stg_sis__financial_aid
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L4_Restricted
+      domain_owner: Financial_Aid_Director
+    description: "Silver staging view for GLBA/Title IV financial aid awards, SAI, and 14-char fund hierarchy."
+
+  - name: stg_crm__prospects_apps
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: University_Registrar
+    description: "Silver staging view for Technolutions Slate / Common App prospect and application feeds."
+
+  - name: stg_lms__activity
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: Provost_Academic_Affairs
+    description: "Silver staging view for Canvas LMS course enrollments and submission engagement signals."
+
+  - name: stg_nsc__outcomes
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: IR_Director
+    description: "Silver staging view for National Student Clearinghouse StudentTracker transfer/subsequent enrollment outcomes."

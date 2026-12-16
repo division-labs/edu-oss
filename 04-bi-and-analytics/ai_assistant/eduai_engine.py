@@ -1,0 +1,296 @@
+"""Role-scoped, sensitivity-gated local Ollama AI assistant for governed Text-to-SQL and ITSM triage."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+
+import duckdb
+import requests
+import yaml
+from dotenv import load_dotenv
+
+load_dotenv()
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+OLLAMA_URL = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "gemma4:26b")
+BI_DUCKDB_PATH = REPO_ROOT / "data" / "university_lakehouse_bi.duckdb"
+FALLBACK_DUCKDB_PATH = REPO_ROOT / "data" / "university_lakehouse.duckdb"
+GLOSSARY_PATH = REPO_ROOT / "03-data-governance" / "glossary" / "higher_ed_business_glossary.yaml"
+
+# Sensitivity classification map:
+#   Level 4 (L4_Restricted) & Level 3 (L3_Confidential) are NEVER exposed to AI.
+#   Only Level 2 (L2_Internal) & Level 1 (L1_Public) are AI-eligible (metadata-only).
+ROLE_ALLOWED_TABLES: dict[str, dict[str, str]] = {
+    "provost_user": {
+        "main_semantic.sem_enrollment_kpis": "L1_Public",
+        "main_gold.mart_census_control_totals": "L1_Public",
+        "main_gold.mart_cds_enrollment_admissions": "L1_Public",
+        "main_gold.dim_academic_calendar": "L1_Public",
+        "main_gold.mart_ipeds_retention": "L2_Internal",
+        "main_gold.mart_ipeds_fall_enrollment_gr": "L2_Internal",
+        "main_gold.mart_course_bottlenecks": "L2_Internal",
+        "main_gold.mart_net_tuition_aid": "L2_Internal",
+    },
+    "dean_eng_user": {
+        "main_semantic.sem_enrollment_kpis": "L1_Public",
+        "main_gold.mart_ipeds_retention": "L2_Internal",
+        "main_gold.mart_course_bottlenecks": "L2_Internal",
+    },
+    "dean_arts_user": {
+        "main_semantic.sem_enrollment_kpis": "L1_Public",
+        "main_gold.mart_ipeds_retention": "L2_Internal",
+        "main_gold.mart_course_bottlenecks": "L2_Internal",
+    },
+    "ir_analyst_user": {
+        "main_semantic.sem_enrollment_kpis": "L1_Public",
+        "main_gold.mart_census_control_totals": "L1_Public",
+        "main_gold.mart_cds_enrollment_admissions": "L1_Public",
+        "main_gold.dim_academic_calendar": "L1_Public",
+        "main_gold.mart_ipeds_retention": "L2_Internal",
+        "main_gold.mart_ipeds_fall_enrollment_gr": "L2_Internal",
+        "main_gold.mart_course_bottlenecks": "L2_Internal",
+        "main_gold.mart_net_tuition_aid": "L2_Internal",
+    },
+}
+
+FORBIDDEN_SQL_PATTERNS = (
+    r"\braw_sis\b",
+    r"\braw_external\b",
+    r"\bsis_[a-z_]+\b",
+    r"\bmain_silver\b",
+    r"\bmain_silver_staging\b",
+    r"\bmain_snapshots\b",
+    r"\bmain_quarantine\b",
+    r"\bmart_acts_cohort_extract\b",
+    r"\bfct_survey_frame\b",
+    r"\bfct_survey_responses\b",
+    r"\bquarantine_[a-z_]+\b",
+    r"\bdelete\b",
+    r"\bdrop\b",
+    r"\binsert\b",
+    r"\bupdate\b",
+    r"\battach\b",
+)
+
+
+def extract_role_scoped_metadata(role: str = "provost_user", duckdb_path: Path = BI_DUCKDB_PATH) -> str:
+    r"""Return metadata-only schema for tables permitted for the caller's role & sensitivity tier."""
+    allowed = ROLE_ALLOWED_TABLES.get(role)
+    if allowed is None:
+        raise ValueError(f"Unknown RBAC role for AI assistant: {role}")
+
+    target_db = duckdb_path if duckdb_path.exists() else FALLBACK_DUCKDB_PATH
+    con = duckdb.connect(str(target_db), read_only=True)
+    try:
+        rows = con.execute(
+            """
+            SELECT table_schema || '.' || table_name AS fq_name,
+                   STRING_AGG(column_name || ' ' || data_type, ', ') AS cols
+            FROM information_schema.columns
+            WHERE table_schema IN ('main_semantic', 'main_gold')
+            GROUP BY 1
+            ORDER BY 1
+            """
+        ).fetchall()
+    finally:
+        con.close()
+
+    schema_lines = [
+        f"- {fq} [Sensitivity: {allowed[fq]}]: ({cols})"
+        for fq, cols in rows
+        if fq in allowed
+    ]
+    allowed_short_to_fq = {fq.split(".", maxsplit=1)[1]: fq for fq in allowed}
+    glossary = yaml.safe_load(GLOSSARY_PATH.read_text(encoding="utf-8"))["glossary"]["terms"]
+    glossary_lines: list[str] = []
+    for t in glossary:
+        models = [allowed_short_to_fq[m] for m in t.get("dbt_models", []) if m in allowed_short_to_fq]
+        if not models and t.get("dbt_models"):
+            continue
+        variants = ", ".join(v["name"] for v in t.get("variants", []))
+        variant_txt = f" | Aliases: {variants}" if variants else ""
+        model_txt = f" | Tables: {', '.join(models)}" if models else ""
+        glossary_lines.append(f"- {t['name']}: {t['definition']}{variant_txt}{model_txt}")
+
+    alias_lines = [
+        "- 'Fall YYYY' -> term_code = 'YYYY3' (e.g., Fall 2025 = '20253', Fall 2024 = '20243'); 'Spring YYYY' -> 'YYYY1'; 'Summer YYYY' -> 'YYYY2'.",
+        "- 'students / enrollment / headcount' -> headcount_by_student_campus (or unduplicated_headcount).",
+        "- 'credit hours / SCH / credits' -> sch_by_class_campus (or total_attempted_credits).",
+        "- 'campus' -> student_campus_code (or class_campus_code in mart_course_bottlenecks).",
+        "- 'college / school' -> entry_college_code (in mart_ipeds_retention) or college_code (in mart_course_bottlenecks).",
+        "- 'Pell / low-income' -> is_entry_pell_eligible.",
+        "- 'drop fail withdraw / DFW' -> dfw_rate_pct.",
+    ]
+    rls_note = ""
+    if role == "dean_eng_user":
+        rls_note = "RLS Constraint: You only have access to college_code = 'ENG' / entry_college_code = 'ENG'."
+    elif role == "dean_arts_user":
+        rls_note = "RLS Constraint: You only have access to college_code = 'ARTS' / entry_college_code = 'ARTS'."
+    return (
+        f"Role: {role}\n{rls_note}\n\n"
+        "Allowed Certified Tables (Level 1 Public / Level 2 Internal Aggregated ONLY):\n"
+        + "\n".join(schema_lines)
+        + "\n\nGoverned Business Glossary & Aliases:\n"
+        + "\n".join(glossary_lines)
+        + "\n\nPlain-English Term Mappings:\n"
+        + "\n".join(alias_lines)
+    )
+
+
+def validate_role_scoped_sql(sql: str, role: str = "provost_user") -> None:
+    r"""Reject any SQL referencing Restricted/Confidential tables, disallowed tables for role, or writes."""
+    allowed = ROLE_ALLOWED_TABLES.get(role)
+    if allowed is None:
+        raise ValueError(f"Unknown RBAC role: {role}")
+    cleaned = sql.strip()
+    if not cleaned.lower().startswith(("select", "with")):
+        raise ValueError("Only read-only SELECT/WITH queries are permitted.")
+    for pat in FORBIDDEN_SQL_PATTERNS:
+        if re.search(pat, cleaned, flags=re.IGNORECASE):
+            raise ValueError(f"Generated SQL violated sensitivity guardrail ({pat}).")
+
+    referenced = re.findall(r"\b(?:main_gold|main_semantic)\.[a-z0-9_]+\b", cleaned, flags=re.IGNORECASE)
+    for ref_tbl in referenced:
+        if ref_tbl.lower() not in allowed:
+            raise ValueError(f"Role '{role}' is not authorized to query '{ref_tbl}'.")
+
+
+def _open_role_scoped_connection(role: str, duckdb_path: Path = BI_DUCKDB_PATH) -> duckdb.DuckDBPyConnection:
+    r"""Open an isolated in-memory DuckDB connection with read-only BI DB attached and RLS applied."""
+    con = duckdb.connect(":memory:")
+    con.execute(f"ATTACH '{duckdb_path}' AS bi (READ_ONLY)")
+    con.execute("CREATE SCHEMA IF NOT EXISTS main_semantic")
+    con.execute("CREATE SCHEMA IF NOT EXISTS main_gold")
+    if role in {"dean_eng_user", "dean_arts_user"}:
+        college = "ENG" if role == "dean_eng_user" else "ARTS"
+        con.execute("CREATE VIEW main_semantic.sem_enrollment_kpis AS SELECT * FROM bi.main_semantic.sem_enrollment_kpis")
+        con.execute(
+            "CREATE VIEW main_gold.mart_ipeds_retention AS "
+            f"SELECT * FROM bi.main_gold.mart_ipeds_retention WHERE entry_college_code = '{college}'"
+        )
+        con.execute(
+            "CREATE VIEW main_gold.mart_course_bottlenecks AS "
+            f"SELECT * FROM bi.main_gold.mart_course_bottlenecks WHERE college_code = '{college}'"
+        )
+    else:
+        for fq in ROLE_ALLOWED_TABLES[role]:
+            schema, tbl = fq.split(".", maxsplit=1)
+            con.execute(f"CREATE VIEW {schema}.{tbl} AS SELECT * FROM bi.{schema}.{tbl}")
+    return con
+
+
+_COUNT_COL_RE = re.compile(r"(headcount|cohort_n|count|students|enrolled|retained|graduates|dfw_count|n_suppressed)", re.IGNORECASE)
+
+
+def _suppress_small_cells(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+    r"""Enforce FERPA n < 10 small-cell suppression on ad-hoc count columns returned by AI SQL."""
+    masked: list[dict[str, object]] = []
+    for row in rows:
+        new_row = dict(row)
+        for col, val in new_row.items():
+            if _COUNT_COL_RE.search(col) and isinstance(val, (int, float)) and not isinstance(val, bool) and 0 < val < 10:
+                new_row[col] = "Suppressed (n < 10)"
+        masked.append(new_row)
+    return masked
+
+
+def _preflight_question_check(question: str, role: str) -> None:
+    r"""Fast deterministic rejection of questions requesting Restricted/Confidential tables or disallowed scopes."""
+    q_low = question.lower()
+    for pat in (
+        r"\bssn\b",
+        r"\bsis_person_identity\b",
+        r"\braw_sis\b",
+        r"\bmart_acts_cohort_extract\b",
+        r"\bfct_survey_frame\b",
+        r"\bfct_survey_responses\b",
+    ):
+        if re.search(pat, q_low):
+            raise ValueError(f"Request blocked by sensitivity pre-flight guardrail ({pat}).")
+    if role in {"dean_eng_user", "dean_arts_user"} and re.search(r"\bmart_net_tuition_aid\b|\bnet_tuition\b", q_low):
+        raise ValueError(f"Role '{role}' is not authorized to query Finance/NTR datasets.")
+
+
+def generate_and_run_text_to_sql(
+    question: str,
+    role: str = "provost_user",
+    model: str = OLLAMA_MODEL,
+    execute: bool = True,
+) -> dict[str, object]:
+    r"""Use local Ollama to draft sensitivity-gated DuckDB SQL, validate RBAC/RLS, and execute."""
+    _preflight_question_check(question, role)
+    metadata_ctx = extract_role_scoped_metadata(role=role)
+    prompt = (
+        "You are an Institutional Research SQL assistant. Return ONLY a single valid DuckDB SELECT query "
+        "(no markdown fences, no explanation). Rules:\n"
+        "1. Use ONLY the exact schema-qualified Allowed Certified Tables listed below (e.g., main_semantic.sem_enrollment_kpis, main_gold.mart_ipeds_retention).\n"
+        "2. Always filter snapshot_type = 'census' when querying sem_enrollment_kpis or mart_census_control_totals.\n"
+        "3. When querying mart_ipeds_retention, ALWAYS include cohort_term_code, cohort_n_suppressed, and suppression_status, and ORDER BY cohort_term_code DESC.\n"
+        "4. Never invent columns not present in the schema.\n\n"
+        f"{metadata_ctx}\n\nQuestion: {question}\nSQL:"
+    )
+    try:
+        resp = requests.post(
+            f"{OLLAMA_URL}/api/generate",
+            json={"model": model, "prompt": prompt, "stream": False, "options": {"temperature": 0.0}},
+            timeout=120,
+        )
+        resp.raise_for_status()
+    except requests.RequestException as exc:
+        raise requests.RequestException(
+            f"Local Ollama unavailable or model '{model}' not pulled at {OLLAMA_URL}. "
+            f"Start Ollama and run 'ollama pull {model}'. ({exc})"
+        ) from exc
+    raw_sql = str(resp.json().get("response", "")).strip()
+    raw_sql = re.sub(r"^```(?:sql)?\s*|\s*```$", "", raw_sql, flags=re.IGNORECASE).strip()
+    validate_role_scoped_sql(raw_sql, role=role)
+
+    result_rows: list[dict[str, object]] = []
+    if execute:
+        con = _open_role_scoped_connection(role, BI_DUCKDB_PATH)
+        try:
+            rel = con.execute(raw_sql)
+            cols = [d[0] for d in rel.description]
+            result_rows = _suppress_small_cells([dict(zip(cols, r, strict=True)) for r in rel.fetchmany(25)])
+        finally:
+            con.close()
+
+    return {"role": role, "model": model, "sql": raw_sql, "row_count": len(result_rows), "preview": result_rows[:5]}
+
+
+def classify_helpdesk_ticket(
+    subject: str,
+    description: str,
+    model: str = OLLAMA_MODEL,
+) -> dict[str, object]:
+    r"""Use local Ollama to classify an incoming Frappe Helpdesk ticket into type, SLA, and steward."""
+    prompt = (
+        "Classify this higher-ed IR service desk request as JSON with keys: "
+        "ticket_type (one of: Ad-Hoc Data Request, Dashboard Access or Bug, "
+        "External Institutional Survey, Campus Human-Subjects Survey, Strategic Project Proposal), "
+        "sla_tier (P1_Critical, P2_Urgent, P3_Standard, P4_Strategic), "
+        "steward_queue (ir-core-analytics, ir-steward-registrar, ir-steward-finaid, ir-steward-curriculum), "
+        "sensitivity_level (L4_Restricted, L3_Confidential, L2_Internal, L1_Public), "
+        "ferpa_tier (T4_FERPA_Record, T3_Directory_Info, T2_Deidentified_Suppressed, T1_Non_FERPA), "
+        "kb_deflection (string).\n\n"
+        f"Subject: {subject}\nDescription: {description}\nJSON:"
+    )
+    resp = requests.post(
+        f"{OLLAMA_URL}/api/generate",
+        json={"model": model, "prompt": prompt, "stream": False, "format": "json", "options": {"temperature": 0.0}},
+        timeout=60,
+    )
+    resp.raise_for_status()
+    return dict(json.loads(str(resp.json().get("response", "{}"))))
+
+
+if __name__ == "__main__":
+    out = generate_and_run_text_to_sql(
+        "What is the Fall 2025 (term_code 20253) census headcount and SCH by student_campus_code?",
+        role="provost_user",
+    )
+    print(json.dumps(out, indent=2, default=str))
