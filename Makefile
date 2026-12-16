@@ -4,7 +4,7 @@ PYTHON ?= python3
 VENV_BIN ?= .venv/bin
 EDGE_BIN ?= /Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge
 
-.PHONY: help bootstrap quickstart quickstart-full stop down reset eduai dagster phase1-up phase1-down minio-init seed-ci seed-full dbt-build lint test smoke-test pdf clean
+.PHONY: help bootstrap quickstart quickstart-full stop down reset eduai dagster phase1-up phase1-down minio-init seed-ci seed-full dbt-build lint test smoke-test live-e2e pdf clean
 
 help: ## Show available edu-oss starter commands
 	@awk 'BEGIN {FS = ":.*##"; printf "\n\033[1medu-oss — Higher-Education Data & Analytics Stack Commands\033[0m\n\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2} END {print ""}' $(MAKEFILE_LIST)
@@ -80,6 +80,10 @@ smoke-test: ## Health-check live local consoles (:8088, :8502, :8089, :3000, :85
 		test "$$code" = "200" -o "$$code" = "302"; \
 	done
 	@$(VENV_BIN)/python -c 'import urllib.request, json; req = urllib.request.Request("http://127.0.0.1:8502/api/history", headers={"X-Eduoss-Role": "dean_eng_user"}); data = json.loads(urllib.request.urlopen(req, timeout=5).read()); assert isinstance(data.get("starters"), list); print("  EduAI role-scoped /api/history check            -> OK")'
+
+STAGE ?= baseline
+live-e2e: ## Run live E2E stage verification & artifact injection (STAGE=baseline|m0.2.1..m0.2.5)
+	$(VENV_BIN)/python scripts/verify_stage_e2e.py --stage $(STAGE)
 
 pdf: ## Render edu-oss-playbook.pdf from docs/edu-oss-playbook.html via headless Edge
 	"$(EDGE_BIN)" --headless --disable-gpu --no-pdf-header-footer \

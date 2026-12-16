@@ -15,14 +15,36 @@ This roadmap tracks the evolution of **`edu-oss`** from its `v0.1.0` single-work
 
 ---
 
-## Guiding Design Principles for `v0.2.0`
+## Guiding Design Principles & Non-Breaking Release Rules for `v0.2.0`
 
-1. **Preserve the `v0.1.0` Playground:** Keep `make quickstart` / `make quickstart-full` (`SOURCE_MODE=synthetic`) intact for local evaluation, onboarding, and GitHub Actions CI.
-2. **Synergy-First OSS Footprint:** Reuse packages already in the stack (`dlt`, `sqlglot`, `pydantic`, `MinIO`, `Dagster`, `Frappe Helpdesk`) and introduce only **three** high-leverage open-source additions:
+1. **Canonical Short-Lived Branching (`main` Always Runnable):**
+   - Develop every issue on a short-lived branch (`feat/<id>-<slug>` or `fix/<id>-<slug>`) off `main`, open a PR with `Closes #<id>`, pass required CI (`lint-and-test`), and squash-merge (`delete_branch_on_merge = true`).
+   - Do **not** accumulate `v0.2.0` work in a long-lived feature branch; `v0.1.0` remains immutably pinned at tag `v0.1.0` (with `release/v0.1` branched from `v0.1.0` only if an isolated `v0.1.1` hotfix is ever needed).
+   - Tag milestone pre-releases (`v0.2.0-rc.1`..`v0.2.0-rc.5`, `--prerelease`) on `main` without displacing `v0.1.0` as `Latest` until `M0.2.5` completes.
+2. **Non-Breaking Invariants Between Point Releases:**
+   - **Default Playground Preserved:** Keep `EDUOSS_ENV=dev` and `SOURCE_MODE=synthetic` as defaults in `.env.example` so `make quickstart` / `make quickstart-full` remain working on every commit.
+   - **Host-Mode URLs Preserved (`M0.2.1-03`):** Python modules retain `http://127.0.0.1:...` defaults; Docker service DNS names are injected strictly via `deploy/docker-compose.prod.yml` environment overrides.
+   - **Phase Compose Ports Preserved (`M0.2.2-03`):** Port removal behind Caddy + `oauth2-proxy` applies solely to `deploy/docker-compose.prod.yml`, leaving `01`–`05` Compose overlays untouched.
+   - **Gated Production Enforcement & Drivers (`M0.2.2-04`, `M0.2.3-05`, `M0.2.4-03`):** Secret validation, OIDC auth, and demo-seed skipping activate only when `EDUOSS_ENV=production`; Oracle/MSSQL/SFTP drivers stay isolated in `[project.optional-dependencies] campus`.
+3. **Synergy-First OSS Footprint:** Reuse packages already in the stack (`dlt`, `sqlglot`, `pydantic`, `MinIO`, `Dagster`, `Frappe Helpdesk`) and introduce only **three** high-leverage open-source additions:
    - **`caddy` + `oauth2-proxy`** (Apache-2.0 / MIT) — zero-trust TLS ingress and verified IdP header auth matching [`docs/Caddyfile.example`](./docs/Caddyfile.example)
    - **`offen/docker-volume-backup`** (MPL-2.0) — lightweight sidecar pausing stateful Compose containers and pushing GPG-encrypted, rotated volume archives to MinIO (`lakehouse-backups`)
    - **`dbt-labs/dbt-audit-helper`** (Apache-2.0) — pure Jinja/SQL dbt package for row- and column-level parallel-run reconciliation
-3. **Bronze Contract Stability:** Real campus connectors write into the existing `raw_sis.*` and `raw_external.*` schemas so the 29 Silver, Gold, and Semantic dbt models require little to no SQL rewrite.
+4. **Bronze Contract Stability:** Real campus connectors write into the existing `raw_sis.*` and `raw_external.*` schemas so the 29 Silver, Gold, and Semantic dbt models require little to no SQL rewrite.
+
+---
+
+## Mandatory Per-Stage Live E2E Testing & Injection Gate (`make live-e2e`)
+
+Before tagging any milestone pre-release (`v0.2.0-rc.1`..`rc.5`) or cutting `v0.2.0`, run `make live-e2e STAGE=<stage>` ([`scripts/verify_stage_e2e.py`](./scripts/verify_stage_e2e.py)) against the **live running stack** to prove end-to-end integration with fresh injected artifacts:
+
+| Stage | Live Data / Pipeline Injection | Live Frappe Ticket Injection | Live Superset Visualization / Query | Live EduAI Validation Submission |
+| :--- | :--- | :--- | :--- | :--- |
+| **`M0.2.1`** | Insert synthetic registration delta in Postgres, trigger containerized Dagster ELT (`:3000`), verify OpenSearch index persists across restart | Trigger synthetic `quarantine_*` / sensor event and verify a new `HD Ticket` lands on `edu-oss Triage Board` | Verify `bi_duckdb_snapshot` updates `university_lakehouse_bi.duckdb` (`:ro`) and refreshes KPI totals | Submit a live `EduAI` query reflecting the delta + verify `make stop` cleanly stops containers & PIDs |
+| **`M0.2.2`** | Confirm `university_lakehouse_bi.duckdb` + `eduai_engine.py` exclude `L3`/`L4` models; confirm `EDUOSS_ENV=production` rejects placeholder secrets | Click **Submit for verification** in EduAI behind Caddy + `oauth2-proxy` and verify steward ticket creation | Open the escalated `[Sandbox]` Saved Query in **Superset SQL Lab** and save/render a chart slice over `L1`/`L2` data | Submit (a) valid `dean_eng_user` query (`sqlglot` AST pass), (b) CTE injection block, and (c) `L4_Restricted` prompt logged in `ai_query_audit.jsonl` |
+| **`M0.2.3`** | Run `SOURCE_MODE=campus` incremental extract + trigger `academic_calendar_milestone_sensor` `RunRequest` into `'census'` & `dbt build` | Inject missing-column drift fixture to trigger Bronze contract gate + steward triage ticket in Frappe | Create/refresh a **new Superset chart** reflecting the incremental batch and sync to OpenMetadata lineage | Query the new incremental cohort in **EduAI** and escalate **Submit for verification** to `University_Registrar` |
+| **`M0.2.4`** | Insert fresh Postgres rows, run `offen/docker-volume-backup` → MinIO `lakehouse-backups`, and execute `scripts/restore_drill.sh` | Create a live Frappe ticket (`DR-TEST`) before backup, restore to temp volumes, and confirm survival; confirm `production` skips demo tickets | Confirm Superset dashboards, charts & 5 SQL Lab queries survive restore via `make smoke-test` | Confirm EduAI `ai_query_audit.jsonl`, `/healthz`, and `Submit for verification` work post-restore |
+| **`M0.2.5`** | Run `dbt-labs/dbt-audit-helper` (`compare_census_totals`) against legacy ODS vs. Gold (`0` variance) + `scripts/migrate_v0.1_to_v0.2.sh` | Open and resolve a Frappe **Steward Sign-Off** ticket across `Open → Resolved → Closed` on Kanban | Promote a **new certified visualization** (Parallel-Run Reconciliation chart) from `Sandbox` → `Institutionally Certified` | Run final `EduAI` control-total check and submit certification ticket to `IR_Director` |
 
 ---
 

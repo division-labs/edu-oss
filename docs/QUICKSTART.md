@@ -111,6 +111,7 @@ make smoke-test
 | `make bootstrap` | Copy `.env.example` → `.env`, create Python 3.12 `.venv` via `uv`, and install dependencies |
 | `make quickstart` / `quickstart-full` | One-command core stack or full 7-phase platform launch |
 | `make smoke-test` | Health-check all 6 live consoles and verify EduAI role-scoped RLS |
+| `make live-e2e` | Run live E2E injection check across EduAI, Superset & Frappe (`STAGE=baseline\|m0.2.1..m0.2.5`) |
 | `make phase1-up` / `phase1-down` | Start or stop Phase 1 containers (`sis-postgres`, `sis-pgbouncer`, `minio`) |
 | `make stop` | Gracefully stop Dagster (`:3000`) & EduAI (`:8502`) and pause all Compose stacks (keeps volumes) |
 | `make down` | Stop Dagster & EduAI and tear down all Compose containers/networks (keeps named volumes) |
