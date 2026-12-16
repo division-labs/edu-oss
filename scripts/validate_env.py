@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Pydantic environment validator for edu-oss dev vs. production preflight checks (Issue #7)."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from pathlib import Path
+
+from dotenv import load_dotenv
+from pydantic import BaseModel, Field, ValidationError, model_validator
+
+PLACEHOLDER_SECRETS = frozenset(
+    {
+        "",
+        "admin",
+        "password",
+        "changeme",
+        "change_me",
+        "change_me_local_oltp",
+        "change_me_local_minio",
+        "change_me_superset_secret_key",
+        "change_me_oidc_client_secret",
+        "openmetadata_local_pw",
+        "minioadmin",
+        "Y2hhbmdlX21lXzMyX2J5dGVfY29va2llX3NlY3JldCE=",
+    }
+)
+
+
+def resolve_secret(env: dict[str, str], key: str, default: str = "") -> str:
+    """Resolve KEY from `<KEY>_FILE` if mounted, else `<KEY>`."""
+    file_path = env.get(f"{key}_FILE", "").strip()
+    if file_path and Path(file_path).is_file():
+        return Path(file_path).read_text(encoding="utf-8").strip()
+    return env.get(key, default).strip()
+
+
+def _is_weak_or_placeholder(val: str) -> bool:
+    low = val.strip().lower()
+    if not low or low in PLACEHOLDER_SECRETS or low.startswith("change_me"):
+        return True
+    return len(val.strip()) < 12
+
+
+class EduossRuntimeConfig(BaseModel):
+    """Typed runtime configuration validating production secret & OIDC readiness."""
+
+    eduoss_env: str = Field(default="dev", pattern="^(dev|production)$")
+    sis_postgres_password: str = ""
+    minio_root_password: str = ""
+    superset_secret_key: str = ""
+    superset_password: str = ""
+    frappe_password: str = ""
+    om_db_password: str = ""
+    oidc_issuer_url: str = ""
+    oidc_client_id: str = ""
+    oidc_client_secret: str = ""
+    oauth2_proxy_cookie_secret: str = ""
+
+    @model_validator(mode="after")
+    def validate_production_constraints(self) -> EduossRuntimeConfig:
+        if self.eduoss_env != "production":
+            return self
+
+        secret_fields = {
+            "SIS_POSTGRES_PASSWORD": self.sis_postgres_password,
+            "MINIO_ROOT_PASSWORD": self.minio_root_password,
+            "SUPERSET_SECRET_KEY": self.superset_secret_key,
+            "SUPERSET_PASSWORD": self.superset_password,
+            "FRAPPE_PASSWORD": self.frappe_password,
+            "OM_DB_PASSWORD": self.om_db_password,
+            "OIDC_CLIENT_SECRET": self.oidc_client_secret,
+            "OAUTH2_PROXY_COOKIE_SECRET": self.oauth2_proxy_cookie_secret,
+        }
+        weak = [k for k, v in secret_fields.items() if _is_weak_or_placeholder(v)]
+        if weak:
+            raise ValueError(
+                f"EDUOSS_ENV=production rejected placeholder, default, or <12-char secrets: {', '.join(weak)}"
+            )
+        if not self.oidc_issuer_url.startswith("https://"):
+            raise ValueError("EDUOSS_ENV=production requires OIDC_ISSUER_URL starting with 'https://'.")
+        if not self.oidc_client_id.strip():
+            raise ValueError("EDUOSS_ENV=production requires a non-empty OIDC_CLIENT_ID.")
+        return self
+
+
+def validate_environment(env: dict[str, str] | None = None) -> EduossRuntimeConfig:
+    """Validate the provided (or os.environ) dictionary against EduossRuntimeConfig."""
+    src = dict(os.environ) if env is None else env
+    return EduossRuntimeConfig(
+        eduoss_env=src.get("EDUOSS_ENV", "dev").strip().lower() or "dev",
+        sis_postgres_password=resolve_secret(src, "SIS_POSTGRES_PASSWORD", "change_me_local_oltp"),
+        minio_root_password=resolve_secret(src, "MINIO_ROOT_PASSWORD", "change_me_local_minio"),
+        superset_secret_key=resolve_secret(src, "SUPERSET_SECRET_KEY", "change_me_superset_secret_key"),
+        superset_password=resolve_secret(src, "SUPERSET_PASSWORD", "admin"),
+        frappe_password=resolve_secret(src, "FRAPPE_PASSWORD", "admin"),
+        om_db_password=resolve_secret(src, "OM_DB_PASSWORD", "openmetadata_local_pw"),
+        oidc_issuer_url=src.get("OIDC_ISSUER_URL", "").strip(),
+        oidc_client_id=src.get("OIDC_CLIENT_ID", "").strip(),
+        oidc_client_secret=resolve_secret(src, "OIDC_CLIENT_SECRET", ""),
+        oauth2_proxy_cookie_secret=resolve_secret(src, "OAUTH2_PROXY_COOKIE_SECRET", ""),
+    )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Validate edu-oss environment secrets and OIDC preflight.")
+    parser.add_argument("--quiet", action="store_true", help="Suppress OK status output")
+    args = parser.parse_args()
+    load_dotenv()
+    try:
+        cfg = validate_environment()
+    except ValidationError as exc:
+        print(f"[env-preflight] FAILED: {exc}", file=sys.stderr)
+        return 1
+    if not args.quiet:
+        print(f"[env-preflight] OK (EDUOSS_ENV={cfg.eduoss_env})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

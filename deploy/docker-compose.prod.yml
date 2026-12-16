@@ -180,6 +180,11 @@ services:
       SEARCH_TYPE: opensearch
       ELASTICSEARCH_HOST: openmetadata-elasticsearch
       ELASTICSEARCH_PORT: 9200
+      AUTHENTICATION_PROVIDER: ${OM_AUTH_PROVIDER:-basic}
+      AUTHENTICATION_AUTHORITY: ${OIDC_ISSUER_URL:-}
+      AUTHENTICATION_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      AUTHENTICATION_PUBLIC_KEYS: ${OM_OIDC_JWKS_URL:-[]}
+      AUTHENTICATION_CALLBACK_URL: ${OM_OIDC_CALLBACK_URL:-https://localhost/governance/callback}
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8585/api/v1/system/version >/dev/null || exit 1"]
       interval: 15s
@@ -212,11 +217,15 @@ services:
       superset-redis:
         condition: service_healthy
     environment:
+      EDUOSS_ENV: ${EDUOSS_ENV:-dev}
       SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY:-change_me_superset_secret_key}
       SUPERSET_CONFIG_PATH: /app/pythonpath/superset_config.py
       SUPERSET_LOAD_EXAMPLES: "no"
       REDIS_HOST: superset-redis
       REDIS_PORT: 6379
+      OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-eduoss-superset}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
     volumes:
       - ../04-bi-and-analytics/superset/superset_config.py:/app/pythonpath/superset_config.py:ro
       - ../data:/app/data:ro
