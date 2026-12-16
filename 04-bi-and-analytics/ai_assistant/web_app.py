@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import runpy
 import signal
 import threading
 from collections import Counter
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -28,6 +29,9 @@ SUPERSET_PUBLIC_URL = os.getenv("SUPERSET_PUBLIC_URL", SUPERSET_URL).rstrip("/")
 OPENMETADATA_URL = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").rstrip("/")
 LEDGER_PATH = Path(__file__).resolve().parents[2] / "data" / "exports" / "ai_query_ledger.jsonl"
 AUDIT_PATH = Path(__file__).resolve().parents[2] / "data" / "exports" / "ai_query_audit.jsonl"
+AUDIT_MAX_BYTES = int(os.getenv("EDUOSS_AUDIT_MAX_BYTES", str(5 * 1024 * 1024)))
+AUDIT_RETENTION_DAYS = int(os.getenv("EDUOSS_AUDIT_RETENTION_DAYS", "365"))
+AUDIT_MAX_ARCHIVES = int(os.getenv("EDUOSS_AUDIT_MAX_ARCHIVES", "20"))
 LEDGER_LOCK = threading.Lock()
 ALLOWED_ROLES = {"provost_user", "dean_eng_user", "dean_arts_user", "ir_analyst_user"}
 DEFAULT_ROLE = os.getenv("IR_AI_ROLE", "provost_user")
@@ -55,13 +59,91 @@ def _read_ledger(limit: int = 20, role: str | None = None) -> list[dict[str, obj
     return list(reversed(entries[-limit:]))
 
 
+def _canonical_entry_hash(entry_without_sig: dict[str, object]) -> str:
+    payload = json.dumps(entry_without_sig, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _last_audit_hash(audit_path: Path) -> str:
+    if not audit_path.exists():
+        return "GENESIS"
+    lines = [ln for ln in audit_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    if not lines:
+        return "GENESIS"
+    try:
+        last = dict(json.loads(lines[-1]))
+        if isinstance(last.get("entry_sha256"), str):
+            return str(last["entry_sha256"])
+    except json.JSONDecodeError:
+        pass
+    return hashlib.sha256(lines[-1].encode("utf-8")).hexdigest()
+
+
+def _rotate_audit_if_needed(audit_path: Path, max_bytes: int | None = None) -> str:
+    limit = AUDIT_MAX_BYTES if max_bytes is None else max_bytes
+    if not audit_path.exists() or audit_path.stat().st_size < limit:
+        return _last_audit_hash(audit_path)
+
+    prev_hash = _last_audit_hash(audit_path)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    archive_path = audit_path.with_name(f"{audit_path.stem}.{stamp}{audit_path.suffix}")
+    os.replace(audit_path, archive_path)
+
+    # Prune rotated audit archives exceeding retention age or count.
+    archives = sorted(audit_path.parent.glob(f"{audit_path.stem}.*{audit_path.suffix}"))
+    cutoff = datetime.now(UTC) - timedelta(days=AUDIT_RETENTION_DAYS)
+    kept: list[Path] = []
+    for arc in archives:
+        mtime = datetime.fromtimestamp(arc.stat().st_mtime, tz=UTC)
+        if mtime < cutoff:
+            arc.unlink(missing_ok=True)
+        else:
+            kept.append(arc)
+    if len(kept) > AUDIT_MAX_ARCHIVES:
+        for old_arc in kept[: len(kept) - AUDIT_MAX_ARCHIVES]:
+            old_arc.unlink(missing_ok=True)
+    return prev_hash
+
+
+def verify_audit_chain(audit_path: Path = AUDIT_PATH) -> tuple[bool, int]:
+    r"""Verify SHA-256 hash chaining across rotated archives and the active audit log."""
+    files = sorted(audit_path.parent.glob(f"{audit_path.stem}.*{audit_path.suffix}"))
+    if audit_path.exists():
+        files.append(audit_path)
+    if not files:
+        return True, 0
+
+    expected_prev = "GENESIS"
+    count = 0
+    for fpath in files:
+        for ln in fpath.read_text(encoding="utf-8").splitlines():
+            if not ln.strip():
+                continue
+            try:
+                rec = dict(json.loads(ln))
+            except json.JSONDecodeError:
+                return False, count
+            sig = rec.pop("entry_sha256", None)
+            if rec.get("prev_sha256") != expected_prev:
+                return False, count
+            if sig != _canonical_entry_hash(rec):
+                return False, count
+            expected_prev = str(sig)
+            count += 1
+    return True, count
+
+
 def _append_ledger(entry: dict[str, object]) -> None:
     role = str(entry.get("role", DEFAULT_ROLE))
     with LEDGER_LOCK:
         LEDGER_PATH.parent.mkdir(parents=True, exist_ok=True)
-        # 1. Append-only compliance audit log (never truncated)
+        AUDIT_PATH.parent.mkdir(parents=True, exist_ok=True)
+        # 1. Tamper-evident hash-chained audit log with size/age rotation
+        prev_hash = _rotate_audit_if_needed(AUDIT_PATH)
+        audit_rec: dict[str, object] = {**entry, "prev_sha256": prev_hash}
+        audit_rec["entry_sha256"] = _canonical_entry_hash(audit_rec)
         with AUDIT_PATH.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(entry) + "\n")
+            fh.write(json.dumps(audit_rec) + "\n")
         # 2. Rolling 20-entry UI ledger scoped per role
         all_entries = _read_ledger(limit=200, role=None)
         same_role = [e for e in all_entries if e.get("role") == role][:19]

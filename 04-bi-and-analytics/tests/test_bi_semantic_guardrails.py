@@ -127,6 +127,82 @@ def test_eduai_role_scoped_ledger_and_audit(tmp_path: Path, monkeypatch: object)
     assert len(web_app._read_ledger(limit=50, role="provost_user")) == 20
     assert len(web_app._read_ledger(limit=50, role="dean_eng_user")) == 1
     assert len(audit.read_text(encoding="utf-8").splitlines()) == 23
+    ok, count = web_app.verify_audit_chain(audit)
+    assert ok is True and count == 23
+
+    # Trigger audit log rotation & verify hash-chain continuity across rotated archive + active log
+    monkeypatch.setattr(web_app, "AUDIT_MAX_BYTES", 250)  # type: ignore[attr-defined]
+    web_app._append_ledger({"role": "ir_analyst_user", "question": "Post-rotation check", "status": "ok"})
+    archives = list(tmp_path.glob("ai_query_audit.*.jsonl"))
+    assert len(archives) == 1
+    ok_rot, count_rot = web_app.verify_audit_chain(audit)
+    assert ok_rot is True and count_rot == 24
+
+    # Tampering with an archived line breaks verify_audit_chain()
+    tampered = archives[0].read_text(encoding="utf-8").replace("P0", "TAMPERED")
+    archives[0].write_text(tampered, encoding="utf-8")
+    ok_bad, _ = web_app.verify_audit_chain(audit)
+    assert ok_bad is False
+
+
+def test_eduai_dynamic_manifest_sensitivity_parity(tmp_path: Path) -> None:
+    import runpy
+
+    import pytest
+
+    mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/ai_assistant/eduai_engine.py"))
+    # 1. Verify default manifest matches BI Superset parity (no L3/L4 models)
+    provost_tbls = mod["get_allowed_tables_for_role"]("provost_user")
+    assert "main_gold.mart_acts_cohort_extract" not in provost_tbls
+    assert "main_gold.fct_survey_frame" not in provost_tbls
+    assert "main_gold.mart_net_tuition_aid" in provost_tbls
+
+    # 2. Promoting a model to L3_Confidential or adding a new L2_Internal model propagates dynamically
+    synth_manifest = tmp_path / "manifest.json"
+    synth_manifest.write_text(
+        json.dumps(
+            {
+                "nodes": {
+                    "model.u.sem_enrollment_kpis": {
+                        "resource_type": "model",
+                        "schema": "main_semantic",
+                        "name": "sem_enrollment_kpis",
+                        "meta": {"sensitivity_level": "L1_Public"},
+                    },
+                    "model.u.mart_net_tuition_aid": {
+                        "resource_type": "model",
+                        "schema": "main_gold",
+                        "name": "mart_net_tuition_aid",
+                        "meta": {"sensitivity_level": "L3_Confidential"},
+                    },
+                    "model.u.mart_new_l2_metric": {
+                        "resource_type": "model",
+                        "schema": "main_gold",
+                        "name": "mart_new_l2_metric",
+                        "meta": {"sensitivity_level": "L2_Internal"},
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    updated_provost = mod["get_allowed_tables_for_role"]("provost_user", manifest_path=synth_manifest)
+    updated_dean = mod["get_allowed_tables_for_role"]("dean_eng_user", manifest_path=synth_manifest)
+    assert "main_gold.mart_net_tuition_aid" not in updated_provost
+    assert "main_gold.mart_new_l2_metric" in updated_provost
+    assert "main_gold.mart_new_l2_metric" not in updated_dean
+    with pytest.raises(ValueError, match="sensitivity guardrail"):
+        mod["validate_role_scoped_sql"](
+            "SELECT * FROM main_gold.mart_net_tuition_aid",
+            role="provost_user",
+            manifest_path=synth_manifest,
+        )
+
+    # 3. YAML fallback works when manifest.json is missing
+    missing_manifest = tmp_path / "nonexistent_manifest.json"
+    fallback_tbls = mod["get_allowed_tables_for_role"]("ir_analyst_user", manifest_path=missing_manifest)
+    assert "main_semantic.sem_enrollment_kpis" in fallback_tbls
+    assert "main_gold.mart_acts_cohort_extract" not in fallback_tbls
 
 
 def test_live_e2e_stage_harness_payloads() -> None:

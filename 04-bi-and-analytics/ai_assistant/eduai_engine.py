@@ -23,42 +23,80 @@ OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "gemma4:26b")
 BI_DUCKDB_PATH = REPO_ROOT / "data" / "university_lakehouse_bi.duckdb"
 FALLBACK_DUCKDB_PATH = REPO_ROOT / "data" / "university_lakehouse.duckdb"
 GLOSSARY_PATH = REPO_ROOT / "03-data-governance" / "glossary" / "higher_ed_business_glossary.yaml"
+DBT_ANALYTICS_DIR = REPO_ROOT / "02-elt-and-orchestration" / "university_analytics"
+DBT_MANIFEST_PATH = DBT_ANALYTICS_DIR / "target" / "manifest.json"
+AI_ALLOWED_SENSITIVITY = frozenset({"L1_Public", "L2_Internal"})
+AI_ALLOWED_SCHEMAS = ("main_gold", "main_semantic")
+DEAN_SCOPED_MODELS = frozenset(
+    {
+        "main_semantic.sem_enrollment_kpis",
+        "main_gold.mart_ipeds_retention",
+        "main_gold.mart_course_bottlenecks",
+    }
+)
+KNOWN_AI_ROLES = frozenset({"provost_user", "dean_eng_user", "dean_arts_user", "ir_analyst_user"})
 
-# Sensitivity classification map:
-#   Level 4 (L4_Restricted) & Level 3 (L3_Confidential) are NEVER exposed to AI.
-#   Only Level 2 (L2_Internal) & Level 1 (L1_Public) are AI-eligible (metadata-only).
-ROLE_ALLOWED_TABLES: dict[str, dict[str, str]] = {
-    "provost_user": {
-        "main_semantic.sem_enrollment_kpis": "L1_Public",
-        "main_gold.mart_census_control_totals": "L1_Public",
-        "main_gold.mart_cds_enrollment_admissions": "L1_Public",
-        "main_gold.dim_academic_calendar": "L1_Public",
-        "main_gold.mart_ipeds_retention": "L2_Internal",
-        "main_gold.mart_ipeds_fall_enrollment_gr": "L2_Internal",
-        "main_gold.mart_course_bottlenecks": "L2_Internal",
-        "main_gold.mart_net_tuition_aid": "L2_Internal",
-    },
-    "dean_eng_user": {
-        "main_semantic.sem_enrollment_kpis": "L1_Public",
-        "main_gold.mart_ipeds_retention": "L2_Internal",
-        "main_gold.mart_course_bottlenecks": "L2_Internal",
-    },
-    "dean_arts_user": {
-        "main_semantic.sem_enrollment_kpis": "L1_Public",
-        "main_gold.mart_ipeds_retention": "L2_Internal",
-        "main_gold.mart_course_bottlenecks": "L2_Internal",
-    },
-    "ir_analyst_user": {
-        "main_semantic.sem_enrollment_kpis": "L1_Public",
-        "main_gold.mart_census_control_totals": "L1_Public",
-        "main_gold.mart_cds_enrollment_admissions": "L1_Public",
-        "main_gold.dim_academic_calendar": "L1_Public",
-        "main_gold.mart_ipeds_retention": "L2_Internal",
-        "main_gold.mart_ipeds_fall_enrollment_gr": "L2_Internal",
-        "main_gold.mart_course_bottlenecks": "L2_Internal",
-        "main_gold.mart_net_tuition_aid": "L2_Internal",
-    },
-}
+
+def load_sensitivity_catalog(
+    manifest_path: Path = DBT_MANIFEST_PATH,
+    analytics_dir: Path = DBT_ANALYTICS_DIR,
+) -> tuple[dict[str, str], set[str]]:
+    r"""Load model sensitivity tiers dynamically from dbt manifest.json (with schema.yml fallback)."""
+    allowed_models: dict[str, str] = {}
+    restricted_models: set[str] = set()
+
+    if manifest_path.exists():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        for node in manifest.get("nodes", {}).values():
+            if node.get("resource_type") != "model":
+                continue
+            schema = str(node.get("schema") or "")
+            if schema not in AI_ALLOWED_SCHEMAS:
+                continue
+            meta = node.get("meta") or node.get("config", {}).get("meta", {})
+            sensitivity = str(meta.get("sensitivity_level") or "")
+            tbl_name = str(node.get("alias") or node["name"])
+            fq_name = f"{schema}.{tbl_name}".lower()
+            if sensitivity in AI_ALLOWED_SENSITIVITY:
+                allowed_models[fq_name] = sensitivity
+            else:
+                restricted_models.add(tbl_name.lower())
+    else:
+        schema_files = (
+            ("main_gold", analytics_dir / "models" / "marts" / "ir" / "schema.yml"),
+            ("main_gold", analytics_dir / "models" / "marts" / "federal" / "schema.yml"),
+            ("main_gold", analytics_dir / "models" / "marts" / "cds" / "schema.yml"),
+            ("main_semantic", analytics_dir / "models" / "semantic" / "schema.yml"),
+        )
+        for schema_name, yml_path in schema_files:
+            if not yml_path.exists():
+                continue
+            doc = yaml.safe_load(yml_path.read_text(encoding="utf-8")) or {}
+            for model in doc.get("models", []):
+                meta = model.get("meta", {})
+                sensitivity = str(meta.get("sensitivity_level") or "")
+                tbl_name = str(model["name"])
+                fq_name = f"{schema_name}.{tbl_name}".lower()
+                if sensitivity in AI_ALLOWED_SENSITIVITY:
+                    allowed_models[fq_name] = sensitivity
+                else:
+                    restricted_models.add(tbl_name.lower())
+
+    return allowed_models, restricted_models
+
+
+def get_allowed_tables_for_role(
+    role: str,
+    manifest_path: Path = DBT_MANIFEST_PATH,
+    analytics_dir: Path = DBT_ANALYTICS_DIR,
+) -> dict[str, str]:
+    r"""Return {schema.table: sensitivity_level} dynamically filtered to L1_Public/L2_Internal."""
+    if role not in KNOWN_AI_ROLES:
+        raise ValueError(f"Unknown RBAC role for AI assistant: {role}")
+    catalog, _ = load_sensitivity_catalog(manifest_path=manifest_path, analytics_dir=analytics_dir)
+    if role in {"dean_eng_user", "dean_arts_user"}:
+        return {fq: tier for fq, tier in catalog.items() if fq in DEAN_SCOPED_MODELS}
+    return catalog
 
 FORBIDDEN_SQL_TABLES = {
     "mart_acts_cohort_extract",
@@ -127,11 +165,13 @@ _FORBIDDEN_EXACT_FUNCS = {
 }
 
 
-def extract_role_scoped_metadata(role: str = "provost_user", duckdb_path: Path = BI_DUCKDB_PATH) -> str:
+def extract_role_scoped_metadata(
+    role: str = "provost_user",
+    duckdb_path: Path = BI_DUCKDB_PATH,
+    manifest_path: Path = DBT_MANIFEST_PATH,
+) -> str:
     r"""Return metadata-only schema for tables permitted for the caller's role & sensitivity tier."""
-    allowed = ROLE_ALLOWED_TABLES.get(role)
-    if allowed is None:
-        raise ValueError(f"Unknown RBAC role for AI assistant: {role}")
+    allowed = get_allowed_tables_for_role(role, manifest_path=manifest_path)
 
     target_db = duckdb_path if duckdb_path.exists() else FALLBACK_DUCKDB_PATH
     con = duckdb.connect(str(target_db), read_only=True)
@@ -191,11 +231,18 @@ def extract_role_scoped_metadata(role: str = "provost_user", duckdb_path: Path =
     )
 
 
-def validate_role_scoped_sql(sql: str, role: str = "provost_user") -> None:
+def validate_role_scoped_sql(
+    sql: str,
+    role: str = "provost_user",
+    manifest_path: Path = DBT_MANIFEST_PATH,
+) -> None:
     r"""Parse DuckDB SQL via sqlglot AST to enforce single-statement read-only Certified table access."""
-    allowed = ROLE_ALLOWED_TABLES.get(role)
-    if allowed is None:
-        raise ValueError(f"Unknown RBAC role: {role}")
+    try:
+        allowed = get_allowed_tables_for_role(role, manifest_path=manifest_path)
+    except ValueError as exc:
+        raise ValueError(f"Unknown RBAC role: {role}") from exc
+    _, dynamic_restricted = load_sensitivity_catalog(manifest_path=manifest_path)
+    forbidden_tables = FORBIDDEN_SQL_TABLES | dynamic_restricted
 
     cleaned = sql.strip()
     if not cleaned:
@@ -241,7 +288,7 @@ def validate_role_scoped_sql(sql: str, role: str = "provost_user") -> None:
         if not schema:
             if name in cte_names:
                 continue
-            if name in FORBIDDEN_SQL_TABLES or name.startswith(("sis_", "quarantine_")):
+            if name in forbidden_tables or name.startswith(("sis_", "quarantine_")):
                 raise ValueError(f"Generated SQL violated sensitivity guardrail ('{name}').")
             raise ValueError(
                 f"Unqualified or non-certified table '{name}' is disallowed; use schema-qualified Certified tables."
@@ -250,7 +297,7 @@ def validate_role_scoped_sql(sql: str, role: str = "provost_user") -> None:
         fq_name = f"{schema}.{name}"
         if (
             schema in FORBIDDEN_SQL_SCHEMAS
-            or name in FORBIDDEN_SQL_TABLES
+            or name in forbidden_tables
             or name.startswith(("sis_", "quarantine_"))
         ):
             raise ValueError(f"Generated SQL violated sensitivity guardrail ('{fq_name}').")
@@ -280,7 +327,7 @@ def _open_role_scoped_connection(role: str, duckdb_path: Path = BI_DUCKDB_PATH) 
             f"SELECT * FROM bi.main_gold.mart_course_bottlenecks WHERE college_code = '{college}'"
         )
     else:
-        for fq in ROLE_ALLOWED_TABLES[role]:
+        for fq in get_allowed_tables_for_role(role):
             schema, tbl = fq.split(".", maxsplit=1)
             con.execute(f"CREATE VIEW {schema}.{tbl} AS SELECT * FROM bi.{schema}.{tbl}")
     return con
@@ -301,19 +348,24 @@ def _suppress_small_cells(rows: list[dict[str, object]]) -> list[dict[str, objec
     return masked
 
 
-def _preflight_question_check(question: str, role: str) -> None:
+def _preflight_question_check(
+    question: str,
+    role: str,
+    manifest_path: Path = DBT_MANIFEST_PATH,
+) -> None:
     r"""Fast deterministic rejection of questions requesting Restricted/Confidential tables or disallowed scopes."""
     q_low = question.lower()
-    for pat in (
-        r"\bssn\b",
-        r"\bsis_person_identity\b",
-        r"\braw_sis\b",
-        r"\bmart_acts_cohort_extract\b",
-        r"\bfct_survey_frame\b",
-        r"\bfct_survey_responses\b",
-    ):
-        if re.search(pat, q_low):
-            raise ValueError(f"Request blocked by sensitivity pre-flight guardrail ({pat}).")
+    _, dynamic_restricted = load_sensitivity_catalog(manifest_path=manifest_path)
+    blocked_names = {
+        "ssn",
+        "sis_person_identity",
+        "raw_sis",
+        *FORBIDDEN_SQL_TABLES,
+        *dynamic_restricted,
+    }
+    for name in sorted(blocked_names):
+        if re.search(rf"\b{re.escape(name)}\b", q_low):
+            raise ValueError(f"Request blocked by sensitivity pre-flight guardrail ({name}).")
     if role in {"dean_eng_user", "dean_arts_user"} and re.search(r"\bmart_net_tuition_aid\b|\bnet_tuition\b", q_low):
         raise ValueError(f"Role '{role}' is not authorized to query Finance/NTR datasets.")
 
