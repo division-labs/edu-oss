@@ -24,16 +24,34 @@ This playbook establishes three foundational shifts so lean campus data and IR t
 
 ---
 
-## Quickstart & Live Consoles
+## Quickstart, Daily Lifecycle & Live Consoles
 
-Stand up the core local stack in one command (`make quickstart`), or bring up every governance, BI, ITSM, and AI service with `make quickstart-full` (see [`docs/QUICKSTART.md`](./docs/QUICKSTART.md) and [`docs/WALKTHROUGH.md`](./docs/WALKTHROUGH.md)):
+Stand up the stack for the first time with `make quickstart` (core) or `make quickstart-full` (all 7 phases), then pause and resume daily in seconds without re-seeding (see [`docs/QUICKSTART.md`](./docs/QUICKSTART.md) and [`docs/WALKTHROUGH.md`](./docs/WALKTHROUGH.md)):
 
 ```bash
-make bootstrap          # Copy .env.example -> .env, create Python 3.12 .venv, install deps
-make quickstart         # Start Postgres/PgBouncer, MinIO, Dagster, dbt build & seed data
-make quickstart-full    # Add OpenMetadata, Superset, Frappe Helpdesk & EduAI (:8502)
-make start              # Fast-resume after `make stop` or `make down` (no re-seeding)
+# First-time setup (creates .env/.venv, seeds data, runs dlt + dbt + tests)
+make bootstrap
+make quickstart-full    # Or `make quickstart` for core Postgres + MinIO + dbt only
+
+# Daily workflow (preserves Postgres, MinIO, OpenMetadata, Superset, Frappe & DuckDB state)
+make stop               # End of day: stop Dagster/EduAI & pause all containers
+make start              # Next day: fast-resume everything without re-seeding (`make start-core` for Phase 1)
+make down               # Tear down containers/networks while keeping all data volumes
+make reset              # Factory reset: delete all volumes, DuckDB files, exports & logs
 ```
+
+### Lifecycle Commands & Data Persistence Guarantees
+
+| Command | Containers & Host Processes | Docker Named Volumes (`Postgres`, `MinIO`, `OpenMetadata` + `OpenSearch`, `Superset`, `Frappe`) | Local Lakehouse (`data/*.duckdb`, `data/exports/`, `.dagster/`) | `.env` & `.venv` | Use Case |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`make quickstart` / `quickstart-full`** | Creates & starts | Seeds fresh data & metadata | Rebuilds DuckDB + exports | Bootstraps if missing | Initial setup or clean rebuild |
+| **`make start` / `start-core`** | Resumes paused (`start`) or recreates (`up -d`) | **Preserved** (auto-reindexes/heals if needed) | **Preserved** | **Preserved** | Daily resume (~60s, no re-seed) |
+| **`make stop`** | Gracefully stops `:3000`/`:8502` & pauses containers | **Preserved** | **Preserved** | **Preserved** | End-of-day pause |
+| **`make down`** | Removes containers & bridge networks | **Preserved** | **Preserved** | **Preserved** | Clean Docker teardown / upgrade |
+| **`make reset`** | Removes containers & bridge networks | **Deleted (`down -v`)** | **Deleted** | **Preserved** | Clean factory reset |
+| **`make prod-up`** | Starts unified Caddy (`:443`) + `oauth2-proxy` stack | **Preserved** (`deploy/docker-compose.prod.yml`) | **Preserved** | Validated (`validate_env.py`) | Zero-trust containerized runtime |
+
+> **What stays fast vs. what is ephemeral:** All databases and state stores (`sis_postgres_data`, `minio_data`, `om_db_data`, `om_search_data`, `superset_home`, `frappe_mariadb_data`, `frappe_sites`, `frappe_redis_queue_data`) are backed by named Docker volumes, while DuckDB snapshots, audit logs, and Dagster runs live on disk under `data/` and `.dagster/`. Only stateless caches (`superset-redis`, `frappe-redis-cache`) are ephemeral and warm automatically on use.
 
 | Console | URL | Role in the Stack |
 | :--- | :--- | :--- |
