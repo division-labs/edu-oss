@@ -12,6 +12,24 @@
 - **Analytics Engineering & Census Snapshots (dbt Core):** Strict three-layer Medallion SQL architecture (**Bronze → Silver → Gold**), `dbt snapshot` (SCD Type 2) for immutable 10th-day census freezes, and automated data quality gates in GitHub Actions CI/CD.
 - **Asset-Based Orchestration:** Dagster Software-Defined Assets partitioned by `term_code`, enabling one-click historical backfills and automated SLA breach alerts.
 
+### Downstream ERP Boundary & R2-and-Below Translation Layer (`M0.2.3`)
+
+`edu-oss` sits strictly **downstream** of campus Systems of Record (Server 1 ERPs are never replaced; our local PostgreSQL 16 + `load_synthetic_sis.py` is only a $0 simulator for `SOURCE_MODE=synthetic`). In production (`SOURCE_MODE=campus`), `dlt` lands raw vendor schemas verbatim into `raw_<erp>.*` and **dbt SQL Anti-Corruption adapter views** (`models/adapters/<erp>/`) translate them into the canonical 24-table `raw_sis` + 4-table `raw_external` contract consumed by `models/staging/`:
+
+| Upstream Campus System | API Coverage? | Canonical `dlt` Protocol & Translation Path | No-Seed Production Tier |
+| :--- | :--- | :--- | :--- |
+| **Ellucian Banner & Colleague** | Yes via **Ellucian Ethos EEDM** *(slow for 1M+ bulk history)* | `dlt` `rest_api` (**Ethos EEDM** — one adapter covers both ERPs) or `dlt` `sql_database` (`oracledb` / `pymssql`) → `models/adapters/{ethos,banner}/` | **Tier 1** (Core) → **Tier 2/3** |
+| **Oracle PeopleSoft Campus Solutions** | Transactional REST only *(not bulk)* | `dlt` `sql_database` (`oracledb` / `pymssql` on `PS_*` with native `EFFDT`/`EFFSEQ`) or PS Query CSV → `models/adapters/peoplesoft/` | **Tier 1** → **Tier 2/3** |
+| **Jenzabar One / EX** | Limited REST | `dlt` `sql_database` (`pymssql` on SQL Server) or CSV → `models/adapters/jenzabar/` | **Tier 1** → **Tier 2/3** |
+| **Workday Student & Populi** | **Yes — API-only** | `dlt` `rest_api` (RaaS JSON/CSV) / `filesystem` → `models/adapters/csv/` | **Tier 1** → **Tier 2/3** |
+| **Canvas LMS & Technolutions Slate** | **Yes — 100% API** | `dlt` `rest_api` (Canvas v1 / DAP Query API; Slate Query Web Service) → `raw_external.*` | **Tier 3** |
+| **NSC StudentTracker 3.0 & PowerFAIDS/COD** | Batch SFTP / SQL *(no bulk REST)* | `dlt` `filesystem` (SFTP/MinIO) or `sql_database` (`pymssql`) → `raw_external.*` / `sis_financial_aid_awards` | **Tier 3** |
+
+- **Progressive No-Seed Onboarding (`INGESTION_TIER=1|2|3`):**
+  - **Tier 1 (Minimum Viable Core — 17 tables/crosswalks):** `ref_terms`, `ref_term_calendar`, `ref_campuses`, `xw_term_year`, the 6 code-set crosswalks (`seeds/*.csv` / `ref_*`), and 7 core tables (`sis_person_identity`, `sis_student_career`, `sis_student_term_record`, `sis_student_program_plan_stack`, `sis_course_catalog`, `sis_class_sections`, `sis_student_registrations`) — immediately unlocks Census Headcount/SCH, Superset Tab 1, State SLDS, and IPEDS EF.
+  - **Tier 2 (+3 tables):** `sis_degree_completions`, `sis_transfer_credits`, `sis_faculty_appointments` — unlocks Retention/Grad Rates, Superset Tabs 2–3 & 5, and Accreditation.
+  - **Tier 3 (+2 SIS + 4 External):** `ref_aid_fund_codes`, `sis_financial_aid_awards`, `sis_admissions_applications`, `crm_prospects_apps`, `canvas_enrollments`/`canvas_submissions`, `nsc_student_tracker` — unlocks Net Tuition Revenue, Admissions Funnel/CDS, LMS early-alert, and NSC outcomes.
+
 ### Medallion Layer Mechanics, Schemas & Security Boundaries
 
 | Medallion Layer | DuckDB Schemas & MinIO Buckets | Materialization & Key Logic | Sensitivity & Access Boundary |
