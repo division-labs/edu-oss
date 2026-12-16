@@ -10,8 +10,11 @@ models:
     description: "Certified semantic view enforcing snapshot_type = 'census' and separating headcount_by_student_campus from sch_by_class_campus."
     columns:
       - name: term_code
+        description: "Authoritative 5-character academic term key (YYYY1=Spring, YYYY2=Summer, YYYY3=Fall)."
         tests: [not_null]
       - name: snapshot_type
+        description: "Immutable term snapshot milestone ('census', 'midterm', or 'eot')."
         tests: [not_null]
       - name: student_campus_code
+        description: "Student home/degree-granting campus code (drives headcount_by_student_campus)."
         tests: [not_null]

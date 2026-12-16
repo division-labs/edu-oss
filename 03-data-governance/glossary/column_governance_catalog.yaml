@@ -1,0 +1,1073 @@
+version: "1.0"
+# Canonical column-level descriptions, glossary links, and FERPA/Sensitivity tags
+# synced into OpenMetadata (TAGS, GLOSSARY TERMS, DESCRIPTION) and dbt schema docs.
+columns:
+  aapor_disposition_code:
+    description: "American Association for Public Opinion Research (AAPOR) standard survey disposition code (e.g., I=Complete, R=Refusal, NC=Non-Contact)."
+    glossary_terms: ["higher_ed_business_glossary.survey_eligibility_cooldown"]
+    tags: ["FERPA.T4_FERPA_Record", "Sensitivity.L4_Restricted"]
+  academic_standing_code:
+    description: "Student academic standing at end of term (e.g., GOOD, PROB=Probation, SUSP=Suspended, DEAN=Dean's List)."
+    tags: ["FERPA.T4_FERPA_Record", "Sensitivity.L3_Confidential"]
+  academic_year:
+    description: "Four-digit academic year integer (e.g., 2025 spanning Summer/Fall/Spring per xw_term_year)."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]
+  academic_year_label:
+    description: "Human-readable academic year label (e.g., '2025-26')."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]
+  accepted_amount:
+    description: "Financial aid award dollar amount accepted by the student for the aid year."
+    tags: ["FERPA.T4_FERPA_Record", "Sensitivity.L4_Restricted"]
+  accepted_at:
+    description: "UTC timestamp when the financial aid award was accepted."
+    tags: ["FERPA.T4_FERPA_Record", "Sensitivity.L4_Restricted"]
+  accepted_by:
+    description: "Actor or system identifier recording financial aid award acceptance."
+    tags: ["FERPA.T4_FERPA_Record", "Sensitivity.L4_Restricted"]
+  accreditation_body_code:
+    description: "Specialized program accreditor code (e.g., ABET, AACSB, CCNE, HLC) from xw_program_plan."
+  act_composite:
+    description: "Student highest official ACT Composite score (1-36)."
+    tags: ["FERPA.T4_FERPA_Record", "Sensitivity.L3_Confidential"]
+  action_code:
+    description: "Effective-dated stack or registration action code (e.g., MATR, PRGC, GRAD, DROP)."
+  action_reason_code:
+    description: "Reason code qualifying a student program-plan stack or administrative action."
+  actor_user_id:
+    description: "System or staff user identifier initiating a CDC registration or financial aid event."
+  add_drop_deadline:
+    description: "Last calendar date to add or drop courses without a withdrawal notation for the term/career."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]
+  adjustment_reason_code:
+    description: "Reason code explaining a post-offer financial aid award adjustment."
+  admission_plan:
+    description: "Admissions application plan type (e.g., EA=Early Action, ED=Early Decision, RD=Regular Decision)."
+    glossary_terms: ["higher_ed_business_glossary.admissions_funnel_yield"]
+  admission_round:
+    description: "Admissions review round or cohort cycle identifier."
+    glossary_terms: ["higher_ed_business_glossary.admissions_funnel_yield"]
+  admit_rate_pct:
+    description: "CDS Section C admissions selectivity percentage: (cds_c1_admitted / cds_c1_applicants) * 100."
+    glossary_terms: ["higher_ed_business_glossary.admissions_funnel_yield"]
+  admit_term_code:
+    description: "Intended or actual entry term code (YYYY1/2/3) for an admissions application or student career."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar", "higher_ed_business_glossary.admissions_funnel_yield"]
+  admit_type_code:
+    description: "Student entry classification (e.g., FTFT=First-Time Full-Time, TRNS=Transfer, READ=Readmit, DUAL_HS=Dual Enrolled)."
+    glossary_terms: ["higher_ed_business_glossary.ftft_cohort"]
+  admitted_at:
+    description: "UTC timestamp when the admissions decision of Admitted was recorded."
+    glossary_terms: ["higher_ed_business_glossary.admissions_funnel_yield"]
+  advisor_id:
+    description: "Assigned primary academic advisor identifier for the student term record."
+  aid_adjustment_reason_code:
+    description: "Financial aid revision reason code (e.g., VERIF, SAP, COST_ADJ)."
+    tags: ["FERPA.T4_FERPA_Record", "Sensitivity.L4_Restricted"]
+  aid_status_code:
+    description: "Current financial aid award lifecycle status (OFR=Offered, ACC=Accepted, DISB=Disbursed, CANC=Cancelled)."
+    tags: ["FERPA.T4_FERPA_Record", "Sensitivity.L4_Restricted"]
+  aid_year:
+    description: "Federal Title IV aid year start integer (e.g., 2025 for 2025-26 FAFSA cycle)."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]
+  aid_year_label:
+    description: "Human-readable federal aid year label (e.g., '2025-26')."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]
+  amended_grade:
+    description: "Post-EOT grade change overriding final_grade without mutating frozen EOT snapshots (NULL unless amended)."
+    glossary_terms: ["higher_ed_business_glossary.dfw_rate", "higher_ed_business_glossary.snapshot_restatement_policy"]
+  amended_grade_at:
+    description: "UTC timestamp when an official grade amendment was posted."
+    glossary_terms: ["higher_ed_business_glossary.dfw_rate"]
+  amended_grade_by:
+    description: "Registrar or faculty user identifier approving a post-EOT grade amendment."
+    glossary_terms: ["higher_ed_business_glossary.dfw_rate"]
+  amended_grade_reason_code:
+    description: "Standardized reason code for post-EOT grade change (e.g., INCOMPLETE_COMPLETION, CLERICAL)."
+    glossary_terms: ["higher_ed_business_glossary.dfw_rate"]
+  app_seq:
+    description: "Sequence number distinguishing multiple admissions applications per person/term."
+  applicant_id:
+    description: "External CRM/Slate or Common App applicant identifier."
+  applicant_type:
+    description: "Applicant entry category (e.g., First-Time, Transfer, Graduate)."
+    glossary_terms: ["higher_ed_business_glossary.admissions_funnel_yield"]
+  applied_at:
+    description: "UTC timestamp when the admissions application was submitted."
+    glossary_terms: ["higher_ed_business_glossary.admissions_funnel_yield"]
+  applied_term_code:
+    description: "Target entry term code on the admissions application."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]
+  appointment_campus_code:
+    description: "Home campus code for a faculty instructional appointment."
+  attempted_credits:
+    description: "Total credit hours attempted by the student during the term."
+    glossary_terms: ["higher_ed_business_glossary.student_credit_hours"]
+  award_campus_code:
+    description: "Campus code attributing a conferred degree or certificate."
+  award_campus_name:
+    description: "Display name of the campus attributing a conferred degree or certificate."
+  award_term_code:
+    description: "Term code (YYYY1/2/3) in which a financial aid award or degree completion occurred."
+  billed_students:
+    description: "Distinct student count billed tuition and fees in the academic year/campus cell."
+    glossary_terms: ["higher_ed_business_glossary.net_tuition_revenue"]
+  birth_date:
+    description: "Student date of birth (FERPA protected; masked from self-service BI and EduAI)."
+    tags: ["FERPA.T4_FERPA_Record", "Sensitivity.L4_Restricted"]
+  calendar_date:
+    description: "Calendar date (YYYY-MM-DD) forming the gap-free daily spine with career_code."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]
+  campus_code:
+    description: "Institutional campus identifier (e.g., CAMP_01, CAMP_02, ONLINE)."
+  campus_name:
+    description: "Official campus display name."
+  cancel_reason_code:
+    description: "Reason code explaining cancellation of a financial aid award."
+  cancelled_amount:
+    description: "Dollar amount of financial aid award cancelled or reduced."
+    tags: ["FERPA.T4_FERPA_Record", "Sensitivity.L4_Restricted"]
+  cancelled_at:
+    description: "UTC timestamp when a financial aid award was cancelled."
+  cancelled_by:
+    description: "User or automated job identifier that cancelled the financial aid award."
+  canonical_person_id:
+    description: "Resolved master person_id following identity merge deduplication (COALESCE(merged_into_person_id, person_id))."
+    glossary_terms: ["higher_ed_business_glossary.official_census_headcount"]
+  canvas_enrollment_id:
+    description: "Source Canvas LMS enrollment identifier from REST v1 API."
+  career_admit_term_code:
+    description: "Initial admit term code for the student's academic career."
+  career_admit_type_code:
+    description: "Admit type recorded at academic career entry (FTFT, TRNS, READ, DUAL_HS)."
+    glossary_terms: ["higher_ed_business_glossary.ftft_cohort"]
+  career_census_date:
+    description: "Official 10th-day census freeze date specific to the career and term."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]
+  career_code:
+    description: "Academic career level (UG=Undergraduate, GR=Graduate, ND=Non-Degree/Dual Enrolled)."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]
+  career_id:
+    description: "Surrogate key identifying a student's specific academic career instance."
+  career_seq:
+    description: "Sequence number of the career for a student."
+  career_status_code:
+    description: "Status of the student academic career (ACTV, COMP, DISC)."
+  cds_c1_admitted:
+    description: "Common Data Set Section C1 count of first-time, degree-seeking applicants offered admission."
+    glossary_terms: ["higher_ed_business_glossary.admissions_funnel_yield"]
+  cds_c1_applicants:
+    description: "Common Data Set Section C1 count of complete first-time, degree-seeking applicants."
+    glossary_terms: ["higher_ed_business_glossary.admissions_funnel_yield"]
+  cds_c1_enrolled:
+    description: "Common Data Set Section C1 count of admitted applicants who matriculated."
+    glossary_terms: ["higher_ed_business_glossary.admissions_funnel_yield"]
+  census_date:
+    description: "Term-level official census freeze date."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]
+  cip_code_6:
+    description: "Federal NCES 6-digit Classification of Instructional Programs (CIP) code (XX.XXXX)."
+  cip_title:
+    description: "Official NCES CIP program title."
+  cip_version_year:
+    description: "NCES CIP taxonomy edition year (e.g., 2020)."
+  citizenship_code:
+    description: "Citizenship classification (e.g., US, PR, NRA=Nonresident Alien) used in IPEDS race/ethnicity rollup."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_race_ethnicity_two_question"]
+  class_campus_code:
+    description: "Campus delivering instruction for the class section (drives sch_by_class_campus)."
+    glossary_terms: ["higher_ed_business_glossary.student_credit_hours"]
+  class_status_code:
+    description: "Scheduled section status (ACTV=Active, CANC=Cancelled, STOP=Closed)."
+  cohort_academic_year:
+    description: "Four-digit academic year integer of initial FTFT cohort entry."
+    glossary_terms: ["higher_ed_business_glossary.ftft_cohort"]
+  cohort_academic_year_label:
+    description: "Human-readable cohort entry academic year (e.g., '2020-21')."
+    glossary_terms: ["higher_ed_business_glossary.ftft_cohort"]
+  cohort_admit_type_code:
+    description: "Admit type defining cohort membership (e.g., FTFT vs TRNS)."
+    glossary_terms: ["higher_ed_business_glossary.ftft_cohort"]
+  cohort_n_suppressed:
+    description: "FERPA n < 10 suppressed cohort headcount (NULL when suppressed or complementarily masked)."
+    glossary_terms: ["higher_ed_business_glossary.ftft_cohort", "higher_ed_business_glossary.small_cell_suppression"]
+    tags: ["FERPA.T2_Deidentified_Suppressed", "Sensitivity.L2_Internal"]
+  cohort_term_code:
+    description: "Initial entry term code for the longitudinal tracking cohort (e.g., '20243')."
+    glossary_terms: ["higher_ed_business_glossary.ftft_cohort"]
+  college_code:
+    description: "Academic college/school identifier (e.g., ENG, ARTS, BUS); drives dean-level RLS."
+  college_code_branch:
+    description: "OPEID/IPEDS branch or campus college identifier returned by NSC StudentTracker."
+  college_name:
+    description: "Full display name of the academic college or external institution."
+  college_state:
+    description: "Two-letter US state postal code of an external institution in NSC StudentTracker."
+  combined_section_id:
+    description: "Cross-listed parent section key preventing double counting of combined enrollments."
+  common_app_id:
+    description: "Common Application external applicant identifier."
+  completed_at:
+    description: "UTC timestamp when degree requirements were verified complete."
+  completed_term_code:
+    description: "Term code in which the degree or certificate was conferred."
+  completed_within_4yr:
+    description: "Boolean indicator that a bachelor's-seeking student graduated within 4 academic years."
+    glossary_terms: ["higher_ed_business_glossary.six_year_graduation_rate"]
+  completed_within_6yr:
+    description: "Boolean indicator that an FTFT cohort student graduated within 6 academic years (150% time)."
+    glossary_terms: ["higher_ed_business_glossary.six_year_graduation_rate"]
+  component_code:
+    description: "Course section instructional component (LEC=Lecture, LAB=Lab, REC=Recitation, SEM=Seminar)."
+  conferral_date:
+    description: "Official degree conferral date posted on the academic transcript."
+  confirmed_at:
+    description: "UTC timestamp when an admitted applicant confirmed enrollment / paid deposit."
+    glossary_terms: ["higher_ed_business_glossary.admissions_funnel_yield"]
+  cooldown_window_days:
+    description: "Minimum days required between campus IRB survey invitations (default 30 days)."
+    glossary_terms: ["higher_ed_business_glossary.survey_eligibility_cooldown"]
+  cost_center_code:
+    description: "Financial general-ledger cost center code."
+  cost_of_attendance:
+    description: "Estimated Title IV Cost of Attendance (COA) budget for the aid year."
+    tags: ["FERPA.T4_FERPA_Record", "Sensitivity.L4_Restricted"]
+  counts_as_dfw:
+    description: "Boolean crosswalk flag indicating whether grade_code counts in DFW numerator (D/F/WF/NP/W)."
+    glossary_terms: ["higher_ed_business_glossary.dfw_rate"]
+  counts_as_earned:
+    description: "Boolean crosswalk flag indicating whether grade_code awards earned academic credit."
+  counts_as_enrolled:
+    description: "Boolean crosswalk flag indicating active enrollment."
+  counts_as_withdrawal:
+    description: "Boolean crosswalk flag indicating formal course withdrawal."
+  counts_in_census:
+    description: "Boolean flag determining whether a registration status is included in official 10th-day census."
+    glossary_terms: ["higher_ed_business_glossary.official_census_headcount"]
+  counts_in_gpa:
+    description: "Boolean flag indicating whether the grade enters GPA quality-point calculations."
+  course_id:
+    description: "Canonical course catalog identifier."
+  course_level_code:
+    description: "Course level tier (e.g., 1000-LD=Lower Division, 3000-UD=Upper Division, GRAD)."
+  course_number:
+    description: "Catalog course number (e.g., '1100', '1410')."
+  course_status_code:
+    description: "Catalog lifecycle status (ACTV=Active, TOUT=Teach-Out, INAC=Inactive, EOL=Retired)."
+  course_title:
+    description: "Official course title in the catalog."
+  coverage_end_date:
+    description: "End date of the external transfer or enrollment coverage interval."
+  coverage_start_date:
+    description: "Start date of the external transfer or enrollment coverage interval."
+  created_at:
+    description: "UTC timestamp when the source record was first created."
+  created_by:
+    description: "System or user identifier that created the record."
+  credit_hours_billed:
+    description: "Billed student credit hours used for instructional workload (sch_by_class_campus) and tuition."
+    glossary_terms: ["higher_ed_business_glossary.student_credit_hours"]
+  credit_hours_max:
+    description: "Maximum variable credit hours permitted for the catalog course."
+  credit_hours_min:
+    description: "Minimum variable credit hours permitted for the catalog course."
+  credit_source_type_code:
+    description: "Transfer credit source classification (TRNS=College Transfer, AP, IB, CLEP, MIL=Military)."
+  credits_accepted:
+    description: "External transfer credits accepted toward institutional degree progress."
+  credits_attempted:
+    description: "Credit hours attempted on the student's term record."
+    glossary_terms: ["higher_ed_business_glossary.student_credit_hours"]
+  crm_source_name:
+    description: "Originating admissions CRM platform (e.g., Technolutions Slate, Common App)."
+  crn:
+    description: "Course Reference Number uniquely identifying a scheduled section within a term."
+  cum_earned_credits:
+    description: "Cumulative earned credit hours (institutional + accepted transfer) through the term."
+  cum_gpa:
+    description: "Cumulative institutional grade point average through the term."
+  cum_inst_attempted_credits:
+    description: "Cumulative institutional credit hours attempted."
+  cum_inst_earned_credits:
+    description: "Cumulative institutional credit hours earned."
+  current_grade:
+    description: "In-progress Canvas LMS letter grade snapshot."
+  current_score:
+    description: "In-progress Canvas LMS percentage score (0-100)."
+  days_from_census:
+    description: "Signed integer days relative to career_census_date (0 = census day; negative = pre-census)."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]
+  db_user:
+    description: "Database session user recorded on source audit/CDC events."
+  dbt_scd_id:
+    description: "Surrogate SCD Type 2 row identifier generated by dbt snapshots."
+  dbt_updated_at:
+    description: "Timestamp when the dbt snapshot last evaluated the source record."
+  dbt_valid_from:
+    description: "SCD Type 2 effective start timestamp for this snapshot version."
+  dbt_valid_to:
+    description: "SCD Type 2 effective end timestamp (NULL for current active row)."
+  decision_code:
+    description: "Admissions decision outcome code (ADMT, DENY, WAIT, WAPP)."
+    glossary_terms: ["higher_ed_business_glossary.admissions_funnel_yield"]
+  decision_released:
+    description: "Boolean flag indicating whether the admissions decision was released to the applicant."
+  default_grade_mode_code:
+    description: "Default grading basis for the catalog course (GRD=Standard Letter, PF=Pass/Fail, AUD=Audit)."
+  degree_code:
+    description: "Conferred degree credential code (e.g., BS, BA, MS, PHD, CERT)."
+  degree_seq:
+    description: "Sequence number for multiple degrees conferred by the same student."
+  dept_code:
+    description: "Academic department identifier within college_code."
+  design_weight:
+    description: "Survey sampling design weight accounting for unequal selection probability."
+    glossary_terms: ["higher_ed_business_glossary.survey_eligibility_cooldown"]
+  dfw_n:
+    description: "Count of primary-component census registrations ending in D, F, WF, NP, or W."
+    glossary_terms: ["higher_ed_business_glossary.dfw_rate"]
+  dfw_rate_pct:
+    description: "Percentage of course enrollments ending in D, F, WF, NP, or W: (dfw_n / enrollment_n) * 100."
+    glossary_terms: ["higher_ed_business_glossary.dfw_rate"]
+    tags: ["FERPA.T2_Deidentified_Suppressed", "Sensitivity.L2_Internal"]
+  disbursed_amount:
+    description: "Title IV / institutional aid dollar amount actually disbursed to the student ledger."
+    tags: ["FERPA.T4_FERPA_Record", "Sensitivity.L4_Restricted"]
+  disbursed_at:
+    description: "UTC timestamp when financial aid disbursement posted."
+  disbursed_by:
+    description: "Bursar/Financial Aid system or officer identifier recording disbursement."
+  disbursement_date:
+    description: "Accounting date of financial aid disbursement."
+  dropped_at:
+    description: "UTC timestamp when a student dropped the section prior to census/withdrawal."
+  earned_credits:
+    description: "Term credit hours earned with passing grades."
+  effdt:
+    description: "Effective date of an academic stack or reference crosswalk version."
+  effective_final_grade:
+    description: "Authoritative course outcome grade: COALESCE(amended_grade, final_grade)."
+    glossary_terms: ["higher_ed_business_glossary.dfw_rate"]
+  effective_from_term:
+    description: "First term code (inclusive) in which an effective-dated crosswalk or rate schedule applies."
+  effective_grade_points:
+    description: "Grade quality points derived from effective_final_grade."
+  effective_to_term:
+    description: "Last term code (inclusive) in which an effective-dated rule applies (NULL if currently active)."
+  effseq:
+    description: "Intra-day effective sequence integer disambiguating multiple updates on the same effdt."
+  end_date:
+    description: "Inclusive end date of an academic term, appointment, or coverage period."
+  endowed_aid_offset:
+    description: "Donor-funded RESTRICTED_ENDOW scholarship offset tracked separately from unfunded tuition discount."
+    glossary_terms: ["higher_ed_business_glossary.net_tuition_revenue"]
+    tags: ["FERPA.T1_Non_FERPA", "Sensitivity.L2_Internal"]
+  enrolled_at:
+    description: "UTC timestamp when enrollment became active."
+  enrollment_begin_date:
+    description: "Start date of subsequent external enrollment reported by NSC StudentTracker."
+  enrollment_end_date:
+    description: "End date of subsequent external enrollment reported by NSC StudentTracker."
+  enrollment_load_code:
+    description: "Full-time / Part-time classification (FT >= 12 UG / 9 GR credits; PT otherwise)."
+    glossary_terms: ["higher_ed_business_glossary.fte_student"]
+  enrollment_n:
+    description: "Primary-component census registration count for the course/section group."
+    glossary_terms: ["higher_ed_business_glossary.dfw_rate"]
+  enrollment_state:
+    description: "Canvas LMS enrollment state (active, completed, inactive)."
+  enrollment_status_code:
+    description: "Term enrollment status code (ENRL=Enrolled, WDRN=Withdrawn, LOA=Leave of Absence)."
+    tags: ["FERPA.T3_Directory_Info"]
+  enrollment_status_desc:
+    description: "Human-readable description of the term enrollment status code."
+  entry_campus_code:
+    description: "Campus code where the cohort student first matriculated."
+    glossary_terms: ["higher_ed_business_glossary.ftft_cohort"]
+  entry_cip_code_6:
+    description: "6-digit CIP code of the student's initial cohort entry major."
+  entry_college_code:
+    description: "Academic college of initial cohort entry (drives dean-level retention RLS)."
+    glossary_terms: ["higher_ed_business_glossary.ftft_cohort"]
+  entry_plan_code:
+    description: "Academic plan code at initial cohort entry."
+  entry_program_code:
+    description: "Academic program code at initial cohort entry."
+  equivalent_cip_code_6:
+    description: "Institutional 6-digit CIP equivalency mapped to an incoming transfer course."
+  equivalent_course_id:
+    description: "Institutional equivalent course ID granted for accepted transfer work."
+  equivalent_course_number:
+    description: "Institutional equivalent course number for accepted transfer credit."
+  equivalent_course_title:
+    description: "Institutional equivalent course title for accepted transfer credit."
+  equivalent_subject_code:
+    description: "Institutional equivalent subject prefix for accepted transfer credit."
+  event_id:
+    description: "Unique identifier for an append-only CDC registration, application, or aid event."
+  event_ts:
+    description: "UTC event timestamp partitioning append-only CDC event ledgers."
+  event_type:
+    description: "CDC event classification (e.g., REG_ADD, REG_DROP, AID_DISB, APP_SUBMIT)."
+  exclusion_reason_code:
+    description: "Reason a student was excluded from an IRB survey frame (e.g., FERPA_OPT_OUT, COOLDOWN_30D, MINOR)."
+    glossary_terms: ["higher_ed_business_glossary.survey_eligibility_cooldown"]
+  external_cip_code_6:
+    description: "6-digit CIP code of a degree earned at an external institution (NSC StudentTracker)."
+  external_degree_title:
+    description: "Degree title conferred by an external institution (NSC StudentTracker)."
+  external_graduation_date:
+    description: "Conferral date of an external degree reported by NSC StudentTracker."
+  fee_waiver_used:
+    description: "Boolean indicator that an admissions application fee waiver was applied."
+  final_grade:
+    description: "Official grade originally posted at end-of-term ('eot' snapshot)."
+    glossary_terms: ["higher_ed_business_glossary.dfw_rate"]
+  fiscal_year:
+    description: "July-June institutional fiscal year integer (e.g., 2026 for Jul 2025 - Jun 2026)."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]
+  fiscal_year_label:
+    description: "Human-readable fiscal year label (e.g., 'FY26')."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]
+  frozen_at:
+    description: "UTC timestamp when official census or EOT term records were frozen."
+  frozen_by:
+    description: "Registrar officer or pipeline job that executed the term freeze."
+  fte_allocation:
+    description: "Faculty teaching FTE allocation fraction for the instructional appointment."
+  full_time_part_time:
+    description: "IPEDS full-time vs. part-time attendance status ('FT' or 'PT')."
+    glossary_terms: ["higher_ed_business_glossary.fte_student"]
+  full_time_ug_headcount:
+    description: "CDS Section B count of full-time degree-seeking undergraduates."
+    glossary_terms: ["higher_ed_business_glossary.official_census_headcount"]
+  fulltime_credit_floor:
+    description: "Minimum credit hours defining full-time enrollment for tuition/FTE (12 UG, 9 GR)."
+    glossary_terms: ["higher_ed_business_glossary.fte_student"]
+  fulltime_flat_rate:
+    description: "Full-time band flat tuition charge per term for the career/residency/campus."
+    glossary_terms: ["higher_ed_business_glossary.net_tuition_revenue"]
+  fund_code:
+    description: "Fixed-width 14-character FDM-compatible financial aid fund identifier."
+    glossary_terms: ["higher_ed_business_glossary.net_tuition_revenue"]
+  fund_group_code:
+    description: "High-level aid fund group (FED=Federal, STATE, INST=Institutional, PRIV=Private)."
+  fund_source_code:
+    description: "Source classification of the financial aid fund."
+  fund_title:
+    description: "Official descriptive name of the scholarship, grant, or loan fund."
+  fund_type_code:
+    description: "Aid mechanism type (GRANT, SCHOL=Scholarship, LOAN, WORK=Work-Study)."
+  funding_pool_code:
+    description: "Budget funding pool code supporting the financial aid fund."
+  gen_ed_domain_code:
+    description: "General Education curriculum domain satisfied by the course."
+  gl_fund_type_code:
+    description: "General-ledger NTR classification distinguishing UNRESTRICTED_OP discounts from RESTRICTED_ENDOW aid."
+    glossary_terms: ["higher_ed_business_glossary.net_tuition_revenue"]
+  grad_150_n_suppressed:
+    description: "FERPA n < 10 suppressed count of cohort students graduating within 150% time (6 years)."
+    glossary_terms: ["higher_ed_business_glossary.six_year_graduation_rate", "higher_ed_business_glossary.small_cell_suppression"]
+    tags: ["FERPA.T2_Deidentified_Suppressed", "Sensitivity.L2_Internal"]
+  grad_rate_150_pct:
+    description: "IPEDS 150%-time (6-year) graduation rate percentage; NULL when suppressed."
+    glossary_terms: ["higher_ed_business_glossary.six_year_graduation_rate", "higher_ed_business_glossary.small_cell_suppression"]
+    tags: ["FERPA.T2_Deidentified_Suppressed", "Sensitivity.L2_Internal"]
+  grade_code:
+    description: "Official institutional grade symbol (A..F, WF, W, WD, P, NP, I, AU)."
+  grade_date:
+    description: "Date on which the final grade was recorded."
+  grade_desc:
+    description: "Human-readable description of the official grade code."
+  grade_mode_code:
+    description: "Student selected grading basis for the registration (GRD, PF, AUD)."
+  grade_points:
+    description: "Quality points per credit hour assigned to grade_code (4.00 scale)."
+  gross_tuition_fees:
+    description: "Calculated gross tuition and mandatory fees before institutional discounts or aid."
+    glossary_terms: ["higher_ed_business_glossary.net_tuition_revenue"]
+    tags: ["FERPA.T1_Non_FERPA", "Sensitivity.L2_Internal"]
+  has_ferpa_directory_opt_out:
+    description: "Boolean FERPA § 99.37 confidentiality flag; when true, directory columns escalate to T4_FERPA_Record / L3_Confidential."
+    glossary_terms: ["higher_ed_business_glossary.survey_eligibility_cooldown"]
+    tags: ["FERPA.T4_FERPA_Record", "Sensitivity.L3_Confidential"]
+  headcount_by_student_campus:
+    description: "Unduplicated student headcount attributed to student_campus_code (sums cleanly across campuses)."
+    glossary_terms: ["higher_ed_business_glossary.official_census_headcount"]
+    tags: ["FERPA.T2_Deidentified_Suppressed", "Sensitivity.L1_Public"]
+  hegis_code:
+    description: "Legacy Higher Education General Information Survey (HEGIS) taxonomy code."
+  high_school_ceeb:
+    description: "College Board 6-digit CEEB code of the student's graduating high school."
+  highest_degree_code:
+    description: "Highest degree attained by a faculty member or external transfer student."
+  honors_code:
+    description: "Latin or program honors notation conferred with the degree (e.g., MAGNA, SUMMA)."
+  hs_gpa:
+    description: "Final official high school GPA on a 4.00 scale."
+  ingested_at:
+    description: "UTC timestamp when dlt Bronze ingestion loaded the row into DuckDB."
+  institution_code:
+    description: "Institutional system code."
+  instructional_method_code:
+    description: "Section delivery modality (INP=In-Person, ONL=Online Async, SYNC=Online Sync, HYB=Hybrid)."
+  instructor_id:
+    description: "Primary instructor identifier assigned to the scheduled section."
+  instructor_rank_code:
+    description: "Faculty academic rank (PROF, ASSOC, ASST, LECT, ADJ)."
+  instructor_tenure_status_code:
+    description: "Faculty tenure status (TEN=Tenured, TT=Tenure-Track, NTT=Non-Tenure-Track)."
+  instrument_code:
+    description: "Survey instrument identifier (e.g., NSSE, GRAD_EXIT, ALUMNI_1YR)."
+    glossary_terms: ["higher_ed_business_glossary.survey_eligibility_cooldown"]
+  intended_campus_code:
+    description: "Applicant's intended entry campus code on the admissions application."
+  intended_campus_name:
+    description: "Display name of the intended entry campus."
+  intended_career_code:
+    description: "Applicant's intended academic career (UG, GR, ND)."
+  intended_cip_code_6:
+    description: "6-digit CIP code corresponding to the applicant's intended major."
+  intended_college_code:
+    description: "Intended academic college code on the admissions application."
+  intended_dept_code:
+    description: "Intended academic department code on the admissions application."
+  intended_plan:
+    description: "Raw CRM text for intended academic plan/major."
+  intended_plan_code:
+    description: "Mapped institutional plan code for the admissions application."
+  intended_program:
+    description: "Raw CRM text for intended academic program."
+  intended_program_code:
+    description: "Mapped institutional program code for the admissions application."
+  invocation_id:
+    description: "Unique dbt run invocation UUID linking materialized rows to target/run_results.json provenance."
+  ipeds_aid_category:
+    description: "IPEDS Student Financial Aid (SFA) category mapping."
+  ipeds_award_level_code:
+    description: "Federal NCES IPEDS award level code (3=Associate, 5=Bachelor's, 7=Master's, 17=Doctor's Research)."
+  ipeds_category_label:
+    description: "Human-readable NCES IPEDS race/ethnicity category label."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_race_ethnicity_two_question"]
+  ipeds_major_num:
+    description: "IPEDS Completions major slot (1 = first major, 2 = second major)."
+  ipeds_race_ethnicity_code:
+    description: "Derived NCES 1-9 race/ethnicity code from Two-Question rollup + citizenship_code."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_race_ethnicity_two_question"]
+  ipeds_unitid:
+    description: "6-digit federal NCES IPEDS Institution Unit ID."
+  ipeds_var_name:
+    description: "Official NCES IPEDS Data Collection System (DCS) upload variable name."
+  is_active:
+    description: "Boolean indicator that the reference code or record is currently active."
+  is_active_registration:
+    description: "Boolean indicator that the class registration has not been dropped."
+  is_admitted:
+    description: "Admissions funnel milestone flag: applicant offered admission."
+    glossary_terms: ["higher_ed_business_glossary.admissions_funnel_yield"]
+  is_applied:
+    description: "Admissions funnel milestone flag: completed application submitted."
+    glossary_terms: ["higher_ed_business_glossary.admissions_funnel_yield"]
+  is_applied_to_degree:
+    description: "Boolean flag indicating transfer credit was applied toward degree audit requirements."
+  is_audit:
+    description: "Boolean flag indicating audit (non-credit) grading basis."
+  is_census_day:
+    description: "Boolean flag identifying official 10th-day career census dates in dim_academic_calendar."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]
+  is_combined_primary:
+    description: "Boolean flag identifying the lead section in a cross-listed combined_section_id group."
+  is_complete:
+    description: "Boolean indicator that a survey response or application is complete."
+  is_confirmed:
+    description: "Admissions funnel milestone flag: admitted applicant confirmed enrollment."
+    glossary_terms: ["higher_ed_business_glossary.admissions_funnel_yield"]
+  is_developmental:
+    description: "Boolean flag identifying developmental/remedial coursework (monitored for DFW equity gaps)."
+    glossary_terms: ["higher_ed_business_glossary.dfw_rate"]
+  is_dfw:
+    description: "Boolean flag indicating effective_final_grade resulted in D, F, WF, NP, or post-census withdrawal."
+    glossary_terms: ["higher_ed_business_glossary.dfw_rate"]
+  is_dhs_stem_designated:
+    description: "Boolean flag indicating CIP code qualifies on the DHS STEM Designated Degree Program List."
+  is_duplicate_merged:
+    description: "Boolean flag identifying a superseded person_id merged into canonical_person_id."
+  is_eligible_for_sample:
+    description: "Boolean flag authorizing inclusion in an IRB survey sampling frame (opt-outs & cooldowns excluded)."
+    glossary_terms: ["higher_ed_business_glossary.survey_eligibility_cooldown"]
+  is_entry_first_gen:
+    description: "Cohort-entry first-generation college student indicator."
+    glossary_terms: ["higher_ed_business_glossary.pell_first_gen_flag"]
+  is_entry_pell_eligible:
+    description: "Cohort-entry federal Pell Grant eligibility indicator (immutable cohort attribute for retention equity)."
+    glossary_terms: ["higher_ed_business_glossary.pell_first_gen_flag", "higher_ed_business_glossary.equity_gap"]
+  is_external_graduate:
+    description: "Boolean indicator that NSC StudentTracker confirmed degree completion at another institution."
+  is_first_gen:
+    description: "Term-level first-generation college student indicator."
+    glossary_terms: ["higher_ed_business_glossary.pell_first_gen_flag"]
+  is_frozen:
+    description: "Boolean indicator that term records have been frozen for official snapshot reporting."
+  is_gateway_course:
+    description: "Boolean flag identifying high-enrollment foundational gateway courses monitored for DFW bottlenecks."
+    glossary_terms: ["higher_ed_business_glossary.dfw_rate"]
+  is_gen_ed:
+    description: "Boolean flag indicating the course satisfies a General Education core requirement."
+  is_grade_amended:
+    description: "Boolean flag indicating amended_grade differs from initial EOT final_grade."
+    glossary_terms: ["higher_ed_business_glossary.dfw_rate"]
+  is_hispanic_latino:
+    description: "Two-Question ethnicity flag: Hispanic or Latino origin (takes precedence in IPEDS rollup)."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_race_ethnicity_two_question"]
+  is_in_state_pbf_eligible:
+    description: "Boolean flag for State Performance-Based Funding (PBF) in-state residency eligibility."
+  is_incomplete:
+    description: "Boolean flag indicating grade 'I' (Incomplete)."
+  is_instructional_day:
+    description: "Boolean flag identifying instructional class days (excluding weekends/holidays) in dim_academic_calendar."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]
+  is_main_campus:
+    description: "Boolean flag distinguishing primary residential campus from branch/online campuses."
+  is_matriculated:
+    description: "Admissions funnel milestone flag: admitted/confirmed applicant enrolled through census."
+    glossary_terms: ["higher_ed_business_glossary.admissions_funnel_yield"]
+  is_melted:
+    description: "Admissions Summer Melt flag: confirmed enrollment but failed to matriculate."
+    glossary_terms: ["higher_ed_business_glossary.admissions_funnel_yield"]
+  is_merit_based:
+    description: "Boolean flag identifying institutional merit-based scholarship funds."
+  is_need_based:
+    description: "Boolean flag identifying need-based financial aid funds."
+  is_official_filing:
+    description: "Boolean flag designating the authoritative snapshot_version used for external statutory filings."
+    glossary_terms: ["higher_ed_business_glossary.snapshot_restatement_policy"]
+  is_online_campus:
+    description: "Boolean flag identifying virtual/online campus codes."
+  is_pass_fail:
+    description: "Boolean flag indicating Pass/Fail grading basis."
+  is_pell_eligible:
+    description: "Term-level federal Pell Grant recipient/eligibility indicator."
+    glossary_terms: ["higher_ed_business_glossary.pell_first_gen_flag"]
+  is_pell_grant:
+    description: "Boolean flag identifying federal Pell Grant fund_code entries."
+  is_primary_award:
+    description: "Boolean flag identifying the primary conferred credential when multiple awards occur in one term."
+  is_primary_component:
+    description: "Boolean flag isolating the single primary section component (e.g., LEC) to prevent multi-component DFW double-counting."
+    glossary_terms: ["higher_ed_business_glossary.dfw_rate"]
+  is_primary_for_career:
+    description: "Boolean flag identifying the primary program/plan stack for an academic career."
+  is_prospect:
+    description: "Admissions funnel milestone flag: CRM prospect stage."
+    glossary_terms: ["higher_ed_business_glossary.admissions_funnel_yield"]
+  is_race_aian:
+    description: "Two-Question race flag: American Indian or Alaska Native."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_race_ethnicity_two_question"]
+  is_race_asian:
+    description: "Two-Question race flag: Asian."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_race_ethnicity_two_question"]
+  is_race_black:
+    description: "Two-Question race flag: Black or African American."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_race_ethnicity_two_question"]
+  is_race_nhpi:
+    description: "Two-Question race flag: Native Hawaiian or Other Pacific Islander."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_race_ethnicity_two_question"]
+  is_race_white:
+    description: "Two-Question race flag: White."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_race_ethnicity_two_question"]
+  is_record_found:
+    description: "NSC StudentTracker match indicator confirming an external enrollment record was found."
+  is_registered:
+    description: "Admissions funnel milestone flag: admitted student has active course registrations."
+  is_repeatable_for_credit:
+    description: "Boolean flag indicating a catalog course may be repeated for additional earned credit."
+  is_restated:
+    description: "Boolean flag indicating snapshot_version > 1 following dual-control restatement approval."
+    glossary_terms: ["higher_ed_business_glossary.snapshot_restatement_policy"]
+  is_sap_early_warning:
+    description: "Satisfactory Academic Progress (SAP) / Canvas LMS early-warning risk indicator."
+  is_stem_pbf_eligible:
+    description: "Boolean flag for State Performance-Based Funding (PBF) STEM degree priority weighting."
+  is_summer_term:
+    description: "Boolean indicator identifying Summer terms (term_season_code = '2')."
+  is_term_withdrawal:
+    description: "Boolean flag indicating complete withdrawal from all courses in the term."
+  is_title_iv:
+    description: "Boolean flag indicating federal Title IV HEA program eligibility for the financial aid fund."
+  is_urm:
+    description: "Underrepresented Minority (URM) equity rollup indicator."
+    glossary_terms: ["higher_ed_business_glossary.equity_gap"]
+  kv_record:
+    description: "Pipe-delimited NCES IPEDS Data Collection System (DCS) fixed upload string."
+  last_activity_at:
+    description: "UTC timestamp of most recent Canvas LMS student engagement."
+  last_attendance_date:
+    description: "Last Date of Attendance (LDA) required for federal Title IV R2T4 withdrawal calculations."
+  last_attended_at:
+    description: "Timestamp of student's final recorded instructional participation."
+  late_assignments:
+    description: "Count of late Canvas LMS assignment submissions in the current course."
+  legal_first_name:
+    description: "Student legal given name (FERPA T3_Directory_Info only when has_ferpa_directory_opt_out = false)."
+    tags: ["FERPA.T3_Directory_Info", "Sensitivity.L3_Confidential"]
+  legal_last_name:
+    description: "Student legal family name (FERPA T3_Directory_Info only when has_ferpa_directory_opt_out = false)."
+    tags: ["FERPA.T3_Directory_Info", "Sensitivity.L3_Confidential"]
+  line_code:
+    description: "NCES IPEDS survey form line number (e.g., '01', '08', '15')."
+  major_term_seq:
+    description: "Monotonic integer indexing major Fall/Spring terms only (Fall N -> Fall N+1 is +2)."
+    glossary_terms: ["higher_ed_business_glossary.fall_to_fall_retention", "higher_ed_business_glossary.academic_fiscal_calendar"]
+  mandatory_fee_per_term:
+    description: "Fixed mandatory student fees assessed per enrolled term."
+    glossary_terms: ["higher_ed_business_glossary.net_tuition_revenue"]
+  matriculated_at:
+    description: "UTC timestamp when the applicant officially matriculated at census."
+    glossary_terms: ["higher_ed_business_glossary.admissions_funnel_yield"]
+  max_enrollment:
+    description: "Scheduled section seating capacity."
+  merged_at:
+    description: "UTC timestamp when a duplicate person_id was merged into canonical_person_id."
+  merged_by:
+    description: "Identity steward or MDM job identifier executing a person merge."
+  merged_into_person_id:
+    description: "Target surviving person_id for merged duplicate identity rows (NULL unless merged)."
+  midterm_date:
+    description: "Official midterm grading milestone date for the term/career."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]
+  midterm_grade:
+    description: "Midterm progress grade reported by instructor for early intervention."
+  missing_assignments:
+    description: "Count of missing Canvas LMS assignments in the current course."
+  net_tuition_revenue:
+    description: "Gross tuition/fees minus unfunded institutional aid & waivers (UNRESTRICTED_OP); excludes donor-funded endowed offsets."
+    glossary_terms: ["higher_ed_business_glossary.net_tuition_revenue"]
+    tags: ["FERPA.T1_Non_FERPA", "Sensitivity.L2_Internal"]
+  new_aid_status_code:
+    description: "Post-event financial aid award status code in CDC event ledger."
+  new_disbursed_amount:
+    description: "Post-event disbursed dollar amount in financial aid CDC ledger."
+  new_offered_amount:
+    description: "Post-event offered dollar amount in financial aid CDC ledger."
+  new_reg_status_code:
+    description: "Post-event registration status code in registration CDC ledger."
+  nsc_enrollment_status_code:
+    description: "NSC StudentTracker enrollment intensity code (F=Full-Time, H=Half-Time, L=Less-Than-Half, W=Withdrawn, G=Graduated)."
+  offer_date:
+    description: "Date financial aid package was offered to the student."
+  offered_amount:
+    description: "Financial aid award dollar amount offered for the aid year."
+    tags: ["FERPA.T4_FERPA_Record", "Sensitivity.L4_Restricted"]
+  offered_at:
+    description: "UTC timestamp when the financial aid award was offered."
+  offered_by:
+    description: "Financial aid packaging officer or automated rule engine identifier."
+  offering_status_code:
+    description: "Academic offering approval status."
+  opeid:
+    description: "U.S. Department of Education Office of Postsecondary Education Identifier (OPEID)."
+  parent_fund_group_code:
+    description: "Parent rollup code in the FDM financial aid fund hierarchy."
+  part:
+    description: "NCES IPEDS survey section/part code (e.g., 'A', 'B')."
+  part_time_ug_headcount:
+    description: "CDS Section B count of part-time degree-seeking undergraduates."
+    glossary_terms: ["higher_ed_business_glossary.official_census_headcount"]
+  pell_career_records:
+    description: "Census control count of Pell-eligible student career records."
+    glossary_terms: ["higher_ed_business_glossary.pell_first_gen_flag"]
+  per_credit_rate:
+    description: "Marginal tuition rate per credit hour below or above the full-time flat-rate band."
+    glossary_terms: ["higher_ed_business_glossary.net_tuition_revenue"]
+  person_id:
+    description: "Internal OLTP surrogate student/person primary key."
+    tags: ["FERPA.T4_FERPA_Record", "Sensitivity.L3_Confidential"]
+  plan_code:
+    description: "Academic plan (major, minor, or certificate) code."
+  plan_seq:
+    description: "Priority sequence ordering multiple plans within a program stack."
+  plan_title:
+    description: "Official academic plan title (e.g., 'Computer Science (BS)')."
+  plan_type_code:
+    description: "Plan credential role (MAJ=Major, MIN=Minor, CERT=Certificate, CONC=Concentration)."
+  planning_cycle_code:
+    description: "Multi-year institutional strategic planning / budget cycle identifier."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]
+  poststrat_weight:
+    description: "Survey post-stratification calibration weight aligning respondents to campus census demographics."
+    glossary_terms: ["higher_ed_business_glossary.survey_eligibility_cooldown"]
+  preferred_name:
+    description: "Student preferred first name (FERPA T3_Directory_Info when opt_out=false)."
+    tags: ["FERPA.T3_Directory_Info", "Sensitivity.L3_Confidential"]
+  prev_aid_status_code:
+    description: "Prior financial aid award status before the CDC event."
+  prev_disbursed_amount:
+    description: "Prior disbursed dollar amount before the CDC event."
+  prev_offered_amount:
+    description: "Prior offered dollar amount before the CDC event."
+  prev_reg_status_code:
+    description: "Prior registration status before the CDC event."
+  primary_college_code:
+    description: "Owning academic college code for the program/plan in xw_program_plan."
+  primary_dept_code:
+    description: "Owning academic department code for the program/plan."
+  primary_soc_code:
+    description: "Standard Occupational Classification (SOC) career alignment code."
+  program_campus_code:
+    description: "Campus code administering the student's academic program."
+  program_code:
+    description: "Academic program code (e.g., UG_ENG_BS, GR_MBA)."
+  program_seq:
+    description: "Sequence number of the academic program within the career."
+  program_status_code:
+    description: "Program stack status (ACTV, COMP, DISC, LOA)."
+  program_title:
+    description: "Official academic program title."
+  prospected_at:
+    description: "UTC timestamp when the prospective student first entered the CRM funnel."
+  public_private:
+    description: "Control classification of external institution in NSC StudentTracker ('Public' or 'Private')."
+  quarantine_reason_code:
+    description: "Exception reason routing the record into main_quarantine for Frappe Helpdesk steward triage (e.g., UNMAPPED_PROGRAM_CODE, ORPHAN_AID)."
+  quarantined_at:
+    description: "UTC timestamp when the dbt quarantine gate flagged the unmapped/orphan record."
+  rank_code:
+    description: "Academic rank code."
+  reg_status_code:
+    description: "Class registration status code (RE=Registered, RW=Reg Web, DR=Dropped, WD=Withdrawn)."
+    glossary_terms: ["higher_ed_business_glossary.official_census_headcount"]
+  reg_status_date:
+    description: "Effective date of the current class registration status."
+  reg_status_desc:
+    description: "Human-readable description of the registration status code."
+  registered_at:
+    description: "UTC timestamp when the student initially registered for the section."
+  repeat_status_code:
+    description: "Course repeat forgiveness / credit-exclusion indicator."
+  reporting_order:
+    description: "Canonical display sort index for reporting dimensions."
+  reporting_sort_order:
+    description: "Sort order integer for reporting crosswalk rows."
+  reporting_term_code:
+    description: "Reporting Fall term code (YYYY3) for Common Data Set Sections B & C."
+    glossary_terms: ["higher_ed_business_glossary.admissions_funnel_yield"]
+  residency_code:
+    description: "Student tuition residency classification (IN=In-State, OUT=Out-of-State, INTL=International)."
+  residency_desc:
+    description: "Human-readable description of the tuition residency classification."
+  retained_n_suppressed:
+    description: "FERPA n < 10 suppressed count of FTFT cohort students retained in subsequent Fall."
+    glossary_terms: ["higher_ed_business_glossary.fall_to_fall_retention", "higher_ed_business_glossary.small_cell_suppression"]
+    tags: ["FERPA.T2_Deidentified_Suppressed", "Sensitivity.L2_Internal"]
+  retention_rate_pct:
+    description: "Fall-to-Fall FTFT retention percentage: (retained_n / cohort_n) * 100; NULL when suppressed."
+    glossary_terms: ["higher_ed_business_glossary.fall_to_fall_retention", "higher_ed_business_glossary.small_cell_suppression"]
+    tags: ["FERPA.T2_Deidentified_Suppressed", "Sensitivity.L2_Internal"]
+  sai_index:
+    description: "Federal Student Aid Index (SAI) computed from FAFSA (Title IV L4_Restricted GLBA datum)."
+    tags: ["FERPA.T4_FERPA_Record", "Sensitivity.L4_Restricted"]
+  salary_band:
+    description: "Banded faculty compensation tier (internal HR datum)."
+    tags: ["FERPA.T1_Non_FERPA", "Sensitivity.L2_Internal"]
+  sampled_assignments:
+    description: "Count of graded Canvas LMS assignments sampled in the current period."
+  sat_composite:
+    description: "Student highest official SAT Composite score (400-1600)."
+    tags: ["FERPA.T4_FERPA_Record", "Sensitivity.L3_Confidential"]
+  sch_by_class_campus:
+    description: "Student Credit Hours (SCH) attributed to class_campus_code (instructional delivery workload)."
+    glossary_terms: ["higher_ed_business_glossary.student_credit_hours"]
+    tags: ["FERPA.T2_Deidentified_Suppressed", "Sensitivity.L1_Public"]
+  section_number:
+    description: "Scheduled section number within the term/course (e.g., '001', '002L')."
+  session_census_date:
+    description: "Part-of-term session census date (e.g., 8-week vs 16-week session)."
+  session_code:
+    description: "Part-of-term session code (e.g., FULL, 8W1, 8W2)."
+  session_end_date:
+    description: "End date of the part-of-term instructional session."
+  session_start_date:
+    description: "Start date of the part-of-term instructional session."
+  sex_code:
+    description: "IPEDS binary sex reporting code ('M' or 'F')."
+  sis_course_id:
+    description: "Source SIS course identifier."
+  sis_section_id:
+    description: "Source SIS section identifier."
+  slate_app_guid:
+    description: "Technolutions Slate application GUID."
+  slate_person_guid:
+    description: "Technolutions Slate person GUID."
+  slate_ref_id:
+    description: "Technolutions Slate human-readable applicant reference ID."
+  snapshot_type:
+    description: "Immutable term snapshot milestone ('census', 'midterm', or 'eot')."
+    glossary_terms: ["higher_ed_business_glossary.snapshot_restatement_policy"]
+  snapshot_version:
+    description: "Integer version of the snapshot (1 = initial official freeze; >1 = dual-control restatement)."
+    glossary_terms: ["higher_ed_business_glossary.snapshot_restatement_policy"]
+  source_course_code:
+    description: "Original course code from sending institution for transfer credit articulation."
+  source_institution_ceeb:
+    description: "Sending institution CEEB/FICE code for external transfer credits."
+  source_name:
+    description: "Source pipeline or connector name."
+  source_system_code:
+    description: "Upstream source system identifier (SIS_OLTP, SLATE, CANVAS, NSC)."
+  source_user_id:
+    description: "Upstream system user identifier in external LMS/CRM feeds."
+  ssn_hash:
+    description: "Salted SHA-256 hash of SSN used strictly for deterministic identity deduplication (never plaintext)."
+    tags: ["FERPA.T4_FERPA_Record", "Sensitivity.L4_Restricted"]
+  stack_id:
+    description: "Surrogate key identifying a student's academic program/plan stack record."
+  stack_rn:
+    description: "Window rank ordering active plans per student/term (stack_rn = 1 is primary plan)."
+    glossary_terms: ["higher_ed_business_glossary.official_census_headcount"]
+  stack_status_code:
+    description: "Status of the student's program/plan stack (ACTV, COMP, DISC)."
+  stage_code:
+    description: "Admissions funnel stage code (PROSPECT, APPLIED, ADMITTED, CONFIRMED, MATRICULATED)."
+    glossary_terms: ["higher_ed_business_glossary.admissions_funnel_yield"]
+  start_date:
+    description: "Inclusive start date of an academic term, appointment, or coverage interval."
+  state_campus_code:
+    description: "State higher-ed agency campus code for SLDS reporting."
+  state_program_code:
+    description: "State higher-ed agency program/degree code for SLDS reporting."
+  state_slds_residency_code:
+    description: "Standardized State SLDS residency code (R=Resident, N=Non-Resident, E=Reciprocity, F=Foreign, M=Military, U=Unknown)."
+  stratum_code:
+    description: "Survey sampling stratum key (e.g., college x career x Pell)."
+    glossary_terms: ["higher_ed_business_glossary.survey_eligibility_cooldown"]
+  student_campus_code:
+    description: "Student home/degree-granting campus code (drives headcount_by_student_campus)."
+    glossary_terms: ["higher_ed_business_glossary.official_census_headcount"]
+  student_campus_name:
+    description: "Display name of the student's home campus."
+  student_type_code:
+    description: "Student classification code (e.g., NEW_FTFT, TRANSFER, CONTINUING, DUAL_HS)."
+    glossary_terms: ["higher_ed_business_glossary.dual_enrolled_student"]
+  subject_code:
+    description: "Academic course subject prefix (e.g., 'CSCI', 'MATH', 'ENGL')."
+  submitted_date:
+    description: "Date a survey response or external report was submitted."
+  subplan_code:
+    description: "Academic subplan / concentration / track code within plan_code."
+  subplan_title:
+    description: "Display title of the academic subplan or concentration."
+  suppression_status:
+    description: "FERPA small-cell masking status ('VISIBLE', 'PRIMARY_SUPPRESSED', or 'COMPLEMENTARY_SUPPRESSED')."
+    glossary_terms: ["higher_ed_business_glossary.small_cell_suppression"]
+    tags: ["FERPA.T2_Deidentified_Suppressed", "Sensitivity.L2_Internal"]
+  survsect:
+    description: "NCES IPEDS Data Collection System (DCS) survey section code (e.g., 'EF1')."
+  tenure_status_code:
+    description: "Faculty tenure status code."
+  term_census_date:
+    description: "Term-level 10th-day census freeze date."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]
+  term_code:
+    description: "Authoritative 5-character academic term key (YYYY1=Spring, YYYY2=Summer, YYYY3=Fall)."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]
+  term_day_number:
+    description: "1-based day index within the academic term from term_start_date."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]
+  term_desc:
+    description: "Human-readable term label (e.g., 'Fall 2025')."
+  term_gpa:
+    description: "Grade point average earned during the single term."
+  term_phase_code:
+    description: "Operational calendar phase for calendar_date (PRE_TERM, ADD_DROP, CENSUS, POST_CENSUS, FINALS, BREAK)."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]
+  term_season_code:
+    description: "Single-digit season suffix of term_code ('1'=Spring, '2'=Summer, '3'=Fall)."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]
+  term_seq:
+    description: "Monotonic chronological integer ordering all terms (Spring/Summer/Fall)."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]
+  term_start_date:
+    description: "First day of classes for the academic term."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]
+  term_withdrawal_reason_code:
+    description: "Reason code for complete term withdrawal."
+  term_withdrawn_at:
+    description: "UTC timestamp of complete term withdrawal."
+  term_withdrawn_by:
+    description: "Registrar or advisor user identifier recording term withdrawal."
+  test_score_quintile:
+    description: "Banded ACT/SAT admissions test-score quintile (1-5) for NCES ACTS cohort."
+    glossary_terms: ["higher_ed_business_glossary.acts_six_year_cohort"]
+  total_activity_time:
+    description: "Cumulative Canvas LMS course engagement seconds reported by REST v1 API."
+  total_attempted_credits:
+    description: "Sum of attempted credits across census-enrolled student term records."
+    glossary_terms: ["higher_ed_business_glossary.student_credit_hours"]
+  total_ug_headcount:
+    description: "CDS Section B total undergraduate degree-seeking headcount."
+    glossary_terms: ["higher_ed_business_glossary.official_census_headcount"]
+  transfer_credit_id:
+    description: "Primary key for an accepted external transfer credit articulation row."
+  transfer_grade:
+    description: "Grade earned at the sending institution for accepted transfer credit."
+  tuition_rate_tier:
+    description: "Tuition pricing tier (e.g., UG_STD, UG_ENG_DIFF, GR_PRO)."
+    glossary_terms: ["higher_ed_business_glossary.net_tuition_revenue"]
+  two_year_four_year:
+    description: "Sector classification ('2-year' or '4-year') of external institution in NSC StudentTracker."
+  unduplicated_headcount:
+    description: "Unduplicated count of distinct canonical_person_id in the census control cell."
+    glossary_terms: ["higher_ed_business_glossary.official_census_headcount"]
+    tags: ["FERPA.T2_Deidentified_Suppressed", "Sensitivity.L1_Public"]
+  unfunded_institutional_discount:
+    description: "Institutional aid and tuition waivers funded from UNRESTRICTED_OP operating budgets (reduces gross tuition to NTR)."
+    glossary_terms: ["higher_ed_business_glossary.net_tuition_revenue", "higher_ed_business_glossary.institutional_discount_rate"]
+    tags: ["FERPA.T1_Non_FERPA", "Sensitivity.L2_Internal"]
+  unitid:
+    description: "Federal NCES IPEDS 6-digit Unit ID."
+  university_id:
+    description: "Campus public student/directory ID (e.g., U1000001; T3_Directory_Info when opt_out=false)."
+    tags: ["FERPA.T3_Directory_Info", "Sensitivity.L3_Confidential"]
+  updated_at:
+    description: "UTC timestamp when the record was last modified."
+  updated_by:
+    description: "User or system identifier that last modified the record."
+  utm_source:
+    description: "Admissions CRM recruitment campaign attribution source."
+  var_value:
+    description: "Formatted numeric or categorical value in IPEDS DCS key-value upload."
+  veteran_status_code:
+    description: "Military/veteran classification code used for federal/state benefit reporting."
+    tags: ["FERPA.T4_FERPA_Record", "Sensitivity.L3_Confidential"]
+  visa_type:
+    description: "Non-immigrant visa classification (e.g., F1, J1) for international student reporting."
+    tags: ["FERPA.T4_FERPA_Record", "Sensitivity.L3_Confidential"]
+  waitlist_capacity:
+    description: "Maximum waitlist seats allowed for the scheduled section."
+  wave_seq:
+    description: "Survey outreach wave number (1=Initial, 2=Reminder 1, 3=Final)."
+    glossary_terms: ["higher_ed_business_glossary.survey_eligibility_cooldown"]
+  withdrawal_deadline:
+    description: "Last date to withdraw from a course with a 'W' grade."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]
+  withdrawn_at:
+    description: "UTC timestamp when a registration was withdrawn."
+  workflow_bin:
+    description: "Technolutions Slate admissions review workflow bin."
+  year:
+    description: "Four-digit reporting year integer in xw_term_year."
+  year_label:
+    description: "Formatted reporting year label in xw_term_year."
+  year_type_code:
+    description: "Reporting calendar axis (ACAD, FINAID, IPEDS, STATE)."
+  yield_rate_pct:
+    description: "CDS Section C admissions yield percentage: (cds_c1_enrolled / cds_c1_admitted) * 100."
+    glossary_terms: ["higher_ed_business_glossary.admissions_funnel_yield"]
+  # Supplemental raw_external & dbt helper columns
+  late_flag:
+    description: "Boolean flag indicating Canvas LMS assignment submission occurred after the due date."
+  submission_id:
+    description: "Canvas LMS assignment submission identifier."
+  subsequent_opeid:
+    description: "OPEID of the subsequent external institution in NSC StudentTracker 3.0."
+  degree_title:
+    description: "External degree credential title reported by NSC StudentTracker 3.0."
