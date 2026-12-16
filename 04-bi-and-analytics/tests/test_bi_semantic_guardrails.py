@@ -235,6 +235,42 @@ def test_prod_compose_has_no_mutable_main_or_latest_tags() -> None:
         assert not img.endswith((":main", ":latest")), f"Mutable image tag in prod compose {svc_name}: {img}"
 
 
+def test_prod_compose_exposes_only_caddy_ingress_ports() -> None:
+    import yaml
+
+    compose = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
+    services_with_ports = {
+        name: svc.get("ports")
+        for name, svc in compose.get("services", {}).items()
+        if svc.get("ports")
+    }
+    assert list(services_with_ports.keys()) == ["caddy"], (
+        f"Only caddy may bind host ports in zero-trust prod compose; found {services_with_ports}"
+    )
+    assert services_with_ports["caddy"] == ["80:80", "443:443"]
+
+    caddyfile = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
+    assert "request_header -X-Eduoss-Role" in caddyfile
+    assert "forward_auth oauth2-proxy:4180" in caddyfile
+    for route in ("/eduai/*", "/dagster/*", "/superset/*", "/helpdesk/*", "/governance/*"):
+        assert route in caddyfile
+
+
+def test_eduai_resolves_oidc_groups_to_rbac_role() -> None:
+    import sys
+
+    sys.path.insert(0, str(REPO_ROOT / "04-bi-and-analytics/ai_assistant"))
+    import web_app  # type: ignore[import-not-found]
+
+    class FakeReq(web_app.AssistantHandler):
+        def __init__(self, headers: dict[str, str]) -> None:
+            self.headers = headers  # type: ignore[assignment]
+
+    assert FakeReq({"X-Auth-Request-Groups": "campus-all, eduoss-dean-eng"})._resolve_role() == "dean_eng_user"
+    assert FakeReq({"X-Auth-Request-Groups": "eduoss-ir-analyst"})._resolve_role() == "ir_analyst_user"
+    assert FakeReq({"X-Auth-Request-Groups": "unmapped-group", "X-Eduoss-Role": "dean_arts_user"})._resolve_role() == "dean_arts_user"
+
+
 def test_eduai_escalate_routes_to_frappe_and_superset(monkeypatch: object) -> None:
     import io
     import sys

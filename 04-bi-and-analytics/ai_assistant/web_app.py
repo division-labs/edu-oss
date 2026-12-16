@@ -35,6 +35,12 @@ AUDIT_MAX_ARCHIVES = int(os.getenv("EDUOSS_AUDIT_MAX_ARCHIVES", "20"))
 LEDGER_LOCK = threading.Lock()
 ALLOWED_ROLES = {"provost_user", "dean_eng_user", "dean_arts_user", "ir_analyst_user"}
 DEFAULT_ROLE = os.getenv("IR_AI_ROLE", "provost_user")
+OIDC_GROUP_ROLE_MAP: dict[str, str] = {
+    "eduoss-provost": "provost_user",
+    "eduoss-ir-analyst": "ir_analyst_user",
+    "eduoss-dean-eng": "dean_eng_user",
+    "eduoss-dean-arts": "dean_arts_user",
+}
 
 DEFAULT_STARTERS = [
     "How many students and credit hours did we have by campus in Fall 2025?",
@@ -644,7 +650,12 @@ class AssistantHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _resolve_role(self) -> str:
-        # Role is enforced server-side from IdP/proxy header or server config, never user-selectable.
+        # Role is enforced server-side from verified IdP/proxy assertions or server config, never user-selectable.
+        groups_hdr = self.headers.get("X-Auth-Request-Groups", "").strip()
+        if groups_hdr:
+            for grp in [g.strip().lower() for g in groups_hdr.split(",") if g.strip()]:
+                if grp in OIDC_GROUP_ROLE_MAP:
+                    return OIDC_GROUP_ROLE_MAP[grp]
         hdr_role = self.headers.get("X-Eduoss-Role", "").strip()
         if hdr_role in ALLOWED_ROLES:
             return hdr_role

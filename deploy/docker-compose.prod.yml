@@ -23,11 +23,11 @@ x-common-env: &common_env
   OPENMETADATA_HOST: http://openmetadata-server:8585
   OPENMETADATA_API_URL: http://openmetadata-server:8585/api/v1
   SUPERSET_URL: http://superset:8088
-  SUPERSET_PUBLIC_URL: ${SUPERSET_PUBLIC_URL:-http://127.0.0.1:8088}
+  SUPERSET_PUBLIC_URL: ${SUPERSET_PUBLIC_URL:-https://localhost/superset}
   SUPERSET_USER: ${SUPERSET_USER:-admin}
   SUPERSET_PASSWORD: ${SUPERSET_PASSWORD:-admin}
   FRAPPE_URL: http://frappe-frontend:8080
-  FRAPPE_PUBLIC_URL: ${FRAPPE_PUBLIC_URL:-http://127.0.0.1:8089}
+  FRAPPE_PUBLIC_URL: ${FRAPPE_PUBLIC_URL:-https://localhost/helpdesk}
   FRAPPE_USER: ${FRAPPE_USER:-Administrator}
   FRAPPE_PASSWORD: ${FRAPPE_PASSWORD:-admin}
   DAGSTER_URL: http://dagster-webserver:3000
@@ -66,8 +66,6 @@ services:
       - autovacuum_vacuum_scale_factor=0.05
       - -c
       - autovacuum_analyze_scale_factor=0.02
-    ports:
-      - "${SIS_POSTGRES_PORT:-5432}:5432"
     volumes:
       - sis_postgres_data:/var/lib/postgresql/data
       - ../01-oltp-olap-and-dba/sql/init_sis_oltp.sql:/docker-entrypoint-initdb.d/01_init_sis_oltp.sql:ro
@@ -96,8 +94,6 @@ services:
       MAX_CLIENT_CONN: 200
       DEFAULT_POOL_SIZE: 25
       AUTH_TYPE: scram-sha-256
-    ports:
-      - "6432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U ${SIS_POSTGRES_USER:-sis_admin}"]
       interval: 10s
@@ -114,9 +110,6 @@ services:
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-change_me_local_minio}
-    ports:
-      - "9000:9000"
-      - "9001:9001"
     volumes:
       - minio_data:/data
     networks:
@@ -187,8 +180,6 @@ services:
       SEARCH_TYPE: opensearch
       ELASTICSEARCH_HOST: openmetadata-elasticsearch
       ELASTICSEARCH_PORT: 9200
-    ports:
-      - "8585:8585"
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8585/api/v1/system/version >/dev/null || exit 1"]
       interval: 15s
@@ -202,8 +193,6 @@ services:
     image: redis:7-alpine
     restart: unless-stopped
     logging: *default_logging
-    ports:
-      - "6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -228,8 +217,6 @@ services:
       SUPERSET_LOAD_EXAMPLES: "no"
       REDIS_HOST: superset-redis
       REDIS_PORT: 6379
-    ports:
-      - "8088:8088"
     volumes:
       - ../04-bi-and-analytics/superset/superset_config.py:/app/pythonpath/superset_config.py:ro
       - ../data:/app/data:ro
@@ -427,8 +414,6 @@ services:
     volumes:
       - frappe_sites:/home/frappe/frappe-bench/sites
       - frappe_logs:/home/frappe/frappe-bench/logs
-    ports:
-      - "8089:8080"
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/api/method/ping >/dev/null || exit 1"]
       interval: 15s
@@ -456,8 +441,6 @@ services:
         required: false
     environment:
       <<: *common_env
-    ports:
-      - "3000:3000"
     volumes:
       - ../data:/app/data:rw
       - dagster_home:/app/.dagster
@@ -517,8 +500,6 @@ services:
       <<: *common_env
       IR_AI_HOST: 0.0.0.0
       IR_AI_PORT: "8502"
-    ports:
-      - "8502:8502"
     volumes:
       - ../data:/app/data:ro
       - ../data/exports:/app/data/exports:rw
@@ -530,13 +511,63 @@ services:
     networks:
       - eduoss_internal
 
+  oauth2-proxy:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.8.1
+    restart: unless-stopped
+    logging: *default_logging
+    environment:
+      OAUTH2_PROXY_PROVIDER: oidc
+      OAUTH2_PROXY_OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-https://idp.eduoss.local/realms/eduoss}
+      OAUTH2_PROXY_CLIENT_ID: ${OIDC_CLIENT_ID:-eduoss-portal}
+      OAUTH2_PROXY_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-change_me_oidc_client_secret}
+      OAUTH2_PROXY_COOKIE_SECRET: ${OAUTH2_PROXY_COOKIE_SECRET:-Y2hhbmdlX21lXzMyX2J5dGVfY29va2llX3NlY3JldCE=}
+      OAUTH2_PROXY_EMAIL_DOMAINS: ${OIDC_ALLOWED_DOMAINS:-*}
+      OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
+      OAUTH2_PROXY_UPSTREAMS: static://202
+      OAUTH2_PROXY_SET_XAUTHREQUEST: "true"
+      OAUTH2_PROXY_PASS_ACCESS_TOKEN: "false"
+      OAUTH2_PROXY_SKIP_PROVIDER_BUTTON: "true"
+    healthcheck:
+      test: ["CMD", "/bin/oauth2-proxy", "--version"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      - eduoss_internal
+
+  caddy:
+    image: caddy:2.9.1-alpine
+    restart: unless-stopped
+    logging: *default_logging
+    depends_on:
+      eduai:
+        condition: service_healthy
+      oauth2-proxy:
+        condition: service_started
+    environment:
+      EDUOSS_SITE_ADDRESS: ${EDUOSS_SITE_ADDRESS:-:443}
+      EDUOSS_TLS_MODE: ${EDUOSS_TLS_MODE:-internal}
+      EDUOSS_ACME_EMAIL: ${EDUOSS_ACME_EMAIL:-admin@eduoss.local}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- --no-check-certificate https://127.0.0.1/caddy-healthz >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - eduoss_internal
+
   ollama:
     image: ollama/ollama:0.6.8
     profiles: ["gpu"]
     restart: unless-stopped
     logging: *default_logging
-    ports:
-      - "11434:11434"
     volumes:
       - ollama_models:/root/.ollama
     healthcheck:
@@ -558,6 +589,8 @@ volumes:
   frappe_logs:
   dagster_home:
   ollama_models:
+  caddy_data:
+  caddy_config:
 
 networks:
   eduoss_internal:
