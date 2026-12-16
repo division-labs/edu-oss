@@ -64,19 +64,16 @@ def university_analytics_dbt_assets(
 def gold_marts_to_minio_parquet(context: AssetExecutionContext) -> str:
     """Export Gold marts from DuckDB to MinIO lakehouse-gold as Zstd Parquet."""
     import io
+    import sys
 
     import pyarrow as pa
     import pyarrow.parquet as pq
-    from minio import Minio
+
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    from runtime_secrets import get_minio_client
 
     duckdb_path = _duckdb_path()
-    endpoint = os.getenv("MINIO_ENDPOINT", "http://localhost:9000").replace("http://", "").replace("https://", "")
-    client = Minio(
-        endpoint,
-        access_key=os.getenv("MINIO_ROOT_USER", "minioadmin"),
-        secret_key=os.getenv("MINIO_ROOT_PASSWORD", "change_me_local_minio"),
-        secure=False,
-    )
+    client = get_minio_client("gold-writer")
     bucket = os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold")
     if not client.bucket_exists(bucket):
         client.make_bucket(bucket)
@@ -173,7 +170,10 @@ def openmetadata_governance_sync(context: AssetExecutionContext) -> str:
 )
 def phase6_statutory_and_sem_exports(context: AssetExecutionContext) -> str:
     """Generate State SLDS, SEM 5-yr forecast, NSC ST3 exchange, and Evidence-as-Code, then archive to MinIO."""
-    from minio import Minio
+    import sys
+
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    from runtime_secrets import get_minio_client
 
     slds_mod = runpy.run_path(str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "state_slds" / "state_slds_export.py"))
     sem_mod = runpy.run_path(str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "sem_forecast" / "sem_cohort_forecast.py"))
@@ -186,13 +186,7 @@ def phase6_statutory_and_sem_exports(context: AssetExecutionContext) -> str:
     nsc_aud = nsc_mod["validate_nsc_return_file"]()
     acc_mod["main"]()
 
-    endpoint = os.getenv("MINIO_ENDPOINT", "http://localhost:9000").replace("http://", "").replace("https://", "")
-    client = Minio(
-        endpoint,
-        access_key=os.getenv("MINIO_ROOT_USER", "minioadmin"),
-        secret_key=os.getenv("MINIO_ROOT_PASSWORD", "change_me_local_minio"),
-        secure=False,
-    )
+    client = get_minio_client("gold-writer")
     bucket = os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold")
     for fpath in (psv_path, sem_path, nsc_req, nsc_aud):
         client.fput_object(bucket, f"compliance/{fpath.name}", str(fpath))

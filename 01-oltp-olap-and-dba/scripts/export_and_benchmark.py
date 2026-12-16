@@ -6,37 +6,29 @@ from __future__ import annotations
 import io
 import os
 import statistics
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import duckdb
 import psycopg2
 import pyarrow as pa
 import pyarrow.parquet as pq
 from dotenv import load_dotenv
-from minio import Minio
 
 load_dotenv()
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+from runtime_secrets import get_minio_client, get_minio_credentials, get_pg_connect_kwargs
+
 
 def pg_conn(port: int | None = None) -> psycopg2.extensions.connection:
-    return psycopg2.connect(
-        host=os.getenv("SIS_POSTGRES_HOST", "localhost"),
-        port=port or int(os.getenv("SIS_POSTGRES_PORT", "5432")),
-        dbname=os.getenv("SIS_POSTGRES_DB", "sis_oltp"),
-        user=os.getenv("SIS_POSTGRES_USER", "sis_admin"),
-        password=os.getenv("SIS_POSTGRES_PASSWORD", "change_me_local_oltp"),
-    )
+    return psycopg2.connect(**get_pg_connect_kwargs(port=port))
 
 
 def export_parquet_to_minio() -> dict[str, float]:
-    endpoint = os.getenv("MINIO_ENDPOINT", "http://localhost:9000").replace("http://", "").replace("https://", "")
-    client = Minio(
-        endpoint,
-        access_key=os.getenv("MINIO_ROOT_USER", "minioadmin"),
-        secret_key=os.getenv("MINIO_ROOT_PASSWORD", "change_me_local_minio"),
-        secure=False,
-    )
+    client = get_minio_client("bronze-writer")
     bucket = os.getenv("MINIO_BUCKET_BRONZE", "lakehouse-bronze")
     if not client.bucket_exists(bucket):
         client.make_bucket(bucket)
@@ -149,13 +141,16 @@ def benchmark_workload_b() -> dict[str, object]:
     finally:
         conn.close()
 
-    endpoint = os.getenv("MINIO_ENDPOINT", "http://localhost:9000").replace("http://", "").replace("https://", "")
+    raw_ep = os.getenv("MINIO_ENDPOINT", "http://localhost:9000")
+    use_ssl = "true" if raw_ep.startswith("https://") else "false"
+    endpoint = raw_ep.replace("http://", "").replace("https://", "").rstrip("/")
+    ak, sk = get_minio_credentials("bronze-writer")
     duck = duckdb.connect()
     duck.execute("INSTALL httpfs; LOAD httpfs;")
     duck.execute(f"SET s3_endpoint='{endpoint}';")
-    duck.execute(f"SET s3_access_key_id='{os.getenv('MINIO_ROOT_USER', 'minioadmin')}';")
-    duck.execute(f"SET s3_secret_access_key='{os.getenv('MINIO_ROOT_PASSWORD', 'change_me_local_minio')}';")
-    duck.execute("SET s3_use_ssl=false; SET s3_url_style='path';")
+    duck.execute(f"SET s3_access_key_id='{ak}';")
+    duck.execute(f"SET s3_secret_access_key='{sk}';")
+    duck.execute(f"SET s3_use_ssl={use_ssl}; SET s3_url_style='path';")
 
     bucket = os.getenv("MINIO_BUCKET_BRONZE", "lakehouse-bronze")
     olap_sql = f"""

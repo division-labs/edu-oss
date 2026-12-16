@@ -67,13 +67,12 @@ TABLE_COLUMN_HINTS: dict[str, dict[str, dict[str, str]]] = {
 
 
 def extract_table(table_name: str) -> Iterator[list[dict[str, object]]]:
-    conn = psycopg2.connect(
-        host=os.getenv("SIS_POSTGRES_HOST", "localhost"),
-        port=int(os.getenv("SIS_POSTGRES_PORT", "5432")),
-        dbname=os.getenv("SIS_POSTGRES_DB", "sis_oltp"),
-        user=os.getenv("SIS_POSTGRES_USER", "sis_admin"),
-        password=os.getenv("SIS_POSTGRES_PASSWORD", "change_me_local_oltp"),
-    )
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+    from runtime_secrets import get_pg_connect_kwargs
+
+    conn = psycopg2.connect(**get_pg_connect_kwargs())
     try:
         with conn.cursor(name=f"cur_{table_name}") as cur:
             cur.itersize = 10_000
