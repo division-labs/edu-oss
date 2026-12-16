@@ -199,9 +199,38 @@ def phase6_statutory_and_sem_exports(context: AssetExecutionContext) -> str:
     return "phase6_archived"
 
 
+@asset(
+    group_name="data_governance",
+)
+def quarterly_compliance_audit_report(context: AssetExecutionContext) -> str:
+    """Generate quarterly FERPA, pg_roles/pgaudit, Sandbox, and EduAI compliance artifacts."""
+    import sys
+
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    from runtime_secrets import get_minio_client
+
+    audit_mod = runpy.run_path(str(REPO_ROOT / "scripts" / "compliance_audit_report.py"))
+    json_path, md_path, report = audit_mod["generate_compliance_report"]()
+    context.log.info(f"Generated compliance audit artifacts: {md_path.name}, {json_path.name}")
+    try:
+        client = get_minio_client("gold-writer")
+        bucket = os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold")
+        if client.bucket_exists(bucket):
+            for fpath in (json_path, md_path):
+                client.fput_object(bucket, f"compliance/audits/{fpath.name}", str(fpath))
+    except Exception as exc:  # noqa: BLE001
+        context.log.warning(f"MinIO archival of compliance audit skipped ({exc}).")
+    return f"audit_generated:{report['eduai_audit_summary']['total_entries']}"
+
+
 full_elt_job = define_asset_job(
     name="eduoss_daily_elt_job",
-    selection=AssetSelection.all(),
+    selection=AssetSelection.all() - AssetSelection.assets(quarterly_compliance_audit_report),
+)
+
+quarterly_compliance_job = define_asset_job(
+    name="eduoss_quarterly_compliance_job",
+    selection=AssetSelection.assets(quarterly_compliance_audit_report),
 )
 
 # Staggered overnight schedule: runs at 03:30 AM local after PowerFAIDS/COD (02:30-03:00 AM),
@@ -219,6 +248,13 @@ monthly_nsc_cohort_schedule = ScheduleDefinition(
     name="monthly_nsc_cohort_schedule",
     job=full_elt_job,
     cron_schedule="0 5 1 * *",
+    execution_timezone="America/New_York",
+)
+
+quarterly_compliance_schedule = ScheduleDefinition(
+    name="quarterly_compliance_schedule",
+    job=quarterly_compliance_job,
+    cron_schedule="0 6 1 1,4,7,10 *",
     execution_timezone="America/New_York",
 )
 
@@ -366,9 +402,10 @@ defs = Definitions(
         bi_duckdb_snapshot,
         openmetadata_governance_sync,
         phase6_statutory_and_sem_exports,
+        quarterly_compliance_audit_report,
     ],
-    jobs=[full_elt_job],
-    schedules=[daily_elt_schedule, monthly_nsc_cohort_schedule],
+    jobs=[full_elt_job, quarterly_compliance_job],
+    schedules=[daily_elt_schedule, monthly_nsc_cohort_schedule, quarterly_compliance_schedule],
     sensors=[academic_calendar_milestone_sensor, elt_failure_alert_sensor, frappe_quarantine_triage_sensor],
     resources={"dbt": DbtCliResource(project_dir=os.fspath(DBT_PROJECT_DIR), dbt_executable=_DBT_EXECUTABLE)},
 )
