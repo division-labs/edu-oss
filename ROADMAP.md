@@ -62,9 +62,9 @@ M0.2.1 (Docker Runtime) ──► M0.2.2 (Zero-Trust, OIDC & BI Filter) ──�
 
 **Goal:** Every service runs cleanly inside one portable, reproducible Docker Compose stack on any Linux/macOS host with persistent volumes, healthchecks, and zero host `.venv` background processes.
 
-### `M0.2.1-01` — Build `deploy/Dockerfile` (Python Runtime for Dagster & EduAI)
+### `M0.2.1-01` — Build `deploy/Dockerfile` (Python Runtime for Dagster & EduAI) *(Completed — [#1](https://github.com/division-labs/edu-oss/issues/1))*
 - **Labels:** `milestone:v0.2`, `area:docker`, `priority:P1`, `enhancement`
-- **Scope:** Package Python 3.12, `uv`, [`pyproject.toml`](./pyproject.toml) extras, `dbt-duckdb`, and repository code into a multi-entrypoint image (`dagster-webserver`, `dagster-daemon`, `eduai`).
+- **Scope:** Packaged Python 3.12, `uv`, [`pyproject.toml`](./pyproject.toml) extras, `dbt-duckdb`, pre-parsed dbt `manifest.json`, `.dockerignore`, and repository code into [`deploy/Dockerfile`](./deploy/Dockerfile) + [`deploy/entrypoint.sh`](./deploy/entrypoint.sh) (`dagster-webserver`, `dagster-daemon`, `eduai` with `IR_AI_HOST` binding).
 - **Acceptance Criteria:**
   - `docker compose` runs `dagster-webserver` (`:3000`), `dagster-daemon` (executing `daily_overnight_elt_schedule` and sensors automatically), and [`04-bi-and-analytics/ai_assistant/web_app.py`](./04-bi-and-analytics/ai_assistant/web_app.py) (`:8502`) without host Python setup.
 
