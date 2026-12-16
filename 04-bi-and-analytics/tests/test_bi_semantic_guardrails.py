@@ -144,6 +144,22 @@ def test_eduai_role_scoped_ledger_and_audit(tmp_path: Path, monkeypatch: object)
     ok_bad, _ = web_app.verify_audit_chain(audit)
     assert ok_bad is False
 
+    # Legacy pre-chain lines anchor the first signed entry via raw line SHA-256
+    legacy_audit = tmp_path / "legacy_audit.jsonl"
+    legacy_ledger = tmp_path / "legacy_ledger.jsonl"
+    monkeypatch.setattr(web_app, "LEDGER_PATH", legacy_ledger)  # type: ignore[attr-defined]
+    monkeypatch.setattr(web_app, "AUDIT_PATH", legacy_audit)  # type: ignore[attr-defined]
+    legacy_audit.write_text('{"role":"provost_user","question":"legacy","status":"ok"}\n', encoding="utf-8")
+    web_app._append_ledger({"role": "provost_user", "question": "signed_after_legacy", "status": "ok"})
+    ok_legacy, cnt_legacy = web_app.verify_audit_chain(legacy_audit)
+    assert ok_legacy is True and cnt_legacy == 2
+    legacy_audit.write_text(
+        legacy_audit.read_text(encoding="utf-8").replace('"legacy"', '"altered"'),
+        encoding="utf-8",
+    )
+    ok_legacy_bad, _ = web_app.verify_audit_chain(legacy_audit)
+    assert ok_legacy_bad is False
+
 
 def test_eduai_dynamic_manifest_sensitivity_parity(tmp_path: Path) -> None:
     import runpy
