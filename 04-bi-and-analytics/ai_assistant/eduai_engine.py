@@ -370,6 +370,33 @@ def _preflight_question_check(
         raise ValueError(f"Role '{role}' is not authorized to query Finance/NTR datasets.")
 
 
+def resolve_ollama_model(requested_model: str, ollama_url: str = OLLAMA_URL) -> str:
+    r"""Resolve an installed Ollama tag matching `requested_model` (e.g., gemma4:26b -> gemma4:26b-a4b-it-q8_0)."""
+    try:
+        tags_resp = requests.get(f"{ollama_url}/api/tags", timeout=5)
+        if not tags_resp.ok:
+            return requested_model
+        installed = [
+            str(m["name"])
+            for m in tags_resp.json().get("models", [])
+            if m.get("name") and "embedding" not in str(m["name"]).lower()
+        ]
+    except (requests.RequestException, ValueError, KeyError):
+        return requested_model
+
+    if not installed or requested_model in installed:
+        return requested_model
+    prefix = requested_model.split("-", maxsplit=1)[0].lower()
+    for cand in installed:
+        if cand.lower().startswith(prefix):
+            return cand
+    base_family = requested_model.split(":", maxsplit=1)[0].lower()
+    for cand in installed:
+        if cand.lower().startswith(f"{base_family}:"):
+            return cand
+    return requested_model
+
+
 def generate_and_run_text_to_sql(
     question: str,
     role: str = "provost_user",
@@ -388,17 +415,27 @@ def generate_and_run_text_to_sql(
         "4. Never invent columns not present in the schema.\n\n"
         f"{metadata_ctx}\n\nQuestion: {question}\nSQL:"
     )
+    active_model = model
     try:
         resp = requests.post(
             f"{OLLAMA_URL}/api/generate",
-            json={"model": model, "prompt": prompt, "stream": False, "options": {"temperature": 0.0}},
+            json={"model": active_model, "prompt": prompt, "stream": False, "options": {"temperature": 0.0}},
             timeout=120,
         )
+        if resp.status_code == 404:
+            fallback = resolve_ollama_model(active_model, OLLAMA_URL)
+            if fallback != active_model:
+                active_model = fallback
+                resp = requests.post(
+                    f"{OLLAMA_URL}/api/generate",
+                    json={"model": active_model, "prompt": prompt, "stream": False, "options": {"temperature": 0.0}},
+                    timeout=120,
+                )
         resp.raise_for_status()
     except requests.RequestException as exc:
         raise requests.RequestException(
-            f"Local Ollama unavailable or model '{model}' not pulled at {OLLAMA_URL}. "
-            f"Start Ollama and run 'ollama pull {model}'. ({exc})"
+            f"Local Ollama unavailable or model '{active_model}' not pulled at {OLLAMA_URL}. "
+            f"Start Ollama and run 'ollama pull {active_model}'. ({exc})"
         ) from exc
     raw_sql = str(resp.json().get("response", "")).strip()
     raw_sql = re.sub(r"^```(?:sql)?\s*|\s*```$", "", raw_sql, flags=re.IGNORECASE).strip()
@@ -414,7 +451,7 @@ def generate_and_run_text_to_sql(
         finally:
             con.close()
 
-    return {"role": role, "model": model, "sql": raw_sql, "row_count": len(result_rows), "preview": result_rows[:5]}
+    return {"role": role, "model": active_model, "sql": raw_sql, "row_count": len(result_rows), "preview": result_rows[:5]}
 
 
 def classify_helpdesk_ticket(
