@@ -187,7 +187,9 @@ if [[ "$MODE" == "full" ]]; then
   docker exec eduoss-superset superset db upgrade >/dev/null 2>&1
   docker exec eduoss-superset superset fab create-admin --username admin --firstname Admin --lastname User --email admin@eduoss.local --password admin >/dev/null 2>&1 || true
   docker exec eduoss-superset superset init >/dev/null 2>&1
-  docker exec -u 0 eduoss-superset pip install --no-cache-dir duckdb-engine >/dev/null 2>&1
+  if ! docker exec eduoss-superset python -c "import duckdb_engine" >/dev/null 2>&1; then
+    docker exec -u 0 eduoss-superset pip install --no-cache-dir duckdb==1.5.6 duckdb-engine==0.17.0 >/dev/null 2>&1
+  fi
   .venv/bin/python 04-bi-and-analytics/superset/bootstrap_superset.py
   .venv/bin/python 03-data-governance/scripts/load_openmetadata_governance.py
 
