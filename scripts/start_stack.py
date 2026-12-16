@@ -212,6 +212,84 @@ def ensure_openmetadata_search_index(env_map: dict[str, str], om_url: str = "htt
     return False
 
 
+def ensure_superset_bootstrapped(
+    env_map: dict[str, str],
+    superset_url: str = "http://127.0.0.1:8088",
+    repo_root: Path = REPO_ROOT,
+) -> bool:
+    """Bootstrap Superset admin, duckdb_engine, dashboard, and RLS users if superset.db is empty."""
+    user = env_map.get("SUPERSET_USER", "admin")
+    password = env_map.get("SUPERSET_PASSWORD", "admin")
+    login_ok = False
+    try:
+        resp = requests.post(
+            f"{superset_url}/api/v1/security/login",
+            json={"username": user, "password": password, "provider": "db", "refresh": True},
+            timeout=10,
+        )
+        login_ok = resp.ok and bool(resp.json().get("access_token"))
+    except (requests.RequestException, ValueError):
+        login_ok = False
+
+    drv = subprocess.run(
+        ["docker", "exec", "eduoss-superset", "python", "-c", "import duckdb_engine"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    if login_ok and drv.returncode == 0:
+        return False
+
+    subprocess.run(
+        ["docker", "exec", "eduoss-superset", "superset", "db", "upgrade"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=True,
+    )
+    subprocess.run(
+        [
+            "docker",
+            "exec",
+            "eduoss-superset",
+            "superset",
+            "fab",
+            "create-admin",
+            "--username",
+            user,
+            "--firstname",
+            "Admin",
+            "--lastname",
+            "User",
+            "--email",
+            "admin@eduoss.local",
+            "--password",
+            password,
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    subprocess.run(
+        ["docker", "exec", "eduoss-superset", "superset", "init"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=True,
+    )
+    if drv.returncode != 0:
+        subprocess.run(
+            ["docker", "exec", "-u", "0", "eduoss-superset", "pip", "install", "--no-cache-dir", "duckdb==1.5.6", "duckdb-engine==0.17.0"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        )
+    subprocess.run(
+        [str(repo_root / ".venv" / "bin" / "python"), "04-bi-and-analytics/superset/bootstrap_superset.py"],
+        cwd=repo_root,
+        check=True,
+    )
+    return True
+
+
 def _build_host_env(env_map: dict[str, str], repo_root: Path = REPO_ROOT) -> dict[str, str]:
     merged = {**os.environ, **env_map}
     raw_dagster = merged.get("DAGSTER_HOME", "").strip()
@@ -297,6 +375,8 @@ def start_stack(mode: str = "full", repo_root: Path = REPO_ROOT) -> None:
         if ensure_openmetadata_search_index(env_map):
             print("    Reindexed OpenMetadata OpenSearch catalog from preserved MySQL state.")
         wait_for_http("http://127.0.0.1:8088/health", "Apache Superset", timeout_s=90)
+        if ensure_superset_bootstrapped(env_map, repo_root=repo_root):
+            print("    Bootstrapped Apache Superset admin, duckdb_engine, RLS personas, and 14 charts.")
         wait_for_http("http://127.0.0.1:8089/api/method/ping", "Frappe Helpdesk", timeout_s=150)
 
     print("==> Starting Dagster (:3000) & EduAI (:8502)...")

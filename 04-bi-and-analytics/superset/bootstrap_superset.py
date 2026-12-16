@@ -1114,10 +1114,145 @@ def main() -> None:
         time.sleep(0.05)
         client.ensure_saved_query(sq_label, db_id, sq_schema, sq_sql, sq_desc)
 
+    rls_summary = ensure_rls_personas(client, datasets, dash_id=dash_id)
     print(
         f"Superset bootstrapped: db_id={db_id}, datasets={len(datasets)}, "
-        f"charts={len(all_chart_ids)}, saved_queries={len(saved_queries)}, dashboard_id={dash_id}"
+        f"charts={len(all_chart_ids)}, saved_queries={len(saved_queries)}, "
+        f"dashboard_id={dash_id}, rls={rls_summary}"
     )
+
+
+def ensure_rls_personas(
+    client: SupersetClient,
+    datasets: dict[str, int],
+    dash_id: int | None = None,
+) -> dict[str, int]:
+    """Seed EduOSS_Provost / EduOSS_Dean_ENG / EduOSS_Dean_ARTS roles, demo users, and RLS filters."""
+    if os.getenv("EDUOSS_ENV", "dev").strip().lower() == "production":
+        return {"roles": 0, "users": 0, "rls_rules": 0}
+
+    roles_resp = client.session.get(f"{client.base_url}/api/v1/security/roles/?q=(page_size:200)", timeout=15)
+    if not roles_resp.ok:
+        return {"roles": 0, "users": 0, "rls_rules": 0}
+    roles_by_name = {r["name"]: int(r["id"]) for r in roles_resp.json().get("result", [])}
+
+    def _role_perm_ids(role_id: int) -> list[int]:
+        pr = client.session.get(f"{client.base_url}/api/v1/security/roles/{role_id}/permissions/", timeout=15)
+        if not pr.ok:
+            return []
+        return [int(p["id"]) for p in pr.json().get("result", [])]
+
+    all_perms: list[dict[str, object]] = []
+    page = 0
+    while True:
+        pr = client.session.get(
+            f"{client.base_url}/api/v1/security/permissions-resources/?q=(page:{page},page_size:100)",
+            timeout=15,
+        ).json()
+        batch = pr.get("result", [])
+        if not batch:
+            break
+        all_perms.extend(batch)
+        if len(all_perms) >= int(pr.get("count", 0) or 0):
+            break
+        page += 1
+    dean_allowed_ids = {
+        str(datasets["sem_enrollment_kpis"]),
+        str(datasets["mart_ipeds_retention"]),
+        str(datasets["mart_course_bottlenecks"]),
+    }
+    dean_ds_perm_ids = [
+        int(p["id"])
+        for p in all_perms
+        if (p.get("permission") or {}).get("name") == "datasource_access"
+        and any(f"(id:{ds_id})" in str((p.get("view_menu") or {}).get("name", "")) for ds_id in dean_allowed_ids)
+    ]
+
+    alpha_perms = _role_perm_ids(roles_by_name["Alpha"]) if "Alpha" in roles_by_name else []
+    gamma_perms = _role_perm_ids(roles_by_name["Gamma"]) if "Gamma" in roles_by_name else []
+
+    role_specs = {
+        "EduOSS_Provost": alpha_perms,
+        "EduOSS_Dean_ENG": sorted(set(gamma_perms + dean_ds_perm_ids)),
+        "EduOSS_Dean_ARTS": sorted(set(gamma_perms + dean_ds_perm_ids)),
+    }
+    for r_name, perm_ids in role_specs.items():
+        if r_name not in roles_by_name:
+            cr = client.session.post(f"{client.base_url}/api/v1/security/roles/", json={"name": r_name}, timeout=15)
+            cr.raise_for_status()
+            roles_by_name[r_name] = int(cr.json()["id"])
+        if perm_ids:
+            client.session.post(
+                f"{client.base_url}/api/v1/security/roles/{roles_by_name[r_name]}/permissions",
+                json={"permission_view_menu_ids": perm_ids},
+                timeout=15,
+            ).raise_for_status()
+
+    users_resp = client.session.get(f"{client.base_url}/api/v1/security/users/?q=(page_size:200)", timeout=15)
+    existing_users = {u["username"]: int(u["id"]) for u in users_resp.json().get("result", [])}
+    persona_users = [
+        ("provost_user", "provost", "Provost", "Office", "provost_user@eduoss.local", "EduOSS_Provost"),
+        ("dean_eng_user", "deaneng", "Dean", "Engineering", "dean_eng_user@eduoss.local", "EduOSS_Dean_ENG"),
+        ("dean_arts_user", "deanarts", "Dean", "Arts", "dean_arts_user@eduoss.local", "EduOSS_Dean_ARTS"),
+    ]
+    for uname, pwd, fn, ln, email, r_name in persona_users:
+        if uname in existing_users:
+            continue
+        ur = client.session.post(
+            f"{client.base_url}/api/v1/security/users/",
+            json={
+                "username": uname,
+                "password": pwd,
+                "first_name": fn,
+                "last_name": ln,
+                "email": email,
+                "active": True,
+                "roles": [roles_by_name[r_name]],
+            },
+            timeout=15,
+        )
+        ur.raise_for_status()
+
+    rls_existing = {
+        r["name"]: int(r["id"])
+        for r in client.session.get(f"{client.base_url}/api/v1/rowlevelsecurity/?q=(page_size:200)", timeout=15)
+        .json()
+        .get("result", [])
+    }
+    rls_specs = [
+        ("RLS_Dean_ENG_Retention", "Scope Engineering Dean to entry_college_code = 'ENG'", datasets["mart_ipeds_retention"], roles_by_name["EduOSS_Dean_ENG"], "entry_college_code = 'ENG'"),
+        ("RLS_Dean_ENG_Bottlenecks", "Scope Engineering Dean to college_code = 'ENG'", datasets["mart_course_bottlenecks"], roles_by_name["EduOSS_Dean_ENG"], "college_code = 'ENG'"),
+        ("RLS_Dean_ARTS_Retention", "Scope Arts Dean to entry_college_code = 'ARTS'", datasets["mart_ipeds_retention"], roles_by_name["EduOSS_Dean_ARTS"], "entry_college_code = 'ARTS'"),
+        ("RLS_Dean_ARTS_Bottlenecks", "Scope Arts Dean to college_code = 'ARTS'", datasets["mart_course_bottlenecks"], roles_by_name["EduOSS_Dean_ARTS"], "college_code = 'ARTS'"),
+    ]
+    for name, desc, tbl_id, role_id, clause in rls_specs:
+        payload = {
+            "name": name,
+            "description": desc,
+            "filter_type": "Regular",
+            "tables": [tbl_id],
+            "roles": [role_id],
+            "clause": clause,
+        }
+        if name in rls_existing:
+            client.session.put(f"{client.base_url}/api/v1/rowlevelsecurity/{rls_existing[name]}", json=payload, timeout=15).raise_for_status()
+        else:
+            client.session.post(f"{client.base_url}/api/v1/rowlevelsecurity/", json=payload, timeout=15).raise_for_status()
+
+    if dash_id is not None:
+        client.session.put(
+            f"{client.base_url}/api/v1/dashboard/{dash_id}",
+            json={
+                "roles": [
+                    roles_by_name["EduOSS_Provost"],
+                    roles_by_name["EduOSS_Dean_ENG"],
+                    roles_by_name["EduOSS_Dean_ARTS"],
+                ]
+            },
+            timeout=15,
+        ).raise_for_status()
+
+    return {"roles": len(role_specs), "users": len(persona_users), "rls_rules": len(rls_specs)}
 
 
 if __name__ == "__main__":
