@@ -44,18 +44,18 @@ make reset              # Factory reset: delete all volumes, DuckDB files, expor
 
 | Console | URL | Role in the Stack |
 | :--- | :--- | :--- |
-| **Apache Superset** | `http://127.0.0.1:8088` | `edu-oss Institutional Analytics (Certified)` — 5 tabs, 14 charts, RLS & `n < 10` suppression |
+| **Apache Superset** | `http://127.0.0.1:8088` | `edu-oss Institutional Analytics (Certified)` — multi-tab dashboards, RLS & `n < 10` suppression |
 | **EduAI** | `http://127.0.0.1:8502` | Local Ollama Text-to-SQL assistant gated by 4-level Sensitivity & RBAC/RLS |
 | **Frappe Helpdesk** | `http://127.0.0.1:8089/helpdesk` | 4-Tier SLA intake, `edu-oss Hub`, `edu-oss Triage Board` Kanban & `edu-oss PM Dashboard` |
-| **Dagster OSS** | `http://127.0.0.1:3000` | 62 term-partitioned assets, `03:30 AM` overnight schedule, quarantine & failure sensors |
-| **OpenMetadata** | `http://127.0.0.1:8585` | End-to-end lineage, Higher-Ed Business Glossary, Domain Stewards & 27 dbt Data Quality tests |
+| **Dagster OSS** | `http://127.0.0.1:3000` | Term-partitioned Medallion assets, `03:30 AM` overnight schedule, quarantine & failure sensors |
+| **OpenMetadata** | `http://127.0.0.1:8585` | End-to-end lineage, Higher-Ed Business Glossary, Domain Stewards & dbt Data Quality tests |
 | **MinIO Console** | `http://127.0.0.1:9001` | Versioned Bronze/Silver/Gold Parquet lakehouse buckets (`lakehouse-gold`) |
 
 ### Stack & Host Specifications
 
 - **Transactional & Object Storage:** PostgreSQL 16 + PgBouncer, MinIO (S3-compatible Zstd Parquet, versioned `lakehouse-gold`), DuckDB (Medallion lakehouse + `L1`/`L2`-filtered `university_lakehouse_bi.duckdb`), Redis
-- **ELT, Orchestration & Governance:** `dlt`, dbt Core (`29` Medallion models + `2` SCD2 snapshots, `27` schema/singular/RLS tests), Dagster OSS (`62` assets, calendar/quarantine/failure sensors), OpenMetadata (`L1`–`L4` Sensitivity × `T1`–`T4` FERPA)
-- **BI, ITSM & Local AI:** Apache Superset (`5` tabs / `14` charts, RLS & `n < 10` suppression), Frappe Helpdesk (`4`-tier SLAs, Kanban & PM Dashboard), **EduAI** via local Ollama (`gemma4:26b` default, model-agnostic; `sqlglot` AST + `L1`/`L2` `manifest.json` parity)
+- **ELT, Orchestration & Governance:** `dlt`, dbt Core (Medallion staging, intermediate, quarantine, Gold/Semantic models, SCD2 snapshots & automated tests), Dagster OSS (asset orchestration, calendar/quarantine/failure sensors), OpenMetadata (`L1`–`L4` Sensitivity × `T1`–`T4` FERPA)
+- **BI, ITSM & Local AI:** Apache Superset (certified multi-tab dashboards, RLS & `n < 10` suppression), Frappe Helpdesk (4-tier SLAs, Kanban & PM Dashboard), **EduAI** via local Ollama (`gemma4:26b` default, model-agnostic; `sqlglot` AST + `L1`/`L2` `manifest.json` parity)
 - **Security & Statutory Standards:** IPEDS (`EF`/`EF1`/`GR`), ACTS, State SLDS, CDS (`B`/`C`), NSC StudentTracker 3.0, HECVAT 4, `pgaudit` + PostgreSQL RLS, optional Caddy + `oauth2-proxy` OIDC (`deploy/docker-compose.prod.yml`)
 - **Host / Workstation Targets:** macOS (Colima + Docker), Linux, Windows WSL 2 (Docker Desktop / Rancher / Podman); `4+ CPU`, `12 GiB+ RAM` for full Docker stack (`32 GiB` with local `gemma4:26b`; `make quickstart` runs without Ollama) — see [`docs/WALKTHROUGH.md`](./docs/WALKTHROUGH.md) for all console walkthroughs
 
@@ -126,10 +126,10 @@ Maintained as a public GitHub repository under `division-labs` (leveraging GitHu
 | Phase | Weeks | Phase Milestone | Directory | Key Deliverables |
 | :---: | :---: | :--- | :--- | :--- |
 | **1** | 1–5 | `phase-1-oltp-olap` | [`01-oltp-olap-and-dba/`](./01-oltp-olap-and-dba/README.md) | Dual-server Compose + PgBouncer, 3NF SIS DDL + CDC ledgers, deterministic Faker loader, MinIO Parquet export, benchmarks, RLS pytest suite & `ADR-001` |
-| **2** | 6–10 | `phase-2-elt-dbt-dagster` | [`02-elt-and-orchestration/`](./02-elt-and-orchestration/README.md) | `dlt` extractors (SIS, Slate, Canvas, NSC), unified `university_analytics` dbt Core + semantic views (`27` tests), Dagster OSS assets/sensors & CI |
+| **2** | 6–10 | `phase-2-elt-dbt-dagster` | [`02-elt-and-orchestration/`](./02-elt-and-orchestration/README.md) | `dlt` extractors (SIS, Slate, Canvas, NSC), unified `university_analytics` dbt Core + semantic views & tests, Dagster OSS assets/sensors & CI |
 | **3** | 11–15 | `phase-3-governance-openmetadata` | [`03-data-governance/`](./03-data-governance/README.md) | OpenMetadata Compose, Postgres + dbt lineage, Domain Stewards, Higher-Ed Business Glossary, 4-level `Sensitivity` + FERPA tags & Governance Charter |
-| **4** | 16–18 | `phase-4-bi-superset` | [`04-bi-and-analytics/`](./04-bi-and-analytics/README.md) | Superset + Redis (`edu-oss Institutional Analytics (Certified)`, 5 tabs / 14 charts), **EduAI** (`:8502`), `n < 10` suppression, WCAG AA & RLS tests |
-| **5** | 19–22 | `phase-5-itsm-and-pm` | [`05-service-delivery-and-pm/`](./05-service-delivery-and-pm/README.md) | Frappe Helpdesk (`:8089`) 4-Tier SLAs, 4 HTML KB SOPs, role-scoped `edu-oss Hub`, `edu-oss Triage Board` Kanban, `edu-oss PM Dashboard` & Slate Roadmap |
+| **4** | 16–18 | `phase-4-bi-superset` | [`04-bi-and-analytics/`](./04-bi-and-analytics/README.md) | Superset + Redis (`edu-oss Institutional Analytics (Certified)`), **EduAI** (`:8502`), `n < 10` suppression, WCAG AA & RLS tests |
+| **5** | 19–22 | `phase-5-itsm-and-pm` | [`05-service-delivery-and-pm/`](./05-service-delivery-and-pm/README.md) | Frappe Helpdesk (`:8089`) 4-Tier SLAs, Helpdesk KB SOPs, role-scoped `edu-oss Hub`, `edu-oss Triage Board` Kanban, `edu-oss PM Dashboard` & Slate Roadmap |
 | **6** | 23–26 | `phase-6-reporting-and-sem` | [`06-federal-reporting-accreditation-plan/`](./06-federal-reporting-accreditation-plan/README.md) | IPEDS (`EF1`) & ACTS marts, State SLDS `.psv` + 10-rule edit check, CDS B/C mart, Master Calendar, Accreditation Matrix & 5-Yr SEM/STEEP Scorecard |
 | **7** | 27–28 | `phase-7-executive-capstone` | [`07-executive-strategy-and-tco/`](./07-executive-strategy-and-tco/README.md) | 3-Year Modernization Memo, 5-Year TCO Model (OSS+AI vs. SaaS), 15-Point HECVAT 4 RFP Rubric, 8-FTE Org Chart & Central IT RACI |
 
