@@ -15,7 +15,7 @@ with cohort_base as (
         c.is_entry_first_gen,
         rt.term_seq as entry_term_seq
     from {{ ref('int_cohort_entry') }} as c
-    inner join {{ source('raw_sis', 'ref_terms') }} as rt
+    inner join {{ sis_source('ref_terms') }} as rt
         on c.cohort_term_code = rt.term_code
     where c.career_code = 'UG'
 ),
@@ -37,7 +37,7 @@ completions as (
         comp.career_id,
         min(rt.term_seq) as first_award_term_seq
     from {{ ref('stg_sis__completions') }} as comp
-    inner join {{ source('raw_sis', 'ref_terms') }} as rt
+    inner join {{ sis_source('ref_terms') }} as rt
         on comp.award_term_code = rt.term_code
     where comp.is_primary_award is TRUE
     group by 1, 2

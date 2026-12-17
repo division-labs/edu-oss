@@ -23,6 +23,17 @@ vars:
 
 models:
   university_analytics:
+    adapters:
+      +materialized: view
+      banner:
+        +enabled: "{{ var('source_mode', 'synthetic') == 'campus' and var('source_erp', '') == 'banner' }}"
+        +schema: raw_banner_adapter
+      peoplesoft:
+        +enabled: "{{ var('source_mode', 'synthetic') == 'campus' and var('source_erp', '') == 'peoplesoft' }}"
+        +schema: raw_peoplesoft_adapter
+      jenzabar:
+        +enabled: "{{ var('source_mode', 'synthetic') == 'campus' and var('source_erp', '') == 'jenzabar' }}"
+        +schema: raw_jenzabar_adapter
     staging:
       +materialized: view
       +schema: silver_staging

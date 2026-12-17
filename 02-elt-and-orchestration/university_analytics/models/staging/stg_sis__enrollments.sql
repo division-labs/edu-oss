@@ -45,12 +45,12 @@ select
     coalesce(r.amended_grade, r.final_grade) as effective_final_grade,
     (r.amended_grade is not NULL) as is_grade_amended,
     (coalesce(gc.counts_as_dfw, FALSE) or rs.counts_as_withdrawal) as is_dfw
-from {{ source('raw_sis', 'sis_student_registrations') }} as r
-inner join {{ source('raw_sis', 'sis_class_sections') }} as cs
+from {{ sis_source('sis_student_registrations') }} as r
+inner join {{ sis_source('sis_class_sections') }} as cs
     on r.term_code = cs.term_code and r.crn = cs.crn
-inner join {{ source('raw_sis', 'sis_course_catalog') }} as cc
+inner join {{ sis_source('sis_course_catalog') }} as cc
     on cs.course_id = cc.course_id
-left join {{ source('raw_sis', 'ref_reg_status_codes') }} as rs
+left join {{ sis_source('ref_reg_status_codes') }} as rs
     on r.reg_status_code = rs.reg_status_code
-left join {{ source('raw_sis', 'ref_grade_codes') }} as gc
+left join {{ sis_source('ref_grade_codes') }} as gc
     on coalesce(r.amended_grade, r.final_grade) = gc.grade_code

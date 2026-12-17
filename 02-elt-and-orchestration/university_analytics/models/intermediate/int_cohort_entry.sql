@@ -19,7 +19,7 @@ select
 from {{ ref('stg_sis__careers') }} as c
 inner join {{ ref('int_student_identity_resolved') }} as id
     on c.person_id = id.person_id
-left join {{ source('raw_sis', 'ref_terms') }} as t
+left join {{ sis_source('ref_terms') }} as t
     on c.admit_term_code = t.term_code
 left join {{ ref('int_program_plan_stack_ranked') }} as pps
     on

@@ -47,4 +47,4 @@ select
         when is_race_white then 7
         else 9
     end as ipeds_race_ethnicity_code
-from {{ source('raw_sis', 'sis_person_identity') }}
+from {{ sis_source('sis_person_identity') }}

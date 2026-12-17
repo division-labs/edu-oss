@@ -24,6 +24,6 @@ select
     fa.disbursement_date,
     fa.aid_status_code,
     fa.is_frozen
-from {{ source('raw_sis', 'sis_financial_aid_awards') }} as fa
-inner join {{ source('raw_sis', 'ref_aid_fund_codes') }} as fc
+from {{ sis_source('sis_financial_aid_awards') }} as fa
+inner join {{ sis_source('ref_aid_fund_codes') }} as fc
     on fa.fund_code = fc.fund_code

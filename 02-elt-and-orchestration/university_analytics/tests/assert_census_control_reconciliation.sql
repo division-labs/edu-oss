@@ -2,8 +2,8 @@ WITH bronze_counts AS (
     SELECT
         term_code,
         COUNT(DISTINCT person_id) AS bronze_headcount
-    FROM {{ source('raw_sis', 'sis_student_term_record') }} AS str
-    INNER JOIN {{ source('raw_sis', 'ref_enrollment_status_codes') }} AS es
+    FROM {{ sis_source('sis_student_term_record') }} AS str
+    INNER JOIN {{ sis_source('ref_enrollment_status_codes') }} AS es
         ON str.enrollment_status_code = es.enrollment_status_code
     WHERE es.counts_in_census IS TRUE
     GROUP BY 1

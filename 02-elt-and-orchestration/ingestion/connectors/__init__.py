@@ -19,21 +19,35 @@ from ingestion.connectors.router import (
     route_bronze_ingestion,
     sync_postgres_ods_to_duckdb,
 )
+from ingestion.connectors.sql_sis import (
+    ERP_TABLE_CATALOGS,
+    SqlTableSpec,
+    build_sql_erp_connection_uri,
+    get_table_specs_for_erp,
+    register_sql_sis_connectors,
+    run_sql_sis_connector,
+)
 
 __all__ = [
     "CAMPUS_ERPS",
+    "ERP_TABLE_CATALOGS",
     "INGESTION_TARGETS",
     "INGESTION_TIERS",
     "SOURCE_MODES",
     "CampusConnectorFn",
     "ConnectorConfig",
     "IngestionRouterResult",
+    "SqlTableSpec",
     "build_dbt_cli_args",
+    "build_sql_erp_connection_uri",
     "get_campus_connector",
     "get_dbt_build_vars",
+    "get_table_specs_for_erp",
     "load_connector_config",
     "register_campus_connector",
+    "register_sql_sis_connectors",
     "reset_campus_connectors",
     "route_bronze_ingestion",
+    "run_sql_sis_connector",
     "sync_postgres_ods_to_duckdb",
 ]

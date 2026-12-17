@@ -12,4 +12,4 @@ select
     honors_code,
     is_primary_award,
     coalesce(subplan_code, '') as subplan_code
-from {{ source('raw_sis', 'sis_degree_completions') }}
+from {{ sis_source('sis_degree_completions') }}

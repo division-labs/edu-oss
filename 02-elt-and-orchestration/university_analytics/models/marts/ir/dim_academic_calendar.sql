@@ -8,7 +8,7 @@ with recursive bounds as (
         add_drop_deadline,
         census_date,
         end_date
-    from {{ source('raw_sis', 'ref_term_calendar') }}
+    from {{ sis_source('ref_term_calendar') }}
 ),
 
 spine as (
@@ -67,5 +67,5 @@ select
     end as term_phase_code,
     (cast(s.calendar_date as DATE) = s.census_date) as is_census_day
 from spine as s
-inner join {{ source('raw_sis', 'ref_terms') }} as t
+inner join {{ sis_source('ref_terms') }} as t
     on s.term_code = t.term_code

@@ -1,0 +1,1074 @@
+"""Incremental dlt sql_database connectors for Banner, PeopleSoft, and Jenzabar (Issue #9 / M0.2.3-02).
+
+Extracts configured campus SIS vendor tables verbatim into Bronze (`raw_banner.*`,
+`raw_peoplesoft.*`, `raw_jenzabar.*`) using explicit `table_names`, `included_columns`,
+natural `primary_key` merge dispositions, and ERP-native watermarks (`ACTIVITY_DATE`,
+`LASTUPDDTTM` / `EFFDT`, `USER_DTTM`). Supports Oracle (`oracledb`), SQL Server
+(`pymssql`), PostgreSQL (`psycopg2`), and SQLite (`sqlite`, for CI dry-run verification).
+
+References:
+  - ROADMAP.md (M0.2.3-02): Two-layer Anti-Corruption Layer & incremental SQL connectors
+  - dlt sql_database verified source (`dlt.sources.sql_database.sql_table`)
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+from urllib.parse import quote_plus
+
+import dlt
+from dlt.sources.sql_database import sql_table
+from sqlalchemy import create_engine, inspect
+from sqlalchemy.pool import NullPool
+
+from ingestion.connectors.router import ConnectorConfig, register_campus_connector
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+SqlErpName = Literal["banner", "peoplesoft", "jenzabar"]
+SqlDialect = Literal["oracle", "mssql", "postgres", "sqlite"]
+
+
+@dataclass(frozen=True)
+class SqlTableSpec:
+    """Explicit table extraction contract for a campus ERP vendor table."""
+
+    table_name: str
+    tier: Literal[1, 2, 3]
+    primary_key: tuple[str, ...]
+    included_columns: tuple[str, ...]
+    watermark_column: str | None = None
+    initial_watermark: str | None = None
+
+
+# Ellucian Banner (Oracle) — incremental watermark: ACTIVITY_DATE
+BANNER_TABLE_SPECS: tuple[SqlTableSpec, ...] = (
+    SqlTableSpec(
+        table_name="SPRIDEN",
+        tier=1,
+        primary_key=("SPRIDEN_PIDM",),
+        included_columns=(
+            "SPRIDEN_PIDM",
+            "SPRIDEN_ID",
+            "SPRIDEN_LAST_NAME",
+            "SPRIDEN_FIRST_NAME",
+            "SPRIDEN_MI",
+            "SPRIDEN_CHANGE_IND",
+            "SPRIDEN_ENTITY_IND",
+            "SPRIDEN_USER",
+            "SPRIDEN_ACTIVITY_DATE",
+            "SPRIDEN_DATA_ORIGIN",
+        ),
+        watermark_column="SPRIDEN_ACTIVITY_DATE",
+    ),
+    SqlTableSpec(
+        table_name="SPBPERS",
+        tier=1,
+        primary_key=("SPBPERS_PIDM",),
+        included_columns=(
+            "SPBPERS_PIDM",
+            "SPBPERS_BIRTH_DATE",
+            "SPBPERS_SEX",
+            "SPBPERS_ETHN_CDE",
+            "SPBPERS_CONFID_IND",
+            "SPBPERS_PREF_FIRST_NAME",
+            "SPBPERS_CITZ_CODE",
+            "SPBPERS_VETC_FILE_NUMBER",
+            "SPBPERS_ACTIVITY_DATE",
+        ),
+        watermark_column="SPBPERS_ACTIVITY_DATE",
+    ),
+    SqlTableSpec(
+        table_name="GORPRAC",
+        tier=1,
+        primary_key=("GORPRAC_PIDM", "GORPRAC_RACE_CDE"),
+        included_columns=("GORPRAC_PIDM", "GORPRAC_RACE_CDE", "GORPRAC_ACTIVITY_DATE"),
+        watermark_column="GORPRAC_ACTIVITY_DATE",
+    ),
+    SqlTableSpec(
+        table_name="SGBSTDN",
+        tier=1,
+        primary_key=("SGBSTDN_PIDM", "SGBSTDN_TERM_CODE_EFF"),
+        included_columns=(
+            "SGBSTDN_PIDM",
+            "SGBSTDN_TERM_CODE_EFF",
+            "SGBSTDN_STST_CODE",
+            "SGBSTDN_LEVL_CODE",
+            "SGBSTDN_STYP_CODE",
+            "SGBSTDN_TERM_CODE_ADMIT",
+            "SGBSTDN_ADMT_CODE",
+            "SGBSTDN_CAMP_CODE",
+            "SGBSTDN_RESD_CODE",
+            "SGBSTDN_ASTD_CODE",
+            "SGBSTDN_FULL_PART_IND",
+            "SGBSTDN_PROGRAM_1",
+            "SGBSTDN_MAJR_CODE_1",
+            "SGBSTDN_MAJR_CODE_CONC_1",
+            "SGBSTDN_ACTIVITY_DATE",
+            "SGBSTDN_USER_ID",
+        ),
+        watermark_column="SGBSTDN_ACTIVITY_DATE",
+    ),
+    SqlTableSpec(
+        table_name="SORLCUR",
+        tier=1,
+        primary_key=("SORLCUR_PIDM", "SORLCUR_SEQNO"),
+        included_columns=(
+            "SORLCUR_PIDM",
+            "SORLCUR_SEQNO",
+            "SORLCUR_LMOD_CODE",
+            "SORLCUR_TERM_CODE",
+            "SORLCUR_PRIORITY_NO",
+            "SORLCUR_LEVL_CODE",
+            "SORLCUR_CAMP_CODE",
+            "SORLCUR_PROGRAM",
+            "SORLCUR_CACT_CODE",
+            "SORLCUR_CURRENT_CDE",
+            "SORLCUR_ACTIVITY_DATE",
+            "SORLCUR_USER_ID",
+        ),
+        watermark_column="SORLCUR_ACTIVITY_DATE",
+    ),
+    SqlTableSpec(
+        table_name="SORLFOS",
+        tier=1,
+        primary_key=("SORLFOS_PIDM", "SORLFOS_LCUR_SEQNO", "SORLFOS_SEQNO"),
+        included_columns=(
+            "SORLFOS_PIDM",
+            "SORLFOS_LCUR_SEQNO",
+            "SORLFOS_SEQNO",
+            "SORLFOS_CSTS_CODE",
+            "SORLFOS_CACT_CODE",
+            "SORLFOS_TERM_CODE",
+            "SORLFOS_MAJR_CODE",
+            "SORLFOS_LFST_CODE",
+            "SORLFOS_PRIORITY_NO",
+            "SORLFOS_ACTIVITY_DATE",
+            "SORLFOS_USER_ID",
+        ),
+        watermark_column="SORLFOS_ACTIVITY_DATE",
+    ),
+    SqlTableSpec(
+        table_name="SCBCRSE",
+        tier=1,
+        primary_key=("SCBCRSE_SUBJ_CODE", "SCBCRSE_CRSE_NUMB", "SCBCRSE_EFF_TERM"),
+        included_columns=(
+            "SCBCRSE_SUBJ_CODE",
+            "SCBCRSE_CRSE_NUMB",
+            "SCBCRSE_EFF_TERM",
+            "SCBCRSE_COLL_CODE",
+            "SCBCRSE_DEPT_CODE",
+            "SCBCRSE_TITLE",
+            "SCBCRSE_CREDIT_HR_LOW",
+            "SCBCRSE_CSTA_CODE",
+            "SCBCRSE_CIPC_CODE",
+            "SCBCRSE_ACTIVITY_DATE",
+        ),
+        watermark_column="SCBCRSE_ACTIVITY_DATE",
+    ),
+    SqlTableSpec(
+        table_name="SSBSECT",
+        tier=1,
+        primary_key=("SSBSECT_TERM_CODE", "SSBSECT_CRN"),
+        included_columns=(
+            "SSBSECT_TERM_CODE",
+            "SSBSECT_CRN",
+            "SSBSECT_SUBJ_CODE",
+            "SSBSECT_CRSE_NUMB",
+            "SSBSECT_CAMP_CODE",
+            "SSBSECT_INSM_CODE",
+            "SSBSECT_SCHD_CODE",
+            "SSBSECT_PTRM_CODE",
+            "SSBSECT_SSTS_CODE",
+            "SSBSECT_MAX_ENRL",
+            "SSBSECT_ENRL",
+            "SSBSECT_ACTIVITY_DATE",
+        ),
+        watermark_column="SSBSECT_ACTIVITY_DATE",
+    ),
+    SqlTableSpec(
+        table_name="SFRSTCR",
+        tier=1,
+        primary_key=("SFRSTCR_PIDM", "SFRSTCR_TERM_CODE", "SFRSTCR_CRN"),
+        included_columns=(
+            "SFRSTCR_PIDM",
+            "SFRSTCR_TERM_CODE",
+            "SFRSTCR_CRN",
+            "SFRSTCR_LEVL_CODE",
+            "SFRSTCR_RSTS_CODE",
+            "SFRSTCR_RSTS_DATE",
+            "SFRSTCR_BILL_HR",
+            "SFRSTCR_CREDIT_HR",
+            "SFRSTCR_GMOD_CODE",
+            "SFRSTCR_GRDE_CODE_MID",
+            "SFRSTCR_GRDE_CODE",
+            "SFRSTCR_ADD_DATE",
+            "SFRSTCR_ACTIVITY_DATE",
+            "SFRSTCR_USER",
+        ),
+        watermark_column="SFRSTCR_ACTIVITY_DATE",
+    ),
+    SqlTableSpec(
+        table_name="STVTERM",
+        tier=1,
+        primary_key=("STVTERM_CODE",),
+        included_columns=(
+            "STVTERM_CODE",
+            "STVTERM_DESC",
+            "STVTERM_START_DATE",
+            "STVTERM_END_DATE",
+            "STVTERM_ACYR_CODE",
+            "STVTERM_TRMT_CODE",
+            "STVTERM_ACTIVITY_DATE",
+        ),
+        watermark_column="STVTERM_ACTIVITY_DATE",
+    ),
+    SqlTableSpec(
+        table_name="STVRSTS",
+        tier=1,
+        primary_key=("STVRSTS_CODE",),
+        included_columns=(
+            "STVRSTS_CODE",
+            "STVRSTS_DESC",
+            "STVRSTS_INCL_SECT_ENRL",
+            "STVRSTS_WITHDRAW_IND",
+            "STVRSTS_ACTIVITY_DATE",
+        ),
+        watermark_column="STVRSTS_ACTIVITY_DATE",
+    ),
+    SqlTableSpec(
+        table_name="STVESTS",
+        tier=1,
+        primary_key=("STVESTS_CODE",),
+        included_columns=(
+            "STVESTS_CODE",
+            "STVESTS_DESC",
+            "STVESTS_WD_IND",
+            "STVESTS_ACTIVITY_DATE",
+        ),
+        watermark_column="STVESTS_ACTIVITY_DATE",
+    ),
+    SqlTableSpec(
+        table_name="SHRGRDE",
+        tier=1,
+        primary_key=("SHRGRDE_CODE", "SHRGRDE_LEVL_CODE"),
+        included_columns=(
+            "SHRGRDE_CODE",
+            "SHRGRDE_LEVL_CODE",
+            "SHRGRDE_QUALITY_POINTS",
+            "SHRGRDE_GPA_IND",
+            "SHRGRDE_PASSED_IND",
+            "SHRGRDE_COMPLETED_IND",
+            "SHRGRDE_ACTIVITY_DATE",
+        ),
+        watermark_column="SHRGRDE_ACTIVITY_DATE",
+    ),
+    SqlTableSpec(
+        table_name="SHRDGMR",
+        tier=2,
+        primary_key=("SHRDGMR_PIDM", "SHRDGMR_SEQ_NO"),
+        included_columns=(
+            "SHRDGMR_PIDM",
+            "SHRDGMR_SEQ_NO",
+            "SHRDGMR_LEVL_CODE",
+            "SHRDGMR_TERM_CODE_GRAD",
+            "SHRDGMR_CAMP_CODE",
+            "SHRDGMR_PROGRAM",
+            "SHRDGMR_MAJR_CODE_1",
+            "SHRDGMR_MAJR_CODE_CONC_1",
+            "SHRDGMR_DEGS_CODE",
+            "SHRDGMR_GRAD_DATE",
+            "SHRDGMR_HONR_CODE",
+            "SHRDGMR_ACTIVITY_DATE",
+        ),
+        watermark_column="SHRDGMR_ACTIVITY_DATE",
+    ),
+    SqlTableSpec(
+        table_name="RPRAWRD",
+        tier=3,
+        primary_key=("RPRAWRD_PIDM", "RPRAWRD_AIDY_CODE", "RPRAWRD_FUND_CODE"),
+        included_columns=(
+            "RPRAWRD_PIDM",
+            "RPRAWRD_AIDY_CODE",
+            "RPRAWRD_FUND_CODE",
+            "RPRAWRD_AWST_CODE",
+            "RPRAWRD_OFFER_AMT",
+            "RPRAWRD_ACCEPT_AMT",
+            "RPRAWRD_PAID_AMT",
+            "RPRAWRD_OFFER_DATE",
+            "RPRAWRD_PAID_DATE",
+            "RPRAWRD_ACTIVITY_DATE",
+        ),
+        watermark_column="RPRAWRD_ACTIVITY_DATE",
+    ),
+    SqlTableSpec(
+        table_name="RFRBASE",
+        tier=3,
+        primary_key=("RFRBASE_FUND_CODE",),
+        included_columns=(
+            "RFRBASE_FUND_CODE",
+            "RFRBASE_FUND_TITLE",
+            "RFRBASE_FTYP_CODE",
+            "RFRBASE_FSRC_CODE",
+            "RFRBASE_FED_FUND_ID",
+            "RFRBASE_ACTIVITY_DATE",
+        ),
+        watermark_column="RFRBASE_ACTIVITY_DATE",
+    ),
+    SqlTableSpec(
+        table_name="SARADAP",
+        tier=3,
+        primary_key=("SARADAP_PIDM", "SARADAP_TERM_CODE_ENTRY", "SARADAP_APPL_NO"),
+        included_columns=(
+            "SARADAP_PIDM",
+            "SARADAP_TERM_CODE_ENTRY",
+            "SARADAP_APPL_NO",
+            "SARADAP_ADMT_CODE",
+            "SARADAP_CAMP_CODE",
+            "SARADAP_LEVL_CODE",
+            "SARADAP_PROGRAM_1",
+            "SARADAP_MAJR_CODE_1",
+            "SARADAP_APST_CODE",
+            "SARADAP_APPL_DATE",
+            "SARADAP_ACTIVITY_DATE",
+        ),
+        watermark_column="SARADAP_ACTIVITY_DATE",
+    ),
+)
+
+# Oracle PeopleSoft Campus Solutions — incremental watermarks: LASTUPDDTTM / EFFDT
+PEOPLESOFT_TABLE_SPECS: tuple[SqlTableSpec, ...] = (
+    SqlTableSpec(
+        table_name="PS_PERSON_NAME",
+        tier=1,
+        primary_key=("EMPLID", "NAME_TYPE", "EFFDT"),
+        included_columns=(
+            "EMPLID",
+            "NAME_TYPE",
+            "EFFDT",
+            "FIRST_NAME",
+            "LAST_NAME",
+            "MIDDLE_NAME",
+            "PREF_FIRST_NAME",
+            "LASTUPDDTTM",
+        ),
+        watermark_column="LASTUPDDTTM",
+    ),
+    SqlTableSpec(
+        table_name="PS_PERSONAL_DATA",
+        tier=1,
+        primary_key=("EMPLID",),
+        included_columns=(
+            "EMPLID",
+            "BIRTHDATE",
+            "SEX",
+            "MAR_STATUS",
+            "FERPA",
+            "CITIZENSHIP_STATUS",
+            "LASTUPDDTTM",
+        ),
+        watermark_column="LASTUPDDTTM",
+    ),
+    SqlTableSpec(
+        table_name="PS_ETHNICITY_DTL",
+        tier=1,
+        primary_key=("EMPLID", "SETID", "ETHNIC_GRP_CD"),
+        included_columns=(
+            "EMPLID",
+            "SETID",
+            "ETHNIC_GRP_CD",
+            "HISP_LATINO",
+            "PRIMARY_INDICATOR",
+            "LASTUPDDTTM",
+        ),
+        watermark_column="LASTUPDDTTM",
+    ),
+    SqlTableSpec(
+        table_name="PS_ACAD_PROG",
+        tier=1,
+        primary_key=("EMPLID", "ACAD_CAREER", "STDNT_CAR_NBR", "EFFDT", "EFFSEQ"),
+        included_columns=(
+            "EMPLID",
+            "ACAD_CAREER",
+            "STDNT_CAR_NBR",
+            "EFFDT",
+            "EFFSEQ",
+            "ACAD_PROG",
+            "PROG_STATUS",
+            "PROG_ACTION",
+            "PROG_REASON",
+            "ADMIT_TERM",
+            "CAMPUS",
+            "STRM",
+            "LASTUPDDTTM",
+        ),
+        watermark_column="LASTUPDDTTM",
+    ),
+    SqlTableSpec(
+        table_name="PS_ACAD_PLAN",
+        tier=1,
+        primary_key=("EMPLID", "ACAD_CAREER", "STDNT_CAR_NBR", "EFFDT", "EFFSEQ", "ACAD_PLAN"),
+        included_columns=(
+            "EMPLID",
+            "ACAD_CAREER",
+            "STDNT_CAR_NBR",
+            "EFFDT",
+            "EFFSEQ",
+            "ACAD_PLAN",
+            "PLAN_SEQUENCE",
+            "ACAD_SUB_PLAN",
+            "LASTUPDDTTM",
+        ),
+        watermark_column="LASTUPDDTTM",
+    ),
+    SqlTableSpec(
+        table_name="PS_STDNT_CAR_TERM",
+        tier=1,
+        primary_key=("EMPLID", "ACAD_CAREER", "STRM"),
+        included_columns=(
+            "EMPLID",
+            "ACAD_CAREER",
+            "STRM",
+            "CAMPUS",
+            "ADMIT_TYPE",
+            "ACAD_LEVEL_BOT",
+            "STDNT_CAR_NBR",
+            "ACAD_STANDING",
+            "ACADEMIC_LOAD",
+            "UNT_TAKEN_PRGRSS",
+            "UNT_PASSD_PRGRSS",
+            "CUR_GPA",
+            "CUM_GPA",
+            "TOT_CUMULATIVE",
+            "WITHDRAW_CODE",
+            "WITHDRAW_DATE",
+            "WITHDRAW_REASON",
+            "LAST_DATE_ATTENDED",
+            "LASTUPDDTTM",
+        ),
+        watermark_column="LASTUPDDTTM",
+    ),
+    SqlTableSpec(
+        table_name="PS_CRSE_CATALOG",
+        tier=1,
+        primary_key=("CRSE_ID", "EFFDT"),
+        included_columns=(
+            "CRSE_ID",
+            "EFFDT",
+            "EFF_STATUS",
+            "SUBJECT",
+            "CATALOG_NBR",
+            "DESCR",
+            "ACAD_GROUP",
+            "ACAD_ORG",
+            "UNITS_MINIMUM",
+            "CIP_CODE",
+            "LASTUPDDTTM",
+        ),
+        watermark_column="EFFDT",
+    ),
+    SqlTableSpec(
+        table_name="PS_CLASS_TBL",
+        tier=1,
+        primary_key=("CRSE_ID", "CRSE_OFFER_NBR", "STRM", "SESSION_CODE", "CLASS_SECTION"),
+        included_columns=(
+            "CRSE_ID",
+            "CRSE_OFFER_NBR",
+            "STRM",
+            "SESSION_CODE",
+            "CLASS_SECTION",
+            "CLASS_NBR",
+            "SUBJECT",
+            "CATALOG_NBR",
+            "CAMPUS",
+            "INSTRUCTION_MODE",
+            "SSR_COMPONENT",
+            "CLASS_STAT",
+            "ENRL_CAP",
+            "ENRL_TOT",
+            "COMBINED_SECTION",
+            "LASTUPDDTTM",
+        ),
+        watermark_column="LASTUPDDTTM",
+    ),
+    SqlTableSpec(
+        table_name="PS_STDNT_ENRL",
+        tier=1,
+        primary_key=("EMPLID", "ACAD_CAREER", "STRM", "CLASS_NBR"),
+        included_columns=(
+            "EMPLID",
+            "ACAD_CAREER",
+            "STRM",
+            "CLASS_NBR",
+            "STDNT_ENRL_STATUS",
+            "ENRL_STATUS_REASON",
+            "UNT_BILLING",
+            "UNT_EARNED",
+            "GRADING_BASIS_ENRL",
+            "CRSE_GRADE_INPUT",
+            "CRSE_GRADE_OFF",
+            "REPEAT_CODE",
+            "ENRL_ADD_DT",
+            "ENRL_DROP_DT",
+            "LAST_DATE_ATTENDED",
+            "LASTUPDDTTM",
+        ),
+        watermark_column="LASTUPDDTTM",
+    ),
+    SqlTableSpec(
+        table_name="PS_TERM_TBL",
+        tier=1,
+        primary_key=("INSTITUTION", "ACAD_CAREER", "STRM"),
+        included_columns=(
+            "INSTITUTION",
+            "ACAD_CAREER",
+            "STRM",
+            "DESCR",
+            "TERM_BEGIN_DT",
+            "TERM_END_DT",
+            "CENSUS_DT",
+            "ACAD_YEAR",
+        ),
+        watermark_column=None,
+    ),
+    SqlTableSpec(
+        table_name="PS_GRADE_TBL",
+        tier=1,
+        primary_key=("SETID", "GRADING_SCHEME", "GRADING_BASIS", "CRSE_GRADE_INPUT"),
+        included_columns=(
+            "SETID",
+            "GRADING_SCHEME",
+            "GRADING_BASIS",
+            "CRSE_GRADE_INPUT",
+            "GRADE_POINTS",
+            "INCLUDE_IN_GPA",
+            "EARN_CREDIT",
+        ),
+        watermark_column=None,
+    ),
+    SqlTableSpec(
+        table_name="PS_ACAD_DEGR",
+        tier=2,
+        primary_key=("EMPLID", "STDNT_DEGR"),
+        included_columns=(
+            "EMPLID",
+            "STDNT_DEGR",
+            "ACAD_CAREER",
+            "DEGREE",
+            "COMPLETION_TERM",
+            "DEGR_CONFER_DT",
+            "HONORS_PREFIX",
+            "LASTUPDDTTM",
+        ),
+        watermark_column="LASTUPDDTTM",
+    ),
+    SqlTableSpec(
+        table_name="PS_STDNT_AWARDS",
+        tier=3,
+        primary_key=("EMPLID", "INSTITUTION", "AID_YEAR", "ITEM_TYPE", "ACAD_CAREER"),
+        included_columns=(
+            "EMPLID",
+            "INSTITUTION",
+            "AID_YEAR",
+            "ITEM_TYPE",
+            "ACAD_CAREER",
+            "AWARD_STATUS",
+            "OFFER_AMOUNT",
+            "ACCEPT_AMOUNT",
+            "DISBURSED_AMOUNT",
+            "LASTUPDDTTM",
+        ),
+        watermark_column="LASTUPDDTTM",
+    ),
+    SqlTableSpec(
+        table_name="PS_ITEM_TYPE_FA",
+        tier=3,
+        primary_key=("SETID", "ITEM_TYPE", "AID_YEAR", "EFFDT"),
+        included_columns=(
+            "SETID",
+            "ITEM_TYPE",
+            "AID_YEAR",
+            "EFFDT",
+            "DESCR",
+            "FA_SOURCE",
+            "FIN_AID_TYPE",
+            "FEDERAL_ID",
+            "NEED_BASED",
+            "TITLE_IV",
+        ),
+        watermark_column="EFFDT",
+    ),
+    SqlTableSpec(
+        table_name="PS_ADM_APPL_DATA",
+        tier=3,
+        primary_key=("EMPLID", "ACAD_CAREER", "STDNT_CAR_NBR", "ADM_APPL_NBR"),
+        included_columns=(
+            "EMPLID",
+            "ACAD_CAREER",
+            "STDNT_CAR_NBR",
+            "ADM_APPL_NBR",
+            "ADMIT_TERM",
+            "ADMIT_TYPE",
+            "CAMPUS",
+            "APPL_FEE_DT",
+            "ADM_APPL_DT",
+            "LASTUPDDTTM",
+        ),
+        watermark_column="LASTUPDDTTM",
+    ),
+)
+
+# Jenzabar One / EX (SQL Server) — incremental watermark: USER_DTTM
+JENZABAR_TABLE_SPECS: tuple[SqlTableSpec, ...] = (
+    SqlTableSpec(
+        table_name="NAME_MASTER",
+        tier=1,
+        primary_key=("ID_NUM",),
+        included_columns=(
+            "ID_NUM",
+            "LAST_NAME",
+            "FIRST_NAME",
+            "MIDDLE_NAME",
+            "PREFERRED_NAME",
+            "USER_NAME",
+            "JOB_NAME",
+            "USER_DTTM",
+        ),
+        watermark_column="USER_DTTM",
+    ),
+    SqlTableSpec(
+        table_name="BIOGRAPH_MASTER",
+        tier=1,
+        primary_key=("ID_NUM",),
+        included_columns=(
+            "ID_NUM",
+            "BIRTH_DTE",
+            "GENDER",
+            "CITIZEN_OF",
+            "VISA_TYPE",
+            "FIRST_GENERATION",
+            "VETERAN_STATUS",
+            "HIGH_SCHOOL_CDE",
+            "USER_DTTM",
+        ),
+        watermark_column="USER_DTTM",
+    ),
+    SqlTableSpec(
+        table_name="ETHNIC_RACE_REPORT",
+        tier=1,
+        primary_key=("ID_NUM",),
+        included_columns=(
+            "ID_NUM",
+            "HISPANIC_LATINO",
+            "AM_INDIAN_ALASKAN",
+            "ASIAN",
+            "BLACK_AFRICAN_AMER",
+            "HAWAIIAN_PAC_ISL",
+            "WHITE",
+            "USER_DTTM",
+        ),
+        watermark_column="USER_DTTM",
+    ),
+    SqlTableSpec(
+        table_name="STUDENT_MASTER",
+        tier=1,
+        primary_key=("ID_NUM",),
+        included_columns=(
+            "ID_NUM",
+            "CUR_STUD_DIV",
+            "ENTRANCE_YR",
+            "ENTRANCE_TRM",
+            "MOST_RECNT_YR_ENR",
+            "MOST_RECNT_TRM_ENR",
+            "RESIDENCY_CDE",
+            "LOC_CDE",
+            "USER_DTTM",
+        ),
+        watermark_column="USER_DTTM",
+    ),
+    SqlTableSpec(
+        table_name="STUDENT_DIV_MAST",
+        tier=1,
+        primary_key=("ID_NUM", "DIV_CDE"),
+        included_columns=(
+            "ID_NUM",
+            "DIV_CDE",
+            "ENTRY_DTE",
+            "CAREER_GPA",
+            "CAREER_HRS_EARNED",
+            "EXIT_REASON",
+            "USER_DTTM",
+        ),
+        watermark_column="USER_DTTM",
+    ),
+    SqlTableSpec(
+        table_name="STUD_TERM_SUM_DIV",
+        tier=1,
+        primary_key=("ID_NUM", "YR_CDE", "TRM_CDE", "DIV_CDE"),
+        included_columns=(
+            "ID_NUM",
+            "YR_CDE",
+            "TRM_CDE",
+            "DIV_CDE",
+            "CLASS_CDE",
+            "HRS_ATTEMPTED",
+            "HRS_EARNED",
+            "TERM_GPA",
+            "CAREER_GPA",
+            "ACADEMIC_PROBATION",
+            "PT_FT_STS",
+            "TRANSACTION_STS",
+            "WITHDRAWAL_DTE",
+            "USER_DTTM",
+        ),
+        watermark_column="USER_DTTM",
+    ),
+    SqlTableSpec(
+        table_name="DEGREE_HISTORY",
+        tier=1,
+        primary_key=("ID_NUM", "SEQ_NUM_2"),
+        included_columns=(
+            "ID_NUM",
+            "SEQ_NUM_2",
+            "DIV_CDE",
+            "DEGREE_CDE",
+            "MAJOR_1",
+            "CONCENTRATION_1",
+            "ENTRY_DTE",
+            "DTE_DEGR_CONFERRED",
+            "CUR_DEGREE",
+            "GRAD_YR",
+            "GRAD_TRM",
+            "HONORS_CDE",
+            "USER_DTTM",
+        ),
+        watermark_column="USER_DTTM",
+    ),
+    SqlTableSpec(
+        table_name="CATALOG_MASTER",
+        tier=1,
+        primary_key=("CRS_CDE",),
+        included_columns=(
+            "CRS_CDE",
+            "CRS_TITLE",
+            "DIV_CDE",
+            "SCHOOL_CDE",
+            "CREDIT_HRS",
+            "CIP_CDE",
+            "CRS_STATUS",
+            "USER_DTTM",
+        ),
+        watermark_column="USER_DTTM",
+    ),
+    SqlTableSpec(
+        table_name="SECTION_MASTER",
+        tier=1,
+        primary_key=("YR_CDE", "TRM_CDE", "CRS_CDE"),
+        included_columns=(
+            "YR_CDE",
+            "TRM_CDE",
+            "CRS_CDE",
+            "LOC_CDE",
+            "INSTRUCTION_METHOD",
+            "COURSE_CAPACITY",
+            "CRS_ENROLLMENT",
+            "SECTION_STS",
+            "USER_DTTM",
+        ),
+        watermark_column="USER_DTTM",
+    ),
+    SqlTableSpec(
+        table_name="STUDENT_CRS_HIST",
+        tier=1,
+        primary_key=("ID_NUM", "YR_CDE", "TRM_CDE", "CRS_CDE"),
+        included_columns=(
+            "ID_NUM",
+            "YR_CDE",
+            "TRM_CDE",
+            "CRS_CDE",
+            "STUD_DIV",
+            "TRANSACTION_STS",
+            "CREDIT_HRS",
+            "GRADE_SCALE_CDE",
+            "MIDTERM_GRA_CDE",
+            "GRADE_CDE",
+            "REPEAT_FLAG",
+            "ADD_DTE",
+            "DROP_DTE",
+            "USER_DTTM",
+        ),
+        watermark_column="USER_DTTM",
+    ),
+    SqlTableSpec(
+        table_name="YEAR_TERM_TABLE",
+        tier=1,
+        primary_key=("YR_CDE", "TRM_CDE"),
+        included_columns=(
+            "YR_CDE",
+            "TRM_CDE",
+            "TRM_DESC",
+            "TRM_BEGIN_DTE",
+            "TRM_END_DTE",
+            "CENSUS_DTE",
+            "USER_DTTM",
+        ),
+        watermark_column="USER_DTTM",
+    ),
+    SqlTableSpec(
+        table_name="GRADE_SCALE_DEF",
+        tier=1,
+        primary_key=("GRADE_SCALE_CDE", "CREDIT_TYPE_CDE", "GRADE_CDE"),
+        included_columns=(
+            "GRADE_SCALE_CDE",
+            "CREDIT_TYPE_CDE",
+            "GRADE_CDE",
+            "QUALITY_PNTS",
+            "GPA_IND",
+            "EARN_CRED_IND",
+        ),
+        watermark_column=None,
+    ),
+    SqlTableSpec(
+        table_name="PF_AWARD_MAST",
+        tier=3,
+        primary_key=("ID_NUM", "AWARD_YR", "FUND_CDE"),
+        included_columns=(
+            "ID_NUM",
+            "AWARD_YR",
+            "FUND_CDE",
+            "AWARD_STATUS",
+            "OFFER_AMT",
+            "ACCEPT_AMT",
+            "DISB_AMT",
+            "USER_DTTM",
+        ),
+        watermark_column="USER_DTTM",
+    ),
+    SqlTableSpec(
+        table_name="PF_FUND_DEF",
+        tier=3,
+        primary_key=("FUND_CDE",),
+        included_columns=(
+            "FUND_CDE",
+            "FUND_DESC",
+            "FUND_TYPE",
+            "FUND_SOURCE",
+            "TITLE_IV_FLAG",
+            "NEED_BASED_FLAG",
+            "PELL_FLAG",
+            "USER_DTTM",
+        ),
+        watermark_column="USER_DTTM",
+    ),
+    SqlTableSpec(
+        table_name="CANDIDATE",
+        tier=3,
+        primary_key=("ID_NUM",),
+        included_columns=(
+            "ID_NUM",
+            "DIV_CDE",
+            "ENTRANCE_YR",
+            "ENTRANCE_TRM",
+            "STAGE_CDE",
+            "ADMIT_TYPE",
+            "INTENDED_MAJOR",
+            "APPLICATION_DTE",
+            "HS_GPA",
+            "USER_DTTM",
+        ),
+        watermark_column="USER_DTTM",
+    ),
+)
+
+ERP_TABLE_CATALOGS: dict[SqlErpName, tuple[SqlTableSpec, ...]] = {
+    "banner": BANNER_TABLE_SPECS,
+    "peoplesoft": PEOPLESOFT_TABLE_SPECS,
+    "jenzabar": JENZABAR_TABLE_SPECS,
+}
+
+DEFAULT_DIALECT_BY_ERP: dict[SqlErpName, SqlDialect] = {
+    "banner": "oracle",
+    "peoplesoft": "oracle",
+    "jenzabar": "mssql",
+}
+
+
+def get_table_specs_for_erp(
+    source_erp: SqlErpName,
+    ingestion_tier: int = 3,
+    configured_tables: Sequence[str] | None = None,
+) -> list[SqlTableSpec]:
+    """Return active `SqlTableSpec` entries filtered by `ingestion_tier` and optional table list."""
+    catalog = ERP_TABLE_CATALOGS[source_erp]
+    allowed_names = (
+        {t.strip().upper() for t in configured_tables if t.strip()}
+        if configured_tables
+        else None
+    )
+    specs = [spec for spec in catalog if spec.tier <= ingestion_tier]
+    if allowed_names is not None:
+        specs = [spec for spec in specs if spec.table_name.upper() in allowed_names]
+    return specs
+
+
+def build_sql_erp_connection_uri(source_erp: SqlErpName) -> str:
+    """Resolve SQLAlchemy connection URI for `source_erp` from env / `_FILE` secrets."""
+    scripts_dir = str(REPO_ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from runtime_secrets import get_secret
+
+    explicit_uri = get_secret("CAMPUS_SQL_URI", "")
+    if explicit_uri:
+        return explicit_uri
+
+    host = os.getenv("CAMPUS_SQL_HOST", "").strip()
+    if not host:
+        raise RuntimeError(
+            f"Missing campus SQL connection config for SOURCE_ERP={source_erp!r}: "
+            "set CAMPUS_SQL_URI (or CAMPUS_SQL_HOST, CAMPUS_SQL_DB, CAMPUS_SQL_USER, "
+            "CAMPUS_SQL_PASSWORD / CAMPUS_SQL_PASSWORD_FILE)."
+        )
+
+    dialect = os.getenv("CAMPUS_SQL_DIALECT", DEFAULT_DIALECT_BY_ERP[source_erp]).strip().lower()
+    user = quote_plus(os.getenv("CAMPUS_SQL_USER", "eduoss_ro").strip())
+    password = quote_plus(get_secret("CAMPUS_SQL_PASSWORD", ""))
+    db_name = os.getenv("CAMPUS_SQL_DB", "").strip()
+
+    if dialect == "oracle":
+        port = int(os.getenv("CAMPUS_SQL_PORT", "1521"))
+        service = quote_plus(os.getenv("CAMPUS_ORACLE_SERVICE", db_name or "ORCL"))
+        return f"oracle+oracledb://{user}:{password}@{host}:{port}/?service_name={service}"
+    if dialect == "mssql":
+        port = int(os.getenv("CAMPUS_SQL_PORT", "1433"))
+        return f"mssql+pymssql://{user}:{password}@{host}:{port}/{db_name}"
+    if dialect == "postgres":
+        port = int(os.getenv("CAMPUS_SQL_PORT", "5432"))
+        return f"postgresql+psycopg2://{user}:{password}@{host}:{port}/{db_name}"
+    if dialect == "sqlite":
+        return f"sqlite:///{host}"
+    raise ValueError(f"Unsupported CAMPUS_SQL_DIALECT={dialect!r}.")
+
+
+def _resolve_case_insensitive_columns(
+    actual_columns: Sequence[str],
+    requested: Sequence[str],
+) -> list[str]:
+    by_upper = {col.upper(): col for col in actual_columns}
+    return [by_upper[col.upper()] for col in requested if col.upper() in by_upper]
+
+
+def _resolve_postgres_ods_dlt_credentials() -> str:
+    scripts_dir = str(REPO_ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from runtime_secrets import get_pg_connect_kwargs, get_secret
+
+    kw = get_pg_connect_kwargs()
+    host = os.getenv("ODS_POSTGRES_HOST", "").strip() or str(kw["host"])
+    port = int(os.getenv("ODS_POSTGRES_PORT", "").strip() or str(kw["port"]))
+    db = os.getenv("ODS_POSTGRES_DB", "").strip() or str(kw["dbname"])
+    user = quote_plus(os.getenv("ODS_POSTGRES_USER", "").strip() or str(kw["user"]))
+    pw = quote_plus(get_secret("ODS_POSTGRES_PASSWORD", "") or str(kw["password"]))
+    sslmode = str(kw.get("sslmode", "prefer"))
+    return f"postgresql://{user}:{pw}@{host}:{port}/{db}?sslmode={sslmode}"
+
+
+def run_sql_sis_connector(
+    config: ConnectorConfig,
+    connection_uri: str | None = None,
+    source_schema: str | None = None,
+) -> dict[str, object]:
+    """Execute incremental `dlt.sources.sql_database` extraction for Banner/PeopleSoft/Jenzabar."""
+    if config.source_erp not in ERP_TABLE_CATALOGS:
+        raise ValueError(f"SOURCE_ERP={config.source_erp!r} is not a sql_database ERP.")
+    erp: SqlErpName = config.source_erp  # type: ignore[assignment]
+
+    uri = connection_uri or build_sql_erp_connection_uri(erp)
+    schema = source_schema if source_schema is not None else (os.getenv("CAMPUS_SQL_SCHEMA", "").strip() or None)
+    raw_tables_env = os.getenv("CAMPUS_SQL_TABLES", "").strip()
+    configured_tables = [t.strip() for t in raw_tables_env.split(",") if t.strip()] or None
+    specs = get_table_specs_for_erp(erp, config.ingestion_tier, configured_tables)
+
+    if uri.startswith("sqlite:"):
+        engine = create_engine(uri, poolclass=NullPool, connect_args={"check_same_thread": False})
+    else:
+        engine = create_engine(uri, pool_size=max(25, len(specs) + 8), max_overflow=20)
+    try:
+        inspector = inspect(engine)
+        available_tables = {t.upper(): t for t in inspector.get_table_names(schema=schema)}
+
+        resources = []
+        extracted_tables: list[str] = []
+        for spec in specs:
+            actual_table = available_tables.get(spec.table_name.upper())
+            if actual_table is None:
+                continue
+            col_meta = inspector.get_columns(actual_table, schema=schema)
+            actual_col_names = [str(c["name"]) for c in col_meta]
+            inc_cols = _resolve_case_insensitive_columns(actual_col_names, spec.included_columns)
+            pk_cols = _resolve_case_insensitive_columns(actual_col_names, spec.primary_key)
+            if not inc_cols:
+                continue
+
+            watermark_col: str | None = None
+            if spec.watermark_column:
+                matches = _resolve_case_insensitive_columns(actual_col_names, (spec.watermark_column,))
+                if matches:
+                    watermark_col = matches[0]
+
+            incremental = (
+                dlt.sources.incremental(watermark_col, initial_value=spec.initial_watermark)
+                if watermark_col
+                else None
+            )
+            disposition = "merge" if pk_cols and incremental is not None else "replace"
+            res = sql_table(
+                credentials=engine,
+                table=actual_table,
+                schema=schema,
+                incremental=incremental,
+                included_columns=inc_cols,
+                write_disposition=disposition,
+                primary_key=pk_cols or None,
+            )
+            resources.append(res)
+            extracted_tables.append(actual_table.lower())
+
+        if not resources:
+            raise RuntimeError(
+                f"No matching {erp} vendor tables found in schema={schema!r} for tier={config.ingestion_tier}."
+            )
+
+        dataset = config.raw_schema
+        if config.ingestion_target == "postgres_ods":
+            destination = dlt.destinations.postgres(_resolve_postgres_ods_dlt_credentials())
+        else:
+            config.duckdb_path.parent.mkdir(parents=True, exist_ok=True)
+            destination = dlt.destinations.duckdb(str(config.duckdb_path))
+
+        pipeline = dlt.pipeline(
+            pipeline_name=f"campus_sql_{erp}_{config.ingestion_target}",
+            destination=destination,
+            dataset_name=dataset,
+        )
+        load_info = pipeline.run(resources)
+        return {
+            "tables": extracted_tables,
+            "dataset": dataset,
+            "destination": config.ingestion_target,
+            "ods_synced": False,
+            "load_packages": len(load_info.loads_ids),
+        }
+    finally:
+        engine.dispose()
+
+
+def register_sql_sis_connectors() -> None:
+    """Register Banner, PeopleSoft, and Jenzabar SQL extractors on the campus router."""
+    for erp in ("banner", "peoplesoft", "jenzabar"):
+        register_campus_connector(erp, run_sql_sis_connector)
