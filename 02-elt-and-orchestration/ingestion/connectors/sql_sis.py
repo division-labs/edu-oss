@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+import time as time_mod
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, time
@@ -1165,6 +1166,8 @@ def run_sql_sis_connector(
         )
         pipeline.normalize()
         load_info = pipeline.load()
+        if config.ingestion_target == "postgres_ods":
+            _ensure_postgres_ods_load_id_indexes(dataset, extracted_tables)
         return {
             "tables": extracted_tables,
             "dataset": dataset,
@@ -1233,16 +1236,58 @@ def reconcile_soft_deletes_pk_diff(
                     where_clause = sql.SQL(" AND ").join(
                         sql.SQL("{} = %s").format(sql.Identifier(c)) for c in ods_pk_cols
                     )
-                    upd = sql.SQL(
-                        "UPDATE {}.{} SET _ods_is_deleted = TRUE, _ods_deleted_at = NOW() WHERE {}"
-                    ).format(sql.Identifier(ods_schema), sql.Identifier(ods_tbl), where_clause)
-                    for pk_val in missing:
-                        cur.execute(upd, pk_val)
+                    if "_dlt_load_id" in existing_cols:
+                        new_load_id = f"{time_mod.time():.6f}"
+                        upd = sql.SQL(
+                            'UPDATE {}.{} SET _ods_is_deleted = TRUE, _ods_deleted_at = NOW(), "_dlt_load_id" = %s WHERE {}'
+                        ).format(sql.Identifier(ods_schema), sql.Identifier(ods_tbl), where_clause)
+                        for pk_val in missing:
+                            cur.execute(upd, (new_load_id, *pk_val))
+                    else:
+                        upd = sql.SQL(
+                            "UPDATE {}.{} SET _ods_is_deleted = TRUE, _ods_deleted_at = NOW() WHERE {}"
+                        ).format(sql.Identifier(ods_schema), sql.Identifier(ods_tbl), where_clause)
+                        for pk_val in missing:
+                            cur.execute(upd, pk_val)
             pg_conn.commit()
             return missing
     finally:
         pg_conn.close()
         engine.dispose()
+
+
+def _ensure_postgres_ods_load_id_indexes(ods_schema: str, tables: Sequence[str]) -> None:
+    """Create B-tree indexes on `_dlt_load_id` in Postgres ODS for fast incremental sync."""
+    if not tables:
+        return
+    try:
+        pg_conn = psycopg2.connect(**_resolve_postgres_ods_psycopg_kwargs())
+    except Exception:  # noqa: BLE001
+        return
+    try:
+        with pg_conn.cursor() as cur:
+            for tbl in tables:
+                cur.execute(
+                    """
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = %s AND table_name = %s AND column_name = '_dlt_load_id';
+                    """,
+                    (ods_schema, tbl),
+                )
+                if cur.fetchone():
+                    idx_name = f"ix_{tbl}_dlt_load_id"[:63]
+                    cur.execute(
+                        sql.SQL('CREATE INDEX IF NOT EXISTS {} ON {}.{} ("_dlt_load_id");').format(
+                            sql.Identifier(idx_name),
+                            sql.Identifier(ods_schema),
+                            sql.Identifier(tbl),
+                        )
+                    )
+        pg_conn.commit()
+    except Exception:  # noqa: BLE001
+        pg_conn.rollback()
+    finally:
+        pg_conn.close()
 
 
 def _resolve_postgres_ods_psycopg_kwargs() -> dict[str, object]:
