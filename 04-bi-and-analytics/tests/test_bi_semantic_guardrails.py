@@ -342,6 +342,29 @@ def test_superset_config_gates_oidc_on_production(monkeypatch: object) -> None:
     assert "eduoss-dean-eng" in prod_cfg["AUTH_ROLES_MAPPING"]
 
 
+def test_github_workflows_declare_least_privilege_permissions() -> None:
+    import yaml
+
+    workflows = sorted((REPO_ROOT / ".github/workflows").glob("*.y*ml"))
+    assert workflows, "Expected at least one GitHub Actions workflow under .github/workflows/"
+    for wf_path in workflows:
+        wf = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+        wf_perms = wf.get("permissions")
+        jobs = wf.get("jobs", {})
+        assert jobs, f"{wf_path.name} defines no jobs"
+        for job_name, job_cfg in jobs.items():
+            effective = job_cfg.get("permissions", wf_perms)
+            assert isinstance(effective, dict) and effective, (
+                f"{wf_path.name} job '{job_name}' must declare explicit GITHUB_TOKEN permissions"
+            )
+            assert "write-all" not in effective and "write" not in set(effective.values()), (
+                f"{wf_path.name} job '{job_name}' grants unexpected write permissions: {effective}"
+            )
+            assert effective.get("contents") == "read", (
+                f"{wf_path.name} job '{job_name}' expected contents: read, got {effective}"
+            )
+
+
 def test_frappe_oidc_payload_builder() -> None:
     import runpy
 
