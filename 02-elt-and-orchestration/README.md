@@ -46,6 +46,8 @@
 02-elt-and-orchestration/
 ├── README.md                                  # This guide & deliverable checklist
 ├── ingestion/
+│   ├── connectors/
+│   │   └── router.py                          # SOURCE_MODE / SOURCE_ERP / INGESTION_TARGET / TIER router
 │   ├── dlt_sis_bronze.py                      # Incremental/CDC Postgres SIS Bronze extractor
 │   ├── dlt_external_sources.py                # Slate/Common App, Canvas LMS & NSC StudentTracker extractors
 │   └── ai_workflow_notes.md                   # Notes on AI-assisted JSON normalizer & test scaffolding

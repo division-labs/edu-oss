@@ -44,6 +44,7 @@ target-version = "py311"
 [tool.pytest.ini_options]
 testpaths = [
   "01-oltp-olap-and-dba/tests",
+  "02-elt-and-orchestration/tests",
   "03-data-governance/tests",
   "04-bi-and-analytics/tests",
   "06-federal-reporting-accreditation-plan/state_slds",

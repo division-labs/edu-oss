@@ -4,6 +4,7 @@
 import json
 import os
 import runpy
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -28,8 +29,12 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-DBT_PROJECT_DIR = Path(__file__).resolve().parent.parent / "university_analytics"
+ELT_ROOT = Path(__file__).resolve().parent.parent
+if str(ELT_ROOT) not in sys.path:
+    sys.path.insert(0, str(ELT_ROOT))
+
+REPO_ROOT = ELT_ROOT.parent
+DBT_PROJECT_DIR = ELT_ROOT / "university_analytics"
 dbt_project = DbtProject(project_dir=DBT_PROJECT_DIR)
 
 
@@ -40,21 +45,27 @@ def _duckdb_path() -> Path:
 
 @asset(group_name="bronze_ingestion")
 def sis_and_external_bronze(context: AssetExecutionContext) -> str:
-    """Run dlt Postgres SIS + external Slate/Common App/Canvas/NSC Bronze extractors."""
-    from ingestion.dlt_external_sources import run_external_bronze
-    from ingestion.dlt_sis_bronze import run_sis_bronze
+    """Route Bronze ingestion across synthetic reference extractors and campus ERP connectors."""
+    from ingestion.connectors.router import load_connector_config, route_bronze_ingestion
 
-    run_sis_bronze()
-    run_external_bronze()
-    context.log.info("Loaded raw_sis and raw_external into DuckDB Bronze.")
-    return "bronze_loaded"
+    cfg = load_connector_config()
+    result = route_bronze_ingestion(cfg, logger=context.log)
+    context.log.info(
+        f"Loaded Bronze schema '{result.raw_schema}' "
+        f"(mode={result.source_mode}, erp={result.source_erp}, "
+        f"target={result.ingestion_target}, tier={result.ingestion_tier})."
+    )
+    return result.as_asset_value()
 
 
 @dbt_assets(manifest=dbt_project.manifest_path)
 def university_analytics_dbt_assets(
     context: AssetExecutionContext, dbt: DbtCliResource
 ) -> object:
-    yield from dbt.cli(["build"], context=context).stream()
+    from ingestion.connectors.router import build_dbt_cli_args, load_connector_config
+
+    cli_args = build_dbt_cli_args(load_connector_config())
+    yield from dbt.cli(cli_args, context=context).stream()
 
 
 @asset(

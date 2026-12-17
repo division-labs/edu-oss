@@ -48,6 +48,13 @@ class EduossRuntimeConfig(BaseModel):
     """Typed runtime configuration validating production secret & OIDC readiness."""
 
     eduoss_env: str = Field(default="dev", pattern="^(dev|production)$")
+    source_mode: str = Field(default="synthetic", pattern="^(synthetic|campus)$")
+    source_erp: str = Field(
+        default="synthetic",
+        pattern="^(synthetic|banner|ethos|peoplesoft|jenzabar|csv)$",
+    )
+    ingestion_target: str = Field(default="lakehouse", pattern="^(lakehouse|postgres_ods)$")
+    ingestion_tier: int = Field(default=3, ge=1, le=3)
     sis_postgres_password: str = ""
     minio_root_password: str = ""
     superset_secret_key: str = ""
@@ -61,6 +68,14 @@ class EduossRuntimeConfig(BaseModel):
 
     @model_validator(mode="after")
     def validate_production_constraints(self) -> EduossRuntimeConfig:
+        if self.source_mode == "campus" and self.source_erp == "synthetic":
+            raise ValueError(
+                "SOURCE_MODE=campus requires SOURCE_ERP in {banner, ethos, peoplesoft, jenzabar, csv}."
+            )
+        if self.source_mode == "synthetic" and self.source_erp != "synthetic":
+            raise ValueError(
+                f"SOURCE_MODE=synthetic does not permit SOURCE_ERP={self.source_erp!r}."
+            )
         if self.eduoss_env != "production":
             return self
 
@@ -89,8 +104,18 @@ class EduossRuntimeConfig(BaseModel):
 def validate_environment(env: dict[str, str] | None = None) -> EduossRuntimeConfig:
     """Validate the provided (or os.environ) dictionary against EduossRuntimeConfig."""
     src = dict(os.environ) if env is None else env
+    source_mode = src.get("SOURCE_MODE", "synthetic").strip().lower() or "synthetic"
+    default_erp = "synthetic" if source_mode == "synthetic" else "banner"
+    source_erp = src.get("SOURCE_ERP", "").strip().lower() or default_erp
+    ingestion_target = src.get("INGESTION_TARGET", "lakehouse").strip().lower() or "lakehouse"
+    default_tier = "3" if source_mode == "synthetic" else "1"
+    tier_raw = src.get("INGESTION_TIER", "").strip() or default_tier
     return EduossRuntimeConfig(
         eduoss_env=src.get("EDUOSS_ENV", "dev").strip().lower() or "dev",
+        source_mode=source_mode,
+        source_erp=source_erp,
+        ingestion_target=ingestion_target,
+        ingestion_tier=tier_raw,  # type: ignore[arg-type]
         sis_postgres_password=resolve_secret(src, "SIS_POSTGRES_PASSWORD", "change_me_local_oltp"),
         minio_root_password=resolve_secret(src, "MINIO_ROOT_PASSWORD", "change_me_local_minio"),
         superset_secret_key=resolve_secret(src, "SUPERSET_SECRET_KEY", "change_me_superset_secret_key"),
