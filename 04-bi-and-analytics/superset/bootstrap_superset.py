@@ -613,10 +613,10 @@ def main() -> None:
             "color_scheme": "okabeIto",
             "y_axis_format": ".1f",
             "x_axis_title": "Subject",
-            "x_axis_title_margin": 30,
+            "x_axis_title_margin": 60,
             "y_axis_title": "DFW (%)",
             "y_axis_title_position": "Top",
-            "y_axis_title_margin": 20,
+            "y_axis_title_margin": 28,
         },
         queries=[
             {
@@ -666,11 +666,12 @@ def main() -> None:
             "rich_tooltip": True,
             "color_scheme": "okabeIto",
             "y_axis_format": "$,.0f",
+            "xAxisForceCategorical": True,
             "x_axis_title": "Academic Year",
             "x_axis_title_margin": 30,
             "y_axis_title": "USD ($)",
             "y_axis_title_position": "Top",
-            "y_axis_title_margin": 20,
+            "y_axis_title_margin": 28,
         },
         queries=[
             {
