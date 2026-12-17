@@ -254,6 +254,16 @@ daily_elt_schedule = ScheduleDefinition(
     default_status=DefaultScheduleStatus.RUNNING,
 )
 
+# Optional Add-Drop / Census-week intra-day delta schedule (disabled by default; enable in
+# Dagster UI during peak census weeks; automatically defers during EDUOSS_PEAK_BLACKOUT_WINDOWS).
+intraday_census_tier1_delta_schedule = ScheduleDefinition(
+    name="intraday_census_tier1_delta_schedule",
+    job=full_elt_job,
+    cron_schedule="0 8,12,16,20 * * 1-5",
+    execution_timezone="America/New_York",
+    default_status=DefaultScheduleStatus.STOPPED,
+)
+
 # Monthly external cohort pull aligned to NSC StudentTracker 3.0 batch cadence.
 monthly_nsc_cohort_schedule = ScheduleDefinition(
     name="monthly_nsc_cohort_schedule",
@@ -416,7 +426,12 @@ defs = Definitions(
         quarterly_compliance_audit_report,
     ],
     jobs=[full_elt_job, quarterly_compliance_job],
-    schedules=[daily_elt_schedule, monthly_nsc_cohort_schedule, quarterly_compliance_schedule],
+    schedules=[
+        daily_elt_schedule,
+        intraday_census_tier1_delta_schedule,
+        monthly_nsc_cohort_schedule,
+        quarterly_compliance_schedule,
+    ],
     sensors=[academic_calendar_milestone_sensor, elt_failure_alert_sensor, frappe_quarantine_triage_sensor],
     resources={"dbt": DbtCliResource(project_dir=os.fspath(DBT_PROJECT_DIR), dbt_executable=_DBT_EXECUTABLE)},
 )
