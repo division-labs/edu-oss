@@ -239,6 +239,15 @@ full_elt_job = define_asset_job(
     selection=AssetSelection.all() - AssetSelection.assets(quarterly_compliance_audit_report),
 )
 
+intraday_bi_refresh_job = define_asset_job(
+    name="eduoss_intraday_bi_refresh_job",
+    selection=AssetSelection.assets(
+        sis_and_external_bronze,
+        university_analytics_dbt_assets,
+        bi_duckdb_snapshot,
+    ),
+)
+
 quarterly_compliance_job = define_asset_job(
     name="eduoss_quarterly_compliance_job",
     selection=AssetSelection.assets(quarterly_compliance_audit_report),
@@ -255,10 +264,11 @@ daily_elt_schedule = ScheduleDefinition(
 )
 
 # Optional Add-Drop / Census-week intra-day delta schedule (disabled by default; enable in
-# Dagster UI during peak census weeks; automatically defers during EDUOSS_PEAK_BLACKOUT_WINDOWS).
+# Dagster UI during peak census weeks; refreshes Bronze -> dbt -> BI snapshot only and
+# automatically defers during EDUOSS_PEAK_BLACKOUT_WINDOWS).
 intraday_census_tier1_delta_schedule = ScheduleDefinition(
     name="intraday_census_tier1_delta_schedule",
-    job=full_elt_job,
+    job=intraday_bi_refresh_job,
     cron_schedule="0 8,12,16,20 * * 1-5",
     execution_timezone="America/New_York",
     default_status=DefaultScheduleStatus.STOPPED,
@@ -425,7 +435,7 @@ defs = Definitions(
         phase6_statutory_and_sem_exports,
         quarterly_compliance_audit_report,
     ],
-    jobs=[full_elt_job, quarterly_compliance_job],
+    jobs=[full_elt_job, intraday_bi_refresh_job, quarterly_compliance_job],
     schedules=[
         daily_elt_schedule,
         intraday_census_tier1_delta_schedule,

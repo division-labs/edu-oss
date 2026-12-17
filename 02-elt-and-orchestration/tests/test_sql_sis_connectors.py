@@ -27,6 +27,7 @@ from ingestion.connectors import (
     get_source_pacing_config,
     get_table_specs_for_erp,
     is_in_peak_blackout_window,
+    reconcile_soft_deletes_pk_diff,
     reset_campus_connectors,
     route_bronze_ingestion,
     run_sql_sis_connector,
@@ -587,8 +588,86 @@ def test_init_postgres_ods_ddl_defines_it_ir_separation_and_audit() -> None:
         "ods_audit.change_history",
         "ods_audit.sync_watermarks",
         "ods_audit.record_row_change()",
+        "SET search_path = ods_audit, pg_temp",
+        "REVOKE ALL ON FUNCTION ods_audit.record_row_change() FROM PUBLIC",
         "ods_audit.attach_audit_trigger",
+        "ods_audit.ensure_load_id_index",
         "REVOKE ALL ON SCHEMA ods_audit FROM PUBLIC",
         "GRANT USAGE ON SCHEMA ods_conformed TO role_ods_reader",
     ):
         assert token in ddl, f"Missing expected ODS governance DDL token: {token}"
+
+
+def test_reconcile_soft_deletes_bumps_dlt_load_id_for_incremental_sync(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    src_db = tmp_path / "banner_soft_del.sqlite"
+    _seed_banner_sqlite(src_db)
+    # Remove PIDM 102 from source to simulate upstream hard delete
+    scon = sqlite3.connect(src_db)
+    scon.execute("DELETE FROM SPRIDEN WHERE SPRIDEN_PIDM = 102;")
+    scon.commit()
+    scon.close()
+
+    executed_updates: list[tuple[str, object]] = []
+
+    class FakePgCursor:
+        def __init__(self) -> None:
+            self._q = ""
+
+        def execute(self, query: object, params: object = None) -> None:
+            self._q = str(query)
+            if "UPDATE" in self._q:
+                executed_updates.append((self._q, params))
+
+        def fetchall(self) -> list[tuple[object, ...]]:
+            if "information_schema.columns" in self._q:
+                return [("spriden_pidm",), ("_ods_is_deleted",), ("_ods_deleted_at",), ("_dlt_load_id",)]
+            return [(101,), (102,)]
+
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    class FakePgConn:
+        def cursor(self) -> FakePgCursor:
+            return FakePgCursor()
+
+        def commit(self) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr("ingestion.connectors.sql_sis.psycopg2.connect", lambda **kw: FakePgConn())
+    missing = reconcile_soft_deletes_pk_diff(
+        f"sqlite:///{src_db}",
+        "raw_banner",
+        "spriden",
+        pk_cols=("SPRIDEN_PIDM",),
+        source_table="SPRIDEN",
+    )
+    assert missing == [(102,)]
+    assert len(executed_updates) == 1
+    upd_sql, upd_params = executed_updates[0]
+    assert "_ods_is_deleted = TRUE" in upd_sql
+    assert '"_dlt_load_id" = %s' in upd_sql
+    assert isinstance(upd_params, tuple) and upd_params[1] == 102
+
+
+def test_intraday_schedule_uses_lightweight_bi_refresh_job() -> None:
+    from orchestration.definitions import (
+        defs,
+        intraday_bi_refresh_job,
+        intraday_census_tier1_delta_schedule,
+    )
+
+    assert intraday_census_tier1_delta_schedule.job == intraday_bi_refresh_job
+    selected = {k.to_user_string() for k in intraday_bi_refresh_job.selection.resolve(defs.resolve_asset_graph())}
+    assert "sis_and_external_bronze" in selected
+    assert "bi_duckdb_snapshot" in selected
+    assert "phase6_statutory_and_sem_exports" not in selected
+    assert "openmetadata_governance_sync" not in selected

@@ -58,6 +58,7 @@ CREATE OR REPLACE FUNCTION ods_audit.record_row_change()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
+SET search_path = ods_audit, pg_temp
 AS $$
 DECLARE
     v_load_id TEXT;
@@ -113,6 +114,29 @@ BEGIN
     );
 END;
 $$;
+
+CREATE OR REPLACE FUNCTION ods_audit.ensure_load_id_index(
+    p_target_schema TEXT,
+    p_target_table  TEXT
+)
+RETURNS VOID
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_index_name TEXT := 'ix_' || p_target_table || '_dlt_load_id';
+BEGIN
+    EXECUTE FORMAT(
+        'CREATE INDEX IF NOT EXISTS %I ON %I.%I ("_dlt_load_id");',
+        v_index_name, p_target_schema, p_target_table
+    );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION ods_audit.record_row_change() FROM PUBLIC;
+REVOKE ALL ON FUNCTION ods_audit.attach_audit_trigger(TEXT, TEXT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION ods_audit.ensure_load_id_index(TEXT, TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION ods_audit.attach_audit_trigger(TEXT, TEXT) TO role_ir_ods_owner;
+GRANT EXECUTE ON FUNCTION ods_audit.ensure_load_id_index(TEXT, TEXT) TO role_ir_ods_owner;
 
 GRANT USAGE ON SCHEMA ods_audit TO role_ir_ods_owner;
 GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA ods_audit TO role_ir_ods_owner;
