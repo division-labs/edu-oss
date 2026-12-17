@@ -117,9 +117,11 @@ def get_campus_connector(source_erp: str) -> CampusConnectorFn:
 
 
 def _register_builtin_connectors() -> None:
+    from ingestion.connectors.rest_external import register_csv_connector
     from ingestion.connectors.sql_sis import register_sql_sis_connectors
 
     register_sql_sis_connectors()
+    register_csv_connector()
 
 
 def reset_campus_connectors() -> None:
@@ -391,6 +393,42 @@ def sync_postgres_ods_to_duckdb(
         conn.close()
 
 
+def run_campus_external_connectors(
+    config: ConnectorConfig,
+    logger: LoggerLike | None = None,
+) -> list[str]:
+    """Run configured Canvas/Slate REST and NSC/PowerFAIDS filesystem extractors."""
+    from ingestion.connectors.filesystem_external import (
+        run_nsc_filesystem_connector,
+        run_powerfaids_filesystem_connector,
+    )
+    from ingestion.connectors.rest_external import run_canvas_connector, run_slate_connector
+
+    loaded: list[str] = []
+    checks: list[tuple[str, str, Callable[[ConnectorConfig], dict[str, object]]]] = [
+        ("CANVAS_BASE_URL", "canvas", run_canvas_connector),
+        ("SLATE_QUERY_URL", "slate", run_slate_connector),
+        ("NSC_BUCKET_URL", "nsc", run_nsc_filesystem_connector),
+        ("POWERFAIDS_BUCKET_URL", "powerfaids", run_powerfaids_filesystem_connector),
+    ]
+    for env_key, label, fn in checks:
+        if os.getenv(env_key, "").strip():
+            if logger is not None:
+                logger.info(f"Running configured campus external connector: {label}")
+            res = fn(config)
+            tbls = res.get("tables")
+            if isinstance(tbls, (list, tuple)):
+                loaded.extend(str(t) for t in tbls)
+
+    if loaded and config.ingestion_target == "postgres_ods":
+        sync_postgres_ods_to_duckdb(
+            ods_schema="raw_external",
+            duckdb_path=config.duckdb_path,
+            tables=loaded,
+        )
+    return loaded
+
+
 def route_bronze_ingestion(
     config: ConnectorConfig | None = None,
     logger: LoggerLike | None = None,
@@ -443,6 +481,11 @@ def route_bronze_ingestion(
         )
         tables_loaded = tuple(synced_tables) if synced_tables else tables_loaded
         ods_synced = True
+
+    if not raw_details.get("skipped") and cfg.ingestion_tier >= 3:
+        ext_tables = run_campus_external_connectors(cfg, logger=logger)
+        if ext_tables:
+            raw_details["external_tables"] = ext_tables
 
     return IngestionRouterResult(
         source_mode=cfg.source_mode,

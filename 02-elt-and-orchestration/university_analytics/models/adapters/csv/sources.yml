@@ -1,0 +1,22 @@
+version: 2
+
+sources:
+  - name: raw_csv
+    schema: "{{ env_var('DBT_RAW_CSV_SCHEMA', 'raw_csv') }}"
+    tables:
+      - name: terms
+      - name: term_calendar
+      - name: enrollment_status_codes
+      - name: reg_status_codes
+      - name: grade_codes
+      - name: aid_fund_codes
+      - name: students
+      - name: careers
+      - name: term_records
+      - name: program_plan_stack
+      - name: courses
+      - name: sections
+      - name: registrations
+      - name: financial_aid
+      - name: admissions
+      - name: completions

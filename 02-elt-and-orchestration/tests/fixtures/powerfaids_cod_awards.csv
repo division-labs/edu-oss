@@ -1,0 +1,3 @@
+person_id,university_id,aid_year,fund_code,fund_source,fund_type,offered_amount,accepted_amount,disbursed_amount,cancelled_amount,award_status,offer_date,disbursement_date
+101,U000101,2025,PELL,FED,GRANT,3697.50,3697.50,3697.50,0.00,ACPT,2025-07-01,2025-08-26
+102,U000102,2025,INST-MRIT,INST,SCHOLARSHIP,5000.00,5000.00,5000.00,0.00,ACPT,2025-07-05,2025-08-26

@@ -53,7 +53,9 @@
 ├── ingestion/
 │   ├── connectors/
 │   │   ├── router.py                          # SOURCE_MODE / SOURCE_ERP / INGESTION_TARGET / TIER router
-│   │   └── sql_sis.py                         # Incremental dlt sql_database connectors (Banner/PS/Jenzabar)
+│   │   ├── sql_sis.py                         # Incremental dlt sql_database connectors (Banner/PS/Jenzabar)
+│   │   ├── rest_external.py                   # Declarative dlt rest_api (Canvas, Slate, Workday RaaS/CSV)
+│   │   └── filesystem_external.py             # Declarative dlt filesystem (NSC ST3, PowerFAIDS/COD)
 │   ├── dlt_sis_bronze.py                      # Incremental/CDC Postgres SIS Bronze extractor
 │   ├── dlt_external_sources.py                # Slate/Common App, Canvas LMS & NSC StudentTracker extractors
 │   └── ai_workflow_notes.md                   # Notes on AI-assisted JSON normalizer & test scaffolding

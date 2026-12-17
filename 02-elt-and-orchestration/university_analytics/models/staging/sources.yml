@@ -36,3 +36,4 @@ sources:
       - name: canvas_enrollments
       - name: canvas_submissions
       - name: nsc_student_tracker
+      - name: powerfaids_cod_awards

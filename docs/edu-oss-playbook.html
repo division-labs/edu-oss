@@ -672,19 +672,15 @@
   <div class="page-break"></div>
   <h2><span class="sec-num">02</span> Reference Repository &amp; Open-Source Stack</h2>
   <p>
-    Maintained as a public GitHub repository under the <code>division-labs</code> organization (leveraging GitHub
-    Actions CI and GitHub Projects), <code>edu-oss</code> organizes the architecture into seven progressive phase
-    milestones (<code>phase-1-oltp-olap</code> through <code>phase-7-executive-capstone</code>, consolidated at
-    release <code>v0.1.0</code>) — providing campus technology leaders and IR teams with an auditable
-    “University in a Box” reference implementation. Ongoing <code>v0.2.0</code> production hardening
-    (<code>ROADMAP.md</code>) builds directly on this baseline: unified Compose runtime (<code>M0.2.1</code>),
-    zero-trust OIDC/AST/IAM perimeter (<code>M0.2.2</code>), and pluggable campus SQL ingestion + dbt ERP
-    adapters (<code>M0.2.3-01/02</code>, optional Server 1 Postgres ODS mirror with joint IT/IR custody) are
-    implemented, followed by external REST/SFTP connectors &amp; contract gate (<code>M0.2.3</code>), encrypted
-    backups &amp; DR (<code>M0.2.4</code>), and <code>dbt-audit-helper</code> cutover (<code>M0.2.5</code>).
+    Maintained on GitHub under <code>division-labs/edu-oss</code>, the repository organizes seven progressive
+    milestones (<code>phase-1-oltp-olap</code> through <code>phase-7-executive-capstone</code>, released as
+    <code>v0.1.0</code>) into a reproducible &ldquo;University in a Box.&rdquo; Ongoing <code>v0.2.0</code>
+    hardening (<code>ROADMAP.md</code>) adds a unified Docker runtime (<code>M0.2.1</code>), zero-trust
+    OIDC/AST/IAM perimeter (<code>M0.2.2</code>), campus <code>dlt</code> connectors &amp; dbt adapters
+    (<code>M0.2.3</code>), backups &amp; DR (<code>M0.2.4</code>), and cutover tooling (<code>M0.2.5</code>).
   </p>
 
-  <div class="codeblock">
+  <div class="codeblock" style="margin: 7px 0 9px 0;">
     <div class="codeblock-header">
       <span style="display:flex;align-items:center;">
         <span class="codeblock-dots"><span class="dot dot-r"></span><span class="dot dot-y"></span><span class="dot dot-g"></span></span>
@@ -692,13 +688,12 @@
       </span>
       <span class="codeblock-lang">Repo Tree</span>
     </div>
-    <pre><span class="tok-dir">edu-oss/</span>
-├── <span class="tok-file">README.md</span>, <span class="tok-file">ROADMAP.md</span> &amp; <span class="tok-file">Makefile</span>      <span class="tok-cmt"># Executive summary, v0.2.0 roadmap, lifecycle CLI</span>
-├── <span class="tok-file">pyproject.toml</span> &amp; <span class="tok-file">.sqlfluff</span>             <span class="tok-cmt"># Phased Python extras, Ruff/pytest &amp; SQL linting</span>
+    <pre style="padding: 8px 12px; line-height: 1.38;"><span class="tok-dir">edu-oss/</span>
+├── <span class="tok-file">README.md</span>, <span class="tok-file">ROADMAP.md</span>, <span class="tok-file">Makefile</span> &amp; <span class="tok-file">pyproject.toml</span> <span class="tok-cmt"># Summary, v0.2.0 roadmap, CLI, Python/SQL lint</span>
 ├── <span class="tok-dir">deploy/</span> &amp; <span class="tok-dir">scripts/</span>                     <span class="tok-cmt"># Unified Prod Compose, Caddy OIDC, start/stop, audit</span>
 ├── <span class="tok-dir">docs/</span>                                  <span class="tok-cmt"># QUICKSTART, WALKTHROUGH, playbook HTML, ADR, REFS</span>
 ├── <span class="tok-dir">01-oltp-olap-and-dba/</span>                  <span class="tok-cmt"># Compose + PgBouncer, 3NF/CDC &amp; ODS DDL, RLS, ADR-001</span>
-├── <span class="tok-dir">02-elt-and-orchestration/</span>              <span class="tok-cmt"># dlt router &amp; SQL connectors, dbt adapters, Dagster OSS</span>
+├── <span class="tok-dir">02-elt-and-orchestration/</span>              <span class="tok-cmt"># dlt router &amp; connectors, dbt adapters, Dagster OSS</span>
 ├── <span class="tok-dir">03-data-governance/</span>                    <span class="tok-cmt"># OpenMetadata, lineage, Glossary, L1-L4 x T1-T4 FERPA</span>
 ├── <span class="tok-dir">04-bi-and-analytics/</span>                   <span class="tok-cmt"># Superset + Redis, certified BI, EduAI (sqlglot AST), WCAG</span>
 ├── <span class="tok-dir">05-service-delivery-and-pm/</span>            <span class="tok-cmt"># Frappe Helpdesk, 4-Tier SLAs, Hub, Triage Board &amp; PM</span>
@@ -706,8 +701,8 @@
 └── <span class="tok-dir">07-executive-strategy-and-tco/</span>         <span class="tok-cmt"># 3-Yr Memo, 5-Yr TCO (OSS+AI), HECVAT 4, RACI</span></pre>
   </div>
 
-  <div class="table-wrap">
-    <table>
+  <div class="table-wrap" style="margin: 6px 0 8px 0;">
+    <table style="font-size: 7.7pt; line-height: 1.28;">
       <thead>
         <tr>
           <th style="width:18%;">Domain</th>
@@ -992,11 +987,10 @@
 
   <h3>Phase 2 Reference Implementation: Automated CDC/ELT, Census Snapshots &amp; CI/CD</h3>
   <ol>
-    <li><strong>Upstream <code>dlt</code> / CDC Ingestion Router &amp; SQL Connectors (<code>ingestion/</code>):</strong> <code>SOURCE_MODE=synthetic|campus</code> routes via <code>ingestion/connectors/router.py</code> between (a) deterministic synthetic extractors (<code>dlt_sis_bronze.py</code> and <code>dlt_external_sources.py</code> loading <code>raw_sis.*</code> and <code>raw_external.*</code>) and (b) incremental watermark <code>dlt</code> <code>sql_database</code> connectors (<code>sql_sis.py</code> for Ellucian Banner, Oracle PeopleSoft, and Jenzabar One/EX). Production extracts target a read-only standby replica using sequential pacing (<code>CAMPUS_SQL_WORKERS=1</code>, <code>CAMPUS_SQL_CHUNK_SIZE=10000</code>), <code>EDUOSS_PEAK_BLACKOUT_WINDOWS</code> deferral during peak registration, weekly PK-only soft-delete reconciliation, and incremental <code>_ods_source_load_id</code> propagation when <code>INGESTION_TARGET=postgres_ods</code>.</li>
+    <li><strong>Upstream <code>dlt</code> / CDC Ingestion Router &amp; Connectors (<code>ingestion/</code>):</strong> <code>SOURCE_MODE=synthetic|campus</code> routes via <code>ingestion/connectors/router.py</code> between (a) synthetic extractors (<code>dlt_sis_bronze.py</code>, <code>dlt_external_sources.py</code>) and (b) campus <code>sql_database</code> (<code>sql_sis.py</code>: Banner, PeopleSoft, Jenzabar), declarative <code>rest_api</code> (<code>rest_external.py</code>: Canvas v1/DAP, Slate Query, Workday RaaS / Populi CSV), and <code>filesystem</code> (<code>filesystem_external.py</code>: NSC ST3, PowerFAIDS/COD) pipelines. Production SQL extracts use sequential pacing (<code>CAMPUS_SQL_WORKERS=1</code>, <code>CAMPUS_SQL_CHUNK_SIZE=10000</code>), <code>EDUOSS_PEAK_BLACKOUT_WINDOWS</code> deferral, PK soft-delete reconciliation, and incremental <code>_ods_source_load_id</code> sync when <code>INGESTION_TARGET=postgres_ods</code>.</li>
     <li><strong>Unified dbt Core Project, ERP Adapters &amp; Semantic Layer (<code>university_analytics/</code>):</strong>
       <ul>
-        <li><code>models/adapters/{banner,peoplesoft,jenzabar}/</code> &amp; <code>macros/sis_source.sql</code>: Pure-SQL Anti-Corruption adapter views projecting vendor schemas (<code>SPRIDEN</code>/<code>SGBSTDN</code>/<code>SFRSTCR</code>, <code>PS_*</code>, <code>NAME_MASTER</code>/<code>STUDENT_CRS_HIST</code>) into the baseline <code>raw_sis</code> interface when <code>SOURCE_MODE=campus</code> with zero downstream Gold rewrites.</li>
-      <ul>
+        <li><code>models/adapters/{banner,peoplesoft,jenzabar,csv}/</code> &amp; <code>macros/sis_source.sql</code>: Pure-SQL Anti-Corruption adapter views projecting vendor schemas (<code>SPRIDEN</code>/<code>SGBSTDN</code>/<code>SFRSTCR</code>, <code>PS_*</code>, <code>NAME_MASTER</code>, Workday/Populi CSV) into the baseline <code>raw_sis</code> interface when <code>SOURCE_MODE=campus</code> with zero downstream Gold rewrites.</li>
         <li><code>models/staging/</code>: 1-to-1 views cleaning types, deriving <code>ipeds_race_ethnicity_code</code> from raw multi-select booleans (<code>is_hispanic_latino</code>, <code>is_race_*</code>), and staging CRM/LMS/NSC feeds (<code>stg_sis__students.sql</code>, <code>stg_sis__enrollments.sql</code>, <code>stg_crm__prospects_apps.sql</code>, <code>stg_lms__activity.sql</code>, <code>stg_nsc__outcomes.sql</code>).</li>
         <li><code>models/intermediate/int_student_identity_resolved.sql</code>, <code>int_program_plan_stack_ranked.sql</code> &amp; <code>int_cohort_entry.sql</code>: Links Slate/Common App IDs to <code>person_id</code>, resolves the 2% duplicate identities to <code>canonical_person_id</code>, ranks the effective-dated (<code>effdt</code>, <code>effseq</code>) program–plan stack per <code>career_id</code> at each snapshot cut, and separates entering-cohort attribution from term-level grain.</li>
         <li><code>snapshots/snp_student_term_snapshots.sql</code> &amp; <code>snp_financial_aid_snapshots.sql</code>: Two-Layer Snapshot &amp; Restatement Architecture — Layer 1 freezes point-in-time inputs via SCD Type 2 effective dates (<code>dbt_valid_from</code>, <code>dbt_valid_to</code>) and effective-dated <code>ref_*</code>/<code>xw_*</code> tables; Layer 2 materializes immutable Gold partitions keyed by <code>(term_code, snapshot_type, snapshot_version)</code> with <code>is_official_filing</code>, <code>git_commit_sha</code>, and <code>invocation_id</code>. Routine post-EOT grade changes populate <code>amended_grade</code> without altering <code>'eot'</code> snapshots; <code>snapshot_version</code> increments only for formal restatements.</li>
@@ -1063,7 +1057,7 @@
   </div>
 
   <!-- SECTION 5: PHASE 3 -->
-  <div class="section-head page-break">
+  <div class="section-head">
     <div class="sec-kicker">Phase 3 &bull; Weeks 11–15 &bull; phase-3-governance-openmetadata</div>
     <h2><span class="sec-num">05</span> Data Governance, Fragmented Systems &amp; FERPA Compliance</h2>
   </div>
