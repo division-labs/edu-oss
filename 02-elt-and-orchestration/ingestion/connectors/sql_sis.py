@@ -14,16 +14,21 @@ References:
 from __future__ import annotations
 
 import os
+import re
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime, time
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote_plus
+from zoneinfo import ZoneInfo
 
 import dlt
+import psycopg2
 from dlt.sources.sql_database import sql_table
-from sqlalchemy import create_engine, inspect
+from psycopg2 import sql
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.pool import NullPool
 
 from ingestion.connectors.router import ConnectorConfig, register_campus_connector
@@ -896,6 +901,88 @@ DEFAULT_DIALECT_BY_ERP: dict[SqlErpName, SqlDialect] = {
     "jenzabar": "mssql",
 }
 
+_DAY_INDEX: dict[str, int] = {
+    "MON": 0,
+    "TUE": 1,
+    "WED": 2,
+    "THU": 3,
+    "FRI": 4,
+    "SAT": 5,
+    "SUN": 6,
+}
+
+
+def _parse_hhmm(raw: str) -> time:
+    hh, mm = raw.strip().split(":", 1)
+    return time(hour=int(hh), minute=int(mm))
+
+
+def is_in_peak_blackout_window(
+    now: datetime | None = None,
+    windows_spec: str | None = None,
+    tz_name: str | None = None,
+) -> tuple[bool, str | None]:
+    r"""Return `(True, window_str)` when current local time falls inside a peak blackout window.
+
+    Accepts comma-separated entries like `"08:00-11:30,13:00-16:30"` or weekday-scoped
+    entries like `"Mon-Fri 08:00-11:30"`.
+    """
+    spec = (
+        os.getenv("EDUOSS_PEAK_BLACKOUT_WINDOWS", "")
+        if windows_spec is None
+        else windows_spec
+    ).strip()
+    if not spec:
+        return False, None
+
+    zone = ZoneInfo(tz_name or os.getenv("EDUOSS_TIMEZONE", "America/New_York").strip() or "America/New_York")
+    cur = now.astimezone(zone) if now is not None and now.tzinfo is not None else (
+        now.replace(tzinfo=zone) if now is not None else datetime.now(zone)
+    )
+    cur_t = cur.time().replace(second=0, microsecond=0)
+    cur_day = cur.weekday()
+
+    for raw_entry in spec.split(","):
+        entry = raw_entry.strip()
+        if not entry:
+            continue
+        m = re.match(
+            r"^(?:(?P<days>[A-Za-z]{3}(?:-[A-Za-z]{3})?)\s+)?(?P<start>\d{1,2}:\d{2})-(?P<end>\d{1,2}:\d{2})$",
+            entry,
+        )
+        if not m:
+            raise ValueError(
+                f"Invalid EDUOSS_PEAK_BLACKOUT_WINDOWS entry {entry!r}; "
+                "expected 'HH:MM-HH:MM' or 'Mon-Fri HH:MM-HH:MM'."
+            )
+        days_part = m.group("days")
+        if days_part:
+            if "-" in days_part:
+                d_start, d_end = days_part.upper().split("-", 1)
+                s_idx, e_idx = _DAY_INDEX[d_start], _DAY_INDEX[d_end]
+                in_day = (s_idx <= cur_day <= e_idx) if s_idx <= e_idx else (cur_day >= s_idx or cur_day <= e_idx)
+            else:
+                in_day = cur_day == _DAY_INDEX[days_part.upper()]
+            if not in_day:
+                continue
+
+        t_start = _parse_hhmm(m.group("start"))
+        t_end = _parse_hhmm(m.group("end"))
+        if t_start <= t_end:
+            if t_start <= cur_t < t_end:
+                return True, entry
+        elif cur_t >= t_start or cur_t < t_end:
+            return True, entry
+    return False, None
+
+
+def get_source_pacing_config() -> tuple[int, int, bool]:
+    """Return `(workers, chunk_size, allow_blackout)` protecting live ERP systems."""
+    workers = max(1, int(os.getenv("CAMPUS_SQL_WORKERS", "1").strip() or "1"))
+    chunk_size = max(500, int(os.getenv("CAMPUS_SQL_CHUNK_SIZE", "10000").strip() or "10000"))
+    allow_blackout = os.getenv("CAMPUS_SQL_ALLOW_BLACKOUT", "false").strip().lower() == "true"
+    return workers, chunk_size, allow_blackout
+
 
 def get_table_specs_for_erp(
     source_erp: SqlErpName,
@@ -982,11 +1069,23 @@ def run_sql_sis_connector(
     config: ConnectorConfig,
     connection_uri: str | None = None,
     source_schema: str | None = None,
+    now: datetime | None = None,
 ) -> dict[str, object]:
     """Execute incremental `dlt.sources.sql_database` extraction for Banner/PeopleSoft/Jenzabar."""
     if config.source_erp not in ERP_TABLE_CATALOGS:
         raise ValueError(f"SOURCE_ERP={config.source_erp!r} is not a sql_database ERP.")
     erp: SqlErpName = config.source_erp  # type: ignore[assignment]
+
+    workers, chunk_size, allow_blackout = get_source_pacing_config()
+    in_blackout, active_window = is_in_peak_blackout_window(now=now)
+    if in_blackout and not allow_blackout:
+        return {
+            "skipped": True,
+            "reason": "peak_blackout_window",
+            "window": active_window,
+            "tables": [],
+            "ods_synced": True,
+        }
 
     uri = connection_uri or build_sql_erp_connection_uri(erp)
     schema = source_schema if source_schema is not None else (os.getenv("CAMPUS_SQL_SCHEMA", "").strip() or None)
@@ -997,7 +1096,8 @@ def run_sql_sis_connector(
     if uri.startswith("sqlite:"):
         engine = create_engine(uri, poolclass=NullPool, connect_args={"check_same_thread": False})
     else:
-        engine = create_engine(uri, pool_size=max(25, len(specs) + 8), max_overflow=20)
+        pool_sz = max(5, workers + 2) if workers == 1 else max(25, len(specs) + 8)
+        engine = create_engine(uri, pool_size=pool_sz, max_overflow=10)
     try:
         inspector = inspect(engine)
         available_tables = {t.upper(): t for t in inspector.get_table_names(schema=schema)}
@@ -1032,6 +1132,7 @@ def run_sql_sis_connector(
                 table=actual_table,
                 schema=schema,
                 incremental=incremental,
+                chunk_size=chunk_size,
                 included_columns=inc_cols,
                 write_disposition=disposition,
                 primary_key=pk_cols or None,
@@ -1056,16 +1157,113 @@ def run_sql_sis_connector(
             destination=destination,
             dataset_name=dataset,
         )
-        load_info = pipeline.run(resources)
+        # Keep sequential extraction (max_parallel_items=1, workers=1) by default to protect source ERPs
+        pipeline.extract(
+            resources,
+            max_parallel_items=1 if workers == 1 else workers,
+            workers=workers,
+        )
+        pipeline.normalize()
+        load_info = pipeline.load()
         return {
             "tables": extracted_tables,
             "dataset": dataset,
             "destination": config.ingestion_target,
             "ods_synced": False,
+            "workers": workers,
+            "chunk_size": chunk_size,
             "load_packages": len(load_info.loads_ids),
         }
     finally:
         engine.dispose()
+
+
+def reconcile_soft_deletes_pk_diff(
+    source_uri: str,
+    ods_schema: str,
+    table_name: str,
+    pk_cols: Sequence[str],
+    source_table: str | None = None,
+    source_schema: str | None = None,
+) -> list[tuple[object, ...]]:
+    """Compare lightweight source PKs against Postgres ODS and mark missing rows soft-deleted.
+
+    Intended for low-frequency (weekly / pre-census) runs so incremental watermark syncs
+    also detect physical source deletions without scanning wide columns.
+    """
+    src_tbl = source_table or table_name.upper()
+    if source_uri.startswith("sqlite:"):
+        engine = create_engine(source_uri, poolclass=NullPool, connect_args={"check_same_thread": False})
+    else:
+        engine = create_engine(source_uri, pool_size=2, max_overflow=2)
+
+    pg_conn = psycopg2.connect(**_resolve_postgres_ods_psycopg_kwargs())
+    try:
+        with engine.connect() as sconn:
+            if source_schema:
+                pk_expr = ", ".join(f'"{c}"' for c in pk_cols)
+                src_ref = f'"{source_schema}"."{src_tbl}"'
+            else:
+                pk_expr = ", ".join(f'"{c}"' for c in pk_cols)
+                src_ref = f'"{src_tbl}"'
+            src_pks = {tuple(row) for row in sconn.execute(text(f"SELECT {pk_expr} FROM {src_ref}"))}
+
+        ods_tbl = table_name.lower()
+        ods_pk_cols = [c.lower() for c in pk_cols]
+        with pg_conn.cursor() as cur:
+            select_ods = sql.SQL("SELECT {} FROM {}.{}").format(
+                sql.SQL(", ").join(sql.Identifier(c) for c in ods_pk_cols),
+                sql.Identifier(ods_schema),
+                sql.Identifier(ods_tbl),
+            )
+            cur.execute(select_ods)
+            ods_pks = {tuple(row) for row in cur.fetchall()}
+
+            missing = sorted(ods_pks - src_pks, key=str)
+            if missing:
+                cur.execute(
+                    """
+                    SELECT column_name FROM information_schema.columns
+                    WHERE table_schema = %s AND table_name = %s;
+                    """,
+                    (ods_schema, ods_tbl),
+                )
+                existing_cols = {str(r[0]).lower() for r in cur.fetchall()}
+                if "_ods_is_deleted" in existing_cols:
+                    where_clause = sql.SQL(" AND ").join(
+                        sql.SQL("{} = %s").format(sql.Identifier(c)) for c in ods_pk_cols
+                    )
+                    upd = sql.SQL(
+                        "UPDATE {}.{} SET _ods_is_deleted = TRUE, _ods_deleted_at = NOW() WHERE {}"
+                    ).format(sql.Identifier(ods_schema), sql.Identifier(ods_tbl), where_clause)
+                    for pk_val in missing:
+                        cur.execute(upd, pk_val)
+            pg_conn.commit()
+            return missing
+    finally:
+        pg_conn.close()
+        engine.dispose()
+
+
+def _resolve_postgres_ods_psycopg_kwargs() -> dict[str, object]:
+    scripts_dir = str(REPO_ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from runtime_secrets import get_pg_connect_kwargs, get_secret
+
+    kw = get_pg_connect_kwargs()
+    if os.getenv("ODS_POSTGRES_HOST", "").strip():
+        kw["host"] = os.getenv("ODS_POSTGRES_HOST", "").strip()
+    if os.getenv("ODS_POSTGRES_PORT", "").strip():
+        kw["port"] = int(os.getenv("ODS_POSTGRES_PORT", "").strip())
+    if os.getenv("ODS_POSTGRES_DB", "").strip():
+        kw["dbname"] = os.getenv("ODS_POSTGRES_DB", "").strip()
+    if os.getenv("ODS_POSTGRES_USER", "").strip():
+        kw["user"] = os.getenv("ODS_POSTGRES_USER", "").strip()
+    ods_pw = get_secret("ODS_POSTGRES_PASSWORD", "")
+    if ods_pw:
+        kw["password"] = ods_pw
+    return kw
 
 
 def register_sql_sis_connectors() -> None:

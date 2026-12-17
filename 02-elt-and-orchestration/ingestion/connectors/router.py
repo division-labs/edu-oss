@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 import dlt
+import duckdb
 import psycopg2
 from psycopg2 import sql
 from pydantic import BaseModel, Field, model_validator
@@ -247,18 +248,45 @@ def _get_ods_pg_connect_kwargs() -> dict[str, object]:
     return kwargs
 
 
+def _get_duckdb_dlt_load_watermark(duckdb_path: Path, ods_schema: str, table_name: str) -> str | None:
+    if not duckdb_path.exists():
+        return None
+    con = duckdb.connect(str(duckdb_path), read_only=True)
+    try:
+        row = con.execute(
+            f'SELECT MAX("_ods_source_load_id") FROM "{ods_schema}"."{table_name}";'
+        ).fetchone()
+        return str(row[0]) if row and row[0] is not None else None
+    except duckdb.Error:
+        return None
+    finally:
+        con.close()
+
+
 def _iter_postgres_ods_table(
     conn: object,
     ods_schema: str,
     table_name: str,
+    since_dlt_load_id: str | None = None,
     batch_size: int = 10_000,
 ) -> Iterator[list[dict[str, object]]]:
-    query = sql.SQL("SELECT * FROM {}.{}").format(
-        sql.Identifier(ods_schema),
-        sql.Identifier(table_name),
-    )
+    if since_dlt_load_id is not None:
+        query: sql.Composed = sql.SQL('SELECT * FROM {}.{} WHERE "_dlt_load_id" > %s').format(
+            sql.Identifier(ods_schema),
+            sql.Identifier(table_name),
+        )
+        params: tuple[object, ...] | None = (since_dlt_load_id,)
+    else:
+        query = sql.SQL("SELECT * FROM {}.{}").format(
+            sql.Identifier(ods_schema),
+            sql.Identifier(table_name),
+        )
+        params = None
     with conn.cursor() as cur:  # type: ignore[attr-defined]
-        cur.execute(query)
+        if params is not None:
+            cur.execute(query, params)
+        else:
+            cur.execute(query)
         cols: list[str] | None = None
         while True:
             batch = cur.fetchmany(batch_size)
@@ -266,7 +294,31 @@ def _iter_postgres_ods_table(
                 break
             if cols is None:
                 cols = [d[0] for d in cur.description]
-            yield [dict(zip(cols, row, strict=True)) for row in batch]
+            records: list[dict[str, object]] = []
+            for row in batch:
+                rec = dict(zip(cols, row, strict=True))
+                if "_dlt_load_id" in rec:
+                    rec["_ods_source_load_id"] = rec["_dlt_load_id"]
+                if "_dlt_id" in rec:
+                    rec["_ods_source_row_id"] = rec["_dlt_id"]
+                records.append(rec)
+            yield records
+
+
+def _get_pg_table_columns(conn: object, ods_schema: str, table_name: str) -> set[str]:
+    with conn.cursor() as cur:  # type: ignore[attr-defined]
+        cur.execute(
+            """
+            SELECT column_name
+            FROM information_schema.columns
+            WHERE table_schema = %s AND table_name = %s;
+            """,
+            (ods_schema, table_name),
+        )
+        fetchall = getattr(cur, "fetchall", None)
+        if fetchall is None:
+            return set()
+        return {str(row[0]).lower() for row in fetchall()}
 
 
 def sync_postgres_ods_to_duckdb(
@@ -274,7 +326,12 @@ def sync_postgres_ods_to_duckdb(
     duckdb_path: Path,
     tables: Sequence[str] | None = None,
 ) -> list[str]:
-    """Read-only mirror from Server 1 PostgreSQL ODS (`raw_<erp>`) to Server 2 DuckDB."""
+    """Read-only mirror from Server 1 PostgreSQL ODS (`raw_<erp>`) to Server 2 DuckDB.
+
+    Preserves `_ods_source_load_id` / `_ods_source_row_id` so subsequent runs extract
+    only `WHERE "_dlt_load_id" > :last_load_id` and merge incrementally on `_ods_source_row_id`,
+    falling back to `replace` on initial backfill or non-dlt tables.
+    """
     duckdb_path.parent.mkdir(parents=True, exist_ok=True)
     conn = psycopg2.connect(**_get_ods_pg_connect_kwargs())
     try:
@@ -302,14 +359,32 @@ def sync_postgres_ods_to_duckdb(
             destination=dlt.destinations.duckdb(str(duckdb_path)),
             dataset_name=ods_schema,
         )
-        resources = [
-            dlt.resource(
-                _iter_postgres_ods_table(conn, ods_schema, tbl),
-                name=tbl,
-                write_disposition="replace",
+        resources = []
+        for tbl in target_tables:
+            last_load_id = _get_duckdb_dlt_load_watermark(duckdb_path, ods_schema, tbl)
+            pg_cols = _get_pg_table_columns(conn, ods_schema, tbl) if last_load_id is not None else set()
+            use_incremental = (
+                last_load_id is not None
+                and "_dlt_load_id" in pg_cols
+                and "_dlt_id" in pg_cols
             )
-            for tbl in target_tables
-        ]
+            if use_incremental:
+                resources.append(
+                    dlt.resource(
+                        _iter_postgres_ods_table(conn, ods_schema, tbl, since_dlt_load_id=last_load_id),
+                        name=tbl,
+                        write_disposition="merge",
+                        primary_key="_ods_source_row_id",
+                    )
+                )
+            else:
+                resources.append(
+                    dlt.resource(
+                        _iter_postgres_ods_table(conn, ods_schema, tbl),
+                        name=tbl,
+                        write_disposition="replace",
+                    )
+                )
         pipeline.run(resources)
         return target_tables
     finally:
@@ -360,7 +435,7 @@ def route_bronze_ingestion(
     tables_loaded = tuple(str(t) for t in raw_tables) if isinstance(raw_tables, (list, tuple)) else ()
 
     ods_synced = bool(raw_details.get("ods_synced", False))
-    if cfg.ingestion_target == "postgres_ods" and not ods_synced:
+    if not raw_details.get("skipped") and cfg.ingestion_target == "postgres_ods" and not ods_synced:
         synced_tables = sync_postgres_ods_to_duckdb(
             ods_schema=cfg.raw_schema,
             duckdb_path=cfg.duckdb_path,

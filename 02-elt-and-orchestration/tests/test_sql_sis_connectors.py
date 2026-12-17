@@ -7,7 +7,10 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
+from typing import ClassVar, Self
+from zoneinfo import ZoneInfo
 
 import duckdb
 import pytest
@@ -21,10 +24,13 @@ if str(ELT_ROOT) not in sys.path:
 from ingestion.connectors import (
     ConnectorConfig,
     build_sql_erp_connection_uri,
+    get_source_pacing_config,
     get_table_specs_for_erp,
+    is_in_peak_blackout_window,
     reset_campus_connectors,
     route_bronze_ingestion,
     run_sql_sis_connector,
+    sync_postgres_ods_to_duckdb,
 )
 
 
@@ -435,3 +441,154 @@ def test_banner_dbt_adapters_build_through_staging_with_zero_errors(
         assert cal_cnt > 100
     finally:
         con.close()
+
+
+def test_peak_blackout_window_and_pacing_defers_erp_queries(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tz = ZoneInfo("America/New_York")
+    # Monday 09:30 AM inside Mon-Fri 08:00-11:30 blackout
+    mon_morning = datetime(2026, 12, 14, 9, 30, tzinfo=tz)
+    in_blk, win = is_in_peak_blackout_window(
+        now=mon_morning,
+        windows_spec="Mon-Fri 08:00-11:30,13:00-16:30",
+        tz_name="America/New_York",
+    )
+    assert in_blk is True
+    assert win == "Mon-Fri 08:00-11:30"
+
+    # Monday 02:15 AM overnight batch is outside blackout
+    mon_overnight = datetime(2026, 12, 14, 2, 15, tzinfo=tz)
+    in_blk_night, _ = is_in_peak_blackout_window(
+        now=mon_overnight,
+        windows_spec="Mon-Fri 08:00-11:30,13:00-16:30",
+        tz_name="America/New_York",
+    )
+    assert in_blk_night is False
+
+    # Saturday morning is outside Mon-Fri blackout
+    sat_morning = datetime(2026, 12, 19, 9, 30, tzinfo=tz)
+    assert is_in_peak_blackout_window(
+        now=sat_morning,
+        windows_spec="Mon-Fri 08:00-11:30",
+        tz_name="America/New_York",
+    ) == (False, None)
+
+    monkeypatch.delenv("CAMPUS_SQL_WORKERS", raising=False)
+    monkeypatch.delenv("CAMPUS_SQL_CHUNK_SIZE", raising=False)
+    monkeypatch.delenv("CAMPUS_SQL_ALLOW_BLACKOUT", raising=False)
+    assert get_source_pacing_config() == (1, 10000, False)
+
+    # During blackout, run_sql_sis_connector must defer without creating an engine or touching source DB
+    monkeypatch.setenv("EDUOSS_PEAK_BLACKOUT_WINDOWS", "Mon-Fri 08:00-11:30")
+    monkeypatch.setattr(
+        "ingestion.connectors.sql_sis.create_engine",
+        lambda *a, **kw: pytest.fail("Should not open source DB connection during blackout window"),
+    )
+    cfg = ConnectorConfig(
+        source_mode="campus",
+        source_erp="banner",
+        ingestion_target="postgres_ods",
+        ingestion_tier=1,
+        duckdb_path=tmp_path / "unused.duckdb",
+    )
+    res = run_sql_sis_connector(cfg, now=mon_morning)
+    assert res["skipped"] is True
+    assert res["reason"] == "peak_blackout_window"
+
+
+def test_incremental_ods_sync_tracks_dlt_load_id(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    duckdb_file = tmp_path / "inc_ods.duckdb"
+    executed_queries: list[tuple[str, object]] = []
+    current_batch: list[tuple[object, ...]] = [("101", "100.1", "row-1")]
+
+    class FakeOdsCursor:
+        description: ClassVar[list[tuple[str]]] = [
+            ("person_id",),
+            ("_dlt_load_id",),
+            ("_dlt_id",),
+        ]
+
+        def __init__(self) -> None:
+            self._mode = "rows"
+            self._done = False
+
+        def execute(self, query: object, params: object = None) -> None:
+            q_str = str(query)
+            executed_queries.append((q_str, params))
+            if "information_schema.columns" in q_str:
+                self._mode = "cols"
+            else:
+                self._mode = "rows"
+            self._done = False
+
+        def fetchall(self) -> list[tuple[object, ...]]:
+            if self._mode == "cols":
+                return [("person_id",), ("_dlt_load_id",), ("_dlt_id",)]
+            return list(current_batch)
+
+        def fetchmany(self, size: int) -> list[tuple[object, ...]]:
+            if self._done:
+                return []
+            self._done = True
+            return list(current_batch)
+
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    class FakeOdsConn:
+        def set_session(self, **kwargs: object) -> None:
+            assert kwargs.get("readonly") is True
+
+        def cursor(self) -> FakeOdsCursor:
+            return FakeOdsCursor()
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr("ingestion.connectors.router.psycopg2.connect", lambda **kw: FakeOdsConn())
+
+    # Initial sync (full load of 100.1)
+    sync_postgres_ods_to_duckdb("raw_banner", duckdb_file, tables=["spriden"])
+
+    # Second sync must pass WHERE "_dlt_load_id" > '100.1' and merge 200.2
+    executed_queries.clear()
+    current_batch[:] = [("102", "200.2", "row-2")]
+    sync_postgres_ods_to_duckdb("raw_banner", duckdb_file, tables=["spriden"])
+
+    assert any(params == ("100.1",) for _, params in executed_queries), (
+        f"Expected incremental _dlt_load_id filter ('100.1',); saw {executed_queries}"
+    )
+
+    con = duckdb.connect(str(duckdb_file), read_only=True)
+    try:
+        rows = con.execute(
+            "SELECT person_id, _ods_source_load_id FROM raw_banner.spriden ORDER BY person_id;"
+        ).fetchall()
+        assert rows == [("101", "100.1"), ("102", "200.2")]
+    finally:
+        con.close()
+
+
+def test_init_postgres_ods_ddl_defines_it_ir_separation_and_audit() -> None:
+    ddl = (REPO_ROOT / "01-oltp-olap-and-dba/sql/init_postgres_ods.sql").read_text(encoding="utf-8")
+    for token in (
+        "central_it_dba",
+        "role_ir_ods_owner",
+        "role_ods_reader",
+        "NOBYPASSRLS",
+        "ods_audit.change_history",
+        "ods_audit.sync_watermarks",
+        "ods_audit.record_row_change()",
+        "ods_audit.attach_audit_trigger",
+        "REVOKE ALL ON SCHEMA ods_audit FROM PUBLIC",
+        "GRANT USAGE ON SCHEMA ods_conformed TO role_ods_reader",
+    ):
+        assert token in ddl, f"Missing expected ODS governance DDL token: {token}"

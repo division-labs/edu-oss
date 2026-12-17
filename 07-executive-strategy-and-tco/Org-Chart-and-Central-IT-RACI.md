@@ -33,6 +33,8 @@ Executive Director of Institutional Research, Data & Analytics (1 FTE)
 | Federal/State Statutory Submissions (IPEDS/ACTS/SLDS) | **R / A** | I | C | C |
 | FERPA/GLBA Security Policy & DUA Sign-Off | C | C | C | **R / A** |
 | PostgreSQL RLS / `pgaudit` Custody & Quarterly Privilege Reviews | C | **R / A** | I | **A** |
+| Optional Postgres ODS Infrastructure (Host, TLS, Backups, ERP Read-Replica Grants) | C | **R / A** | I | C |
+| Optional Postgres ODS Official Data Schemas (`raw_<erp>`, `ods_audit`, `ods_conformed`, `dlt` Sync) | **R / A** | C | C | I |
 | Formal Census Snapshot Restatement (`snapshot_version > 1`) | **R** | I | **A** (Dual Control) | I |
 | Certified Executive BI Dashboards & Superset RLS | **R / A** | I | C | I |
 
@@ -41,4 +43,7 @@ Executive Director of Institutional Research, Data & Analytics (1 FTE)
 - **Data Owners (`owners` = OpenMetadata `team`):** Functional Domain Steward Teams (`University_Registrar`, `Financial_Aid_Director`, `Provost_Academic_Affairs`, `CFO_Budget`, `IR_Director`, `CISO_Security`) are accountable for definitions, access approvals, and dual-axis classifications across domains, data products, schemas, tables, glossary terms, governed queries, charts, dashboards, and APIs.
 - **Operational Data Stewards (`reviewers` = OpenMetadata `user`):** `ir_analyst` (`DataSteward` role) reviews Business Glossary definitions, CI parity checks, and dbt Data Quality results alongside the owning team.
 - **Technical Custodians (Central IT & Analytics Engineering):** Implement and maintain owner-approved controls (PostgreSQL RLS, `pgaudit`, MinIO encryption/versioning, Caddy OIDC reverse proxy, and OpenMetadata tag sync).
-- **Optional IR-Scoped Postgres ODS Mirror (`INGESTION_TARGET=postgres_ods`):** If an institution runs Server 1 PostgreSQL in production as a read-only local ODS mirror for vendor-outage continuity and point lookups, custody remains **joint** — IR & Analytics owns logical schemas, `dlt` extracts, and dbt syncs, while Central IT & CISO retain accountability for network isolation, TLS, automated backups, and quarterly `pg_roles`/`pgaudit` reviews (never creating an unmanaged shadow database).
+- **Optional IR-Scoped Postgres ODS Mirror (`INGESTION_TARGET=postgres_ods`):** When an institution runs Server 1 PostgreSQL in production as a staged operational mirror for vendor-outage read continuity, PgBouncer point lookups, and RLS, custody is explicitly split across two non-overlapping boundaries (`01-oltp-olap-and-dba/sql/init_postgres_ods.sql`):
+  - **Central IT (`central_it_dba` — Infrastructure Scope):** Owns the PostgreSQL host, TLS, automated backups (`offen/docker-volume-backup`), `pg_roles`/`pgaudit` reviews, PgBouncer, and read-only standby/Data Guard ERP replica connectivity (protecting source OLTP systems from contention).
+  - **IR & Analytics (`role_ir_ods_owner` — Official Data Source Purview):** Owns `raw_<erp>` (single-row-per-key `dlt` mirror), `ods_audit.change_history` (server-side row-diff audit log), `ods_conformed` (IR-curated views), incremental `_dlt_load_id` promotion to Server 2 DuckDB/MinIO, and schema/data contracts.
+  - **Read Consumers (`role_ods_reader` / Dean & Analyst RBAC):** Query strictly `ods_conformed` via PgBouncer (`:6432` + TLS + RLS), never `raw_<erp>` and never `BYPASSRLS`.
