@@ -64,6 +64,18 @@ M0.2.1 (Docker Runtime) ──► M0.2.2 (Zero-Trust, OIDC & BI Filter) ──�
         └──────────────────► M0.2.3 (Real Campus dlt Connectors) ──► M0.2.5 (dbt-audit-helper Parallel Cutover)
 ```
 
+### Issue Dependency & Safe Parallelism Map
+
+GitHub native **Blocked by / Blocking** links are wired directly on the issues below. Contributors should pick from **Ready Now** and avoid blocked issues until their prerequisites merge:
+
+| Track | Ready Now (Safe Parallel Work) | Blocked / Sequenced (Wait for Prerequisites) |
+| :--- | :--- | :--- |
+| **Good First Issues (`M0.2.4`)** | [#49](https://github.com/division-labs/edu-oss/issues/49), [#50](https://github.com/division-labs/edu-oss/issues/50), [#51](https://github.com/division-labs/edu-oss/issues/51), [#52](https://github.com/division-labs/edu-oss/issues/52), [#53](https://github.com/division-labs/edu-oss/issues/53) (OpenMetadata), [#54](https://github.com/division-labs/edu-oss/issues/54), [#55](https://github.com/division-labs/edu-oss/issues/55) *(coordinate `chart_specs` / `position_json`)*, [#56](https://github.com/division-labs/edu-oss/issues/56) (dbt YAML), [#58](https://github.com/division-labs/edu-oss/issues/58) (docs) | [#57](https://github.com/division-labs/edu-oss/issues/57) ← blocked by [#11](https://github.com/division-labs/edu-oss/issues/11) (`#11` rewrites `academic_calendar_milestone_sensor` in `definitions.py`) |
+| **`M0.2.3` Connectors** | [#9](https://github.com/division-labs/edu-oss/issues/9) (`sql_database` + Banner/PS/Jenzabar adapters), [#10](https://github.com/division-labs/edu-oss/issues/10) (`rest_api`/`filesystem`), [#59](https://github.com/division-labs/edu-oss/issues/59) (Ethos EEDM) *(all unblocked by [#8](https://github.com/division-labs/edu-oss/issues/8))* | [#11](https://github.com/division-labs/edu-oss/issues/11) ← blocked by [#9](https://github.com/division-labs/edu-oss/issues/9), [#10](https://github.com/division-labs/edu-oss/issues/10), [#59](https://github.com/division-labs/edu-oss/issues/59)<br/>[#22](https://github.com/division-labs/edu-oss/issues/22) ← blocked by [#9](https://github.com/division-labs/edu-oss/issues/9), [#10](https://github.com/division-labs/edu-oss/issues/10), [#59](https://github.com/division-labs/edu-oss/issues/59), [#11](https://github.com/division-labs/edu-oss/issues/11) |
+| **`M0.2.4` Ops & Remote** | [#12](https://github.com/division-labs/edu-oss/issues/12) (encrypted backups), [#14](https://github.com/division-labs/edu-oss/issues/14) (prod-safe bootstrap), [#61](https://github.com/division-labs/edu-oss/issues/61) (EduAI FIFO queue), [#62](https://github.com/division-labs/edu-oss/issues/62) (VDI/`Remote - SSH` VS Code SQL) | [#13](https://github.com/division-labs/edu-oss/issues/13) ← blocked by [#12](https://github.com/division-labs/edu-oss/issues/12)<br/>[#63](https://github.com/division-labs/edu-oss/issues/63) ← blocked by [#62](https://github.com/division-labs/edu-oss/issues/62) |
+| **`M0.2.5` Cutover** | — | [#15](https://github.com/division-labs/edu-oss/issues/15) ← blocked by [#9](https://github.com/division-labs/edu-oss/issues/9), [#11](https://github.com/division-labs/edu-oss/issues/11), [#22](https://github.com/division-labs/edu-oss/issues/22)<br/>[#23](https://github.com/division-labs/edu-oss/issues/23) ← blocked by [#12](https://github.com/division-labs/edu-oss/issues/12), [#13](https://github.com/division-labs/edu-oss/issues/13)<br/>[#16](https://github.com/division-labs/edu-oss/issues/16) ← blocked by [#11](https://github.com/division-labs/edu-oss/issues/11), [#13](https://github.com/division-labs/edu-oss/issues/13), [#14](https://github.com/division-labs/edu-oss/issues/14), [#15](https://github.com/division-labs/edu-oss/issues/15), [#23](https://github.com/division-labs/edu-oss/issues/23) |
+| **External Security** | — | [#29](https://github.com/division-labs/edu-oss/issues/29) ← blocked externally awaiting PyPI `orjson > 3.13.0` |
+
 ---
 
 ## Milestone `M0.2.1` — Unified Transportable Docker Runtime (`v0.2.0-m1-runtime`)
@@ -165,7 +177,7 @@ M0.2.1 (Docker Runtime) ──► M0.2.2 (Zero-Trust, OIDC & BI Filter) ──�
 
 **Goal:** Swap mock extractors and synthetic crosswalks for incremental, contract-validated R2-and-below campus ERP/API/SFTP pipelines + dbt SQL Anti-Corruption adapters without breaking synthetic CI mode.
 
-### `M0.2.3-01` — Introduce `SOURCE_MODE`, `SOURCE_ERP`, `INGESTION_TARGET`, & `INGESTION_TIER` Router
+### `M0.2.3-01` — Introduce `SOURCE_MODE`, `SOURCE_ERP`, `INGESTION_TARGET`, & `INGESTION_TIER` Router *(Completed — [#8](https://github.com/division-labs/edu-oss/issues/8))*
 - **Labels:** `milestone:v0.2`, `area:connectors`, `priority:P1`, `enhancement`
 - **Scope:** Refactor `sis_and_external_bronze` in [`02-elt-and-orchestration/orchestration/definitions.py`](./02-elt-and-orchestration/orchestration/definitions.py) to route between `synthetic` ([`dlt_sis_bronze.py`](./02-elt-and-orchestration/ingestion/dlt_sis_bronze.py) / [`dlt_external_sources.py`](./02-elt-and-orchestration/ingestion/dlt_external_sources.py)) and pluggable `campus` extractors (`SOURCE_ERP=banner|ethos|peoplesoft|jenzabar|csv`, `INGESTION_TARGET=lakehouse|postgres_ods`, `INGESTION_TIER=1|2|3`) under `02-elt-and-orchestration/ingestion/connectors/`.
 - **Acceptance Criteria:**
