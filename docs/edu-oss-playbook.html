@@ -600,7 +600,7 @@
       <aside class="hero-specs">
         <div class="spec-row">
           <span class="spec-key">Scope</span>
-          <span class="spec-val">7-Phase Reference Stack</span>
+          <span class="spec-val">7-Phase Stack (v0.1.0 &rarr; v0.2.0)</span>
         </div>
         <div class="spec-row">
           <span class="spec-key">Profile</span>
@@ -676,7 +676,11 @@
     Actions CI and GitHub Projects), <code>edu-oss</code> organizes the architecture into seven progressive phase
     milestones (<code>phase-1-oltp-olap</code> through <code>phase-7-executive-capstone</code>, consolidated at
     release <code>v0.1.0</code>) — providing campus technology leaders and IR teams with an auditable
-    “University in a Box” reference implementation.
+    “University in a Box” reference implementation. Ongoing <code>v0.2.0</code> production hardening
+    (<code>ROADMAP.md</code>) builds directly on this baseline: unified Compose runtime (<code>M0.2.1</code>) and
+    zero-trust OIDC/AST/IAM perimeter (<code>M0.2.2</code>) are complete, followed by real-source campus
+    <code>dlt</code> connectors &amp; dbt ERP adapters (<code>M0.2.3</code>), encrypted backups &amp; DR (<code>M0.2.4</code>),
+    and <code>dbt-audit-helper</code> cutover (<code>M0.2.5</code>).
   </p>
 
   <div class="codeblock">
@@ -688,14 +692,15 @@
       <span class="codeblock-lang">Repo Tree</span>
     </div>
     <pre><span class="tok-dir">edu-oss/</span>
-├── <span class="tok-file">README.md</span>                              <span class="tok-cmt"># Executive summary, Mermaid diagram, walkthrough</span>
-├── <span class="tok-file">Makefile</span>, <span class="tok-file">pyproject.toml</span> &amp; <span class="tok-file">.sqlfluff</span>   <span class="tok-cmt"># One-command starter CLI, deps &amp; SQL linting</span>
-├── <span class="tok-dir">docs/</span>                                  <span class="tok-cmt"># edu-oss-playbook.html, ADR-TEMPLATE, REFERENCES</span>
-├── <span class="tok-dir">01-oltp-olap-and-dba/</span>                  <span class="tok-cmt"># Compose + PgBouncer, 29-table / 9-view 3NF + CDC, RLS, ADR</span>
-├── <span class="tok-dir">02-elt-and-orchestration/</span>              <span class="tok-cmt"># dlt (SIS/LMS/NSC), unified dbt + semantic, Dagster</span>
-├── <span class="tok-dir">03-data-governance/</span>                    <span class="tok-cmt"># OpenMetadata, lineage, Business Glossary, FERPA</span>
-├── <span class="tok-dir">04-bi-and-analytics/</span>                   <span class="tok-cmt"># Superset + Redis warming, 5-tab BI, EduAI, WCAG</span>
-├── <span class="tok-dir">05-service-delivery-and-pm/</span>            <span class="tok-cmt"># Frappe Helpdesk, 4-Tier SLAs, Wiki.js, Plane/Proj</span>
+├── <span class="tok-file">README.md</span>, <span class="tok-file">ROADMAP.md</span> &amp; <span class="tok-file">Makefile</span>      <span class="tok-cmt"># Executive summary, v0.2.0 roadmap, lifecycle CLI</span>
+├── <span class="tok-file">pyproject.toml</span> &amp; <span class="tok-file">.sqlfluff</span>             <span class="tok-cmt"># Phased Python extras, Ruff/pytest &amp; SQL linting</span>
+├── <span class="tok-dir">deploy/</span> &amp; <span class="tok-dir">scripts/</span>                     <span class="tok-cmt"># Unified Prod Compose, Caddy OIDC, start/stop, audit</span>
+├── <span class="tok-dir">docs/</span>                                  <span class="tok-cmt"># QUICKSTART, WALKTHROUGH, playbook HTML, ADR, REFS</span>
+├── <span class="tok-dir">01-oltp-olap-and-dba/</span>                  <span class="tok-cmt"># Compose + PgBouncer, 3NF + CDC, RLS, ADR-001</span>
+├── <span class="tok-dir">02-elt-and-orchestration/</span>              <span class="tok-cmt"># dlt (SIS/Slate/Canvas/NSC), dbt + semantic, 62 assets</span>
+├── <span class="tok-dir">03-data-governance/</span>                    <span class="tok-cmt"># OpenMetadata, lineage, Glossary, L1-L4 x T1-T4 FERPA</span>
+├── <span class="tok-dir">04-bi-and-analytics/</span>                   <span class="tok-cmt"># Superset + Redis, 5-tab BI, EduAI (sqlglot AST), WCAG</span>
+├── <span class="tok-dir">05-service-delivery-and-pm/</span>            <span class="tok-cmt"># Frappe Helpdesk, 4-Tier SLAs, Hub, Triage Board &amp; PM</span>
 ├── <span class="tok-dir">06-federal-reporting-accreditation-plan/</span> <span class="tok-cmt"># IPEDS/ACTS/CDS marts, SLDS check, SEM forecast</span>
 └── <span class="tok-dir">07-executive-strategy-and-tco/</span>         <span class="tok-cmt"># 3-Yr Memo, 5-Yr TCO (OSS+AI), HECVAT 4, RACI</span></pre>
   </div>
@@ -744,19 +749,19 @@
         <tr>
           <td><strong>BI &amp; Analytics</strong></td>
           <td>Tableau Server, Power BI Premium, Looker</td>
-          <td>Apache Superset + Redis, Metabase OSS</td>
-          <td>Generate semantic SQL metrics, small-cell suppression macros, chart descriptions</td>
+          <td>Apache Superset + Redis, <strong>EduAI</strong> (Local Ollama)</td>
+          <td>Generate semantic SQL metrics, small-cell suppression macros, and governed Text-to-SQL</td>
         </tr>
         <tr>
           <td><strong>ITSM &amp; Ticketing</strong></td>
           <td>TeamDynamix, ServiceNow, Jira Service Management</td>
-          <td>Frappe Helpdesk, GLPI 12, OTOBO</td>
+          <td>Frappe Helpdesk (<code>edu-oss Hub</code>, <code>edu-oss Triage Board</code>)</td>
           <td>Auto-classify incoming campus tickets, draft saved replies, flag FERPA risks</td>
         </tr>
         <tr>
           <td><strong>Knowledge Base &amp; PM</strong></td>
           <td>Confluence, SharePoint, Jira Software, Smartsheet</td>
-          <td>Frappe Helpdesk KB / Wiki.js, Plane Community, GitHub Projects</td>
+          <td>Frappe Helpdesk KB, <code>edu-oss PM Dashboard</code>, GitHub Projects</td>
           <td>Convert SQL/dbt changes into updated IPEDS SOPs and summarize sprint bottlenecks</td>
         </tr>
       </tbody>
@@ -985,7 +990,7 @@
 
   <h3>Phase 2 Reference Implementation: Automated CDC/ELT, Census Snapshots &amp; CI/CD</h3>
   <ol>
-    <li><strong>Upstream <code>dlt</code> / CDC Ingestion Pipelines (<code>ingestion/</code>):</strong> Build (a) a CDC/event extractor reading Server 1 Postgres SIS tables + <code>sis_registration_events</code> (or Debezium logical WAL) into MinIO Bronze Parquet, (b) a mock Slate / Common App extractor (<code>dlt_slate_commonapp_mock.py</code>) capturing prospects, inquiries, and recruitment channels without complicating Server 1, (c) a mock Canvas LMS JSON extractor, and (d) a mock NSC StudentTracker extractor (<code>dlt_nsc_tracker_mock.py</code>) distinguishing external transfers from stop-outs. Document local Ollama scaffolding (e.g., <code>gemma4:26b</code> or any preferred local model) in <code>ai_workflow_notes.md</code>.</li>
+    <li><strong>Upstream <code>dlt</code> / CDC Ingestion Pipelines (<code>ingestion/</code>):</strong> Implement (a) <code>dlt_sis_bronze.py</code> extracting Server 1 Postgres SIS tables + CDC event ledgers into DuckDB Bronze (<code>raw_sis.*</code>) and MinIO Parquet, and (b) <code>dlt_external_sources.py</code> generating schema-aligned feeds for Slate / Common App, Canvas LMS REST v1, and NSC StudentTracker 3.0 (<code>raw_external.*</code>). Document local Ollama scaffolding (e.g., <code>gemma4:26b</code> or any preferred local model) in <code>ai_workflow_notes.md</code>. (Planned <code>M0.2.3</code> adds pluggable <code>SOURCE_MODE=synthetic|campus</code> connectors and dbt SQL ERP adapters.)</li>
     <li><strong>Unified dbt Core Project &amp; Semantic Layer (<code>university_analytics/</code> targeting DuckDB/Iceberg):</strong>
       <ul>
         <li><code>models/staging/</code>: 1-to-1 views cleaning types, deriving <code>ipeds_race_ethnicity_code</code> from raw multi-select booleans (<code>is_hispanic_latino</code>, <code>is_race_*</code>), and staging CRM/LMS/NSC feeds (<code>stg_sis__students.sql</code>, <code>stg_sis__enrollments.sql</code>, <code>stg_crm__prospects_apps.sql</code>, <code>stg_lms__activity.sql</code>, <code>stg_nsc__outcomes.sql</code>).</li>
@@ -995,7 +1000,7 @@
         <li><code>models/marts/ir/</code> &amp; <code>models/semantic/</code>: Materializes Gold tables (including <code>fct_survey_frame</code> &amp; <code>fct_survey_responses</code> for cooldowns, AAPOR dispositions &amp; weighting) with enforced contracts and governed semantic views / MetricFlow specs requiring <code>snapshot_type</code> (defaulting to <code>'census'</code>), separating <code>headcount_by_student_campus</code> vs. <code>sch_by_class_campus</code> and <code>headcount_primary_plan</code> vs. <code>headcount_all_plans_duplicated</code>.</li>
       </ul>
     </li>
-    <li><strong>Automated Data Quality &amp; Zero-Variance Gates:</strong> YAML schema tests, Gold model contracts, <code>meta:</code> FERPA tags, plus singular SQL tests (including DuckDB <code>postgres_scanner</code> checksums) in <code>tests/</code>:</li>
+    <li><strong>Automated Data Quality &amp; Zero-Variance Gates:</strong> YAML schema tests, Gold model contracts, <code>meta:</code> FERPA tags, plus singular SQL tests (reconciling Bronze vs. Gold census control totals) in <code>tests/</code>:</li>
   </ol>
 
   <div class="codeblock">
@@ -1011,12 +1016,12 @@
 <span class="tok-fn">assert_no_aid_fanout.sql</span>                 <span class="tok-cmt">-- Guards aid_year -&gt; term_code joins against award duplication</span>
 <span class="tok-fn">assert_100pct_program_plan_crosswalk.sql</span> <span class="tok-cmt">-- Ensures all active program/plan stacks map to CIP &amp; award level</span>
 <span class="tok-fn">assert_completion_matches_stack.sql</span>      <span class="tok-cmt">-- Verifies completions link to COMP stack rows &amp; IPEDS major num</span>
-<span class="tok-fn">assert_census_control_reconciliation.sql</span> <span class="tok-cmt">-- Zero-variance check vs. Server 1 census control totals</span>
+<span class="tok-fn">assert_census_control_reconciliation.sql</span> <span class="tok-cmt">-- Reconciles Bronze vs. Gold census control totals (&lt;= 3% dup tol.)</span>
 <span class="tok-fn">assert_census_headcount_variance.sql</span>     <span class="tok-cmt">-- Warns if term-over-term census headcount shifts &gt; 15%</span></pre>
   </div>
 
   <ol start="4">
-    <li><strong>Dagster OSS, Cross-Stack Sensors &amp; <code>division-labs</code> CI:</strong> Wrap <code>dlt</code> and dbt models as term-partitioned Dagster assets with calendar-driven snapshot sensors (<code>ref_academic_calendar</code> milestone dates per <code>career_code</code>), an Iceberg compaction job, a Frappe Helpdesk sensor auto-opening Data Steward tickets on <code>quarantine_*</code> errors, and post-reconciliation Superset Redis cache warming. Add <code>.github/workflows/dbt_ci.yml</code> running <code>sqlfluff</code> and <code>dbt build</code> on every PR against <code>--scale ci</code>.</li>
+    <li><strong>Dagster OSS, Cross-Stack Sensors &amp; <code>division-labs</code> CI:</strong> Wrap <code>dlt</code> and dbt models into 62 Dagster Software-Defined Assets with calendar-driven snapshot sensors (<code>ref_term_calendar</code> milestones), MinIO Gold Parquet archival, <code>L1</code>/<code>L2</code>-filtered BI DuckDB snapshot refresh + Superset Redis cache warming, OpenMetadata governance sync, quarterly FERPA/<code>pgaudit</code> compliance reporting, and Frappe Helpdesk failure/quarantine triage sensors. Run <code>ruff</code>, <code>sqlfluff</code>, <code>dbt build</code>, <code>pytest</code>, <code>pip-audit</code>, and Trivy scans in <code>.github/workflows/dbt_ci.yml</code> on every PR.</li>
   </ol>
 
   <h3>Medallion Layer Mechanics, DuckDB Schemas &amp; Security Boundaries</h3>
@@ -1167,8 +1172,8 @@
 
   <h3>Phase 4 Reference Implementation: Certified Institutional Analytics &amp; Local EduAI</h3>
   <ol>
-    <li><strong>Deploy Apache Superset + Redis Warming &amp; EduAI:</strong> Connect Superset and the local <strong>EduAI</strong> assistant (<code>:8502</code>) exclusively to Server 2 governed semantic views (<code>models/semantic/</code> &amp; <code>main_gold</code> with mandatory <code>snapshot_type</code> defaulting to <code>'census'</code>, never raw OLTP SIS tables) with post-reconciliation Redis cache warming from Dagster.</li>
-    <li><strong>Build the 5-Tab Certified Dashboard (<code>edu-oss Institutional Analytics (Certified)</code>):</strong>
+    <li><strong>Deploy Apache Superset + Redis Warming &amp; EduAI:</strong> Connect Superset (via the <code>L1_Public</code>/<code>L2_Internal</code>-filtered <code>university_lakehouse_bi.duckdb</code> snapshot) and the local <strong>EduAI</strong> assistant (<code>:8502</code>, powered by local Ollama) exclusively to certified Gold/Semantic tables (with mandatory <code>snapshot_type = 'census'</code> and dynamic <code>manifest.json</code> sensitivity parity). EduAI enforces single-statement read-only SQL via <code>sqlglot</code> AST validation, executes in an in-memory role-scoped DuckDB sandbox, logs every query to <code>ai_query_audit.jsonl</code>, and supports one-click <strong>Submit for verification</strong> escalation into Frappe Helpdesk.</li>
+    <li><strong>Build the 5-Tab, 14-Chart Certified Dashboard (<code>edu-oss Institutional Analytics (Certified)</code>):</strong>
       <ul>
         <li><strong>Tab 1 (Enrollment &amp; Census):</strong> KPI cards (Headcount, Instructional SCH, Gross Tuition), campus-disaggregated trendlines, and <code>headcount_by_student_campus</code> vs. <code>sch_by_class_campus</code> parity.</li>
         <li><strong>Tab 2 (Retention &amp; Equity Gaps):</strong> Disaggregated retention comparing overall vs. Pell/First-Gen cohorts — surfacing cohort <code>n</code> denominators, distinguishing <code>Suppressed (n &lt; 10)</code> from <code>0</code>, and applying complementary suppression via <code>macros/ferpa_suppression.sql</code>.</li>
@@ -1188,7 +1193,7 @@
   <p>
     <strong>Why This Matters on Campus:</strong> Even a well-modeled lakehouse stalls when an IR team&rsquo;s weekly
     capacity is consumed by unscheduled ad-hoc data pulls. Grounded in DeGrandis (2022), Fournier (2017, Ch. 6–8), and
-    ITIL 4, explicit SLA tiers, structured intake forms, a searchable Wiki.js knowledge base addressing recurring
+    ITIL 4, explicit SLA tiers, structured intake forms, a searchable Frappe Helpdesk knowledge base addressing recurring
     questions upfront (such as census vs. live Banner variances), and Kanban WIP limits protect both statutory
     deadlines and team sustainability.
   </p>
@@ -1242,7 +1247,7 @@
   <ol>
     <li><strong>Ticketing &amp; Intake Triage (Frappe Helpdesk, Self-Hosted):</strong> Deploy Frappe Helpdesk inside the campus perimeter (dual Agent/Requester portals, email-to-ticket, native SLAs, auto-assignment, and built-in KB deflection) with commit schemas in <code>ticketing/</code> for all five Ticket Types: (a) &ldquo;Ad-Hoc Data Request&rdquo; (Business Question, Audience, External Release Flag, FERPA Steward Approval, Hard Deadline), (b) &ldquo;Dashboard Access or Bug&rdquo;, (c) &ldquo;External Institutional Survey&rdquo;, (d) &ldquo;Campus Human-Subjects Survey&rdquo; (IRB + 30-day cooldown), and (e) &ldquo;Strategic Project Proposal&rdquo;.</li>
     <li><strong>Knowledge Base &amp; Git-Backed SOPs (<code>kb-sops/</code>):</strong> Author four production-ready SOPs: <code>SOP-01-IPEDS-Fall-Enrollment.md</code>, <code>Policy-Data-Request-Prioritization.md</code>, <code>Onboarding-New-Analytics-Engineer.md</code> (30-60-90 day plan), and <code>FAQ-Census-vs-Live-Data.md</code>.</li>
-    <li><strong>Scrumban &amp; 12-Week Roadmap (Plane Community or GitHub Projects):</strong> Configure a Kanban board (<code>Intake Triage</code> &rarr; <code>Steward Approval</code> &rarr; <code>Ready</code> &rarr; <code>In Progress [WIP Limit: 2/analyst]</code> &rarr; <code>Peer QA Review</code> &rarr; <code>Delivered</code>) alongside a 12-week Slate Admissions CRM Migration roadmap (4 Epics, 16 stories, IT Security &amp; Admissions Ops dependencies).</li>
+    <li><strong>Scrumban &amp; 12-Week Roadmap (<code>edu-oss Triage Board</code>, <code>edu-oss PM Dashboard</code> &amp; GitHub Projects):</strong> Configure a Kanban board (<code>Intake Triage</code> &rarr; <code>Steward Approval</code> &rarr; <code>Ready</code> &rarr; <code>In Progress [WIP Limit: 2/analyst]</code> &rarr; <code>Peer QA Review</code> &rarr; <code>Delivered</code>) in Frappe Helpdesk alongside a 12-week Slate Admissions CRM Migration roadmap (4 Epics, 16 stories, IT Security &amp; Admissions Ops dependencies).</li>
   </ol>
 
   <!-- SECTION 8: PHASE 6 -->

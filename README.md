@@ -6,7 +6,7 @@
 
 > **An Open-Source Playbook & Reference Implementation for Higher-Education Data Engineering, Dual-Server OLTP/OLAP, Cross-Silo Governance, Statutory Reporting, and Strategic Analytics** — companion to the [*EduOSS Playbook*](./edu-oss-playbook.pdf).
 
-https://github.com/user-attachments/assets/506654fe-763f-4f34-86c2-b225ef6d8544
+https://github.com/user-attachments/assets/51f4220a-0db0-400d-89c8-dcc7def8374b
 
 Anyone preparing for a pre-census enrollment briefing recognizes a recurring higher-education paradox: Admissions, the Registrar, Financial Aid, and Institutional Research can each arrive at the same leadership table with different numbers despite running capable local operations. As Karl Weick (1976) observed, universities function as *"loosely coupled systems"* in which academic and administrative units preserve local responsiveness at the cost of tight institution-wide coordination. Building on that framework, Trinidad et al. (2024) show how data-capable campus offices become *"effective subunits in ineffective systems"* — tightly coupled to their own internal workflows while remaining loosely coupled to shared institutional definitions.
 
@@ -51,14 +51,13 @@ make reset              # Factory reset: delete all volumes, DuckDB files, expor
 | **OpenMetadata** | `http://127.0.0.1:8585` | End-to-end lineage, Higher-Ed Business Glossary, Domain Stewards & 27 dbt Data Quality tests |
 | **MinIO Console** | `http://127.0.0.1:9001` | Versioned Bronze/Silver/Gold Parquet lakehouse buckets (`lakehouse-gold`) |
 
-<details>
-<summary><strong>Preview: Certified BI (Apache Superset) &amp; Local AI (EduAI)</strong> — see <a href="./docs/WALKTHROUGH.md"><code>docs/WALKTHROUGH.md</code></a> for all 5 console walkthroughs</summary>
+### Stack & Host Specifications
 
-| `edu-oss Institutional Analytics (Certified)` (`:8088`) | `EduAI` Local Assistant (`:8502`) |
-| :---: | :---: |
-| ![Apache Superset edu-oss Institutional Analytics (Certified)](./docs/screenshots/superset-dashboard.png) | ![EduAI Local Assistant](./docs/screenshots/eduai-assistant.png) |
-
-</details>
+- **Transactional & Object Storage:** PostgreSQL 16 + PgBouncer, MinIO (S3-compatible Zstd Parquet, versioned `lakehouse-gold`), DuckDB (Medallion lakehouse + `L1`/`L2`-filtered `university_lakehouse_bi.duckdb`), Redis
+- **ELT, Orchestration & Governance:** `dlt`, dbt Core (`29` Medallion models + `2` SCD2 snapshots, `27` schema/singular/RLS tests), Dagster OSS (`62` assets, calendar/quarantine/failure sensors), OpenMetadata (`L1`–`L4` Sensitivity × `T1`–`T4` FERPA)
+- **BI, ITSM & Local AI:** Apache Superset (`5` tabs / `14` charts, RLS & `n < 10` suppression), Frappe Helpdesk (`4`-tier SLAs, Kanban & PM Dashboard), **EduAI** via local Ollama (`gemma4:26b` default, model-agnostic; `sqlglot` AST + `L1`/`L2` `manifest.json` parity)
+- **Security & Statutory Standards:** IPEDS (`EF`/`EF1`/`GR`), ACTS, State SLDS, CDS (`B`/`C`), NSC StudentTracker 3.0, HECVAT 4, `pgaudit` + PostgreSQL RLS, optional Caddy + `oauth2-proxy` OIDC (`deploy/docker-compose.prod.yml`)
+- **Host / Workstation Targets:** macOS (Colima + Docker), Linux, Windows WSL 2 (Docker Desktop / Rancher / Podman); `4+ CPU`, `12 GiB+ RAM` for full Docker stack (`32 GiB` with local `gemma4:26b`; `make quickstart` runs without Ollama) — see [`docs/WALKTHROUGH.md`](./docs/WALKTHROUGH.md) for all console walkthroughs
 
 ---
 
