@@ -7,6 +7,9 @@ x-logging: &default_logging
 x-common-env: &common_env
   EDUOSS_ENV: ${EDUOSS_ENV:-dev}
   SOURCE_MODE: ${SOURCE_MODE:-synthetic}
+  SOURCE_ERP: ${SOURCE_ERP:-}
+  INGESTION_TARGET: ${INGESTION_TARGET:-lakehouse}
+  INGESTION_TIER: ${INGESTION_TIER:-3}
   DAGSTER_HOME: /app/.dagster
   DUCKDB_PATH: /app/data/university_lakehouse.duckdb
   SIS_POSTGRES_HOST: sis-postgres

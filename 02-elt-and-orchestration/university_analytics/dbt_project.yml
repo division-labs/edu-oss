@@ -15,6 +15,12 @@ clean-targets:
   - "target"
   - "dbt_packages"
 
+vars:
+  source_mode: synthetic
+  source_erp: synthetic
+  ingestion_target: lakehouse
+  ingestion_tier: 3
+
 models:
   university_analytics:
     staging:
