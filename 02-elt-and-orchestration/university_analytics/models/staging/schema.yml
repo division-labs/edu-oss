@@ -7,6 +7,71 @@ models:
       sensitivity_level: L3_Confidential
       domain_owner: University_Registrar
     description: "Silver staging view cleaning sis_person_identity and deriving IPEDS Two-Question race_ethnicity_code."
+    columns:
+      - name: person_id
+        description: "Internal OLTP surrogate student/person primary key."
+      - name: university_id
+        description: "Campus public student/directory ID (e.g., U1000001; T3_Directory_Info when opt_out=false)."
+      - name: ssn_hash
+        description: "Salted SHA-256 hash of SSN used strictly for deterministic identity deduplication (never plaintext)."
+      - name: legal_first_name
+        description: "Student legal given name (FERPA T3_Directory_Info only when has_ferpa_directory_opt_out = false)."
+      - name: legal_last_name
+        description: "Student legal family name (FERPA T3_Directory_Info only when has_ferpa_directory_opt_out = false)."
+      - name: birth_date
+        description: "Student date of birth (FERPA protected; masked from self-service BI and EduAI)."
+      - name: is_hispanic_latino
+        description: "Two-Question ethnicity flag: Hispanic or Latino origin (takes precedence in IPEDS rollup)."
+      - name: is_race_aian
+        description: "Two-Question race flag: American Indian or Alaska Native."
+      - name: is_race_asian
+        description: "Two-Question race flag: Asian."
+      - name: is_race_black
+        description: "Two-Question race flag: Black or African American."
+      - name: is_race_nhpi
+        description: "Two-Question race flag: Native Hawaiian or Other Pacific Islander."
+      - name: is_race_white
+        description: "Two-Question race flag: White."
+      - name: sex_code
+        description: "IPEDS binary sex reporting code ('M' or 'F')."
+      - name: citizenship_code
+        description: "Citizenship classification (e.g., US, PR, NRA=Nonresident Alien) used in IPEDS race/ethnicity rollup."
+      - name: visa_type
+        description: "Non-immigrant visa classification (e.g., F1, J1) for international student reporting."
+      - name: is_first_gen
+        description: "Term-level first-generation college student indicator."
+      - name: veteran_status_code
+        description: "Military/veteran classification code used for federal/state benefit reporting."
+      - name: has_ferpa_directory_opt_out
+        description: "Boolean FERPA § 99.37 confidentiality flag; when true, directory columns escalate to T4_FERPA_Record / L3_Confidential."
+      - name: high_school_ceeb
+        description: "College Board 6-digit CEEB code of the student's graduating high school."
+      - name: hs_gpa
+        description: "Final official high school GPA on a 4.00 scale."
+      - name: sat_composite
+        description: "Student highest official SAT Composite score (400-1600)."
+      - name: act_composite
+        description: "Student highest official ACT Composite score (1-36)."
+      - name: merged_into_person_id
+        description: "Target surviving person_id for merged duplicate identity rows (NULL unless merged)."
+      - name: merged_at
+        description: "UTC timestamp when a duplicate person_id was merged into canonical_person_id."
+      - name: merged_by
+        description: "Identity steward or MDM job identifier executing a person merge."
+      - name: source_system_code
+        description: "Upstream source system identifier (SIS_OLTP, SLATE, CANVAS, NSC)."
+      - name: source_user_id
+        description: "Upstream system user identifier in external LMS/CRM feeds."
+      - name: created_at
+        description: "UTC timestamp when the source record was first created."
+      - name: created_by
+        description: "System or user identifier that created the record."
+      - name: updated_at
+        description: "UTC timestamp when the record was last modified."
+      - name: updated_by
+        description: "User or system identifier that last modified the record."
+      - name: ipeds_race_ethnicity_code
+        description: "Derived NCES 1-9 race/ethnicity code from Two-Question rollup + citizenship_code."
 
   - name: stg_sis__careers
     meta:
@@ -14,6 +79,41 @@ models:
       sensitivity_level: L3_Confidential
       domain_owner: University_Registrar
     description: "Silver staging view for student career lifecycles (UG, GR, PB, LAW, MED, ND)."
+    columns:
+      - name: career_id
+        description: "Surrogate key identifying a student's specific academic career instance."
+      - name: person_id
+        description: "Internal OLTP surrogate student/person primary key."
+      - name: career_code
+        description: "Academic career level (UG=Undergraduate, GR=Graduate, ND=Non-Degree/Dual Enrolled)."
+      - name: career_seq
+        description: "Sequence number of the career for a student."
+      - name: student_campus_code
+        description: "Student home/degree-granting campus code (drives headcount_by_student_campus)."
+      - name: admit_term_code
+        description: "Intended or actual entry term code (YYYY1/2/3) for an admissions application or student career."
+      - name: admit_type_code
+        description: "Student entry classification (e.g., FTFT=First-Time Full-Time, TRNS=Transfer, READ=Readmit, DUAL_HS=Dual Enrolled)."
+      - name: career_status_code
+        description: "Status of the student academic career (ACTV, COMP, DISC)."
+      - name: completed_term_code
+        description: "Term code in which the degree or certificate was conferred."
+      - name: cum_gpa
+        description: "Cumulative institutional grade point average through the term."
+      - name: cum_earned_credits
+        description: "Cumulative earned credit hours (institutional + accepted transfer) through the term."
+      - name: source_system_code
+        description: "Upstream source system identifier (SIS_OLTP, SLATE, CANVAS, NSC)."
+      - name: source_user_id
+        description: "Upstream system user identifier in external LMS/CRM feeds."
+      - name: created_at
+        description: "UTC timestamp when the source record was first created."
+      - name: created_by
+        description: "System or user identifier that created the record."
+      - name: updated_at
+        description: "UTC timestamp when the record was last modified."
+      - name: updated_by
+        description: "User or system identifier that last modified the record."
 
   - name: stg_sis__program_plan_stack
     meta:
@@ -21,6 +121,45 @@ models:
       sensitivity_level: L3_Confidential
       domain_owner: University_Registrar
     description: "Silver staging view for effective-dated (effdt, effseq) program, plan, and subplan stack rows."
+    columns:
+      - name: stack_id
+        description: "Surrogate key identifying a student's academic program/plan stack record."
+      - name: person_id
+        description: "Internal OLTP surrogate student/person primary key."
+      - name: career_id
+        description: "Surrogate key identifying a student's specific academic career instance."
+      - name: term_code
+        description: "Authoritative 5-character academic term key (YYYY1=Spring, YYYY2=Summer, YYYY3=Fall)."
+      - name: program_seq
+        description: "Sequence number of the academic program within the career."
+      - name: plan_seq
+        description: "Priority sequence ordering multiple plans within a program stack."
+      - name: effdt
+        description: "Effective date of an academic stack or reference crosswalk version."
+      - name: effseq
+        description: "Intra-day effective sequence integer disambiguating multiple updates on the same effdt."
+      - name: program_code
+        description: "Academic program code (e.g., UG_ENG_BS, GR_MBA)."
+      - name: plan_code
+        description: "Academic plan (major, minor, or certificate) code."
+      - name: program_campus_code
+        description: "Campus code administering the student's academic program."
+      - name: program_status_code
+        description: "Program stack status (ACTV, COMP, DISC, LOA)."
+      - name: action_code
+        description: "Effective-dated stack or registration action code (e.g., MATR, PRGC, GRAD, DROP)."
+      - name: action_reason_code
+        description: "Reason code qualifying a student program-plan stack or administrative action."
+      - name: is_primary_for_career
+        description: "Boolean flag identifying the primary program/plan stack for an academic career."
+      - name: is_frozen
+        description: "Boolean indicator that term records have been frozen for official snapshot reporting."
+      - name: frozen_at
+        description: "UTC timestamp when official census or EOT term records were frozen."
+      - name: frozen_by
+        description: "Registrar officer or pipeline job that executed the term freeze."
+      - name: subplan_code
+        description: "Academic subplan / concentration / track code within plan_code."
 
   - name: stg_sis__term_records
     meta:
@@ -28,6 +167,59 @@ models:
       sensitivity_level: L3_Confidential
       domain_owner: University_Registrar
     description: "Silver staging view for student term enrollment, attempted/earned credits, GPA, and census freeze flags."
+    columns:
+      - name: person_id
+        description: "Internal OLTP surrogate student/person primary key."
+      - name: career_id
+        description: "Surrogate key identifying a student's specific academic career instance."
+      - name: term_code
+        description: "Authoritative 5-character academic term key (YYYY1=Spring, YYYY2=Summer, YYYY3=Fall)."
+      - name: student_campus_code
+        description: "Student home/degree-granting campus code (drives headcount_by_student_campus)."
+      - name: student_type_code
+        description: "Student classification code (e.g., NEW_FTFT, TRANSFER, CONTINUING, DUAL_HS)."
+      - name: enrollment_status_code
+        description: "Term enrollment status code (ENRL=Enrolled, WDRN=Withdrawn, LOA=Leave of Absence)."
+      - name: counts_as_enrolled
+        description: "Boolean crosswalk flag indicating active enrollment."
+      - name: counts_in_census
+        description: "Boolean flag determining whether a registration status is included in official 10th-day census."
+      - name: is_term_withdrawal
+        description: "Boolean flag indicating complete withdrawal from all courses in the term."
+      - name: term_withdrawn_at
+        description: "UTC timestamp of complete term withdrawal."
+      - name: term_withdrawn_by
+        description: "Registrar or advisor user identifier recording term withdrawal."
+      - name: term_withdrawal_reason_code
+        description: "Reason code for complete term withdrawal."
+      - name: last_attendance_date
+        description: "Last Date of Attendance (LDA) required for federal Title IV R2T4 withdrawal calculations."
+      - name: residency_code
+        description: "Student tuition residency classification (IN=In-State, OUT=Out-of-State, INTL=International)."
+      - name: academic_standing_code
+        description: "Student academic standing at end of term (e.g., GOOD, PROB=Probation, SUSP=Suspended, DEAN=Dean's List)."
+      - name: enrollment_load_code
+        description: "Full-time / Part-time classification (FT >= 12 UG / 9 GR credits; PT otherwise)."
+      - name: attempted_credits
+        description: "Total credit hours attempted by the student during the term."
+      - name: earned_credits
+        description: "Term credit hours earned with passing grades."
+      - name: term_gpa
+        description: "Grade point average earned during the single term."
+      - name: cum_gpa
+        description: "Cumulative institutional grade point average through the term."
+      - name: is_pell_eligible
+        description: "Term-level federal Pell Grant recipient/eligibility indicator."
+      - name: advisor_id
+        description: "Assigned primary academic advisor identifier for the student term record."
+      - name: is_frozen
+        description: "Boolean indicator that term records have been frozen for official snapshot reporting."
+      - name: frozen_at
+        description: "UTC timestamp when official census or EOT term records were frozen."
+      - name: frozen_by
+        description: "Registrar officer or pipeline job that executed the term freeze."
+      - name: updated_at
+        description: "UTC timestamp when the record was last modified."
 
   - name: stg_sis__enrollments
     meta:
@@ -35,6 +227,99 @@ models:
       sensitivity_level: L3_Confidential
       domain_owner: University_Registrar
     description: "Silver staging view for class section registrations, grading basis, final/amended grades, and DFW flags."
+    columns:
+      - name: person_id
+        description: "Internal OLTP surrogate student/person primary key."
+      - name: career_id
+        description: "Surrogate key identifying a student's specific academic career instance."
+      - name: term_code
+        description: "Authoritative 5-character academic term key (YYYY1=Spring, YYYY2=Summer, YYYY3=Fall)."
+      - name: crn
+        description: "Course Reference Number uniquely identifying a scheduled section within a term."
+      - name: course_id
+        description: "Canonical course catalog identifier."
+      - name: subject_code
+        description: "Academic course subject prefix (e.g., 'CSCI', 'MATH', 'ENGL')."
+      - name: course_number
+        description: "Catalog course number (e.g., '1100', '1410')."
+      - name: course_title
+        description: "Official course title in the catalog."
+      - name: college_code
+        description: "Academic college/school identifier (e.g., ENG, ARTS, BUS); drives dean-level RLS."
+      - name: dept_code
+        description: "Academic department identifier within college_code."
+      - name: course_level_code
+        description: "Course level tier (e.g., 1000-LD=Lower Division, 3000-UD=Upper Division, GRAD)."
+      - name: cip_code_6
+        description: "Federal NCES 6-digit Classification of Instructional Programs (CIP) code (XX.XXXX)."
+      - name: is_gateway_course
+        description: "Boolean flag identifying high-enrollment foundational gateway courses monitored for DFW bottlenecks."
+      - name: is_gen_ed
+        description: "Boolean flag indicating the course satisfies a General Education core requirement."
+      - name: is_developmental
+        description: "Boolean flag identifying developmental/remedial coursework (monitored for DFW equity gaps)."
+      - name: class_campus_code
+        description: "Campus delivering instruction for the class section (drives sch_by_class_campus)."
+      - name: instructional_method_code
+        description: "Section delivery modality (INP=In-Person, ONL=Online Async, SYNC=Online Sync, HYB=Hybrid)."
+      - name: component_code
+        description: "Course section instructional component (LEC=Lecture, LAB=Lab, REC=Recitation, SEM=Seminar)."
+      - name: is_primary_component
+        description: "Boolean flag isolating the single primary section component (e.g., LEC) to prevent multi-component DFW double-counting."
+      - name: session_code
+        description: "Part-of-term session code (e.g., FULL, 8W1, 8W2)."
+      - name: combined_section_id
+        description: "Cross-listed parent section key preventing double counting of combined enrollments."
+      - name: is_combined_primary
+        description: "Boolean flag identifying the lead section in a cross-listed combined_section_id group."
+      - name: reg_status_code
+        description: "Class registration status code (RE=Registered, RW=Reg Web, DR=Dropped, WD=Withdrawn)."
+      - name: counts_as_enrolled
+        description: "Boolean crosswalk flag indicating active enrollment."
+      - name: counts_in_census
+        description: "Boolean flag determining whether a registration status is included in official 10th-day census."
+      - name: counts_as_withdrawal
+        description: "Boolean crosswalk flag indicating formal course withdrawal."
+      - name: credit_hours_billed
+        description: "Billed student credit hours used for instructional workload (sch_by_class_campus) and tuition."
+      - name: grade_mode_code
+        description: "Student selected grading basis for the registration (GRD, PF, AUD)."
+      - name: midterm_grade
+        description: "Midterm progress grade reported by instructor for early intervention."
+      - name: final_grade
+        description: "Official grade originally posted at end-of-term ('eot' snapshot)."
+      - name: amended_grade
+        description: "Post-EOT grade change overriding final_grade without mutating frozen EOT snapshots (NULL unless amended)."
+      - name: amended_grade_at
+        description: "UTC timestamp when an official grade amendment was posted."
+      - name: amended_grade_by
+        description: "Registrar or faculty user identifier approving a post-EOT grade amendment."
+      - name: effective_grade_points
+        description: "Grade quality points derived from effective_final_grade."
+      - name: counts_in_gpa
+        description: "Boolean flag indicating whether the grade enters GPA quality-point calculations."
+      - name: counts_as_earned
+        description: "Boolean crosswalk flag indicating whether grade_code awards earned academic credit."
+      - name: repeat_status_code
+        description: "Course repeat forgiveness / credit-exclusion indicator."
+      - name: enrolled_at
+        description: "UTC timestamp when enrollment became active."
+      - name: dropped_at
+        description: "UTC timestamp when a student dropped the section prior to census/withdrawal."
+      - name: withdrawn_at
+        description: "UTC timestamp when a registration was withdrawn."
+      - name: last_attendance_date
+        description: "Last Date of Attendance (LDA) required for federal Title IV R2T4 withdrawal calculations."
+      - name: is_frozen
+        description: "Boolean indicator that term records have been frozen for official snapshot reporting."
+      - name: is_pass_fail
+        description: "Boolean flag indicating Pass/Fail grading basis."
+      - name: effective_final_grade
+        description: "Authoritative course outcome grade: COALESCE(amended_grade, final_grade)."
+      - name: is_grade_amended
+        description: "Boolean flag indicating amended_grade differs from initial EOT final_grade."
+      - name: is_dfw
+        description: "Boolean flag indicating effective_final_grade resulted in D, F, WF, NP, or post-census withdrawal."
 
   - name: stg_sis__admissions
     meta:
@@ -42,6 +327,61 @@ models:
       sensitivity_level: L3_Confidential
       domain_owner: University_Registrar
     description: "Silver staging view for admissions funnel milestones and decision outcomes."
+    columns:
+      - name: person_id
+        description: "Internal OLTP surrogate student/person primary key."
+      - name: admit_term_code
+        description: "Intended or actual entry term code (YYYY1/2/3) for an admissions application or student career."
+      - name: app_seq
+        description: "Sequence number distinguishing multiple admissions applications per person/term."
+      - name: admit_type_code
+        description: "Student entry classification (e.g., FTFT=First-Time Full-Time, TRNS=Transfer, READ=Readmit, DUAL_HS=Dual Enrolled)."
+      - name: intended_campus_code
+        description: "Applicant's intended entry campus code on the admissions application."
+      - name: intended_career_code
+        description: "Applicant's intended academic career (UG, GR, ND)."
+      - name: intended_program_code
+        description: "Mapped institutional program code for the admissions application."
+      - name: intended_plan_code
+        description: "Mapped institutional plan code for the admissions application."
+      - name: decision_code
+        description: "Admissions decision outcome code (ADMT, DENY, WAIT, WAPP)."
+      - name: is_prospect
+        description: "Admissions funnel milestone flag: CRM prospect stage."
+      - name: prospected_at
+        description: "UTC timestamp when the prospective student first entered the CRM funnel."
+      - name: is_applied
+        description: "Admissions funnel milestone flag: completed application submitted."
+      - name: applied_at
+        description: "UTC timestamp when the admissions application was submitted."
+      - name: is_complete
+        description: "Boolean indicator that a survey response or application is complete."
+      - name: completed_at
+        description: "UTC timestamp when degree requirements were verified complete."
+      - name: is_admitted
+        description: "Admissions funnel milestone flag: applicant offered admission."
+      - name: admitted_at
+        description: "UTC timestamp when the admissions decision of Admitted was recorded."
+      - name: is_confirmed
+        description: "Admissions funnel milestone flag: admitted applicant confirmed enrollment."
+      - name: confirmed_at
+        description: "UTC timestamp when an admitted applicant confirmed enrollment / paid deposit."
+      - name: is_registered
+        description: "Admissions funnel milestone flag: admitted student has active course registrations."
+      - name: registered_at
+        description: "UTC timestamp when the student initially registered for the section."
+      - name: is_matriculated
+        description: "Admissions funnel milestone flag: admitted/confirmed applicant enrolled through census."
+      - name: matriculated_at
+        description: "UTC timestamp when the applicant officially matriculated at census."
+      - name: test_score_quintile
+        description: "Banded ACT/SAT admissions test-score quintile (1-5) for NCES ACTS cohort."
+      - name: hs_gpa
+        description: "Final official high school GPA on a 4.00 scale."
+      - name: source_system_code
+        description: "Upstream source system identifier (SIS_OLTP, SLATE, CANVAS, NSC)."
+      - name: is_melted
+        description: "Admissions Summer Melt flag: confirmed enrollment but failed to matriculate."
 
   - name: stg_sis__completions
     meta:
@@ -49,6 +389,33 @@ models:
       sensitivity_level: L3_Confidential
       domain_owner: University_Registrar
     description: "Silver staging view for conferred degrees and certificates linked to stack_id."
+    columns:
+      - name: person_id
+        description: "Internal OLTP surrogate student/person primary key."
+      - name: career_id
+        description: "Surrogate key identifying a student's specific academic career instance."
+      - name: stack_id
+        description: "Surrogate key identifying a student's academic program/plan stack record."
+      - name: award_term_code
+        description: "Term code (YYYY1/2/3) in which a financial aid award or degree completion occurred."
+      - name: degree_seq
+        description: "Sequence number for multiple degrees conferred by the same student."
+      - name: award_campus_code
+        description: "Campus code attributing a conferred degree or certificate."
+      - name: program_code
+        description: "Academic program code (e.g., UG_ENG_BS, GR_MBA)."
+      - name: plan_code
+        description: "Academic plan (major, minor, or certificate) code."
+      - name: ipeds_major_num
+        description: "IPEDS Completions major slot (1 = first major, 2 = second major)."
+      - name: conferral_date
+        description: "Official degree conferral date posted on the academic transcript."
+      - name: honors_code
+        description: "Latin or program honors notation conferred with the degree (e.g., MAGNA, SUMMA)."
+      - name: is_primary_award
+        description: "Boolean flag identifying the primary conferred credential when multiple awards occur in one term."
+      - name: subplan_code
+        description: "Academic subplan / concentration / track code within plan_code."
 
   - name: stg_sis__financial_aid
     meta:
@@ -56,6 +423,57 @@ models:
       sensitivity_level: L4_Restricted
       domain_owner: Financial_Aid_Director
     description: "Silver staging view for GLBA/Title IV financial aid awards, SAI, and 14-char fund hierarchy."
+    columns:
+      - name: person_id
+        description: "Internal OLTP surrogate student/person primary key."
+      - name: aid_year
+        description: "Federal Title IV aid year start integer (e.g., 2025 for 2025-26 FAFSA cycle)."
+      - name: fund_code
+        description: "Fixed-width 14-character FDM-compatible financial aid fund identifier."
+      - name: fund_group_code
+        description: "High-level aid fund group (FED=Federal, STATE, INST=Institutional, PRIV=Private)."
+      - name: parent_fund_group_code
+        description: "Parent rollup code in the FDM financial aid fund hierarchy."
+      - name: gl_fund_type_code
+        description: "General-ledger NTR classification distinguishing UNRESTRICTED_OP discounts from RESTRICTED_ENDOW aid."
+      - name: cost_center_code
+        description: "Financial general-ledger cost center code."
+      - name: funding_pool_code
+        description: "Budget funding pool code supporting the financial aid fund."
+      - name: fund_source_code
+        description: "Source classification of the financial aid fund."
+      - name: fund_type_code
+        description: "Aid mechanism type (GRANT, SCHOL=Scholarship, LOAN, WORK=Work-Study)."
+      - name: ipeds_aid_category
+        description: "IPEDS Student Financial Aid (SFA) category mapping."
+      - name: is_title_iv
+        description: "Boolean flag indicating federal Title IV HEA program eligibility for the financial aid fund."
+      - name: is_need_based
+        description: "Boolean flag identifying need-based financial aid funds."
+      - name: is_merit_based
+        description: "Boolean flag identifying institutional merit-based scholarship funds."
+      - name: is_pell_grant
+        description: "Boolean flag identifying federal Pell Grant fund_code entries."
+      - name: sai_index
+        description: "Federal Student Aid Index (SAI) computed from FAFSA (Title IV L4_Restricted GLBA datum)."
+      - name: cost_of_attendance
+        description: "Estimated Title IV Cost of Attendance (COA) budget for the aid year."
+      - name: offered_amount
+        description: "Financial aid award dollar amount offered for the aid year."
+      - name: accepted_amount
+        description: "Financial aid award dollar amount accepted by the student for the aid year."
+      - name: disbursed_amount
+        description: "Title IV / institutional aid dollar amount actually disbursed to the student ledger."
+      - name: cancelled_amount
+        description: "Dollar amount of financial aid award cancelled or reduced."
+      - name: offer_date
+        description: "Date financial aid package was offered to the student."
+      - name: disbursement_date
+        description: "Accounting date of financial aid disbursement."
+      - name: aid_status_code
+        description: "Current financial aid award lifecycle status (OFR=Offered, ACC=Accepted, DISB=Disbursed, CANC=Cancelled)."
+      - name: is_frozen
+        description: "Boolean indicator that term records have been frozen for official snapshot reporting."
 
   - name: stg_crm__prospects_apps
     meta:
@@ -63,6 +481,83 @@ models:
       sensitivity_level: L3_Confidential
       domain_owner: University_Registrar
     description: "Silver staging view for Technolutions Slate / Common App prospect and application feeds."
+    columns:
+      - name: slate_person_guid
+        description: "Technolutions Slate person GUID."
+      - name: slate_ref_id
+        description: "Technolutions Slate human-readable applicant reference ID."
+      - name: slate_app_guid
+        description: "Technolutions Slate application GUID."
+      - name: common_app_id
+        description: "Common Application external applicant identifier."
+      - name: person_id
+        description: "Internal OLTP surrogate student/person primary key."
+      - name: university_id
+        description: "Campus public student/directory ID (e.g., U1000001; T3_Directory_Info when opt_out=false)."
+      - name: legal_first_name
+        description: "Student legal given name (FERPA T3_Directory_Info only when has_ferpa_directory_opt_out = false)."
+      - name: legal_last_name
+        description: "Student legal family name (FERPA T3_Directory_Info only when has_ferpa_directory_opt_out = false)."
+      - name: birth_date
+        description: "Student date of birth (FERPA protected; masked from self-service BI and EduAI)."
+      - name: sex_code
+        description: "IPEDS binary sex reporting code ('M' or 'F')."
+      - name: citizenship_code
+        description: "Citizenship classification (e.g., US, PR, NRA=Nonresident Alien) used in IPEDS race/ethnicity rollup."
+      - name: visa_type
+        description: "Non-immigrant visa classification (e.g., F1, J1) for international student reporting."
+      - name: is_hispanic_latino
+        description: "Two-Question ethnicity flag: Hispanic or Latino origin (takes precedence in IPEDS rollup)."
+      - name: is_race_aian
+        description: "Two-Question race flag: American Indian or Alaska Native."
+      - name: is_race_asian
+        description: "Two-Question race flag: Asian."
+      - name: is_race_black
+        description: "Two-Question race flag: Black or African American."
+      - name: is_race_nhpi
+        description: "Two-Question race flag: Native Hawaiian or Other Pacific Islander."
+      - name: is_race_white
+        description: "Two-Question race flag: White."
+      - name: is_first_gen
+        description: "Term-level first-generation college student indicator."
+      - name: admit_term_code
+        description: "Intended or actual entry term code (YYYY1/2/3) for an admissions application or student career."
+      - name: applicant_type
+        description: "Applicant entry category (e.g., First-Time, Transfer, Graduate)."
+      - name: admission_round
+        description: "Admissions review round or cohort cycle identifier."
+      - name: admission_plan
+        description: "Admissions application plan type (e.g., EA=Early Action, ED=Early Decision, RD=Regular Decision)."
+      - name: workflow_bin
+        description: "Technolutions Slate admissions review workflow bin."
+      - name: submitted_date
+        description: "Date a survey response or external report was submitted."
+      - name: decision_code
+        description: "Admissions decision outcome code (ADMT, DENY, WAIT, WAPP)."
+      - name: decision_released
+        description: "Boolean flag indicating whether the admissions decision was released to the applicant."
+      - name: intended_program
+        description: "Raw CRM text for intended academic program."
+      - name: intended_plan
+        description: "Raw CRM text for intended academic plan/major."
+      - name: high_school_ceeb
+        description: "College Board 6-digit CEEB code of the student's graduating high school."
+      - name: hs_gpa
+        description: "Final official high school GPA on a 4.00 scale."
+      - name: sat_composite
+        description: "Student highest official SAT Composite score (400-1600)."
+      - name: act_composite
+        description: "Student highest official ACT Composite score (1-36)."
+      - name: fee_waiver_used
+        description: "Boolean indicator that an admissions application fee waiver was applied."
+      - name: source_name
+        description: "Source pipeline or connector name."
+      - name: utm_source
+        description: "Admissions CRM recruitment campaign attribution source."
+      - name: source_system_code
+        description: "Upstream source system identifier (SIS_OLTP, SLATE, CANVAS, NSC)."
+      - name: ingested_at
+        description: "UTC timestamp when dlt Bronze ingestion loaded the row into DuckDB."
 
   - name: stg_lms__activity
     meta:
@@ -70,6 +565,33 @@ models:
       sensitivity_level: L3_Confidential
       domain_owner: Provost_Academic_Affairs
     description: "Silver staging view for Canvas LMS course enrollments and submission engagement signals."
+    columns:
+      - name: canvas_enrollment_id
+        description: "Source Canvas LMS enrollment identifier from REST v1 API."
+      - name: university_id
+        description: "Campus public student/directory ID (e.g., U1000001; T3_Directory_Info when opt_out=false)."
+      - name: sis_course_id
+        description: "Source SIS course identifier."
+      - name: sis_section_id
+        description: "Source SIS section identifier."
+      - name: enrollment_state
+        description: "Canvas LMS enrollment state (active, completed, inactive)."
+      - name: total_activity_time
+        description: "Cumulative Canvas LMS course engagement seconds reported by REST v1 API."
+      - name: last_activity_at
+        description: "UTC timestamp of most recent Canvas LMS student engagement."
+      - name: last_attended_at
+        description: "Timestamp of student's final recorded instructional participation."
+      - name: current_score
+        description: "In-progress Canvas LMS percentage score (0-100)."
+      - name: current_grade
+        description: "In-progress Canvas LMS letter grade snapshot."
+      - name: sampled_assignments
+        description: "Count of graded Canvas LMS assignments sampled in the current period."
+      - name: missing_assignments
+        description: "Count of missing Canvas LMS assignments in the current course."
+      - name: late_assignments
+        description: "Count of late Canvas LMS assignment submissions in the current course."
 
   - name: stg_nsc__outcomes
     meta:
@@ -77,3 +599,34 @@ models:
       sensitivity_level: L3_Confidential
       domain_owner: IR_Director
     description: "Silver staging view for National Student Clearinghouse StudentTracker transfer/subsequent enrollment outcomes."
+    columns:
+      - name: university_id
+        description: "Campus public student/directory ID (e.g., U1000001; T3_Directory_Info when opt_out=false)."
+      - name: person_id
+        description: "Internal OLTP surrogate student/person primary key."
+      - name: college_code_branch
+        description: "OPEID/IPEDS branch or campus college identifier returned by NSC StudentTracker."
+      - name: college_name
+        description: "Full display name of the academic college or external institution."
+      - name: college_state
+        description: "Two-letter US state postal code of an external institution in NSC StudentTracker."
+      - name: two_year_four_year
+        description: "Sector classification ('2-year' or '4-year') of external institution in NSC StudentTracker."
+      - name: public_private
+        description: "Control classification of external institution in NSC StudentTracker ('Public' or 'Private')."
+      - name: enrollment_begin_date
+        description: "Start date of subsequent external enrollment reported by NSC StudentTracker."
+      - name: enrollment_end_date
+        description: "End date of subsequent external enrollment reported by NSC StudentTracker."
+      - name: nsc_enrollment_status_code
+        description: "NSC StudentTracker enrollment intensity code (F=Full-Time, H=Half-Time, L=Less-Than-Half, W=Withdrawn, G=Graduated)."
+      - name: external_graduation_date
+        description: "Conferral date of an external degree reported by NSC StudentTracker."
+      - name: external_degree_title
+        description: "Degree title conferred by an external institution (NSC StudentTracker)."
+      - name: external_cip_code_6
+        description: "6-digit CIP code of a degree earned at an external institution (NSC StudentTracker)."
+      - name: is_record_found
+        description: "NSC StudentTracker match indicator confirming an external enrollment record was found."
+      - name: is_external_graduate
+        description: "Boolean indicator that NSC StudentTracker confirmed degree completion at another institution."

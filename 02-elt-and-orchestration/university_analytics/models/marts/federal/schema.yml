@@ -10,8 +10,10 @@ models:
       ip_goal: "Goal-2-Retention-Completion"
     columns:
       - name: cohort_term_code
+        description: "Initial entry term code for the longitudinal tracking cohort (e.g., '20243')."
         tests: [not_null]
       - name: ipeds_race_ethnicity_code
+        description: "Derived NCES 1-9 race/ethnicity code from Two-Question rollup + citizenship_code."
         tests:
           - not_null
           - accepted_values:
@@ -19,7 +21,24 @@ models:
                 values: [1, 2, 3, 4, 5, 6, 7, 8, 9]
                 quote: false
       - name: sex_code
+        description: "IPEDS binary sex reporting code ('M' or 'F')."
         tests: [not_null]
+      - name: cohort_academic_year
+        description: "Four-digit academic year integer of initial FTFT cohort entry."
+      - name: full_time_part_time
+        description: "IPEDS full-time vs. part-time attendance status ('FT' or 'PT')."
+      - name: is_entry_pell_eligible
+        description: "Cohort-entry federal Pell Grant eligibility indicator (immutable cohort attribute for retention equity)."
+      - name: cohort_n_suppressed
+        description: "FERPA n < 10 suppressed cohort headcount (NULL when suppressed or complementarily masked)."
+      - name: grad_150_n_suppressed
+        description: "FERPA n < 10 suppressed count of cohort students graduating within 150% time (6 years)."
+      - name: suppression_status
+        description: "FERPA small-cell masking status ('VISIBLE', 'PRIMARY_SUPPRESSED', or 'COMPLEMENTARY_SUPPRESSED')."
+      - name: grad_rate_150_pct
+        description: "IPEDS 150%-time (6-year) graduation rate percentage; NULL when suppressed."
+      - name: invocation_id
+        description: "Unique dbt run invocation UUID linking materialized rows to target/run_results.json provenance."
 
   - name: mart_acts_cohort_extract
     meta:
@@ -30,16 +49,45 @@ models:
       ip_goal: "Goal-3-Affordability-Equity"
     columns:
       - name: canonical_person_id
+        description: "Resolved master person_id following identity merge deduplication (COALESCE(merged_into_person_id, person_id))."
         tests: [not_null]
       - name: cohort_term_code
+        description: "Initial entry term code for the longitudinal tracking cohort (e.g., '20243')."
         tests: [not_null]
       - name: ipeds_race_ethnicity_code
+        description: "Derived NCES 1-9 race/ethnicity code from Two-Question rollup + citizenship_code."
         tests:
           - not_null
           - accepted_values:
               arguments:
                 values: [1, 2, 3, 4, 5, 6, 7, 8, 9]
                 quote: false
+      - name: cohort_academic_year
+        description: "Four-digit academic year integer of initial FTFT cohort entry."
+      - name: cohort_admit_type_code
+        description: "Admit type defining cohort membership (e.g., FTFT vs TRNS)."
+      - name: entry_campus_code
+        description: "Campus code where the cohort student first matriculated."
+      - name: entry_college_code
+        description: "Academic college of initial cohort entry (drives dean-level retention RLS)."
+      - name: entry_cip_code_6
+        description: "6-digit CIP code of the student's initial cohort entry major."
+      - name: sex_code
+        description: "IPEDS binary sex reporting code ('M' or 'F')."
+      - name: is_entry_pell_eligible
+        description: "Cohort-entry federal Pell Grant eligibility indicator (immutable cohort attribute for retention equity)."
+      - name: is_entry_first_gen
+        description: "Cohort-entry first-generation college student indicator."
+      - name: test_score_quintile
+        description: "Banded ACT/SAT admissions test-score quintile (1-5) for NCES ACTS cohort."
+      - name: hs_gpa
+        description: "Final official high school GPA on a 4.00 scale."
+      - name: completed_within_4yr
+        description: "Boolean indicator that a bachelor's-seeking student graduated within 4 academic years."
+      - name: completed_within_6yr
+        description: "Boolean indicator that an FTFT cohort student graduated within 6 academic years (150% time)."
+      - name: invocation_id
+        description: "Unique dbt run invocation UUID linking materialized rows to target/run_results.json provenance."
 
   - name: mart_ipeds_ef_key_value_upload
     meta:
@@ -50,10 +98,24 @@ models:
       ip_goal: "Goal-2-Retention-Completion"
     columns:
       - name: unitid
+        description: "Federal NCES IPEDS 6-digit Unit ID."
         tests: [not_null]
       - name: survsect
+        description: "NCES IPEDS Data Collection System (DCS) survey section code (e.g., 'EF1')."
         tests: [not_null]
       - name: ipeds_var_name
+        description: "Official NCES IPEDS Data Collection System (DCS) upload variable name."
         tests: [not_null]
       - name: kv_record
+        description: "Pipe-delimited NCES IPEDS Data Collection System (DCS) fixed upload string."
         tests: [not_null]
+      - name: part
+        description: "NCES IPEDS survey section/part code (e.g., 'A', 'B')."
+      - name: term_code
+        description: "Authoritative 5-character academic term key (YYYY1=Spring, YYYY2=Summer, YYYY3=Fall)."
+      - name: line_code
+        description: "NCES IPEDS survey form line number (e.g., '01', '08', '15')."
+      - name: var_value
+        description: "Formatted numeric or categorical value in IPEDS DCS key-value upload."
+      - name: invocation_id
+        description: "Unique dbt run invocation UUID linking materialized rows to target/run_results.json provenance."
