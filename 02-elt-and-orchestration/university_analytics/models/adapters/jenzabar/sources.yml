@@ -1,0 +1,21 @@
+version: 2
+
+sources:
+  - name: raw_jenzabar
+    schema: "{{ env_var('DBT_RAW_JENZABAR_SCHEMA', 'raw_jenzabar') }}"
+    tables:
+      - name: name_master
+      - name: biograph_master
+      - name: ethnic_race_report
+      - name: student_master
+      - name: student_div_mast
+      - name: stud_term_sum_div
+      - name: degree_history
+      - name: catalog_master
+      - name: section_master
+      - name: student_crs_hist
+      - name: year_term_table
+      - name: grade_scale_def
+      - name: pf_award_mast
+      - name: pf_fund_def
+      - name: candidate

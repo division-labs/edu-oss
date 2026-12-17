@@ -79,6 +79,7 @@ dbt-build: ## Run unified dbt Core build (models, snapshots, tests) and generate
 lint: ## Lint Python (ruff) and SQL (sqlfluff)
 	$(VENV_BIN)/ruff check .
 	$(VENV_BIN)/sqlfluff lint 02-elt-and-orchestration/university_analytics/models
+	$(VENV_BIN)/sqlfluff lint --templater jinja 02-elt-and-orchestration/university_analytics/models/adapters
 
 test: ## Run RLS isolation and State SLDS edit-check tests
 	$(VENV_BIN)/pytest

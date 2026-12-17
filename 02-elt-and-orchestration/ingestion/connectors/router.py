@@ -115,11 +115,18 @@ def get_campus_connector(source_erp: str) -> CampusConnectorFn:
     return _CONNECTOR_REGISTRY[normalized]
 
 
+def _register_builtin_connectors() -> None:
+    from ingestion.connectors.sql_sis import register_sql_sis_connectors
+
+    register_sql_sis_connectors()
+
+
 def reset_campus_connectors() -> None:
-    """Restore default connector stubs (primarily for test isolation)."""
+    """Restore default connector registrations & stubs (primarily for test isolation)."""
     _CONNECTOR_REGISTRY.clear()
     for erp in CAMPUS_ERPS:
         _CONNECTOR_REGISTRY[erp] = _make_unimplemented_connector(erp)
+    _register_builtin_connectors()
 
 
 class ConnectorConfig(BaseModel):
@@ -373,3 +380,6 @@ def route_bronze_ingestion(
         ods_synced=ods_synced,
         details=raw_details,
     )
+
+
+_register_builtin_connectors()

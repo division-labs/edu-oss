@@ -25,6 +25,6 @@ select
     str.frozen_at,
     str.frozen_by,
     str.updated_at
-from {{ source('raw_sis', 'sis_student_term_record') }} as str
-left join {{ source('raw_sis', 'ref_enrollment_status_codes') }} as es
+from {{ sis_source('sis_student_term_record') }} as str
+left join {{ sis_source('ref_enrollment_status_codes') }} as es
     on str.enrollment_status_code = es.enrollment_status_code

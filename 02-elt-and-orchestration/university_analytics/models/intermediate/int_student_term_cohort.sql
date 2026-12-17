@@ -73,7 +73,7 @@ select
 from {{ ref('stg_sis__term_records') }} as tr
 inner join {{ ref('int_cohort_entry') }} as ce
     on tr.person_id = ce.person_id and tr.career_id = ce.career_id
-inner join {{ source('raw_sis', 'ref_terms') }} as t
+inner join {{ sis_source('ref_terms') }} as t
     on tr.term_code = t.term_code
 left join {{ ref('int_program_plan_stack_ranked') }} as pps
     on

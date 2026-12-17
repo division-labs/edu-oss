@@ -18,4 +18,4 @@ select
     frozen_at,
     frozen_by,
     coalesce(subplan_code, '') as subplan_code
-from {{ source('raw_sis', 'sis_student_program_plan_stack') }}
+from {{ sis_source('sis_student_program_plan_stack') }}

@@ -2,7 +2,7 @@ version: 2
 
 sources:
   - name: raw_sis
-    schema: "{{ env_var('DBT_RAW_SIS_SCHEMA', 'raw_' ~ var('source_erp', 'sis') ~ '_adapter' if var('source_mode', 'synthetic') == 'campus' else 'raw_sis') }}"
+    schema: "{{ env_var('DBT_RAW_SIS_SCHEMA', 'raw_sis') }}"
     tables:
       - name: ref_terms
       - name: xw_term_year

@@ -114,8 +114,9 @@ def test_route_bronze_ingestion_campus_dispatches_and_blocks_silent_fallback(
         ingestion_tier=1,
         duckdb_path=tmp_path / "lake.duckdb",
     )
-    # Never silently fall back to synthetic data when campus extractor is missing
-    with pytest.raises(NotImplementedError, match="M0.2.3"):
+    # Never silently fall back to synthetic data when campus extractor is missing or unconfigured
+    expected_exc = NotImplementedError if erp in {"ethos", "csv"} else RuntimeError
+    with pytest.raises(expected_exc):
         route_bronze_ingestion(cfg)
 
     invoked: list[tuple[str, str, int]] = []

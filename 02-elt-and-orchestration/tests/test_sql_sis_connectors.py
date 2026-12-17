@@ -1,0 +1,437 @@
+"""Incremental dlt sql_database connector & dbt SQL adapter integration tests (Issue #9)."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+
+import duckdb
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+ELT_ROOT = REPO_ROOT / "02-elt-and-orchestration"
+DBT_DIR = ELT_ROOT / "university_analytics"
+if str(ELT_ROOT) not in sys.path:
+    sys.path.insert(0, str(ELT_ROOT))
+
+from ingestion.connectors import (
+    ConnectorConfig,
+    build_sql_erp_connection_uri,
+    get_table_specs_for_erp,
+    reset_campus_connectors,
+    route_bronze_ingestion,
+    run_sql_sis_connector,
+)
+
+
+@pytest.fixture(autouse=True)
+def _clean_connectors() -> object:
+    reset_campus_connectors()
+    yield
+    reset_campus_connectors()
+
+
+def test_table_specs_tier_allowlist_and_ssn_exclusion() -> None:
+    banner_t1 = get_table_specs_for_erp("banner", ingestion_tier=1)
+    banner_t3 = get_table_specs_for_erp("banner", ingestion_tier=3)
+    assert len(banner_t1) < len(banner_t3)
+    assert all(s.tier == 1 for s in banner_t1)
+    assert any(s.table_name == "SHRDGMR" for s in get_table_specs_for_erp("banner", 2))
+    assert any(s.table_name == "RPRAWRD" for s in banner_t3)
+
+    filtered = get_table_specs_for_erp("banner", 3, configured_tables=["SPRIDEN", "SGBSTDN"])
+    assert [s.table_name for s in filtered] == ["SPRIDEN", "SGBSTDN"]
+
+    for erp in ("banner", "peoplesoft", "jenzabar"):
+        for spec in get_table_specs_for_erp(erp, 3):  # type: ignore[arg-type]
+            cols_upper = {c.upper() for c in spec.included_columns}
+            assert not any("SSN" in c for c in cols_upper), f"Raw SSN leaked in {erp}.{spec.table_name}"
+
+
+def test_build_sql_erp_connection_uri_dialects_and_file_secret(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pw_file = tmp_path / "erp_pw"
+    pw_file.write_text("Campus_RO_Pw!99", encoding="utf-8")
+
+    monkeypatch.delenv("CAMPUS_SQL_URI", raising=False)
+    monkeypatch.delenv("CAMPUS_SQL_HOST", raising=False)
+    with pytest.raises(RuntimeError, match="CAMPUS_SQL_URI"):
+        build_sql_erp_connection_uri("banner")
+
+    monkeypatch.setenv("CAMPUS_SQL_HOST", "banner-db.campus.edu")
+    monkeypatch.setenv("CAMPUS_SQL_DIALECT", "oracle")
+    monkeypatch.setenv("CAMPUS_ORACLE_SERVICE", "BANPROD")
+    monkeypatch.setenv("CAMPUS_SQL_USER", "ir_ro")
+    monkeypatch.setenv("CAMPUS_SQL_PASSWORD_FILE", str(pw_file))
+    uri_ora = build_sql_erp_connection_uri("banner")
+    assert uri_ora.startswith("oracle+oracledb://ir_ro:Campus_RO_Pw%2199@banner-db.campus.edu:1521/")
+    assert "service_name=BANPROD" in uri_ora
+
+    monkeypatch.setenv("CAMPUS_SQL_DIALECT", "mssql")
+    monkeypatch.setenv("CAMPUS_SQL_DB", "JenzabarProd")
+    uri_ms = build_sql_erp_connection_uri("jenzabar")
+    assert uri_ms == "mssql+pymssql://ir_ro:Campus_RO_Pw%2199@banner-db.campus.edu:1433/JenzabarProd"
+
+
+def _seed_banner_sqlite(db_path: Path) -> None:
+    con = sqlite3.connect(db_path)
+    con.executescript(
+        """
+        CREATE TABLE STVTERM (
+            STVTERM_CODE TEXT PRIMARY KEY, STVTERM_DESC TEXT, STVTERM_START_DATE TEXT,
+            STVTERM_END_DATE TEXT, STVTERM_ACYR_CODE TEXT, STVTERM_TRMT_CODE TEXT,
+            STVTERM_ACTIVITY_DATE TEXT
+        );
+        INSERT INTO STVTERM VALUES ('202530', 'Fall 2025', '2025-08-25', '2025-12-12', '2025', 'FA', '2025-01-01T00:00:00');
+
+        CREATE TABLE STVCAMP (STVCAMP_CODE TEXT PRIMARY KEY, STVCAMP_DESC TEXT, STVCAMP_ACTIVITY_DATE TEXT);
+        INSERT INTO STVCAMP VALUES ('CAMP_01', 'Main', '2025-01-01T00:00:00');
+
+        CREATE TABLE STVRSTS (
+            STVRSTS_CODE TEXT PRIMARY KEY, STVRSTS_DESC TEXT,
+            STVRSTS_INCL_SECT_ENRL TEXT, STVRSTS_WITHDRAW_IND TEXT, STVRSTS_ACTIVITY_DATE TEXT
+        );
+        INSERT INTO STVRSTS VALUES ('RE', 'Registered', 'Y', 'N', '2025-01-01T00:00:00');
+
+        CREATE TABLE STVESTS (
+            STVESTS_CODE TEXT PRIMARY KEY, STVESTS_DESC TEXT,
+            STVESTS_WD_IND TEXT, STVESTS_ACTIVITY_DATE TEXT
+        );
+        INSERT INTO STVESTS VALUES ('EL', 'Eligible', 'N', '2025-01-01T00:00:00');
+
+        CREATE TABLE SHRGRDE (
+            SHRGRDE_CODE TEXT, SHRGRDE_LEVL_CODE TEXT, SHRGRDE_QUALITY_POINTS REAL,
+            SHRGRDE_GPA_IND TEXT, SHRGRDE_PASSED_IND TEXT, SHRGRDE_COMPLETED_IND TEXT,
+            SHRGRDE_ACTIVITY_DATE TEXT, PRIMARY KEY (SHRGRDE_CODE, SHRGRDE_LEVL_CODE)
+        );
+        INSERT INTO SHRGRDE VALUES ('A', 'UG', 4.0, 'Y', 'Y', 'Y', '2025-01-01T00:00:00');
+
+        CREATE TABLE SPRIDEN (
+            SPRIDEN_PIDM INTEGER, SPRIDEN_ID TEXT, SPRIDEN_LAST_NAME TEXT,
+            SPRIDEN_FIRST_NAME TEXT, SPRIDEN_MI TEXT, SPRIDEN_CHANGE_IND TEXT,
+            SPRIDEN_ENTITY_IND TEXT, SPRIDEN_USER TEXT, SPRIDEN_ACTIVITY_DATE TEXT,
+            SPRIDEN_DATA_ORIGIN TEXT, SPRIDEN_SSN TEXT
+        );
+        INSERT INTO SPRIDEN VALUES (101, 'U000101', 'Lovelace', 'Ada', 'A', NULL, 'P', 'BAN', '2025-08-01T08:00:00', 'BANNER', '999-99-9999');
+        INSERT INTO SPRIDEN VALUES (102, 'U000102', 'Hopper', 'Grace', NULL, NULL, 'P', 'BAN', '2025-08-01T08:00:00', 'BANNER', '888-88-8888');
+
+        CREATE TABLE SPBPERS (
+            SPBPERS_PIDM INTEGER PRIMARY KEY, SPBPERS_BIRTH_DATE TEXT, SPBPERS_SEX TEXT,
+            SPBPERS_ETHN_CDE TEXT, SPBPERS_CONFID_IND TEXT, SPBPERS_PREF_FIRST_NAME TEXT,
+            SPBPERS_CITZ_CODE TEXT, SPBPERS_VETC_FILE_NUMBER TEXT, SPBPERS_ACTIVITY_DATE TEXT
+        );
+        INSERT INTO SPBPERS VALUES (101, '2006-05-01', 'F', '1', 'N', NULL, 'US', NULL, '2025-08-01T08:00:00');
+        INSERT INTO SPBPERS VALUES (102, '2006-06-01', 'F', '1', 'N', NULL, 'US', NULL, '2025-08-01T08:00:00');
+
+        CREATE TABLE GORPRAC (
+            GORPRAC_PIDM INTEGER, GORPRAC_RACE_CDE TEXT, GORPRAC_ACTIVITY_DATE TEXT,
+            PRIMARY KEY (GORPRAC_PIDM, GORPRAC_RACE_CDE)
+        );
+        INSERT INTO GORPRAC VALUES (101, '5', '2025-08-01T08:00:00');
+        INSERT INTO GORPRAC VALUES (102, '5', '2025-08-01T08:00:00');
+
+        CREATE TABLE SGBSTDN (
+            SGBSTDN_PIDM INTEGER, SGBSTDN_TERM_CODE_EFF TEXT, SGBSTDN_STST_CODE TEXT,
+            SGBSTDN_LEVL_CODE TEXT, SGBSTDN_STYP_CODE TEXT, SGBSTDN_TERM_CODE_ADMIT TEXT,
+            SGBSTDN_ADMT_CODE TEXT, SGBSTDN_CAMP_CODE TEXT, SGBSTDN_RESD_CODE TEXT,
+            SGBSTDN_ASTD_CODE TEXT, SGBSTDN_FULL_PART_IND TEXT, SGBSTDN_PROGRAM_1 TEXT,
+            SGBSTDN_MAJR_CODE_1 TEXT, SGBSTDN_MAJR_CODE_CONC_1 TEXT,
+            SGBSTDN_ACTIVITY_DATE TEXT, SGBSTDN_USER_ID TEXT,
+            PRIMARY KEY (SGBSTDN_PIDM, SGBSTDN_TERM_CODE_EFF)
+        );
+        INSERT INTO SGBSTDN VALUES (101, '202530', 'EL', 'UG', 'FTFT', '202530', 'FTFT', 'CAMP_01', 'IN', 'GOOD', 'FT', 'BS-ENG', 'CSCI', NULL, '2025-08-10T10:00:00', 'REG');
+        INSERT INTO SGBSTDN VALUES (102, '202530', 'EL', 'UG', 'FTFT', '202530', 'FTFT', 'CAMP_01', 'IN', 'GOOD', 'FT', 'BS-ENG', 'CSCI', NULL, '2025-08-10T10:00:00', 'REG');
+
+        CREATE TABLE SORLCUR (
+            SORLCUR_PIDM INTEGER, SORLCUR_SEQNO INTEGER, SORLCUR_LMOD_CODE TEXT,
+            SORLCUR_TERM_CODE TEXT, SORLCUR_PRIORITY_NO INTEGER, SORLCUR_LEVL_CODE TEXT,
+            SORLCUR_CAMP_CODE TEXT, SORLCUR_PROGRAM TEXT, SORLCUR_CACT_CODE TEXT,
+            SORLCUR_CURRENT_CDE TEXT, SORLCUR_ACTIVITY_DATE TEXT, SORLCUR_USER_ID TEXT,
+            PRIMARY KEY (SORLCUR_PIDM, SORLCUR_SEQNO)
+        );
+        INSERT INTO SORLCUR VALUES (101, 1, 'LEARNER', '202530', 1, 'UG', 'CAMP_01', 'BS-ENG', 'ACTV', 'Y', '2025-08-10T10:00:00', 'REG');
+        INSERT INTO SORLCUR VALUES (102, 1, 'LEARNER', '202530', 1, 'UG', 'CAMP_01', 'BS-ENG', 'ACTV', 'Y', '2025-08-10T10:00:00', 'REG');
+
+        CREATE TABLE SORLFOS (
+            SORLFOS_PIDM INTEGER, SORLFOS_LCUR_SEQNO INTEGER, SORLFOS_SEQNO INTEGER,
+            SORLFOS_CSTS_CODE TEXT, SORLFOS_CACT_CODE TEXT, SORLFOS_TERM_CODE TEXT,
+            SORLFOS_MAJR_CODE TEXT, SORLFOS_LFST_CODE TEXT, SORLFOS_PRIORITY_NO INTEGER,
+            SORLFOS_ACTIVITY_DATE TEXT, SORLFOS_USER_ID TEXT,
+            PRIMARY KEY (SORLFOS_PIDM, SORLFOS_LCUR_SEQNO, SORLFOS_SEQNO)
+        );
+        INSERT INTO SORLFOS VALUES (101, 1, 1, 'INPROGRESS', 'ACTV', '202530', 'CSCI', 'MAJOR', 1, '2025-08-10T10:00:00', 'REG');
+        INSERT INTO SORLFOS VALUES (102, 1, 1, 'INPROGRESS', 'ACTV', '202530', 'CSCI', 'MAJOR', 1, '2025-08-10T10:00:00', 'REG');
+
+        CREATE TABLE SCBCRSE (
+            SCBCRSE_SUBJ_CODE TEXT, SCBCRSE_CRSE_NUMB TEXT, SCBCRSE_EFF_TERM TEXT,
+            SCBCRSE_COLL_CODE TEXT, SCBCRSE_DEPT_CODE TEXT, SCBCRSE_TITLE TEXT,
+            SCBCRSE_CREDIT_HR_LOW REAL, SCBCRSE_CSTA_CODE TEXT, SCBCRSE_CIPC_CODE TEXT,
+            SCBCRSE_ACTIVITY_DATE TEXT, PRIMARY KEY (SCBCRSE_SUBJ_CODE, SCBCRSE_CRSE_NUMB, SCBCRSE_EFF_TERM)
+        );
+        INSERT INTO SCBCRSE VALUES ('CS', '101', '202530', 'ENG', 'CSCI', 'Intro CS', 3.0, 'A', '11.0701', '2025-01-01T00:00:00');
+
+        CREATE TABLE SSBSECT (
+            SSBSECT_TERM_CODE TEXT, SSBSECT_CRN TEXT, SSBSECT_SUBJ_CODE TEXT,
+            SSBSECT_CRSE_NUMB TEXT, SSBSECT_CAMP_CODE TEXT, SSBSECT_INSM_CODE TEXT,
+            SSBSECT_SCHD_CODE TEXT, SSBSECT_PTRM_CODE TEXT, SSBSECT_SSTS_CODE TEXT,
+            SSBSECT_MAX_ENRL INTEGER, SSBSECT_ENRL INTEGER, SSBSECT_ACTIVITY_DATE TEXT,
+            PRIMARY KEY (SSBSECT_TERM_CODE, SSBSECT_CRN)
+        );
+        INSERT INTO SSBSECT VALUES ('202530', '10001', 'CS', '101', 'CAMP_01', 'F2F', 'LEC', '1', 'A', 30, 2, '2025-08-01T00:00:00');
+
+        CREATE TABLE SFRSTCR (
+            SFRSTCR_PIDM INTEGER, SFRSTCR_TERM_CODE TEXT, SFRSTCR_CRN TEXT,
+            SFRSTCR_LEVL_CODE TEXT, SFRSTCR_RSTS_CODE TEXT, SFRSTCR_RSTS_DATE TEXT,
+            SFRSTCR_BILL_HR REAL, SFRSTCR_CREDIT_HR REAL, SFRSTCR_GMOD_CODE TEXT,
+            SFRSTCR_GRDE_CODE_MID TEXT, SFRSTCR_GRDE_CODE TEXT, SFRSTCR_ADD_DATE TEXT,
+            SFRSTCR_ACTIVITY_DATE TEXT, SFRSTCR_USER TEXT,
+            PRIMARY KEY (SFRSTCR_PIDM, SFRSTCR_TERM_CODE, SFRSTCR_CRN)
+        );
+        INSERT INTO SFRSTCR VALUES (101, '202530', '10001', 'UG', 'RE', '2025-08-25', 3.0, 3.0, 'STD', 'A', 'A', '2025-08-25T09:00:00', '2025-09-01T09:00:00', 'REG');
+        INSERT INTO SFRSTCR VALUES (102, '202530', '10001', 'UG', 'RE', '2025-08-25', 3.0, 3.0, 'STD', 'A', 'A', '2025-08-25T09:00:00', '2025-09-01T09:00:00', 'REG');
+
+        CREATE TABLE SHRDGMR (
+            SHRDGMR_PIDM INTEGER, SHRDGMR_SEQ_NO INTEGER, SHRDGMR_LEVL_CODE TEXT,
+            SHRDGMR_TERM_CODE_GRAD TEXT, SHRDGMR_CAMP_CODE TEXT, SHRDGMR_PROGRAM TEXT,
+            SHRDGMR_MAJR_CODE_1 TEXT, SHRDGMR_MAJR_CODE_CONC_1 TEXT, SHRDGMR_DEGS_CODE TEXT,
+            SHRDGMR_GRAD_DATE TEXT, SHRDGMR_HONR_CODE TEXT, SHRDGMR_ACTIVITY_DATE TEXT,
+            PRIMARY KEY (SHRDGMR_PIDM, SHRDGMR_SEQ_NO)
+        );
+        INSERT INTO SHRDGMR VALUES (101, 1, 'UG', '202530', 'CAMP_01', 'BS-ENG', 'CSCI', NULL, 'AW', '2025-12-12', NULL, '2025-12-12T00:00:00');
+
+        CREATE TABLE RFRBASE (
+            RFRBASE_FUND_CODE TEXT PRIMARY KEY, RFRBASE_FUND_TITLE TEXT, RFRBASE_FTYP_CODE TEXT,
+            RFRBASE_FSRC_CODE TEXT, RFRBASE_FED_FUND_ID TEXT, RFRBASE_ACTIVITY_DATE TEXT
+        );
+        INSERT INTO RFRBASE VALUES ('PELL', 'Federal Pell Grant', 'NEED', 'FED', 'PELL', '2025-01-01T00:00:00');
+
+        CREATE TABLE RPRAWRD (
+            RPRAWRD_PIDM INTEGER, RPRAWRD_AIDY_CODE TEXT, RPRAWRD_FUND_CODE TEXT,
+            RPRAWRD_AWST_CODE TEXT, RPRAWRD_OFFER_AMT REAL, RPRAWRD_ACCEPT_AMT REAL,
+            RPRAWRD_PAID_AMT REAL, RPRAWRD_OFFER_DATE TEXT, RPRAWRD_PAID_DATE TEXT,
+            RPRAWRD_ACTIVITY_DATE TEXT, PRIMARY KEY (RPRAWRD_PIDM, RPRAWRD_AIDY_CODE, RPRAWRD_FUND_CODE)
+        );
+        INSERT INTO RPRAWRD VALUES (101, '2025', 'PELL', 'ACPT', 3500.0, 3500.0, 3500.0, '2025-07-01', '2025-08-26', '2025-08-26T00:00:00');
+
+        CREATE TABLE SARADAP (
+            SARADAP_PIDM INTEGER, SARADAP_TERM_CODE_ENTRY TEXT, SARADAP_APPL_NO INTEGER,
+            SARADAP_ADMT_CODE TEXT, SARADAP_CAMP_CODE TEXT, SARADAP_LEVL_CODE TEXT,
+            SARADAP_PROGRAM_1 TEXT, SARADAP_MAJR_CODE_1 TEXT, SARADAP_APST_CODE TEXT,
+            SARADAP_APPL_DATE TEXT, SARADAP_ACTIVITY_DATE TEXT,
+            PRIMARY KEY (SARADAP_PIDM, SARADAP_TERM_CODE_ENTRY, SARADAP_APPL_NO)
+        );
+        INSERT INTO SARADAP VALUES (101, '202530', 1, 'FTFT', 'CAMP_01', 'UG', 'BS-ENG', 'CSCI', 'D', '2024-11-01', '2025-02-01T00:00:00');
+        """
+    )
+    con.commit()
+    con.close()
+
+
+def _seed_peoplesoft_sqlite(db_path: Path) -> None:
+    con = sqlite3.connect(db_path)
+    con.executescript(
+        """
+        CREATE TABLE PS_PERSON_NAME (
+            EMPLID TEXT, NAME_TYPE TEXT, EFFDT TEXT, FIRST_NAME TEXT, LAST_NAME TEXT,
+            MIDDLE_NAME TEXT, PREF_FIRST_NAME TEXT, LASTUPDDTTM TEXT,
+            PRIMARY KEY (EMPLID, NAME_TYPE, EFFDT)
+        );
+        INSERT INTO PS_PERSON_NAME VALUES ('1001', 'PRI', '2025-01-01', 'Alan', 'Turing', NULL, NULL, '2025-08-01T08:00:00');
+        INSERT INTO PS_PERSON_NAME VALUES ('1002', 'PRI', '2025-01-01', 'Katherine', 'Johnson', NULL, NULL, '2025-08-01T08:00:00');
+
+        CREATE TABLE PS_PERSONAL_DATA (
+            EMPLID TEXT PRIMARY KEY, BIRTHDATE TEXT, SEX TEXT, MAR_STATUS TEXT,
+            FERPA TEXT, CITIZENSHIP_STATUS TEXT, LASTUPDDTTM TEXT
+        );
+        INSERT INTO PS_PERSONAL_DATA VALUES ('1001', '2006-01-10', 'M', 'S', 'N', 'US', '2025-08-01T08:00:00');
+        """
+    )
+    con.commit()
+    con.close()
+
+
+def _seed_jenzabar_sqlite(db_path: Path) -> None:
+    con = sqlite3.connect(db_path)
+    con.executescript(
+        """
+        CREATE TABLE NAME_MASTER (
+            ID_NUM INTEGER PRIMARY KEY, LAST_NAME TEXT, FIRST_NAME TEXT,
+            MIDDLE_NAME TEXT, PREFERRED_NAME TEXT, USER_NAME TEXT,
+            JOB_NAME TEXT, USER_DTTM TEXT
+        );
+        INSERT INTO NAME_MASTER VALUES (2001, 'Curie', 'Marie', NULL, NULL, 'JENZ', 'SYNC', '2025-08-01T08:00:00');
+        INSERT INTO NAME_MASTER VALUES (2002, 'Noether', 'Emmy', NULL, NULL, 'JENZ', 'SYNC', '2025-08-01T08:00:00');
+        """
+    )
+    con.commit()
+    con.close()
+
+
+def test_incremental_sql_database_extracts_only_changed_rows(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DLT_DATA_DIR", str(tmp_path / "dlt_home"))
+
+    # 1. Banner (ACTIVITY_DATE watermark + merge on natural keys + SSN excluded)
+    banner_sqlite = tmp_path / "banner.sqlite"
+    banner_duckdb = tmp_path / "banner_lakehouse.duckdb"
+    _seed_banner_sqlite(banner_sqlite)
+    monkeypatch.setenv("CAMPUS_SQL_URI", f"sqlite:///{banner_sqlite}")
+    cfg_banner = ConnectorConfig(
+        source_mode="campus",
+        source_erp="banner",
+        ingestion_target="lakehouse",
+        ingestion_tier=3,
+        duckdb_path=banner_duckdb,
+    )
+    res1 = route_bronze_ingestion(cfg_banner)
+    assert "spriden" in res1.tables_loaded
+    assert "rprawrd" in res1.tables_loaded
+
+    # Update 102 and insert 103 with newer watermark; leave 101 unchanged
+    scon = sqlite3.connect(banner_sqlite)
+    scon.execute(
+        "UPDATE SPRIDEN SET SPRIDEN_FIRST_NAME='Grace-Updated', SPRIDEN_ACTIVITY_DATE='2025-09-15T12:00:00' "
+        "WHERE SPRIDEN_PIDM=102;"
+    )
+    scon.execute(
+        "INSERT INTO SPRIDEN VALUES (103, 'U000103', 'Liskov', 'Barbara', NULL, NULL, 'P', 'BAN', "
+        "'2025-09-15T12:00:00', 'BANNER', '777-77-7777');"
+    )
+    scon.commit()
+    scon.close()
+
+    run_sql_sis_connector(cfg_banner)
+    dcon = duckdb.connect(str(banner_duckdb), read_only=True)
+    try:
+        cols = {c[1].lower() for c in dcon.execute("PRAGMA table_info('raw_banner.spriden');").fetchall()}
+        assert "spriden_ssn" not in cols
+        rows = dcon.execute(
+            "SELECT spriden_pidm, spriden_first_name FROM raw_banner.spriden ORDER BY spriden_pidm;"
+        ).fetchall()
+        assert rows == [(101, "Ada"), (102, "Grace-Updated"), (103, "Barbara")]
+    finally:
+        dcon.close()
+
+    # 2. PeopleSoft (LASTUPDDTTM watermark) & Jenzabar (USER_DTTM watermark)
+    for erp, seed_fn, tbl, pk_col, upd_sql, ins_sql in [
+        (
+            "peoplesoft",
+            _seed_peoplesoft_sqlite,
+            "ps_person_name",
+            "emplid",
+            "UPDATE PS_PERSON_NAME SET FIRST_NAME='Kat', LASTUPDDTTM='2025-09-15T12:00:00' WHERE EMPLID='1002';",
+            "INSERT INTO PS_PERSON_NAME VALUES ('1003', 'PRI', '2025-09-15', 'Annie', 'Easley', NULL, NULL, '2025-09-15T12:00:00');",
+        ),
+        (
+            "jenzabar",
+            _seed_jenzabar_sqlite,
+            "name_master",
+            "id_num",
+            "UPDATE NAME_MASTER SET FIRST_NAME='Emmy-Updated', USER_DTTM='2025-09-15T12:00:00' WHERE ID_NUM=2002;",
+            "INSERT INTO NAME_MASTER VALUES (2003, 'Hamilton', 'Margaret', NULL, NULL, 'JENZ', 'SYNC', '2025-09-15T12:00:00');",
+        ),
+    ]:
+        src_db = tmp_path / f"{erp}.sqlite"
+        out_duck = tmp_path / f"{erp}.duckdb"
+        seed_fn(src_db)
+        monkeypatch.setenv("CAMPUS_SQL_URI", f"sqlite:///{src_db}")
+        cfg = ConnectorConfig(
+            source_mode="campus",
+            source_erp=erp,  # type: ignore[arg-type]
+            ingestion_target="lakehouse",
+            ingestion_tier=1,
+            duckdb_path=out_duck,
+        )
+        route_bronze_ingestion(cfg)
+
+        conn = sqlite3.connect(src_db)
+        conn.execute(upd_sql)
+        conn.execute(ins_sql)
+        conn.commit()
+        conn.close()
+
+        route_bronze_ingestion(cfg)
+        con = duckdb.connect(str(out_duck), read_only=True)
+        try:
+            cnt = con.execute(f"SELECT COUNT(*), COUNT(DISTINCT {pk_col}) FROM raw_{erp}.{tbl};").fetchone()
+            assert cnt == (3, 3)
+        finally:
+            con.close()
+
+
+def test_banner_dbt_adapters_build_through_staging_with_zero_errors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Prove dlt Banner extraction + Banner dbt SQL adapters execute end-to-end through staging & calendar."""
+    monkeypatch.setenv("DLT_DATA_DIR", str(tmp_path / "dlt_home"))
+    banner_sqlite = tmp_path / "banner_dbt.sqlite"
+    banner_duckdb = tmp_path / "banner_dbt.duckdb"
+    _seed_banner_sqlite(banner_sqlite)
+    monkeypatch.setenv("CAMPUS_SQL_URI", f"sqlite:///{banner_sqlite}")
+
+    cfg = ConnectorConfig(
+        source_mode="campus",
+        source_erp="banner",
+        ingestion_target="lakehouse",
+        ingestion_tier=3,
+        duckdb_path=banner_duckdb,
+    )
+    route_bronze_ingestion(cfg)
+
+    profiles_dir = tmp_path / "dbt_profiles"
+    profiles_dir.mkdir(parents=True, exist_ok=True)
+    (profiles_dir / "profiles.yml").write_text(
+        f"""university_analytics:
+  target: campus_test
+  outputs:
+    campus_test:
+      type: duckdb
+      path: "{banner_duckdb}"
+      threads: 2
+""",
+        encoding="utf-8",
+    )
+
+    dbt_bin = shutil.which("dbt", path=str(Path(sys.executable).parent)) or "dbt"
+    dbt_vars = json.dumps({"source_mode": "campus", "source_erp": "banner", "ingestion_tier": 3})
+    proc = subprocess.run(
+        [
+            dbt_bin,
+            "run",
+            "--profiles-dir",
+            str(profiles_dir),
+            "--select",
+            "models/adapters/banner",
+            "models/staging/stg_sis__*",
+            "dim_academic_calendar",
+            "--vars",
+            dbt_vars,
+        ],
+        cwd=str(DBT_DIR),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"dbt run failed:\n{proc.stdout}\n{proc.stderr}"
+
+    con = duckdb.connect(str(banner_duckdb), read_only=True)
+    try:
+        students = con.execute(
+            "SELECT person_id, university_id, ipeds_race_ethnicity_code FROM main_silver_staging.stg_sis__students ORDER BY person_id;"
+        ).fetchall()
+        assert students == [(101, "U000101", 7), (102, "U000102", 7)]
+        enr_cnt = con.execute("SELECT COUNT(*) FROM main_silver_staging.stg_sis__enrollments;").fetchone()[0]
+        assert enr_cnt == 2
+        cal_cnt = con.execute("SELECT COUNT(*) FROM main_gold.dim_academic_calendar;").fetchone()[0]
+        assert cal_cnt > 100
+    finally:
+        con.close()
