@@ -1,0 +1,48 @@
+[
+  {
+    "id": 100001,
+    "course_id": 5001,
+    "sis_course_id": "202530-10001",
+    "course_section_id": 8001,
+    "sis_section_id": "202530-10001-001",
+    "sis_user_id": "U000101",
+    "user_id": 20101,
+    "type": "StudentEnrollment",
+    "role": "StudentEnrollment",
+    "enrollment_state": "active",
+    "created_at": "2025-08-25T09:00:00Z",
+    "updated_at": "2025-09-10T14:20:00Z",
+    "last_activity_at": "2025-09-10T14:20:00Z",
+    "last_attended_at": "2025-09-10T14:20:00Z",
+    "total_activity_time": 18400,
+    "grades": {
+      "current_score": 94.5,
+      "current_grade": "A",
+      "final_score": 94.5,
+      "final_grade": "A"
+    }
+  },
+  {
+    "id": 100002,
+    "course_id": 5001,
+    "sis_course_id": "202530-10001",
+    "course_section_id": 8001,
+    "sis_section_id": "202530-10001-001",
+    "sis_user_id": "U000102",
+    "user_id": 20102,
+    "type": "StudentEnrollment",
+    "role": "StudentEnrollment",
+    "enrollment_state": "active",
+    "created_at": "2025-08-25T09:00:00Z",
+    "updated_at": "2025-09-11T16:10:00Z",
+    "last_activity_at": "2025-09-11T16:10:00Z",
+    "last_attended_at": "2025-09-11T16:10:00Z",
+    "total_activity_time": 9200,
+    "grades": {
+      "current_score": 82.0,
+      "current_grade": "B",
+      "final_score": 82.0,
+      "final_grade": "B"
+    }
+  }
+]

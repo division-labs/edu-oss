@@ -1,0 +1,22 @@
+{
+  "Report_Entry": [
+    {
+      "person_id": 301,
+      "university_id": "W000301",
+      "legal_first_name": "Katherine",
+      "legal_last_name": "Johnson",
+      "birth_date": "2006-08-26",
+      "is_hispanic_latino": false,
+      "is_race_aian": false,
+      "is_race_asian": false,
+      "is_race_black": true,
+      "is_race_nhpi": false,
+      "is_race_white": false,
+      "sex_code": "F",
+      "citizenship_code": "US",
+      "is_first_gen": true,
+      "has_ferpa_directory_opt_out": false,
+      "source_system_code": "WORKDAY_RAAS"
+    }
+  ]
+}

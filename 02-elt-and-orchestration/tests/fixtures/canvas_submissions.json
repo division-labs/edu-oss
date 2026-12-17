@@ -1,0 +1,38 @@
+[
+  {
+    "assignment_id": 9001,
+    "user_id": 20101,
+    "sis_user_id": "U000101",
+    "sis_section_id": "202530-10001-001",
+    "attempt": 1,
+    "score": 19.5,
+    "grade": "A",
+    "submission_type": "online_upload",
+    "submitted_at": "2025-09-10T12:00:00Z",
+    "graded_at": "2025-09-10T14:20:00Z",
+    "grader_id": 7001,
+    "late": false,
+    "missing": false,
+    "late_policy_status": "none",
+    "seconds_late": 0,
+    "workflow_state": "graded"
+  },
+  {
+    "assignment_id": 9001,
+    "user_id": 20102,
+    "sis_user_id": "U000102",
+    "sis_section_id": "202530-10001-001",
+    "attempt": 1,
+    "score": 16.0,
+    "grade": "B",
+    "submission_type": "online_upload",
+    "submitted_at": "2025-09-11T15:30:00Z",
+    "graded_at": "2025-09-11T16:10:00Z",
+    "grader_id": 7001,
+    "late": true,
+    "missing": false,
+    "late_policy_status": "late",
+    "seconds_late": 1200,
+    "workflow_state": "graded"
+  }
+]

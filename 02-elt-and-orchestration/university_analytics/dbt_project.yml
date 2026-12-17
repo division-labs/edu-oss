@@ -34,6 +34,9 @@ models:
       jenzabar:
         +enabled: "{{ var('source_mode', 'synthetic') == 'campus' and var('source_erp', '') == 'jenzabar' }}"
         +schema: raw_jenzabar_adapter
+      csv:
+        +enabled: "{{ var('source_mode', 'synthetic') == 'campus' and var('source_erp', '') == 'csv' }}"
+        +schema: raw_csv_adapter
     staging:
       +materialized: view
       +schema: silver_staging

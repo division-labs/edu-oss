@@ -1,0 +1,21 @@
+select
+    cast(stack_id as bigint) as stack_id,
+    cast(person_id as bigint) as person_id,
+    cast(career_id as bigint) as career_id,
+    cast(term_code as varchar) as term_code,
+    cast(coalesce(program_seq, 1) as smallint) as program_seq,
+    cast(coalesce(plan_seq, 1) as smallint) as plan_seq,
+    cast(effdt as date) as effdt,
+    cast(coalesce(effseq, 1) as smallint) as effseq,
+    cast(program_code as varchar) as program_code,
+    cast(plan_code as varchar) as plan_code,
+    cast(subplan_code as varchar) as subplan_code,
+    cast(program_campus_code as varchar) as program_campus_code,
+    cast(program_status_code as varchar) as program_status_code,
+    cast(action_code as varchar) as action_code,
+    cast(action_reason_code as varchar) as action_reason_code,
+    cast(frozen_at as timestamp) as frozen_at,
+    cast(frozen_by as varchar) as frozen_by,
+    coalesce(cast(is_primary_for_career as boolean), true) as is_primary_for_career,
+    coalesce(cast(is_frozen as boolean), true) as is_frozen
+from {{ source('raw_csv', 'program_plan_stack') }}

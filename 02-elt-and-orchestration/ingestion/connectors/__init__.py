@@ -2,6 +2,19 @@
 
 from __future__ import annotations
 
+from ingestion.connectors.filesystem_external import (
+    run_nsc_filesystem_connector,
+    run_powerfaids_filesystem_connector,
+)
+from ingestion.connectors.rest_external import (
+    build_canvas_rest_config,
+    build_slate_rest_config,
+    build_workday_raas_config,
+    register_csv_connector,
+    run_canvas_connector,
+    run_csv_sis_connector,
+    run_slate_connector,
+)
 from ingestion.connectors.router import (
     CAMPUS_ERPS,
     INGESTION_TARGETS,
@@ -17,6 +30,7 @@ from ingestion.connectors.router import (
     register_campus_connector,
     reset_campus_connectors,
     route_bronze_ingestion,
+    run_campus_external_connectors,
     sync_postgres_ods_to_duckdb,
 )
 from ingestion.connectors.sql_sis import (
@@ -41,8 +55,11 @@ __all__ = [
     "ConnectorConfig",
     "IngestionRouterResult",
     "SqlTableSpec",
+    "build_canvas_rest_config",
     "build_dbt_cli_args",
+    "build_slate_rest_config",
     "build_sql_erp_connection_uri",
+    "build_workday_raas_config",
     "get_campus_connector",
     "get_dbt_build_vars",
     "get_source_pacing_config",
@@ -51,9 +68,16 @@ __all__ = [
     "load_connector_config",
     "reconcile_soft_deletes_pk_diff",
     "register_campus_connector",
+    "register_csv_connector",
     "register_sql_sis_connectors",
     "reset_campus_connectors",
     "route_bronze_ingestion",
+    "run_campus_external_connectors",
+    "run_canvas_connector",
+    "run_csv_sis_connector",
+    "run_nsc_filesystem_connector",
+    "run_powerfaids_filesystem_connector",
+    "run_slate_connector",
     "run_sql_sis_connector",
     "sync_postgres_ods_to_duckdb",
 ]
