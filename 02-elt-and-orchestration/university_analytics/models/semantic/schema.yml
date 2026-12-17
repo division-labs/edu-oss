@@ -18,3 +18,11 @@ models:
       - name: student_campus_code
         description: "Student home/degree-granting campus code (drives headcount_by_student_campus)."
         tests: [not_null]
+      - name: snapshot_version
+        description: "Integer version of the snapshot (1 = initial official freeze; >1 = dual-control restatement)."
+      - name: is_official_filing
+        description: "Boolean flag designating the authoritative snapshot_version used for external statutory filings."
+      - name: headcount_by_student_campus
+        description: "Unduplicated student headcount attributed to student_campus_code (sums cleanly across campuses)."
+      - name: sch_by_class_campus
+        description: "Student Credit Hours (SCH) attributed to class_campus_code (instructional delivery workload)."

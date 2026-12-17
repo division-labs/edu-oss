@@ -10,6 +10,24 @@ models:
       ip_goal: "Goal-1-Enrollment-Mix"
     columns:
       - name: reporting_term_code
+        description: "Reporting Fall term code (YYYY3) for Common Data Set Sections B & C."
         tests: [not_null, unique]
       - name: total_ug_headcount
+        description: "CDS Section B total undergraduate degree-seeking headcount."
         tests: [not_null]
+      - name: full_time_ug_headcount
+        description: "CDS Section B count of full-time degree-seeking undergraduates."
+      - name: part_time_ug_headcount
+        description: "CDS Section B count of part-time degree-seeking undergraduates."
+      - name: cds_c1_applicants
+        description: "Common Data Set Section C1 count of complete first-time, degree-seeking applicants."
+      - name: cds_c1_admitted
+        description: "Common Data Set Section C1 count of first-time, degree-seeking applicants offered admission."
+      - name: cds_c1_enrolled
+        description: "Common Data Set Section C1 count of admitted applicants who matriculated."
+      - name: admit_rate_pct
+        description: "CDS Section C admissions selectivity percentage: (cds_c1_admitted / cds_c1_applicants) * 100."
+      - name: yield_rate_pct
+        description: "CDS Section C admissions yield percentage: (cds_c1_enrolled / cds_c1_admitted) * 100."
+      - name: invocation_id
+        description: "Unique dbt run invocation UUID linking materialized rows to target/run_results.json provenance."

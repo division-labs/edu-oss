@@ -17,6 +17,34 @@ models:
       - name: term_code
         description: "Authoritative 5-character academic term key (YYYY1=Spring, YYYY2=Summer, YYYY3=Fall)."
         tests: [not_null]
+      - name: term_season_code
+        description: "Single-digit season suffix of term_code ('1'=Spring, '2'=Summer, '3'=Fall)."
+      - name: academic_year
+        description: "Four-digit academic year integer (e.g., 2025 spanning Summer/Fall/Spring per xw_term_year)."
+      - name: academic_year_label
+        description: "Human-readable academic year label (e.g., '2025-26')."
+      - name: aid_year
+        description: "Federal Title IV aid year start integer (e.g., 2025 for 2025-26 FAFSA cycle)."
+      - name: aid_year_label
+        description: "Human-readable federal aid year label (e.g., '2025-26')."
+      - name: term_seq
+        description: "Monotonic chronological integer ordering all terms (Spring/Summer/Fall)."
+      - name: major_term_seq
+        description: "Monotonic integer indexing major Fall/Spring terms only (Fall N -> Fall N+1 is +2)."
+      - name: fiscal_year
+        description: "July-June institutional fiscal year integer (e.g., 2026 for Jul 2025 - Jun 2026)."
+      - name: fiscal_year_label
+        description: "Human-readable fiscal year label (e.g., 'FY26')."
+      - name: planning_cycle_code
+        description: "Multi-year institutional strategic planning / budget cycle identifier."
+      - name: term_day_number
+        description: "1-based day index within the academic term from term_start_date."
+      - name: days_from_census
+        description: "Signed integer days relative to career_census_date (0 = census day; negative = pre-census)."
+      - name: term_phase_code
+        description: "Operational calendar phase for calendar_date (PRE_TERM, ADD_DROP, CENSUS, POST_CENSUS, FINALS, BREAK)."
+      - name: is_census_day
+        description: "Boolean flag identifying official 10th-day career census dates in dim_academic_calendar."
 
   - name: mart_census_control_totals
     config:
@@ -29,9 +57,11 @@ models:
       accreditation_standards: ["HLC_4B", "IPEDS_EF"]
     columns:
       - name: term_code
+        description: "Authoritative 5-character academic term key (YYYY1=Spring, YYYY2=Summer, YYYY3=Fall)."
         data_type: varchar
         tests: [not_null]
       - name: snapshot_type
+        description: "Immutable term snapshot milestone ('census', 'midterm', or 'eot')."
         data_type: varchar
         tests:
           - not_null
@@ -39,22 +69,30 @@ models:
               arguments:
                 values: ["census", "midterm", "eot"]
       - name: snapshot_version
+        description: "Integer version of the snapshot (1 = initial official freeze; >1 = dual-control restatement)."
         data_type: integer
         tests: [not_null]
       - name: is_official_filing
+        description: "Boolean flag designating the authoritative snapshot_version used for external statutory filings."
         data_type: boolean
       - name: is_restated
+        description: "Boolean flag indicating snapshot_version > 1 following dual-control restatement approval."
         data_type: boolean
       - name: invocation_id
+        description: "Unique dbt run invocation UUID linking materialized rows to target/run_results.json provenance."
         data_type: varchar
       - name: student_campus_code
+        description: "Student home/degree-granting campus code (drives headcount_by_student_campus)."
         data_type: varchar
         tests: [not_null]
       - name: unduplicated_headcount
+        description: "Unduplicated count of distinct canonical_person_id in the census control cell."
         data_type: bigint
       - name: total_attempted_credits
+        description: "Sum of attempted credits across census-enrolled student term records."
         data_type: decimal(18, 2)
       - name: pell_career_records
+        description: "Census control count of Pell-eligible student career records."
         data_type: bigint
 
   - name: mart_ipeds_retention
@@ -63,6 +101,23 @@ models:
       sensitivity_level: L2_Internal
       domain_owner: IR_Director
       accreditation_standards: ["HLC_4C", "IPEDS_EF"]
+    columns:
+      - name: cohort_term_code
+        description: "Initial entry term code for the longitudinal tracking cohort (e.g., '20243')."
+      - name: cohort_academic_year
+        description: "Four-digit academic year integer of initial FTFT cohort entry."
+      - name: entry_college_code
+        description: "Academic college of initial cohort entry (drives dean-level retention RLS)."
+      - name: is_entry_pell_eligible
+        description: "Cohort-entry federal Pell Grant eligibility indicator (immutable cohort attribute for retention equity)."
+      - name: cohort_n_suppressed
+        description: "FERPA n < 10 suppressed cohort headcount (NULL when suppressed or complementarily masked)."
+      - name: retained_n_suppressed
+        description: "FERPA n < 10 suppressed count of FTFT cohort students retained in subsequent Fall."
+      - name: suppression_status
+        description: "FERPA small-cell masking status ('VISIBLE', 'PRIMARY_SUPPRESSED', or 'COMPLEMENTARY_SUPPRESSED')."
+      - name: retention_rate_pct
+        description: "Fall-to-Fall FTFT retention percentage: (retained_n / cohort_n) * 100; NULL when suppressed."
 
   - name: mart_course_bottlenecks
     meta:
@@ -70,6 +125,33 @@ models:
       sensitivity_level: L2_Internal
       domain_owner: Provost_Academic_Affairs
       accreditation_standards: ["HLC_4B", "ABET_SO1"]
+    columns:
+      - name: term_code
+        description: "Authoritative 5-character academic term key (YYYY1=Spring, YYYY2=Summer, YYYY3=Fall)."
+      - name: class_campus_code
+        description: "Campus delivering instruction for the class section (drives sch_by_class_campus)."
+      - name: college_code
+        description: "Academic college/school identifier (e.g., ENG, ARTS, BUS); drives dean-level RLS."
+      - name: dept_code
+        description: "Academic department identifier within college_code."
+      - name: subject_code
+        description: "Academic course subject prefix (e.g., 'CSCI', 'MATH', 'ENGL')."
+      - name: course_number
+        description: "Catalog course number (e.g., '1100', '1410')."
+      - name: course_title
+        description: "Official course title in the catalog."
+      - name: is_gateway_course
+        description: "Boolean flag identifying high-enrollment foundational gateway courses monitored for DFW bottlenecks."
+      - name: is_developmental
+        description: "Boolean flag identifying developmental/remedial coursework (monitored for DFW equity gaps)."
+      - name: enrollment_n
+        description: "Primary-component census registration count for the course/section group."
+      - name: sch_by_class_campus
+        description: "Student Credit Hours (SCH) attributed to class_campus_code (instructional delivery workload)."
+      - name: dfw_n
+        description: "Count of primary-component census registrations ending in D, F, WF, NP, or W."
+      - name: dfw_rate_pct
+        description: "Percentage of course enrollments ending in D, F, WF, NP, or W: (dfw_n / enrollment_n) * 100."
 
   - name: mart_net_tuition_aid
     meta:
@@ -77,6 +159,21 @@ models:
       sensitivity_level: L2_Internal
       domain_owner: CFO_Budget
       accreditation_standards: ["HLC_5A"]
+    columns:
+      - name: academic_year
+        description: "Four-digit academic year integer (e.g., 2025 spanning Summer/Fall/Spring per xw_term_year)."
+      - name: student_campus_code
+        description: "Student home/degree-granting campus code (drives headcount_by_student_campus)."
+      - name: billed_students
+        description: "Distinct student count billed tuition and fees in the academic year/campus cell."
+      - name: gross_tuition_fees
+        description: "Calculated gross tuition and mandatory fees before institutional discounts or aid."
+      - name: unfunded_institutional_discount
+        description: "Institutional aid and tuition waivers funded from UNRESTRICTED_OP operating budgets (reduces gross tuition to NTR)."
+      - name: endowed_aid_offset
+        description: "Donor-funded RESTRICTED_ENDOW scholarship offset tracked separately from unfunded tuition discount."
+      - name: net_tuition_revenue
+        description: "Gross tuition/fees minus unfunded institutional aid & waivers (UNRESTRICTED_OP); excludes donor-funded endowed offsets."
 
   - name: fct_survey_frame
     meta:
@@ -84,6 +181,27 @@ models:
       sensitivity_level: L4_Restricted
       domain_owner: IR_Director
       accreditation_standards: ["HLC_4B"]
+    columns:
+      - name: canonical_person_id
+        description: "Resolved master person_id following identity merge deduplication (COALESCE(merged_into_person_id, person_id))."
+      - name: term_code
+        description: "Authoritative 5-character academic term key (YYYY1=Spring, YYYY2=Summer, YYYY3=Fall)."
+      - name: career_code
+        description: "Academic career level (UG=Undergraduate, GR=Graduate, ND=Non-Degree/Dual Enrolled)."
+      - name: student_campus_code
+        description: "Student home/degree-granting campus code (drives headcount_by_student_campus)."
+      - name: entry_college_code
+        description: "Academic college of initial cohort entry (drives dean-level retention RLS)."
+      - name: instrument_code
+        description: "Survey instrument identifier (e.g., NSSE, GRAD_EXIT, ALUMNI_1YR)."
+      - name: cooldown_window_days
+        description: "Minimum days required between campus IRB survey invitations (default 30 days)."
+      - name: stratum_code
+        description: "Survey sampling stratum key (e.g., college x career x Pell)."
+      - name: exclusion_reason_code
+        description: "Reason a student was excluded from an IRB survey frame (e.g., FERPA_OPT_OUT, COOLDOWN_30D, MINOR)."
+      - name: is_eligible_for_sample
+        description: "Boolean flag authorizing inclusion in an IRB survey sampling frame (opt-outs & cooldowns excluded)."
 
   - name: fct_survey_responses
     meta:
@@ -91,3 +209,20 @@ models:
       sensitivity_level: L4_Restricted
       domain_owner: IR_Director
       accreditation_standards: ["HLC_4B"]
+    columns:
+      - name: canonical_person_id
+        description: "Resolved master person_id following identity merge deduplication (COALESCE(merged_into_person_id, person_id))."
+      - name: term_code
+        description: "Authoritative 5-character academic term key (YYYY1=Spring, YYYY2=Summer, YYYY3=Fall)."
+      - name: instrument_code
+        description: "Survey instrument identifier (e.g., NSSE, GRAD_EXIT, ALUMNI_1YR)."
+      - name: stratum_code
+        description: "Survey sampling stratum key (e.g., college x career x Pell)."
+      - name: wave_seq
+        description: "Survey outreach wave number (1=Initial, 2=Reminder 1, 3=Final)."
+      - name: design_weight
+        description: "Survey sampling design weight accounting for unequal selection probability."
+      - name: aapor_disposition_code
+        description: "American Association for Public Opinion Research (AAPOR) standard survey disposition code (e.g., I=Complete, R=Refusal, NC=Non-Contact)."
+      - name: poststrat_weight
+        description: "Survey post-stratification calibration weight aligning respondents to campus census demographics."
