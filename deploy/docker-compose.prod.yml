@@ -33,6 +33,7 @@ x-common-env: &common_env
   MINIO_BUCKET_BRONZE: ${MINIO_BUCKET_BRONZE:-lakehouse-bronze}
   MINIO_BUCKET_SILVER: ${MINIO_BUCKET_SILVER:-lakehouse-silver}
   MINIO_BUCKET_GOLD: ${MINIO_BUCKET_GOLD:-lakehouse-gold}
+  MINIO_BUCKET_BACKUP: ${MINIO_BUCKET_BACKUP:-lakehouse-backups}
   OPENMETADATA_HOST: http://openmetadata-server:8585
   OPENMETADATA_API_URL: http://openmetadata-server:8585/api/v1
   SUPERSET_URL: http://superset:8088
@@ -56,6 +57,8 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     logging: *default_logging
+    labels:
+      - "docker-volume-backup.stop-during-backup=true"
     env_file:
       - path: ../.env
         required: false
@@ -136,6 +139,8 @@ services:
     image: docker.io/openmetadata/db:1.5.10
     restart: unless-stopped
     logging: *default_logging
+    labels:
+      - "docker-volume-backup.stop-during-backup=true"
     environment:
       MYSQL_ROOT_PASSWORD: ${OM_DB_PASSWORD:-openmetadata_local_pw}
     volumes:
@@ -260,6 +265,8 @@ services:
     image: mariadb:11.8
     restart: unless-stopped
     logging: *default_logging
+    labels:
+      - "docker-volume-backup.stop-during-backup=true"
     healthcheck:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       start_period: 5s
@@ -457,6 +464,8 @@ services:
     image: eduoss-runtime:0.2.0
     restart: unless-stopped
     logging: *default_logging
+    labels:
+      - "docker-volume-backup.stop-during-backup=true"
     command: ["dagster-webserver"]
     depends_on:
       sis-postgres:
@@ -487,6 +496,8 @@ services:
     image: eduoss-runtime:0.2.0
     restart: unless-stopped
     logging: *default_logging
+    labels:
+      - "docker-volume-backup.stop-during-backup=true"
     command: ["dagster-daemon"]
     depends_on:
       sis-postgres:
@@ -602,6 +613,40 @@ services:
       interval: 20s
       timeout: 5s
       retries: 5
+    networks:
+      - eduoss_internal
+
+  volume-backup:
+    image: offen/docker-volume-backup@sha256:9b611d0a0f87add85a05ad7e13110f6d64363da8515da7103fc564a77d079c3f
+    restart: unless-stopped
+    logging: *default_logging
+    depends_on:
+      minio:
+        condition: service_started
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      BACKUP_CRON_EXPRESSION: ${BACKUP_CRON_EXPRESSION:-0 2 * * *}
+      BACKUP_COMPRESSION: zst
+      BACKUP_FILENAME: eduoss-backup-%Y-%m-%dT%H-%M-%S.{{ .Extension }}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+      BACKUP_SKIP_BACKENDS_FROM_PRUNE: ${BACKUP_SKIP_BACKENDS_FROM_PRUNE:-s3}
+      GPG_PASSPHRASE: ${BACKUP_GPG_PASSPHRASE:-change_me_backup_gpg_passphrase}
+      AWS_ENDPOINT: minio:9000
+      AWS_ENDPOINT_PROTO: http
+      AWS_S3_BUCKET_LOOKUP: path
+      AWS_S3_BUCKET_NAME: ${MINIO_BUCKET_BACKUP:-lakehouse-backups}
+      AWS_ACCESS_KEY_ID: ${MINIO_BACKUP_WRITER_ACCESS_KEY:-${MINIO_ROOT_USER:-minioadmin}}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_BACKUP_WRITER_SECRET_KEY:-${MINIO_ROOT_PASSWORD:-change_me_local_minio}}
+    volumes:
+      - sis_postgres_data:/backup/sis_postgres_data:ro
+      - frappe_mariadb_data:/backup/frappe_mariadb_data:ro
+      - frappe_sites:/backup/frappe_sites:ro
+      - om_db_data:/backup/om_db_data:ro
+      - dagster_home:/backup/dagster_home:ro
+      - ../data:/backup/lakehouse_data:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
     networks:
       - eduoss_internal
 
