@@ -122,9 +122,11 @@ def test_api_lineage_targets_cover_required_bronze_tables() -> None:
     )
 
     lineage_calls = []
+    endpoint_methods = {}
 
     def fake_om_put(headers, path, payload):
         if path == "/apiEndpoints":
+            endpoint_methods[payload["name"]] = payload["requestMethod"]
             return {"id": f"endpoint-{payload['name']}"}
 
         if path == "/lineage":
@@ -160,5 +162,6 @@ def test_api_lineage_targets_cover_required_bronze_tables() -> None:
         ("endpoint-run_applicants_query", "table-crm-prospects-apps"),
         ("endpoint-submit_cohort", "table-nsc-student-tracker"),
     }
-
+    assert len(endpoint_methods) == 5
     assert actual_edges == expected_edges
+    assert all(method in {"GET", "POST"} for method in endpoint_methods.values())

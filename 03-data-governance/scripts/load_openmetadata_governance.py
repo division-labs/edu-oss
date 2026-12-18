@@ -1325,6 +1325,7 @@ def load_api_services(
                     "owners": [owners[owner_key]],
                     "apiCollection": f"{svc_name}.{coll_name}",
                     "endpointURL": f"{svc_url}{path}",
+                    "requestMethod": method,
                 },
             )
 
