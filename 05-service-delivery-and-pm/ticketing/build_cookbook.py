@@ -303,7 +303,7 @@ flowchart LR
 | **EduAI (Local Chat)** | Sensitivity-gated local Ollama Text-to-SQL + Superset & Frappe verification | Server-enforced RBAC (`IR_AI_ROLE` / `X-Eduoss-Role`) | [`{EDUAI_URL}/`]({EDUAI_URL}/) |
 | **Dagster OSS** | Asset orchestration, `03:30 AM` ET overnight ELT, calendar & MAD drift sensors | Local UI (no login in dev) | [`{DAGSTER_URL}/`]({DAGSTER_URL}/) |
 | **OpenMetadata Catalog** | Column lineage, Domain Stewards, Business Glossary & synced dbt Data Quality | `admin@open-metadata.org` / `admin` | [`{OPENMETADATA_URL}/`]({OPENMETADATA_URL}/) |
-| **Frappe Helpdesk & `edu-oss Hub`** | 4-Tier SLA Service Desk, `edu-oss Triage Board` Kanban & PM Dashboard | `Administrator` / `admin` · `ir_analyst@eduoss.local` / `eduoss_demo_2026` | [`{FRAPPE_URL}/helpdesk`]({FRAPPE_URL}/helpdesk) |
+| **Frappe Helpdesk & `EduOSS Hub`** | 4-Tier SLA Service Desk, `EduOSS Triage Board` Kanban & PM Dashboard | `Administrator` / `admin` · `ir_analyst@eduoss.local` / `eduoss_demo_2026` | [`{FRAPPE_URL}/helpdesk`]({FRAPPE_URL}/helpdesk) |
 | **MinIO S3 Console** | Versioned Bronze/Silver/Gold Zstd Parquet & statutory compliance archives | `minioadmin` / `change_me_local_minio` | [`{MINIO_CONSOLE_URL}/`]({MINIO_CONSOLE_URL}/) |
 """
 

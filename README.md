@@ -48,7 +48,7 @@ make reset              # Factory reset: delete all volumes, DuckDB files, expor
 | **EduAI** | `http://127.0.0.1:8502` | Server-enforced RBAC (`IR_AI_ROLE=provost_user` / `X-Eduoss-Role`) | Local Ollama Text-to-SQL assistant gated by 4-level Sensitivity & RBAC/RLS |
 | **WhoDB** | `http://127.0.0.1:8085` | DuckDB (`university_lakehouse_bi.duckdb`) · Postgres RBAC (`ir_admin_user` / `test_ir_pw`) | Browser analyst SQL workbench (`/sql/` in prod) over `L1`/`L2` BI DuckDB & PgBouncer RBAC |
 | **Tabularis Web** | `https://127.0.0.1:8978` | Configured in `.env` (PostgreSQL `sis_admin` / `change_me_local_oltp`) | Browser DBM/DBA workbench (`/dba/` `--profile dba` in prod) with SQL Notebooks, Visual `EXPLAIN` & DDL |
-| **Frappe Helpdesk** | `http://127.0.0.1:8089/helpdesk` | `Administrator` / `admin` · Agent: `ir_analyst@eduoss.local` / `eduoss_demo_2026` · Requesters: `provost_user@eduoss.local`, `dean_*` / `eduoss_demo_2026` | 4-Tier SLA intake, `edu-oss Hub`, `edu-oss Triage Board` Kanban & `edu-oss PM Dashboard` |
+| **Frappe Helpdesk** | `http://127.0.0.1:8089/helpdesk` | `Administrator` / `admin` · Agent: `ir_analyst@eduoss.local` / `eduoss_demo_2026` · Requesters: `provost_user@eduoss.local`, `dean_*` / `eduoss_demo_2026` | 4-Tier SLA intake, `EduOSS Hub`, `EduOSS Triage Board` Kanban & `EduOSS PM Dashboard` |
 | **Zensical Cookbook** | `http://127.0.0.1:3080` | Static Git-backed IR & Analyst docs (no login required) | IR/Analyst SQL Cookbook, Medallion Data Catalog, Business Glossary & statutory SOPs |
 | **Dagster OSS** | `http://127.0.0.1:3000` | Local UI (no login in dev) | Term-partitioned Medallion assets, `03:30 AM` overnight schedule, quarantine & failure sensors |
 | **OpenMetadata** | `http://127.0.0.1:8585` | `admin@open-metadata.org` / `admin` (also seeded: `ir_analyst`, `provost_user`, `dean_eng_user`, `dean_arts_user`) | End-to-end lineage, Higher-Ed Business Glossary, Domain Stewards & dbt Data Quality tests |
@@ -99,7 +99,7 @@ flowchart TB
 
     subgraph OPS["5 · Service Delivery & Executive Strategy"]
         direction LR
-        ITSM["Frappe Helpdesk & edu-oss Hub<br/>4-Tier SLA Triage, KB & Kanban PM"]:::ops ~~~ EXEC["Executive Governance<br/>5-Yr TCO, HECVAT 4 & RACI"]:::ops
+        ITSM["Frappe Helpdesk & EduOSS Hub<br/>4-Tier SLA Triage, KB & Kanban PM"]:::ops ~~~ EXEC["Executive Governance<br/>5-Yr TCO, HECVAT 4 & RACI"]:::ops
     end
 
     SRC --> ING --> LAKE --> OUT --> OPS
@@ -119,8 +119,8 @@ Every enterprise capability in a modern campus data shop has a mature, zero-lice
 | **Orchestration** | Astronomer (Airflow), Dagster+, Prefect Cloud | Dagster OSS, Apache Airflow (Docker) | Draft asset definitions, partition backfills, compaction, and triage runbooks |
 | **Governance & Catalog** | Collibra, Alation, Atlan, Informatica CDGC | OpenMetadata, DataHub | Draft glossary definitions, suggest FERPA/PII tags, summarize lineage impacts |
 | **BI & Analytics** | Tableau Server, Power BI Premium, Looker | Apache Superset + Redis, **EduAI** (Local Ollama) | Generate semantic SQL metrics, small-cell suppression clauses, and governed Text-to-SQL |
-| **ITSM & Ticketing** | TeamDynamix, ServiceNow, Jira Service Management | Frappe Helpdesk (`edu-oss Hub`, `edu-oss Triage Board`) | Auto-classify incoming campus tickets, draft saved replies, flag FERPA risks |
-| **Knowledge Base & PM** | Confluence, SharePoint, Jira Software, Smartsheet | Zensical Data Cookbook + Frappe Helpdesk KB, `edu-oss PM Dashboard`, GitHub Projects | Convert SQL/dbt changes into updated IPEDS SOPs and summarize sprint bottlenecks |
+| **ITSM & Ticketing** | TeamDynamix, ServiceNow, Jira Service Management | Frappe Helpdesk (`EduOSS Hub`, `EduOSS Triage Board`) | Auto-classify incoming campus tickets, draft saved replies, flag FERPA risks |
+| **Knowledge Base & PM** | Confluence, SharePoint, Jira Software, Smartsheet | Zensical Data Cookbook + Frappe Helpdesk KB, `EduOSS PM Dashboard`, GitHub Projects | Convert SQL/dbt changes into updated IPEDS SOPs and summarize sprint bottlenecks |
 
 ---
 
@@ -134,7 +134,7 @@ Maintained as a public GitHub repository under `division-labs` (leveraging GitHu
 | **2** | 6–10 | `phase-2-elt-dbt-dagster` | [`02-elt-and-orchestration/`](./02-elt-and-orchestration/README.md) | `dlt` extractors (SIS, Slate, Canvas, NSC), unified `university_analytics` dbt Core + semantic views & tests, Dagster OSS assets/sensors & CI |
 | **3** | 11–15 | `phase-3-governance-openmetadata` | [`03-data-governance/`](./03-data-governance/README.md) | OpenMetadata Compose, Postgres + dbt lineage, Domain Stewards, Higher-Ed Business Glossary, 4-level `Sensitivity` + FERPA tags & Governance Charter |
 | **4** | 16–18 | `phase-4-bi-superset` | [`04-bi-and-analytics/`](./04-bi-and-analytics/README.md) | Superset + Redis (`edu-oss Institutional Analytics (Certified)`), **EduAI** (`:8502`), `n < 10` suppression, WCAG AA & RLS tests |
-| **5** | 19–22 | `phase-5-itsm-and-pm` | [`05-service-delivery-and-pm/`](./05-service-delivery-and-pm/README.md) | Frappe Helpdesk (`:8089`) 4-Tier SLAs & campus KB, **Zensical** (`:3080`) IR Data Cookbook, `edu-oss Hub`, `edu-oss Triage Board` Kanban, `edu-oss PM Dashboard` & Slate Roadmap |
+| **5** | 19–22 | `phase-5-itsm-and-pm` | [`05-service-delivery-and-pm/`](./05-service-delivery-and-pm/README.md) | Frappe Helpdesk (`:8089`) 4-Tier SLAs & campus KB, **Zensical** (`:3080`) IR Data Cookbook, `EduOSS Hub`, `EduOSS Triage Board` Kanban, `EduOSS PM Dashboard` & Slate Roadmap |
 | **6** | 23–26 | `phase-6-reporting-and-sem` | [`06-federal-reporting-accreditation-plan/`](./06-federal-reporting-accreditation-plan/README.md) | IPEDS (`EF1`) & ACTS marts, State SLDS `.psv` + 10-rule edit check, CDS B/C mart, Master Calendar, Accreditation Matrix & 5-Yr SEM/STEEP Scorecard |
 | **7** | 27–28 | `phase-7-executive-capstone` | [`07-executive-strategy-and-tco/`](./07-executive-strategy-and-tco/README.md) | 3-Year Modernization Memo, 5-Year TCO Model (OSS+AI vs. SaaS), 15-Point HECVAT 4 RFP Rubric, 8-FTE Org Chart & Central IT RACI |
 
@@ -164,7 +164,7 @@ Every campus room looks at a data platform through a different lens. Whether you
 | **Provost, Deans & Faculty** | Trustworthy enrollment/equity metrics, accreditation readiness, strategic plan progress, predictable turnaround times | Phase 4 `edu-oss Institutional Analytics (Certified)` & **EduAI** (small-cell suppression & RLS), Phase 3 Business Glossary, Phase 6 Accreditation Evidence Matrix & Strategic Plan Scorecard |
 | **CIO & Central IT** | ERP stability, cloud security, HECVAT 4 compliance, clear RACI boundaries without shadow IT | Phase 1 Dual-Server OLTP/OLAP benchmarks & RLS tests, Phase 3 OpenMetadata lineage, Phase 7 HECVAT 4 RFP Rubric & Central IT RACI |
 | **CFO & Enrollment VP** | Multi-year budget predictability, SEM enrollment/tuition forecasting, avoiding SaaS lock-in, lean staffing ROI | Phase 6 SEM Cohort-Survival Forecast, Phase 7 5-Year TCO Model (low-cost OSS + local AI savings) & 3-Year Modernization Memo |
-| **IR & Technical Staff** | Protection from chaotic ad-hoc requests, automated IPEDS/ACTS/State reporting workflows, modern tooling | Phase 2 dbt + Dagster CI pipeline, Phase 5 Frappe Helpdesk (`edu-oss Triage Board` WIP limits), Phase 6 IPEDS/ACTS & State SLDS edit-check pipelines, Master Reporting Calendar & Git-backed SOPs |
+| **IR & Technical Staff** | Protection from chaotic ad-hoc requests, automated IPEDS/ACTS/State reporting workflows, modern tooling | Phase 2 dbt + Dagster CI pipeline, Phase 5 Frappe Helpdesk (`EduOSS Triage Board` WIP limits), Phase 6 IPEDS/ACTS & State SLDS edit-check pipelines, Master Reporting Calendar & Git-backed SOPs |
 
 ---
 

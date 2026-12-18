@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import runpy
 from pathlib import Path
@@ -279,6 +280,20 @@ class FrappeClient:
                 for row in r.json().get("data", []):
                     self.session.delete(f"{self.base_url}/api/resource/HD Article/{row['name']}", timeout=15)
 
+        for old_doctype, old_name in (
+            ("Kanban Board", "edu-oss Triage Board"),
+            ("Workspace", "edu-oss Hub"),
+            ("Dashboard", "edu-oss PM Dashboard"),
+            ("Client Script", "edu-oss Kanban Layout Fix"),
+        ):
+            r_old = self.session.get(
+                f"{self.base_url}/api/resource/{old_doctype}",
+                params={"filters": f'[["name","=","{old_name}"]]'},
+                timeout=15,
+            )
+            if r_old.ok and r_old.json().get("data"):
+                self.session.delete(f"{self.base_url}/api/resource/{old_doctype}/{old_name}", timeout=15)
+
         for sr_title in ("Campus Survey IRB & Cooldown Gate",):
             r = self.session.get(
                 f"{self.base_url}/api/resource/HD Saved Reply",
@@ -337,7 +352,72 @@ class FrappeClient:
                     )
 
     def configure_sla_and_types(self) -> None:
-        """Align Standard SLA to edu-oss 4-Tier SLA Matrix and register 5 Ticket Types."""
+        """Align Standard SLA, 5 concise IR workflow statuses, and 5 Ticket Types."""
+        status_specs = [
+            {"label_agent": "Open", "order": 1, "category": "Open", "color": "Gray", "different_view": 0, "enabled": 1},
+            {"label_agent": "In Progress", "order": 2, "category": "Open", "color": "Gray", "different_view": 0, "enabled": 1},
+            {
+                "label_agent": "On Hold",
+                "order": 3,
+                "category": "Paused",
+                "color": "Gray",
+                "different_view": 1,
+                "label_customer": "Awaiting Response",
+                "enabled": 1,
+            },
+            {"label_agent": "QA", "order": 4, "category": "Open", "color": "Gray", "different_view": 0, "enabled": 1},
+            {"label_agent": "Closed", "order": 5, "category": "Resolved", "color": "Gray", "different_view": 0, "enabled": 1},
+        ]
+        for st in status_specs:
+            sname = str(st["label_agent"])
+            r = self.session.get(
+                f"{self.base_url}/api/resource/HD Ticket Status",
+                params={"filters": f'[["name","=","{sname}"]]', "fields": '["name","color","order"]'},
+                timeout=15,
+            )
+            r.raise_for_status()
+            existing_rows = r.json().get("data", [])
+            if existing_rows:
+                if sname == "Closed":
+                    cur = existing_rows[0]
+                    if cur.get("color") == st["color"] and cur.get("order") == st["order"]:
+                        continue
+                    update_payload = {"color": st["color"], "order": st["order"]}
+                else:
+                    update_payload = st
+                self.session.put(
+                    f"{self.base_url}/api/resource/HD Ticket Status/{sname}",
+                    json=update_payload,
+                    timeout=15,
+                ).raise_for_status()
+            else:
+                self.session.post(f"{self.base_url}/api/resource/HD Ticket Status", json=st, timeout=15).raise_for_status()
+
+        for old_status, target_status in (("Replied", "On Hold"), ("Resolved", "QA")):
+            tr = self.session.get(
+                f"{self.base_url}/api/resource/HD Ticket",
+                params={"filters": f'[["status","=","{old_status}"]]', "fields": '["name"]', "limit_page_length": 200},
+                timeout=15,
+            )
+            if tr.ok:
+                for row in tr.json().get("data", []):
+                    self.session.put(
+                        f"{self.base_url}/api/resource/HD Ticket/{row['name']}",
+                        json={"status": target_status},
+                        timeout=15,
+                    )
+            sr = self.session.get(
+                f"{self.base_url}/api/resource/HD Ticket Status",
+                params={"filters": f'[["name","=","{old_status}"]]'},
+                timeout=15,
+            )
+            if sr.ok and sr.json().get("data"):
+                self.session.put(
+                    f"{self.base_url}/api/resource/HD Ticket Status/{old_status}",
+                    json={"enabled": 0},
+                    timeout=15,
+                )
+
         self.session.put(
             f"{self.base_url}/api/resource/HD Service Level Agreement/Standard",
             json={
@@ -404,7 +484,7 @@ class FrappeClient:
                 "label": "Open IR Work Items",
                 "document_type": "HD Ticket",
                 "function": "Count",
-                "filters_json": '[["HD Ticket","status","=","Open",false]]',
+                "filters_json": '[["HD Ticket","status","in",["Open","In Progress","QA"],false]]',
                 "is_public": 0,
                 "show_percentage_stats": 1,
                 "stats_time_interval": "Daily",
@@ -424,7 +504,7 @@ class FrappeClient:
                 "label": "Resolved IR Items",
                 "document_type": "HD Ticket",
                 "function": "Count",
-                "filters_json": '[["HD Ticket","status","in",["Resolved","Closed"],false]]',
+                "filters_json": '[["HD Ticket","status","=","Closed",false]]',
                 "is_public": 0,
                 "show_percentage_stats": 1,
                 "stats_time_interval": "Daily",
@@ -437,7 +517,9 @@ class FrappeClient:
                 timeout=15,
             )
             r.raise_for_status()
-            if not r.json().get("data"):
+            if r.json().get("data"):
+                self.session.put(f"{self.base_url}/api/resource/Number Card/{card['name']}", json=card, timeout=15).raise_for_status()
+            else:
                 self.session.post(f"{self.base_url}/api/resource/Number Card", json=card, timeout=15).raise_for_status()
 
         charts = [
@@ -479,9 +561,9 @@ class FrappeClient:
                     timeout=15,
                 ).raise_for_status()
 
-        ws_name = "edu-oss Hub"
+        ws_name = "EduOSS Hub"
         ws_content = (
-            '[{"id":"hdr1","type":"header","data":{"text":"<span class=\\"h4\\">edu-oss Platform &amp; Analytics Hub</span>","col":12}},'
+            '[{"id":"hdr1","type":"header","data":{"text":"<span class=\\"h4\\">EduOSS Platform &amp; Analytics Hub</span>","col":12}},'
             '{"id":"sc1","type":"shortcut","data":{"shortcut_name":"Superset Analytics","col":4}},'
             '{"id":"sc2","type":"shortcut","data":{"shortcut_name":"EduAI Query Assistant","col":4}},'
             '{"id":"sc3","type":"shortcut","data":{"shortcut_name":"Dagster Orchestration","col":4}},'
@@ -508,7 +590,7 @@ class FrappeClient:
                 {"label": "Superset Analytics", "type": "URL", "url": f"{SUPERSET_URL}/superset/dashboard/eduoss-executive-command-center/"},
                 {"label": "EduAI Query Assistant", "type": "URL", "url": f"{EDUAI_URL}/"},
                 {"label": "Dagster Orchestration", "type": "URL", "url": f"{DAGSTER_URL}/"},
-                {"label": "Triage Kanban Board", "type": "URL", "url": f"{FRAPPE_URL}/app/hd-ticket/view/kanban/edu-oss%20Triage%20Board"},
+                {"label": "Triage Kanban Board", "type": "URL", "url": f"{FRAPPE_URL}/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board"},
                 {"label": "OpenMetadata Governance", "type": "URL", "url": f"{OPENMETADATA_UI_URL}/"},
                 {"label": "Zensical Data Cookbook", "type": "URL", "url": f"{COOKBOOK_URL}/"},
             ],
@@ -535,7 +617,7 @@ class FrappeClient:
         else:
             self.session.post(f"{self.base_url}/api/resource/Workspace", json=ws_payload, timeout=15).raise_for_status()
 
-        dash_name = "edu-oss PM Dashboard"
+        dash_name = "EduOSS PM Dashboard"
         dash_payload = {
             "dashboard_name": dash_name,
             "module": "Helpdesk",
@@ -660,7 +742,42 @@ class FrappeClient:
         return seeded
 
     def ensure_kanban_board(self) -> None:
-        board_name = "edu-oss Triage Board"
+        for field_name in ("agent_group", "ticket_type"):
+            ps_name = f"HD Ticket-{field_name}-in_list_view"
+            ps_payload = {
+                "doctype_or_field": "DocField",
+                "doc_type": "HD Ticket",
+                "field_name": field_name,
+                "property": "in_list_view",
+                "property_type": "Check",
+                "value": "1",
+            }
+            pr = self.session.get(
+                f"{self.base_url}/api/resource/Property Setter",
+                params={"filters": f'[["name","=","{ps_name}"]]'},
+                timeout=15,
+            )
+            pr.raise_for_status()
+            if pr.json().get("data"):
+                self.session.put(f"{self.base_url}/api/resource/Property Setter/{ps_name}", json=ps_payload, timeout=15).raise_for_status()
+            else:
+                self.session.post(f"{self.base_url}/api/resource/Property Setter", json=ps_payload, timeout=15).raise_for_status()
+
+        board_name = "EduOSS Triage Board"
+        board_payload = {
+            "kanban_board_name": board_name,
+            "reference_doctype": "HD Ticket",
+            "field_name": "status",
+            "show_labels": 0,
+            "fields": json.dumps(["priority", "agent_group", "ticket_type", "raised_by"]),
+            "columns": [
+                {"column_name": "Open", "indicator": "Gray"},
+                {"column_name": "In Progress", "indicator": "Gray"},
+                {"column_name": "On Hold", "indicator": "Gray"},
+                {"column_name": "QA", "indicator": "Gray"},
+                {"column_name": "Closed", "indicator": "Gray"},
+            ],
+        }
         r = self.session.get(
             f"{self.base_url}/api/resource/Kanban Board",
             params={"filters": f'[["kanban_board_name","=","{board_name}"]]'},
@@ -668,37 +785,45 @@ class FrappeClient:
         )
         r.raise_for_status()
         if r.json().get("data"):
-            self._ensure_kanban_layout_script()
-            return
-        self.session.post(
-            f"{self.base_url}/api/resource/Kanban Board",
-            json={
-                "kanban_board_name": board_name,
-                "reference_doctype": "HD Ticket",
-                "field_name": "status",
-                "columns": [
-                    {"column_name": "Open"},
-                    {"column_name": "Replied"},
-                    {"column_name": "Resolved"},
-                    {"column_name": "Closed"},
-                ],
-            },
-            timeout=15,
-        ).raise_for_status()
+            self.session.put(f"{self.base_url}/api/resource/Kanban Board/{board_name}", json=board_payload, timeout=15).raise_for_status()
+        else:
+            self.session.post(f"{self.base_url}/api/resource/Kanban Board", json=board_payload, timeout=15).raise_for_status()
         self._ensure_kanban_layout_script()
 
     def _ensure_kanban_layout_script(self) -> None:
-        """Prevent the unused 5th '+ Add List' pane from clipping past the 4 HD Ticket status columns."""
-        cs_name = "edu-oss Kanban Layout Fix"
+        """Fix header overlap, text overflow, avatar spacing, and hide unused '+ Add List' pane."""
+        cs_name = "EduOSS Kanban Layout Fix"
         script_body = (
             "frappe.listview_settings['HD Ticket'] = frappe.listview_settings['HD Ticket'] || {};\n"
+            "frappe.listview_settings['HD Ticket'].add_fields = ['priority', 'agent_group', 'ticket_type', 'raised_by'];\n"
             "(function() {\n"
             "  if (!document.getElementById('eduoss-kanban-fix')) {\n"
             "    const st = document.createElement('style');\n"
             "    st.id = 'eduoss-kanban-fix';\n"
-            "    st.textContent = '.kanban { gap: 10px; overflow-x: auto; } "
-            ".kanban .kanban-column:not(.add-new-column) { flex: 1 1 0; min-width: 160px; max-width: none; margin-right: 0; } "
-            ".kanban .kanban-column.add-new-column { display: none !important; }';\n"
+            "    st.textContent = '.kanban { padding-top: 48px !important; gap: 10px !important; overflow-x: auto; } "
+            ".kanban .kanban-column:not(.add-new-column) { flex: 1 1 0 !important; min-width: 185px !important; max-width: none !important; margin-right: 0 !important; } "
+            ".kanban .kanban-column.add-new-column { display: none !important; } "
+            ".kanban-card { overflow: hidden !important; } "
+            ".kanban-card-wrapper, .kanban-card-body, .kanban-title-area { min-width: 0 !important; max-width: 100% !important; } "
+            ".kanban-title-area { height: auto !important; min-height: 22px !important; margin-bottom: 6px !important; } "
+            ".kanban-title-area a, .kanban-title-area a * { font-size: 12px !important; font-weight: 500 !important; white-space: normal !important; overflow: visible !important; text-overflow: clip !important; overflow-wrap: anywhere !important; word-break: break-word !important; line-height: 1.32 !important; display: block !important; } "
+            ".kanban-card-doc { display: flex !important; flex-wrap: wrap !important; gap: 4px !important; margin-bottom: 8px !important; } "
+            ".kanban-card-doc .text-truncate { display: inline-flex !important; align-items: center !important; gap: 3px !important; width: auto !important; max-width: 100% !important; padding: 1px 7px !important; border-radius: 999px !important; background: #f8fafc !important; border: 1px solid #e2e8f0 !important; color: #334155 !important; font-size: 10.5px !important; font-weight: 500 !important; line-height: 1.4 !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; } "
+            ".kanban-card-doc .text-truncate::before { font-size: 10px !important; font-weight: 600 !important; opacity: 0.72 !important; flex-shrink: 0 !important; } "
+            ".kanban-card-doc .text-truncate:has(a[data-doctype=\"HD Ticket Priority\"])::before { content: \"Priority:\"; } "
+            ".kanban-card-doc .text-truncate:has(a[data-doctype=\"HD Team\"])::before { content: \"Team:\"; } "
+            ".kanban-card-doc .text-truncate:has(a[data-doctype=\"HD Ticket Type\"])::before { content: \"Type:\"; } "
+            ".kanban-card-doc .text-truncate:not(:has(a))::before { content: \"From:\"; } "
+            ".kanban-card-doc .text-truncate:has(a[data-value=\"Urgent\"]) { background: #fef2f2 !important; border-color: #fecaca !important; color: #b91c1c !important; } "
+            ".kanban-card-doc .text-truncate:has(a[data-value=\"Urgent\"]) a { color: #b91c1c !important; font-weight: 600 !important; } "
+            ".kanban-card-doc .text-truncate:has(a[data-value=\"High\"]) { background: #fffbeb !important; border-color: #fde68a !important; color: #b45309 !important; } "
+            ".kanban-card-doc .text-truncate:has(a[data-value=\"High\"]) a { color: #b45309 !important; font-weight: 600 !important; } "
+            ".kanban-card-doc .text-truncate:has(a[data-value=\"Medium\"]) { background: #eff6ff !important; border-color: #bfdbfe !important; color: #1d4ed8 !important; } "
+            ".kanban-card-doc .text-truncate:has(a[data-value=\"Medium\"]) a { color: #1d4ed8 !important; font-weight: 600 !important; } "
+            ".kanban-card-doc .text-truncate:has(a[data-value=\"Low\"]) { background: #f0fdf4 !important; border-color: #bbf7d0 !important; color: #15803d !important; } "
+            ".kanban-card-doc .text-truncate:has(a[data-value=\"Low\"]) a { color: #15803d !important; font-weight: 600 !important; } "
+            ".kanban-card-doc .text-truncate span, .kanban-card-doc .text-truncate a { display: inline !important; color: inherit !important; font-size: 10.5px !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; } "
+            ".kanban-card .avatar-group.overlap .avatar { margin-left: 3px !important; }';\n"
             "    document.head.appendChild(st);\n"
             "  }\n"
             "})();\n"
@@ -864,7 +989,7 @@ def main() -> None:
             "14 unofficial withdrawals (last_attendance_date before 60% term point) flagged for Title IV R2T4 review.",
         )
 
-        # 14 realistic tickets spanning all 4 teams, all 5 types, all 4 priorities, and all 4 Kanban columns
+        # 14 realistic tickets spanning all 4 teams, all 5 types, all 4 priorities, and all 5 workflow columns
         ticket_specs = [
             (
                 "[P1_Critical] Registration Census Pipeline Outage — PgBouncer Pool Saturation",
@@ -895,7 +1020,7 @@ def main() -> None:
                 SLA_TO_PRIORITY[q_census["priority"]],
                 q_census["queue"],
                 "dagster-alerts@eduoss.local",
-                "Open",
+                "In Progress",
                 "Ad-Hoc Data Request",
                 "Identified 3 dual-career UG/GR students counted once under canonical_person_id vs twice in legacy Banner report.",
                 "Prepared headcount_by_student_campus vs primary_plan reconciliation table for Registrar & IR Director sign-off.",
@@ -913,7 +1038,7 @@ def main() -> None:
                 "High",
                 "ir-core-analytics",
                 "provost_user@eduoss.local",
-                "Replied",
+                "QA",
                 "External Institutional Survey",
                 "Ran assert_census_control_reconciliation and exported EF1 key-value upload (mart_ipeds_ef_key_value_upload) with zero validation errors.",
                 "Sent EF1 reconciliation summary and CDS Section B/C totals to Provost Office for final attestation.",
@@ -929,7 +1054,7 @@ def main() -> None:
                 SLA_TO_PRIORITY[q_fund["priority"]],
                 q_fund["queue"],
                 "dagster-alerts@eduoss.local",
-                "Open",
+                "On Hold",
                 "Ad-Hoc Data Request",
                 "Awaiting Financial Aid Controller confirmation on whether INST-NEW-9999 maps to UNRESTRICTED_OP or RESTRICTED_ENDOW.",
                 "",
@@ -944,7 +1069,7 @@ def main() -> None:
                 SLA_TO_PRIORITY[q_r2t4["priority"]],
                 q_r2t4["queue"],
                 "dagster-alerts@eduoss.local",
-                "Replied",
+                "QA",
                 "Ad-Hoc Data Request",
                 "Extracted L4_Restricted student list securely via role_finaid_analyst on PgBouncer; excluded from BI & EduAI.",
                 "Delivered encrypted R2T4 roster to Financial Aid Director for 45-day Title IV return deadline.",
@@ -959,7 +1084,7 @@ def main() -> None:
                 SLA_TO_PRIORITY[q_prog["priority"]],
                 q_prog["queue"],
                 "dagster-alerts@eduoss.local",
-                "Resolved",
+                "Closed",
                 "Ad-Hoc Data Request",
                 "Added CERT-DSCI-AI (CIP 11.0104, IPEDS award level 2) to seed_program_plan_crosswalk.csv and verified assert_100pct_program_plan_crosswalk_coverage passes.",
                 "Crosswalk merged and dbt build clean (0 quarantined rows).",
@@ -992,7 +1117,7 @@ def main() -> None:
                 "Medium",
                 "ir-steward-registrar",
                 "dean_arts_user@eduoss.local",
-                "Replied",
+                "On Hold",
                 "Campus Human-Subjects Survey",
                 "Validated IRB-2026-0412 approval and confirmed 312 opt-out students (`has_ferpa_directory_opt_out = true`) are excluded in fct_survey_frame.",
                 "Awaiting IRB Chair confirmation of final spring invitation window.",
@@ -1025,7 +1150,7 @@ def main() -> None:
                 "High",
                 "ir-steward-curriculum",
                 "provost_user@eduoss.local",
-                "Resolved",
+                "In Progress",
                 "Ad-Hoc Data Request",
                 "Audited `effective_final_grade = COALESCE(amended_grade, final_grade)` and excluded zero-credit paired labs.",
                 "Published Tab 3 Gateway Bottleneck brief; Provost Academic Affairs confirmed tutoring allocation.",
@@ -1042,7 +1167,7 @@ def main() -> None:
                 "Medium",
                 "ir-core-analytics",
                 "provost_user@eduoss.local",
-                "Resolved",
+                "QA",
                 "Ad-Hoc Data Request",
                 "Verified EduAI SQL correctly applied `cohort_n_suppressed` and primary + complementary `n < 10` masking.",
                 "Certified against `mart_ipeds_retention` (snapshot_version=1); cleared for Board packet.",
@@ -1057,7 +1182,7 @@ def main() -> None:
                 "Medium",
                 "ir-steward-finaid",
                 "provost_user@eduoss.local",
-                "Resolved",
+                "In Progress",
                 "Ad-Hoc Data Request",
                 "Confirmed `mart_net_tuition_aid` separates `UNRESTRICTED_OP` from `RESTRICTED_ENDOW` using 14-char FDM fund codes.",
                 "Reconciled AY 2025 NTR totals with CFO Budget team; Tab 4 certified.",
@@ -1067,8 +1192,8 @@ def main() -> None:
                 (
                     "12-week Scrumban roadmap approved (4 Epics, 16 stories, WIP Limit: 2/analyst). "
                     "HECVAT 4 & GLBA review scheduled with CISO in Weeks 1-2.\n\n"
-                    f"- Frappe PM Dashboard: {FRAPPE_URL}/app/dashboard-view/edu-oss%20PM%20Dashboard\n"
-                    f"- Frappe Triage Kanban: {FRAPPE_URL}/app/hd-ticket/view/kanban/edu-oss%20Triage%20Board\n"
+                    f"- Frappe PM Dashboard: {FRAPPE_URL}/app/dashboard-view/EduOSS%20PM%20Dashboard\n"
+                    f"- Frappe Triage Kanban: {FRAPPE_URL}/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board\n"
                     f"- Superset CDS Funnel Tab: {sup_dash_url}\n"
                     f"- OpenMetadata (slate_crm_api): {OPENMETADATA_UI_URL}/"
                 ),

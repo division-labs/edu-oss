@@ -751,13 +751,13 @@
         <tr>
           <td><strong>ITSM &amp; Ticketing</strong></td>
           <td>TeamDynamix, ServiceNow, Jira Service Management</td>
-          <td>Frappe Helpdesk (<code>edu-oss Hub</code>, <code>edu-oss Triage Board</code>)</td>
+          <td>Frappe Helpdesk (<code>EduOSS Hub</code>, <code>EduOSS Triage Board</code>)</td>
           <td>Auto-classify incoming campus tickets, draft saved replies, flag FERPA risks</td>
         </tr>
         <tr>
           <td><strong>Knowledge Base &amp; PM</strong></td>
           <td>Confluence, SharePoint, Jira Software, Smartsheet</td>
-          <td>Zensical Data Cookbook + Frappe Helpdesk KB, <code>edu-oss PM Dashboard</code>, GitHub Projects</td>
+          <td>Zensical Data Cookbook + Frappe Helpdesk KB, <code>EduOSS PM Dashboard</code>, GitHub Projects</td>
           <td>Convert SQL/dbt changes into updated IPEDS SOPs and summarize sprint bottlenecks</td>
         </tr>
       </tbody>
@@ -1245,7 +1245,7 @@
   <ol>
     <li><strong>Ticketing &amp; Intake Triage (Frappe Helpdesk, Self-Hosted):</strong> Deploy Frappe Helpdesk inside the campus perimeter (dual Agent/Requester portals, email-to-ticket, native SLAs, auto-assignment, and built-in KB deflection) with commit schemas in <code>ticketing/</code> for all five Ticket Types: (a) &ldquo;Ad-Hoc Data Request&rdquo; (Business Question, Audience, External Release Flag, FERPA Steward Approval, Hard Deadline), (b) &ldquo;Dashboard Access or Bug&rdquo;, (c) &ldquo;External Institutional Survey&rdquo;, (d) &ldquo;Campus Human-Subjects Survey&rdquo; (IRB + 30-day cooldown), and (e) &ldquo;Strategic Project Proposal&rdquo;.</li>
     <li><strong>Knowledge Base &amp; Git-Backed SOPs (<code>kb-sops/</code> &rarr; Zensical + Frappe KB):</strong> Author production-ready SOPs (<code>SOP-01-IPEDS-Fall-Enrollment.md</code>, <code>Policy-Data-Request-Prioritization.md</code>, <code>Onboarding-New-Analytics-Engineer.md</code>, and <code>FAQ-Census-vs-Live-Data.md</code>), publish the IR Data Cookbook via <strong>Zensical</strong> (<code>:3080</code>), and cross-link campus deflection guides in Frappe Helpdesk.</li>
-    <li><strong>Scrumban &amp; 12-Week Roadmap (<code>edu-oss Triage Board</code>, <code>edu-oss PM Dashboard</code> &amp; GitHub Projects):</strong> Configure a Kanban board (<code>Intake Triage</code> &rarr; <code>Steward Approval</code> &rarr; <code>Ready</code> &rarr; <code>In Progress [WIP Limit: 2/analyst]</code> &rarr; <code>Peer QA Review</code> &rarr; <code>Delivered</code>) in Frappe Helpdesk alongside a 12-week Slate Admissions CRM Migration roadmap (4 Epics, 16 stories, IT Security &amp; Admissions Ops dependencies).</li>
+    <li><strong>Scrumban &amp; 12-Week Roadmap (<code>EduOSS Triage Board</code>, <code>EduOSS PM Dashboard</code> &amp; GitHub Projects):</strong> Configure a 5-stage Kanban board (<code>Open</code> &rarr; <code>In Progress [WIP Limit: 2/analyst]</code> &rarr; <code>On Hold</code> &rarr; <code>QA</code> &rarr; <code>Closed</code>) in Frappe Helpdesk alongside a 12-week Slate Admissions CRM Migration roadmap (4 Epics, 16 stories, IT Security &amp; Admissions Ops dependencies).</li>
   </ol>
 
   <!-- SECTION 8: PHASE 6 -->

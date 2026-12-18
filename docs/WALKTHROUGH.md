@@ -54,7 +54,7 @@ block-beta
 | **OpenMetadata** | `http://127.0.0.1:8585` | `admin@open-metadata.org` / `admin` (`ir_analyst`, `provost_user`, `dean_*`) | Trace column lineage, Steward teams, Higher-Ed Business Glossary, 4-level Sensitivity, 27 DQ tests & 4 APIs |
 | **Apache Superset** | `http://127.0.0.1:8088` | `admin` / `admin` (`provost_user`/`provost`, `dean_eng_user`/`deaneng`) | Explore 5-tab `edu-oss Institutional Analytics (Certified)`, run 5 SQL Lab queries & test RLS |
 | **EduAI (Local Chat)** | `http://127.0.0.1:8502` | Server-enforced `X-Eduoss-Role` / `IR_AI_ROLE` | Ask campus questions via Ollama, verify `n < 10` & sensitivity blocks, escalate to Frappe + Superset |
-| **Frappe Helpdesk** | `http://127.0.0.1:8089/helpdesk` | `Administrator` / `admin` (`ir_analyst@eduoss.local` / `eduoss_demo_2026`, `provost_*`, `dean_*`) | Triage 4-Tier SLAs, read HTML KB SOPs, use `edu-oss Hub`, `edu-oss Triage Board` & `edu-oss PM Dashboard` |
+| **Frappe Helpdesk** | `http://127.0.0.1:8089/helpdesk` | `Administrator` / `admin` (`ir_analyst@eduoss.local` / `eduoss_demo_2026`, `provost_*`, `dean_*`) | Triage 4-Tier SLAs, read HTML KB SOPs, use `EduOSS Hub`, `EduOSS Triage Board` & `EduOSS PM Dashboard` |
 
 ---
 
@@ -371,17 +371,17 @@ docker compose -f 05-service-delivery-and-pm/ticketing/docker-compose.itsm.yml -
 
    Browse **SLA Alerts**, click **Knowledge Base** for campus requester deflection guides, and open any ticket to insert a Saved Reply (`Census vs Live Banner Delta`, `FERPA Small-Cell (n under 10) Suppression`, `Campus Survey IRB and Cooldown Gate`). Use **Zensical (`:3080`)** for internal IR & analytics engineering SQL recipes, Medallion catalogs, and SOPs.
 
-2. **`edu-oss Hub` Workspace (`http://127.0.0.1:8089/app/edu-oss-hub`, restricted to `Agent` / `Agent Manager` / `System Manager`):**
+2. **`EduOSS Hub` Workspace (`http://127.0.0.1:8089/app/eduoss-hub`, restricted to `Agent` / `Agent Manager` / `System Manager`):**
 
-![Frappe edu-oss Hub Workspace](screenshots/frappe-eduoss-hub.png)
+![Frappe EduOSS Hub Workspace](screenshots/frappe-eduoss-hub.png)
 
    Central analyst launchpad linking directly to **Superset Analytics**, **EduAI Query Assistant**, **Dagster Orchestration**, **Triage Kanban Board**, **OpenMetadata Governance**, and **Zensical Data Cookbook**, plus live number cards and charts.
 
-3. **`edu-oss Triage Board` Kanban (`http://127.0.0.1:8089/app/hd-ticket/view/kanban/edu-oss%20Triage%20Board`):**
+3. **`EduOSS Triage Board` Kanban (`http://127.0.0.1:8089/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board`):**
 
-![Frappe edu-oss Triage Board Kanban](screenshots/frappe-kanban-board.png)
+![Frappe EduOSS Triage Board Kanban](screenshots/frappe-kanban-board.png)
 
-   Drag tickets across `Open` → `Replied` → `Resolved` → `Closed` for quarantine alerts (`frappe_webhook_router.py`), AI sandbox escalations, and statutory filings alongside the 12-week Scrumban plan (`WIP Limit: 2/analyst`, 4 Epics, 16 stories) in [`slate_crm_migration_roadmap.md`](../05-service-delivery-and-pm/roadmap/slate_crm_migration_roadmap.md).
+   Drag tickets across `Open` → `In Progress` → `On Hold` → `QA` → `Closed` for quarantine alerts (`frappe_webhook_router.py`), AI sandbox escalations, and statutory filings alongside the 12-week Scrumban plan (`WIP Limit: 2/analyst`, 4 Epics, 16 stories) in [`slate_crm_migration_roadmap.md`](../05-service-delivery-and-pm/roadmap/slate_crm_migration_roadmap.md).
 
    **Automated Quarantine Webhook Routes ([`frappe_webhook_router.py`](../05-service-delivery-and-pm/ticketing/frappe_webhook_router.py)):**
    - `CENSUS_CONTROL_RECONCILIATION_VARIANCE` → `P2` (`University_Registrar`, dual-control required)
@@ -391,9 +391,9 @@ docker compose -f 05-service-delivery-and-pm/ticketing/docker-compose.itsm.yml -
    - `DUAL_CONTROL_SNAPSHOT_RESTATEMENT` → `P2` (`IR_Director`, dual-control required)
    - `CAMPUS_SURVEY_COOLDOWN_VIOLATION` → `P3` (`IR_Director`)
 
-4. **`edu-oss PM Dashboard` (`http://127.0.0.1:8089/app/dashboard-view/edu-oss%20PM%20Dashboard`):**
+4. **`EduOSS PM Dashboard` (`http://127.0.0.1:8089/app/dashboard-view/EduOSS%20PM%20Dashboard`):**
 
-![Frappe edu-oss PM Dashboard](screenshots/frappe-pm-dashboard.png)
+![Frappe EduOSS PM Dashboard](screenshots/frappe-pm-dashboard.png)
 
    Monitor operational load across 2 number cards (*Open IR Work Items*, *P1 & P2 Urgent Items*) and 4 charts (*Workload by Domain Steward Team*, *Work Mix by Intake Type*, *Ticket Status Pipeline*, *Priority Distribution*).
 

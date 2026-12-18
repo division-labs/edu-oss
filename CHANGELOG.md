@@ -58,7 +58,7 @@ All notable changes to **edu-oss** are documented in this file.
   - Apache Superset + Redis (`:8088`) **5-tab / 14-chart** `edu-oss Institutional Analytics (Certified)` dashboard (Okabe-Ito WCAG 2.1 AA, `provost_user` vs. `dean_eng_user` RLS, `5` SQL Lab saved queries).
   - **EduAI (`:8502`):** Model-agnostic, sensitivity-gated local Ollama chat UI with server-enforced RBAC/RLS, 20-query history, glossary aliases, and one-click Frappe + Superset SQL Lab verification routing.
 - **Phase 5 — Service Delivery (ITSM) & Agile PM (`05-service-delivery-and-pm/`):**
-  - Production Frappe Helpdesk (`:8089`) with 4-Tier SLAs, 5 Ticket Types, 4 HTML-rendered KB articles, role-scoped `edu-oss Hub`, `edu-oss Triage Board` Kanban, `edu-oss PM Dashboard`, and 12-week Slate CRM Scrumban roadmap.
+  - Production Frappe Helpdesk (`:8089`) with 4-Tier SLAs, 5 Ticket Types, 4 HTML-rendered KB articles, role-scoped `EduOSS Hub`, `EduOSS Triage Board` Kanban, `EduOSS PM Dashboard`, and 12-week Slate CRM Scrumban roadmap.
 - **Phase 6 — Statutory Reporting, Accreditation & SEM (`06-federal-reporting-accreditation-plan/`):**
   - IPEDS EF/GR + `EF1` key-value DCS upload mart, NCES ACTS cohort extract, Common Data Set B/C mart, State SLDS `.psv` + 10-rule edit checks, NSC StudentTracker 3.0 `H1`/`D1`/`T1` exchange, 5-year SEM cohort-survival/NTR forecast, and Evidence-as-Code.
 - **Phase 7, Quickstart & OSS Community (`07-executive-strategy-and-tco/`, `docs/`, `scripts/`):**
