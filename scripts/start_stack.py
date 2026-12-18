@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import os
 import subprocess
 import sys
@@ -25,7 +26,7 @@ PHASE_COMPOSE_SPECS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "phase1": (
         "01-oltp-olap-and-dba/docker-compose.yml",
         "phase1",
-        ("sis-postgres", "sis-pgbouncer", "minio", "whodb"),
+        ("sis-postgres", "sis-pgbouncer", "minio", "whodb", "cloudbeaver"),
     ),
     "governance": (
         "03-data-governance/openmetadata/docker-compose.yml",
@@ -290,6 +291,121 @@ def ensure_superset_bootstrapped(
     return True
 
 
+def ensure_cloudbeaver_bootstrapped(
+    env_map: dict[str, str],
+    cb_url: str = "http://127.0.0.1:8978",
+) -> bool:
+    """Idempotently initialize CloudBeaver DBM Studio and seed shared Postgres/DuckDB connections in dev."""
+    gql_url = f"{cb_url.rstrip('/')}/api/gql"
+    try:
+        sess = requests.Session()
+        cfg_res = sess.post(
+            gql_url,
+            json={"query": "{ serverConfig { configurationMode disabledDrivers } }"},
+            timeout=10,
+        )
+        if not cfg_res.ok:
+            return False
+        srv = cfg_res.json().get("data", {}).get("serverConfig") or {}
+        if not srv.get("configurationMode"):
+            return False
+
+        admin_user = env_map.get("CLOUDBEAVER_ADMIN_USER", "cbadmin")
+        admin_pw = env_map.get("CLOUDBEAVER_ADMIN_PASSWORD", "CbAdmin_Local_2026!")
+        admin_pw_md5 = hashlib.md5(admin_pw.encode("utf-8")).hexdigest().upper()
+
+        sess.post(gql_url, json={"query": "mutation { openSession { valid } }"}, timeout=10).raise_for_status()
+        sess.post(
+            gql_url,
+            json={
+                "query": "query($c: ServerConfigInput!) { configureServer(configuration: $c) }",
+                "variables": {
+                    "c": {
+                        "serverName": "EduOSS DBM Studio",
+                        "adminName": admin_user,
+                        "adminPassword": admin_pw,
+                        "anonymousAccessEnabled": True,
+                        "customConnectionsEnabled": True,
+                        "publicCredentialsSaveEnabled": True,
+                        "adminCredentialsSaveEnabled": True,
+                        "enabledAuthProviders": ["local"],
+                        "disabledDrivers": [],
+                    }
+                },
+            },
+            timeout=15,
+        ).raise_for_status()
+        sess.post(
+            gql_url,
+            json={
+                "query": 'query($u: String!, $p: String!) { authLogin(provider: "local", credentials: {user: $u, password: $p}) { authStatus } }',
+                "variables": {"u": admin_user, "p": admin_pw_md5},
+            },
+            timeout=15,
+        ).raise_for_status()
+
+        pg_db = env_map.get("SIS_POSTGRES_DB", "sis_oltp")
+        pg_admin_user = env_map.get("SIS_POSTGRES_USER", "sis_admin")
+        pg_admin_pw = env_map.get("SIS_POSTGRES_PASSWORD", "change_me_local_oltp")
+
+        conn_specs = [
+            {
+                "driverId": "postgresql:postgres-jdbc",
+                "name": "EduOSS OLTP — DBA Admin (Postgres Direct)",
+                "host": "sis-postgres",
+                "port": "5432",
+                "databaseName": pg_db,
+                "authModelId": "native",
+                "credentials": {"userName": pg_admin_user, "userPassword": pg_admin_pw},
+                "saveCredentials": True,
+            },
+            {
+                "driverId": "postgresql:postgres-jdbc",
+                "name": "EduOSS OLTP — IR Analyst (PgBouncer)",
+                "host": "sis-pgbouncer",
+                "port": "5432",
+                "databaseName": pg_db,
+                "authModelId": "native",
+                "credentials": {"userName": "ir_analyst_user", "userPassword": "test_analyst_pw"},
+                "saveCredentials": True,
+            },
+            {
+                "driverId": "duckdb:duckdb_jdbc",
+                "name": "EduOSS Gold/Semantic BI (DuckDB RO)",
+                "databaseName": "/opt/cloudbeaver/data/university_lakehouse_bi.duckdb",
+                "properties": {"duckdb.read_only": "true"},
+            },
+        ]
+
+        created_ids: list[str] = []
+        for spec in conn_specs:
+            res = sess.post(
+                gql_url,
+                json={
+                    "query": "mutation($cfg: ConnectionConfig!, $pid: ID) { createConnection(config: $cfg, projectId: $pid) { id } }",
+                    "variables": {"pid": "g_GlobalConfiguration", "cfg": spec},
+                },
+                timeout=15,
+            )
+            if res.ok:
+                cid = (res.json().get("data") or {}).get("createConnection", {}).get("id")
+                if cid:
+                    created_ids.append(str(cid))
+
+        if created_ids:
+            sess.post(
+                gql_url,
+                json={
+                    "query": "query($pid: ID!, $cids: [ID!]!, $subs: [ID!]!) { addConnectionsAccess(projectId: $pid, connectionIds: $cids, subjects: $subs) }",
+                    "variables": {"pid": "g_GlobalConfiguration", "cids": created_ids, "subs": ["user"]},
+                },
+                timeout=15,
+            )
+        return True
+    except (requests.RequestException, ValueError, KeyError):
+        return False
+
+
 def _build_host_env(env_map: dict[str, str], repo_root: Path = REPO_ROOT) -> dict[str, str]:
     merged = {**os.environ, **env_map}
     raw_dagster = merged.get("DAGSTER_HOME", "").strip()
@@ -361,7 +477,7 @@ def start_stack(mode: str = "full", repo_root: Path = REPO_ROOT) -> None:
         print("Started unified containerized stack (deploy/docker-compose.prod.yml).")
         return
 
-    print("==> Resuming Phase 1 (PostgreSQL 16 + PgBouncer + MinIO + WhoDB)...")
+    print("==> Resuming Phase 1 (PostgreSQL 16 + PgBouncer + MinIO + WhoDB + CloudBeaver)...")
     start_compose_phase("phase1", repo_root=repo_root)
     wait_for_postgres(env_map, timeout_s=60)
     wait_for_http("http://127.0.0.1:9000/minio/health/live", "MinIO", timeout_s=60)
@@ -379,6 +495,9 @@ def start_stack(mode: str = "full", repo_root: Path = REPO_ROOT) -> None:
         check=False,
     )
     wait_for_http("http://127.0.0.1:8085/health", "WhoDB", timeout_s=45)
+    wait_for_http("http://127.0.0.1:8978/", "CloudBeaver", timeout_s=90)
+    if ensure_cloudbeaver_bootstrapped(env_map):
+        print("    Bootstrapped CloudBeaver DBM Studio (PostgreSQL + DuckDB RO).")
 
     if mode == "full":
         print("==> Resuming OpenMetadata (:8585), Apache Superset (:8088), and Frappe Helpdesk (:8089)...")
@@ -399,7 +518,8 @@ def start_stack(mode: str = "full", repo_root: Path = REPO_ROOT) -> None:
     pg_port = env_map.get("SIS_POSTGRES_PORT", "5432")
     print(f"\n✅ edu-oss resumed ({mode}) without re-seeding:")
     print(f"   - Postgres / PgBouncer : 127.0.0.1:{pg_port} / :6432")
-    print("   - WhoDB (SQL Portal)   : http://127.0.0.1:8085")
+    print("   - WhoDB (Analyst SQL)  : http://127.0.0.1:8085")
+    print("   - CloudBeaver (DBM)    : http://127.0.0.1:8978")
     print("   - MinIO Console        : http://127.0.0.1:9001")
     print("   - Dagster UI           : http://127.0.0.1:3000")
     print("   - EduAI (Local Chat)   : http://127.0.0.1:8502")

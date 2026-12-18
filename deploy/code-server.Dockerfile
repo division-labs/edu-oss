@@ -8,7 +8,6 @@ RUN mkdir -p /opt/eduoss-code-server/extensions \
 USER 1000
 
 RUN for ext in \
-      chuckjonas.duckdb \
       samuelcolvin.jinjahtml \
       sqlfluff.vscode-sqlfluff \
       charliermarsh.ruff \

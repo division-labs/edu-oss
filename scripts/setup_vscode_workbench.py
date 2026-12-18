@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Idempotent VS Code / Remote-SSH / code-server engineering workbench setup.
 
-Reads `.vscode/extensions.json`, installs missing recommended extensions
-(`chuckjonas.duckdb`, dbt, SQLFluff, Ruff, Python) when a VS Code / code-server
-CLI is present, and provisions local-dev `~/.pgpass` (`0600`) entries for
-PgBouncer (`:6432`) so DuckDB's `postgres` extension attaches `eduoss_sis_oltp`
-without committing plaintext passwords to git.
+Reads `.vscode/extensions.json` and installs missing recommended extensions
+(dbt, SQLFluff, Ruff, Python) when a VS Code / code-server CLI is present, and
+provisions local-dev `~/.pgpass` (`0600`) entries for PgBouncer (`:6432`) so
+CLI tools (`psql`) authenticate without committing plaintext passwords to git.
+Analysts use WhoDB (`:8085` / `/sql/`) and DBAs/engineers use CloudBeaver
+(`:8978` / `/dba/`) for browser-based SQL and schema management.
 """
 
 from __future__ import annotations

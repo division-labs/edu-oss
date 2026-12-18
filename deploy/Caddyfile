@@ -109,6 +109,19 @@
 		reverse_proxy whodb:8080
 	}
 
+	# CloudBeaver Community DBM Portal (--profile dba, internal :8978, CLOUDBEAVER_ROOT_URI=/dba/) — forward_auth required
+	handle /dba* {
+		forward_auth oauth2-proxy:4180 {
+			uri /oauth2/auth
+			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups
+			@error status 401
+			handle_response @error {
+				redir * /oauth2/start?rd={http.request.uri}
+			}
+		}
+		reverse_proxy cloudbeaver:8978
+	}
+
 	# Optional Browser IDE (code-server --profile ide, internal :8080) — forward_auth required
 	handle_path /ide/* {
 		forward_auth oauth2-proxy:4180 {

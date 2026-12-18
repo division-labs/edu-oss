@@ -305,7 +305,7 @@ def test_prod_compose_exposes_only_caddy_ingress_ports() -> None:
     caddyfile = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
     assert "request_header -X-Eduoss-Role" in caddyfile
     assert "forward_auth oauth2-proxy:4180" in caddyfile
-    for route in ("/eduai/*", "/dagster/*", "/superset/*", "/helpdesk/*", "/governance/*", "/ide/*", "/sql*"):
+    for route in ("/eduai/*", "/dagster/*", "/superset/*", "/helpdesk/*", "/governance/*", "/ide/*", "/sql*", "/dba*"):
         assert route in caddyfile
 
 
@@ -565,7 +565,7 @@ def test_start_stack_preflight_compose_resume_and_pid_tracking(tmp_path: Path, m
     def fake_run(cmd: list[str], **kwargs: object) -> SimpleNamespace:
         calls.append(cmd)
         if "ps" in cmd:
-            return SimpleNamespace(returncode=0, stdout="sis-postgres\nsis-pgbouncer\nminio\nwhodb\n")
+            return SimpleNamespace(returncode=0, stdout="sis-postgres\nsis-pgbouncer\nminio\nwhodb\ncloudbeaver\n")
         return SimpleNamespace(returncode=0, stdout="")
 
     monkeypatch.setattr(mod["subprocess"], "run", fake_run)  # type: ignore[attr-defined]
@@ -1097,19 +1097,15 @@ def test_vscode_sql_hardening_and_code_server_ide_profile(tmp_path: Path) -> Non
 
     import yaml
 
-    # 1. Local .vscode/settings.json keeps DuckDB readOnly and avoids plaintext passwords in git
+    # 1. Local .vscode/settings.json stays clean (no plaintext passwords or legacy SQL client creds)
     vscode_text = (REPO_ROOT / ".vscode/settings.json").read_text(encoding="utf-8")
     assert "test_analyst_pw" not in vscode_text
     assert "test_eng_pw" not in vscode_text
     vscode_cfg = json.loads(vscode_text)
-    duck_dbs = {d["alias"]: d for d in vscode_cfg["duckdb.databases"]}
-    assert duck_dbs["eduoss_duckdb_bi"]["readOnly"] is True
-    assert "university_lakehouse_bi.duckdb" in duck_dbs["eduoss_duckdb_bi"]["path"]
-    assert duck_dbs["eduoss_sis_oltp"]["type"] == "manual"
-    assert "SCHEMA 'ir_analyst', READ_ONLY" in duck_dbs["eduoss_sis_oltp"]["sql"]
     assert "sqltools.connections" not in vscode_cfg
+    assert "duckdb.databases" not in vscode_cfg
 
-    # 2. code-server builds from pinned digest via deploy/code-server.Dockerfile with chuckjonas.duckdb
+    # 2. code-server builds from pinned digest via deploy/code-server.Dockerfile for dbt/SQLFluff/Ruff/Python
     compose = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
     ide_svc = compose["services"]["code-server"]
     assert ide_svc["profiles"] == ["ide"]
@@ -1121,17 +1117,17 @@ def test_vscode_sql_hardening_and_code_server_ide_profile(tmp_path: Path) -> Non
 
     ide_dockerfile = (REPO_ROOT / "deploy/code-server.Dockerfile").read_text(encoding="utf-8")
     assert "codercom/code-server@sha256:" in ide_dockerfile
-    assert "chuckjonas.duckdb" in ide_dockerfile
+    assert "sqlfluff.vscode-sqlfluff" in ide_dockerfile
+    assert "chuckjonas.duckdb" not in ide_dockerfile
 
     ide_settings = json.loads((REPO_ROOT / "deploy/code-server/settings.json").read_text(encoding="utf-8"))
-    ide_ducks = {d["alias"]: d for d in ide_settings["duckdb.databases"]}
-    assert ide_ducks["eduoss_duckdb_bi"]["path"] == "/app/data/university_lakehouse_bi.duckdb"
-    assert ide_ducks["eduoss_duckdb_bi"]["readOnly"] is True
+    assert ide_settings["sqlfluff.linter.run"] == "onSave"
 
     # 3. Workbench onboarding helper reads .vscode/extensions.json and seeds ~/.pgpass (0600) idempotently
     wb_mod = runpy.run_path(str(REPO_ROOT / "scripts/setup_vscode_workbench.py"))
     recs = wb_mod["load_recommended_extensions"]()
-    assert "chuckjonas.duckdb" in recs
+    assert "bastienboutonnet.vscode-dbt" in recs
+    assert "chuckjonas.duckdb" not in recs
     pgpass_file = tmp_path / ".pgpass"
     res1 = wb_mod["ensure_pgpass_entries"](pgpass_file)
     assert res1["added_users"] == ["ir_analyst_user", "dean_eng_user"]
@@ -1164,6 +1160,22 @@ def test_whodb_web_sql_portal_security_and_caddy_route() -> None:
     assert "ir_analyst_user" in whodb_dev["environment"]["WHODB_POSTGRES"]
     assert "sis_admin" not in whodb_dev["environment"]["WHODB_POSTGRES"]
 
+    # CloudBeaver Community DBM Studio (Apache-2.0) sits under --profile dba in prod & :8978 in dev
+    cb_prod = prod_compose["services"]["cloudbeaver"]
+    assert cb_prod["profiles"] == ["dba"]
+    assert "@sha256:" in cb_prod["image"]
+    assert not cb_prod.get("ports")
+    assert cb_prod["environment"]["CLOUDBEAVER_ROOT_URI"] == "/dba/"
+    assert cb_prod["environment"]["CLOUDBEAVER_APP_ANONYMOUS_ACCESS_ENABLED"] == "false"
+    cb_vols = [str(v) for v in cb_prod["volumes"]]
+    assert any("university_lakehouse_bi.duckdb:/opt/cloudbeaver/data/university_lakehouse_bi.duckdb:ro" in v for v in cb_vols)
+    assert not any("university_lakehouse.duckdb" in v for v in cb_vols)
+
+    cb_dev = dev_compose["services"]["cloudbeaver"]
+    assert cb_dev["ports"] == ["8978:8978"]
+
     caddy = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
     assert "handle /sql*" in caddy
     assert "reverse_proxy whodb:8080" in caddy
+    assert "handle /dba*" in caddy
+    assert "reverse_proxy cloudbeaver:8978" in caddy

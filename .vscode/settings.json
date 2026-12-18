@@ -3,24 +3,5 @@
     "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
     "sqlfluff.executablePath": "${workspaceFolder}/.venv/bin/sqlfluff",
     "sqlfluff.workingDirectory": "${workspaceFolder}",
-    "sqlfluff.linter.run": "onSave",
-    "duckdb.extensions.autoLoad": [
-        "postgres"
-    ],
-    "duckdb.databases": [
-        {
-            "alias": "eduoss_duckdb_bi",
-            "type": "file",
-            "path": "./data/university_lakehouse_bi.duckdb",
-            "readOnly": true,
-            "attached": true
-        },
-        {
-            "alias": "eduoss_sis_oltp",
-            "type": "manual",
-            "sql": "ATTACH 'host=127.0.0.1 port=6432 dbname=sis_oltp user=ir_analyst_user' AS eduoss_sis_oltp (TYPE postgres, SCHEMA 'ir_analyst', READ_ONLY)",
-            "attached": false
-        }
-    ],
-    "duckdb.defaultDatabase": "eduoss_duckdb_bi"
+    "sqlfluff.linter.run": "onSave"
 }

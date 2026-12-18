@@ -1,6 +1,5 @@
 {
   "recommendations": [
-    "chuckjonas.duckdb",
     "bastienboutonnet.vscode-dbt",
     "sqlfluff.vscode-sqlfluff",
     "charliermarsh.ruff",

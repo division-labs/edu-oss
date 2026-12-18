@@ -97,6 +97,7 @@ smoke-test: ## Health-check live local consoles (:8088, :8502, :8089, :3000, :85
 	@for url in \
 		"http://127.0.0.1:9000/minio/health/live" \
 		"http://127.0.0.1:8085/health" \
+		"http://127.0.0.1:8978/" \
 		"http://127.0.0.1:3000/" \
 		"http://127.0.0.1:8585/" \
 		"http://127.0.0.1:8088/health" \
@@ -112,7 +113,7 @@ STAGE ?= baseline
 live-e2e: ## Run live E2E stage verification & artifact injection (STAGE=baseline|m0.2.1..m0.2.5)
 	$(VENV_BIN)/python scripts/verify_stage_e2e.py --stage $(STAGE)
 
-vscode-setup: ## Pre-install VS Code extensions (chuckjonas.duckdb, dbt, SQLFluff, Ruff, Python)
+vscode-setup: ## Pre-install VS Code extensions (dbt, SQLFluff, Ruff, Python) and local ~/.pgpass
 	$(VENV_BIN)/python scripts/setup_vscode_workbench.py
 
 pdf: ## Render edu-oss-playbook.pdf from docs/edu-oss-playbook.html via headless Edge

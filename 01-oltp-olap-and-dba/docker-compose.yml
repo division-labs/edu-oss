@@ -115,10 +115,39 @@ services:
     networks:
       - eduoss_net
 
+  cloudbeaver:
+    image: dbeaver/cloudbeaver@sha256:a5a7db2e9c0b7c657a148d97af1db8391f741124759278d8602f8ba4f4b636a0
+    container_name: eduoss-cloudbeaver
+    profiles: ["phase1"]
+    restart: unless-stopped
+    depends_on:
+      sis-postgres:
+        condition: service_healthy
+      sis-pgbouncer:
+        condition: service_started
+    environment:
+      CLOUDBEAVER_APP_SUPPORTS_CUSTOM_CONNECTIONS: "true"
+      CLOUDBEAVER_APP_ANONYMOUS_ACCESS_ENABLED: "true"
+      CLOUDBEAVER_APP_GRANT_CONNECTIONS_ACCESS_TO_ANONYMOUS_TEAM: "true"
+      CLOUDBEAVER_APP_FORWARD_PROXY: "true"
+    ports:
+      - "8978:8978"
+    volumes:
+      - ../data:/opt/cloudbeaver/data:ro
+      - cloudbeaver_workspace:/opt/cloudbeaver/workspace
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8978/ >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    networks:
+      - eduoss_net
+
 volumes:
   sis_postgres_data:
   minio_data:
   whodb_data:
+  cloudbeaver_workspace:
 
 networks:
   eduoss_net:

@@ -1,12 +1,4 @@
 {
-  "duckdb.databases": [
-    {
-      "alias": "eduoss_duckdb_bi",
-      "type": "file",
-      "path": "/app/data/university_lakehouse_bi.duckdb",
-      "readOnly": true,
-      "attached": true
-    }
-  ],
-  "duckdb.defaultDatabase": "eduoss_duckdb_bi"
+  "python.defaultInterpreterPath": "/usr/local/bin/python",
+  "sqlfluff.linter.run": "onSave"
 }
