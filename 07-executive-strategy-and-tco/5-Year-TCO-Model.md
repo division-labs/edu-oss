@@ -1,14 +1,15 @@
 # 5-Year Total Cost of Ownership (TCO): AI-Assisted OSS vs. Enterprise SaaS
 
-- **Status:** Complete (Phase 7)
+- **Status:** Reference Template (Phase 7 Baseline — Customize with Institution Vendor Quotes, Implementation Estimates & Dates)
 
 ---
 
-## 1. Cost Assumptions
+## 1. Illustrative Cost Assumptions (Regional/R2 Baseline)
 
 - **Fully Loaded FTE Cost:** `$125,000 / year` (salary + ~32% benefits; `1.5 FTE` dedicated platform/analytics engineering support for OSS vs. `1.0 FTE` vendor-managed admin for SaaS)
 - **Institution Profile:** ~18,000 Fall headcount regional/R2 public university (6 colleges, 45 departments, 85 majors; 120,000+ historical person records across 8 years)
 - **Compute / Compose-Profile Sizing:** Dual-server on-prem/VPC VMs (`$12,000 / year` for `8 vCPU / 32 GiB RAM` total across `--profile core`, `--profile bi`, `--profile itsm`)
+- **Scope Note:** Replace enterprise SaaS list-price ranges and internal FTE rates with institution-specific procurement quotes and DR/migration budgets prior to Board submission (see `ROADMAP.md` `M2.4` / `M2.5`).
 
 ## 2. Five-Year Stack Comparison
 
@@ -19,7 +20,7 @@
 | Transformation & Orchestration | `$240,000` (dbt Cloud + Astronomer) | `$0` (OSS dbt Core + Dagster) | **`-$240,000`** |
 | Data Catalog & Governance | `$450,000` (Collibra / Alation) | `$0` (OSS OpenMetadata + OpenSearch) | **`-$450,000`** |
 | BI & Visualization Licensing | `$350,000` (Tableau / Power BI) | `$0` (OSS Apache Superset + Redis) | **`-$350,000`** |
-| ITSM / Knowledge Base / PM | `$210,000` (ServiceNow / Jira) | `$0` (OSS Frappe Helpdesk / Wiki.js / GitHub) | **`-$210,000`** |
+| ITSM / Knowledge Base / PM | `$210,000` (ServiceNow / Jira) | `$0` (OSS Frappe Helpdesk / Zensical / GitHub) | **`-$210,000`** |
 | AI Coding & Ops Assistants | `$45,000` (Enterprise AI seats) | `$5,000` (Local Ollama; e.g., `gemma4:26b`) | **`-$40,000`** |
 | Implementation & Internal FTE Support | `$680,000` (`1.0 FTE` + `$55k` SI) | `$937,500` (`1.5 FTE` internal @ `$125k/yr`) | `+$257,500` |
 | **5-Year Total Cost of Ownership** | **`$2,480,000`** | **`$1,002,500`** | **`-$1,477,500 (59.6% Savings)`** |

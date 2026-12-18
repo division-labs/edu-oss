@@ -42,16 +42,19 @@ make down               # Tear down containers/networks while keeping all data v
 make reset              # Factory reset: delete all volumes, DuckDB files, exports & logs
 ```
 
-| Console | URL | Role in the Stack |
-| :--- | :--- | :--- |
-| **Apache Superset** | `http://127.0.0.1:8088` | `edu-oss Institutional Analytics (Certified)` — multi-tab dashboards, RLS & `n < 10` suppression |
-| **EduAI** | `http://127.0.0.1:8502` | Local Ollama Text-to-SQL assistant gated by 4-level Sensitivity & RBAC/RLS |
-| **WhoDB** | `http://127.0.0.1:8085` | Browser analyst SQL workbench (`/sql/` in prod) over `L1`/`L2` BI DuckDB & PgBouncer RBAC |
-| **Tabularis Web** | `https://127.0.0.1:8978` | Browser DBM/DBA workbench (`/dba/` `--profile dba` in prod) with SQL Notebooks, Visual `EXPLAIN` & DDL |
-| **Frappe Helpdesk** | `http://127.0.0.1:8089/helpdesk` | 4-Tier SLA intake, `edu-oss Hub`, `edu-oss Triage Board` Kanban & `edu-oss PM Dashboard` |
-| **Dagster OSS** | `http://127.0.0.1:3000` | Term-partitioned Medallion assets, `03:30 AM` overnight schedule, quarantine & failure sensors |
-| **OpenMetadata** | `http://127.0.0.1:8585` | End-to-end lineage, Higher-Ed Business Glossary, Domain Stewards & dbt Data Quality tests |
-| **MinIO Console** | `http://127.0.0.1:9001` | Versioned Bronze/Silver/Gold & backup Parquet buckets (`lakehouse-gold`, `lakehouse-backups`) |
+| Console | URL | Default Local Credentials (Admin & Demo Personas) | Role in the Stack |
+| :--- | :--- | :--- | :--- |
+| **Apache Superset** | `http://127.0.0.1:8088` | `admin` / `admin` · Personas: `provost_user` / `provost`, `dean_eng_user` / `deaneng`, `dean_arts_user` / `deanarts` | `edu-oss Institutional Analytics (Certified)` — multi-tab dashboards, RLS & `n < 10` suppression |
+| **EduAI** | `http://127.0.0.1:8502` | Server-enforced RBAC (`IR_AI_ROLE=provost_user` / `X-Eduoss-Role`) | Local Ollama Text-to-SQL assistant gated by 4-level Sensitivity & RBAC/RLS |
+| **WhoDB** | `http://127.0.0.1:8085` | DuckDB (`university_lakehouse_bi.duckdb`) · Postgres RBAC (`ir_admin_user` / `test_ir_pw`) | Browser analyst SQL workbench (`/sql/` in prod) over `L1`/`L2` BI DuckDB & PgBouncer RBAC |
+| **Tabularis Web** | `https://127.0.0.1:8978` | Configured in `.env` (PostgreSQL `sis_admin` / `change_me_local_oltp`) | Browser DBM/DBA workbench (`/dba/` `--profile dba` in prod) with SQL Notebooks, Visual `EXPLAIN` & DDL |
+| **Frappe Helpdesk** | `http://127.0.0.1:8089/helpdesk` | `Administrator` / `admin` · Agent: `ir_analyst@eduoss.local` / `eduoss_demo_2026` · Requesters: `provost_user@eduoss.local`, `dean_*` / `eduoss_demo_2026` | 4-Tier SLA intake, `edu-oss Hub`, `edu-oss Triage Board` Kanban & `edu-oss PM Dashboard` |
+| **Zensical Cookbook** | `http://127.0.0.1:3080` | Static Git-backed IR & Analyst docs (no login required) | IR/Analyst SQL Cookbook, Medallion Data Catalog, Business Glossary & statutory SOPs |
+| **Dagster OSS** | `http://127.0.0.1:3000` | Local UI (no login in dev) | Term-partitioned Medallion assets, `03:30 AM` overnight schedule, quarantine & failure sensors |
+| **OpenMetadata** | `http://127.0.0.1:8585` | `admin@open-metadata.org` / `admin` (also seeded: `ir_analyst`, `provost_user`, `dean_eng_user`, `dean_arts_user`) | End-to-end lineage, Higher-Ed Business Glossary, Domain Stewards & dbt Data Quality tests |
+| **MinIO Console** | `http://127.0.0.1:9001` | `minioadmin` / `change_me_local_minio` | Versioned Bronze/Silver/Gold & backup Parquet buckets (`lakehouse-gold`, `lakehouse-backups`) |
+
+> **Local Dev Credentials Only:** Replace all default passwords in `.env` and place `deploy/Caddyfile` + `oauth2-proxy` (`docs/Caddyfile.example`) in front of services before exposing any port beyond `localhost`.
 
 ### Stack & Host Specifications
 
@@ -117,7 +120,7 @@ Every enterprise capability in a modern campus data shop has a mature, zero-lice
 | **Governance & Catalog** | Collibra, Alation, Atlan, Informatica CDGC | OpenMetadata, DataHub | Draft glossary definitions, suggest FERPA/PII tags, summarize lineage impacts |
 | **BI & Analytics** | Tableau Server, Power BI Premium, Looker | Apache Superset + Redis, **EduAI** (Local Ollama) | Generate semantic SQL metrics, small-cell suppression clauses, and governed Text-to-SQL |
 | **ITSM & Ticketing** | TeamDynamix, ServiceNow, Jira Service Management | Frappe Helpdesk (`edu-oss Hub`, `edu-oss Triage Board`) | Auto-classify incoming campus tickets, draft saved replies, flag FERPA risks |
-| **Knowledge Base & PM** | Confluence, SharePoint, Jira Software, Smartsheet | Frappe Helpdesk KB / Wiki.js, `edu-oss PM Dashboard`, GitHub Projects | Convert SQL/dbt changes into updated IPEDS SOPs and summarize sprint bottlenecks |
+| **Knowledge Base & PM** | Confluence, SharePoint, Jira Software, Smartsheet | Zensical Data Cookbook + Frappe Helpdesk KB, `edu-oss PM Dashboard`, GitHub Projects | Convert SQL/dbt changes into updated IPEDS SOPs and summarize sprint bottlenecks |
 
 ---
 
@@ -131,7 +134,7 @@ Maintained as a public GitHub repository under `division-labs` (leveraging GitHu
 | **2** | 6–10 | `phase-2-elt-dbt-dagster` | [`02-elt-and-orchestration/`](./02-elt-and-orchestration/README.md) | `dlt` extractors (SIS, Slate, Canvas, NSC), unified `university_analytics` dbt Core + semantic views & tests, Dagster OSS assets/sensors & CI |
 | **3** | 11–15 | `phase-3-governance-openmetadata` | [`03-data-governance/`](./03-data-governance/README.md) | OpenMetadata Compose, Postgres + dbt lineage, Domain Stewards, Higher-Ed Business Glossary, 4-level `Sensitivity` + FERPA tags & Governance Charter |
 | **4** | 16–18 | `phase-4-bi-superset` | [`04-bi-and-analytics/`](./04-bi-and-analytics/README.md) | Superset + Redis (`edu-oss Institutional Analytics (Certified)`), **EduAI** (`:8502`), `n < 10` suppression, WCAG AA & RLS tests |
-| **5** | 19–22 | `phase-5-itsm-and-pm` | [`05-service-delivery-and-pm/`](./05-service-delivery-and-pm/README.md) | Frappe Helpdesk (`:8089`) 4-Tier SLAs, Helpdesk KB SOPs, role-scoped `edu-oss Hub`, `edu-oss Triage Board` Kanban, `edu-oss PM Dashboard` & Slate Roadmap |
+| **5** | 19–22 | `phase-5-itsm-and-pm` | [`05-service-delivery-and-pm/`](./05-service-delivery-and-pm/README.md) | Frappe Helpdesk (`:8089`) 4-Tier SLAs & campus KB, **Zensical** (`:3080`) IR Data Cookbook, `edu-oss Hub`, `edu-oss Triage Board` Kanban, `edu-oss PM Dashboard` & Slate Roadmap |
 | **6** | 23–26 | `phase-6-reporting-and-sem` | [`06-federal-reporting-accreditation-plan/`](./06-federal-reporting-accreditation-plan/README.md) | IPEDS (`EF1`) & ACTS marts, State SLDS `.psv` + 10-rule edit check, CDS B/C mart, Master Calendar, Accreditation Matrix & 5-Yr SEM/STEEP Scorecard |
 | **7** | 27–28 | `phase-7-executive-capstone` | [`07-executive-strategy-and-tco/`](./07-executive-strategy-and-tco/README.md) | 3-Year Modernization Memo, 5-Year TCO Model (OSS+AI vs. SaaS), 15-Point HECVAT 4 RFP Rubric, 8-FTE Org Chart & Central IT RACI |
 

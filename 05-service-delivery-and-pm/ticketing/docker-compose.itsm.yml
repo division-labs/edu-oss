@@ -192,22 +192,15 @@ services:
     networks:
       - eduoss_itsm_net
 
-  wikijs:
-    image: ghcr.io/requarks/wiki:2
-    container_name: eduoss-wikijs
+  cookbook:
+    image: nginx:alpine
+    container_name: eduoss-cookbook
     profiles: ["itsm"]
     restart: unless-stopped
-    environment:
-      DB_TYPE: postgres
-      DB_HOST: ${SIS_POSTGRES_HOST:-host.docker.internal}
-      DB_PORT: 5432
-      DB_USER: ${SIS_POSTGRES_USER:-postgres}
-      DB_PASS: ${SIS_POSTGRES_PASSWORD:-postgres}
-      DB_NAME: wikijs
     ports:
-      - "3080:3000"
+      - "3080:80"
     volumes:
-      - ../kb-sops:/wiki/sops:ro
+      - ../../data/cookbook/site:/usr/share/nginx/html:ro
     networks:
       - eduoss_itsm_net
 

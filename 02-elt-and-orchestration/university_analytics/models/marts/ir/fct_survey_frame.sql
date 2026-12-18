@@ -16,5 +16,5 @@ from {{ ref('int_student_term_cohort') }} as t
 left join {{ ref('stg_sis__students') }} as s
     on t.canonical_person_id = s.person_id
 where
-    t.term_code = '20253'
+    t.term_code = '{{ var("active_term_code", "20253") }}'
     and t.career_code = 'UG'

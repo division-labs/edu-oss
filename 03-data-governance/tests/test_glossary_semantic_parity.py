@@ -162,6 +162,7 @@ def test_api_lineage_targets_cover_required_bronze_tables() -> None:
         ("endpoint-run_applicants_query", "table-crm-prospects-apps"),
         ("endpoint-submit_cohort", "table-nsc-student-tracker"),
     }
-    assert len(endpoint_methods) == 5
     assert actual_edges == expected_edges
-    assert all(method in {"GET", "POST"} for method in endpoint_methods.values())
+    assert endpoint_methods["list_enrollments"] == "GET"
+    assert endpoint_methods["run_applicants_query"] == "GET"
+    assert endpoint_methods["submit_cohort"] == "POST"

@@ -3,28 +3,55 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import duckdb
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DUCKDB_PATH = REPO_ROOT / "data" / "university_lakehouse.duckdb"
+DUCKDB_PATH = Path(os.getenv("DUCKDB_PATH", str(REPO_ROOT / "data" / "university_lakehouse.duckdb")))
 EXPORT_DIR = REPO_ROOT / "data" / "exports"
 
 VALID_NSC_STATUSES = {"F", "Q", "H", "L", "W", "A", "D", "G"}
 
 
+def _resolve_default_cohort_term(duckdb_path: Path = DUCKDB_PATH, fallback: str = "20203") -> str:
+    con = duckdb.connect(str(duckdb_path), read_only=True)
+    try:
+        row = con.execute(
+            "SELECT MAX(cohort_term_code) FROM main_silver.int_cohort_entry "
+            "WHERE career_code = 'UG' AND cohort_term_code LIKE '%3'"
+        ).fetchone()
+        if row and row[0] and int(str(row[0])[:4]) >= 2020:
+            # Prefer a 6-year cohort (e.g., 20203) when available; otherwise fall back safely
+            has_20203 = con.execute(
+                "SELECT 1 FROM main_silver.int_cohort_entry WHERE cohort_term_code = '20203' LIMIT 1"
+            ).fetchone()
+            return "20203" if has_20203 else str(row[0])
+        return fallback
+    finally:
+        con.close()
+
+
 def generate_nsc_request_file(
-    cohort_term_code: str = "20203",
-    opeid: str = "00999900",
+    cohort_term_code: str | None = None,
+    opeid: str | None = None,
+    institution_name: str | None = None,
+    limit: int | None = None,
     duckdb_path: Path = DUCKDB_PATH,
 ) -> Path:
     r"""Generate an NSC StudentTracker 3.0 outbound request file (H1 header, D1 detail, T1 trailer)."""
     EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+    resolved_term = cohort_term_code or os.getenv("NSC_COHORT_TERM_CODE") or _resolve_default_cohort_term(duckdb_path)
+    resolved_opeid = opeid or os.getenv("INSTITUTION_OPEID", "00999900")
+    resolved_inst = institution_name or os.getenv("INSTITUTION_NAME", "EDU-OSS UNIVERSITY")
+    row_limit = limit if limit is not None else (int(os.getenv("NSC_LIMIT")) if os.getenv("NSC_LIMIT") else None)
+
+    limit_clause = f"LIMIT {int(row_limit)}" if row_limit is not None else ""
     con = duckdb.connect(str(duckdb_path), read_only=True)
     try:
         rows = con.execute(
-            """
+            f"""
             SELECT DISTINCT
                 pi.university_id,
                 pi.legal_first_name,
@@ -38,17 +65,17 @@ def generate_nsc_request_file(
             WHERE ce.cohort_term_code = ?
               AND pi.has_ferpa_directory_opt_out IS FALSE
             ORDER BY pi.university_id
-            LIMIT 1000
+            {limit_clause}
             """,
-            [cohort_term_code[:4], cohort_term_code],
+            [resolved_term[:4], resolved_term],
         ).fetchall()
     finally:
         con.close()
 
-    out_path = EXPORT_DIR / f"nsc_st3_request_{cohort_term_code}.txt"
-    lines = [f"H1\t{opeid}\t00\tEDU-OSS UNIVERSITY\t{cohort_term_code[:4]}0901\tSE\tI"]
+    out_path = EXPORT_DIR / f"nsc_st3_request_{resolved_term}.txt"
+    lines = [f"H1\t{resolved_opeid}\t00\t{resolved_inst}\t{resolved_term[:4]}0901\tSE\tI"]
     for uid, fname, lname, dob, search_begin, req_id in rows:
-        lines.append(f"D1\t\t{fname}\t\t{lname}\t\t{dob}\t{search_begin}\t\t{opeid}\t00\t{uid}|{req_id}")
+        lines.append(f"D1\t\t{fname}\t\t{lname}\t\t{dob}\t{search_begin}\t\t{resolved_opeid}\t00\t{uid}|{req_id}")
     lines.append(f"T1\t{len(rows) + 2}")
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return out_path

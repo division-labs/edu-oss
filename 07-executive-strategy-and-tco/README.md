@@ -21,10 +21,10 @@
 
 ## Deliverables Checklist
 
-- [x] **3-Year Modernization Memo (`3-Year-Modernization-Memo.md`):** Phased institutional roadmap transitioning from legacy SIS reporting replicas to an isolated dual-server lakehouse, governed metrics, automated compliance, and Strategic + Integrated Planning analytics.
-- [x] **5-Year TCO Model (`5-Year-TCO-Model.md`):** Compared low-cost AI-assisted Open-Source Stack (`$1.00M` 5-yr TCO) against Enterprise SaaS equivalents (`$2.48M` 5-yr TCO, `59.6%` savings) across licensing, Compose-profile sizing, open-table exit portability, and `1.2 FTE/yr` capacity reclaimed.
-- [x] **15-Point HECVAT 4 RFP Rubric (`HECVAT-4-RFP-Rubric.md`):** Weighted 100-point rubric aligned with EDUCAUSE HECVAT 4 (2025) covering FERPA & GLBA Safeguards Rule, ADA Title II / WCAG 2.1 AA, open-format exit portability, and AI zero-training governance.
-- [x] **8-FTE Org Chart & Central IT RACI (`Org-Chart-and-Central-IT-RACI.md`):** Organizational structure and RACI boundaries across IR, Analytics Engineering, Domain Stewards, and Central IT (PostgreSQL RLS/`pgaudit` custody, quarterly FERPA privilege reviews, and dual-control snapshot restatement sign-offs).
+- [x] **3-Year Modernization Memo (`3-Year-Modernization-Memo.md`):** Reference roadmap template for transitioning from legacy SIS reporting replicas to an isolated dual-server lakehouse, governed metrics, automated compliance, and Strategic + Integrated Planning analytics.
+- [x] **5-Year TCO Model (`5-Year-TCO-Model.md`):** Reference financial comparison template pairing an illustrative AI-assisted Open-Source Stack (`$1.00M` 5-yr baseline) against Enterprise SaaS equivalents (`$2.48M` 5-yr baseline) across licensing, Compose-profile sizing, open-table exit portability, and estimated manual reconciliation savings.
+- [x] **HECVAT 4 RFP Rubric (`HECVAT-4-RFP-Rubric.md`):** Weighted 100-point evaluation rubric template aligned with EDUCAUSE HECVAT 4 (2025) covering FERPA & GLBA Safeguards Rule, ADA Title II / WCAG 2.1 AA, open-format exit portability, and AI zero-training governance.
+- [x] **8-FTE Org Chart & Central IT RACI (`Org-Chart-and-Central-IT-RACI.md`):** Reference organizational structure and single-Accountable RACI boundaries across IR, Analytics Engineering, Domain Stewards, Central IT, and General Counsel / ISO.
 
 ---
 

@@ -1,5 +1,6 @@
 {
   "dashboard_title": "edu-oss Institutional Analytics (Certified)",
+  "slug": "eduoss-executive-command-center",
   "certification_badge": "Institutionally Certified",
   "domain_owner": "IR_Director",
   "snapshot_watermark": "snapshot_type = 'census' | snapshot_version = 1",
@@ -13,34 +14,124 @@
     "csv_export_policy": "Pre-aggregated complementary-suppressed Gold datasets only for non-IR roles"
   },
   "rls_roles": {
-    "provost_user": "Unrestricted university-wide Gold semantic access",
-    "dean_eng_user": "college_code = 'ENG' (raw student-grain CSV export disabled)"
+    "provost_user": {
+      "superset_role": "EduOSS_Provost",
+      "scope": "Unrestricted university-wide Gold and Semantic access",
+      "allowed_datasets": [
+        "sem_enrollment_kpis",
+        "mart_census_control_totals",
+        "mart_ipeds_retention",
+        "mart_course_bottlenecks",
+        "mart_net_tuition_aid",
+        "mart_cds_enrollment_admissions",
+        "mart_ipeds_fall_enrollment_gr",
+        "mart_ipeds_ef_key_value_upload",
+        "dim_academic_calendar"
+      ]
+    },
+    "dean_eng_user": {
+      "superset_role": "EduOSS_Dean_ENG",
+      "scope": "college_code = 'ENG' / entry_college_code = 'ENG' (Finance NTR excluded)",
+      "allowed_datasets": [
+        "sem_enrollment_kpis",
+        "mart_census_control_totals",
+        "mart_ipeds_retention",
+        "mart_course_bottlenecks",
+        "mart_cds_enrollment_admissions",
+        "mart_ipeds_fall_enrollment_gr",
+        "mart_ipeds_ef_key_value_upload",
+        "dim_academic_calendar"
+      ]
+    },
+    "dean_arts_user": {
+      "superset_role": "EduOSS_Dean_ARTS",
+      "scope": "college_code = 'ARTS' / entry_college_code = 'ARTS' (Finance NTR excluded)",
+      "allowed_datasets": [
+        "sem_enrollment_kpis",
+        "mart_census_control_totals",
+        "mart_ipeds_retention",
+        "mart_course_bottlenecks",
+        "mart_cds_enrollment_admissions",
+        "mart_ipeds_fall_enrollment_gr",
+        "mart_ipeds_ef_key_value_upload",
+        "dim_academic_calendar"
+      ]
+    }
   },
+  "rls_rules": [
+    {
+      "name": "EduOSS_Dean_ENG_Retention",
+      "role": "EduOSS_Dean_ENG",
+      "table": "mart_ipeds_retention",
+      "clause": "entry_college_code = 'ENG'"
+    },
+    {
+      "name": "EduOSS_Dean_ENG_Bottlenecks",
+      "role": "EduOSS_Dean_ENG",
+      "table": "mart_course_bottlenecks",
+      "clause": "college_code = 'ENG'"
+    },
+    {
+      "name": "EduOSS_Dean_ARTS_Retention",
+      "role": "EduOSS_Dean_ARTS",
+      "table": "mart_ipeds_retention",
+      "clause": "entry_college_code = 'ARTS'"
+    },
+    {
+      "name": "EduOSS_Dean_ARTS_Bottlenecks",
+      "role": "EduOSS_Dean_ARTS",
+      "table": "mart_course_bottlenecks",
+      "clause": "college_code = 'ARTS'"
+    }
+  ],
   "tabs": [
     {
       "id": "tab_enrollment_census",
-      "title": "Tab 1 — Enrollment & Census Overview",
-      "datasets": ["main_semantic.sem_enrollment_kpis", "main_gold.mart_census_control_totals"],
+      "title": "Enrollment & Census",
+      "datasets": ["main_semantic.sem_enrollment_kpis", "main_gold.mart_census_control_totals", "main_gold.mart_net_tuition_aid"],
       "charts": [
+        {"title": "Latest Fall Census Headcount (Term 20253)", "metric": "headcount_by_student_campus", "snapshot_type": "census"},
+        {"title": "Latest Fall Instructional SCH (Term 20253)", "metric": "sch_by_class_campus", "snapshot_type": "census"},
+        {"title": "Latest Official Net Tuition Revenue (AY 2025)", "metric": "net_tuition_revenue"},
         {"title": "Unduplicated Census Headcount by Student Campus", "metric": "headcount_by_student_campus", "snapshot_type": "census"},
         {"title": "Instructional SCH by Class Campus", "metric": "sch_by_class_campus", "snapshot_type": "census"},
-        {"title": "Mid-Year Major Migration (Sankey)", "source": "sis_student_program_plan_stack + sis_degree_completions"}
+        {"title": "Census Control Totals Summary", "metrics": ["unduplicated_headcount", "total_attempted_credits", "pell_career_records"], "snapshot_type": "census"}
       ]
     },
     {
       "id": "tab_retention_equity",
-      "title": "Tab 2 — Retention & Equity Gaps",
+      "title": "Retention & Equity Gaps",
       "datasets": ["main_gold.mart_ipeds_retention"],
       "charts": [
+        {"title": "FTFT Retention Rate (%) by College & Pell", "metrics": ["cohort_n_suppressed", "retention_rate_pct"]},
         {"title": "Fall-to-Fall FTFT Retention by College & Pell", "metrics": ["cohort_n_suppressed", "retained_n_suppressed", "retention_rate_pct", "suppression_status"]}
       ]
     },
     {
       "id": "tab_course_bottlenecks",
-      "title": "Tab 3 — Course Bottlenecks & DFW Analysis",
+      "title": "Course Bottlenecks & DFW",
       "datasets": ["main_gold.mart_course_bottlenecks"],
       "charts": [
-        {"title": "Gateway & Developmental Enrollment vs. DFW Rate", "metrics": ["enrollment_n", "dfw_rate_pct", "sch_by_class_campus"]}
+        {"title": "Gateway & Developmental DFW Rate (%) by Subject", "metrics": ["dfw_rate_pct"]},
+        {"title": "Gateway & Developmental Enrollment vs. DFW Rate", "metrics": ["enrollment_n", "sch_by_class_campus", "dfw_rate_pct"]}
+      ]
+    },
+    {
+      "id": "tab_net_tuition_aid",
+      "title": "Net Tuition & Aid",
+      "datasets": ["main_gold.mart_net_tuition_aid"],
+      "charts": [
+        {"title": "Net Tuition Revenue & Institutional Discount by Academic Year", "metrics": ["gross_tuition_fees", "unfunded_institutional_discount", "net_tuition_revenue"]},
+        {"title": "Gross Tuition Share by Student Campus", "metrics": ["gross_tuition_fees"]}
+      ]
+    },
+    {
+      "id": "tab_admissions_graduation",
+      "title": "Admissions & 6-Yr Grad",
+      "datasets": ["main_gold.mart_cds_enrollment_admissions", "main_gold.mart_ipeds_fall_enrollment_gr"],
+      "charts": [
+        {"title": "CDS Section C — FTFT Admissions Funnel by Term", "metrics": ["ftft_applicants", "ftft_admitted", "ftft_enrolled"]},
+        {"title": "IPEDS 150% 6-Year Graduation Rate (%) by Pell & FT/PT", "metrics": ["grad_6yr_rate_pct"]}
       ]
     }
   ]

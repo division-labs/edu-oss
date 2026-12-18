@@ -34,7 +34,7 @@ jobs:
       SIS_POSTGRES_DB: sis_oltp
       SIS_POSTGRES_USER: sis_admin
       SIS_POSTGRES_PASSWORD: change_me_local_oltp
-      DUCKDB_PATH: ./data/university_lakehouse.duckdb
+      DUCKDB_PATH: ${{ github.workspace }}/data/university_lakehouse.duckdb
 
     steps:
       - uses: actions/checkout@v4
@@ -45,7 +45,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install dependencies
-        run: uv sync --extra phase1 --extra phase2 --extra phase6 --extra dev
+        run: uv sync --extra phase1 --extra phase2 --extra phase5 --extra phase6 --extra dev
 
       - name: Initialize PostgreSQL SIS DDL, CI fixture & RLS policies (--scale ci, seed=42)
         run: |
@@ -93,7 +93,7 @@ jobs:
 
       - name: Audit Python dependencies (pip-audit)
         run: |
-          uv sync --extra phase1 --extra phase2 --extra phase6 --extra dev
+          uv sync --extra phase1 --extra phase2 --extra phase5 --extra phase6 --extra dev
           # Transitive orjson 3.13.0 (via dlt) currently has no upstream PyPI fix for PYSEC-2026-4403..4406 (tracked in #29); fail on all other CVEs.
           uv run --with pip-audit pip-audit --desc on \
             --ignore-vuln PYSEC-2026-4403 \

@@ -23,6 +23,7 @@ SUPERSET_PASSWORD = os.getenv("SUPERSET_PASSWORD", "admin")
 DAGSTER_URL = os.getenv("DAGSTER_URL", "http://127.0.0.1:3000").rstrip("/")
 OPENMETADATA_UI_URL = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").rstrip("/")
 EDUAI_URL = f"http://127.0.0.1:{os.getenv('IR_AI_PORT', '8502')}"
+COOKBOOK_URL = os.getenv("COOKBOOK_URL", "http://127.0.0.1:3080").rstrip("/")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SLA_TO_PRIORITY = {
@@ -127,6 +128,74 @@ class FrappeClient:
             ).raise_for_status()
         return tname
 
+    def ensure_ticket_assignment(self, ticket_id: str, assignee: str = "ir_analyst@eduoss.local") -> None:
+        self.session.post(
+            f"{self.base_url}/api/method/frappe.desk.form.assign_to.add",
+            json={"doctype": "HD Ticket", "name": ticket_id, "assign_to": [assignee]},
+            timeout=15,
+        )
+
+    def ensure_ticket_comment(
+        self,
+        ticket_id: str,
+        content: str,
+        commented_by: str = "ir_analyst@eduoss.local",
+        is_pinned: int = 0,
+    ) -> None:
+        r = self.session.get(
+            f"{self.base_url}/api/resource/HD Ticket Comment",
+            params={
+                "filters": f'[["reference_ticket","=","{ticket_id}"]]',
+                "fields": '["name","content"]',
+            },
+            timeout=15,
+        )
+        if r.ok and any(content[:40] in str(c.get("content", "")) for c in r.json().get("data", [])):
+            return
+        self.session.post(
+            f"{self.base_url}/api/resource/HD Ticket Comment",
+            json={
+                "reference_ticket": ticket_id,
+                "commented_by": commented_by,
+                "is_pinned": is_pinned,
+                "content": content,
+            },
+            timeout=15,
+        ).raise_for_status()
+
+    def ensure_ticket_reply(
+        self,
+        ticket_id: str,
+        subject: str,
+        content: str,
+        sender: str = "ir_analyst@eduoss.local",
+        sent_or_received: str = "Sent",
+    ) -> None:
+        r = self.session.get(
+            f"{self.base_url}/api/resource/Communication",
+            params={
+                "filters": f'[["reference_doctype","=","HD Ticket"],["reference_name","=","{ticket_id}"]]',
+                "fields": '["name","content"]',
+            },
+            timeout=15,
+        )
+        if r.ok and any(content[:40] in str(c.get("content", "")) for c in r.json().get("data", [])):
+            return
+        self.session.post(
+            f"{self.base_url}/api/resource/Communication",
+            json={
+                "communication_type": "Communication",
+                "communication_medium": "Email",
+                "subject": f"Re: {subject}",
+                "content": content,
+                "sent_or_received": sent_or_received,
+                "sender": sender,
+                "reference_doctype": "HD Ticket",
+                "reference_name": ticket_id,
+            },
+            timeout=15,
+        ).raise_for_status()
+
     def ensure_article_category(self, category_name: str) -> str:
         r = self.session.get(
             f"{self.base_url}/api/resource/HD Article Category",
@@ -187,7 +256,20 @@ class FrappeClient:
                 for row in r.json().get("data", []):
                     self.session.delete(f"{self.base_url}/api/resource/HD Ticket/{row['name']}", timeout=15)
 
-        for art_title in ("Introduction",):
+        comm_resp = self.session.get(
+            f"{self.base_url}/api/resource/Communication",
+            params={"filters": '[["subject","like","%Welcome to Helpdesk%"]]', "fields": '["name"]'},
+            timeout=15,
+        )
+        if comm_resp.ok:
+            for row in comm_resp.json().get("data", []):
+                self.session.delete(f"{self.base_url}/api/resource/Communication/{row['name']}", timeout=15)
+
+        for art_title in (
+            "Introduction",
+            "SOP-01: IPEDS Fall Enrollment Runbook",
+            "Onboarding: New Analytics Engineer (30-60-90 Days)",
+        ):
             r = self.session.get(
                 f"{self.base_url}/api/resource/HD Article",
                 params={"filters": f'[["title","=","{art_title}"]]'},
@@ -196,6 +278,16 @@ class FrappeClient:
             if r.ok:
                 for row in r.json().get("data", []):
                     self.session.delete(f"{self.base_url}/api/resource/HD Article/{row['name']}", timeout=15)
+
+        for sr_title in ("Campus Survey IRB & Cooldown Gate",):
+            r = self.session.get(
+                f"{self.base_url}/api/resource/HD Saved Reply",
+                params={"filters": f'[["name","=","{sr_title}"]]'},
+                timeout=15,
+            )
+            if r.ok:
+                for row in r.json().get("data", []):
+                    self.session.delete(f"{self.base_url}/api/resource/HD Saved Reply/{row['name']}", timeout=15)
 
         for team_name in ("Billing", "Product Experts"):
             r = self.session.get(
@@ -327,6 +419,16 @@ class FrappeClient:
                 "show_percentage_stats": 1,
                 "stats_time_interval": "Daily",
             },
+            {
+                "name": "Resolved IR Items",
+                "label": "Resolved IR Items",
+                "document_type": "HD Ticket",
+                "function": "Count",
+                "filters_json": '[["HD Ticket","status","in",["Resolved","Closed"],false]]',
+                "is_public": 0,
+                "show_percentage_stats": 1,
+                "stats_time_interval": "Daily",
+            },
         ]
         for card in cards:
             r = self.session.get(
@@ -383,10 +485,12 @@ class FrappeClient:
             '{"id":"sc1","type":"shortcut","data":{"shortcut_name":"Superset Analytics","col":4}},'
             '{"id":"sc2","type":"shortcut","data":{"shortcut_name":"EduAI Query Assistant","col":4}},'
             '{"id":"sc3","type":"shortcut","data":{"shortcut_name":"Dagster Orchestration","col":4}},'
-            '{"id":"sc4","type":"shortcut","data":{"shortcut_name":"Triage Kanban Board","col":6}},'
-            '{"id":"sc5","type":"shortcut","data":{"shortcut_name":"OpenMetadata Governance","col":6}},'
-            '{"id":"nc1","type":"number_card","data":{"number_card_name":"Open IR Work Items","col":6}},'
-            '{"id":"nc2","type":"number_card","data":{"number_card_name":"P1 & P2 Urgent Items","col":6}},'
+            '{"id":"sc4","type":"shortcut","data":{"shortcut_name":"Triage Kanban Board","col":4}},'
+            '{"id":"sc5","type":"shortcut","data":{"shortcut_name":"OpenMetadata Governance","col":4}},'
+            '{"id":"sc6","type":"shortcut","data":{"shortcut_name":"Zensical Data Cookbook","col":4}},'
+            '{"id":"nc1","type":"number_card","data":{"number_card_name":"Open IR Work Items","col":4}},'
+            '{"id":"nc2","type":"number_card","data":{"number_card_name":"P1 & P2 Urgent Items","col":4}},'
+            '{"id":"nc3","type":"number_card","data":{"number_card_name":"Resolved IR Items","col":4}},'
             '{"id":"ch1","type":"chart","data":{"chart_name":"Workload by Domain Steward Team","col":6}},'
             '{"id":"ch2","type":"chart","data":{"chart_name":"Work Mix by Intake Type","col":6}},'
             '{"id":"ch3","type":"chart","data":{"chart_name":"Ticket Status Pipeline","col":6}},'
@@ -406,10 +510,12 @@ class FrappeClient:
                 {"label": "Dagster Orchestration", "type": "URL", "url": f"{DAGSTER_URL}/"},
                 {"label": "Triage Kanban Board", "type": "URL", "url": f"{FRAPPE_URL}/app/hd-ticket/view/kanban/edu-oss%20Triage%20Board"},
                 {"label": "OpenMetadata Governance", "type": "URL", "url": f"{OPENMETADATA_UI_URL}/"},
+                {"label": "Zensical Data Cookbook", "type": "URL", "url": f"{COOKBOOK_URL}/"},
             ],
             "number_cards": [
                 {"number_card_name": "Open IR Work Items", "label": "Open IR Work Items"},
                 {"number_card_name": "P1 & P2 Urgent Items", "label": "P1 & P2 Urgent Items"},
+                {"number_card_name": "Resolved IR Items", "label": "Resolved IR Items"},
             ],
             "charts": [
                 {"chart_name": "Workload by Domain Steward Team", "label": "Workload by Domain Steward Team"},
@@ -438,6 +544,7 @@ class FrappeClient:
             "cards": [
                 {"card": "Open IR Work Items"},
                 {"card": "P1 & P2 Urgent Items"},
+                {"card": "Resolved IR Items"},
             ],
             "charts": [
                 {"chart": "Workload by Domain Steward Team", "width": "Half"},
@@ -456,6 +563,38 @@ class FrappeClient:
             self.session.put(f"{self.base_url}/api/resource/Dashboard/{dash_name}", json=dash_payload, timeout=15).raise_for_status()
         else:
             self.session.post(f"{self.base_url}/api/resource/Dashboard", json=dash_payload, timeout=15).raise_for_status()
+
+    def ensure_system_settings_and_light_theme(self) -> None:
+        """Complete Frappe setup wizard and enforce Light desk theme on Administrator."""
+        self.session.put(
+            f"{self.base_url}/api/resource/System Settings/System Settings",
+            json={
+                "setup_complete": 1,
+                "language": "en",
+                "country": "United States",
+                "time_zone": "America/New_York",
+                "enable_onboarding": 0,
+            },
+            timeout=15,
+        ).raise_for_status()
+        ia = self.session.get(
+            f"{self.base_url}/api/resource/Installed Applications/Installed Applications",
+            timeout=15,
+        )
+        if ia.ok:
+            apps = ia.json().get("data", {}).get("installed_applications", [])
+            for row in apps:
+                row["is_setup_complete"] = 1
+            self.session.put(
+                f"{self.base_url}/api/resource/Installed Applications/Installed Applications",
+                json={"installed_applications": apps},
+                timeout=15,
+            ).raise_for_status()
+        self.session.put(
+            f"{self.base_url}/api/resource/User/Administrator",
+            json={"desk_theme": "Light"},
+            timeout=15,
+        ).raise_for_status()
 
     def ensure_persona_users(self) -> list[str]:
         r"""Provision campus persona accounts with role-scoped Helpdesk vs. Agent permissions."""
@@ -509,6 +648,7 @@ class FrappeClient:
                 "user_type": user["user_type"],
                 "enabled": 1,
                 "send_welcome_email": 0,
+                "desk_theme": "Light",
                 "new_password": user["new_password"],
                 "roles": user["roles"],
             }
@@ -528,6 +668,7 @@ class FrappeClient:
         )
         r.raise_for_status()
         if r.json().get("data"):
+            self._ensure_kanban_layout_script()
             return
         self.session.post(
             f"{self.base_url}/api/resource/Kanban Board",
@@ -544,6 +685,35 @@ class FrappeClient:
             },
             timeout=15,
         ).raise_for_status()
+        self._ensure_kanban_layout_script()
+
+    def _ensure_kanban_layout_script(self) -> None:
+        """Prevent the unused 5th '+ Add List' pane from clipping past the 4 HD Ticket status columns."""
+        cs_name = "edu-oss Kanban Layout Fix"
+        script_body = (
+            "frappe.listview_settings['HD Ticket'] = frappe.listview_settings['HD Ticket'] || {};\n"
+            "(function() {\n"
+            "  if (!document.getElementById('eduoss-kanban-fix')) {\n"
+            "    const st = document.createElement('style');\n"
+            "    st.id = 'eduoss-kanban-fix';\n"
+            "    st.textContent = '.kanban { gap: 10px; overflow-x: auto; } "
+            ".kanban .kanban-column:not(.add-new-column) { flex: 1 1 0; min-width: 160px; max-width: none; margin-right: 0; } "
+            ".kanban .kanban-column.add-new-column { display: none !important; }';\n"
+            "    document.head.appendChild(st);\n"
+            "  }\n"
+            "})();\n"
+        )
+        r = self.session.get(
+            f"{self.base_url}/api/resource/Client Script",
+            params={"filters": f'[["name","=","{cs_name}"]]'},
+            timeout=15,
+        )
+        r.raise_for_status()
+        payload = {"dt": "HD Ticket", "view": "List", "enabled": 1, "script": script_body}
+        if r.json().get("data"):
+            self.session.put(f"{self.base_url}/api/resource/Client Script/{cs_name}", json=payload, timeout=15).raise_for_status()
+        else:
+            self.session.post(f"{self.base_url}/api/resource/Client Script", json={"name": cs_name, **payload}, timeout=15).raise_for_status()
 
 
 def _fetch_superset_saved_query_urls() -> dict[str, str]:
@@ -582,10 +752,12 @@ def is_production_env() -> bool:
 
 def main() -> None:
     client = FrappeClient(FRAPPE_URL, FRAPPE_USER, FRAPPE_PASSWORD)
-    prod_mode = is_production_env()
+    client.ensure_system_settings_and_light_theme()
+    is_prod = is_production_env()
 
-    seeded_users = [] if prod_mode else client.ensure_persona_users()
-    team_members = ["Administrator"] if prod_mode else ["Administrator", "ir_analyst@eduoss.local"]
+    seeded_users = [] if is_prod else client.ensure_persona_users()
+    team_members = ["Administrator"] if is_prod else ["Administrator", "ir_analyst@eduoss.local"]
+
     teams = [
         "ir-core-analytics",
         "ir-steward-registrar",
@@ -598,46 +770,109 @@ def main() -> None:
     client.configure_sla_and_types()
 
     cat_name = client.ensure_article_category("General")
-    wiki_dir = REPO_ROOT / "05-service-delivery-and-pm" / "kb-sops"
-    kb_files = [
-        ("FAQ: Why Certified Census Differs from Live Banner", "FAQ-Census-vs-Live-Data.md"),
-        ("SOP-01: IPEDS Fall Enrollment Runbook", "SOP-01-IPEDS-Fall-Enrollment.md"),
-        ("Policy: Data Request Prioritization & 4-Tier SLAs", "Policy-Data-Request-Prioritization.md"),
-        ("Onboarding: New Analytics Engineer (30-60-90 Days)", "Onboarding-New-Analytics-Engineer.md"),
+    kb_dir = REPO_ROOT / "05-service-delivery-and-pm" / "kb-sops"
+    eduai_requester_md = (
+        "# Using EduAI & Submitting Requests for Steward Verification\n\n"
+        "Campus leaders and department staff can explore certified enrollment, retention, and course DFW metrics in plain English "
+        f"using **EduAI** ([`{EDUAI_URL}/`]({EDUAI_URL}/)) before filing a custom data ticket.\n\n"
+        "1. **Ask in Plain English:** Example: *\"How many students and credit hours did we have by campus in Fall 2025?\"*\n"
+        "2. **Role-Scoped Safety:** Student-level PII (`L3`/`L4`) is blocked automatically, and small cells (`n < 10`) are masked.\n"
+        "3. **Escalate to Your Domain Steward:** Click **Submit for verification** beneath any Sandbox Draft answer to create a "
+        "Superset SQL Lab Saved Query and route a `P3_Standard` Helpdesk ticket directly to the owning Domain Steward.\n"
+    )
+    kb_sources: list[tuple[str, str]] = [
+        (
+            "FAQ: Why Certified Census Differs from Live Banner",
+            (kb_dir / "FAQ-Census-vs-Live-Data.md").read_text(encoding="utf-8"),
+        ),
+        (
+            "Policy: Data Request Prioritization & 4-Tier SLAs",
+            (kb_dir / "Policy-Data-Request-Prioritization.md").read_text(encoding="utf-8"),
+        ),
+        (
+            "Guide: Campus Data Literacy & 3-Tier BI Certification",
+            (REPO_ROOT / "04-bi-and-analytics" / "Campus-Data-Literacy-Guide.md").read_text(encoding="utf-8"),
+        ),
+        (
+            "Guide: Using EduAI & Submitting Requests for Verification",
+            eduai_requester_md,
+        ),
     ]
     kb_ids: dict[str, str] = {}
-    for title, fname in kb_files:
-        kb_ids[title] = client.ensure_article(title, (wiki_dir / fname).read_text(encoding="utf-8"), cat_name)
+    for title, raw_md in kb_sources:
+        kb_ids[title] = client.ensure_article(title, raw_md, cat_name)
     kb_urls = {title: f"{FRAPPE_URL}/helpdesk/kb/articles/{art_id}" for title, art_id in kb_ids.items()}
 
     sq_urls = _fetch_superset_saved_query_urls()
     sup_dash_url = f"{SUPERSET_URL}/superset/dashboard/eduoss-executive-command-center/"
     sq_census_audit = sq_urls.get("Census Control Totals & Pell Career Audit", f"{SUPERSET_URL}/sqllab/")
     sq_census_hc = sq_urls.get("Official Census Headcount & SCH by Campus", f"{SUPERSET_URL}/sqllab/")
+    sq_retention = sq_urls.get("Fall-to-Fall FTFT Retention (FERPA Suppressed)", f"{SUPERSET_URL}/sqllab/")
+    sq_dfw = sq_urls.get("Gateway & Developmental Course DFW Bottlenecks", f"{SUPERSET_URL}/sqllab/")
+    sq_ntr = sq_urls.get("Net Tuition Revenue (Unfunded Discount vs Endowed Aid)", f"{SUPERSET_URL}/sqllab/")
 
-    router_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing" / "frappe_webhook_router.py"))
-    route_alert = router_mod["route_quarantine_alert"]
-
-    q_census = route_alert(
-        "CENSUS_CONTROL_RECONCILIATION_VARIANCE",
-        "Term 20253 snapshot_version=1 shows +3 headcount delta vs. SIS control total; dual-control review required.",
+    client.ensure_saved_reply(
+        "Census vs Live Banner Delta",
+        "Official IR dashboards use 10th-day frozen census snapshots (snapshot_type='census', snapshot_version=1), "
+        f"whereas live SIS screens reflect real-time adds/drops. See Data Cookbook FAQ: {COOKBOOK_URL}/guides/faq-census-vs-live-data/",
     )
-    q_fund = route_alert(
-        "UNMAPPED_FUND_CODE",
-        "Unmapped financial aid fund INST-NEW-9999 detected in sis_financial_aid_events; map in ref_aid_fund_codes.",
+    client.ensure_saved_reply(
+        "FERPA Small-Cell (n under 10) Suppression",
+        "Per institutional FERPA policy, cells with 1-9 students (and complementary cells preventing back-calculation) "
+        f"are masked as Suppressed (n < 10) in Gold marts and Superset exports. Policy: {COOKBOOK_URL}/governance/data-classification-and-ferpa/",
+    )
+    client.ensure_saved_reply(
+        "Campus Survey IRB and Cooldown Gate",
+        "Campus/human-subjects surveys require an approved IRB protocol and pass a 30-day contact cooldown check in "
+        "fct_survey_frame (excluding has_ferpa_directory_opt_out = true) before sample release.",
+    )
+    client.ensure_saved_reply(
+        "Dual-Control Census Snapshot Restatement",
+        "Formal changes to an official census partition require incrementing snapshot_version under dual-control approval "
+        f"(Domain Steward + IR Director). Runbook: {COOKBOOK_URL}/architecture/snapshot-and-restatement/",
+    )
+    client.ensure_saved_reply(
+        "Title IV and GLBA Restricted Data Boundary",
+        "Student-level financial aid, SAI, and SSN attributes are L4_Restricted and blocked from Superset BI and EduAI. "
+        f"Aggregate aid/NTR views are available on Tab 4 ({sup_dash_url}).",
+    )
+    client.ensure_saved_reply(
+        "Unmapped Program or CIP Crosswalk Triage",
+        "Rows routed to main_quarantine.quarantine_unmapped_programs require updating seed_program_plan_crosswalk.csv "
+        f"with the 6-digit CIP and IPEDS award level before re-running make dbt-build. Triage guide: {COOKBOOK_URL}/runbooks/incident-quarantine-and-drift-triage/",
     )
 
-    if prod_mode:
-        created_tickets: list[str] = []
-    else:
-        tickets = [
+    created_tickets: list[str] = []
+    if not is_prod:
+        router_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing" / "frappe_webhook_router.py"))
+        route_alert = router_mod["route_quarantine_alert"]
+
+        q_census = route_alert(
+            "CENSUS_CONTROL_RECONCILIATION_VARIANCE",
+            "Term 20253 snapshot_version=1 shows +3 headcount delta vs. SIS control total; dual-control review required.",
+        )
+        q_fund = route_alert(
+            "UNMAPPED_FUND_CODE",
+            "Unmapped financial aid fund INST-NEW-9999 detected in sis_financial_aid_events; map in ref_aid_fund_codes.",
+        )
+        q_prog = route_alert(
+            "UNMAPPED_PROGRAM_CODE",
+            "2 newly approved Data Science certificate stacks (CERT-DSCI-AI) landed in quarantine_unmapped_programs.",
+        )
+        q_r2t4 = route_alert(
+            "TITLE_IV_R2T4_OR_SAP_ALERT",
+            "14 unofficial withdrawals (last_attendance_date before 60% term point) flagged for Title IV R2T4 review.",
+        )
+
+        # 14 realistic tickets spanning all 4 teams, all 5 types, all 4 priorities, and all 4 Kanban columns
+        ticket_specs = [
             (
                 "[P1_Critical] Registration Census Pipeline Outage — PgBouncer Pool Saturation",
                 (
                     "Dagster @run_failure_sensor alerted on eduoss_daily_elt_job during 10th-day census window. "
                     "Investigating PgBouncer max_client_conn saturation on Server 1.\n\n"
                     f"- Dagster Automation: {DAGSTER_URL}/automation\n"
-                    f"- Dagster Asset Lineage: {DAGSTER_URL}/asset-groups\n"
+                    f"- Data Cookbook Triage Runbook: {COOKBOOK_URL}/runbooks/incident-quarantine-and-drift-triage/\n"
                     f"- OpenMetadata Catalog (eduoss_sis_oltp): {OPENMETADATA_UI_URL}/"
                 ),
                 "Urgent",
@@ -645,6 +880,8 @@ def main() -> None:
                 "dagster-alerts@eduoss.local",
                 "Open",
                 "Dashboard Access or Bug",
+                "Checked PgBouncer `SHOW POOLS` on :6432; raised `DEFAULT_POOL_SIZE` headroom and verified `dlt_sis_bronze.py` connection teardown.",
+                "Confirmed transaction pooling recovered; monitoring overnight 03:30 AM Dagster run before closing.",
             ),
             (
                 q_census["subject"],
@@ -652,7 +889,7 @@ def main() -> None:
                     f"Assigned Steward: {q_census['assigned_steward']} | Dual Control: {q_census['dual_control_required']} | "
                     f"Runbook: {q_census['runbook']}\n\n{q_census['details']}\n\n"
                     f"- Superset SQL Lab (Census Control Audit): {sq_census_audit}\n"
-                    f"- KB Runbook (FAQ Census vs Live): {kb_urls['FAQ: Why Certified Census Differs from Live Banner']}\n"
+                    f"- Data Cookbook Restatement Policy: {COOKBOOK_URL}/architecture/snapshot-and-restatement/\n"
                     f"- OpenMetadata (mart_census_control_totals): {OPENMETADATA_UI_URL}/"
                 ),
                 SLA_TO_PRIORITY[q_census["priority"]],
@@ -660,6 +897,8 @@ def main() -> None:
                 "dagster-alerts@eduoss.local",
                 "Open",
                 "Ad-Hoc Data Request",
+                "Identified 3 dual-career UG/GR students counted once under canonical_person_id vs twice in legacy Banner report.",
+                "Prepared headcount_by_student_campus vs primary_plan reconciliation table for Registrar & IR Director sign-off.",
             ),
             (
                 "[P2_Urgent] External Institutional Survey: IPEDS Fall Enrollment (EF) & CDS Sign-Off",
@@ -668,21 +907,23 @@ def main() -> None:
                     "Contact-cooldown exempt per Dual-Track Survey Governance; awaiting Provost sign-off.\n\n"
                     f"- Superset Certified Dashboard: {sup_dash_url}\n"
                     f"- Superset SQL Lab (Census Headcount & SCH): {sq_census_hc}\n"
-                    f"- KB Runbook (SOP-01 IPEDS Fall Enrollment): {kb_urls['SOP-01: IPEDS Fall Enrollment Runbook']}\n"
+                    f"- Data Cookbook SOP-01 (IPEDS Fall Enrollment): {COOKBOOK_URL}/runbooks/sop-01-ipeds-fall-enrollment/\n"
                     f"- OpenMetadata (IPEDS_Census_and_Retention): {OPENMETADATA_UI_URL}/"
                 ),
                 "High",
                 "ir-core-analytics",
                 "provost_user@eduoss.local",
-                "Open",
+                "Replied",
                 "External Institutional Survey",
+                "Ran assert_census_control_reconciliation and exported EF1 key-value upload (mart_ipeds_ef_key_value_upload) with zero validation errors.",
+                "Sent EF1 reconciliation summary and CDS Section B/C totals to Provost Office for final attestation.",
             ),
             (
                 q_fund["subject"],
                 (
                     f"Assigned Steward: {q_fund['assigned_steward']} | Runbook: {q_fund['runbook']}\n\n{q_fund['details']}\n\n"
                     f"- Dagster Quarantine & Drift Sensors: {DAGSTER_URL}/automation\n"
-                    f"- KB Policy (Prioritization & SLAs): {kb_urls['Policy: Data Request Prioritization & 4-Tier SLAs']}\n"
+                    f"- Data Cookbook Triage Runbook: {COOKBOOK_URL}/runbooks/incident-quarantine-and-drift-triage/\n"
                     f"- OpenMetadata (quarantine_orphan_aid & ref_aid_fund_codes): {OPENMETADATA_UI_URL}/"
                 ),
                 SLA_TO_PRIORITY[q_fund["priority"]],
@@ -690,21 +931,136 @@ def main() -> None:
                 "dagster-alerts@eduoss.local",
                 "Open",
                 "Ad-Hoc Data Request",
+                "Awaiting Financial Aid Controller confirmation on whether INST-NEW-9999 maps to UNRESTRICTED_OP or RESTRICTED_ENDOW.",
+                "",
+            ),
+            (
+                q_r2t4["subject"],
+                (
+                    f"Assigned Steward: {q_r2t4['assigned_steward']} | Runbook: {q_r2t4['runbook']}\n\n{q_r2t4['details']}\n\n"
+                    f"- Data Cookbook Governance Policy: {COOKBOOK_URL}/governance/data-classification-and-ferpa/\n"
+                    f"- OpenMetadata (sis_financial_aid_awards_vw): {OPENMETADATA_UI_URL}/"
+                ),
+                SLA_TO_PRIORITY[q_r2t4["priority"]],
+                q_r2t4["queue"],
+                "dagster-alerts@eduoss.local",
+                "Replied",
+                "Ad-Hoc Data Request",
+                "Extracted L4_Restricted student list securely via role_finaid_analyst on PgBouncer; excluded from BI & EduAI.",
+                "Delivered encrypted R2T4 roster to Financial Aid Director for 45-day Title IV return deadline.",
+            ),
+            (
+                q_prog["subject"],
+                (
+                    f"Assigned Steward: {q_prog['assigned_steward']} | Runbook: {q_prog['runbook']}\n\n{q_prog['details']}\n\n"
+                    f"- Data Cookbook Triage Runbook: {COOKBOOK_URL}/runbooks/incident-quarantine-and-drift-triage/\n"
+                    f"- OpenMetadata (quarantine_unmapped_programs): {OPENMETADATA_UI_URL}/"
+                ),
+                SLA_TO_PRIORITY[q_prog["priority"]],
+                q_prog["queue"],
+                "dagster-alerts@eduoss.local",
+                "Resolved",
+                "Ad-Hoc Data Request",
+                "Added CERT-DSCI-AI (CIP 11.0104, IPEDS award level 2) to seed_program_plan_crosswalk.csv and verified assert_100pct_program_plan_crosswalk_coverage passes.",
+                "Crosswalk merged and dbt build clean (0 quarantined rows).",
+            ),
+            (
+                "[P3_Standard] Why does Fall 2025 Engineering Headcount differ from Live Banner?",
+                (
+                    "Engineering Dean's office noticed 18 fewer students in Superset Tab 1 than in today's Banner operational query.\n\n"
+                    f"- Superset Certified Dashboard: {sup_dash_url}\n"
+                    f"- Data Cookbook FAQ (Census vs Live Banner): {COOKBOOK_URL}/guides/faq-census-vs-live-data/\n"
+                    f"- KB Deflection Article: {kb_urls['FAQ: Why Certified Census Differs from Live Banner']}"
+                ),
+                "Medium",
+                "ir-steward-registrar",
+                "dean_eng_user@eduoss.local",
+                "Closed",
+                "Ad-Hoc Data Request",
+                "Verified all 18 records were late-adds processed after the 10th-day census freeze (`counts_in_census = false`).",
+                "Replied with 'Census vs Live Banner Delta' Saved Reply and Data Cookbook FAQ link; Dean confirmed reconciliation.",
             ),
             (
                 "[P3_Standard] Campus Survey Request: NSSE Spring Administration (IRB-2026-0412)",
                 (
                     "Campus human-subjects survey request for First-Year & Senior cohorts. "
                     "Verified 30-day cooldown via ref_survey_instruments and FERPA opt-out exclusions in fct_survey_frame.\n\n"
-                    f"- KB Policy (Prioritization & SLAs): {kb_urls['Policy: Data Request Prioritization & 4-Tier SLAs']}\n"
+                    f"- Data Cookbook Governance Policy: {COOKBOOK_URL}/guides/policy-data-request-prioritization/\n"
                     f"- OpenMetadata (fct_survey_frame / fct_survey_responses): {OPENMETADATA_UI_URL}/\n"
                     f"- EduAI Assistant: {EDUAI_URL}/"
                 ),
                 "Medium",
                 "ir-steward-registrar",
-                "student-affairs@eduoss.local",
+                "dean_arts_user@eduoss.local",
                 "Replied",
                 "Campus Human-Subjects Survey",
+                "Validated IRB-2026-0412 approval and confirmed 312 opt-out students (`has_ferpa_directory_opt_out = true`) are excluded in fct_survey_frame.",
+                "Awaiting IRB Chair confirmation of final spring invitation window.",
+            ),
+            (
+                "[P3_Standard] Enable Arts & Sciences Dean RLS Role in Superset BI",
+                (
+                    "Requesting scoped Superset dashboard access for Dean of Arts & Sciences (college_code = 'ARTS') "
+                    "with Finance NTR restricted.\n\n"
+                    f"- Superset Certified Dashboard: {sup_dash_url}\n"
+                    f"- Data Cookbook Data Literacy Guide: {COOKBOOK_URL}/guides/campus-data-literacy/"
+                ),
+                "Medium",
+                "ir-steward-curriculum",
+                "dean_arts_user@eduoss.local",
+                "Closed",
+                "Dashboard Access or Bug",
+                "Provisioned EduOSS_Dean_ARTS role + ARTS_Retention_RLS / ARTS_Bottlenecks_RLS in bootstrap_superset.py.",
+                "Verified live API returns only ARTS rows for dean_arts_user and blocks mart_net_tuition_aid.",
+            ),
+            (
+                "[P2_Urgent] Gateway Calculus & Chemistry DFW Spike Investigation (Fall 2025)",
+                (
+                    "Provost Student Success taskforce requested primary-component DFW breakdown for MATH-140 and CHEM-111 "
+                    "to allocate Supplemental Instruction tutors.\n\n"
+                    f"- Superset SQL Lab (Gateway DFW): {sq_dfw}\n"
+                    f"- Data Cookbook Glossary (DFW Rate & amended_grade): {COOKBOOK_URL}/governance/business-glossary-and-metrics/#dfw_rate\n"
+                    f"- OpenMetadata (mart_course_bottlenecks): {OPENMETADATA_UI_URL}/"
+                ),
+                "High",
+                "ir-steward-curriculum",
+                "provost_user@eduoss.local",
+                "Resolved",
+                "Ad-Hoc Data Request",
+                "Audited `effective_final_grade = COALESCE(amended_grade, final_grade)` and excluded zero-credit paired labs.",
+                "Published Tab 3 Gateway Bottleneck brief; Provost Academic Affairs confirmed tutoring allocation.",
+            ),
+            (
+                "[P3_Standard] EduAI Verification: Fall-to-Fall Retention Equity Gap by Pell Status",
+                (
+                    "Provost Office drafted a query via EduAI (:8502) comparing FTFT retention by college and entering Pell status. "
+                    "Submitted for Domain Steward certification before Board packet inclusion.\n\n"
+                    f"- Superset SQL Lab (FTFT Retention): {sq_retention}\n"
+                    f"- Data Cookbook EduAI Verification Guide: {COOKBOOK_URL}/guides/eduai-self-service-and-verification/\n"
+                    f"- EduAI Assistant: {EDUAI_URL}/"
+                ),
+                "Medium",
+                "ir-core-analytics",
+                "provost_user@eduoss.local",
+                "Resolved",
+                "Ad-Hoc Data Request",
+                "Verified EduAI SQL correctly applied `cohort_n_suppressed` and primary + complementary `n < 10` masking.",
+                "Certified against `mart_ipeds_retention` (snapshot_version=1); cleared for Board packet.",
+            ),
+            (
+                "[P3_Standard] Curriculum Proposal: Separate Endowed Aid from Unfunded Tuition Discount",
+                (
+                    "Budget & Provost offices reviewing donor-funded RESTRICTED_ENDOW scholarship growth vs UNRESTRICTED_OP discounting.\n\n"
+                    f"- Superset SQL Lab (Net Tuition Revenue): {sq_ntr}\n"
+                    f"- Data Cookbook Glossary (Net Tuition Revenue): {COOKBOOK_URL}/governance/business-glossary-and-metrics/#net_tuition_revenue"
+                ),
+                "Medium",
+                "ir-steward-finaid",
+                "provost_user@eduoss.local",
+                "Resolved",
+                "Ad-Hoc Data Request",
+                "Confirmed `mart_net_tuition_aid` separates `UNRESTRICTED_OP` from `RESTRICTED_ENDOW` using 14-char FDM fund codes.",
+                "Reconciled AY 2025 NTR totals with CFO Budget team; Tab 4 certified.",
             ),
             (
                 "[P4_Strategic] New Integration: Technolutions Slate CRM to Cloud Lakehouse Migration",
@@ -721,32 +1077,42 @@ def main() -> None:
                 "admissions-ops@eduoss.local",
                 "Open",
                 "Strategic Project Proposal",
+                "HECVAT 4 vendor rubric shared with CISO; Bronze contract mapping scoped under v2.0.0 Milestone M2.3.",
+                "",
+            ),
+            (
+                "[P4_Strategic] State SLDS 10-Rule Edit Check & NSC StudentTracker Automation",
+                (
+                    "Automate monthly NSC StudentTracker 3.0 H1/D1/T1 exchange and strict-mode State SLDS edit-check receipts in Dagster.\n\n"
+                    f"- Data Cookbook SOP-02 (SLDS & NSC): {COOKBOOK_URL}/runbooks/sop-02-state-slds-and-nsc-exchange/\n"
+                    f"- Dagster Automation: {DAGSTER_URL}/automation"
+                ),
+                "Low",
+                "ir-steward-curriculum",
+                "dean_eng_user@eduoss.local",
+                "Closed",
+                "Strategic Project Proposal",
+                "Wired `SLDS_STRICT`, dynamic term resolution, and `INSTITUTION_OPEID` env parameterization into Phase 6 scripts.",
+                "All 10 SLDS edit checks and NSC H1/D1/T1 audit passing in automated Dagster exports.",
             ),
         ]
-        created_tickets = [client.ensure_ticket(*row) for row in tickets]
 
-    client.ensure_saved_reply(
-        "Census vs Live Banner Delta",
-        "Official IR dashboards use 10th-day frozen census snapshots (snapshot_type='census', snapshot_version=1), "
-        f"whereas live SIS screens reflect real-time adds/drops. See KB article: {kb_urls['FAQ: Why Certified Census Differs from Live Banner']}",
-    )
-    client.ensure_saved_reply(
-        "FERPA Small-Cell (n under 10) Suppression",
-        "Per institutional FERPA policy, cells with 1-9 students (and complementary cells preventing back-calculation) "
-        f"are masked as Suppressed (n < 10) in Gold marts and Superset exports. Policy: {kb_urls['Policy: Data Request Prioritization & 4-Tier SLAs']}",
-    )
-    client.ensure_saved_reply(
-        "Campus Survey IRB & Cooldown Gate",
-        "Campus/human-subjects surveys require IRB approval and a 30-day contact cooldown check in ref_survey_instruments "
-        "and fct_survey_frame before sample release.",
-    )
+        for subj, desc, prio, queue, raised_by, status, ttype, comment_txt, reply_txt in ticket_specs:
+            tid = client.ensure_ticket(subj, desc, prio, queue, raised_by, status, ttype)
+            created_tickets.append(tid)
+            client.ensure_ticket_assignment(tid, "ir_analyst@eduoss.local")
+            if comment_txt:
+                client.ensure_ticket_comment(tid, comment_txt, commented_by="ir_analyst@eduoss.local")
+            if reply_txt:
+                client.ensure_ticket_reply(tid, subj, reply_txt, sender="ir_analyst@eduoss.local")
+
     client.ensure_kanban_board()
     client.ensure_pm_dashboard()
     client.cleanup_upstream_defaults()
 
     print(
         f"Seeded Frappe Helpdesk: {len(teams)} teams, {len(seeded_users)} persona users, {len(created_tickets)} tickets ({created_tickets}), "
-        f"{len(kb_ids)} KB articles, 4-Tier SLA, 5 Ticket Types, 3 Saved Replies, and Kanban Board."
+        f"{len(kb_ids)} KB articles, 4-Tier SLA, 5 Ticket Types, 6 Saved Replies, and Kanban Board."
     )
 
 

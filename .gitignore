@@ -23,6 +23,7 @@ university_analytics/logs/
 **/target/
 **/dbt_packages/
 **/logs/
+**/.user.yml
 profiles.yml
 !02-elt-and-orchestration/university_analytics/profiles.yml
 

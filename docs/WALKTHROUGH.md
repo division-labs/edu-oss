@@ -347,34 +347,35 @@ Implemented in [`eduai_engine.py`](../04-bi-and-analytics/ai_assistant/eduai_eng
 
 ---
 
-## Stage 7 — Service Delivery, Knowledge Base & Agile PM (`Frappe Helpdesk`, `:8089`)
+## Stage 7 — Service Delivery, Knowledge Base & Agile PM (`Frappe Helpdesk :8089` + `Zensical :3080`)
 
-### 7.1 Deploy & Seed the Production Frappe Helpdesk Stack
+### 7.1 Deploy & Seed Frappe Helpdesk and the Zensical Data Cookbook
 
 ```bash
+./.venv/bin/python 05-service-delivery-and-pm/ticketing/build_cookbook.py
 docker compose -f 05-service-delivery-and-pm/ticketing/docker-compose.itsm.yml --profile itsm up -d \
-  frappe-redis-cache frappe-redis-queue frappe-backend frappe-websocket frappe-queue-short frappe-scheduler frappe-frontend
+  frappe-redis-cache frappe-redis-queue frappe-backend frappe-websocket frappe-queue-short frappe-scheduler frappe-frontend cookbook
 ./.venv/bin/python 05-service-delivery-and-pm/ticketing/seed_frappe_helpdesk.py
 ```
-`seed_frappe_helpdesk.py` runs `setup_complete` and provisions:
-- **4 Domain Steward Teams:** `ir-core-analytics`, `ir-steward-registrar`, `ir-steward-finaid`, `ir-steward-curriculum`
-- **4 Persona Accounts:** `ir_analyst@eduoss.local` (`System User` with `Agent` + `Agent Manager`) and `provost_user@eduoss.local`, `dean_eng_user@eduoss.local`, `dean_arts_user@eduoss.local` (`Website User` with `HD Customer` requester-only access; password `eduoss_demo_2026`)
-- **4-Tier SLAs & 5 Ticket Types:** `P1_Critical` (≤1h / ≤4h), `P2_Urgent` (≤4h / 1–2d), `P3_Standard` (≤1d / 5–7d), `P4_Strategic` (Scheduled / Quarterly) across `Ad-Hoc Data Request`, `Dashboard Access or Bug`, `External Institutional Survey`, `Campus Human-Subjects Survey`, and `Strategic Project Proposal` ([`intake_schemas.yaml`](../05-service-delivery-and-pm/ticketing/intake_schemas.yaml))
-- **6 Initial Tickets, 4 HTML-Rendered KB Articles (`kb-sops/`), & 3 Saved Replies**
+`build_cookbook.py` builds the **Zensical Data Cookbook** (`http://127.0.0.1:3080`) for IR analysts and analytics engineers from `kb-sops/`, dbt schemas, governance policies, and `higher_ed_business_glossary.yaml`, while `seed_frappe_helpdesk.py` runs `setup_complete`, strips upstream SaaS defaults, applies the Kanban layout fix, enforces Light theme, and provisions:
+- **Domain Steward Teams:** `ir-core-analytics`, `ir-steward-registrar`, `ir-steward-finaid`, `ir-steward-curriculum`
+- **Persona Accounts:** `ir_analyst@eduoss.local` (`System User` with `Agent` + `Agent Manager`) and `provost_user@eduoss.local`, `dean_eng_user@eduoss.local`, `dean_arts_user@eduoss.local` (`Website User` with `HD Customer` requester-only access; password `eduoss_demo_2026`)
+- **4-Tier SLAs & Intake Ticket Types:** `P1_Critical` (≤1h / ≤4h), `P2_Urgent` (≤4h / 1–2d), `P3_Standard` (≤1d / 5–7d), `P4_Strategic` (Scheduled / Quarterly) across `Ad-Hoc Data Request`, `Dashboard Access or Bug`, `External Institutional Survey`, `Campus Human-Subjects Survey`, and `Strategic Project Proposal` ([`intake_schemas.yaml`](../05-service-delivery-and-pm/ticketing/intake_schemas.yaml))
+- **Seeded Tickets, Requester Deflection KB Articles (`FAQ`, `Policy`, `Campus Data Literacy`, `EduAI Guide`), & Saved Replies**
 
-### 7.2 Step-by-Step Tour of All 4 Frappe Views
+### 7.2 Step-by-Step Tour of Frappe Views & Zensical Cookbook
 
-1. **Helpdesk Portal (`http://127.0.0.1:8089/helpdesk`):**
+1. **Helpdesk Portal (`http://127.0.0.1:8089/helpdesk`) & Zensical IR Cookbook (`http://127.0.0.1:3080`):**
 
 ![Frappe Helpdesk Portal](screenshots/frappe-helpdesk.png)
 
-   Browse **SLA Alerts**, click **Knowledge Base** to read the 4 formatted SOPs (`FAQ: Why Certified Census Differs from Live Banner`, `SOP-01: IPEDS Fall Enrollment Runbook`, `Policy: Data Request Prioritization`, `Onboarding: New Analytics Engineer`), and open any ticket to insert one of the 3 Saved Replies (`Census vs Live Banner Delta`, `FERPA Small-Cell (n under 10) Suppression`, `Campus Survey IRB & Cooldown Gate`).
+   Browse **SLA Alerts**, click **Knowledge Base** for campus requester deflection guides, and open any ticket to insert a Saved Reply (`Census vs Live Banner Delta`, `FERPA Small-Cell (n under 10) Suppression`, `Campus Survey IRB and Cooldown Gate`). Use **Zensical (`:3080`)** for internal IR & analytics engineering SQL recipes, Medallion catalogs, and SOPs.
 
 2. **`edu-oss Hub` Workspace (`http://127.0.0.1:8089/app/edu-oss-hub`, restricted to `Agent` / `Agent Manager` / `System Manager`):**
 
 ![Frappe edu-oss Hub Workspace](screenshots/frappe-eduoss-hub.png)
 
-   Central analyst launchpad linking directly to **Superset Analytics**, **EduAI Query Assistant**, **Dagster Orchestration**, **Triage Kanban Board**, and **OpenMetadata Governance**, plus live number cards and charts.
+   Central analyst launchpad linking directly to **Superset Analytics**, **EduAI Query Assistant**, **Dagster Orchestration**, **Triage Kanban Board**, **OpenMetadata Governance**, and **Zensical Data Cookbook**, plus live number cards and charts.
 
 3. **`edu-oss Triage Board` Kanban (`http://127.0.0.1:8089/app/hd-ticket/view/kanban/edu-oss%20Triage%20Board`):**
 

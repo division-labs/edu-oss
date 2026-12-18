@@ -44,10 +44,10 @@ bootstrap: ## Create Python 3.12 venv (via uv when available), install dev tooli
 	@test -f .env || cp .env.example .env
 	@if command -v uv >/dev/null 2>&1; then \
 		test -x $(VENV_BIN)/python || uv venv .venv --python 3.12; \
-		uv pip install --python $(VENV_BIN)/python -e ".[phase1,phase2,phase6,dev]"; \
+		uv pip install --python $(VENV_BIN)/python -e ".[phase1,phase2,phase5,phase6,dev]"; \
 	else \
 		test -x $(VENV_BIN)/python || $(PYTHON) -m venv .venv; \
-		$(VENV_BIN)/pip install -e ".[phase1,phase2,phase6,dev]"; \
+		$(VENV_BIN)/pip install -e ".[phase1,phase2,phase5,phase6,dev]"; \
 	fi
 
 phase1-up: ## Start Phase 1 dual-server stack (Postgres 16 + PgBouncer + MinIO)
@@ -93,7 +93,7 @@ lint: ## Lint Python (ruff) and SQL (sqlfluff)
 test: ## Run RLS isolation and State SLDS edit-check tests
 	$(VENV_BIN)/pytest
 
-smoke-test: ## Health-check live local consoles (:8088, :8502, :8089, :3000, :8585, :9000) & EduAI RLS
+smoke-test: ## Health-check live local consoles (:8088, :8502, :8089, :3080, :3000, :8585, :9000) & EduAI RLS
 	@for url in \
 		"http://127.0.0.1:9000/minio/health/live" \
 		"http://127.0.0.1:8085/health" \
@@ -102,6 +102,7 @@ smoke-test: ## Health-check live local consoles (:8088, :8502, :8089, :3000, :85
 		"http://127.0.0.1:8585/" \
 		"http://127.0.0.1:8088/health" \
 		"http://127.0.0.1:8089/api/method/ping" \
+		"http://127.0.0.1:3080/" \
 		"http://127.0.0.1:8502/api/history"; do \
 		code=$$(curl -sk -o /dev/null -w "%{http_code}" "$$url" || echo "000"); \
 		printf "  %-48s -> HTTP %s\n" "$$url" "$$code"; \

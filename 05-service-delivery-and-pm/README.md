@@ -2,7 +2,7 @@
 
 - **Timeline:** Weeks 19–22
 - **Phase Milestone:** `phase-5-itsm-and-pm`
-- **Architectural & Operational Rationale:** Even the strongest data warehouse stalls when an IR team's weekly capacity is consumed by unscheduled ad-hoc data pulls. Clear SLA tiers, structured intake forms, a searchable Wiki.js knowledge base addressing recurring questions upfront (such as why certified census figures differ from live Banner screens), and Kanban WIP limits protect both statutory deadlines and analyst focus.
+- **Architectural & Operational Rationale:** Even the strongest data warehouse stalls when an IR team's weekly capacity is consumed by unscheduled ad-hoc data pulls. Clear SLA tiers, structured intake forms, a searchable Zensical knowledge base addressing recurring questions upfront (such as why certified census figures differ from live Banner screens), and Kanban WIP limits protect both statutory deadlines and analyst focus.
 
 ---
 
@@ -12,10 +12,11 @@
 05-service-delivery-and-pm/
 ├── README.md                                  # This guide, 4-Tier SLA Matrix & deliverable checklist
 ├── ticketing/
-│   ├── docker-compose.itsm.yml                # Frappe Helpdesk production stack (--profile itsm)
-│   ├── intake_schemas.yaml                    # Frappe Helpdesk 5-form intake & SLA schemas
+│   ├── docker-compose.itsm.yml                # Frappe Helpdesk + Zensical Cookbook nginx (--profile itsm)
+│   ├── intake_schemas.yaml                    # Frappe Helpdesk structured intake & SLA schemas
 │   ├── frappe_webhook_router.py               # Dagster quarantine & restatement ticket router
-│   └── seed_frappe_helpdesk.py                # Provisions teams, users, SLAs, KB, Kanban & PM Dashboard
+│   ├── build_cookbook.py                      # Builds Zensical (:3080) Data Cookbook from kb-sops/ & glossary
+│   └── seed_frappe_helpdesk.py                # Provisions teams, users, SLAs, KB links, Kanban & PM Dashboard
 ├── kb-sops/
 │   ├── SOP-01-IPEDS-Fall-Enrollment.md        # Annual IPEDS Fall Enrollment runbook
 │   ├── Policy-Data-Request-Prioritization.md  # Public campus prioritization & SLA policy
@@ -40,8 +41,8 @@
 
 ## Deliverables Checklist
 
-- [x] **Ticketing & Intake Triage (`ticketing/`):** Declarative YAML/JSON schemas (`ticketing/intake_schemas.yaml`), `--profile itsm` Compose overlay (`ticketing/docker-compose.itsm.yml` for **Frappe Helpdesk** + **Wiki.js**), and Dagster `quarantine_*` webhook router (`ticketing/frappe_webhook_router.py`) covering all 5 structured intake forms, 4-Tier SLA timers, Domain Steward auto-assignment, Dual-Track Survey Governance, and `P2` dual-control snapshot restatement routing.
-- [x] **Team & Campus Knowledge Base (`kb-sops/`):** Authored four production-ready Markdown SOPs committed in Git for Frappe Helpdesk KB deflection:
+- [x] **Ticketing, Intake Triage & Zensical Cookbook Synergy (`ticketing/`):** Declarative YAML/JSON schemas (`ticketing/intake_schemas.yaml`), `--profile itsm` Compose overlay (`ticketing/docker-compose.itsm.yml` for **Frappe Helpdesk** + lightweight `nginx:alpine` **Zensical Cookbook**), `build_cookbook.py` Data Cookbook generator, `seed_frappe_helpdesk.py` (with `edu-oss Hub` shortcuts, Kanban layout polish, and Zensical Cookbook deflection links), and Dagster `quarantine_*` webhook router (`ticketing/frappe_webhook_router.py`) covering structured intake forms, 4-Tier SLA timers, Domain Steward auto-assignment, Dual-Track Survey Governance, and `P2` dual-control snapshot restatement routing.
+- [x] **Team & Campus Knowledge Base (`kb-sops/`):** Authored production-ready Markdown SOPs committed in Git, built into the **Zensical Data Cookbook (`:3080`)** and cross-linked from Frappe Helpdesk KB deflection articles:
   - [`kb-sops/SOP-01-IPEDS-Fall-Enrollment.md`](./kb-sops/SOP-01-IPEDS-Fall-Enrollment.md)
   - [`kb-sops/Policy-Data-Request-Prioritization.md`](./kb-sops/Policy-Data-Request-Prioritization.md)
   - [`kb-sops/Onboarding-New-Analytics-Engineer.md`](./kb-sops/Onboarding-New-Analytics-Engineer.md)
@@ -53,4 +54,4 @@
 ## Reference Frameworks & Stakeholder Alignment
 
 - **Frameworks & Texts:** DeGrandis (2022) *Making Work Visible*; Fournier (2017) *The Manager's Path* (Ch. 6–8); ITIL 4 & Atlassian ITSM Practice Guides.
-- **Stakeholder Value (IR & Technical Staff):** Demonstrates how WIP limits, structured intake, and Wiki.js self-service deflect unplanned work and protect analytical focus.
+- **Stakeholder Value (IR & Technical Staff):** Demonstrates how WIP limits, structured intake, and Zensical Data Cookbook self-service deflect unplanned work and protect analytical focus.

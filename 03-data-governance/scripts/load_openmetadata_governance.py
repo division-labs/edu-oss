@@ -253,6 +253,9 @@ def load_domains_and_data_products(
     products = [
         ("IPEDS_Census_and_Retention", "IPEDS Census & Retention Marts", "Institutional_Reporting", "Official census headcount, FTFT retention, and course bottleneck marts.", "IR_Director"),
         ("Executive_NTR_and_Budgets", "Executive NTR & Tuition Analytics", "Institutional_Reporting", "Net Tuition Revenue separating UNRESTRICTED_OP discounts from RESTRICTED_ENDOW aid.", "CFO_Budget"),
+        ("Student_Enrollment_Spine", "Student Identity, Career & Census Spine", "Student_Records", "Registrar-governed student identity, effdt/effseq program-plan stacks, and census control totals.", "University_Registrar"),
+        ("Course_Schedule_and_DFW", "Course Catalog, Sections & DFW Bottlenecks", "Curriculum_and_Classes", "Provost-governed effective-dated course catalog, class sections, and gateway DFW analytics.", "Provost_Academic_Affairs"),
+        ("TitleIV_Aid_and_Rates", "Title IV Financial Aid & Tuition Schedules", "Financial_Aid", "GLBA/Title IV awards, 14-char FDM fund codes, orphan-aid quarantine, and approved tuition rate schedules.", "Financial_Aid_Director"),
     ]
     for name, disp, dom, desc, owner_key in products:
         om_put(
@@ -330,7 +333,8 @@ def load_glossary(
                 "description": (
                     f"{term['definition']} "
                     f"(Owner: {owner_key} | Snapshot: {term['snapshot_rule']} | "
-                    f"FERPA: {term['ferpa_tier']} | Sensitivity: {term.get('sensitivity_level', 'L2_Internal')})"
+                    f"FERPA: {term['ferpa_tier']} | Sensitivity: {term.get('sensitivity_level', 'L2_Internal')} | "
+                    f"Zensical Data Cookbook: http://127.0.0.1:3080/governance/business-glossary-and-metrics/#{term['id']})"
                 ),
             },
         )
@@ -753,8 +757,6 @@ def load_postgres_and_dbt(
             tags.append({"tagFQN": f"FERPA.{ferpa_tier}", "source": "Classification"})
         if sensitivity_level:
             tags.append({"tagFQN": f"Sensitivity.{sensitivity_level}", "source": "Classification"})
-        if schema_name in ("main_gold", "main_semantic"):
-            tags.append({"tagFQN": "Tier.Tier1" if schema_name == "main_semantic" else "Tier.Tier2", "source": "Classification"})
         for g_fqn in model_to_terms.get(node["name"], []):
             tags.append({"tagFQN": g_fqn, "source": "Glossary"})
 
@@ -998,7 +1000,7 @@ def load_postgres_and_dbt(
         f"Loaded into OpenMetadata: {len(pg_fqns)} Postgres tables/views, "
         f"{len(ext_fqns)} raw_external tables, "
         f"{len(node_ids)} dbt models/snapshots, {edge_count} table lineage edges ({col_edge_count} column edges), "
-        f"4 domains, 2 data products, {len(governed_queries)} governed SQL queries, "
+        f"4 domains, 5 data products, {len(governed_queries)} governed SQL queries, "
         f"{glossary_terms_count} glossary terms, 4 FERPA (T1-T4) + 4 Sensitivity (L1-L4) tags."
     )
     return model_ids_by_name, table_registry, ext_fqns
@@ -1106,7 +1108,6 @@ def load_superset_dashboards(
             "charts": chart_fqns,
             "owners": [owners["IR_Director"]],
             "domain": "Institutional_Reporting",
-            "tags": [{"tagFQN": "Tier.Tier1", "source": "Classification"}],
             "sourceUrl": "http://127.0.0.1:8088/superset/dashboard/eduoss-executive-command-center/",
         },
     )

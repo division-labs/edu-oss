@@ -67,7 +67,7 @@ docker --version && docker compose version && uv --version
 
 ## Option A: Fast Core Quickstart (~60 seconds)
 
-Starts **PostgreSQL 16 + PgBouncer**, **MinIO**, seeds the `--scale ci` university dataset, runs **`dlt`** Bronze ingestion, builds all **29 `dbt` models + 27 tests (`PASS=64`)**, generates Phase 6 State SLDS/SEM/Accreditation outputs, and runs `ruff` + `sqlfluff` + `pytest`:
+Starts **PostgreSQL 16 + PgBouncer**, **MinIO**, seeds the `--scale ci` university dataset, runs **`dlt`** Bronze ingestion, builds the unified **`dbt` Core** Medallion warehouse and data quality tests, generates Phase 6 State SLDS/SEM/Accreditation outputs, and runs `ruff` + `sqlfluff` + `pytest`:
 
 ```bash
 make bootstrap
@@ -78,7 +78,7 @@ make quickstart
 
 ## Option B: Full 7-Phase Platform Quickstart
 
-Brings up everything in Option A (with `--scale full` 120k+ persons) **plus** **OpenMetadata (`:8585`)**, **Apache Superset (`:8088`)**, **Frappe Helpdesk (`:8089`)**, **Dagster (`:3000`)**, and **EduAI (`:8502`)**, pre-seeded with dashboards, governed SQL queries, Steward owners, persona users, tickets, and KB articles:
+Brings up everything in Option A (with `--scale full` synthetic university scale) **plus** **OpenMetadata (`:8585`)**, **Apache Superset (`:8088`)**, **Frappe Helpdesk (`:8089`)**, **Zensical Cookbook (`:3080`)**, **Dagster (`:3000`)**, and **EduAI (`:8502`)**, pre-seeded with dashboards, automated RBAC/RLS roles, governed SQL queries, Steward owners, persona users, tickets, and KB articles:
 
 ```bash
 make bootstrap
@@ -97,6 +97,7 @@ make smoke-test
 | **OpenMetadata** | `http://127.0.0.1:8585` | `admin@open-metadata.org` / `admin` (`ir_analyst`, `provost_user`, `dean_eng_user`, `dean_arts_user`) |
 | **Apache Superset** | `http://127.0.0.1:8088` | `admin` / `admin` (`provost_user`/`provost`, `dean_eng_user`/`deaneng`, `dean_arts_user`/`deanarts`) |
 | **Frappe Helpdesk** | `http://127.0.0.1:8089/helpdesk` | `Administrator` / `admin` (`ir_analyst@eduoss.local` / `eduoss_demo_2026`, `provost_user@eduoss.local`, `dean_*`) |
+| **Zensical Cookbook** | `http://127.0.0.1:3080` | Static IR & Analyst Cookbook (no login required) |
 | **EduAI (Local Chat)** | `http://127.0.0.1:8502` | Server-enforced RBAC (`X-Eduoss-Role` / `IR_AI_ROLE`) |
 
 > **Security Note:** Replace placeholder credentials in `.env` and front services with [`docs/Caddyfile.example`](./Caddyfile.example) + campus OIDC before exposing any port beyond `localhost`.
