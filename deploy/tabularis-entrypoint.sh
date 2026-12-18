@@ -6,9 +6,10 @@ cp -rn /opt/tabularis-plugins/* "${TABULARIS_DATA_DIR:-/data}/.local/share/tabul
 
 if [ -f /ro-data/university_lakehouse_bi.duckdb ]; then
     BI_DB="${TABULARIS_DATA_DIR:-/data}/db/university_lakehouse_bi.duckdb"
-    cp /ro-data/university_lakehouse_bi.duckdb "$BI_DB"
+    BI_TMP="${BI_DB}.tmp"
+    cp /ro-data/university_lakehouse_bi.duckdb "$BI_TMP"
     # tabularis-duckdb-plugin v0.4.0 hardcodes schemas=["main"]; mirror main_gold/main_semantic into main
-    BI_DB="$BI_DB" perl -e '
+    BI_DB="$BI_TMP" perl -e '
         use strict;
         use warnings;
         use IPC::Open2;
@@ -29,14 +30,18 @@ if [ -f /ro-data/university_lakehouse_bi.duckdb ]; then
             }
         }
         if (@stmts) {
+            push @stmts, "CHECKPOINT;";
             my $batch = join(" ", @stmts);
             print $in qq({"jsonrpc":"2.0","id":2,"method":"execute_query","params":{"params":{"database":"$db"},"query":"$batch"}}\n);
             my $ack = <$out>;
+            die "tabularis-entrypoint: DuckDB mirror failed: $ack\n" if $ack =~ /"error"/;
+            print STDERR "tabularis-entrypoint: mirrored " . (scalar(@stmts) - 1) . " DuckDB objects into main schema\n";
         }
         close $in;
         close $out;
         waitpid($pid, 0);
     '
+    mv -f "$BI_TMP" "$BI_DB"
 fi
 
 exec /usr/local/bin/docker-entrypoint.sh "$@"
