@@ -452,7 +452,7 @@ def load_postgres_and_dbt(
     headers: dict[str, str],
     model_to_terms: dict[str, list[str]],
     owners: dict[str, dict[str, str]],
-) -> tuple[dict[str, str], list[dict[str, object]]]:
+) -> tuple[dict[str, str], list[dict[str, object]], dict[str, str]]:
     col_catalog = load_column_catalog()
     ensure_table_custom_properties(headers)
     table_registry: list[dict[str, object]] = []
@@ -1001,7 +1001,7 @@ def load_postgres_and_dbt(
         f"4 domains, 2 data products, {len(governed_queries)} governed SQL queries, "
         f"{glossary_terms_count} glossary terms, 4 FERPA (T1-T4) + 4 Sensitivity (L1-L4) tags."
     )
-    return model_ids_by_name, table_registry
+    return model_ids_by_name, table_registry, ext_fqns
 
 
 def load_superset_dashboards(
@@ -1218,8 +1218,24 @@ def load_dbt_test_results(headers: dict[str, str]) -> None:
     print(f"Synced {synced} dbt test results across {len(ensured_suites)} tables into OpenMetadata Data Quality.")
 
 
-def load_api_services(headers: dict[str, str], owners: dict[str, dict[str, str]]) -> None:
+def load_api_services(
+    headers: dict[str, str],
+    owners: dict[str, dict[str, str]],
+    ext_fqns: dict[str, str],
+) -> None:
     """Register external higher-ed API services, collections, and endpoints in OpenMetadata."""
+    lineage_targets = {
+        "list_enrollments": [
+            "canvas_enrollments",
+            "canvas_submissions",
+        ],
+        "run_applicants_query": [
+            "crm_prospects_apps",
+        ],
+        "submit_cohort": [
+            "nsc_student_tracker",
+        ],
+    }
     api_specs = [
         (
             "canvas_lms_api",
@@ -1299,7 +1315,7 @@ def load_api_services(headers: dict[str, str], owners: dict[str, dict[str, str]]
             },
         )
         for ep_name, ep_disp, method, path in endpoints:
-            om_put(
+            endpoint_res = om_put(
                 headers,
                 "/apiEndpoints",
                 {
@@ -1312,6 +1328,29 @@ def load_api_services(headers: dict[str, str], owners: dict[str, dict[str, str]]
                     "requestMethod": method,
                 },
             )
+
+            if ep_name in lineage_targets:
+                endpoint_id = str(endpoint_res["id"])
+
+                for table_name in lineage_targets[ep_name]:
+                    if table_name not in ext_fqns:
+                        raise KeyError(
+                            f"Missing raw_external table: {table_name}"
+                        )
+
+                    edge_obj = {
+                        "fromEntity": {
+                            "id": endpoint_id,
+                            "type": "apiEndpoint",
+                        },
+                        "toEntity": {
+                            "id": ext_fqns[table_name],
+                            "type": "table",
+                        },
+                    }
+
+                    om_put(headers, "/lineage", {"edge": edge_obj})
+
             endpoint_count += 1
     print(f"Loaded {len(api_specs)} API services and {endpoint_count} API endpoints into OpenMetadata.")
 
@@ -1539,11 +1578,11 @@ def main() -> None:
     load_domains_and_data_products(hdrs, owners)
     reviewers = [user_refs["ir_analyst"]] if "ir_analyst" in user_refs else []
     term_map = load_glossary(hdrs, owners, reviewers)
-    models, table_registry = load_postgres_and_dbt(hdrs, term_map, owners)
+    models, table_registry, ext_fqns = load_postgres_and_dbt(hdrs, term_map, owners)
     sync_profiles_sample_data_and_usage(hdrs, table_registry)
     load_superset_dashboards(hdrs, models, owners)
     load_dbt_test_results(hdrs)
-    load_api_services(hdrs, owners)
+    load_api_services(hdrs, owners, ext_fqns)
     cleanup_deprecated_tags(hdrs)
     reindex_search(hdrs)
 
