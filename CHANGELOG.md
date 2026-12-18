@@ -2,6 +2,20 @@
 
 All notable changes to **edu-oss** are documented in this file.
 
+## [0.2.0-rc.4] — 2026-12-18
+
+### Added & Changed — `M0.2.4` Backup, Disaster Recovery & Production Ops
+- **Encrypted Volume Backups & Non-Destructive Restore Drill (`#12`, `#13`):**
+  - Added `offen/docker-volume-backup` (pinned SHA256 digest) to `deploy/docker-compose.prod.yml` with `docker-volume-backup.stop-during-backup=true` labels on stateful DB/Dagster containers and GPG-encrypted archive uploads to MinIO (`lakehouse-backups`).
+  - Added `scripts/restore_drill.sh` (`make restore-drill`) restoring into isolated temporary Docker volumes & DuckDB workspaces, running `pg_isready`, `dbt build`, and `make smoke-test`, and emitting RPO/RTO JSON reports.
+- **Production-Safe Bootstrapping & Bounded EduAI Queue (`#14`, `#61`):**
+  - Guarded `bootstrap_superset.py`, `load_openmetadata_governance.py`, and `seed_frappe_helpdesk.py` with `EDUOSS_ENV=production` so demo users and synthetic tickets are skipped while roles, SLAs, KB articles, and Kanban/PM workflows remain idempotently provisioned.
+  - Replaced synchronous Ollama blocking in `04-bi-and-analytics/ai_assistant/web_app.py` with a bounded FIFO `queue.Queue` (`202 Accepted` / `429 Too Many Requests`) and role-scoped `GET /api/jobs/{job_id}` polling.
+- **Zero-SSH Web SQL Portals, Non-Superuser RBAC & Optional Browser IDE (`#62`, `#63`):**
+  - Added **WhoDB** (`clidey/whodb`, Apache-2.0, `:8085` / `/sql/`) for analyst self-service SQL & ER exploration and **Tabularis Web** (`deploy/tabularis.Dockerfile`, Apache-2.0, `:8978` TLS / `/dba/` `--profile dba`) for DBM/DBA SQL Notebooks, Visual `EXPLAIN`, and DDL across PostgreSQL and DuckDB (`deploy/tabularis-sync-duckdb.sh` generic `main`-schema view mirror).
+  - Hardened PostgreSQL/PgBouncer multi-user RBAC (`AUTH_QUERY`, `role_ir_analyst` `NOBYPASSRLS`, curated `ir_analyst` schema in `sql/rls_policies.sql` & `sql/analyst_rbac_roles.sql`), added `make vscode-setup` (`scripts/setup_vscode_workbench.py`) for dbt/SQLFluff/Ruff/Python + `~/.pgpass`, and added optional `codercom/code-server` (`--profile ide`, `deploy/code-server.Dockerfile`) behind Caddy + `oauth2-proxy` at `/ide/*`.
+  - Refreshed `README.md`, `docs/QUICKSTART.md`, `docs/WALKTHROUGH.md`, and `docs/edu-oss-playbook.html` / `edu-oss-playbook.pdf`.
+
 ## [0.2.0-rc.3] — 2026-12-17
 
 ### Added & Changed — `M0.2.3` Real-Source Campus Connectors, Expanded IR Universe & Statutory Reporting

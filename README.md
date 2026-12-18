@@ -46,17 +46,19 @@ make reset              # Factory reset: delete all volumes, DuckDB files, expor
 | :--- | :--- | :--- |
 | **Apache Superset** | `http://127.0.0.1:8088` | `edu-oss Institutional Analytics (Certified)` — multi-tab dashboards, RLS & `n < 10` suppression |
 | **EduAI** | `http://127.0.0.1:8502` | Local Ollama Text-to-SQL assistant gated by 4-level Sensitivity & RBAC/RLS |
+| **WhoDB** | `http://127.0.0.1:8085` | Browser analyst SQL workbench (`/sql/` in prod) over `L1`/`L2` BI DuckDB & PgBouncer RBAC |
+| **Tabularis Web** | `https://127.0.0.1:8978` | Browser DBM/DBA workbench (`/dba/` `--profile dba` in prod) with SQL Notebooks, Visual `EXPLAIN` & DDL |
 | **Frappe Helpdesk** | `http://127.0.0.1:8089/helpdesk` | 4-Tier SLA intake, `edu-oss Hub`, `edu-oss Triage Board` Kanban & `edu-oss PM Dashboard` |
 | **Dagster OSS** | `http://127.0.0.1:3000` | Term-partitioned Medallion assets, `03:30 AM` overnight schedule, quarantine & failure sensors |
 | **OpenMetadata** | `http://127.0.0.1:8585` | End-to-end lineage, Higher-Ed Business Glossary, Domain Stewards & dbt Data Quality tests |
-| **MinIO Console** | `http://127.0.0.1:9001` | Versioned Bronze/Silver/Gold Parquet lakehouse buckets (`lakehouse-gold`) |
+| **MinIO Console** | `http://127.0.0.1:9001` | Versioned Bronze/Silver/Gold & backup Parquet buckets (`lakehouse-gold`, `lakehouse-backups`) |
 
 ### Stack & Host Specifications
 
-- **Transactional & Object Storage:** PostgreSQL 16 + PgBouncer, MinIO (S3-compatible Zstd Parquet, versioned `lakehouse-gold`), DuckDB (Medallion lakehouse + `L1`/`L2`-filtered `university_lakehouse_bi.duckdb`), Redis
+- **Transactional & Object Storage:** PostgreSQL 16 + PgBouncer (`AUTH_QUERY` multi-user RBAC & curated `ir_analyst` schema), MinIO (S3-compatible Zstd Parquet, versioned `lakehouse-gold` & `lakehouse-backups`), DuckDB (Medallion lakehouse + `L1`/`L2`-filtered `university_lakehouse_bi.duckdb`), Redis
 - **ELT, Orchestration & Governance:** `dlt`, dbt Core (Medallion staging, intermediate, quarantine, Gold/Semantic models, SCD2 snapshots & automated tests), Dagster OSS (asset orchestration, calendar/quarantine/failure sensors), OpenMetadata (`L1`–`L4` Sensitivity × `T1`–`T4` FERPA)
-- **BI, ITSM & Local AI:** Apache Superset (certified multi-tab dashboards, RLS & `n < 10` suppression), Frappe Helpdesk (4-tier SLAs, Kanban & PM Dashboard), **EduAI** via local Ollama (`gemma4:26b` default, model-agnostic; `sqlglot` AST + `L1`/`L2` `manifest.json` parity)
-- **Security & Statutory Standards:** IPEDS (`EF`/`EF1`/`GR`), ACTS, State SLDS, CDS (`B`/`C`), NSC StudentTracker 3.0, HECVAT 4, `pgaudit` + PostgreSQL RLS, optional Caddy + `oauth2-proxy` OIDC (`deploy/docker-compose.prod.yml`)
+- **BI, Web SQL, ITSM & Local AI:** Apache Superset (certified multi-tab dashboards, RLS & `n < 10` suppression), **WhoDB** (analyst web SQL), **Tabularis Web** (DBM SQL Notebooks & Visual `EXPLAIN`), optional `code-server` (`--profile ide`), Frappe Helpdesk (4-tier SLAs, Kanban & PM Dashboard), **EduAI** via local Ollama (`gemma4:26b` default, model-agnostic; `sqlglot` AST + `L1`/`L2` `manifest.json` parity & bounded FIFO queue)
+- **Security, DR & Statutory Standards:** IPEDS (`EF`/`EF1`/`GR`), ACTS, State SLDS, CDS (`B`/`C`), NSC StudentTracker 3.0, HECVAT 4, `pgaudit` + PostgreSQL RLS, Caddy + `oauth2-proxy` OIDC (`deploy/docker-compose.prod.yml`), GPG-encrypted `offen/docker-volume-backup`, and `make restore-drill`
 - **Host / Workstation Targets:** macOS (Colima + Docker), Linux, Windows WSL 2 (Docker Desktop / Rancher / Podman); `4+ CPU`, `12 GiB+ RAM` for full Docker stack (`32 GiB` with local `gemma4:26b`; `make quickstart` runs without Ollama) — see [`docs/WALKTHROUGH.md`](./docs/WALKTHROUGH.md) for all console walkthroughs
 
 ---
@@ -134,7 +136,7 @@ Maintained as a public GitHub repository under `division-labs` (leveraging GitHu
 | **7** | 27–28 | `phase-7-executive-capstone` | [`07-executive-strategy-and-tco/`](./07-executive-strategy-and-tco/README.md) | 3-Year Modernization Memo, 5-Year TCO Model (OSS+AI vs. SaaS), 15-Point HECVAT 4 RFP Rubric, 8-FTE Org Chart & Central IT RACI |
 
 Supporting documentation & root configuration:
-- [`Makefile`](./Makefile) & [`scripts/quickstart.sh`](./scripts/quickstart.sh) — One-command starter CLI (`make quickstart`, `make quickstart-full`, `make bootstrap`, `make dbt-build`, `make lint`, `make test`, `make pdf`).
+- [`Makefile`](./Makefile) & [`scripts/quickstart.sh`](./scripts/quickstart.sh) — One-command starter CLI (`make quickstart`, `make quickstart-full`, `make start`, `make prod-up`, `make restore-drill`, `make vscode-setup`, `make dbt-build`, `make lint`, `make test`, `make pdf`).
 - [`pyproject.toml`](./pyproject.toml) & [`.sqlfluff`](./.sqlfluff) — Phased open-source Python dependencies (`phase1`, `phase2`, `phase6`, `dev`), Ruff/pytest config, and SQLFluff linting targeting DuckDB + dbt Core.
 - [`docs/QUICKSTART.md`](./docs/QUICKSTART.md) & [`docs/WALKTHROUGH.md`](./docs/WALKTHROUGH.md) — Cross-platform prerequisites, `make` CLI reference, and exhaustive end-to-end operator walkthrough with live screenshots.
 - [`docs/edu-oss-playbook.html`](./docs/edu-oss-playbook.html) — Print-ready HTML/CSS source for the [*EduOSS Playbook* (`edu-oss-playbook.pdf`)](./edu-oss-playbook.pdf) (renderable via headless Chromium/Edge `--print-to-pdf`).
