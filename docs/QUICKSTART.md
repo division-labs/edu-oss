@@ -123,12 +123,38 @@ make smoke-test
 | `make eduai` / `make dagster` | Launch **EduAI** (`:8502`) or **Dagster UI** (`:3000`) standalone |
 | `make lint` / `make test` | Run `ruff check .` + `sqlfluff lint` and `pytest` suites |
 | `make pdf` | Render [*EduOSS Playbook* (`edu-oss-playbook.pdf`)](../edu-oss-playbook.pdf) from [`docs/edu-oss-playbook.html`](./edu-oss-playbook.html) |
+| `make restore-drill` | Run non-destructive encrypted backup restore drill into temp volumes & log RPO/RTO |
 
 - **`docker compose` not found on macOS:** Ensure `~/.docker/config.json` includes `"/opt/homebrew/lib/docker/cli-plugins"` under `cliPluginsExtraDirs`.
 - **Host PostgreSQL already running on port `5432` (e.g., Postgres.app / Homebrew PostgreSQL):** `quickstart.sh` automatically detects the conflict and sets `SIS_POSTGRES_PORT=5433` (or the next free port) in `.env`. For manual `make phase1-up` runs, set `SIS_POSTGRES_PORT=5433` in `.env` before starting containers.
 - **OpenMetadata / Superset out of memory on macOS:** Run `colima stop && colima start --cpu 4 --memory 12`.
 - **First-boot Frappe Helpdesk timing on Apple Silicon:** `ghcr.io/frappe/helpdesk:main` runs under amd64 emulation; initial site & DocType installation takes ~3–5 minutes on first launch (subsequent starts are fast).
 - **MinIO image pulls:** `01-oltp-olap-and-dba/docker-compose.yml` uses `cgr.dev/chainguard/minio:latest` (no Docker Hub login required).
+
+---
+
+## Remote Analyst Workspaces (`Remote - SSH`, Campus VDI & `--profile ide`)
+
+Analysts keep **zero campus databases or `L3`/`L4` student PII on personal laptops** by running VS Code against the host server / analytics VM via one of three standard workflows:
+
+1. **VS Code `Remote - SSH` (Any POSIX / Windows / macOS Client → Running Host):**
+   - Enable OpenSSH server on the host running `edu-oss` (`make start` or `make quickstart-full`) over your campus LAN or VPN.
+   - From your client laptop's VS Code, install **Remote - SSH** (`ms-vscode-remote.remote-ssh`), connect to `<user>@<analytics-host>`, and open the `EduOSS` folder on the host.
+   - Install the workspace-recommended extensions in [`.vscode/extensions.json`](../.vscode/extensions.json) on the remote host (`mtxr.sqltools`, `mtxr.sqltools-driver-pg`, `Evidence.sqltools-duckdb-driver`).
+   - Query concurrently with zero DuckDB file-lock conflicts and zero `BYPASSRLS` defaults via [`.vscode/settings.json`](../.vscode/settings.json):
+     - **`eduoss_duckdb_bi (Read-Only Gold/Semantic)`** — opens `${workspaceFolder}/data/university_lakehouse_bi.duckdb` in `READ_ONLY` mode (`L1_Public`/`L2_Internal` Gold/Semantic tables).
+     - **`eduoss_analyst_pgbouncer (RBAC Non-Superuser)`** — connects on `127.0.0.1:6432` (PgBouncer on the host) as `ir_analyst_user` (`test_analyst_pw` in `dev`; provision individual logins via [`01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql`](../01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql) + `deploy/pgbouncer/generate_userlist.py`).
+     - **`eduoss_sis_dean_eng (RLS Scoped)`** — connects as `dean_eng_user` (`test_eng_pw` in `dev`) to verify college-level PostgreSQL Row-Level Security.
+
+2. **Campus VDI / Remote Desktop Jumpbox:**
+   - Open VS Code directly inside the campus VDI session on the internal network using the exact same [`.vscode/settings.json`](../.vscode/settings.json) connections (`READ_ONLY` BI DuckDB + PgBouncer `:6432` with `askForPassword: true`).
+
+3. **Optional Browser IDE (`codercom/code-server`, `--profile ide`):**
+   - For deployments running the unified zero-trust Compose stack without VDI/SSH access, enable the optional browser IDE behind Caddy (`:443`) + `oauth2-proxy` at `https://<host>/ide/`:
+     ```bash
+     docker compose -f deploy/docker-compose.prod.yml --profile ide up -d
+     ```
+   - `code-server` runs strictly on the internal `eduoss_internal` Docker network (no host ports), mounts `university_lakehouse_bi.duckdb` read-only (`L1`/`L2` only), and preconfigures SQLTools against `sis-pgbouncer:5432` via [`deploy/code-server/settings.json`](../deploy/code-server/settings.json).
 
 ---
 

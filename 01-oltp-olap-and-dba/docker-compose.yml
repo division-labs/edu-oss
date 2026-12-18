@@ -57,6 +57,8 @@ services:
       MAX_CLIENT_CONN: 200
       DEFAULT_POOL_SIZE: 25
       AUTH_TYPE: scram-sha-256
+      AUTH_USER: ${SIS_POSTGRES_USER:-sis_admin}
+      AUTH_QUERY: "SELECT usename, passwd FROM pg_shadow WHERE usename=$1"
     ports:
       - "6432:5432"
     networks:

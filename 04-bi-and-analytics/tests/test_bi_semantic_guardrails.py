@@ -305,7 +305,7 @@ def test_prod_compose_exposes_only_caddy_ingress_ports() -> None:
     caddyfile = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
     assert "request_header -X-Eduoss-Role" in caddyfile
     assert "forward_auth oauth2-proxy:4180" in caddyfile
-    for route in ("/eduai/*", "/dagster/*", "/superset/*", "/helpdesk/*", "/governance/*"):
+    for route in ("/eduai/*", "/dagster/*", "/superset/*", "/helpdesk/*", "/governance/*", "/ide/*"):
         assert route in caddyfile
 
 
@@ -1090,3 +1090,31 @@ def test_eduai_fifo_queue_backpressure_role_isolation_and_ttl(tmp_path: Path, mo
         test_q.shutdown(timeout=5.0)
         server.shutdown()
         server.server_close()
+
+
+def test_vscode_sql_hardening_and_code_server_ide_profile() -> None:
+    import yaml
+
+    # 1. Local .vscode/settings.json never defaults to SUPERUSER sis_admin and keeps DuckDB READ_ONLY
+    vscode_cfg = json.loads((REPO_ROOT / ".vscode/settings.json").read_text(encoding="utf-8"))
+    conns = {c["name"]: c for c in vscode_cfg["sqltools.connections"]}
+    assert conns["eduoss_duckdb_bi (Read-Only Gold/Semantic)"]["duckdbOptions"]["access_mode"] == "READ_ONLY"
+    for c in conns.values():
+        assert c.get("username") != "sis_admin", "VS Code workspace must not default to SUPERUSER sis_admin"
+    assert conns["eduoss_analyst_pgbouncer (RBAC Non-Superuser)"]["username"] == "ir_analyst_user"
+    assert conns["eduoss_analyst_pgbouncer (RBAC Non-Superuser)"]["askForPassword"] is True
+
+    # 2. code-server sits strictly under --profile ide with zero host ports and READ_ONLY BI mount
+    compose = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
+    ide_svc = compose["services"]["code-server"]
+    assert ide_svc["profiles"] == ["ide"]
+    assert "@sha256:" in ide_svc["image"]
+    assert not ide_svc.get("ports")
+    vols = [str(v) for v in ide_svc["volumes"]]
+    assert any("university_lakehouse_bi.duckdb:/app/data/university_lakehouse_bi.duckdb:ro" in v for v in vols)
+    assert not any("university_lakehouse.duckdb" in v for v in vols)
+
+    ide_settings = json.loads((REPO_ROOT / "deploy/code-server/settings.json").read_text(encoding="utf-8"))
+    ide_conns = {c["name"]: c for c in ide_settings["sqltools.connections"]}
+    assert ide_conns["eduoss_analyst_pgbouncer (RBAC Non-Superuser)"]["server"] == "sis-pgbouncer"
+    assert ide_conns["eduoss_duckdb_bi (Read-Only Gold/Semantic)"]["duckdbOptions"]["access_mode"] == "READ_ONLY"

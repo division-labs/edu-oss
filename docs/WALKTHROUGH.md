@@ -442,16 +442,17 @@ Review the executive & procurement deliverables in [`07-executive-strategy-and-t
 
 ## Stage 10 — VS Code Pure-OSS Workbench, Zero-Trust Hardening & Verification
 
-### 10.1 VS Code Pure-OSS Analyst Workbench
+### 10.1 VS Code Pure-OSS Analyst Workbench (`Remote - SSH`, VDI & `--profile ide`)
 
-Open the repository in VS Code and install the pure-OSS recommendations in [`.vscode/extensions.json`](../.vscode/extensions.json) (`SQLTools` + PostgreSQL + DuckDB drivers, `bastienboutonnet.vscode-dbt`, `sqlfluff.vscode-sqlfluff` configured with `"sqlfluff.linter.run": "onSave"` targeting `:memory:` `lint` in `profiles.yml`, `Ruff`, `Python`):
-- **Database Explorer:** Query `eduoss_duckdb_bi (Read-Only Gold/Semantic)` or `eduoss_sis_pgbouncer (OLTP)` directly from **SQLTools**.
+Open the repository in VS Code (locally, via **VS Code `Remote - SSH`** from any client OS to the running host, inside a Campus VDI jumpbox, or in browser **`code-server` `--profile ide`** at `https://<host>/ide/`) and install the pure-OSS recommendations in [`.vscode/extensions.json`](../.vscode/extensions.json) (`SQLTools` + PostgreSQL + DuckDB drivers, `bastienboutonnet.vscode-dbt`, `sqlfluff.vscode-sqlfluff` configured with `"sqlfluff.linter.run": "onSave"` targeting `:memory:` `lint` in `profiles.yml`, `Ruff`, `Python`):
+- **Database Explorer (Zero `BYPASSRLS` Defaults):** Query `eduoss_duckdb_bi (Read-Only Gold/Semantic)` (`access_mode: READ_ONLY` on `university_lakehouse_bi.duckdb`), `eduoss_analyst_pgbouncer (RBAC Non-Superuser)` (`ir_analyst_user` over PgBouncer `:6432` with `NOBYPASSRLS`; provision named analysts via [`01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql`](../01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql)), or `eduoss_sis_dean_eng (RLS Scoped)` directly from **SQLTools** with zero local PII stored on client laptops.
 - **5 Governed SQL Snippets ([`.vscode/eduoss.code-snippets`](../.vscode/eduoss.code-snippets)):** Type `ir-census-hc`, `ir-ftft-retention`, `ir-dfw-bottlenecks`, `ir-net-tuition`, or `ir-census-control` in any `.sql` file.
 - **6 Built-in Tasks ([`.vscode/tasks.json`](../.vscode/tasks.json)):** Run `edu-oss: dbt build`, `Refresh Superset BI Snapshot & Dashboard`, `Sync OpenMetadata Governance`, `Run Phase 6 SLDS + SEM + Accreditation`, `Start EduAI (:8502)`, or `Run All Lint & Pytest Guardrails` from **Terminal → Run Task**.
 
-### 10.2 Zero-Trust Campus Reverse Proxy & Full Verification Suite
+### 10.2 Zero-Trust Campus Reverse Proxy, Encrypted Backups & Full Verification Suite
 
-- **Campus IdP Reverse-Proxy Template:** Before exposing any service beyond `localhost`, place [`docs/Caddyfile.example`](./Caddyfile.example) (or your campus OIDC/SAML proxy) in front of `:8088`, `:8502`, `:8089`, `:8585`, and `:3000` to strip untrusted client `X-Eduoss-Role` headers and inject verified IdP claims.
+- **Campus IdP Reverse-Proxy & Browser IDE:** Use [`deploy/Caddyfile`](../deploy/Caddyfile) + `oauth2-proxy` in [`deploy/docker-compose.prod.yml`](../deploy/docker-compose.prod.yml) (`make prod-up`) to protect `/eduai/*`, `/dagster/*`, `/superset/*`, `/helpdesk/*`, `/governance/*`, and optional `/ide/*` (`--profile ide`) while stripping spoofed `X-Eduoss-Role` headers.
+- **Encrypted Backups & Non-Destructive Restore Drill:** `offen/docker-volume-backup` pauses stateful volumes cleanly (`stop-during-backup=true`), GPG-encrypts archives, and uploads to versioned MinIO `lakehouse-backups`; run `make restore-drill` (`scripts/restore_drill.sh`) to verify `pg_isready`, `dbt build`, and RPO/RTO metrics non-destructively.
 - **GitHub Actions CI ([`.github/workflows/dbt_ci.yml`](../.github/workflows/dbt_ci.yml)):** Runs `ruff`, `sqlfluff`, deterministic `--scale ci` Postgres/MinIO seeding, `dlt`, unified `dbt build`, Phase 6 SLDS/SEM/Accreditation pipelines, and `pytest` on every push and pull request.
 - **Run Full Local Verification:**
   ```bash

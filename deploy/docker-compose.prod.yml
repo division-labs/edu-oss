@@ -110,6 +110,8 @@ services:
       MAX_CLIENT_CONN: 200
       DEFAULT_POOL_SIZE: 25
       AUTH_TYPE: scram-sha-256
+      AUTH_USER: ${SIS_POSTGRES_USER:-sis_admin}
+      AUTH_QUERY: "SELECT usename, passwd FROM pg_shadow WHERE usename=$1"
       ADMIN_USERS: ${SIS_POSTGRES_USER:-sis_admin}
       IGNORE_STARTUP_PARAMETERS: extra_float_digits
       SERVER_TLS_SSLMODE: ${PGBOUNCER_SERVER_TLS_SSLMODE:-prefer}
@@ -650,6 +652,33 @@ services:
     networks:
       - eduoss_internal
 
+  code-server:
+    image: codercom/code-server@sha256:b38b1610d4571f3d63ef45ee6382ec5737fc333224f3e2e5a10e53bcead028ea
+    profiles: ["ide"]
+    restart: unless-stopped
+    logging: *default_logging
+    user: "1000:1000"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        for ext in mtxr.sqltools mtxr.sqltools-driver-pg Evidence.sqltools-duckdb-driver bastienboutonnet.vscode-dbt sqlfluff.vscode-sqlfluff charliermarsh.ruff ms-python.python; do
+          code-server --list-extensions | grep -qi "^$$ext$$" || code-server --install-extension "$$ext" || true;
+        done;
+        exec code-server --auth none --bind-addr 0.0.0.0:8080 /home/coder/workspace
+    volumes:
+      - ../02-elt-and-orchestration/university_analytics:/home/coder/workspace/university_analytics:ro
+      - ../data/university_lakehouse_bi.duckdb:/app/data/university_lakehouse_bi.duckdb:ro
+      - ./code-server/settings.json:/home/coder/.local/share/code-server/User/settings.json:ro
+      - code_server_scratch:/home/coder/workspace/scratch:rw
+      - code_server_data:/home/coder/.local/share/code-server
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/healthz >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - eduoss_internal
+
 volumes:
   sis_postgres_data:
   minio_data:
@@ -664,6 +693,8 @@ volumes:
   caddy_data:
   caddy_config:
   superset_home:
+  code_server_data:
+  code_server_scratch:
 
 networks:
   eduoss_internal:

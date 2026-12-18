@@ -16,13 +16,16 @@
             }
         },
         {
-            "name": "eduoss_sis_pgbouncer (OLTP)",
+            "name": "eduoss_analyst_pgbouncer (RBAC Non-Superuser)",
             "driver": "PostgreSQL",
             "server": "127.0.0.1",
             "port": 6432,
             "database": "sis_oltp",
-            "username": "sis_admin",
-            "askForPassword": true
+            "username": "ir_analyst_user",
+            "askForPassword": true,
+            "pgOptions": {
+                "sslmode": "prefer"
+            }
         },
         {
             "name": "eduoss_sis_dean_eng (RLS Scoped)",
@@ -31,7 +34,10 @@
             "port": 6432,
             "database": "sis_oltp",
             "username": "dean_eng_user",
-            "askForPassword": true
+            "askForPassword": true,
+            "pgOptions": {
+                "sslmode": "prefer"
+            }
         }
     ]
 }
