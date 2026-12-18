@@ -2,7 +2,7 @@
   "recommendations": [
     "mtxr.sqltools",
     "mtxr.sqltools-driver-pg",
-    "Evidence.sqltools-duckdb-driver",
+    "MaksimPeterburgskiy.duckdb-for-sqltools",
     "bastienboutonnet.vscode-dbt",
     "sqlfluff.vscode-sqlfluff",
     "charliermarsh.ruff",

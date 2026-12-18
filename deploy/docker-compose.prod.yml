@@ -661,7 +661,7 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - >
-        for ext in mtxr.sqltools mtxr.sqltools-driver-pg Evidence.sqltools-duckdb-driver bastienboutonnet.vscode-dbt sqlfluff.vscode-sqlfluff charliermarsh.ruff ms-python.python; do
+        for ext in mtxr.sqltools mtxr.sqltools-driver-pg MaksimPeterburgskiy.duckdb-for-sqltools bastienboutonnet.vscode-dbt sqlfluff.vscode-sqlfluff charliermarsh.ruff ms-python.python; do
           code-server --list-extensions | grep -qi "^$$ext$$" || code-server --install-extension "$$ext" || true;
         done;
         exec code-server --auth none --bind-addr 0.0.0.0:8080 /home/coder/workspace

@@ -138,11 +138,11 @@ make smoke-test
 Analysts keep **zero campus databases or `L3`/`L4` student PII on personal laptops** by running VS Code against the host server / analytics VM via one of three standard workflows:
 
 1. **VS Code `Remote - SSH` (Any POSIX / Windows / macOS Client → Running Host):**
-   - Enable OpenSSH server on the host running `edu-oss` (`make start` or `make quickstart-full`) over your campus LAN or VPN.
+   - Enable OpenSSH server on the host running `edu-oss` (`make start` or `make quickstart-full`) over your campus LAN or VPN, and ensure **Node.js ≥ 22 LTS** is installed on that host (required by SQLTools' `@duckdb/node-api` driver via `"sqltools.useNodeRuntime": true`).
    - From your client laptop's VS Code, install **Remote - SSH** (`ms-vscode-remote.remote-ssh`), connect to `<user>@<analytics-host>`, and open the `EduOSS` folder on the host.
-   - Install the workspace-recommended extensions in [`.vscode/extensions.json`](../.vscode/extensions.json) on the remote host (`mtxr.sqltools`, `mtxr.sqltools-driver-pg`, `Evidence.sqltools-duckdb-driver`).
+   - Install the workspace-recommended extensions in [`.vscode/extensions.json`](../.vscode/extensions.json) on the remote host (`mtxr.sqltools`, `mtxr.sqltools-driver-pg`, `MaksimPeterburgskiy.duckdb-for-sqltools`).
    - Query concurrently with zero DuckDB file-lock conflicts and zero `BYPASSRLS` defaults via [`.vscode/settings.json`](../.vscode/settings.json):
-     - **`eduoss_duckdb_bi (Read-Only Gold/Semantic)`** — opens `${workspaceFolder}/data/university_lakehouse_bi.duckdb` in `READ_ONLY` mode (`L1_Public`/`L2_Internal` Gold/Semantic tables).
+     - **`eduoss_duckdb_bi (Read-Only Gold/Semantic)`** — opens `./data/university_lakehouse_bi.duckdb` in `Read Only` mode (`L1_Public`/`L2_Internal` Gold/Semantic tables).
      - **`eduoss_analyst_pgbouncer (RBAC Non-Superuser)`** — connects on `127.0.0.1:6432` (PgBouncer on the host) as `ir_analyst_user` (`test_analyst_pw` in `dev`; provision individual logins via [`01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql`](../01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql) + `deploy/pgbouncer/generate_userlist.py`).
      - **`eduoss_sis_dean_eng (RLS Scoped)`** — connects as `dean_eng_user` (`test_eng_pw` in `dev`) to verify college-level PostgreSQL Row-Level Security.
 

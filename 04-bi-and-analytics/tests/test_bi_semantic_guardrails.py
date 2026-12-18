@@ -1098,7 +1098,7 @@ def test_vscode_sql_hardening_and_code_server_ide_profile() -> None:
     # 1. Local .vscode/settings.json never defaults to SUPERUSER sis_admin and keeps DuckDB READ_ONLY
     vscode_cfg = json.loads((REPO_ROOT / ".vscode/settings.json").read_text(encoding="utf-8"))
     conns = {c["name"]: c for c in vscode_cfg["sqltools.connections"]}
-    assert conns["eduoss_duckdb_bi (Read-Only Gold/Semantic)"]["duckdbOptions"]["access_mode"] == "READ_ONLY"
+    assert conns["eduoss_duckdb_bi (Read-Only Gold/Semantic)"]["accessMode"] == "Read Only"
     for c in conns.values():
         assert c.get("username") != "sis_admin", "VS Code workspace must not default to SUPERUSER sis_admin"
     assert conns["eduoss_analyst_pgbouncer (RBAC Non-Superuser)"]["username"] == "ir_analyst_user"
@@ -1117,4 +1117,4 @@ def test_vscode_sql_hardening_and_code_server_ide_profile() -> None:
     ide_settings = json.loads((REPO_ROOT / "deploy/code-server/settings.json").read_text(encoding="utf-8"))
     ide_conns = {c["name"]: c for c in ide_settings["sqltools.connections"]}
     assert ide_conns["eduoss_analyst_pgbouncer (RBAC Non-Superuser)"]["server"] == "sis-pgbouncer"
-    assert ide_conns["eduoss_duckdb_bi (Read-Only Gold/Semantic)"]["duckdbOptions"]["access_mode"] == "READ_ONLY"
+    assert ide_conns["eduoss_duckdb_bi (Read-Only Gold/Semantic)"]["accessMode"] == "Read Only"

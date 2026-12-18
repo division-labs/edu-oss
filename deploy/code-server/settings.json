@@ -1,37 +1,40 @@
 {
   "sqltools.results.limit": 500,
+  "sqltools.useNodeRuntime": true,
   "sqltools.connections": [
     {
       "name": "eduoss_duckdb_bi (Read-Only Gold/Semantic)",
       "driver": "DuckDB",
+      "connectionMethod": "Local File",
       "database": "/app/data/university_lakehouse_bi.duckdb",
-      "connectionMethod": "Open database",
-      "duckdbOptions": {
-        "access_mode": "READ_ONLY"
-      }
+      "accessMode": "Read Only"
     },
     {
       "name": "eduoss_analyst_pgbouncer (RBAC Non-Superuser)",
       "driver": "PostgreSQL",
+      "connectionMethod": "Server and Port",
       "server": "sis-pgbouncer",
       "port": 5432,
       "database": "sis_oltp",
       "username": "ir_analyst_user",
+      "usePassword": "Ask on connect",
       "askForPassword": true,
       "pgOptions": {
-        "sslmode": "prefer"
+        "enableSsl": "Disabled"
       }
     },
     {
       "name": "eduoss_sis_dean_eng (RLS Scoped)",
       "driver": "PostgreSQL",
+      "connectionMethod": "Server and Port",
       "server": "sis-pgbouncer",
       "port": 5432,
       "database": "sis_oltp",
       "username": "dean_eng_user",
+      "usePassword": "Ask on connect",
       "askForPassword": true,
       "pgOptions": {
-        "sslmode": "prefer"
+        "enableSsl": "Disabled"
       }
     }
   ]
