@@ -1071,3 +1071,248 @@ columns:
     description: "OPEID of the subsequent external institution in NSC StudentTracker 3.0."
   degree_title:
     description: "External degree credential title reported by NSC StudentTracker 3.0."
+  alumni_participation_rate_pct:
+    description: "CAE VSE living degree-holding alumni hard-credit donor participation percentage."
+    glossary_terms: ["higher_ed_business_glossary.cae_vse_alumni_participation"]
+  appointed_fte:
+    description: "Sum of faculty HR appointment FTE allocations for IPEDS HR reporting."
+    glossary_terms: ["higher_ed_business_glossary.faculty_workload_delaware"]
+  articulation_efficiency_pct:
+    description: "Share of attempted transfer credits accepted by the receiving institution."
+    glossary_terms: ["higher_ed_business_glossary.transfer_credit_mobility"]
+  asf_sqft:
+    description: "Assignable square footage of an instructional classroom or laboratory."
+    glossary_terms: ["higher_ed_business_glossary.classroom_space_utilization"]
+  avg_hold_balance_owed_usd:
+    description: "Mean unpaid bursar balance owed on active financial registration holds."
+    glossary_terms: ["higher_ed_business_glossary.bursar_hold_persistence"]
+  avg_salary_9mo_equated_suppressed:
+    description: "IPEDS HR 9-month equated faculty salary average, suppressed when faculty_n < 10."
+    glossary_terms: ["higher_ed_business_glossary.faculty_workload_delaware"]
+  avg_section_dfw_rate_pct:
+    description: "Mean DFW percentage across sections taught by faculty in the department."
+    glossary_terms: ["higher_ed_business_glossary.faculty_workload_delaware"]
+  avg_term_gpa:
+    description: "Mean term GPA across students in the hold/risk cohort segment."
+  building_code:
+    description: "Campus facility building identifier."
+    glossary_terms: ["higher_ed_business_glossary.classroom_space_utilization"]
+  building_name:
+    description: "Official campus building name."
+  bursar_bad_debt_writeoff:
+    description: "Uncollectible student receivable amounts written off in the bursar ledger."
+    glossary_terms: ["higher_ed_business_glossary.net_tuition_revenue"]
+  bursar_billed_gross_tuition_fees:
+    description: "Actual gross tuition and fee charges billed in the bursar student ledger."
+    glossary_terms: ["higher_ed_business_glossary.net_tuition_revenue"]
+  bursar_net_tuition_revenue:
+    description: "Actual bursar tuition/fees net of institutional waivers, R2T4 refunds, and unfunded institutional aid."
+    glossary_terms: ["higher_ed_business_glossary.net_tuition_revenue"]
+  bursar_r2t4_refunds:
+    description: "Prorated post-withdrawal tuition refunds credited to student accounts."
+    glossary_terms: ["higher_ed_business_glossary.net_tuition_revenue"]
+  bursar_waivers_discounts:
+    description: "Combined bursar tuition waivers and unfunded institutional aid discounts."
+    glossary_terms: ["higher_ed_business_glossary.institutional_discount_rate"]
+  career_outcomes_rate_pct:
+    description: "NACE First-Destination positive career outcomes percentage among seeking graduates."
+    glossary_terms: ["higher_ed_business_glossary.nace_first_destination_outcomes"]
+  cds_act_25th:
+    description: "CDS Section C9 25th percentile ACT composite among applicants with scores considered."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  cds_act_50th:
+    description: "CDS Section C9 50th percentile ACT composite among applicants with scores considered."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  cds_act_75th:
+    description: "CDS Section C9 75th percentile ACT composite among applicants with scores considered."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  cds_pct_ftft_living_on_campus:
+    description: "CDS Section F1 percentage of FTFT undergraduates living in campus housing."
+    glossary_terms: ["higher_ed_business_glossary.housing_auxiliary_retention"]
+  cds_pct_submitting_act:
+    description: "CDS Section C9 percentage of enrolled FTFT students whose ACT scores were considered."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  cds_pct_submitting_sat:
+    description: "CDS Section C9 percentage of enrolled FTFT students whose SAT scores were considered."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  cds_pct_ug_living_on_campus:
+    description: "CDS Section F1 percentage of all degree-seeking undergraduates living in campus housing."
+    glossary_terms: ["higher_ed_business_glossary.housing_auxiliary_retention"]
+  cds_sat_25th:
+    description: "CDS Section C9 25th percentile SAT superscore among applicants with scores considered."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  cds_sat_50th:
+    description: "CDS Section C9 50th percentile SAT superscore among applicants with scores considered."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  cds_sat_75th:
+    description: "CDS Section C9 75th percentile SAT superscore among applicants with scores considered."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  cds_ug_fte_onethird:
+    description: "CDS Section B undergraduate FTE computed using the standard 1/3 part-time factor."
+    glossary_terms: ["higher_ed_business_glossary.fte_methodologies_reconciled"]
+  credits_applied_to_degree:
+    description: "Accepted transfer credits applied directly to degree requirements."
+    glossary_terms: ["higher_ed_business_glossary.transfer_credit_mobility"]
+  deferred_maintenance_usd:
+    description: "Estimated capital backlog for building repairs and deferred maintenance."
+    glossary_terms: ["higher_ed_business_glossary.classroom_space_utilization"]
+  degree_applicability_pct:
+    description: "Share of accepted transfer credits applied toward degree requirements."
+    glossary_terms: ["higher_ed_business_glossary.transfer_credit_mobility"]
+  facility_condition_index:
+    description: "Building Facility Condition Index (deferred maintenance / replacement value)."
+    glossary_terms: ["higher_ed_business_glossary.classroom_space_utilization"]
+  faculty_n_suppressed:
+    description: "FERPA/HR n < 10 suppressed headcount of faculty in the reporting cell."
+    glossary_terms: ["higher_ed_business_glossary.faculty_workload_delaware"]
+  ft_career_records:
+    description: "Count of full-time student career records at census."
+  fte_budget_capped:
+    description: "Institutional student-side budget FTE (1.0 for FT; PT credits / FT threshold)."
+    glossary_terms: ["higher_ed_business_glossary.fte_methodologies_reconciled"]
+  fte_cds_onethird:
+    description: "CDS 1/3 part-time rule FTE excluding non-degree-seeking students."
+    glossary_terms: ["higher_ed_business_glossary.fte_methodologies_reconciled"]
+  fte_ipeds_e12_annual_contrib:
+    description: "Per-term contribution to IPEDS 12-Month Instructional Activity FTE (SCH / 30 UG or / 24 GR)."
+    glossary_terms: ["higher_ed_business_glossary.fte_methodologies_reconciled"]
+  fte_ipeds_ef:
+    description: "IPEDS Fall Enrollment headcount-factor FTE (FT + PT * NCES sector factor)."
+    glossary_terms: ["higher_ed_business_glossary.fte_methodologies_reconciled"]
+  fte_term_sch_equiv:
+    description: "Uncapped term instructional SCH FTE (attempted credits / 15 UG or / 12 GR)."
+    glossary_terms: ["higher_ed_business_glossary.fte_methodologies_reconciled"]
+  fund_restriction_type:
+    description: "CAE VSE gift restriction classification (UNRESTRICTED, RESTRICTED_ENDOW, RESTRICTED_CURRENT)."
+    glossary_terms: ["higher_ed_business_glossary.cae_vse_alumni_participation"]
+  graduates_n_suppressed:
+    description: "FERPA n < 10 suppressed graduating cohort headcount."
+    glossary_terms: ["higher_ed_business_glossary.nace_first_destination_outcomes"]
+  hall_code:
+    description: "Campus residence hall identifier (or COMMUTER)."
+    glossary_terms: ["higher_ed_business_glossary.housing_auxiliary_retention"]
+  hall_tier:
+    description: "Residence hall facility tier (TRADITIONAL, SUITE, APARTMENT, COMMUTER)."
+  hard_credit_cash_usd:
+    description: "CAE VSE hard-credit cash received excluding soft-credit matches and unpaid pledges."
+    glossary_terms: ["higher_ed_business_glossary.cae_vse_alumni_participation"]
+  hold_category:
+    description: "Operational hold category (FINANCIAL, ADVISING, COMPLIANCE, ACADEMIC, NONE)."
+    glossary_terms: ["higher_ed_business_glossary.bursar_hold_persistence"]
+  hold_type_code:
+    description: "Specific institutional hold code (FIN_BURSAR, ACAD_PROB, ADV_REG, NONE)."
+    glossary_terms: ["higher_ed_business_glossary.bursar_hold_persistence"]
+  in_field_employment_pct:
+    description: "Share of employed graduates working in a field aligned with their academic major."
+    glossary_terms: ["higher_ed_business_glossary.nace_first_destination_outcomes"]
+  institutional_discount_rate_pct:
+    description: "Institutional tuition waivers and unfunded aid divided by gross billed tuition and fees."
+    glossary_terms: ["higher_ed_business_glossary.institutional_discount_rate"]
+  ipeds_functional_class:
+    description: "IPEDS Finance functional revenue or expense classification."
+    glossary_terms: ["higher_ed_business_glossary.net_tuition_revenue"]
+  ipeds_hr_category:
+    description: "IPEDS Human Resources primary occupational category (INSTRUCTION, RESEARCH, PUBLIC_SERVICE)."
+    glossary_terms: ["higher_ed_business_glossary.faculty_workload_delaware"]
+  is_adjunct:
+    description: "Boolean flag distinguishing adjunct/contingent faculty from regular full-time appointments."
+  is_general_purpose_classroom:
+    description: "Boolean flag distinguishing centrally schedulable classrooms from dedicated labs/studios."
+    glossary_terms: ["higher_ed_business_glossary.classroom_space_utilization"]
+  is_on_campus_resident:
+    description: "Boolean flag indicating active census-day campus residence hall occupancy."
+    glossary_terms: ["higher_ed_business_glossary.housing_auxiliary_retention"]
+  is_revenue:
+    description: "Boolean flag distinguishing GL revenue lines from functional expense lines."
+  knowledge_rate_pct:
+    description: "NACE First-Destination survey + clearinghouse knowledge rate percentage."
+    glossary_terms: ["higher_ed_business_glossary.nace_first_destination_outcomes"]
+  known_outcomes_n_suppressed:
+    description: "FERPA n < 10 suppressed count of graduates with verified post-graduation outcomes."
+    glossary_terms: ["higher_ed_business_glossary.nace_first_destination_outcomes"]
+  median_starting_salary_usd_suppressed:
+    description: "Median full-time starting salary in USD, suppressed when salary_n < 10."
+    glossary_terms: ["higher_ed_business_glossary.nace_first_destination_outcomes"]
+  net_housing_revenue_usd:
+    description: "Net billed campus housing revenue after prorated move-out credits."
+    glossary_terms: ["higher_ed_business_glossary.housing_auxiliary_retention"]
+  net_meal_revenue_usd:
+    description: "Billed campus dining meal plan revenue."
+    glossary_terms: ["higher_ed_business_glossary.housing_auxiliary_retention"]
+  new_pledge_commitments_usd:
+    description: "New multi-year donor pledge commitments tracked separately from cash received."
+    glossary_terms: ["higher_ed_business_glossary.cae_vse_alumni_participation"]
+  next_term_persistence_pct:
+    description: "Share of enrolled students persisting into the next major term (NULL when suppressed)."
+    glossary_terms: ["higher_ed_business_glossary.bursar_hold_persistence"]
+  occupancy_pct:
+    description: "Residence hall occupancy percentage against operational bed capacity."
+    glossary_terms: ["higher_ed_business_glossary.housing_auxiliary_retention"]
+  operational_bed_capacity:
+    description: "Residence hall design beds minus offline renovation/maintenance beds."
+    glossary_terms: ["higher_ed_business_glossary.housing_auxiliary_retention"]
+  pct_adjunct:
+    description: "Percentage of department teaching faculty holding adjunct appointments (NULL when suppressed)."
+    glossary_terms: ["higher_ed_business_glossary.faculty_workload_delaware"]
+  pct_tenured_or_tt:
+    description: "Percentage of department teaching faculty holding tenured or tenure-track appointments."
+    glossary_terms: ["higher_ed_business_glossary.faculty_workload_delaware"]
+  persisted_n_suppressed:
+    description: "FERPA n < 10 suppressed count of students persisting to the next major term."
+    glossary_terms: ["higher_ed_business_glossary.bursar_hold_persistence"]
+  prime_time_share_pct:
+    description: "Percentage of weekly room hours scheduled during peak prime-time hours (10:00-14:00)."
+    glossary_terms: ["higher_ed_business_glossary.classroom_space_utilization"]
+  pt_career_records:
+    description: "Count of part-time student career records at census."
+  room_id:
+    description: "Unique building-room facility identifier."
+    glossary_terms: ["higher_ed_business_glossary.classroom_space_utilization"]
+  room_type_code:
+    description: "Classroom space classification (LECTURE, SEMINAR, LAB, AUDITORIUM, STUDIO)."
+    glossary_terms: ["higher_ed_business_glossary.classroom_space_utilization"]
+  room_utilization_pct_40h:
+    description: "Weekly room hours expressed as a percentage of a standard 40-hour instructional week."
+    glossary_terms: ["higher_ed_business_glossary.classroom_space_utilization"]
+  sch_per_workload_fte:
+    description: "Delaware Cost Study Student Credit Hours delivered per assigned instructional workload FTE."
+    glossary_terms: ["higher_ed_business_glossary.faculty_workload_delaware"]
+  scheduled_section_slots:
+    description: "Count of cross-list deduplicated section meeting slots scheduled in the room."
+    glossary_terms: ["higher_ed_business_glossary.classroom_space_utilization"]
+  seat_capacity:
+    description: "Room station/seat capacity."
+    glossary_terms: ["higher_ed_business_glossary.classroom_space_utilization"]
+  seat_fill_rate_pct:
+    description: "Average ratio of enrolled headcount to room seat capacity across scheduled slots."
+    glossary_terms: ["higher_ed_business_glossary.classroom_space_utilization"]
+  student_n_suppressed:
+    description: "FERPA n < 10 suppressed student headcount in the reporting cell."
+    glossary_terms: ["higher_ed_business_glossary.small_cell_suppression"]
+  total_amount_usd:
+    description: "Aggregated IPEDS Finance GL dollar amount by fiscal year, campus, fund, and functional class."
+    glossary_terms: ["higher_ed_business_glossary.net_tuition_revenue"]
+  total_attributed_sch:
+    description: "Total Student Credit Hours attributed across instructors by responsibility_pct."
+    glossary_terms: ["higher_ed_business_glossary.faculty_workload_delaware"]
+  total_credits_accepted:
+    description: "Total incoming transfer/prior-learning credits accepted."
+    glossary_terms: ["higher_ed_business_glossary.transfer_credit_mobility"]
+  total_credits_attempted:
+    description: "Total incoming transfer/prior-learning credits presented for evaluation."
+    glossary_terms: ["higher_ed_business_glossary.transfer_credit_mobility"]
+  total_fte_eligible_credits:
+    description: "Attempted credits excluding non-credit Audit (AU) hours used in FTE calculations."
+    glossary_terms: ["higher_ed_business_glossary.fte_methodologies_reconciled"]
+  total_section_workload_fte:
+    description: "Sum of assigned section instructional workload FTE."
+    glossary_terms: ["higher_ed_business_glossary.faculty_workload_delaware"]
+  vse_alumni_donors:
+    description: "Distinct living, degree-holding alumni making hard-credit gifts in the fiscal year."
+    glossary_terms: ["higher_ed_business_glossary.cae_vse_alumni_participation"]
+  vse_alumni_solicitable_base:
+    description: "CAE VSE denominator of living, degree-holding alumni constituents."
+    glossary_terms: ["higher_ed_business_glossary.cae_vse_alumni_participation"]
+  weekly_room_hours:
+    description: "Cross-list deduplicated weekly instructional hours scheduled in the room."
+    glossary_terms: ["higher_ed_business_glossary.classroom_space_utilization"]

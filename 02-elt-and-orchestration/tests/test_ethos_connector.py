@@ -144,6 +144,14 @@ def test_ethos_connector_banner_colleague_parity_and_dbt_staging(
     )
     dbt_bin = shutil.which("dbt", path=str(Path(sys.executable).parent)) or "dbt"
     vars_json = json.dumps({"source_mode": "campus", "source_erp": "ethos", "ingestion_tier": 3})
+    seed_proc = subprocess.run(
+        [dbt_bin, "seed", "--profiles-dir", str(profiles_dir), "--select", "seed_charge_codes", "--vars", vars_json],
+        cwd=str(DBT_DIR),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert seed_proc.returncode == 0, f"dbt seed failed:\n{seed_proc.stdout}\n{seed_proc.stderr}"
     proc = subprocess.run(
         [
             dbt_bin,
@@ -151,16 +159,13 @@ def test_ethos_connector_banner_colleague_parity_and_dbt_staging(
             "--profiles-dir",
             str(profiles_dir),
             "--select",
-            "+stg_sis__students",
-            "+stg_sis__careers",
-            "+stg_sis__term_records",
-            "+stg_sis__program_plan_stack",
-            "+stg_sis__enrollments",
-            "+stg_sis__completions",
-            "+stg_sis__admissions",
-            "+stg_sis__financial_aid",
-            "ethos__sis_faculty_appointments",
-            "ethos__sis_transfer_credits",
+            "models/adapters/ethos",
+            "models/staging/stg_sis__*",
+            "stg_finance__gl_transactions",
+            "stg_space__section_meetings",
+            "stg_housing__assignments",
+            "stg_advancement__giving",
+            "stg_outcomes__alumni",
             "--vars",
             vars_json,
         ],
@@ -203,13 +208,13 @@ def test_ethos_connector_banner_colleague_parity_and_dbt_staging(
         ).fetchall()
         assert aid == [("PELL25", True, 7395.0, 1500)]
 
-        fac_cnt = con.execute(
-            "SELECT COUNT(*) FROM main_raw_ethos_adapter.ethos__sis_faculty_appointments;"
-        ).fetchone()[0]
-        trn_cnt = con.execute(
-            "SELECT COUNT(*) FROM main_raw_ethos_adapter.ethos__sis_transfer_credits;"
-        ).fetchone()[0]
-        assert fac_cnt == 1
-        assert trn_cnt == 1
+        assert con.execute("SELECT COUNT(*) FROM main_silver_staging.stg_sis__faculty_appointments;").fetchone()[0] == 1
+        assert con.execute("SELECT COUNT(*) FROM main_silver_staging.stg_sis__transfer_credits;").fetchone()[0] == 1
+        assert con.execute("SELECT COUNT(*) FROM main_silver_staging.stg_sis__student_holds;").fetchone()[0] == 1
+        assert con.execute("SELECT COUNT(*) FROM main_silver_staging.stg_sis__student_charges;").fetchone()[0] == 1
+        assert con.execute("SELECT COUNT(*) FROM main_silver_staging.stg_sis__student_payments;").fetchone()[0] == 1
+        assert con.execute("SELECT COUNT(*) FROM main_silver_staging.stg_space__section_meetings;").fetchone()[0] == 1
+        assert con.execute("SELECT COUNT(*) FROM main_silver_staging.stg_housing__assignments;").fetchone()[0] == 1
+        assert con.execute("SELECT COUNT(*) FROM main_silver_staging.stg_advancement__giving;").fetchone()[0] == 1
     finally:
         con.close()

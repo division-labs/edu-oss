@@ -47,10 +47,36 @@ def test_deans_blocked_from_financial_aid() -> None:
     for user, pw in [("dean_eng_user", "test_eng_pw"), ("dean_arts_user", "test_arts_pw")]:
         conn = connect_as(user, pw)
         try:
+            for tbl in (
+                "sis_financial_aid_awards",
+                "sis_student_charges",
+                "gl_finance_transactions",
+                "adv_constituents",
+                "adv_gifts_pledges",
+            ):
+                with conn.cursor() as cur, pytest.raises(psycopg2.errors.InsufficientPrivilege):
+                    cur.execute(f"SELECT COUNT(*) FROM {tbl};")
+                conn.rollback()
             with conn.cursor() as cur, pytest.raises(psycopg2.errors.InsufficientPrivilege):
-                cur.execute("SELECT COUNT(*) FROM sis_financial_aid_awards;")
+                cur.execute("SELECT salary_base_annual FROM sis_faculty_appointments;")
+            conn.rollback()
         finally:
             conn.close()
+
+
+def test_deans_see_only_own_college_faculty_and_holds() -> None:
+    eng_conn = connect_as("dean_eng_user", "test_eng_pw")
+    arts_conn = connect_as("dean_arts_user", "test_arts_pw")
+    try:
+        with eng_conn.cursor() as cur:
+            cur.execute("SELECT DISTINCT primary_college_code FROM sis_faculty_appointments;")
+            assert {row[0] for row in cur.fetchall()} == {"ENG"}
+        with arts_conn.cursor() as cur:
+            cur.execute("SELECT DISTINCT primary_college_code FROM sis_faculty_appointments;")
+            assert {row[0] for row in cur.fetchall()} == {"ARTS"}
+    finally:
+        eng_conn.close()
+        arts_conn.close()
 
 
 def test_finaid_analyst_and_ir_admin_access() -> None:

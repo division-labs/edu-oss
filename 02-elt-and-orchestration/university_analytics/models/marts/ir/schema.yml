@@ -174,6 +174,18 @@ models:
         description: "Donor-funded RESTRICTED_ENDOW scholarship offset tracked separately from unfunded tuition discount."
       - name: net_tuition_revenue
         description: "Gross tuition/fees minus unfunded institutional aid & waivers (UNRESTRICTED_OP); excludes donor-funded endowed offsets."
+      - name: bursar_billed_gross_tuition_fees
+        description: "Actual gross tuition and fee charges billed in the bursar student ledger."
+      - name: bursar_waivers_discounts
+        description: "Combined bursar tuition waivers and unfunded institutional aid discounts."
+      - name: bursar_r2t4_refunds
+        description: "Prorated post-withdrawal tuition refunds credited to student accounts."
+      - name: bursar_net_tuition_revenue
+        description: "Actual bursar tuition/fees net of institutional waivers, R2T4 refunds, and unfunded institutional aid."
+      - name: institutional_discount_rate_pct
+        description: "Institutional tuition waivers and unfunded aid divided by gross billed tuition and fees."
+      - name: bursar_bad_debt_writeoff
+        description: "Uncollectible student receivable amounts written off in the bursar ledger."
 
   - name: fct_survey_frame
     meta:
@@ -226,3 +238,263 @@ models:
         description: "American Association for Public Opinion Research (AAPOR) standard survey disposition code (e.g., I=Complete, R=Refusal, NC=Non-Contact)."
       - name: poststrat_weight
         description: "Survey post-stratification calibration weight aligning respondents to campus census demographics."
+
+  - name: mart_fte_reconciliation
+    meta:
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L1_Public
+      domain_owner: IR_Director
+      accreditation_standards: ["IPEDS_EF", "IPEDS_E12", "CDS_B"]
+    description: "Reconciles Headcount, IPEDS Fall FTE, CDS 1/3 FTE, Budget Capped FTE, Term SCH FTE, and IPEDS E12 annual FTE side-by-side."
+    columns:
+      - name: academic_year
+        description: "Four-digit academic year integer."
+      - name: term_code
+        description: "Authoritative 5-character academic term key."
+      - name: career_code
+        description: "Academic career level (UG, GR, PB, LAW, MED, ND)."
+      - name: student_campus_code
+        description: "Student home/degree-granting campus code."
+      - name: unduplicated_headcount
+        description: "Unduplicated census headcount of distinct canonical_person_id."
+      - name: ft_career_records
+        description: "Count of full-time student career records at census."
+      - name: pt_career_records
+        description: "Count of part-time student career records at census."
+      - name: total_fte_eligible_credits
+        description: "Attempted credits excluding Audit (AU) hours."
+      - name: fte_ipeds_ef
+        description: "IPEDS Fall Enrollment headcount-factor FTE."
+      - name: fte_cds_onethird
+        description: "CDS 1/3 part-time rule FTE excluding ND students."
+      - name: fte_budget_capped
+        description: "Institutional student budget FTE (FT capped at 1.0)."
+      - name: fte_term_sch_equiv
+        description: "Uncapped term SCH FTE (credits / 15 UG or / 12 GR)."
+      - name: fte_ipeds_e12_annual_contrib
+        description: "Per-term contribution to IPEDS 12-Month Instructional Activity FTE."
+
+  - name: mart_faculty_workload
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      domain_owner: Provost_Academic_Affairs
+      accreditation_standards: ["HLC_3C", "DELAWARE_COST"]
+    description: "Delaware Cost Study instructional workload mart (SCH/FTE, tenured/TT vs adjunct share, and DFW rates by dept, with n < 10 suppression)."
+    columns:
+      - name: term_code
+        description: "Authoritative 5-character academic term key."
+      - name: college_code
+        description: "Academic college delivering instruction."
+      - name: dept_code
+        description: "Academic department delivering instruction."
+      - name: total_section_workload_fte
+        description: "Sum of assigned section instructional workload FTE."
+      - name: total_attributed_sch
+        description: "Total Student Credit Hours attributed across instructors by responsibility_pct."
+      - name: avg_section_dfw_rate_pct
+        description: "Mean DFW percentage across sections taught by faculty in the department."
+      - name: faculty_n_suppressed
+        description: "FERPA/HR n < 10 suppressed headcount of teaching faculty."
+      - name: suppression_status
+        description: "Small-cell masking status ('VISIBLE' or 'PRIMARY_SUPPRESSED')."
+      - name: sch_per_workload_fte
+        description: "Delaware Cost Study SCH delivered per workload FTE."
+      - name: pct_tenured_or_tt
+        description: "Percentage of department faculty holding tenured or tenure-track appointments (NULL when suppressed)."
+      - name: pct_adjunct
+        description: "Percentage of department faculty holding adjunct appointments (NULL when suppressed)."
+
+  - name: mart_transfer_articulation
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      domain_owner: University_Registrar
+      accreditation_standards: ["HLC_4B"]
+    description: "Transfer credit mobility mart tracking attempted vs accepted credits and degree applicability by feeder CEEB (n < 10 suppressed)."
+    columns:
+      - name: applied_term_code
+        description: "Term code in which transfer credits were posted."
+      - name: credit_source_type_code
+        description: "Transfer credit source (TRNS, AP, IB, CLEP, MIL, PLAR)."
+      - name: source_institution_ceeb
+        description: "CEEB/OPEID code of the sending institution or agency."
+      - name: student_n_suppressed
+        description: "FERPA n < 10 suppressed student headcount in the transfer cell."
+      - name: suppression_status
+        description: "Small-cell masking status."
+      - name: total_credits_attempted
+        description: "Total external credits presented for articulation."
+      - name: total_credits_accepted
+        description: "Total credits accepted by the institution."
+      - name: credits_applied_to_degree
+        description: "Accepted credits applied toward degree requirements."
+      - name: articulation_efficiency_pct
+        description: "Percentage of attempted transfer credits accepted."
+      - name: degree_applicability_pct
+        description: "Percentage of accepted transfer credits applied to degree."
+
+  - name: mart_student_risk_holds
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      domain_owner: Provost_Academic_Affairs
+      accreditation_standards: ["HLC_4C"]
+    description: "Student persistence impact of registration-blocking bursar and academic holds (n < 10 suppressed)."
+    columns:
+      - name: term_code
+        description: "Authoritative 5-character academic term key."
+      - name: college_code
+        description: "Academic college of the student."
+      - name: hold_type_code
+        description: "Registration-blocking hold type (FIN_BURSAR, ACAD_PROB, NONE)."
+      - name: hold_category
+        description: "Functional hold category (FINANCIAL, ACADEMIC, NONE)."
+      - name: is_pell_eligible
+        description: "Term-level Pell Grant eligibility indicator."
+      - name: avg_hold_balance_owed_usd
+        description: "Mean past-due bursar balance owed across students with financial holds."
+      - name: avg_term_gpa
+        description: "Mean term GPA for students in the hold segment."
+      - name: student_n_suppressed
+        description: "FERPA n < 10 suppressed student headcount."
+      - name: persisted_n_suppressed
+        description: "FERPA n < 10 suppressed count persisting to next major term."
+      - name: suppression_status
+        description: "Small-cell masking status."
+      - name: next_term_persistence_pct
+        description: "Persistence percentage into the subsequent major term (NULL when suppressed)."
+
+  - name: mart_space_utilization
+    meta:
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L1_Public
+      domain_owner: CFO_Budget
+      accreditation_standards: ["HLC_5B"]
+    description: "Cross-list deduplicated classroom utilization (Weekly Room Hours, seat fill %, prime-time density) and deferred maintenance FCI."
+    columns:
+      - name: term_code
+        description: "Authoritative 5-character academic term key."
+      - name: campus_code
+        description: "Campus code where the facility sits."
+      - name: building_code
+        description: "Campus facility building identifier."
+      - name: building_name
+        description: "Official campus building name."
+      - name: room_id
+        description: "Unique building-room identifier."
+      - name: room_type_code
+        description: "Classroom space classification (LECTURE, SEMINAR, LAB, AUDITORIUM, STUDIO)."
+      - name: seat_capacity
+        description: "Room station/seat capacity."
+      - name: asf_sqft
+        description: "Room assignable square footage."
+      - name: is_general_purpose_classroom
+        description: "Boolean distinguishing centrally schedulable classrooms from dedicated labs."
+      - name: facility_condition_index
+        description: "Building Facility Condition Index."
+      - name: deferred_maintenance_usd
+        description: "Estimated building deferred maintenance backlog in USD."
+      - name: scheduled_section_slots
+        description: "Cross-list deduplicated count of scheduled meeting slots in the room."
+      - name: weekly_room_hours
+        description: "Cross-list deduplicated weekly scheduled instructional hours."
+      - name: room_utilization_pct_40h
+        description: "Weekly room hours as a percentage of a standard 40-hour instructional week."
+      - name: prime_time_share_pct
+        description: "Percentage of weekly room hours scheduled during peak prime-time hours (10:00-14:00)."
+      - name: seat_fill_rate_pct
+        description: "Mean enrolled-to-capacity ratio across scheduled slots."
+
+  - name: mart_housing_auxiliary
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      domain_owner: CFO_Budget
+      accreditation_standards: ["CDS_F1", "HLC_5A"]
+    description: "Residence hall operational occupancy, auxiliary housing/meal revenue, and stratified on-campus vs commuter persistence (n < 10 suppressed)."
+    columns:
+      - name: term_code
+        description: "Authoritative 5-character academic term key."
+      - name: student_campus_code
+        description: "Student home/degree-granting campus code."
+      - name: hall_code
+        description: "Residence hall identifier (or COMMUTER)."
+      - name: hall_tier
+        description: "Residence hall facility tier (TRADITIONAL, SUITE, APARTMENT, COMMUTER)."
+      - name: operational_bed_capacity
+        description: "Design beds minus offline maintenance beds."
+      - name: is_on_campus_resident
+        description: "Boolean flag indicating active census-day campus housing residency."
+      - name: is_pell_eligible
+        description: "Term-level Pell Grant eligibility indicator."
+      - name: net_housing_revenue_usd
+        description: "Net billed campus housing revenue after prorated move-out credits."
+      - name: net_meal_revenue_usd
+        description: "Billed campus dining meal plan revenue."
+      - name: student_n_suppressed
+        description: "FERPA n < 10 suppressed student headcount."
+      - name: persisted_n_suppressed
+        description: "FERPA n < 10 suppressed count persisting to next major term."
+      - name: suppression_status
+        description: "Small-cell masking status."
+      - name: occupancy_pct
+        description: "Residence hall occupancy percentage against operational beds."
+      - name: next_term_persistence_pct
+        description: "Next-term persistence percentage (NULL when suppressed)."
+
+  - name: mart_advancement_vse
+    meta:
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L1_Public
+      domain_owner: CFO_Budget
+      accreditation_standards: ["CAE_VSE"]
+    description: "CAE Voluntary Support of Education (VSE) alumni participation rate, hard-credit cash giving, and new pledge commitments."
+    columns:
+      - name: fiscal_year
+        description: "July-June institutional fiscal year integer."
+      - name: primary_college_code
+        description: "Primary academic college affiliation of the donor."
+      - name: fund_restriction_type
+        description: "Gift restriction classification (UNRESTRICTED, RESTRICTED_ENDOW, RESTRICTED_CURRENT)."
+      - name: vse_alumni_solicitable_base
+        description: "Living, degree-holding alumni denominator for VSE participation rate."
+      - name: vse_alumni_donors
+        description: "Distinct living, degree-holding alumni making hard-credit gifts in the fiscal year."
+      - name: hard_credit_cash_usd
+        description: "Hard-credit cash received excluding soft-credit matches and unpaid pledges."
+      - name: new_pledge_commitments_usd
+        description: "New multi-year pledge commitments recorded separately from cash received."
+      - name: alumni_participation_rate_pct
+        description: "CAE VSE alumni donor participation percentage."
+
+  - name: mart_career_outcomes
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      domain_owner: IR_Director
+      accreditation_standards: ["NACE_FDS", "HLC_4C"]
+    description: "NACE First-Destination 6-month knowledge rate, career outcomes rate, in-field placement, and n < 10 suppressed median FT salary by CIP."
+    columns:
+      - name: award_term_code
+        description: "Degree conferral term code."
+      - name: college_code
+        description: "Academic college awarding the degree."
+      - name: plan_code
+        description: "Academic major/plan code."
+      - name: cip_code_6
+        description: "6-digit NCES CIP code."
+      - name: graduates_n_suppressed
+        description: "FERPA n < 10 suppressed graduating cohort headcount."
+      - name: known_outcomes_n_suppressed
+        description: "FERPA n < 10 suppressed count of graduates with verified outcomes."
+      - name: suppression_status
+        description: "Small-cell masking status."
+      - name: knowledge_rate_pct
+        description: "NACE knowledge rate percentage (known outcomes / graduates)."
+      - name: career_outcomes_rate_pct
+        description: "NACE career outcomes rate excluding graduates not seeking employment."
+      - name: in_field_employment_pct
+        description: "Percentage of employed graduates working in their academic field."
+      - name: median_starting_salary_usd_suppressed
+        description: "Median full-time starting salary in USD, suppressed when salary_n < 10."

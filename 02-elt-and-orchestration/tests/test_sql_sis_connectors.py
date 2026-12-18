@@ -417,9 +417,15 @@ def test_banner_dbt_adapters_build_through_staging_with_zero_errors(
             "--profiles-dir",
             str(profiles_dir),
             "--select",
-            "models/adapters/banner",
-            "models/staging/stg_sis__*",
-            "dim_academic_calendar",
+            "+stg_sis__students",
+            "+stg_sis__careers",
+            "+stg_sis__term_records",
+            "+stg_sis__program_plan_stack",
+            "+stg_sis__enrollments",
+            "+stg_sis__completions",
+            "+stg_sis__admissions",
+            "+stg_sis__financial_aid",
+            "+dim_academic_calendar",
             "--vars",
             dbt_vars,
         ],
@@ -671,3 +677,131 @@ def test_intraday_schedule_uses_lightweight_bi_refresh_job() -> None:
     assert "bi_duckdb_snapshot" in selected
     assert "phase6_statutory_and_sem_exports" not in selected
     assert "openmetadata_governance_sync" not in selected
+
+
+def test_banner_tbbdetc_ssrmeet_and_slbrdef_adapters(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify Banner 9 TBBDETC C/P sign split, SSRMEET weekday flags, and SLBRDEF effective dating."""
+    monkeypatch.setenv("DLT_DATA_DIR", str(tmp_path / "dlt_home"))
+    banner_sqlite = tmp_path / "banner_ext.sqlite"
+    banner_duckdb = tmp_path / "banner_ext.duckdb"
+    _seed_banner_sqlite(banner_sqlite)
+
+    con_sq = sqlite3.connect(banner_sqlite)
+    con_sq.executescript(
+        """
+        CREATE TABLE TBBDETC (
+            TBBDETC_DETAIL_CODE TEXT PRIMARY KEY, TBBDETC_DESC TEXT, TBBDETC_TYPE_IND TEXT,
+            TBBDETC_DCAT_CODE TEXT, TBBDETC_TIV_IND TEXT, TBBDETC_ACTIVITY_DATE TEXT
+        );
+        INSERT INTO TBBDETC VALUES ('TUIT', 'Tuition Charge', 'C', 'TUI', 'Y', '2025-08-01T00:00:00');
+        INSERT INTO TBBDETC VALUES ('CASH', 'Student Cash Payment', 'P', 'PAY', 'N', '2025-08-01T00:00:00');
+
+        CREATE TABLE TBRACCD (
+            TBRACCD_PIDM INTEGER, TBRACCD_TRAN_NUMBER INTEGER, TBRACCD_TERM_CODE TEXT,
+            TBRACCD_DETAIL_CODE TEXT, TBRACCD_AMOUNT REAL, TBRACCD_EFFECTIVE_DATE TEXT,
+            TBRACCD_ACTIVITY_DATE TEXT, PRIMARY KEY (TBRACCD_PIDM, TBRACCD_TRAN_NUMBER)
+        );
+        INSERT INTO TBRACCD VALUES (101, 1, '202530', 'TUIT', 5700.0, '2025-08-15', '2025-08-15T00:00:00');
+        INSERT INTO TBRACCD VALUES (101, 2, '202530', 'CASH', 5700.0, '2025-08-20', '2025-08-20T00:00:00');
+
+        CREATE TABLE SLBBLDG (
+            SLBBLDG_BLDG_CODE TEXT PRIMARY KEY, SLBBLDG_CAMP_CODE TEXT,
+            SLBBLDG_DESC TEXT, SLBBLDG_ACTIVITY_DATE TEXT
+        );
+        INSERT INTO SLBBLDG VALUES ('ENGH', 'CAMP_01', 'Engineering Hall', '2025-01-01T00:00:00');
+
+        CREATE TABLE SLBRDEF (
+            SLBRDEF_BLDG_CODE TEXT, SLBRDEF_ROOM_NUMBER TEXT, SLBRDEF_TERM_CODE_EFF TEXT,
+            SLBRDEF_ROOM_TYPE TEXT, SLBRDEF_CAPACITY INTEGER, SLBRDEF_AREA INTEGER,
+            SLBRDEF_ACTIVITY_DATE TEXT,
+            PRIMARY KEY (SLBRDEF_BLDG_CODE, SLBRDEF_ROOM_NUMBER, SLBRDEF_TERM_CODE_EFF)
+        );
+        INSERT INTO SLBRDEF VALUES ('ENGH', '101', '202030', 'LECTURE', 40, 800, '2020-01-01T00:00:00');
+        INSERT INTO SLBRDEF VALUES ('ENGH', '101', '202530', 'LECTURE', 55, 1100, '2025-01-01T00:00:00');
+
+        CREATE TABLE SSRMEET (
+            SSRMEET_TERM_CODE TEXT, SSRMEET_CRN TEXT, SSRMEET_CATAGORY TEXT,
+            SSRMEET_BLDG_CODE TEXT, SSRMEET_ROOM_CODE TEXT, SSRMEET_MTYP_CODE TEXT,
+            SSRMEET_MON_DAY TEXT, SSRMEET_TUE_DAY TEXT, SSRMEET_WED_DAY TEXT,
+            SSRMEET_THU_DAY TEXT, SSRMEET_FRI_DAY TEXT, SSRMEET_BEGIN_TIME TEXT,
+            SSRMEET_END_TIME TEXT, SSRMEET_HRS_WEEK REAL, SSRMEET_ACTIVITY_DATE TEXT,
+            PRIMARY KEY (SSRMEET_TERM_CODE, SSRMEET_CRN, SSRMEET_CATAGORY)
+        );
+        INSERT INTO SSRMEET VALUES ('202530', '10001', '01', 'ENGH', '101', 'CLAS', NULL, 'T', NULL, 'R', NULL, '10:00:00', '11:15:00', 2.5, '2025-08-01T00:00:00');
+        """
+    )
+    con_sq.commit()
+    con_sq.close()
+
+    monkeypatch.setenv("CAMPUS_SQL_URI", f"sqlite:///{banner_sqlite}")
+    cfg = ConnectorConfig(
+        source_mode="campus",
+        source_erp="banner",
+        ingestion_target="lakehouse",
+        ingestion_tier=3,
+        duckdb_path=banner_duckdb,
+    )
+    route_bronze_ingestion(cfg)
+
+    profiles_dir = tmp_path / "dbt_profiles"
+    profiles_dir.mkdir(parents=True, exist_ok=True)
+    (profiles_dir / "profiles.yml").write_text(
+        f"""university_analytics:
+  target: banner_ext
+  outputs:
+    banner_ext:
+      type: duckdb
+      path: "{banner_duckdb}"
+      threads: 2
+""",
+        encoding="utf-8",
+    )
+    dbt_bin = shutil.which("dbt", path=str(Path(sys.executable).parent)) or "dbt"
+    dbt_vars = json.dumps({"source_mode": "campus", "source_erp": "banner", "ingestion_tier": 3})
+    seed_proc = subprocess.run(
+        [dbt_bin, "seed", "--profiles-dir", str(profiles_dir), "--select", "seed_charge_codes", "--vars", dbt_vars],
+        cwd=str(DBT_DIR),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert seed_proc.returncode == 0, f"dbt seed failed:\n{seed_proc.stdout}\n{seed_proc.stderr}"
+    proc = subprocess.run(
+        [
+            dbt_bin,
+            "run",
+            "--profiles-dir",
+            str(profiles_dir),
+            "--select",
+            "+stg_sis__student_charges",
+            "+stg_sis__student_payments",
+            "+stg_space__section_meetings",
+            "--vars",
+            dbt_vars,
+        ],
+        cwd=str(DBT_DIR),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"dbt run failed:\n{proc.stdout}\n{proc.stderr}"
+
+    con = duckdb.connect(str(banner_duckdb), read_only=True)
+    try:
+        charges = con.execute(
+            "SELECT charge_code, net_billed_amount FROM main_silver_staging.stg_sis__student_charges;"
+        ).fetchall()
+        payments = con.execute(
+            "SELECT payment_source_code, amount_usd FROM main_silver_staging.stg_sis__student_payments;"
+        ).fetchall()
+        meetings = con.execute(
+            "SELECT days_pattern, seat_capacity FROM main_silver_staging.stg_space__section_meetings;"
+        ).fetchall()
+        assert charges == [("TUIT", 5700.0)]
+        assert payments == [("CASH", 5700.0)]
+        assert meetings == [("TR", 55)]
+    finally:
+        con.close()

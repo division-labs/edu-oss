@@ -1,0 +1,20 @@
+select
+    false as is_adjunct,
+    cast(sibinst_pidm as bigint) as person_id,
+    cast(sibinst_term_code_eff as varchar) as term_code,
+    cast('CAMP_01' as varchar) as appointment_campus_code,
+    cast('GEN' as varchar) as primary_dept_code,
+    cast('ARTS' as varchar) as primary_college_code,
+    cast(coalesce(sibinst_fcnt_code, 'INSTR') as varchar) as rank_code,
+    cast(coalesce(sibinst_fcst_code, 'TT') as varchar) as tenure_status_code,
+    cast('UNKN' as varchar) as highest_degree_code,
+    cast(1.00 as numeric(4, 2)) as fte_allocation,
+    cast(9 as smallint) as contract_months,
+    cast('INSTRUCTION' as varchar) as ipeds_hr_category,
+    cast(null as varchar) as secondary_dept_code,
+    cast(null as varchar) as secondary_college_code,
+    cast(100.00 as numeric(5, 2)) as primary_dept_fte_pct,
+    cast(null as numeric(10, 2)) as salary_base_annual,
+    cast(null as numeric(10, 2)) as salary_9mo_equated,
+    cast('BAND_NA' as varchar) as salary_band
+from {{ source('raw_banner', 'sibinst') }}

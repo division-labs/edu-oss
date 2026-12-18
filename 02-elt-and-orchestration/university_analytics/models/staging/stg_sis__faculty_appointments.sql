@@ -1,0 +1,20 @@
+select
+    person_id,
+    term_code,
+    appointment_campus_code,
+    primary_dept_code,
+    primary_college_code,
+    rank_code,
+    tenure_status_code,
+    highest_degree_code,
+    fte_allocation,
+    contract_months,
+    ipeds_hr_category,
+    is_adjunct,
+    secondary_dept_code,
+    secondary_college_code,
+    primary_dept_fte_pct,
+    salary_base_annual,
+    salary_9mo_equated,
+    salary_band
+from {{ sis_source('sis_faculty_appointments') }}

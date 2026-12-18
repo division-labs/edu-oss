@@ -332,5 +332,190 @@
         }
       ]
     }
+  ],
+  "api/employees": [
+    {
+      "id": "34343434-3434-4343-8343-343434343401",
+      "person": {"id": "11111111-1111-4111-8111-111111111102"},
+      "campus": {"id": "44444444-4444-4444-8444-444444444401"},
+      "homeOrganization": {"id": "66666666-6666-4666-8666-666666666601"},
+      "status": "active"
+    }
+  ],
+  "api/institution-jobs": [
+    {
+      "id": "35353535-3535-4353-8353-353535353501",
+      "person": {"id": "11111111-1111-4111-8111-111111111102"},
+      "department": {"id": "66666666-6666-4666-8666-666666666601"},
+      "startOn": "2020-08-15",
+      "fullTimeEquivalent": 1.0,
+      "appointmentPercentage": 100.0,
+      "salaries": [{"amount": {"value": 98000.0, "currency": "USD"}}]
+    }
+  ],
+  "api/student-cohorts": [
+    {"id": "36363636-3636-4363-8363-363636363601", "code": "FIRST_GEN", "title": "First-Generation Students"}
+  ],
+  "api/student-cohort-assignments": [
+    {
+      "id": "37373737-3737-4373-8373-373737373701",
+      "person": {"id": "11111111-1111-4111-8111-111111111101"},
+      "cohort": {"id": "36363636-3636-4363-8363-363636363601"},
+      "academicLevel": {"id": "33333333-3333-4333-8333-333333333301"},
+      "startAdministrativePeriod": {"id": "202530"},
+      "participationStatus": "active"
+    }
+  ],
+  "api/person-hold-types": [
+    {"id": "38383838-3838-4383-8383-383838383801", "code": "FIN_BURSAR", "title": "Bursar Balance Hold", "category": "financial"}
+  ],
+  "api/person-holds": [
+    {
+      "id": "39393939-3939-4393-8393-393939393901",
+      "person": {"id": "11111111-1111-4111-8111-111111111101"},
+      "type": {"id": "38383838-3838-4383-8383-383838383801"},
+      "startOn": "2025-10-01T00:00:00Z"
+    }
+  ],
+  "api/student-advisor-relationships": [
+    {
+      "id": "40404040-4040-4404-8404-404040404001",
+      "advisor": {"id": "11111111-1111-4111-8111-111111111102"},
+      "student": {"id": "11111111-1111-4111-8111-111111111101"},
+      "startOn": "2025-08-25",
+      "assignedPriority": "primary",
+      "startAcademicPeriod": {"id": "22222222-2222-4222-8222-222222222201"}
+    }
+  ],
+  "api/aptitude-assessments": [
+    {"id": "41414141-4141-4414-8414-414141414101", "code": "SAT", "title": "SAT Total"}
+  ],
+  "api/student-aptitude-assessments": [
+    {
+      "id": "42424242-4242-4424-8424-424242424201",
+      "student": {"id": "11111111-1111-4111-8111-111111111101"},
+      "assessment": {"id": "41414141-4141-4414-8414-414141414101"},
+      "assessedOn": "2024-10-05",
+      "score": 1340.0
+    }
+  ],
+  "api/educational-institutions": [
+    {
+      "id": "43434343-4343-4434-8434-434343434301",
+      "title": "Columbus North High School",
+      "type": "secondarySchool",
+      "standardizedCodes": [{"type": "ceeb", "code": "361405"}],
+      "addresses": [{"region": {"code": "OH"}}]
+    }
+  ],
+  "api/person-external-education": [
+    {
+      "id": "44444444-4444-4444-8444-444444444409",
+      "person": {"id": "11111111-1111-4111-8111-111111111101"},
+      "institution": {"id": "43434343-4343-4434-8434-434343434301"},
+      "performanceMeasure": "3.85",
+      "classSize": 420,
+      "classRank": 24,
+      "graduationDetails": {"graduatedOn": "2025-05-20"}
+    }
+  ],
+  "api/account-receivable-types": [
+    {"id": "45454545-4545-4454-8454-454545454501", "code": "TUITION_UG", "title": "Undergraduate Tuition"}
+  ],
+  "api/student-charges": [
+    {
+      "id": "46464646-4646-4464-8464-464646464601",
+      "student": {"id": "11111111-1111-4111-8111-111111111101"},
+      "fundingDestination": {"id": "45454545-4545-4454-8454-454545454501"},
+      "academicPeriod": {"id": "22222222-2222-4222-8222-222222222201"},
+      "chargeableOn": "2025-08-15",
+      "chargedAmount": {"value": 5700.0, "currency": "USD"}
+    }
+  ],
+  "api/student-payments": [
+    {
+      "id": "47474747-4747-4474-8474-474747474701",
+      "student": {"id": "11111111-1111-4111-8111-111111111101"},
+      "academicPeriod": {"id": "22222222-2222-4222-8222-222222222201"},
+      "paymentType": "OUT_OF_POCKET",
+      "paidOn": "2025-08-20",
+      "amount": {"value": 5700.0, "currency": "USD"}
+    }
+  ],
+  "api/general-ledger-transactions": [
+    {
+      "id": "48484848-4848-4484-8484-484848484801",
+      "processMode": "actual",
+      "transactions": [
+        {
+          "type": "EXP_INSTRUCTION",
+          "transactionDate": "2025-12-31",
+          "transactionDetailLines": [{"accountingString": "50100", "amount": {"value": 250000.0}}]
+        }
+      ]
+    }
+  ],
+  "api/buildings": [
+    {
+      "id": "49494949-4949-4494-8494-494949494901",
+      "code": "RH_QUAD",
+      "title": "Founders Quad Residence Hall",
+      "site": {"id": "44444444-4444-4444-8444-444444444401"}
+    }
+  ],
+  "api/rooms": [
+    {
+      "id": "50505050-5050-4505-8505-505050505001",
+      "number": "101",
+      "roomTypes": [{"type": "LECTURE"}],
+      "occupancies": [{"maxOccupancy": 55}],
+      "building": {"id": "49494949-4949-4494-8494-494949494901"}
+    }
+  ],
+  "api/instructional-events": [
+    {
+      "id": "51515151-5151-4515-8515-515151515101",
+      "section": {"id": "17171717-1717-4171-8171-171717171701"},
+      "workLoad": 2.5,
+      "recurrence": {"timePeriod": {"startOn": "10:00:00", "endOn": "11:15:00"}},
+      "locations": [{"location": {"room": {"id": "50505050-5050-4505-8505-505050505001"}}}]
+    }
+  ],
+  "api/housing-assignments": [
+    {
+      "id": "52525252-5252-4525-8525-525252525201",
+      "person": {"id": "11111111-1111-4111-8111-111111111101"},
+      "room": {"id": "50505050-5050-4505-8505-505050505001"},
+      "academicPeriod": {"id": "22222222-2222-4222-8222-222222222201"},
+      "startOn": "2025-08-22",
+      "status": "CHECKED_IN",
+      "roomRates": [{"rate": {"amount": {"value": 3450.0}}}]
+    }
+  ],
+  "api/meal-plan-assignments": [
+    {
+      "id": "53535353-5353-4535-8535-535353535301",
+      "person": {"id": "11111111-1111-4111-8111-111111111101"},
+      "mealPlan": {"id": "unlim"},
+      "academicPeriod": {"id": "22222222-2222-4222-8222-222222222201"},
+      "status": "ACTIVE",
+      "assignedRates": [{"rate": {"amount": {"value": 2450.0}}}]
+    }
+  ],
+  "api/constituent-persons": [
+    {
+      "id": "54545454-5454-4545-8545-545454545401",
+      "person": {"id": "11111111-1111-4111-8111-111111111102"},
+      "affiliation": {"type": "ALUMNI", "classYear": 2025}
+    }
+  ],
+  "api/contributions": [
+    {
+      "id": "55555555-5555-4555-8555-555555555509",
+      "type": "OUTRIGHT",
+      "activityDates": [{"date": "2025-11-15"}],
+      "amounts": {"total": {"value": 250.0}},
+      "allocations": [{"donor": {"constituent": {"id": "54545454-5454-4545-8545-545454545401"}}}]
+    }
   ]
 }

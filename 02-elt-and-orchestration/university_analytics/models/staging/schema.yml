@@ -52,6 +52,14 @@ models:
         description: "Student highest official SAT Composite score (400-1600)."
       - name: act_composite
         description: "Student highest official ACT Composite score (1-36)."
+      - name: home_state_code
+        description: "Two-letter US state postal code of student's permanent origin residence (IPEDS Residence & Migration)."
+      - name: home_county_fips
+        description: "5-digit US county FIPS code of permanent origin residence."
+      - name: home_postal_prefix
+        description: "Safe-Harbor 3-digit ZIP prefix of permanent origin residence."
+      - name: origin_country_code
+        description: "ISO 3-letter country code of origin residence ('USA' for domestic students)."
       - name: merged_into_person_id
         description: "Target surviving person_id for merged duplicate identity rows (NULL unless merged)."
       - name: merged_at
@@ -630,3 +638,523 @@ models:
         description: "NSC StudentTracker match indicator confirming an external enrollment record was found."
       - name: is_external_graduate
         description: "Boolean indicator that NSC StudentTracker confirmed degree completion at another institution."
+
+  - name: stg_sis__faculty_appointments
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L4_Restricted
+      domain_owner: Provost_Academic_Affairs
+    description: "Silver staging view for faculty HR appointments, contract lengths, joint departments, and 9-month equated salaries."
+    columns:
+      - name: person_id
+        description: "Internal OLTP surrogate person primary key for the faculty member."
+      - name: term_code
+        description: "Authoritative 5-character academic term key."
+      - name: appointment_campus_code
+        description: "Primary campus code of the faculty appointment."
+      - name: primary_dept_code
+        description: "Home academic department code for the appointment."
+      - name: primary_college_code
+        description: "Home academic college code for the appointment (drives dean-level RLS)."
+      - name: rank_code
+        description: "Faculty academic rank (PROF, ASSOC, ASST, INST)."
+      - name: tenure_status_code
+        description: "Faculty tenure status (TEN, TT, NTT)."
+      - name: highest_degree_code
+        description: "Highest earned academic credential code (PHD, MS, MFA)."
+      - name: fte_allocation
+        description: "Total HR appointment FTE fraction (bounded 0 < fte <= 1.00)."
+      - name: contract_months
+        description: "Contract length in months (9, 10, 11, or 12) used for IPEDS HR 9-month equation."
+      - name: ipeds_hr_category
+        description: "IPEDS Human Resources occupational classification (INSTRUCTION, RESEARCH, PUBLIC_SERVICE)."
+      - name: is_adjunct
+        description: "Boolean indicator for contingent/adjunct instructional appointment."
+      - name: secondary_dept_code
+        description: "Secondary academic department code for joint appointments (NULL if single-department)."
+      - name: secondary_college_code
+        description: "Secondary academic college code for joint appointments."
+      - name: primary_dept_fte_pct
+        description: "Percentage of fte_allocation attributed to primary_dept_code (<= 100.00)."
+      - name: salary_base_annual
+        description: "Annual contract base salary in USD (L4_Restricted HR datum)."
+      - name: salary_9mo_equated
+        description: "IPEDS HR 9-month equated salary in USD (salary_base_annual * 9 / contract_months)."
+      - name: salary_band
+        description: "Coarse compensation band identifier (BAND_A, BAND_B, BAND_C)."
+
+  - name: stg_sis__section_instructors
+    meta:
+      ferpa_tier: T3_Directory_Info
+      sensitivity_level: L3_Confidential
+      domain_owner: Provost_Academic_Affairs
+    description: "Silver staging view for section-level multi-instructor workload and responsibility splits."
+    columns:
+      - name: term_code
+        description: "Authoritative 5-character academic term key."
+      - name: crn
+        description: "Course Reference Number uniquely identifying the scheduled section in the term."
+      - name: person_id
+        description: "Internal OLTP surrogate person primary key of the assigned instructor."
+      - name: instructional_role_code
+        description: "Role in section delivery (PRIMARY, CO_TAUGHT, LAB_TA, SUPERVISOR)."
+      - name: is_primary_instructor
+        description: "Boolean flag identifying the instructor of record for the section."
+      - name: responsibility_pct
+        description: "Percentage of section SCH attributed to this instructor (0-100)."
+      - name: workload_fte
+        description: "Section instructional workload FTE credit assigned to this instructor."
+
+  - name: stg_sis__transfer_credits
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: University_Registrar
+    description: "Silver staging view for articulated transfer, AP, IB, CLEP, and military credits."
+    columns:
+      - name: transfer_credit_id
+        description: "Surrogate primary key for an articulated transfer/exam credit record."
+      - name: person_id
+        description: "Internal OLTP surrogate student primary key."
+      - name: career_id
+        description: "Surrogate key identifying the receiving academic career instance."
+      - name: applied_term_code
+        description: "Term code in which the transfer credit was articulated and posted."
+      - name: credit_source_type_code
+        description: "Transfer source category (TRNS, AP, IB, CLEP, MIL, PLAR)."
+      - name: source_institution_ceeb
+        description: "CEEB/OPEID code of the sending college or testing agency."
+      - name: source_course_code
+        description: "External course subject and number on the sending transcript."
+      - name: equivalent_course_id
+        description: "Institutional catalog course_id granted equivalency."
+      - name: credits_attempted
+        description: "Total external credits presented for transfer evaluation."
+      - name: credits_accepted
+        description: "Total credits accepted by the receiving institution (<= credits_attempted)."
+      - name: transfer_grade
+        description: "Grade earned at the sending institution or 'TR' credit indicator."
+      - name: is_applied_to_degree
+        description: "Boolean indicator whether accepted credits count toward degree audit requirements."
+
+  - name: stg_sis__student_cohorts
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: IR_Director
+    description: "Silver staging view for overlapping special-population student cohorts (First-Gen, TRIO, Honors, Athletics, Promise)."
+    columns:
+      - name: person_id
+        description: "Internal OLTP surrogate student primary key."
+      - name: career_id
+        description: "Surrogate key identifying the student academic career instance."
+      - name: cohort_code
+        description: "Special-population cohort tag (FIRST_GEN, TRIO, HONORS, ATHL_D1, PROMISE_SCHOLAR, PELL_COHORT, ADULT_RETURN, MIL_VET)."
+      - name: cohort_term_code
+        description: "Entry term code in which cohort membership began."
+      - name: end_term_code
+        description: "Optional ending term code if cohort participation concluded."
+      - name: is_active
+        description: "Boolean flag indicating active membership in the cohort."
+
+  - name: stg_sis__student_holds
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L4_Restricted
+      domain_owner: CFO_Budget
+    description: "Silver staging view for registration/transcript holds and bursar balances owed."
+    columns:
+      - name: hold_id
+        description: "Surrogate primary key identifying a student hold event."
+      - name: person_id
+        description: "Internal OLTP surrogate student primary key."
+      - name: term_code
+        description: "Academic term associated with the hold."
+      - name: hold_type_code
+        description: "Institutional hold code (FIN_BURSAR, ADV_REG, IMMUNIZATION, ACAD_PROB, DEAN_COND, LIBRARY)."
+      - name: hold_category
+        description: "Functional hold group (FINANCIAL, ADVISING, COMPLIANCE, ACADEMIC)."
+      - name: blocks_registration
+        description: "Boolean flag indicating the hold prevents course registration."
+      - name: blocks_transcript
+        description: "Boolean flag indicating the hold restricts official transcript release."
+      - name: amount_owed_usd
+        description: "Past-due bursar balance triggering a financial hold (USD)."
+      - name: placed_at
+        description: "UTC timestamp when the hold was placed."
+      - name: released_at
+        description: "UTC timestamp when the hold was cleared (NULL if still active)."
+      - name: release_reason_code
+        description: "Reason code explaining how the hold was cleared (e.g., PAID_FULL)."
+      - name: is_currently_active
+        description: "Derived boolean indicating released_at IS NULL."
+
+  - name: stg_sis__advisor_assignments
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: Provost_Academic_Affairs
+    description: "Silver staging view for faculty advisor and success coach assignments."
+    columns:
+      - name: person_id
+        description: "Internal OLTP surrogate student primary key."
+      - name: career_id
+        description: "Surrogate key identifying the student academic career instance."
+      - name: term_code
+        description: "Authoritative 5-character academic term key."
+      - name: advisor_id
+        description: "Person primary key of the assigned faculty advisor or success coach."
+      - name: advisor_role_code
+        description: "Advising assignment role (FAC_ADVISOR, SUCCESS_COACH, HONORS_ADVISOR)."
+      - name: effective_from_date
+        description: "Start date of the advising assignment."
+      - name: effective_to_date
+        description: "End date of the advising assignment (NULL if current)."
+      - name: is_primary
+        description: "Boolean flag identifying the primary assigned advisor."
+
+  - name: stg_sis__test_scores
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: University_Registrar
+    description: "Silver staging view preserving individual SAT/ACT/AP/placement test sittings and test-optional consideration flags."
+    columns:
+      - name: test_score_id
+        description: "Surrogate primary key identifying a single test sitting."
+      - name: person_id
+        description: "Internal OLTP surrogate student primary key."
+      - name: test_type_code
+        description: "Standardized or placement test identifier (SAT, ACT, AP_CALC, AP_CS, IB, ALEKS_MATH, WRITE_PLAC)."
+      - name: test_scale_version
+        description: "Score scale version (SAT_2016, SAT_2005, ACT_STD, ACT_ENH, AP_5PT, IB_7PT, ALEKS_100)."
+      - name: test_date
+        description: "Administration date of the test sitting."
+      - name: composite_score
+        description: "Reported composite or overall sitting score."
+      - name: subscore_erw
+        description: "SAT Evidence-Based Reading and Writing section score (200-800)."
+      - name: subscore_english
+        description: "ACT English section score (1-36)."
+      - name: subscore_math
+        description: "SAT Math (200-800) or ACT Math (1-36) or ALEKS score."
+      - name: subscore_reading
+        description: "ACT Reading section score (1-36)."
+      - name: subscore_science
+        description: "ACT Science section score (1-36; nullable for 2025+ ACT Enhanced)."
+      - name: is_official
+        description: "Boolean flag distinguishing agency-verified official scores from self-reported scores."
+      - name: is_considered_in_decision
+        description: "Boolean flag indicating the score was considered in admissions (false for test-optional applicants)."
+      - name: is_superscore_eligible
+        description: "Boolean flag indicating sitting eligibility for institutional superscoring."
+
+  - name: stg_sis__prior_education
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: University_Registrar
+    description: "Silver staging view for high school and prior college GPA scales, class rank, and credentials."
+    columns:
+      - name: prior_ed_id
+        description: "Surrogate primary key identifying a prior education record."
+      - name: person_id
+        description: "Internal OLTP surrogate student primary key."
+      - name: institution_ceeb
+        description: "CEEB/OPEID code of the prior high school or college."
+      - name: institution_name
+        description: "Official name of the prior institution."
+      - name: institution_type_code
+        description: "Prior institution sector (HIGH_SCHOOL, CC_2YR, UNIV_4YR)."
+      - name: institution_state_code
+        description: "Two-letter state postal code of the prior institution."
+      - name: graduation_date
+        description: "Date of graduation or last attendance at the prior institution."
+      - name: prior_gpa
+        description: "Reported GPA on the sending institution's native scale."
+      - name: gpa_scale
+        description: "Native GPA scale maximum (4.00, 5.00, or 100.00)."
+      - name: is_weighted_gpa
+        description: "Boolean flag indicating whether prior_gpa includes honors/AP weighting."
+      - name: normalized_gpa_4pt
+        description: "Normalized unweighted GPA on a standard 4.00 scale."
+      - name: class_rank
+        description: "Student rank in graduating class."
+      - name: class_size
+        description: "Total size of the graduating class."
+      - name: degree_earned_code
+        description: "Prior credential earned (e.g., HS_DIP, AA, AS)."
+
+  - name: stg_sis__student_charges
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L4_Restricted
+      domain_owner: CFO_Budget
+    description: "Silver staging view for student bursar billed tuition, differential fees, waivers, and R2T4 refunds."
+    columns:
+      - name: charge_id
+        description: "Surrogate primary key for the bursar charge transaction."
+      - name: person_id
+        description: "Internal OLTP surrogate student primary key."
+      - name: career_id
+        description: "Surrogate key identifying the billed student career."
+      - name: term_code
+        description: "Academic term associated with the charge."
+      - name: fiscal_year
+        description: "July-June institutional fiscal year integer."
+      - name: charge_code
+        description: "Bursar detail/charge code (TUITION_UG, FEE_MAND, FEE_DIFF_PROG, HOUSING_CHG, etc.)."
+      - name: charge_category
+        description: "Charge rollup category (TUITION, MANDATORY_FEE, COURSE_FEE, HOUSING, MEAL_PLAN, WAIVER, REFUND)."
+      - name: gl_account_code
+        description: "Mapped General Ledger revenue/offset account code."
+      - name: is_tuition_revenue
+        description: "Boolean flag identifying tuition and academic fee revenue items."
+      - name: is_auxiliary_revenue
+        description: "Boolean flag identifying housing and dining auxiliary items."
+      - name: is_mandatory_fee
+        description: "Boolean flag identifying mandatory student fees."
+      - name: charge_status_code
+        description: "Lifecycle status of the charge (BILLED, ADJUSTED, REVERSED)."
+      - name: charge_date
+        description: "Accounting date the charge posted."
+      - name: gross_amount
+        description: "Gross charge amount in USD before waivers or refunds."
+      - name: waiver_amount
+        description: "Institutional or statutory waiver offset in USD."
+      - name: refund_amount
+        description: "Prorated post-withdrawal/R2T4 refund credit in USD."
+      - name: net_billed_amount
+        description: "Net charge amount billed to the student account (gross - waiver - refund)."
+      - name: is_frozen
+        description: "Boolean indicator that term bursar records have been frozen."
+
+  - name: stg_sis__student_payments
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L4_Restricted
+      domain_owner: CFO_Budget
+    description: "Silver staging view for student payments, third-party sponsors, and bad-debt write-offs."
+    columns:
+      - name: payment_id
+        description: "Surrogate primary key for the bursar payment transaction."
+      - name: person_id
+        description: "Internal OLTP surrogate student primary key."
+      - name: term_code
+        description: "Academic term to which the payment applies."
+      - name: payment_date
+        description: "Date the payment posted to the student account."
+      - name: payment_source_code
+        description: "Payment tender/source (FA_DISB, OUT_OF_POCKET, PLAN_529, EMPLOYER_SPONS, VA_GIBILL, WRITE_OFF)."
+      - name: amount_usd
+        description: "Payment or write-off amount in USD."
+      - name: is_third_party_sponsor
+        description: "Boolean flag indicating payment from a third-party sponsor or VA GI Bill."
+      - name: is_bad_debt_writeoff
+        description: "Boolean flag indicating uncollectible account write-off."
+
+  - name: stg_finance__gl_transactions
+    meta:
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L2_Internal
+      domain_owner: CFO_Budget
+    description: "Silver staging view for IPEDS Finance functional revenues, expenses, and scholarship allowances."
+    columns:
+      - name: gl_tx_id
+        description: "Surrogate primary key for the GL summary transaction."
+      - name: fiscal_year
+        description: "July-June institutional fiscal year integer."
+      - name: term_code
+        description: "Optional academic term key if GL posting is term-tagged."
+      - name: campus_code
+        description: "Campus code attributing the GL transaction."
+      - name: fund_type_code
+        description: "GL fund restriction type (UNRESTRICTED_OP, RESTRICTED_ENDOW, FEDERAL_SPONSORED, STATE_APPROPRIATED, AUXILIARY)."
+      - name: ipeds_functional_class
+        description: "IPEDS Finance functional revenue or expense classification (including EXP_SCHOLARSHIP_ALLOWANCE)."
+      - name: natural_account_code
+        description: "Chart-of-accounts natural account code."
+      - name: amount_usd
+        description: "Posted GL transaction amount in USD."
+      - name: posted_date
+        description: "Accounting posting date."
+      - name: is_revenue
+        description: "Derived boolean indicating REV_* IPEDS revenue classification."
+
+  - name: stg_space__section_meetings
+    meta:
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L1_Public
+      domain_owner: Provost_Academic_Affairs
+    description: "Silver staging view joining scheduled section meetings to building condition indices and room capacities."
+    columns:
+      - name: term_code
+        description: "Authoritative 5-character academic term key."
+      - name: crn
+        description: "Course Reference Number of the scheduled section."
+      - name: meeting_seq
+        description: "Sequence number disambiguating multiple weekly meeting patterns for one section."
+      - name: building_code
+        description: "Campus building identifier."
+      - name: campus_code
+        description: "Campus code where the building is located."
+      - name: building_name
+        description: "Official campus building name."
+      - name: year_built
+        description: "Original construction year of the building."
+      - name: asf_gross_sqft
+        description: "Total gross assignable square footage of the building."
+      - name: asf_instructional_sqft
+        description: "Instructional assignable square footage of the building."
+      - name: deferred_maintenance_usd
+        description: "Estimated deferred maintenance backlog in USD."
+      - name: facility_condition_index
+        description: "Building Facility Condition Index (deferred maintenance / replacement value)."
+      - name: room_id
+        description: "Unique building-room identifier."
+      - name: room_number
+        description: "Room number within building_code."
+      - name: room_type_code
+        description: "Room space classification (LECTURE, SEMINAR, LAB, AUDITORIUM, STUDIO)."
+      - name: seat_capacity
+        description: "Station/seat capacity of the room."
+      - name: asf_sqft
+        description: "Assignable square footage of the room."
+      - name: has_hybrid_av
+        description: "Boolean flag indicating room is equipped for synchronous hybrid/lecture-capture."
+      - name: is_general_purpose_classroom
+        description: "Boolean flag distinguishing centrally schedulable classrooms from dedicated labs."
+      - name: days_pattern
+        description: "Weekly meeting day pattern (e.g., MWF, TR, MW)."
+      - name: start_time
+        description: "Scheduled meeting start time."
+      - name: end_time
+        description: "Scheduled meeting end time."
+      - name: weekly_contact_hours
+        description: "Scheduled weekly contact hours for this meeting pattern."
+      - name: is_prime_time
+        description: "Boolean flag indicating peak prime-time scheduling (10:00-14:00)."
+      - name: combined_section_id
+        description: "Cross-listed combined section group key (used to deduplicate room occupancy)."
+      - name: is_combined_primary
+        description: "Boolean flag identifying the primary CRN within combined_section_id."
+
+  - name: stg_housing__assignments
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: Provost_Academic_Affairs
+    description: "Silver staging view for student campus housing and dining meal plan assignments."
+    columns:
+      - name: person_id
+        description: "Internal OLTP surrogate student primary key."
+      - name: career_id
+        description: "Surrogate key identifying the housed student career."
+      - name: term_code
+        description: "Authoritative 5-character academic term key."
+      - name: hall_code
+        description: "Campus residence hall identifier."
+      - name: campus_code
+        description: "Campus code where the residence hall is located."
+      - name: hall_name
+        description: "Official residence hall name."
+      - name: hall_tier
+        description: "Residence hall architectural tier (TRADITIONAL, SUITE, APARTMENT)."
+      - name: design_bed_capacity
+        description: "Total designed bed count in the residence hall."
+      - name: offline_maintenance_beds
+        description: "Beds offline for renovation or abatement."
+      - name: operational_bed_capacity
+        description: "Available operational beds (design_bed_capacity - offline_maintenance_beds)."
+      - name: room_occupancy_type
+        description: "Assigned room occupancy type (SINGLE, DOUBLE, SUITE)."
+      - name: housing_status_code
+        description: "Assignment status (ASSIGNED, CHECKED_IN, CANCELLED, MOVED_OUT)."
+      - name: billed_housing_rate
+        description: "Gross term housing charge in USD."
+      - name: prorated_credit_usd
+        description: "Prorated move-out/evacuation credit in USD."
+      - name: net_housing_billed
+        description: "Net term housing charge (billed_housing_rate - prorated_credit_usd)."
+      - name: move_in_date
+        description: "Scheduled or actual residence hall move-in date."
+      - name: move_out_date
+        description: "Actual early move-out date (NULL if remained through end of term)."
+      - name: meal_plan_code
+        description: "Paired campus dining meal plan code."
+      - name: billed_meal_rate
+        description: "Term meal plan charge in USD."
+
+  - name: stg_advancement__giving
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L4_Restricted
+      domain_owner: CFO_Budget
+    description: "Silver staging view for constituent donor records and CAE VSE gift/pledge transactions."
+    columns:
+      - name: constituent_id
+        description: "Surrogate Advancement CRM constituent primary key."
+      - name: person_id
+        description: "Linked SIS person_id when the constituent is an alumnus/student (NULL for external friends)."
+      - name: constituent_type_code
+        description: "Constituent relationship classification (ALUMNI, PARENT, FRIEND, FOUNDATION)."
+      - name: first_degree_year
+        description: "Graduation year of the alumnus's first institutional degree."
+      - name: primary_college_code
+        description: "Primary college affiliation for advancement reporting."
+      - name: is_living
+        description: "Boolean flag indicating living constituent (CAE VSE alumni denominator filter)."
+      - name: is_degree_holder
+        description: "Boolean flag indicating earned degree status (CAE VSE alumni denominator filter)."
+      - name: is_solicitable
+        description: "Boolean flag indicating active solicitation eligibility."
+      - name: lifetime_giving_usd
+        description: "Cumulative historical hard-credit giving in USD."
+      - name: wealth_rating_tier
+        description: "Donor capacity rating tier (MAJOR, MID, BASE)."
+      - name: gift_id
+        description: "Surrogate gift or pledge-payment transaction ID."
+      - name: fiscal_year
+        description: "Fiscal year in which the gift was receipted."
+      - name: gift_date
+        description: "Receipt date of the gift."
+      - name: gift_type_code
+        description: "Gift transaction type (OUTRIGHT, PLEDGE_PAYMENT, PLANNED, MATCHING)."
+      - name: designation_purpose
+        description: "Gift designation purpose (ANNUAL_FUND, SCHOLARSHIP_ENDOW, CAPITAL, FACULTY_CHAIR, ATHLETICS)."
+      - name: fund_restriction_type
+        description: "Fund restriction classification (UNRESTRICTED, RESTRICTED_ENDOW, RESTRICTED_CURRENT)."
+      - name: is_hard_credit
+        description: "Boolean flag distinguishing legal hard-credit cash gifts from soft-credit matches."
+      - name: pledge_commitment_usd
+        description: "New multi-year pledge commitment amount recorded separately from cash received."
+      - name: amount_usd
+        description: "Receipted gift amount in USD."
+
+  - name: stg_outcomes__alumni
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: IR_Director
+    description: "Silver staging view for NACE 6-month post-graduation career and graduate-school outcomes."
+    columns:
+      - name: person_id
+        description: "Internal OLTP surrogate graduate person primary key."
+      - name: career_id
+        description: "Surrogate key identifying the completed academic career."
+      - name: award_term_code
+        description: "Degree conferral term code."
+      - name: survey_window_months
+        description: "Post-graduation NACE follow-up window in months (standard = 6)."
+      - name: outcome_status_code
+        description: "NACE outcome status (EMPLOYED_FT, EMPLOYED_PT, GRAD_SCHOOL, MILITARY, VOLUNTEER, SEEKING, NOT_SEEKING)."
+      - name: is_in_field_employment
+        description: "Boolean indicator whether employment relates to the graduate's major/CIP."
+      - name: employer_industry_naics
+        description: "6-digit NAICS industry code of the graduate's employer."
+      - name: annual_starting_salary_usd
+        description: "Reported annualized full-time starting salary in USD (NULL unless EMPLOYED_FT)."
+      - name: continuing_ed_institution
+        description: "Name of graduate/professional school attended if outcome_status_code = GRAD_SCHOOL."
+      - name: knowledge_rate_source
+        description: "Data collection source (SURVEY, LINKEDIN_NSC, CAREER_SVC)."

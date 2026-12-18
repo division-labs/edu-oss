@@ -19,3 +19,10 @@ sources:
       - name: pf_award_mast
       - name: pf_fund_def
       - name: candidate
+      - name: faculty_load_table
+      - name: trans_hist
+      - name: hold_tran
+      - name: advisor_stud_table
+      - name: test_scores
+      - name: room_master
+      - name: section_schedules

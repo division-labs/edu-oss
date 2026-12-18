@@ -31,9 +31,19 @@
 | **NSC StudentTracker 3.0 & PowerFAIDS/COD** | Batch SFTP / SQL *(no bulk REST)* | `dlt` `filesystem` (SFTP/MinIO) or `sql_database` (`pymssql`) → `raw_external.*` / `sis_financial_aid_awards` | **Tier 3** |
 
 - **Progressive No-Seed Onboarding (`INGESTION_TIER=1|2|3`):**
-  - **Tier 1 (Minimum Viable Core):** Calendars (`ref_terms`, `ref_term_calendar`, `ref_campuses`, `xw_term_year`), institutional code-set crosswalks (`seeds/*.csv` or ERP lookup tables), and core student/enrollment entities (`sis_person_identity`, `sis_student_career`, `sis_student_term_record`, `sis_student_program_plan_stack`, `sis_course_catalog`, `sis_class_sections`, `sis_student_registrations`) — regardless of how many raw vendor tables feed them, this unlocks Census Headcount/SCH, Superset Tab 1, State SLDS, and IPEDS EF.
-  - **Tier 2 (Success, Completions & Faculty):** `sis_degree_completions`, `sis_transfer_credits`, `sis_faculty_appointments` — unlocks Retention/Grad Rates, Superset Tabs 2–3 & 5, and Accreditation.
-  - **Tier 3 (NTR, CRM, LMS & External Outcomes):** `ref_aid_fund_codes`, `sis_financial_aid_awards`, `sis_admissions_applications`, `crm_prospects_apps`, `canvas_enrollments`/`canvas_submissions`, `nsc_student_tracker` — unlocks Net Tuition Revenue, Admissions Funnel/CDS, LMS early-alert, and NSC outcomes. (Institutions can extend `sources.yml` with additional tables or extension columns as business needs grow.)
+  - **Tier 1 (Minimum Viable Core):** Calendars (`ref_terms`, `ref_term_calendar`, `ref_campuses`, `xw_term_year`), institutional code-set crosswalks (`seeds/*.csv` including `seed_fte_rules` & `seed_act_sat_concordance`), and core student/enrollment entities (`sis_person_identity`, `sis_student_career`, `sis_student_term_record`, `sis_student_program_plan_stack`, `sis_course_catalog`, `sis_class_sections`, `sis_student_registrations`) — unlocks Census Headcount/SCH, Parameterized FTE Reconciliation, Superset Tab 1, State SLDS, and IPEDS EF.
+  - **Tier 2 (Success, Completions & Faculty):** `sis_degree_completions`, `sis_transfer_credits`, `sis_faculty_appointments`, `sis_section_instructors`, `sis_student_cohorts`, `sis_student_holds`, `sis_advisor_assignments` — unlocks Retention/Grad Rates, Transfer Articulation, Faculty Workload/IPEDS HR, and Hold Persistence Risk.
+  - **Tier 3 (NTR/Bursar, Pre-College Testing, Space, Housing, LMS & Outcomes):** `ref_aid_fund_codes`, `sis_financial_aid_awards`, `sis_admissions_applications`, `sis_student_test_scores`, `sis_student_prior_education`, `sis_student_charges`, `sis_student_payments`, `gl_finance_transactions`, `ref_buildings`/`ref_rooms`/`sis_section_meetings`, `ref_residence_halls`/`sis_housing_assignments`/`sis_meal_plan_assignments`, `adv_constituents`/`adv_gifts_pledges`/`adv_alumni_outcomes`, plus `raw_external.*` (`crm_prospects_apps`, `canvas_*`, `nsc_student_tracker`) — unlocks Bursar-reconciled NTR, CDS C9/F1, IPEDS Finance, Classroom Space Utilization, Housing Auxiliary, CAE VSE, and NACE Career Outcomes.
+
+#### ERP Version & Sandbox Validation Status
+
+| Connector / Adapter | Target ERP Versions | Validation Basis |
+| :--- | :--- | :--- |
+| **Ellucian Ethos EEDM** (`ethos.py`, `models/adapters/ethos/`) | **Banner 9.x / Colleague 2.x–3.x** (EEDM `v1`–`v17`) | Endpoint paths, versioned `Accept` headers, and `@JsonProperty` fields verified from `ellucian-developer/integration-sdk-java-objects`; executed end-to-end against mocked HTTP payloads → `dlt` → DuckDB → `dbt run`. Not yet run against a live licensed campus Ethos tenant. |
+| **Ellucian Banner SQL** (`sql_sis.py`, `models/adapters/banner/`) | **Banner 8.x / 9.x** (Oracle) | Core Student/AR/Space columns (`SPRIDEN`, `SGBSTDN`, `SFRSTCR`, `TBBDETC`/`TBRACCD`, `SSRMEET_MON_DAY..FRI_DAY`, `SLBRDEF_TERM_CODE_EFF`) verified against public university Banner schemas (`HigherEd_Automation`, `plymouth-webapp`, `ipa-web`) and tested in SQLite → `dlt` → DuckDB → `dbt run`; remaining Tier 2–3 extensions verified via `sqlfluff` + `dbt parse` pending live Oracle Banner 9 testing. |
+| **Oracle PeopleSoft CS** (`sql_sis.py`, `models/adapters/peoplesoft/`) | **Campus Solutions 9.0 / 9.2** (Oracle) | Core `PS_*` and `PS_ITEM_TYPE_TBL`/`PS_CLASS_MTG_PAT`/`PS_FACILITY_TBL` aligned with Oracle CS PeopleBooks and verified via `sqlfluff` + `dbt parse` (incremental `LASTUPDDTTM` tested in SQLite); awaiting live CS 9.2 DB validation. |
+| **Jenzabar One / EX** (`sql_sis.py`, `models/adapters/jenzabar/`) | **Jenzabar EX 7.x / One** (SQL Server) | Core `NAME_MASTER`, `STUD_TERM_SUM_DIV`, `STUDENT_CRS_HIST` verified via `sqlfluff` + `dbt parse` (incremental `USER_DTTM` tested in SQLite); awaiting live SQL Server Jenzabar validation. |
+| **Canvas LMS, Technolutions Slate, NSC ST3, Workday/Populi CSV** | **Canvas REST v1**, **Slate Query**, **NSC ST3** | Tested against recorded JSON/CSV fixtures (`test_external_connectors.py`) matching published API/file schemas; awaiting live campus credentials. |
 
 ### Medallion Layer Mechanics, Schemas & Security Boundaries
 
@@ -67,19 +77,19 @@
 │   │   └── sis_source.sql                     # Dynamic raw_sis vs. models/adapters/<erp>/ router
 │   ├── models/
 │   │   ├── adapters/                          # Pure-SQL ERP adapters ({banner,ethos,peoplesoft,jenzabar,csv}/)
-│   │   ├── staging/                           # 11 staging views (SIS, CRM, LMS, NSC)
-│   │   ├── intermediate/                      # Identity resolution, program-plan stack, cohort entry & term cohort
+│   │   ├── staging/                           # 1-to-1 staging views (SIS, Finance/Bursar, Space, Housing, CRM, LMS, NSC, Outcomes)
+│   │   ├── intermediate/                      # Identity resolution, program-plan stack, cohort entry, term cohort, test superscoring & FTE metrics
 │   │   ├── quarantine/                        # quarantine_unmapped_programs, quarantine_orphan_aid
 │   │   ├── marts/
-│   │   │   ├── ir/                            # Retention, bottlenecks, NTR, census control, survey frame/responses
-│   │   │   ├── federal/                       # Phase 6 IPEDS EF/GR, EF1 DCS upload & ACTS marts
-│   │   │   └── cds/                           # Phase 6 Common Data Set B & C mart
+│   │   │   ├── ir/                            # Retention, bottlenecks, NTR, FTE recon, faculty workload, space, housing, holds, VSE, outcomes
+│   │   │   ├── federal/                       # Phase 6 IPEDS EF/GR, HR, Finance, EF1 DCS upload & ACTS marts
+│   │   │   └── cds/                           # Phase 6 Common Data Set B, C (C9 test percentiles) & F1 mart
 │   │   └── semantic/                          # sem_enrollment_kpis governed semantic view
 │   ├── snapshots/
 │   │   ├── snp_student_term_snapshots.sql     # Term snapshots (snapshot_type = 'census' | 'midterm' | 'eot')
 │   │   └── snp_financial_aid_snapshots.sql    # Aid snapshots driven by reporting & IP business needs
-│   ├── seeds/                                 # 6 statutory/crosswalk CSVs
-│   └── tests/                                 # 7 singular SQL reconciliation & quality gates
+│   ├── seeds/                                 # Statutory, tuition, FTE rule, ACT/SAT concordance & crosswalk CSVs
+│   └── tests/                                 # Singular SQL reconciliation & quality gates
 └── orchestration/
     ├── definitions.py                         # 62 Dagster assets, schedules & Frappe/failure sensors
     └── metadata_drift_profiler.py             # Dynamic Iglewicz & Hoaglin MAD anomaly profiler

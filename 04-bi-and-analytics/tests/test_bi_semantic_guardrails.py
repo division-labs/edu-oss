@@ -221,6 +221,35 @@ def test_eduai_dynamic_manifest_sensitivity_parity(tmp_path: Path) -> None:
     assert "main_gold.mart_acts_cohort_extract" not in fallback_tbls
 
 
+def test_expanded_ir_marts_sensitivity_and_guardrails() -> None:
+    import runpy
+
+    import pytest
+
+    mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/ai_assistant/eduai_engine.py"))
+    provost_tbls = mod["get_allowed_tables_for_role"]("provost_user")
+    for expected_gold in (
+        "main_gold.mart_fte_reconciliation",
+        "main_gold.mart_space_utilization",
+        "main_gold.mart_advancement_vse",
+        "main_gold.mart_career_outcomes",
+        "main_gold.mart_faculty_workload",
+        "main_gold.mart_ipeds_hr_summary",
+        "main_gold.mart_ipeds_finance_summary",
+    ):
+        assert expected_gold in provost_tbls, f"Missing {expected_gold} in L1/L2 catalog"
+
+    validate_fn = mod["validate_role_scoped_sql"]
+    for blocked in (
+        "SELECT * FROM raw_sis.sis_student_charges",
+        "SELECT * FROM raw_sis.sis_faculty_appointments",
+        "SELECT * FROM raw_sis.adv_gifts_pledges",
+        "SELECT * FROM main_silver_staging.stg_sis__student_charges",
+    ):
+        with pytest.raises(ValueError, match="sensitivity guardrail"):
+            validate_fn(blocked, role="provost_user")
+
+
 def test_live_e2e_stage_harness_payloads() -> None:
     import runpy
 

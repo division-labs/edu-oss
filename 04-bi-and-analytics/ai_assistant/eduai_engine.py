@@ -103,6 +103,12 @@ FORBIDDEN_SQL_TABLES = {
     "fct_survey_frame",
     "fct_survey_responses",
     "sis_person_identity",
+    "sis_faculty_appointments",
+    "sis_student_charges",
+    "sis_student_payments",
+    "sis_student_holds",
+    "adv_constituents",
+    "adv_gifts_pledges",
 }
 
 FORBIDDEN_SQL_SCHEMAS = {
