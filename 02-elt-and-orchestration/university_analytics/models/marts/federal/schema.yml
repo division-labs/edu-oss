@@ -169,3 +169,531 @@ models:
         description: "Boolean flag distinguishing revenue lines from functional expense lines."
       - name: total_amount_usd
         description: "Aggregated IPEDS Finance GL dollar amount."
+
+  - name: mart_ipeds_ic_institutional
+    meta:
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L1_Public
+      domain_owner: IR_Director
+      accreditation_standards: ["IPEDS_IC", "HLC_1C"]
+    description: "IPEDS Institutional Characteristics (IC) published tuition, mandatory fees, and room/board pricing by academic year."
+    columns:
+      - name: academic_year
+        description: "Four-digit academic year integer."
+      - name: unitid
+        description: "Federal NCES IPEDS 6-digit Unit ID."
+      - name: campus_n
+        description: "Count of active institutional campuses."
+      - name: online_campus_n
+        description: "Count of active online-only campus entities."
+      - name: ug_in_state_tuition_annual_usd
+        description: "Published annual undergraduate in-state tuition rate (two major terms)."
+      - name: ug_mandatory_fees_annual_usd
+        description: "Published annual undergraduate mandatory fees (two major terms)."
+      - name: ug_out_state_tuition_annual_usd
+        description: "Published annual undergraduate out-of-state tuition rate (two major terms)."
+      - name: gr_in_state_tuition_annual_usd
+        description: "Published annual graduate in-state tuition rate (two major terms)."
+      - name: gr_out_state_tuition_annual_usd
+        description: "Published annual graduate out-of-state tuition rate (two major terms)."
+      - name: published_room_annual_usd
+        description: "Published annual on-campus residence hall room charge (two major terms)."
+      - name: published_board_annual_usd
+        description: "Published annual standard campus meal plan board charge."
+      - name: published_room_and_board_annual_usd
+        description: "Published annual on-campus standard room and meal plan charge."
+      - name: invocation_id
+        description: "Unique dbt run invocation UUID."
+
+  - name: mart_ipeds_adm_admissions
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L1_Public
+      domain_owner: IR_Director
+      accreditation_standards: ["IPEDS_ADM", "HLC_4B"]
+    description: "IPEDS Admissions (ADM) FTFT applicants, admits, enrolled yield, and 25th/50th/75th percentile SAT/ACT test scores."
+    columns:
+      - name: admit_term_code
+        description: "Admissions entry term code (YYYY1/2/3)."
+      - name: sex_code
+        description: "IPEDS binary sex code ('M' or 'F')."
+      - name: applicants_n
+        description: "Count of FTFT undergraduate applicants."
+      - name: admitted_n
+        description: "Count of FTFT undergraduate admitted applicants."
+      - name: enrolled_n
+        description: "Count of FTFT undergraduate matriculated students."
+      - name: sat_submitted_n
+        description: "Count of enrolled FTFT students submitting SAT scores considered in admission."
+      - name: act_submitted_n
+        description: "Count of enrolled FTFT students submitting ACT scores considered in admission."
+      - name: sat_total_25th
+        description: "25th percentile SAT superscore total."
+      - name: sat_total_50th
+        description: "50th percentile SAT superscore total."
+      - name: sat_total_75th
+        description: "75th percentile SAT superscore total."
+      - name: act_composite_25th
+        description: "25th percentile ACT single-sitting composite score."
+      - name: act_composite_50th
+        description: "50th percentile ACT single-sitting composite score."
+      - name: act_composite_75th
+        description: "75th percentile ACT single-sitting composite score."
+      - name: invocation_id
+        description: "Unique dbt run invocation UUID."
+
+  - name: mart_ipeds_completions_c
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      domain_owner: University_Registrar
+      accreditation_standards: ["IPEDS_C", "HLC_4B"]
+    description: "IPEDS Completions (C) awards conferred by 6-digit CIP, IPEDS award level, first/second major, race/ethnicity, and sex."
+    columns:
+      - name: award_year
+        description: "July-June academic year of degree conferral."
+      - name: cip_code_6
+        description: "Six-digit NCES CIP code."
+      - name: ipeds_award_level_code
+        description: "IPEDS award level code ('5'=Bachelor's, '7'=Master's, '17'=Doctor's Research/Scholarship, '18'=Doctor's Professional Practice)."
+      - name: ipeds_major_num
+        description: "IPEDS major sequence (1=Primary award, 2=Second major)."
+      - name: ipeds_race_ethnicity_code
+        description: "Derived NCES 1-9 race/ethnicity code."
+      - name: sex_code
+        description: "IPEDS binary sex code."
+      - name: is_distance_ed_program
+        description: "Boolean indicator that degree was conferred via an online/distance campus."
+      - name: awards_n_suppressed
+        description: "FERPA n < 10 suppressed count of degrees/certificates conferred."
+      - name: suppression_status
+        description: "Small-cell masking status."
+      - name: invocation_id
+        description: "Unique dbt run invocation UUID."
+
+  - name: mart_ipeds_e12_instructional
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L1_Public
+      domain_owner: IR_Director
+      accreditation_standards: ["IPEDS_E12", "HLC_4B"]
+    description: "IPEDS 12-Month Enrollment (E12) unduplicated annual headcount, total SCH, and 12-month instructional activity FTE (/30 UG, /24 GR)."
+    columns:
+      - name: academic_year
+        description: "Four-digit academic year integer."
+      - name: ipeds_student_level
+        description: "IPEDS E12 level grouping ('UG' or 'GR')."
+      - name: full_time_part_time
+        description: "IPEDS full-time vs. part-time attendance status ('FT' or 'PT')."
+      - name: ipeds_race_ethnicity_code
+        description: "Derived NCES 1-9 race/ethnicity code."
+      - name: sex_code
+        description: "IPEDS binary sex code."
+      - name: level_total_annual_credit_hours
+        description: "Total annual FTE-eligible Student Credit Hours (excluding Audit) at the student level."
+      - name: level_ipeds_e12_fte
+        description: "IPEDS 12-Month Instructional Activity FTE (annual credit hours / 30 UG or / 24 GR)."
+      - name: headcount_12mo_suppressed
+        description: "FERPA n < 10 suppressed 12-month unduplicated student headcount."
+      - name: suppression_status
+        description: "Small-cell masking status."
+      - name: invocation_id
+        description: "Unique dbt run invocation UUID."
+
+  - name: mart_ipeds_ef_comprehensive
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      domain_owner: IR_Director
+      accreditation_standards: ["IPEDS_EF", "HLC_4B"]
+    description: "Comprehensive IPEDS Fall Enrollment (EF) Part A, B, C, and G covering degree/non-degree, level, FT/PT, age band, residence state, and distance education."
+    columns:
+      - name: term_code
+        description: "Fall census term code (YYYY3)."
+      - name: ef_part
+        description: "IPEDS Fall Enrollment section code (PART_A_RACE_SEX, PART_B_AGE, PART_C_RESIDENCE, PART_G_DISTANCE_ED)."
+      - name: ef_segment
+        description: "IPEDS EF enrollment segment (UG_DEGREE_SEEKING, UG_NON_DEGREE, UG_FIRST_TIME, GR)."
+      - name: full_time_part_time
+        description: "Full-time or part-time enrollment status ('FT' or 'PT')."
+      - name: demographic_slice
+        description: "Segment-specific demographic key (race/sex, age band, residence state, or distance education status)."
+      - name: headcount_n_suppressed
+        description: "FERPA n < 10 suppressed Fall census headcount."
+      - name: suppression_status
+        description: "Small-cell masking status."
+      - name: invocation_id
+        description: "Unique dbt run invocation UUID."
+
+  - name: mart_ipeds_gr_om_outcomes
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      domain_owner: IR_Director
+      accreditation_standards: ["IPEDS_GR", "IPEDS_GR200", "IPEDS_OM", "HLC_4C"]
+    description: "IPEDS Graduation Rates (GR at 100%/150%/200%) and Outcome Measures (OM) 4/6/8-year cohorts across FTFT, PTFT, and Non-First-Time Pell/Non-Pell."
+    columns:
+      - name: cohort_term_code
+        description: "Initial Fall cohort entry term code."
+      - name: cohort_academic_year
+        description: "Four-digit academic year of cohort entry."
+      - name: om_cohort_group
+        description: "IPEDS Outcome Measures cohort group (FT_FIRST_TIME, PT_FIRST_TIME, NON_FIRST_TIME)."
+      - name: is_entry_pell_eligible
+        description: "Cohort-entry Pell Grant recipient status."
+      - name: cohort_n_suppressed
+        description: "FERPA n < 10 suppressed entering cohort count."
+      - name: awarded_4yr_100_n_suppressed
+        description: "FERPA n < 10 suppressed 4-year (100% time) completions."
+      - name: awarded_6yr_150_n_suppressed
+        description: "FERPA n < 10 suppressed 6-year (150% time) completions."
+      - name: awarded_8yr_200_n_suppressed
+        description: "FERPA n < 10 suppressed 8-year (200% time) completions."
+      - name: still_enrolled_inst_n_suppressed
+        description: "FERPA n < 10 suppressed count of non-completers still enrolled at this institution."
+      - name: external_award_n_suppressed
+        description: "FERPA n < 10 suppressed count of non-completers earning an award at a subsequent institution via NSC."
+      - name: external_transfer_n_suppressed
+        description: "FERPA n < 10 suppressed count of non-completers transferring to a subsequent institution via NSC."
+      - name: suppression_status
+        description: "Small-cell masking status."
+      - name: grad_rate_100_pct
+        description: "4-year (100% normal time) graduation rate percentage; NULL when suppressed."
+      - name: grad_rate_150_pct
+        description: "6-year (150% normal time) graduation rate percentage; NULL when suppressed."
+      - name: grad_rate_200_pct
+        description: "8-year (200% normal time) graduation rate percentage; NULL when suppressed."
+      - name: invocation_id
+        description: "Unique dbt run invocation UUID."
+
+  - name: mart_ipeds_sfa_financial_aid
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      domain_owner: Financial_Aid_Director
+      accreditation_standards: ["IPEDS_SFA", "HLC_5A"]
+    description: "IPEDS Student Financial Aid (SFA) Group 1/Group 2 grant/loan recipients, average awards, and Title IV net price by SAI/income tier."
+    columns:
+      - name: academic_year
+        description: "Four-digit academic year integer."
+      - name: sfa_cohort_group
+        description: "IPEDS SFA cohort group ('GROUP_2_FTFT' vs 'GROUP_1_ALL_UG')."
+      - name: sfa_income_sai_band
+        description: "SFA family income / SAI tier ('INCOME_0_30K_SAI_LE_0', 'INCOME_30_48K', 'INCOME_48_75K', 'INCOME_75_110K', 'INCOME_GT_110K', 'NO_FAFSA')."
+      - name: student_n_suppressed
+        description: "FERPA n < 10 suppressed student headcount in the SFA cell."
+      - name: grant_recipients_n_suppressed
+        description: "FERPA n < 10 suppressed count of students receiving any grant/scholarship aid."
+      - name: pell_recipients_n_suppressed
+        description: "FERPA n < 10 suppressed count of Pell Grant recipients."
+      - name: loan_recipients_n_suppressed
+        description: "FERPA n < 10 suppressed count of federal student loan recipients."
+      - name: suppression_status
+        description: "Small-cell masking status."
+      - name: avg_grant_aid_usd_suppressed
+        description: "Mean total grant/scholarship aid per recipient (NULL when suppressed)."
+      - name: avg_pell_aid_usd_suppressed
+        description: "Mean Pell Grant award per recipient (NULL when suppressed)."
+      - name: avg_net_price_title_iv_usd_suppressed
+        description: "Mean Title IV net price (COA minus total grant aid; NULL when suppressed)."
+      - name: invocation_id
+        description: "Unique dbt run invocation UUID."
+
+  - name: mart_ipeds_dcs_key_value_upload
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L1_Public
+      domain_owner: IR_Director
+      accreditation_standards: ["IPEDS_IC", "IPEDS_ADM", "IPEDS_C", "IPEDS_E12", "IPEDS_EF", "IPEDS_GR", "IPEDS_OM", "IPEDS_SFA", "IPEDS_HR", "IPEDS_F"]
+    description: "Unified NCES IPEDS Data Collection System (DCS) pipe-delimited key-value batch upload records across all IPEDS surveys."
+    columns:
+      - name: unitid
+        description: "Federal NCES IPEDS 6-digit Unit ID."
+      - name: survsect
+        description: "NCES IPEDS DCS survey section code (IC, ADM, C, E12, EF1, HR, F1A)."
+      - name: part
+        description: "NCES IPEDS survey section/part code."
+      - name: reporting_period
+        description: "Reporting term or academic/fiscal year string for the IPEDS survey cell."
+      - name: line_code
+        description: "NCES IPEDS survey form line or cell identifier."
+      - name: ipeds_var_name
+        description: "Official NCES IPEDS DCS upload variable name."
+      - name: var_value
+        description: "Formatted numeric or categorical value in IPEDS DCS key-value upload."
+      - name: kv_record
+        description: "Pipe-delimited NCES IPEDS Data Collection System (DCS) fixed upload string."
+      - name: invocation_id
+        description: "Unique dbt run invocation UUID."
+
+  - name: mart_cgs_graduate_survey
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      domain_owner: IR_Director
+      accreditation_standards: ["CGS_GRE", "HLC_4B"]
+    description: "Council of Graduate Schools (CGS / GRE) Survey of Graduate Enrollment and Degrees by CGS broad field, degree tier, FT/PT, citizenship, and race/sex."
+    columns:
+      - name: term_code
+        description: "Fall reporting term code (YYYY3)."
+      - name: cgs_broad_field_code
+        description: "CGS broad field classification (ENG_MATH_CS, BIO_LIFE_SCI, SOCIAL_BEHAV, HEALTH_SCI, BUSINESS, EDUCATION, ARTS_HUMANITIES)."
+      - name: cgs_degree_tier
+        description: "CGS degree tier ('DOCTORAL' vs 'MASTERS_CERT')."
+      - name: enrollment_load_code
+        description: "Full-time or part-time enrollment status ('FT' or 'PT')."
+      - name: citizenship_group
+        description: "Citizenship reporting group ('INTL_NRA' vs 'US_PR')."
+      - name: ipeds_race_ethnicity_code
+        description: "Derived NCES 1-9 race/ethnicity code."
+      - name: sex_code
+        description: "IPEDS binary sex code."
+      - name: apps_n_suppressed
+        description: "FERPA n < 10 suppressed graduate applications count."
+      - name: admits_n_suppressed
+        description: "FERPA n < 10 suppressed graduate admissions offers count."
+      - name: first_time_enrolled_n_suppressed
+        description: "FERPA n < 10 suppressed first-time graduate enrollment count."
+      - name: total_enrolled_n_suppressed
+        description: "FERPA n < 10 suppressed total graduate enrollment count."
+      - name: degrees_conferred_n_suppressed
+        description: "FERPA n < 10 suppressed graduate degrees conferred count."
+      - name: suppression_status
+        description: "Small-cell masking status."
+      - name: invocation_id
+        description: "Unique dbt run invocation UUID."
+
+  - name: mart_nsf_sed_doctoral_extract
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L4_Restricted
+      domain_owner: IR_Director
+      accreditation_standards: ["NSF_SED", "HLC_4C"]
+    description: "NSF / NCSES Survey of Earned Doctorates (SED) protected unit-record institutional roster (L4_Restricted; blocked from BI & EduAI)."
+    columns:
+      - name: canonical_person_id
+        description: "Resolved master person_id following identity merge deduplication."
+      - name: award_term_code
+        description: "Term code of doctoral degree conferral."
+      - name: award_academic_year
+        description: "Academic year of doctoral degree conferral."
+      - name: conferral_date
+        description: "Official date doctoral degree was conferred."
+      - name: program_code
+        description: "Academic program code."
+      - name: plan_code
+        description: "Academic plan code."
+      - name: cip_code_6
+        description: "Six-digit NCES CIP code."
+      - name: primary_field_title
+        description: "Doctoral primary field title from CIP crosswalk."
+      - name: birth_year
+        description: "Four-digit birth year of doctoral recipient."
+      - name: sex_code
+        description: "IPEDS binary sex code."
+      - name: citizenship_code
+        description: "Country of citizenship code."
+      - name: visa_type
+        description: "Non-immigrant visa classification."
+      - name: ipeds_race_ethnicity_code
+        description: "Derived NCES 1-9 race/ethnicity code."
+      - name: is_first_gen
+        description: "First-generation college student indicator."
+      - name: baccalaureate_institution_ceeb
+        description: "CEEB code of prior baccalaureate/origin institution."
+      - name: time_to_degree_years
+        description: "Elapsed years from doctoral career entry to conferral."
+      - name: primary_support_source
+        description: "Primary doctoral funding source (FELLOWSHIP, ASSISTANTSHIP, LOAN, INSTITUTIONAL_GRANT, SELF_OR_OTHER)."
+      - name: postgrad_plan_status
+        description: "Postgraduation employment or postdoctoral commitment status."
+      - name: employer_industry_naics
+        description: "NAICS industry sector of postgraduation employer."
+      - name: postgrad_salary_usd
+        description: "Postgraduation annual starting salary in USD."
+      - name: invocation_id
+        description: "Unique dbt run invocation UUID."
+
+  - name: mart_nsf_sed_summary
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      domain_owner: IR_Director
+      accreditation_standards: ["NSF_SED", "HLC_4C"]
+    description: "De-identified aggregate summary of NSF Survey of Earned Doctorates (SED) research doctorates, support sources, and time-to-degree."
+    columns:
+      - name: award_academic_year
+        description: "Academic year of doctoral degree conferral."
+      - name: cip_code_6
+        description: "Six-digit NCES CIP code."
+      - name: primary_field_title
+        description: "Doctoral primary field title."
+      - name: primary_support_source
+        description: "Primary doctoral funding source."
+      - name: citizenship_group
+        description: "Citizenship reporting group ('INTL_NRA' vs 'US_PR')."
+      - name: median_time_to_degree_years
+        description: "Mean/median elapsed years from doctoral entry to degree conferral."
+      - name: doctorates_n_suppressed
+        description: "FERPA n < 10 suppressed research doctorate count."
+      - name: definite_commitment_n_suppressed
+        description: "FERPA n < 10 suppressed count with definite postgraduation commitment."
+      - name: suppression_status
+        description: "Small-cell masking status."
+      - name: definite_commitment_pct
+        description: "Share of doctorates with definite postgraduation commitments (NULL when suppressed)."
+      - name: invocation_id
+        description: "Unique dbt run invocation UUID."
+
+  - name: mart_usnews_ranking_extract
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L1_Public
+      domain_owner: IR_Director
+      accreditation_standards: ["USNEWS_RANKING", "CDS_C", "CDS_I"]
+    description: "U.S. News & World Report Best Colleges Statistical Survey extract: class-size brackets, faculty ratios, selectivity, test percentiles, HS class rank, and alumni giving."
+    columns:
+      - name: reporting_term_code
+        description: "Fall reporting term code (YYYY3)."
+      - name: total_ug_headcount
+        description: "CDS Section B total undergraduate degree-seeking headcount."
+      - name: cds_ug_fte_onethird
+        description: "CDS Section B undergraduate FTE using the 1/3 part-time rule."
+      - name: admit_rate_pct
+        description: "CDS C1 admissions selectivity rate percentage."
+      - name: yield_rate_pct
+        description: "CDS C1 admissions yield rate percentage."
+      - name: cds_sat_25th
+        description: "25th percentile SAT superscore."
+      - name: cds_sat_75th
+        description: "75th percentile SAT superscore."
+      - name: cds_act_25th
+        description: "25th percentile ACT composite score."
+      - name: cds_act_75th
+        description: "75th percentile ACT composite score."
+      - name: total_lecture_sections
+        description: "Count of cross-list deduplicated primary lecture sections."
+      - name: class_size_under_20_pct
+        description: "Share of lecture sections enrolling fewer than 20 students."
+      - name: class_size_20_to_29_pct
+        description: "Share of lecture sections enrolling 20 to 29 students."
+      - name: class_size_30_to_39_pct
+        description: "Share of lecture sections enrolling 30 to 39 students."
+      - name: class_size_40_to_49_pct
+        description: "Share of lecture sections enrolling 40 to 49 students."
+      - name: class_size_50_to_99_pct
+        description: "Share of lecture sections enrolling 50 to 99 students."
+      - name: class_size_100_plus_pct
+        description: "Share of lecture sections enrolling 100 or more students."
+      - name: pct_faculty_full_time
+        description: "Percentage of instructional faculty holding full-time appointments."
+      - name: pct_faculty_terminal_degree
+        description: "Percentage of instructional faculty holding a terminal degree."
+      - name: pct_ftft_top_10_pct_hs
+        description: "Share of entering FTFT students ranked in the top 10% of their high school class."
+      - name: pct_ftft_top_25_pct_hs
+        description: "Share of entering FTFT students ranked in the top 25% of their high school class."
+      - name: alumni_giving_rate_avg_pct
+        description: "Two-year trailing average alumni donor participation rate percentage."
+      - name: student_faculty_ratio_cds
+        description: "CDS Section I-2 student-to-faculty FTE ratio."
+      - name: invocation_id
+        description: "Unique dbt run invocation UUID."
+
+  - name: mart_cupahr_faculty_survey
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      domain_owner: Provost_Academic_Affairs
+      accreditation_standards: ["CUPA_HR", "HLC_3C"]
+    description: "CUPA-HR Faculty in Higher Education Salary & Benchmark Survey by college, department, rank, and tenure (n < 10 suppressed)."
+    columns:
+      - name: academic_year
+        description: "Four-digit academic year integer."
+      - name: primary_college_code
+        description: "Home academic college code."
+      - name: primary_dept_code
+        description: "Home academic department code."
+      - name: rank_code
+        description: "Faculty academic rank (PROF, ASSOC, ASST, INST)."
+      - name: tenure_status_code
+        description: "Faculty tenure status (TEN, TT, NTT)."
+      - name: is_adjunct
+        description: "Boolean indicator for adjunct/contingent appointment."
+      - name: appointed_fte
+        description: "Sum of faculty HR appointment FTE allocations."
+      - name: faculty_n_suppressed
+        description: "FERPA/HR n < 10 suppressed faculty headcount."
+      - name: suppression_status
+        description: "Small-cell masking status."
+      - name: mean_salary_9mo_equated_suppressed
+        description: "Mean 9-month equated faculty salary in USD (NULL when suppressed)."
+      - name: median_salary_9mo_equated_suppressed
+        description: "Median 9-month equated faculty salary in USD (NULL when suppressed)."
+      - name: invocation_id
+        description: "Unique dbt run invocation UUID."
+
+  - name: mart_delaware_cost_study
+    meta:
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L2_Internal
+      domain_owner: Provost_Academic_Affairs
+      accreditation_standards: ["DELAWARE_STUDY", "HLC_5A"]
+    description: "Delaware Cost Study departmental instructional productivity (SCH per FTE) and direct instructional faculty cost per SCH."
+    columns:
+      - name: academic_year
+        description: "Four-digit academic year integer."
+      - name: college_code
+        description: "Academic college code."
+      - name: dept_code
+        description: "Academic department code."
+      - name: cip_code_4
+        description: "Four-digit CIP discipline prefix."
+      - name: course_level_code
+        description: "Course level grouping (LD, UD, GR)."
+      - name: sch_delivered
+        description: "Total primary-component census Student Credit Hours delivered."
+      - name: faculty_fte
+        description: "Departmental instructional faculty FTE."
+      - name: direct_faculty_salary_usd
+        description: "Direct annual instructional faculty salary expense in USD."
+      - name: sch_per_faculty_fte
+        description: "Student Credit Hours delivered per instructional faculty FTE."
+      - name: direct_instructional_cost_per_sch
+        description: "Direct instructional faculty salary cost per Student Credit Hour delivered."
+      - name: invocation_id
+        description: "Unique dbt run invocation UUID."
+
+  - name: mart_sam_outcomes
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      domain_owner: IR_Director
+      accreditation_standards: ["SAM_OUTCOMES", "HLC_4C"]
+    description: "Student Achievement Measure (SAM) 6-year multi-institutional graduation and continued-enrollment outcomes combining SIS and NSC StudentTracker."
+    columns:
+      - name: cohort_term_code
+        description: "Initial cohort entry term code."
+      - name: cohort_academic_year
+        description: "Four-digit academic year of cohort entry."
+      - name: cohort_admit_type_code
+        description: "Cohort entry admit type ('FTFT' or 'TRNS')."
+      - name: cohort_n_suppressed
+        description: "FERPA n < 10 suppressed cohort headcount."
+      - name: graduated_this_inst_n_suppressed
+        description: "FERPA n < 10 suppressed count graduating from this institution within 6 years."
+      - name: graduated_elsewhere_n_suppressed
+        description: "FERPA n < 10 suppressed count transferring and graduating at another institution via NSC."
+      - name: still_enrolled_any_inst_n_suppressed
+        description: "FERPA n < 10 suppressed count still enrolled at this or another institution."
+      - name: suppression_status
+        description: "Small-cell masking status."
+      - name: graduated_this_institution_pct
+        description: "Percentage of cohort graduating from this institution (NULL when suppressed)."
+      - name: graduated_elsewhere_pct
+        description: "Percentage of cohort graduating from a subsequent institution (NULL when suppressed)."
+      - name: still_enrolled_this_or_other_pct
+        description: "Percentage of cohort still enrolled at any institution (NULL when suppressed)."
+      - name: invocation_id
+        description: "Unique dbt run invocation UUID."
+

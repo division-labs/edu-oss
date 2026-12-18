@@ -78,6 +78,13 @@ seeds:
         career_code: varchar(4)
         calendar_system: varchar(12)
         basis_type: varchar(24)
+    seed_campuses:
+      +column_types:
+        campus_code: varchar(8)
+        institution_code: varchar(12)
+        ipeds_unitid: varchar(6)
+        opeid: varchar(8)
+        state_campus_code: varchar(12)
         fulltime_credit_threshold: numeric(4, 2)
         parttime_headcount_factor: numeric(8, 6)
         credit_divisor: numeric(5, 2)

@@ -19,20 +19,46 @@
 <!-- EVIDENCE_AS_CODE_START -->
 ## Live Evidence-as-Code Provenance (`dbt` `manifest.json` + `run_results.json`)
 
-> Auto-generated | Git Commit: `cd14990`
+> Auto-generated | Git Commit: `f2e460f`
 
 | Gold Model | Accreditation / Statutory Standards | Domain Owner | FERPA Tier | Last Build Status |
 | :--- | :--- | :--- | :--- | :--- |
-| `dim_academic_calendar` | HLC_4B, IPEDS_EF | University_Registrar | T1_Non_FERPA | `success` |
-| `fct_survey_frame` | HLC_4B | IR_Director | T4_FERPA_Record | `success` |
-| `fct_survey_responses` | HLC_4B | IR_Director | T4_FERPA_Record | `success` |
-| `mart_acts_cohort_extract` | NCES_ACTS, HLC_4C | IR_Director | T4_FERPA_Record | `success` |
-| `mart_cds_enrollment_admissions` | CDS_B, CDS_C, HLC_4B | IR_Director | T2_Deidentified_Suppressed | `success` |
-| `mart_census_control_totals` | HLC_4B, IPEDS_EF | University_Registrar | T2_Deidentified_Suppressed | `success` |
-| `mart_course_bottlenecks` | HLC_4B, ABET_SO1 | Provost_Academic_Affairs | T2_Deidentified_Suppressed | `success` |
-| `mart_ipeds_ef_key_value_upload` | IPEDS_EF, HLC_4C | IR_Director | T2_Deidentified_Suppressed | `success` |
-| `mart_ipeds_fall_enrollment_gr` | IPEDS_EF, IPEDS_GR, HLC_4C | IR_Director | T2_Deidentified_Suppressed | `success` |
-| `mart_ipeds_retention` | HLC_4C, IPEDS_EF | IR_Director | T2_Deidentified_Suppressed | `success` |
-| `mart_net_tuition_aid` | HLC_5A | CFO_Budget | T1_Non_FERPA | `success` |
-| `sem_enrollment_kpis` | HLC_4B, IPEDS_EF | IR_Director | T2_Deidentified_Suppressed | `success` |
+| `dim_academic_calendar` | HLC_4B, IPEDS_EF | University_Registrar | T1_Non_FERPA | `unknown` |
+| `fct_survey_frame` | HLC_4B | IR_Director | T4_FERPA_Record | `unknown` |
+| `fct_survey_responses` | HLC_4B | IR_Director | T4_FERPA_Record | `unknown` |
+| `mart_acts_cohort_extract` | NCES_ACTS, HLC_4C | IR_Director | T4_FERPA_Record | `unknown` |
+| `mart_advancement_vse` | CAE_VSE | CFO_Budget | T1_Non_FERPA | `unknown` |
+| `mart_career_outcomes` | NACE_FDS, HLC_4C | IR_Director | T2_Deidentified_Suppressed | `unknown` |
+| `mart_cds_enrollment_admissions` | CDS_B, CDS_C, HLC_4B | IR_Director | T2_Deidentified_Suppressed | `unknown` |
+| `mart_cds_full_extract` | CDS_B, CDS_C, CDS_F, CDS_G, CDS_H, CDS_I, HLC_4B | IR_Director | T2_Deidentified_Suppressed | `unknown` |
+| `mart_census_control_totals` | HLC_4B, IPEDS_EF | University_Registrar | T2_Deidentified_Suppressed | `unknown` |
+| `mart_cgs_graduate_survey` | CGS_GRE, HLC_4B | IR_Director | T2_Deidentified_Suppressed | `unknown` |
+| `mart_course_bottlenecks` | HLC_4B, ABET_SO1 | Provost_Academic_Affairs | T2_Deidentified_Suppressed | `unknown` |
+| `mart_cupahr_faculty_survey` | CUPA_HR, HLC_3C | Provost_Academic_Affairs | T2_Deidentified_Suppressed | `unknown` |
+| `mart_delaware_cost_study` | DELAWARE_STUDY, HLC_5A | Provost_Academic_Affairs | T1_Non_FERPA | `unknown` |
+| `mart_faculty_workload` | HLC_3C, DELAWARE_COST | Provost_Academic_Affairs | T2_Deidentified_Suppressed | `unknown` |
+| `mart_fte_reconciliation` | IPEDS_EF, IPEDS_E12, CDS_B | IR_Director | T1_Non_FERPA | `unknown` |
+| `mart_housing_auxiliary` | CDS_F1, HLC_5A | CFO_Budget | T2_Deidentified_Suppressed | `unknown` |
+| `mart_ipeds_adm_admissions` | IPEDS_ADM, HLC_4B | IR_Director | T2_Deidentified_Suppressed | `unknown` |
+| `mart_ipeds_completions_c` | IPEDS_C, HLC_4B | University_Registrar | T2_Deidentified_Suppressed | `unknown` |
+| `mart_ipeds_dcs_key_value_upload` | IPEDS_IC, IPEDS_ADM, IPEDS_C, IPEDS_E12, IPEDS_EF, IPEDS_GR, IPEDS_OM, IPEDS_SFA, IPEDS_HR, IPEDS_F | IR_Director | T2_Deidentified_Suppressed | `unknown` |
+| `mart_ipeds_e12_instructional` | IPEDS_E12, HLC_4B | IR_Director | T2_Deidentified_Suppressed | `unknown` |
+| `mart_ipeds_ef_comprehensive` | IPEDS_EF, HLC_4B | IR_Director | T2_Deidentified_Suppressed | `unknown` |
+| `mart_ipeds_ef_key_value_upload` | IPEDS_EF, HLC_4C | IR_Director | T2_Deidentified_Suppressed | `unknown` |
+| `mart_ipeds_fall_enrollment_gr` | IPEDS_EF, IPEDS_GR, HLC_4C | IR_Director | T2_Deidentified_Suppressed | `unknown` |
+| `mart_ipeds_finance_summary` | IPEDS_F, HLC_5A | CFO_Budget | T1_Non_FERPA | `unknown` |
+| `mart_ipeds_gr_om_outcomes` | IPEDS_GR, IPEDS_GR200, IPEDS_OM, HLC_4C | IR_Director | T2_Deidentified_Suppressed | `unknown` |
+| `mart_ipeds_hr_summary` | IPEDS_HR, HLC_3C | Provost_Academic_Affairs | T2_Deidentified_Suppressed | `unknown` |
+| `mart_ipeds_ic_institutional` | IPEDS_IC, HLC_1C | IR_Director | T1_Non_FERPA | `unknown` |
+| `mart_ipeds_retention` | HLC_4C, IPEDS_EF | IR_Director | T2_Deidentified_Suppressed | `unknown` |
+| `mart_ipeds_sfa_financial_aid` | IPEDS_SFA, HLC_5A | Financial_Aid_Director | T2_Deidentified_Suppressed | `unknown` |
+| `mart_net_tuition_aid` | HLC_5A | CFO_Budget | T1_Non_FERPA | `unknown` |
+| `mart_nsf_sed_doctoral_extract` | NSF_SED, HLC_4C | IR_Director | T4_FERPA_Record | `unknown` |
+| `mart_nsf_sed_summary` | NSF_SED, HLC_4C | IR_Director | T2_Deidentified_Suppressed | `unknown` |
+| `mart_sam_outcomes` | SAM_OUTCOMES, HLC_4C | IR_Director | T2_Deidentified_Suppressed | `unknown` |
+| `mart_space_utilization` | HLC_5B | CFO_Budget | T1_Non_FERPA | `unknown` |
+| `mart_student_risk_holds` | HLC_4C | Provost_Academic_Affairs | T2_Deidentified_Suppressed | `unknown` |
+| `mart_transfer_articulation` | HLC_4B | University_Registrar | T2_Deidentified_Suppressed | `unknown` |
+| `mart_usnews_ranking_extract` | USNEWS_RANKING, CDS_C, CDS_I | IR_Director | T2_Deidentified_Suppressed | `unknown` |
+| `sem_enrollment_kpis` | HLC_4B, IPEDS_EF | IR_Director | T2_Deidentified_Suppressed | `unknown` |
 <!-- EVIDENCE_AS_CODE_END -->
