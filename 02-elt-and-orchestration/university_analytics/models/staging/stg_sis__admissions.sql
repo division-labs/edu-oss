@@ -26,4 +26,4 @@ select
     hs_gpa,
     source_system_code,
     (is_confirmed and not is_matriculated) as is_melted
-from {{ source('raw_sis', 'sis_admissions_applications') }}
+from {{ sis_source('sis_admissions_applications') }}

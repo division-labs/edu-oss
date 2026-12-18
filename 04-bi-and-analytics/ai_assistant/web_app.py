@@ -5,10 +5,14 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import queue
 import runpy
 import signal
 import threading
+import time
+import uuid
 from collections import Counter
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -35,6 +39,9 @@ AUDIT_MAX_ARCHIVES = int(os.getenv("EDUOSS_AUDIT_MAX_ARCHIVES", "20"))
 LEDGER_LOCK = threading.Lock()
 ALLOWED_ROLES = {"provost_user", "dean_eng_user", "dean_arts_user", "ir_analyst_user"}
 DEFAULT_ROLE = os.getenv("IR_AI_ROLE", "provost_user")
+AI_QUEUE_MAX = max(1, int(os.getenv("EDUOSS_AI_QUEUE_MAX", "25")))
+AI_MAX_WORKERS = max(1, int(os.getenv("EDUOSS_AI_MAX_WORKERS", "1")))
+AI_JOB_TTL_SECONDS = max(1, int(os.getenv("EDUOSS_AI_JOB_TTL_SECONDS", "900")))
 OIDC_GROUP_ROLE_MAP: dict[str, str] = {
     "eduoss-provost": "provost_user",
     "eduoss-ir-analyst": "ir_analyst_user",
@@ -462,9 +469,80 @@ HTML_PAGE = """<!doctype html>
 
       const bTurn = document.createElement("div");
       bTurn.className = "turn bot";
-      bTurn.innerHTML = `<div class="avatar">IR</div><div class="turn-body"><span class="dots">Querying certified metadata</span></div>`;
+      bTurn.innerHTML = `<div class="avatar">IR</div><div class="turn-body"><span class="dots">Submitting request</span></div>`;
       chat.appendChild(bTurn);
       scrollBottom();
+
+      function renderSuccess(data) {
+        const rows = data.preview || [];
+        let tbl = "<p style='color:var(--muted);margin:0.4rem 0;'>No rows returned.</p>";
+        if (rows.length) {
+          const cols = Object.keys(rows[0]);
+          const th = cols.map(c => `<th>${esc(c)}</th>`).join("");
+          const tr = rows.map(r => "<tr>" + cols.map(c => `<td>${esc(r[c] ?? "")}</td>`).join("") + "</tr>").join("");
+          tbl = `<div class="tbl-wrap"><table><thead><tr>${th}</tr></thead><tbody>${tr}</tbody></table></div>`;
+        }
+        bTurn.innerHTML = `
+          <div class="avatar">IR</div>
+          <div class="turn-body">
+            <div style="font-size:0.8rem;color:var(--muted);">
+              <strong>Sandbox Draft</strong> · ${rows.length} preview rows (total ${data.row_count}) · Role: <code>${esc(data.role)}</code> · Model: <code>${esc(data.model)}</code>
+            </div>
+            ${tbl}
+            <details>
+              <summary>View Generated SQL (Sandbox)</summary>
+              <pre>${esc(data.sql)}</pre>
+            </details>
+            <div class="actions">
+              <button type="button" class="btn btn-copy">Copy SQL</button>
+              <button type="button" class="btn btn-ir">Submit for verification</button>
+            </div>
+          </div>`;
+
+        bTurn.querySelector(".btn-copy").addEventListener("click", async btnEv => {
+          await navigator.clipboard.writeText(data.sql);
+          btnEv.target.textContent = "Copied!";
+          setTimeout(() => (btnEv.target.textContent = "Copy SQL"), 1500);
+        });
+        bTurn.querySelector(".btn-ir").addEventListener("click", async btnEv => {
+          const btn = btnEv.target;
+          btn.disabled = true;
+          btn.textContent = "Submitting...";
+          try {
+            const er = await fetch("/api/escalate", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ question, sql: data.sql }),
+            });
+            const ed = await er.json();
+            if (er.ok && ed.ticket_id) {
+              btn.textContent = `Ticket #${ed.ticket_id} Created`;
+              if (ed.ticket_url) {
+                const tLink = document.createElement("a");
+                tLink.href = ed.ticket_url;
+                tLink.target = "_blank";
+                tLink.className = "btn";
+                tLink.textContent = `Open Ticket #${ed.ticket_id} ↗`;
+                btn.parentElement.appendChild(tLink);
+              }
+              if (ed.superset_url) {
+                const link = document.createElement("a");
+                link.href = ed.superset_url;
+                link.target = "_blank";
+                link.className = "btn";
+                link.textContent = "Open in Superset SQL Lab ↗";
+                btn.parentElement.appendChild(link);
+              }
+            } else {
+              btn.disabled = false;
+              btn.textContent = `Error: ${ed.error || "Failed"}`;
+            }
+          } catch (err) {
+            btn.disabled = false;
+            btn.textContent = "Submit for verification";
+          }
+        });
+      }
 
       sendBtn.disabled = true;
       try {
@@ -473,80 +551,43 @@ HTML_PAGE = """<!doctype html>
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ question }),
         });
-        const data = await resp.json();
-        if (!resp.ok || data.error) {
+        let data = await resp.json();
+        if (resp.status === 202 && data.job_id) {
+          const statusEl = bTurn.querySelector(".dots");
+          while (true) {
+            if (statusEl) {
+              statusEl.textContent = data.status === "queued"
+                ? `Queued (#${data.position || 1})`
+                : (data.stage || "Generating SQL & querying DuckDB");
+            }
+            await new Promise(r => setTimeout(r, 350));
+            const jr = await fetch(`/api/jobs/${encodeURIComponent(data.job_id)}`);
+            const jd = await jr.json();
+            if (!jr.ok) {
+              bTurn.className = "turn err";
+              bTurn.innerHTML = `<div class="avatar">!</div><div class="turn-body"><strong>Queue Error:</strong> ${esc(jd.error || jr.statusText)}</div>`;
+              break;
+            }
+            data = jd;
+            if (jd.status === "completed") {
+              renderSuccess(jd.result);
+              break;
+            }
+            if (jd.status === "failed") {
+              bTurn.className = "turn err";
+              const label = jd.http_status === 502 ? "Local AI Unavailable" : "Blocked by Sensitivity / RBAC Guardrail";
+              bTurn.innerHTML = `<div class="avatar">!</div><div class="turn-body"><strong>${label}:</strong> ${esc(jd.error || "Execution failed")}</div>`;
+              break;
+            }
+          }
+        } else if (!resp.ok || data.error) {
           bTurn.className = "turn err";
-          const label = resp.status === 502 ? "Local AI Unavailable" : "Blocked by Sensitivity / RBAC Guardrail";
+          const label = resp.status === 429
+            ? "Queue Full (429)"
+            : (resp.status === 502 ? "Local AI Unavailable" : "Blocked by Sensitivity / RBAC Guardrail");
           bTurn.innerHTML = `<div class="avatar">!</div><div class="turn-body"><strong>${label}:</strong> ${esc(data.error || resp.statusText)}</div>`;
         } else {
-          const rows = data.preview || [];
-          let tbl = "<p style='color:var(--muted);margin:0.4rem 0;'>No rows returned.</p>";
-          if (rows.length) {
-            const cols = Object.keys(rows[0]);
-            const th = cols.map(c => `<th>${esc(c)}</th>`).join("");
-            const tr = rows.map(r => "<tr>" + cols.map(c => `<td>${esc(r[c] ?? "")}</td>`).join("") + "</tr>").join("");
-            tbl = `<div class="tbl-wrap"><table><thead><tr>${th}</tr></thead><tbody>${tr}</tbody></table></div>`;
-          }
-          bTurn.innerHTML = `
-            <div class="avatar">IR</div>
-            <div class="turn-body">
-              <div style="font-size:0.8rem;color:var(--muted);">
-                <strong>Sandbox Draft</strong> · ${rows.length} preview rows (total ${data.row_count}) · Role: <code>${esc(data.role)}</code> · Model: <code>${esc(data.model)}</code>
-              </div>
-              ${tbl}
-              <details>
-                <summary>View Generated SQL (Sandbox)</summary>
-                <pre>${esc(data.sql)}</pre>
-              </details>
-              <div class="actions">
-                <button type="button" class="btn btn-copy">Copy SQL</button>
-                <button type="button" class="btn btn-ir">Submit for verification</button>
-              </div>
-            </div>`;
-
-          bTurn.querySelector(".btn-copy").addEventListener("click", async btnEv => {
-            await navigator.clipboard.writeText(data.sql);
-            btnEv.target.textContent = "Copied!";
-            setTimeout(() => (btnEv.target.textContent = "Copy SQL"), 1500);
-          });
-          bTurn.querySelector(".btn-ir").addEventListener("click", async btnEv => {
-            const btn = btnEv.target;
-            btn.disabled = true;
-            btn.textContent = "Submitting...";
-            try {
-              const er = await fetch("/api/escalate", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ question, sql: data.sql }),
-              });
-              const ed = await er.json();
-              if (er.ok && ed.ticket_id) {
-                btn.textContent = `Ticket #${ed.ticket_id} Created`;
-                if (ed.ticket_url) {
-                  const tLink = document.createElement("a");
-                  tLink.href = ed.ticket_url;
-                  tLink.target = "_blank";
-                  tLink.className = "btn";
-                  tLink.textContent = `Open Ticket #${ed.ticket_id} ↗`;
-                  btn.parentElement.appendChild(tLink);
-                }
-                if (ed.superset_url) {
-                  const link = document.createElement("a");
-                  link.href = ed.superset_url;
-                  link.target = "_blank";
-                  link.className = "btn";
-                  link.textContent = "Open in Superset SQL Lab ↗";
-                  btn.parentElement.appendChild(link);
-                }
-              } else {
-                btn.disabled = false;
-                btn.textContent = `Error: ${ed.error || "Failed"}`;
-              }
-            } catch (err) {
-              btn.disabled = false;
-              btn.textContent = "Submit for verification";
-            }
-          });
+          renderSuccess(data);
         }
         loadLedger();
       } catch (err) {
@@ -647,13 +688,210 @@ def _submit_to_frappe(role: str, question: str, sql: str, superset_url: str | No
     return str(res.json()["data"]["name"]), steward
 
 
+def _default_ai_runner(question: str, role: str) -> dict[str, object]:
+    mod = runpy.run_path(str(AI_MOD_PATH))
+    return dict(mod["generate_and_run_text_to_sql"](question, role=role))
+
+
+class EduAIJobQueue:
+    """In-process bounded FIFO worker queue preventing Ollama VRAM thrash (Issue #61)."""
+
+    def __init__(
+        self,
+        max_queue: int = AI_QUEUE_MAX,
+        max_workers: int = AI_MAX_WORKERS,
+        ttl_seconds: int = AI_JOB_TTL_SECONDS,
+        runner: Callable[[str, str], dict[str, object]] | None = None,
+    ) -> None:
+        self.max_queue = max(1, max_queue)
+        self.max_workers = max(1, max_workers)
+        self.ttl_seconds = max(1, ttl_seconds)
+        self._runner = runner or _default_ai_runner
+        self._queue: queue.Queue[str] = queue.Queue(maxsize=self.max_queue)
+        self._jobs: dict[str, dict[str, object]] = {}
+        self._pending_ids: list[str] = []
+        self._lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._workers: list[threading.Thread] = []
+        for idx in range(self.max_workers):
+            t = threading.Thread(target=self._worker_loop, name=f"eduai-worker-{idx}", daemon=True)
+            t.start()
+            self._workers.append(t)
+
+    def _evict_expired_locked(self, now_ts: float) -> None:
+        expired: list[str] = []
+        for jid, rec in self._jobs.items():
+            finished_at = rec.get("finished_at_mono")
+            if isinstance(finished_at, (int, float)) and (now_ts - float(finished_at)) > self.ttl_seconds:
+                expired.append(jid)
+        for jid in expired:
+            self._jobs.pop(jid, None)
+
+    def enqueue(self, role: str, question: str) -> tuple[bool, dict[str, object]]:
+        job_id = uuid.uuid4().hex
+        now_mono = time.monotonic()
+        with self._lock:
+            self._evict_expired_locked(now_mono)
+            try:
+                self._queue.put_nowait(job_id)
+            except queue.Full:
+                return False, {
+                    "error": "EduAI request queue is full; please retry shortly.",
+                    "retry_after": 5,
+                }
+            self._pending_ids.append(job_id)
+            pos = len(self._pending_ids)
+            self._jobs[job_id] = {
+                "job_id": job_id,
+                "role": role,
+                "question": question,
+                "status": "queued",
+                "stage": "Queued",
+                "position": pos,
+                "created_at": datetime.now(UTC).isoformat(),
+                "created_at_mono": now_mono,
+                "started_at_mono": None,
+                "finished_at_mono": None,
+                "result": None,
+                "error": None,
+                "http_status": None,
+            }
+            return True, {"job_id": job_id, "status": "queued", "position": pos}
+
+    def get_job(self, job_id: str, caller_role: str) -> tuple[int, dict[str, object]]:
+        now_mono = time.monotonic()
+        with self._lock:
+            self._evict_expired_locked(now_mono)
+            rec = self._jobs.get(job_id)
+            if rec is None:
+                return HTTPStatus.NOT_FOUND, {"error": "Job not found or expired."}
+            if rec["role"] != caller_role:
+                return HTTPStatus.FORBIDDEN, {"error": "Forbidden: job belongs to a different role."}
+            pos = (
+                self._pending_ids.index(job_id) + 1
+                if job_id in self._pending_ids and rec["status"] == "queued"
+                else 0
+            )
+            elapsed_ms: int | None = None
+            finished_at = rec.get("finished_at_mono")
+            created_at = rec.get("created_at_mono")
+            if isinstance(finished_at, (int, float)) and isinstance(created_at, (int, float)):
+                elapsed_ms = int((float(finished_at) - float(created_at)) * 1000)
+            return HTTPStatus.OK, {
+                "job_id": rec["job_id"],
+                "role": rec["role"],
+                "status": rec["status"],
+                "stage": rec["stage"],
+                "position": pos,
+                "result": rec["result"],
+                "error": rec["error"],
+                "http_status": rec["http_status"],
+                "elapsed_ms": elapsed_ms,
+            }
+
+    def _worker_loop(self) -> None:
+        while not (self._stop_event.is_set() and self._queue.empty()):
+            try:
+                job_id = self._queue.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            try:
+                with self._lock:
+                    rec = self._jobs.get(job_id)
+                    if rec is None:
+                        continue
+                    if job_id in self._pending_ids:
+                        self._pending_ids.remove(job_id)
+                    rec["status"] = "running"
+                    rec["stage"] = "Generating SQL & querying DuckDB"
+                    rec["started_at_mono"] = time.monotonic()
+                    role = str(rec["role"])
+                    question = str(rec["question"])
+
+                try:
+                    res = self._runner(question, role)
+                    _append_ledger(
+                        {
+                            "timestamp_utc": datetime.now(UTC).isoformat(),
+                            "role": role,
+                            "question": question,
+                            "sql": res.get("sql", ""),
+                            "row_count": res.get("row_count", 0),
+                            "status": "ok",
+                        }
+                    )
+                    with self._lock:
+                        if job_id in self._jobs:
+                            self._jobs[job_id]["status"] = "completed"
+                            self._jobs[job_id]["stage"] = "Completed"
+                            self._jobs[job_id]["result"] = res
+                            self._jobs[job_id]["http_status"] = int(HTTPStatus.OK)
+                            self._jobs[job_id]["finished_at_mono"] = time.monotonic()
+                except requests.RequestException as exc:
+                    with self._lock:
+                        if job_id in self._jobs:
+                            self._jobs[job_id]["status"] = "failed"
+                            self._jobs[job_id]["stage"] = "Failed"
+                            self._jobs[job_id]["error"] = str(exc)
+                            self._jobs[job_id]["http_status"] = int(HTTPStatus.BAD_GATEWAY)
+                            self._jobs[job_id]["finished_at_mono"] = time.monotonic()
+                except (ValueError, duckdb.Error) as exc:
+                    _append_ledger(
+                        {
+                            "timestamp_utc": datetime.now(UTC).isoformat(),
+                            "role": role,
+                            "question": question,
+                            "sql": "",
+                            "row_count": 0,
+                            "status": f"blocked: {exc}",
+                        }
+                    )
+                    with self._lock:
+                        if job_id in self._jobs:
+                            self._jobs[job_id]["status"] = "failed"
+                            self._jobs[job_id]["stage"] = "Blocked"
+                            self._jobs[job_id]["error"] = str(exc)
+                            self._jobs[job_id]["http_status"] = int(HTTPStatus.BAD_REQUEST)
+                            self._jobs[job_id]["finished_at_mono"] = time.monotonic()
+            finally:
+                self._queue.task_done()
+
+    def shutdown(self, timeout: float = 10.0) -> None:
+        self._stop_event.set()
+        deadline = time.monotonic() + timeout
+        for t in self._workers:
+            remaining = max(0.05, deadline - time.monotonic())
+            t.join(timeout=remaining)
+
+
+_JOB_QUEUE: EduAIJobQueue | None = None
+_JOB_QUEUE_LOCK = threading.Lock()
+
+
+def get_job_queue() -> EduAIJobQueue:
+    global _JOB_QUEUE
+    with _JOB_QUEUE_LOCK:
+        if _JOB_QUEUE is None:
+            _JOB_QUEUE = EduAIJobQueue()
+        return _JOB_QUEUE
+
+
 class AssistantHandler(BaseHTTPRequestHandler):
     r"""HTTP handler for the interactive Self-Service IR Assistant Chat UI."""
 
-    def _send_bytes(self, body: bytes, content_type: str, status: int = HTTPStatus.OK) -> None:
+    def _send_bytes(
+        self,
+        body: bytes,
+        content_type: str,
+        status: int = HTTPStatus.OK,
+        extra_headers: dict[str, str] | None = None,
+    ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
@@ -677,6 +915,11 @@ class AssistantHandler(BaseHTTPRequestHandler):
         if self.path == "/api/history":
             payload = {"entries": _read_ledger(20, role=role), "starters": _top_starters(role=role)}
             self._send_bytes(json.dumps(payload).encode("utf-8"), "application/json")
+            return
+        if self.path.startswith("/api/jobs/"):
+            job_id = self.path.split("/api/jobs/", 1)[1].split("?", 1)[0].strip("/")
+            status, job_payload = get_job_queue().get_job(job_id, caller_role=role)
+            self._send_bytes(json.dumps(job_payload, default=str).encode("utf-8"), "application/json", status)
             return
         rendered = (
             HTML_PAGE.replace("__ACTIVE_ROLE__", role)
@@ -715,25 +958,16 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 self._send_bytes(out, "application/json", HTTPStatus.BAD_GATEWAY)
             return
 
+        if not question:
+            out = json.dumps({"error": "Question cannot be empty."}).encode("utf-8")
+            self._send_bytes(out, "application/json", HTTPStatus.BAD_REQUEST)
+            return
+
+        # Fast synchronous sensitivity/RBAC pre-flight rejects adversarial probes before queueing.
         mod = runpy.run_path(str(AI_MOD_PATH))
         try:
-            res = mod["generate_and_run_text_to_sql"](question, role=role)
-            _append_ledger(
-                {
-                    "timestamp_utc": datetime.now(UTC).isoformat(),
-                    "role": role,
-                    "question": question,
-                    "sql": res.get("sql", ""),
-                    "row_count": res.get("row_count", 0),
-                    "status": "ok",
-                }
-            )
-            out = json.dumps(res, default=str).encode("utf-8")
-            self._send_bytes(out, "application/json")
-        except requests.RequestException as exc:
-            out = json.dumps({"error": str(exc)}).encode("utf-8")
-            self._send_bytes(out, "application/json", HTTPStatus.BAD_GATEWAY)
-        except (ValueError, duckdb.Error) as exc:
+            mod["_preflight_question_check"](question, role=role)
+        except ValueError as exc:
             _append_ledger(
                 {
                     "timestamp_utc": datetime.now(UTC).isoformat(),
@@ -746,11 +980,29 @@ class AssistantHandler(BaseHTTPRequestHandler):
             )
             out = json.dumps({"error": str(exc)}).encode("utf-8")
             self._send_bytes(out, "application/json", HTTPStatus.BAD_REQUEST)
+            return
+
+        accepted, queue_payload = get_job_queue().enqueue(role=role, question=question)
+        if not accepted:
+            out = json.dumps(queue_payload).encode("utf-8")
+            self._send_bytes(
+                out,
+                "application/json",
+                HTTPStatus.TOO_MANY_REQUESTS,
+                extra_headers={"Retry-After": str(queue_payload.get("retry_after", 5))},
+            )
+            return
+        self._send_bytes(
+            json.dumps(queue_payload).encode("utf-8"),
+            "application/json",
+            HTTPStatus.ACCEPTED,
+        )
 
 
 def main() -> None:
     host = os.getenv("IR_AI_HOST", "127.0.0.1")
     port = int(os.getenv("IR_AI_PORT", "8502"))
+    job_queue = get_job_queue()
     server = ThreadingHTTPServer((host, port), AssistantHandler)
     stop_event = threading.Event()
 
@@ -766,6 +1018,7 @@ def main() -> None:
     stop_event.wait()
     server.shutdown()
     server.server_close()
+    job_queue.shutdown()
 
 
 if __name__ == "__main__":

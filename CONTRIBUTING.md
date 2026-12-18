@@ -13,11 +13,15 @@ Thank you for contributing to **edu-oss**!
    Keep every PR additive and non-breaking so `EDUOSS_ENV=dev` + `SOURCE_MODE=synthetic` (`make quickstart` / `make quickstart-full`) remain working on `main` at all times. Target `main` with `Closes #<issue-number>` in the PR body and squash-merge after CI passes.
 4. **Release cadence:** `v0.1.0` stays pinned by tag (`release/v0.1` branch only for isolated `v0.1.x` hotfixes). Each `v0.2.0` milestone (`M0.2.1`–`M0.2.5`) ships as a `--prerelease` (`v0.2.0-rc.1`..`rc.5`) only after passing `make live-e2e`.
 
+## Picking an Issue Safely (Avoid Out-of-Sequence Rework)
+1. Check each issue's **Blocked by / Blocking** relationship in GitHub's right-hand sidebar and the **Issue Dependency & Safe Parallelism Map** in [`ROADMAP.md`](./ROADMAP.md) before branching.
+2. **Best starting points for new contributors (`good first issue`):** [#49](https://github.com/division-labs/edu-oss/issues/49)–[#56](https://github.com/division-labs/edu-oss/issues/56) and [#58](https://github.com/division-labs/edu-oss/issues/58) are additive and safe to run in parallel now (if taking [#54](https://github.com/division-labs/edu-oss/issues/54) or [#55](https://github.com/division-labs/edu-oss/issues/55), note both append to `chart_specs` / `position_json` across separate tabs). Hold off on [#57](https://github.com/division-labs/edu-oss/issues/57) until [#11](https://github.com/division-labs/edu-oss/issues/11) merges, and leave [#29](https://github.com/division-labs/edu-oss/issues/29) until upstream `orjson > 3.13.0` is published on PyPI.
+
 ## Pull Request Checklist
 Before opening a PR, run all automated quality gates locally:
 
 ```bash
-make dbt-build   # Unified dbt Core models, snapshots & 33 data tests
+make dbt-build   # Unified dbt Core models, snapshots & schema/singular tests
 make lint        # ruff (Python) + sqlfluff (DuckDB/dbt SQL)
 make test        # pytest guardrails (RLS, glossary parity, BI, SLDS)
 ```

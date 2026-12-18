@@ -2,7 +2,7 @@ version: 2
 
 sources:
   - name: raw_sis
-    schema: raw_sis
+    schema: "{{ env_var('DBT_RAW_SIS_SCHEMA', 'raw_sis') }}"
     tables:
       - name: ref_terms
       - name: xw_term_year
@@ -27,7 +27,28 @@ sources:
       - name: sis_admissions_applications
       - name: sis_degree_completions
       - name: sis_faculty_appointments
+      - name: sis_section_instructors
       - name: sis_transfer_credits
+      - name: sis_student_cohorts
+      - name: sis_student_holds
+      - name: sis_advisor_assignments
+      - name: sis_student_test_scores
+      - name: sis_student_prior_education
+      - name: sis_student_charges
+      - name: sis_student_payments
+      - name: gl_finance_transactions
+      - name: ref_buildings
+      - name: ref_rooms
+      - name: sis_section_meetings
+      - name: ref_residence_halls
+      - name: sis_housing_assignments
+      - name: sis_meal_plan_assignments
+      - name: adv_constituents
+      - name: adv_gifts_pledges
+      - name: adv_alumni_outcomes
+      - name: ref_fte_rules
+      - name: ref_act_sat_concordance
+      - name: ref_charge_codes
 
   - name: raw_external
     schema: raw_external
@@ -36,3 +57,4 @@ sources:
       - name: canvas_enrollments
       - name: canvas_submissions
       - name: nsc_student_tracker
+      - name: powerfaids_cod_awards

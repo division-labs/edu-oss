@@ -1,0 +1,521 @@
+{
+  "api/persons": [
+    {
+      "id": "11111111-1111-4111-8111-111111111101",
+      "names": [
+        {"type": {"category": "legal"}, "preference": "preferred", "firstName": "Ada", "lastName": "Lovelace"}
+      ],
+      "credentials": [
+        {"type": "bannerId", "value": "B000101"}
+      ],
+      "dateOfBirth": "2006-05-01",
+      "gender": "female",
+      "ethnicity": {"reporting": [{"country": {"code": "USA", "ethnicCategory": "nonHispanic"}}]},
+      "races": [{"reporting": [{"country": {"code": "USA", "racialCategory": "white"}}]}]
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111102",
+      "names": [
+        {"type": {"category": "legal"}, "firstName": "Alan", "lastName": "Turing"}
+      ],
+      "credentials": [
+        {"type": "colleaguePersonId", "value": "C000201"}
+      ],
+      "dateOfBirth": "2005-06-23",
+      "gender": "male",
+      "races": [{"reporting": [{"country": {"code": "USA", "racialCategory": "asian"}}]}],
+      "citizenshipStatus": {"id": "nonResidentAlien"}
+    }
+  ],
+  "api/academic-periods": [
+    {
+      "id": "22222222-2222-4222-8222-222222222201",
+      "code": "202530",
+      "title": "Fall 2025",
+      "startOn": "2025-08-25",
+      "endOn": "2025-12-12",
+      "censusDates": ["2025-09-08"],
+      "category": {"type": "term", "parent": {"academicYear": "2025"}}
+    }
+  ],
+  "api/academic-levels": [
+    {"id": "33333333-3333-4333-8333-333333333301", "code": "UG", "title": "Undergraduate"}
+  ],
+  "api/sites": [
+    {"id": "44444444-4444-4444-8444-444444444401", "code": "CAMP_01", "title": "Main Campus"}
+  ],
+  "api/subjects": [
+    {"id": "55555555-5555-4555-8555-555555555501", "abbreviation": "CSCI", "title": "Computer Science"}
+  ],
+  "api/educational-institution-units": [
+    {"id": "66666666-6666-4666-8666-666666666601", "code": "CS", "title": "Department of Computer Science", "type": "department"}
+  ],
+  "api/instructional-methods": [
+    {"id": "77777777-7777-4777-8777-777777777701", "abbreviation": "F2F", "title": "Face to Face"}
+  ],
+  "api/academic-programs": [
+    {
+      "id": "88888888-8888-4888-8888-888888888801",
+      "code": "BS-CSCI",
+      "title": "B.S. in Computer Science",
+      "academicLevel": {"id": "33333333-3333-4333-8333-333333333301"}
+    }
+  ],
+  "api/academic-disciplines": [
+    {
+      "id": "99999999-9999-4999-8999-999999999901",
+      "abbreviation": "CSCI",
+      "title": "Computer Science",
+      "type": "major",
+      "reporting": [{"country": {"code": "USA", "value": "11.0701"}}]
+    }
+  ],
+  "api/grade-definitions": [
+    {
+      "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01",
+      "scheme": {"id": "std-4pt"},
+      "grade": {"value": "A", "type": "letter"},
+      "credit": {"qualityPoint": {"gpa": 4.0, "includeInGpa": true}}
+    }
+  ],
+  "api/section-registration-statuses": [
+    {
+      "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb01",
+      "code": "RE",
+      "title": "Registered",
+      "status": "registered",
+      "headcountStatus": "include"
+    }
+  ],
+  "api/academic-period-enrollment-statuses": [
+    {"id": "cccccccc-cccc-4ccc-8ccc-cccccccccc01", "code": "EL", "title": "Eligible"}
+  ],
+  "api/residency-types": [
+    {"id": "dddddddd-dddd-4ddd-8ddd-dddddddddd01", "code": "IN", "title": "In-State"}
+  ],
+  "api/student-types": [
+    {"id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee01", "code": "FTFT", "title": "First-Time Full-Time"}
+  ],
+  "api/academic-standings": [
+    {"id": "ffffffff-ffff-4fff-8fff-ffffffffff01", "code": "GOOD", "title": "Good Standing"}
+  ],
+  "api/student-academic-programs": [
+    {
+      "id": "12121212-1212-4121-8121-121212121201",
+      "student": {"id": "11111111-1111-4111-8111-111111111101"},
+      "program": {"id": "88888888-8888-4888-8888-888888888801"},
+      "site": {"id": "44444444-4444-4444-8444-444444444401"},
+      "academicLevel": {"id": "33333333-3333-4333-8333-333333333301"},
+      "disciplines": [{"discipline": {"id": "99999999-9999-4999-8999-999999999901"}}],
+      "startOn": "2025-08-25",
+      "academicPeriods": {"starting": {"id": "22222222-2222-4222-8222-222222222201"}},
+      "enrollmentStatus": {"status": "active"},
+      "preference": "primary"
+    },
+    {
+      "id": "12121212-1212-4121-8121-121212121202",
+      "student": {"id": "11111111-1111-4111-8111-111111111102"},
+      "program": {"id": "88888888-8888-4888-8888-888888888801"},
+      "site": {"id": "44444444-4444-4444-8444-444444444401"},
+      "academicLevel": {"id": "33333333-3333-4333-8333-333333333301"},
+      "disciplines": [{"discipline": {"id": "99999999-9999-4999-8999-999999999901"}}],
+      "startOn": "2025-08-25",
+      "academicPeriods": {"starting": {"id": "22222222-2222-4222-8222-222222222201"}},
+      "enrollmentStatus": {"status": "complete"},
+      "preference": "primary"
+    }
+  ],
+  "api/student-academic-period-profiles": [
+    {
+      "id": "13131313-1313-4131-8131-131313131301",
+      "person": {"id": "11111111-1111-4111-8111-111111111101"},
+      "academicPeriod": {"id": "22222222-2222-4222-8222-222222222201"},
+      "residency": {"id": "dddddddd-dddd-4ddd-8ddd-dddddddddd01"},
+      "type": {"id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee01"},
+      "academicPeriodEnrollmentStatus": {"id": "cccccccc-cccc-4ccc-8ccc-cccccccccc01"},
+      "academicLoad": "fullTime"
+    },
+    {
+      "id": "13131313-1313-4131-8131-131313131302",
+      "person": {"id": "11111111-1111-4111-8111-111111111102"},
+      "academicPeriod": {"id": "22222222-2222-4222-8222-222222222201"},
+      "residency": {"id": "dddddddd-dddd-4ddd-8ddd-dddddddddd01"},
+      "type": {"id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee01"},
+      "academicPeriodEnrollmentStatus": {"id": "cccccccc-cccc-4ccc-8ccc-cccccccccc01"},
+      "academicLoad": "fullTime"
+    }
+  ],
+  "api/student-grade-point-averages": [
+    {
+      "id": "14141414-1414-4141-8141-141414141401",
+      "student": {"id": "11111111-1111-4111-8111-111111111101"},
+      "periodBased": [
+        {
+          "academicPeriod": {"id": "22222222-2222-4222-8222-222222222201"},
+          "academicLevel": {"id": "33333333-3333-4333-8333-333333333301"},
+          "value": 3.85,
+          "attemptedCredits": 15.0,
+          "earnedCredits": 15.0
+        }
+      ],
+      "cumulative": [
+        {"academicLevel": {"id": "33333333-3333-4333-8333-333333333301"}, "value": 3.85, "earnedCredits": 45.0}
+      ]
+    }
+  ],
+  "api/student-academic-standings": [
+    {
+      "id": "15151515-1515-4151-8151-151515151501",
+      "student": {"id": "11111111-1111-4111-8111-111111111101"},
+      "academicPeriod": {"id": "22222222-2222-4222-8222-222222222201"},
+      "standing": {"id": "ffffffff-ffff-4fff-8fff-ffffffffff01"}
+    }
+  ],
+  "api/courses": [
+    {
+      "id": "16161616-1616-4161-8161-161616161601",
+      "titles": [{"value": "Intro to Algorithms"}],
+      "subject": {"id": "55555555-5555-4555-8555-555555555501"},
+      "number": "101",
+      "academicLevels": [{"id": "33333333-3333-4333-8333-333333333301"}],
+      "owningInstitutionUnits": [{"institutionUnit": {"id": "66666666-6666-4666-8666-666666666601"}}]
+    }
+  ],
+  "api/sections": [
+    {
+      "id": "17171717-1717-4171-8171-171717171701",
+      "code": "10001",
+      "number": "01",
+      "academicPeriod": {"id": "22222222-2222-4222-8222-222222222201"},
+      "course": {"id": "16161616-1616-4161-8161-161616161601"},
+      "site": {"id": "44444444-4444-4444-8444-444444444401"},
+      "instructionalMethodDetails": [{"instructionalMethod": {"id": "77777777-7777-4777-8777-777777777701"}}],
+      "startOn": "2025-08-25",
+      "endOn": "2025-12-12"
+    }
+  ],
+  "api/section-registrations": [
+    {
+      "id": "18181818-1818-4181-8181-181818181801",
+      "registrant": {"id": "11111111-1111-4111-8111-111111111101"},
+      "section": {"id": "17171717-1717-4171-8171-171717171701"},
+      "academicLevel": {"id": "33333333-3333-4333-8333-333333333301"},
+      "originallyRegisteredOn": "2025-08-18T10:00:00Z",
+      "status": {"detail": {"id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb01"}},
+      "statusDate": "2025-08-18T10:00:00Z",
+      "credit": {"registrationCredit": 3.0},
+      "gradingOption": {"gradeMode": "GR"}
+    }
+  ],
+  "api/student-transcript-grades": [
+    {
+      "id": "19191919-1919-4191-8191-191919191901",
+      "student": {"id": "11111111-1111-4111-8111-111111111101"},
+      "course": {"id": "16161616-1616-4161-8161-161616161601"},
+      "academicPeriod": {"id": "22222222-2222-4222-8222-222222222201"},
+      "grade": {"id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01"},
+      "recordedOn": "2025-12-15T12:00:00Z"
+    }
+  ],
+  "api/academic-credentials": [
+    {"id": "20202020-2020-4202-8202-202020202001", "abbreviation": "BS", "title": "Bachelor of Science", "type": "degree"}
+  ],
+  "api/student-academic-credentials": [
+    {
+      "id": "21212121-2121-4212-8212-212121212101",
+      "student": {"id": "11111111-1111-4111-8111-111111111102"},
+      "studentProgram": {"id": "12121212-1212-4121-8121-121212121202"},
+      "academicLevel": {"id": "33333333-3333-4333-8333-333333333301"},
+      "credentials": [{"credential": {"id": "20202020-2020-4202-8202-202020202001"}}],
+      "disciplines": [{"discipline": {"id": "99999999-9999-4999-8999-999999999901"}}],
+      "graduatedOn": "2025-12-12",
+      "graduationAcademicPeriod": {"id": "22222222-2222-4222-8222-222222222201"}
+    }
+  ],
+  "api/student-course-transfers": [
+    {
+      "id": "23232323-2323-4232-8232-232323232301",
+      "student": {"id": "11111111-1111-4111-8111-111111111101"},
+      "equivalentCourse": {"id": "16161616-1616-4161-8161-161616161601"},
+      "transferredFrom": {"institution": {"id": "001234"}, "course": {"number": "CS-100"}},
+      "academicLevel": {"id": "33333333-3333-4333-8333-333333333301"},
+      "academicPeriod": {"id": "22222222-2222-4222-8222-222222222201"},
+      "grade": {"id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01"},
+      "credit": {"creditValue": 3.0},
+      "status": {"category": "approved"}
+    }
+  ],
+  "api/instructors": [
+    {
+      "id": "24242424-2424-4242-8242-242424242401",
+      "instructor": {"id": "11111111-1111-4111-8111-111111111102"},
+      "institutionalUnits": [{"unit": {"id": "66666666-6666-4666-8666-666666666601"}}],
+      "primaryLocation": {"id": "44444444-4444-4444-8444-444444444401"}
+    }
+  ],
+  "api/section-instructors": [
+    {
+      "id": "25252525-2525-4252-8252-252525252501",
+      "instructor": {"id": "11111111-1111-4111-8111-111111111102"},
+      "section": {"id": "17171717-1717-4171-8171-171717171701"},
+      "responsibilityPercentage": 100.0
+    }
+  ],
+  "api/admission-application-types": [
+    {"id": "26262626-2626-4262-8262-262626262601", "code": "FTFT", "title": "First-Time Freshman"}
+  ],
+  "api/admission-decision-types": [
+    {
+      "id": "27272727-2727-4272-8272-272727272701",
+      "code": "ADMT",
+      "title": "Admitted",
+      "decisionCategories": ["admitted", "accepted"]
+    }
+  ],
+  "api/admission-applications": [
+    {
+      "id": "28282828-2828-4282-8282-282828282801",
+      "referenceId": "APP-101",
+      "applicant": {"id": "11111111-1111-4111-8111-111111111101"},
+      "applicationAcademicPrograms": [
+        {
+          "program": {"id": "88888888-8888-4888-8888-888888888801"},
+          "disciplines": [{"discipline": {"id": "99999999-9999-4999-8999-999999999901"}}]
+        }
+      ],
+      "type": {"id": "26262626-2626-4262-8262-262626262601"},
+      "academicPeriod": {"id": "22222222-2222-4222-8222-222222222201"},
+      "site": {"id": "44444444-4444-4444-8444-444444444401"},
+      "appliedOn": "2025-01-15T12:00:00Z",
+      "admittedOn": "2025-03-01T12:00:00Z",
+      "matriculatedOn": "2025-08-25T08:00:00Z"
+    }
+  ],
+  "api/admission-decisions": [
+    {
+      "id": "29292929-2929-4292-8292-292929292901",
+      "application": {"id": "28282828-2828-4282-8282-282828282801"},
+      "decisionType": {"id": "27272727-2727-4272-8272-272727272701"},
+      "decidedOn": "2025-03-01T12:00:00Z"
+    }
+  ],
+  "api/financial-aid-years": [
+    {"id": "30303030-3030-4303-8303-303030303001", "code": "2025", "title": "2025-2026"}
+  ],
+  "api/financial-aid-funds": [
+    {"id": "31313131-3131-4313-8313-313131313101", "code": "PELL25", "title": "Federal Pell Grant", "source": "federal", "aidType": "grant"}
+  ],
+  "api/student-financial-aid-need-summaries": [
+    {
+      "id": "32323232-3232-4323-8323-323232323201",
+      "applicant": {"id": "11111111-1111-4111-8111-111111111101"},
+      "aidYear": {"id": "30303030-3030-4303-8303-303030303001"},
+      "needsByMethodology": [{"methodology": "federal", "costOfAttendance": 28000.0, "expectedFamilyContribution": 1500.0}]
+    }
+  ],
+  "api/student-financial-aid-awards": [
+    {
+      "id": "33333333-3333-4333-8333-333333333309",
+      "student": {"id": "11111111-1111-4111-8111-111111111101"},
+      "awardFund": {"id": "31313131-3131-4313-8313-313131313101"},
+      "aidYear": {"id": "30303030-3030-4303-8303-303030303001"},
+      "originallyOfferedOn": "2025-04-01",
+      "awardsByPeriod": [
+        {
+          "status": "disbursed",
+          "amounts": {
+            "offered": {"amount": 7395.0},
+            "accepted": {"amount": 7395.0},
+            "disbursed": {"amount": 7395.0},
+            "cancelled": {"amount": 0.0}
+          }
+        }
+      ]
+    }
+  ],
+  "api/employees": [
+    {
+      "id": "34343434-3434-4343-8343-343434343401",
+      "person": {"id": "11111111-1111-4111-8111-111111111102"},
+      "campus": {"id": "44444444-4444-4444-8444-444444444401"},
+      "homeOrganization": {"id": "66666666-6666-4666-8666-666666666601"},
+      "status": "active"
+    }
+  ],
+  "api/institution-jobs": [
+    {
+      "id": "35353535-3535-4353-8353-353535353501",
+      "person": {"id": "11111111-1111-4111-8111-111111111102"},
+      "department": {"id": "66666666-6666-4666-8666-666666666601"},
+      "startOn": "2020-08-15",
+      "fullTimeEquivalent": 1.0,
+      "appointmentPercentage": 100.0,
+      "salaries": [{"amount": {"value": 98000.0, "currency": "USD"}}]
+    }
+  ],
+  "api/student-cohorts": [
+    {"id": "36363636-3636-4363-8363-363636363601", "code": "FIRST_GEN", "title": "First-Generation Students"}
+  ],
+  "api/student-cohort-assignments": [
+    {
+      "id": "37373737-3737-4373-8373-373737373701",
+      "person": {"id": "11111111-1111-4111-8111-111111111101"},
+      "cohort": {"id": "36363636-3636-4363-8363-363636363601"},
+      "academicLevel": {"id": "33333333-3333-4333-8333-333333333301"},
+      "startAdministrativePeriod": {"id": "202530"},
+      "participationStatus": "active"
+    }
+  ],
+  "api/person-hold-types": [
+    {"id": "38383838-3838-4383-8383-383838383801", "code": "FIN_BURSAR", "title": "Bursar Balance Hold", "category": "financial"}
+  ],
+  "api/person-holds": [
+    {
+      "id": "39393939-3939-4393-8393-393939393901",
+      "person": {"id": "11111111-1111-4111-8111-111111111101"},
+      "type": {"id": "38383838-3838-4383-8383-383838383801"},
+      "startOn": "2025-10-01T00:00:00Z"
+    }
+  ],
+  "api/student-advisor-relationships": [
+    {
+      "id": "40404040-4040-4404-8404-404040404001",
+      "advisor": {"id": "11111111-1111-4111-8111-111111111102"},
+      "student": {"id": "11111111-1111-4111-8111-111111111101"},
+      "startOn": "2025-08-25",
+      "assignedPriority": "primary",
+      "startAcademicPeriod": {"id": "22222222-2222-4222-8222-222222222201"}
+    }
+  ],
+  "api/aptitude-assessments": [
+    {"id": "41414141-4141-4414-8414-414141414101", "code": "SAT", "title": "SAT Total"}
+  ],
+  "api/student-aptitude-assessments": [
+    {
+      "id": "42424242-4242-4424-8424-424242424201",
+      "student": {"id": "11111111-1111-4111-8111-111111111101"},
+      "assessment": {"id": "41414141-4141-4414-8414-414141414101"},
+      "assessedOn": "2024-10-05",
+      "score": 1340.0
+    }
+  ],
+  "api/educational-institutions": [
+    {
+      "id": "43434343-4343-4434-8434-434343434301",
+      "title": "Columbus North High School",
+      "type": "secondarySchool",
+      "standardizedCodes": [{"type": "ceeb", "code": "361405"}],
+      "addresses": [{"region": {"code": "OH"}}]
+    }
+  ],
+  "api/person-external-education": [
+    {
+      "id": "44444444-4444-4444-8444-444444444409",
+      "person": {"id": "11111111-1111-4111-8111-111111111101"},
+      "institution": {"id": "43434343-4343-4434-8434-434343434301"},
+      "performanceMeasure": "3.85",
+      "classSize": 420,
+      "classRank": 24,
+      "graduationDetails": {"graduatedOn": "2025-05-20"}
+    }
+  ],
+  "api/account-receivable-types": [
+    {"id": "45454545-4545-4454-8454-454545454501", "code": "TUITION_UG", "title": "Undergraduate Tuition"}
+  ],
+  "api/student-charges": [
+    {
+      "id": "46464646-4646-4464-8464-464646464601",
+      "student": {"id": "11111111-1111-4111-8111-111111111101"},
+      "fundingDestination": {"id": "45454545-4545-4454-8454-454545454501"},
+      "academicPeriod": {"id": "22222222-2222-4222-8222-222222222201"},
+      "chargeableOn": "2025-08-15",
+      "chargedAmount": {"value": 5700.0, "currency": "USD"}
+    }
+  ],
+  "api/student-payments": [
+    {
+      "id": "47474747-4747-4474-8474-474747474701",
+      "student": {"id": "11111111-1111-4111-8111-111111111101"},
+      "academicPeriod": {"id": "22222222-2222-4222-8222-222222222201"},
+      "paymentType": "OUT_OF_POCKET",
+      "paidOn": "2025-08-20",
+      "amount": {"value": 5700.0, "currency": "USD"}
+    }
+  ],
+  "api/general-ledger-transactions": [
+    {
+      "id": "48484848-4848-4484-8484-484848484801",
+      "processMode": "actual",
+      "transactions": [
+        {
+          "type": "EXP_INSTRUCTION",
+          "transactionDate": "2025-12-31",
+          "transactionDetailLines": [{"accountingString": "50100", "amount": {"value": 250000.0}}]
+        }
+      ]
+    }
+  ],
+  "api/buildings": [
+    {
+      "id": "49494949-4949-4494-8494-494949494901",
+      "code": "RH_QUAD",
+      "title": "Founders Quad Residence Hall",
+      "site": {"id": "44444444-4444-4444-8444-444444444401"}
+    }
+  ],
+  "api/rooms": [
+    {
+      "id": "50505050-5050-4505-8505-505050505001",
+      "number": "101",
+      "roomTypes": [{"type": "LECTURE"}],
+      "occupancies": [{"maxOccupancy": 55}],
+      "building": {"id": "49494949-4949-4494-8494-494949494901"}
+    }
+  ],
+  "api/instructional-events": [
+    {
+      "id": "51515151-5151-4515-8515-515151515101",
+      "section": {"id": "17171717-1717-4171-8171-171717171701"},
+      "workLoad": 2.5,
+      "recurrence": {"timePeriod": {"startOn": "10:00:00", "endOn": "11:15:00"}},
+      "locations": [{"location": {"room": {"id": "50505050-5050-4505-8505-505050505001"}}}]
+    }
+  ],
+  "api/housing-assignments": [
+    {
+      "id": "52525252-5252-4525-8525-525252525201",
+      "person": {"id": "11111111-1111-4111-8111-111111111101"},
+      "room": {"id": "50505050-5050-4505-8505-505050505001"},
+      "academicPeriod": {"id": "22222222-2222-4222-8222-222222222201"},
+      "startOn": "2025-08-22",
+      "status": "CHECKED_IN",
+      "roomRates": [{"rate": {"amount": {"value": 3450.0}}}]
+    }
+  ],
+  "api/meal-plan-assignments": [
+    {
+      "id": "53535353-5353-4535-8535-535353535301",
+      "person": {"id": "11111111-1111-4111-8111-111111111101"},
+      "mealPlan": {"id": "unlim"},
+      "academicPeriod": {"id": "22222222-2222-4222-8222-222222222201"},
+      "status": "ACTIVE",
+      "assignedRates": [{"rate": {"amount": {"value": 2450.0}}}]
+    }
+  ],
+  "api/constituent-persons": [
+    {
+      "id": "54545454-5454-4545-8545-545454545401",
+      "person": {"id": "11111111-1111-4111-8111-111111111102"},
+      "affiliation": {"type": "ALUMNI", "classYear": 2025}
+    }
+  ],
+  "api/contributions": [
+    {
+      "id": "55555555-5555-4555-8555-555555555509",
+      "type": "OUTRIGHT",
+      "activityDates": [{"date": "2025-11-15"}],
+      "amounts": {"total": {"value": 250.0}},
+      "allocations": [{"donor": {"constituent": {"id": "54545454-5454-4545-8545-545454545401"}}}]
+    }
+  ]
+}

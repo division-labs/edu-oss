@@ -47,10 +47,36 @@ def test_deans_blocked_from_financial_aid() -> None:
     for user, pw in [("dean_eng_user", "test_eng_pw"), ("dean_arts_user", "test_arts_pw")]:
         conn = connect_as(user, pw)
         try:
+            for tbl in (
+                "sis_financial_aid_awards",
+                "sis_student_charges",
+                "gl_finance_transactions",
+                "adv_constituents",
+                "adv_gifts_pledges",
+            ):
+                with conn.cursor() as cur, pytest.raises(psycopg2.errors.InsufficientPrivilege):
+                    cur.execute(f"SELECT COUNT(*) FROM {tbl};")
+                conn.rollback()
             with conn.cursor() as cur, pytest.raises(psycopg2.errors.InsufficientPrivilege):
-                cur.execute("SELECT COUNT(*) FROM sis_financial_aid_awards;")
+                cur.execute("SELECT salary_base_annual FROM sis_faculty_appointments;")
+            conn.rollback()
         finally:
             conn.close()
+
+
+def test_deans_see_only_own_college_faculty_and_holds() -> None:
+    eng_conn = connect_as("dean_eng_user", "test_eng_pw")
+    arts_conn = connect_as("dean_arts_user", "test_arts_pw")
+    try:
+        with eng_conn.cursor() as cur:
+            cur.execute("SELECT DISTINCT primary_college_code FROM sis_faculty_appointments;")
+            assert {row[0] for row in cur.fetchall()} == {"ENG"}
+        with arts_conn.cursor() as cur:
+            cur.execute("SELECT DISTINCT primary_college_code FROM sis_faculty_appointments;")
+            assert {row[0] for row in cur.fetchall()} == {"ARTS"}
+    finally:
+        eng_conn.close()
+        arts_conn.close()
 
 
 def test_finaid_analyst_and_ir_admin_access() -> None:
@@ -68,3 +94,86 @@ def test_finaid_analyst_and_ir_admin_access() -> None:
     finally:
         fa_conn.close()
         ir_conn.close()
+
+
+def test_ir_analyst_non_superuser_rbac_and_aid_isolation() -> None:
+    conn = connect_as("ir_analyst_user", "test_analyst_pw")
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = CURRENT_USER;")
+            is_super, is_bypass = cur.fetchone()
+            assert is_super is False
+            assert is_bypass is False
+
+            cur.execute("SELECT DISTINCT college_code FROM sis_student_term_record_vw;")
+            colleges = {row[0] for row in cur.fetchall() if row[0] is not None}
+            assert {"ENG", "ARTS", "BUS"}.issubset(colleges)
+
+            cur.execute("SELECT table_name FROM information_schema.tables WHERE table_schema = 'ir_analyst' ORDER BY 1;")
+            ir_views = {row[0] for row in cur.fetchall()}
+            assert "sis_student_term_record_vw" in ir_views
+            assert "sis_faculty_appointments" in ir_views
+            assert not any(
+                t.startswith(("adv_", "gl_finance_", "sis_financial_aid_", "sis_student_charges", "sis_student_payments"))
+                for t in ir_views
+            )
+            cur.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_schema = 'ir_analyst' AND table_name = 'sis_faculty_appointments';"
+            )
+            fac_cols = {row[0] for row in cur.fetchall()}
+            assert "salary_base_annual" not in fac_cols
+
+        for restricted in ("sis_financial_aid_awards", "sis_student_charges", "adv_gifts_pledges"):
+            with conn.cursor() as cur, pytest.raises(psycopg2.errors.InsufficientPrivilege):
+                cur.execute(f"SELECT COUNT(*) FROM {restricted};")
+            conn.rollback()
+
+        with conn.cursor() as cur, pytest.raises(psycopg2.errors.InsufficientPrivilege):
+            cur.execute("SELECT salary_base_annual FROM sis_faculty_appointments;")
+        conn.rollback()
+    finally:
+        conn.close()
+
+
+def test_pgbouncer_multi_user_rbac_when_available() -> None:
+    pgbouncer_port = int(os.getenv("SIS_PGBOUNCER_PORT", "6432"))
+    host = os.getenv("SIS_POSTGRES_HOST", "localhost")
+    dbname = os.getenv("SIS_POSTGRES_DB", "sis_oltp")
+    try:
+        conn = psycopg2.connect(
+            host=host,
+            port=pgbouncer_port,
+            dbname=dbname,
+            user="ir_analyst_user",
+            password="test_analyst_pw",
+            connect_timeout=2,
+        )
+    except psycopg2.OperationalError as exc:
+        if "could not connect" in str(exc).lower() or "connection refused" in str(exc).lower():
+            pytest.skip(f"PgBouncer not listening on {host}:{pgbouncer_port}")
+        raise
+
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = CURRENT_USER;")
+            assert cur.fetchone() == (False, False)
+            cur.execute("SELECT DISTINCT college_code FROM sis_student_term_record_vw;")
+            colleges = {row[0] for row in cur.fetchall() if row[0] is not None}
+            assert {"ENG", "ARTS", "BUS"}.issubset(colleges)
+    finally:
+        conn.close()
+
+    dean_conn = psycopg2.connect(
+        host=host,
+        port=pgbouncer_port,
+        dbname=dbname,
+        user="dean_eng_user",
+        password="test_eng_pw",
+        connect_timeout=2,
+    )
+    try:
+        with dean_conn.cursor() as cur:
+            cur.execute("SELECT DISTINCT college_code FROM sis_student_term_record_vw;")
+            assert {row[0] for row in cur.fetchall() if row[0] is not None} == {"ENG"}
+    finally:
+        dean_conn.close()

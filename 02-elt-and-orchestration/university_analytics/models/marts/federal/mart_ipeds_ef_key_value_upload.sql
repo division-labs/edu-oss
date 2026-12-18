@@ -1,4 +1,10 @@
-with base as (
+with unit_ref as (
+    select coalesce(max(ipeds_unitid), '999999') as unitid
+    from {{ ref('seed_campuses') }}
+    where is_main_campus is TRUE and is_active is TRUE
+),
+
+base as (
     select
         cohort_term_code as term_code,
         full_time_part_time,
@@ -46,13 +52,14 @@ with base as (
 )
 
 select
-    '999999' as unitid,
+    u.unitid,
     'EF1' as survsect,
     'A' as part,
-    term_code,
-    line_code,
-    race_stem || sex_suffix as ipeds_var_name,
-    headcount_n as var_value,
-    'UNITID=999999|SURVSECT=EF1|PART=A|LINE=' || line_code || '|VAR=' || race_stem || sex_suffix || '|VAL=' || cast(headcount_n as VARCHAR) as kv_record,
+    b.term_code,
+    b.line_code,
+    b.race_stem || b.sex_suffix as ipeds_var_name,
+    b.headcount_n as var_value,
+    'UNITID=' || u.unitid || '|SURVSECT=EF1|PART=A|LINE=' || b.line_code || '|VAR=' || b.race_stem || b.sex_suffix || '|VAL=' || cast(b.headcount_n as VARCHAR) as kv_record,
     '{{ invocation_id }}' as invocation_id
-from base
+from base as b
+cross join unit_ref as u

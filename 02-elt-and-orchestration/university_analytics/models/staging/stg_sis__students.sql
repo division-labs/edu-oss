@@ -21,6 +21,10 @@ select
     hs_gpa,
     sat_composite,
     act_composite,
+    home_state_code,
+    home_county_fips,
+    home_postal_prefix,
+    origin_country_code,
     merged_into_person_id,
     merged_at,
     merged_by,
@@ -47,4 +51,4 @@ select
         when is_race_white then 7
         else 9
     end as ipeds_race_ethnicity_code
-from {{ source('raw_sis', 'sis_person_identity') }}
+from {{ sis_source('sis_person_identity') }}

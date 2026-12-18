@@ -34,11 +34,12 @@ This roadmap tracks the evolution of **`edu-oss`** from its `v0.1.0` single-work
    - `edu-oss` is strictly the **downstream analytical, governance, BI, and statutory-reporting platform (Server 2)**; it never replaces campus Systems of Record (Ellucian Banner, Ellucian Colleague, PeopleSoft Campus Solutions, Jenzabar One/EX, Workday Student, Canvas, Slate, or PowerFAIDS). Local Server 1 PostgreSQL (`load_synthetic_sis.py`) is used only in `SOURCE_MODE=synthetic`.
    - **Configurable Landing Target (`INGESTION_TARGET=lakehouse|postgres_ods`):**
      - `lakehouse` *(default)*: `dlt` lands raw vendor schemas (`raw_<erp>.*`, `raw_external.*`) directly into Server 2 DuckDB/MinIO with lowest overhead.
-     - `postgres_ods` *(optional)*: `dlt` writes upstream extracts first into an IR-scoped Server 1 PostgreSQL Operational Data Store (ODS) mirror before syncing to Server 2 DuckDB/MinIO — providing vendor-outage read continuity, ACID merges, PgBouncer row lookups, and PostgreSQL RLS (strictly read-only continuity with zero ERP write-back, under Joint Custody with Central IT/CISO per [`Org-Chart-and-Central-IT-RACI.md`](./07-executive-strategy-and-tco/Org-Chart-and-Central-IT-RACI.md)).
+     - `postgres_ods` *(optional)*: `dlt` writes upstream extracts first into an IR-scoped Server 1 PostgreSQL Operational Data Store (ODS) mirror before syncing incrementally (`_dlt_load_id`) to Server 2 DuckDB/MinIO — providing vendor-outage read continuity, ACID merges, PgBouncer row lookups, and PostgreSQL RLS (strictly read-only continuity with zero ERP write-back, under Joint Custody with Central IT/CISO per [`Org-Chart-and-Central-IT-RACI.md`](./07-executive-strategy-and-tco/Org-Chart-and-Central-IT-RACI.md), using sequential `CAMPUS_SQL_WORKERS=1`, `EDUOSS_PEAK_BLACKOUT_WINDOWS` deferral, server-side `ods_audit.change_history`, and weekly PK soft-delete reconciliation).
    - **Two-Layer Anti-Corruption Layer (ACL) with Variable Upstream Schemas:**
      1. **Raw Vendor Landing (`dlt` → `raw_<erp>.*`):** Upstream `raw_<erp>.*` schemas hold whatever number of tables or API child tables a campus ERP exposes (`N` vendor tables/endpoints, not a fixed count). `sql_database`, `rest_api`, and `filesystem` extract data verbatim with `dlt` `schema_contract` checks and zero vendor mapping logic in Python.
      2. **Source-to-Staging SQL Adapters (`dbt` `models/adapters/<erp>/` → `raw_sis`):** Pure-SQL adapter views project arbitrary vendor tables (`SPRIDEN`/`SGBSTDN`/`SFRSTCR`, `PS_STDNT_CAR_TERM`/`PS_ACAD_PROG`, `STUDENT_MASTER`, flattened Ethos EEDM JSON) into the extensible baseline `raw_sis` / `raw_external` staging interface (`models/staging/sources.yml`), while campus crosswalks (`seeds/*.csv`) harmonize local codes so the 29 downstream Silver, Gold, and Semantic dbt models require zero rewrite.
-   - **Progressive Onboarding (`Tier 1 → Tier 3`):** R2-and-below institutions can go live without seeding using **Tier 1** (core calendar, code crosswalks, and student/enrollment entities for Census, Headcount/SCH, State SLDS, and IPEDS EF) before enabling **Tier 2** (Completions, Transfer, Faculty) and **Tier 3** (Financial Aid/NTR, Admissions CRM, Canvas LMS, NSC).
+   - **Progressive Onboarding (`Tier 1 → Tier 3`):** R2-and-below institutions can go live without seeding using **Tier 1** (core calendar, code crosswalks including `seed_fte_rules` & `seed_act_sat_concordance`, and student/enrollment entities for Census, Headcount/SCH, FTE reconciliation, State SLDS, and IPEDS EF) before enabling **Tier 2** (Completions, Transfer, Faculty/HR, Cohorts/Holds/Advisors) and **Tier 3** (Financial Aid/Bursar NTR, Pre-College Testing, Space, Housing, Advancement/Outcomes, Admissions CRM, Canvas LMS, NSC).
+   - **ERP Validation Boundary:** Ellucian Ethos EEDM schemas (`v1`–`v17`) are verified against `ellucian-developer/integration-sdk-java-objects`; Banner 9 (`TBBDETC`/`TBRACCD`, `SSRMEET`, `SLBRDEF`) and PeopleSoft CS 9.2 (`PS_ITEM_TYPE_TBL`, `PS_CLASS_MTG_PAT`, `PS_FACILITY_TBL`) alignments are verified against public university SQL/PeopleBooks documentation and mocked SQLite/HTTP → `dbt run` suites, with live campus sandbox validation remaining part of pilot cutover (`M0.2.5`).
 
 ---
 
@@ -63,6 +64,18 @@ M0.2.1 (Docker Runtime) ──► M0.2.2 (Zero-Trust, OIDC & BI Filter) ──�
         │                                                                      │
         └──────────────────► M0.2.3 (Real Campus dlt Connectors) ──► M0.2.5 (dbt-audit-helper Parallel Cutover)
 ```
+
+### Issue Dependency & Safe Parallelism Map
+
+GitHub native **Blocked by / Blocking** links are wired directly on the issues below. Contributors should pick from **Ready Now** and avoid blocked issues until their prerequisites merge:
+
+| Track | Ready Now (Safe Parallel Work) | Blocked / Sequenced (Wait for Prerequisites) |
+| :--- | :--- | :--- |
+| **Good First Issues (`M0.2.4`)** | [#49](https://github.com/division-labs/edu-oss/issues/49), [#50](https://github.com/division-labs/edu-oss/issues/50), [#51](https://github.com/division-labs/edu-oss/issues/51), [#52](https://github.com/division-labs/edu-oss/issues/52), [#53](https://github.com/division-labs/edu-oss/issues/53) (OpenMetadata), [#54](https://github.com/division-labs/edu-oss/issues/54), [#55](https://github.com/division-labs/edu-oss/issues/55) *(coordinate `chart_specs` / `position_json`)*, [#56](https://github.com/division-labs/edu-oss/issues/56) (dbt YAML), [#58](https://github.com/division-labs/edu-oss/issues/58) (docs) | [#57](https://github.com/division-labs/edu-oss/issues/57) ← blocked by [#11](https://github.com/division-labs/edu-oss/issues/11) (`#11` rewrites `academic_calendar_milestone_sensor` in `definitions.py`) |
+| **`M0.2.3` Connectors** | [#9](https://github.com/division-labs/edu-oss/issues/9) (`sql_database` + Banner/PS/Jenzabar adapters), [#10](https://github.com/division-labs/edu-oss/issues/10) (`rest_api`/`filesystem`), [#59](https://github.com/division-labs/edu-oss/issues/59) (Ethos EEDM) *(all unblocked by [#8](https://github.com/division-labs/edu-oss/issues/8))* | [#11](https://github.com/division-labs/edu-oss/issues/11) ← blocked by [#9](https://github.com/division-labs/edu-oss/issues/9), [#10](https://github.com/division-labs/edu-oss/issues/10), [#59](https://github.com/division-labs/edu-oss/issues/59)<br/>[#22](https://github.com/division-labs/edu-oss/issues/22) ← blocked by [#9](https://github.com/division-labs/edu-oss/issues/9), [#10](https://github.com/division-labs/edu-oss/issues/10), [#59](https://github.com/division-labs/edu-oss/issues/59), [#11](https://github.com/division-labs/edu-oss/issues/11) |
+| **`M0.2.4` Ops & Remote** | [#12](https://github.com/division-labs/edu-oss/issues/12) (encrypted backups), [#14](https://github.com/division-labs/edu-oss/issues/14) (prod-safe bootstrap), [#61](https://github.com/division-labs/edu-oss/issues/61) (EduAI FIFO queue), [#62](https://github.com/division-labs/edu-oss/issues/62) (VDI/`Remote - SSH` VS Code SQL) | [#13](https://github.com/division-labs/edu-oss/issues/13) ← blocked by [#12](https://github.com/division-labs/edu-oss/issues/12)<br/>[#63](https://github.com/division-labs/edu-oss/issues/63) ← blocked by [#62](https://github.com/division-labs/edu-oss/issues/62) |
+| **`M0.2.5` Cutover** | — | [#15](https://github.com/division-labs/edu-oss/issues/15) ← blocked by [#9](https://github.com/division-labs/edu-oss/issues/9), [#11](https://github.com/division-labs/edu-oss/issues/11), [#22](https://github.com/division-labs/edu-oss/issues/22)<br/>[#23](https://github.com/division-labs/edu-oss/issues/23) ← blocked by [#12](https://github.com/division-labs/edu-oss/issues/12), [#13](https://github.com/division-labs/edu-oss/issues/13)<br/>[#16](https://github.com/division-labs/edu-oss/issues/16) ← blocked by [#11](https://github.com/division-labs/edu-oss/issues/11), [#13](https://github.com/division-labs/edu-oss/issues/13), [#14](https://github.com/division-labs/edu-oss/issues/14), [#15](https://github.com/division-labs/edu-oss/issues/15), [#23](https://github.com/division-labs/edu-oss/issues/23) |
+| **External Security** | — | [#29](https://github.com/division-labs/edu-oss/issues/29) ← blocked externally awaiting PyPI `orjson > 3.13.0` |
 
 ---
 
@@ -165,13 +178,13 @@ M0.2.1 (Docker Runtime) ──► M0.2.2 (Zero-Trust, OIDC & BI Filter) ──�
 
 **Goal:** Swap mock extractors and synthetic crosswalks for incremental, contract-validated R2-and-below campus ERP/API/SFTP pipelines + dbt SQL Anti-Corruption adapters without breaking synthetic CI mode.
 
-### `M0.2.3-01` — Introduce `SOURCE_MODE`, `SOURCE_ERP`, `INGESTION_TARGET`, & `INGESTION_TIER` Router
+### `M0.2.3-01` — Introduce `SOURCE_MODE`, `SOURCE_ERP`, `INGESTION_TARGET`, & `INGESTION_TIER` Router *(Completed — [#8](https://github.com/division-labs/edu-oss/issues/8))*
 - **Labels:** `milestone:v0.2`, `area:connectors`, `priority:P1`, `enhancement`
 - **Scope:** Refactor `sis_and_external_bronze` in [`02-elt-and-orchestration/orchestration/definitions.py`](./02-elt-and-orchestration/orchestration/definitions.py) to route between `synthetic` ([`dlt_sis_bronze.py`](./02-elt-and-orchestration/ingestion/dlt_sis_bronze.py) / [`dlt_external_sources.py`](./02-elt-and-orchestration/ingestion/dlt_external_sources.py)) and pluggable `campus` extractors (`SOURCE_ERP=banner|ethos|peoplesoft|jenzabar|csv`, `INGESTION_TARGET=lakehouse|postgres_ods`, `INGESTION_TIER=1|2|3`) under `02-elt-and-orchestration/ingestion/connectors/`.
 - **Acceptance Criteria:**
   - `SOURCE_MODE=synthetic` preserves existing CI behavior; `SOURCE_MODE=campus` invokes configured production connectors, lands either directly to Server 2 (`lakehouse`) or via the IR Postgres ODS mirror (`postgres_ods`), and selects the matching dbt `source_erp` adapter.
 
-### `M0.2.3-02` — Incremental `dlt` `sql_database` Connectors & dbt SQL ERP Adapters (`Banner`, `PeopleSoft`, `Jenzabar`)
+### `M0.2.3-02` — Incremental `dlt` `sql_database` Connectors & dbt SQL ERP Adapters (`Banner`, `PeopleSoft`, `Jenzabar`) *(Completed — [#9](https://github.com/division-labs/edu-oss/issues/9))*
 - **Labels:** `milestone:v0.2`, `area:connectors`, `priority:P1`, `enhancement`
 - **Scope:**
   - Implement incremental watermark (`ACTIVITY_DATE`, `LASTUPDDTTM`/`EFFDT`, `USER_DTTM`) `dlt` `sql_database` connectors landing whatever raw vendor tables a campus exposes into `raw_banner.*`, `raw_peoplesoft.*`, and `raw_jenzabar.*` using explicit `table_names`/`included_columns` (`oracledb`, `pymssql`, `psycopg2`).
@@ -179,28 +192,28 @@ M0.2.1 (Docker Runtime) ──► M0.2.2 (Zero-Trust, OIDC & BI Filter) ──�
 - **Acceptance Criteria:**
   - Incremental runs extract only changed rows after initial backfill (`write_disposition="merge"` on natural keys), and dbt adapters translate vendor schemas into `stg_sis__*.sql` with zero downstream Gold rewrites.
 
-### `M0.2.3-03` — Declarative `dlt` `rest_api` & `filesystem` External Connectors
+### `M0.2.3-03` — Declarative `dlt` `rest_api` & `filesystem` External Connectors *(Completed — [#10](https://github.com/division-labs/edu-oss/issues/10))*
 - **Labels:** `milestone:v0.2`, `area:connectors`, `priority:P2`, `enhancement`
 - **Scope:** Implement `dlt` `rest_api` pipelines for **Canvas LMS REST v1 / DAP Query API** and **Technolutions Slate Query Web Service** (plus a **Workday Student RaaS / Populi CSV** template), alongside `dlt` `filesystem` (SFTP/MinIO) pipelines for **NSC StudentTracker 3.0** and **PowerFAIDS / COD** flat files.
 - **Acceptance Criteria:**
   - Dry-run fixture tests pass against recorded JSON/CSV payloads matching production Canvas, Slate, and NSC schemas.
 
-### `M0.2.3-04` — Bronze Contract Gate, Progressive Tier 1–3 Onboarding Kit & Calendar Sensor Trigger
+### `M0.2.3-04` — Bronze Contract Gate, Progressive Tier 1–3 Onboarding Kit & Calendar Sensor Trigger *(Completed — [#11](https://github.com/division-labs/edu-oss/issues/11))*
 - **Labels:** `milestone:v0.2`, `area:connectors`, `priority:P2`, `enhancement`
 - **Scope:**
-  - Enforce `dlt` `schema_contract` checks plus a pre-dbt Bronze schema contract gate asserting every column referenced by `models/staging/` exists with compatible types before `dbt build` runs, paired with a `make init-campus` checklist for Progressive Tiers (`Tier 1` Census core → `Tier 2` Retention/Completions/Faculty → `Tier 3` NTR/CRM/LMS/NSC), customizing the 6 crosswalk seeds (`seed_program_plan_crosswalk.csv`, `seed_tuition_rates.csv`, etc.), and setting institution `UNITID`.
-  - Wire `academic_calendar_milestone_sensor` in [`02-elt-and-orchestration/orchestration/definitions.py`](./02-elt-and-orchestration/orchestration/definitions.py) to yield `RunRequest`s on census/midterm/EOT dates (rather than returning `SkipReason` only).
+  - Enforce `dlt` `schema_contract` checks (`data_type: freeze` default) plus a pre-dbt Bronze schema contract gate ([`bronze_contract_gate.py`](./02-elt-and-orchestration/ingestion/bronze_contract_gate.py)) asserting every column referenced by `models/staging/` or `models/adapters/<erp>/` exists with compatible types before `dbt build` runs, paired with a `make init-campus` checklist ([`scripts/init_campus.py`](./scripts/init_campus.py)) for Progressive Tiers (`Tier 1` Census core → `Tier 2` Retention/Completions/Faculty → `Tier 3` NTR/CRM/LMS/NSC), validating all 11 crosswalk & standard seeds (`seed_campuses.csv`, `seed_program_plan_crosswalk.csv`, `seed_tuition_rates.csv`, `seed_charge_codes.csv`, `seed_term_calendar_overrides.csv`, etc.), and setting institution `UNITID`.
+  - Wire `academic_calendar_milestone_sensor` in [`02-elt-and-orchestration/orchestration/definitions.py`](./02-elt-and-orchestration/orchestration/definitions.py) to yield idempotent `RunRequest`s on Registrar-governed census/midterm/EOT dates (rather than returning `SkipReason` only).
 - **Acceptance Criteria:**
   - Missing upstream columns fail fast with actionable diagnostics before dbt runs; calendar milestone dates trigger snapshot runs automatically.
 
-### `M0.2.3-05` — Optional `[campus]` Python Extras & Mocked Connector Integration Suite
+### `M0.2.3-05` — Optional `[campus]` Python Extras & Mocked Connector Integration Suite *(Completed — [#22](https://github.com/division-labs/edu-oss/issues/22))*
 - **Labels:** `milestone:v0.2`, `area:connectors`, `priority:P2`, `enhancement`
 - **Scope:**
-  - Add `[project.optional-dependencies] campus` (`oracledb`, `pymssql`, `paramiko`) to [`pyproject.toml`](./pyproject.toml) and CI-safe mocked integration tests for all `SOURCE_MODE=campus` connectors and dbt SQL adapters without bloating `make quickstart`.
+  - Add `[project.optional-dependencies] campus` (`oracledb`, `pymssql`, `paramiko`) to [`pyproject.toml`](./pyproject.toml) and CI-safe mocked integration tests for all `SOURCE_MODE=campus` connectors (`banner`, `ethos`, `peoplesoft`, `jenzabar`, `csv`, Canvas, Slate, NSC/PowerFAIDS `sftp://`) and dbt SQL adapters without bloating `make quickstart`.
 - **Acceptance Criteria:**
   - `pytest` covers `SOURCE_MODE=campus` routing, incremental watermarks, adapter SQL compilation, and SFTP/REST pagination offline in CI.
 
-### `M0.2.3-06` — Shared Ellucian Ethos EEDM REST Connector (`Banner` & `Colleague`) & dbt `adapters/ethos/` Views
+### `M0.2.3-06` — Shared Ellucian Ethos EEDM REST Connector (`Banner` & `Colleague`) & dbt `adapters/ethos/` Views *(Completed — [#59](https://github.com/division-labs/edu-oss/issues/59))*
 - **Labels:** `milestone:v0.2`, `area:connectors`, `priority:P2`, `enhancement`
 - **Scope:**
   - Implement a single declarative `dlt` `rest_api` connector for the **Ellucian Ethos Data Model (EEDM)** (`persons`, `academic-periods`, `student-academic-programs`, `courses`, `sections`, `section-registrations`, `student-transcript-grades`, `admission-applications`, `financial-aid-awards`, `academic-credentials`) supporting API-only **Banner** and **Colleague** campuses.
@@ -214,39 +227,39 @@ M0.2.1 (Docker Runtime) ──► M0.2.2 (Zero-Trust, OIDC & BI Filter) ──�
 
 **Goal:** Close the remaining production readiness checklist item in [`01-oltp-olap-and-dba/ADR-001-Dual-Server-Lakehouse.md`](./01-oltp-olap-and-dba/ADR-001-Dual-Server-Lakehouse.md) with automated encrypted backups, verified restore drills, and idempotent production bootstrapping.
 
-### `M0.2.4-01` — Automated Encrypted Backups via `offen/docker-volume-backup` → MinIO
+### `M0.2.4-01` — Automated Encrypted Backups via `offen/docker-volume-backup` → MinIO *(Completed — [#12](https://github.com/division-labs/edu-oss/issues/12))*
 - **Labels:** `milestone:v0.2`, `area:ops-dr`, `priority:P1`, `enhancement`
 - **Scope:** Add `offen/docker-volume-backup` (`~25 MB`) to `deploy/docker-compose.prod.yml` with `docker-volume-backup.stop-during-backup=true` labels on stateful volumes (`sis-postgres`, `frappe-mariadb`, `openmetadata-mysql`, `.dagster`), GPG encryption, retention rotation, and S3 upload to a versioned `lakehouse-backups` bucket in MinIO (plus optional off-box S3/SSH target).
 - **Acceptance Criteria:**
   - Scheduled backups pause stateful DB containers cleanly, rotate old archives, and upload verifiable GPG-encrypted tarballs to `lakehouse-backups`.
 
-### `M0.2.4-02` — Automated Restore Drill & Smoke Verification (`scripts/restore_drill.sh`)
+### `M0.2.4-02` — Automated Restore Drill & Smoke Verification (`scripts/restore_drill.sh`) *(Completed — [#13](https://github.com/division-labs/edu-oss/issues/13))*
 - **Labels:** `milestone:v0.2`, `area:ops-dr`, `priority:P2`, `enhancement`
 - **Scope:** Script and document a non-destructive restore verification spinning up temporary volumes from the latest MinIO backup archive and running `pg_isready`, `dbt build`, and `make smoke-test`.
 - **Acceptance Criteria:**
   - Restore drill succeeds end-to-end and logs verified RPO/RTO metrics.
 
-### `M0.2.4-03` — Production-Safe Idempotent Governance & ITSM Bootstrapping
+### `M0.2.4-03` — Production-Safe Idempotent Governance & ITSM Bootstrapping *(Completed — [#14](https://github.com/division-labs/edu-oss/issues/14))*
 - **Labels:** `milestone:v0.2`, `area:ops-dr`, `priority:P2`, `enhancement`
 - **Scope:** Add `EDUOSS_ENV=production` guards to [`bootstrap_superset.py`](./04-bi-and-analytics/superset/bootstrap_superset.py), [`load_openmetadata_governance.py`](./03-data-governance/scripts/load_openmetadata_governance.py), and [`seed_frappe_helpdesk.py`](./05-service-delivery-and-pm/ticketing/seed_frappe_helpdesk.py) so synthetic demo tickets and local demo accounts are skipped in production while SLA tiers, ticket types, KB articles, and steward queues remain idempotently provisioned.
 - **Acceptance Criteria:**
   - Re-running bootstrap scripts with `EDUOSS_ENV=production` leaves real campus tickets and users untouched.
 
-### `M0.2.4-04` — Bounded FIFO EduAI Request Queue & Async Job Polling (`web_app.py`)
+### `M0.2.4-04` — Bounded FIFO EduAI Request Queue & Async Job Polling (`web_app.py`) *(Completed — [#61](https://github.com/division-labs/edu-oss/issues/61))*
 - **Labels:** `milestone:v0.2`, `area:ops-dr`, `priority:P2`, `enhancement`
 - **Scope:** Replace synchronous blocking Ollama calls in [`web_app.py`](./04-bi-and-analytics/ai_assistant/web_app.py) with an in-process bounded `queue.Queue` (`EDUOSS_AI_QUEUE_MAX`, default `25`) and worker pool (`EDUOSS_AI_MAX_WORKERS`, default `1`)—zero external message broker. `POST /api/ask` returns `202 Accepted` (`{job_id, status, position}`) or `429 Too Many Requests` when full, and `GET /api/jobs/{job_id}` returns role-scoped status (`Queued (#N)...` → `Generating SQL...` → completed rows) with TTL cleanup and graceful shutdown drain.
 - **Acceptance Criteria:**
   - Concurrent `POST /api/ask` requests execute in FIFO order without Ollama VRAM saturation, return `429` at queue capacity, and enforce caller role isolation on `GET /api/jobs/{job_id}`.
 
-### `M0.2.4-05` — Campus VDI / `Remote - SSH` Analyst Workspace & Multi-Analyst VS Code SQL Hardening
+### `M0.2.4-05` — WhoDB Analyst SQL Portal (`/sql/`), Tabularis Web DBM (`/dba/`) & Non-Superuser RBAC *(Completed — [#62](https://github.com/division-labs/edu-oss/issues/62))*
 - **Labels:** `milestone:v0.2`, `area:ops-dr`, `area:security-sso`, `priority:P2`, `enhancement`, `documentation`
-- **Scope:** Keep zero campus databases on personal laptops by standardizing on a campus-hosted workspace (Campus VPN + VDI/Remote Desktop jumpbox or VS Code `Remote - SSH` to an internal analytics VM). Update [`.vscode/settings.json`](./.vscode/settings.json) and add per-analyst non-superuser PostgreSQL RBAC templates over PgBouncer (`:6432` + TLS, replacing shared `sis_admin` defaults) alongside concurrent `READ_ONLY` access to `university_lakehouse_bi.duckdb` (`L1`/`L2`), and document the workflow in [`docs/QUICKSTART.md`](./docs/QUICKSTART.md) and [`docs/WALKTHROUGH.md`](./docs/WALKTHROUGH.md).
+- **Scope:** Add **WhoDB Community** (`clidey/whodb`, Apache-2.0, `:8085` / `/sql*`) for analyst data-grid exploration and **Tabularis Web** (`ghcr.io/tabularisdb/tabularis`, Apache-2.0, `:8978` TLS / `/dba/` under `--profile dba` in prod) for professional DBM/DBA SQL workloads (SQL Notebooks, Visual `EXPLAIN`, DDL generation) across PostgreSQL and `L1`/`L2` `university_lakehouse_bi.duckdb` behind Caddy + `oauth2-proxy` without requiring SSH tunnels. Add per-analyst non-superuser PostgreSQL RBAC (`role_ir_analyst`, curated `ir_analyst` schema, `analyst_rbac_roles.sql`, PgBouncer `AUTH_QUERY`), add `make vscode-setup` (`scripts/setup_vscode_workbench.py`) keeping VS Code focused on dbt/SQLFluff/Ruff/Python + `~/.pgpass`, and document both workflows in [`docs/QUICKSTART.md`](./docs/QUICKSTART.md) and [`docs/WALKTHROUGH.md`](./docs/WALKTHROUGH.md).
 - **Acceptance Criteria:**
-  - Multiple remote analysts on Campus VDI or `Remote - SSH` run DuckDB and RBAC-scoped PostgreSQL queries in VS Code concurrently with zero `BYPASSRLS` defaults, zero DuckDB write-lock conflicts, and zero local PII on laptops.
+  - Remote analysts and DBAs query DuckDB BI and RBAC-scoped PostgreSQL from WhoDB (`/sql/` or `:8085`) and Tabularis Web (`/dba/` or `:8978`) concurrently with zero `BYPASSRLS` defaults, zero DuckDB write-lock conflicts, and zero local PII on laptops.
 
-### `M0.2.4-06` — Optional `codercom/code-server` (`--profile ide`) Behind Caddy + `oauth2-proxy`
+### `M0.2.4-06` — Optional `codercom/code-server` (`--profile ide`) Behind Caddy + `oauth2-proxy` *(Completed — [#63](https://github.com/division-labs/edu-oss/issues/63))*
 - **Labels:** `milestone:v0.2`, `area:ops-dr`, `area:security-sso`, `priority:P2`, `enhancement`
-- **Scope:** Add an optional `codercom/code-server` (MIT) service under `profiles: ["ide"]` in [`deploy/docker-compose.prod.yml`](./deploy/docker-compose.prod.yml) preconfigured with [`.vscode/extensions.json`](./.vscode/extensions.json) (`SQLTools`, DuckDB/Postgres drivers, `dbt`, `SQLFluff`, `Ruff`) and exposed exclusively at `/ide/*` in [`deploy/Caddyfile`](./deploy/Caddyfile) behind `forward_auth oauth2-proxy:4180` for R2 campuses without VDI/RDS infrastructure.
+- **Scope:** Add an optional `codercom/code-server` (MIT) service built via `deploy/code-server.Dockerfile` under `profiles: ["ide"]` in [`deploy/docker-compose.prod.yml`](./deploy/docker-compose.prod.yml) pre-baked with `dbt`/Jinja, `SQLFluff`, `Ruff`, and `Python` and exposed exclusively at `/ide/*` in [`deploy/Caddyfile`](./deploy/Caddyfile) behind `forward_auth oauth2-proxy:4180` for R2 campuses without VDI/RDS infrastructure.
 - **Acceptance Criteria:**
   - `docker compose -f deploy/docker-compose.prod.yml --profile ide config` and `caddy validate` pass; default `prod-up` omits `code-server` unless `--profile ide` is enabled, and browser analysts authenticate via OIDC without exposing DB ports off-campus.
 

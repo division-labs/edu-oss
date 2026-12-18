@@ -7,6 +7,9 @@ x-logging: &default_logging
 x-common-env: &common_env
   EDUOSS_ENV: ${EDUOSS_ENV:-dev}
   SOURCE_MODE: ${SOURCE_MODE:-synthetic}
+  SOURCE_ERP: ${SOURCE_ERP:-}
+  INGESTION_TARGET: ${INGESTION_TARGET:-lakehouse}
+  INGESTION_TIER: ${INGESTION_TIER:-3}
   DAGSTER_HOME: /app/.dagster
   DUCKDB_PATH: /app/data/university_lakehouse.duckdb
   SIS_POSTGRES_HOST: sis-postgres
@@ -30,6 +33,7 @@ x-common-env: &common_env
   MINIO_BUCKET_BRONZE: ${MINIO_BUCKET_BRONZE:-lakehouse-bronze}
   MINIO_BUCKET_SILVER: ${MINIO_BUCKET_SILVER:-lakehouse-silver}
   MINIO_BUCKET_GOLD: ${MINIO_BUCKET_GOLD:-lakehouse-gold}
+  MINIO_BUCKET_BACKUP: ${MINIO_BUCKET_BACKUP:-lakehouse-backups}
   OPENMETADATA_HOST: http://openmetadata-server:8585
   OPENMETADATA_API_URL: http://openmetadata-server:8585/api/v1
   SUPERSET_URL: http://superset:8088
@@ -53,6 +57,8 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     logging: *default_logging
+    labels:
+      - "docker-volume-backup.stop-during-backup=true"
     env_file:
       - path: ../.env
         required: false
@@ -104,6 +110,8 @@ services:
       MAX_CLIENT_CONN: 200
       DEFAULT_POOL_SIZE: 25
       AUTH_TYPE: scram-sha-256
+      AUTH_USER: ${SIS_POSTGRES_USER:-sis_admin}
+      AUTH_QUERY: "SELECT usename, passwd FROM pg_shadow WHERE usename=$1"
       ADMIN_USERS: ${SIS_POSTGRES_USER:-sis_admin}
       IGNORE_STARTUP_PARAMETERS: extra_float_digits
       SERVER_TLS_SSLMODE: ${PGBOUNCER_SERVER_TLS_SSLMODE:-prefer}
@@ -133,6 +141,8 @@ services:
     image: docker.io/openmetadata/db:1.5.10
     restart: unless-stopped
     logging: *default_logging
+    labels:
+      - "docker-volume-backup.stop-during-backup=true"
     environment:
       MYSQL_ROOT_PASSWORD: ${OM_DB_PASSWORD:-openmetadata_local_pw}
     volumes:
@@ -257,6 +267,8 @@ services:
     image: mariadb:11.8
     restart: unless-stopped
     logging: *default_logging
+    labels:
+      - "docker-volume-backup.stop-during-backup=true"
     healthcheck:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       start_period: 5s
@@ -454,6 +466,8 @@ services:
     image: eduoss-runtime:0.2.0
     restart: unless-stopped
     logging: *default_logging
+    labels:
+      - "docker-volume-backup.stop-during-backup=true"
     command: ["dagster-webserver"]
     depends_on:
       sis-postgres:
@@ -484,6 +498,8 @@ services:
     image: eduoss-runtime:0.2.0
     restart: unless-stopped
     logging: *default_logging
+    labels:
+      - "docker-volume-backup.stop-during-backup=true"
     command: ["dagster-daemon"]
     depends_on:
       sis-postgres:
@@ -602,6 +618,138 @@ services:
     networks:
       - eduoss_internal
 
+  volume-backup:
+    image: offen/docker-volume-backup@sha256:9b611d0a0f87add85a05ad7e13110f6d64363da8515da7103fc564a77d079c3f
+    restart: unless-stopped
+    logging: *default_logging
+    depends_on:
+      minio:
+        condition: service_started
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      BACKUP_CRON_EXPRESSION: ${BACKUP_CRON_EXPRESSION:-0 2 * * *}
+      BACKUP_COMPRESSION: zst
+      BACKUP_FILENAME: eduoss-backup-%Y-%m-%dT%H-%M-%S.{{ .Extension }}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+      BACKUP_SKIP_BACKENDS_FROM_PRUNE: ${BACKUP_SKIP_BACKENDS_FROM_PRUNE:-s3}
+      GPG_PASSPHRASE: ${BACKUP_GPG_PASSPHRASE:-change_me_backup_gpg_passphrase}
+      AWS_ENDPOINT: minio:9000
+      AWS_ENDPOINT_PROTO: http
+      AWS_S3_BUCKET_LOOKUP: path
+      AWS_S3_BUCKET_NAME: ${MINIO_BUCKET_BACKUP:-lakehouse-backups}
+      AWS_ACCESS_KEY_ID: ${MINIO_BACKUP_WRITER_ACCESS_KEY:-${MINIO_ROOT_USER:-minioadmin}}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_BACKUP_WRITER_SECRET_KEY:-${MINIO_ROOT_PASSWORD:-change_me_local_minio}}
+    volumes:
+      - sis_postgres_data:/backup/sis_postgres_data:ro
+      - frappe_mariadb_data:/backup/frappe_mariadb_data:ro
+      - frappe_sites:/backup/frappe_sites:ro
+      - om_db_data:/backup/om_db_data:ro
+      - dagster_home:/backup/dagster_home:ro
+      - ../data:/backup/lakehouse_data:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - eduoss_internal
+
+  whodb:
+    image: clidey/whodb@sha256:be7fc222094d4446cb21c02322f355b3b0667eeec6f30886ce1cd10e4c7d99d8
+    restart: unless-stopped
+    logging: *default_logging
+    depends_on:
+      sis-pgbouncer:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        mkdir -p /db &&
+        cp /ro-data/university_lakehouse_bi.duckdb /db/university_lakehouse_bi.duckdb &&
+        exec /docker-start
+    environment:
+      WHODB_LOG_LEVEL: warn
+      WHODB_BASE_PATH: /sql
+      WHODB_SECURE: "true"
+      WHODB_DISABLE_UPDATE_CHECK: "true"
+      WHODB_AUDIT_LOG_FILE: /data/whodb.audit.log
+      WHODB_ENCRYPTION_KEY: ${WHODB_ENCRYPTION_KEY:-}
+      WHODB_OLLAMA_HOST: host.docker.internal
+      WHODB_DUCKDB: '[{"alias":"EduOSS Gold/Semantic BI (DuckDB)","database":"university_lakehouse_bi.duckdb"}]'
+    volumes:
+      - ../data/university_lakehouse_bi.duckdb:/ro-data/university_lakehouse_bi.duckdb:ro
+      - whodb_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - eduoss_internal
+
+  tabularis:
+    build:
+      context: ..
+      dockerfile: deploy/tabularis.Dockerfile
+    image: eduoss-tabularis:0.37.0
+    profiles: ["dba"]
+    restart: unless-stopped
+    logging: *default_logging
+    depends_on:
+      sis-postgres:
+        condition: service_healthy
+      sis-pgbouncer:
+        condition: service_healthy
+    command: ["web", "--base-path", "/dba/"]
+    environment:
+      TABULARIS_AUTH: proxy
+      TABULARIS_PUBLIC_URL: https://${EDUOSS_DOMAIN:-localhost}
+      TABULARIS_ALLOWED_ORIGINS: https://${EDUOSS_DOMAIN:-localhost}
+      TABULARIS_TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1/32
+      TABULARIS_WEB_PROXY_SECRET: ${TABULARIS_WEB_PROXY_SECRET:-change_me_tabularis_proxy_secret_32chars}
+      TABULARIS_SECRET_KEY: ${TABULARIS_SECRET_KEY:-change_me_tabularis_secret_key_16}
+      TABULARIS_ALLOW_HIGH_RISK: "true"
+      TABULARIS_DISABLE_PLUGIN_AUTO_INSTALL: "true"
+    volumes:
+      - ../data/university_lakehouse_bi.duckdb:/ro-data/university_lakehouse_bi.duckdb:ro
+      - tabularis_data:/data
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/docker-entrypoint.sh", "healthcheck"]
+      interval: 20s
+      timeout: 5s
+      retries: 10
+    networks:
+      - eduoss_internal
+
+  code-server:
+    build:
+      context: ..
+      dockerfile: deploy/code-server.Dockerfile
+    image: eduoss-code-server:0.2.0
+    profiles: ["ide"]
+    restart: unless-stopped
+    logging: *default_logging
+    user: "1000:1000"
+    command:
+      - --auth
+      - none
+      - --bind-addr
+      - 0.0.0.0:8080
+      - --extensions-dir
+      - /opt/eduoss-code-server/extensions
+      - /home/coder/workspace
+    volumes:
+      - ../02-elt-and-orchestration/university_analytics:/home/coder/workspace/university_analytics:ro
+      - ../data/university_lakehouse_bi.duckdb:/app/data/university_lakehouse_bi.duckdb:ro
+      - ./code-server/settings.json:/home/coder/.local/share/code-server/User/settings.json:ro
+      - code_server_scratch:/home/coder/workspace/scratch:rw
+      - code_server_data:/home/coder/.local/share/code-server
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/healthz >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - eduoss_internal
+
 volumes:
   sis_postgres_data:
   minio_data:
@@ -616,6 +764,10 @@ volumes:
   caddy_data:
   caddy_config:
   superset_home:
+  whodb_data:
+  tabularis_data:
+  code_server_data:
+  code_server_scratch:
 
 networks:
   eduoss_internal:

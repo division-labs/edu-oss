@@ -1071,3 +1071,767 @@ columns:
     description: "OPEID of the subsequent external institution in NSC StudentTracker 3.0."
   degree_title:
     description: "External degree credential title reported by NSC StudentTracker 3.0."
+  alumni_participation_rate_pct:
+    description: "CAE VSE living degree-holding alumni hard-credit donor participation percentage."
+    glossary_terms: ["higher_ed_business_glossary.cae_vse_alumni_participation"]
+  appointed_fte:
+    description: "Sum of faculty HR appointment FTE allocations for IPEDS HR reporting."
+    glossary_terms: ["higher_ed_business_glossary.faculty_workload_delaware"]
+  articulation_efficiency_pct:
+    description: "Share of attempted transfer credits accepted by the receiving institution."
+    glossary_terms: ["higher_ed_business_glossary.transfer_credit_mobility"]
+  asf_sqft:
+    description: "Assignable square footage of an instructional classroom or laboratory."
+    glossary_terms: ["higher_ed_business_glossary.classroom_space_utilization"]
+  avg_hold_balance_owed_usd:
+    description: "Mean unpaid bursar balance owed on active financial registration holds."
+    glossary_terms: ["higher_ed_business_glossary.bursar_hold_persistence"]
+  avg_salary_9mo_equated_suppressed:
+    description: "IPEDS HR 9-month equated faculty salary average, suppressed when faculty_n < 10."
+    glossary_terms: ["higher_ed_business_glossary.faculty_workload_delaware"]
+  avg_section_dfw_rate_pct:
+    description: "Mean DFW percentage across sections taught by faculty in the department."
+    glossary_terms: ["higher_ed_business_glossary.faculty_workload_delaware"]
+  avg_term_gpa:
+    description: "Mean term GPA across students in the hold/risk cohort segment."
+  building_code:
+    description: "Campus facility building identifier."
+    glossary_terms: ["higher_ed_business_glossary.classroom_space_utilization"]
+  building_name:
+    description: "Official campus building name."
+  bursar_bad_debt_writeoff:
+    description: "Uncollectible student receivable amounts written off in the bursar ledger."
+    glossary_terms: ["higher_ed_business_glossary.net_tuition_revenue"]
+  bursar_billed_gross_tuition_fees:
+    description: "Actual gross tuition and fee charges billed in the bursar student ledger."
+    glossary_terms: ["higher_ed_business_glossary.net_tuition_revenue"]
+  bursar_net_tuition_revenue:
+    description: "Actual bursar tuition/fees net of institutional waivers, R2T4 refunds, and unfunded institutional aid."
+    glossary_terms: ["higher_ed_business_glossary.net_tuition_revenue"]
+  bursar_r2t4_refunds:
+    description: "Prorated post-withdrawal tuition refunds credited to student accounts."
+    glossary_terms: ["higher_ed_business_glossary.net_tuition_revenue"]
+  bursar_waivers_discounts:
+    description: "Combined bursar tuition waivers and unfunded institutional aid discounts."
+    glossary_terms: ["higher_ed_business_glossary.institutional_discount_rate"]
+  career_outcomes_rate_pct:
+    description: "NACE First-Destination positive career outcomes percentage among seeking graduates."
+    glossary_terms: ["higher_ed_business_glossary.nace_first_destination_outcomes"]
+  cds_act_25th:
+    description: "CDS Section C9 25th percentile ACT composite among applicants with scores considered."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  cds_act_50th:
+    description: "CDS Section C9 50th percentile ACT composite among applicants with scores considered."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  cds_act_75th:
+    description: "CDS Section C9 75th percentile ACT composite among applicants with scores considered."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  cds_pct_ftft_living_on_campus:
+    description: "CDS Section F1 percentage of FTFT undergraduates living in campus housing."
+    glossary_terms: ["higher_ed_business_glossary.housing_auxiliary_retention"]
+  cds_pct_submitting_act:
+    description: "CDS Section C9 percentage of enrolled FTFT students whose ACT scores were considered."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  cds_pct_submitting_sat:
+    description: "CDS Section C9 percentage of enrolled FTFT students whose SAT scores were considered."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  cds_pct_ug_living_on_campus:
+    description: "CDS Section F1 percentage of all degree-seeking undergraduates living in campus housing."
+    glossary_terms: ["higher_ed_business_glossary.housing_auxiliary_retention"]
+  cds_sat_25th:
+    description: "CDS Section C9 25th percentile SAT superscore among applicants with scores considered."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  cds_sat_50th:
+    description: "CDS Section C9 50th percentile SAT superscore among applicants with scores considered."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  cds_sat_75th:
+    description: "CDS Section C9 75th percentile SAT superscore among applicants with scores considered."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  cds_ug_fte_onethird:
+    description: "CDS Section B undergraduate FTE computed using the standard 1/3 part-time factor."
+    glossary_terms: ["higher_ed_business_glossary.fte_methodologies_reconciled"]
+  credits_applied_to_degree:
+    description: "Accepted transfer credits applied directly to degree requirements."
+    glossary_terms: ["higher_ed_business_glossary.transfer_credit_mobility"]
+  deferred_maintenance_usd:
+    description: "Estimated capital backlog for building repairs and deferred maintenance."
+    glossary_terms: ["higher_ed_business_glossary.classroom_space_utilization"]
+  degree_applicability_pct:
+    description: "Share of accepted transfer credits applied toward degree requirements."
+    glossary_terms: ["higher_ed_business_glossary.transfer_credit_mobility"]
+  facility_condition_index:
+    description: "Building Facility Condition Index (deferred maintenance / replacement value)."
+    glossary_terms: ["higher_ed_business_glossary.classroom_space_utilization"]
+  faculty_n_suppressed:
+    description: "FERPA/HR n < 10 suppressed headcount of faculty in the reporting cell."
+    glossary_terms: ["higher_ed_business_glossary.faculty_workload_delaware"]
+  ft_career_records:
+    description: "Count of full-time student career records at census."
+  fte_budget_capped:
+    description: "Institutional student-side budget FTE (1.0 for FT; PT credits / FT threshold)."
+    glossary_terms: ["higher_ed_business_glossary.fte_methodologies_reconciled"]
+  fte_cds_onethird:
+    description: "CDS 1/3 part-time rule FTE excluding non-degree-seeking students."
+    glossary_terms: ["higher_ed_business_glossary.fte_methodologies_reconciled"]
+  fte_ipeds_e12_annual_contrib:
+    description: "Per-term contribution to IPEDS 12-Month Instructional Activity FTE (SCH / 30 UG or / 24 GR)."
+    glossary_terms: ["higher_ed_business_glossary.fte_methodologies_reconciled"]
+  fte_ipeds_ef:
+    description: "IPEDS Fall Enrollment headcount-factor FTE (FT + PT * NCES sector factor)."
+    glossary_terms: ["higher_ed_business_glossary.fte_methodologies_reconciled"]
+  fte_term_sch_equiv:
+    description: "Uncapped term instructional SCH FTE (attempted credits / 15 UG or / 12 GR)."
+    glossary_terms: ["higher_ed_business_glossary.fte_methodologies_reconciled"]
+  fund_restriction_type:
+    description: "CAE VSE gift restriction classification (UNRESTRICTED, RESTRICTED_ENDOW, RESTRICTED_CURRENT)."
+    glossary_terms: ["higher_ed_business_glossary.cae_vse_alumni_participation"]
+  graduates_n_suppressed:
+    description: "FERPA n < 10 suppressed graduating cohort headcount."
+    glossary_terms: ["higher_ed_business_glossary.nace_first_destination_outcomes"]
+  hall_code:
+    description: "Campus residence hall identifier (or COMMUTER)."
+    glossary_terms: ["higher_ed_business_glossary.housing_auxiliary_retention"]
+  hall_tier:
+    description: "Residence hall facility tier (TRADITIONAL, SUITE, APARTMENT, COMMUTER)."
+  hard_credit_cash_usd:
+    description: "CAE VSE hard-credit cash received excluding soft-credit matches and unpaid pledges."
+    glossary_terms: ["higher_ed_business_glossary.cae_vse_alumni_participation"]
+  hold_category:
+    description: "Operational hold category (FINANCIAL, ADVISING, COMPLIANCE, ACADEMIC, NONE)."
+    glossary_terms: ["higher_ed_business_glossary.bursar_hold_persistence"]
+  hold_type_code:
+    description: "Specific institutional hold code (FIN_BURSAR, ACAD_PROB, ADV_REG, NONE)."
+    glossary_terms: ["higher_ed_business_glossary.bursar_hold_persistence"]
+  in_field_employment_pct:
+    description: "Share of employed graduates working in a field aligned with their academic major."
+    glossary_terms: ["higher_ed_business_glossary.nace_first_destination_outcomes"]
+  institutional_discount_rate_pct:
+    description: "Institutional tuition waivers and unfunded aid divided by gross billed tuition and fees."
+    glossary_terms: ["higher_ed_business_glossary.institutional_discount_rate"]
+  ipeds_functional_class:
+    description: "IPEDS Finance functional revenue or expense classification."
+    glossary_terms: ["higher_ed_business_glossary.net_tuition_revenue"]
+  ipeds_hr_category:
+    description: "IPEDS Human Resources primary occupational category (INSTRUCTION, RESEARCH, PUBLIC_SERVICE)."
+    glossary_terms: ["higher_ed_business_glossary.faculty_workload_delaware"]
+  is_adjunct:
+    description: "Boolean flag distinguishing adjunct/contingent faculty from regular full-time appointments."
+  is_general_purpose_classroom:
+    description: "Boolean flag distinguishing centrally schedulable classrooms from dedicated labs/studios."
+    glossary_terms: ["higher_ed_business_glossary.classroom_space_utilization"]
+  is_on_campus_resident:
+    description: "Boolean flag indicating active census-day campus residence hall occupancy."
+    glossary_terms: ["higher_ed_business_glossary.housing_auxiliary_retention"]
+  is_revenue:
+    description: "Boolean flag distinguishing GL revenue lines from functional expense lines."
+  knowledge_rate_pct:
+    description: "NACE First-Destination survey + clearinghouse knowledge rate percentage."
+    glossary_terms: ["higher_ed_business_glossary.nace_first_destination_outcomes"]
+  known_outcomes_n_suppressed:
+    description: "FERPA n < 10 suppressed count of graduates with verified post-graduation outcomes."
+    glossary_terms: ["higher_ed_business_glossary.nace_first_destination_outcomes"]
+  median_starting_salary_usd_suppressed:
+    description: "Median full-time starting salary in USD, suppressed when salary_n < 10."
+    glossary_terms: ["higher_ed_business_glossary.nace_first_destination_outcomes"]
+  net_housing_revenue_usd:
+    description: "Net billed campus housing revenue after prorated move-out credits."
+    glossary_terms: ["higher_ed_business_glossary.housing_auxiliary_retention"]
+  net_meal_revenue_usd:
+    description: "Billed campus dining meal plan revenue."
+    glossary_terms: ["higher_ed_business_glossary.housing_auxiliary_retention"]
+  new_pledge_commitments_usd:
+    description: "New multi-year donor pledge commitments tracked separately from cash received."
+    glossary_terms: ["higher_ed_business_glossary.cae_vse_alumni_participation"]
+  next_term_persistence_pct:
+    description: "Share of enrolled students persisting into the next major term (NULL when suppressed)."
+    glossary_terms: ["higher_ed_business_glossary.bursar_hold_persistence"]
+  occupancy_pct:
+    description: "Residence hall occupancy percentage against operational bed capacity."
+    glossary_terms: ["higher_ed_business_glossary.housing_auxiliary_retention"]
+  operational_bed_capacity:
+    description: "Residence hall design beds minus offline renovation/maintenance beds."
+    glossary_terms: ["higher_ed_business_glossary.housing_auxiliary_retention"]
+  pct_adjunct:
+    description: "Percentage of department teaching faculty holding adjunct appointments (NULL when suppressed)."
+    glossary_terms: ["higher_ed_business_glossary.faculty_workload_delaware"]
+  pct_tenured_or_tt:
+    description: "Percentage of department teaching faculty holding tenured or tenure-track appointments."
+    glossary_terms: ["higher_ed_business_glossary.faculty_workload_delaware"]
+  persisted_n_suppressed:
+    description: "FERPA n < 10 suppressed count of students persisting to the next major term."
+    glossary_terms: ["higher_ed_business_glossary.bursar_hold_persistence"]
+  prime_time_share_pct:
+    description: "Percentage of weekly room hours scheduled during peak prime-time hours (10:00-14:00)."
+    glossary_terms: ["higher_ed_business_glossary.classroom_space_utilization"]
+  pt_career_records:
+    description: "Count of part-time student career records at census."
+  room_id:
+    description: "Unique building-room facility identifier."
+    glossary_terms: ["higher_ed_business_glossary.classroom_space_utilization"]
+  room_type_code:
+    description: "Classroom space classification (LECTURE, SEMINAR, LAB, AUDITORIUM, STUDIO)."
+    glossary_terms: ["higher_ed_business_glossary.classroom_space_utilization"]
+  room_utilization_pct_40h:
+    description: "Weekly room hours expressed as a percentage of a standard 40-hour instructional week."
+    glossary_terms: ["higher_ed_business_glossary.classroom_space_utilization"]
+  sch_per_workload_fte:
+    description: "Delaware Cost Study Student Credit Hours delivered per assigned instructional workload FTE."
+    glossary_terms: ["higher_ed_business_glossary.faculty_workload_delaware"]
+  scheduled_section_slots:
+    description: "Count of cross-list deduplicated section meeting slots scheduled in the room."
+    glossary_terms: ["higher_ed_business_glossary.classroom_space_utilization"]
+  seat_capacity:
+    description: "Room station/seat capacity."
+    glossary_terms: ["higher_ed_business_glossary.classroom_space_utilization"]
+  seat_fill_rate_pct:
+    description: "Average ratio of enrolled headcount to room seat capacity across scheduled slots."
+    glossary_terms: ["higher_ed_business_glossary.classroom_space_utilization"]
+  student_n_suppressed:
+    description: "FERPA n < 10 suppressed student headcount in the reporting cell."
+    glossary_terms: ["higher_ed_business_glossary.small_cell_suppression"]
+  total_amount_usd:
+    description: "Aggregated IPEDS Finance GL dollar amount by fiscal year, campus, fund, and functional class."
+    glossary_terms: ["higher_ed_business_glossary.net_tuition_revenue"]
+  total_attributed_sch:
+    description: "Total Student Credit Hours attributed across instructors by responsibility_pct."
+    glossary_terms: ["higher_ed_business_glossary.faculty_workload_delaware"]
+  total_credits_accepted:
+    description: "Total incoming transfer/prior-learning credits accepted."
+    glossary_terms: ["higher_ed_business_glossary.transfer_credit_mobility"]
+  total_credits_attempted:
+    description: "Total incoming transfer/prior-learning credits presented for evaluation."
+    glossary_terms: ["higher_ed_business_glossary.transfer_credit_mobility"]
+  total_fte_eligible_credits:
+    description: "Attempted credits excluding non-credit Audit (AU) hours used in FTE calculations."
+    glossary_terms: ["higher_ed_business_glossary.fte_methodologies_reconciled"]
+  total_section_workload_fte:
+    description: "Sum of assigned section instructional workload FTE."
+    glossary_terms: ["higher_ed_business_glossary.faculty_workload_delaware"]
+  vse_alumni_donors:
+    description: "Distinct living, degree-holding alumni making hard-credit gifts in the fiscal year."
+    glossary_terms: ["higher_ed_business_glossary.cae_vse_alumni_participation"]
+  vse_alumni_solicitable_base:
+    description: "CAE VSE denominator of living, degree-holding alumni constituents."
+    glossary_terms: ["higher_ed_business_glossary.cae_vse_alumni_participation"]
+  weekly_room_hours:
+    description: "Cross-list deduplicated weekly instructional hours scheduled in the room."
+    glossary_terms: ["higher_ed_business_glossary.classroom_space_utilization"]
+  # IPEDS comprehensive & national reporting platform Gold columns
+  act_comp_25th:
+    description: "25th percentile ACT Composite score."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  act_comp_50th:
+    description: "50th percentile ACT Composite score."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  act_comp_75th:
+    description: "75th percentile ACT Composite score."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  act_submitters_pct:
+    description: "Share of enrolled FTFT students submitting ACT scores considered in admission."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  admits_n_suppressed:
+    description: "FERPA n < 10 suppressed graduate admissions offers count."
+    glossary_terms: ["higher_ed_business_glossary.cgs_gre_graduate_enrollment_degrees"]
+  admitted_n_suppressed:
+    description: "FERPA n < 10 suppressed FTFT admitted count."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  age_band:
+    description: "IPEDS EF Part B student age band."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  alumni_giving_rate_avg_pct:
+    description: "Two-year trailing average alumni donor participation rate percentage."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  any_grant_n_suppressed:
+    description: "FERPA n < 10 suppressed count of FTFT students receiving any grant/scholarship aid."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  applicants_n_suppressed:
+    description: "FERPA n < 10 suppressed FTFT applicant count."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  apps_n_suppressed:
+    description: "FERPA n < 10 suppressed graduate applications count."
+    glossary_terms: ["higher_ed_business_glossary.cgs_gre_graduate_enrollment_degrees"]
+  avg_grant_aid_usd:
+    description: "Mean total grant/scholarship aid per recipient (NULL when suppressed)."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  avg_net_price_usd:
+    description: "Mean net price (published tuition/fees/living minus total grant aid)."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  avg_pell_aid_usd:
+    description: "Mean Pell Grant award per recipient (NULL when suppressed)."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  award_100pct_4yr_n_suppressed:
+    description: "FERPA n < 10 suppressed 4-year (100% time) completions."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  award_100pct_4yr_rate_pct:
+    description: "4-year (100% normal time) graduation rate percentage; NULL when suppressed."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  award_150pct_6yr_n_suppressed:
+    description: "FERPA n < 10 suppressed 6-year (150% time) completions."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  award_150pct_6yr_rate_pct:
+    description: "6-year (150% normal time) graduation rate percentage; NULL when suppressed."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  award_200pct_8yr_n_suppressed:
+    description: "FERPA n < 10 suppressed 8-year (200% time) completions."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  award_200pct_8yr_rate_pct:
+    description: "8-year (200% normal time) graduation rate percentage; NULL when suppressed."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  award_academic_year:
+    description: "July-June academic year of degree conferral."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  awards_n_suppressed:
+    description: "FERPA n < 10 suppressed count of degrees/certificates conferred."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  baccalaureate_institution_ceeb:
+    description: "CEEB code of prior baccalaureate/origin institution."
+    glossary_terms: ["higher_ed_business_glossary.nsf_survey_earned_doctorates"]
+    tags: ["FERPA.T4_FERPA_Record", "Sensitivity.L4_Restricted"]
+  birth_year:
+    description: "Four-digit birth year of doctoral recipient."
+    glossary_terms: ["higher_ed_business_glossary.nsf_survey_earned_doctorates"]
+    tags: ["FERPA.T4_FERPA_Record", "Sensitivity.L4_Restricted"]
+  calendar_system_code:
+    description: "IPEDS academic calendar classification ('SEMESTER')."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  cds_b1_ug_ft_headcount:
+    description: "CDS B1 full-time undergraduate headcount."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  cds_b1_ug_fte:
+    description: "CDS B1 undergraduate FTE using the 1/3 part-time rule."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  cds_b1_ug_headcount:
+    description: "CDS B1 total undergraduate degree-seeking headcount."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  cds_b1_ug_pt_headcount:
+    description: "CDS B1 part-time undergraduate headcount."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  cds_c1_admit_rate_pct:
+    description: "CDS C1 selectivity rate percentage."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  cds_c1_yield_rate_pct:
+    description: "CDS C1 enrollment yield percentage."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  cds_c9_act_25th:
+    description: "CDS C9 25th percentile ACT composite."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  cds_c9_act_75th:
+    description: "CDS C9 75th percentile ACT composite."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  cds_c9_sat_25th:
+    description: "CDS C9 25th percentile SAT superscore."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  cds_c9_sat_75th:
+    description: "CDS C9 75th percentile SAT superscore."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  cds_f1_pct_ftft_housed:
+    description: "CDS F1 share of FTFT students living on campus."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  cds_f1_pct_ug_housed:
+    description: "CDS F1 share of all degree-seeking undergraduates living on campus."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  cds_g1_in_state_tuition:
+    description: "CDS G1 published annual in-state undergraduate tuition."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  cds_g1_out_state_tuition:
+    description: "CDS G1 published annual out-of-state undergraduate tuition."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  cds_g1_required_fees:
+    description: "CDS G1 published annual undergraduate mandatory fees."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  cds_g1_room_and_board:
+    description: "CDS G1 published annual room and board charge."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  cds_h1_institutional_aid_usd:
+    description: "CDS H1 total institutional scholarship and grant aid."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  cds_h2_avg_discount_rate_pct:
+    description: "CDS H2 average institutional discount rate percentage."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  cds_i1_pct_faculty_full_time:
+    description: "CDS I1 percentage of instructional faculty who are full-time."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  cds_i1_pct_faculty_terminal_degree:
+    description: "CDS I1 percentage of instructional faculty holding terminal degrees."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  cds_i2_student_faculty_ratio:
+    description: "CDS I2 student-to-faculty FTE ratio."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  cds_i3_class_size_100_plus_pct:
+    description: "CDS I3 percentage of lecture sections with 100 or more students."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  cds_i3_class_size_20_to_29_pct:
+    description: "CDS I3 percentage of lecture sections with 20 to 29 students."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  cds_i3_class_size_50_to_99_pct:
+    description: "CDS I3 percentage of lecture sections with 50 to 99 students."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  cds_i3_class_size_under_20_pct:
+    description: "CDS I3 percentage of lecture sections with under 20 students."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  cgs_broad_field_code:
+    description: "CGS broad field classification (ENG_MATH_CS, BIO_LIFE_SCI, SOCIAL_BEHAV, HEALTH_SCI, BUSINESS, EDUCATION, ARTS_HUMANITIES)."
+    glossary_terms: ["higher_ed_business_glossary.cgs_gre_graduate_enrollment_degrees"]
+  cgs_degree_tier:
+    description: "CGS degree tier ('DOCTORAL' vs 'MASTERS_CERT')."
+    glossary_terms: ["higher_ed_business_glossary.cgs_gre_graduate_enrollment_degrees"]
+  cip_code_4:
+    description: "Four-digit CIP discipline prefix."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  citizenship_group:
+    description: "Citizenship reporting group ('INTL_NRA' vs 'US_PR')."
+    glossary_terms: ["higher_ed_business_glossary.cgs_gre_graduate_enrollment_degrees"]
+  class_size_100_plus_pct:
+    description: "Share of lecture sections enrolling 100 or more students."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  class_size_20_to_29_pct:
+    description: "Share of lecture sections enrolling 20 to 29 students."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  class_size_30_to_39_pct:
+    description: "Share of lecture sections enrolling 30 to 39 students."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  class_size_40_to_49_pct:
+    description: "Share of lecture sections enrolling 40 to 49 students."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  class_size_50_to_99_pct:
+    description: "Share of lecture sections enrolling 50 to 99 students."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  class_size_under_20_pct:
+    description: "Share of lecture sections enrolling fewer than 20 students."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  definite_commitment_n_suppressed:
+    description: "FERPA n < 10 suppressed count with definite postgraduation commitment."
+    glossary_terms: ["higher_ed_business_glossary.nsf_survey_earned_doctorates"]
+  definite_commitment_pct:
+    description: "Share of doctorates with definite postgraduation commitments (NULL when suppressed)."
+    glossary_terms: ["higher_ed_business_glossary.nsf_survey_earned_doctorates"]
+  degrees_conferred_n_suppressed:
+    description: "FERPA n < 10 suppressed graduate degrees conferred count."
+    glossary_terms: ["higher_ed_business_glossary.cgs_gre_graduate_enrollment_degrees"]
+  direct_faculty_salary_usd:
+    description: "Direct annual instructional faculty salary expense in USD."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  direct_instructional_cost_per_sch:
+    description: "Direct instructional faculty salary cost per Student Credit Hour delivered."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  distance_ed_status:
+    description: "IPEDS EF Part A distance education status ('ALL_DE', 'SOME_DE', 'NO_DE')."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  distance_only_n_suppressed:
+    description: "FERPA n < 10 suppressed count of students enrolled exclusively in distance courses."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  distance_some_n_suppressed:
+    description: "FERPA n < 10 suppressed count of students enrolled in some (not all) distance courses."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  doctorates_n_suppressed:
+    description: "FERPA n < 10 suppressed research doctorate count."
+    glossary_terms: ["higher_ed_business_glossary.nsf_survey_earned_doctorates"]
+  employer_industry_naics:
+    description: "NAICS industry sector of postgraduation employer."
+    glossary_terms: ["higher_ed_business_glossary.nsf_survey_earned_doctorates"]
+    tags: ["FERPA.T4_FERPA_Record", "Sensitivity.L4_Restricted"]
+  enrolled_n_suppressed:
+    description: "FERPA n < 10 suppressed FTFT enrolled count."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  faculty_fte:
+    description: "Departmental instructional faculty FTE."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  first_time_enrolled_n_suppressed:
+    description: "FERPA n < 10 suppressed first-time graduate enrollment count."
+    glossary_terms: ["higher_ed_business_glossary.cgs_gre_graduate_enrollment_degrees"]
+  fte_12month_annual:
+    description: "IPEDS 12-Month Instructional Activity FTE (total_sch_annual / 30 UG or / 24 GR)."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  fte_ef_sector_sum:
+    description: "Sum of IPEDS EF headcount-factor FTE."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  ftft_n_suppressed:
+    description: "FERPA n < 10 suppressed FTFT cohort headcount."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  gr_in_state_tuition_annual_usd:
+    description: "Published annual graduate in-state tuition rate (two major terms)."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  graduated_elsewhere_n_suppressed:
+    description: "FERPA n < 10 suppressed count transferring and graduating at another institution via NSC."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  graduated_elsewhere_pct:
+    description: "Percentage of cohort graduating from a subsequent institution (NULL when suppressed)."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  graduated_this_inst_n_suppressed:
+    description: "FERPA n < 10 suppressed count graduating from this institution within 6 years."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  graduated_this_institution_pct:
+    description: "Percentage of cohort graduating from this institution (NULL when suppressed)."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  headcount_suppressed:
+    description: "FERPA n < 10 suppressed Fall census headcount."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  home_state_code:
+    description: "IPEDS EF Part C state of residence at original admission."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  income_sai_band:
+    description: "SFA family income / SAI tier ('LOW_INCOME_PELL', 'MIDDLE_INCOME', 'HIGH_INCOME')."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  is_degree_seeking:
+    description: "Boolean distinguishing degree-seeking from non-degree/dual-enrolled students."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  loan_n_suppressed:
+    description: "FERPA n < 10 suppressed count of FTFT federal student loan recipients."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  major_number:
+    description: "IPEDS major sequence (1=Primary award, 2=Second major)."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  mean_salary_9mo_equated_suppressed:
+    description: "Mean 9-month equated faculty salary in USD (NULL when suppressed)."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  median_salary_9mo_equated_suppressed:
+    description: "Median 9-month equated faculty salary in USD (NULL when suppressed)."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  median_time_to_degree_years:
+    description: "Mean/median elapsed years from doctoral entry to degree conferral."
+    glossary_terms: ["higher_ed_business_glossary.nsf_survey_earned_doctorates"]
+  om_cohort_group:
+    description: "IPEDS Outcome Measures cohort group (FT_FIRST_TIME, PT_FIRST_TIME, NON_FIRST_TIME)."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  pct_faculty_full_time:
+    description: "Percentage of instructional faculty holding full-time appointments."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  pct_faculty_terminal_degree:
+    description: "Percentage of instructional faculty holding a terminal degree."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  pct_ftft_top_10_pct_hs:
+    description: "Share of entering FTFT students ranked in the top 10% of their high school class."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  pct_ftft_top_25_pct_hs:
+    description: "Share of entering FTFT students ranked in the top 25% of their high school class."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  pell_n_suppressed:
+    description: "FERPA n < 10 suppressed count of FTFT Pell Grant recipients."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  postgrad_plan_status:
+    description: "Postgraduation employment or postdoctoral commitment status."
+    glossary_terms: ["higher_ed_business_glossary.nsf_survey_earned_doctorates"]
+    tags: ["FERPA.T4_FERPA_Record", "Sensitivity.L4_Restricted"]
+  postgrad_salary_usd:
+    description: "Postgraduation annual starting salary in USD."
+    glossary_terms: ["higher_ed_business_glossary.nsf_survey_earned_doctorates"]
+    tags: ["FERPA.T4_FERPA_Record", "Sensitivity.L4_Restricted"]
+  primary_field_title:
+    description: "Doctoral primary field title from CIP crosswalk."
+    glossary_terms: ["higher_ed_business_glossary.nsf_survey_earned_doctorates"]
+  primary_support_source:
+    description: "Primary doctoral funding source (FELLOWSHIP, ASSISTANTSHIP, LOAN, INSTITUTIONAL_GRANT, SELF_OR_OTHER)."
+    glossary_terms: ["higher_ed_business_glossary.nsf_survey_earned_doctorates"]
+  published_room_and_board_annual_usd:
+    description: "Published annual on-campus standard room and meal plan charge."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  residency_group:
+    description: "IPEDS SFA residency category ('IN_STATE' or 'OUT_OF_STATE')."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  sat_erw_25th:
+    description: "25th percentile SAT Evidence-Based Reading and Writing score."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  sat_erw_50th:
+    description: "50th percentile SAT Evidence-Based Reading and Writing score."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  sat_erw_75th:
+    description: "75th percentile SAT Evidence-Based Reading and Writing score."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  sat_math_25th:
+    description: "25th percentile SAT Math score."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  sat_math_50th:
+    description: "50th percentile SAT Math score."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  sat_math_75th:
+    description: "75th percentile SAT Math score."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  sat_submitters_pct:
+    description: "Share of enrolled FTFT students submitting SAT scores considered in admission."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  sch_delivered:
+    description: "Total primary-component census Student Credit Hours delivered."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  sch_per_faculty_fte:
+    description: "Student Credit Hours delivered per instructional faculty FTE."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  still_enrolled_any_inst_n_suppressed:
+    description: "FERPA n < 10 suppressed count still enrolled at this or another institution."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  still_enrolled_n_suppressed:
+    description: "FERPA n < 10 suppressed count of non-completers still enrolled."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  still_enrolled_this_or_other_pct:
+    description: "Percentage of cohort still enrolled at any institution (NULL when suppressed)."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  student_faculty_ratio_cds:
+    description: "CDS Section I-2 student-to-faculty FTE ratio."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  student_level_group:
+    description: "IPEDS E12 level grouping ('UG' or 'GR')."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  test_policy_code:
+    description: "Admissions standardized testing policy ('TEST_OPTIONAL')."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  time_to_degree_years:
+    description: "Elapsed years from doctoral career entry to conferral."
+    glossary_terms: ["higher_ed_business_glossary.nsf_survey_earned_doctorates"]
+  total_enrolled_n_suppressed:
+    description: "FERPA n < 10 suppressed total graduate enrollment count."
+    glossary_terms: ["higher_ed_business_glossary.cgs_gre_graduate_enrollment_degrees"]
+  total_lecture_sections:
+    description: "Count of cross-list deduplicated primary lecture sections."
+    glossary_terms: ["higher_ed_business_glossary.national_rankings_consortia_benchmarking"]
+  total_operational_residence_beds:
+    description: "Total campus residence hall operational beds available in Fall."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  total_sch_annual:
+    description: "Total annual FTE-eligible Student Credit Hours (excluding Audit)."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  ug_in_state_tuition_annual_usd:
+    description: "Published annual undergraduate in-state tuition rate (two major terms)."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  ug_mandatory_fees_annual_usd:
+    description: "Published annual undergraduate mandatory fees (two major terms)."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  ug_out_state_tuition_annual_usd:
+    description: "Published annual undergraduate out-of-state tuition rate (two major terms)."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  unduplicated_headcount_suppressed:
+    description: "FERPA n < 10 suppressed 12-month unduplicated student headcount."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  act_composite_25th:
+    description: "25th percentile ACT single-sitting composite score."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  act_composite_50th:
+    description: "50th percentile ACT single-sitting composite score."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  act_composite_75th:
+    description: "75th percentile ACT single-sitting composite score."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  act_submitted_n:
+    description: "Count of enrolled FTFT students submitting ACT scores considered in admission."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  admitted_n:
+    description: "Count of FTFT undergraduate admitted applicants."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  applicants_n:
+    description: "Count of FTFT undergraduate applicants."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  avg_grant_aid_usd_suppressed:
+    description: "Mean total grant/scholarship aid per recipient (NULL when suppressed)."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  avg_net_price_title_iv_usd_suppressed:
+    description: "Mean Title IV net price (COA minus total grant aid; NULL when suppressed)."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  avg_pell_aid_usd_suppressed:
+    description: "Mean Pell Grant award per recipient (NULL when suppressed)."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  award_year:
+    description: "July-June academic year of degree conferral."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  awarded_4yr_100_n_suppressed:
+    description: "FERPA n < 10 suppressed 4-year (100% time) completions."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  awarded_6yr_150_n_suppressed:
+    description: "FERPA n < 10 suppressed 6-year (150% time) completions."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  awarded_8yr_200_n_suppressed:
+    description: "FERPA n < 10 suppressed 8-year (200% time) completions."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  campus_n:
+    description: "Count of active institutional campuses."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  demographic_slice:
+    description: "Segment-specific demographic key (race/sex, age band, residence state, or distance education status)."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  ef_part:
+    description: "IPEDS Fall Enrollment section code (PART_A_RACE_SEX, PART_B_AGE, PART_C_RESIDENCE, PART_G_DISTANCE_ED)."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  ef_segment:
+    description: "IPEDS EF enrollment segment (UG_DEGREE_SEEKING, UG_NON_DEGREE, UG_FIRST_TIME, GR)."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  enrolled_n:
+    description: "Count of FTFT undergraduate matriculated students."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  external_award_n_suppressed:
+    description: "FERPA n < 10 suppressed count of non-completers earning an award at a subsequent institution via NSC."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  external_transfer_n_suppressed:
+    description: "FERPA n < 10 suppressed count of non-completers transferring to a subsequent institution via NSC."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  gr_out_state_tuition_annual_usd:
+    description: "Published annual graduate out-of-state tuition rate (two major terms)."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  grad_rate_100_pct:
+    description: "4-year (100% normal time) graduation rate percentage; NULL when suppressed."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  grad_rate_200_pct:
+    description: "8-year (200% normal time) graduation rate percentage; NULL when suppressed."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  grant_recipients_n_suppressed:
+    description: "FERPA n < 10 suppressed count of students receiving any grant/scholarship aid."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  headcount_12mo_suppressed:
+    description: "FERPA n < 10 suppressed 12-month unduplicated student headcount."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  headcount_n_suppressed:
+    description: "FERPA n < 10 suppressed Fall census headcount."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  ipeds_student_level:
+    description: "IPEDS E12 level grouping ('UG' or 'GR')."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  is_distance_ed_program:
+    description: "Boolean indicator that degree was conferred via an online/distance campus."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  level_ipeds_e12_fte:
+    description: "IPEDS 12-Month Instructional Activity FTE (annual credit hours / 30 UG or / 24 GR)."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  level_total_annual_credit_hours:
+    description: "Total annual FTE-eligible Student Credit Hours (excluding Audit) at the student level."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  loan_recipients_n_suppressed:
+    description: "FERPA n < 10 suppressed count of federal student loan recipients."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  online_campus_n:
+    description: "Count of active online-only campus entities."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  pell_recipients_n_suppressed:
+    description: "FERPA n < 10 suppressed count of Pell Grant recipients."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  published_board_annual_usd:
+    description: "Published annual standard campus meal plan board charge."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  published_room_annual_usd:
+    description: "Published annual on-campus residence hall room charge (two major terms)."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  reporting_period:
+    description: "Reporting term or academic/fiscal year string for the IPEDS survey cell."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  sat_submitted_n:
+    description: "Count of enrolled FTFT students submitting SAT scores considered in admission."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  sat_total_25th:
+    description: "25th percentile SAT superscore total."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  sat_total_50th:
+    description: "50th percentile SAT superscore total."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  sat_total_75th:
+    description: "75th percentile SAT superscore total."
+    glossary_terms: ["higher_ed_business_glossary.test_superscore_and_concordance"]
+  sfa_cohort_group:
+    description: "IPEDS SFA cohort group ('GROUP_2_FTFT' vs 'GROUP_1_ALL_UG')."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  sfa_income_sai_band:
+    description: "SFA family income / SAI tier ('INCOME_0_30K_SAI_LE_0', 'INCOME_30_48K', 'INCOME_48_75K', 'INCOME_75_110K', 'INCOME_GT_110K', 'NO_FAFSA')."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  still_enrolled_inst_n_suppressed:
+    description: "FERPA n < 10 suppressed count of non-completers still enrolled at this institution."
+    glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  is_midterm_day:
+    description: "Boolean flag identifying official career midterm milestone dates in dim_academic_calendar."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]
+  is_eot_day:
+    description: "Boolean flag identifying official career end-of-term (EOT) milestone dates in dim_academic_calendar."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]

@@ -7,6 +7,53 @@ models:
       sensitivity_level: L3_Confidential
       domain_owner: University_Registrar
     description: "Silver entity resolution linking Slate/Common App IDs and duplicate person_id records to canonical_person_id."
+    columns:
+      - name: person_id
+        description: "Internal OLTP surrogate student/person primary key."
+      - name: university_id
+        description: "Campus public student/directory ID (e.g., U1000001; T3_Directory_Info when opt_out=false)."
+      - name: birth_date
+        description: "Student date of birth (FERPA protected; masked from self-service BI and EduAI)."
+      - name: sex_code
+        description: "IPEDS binary sex reporting code ('M' or 'F')."
+      - name: citizenship_code
+        description: "Citizenship classification (e.g., US, PR, NRA=Nonresident Alien) used in IPEDS race/ethnicity rollup."
+      - name: visa_type
+        description: "Non-immigrant visa classification (e.g., F1, J1) for international student reporting."
+      - name: is_hispanic_latino
+        description: "Two-Question ethnicity flag: Hispanic or Latino origin (takes precedence in IPEDS rollup)."
+      - name: is_race_aian
+        description: "Two-Question race flag: American Indian or Alaska Native."
+      - name: is_race_asian
+        description: "Two-Question race flag: Asian."
+      - name: is_race_black
+        description: "Two-Question race flag: Black or African American."
+      - name: is_race_nhpi
+        description: "Two-Question race flag: Native Hawaiian or Other Pacific Islander."
+      - name: is_race_white
+        description: "Two-Question race flag: White."
+      - name: ipeds_race_ethnicity_code
+        description: "Derived NCES 1-9 race/ethnicity code from Two-Question rollup + citizenship_code."
+      - name: is_first_gen
+        description: "Term-level first-generation college student indicator."
+      - name: has_ferpa_directory_opt_out
+        description: "Boolean FERPA § 99.37 confidentiality flag; when true, directory columns escalate to T4_FERPA_Record / L3_Confidential."
+      - name: hs_gpa
+        description: "Final official high school GPA on a 4.00 scale."
+      - name: sat_composite
+        description: "Student highest official SAT Composite score (400-1600)."
+      - name: act_composite
+        description: "Student highest official ACT Composite score (1-36)."
+      - name: slate_person_guid
+        description: "Technolutions Slate person GUID."
+      - name: common_app_id
+        description: "Common Application external applicant identifier."
+      - name: crm_source_name
+        description: "Originating admissions CRM platform (e.g., Technolutions Slate, Common App)."
+      - name: canonical_person_id
+        description: "Resolved master person_id following identity merge deduplication (COALESCE(merged_into_person_id, person_id))."
+      - name: is_duplicate_merged
+        description: "Boolean flag identifying a superseded person_id merged into canonical_person_id."
 
   - name: int_program_plan_stack_ranked
     meta:
@@ -14,6 +61,73 @@ models:
       sensitivity_level: L3_Confidential
       domain_owner: University_Registrar
     description: "Silver effective-dated (effdt, effseq) program-plan stack ranked per career_id and joined to CIP/award crosswalks."
+    columns:
+      - name: stack_id
+        description: "Surrogate key identifying a student's academic program/plan stack record."
+      - name: person_id
+        description: "Internal OLTP surrogate student/person primary key."
+      - name: career_id
+        description: "Surrogate key identifying a student's specific academic career instance."
+      - name: term_code
+        description: "Authoritative 5-character academic term key (YYYY1=Spring, YYYY2=Summer, YYYY3=Fall)."
+      - name: program_seq
+        description: "Sequence number of the academic program within the career."
+      - name: plan_seq
+        description: "Priority sequence ordering multiple plans within a program stack."
+      - name: effdt
+        description: "Effective date of an academic stack or reference crosswalk version."
+      - name: effseq
+        description: "Intra-day effective sequence integer disambiguating multiple updates on the same effdt."
+      - name: program_code
+        description: "Academic program code (e.g., UG_ENG_BS, GR_MBA)."
+      - name: plan_code
+        description: "Academic plan (major, minor, or certificate) code."
+      - name: program_campus_code
+        description: "Campus code administering the student's academic program."
+      - name: program_status_code
+        description: "Program stack status (ACTV, COMP, DISC, LOA)."
+      - name: action_code
+        description: "Effective-dated stack or registration action code (e.g., MATR, PRGC, GRAD, DROP)."
+      - name: action_reason_code
+        description: "Reason code qualifying a student program-plan stack or administrative action."
+      - name: is_primary_for_career
+        description: "Boolean flag identifying the primary program/plan stack for an academic career."
+      - name: is_frozen
+        description: "Boolean indicator that term records have been frozen for official snapshot reporting."
+      - name: frozen_at
+        description: "UTC timestamp when official census or EOT term records were frozen."
+      - name: frozen_by
+        description: "Registrar officer or pipeline job that executed the term freeze."
+      - name: subplan_code
+        description: "Academic subplan / concentration / track code within plan_code."
+      - name: stack_rn
+        description: "Window rank ordering active plans per student/term (stack_rn = 1 is primary plan)."
+      - name: program_title
+        description: "Official academic program title."
+      - name: plan_title
+        description: "Official academic plan title (e.g., 'Computer Science (BS)')."
+      - name: plan_type_code
+        description: "Plan credential role (MAJ=Major, MIN=Minor, CERT=Certificate, CONC=Concentration)."
+      - name: degree_code
+        description: "Conferred degree credential code (e.g., BS, BA, MS, PHD, CERT)."
+      - name: ipeds_award_level_code
+        description: "Federal NCES IPEDS award level code (3=Associate, 5=Bachelor's, 7=Master's, 17=Doctor's Research)."
+      - name: college_code
+        description: "Academic college/school identifier (e.g., ENG, ARTS, BUS); drives dean-level RLS."
+      - name: dept_code
+        description: "Academic department identifier within college_code."
+      - name: cip_code_6
+        description: "Federal NCES 6-digit Classification of Instructional Programs (CIP) code (XX.XXXX)."
+      - name: is_dhs_stem_designated
+        description: "Boolean flag indicating CIP code qualifies on the DHS STEM Designated Degree Program List."
+      - name: is_stem_pbf_eligible
+        description: "Boolean flag for State Performance-Based Funding (PBF) STEM degree priority weighting."
+      - name: accreditation_body_code
+        description: "Specialized program accreditor code (e.g., ABET, AACSB, CCNE, HLC) from xw_program_plan."
+      - name: primary_soc_code
+        description: "Standard Occupational Classification (SOC) career alignment code."
+      - name: offering_status_code
+        description: "Academic offering approval status."
 
   - name: int_cohort_entry
     meta:
@@ -21,6 +135,41 @@ models:
       sensitivity_level: L3_Confidential
       domain_owner: IR_Director
     description: "Silver immutable entering cohort attribution separating entry college, admit type, and entry Pell eligibility from term grain."
+    columns:
+      - name: career_id
+        description: "Surrogate key identifying a student's specific academic career instance."
+      - name: person_id
+        description: "Internal OLTP surrogate student/person primary key."
+      - name: canonical_person_id
+        description: "Resolved master person_id following identity merge deduplication (COALESCE(merged_into_person_id, person_id))."
+      - name: career_code
+        description: "Academic career level (UG=Undergraduate, GR=Graduate, ND=Non-Degree/Dual Enrolled)."
+      - name: cohort_term_code
+        description: "Initial entry term code for the longitudinal tracking cohort (e.g., '20243')."
+      - name: cohort_academic_year
+        description: "Four-digit academic year integer of initial FTFT cohort entry."
+      - name: cohort_academic_year_label
+        description: "Human-readable cohort entry academic year (e.g., '2020-21')."
+      - name: cohort_admit_type_code
+        description: "Admit type defining cohort membership (e.g., FTFT vs TRNS)."
+      - name: entry_campus_code
+        description: "Campus code where the cohort student first matriculated."
+      - name: entry_college_code
+        description: "Academic college of initial cohort entry (drives dean-level retention RLS)."
+      - name: entry_program_code
+        description: "Academic program code at initial cohort entry."
+      - name: entry_plan_code
+        description: "Academic plan code at initial cohort entry."
+      - name: entry_cip_code_6
+        description: "6-digit CIP code of the student's initial cohort entry major."
+      - name: is_entry_first_gen
+        description: "Cohort-entry first-generation college student indicator."
+      - name: ipeds_race_ethnicity_code
+        description: "Derived NCES 1-9 race/ethnicity code from Two-Question rollup + citizenship_code."
+      - name: sex_code
+        description: "IPEDS binary sex reporting code ('M' or 'F')."
+      - name: is_entry_pell_eligible
+        description: "Cohort-entry federal Pell Grant eligibility indicator (immutable cohort attribute for retention equity)."
 
   - name: int_student_term_cohort
     meta:
@@ -28,3 +177,160 @@ models:
       sensitivity_level: L3_Confidential
       domain_owner: IR_Director
     description: "Silver term-level student enrollment, 15/30/60/90 credit momentum, and Title IV SAP 67%-pace/2.0-GPA flags."
+    columns:
+      - name: person_id
+        description: "Internal OLTP surrogate student/person primary key."
+      - name: canonical_person_id
+        description: "Resolved master person_id following identity merge deduplication (COALESCE(merged_into_person_id, person_id))."
+      - name: career_id
+        description: "Surrogate key identifying a student's specific academic career instance."
+      - name: career_code
+        description: "Academic career level (UG=Undergraduate, GR=Graduate, ND=Non-Degree/Dual Enrolled)."
+      - name: term_code
+        description: "Authoritative 5-character academic term key (YYYY1=Spring, YYYY2=Summer, YYYY3=Fall)."
+      - name: term_seq
+        description: "Monotonic chronological integer ordering all terms (Spring/Summer/Fall)."
+      - name: major_term_seq
+        description: "Monotonic integer indexing major Fall/Spring terms only (Fall N -> Fall N+1 is +2)."
+      - name: academic_year
+        description: "Four-digit academic year integer (e.g., 2025 spanning Summer/Fall/Spring per xw_term_year)."
+      - name: academic_year_label
+        description: "Human-readable academic year label (e.g., '2025-26')."
+      - name: student_campus_code
+        description: "Student home/degree-granting campus code (drives headcount_by_student_campus)."
+      - name: student_type_code
+        description: "Student classification code (e.g., NEW_FTFT, TRANSFER, CONTINUING, DUAL_HS)."
+      - name: enrollment_status_code
+        description: "Term enrollment status code (ENRL=Enrolled, WDRN=Withdrawn, LOA=Leave of Absence)."
+      - name: counts_as_enrolled
+        description: "Boolean crosswalk flag indicating active enrollment."
+      - name: counts_in_census
+        description: "Boolean flag determining whether a registration status is included in official 10th-day census."
+      - name: is_term_withdrawal
+        description: "Boolean flag indicating complete withdrawal from all courses in the term."
+      - name: enrollment_load_code
+        description: "Full-time / Part-time classification (FT >= 12 UG / 9 GR credits; PT otherwise)."
+      - name: residency_code
+        description: "Student tuition residency classification (IN=In-State, OUT=Out-of-State, INTL=International)."
+      - name: attempted_credits
+        description: "Total credit hours attempted by the student during the term."
+      - name: earned_credits
+        description: "Term credit hours earned with passing grades."
+      - name: term_gpa
+        description: "Grade point average earned during the single term."
+      - name: cum_gpa
+        description: "Cumulative institutional grade point average through the term."
+      - name: is_pell_eligible
+        description: "Term-level federal Pell Grant recipient/eligibility indicator."
+      - name: cohort_term_code
+        description: "Initial entry term code for the longitudinal tracking cohort (e.g., '20243')."
+      - name: cohort_academic_year
+        description: "Four-digit academic year integer of initial FTFT cohort entry."
+      - name: cohort_admit_type_code
+        description: "Admit type defining cohort membership (e.g., FTFT vs TRNS)."
+      - name: entry_college_code
+        description: "Academic college of initial cohort entry (drives dean-level retention RLS)."
+      - name: is_entry_pell_eligible
+        description: "Cohort-entry federal Pell Grant eligibility indicator (immutable cohort attribute for retention equity)."
+      - name: is_entry_first_gen
+        description: "Cohort-entry first-generation college student indicator."
+      - name: ipeds_race_ethnicity_code
+        description: "Derived NCES 1-9 race/ethnicity code from Two-Question rollup + citizenship_code."
+      - name: sex_code
+        description: "IPEDS binary sex reporting code ('M' or 'F')."
+      - name: program_code
+        description: "Academic program code (e.g., UG_ENG_BS, GR_MBA)."
+      - name: plan_code
+        description: "Academic plan (major, minor, or certificate) code."
+      - name: college_code
+        description: "Academic college/school identifier (e.g., ENG, ARTS, BUS); drives dean-level RLS."
+      - name: dept_code
+        description: "Academic department identifier within college_code."
+      - name: cip_code_6
+        description: "Federal NCES 6-digit Classification of Instructional Programs (CIP) code (XX.XXXX)."
+      - name: offering_status_code
+        description: "Academic offering approval status."
+      - name: is_frozen
+        description: "Boolean indicator that term records have been frozen for official snapshot reporting."
+      - name: updated_at
+        description: "UTC timestamp when the record was last modified."
+      - name: cum_inst_earned_credits
+        description: "Cumulative institutional credit hours earned."
+      - name: cum_inst_attempted_credits
+        description: "Cumulative institutional credit hours attempted."
+      - name: is_sap_early_warning
+        description: "Satisfactory Academic Progress (SAP) / Canvas LMS early-warning risk indicator."
+
+  - name: int_student_test_superscores
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: University_Registrar
+    description: "Computes highest single sitting, section-level SAT/ACT superscores, official 2018 ACT/SAT concordance, and CDS C9 test-optional gating."
+    columns:
+      - name: person_id
+        description: "Internal OLTP surrogate student primary key."
+      - name: sat_highest_single_sitting
+        description: "Highest total SAT composite from a single official sitting (400-1600)."
+      - name: sat_superscore_total
+        description: "SAT superscore summing highest official ERW and Math section scores across sittings."
+      - name: sat_cds_single_sitting
+        description: "Highest single-sitting SAT score across sittings considered in admissions decisions."
+      - name: sat_cds_superscore_total
+        description: "SAT superscore restricted to sittings considered in admissions decisions (CDS C9)."
+      - name: has_cds_considered_sat
+        description: "Boolean flag indicating student submitted SAT scores considered in admissions."
+      - name: act_highest_single_sitting
+        description: "Highest ACT composite from a single official sitting (1-36)."
+      - name: act_superscore_composite
+        description: "ACT superscore averaging highest English, Math, Reading, and optional Science sections."
+      - name: act_cds_single_sitting
+        description: "Highest single-sitting ACT composite considered in admissions decisions (CDS C9)."
+      - name: has_cds_considered_act
+        description: "Boolean flag indicating student submitted ACT scores considered in admissions."
+      - name: act_single_concorded_sat
+        description: "Official 2018 College Board/ACT concorded SAT score for act_highest_single_sitting."
+      - name: act_superscore_concorded_sat
+        description: "Official 2018 College Board/ACT concorded SAT score for act_superscore_composite."
+      - name: best_concorded_sat_single
+        description: "Maximum of SAT single sitting and concorded ACT single sitting."
+      - name: best_concorded_sat_superscore
+        description: "Maximum of SAT superscore and concorded ACT superscore."
+
+  - name: int_student_fte_metrics
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: IR_Director
+    description: "Computes parameterized student FTE variants (IPEDS EF, CDS 1/3, Budget capped, Term SCH, IPEDS E12 annual) from seed_fte_rules while excluding audit credits."
+    columns:
+      - name: person_id
+        description: "Internal OLTP surrogate student primary key."
+      - name: canonical_person_id
+        description: "Resolved master person_id following identity merge deduplication."
+      - name: career_id
+        description: "Surrogate key identifying the student academic career instance."
+      - name: career_code
+        description: "Academic career level (UG, GR, PB, LAW, MED, ND)."
+      - name: term_code
+        description: "Authoritative 5-character academic term key."
+      - name: academic_year
+        description: "Four-digit academic year integer."
+      - name: student_campus_code
+        description: "Student home/degree-granting campus code."
+      - name: enrollment_load_code
+        description: "Full-time / Part-time classification (FT or PT)."
+      - name: attempted_credits
+        description: "Total attempted credits recorded on the term record."
+      - name: fte_eligible_credits
+        description: "Attempted credits minus Audit (AU) hours."
+      - name: fte_ipeds_ef
+        description: "IPEDS Fall Enrollment headcount-factor FTE (1.0 FT; NCES PT factor otherwise)."
+      - name: fte_cds_onethird
+        description: "CDS 1/3 part-time rule FTE (0.0 for non-degree ND career)."
+      - name: fte_budget_capped
+        description: "Student budget FTE (1.0 FT; PT credits / FT threshold)."
+      - name: fte_term_sch_equiv
+        description: "Uncapped term SCH FTE (fte_eligible_credits / 15 UG or / 12 GR)."
+      - name: fte_ipeds_e12_annual_contrib
+        description: "Per-term contribution to IPEDS 12-Month Instructional Activity FTE (/ 30 UG or / 24 GR)."

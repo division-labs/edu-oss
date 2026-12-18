@@ -6,7 +6,7 @@
 
 > **An Open-Source Playbook & Reference Implementation for Higher-Education Data Engineering, Dual-Server OLTP/OLAP, Cross-Silo Governance, Statutory Reporting, and Strategic Analytics** — companion to the [*EduOSS Playbook*](./edu-oss-playbook.pdf).
 
-https://github.com/user-attachments/assets/506654fe-763f-4f34-86c2-b225ef6d8544
+https://github.com/user-attachments/assets/51f4220a-0db0-400d-89c8-dcc7def8374b
 
 Anyone preparing for a pre-census enrollment briefing recognizes a recurring higher-education paradox: Admissions, the Registrar, Financial Aid, and Institutional Research can each arrive at the same leadership table with different numbers despite running capable local operations. As Karl Weick (1976) observed, universities function as *"loosely coupled systems"* in which academic and administrative units preserve local responsiveness at the cost of tight institution-wide coordination. Building on that framework, Trinidad et al. (2024) show how data-capable campus offices become *"effective subunits in ineffective systems"* — tightly coupled to their own internal workflows while remaining loosely coupled to shared institutional definitions.
 
@@ -44,21 +44,22 @@ make reset              # Factory reset: delete all volumes, DuckDB files, expor
 
 | Console | URL | Role in the Stack |
 | :--- | :--- | :--- |
-| **Apache Superset** | `http://127.0.0.1:8088` | `edu-oss Institutional Analytics (Certified)` — 5 tabs, 14 charts, RLS & `n < 10` suppression |
+| **Apache Superset** | `http://127.0.0.1:8088` | `edu-oss Institutional Analytics (Certified)` — multi-tab dashboards, RLS & `n < 10` suppression |
 | **EduAI** | `http://127.0.0.1:8502` | Local Ollama Text-to-SQL assistant gated by 4-level Sensitivity & RBAC/RLS |
+| **WhoDB** | `http://127.0.0.1:8085` | Browser analyst SQL workbench (`/sql/` in prod) over `L1`/`L2` BI DuckDB & PgBouncer RBAC |
+| **Tabularis Web** | `https://127.0.0.1:8978` | Browser DBM/DBA workbench (`/dba/` `--profile dba` in prod) with SQL Notebooks, Visual `EXPLAIN` & DDL |
 | **Frappe Helpdesk** | `http://127.0.0.1:8089/helpdesk` | 4-Tier SLA intake, `edu-oss Hub`, `edu-oss Triage Board` Kanban & `edu-oss PM Dashboard` |
-| **Dagster OSS** | `http://127.0.0.1:3000` | 62 term-partitioned assets, `03:30 AM` overnight schedule, quarantine & failure sensors |
-| **OpenMetadata** | `http://127.0.0.1:8585` | End-to-end lineage, Higher-Ed Business Glossary, Domain Stewards & 27 dbt Data Quality tests |
-| **MinIO Console** | `http://127.0.0.1:9001` | Versioned Bronze/Silver/Gold Parquet lakehouse buckets (`lakehouse-gold`) |
+| **Dagster OSS** | `http://127.0.0.1:3000` | Term-partitioned Medallion assets, `03:30 AM` overnight schedule, quarantine & failure sensors |
+| **OpenMetadata** | `http://127.0.0.1:8585` | End-to-end lineage, Higher-Ed Business Glossary, Domain Stewards & dbt Data Quality tests |
+| **MinIO Console** | `http://127.0.0.1:9001` | Versioned Bronze/Silver/Gold & backup Parquet buckets (`lakehouse-gold`, `lakehouse-backups`) |
 
-<details>
-<summary><strong>Preview: Certified BI (Apache Superset) &amp; Local AI (EduAI)</strong> — see <a href="./docs/WALKTHROUGH.md"><code>docs/WALKTHROUGH.md</code></a> for all 5 console walkthroughs</summary>
+### Stack & Host Specifications
 
-| `edu-oss Institutional Analytics (Certified)` (`:8088`) | `EduAI` Local Assistant (`:8502`) |
-| :---: | :---: |
-| ![Apache Superset edu-oss Institutional Analytics (Certified)](./docs/screenshots/superset-dashboard.png) | ![EduAI Local Assistant](./docs/screenshots/eduai-assistant.png) |
-
-</details>
+- **Transactional & Object Storage:** PostgreSQL 16 + PgBouncer (`AUTH_QUERY` multi-user RBAC & curated `ir_analyst` schema), MinIO (S3-compatible Zstd Parquet, versioned `lakehouse-gold` & `lakehouse-backups`), DuckDB (Medallion lakehouse + `L1`/`L2`-filtered `university_lakehouse_bi.duckdb`), Redis
+- **ELT, Orchestration & Governance:** `dlt`, dbt Core (Medallion staging, intermediate, quarantine, Gold/Semantic models, SCD2 snapshots & automated tests), Dagster OSS (asset orchestration, calendar/quarantine/failure sensors), OpenMetadata (`L1`–`L4` Sensitivity × `T1`–`T4` FERPA)
+- **BI, Web SQL, ITSM & Local AI:** Apache Superset (certified multi-tab dashboards, RLS & `n < 10` suppression), **WhoDB** (analyst web SQL), **Tabularis Web** (DBM SQL Notebooks & Visual `EXPLAIN`), optional `code-server` (`--profile ide`), Frappe Helpdesk (4-tier SLAs, Kanban & PM Dashboard), **EduAI** via local Ollama (`gemma4:26b` default, model-agnostic; `sqlglot` AST + `L1`/`L2` `manifest.json` parity & bounded FIFO queue)
+- **Security, DR & Statutory Standards:** IPEDS (`EF`/`EF1`/`GR`), ACTS, State SLDS, CDS (`B`/`C`), NSC StudentTracker 3.0, HECVAT 4, `pgaudit` + PostgreSQL RLS, Caddy + `oauth2-proxy` OIDC (`deploy/docker-compose.prod.yml`), GPG-encrypted `offen/docker-volume-backup`, and `make restore-drill`
+- **Host / Workstation Targets:** macOS (Colima + Docker), Linux, Windows WSL 2 (Docker Desktop / Rancher / Podman); `4+ CPU`, `12 GiB+ RAM` for full Docker stack (`32 GiB` with local `gemma4:26b`; `make quickstart` runs without Ollama) — see [`docs/WALKTHROUGH.md`](./docs/WALKTHROUGH.md) for all console walkthroughs
 
 ---
 
@@ -127,15 +128,15 @@ Maintained as a public GitHub repository under `division-labs` (leveraging GitHu
 | Phase | Weeks | Phase Milestone | Directory | Key Deliverables |
 | :---: | :---: | :--- | :--- | :--- |
 | **1** | 1–5 | `phase-1-oltp-olap` | [`01-oltp-olap-and-dba/`](./01-oltp-olap-and-dba/README.md) | Dual-server Compose + PgBouncer, 3NF SIS DDL + CDC ledgers, deterministic Faker loader, MinIO Parquet export, benchmarks, RLS pytest suite & `ADR-001` |
-| **2** | 6–10 | `phase-2-elt-dbt-dagster` | [`02-elt-and-orchestration/`](./02-elt-and-orchestration/README.md) | `dlt` extractors (SIS, Slate, Canvas, NSC), unified `university_analytics` dbt Core + semantic views (`27` tests), Dagster OSS assets/sensors & CI |
+| **2** | 6–10 | `phase-2-elt-dbt-dagster` | [`02-elt-and-orchestration/`](./02-elt-and-orchestration/README.md) | `dlt` extractors (SIS, Slate, Canvas, NSC), unified `university_analytics` dbt Core + semantic views & tests, Dagster OSS assets/sensors & CI |
 | **3** | 11–15 | `phase-3-governance-openmetadata` | [`03-data-governance/`](./03-data-governance/README.md) | OpenMetadata Compose, Postgres + dbt lineage, Domain Stewards, Higher-Ed Business Glossary, 4-level `Sensitivity` + FERPA tags & Governance Charter |
-| **4** | 16–18 | `phase-4-bi-superset` | [`04-bi-and-analytics/`](./04-bi-and-analytics/README.md) | Superset + Redis (`edu-oss Institutional Analytics (Certified)`, 5 tabs / 14 charts), **EduAI** (`:8502`), `n < 10` suppression, WCAG AA & RLS tests |
-| **5** | 19–22 | `phase-5-itsm-and-pm` | [`05-service-delivery-and-pm/`](./05-service-delivery-and-pm/README.md) | Frappe Helpdesk (`:8089`) 4-Tier SLAs, 4 HTML KB SOPs, role-scoped `edu-oss Hub`, `edu-oss Triage Board` Kanban, `edu-oss PM Dashboard` & Slate Roadmap |
+| **4** | 16–18 | `phase-4-bi-superset` | [`04-bi-and-analytics/`](./04-bi-and-analytics/README.md) | Superset + Redis (`edu-oss Institutional Analytics (Certified)`), **EduAI** (`:8502`), `n < 10` suppression, WCAG AA & RLS tests |
+| **5** | 19–22 | `phase-5-itsm-and-pm` | [`05-service-delivery-and-pm/`](./05-service-delivery-and-pm/README.md) | Frappe Helpdesk (`:8089`) 4-Tier SLAs, Helpdesk KB SOPs, role-scoped `edu-oss Hub`, `edu-oss Triage Board` Kanban, `edu-oss PM Dashboard` & Slate Roadmap |
 | **6** | 23–26 | `phase-6-reporting-and-sem` | [`06-federal-reporting-accreditation-plan/`](./06-federal-reporting-accreditation-plan/README.md) | IPEDS (`EF1`) & ACTS marts, State SLDS `.psv` + 10-rule edit check, CDS B/C mart, Master Calendar, Accreditation Matrix & 5-Yr SEM/STEEP Scorecard |
 | **7** | 27–28 | `phase-7-executive-capstone` | [`07-executive-strategy-and-tco/`](./07-executive-strategy-and-tco/README.md) | 3-Year Modernization Memo, 5-Year TCO Model (OSS+AI vs. SaaS), 15-Point HECVAT 4 RFP Rubric, 8-FTE Org Chart & Central IT RACI |
 
 Supporting documentation & root configuration:
-- [`Makefile`](./Makefile) & [`scripts/quickstart.sh`](./scripts/quickstart.sh) — One-command starter CLI (`make quickstart`, `make quickstart-full`, `make bootstrap`, `make dbt-build`, `make lint`, `make test`, `make pdf`).
+- [`Makefile`](./Makefile) & [`scripts/quickstart.sh`](./scripts/quickstart.sh) — One-command starter CLI (`make quickstart`, `make quickstart-full`, `make start`, `make prod-up`, `make restore-drill`, `make vscode-setup`, `make dbt-build`, `make lint`, `make test`, `make pdf`).
 - [`pyproject.toml`](./pyproject.toml) & [`.sqlfluff`](./.sqlfluff) — Phased open-source Python dependencies (`phase1`, `phase2`, `phase6`, `dev`), Ruff/pytest config, and SQLFluff linting targeting DuckDB + dbt Core.
 - [`docs/QUICKSTART.md`](./docs/QUICKSTART.md) & [`docs/WALKTHROUGH.md`](./docs/WALKTHROUGH.md) — Cross-platform prerequisites, `make` CLI reference, and exhaustive end-to-end operator walkthrough with live screenshots.
 - [`docs/edu-oss-playbook.html`](./docs/edu-oss-playbook.html) — Print-ready HTML/CSS source for the [*EduOSS Playbook* (`edu-oss-playbook.pdf`)](./edu-oss-playbook.pdf) (renderable via headless Chromium/Edge `--print-to-pdf`).

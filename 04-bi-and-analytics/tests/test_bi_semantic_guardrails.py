@@ -221,6 +221,43 @@ def test_eduai_dynamic_manifest_sensitivity_parity(tmp_path: Path) -> None:
     assert "main_gold.mart_acts_cohort_extract" not in fallback_tbls
 
 
+def test_expanded_ir_marts_sensitivity_and_guardrails() -> None:
+    import runpy
+
+    import pytest
+
+    mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/ai_assistant/eduai_engine.py"))
+    provost_tbls = mod["get_allowed_tables_for_role"]("provost_user")
+    for expected_gold in (
+        "main_gold.mart_fte_reconciliation",
+        "main_gold.mart_space_utilization",
+        "main_gold.mart_advancement_vse",
+        "main_gold.mart_career_outcomes",
+        "main_gold.mart_faculty_workload",
+        "main_gold.mart_ipeds_hr_summary",
+        "main_gold.mart_ipeds_finance_summary",
+    ):
+        assert expected_gold in provost_tbls, f"Missing {expected_gold} in L1/L2 catalog"
+
+    validate_fn = mod["validate_role_scoped_sql"]
+    for blocked in (
+        "SELECT * FROM raw_sis.sis_student_charges",
+        "SELECT * FROM raw_sis.sis_faculty_appointments",
+        "SELECT * FROM raw_sis.adv_gifts_pledges",
+        "SELECT * FROM main_silver_staging.stg_sis__student_charges",
+        "SELECT * FROM main_gold.mart_nsf_sed_doctoral_extract",
+    ):
+        with pytest.raises(ValueError, match="sensitivity guardrail"):
+            validate_fn(blocked, role="provost_user")
+
+    assert "main_gold.mart_nsf_sed_doctoral_extract" not in provost_tbls
+    assert "main_gold.mart_nsf_sed_summary" in provost_tbls
+    assert "main_gold.mart_ipeds_dcs_key_value_upload" in provost_tbls
+    assert "main_gold.mart_cgs_graduate_survey" in provost_tbls
+    assert "main_gold.mart_usnews_ranking_extract" in provost_tbls
+    assert "main_gold.mart_cds_full_extract" in provost_tbls
+
+
 def test_live_e2e_stage_harness_payloads() -> None:
     import runpy
 
@@ -268,7 +305,7 @@ def test_prod_compose_exposes_only_caddy_ingress_ports() -> None:
     caddyfile = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
     assert "request_header -X-Eduoss-Role" in caddyfile
     assert "forward_auth oauth2-proxy:4180" in caddyfile
-    for route in ("/eduai/*", "/dagster/*", "/superset/*", "/helpdesk/*", "/governance/*"):
+    for route in ("/eduai/*", "/dagster/*", "/superset/*", "/helpdesk/*", "/governance/*", "/ide/*", "/sql*", "/dba/*"):
         assert route in caddyfile
 
 
@@ -340,6 +377,29 @@ def test_superset_config_gates_oidc_on_production(monkeypatch: object) -> None:
     assert prod_cfg["AUTH_TYPE"] == 4
     assert prod_cfg["OAUTH_PROVIDERS"][0]["remote_app"]["client_id"] == "eduoss-superset"
     assert "eduoss-dean-eng" in prod_cfg["AUTH_ROLES_MAPPING"]
+
+
+def test_github_workflows_declare_least_privilege_permissions() -> None:
+    import yaml
+
+    workflows = sorted((REPO_ROOT / ".github/workflows").glob("*.y*ml"))
+    assert workflows, "Expected at least one GitHub Actions workflow under .github/workflows/"
+    for wf_path in workflows:
+        wf = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+        wf_perms = wf.get("permissions")
+        jobs = wf.get("jobs", {})
+        assert jobs, f"{wf_path.name} defines no jobs"
+        for job_name, job_cfg in jobs.items():
+            effective = job_cfg.get("permissions", wf_perms)
+            assert isinstance(effective, dict) and effective, (
+                f"{wf_path.name} job '{job_name}' must declare explicit GITHUB_TOKEN permissions"
+            )
+            assert "write-all" not in effective and "write" not in set(effective.values()), (
+                f"{wf_path.name} job '{job_name}' grants unexpected write permissions: {effective}"
+            )
+            assert effective.get("contents") == "read", (
+                f"{wf_path.name} job '{job_name}' expected contents: read, got {effective}"
+            )
 
 
 def test_frappe_oidc_payload_builder() -> None:
@@ -430,6 +490,49 @@ def test_compliance_audit_report_summarizes_blocked_pii_and_bi_perimeter(tmp_pat
     assert "Quarterly FERPA & Security Compliance Audit" in md_path.read_text(encoding="utf-8")
 
 
+def test_prod_compose_volume_backup_and_restore_drill_dry_run(tmp_path: Path) -> None:
+    import subprocess
+
+    import yaml
+
+    compose = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
+    services = compose["services"]
+
+    # 1. Stateful DB & Dagster containers must stop cleanly during volume backup
+    for stateful in ("sis-postgres", "frappe-mariadb", "openmetadata-mysql", "dagster-webserver", "dagster-daemon"):
+        labels = services[stateful].get("labels", [])
+        assert "docker-volume-backup.stop-during-backup=true" in labels, (
+            f"{stateful} missing stop-during-backup label"
+        )
+
+    backup_svc = services["volume-backup"]
+    assert "@sha256:" in backup_svc["image"], "volume-backup must use an immutable SHA256 digest"
+    assert not backup_svc.get("ports"), "volume-backup must bind zero host ports"
+    env = backup_svc["environment"]
+    assert env["AWS_ENDPOINT"] == "minio:9000"
+    assert env["AWS_ENDPOINT_PROTO"] == "http"
+    assert env["AWS_S3_BUCKET_LOOKUP"] == "path"
+    assert "lakehouse-backups" in env["AWS_S3_BUCKET_NAME"]
+    assert "GPG_PASSPHRASE" in env
+    assert all(str(v).endswith(":ro") for v in backup_svc["volumes"])
+
+    # 2. Restore drill script passes bash syntax check & emits structured dry-run RPO/RTO report
+    drill_script = REPO_ROOT / "scripts/restore_drill.sh"
+    assert subprocess.run(["bash", "-n", str(drill_script)], check=False).returncode == 0
+    report_out = tmp_path / "restore_drill_report.json"
+    proc = subprocess.run(
+        ["bash", str(drill_script), "--dry-run", "--report", str(report_out)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(report_out.read_text(encoding="utf-8"))
+    assert report["dry_run"] is True
+    assert report["bucket"] == "lakehouse-backups"
+    assert report["passed"] is True
+
+
 def test_start_stack_preflight_compose_resume_and_pid_tracking(tmp_path: Path, monkeypatch: object) -> None:
     import runpy
     from types import SimpleNamespace
@@ -462,7 +565,7 @@ def test_start_stack_preflight_compose_resume_and_pid_tracking(tmp_path: Path, m
     def fake_run(cmd: list[str], **kwargs: object) -> SimpleNamespace:
         calls.append(cmd)
         if "ps" in cmd:
-            return SimpleNamespace(returncode=0, stdout="sis-postgres\nsis-pgbouncer\nminio\n")
+            return SimpleNamespace(returncode=0, stdout="sis-postgres\nsis-pgbouncer\nminio\nwhodb\ntabularis\ntabularis-tls\n")
         return SimpleNamespace(returncode=0, stdout="")
 
     monkeypatch.setattr(mod["subprocess"], "run", fake_run)  # type: ignore[attr-defined]
@@ -742,3 +845,350 @@ def test_bi_duckdb_snapshot_excludes_restricted_models(tmp_path: Path) -> None:
     assert "main_gold.mart_acts_cohort_extract" not in actual
     assert "main_gold.fct_survey_frame" not in actual
     assert "main_gold.fct_survey_responses" not in actual
+
+
+def test_bootstrap_scripts_skip_demo_data_in_production(tmp_path: Path, monkeypatch: object) -> None:
+    import runpy
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("EDUOSS_ENV", "production")  # type: ignore[attr-defined]
+
+    # 1. Superset bootstrap keeps EduOSS_* roles & RLS rules but skips hardcoded demo users
+    sup_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py"))
+    sup_posts: list[str] = []
+
+    class FakeSupClient:
+        base_url = "http://superset.local"
+
+        class session:
+            @staticmethod
+            def get(url: str, **kwargs: object) -> SimpleNamespace:
+                if "security/roles/?" in url:
+                    return SimpleNamespace(
+                        ok=True,
+                        json=lambda: {"result": [{"id": 1, "name": "Alpha"}, {"id": 2, "name": "Gamma"}]},
+                    )
+                if "permissions" in url:
+                    return SimpleNamespace(ok=True, json=lambda: {"result": [], "count": 0})
+                if "rowlevelsecurity" in url:
+                    return SimpleNamespace(ok=True, json=lambda: {"result": []})
+                return SimpleNamespace(ok=True, json=lambda: {"result": []})
+
+            @staticmethod
+            def post(url: str, **kwargs: object) -> SimpleNamespace:
+                sup_posts.append(url)
+                return SimpleNamespace(ok=True, json=lambda: {"id": 10}, raise_for_status=lambda: None)
+
+            @staticmethod
+            def put(url: str, **kwargs: object) -> SimpleNamespace:
+                return SimpleNamespace(ok=True, json=lambda: {"id": 10}, raise_for_status=lambda: None)
+
+    summary = sup_mod["ensure_rls_personas"](
+        FakeSupClient(),
+        {
+            "sem_enrollment_kpis": 1,
+            "mart_ipeds_retention": 2,
+            "mart_course_bottlenecks": 3,
+        },
+        dash_id=5,
+    )
+    assert summary["roles"] == 3
+    assert summary["rls_rules"] == 4
+    assert summary["users"] == 0
+    assert not any("security/users" in u for u in sup_posts)
+
+    # 2. OpenMetadata load_persona_users skips demo users in production
+    om_mod = runpy.run_path(str(REPO_ROOT / "03-data-governance/scripts/load_openmetadata_governance.py"))
+    assert om_mod["load_persona_users"]({}, {"IR_Director": {"id": "1"}}) == {}
+
+    # 3. Frappe Helpdesk bootstrap skips demo users & synthetic tickets but keeps teams/SLA/KB/Kanban
+    fr_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm/ticketing/seed_frappe_helpdesk.py"))
+    calls: list[str] = []
+
+    class FakeFrappeClient:
+        def __init__(self, *args: object) -> None:
+            pass
+
+        def ensure_persona_users(self) -> list[str]:
+            calls.append("ensure_persona_users")
+            return ["bad"]
+
+        def ensure_team(self, name: str, members: list[str] | None = None) -> None:
+            calls.append(f"team:{name}:{','.join(members or [])}")
+
+        def configure_sla_and_types(self) -> None:
+            calls.append("sla_and_types")
+
+        def ensure_article_category(self, name: str) -> str:
+            return name
+
+        def ensure_article(self, title: str, md: str, cat: str) -> str:
+            calls.append(f"article:{title}")
+            return "1"
+
+        def ensure_ticket(self, *args: object, **kwargs: object) -> str:
+            calls.append("ensure_ticket")
+            return "T-1"
+
+        def ensure_saved_reply(self, title: str, msg: str) -> None:
+            calls.append(f"reply:{title}")
+
+        def ensure_kanban_board(self) -> None:
+            calls.append("kanban")
+
+        def ensure_pm_dashboard(self) -> None:
+            calls.append("pm_dash")
+
+        def cleanup_upstream_defaults(self) -> None:
+            calls.append("cleanup")
+
+    fr_mod["FrappeClient"] = FakeFrappeClient  # type: ignore[assignment]
+    # Run with monkeypatched main globals
+    fr_globals = fr_mod["main"].__globals__
+    fr_globals["FrappeClient"] = FakeFrappeClient
+    fr_globals["main"]()
+    assert "ensure_persona_users" not in calls
+    assert "ensure_ticket" not in calls
+    assert "sla_and_types" in calls
+    assert "kanban" in calls
+    assert "team:ir-core-analytics:Administrator" in calls
+
+
+def test_eduai_fifo_queue_backpressure_role_isolation_and_ttl(tmp_path: Path, monkeypatch: object) -> None:
+    import sys
+    import threading
+    import time
+    from http.server import ThreadingHTTPServer
+
+    import requests
+
+    sys.path.insert(0, str(REPO_ROOT / "04-bi-and-analytics/ai_assistant"))
+    import web_app  # type: ignore[import-not-found]
+
+    monkeypatch.setattr(web_app, "LEDGER_PATH", tmp_path / "ledger.jsonl")  # type: ignore[attr-defined]
+    monkeypatch.setattr(web_app, "AUDIT_PATH", tmp_path / "audit.jsonl")  # type: ignore[attr-defined]
+
+    release_first = threading.Event()
+    active = 0
+    max_active = 0
+    execution_order: list[str] = []
+    state_lock = threading.Lock()
+
+    def slow_runner(question: str, role: str) -> dict[str, object]:
+        nonlocal active, max_active
+        with state_lock:
+            active += 1
+            max_active = max(max_active, active)
+            execution_order.append(question)
+        if question == "Q1":
+            release_first.wait(timeout=5.0)
+        else:
+            time.sleep(0.05)
+        with state_lock:
+            active -= 1
+        return {
+            "question": question,
+            "role": role,
+            "model": "mock-gemma",
+            "sql": "SELECT 1 AS ok",
+            "preview": [{"ok": 1}],
+            "row_count": 1,
+        }
+
+    test_q = web_app.EduAIJobQueue(max_queue=2, max_workers=1, ttl_seconds=1, runner=slow_runner)
+    monkeypatch.setattr(web_app, "_JOB_QUEUE", test_q)  # type: ignore[attr-defined]
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), web_app.AssistantHandler)
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+
+    try:
+        # 1. Pre-flight sensitivity guardrail blocks PII synchronously before queueing
+        blk = requests.post(
+            f"{base}/api/ask",
+            headers={"X-Eduoss-Role": "provost_user"},
+            json={"question": "Show sis_person_identity ssn"},
+            timeout=5,
+        )
+        assert blk.status_code == 400
+
+        # 2. Enqueue Q1 (picked up by worker and held), then Q2 and Q3 (fill bounded queue max=2)
+        r1 = requests.post(
+            f"{base}/api/ask",
+            headers={"X-Eduoss-Role": "provost_user"},
+            json={"question": "Q1"},
+            timeout=5,
+        )
+        assert r1.status_code == 202
+        j1 = r1.json()["job_id"]
+        time.sleep(0.08)
+
+        r2 = requests.post(
+            f"{base}/api/ask",
+            headers={"X-Eduoss-Role": "provost_user"},
+            json={"question": "Q2"},
+            timeout=5,
+        )
+        r3 = requests.post(
+            f"{base}/api/ask",
+            headers={"X-Eduoss-Role": "dean_eng_user"},
+            json={"question": "Q3"},
+            timeout=5,
+        )
+        assert r2.status_code == 202
+        assert r3.status_code == 202
+        j2 = r2.json()["job_id"]
+        j3 = r3.json()["job_id"]
+
+        # 3. Queue capacity exceeded -> 429 Too Many Requests with Retry-After
+        r4 = requests.post(
+            f"{base}/api/ask",
+            headers={"X-Eduoss-Role": "provost_user"},
+            json={"question": "Q4 overflow"},
+            timeout=5,
+        )
+        assert r4.status_code == 429
+        assert r4.headers.get("Retry-After") == "5"
+
+        # 4. Cross-role isolation on GET /api/jobs/{job_id}
+        cross = requests.get(
+            f"{base}/api/jobs/{j1}",
+            headers={"X-Eduoss-Role": "dean_eng_user"},
+            timeout=5,
+        )
+        assert cross.status_code == 403
+
+        # Release worker and poll all 3 jobs to completion
+        release_first.set()
+        for jid, role_hdr in ((j1, "provost_user"), (j2, "provost_user"), (j3, "dean_eng_user")):
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                jr = requests.get(f"{base}/api/jobs/{jid}", headers={"X-Eduoss-Role": role_hdr}, timeout=5)
+                assert jr.status_code == 200
+                jd = jr.json()
+                if jd["status"] == "completed":
+                    assert jd["result"]["row_count"] == 1
+                    break
+                time.sleep(0.05)
+            else:
+                raise AssertionError(f"Job {jid} did not complete in time")
+
+        assert execution_order == ["Q1", "Q2", "Q3"]
+        assert max_active == 1
+
+        # 5. TTL eviction removes completed jobs after ttl_seconds
+        time.sleep(1.15)
+        expired = requests.get(
+            f"{base}/api/jobs/{j1}",
+            headers={"X-Eduoss-Role": "provost_user"},
+            timeout=5,
+        )
+        assert expired.status_code == 404
+    finally:
+        release_first.set()
+        test_q.shutdown(timeout=5.0)
+        server.shutdown()
+        server.server_close()
+
+
+def test_vscode_sql_hardening_and_code_server_ide_profile(tmp_path: Path) -> None:
+    import runpy
+
+    import yaml
+
+    # 1. Local .vscode/settings.json stays clean (no plaintext passwords or legacy SQL client creds)
+    vscode_text = (REPO_ROOT / ".vscode/settings.json").read_text(encoding="utf-8")
+    assert "test_analyst_pw" not in vscode_text
+    assert "test_eng_pw" not in vscode_text
+    vscode_cfg = json.loads(vscode_text)
+    assert "sqltools.connections" not in vscode_cfg
+    assert "duckdb.databases" not in vscode_cfg
+
+    # 2. code-server builds from pinned digest via deploy/code-server.Dockerfile for dbt/SQLFluff/Ruff/Python
+    compose = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
+    ide_svc = compose["services"]["code-server"]
+    assert ide_svc["profiles"] == ["ide"]
+    assert ide_svc["build"]["dockerfile"] == "deploy/code-server.Dockerfile"
+    assert not ide_svc.get("ports")
+    vols = [str(v) for v in ide_svc["volumes"]]
+    assert any("university_lakehouse_bi.duckdb:/app/data/university_lakehouse_bi.duckdb:ro" in v for v in vols)
+    assert not any("university_lakehouse.duckdb" in v for v in vols)
+
+    ide_dockerfile = (REPO_ROOT / "deploy/code-server.Dockerfile").read_text(encoding="utf-8")
+    assert "codercom/code-server@sha256:" in ide_dockerfile
+    assert "sqlfluff.vscode-sqlfluff" in ide_dockerfile
+    assert "chuckjonas.duckdb" not in ide_dockerfile
+
+    ide_settings = json.loads((REPO_ROOT / "deploy/code-server/settings.json").read_text(encoding="utf-8"))
+    assert ide_settings["sqlfluff.linter.run"] == "onSave"
+
+    # 3. Workbench onboarding helper reads .vscode/extensions.json and seeds ~/.pgpass (0600) idempotently
+    wb_mod = runpy.run_path(str(REPO_ROOT / "scripts/setup_vscode_workbench.py"))
+    recs = wb_mod["load_recommended_extensions"]()
+    assert "bastienboutonnet.vscode-dbt" in recs
+    assert "chuckjonas.duckdb" not in recs
+    pgpass_file = tmp_path / ".pgpass"
+    res1 = wb_mod["ensure_pgpass_entries"](pgpass_file)
+    assert res1["added_users"] == ["ir_analyst_user", "dean_eng_user"]
+    assert (pgpass_file.stat().st_mode & 0o777) == 0o600
+    res2 = wb_mod["ensure_pgpass_entries"](pgpass_file)
+    assert res2["added_users"] == []
+    summary = wb_mod["setup_workbench"](dry_run=True, soft=True, skip_extensions=True, skip_pgpass=True)
+    assert summary["installed_extensions"] == []
+
+
+def test_whodb_web_sql_portal_security_and_caddy_route() -> None:
+    import yaml
+
+    prod_compose = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
+    whodb_prod = prod_compose["services"]["whodb"]
+    assert "@sha256:" in whodb_prod["image"]
+    assert not whodb_prod.get("ports")
+    assert whodb_prod["environment"]["WHODB_BASE_PATH"] == "/sql"
+    assert whodb_prod["environment"]["WHODB_SECURE"] == "true"
+    assert "WHODB_POSTGRES" not in whodb_prod["environment"], (
+        "Production WhoDB must not embed shared PostgreSQL passwords"
+    )
+    vols = [str(v) for v in whodb_prod["volumes"]]
+    assert any("university_lakehouse_bi.duckdb:/ro-data/university_lakehouse_bi.duckdb:ro" in v for v in vols)
+    assert not any("university_lakehouse.duckdb" in v for v in vols)
+
+    dev_compose = yaml.safe_load((REPO_ROOT / "01-oltp-olap-and-dba/docker-compose.yml").read_text(encoding="utf-8"))
+    whodb_dev = dev_compose["services"]["whodb"]
+    assert whodb_dev["ports"] == ["8085:8080"]
+    assert "ir_analyst_user" in whodb_dev["environment"]["WHODB_POSTGRES"]
+    assert "sis_admin" not in whodb_dev["environment"]["WHODB_POSTGRES"]
+
+    # Tabularis Web DBM Studio (Apache-2.0) sits under --profile dba in prod & :8978 (TLS) in dev
+    tab_prod = prod_compose["services"]["tabularis"]
+    assert tab_prod["profiles"] == ["dba"]
+    assert tab_prod["build"]["dockerfile"] == "deploy/tabularis.Dockerfile"
+    assert not tab_prod.get("ports")
+    assert tab_prod["environment"]["TABULARIS_AUTH"] == "proxy"
+    assert tab_prod["environment"]["TABULARIS_ALLOW_HIGH_RISK"] == "true"
+    assert "--base-path" in tab_prod["command"] and "/dba/" in tab_prod["command"]
+    assert "managed-only" not in tab_prod["command"]
+    tab_vols = [str(v) for v in tab_prod["volumes"]]
+    assert any("university_lakehouse_bi.duckdb:/ro-data/university_lakehouse_bi.duckdb:ro" in v for v in tab_vols)
+    assert not any("university_lakehouse.duckdb" in v for v in tab_vols)
+
+    tab_dockerfile = (REPO_ROOT / "deploy/tabularis.Dockerfile").read_text(encoding="utf-8")
+    assert "ghcr.io/tabularisdb/tabularis@sha256:" in tab_dockerfile
+    assert "tabularis-postgresql-plugin" in tab_dockerfile
+    assert "tabularis-duckdb-plugin" in tab_dockerfile
+
+    tab_sync = (REPO_ROOT / "deploy/tabularis-sync-duckdb.sh").read_text(encoding="utf-8")
+    assert "/ro-data/*.duckdb" in tab_sync
+    assert "main_gold" not in tab_sync
+    assert "main_semantic" not in tab_sync
+
+    tab_dev_tls = dev_compose["services"]["tabularis-tls"]
+    assert tab_dev_tls["ports"] == ["8978:8978"]
+
+    caddy = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
+    assert "handle /sql*" in caddy
+    assert "reverse_proxy whodb:8080" in caddy
+    assert "handle_path /dba/*" in caddy
+    assert "reverse_proxy tabularis:8080" in caddy
+    assert "X-Tabularis-Proxy-Secret" in caddy

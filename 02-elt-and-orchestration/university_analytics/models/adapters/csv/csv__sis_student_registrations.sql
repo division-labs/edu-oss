@@ -1,0 +1,20 @@
+select
+    cast(person_id as bigint) as person_id,
+    cast(career_id as bigint) as career_id,
+    cast(term_code as varchar) as term_code,
+    cast(crn as varchar) as crn,
+    cast(reg_status_code as varchar) as reg_status_code,
+    cast(credit_hours_billed as numeric(5, 2)) as credit_hours_billed,
+    cast(grade_mode_code as varchar) as grade_mode_code,
+    cast(midterm_grade as varchar) as midterm_grade,
+    cast(final_grade as varchar) as final_grade,
+    cast(amended_grade as varchar) as amended_grade,
+    cast(amended_grade_at as timestamp) as amended_grade_at,
+    cast(amended_grade_by as varchar) as amended_grade_by,
+    cast(repeat_status_code as varchar) as repeat_status_code,
+    cast(enrolled_at as timestamp) as enrolled_at,
+    cast(dropped_at as timestamp) as dropped_at,
+    cast(withdrawn_at as timestamp) as withdrawn_at,
+    cast(last_attendance_date as date) as last_attendance_date,
+    coalesce(cast(is_frozen as boolean), true) as is_frozen
+from {{ source('raw_csv', 'registrations') }}

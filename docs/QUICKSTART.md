@@ -122,13 +122,37 @@ make smoke-test
 | `make dbt-build` | Run unified `university_analytics` models, snapshots, and 27 tests |
 | `make eduai` / `make dagster` | Launch **EduAI** (`:8502`) or **Dagster UI** (`:3000`) standalone |
 | `make lint` / `make test` | Run `ruff check .` + `sqlfluff lint` and `pytest` suites |
+| `make vscode-setup` | Pre-install VS Code extensions (`dbt`, `SQLFluff`, `Ruff`, `Python`) & `~/.pgpass` |
 | `make pdf` | Render [*EduOSS Playbook* (`edu-oss-playbook.pdf`)](../edu-oss-playbook.pdf) from [`docs/edu-oss-playbook.html`](./edu-oss-playbook.html) |
+| `make restore-drill` | Run non-destructive encrypted backup restore drill into temp volumes & log RPO/RTO |
 
 - **`docker compose` not found on macOS:** Ensure `~/.docker/config.json` includes `"/opt/homebrew/lib/docker/cli-plugins"` under `cliPluginsExtraDirs`.
 - **Host PostgreSQL already running on port `5432` (e.g., Postgres.app / Homebrew PostgreSQL):** `quickstart.sh` automatically detects the conflict and sets `SIS_POSTGRES_PORT=5433` (or the next free port) in `.env`. For manual `make phase1-up` runs, set `SIS_POSTGRES_PORT=5433` in `.env` before starting containers.
 - **OpenMetadata / Superset out of memory on macOS:** Run `colima stop && colima start --cpu 4 --memory 12`.
 - **First-boot Frappe Helpdesk timing on Apple Silicon:** `ghcr.io/frappe/helpdesk:main` runs under amd64 emulation; initial site & DocType installation takes ~3–5 minutes on first launch (subsequent starts are fast).
 - **MinIO image pulls:** `01-oltp-olap-and-dba/docker-compose.yml` uses `cgr.dev/chainguard/minio:latest` (no Docker Hub login required).
+
+---
+
+## Remote Analyst & DBM Access (WhoDB, Tabularis Web & Engineering IDEs)
+
+Analysts and DBAs keep **zero campus databases or `L3`/`L4` student PII on personal laptops** and most users never need SSH tunnels or local SQL client installs:
+
+1. **WhoDB Web SQL Workbench (Analyst Portal — Zero SSH, Zero Client Installs):**
+   - **Local / LAN Dev (`make start` / `make quickstart-full`):** Open **`http://<analytics-host>:8085`** (or `http://127.0.0.1:8085` locally) in any browser—or inside VS Code's **Simple Browser**—to explore schemas, view interactive relationship graphs, and query both **`EduOSS Gold/Semantic BI (DuckDB)`** (`L1`/`L2` snapshot copy) and **`EduOSS OLTP`** (`ir_analyst_user` / `dean_eng_user` over PgBouncer) with zero `BYPASSRLS` defaults.
+   - **Production Zero-Trust (`make prod-up`):** Access **`https://<host>/sql/`** behind Caddy + `oauth2-proxy` (`WHODB_SECURE=true`, append-only audit log in `/data/whodb.audit.log`). Named analysts enter their own PostgreSQL RBAC credentials (`analyst_<netid>` / `dean_*` provisioned via [`01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql`](../01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql)) against `sis-pgbouncer:5432` / `sis_oltp`.
+
+2. **Tabularis Web (Professional DBM / DBA Portal — Apache-2.0):**
+   - **Local / LAN Dev (`make start`):** Open **`https://<analytics-host>:8978`** (or `https://127.0.0.1:8978`, accepting Caddy's local self-signed TLS cert; dev password `EduossTabularisLocal2026!`) for SQL Notebooks, Visual `EXPLAIN` plan graphs, Visual Query Builder, inline CRUD, and DDL generation across **PostgreSQL** (`sis-postgres` direct DBA + `sis-pgbouncer` analyst RBAC) and **DuckDB** (`university_lakehouse_bi.duckdb`).
+   - **Production Zero-Trust (`--profile dba`):** Enable behind Caddy + `oauth2-proxy` at **`https://<host>/dba/`** (`TABULARIS_AUTH=proxy`, `--base-path /dba/`, `TABULARIS_ALLOW_HIGH_RISK=true`, zero host ports):
+     ```bash
+     docker compose -f deploy/docker-compose.prod.yml --profile dba up -d --build
+     ```
+
+3. **VS Code `Remote - SSH` / Campus VDI & Optional `code-server` (`--profile ide`):**
+   - For engineers authoring dbt models, Python scripts, and SQLFluff-linted SQL, connect via **Remote - SSH** (`ms-vscode-remote.remote-ssh`) from any client OS to `<user>@<analytics-host>` (or open VS Code on a Campus VDI jumpbox) and open the `EduOSS` folder.
+   - Run **`make vscode-setup`** in the integrated terminal (or accept the workspace recommended extensions prompt) to install [`.vscode/extensions.json`](../.vscode/extensions.json) (`bastienboutonnet.vscode-dbt`, `sqlfluff.vscode-sqlfluff`, `charliermarsh.ruff`, `ms-python.python`) and write local-dev `~/.pgpass` (`0600`) entries for `psql` / CLI access without committing plaintext passwords to git.
+   - For deployments without VDI/SSH access, enable the optional browser IDE behind Caddy + `oauth2-proxy` at `https://<host>/ide/` (`docker compose -f deploy/docker-compose.prod.yml --profile ide up -d --build`), pre-baked from [`deploy/code-server.Dockerfile`](../deploy/code-server.Dockerfile).
 
 ---
 

@@ -232,6 +232,55 @@ CREATE TABLE xw_program_plan (
     CHECK (effective_to_term IS NULL OR effective_to_term >= effective_from_term)
 );
 
+-- Parameterized Full-Time Equivalent (FTE) calculation rules across statutory/budget methodologies
+-- Separates headcount-based (IPEDS EF, CDS B1/I-3) from credit-hour-based (IPEDS E12, State/Budget SCH) FTE
+CREATE TABLE ref_fte_rules (
+    fte_methodology_code      VARCHAR(24) NOT NULL,
+    career_code               VARCHAR(4) NOT NULL CHECK (career_code IN ('UG', 'GR', 'PB', 'LAW', 'MED', 'ND')),
+    calendar_system           VARCHAR(12) NOT NULL DEFAULT 'SEMESTER' CHECK (calendar_system IN ('SEMESTER', 'QUARTER')),
+    basis_type                VARCHAR(24) NOT NULL CHECK (basis_type IN ('HEADCOUNT_FACTOR', 'TERM_CREDIT_CAP', 'TERM_SCH_DIVISOR', 'ANNUAL_SCH_DIVISOR')),
+    fulltime_credit_threshold NUMERIC(4, 2) NOT NULL CHECK (fulltime_credit_threshold > 0),
+    parttime_headcount_factor NUMERIC(8, 6),
+    credit_divisor            NUMERIC(5, 2) NOT NULL CHECK (credit_divisor > 0),
+    cap_ft_at_one             BOOLEAN NOT NULL DEFAULT TRUE,
+    include_non_degree        BOOLEAN NOT NULL DEFAULT TRUE,
+    exclude_audit_credits     BOOLEAN NOT NULL DEFAULT TRUE,
+    PRIMARY KEY (fte_methodology_code, career_code, calendar_system)
+);
+
+INSERT INTO ref_fte_rules (
+    fte_methodology_code, career_code, calendar_system, basis_type,
+    fulltime_credit_threshold, parttime_headcount_factor, credit_divisor,
+    cap_ft_at_one, include_non_degree, exclude_audit_credits
+) VALUES
+    -- 1. NCES IPEDS Fall Enrollment (4-Year Public EF factors: UG PT=0.403543, GR PT=0.361702)
+    ('IPEDS_EF_4YR_PUB',  'UG',  'SEMESTER', 'HEADCOUNT_FACTOR',   12.00, 0.403543, 12.00, TRUE, TRUE,  TRUE),
+    ('IPEDS_EF_4YR_PUB',  'GR',  'SEMESTER', 'HEADCOUNT_FACTOR',    9.00, 0.361702,  9.00, TRUE, TRUE,  TRUE),
+    ('IPEDS_EF_4YR_PUB',  'PB',  'SEMESTER', 'HEADCOUNT_FACTOR',    9.00, 0.361702,  9.00, TRUE, TRUE,  TRUE),
+    ('IPEDS_EF_4YR_PUB',  'LAW', 'SEMESTER', 'HEADCOUNT_FACTOR',   12.00, 0.361702, 12.00, TRUE, TRUE,  TRUE),
+    ('IPEDS_EF_4YR_PUB',  'MED', 'SEMESTER', 'HEADCOUNT_FACTOR',   12.00, 0.361702, 12.00, TRUE, TRUE,  TRUE),
+    ('IPEDS_EF_4YR_PUB',  'ND',  'SEMESTER', 'HEADCOUNT_FACTOR',   12.00, 0.403543, 12.00, TRUE, TRUE,  TRUE),
+    -- 2. Common Data Set (CDS B1 / I-2) Standard 1/3 PT Rule (degree-seeking focus)
+    ('CDS_ONE_THIRD',     'UG',  'SEMESTER', 'HEADCOUNT_FACTOR',   12.00, 0.333333, 12.00, TRUE, FALSE, TRUE),
+    ('CDS_ONE_THIRD',     'GR',  'SEMESTER', 'HEADCOUNT_FACTOR',    9.00, 0.333333,  9.00, TRUE, FALSE, TRUE),
+    ('CDS_ONE_THIRD',     'PB',  'SEMESTER', 'HEADCOUNT_FACTOR',    9.00, 0.333333,  9.00, TRUE, FALSE, TRUE),
+    ('CDS_ONE_THIRD',     'ND',  'SEMESTER', 'HEADCOUNT_FACTOR',   12.00, 0.333333, 12.00, TRUE, FALSE, TRUE),
+    -- 3. NCES IPEDS 12-Month Instructional Activity (E12): Annual SCH / 30 (UG) or / 24 (GR)
+    ('IPEDS_E12_ANNUAL',  'UG',  'SEMESTER', 'ANNUAL_SCH_DIVISOR', 12.00, NULL,     30.00, FALSE, TRUE, TRUE),
+    ('IPEDS_E12_ANNUAL',  'GR',  'SEMESTER', 'ANNUAL_SCH_DIVISOR',  9.00, NULL,     24.00, FALSE, TRUE, TRUE),
+    ('IPEDS_E12_ANNUAL',  'PB',  'SEMESTER', 'ANNUAL_SCH_DIVISOR',  9.00, NULL,     24.00, FALSE, TRUE, TRUE),
+    ('IPEDS_E12_ANNUAL',  'ND',  'SEMESTER', 'ANNUAL_SCH_DIVISOR', 12.00, NULL,     30.00, FALSE, TRUE, TRUE),
+    -- 4. Institutional Student-Side Budget FTE (1.0 per FT, PT credits / FT threshold)
+    ('BUDGET_TERM_CAPPED','UG',  'SEMESTER', 'TERM_CREDIT_CAP',    12.00, NULL,     12.00, TRUE, TRUE,  TRUE),
+    ('BUDGET_TERM_CAPPED','GR',  'SEMESTER', 'TERM_CREDIT_CAP',     9.00, NULL,      9.00, TRUE, TRUE,  TRUE),
+    ('BUDGET_TERM_CAPPED','PB',  'SEMESTER', 'TERM_CREDIT_CAP',     9.00, NULL,      9.00, TRUE, TRUE,  TRUE),
+    ('BUDGET_TERM_CAPPED','ND',  'SEMESTER', 'TERM_CREDIT_CAP',    12.00, NULL,     12.00, TRUE, TRUE,  TRUE),
+    -- 5. Instructional / Delaware Cost Study Term SCH FTE (SCH / 15 UG, / 12 GR by course level)
+    ('INSTR_SCH_TERM',    'UG',  'SEMESTER', 'TERM_SCH_DIVISOR',   12.00, NULL,     15.00, FALSE, TRUE, TRUE),
+    ('INSTR_SCH_TERM',    'GR',  'SEMESTER', 'TERM_SCH_DIVISOR',    9.00, NULL,     12.00, FALSE, TRUE, TRUE),
+    ('INSTR_SCH_TERM',    'PB',  'SEMESTER', 'TERM_SCH_DIVISOR',    9.00, NULL,     12.00, FALSE, TRUE, TRUE),
+    ('INSTR_SCH_TERM',    'ND',  'SEMESTER', 'TERM_SCH_DIVISOR',   12.00, NULL,     15.00, FALSE, TRUE, TRUE);
+
 -- Seed reference crosswalk examples
 INSERT INTO ref_ipeds_race_ethnicity (ipeds_race_ethnicity_code, ipeds_category_label, is_urm, reporting_order) VALUES
     (1, 'Nonresident Alien', FALSE, 1),
@@ -314,7 +363,13 @@ INSERT INTO xw_program_plan (
     ('BS-BUS',   'FINA',    '', '*', 'Bachelor of Science in Business',    'Finance',                              'MAJ',  'BS',   '5',  'BUS',  'FIN',     '52.0801', 'Finance General',                          FALSE, FALSE, 'ST-520801', '0504', 'AACSB', '13-2051'),
     ('BS-EDU',   'EDUC',    '', '*', 'Bachelor of Science in Education',   'Elementary Education',                 'MAJ',  'BS',   '5',  'EDU',  'TED',     '13.1202', 'Elementary Education and Teaching',        FALSE, FALSE, 'ST-131202', '0802', 'CAEP',  '25-2021'),
     ('MS-ENG',   'DATA',    '', '*', 'Master of Science',                  'Data Science & Analytics (MS)',        'MAJ',  'MS',   '7',  'ENG',  'CS',      '30.7001', 'Data Science General',                     TRUE,  TRUE,  'ST-307001', '0701', NULL,    '15-2051'),
+    ('MS-ENG',   'CSCI_MS', '', '*', 'Master of Science',                  'Computer Science (MS)',                'MAJ',  'MS',   '7',  'ENG',  'CS',      '11.0701', 'Computer Science',                         TRUE,  TRUE,  'ST-110702', '0701', NULL,    '15-1221'),
     ('MBA-BUS',  'MBA',     '', '*', 'Master of Business Administration',  'Business Administration (MBA)',        'MAJ',  'MBA',  '7',  'BUS',  'MBA',     '52.0201', 'Business Administration and Management',   FALSE, FALSE, 'ST-520201', '0506', 'AACSB', '11-1021'),
+    ('MSN-HLTH', 'MSN',     '', '*', 'Master of Science in Nursing',       'Nursing Practice & Leadership (MSN)',  'MAJ',  'MSN',  '7',  'HLTH', 'NUR',     '51.3808', 'Nursing Science',                          FALSE, TRUE,  'ST-513808', '1203', 'CCNE',  '29-1171'),
+    ('MPH-HLTH', 'MPH',     '', '*', 'Master of Public Health',            'Public Health (MPH)',                  'MAJ',  'MPH',  '7',  'HLTH', 'PH',      '51.2201', 'Public Health General',                    FALSE, TRUE,  'ST-512202', '1214', 'CEPH',  '19-1041'),
+    ('PHD-ENG',  'CSCI_PHD','', '*', 'Doctor of Philosophy',               'Computer Science (PhD)',               'MAJ',  'PHD',  '17', 'ENG',  'CS',      '11.0701', 'Computer Science',                         TRUE,  TRUE,  'ST-110799', '0701', NULL,    '15-1221'),
+    ('PHD-ARTS', 'BIOL_PHD','', '*', 'Doctor of Philosophy',               'Biological Sciences (PhD)',            'MAJ',  'PHD',  '17', 'ARTS', 'BIO',     '26.0101', 'Biology/Biological Sciences General',      TRUE,  TRUE,  'ST-260199', '0401', NULL,    '19-1029'),
+    ('DNP-HLTH', 'DNP',     '', '*', 'Doctor of Nursing Practice',         'Nursing Practice (DNP)',               'MAJ',  'DNP',  '18', 'HLTH', 'NUR',     '51.3818', 'Nursing Practice',                         FALSE, TRUE,  'ST-513818', '1203', 'CCNE',  '29-1171'),
     ('PB-CERT',  'DATA-PB', '', '*', 'Post-Baccalaureate Certificate',     'Applied Data Analytics (Post-Bacc)',   'CERT', 'CERT', '6',  'ENG',  'CS',      '30.7001', 'Data Science General',                     TRUE,  TRUE,  'ST-307002', NULL,   NULL,    '15-2051'),
     ('MIN-ARTS', 'PSYC-MIN','', '*', 'Undergraduate Minor',                'Psychology Minor',                     'MIN',  'ND',   '5',  'ARTS', 'PSY',     '42.0101', 'Psychology General',                       FALSE, FALSE, NULL,        '2001', NULL,    NULL),
     ('ND-UG',    'UNDC',    '', '*', 'Exploratory / Non-Degree',           'Undeclared / Exploratory',             'MAJ',  'ND',   '5',  'ARTS', 'ADV',     '24.0102', 'General Studies',                          FALSE, FALSE, NULL,        '4901', NULL,    NULL);
@@ -349,6 +404,10 @@ CREATE TABLE sis_person_identity (
     hs_gpa                        NUMERIC(4, 3) CHECK (hs_gpa IS NULL OR (hs_gpa >= 0.000 AND hs_gpa <= 5.000)),
     sat_composite                 SMALLINT CHECK (sat_composite IS NULL OR (sat_composite BETWEEN 400 AND 1600)),
     act_composite                 SMALLINT CHECK (act_composite IS NULL OR (act_composite BETWEEN 1 AND 36)),
+    home_state_code               CHAR(2),
+    home_county_fips              CHAR(5),
+    home_postal_prefix            CHAR(3),
+    origin_country_code           CHAR(3) NOT NULL DEFAULT 'USA',
     merged_into_person_id         BIGINT REFERENCES sis_person_identity(person_id),
     merged_at                     TIMESTAMPTZ,
     merged_by                     VARCHAR(64),
@@ -670,7 +729,7 @@ CREATE TABLE sis_degree_completions (
     PRIMARY KEY (person_id, career_id, award_term_code, degree_seq)
 );
 
--- 3.3 sis_faculty_appointments (15 columns; Accreditation Std. 7, CUPA-HR, Delaware Cost Study)
+-- 3.3 sis_faculty_appointments (19 columns; Accreditation Std. 7, IPEDS HR, CUPA-HR, Delaware Cost Study)
 CREATE TABLE sis_faculty_appointments (
     person_id                     BIGINT NOT NULL REFERENCES sis_person_identity(person_id),
     term_code                     VARCHAR(6) NOT NULL REFERENCES ref_terms(term_code),
@@ -681,6 +740,16 @@ CREATE TABLE sis_faculty_appointments (
     tenure_status_code            VARCHAR(4) NOT NULL,
     highest_degree_code           VARCHAR(6) NOT NULL,
     fte_allocation                NUMERIC(4, 2) NOT NULL CHECK (fte_allocation > 0 AND fte_allocation <= 1.00),
+    contract_months               SMALLINT NOT NULL DEFAULT 9 CHECK (contract_months IN (9, 10, 11, 12)),
+    ipeds_hr_category             VARCHAR(16) NOT NULL DEFAULT 'INSTRUCTION'
+        CHECK (ipeds_hr_category IN ('INSTRUCTION', 'RESEARCH', 'PUBLIC_SERVICE', 'ADMIN_ACADEMIC')),
+    is_adjunct                    BOOLEAN NOT NULL DEFAULT FALSE,
+    secondary_dept_code           VARCHAR(10),
+    secondary_college_code        VARCHAR(6),
+    primary_dept_fte_pct          NUMERIC(5, 2) NOT NULL DEFAULT 100.00
+        CHECK (primary_dept_fte_pct > 0 AND primary_dept_fte_pct <= 100.00),
+    salary_base_annual            NUMERIC(10, 2) CHECK (salary_base_annual IS NULL OR salary_base_annual >= 0),
+    salary_9mo_equated            NUMERIC(10, 2) CHECK (salary_9mo_equated IS NULL OR salary_9mo_equated >= 0),
     salary_band                   VARCHAR(12) NOT NULL,
     source_system_code            VARCHAR(16) NOT NULL DEFAULT 'HR_SIS',
     source_user_id                VARCHAR(64),
@@ -695,6 +764,29 @@ ALTER TABLE sis_class_sections
     ADD CONSTRAINT fk_sections_instructor
     FOREIGN KEY (instructor_id, term_code)
     REFERENCES sis_faculty_appointments(person_id, term_code);
+
+-- 3.3b sis_section_instructors (Multi-instructor co-taught & lecture/lab split workload)
+CREATE TABLE sis_section_instructors (
+    term_code                     VARCHAR(6) NOT NULL,
+    crn                           VARCHAR(8) NOT NULL,
+    person_id                     BIGINT NOT NULL,
+    instructional_role_code       VARCHAR(12) NOT NULL DEFAULT 'PRIMARY'
+        CHECK (instructional_role_code IN ('PRIMARY', 'CO_TAUGHT', 'LAB_TA', 'SUPERVISOR')),
+    is_primary_instructor         BOOLEAN NOT NULL DEFAULT TRUE,
+    responsibility_pct            NUMERIC(5, 2) NOT NULL DEFAULT 100.00
+        CHECK (responsibility_pct > 0 AND responsibility_pct <= 100.00),
+    workload_fte                  NUMERIC(4, 2) NOT NULL DEFAULT 0.25
+        CHECK (workload_fte > 0 AND workload_fte <= 1.00),
+    source_system_code            VARCHAR(16) NOT NULL DEFAULT 'SIS_OLTP',
+    source_user_id                VARCHAR(64),
+    created_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER,
+    updated_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER,
+    PRIMARY KEY (term_code, crn, person_id),
+    FOREIGN KEY (term_code, crn) REFERENCES sis_class_sections(term_code, crn),
+    FOREIGN KEY (person_id, term_code) REFERENCES sis_faculty_appointments(person_id, term_code)
+);
 
 -- 3.4 sis_transfer_credits (16 columns; separates transfer/AP/IB/CLEP/military credits from institutional credits)
 CREATE TABLE sis_transfer_credits (
@@ -788,6 +880,407 @@ CREATE TABLE sis_financial_aid_events_default
 CREATE INDEX idx_aid_events_year_ts ON sis_financial_aid_events (aid_year, event_ts);
 
 -- -----------------------------------------------------------------------------
+-- 3.8 Student Success Signals (Cohorts, Registration Holds, Advisor Assignments)
+-- -----------------------------------------------------------------------------
+CREATE TABLE sis_student_cohorts (
+    person_id                     BIGINT NOT NULL REFERENCES sis_person_identity(person_id),
+    career_id                     BIGINT NOT NULL REFERENCES sis_student_career(career_id),
+    cohort_code                   VARCHAR(16) NOT NULL CHECK (cohort_code IN (
+        'FIRST_GEN', 'TRIO', 'HONORS', 'ATHL_D1', 'PROMISE_SCHOLAR',
+        'PELL_COHORT', 'ADULT_RETURN', 'MIL_VET'
+    )),
+    cohort_term_code              VARCHAR(6) NOT NULL REFERENCES ref_terms(term_code),
+    end_term_code                 VARCHAR(6) REFERENCES ref_terms(term_code),
+    is_active                     BOOLEAN NOT NULL DEFAULT TRUE,
+    source_system_code            VARCHAR(16) NOT NULL DEFAULT 'SIS_OLTP',
+    source_user_id                VARCHAR(64),
+    created_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER,
+    updated_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER,
+    PRIMARY KEY (person_id, career_id, cohort_code, cohort_term_code)
+);
+
+CREATE TABLE sis_student_holds (
+    hold_id                       BIGSERIAL PRIMARY KEY,
+    person_id                     BIGINT NOT NULL REFERENCES sis_person_identity(person_id),
+    term_code                     VARCHAR(6) NOT NULL REFERENCES ref_terms(term_code),
+    hold_type_code                VARCHAR(16) NOT NULL CHECK (hold_type_code IN (
+        'FIN_BURSAR', 'ADV_REG', 'IMMUNIZATION', 'ACAD_PROB', 'DEAN_COND', 'LIBRARY'
+    )),
+    hold_category                 VARCHAR(16) NOT NULL CHECK (hold_category IN (
+        'FINANCIAL', 'ADVISING', 'COMPLIANCE', 'ACADEMIC'
+    )),
+    blocks_registration           BOOLEAN NOT NULL DEFAULT TRUE,
+    blocks_transcript             BOOLEAN NOT NULL DEFAULT FALSE,
+    amount_owed_usd               NUMERIC(10, 2) CHECK (amount_owed_usd IS NULL OR amount_owed_usd >= 0),
+    placed_at                     TIMESTAMPTZ NOT NULL,
+    released_at                   TIMESTAMPTZ,
+    release_reason_code           VARCHAR(16),
+    source_system_code            VARCHAR(16) NOT NULL DEFAULT 'SIS_OLTP',
+    source_user_id                VARCHAR(64),
+    created_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER,
+    updated_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER
+);
+
+CREATE INDEX idx_holds_person_term ON sis_student_holds (person_id, term_code, blocks_registration);
+
+CREATE TABLE sis_advisor_assignments (
+    person_id                     BIGINT NOT NULL REFERENCES sis_person_identity(person_id),
+    career_id                     BIGINT NOT NULL REFERENCES sis_student_career(career_id),
+    term_code                     VARCHAR(6) NOT NULL REFERENCES ref_terms(term_code),
+    advisor_id                    BIGINT NOT NULL REFERENCES sis_person_identity(person_id),
+    advisor_role_code             VARCHAR(16) NOT NULL DEFAULT 'FAC_ADVISOR'
+        CHECK (advisor_role_code IN ('FAC_ADVISOR', 'SUCCESS_COACH', 'HONORS_ADVISOR')),
+    effective_from_date           DATE NOT NULL DEFAULT CURRENT_DATE,
+    effective_to_date             DATE,
+    is_primary                    BOOLEAN NOT NULL DEFAULT TRUE,
+    source_system_code            VARCHAR(16) NOT NULL DEFAULT 'SIS_OLTP',
+    source_user_id                VARCHAR(64),
+    created_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER,
+    updated_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER,
+    PRIMARY KEY (person_id, career_id, term_code, advisor_id, advisor_role_code)
+);
+
+-- -----------------------------------------------------------------------------
+-- 3.9 Pre-College Preparation (Official 2018 ACT/SAT Concordance, Superscoring & Prior Ed)
+-- -----------------------------------------------------------------------------
+CREATE TABLE ref_act_sat_concordance (
+    act_composite                 SMALLINT PRIMARY KEY CHECK (act_composite BETWEEN 9 AND 36),
+    sat_concorded_composite       SMALLINT NOT NULL CHECK (sat_concorded_composite BETWEEN 590 AND 1600),
+    sat_range_low                 SMALLINT NOT NULL,
+    sat_range_high                SMALLINT NOT NULL
+);
+
+-- Official 2018 ACT / College Board Concordance Table (ACT 9-36 <-> SAT 590-1600)
+INSERT INTO ref_act_sat_concordance (act_composite, sat_concorded_composite, sat_range_low, sat_range_high) VALUES
+    (36, 1590, 1570, 1600), (35, 1540, 1530, 1560), (34, 1500, 1490, 1520), (33, 1460, 1450, 1480),
+    (32, 1430, 1420, 1440), (31, 1400, 1390, 1410), (30, 1370, 1360, 1380), (29, 1340, 1330, 1350),
+    (28, 1310, 1300, 1320), (27, 1280, 1260, 1290), (26, 1240, 1230, 1250), (25, 1210, 1200, 1220),
+    (24, 1180, 1160, 1190), (23, 1140, 1130, 1150), (22, 1110, 1100, 1120), (21, 1080, 1060, 1090),
+    (20, 1040, 1030, 1050), (19, 1010,  990, 1020), (18,  970,  960,  980), (17,  930,  920,  950),
+    (16,  890,  880,  910), (15,  850,  830,  870), (14,  800,  780,  820), (13,  760,  730,  770),
+    (12,  710,  690,  720), (11,  670,  650,  680), (10,  630,  620,  640), ( 9,  590,  590,  610);
+
+CREATE TABLE sis_student_test_scores (
+    test_score_id                 BIGSERIAL PRIMARY KEY,
+    person_id                     BIGINT NOT NULL REFERENCES sis_person_identity(person_id),
+    test_type_code                VARCHAR(12) NOT NULL CHECK (test_type_code IN (
+        'SAT', 'ACT', 'AP_CALC', 'AP_CS', 'IB', 'ALEKS_MATH', 'WRITE_PLAC'
+    )),
+    test_scale_version            VARCHAR(12) NOT NULL DEFAULT 'SAT_2016' CHECK (test_scale_version IN (
+        'SAT_2016', 'SAT_2005', 'ACT_STD', 'ACT_ENH', 'AP_5PT', 'IB_7PT', 'ALEKS_100', 'PLAC_STD'
+    )),
+    test_date                     DATE NOT NULL,
+    composite_score               SMALLINT NOT NULL,
+    subscore_erw                  SMALLINT,
+    subscore_english              SMALLINT,
+    subscore_math                 SMALLINT,
+    subscore_reading              SMALLINT,
+    subscore_science              SMALLINT,
+    is_official                   BOOLEAN NOT NULL DEFAULT TRUE,
+    is_considered_in_decision     BOOLEAN NOT NULL DEFAULT TRUE,
+    is_superscore_eligible        BOOLEAN NOT NULL DEFAULT TRUE,
+    source_system_code            VARCHAR(16) NOT NULL DEFAULT 'SLATE_CRM',
+    source_user_id                VARCHAR(64),
+    created_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER,
+    updated_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER
+);
+
+CREATE INDEX idx_tests_person_type_dt ON sis_student_test_scores (person_id, test_type_code, test_date);
+
+CREATE TABLE sis_student_prior_education (
+    prior_ed_id                   BIGSERIAL PRIMARY KEY,
+    person_id                     BIGINT NOT NULL REFERENCES sis_person_identity(person_id),
+    institution_ceeb              VARCHAR(8) NOT NULL,
+    institution_name              VARCHAR(100) NOT NULL,
+    institution_type_code         VARCHAR(12) NOT NULL CHECK (institution_type_code IN ('HIGH_SCHOOL', 'CC_2YR', 'UNIV_4YR')),
+    institution_state_code        CHAR(2),
+    graduation_date               DATE,
+    prior_gpa                     NUMERIC(5, 3) CHECK (prior_gpa IS NULL OR (prior_gpa >= 0.000 AND prior_gpa <= 100.000)),
+    gpa_scale                     NUMERIC(5, 2) NOT NULL DEFAULT 4.00 CHECK (gpa_scale IN (4.00, 5.00, 100.00)),
+    is_weighted_gpa               BOOLEAN NOT NULL DEFAULT FALSE,
+    normalized_gpa_4pt            NUMERIC(4, 3) CHECK (normalized_gpa_4pt IS NULL OR (normalized_gpa_4pt >= 0.000 AND normalized_gpa_4pt <= 4.000)),
+    class_rank                    INTEGER,
+    class_size                    INTEGER,
+    degree_earned_code            VARCHAR(8),
+    source_system_code            VARCHAR(16) NOT NULL DEFAULT 'SLATE_CRM',
+    source_user_id                VARCHAR(64),
+    created_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER,
+    updated_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER
+);
+
+-- -----------------------------------------------------------------------------
+-- 3.10 Bursar / Student Accounts & IPEDS Finance Functional GL
+-- -----------------------------------------------------------------------------
+CREATE TABLE ref_charge_codes (
+    charge_code                   VARCHAR(16) PRIMARY KEY,
+    charge_desc                   VARCHAR(80) NOT NULL,
+    charge_category               VARCHAR(16) NOT NULL CHECK (charge_category IN (
+        'TUITION', 'MANDATORY_FEE', 'COURSE_FEE', 'HOUSING', 'MEAL_PLAN', 'WAIVER', 'REFUND'
+    )),
+    gl_account_code               VARCHAR(16) NOT NULL,
+    is_tuition_revenue            BOOLEAN NOT NULL DEFAULT FALSE,
+    is_auxiliary_revenue          BOOLEAN NOT NULL DEFAULT FALSE,
+    is_mandatory_fee              BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+INSERT INTO ref_charge_codes (
+    charge_code, charge_desc, charge_category, gl_account_code,
+    is_tuition_revenue, is_auxiliary_revenue, is_mandatory_fee
+) VALUES
+    ('TUITION_UG',    'Undergraduate Tuition',                 'TUITION',       '40100-TUIT', TRUE,  FALSE, FALSE),
+    ('TUITION_GR',    'Graduate / Prof Tuition',               'TUITION',       '40120-TUIT', TRUE,  FALSE, FALSE),
+    ('FEE_MAND',      'Mandatory Student Services & Tech Fee', 'MANDATORY_FEE', '40200-FEES', TRUE,  FALSE, TRUE),
+    ('FEE_DIFF_PROG', 'Differential Program Fee (ENG / NURS)', 'COURSE_FEE',    '40220-DIFF', TRUE,  FALSE, FALSE),
+    ('FEE_ONLN',      'Online Course Delivery Fee',            'COURSE_FEE',    '40250-ONLN', TRUE,  FALSE, FALSE),
+    ('HOUSING_CHG',   'Campus Housing Term Charge',            'HOUSING',       '45100-HOUS', FALSE, TRUE,  FALSE),
+    ('MEAL_CHG',      'Campus Dining Meal Plan Charge',        'MEAL_PLAN',     '45200-MEAL', FALSE, TRUE,  FALSE),
+    ('WAIV_RES',      'Residency / Institutional Tuition Waiver','WAIVER',      '49100-WAIV', TRUE,  FALSE, FALSE),
+    ('REFUND_R2T4',   'Post-Withdrawal Prorated Tuition Refund','REFUND',       '49200-REFD', TRUE,  FALSE, FALSE);
+
+CREATE TABLE sis_student_charges (
+    charge_id                     BIGSERIAL PRIMARY KEY,
+    person_id                     BIGINT NOT NULL REFERENCES sis_person_identity(person_id),
+    career_id                     BIGINT NOT NULL REFERENCES sis_student_career(career_id),
+    term_code                     VARCHAR(6) NOT NULL REFERENCES ref_terms(term_code),
+    fiscal_year                   SMALLINT NOT NULL,
+    charge_code                   VARCHAR(16) NOT NULL REFERENCES ref_charge_codes(charge_code),
+    charge_status_code            VARCHAR(12) NOT NULL DEFAULT 'BILLED' CHECK (charge_status_code IN ('BILLED', 'ADJUSTED', 'REVERSED')),
+    charge_date                   DATE NOT NULL,
+    gross_amount                  NUMERIC(10, 2) NOT NULL,
+    waiver_amount                 NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+    refund_amount                 NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+    net_billed_amount             NUMERIC(10, 2) NOT NULL,
+    is_frozen                     BOOLEAN NOT NULL DEFAULT TRUE,
+    source_system_code            VARCHAR(16) NOT NULL DEFAULT 'BURSAR_SIS',
+    source_user_id                VARCHAR(64),
+    created_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER,
+    updated_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER
+);
+
+CREATE INDEX idx_charges_person_term ON sis_student_charges (person_id, term_code, charge_code);
+
+CREATE TABLE sis_student_payments (
+    payment_id                    BIGSERIAL PRIMARY KEY,
+    person_id                     BIGINT NOT NULL REFERENCES sis_person_identity(person_id),
+    term_code                     VARCHAR(6) NOT NULL REFERENCES ref_terms(term_code),
+    payment_date                  DATE NOT NULL,
+    payment_source_code           VARCHAR(16) NOT NULL CHECK (payment_source_code IN (
+        'FA_DISB', 'OUT_OF_POCKET', 'PLAN_529', 'EMPLOYER_SPONS', 'VA_GIBILL', 'WRITE_OFF'
+    )),
+    amount_usd                    NUMERIC(10, 2) NOT NULL CHECK (amount_usd >= 0),
+    is_third_party_sponsor        BOOLEAN NOT NULL DEFAULT FALSE,
+    is_bad_debt_writeoff          BOOLEAN NOT NULL DEFAULT FALSE,
+    source_system_code            VARCHAR(16) NOT NULL DEFAULT 'BURSAR_SIS',
+    source_user_id                VARCHAR(64),
+    created_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER,
+    updated_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER
+);
+
+CREATE TABLE gl_finance_transactions (
+    gl_tx_id                      BIGSERIAL PRIMARY KEY,
+    fiscal_year                   SMALLINT NOT NULL,
+    term_code                     VARCHAR(6) REFERENCES ref_terms(term_code),
+    campus_code                   VARCHAR(8) NOT NULL REFERENCES ref_campuses(campus_code),
+    fund_type_code                VARCHAR(20) NOT NULL CHECK (fund_type_code IN (
+        'UNRESTRICTED_OP', 'RESTRICTED_ENDOW', 'FEDERAL_SPONSORED', 'STATE_APPROPRIATED', 'AUXILIARY'
+    )),
+    ipeds_functional_class        VARCHAR(28) NOT NULL CHECK (ipeds_functional_class IN (
+        'REV_TUITION_NET', 'REV_STATE_APPROP', 'REV_FED_GRANTS', 'REV_AUXILIARY', 'REV_GIFTS_ENDOW',
+        'EXP_INSTRUCTION', 'EXP_RESEARCH', 'EXP_ACAD_SUPPORT', 'EXP_STUDENT_SVC',
+        'EXP_INST_SUPPORT', 'EXP_AUXILIARY', 'EXP_SCHOLARSHIP_ALLOWANCE'
+    )),
+    natural_account_code          VARCHAR(16) NOT NULL,
+    amount_usd                    NUMERIC(14, 2) NOT NULL,
+    posted_date                   DATE NOT NULL,
+    source_system_code            VARCHAR(16) NOT NULL DEFAULT 'FINANCE_GL',
+    source_user_id                VARCHAR(64),
+    created_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER,
+    updated_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER
+);
+
+-- -----------------------------------------------------------------------------
+-- 3.11 Facilities, Classrooms & Instructional Space Utilization
+-- -----------------------------------------------------------------------------
+CREATE TABLE ref_buildings (
+    building_code                 VARCHAR(12) PRIMARY KEY,
+    campus_code                   VARCHAR(8) NOT NULL REFERENCES ref_campuses(campus_code),
+    building_name                 VARCHAR(80) NOT NULL,
+    year_built                    SMALLINT NOT NULL,
+    year_renovated                SMALLINT,
+    asf_gross_sqft                INTEGER NOT NULL CHECK (asf_gross_sqft > 0),
+    asf_instructional_sqft        INTEGER NOT NULL CHECK (asf_instructional_sqft >= 0),
+    deferred_maintenance_usd      NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    facility_condition_index      NUMERIC(4, 3) NOT NULL CHECK (facility_condition_index BETWEEN 0.000 AND 1.000)
+);
+
+CREATE TABLE ref_rooms (
+    room_id                       VARCHAR(20) PRIMARY KEY,
+    building_code                 VARCHAR(12) NOT NULL REFERENCES ref_buildings(building_code),
+    room_number                   VARCHAR(12) NOT NULL,
+    room_type_code                VARCHAR(16) NOT NULL CHECK (room_type_code IN (
+        'LECTURE', 'SEMINAR', 'LAB', 'AUDITORIUM', 'STUDIO'
+    )),
+    seat_capacity                 SMALLINT NOT NULL CHECK (seat_capacity > 0),
+    asf_sqft                      INTEGER NOT NULL CHECK (asf_sqft > 0),
+    has_hybrid_av                 BOOLEAN NOT NULL DEFAULT FALSE,
+    is_general_purpose_classroom  BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+CREATE TABLE sis_section_meetings (
+    term_code                     VARCHAR(6) NOT NULL,
+    crn                           VARCHAR(8) NOT NULL,
+    meeting_seq                   SMALLINT NOT NULL DEFAULT 1,
+    building_code                 VARCHAR(12) REFERENCES ref_buildings(building_code),
+    room_id                       VARCHAR(20) REFERENCES ref_rooms(room_id),
+    days_pattern                  VARCHAR(7) NOT NULL,
+    start_time                    TIME,
+    end_time                      TIME,
+    weekly_contact_hours          NUMERIC(4, 2) NOT NULL CHECK (weekly_contact_hours >= 0),
+    is_prime_time                 BOOLEAN NOT NULL DEFAULT FALSE,
+    source_system_code            VARCHAR(16) NOT NULL DEFAULT 'SIS_OLTP',
+    source_user_id                VARCHAR(64),
+    created_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER,
+    updated_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER,
+    PRIMARY KEY (term_code, crn, meeting_seq),
+    FOREIGN KEY (term_code, crn) REFERENCES sis_class_sections(term_code, crn)
+);
+
+-- -----------------------------------------------------------------------------
+-- 3.12 Campus Housing & Dining Meal Plans
+-- -----------------------------------------------------------------------------
+CREATE TABLE ref_residence_halls (
+    hall_code                     VARCHAR(12) PRIMARY KEY,
+    campus_code                   VARCHAR(8) NOT NULL REFERENCES ref_campuses(campus_code),
+    hall_name                     VARCHAR(80) NOT NULL,
+    hall_tier                     VARCHAR(16) NOT NULL CHECK (hall_tier IN ('TRADITIONAL', 'SUITE', 'APARTMENT')),
+    design_bed_capacity           INTEGER NOT NULL CHECK (design_bed_capacity > 0),
+    offline_maintenance_beds      INTEGER NOT NULL DEFAULT 0 CHECK (offline_maintenance_beds >= 0),
+    term_rate_usd                 NUMERIC(8, 2) NOT NULL CHECK (term_rate_usd >= 0),
+    year_built                    SMALLINT NOT NULL
+);
+
+CREATE TABLE sis_housing_assignments (
+    person_id                     BIGINT NOT NULL REFERENCES sis_person_identity(person_id),
+    career_id                     BIGINT NOT NULL REFERENCES sis_student_career(career_id),
+    term_code                     VARCHAR(6) NOT NULL REFERENCES ref_terms(term_code),
+    hall_code                     VARCHAR(12) NOT NULL REFERENCES ref_residence_halls(hall_code),
+    room_occupancy_type           VARCHAR(12) NOT NULL CHECK (room_occupancy_type IN ('SINGLE', 'DOUBLE', 'SUITE')),
+    housing_status_code           VARCHAR(12) NOT NULL CHECK (housing_status_code IN ('ASSIGNED', 'CHECKED_IN', 'CANCELLED', 'MOVED_OUT')),
+    billed_housing_rate           NUMERIC(8, 2) NOT NULL CHECK (billed_housing_rate >= 0),
+    prorated_credit_usd           NUMERIC(8, 2) NOT NULL DEFAULT 0.00 CHECK (prorated_credit_usd >= 0),
+    move_in_date                  DATE,
+    move_out_date                 DATE,
+    source_system_code            VARCHAR(16) NOT NULL DEFAULT 'HOUSING_SYS',
+    source_user_id                VARCHAR(64),
+    created_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER,
+    updated_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER,
+    PRIMARY KEY (person_id, career_id, term_code)
+);
+
+CREATE TABLE sis_meal_plan_assignments (
+    person_id                     BIGINT NOT NULL REFERENCES sis_person_identity(person_id),
+    term_code                     VARCHAR(6) NOT NULL REFERENCES ref_terms(term_code),
+    meal_plan_code                VARCHAR(16) NOT NULL CHECK (meal_plan_code IN ('UNLIM_PLUS', 'BLOCK_150', 'COMMUTER_50')),
+    billed_meal_rate              NUMERIC(8, 2) NOT NULL CHECK (billed_meal_rate >= 0),
+    plan_status_code              VARCHAR(12) NOT NULL DEFAULT 'ACTIVE',
+    source_system_code            VARCHAR(16) NOT NULL DEFAULT 'HOUSING_SYS',
+    source_user_id                VARCHAR(64),
+    created_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER,
+    updated_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER,
+    PRIMARY KEY (person_id, term_code)
+);
+
+-- -----------------------------------------------------------------------------
+-- 3.13 Alumni Advancement (VSE) & NACE First-Destination Outcomes
+-- -----------------------------------------------------------------------------
+CREATE TABLE adv_constituents (
+    constituent_id                BIGSERIAL PRIMARY KEY,
+    person_id                     BIGINT REFERENCES sis_person_identity(person_id),
+    constituent_type_code         VARCHAR(12) NOT NULL CHECK (constituent_type_code IN ('ALUMNI', 'PARENT', 'FRIEND', 'FOUNDATION')),
+    first_degree_year             SMALLINT,
+    primary_college_code          VARCHAR(6),
+    is_living                     BOOLEAN NOT NULL DEFAULT TRUE,
+    is_degree_holder              BOOLEAN NOT NULL DEFAULT TRUE,
+    is_solicitable                BOOLEAN NOT NULL DEFAULT TRUE,
+    lifetime_giving_usd           NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    wealth_rating_tier            VARCHAR(8),
+    source_system_code            VARCHAR(16) NOT NULL DEFAULT 'ADVANCE_CRM',
+    source_user_id                VARCHAR(64),
+    created_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER,
+    updated_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER
+);
+
+CREATE TABLE adv_gifts_pledges (
+    gift_id                       BIGSERIAL PRIMARY KEY,
+    constituent_id                BIGINT NOT NULL REFERENCES adv_constituents(constituent_id),
+    fiscal_year                   SMALLINT NOT NULL,
+    gift_date                     DATE NOT NULL,
+    gift_type_code                VARCHAR(16) NOT NULL CHECK (gift_type_code IN ('OUTRIGHT', 'PLEDGE_PAYMENT', 'PLANNED', 'MATCHING')),
+    designation_purpose           VARCHAR(20) NOT NULL CHECK (designation_purpose IN (
+        'ANNUAL_FUND', 'SCHOLARSHIP_ENDOW', 'CAPITAL', 'FACULTY_CHAIR', 'ATHLETICS'
+    )),
+    fund_restriction_type         VARCHAR(20) NOT NULL CHECK (fund_restriction_type IN (
+        'UNRESTRICTED', 'RESTRICTED_ENDOW', 'RESTRICTED_CURRENT'
+    )),
+    is_hard_credit                BOOLEAN NOT NULL DEFAULT TRUE,
+    pledge_commitment_usd         NUMERIC(12, 2) NOT NULL DEFAULT 0.00 CHECK (pledge_commitment_usd >= 0),
+    amount_usd                    NUMERIC(12, 2) NOT NULL CHECK (amount_usd > 0),
+    source_system_code            VARCHAR(16) NOT NULL DEFAULT 'ADVANCE_CRM',
+    source_user_id                VARCHAR(64),
+    created_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER,
+    updated_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER
+);
+
+CREATE TABLE adv_alumni_outcomes (
+    person_id                     BIGINT NOT NULL REFERENCES sis_person_identity(person_id),
+    career_id                     BIGINT NOT NULL REFERENCES sis_student_career(career_id),
+    award_term_code               VARCHAR(6) NOT NULL REFERENCES ref_terms(term_code),
+    survey_window_months          SMALLINT NOT NULL DEFAULT 6,
+    outcome_status_code           VARCHAR(16) NOT NULL CHECK (outcome_status_code IN (
+        'EMPLOYED_FT', 'EMPLOYED_PT', 'GRAD_SCHOOL', 'MILITARY', 'VOLUNTEER', 'SEEKING', 'NOT_SEEKING'
+    )),
+    is_in_field_employment        BOOLEAN,
+    employer_industry_naics       VARCHAR(6),
+    annual_starting_salary_usd    NUMERIC(10, 2) CHECK (annual_starting_salary_usd IS NULL OR annual_starting_salary_usd >= 0),
+    continuing_ed_institution     VARCHAR(100),
+    knowledge_rate_source         VARCHAR(16) NOT NULL DEFAULT 'SURVEY'
+        CHECK (knowledge_rate_source IN ('SURVEY', 'LINKEDIN_NSC', 'CAREER_SVC')),
+    source_system_code            VARCHAR(16) NOT NULL DEFAULT 'CAREER_OUT',
+    source_user_id                VARCHAR(64),
+    created_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER,
+    updated_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_by                    VARCHAR(64) NOT NULL DEFAULT SESSION_USER,
+    PRIMARY KEY (person_id, career_id, award_term_code)
+);
+
+-- -----------------------------------------------------------------------------
 -- 4. Attach Automatic Audit Triggers (created_at, updated_at, updated_by)
 -- -----------------------------------------------------------------------------
 CREATE TRIGGER trg_person_audit BEFORE INSERT OR UPDATE ON sis_person_identity
@@ -813,6 +1306,36 @@ CREATE TRIGGER trg_comp_audit BEFORE INSERT OR UPDATE ON sis_degree_completions
 CREATE TRIGGER trg_fac_audit BEFORE INSERT OR UPDATE ON sis_faculty_appointments
     FOR EACH ROW EXECUTE FUNCTION set_audit_columns();
 CREATE TRIGGER trg_trns_audit BEFORE INSERT OR UPDATE ON sis_transfer_credits
+    FOR EACH ROW EXECUTE FUNCTION set_audit_columns();
+CREATE TRIGGER trg_sec_inst_audit BEFORE INSERT OR UPDATE ON sis_section_instructors
+    FOR EACH ROW EXECUTE FUNCTION set_audit_columns();
+CREATE TRIGGER trg_cohorts_audit BEFORE INSERT OR UPDATE ON sis_student_cohorts
+    FOR EACH ROW EXECUTE FUNCTION set_audit_columns();
+CREATE TRIGGER trg_holds_audit BEFORE INSERT OR UPDATE ON sis_student_holds
+    FOR EACH ROW EXECUTE FUNCTION set_audit_columns();
+CREATE TRIGGER trg_advisors_audit BEFORE INSERT OR UPDATE ON sis_advisor_assignments
+    FOR EACH ROW EXECUTE FUNCTION set_audit_columns();
+CREATE TRIGGER trg_tests_audit BEFORE INSERT OR UPDATE ON sis_student_test_scores
+    FOR EACH ROW EXECUTE FUNCTION set_audit_columns();
+CREATE TRIGGER trg_priored_audit BEFORE INSERT OR UPDATE ON sis_student_prior_education
+    FOR EACH ROW EXECUTE FUNCTION set_audit_columns();
+CREATE TRIGGER trg_charges_audit BEFORE INSERT OR UPDATE ON sis_student_charges
+    FOR EACH ROW EXECUTE FUNCTION set_audit_columns();
+CREATE TRIGGER trg_payments_audit BEFORE INSERT OR UPDATE ON sis_student_payments
+    FOR EACH ROW EXECUTE FUNCTION set_audit_columns();
+CREATE TRIGGER trg_gl_audit BEFORE INSERT OR UPDATE ON gl_finance_transactions
+    FOR EACH ROW EXECUTE FUNCTION set_audit_columns();
+CREATE TRIGGER trg_meetings_audit BEFORE INSERT OR UPDATE ON sis_section_meetings
+    FOR EACH ROW EXECUTE FUNCTION set_audit_columns();
+CREATE TRIGGER trg_housing_audit BEFORE INSERT OR UPDATE ON sis_housing_assignments
+    FOR EACH ROW EXECUTE FUNCTION set_audit_columns();
+CREATE TRIGGER trg_meal_audit BEFORE INSERT OR UPDATE ON sis_meal_plan_assignments
+    FOR EACH ROW EXECUTE FUNCTION set_audit_columns();
+CREATE TRIGGER trg_constit_audit BEFORE INSERT OR UPDATE ON adv_constituents
+    FOR EACH ROW EXECUTE FUNCTION set_audit_columns();
+CREATE TRIGGER trg_gifts_audit BEFORE INSERT OR UPDATE ON adv_gifts_pledges
+    FOR EACH ROW EXECUTE FUNCTION set_audit_columns();
+CREATE TRIGGER trg_outcomes_audit BEFORE INSERT OR UPDATE ON adv_alumni_outcomes
     FOR EACH ROW EXECUTE FUNCTION set_audit_columns();
 -- -----------------------------------------------------------------------------
 -- 5. Standard Reference-Joined Views (_vw suffix, zero-gap 3NF projections)

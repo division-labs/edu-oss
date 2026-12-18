@@ -1,0 +1,34 @@
+version: 2
+
+sources:
+  - name: raw_peoplesoft
+    schema: "{{ env_var('DBT_RAW_PEOPLESOFT_SCHEMA', 'raw_peoplesoft') }}"
+    tables:
+      - name: ps_person_name
+      - name: ps_personal_data
+      - name: ps_ethnicity_dtl
+      - name: ps_acad_prog
+      - name: ps_acad_plan
+      - name: ps_stdnt_car_term
+      - name: ps_crse_catalog
+      - name: ps_class_tbl
+      - name: ps_stdnt_enrl
+      - name: ps_term_tbl
+      - name: ps_grade_tbl
+      - name: ps_acad_degr
+      - name: ps_stdnt_awards
+      - name: ps_item_type_fa
+      - name: ps_adm_appl_data
+      - name: ps_instr_assign
+      - name: ps_job
+      - name: ps_trns_crse_sch
+      - name: ps_stdnt_cohort
+      - name: ps_srvc_ind_data
+      - name: ps_stdnt_advr_hist
+      - name: ps_stdnt_test_comp
+      - name: ps_ext_acad_data
+      - name: ps_item_type_tbl
+      - name: ps_item_sf
+      - name: ps_payment_tbl
+      - name: ps_facility_tbl
+      - name: ps_class_mtg_pat

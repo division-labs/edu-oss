@@ -4,6 +4,7 @@
 import json
 import os
 import runpy
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from dagster import (
     DefaultSensorStatus,
     Definitions,
     RunFailureSensorContext,
+    RunRequest,
     ScheduleDefinition,
     SkipReason,
     asset,
@@ -28,8 +30,12 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-DBT_PROJECT_DIR = Path(__file__).resolve().parent.parent / "university_analytics"
+ELT_ROOT = Path(__file__).resolve().parent.parent
+if str(ELT_ROOT) not in sys.path:
+    sys.path.insert(0, str(ELT_ROOT))
+
+REPO_ROOT = ELT_ROOT.parent
+DBT_PROJECT_DIR = ELT_ROOT / "university_analytics"
 dbt_project = DbtProject(project_dir=DBT_PROJECT_DIR)
 
 
@@ -40,21 +46,34 @@ def _duckdb_path() -> Path:
 
 @asset(group_name="bronze_ingestion")
 def sis_and_external_bronze(context: AssetExecutionContext) -> str:
-    """Run dlt Postgres SIS + external Slate/Common App/Canvas/NSC Bronze extractors."""
-    from ingestion.dlt_external_sources import run_external_bronze
-    from ingestion.dlt_sis_bronze import run_sis_bronze
+    """Route Bronze ingestion across synthetic reference extractors and campus ERP connectors."""
+    from ingestion.connectors.router import load_connector_config, route_bronze_ingestion
 
-    run_sis_bronze()
-    run_external_bronze()
-    context.log.info("Loaded raw_sis and raw_external into DuckDB Bronze.")
-    return "bronze_loaded"
+    cfg = load_connector_config()
+    result = route_bronze_ingestion(cfg, logger=context.log)
+    context.log.info(
+        f"Loaded Bronze schema '{result.raw_schema}' "
+        f"(mode={result.source_mode}, erp={result.source_erp}, "
+        f"target={result.ingestion_target}, tier={result.ingestion_tier})."
+    )
+    return result.as_asset_value()
 
 
 @dbt_assets(manifest=dbt_project.manifest_path)
 def university_analytics_dbt_assets(
     context: AssetExecutionContext, dbt: DbtCliResource
 ) -> object:
-    yield from dbt.cli(["build"], context=context).stream()
+    from ingestion.bronze_contract_gate import validate_bronze_schema_contract
+    from ingestion.connectors.router import build_dbt_cli_args, load_connector_config
+
+    cfg = load_connector_config()
+    report = validate_bronze_schema_contract(cfg)
+    context.log.info(
+        f"Bronze schema contract gate passed ({report.checked_tables} tables, "
+        f"{report.checked_columns} columns)."
+    )
+    cli_args = build_dbt_cli_args(cfg)
+    yield from dbt.cli(cli_args, context=context).stream()
 
 
 @asset(
@@ -228,6 +247,15 @@ full_elt_job = define_asset_job(
     selection=AssetSelection.all() - AssetSelection.assets(quarterly_compliance_audit_report),
 )
 
+intraday_bi_refresh_job = define_asset_job(
+    name="eduoss_intraday_bi_refresh_job",
+    selection=AssetSelection.assets(
+        sis_and_external_bronze,
+        university_analytics_dbt_assets,
+        bi_duckdb_snapshot,
+    ),
+)
+
 quarterly_compliance_job = define_asset_job(
     name="eduoss_quarterly_compliance_job",
     selection=AssetSelection.assets(quarterly_compliance_audit_report),
@@ -241,6 +269,17 @@ daily_elt_schedule = ScheduleDefinition(
     cron_schedule="30 3 * * *",
     execution_timezone="America/New_York",
     default_status=DefaultScheduleStatus.RUNNING,
+)
+
+# Optional Add-Drop / Census-week intra-day delta schedule (disabled by default; enable in
+# Dagster UI during peak census weeks; refreshes Bronze -> dbt -> BI snapshot only and
+# automatically defers during EDUOSS_PEAK_BLACKOUT_WINDOWS).
+intraday_census_tier1_delta_schedule = ScheduleDefinition(
+    name="intraday_census_tier1_delta_schedule",
+    job=intraday_bi_refresh_job,
+    cron_schedule="0 8,12,16,20 * * 1-5",
+    execution_timezone="America/New_York",
+    default_status=DefaultScheduleStatus.STOPPED,
 )
 
 # Monthly external cohort pull aligned to NSC StudentTracker 3.0 batch cadence.
@@ -315,30 +354,76 @@ def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
         context.log.warning(f"Frappe failure ticket skipped ({exc}).")
 
 
-@sensor(job=full_elt_job)
-def academic_calendar_milestone_sensor():
-    """Trigger snapshot & reporting builds when today matches a career census/EOT milestone."""
-    duckdb_path = _duckdb_path()
+def evaluate_calendar_milestones(
+    duckdb_path: Path,
+    target_date: str | None = None,
+) -> list[RunRequest] | SkipReason:
+    """Inspect `dim_academic_calendar` for census/midterm/EOT milestones and build RunRequests."""
     if not duckdb_path.exists():
         return SkipReason("Lakehouse DuckDB not initialized yet.")
     con = duckdb.connect(str(duckdb_path), read_only=True)
     try:
-        hits = con.execute(
-            """
-            SELECT career_code, term_code
-            FROM main_gold.dim_academic_calendar
-            WHERE calendar_date = CURRENT_DATE AND is_census_day IS TRUE;
-            """
-        ).fetchall()
+        if target_date is not None:
+            hits = con.execute(
+                """
+                SELECT career_code, term_code, is_census_day, is_midterm_day, is_eot_day,
+                       CAST(calendar_date AS VARCHAR) AS milestone_date
+                FROM main_gold.dim_academic_calendar
+                WHERE calendar_date = CAST(? AS DATE)
+                  AND (is_census_day IS TRUE OR is_midterm_day IS TRUE OR is_eot_day IS TRUE)
+                ORDER BY term_code, career_code;
+                """,
+                [target_date],
+            ).fetchall()
+        else:
+            hits = con.execute(
+                """
+                SELECT career_code, term_code, is_census_day, is_midterm_day, is_eot_day,
+                       CAST(calendar_date AS VARCHAR) AS milestone_date
+                FROM main_gold.dim_academic_calendar
+                WHERE calendar_date = CURRENT_DATE
+                  AND (is_census_day IS TRUE OR is_midterm_day IS TRUE OR is_eot_day IS TRUE)
+                ORDER BY term_code, career_code;
+                """
+            ).fetchall()
     finally:
         con.close()
+
     if not hits:
-        return SkipReason("No career census milestone scheduled for today.")
-    return SkipReason(f"Detected census milestone for: {hits}")
+        return SkipReason("No career census, midterm, or EOT milestone scheduled for today.")
+
+    grouped: dict[tuple[str, str, str], list[str]] = {}
+    for career_code, term_code, is_census, is_midterm, is_eot, m_date in hits:
+        for flag, m_type in ((is_census, "census"), (is_midterm, "midterm"), (is_eot, "eot")):
+            if flag:
+                grouped.setdefault((m_type, str(term_code), str(m_date)), []).append(str(career_code))
+
+    requests_out: list[RunRequest] = []
+    for (m_type, term_code, m_date), careers in sorted(grouped.items()):
+        careers_csv = ",".join(sorted(set(careers)))
+        requests_out.append(
+            RunRequest(
+                run_key=f"milestone:{m_type}:{term_code}:{m_date}",
+                tags={
+                    "eduoss/milestone": m_type,
+                    "eduoss/snapshot_type": m_type,
+                    "eduoss/term_code": term_code,
+                    "eduoss/careers": careers_csv,
+                    "eduoss/milestone_date": m_date,
+                },
+            )
+        )
+    return requests_out
+
+
+@sensor(job=full_elt_job)
+def academic_calendar_milestone_sensor() -> list[RunRequest] | SkipReason:
+    """Trigger snapshot & reporting builds when today matches a career census/midterm/EOT milestone."""
+    return evaluate_calendar_milestones(_duckdb_path())
 
 
 @sensor(minimum_interval_seconds=3600)
-def frappe_quarantine_triage_sensor():
+def frappe_quarantine_triage_sensor() -> SkipReason:
     """Auto-open Frappe Helpdesk steward tickets if dbt quarantine_* tables contain rows."""
     duckdb_path = _duckdb_path()
     if not duckdb_path.exists():
@@ -404,8 +489,13 @@ defs = Definitions(
         phase6_statutory_and_sem_exports,
         quarterly_compliance_audit_report,
     ],
-    jobs=[full_elt_job, quarterly_compliance_job],
-    schedules=[daily_elt_schedule, monthly_nsc_cohort_schedule, quarterly_compliance_schedule],
+    jobs=[full_elt_job, intraday_bi_refresh_job, quarterly_compliance_job],
+    schedules=[
+        daily_elt_schedule,
+        intraday_census_tier1_delta_schedule,
+        monthly_nsc_cohort_schedule,
+        quarterly_compliance_schedule,
+    ],
     sensors=[academic_calendar_milestone_sensor, elt_failure_alert_sensor, frappe_quarantine_triage_sensor],
     resources={"dbt": DbtCliResource(project_dir=os.fspath(DBT_PROJECT_DIR), dbt_executable=_DBT_EXECUTABLE)},
 )

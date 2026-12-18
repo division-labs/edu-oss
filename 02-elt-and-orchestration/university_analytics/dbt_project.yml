@@ -15,8 +15,31 @@ clean-targets:
   - "target"
   - "dbt_packages"
 
+vars:
+  source_mode: synthetic
+  source_erp: synthetic
+  ingestion_target: lakehouse
+  ingestion_tier: 3
+
 models:
   university_analytics:
+    adapters:
+      +materialized: view
+      banner:
+        +enabled: "{{ var('source_mode', 'synthetic') == 'campus' and var('source_erp', '') == 'banner' }}"
+        +schema: raw_banner_adapter
+      peoplesoft:
+        +enabled: "{{ var('source_mode', 'synthetic') == 'campus' and var('source_erp', '') == 'peoplesoft' }}"
+        +schema: raw_peoplesoft_adapter
+      jenzabar:
+        +enabled: "{{ var('source_mode', 'synthetic') == 'campus' and var('source_erp', '') == 'jenzabar' }}"
+        +schema: raw_jenzabar_adapter
+      csv:
+        +enabled: "{{ var('source_mode', 'synthetic') == 'campus' and var('source_erp', '') == 'csv' }}"
+        +schema: raw_csv_adapter
+      ethos:
+        +enabled: "{{ var('source_mode', 'synthetic') == 'campus' and var('source_erp', '') == 'ethos' }}"
+        +schema: raw_ethos_adapter
     staging:
       +materialized: view
       +schema: silver_staging
@@ -49,3 +72,36 @@ seeds:
       +column_types:
         effective_from_term: varchar(6)
         effective_to_term: varchar(6)
+    seed_fte_rules:
+      +column_types:
+        fte_methodology_code: varchar(24)
+        career_code: varchar(4)
+        calendar_system: varchar(12)
+        basis_type: varchar(24)
+    seed_campuses:
+      +column_types:
+        campus_code: varchar(8)
+        institution_code: varchar(12)
+        ipeds_unitid: varchar(6)
+        opeid: varchar(8)
+        state_campus_code: varchar(12)
+    seed_term_calendar_overrides:
+      +column_types:
+        term_code: varchar(6)
+        career_code: varchar(4)
+        census_date: date
+        midterm_date: date
+        fulltime_credit_threshold: numeric(4, 2)
+        parttime_headcount_factor: numeric(8, 6)
+        credit_divisor: numeric(5, 2)
+    seed_act_sat_concordance:
+      +column_types:
+        act_composite: smallint
+        sat_concorded_composite: smallint
+        sat_range_low: smallint
+        sat_range_high: smallint
+    seed_charge_codes:
+      +column_types:
+        charge_code: varchar(16)
+        charge_category: varchar(16)
+        gl_account_code: varchar(16)

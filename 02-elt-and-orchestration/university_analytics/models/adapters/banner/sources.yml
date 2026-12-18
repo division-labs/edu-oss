@@ -1,0 +1,41 @@
+version: 2
+
+sources:
+  - name: raw_banner
+    schema: "{{ env_var('DBT_RAW_BANNER_SCHEMA', 'raw_banner') }}"
+    tables:
+      - name: spriden
+      - name: spbpers
+      - name: gorprac
+      - name: sgbstdn
+      - name: sorlcur
+      - name: sorlfos
+      - name: scbcrse
+      - name: ssbsect
+      - name: sfrstcr
+      - name: stvterm
+      - name: stvrsts
+      - name: stvests
+      - name: shrgrde
+      - name: shrdgmr
+      - name: rprawrd
+      - name: rfrbase
+      - name: saradap
+      - name: sibinst
+      - name: sirasgn
+      - name: shrtrce
+      - name: sgrchrt
+      - name: sprhold
+      - name: sgradvr
+      - name: sortest
+      - name: sorhsch
+      - name: tbbdetc
+      - name: tbraccd
+      - name: fgbtrnh
+      - name: slbbldg
+      - name: slbrdef
+      - name: ssrmeet
+      - name: slrrasg
+      - name: slrmasg
+      - name: apbcons
+      - name: agbgift

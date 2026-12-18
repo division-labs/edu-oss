@@ -14,11 +14,16 @@
 
 ### Downstream ERP Boundary, Optional Postgres ODS Mirror & R2 Translation (`M0.2.3`)
 
-`edu-oss` sits strictly **downstream** of campus Systems of Record (Server 1 ERPs are never replaced; our local PostgreSQL 16 + `load_synthetic_sis.py` is only a $0 simulator for `SOURCE_MODE=synthetic`). In production (`SOURCE_MODE=campus`), `dlt` lands an institution's upstream vendor tables/API feeds verbatim into `raw_<erp>.*` (either directly to DuckDB/MinIO via `INGESTION_TARGET=lakehouse`, or into an IR-scoped PostgreSQL ODS mirror via `INGESTION_TARGET=postgres_ods` for vendor-outage read continuity and RLS), and **dbt SQL Anti-Corruption adapter views** (`models/adapters/<erp>/`) translate them into the extensible baseline `raw_sis` / `raw_external` staging interface (`models/staging/sources.yml`):
+`edu-oss` sits strictly **downstream** of campus Systems of Record (Server 1 ERPs are never replaced; our local PostgreSQL 16 + `load_synthetic_sis.py` is only a $0 simulator for `SOURCE_MODE=synthetic`). In production (`SOURCE_MODE=campus`), `dlt` lands an institution's upstream vendor tables/API feeds verbatim into `raw_<erp>.*` (either directly to DuckDB/MinIO via `INGESTION_TARGET=lakehouse`, or into an IR-scoped PostgreSQL ODS mirror via `INGESTION_TARGET=postgres_ods` for vendor-outage read continuity and RLS), and **dbt SQL Anti-Corruption adapter views** (`models/adapters/<erp>/`) translate them into the extensible baseline `raw_sis` / `raw_external` staging interface (`models/staging/sources.yml`).
+
+**PostgreSQL ODS Cadence, Source Protection & Change Tracking (`init_postgres_ods.sql`):**
+- **Source Protection:** Target a read-only ERP standby replica using sequential pacing (`CAMPUS_SQL_WORKERS=1`, `CAMPUS_SQL_CHUNK_SIZE=10000`) on an overnight batch (`01:00–03:30 AM` before Dagster's `03:30 AM` ELT schedule), with optional Add-Drop/Census-week Tier-1 intra-day deltas automatically skipped during `EDUOSS_PEAK_BLACKOUT_WINDOWS`.
+- **Change Tracking:** Keep `raw_<erp>.*` as a single-row-per-key `merge` mirror so dbt ERP adapters stay fanout-free, record pre-census inserts/updates/deletes inside `ods_audit.change_history` via PostgreSQL triggers (zero source ERP load), run weekly PK-only soft-delete reconciliation, and propagate only new `_dlt_load_id` batches into Server 2 DuckDB (`sync_postgres_ods_to_duckdb`).
+- **IT vs. IR Purview:** `central_it_dba` owns host, TLS, backups, `pgaudit`, and ERP replica connectivity; `role_ir_ods_owner` owns `raw_<erp>`, `ods_audit`, `ods_conformed`, `dlt` watermarks, and DuckDB promotion; `role_ods_reader` reads strictly `ods_conformed` via PgBouncer + RLS.
 
 | Upstream Campus System | API Coverage? | Standard `dlt` Protocol & Translation Path | No-Seed Production Tier |
 | :--- | :--- | :--- | :--- |
-| **Ellucian Banner & Colleague** | Yes via **Ellucian Ethos EEDM** *(slow for 1M+ bulk history)* | `dlt` `rest_api` (**Ethos EEDM** — one adapter covers both ERPs) or `dlt` `sql_database` (`oracledb` / `pymssql`) → `models/adapters/{ethos,banner}/` | **Tier 1** (Core) → **Tier 2/3** |
+| **Ellucian Banner & Colleague** | Yes via **Ellucian Ethos EEDM** *(API-only parity; slower than `oracledb` for 1M+ bulk history)* | `dlt` `rest_api` (**`ethos.py`** — one EEDM adapter covers both ERPs) or `dlt` `sql_database` (`oracledb` / `pymssql`) → `models/adapters/{ethos,banner}/` | **Tier 1** (Core) → **Tier 2/3** |
 | **Oracle PeopleSoft Campus Solutions** | Transactional REST only *(not bulk)* | `dlt` `sql_database` (`oracledb` / `pymssql` on `PS_*` with native `EFFDT`/`EFFSEQ`) or PS Query CSV → `models/adapters/peoplesoft/` | **Tier 1** → **Tier 2/3** |
 | **Jenzabar One / EX** | Limited REST | `dlt` `sql_database` (`pymssql` on SQL Server) or CSV → `models/adapters/jenzabar/` | **Tier 1** → **Tier 2/3** |
 | **Workday Student & Populi** | **Yes — API-only** | `dlt` `rest_api` (RaaS JSON/CSV) / `filesystem` → `models/adapters/csv/` | **Tier 1** → **Tier 2/3** |
@@ -26,9 +31,19 @@
 | **NSC StudentTracker 3.0 & PowerFAIDS/COD** | Batch SFTP / SQL *(no bulk REST)* | `dlt` `filesystem` (SFTP/MinIO) or `sql_database` (`pymssql`) → `raw_external.*` / `sis_financial_aid_awards` | **Tier 3** |
 
 - **Progressive No-Seed Onboarding (`INGESTION_TIER=1|2|3`):**
-  - **Tier 1 (Minimum Viable Core):** Calendars (`ref_terms`, `ref_term_calendar`, `ref_campuses`, `xw_term_year`), institutional code-set crosswalks (`seeds/*.csv` or ERP lookup tables), and core student/enrollment entities (`sis_person_identity`, `sis_student_career`, `sis_student_term_record`, `sis_student_program_plan_stack`, `sis_course_catalog`, `sis_class_sections`, `sis_student_registrations`) — regardless of how many raw vendor tables feed them, this unlocks Census Headcount/SCH, Superset Tab 1, State SLDS, and IPEDS EF.
-  - **Tier 2 (Success, Completions & Faculty):** `sis_degree_completions`, `sis_transfer_credits`, `sis_faculty_appointments` — unlocks Retention/Grad Rates, Superset Tabs 2–3 & 5, and Accreditation.
-  - **Tier 3 (NTR, CRM, LMS & External Outcomes):** `ref_aid_fund_codes`, `sis_financial_aid_awards`, `sis_admissions_applications`, `crm_prospects_apps`, `canvas_enrollments`/`canvas_submissions`, `nsc_student_tracker` — unlocks Net Tuition Revenue, Admissions Funnel/CDS, LMS early-alert, and NSC outcomes. (Institutions can extend `sources.yml` with additional tables or extension columns as business needs grow.)
+  - **Tier 1 (Minimum Viable Core):** Calendars (`ref_terms`, `ref_term_calendar`, `ref_campuses`, `xw_term_year`), institutional code-set crosswalks (`seeds/*.csv` including `seed_fte_rules` & `seed_act_sat_concordance`), and core student/enrollment entities (`sis_person_identity`, `sis_student_career`, `sis_student_term_record`, `sis_student_program_plan_stack`, `sis_course_catalog`, `sis_class_sections`, `sis_student_registrations`) — unlocks Census Headcount/SCH, Parameterized FTE Reconciliation, Superset Tab 1, State SLDS, and IPEDS EF.
+  - **Tier 2 (Success, Completions & Faculty):** `sis_degree_completions`, `sis_transfer_credits`, `sis_faculty_appointments`, `sis_section_instructors`, `sis_student_cohorts`, `sis_student_holds`, `sis_advisor_assignments` — unlocks Retention/Grad Rates, Transfer Articulation, Faculty Workload/IPEDS HR, and Hold Persistence Risk.
+  - **Tier 3 (NTR/Bursar, Pre-College Testing, Space, Housing, LMS & Outcomes):** `ref_aid_fund_codes`, `sis_financial_aid_awards`, `sis_admissions_applications`, `sis_student_test_scores`, `sis_student_prior_education`, `sis_student_charges`, `sis_student_payments`, `gl_finance_transactions`, `ref_buildings`/`ref_rooms`/`sis_section_meetings`, `ref_residence_halls`/`sis_housing_assignments`/`sis_meal_plan_assignments`, `adv_constituents`/`adv_gifts_pledges`/`adv_alumni_outcomes`, plus `raw_external.*` (`crm_prospects_apps`, `canvas_*`, `nsc_student_tracker`) — unlocks Bursar-reconciled NTR, CDS C9/F1, IPEDS Finance, Classroom Space Utilization, Housing Auxiliary, CAE VSE, and NACE Career Outcomes.
+
+#### ERP Version & Sandbox Validation Status
+
+| Connector / Adapter | Target ERP Versions | Validation Basis |
+| :--- | :--- | :--- |
+| **Ellucian Ethos EEDM** (`ethos.py`, `models/adapters/ethos/`) | **Banner 9.x / Colleague 2.x–3.x** (EEDM `v1`–`v17`) | Endpoint paths, versioned `Accept` headers, and `@JsonProperty` fields verified from `ellucian-developer/integration-sdk-java-objects`; executed end-to-end against mocked HTTP payloads → `dlt` → DuckDB → `dbt run`. Not yet run against a live licensed campus Ethos tenant. |
+| **Ellucian Banner SQL** (`sql_sis.py`, `models/adapters/banner/`) | **Banner 8.x / 9.x** (Oracle) | Core Student/AR/Space columns (`SPRIDEN`, `SGBSTDN`, `SFRSTCR`, `TBBDETC`/`TBRACCD`, `SSRMEET_MON_DAY..FRI_DAY`, `SLBRDEF_TERM_CODE_EFF`) verified against public university Banner schemas (`HigherEd_Automation`, `plymouth-webapp`, `ipa-web`) and tested in SQLite → `dlt` → DuckDB → `dbt run`; remaining Tier 2–3 extensions verified via `sqlfluff` + `dbt parse` pending live Oracle Banner 9 testing. |
+| **Oracle PeopleSoft CS** (`sql_sis.py`, `models/adapters/peoplesoft/`) | **Campus Solutions 9.0 / 9.2** (Oracle) | Core `PS_*` and `PS_ITEM_TYPE_TBL`/`PS_ITEM_SF`/`PS_PAYMENT_TBL`/`PS_CLASS_MTG_PAT`/`PS_FACILITY_TBL` aligned with Oracle CS PeopleBooks and executed end-to-end in SQLite → `dlt` → DuckDB → `dbt run` through staging (`test_sql_sis_connectors.py`); awaiting live CS 9.2 DB validation. |
+| **Jenzabar One / EX** (`sql_sis.py`, `models/adapters/jenzabar/`) | **Jenzabar EX 7.x / One** (SQL Server) | Core `NAME_MASTER`, `BIOGRAPH_MASTER`, `ETHNIC_RACE_REPORT`, `STUD_TERM_SUM_DIV`, `STUDENT_CRS_HIST`, `ROOM_MASTER`, and `SECTION_SCHEDULES` executed end-to-end in SQLite → `dlt` → DuckDB → `dbt run` through staging (`test_sql_sis_connectors.py`); awaiting live SQL Server Jenzabar validation. |
+| **Canvas LMS, Technolutions Slate, NSC ST3, Workday/Populi CSV** | **Canvas REST v1**, **Slate Query**, **NSC ST3** | Tested against recorded JSON/CSV fixtures and mocked `sftp://` `SFTPCredentials` (`test_external_connectors.py`) matching published API/file schemas; awaiting live campus credentials. |
 
 ### Medallion Layer Mechanics, Schemas & Security Boundaries
 
@@ -46,27 +61,36 @@
 02-elt-and-orchestration/
 ├── README.md                                  # This guide & deliverable checklist
 ├── ingestion/
+│   ├── connectors/
+│   │   ├── router.py                          # SOURCE_MODE / SOURCE_ERP / INGESTION_TARGET / TIER + schema_contract router
+│   │   ├── ethos.py                           # Shared Ellucian Ethos EEDM REST connector (Banner & Colleague)
+│   │   ├── sql_sis.py                         # Incremental dlt sql_database connectors (Banner/PS/Jenzabar)
+│   │   ├── rest_external.py                   # Declarative dlt rest_api (Canvas, Slate, Workday RaaS/CSV)
+│   │   └── filesystem_external.py             # Declarative dlt filesystem (NSC ST3, PowerFAIDS/COD, SFTP/MinIO)
+│   ├── bronze_contract_gate.py                # Pre-dbt Bronze schema contract gate (table/column/tier assertions)
 │   ├── dlt_sis_bronze.py                      # Incremental/CDC Postgres SIS Bronze extractor
 │   ├── dlt_external_sources.py                # Slate/Common App, Canvas LMS & NSC StudentTracker extractors
 │   └── ai_workflow_notes.md                   # Notes on AI-assisted JSON normalizer & test scaffolding
 ├── university_analytics/                      # Unified dbt Core project (Phases 2 & 6) targeting Server 2 (DuckDB/Iceberg)
 │   ├── dbt_project.yml
 │   ├── macros/
-│   │   └── ferpa_suppression.sql              # Shared primary (n < 10) & secondary suppression macro
+│   │   ├── ferpa_suppression.sql              # Shared primary (n < 10) & secondary suppression macro
+│   │   └── sis_source.sql                     # Dynamic raw_sis vs. models/adapters/<erp>/ router
 │   ├── models/
-│   │   ├── staging/                           # 11 staging views (SIS, CRM, LMS, NSC)
-│   │   ├── intermediate/                      # Identity resolution, program-plan stack, cohort entry & term cohort
+│   │   ├── adapters/                          # Pure-SQL ERP adapters ({banner,ethos,peoplesoft,jenzabar,csv}/)
+│   │   ├── staging/                           # 1-to-1 staging views (SIS, Finance/Bursar, Space, Housing, CRM, LMS, NSC, Outcomes)
+│   │   ├── intermediate/                      # Identity resolution, program-plan stack, cohort entry, term cohort, test superscoring & FTE metrics
 │   │   ├── quarantine/                        # quarantine_unmapped_programs, quarantine_orphan_aid
 │   │   ├── marts/
-│   │   │   ├── ir/                            # Retention, bottlenecks, NTR, census control, survey frame/responses
-│   │   │   ├── federal/                       # Phase 6 IPEDS EF/GR, EF1 DCS upload & ACTS marts
-│   │   │   └── cds/                           # Phase 6 Common Data Set B & C mart
+│   │   │   ├── ir/                            # Retention, bottlenecks, NTR, FTE recon, faculty workload, space, housing, holds, VSE, outcomes
+│   │   │   ├── federal/                       # Phase 6 IPEDS EF/GR, HR, Finance, EF1 DCS upload & ACTS marts
+│   │   │   └── cds/                           # Phase 6 Common Data Set B, C (C9 test percentiles) & F1 mart
 │   │   └── semantic/                          # sem_enrollment_kpis governed semantic view
 │   ├── snapshots/
 │   │   ├── snp_student_term_snapshots.sql     # Term snapshots (snapshot_type = 'census' | 'midterm' | 'eot')
 │   │   └── snp_financial_aid_snapshots.sql    # Aid snapshots driven by reporting & IP business needs
-│   ├── seeds/                                 # 6 statutory/crosswalk CSVs
-│   └── tests/                                 # 7 singular SQL reconciliation & quality gates
+│   ├── seeds/                                 # Statutory, tuition, FTE rule, ACT/SAT concordance & crosswalk CSVs
+│   └── tests/                                 # Singular SQL reconciliation & quality gates
 └── orchestration/
     ├── definitions.py                         # 62 Dagster assets, schedules & Frappe/failure sensors
     └── metadata_drift_profiler.py             # Dynamic Iglewicz & Hoaglin MAD anomaly profiler
@@ -86,7 +110,7 @@
   - `models/intermediate/int_program_plan_stack_ranked.sql`: Resolves the long, effective-dated (`effdt`, `effseq`) program–plan stack per `career_id` at each snapshot cut (`'census'`, `'midterm'`, `'eot'`), joining effective-dated `seed_program_plan_crosswalk.csv` (mapping local `program_code`/`plan_code`/`subplan_code`/`campus_code` to 6-digit CIP, IPEDS award level, state program, HEGIS, accreditation, and primary SOC).
   - `snapshots/snp_student_term_snapshots.sql` & `snp_financial_aid_snapshots.sql`: Implements a **Two-Layer Snapshot & Restatement Architecture** — Layer 1 freezes point-in-time source inputs using SCD Type 2 effective dates (`dbt_valid_from`, `dbt_valid_to`) and effective-dated `ref_*`/`xw_*` tables (`effective_from_term`, `effective_to_term`); Layer 2 materializes immutable Gold snapshot partitions keyed by `(term_code, snapshot_type, snapshot_version)` (`'census'`, `'midterm'`, `'eot'`, and aid reporting cycles) with `is_official_filing`, `git_commit_sha`, and `invocation_id`. Routine post-EOT grade changes are captured via `amended_grade` (`NULL` until populated) without altering `'eot'` snapshots; `snapshot_version` increments **only** for formal institutional restatements (`is_restated`, `restatement_reason`).
   - `models/intermediate/int_cohort_entry.sql`, `int_student_term_cohort.sql` & `quarantine_*`: Strictly separates immutable **entering cohort attribution** (`cohort_term_code`, `entry_college_code`, `is_entry_pell_eligible`) from **term-level facts** (career-scoped current program/plan, 15/30/60/90 credit momentum, zero-credit lab deduplication, Title IV SAP 67%-pace / 2.0-GPA midterm early-warning flags, embedded-credential completion detection, and grading edge cases: `W` vs. `WF`, `I`, `P/NP` / `S/U`, course repeats/grade forgiveness, and dual-enrolled high schoolers), while routing unmapped program/plan/CIP/residency codes or orphan aid into a first-class `quarantine_*` schema instead of silently dropping rows.
-  - `models/marts/ir/` & `models/semantic/`: Materializes Gold tables (`dim_academic_calendar` gap-free `(calendar_date, career_code)` date spine, `fct_survey_frame` [eligibility, `stratum_code`, `exclusion_reason_code`, cooldowns] + `fct_survey_responses` [multi-wave `wave_seq`, `aapor_disposition_code`, `design_weight`, `poststrat_weight`], `mart_ipeds_retention.sql`, `mart_course_bottlenecks.sql`, `mart_net_tuition_aid.sql`, `mart_census_control_totals.sql`) with **dbt model contracts (`contract: {enforced: true}`)** and a governed semantic layer (**MetricFlow / Cube OSS / semantic views**) requiring `snapshot_type` (defaulting to `'census'`) and explicitly separating `headcount_by_student_campus` vs. `sch_by_class_campus` and `headcount_primary_plan` vs. `headcount_all_plans_duplicated`.
+  - `models/marts/ir/`, `models/marts/federal/`, `models/marts/cds/` & `models/semantic/`: Materializes Gold tables (`dim_academic_calendar` gap-free `(calendar_date, career_code)` date spine, `fct_survey_frame` + `fct_survey_responses`, `mart_ipeds_retention.sql`, `mart_course_bottlenecks.sql`, `mart_net_tuition_aid.sql`, `mart_census_control_totals.sql`, full IPEDS statutory & DCS upload marts, `mart_cgs_graduate_survey.sql`, `mart_nsf_sed_*`, `mart_usnews_ranking_extract.sql`, `mart_cupahr_faculty_survey.sql`, `mart_delaware_cost_study.sql`, `mart_sam_outcomes.sql`, and `mart_cds_*`) with **dbt model contracts (`contract: {enforced: true}`)** and a governed semantic layer (**MetricFlow / Cube OSS / semantic views**) requiring `snapshot_type` (defaulting to `'census'`) and explicitly separating `headcount_by_student_campus` vs. `sch_by_class_campus` and `headcount_primary_plan` vs. `headcount_all_plans_duplicated`.
   - `macros/ferpa_suppression.sql`: Reusable macro implementing primary (`n < 10`) and complementary (secondary) small-cell suppression.
 - [x] **Automated Data Quality & Reconciliation Gates:**
   - YAML schema tests (`unique`, `not_null`, `relationships`, `accepted_values`) + enforced Gold model contracts + `meta:` FERPA tags.

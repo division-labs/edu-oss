@@ -2,6 +2,46 @@
 
 All notable changes to **edu-oss** are documented in this file.
 
+## [0.2.0-rc.4] — 2026-12-18
+
+### Added & Changed — `M0.2.4` Backup, Disaster Recovery & Production Ops
+- **Encrypted Volume Backups & Non-Destructive Restore Drill (`#12`, `#13`):**
+  - Added `offen/docker-volume-backup` (pinned SHA256 digest) to `deploy/docker-compose.prod.yml` with `docker-volume-backup.stop-during-backup=true` labels on stateful DB/Dagster containers and GPG-encrypted archive uploads to MinIO (`lakehouse-backups`).
+  - Added `scripts/restore_drill.sh` (`make restore-drill`) restoring into isolated temporary Docker volumes & DuckDB workspaces, running `pg_isready`, `dbt build`, and `make smoke-test`, and emitting RPO/RTO JSON reports.
+- **Production-Safe Bootstrapping & Bounded EduAI Queue (`#14`, `#61`):**
+  - Guarded `bootstrap_superset.py`, `load_openmetadata_governance.py`, and `seed_frappe_helpdesk.py` with `EDUOSS_ENV=production` so demo users and synthetic tickets are skipped while roles, SLAs, KB articles, and Kanban/PM workflows remain idempotently provisioned.
+  - Replaced synchronous Ollama blocking in `04-bi-and-analytics/ai_assistant/web_app.py` with a bounded FIFO `queue.Queue` (`202 Accepted` / `429 Too Many Requests`) and role-scoped `GET /api/jobs/{job_id}` polling.
+- **Zero-SSH Web SQL Portals, Non-Superuser RBAC & Optional Browser IDE (`#62`, `#63`):**
+  - Added **WhoDB** (`clidey/whodb`, Apache-2.0, `:8085` / `/sql/`) for analyst self-service SQL & ER exploration and **Tabularis Web** (`deploy/tabularis.Dockerfile`, Apache-2.0, `:8978` TLS / `/dba/` `--profile dba`) for DBM/DBA SQL Notebooks, Visual `EXPLAIN`, and DDL across PostgreSQL and DuckDB (`deploy/tabularis-sync-duckdb.sh` generic `main`-schema view mirror).
+  - Hardened PostgreSQL/PgBouncer multi-user RBAC (`AUTH_QUERY`, `role_ir_analyst` `NOBYPASSRLS`, curated `ir_analyst` schema in `sql/rls_policies.sql` & `sql/analyst_rbac_roles.sql`), added `make vscode-setup` (`scripts/setup_vscode_workbench.py`) for dbt/SQLFluff/Ruff/Python + `~/.pgpass`, and added optional `codercom/code-server` (`--profile ide`, `deploy/code-server.Dockerfile`) behind Caddy + `oauth2-proxy` at `/ide/*`.
+  - Refreshed `README.md`, `docs/QUICKSTART.md`, `docs/WALKTHROUGH.md`, and `docs/edu-oss-playbook.html` / `edu-oss-playbook.pdf`.
+
+## [0.2.0-rc.3] — 2026-12-17
+
+### Added & Changed — `M0.2.3` Real-Source Campus Connectors, Expanded IR Universe & Statutory Reporting
+- **Campus Ingestion Router & Pluggable Connectors (`02-elt-and-orchestration/ingestion/connectors/`):**
+  - Added `SOURCE_MODE=synthetic|campus`, `SOURCE_ERP=banner|ethos|peoplesoft|jenzabar|csv`, `INGESTION_TARGET=lakehouse|postgres_ods`, and progressive `INGESTION_TIER=1|2|3` routing (`router.py`) with ERP peak-blackout deferral (`EDUOSS_PEAK_BLACKOUT_WINDOWS`), sequential pacing (`CAMPUS_SQL_WORKERS=1`), `ods_audit.change_history` trigger logging, IT/IR custody boundaries, and weekly PK soft-delete reconciliation (`#8`, `#72`, `#76`, `#77`).
+  - Built incremental `dlt` `sql_database` connectors (`sql_sis.py` for Banner 9, PeopleSoft CS 9.2, and Jenzabar One/EX), shared Ellucian Ethos EEDM REST (`ethos.py` for Banner & Colleague, `#59`, `#79`), Canvas/Slate/Workday RaaS REST (`rest_external.py`), and NSC StudentTracker 3.0 / PowerFAIDS filesystem/SFTP (`filesystem_external.py` with `SFTPCredentials`) plus pure-SQL dbt adapters under `models/adapters/{banner,ethos,peoplesoft,jenzabar,csv}/` (`#9`, `#10`, `#75`, `#78`).
+  - Enforced `dlt` `schema_contract` (`data_type: freeze` default), pre-dbt Bronze Schema Contract Gate (`bronze_contract_gate.py`, `make bronze-contract-check`), tier-scoped `build_dbt_cli_args()`, `make init-campus` progressive Tier 1–3 onboarding wizard (`scripts/init_campus.py`), Registrar-governed `seed_term_calendar_overrides.csv`, `academic_calendar_milestone_sensor` `RunRequest` triggers, `[campus]` extras in `pyproject.toml`, and offline 5-ERP mocked tests (`#11`, `#22`, `#82`).
+- **Expanded Higher-Ed IR Universe & Complete Statutory/Consortia Reporting:**
+  - Added parameterized FTE rules (`seed_fte_rules.csv`, `mart_fte_reconciliation`), official 2018 ACT/SAT concordance & test-optional superscoring (`seed_act_sat_concordance.csv`, `int_student_test_superscores`), Bursar-reconciled NTR (`seed_charge_codes.csv`), Faculty Workload & IPEDS HR, Space Utilization, Housing/Auxiliary, Transfer Mobility, Registration Holds, CAE VSE Advancement, and NACE Career Outcomes (`#80`).
+  - Added `seed_campuses.csv` (`UNITID` / `OPEID` crosswalk), doctoral/MS programs, complete IPEDS statutory marts (`IC`, `ADM`, `C`, `E12`, `EF` Parts A–G, `GR`/`GR200`/`OM`, `SFA`, `HR`, `Finance`, unified DCS batch upload), CGS/GRE, gated `L4_Restricted` NSF SED + `L2_Internal` summary, U.S. News, CUPA-HR, Delaware Cost Study, SAM, complete CDS Sections B–I (`mart_cds_full_extract`), and `export_reporting_packages.py` (`#81`).
+- **Lifecycle, OpenMetadata, Superset & CI Enhancements (Early `M0.2.4` & Docs Hygiene):**
+  - Added fast-resume `make start` / `make start-core` (`scripts/start_stack.py`), persistent OpenSearch & Superset volumes with auto-reindexing and RLS persona seeding, Ollama Gemma 4 fallback in EduAI, OpenMetadata column governance descriptions/profiler/column lineage, least-privilege CI `GITHUB_TOKEN` permissions, and Playbook/README sync (`#39`–`#48`, `#64`, `#66`–`#74`).
+
+## [0.2.0-rc.2] — 2026-12-15
+
+### Added & Changed — `M0.2.2` Zero-Trust Security, SSO & Perimeter Hardening
+- **Zero-Trust Ingress & OIDC Authentication:** Wired Caddy (`deploy/Caddyfile`) + `oauth2-proxy` reverse-proxy authentication in `deploy/docker-compose.prod.yml` stripping direct backend port exposure (`#6`, `#33`), added `pydantic` production env preflight (`scripts/validate_env.py`) and gated OIDC configurations for Superset, Frappe, and EduAI (`#7`, `#34`).
+- **BI & EduAI Guardrails:** Enforced `sqlglot` AST SQL validation (`eduai_engine.py`), dynamic `manifest.json` `L1_Public`/`L2_Internal` parity between Superset BI snapshots and EduAI (`#4`, `#5`, `#19`, `#31`, `#32`), and SHA-256 hash-chained `ai_query_audit.jsonl` rotation (`#37`).
+- **Least-Privilege Storage, DB TLS & Compliance Auditing:** Added scoped MinIO IAM service accounts (`bronze-writer`, `gold-reader`, `backup-writer`), Docker `_FILE` secrets, PostgreSQL/PgBouncer TLS & SCRAM `userlist.txt` helpers (`#20`, `#35`), and automated quarterly FERPA / `pg_roles` / `pgaudit` / Sandbox compliance audit reports (`scripts/compliance_audit_report.py`, `#21`, `#36`).
+
+## [0.2.0-rc.1] — 2026-12-15
+
+### Added & Changed — `M0.2.1` Unified Transportable Docker Runtime
+- **Containerized Stack & Images:** Built non-root `deploy/Dockerfile` (Dagster webserver/daemon + EduAI) and `deploy/superset.Dockerfile` (pre-baked `duckdb` + `duckdb-engine`) (`#1`, `#2`, `#25`, `#26`, `#30`).
+- **Unified Compose & Process Lifecycle:** Created `deploy/docker-compose.prod.yml` on shared `eduoss_internal` network with pinned SHA256 container digests, healthchecks, `:ro` BI mounts, unified `make prod-up` / `make stop` / `make down` / `make reset` (`scripts/stop_stack.py`), `make live-e2e` stage verification (`scripts/verify_stage_e2e.py`), and Trivy / `pip-audit` CI gates (`#3`, `#17`, `#18`, `#24`, `#27`, `#28`, `#30`).
+
 ## [0.1.0] — 2026-12-14
 
 ### Added — Complete 7-Phase Open-Source Higher-Ed Data & Analytics Platform

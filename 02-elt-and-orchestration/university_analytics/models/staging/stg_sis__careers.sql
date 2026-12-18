@@ -16,4 +16,4 @@ select
     created_by,
     updated_at,
     updated_by
-from {{ source('raw_sis', 'sis_student_career') }}
+from {{ sis_source('sis_student_career') }}
