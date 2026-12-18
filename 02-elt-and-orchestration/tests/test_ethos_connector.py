@@ -27,6 +27,7 @@ from ingestion.connectors import (
     get_ethos_resource_specs,
     reset_campus_connectors,
     route_bronze_ingestion,
+    run_ethos_connector,
 )
 
 
@@ -145,7 +146,7 @@ def test_ethos_connector_banner_colleague_parity_and_dbt_staging(
     dbt_bin = shutil.which("dbt", path=str(Path(sys.executable).parent)) or "dbt"
     vars_json = json.dumps({"source_mode": "campus", "source_erp": "ethos", "ingestion_tier": 3})
     seed_proc = subprocess.run(
-        [dbt_bin, "seed", "--profiles-dir", str(profiles_dir), "--select", "seed_charge_codes", "--vars", vars_json],
+        [dbt_bin, "seed", "--profiles-dir", str(profiles_dir), "--select", "seed_charge_codes", "seed_term_calendar_overrides", "--vars", vars_json],
         cwd=str(DBT_DIR),
         capture_output=True,
         text=True,
@@ -216,5 +217,69 @@ def test_ethos_connector_banner_colleague_parity_and_dbt_staging(
         assert con.execute("SELECT COUNT(*) FROM main_silver_staging.stg_space__section_meetings;").fetchone()[0] == 1
         assert con.execute("SELECT COUNT(*) FROM main_silver_staging.stg_housing__assignments;").fetchone()[0] == 1
         assert con.execute("SELECT COUNT(*) FROM main_silver_staging.stg_advancement__giving;").fetchone()[0] == 1
+    finally:
+        con.close()
+
+
+def test_ethos_offset_paginator_multi_page(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify OffsetPaginator fetches across multiple pages when total > ETHOS_PAGE_LIMIT."""
+    monkeypatch.setenv("DLT_DATA_DIR", str(tmp_path / "dlt_home"))
+    monkeypatch.setenv("ETHOS_PAGE_LIMIT", "1")
+    offsets_seen: list[str] = []
+    pages = [
+        [{"id": "p1", "code": "202510", "title": "Spring 2025", "startOn": "2025-01-13", "endOn": "2025-05-09", "category": {"type": "term"}}],
+        [{"id": "p2", "code": "202530", "title": "Fall 2025", "startOn": "2025-08-25", "endOn": "2025-12-12", "category": {"type": "term"}}],
+        [],
+    ]
+
+    class PagedHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            return None
+
+        def do_GET(self) -> None:
+            parsed = urlparse(self.path)
+            qs = parse_qs(parsed.query)
+            offset = int(qs.get("offset", ["0"])[0])
+            offsets_seen.append(str(offset))
+            payload = pages[offset] if offset < len(pages) else []
+            body = json.dumps(payload).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), PagedHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    duckdb_file = tmp_path / "ethos_paged.duckdb"
+    try:
+        cfg = ConnectorConfig(
+            source_mode="campus",
+            source_erp="ethos",
+            ingestion_target="lakehouse",
+            ingestion_tier=1,
+            duckdb_path=duckdb_file,
+        )
+        run_ethos_connector(
+            cfg,
+            base_url=f"http://127.0.0.1:{server.server_port}",
+            bearer_token="test-jwt",
+            configured_resources=["academic_periods"],
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert offsets_seen[:3] == ["0", "1", "2"]
+    con = duckdb.connect(str(duckdb_file), read_only=True)
+    try:
+        codes = [
+            r[0]
+            for r in con.execute("SELECT code FROM raw_ethos.academic_periods ORDER BY code;").fetchall()
+        ]
+        assert codes == ["202510", "202530"]
     finally:
         con.close()

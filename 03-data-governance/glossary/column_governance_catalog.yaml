@@ -1829,3 +1829,9 @@ columns:
   still_enrolled_inst_n_suppressed:
     description: "FERPA n < 10 suppressed count of non-completers still enrolled at this institution."
     glossary_terms: ["higher_ed_business_glossary.ipeds_comprehensive_statutory_suite"]
+  is_midterm_day:
+    description: "Boolean flag identifying official career midterm milestone dates in dim_academic_calendar."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]
+  is_eot_day:
+    description: "Boolean flag identifying official career end-of-term (EOT) milestone dates in dim_academic_calendar."
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]

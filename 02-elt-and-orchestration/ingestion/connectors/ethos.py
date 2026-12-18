@@ -767,13 +767,18 @@ def run_ethos_connector(
         page_limit=page_limit,
         configured_resources=configured_resources,
     )
+    from ingestion.connectors.router import resolve_dlt_schema_contract
+
     source = rest_api_source(rest_cfg, max_table_nesting=0)
     pipeline = dlt.pipeline(
         pipeline_name=f"campus_ethos_{config.ingestion_target}",
         destination=_resolve_destination(config),
         dataset_name="raw_ethos",
     )
-    load_info = pipeline.run(source)
+    load_info = pipeline.run(
+        source,
+        schema_contract=resolve_dlt_schema_contract(),
+    )
     loaded_tables = [s.table_name for s in active_specs]
     return {
         "tables": loaded_tables,
