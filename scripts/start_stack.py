@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import base64
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -25,7 +26,7 @@ PHASE_COMPOSE_SPECS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "phase1": (
         "01-oltp-olap-and-dba/docker-compose.yml",
         "phase1",
-        ("sis-postgres", "sis-pgbouncer", "minio"),
+        ("sis-postgres", "sis-pgbouncer", "minio", "whodb", "tabularis", "tabularis-tls"),
     ),
     "governance": (
         "03-data-governance/openmetadata/docker-compose.yml",
@@ -98,21 +99,52 @@ def _containers_exist(compose_path: Path, profile: str, services: tuple[str, ...
     return set(services).issubset(present)
 
 
-def start_compose_phase(phase: str, repo_root: Path = REPO_ROOT) -> None:
+def _detect_lan_ipv4() -> str | None:
+    """Best-effort detection of the host's primary non-loopback LAN IPv4 address."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("192.0.2.1", 80))
+            ip = sock.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                return ip
+    except OSError:
+        return None
+    return None
+
+
+def _tabularis_dev_env(env_map: dict[str, str]) -> dict[str, str]:
+    origins = ["https://127.0.0.1:8978", "https://localhost:8978"]
+    lan_ip = _detect_lan_ipv4()
+    if lan_ip:
+        origins.append(f"https://{lan_ip}:8978")
+    custom_origins = env_map.get("TABULARIS_ALLOWED_ORIGINS", "").strip()
+    if custom_origins:
+        for item in custom_origins.split(","):
+            cleaned = item.strip().rstrip("/")
+            if cleaned and cleaned not in origins:
+                origins.append(cleaned)
+    merged = os.environ.copy()
+    merged.setdefault("TABULARIS_PUBLIC_URL", origins[0])
+    merged["TABULARIS_ALLOWED_ORIGINS"] = ",".join(origins)
+    return merged
+
+
+def start_compose_phase(phase: str, repo_root: Path = REPO_ROOT, env: dict[str, str] | None = None) -> None:
     """Resume paused containers with `start`, or recreate over preserved volumes with `up -d`."""
     rel_file, profile, services = PHASE_COMPOSE_SPECS[phase]
     compose_path = repo_root / rel_file
     base = ["docker", "compose", "-f", str(compose_path), "--profile", profile]
     if _containers_exist(compose_path, profile, services):
         if phase == "governance":
-            subprocess.run([*base, "start", "openmetadata-mysql", "openmetadata-elasticsearch"], cwd=repo_root, check=True)
+            subprocess.run([*base, "start", "openmetadata-mysql", "openmetadata-elasticsearch"], cwd=repo_root, env=env, check=True)
             time.sleep(3)
-            subprocess.run([*base, "start", "openmetadata-server"], cwd=repo_root, check=True)
+            subprocess.run([*base, "start", "openmetadata-server"], cwd=repo_root, env=env, check=True)
             return
         if phase == "itsm":
             subprocess.run(
                 [*base, "start", "frappe-mariadb", "frappe-redis-cache", "frappe-redis-queue"],
                 cwd=repo_root,
+                env=env,
                 check=True,
             )
             time.sleep(3)
@@ -127,13 +159,14 @@ def start_compose_phase(phase: str, repo_root: Path = REPO_ROOT) -> None:
                     "frappe-frontend",
                 ],
                 cwd=repo_root,
+                env=env,
                 check=True,
             )
             return
         cmd = [*base, "start", *services]
     else:
         cmd = [*base, "up", "-d", *services]
-    subprocess.run(cmd, cwd=repo_root, check=True)
+    subprocess.run(cmd, cwd=repo_root, env=env, check=True)
 
 
 def wait_for_http(url: str, label: str, timeout_s: int = 90) -> None:
@@ -290,6 +323,101 @@ def ensure_superset_bootstrapped(
     return True
 
 
+def ensure_tabularis_provisioned(
+    env_map: dict[str, str],
+    tab_url: str = "https://127.0.0.1:8978",
+) -> bool:
+    """Idempotently seed EduOSS Postgres (DBA + PgBouncer) and DuckDB connections in Tabularis Web."""
+    web_pw = env_map.get("TABULARIS_WEB_PASSWORD", "EduossTabularisLocal2026!")
+    pg_db = env_map.get("SIS_POSTGRES_DB", "sis_oltp")
+    pg_admin_user = env_map.get("SIS_POSTGRES_USER", "sis_admin")
+    pg_admin_pw = env_map.get("SIS_POSTGRES_PASSWORD", "change_me_local_oltp")
+
+    specs = (
+        {
+            "name": "EduOSS OLTP — DBA Admin (Postgres Direct)",
+            "params": {
+                "driver": "postgresql",
+                "host": "sis-postgres",
+                "port": 5432,
+                "database": pg_db,
+                "username": pg_admin_user,
+                "password": pg_admin_pw,
+                "read_only": False,
+            },
+        },
+        {
+            "name": "EduOSS OLTP — IR Analyst (PgBouncer)",
+            "params": {
+                "driver": "postgresql",
+                "host": "sis-pgbouncer",
+                "port": 5432,
+                "database": pg_db,
+                "username": "ir_analyst_user",
+                "password": "test_analyst_pw",
+                "read_only": True,
+            },
+        },
+        {
+            "name": "EduOSS Gold/Semantic BI (DuckDB)",
+            "params": {
+                "driver": "duckdb",
+                "database": "/data/db/university_lakehouse_bi.duckdb",
+                "read_only": False,
+            },
+        },
+    )
+
+    try:
+        import urllib3
+
+        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+        base = tab_url.rstrip("/")
+        sess = requests.Session()
+        sess.verify = False
+        login = sess.post(
+            f"{base}/api/v1/auth/login",
+            data={"password": web_pw},
+            headers={"Origin": base},
+            timeout=10,
+        )
+        if not login.ok:
+            return False
+        sess_info = sess.get(f"{base}/api/v1/session", timeout=10)
+        if not sess_info.ok:
+            return False
+        csrf = sess_info.json().get("csrfToken")
+        if not csrf:
+            return False
+        rpc_hdrs = {"Origin": base, "x-tabularis-csrf": csrf}
+        existing_res = sess.post(
+            f"{base}/api/v1/rpc/get_connections_with_groups",
+            headers=rpc_hdrs,
+            timeout=10,
+        )
+        if not existing_res.ok:
+            return False
+        existing_names = {
+            c.get("name")
+            for c in existing_res.json().get("data", {}).get("connections", [])
+            if isinstance(c, dict)
+        }
+        for payload in specs:
+            if payload["name"] in existing_names:
+                continue
+            saved = sess.post(
+                f"{base}/api/v1/rpc/save_connection",
+                headers=rpc_hdrs,
+                json=payload,
+                timeout=10,
+            )
+            if not saved.ok:
+                return False
+        return True
+    except (requests.RequestException, ValueError):
+        return False
+
+
 def _build_host_env(env_map: dict[str, str], repo_root: Path = REPO_ROOT) -> dict[str, str]:
     merged = {**os.environ, **env_map}
     raw_dagster = merged.get("DAGSTER_HOME", "").strip()
@@ -361,10 +489,69 @@ def start_stack(mode: str = "full", repo_root: Path = REPO_ROOT) -> None:
         print("Started unified containerized stack (deploy/docker-compose.prod.yml).")
         return
 
-    print("==> Resuming Phase 1 (PostgreSQL 16 + PgBouncer + MinIO)...")
-    start_compose_phase("phase1", repo_root=repo_root)
+    print("==> Resuming Phase 1 (PostgreSQL 16 + PgBouncer + MinIO + WhoDB + Tabularis)...")
+    phase1_env = _tabularis_dev_env(env_map)
+    start_compose_phase("phase1", repo_root=repo_root, env=phase1_env)
+    subprocess.run(
+        [
+            "docker",
+            "compose",
+            "-f",
+            str(repo_root / PHASE_COMPOSE_SPECS["phase1"][0]),
+            "--profile",
+            "phase1",
+            "up",
+            "-d",
+            "tabularis",
+        ],
+        cwd=repo_root,
+        env=phase1_env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
     wait_for_postgres(env_map, timeout_s=60)
     wait_for_http("http://127.0.0.1:9000/minio/health/live", "MinIO", timeout_s=60)
+    subprocess.run(
+        [
+            "docker",
+            "exec",
+            "eduoss-whodb",
+            "sh",
+            "-c",
+            "mkdir -p /db && [ -f /ro-data/university_lakehouse_bi.duckdb ] && cp /ro-data/university_lakehouse_bi.duckdb /db/university_lakehouse_bi.duckdb || true",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    subprocess.run(
+        [
+            "docker",
+            "exec",
+            "eduoss-tabularis",
+            "/usr/local/bin/eduoss-sync-duckdb.sh",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    wait_for_http("http://127.0.0.1:8085/health", "WhoDB", timeout_s=45)
+    import urllib3
+
+    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+    deadline = time.time() + 60
+    while time.time() < deadline:
+        try:
+            if requests.get("https://127.0.0.1:8978/healthz", verify=False, timeout=3).status_code == 200:
+                break
+        except requests.RequestException:
+            pass
+        time.sleep(2)
+    else:
+        raise RuntimeError("Timed out waiting for Tabularis Web at https://127.0.0.1:8978/healthz")
+    if ensure_tabularis_provisioned(env_map):
+        print("    Provisioned Tabularis Web (PostgreSQL + PgBouncer + DuckDB).")
 
     if mode == "full":
         print("==> Resuming OpenMetadata (:8585), Apache Superset (:8088), and Frappe Helpdesk (:8089)...")
@@ -385,6 +572,8 @@ def start_stack(mode: str = "full", repo_root: Path = REPO_ROOT) -> None:
     pg_port = env_map.get("SIS_POSTGRES_PORT", "5432")
     print(f"\n✅ edu-oss resumed ({mode}) without re-seeding:")
     print(f"   - Postgres / PgBouncer : 127.0.0.1:{pg_port} / :6432")
+    print("   - WhoDB (Analyst SQL)  : http://127.0.0.1:8085")
+    print("   - Tabularis (DBM Web)  : https://127.0.0.1:8978")
     print("   - MinIO Console        : http://127.0.0.1:9001")
     print("   - Dagster UI           : http://127.0.0.1:3000")
     print("   - EduAI (Local Chat)   : http://127.0.0.1:8502")

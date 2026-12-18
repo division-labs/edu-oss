@@ -227,39 +227,39 @@ GitHub native **Blocked by / Blocking** links are wired directly on the issues b
 
 **Goal:** Close the remaining production readiness checklist item in [`01-oltp-olap-and-dba/ADR-001-Dual-Server-Lakehouse.md`](./01-oltp-olap-and-dba/ADR-001-Dual-Server-Lakehouse.md) with automated encrypted backups, verified restore drills, and idempotent production bootstrapping.
 
-### `M0.2.4-01` — Automated Encrypted Backups via `offen/docker-volume-backup` → MinIO
+### `M0.2.4-01` — Automated Encrypted Backups via `offen/docker-volume-backup` → MinIO *(Completed — [#12](https://github.com/division-labs/edu-oss/issues/12))*
 - **Labels:** `milestone:v0.2`, `area:ops-dr`, `priority:P1`, `enhancement`
 - **Scope:** Add `offen/docker-volume-backup` (`~25 MB`) to `deploy/docker-compose.prod.yml` with `docker-volume-backup.stop-during-backup=true` labels on stateful volumes (`sis-postgres`, `frappe-mariadb`, `openmetadata-mysql`, `.dagster`), GPG encryption, retention rotation, and S3 upload to a versioned `lakehouse-backups` bucket in MinIO (plus optional off-box S3/SSH target).
 - **Acceptance Criteria:**
   - Scheduled backups pause stateful DB containers cleanly, rotate old archives, and upload verifiable GPG-encrypted tarballs to `lakehouse-backups`.
 
-### `M0.2.4-02` — Automated Restore Drill & Smoke Verification (`scripts/restore_drill.sh`)
+### `M0.2.4-02` — Automated Restore Drill & Smoke Verification (`scripts/restore_drill.sh`) *(Completed — [#13](https://github.com/division-labs/edu-oss/issues/13))*
 - **Labels:** `milestone:v0.2`, `area:ops-dr`, `priority:P2`, `enhancement`
 - **Scope:** Script and document a non-destructive restore verification spinning up temporary volumes from the latest MinIO backup archive and running `pg_isready`, `dbt build`, and `make smoke-test`.
 - **Acceptance Criteria:**
   - Restore drill succeeds end-to-end and logs verified RPO/RTO metrics.
 
-### `M0.2.4-03` — Production-Safe Idempotent Governance & ITSM Bootstrapping
+### `M0.2.4-03` — Production-Safe Idempotent Governance & ITSM Bootstrapping *(Completed — [#14](https://github.com/division-labs/edu-oss/issues/14))*
 - **Labels:** `milestone:v0.2`, `area:ops-dr`, `priority:P2`, `enhancement`
 - **Scope:** Add `EDUOSS_ENV=production` guards to [`bootstrap_superset.py`](./04-bi-and-analytics/superset/bootstrap_superset.py), [`load_openmetadata_governance.py`](./03-data-governance/scripts/load_openmetadata_governance.py), and [`seed_frappe_helpdesk.py`](./05-service-delivery-and-pm/ticketing/seed_frappe_helpdesk.py) so synthetic demo tickets and local demo accounts are skipped in production while SLA tiers, ticket types, KB articles, and steward queues remain idempotently provisioned.
 - **Acceptance Criteria:**
   - Re-running bootstrap scripts with `EDUOSS_ENV=production` leaves real campus tickets and users untouched.
 
-### `M0.2.4-04` — Bounded FIFO EduAI Request Queue & Async Job Polling (`web_app.py`)
+### `M0.2.4-04` — Bounded FIFO EduAI Request Queue & Async Job Polling (`web_app.py`) *(Completed — [#61](https://github.com/division-labs/edu-oss/issues/61))*
 - **Labels:** `milestone:v0.2`, `area:ops-dr`, `priority:P2`, `enhancement`
 - **Scope:** Replace synchronous blocking Ollama calls in [`web_app.py`](./04-bi-and-analytics/ai_assistant/web_app.py) with an in-process bounded `queue.Queue` (`EDUOSS_AI_QUEUE_MAX`, default `25`) and worker pool (`EDUOSS_AI_MAX_WORKERS`, default `1`)—zero external message broker. `POST /api/ask` returns `202 Accepted` (`{job_id, status, position}`) or `429 Too Many Requests` when full, and `GET /api/jobs/{job_id}` returns role-scoped status (`Queued (#N)...` → `Generating SQL...` → completed rows) with TTL cleanup and graceful shutdown drain.
 - **Acceptance Criteria:**
   - Concurrent `POST /api/ask` requests execute in FIFO order without Ollama VRAM saturation, return `429` at queue capacity, and enforce caller role isolation on `GET /api/jobs/{job_id}`.
 
-### `M0.2.4-05` — Campus VDI / `Remote - SSH` Analyst Workspace & Multi-Analyst VS Code SQL Hardening
+### `M0.2.4-05` — WhoDB Analyst SQL Portal (`/sql/`), Tabularis Web DBM (`/dba/`) & Non-Superuser RBAC *(Completed — [#62](https://github.com/division-labs/edu-oss/issues/62))*
 - **Labels:** `milestone:v0.2`, `area:ops-dr`, `area:security-sso`, `priority:P2`, `enhancement`, `documentation`
-- **Scope:** Keep zero campus databases on personal laptops by standardizing on a campus-hosted workspace (Campus VPN + VDI/Remote Desktop jumpbox or VS Code `Remote - SSH` to an internal analytics VM). Update [`.vscode/settings.json`](./.vscode/settings.json) and add per-analyst non-superuser PostgreSQL RBAC templates over PgBouncer (`:6432` + TLS, replacing shared `sis_admin` defaults) alongside concurrent `READ_ONLY` access to `university_lakehouse_bi.duckdb` (`L1`/`L2`), and document the workflow in [`docs/QUICKSTART.md`](./docs/QUICKSTART.md) and [`docs/WALKTHROUGH.md`](./docs/WALKTHROUGH.md).
+- **Scope:** Add **WhoDB Community** (`clidey/whodb`, Apache-2.0, `:8085` / `/sql*`) for analyst data-grid exploration and **Tabularis Web** (`ghcr.io/tabularisdb/tabularis`, Apache-2.0, `:8978` TLS / `/dba/` under `--profile dba` in prod) for professional DBM/DBA SQL workloads (SQL Notebooks, Visual `EXPLAIN`, DDL generation) across PostgreSQL and `L1`/`L2` `university_lakehouse_bi.duckdb` behind Caddy + `oauth2-proxy` without requiring SSH tunnels. Add per-analyst non-superuser PostgreSQL RBAC (`role_ir_analyst`, curated `ir_analyst` schema, `analyst_rbac_roles.sql`, PgBouncer `AUTH_QUERY`), add `make vscode-setup` (`scripts/setup_vscode_workbench.py`) keeping VS Code focused on dbt/SQLFluff/Ruff/Python + `~/.pgpass`, and document both workflows in [`docs/QUICKSTART.md`](./docs/QUICKSTART.md) and [`docs/WALKTHROUGH.md`](./docs/WALKTHROUGH.md).
 - **Acceptance Criteria:**
-  - Multiple remote analysts on Campus VDI or `Remote - SSH` run DuckDB and RBAC-scoped PostgreSQL queries in VS Code concurrently with zero `BYPASSRLS` defaults, zero DuckDB write-lock conflicts, and zero local PII on laptops.
+  - Remote analysts and DBAs query DuckDB BI and RBAC-scoped PostgreSQL from WhoDB (`/sql/` or `:8085`) and Tabularis Web (`/dba/` or `:8978`) concurrently with zero `BYPASSRLS` defaults, zero DuckDB write-lock conflicts, and zero local PII on laptops.
 
-### `M0.2.4-06` — Optional `codercom/code-server` (`--profile ide`) Behind Caddy + `oauth2-proxy`
+### `M0.2.4-06` — Optional `codercom/code-server` (`--profile ide`) Behind Caddy + `oauth2-proxy` *(Completed — [#63](https://github.com/division-labs/edu-oss/issues/63))*
 - **Labels:** `milestone:v0.2`, `area:ops-dr`, `area:security-sso`, `priority:P2`, `enhancement`
-- **Scope:** Add an optional `codercom/code-server` (MIT) service under `profiles: ["ide"]` in [`deploy/docker-compose.prod.yml`](./deploy/docker-compose.prod.yml) preconfigured with [`.vscode/extensions.json`](./.vscode/extensions.json) (`SQLTools`, DuckDB/Postgres drivers, `dbt`, `SQLFluff`, `Ruff`) and exposed exclusively at `/ide/*` in [`deploy/Caddyfile`](./deploy/Caddyfile) behind `forward_auth oauth2-proxy:4180` for R2 campuses without VDI/RDS infrastructure.
+- **Scope:** Add an optional `codercom/code-server` (MIT) service built via `deploy/code-server.Dockerfile` under `profiles: ["ide"]` in [`deploy/docker-compose.prod.yml`](./deploy/docker-compose.prod.yml) pre-baked with `dbt`/Jinja, `SQLFluff`, `Ruff`, and `Python` and exposed exclusively at `/ide/*` in [`deploy/Caddyfile`](./deploy/Caddyfile) behind `forward_auth oauth2-proxy:4180` for R2 campuses without VDI/RDS infrastructure.
 - **Acceptance Criteria:**
   - `docker compose -f deploy/docker-compose.prod.yml --profile ide config` and `caddy validate` pass; default `prod-up` omits `code-server` unless `--profile ide` is enabled, and browser analysts authenticate via OIDC without exposing DB ports off-campus.
 

@@ -57,6 +57,8 @@ services:
       MAX_CLIENT_CONN: 200
       DEFAULT_POOL_SIZE: 25
       AUTH_TYPE: scram-sha-256
+      AUTH_USER: ${SIS_POSTGRES_USER:-sis_admin}
+      AUTH_QUERY: "SELECT usename, passwd FROM pg_shadow WHERE usename=$1"
     ports:
       - "6432:5432"
     networks:
@@ -79,9 +81,110 @@ services:
     networks:
       - eduoss_net
 
+  whodb:
+    image: clidey/whodb@sha256:be7fc222094d4446cb21c02322f355b3b0667eeec6f30886ce1cd10e4c7d99d8
+    container_name: eduoss-whodb
+    profiles: ["phase1"]
+    restart: unless-stopped
+    depends_on:
+      sis-pgbouncer:
+        condition: service_started
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        mkdir -p /db &&
+        if [ -f /ro-data/university_lakehouse_bi.duckdb ]; then cp /ro-data/university_lakehouse_bi.duckdb /db/university_lakehouse_bi.duckdb; fi &&
+        exec /docker-start
+    environment:
+      WHODB_LOG_LEVEL: warn
+      WHODB_DISABLE_UPDATE_CHECK: "true"
+      WHODB_AUDIT_LOG_FILE: /data/whodb.audit.log
+      WHODB_OLLAMA_HOST: host.docker.internal
+      WHODB_DUCKDB: '[{"alias":"EduOSS Gold/Semantic BI (DuckDB)","database":"university_lakehouse_bi.duckdb"}]'
+      WHODB_POSTGRES: '[{"alias":"EduOSS OLTP — IR Analyst (NOBYPASSRLS)","host":"sis-pgbouncer","port":"5432","user":"ir_analyst_user","password":"test_analyst_pw","database":"sis_oltp"},{"alias":"EduOSS OLTP — Engineering Dean (RLS)","host":"sis-pgbouncer","port":"5432","user":"dean_eng_user","password":"test_eng_pw","database":"sis_oltp"}]'
+    ports:
+      - "8085:8080"
+    volumes:
+      - ../data:/ro-data:ro
+      - whodb_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - eduoss_net
+
+  tabularis:
+    build:
+      context: ..
+      dockerfile: deploy/tabularis.Dockerfile
+    image: eduoss-tabularis:0.37.0
+    container_name: eduoss-tabularis
+    profiles: ["phase1"]
+    restart: unless-stopped
+    depends_on:
+      sis-postgres:
+        condition: service_healthy
+      sis-pgbouncer:
+        condition: service_started
+    command: ["web"]
+    environment:
+      TABULARIS_PUBLIC_URL: ${TABULARIS_PUBLIC_URL:-https://127.0.0.1:8978}
+      TABULARIS_ALLOWED_ORIGINS: ${TABULARIS_ALLOWED_ORIGINS:-https://127.0.0.1:8978,https://localhost:8978}
+      TABULARIS_TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1/32
+      TABULARIS_WEB_PASSWORD: ${TABULARIS_WEB_PASSWORD:-EduossTabularisLocal2026!}
+      TABULARIS_SECRET_KEY: ${TABULARIS_SECRET_KEY:-EduossTabularisSecretKey2026!}
+      TABULARIS_ALLOW_HIGH_RISK: "true"
+      TABULARIS_DISABLE_PLUGIN_AUTO_INSTALL: "true"
+    volumes:
+      - ../data/university_lakehouse_bi.duckdb:/ro-data/university_lakehouse_bi.duckdb:ro
+      - tabularis_data:/data
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/docker-entrypoint.sh", "healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    networks:
+      - eduoss_net
+
+  tabularis-tls:
+    image: caddy:2.9.1-alpine
+    container_name: eduoss-tabularis-tls
+    profiles: ["phase1"]
+    restart: unless-stopped
+    depends_on:
+      tabularis:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        printf '%s\n'
+        ':8978 {'
+        '  tls internal {'
+        '    on_demand'
+        '  }'
+        '  reverse_proxy tabularis:8080'
+        '}' > /tmp/Caddyfile &&
+        exec caddy run --config /tmp/Caddyfile --adapter caddyfile
+    ports:
+      - "8978:8978"
+    volumes:
+      - tabularis_tls_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- --no-check-certificate https://127.0.0.1:8978/ >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    networks:
+      - eduoss_net
+
 volumes:
   sis_postgres_data:
   minio_data:
+  whodb_data:
+  tabularis_data:
+  tabularis_tls_data:
 
 networks:
   eduoss_net:

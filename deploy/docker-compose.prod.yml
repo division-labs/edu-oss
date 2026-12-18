@@ -110,6 +110,8 @@ services:
       MAX_CLIENT_CONN: 200
       DEFAULT_POOL_SIZE: 25
       AUTH_TYPE: scram-sha-256
+      AUTH_USER: ${SIS_POSTGRES_USER:-sis_admin}
+      AUTH_QUERY: "SELECT usename, passwd FROM pg_shadow WHERE usename=$1"
       ADMIN_USERS: ${SIS_POSTGRES_USER:-sis_admin}
       IGNORE_STARTUP_PARAMETERS: extra_float_digits
       SERVER_TLS_SSLMODE: ${PGBOUNCER_SERVER_TLS_SSLMODE:-prefer}
@@ -650,6 +652,104 @@ services:
     networks:
       - eduoss_internal
 
+  whodb:
+    image: clidey/whodb@sha256:be7fc222094d4446cb21c02322f355b3b0667eeec6f30886ce1cd10e4c7d99d8
+    restart: unless-stopped
+    logging: *default_logging
+    depends_on:
+      sis-pgbouncer:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        mkdir -p /db &&
+        cp /ro-data/university_lakehouse_bi.duckdb /db/university_lakehouse_bi.duckdb &&
+        exec /docker-start
+    environment:
+      WHODB_LOG_LEVEL: warn
+      WHODB_BASE_PATH: /sql
+      WHODB_SECURE: "true"
+      WHODB_DISABLE_UPDATE_CHECK: "true"
+      WHODB_AUDIT_LOG_FILE: /data/whodb.audit.log
+      WHODB_ENCRYPTION_KEY: ${WHODB_ENCRYPTION_KEY:-}
+      WHODB_OLLAMA_HOST: host.docker.internal
+      WHODB_DUCKDB: '[{"alias":"EduOSS Gold/Semantic BI (DuckDB)","database":"university_lakehouse_bi.duckdb"}]'
+    volumes:
+      - ../data/university_lakehouse_bi.duckdb:/ro-data/university_lakehouse_bi.duckdb:ro
+      - whodb_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - eduoss_internal
+
+  tabularis:
+    build:
+      context: ..
+      dockerfile: deploy/tabularis.Dockerfile
+    image: eduoss-tabularis:0.37.0
+    profiles: ["dba"]
+    restart: unless-stopped
+    logging: *default_logging
+    depends_on:
+      sis-postgres:
+        condition: service_healthy
+      sis-pgbouncer:
+        condition: service_healthy
+    command: ["web", "--base-path", "/dba/"]
+    environment:
+      TABULARIS_AUTH: proxy
+      TABULARIS_PUBLIC_URL: https://${EDUOSS_DOMAIN:-localhost}
+      TABULARIS_ALLOWED_ORIGINS: https://${EDUOSS_DOMAIN:-localhost}
+      TABULARIS_TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1/32
+      TABULARIS_WEB_PROXY_SECRET: ${TABULARIS_WEB_PROXY_SECRET:-change_me_tabularis_proxy_secret_32chars}
+      TABULARIS_SECRET_KEY: ${TABULARIS_SECRET_KEY:-change_me_tabularis_secret_key_16}
+      TABULARIS_ALLOW_HIGH_RISK: "true"
+      TABULARIS_DISABLE_PLUGIN_AUTO_INSTALL: "true"
+    volumes:
+      - ../data/university_lakehouse_bi.duckdb:/ro-data/university_lakehouse_bi.duckdb:ro
+      - tabularis_data:/data
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/docker-entrypoint.sh", "healthcheck"]
+      interval: 20s
+      timeout: 5s
+      retries: 10
+    networks:
+      - eduoss_internal
+
+  code-server:
+    build:
+      context: ..
+      dockerfile: deploy/code-server.Dockerfile
+    image: eduoss-code-server:0.2.0
+    profiles: ["ide"]
+    restart: unless-stopped
+    logging: *default_logging
+    user: "1000:1000"
+    command:
+      - --auth
+      - none
+      - --bind-addr
+      - 0.0.0.0:8080
+      - --extensions-dir
+      - /opt/eduoss-code-server/extensions
+      - /home/coder/workspace
+    volumes:
+      - ../02-elt-and-orchestration/university_analytics:/home/coder/workspace/university_analytics:ro
+      - ../data/university_lakehouse_bi.duckdb:/app/data/university_lakehouse_bi.duckdb:ro
+      - ./code-server/settings.json:/home/coder/.local/share/code-server/User/settings.json:ro
+      - code_server_scratch:/home/coder/workspace/scratch:rw
+      - code_server_data:/home/coder/.local/share/code-server
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/healthz >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - eduoss_internal
+
 volumes:
   sis_postgres_data:
   minio_data:
@@ -664,6 +764,10 @@ volumes:
   caddy_data:
   caddy_config:
   superset_home:
+  whodb_data:
+  tabularis_data:
+  code_server_data:
+  code_server_scratch:
 
 networks:
   eduoss_internal:

@@ -4,7 +4,7 @@ PYTHON ?= python3
 VENV_BIN ?= .venv/bin
 EDGE_BIN ?= /Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge
 
-.PHONY: help bootstrap quickstart quickstart-full start start-core prod-up validate-env compliance-audit restore-drill stop down reset eduai dagster phase1-up phase1-down minio-init init-campus bronze-contract-check seed-ci seed-full dbt-build lint test smoke-test live-e2e pdf clean
+.PHONY: help bootstrap quickstart quickstart-full start start-core prod-up validate-env compliance-audit restore-drill stop down reset eduai dagster phase1-up phase1-down minio-init init-campus bronze-contract-check seed-ci seed-full dbt-build lint test smoke-test live-e2e vscode-setup pdf clean
 
 help: ## Show available edu-oss starter commands
 	@awk 'BEGIN {FS = ":.*##"; printf "\n\033[1medu-oss — Higher-Education Data & Analytics Stack Commands\033[0m\n\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2} END {print ""}' $(MAKEFILE_LIST)
@@ -96,12 +96,14 @@ test: ## Run RLS isolation and State SLDS edit-check tests
 smoke-test: ## Health-check live local consoles (:8088, :8502, :8089, :3000, :8585, :9000) & EduAI RLS
 	@for url in \
 		"http://127.0.0.1:9000/minio/health/live" \
+		"http://127.0.0.1:8085/health" \
+		"https://127.0.0.1:8978/healthz" \
 		"http://127.0.0.1:3000/" \
 		"http://127.0.0.1:8585/" \
 		"http://127.0.0.1:8088/health" \
 		"http://127.0.0.1:8089/api/method/ping" \
 		"http://127.0.0.1:8502/api/history"; do \
-		code=$$(curl -s -o /dev/null -w "%{http_code}" "$$url" || echo "000"); \
+		code=$$(curl -sk -o /dev/null -w "%{http_code}" "$$url" || echo "000"); \
 		printf "  %-48s -> HTTP %s\n" "$$url" "$$code"; \
 		test "$$code" = "200" -o "$$code" = "302"; \
 	done
@@ -110,6 +112,9 @@ smoke-test: ## Health-check live local consoles (:8088, :8502, :8089, :3000, :85
 STAGE ?= baseline
 live-e2e: ## Run live E2E stage verification & artifact injection (STAGE=baseline|m0.2.1..m0.2.5)
 	$(VENV_BIN)/python scripts/verify_stage_e2e.py --stage $(STAGE)
+
+vscode-setup: ## Pre-install VS Code extensions (dbt, SQLFluff, Ruff, Python) and local ~/.pgpass
+	$(VENV_BIN)/python scripts/setup_vscode_workbench.py
 
 pdf: ## Render edu-oss-playbook.pdf from docs/edu-oss-playbook.html via headless Edge
 	"$(EDGE_BIN)" --headless --disable-gpu --no-pdf-header-footer \

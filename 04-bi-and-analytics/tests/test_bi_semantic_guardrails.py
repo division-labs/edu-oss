@@ -305,7 +305,7 @@ def test_prod_compose_exposes_only_caddy_ingress_ports() -> None:
     caddyfile = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
     assert "request_header -X-Eduoss-Role" in caddyfile
     assert "forward_auth oauth2-proxy:4180" in caddyfile
-    for route in ("/eduai/*", "/dagster/*", "/superset/*", "/helpdesk/*", "/governance/*"):
+    for route in ("/eduai/*", "/dagster/*", "/superset/*", "/helpdesk/*", "/governance/*", "/ide/*", "/sql*", "/dba/*"):
         assert route in caddyfile
 
 
@@ -565,7 +565,7 @@ def test_start_stack_preflight_compose_resume_and_pid_tracking(tmp_path: Path, m
     def fake_run(cmd: list[str], **kwargs: object) -> SimpleNamespace:
         calls.append(cmd)
         if "ps" in cmd:
-            return SimpleNamespace(returncode=0, stdout="sis-postgres\nsis-pgbouncer\nminio\n")
+            return SimpleNamespace(returncode=0, stdout="sis-postgres\nsis-pgbouncer\nminio\nwhodb\ntabularis\ntabularis-tls\n")
         return SimpleNamespace(returncode=0, stdout="")
 
     monkeypatch.setattr(mod["subprocess"], "run", fake_run)  # type: ignore[attr-defined]
@@ -1090,3 +1090,105 @@ def test_eduai_fifo_queue_backpressure_role_isolation_and_ttl(tmp_path: Path, mo
         test_q.shutdown(timeout=5.0)
         server.shutdown()
         server.server_close()
+
+
+def test_vscode_sql_hardening_and_code_server_ide_profile(tmp_path: Path) -> None:
+    import runpy
+
+    import yaml
+
+    # 1. Local .vscode/settings.json stays clean (no plaintext passwords or legacy SQL client creds)
+    vscode_text = (REPO_ROOT / ".vscode/settings.json").read_text(encoding="utf-8")
+    assert "test_analyst_pw" not in vscode_text
+    assert "test_eng_pw" not in vscode_text
+    vscode_cfg = json.loads(vscode_text)
+    assert "sqltools.connections" not in vscode_cfg
+    assert "duckdb.databases" not in vscode_cfg
+
+    # 2. code-server builds from pinned digest via deploy/code-server.Dockerfile for dbt/SQLFluff/Ruff/Python
+    compose = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
+    ide_svc = compose["services"]["code-server"]
+    assert ide_svc["profiles"] == ["ide"]
+    assert ide_svc["build"]["dockerfile"] == "deploy/code-server.Dockerfile"
+    assert not ide_svc.get("ports")
+    vols = [str(v) for v in ide_svc["volumes"]]
+    assert any("university_lakehouse_bi.duckdb:/app/data/university_lakehouse_bi.duckdb:ro" in v for v in vols)
+    assert not any("university_lakehouse.duckdb" in v for v in vols)
+
+    ide_dockerfile = (REPO_ROOT / "deploy/code-server.Dockerfile").read_text(encoding="utf-8")
+    assert "codercom/code-server@sha256:" in ide_dockerfile
+    assert "sqlfluff.vscode-sqlfluff" in ide_dockerfile
+    assert "chuckjonas.duckdb" not in ide_dockerfile
+
+    ide_settings = json.loads((REPO_ROOT / "deploy/code-server/settings.json").read_text(encoding="utf-8"))
+    assert ide_settings["sqlfluff.linter.run"] == "onSave"
+
+    # 3. Workbench onboarding helper reads .vscode/extensions.json and seeds ~/.pgpass (0600) idempotently
+    wb_mod = runpy.run_path(str(REPO_ROOT / "scripts/setup_vscode_workbench.py"))
+    recs = wb_mod["load_recommended_extensions"]()
+    assert "bastienboutonnet.vscode-dbt" in recs
+    assert "chuckjonas.duckdb" not in recs
+    pgpass_file = tmp_path / ".pgpass"
+    res1 = wb_mod["ensure_pgpass_entries"](pgpass_file)
+    assert res1["added_users"] == ["ir_analyst_user", "dean_eng_user"]
+    assert (pgpass_file.stat().st_mode & 0o777) == 0o600
+    res2 = wb_mod["ensure_pgpass_entries"](pgpass_file)
+    assert res2["added_users"] == []
+    summary = wb_mod["setup_workbench"](dry_run=True, soft=True, skip_extensions=True, skip_pgpass=True)
+    assert summary["installed_extensions"] == []
+
+
+def test_whodb_web_sql_portal_security_and_caddy_route() -> None:
+    import yaml
+
+    prod_compose = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
+    whodb_prod = prod_compose["services"]["whodb"]
+    assert "@sha256:" in whodb_prod["image"]
+    assert not whodb_prod.get("ports")
+    assert whodb_prod["environment"]["WHODB_BASE_PATH"] == "/sql"
+    assert whodb_prod["environment"]["WHODB_SECURE"] == "true"
+    assert "WHODB_POSTGRES" not in whodb_prod["environment"], (
+        "Production WhoDB must not embed shared PostgreSQL passwords"
+    )
+    vols = [str(v) for v in whodb_prod["volumes"]]
+    assert any("university_lakehouse_bi.duckdb:/ro-data/university_lakehouse_bi.duckdb:ro" in v for v in vols)
+    assert not any("university_lakehouse.duckdb" in v for v in vols)
+
+    dev_compose = yaml.safe_load((REPO_ROOT / "01-oltp-olap-and-dba/docker-compose.yml").read_text(encoding="utf-8"))
+    whodb_dev = dev_compose["services"]["whodb"]
+    assert whodb_dev["ports"] == ["8085:8080"]
+    assert "ir_analyst_user" in whodb_dev["environment"]["WHODB_POSTGRES"]
+    assert "sis_admin" not in whodb_dev["environment"]["WHODB_POSTGRES"]
+
+    # Tabularis Web DBM Studio (Apache-2.0) sits under --profile dba in prod & :8978 (TLS) in dev
+    tab_prod = prod_compose["services"]["tabularis"]
+    assert tab_prod["profiles"] == ["dba"]
+    assert tab_prod["build"]["dockerfile"] == "deploy/tabularis.Dockerfile"
+    assert not tab_prod.get("ports")
+    assert tab_prod["environment"]["TABULARIS_AUTH"] == "proxy"
+    assert tab_prod["environment"]["TABULARIS_ALLOW_HIGH_RISK"] == "true"
+    assert "--base-path" in tab_prod["command"] and "/dba/" in tab_prod["command"]
+    assert "managed-only" not in tab_prod["command"]
+    tab_vols = [str(v) for v in tab_prod["volumes"]]
+    assert any("university_lakehouse_bi.duckdb:/ro-data/university_lakehouse_bi.duckdb:ro" in v for v in tab_vols)
+    assert not any("university_lakehouse.duckdb" in v for v in tab_vols)
+
+    tab_dockerfile = (REPO_ROOT / "deploy/tabularis.Dockerfile").read_text(encoding="utf-8")
+    assert "ghcr.io/tabularisdb/tabularis@sha256:" in tab_dockerfile
+    assert "tabularis-postgresql-plugin" in tab_dockerfile
+    assert "tabularis-duckdb-plugin" in tab_dockerfile
+
+    tab_sync = (REPO_ROOT / "deploy/tabularis-sync-duckdb.sh").read_text(encoding="utf-8")
+    assert "/ro-data/*.duckdb" in tab_sync
+    assert "main_gold" not in tab_sync
+    assert "main_semantic" not in tab_sync
+
+    tab_dev_tls = dev_compose["services"]["tabularis-tls"]
+    assert tab_dev_tls["ports"] == ["8978:8978"]
+
+    caddy = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
+    assert "handle /sql*" in caddy
+    assert "reverse_proxy whodb:8080" in caddy
+    assert "handle_path /dba/*" in caddy
+    assert "reverse_proxy tabularis:8080" in caddy
+    assert "X-Tabularis-Proxy-Secret" in caddy
