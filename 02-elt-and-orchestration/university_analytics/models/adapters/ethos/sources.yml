@@ -1,0 +1,42 @@
+version: 2
+
+sources:
+  - name: raw_ethos
+    schema: "{{ env_var('DBT_RAW_ETHOS_SCHEMA', 'raw_ethos') }}"
+    tables:
+      - name: persons
+      - name: academic_periods
+      - name: student_academic_programs
+      - name: student_academic_period_profiles
+      - name: student_grade_point_averages
+      - name: student_academic_standings
+      - name: courses
+      - name: sections
+      - name: section_registrations
+      - name: student_transcript_grades
+      - name: subjects
+      - name: academic_levels
+      - name: academic_programs
+      - name: academic_disciplines
+      - name: sites
+      - name: educational_institution_units
+      - name: instructional_methods
+      - name: grade_definitions
+      - name: section_registration_statuses
+      - name: academic_period_enrollment_statuses
+      - name: residency_types
+      - name: student_types
+      - name: academic_standings
+      - name: student_academic_credentials
+      - name: academic_credentials
+      - name: student_course_transfers
+      - name: section_instructors
+      - name: instructors
+      - name: admission_applications
+      - name: admission_decisions
+      - name: admission_application_types
+      - name: admission_decision_types
+      - name: student_financial_aid_awards
+      - name: student_financial_aid_need_summaries
+      - name: financial_aid_funds
+      - name: financial_aid_years

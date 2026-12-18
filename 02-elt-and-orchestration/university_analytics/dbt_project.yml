@@ -37,6 +37,9 @@ models:
       csv:
         +enabled: "{{ var('source_mode', 'synthetic') == 'campus' and var('source_erp', '') == 'csv' }}"
         +schema: raw_csv_adapter
+      ethos:
+        +enabled: "{{ var('source_mode', 'synthetic') == 'campus' and var('source_erp', '') == 'ethos' }}"
+        +schema: raw_ethos_adapter
     staging:
       +materialized: view
       +schema: silver_staging
