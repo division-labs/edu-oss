@@ -575,10 +575,17 @@ def _fetch_superset_saved_query_urls() -> dict[str, str]:
         return {}
 
 
+def is_production_env() -> bool:
+    """Return True when EDUOSS_ENV=production (skips demo users and synthetic tickets)."""
+    return os.getenv("EDUOSS_ENV", "dev").strip().lower() == "production"
+
+
 def main() -> None:
     client = FrappeClient(FRAPPE_URL, FRAPPE_USER, FRAPPE_PASSWORD)
+    prod_mode = is_production_env()
 
-    seeded_users = client.ensure_persona_users()
+    seeded_users = [] if prod_mode else client.ensure_persona_users()
+    team_members = ["Administrator"] if prod_mode else ["Administrator", "ir_analyst@eduoss.local"]
     teams = [
         "ir-core-analytics",
         "ir-steward-registrar",
@@ -586,7 +593,7 @@ def main() -> None:
         "ir-steward-curriculum",
     ]
     for t in teams:
-        client.ensure_team(t, members=["Administrator", "ir_analyst@eduoss.local"])
+        client.ensure_team(t, members=team_members)
 
     client.configure_sla_and_types()
 
@@ -620,100 +627,103 @@ def main() -> None:
         "Unmapped financial aid fund INST-NEW-9999 detected in sis_financial_aid_events; map in ref_aid_fund_codes.",
     )
 
-    tickets = [
-        (
-            "[P1_Critical] Registration Census Pipeline Outage — PgBouncer Pool Saturation",
+    if prod_mode:
+        created_tickets: list[str] = []
+    else:
+        tickets = [
             (
-                "Dagster @run_failure_sensor alerted on eduoss_daily_elt_job during 10th-day census window. "
-                "Investigating PgBouncer max_client_conn saturation on Server 1.\n\n"
-                f"- Dagster Automation: {DAGSTER_URL}/automation\n"
-                f"- Dagster Asset Lineage: {DAGSTER_URL}/asset-groups\n"
-                f"- OpenMetadata Catalog (eduoss_sis_oltp): {OPENMETADATA_UI_URL}/"
+                "[P1_Critical] Registration Census Pipeline Outage — PgBouncer Pool Saturation",
+                (
+                    "Dagster @run_failure_sensor alerted on eduoss_daily_elt_job during 10th-day census window. "
+                    "Investigating PgBouncer max_client_conn saturation on Server 1.\n\n"
+                    f"- Dagster Automation: {DAGSTER_URL}/automation\n"
+                    f"- Dagster Asset Lineage: {DAGSTER_URL}/asset-groups\n"
+                    f"- OpenMetadata Catalog (eduoss_sis_oltp): {OPENMETADATA_UI_URL}/"
+                ),
+                "Urgent",
+                "ir-core-analytics",
+                "dagster-alerts@eduoss.local",
+                "Open",
+                "Dashboard Access or Bug",
             ),
-            "Urgent",
-            "ir-core-analytics",
-            "dagster-alerts@eduoss.local",
-            "Open",
-            "Dashboard Access or Bug",
-        ),
-        (
-            q_census["subject"],
             (
-                f"Assigned Steward: {q_census['assigned_steward']} | Dual Control: {q_census['dual_control_required']} | "
-                f"Runbook: {q_census['runbook']}\n\n{q_census['details']}\n\n"
-                f"- Superset SQL Lab (Census Control Audit): {sq_census_audit}\n"
-                f"- KB Runbook (FAQ Census vs Live): {kb_urls['FAQ: Why Certified Census Differs from Live Banner']}\n"
-                f"- OpenMetadata (mart_census_control_totals): {OPENMETADATA_UI_URL}/"
+                q_census["subject"],
+                (
+                    f"Assigned Steward: {q_census['assigned_steward']} | Dual Control: {q_census['dual_control_required']} | "
+                    f"Runbook: {q_census['runbook']}\n\n{q_census['details']}\n\n"
+                    f"- Superset SQL Lab (Census Control Audit): {sq_census_audit}\n"
+                    f"- KB Runbook (FAQ Census vs Live): {kb_urls['FAQ: Why Certified Census Differs from Live Banner']}\n"
+                    f"- OpenMetadata (mart_census_control_totals): {OPENMETADATA_UI_URL}/"
+                ),
+                SLA_TO_PRIORITY[q_census["priority"]],
+                q_census["queue"],
+                "dagster-alerts@eduoss.local",
+                "Open",
+                "Ad-Hoc Data Request",
             ),
-            SLA_TO_PRIORITY[q_census["priority"]],
-            q_census["queue"],
-            "dagster-alerts@eduoss.local",
-            "Open",
-            "Ad-Hoc Data Request",
-        ),
-        (
-            "[P2_Urgent] External Institutional Survey: IPEDS Fall Enrollment (EF) & CDS Sign-Off",
             (
-                "Annual statutory IPEDS EF & Common Data Set filing using canonical snapshot_version=1. "
-                "Contact-cooldown exempt per Dual-Track Survey Governance; awaiting Provost sign-off.\n\n"
-                f"- Superset Certified Dashboard: {sup_dash_url}\n"
-                f"- Superset SQL Lab (Census Headcount & SCH): {sq_census_hc}\n"
-                f"- KB Runbook (SOP-01 IPEDS Fall Enrollment): {kb_urls['SOP-01: IPEDS Fall Enrollment Runbook']}\n"
-                f"- OpenMetadata (IPEDS_Census_and_Retention): {OPENMETADATA_UI_URL}/"
+                "[P2_Urgent] External Institutional Survey: IPEDS Fall Enrollment (EF) & CDS Sign-Off",
+                (
+                    "Annual statutory IPEDS EF & Common Data Set filing using canonical snapshot_version=1. "
+                    "Contact-cooldown exempt per Dual-Track Survey Governance; awaiting Provost sign-off.\n\n"
+                    f"- Superset Certified Dashboard: {sup_dash_url}\n"
+                    f"- Superset SQL Lab (Census Headcount & SCH): {sq_census_hc}\n"
+                    f"- KB Runbook (SOP-01 IPEDS Fall Enrollment): {kb_urls['SOP-01: IPEDS Fall Enrollment Runbook']}\n"
+                    f"- OpenMetadata (IPEDS_Census_and_Retention): {OPENMETADATA_UI_URL}/"
+                ),
+                "High",
+                "ir-core-analytics",
+                "provost_user@eduoss.local",
+                "Open",
+                "External Institutional Survey",
             ),
-            "High",
-            "ir-core-analytics",
-            "provost_user@eduoss.local",
-            "Open",
-            "External Institutional Survey",
-        ),
-        (
-            q_fund["subject"],
             (
-                f"Assigned Steward: {q_fund['assigned_steward']} | Runbook: {q_fund['runbook']}\n\n{q_fund['details']}\n\n"
-                f"- Dagster Quarantine & Drift Sensors: {DAGSTER_URL}/automation\n"
-                f"- KB Policy (Prioritization & SLAs): {kb_urls['Policy: Data Request Prioritization & 4-Tier SLAs']}\n"
-                f"- OpenMetadata (quarantine_orphan_aid & ref_aid_fund_codes): {OPENMETADATA_UI_URL}/"
+                q_fund["subject"],
+                (
+                    f"Assigned Steward: {q_fund['assigned_steward']} | Runbook: {q_fund['runbook']}\n\n{q_fund['details']}\n\n"
+                    f"- Dagster Quarantine & Drift Sensors: {DAGSTER_URL}/automation\n"
+                    f"- KB Policy (Prioritization & SLAs): {kb_urls['Policy: Data Request Prioritization & 4-Tier SLAs']}\n"
+                    f"- OpenMetadata (quarantine_orphan_aid & ref_aid_fund_codes): {OPENMETADATA_UI_URL}/"
+                ),
+                SLA_TO_PRIORITY[q_fund["priority"]],
+                q_fund["queue"],
+                "dagster-alerts@eduoss.local",
+                "Open",
+                "Ad-Hoc Data Request",
             ),
-            SLA_TO_PRIORITY[q_fund["priority"]],
-            q_fund["queue"],
-            "dagster-alerts@eduoss.local",
-            "Open",
-            "Ad-Hoc Data Request",
-        ),
-        (
-            "[P3_Standard] Campus Survey Request: NSSE Spring Administration (IRB-2026-0412)",
             (
-                "Campus human-subjects survey request for First-Year & Senior cohorts. "
-                "Verified 30-day cooldown via ref_survey_instruments and FERPA opt-out exclusions in fct_survey_frame.\n\n"
-                f"- KB Policy (Prioritization & SLAs): {kb_urls['Policy: Data Request Prioritization & 4-Tier SLAs']}\n"
-                f"- OpenMetadata (fct_survey_frame / fct_survey_responses): {OPENMETADATA_UI_URL}/\n"
-                f"- EduAI Assistant: {EDUAI_URL}/"
+                "[P3_Standard] Campus Survey Request: NSSE Spring Administration (IRB-2026-0412)",
+                (
+                    "Campus human-subjects survey request for First-Year & Senior cohorts. "
+                    "Verified 30-day cooldown via ref_survey_instruments and FERPA opt-out exclusions in fct_survey_frame.\n\n"
+                    f"- KB Policy (Prioritization & SLAs): {kb_urls['Policy: Data Request Prioritization & 4-Tier SLAs']}\n"
+                    f"- OpenMetadata (fct_survey_frame / fct_survey_responses): {OPENMETADATA_UI_URL}/\n"
+                    f"- EduAI Assistant: {EDUAI_URL}/"
+                ),
+                "Medium",
+                "ir-steward-registrar",
+                "student-affairs@eduoss.local",
+                "Replied",
+                "Campus Human-Subjects Survey",
             ),
-            "Medium",
-            "ir-steward-registrar",
-            "student-affairs@eduoss.local",
-            "Replied",
-            "Campus Human-Subjects Survey",
-        ),
-        (
-            "[P4_Strategic] New Integration: Technolutions Slate CRM to Cloud Lakehouse Migration",
             (
-                "12-week Scrumban roadmap approved (4 Epics, 16 stories, WIP Limit: 2/analyst). "
-                "HECVAT 4 & GLBA review scheduled with CISO in Weeks 1-2.\n\n"
-                f"- Frappe PM Dashboard: {FRAPPE_URL}/app/dashboard-view/edu-oss%20PM%20Dashboard\n"
-                f"- Frappe Triage Kanban: {FRAPPE_URL}/app/hd-ticket/view/kanban/edu-oss%20Triage%20Board\n"
-                f"- Superset CDS Funnel Tab: {sup_dash_url}\n"
-                f"- OpenMetadata (slate_crm_api): {OPENMETADATA_UI_URL}/"
+                "[P4_Strategic] New Integration: Technolutions Slate CRM to Cloud Lakehouse Migration",
+                (
+                    "12-week Scrumban roadmap approved (4 Epics, 16 stories, WIP Limit: 2/analyst). "
+                    "HECVAT 4 & GLBA review scheduled with CISO in Weeks 1-2.\n\n"
+                    f"- Frappe PM Dashboard: {FRAPPE_URL}/app/dashboard-view/edu-oss%20PM%20Dashboard\n"
+                    f"- Frappe Triage Kanban: {FRAPPE_URL}/app/hd-ticket/view/kanban/edu-oss%20Triage%20Board\n"
+                    f"- Superset CDS Funnel Tab: {sup_dash_url}\n"
+                    f"- OpenMetadata (slate_crm_api): {OPENMETADATA_UI_URL}/"
+                ),
+                "Low",
+                "ir-core-analytics",
+                "admissions-ops@eduoss.local",
+                "Open",
+                "Strategic Project Proposal",
             ),
-            "Low",
-            "ir-core-analytics",
-            "admissions-ops@eduoss.local",
-            "Open",
-            "Strategic Project Proposal",
-        ),
-    ]
-    created_tickets = [client.ensure_ticket(*row) for row in tickets]
+        ]
+        created_tickets = [client.ensure_ticket(*row) for row in tickets]
 
     client.ensure_saved_reply(
         "Census vs Live Banner Delta",

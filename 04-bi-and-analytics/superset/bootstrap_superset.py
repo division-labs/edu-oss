@@ -1123,15 +1123,17 @@ def main() -> None:
     )
 
 
+def is_production_env() -> bool:
+    """Return True when EDUOSS_ENV=production (skips local demo accounts and synthetic sandboxes)."""
+    return os.getenv("EDUOSS_ENV", "dev").strip().lower() == "production"
+
+
 def ensure_rls_personas(
     client: SupersetClient,
     datasets: dict[str, int],
     dash_id: int | None = None,
 ) -> dict[str, int]:
-    """Seed EduOSS_Provost / EduOSS_Dean_ENG / EduOSS_Dean_ARTS roles, demo users, and RLS filters."""
-    if os.getenv("EDUOSS_ENV", "dev").strip().lower() == "production":
-        return {"roles": 0, "users": 0, "rls_rules": 0}
-
+    """Seed EduOSS_Provost / EduOSS_Dean_ENG / EduOSS_Dean_ARTS roles, RLS filters, and dev-only demo users."""
     roles_resp = client.session.get(f"{client.base_url}/api/v1/security/roles/?q=(page_size:200)", timeout=15)
     if not roles_resp.ok:
         return {"roles": 0, "users": 0, "rls_rules": 0}
@@ -1189,30 +1191,33 @@ def ensure_rls_personas(
                 timeout=15,
             ).raise_for_status()
 
-    users_resp = client.session.get(f"{client.base_url}/api/v1/security/users/?q=(page_size:200)", timeout=15)
-    existing_users = {u["username"]: int(u["id"]) for u in users_resp.json().get("result", [])}
     persona_users = [
         ("provost_user", "provost", "Provost", "Office", "provost_user@eduoss.local", "EduOSS_Provost"),
         ("dean_eng_user", "deaneng", "Dean", "Engineering", "dean_eng_user@eduoss.local", "EduOSS_Dean_ENG"),
         ("dean_arts_user", "deanarts", "Dean", "Arts", "dean_arts_user@eduoss.local", "EduOSS_Dean_ARTS"),
     ]
-    for uname, pwd, fn, ln, email, r_name in persona_users:
-        if uname in existing_users:
-            continue
-        ur = client.session.post(
-            f"{client.base_url}/api/v1/security/users/",
-            json={
-                "username": uname,
-                "password": pwd,
-                "first_name": fn,
-                "last_name": ln,
-                "email": email,
-                "active": True,
-                "roles": [roles_by_name[r_name]],
-            },
-            timeout=15,
-        )
-        ur.raise_for_status()
+    users_created = 0
+    if not is_production_env():
+        users_resp = client.session.get(f"{client.base_url}/api/v1/security/users/?q=(page_size:200)", timeout=15)
+        existing_users = {u["username"]: int(u["id"]) for u in users_resp.json().get("result", [])}
+        for uname, pwd, fn, ln, email, r_name in persona_users:
+            if uname in existing_users:
+                continue
+            ur = client.session.post(
+                f"{client.base_url}/api/v1/security/users/",
+                json={
+                    "username": uname,
+                    "password": pwd,
+                    "first_name": fn,
+                    "last_name": ln,
+                    "email": email,
+                    "active": True,
+                    "roles": [roles_by_name[r_name]],
+                },
+                timeout=15,
+            )
+            ur.raise_for_status()
+            users_created += 1
 
     rls_existing = {
         r["name"]: int(r["id"])
@@ -1253,7 +1258,7 @@ def ensure_rls_personas(
             timeout=15,
         ).raise_for_status()
 
-    return {"roles": len(role_specs), "users": len(persona_users), "rls_rules": len(rls_specs)}
+    return {"roles": len(role_specs), "users": users_created, "rls_rules": len(rls_specs)}
 
 
 if __name__ == "__main__":

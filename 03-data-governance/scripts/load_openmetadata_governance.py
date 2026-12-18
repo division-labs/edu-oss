@@ -1316,8 +1316,16 @@ def load_api_services(headers: dict[str, str], owners: dict[str, dict[str, str]]
     print(f"Loaded {len(api_specs)} API services and {endpoint_count} API endpoints into OpenMetadata.")
 
 
+def is_production_env() -> bool:
+    """Return True when EDUOSS_ENV=production (skips local demo user personas)."""
+    return os.getenv("EDUOSS_ENV", "dev").strip().lower() == "production"
+
+
 def load_persona_users(headers: dict[str, str], owners: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:
-    """Provision campus persona accounts in OpenMetadata linked to Domain Steward teams and roles."""
+    """Provision dev-only campus persona accounts in OpenMetadata (skipped in production)."""
+    if is_production_env():
+        print("Skipping OpenMetadata demo persona users (EDUOSS_ENV=production).")
+        return {}
     roles_resp = requests.get(f"{OM_BASE}/roles", headers=headers, params={"limit": 50}, timeout=15)
     roles_resp.raise_for_status()
     role_ids = {r["name"]: r["id"] for r in roles_resp.json().get("data", [])}

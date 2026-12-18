@@ -845,3 +845,248 @@ def test_bi_duckdb_snapshot_excludes_restricted_models(tmp_path: Path) -> None:
     assert "main_gold.mart_acts_cohort_extract" not in actual
     assert "main_gold.fct_survey_frame" not in actual
     assert "main_gold.fct_survey_responses" not in actual
+
+
+def test_bootstrap_scripts_skip_demo_data_in_production(tmp_path: Path, monkeypatch: object) -> None:
+    import runpy
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("EDUOSS_ENV", "production")  # type: ignore[attr-defined]
+
+    # 1. Superset bootstrap keeps EduOSS_* roles & RLS rules but skips hardcoded demo users
+    sup_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py"))
+    sup_posts: list[str] = []
+
+    class FakeSupClient:
+        base_url = "http://superset.local"
+
+        class session:
+            @staticmethod
+            def get(url: str, **kwargs: object) -> SimpleNamespace:
+                if "security/roles/?" in url:
+                    return SimpleNamespace(
+                        ok=True,
+                        json=lambda: {"result": [{"id": 1, "name": "Alpha"}, {"id": 2, "name": "Gamma"}]},
+                    )
+                if "permissions" in url:
+                    return SimpleNamespace(ok=True, json=lambda: {"result": [], "count": 0})
+                if "rowlevelsecurity" in url:
+                    return SimpleNamespace(ok=True, json=lambda: {"result": []})
+                return SimpleNamespace(ok=True, json=lambda: {"result": []})
+
+            @staticmethod
+            def post(url: str, **kwargs: object) -> SimpleNamespace:
+                sup_posts.append(url)
+                return SimpleNamespace(ok=True, json=lambda: {"id": 10}, raise_for_status=lambda: None)
+
+            @staticmethod
+            def put(url: str, **kwargs: object) -> SimpleNamespace:
+                return SimpleNamespace(ok=True, json=lambda: {"id": 10}, raise_for_status=lambda: None)
+
+    summary = sup_mod["ensure_rls_personas"](
+        FakeSupClient(),
+        {
+            "sem_enrollment_kpis": 1,
+            "mart_ipeds_retention": 2,
+            "mart_course_bottlenecks": 3,
+        },
+        dash_id=5,
+    )
+    assert summary["roles"] == 3
+    assert summary["rls_rules"] == 4
+    assert summary["users"] == 0
+    assert not any("security/users" in u for u in sup_posts)
+
+    # 2. OpenMetadata load_persona_users skips demo users in production
+    om_mod = runpy.run_path(str(REPO_ROOT / "03-data-governance/scripts/load_openmetadata_governance.py"))
+    assert om_mod["load_persona_users"]({}, {"IR_Director": {"id": "1"}}) == {}
+
+    # 3. Frappe Helpdesk bootstrap skips demo users & synthetic tickets but keeps teams/SLA/KB/Kanban
+    fr_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm/ticketing/seed_frappe_helpdesk.py"))
+    calls: list[str] = []
+
+    class FakeFrappeClient:
+        def __init__(self, *args: object) -> None:
+            pass
+
+        def ensure_persona_users(self) -> list[str]:
+            calls.append("ensure_persona_users")
+            return ["bad"]
+
+        def ensure_team(self, name: str, members: list[str] | None = None) -> None:
+            calls.append(f"team:{name}:{','.join(members or [])}")
+
+        def configure_sla_and_types(self) -> None:
+            calls.append("sla_and_types")
+
+        def ensure_article_category(self, name: str) -> str:
+            return name
+
+        def ensure_article(self, title: str, md: str, cat: str) -> str:
+            calls.append(f"article:{title}")
+            return "1"
+
+        def ensure_ticket(self, *args: object, **kwargs: object) -> str:
+            calls.append("ensure_ticket")
+            return "T-1"
+
+        def ensure_saved_reply(self, title: str, msg: str) -> None:
+            calls.append(f"reply:{title}")
+
+        def ensure_kanban_board(self) -> None:
+            calls.append("kanban")
+
+        def ensure_pm_dashboard(self) -> None:
+            calls.append("pm_dash")
+
+        def cleanup_upstream_defaults(self) -> None:
+            calls.append("cleanup")
+
+    fr_mod["FrappeClient"] = FakeFrappeClient  # type: ignore[assignment]
+    # Run with monkeypatched main globals
+    fr_globals = fr_mod["main"].__globals__
+    fr_globals["FrappeClient"] = FakeFrappeClient
+    fr_globals["main"]()
+    assert "ensure_persona_users" not in calls
+    assert "ensure_ticket" not in calls
+    assert "sla_and_types" in calls
+    assert "kanban" in calls
+    assert "team:ir-core-analytics:Administrator" in calls
+
+
+def test_eduai_fifo_queue_backpressure_role_isolation_and_ttl(tmp_path: Path, monkeypatch: object) -> None:
+    import sys
+    import threading
+    import time
+    from http.server import ThreadingHTTPServer
+
+    import requests
+
+    sys.path.insert(0, str(REPO_ROOT / "04-bi-and-analytics/ai_assistant"))
+    import web_app  # type: ignore[import-not-found]
+
+    monkeypatch.setattr(web_app, "LEDGER_PATH", tmp_path / "ledger.jsonl")  # type: ignore[attr-defined]
+    monkeypatch.setattr(web_app, "AUDIT_PATH", tmp_path / "audit.jsonl")  # type: ignore[attr-defined]
+
+    release_first = threading.Event()
+    active = 0
+    max_active = 0
+    execution_order: list[str] = []
+    state_lock = threading.Lock()
+
+    def slow_runner(question: str, role: str) -> dict[str, object]:
+        nonlocal active, max_active
+        with state_lock:
+            active += 1
+            max_active = max(max_active, active)
+            execution_order.append(question)
+        if question == "Q1":
+            release_first.wait(timeout=5.0)
+        else:
+            time.sleep(0.05)
+        with state_lock:
+            active -= 1
+        return {
+            "question": question,
+            "role": role,
+            "model": "mock-gemma",
+            "sql": "SELECT 1 AS ok",
+            "preview": [{"ok": 1}],
+            "row_count": 1,
+        }
+
+    test_q = web_app.EduAIJobQueue(max_queue=2, max_workers=1, ttl_seconds=1, runner=slow_runner)
+    monkeypatch.setattr(web_app, "_JOB_QUEUE", test_q)  # type: ignore[attr-defined]
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), web_app.AssistantHandler)
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+
+    try:
+        # 1. Pre-flight sensitivity guardrail blocks PII synchronously before queueing
+        blk = requests.post(
+            f"{base}/api/ask",
+            headers={"X-Eduoss-Role": "provost_user"},
+            json={"question": "Show sis_person_identity ssn"},
+            timeout=5,
+        )
+        assert blk.status_code == 400
+
+        # 2. Enqueue Q1 (picked up by worker and held), then Q2 and Q3 (fill bounded queue max=2)
+        r1 = requests.post(
+            f"{base}/api/ask",
+            headers={"X-Eduoss-Role": "provost_user"},
+            json={"question": "Q1"},
+            timeout=5,
+        )
+        assert r1.status_code == 202
+        j1 = r1.json()["job_id"]
+        time.sleep(0.08)
+
+        r2 = requests.post(
+            f"{base}/api/ask",
+            headers={"X-Eduoss-Role": "provost_user"},
+            json={"question": "Q2"},
+            timeout=5,
+        )
+        r3 = requests.post(
+            f"{base}/api/ask",
+            headers={"X-Eduoss-Role": "dean_eng_user"},
+            json={"question": "Q3"},
+            timeout=5,
+        )
+        assert r2.status_code == 202
+        assert r3.status_code == 202
+        j2 = r2.json()["job_id"]
+        j3 = r3.json()["job_id"]
+
+        # 3. Queue capacity exceeded -> 429 Too Many Requests with Retry-After
+        r4 = requests.post(
+            f"{base}/api/ask",
+            headers={"X-Eduoss-Role": "provost_user"},
+            json={"question": "Q4 overflow"},
+            timeout=5,
+        )
+        assert r4.status_code == 429
+        assert r4.headers.get("Retry-After") == "5"
+
+        # 4. Cross-role isolation on GET /api/jobs/{job_id}
+        cross = requests.get(
+            f"{base}/api/jobs/{j1}",
+            headers={"X-Eduoss-Role": "dean_eng_user"},
+            timeout=5,
+        )
+        assert cross.status_code == 403
+
+        # Release worker and poll all 3 jobs to completion
+        release_first.set()
+        for jid, role_hdr in ((j1, "provost_user"), (j2, "provost_user"), (j3, "dean_eng_user")):
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                jr = requests.get(f"{base}/api/jobs/{jid}", headers={"X-Eduoss-Role": role_hdr}, timeout=5)
+                assert jr.status_code == 200
+                jd = jr.json()
+                if jd["status"] == "completed":
+                    assert jd["result"]["row_count"] == 1
+                    break
+                time.sleep(0.05)
+            else:
+                raise AssertionError(f"Job {jid} did not complete in time")
+
+        assert execution_order == ["Q1", "Q2", "Q3"]
+        assert max_active == 1
+
+        # 5. TTL eviction removes completed jobs after ttl_seconds
+        time.sleep(1.15)
+        expired = requests.get(
+            f"{base}/api/jobs/{j1}",
+            headers={"X-Eduoss-Role": "provost_user"},
+            timeout=5,
+        )
+        assert expired.status_code == 404
+    finally:
+        release_first.set()
+        test_q.shutdown(timeout=5.0)
+        server.shutdown()
+        server.server_close()
