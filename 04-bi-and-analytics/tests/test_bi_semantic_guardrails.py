@@ -1166,8 +1166,9 @@ def test_whodb_web_sql_portal_security_and_caddy_route() -> None:
     assert tab_prod["build"]["dockerfile"] == "deploy/tabularis.Dockerfile"
     assert not tab_prod.get("ports")
     assert tab_prod["environment"]["TABULARIS_AUTH"] == "proxy"
+    assert tab_prod["environment"]["TABULARIS_ALLOW_HIGH_RISK"] == "true"
     assert "--base-path" in tab_prod["command"] and "/dba/" in tab_prod["command"]
-    assert "--connection-mode" in tab_prod["command"] and "managed-only" in tab_prod["command"]
+    assert "managed-only" not in tab_prod["command"]
     tab_vols = [str(v) for v in tab_prod["volumes"]]
     assert any("university_lakehouse_bi.duckdb:/ro-data/university_lakehouse_bi.duckdb:ro" in v for v in tab_vols)
     assert not any("university_lakehouse.duckdb" in v for v in tab_vols)

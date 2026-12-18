@@ -144,7 +144,7 @@ Analysts and DBAs keep **zero campus databases or `L3`/`L4` student PII on perso
 
 2. **Tabularis Web (Professional DBM / DBA Portal — Apache-2.0):**
    - **Local / LAN Dev (`make start`):** Open **`https://<analytics-host>:8978`** (or `https://127.0.0.1:8978`, accepting Caddy's local self-signed TLS cert; dev password `EduossTabularisLocal2026!`) for SQL Notebooks, Visual `EXPLAIN` plan graphs, Visual Query Builder, inline CRUD, and DDL generation across **PostgreSQL** (`sis-postgres` direct DBA + `sis-pgbouncer` analyst RBAC) and **DuckDB** (`university_lakehouse_bi.duckdb`).
-   - **Production Zero-Trust (`--profile dba`):** Enable behind Caddy + `oauth2-proxy` at **`https://<host>/dba/`** (`TABULARIS_AUTH=proxy`, `--base-path /dba/`, `--connection-mode managed-only`, zero host ports):
+   - **Production Zero-Trust (`--profile dba`):** Enable behind Caddy + `oauth2-proxy` at **`https://<host>/dba/`** (`TABULARIS_AUTH=proxy`, `--base-path /dba/`, `TABULARIS_ALLOW_HIGH_RISK=true`, zero host ports):
      ```bash
      docker compose -f deploy/docker-compose.prod.yml --profile dba up -d --build
      ```

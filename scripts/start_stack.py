@@ -327,55 +327,45 @@ def ensure_tabularis_provisioned(
     env_map: dict[str, str],
     tab_url: str = "https://127.0.0.1:8978",
 ) -> bool:
-    """Idempotently provision EduOSS Postgres (DBA + PgBouncer) and DuckDB connections in Tabularis Web."""
-    tok = env_map.get("TABULARIS_PROVISIONING_TOKEN", "EduossProvisioningToken_32Chars_2026!")
+    """Idempotently seed EduOSS Postgres (DBA + PgBouncer) and DuckDB connections in Tabularis Web."""
+    web_pw = env_map.get("TABULARIS_WEB_PASSWORD", "EduossTabularisLocal2026!")
     pg_db = env_map.get("SIS_POSTGRES_DB", "sis_oltp")
     pg_admin_user = env_map.get("SIS_POSTGRES_USER", "sis_admin")
     pg_admin_pw = env_map.get("SIS_POSTGRES_PASSWORD", "change_me_local_oltp")
-    hdrs = {"Authorization": f"Bearer {tok}"}
 
     specs = (
-        (
-            "eduoss-dba-postgres",
-            {
-                "name": "EduOSS OLTP — DBA Admin (Postgres Direct)",
-                "params": {
-                    "driver": "postgresql",
-                    "host": "sis-postgres",
-                    "port": 5432,
-                    "database": pg_db,
-                    "username": pg_admin_user,
-                    "password": pg_admin_pw,
-                    "read_only": False,
-                },
+        {
+            "name": "EduOSS OLTP — DBA Admin (Postgres Direct)",
+            "params": {
+                "driver": "postgresql",
+                "host": "sis-postgres",
+                "port": 5432,
+                "database": pg_db,
+                "username": pg_admin_user,
+                "password": pg_admin_pw,
+                "read_only": False,
             },
-        ),
-        (
-            "eduoss-ir-analyst-pgbouncer",
-            {
-                "name": "EduOSS OLTP — IR Analyst (PgBouncer)",
-                "params": {
-                    "driver": "postgresql",
-                    "host": "sis-pgbouncer",
-                    "port": 5432,
-                    "database": pg_db,
-                    "username": "ir_analyst_user",
-                    "password": "test_analyst_pw",
-                    "read_only": True,
-                },
+        },
+        {
+            "name": "EduOSS OLTP — IR Analyst (PgBouncer)",
+            "params": {
+                "driver": "postgresql",
+                "host": "sis-pgbouncer",
+                "port": 5432,
+                "database": pg_db,
+                "username": "ir_analyst_user",
+                "password": "test_analyst_pw",
+                "read_only": True,
             },
-        ),
-        (
-            "eduoss-gold-duckdb",
-            {
-                "name": "EduOSS Gold/Semantic BI (DuckDB)",
-                "params": {
-                    "driver": "duckdb",
-                    "database": "/data/db/university_lakehouse_bi.duckdb",
-                    "read_only": False,
-                },
+        },
+        {
+            "name": "EduOSS Gold/Semantic BI (DuckDB)",
+            "params": {
+                "driver": "duckdb",
+                "database": "/data/db/university_lakehouse_bi.duckdb",
+                "read_only": False,
             },
-        ),
+        },
     )
 
     try:
@@ -383,19 +373,48 @@ def ensure_tabularis_provisioned(
 
         urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
         base = tab_url.rstrip("/")
-        ok_count = 0
-        for ref, payload in specs:
-            res = requests.put(
-                f"{base}/api/v1/provisioning/connections/{ref}",
-                headers=hdrs,
+        sess = requests.Session()
+        sess.verify = False
+        login = sess.post(
+            f"{base}/api/v1/auth/login",
+            data={"password": web_pw},
+            headers={"Origin": base},
+            timeout=10,
+        )
+        if not login.ok:
+            return False
+        sess_info = sess.get(f"{base}/api/v1/session", timeout=10)
+        if not sess_info.ok:
+            return False
+        csrf = sess_info.json().get("csrfToken")
+        if not csrf:
+            return False
+        rpc_hdrs = {"Origin": base, "x-tabularis-csrf": csrf}
+        existing_res = sess.post(
+            f"{base}/api/v1/rpc/get_connections_with_groups",
+            headers=rpc_hdrs,
+            timeout=10,
+        )
+        if not existing_res.ok:
+            return False
+        existing_names = {
+            c.get("name")
+            for c in existing_res.json().get("data", {}).get("connections", [])
+            if isinstance(c, dict)
+        }
+        for payload in specs:
+            if payload["name"] in existing_names:
+                continue
+            saved = sess.post(
+                f"{base}/api/v1/rpc/save_connection",
+                headers=rpc_hdrs,
                 json=payload,
-                verify=False,
                 timeout=10,
             )
-            if res.ok:
-                ok_count += 1
-        return ok_count == len(specs)
-    except requests.RequestException:
+            if not saved.ok:
+                return False
+        return True
+    except (requests.RequestException, ValueError):
         return False
 
 

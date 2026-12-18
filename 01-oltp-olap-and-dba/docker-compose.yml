@@ -128,14 +128,14 @@ services:
         condition: service_healthy
       sis-pgbouncer:
         condition: service_started
-    command: ["web", "--connection-mode", "managed-only"]
+    command: ["web"]
     environment:
       TABULARIS_PUBLIC_URL: ${TABULARIS_PUBLIC_URL:-https://127.0.0.1:8978}
       TABULARIS_ALLOWED_ORIGINS: ${TABULARIS_ALLOWED_ORIGINS:-https://127.0.0.1:8978,https://localhost:8978}
       TABULARIS_TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1/32
       TABULARIS_WEB_PASSWORD: ${TABULARIS_WEB_PASSWORD:-EduossTabularisLocal2026!}
       TABULARIS_SECRET_KEY: ${TABULARIS_SECRET_KEY:-EduossTabularisSecretKey2026!}
-      TABULARIS_PROVISIONING_TOKEN: ${TABULARIS_PROVISIONING_TOKEN:-EduossProvisioningToken_32Chars_2026!}
+      TABULARIS_ALLOW_HIGH_RISK: "true"
       TABULARIS_DISABLE_PLUGIN_AUTO_INSTALL: "true"
     volumes:
       - ../data:/ro-data:ro

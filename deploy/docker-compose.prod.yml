@@ -698,7 +698,7 @@ services:
         condition: service_healthy
       sis-pgbouncer:
         condition: service_healthy
-    command: ["web", "--base-path", "/dba/", "--connection-mode", "managed-only"]
+    command: ["web", "--base-path", "/dba/"]
     environment:
       TABULARIS_AUTH: proxy
       TABULARIS_PUBLIC_URL: https://${EDUOSS_DOMAIN:-localhost}
@@ -706,7 +706,7 @@ services:
       TABULARIS_TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1/32
       TABULARIS_WEB_PROXY_SECRET: ${TABULARIS_WEB_PROXY_SECRET:-change_me_tabularis_proxy_secret_32chars}
       TABULARIS_SECRET_KEY: ${TABULARIS_SECRET_KEY:-change_me_tabularis_secret_key_16}
-      TABULARIS_PROVISIONING_TOKEN: ${TABULARIS_PROVISIONING_TOKEN:-change_me_tabularis_provisioning_32chars}
+      TABULARIS_ALLOW_HIGH_RISK: "true"
       TABULARIS_DISABLE_PLUGIN_AUTO_INSTALL: "true"
     volumes:
       - ../data/university_lakehouse_bi.duckdb:/ro-data/university_lakehouse_bi.duckdb:ro
