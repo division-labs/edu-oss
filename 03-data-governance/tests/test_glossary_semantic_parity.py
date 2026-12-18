@@ -111,3 +111,54 @@ def test_column_governance_catalog_covers_gold_semantic_and_blocks_l3_l4_samples
     assert loader["is_sample_data_allowed"]("L2_Internal") is True
     assert loader["is_sample_data_allowed"]("L3_Confidential") is False
     assert loader["is_sample_data_allowed"]("L4_Restricted") is False
+
+
+def test_api_lineage_targets_cover_required_bronze_tables() -> None:
+    import runpy
+    from unittest.mock import patch
+
+    loader = runpy.run_path(
+        str(REPO_ROOT / "03-data-governance/scripts/load_openmetadata_governance.py")
+    )
+
+    lineage_calls = []
+
+    def fake_om_put(headers, path, payload):
+        if path == "/apiEndpoints":
+            return {"id": f"endpoint-{payload['name']}"}
+
+        if path == "/lineage":
+            lineage_calls.append(payload["edge"])
+
+        return {"id": "mock-id"}
+
+    owners = {
+        "Provost_Academic_Affairs": {},
+        "University_Registrar": {},
+        "IR_Director": {},
+        "Financial_Aid_Director": {},
+    }
+
+    ext_fqns = {
+        "canvas_enrollments": "table-canvas-enrollments",
+        "canvas_submissions": "table-canvas-submissions",
+        "crm_prospects_apps": "table-crm-prospects-apps",
+        "nsc_student_tracker": "table-nsc-student-tracker",
+    }
+
+    with patch.dict(loader["load_api_services"].__globals__, {"om_put": fake_om_put}):
+        loader["load_api_services"]({}, owners, ext_fqns)
+
+    actual_edges = {
+        (edge["fromEntity"]["id"], edge["toEntity"]["id"])
+        for edge in lineage_calls
+    }
+
+    expected_edges = {
+        ("endpoint-list_enrollments", "table-canvas-enrollments"),
+        ("endpoint-list_enrollments", "table-canvas-submissions"),
+        ("endpoint-run_applicants_query", "table-crm-prospects-apps"),
+        ("endpoint-submit_cohort", "table-nsc-student-tracker"),
+    }
+
+    assert actual_edges == expected_edges
