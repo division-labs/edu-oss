@@ -21,7 +21,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends unzip \
     && chown -R 10001:10001 /opt/tabularis-plugins
 
 COPY deploy/tabularis-entrypoint.sh /usr/local/bin/eduoss-tabularis-entrypoint.sh
-RUN chmod 755 /usr/local/bin/eduoss-tabularis-entrypoint.sh
+COPY deploy/tabularis-sync-duckdb.sh /usr/local/bin/eduoss-sync-duckdb.sh
+RUN chmod 755 /usr/local/bin/eduoss-tabularis-entrypoint.sh /usr/local/bin/eduoss-sync-duckdb.sh
 
 USER 10001:10001
 

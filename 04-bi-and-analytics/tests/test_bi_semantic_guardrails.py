@@ -1178,6 +1178,11 @@ def test_whodb_web_sql_portal_security_and_caddy_route() -> None:
     assert "tabularis-postgresql-plugin" in tab_dockerfile
     assert "tabularis-duckdb-plugin" in tab_dockerfile
 
+    tab_sync = (REPO_ROOT / "deploy/tabularis-sync-duckdb.sh").read_text(encoding="utf-8")
+    assert "/ro-data/*.duckdb" in tab_sync
+    assert "main_gold" not in tab_sync
+    assert "main_semantic" not in tab_sync
+
     tab_dev_tls = dev_compose["services"]["tabularis-tls"]
     assert tab_dev_tls["ports"] == ["8978:8978"]
 
