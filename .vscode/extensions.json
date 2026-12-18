@@ -1,8 +1,6 @@
 {
   "recommendations": [
-    "mtxr.sqltools",
-    "mtxr.sqltools-driver-pg",
-    "MaksimPeterburgskiy.duckdb-for-sqltools",
+    "chuckjonas.duckdb",
     "bastienboutonnet.vscode-dbt",
     "sqlfluff.vscode-sqlfluff",
     "charliermarsh.ruff",

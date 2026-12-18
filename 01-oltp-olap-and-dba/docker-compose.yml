@@ -81,9 +81,44 @@ services:
     networks:
       - eduoss_net
 
+  whodb:
+    image: clidey/whodb@sha256:be7fc222094d4446cb21c02322f355b3b0667eeec6f30886ce1cd10e4c7d99d8
+    container_name: eduoss-whodb
+    profiles: ["phase1"]
+    restart: unless-stopped
+    depends_on:
+      sis-pgbouncer:
+        condition: service_started
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        mkdir -p /db &&
+        if [ -f /ro-data/university_lakehouse_bi.duckdb ]; then cp /ro-data/university_lakehouse_bi.duckdb /db/university_lakehouse_bi.duckdb; fi &&
+        exec /docker-start
+    environment:
+      WHODB_LOG_LEVEL: warn
+      WHODB_DISABLE_UPDATE_CHECK: "true"
+      WHODB_AUDIT_LOG_FILE: /data/whodb.audit.log
+      WHODB_OLLAMA_HOST: host.docker.internal
+      WHODB_DUCKDB: '[{"alias":"EduOSS Gold/Semantic BI (DuckDB)","database":"university_lakehouse_bi.duckdb"}]'
+      WHODB_POSTGRES: '[{"alias":"EduOSS OLTP — IR Analyst (NOBYPASSRLS)","host":"sis-pgbouncer","port":"5432","user":"ir_analyst_user","password":"test_analyst_pw","database":"sis_oltp"},{"alias":"EduOSS OLTP — Engineering Dean (RLS)","host":"sis-pgbouncer","port":"5432","user":"dean_eng_user","password":"test_eng_pw","database":"sis_oltp"}]'
+    ports:
+      - "8085:8080"
+    volumes:
+      - ../data:/ro-data:ro
+      - whodb_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - eduoss_net
+
 volumes:
   sis_postgres_data:
   minio_data:
+  whodb_data:
 
 networks:
   eduoss_net:

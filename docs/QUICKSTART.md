@@ -122,7 +122,7 @@ make smoke-test
 | `make dbt-build` | Run unified `university_analytics` models, snapshots, and 27 tests |
 | `make eduai` / `make dagster` | Launch **EduAI** (`:8502`) or **Dagster UI** (`:3000`) standalone |
 | `make lint` / `make test` | Run `ruff check .` + `sqlfluff lint` and `pytest` suites |
-| `make vscode-setup` | Pre-install VS Code extensions, SQLTools `.node-runtime`, and `@duckdb/node-api` |
+| `make vscode-setup` | Pre-install VS Code extensions (`chuckjonas.duckdb`, dbt, SQLFluff, Ruff, Python) |
 | `make pdf` | Render [*EduOSS Playbook* (`edu-oss-playbook.pdf`)](../edu-oss-playbook.pdf) from [`docs/edu-oss-playbook.html`](./edu-oss-playbook.html) |
 | `make restore-drill` | Run non-destructive encrypted backup restore drill into temp volumes & log RPO/RTO |
 
@@ -134,28 +134,25 @@ make smoke-test
 
 ---
 
-## Remote Analyst Workspaces (`Remote - SSH`, Campus VDI & `--profile ide`)
+## Remote Analyst Access (WhoDB Web SQL Portal + Optional Engineering IDEs)
 
-Analysts keep **zero campus databases or `L3`/`L4` student PII on personal laptops** by running VS Code against the host server / analytics VM via one of three standard workflows:
+Analysts keep **zero campus databases or `L3`/`L4` student PII on personal laptops** and most analysts never need SSH tunnels or local SQL client installs:
 
-1. **VS Code `Remote - SSH` (Any POSIX / Windows / macOS Client → Running Host):**
-   - Enable OpenSSH server on the host running `edu-oss` (`make start` or `make quickstart-full`) over your campus LAN or VPN, and ensure **Node.js ≥ 22 LTS** is installed on that host (required by SQLTools' `@duckdb/node-api` driver via `"sqltools.useNodeRuntime": true`).
-   - From your client laptop's VS Code, install **Remote - SSH** (`ms-vscode-remote.remote-ssh`), connect to `<user>@<analytics-host>`, and open the `EduOSS` folder on the host.
-   - Run **`make vscode-setup`** in the integrated terminal (or accept the workspace recommended extensions prompt) to pre-install all extensions from [`.vscode/extensions.json`](../.vscode/extensions.json), write SQLTools' `.node-runtime`, and pre-install `@duckdb/node-api` with zero first-run popups.
-   - Query concurrently with zero DuckDB file-lock conflicts and zero `BYPASSRLS` defaults via [`.vscode/settings.json`](../.vscode/settings.json):
-     - **`eduoss_duckdb_bi (Read-Only Gold/Semantic)`** — opens `./data/university_lakehouse_bi.duckdb` in `Read Only` mode (`L1_Public`/`L2_Internal` Gold/Semantic tables).
-     - **`eduoss_analyst_pgbouncer (RBAC Non-Superuser)`** — connects on `127.0.0.1:6432` (PgBouncer on the host) as `ir_analyst_user` (`test_analyst_pw` in `dev`; provision individual logins via [`01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql`](../01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql) + `deploy/pgbouncer/generate_userlist.py`).
-     - **`eduoss_sis_dean_eng (RLS Scoped)`** — connects as `dean_eng_user` (`test_eng_pw` in `dev`) to verify college-level PostgreSQL Row-Level Security.
+1. **WhoDB Web SQL Workbench (Primary Analyst Portal — Zero SSH, Zero Client Installs):**
+   - **Local / LAN Dev (`make start` / `make quickstart-full`):** Open **`http://<analytics-host>:8085`** (or `http://127.0.0.1:8085` locally) in any browser—or inside VS Code's **Simple Browser**—to explore schemas, view interactive relationship graphs, and query both **`EduOSS Gold/Semantic BI (DuckDB)`** (`L1`/`L2` snapshot copy) and **`EduOSS OLTP`** (`ir_analyst_user` / `dean_eng_user` over PgBouncer) with zero `BYPASSRLS` defaults.
+   - **Production Zero-Trust (`make prod-up`):** Access **`https://<host>/sql/`** behind Caddy + `oauth2-proxy` (`WHODB_SECURE=true`, append-only audit log in `/data/whodb.audit.log`). Named analysts enter their own PostgreSQL RBAC credentials (`analyst_<netid>` / `dean_*` provisioned via [`01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql`](../01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql)) against `sis-pgbouncer:5432` / `sis_oltp`.
 
-2. **Campus VDI / Remote Desktop Jumpbox:**
-   - Open VS Code directly inside the campus VDI session on the internal network using the exact same [`.vscode/settings.json`](../.vscode/settings.json) connections (`READ_ONLY` BI DuckDB + PgBouncer `:6432` with `askForPassword: true`).
+2. **VS Code `Remote - SSH` / Campus VDI (Analytics Engineering Workbench):**
+   - For engineers authoring dbt models, Python scripts, and SQLFluff-linted SQL, connect via **Remote - SSH** (`ms-vscode-remote.remote-ssh`) from any client OS to `<user>@<analytics-host>` (or open VS Code on a Campus VDI jumpbox) and open the `EduOSS` folder.
+   - Run **`make vscode-setup`** in the integrated terminal (or accept the workspace recommended extensions prompt) to install [`.vscode/extensions.json`](../.vscode/extensions.json) (**`chuckjonas.duckdb`** for read-only DuckDB querying + Parquet/CSV/XLSX previews, plus dbt, SQLFluff, Ruff, and Python—zero host Node.js prerequisite).
+   - Concurrent read-only Gold/Semantic DuckDB (`./data/university_lakehouse_bi.duckdb`, `readOnly: true`) is pre-attached via [`.vscode/settings.json`](../.vscode/settings.json), and engineers can query PostgreSQL (`sis-pgbouncer`) in **WhoDB** (`http://127.0.0.1:8085` or VS Code **Simple Browser**).
 
-3. **Optional Browser IDE (`codercom/code-server`, `--profile ide`):**
+3. **Optional Browser Engineering IDE (`codercom/code-server`, `--profile ide`):**
    - For deployments running the unified zero-trust Compose stack without VDI/SSH access, enable the optional browser IDE behind Caddy (`:443`) + `oauth2-proxy` at `https://<host>/ide/`:
      ```bash
      docker compose -f deploy/docker-compose.prod.yml --profile ide up -d --build
      ```
-   - Built from [`deploy/code-server.Dockerfile`](../deploy/code-server.Dockerfile), `code-server` pre-bakes all extensions and `@duckdb/node-api` at image build time, runs strictly on the internal `eduoss_internal` Docker network (no host ports), mounts `university_lakehouse_bi.duckdb` read-only (`L1`/`L2` only), and preconfigures SQLTools against `sis-pgbouncer:5432` via [`deploy/code-server/settings.json`](../deploy/code-server/settings.json).
+   - Built from [`deploy/code-server.Dockerfile`](../deploy/code-server.Dockerfile), `code-server` pre-bakes `chuckjonas.duckdb`, dbt/Jinja, SQLFluff, Ruff, and Python at image build time, runs strictly on the internal `eduoss_internal` Docker network (no host ports), and mounts `university_lakehouse_bi.duckdb` read-only (`L1`/`L2` only) via [`deploy/code-server/settings.json`](../deploy/code-server/settings.json).
 
 ---
 

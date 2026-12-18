@@ -4,43 +4,14 @@
     "sqlfluff.executablePath": "${workspaceFolder}/.venv/bin/sqlfluff",
     "sqlfluff.workingDirectory": "${workspaceFolder}",
     "sqlfluff.linter.run": "onSave",
-    "sqltools.results.limit": 500,
-    "sqltools.useNodeRuntime": true,
-    "sqltools.connections": [
+    "duckdb.databases": [
         {
-            "name": "eduoss_duckdb_bi (Read-Only Gold/Semantic)",
-            "driver": "DuckDB",
-            "connectionMethod": "Local File",
-            "database": "./data/university_lakehouse_bi.duckdb",
-            "accessMode": "Read Only"
-        },
-        {
-            "name": "eduoss_analyst_pgbouncer (RBAC Non-Superuser)",
-            "driver": "PostgreSQL",
-            "connectionMethod": "Server and Port",
-            "server": "127.0.0.1",
-            "port": 6432,
-            "database": "sis_oltp",
-            "username": "ir_analyst_user",
-            "usePassword": "Ask on connect",
-            "askForPassword": true,
-            "pgOptions": {
-                "enableSsl": "Disabled"
-            }
-        },
-        {
-            "name": "eduoss_sis_dean_eng (RLS Scoped)",
-            "driver": "PostgreSQL",
-            "connectionMethod": "Server and Port",
-            "server": "127.0.0.1",
-            "port": 6432,
-            "database": "sis_oltp",
-            "username": "dean_eng_user",
-            "usePassword": "Ask on connect",
-            "askForPassword": true,
-            "pgOptions": {
-                "enableSsl": "Disabled"
-            }
+            "alias": "eduoss_duckdb_bi",
+            "type": "file",
+            "path": "./data/university_lakehouse_bi.duckdb",
+            "readOnly": true,
+            "attached": true
         }
-    ]
+    ],
+    "duckdb.defaultDatabase": "eduoss_duckdb_bi"
 }

@@ -305,7 +305,7 @@ def test_prod_compose_exposes_only_caddy_ingress_ports() -> None:
     caddyfile = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
     assert "request_header -X-Eduoss-Role" in caddyfile
     assert "forward_auth oauth2-proxy:4180" in caddyfile
-    for route in ("/eduai/*", "/dagster/*", "/superset/*", "/helpdesk/*", "/governance/*", "/ide/*"):
+    for route in ("/eduai/*", "/dagster/*", "/superset/*", "/helpdesk/*", "/governance/*", "/ide/*", "/sql*"):
         assert route in caddyfile
 
 
@@ -565,7 +565,7 @@ def test_start_stack_preflight_compose_resume_and_pid_tracking(tmp_path: Path, m
     def fake_run(cmd: list[str], **kwargs: object) -> SimpleNamespace:
         calls.append(cmd)
         if "ps" in cmd:
-            return SimpleNamespace(returncode=0, stdout="sis-postgres\nsis-pgbouncer\nminio\n")
+            return SimpleNamespace(returncode=0, stdout="sis-postgres\nsis-pgbouncer\nminio\nwhodb\n")
         return SimpleNamespace(returncode=0, stdout="")
 
     monkeypatch.setattr(mod["subprocess"], "run", fake_run)  # type: ignore[attr-defined]
@@ -1097,16 +1097,14 @@ def test_vscode_sql_hardening_and_code_server_ide_profile() -> None:
 
     import yaml
 
-    # 1. Local .vscode/settings.json never defaults to SUPERUSER sis_admin and keeps DuckDB READ_ONLY
+    # 1. Local .vscode/settings.json keeps DuckDB readOnly and avoids legacy/superuser SQL client creds
     vscode_cfg = json.loads((REPO_ROOT / ".vscode/settings.json").read_text(encoding="utf-8"))
-    conns = {c["name"]: c for c in vscode_cfg["sqltools.connections"]}
-    assert conns["eduoss_duckdb_bi (Read-Only Gold/Semantic)"]["accessMode"] == "Read Only"
-    for c in conns.values():
-        assert c.get("username") != "sis_admin", "VS Code workspace must not default to SUPERUSER sis_admin"
-    assert conns["eduoss_analyst_pgbouncer (RBAC Non-Superuser)"]["username"] == "ir_analyst_user"
-    assert conns["eduoss_analyst_pgbouncer (RBAC Non-Superuser)"]["askForPassword"] is True
+    duck_dbs = {d["alias"]: d for d in vscode_cfg["duckdb.databases"]}
+    assert duck_dbs["eduoss_duckdb_bi"]["readOnly"] is True
+    assert "university_lakehouse_bi.duckdb" in duck_dbs["eduoss_duckdb_bi"]["path"]
+    assert "sqltools.connections" not in vscode_cfg
 
-    # 2. code-server builds from pinned digest via deploy/code-server.Dockerfile with pre-baked extensions & @duckdb/node-api
+    # 2. code-server builds from pinned digest via deploy/code-server.Dockerfile with chuckjonas.duckdb
     compose = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
     ide_svc = compose["services"]["code-server"]
     assert ide_svc["profiles"] == ["ide"]
@@ -1118,24 +1116,43 @@ def test_vscode_sql_hardening_and_code_server_ide_profile() -> None:
 
     ide_dockerfile = (REPO_ROOT / "deploy/code-server.Dockerfile").read_text(encoding="utf-8")
     assert "codercom/code-server@sha256:" in ide_dockerfile
-    assert "@duckdb/node-api@" in ide_dockerfile
-    assert "MaksimPeterburgskiy.duckdb-for-sqltools" in ide_dockerfile
+    assert "chuckjonas.duckdb" in ide_dockerfile
 
     ide_settings = json.loads((REPO_ROOT / "deploy/code-server/settings.json").read_text(encoding="utf-8"))
-    assert ide_settings["sqltools.useNodeRuntime"] == "/usr/lib/code-server/lib/node"
-    ide_conns = {c["name"]: c for c in ide_settings["sqltools.connections"]}
-    assert ide_conns["eduoss_analyst_pgbouncer (RBAC Non-Superuser)"]["server"] == "sis-pgbouncer"
-    assert ide_conns["eduoss_duckdb_bi (Read-Only Gold/Semantic)"]["accessMode"] == "Read Only"
+    ide_ducks = {d["alias"]: d for d in ide_settings["duckdb.databases"]}
+    assert ide_ducks["eduoss_duckdb_bi"]["path"] == "/app/data/university_lakehouse_bi.duckdb"
+    assert ide_ducks["eduoss_duckdb_bi"]["readOnly"] is True
 
-    # 3. Workbench onboarding helper reads .vscode/extensions.json and resolves OS-specific SQLTools data dirs
+    # 3. Workbench onboarding helper reads .vscode/extensions.json and runs cleanly in dry-run mode
     wb_mod = runpy.run_path(str(REPO_ROOT / "scripts/setup_vscode_workbench.py"))
     recs = wb_mod["load_recommended_extensions"]()
-    assert "MaksimPeterburgskiy.duckdb-for-sqltools" in recs
-    assert str(wb_mod["get_sqltools_data_dir"]("Darwin", Path("/Users/demo"))).endswith(
-        "Library/Application Support/vscode-sqltools"
+    assert "chuckjonas.duckdb" in recs
+    summary = wb_mod["setup_workbench"](dry_run=True, soft=True, skip_extensions=True)
+    assert summary["installed_extensions"] == []
+
+
+def test_whodb_web_sql_portal_security_and_caddy_route() -> None:
+    import yaml
+
+    prod_compose = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
+    whodb_prod = prod_compose["services"]["whodb"]
+    assert "@sha256:" in whodb_prod["image"]
+    assert not whodb_prod.get("ports")
+    assert whodb_prod["environment"]["WHODB_BASE_PATH"] == "/sql"
+    assert whodb_prod["environment"]["WHODB_SECURE"] == "true"
+    assert "WHODB_POSTGRES" not in whodb_prod["environment"], (
+        "Production WhoDB must not embed shared PostgreSQL passwords"
     )
-    assert str(wb_mod["get_sqltools_data_dir"]("Linux", Path("/home/demo"), {})).endswith(
-        ".local/share/vscode-sqltools"
-    )
-    dry_summary = wb_mod["setup_workbench"](dry_run=True, soft=True, skip_extensions=True)
-    assert "sqltools_dir" in dry_summary
+    vols = [str(v) for v in whodb_prod["volumes"]]
+    assert any("university_lakehouse_bi.duckdb:/ro-data/university_lakehouse_bi.duckdb:ro" in v for v in vols)
+    assert not any("university_lakehouse.duckdb" in v for v in vols)
+
+    dev_compose = yaml.safe_load((REPO_ROOT / "01-oltp-olap-and-dba/docker-compose.yml").read_text(encoding="utf-8"))
+    whodb_dev = dev_compose["services"]["whodb"]
+    assert whodb_dev["ports"] == ["8085:8080"]
+    assert "ir_analyst_user" in whodb_dev["environment"]["WHODB_POSTGRES"]
+    assert "sis_admin" not in whodb_dev["environment"]["WHODB_POSTGRES"]
+
+    caddy = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
+    assert "handle /sql*" in caddy
+    assert "reverse_proxy whodb:8080" in caddy

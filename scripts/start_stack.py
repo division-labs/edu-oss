@@ -25,7 +25,7 @@ PHASE_COMPOSE_SPECS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "phase1": (
         "01-oltp-olap-and-dba/docker-compose.yml",
         "phase1",
-        ("sis-postgres", "sis-pgbouncer", "minio"),
+        ("sis-postgres", "sis-pgbouncer", "minio", "whodb"),
     ),
     "governance": (
         "03-data-governance/openmetadata/docker-compose.yml",
@@ -361,10 +361,24 @@ def start_stack(mode: str = "full", repo_root: Path = REPO_ROOT) -> None:
         print("Started unified containerized stack (deploy/docker-compose.prod.yml).")
         return
 
-    print("==> Resuming Phase 1 (PostgreSQL 16 + PgBouncer + MinIO)...")
+    print("==> Resuming Phase 1 (PostgreSQL 16 + PgBouncer + MinIO + WhoDB)...")
     start_compose_phase("phase1", repo_root=repo_root)
     wait_for_postgres(env_map, timeout_s=60)
     wait_for_http("http://127.0.0.1:9000/minio/health/live", "MinIO", timeout_s=60)
+    subprocess.run(
+        [
+            "docker",
+            "exec",
+            "eduoss-whodb",
+            "sh",
+            "-c",
+            "mkdir -p /db && [ -f /ro-data/university_lakehouse_bi.duckdb ] && cp /ro-data/university_lakehouse_bi.duckdb /db/university_lakehouse_bi.duckdb || true",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    wait_for_http("http://127.0.0.1:8085/health", "WhoDB", timeout_s=45)
 
     if mode == "full":
         print("==> Resuming OpenMetadata (:8585), Apache Superset (:8088), and Frappe Helpdesk (:8089)...")
@@ -385,6 +399,7 @@ def start_stack(mode: str = "full", repo_root: Path = REPO_ROOT) -> None:
     pg_port = env_map.get("SIS_POSTGRES_PORT", "5432")
     print(f"\n✅ edu-oss resumed ({mode}) without re-seeding:")
     print(f"   - Postgres / PgBouncer : 127.0.0.1:{pg_port} / :6432")
+    print("   - WhoDB (SQL Portal)   : http://127.0.0.1:8085")
     print("   - MinIO Console        : http://127.0.0.1:9001")
     print("   - Dagster UI           : http://127.0.0.1:3000")
     print("   - EduAI (Local Chat)   : http://127.0.0.1:8502")
