@@ -19,3 +19,16 @@ sources:
       - name: ps_stdnt_awards
       - name: ps_item_type_fa
       - name: ps_adm_appl_data
+      - name: ps_instr_assign
+      - name: ps_job
+      - name: ps_trns_crse_sch
+      - name: ps_stdnt_cohort
+      - name: ps_srvc_ind_data
+      - name: ps_stdnt_advr_hist
+      - name: ps_stdnt_test_comp
+      - name: ps_ext_acad_data
+      - name: ps_item_type_tbl
+      - name: ps_item_sf
+      - name: ps_payment_tbl
+      - name: ps_facility_tbl
+      - name: ps_class_mtg_pat

@@ -90,6 +90,85 @@ COURSES = [
     ("MBA", "5200", "Managerial Economics", "BUS", "MBA", "GR", "52.0201", 3.0, False, False, None, False, 0.05),
 ]
 
+BUILDINGS = [
+    ("HALL_ENG", "CAMP_01", "Turing Engineering Center", 2014, None, 118000, 74000, 1450000.00, 0.072),
+    ("HALL_SCI", "CAMP_01", "Curie Science Hall", 1974, 2009, 142000, 92000, 8950000.00, 0.245),
+    ("HALL_ART", "CAMP_01", "Founders Liberal Arts", 1958, 1996, 98000, 64000, 12400000.00, 0.382),
+    ("HALL_BUS", "CAMP_01", "Pacioli Business Pavilion", 2019, None, 86000, 56000, 620000.00, 0.045),
+    ("HALL_HLT", "CAMP_01", "Nightingale Health Sciences", 2011, None, 94000, 61000, 2100000.00, 0.108),
+    ("HALL_REG2", "CAMP_02", "Regional Academic Center A", 2001, None, 54000, 38000, 3200000.00, 0.185),
+    ("HALL_REG3", "CAMP_03", "Regional Academic Center B", 1994, 2015, 48000, 32000, 4100000.00, 0.220),
+]
+
+ROOMS = [
+    ("HALL_ENG-101", "HALL_ENG", "101", "AUDITORIUM", 160, 2400, True, True),
+    ("HALL_ENG-210", "HALL_ENG", "210", "LAB", 36, 1250, True, False),
+    ("HALL_ENG-214", "HALL_ENG", "214", "LECTURE", 55, 1100, True, True),
+    ("HALL_SCI-102", "HALL_SCI", "102", "AUDITORIUM", 140, 2200, True, True),
+    ("HALL_SCI-205", "HALL_SCI", "205", "LAB", 32, 1300, False, False),
+    ("HALL_SCI-310", "HALL_SCI", "310", "LECTURE", 48, 960, True, True),
+    ("HALL_ART-110", "HALL_ART", "110", "LECTURE", 45, 900, False, True),
+    ("HALL_ART-202", "HALL_ART", "202", "SEMINAR", 24, 580, False, True),
+    ("HALL_ART-305", "HALL_ART", "305", "LECTURE", 40, 840, True, True),
+    ("HALL_BUS-120", "HALL_BUS", "120", "LECTURE", 65, 1280, True, True),
+    ("HALL_BUS-220", "HALL_BUS", "220", "SEMINAR", 28, 680, True, True),
+    ("HALL_HLT-115", "HALL_HLT", "115", "LAB", 32, 1350, True, False),
+    ("HALL_REG2-101", "HALL_REG2", "101", "LECTURE", 45, 920, True, True),
+    ("HALL_REG3-101", "HALL_REG3", "101", "LECTURE", 42, 880, True, True),
+]
+
+RESIDENCE_HALLS = [
+    ("RH_QUAD", "CAMP_01", "Founders Quadrangle", "TRADITIONAL", 680, 40, 3450.00, 1968),
+    ("RH_STEM", "CAMP_01", "Innovation Suites", "SUITE", 520, 0, 4450.00, 2012),
+    ("RH_NORTH", "CAMP_01", "North Commons Apartments", "APARTMENT", 420, 0, 5200.00, 2020),
+    ("RH_REG2", "CAMP_02", "Regional Commons Hall", "SUITE", 210, 10, 3900.00, 2009),
+]
+
+ORIGIN_STATES = [
+    ("OH", "39049", "432"),
+    ("OH", "39035", "441"),
+    ("OH", "39061", "452"),
+    ("PA", "42003", "152"),
+    ("MI", "26161", "481"),
+    ("KY", "21067", "405"),
+    ("IL", "17031", "606"),
+    ("NY", "36061", "100"),
+    ("CA", "06037", "900"),
+    ("TX", "48201", "770"),
+]
+
+HIGH_SCHOOLS = [
+    ("361405", "Columbus North High School", "OH"),
+    ("361102", "Cleveland Metro STEM Academy", "OH"),
+    ("360880", "Cincinnati Oak Hills High", "OH"),
+    ("393410", "Pittsburgh Central Catholic", "PA"),
+    ("230210", "Ann Arbor Huron High", "MI"),
+    ("140900", "Chicago Lane Tech High", "IL"),
+]
+
+FEEDER_COLLEGES = [
+    ("003037", "Columbus State Community College", "OH"),
+    ("003042", "Cuyahoga Community College", "OH"),
+    ("003121", "Sinclair Community College", "OH"),
+    ("003235", "Community College of Allegheny", "PA"),
+]
+
+OUTCOME_SALARY_BY_PLAN = {
+    "CSCI": (84000, 11000, 0.88),
+    "MECH": (76000, 8500, 0.86),
+    "ELEC": (79000, 9000, 0.87),
+    "DATA": (92000, 12000, 0.91),
+    "NURS": (73000, 6500, 0.94),
+    "ACCT": (66000, 7500, 0.85),
+    "FINA": (69000, 8500, 0.82),
+    "MBA": (88000, 14000, 0.86),
+    "BIOL": (49000, 7000, 0.68),
+    "PSYC": (44000, 6500, 0.62),
+    "ENGL": (43000, 6000, 0.58),
+    "EDUC": (45500, 4500, 0.84),
+    "DATA-PB": (83000, 10000, 0.87),
+}
+
 
 def regime_params(term_code: str) -> dict[str, float]:
     yr = int(term_code[:4])
@@ -169,6 +248,13 @@ def main() -> None:
     cur.execute(
         """
         TRUNCATE TABLE
+            adv_alumni_outcomes, adv_gifts_pledges, adv_constituents,
+            sis_meal_plan_assignments, sis_housing_assignments, ref_residence_halls,
+            sis_section_meetings, ref_rooms, ref_buildings,
+            gl_finance_transactions, sis_student_payments, sis_student_charges,
+            sis_student_prior_education, sis_student_test_scores,
+            sis_advisor_assignments, sis_student_holds, sis_student_cohorts,
+            sis_section_instructors,
             sis_registration_events, sis_application_events, sis_financial_aid_events,
             sis_transfer_credits, sis_degree_completions, sis_admissions_applications,
             sis_financial_aid_awards, sis_student_registrations, sis_class_sections,
@@ -187,6 +273,34 @@ def main() -> None:
             "opeid", "state_campus_code", "is_main_campus", "is_online_campus", "is_active",
         ],
         CAMPUSES,
+    )
+    copy_rows(
+        cur,
+        "ref_buildings",
+        [
+            "building_code", "campus_code", "building_name", "year_built", "year_renovated",
+            "asf_gross_sqft", "asf_instructional_sqft", "deferred_maintenance_usd",
+            "facility_condition_index",
+        ],
+        BUILDINGS,
+    )
+    copy_rows(
+        cur,
+        "ref_rooms",
+        [
+            "room_id", "building_code", "room_number", "room_type_code",
+            "seat_capacity", "asf_sqft", "has_hybrid_av", "is_general_purpose_classroom",
+        ],
+        ROOMS,
+    )
+    copy_rows(
+        cur,
+        "ref_residence_halls",
+        [
+            "hall_code", "campus_code", "hall_name", "hall_tier",
+            "design_bed_capacity", "offline_maintenance_beds", "term_rate_usd", "year_built",
+        ],
+        RESIDENCE_HALLS,
     )
     copy_rows(
         cur,
@@ -263,9 +377,10 @@ def main() -> None:
     now_ts = datetime.now(UTC)
     total_persons = n_students + n_faculty
     person_rows = []
-    # (base_ability, is_first_gen, is_pell_base, entry_idx, career_code, admit_type, is_adult, is_covid_hs)
-    person_traits: dict[int, tuple[float, bool, bool, int, str, str, bool, bool]] = {}
+    # (base_ability, is_first_gen, is_pell_base, entry_idx, career_code, admit_type, is_adult, is_covid_hs, is_vet, home_state)
+    person_traits: dict[int, tuple[float, bool, bool, int, str, str, bool, bool, bool, str]] = {}
     fall_weighted = [3 if t[2] == "FALL" else 1 for t in terms[:-1]]
+    state_weights = [28, 22, 18, 8, 6, 5, 4, 3, 3, 3]
 
     for pid in range(1, total_persons + 1):
         is_fac = pid > n_students
@@ -312,12 +427,25 @@ def main() -> None:
 
         is_first_gen = rng.random() < (0.38 if is_2024_plus else 0.33)
         is_pell_base = rng.random() < (0.50 if is_first_gen else 0.28)
+        is_vet = (not is_fac) and (rng.random() < (0.08 if is_adult else 0.02))
         base_ability = clamp(rng.gauss(3.32 - (0.14 if is_first_gen else 0.0), 0.42), 2.00, 4.00)
         # COVID high-school cohorts show HS GPA inflation (+0.18) despite slightly lower readiness
         reported_hs_gpa = round(clamp(base_ability + (0.18 if is_covid_hs else 0.0), 2.00, 4.00), 3)
-        person_traits[pid] = (base_ability, is_first_gen, is_pell_base, entry_idx, career_code, admit_type, is_adult, is_covid_hs)
 
-        submitted_test = (not is_fac) and (rng.random() < reg_p["test_submit_p"])
+        origin_st, origin_fips, origin_zip3 = (
+            ("XX", None, None) if is_intl else rng.choices(ORIGIN_STATES, weights=state_weights)[0]
+        )
+        origin_country = rng.choice(["IND", "CHN", "NGA", "KOR", "BRA"]) if is_intl else "USA"
+        person_traits[pid] = (
+            base_ability, is_first_gen, is_pell_base, entry_idx,
+            career_code, admit_type, is_adult, is_covid_hs, is_vet, origin_st,
+        )
+
+        # Test-optional self-selection bias: post-2020 higher-scoring students submit disproportionately
+        test_prob = reg_p["test_submit_p"]
+        if int(entry_term[:4]) >= 2020:
+            test_prob = 0.66 if base_ability >= 3.25 else 0.20
+        submitted_test = (not is_fac) and (rng.random() < test_prob)
         sat_val = int(clamp(680 + (base_ability - 2.0) * 340 + rng.gauss(0, 85), 760, 1580)) if submitted_test else None
         act_val = int(clamp(16 + (base_ability - 2.0) * 8 + rng.gauss(0, 2.2), 14, 35)) if submitted_test else None
 
@@ -327,23 +455,50 @@ def main() -> None:
             is_hisp, races[0], races[1], races[2], races[3], races[4],
             rng.choice(["F", "M", "X", "U"] if rng.random() < 0.03 else ["F", "M"]),
             "INTL" if is_intl else "US", "F1" if is_intl else None,
-            is_first_gen, rng.choice(["NONE", "NONE", "NONE", "VET"]),
+            is_first_gen, "VET" if is_vet else "NONE",
             rng.random() < 0.04, f"{rng.randint(100000, 999999)}",
             reported_hs_gpa, sat_val, act_val,
+            origin_st, origin_fips, origin_zip3, origin_country,
             merged_id, now_ts if merged_id else None, "ETL_MDM" if merged_id else None,
             "SIS_OLTP", "etl_loader", now_ts, "etl_loader", now_ts, "etl_loader",
         ))
 
     fac_ids = list(range(n_students + 1, total_persons + 1))
+    fac_profile: dict[int, tuple[str, str, str, str]] = {}
+    for fid in fac_ids:
+        prog = rng.choice(UG_PROGRAMS)
+        fac_profile[fid] = (prog[2], prog[3], rng.choice(["CAMP_01", "CAMP_01", "CAMP_02", "CAMP_03"]), rng.choice(["PROF", "ASSOC", "ASST", "INST"]))
+
     fac_rows = []
+    fac_adjunct_by_term: dict[tuple[str, int], bool] = {}
     for tcode, *_ in terms:
+        yr = int(tcode[:4])
+        # Higher-ed faculty contingentization: TT/TEN declines from ~58% (2018) to ~46% (2026)
+        adj_share = clamp(0.24 + max(0, yr - 2018) * 0.018, 0.24, 0.40)
+        inflation_mult = 1.0 + max(0, yr - 2018) * 0.023
         for fid in fac_ids:
-            prog = rng.choice(UG_PROGRAMS)
+            col_c, dept_c, camp_c, base_rank = fac_profile[fid]
+            is_adj = (base_rank == "INST" and rng.random() < adj_share * 1.8) or (rng.random() < adj_share * 0.65)
+            fac_adjunct_by_term[(tcode, fid)] = is_adj
+            tenure_c = "NTT" if is_adj else rng.choices(["TEN", "TT", "NTT"], weights=[48, 28, 24])[0]
+            rank_c = "INST" if is_adj else base_rank
+            base_sal = {"ENG": 106000, "BUS": 112000, "HLTH": 92000, "ARTS": 74000, "EDU": 68000}.get(col_c, 76000)
+            rank_mult = {"PROF": 1.28, "ASSOC": 1.05, "ASST": 0.90, "INST": 0.62}.get(rank_c, 0.85)
+            fte_val = 0.50 if is_adj else (1.00 if rng.random() < 0.88 else 0.75)
+            contract_mo = 9 if is_adj or rng.random() < 0.82 else 12
+            hr_cat = "RESEARCH" if (contract_mo == 12 and rng.random() < 0.35) else "INSTRUCTION"
+            has_joint = (not is_adj) and (rng.random() < 0.08)
+            sec_dept = "DATA" if has_joint and dept_c == "CS" else ("PSY" if has_joint else None)
+            sec_col = "ENG" if sec_dept == "DATA" else ("ARTS" if has_joint else None)
+            prim_pct = 75.00 if has_joint else 100.00
+            sal_annual = round(base_sal * rank_mult * inflation_mult * fte_val * (1.18 if contract_mo == 12 else 1.0), 2)
+            sal_9mo = round(sal_annual * (9.0 / contract_mo), 2)
+            sal_band = "BAND_A" if sal_9mo >= 95000 else ("BAND_B" if sal_9mo >= 65000 else "BAND_C")
             fac_rows.append((
-                fid, tcode, rng.choice(["CAMP_01", "CAMP_02", "CAMP_03", "CAMP_ONL"]),
-                prog[3], prog[2], rng.choice(["PROF", "ASSOC", "ASST", "INST"]),
-                rng.choice(["TEN", "TT", "NTT"]), rng.choice(["PHD", "MS", "MFA"]),
-                1.00 if rng.random() < 0.72 else 0.50, rng.choice(["BAND_A", "BAND_B", "BAND_C"]),
+                fid, tcode, "CAMP_ONL" if (is_adj and rng.random() < 0.35) else camp_c,
+                dept_c, col_c, rank_c, tenure_c, "MS" if is_adj else rng.choice(["PHD", "PHD", "MFA"]),
+                fte_val, contract_mo, hr_cat, is_adj, sec_dept, sec_col, prim_pct,
+                sal_annual, sal_9mo, sal_band,
                 "HR_SIS", "hr_sync", now_ts, "hr_sync", now_ts, "hr_sync",
             ))
 
@@ -356,8 +511,22 @@ def main() -> None:
             "SIS_OLTP", "catalog_admin", now_ts, "catalog_admin", now_ts, "catalog_admin",
         ))
 
-    sec_rows = []
-    sec_keys: dict[str, list[tuple[str, int, float]]] = {t[0]: [] for t in terms}
+    rooms_by_campus: dict[str, list[tuple[str, str]]] = {}
+    for r in ROOMS:
+        b_camp = next(b[1] for b in BUILDINGS if b[0] == r[1])
+        rooms_by_campus.setdefault(b_camp, []).append((r[1], r[0]))
+
+    sec_rows, sec_inst_rows, sec_meeting_rows = [], [], []
+    sec_keys: dict[str, list[tuple[str, int, float, str, bool]]] = {t[0]: [] for t in terms}
+    meeting_slots = [
+        ("TR", "10:00:00", "11:15:00", 2.5, True),
+        ("TR", "13:00:00", "14:15:00", 2.5, True),
+        ("MWF", "10:00:00", "10:50:00", 2.5, True),
+        ("MWF", "08:00:00", "08:50:00", 2.5, False),
+        ("MW", "16:00:00", "17:15:00", 2.5, False),
+    ]
+    slot_weights = [32, 26, 18, 12, 12]
+
     for tcode, *_, start_dt, _ in terms:
         reg_p = regime_params(tcode)
         cur.execute(
@@ -372,6 +541,8 @@ def main() -> None:
             is_canc = s_idx == sections_per_term
             method = rng.choices(["INPR", "HYBR", "ONLN"], weights=[reg_p["inpr_w"], reg_p["hybr_w"], reg_p["onln_w"]])[0]
             campus = "CAMP_ONL" if method == "ONLN" else rng.choices(["CAMP_01", "CAMP_02", "CAMP_03"], weights=[68, 18, 14])[0]
+            lead_fid = rng.choice(fac_ids)
+            lead_is_adj = fac_adjunct_by_term[(tcode, lead_fid)]
             sec_rows.append((
                 tcode, crn, c_id, f"{s_idx:03d}", campus, method,
                 "LAB" if is_lab else "LEC", not is_lab,
@@ -380,20 +551,58 @@ def main() -> None:
                 f"COMB_{tcode}_{s_idx // 2}" if s_idx % 12 == 0 else None, True,
                 "CANC" if is_canc else "OPEN", now_ts if is_canc else None,
                 "sched_admin" if is_canc else None, "LOW_ENRL" if is_canc else None,
-                40, 10, rng.choice(fac_ids),
+                40, 10, lead_fid,
                 "SIS_OLTP", "sched_admin", now_ts, "sched_admin", now_ts, "sched_admin",
             ))
             if not is_canc:
-                sec_keys[tcode].append((crn, int(course[7]), course[12]))
+                sec_keys[tcode].append((crn, int(course[7]), course[12], method, lead_is_adj))
+                has_co = (s_idx % 7 == 0) and (len(fac_ids) > 1)
+                sec_inst_rows.append((
+                    tcode, crn, lead_fid, "PRIMARY", True,
+                    75.00 if has_co else 100.00, 0.25 if has_co else 0.33,
+                    "SIS_OLTP", "sched_admin", now_ts, "sched_admin", now_ts, "sched_admin",
+                ))
+                if has_co:
+                    co_fid = fac_ids[(fac_ids.index(lead_fid) + 1) % len(fac_ids)]
+                    sec_inst_rows.append((
+                        tcode, crn, co_fid, "LAB_TA" if is_lab else "CO_TAUGHT", False,
+                        25.00, 0.10,
+                        "SIS_OLTP", "sched_admin", now_ts, "sched_admin", now_ts, "sched_admin",
+                    ))
+                if method != "ONLN":
+                    b_code, r_id = rng.choice(rooms_by_campus.get(campus, rooms_by_campus["CAMP_01"]))
+                    days_p, st_t, en_t, wch, prime = rng.choices(meeting_slots, weights=slot_weights)[0]
+                    sec_meeting_rows.append((
+                        tcode, crn, 1, b_code, r_id, days_p, st_t, en_t, wch, prime,
+                        "SIS_OLTP", "sched_admin", now_ts, "sched_admin", now_ts, "sched_admin",
+                    ))
 
     career_rows, str_rows, stack_rows, reg_rows, aid_rows = [], [], [], [], []
     app_rows, comp_rows, trns_rows, reg_evt_rows, aid_evt_rows = [], [], [], [], []
+    cohort_rows, hold_rows, advisor_rows, test_score_rows, prior_ed_rows = [], [], [], [], []
+    charge_rows, payment_rows, gl_rows = [], [], []
+    housing_rows, meal_rows = [], []
+    adv_constit_rows, adv_gift_rows, adv_outcome_rows = [], [], []
+
     career_id_seq = 1
     stack_id_seq = 1
+    constit_id_seq = 1
     extra_pid_seq = total_persons + 1
+    # Track cumulative bursar/aid/housing volume per (fiscal_year, campus) to reconcile GL totals
+    gl_acc: dict[tuple[int, str], dict[str, float]] = {}
+
+    def _gl_add(fy: int, camp: str, key: str, amt: float) -> None:
+        bucket = gl_acc.setdefault(
+            (fy, camp),
+            {"tuition_gross": 0.0, "schol_allow": 0.0, "aux_rev": 0.0, "fed_grants": 0.0},
+        )
+        bucket[key] += amt
 
     for pid in range(1, n_students + 1):
-        base_ability, is_first_gen, is_pell_base, entry_idx, career_code, admit_type, is_adult, is_covid_hs = person_traits[pid]
+        (
+            base_ability, is_first_gen, is_pell_base, entry_idx,
+            career_code, admit_type, is_adult, is_covid_hs, is_vet, _home_state,
+        ) = person_traits[pid]
         entry_term = terms[entry_idx][0]
         entry_dt = terms[entry_idx][9]
         reg_p = regime_params(entry_term)
@@ -408,7 +617,9 @@ def main() -> None:
         is_admitted = rng.random() < (0.81 if is_common_app else 0.76)
         confirm_p = 0.28 if is_common_app else 0.62
         is_confirmed = is_admitted and (rng.random() < confirm_p)
-        is_melted = is_confirmed and (rng.random() < (0.18 if is_common_app else 0.10))
+        # 2024-25 FAFSA delay increased summer melt by ~5 pts
+        melt_boost = 0.05 if int(entry_term[:4]) >= 2024 else 0.0
+        is_melted = is_confirmed and (rng.random() < ((0.18 if is_common_app else 0.10) + melt_boost))
         is_matriculated = is_confirmed and (not is_melted)
         quintile = int(clamp(1 + (base_ability - 2.0) * 2.1, 1, 5)) if reg_p["test_submit_p"] > 0.5 or rng.random() < 0.4 else None
 
@@ -429,6 +640,7 @@ def main() -> None:
             e_pid = extra_pid_seq
             extra_pid_seq += 1
             e_ability = clamp(rng.gauss(3.22, 0.44), 2.0, 4.0)
+            e_st, e_fips, e_zip = rng.choices(ORIGIN_STATES, weights=state_weights)[0]
             ssn_h = hashlib.sha256(f"eduoss-ssn-{e_pid}".encode()).hexdigest()
             person_rows.append((
                 e_pid, f"U{e_pid:08d}", ssn_h, fake.first_name(), fake.last_name(), None,
@@ -436,6 +648,7 @@ def main() -> None:
                 rng.random() < 0.15, False, rng.random() < 0.10, rng.random() < 0.16, False, True,
                 rng.choice(["F", "M"]), "US", None, rng.random() < 0.30, "NONE", False,
                 f"{rng.randint(100000, 999999)}", round(e_ability, 3), None, None,
+                e_st, e_fips, e_zip, "USA",
                 None, None, None, "COMMON_APP", "common_app_sync", now_ts, "common_app_sync", now_ts, "common_app_sync",
             ))
             e_adm = rng.random() < 0.78
@@ -454,9 +667,100 @@ def main() -> None:
         if not is_matriculated:
             continue
 
+        # Pre-college prior education (HS weighted/unweighted + optional 2yr CC for transfers/dual)
+        hs_ceeb, hs_name, hs_st = rng.choice(HIGH_SCHOOLS)
+        is_wt = rng.random() < 0.35
+        gpa_sc = 5.00 if is_wt else 4.00
+        raw_hs = round(clamp(base_ability + (0.18 if is_covid_hs else 0.0), 2.0, 4.0), 3)
+        scaled_hs = round(min(5.0, raw_hs * 1.15), 3) if is_wt else raw_hs
+        c_size = rng.randint(160, 620)
+        c_rank = int(clamp(c_size * (1.0 - (raw_hs - 1.8) / 2.4), 1, c_size))
+        prior_ed_rows.append((
+            pid, hs_ceeb, hs_name, "HIGH_SCHOOL", hs_st,
+            entry_dt - timedelta(days=95), scaled_hs, gpa_sc, is_wt, raw_hs,
+            c_rank, c_size, "HS_DIP",
+            app_src, "slate_sync", now_ts, "slate_sync", now_ts, "slate_sync",
+        ))
+        if admit_type in ("TRNS", "DUAL"):
+            cc_ceeb, cc_name, cc_st = rng.choice(FEEDER_COLLEGES)
+            prior_ed_rows.append((
+                pid, cc_ceeb, cc_name, "CC_2YR", cc_st,
+                entry_dt - timedelta(days=30), round(clamp(base_ability - 0.15, 2.0, 4.0), 3),
+                4.00, False, round(clamp(base_ability - 0.15, 2.0, 4.0), 3),
+                None, None, "AA" if admit_type == "TRNS" and rng.random() < 0.45 else None,
+                "SIS_OLTP", "transfer_eval", now_ts, "transfer_eval", now_ts, "transfer_eval",
+            ))
+
+        # Multi-sitting SAT / ACT test scores with realistic test-optional consideration & superscoring
+        yr_entry = int(entry_term[:4])
+        test_prob = reg_p["test_submit_p"] if yr_entry < 2020 else (0.66 if base_ability >= 3.25 else 0.22)
+        if career_code == "UG" and rng.random() < test_prob:
+            considered = True if yr_entry < 2020 else (rng.random() < 0.78)
+            use_act = rng.random() < 0.42
+            n_sittings = 2 if rng.random() < 0.48 else 1
+            for sit_idx in range(n_sittings):
+                sit_dt = entry_dt - timedelta(days=300 - sit_idx * 90)
+                if use_act:
+                    eng = int(clamp(16 + (base_ability - 2.0) * 8.2 + rng.gauss(0, 2.5), 11, 36))
+                    mth = int(clamp(16 + (base_ability - 2.0) * 8.0 + rng.gauss(0, 2.5), 11, 36))
+                    rdg = int(clamp(16 + (base_ability - 2.0) * 8.3 + rng.gauss(0, 2.5), 11, 36))
+                    is_enh = yr_entry >= 2025 and rng.random() < 0.30
+                    sci = None if is_enh else int(clamp(16 + (base_ability - 2.0) * 7.8 + rng.gauss(0, 2.5), 11, 36))
+                    parts = [eng, mth, rdg] if sci is None else [eng, mth, rdg, sci]
+                    comp = int(sum(parts) / len(parts) + 0.5)
+                    test_score_rows.append((
+                        pid, "ACT", "ACT_ENH" if is_enh else "ACT_STD", sit_dt, comp,
+                        None, eng, mth, rdg, sci,
+                        rng.random() < 0.90, considered, True,
+                        app_src, "slate_sync", now_ts, "slate_sync", now_ts, "slate_sync",
+                    ))
+                else:
+                    erw = int(clamp(340 + (base_ability - 2.0) * 165 + rng.gauss(0, 45), 340, 790) // 10 * 10)
+                    mth = int(clamp(340 + (base_ability - 2.0) * 175 + rng.gauss(0, 45), 340, 800) // 10 * 10)
+                    test_score_rows.append((
+                        pid, "SAT", "SAT_2016", sit_dt, erw + mth,
+                        erw, None, mth, None, None,
+                        rng.random() < 0.92, considered, True,
+                        app_src, "slate_sync", now_ts, "slate_sync", now_ts, "slate_sync",
+                    ))
+            if base_ability >= 3.2 and prog[2] == "ENG" and rng.random() < 0.55:
+                test_score_rows.append((
+                    pid, "AP_CALC", "AP_5PT", entry_dt - timedelta(days=110),
+                    rng.choices([3, 4, 5], weights=[25, 40, 35])[0],
+                    None, None, None, None, None, True, False, False,
+                    "SLATE_CRM", "slate_sync", now_ts, "slate_sync", now_ts, "slate_sync",
+                ))
+        if career_code == "UG":
+            aleks = int(clamp(35 + (base_ability - 2.0) * 26 + rng.gauss(0, 10), 14, 98))
+            test_score_rows.append((
+                pid, "ALEKS_MATH", "ALEKS_100", entry_dt - timedelta(days=45), aleks,
+                None, None, aleks, None, None, True, False, False,
+                "SIS_OLTP", "placement_svc", now_ts, "placement_svc", now_ts, "placement_svc",
+            ))
+
         cid = career_id_seq
         career_id_seq += 1
-        graduated = (entry_idx <= len(terms) - 4) and (rng.random() < (0.34 if base_ability > 3.1 else 0.18))
+
+        # Sub-cohorts (IPEDS OM / student success)
+        if is_first_gen:
+            cohort_rows.append((pid, cid, "FIRST_GEN", entry_term, None, True, "SIS_OLTP", "cohort_job", now_ts, "cohort_job", now_ts, "cohort_job"))
+        if is_pell_base:
+            cohort_rows.append((pid, cid, "PELL_COHORT", entry_term, None, True, "SIS_OLTP", "cohort_job", now_ts, "cohort_job", now_ts, "cohort_job"))
+        if is_first_gen and is_pell_base and rng.random() < 0.40:
+            cohort_rows.append((pid, cid, "TRIO", entry_term, None, True, "SIS_OLTP", "cohort_job", now_ts, "cohort_job", now_ts, "cohort_job"))
+        if career_code == "UG" and base_ability >= 3.65 and rng.random() < 0.55:
+            cohort_rows.append((pid, cid, "HONORS", entry_term, None, True, "SIS_OLTP", "cohort_job", now_ts, "cohort_job", now_ts, "cohort_job"))
+        if is_adult and rng.random() < 0.50:
+            cohort_rows.append((pid, cid, "ADULT_RETURN", entry_term, None, True, "SIS_OLTP", "cohort_job", now_ts, "cohort_job", now_ts, "cohort_job"))
+        if is_vet:
+            cohort_rows.append((pid, cid, "MIL_VET", entry_term, None, True, "SIS_OLTP", "cohort_job", now_ts, "cohort_job", now_ts, "cohort_job"))
+
+        # Housing & live-on determination (drives realistic live-on retention lift)
+        is_covid_entry = entry_term in ("20203", "20211", "20213")
+        live_on_p = (0.42 if is_covid_entry else 0.66) if (career_code == "UG" and admit_type == "FTFT" and campus != "CAMP_ONL") else 0.08
+        lives_on_campus = (campus in ("CAMP_01", "CAMP_02")) and (rng.random() < live_on_p)
+
+        graduated = (entry_idx <= len(terms) - 4) and (rng.random() < (0.36 if (base_ability > 3.1 or lives_on_campus) else 0.18))
         comp_term = terms[entry_idx + 3][0] if graduated else None
         career_rows.append((
             cid, pid, career_code, 1, campus, entry_term, admit_type,
@@ -466,22 +770,33 @@ def main() -> None:
         ))
 
         if admit_type == "TRNS" or rng.random() < 0.18:
+            tr_att = 30.0 if admit_type == "TRNS" else 6.0
+            tr_acc = round(tr_att * rng.uniform(0.76, 0.94), 2) if admit_type == "TRNS" else tr_att
             trns_rows.append((
                 pid, cid, entry_term, "TRNS" if admit_type == "TRNS" else "AP",
-                "001999", "TRNS 101", 2, 15.0 if admit_type == "TRNS" else 6.0,
-                15.0 if admit_type == "TRNS" else 6.0, "TR", True,
+                rng.choice(FEEDER_COLLEGES)[0], "TRNS 101", 2, tr_att, tr_acc, "TR", rng.random() < 0.85,
                 "SIS_OLTP", "transfer_eval", now_ts, "transfer_eval", now_ts, "transfer_eval",
             ))
 
-        stopout_p = clamp(0.18 - (base_ability - 3.0) * 0.08 + (0.06 if is_pell_base else 0.0) + reg_p["attrit_boost"], 0.04, 0.35)
+        # Bursar hold risk raises stopout likelihood even for academically eligible students
+        has_bursar_hold_risk = is_pell_base and (rng.random() < 0.14)
+        housing_lift = -0.045 if lives_on_campus else 0.0
+        hold_penalty = 0.14 if has_bursar_hold_risk else 0.0
+        stopout_p = clamp(
+            0.18 - (base_ability - 3.0) * 0.08 + (0.06 if is_pell_base else 0.0) + reg_p["attrit_boost"] + housing_lift + hold_penalty,
+            0.03,
+            0.42,
+        )
         max_len = 4 if graduated else (2 if rng.random() < stopout_p else rng.randint(2, len(terms) - entry_idx))
         active_end = min(len(terms), entry_idx + max_len)
         cur_prog = prog
+        lead_advisor = rng.choice(fac_ids)
 
         for t_i in range(entry_idx, active_end):
-            tcode, _, t_season, _, _, aid_yr, _, _, _, start_dt, _ = terms[t_i]
+            tcode, _, t_season, acad_yr, _, aid_yr, _, _, _, start_dt, _ = terms[t_i]
             t_reg_p = regime_params(tcode)
             census_dt = start_dt + timedelta(days=14)
+            fy = acad_yr + 1  # Fall YYYY3 & Spring (YYYY+1)1 sit in FY(YYYY+1)
             is_wdrl = (t_i > entry_idx) and (rng.random() < t_reg_p["wdrl_p"])
             enr_status = "WDRL" if is_wdrl else "ENRL"
             res_w = [35, 35, 20, 10] if campus == "CAMP_ONL" else [68, 18, 8, 6]
@@ -503,10 +818,22 @@ def main() -> None:
                 residency, "PROB" if term_gpa < 2.0 else "GOOD", enr_load,
                 att_cr, max(0.0, att_cr - (6.0 if is_wdrl else (3.0 if term_gpa < 2.0 else 0.0))),
                 term_gpa, round(clamp((base_ability + term_gpa) / 2.0, 1.0, 4.0), 3),
-                is_pell, rng.choice(fac_ids),
+                is_pell, lead_advisor,
                 True, datetime.combine(census_dt, datetime.min.time(), tzinfo=UTC), "census_job",
                 "SIS_OLTP", "reg_admin", now_ts, "reg_admin", now_ts, "reg_admin",
             ))
+
+            # Advisors (faculty advisor + success coach for first-gen/Pell/probation)
+            advisor_rows.append((
+                pid, cid, tcode, lead_advisor, "FAC_ADVISOR", start_dt, None, True,
+                "SIS_OLTP", "adv_assign", now_ts, "adv_assign", now_ts, "adv_assign",
+            ))
+            if is_first_gen or is_pell or term_gpa < 2.3:
+                coach_id = fac_ids[(fac_ids.index(lead_advisor) + 1) % len(fac_ids)]
+                advisor_rows.append((
+                    pid, cid, tcode, coach_id, "SUCCESS_COACH", start_dt, None, False,
+                    "SIS_OLTP", "adv_assign", now_ts, "adv_assign", now_ts, "adv_assign",
+                ))
 
             sid = stack_id_seq
             stack_id_seq += 1
@@ -536,15 +863,51 @@ def main() -> None:
                     start_dt + timedelta(days=110), "CUMLAUDE" if base_ability >= 3.5 else None, True,
                     "SIS_OLTP", "registrar", now_ts, "registrar", now_ts, "registrar",
                 ))
+                # NACE 6-month post-graduation outcomes + Alumni Constituent record
+                out_stat = rng.choices(
+                    ["EMPLOYED_FT", "GRAD_SCHOOL", "EMPLOYED_PT", "SEEKING", "NOT_SEEKING"],
+                    weights=[64, 21, 6, 6, 3],
+                )[0]
+                sal_mean, sal_sd, in_fld_p = OUTCOME_SALARY_BY_PLAN.get(cur_prog[1], (52000, 8000, 0.72))
+                sal_usd = round(clamp(rng.gauss(sal_mean, sal_sd), 28000, 145000), 2) if out_stat == "EMPLOYED_FT" else None
+                adv_outcome_rows.append((
+                    pid, cid, tcode, 6, out_stat,
+                    (rng.random() < in_fld_p) if out_stat in ("EMPLOYED_FT", "EMPLOYED_PT") else None,
+                    "541511" if cur_prog[2] == "ENG" else ("622110" if cur_prog[2] == "HLTH" else "611310"),
+                    sal_usd,
+                    "State Flagship University" if out_stat == "GRAD_SCHOOL" else None,
+                    rng.choices(["SURVEY", "LINKEDIN_NSC", "CAREER_SVC"], weights=[55, 30, 15])[0],
+                    "CAREER_OUT", "career_ctr", now_ts, "career_ctr", now_ts, "career_ctr",
+                ))
+                c_id = constit_id_seq
+                constit_id_seq += 1
+                # Recent alumni participation rate ~6.5% (lower than pre-2018 baseline)
+                gave_recent = rng.random() < 0.068
+                gift_amt = round(rng.choice([25.0, 50.0, 100.0, 250.0, 1000.0]), 2) if gave_recent else 0.0
+                adv_constit_rows.append((
+                    c_id, pid, "ALUMNI", acad_yr, cur_prog[2], True, True, True,
+                    gift_amt, "MID" if gift_amt >= 250 else "BASE",
+                    "ADVANCE_CRM", "adv_sync", now_ts, "adv_sync", now_ts, "adv_sync",
+                ))
+                if gave_recent:
+                    adv_gift_rows.append((
+                        c_id, fy, start_dt + timedelta(days=150), "OUTRIGHT",
+                        "ANNUAL_FUND" if gift_amt < 1000 else "SCHOLARSHIP_ENDOW",
+                        "UNRESTRICTED" if gift_amt < 1000 else "RESTRICTED_ENDOW",
+                        True, 0.00, gift_amt,
+                        "ADVANCE_CRM", "adv_sync", now_ts, "adv_sync", now_ts, "adv_sync",
+                    ))
 
             n_courses = 2 if admit_type == "DUAL" else (3 if enr_load == "PT" else 4)
             chosen_secs = rng.sample(sec_keys[tcode], k=min(n_courses, len(sec_keys[tcode])))
             is_covid_period = tcode in ("20203", "20211", "20213")
-            for r_i, (crn, cr_hrs, base_dfw) in enumerate(chosen_secs):
+            has_online_course = any(m == "ONLN" for _, _, _, m, _ in chosen_secs)
+            for r_i, (crn, cr_hrs, base_dfw, sec_method, sec_is_adj) in enumerate(chosen_secs):
                 reg_st = "WD" if (r_i == 0 and rng.random() < 0.05) else ("DD" if (r_i == 3 and rng.random() < 0.04) else "RE")
                 cohort_dfw_shift = 0.05 if (is_covid_hs and t_i == entry_idx) else 0.0
                 period_dfw_shift = -0.04 if is_covid_period else 0.0
-                dfw_p = clamp(base_dfw + cohort_dfw_shift + period_dfw_shift + (0.07 if is_pell else 0.0) - (base_ability - 3.0) * 0.12, 0.03, 0.45)
+                adj_dfw_shift = 0.035 if (sec_is_adj and cr_hrs >= 3) else 0.0
+                dfw_p = clamp(base_dfw + cohort_dfw_shift + period_dfw_shift + adj_dfw_shift + (0.07 if is_pell else 0.0) - (base_ability - 3.0) * 0.12, 0.03, 0.45)
                 if reg_st != "RE":
                     f_grade = None
                 elif rng.random() < dfw_p:
@@ -575,20 +938,152 @@ def main() -> None:
                     None, reg_st, cr_hrs, "SIS_OLTP", "student_self_svc", "sis_admin", enr_ts,
                 ))
 
+            # Housing & Meal Plan assignments (COVID move-out prorated credit in 20203/20211)
+            term_housing_charge = 0.0
+            term_meal_charge = 0.0
+            if lives_on_campus:
+                hall_c, _, _, _, _, _, h_rate, _ = (
+                    RESIDENCE_HALLS[3] if campus == "CAMP_02" else rng.choice(RESIDENCE_HALLS[:3])
+                )
+                moved_out_covid = is_covid_period and rng.random() < 0.14
+                prorated_cred = round(h_rate * 0.45, 2) if (moved_out_covid or is_wdrl) else 0.0
+                h_stat = "MOVED_OUT" if (moved_out_covid or is_wdrl) else "CHECKED_IN"
+                housing_rows.append((
+                    pid, cid, tcode, hall_c, rng.choice(["DOUBLE", "SUITE"]), h_stat,
+                    h_rate, prorated_cred, start_dt - timedelta(days=3),
+                    census_dt + timedelta(days=25) if h_stat == "MOVED_OUT" else None,
+                    "HOUSING_SYS", "housing_sync", now_ts, "housing_sync", now_ts, "housing_sync",
+                ))
+                term_housing_charge = round(h_rate - prorated_cred, 2)
+                meal_plan = "UNLIM_PLUS" if t_i == entry_idx else "BLOCK_150"
+                m_rate = 2450.00 if meal_plan == "UNLIM_PLUS" else 1850.00
+                meal_rows.append((
+                    pid, tcode, meal_plan, m_rate, "ACTIVE",
+                    "HOUSING_SYS", "housing_sync", now_ts, "housing_sync", now_ts, "housing_sync",
+                ))
+                term_meal_charge = m_rate
+
+            # Actual Bursar Charges, Institutional Discounting (NACUBO climb), Payments & Holds
+            is_post_22 = int(tcode[:4]) >= 2022
+            if career_code == "GR":
+                tuit_gross = round(att_cr * (1440.0 if residency == "OUT" else (625.0 if is_post_22 else 560.0)), 2)
+                t_chg_code = "TUITION_GR"
+            else:
+                if residency == "OUT":
+                    flat = 15420.0 if is_post_22 else 13800.0
+                    per_cr = 1285.0 if is_post_22 else 1150.0
+                elif residency == "REC":
+                    flat = 7980.0 if is_post_22 else 7140.0
+                    per_cr = 665.0 if is_post_22 else 595.0
+                else:
+                    flat = 5700.0 if is_post_22 else 5100.0
+                    per_cr = 475.0 if is_post_22 else 425.0
+                tuit_gross = round(flat if att_cr >= 12.0 else att_cr * per_cr, 2)
+                t_chg_code = "TUITION_UG"
+
+            # NACUBO discounting climb: ~41% (2018) -> ~51% (2025+) for UG merit/need waivers
+            yr_num = int(tcode[:4])
+            disc_target = clamp(0.41 + max(0, yr_num - 2018) * 0.015, 0.41, 0.52) if career_code == "UG" else 0.18
+            waiver_amt = round(tuit_gross * disc_target * (0.65 if is_pell else 0.45), 2) if rng.random() < 0.68 else 0.0
+            refund_amt = round((tuit_gross - waiver_amt) * 0.40, 2) if is_wdrl else 0.0
+            net_tuit = round(max(0.0, tuit_gross - waiver_amt - refund_amt), 2)
+            charge_rows.append((
+                pid, cid, tcode, fy, t_chg_code, "ADJUSTED" if is_wdrl else "BILLED",
+                start_dt - timedelta(days=10), tuit_gross, waiver_amt, refund_amt, net_tuit, True,
+                "BURSAR_SIS", "bursar_bill", now_ts, "bursar_bill", now_ts, "bursar_bill",
+            ))
+            _gl_add(fy, campus, "tuition_gross", tuit_gross - refund_amt)
+            _gl_add(fy, campus, "schol_allow", waiver_amt)
+
+            mand_fee = 725.0 if is_post_22 else 650.0
+            charge_rows.append((
+                pid, cid, tcode, fy, "FEE_MAND", "BILLED",
+                start_dt - timedelta(days=10), mand_fee, 0.00, 0.00, mand_fee, True,
+                "BURSAR_SIS", "bursar_bill", now_ts, "bursar_bill", now_ts, "bursar_bill",
+            ))
+            _gl_add(fy, campus, "tuition_gross", mand_fee)
+
+            extra_fees = mand_fee
+            if cur_prog[2] in ("ENG", "HLTH"):
+                diff_fee = 450.00
+                charge_rows.append((
+                    pid, cid, tcode, fy, "FEE_DIFF_PROG", "BILLED",
+                    start_dt - timedelta(days=10), diff_fee, 0.00, 0.00, diff_fee, True,
+                    "BURSAR_SIS", "bursar_bill", now_ts, "bursar_bill", now_ts, "bursar_bill",
+                ))
+                extra_fees += diff_fee
+                _gl_add(fy, campus, "tuition_gross", diff_fee)
+            if has_online_course:
+                onln_fee = 180.00
+                charge_rows.append((
+                    pid, cid, tcode, fy, "FEE_ONLN", "BILLED",
+                    start_dt - timedelta(days=10), onln_fee, 0.00, 0.00, onln_fee, True,
+                    "BURSAR_SIS", "bursar_bill", now_ts, "bursar_bill", now_ts, "bursar_bill",
+                ))
+                extra_fees += onln_fee
+                _gl_add(fy, campus, "tuition_gross", onln_fee)
+            if term_housing_charge > 0:
+                charge_rows.append((
+                    pid, cid, tcode, fy, "HOUSING_CHG", "BILLED",
+                    start_dt - timedelta(days=10), term_housing_charge, 0.00, 0.00, term_housing_charge, True,
+                    "BURSAR_SIS", "bursar_bill", now_ts, "bursar_bill", now_ts, "bursar_bill",
+                ))
+                _gl_add(fy, campus, "aux_rev", term_housing_charge)
+            if term_meal_charge > 0:
+                charge_rows.append((
+                    pid, cid, tcode, fy, "MEAL_CHG", "BILLED",
+                    start_dt - timedelta(days=10), term_meal_charge, 0.00, 0.00, term_meal_charge, True,
+                    "BURSAR_SIS", "bursar_bill", now_ts, "bursar_bill", now_ts, "bursar_bill",
+                ))
+                _gl_add(fy, campus, "aux_rev", term_meal_charge)
+
+            total_billed = round(net_tuit + extra_fees + term_housing_charge + term_meal_charge, 2)
+            unpaid_gap = round(rng.uniform(550.0, 2200.0), 2) if (has_bursar_hold_risk and t_i == active_end - 1) else 0.0
+            paid_amt = round(max(0.0, total_billed - unpaid_gap), 2)
+            if paid_amt > 0:
+                pmt_src = "VA_GIBILL" if is_vet else ("PLAN_529" if (not is_pell and rng.random() < 0.25) else "OUT_OF_POCKET")
+                payment_rows.append((
+                    pid, tcode, start_dt + timedelta(days=3), pmt_src, paid_amt,
+                    pmt_src == "VA_GIBILL", False,
+                    "BURSAR_SIS", "bursar_pmt", now_ts, "bursar_pmt", now_ts, "bursar_pmt",
+                ))
+            if unpaid_gap >= 450.0:
+                hold_rows.append((
+                    pid, tcode, "FIN_BURSAR", "FINANCIAL", True, True, unpaid_gap,
+                    datetime.combine(census_dt + timedelta(days=30), datetime.min.time(), tzinfo=UTC),
+                    None if t_i == active_end - 1 else datetime.combine(census_dt + timedelta(days=55), datetime.min.time(), tzinfo=UTC),
+                    None if t_i == active_end - 1 else "PAID_FULL",
+                    "BURSAR_SIS", "bursar_hold", now_ts, "bursar_hold", now_ts, "bursar_hold",
+                ))
+            if term_gpa < 2.0:
+                hold_rows.append((
+                    pid, tcode, "ACAD_PROB", "ACADEMIC", True, False, None,
+                    datetime.combine(start_dt + timedelta(days=112), datetime.min.time(), tzinfo=UTC),
+                    None, None,
+                    "SIS_OLTP", "acad_standing", now_ts, "acad_standing", now_ts, "acad_standing",
+                ))
+
             if t_season == "FALL":
+                # 2024-25 FAFSA Simplification Delay shifted packaging +42 days later
+                offer_offset = 18 if aid_yr >= 2024 else 60
                 funds: list[tuple[str, float]] = []
                 if is_pell:
                     funds.append(("FEDG-PELL-0001", 3697.50))
+                    _gl_add(fy, campus, "fed_grants", 3697.50)
+                    _gl_add(fy, campus, "schol_allow", 3697.50 * 0.65)
                 elif rng.random() < 0.35:
                     funds.append(("INST-MRIT-0001", 2500.00))
+                    _gl_add(fy, campus, "schol_allow", 2500.00)
                 if t_reg_p["heerf_p"] > 0 and rng.random() < t_reg_p["heerf_p"]:
                     funds.append(("FEDG-HEER-0001", 1000.00))
+                    _gl_add(fy, campus, "fed_grants", 1000.00)
                 for fund, amt in funds:
+                    sai_val = rng.randint(-1500, 1500) if (aid_yr >= 2024 and is_pell) else rng.randint(0, 12000)
                     aid_rows.append((
-                        pid, aid_yr, fund, rng.randint(-1500, 12000), 26500.00,
+                        pid, aid_yr, fund, sai_val, 26500.00,
                         amt, amt, amt, 0.00,
-                        start_dt - timedelta(days=60), now_ts - timedelta(days=60), "fa_counselor_01",
-                        now_ts - timedelta(days=45), f"U{pid:08d}",
+                        start_dt - timedelta(days=offer_offset), now_ts - timedelta(days=offer_offset), "fa_counselor_01",
+                        now_ts - timedelta(days=max(7, offer_offset - 12)), f"U{pid:08d}",
                         start_dt - timedelta(days=5), now_ts - timedelta(days=5), "bursar_batch",
                         None, None, "DISB", None,
                         True, datetime.combine(census_dt, datetime.min.time(), tzinfo=UTC), "census_job",
@@ -600,6 +1095,57 @@ def main() -> None:
                         datetime.combine(start_dt - timedelta(days=5), datetime.min.time(), tzinfo=UTC),
                     ))
 
+    # Historical pre-2018 alumni baseline (shows higher historical donor participation vs recent cohorts)
+    n_hist_alumni = 2_000 if is_full else 120
+    for h_i in range(n_hist_alumni):
+        c_id = constit_id_seq
+        constit_id_seq += 1
+        grad_yr = rng.randint(1985, 2017)
+        col_c = rng.choice(["ENG", "ARTS", "BUS", "HLTH", "EDU"])
+        gave = rng.random() < 0.115
+        is_major = gave and (rng.random() < 0.06)
+        amt = round(rng.choice([25000.0, 75000.0, 250000.0]) if is_major else rng.choice([50.0, 100.0, 250.0, 500.0]), 2) if gave else 0.0
+        adv_constit_rows.append((
+            c_id, None, "ALUMNI", grad_yr, col_c, True, True, True,
+            amt, "MAJOR" if is_major else "BASE",
+            "ADVANCE_CRM", "adv_sync", now_ts, "adv_sync", now_ts, "adv_sync",
+        ))
+        if gave:
+            latest_fy = terms[-1][3] + 1
+            adv_gift_rows.append((
+                c_id, latest_fy, date(latest_fy - 1, 11, 15),
+                "OUTRIGHT" if not is_major else "PLEDGE_PAYMENT",
+                "SCHOLARSHIP_ENDOW" if is_major else "ANNUAL_FUND",
+                "RESTRICTED_ENDOW" if is_major else "UNRESTRICTED",
+                True, round(amt * 2.0, 2) if is_major else 0.00, amt,
+                "ADVANCE_CRM", "adv_sync", now_ts, "adv_sync", now_ts, "adv_sync",
+            ))
+
+    # IPEDS Finance GL summary entries per fiscal year & campus (with Scholarship Allowance netting + HEERF spike)
+    for (fy, camp), vals in sorted(gl_acc.items()):
+        post_dt = date(fy, 6, 30)
+        inf_mult = 1.0 + max(0, fy - 2019) * 0.048
+        tuition_net = round(max(0.0, vals["tuition_gross"] - vals["schol_allow"]), 2)
+        state_approp = round((650000.0 if camp == "CAMP_01" else 140000.0) * (1.0 + max(0, fy - 2019) * 0.015), 2)
+        gl_entries = [
+            ("UNRESTRICTED_OP", "REV_TUITION_NET", "40100", tuition_net),
+            ("STATE_APPROPRIATED", "REV_STATE_APPROP", "41100", state_approp),
+            ("FEDERAL_SPONSORED", "REV_FED_GRANTS", "42100", round(vals["fed_grants"], 2)),
+            ("AUXILIARY", "REV_AUXILIARY", "45100", round(vals["aux_rev"], 2)),
+            ("UNRESTRICTED_OP", "EXP_INSTRUCTION", "50100", round((tuition_net + state_approp) * 0.44 * inf_mult, 2)),
+            ("FEDERAL_SPONSORED", "EXP_RESEARCH", "50200", round(vals["fed_grants"] * 0.45 + 120000.0, 2)),
+            ("UNRESTRICTED_OP", "EXP_ACAD_SUPPORT", "50300", round((tuition_net + state_approp) * 0.12 * inf_mult, 2)),
+            ("UNRESTRICTED_OP", "EXP_STUDENT_SVC", "50400", round((tuition_net + state_approp) * 0.13 * inf_mult, 2)),
+            ("UNRESTRICTED_OP", "EXP_INST_SUPPORT", "50500", round((tuition_net + state_approp) * 0.15 * inf_mult, 2)),
+            ("AUXILIARY", "EXP_AUXILIARY", "55100", round(vals["aux_rev"] * 0.82, 2)),
+            ("UNRESTRICTED_OP", "EXP_SCHOLARSHIP_ALLOWANCE", "59100", round(vals["schol_allow"], 2)),
+        ]
+        for f_type, ipeds_cls, nat_acc, amt in gl_entries:
+            gl_rows.append((
+                fy, None, camp, f_type, ipeds_cls, nat_acc, amt, post_dt,
+                "FINANCE_GL", "gl_close", now_ts, "gl_close", now_ts, "gl_close",
+            ))
+
     copy_rows(
         cur,
         "sis_person_identity",
@@ -609,6 +1155,7 @@ def main() -> None:
             "is_race_black", "is_race_nhpi", "is_race_white", "sex_code", "citizenship_code",
             "visa_type", "is_first_gen", "veteran_status_code", "has_ferpa_directory_opt_out",
             "high_school_ceeb", "hs_gpa", "sat_composite", "act_composite",
+            "home_state_code", "home_county_fips", "home_postal_prefix", "origin_country_code",
             "merged_into_person_id", "merged_at", "merged_by",
             "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
         ],
@@ -620,7 +1167,10 @@ def main() -> None:
         [
             "person_id", "term_code", "appointment_campus_code", "primary_dept_code",
             "primary_college_code", "rank_code", "tenure_status_code", "highest_degree_code",
-            "fte_allocation", "salary_band", "source_system_code", "source_user_id",
+            "fte_allocation", "contract_months", "ipeds_hr_category", "is_adjunct",
+            "secondary_dept_code", "secondary_college_code", "primary_dept_fte_pct",
+            "salary_base_annual", "salary_9mo_equated", "salary_band",
+            "source_system_code", "source_user_id",
             "created_at", "created_by", "updated_at", "updated_by",
         ],
         fac_rows,
@@ -776,6 +1326,167 @@ def main() -> None:
         aid_evt_rows,
     )
 
+    copy_rows(
+        cur,
+        "sis_section_instructors",
+        [
+            "term_code", "crn", "person_id", "instructional_role_code",
+            "is_primary_instructor", "responsibility_pct", "workload_fte",
+            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+        ],
+        sec_inst_rows,
+    )
+    copy_rows(
+        cur,
+        "sis_section_meetings",
+        [
+            "term_code", "crn", "meeting_seq", "building_code", "room_id",
+            "days_pattern", "start_time", "end_time", "weekly_contact_hours", "is_prime_time",
+            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+        ],
+        sec_meeting_rows,
+    )
+    copy_rows(
+        cur,
+        "sis_student_cohorts",
+        [
+            "person_id", "career_id", "cohort_code", "cohort_term_code", "end_term_code", "is_active",
+            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+        ],
+        cohort_rows,
+    )
+    copy_rows(
+        cur,
+        "sis_student_holds",
+        [
+            "person_id", "term_code", "hold_type_code", "hold_category",
+            "blocks_registration", "blocks_transcript", "amount_owed_usd",
+            "placed_at", "released_at", "release_reason_code",
+            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+        ],
+        hold_rows,
+    )
+    copy_rows(
+        cur,
+        "sis_advisor_assignments",
+        [
+            "person_id", "career_id", "term_code", "advisor_id", "advisor_role_code",
+            "effective_from_date", "effective_to_date", "is_primary",
+            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+        ],
+        advisor_rows,
+    )
+    copy_rows(
+        cur,
+        "sis_student_test_scores",
+        [
+            "person_id", "test_type_code", "test_scale_version", "test_date", "composite_score",
+            "subscore_erw", "subscore_english", "subscore_math", "subscore_reading", "subscore_science",
+            "is_official", "is_considered_in_decision", "is_superscore_eligible",
+            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+        ],
+        test_score_rows,
+    )
+    copy_rows(
+        cur,
+        "sis_student_prior_education",
+        [
+            "person_id", "institution_ceeb", "institution_name", "institution_type_code",
+            "institution_state_code", "graduation_date", "prior_gpa", "gpa_scale",
+            "is_weighted_gpa", "normalized_gpa_4pt", "class_rank", "class_size", "degree_earned_code",
+            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+        ],
+        prior_ed_rows,
+    )
+    copy_rows(
+        cur,
+        "sis_housing_assignments",
+        [
+            "person_id", "career_id", "term_code", "hall_code", "room_occupancy_type",
+            "housing_status_code", "billed_housing_rate", "prorated_credit_usd",
+            "move_in_date", "move_out_date",
+            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+        ],
+        housing_rows,
+    )
+    copy_rows(
+        cur,
+        "sis_meal_plan_assignments",
+        [
+            "person_id", "term_code", "meal_plan_code", "billed_meal_rate", "plan_status_code",
+            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+        ],
+        meal_rows,
+    )
+    copy_rows(
+        cur,
+        "sis_student_charges",
+        [
+            "person_id", "career_id", "term_code", "fiscal_year", "charge_code",
+            "charge_status_code", "charge_date", "gross_amount", "waiver_amount",
+            "refund_amount", "net_billed_amount", "is_frozen",
+            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+        ],
+        charge_rows,
+    )
+    copy_rows(
+        cur,
+        "sis_student_payments",
+        [
+            "person_id", "term_code", "payment_date", "payment_source_code",
+            "amount_usd", "is_third_party_sponsor", "is_bad_debt_writeoff",
+            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+        ],
+        payment_rows,
+    )
+    copy_rows(
+        cur,
+        "gl_finance_transactions",
+        [
+            "fiscal_year", "term_code", "campus_code", "fund_type_code",
+            "ipeds_functional_class", "natural_account_code", "amount_usd", "posted_date",
+            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+        ],
+        gl_rows,
+    )
+    copy_rows(
+        cur,
+        "adv_constituents",
+        [
+            "constituent_id", "person_id", "constituent_type_code", "first_degree_year",
+            "primary_college_code", "is_living", "is_degree_holder", "is_solicitable",
+            "lifetime_giving_usd", "wealth_rating_tier",
+            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+        ],
+        adv_constit_rows,
+    )
+    copy_rows(
+        cur,
+        "adv_gifts_pledges",
+        [
+            "constituent_id", "fiscal_year", "gift_date", "gift_type_code",
+            "designation_purpose", "fund_restriction_type", "is_hard_credit",
+            "pledge_commitment_usd", "amount_usd",
+            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+        ],
+        adv_gift_rows,
+    )
+    copy_rows(
+        cur,
+        "adv_alumni_outcomes",
+        [
+            "person_id", "career_id", "award_term_code", "survey_window_months",
+            "outcome_status_code", "is_in_field_employment", "employer_industry_naics",
+            "annual_starting_salary_usd", "continuing_ed_institution", "knowledge_rate_source",
+            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+        ],
+        adv_outcome_rows,
+    )
+
+    cur.execute(
+        "SELECT setval(pg_get_serial_sequence('adv_constituents', 'constituent_id'), "
+        "COALESCE((SELECT MAX(constituent_id) FROM adv_constituents), 1));"
+    )
     conn.commit()
     cur.close()
     conn.close()
@@ -783,7 +1494,9 @@ def main() -> None:
         f"Seeded --scale {args.scale} (seed={args.seed}): "
         f"persons={len(person_rows)}, apps={len(app_rows)}, careers={len(career_rows)}, "
         f"term_records={len(str_rows)}, stack={len(stack_rows)}, "
-        f"regs={len(reg_rows)}, aid={len(aid_rows)}, completions={len(comp_rows)}"
+        f"regs={len(reg_rows)}, aid={len(aid_rows)}, completions={len(comp_rows)}, "
+        f"charges={len(charge_rows)}, holds={len(hold_rows)}, tests={len(test_score_rows)}, "
+        f"housing={len(housing_rows)}, gl={len(gl_rows)}, outcomes={len(adv_outcome_rows)}"
     )
 
 

@@ -72,3 +72,23 @@ seeds:
       +column_types:
         effective_from_term: varchar(6)
         effective_to_term: varchar(6)
+    seed_fte_rules:
+      +column_types:
+        fte_methodology_code: varchar(24)
+        career_code: varchar(4)
+        calendar_system: varchar(12)
+        basis_type: varchar(24)
+        fulltime_credit_threshold: numeric(4, 2)
+        parttime_headcount_factor: numeric(8, 6)
+        credit_divisor: numeric(5, 2)
+    seed_act_sat_concordance:
+      +column_types:
+        act_composite: smallint
+        sat_concorded_composite: smallint
+        sat_range_low: smallint
+        sat_range_high: smallint
+    seed_charge_codes:
+      +column_types:
+        charge_code: varchar(16)
+        charge_category: varchar(16)
+        gl_account_code: varchar(16)

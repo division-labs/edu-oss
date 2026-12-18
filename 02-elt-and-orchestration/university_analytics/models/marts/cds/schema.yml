@@ -31,3 +31,25 @@ models:
         description: "CDS Section C admissions yield percentage: (cds_c1_enrolled / cds_c1_admitted) * 100."
       - name: invocation_id
         description: "Unique dbt run invocation UUID linking materialized rows to target/run_results.json provenance."
+      - name: cds_ug_fte_onethird
+        description: "CDS Section B undergraduate FTE using the standard 1/3 part-time rule."
+      - name: cds_sat_25th
+        description: "CDS Section C9 25th percentile SAT superscore across applicants with scores considered in decision."
+      - name: cds_sat_50th
+        description: "CDS Section C9 50th percentile SAT superscore across applicants with scores considered in decision."
+      - name: cds_sat_75th
+        description: "CDS Section C9 75th percentile SAT superscore across applicants with scores considered in decision."
+      - name: cds_act_25th
+        description: "CDS Section C9 25th percentile ACT single-sitting composite across applicants with scores considered."
+      - name: cds_act_50th
+        description: "CDS Section C9 50th percentile ACT single-sitting composite across applicants with scores considered."
+      - name: cds_act_75th
+        description: "CDS Section C9 75th percentile ACT single-sitting composite across applicants with scores considered."
+      - name: cds_pct_submitting_sat
+        description: "CDS Section C9 share of enrolled FTFT students whose SAT scores were considered."
+      - name: cds_pct_submitting_act
+        description: "CDS Section C9 share of enrolled FTFT students whose ACT scores were considered."
+      - name: cds_pct_ftft_living_on_campus
+        description: "CDS Section F1 share of degree-seeking FTFT undergraduates living in campus housing."
+      - name: cds_pct_ug_living_on_campus
+        description: "CDS Section F1 share of all degree-seeking undergraduates living in campus housing."

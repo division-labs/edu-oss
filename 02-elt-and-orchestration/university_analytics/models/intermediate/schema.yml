@@ -260,3 +260,77 @@ models:
         description: "Cumulative institutional credit hours attempted."
       - name: is_sap_early_warning
         description: "Satisfactory Academic Progress (SAP) / Canvas LMS early-warning risk indicator."
+
+  - name: int_student_test_superscores
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: University_Registrar
+    description: "Computes highest single sitting, section-level SAT/ACT superscores, official 2018 ACT/SAT concordance, and CDS C9 test-optional gating."
+    columns:
+      - name: person_id
+        description: "Internal OLTP surrogate student primary key."
+      - name: sat_highest_single_sitting
+        description: "Highest total SAT composite from a single official sitting (400-1600)."
+      - name: sat_superscore_total
+        description: "SAT superscore summing highest official ERW and Math section scores across sittings."
+      - name: sat_cds_single_sitting
+        description: "Highest single-sitting SAT score across sittings considered in admissions decisions."
+      - name: sat_cds_superscore_total
+        description: "SAT superscore restricted to sittings considered in admissions decisions (CDS C9)."
+      - name: has_cds_considered_sat
+        description: "Boolean flag indicating student submitted SAT scores considered in admissions."
+      - name: act_highest_single_sitting
+        description: "Highest ACT composite from a single official sitting (1-36)."
+      - name: act_superscore_composite
+        description: "ACT superscore averaging highest English, Math, Reading, and optional Science sections."
+      - name: act_cds_single_sitting
+        description: "Highest single-sitting ACT composite considered in admissions decisions (CDS C9)."
+      - name: has_cds_considered_act
+        description: "Boolean flag indicating student submitted ACT scores considered in admissions."
+      - name: act_single_concorded_sat
+        description: "Official 2018 College Board/ACT concorded SAT score for act_highest_single_sitting."
+      - name: act_superscore_concorded_sat
+        description: "Official 2018 College Board/ACT concorded SAT score for act_superscore_composite."
+      - name: best_concorded_sat_single
+        description: "Maximum of SAT single sitting and concorded ACT single sitting."
+      - name: best_concorded_sat_superscore
+        description: "Maximum of SAT superscore and concorded ACT superscore."
+
+  - name: int_student_fte_metrics
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: IR_Director
+    description: "Computes parameterized student FTE variants (IPEDS EF, CDS 1/3, Budget capped, Term SCH, IPEDS E12 annual) from seed_fte_rules while excluding audit credits."
+    columns:
+      - name: person_id
+        description: "Internal OLTP surrogate student primary key."
+      - name: canonical_person_id
+        description: "Resolved master person_id following identity merge deduplication."
+      - name: career_id
+        description: "Surrogate key identifying the student academic career instance."
+      - name: career_code
+        description: "Academic career level (UG, GR, PB, LAW, MED, ND)."
+      - name: term_code
+        description: "Authoritative 5-character academic term key."
+      - name: academic_year
+        description: "Four-digit academic year integer."
+      - name: student_campus_code
+        description: "Student home/degree-granting campus code."
+      - name: enrollment_load_code
+        description: "Full-time / Part-time classification (FT or PT)."
+      - name: attempted_credits
+        description: "Total attempted credits recorded on the term record."
+      - name: fte_eligible_credits
+        description: "Attempted credits minus Audit (AU) hours."
+      - name: fte_ipeds_ef
+        description: "IPEDS Fall Enrollment headcount-factor FTE (1.0 FT; NCES PT factor otherwise)."
+      - name: fte_cds_onethird
+        description: "CDS 1/3 part-time rule FTE (0.0 for non-degree ND career)."
+      - name: fte_budget_capped
+        description: "Student budget FTE (1.0 FT; PT credits / FT threshold)."
+      - name: fte_term_sch_equiv
+        description: "Uncapped term SCH FTE (fte_eligible_credits / 15 UG or / 12 GR)."
+      - name: fte_ipeds_e12_annual_contrib
+        description: "Per-term contribution to IPEDS 12-Month Instructional Activity FTE (/ 30 UG or / 24 GR)."

@@ -1,0 +1,10 @@
+charge_code,charge_desc,charge_category,gl_account_code,is_tuition_revenue,is_auxiliary_revenue,is_mandatory_fee
+TUITION_UG,Undergraduate Tuition,TUITION,40100-TUIT,true,false,false
+TUITION_GR,Graduate / Prof Tuition,TUITION,40120-TUIT,true,false,false
+FEE_MAND,Mandatory Student Services & Tech Fee,MANDATORY_FEE,40200-FEES,true,false,true
+FEE_DIFF_PROG,Differential Program Fee (ENG / NURS),COURSE_FEE,40220-DIFF,true,false,false
+FEE_ONLN,Online Course Delivery Fee,COURSE_FEE,40250-ONLN,true,false,false
+HOUSING_CHG,Campus Housing Term Charge,HOUSING,45100-HOUS,false,true,false
+MEAL_CHG,Campus Dining Meal Plan Charge,MEAL_PLAN,45200-MEAL,false,true,false
+WAIV_RES,Residency / Institutional Tuition Waiver,WAIVER,49100-WAIV,true,false,false
+REFUND_R2T4,Post-Withdrawal Prorated Tuition Refund,REFUND,49200-REFD,true,false,false

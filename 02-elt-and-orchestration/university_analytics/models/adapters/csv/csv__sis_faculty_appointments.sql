@@ -1,0 +1,20 @@
+select
+    cast(person_id as bigint) as person_id,
+    cast(term_code as varchar) as term_code,
+    cast(appointment_campus_code as varchar) as appointment_campus_code,
+    cast(primary_dept_code as varchar) as primary_dept_code,
+    cast(primary_college_code as varchar) as primary_college_code,
+    cast(rank_code as varchar) as rank_code,
+    cast(tenure_status_code as varchar) as tenure_status_code,
+    cast(highest_degree_code as varchar) as highest_degree_code,
+    cast(coalesce(fte_allocation, 1.00) as numeric(4, 2)) as fte_allocation,
+    cast(coalesce(contract_months, 9) as smallint) as contract_months,
+    cast(coalesce(ipeds_hr_category, 'INSTRUCTION') as varchar) as ipeds_hr_category,
+    cast(secondary_dept_code as varchar) as secondary_dept_code,
+    cast(secondary_college_code as varchar) as secondary_college_code,
+    cast(coalesce(primary_dept_fte_pct, 100.00) as numeric(5, 2)) as primary_dept_fte_pct,
+    cast(salary_base_annual as numeric(10, 2)) as salary_base_annual,
+    cast(salary_9mo_equated as numeric(10, 2)) as salary_9mo_equated,
+    cast(coalesce(salary_band, 'BAND_NA') as varchar) as salary_band,
+    coalesce(cast(is_adjunct as boolean), false) as is_adjunct
+from {{ source('raw_csv', 'faculty_appointments') }}

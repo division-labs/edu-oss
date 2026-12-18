@@ -40,7 +40,11 @@ ALTER VIEW sis_degree_completions_vw SET (security_invoker = true);
 ALTER VIEW sis_financial_aid_awards_vw SET (security_invoker = true);
 
 -- Base read grants for institutional roles
-REVOKE ALL ON sis_financial_aid_awards, sis_financial_aid_awards_vw, sis_financial_aid_events FROM PUBLIC;
+REVOKE ALL ON
+    sis_financial_aid_awards, sis_financial_aid_awards_vw, sis_financial_aid_events,
+    sis_student_charges, sis_student_payments, gl_finance_transactions,
+    adv_constituents, adv_gifts_pledges, adv_alumni_outcomes
+FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO role_ir_admin, role_dean_engineering, role_dean_arts, role_finaid_analyst;
 
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO role_ir_admin;
@@ -49,23 +53,34 @@ GRANT SELECT ON
     ref_terms, xw_term_year, ref_term_calendar, ref_academic_calendar_vw,
     ref_ipeds_race_ethnicity, ref_residency_codes, ref_reg_status_codes,
     ref_enrollment_status_codes, ref_grade_codes, ref_campuses, xw_program_plan,
+    ref_act_sat_concordance, ref_fte_rules, ref_buildings, ref_rooms, ref_residence_halls,
     sis_person_identity, sis_student_career, sis_student_term_record,
     sis_student_program_plan_stack, sis_course_catalog, sis_class_sections,
-    sis_faculty_appointments, sis_student_registrations,
+    sis_section_instructors, sis_section_meetings, sis_student_cohorts,
+    sis_student_holds, sis_advisor_assignments, sis_student_registrations,
     sis_student_term_record_vw, sis_student_registrations_vw
 TO role_dean_engineering, role_dean_arts;
 
+GRANT SELECT (
+    person_id, term_code, appointment_campus_code, primary_dept_code,
+    primary_college_code, rank_code, tenure_status_code, highest_degree_code,
+    fte_allocation, contract_months, ipeds_hr_category, is_adjunct
+) ON sis_faculty_appointments TO role_dean_engineering, role_dean_arts;
+
 GRANT SELECT ON
-    ref_terms, xw_term_year, ref_aid_fund_codes, ref_campuses,
-    sis_person_identity, sis_student_term_record,
+    ref_terms, xw_term_year, ref_aid_fund_codes, ref_charge_codes, ref_campuses,
+    sis_person_identity, sis_student_term_record, sis_student_holds,
+    sis_student_charges, sis_student_payments,
     sis_financial_aid_awards, sis_financial_aid_awards_vw, sis_financial_aid_events
 TO role_finaid_analyst;
 
--- Enable Row-Level Security on student, stack, section, and registration tables
+-- Enable Row-Level Security on student, stack, section, registration, faculty, and holds tables
 ALTER TABLE sis_student_program_plan_stack ENABLE ROW LEVEL SECURITY;
 ALTER TABLE sis_student_term_record ENABLE ROW LEVEL SECURITY;
 ALTER TABLE sis_class_sections ENABLE ROW LEVEL SECURITY;
 ALTER TABLE sis_student_registrations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sis_faculty_appointments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sis_student_holds ENABLE ROW LEVEL SECURITY;
 
 -- Drop existing policies for idempotency
 DROP POLICY IF EXISTS pps_ir_all ON sis_student_program_plan_stack;
@@ -83,6 +98,14 @@ DROP POLICY IF EXISTS sec_dean_arts ON sis_class_sections;
 DROP POLICY IF EXISTS reg_ir_all ON sis_student_registrations;
 DROP POLICY IF EXISTS reg_dean_eng ON sis_student_registrations;
 DROP POLICY IF EXISTS reg_dean_arts ON sis_student_registrations;
+
+DROP POLICY IF EXISTS fac_ir_all ON sis_faculty_appointments;
+DROP POLICY IF EXISTS fac_dean_eng ON sis_faculty_appointments;
+DROP POLICY IF EXISTS fac_dean_arts ON sis_faculty_appointments;
+
+DROP POLICY IF EXISTS hold_ir_all ON sis_student_holds;
+DROP POLICY IF EXISTS hold_dean_eng ON sis_student_holds;
+DROP POLICY IF EXISTS hold_dean_arts ON sis_student_holds;
 
 -- 1. sis_student_program_plan_stack policies
 CREATE POLICY pps_ir_all ON sis_student_program_plan_stack
@@ -186,4 +209,48 @@ CREATE POLICY reg_dean_arts ON sis_student_registrations
         WHERE cs.term_code = sis_student_registrations.term_code
           AND cs.crn = sis_student_registrations.crn
           AND cc.college_code = 'ARTS'
+    ));
+
+-- 5. sis_faculty_appointments policies (college-scoped; HR salary stays blocked from deans via column/table grants or college RLS)
+CREATE POLICY fac_ir_all ON sis_faculty_appointments
+    FOR SELECT TO role_ir_admin USING (true);
+
+CREATE POLICY fac_dean_eng ON sis_faculty_appointments
+    FOR SELECT TO role_dean_engineering
+    USING (primary_college_code = 'ENG');
+
+CREATE POLICY fac_dean_arts ON sis_faculty_appointments
+    FOR SELECT TO role_dean_arts
+    USING (primary_college_code = 'ARTS');
+
+-- 6. sis_student_holds policies (deans only see holds for students in their college; finaid sees financial holds)
+CREATE POLICY hold_ir_all ON sis_student_holds
+    FOR SELECT TO role_ir_admin, role_finaid_analyst USING (true);
+
+CREATE POLICY hold_dean_eng ON sis_student_holds
+    FOR SELECT TO role_dean_engineering
+    USING (EXISTS (
+        SELECT 1
+        FROM sis_student_program_plan_stack AS pps
+        JOIN xw_program_plan AS x
+          ON pps.program_code = x.program_code
+         AND pps.plan_code = x.plan_code
+         AND pps.subplan_code = x.subplan_code
+        WHERE pps.person_id = sis_student_holds.person_id
+          AND pps.term_code = sis_student_holds.term_code
+          AND x.college_code = 'ENG'
+    ));
+
+CREATE POLICY hold_dean_arts ON sis_student_holds
+    FOR SELECT TO role_dean_arts
+    USING (EXISTS (
+        SELECT 1
+        FROM sis_student_program_plan_stack AS pps
+        JOIN xw_program_plan AS x
+          ON pps.program_code = x.program_code
+         AND pps.plan_code = x.plan_code
+         AND pps.subplan_code = x.subplan_code
+        WHERE pps.person_id = sis_student_holds.person_id
+          AND pps.term_code = sis_student_holds.term_code
+          AND x.college_code = 'ARTS'
     ));

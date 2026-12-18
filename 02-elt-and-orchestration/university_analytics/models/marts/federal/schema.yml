@@ -119,3 +119,53 @@ models:
         description: "Formatted numeric or categorical value in IPEDS DCS key-value upload."
       - name: invocation_id
         description: "Unique dbt run invocation UUID linking materialized rows to target/run_results.json provenance."
+
+  - name: mart_ipeds_hr_summary
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      domain_owner: Provost_Academic_Affairs
+      accreditation_standards: ["IPEDS_HR", "HLC_3C"]
+    description: "IPEDS Human Resources faculty summary by rank, tenure, contract category, and n < 10 suppressed 9-month equated salary."
+    columns:
+      - name: term_code
+        description: "Authoritative 5-character academic term key."
+      - name: primary_college_code
+        description: "Home academic college code."
+      - name: ipeds_hr_category
+        description: "IPEDS HR primary occupational category (INSTRUCTION, RESEARCH, PUBLIC_SERVICE)."
+      - name: rank_code
+        description: "Faculty academic rank (PROF, ASSOC, ASST, INST)."
+      - name: tenure_status_code
+        description: "Faculty tenure status (TEN, TT, NTT)."
+      - name: is_adjunct
+        description: "Boolean indicator for contingent/adjunct appointment."
+      - name: appointed_fte
+        description: "Sum of faculty appointment FTE allocations."
+      - name: faculty_n_suppressed
+        description: "FERPA/HR n < 10 suppressed faculty headcount."
+      - name: suppression_status
+        description: "Small-cell masking status."
+      - name: avg_salary_9mo_equated_suppressed
+        description: "Mean IPEDS 9-month equated salary in USD, suppressed when faculty_n < 10."
+
+  - name: mart_ipeds_finance_summary
+    meta:
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L1_Public
+      domain_owner: CFO_Budget
+      accreditation_standards: ["IPEDS_F", "HLC_5A"]
+    description: "IPEDS Finance functional revenues, expenses, and scholarship allowances by fiscal year, campus, and fund type."
+    columns:
+      - name: fiscal_year
+        description: "July-June institutional fiscal year integer."
+      - name: campus_code
+        description: "Campus code attributing the GL balance."
+      - name: fund_type_code
+        description: "GL fund restriction type (UNRESTRICTED_OP, RESTRICTED_ENDOW, FEDERAL_SPONSORED, STATE_APPROPRIATED, AUXILIARY)."
+      - name: ipeds_functional_class
+        description: "IPEDS Finance functional revenue or expense classification."
+      - name: is_revenue
+        description: "Boolean flag distinguishing revenue lines from functional expense lines."
+      - name: total_amount_usd
+        description: "Aggregated IPEDS Finance GL dollar amount."

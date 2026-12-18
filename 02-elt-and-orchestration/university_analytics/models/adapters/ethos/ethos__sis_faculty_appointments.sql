@@ -26,8 +26,23 @@ select
     cast(coalesce(json_extract_string(inst.tenure, '$.id'), 'NT') as varchar)
         as tenure_status_code,
     cast('UNKN' as varchar) as highest_degree_code,
-    cast(least(greatest(coalesce(si.max_resp / 100.0, 1.00), 0.01), 1.00) as numeric(4, 2))
-        as fte_allocation,
+    cast(
+        least(greatest(coalesce(si.max_resp / 100.0, 1.00), 0.01), 1.00) as numeric(4, 2)
+    ) as fte_allocation,
+    cast(9 as smallint) as contract_months,
+    cast('INSTRUCTION' as varchar) as ipeds_hr_category,
+    false as is_adjunct,
+    cast(null as varchar) as secondary_dept_code,
+    cast(null as varchar) as secondary_college_code,
+    cast(100.00 as numeric(5, 2)) as primary_dept_fte_pct,
+    cast(
+        try_cast(json_extract_string(jb.salaries, '$[0].amount.value') as numeric(10, 2))
+        as numeric(10, 2)
+    ) as salary_base_annual,
+    cast(
+        try_cast(json_extract_string(jb.salaries, '$[0].amount.value') as numeric(10, 2))
+        as numeric(10, 2)
+    ) as salary_9mo_equated,
     cast('BAND_NA' as varchar) as salary_band,
     'ETHOS' as source_system_code,
     'ETHOS' as source_user_id,
@@ -42,3 +57,5 @@ left join {{ source('raw_ethos', 'sites') }} as st_inst
     on json_extract_string(inst.primary_location, '$.id') = st_inst.id
 left join {{ source('raw_ethos', 'educational_institution_units') }} as u
     on json_extract_string(inst.institutional_units, '$[0].unit.id') = u.id
+left join {{ source('raw_ethos', 'institution_jobs') }} as jb
+    on json_extract_string(inst.instructor, '$.id') = json_extract_string(jb.person, '$.id')
