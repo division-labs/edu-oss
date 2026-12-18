@@ -184,7 +184,7 @@ GitHub native **Blocked by / Blocking** links are wired directly on the issues b
 - **Acceptance Criteria:**
   - `SOURCE_MODE=synthetic` preserves existing CI behavior; `SOURCE_MODE=campus` invokes configured production connectors, lands either directly to Server 2 (`lakehouse`) or via the IR Postgres ODS mirror (`postgres_ods`), and selects the matching dbt `source_erp` adapter.
 
-### `M0.2.3-02` — Incremental `dlt` `sql_database` Connectors & dbt SQL ERP Adapters (`Banner`, `PeopleSoft`, `Jenzabar`)
+### `M0.2.3-02` — Incremental `dlt` `sql_database` Connectors & dbt SQL ERP Adapters (`Banner`, `PeopleSoft`, `Jenzabar`) *(Completed — [#9](https://github.com/division-labs/edu-oss/issues/9))*
 - **Labels:** `milestone:v0.2`, `area:connectors`, `priority:P1`, `enhancement`
 - **Scope:**
   - Implement incremental watermark (`ACTIVITY_DATE`, `LASTUPDDTTM`/`EFFDT`, `USER_DTTM`) `dlt` `sql_database` connectors landing whatever raw vendor tables a campus exposes into `raw_banner.*`, `raw_peoplesoft.*`, and `raw_jenzabar.*` using explicit `table_names`/`included_columns` (`oracledb`, `pymssql`, `psycopg2`).
@@ -192,28 +192,28 @@ GitHub native **Blocked by / Blocking** links are wired directly on the issues b
 - **Acceptance Criteria:**
   - Incremental runs extract only changed rows after initial backfill (`write_disposition="merge"` on natural keys), and dbt adapters translate vendor schemas into `stg_sis__*.sql` with zero downstream Gold rewrites.
 
-### `M0.2.3-03` — Declarative `dlt` `rest_api` & `filesystem` External Connectors
+### `M0.2.3-03` — Declarative `dlt` `rest_api` & `filesystem` External Connectors *(Completed — [#10](https://github.com/division-labs/edu-oss/issues/10))*
 - **Labels:** `milestone:v0.2`, `area:connectors`, `priority:P2`, `enhancement`
 - **Scope:** Implement `dlt` `rest_api` pipelines for **Canvas LMS REST v1 / DAP Query API** and **Technolutions Slate Query Web Service** (plus a **Workday Student RaaS / Populi CSV** template), alongside `dlt` `filesystem` (SFTP/MinIO) pipelines for **NSC StudentTracker 3.0** and **PowerFAIDS / COD** flat files.
 - **Acceptance Criteria:**
   - Dry-run fixture tests pass against recorded JSON/CSV payloads matching production Canvas, Slate, and NSC schemas.
 
-### `M0.2.3-04` — Bronze Contract Gate, Progressive Tier 1–3 Onboarding Kit & Calendar Sensor Trigger
+### `M0.2.3-04` — Bronze Contract Gate, Progressive Tier 1–3 Onboarding Kit & Calendar Sensor Trigger *(Completed — [#11](https://github.com/division-labs/edu-oss/issues/11))*
 - **Labels:** `milestone:v0.2`, `area:connectors`, `priority:P2`, `enhancement`
 - **Scope:**
-  - Enforce `dlt` `schema_contract` checks plus a pre-dbt Bronze schema contract gate asserting every column referenced by `models/staging/` exists with compatible types before `dbt build` runs, paired with a `make init-campus` checklist for Progressive Tiers (`Tier 1` Census core → `Tier 2` Retention/Completions/Faculty → `Tier 3` NTR/CRM/LMS/NSC), customizing the 6 crosswalk seeds (`seed_program_plan_crosswalk.csv`, `seed_tuition_rates.csv`, etc.), and setting institution `UNITID`.
-  - Wire `academic_calendar_milestone_sensor` in [`02-elt-and-orchestration/orchestration/definitions.py`](./02-elt-and-orchestration/orchestration/definitions.py) to yield `RunRequest`s on census/midterm/EOT dates (rather than returning `SkipReason` only).
+  - Enforce `dlt` `schema_contract` checks (`data_type: freeze` default) plus a pre-dbt Bronze schema contract gate ([`bronze_contract_gate.py`](./02-elt-and-orchestration/ingestion/bronze_contract_gate.py)) asserting every column referenced by `models/staging/` or `models/adapters/<erp>/` exists with compatible types before `dbt build` runs, paired with a `make init-campus` checklist ([`scripts/init_campus.py`](./scripts/init_campus.py)) for Progressive Tiers (`Tier 1` Census core → `Tier 2` Retention/Completions/Faculty → `Tier 3` NTR/CRM/LMS/NSC), validating all 11 crosswalk & standard seeds (`seed_campuses.csv`, `seed_program_plan_crosswalk.csv`, `seed_tuition_rates.csv`, `seed_charge_codes.csv`, `seed_term_calendar_overrides.csv`, etc.), and setting institution `UNITID`.
+  - Wire `academic_calendar_milestone_sensor` in [`02-elt-and-orchestration/orchestration/definitions.py`](./02-elt-and-orchestration/orchestration/definitions.py) to yield idempotent `RunRequest`s on Registrar-governed census/midterm/EOT dates (rather than returning `SkipReason` only).
 - **Acceptance Criteria:**
   - Missing upstream columns fail fast with actionable diagnostics before dbt runs; calendar milestone dates trigger snapshot runs automatically.
 
-### `M0.2.3-05` — Optional `[campus]` Python Extras & Mocked Connector Integration Suite
+### `M0.2.3-05` — Optional `[campus]` Python Extras & Mocked Connector Integration Suite *(Completed — [#22](https://github.com/division-labs/edu-oss/issues/22))*
 - **Labels:** `milestone:v0.2`, `area:connectors`, `priority:P2`, `enhancement`
 - **Scope:**
-  - Add `[project.optional-dependencies] campus` (`oracledb`, `pymssql`, `paramiko`) to [`pyproject.toml`](./pyproject.toml) and CI-safe mocked integration tests for all `SOURCE_MODE=campus` connectors and dbt SQL adapters without bloating `make quickstart`.
+  - Add `[project.optional-dependencies] campus` (`oracledb`, `pymssql`, `paramiko`) to [`pyproject.toml`](./pyproject.toml) and CI-safe mocked integration tests for all `SOURCE_MODE=campus` connectors (`banner`, `ethos`, `peoplesoft`, `jenzabar`, `csv`, Canvas, Slate, NSC/PowerFAIDS `sftp://`) and dbt SQL adapters without bloating `make quickstart`.
 - **Acceptance Criteria:**
   - `pytest` covers `SOURCE_MODE=campus` routing, incremental watermarks, adapter SQL compilation, and SFTP/REST pagination offline in CI.
 
-### `M0.2.3-06` — Shared Ellucian Ethos EEDM REST Connector (`Banner` & `Colleague`) & dbt `adapters/ethos/` Views
+### `M0.2.3-06` — Shared Ellucian Ethos EEDM REST Connector (`Banner` & `Colleague`) & dbt `adapters/ethos/` Views *(Completed — [#59](https://github.com/division-labs/edu-oss/issues/59))*
 - **Labels:** `milestone:v0.2`, `area:connectors`, `priority:P2`, `enhancement`
 - **Scope:**
   - Implement a single declarative `dlt` `rest_api` connector for the **Ellucian Ethos Data Model (EEDM)** (`persons`, `academic-periods`, `student-academic-programs`, `courses`, `sections`, `section-registrations`, `student-transcript-grades`, `admission-applications`, `financial-aid-awards`, `academic-credentials`) supporting API-only **Banner** and **Colleague** campuses.
