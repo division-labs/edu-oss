@@ -34,7 +34,7 @@ jobs:
       SIS_POSTGRES_DB: sis_oltp
       SIS_POSTGRES_USER: sis_admin
       SIS_POSTGRES_PASSWORD: change_me_local_oltp
-      DUCKDB_PATH: ./data/university_lakehouse.duckdb
+      DUCKDB_PATH: ${{ github.workspace }}/data/university_lakehouse.duckdb
 
     steps:
       - uses: actions/checkout@v4
