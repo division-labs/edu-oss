@@ -109,6 +109,20 @@ def test_ir_analyst_non_superuser_rbac_and_aid_isolation() -> None:
             colleges = {row[0] for row in cur.fetchall() if row[0] is not None}
             assert {"ENG", "ARTS", "BUS"}.issubset(colleges)
 
+            cur.execute("SELECT table_name FROM information_schema.tables WHERE table_schema = 'ir_analyst' ORDER BY 1;")
+            ir_views = {row[0] for row in cur.fetchall()}
+            assert "sis_student_term_record_vw" in ir_views
+            assert "sis_faculty_appointments" in ir_views
+            assert not any(
+                t.startswith(("adv_", "gl_finance_", "sis_financial_aid_", "sis_student_charges", "sis_student_payments"))
+                for t in ir_views
+            )
+            cur.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_schema = 'ir_analyst' AND table_name = 'sis_faculty_appointments';"
+            )
+            fac_cols = {row[0] for row in cur.fetchall()}
+            assert "salary_base_annual" not in fac_cols
+
         for restricted in ("sis_financial_aid_awards", "sis_student_charges", "adv_gifts_pledges"):
             with conn.cursor() as cur, pytest.raises(psycopg2.errors.InsufficientPrivilege):
                 cur.execute(f"SELECT COUNT(*) FROM {restricted};")

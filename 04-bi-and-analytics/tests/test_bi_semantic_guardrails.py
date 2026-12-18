@@ -1106,7 +1106,7 @@ def test_vscode_sql_hardening_and_code_server_ide_profile(tmp_path: Path) -> Non
     assert duck_dbs["eduoss_duckdb_bi"]["readOnly"] is True
     assert "university_lakehouse_bi.duckdb" in duck_dbs["eduoss_duckdb_bi"]["path"]
     assert duck_dbs["eduoss_sis_oltp"]["type"] == "manual"
-    assert "TYPE postgres, READ_ONLY" in duck_dbs["eduoss_sis_oltp"]["sql"]
+    assert "SCHEMA 'ir_analyst', READ_ONLY" in duck_dbs["eduoss_sis_oltp"]["sql"]
     assert "sqltools.connections" not in vscode_cfg
 
     # 2. code-server builds from pinned digest via deploy/code-server.Dockerfile with chuckjonas.duckdb

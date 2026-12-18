@@ -35,6 +35,9 @@ GRANT SELECT (
     fte_allocation, contract_months, ipeds_hr_category, is_adjunct
 ) ON sis_faculty_appointments TO role_ir_analyst;
 
+GRANT USAGE ON SCHEMA ir_analyst TO role_ir_analyst;
+GRANT SELECT ON ALL TABLES IN SCHEMA ir_analyst TO role_ir_analyst;
+
 -- Template for provisioning an individual named analyst (replace username & rotate password):
 -- CREATE USER analyst_jdoe WITH PASSWORD 'REPLACE_WITH_STRONG_PASSWORD' IN ROLE role_ir_analyst;
 -- ALTER ROLE analyst_jdoe SET statement_timeout = '30s';

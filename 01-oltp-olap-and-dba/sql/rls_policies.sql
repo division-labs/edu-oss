@@ -274,3 +274,53 @@ CREATE POLICY hold_dean_arts ON sis_student_holds
           AND pps.term_code = sis_student_holds.term_code
           AND x.college_code = 'ARTS'
     ));
+
+-- 7. Curated `ir_analyst` schema exposing only authorized relations (hides GLBA/Title IV/Advancement & HR salary from DuckDB catalog browsers)
+CREATE SCHEMA IF NOT EXISTS ir_analyst;
+REVOKE ALL ON SCHEMA ir_analyst FROM PUBLIC;
+GRANT USAGE ON SCHEMA ir_analyst TO role_ir_admin, role_ir_analyst;
+
+CREATE OR REPLACE VIEW ir_analyst.ref_terms WITH (security_invoker = true) AS SELECT * FROM public.ref_terms;
+CREATE OR REPLACE VIEW ir_analyst.xw_term_year WITH (security_invoker = true) AS SELECT * FROM public.xw_term_year;
+CREATE OR REPLACE VIEW ir_analyst.ref_term_calendar WITH (security_invoker = true) AS SELECT * FROM public.ref_term_calendar;
+CREATE OR REPLACE VIEW ir_analyst.ref_academic_calendar_vw WITH (security_invoker = true) AS SELECT * FROM public.ref_academic_calendar_vw;
+CREATE OR REPLACE VIEW ir_analyst.ref_ipeds_race_ethnicity WITH (security_invoker = true) AS SELECT * FROM public.ref_ipeds_race_ethnicity;
+CREATE OR REPLACE VIEW ir_analyst.ref_residency_codes WITH (security_invoker = true) AS SELECT * FROM public.ref_residency_codes;
+CREATE OR REPLACE VIEW ir_analyst.ref_reg_status_codes WITH (security_invoker = true) AS SELECT * FROM public.ref_reg_status_codes;
+CREATE OR REPLACE VIEW ir_analyst.ref_enrollment_status_codes WITH (security_invoker = true) AS SELECT * FROM public.ref_enrollment_status_codes;
+CREATE OR REPLACE VIEW ir_analyst.ref_grade_codes WITH (security_invoker = true) AS SELECT * FROM public.ref_grade_codes;
+CREATE OR REPLACE VIEW ir_analyst.ref_campuses WITH (security_invoker = true) AS SELECT * FROM public.ref_campuses;
+CREATE OR REPLACE VIEW ir_analyst.xw_program_plan WITH (security_invoker = true) AS SELECT * FROM public.xw_program_plan;
+CREATE OR REPLACE VIEW ir_analyst.ref_act_sat_concordance WITH (security_invoker = true) AS SELECT * FROM public.ref_act_sat_concordance;
+CREATE OR REPLACE VIEW ir_analyst.ref_fte_rules WITH (security_invoker = true) AS SELECT * FROM public.ref_fte_rules;
+CREATE OR REPLACE VIEW ir_analyst.ref_buildings WITH (security_invoker = true) AS SELECT * FROM public.ref_buildings;
+CREATE OR REPLACE VIEW ir_analyst.ref_rooms WITH (security_invoker = true) AS SELECT * FROM public.ref_rooms;
+CREATE OR REPLACE VIEW ir_analyst.ref_residence_halls WITH (security_invoker = true) AS SELECT * FROM public.ref_residence_halls;
+CREATE OR REPLACE VIEW ir_analyst.sis_person_identity WITH (security_invoker = true) AS SELECT * FROM public.sis_person_identity;
+CREATE OR REPLACE VIEW ir_analyst.sis_student_career WITH (security_invoker = true) AS SELECT * FROM public.sis_student_career;
+CREATE OR REPLACE VIEW ir_analyst.sis_student_term_record WITH (security_invoker = true) AS SELECT * FROM public.sis_student_term_record;
+CREATE OR REPLACE VIEW ir_analyst.sis_student_program_plan_stack WITH (security_invoker = true) AS SELECT * FROM public.sis_student_program_plan_stack;
+CREATE OR REPLACE VIEW ir_analyst.sis_course_catalog WITH (security_invoker = true) AS SELECT * FROM public.sis_course_catalog;
+CREATE OR REPLACE VIEW ir_analyst.sis_class_sections WITH (security_invoker = true) AS SELECT * FROM public.sis_class_sections;
+CREATE OR REPLACE VIEW ir_analyst.sis_section_instructors WITH (security_invoker = true) AS SELECT * FROM public.sis_section_instructors;
+CREATE OR REPLACE VIEW ir_analyst.sis_section_meetings WITH (security_invoker = true) AS SELECT * FROM public.sis_section_meetings;
+CREATE OR REPLACE VIEW ir_analyst.sis_student_cohorts WITH (security_invoker = true) AS SELECT * FROM public.sis_student_cohorts;
+CREATE OR REPLACE VIEW ir_analyst.sis_student_holds WITH (security_invoker = true) AS SELECT * FROM public.sis_student_holds;
+CREATE OR REPLACE VIEW ir_analyst.sis_advisor_assignments WITH (security_invoker = true) AS SELECT * FROM public.sis_advisor_assignments;
+CREATE OR REPLACE VIEW ir_analyst.sis_student_registrations WITH (security_invoker = true) AS SELECT * FROM public.sis_student_registrations;
+CREATE OR REPLACE VIEW ir_analyst.sis_degree_completions WITH (security_invoker = true) AS SELECT * FROM public.sis_degree_completions;
+CREATE OR REPLACE VIEW ir_analyst.sis_admissions_applications WITH (security_invoker = true) AS SELECT * FROM public.sis_admissions_applications;
+CREATE OR REPLACE VIEW ir_analyst.sis_transfer_credits WITH (security_invoker = true) AS SELECT * FROM public.sis_transfer_credits;
+CREATE OR REPLACE VIEW ir_analyst.sis_student_test_scores WITH (security_invoker = true) AS SELECT * FROM public.sis_student_test_scores;
+CREATE OR REPLACE VIEW ir_analyst.sis_student_prior_education WITH (security_invoker = true) AS SELECT * FROM public.sis_student_prior_education;
+CREATE OR REPLACE VIEW ir_analyst.sis_student_term_record_vw WITH (security_invoker = true) AS SELECT * FROM public.sis_student_term_record_vw;
+CREATE OR REPLACE VIEW ir_analyst.sis_student_registrations_vw WITH (security_invoker = true) AS SELECT * FROM public.sis_student_registrations_vw;
+CREATE OR REPLACE VIEW ir_analyst.sis_degree_completions_vw WITH (security_invoker = true) AS SELECT * FROM public.sis_degree_completions_vw;
+CREATE OR REPLACE VIEW ir_analyst.sis_faculty_appointments WITH (security_invoker = true) AS
+SELECT
+    person_id, term_code, appointment_campus_code, primary_dept_code,
+    primary_college_code, rank_code, tenure_status_code, highest_degree_code,
+    fte_allocation, contract_months, ipeds_hr_category, is_adjunct
+FROM public.sis_faculty_appointments;
+
+GRANT SELECT ON ALL TABLES IN SCHEMA ir_analyst TO role_ir_admin, role_ir_analyst;

@@ -18,8 +18,8 @@
         {
             "alias": "eduoss_sis_oltp",
             "type": "manual",
-            "sql": "ATTACH 'host=127.0.0.1 port=6432 dbname=sis_oltp user=ir_analyst_user' AS eduoss_sis_oltp (TYPE postgres, READ_ONLY)",
-            "attached": true
+            "sql": "ATTACH 'host=127.0.0.1 port=6432 dbname=sis_oltp user=ir_analyst_user' AS eduoss_sis_oltp (TYPE postgres, SCHEMA 'ir_analyst', READ_ONLY)",
+            "attached": false
         }
     ],
     "duckdb.defaultDatabase": "eduoss_duckdb_bi"
