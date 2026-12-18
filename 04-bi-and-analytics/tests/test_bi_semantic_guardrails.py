@@ -245,9 +245,17 @@ def test_expanded_ir_marts_sensitivity_and_guardrails() -> None:
         "SELECT * FROM raw_sis.sis_faculty_appointments",
         "SELECT * FROM raw_sis.adv_gifts_pledges",
         "SELECT * FROM main_silver_staging.stg_sis__student_charges",
+        "SELECT * FROM main_gold.mart_nsf_sed_doctoral_extract",
     ):
         with pytest.raises(ValueError, match="sensitivity guardrail"):
             validate_fn(blocked, role="provost_user")
+
+    assert "main_gold.mart_nsf_sed_doctoral_extract" not in provost_tbls
+    assert "main_gold.mart_nsf_sed_summary" in provost_tbls
+    assert "main_gold.mart_ipeds_dcs_key_value_upload" in provost_tbls
+    assert "main_gold.mart_cgs_graduate_survey" in provost_tbls
+    assert "main_gold.mart_usnews_ranking_extract" in provost_tbls
+    assert "main_gold.mart_cds_full_extract" in provost_tbls
 
 
 def test_live_e2e_stage_harness_payloads() -> None:

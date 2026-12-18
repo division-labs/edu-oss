@@ -72,7 +72,16 @@ UG_PROGRAMS = [
     ("BS-EDU", "EDUC", "EDU", "TED"),
 ]
 
-GR_PROGRAMS = [("MS-ENG", "DATA", "ENG", "CS"), ("MBA-BUS", "MBA", "BUS", "MBA")]
+GR_PROGRAMS = [
+    ("MS-ENG", "DATA", "ENG", "CS"),
+    ("MS-ENG", "CSCI_MS", "ENG", "CS"),
+    ("MBA-BUS", "MBA", "BUS", "MBA"),
+    ("MSN-HLTH", "MSN", "HLTH", "NUR"),
+    ("MPH-HLTH", "MPH", "HLTH", "PH"),
+    ("PHD-ENG", "CSCI_PHD", "ENG", "CS"),
+    ("PHD-ARTS", "BIOL_PHD", "ARTS", "BIO"),
+    ("DNP-HLTH", "DNP", "HLTH", "NUR"),
+]
 PB_PROGRAMS = [("PB-CERT", "DATA-PB", "ENG", "CS")]
 
 COURSES = [
@@ -609,7 +618,12 @@ def main() -> None:
 
         campus_w = [30, 15, 10, 45] if (is_adult or career_code == "PB") else [66, 14, 10, 10]
         campus = rng.choices(["CAMP_01", "CAMP_02", "CAMP_03", "CAMP_ONL"], weights=campus_w)[0]
-        prog = rng.choice(GR_PROGRAMS if career_code == "GR" else (PB_PROGRAMS if career_code == "PB" else UG_PROGRAMS))
+        if career_code == "GR":
+            prog = rng.choices(GR_PROGRAMS, weights=[20, 14, 22, 10, 8, 12, 9, 5])[0]
+        elif career_code == "PB":
+            prog = rng.choice(PB_PROGRAMS)
+        else:
+            prog = rng.choice(UG_PROGRAMS)
 
         is_common_app = (career_code == "UG") and (rng.random() < reg_p["common_app_p"])
         app_src = "COMMON_APP" if is_common_app else "SLATE_CRM"
@@ -801,7 +815,7 @@ def main() -> None:
             enr_status = "WDRL" if is_wdrl else "ENRL"
             res_w = [35, 35, 20, 10] if campus == "CAMP_ONL" else [68, 18, 8, 6]
             residency = None if rng.random() < 0.015 else rng.choices(["IN", "OUT", "REC", "INT"], weights=res_w)[0]
-            is_pell = is_pell_base or (aid_yr >= 2024 and rng.random() < 0.12)
+            is_pell = (career_code == "UG") and (is_pell_base or (aid_yr >= 2024 and rng.random() < 0.12))
             term_gpa = round(clamp(base_ability - (0.35 if is_wdrl else 0.08) + rng.gauss(0, 0.28), 0.5, 4.0), 3)
 
             pt_p = 0.85 if admit_type == "DUAL" else (0.58 if is_adult else 0.16)
@@ -1067,7 +1081,13 @@ def main() -> None:
                 # 2024-25 FAFSA Simplification Delay shifted packaging +42 days later
                 offer_offset = 18 if aid_yr >= 2024 else 60
                 funds: list[tuple[str, float]] = []
-                if is_pell:
+                if career_code == "GR":
+                    if "PHD" in cur_prog[1] or rng.random() < 0.35:
+                        funds.append(("WAIV-GRAD-0001", 8500.00))
+                        _gl_add(fy, campus, "schol_allow", 8500.00)
+                    if "PHD" in cur_prog[1] and rng.random() < 0.45:
+                        funds.append(("INST-ENDW-0001", 4000.00))
+                elif is_pell:
                     funds.append(("FEDG-PELL-0001", 3697.50))
                     _gl_add(fy, campus, "fed_grants", 3697.50)
                     _gl_add(fy, campus, "schol_allow", 3697.50 * 0.65)

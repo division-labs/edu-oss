@@ -100,6 +100,7 @@ def get_allowed_tables_for_role(
 
 FORBIDDEN_SQL_TABLES = {
     "mart_acts_cohort_extract",
+    "mart_nsf_sed_doctoral_extract",
     "fct_survey_frame",
     "fct_survey_responses",
     "sis_person_identity",

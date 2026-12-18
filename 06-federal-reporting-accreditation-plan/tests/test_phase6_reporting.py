@@ -76,3 +76,41 @@ def test_nsc_studenttracker_request_and_return_audit() -> None:
     audit = json.loads(audit_path.read_text(encoding="utf-8"))
     assert audit["passed"] is True
     assert audit["total_records"] > 0
+
+
+def test_export_all_reporting_packages_and_sed_gating(tmp_path: Path) -> None:
+    mod = runpy.run_path(
+        str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "exports" / "export_reporting_packages.py")
+    )
+    out_default = tmp_path / "default_pkg"
+    manifest_default = json.loads(
+        mod["export_all_reporting_packages"](out_dir=out_default, include_restricted_sed=False).read_text(
+            encoding="utf-8"
+        )
+    )
+    files_default = {a["file"] for a in manifest_default["artifacts"]}
+    assert "ipeds_dcs_batch_upload.txt" in files_default
+    assert "cgs_graduate_survey.csv" in files_default
+    assert "usnews_statistical_survey.json" in files_default
+    assert "nsf_sed_summary.json" in files_default
+    assert "cds_complete_sections.json" in files_default
+    assert "cupahr_faculty_survey.csv" in files_default
+    assert "delaware_cost_study.csv" in files_default
+    assert "sam_outcomes.csv" in files_default
+    assert "nsf_sed_doctoral_roster_RESTRICTED.csv" not in files_default
+
+    dcs_lines = (out_default / "ipeds_dcs_batch_upload.txt").read_text(encoding="utf-8").splitlines()
+    assert any("SURVSECT=IC|" in line for line in dcs_lines)
+    assert any("SURVSECT=ADM|" in line for line in dcs_lines)
+    assert any("SURVSECT=EF1|" in line for line in dcs_lines)
+    assert any("SURVSECT=E12|" in line for line in dcs_lines)
+    assert any("SURVSECT=C|" in line for line in dcs_lines)
+
+    out_sed = tmp_path / "with_sed"
+    manifest_sed = json.loads(
+        mod["export_all_reporting_packages"](out_dir=out_sed, include_restricted_sed=True).read_text(
+            encoding="utf-8"
+        )
+    )
+    files_sed = {a["file"] for a in manifest_sed["artifacts"]}
+    assert "nsf_sed_doctoral_roster_RESTRICTED.csv" in files_sed

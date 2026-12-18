@@ -48,4 +48,5 @@ testpaths = [
   "03-data-governance/tests",
   "04-bi-and-analytics/tests",
   "06-federal-reporting-accreditation-plan/state_slds",
+  "06-federal-reporting-accreditation-plan/tests",
 ]

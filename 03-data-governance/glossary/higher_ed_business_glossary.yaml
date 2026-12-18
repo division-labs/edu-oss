@@ -273,3 +273,56 @@ glossary:
       snapshot_rule: eot
       dbt_models: ["mart_career_outcomes"]
       definition: "6-month post-graduation Knowledge Rate, Career Outcomes Rate (excluding NOT_SEEKING), in-field placement, and n < 10 suppressed median full-time starting salary by CIP."
+
+    - id: ipeds_comprehensive_statutory_suite
+      name: Comprehensive IPEDS Statutory Survey Suite & DCS Batch Upload
+      domain_owner: IR_Director
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      snapshot_rule: census
+      dbt_models:
+        [
+          "mart_ipeds_ic_institutional",
+          "mart_ipeds_adm_admissions",
+          "mart_ipeds_completions_c",
+          "mart_ipeds_e12_instructional",
+          "mart_ipeds_ef_comprehensive",
+          "mart_ipeds_gr_om_outcomes",
+          "mart_ipeds_sfa_financial_aid",
+          "mart_ipeds_dcs_key_value_upload",
+        ]
+      definition: "Full federal IPEDS reporting suite (IC, ADM, Completions, 12-Month E12, Fall Enrollment EF, GR/GR200/OM, SFA, HR, Finance) reconciled into unified pipe-delimited NCES Data Collection System (DCS) upload files."
+
+    - id: cgs_gre_graduate_enrollment_degrees
+      name: CGS/GRE Graduate Enrollment & Degrees Survey
+      domain_owner: IR_Director
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      snapshot_rule: census
+      dbt_models: ["mart_cgs_graduate_survey"]
+      definition: "Council of Graduate Schools (CGS) annual survey disaggregating applications, admissions, first-time/total enrollment, and degrees by CGS broad field, Master's/Cert vs. Doctoral tier, FT/PT, citizenship, and race/sex."
+
+    - id: nsf_survey_earned_doctorates
+      name: NSF Survey of Earned Doctorates (SED)
+      domain_owner: IR_Director
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L4_Restricted
+      snapshot_rule: eot
+      dbt_models: ["mart_nsf_sed_doctoral_extract", "mart_nsf_sed_summary"]
+      definition: "Annual NSF/NCSES census of research doctorates (IPEDS award level 17) linking doctoral CIP field, primary fellowship/assistantship support, time-to-degree, and postgraduation plans; unit-record roster is L4_Restricted while aggregate summary is L2_Internal."
+
+    - id: national_rankings_consortia_benchmarking
+      name: National Consortia & Benchmarking Extracts (CDS, U.S. News, CUPA-HR, Delaware, SAM)
+      domain_owner: IR_Director
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      snapshot_rule: census
+      dbt_models:
+        [
+          "mart_usnews_ranking_extract",
+          "mart_cupahr_faculty_survey",
+          "mart_delaware_cost_study",
+          "mart_sam_outcomes",
+          "mart_cds_full_extract",
+        ]
+      definition: "Reconciled external reporting extracts for Common Data Set Sections B-I, U.S. News Statistical Survey, CUPA-HR faculty salary benchmarks, Delaware Cost Study instructional cost/SCH, and Student Achievement Measure (SAM) multi-institutional outcomes."

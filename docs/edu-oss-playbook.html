@@ -1274,15 +1274,14 @@
 
   <h3>Phase 6 Reference Implementation: Compliance Automation, Accreditation &amp; Integrated Planning</h3>
   <ol>
-    <li><strong>Automated IPEDS &amp; ACTS Marts (in unified <code>university_analytics/models/marts/federal/</code>):</strong>
+    <li><strong>Automated IPEDS, ACTS &amp; National Reporting Marts (<code>university_analytics/models/marts/federal/</code> &amp; <code>exports/export_reporting_packages.py</code>):</strong>
       <ul>
-        <li><code>mart_ipeds_fall_enrollment_gr.sql</code>: IPEDS Fall Enrollment (EF) and 150% Graduation Rate (GR) disaggregated by race/ethnicity, sex, FT/PT, and Pell status.</li>
-        <li><code>mart_acts_cohort_extract.sql</code>: 6-year student-level cohort formatted for the ACTS Aggregator Tool (<code>admit_type_code</code>, test-score quintiles, SAI bands, aid awards, 4-/6-year completions).</li>
-        <li>Federal dbt QC tests verifying zero invalid IPEDS codes, 100% Registrar census reconciliation, primary + complementary small-cell flagging (<code>n &lt; 10</code>), and provenance receipts stamping <code>git_commit_sha</code>, <code>invocation_id</code>, Dagster run ID, and <code>snapshot_version</code>.</li>
+        <li>Complete IPEDS survey suite (<code>IC</code>, <code>ADM</code>, <code>C</code>, <code>E12</code>, <code>EF</code> Parts A&ndash;G, <code>GR</code>/<code>GR200</code>/<code>OM</code>, <code>SFA</code>, <code>HR</code>, <code>F</code>) + unified DCS batch upload (<code>mart_ipeds_dcs_key_value_upload.sql</code>), 6-year NCES ACTS extract (<code>mart_acts_cohort_extract.sql</code>), CGS/GRE Graduate Survey, NSF SED (<code>L4_Restricted</code> unit-record gated + <code>L2_Internal</code> summary), U.S. News, CUPA-HR, Delaware Cost Study, and SAM outcomes.</li>
+        <li>Federal dbt QC tests verifying zero invalid IPEDS codes, 100% Registrar census reconciliation, primary + complementary small-cell flagging (<code>n &lt; 10</code>), and SHA-256 provenance receipts stamping <code>git_commit_sha</code>, <code>invocation_id</code>, Dagster run ID, and <code>snapshot_version</code>.</li>
       </ul>
     </li>
     <li><strong>State Unit-Record Export &amp; 10-Rule Edit Check (<code>state_slds/state_slds_export.py</code>):</strong> Generate pipe-delimited state SLDS flat files (6-digit CIP crosswalks &amp; residency flags) and execute a 10-rule pre-submission validator producing a structured error-log report.</li>
-    <li><strong>Automated CDS Sections B &amp; C (<code>models/marts/cds/mart_cds_enrollment_admissions.sql</code>):</strong> Generate annual CDS enrollment, persistence, and freshman admissions tables directly from certified snapshots.</li>
+    <li><strong>Automated Complete Common Data Set (<code>models/marts/cds/mart_cds_enrollment_admissions.sql</code> &amp; <code>mart_cds_full_extract.sql</code>):</strong> Generate annual CDS Sections B, C, F, G, H, and I directly from certified snapshots.</li>
     <li><strong>Master 12-Month Calendar &amp; Accreditation Matrix:</strong> Author <code>Master-Reporting-Calendar.md</code> aligning Federal, State, Consortia, institution-wide Survey/IRB windows, Accreditation, Board, and budget/legislative decision windows alongside <code>Accreditation-Evidence-Matrix.md</code>.</li>
     <li><strong>5-Year Integrated Planning Scorecard, STEEP Scan &amp; SEM Forecast (<code>sem_forecast/sem_cohort_forecast.py</code>):</strong> Model 5-year headcount, retention, 6-year graduation, state PBF impacts, and Net Tuition Revenue across Baseline, Target, and Downside scenarios paired with STEEP scan triggers in <code>Strategic-Plan-KPI-Scorecard.md</code>.</li>
   </ol>

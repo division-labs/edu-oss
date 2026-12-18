@@ -53,3 +53,75 @@ models:
         description: "CDS Section F1 share of degree-seeking FTFT undergraduates living in campus housing."
       - name: cds_pct_ug_living_on_campus
         description: "CDS Section F1 share of all degree-seeking undergraduates living in campus housing."
+
+  - name: mart_cds_full_extract
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L1_Public
+      domain_owner: IR_Director
+      accreditation_standards: ["CDS_B", "CDS_C", "CDS_F", "CDS_G", "CDS_H", "CDS_I", "HLC_4B"]
+      ip_goal: "Goal-1-Enrollment-Mix"
+    description: "Unified Common Data Set (CDS) extract covering Sections B (Enrollment), C (Admissions & Scores), F (Housing), G (Expenses), H (Financial Aid), and I (Instructional Faculty & Class Size)."
+    columns:
+      - name: reporting_term_code
+        description: "Reporting Fall term code (YYYY3)."
+      - name: academic_year
+        description: "Four-digit academic year integer."
+      - name: cds_b1_ug_headcount
+        description: "CDS B1 total undergraduate degree-seeking headcount."
+      - name: cds_b1_ug_ft_headcount
+        description: "CDS B1 full-time undergraduate headcount."
+      - name: cds_b1_ug_pt_headcount
+        description: "CDS B1 part-time undergraduate headcount."
+      - name: cds_b1_ug_fte
+        description: "CDS B1 undergraduate FTE using the 1/3 part-time rule."
+      - name: cds_c1_applicants
+        description: "CDS C1 first-time degree-seeking applicants."
+      - name: cds_c1_admitted
+        description: "CDS C1 first-time degree-seeking admitted applicants."
+      - name: cds_c1_enrolled
+        description: "CDS C1 first-time degree-seeking enrolled freshmen."
+      - name: cds_c1_admit_rate_pct
+        description: "CDS C1 selectivity rate percentage."
+      - name: cds_c1_yield_rate_pct
+        description: "CDS C1 enrollment yield percentage."
+      - name: cds_c9_sat_25th
+        description: "CDS C9 25th percentile SAT superscore."
+      - name: cds_c9_sat_75th
+        description: "CDS C9 75th percentile SAT superscore."
+      - name: cds_c9_act_25th
+        description: "CDS C9 25th percentile ACT composite."
+      - name: cds_c9_act_75th
+        description: "CDS C9 75th percentile ACT composite."
+      - name: cds_f1_pct_ftft_housed
+        description: "CDS F1 share of FTFT students living on campus."
+      - name: cds_f1_pct_ug_housed
+        description: "CDS F1 share of all degree-seeking undergraduates living on campus."
+      - name: cds_g1_in_state_tuition
+        description: "CDS G1 published annual in-state undergraduate tuition."
+      - name: cds_g1_out_state_tuition
+        description: "CDS G1 published annual out-of-state undergraduate tuition."
+      - name: cds_g1_required_fees
+        description: "CDS G1 published annual undergraduate mandatory fees."
+      - name: cds_g1_room_and_board
+        description: "CDS G1 published annual room and board charge."
+      - name: cds_h1_institutional_aid_usd
+        description: "CDS H1 total institutional scholarship and grant aid."
+      - name: cds_h2_avg_discount_rate_pct
+        description: "CDS H2 average institutional discount rate percentage."
+      - name: cds_i1_pct_faculty_full_time
+        description: "CDS I1 percentage of instructional faculty who are full-time."
+      - name: cds_i1_pct_faculty_terminal_degree
+        description: "CDS I1 percentage of instructional faculty holding terminal degrees."
+      - name: cds_i2_student_faculty_ratio
+        description: "CDS I2 student-to-faculty FTE ratio."
+      - name: cds_i3_class_size_under_20_pct
+        description: "CDS I3 percentage of lecture sections with under 20 students."
+      - name: cds_i3_class_size_20_to_29_pct
+        description: "CDS I3 percentage of lecture sections with 20 to 29 students."
+      - name: cds_i3_class_size_50_to_99_pct
+        description: "CDS I3 percentage of lecture sections with 50 to 99 students."
+      - name: cds_i3_class_size_100_plus_pct
+        description: "CDS I3 percentage of lecture sections with 100 or more students."
+      - name: invocation_id
+        description: "Unique dbt run invocation UUID."

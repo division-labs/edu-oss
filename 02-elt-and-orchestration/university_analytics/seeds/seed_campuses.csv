@@ -1,0 +1,5 @@
+campus_code,campus_name,institution_code,ipeds_unitid,opeid,state_campus_code,is_main_campus,is_online_campus,is_active
+CAMP_01,Primary Campus,INST_01,100001,00100100,ST01,true,false,true
+CAMP_02,Regional Campus A,INST_01,100001,00100101,ST02,false,false,true
+CAMP_03,Regional Campus B,INST_01,100001,00100102,ST03,false,false,true
+CAMP_ONL,Online Campus,INST_01,100001,00100103,ST04,false,true,true
