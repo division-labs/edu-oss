@@ -1,6 +1,6 @@
 {
   "sqltools.results.limit": 500,
-  "sqltools.useNodeRuntime": true,
+  "sqltools.useNodeRuntime": "/usr/lib/code-server/lib/node",
   "sqltools.connections": [
     {
       "name": "eduoss_duckdb_bi (Read-Only Gold/Semantic)",

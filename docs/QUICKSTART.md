@@ -122,6 +122,7 @@ make smoke-test
 | `make dbt-build` | Run unified `university_analytics` models, snapshots, and 27 tests |
 | `make eduai` / `make dagster` | Launch **EduAI** (`:8502`) or **Dagster UI** (`:3000`) standalone |
 | `make lint` / `make test` | Run `ruff check .` + `sqlfluff lint` and `pytest` suites |
+| `make vscode-setup` | Pre-install VS Code extensions, SQLTools `.node-runtime`, and `@duckdb/node-api` |
 | `make pdf` | Render [*EduOSS Playbook* (`edu-oss-playbook.pdf`)](../edu-oss-playbook.pdf) from [`docs/edu-oss-playbook.html`](./edu-oss-playbook.html) |
 | `make restore-drill` | Run non-destructive encrypted backup restore drill into temp volumes & log RPO/RTO |
 
@@ -140,7 +141,7 @@ Analysts keep **zero campus databases or `L3`/`L4` student PII on personal lapto
 1. **VS Code `Remote - SSH` (Any POSIX / Windows / macOS Client → Running Host):**
    - Enable OpenSSH server on the host running `edu-oss` (`make start` or `make quickstart-full`) over your campus LAN or VPN, and ensure **Node.js ≥ 22 LTS** is installed on that host (required by SQLTools' `@duckdb/node-api` driver via `"sqltools.useNodeRuntime": true`).
    - From your client laptop's VS Code, install **Remote - SSH** (`ms-vscode-remote.remote-ssh`), connect to `<user>@<analytics-host>`, and open the `EduOSS` folder on the host.
-   - Install the workspace-recommended extensions in [`.vscode/extensions.json`](../.vscode/extensions.json) on the remote host (`mtxr.sqltools`, `mtxr.sqltools-driver-pg`, `MaksimPeterburgskiy.duckdb-for-sqltools`).
+   - Run **`make vscode-setup`** in the integrated terminal (or accept the workspace recommended extensions prompt) to pre-install all extensions from [`.vscode/extensions.json`](../.vscode/extensions.json), write SQLTools' `.node-runtime`, and pre-install `@duckdb/node-api` with zero first-run popups.
    - Query concurrently with zero DuckDB file-lock conflicts and zero `BYPASSRLS` defaults via [`.vscode/settings.json`](../.vscode/settings.json):
      - **`eduoss_duckdb_bi (Read-Only Gold/Semantic)`** — opens `./data/university_lakehouse_bi.duckdb` in `Read Only` mode (`L1_Public`/`L2_Internal` Gold/Semantic tables).
      - **`eduoss_analyst_pgbouncer (RBAC Non-Superuser)`** — connects on `127.0.0.1:6432` (PgBouncer on the host) as `ir_analyst_user` (`test_analyst_pw` in `dev`; provision individual logins via [`01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql`](../01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql) + `deploy/pgbouncer/generate_userlist.py`).
@@ -152,9 +153,9 @@ Analysts keep **zero campus databases or `L3`/`L4` student PII on personal lapto
 3. **Optional Browser IDE (`codercom/code-server`, `--profile ide`):**
    - For deployments running the unified zero-trust Compose stack without VDI/SSH access, enable the optional browser IDE behind Caddy (`:443`) + `oauth2-proxy` at `https://<host>/ide/`:
      ```bash
-     docker compose -f deploy/docker-compose.prod.yml --profile ide up -d
+     docker compose -f deploy/docker-compose.prod.yml --profile ide up -d --build
      ```
-   - `code-server` runs strictly on the internal `eduoss_internal` Docker network (no host ports), mounts `university_lakehouse_bi.duckdb` read-only (`L1`/`L2` only), and preconfigures SQLTools against `sis-pgbouncer:5432` via [`deploy/code-server/settings.json`](../deploy/code-server/settings.json).
+   - Built from [`deploy/code-server.Dockerfile`](../deploy/code-server.Dockerfile), `code-server` pre-bakes all extensions and `@duckdb/node-api` at image build time, runs strictly on the internal `eduoss_internal` Docker network (no host ports), mounts `university_lakehouse_bi.duckdb` read-only (`L1`/`L2` only), and preconfigures SQLTools against `sis-pgbouncer:5432` via [`deploy/code-server/settings.json`](../deploy/code-server/settings.json).
 
 ---
 

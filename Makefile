@@ -4,7 +4,7 @@ PYTHON ?= python3
 VENV_BIN ?= .venv/bin
 EDGE_BIN ?= /Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge
 
-.PHONY: help bootstrap quickstart quickstart-full start start-core prod-up validate-env compliance-audit restore-drill stop down reset eduai dagster phase1-up phase1-down minio-init init-campus bronze-contract-check seed-ci seed-full dbt-build lint test smoke-test live-e2e pdf clean
+.PHONY: help bootstrap quickstart quickstart-full start start-core prod-up validate-env compliance-audit restore-drill stop down reset eduai dagster phase1-up phase1-down minio-init init-campus bronze-contract-check seed-ci seed-full dbt-build lint test smoke-test live-e2e vscode-setup pdf clean
 
 help: ## Show available edu-oss starter commands
 	@awk 'BEGIN {FS = ":.*##"; printf "\n\033[1medu-oss — Higher-Education Data & Analytics Stack Commands\033[0m\n\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2} END {print ""}' $(MAKEFILE_LIST)
@@ -110,6 +110,9 @@ smoke-test: ## Health-check live local consoles (:8088, :8502, :8089, :3000, :85
 STAGE ?= baseline
 live-e2e: ## Run live E2E stage verification & artifact injection (STAGE=baseline|m0.2.1..m0.2.5)
 	$(VENV_BIN)/python scripts/verify_stage_e2e.py --stage $(STAGE)
+
+vscode-setup: ## Pre-install VS Code extensions, Node runtime, and DuckDB SQLTools driver
+	$(VENV_BIN)/python scripts/setup_vscode_workbench.py
 
 pdf: ## Render edu-oss-playbook.pdf from docs/edu-oss-playbook.html via headless Edge
 	"$(EDGE_BIN)" --headless --disable-gpu --no-pdf-header-footer \

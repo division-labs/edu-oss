@@ -653,18 +653,22 @@ services:
       - eduoss_internal
 
   code-server:
-    image: codercom/code-server@sha256:b38b1610d4571f3d63ef45ee6382ec5737fc333224f3e2e5a10e53bcead028ea
+    build:
+      context: ..
+      dockerfile: deploy/code-server.Dockerfile
+    image: eduoss-code-server:0.2.0
     profiles: ["ide"]
     restart: unless-stopped
     logging: *default_logging
     user: "1000:1000"
-    entrypoint: ["/bin/sh", "-c"]
     command:
-      - >
-        for ext in mtxr.sqltools mtxr.sqltools-driver-pg MaksimPeterburgskiy.duckdb-for-sqltools bastienboutonnet.vscode-dbt sqlfluff.vscode-sqlfluff charliermarsh.ruff ms-python.python; do
-          code-server --list-extensions | grep -qi "^$$ext$$" || code-server --install-extension "$$ext" || true;
-        done;
-        exec code-server --auth none --bind-addr 0.0.0.0:8080 /home/coder/workspace
+      - --auth
+      - none
+      - --bind-addr
+      - 0.0.0.0:8080
+      - --extensions-dir
+      - /opt/eduoss-code-server/extensions
+      - /home/coder/workspace
     volumes:
       - ../02-elt-and-orchestration/university_analytics:/home/coder/workspace/university_analytics:ro
       - ../data/university_lakehouse_bi.duckdb:/app/data/university_lakehouse_bi.duckdb:ro

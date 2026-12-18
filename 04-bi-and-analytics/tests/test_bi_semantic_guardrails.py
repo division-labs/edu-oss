@@ -1093,6 +1093,8 @@ def test_eduai_fifo_queue_backpressure_role_isolation_and_ttl(tmp_path: Path, mo
 
 
 def test_vscode_sql_hardening_and_code_server_ide_profile() -> None:
+    import runpy
+
     import yaml
 
     # 1. Local .vscode/settings.json never defaults to SUPERUSER sis_admin and keeps DuckDB READ_ONLY
@@ -1104,17 +1106,36 @@ def test_vscode_sql_hardening_and_code_server_ide_profile() -> None:
     assert conns["eduoss_analyst_pgbouncer (RBAC Non-Superuser)"]["username"] == "ir_analyst_user"
     assert conns["eduoss_analyst_pgbouncer (RBAC Non-Superuser)"]["askForPassword"] is True
 
-    # 2. code-server sits strictly under --profile ide with zero host ports and READ_ONLY BI mount
+    # 2. code-server builds from pinned digest via deploy/code-server.Dockerfile with pre-baked extensions & @duckdb/node-api
     compose = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
     ide_svc = compose["services"]["code-server"]
     assert ide_svc["profiles"] == ["ide"]
-    assert "@sha256:" in ide_svc["image"]
+    assert ide_svc["build"]["dockerfile"] == "deploy/code-server.Dockerfile"
     assert not ide_svc.get("ports")
     vols = [str(v) for v in ide_svc["volumes"]]
     assert any("university_lakehouse_bi.duckdb:/app/data/university_lakehouse_bi.duckdb:ro" in v for v in vols)
     assert not any("university_lakehouse.duckdb" in v for v in vols)
 
+    ide_dockerfile = (REPO_ROOT / "deploy/code-server.Dockerfile").read_text(encoding="utf-8")
+    assert "codercom/code-server@sha256:" in ide_dockerfile
+    assert "@duckdb/node-api@" in ide_dockerfile
+    assert "MaksimPeterburgskiy.duckdb-for-sqltools" in ide_dockerfile
+
     ide_settings = json.loads((REPO_ROOT / "deploy/code-server/settings.json").read_text(encoding="utf-8"))
+    assert ide_settings["sqltools.useNodeRuntime"] == "/usr/lib/code-server/lib/node"
     ide_conns = {c["name"]: c for c in ide_settings["sqltools.connections"]}
     assert ide_conns["eduoss_analyst_pgbouncer (RBAC Non-Superuser)"]["server"] == "sis-pgbouncer"
     assert ide_conns["eduoss_duckdb_bi (Read-Only Gold/Semantic)"]["accessMode"] == "Read Only"
+
+    # 3. Workbench onboarding helper reads .vscode/extensions.json and resolves OS-specific SQLTools data dirs
+    wb_mod = runpy.run_path(str(REPO_ROOT / "scripts/setup_vscode_workbench.py"))
+    recs = wb_mod["load_recommended_extensions"]()
+    assert "MaksimPeterburgskiy.duckdb-for-sqltools" in recs
+    assert str(wb_mod["get_sqltools_data_dir"]("Darwin", Path("/Users/demo"))).endswith(
+        "Library/Application Support/vscode-sqltools"
+    )
+    assert str(wb_mod["get_sqltools_data_dir"]("Linux", Path("/home/demo"), {})).endswith(
+        ".local/share/vscode-sqltools"
+    )
+    dry_summary = wb_mod["setup_workbench"](dry_run=True, soft=True, skip_extensions=True)
+    assert "sqltools_dir" in dry_summary

@@ -237,12 +237,13 @@ with open(os.path.join(sys.argv[1], "logs", "eduai.log"), "ab") as logf:
   fi
 fi
 
-echo "==> [6/6] Running lint & test verification..."
+echo "==> [6/6] Running lint, test verification & soft VS Code workbench setup..."
 make lint
 make test
 if [[ "$MODE" == "full" ]]; then
   make smoke-test
 fi
+.venv/bin/python scripts/setup_vscode_workbench.py --soft >/dev/null || true
 
 echo ""
 echo "✅ edu-oss quickstart (${MODE}) complete!"
