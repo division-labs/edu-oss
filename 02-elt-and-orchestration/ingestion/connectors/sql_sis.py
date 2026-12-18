@@ -32,7 +32,11 @@ from psycopg2 import sql
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.pool import NullPool
 
-from ingestion.connectors.router import ConnectorConfig, register_campus_connector
+from ingestion.connectors.router import (
+    ConnectorConfig,
+    register_campus_connector,
+    resolve_dlt_schema_contract,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SqlErpName = Literal["banner", "peoplesoft", "jenzabar"]
@@ -1569,11 +1573,13 @@ def run_sql_sis_connector(
             destination=destination,
             dataset_name=dataset,
         )
+        schema_contract = resolve_dlt_schema_contract()
         # Keep sequential extraction (max_parallel_items=1, workers=1) by default to protect source ERPs
         pipeline.extract(
             resources,
             max_parallel_items=1 if workers == 1 else workers,
             workers=workers,
+            schema_contract=schema_contract,
         )
         pipeline.normalize()
         load_info = pipeline.load()

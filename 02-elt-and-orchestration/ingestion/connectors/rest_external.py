@@ -25,7 +25,11 @@ from dlt.sources.filesystem import filesystem, read_csv
 from dlt.sources.rest_api import rest_api_source
 from dlt.sources.rest_api.typing import RESTAPIConfig
 
-from ingestion.connectors.router import ConnectorConfig, register_campus_connector
+from ingestion.connectors.router import (
+    ConnectorConfig,
+    register_campus_connector,
+    resolve_dlt_schema_contract,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -168,7 +172,10 @@ def run_canvas_connector(
         destination=_resolve_destination(config),
         dataset_name="raw_external",
     )
-    load_info = pipeline.run(source)
+    load_info = pipeline.run(
+        source,
+        schema_contract=resolve_dlt_schema_contract(),
+    )
     return {
         "tables": ["canvas_enrollments", "canvas_submissions"],
         "dataset": "raw_external",
@@ -253,7 +260,10 @@ def run_slate_connector(
         destination=_resolve_destination(config),
         dataset_name="raw_external",
     )
-    load_info = pipeline.run(source)
+    load_info = pipeline.run(
+        source,
+        schema_contract=resolve_dlt_schema_contract(),
+    )
     return {
         "tables": ["crm_prospects_apps"],
         "dataset": "raw_external",
@@ -350,7 +360,10 @@ def run_csv_sis_connector(
             data_selector=os.getenv("WORKDAY_RAAS_SELECTOR", "Report_Entry").strip() or "Report_Entry",
         )
         source = rest_api_source(rest_cfg, max_table_nesting=1)
-        pipeline.run(source)
+        pipeline.run(
+            source,
+            schema_contract=resolve_dlt_schema_contract(),
+        )
         loaded_tables.extend(parsed_map.keys())
 
     if resolved_csv is not None:
@@ -369,7 +382,10 @@ def run_csv_sis_connector(
             resources.append(reader)
             loaded_tables.append(tbl_name)
         if resources:
-            pipeline.run(resources)
+            pipeline.run(
+                resources,
+                schema_contract=resolve_dlt_schema_contract(),
+            )
 
     return {
         "tables": loaded_tables,

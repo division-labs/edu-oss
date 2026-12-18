@@ -410,6 +410,16 @@ def test_banner_dbt_adapters_build_through_staging_with_zero_errors(
 
     dbt_bin = shutil.which("dbt", path=str(Path(sys.executable).parent)) or "dbt"
     dbt_vars = json.dumps({"source_mode": "campus", "source_erp": "banner", "ingestion_tier": 3})
+    assert (
+        subprocess.run(
+            [dbt_bin, "seed", "--profiles-dir", str(profiles_dir), "--select", "seed_term_calendar_overrides", "--vars", dbt_vars],
+            cwd=str(DBT_DIR),
+            capture_output=True,
+            text=True,
+            check=False,
+        ).returncode
+        == 0
+    )
     proc = subprocess.run(
         [
             dbt_bin,
@@ -805,3 +815,451 @@ def test_banner_tbbdetc_ssrmeet_and_slbrdef_adapters(
         assert meetings == [("TR", 55)]
     finally:
         con.close()
+
+
+def test_peoplesoft_dbt_adapters_build_through_staging(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify PeopleSoft CS 9.2 SQLite -> dlt -> dbt adapters compile and build through staging."""
+    monkeypatch.setenv("DLT_DATA_DIR", str(tmp_path / "dlt_home"))
+    ps_sqlite = tmp_path / "peoplesoft.sqlite"
+    ps_duckdb = tmp_path / "peoplesoft.duckdb"
+    con_sq = sqlite3.connect(ps_sqlite)
+    con_sq.executescript(
+        """
+        CREATE TABLE PS_PERSON_NAME (
+            EMPLID TEXT, NAME_TYPE TEXT, EFFDT TEXT, FIRST_NAME TEXT, LAST_NAME TEXT,
+            MIDDLE_NAME TEXT, PREF_FIRST_NAME TEXT, LASTUPDDTTM TEXT,
+            PRIMARY KEY (EMPLID, NAME_TYPE, EFFDT)
+        );
+        INSERT INTO PS_PERSON_NAME VALUES ('000101', 'PRI', '2025-01-01', 'Ada', 'Lovelace', 'A', 'Ada', '2025-08-01T00:00:00');
+
+        CREATE TABLE PS_PERSONAL_DATA (
+            EMPLID TEXT PRIMARY KEY, BIRTHDATE TEXT, SEX TEXT, MAR_STATUS TEXT,
+            FERPA TEXT, CITIZENSHIP_STATUS TEXT, LASTUPDDTTM TEXT
+        );
+        INSERT INTO PS_PERSONAL_DATA VALUES ('000101', '2004-06-15', 'F', 'S', 'N', 'USA', '2025-08-01T00:00:00');
+
+        CREATE TABLE PS_ETHNICITY_DTL (
+            EMPLID TEXT, SETID TEXT, ETHNIC_GRP_CD TEXT, HISP_LATINO TEXT,
+            PRIMARY_INDICATOR TEXT, LASTUPDDTTM TEXT,
+            PRIMARY KEY (EMPLID, SETID, ETHNIC_GRP_CD)
+        );
+        INSERT INTO PS_ETHNICITY_DTL VALUES ('000101', 'USA', 'WHITE', 'N', 'Y', '2025-08-01T00:00:00');
+
+        CREATE TABLE PS_ACAD_PROG (
+            EMPLID TEXT, ACAD_CAREER TEXT, STDNT_CAR_NBR INTEGER, EFFDT TEXT, EFFSEQ INTEGER,
+            ACAD_PROG TEXT, PROG_STATUS TEXT, PROG_ACTION TEXT, PROG_REASON TEXT,
+            ADMIT_TERM TEXT, CAMPUS TEXT, STRM TEXT, LASTUPDDTTM TEXT,
+            PRIMARY KEY (EMPLID, ACAD_CAREER, STDNT_CAR_NBR, EFFDT, EFFSEQ)
+        );
+        INSERT INTO PS_ACAD_PROG VALUES ('000101', 'UGRD', 0, '2025-08-01', 0, 'BS-ENG', 'AC', 'MATR', 'NEW', '20253', 'CAMP_01', '20253', '2025-08-01T00:00:00');
+
+        CREATE TABLE PS_ACAD_PLAN (
+            EMPLID TEXT, ACAD_CAREER TEXT, STDNT_CAR_NBR INTEGER, EFFDT TEXT, EFFSEQ INTEGER,
+            ACAD_PLAN TEXT, PLAN_SEQUENCE INTEGER, ACAD_SUB_PLAN TEXT, LASTUPDDTTM TEXT,
+            PRIMARY KEY (EMPLID, ACAD_CAREER, STDNT_CAR_NBR, EFFDT, EFFSEQ, ACAD_PLAN)
+        );
+        INSERT INTO PS_ACAD_PLAN VALUES ('000101', 'UGRD', 0, '2025-08-01', 0, 'CSCI', 1, '', '2025-08-01T00:00:00');
+
+        CREATE TABLE PS_STDNT_CAR_TERM (
+            EMPLID TEXT, ACAD_CAREER TEXT, STRM TEXT, CAMPUS TEXT, ADMIT_TYPE TEXT,
+            ACAD_LEVEL_BOT TEXT, STDNT_CAR_NBR INTEGER, ACAD_STANDING TEXT, ACADEMIC_LOAD TEXT,
+            UNT_TAKEN_PRGRSS REAL, UNT_PASSD_PRGRSS REAL, CUR_GPA REAL, CUM_GPA REAL,
+            TOT_CUMULATIVE REAL, WITHDRAW_CODE TEXT, WITHDRAW_DATE TEXT, WITHDRAW_REASON TEXT,
+            LAST_DATE_ATTENDED TEXT, LASTUPDDTTM TEXT,
+            PRIMARY KEY (EMPLID, ACAD_CAREER, STRM)
+        );
+        INSERT INTO PS_STDNT_CAR_TERM VALUES ('000101', 'UGRD', '20253', 'CAMP_01', 'FTFT', '10', 0, 'GOOD', 'F', 15.0, 15.0, 3.8, 3.8, 15.0, 'NWD', NULL, NULL, NULL, '2025-08-25T00:00:00');
+
+        CREATE TABLE PS_CRSE_CATALOG (
+            CRSE_ID TEXT, EFFDT TEXT, EFF_STATUS TEXT, SUBJECT TEXT, CATALOG_NBR TEXT,
+            DESCR TEXT, ACAD_GROUP TEXT, ACAD_ORG TEXT, UNITS_MINIMUM REAL, CIP_CODE TEXT, LASTUPDDTTM TEXT,
+            PRIMARY KEY (CRSE_ID, EFFDT)
+        );
+        INSERT INTO PS_CRSE_CATALOG VALUES ('C101', '2020-01-01', 'A', 'CSCI', '101', 'Intro CS', 'ENG', 'CS', 3.0, '11.0701', '2025-08-01T00:00:00');
+
+        CREATE TABLE PS_CLASS_TBL (
+            CRSE_ID TEXT, CRSE_OFFER_NBR INTEGER, STRM TEXT, SESSION_CODE TEXT, CLASS_SECTION TEXT,
+            CLASS_NBR INTEGER, SUBJECT TEXT, CATALOG_NBR TEXT, CAMPUS TEXT, INSTRUCTION_MODE TEXT,
+            SSR_COMPONENT TEXT, CLASS_STAT TEXT, ENRL_CAP INTEGER, ENRL_TOT INTEGER,
+            COMBINED_SECTION TEXT, LASTUPDDTTM TEXT,
+            PRIMARY KEY (CRSE_ID, CRSE_OFFER_NBR, STRM, SESSION_CODE, CLASS_SECTION)
+        );
+        INSERT INTO PS_CLASS_TBL VALUES ('C101', 1, '20253', '1', '001', 10001, 'CSCI', '101', 'CAMP_01', 'P', 'LEC', 'A', 40, 25, 'CMB01', '2025-08-01T00:00:00');
+
+        CREATE TABLE PS_STDNT_ENRL (
+            EMPLID TEXT, ACAD_CAREER TEXT, STRM TEXT, CLASS_NBR INTEGER, STDNT_ENRL_STATUS TEXT,
+            ENRL_STATUS_REASON TEXT, UNT_BILLING REAL, UNT_EARNED REAL, GRADING_BASIS_ENRL TEXT,
+            CRSE_GRADE_INPUT TEXT, CRSE_GRADE_OFF TEXT, REPEAT_CODE TEXT, ENRL_ADD_DT TEXT,
+            ENRL_DROP_DT TEXT, LAST_DATE_ATTENDED TEXT, LASTUPDDTTM TEXT,
+            PRIMARY KEY (EMPLID, ACAD_CAREER, STRM, CLASS_NBR)
+        );
+        INSERT INTO PS_STDNT_ENRL VALUES ('000101', 'UGRD', '20253', 10001, 'E', 'ENRL', 3.0, 3.0, 'STD', 'A', 'A', 'N', '2025-08-20', NULL, NULL, '2025-08-20T00:00:00');
+
+        CREATE TABLE PS_TERM_TBL (
+            INSTITUTION TEXT, ACAD_CAREER TEXT, STRM TEXT, DESCR TEXT,
+            TERM_BEGIN_DT TEXT, TERM_END_DT TEXT, CENSUS_DT TEXT, LASTUPDDTTM TEXT,
+            PRIMARY KEY (INSTITUTION, ACAD_CAREER, STRM)
+        );
+        INSERT INTO PS_TERM_TBL VALUES ('INST1', 'UGRD', '20253', 'Fall 2025', '2025-08-25', '2025-12-15', '2025-09-05', '2025-08-01T00:00:00');
+
+        CREATE TABLE PS_GRADE_TBL (
+            GRADING_SCHEME TEXT, GRADING_BASIS TEXT, CRSE_GRADE_INPUT TEXT,
+            DESCR TEXT, GRADE_POINTS REAL, EARN_CREDIT TEXT, INCLUDE_IN_GPA TEXT,
+            PRIMARY KEY (GRADING_SCHEME, GRADING_BASIS, CRSE_GRADE_INPUT)
+        );
+        INSERT INTO PS_GRADE_TBL VALUES ('UGRD', 'GRD', 'A', 'Excellent', 4.0, 'Y', 'Y');
+
+        CREATE TABLE PS_ITEM_TYPE_TBL (
+            SETID TEXT, ITEM_TYPE TEXT, EFFDT TEXT, DESCR TEXT, ITEM_TYPE_CD TEXT, LASTUPDDTTM TEXT,
+            PRIMARY KEY (SETID, ITEM_TYPE, EFFDT)
+        );
+        INSERT INTO PS_ITEM_TYPE_TBL VALUES ('USA', 'TUIT01', '2025-01-01', 'UG Tuition', 'C', '2025-08-01T00:00:00');
+
+        CREATE TABLE PS_ITEM_SF (
+            EMPLID TEXT, ITEM_NBR TEXT, ACAD_CAREER TEXT, STRM TEXT,
+            ITEM_TYPE TEXT, ITEM_AMT REAL, ITEM_EFFECTIVE_DT TEXT,
+            PRIMARY KEY (EMPLID, ITEM_NBR)
+        );
+        INSERT INTO PS_ITEM_SF VALUES ('000101', '1', 'UGRD', '20253', 'TUIT01', 5900.0, '2025-08-15');
+
+        CREATE TABLE PS_PAYMENT_TBL (
+            EMPLID TEXT, PAYMENT_ID_NBR INTEGER, STRM TEXT,
+            PAYMENT_AMT REAL, PAYMENT_METHOD TEXT, PAYMENT_DT TEXT,
+            PRIMARY KEY (EMPLID, PAYMENT_ID_NBR)
+        );
+        INSERT INTO PS_PAYMENT_TBL VALUES ('000101', 1, '20253', 5900.0, 'ACH', '2025-08-20');
+
+        CREATE TABLE PS_FACILITY_TBL (
+            SETID TEXT, FACILITY_ID TEXT, EFFDT TEXT, DESCR TEXT, BLDG_CD TEXT,
+            ROOM TEXT, ROOM_CAPACITY INTEGER, FACILITY_TYPE TEXT, LASTUPDDTTM TEXT,
+            PRIMARY KEY (SETID, FACILITY_ID, EFFDT)
+        );
+        INSERT INTO PS_FACILITY_TBL VALUES ('USA', 'ENG101', '2025-01-01', 'Eng 101', 'ENGH', '101', 45, 'CLASS', '2025-01-01T00:00:00');
+
+        CREATE TABLE PS_CLASS_MTG_PAT (
+            CRSE_ID TEXT, STRM TEXT, CLASS_SECTION TEXT, CLASS_MTG_NBR INTEGER,
+            FACILITY_ID TEXT, STND_MTG_PAT TEXT, MEETING_TIME_START TEXT, MEETING_TIME_END TEXT,
+            PRIMARY KEY (CRSE_ID, STRM, CLASS_SECTION, CLASS_MTG_NBR)
+        );
+        INSERT INTO PS_CLASS_MTG_PAT VALUES ('C101', '20253', '001', 1, 'ENG101', 'MWF', '09:00', '09:50');
+        """
+    )
+    con_sq.commit()
+    con_sq.close()
+
+    monkeypatch.setenv("CAMPUS_SQL_URI", f"sqlite:///{ps_sqlite}")
+    cfg = ConnectorConfig(
+        source_mode="campus",
+        source_erp="peoplesoft",
+        ingestion_target="lakehouse",
+        ingestion_tier=3,
+        duckdb_path=ps_duckdb,
+    )
+    route_bronze_ingestion(cfg)
+
+    profiles_dir = tmp_path / "dbt_profiles"
+    profiles_dir.mkdir(parents=True, exist_ok=True)
+    (profiles_dir / "profiles.yml").write_text(
+        f"""university_analytics:
+  target: ps_test
+  outputs:
+    ps_test:
+      type: duckdb
+      path: "{ps_duckdb}"
+      threads: 2
+""",
+        encoding="utf-8",
+    )
+    dbt_bin = shutil.which("dbt", path=str(Path(sys.executable).parent)) or "dbt"
+    dbt_vars = json.dumps({"source_mode": "campus", "source_erp": "peoplesoft", "ingestion_tier": 3})
+    assert (
+        subprocess.run(
+            [dbt_bin, "seed", "--profiles-dir", str(profiles_dir), "--select", "seed_charge_codes", "seed_term_calendar_overrides", "--vars", dbt_vars],
+            cwd=str(DBT_DIR),
+            capture_output=True,
+            text=True,
+            check=False,
+        ).returncode
+        == 0
+    )
+    proc = subprocess.run(
+        [
+            dbt_bin,
+            "run",
+            "--profiles-dir",
+            str(profiles_dir),
+            "--select",
+            "+stg_sis__students",
+            "+stg_sis__enrollments",
+            "+stg_sis__student_charges",
+            "+stg_sis__student_payments",
+            "+stg_space__section_meetings",
+            "--vars",
+            dbt_vars,
+        ],
+        cwd=str(DBT_DIR),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"PeopleSoft dbt run failed:\n{proc.stdout}\n{proc.stderr}"
+
+    con = duckdb.connect(str(ps_duckdb), read_only=True)
+    try:
+        assert con.execute("SELECT university_id, sex_code FROM main_silver_staging.stg_sis__students;").fetchall() == [("000101", "F")]
+        assert con.execute("SELECT subject_code, final_grade FROM main_silver_staging.stg_sis__enrollments;").fetchall() == [("CSCI", "A")]
+        assert con.execute("SELECT charge_code, net_billed_amount FROM main_silver_staging.stg_sis__student_charges;").fetchall() == [("TUIT01", 5900.0)]
+        assert con.execute("SELECT payment_source_code, amount_usd FROM main_silver_staging.stg_sis__student_payments;").fetchall() == [("ACH", 5900.0)]
+        assert con.execute("SELECT days_pattern, seat_capacity FROM main_silver_staging.stg_space__section_meetings;").fetchall() == [("MWF", 45)]
+    finally:
+        con.close()
+
+
+def test_jenzabar_dbt_adapters_build_through_staging(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify Jenzabar One SQLite -> dlt -> dbt adapters compile and build through staging."""
+    monkeypatch.setenv("DLT_DATA_DIR", str(tmp_path / "dlt_home"))
+    jz_sqlite = tmp_path / "jenzabar.sqlite"
+    jz_duckdb = tmp_path / "jenzabar.duckdb"
+    con_sq = sqlite3.connect(jz_sqlite)
+    con_sq.executescript(
+        """
+        CREATE TABLE NAME_MASTER (
+            ID_NUM INTEGER PRIMARY KEY, FIRST_NAME TEXT, LAST_NAME TEXT, MIDDLE_NAME TEXT,
+            PREFERRED_NAME TEXT, USER_NAME TEXT, JOB_NAME TEXT, USER_DTTM TEXT
+        );
+        INSERT INTO NAME_MASTER VALUES (201, 'Grace', 'Hopper', 'B', 'Grace', 'JZN_ADMIN', 'IMPORT', '2025-08-01T00:00:00');
+
+        CREATE TABLE BIOGRAPH_MASTER (
+            ID_NUM INTEGER PRIMARY KEY, BIRTH_DTE TEXT, GENDER TEXT, CITIZEN_OF TEXT,
+            VISA_TYPE TEXT, FIRST_GENERATION TEXT, VETERAN_STATUS TEXT, HIGH_SCHOOL_CDE TEXT, USER_DTTM TEXT
+        );
+        INSERT INTO BIOGRAPH_MASTER VALUES (201, '2003-12-09', 'F', 'USA', NULL, 'N', 'N', '110001', '2025-08-01T00:00:00');
+
+        CREATE TABLE ETHNIC_RACE_REPORT (
+            ID_NUM INTEGER PRIMARY KEY, HISPANIC_LATINO TEXT, AM_INDIAN_ALASKAN TEXT,
+            ASIAN TEXT, BLACK_AFRICAN_AMER TEXT, HAWAIIAN_PAC_ISL TEXT, WHITE TEXT, USER_DTTM TEXT
+        );
+        INSERT INTO ETHNIC_RACE_REPORT VALUES (201, 'N', 'N', 'N', 'N', 'N', 'Y', '2025-08-01T00:00:00');
+
+        CREATE TABLE STUDENT_MASTER (
+            ID_NUM INTEGER PRIMARY KEY, CUR_STUD_DIV TEXT, ENTRANCE_YR TEXT, ENTRANCE_TRM TEXT,
+            LOC_CDE TEXT, MOST_RECNT_YR_ENR TEXT, MOST_RECNT_TRM_ENR TEXT,
+            RESIDENCY_CDE TEXT, USER_DTTM TEXT
+        );
+        INSERT INTO STUDENT_MASTER VALUES (201, 'UG', '2025', '3', 'CAMP_01', '2025', '3', 'IN', '2025-08-01T00:00:00');
+
+        CREATE TABLE STUDENT_DIV_MAST (
+            ID_NUM INTEGER, DIV_CDE TEXT, ENTRY_DTE TEXT, CAREER_GPA REAL,
+            CAREER_HRS_EARNED REAL, EXIT_REASON TEXT, USER_DTTM TEXT,
+            PRIMARY KEY (ID_NUM, DIV_CDE)
+        );
+        INSERT INTO STUDENT_DIV_MAST VALUES (201, 'UG', '2025-08-25', 3.9, 15.0, NULL, '2025-08-01T00:00:00');
+
+        CREATE TABLE STUD_TERM_SUM_DIV (
+            ID_NUM INTEGER, YR_CDE TEXT, TRM_CDE TEXT, DIV_CDE TEXT, CLASS_CDE TEXT,
+            HRS_ATTEMPTED REAL, HRS_EARNED REAL, TERM_GPA REAL, CAREER_GPA REAL,
+            ACADEMIC_PROBATION TEXT, PT_FT_STS TEXT, TRANSACTION_STS TEXT, WITHDRAWAL_DTE TEXT, USER_DTTM TEXT,
+            PRIMARY KEY (ID_NUM, YR_CDE, TRM_CDE, DIV_CDE)
+        );
+        INSERT INTO STUD_TERM_SUM_DIV VALUES (201, '2025', '3', 'UG', 'FR', 15.0, 15.0, 3.9, 3.9, 'N', 'F', 'A', NULL, '2025-08-25T00:00:00');
+
+        CREATE TABLE DEGREE_HISTORY (
+            ID_NUM INTEGER, SEQ_NUM_2 INTEGER, DIV_CDE TEXT, DEGREE_CDE TEXT, MAJOR_1 TEXT,
+            CONCENTRATION_1 TEXT, ENTRY_DTE TEXT, DTE_DEGR_CONFERRED TEXT, CUR_DEGREE TEXT,
+            GRAD_YR TEXT, GRAD_TRM TEXT, HONORS_CDE TEXT, USER_DTTM TEXT,
+            PRIMARY KEY (ID_NUM, SEQ_NUM_2)
+        );
+        INSERT INTO DEGREE_HISTORY VALUES (201, 1, 'UG', 'BS-ENG', 'CSCI', '', '2025-08-25', NULL, 'Y', NULL, NULL, NULL, '2025-08-01T00:00:00');
+
+        CREATE TABLE CATALOG_MASTER (
+            CRS_CDE TEXT PRIMARY KEY, CRS_TITLE TEXT, DIV_CDE TEXT, SCHOOL_CDE TEXT,
+            CREDIT_HRS REAL, CIP_CDE TEXT, CRS_STATUS TEXT, USER_DTTM TEXT
+        );
+        INSERT INTO CATALOG_MASTER VALUES ('CSCI 101 01', 'Intro CS', 'UG', 'ENG', 3.0, '11.0701', 'A', '2025-08-01T00:00:00');
+
+        CREATE TABLE SECTION_MASTER (
+            YR_CDE TEXT, TRM_CDE TEXT, CRS_CDE TEXT, LOC_CDE TEXT, INSTRUCTION_METHOD TEXT,
+            COURSE_CAPACITY INTEGER, CRS_ENROLLMENT INTEGER, SECTION_STS TEXT, USER_DTTM TEXT,
+            PRIMARY KEY (YR_CDE, TRM_CDE, CRS_CDE)
+        );
+        INSERT INTO SECTION_MASTER VALUES ('2025', '3', 'CSCI 101 01', 'CAMP_01', 'INP', 35, 20, 'O', '2025-08-01T00:00:00');
+
+        CREATE TABLE STUDENT_CRS_HIST (
+            ID_NUM INTEGER, YR_CDE TEXT, TRM_CDE TEXT, CRS_CDE TEXT, STUD_DIV TEXT,
+            TRANSACTION_STS TEXT, CREDIT_HRS REAL, GRADE_SCALE_CDE TEXT, MIDTERM_GRA_CDE TEXT,
+            GRADE_CDE TEXT, REPEAT_FLAG TEXT, ADD_DTE TEXT, DROP_DTE TEXT, USER_DTTM TEXT,
+            PRIMARY KEY (ID_NUM, YR_CDE, TRM_CDE, CRS_CDE)
+        );
+        INSERT INTO STUDENT_CRS_HIST VALUES (201, '2025', '3', 'CSCI 101 01', 'UG', 'C', 3.0, 'UG', 'A', 'A', 'N', '2025-08-20', NULL, '2025-08-20T00:00:00');
+
+        CREATE TABLE YEAR_TERM_TABLE (
+            YR_CDE TEXT, TRM_CDE TEXT, TRM_DESC TEXT, TRM_BEGIN_DTE TEXT,
+            TRM_END_DTE TEXT, CENSUS_DTE TEXT, USER_DTTM TEXT,
+            PRIMARY KEY (YR_CDE, TRM_CDE)
+        );
+        INSERT INTO YEAR_TERM_TABLE VALUES ('2025', '3', 'Fall 2025', '2025-08-25', '2025-12-15', '2025-09-05', '2025-08-01T00:00:00');
+
+        CREATE TABLE GRADE_SCALE_DEF (
+            GRADE_SCALE_CDE TEXT, CREDIT_TYPE_CDE TEXT, GRADE_CDE TEXT,
+            QUALITY_PNTS REAL, GPA_IND TEXT, EARN_CRED_IND TEXT,
+            PRIMARY KEY (GRADE_SCALE_CDE, CREDIT_TYPE_CDE, GRADE_CDE)
+        );
+        INSERT INTO GRADE_SCALE_DEF VALUES ('UG', 'CR', 'A', 4.0, 'Y', 'Y');
+
+        CREATE TABLE TRANS_HIST (
+            ID_NUM INTEGER, APPID INTEGER, YR_CDE TEXT, TRM_CDE TEXT,
+            CHG_FEE_CDE TEXT, TRANS_AMT REAL, TRANS_DTE TEXT, TRANS_DESC TEXT, USER_DTTM TEXT,
+            PRIMARY KEY (ID_NUM, APPID)
+        );
+        INSERT INTO TRANS_HIST VALUES (201, 1, '2025', '3', 'TUIT', 5500.0, '2025-08-15', 'Tuition', '2025-08-15T00:00:00');
+
+        CREATE TABLE ROOM_MASTER (
+            BLDG_CDE TEXT, ROOM_CDE TEXT, ROOM_TYPE TEXT, ROOM_CAPACITY INTEGER, USER_DTTM TEXT,
+            PRIMARY KEY (BLDG_CDE, ROOM_CDE)
+        );
+        INSERT INTO ROOM_MASTER VALUES ('ENGH', '101', 'LEC', 50, '2025-01-01T00:00:00');
+
+        CREATE TABLE SECTION_SCHEDULES (
+            YR_CDE TEXT, TRM_CDE TEXT, CRS_CDE TEXT, SEQ_NUM_2 INTEGER,
+            BLDG_CDE TEXT, ROOM_CDE TEXT, BEGIN_TIM TEXT, END_TIM TEXT, USER_DTTM TEXT,
+            PRIMARY KEY (YR_CDE, TRM_CDE, CRS_CDE, SEQ_NUM_2)
+        );
+        INSERT INTO SECTION_SCHEDULES VALUES ('2025', '3', 'CSCI 101 01', 1, 'ENGH', '101', '10:00', '10:50', '2025-08-01T00:00:00');
+        """
+    )
+    con_sq.commit()
+    con_sq.close()
+
+    monkeypatch.setenv("CAMPUS_SQL_URI", f"sqlite:///{jz_sqlite}")
+    cfg = ConnectorConfig(
+        source_mode="campus",
+        source_erp="jenzabar",
+        ingestion_target="lakehouse",
+        ingestion_tier=3,
+        duckdb_path=jz_duckdb,
+    )
+    route_bronze_ingestion(cfg)
+
+    profiles_dir = tmp_path / "dbt_profiles"
+    profiles_dir.mkdir(parents=True, exist_ok=True)
+    (profiles_dir / "profiles.yml").write_text(
+        f"""university_analytics:
+  target: jz_test
+  outputs:
+    jz_test:
+      type: duckdb
+      path: "{jz_duckdb}"
+      threads: 2
+""",
+        encoding="utf-8",
+    )
+    dbt_bin = shutil.which("dbt", path=str(Path(sys.executable).parent)) or "dbt"
+    dbt_vars = json.dumps({"source_mode": "campus", "source_erp": "jenzabar", "ingestion_tier": 3})
+    assert (
+        subprocess.run(
+            [dbt_bin, "seed", "--profiles-dir", str(profiles_dir), "--select", "seed_charge_codes", "seed_term_calendar_overrides", "--vars", dbt_vars],
+            cwd=str(DBT_DIR),
+            capture_output=True,
+            text=True,
+            check=False,
+        ).returncode
+        == 0
+    )
+    proc = subprocess.run(
+        [
+            dbt_bin,
+            "run",
+            "--profiles-dir",
+            str(profiles_dir),
+            "--select",
+            "+stg_sis__students",
+            "+stg_sis__enrollments",
+            "+stg_sis__student_charges",
+            "+stg_space__section_meetings",
+            "--vars",
+            dbt_vars,
+        ],
+        cwd=str(DBT_DIR),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Jenzabar dbt run failed:\n{proc.stdout}\n{proc.stderr}"
+
+    con = duckdb.connect(str(jz_duckdb), read_only=True)
+    try:
+        assert con.execute("SELECT university_id, sex_code FROM main_silver_staging.stg_sis__students;").fetchall() == [("201", "F")]
+        assert con.execute("SELECT final_grade FROM main_silver_staging.stg_sis__enrollments;").fetchall() == [("A",)]
+        assert con.execute("SELECT COUNT(*) FROM main_silver_staging.stg_sis__student_charges;").fetchone()[0] == 0
+        assert con.execute("SELECT seat_capacity FROM main_silver_staging.stg_space__section_meetings;").fetchall() == [(50,)]
+    finally:
+        con.close()
+
+
+def test_bronze_schema_contract_gate_and_dlt_type_freeze(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify pre-dbt Bronze contract gate fails fast on missing columns and dlt freezes data types."""
+    from ingestion.bronze_contract_gate import (
+        BronzeSchemaContractError,
+        validate_bronze_schema_contract,
+    )
+
+    monkeypatch.setenv("DLT_DATA_DIR", str(tmp_path / "dlt_home"))
+    banner_sqlite = tmp_path / "banner_gate.sqlite"
+    banner_duckdb = tmp_path / "banner_gate.duckdb"
+    _seed_banner_sqlite(banner_sqlite)
+
+    monkeypatch.setenv("CAMPUS_SQL_URI", f"sqlite:///{banner_sqlite}")
+    cfg = ConnectorConfig(
+        source_mode="campus",
+        source_erp="banner",
+        ingestion_target="lakehouse",
+        ingestion_tier=1,
+        duckdb_path=banner_duckdb,
+    )
+    route_bronze_ingestion(cfg)
+
+    ok_report = validate_bronze_schema_contract(cfg, fail_on_error=True)
+    assert ok_report.passed is True
+    assert ok_report.checked_tables > 0
+
+    # Drop a required column in raw_banner.sgbstdn and confirm fast actionable failure
+    con = duckdb.connect(str(banner_duckdb))
+    try:
+        con.execute("ALTER TABLE raw_banner.sgbstdn DROP COLUMN sgbstdn_camp_code;")
+    finally:
+        con.close()
+
+    with pytest.raises(BronzeSchemaContractError, match="sgbstdn_camp_code"):
+        validate_bronze_schema_contract(cfg, fail_on_error=True)
+
+    # Confirm dlt data_type_freeze blocks incompatible column type drift
+    import dlt
+    from dlt.pipeline.exceptions import PipelineStepFailed
+
+    p = dlt.pipeline(
+        pipeline_name="test_contract_freeze",
+        destination=dlt.destinations.duckdb(str(tmp_path / "freeze.duckdb")),
+        dataset_name="raw_test",
+    )
+
+    @dlt.resource(name="typed_items")
+    def good_rows() -> object:
+        yield {"id": 1, "credits": 15}
+
+    p.run(good_rows(), schema_contract={"tables": "evolve", "columns": "evolve", "data_type": "freeze"})
+
+    @dlt.resource(name="typed_items")
+    def bad_rows() -> object:
+        yield {"id": 2, "credits": "invalid_non_int"}
+
+    with pytest.raises(PipelineStepFailed):
+        p.run(bad_rows(), schema_contract={"tables": "evolve", "columns": "evolve", "data_type": "freeze"})

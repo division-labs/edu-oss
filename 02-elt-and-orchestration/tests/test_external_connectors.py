@@ -254,3 +254,55 @@ def test_csv_and_workday_raas_router_dispatch(
         assert nsc == 2
     finally:
         con.close()
+
+
+def test_sftp_credentials_and_filesystem_mock(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import dlt
+    from dlt.common.configuration.specs.sftp_credentials import SFTPCredentials
+    from dlt.sources.filesystem import filesystem
+    from ingestion.connectors.filesystem_external import _resolve_fs_credentials
+
+    monkeypatch.setenv("DLT_DATA_DIR", str(tmp_path / "dlt_home"))
+    monkeypatch.setenv("NSC_SFTP_USERNAME", "nsc_svc")
+    monkeypatch.setenv("NSC_SFTP_PASSWORD", "nsc_secret")
+    monkeypatch.setenv("NSC_SFTP_PORT", "2222")
+
+    creds = _resolve_fs_credentials("sftp://sftp.studentclearinghouse.org/outbound", prefix="NSC")
+    assert isinstance(creds, SFTPCredentials)
+    assert creds.sftp_username == "nsc_svc"
+    assert creds.sftp_password == "nsc_secret"
+    assert creds.sftp_port == 2222
+
+    # Mock `filesystem(...)` in filesystem_external to serve local fixture while verifying SFTPCredentials forwarding
+    sftp_mirror = tmp_path / "sftp_mirror"
+    sftp_mirror.mkdir()
+    shutil.copy(FIXTURES_DIR / "nsc_studenttracker_return.csv", sftp_mirror / "st3_sftp.csv")
+    captured_creds: list[object] = []
+
+    def fake_filesystem(**kwargs: object) -> dlt.sources.DltResource:
+        captured_creds.append(kwargs.get("credentials"))
+        return filesystem(bucket_url=sftp_mirror.resolve().as_uri(), file_glob=str(kwargs["file_glob"]))
+
+    monkeypatch.setattr("ingestion.connectors.filesystem_external.filesystem", fake_filesystem)
+
+    duckdb_file = tmp_path / "sftp_lakehouse.duckdb"
+    cfg = ConnectorConfig(
+        source_mode="campus",
+        source_erp="banner",
+        ingestion_target="lakehouse",
+        ingestion_tier=3,
+        duckdb_path=duckdb_file,
+    )
+    res = run_nsc_filesystem_connector(cfg, bucket_url="sftp://sftp.studentclearinghouse.org/outbound")
+    assert res["tables"] == ["nsc_student_tracker"]
+    assert len(captured_creds) == 1 and isinstance(captured_creds[0], SFTPCredentials)
+
+    con = duckdb.connect(str(duckdb_file), read_only=True)
+    try:
+        cnt = con.execute("SELECT COUNT(*) FROM raw_external.nsc_student_tracker;").fetchone()[0]
+        assert cnt == 2
+    finally:
+        con.close()

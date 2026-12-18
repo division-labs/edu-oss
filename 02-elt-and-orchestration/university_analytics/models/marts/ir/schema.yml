@@ -45,6 +45,10 @@ models:
         description: "Operational calendar phase for calendar_date (PRE_TERM, ADD_DROP, CENSUS, POST_CENSUS, FINALS, BREAK)."
       - name: is_census_day
         description: "Boolean flag identifying official 10th-day career census dates in dim_academic_calendar."
+      - name: is_midterm_day
+        description: "Boolean flag identifying official career midterm milestone dates in dim_academic_calendar."
+      - name: is_eot_day
+        description: "Boolean flag identifying official career end-of-term (EOT) milestone dates in dim_academic_calendar."
 
   - name: mart_census_control_totals
     config:

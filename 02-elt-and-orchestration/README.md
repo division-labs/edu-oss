@@ -41,9 +41,9 @@
 | :--- | :--- | :--- |
 | **Ellucian Ethos EEDM** (`ethos.py`, `models/adapters/ethos/`) | **Banner 9.x / Colleague 2.x–3.x** (EEDM `v1`–`v17`) | Endpoint paths, versioned `Accept` headers, and `@JsonProperty` fields verified from `ellucian-developer/integration-sdk-java-objects`; executed end-to-end against mocked HTTP payloads → `dlt` → DuckDB → `dbt run`. Not yet run against a live licensed campus Ethos tenant. |
 | **Ellucian Banner SQL** (`sql_sis.py`, `models/adapters/banner/`) | **Banner 8.x / 9.x** (Oracle) | Core Student/AR/Space columns (`SPRIDEN`, `SGBSTDN`, `SFRSTCR`, `TBBDETC`/`TBRACCD`, `SSRMEET_MON_DAY..FRI_DAY`, `SLBRDEF_TERM_CODE_EFF`) verified against public university Banner schemas (`HigherEd_Automation`, `plymouth-webapp`, `ipa-web`) and tested in SQLite → `dlt` → DuckDB → `dbt run`; remaining Tier 2–3 extensions verified via `sqlfluff` + `dbt parse` pending live Oracle Banner 9 testing. |
-| **Oracle PeopleSoft CS** (`sql_sis.py`, `models/adapters/peoplesoft/`) | **Campus Solutions 9.0 / 9.2** (Oracle) | Core `PS_*` and `PS_ITEM_TYPE_TBL`/`PS_CLASS_MTG_PAT`/`PS_FACILITY_TBL` aligned with Oracle CS PeopleBooks and verified via `sqlfluff` + `dbt parse` (incremental `LASTUPDDTTM` tested in SQLite); awaiting live CS 9.2 DB validation. |
-| **Jenzabar One / EX** (`sql_sis.py`, `models/adapters/jenzabar/`) | **Jenzabar EX 7.x / One** (SQL Server) | Core `NAME_MASTER`, `STUD_TERM_SUM_DIV`, `STUDENT_CRS_HIST` verified via `sqlfluff` + `dbt parse` (incremental `USER_DTTM` tested in SQLite); awaiting live SQL Server Jenzabar validation. |
-| **Canvas LMS, Technolutions Slate, NSC ST3, Workday/Populi CSV** | **Canvas REST v1**, **Slate Query**, **NSC ST3** | Tested against recorded JSON/CSV fixtures (`test_external_connectors.py`) matching published API/file schemas; awaiting live campus credentials. |
+| **Oracle PeopleSoft CS** (`sql_sis.py`, `models/adapters/peoplesoft/`) | **Campus Solutions 9.0 / 9.2** (Oracle) | Core `PS_*` and `PS_ITEM_TYPE_TBL`/`PS_ITEM_SF`/`PS_PAYMENT_TBL`/`PS_CLASS_MTG_PAT`/`PS_FACILITY_TBL` aligned with Oracle CS PeopleBooks and executed end-to-end in SQLite → `dlt` → DuckDB → `dbt run` through staging (`test_sql_sis_connectors.py`); awaiting live CS 9.2 DB validation. |
+| **Jenzabar One / EX** (`sql_sis.py`, `models/adapters/jenzabar/`) | **Jenzabar EX 7.x / One** (SQL Server) | Core `NAME_MASTER`, `BIOGRAPH_MASTER`, `ETHNIC_RACE_REPORT`, `STUD_TERM_SUM_DIV`, `STUDENT_CRS_HIST`, `ROOM_MASTER`, and `SECTION_SCHEDULES` executed end-to-end in SQLite → `dlt` → DuckDB → `dbt run` through staging (`test_sql_sis_connectors.py`); awaiting live SQL Server Jenzabar validation. |
+| **Canvas LMS, Technolutions Slate, NSC ST3, Workday/Populi CSV** | **Canvas REST v1**, **Slate Query**, **NSC ST3** | Tested against recorded JSON/CSV fixtures and mocked `sftp://` `SFTPCredentials` (`test_external_connectors.py`) matching published API/file schemas; awaiting live campus credentials. |
 
 ### Medallion Layer Mechanics, Schemas & Security Boundaries
 
@@ -62,11 +62,12 @@
 ├── README.md                                  # This guide & deliverable checklist
 ├── ingestion/
 │   ├── connectors/
-│   │   ├── router.py                          # SOURCE_MODE / SOURCE_ERP / INGESTION_TARGET / TIER router
+│   │   ├── router.py                          # SOURCE_MODE / SOURCE_ERP / INGESTION_TARGET / TIER + schema_contract router
 │   │   ├── ethos.py                           # Shared Ellucian Ethos EEDM REST connector (Banner & Colleague)
 │   │   ├── sql_sis.py                         # Incremental dlt sql_database connectors (Banner/PS/Jenzabar)
 │   │   ├── rest_external.py                   # Declarative dlt rest_api (Canvas, Slate, Workday RaaS/CSV)
-│   │   └── filesystem_external.py             # Declarative dlt filesystem (NSC ST3, PowerFAIDS/COD)
+│   │   └── filesystem_external.py             # Declarative dlt filesystem (NSC ST3, PowerFAIDS/COD, SFTP/MinIO)
+│   ├── bronze_contract_gate.py                # Pre-dbt Bronze schema contract gate (table/column/tier assertions)
 │   ├── dlt_sis_bronze.py                      # Incremental/CDC Postgres SIS Bronze extractor
 │   ├── dlt_external_sources.py                # Slate/Common App, Canvas LMS & NSC StudentTracker extractors
 │   └── ai_workflow_notes.md                   # Notes on AI-assisted JSON normalizer & test scaffolding

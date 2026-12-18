@@ -21,9 +21,10 @@ from typing import Any
 from urllib.parse import quote_plus
 
 import dlt
+from dlt.common.configuration.specs.sftp_credentials import SFTPCredentials
 from dlt.sources.filesystem import filesystem, read_csv
 
-from ingestion.connectors.router import ConnectorConfig
+from ingestion.connectors.router import ConnectorConfig, resolve_dlt_schema_contract
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -117,11 +118,11 @@ def _normalize_bucket_url(raw: str) -> str:
     return Path(raw).expanduser().resolve().as_uri()
 
 
-def _resolve_fs_credentials(bucket_url: str) -> Any:
+def _resolve_fs_credentials(bucket_url: str, prefix: str = "NSC") -> Any:
+    scripts_dir = str(REPO_ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
     if bucket_url.startswith("s3://"):
-        scripts_dir = str(REPO_ROOT / "scripts")
-        if scripts_dir not in sys.path:
-            sys.path.insert(0, scripts_dir)
         from runtime_secrets import get_minio_credentials
 
         ak, sk = get_minio_credentials("bronze-writer")
@@ -130,6 +131,31 @@ def _resolve_fs_credentials(bucket_url: str) -> Any:
             "aws_secret_access_key": sk,
             "endpoint_url": os.getenv("MINIO_ENDPOINT", "http://127.0.0.1:9000"),
         }
+    if bucket_url.startswith("sftp://"):
+        from runtime_secrets import get_secret
+
+        pfx = prefix.strip().upper()
+        username = (
+            os.getenv(f"{pfx}_SFTP_USERNAME", "").strip()
+            or os.getenv("CAMPUS_SFTP_USERNAME", "").strip()
+            or None
+        )
+        password = get_secret(f"{pfx}_SFTP_PASSWORD", "") or get_secret("CAMPUS_SFTP_PASSWORD", "") or None
+        key_file = (
+            os.getenv(f"{pfx}_SFTP_KEY_FILE", "").strip()
+            or os.getenv("CAMPUS_SFTP_KEY_FILE", "").strip()
+            or None
+        )
+        port_raw = (
+            os.getenv(f"{pfx}_SFTP_PORT", "").strip()
+            or os.getenv("CAMPUS_SFTP_PORT", "").strip()
+        )
+        return SFTPCredentials(
+            sftp_port=int(port_raw) if port_raw else 22,
+            sftp_username=username,
+            sftp_password=password,
+            sftp_key_filename=key_file,
+        )
     return None
 
 
@@ -145,7 +171,7 @@ def run_nsc_filesystem_connector(
     resolved_bucket = _normalize_bucket_url(raw_bucket)
     resolved_glob = (file_glob or os.getenv("NSC_FILE_GLOB", "*.csv")).strip() or "*.csv"
 
-    creds = _resolve_fs_credentials(resolved_bucket)
+    creds = _resolve_fs_credentials(resolved_bucket, prefix="NSC")
     fs_kwargs: dict[str, Any] = {"bucket_url": resolved_bucket, "file_glob": resolved_glob}
     if creds is not None:
         fs_kwargs["credentials"] = creds
@@ -169,7 +195,10 @@ def run_nsc_filesystem_connector(
         destination=_resolve_destination(config),
         dataset_name="raw_external",
     )
-    load_info = pipeline.run(resource)
+    load_info = pipeline.run(
+        resource,
+        schema_contract=resolve_dlt_schema_contract(),
+    )
     return {
         "tables": ["nsc_student_tracker"],
         "dataset": "raw_external",
@@ -189,7 +218,7 @@ def run_powerfaids_filesystem_connector(
     resolved_bucket = _normalize_bucket_url(raw_bucket)
     resolved_glob = (file_glob or os.getenv("POWERFAIDS_FILE_GLOB", "*.csv")).strip() or "*.csv"
 
-    creds = _resolve_fs_credentials(resolved_bucket)
+    creds = _resolve_fs_credentials(resolved_bucket, prefix="POWERFAIDS")
     fs_kwargs: dict[str, Any] = {"bucket_url": resolved_bucket, "file_glob": resolved_glob}
     if creds is not None:
         fs_kwargs["credentials"] = creds
@@ -206,7 +235,10 @@ def run_powerfaids_filesystem_connector(
         destination=_resolve_destination(config),
         dataset_name="raw_external",
     )
-    load_info = pipeline.run(resource)
+    load_info = pipeline.run(
+        resource,
+        schema_contract=resolve_dlt_schema_contract(),
+    )
     return {
         "tables": ["powerfaids_cod_awards"],
         "dataset": "raw_external",

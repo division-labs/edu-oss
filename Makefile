@@ -4,7 +4,7 @@ PYTHON ?= python3
 VENV_BIN ?= .venv/bin
 EDGE_BIN ?= /Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge
 
-.PHONY: help bootstrap quickstart quickstart-full start start-core prod-up validate-env compliance-audit stop down reset eduai dagster phase1-up phase1-down minio-init seed-ci seed-full dbt-build lint test smoke-test live-e2e pdf clean
+.PHONY: help bootstrap quickstart quickstart-full start start-core prod-up validate-env compliance-audit stop down reset eduai dagster phase1-up phase1-down minio-init init-campus bronze-contract-check seed-ci seed-full dbt-build lint test smoke-test live-e2e pdf clean
 
 help: ## Show available edu-oss starter commands
 	@awk 'BEGIN {FS = ":.*##"; printf "\n\033[1medu-oss — Higher-Education Data & Analytics Stack Commands\033[0m\n\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2} END {print ""}' $(MAKEFILE_LIST)
@@ -66,6 +66,12 @@ reset: ## Factory reset: stop all services, delete Compose volumes, DuckDB data/
 
 minio-init: ## Create lakehouse-bronze, lakehouse-silver, and lakehouse-gold buckets (with versioning) in MinIO
 	$(VENV_BIN)/python -c 'import os; from dotenv import load_dotenv; from minio import Minio; from minio.versioningconfig import VersioningConfig, ENABLED; load_dotenv(); c = Minio(os.getenv("MINIO_ENDPOINT", "http://localhost:9000").replace("http://", "").replace("https://", ""), access_key=os.getenv("MINIO_ROOT_USER", "minioadmin"), secret_key=os.getenv("MINIO_ROOT_PASSWORD", "change_me_local_minio"), secure=False); [c.make_bucket(b) for b in [os.getenv("MINIO_BUCKET_BRONZE", "lakehouse-bronze"), os.getenv("MINIO_BUCKET_SILVER", "lakehouse-silver"), os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold")] if not c.bucket_exists(b)]; c.set_bucket_versioning(os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold"), VersioningConfig(ENABLED))'
+
+init-campus: ## Interactive/CLI Progressive Tier 1-3 campus onboarding & seed crosswalk wizard
+	$(VENV_BIN)/python scripts/init_campus.py
+
+bronze-contract-check: ## Validate DuckDB Bronze tables & columns against active dbt adapter/staging contracts
+	$(VENV_BIN)/python -c 'import sys; sys.path.insert(0, "02-elt-and-orchestration"); from ingestion.bronze_contract_gate import validate_bronze_schema_contract; r = validate_bronze_schema_contract(); print(f"Bronze contract gate PASSED ({r.checked_tables} tables, {r.checked_columns} columns).")'
 
 seed-ci: ## Load deterministic CI-scale SIS dataset (~1,000 students, seed=42)
 	$(VENV_BIN)/python 01-oltp-olap-and-dba/scripts/load_synthetic_sis.py --scale ci --seed 42

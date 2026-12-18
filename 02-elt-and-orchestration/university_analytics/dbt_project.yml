@@ -85,6 +85,12 @@ seeds:
         ipeds_unitid: varchar(6)
         opeid: varchar(8)
         state_campus_code: varchar(12)
+    seed_term_calendar_overrides:
+      +column_types:
+        term_code: varchar(6)
+        career_code: varchar(4)
+        census_date: date
+        midterm_date: date
         fulltime_credit_threshold: numeric(4, 2)
         parttime_headcount_factor: numeric(8, 6)
         credit_divisor: numeric(5, 2)

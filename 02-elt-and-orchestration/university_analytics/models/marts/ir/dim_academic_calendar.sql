@@ -7,6 +7,7 @@ with recursive bounds as (
         start_date,
         add_drop_deadline,
         census_date,
+        midterm_date,
         end_date
     from {{ sis_source('ref_term_calendar') }}
 ),
@@ -20,6 +21,7 @@ spine as (
         start_date,
         add_drop_deadline,
         census_date,
+        midterm_date,
         end_date
     from bounds
     union all
@@ -31,6 +33,7 @@ spine as (
         start_date,
         add_drop_deadline,
         census_date,
+        midterm_date,
         end_date
     from spine
     where calendar_date < coverage_end_date
@@ -65,7 +68,9 @@ select
         when cast(s.calendar_date as DATE) <= s.end_date then 'IN_TERM'
         else 'BREAK'
     end as term_phase_code,
-    (cast(s.calendar_date as DATE) = s.census_date) as is_census_day
+    coalesce(cast(s.calendar_date as DATE) = s.census_date, FALSE) as is_census_day,
+    coalesce(cast(s.calendar_date as DATE) = s.midterm_date, FALSE) as is_midterm_day,
+    coalesce(cast(s.calendar_date as DATE) = s.end_date, FALSE) as is_eot_day
 from spine as s
 inner join {{ sis_source('ref_terms') }} as t
     on s.term_code = t.term_code

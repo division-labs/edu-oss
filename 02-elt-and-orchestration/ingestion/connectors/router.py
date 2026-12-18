@@ -23,6 +23,7 @@ from typing import Literal, Protocol
 import dlt
 import duckdb
 import psycopg2
+from dlt.common.schema.typing import TSchemaContractDict, TSchemaEvolutionMode
 from psycopg2 import sql
 from pydantic import BaseModel, Field, model_validator
 
@@ -212,6 +213,50 @@ def load_connector_config(env: Mapping[str, str] | None = None) -> ConnectorConf
     )
 
 
+TIER_1_DBT_SELECTORS: tuple[str, ...] = (
+    "+dim_academic_calendar",
+    "+mart_census_control_totals",
+    "+mart_fte_reconciliation",
+    "+mart_ipeds_e12_instructional",
+    "+mart_ipeds_ef_comprehensive",
+    "+mart_ipeds_ef_key_value_upload",
+    "+sem_enrollment_kpis",
+    "seed_*",
+)
+
+TIER_2_DBT_SELECTORS: tuple[str, ...] = TIER_1_DBT_SELECTORS + (
+    "+mart_ipeds_retention",
+    "+mart_course_bottlenecks",
+    "+mart_ipeds_completions_c",
+    "+mart_ipeds_hr_summary",
+    "+mart_faculty_workload",
+    "+mart_cupahr_faculty_survey",
+    "+mart_delaware_cost_study",
+    "+mart_transfer_articulation",
+    "+mart_student_risk_holds",
+)
+
+
+def resolve_dlt_schema_contract(
+    mode: str | None = None,
+) -> TSchemaContractDict | TSchemaEvolutionMode:
+    """Resolve `dlt` `schema_contract` policy (defaults to freezing column data types)."""
+    raw = (
+        os.getenv("EDUOSS_DLT_SCHEMA_CONTRACT", "data_type_freeze")
+        if mode is None
+        else mode
+    ).strip().lower() or "data_type_freeze"
+    if raw == "data_type_freeze":
+        return {"tables": "evolve", "columns": "evolve", "data_type": "freeze"}
+    if raw == "freeze":
+        return "freeze"
+    if raw == "evolve":
+        return "evolve"
+    raise ValueError(
+        f"Invalid EDUOSS_DLT_SCHEMA_CONTRACT={raw!r}; expected 'data_type_freeze', 'freeze', or 'evolve'."
+    )
+
+
 def get_dbt_build_vars(config: ConnectorConfig | None = None) -> dict[str, object]:
     """Return dbt `--vars` payload binding `raw_sis` to the active ERP adapter & tier."""
     cfg = load_connector_config() if config is None else config
@@ -224,11 +269,16 @@ def get_dbt_build_vars(config: ConnectorConfig | None = None) -> dict[str, objec
 
 
 def build_dbt_cli_args(config: ConnectorConfig | None = None) -> list[str]:
-    """Construct `dbt` CLI arguments, injecting `--vars` when `SOURCE_MODE=campus`."""
+    """Construct `dbt` CLI arguments, injecting `--vars` and tier selectors when `SOURCE_MODE=campus`."""
     cfg = load_connector_config() if config is None else config
     if cfg.source_mode == "synthetic":
         return ["build"]
-    return ["build", "--vars", json.dumps(get_dbt_build_vars(cfg), sort_keys=True)]
+    args = ["build", "--vars", json.dumps(get_dbt_build_vars(cfg), sort_keys=True)]
+    if cfg.ingestion_tier == 1:
+        args.extend(["--select", *TIER_1_DBT_SELECTORS])
+    elif cfg.ingestion_tier == 2:
+        args.extend(["--select", *TIER_2_DBT_SELECTORS])
+    return args
 
 
 def _get_ods_pg_connect_kwargs() -> dict[str, object]:

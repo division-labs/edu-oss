@@ -244,3 +244,119 @@ def test_validate_env_checks_source_routing() -> None:
         validate_fn({"SOURCE_MODE": "campus", "SOURCE_ERP": "synthetic"})
     with pytest.raises(ValidationError):
         validate_fn({"INGESTION_TIER": "invalid"})
+
+
+def test_tier_scoped_dbt_cli_args_and_dlt_schema_contract() -> None:
+    from ingestion.connectors import (
+        TIER_1_DBT_SELECTORS,
+        TIER_2_DBT_SELECTORS,
+        resolve_dlt_schema_contract,
+    )
+
+    t1 = ConnectorConfig(source_mode="campus", source_erp="banner", ingestion_tier=1)
+    t1_args = build_dbt_cli_args(t1)
+    assert "--select" in t1_args
+    assert list(TIER_1_DBT_SELECTORS) == t1_args[t1_args.index("--select") + 1 :]
+
+    t2 = ConnectorConfig(source_mode="campus", source_erp="banner", ingestion_tier=2)
+    t2_args = build_dbt_cli_args(t2)
+    assert list(TIER_2_DBT_SELECTORS) == t2_args[t2_args.index("--select") + 1 :]
+
+    t3 = ConnectorConfig(source_mode="campus", source_erp="banner", ingestion_tier=3)
+    assert "--select" not in build_dbt_cli_args(t3)
+
+    assert resolve_dlt_schema_contract("data_type_freeze") == {
+        "tables": "evolve",
+        "columns": "evolve",
+        "data_type": "freeze",
+    }
+    assert resolve_dlt_schema_contract("freeze") == "freeze"
+    assert resolve_dlt_schema_contract("evolve") == "evolve"
+    with pytest.raises(ValueError, match="Invalid EDUOSS_DLT_SCHEMA_CONTRACT"):
+        resolve_dlt_schema_contract("invalid")
+
+
+def test_init_campus_onboarding_and_seed_validation(tmp_path: Path) -> None:
+    import shutil
+
+    mod = runpy.run_path(str(REPO_ROOT / "scripts" / "init_campus.py"))
+    seeds_copy = tmp_path / "seeds"
+    shutil.copytree(REPO_ROOT / "02-elt-and-orchestration/university_analytics/seeds", seeds_copy)
+
+    assert mod["validate_seeds"](seeds_copy) == []
+
+    mod["configure_campus_seed"](
+        unitid="246810",
+        seeds_dir=seeds_copy,
+        campus_name="State Tech Flagship",
+        opeid="00246800",
+    )
+    assert "246810" in (seeds_copy / "seed_campuses.csv").read_text(encoding="utf-8")
+
+    env_file = tmp_path / ".env"
+    env_file.write_text("EDUOSS_ENV=dev\nSOURCE_MODE=synthetic\n", encoding="utf-8")
+    mod["write_campus_env_settings"](env_file, "ethos", "postgres_ods", 2)
+    env_txt = env_file.read_text(encoding="utf-8")
+    assert "SOURCE_MODE=campus" in env_txt
+    assert "SOURCE_ERP=ethos" in env_txt
+    assert "INGESTION_TARGET=postgres_ods" in env_txt
+    assert "INGESTION_TIER=2" in env_txt
+
+    checklist_path = tmp_path / "onboarding.json"
+    mod["generate_onboarding_checklist"](
+        source_erp="ethos",
+        ingestion_target="postgres_ods",
+        ingestion_tier=2,
+        unitid="246810",
+        seeds_dir=seeds_copy,
+        out_path=checklist_path,
+    )
+    payload = json.loads(checklist_path.read_text(encoding="utf-8"))
+    assert payload["ipeds_unitid"] == "246810"
+    assert payload["ingestion_tier"] == 2
+    assert any(s["file"] == "seed_campuses.csv" for s in payload["customizable_seeds"])
+
+
+def test_calendar_milestone_sensor_yields_run_requests_and_skips(tmp_path: Path) -> None:
+    from dagster import RunRequest, SkipReason
+    from orchestration.definitions import evaluate_calendar_milestones
+
+    db_path = tmp_path / "cal_test.duckdb"
+    con = duckdb.connect(str(db_path))
+    try:
+        con.execute("CREATE SCHEMA main_gold;")
+        con.execute(
+            """
+            CREATE TABLE main_gold.dim_academic_calendar (
+                calendar_date DATE,
+                career_code VARCHAR,
+                term_code VARCHAR,
+                is_census_day BOOLEAN,
+                is_midterm_day BOOLEAN,
+                is_eot_day BOOLEAN
+            );
+            INSERT INTO main_gold.dim_academic_calendar VALUES
+                ('2026-09-04', 'UG', '20263', TRUE, FALSE, FALSE),
+                ('2026-09-04', 'GR', '20263', TRUE, FALSE, FALSE),
+                ('2026-10-16', 'UG', '20263', FALSE, TRUE, FALSE),
+                ('2026-12-18', 'UG', '20263', FALSE, FALSE, TRUE),
+                ('2026-09-10', 'UG', '20263', FALSE, FALSE, FALSE);
+            """
+        )
+    finally:
+        con.close()
+
+    census_res = evaluate_calendar_milestones(db_path, target_date="2026-09-04")
+    assert isinstance(census_res, list) and len(census_res) == 1
+    assert isinstance(census_res[0], RunRequest)
+    assert census_res[0].run_key == "milestone:census:20263:2026-09-04"
+    assert census_res[0].tags["eduoss/careers"] == "GR,UG"
+
+    midterm_res = evaluate_calendar_milestones(db_path, target_date="2026-10-16")
+    assert isinstance(midterm_res, list) and midterm_res[0].tags["eduoss/milestone"] == "midterm"
+
+    eot_res = evaluate_calendar_milestones(db_path, target_date="2026-12-18")
+    assert isinstance(eot_res, list) and eot_res[0].tags["eduoss/milestone"] == "eot"
+
+    skip_res = evaluate_calendar_milestones(db_path, target_date="2026-09-10")
+    assert isinstance(skip_res, SkipReason)

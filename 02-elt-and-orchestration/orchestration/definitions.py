@@ -17,6 +17,7 @@ from dagster import (
     DefaultSensorStatus,
     Definitions,
     RunFailureSensorContext,
+    RunRequest,
     ScheduleDefinition,
     SkipReason,
     asset,
@@ -62,9 +63,16 @@ def sis_and_external_bronze(context: AssetExecutionContext) -> str:
 def university_analytics_dbt_assets(
     context: AssetExecutionContext, dbt: DbtCliResource
 ) -> object:
+    from ingestion.bronze_contract_gate import validate_bronze_schema_contract
     from ingestion.connectors.router import build_dbt_cli_args, load_connector_config
 
-    cli_args = build_dbt_cli_args(load_connector_config())
+    cfg = load_connector_config()
+    report = validate_bronze_schema_contract(cfg)
+    context.log.info(
+        f"Bronze schema contract gate passed ({report.checked_tables} tables, "
+        f"{report.checked_columns} columns)."
+    )
+    cli_args = build_dbt_cli_args(cfg)
     yield from dbt.cli(cli_args, context=context).stream()
 
 
@@ -346,30 +354,76 @@ def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
         context.log.warning(f"Frappe failure ticket skipped ({exc}).")
 
 
-@sensor(job=full_elt_job)
-def academic_calendar_milestone_sensor():
-    """Trigger snapshot & reporting builds when today matches a career census/EOT milestone."""
-    duckdb_path = _duckdb_path()
+def evaluate_calendar_milestones(
+    duckdb_path: Path,
+    target_date: str | None = None,
+) -> list[RunRequest] | SkipReason:
+    """Inspect `dim_academic_calendar` for census/midterm/EOT milestones and build RunRequests."""
     if not duckdb_path.exists():
         return SkipReason("Lakehouse DuckDB not initialized yet.")
     con = duckdb.connect(str(duckdb_path), read_only=True)
     try:
-        hits = con.execute(
-            """
-            SELECT career_code, term_code
-            FROM main_gold.dim_academic_calendar
-            WHERE calendar_date = CURRENT_DATE AND is_census_day IS TRUE;
-            """
-        ).fetchall()
+        if target_date is not None:
+            hits = con.execute(
+                """
+                SELECT career_code, term_code, is_census_day, is_midterm_day, is_eot_day,
+                       CAST(calendar_date AS VARCHAR) AS milestone_date
+                FROM main_gold.dim_academic_calendar
+                WHERE calendar_date = CAST(? AS DATE)
+                  AND (is_census_day IS TRUE OR is_midterm_day IS TRUE OR is_eot_day IS TRUE)
+                ORDER BY term_code, career_code;
+                """,
+                [target_date],
+            ).fetchall()
+        else:
+            hits = con.execute(
+                """
+                SELECT career_code, term_code, is_census_day, is_midterm_day, is_eot_day,
+                       CAST(calendar_date AS VARCHAR) AS milestone_date
+                FROM main_gold.dim_academic_calendar
+                WHERE calendar_date = CURRENT_DATE
+                  AND (is_census_day IS TRUE OR is_midterm_day IS TRUE OR is_eot_day IS TRUE)
+                ORDER BY term_code, career_code;
+                """
+            ).fetchall()
     finally:
         con.close()
+
     if not hits:
-        return SkipReason("No career census milestone scheduled for today.")
-    return SkipReason(f"Detected census milestone for: {hits}")
+        return SkipReason("No career census, midterm, or EOT milestone scheduled for today.")
+
+    grouped: dict[tuple[str, str, str], list[str]] = {}
+    for career_code, term_code, is_census, is_midterm, is_eot, m_date in hits:
+        for flag, m_type in ((is_census, "census"), (is_midterm, "midterm"), (is_eot, "eot")):
+            if flag:
+                grouped.setdefault((m_type, str(term_code), str(m_date)), []).append(str(career_code))
+
+    requests_out: list[RunRequest] = []
+    for (m_type, term_code, m_date), careers in sorted(grouped.items()):
+        careers_csv = ",".join(sorted(set(careers)))
+        requests_out.append(
+            RunRequest(
+                run_key=f"milestone:{m_type}:{term_code}:{m_date}",
+                tags={
+                    "eduoss/milestone": m_type,
+                    "eduoss/snapshot_type": m_type,
+                    "eduoss/term_code": term_code,
+                    "eduoss/careers": careers_csv,
+                    "eduoss/milestone_date": m_date,
+                },
+            )
+        )
+    return requests_out
+
+
+@sensor(job=full_elt_job)
+def academic_calendar_milestone_sensor() -> list[RunRequest] | SkipReason:
+    """Trigger snapshot & reporting builds when today matches a career census/midterm/EOT milestone."""
+    return evaluate_calendar_milestones(_duckdb_path())
 
 
 @sensor(minimum_interval_seconds=3600)
-def frappe_quarantine_triage_sensor():
+def frappe_quarantine_triage_sensor() -> SkipReason:
     """Auto-open Frappe Helpdesk steward tickets if dbt quarantine_* tables contain rows."""
     duckdb_path = _duckdb_path()
     if not duckdb_path.exists():
