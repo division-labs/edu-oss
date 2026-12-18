@@ -144,8 +144,8 @@ Analysts keep **zero campus databases or `L3`/`L4` student PII on personal lapto
 
 2. **VS Code `Remote - SSH` / Campus VDI (Analytics Engineering Workbench):**
    - For engineers authoring dbt models, Python scripts, and SQLFluff-linted SQL, connect via **Remote - SSH** (`ms-vscode-remote.remote-ssh`) from any client OS to `<user>@<analytics-host>` (or open VS Code on a Campus VDI jumpbox) and open the `EduOSS` folder.
-   - Run **`make vscode-setup`** in the integrated terminal (or accept the workspace recommended extensions prompt) to install [`.vscode/extensions.json`](../.vscode/extensions.json) (**`chuckjonas.duckdb`** for read-only DuckDB querying + Parquet/CSV/XLSX previews, plus dbt, SQLFluff, Ruff, and Python—zero host Node.js prerequisite).
-   - Concurrent read-only Gold/Semantic DuckDB (`./data/university_lakehouse_bi.duckdb`, `readOnly: true`) is pre-attached via [`.vscode/settings.json`](../.vscode/settings.json), and engineers can query PostgreSQL (`sis-pgbouncer`) in **WhoDB** (`http://127.0.0.1:8085` or VS Code **Simple Browser**).
+   - Run **`make vscode-setup`** in the integrated terminal (or accept the workspace recommended extensions prompt) to install [`.vscode/extensions.json`](../.vscode/extensions.json) (**`chuckjonas.duckdb`** for read-only DuckDB querying + Parquet/CSV/XLSX previews, plus dbt, SQLFluff, Ruff, and Python) and write local-dev `~/.pgpass` (`0600`) entries for PgBouncer `:6432` without committing plaintext passwords to git.
+   - Concurrent read-only Gold/Semantic DuckDB (`./data/university_lakehouse_bi.duckdb`, `readOnly: true`) is pre-attached via [`.vscode/settings.json`](../.vscode/settings.json), alongside a one-click **`eduoss_sis_oltp`** PostgreSQL attach entry (`TYPE postgres, READ_ONLY` over PgBouncer `:6432` using `~/.pgpass`); analysts can also browse PostgreSQL (`sis-pgbouncer`) in **WhoDB** (`http://127.0.0.1:8085`).
 
 3. **Optional Browser Engineering IDE (`codercom/code-server`, `--profile ide`):**
    - For deployments running the unified zero-trust Compose stack without VDI/SSH access, enable the optional browser IDE behind Caddy (`:443`) + `oauth2-proxy` at `https://<host>/ide/`:

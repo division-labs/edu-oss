@@ -1092,16 +1092,21 @@ def test_eduai_fifo_queue_backpressure_role_isolation_and_ttl(tmp_path: Path, mo
         server.server_close()
 
 
-def test_vscode_sql_hardening_and_code_server_ide_profile() -> None:
+def test_vscode_sql_hardening_and_code_server_ide_profile(tmp_path: Path) -> None:
     import runpy
 
     import yaml
 
-    # 1. Local .vscode/settings.json keeps DuckDB readOnly and avoids legacy/superuser SQL client creds
-    vscode_cfg = json.loads((REPO_ROOT / ".vscode/settings.json").read_text(encoding="utf-8"))
+    # 1. Local .vscode/settings.json keeps DuckDB readOnly and avoids plaintext passwords in git
+    vscode_text = (REPO_ROOT / ".vscode/settings.json").read_text(encoding="utf-8")
+    assert "test_analyst_pw" not in vscode_text
+    assert "test_eng_pw" not in vscode_text
+    vscode_cfg = json.loads(vscode_text)
     duck_dbs = {d["alias"]: d for d in vscode_cfg["duckdb.databases"]}
     assert duck_dbs["eduoss_duckdb_bi"]["readOnly"] is True
     assert "university_lakehouse_bi.duckdb" in duck_dbs["eduoss_duckdb_bi"]["path"]
+    assert duck_dbs["eduoss_sis_oltp"]["type"] == "manual"
+    assert "TYPE postgres, READ_ONLY" in duck_dbs["eduoss_sis_oltp"]["sql"]
     assert "sqltools.connections" not in vscode_cfg
 
     # 2. code-server builds from pinned digest via deploy/code-server.Dockerfile with chuckjonas.duckdb
@@ -1123,11 +1128,17 @@ def test_vscode_sql_hardening_and_code_server_ide_profile() -> None:
     assert ide_ducks["eduoss_duckdb_bi"]["path"] == "/app/data/university_lakehouse_bi.duckdb"
     assert ide_ducks["eduoss_duckdb_bi"]["readOnly"] is True
 
-    # 3. Workbench onboarding helper reads .vscode/extensions.json and runs cleanly in dry-run mode
+    # 3. Workbench onboarding helper reads .vscode/extensions.json and seeds ~/.pgpass (0600) idempotently
     wb_mod = runpy.run_path(str(REPO_ROOT / "scripts/setup_vscode_workbench.py"))
     recs = wb_mod["load_recommended_extensions"]()
     assert "chuckjonas.duckdb" in recs
-    summary = wb_mod["setup_workbench"](dry_run=True, soft=True, skip_extensions=True)
+    pgpass_file = tmp_path / ".pgpass"
+    res1 = wb_mod["ensure_pgpass_entries"](pgpass_file)
+    assert res1["added_users"] == ["ir_analyst_user", "dean_eng_user"]
+    assert (pgpass_file.stat().st_mode & 0o777) == 0o600
+    res2 = wb_mod["ensure_pgpass_entries"](pgpass_file)
+    assert res2["added_users"] == []
+    summary = wb_mod["setup_workbench"](dry_run=True, soft=True, skip_extensions=True, skip_pgpass=True)
     assert summary["installed_extensions"] == []
 
 
