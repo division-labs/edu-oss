@@ -134,7 +134,7 @@ make smoke-test
 
 ---
 
-## Remote Analyst & DBM Access (WhoDB, CloudBeaver & Engineering IDEs)
+## Remote Analyst & DBM Access (WhoDB, Tabularis Web & Engineering IDEs)
 
 Analysts and DBAs keep **zero campus databases or `L3`/`L4` student PII on personal laptops** and most users never need SSH tunnels or local SQL client installs:
 
@@ -142,11 +142,11 @@ Analysts and DBAs keep **zero campus databases or `L3`/`L4` student PII on perso
    - **Local / LAN Dev (`make start` / `make quickstart-full`):** Open **`http://<analytics-host>:8085`** (or `http://127.0.0.1:8085` locally) in any browser—or inside VS Code's **Simple Browser**—to explore schemas, view interactive relationship graphs, and query both **`EduOSS Gold/Semantic BI (DuckDB)`** (`L1`/`L2` snapshot copy) and **`EduOSS OLTP`** (`ir_analyst_user` / `dean_eng_user` over PgBouncer) with zero `BYPASSRLS` defaults.
    - **Production Zero-Trust (`make prod-up`):** Access **`https://<host>/sql/`** behind Caddy + `oauth2-proxy` (`WHODB_SECURE=true`, append-only audit log in `/data/whodb.audit.log`). Named analysts enter their own PostgreSQL RBAC credentials (`analyst_<netid>` / `dean_*` provisioned via [`01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql`](../01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql)) against `sis-pgbouncer:5432` / `sis_oltp`.
 
-2. **CloudBeaver Community (Professional DBM / DBA Portal — Apache-2.0):**
-   - **Local / LAN Dev (`make start`):** Open **`http://<analytics-host>:8978`** (or `http://127.0.0.1:8978`) for full DBeaver web database administration across **PostgreSQL** (both `sis-postgres` direct DBA and `sis-pgbouncer` analyst RBAC), **DuckDB** (`university_lakehouse_bi.duckdb` `READ_ONLY`), SQL execution plans, DDL/schema management, ER diagrams, and data export.
-   - **Production Zero-Trust (`--profile dba`):** Enable behind Caddy + `oauth2-proxy` at **`https://<host>/dba/`** (`CLOUDBEAVER_APP_ANONYMOUS_ACCESS_ENABLED=false`, zero host ports):
+2. **Tabularis Web (Professional DBM / DBA Portal — Apache-2.0):**
+   - **Local / LAN Dev (`make start`):** Open **`https://<analytics-host>:8978`** (or `https://127.0.0.1:8978`, accepting Caddy's local self-signed TLS cert; dev password `EduossTabularisLocal2026!`) for SQL Notebooks, Visual `EXPLAIN` plan graphs, Visual Query Builder, inline CRUD, and DDL generation across **PostgreSQL** (`sis-postgres` direct DBA + `sis-pgbouncer` analyst RBAC) and **DuckDB** (`university_lakehouse_bi.duckdb`).
+   - **Production Zero-Trust (`--profile dba`):** Enable behind Caddy + `oauth2-proxy` at **`https://<host>/dba/`** (`TABULARIS_AUTH=proxy`, `--base-path /dba/`, `--connection-mode managed-only`, zero host ports):
      ```bash
-     docker compose -f deploy/docker-compose.prod.yml --profile dba up -d
+     docker compose -f deploy/docker-compose.prod.yml --profile dba up -d --build
      ```
 
 3. **VS Code `Remote - SSH` / Campus VDI & Optional `code-server` (`--profile ide`):**

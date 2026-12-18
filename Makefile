@@ -97,13 +97,13 @@ smoke-test: ## Health-check live local consoles (:8088, :8502, :8089, :3000, :85
 	@for url in \
 		"http://127.0.0.1:9000/minio/health/live" \
 		"http://127.0.0.1:8085/health" \
-		"http://127.0.0.1:8978/" \
+		"https://127.0.0.1:8978/healthz" \
 		"http://127.0.0.1:3000/" \
 		"http://127.0.0.1:8585/" \
 		"http://127.0.0.1:8088/health" \
 		"http://127.0.0.1:8089/api/method/ping" \
 		"http://127.0.0.1:8502/api/history"; do \
-		code=$$(curl -s -o /dev/null -w "%{http_code}" "$$url" || echo "000"); \
+		code=$$(curl -sk -o /dev/null -w "%{http_code}" "$$url" || echo "000"); \
 		printf "  %-48s -> HTTP %s\n" "$$url" "$$code"; \
 		test "$$code" = "200" -o "$$code" = "302"; \
 	done

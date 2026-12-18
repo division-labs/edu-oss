@@ -1,0 +1,29 @@
+FROM ghcr.io/tabularisdb/tabularis@sha256:457b3fb318bb8ba470356f36f51d9b1c94a79edcc9073f8f7a84aae06555300f
+
+USER root
+
+RUN apt-get update && apt-get install -y --no-install-recommends unzip \
+    && rm -rf /var/lib/apt/lists/* \
+    && arch="$(uname -m)" \
+    && case "$arch" in \
+        x86_64|amd64) P_ARCH="linux-x64" ;; \
+        aarch64|arm64) P_ARCH="linux-arm64" ;; \
+        *) echo "Unsupported architecture: $arch" >&2; exit 1 ;; \
+    esac \
+    && mkdir -p /opt/tabularis-plugins/postgresql /opt/tabularis-plugins/duckdb \
+    && curl -fsSL "https://github.com/TabularisDB/tabularis-postgresql-plugin/releases/download/v1.0.0-rc.17/postgresql-plugin-${P_ARCH}.zip" -o /tmp/pg.zip \
+    && unzip -q /tmp/pg.zip -d /opt/tabularis-plugins/postgresql \
+    && chmod +x /opt/tabularis-plugins/postgresql/postgresql-plugin \
+    && curl -fsSL "https://github.com/TabularisDB/tabularis-duckdb-plugin/releases/download/v0.4.0/duckdb-plugin-${P_ARCH}.zip" -o /tmp/duck.zip \
+    && unzip -q /tmp/duck.zip -d /opt/tabularis-plugins/duckdb \
+    && chmod +x /opt/tabularis-plugins/duckdb/tabularis-duckdb-plugin \
+    && rm -f /tmp/pg.zip /tmp/duck.zip \
+    && chown -R 10001:10001 /opt/tabularis-plugins
+
+COPY deploy/tabularis-entrypoint.sh /usr/local/bin/eduoss-tabularis-entrypoint.sh
+RUN chmod 755 /usr/local/bin/eduoss-tabularis-entrypoint.sh
+
+USER 10001:10001
+
+ENTRYPOINT ["tini", "--", "/usr/local/bin/eduoss-tabularis-entrypoint.sh"]
+CMD ["web"]

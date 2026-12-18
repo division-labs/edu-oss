@@ -685,8 +685,11 @@ services:
     networks:
       - eduoss_internal
 
-  cloudbeaver:
-    image: dbeaver/cloudbeaver@sha256:a5a7db2e9c0b7c657a148d97af1db8391f741124759278d8602f8ba4f4b636a0
+  tabularis:
+    build:
+      context: ..
+      dockerfile: deploy/tabularis.Dockerfile
+    image: eduoss-tabularis:0.37.0
     profiles: ["dba"]
     restart: unless-stopped
     logging: *default_logging
@@ -695,17 +698,21 @@ services:
         condition: service_healthy
       sis-pgbouncer:
         condition: service_healthy
+    command: ["web", "--base-path", "/dba/", "--connection-mode", "managed-only"]
     environment:
-      CLOUDBEAVER_ROOT_URI: /dba/
-      CLOUDBEAVER_FORCE_HTTPS: "true"
-      CLOUDBEAVER_APP_FORWARD_PROXY: "true"
-      CLOUDBEAVER_APP_ANONYMOUS_ACCESS_ENABLED: "false"
-      CLOUDBEAVER_APP_SUPPORTS_CUSTOM_CONNECTIONS: "true"
+      TABULARIS_AUTH: proxy
+      TABULARIS_PUBLIC_URL: https://${EDUOSS_DOMAIN:-localhost}
+      TABULARIS_ALLOWED_ORIGINS: https://${EDUOSS_DOMAIN:-localhost}
+      TABULARIS_TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1/32
+      TABULARIS_WEB_PROXY_SECRET: ${TABULARIS_WEB_PROXY_SECRET:-change_me_tabularis_proxy_secret_32chars}
+      TABULARIS_SECRET_KEY: ${TABULARIS_SECRET_KEY:-change_me_tabularis_secret_key_16}
+      TABULARIS_PROVISIONING_TOKEN: ${TABULARIS_PROVISIONING_TOKEN:-change_me_tabularis_provisioning_32chars}
+      TABULARIS_DISABLE_PLUGIN_AUTO_INSTALL: "true"
     volumes:
-      - ../data/university_lakehouse_bi.duckdb:/opt/cloudbeaver/data/university_lakehouse_bi.duckdb:ro
-      - cloudbeaver_workspace:/opt/cloudbeaver/workspace
+      - ../data/university_lakehouse_bi.duckdb:/ro-data/university_lakehouse_bi.duckdb:ro
+      - tabularis_data:/data
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8978/dba/ >/dev/null || exit 1"]
+      test: ["CMD", "/usr/local/bin/docker-entrypoint.sh", "healthcheck"]
       interval: 20s
       timeout: 5s
       retries: 10
@@ -758,7 +765,7 @@ volumes:
   caddy_config:
   superset_home:
   whodb_data:
-  cloudbeaver_workspace:
+  tabularis_data:
   code_server_data:
   code_server_scratch:
 

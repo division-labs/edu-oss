@@ -109,8 +109,11 @@
 		reverse_proxy whodb:8080
 	}
 
-	# CloudBeaver Community DBM Portal (--profile dba, internal :8978, CLOUDBEAVER_ROOT_URI=/dba/) — forward_auth required
-	handle /dba* {
+	# Tabularis Web DBM Studio (--profile dba, internal :8080, --base-path /dba/) — forward_auth required
+	handle /dba {
+		redir /dba/ 308
+	}
+	handle_path /dba/* {
 		forward_auth oauth2-proxy:4180 {
 			uri /oauth2/auth
 			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups
@@ -119,7 +122,12 @@
 				redir * /oauth2/start?rd={http.request.uri}
 			}
 		}
-		reverse_proxy cloudbeaver:8978
+		reverse_proxy tabularis:8080 {
+			header_up -X-Tabularis-User
+			header_up -X-Tabularis-Proxy-Secret
+			header_up X-Tabularis-User {http.request.header.X-Auth-Request-User}
+			header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:change_me_tabularis_proxy_secret_32chars}
+		}
 	}
 
 	# Optional Browser IDE (code-server --profile ide, internal :8080) — forward_auth required

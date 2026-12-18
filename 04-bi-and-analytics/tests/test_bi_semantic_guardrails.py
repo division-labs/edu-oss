@@ -305,7 +305,7 @@ def test_prod_compose_exposes_only_caddy_ingress_ports() -> None:
     caddyfile = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
     assert "request_header -X-Eduoss-Role" in caddyfile
     assert "forward_auth oauth2-proxy:4180" in caddyfile
-    for route in ("/eduai/*", "/dagster/*", "/superset/*", "/helpdesk/*", "/governance/*", "/ide/*", "/sql*", "/dba*"):
+    for route in ("/eduai/*", "/dagster/*", "/superset/*", "/helpdesk/*", "/governance/*", "/ide/*", "/sql*", "/dba/*"):
         assert route in caddyfile
 
 
@@ -565,7 +565,7 @@ def test_start_stack_preflight_compose_resume_and_pid_tracking(tmp_path: Path, m
     def fake_run(cmd: list[str], **kwargs: object) -> SimpleNamespace:
         calls.append(cmd)
         if "ps" in cmd:
-            return SimpleNamespace(returncode=0, stdout="sis-postgres\nsis-pgbouncer\nminio\nwhodb\ncloudbeaver\n")
+            return SimpleNamespace(returncode=0, stdout="sis-postgres\nsis-pgbouncer\nminio\nwhodb\ntabularis\ntabularis-tls\n")
         return SimpleNamespace(returncode=0, stdout="")
 
     monkeypatch.setattr(mod["subprocess"], "run", fake_run)  # type: ignore[attr-defined]
@@ -1160,22 +1160,29 @@ def test_whodb_web_sql_portal_security_and_caddy_route() -> None:
     assert "ir_analyst_user" in whodb_dev["environment"]["WHODB_POSTGRES"]
     assert "sis_admin" not in whodb_dev["environment"]["WHODB_POSTGRES"]
 
-    # CloudBeaver Community DBM Studio (Apache-2.0) sits under --profile dba in prod & :8978 in dev
-    cb_prod = prod_compose["services"]["cloudbeaver"]
-    assert cb_prod["profiles"] == ["dba"]
-    assert "@sha256:" in cb_prod["image"]
-    assert not cb_prod.get("ports")
-    assert cb_prod["environment"]["CLOUDBEAVER_ROOT_URI"] == "/dba/"
-    assert cb_prod["environment"]["CLOUDBEAVER_APP_ANONYMOUS_ACCESS_ENABLED"] == "false"
-    cb_vols = [str(v) for v in cb_prod["volumes"]]
-    assert any("university_lakehouse_bi.duckdb:/opt/cloudbeaver/data/university_lakehouse_bi.duckdb:ro" in v for v in cb_vols)
-    assert not any("university_lakehouse.duckdb" in v for v in cb_vols)
+    # Tabularis Web DBM Studio (Apache-2.0) sits under --profile dba in prod & :8978 (TLS) in dev
+    tab_prod = prod_compose["services"]["tabularis"]
+    assert tab_prod["profiles"] == ["dba"]
+    assert tab_prod["build"]["dockerfile"] == "deploy/tabularis.Dockerfile"
+    assert not tab_prod.get("ports")
+    assert tab_prod["environment"]["TABULARIS_AUTH"] == "proxy"
+    assert "--base-path" in tab_prod["command"] and "/dba/" in tab_prod["command"]
+    assert "--connection-mode" in tab_prod["command"] and "managed-only" in tab_prod["command"]
+    tab_vols = [str(v) for v in tab_prod["volumes"]]
+    assert any("university_lakehouse_bi.duckdb:/ro-data/university_lakehouse_bi.duckdb:ro" in v for v in tab_vols)
+    assert not any("university_lakehouse.duckdb" in v for v in tab_vols)
 
-    cb_dev = dev_compose["services"]["cloudbeaver"]
-    assert cb_dev["ports"] == ["8978:8978"]
+    tab_dockerfile = (REPO_ROOT / "deploy/tabularis.Dockerfile").read_text(encoding="utf-8")
+    assert "ghcr.io/tabularisdb/tabularis@sha256:" in tab_dockerfile
+    assert "tabularis-postgresql-plugin" in tab_dockerfile
+    assert "tabularis-duckdb-plugin" in tab_dockerfile
+
+    tab_dev_tls = dev_compose["services"]["tabularis-tls"]
+    assert tab_dev_tls["ports"] == ["8978:8978"]
 
     caddy = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
     assert "handle /sql*" in caddy
     assert "reverse_proxy whodb:8080" in caddy
-    assert "handle /dba*" in caddy
-    assert "reverse_proxy cloudbeaver:8978" in caddy
+    assert "handle_path /dba/*" in caddy
+    assert "reverse_proxy tabularis:8080" in caddy
+    assert "X-Tabularis-Proxy-Secret" in caddy

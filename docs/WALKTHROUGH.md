@@ -440,19 +440,19 @@ Review the executive & procurement deliverables in [`07-executive-strategy-and-t
 
 ---
 
-## Stage 10 — WhoDB Analyst SQL, CloudBeaver DBM, Engineering Workbench & Zero-Trust Verification
+## Stage 10 — WhoDB Analyst SQL, Tabularis Web DBM, Engineering Workbench & Zero-Trust Verification
 
-### 10.1 Web SQL Portals (`WhoDB` & `CloudBeaver`) + VS Code Engineering Workbench
+### 10.1 Web SQL Portals (`WhoDB` & `Tabularis Web`) + VS Code Engineering Workbench
 
 - **Analyst SQL Workbench (WhoDB — `:8085` / `/sql/`):** Campus analysts query EduOSS directly from the web portal via **WhoDB Community** (Apache-2.0), offering a spreadsheet data grid, interactive schema/FK graph, and SQL scratchpad across `L1`/`L2` `university_lakehouse_bi.duckdb` and RBAC-scoped PostgreSQL (`sis-pgbouncer`, non-superuser `role_ir_analyst` / `dean_eng_user` provisioned via [`01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql`](../01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql)).
-- **Professional DBM / DBA Portal (CloudBeaver Community — `:8978` / `/dba/` `--profile dba`):** DBAs and senior data engineers use **CloudBeaver Community** (Apache-2.0) for multi-object SQL scripts, execution plans, DDL management, ER diagrams, and data transfer across PostgreSQL (`sis-postgres` direct + `sis-pgbouncer`) and `university_lakehouse_bi.duckdb` (`READ_ONLY`).
+- **Professional DBM / DBA Portal (Tabularis Web — `:8978` / `/dba/` `--profile dba`):** DBAs and senior data engineers use **Tabularis Web** (`deploy/tabularis.Dockerfile`, Apache-2.0) for SQL Notebooks (with charts), Visual `EXPLAIN` plan graphs, Visual Query Builder, DDL generation, and inline grid editing across PostgreSQL (`sis-postgres` direct + `sis-pgbouncer`) and `university_lakehouse_bi.duckdb`.
 - **Engineering Workbench (`Remote - SSH`, Campus VDI & `--profile ide`):** Analytics engineers authoring dbt models, SQLFluff-linted SQL, and Python pipelines can open the repository locally, via **VS Code `Remote - SSH`**, or in browser **`code-server` `--profile ide`** at `https://<host>/ide/`, and run **`make vscode-setup`** to install [`.vscode/extensions.json`](../.vscode/extensions.json) (`bastienboutonnet.vscode-dbt`, `sqlfluff.vscode-sqlfluff` configured with `"sqlfluff.linter.run": "onSave"`, `Ruff`, `Python`) and local `~/.pgpass` (`0600`):
 - **5 Governed SQL Snippets ([`.vscode/eduoss.code-snippets`](../.vscode/eduoss.code-snippets)):** Type `ir-census-hc`, `ir-ftft-retention`, `ir-dfw-bottlenecks`, `ir-net-tuition`, or `ir-census-control` in any `.sql` file.
 - **6 Built-in Tasks ([`.vscode/tasks.json`](../.vscode/tasks.json)):** Run `edu-oss: dbt build`, `Refresh Superset BI Snapshot & Dashboard`, `Sync OpenMetadata Governance`, `Run Phase 6 SLDS + SEM + Accreditation`, `Start EduAI (:8502)`, or `Run All Lint & Pytest Guardrails` from **Terminal → Run Task**.
 
 ### 10.2 Zero-Trust Campus Reverse Proxy, Encrypted Backups & Full Verification Suite
 
-- **Campus IdP Reverse-Proxy, Web SQL & Browser IDE:** Use [`deploy/Caddyfile`](../deploy/Caddyfile) + `oauth2-proxy` in [`deploy/docker-compose.prod.yml`](../deploy/docker-compose.prod.yml) (`make prod-up`) to protect `/eduai/*`, `/sql*` (WhoDB), `/dba*` (CloudBeaver `--profile dba`), `/dagster/*`, `/superset/*`, `/helpdesk/*`, `/governance/*`, and optional `/ide/*` (`--profile ide`) while stripping spoofed `X-Eduoss-Role` headers.
+- **Campus IdP Reverse-Proxy, Web SQL & Browser IDE:** Use [`deploy/Caddyfile`](../deploy/Caddyfile) + `oauth2-proxy` in [`deploy/docker-compose.prod.yml`](../deploy/docker-compose.prod.yml) (`make prod-up`) to protect `/eduai/*`, `/sql*` (WhoDB), `/dba/*` (Tabularis Web `--profile dba`), `/dagster/*`, `/superset/*`, `/helpdesk/*`, `/governance/*`, and optional `/ide/*` (`--profile ide`) while stripping spoofed `X-Eduoss-Role` and `X-Tabularis-*` headers.
 - **Encrypted Backups & Non-Destructive Restore Drill:** `offen/docker-volume-backup` pauses stateful volumes cleanly (`stop-during-backup=true`), GPG-encrypts archives, and uploads to versioned MinIO `lakehouse-backups`; run `make restore-drill` (`scripts/restore_drill.sh`) to verify `pg_isready`, `dbt build`, and RPO/RTO metrics non-destructively.
 - **GitHub Actions CI ([`.github/workflows/dbt_ci.yml`](../.github/workflows/dbt_ci.yml)):** Runs `ruff`, `sqlfluff`, deterministic `--scale ci` Postgres/MinIO seeding, `dlt`, unified `dbt build`, Phase 6 SLDS/SEM/Accreditation pipelines, and `pytest` on every push and pull request.
 - **Run Full Local Verification:**

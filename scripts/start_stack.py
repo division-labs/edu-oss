@@ -5,8 +5,8 @@ from __future__ import annotations
 
 import argparse
 import base64
-import hashlib
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -26,7 +26,7 @@ PHASE_COMPOSE_SPECS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "phase1": (
         "01-oltp-olap-and-dba/docker-compose.yml",
         "phase1",
-        ("sis-postgres", "sis-pgbouncer", "minio", "whodb", "cloudbeaver"),
+        ("sis-postgres", "sis-pgbouncer", "minio", "whodb", "tabularis", "tabularis-tls"),
     ),
     "governance": (
         "03-data-governance/openmetadata/docker-compose.yml",
@@ -99,21 +99,52 @@ def _containers_exist(compose_path: Path, profile: str, services: tuple[str, ...
     return set(services).issubset(present)
 
 
-def start_compose_phase(phase: str, repo_root: Path = REPO_ROOT) -> None:
+def _detect_lan_ipv4() -> str | None:
+    """Best-effort detection of the host's primary non-loopback LAN IPv4 address."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("192.0.2.1", 80))
+            ip = sock.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                return ip
+    except OSError:
+        return None
+    return None
+
+
+def _tabularis_dev_env(env_map: dict[str, str]) -> dict[str, str]:
+    origins = ["https://127.0.0.1:8978", "https://localhost:8978"]
+    lan_ip = _detect_lan_ipv4()
+    if lan_ip:
+        origins.append(f"https://{lan_ip}:8978")
+    custom_origins = env_map.get("TABULARIS_ALLOWED_ORIGINS", "").strip()
+    if custom_origins:
+        for item in custom_origins.split(","):
+            cleaned = item.strip().rstrip("/")
+            if cleaned and cleaned not in origins:
+                origins.append(cleaned)
+    merged = os.environ.copy()
+    merged.setdefault("TABULARIS_PUBLIC_URL", origins[0])
+    merged["TABULARIS_ALLOWED_ORIGINS"] = ",".join(origins)
+    return merged
+
+
+def start_compose_phase(phase: str, repo_root: Path = REPO_ROOT, env: dict[str, str] | None = None) -> None:
     """Resume paused containers with `start`, or recreate over preserved volumes with `up -d`."""
     rel_file, profile, services = PHASE_COMPOSE_SPECS[phase]
     compose_path = repo_root / rel_file
     base = ["docker", "compose", "-f", str(compose_path), "--profile", profile]
     if _containers_exist(compose_path, profile, services):
         if phase == "governance":
-            subprocess.run([*base, "start", "openmetadata-mysql", "openmetadata-elasticsearch"], cwd=repo_root, check=True)
+            subprocess.run([*base, "start", "openmetadata-mysql", "openmetadata-elasticsearch"], cwd=repo_root, env=env, check=True)
             time.sleep(3)
-            subprocess.run([*base, "start", "openmetadata-server"], cwd=repo_root, check=True)
+            subprocess.run([*base, "start", "openmetadata-server"], cwd=repo_root, env=env, check=True)
             return
         if phase == "itsm":
             subprocess.run(
                 [*base, "start", "frappe-mariadb", "frappe-redis-cache", "frappe-redis-queue"],
                 cwd=repo_root,
+                env=env,
                 check=True,
             )
             time.sleep(3)
@@ -128,13 +159,14 @@ def start_compose_phase(phase: str, repo_root: Path = REPO_ROOT) -> None:
                     "frappe-frontend",
                 ],
                 cwd=repo_root,
+                env=env,
                 check=True,
             )
             return
         cmd = [*base, "start", *services]
     else:
         cmd = [*base, "up", "-d", *services]
-    subprocess.run(cmd, cwd=repo_root, check=True)
+    subprocess.run(cmd, cwd=repo_root, env=env, check=True)
 
 
 def wait_for_http(url: str, label: str, timeout_s: int = 90) -> None:
@@ -291,118 +323,79 @@ def ensure_superset_bootstrapped(
     return True
 
 
-def ensure_cloudbeaver_bootstrapped(
+def ensure_tabularis_provisioned(
     env_map: dict[str, str],
-    cb_url: str = "http://127.0.0.1:8978",
+    tab_url: str = "https://127.0.0.1:8978",
 ) -> bool:
-    """Idempotently initialize CloudBeaver DBM Studio and seed shared Postgres/DuckDB connections in dev."""
-    gql_url = f"{cb_url.rstrip('/')}/api/gql"
-    try:
-        sess = requests.Session()
-        cfg_res = sess.post(
-            gql_url,
-            json={"query": "{ serverConfig { configurationMode disabledDrivers } }"},
-            timeout=10,
-        )
-        if not cfg_res.ok:
-            return False
-        srv = cfg_res.json().get("data", {}).get("serverConfig") or {}
-        if not srv.get("configurationMode"):
-            return False
+    """Idempotently provision EduOSS Postgres (DBA + PgBouncer) and DuckDB connections in Tabularis Web."""
+    tok = env_map.get("TABULARIS_PROVISIONING_TOKEN", "EduossProvisioningToken_32Chars_2026!")
+    pg_db = env_map.get("SIS_POSTGRES_DB", "sis_oltp")
+    pg_admin_user = env_map.get("SIS_POSTGRES_USER", "sis_admin")
+    pg_admin_pw = env_map.get("SIS_POSTGRES_PASSWORD", "change_me_local_oltp")
+    hdrs = {"Authorization": f"Bearer {tok}"}
 
-        admin_user = env_map.get("CLOUDBEAVER_ADMIN_USER", "cbadmin")
-        admin_pw = env_map.get("CLOUDBEAVER_ADMIN_PASSWORD", "CbAdmin_Local_2026!")
-        admin_pw_md5 = hashlib.md5(admin_pw.encode("utf-8")).hexdigest().upper()
-
-        sess.post(gql_url, json={"query": "mutation { openSession { valid } }"}, timeout=10).raise_for_status()
-        sess.post(
-            gql_url,
-            json={
-                "query": "query($c: ServerConfigInput!) { configureServer(configuration: $c) }",
-                "variables": {
-                    "c": {
-                        "serverName": "EduOSS DBM Studio",
-                        "adminName": admin_user,
-                        "adminPassword": admin_pw,
-                        "anonymousAccessEnabled": True,
-                        "customConnectionsEnabled": True,
-                        "publicCredentialsSaveEnabled": True,
-                        "adminCredentialsSaveEnabled": True,
-                        "enabledAuthProviders": ["local"],
-                        "disabledDrivers": [],
-                    }
-                },
-            },
-            timeout=15,
-        ).raise_for_status()
-        sess.post(
-            gql_url,
-            json={
-                "query": 'query($u: String!, $p: String!) { authLogin(provider: "local", credentials: {user: $u, password: $p}) { authStatus } }',
-                "variables": {"u": admin_user, "p": admin_pw_md5},
-            },
-            timeout=15,
-        ).raise_for_status()
-
-        pg_db = env_map.get("SIS_POSTGRES_DB", "sis_oltp")
-        pg_admin_user = env_map.get("SIS_POSTGRES_USER", "sis_admin")
-        pg_admin_pw = env_map.get("SIS_POSTGRES_PASSWORD", "change_me_local_oltp")
-
-        conn_specs = [
+    specs = (
+        (
+            "eduoss-dba-postgres",
             {
-                "driverId": "postgresql:postgres-jdbc",
                 "name": "EduOSS OLTP — DBA Admin (Postgres Direct)",
-                "host": "sis-postgres",
-                "port": "5432",
-                "databaseName": pg_db,
-                "authModelId": "native",
-                "credentials": {"userName": pg_admin_user, "userPassword": pg_admin_pw},
-                "saveCredentials": True,
-            },
-            {
-                "driverId": "postgresql:postgres-jdbc",
-                "name": "EduOSS OLTP — IR Analyst (PgBouncer)",
-                "host": "sis-pgbouncer",
-                "port": "5432",
-                "databaseName": pg_db,
-                "authModelId": "native",
-                "credentials": {"userName": "ir_analyst_user", "userPassword": "test_analyst_pw"},
-                "saveCredentials": True,
-            },
-            {
-                "driverId": "duckdb:duckdb_jdbc",
-                "name": "EduOSS Gold/Semantic BI (DuckDB RO)",
-                "databaseName": "/opt/cloudbeaver/data/university_lakehouse_bi.duckdb",
-                "properties": {"duckdb.read_only": "true"},
-            },
-        ]
-
-        created_ids: list[str] = []
-        for spec in conn_specs:
-            res = sess.post(
-                gql_url,
-                json={
-                    "query": "mutation($cfg: ConnectionConfig!, $pid: ID) { createConnection(config: $cfg, projectId: $pid) { id } }",
-                    "variables": {"pid": "g_GlobalConfiguration", "cfg": spec},
+                "params": {
+                    "driver": "postgresql",
+                    "host": "sis-postgres",
+                    "port": 5432,
+                    "database": pg_db,
+                    "username": pg_admin_user,
+                    "password": pg_admin_pw,
+                    "read_only": False,
                 },
-                timeout=15,
+            },
+        ),
+        (
+            "eduoss-ir-analyst-pgbouncer",
+            {
+                "name": "EduOSS OLTP — IR Analyst (PgBouncer)",
+                "params": {
+                    "driver": "postgresql",
+                    "host": "sis-pgbouncer",
+                    "port": 5432,
+                    "database": pg_db,
+                    "username": "ir_analyst_user",
+                    "password": "test_analyst_pw",
+                    "read_only": True,
+                },
+            },
+        ),
+        (
+            "eduoss-gold-duckdb",
+            {
+                "name": "EduOSS Gold/Semantic BI (DuckDB)",
+                "params": {
+                    "driver": "duckdb",
+                    "database": "/data/db/university_lakehouse_bi.duckdb",
+                    "read_only": False,
+                },
+            },
+        ),
+    )
+
+    try:
+        import urllib3
+
+        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+        base = tab_url.rstrip("/")
+        ok_count = 0
+        for ref, payload in specs:
+            res = requests.put(
+                f"{base}/api/v1/provisioning/connections/{ref}",
+                headers=hdrs,
+                json=payload,
+                verify=False,
+                timeout=10,
             )
             if res.ok:
-                cid = (res.json().get("data") or {}).get("createConnection", {}).get("id")
-                if cid:
-                    created_ids.append(str(cid))
-
-        if created_ids:
-            sess.post(
-                gql_url,
-                json={
-                    "query": "query($pid: ID!, $cids: [ID!]!, $subs: [ID!]!) { addConnectionsAccess(projectId: $pid, connectionIds: $cids, subjects: $subs) }",
-                    "variables": {"pid": "g_GlobalConfiguration", "cids": created_ids, "subs": ["user"]},
-                },
-                timeout=15,
-            )
-        return True
-    except (requests.RequestException, ValueError, KeyError):
+                ok_count += 1
+        return ok_count == len(specs)
+    except requests.RequestException:
         return False
 
 
@@ -477,8 +470,27 @@ def start_stack(mode: str = "full", repo_root: Path = REPO_ROOT) -> None:
         print("Started unified containerized stack (deploy/docker-compose.prod.yml).")
         return
 
-    print("==> Resuming Phase 1 (PostgreSQL 16 + PgBouncer + MinIO + WhoDB + CloudBeaver)...")
-    start_compose_phase("phase1", repo_root=repo_root)
+    print("==> Resuming Phase 1 (PostgreSQL 16 + PgBouncer + MinIO + WhoDB + Tabularis)...")
+    phase1_env = _tabularis_dev_env(env_map)
+    start_compose_phase("phase1", repo_root=repo_root, env=phase1_env)
+    subprocess.run(
+        [
+            "docker",
+            "compose",
+            "-f",
+            str(repo_root / PHASE_COMPOSE_SPECS["phase1"][0]),
+            "--profile",
+            "phase1",
+            "up",
+            "-d",
+            "tabularis",
+        ],
+        cwd=repo_root,
+        env=phase1_env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
     wait_for_postgres(env_map, timeout_s=60)
     wait_for_http("http://127.0.0.1:9000/minio/health/live", "MinIO", timeout_s=60)
     subprocess.run(
@@ -494,10 +506,35 @@ def start_stack(mode: str = "full", repo_root: Path = REPO_ROOT) -> None:
         stderr=subprocess.DEVNULL,
         check=False,
     )
+    subprocess.run(
+        [
+            "docker",
+            "exec",
+            "eduoss-tabularis",
+            "sh",
+            "-c",
+            "mkdir -p /data/db && [ -f /ro-data/university_lakehouse_bi.duckdb ] && cp /ro-data/university_lakehouse_bi.duckdb /data/db/university_lakehouse_bi.duckdb || true",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
     wait_for_http("http://127.0.0.1:8085/health", "WhoDB", timeout_s=45)
-    wait_for_http("http://127.0.0.1:8978/", "CloudBeaver", timeout_s=90)
-    if ensure_cloudbeaver_bootstrapped(env_map):
-        print("    Bootstrapped CloudBeaver DBM Studio (PostgreSQL + DuckDB RO).")
+    import urllib3
+
+    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+    deadline = time.time() + 60
+    while time.time() < deadline:
+        try:
+            if requests.get("https://127.0.0.1:8978/healthz", verify=False, timeout=3).status_code == 200:
+                break
+        except requests.RequestException:
+            pass
+        time.sleep(2)
+    else:
+        raise RuntimeError("Timed out waiting for Tabularis Web at https://127.0.0.1:8978/healthz")
+    if ensure_tabularis_provisioned(env_map):
+        print("    Provisioned Tabularis Web (PostgreSQL + PgBouncer + DuckDB).")
 
     if mode == "full":
         print("==> Resuming OpenMetadata (:8585), Apache Superset (:8088), and Frappe Helpdesk (:8089)...")
@@ -519,7 +556,7 @@ def start_stack(mode: str = "full", repo_root: Path = REPO_ROOT) -> None:
     print(f"\n✅ edu-oss resumed ({mode}) without re-seeding:")
     print(f"   - Postgres / PgBouncer : 127.0.0.1:{pg_port} / :6432")
     print("   - WhoDB (Analyst SQL)  : http://127.0.0.1:8085")
-    print("   - CloudBeaver (DBM)    : http://127.0.0.1:8978")
+    print("   - Tabularis (DBM Web)  : https://127.0.0.1:8978")
     print("   - MinIO Console        : http://127.0.0.1:9001")
     print("   - Dagster UI           : http://127.0.0.1:3000")
     print("   - EduAI (Local Chat)   : http://127.0.0.1:8502")
