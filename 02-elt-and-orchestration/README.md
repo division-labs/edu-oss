@@ -23,7 +23,7 @@
 
 | Upstream Campus System | API Coverage? | Standard `dlt` Protocol & Translation Path | No-Seed Production Tier |
 | :--- | :--- | :--- | :--- |
-| **Ellucian Banner & Colleague** | Yes via **Ellucian Ethos EEDM** *(slow for 1M+ bulk history)* | `dlt` `rest_api` (**Ethos EEDM** — one adapter covers both ERPs) or `dlt` `sql_database` (`oracledb` / `pymssql`) → `models/adapters/{ethos,banner}/` | **Tier 1** (Core) → **Tier 2/3** |
+| **Ellucian Banner & Colleague** | Yes via **Ellucian Ethos EEDM** *(API-only parity; slower than `oracledb` for 1M+ bulk history)* | `dlt` `rest_api` (**`ethos.py`** — one EEDM adapter covers both ERPs) or `dlt` `sql_database` (`oracledb` / `pymssql`) → `models/adapters/{ethos,banner}/` | **Tier 1** (Core) → **Tier 2/3** |
 | **Oracle PeopleSoft Campus Solutions** | Transactional REST only *(not bulk)* | `dlt` `sql_database` (`oracledb` / `pymssql` on `PS_*` with native `EFFDT`/`EFFSEQ`) or PS Query CSV → `models/adapters/peoplesoft/` | **Tier 1** → **Tier 2/3** |
 | **Jenzabar One / EX** | Limited REST | `dlt` `sql_database` (`pymssql` on SQL Server) or CSV → `models/adapters/jenzabar/` | **Tier 1** → **Tier 2/3** |
 | **Workday Student & Populi** | **Yes — API-only** | `dlt` `rest_api` (RaaS JSON/CSV) / `filesystem` → `models/adapters/csv/` | **Tier 1** → **Tier 2/3** |
@@ -53,6 +53,7 @@
 ├── ingestion/
 │   ├── connectors/
 │   │   ├── router.py                          # SOURCE_MODE / SOURCE_ERP / INGESTION_TARGET / TIER router
+│   │   ├── ethos.py                           # Shared Ellucian Ethos EEDM REST connector (Banner & Colleague)
 │   │   ├── sql_sis.py                         # Incremental dlt sql_database connectors (Banner/PS/Jenzabar)
 │   │   ├── rest_external.py                   # Declarative dlt rest_api (Canvas, Slate, Workday RaaS/CSV)
 │   │   └── filesystem_external.py             # Declarative dlt filesystem (NSC ST3, PowerFAIDS/COD)
@@ -62,8 +63,10 @@
 ├── university_analytics/                      # Unified dbt Core project (Phases 2 & 6) targeting Server 2 (DuckDB/Iceberg)
 │   ├── dbt_project.yml
 │   ├── macros/
-│   │   └── ferpa_suppression.sql              # Shared primary (n < 10) & secondary suppression macro
+│   │   ├── ferpa_suppression.sql              # Shared primary (n < 10) & secondary suppression macro
+│   │   └── sis_source.sql                     # Dynamic raw_sis vs. models/adapters/<erp>/ router
 │   ├── models/
+│   │   ├── adapters/                          # Pure-SQL ERP adapters ({banner,ethos,peoplesoft,jenzabar,csv}/)
 │   │   ├── staging/                           # 11 staging views (SIS, CRM, LMS, NSC)
 │   │   ├── intermediate/                      # Identity resolution, program-plan stack, cohort entry & term cohort
 │   │   ├── quarantine/                        # quarantine_unmapped_programs, quarantine_orphan_aid

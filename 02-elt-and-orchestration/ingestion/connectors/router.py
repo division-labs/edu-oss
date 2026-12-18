@@ -117,11 +117,13 @@ def get_campus_connector(source_erp: str) -> CampusConnectorFn:
 
 
 def _register_builtin_connectors() -> None:
+    from ingestion.connectors.ethos import register_ethos_connector
     from ingestion.connectors.rest_external import register_csv_connector
     from ingestion.connectors.sql_sis import register_sql_sis_connectors
 
     register_sql_sis_connectors()
     register_csv_connector()
+    register_ethos_connector()
 
 
 def reset_campus_connectors() -> None:
