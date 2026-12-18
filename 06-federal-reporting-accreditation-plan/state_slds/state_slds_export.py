@@ -3,14 +3,16 @@ r"""State SLDS pipe-delimited unit-record exporter and 10-rule pre-submission ed
 from __future__ import annotations
 
 import json
+import os
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TypedDict
 
 import duckdb
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DUCKDB_PATH = REPO_ROOT / "data" / "university_lakehouse.duckdb"
+DUCKDB_PATH = Path(os.getenv("DUCKDB_PATH", str(REPO_ROOT / "data" / "university_lakehouse.duckdb")))
 EXPORT_DIR = REPO_ROOT / "data" / "exports"
 
 CIP_RE = re.compile(r"^\d{6}$")
@@ -121,24 +123,64 @@ def run_10_rule_edit_checks(
     ]
 
 
-def export_slds_pipe_delimited(term_code: str = "20253", duckdb_path: Path = DUCKDB_PATH) -> Path:
+def resolve_latest_census_term(duckdb_path: Path = DUCKDB_PATH, fallback: str = "20253") -> str:
+    """Return the latest official census term_code available in Gold control totals."""
+    con = duckdb.connect(str(duckdb_path), read_only=True)
+    try:
+        row = con.execute(
+            "SELECT MAX(term_code) FROM main_gold.mart_census_control_totals WHERE snapshot_type = 'census'"
+        ).fetchone()
+        return str(row[0]) if row and row[0] else fallback
+    finally:
+        con.close()
+
+
+def export_slds_pipe_delimited(
+    term_code: str | None = None,
+    duckdb_path: Path = DUCKDB_PATH,
+    strict: bool | None = None,
+) -> Path:
     r"""Write pipe-delimited State SLDS flat file and 10-rule edit-check receipt."""
     EXPORT_DIR.mkdir(parents=True, exist_ok=True)
-    rows = extract_slds_rows(term_code, duckdb_path=duckdb_path)
+    resolved_term = term_code or os.getenv("SLDS_TERM_CODE") or resolve_latest_census_term(duckdb_path)
+    enforce_strict = (
+        strict if strict is not None else os.getenv("SLDS_STRICT", "false").lower() == "true"
+    )
+    rows = extract_slds_rows(resolved_term, duckdb_path=duckdb_path)
 
     con = duckdb.connect(str(duckdb_path), read_only=True)
     try:
         ctrl = con.execute(
             "SELECT COALESCE(SUM(unduplicated_headcount), 0) FROM main_gold.mart_census_control_totals "
             "WHERE term_code = ? AND snapshot_type = 'census'",
-            [term_code],
+            [resolved_term],
         ).fetchone()
         expected_hc = int(ctrl[0]) if ctrl else 0
     finally:
         con.close()
 
     checks = run_10_rule_edit_checks(rows, expected_control_headcount=expected_hc)
-    out_psv = EXPORT_DIR / f"state_slds_{term_code}.psv"
+    all_passed = all(c["passed"] for c in checks)
+
+    receipt_path = EXPORT_DIR / f"state_slds_{resolved_term}_edit_checks.json"
+    receipt_path.write_text(
+        json.dumps(
+            {
+                "term_code": resolved_term,
+                "generated_at_utc": datetime.now(UTC).isoformat(),
+                "row_count": len(rows),
+                "all_passed": all_passed,
+                "checks": checks,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    if enforce_strict and not all_passed:
+        failed = [c["rule_id"] for c in checks if not c["passed"]]
+        raise RuntimeError(f"State SLDS edit checks failed for {resolved_term}: {failed}")
+
+    out_psv = EXPORT_DIR / f"state_slds_{resolved_term}.psv"
     headers = [
         "person_id",
         "term_code",
@@ -155,23 +197,9 @@ def export_slds_pipe_delimited(term_code: str = "20253", duckdb_path: Path = DUC
     for r in rows:
         lines.append("|".join(str(r[h]) for h in headers))
     out_psv.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-    receipt_path = EXPORT_DIR / f"state_slds_{term_code}_edit_checks.json"
-    receipt_path.write_text(
-        json.dumps(
-            {
-                "term_code": term_code,
-                "row_count": len(rows),
-                "all_passed": all(c["passed"] for c in checks),
-                "checks": checks,
-            },
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
     return out_psv
 
 
 if __name__ == "__main__":
-    psv = export_slds_pipe_delimited("20253")
+    psv = export_slds_pipe_delimited()
     print(f"Exported State SLDS flat file: {psv}")

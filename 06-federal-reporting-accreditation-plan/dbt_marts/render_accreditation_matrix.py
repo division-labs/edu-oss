@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -15,10 +16,15 @@ OUT_PATH = REPO_ROOT / "06-federal-reporting-accreditation-plan" / "Accreditatio
 def build_evidence_table(
     manifest_path: Path = MANIFEST_PATH,
     run_results_path: Path = RUN_RESULTS_PATH,
-) -> list[dict[str, str]]:
+) -> tuple[list[dict[str, str]], dict[str, str]]:
     """Extract accreditation_standards metadata and test status from dbt artifacts."""
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     run_results = json.loads(run_results_path.read_text(encoding="utf-8"))
+    meta_info = run_results.get("metadata", {})
+    provenance = {
+        "invocation_id": str(meta_info.get("invocation_id", "unknown")),
+        "generated_at": str(meta_info.get("generated_at", "unknown")),
+    }
     status_by_uid = {r["unique_id"]: r["status"] for r in run_results.get("results", [])}
 
     rows: list[dict[str, str]] = []
@@ -38,17 +44,17 @@ def build_evidence_table(
                 "build_status": str(status_by_uid.get(uid, "unknown")),
             }
         )
-    return rows
+    return rows, provenance
 
 
-def render_markdown(rows: list[dict[str, str]]) -> str:
-    r"""Render live Evidence-as-Code table with git SHA provenance."""
+def render_markdown(rows: list[dict[str, str]], provenance: dict[str, str]) -> str:
+    r"""Render live Evidence-as-Code table with dbt invocation & git SHA provenance."""
     sha = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=REPO_ROOT, text=True).strip()
     lines = [
         "<!-- EVIDENCE_AS_CODE_START -->",
         "## Live Evidence-as-Code Provenance (`dbt` `manifest.json` + `run_results.json`)",
         "",
-        f"> Auto-generated | Git Commit: `{sha}`",
+        f"> Auto-generated | Git Commit: `{sha}` | dbt Invocation: `{provenance['invocation_id']}` | Built: `{provenance['generated_at']}`",
         "",
         "| Gold Model | Accreditation / Statutory Standards | Domain Owner | FERPA Tier | Last Build Status |",
         "| :--- | :--- | :--- | :--- | :--- |",
@@ -62,8 +68,12 @@ def render_markdown(rows: list[dict[str, str]]) -> str:
 
 
 def main() -> None:
-    rows = build_evidence_table()
-    block = render_markdown(rows)
+    rows, provenance = build_evidence_table()
+    if os.getenv("EVIDENCE_STRICT", "false").lower() == "true":
+        bad = [r["model"] for r in rows if r["build_status"] != "success"]
+        if bad:
+            raise RuntimeError(f"Non-passing accreditation models in run_results.json: {bad}")
+    block = render_markdown(rows, provenance)
     existing = OUT_PATH.read_text(encoding="utf-8") if OUT_PATH.exists() else ""
     start_tag = "<!-- EVIDENCE_AS_CODE_START -->"
     end_tag = "<!-- EVIDENCE_AS_CODE_END -->"

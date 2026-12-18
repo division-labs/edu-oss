@@ -10,5 +10,5 @@
 ## 2. Human Audit & Production Hardening
 
 - Schema evolution / unexpected field checks: Verified `dlt` `schema_contract="freeze"` / `"evolve"` boundaries and added explicit `COALESCE` + `VARCHAR` casting in `staging/*.sql`.
-- Idempotency & cursor watermark verification: Confirmed `write_disposition="replace"` / incremental `updated_at` watermarks in `dlt_sis_bronze.py` and `dlt_external_sources.py` produce deterministic row counts across repeated runs.
-- Unit test coverage added after audit: Added `make dbt-build` (`60` checks including `assert_no_orphan_aid`, `assert_census_control_reconciliation`, and `assert_100pct_program_plan_crosswalk_coverage`).
+- Idempotency & cursor watermark verification: Confirmed deterministic row counts across repeated `dlt_sis_bronze.py` and `dlt_external_sources.py` runs (and defined `SOURCE_MODE=campus` incremental watermark targets in `ROADMAP.md`).
+- Unit test coverage added after audit: Enforced `make dbt-build` schema, contract, and singular SQL gates (`assert_no_orphan_aid`, `assert_census_control_reconciliation`, and `assert_100pct_program_plan_crosswalk_coverage`).

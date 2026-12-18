@@ -27,6 +27,9 @@ phase6 = [
   "pandas>=2.2",
   "numpy>=1.26",
 ]
+phase5 = [
+  "zensical>=0.1.7",
+]
 dev = [
   "ruff>=0.6",
   "sqlfluff>=3.1",
@@ -52,6 +55,7 @@ testpaths = [
   "02-elt-and-orchestration/tests",
   "03-data-governance/tests",
   "04-bi-and-analytics/tests",
+  "05-service-delivery-and-pm/tests",
   "06-federal-reporting-accreditation-plan/state_slds",
   "06-federal-reporting-accreditation-plan/tests",
 ]

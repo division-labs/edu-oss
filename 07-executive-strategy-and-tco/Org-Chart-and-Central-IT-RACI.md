@@ -17,7 +17,7 @@ Executive Director of Institutional Research, Data & Analytics (1 FTE)
 │   └── Data Platform & Integration Engineer (dlt/CDC, Postgres/MinIO, OpenMetadata)
 └── BI, Governance & Decision Support (2 FTE)
     ├── Senior BI & Semantic Layer Developer (Superset, RLS, Small-Cell SQL)
-    └── Data Governance & Enablement Specialist (Glossary, FERPA Tagging, Wiki.js, Intake)
+    └── Data Governance & Enablement Specialist (Glossary, FERPA Tagging, Zensical Cookbook, Intake)
 ```
 
 ---

@@ -199,9 +199,9 @@ def phase6_statutory_and_sem_exports(context: AssetExecutionContext) -> str:
     nsc_mod = runpy.run_path(str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "nsc" / "nsc_studenttracker_exchange.py"))
     acc_mod = runpy.run_path(str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "dbt_marts" / "render_accreditation_matrix.py"))
 
-    psv_path = slds_mod["export_slds_pipe_delimited"]("20253")
+    psv_path = slds_mod["export_slds_pipe_delimited"]()
     sem_path = sem_mod["main"]()
-    nsc_req = nsc_mod["generate_nsc_request_file"]("20203")
+    nsc_req = nsc_mod["generate_nsc_request_file"]()
     nsc_aud = nsc_mod["validate_nsc_return_file"]()
     acc_mod["main"]()
 

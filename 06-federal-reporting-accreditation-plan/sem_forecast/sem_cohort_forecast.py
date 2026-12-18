@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import TypedDict
 
 import duckdb
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DUCKDB_PATH = REPO_ROOT / "data" / "university_lakehouse.duckdb"
+DUCKDB_PATH = Path(os.getenv("DUCKDB_PATH", str(REPO_ROOT / "data" / "university_lakehouse.duckdb")))
 EXPORT_DIR = REPO_ROOT / "data" / "exports"
 
 
@@ -34,7 +35,8 @@ def load_baseline_anchors(duckdb_path: Path = DUCKDB_PATH) -> dict[str, float]:
         hc_row = con.execute(
             "SELECT COALESCE(SUM(unduplicated_headcount), 0) "
             "FROM main_gold.mart_census_control_totals "
-            "WHERE term_code = '20253' AND snapshot_type = 'census'"
+            "WHERE snapshot_type = 'census' "
+            "  AND term_code = (SELECT MAX(term_code) FROM main_gold.mart_census_control_totals WHERE snapshot_type = 'census')"
         ).fetchone()
         ret_row = con.execute(
             "SELECT COALESCE(AVG(retention_rate_pct), 78.0) FROM main_gold.mart_ipeds_retention "
@@ -44,7 +46,8 @@ def load_baseline_anchors(duckdb_path: Path = DUCKDB_PATH) -> dict[str, float]:
             "SELECT COALESCE(SUM(gross_tuition_fees), 0), "
             "COALESCE(SUM(unfunded_institutional_discount), 0), "
             "COALESCE(SUM(endowed_aid_offset), 0) "
-            "FROM main_gold.mart_net_tuition_aid WHERE academic_year = 2025"
+            "FROM main_gold.mart_net_tuition_aid "
+            "WHERE academic_year = (SELECT MAX(academic_year) FROM main_gold.mart_net_tuition_aid)"
         ).fetchone()
     finally:
         con.close()

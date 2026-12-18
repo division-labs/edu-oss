@@ -193,12 +193,17 @@ if [[ "$MODE" == "full" ]]; then
   .venv/bin/python 04-bi-and-analytics/superset/bootstrap_superset.py
   .venv/bin/python 03-data-governance/scripts/load_openmetadata_governance.py
 
-  echo "    Starting Frappe Helpdesk (first boot creates site & installs DocTypes; ~3-5 min on Apple Silicon)..."
+  echo "    Building Zensical Data Cookbook (:3080) & starting Frappe Helpdesk (:8089) (first Frappe boot creates site & installs DocTypes; ~3-5 min on Apple Silicon)..."
+  .venv/bin/python 05-service-delivery-and-pm/ticketing/build_cookbook.py
   docker compose -f 05-service-delivery-and-pm/ticketing/docker-compose.itsm.yml --profile itsm up -d \
-    frappe-redis-cache frappe-redis-queue frappe-backend frappe-websocket frappe-queue-short frappe-scheduler frappe-frontend
+    frappe-redis-cache frappe-redis-queue frappe-backend frappe-websocket frappe-queue-short frappe-scheduler frappe-frontend cookbook
   wait_for_url "http://127.0.0.1:8089/api/method/ping" "Frappe Helpdesk" 120 5 || {
     docker logs eduoss-frappe-create-site --tail 30 >&2 || true
     docker logs eduoss-frappe-backend --tail 30 >&2 || true
+    exit 1
+  }
+  wait_for_url "http://127.0.0.1:3080/" "Zensical Cookbook" 30 2 || {
+    docker logs eduoss-cookbook --tail 30 >&2 || true
     exit 1
   }
   .venv/bin/python 05-service-delivery-and-pm/ticketing/seed_frappe_helpdesk.py
@@ -254,5 +259,6 @@ if [[ "$MODE" == "full" ]]; then
   echo "   - OpenMetadata         : http://127.0.0.1:8585 (admin@open-metadata.org / admin)"
   echo "   - Apache Superset      : http://127.0.0.1:8088 (admin / admin)"
   echo "   - Frappe Helpdesk      : http://127.0.0.1:8089/helpdesk (Administrator / admin)"
+  echo "   - Zensical Cookbook    : http://127.0.0.1:3080 (static IR & Analyst Cookbook, no login required)"
   echo "   - EduAI (Local Chat)   : http://127.0.0.1:8502"
 fi

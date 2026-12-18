@@ -3,7 +3,7 @@ university_analytics:
   outputs:
     dev:
       type: duckdb
-      path: "../../data/university_lakehouse.duckdb"
+      path: "{{ env_var('DUCKDB_PATH', '../../data/university_lakehouse.duckdb') }}"
       threads: 4
     lint:
       type: duckdb

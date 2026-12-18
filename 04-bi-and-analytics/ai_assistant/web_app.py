@@ -329,7 +329,7 @@ HTML_PAGE = """<!doctype html>
     <div class="history-list" id="historyList"></div>
     <div class="side-footer">
       Sandbox · Local Ollama<br/>
-      Level 3/4 PII &amp; FERPA blocked
+      L3/L4 PII &amp; FERPA blocked
     </div>
   </aside>
 

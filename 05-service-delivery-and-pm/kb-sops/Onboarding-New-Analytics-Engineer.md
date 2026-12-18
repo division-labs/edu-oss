@@ -21,4 +21,4 @@
 
 - [ ] Serve as primary P3 intake triage rotation owner (within WIP limit of 2)
 - [ ] Co-lead one statutory compliance dry run (IPEDS, ACTS, or State SLDS edit-check)
-- [ ] Author one Wiki.js runbook update or ADR
+- [ ] Author one Zensical Data Cookbook runbook update or ADR

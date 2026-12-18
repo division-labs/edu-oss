@@ -23,8 +23,14 @@ SRC_DUCKDB = REPO_ROOT / "data" / "university_lakehouse.duckdb"
 BI_DUCKDB = REPO_ROOT / "data" / "university_lakehouse_bi.duckdb"
 DBT_ANALYTICS_DIR = REPO_ROOT / "02-elt-and-orchestration" / "university_analytics"
 DBT_MANIFEST = DBT_ANALYTICS_DIR / "target" / "manifest.json"
+DASHBOARD_SPEC_PATH = Path(__file__).resolve().parent / "institutional_analytics_dashboard.json"
 BI_ALLOWED_SENSITIVITY = frozenset({"L1_Public", "L2_Internal"})
 BI_SCHEMAS = ("main_gold", "main_semantic")
+
+
+def load_dashboard_spec(spec_path: Path = DASHBOARD_SPEC_PATH) -> dict[str, object]:
+    """Load the declarative Certified Dashboard, RBAC, and RLS specification."""
+    return dict(json.loads(spec_path.read_text(encoding="utf-8")))
 
 
 def get_bi_eligible_models(
@@ -359,6 +365,8 @@ def main() -> None:
         "mart_net_tuition_aid": client.ensure_dataset(db_id, "main_gold", "mart_net_tuition_aid"),
         "mart_cds_enrollment_admissions": client.ensure_dataset(db_id, "main_gold", "mart_cds_enrollment_admissions"),
         "mart_ipeds_fall_enrollment_gr": client.ensure_dataset(db_id, "main_gold", "mart_ipeds_fall_enrollment_gr"),
+        "mart_ipeds_ef_key_value_upload": client.ensure_dataset(db_id, "main_gold", "mart_ipeds_ef_key_value_upload"),
+        "dim_academic_calendar": client.ensure_dataset(db_id, "main_gold", "dim_academic_calendar"),
     }
 
     census_eq = _census_filter()
@@ -1109,6 +1117,23 @@ def main() -> None:
                 "ORDER BY term_code DESC, student_campus_code;"
             ),
             "Official 10th-day census control totals for reconciliation against IPEDS / state reporting. Frappe KB: http://127.0.0.1:8089/helpdesk/kb | OpenMetadata: http://127.0.0.1:8585/",
+        ),
+        (
+            "IPEDS EF1 Key-Value Statutory Upload",
+            "main_gold",
+            (
+                "SELECT unitid,\n"
+                "       survsect,\n"
+                "       part,\n"
+                "       term_code,\n"
+                "       line_code,\n"
+                "       ipeds_var_name,\n"
+                "       var_value,\n"
+                "       kv_record\n"
+                "FROM main_gold.mart_ipeds_ef_key_value_upload\n"
+                "ORDER BY term_code DESC, line_code, ipeds_var_name;"
+            ),
+            "NCES IPEDS Data Collection System (DCS) EF1 key-value upload strings ready for statutory submission. Zensical Cookbook SOP-01: http://127.0.0.1:3080/runbooks/sop-01-ipeds-fall-enrollment/ | OpenMetadata: http://127.0.0.1:8585/",
         ),
     ]
     for sq_label, sq_schema, sq_sql, sq_desc in saved_queries:

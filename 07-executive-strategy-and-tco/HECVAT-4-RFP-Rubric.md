@@ -1,7 +1,7 @@
 # 15-Point HECVAT 4 Vendor Assessment & RFP Rubric
 
 - **Reference Standard:** EDUCAUSE Higher Education Community Vendor Assessment Toolkit (HECVAT 4, 2025)
-- **Status:** Complete (Phase 7)
+- **Status:** Reference Evaluation Template (Phase 7 — Populate Vendor Evidence, Reviewers & Sign-Off Dates per Procurement)
 
 | # | Evaluation Criterion | HECVAT 4 Domain | Weight | Pass / Disqualifier Threshold |
 | :---: | :--- | :--- | :---: | :--- |

@@ -10,14 +10,27 @@ DASHBOARD_PATH = REPO_ROOT / "04-bi-and-analytics/superset/institutional_analyti
 
 
 def test_dashboard_uses_only_semantic_and_gold_datasets() -> None:
+    import runpy
+
     dash = json.loads(DASHBOARD_PATH.read_text())
     assert dash["certification_badge"] == "Institutionally Certified"
+    assert dash["slug"] == "eduoss-executive-command-center"
     assert "snapshot_type = 'census'" in dash["snapshot_watermark"]
+    assert len(dash["tabs"]) == 5
 
     for tab in dash["tabs"]:
         for ds in tab["datasets"]:
             assert ds.startswith(("main_semantic.", "main_gold.")), f"Disallowed dataset {ds}"
             assert not ds.endswith("_vw"), f"Live OLTP view {ds} disallowed in Superset"
+        for chart in tab["charts"]:
+            assert "source" not in chart, f"Invalid raw source reference in chart: {chart}"
+
+    boot_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py"))
+    assert boot_mod["load_dashboard_spec"]() == dash
+    eligible = boot_mod["get_bi_eligible_models"]()
+    assert ("main_gold", "mart_acts_cohort_extract") not in eligible
+    assert ("main_gold", "fct_survey_frame") not in eligible
+    assert ("main_gold", "fct_survey_responses") not in eligible
 
 
 def test_dashboard_enforces_ferpa_suppression_rls_and_accessibility() -> None:
@@ -26,11 +39,14 @@ def test_dashboard_enforces_ferpa_suppression_rls_and_accessibility() -> None:
     assert "Okabe-Ito" in dash["color_palette"]["name"]
     assert "provost_user" in dash["rls_roles"]
     assert "dean_eng_user" in dash["rls_roles"]
+    assert "dean_arts_user" in dash["rls_roles"]
+    assert len(dash["rls_rules"]) == 4
 
     ret_tab = next(t for t in dash["tabs"] if t["id"] == "tab_retention_equity")
     metrics = ret_tab["charts"][0]["metrics"]
     assert "cohort_n_suppressed" in metrics
-    assert "suppression_status" in metrics
+    assert "retention_rate_pct" in metrics
+    assert "suppression_status" in ret_tab["charts"][1]["metrics"]
 
 
 def test_ai_assistant_sensitivity_and_role_guardrails() -> None:
@@ -908,6 +924,9 @@ def test_bootstrap_scripts_skip_demo_data_in_production(tmp_path: Path, monkeypa
     class FakeFrappeClient:
         def __init__(self, *args: object) -> None:
             pass
+
+        def ensure_system_settings_and_light_theme(self) -> None:
+            calls.append("system_settings")
 
         def ensure_persona_users(self) -> list[str]:
             calls.append("ensure_persona_users")
