@@ -791,16 +791,12 @@ class FrappeClient:
         self._ensure_kanban_layout_script()
 
     def _ensure_kanban_layout_script(self) -> None:
-        """Fix header overlap, text overflow, avatar spacing, and hide unused '+ Add List' pane."""
-        cs_name = "EduOSS Kanban Layout Fix"
-        script_body = (
-            "frappe.listview_settings['HD Ticket'] = frappe.listview_settings['HD Ticket'] || {};\n"
-            "frappe.listview_settings['HD Ticket'].add_fields = ['priority', 'agent_group', 'ticket_type', 'raised_by'];\n"
-            "(function() {\n"
-            "  if (!document.getElementById('eduoss-kanban-fix')) {\n"
-            "    const st = document.createElement('style');\n"
-            "    st.id = 'eduoss-kanban-fix';\n"
-            "    st.textContent = '.kanban { padding-top: 48px !important; gap: 10px !important; overflow-x: auto; } "
+        """Fix Desk navbar-height offset on Form/List/Kanban, text overflow, and pill tags."""
+        css_text = (
+            ":root { --navbar-height: 0px !important; } "
+            ".page-head { top: 0px !important; } "
+            ".form-tabs-list { top: 60px !important; } "
+            ".kanban { padding-top: 10px !important; gap: 10px !important; overflow-x: auto; } "
             ".kanban .kanban-column:not(.add-new-column) { flex: 1 1 0 !important; min-width: 185px !important; max-width: none !important; margin-right: 0 !important; } "
             ".kanban .kanban-column.add-new-column { display: none !important; } "
             ".kanban-card { overflow: hidden !important; } "
@@ -823,22 +819,43 @@ class FrappeClient:
             ".kanban-card-doc .text-truncate:has(a[data-value=\"Low\"]) { background: #f0fdf4 !important; border-color: #bbf7d0 !important; color: #15803d !important; } "
             ".kanban-card-doc .text-truncate:has(a[data-value=\"Low\"]) a { color: #15803d !important; font-weight: 600 !important; } "
             ".kanban-card-doc .text-truncate span, .kanban-card-doc .text-truncate a { display: inline !important; color: inherit !important; font-size: 10.5px !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; } "
-            ".kanban-card .avatar-group.overlap .avatar { margin-left: 3px !important; }';\n"
-            "    document.head.appendChild(st);\n"
+            ".kanban-card .avatar-group.overlap .avatar { margin-left: 3px !important; }"
+        )
+        script_injector = (
+            "(function() {\n"
+            "  if (!document.querySelector('header .navbar')) {\n"
+            "    let st = document.getElementById('eduoss-kanban-fix');\n"
+            "    if (!st) {\n"
+            "      st = document.createElement('style');\n"
+            "      st.id = 'eduoss-kanban-fix';\n"
+            "      document.head.appendChild(st);\n"
+            "    }\n"
+            f"    st.textContent = {json.dumps(css_text)};\n"
             "  }\n"
             "})();\n"
         )
-        r = self.session.get(
-            f"{self.base_url}/api/resource/Client Script",
-            params={"filters": f'[["name","=","{cs_name}"]]'},
-            timeout=15,
+        list_script = (
+            "frappe.listview_settings['HD Ticket'] = frappe.listview_settings['HD Ticket'] || {};\n"
+            "frappe.listview_settings['HD Ticket'].add_fields = ['priority', 'agent_group', 'ticket_type', 'raised_by'];\n"
+            + script_injector
         )
-        r.raise_for_status()
-        payload = {"dt": "HD Ticket", "view": "List", "enabled": 1, "script": script_body}
-        if r.json().get("data"):
-            self.session.put(f"{self.base_url}/api/resource/Client Script/{cs_name}", json=payload, timeout=15).raise_for_status()
-        else:
-            self.session.post(f"{self.base_url}/api/resource/Client Script", json={"name": cs_name, **payload}, timeout=15).raise_for_status()
+        form_script = "frappe.ui.form.on('HD Ticket', { refresh() { " + script_injector.replace("\n", " ") + " } });\n" + script_injector
+
+        for cs_name, view_type, body in (
+            ("EduOSS Kanban Layout Fix", "List", list_script),
+            ("EduOSS Form Header Fix", "Form", form_script),
+        ):
+            r = self.session.get(
+                f"{self.base_url}/api/resource/Client Script",
+                params={"filters": f'[["name","=","{cs_name}"]]'},
+                timeout=15,
+            )
+            r.raise_for_status()
+            payload = {"dt": "HD Ticket", "view": view_type, "enabled": 1, "script": body}
+            if r.json().get("data"):
+                self.session.put(f"{self.base_url}/api/resource/Client Script/{cs_name}", json=payload, timeout=15).raise_for_status()
+            else:
+                self.session.post(f"{self.base_url}/api/resource/Client Script", json={"name": cs_name, **payload}, timeout=15).raise_for_status()
 
 
 def _fetch_superset_saved_query_urls() -> dict[str, str]:
