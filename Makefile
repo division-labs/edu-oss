@@ -4,7 +4,7 @@ PYTHON ?= python3
 VENV_BIN ?= .venv/bin
 EDGE_BIN ?= /Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge
 
-.PHONY: help bootstrap quickstart quickstart-full start start-core prod-up validate-env compliance-audit stop down reset eduai dagster phase1-up phase1-down minio-init init-campus bronze-contract-check seed-ci seed-full dbt-build lint test smoke-test live-e2e pdf clean
+.PHONY: help bootstrap quickstart quickstart-full start start-core prod-up validate-env compliance-audit restore-drill stop down reset eduai dagster phase1-up phase1-down minio-init init-campus bronze-contract-check seed-ci seed-full dbt-build lint test smoke-test live-e2e pdf clean
 
 help: ## Show available edu-oss starter commands
 	@awk 'BEGIN {FS = ":.*##"; printf "\n\033[1medu-oss — Higher-Education Data & Analytics Stack Commands\033[0m\n\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2} END {print ""}' $(MAKEFILE_LIST)
@@ -30,6 +30,9 @@ validate-env: ## Validate .env secrets and OIDC preflight via pydantic
 
 compliance-audit: ## Generate quarterly FERPA, pg_roles/pgaudit, Sandbox & EduAI compliance report
 	$(VENV_BIN)/python scripts/compliance_audit_report.py
+
+restore-drill: ## Execute non-destructive backup restore drill into temp volumes & log RPO/RTO
+	./scripts/restore_drill.sh
 
 eduai: ## Start EduAI local sensitivity-gated chat UI on http://127.0.0.1:8502
 	$(VENV_BIN)/python 04-bi-and-analytics/ai_assistant/web_app.py
@@ -64,8 +67,8 @@ reset: ## Factory reset: stop all services, delete Compose volumes, DuckDB data/
 	rm -rf data/*.duckdb data/*.duckdb.wal data/exports logs .dagster
 	@echo "Factory reset complete (volumes, DuckDB snapshots, exports, and logs cleared)."
 
-minio-init: ## Create lakehouse-bronze, lakehouse-silver, and lakehouse-gold buckets (with versioning) in MinIO
-	$(VENV_BIN)/python -c 'import os; from dotenv import load_dotenv; from minio import Minio; from minio.versioningconfig import VersioningConfig, ENABLED; load_dotenv(); c = Minio(os.getenv("MINIO_ENDPOINT", "http://localhost:9000").replace("http://", "").replace("https://", ""), access_key=os.getenv("MINIO_ROOT_USER", "minioadmin"), secret_key=os.getenv("MINIO_ROOT_PASSWORD", "change_me_local_minio"), secure=False); [c.make_bucket(b) for b in [os.getenv("MINIO_BUCKET_BRONZE", "lakehouse-bronze"), os.getenv("MINIO_BUCKET_SILVER", "lakehouse-silver"), os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold")] if not c.bucket_exists(b)]; c.set_bucket_versioning(os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold"), VersioningConfig(ENABLED))'
+minio-init: ## Create lakehouse-bronze, lakehouse-silver, lakehouse-gold, and lakehouse-backups (versioned) in MinIO
+	$(VENV_BIN)/python -c 'import os; from dotenv import load_dotenv; from minio import Minio; from minio.versioningconfig import VersioningConfig, ENABLED; load_dotenv(); c = Minio(os.getenv("MINIO_ENDPOINT", "http://localhost:9000").replace("http://", "").replace("https://", ""), access_key=os.getenv("MINIO_ROOT_USER", "minioadmin"), secret_key=os.getenv("MINIO_ROOT_PASSWORD", "change_me_local_minio"), secure=False); [c.make_bucket(b) for b in [os.getenv("MINIO_BUCKET_BRONZE", "lakehouse-bronze"), os.getenv("MINIO_BUCKET_SILVER", "lakehouse-silver"), os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold"), os.getenv("MINIO_BUCKET_BACKUP", "lakehouse-backups")] if not c.bucket_exists(b)]; c.set_bucket_versioning(os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold"), VersioningConfig(ENABLED)); c.set_bucket_versioning(os.getenv("MINIO_BUCKET_BACKUP", "lakehouse-backups"), VersioningConfig(ENABLED))'
 
 init-campus: ## Interactive/CLI Progressive Tier 1-3 campus onboarding & seed crosswalk wizard
 	$(VENV_BIN)/python scripts/init_campus.py

@@ -490,6 +490,49 @@ def test_compliance_audit_report_summarizes_blocked_pii_and_bi_perimeter(tmp_pat
     assert "Quarterly FERPA & Security Compliance Audit" in md_path.read_text(encoding="utf-8")
 
 
+def test_prod_compose_volume_backup_and_restore_drill_dry_run(tmp_path: Path) -> None:
+    import subprocess
+
+    import yaml
+
+    compose = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
+    services = compose["services"]
+
+    # 1. Stateful DB & Dagster containers must stop cleanly during volume backup
+    for stateful in ("sis-postgres", "frappe-mariadb", "openmetadata-mysql", "dagster-webserver", "dagster-daemon"):
+        labels = services[stateful].get("labels", [])
+        assert "docker-volume-backup.stop-during-backup=true" in labels, (
+            f"{stateful} missing stop-during-backup label"
+        )
+
+    backup_svc = services["volume-backup"]
+    assert "@sha256:" in backup_svc["image"], "volume-backup must use an immutable SHA256 digest"
+    assert not backup_svc.get("ports"), "volume-backup must bind zero host ports"
+    env = backup_svc["environment"]
+    assert env["AWS_ENDPOINT"] == "minio:9000"
+    assert env["AWS_ENDPOINT_PROTO"] == "http"
+    assert env["AWS_S3_BUCKET_LOOKUP"] == "path"
+    assert "lakehouse-backups" in env["AWS_S3_BUCKET_NAME"]
+    assert "GPG_PASSPHRASE" in env
+    assert all(str(v).endswith(":ro") for v in backup_svc["volumes"])
+
+    # 2. Restore drill script passes bash syntax check & emits structured dry-run RPO/RTO report
+    drill_script = REPO_ROOT / "scripts/restore_drill.sh"
+    assert subprocess.run(["bash", "-n", str(drill_script)], check=False).returncode == 0
+    report_out = tmp_path / "restore_drill_report.json"
+    proc = subprocess.run(
+        ["bash", str(drill_script), "--dry-run", "--report", str(report_out)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(report_out.read_text(encoding="utf-8"))
+    assert report["dry_run"] is True
+    assert report["bucket"] == "lakehouse-backups"
+    assert report["passed"] is True
+
+
 def test_start_stack_preflight_compose_resume_and_pid_tracking(tmp_path: Path, monkeypatch: object) -> None:
     import runpy
     from types import SimpleNamespace
