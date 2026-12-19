@@ -5,6 +5,7 @@ import json
 import os
 import runpy
 import sys
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -62,7 +63,8 @@ def sis_and_external_bronze(context: AssetExecutionContext) -> str:
 @dbt_assets(manifest=dbt_project.manifest_path)
 def university_analytics_dbt_assets(
     context: AssetExecutionContext, dbt: DbtCliResource
-) -> object:
+) -> Iterator[object]:
+    """Stream dbt Core asset materializations after validating the Bronze schema contract gate."""
     from ingestion.bronze_contract_gate import validate_bronze_schema_contract
     from ingestion.connectors.router import build_dbt_cli_args, load_connector_config
 
@@ -81,11 +83,10 @@ def university_analytics_dbt_assets(
     deps=[university_analytics_dbt_assets],
 )
 def gold_marts_to_minio_parquet(context: AssetExecutionContext) -> str:
-    """Export Gold marts from DuckDB to MinIO lakehouse-gold as Zstd Parquet."""
+    """Export Gold marts from DuckDB to MinIO lakehouse-gold as Zstd Parquet via Arrow zero-copy."""
     import io
     import sys
 
-    import pyarrow as pa
     import pyarrow.parquet as pq
 
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
@@ -107,10 +108,7 @@ def gold_marts_to_minio_parquet(context: AssetExecutionContext) -> str:
     con = duckdb.connect(str(duckdb_path), read_only=True)
     try:
         for mart in marts:
-            rel = con.execute(f"SELECT * FROM main_gold.{mart};")
-            cols = [d[0] for d in rel.description]
-            rows = rel.fetchall()
-            table = pa.table({c: [r[i] for r in rows] for i, c in enumerate(cols)})
+            table = con.sql(f"SELECT * FROM main_gold.{mart}").to_arrow_table()
             buf = io.BytesIO()
             pq.write_table(table, buf, compression="zstd")
             data = buf.getvalue()
@@ -122,7 +120,7 @@ def gold_marts_to_minio_parquet(context: AssetExecutionContext) -> str:
                 length=len(data),
                 content_type="application/octet-stream",
             )
-            context.log.info(f"Exported main_gold.{mart} ({len(rows)} rows) -> s3://{bucket}/marts/{mart}.parquet")
+            context.log.info(f"Exported main_gold.{mart} ({table.num_rows} rows) -> s3://{bucket}/marts/{mart}.parquet")
     finally:
         con.close()
     return "gold_exported"
@@ -437,9 +435,10 @@ def frappe_quarantine_triage_sensor() -> SkipReason:
             ("main_quarantine.quarantine_orphan_aid", "UNMAPPED_FUND_CODE"),
         ):
             try:
-                cnt = con.execute(f"SELECT COUNT(*) FROM {tbl};").fetchone()[0]
-                if cnt and cnt > 0:
-                    findings.append((code, int(cnt)))
+                row = con.execute(f"SELECT COUNT(*) FROM {tbl};").fetchone()
+                cnt = int(row[0]) if row else 0
+                if cnt > 0:
+                    findings.append((code, cnt))
             except duckdb.Error:
                 continue
     finally:

@@ -467,3 +467,57 @@ def test_purge_synthetic_data_wipes_artifacts_and_stamps_campus_marker(tmp_path:
     )
     assert res2["duckdb_removed"] == []
     assert (data_dir / ".campus_initialized").exists()
+
+
+def test_gold_marts_to_minio_parquet_uses_arrow_zero_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import io
+
+    import pyarrow.parquet as pq
+    from dagster import build_asset_context
+
+    db_path = tmp_path / "lakehouse.duckdb"
+    con = duckdb.connect(str(db_path))
+    con.execute("CREATE SCHEMA main_gold")
+    for mart in (
+        "dim_academic_calendar",
+        "mart_census_control_totals",
+        "mart_ipeds_retention",
+        "mart_course_bottlenecks",
+        "mart_net_tuition_aid",
+    ):
+        con.execute(f"CREATE TABLE main_gold.{mart} AS SELECT '20253' AS term_code, 42 AS headcount")
+    con.close()
+
+    stored: dict[str, bytes] = {}
+
+    class _FakeMinio:
+        def bucket_exists(self, _bucket: str) -> bool:
+            return True
+
+        def make_bucket(self, _bucket: str) -> None:
+            return None
+
+        def put_object(self, _bucket: str, obj_name: str, data: io.BytesIO, length: int, **_kw: object) -> None:
+            raw = data.read()
+            assert len(raw) == length
+            stored[obj_name] = raw
+
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    import runtime_secrets
+
+    monkeypatch.setattr(runtime_secrets, "get_minio_client", lambda account_role="admin": _FakeMinio())
+    monkeypatch.setenv("DUCKDB_PATH", str(db_path))
+
+    defs_mod = runpy.run_path(str(REPO_ROOT / "02-elt-and-orchestration" / "orchestration" / "definitions.py"))
+    assert "to_arrow_table()" in (
+        REPO_ROOT / "02-elt-and-orchestration" / "orchestration" / "definitions.py"
+    ).read_text(encoding="utf-8")
+
+    ctx = build_asset_context()
+    res = defs_mod["gold_marts_to_minio_parquet"](ctx)
+    assert res == "gold_exported"
+    assert len(stored) == 5
+    tbl = pq.read_table(io.BytesIO(stored["marts/mart_census_control_totals.parquet"]))
+    assert tbl.to_pydict() == {"term_code": ["20253"], "headcount": [42]}

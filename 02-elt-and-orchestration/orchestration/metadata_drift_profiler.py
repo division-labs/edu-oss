@@ -79,9 +79,12 @@ def profile_gold_and_semantic_drift(
 
             # 1. Column-level missingness check (100% NULL columns)
             for cname, dtype in cols:
-                total_n, null_n = con.execute(
+                counts_row = con.execute(
                     f"SELECT COUNT(*), COUNT(*) - COUNT({cname}) FROM {fq_name}"
                 ).fetchone()
+                if counts_row is None:
+                    continue
+                total_n, null_n = counts_row
                 if total_n > 0 and null_n == total_n:
                     findings.append(
                         {

@@ -397,7 +397,7 @@ def run_live_stage_check(stage: str, cleanup: bool = True) -> dict[str, object]:
     esc_resp = requests.post(
         f"{EDUAI_URL}/api/escalate",
         headers={"X-Eduoss-Role": str(payloads["role"])},
-        json={"question": payloads["question"], "sql": payloads["sql"]},
+        json={"question": str(payloads["question"]), "sql": str(payloads["sql"])},
         timeout=20,
     )
     esc_resp.raise_for_status()
