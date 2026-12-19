@@ -16,6 +16,16 @@ from pathlib import Path
 from dotenv import dotenv_values
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.provision_schema import (
+    check_secret_refs_present,
+    load_provision_config,
+    provision_to_env_overrides,
+    write_campuses_seed,
+)
+
 SEEDS_DIR = REPO_ROOT / "02-elt-and-orchestration" / "university_analytics" / "seeds"
 CHECKLIST_PATH = REPO_ROOT / "data" / "exports" / "campus_onboarding_checklist.json"
 
@@ -145,6 +155,7 @@ def write_campus_env_settings(
     source_erp: str,
     ingestion_target: str,
     ingestion_tier: int,
+    extra_updates: dict[str, str] | None = None,
 ) -> None:
     r"""Idempotently set non-secret campus routing variables in `.env`."""
     updates = {
@@ -153,6 +164,8 @@ def write_campus_env_settings(
         "INGESTION_TARGET": ingestion_target,
         "INGESTION_TIER": str(ingestion_tier),
     }
+    if extra_updates:
+        updates.update(extra_updates)
     lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
     seen: set[str] = set()
     out_lines: list[str] = []
@@ -179,6 +192,8 @@ def generate_onboarding_checklist(
     unitid: str,
     seeds_dir: Path = SEEDS_DIR,
     out_path: Path = CHECKLIST_PATH,
+    campuses: list[dict[str, object]] | None = None,
+    systems: list[dict[str, object]] | None = None,
 ) -> Path:
     r"""Validate seeds and emit the Progressive Tier 1-3 campus onboarding checklist JSON."""
     seed_errors = validate_seeds(seeds_dir=seeds_dir)
@@ -196,6 +211,8 @@ def generate_onboarding_checklist(
         "ingestion_target": ingestion_target,
         "ingestion_tier": ingestion_tier,
         "ipeds_unitid": unitid,
+        "campuses": campuses or [],
+        "systems": systems or [],
         "customizable_seeds": active_custom_seeds,
         "statutory_standard_seeds": STATUTORY_STANDARD_SEEDS,
         "unlocked_deliverables": TIER_UNLOCKS[ingestion_tier],
@@ -418,10 +435,11 @@ def purge_synthetic_data(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Configure Progressive Tier 1-3 campus onboarding & seeds.")
-    parser.add_argument("--erp", choices=CAMPUS_ERPS, default="banner")
-    parser.add_argument("--target", choices=INGESTION_TARGETS, default="lakehouse")
-    parser.add_argument("--tier", type=int, choices=(1, 2, 3), default=1)
-    parser.add_argument("--unitid", default="100001")
+    parser.add_argument("--config", type=Path, default=None, help="Path to declarative eduoss.provision.json")
+    parser.add_argument("--erp", choices=CAMPUS_ERPS, default=None)
+    parser.add_argument("--target", choices=INGESTION_TARGETS, default=None)
+    parser.add_argument("--tier", type=int, choices=(1, 2, 3), default=None)
+    parser.add_argument("--unitid", default=None)
     parser.add_argument("--opeid", default=None)
     parser.add_argument("--institution-code", default=None)
     parser.add_argument("--campus-name", default=None)
@@ -440,14 +458,68 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(summary, indent=2))
         return 0
 
-    erp = args.erp
-    target = args.target
-    tier = args.tier
-    unitid = args.unitid
+    erp = args.erp or "banner"
+    target = args.target or "lakehouse"
+    tier = args.tier if args.tier is not None else 1
+    unitid = args.unitid or "100001"
     update_unitid = args.update_unitid
     write_env = args.write_env
+    extra_env_updates: dict[str, str] = {}
+    campuses_summary: list[dict[str, object]] = []
+    systems_summary: list[dict[str, object]] = []
 
-    if not args.non_interactive and sys.stdin.isatty():
+    if args.config is not None:
+        prov_cfg = load_provision_config(args.config)
+        prov_env = provision_to_env_overrides(prov_cfg)
+        if args.erp is None and prov_env.get("SOURCE_ERP") in CAMPUS_ERPS:
+            erp = prov_env["SOURCE_ERP"]
+        if args.target is None and prov_env.get("INGESTION_TARGET") in INGESTION_TARGETS:
+            target = prov_env["INGESTION_TARGET"]
+        if args.tier is None and prov_env.get("INGESTION_TIER") in {"1", "2", "3"}:
+            tier = int(prov_env["INGESTION_TIER"])
+        if prov_cfg.campuses:
+            if not args.dry_run:
+                write_campuses_seed(prov_cfg.campuses, args.seeds_dir)
+            if args.unitid is None:
+                primary = next((c for c in prov_cfg.campuses if c.is_main_campus), prov_cfg.campuses[0])
+                unitid = primary.ipeds_unitid
+            campuses_summary = [c.model_dump() for c in prov_cfg.campuses]
+        systems_summary = [s.model_dump() for s in prov_cfg.systems]
+        for key in (
+            "EDUOSS_PEAK_BLACKOUT_WINDOWS",
+            "EDUOSS_DUCKDB_MEM_LIMIT",
+            "EDUOSS_DUCKDB_THREADS",
+            "EDUOSS_DLT_WORKERS",
+            "OIDC_ISSUER_URL",
+            "OIDC_CLIENT_ID",
+            "EDUOSS_ROUTING_MODE",
+            "BACKUP_CRON_EXPRESSION",
+            "BACKUP_RETENTION_DAYS",
+            "EDUOSS_LOG_FORMAT",
+            "EDUOSS_LOG_LEVEL",
+            "OM_STRICT_SYNC",
+        ):
+            if key in prov_env:
+                extra_env_updates[key] = prov_env[key]
+        if args.dry_run:
+            merged_check = {**{k: v for k, v in dotenv_values(args.env_path).items() if k and v is not None}, **os.environ}
+            plan = {
+                "dry_run": True,
+                "mode": prov_cfg.mode,
+                "source_mode": prov_cfg.source_mode,
+                "erp": erp,
+                "target": target,
+                "tier": tier,
+                "unitid": unitid,
+                "campuses_count": len(prov_cfg.campuses),
+                "systems_count": len(prov_cfg.systems),
+                "missing_secret_refs": check_secret_refs_present(prov_cfg, merged_check),
+                "env_updates": {"SOURCE_MODE": "campus", "SOURCE_ERP": erp, "INGESTION_TARGET": target, "INGESTION_TIER": str(tier), **extra_env_updates},
+            }
+            print(json.dumps(plan, indent=2))
+            return 0
+
+    if args.config is None and not args.non_interactive and sys.stdin.isatty():
         erp_in = input(f"Campus ERP ({'/'.join(CAMPUS_ERPS)}) [{erp}]: ").strip().lower()
         if erp_in in CAMPUS_ERPS:
             erp = erp_in
@@ -474,7 +546,7 @@ def main(argv: list[str] | None = None) -> int:
             opeid=args.opeid,
         )
     if write_env:
-        write_campus_env_settings(args.env_path, erp, target, tier)
+        write_campus_env_settings(args.env_path, erp, target, tier, extra_updates=extra_env_updates)
 
     out = generate_onboarding_checklist(
         source_erp=erp,
@@ -483,6 +555,8 @@ def main(argv: list[str] | None = None) -> int:
         unitid=unitid,
         seeds_dir=args.seeds_dir,
         out_path=args.checklist_out,
+        campuses=campuses_summary,
+        systems=systems_summary,
     )
     print(f"Campus onboarding checklist written to {out}")
     for item in TIER_UNLOCKS[tier]:

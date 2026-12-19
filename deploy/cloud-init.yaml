@@ -44,6 +44,7 @@ write_files:
       EDUOSS_IMAGE_REGISTRY=ghcr.io/division-labs
       EDUOSS_IMAGE_TAG=0.3.0
       EDUOSS_SEED_SCALE=full
+      EDUOSS_PROVISION_CONFIG=
 
   - path: /opt/eduoss/bin/bootstrap-vm.sh
     permissions: "0750"
@@ -214,21 +215,25 @@ write_files:
       fi
 
       # 6. Validate environment, pull pre-built GHCR images, and boot demo stack
-      make validate-env
-      docker compose -f deploy/docker-compose.prod.yml --profile demo-auth pull || true
-      docker compose -f deploy/docker-compose.prod.yml --profile demo-auth up -d
+      if [[ -n "${EDUOSS_PROVISION_CONFIG:-}" && -f "${EDUOSS_PROVISION_CONFIG}" ]]; then
+        .venv/bin/python scripts/demo_stack.py up --config "$EDUOSS_PROVISION_CONFIG" --scale "$EDUOSS_SEED_SCALE" --no-open --no-build
+      else
+        make validate-env
+        docker compose -f deploy/docker-compose.prod.yml --profile demo-auth pull || true
+        docker compose -f deploy/docker-compose.prod.yml --profile demo-auth up -d
 
-      # 7. Seed synthetic dataset if lakehouse DuckDB does not exist yet
-      if [[ ! -f "$EDUOSS_DIR/data/university_lakehouse.duckdb" ]]; then
-        if [[ "$EDUOSS_SEED_SCALE" == "ci" ]]; then
-          make seed-ci
-        else
-          make seed-full
+        # 7. Seed synthetic dataset if lakehouse DuckDB does not exist yet
+        if [[ ! -f "$EDUOSS_DIR/data/university_lakehouse.duckdb" ]]; then
+          if [[ "$EDUOSS_SEED_SCALE" == "ci" ]]; then
+            make seed-ci
+          else
+            make seed-full
+          fi
+          .venv/bin/python 02-elt-and-orchestration/ingestion/dlt_sis_bronze.py
+          .venv/bin/python 02-elt-and-orchestration/ingestion/dlt_external_sources.py
+          make dbt-build
+          .venv/bin/python 04-bi-and-analytics/superset/bootstrap_superset.py --snapshot-only
         fi
-        .venv/bin/python 02-elt-and-orchestration/ingestion/dlt_sis_bronze.py
-        .venv/bin/python 02-elt-and-orchestration/ingestion/dlt_external_sources.py
-        make dbt-build
-        .venv/bin/python 04-bi-and-analytics/superset/bootstrap_superset.py --snapshot-only
       fi
 
       # 8. Final operator preflight verification

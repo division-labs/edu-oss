@@ -1,0 +1,362 @@
+r"""Declarative Pydantic JSON provisioning schema for edu-oss demo & multi-campus deployments (#117)."""
+
+from __future__ import annotations
+
+import csv
+import json
+import os
+import re
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+ProfileName = Literal["demo-auth", "admin", "ide", "ml", "gpu"]
+SystemRole = Literal["sis_erp", "lms", "crm", "aid", "clearinghouse", "finance_gl", "advancement"]
+AuthMode = Literal["none", "env_secret", "docker_secret_file", "oauth2_client_credentials", "sftp_key"]
+_SECRET_REF_RE = re.compile(r"^[A-Z][A-Z0-9_]{2,}$|^/run/secrets/[A-Za-z0-9._-]+$")
+
+
+def _validate_secret_ref(val: str) -> str:
+    cleaned = val.strip()
+    if not cleaned:
+        return ""
+    if not _SECRET_REF_RE.fullmatch(cleaned):
+        raise ValueError(
+            f"secret_ref {val!r} must be an uppercase env var name (e.g. 'BANNER_DB_PASSWORD') "
+            "or '/run/secrets/<name>' path, never a plaintext credential or DSN."
+        )
+    return cleaned
+
+
+class RuntimeSizingConfig(BaseModel):
+    r"""Hardware & runtime sizing parameters for Docker VM, dlt/DuckDB, and Ollama."""
+
+    cpu: int = Field(default=4, ge=2, le=128)
+    memory_gb: float = Field(default=12.0, ge=2.0, le=1024.0)
+    duckdb_memory_limit: str | None = Field(default=None)
+    duckdb_threads: int = Field(default=2, ge=1, le=32)
+    dlt_workers: int = Field(default=1, ge=1, le=8)
+    seed_scale: Literal["ci", "full"] = "full"
+    profiles: list[ProfileName] = Field(default_factory=lambda: ["demo-auth", "admin", "ide"])
+    pull_policy: Literal["missing", "always", "never"] = "missing"
+    ollama_host: str = "http://host.docker.internal:11434"
+    ollama_model: str = "gemma4:26b"
+
+    @field_validator("duckdb_memory_limit")
+    @classmethod
+    def _validate_mem_limit(cls, val: str | None) -> str | None:
+        if val is None:
+            return None
+        cleaned = val.strip().upper()
+        if not re.fullmatch(r"\d+(MB|GB|MIB|GIB)", cleaned):
+            raise ValueError(f"Invalid duckdb_memory_limit {val!r}; expected e.g. '1200MB' or '2GB'.")
+        return cleaned
+
+
+class CampusEntry(BaseModel):
+    r"""Institutional campus entry synchronized to `seed_campuses.csv`."""
+
+    campus_code: str = Field(pattern=r"^[A-Z0-9_]+$")
+    campus_name: str = Field(min_length=1)
+    institution_code: str = Field(default="INST_01", pattern=r"^[A-Z0-9_]+$")
+    ipeds_unitid: str = Field(pattern=r"^\d{6}$")
+    opeid: str = Field(pattern=r"^\d{8}$")
+    state_campus_code: str = Field(default="ST01", min_length=1)
+    is_main_campus: bool = False
+    is_online_campus: bool = False
+    is_active: bool = True
+
+
+class SystemConnectorSpec(BaseModel):
+    """Declarative upstream campus system connector entry (references secret names, never plaintext)."""
+
+    system_id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")
+    system_role: SystemRole
+    vendor: str = Field(min_length=1)
+    ingestion_target: Literal["lakehouse", "postgres_ods"] = "lakehouse"
+    ingestion_tier: Literal[1, 2, 3] = 3
+    host_or_url: str = ""
+    auth_mode: AuthMode = "env_secret"
+    secret_ref: str = ""
+    blackout_windows: list[str] = Field(default_factory=list)
+    enabled: bool = True
+
+    @field_validator("secret_ref")
+    @classmethod
+    def _reject_plaintext_secrets(cls, val: str) -> str:
+        return _validate_secret_ref(val)
+
+
+class IdentityConfig(BaseModel):
+    """OIDC / SSO identity provider and RBAC group mapping configuration."""
+
+    issuer_url: str = ""
+    client_id: str = "eduoss-portal"
+    client_secret_ref: str = "OIDC_CLIENT_SECRET"
+    cookie_secret_ref: str = "OAUTH2_PROXY_COOKIE_SECRET"
+    group_claim: str = "groups"
+    role_mappings: dict[Literal["admin", "ir_analyst", "provost", "dean_eng"], list[str]] = Field(
+        default_factory=lambda: {
+            "admin": ["eduoss-admin"],
+            "ir_analyst": ["eduoss-ir-analyst"],
+            "provost": ["eduoss-provost"],
+            "dean_eng": ["eduoss-dean-eng"],
+        }
+    )
+
+    @field_validator("client_secret_ref", "cookie_secret_ref")
+    @classmethod
+    def _validate_refs(cls, val: str) -> str:
+        return _validate_secret_ref(val)
+
+
+class BackupStorageConfig(BaseModel):
+    """Object storage, backup cadence, and GPG encryption retention settings."""
+
+    cron_expression: str = "0 2 * * *"
+    retention_days: int = Field(default=14, ge=1, le=3650)
+    gpg_passphrase_secret_ref: str = "BACKUP_GPG_PASSPHRASE"
+    s3_endpoint: str = "http://minio:9000"
+    bucket_bronze: str = "lakehouse-bronze"
+    bucket_silver: str = "lakehouse-silver"
+    bucket_gold: str = "lakehouse-gold"
+    bucket_backup: str = "lakehouse-backups"
+
+    @field_validator("gpg_passphrase_secret_ref")
+    @classmethod
+    def _validate_gpg_ref(cls, val: str) -> str:
+        return _validate_secret_ref(val)
+
+
+class NetworkRoutingConfig(BaseModel):
+    """Ingress routing style, trusted proxies, custom CA bundle, and outbound proxy settings."""
+
+    routing_mode: Literal["path", "subdomain"] = "path"
+    trusted_proxies: list[str] = Field(
+        default_factory=lambda: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.1/32"]
+    )
+    custom_ca_bundle_path: str = ""
+    http_proxy: str = ""
+    https_proxy: str = ""
+    no_proxy: str = "localhost,127.0.0.1,sis-postgres,minio,openmetadata-server,superset,frappe-frontend"
+
+
+class ObservabilityConfig(BaseModel):
+    """Structured logging, alerting webhook reference, and governance sync strictness."""
+
+    log_format: Literal["json", "text"] = "json"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    alert_webhook_secret_ref: str = ""
+    openmetadata_strict_sync: bool = False
+
+    @field_validator("alert_webhook_secret_ref")
+    @classmethod
+    def _validate_webhook_ref(cls, val: str) -> str:
+        return _validate_secret_ref(val)
+
+
+class EduossProvisionConfig(BaseModel):
+    """Top-level declarative provisioning manifest (`eduoss.provision.json`)."""
+
+    schema_ref: str | None = Field(default=None, alias="$schema")
+    schema_version: Literal["1.0"] = "1.0"
+    mode: Literal["dev", "demo", "sandbox", "production"] = "demo"
+    source_mode: Literal["synthetic", "campus"] = "synthetic"
+    domain: str = Field(default="localhost", min_length=1)
+    tls_mode: str = Field(default="internal", min_length=1)
+    ingress_mode: Literal["caddy_internal", "caddy_acme", "tailscale"] = "caddy_internal"
+    acme_email: str = "admin@eduoss.local"
+    runtime: RuntimeSizingConfig = Field(default_factory=RuntimeSizingConfig)
+    identity: IdentityConfig = Field(default_factory=IdentityConfig)
+    backup: BackupStorageConfig = Field(default_factory=BackupStorageConfig)
+    network: NetworkRoutingConfig = Field(default_factory=NetworkRoutingConfig)
+    observability: ObservabilityConfig = Field(default_factory=ObservabilityConfig)
+    campuses: list[CampusEntry] = Field(default_factory=list)
+    systems: list[SystemConnectorSpec] = Field(default_factory=list)
+
+    model_config = {"populate_by_name": True}
+
+    @model_validator(mode="after")
+    def _validate_topology(self) -> EduossProvisionConfig:
+        if self.mode == "production" and "demo-auth" in self.runtime.profiles:
+            raise ValueError("mode='production' forbids 'demo-auth' in runtime.profiles.")
+        codes = [c.campus_code for c in self.campuses]
+        if len(codes) != len(set(codes)):
+            raise ValueError("campuses[].campus_code values must be unique.")
+        if sum(1 for c in self.campuses if c.is_main_campus) > 1:
+            raise ValueError("At most one campus may set is_main_campus=true.")
+        sys_ids = [s.system_id for s in self.systems]
+        if len(sys_ids) != len(set(sys_ids)):
+            raise ValueError("systems[].system_id values must be unique.")
+        if self.source_mode == "campus":
+            if not self.campuses:
+                raise ValueError("source_mode='campus' requires at least one entry in campuses[].")
+            active_sis = [s for s in self.systems if s.enabled and s.system_role == "sis_erp"]
+            if not active_sis:
+                raise ValueError("source_mode='campus' requires at least one enabled system with system_role='sis_erp'.")
+        return self
+
+
+def load_provision_config(path: Path) -> EduossProvisionConfig:
+    """Load and Pydantic-validate an `eduoss.provision.json` file."""
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    return EduossProvisionConfig.model_validate(raw)
+
+
+def resolve_profiles(
+    base_profiles: list[ProfileName],
+    detected_mem_gib: float | None = None,
+    configured_mem_gb: float | None = None,
+) -> tuple[ProfileName, ...]:
+    """Resolve effective Compose profiles, auto-enabling `ml` on >=10 GiB hosts when not excluded."""
+    ordered: list[ProfileName] = []
+    for p in base_profiles:
+        if p not in ordered:
+            ordered.append(p)
+    effective_mem = detected_mem_gib if detected_mem_gib is not None else configured_mem_gb
+    if effective_mem is not None and effective_mem >= 10.0 and "ml" not in ordered:
+        ordered.append("ml")
+    return tuple(ordered)
+
+
+def provision_to_env_overrides(
+    cfg: EduossProvisionConfig,
+    detected_mem_gib: float | None = None,
+) -> dict[str, str]:
+    """Translate a validated `EduossProvisionConfig` into `.env` / Compose environment variables."""
+    profiles = resolve_profiles(
+        cfg.runtime.profiles,
+        detected_mem_gib=detected_mem_gib,
+        configured_mem_gb=cfg.runtime.memory_gb,
+    )
+    active_sis = next((s for s in cfg.systems if s.enabled and s.system_role == "sis_erp"), None)
+    all_blackouts: list[str] = []
+    for sys_spec in cfg.systems:
+        if sys_spec.enabled:
+            for bw in sys_spec.blackout_windows:
+                if bw and bw not in all_blackouts:
+                    all_blackouts.append(bw)
+
+    env_map: dict[str, str] = {
+        "EDUOSS_ENV": cfg.mode,
+        "SOURCE_MODE": cfg.source_mode,
+        "SOURCE_ERP": active_sis.vendor.lower() if (cfg.source_mode == "campus" and active_sis) else "",
+        "INGESTION_TARGET": active_sis.ingestion_target if active_sis else "lakehouse",
+        "INGESTION_TIER": str(active_sis.ingestion_tier if active_sis else 3),
+        "EDUOSS_DOMAIN": cfg.domain,
+        "EDUOSS_SITE_ADDRESS": f"{cfg.domain}:443" if cfg.ingress_mode == "tailscale" else cfg.domain,
+        "EDUOSS_TLS_MODE": cfg.tls_mode,
+        "EDUOSS_ACME_EMAIL": cfg.acme_email,
+        "EDUOSS_BASE_URL": f"https://{cfg.domain}",
+        "EDUOSS_PULL_POLICY": cfg.runtime.pull_policy,
+        "COMPOSE_PROFILES": ",".join(profiles),
+        "EDUOSS_VM_CPU": str(cfg.runtime.cpu),
+        "EDUOSS_VM_MEMORY_GB": str(cfg.runtime.memory_gb),
+        "EDUOSS_DUCKDB_THREADS": str(cfg.runtime.duckdb_threads),
+        "EDUOSS_DLT_WORKERS": str(cfg.runtime.dlt_workers),
+        "OLLAMA_HOST": cfg.runtime.ollama_host,
+        "OLLAMA_MODEL": cfg.runtime.ollama_model,
+        "EDUOSS_ROUTING_MODE": cfg.network.routing_mode,
+        "TABULARIS_TRUSTED_PROXIES": ",".join(cfg.network.trusted_proxies),
+        "BACKUP_CRON_EXPRESSION": cfg.backup.cron_expression,
+        "BACKUP_RETENTION_DAYS": str(cfg.backup.retention_days),
+        "MINIO_ENDPOINT": cfg.backup.s3_endpoint,
+        "MINIO_BUCKET_BRONZE": cfg.backup.bucket_bronze,
+        "MINIO_BUCKET_SILVER": cfg.backup.bucket_silver,
+        "MINIO_BUCKET_GOLD": cfg.backup.bucket_gold,
+        "MINIO_BUCKET_BACKUP": cfg.backup.bucket_backup,
+        "EDUOSS_LOG_FORMAT": cfg.observability.log_format,
+        "EDUOSS_LOG_LEVEL": cfg.observability.log_level,
+        "OM_STRICT_SYNC": "true" if cfg.observability.openmetadata_strict_sync else "false",
+    }
+    if cfg.identity.issuer_url:
+        env_map["OIDC_ISSUER_URL"] = cfg.identity.issuer_url.rstrip("/")
+    if cfg.identity.client_id:
+        env_map["OIDC_CLIENT_ID"] = cfg.identity.client_id
+    if cfg.network.custom_ca_bundle_path:
+        env_map["REQUESTS_CA_BUNDLE"] = cfg.network.custom_ca_bundle_path
+    if cfg.network.http_proxy:
+        env_map["HTTP_PROXY"] = cfg.network.http_proxy
+    if cfg.network.https_proxy:
+        env_map["HTTPS_PROXY"] = cfg.network.https_proxy
+    if cfg.network.no_proxy:
+        env_map["NO_PROXY"] = cfg.network.no_proxy
+    if cfg.runtime.duckdb_memory_limit:
+        env_map["EDUOSS_DUCKDB_MEM_LIMIT"] = cfg.runtime.duckdb_memory_limit
+    if all_blackouts:
+        env_map["EDUOSS_PEAK_BLACKOUT_WINDOWS"] = ",".join(all_blackouts)
+    return env_map
+
+
+def check_secret_refs_present(
+    cfg: EduossProvisionConfig,
+    env_map: dict[str, str] | None = None,
+) -> list[str]:
+    r"""Return missing `secret_ref` identifiers without reading or returning any secret values."""
+    source_env = dict(os.environ) if env_map is None else env_map
+    refs: list[str] = [
+        cfg.identity.client_secret_ref,
+        cfg.identity.cookie_secret_ref,
+        cfg.backup.gpg_passphrase_secret_ref,
+        cfg.observability.alert_webhook_secret_ref,
+    ]
+    for sys_spec in cfg.systems:
+        if sys_spec.enabled and sys_spec.auth_mode != "none" and sys_spec.secret_ref:
+            refs.append(sys_spec.secret_ref)
+
+    missing: list[str] = []
+    for ref in refs:
+        if not ref:
+            continue
+        if ref.startswith("/run/secrets/"):
+            if not Path(ref).is_file() and ref not in missing:
+                missing.append(ref)
+        elif not source_env.get(ref, "").strip() and ref not in missing:
+            missing.append(ref)
+    return missing
+
+
+def export_json_schema(out_path: Path) -> Path:
+    r"""Export JSON Schema Draft 2020-12 for `EduossProvisionConfig`."""
+    schema = EduossProvisionConfig.model_json_schema()
+    schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(schema, indent=2) + "\n", encoding="utf-8")
+    return out_path
+
+
+def write_campuses_seed(campuses: list[CampusEntry], seeds_dir: Path) -> Path:
+    """Write declarative `campuses[]` entries to `seed_campuses.csv`."""
+    if not campuses:
+        raise ValueError("Cannot write seed_campuses.csv with an empty campuses list.")
+    csv_path = seeds_dir / "seed_campuses.csv"
+    fieldnames = [
+        "campus_code",
+        "campus_name",
+        "institution_code",
+        "ipeds_unitid",
+        "opeid",
+        "state_campus_code",
+        "is_main_campus",
+        "is_online_campus",
+        "is_active",
+    ]
+    with csv_path.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=fieldnames)
+        writer.writeheader()
+        for entry in campuses:
+            writer.writerow(
+                {
+                    "campus_code": entry.campus_code,
+                    "campus_name": entry.campus_name,
+                    "institution_code": entry.institution_code,
+                    "ipeds_unitid": entry.ipeds_unitid,
+                    "opeid": entry.opeid,
+                    "state_campus_code": entry.state_campus_code,
+                    "is_main_campus": "true" if entry.is_main_campus else "false",
+                    "is_online_campus": "true" if entry.is_online_campus else "false",
+                    "is_active": "true" if entry.is_active else "false",
+                }
+            )
+    return csv_path

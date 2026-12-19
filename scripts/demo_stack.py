@@ -23,6 +23,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from scripts.provision_schema import load_provision_config, provision_to_env_overrides
 from scripts.stop_stack import stop_compose_stacks, stop_host_processes
 
 DEMO_PROJECT = "eduoss_demo"
@@ -508,6 +509,11 @@ def demo_up(
     open_browser: bool = True,
     build: bool = True,
     dry_run: bool = False,
+    config_path: Path | None = None,
+    extra_profiles: tuple[str, ...] = (),
+    duckdb_memory_limit: str | None = None,
+    ollama_model: str | None = None,
+    pull_policy: str | None = None,
 ) -> dict[str, object]:
     r"""Bring up the unified turnkey Portal stack (Caddy + Dex OIDC + all consoles + Tabularis)."""
     file_env = _load_env_file(repo_root)
@@ -515,16 +521,50 @@ def demo_up(
         subprocess.run(["make", "bootstrap"], cwd=repo_root, check=True)
         file_env = _load_env_file(repo_root)
 
-    env = build_demo_env(file_env)
-    cmd = [*_compose_cmd(repo_root), "up", "-d"]
+    mem_gib = None if dry_run else _get_docker_mem_gib()
+    resolved_cfg_path = config_path
+    if resolved_cfg_path is None:
+        raw_cfg_env = (file_env.get("PROVISION_CONFIG") or os.environ.get("PROVISION_CONFIG", "")).strip()
+        if raw_cfg_env:
+            resolved_cfg_path = Path(raw_cfg_env)
+
+    provision_env: dict[str, str] = {}
+    provision_profiles: tuple[str, ...] = ()
+    effective_scale = scale
+    if resolved_cfg_path is not None:
+        prov_cfg = load_provision_config(resolved_cfg_path)
+        provision_env = provision_to_env_overrides(prov_cfg, detected_mem_gib=mem_gib)
+        provision_profiles = tuple(p for p in provision_env.get("COMPOSE_PROFILES", "").split(",") if p)
+        if scale == "full":
+            effective_scale = prov_cfg.runtime.seed_scale
+
+    merged_input_env = {**file_env, **provision_env}
+    merged_profiles = tuple(dict.fromkeys([*DEMO_PROFILES, *provision_profiles, *extra_profiles]))
+    env = build_demo_env(merged_input_env, extra_profiles=merged_profiles)
+    if ollama_model:
+        env["OLLAMA_MODEL"] = ollama_model.strip()
+    if pull_policy:
+        env["EDUOSS_PULL_POLICY"] = pull_policy.strip()
+
+    active_profiles = tuple(p for p in env["COMPOSE_PROFILES"].split(",") if p)
+    cmd = [*_compose_cmd(repo_root, profiles=active_profiles), "up", "-d"]
     if build:
         cmd.append("--build")
 
     if dry_run:
-        return {"dry_run": True, "project": DEMO_PROJECT, "profiles": list(DEMO_PROFILES), "command": cmd, "portal_url": f"{env['EDUOSS_BASE_URL']}/"}
+        return {
+            "dry_run": True,
+            "project": DEMO_PROJECT,
+            "profiles": list(active_profiles),
+            "scale": effective_scale,
+            "config_path": str(resolved_cfg_path) if resolved_cfg_path else None,
+            "command": cmd,
+            "portal_url": f"{env['EDUOSS_BASE_URL']}/",
+        }
 
-    mem_gib = _get_docker_mem_gib()
-    env["EDUOSS_DUCKDB_MEM_LIMIT"] = _recommended_duckdb_mem_limit(mem_gib, env.get("EDUOSS_DUCKDB_MEM_LIMIT"))
+    env["EDUOSS_DUCKDB_MEM_LIMIT"] = _recommended_duckdb_mem_limit(
+        mem_gib, duckdb_memory_limit or env.get("EDUOSS_DUCKDB_MEM_LIMIT")
+    )
     if mem_gib is not None and mem_gib < 9.5:
         print(
             f"⚠️  Docker VM memory is {mem_gib:.1f} GiB (12 GiB+ recommended for full 7-phase stack).\n"
@@ -537,7 +577,7 @@ def demo_up(
     stop_host_processes()
     stop_compose_stacks(action="stop")
     # Stage A: Start core data/ELT containers first so full-scale dlt + dbt runs with ample VM RAM.
-    stage_a_cmd = [*_compose_cmd(repo_root), "up", "-d"]
+    stage_a_cmd = [*_compose_cmd(repo_root, profiles=active_profiles), "up", "-d"]
     if build:
         stage_a_cmd.append("--build")
     stage_a_cmd.extend(["sis-postgres", "minio", "dagster-webserver"])
@@ -546,7 +586,7 @@ def demo_up(
     _wait_for_container_healthy(_container_name("sis-postgres"), timeout_s=120)
     _wait_for_container_healthy(_container_name("dagster-webserver"), timeout_s=180)
 
-    fresh_seed = _seed_demo_if_needed(repo_root, env, scale=scale)
+    fresh_seed = _seed_demo_if_needed(repo_root, env, scale=effective_scale)
 
     print("==> [3b/5] Starting full unified Portal stack (Caddy + Dex + Superset + OpenMetadata + Frappe + Tabularis)...")
     subprocess.run(cmd, cwd=repo_root, env=env, check=True)
@@ -586,7 +626,7 @@ def demo_up(
 
 def demo_down(repo_root: Path = REPO_ROOT, remove_volumes: bool = False) -> None:
     """Stop/remove the unified turnkey Portal stack (`eduoss_demo`)."""
-    cmd = [*_compose_cmd(repo_root, profiles=("demo-auth", "admin", "ide", "gpu")), "down"]
+    cmd = [*_compose_cmd(repo_root, profiles=("demo-auth", "admin", "ide", "ml", "gpu")), "down"]
     if remove_volumes:
         cmd.append("-v")
     subprocess.run(cmd, cwd=repo_root, check=False)
@@ -595,14 +635,30 @@ def demo_down(repo_root: Path = REPO_ROOT, remove_volumes: bool = False) -> None
 def main() -> int:
     parser = argparse.ArgumentParser(description="Manage the turnkey edu-oss Portal + Dex OIDC demo stack.")
     parser.add_argument("action", choices=("up", "down", "reset"), help="Lifecycle action")
+    parser.add_argument("--config", type=Path, default=None, help="Path to declarative eduoss.provision.json")
     parser.add_argument("--scale", choices=("ci", "full"), default="full", help="Synthetic SIS seed scale on first boot")
+    parser.add_argument("--profiles", default="", help="Comma-separated extra Compose profiles (e.g. ml,gpu)")
+    parser.add_argument("--memory-limit", default=None, help="Override EDUOSS_DUCKDB_MEM_LIMIT (e.g. 1200MB)")
+    parser.add_argument("--ollama-model", default=None, help="Override OLLAMA_MODEL")
+    parser.add_argument("--pull-policy", choices=("missing", "always", "never"), default=None, help="Override EDUOSS_PULL_POLICY")
     parser.add_argument("--no-open", action="store_true", help="Do not launch default browser after startup")
     parser.add_argument("--no-build", action="store_true", help="Skip Docker image rebuild (use pulled/cached images)")
     parser.add_argument("--dry-run", action="store_true", help="Return resolved configuration without mutating containers")
     args = parser.parse_args()
 
+    extra = tuple(p.strip() for p in args.profiles.split(",") if p.strip())
     if args.action == "up":
-        demo_up(scale=args.scale, open_browser=not args.no_open, build=not args.no_build, dry_run=args.dry_run)
+        demo_up(
+            scale=args.scale,
+            open_browser=not args.no_open,
+            build=not args.no_build,
+            dry_run=args.dry_run,
+            config_path=args.config,
+            extra_profiles=extra,
+            duckdb_memory_limit=args.memory_limit,
+            ollama_model=args.ollama_model,
+            pull_policy=args.pull_policy,
+        )
     elif args.action == "down":
         demo_down(remove_volumes=False)
     elif args.action == "reset":

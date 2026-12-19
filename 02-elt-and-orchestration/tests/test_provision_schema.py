@@ -1,0 +1,212 @@
+"""Tests for declarative JSON provisioning schema, templates, and CLI parity (#117)."""
+
+from __future__ import annotations
+
+import csv
+import json
+import runpy
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.provision_schema import (
+    EduossProvisionConfig,
+    check_secret_refs_present,
+    load_provision_config,
+    provision_to_env_overrides,
+    resolve_profiles,
+    write_campuses_seed,
+)
+
+
+def test_builtin_provision_templates_and_json_schema_in_sync() -> None:
+    schema_path = REPO_ROOT / "deploy" / "schemas" / "eduoss.provision.schema.json"
+    assert schema_path.is_file()
+    on_disk = json.loads(schema_path.read_text(encoding="utf-8"))
+    expected = EduossProvisionConfig.model_json_schema()
+    expected["$schema"] = "https://json-schema.org/draft/2020-12/schema"
+    assert on_disk == expected, "Run export_json_schema() to sync deploy/schemas/eduoss.provision.schema.json"
+
+    demo_cfg = load_provision_config(REPO_ROOT / "deploy" / "provision.demo-32gb.json")
+    assert demo_cfg.mode == "demo"
+    assert len(demo_cfg.campuses) == 4
+    assert "ml" in demo_cfg.runtime.profiles
+
+    campus_cfg = load_provision_config(REPO_ROOT / "deploy" / "provision.campus.example.json")
+    assert campus_cfg.source_mode == "campus"
+    assert len(campus_cfg.campuses) == 2
+    assert len(campus_cfg.systems) == 4
+    env_map = provision_to_env_overrides(campus_cfg)
+    assert env_map["SOURCE_ERP"] == "banner"
+    assert env_map["INGESTION_TARGET"] == "postgres_ods"
+    assert env_map["EDUOSS_PEAK_BLACKOUT_WINDOWS"] == "08:00-18:00"
+    assert env_map["OM_STRICT_SYNC"] == "true"
+
+
+def test_provision_schema_rejects_plaintext_secrets_and_invalid_topology() -> None:
+    with pytest.raises(ValidationError):
+        EduossProvisionConfig.model_validate(
+            {
+                "mode": "production",
+                "runtime": {"profiles": ["demo-auth", "admin"]},
+            }
+        )
+
+    with pytest.raises(ValidationError):
+        EduossProvisionConfig.model_validate(
+            {
+                "source_mode": "campus",
+                "campuses": [
+                    {
+                        "campus_code": "MAIN",
+                        "campus_name": "Main",
+                        "ipeds_unitid": "100001",
+                        "opeid": "00100100",
+                        "is_main_campus": True,
+                    }
+                ],
+                "systems": [
+                    {
+                        "system_id": "banner-sis",
+                        "system_role": "sis_erp",
+                        "vendor": "banner",
+                        "secret_ref": "plaintext_password_123",
+                    }
+                ],
+            }
+        )
+
+    with pytest.raises(ValidationError):
+        EduossProvisionConfig.model_validate(
+            {
+                "source_mode": "campus",
+                "campuses": [
+                    {
+                        "campus_code": "DUP",
+                        "campus_name": "A",
+                        "ipeds_unitid": "100001",
+                        "opeid": "00100100",
+                    },
+                    {
+                        "campus_code": "DUP",
+                        "campus_name": "B",
+                        "ipeds_unitid": "100001",
+                        "opeid": "00100101",
+                    },
+                ],
+                "systems": [
+                    {
+                        "system_id": "banner-sis",
+                        "system_role": "sis_erp",
+                        "vendor": "banner",
+                        "secret_ref": "BANNER_DB_PASSWORD",
+                    }
+                ],
+            }
+        )
+
+
+def test_resolve_profiles_and_secret_ref_preflight(tmp_path: Path) -> None:
+    assert resolve_profiles(["demo-auth", "admin"], detected_mem_gib=11.6) == ("demo-auth", "admin", "ml")
+    assert resolve_profiles(["demo-auth", "admin"], detected_mem_gib=7.8) == ("demo-auth", "admin")
+
+    cfg = load_provision_config(REPO_ROOT / "deploy" / "provision.campus.example.json")
+    missing = check_secret_refs_present(
+        cfg,
+        env_map={
+            "OIDC_CLIENT_SECRET": "present",
+            "CANVAS_API_TOKEN": "present",
+        },
+    )
+    assert "OAUTH2_PROXY_COOKIE_SECRET" in missing
+    assert "/run/secrets/banner_db_password" in missing
+    assert "present" not in missing
+
+    # Multi-campus seed writer produces valid CSV rows
+    seeds_dir = tmp_path / "seeds"
+    shutil.copytree(REPO_ROOT / "02-elt-and-orchestration" / "university_analytics" / "seeds", seeds_dir)
+    out_csv = write_campuses_seed(cfg.campuses, seeds_dir)
+    with out_csv.open("r", encoding="utf-8", newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    assert [r["campus_code"] for r in rows] == ["MAIN", "ONLINE"]
+    assert rows[0]["is_main_campus"] == "true"
+    assert rows[1]["is_online_campus"] == "true"
+
+
+def test_demo_stack_and_init_campus_config_cli_parity(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    demo_mod = runpy.run_path(str(REPO_ROOT / "scripts" / "demo_stack.py"))
+    init_mod = runpy.run_path(str(REPO_ROOT / "scripts" / "init_campus.py"))
+
+    (tmp_path / ".env").write_text("EDUOSS_ENV=demo\n", encoding="utf-8")
+    plan = demo_mod["demo_up"](
+        repo_root=tmp_path,
+        scale="full",
+        open_browser=False,
+        dry_run=True,
+        config_path=REPO_ROOT / "deploy" / "provision.demo-32gb.json",
+        extra_profiles=("gpu",),
+    )
+    assert plan["dry_run"] is True
+    assert set(plan["profiles"]) >= {"demo-auth", "admin", "ide", "ml", "gpu"}
+    assert plan["config_path"] == str(REPO_ROOT / "deploy" / "provision.demo-32gb.json")
+
+    seeds_dir = tmp_path / "seeds"
+    shutil.copytree(REPO_ROOT / "02-elt-and-orchestration" / "university_analytics" / "seeds", seeds_dir)
+    env_path = tmp_path / ".env.campus"
+    checklist_out = tmp_path / "checklist.json"
+
+    # Dry-run prints plan JSON without mutating .env.campus or checklist.json
+    rc_dry = init_mod["main"](
+        [
+            "--config",
+            str(REPO_ROOT / "deploy" / "provision.campus.example.json"),
+            "--seeds-dir",
+            str(seeds_dir),
+            "--env-path",
+            str(env_path),
+            "--checklist-out",
+            str(checklist_out),
+            "--dry-run",
+        ]
+    )
+    assert rc_dry == 0
+    dry_json = json.loads(capsys.readouterr().out)
+    assert dry_json["erp"] == "banner"
+    assert dry_json["campuses_count"] == 2
+    assert not env_path.exists()
+
+    # CLI flags override JSON manifest cleanly
+    rc_live = init_mod["main"](
+        [
+            "--config",
+            str(REPO_ROOT / "deploy" / "provision.campus.example.json"),
+            "--erp",
+            "ethos",
+            "--tier",
+            "2",
+            "--seeds-dir",
+            str(seeds_dir),
+            "--env-path",
+            str(env_path),
+            "--checklist-out",
+            str(checklist_out),
+            "--write-env",
+            "--non-interactive",
+        ]
+    )
+    assert rc_live == 0
+    env_text = env_path.read_text(encoding="utf-8")
+    assert "SOURCE_ERP=ethos" in env_text
+    assert "INGESTION_TIER=2" in env_text
+    checklist = json.loads(checklist_out.read_text(encoding="utf-8"))
+    assert len(checklist["campuses"]) == 2
+    assert len(checklist["systems"]) == 4
