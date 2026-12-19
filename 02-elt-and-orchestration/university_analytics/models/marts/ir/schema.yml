@@ -838,3 +838,47 @@ models:
         description: "True if this survey window overlaps a census or EOT freeze date."
       - name: conflict_details
         description: "Pipe-delimited summary of detected calendar/cooldown conflicts."
+
+  - name: mart_ml_gateway_dfw_risk
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      domain_owner: Provost_Academic_Affairs
+      accreditation_standards: ["HLC_4B", "ABET_SO1"]
+    description: "L2-de-identified XGBoost QuantileDMatrix + Platt-calibrated high-DFW bottleneck risk scores, TreeSHAP feature drivers, and Pell-cohort demographic parity audit."
+    columns:
+      - name: term_code
+        description: "Authoritative 5-character academic term key."
+      - name: class_campus_code
+        description: "Campus delivering instruction for the class section."
+      - name: college_code
+        description: "Academic college/school identifier (drives dean-level RLS)."
+      - name: dept_code
+        description: "Academic department identifier within college_code."
+      - name: subject_code
+        description: "Academic course subject prefix."
+      - name: course_number
+        description: "Catalog course number."
+      - name: course_title
+        description: "Official course title in the catalog."
+      - name: is_gateway_course
+        description: "Boolean flag identifying foundational gateway courses."
+      - name: is_developmental
+        description: "Boolean flag identifying developmental/remedial coursework."
+      - name: enrollment_n
+        description: "Primary-component census registration count."
+      - name: dfw_rate_pct
+        description: "Observed percentage of course enrollments ending in D, F, WF, NP, or W."
+      - name: predicted_high_dfw_prob
+        description: "Calibrated probability (0.0..1.0) that course DFW rate reaches or exceeds 20.0%."
+      - name: risk_tier
+        description: "Categorized bottleneck risk tier (HIGH >= 0.65, MODERATE >= 0.35, LOW < 0.35)."
+      - name: top_shap_drivers
+        description: "JSON map of top-3 TreeSHAP feature attributions driving predicted_high_dfw_prob."
+      - name: model_version
+        description: "MLflow/XGBoost run identifier (or sql_baseline_v0 before Dagster scoring)."
+      - name: demographic_parity_diff
+        description: "Absolute positive-prediction rate gap between high-Pell-share and low-Pell-share college cohorts."
+      - name: scored_at_utc
+        description: "UTC timestamp when the ML model scored the row."
+

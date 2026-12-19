@@ -539,6 +539,7 @@ def check_ingress_and_services(
         ("eduai", f"http://127.0.0.1:{env_map.get('IR_AI_PORT', '8502')}/healthz", True, True),
         ("whodb", "http://127.0.0.1:8085/health", True, False),
         ("tabularis", "https://127.0.0.1:8978/healthz", False, False),
+        ("mlflow", "http://127.0.0.1:5000/health", True, False),
     )
     if eduoss_env == "production" and caddy_code == 200:
         results.append(CheckResult("ingress_services", "live_services", STATUS_PASS, "Production services fronted behind healthy Caddy TLS ingress"))

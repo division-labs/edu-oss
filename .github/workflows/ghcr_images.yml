@@ -40,6 +40,8 @@ jobs:
             dockerfile: deploy/tabularis.Dockerfile
           - image: eduoss-vscodium
             dockerfile: deploy/vscodium.Dockerfile
+          - image: eduoss-mlflow
+            dockerfile: deploy/mlflow.Dockerfile
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

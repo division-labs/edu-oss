@@ -38,7 +38,9 @@
     "cron_expression": "0 2 * * *",
     "retention_days": 30,
     "gpg_passphrase_secret_ref": "BACKUP_GPG_PASSPHRASE",
-    "s3_endpoint": "http://minio:9000"
+    "s3_endpoint": "http://minio:9000",
+    "bucket_ml_features": "lakehouse-ml-features",
+    "bucket_ml_models": "lakehouse-ml-models"
   },
   "network": {
     "routing_mode": "path"

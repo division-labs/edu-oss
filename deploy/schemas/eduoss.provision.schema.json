@@ -44,6 +44,16 @@
           "default": "lakehouse-backups",
           "title": "Bucket Backup",
           "type": "string"
+        },
+        "bucket_ml_features": {
+          "default": "lakehouse-ml-features",
+          "title": "Bucket Ml Features",
+          "type": "string"
+        },
+        "bucket_ml_models": {
+          "default": "lakehouse-ml-models",
+          "title": "Bucket Ml Models",
+          "type": "string"
         }
       },
       "title": "BackupStorageConfig",

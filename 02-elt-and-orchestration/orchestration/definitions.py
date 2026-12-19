@@ -128,8 +128,29 @@ def gold_marts_to_minio_parquet(context: AssetExecutionContext) -> str:
 
 
 @asset(
-    group_name="bi_serving",
+    group_name="ml_scoring",
     deps=[university_analytics_dbt_assets],
+)
+def ml_gateway_dfw_scoring(context: AssetExecutionContext) -> str:
+    """Train/score L2-isolated XGBoost DFW bottleneck risk model with SHAP, calibration, and MLflow/MinIO logging."""
+    script = REPO_ROOT / "04-bi-and-analytics" / "ml" / "gateway_dfw_xgboost.py"
+    mod = runpy.run_path(str(script))
+    metrics = mod["run_gateway_dfw_pipeline"](
+        duckdb_path=_duckdb_path(),
+        write_to_duckdb=True,
+        upload_to_minio=True,
+    )
+    context.log.info(
+        f"XGBoost DFW scoring run={metrics.run_id} rows={metrics.row_count} "
+        f"roc_auc={metrics.roc_auc} brier={metrics.brier_score} "
+        f"dp_diff={metrics.demographic_parity_diff} mlflow={metrics.mlflow_logged} minio={metrics.minio_logged}"
+    )
+    return f"ml_scored:{metrics.run_id}"
+
+
+@asset(
+    group_name="bi_serving",
+    deps=[university_analytics_dbt_assets, ml_gateway_dfw_scoring],
 )
 def bi_duckdb_snapshot(context: AssetExecutionContext) -> str:
     """Refresh read-only v1.4.0 DuckDB BI snapshot and warm Superset Redis cache."""
@@ -161,7 +182,7 @@ def bi_duckdb_snapshot(context: AssetExecutionContext) -> str:
 
 @asset(
     group_name="data_governance",
-    deps=[university_analytics_dbt_assets, bi_duckdb_snapshot],
+    deps=[university_analytics_dbt_assets, ml_gateway_dfw_scoring, bi_duckdb_snapshot],
 )
 def openmetadata_governance_sync(context: AssetExecutionContext) -> str:
     """Sync dbt manifest, lineage, Superset dashboards, and dbt test results to OpenMetadata."""
@@ -251,6 +272,7 @@ intraday_bi_refresh_job = define_asset_job(
     selection=AssetSelection.assets(
         sis_and_external_bronze,
         university_analytics_dbt_assets,
+        ml_gateway_dfw_scoring,
         bi_duckdb_snapshot,
     ),
 )

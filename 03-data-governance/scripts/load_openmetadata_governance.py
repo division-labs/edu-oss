@@ -1512,9 +1512,10 @@ def load_dagster_pipelines(
             [
                 ("sis_and_external_bronze", "Extract PostgreSQL SIS + external feeds via dlt"),
                 ("university_analytics_dbt_assets", "Validate Bronze contract gate & run dbt Core Medallion build"),
+                ("ml_gateway_dfw_scoring", "Train/score L2 XGBoost QuantileDMatrix DFW risk model & log SHAP/MLflow"),
                 ("gold_marts_to_minio_parquet", "Export Gold marts to MinIO lakehouse-gold via Arrow zero-copy"),
                 ("bi_duckdb_snapshot", "Refresh L1/L2 BI DuckDB snapshot & warm Superset Redis cache"),
-                ("openmetadata_governance_sync", "Sync dbt lineage, DQ test results, and dim_column_governance"),
+                ("openmetadata_governance_sync", "Sync dbt lineage, MLflow mlModels, DQ test results, and dim_column_governance"),
             ],
         ),
         (
@@ -1757,6 +1758,143 @@ def load_api_services(
     print(f"Loaded {len(api_specs)} API services and {endpoint_count} API endpoints into OpenMetadata.")
 
 
+def load_ml_models(
+    headers: dict[str, str],
+    owners: dict[str, dict[str, str]],
+    model_ids_by_name: dict[str, str],
+) -> str:
+    """Register MLflow service, L2-isolated XGBoost DFW model entity, and table<->mlModel lineage (#123)."""
+    mlflow_public = os.getenv("MLFLOW_PUBLIC_URL", "https://localhost/mlflow").rstrip("/")
+    mlflow_internal = os.getenv("MLFLOW_TRACKING_URI", "http://mlflow:5000").rstrip("/")
+    om_put(
+        headers,
+        "/services/mlmodelServices",
+        {
+            "name": "eduoss_mlflow",
+            "displayName": "edu-oss MLflow Registry",
+            "description": "Experiment tracking & S3 model registry (--profile ml) backed by Postgres and MinIO lakehouse-ml-models.",
+            "serviceType": "Mlflow",
+            "owners": [owners["IR_Director"]],
+            "domain": "Institutional_Reporting",
+            "connection": {
+                "config": {
+                    "type": "Mlflow",
+                    "trackingUri": mlflow_internal,
+                    "registryUri": mlflow_internal,
+                }
+            },
+        },
+    )
+
+    bottlenecks_id = model_ids_by_name.get("mart_course_bottlenecks")
+    retention_id = model_ids_by_name.get("mart_ipeds_retention")
+    risk_mart_id = model_ids_by_name.get("mart_ml_gateway_dfw_risk")
+
+    features: list[dict[str, object]] = [
+        {
+            "name": "enrollment_n",
+            "dataType": "numerical",
+            "description": "Primary-component census registration count (L2 aggregate).",
+            **(
+                {
+                    "featureSources": [
+                        {
+                            "name": "enrollment_n",
+                            "dataType": "integer",
+                            "dataSource": {"id": bottlenecks_id, "type": "table"},
+                        }
+                    ]
+                }
+                if bottlenecks_id
+                else {}
+            ),
+        },
+        {
+            "name": "sch_by_class_campus",
+            "dataType": "numerical",
+            "description": "Instructional student credit hours attributed to class_campus_code.",
+            **(
+                {
+                    "featureSources": [
+                        {
+                            "name": "sch_by_class_campus",
+                            "dataType": "number",
+                            "dataSource": {"id": bottlenecks_id, "type": "table"},
+                        }
+                    ]
+                }
+                if bottlenecks_id
+                else {}
+            ),
+        },
+        {
+            "name": "college_pell_share_pct",
+            "dataType": "numerical",
+            "description": "De-identified college Pell-eligible cohort share (%) used for feature context and fairness audit.",
+            **(
+                {
+                    "featureSources": [
+                        {
+                            "name": "cohort_n_suppressed",
+                            "dataType": "integer",
+                            "dataSource": {"id": retention_id, "type": "table"},
+                        }
+                    ]
+                }
+                if retention_id
+                else {}
+            ),
+        },
+    ]
+
+    ml_res = om_put(
+        headers,
+        "/mlmodels",
+        {
+            "name": "gateway_dfw_risk_xgboost",
+            "displayName": "Gateway & Developmental Course DFW Risk (XGBoost)",
+            "description": (
+                "Strictly L2-isolated XGBoost QuantileDMatrix + Platt-calibrated classifier predicting "
+                "high-DFW bottleneck risk (>=20% DFW) with TreeSHAP explainability and Pell fairness auditing."
+            ),
+            "algorithm": "XGBoost",
+            "target": "high_dfw_risk",
+            "mlFeatures": features,
+            "mlHyperParameters": [
+                {"name": "tree_method", "value": "hist"},
+                {"name": "max_depth", "value": "4"},
+                {"name": "learning_rate", "value": "0.08"},
+                {"name": "calibration", "value": "Platt_Logistic"},
+            ],
+            "mlStore": {"storage": "s3://lakehouse-ml-models/gateway_dfw/"},
+            "service": "eduoss_mlflow",
+            "domain": "Institutional_Reporting",
+            "owners": [owners["Provost_Academic_Affairs"]],
+            "tags": [
+                {"tagFQN": "Sensitivity.L2_Internal", "source": "Classification"},
+                {"tagFQN": "FERPA.T2_Deidentified_Suppressed", "source": "Classification"},
+            ],
+            "sourceUrl": f"{mlflow_public}/",
+        },
+    )
+    ml_id = str(ml_res["id"])
+    for src_id in (bottlenecks_id, retention_id):
+        if src_id:
+            om_put(
+                headers,
+                "/lineage",
+                {"edge": {"fromEntity": {"id": src_id, "type": "table"}, "toEntity": {"id": ml_id, "type": "mlmodel"}}},
+            )
+    if risk_mart_id:
+        om_put(
+            headers,
+            "/lineage",
+            {"edge": {"fromEntity": {"id": ml_id, "type": "mlmodel"}, "toEntity": {"id": risk_mart_id, "type": "table"}}},
+        )
+    print("Loaded eduoss_mlflow service and gateway_dfw_risk_xgboost mlModel lineage into OpenMetadata.")
+    return ml_id
+
+
 def is_production_env() -> bool:
     """Return True when EDUOSS_ENV=production (skips local demo user personas)."""
     return os.getenv("EDUOSS_ENV", "dev").strip().lower() == "production"
@@ -1988,6 +2126,7 @@ def main() -> None:
     load_dagster_pipelines(hdrs, owners)
     load_governance_kpis_and_alerts(hdrs, owners)
     load_api_services(hdrs, owners, ext_fqns)
+    load_ml_models(hdrs, owners, models)
     cleanup_deprecated_tags(hdrs)
     reindex_search(hdrs)
 

@@ -474,6 +474,7 @@ def test_ghcr_multiarch_workflow_and_prod_image_tag_parity() -> None:
         "eduoss-cookbook": "deploy/cookbook.Dockerfile",
         "eduoss-tabularis": "deploy/tabularis.Dockerfile",
         "eduoss-vscodium": "deploy/vscodium.Dockerfile",
+        "eduoss-mlflow": "deploy/mlflow.Dockerfile",
     }
     for df_rel in images.values():
         assert (REPO_ROOT / df_rel).is_file(), f"Missing Dockerfile {df_rel}"
@@ -493,6 +494,7 @@ def test_ghcr_multiarch_workflow_and_prod_image_tag_parity() -> None:
         "eduai": "eduoss-app",
         "tabularis": "eduoss-tabularis",
         "vscodium": "eduoss-vscodium",
+        "mlflow": "eduoss-mlflow",
     }
     for svc_name, repo_name in expected_image_svcs.items():
         img = services[svc_name]["image"]
@@ -555,7 +557,7 @@ def test_minio_iam_policies_least_privilege() -> None:
 
     mod = runpy.run_path(str(REPO_ROOT / "scripts/provision_minio_iam.py"))
     policies = mod["build_iam_policies"]()
-    assert set(policies) == {"bronze-writer", "gold-reader", "gold-writer", "backup-writer"}
+    assert set(policies) == {"bronze-writer", "gold-reader", "gold-writer", "backup-writer", "ml-pipeline-rw"}
     gold_reader_actions = policies["gold-reader"]["Statement"][1]["Action"]
     assert gold_reader_actions == ["s3:GetObject"]
     backup_resources = policies["backup-writer"]["Statement"][1]["Resource"]
@@ -1448,23 +1450,25 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
     provost_hrefs = set(re.findall(r'href="([^"]+)"', provost_html))
     dean_hrefs = set(re.findall(r'href="([^"]+)"', dean_html))
 
-    all_paths = {"/eduai/", "/superset/", "/sso/frappe", "/sso/openmetadata", "/cookbook/", "/dagster/", "/sql/", "/dba/", "/ide/?folder=/home/eduoss/workspace"}
+    all_paths = {"/eduai/", "/superset/", "/sso/frappe", "/sso/openmetadata", "/cookbook/", "/dagster/", "/sql/", "/dba/", "/ide/?folder=/home/eduoss/workspace", "/mlflow/"}
     assert all_paths.issubset(admin_hrefs)
     assert all_paths.issubset(analyst_hrefs)
     assert {"/eduai/", "/superset/", "/sso/frappe", "/sso/openmetadata", "/cookbook/"}.issubset(provost_hrefs)
-    assert provost_hrefs.isdisjoint({"/dagster/", "/sql/", "/dba/", "/ide/?folder=/home/eduoss/workspace"})
+    assert provost_hrefs.isdisjoint({"/dagster/", "/sql/", "/dba/", "/ide/?folder=/home/eduoss/workspace", "/mlflow/"})
     assert {"/eduai/", "/superset/", "/sso/frappe", "/cookbook/"}.issubset(dean_hrefs)
-    assert dean_hrefs.isdisjoint({"/sso/openmetadata", "/governance/", "/dagster/", "/sql/", "/dba/", "/ide/?folder=/home/eduoss/workspace"})
-    assert 'class="card card-disabled"' not in admin_html
-    assert provost_html.count('class="card card-disabled"') == 4
-    assert dean_html.count('class="card card-disabled"') == 5
+    assert dean_hrefs.isdisjoint({"/sso/openmetadata", "/governance/", "/dagster/", "/sql/", "/dba/", "/ide/?folder=/home/eduoss/workspace", "/mlflow/"})
+    assert 'aria-disabled="true"' not in admin_html
+    assert provost_html.count('aria-disabled="true"') == 5
+    assert dean_html.count('aria-disabled="true"') == 6
     assert "/oauth2/sign_out" in dean_html
     assert "Role-Scoped Evaluation Accounts" not in dean_html
 
     prod_html = web_app.render_portal_html(role="provost_user", eduoss_env="production")
+    assert "/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board" not in prod_html
     assert "/helpdesk" in prod_html and "/governance/" in prod_html
     assert "Role-Scoped Evaluation Accounts" not in prod_html
     assert "provost_user@eduoss.local" not in prod_html
+    assert "Frappe Helpdesk" in admin_html and "Kanban" in admin_html
 
     # 2. Subdomain Portal renders https://<svc>.<domain>/ links
     sub_html = web_app.render_portal_html(
@@ -1474,7 +1478,7 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
         subdomain_mode=True,
     )
     sub_parsed = {(urlparse(h).scheme, urlparse(h).hostname) for h in re.findall(r'href="([^"]+)"', sub_html)}
-    for sub in ("eduai", "superset", "helpdesk", "governance", "cookbook", "dagster", "sql", "dba", "ide"):
+    for sub in ("eduai", "superset", "helpdesk", "governance", "cookbook", "dagster", "sql", "dba", "ide", "mlflow"):
         assert ("https", f"{sub}.analytics.stateu.edu") in sub_parsed
 
     # Rejects malformed domain injection in X-Eduoss-Domain (falls back to localhost relative paths)

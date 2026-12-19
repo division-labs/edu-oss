@@ -3221,3 +3221,34 @@ columns:
     description: Mean elapsed days from admission offer to official census date.
     glossary_terms:
     - higher_ed_business_glossary.admissions_funnel_yield
+  predicted_high_dfw_prob:
+    description: Calibrated XGBoost probability (0.0..1.0) that course DFW rate reaches or exceeds 20.0%.
+    glossary_terms:
+    - higher_ed_business_glossary.dfw_rate
+    tags:
+    - FERPA.T2_Deidentified_Suppressed
+    - Sensitivity.L2_Internal
+  risk_tier:
+    description: Categorized gateway DFW bottleneck risk tier (HIGH, MODERATE, LOW).
+    glossary_terms:
+    - higher_ed_business_glossary.dfw_rate
+    tags:
+    - FERPA.T2_Deidentified_Suppressed
+    - Sensitivity.L2_Internal
+  top_shap_drivers:
+    description: JSON map of top-3 TreeSHAP feature attributions driving predicted_high_dfw_prob.
+    glossary_terms:
+    - higher_ed_business_glossary.dfw_rate
+  model_version:
+    description: MLflow/XGBoost run identifier (or sql_baseline_v0 prior to Dagster scoring).
+    glossary_terms:
+    - higher_ed_business_glossary.dfw_rate
+  demographic_parity_diff:
+    description: Absolute positive-prediction rate gap across high-Pell vs low-Pell college cohorts.
+    glossary_terms:
+    - higher_ed_business_glossary.dfw_rate
+  scored_at_utc:
+    description: UTC timestamp when the ML model scored the Gold prediction row.
+    glossary_terms:
+    - higher_ed_business_glossary.dfw_rate
+

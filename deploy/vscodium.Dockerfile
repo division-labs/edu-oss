@@ -2,11 +2,18 @@ FROM python:3.12-slim
 
 ARG VSCODIUM_VERSION=1.143.17232
 
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    VIRTUAL_ENV=/opt/eduoss-venv \
+    PATH="/opt/eduoss-venv/bin:${PATH}"
+
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
     git \
     libatomic1 \
+    libgomp1 \
+    libpq5 \
     openssh-client \
     && rm -rf /var/lib/apt/lists/* \
     && arch="$(uname -m)" \
@@ -18,21 +25,41 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && curl -fsSL "https://github.com/VSCodium/vscodium/releases/download/${VSCODIUM_VERSION}/vscodium-reh-web-linux-${C_ARCH}-${VSCODIUM_VERSION}.tar.gz" -o /tmp/vscodium.tar.gz \
     && curl -fsSL "https://github.com/VSCodium/vscodium/releases/download/${VSCODIUM_VERSION}/vscodium-reh-web-linux-${C_ARCH}-${VSCODIUM_VERSION}.tar.gz.sha256" -o /tmp/vscodium.sha256 \
     && (cd /tmp && awk '{print $1 "  vscodium.tar.gz"}' vscodium.sha256 | sha256sum -c -) \
-    && mkdir -p /opt/vscodium /opt/eduoss-vscodium/extensions \
+    && mkdir -p /opt/vscodium /opt/eduoss-vscodium/extensions /opt/eduoss-venv \
     && tar -xzf /tmp/vscodium.tar.gz -C /opt/vscodium \
     && rm -f /tmp/vscodium.tar.gz /tmp/vscodium.sha256 \
     && groupadd --gid 1000 eduoss \
     && useradd --uid 1000 --gid eduoss --create-home --shell /bin/bash eduoss \
-    && mkdir -p /home/eduoss/workspace/scratch /home/eduoss/.vscodium-server/data/User \
-    && chown -R 1000:1000 /opt/vscodium /opt/eduoss-vscodium /home/eduoss
+    && mkdir -p /home/eduoss/workspace/projects /home/eduoss/workspace/ml /home/eduoss/workspace/scratch /home/eduoss/.vscodium-server/data/User /home/eduoss/.vscodium-server/data/Machine \
+    && chown -R 1000:1000 /opt/vscodium /opt/eduoss-vscodium /opt/eduoss-venv /home/eduoss
+
+COPY deploy/vscodium/patch_webview.py /tmp/patch_webview.py
+RUN python3 /tmp/patch_webview.py && rm -f /tmp/patch_webview.py && chown -R 1000:1000 /opt/vscodium
+
+COPY deploy/vscodium/settings.json /opt/eduoss-vscodium/default-settings.json
+RUN printf '#!/bin/sh\nset -e\nmkdir -p /home/eduoss/.vscodium-server/data/Machine /home/eduoss/.vscodium-server/data/User\nfor p in /home/eduoss/.vscodium-server/data/Machine/settings.json /home/eduoss/.vscodium-server/data/User/settings.json; do\n  if [ -d "$p" ]; then rmdir "$p" 2>/dev/null || rm -rf "$p"; fi\n  if [ ! -s "$p" ]; then cp /opt/eduoss-vscodium/default-settings.json "$p"; fi\ndone\nexec /opt/vscodium/bin/codium-server "$@"\n' > /opt/eduoss-vscodium/entrypoint.sh \
+    && chmod +x /opt/eduoss-vscodium/entrypoint.sh \
+    && chown -R 1000:1000 /opt/eduoss-vscodium
+
+COPY --from=ghcr.io/astral-sh/uv:0.6.14 /uv /uvx /usr/local/bin/
+
+COPY pyproject.toml uv.lock /tmp/eduoss-deps/
+RUN uv venv /opt/eduoss-venv --python 3.12 \
+    && uv export --directory /tmp/eduoss-deps --frozen --no-dev --extra phase1 --extra phase2 --extra phase5 --extra phase6 --extra ml --no-emit-project -o /tmp/requirements.txt \
+    && uv pip install --python /opt/eduoss-venv/bin/python --no-cache -r /tmp/requirements.txt \
+    && uv pip install --python /opt/eduoss-venv/bin/python --no-cache ruff sqlfluff \
+    && rm -rf /tmp/eduoss-deps /tmp/requirements.txt \
+    && chown -R 1000:1000 /opt/eduoss-venv
 
 USER 1000:1000
 
-RUN for ext in \
+RUN /opt/eduoss-venv/bin/python -m ipykernel install --user --name eduoss-ml --display-name "EduOSS Python 3.12 (ML + dbt)" \
+    && for ext in \
       samuelcolvin.jinjahtml \
       sqlfluff.vscode-sqlfluff \
       charliermarsh.ruff \
-      ms-python.python; do \
+      ms-python.python \
+      ms-toolsai.jupyter; do \
       /opt/vscodium/bin/codium-server \
         --accept-server-license-terms \
         --user-data-dir /tmp/vsc-build \
@@ -43,5 +70,5 @@ RUN for ext in \
 
 EXPOSE 8080
 
-ENTRYPOINT ["/opt/vscodium/bin/codium-server"]
+ENTRYPOINT ["/opt/eduoss-vscodium/entrypoint.sh"]
 CMD ["--host", "0.0.0.0", "--port", "8080", "--without-connection-token", "--accept-server-license-terms", "--telemetry-level", "off", "--server-base-path", "/ide", "--extensions-dir", "/opt/eduoss-vscodium/extensions", "--server-data-dir", "/home/eduoss/.vscodium-server", "--user-data-dir", "/home/eduoss/.vscodium-server/data"]

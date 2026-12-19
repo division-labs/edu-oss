@@ -1,0 +1,114 @@
+r"""Patch VSCodium Reh-Web to serve webviews & extension resources same-origin without external CDN/ServiceWorker."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import pathlib
+import re
+from html.parser import HTMLParser
+
+OLD_TPL = (
+    "https://{{uuid}}.vscode-cdn.net/insider/"
+    "ef65ac1ba57f57f2a3961bfe94aa20481caca4c6/out/vs/workbench/contrib/webview/browser/pre/"
+)
+NEW_TPL = "/ide/stable-{{commit}}/static/out/vs/workbench/contrib/webview/browser/pre/"
+
+
+class _InlineScriptExtractor(HTMLParser):
+    r"""Extract the inner text of the first inline <script> tag without HTML regexes."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self._in_script = False
+        self._buf: list[str] = []
+        self.first_script: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() == "script" and self.first_script is None:
+            self._in_script = True
+            self._buf.clear()
+
+    def handle_data(self, data: str) -> None:
+        if self._in_script:
+            self._buf.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() == "script" and self._in_script:
+            self._in_script = False
+            if self.first_script is None:
+                self.first_script = "".join(self._buf)
+
+
+def main() -> None:
+    prod_path = pathlib.Path("/opt/vscodium/product.json")
+    prod_data = json.loads(prod_path.read_text(encoding="utf-8"))
+    prod_data["webviewContentExternalBaseUrlTemplate"] = NEW_TPL
+    prod_path.write_text(json.dumps(prod_data, indent=2) + "\n", encoding="utf-8")
+
+    for js_file in pathlib.Path("/opt/vscodium/out").rglob("*.js"):
+        txt = js_file.read_text(encoding="utf-8", errors="ignore")
+        if OLD_TPL in txt:
+            js_file.write_text(txt.replace(OLD_TPL, NEW_TPL), encoding="utf-8")
+
+    sm_path = pathlib.Path("/opt/vscodium/out/server-main.js")
+    sm_txt = sm_path.read_text(encoding="utf-8", errors="ignore")
+    old_sm = 'if(i==="/vscode-remote-resource"){let s=o.searchParams.getAll("path");if(s.length!==1)return ar(e,n,400,"Bad request.");let a=s[0],l;'
+    new_sm = (
+        'if(i==="/vscode-remote-resource"||i.startsWith("/remote-fs/")){'
+        'let s=i.startsWith("/remote-fs/")?[decodeURIComponent(i.slice("/remote-fs".length))]:o.searchParams.getAll("path");'
+        'if(s.length!==1)return ar(e,n,400,"Bad request.");let a=s[0],l;'
+    )
+    assert old_sm in sm_txt, "Expected server-main.js vscode-remote-resource handler not found"
+    sm_path.write_text(sm_txt.replace(old_sm, new_sm), encoding="utf-8")
+
+    wb_path = pathlib.Path("/opt/vscodium/out/vs/code/browser/workbench/workbench.js")
+    wb_txt = wb_path.read_text(encoding="utf-8", errors="ignore")
+    old_orig = '_webviewContentOrigin(e){let t=A.parse(this.webviewContentEndpoint(e));return t.scheme+"://"+t.authority.toLowerCase()}'
+    new_orig = (
+        '_webviewContentOrigin(e){let t=A.parse(this.webviewContentEndpoint(e));'
+        'return(t.scheme==="http"||t.scheme==="https")?t.scheme+"://"+t.authority.toLowerCase():window.location.origin}'
+    )
+    old_imp = "const __import = (x) => import(x);"
+    new_imp = (
+        'const __import = (x) => import(String(x).replace('
+        'new RegExp("^https://[^/]+\\\\.vscode-resource\\\\.vscode-cdn\\\\.net(/.*)$"), '
+        '(_, p) => new URL("../../../../../../../../remote-fs" + p.split("?")[0], location.href).href'
+        "));"
+    )
+    assert old_orig in wb_txt and old_imp in wb_txt, "Expected workbench.js symbols not found"
+    wb_path.write_text(wb_txt.replace(old_orig, new_orig).replace(old_imp, new_imp), encoding="utf-8")
+
+    idx_path = pathlib.Path("/opt/vscodium/out/vs/workbench/contrib/webview/browser/pre/index.html")
+    s = idx_path.read_text(encoding="utf-8")
+    old_sw = "const disableServiceWorker = searchParams.has('disableServiceWorker');"
+    new_sw = (
+        "const disableServiceWorker = searchParams.has('disableServiceWorker') "
+        "|| Boolean(searchParams.get('parentOrigin') && location.hostname === new URL(searchParams.get('parentOrigin')).hostname);"
+    )
+    old_text = "const text = data.contents;"
+    new_text = (
+        'const text = disableServiceWorker ? data.contents.replace('
+        'new RegExp("https://[^\\"\'\\\\s>)]+\\\\.vscode-resource\\\\.vscode-cdn\\\\.net(/(?:(?!&(?:quot|#34|#39|apos|lt|gt);)[^\\"\'\\\\s>)])+)", "g"), '
+        '(_, p) => new URL("../../../../../../../../remote-fs" + p.split("?")[0], location.href).href'
+        ") : data.contents;"
+    )
+    old_host = "if (hostname === parentOriginHash || hostname.startsWith(parentOriginHash + '.')) {"
+    new_host = (
+        "if (hostname === parentOriginHash || hostname.startsWith(parentOriginHash + '.') "
+        "|| (parentOrigin && hostname === new URL(parentOrigin).hostname)) {"
+    )
+    assert old_sw in s and old_text in s and old_host in s, "Expected pre/index.html symbols not found"
+    s = s.replace(old_sw, new_sw).replace(old_text, new_text).replace(old_host, new_host)
+
+    extractor = _InlineScriptExtractor()
+    extractor.feed(s)
+    assert extractor.first_script is not None, "Expected inline <script> block not found in pre/index.html"
+    digest = base64.b64encode(hashlib.sha256(extractor.first_script.encode("utf-8")).digest()).decode("ascii")
+    s = re.sub(r"sha256-[A-Za-z0-9+/=]+", f"sha256-{digest}", s, count=1)
+    idx_path.write_text(s, encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

@@ -208,9 +208,9 @@ def _seed_demo_if_needed(repo_root: Path, env: dict[str, str], scale: str) -> bo
                 "from minio.versioningconfig import VersioningConfig, ENABLED; "
                 "c = Minio('minio:9000', access_key=os.getenv('MINIO_ROOT_USER', 'minioadmin'), "
                 "secret_key=os.getenv('MINIO_ROOT_PASSWORD', 'change_me_local_minio'), secure=False); "
-                "[c.make_bucket(b) for b in ('lakehouse-bronze','lakehouse-silver','lakehouse-gold','lakehouse-backups') if not c.bucket_exists(b)]; "
-                "c.set_bucket_versioning('lakehouse-gold', VersioningConfig(ENABLED)); "
-                "c.set_bucket_versioning('lakehouse-backups', VersioningConfig(ENABLED))"
+                "buckets = ('lakehouse-bronze','lakehouse-silver','lakehouse-gold','lakehouse-backups','lakehouse-ml-features','lakehouse-ml-models'); "
+                "[c.make_bucket(b) for b in buckets if not c.bucket_exists(b)]; "
+                "[c.set_bucket_versioning(b, VersioningConfig(ENABLED)) for b in ('lakehouse-gold','lakehouse-backups','lakehouse-ml-features','lakehouse-ml-models')]"
             ),
         ],
     )

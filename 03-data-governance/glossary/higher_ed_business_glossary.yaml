@@ -99,7 +99,7 @@ glossary:
       ferpa_tier: T2_Deidentified_Suppressed
       sensitivity_level: L2_Internal
       snapshot_rule: eot
-      dbt_models: ["mart_course_bottlenecks"]
+      dbt_models: ["mart_course_bottlenecks", "mart_ml_gateway_dfw_risk"]
       definition: "Share of primary-component census registrations resulting in D, F, WF, NP, or post-census withdrawal (W/WD) using effective_final_grade = COALESCE(amended_grade, final_grade)."
       variants:
         - name: final_grade_eot
