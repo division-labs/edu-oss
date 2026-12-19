@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import time
 from pathlib import Path
 from urllib.parse import urlparse
@@ -126,7 +127,12 @@ def build_bi_duckdb_snapshot(
     finally:
         conn.close()
 
-    os.replace(tmp_duckdb, bi_duckdb)
+    # Overwrite in place when the file already exists so single-file Docker bind mounts keep their inode.
+    if bi_duckdb.is_file():
+        shutil.copyfile(tmp_duckdb, bi_duckdb)
+        tmp_duckdb.unlink(missing_ok=True)
+    else:
+        os.replace(tmp_duckdb, bi_duckdb)
     return exported
 
 

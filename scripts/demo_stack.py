@@ -371,6 +371,16 @@ def _bootstrap_consoles(repo_root: Path, env: dict[str, str], fresh_seed: bool) 
         check=False,
     )
     if om_chk.returncode != 0:
+        _docker_exec(
+            app_ctr,
+            [
+                "bash",
+                "-lc",
+                "cd /app/02-elt-and-orchestration/university_analytics && test -f target/run_results.json || (dbt deps && dbt test)",
+            ],
+            env_vars={"EDUOSS_DUCKDB_MEM_LIMIT": env.get("EDUOSS_DUCKDB_MEM_LIMIT", "1500MB")},
+            check=False,
+        )
         _docker_exec(app_ctr, ["python", "03-data-governance/scripts/load_openmetadata_governance.py"])
 
     _wait_for_exited_zero(frappe_init_ctr, timeout_s=420)
@@ -408,7 +418,14 @@ def _bootstrap_consoles(repo_root: Path, env: dict[str, str], fresh_seed: bool) 
     )
 
     if fresh_seed:
-        subprocess.run([*_compose_cmd(repo_root), "restart", "whodb"], cwd=repo_root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        subprocess.run(
+            [*_compose_cmd(repo_root), "up", "-d", "--no-deps", "--force-recreate", "whodb", "tabularis", "tabularis-analyst"],
+            cwd=repo_root,
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
 
     _wait_for_container_healthy(tab_ctr, timeout_s=180)
     _docker_exec(tab_ctr, ["/usr/local/bin/eduoss-sync-duckdb.sh"], check=False)
