@@ -1343,8 +1343,9 @@ class AssistantHandler(BaseHTTPRequestHandler):
 
             active_env = os.getenv("EDUOSS_ENV", EDUOSS_ENV).strip().lower() or "dev"
             qs = parse_qs(urlparse(self.path).query)
-            raw_rd = (qs.get("rd") or ["/helpdesk"])[0]
-            target_rd = raw_rd if (raw_rd.startswith(("/helpdesk", "/app")) and not raw_rd.startswith("//")) else "/helpdesk"
+            raw_rd = (qs.get("rd") or ["/helpdesk"])[0].replace("\r", "").replace("\n", "")
+            safe_match = re.fullmatch(r"/(?:helpdesk|app)(?:/[A-Za-z0-9._~/%-]*)?", raw_rd)
+            target_rd = safe_match.group(0) if (safe_match and not raw_rd.startswith("//")) else "/helpdesk"
             if active_env not in {"demo", "dev"}:
                 self.send_response(HTTPStatus.FOUND)
                 self.send_header("Location", "/login")
@@ -1369,7 +1370,10 @@ class AssistantHandler(BaseHTTPRequestHandler):
             self.send_response(HTTPStatus.FOUND)
             for sc in set_cookies:
                 self.send_header("Set-Cookie", sc)
-            self.send_header("Location", target_rd if set_cookies else "/login")
+            safe_location = "/login" if not set_cookies else (
+                "/helpdesk" if ("\r" in target_rd or "\n" in target_rd) else target_rd
+            )
+            self.send_header("Location", safe_location)
             self.end_headers()
             return
         if clean_path in {"/sso/openmetadata", "/sso/openmetadata/"}:

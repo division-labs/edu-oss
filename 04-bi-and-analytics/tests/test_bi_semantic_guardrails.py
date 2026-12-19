@@ -1522,6 +1522,40 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
     assert "header_up X-Tabularis-User ir_analyst@eduoss.local" in main_caddy
     assert "@eduoss_dagster_allowed" in main_caddy and "@eduoss_gov_prefix" in main_caddy
 
+    # 6. /sso/frappe sanitizes CRLF and external redirect targets before Location header
+    class SsoFrappeReq(web_app.AssistantHandler):
+        def __init__(self, path: str) -> None:
+            self.path = path
+            self.headers = _http_headers({"X-Auth-Request-Email": "admin@eduoss.local"})
+            self.sent_headers: list[tuple[str, str]] = []
+            self.status_code = 0
+
+        def send_response(self, code: int, message: str | None = None) -> None:
+            self.status_code = code
+
+        def send_header(self, keyword: str, value: str) -> None:
+            self.sent_headers.append((keyword, value))
+
+        def end_headers(self) -> None:
+            return
+
+    from unittest.mock import patch
+
+    fake_res = type("FakeRes", (), {"ok": True})()
+    fake_sess = type("FakeSess", (), {"cookies": [type("C", (), {"name": "sid", "value": "abc"})()], "post": lambda *a, **kw: fake_res})()
+    with patch.object(web_app.requests, "Session", return_value=fake_sess):
+        ok_req = SsoFrappeReq("/sso/frappe?rd=/app/eduoss-hub")
+        ok_req.do_GET()
+        assert dict(ok_req.sent_headers)["Location"] == "/app/eduoss-hub"
+
+        crlf_req = SsoFrappeReq("/sso/frappe?rd=/helpdesk%0d%0aSet-Cookie:%20evil=1")
+        crlf_req.do_GET()
+        assert dict(crlf_req.sent_headers)["Location"] == "/helpdesk"
+
+        ext_req = SsoFrappeReq("/sso/frappe?rd=//evil.example.com/phish")
+        ext_req.do_GET()
+        assert dict(ext_req.sent_headers)["Location"] == "/helpdesk"
+
 
 def test_cloud_init_remote_vm_spec_and_bootstrap_script(tmp_path: Path) -> None:
     import subprocess
