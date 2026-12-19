@@ -26,6 +26,33 @@ OPENMETADATA_UI_URL = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").rs
 EDUAI_URL = f"http://127.0.0.1:{os.getenv('IR_AI_PORT', '8502')}"
 COOKBOOK_URL = os.getenv("COOKBOOK_URL", "http://127.0.0.1:3080").rstrip("/")
 
+
+def resolve_public_urls() -> dict[str, str]:
+    """Resolve browser-facing public URLs, falling back to internal/local URLs in dev."""
+    frappe_base = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+    superset_base = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
+    dagster_base = os.getenv("DAGSTER_URL", "http://127.0.0.1:3000").rstrip("/")
+    om_base = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").rstrip("/")
+    cookbook_base = os.getenv("COOKBOOK_URL", "http://127.0.0.1:3080").rstrip("/")
+    eduai_base = f"http://127.0.0.1:{os.getenv('IR_AI_PORT', '8502')}".rstrip("/")
+    return {
+        "frappe": os.getenv("FRAPPE_PUBLIC_URL", frappe_base).rstrip("/"),
+        "superset": os.getenv("SUPERSET_PUBLIC_URL", superset_base).rstrip("/"),
+        "dagster": os.getenv("DAGSTER_PUBLIC_URL", dagster_base).rstrip("/"),
+        "openmetadata": os.getenv("OPENMETADATA_PUBLIC_URL", om_base).rstrip("/"),
+        "cookbook": os.getenv("COOKBOOK_PUBLIC_URL", cookbook_base).rstrip("/"),
+        "eduai": os.getenv("EDUAI_PUBLIC_URL", eduai_base).rstrip("/"),
+    }
+
+
+_PUBLIC_URLS = resolve_public_urls()
+FRAPPE_PUBLIC_URL = _PUBLIC_URLS["frappe"]
+SUPERSET_PUBLIC_URL = _PUBLIC_URLS["superset"]
+DAGSTER_PUBLIC_URL = _PUBLIC_URLS["dagster"]
+OPENMETADATA_PUBLIC_URL = _PUBLIC_URLS["openmetadata"]
+COOKBOOK_PUBLIC_URL = _PUBLIC_URLS["cookbook"]
+EDUAI_PUBLIC_URL = _PUBLIC_URLS["eduai"]
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SLA_TO_PRIORITY = {
     "P1_Critical": "Urgent",
@@ -587,12 +614,12 @@ class FrappeClient:
             "icon": "dashboard",
             "content": ws_content,
             "shortcuts": [
-                {"label": "Superset Analytics", "type": "URL", "url": f"{SUPERSET_URL}/superset/dashboard/eduoss-executive-command-center/"},
-                {"label": "EduAI Query Assistant", "type": "URL", "url": f"{EDUAI_URL}/"},
-                {"label": "Dagster Orchestration", "type": "URL", "url": f"{DAGSTER_URL}/"},
-                {"label": "Triage Kanban Board", "type": "URL", "url": f"{FRAPPE_URL}/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board"},
-                {"label": "OpenMetadata Governance", "type": "URL", "url": f"{OPENMETADATA_UI_URL}/"},
-                {"label": "Zensical Data Cookbook", "type": "URL", "url": f"{COOKBOOK_URL}/"},
+                {"label": "Superset Analytics", "type": "URL", "url": f"{SUPERSET_PUBLIC_URL}/superset/dashboard/eduoss-executive-command-center/"},
+                {"label": "EduAI Query Assistant", "type": "URL", "url": f"{EDUAI_PUBLIC_URL}/"},
+                {"label": "Dagster Orchestration", "type": "URL", "url": f"{DAGSTER_PUBLIC_URL}/"},
+                {"label": "Triage Kanban Board", "type": "URL", "url": f"{FRAPPE_PUBLIC_URL}/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board"},
+                {"label": "OpenMetadata Governance", "type": "URL", "url": f"{OPENMETADATA_PUBLIC_URL}/"},
+                {"label": "Zensical Data Cookbook", "type": "URL", "url": f"{COOKBOOK_PUBLIC_URL}/"},
             ],
             "number_cards": [
                 {"number_card_name": "Open IR Work Items", "label": "Open IR Work Items"},
@@ -965,7 +992,7 @@ def _fetch_superset_saved_query_urls() -> dict[str, str]:
         if not r.ok:
             return {}
         return {
-            str(item["label"]): f"{SUPERSET_URL}/sqllab/?savedQueryId={item['id']}"
+            str(item["label"]): f"{SUPERSET_PUBLIC_URL}/sqllab/?savedQueryId={item['id']}"
             for item in r.json().get("result", [])
             if item.get("label") and item.get("id")
         }
@@ -974,7 +1001,7 @@ def _fetch_superset_saved_query_urls() -> dict[str, str]:
 
 
 def is_production_env() -> bool:
-    """Return True when EDUOSS_ENV=production (skips demo users and synthetic tickets)."""
+    r"""Return True when EDUOSS_ENV=production (skips demo users and synthetic tickets)."""
     return os.getenv("EDUOSS_ENV", "dev").strip().lower() == "production"
 
 
@@ -1002,7 +1029,7 @@ def main() -> None:
     eduai_requester_md = (
         "# Using EduAI & Submitting Requests for Steward Verification\n\n"
         "Campus leaders and department staff can explore certified enrollment, retention, and course DFW metrics in plain English "
-        f"using **EduAI** ([`{EDUAI_URL}/`]({EDUAI_URL}/)) before filing a custom data ticket.\n\n"
+        f"using **EduAI** ([`{EDUAI_PUBLIC_URL}/`]({EDUAI_PUBLIC_URL}/)) before filing a custom data ticket.\n\n"
         "1. **Ask in Plain English:** Example: *\"How many students and credit hours did we have by campus in Fall 2025?\"*\n"
         "2. **Role-Scoped Safety:** Student-level PII (`L3`/`L4`) is blocked automatically, and small cells (`n < 10`) are masked.\n"
         "3. **Escalate to Your Domain Steward:** Click **Submit for verification** beneath any Sandbox Draft answer to create a "
@@ -1029,25 +1056,25 @@ def main() -> None:
     kb_ids: dict[str, str] = {}
     for title, raw_md in kb_sources:
         kb_ids[title] = client.ensure_article(title, raw_md, cat_name)
-    kb_urls = {title: f"{FRAPPE_URL}/helpdesk/kb/articles/{art_id}" for title, art_id in kb_ids.items()}
+    kb_urls = {title: f"{FRAPPE_PUBLIC_URL}/helpdesk/kb/articles/{art_id}" for title, art_id in kb_ids.items()}
 
     sq_urls = _fetch_superset_saved_query_urls()
-    sup_dash_url = f"{SUPERSET_URL}/superset/dashboard/eduoss-executive-command-center/"
-    sq_census_audit = sq_urls.get("Census Control Totals & Pell Career Audit", f"{SUPERSET_URL}/sqllab/")
-    sq_census_hc = sq_urls.get("Official Census Headcount & SCH by Campus", f"{SUPERSET_URL}/sqllab/")
-    sq_retention = sq_urls.get("Fall-to-Fall FTFT Retention (FERPA Suppressed)", f"{SUPERSET_URL}/sqllab/")
-    sq_dfw = sq_urls.get("Gateway & Developmental Course DFW Bottlenecks", f"{SUPERSET_URL}/sqllab/")
-    sq_ntr = sq_urls.get("Net Tuition Revenue (Unfunded Discount vs Endowed Aid)", f"{SUPERSET_URL}/sqllab/")
+    sup_dash_url = f"{SUPERSET_PUBLIC_URL}/superset/dashboard/eduoss-executive-command-center/"
+    sq_census_audit = sq_urls.get("Census Control Totals & Pell Career Audit", f"{SUPERSET_PUBLIC_URL}/sqllab/")
+    sq_census_hc = sq_urls.get("Official Census Headcount & SCH by Campus", f"{SUPERSET_PUBLIC_URL}/sqllab/")
+    sq_retention = sq_urls.get("Fall-to-Fall FTFT Retention (FERPA Suppressed)", f"{SUPERSET_PUBLIC_URL}/sqllab/")
+    sq_dfw = sq_urls.get("Gateway & Developmental Course DFW Bottlenecks", f"{SUPERSET_PUBLIC_URL}/sqllab/")
+    sq_ntr = sq_urls.get("Net Tuition Revenue (Unfunded Discount vs Endowed Aid)", f"{SUPERSET_PUBLIC_URL}/sqllab/")
 
     client.ensure_saved_reply(
         "Census vs Live Banner Delta",
         "Official IR dashboards use 10th-day frozen census snapshots (snapshot_type='census', snapshot_version=1), "
-        f"whereas live SIS screens reflect real-time adds/drops. See Data Cookbook FAQ: {COOKBOOK_URL}/guides/faq-census-vs-live-data/",
+        f"whereas live SIS screens reflect real-time adds/drops. See Data Cookbook FAQ: {COOKBOOK_PUBLIC_URL}/guides/faq-census-vs-live-data/",
     )
     client.ensure_saved_reply(
         "FERPA Small-Cell (n under 10) Suppression",
         "Per institutional FERPA policy, cells with 1-9 students (and complementary cells preventing back-calculation) "
-        f"are masked as Suppressed (n < 10) in Gold marts and Superset exports. Policy: {COOKBOOK_URL}/governance/data-classification-and-ferpa/",
+        f"are masked as Suppressed (n < 10) in Gold marts and Superset exports. Policy: {COOKBOOK_PUBLIC_URL}/governance/data-classification-and-ferpa/",
     )
     client.ensure_saved_reply(
         "Campus Survey IRB and Cooldown Gate",
@@ -1057,7 +1084,7 @@ def main() -> None:
     client.ensure_saved_reply(
         "Dual-Control Census Snapshot Restatement",
         "Formal changes to an official census partition require incrementing snapshot_version under dual-control approval "
-        f"(Domain Steward + IR Director). Runbook: {COOKBOOK_URL}/architecture/snapshot-and-restatement/",
+        f"(Domain Steward + IR Director). Runbook: {COOKBOOK_PUBLIC_URL}/architecture/snapshot-and-restatement/",
     )
     client.ensure_saved_reply(
         "Title IV and GLBA Restricted Data Boundary",
@@ -1067,7 +1094,7 @@ def main() -> None:
     client.ensure_saved_reply(
         "Unmapped Program or CIP Crosswalk Triage",
         "Rows routed to main_quarantine.quarantine_unmapped_programs require updating seed_program_plan_crosswalk.csv "
-        f"with the 6-digit CIP and IPEDS award level before re-running make dbt-build. Triage guide: {COOKBOOK_URL}/runbooks/incident-quarantine-and-drift-triage/",
+        f"with the 6-digit CIP and IPEDS award level before re-running make dbt-build. Triage guide: {COOKBOOK_PUBLIC_URL}/runbooks/incident-quarantine-and-drift-triage/",
     )
 
     created_tickets: list[str] = []
@@ -1099,9 +1126,9 @@ def main() -> None:
                 (
                     "Dagster @run_failure_sensor alerted on eduoss_daily_elt_job during 10th-day census window. "
                     "Investigating PgBouncer max_client_conn saturation on Server 1.\n\n"
-                    f"- Dagster Automation: {DAGSTER_URL}/automation\n"
-                    f"- Data Cookbook Triage Runbook: {COOKBOOK_URL}/runbooks/incident-quarantine-and-drift-triage/\n"
-                    f"- OpenMetadata Catalog (eduoss_sis_oltp): {OPENMETADATA_UI_URL}/"
+                    f"- Dagster Automation: {DAGSTER_PUBLIC_URL}/automation\n"
+                    f"- Data Cookbook Triage Runbook: {COOKBOOK_PUBLIC_URL}/runbooks/incident-quarantine-and-drift-triage/\n"
+                    f"- OpenMetadata Catalog (eduoss_sis_oltp): {OPENMETADATA_PUBLIC_URL}/"
                 ),
                 "Urgent",
                 "ir-core-analytics",
@@ -1117,8 +1144,8 @@ def main() -> None:
                     f"Assigned Steward: {q_census['assigned_steward']} | Dual Control: {q_census['dual_control_required']} | "
                     f"Runbook: {q_census['runbook']}\n\n{q_census['details']}\n\n"
                     f"- Superset SQL Lab (Census Control Audit): {sq_census_audit}\n"
-                    f"- Data Cookbook Restatement Policy: {COOKBOOK_URL}/architecture/snapshot-and-restatement/\n"
-                    f"- OpenMetadata (mart_census_control_totals): {OPENMETADATA_UI_URL}/"
+                    f"- Data Cookbook Restatement Policy: {COOKBOOK_PUBLIC_URL}/architecture/snapshot-and-restatement/\n"
+                    f"- OpenMetadata (mart_census_control_totals): {OPENMETADATA_PUBLIC_URL}/"
                 ),
                 SLA_TO_PRIORITY[q_census["priority"]],
                 q_census["queue"],
@@ -1135,8 +1162,8 @@ def main() -> None:
                     "Contact-cooldown exempt per Dual-Track Survey Governance; awaiting Provost sign-off.\n\n"
                     f"- Superset Certified Dashboard: {sup_dash_url}\n"
                     f"- Superset SQL Lab (Census Headcount & SCH): {sq_census_hc}\n"
-                    f"- Data Cookbook SOP-01 (IPEDS Fall Enrollment): {COOKBOOK_URL}/runbooks/sop-01-ipeds-fall-enrollment/\n"
-                    f"- OpenMetadata (IPEDS_Census_and_Retention): {OPENMETADATA_UI_URL}/"
+                    f"- Data Cookbook SOP-01 (IPEDS Fall Enrollment): {COOKBOOK_PUBLIC_URL}/runbooks/sop-01-ipeds-fall-enrollment/\n"
+                    f"- OpenMetadata (IPEDS_Census_and_Retention): {OPENMETADATA_PUBLIC_URL}/"
                 ),
                 "High",
                 "ir-core-analytics",
@@ -1150,9 +1177,9 @@ def main() -> None:
                 q_fund["subject"],
                 (
                     f"Assigned Steward: {q_fund['assigned_steward']} | Runbook: {q_fund['runbook']}\n\n{q_fund['details']}\n\n"
-                    f"- Dagster Quarantine & Drift Sensors: {DAGSTER_URL}/automation\n"
-                    f"- Data Cookbook Triage Runbook: {COOKBOOK_URL}/runbooks/incident-quarantine-and-drift-triage/\n"
-                    f"- OpenMetadata (quarantine_orphan_aid & ref_aid_fund_codes): {OPENMETADATA_UI_URL}/"
+                    f"- Dagster Quarantine & Drift Sensors: {DAGSTER_PUBLIC_URL}/automation\n"
+                    f"- Data Cookbook Triage Runbook: {COOKBOOK_PUBLIC_URL}/runbooks/incident-quarantine-and-drift-triage/\n"
+                    f"- OpenMetadata (quarantine_orphan_aid & ref_aid_fund_codes): {OPENMETADATA_PUBLIC_URL}/"
                 ),
                 SLA_TO_PRIORITY[q_fund["priority"]],
                 q_fund["queue"],
@@ -1166,8 +1193,8 @@ def main() -> None:
                 q_r2t4["subject"],
                 (
                     f"Assigned Steward: {q_r2t4['assigned_steward']} | Runbook: {q_r2t4['runbook']}\n\n{q_r2t4['details']}\n\n"
-                    f"- Data Cookbook Governance Policy: {COOKBOOK_URL}/governance/data-classification-and-ferpa/\n"
-                    f"- OpenMetadata (sis_financial_aid_awards_vw): {OPENMETADATA_UI_URL}/"
+                    f"- Data Cookbook Governance Policy: {COOKBOOK_PUBLIC_URL}/governance/data-classification-and-ferpa/\n"
+                    f"- OpenMetadata (sis_financial_aid_awards_vw): {OPENMETADATA_PUBLIC_URL}/"
                 ),
                 SLA_TO_PRIORITY[q_r2t4["priority"]],
                 q_r2t4["queue"],
@@ -1181,8 +1208,8 @@ def main() -> None:
                 q_prog["subject"],
                 (
                     f"Assigned Steward: {q_prog['assigned_steward']} | Runbook: {q_prog['runbook']}\n\n{q_prog['details']}\n\n"
-                    f"- Data Cookbook Triage Runbook: {COOKBOOK_URL}/runbooks/incident-quarantine-and-drift-triage/\n"
-                    f"- OpenMetadata (quarantine_unmapped_programs): {OPENMETADATA_UI_URL}/"
+                    f"- Data Cookbook Triage Runbook: {COOKBOOK_PUBLIC_URL}/runbooks/incident-quarantine-and-drift-triage/\n"
+                    f"- OpenMetadata (quarantine_unmapped_programs): {OPENMETADATA_PUBLIC_URL}/"
                 ),
                 SLA_TO_PRIORITY[q_prog["priority"]],
                 q_prog["queue"],
@@ -1197,7 +1224,7 @@ def main() -> None:
                 (
                     "Engineering Dean's office noticed 18 fewer students in Superset Tab 1 than in today's Banner operational query.\n\n"
                     f"- Superset Certified Dashboard: {sup_dash_url}\n"
-                    f"- Data Cookbook FAQ (Census vs Live Banner): {COOKBOOK_URL}/guides/faq-census-vs-live-data/\n"
+                    f"- Data Cookbook FAQ (Census vs Live Banner): {COOKBOOK_PUBLIC_URL}/guides/faq-census-vs-live-data/\n"
                     f"- KB Deflection Article: {kb_urls['FAQ: Why Certified Census Differs from Live Banner']}"
                 ),
                 "Medium",
@@ -1213,9 +1240,9 @@ def main() -> None:
                 (
                     "Campus human-subjects survey request for First-Year & Senior cohorts. "
                     "Verified 30-day cooldown via ref_survey_instruments and FERPA opt-out exclusions in fct_survey_frame.\n\n"
-                    f"- Data Cookbook Governance Policy: {COOKBOOK_URL}/guides/policy-data-request-prioritization/\n"
-                    f"- OpenMetadata (fct_survey_frame / fct_survey_responses): {OPENMETADATA_UI_URL}/\n"
-                    f"- EduAI Assistant: {EDUAI_URL}/"
+                    f"- Data Cookbook Governance Policy: {COOKBOOK_PUBLIC_URL}/guides/policy-data-request-prioritization/\n"
+                    f"- OpenMetadata (fct_survey_frame / fct_survey_responses): {OPENMETADATA_PUBLIC_URL}/\n"
+                    f"- EduAI Assistant: {EDUAI_PUBLIC_URL}/"
                 ),
                 "Medium",
                 "ir-steward-registrar",
@@ -1231,7 +1258,7 @@ def main() -> None:
                     "Requesting scoped Superset dashboard access for Dean of Arts & Sciences (college_code = 'ARTS') "
                     "with Finance NTR restricted.\n\n"
                     f"- Superset Certified Dashboard: {sup_dash_url}\n"
-                    f"- Data Cookbook Data Literacy Guide: {COOKBOOK_URL}/guides/campus-data-literacy/"
+                    f"- Data Cookbook Data Literacy Guide: {COOKBOOK_PUBLIC_URL}/guides/campus-data-literacy/"
                 ),
                 "Medium",
                 "ir-steward-curriculum",
@@ -1247,8 +1274,8 @@ def main() -> None:
                     "Provost Student Success taskforce requested primary-component DFW breakdown for MATH-140 and CHEM-111 "
                     "to allocate Supplemental Instruction tutors.\n\n"
                     f"- Superset SQL Lab (Gateway DFW): {sq_dfw}\n"
-                    f"- Data Cookbook Glossary (DFW Rate & amended_grade): {COOKBOOK_URL}/governance/business-glossary-and-metrics/#dfw_rate\n"
-                    f"- OpenMetadata (mart_course_bottlenecks): {OPENMETADATA_UI_URL}/"
+                    f"- Data Cookbook Glossary (DFW Rate & amended_grade): {COOKBOOK_PUBLIC_URL}/governance/business-glossary-and-metrics/#dfw_rate\n"
+                    f"- OpenMetadata (mart_course_bottlenecks): {OPENMETADATA_PUBLIC_URL}/"
                 ),
                 "High",
                 "ir-steward-curriculum",
@@ -1264,8 +1291,8 @@ def main() -> None:
                     "Provost Office drafted a query via EduAI (:8502) comparing FTFT retention by college and entering Pell status. "
                     "Submitted for Domain Steward certification before Board packet inclusion.\n\n"
                     f"- Superset SQL Lab (FTFT Retention): {sq_retention}\n"
-                    f"- Data Cookbook EduAI Verification Guide: {COOKBOOK_URL}/guides/eduai-self-service-and-verification/\n"
-                    f"- EduAI Assistant: {EDUAI_URL}/"
+                    f"- Data Cookbook EduAI Verification Guide: {COOKBOOK_PUBLIC_URL}/guides/eduai-self-service-and-verification/\n"
+                    f"- EduAI Assistant: {EDUAI_PUBLIC_URL}/"
                 ),
                 "Medium",
                 "ir-core-analytics",
@@ -1280,7 +1307,7 @@ def main() -> None:
                 (
                     "Budget & Provost offices reviewing donor-funded RESTRICTED_ENDOW scholarship growth vs UNRESTRICTED_OP discounting.\n\n"
                     f"- Superset SQL Lab (Net Tuition Revenue): {sq_ntr}\n"
-                    f"- Data Cookbook Glossary (Net Tuition Revenue): {COOKBOOK_URL}/governance/business-glossary-and-metrics/#net_tuition_revenue"
+                    f"- Data Cookbook Glossary (Net Tuition Revenue): {COOKBOOK_PUBLIC_URL}/governance/business-glossary-and-metrics/#net_tuition_revenue"
                 ),
                 "Medium",
                 "ir-steward-finaid",
@@ -1295,10 +1322,10 @@ def main() -> None:
                 (
                     "12-week Scrumban roadmap approved (4 Epics, 16 stories, WIP Limit: 2/analyst). "
                     "HECVAT 4 & GLBA review scheduled with CISO in Weeks 1-2.\n\n"
-                    f"- Frappe PM Dashboard: {FRAPPE_URL}/app/dashboard-view/EduOSS%20PM%20Dashboard\n"
-                    f"- Frappe Triage Kanban: {FRAPPE_URL}/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board\n"
+                    f"- Frappe PM Dashboard: {FRAPPE_PUBLIC_URL}/app/dashboard-view/EduOSS%20PM%20Dashboard\n"
+                    f"- Frappe Triage Kanban: {FRAPPE_PUBLIC_URL}/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board\n"
                     f"- Superset CDS Funnel Tab: {sup_dash_url}\n"
-                    f"- OpenMetadata (slate_crm_api): {OPENMETADATA_UI_URL}/"
+                    f"- OpenMetadata (slate_crm_api): {OPENMETADATA_PUBLIC_URL}/"
                 ),
                 "Low",
                 "ir-core-analytics",
@@ -1312,8 +1339,8 @@ def main() -> None:
                 "[P4_Strategic] State SLDS 10-Rule Edit Check & NSC StudentTracker Automation",
                 (
                     "Automate monthly NSC StudentTracker 3.0 H1/D1/T1 exchange and strict-mode State SLDS edit-check receipts in Dagster.\n\n"
-                    f"- Data Cookbook SOP-02 (SLDS & NSC): {COOKBOOK_URL}/runbooks/sop-02-state-slds-and-nsc-exchange/\n"
-                    f"- Dagster Automation: {DAGSTER_URL}/automation"
+                    f"- Data Cookbook SOP-02 (SLDS & NSC): {COOKBOOK_PUBLIC_URL}/runbooks/sop-02-state-slds-and-nsc-exchange/\n"
+                    f"- Dagster Automation: {DAGSTER_PUBLIC_URL}/automation"
                 ),
                 "Low",
                 "ir-steward-curriculum",

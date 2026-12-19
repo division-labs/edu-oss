@@ -5,6 +5,8 @@ from __future__ import annotations
 import runpy
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -51,3 +53,33 @@ def test_scrumban_roadmap_epics_stories_and_wip_limit() -> None:
         assert f"### Epic {epic_num}:" in roadmap
     for story_num in range(1, 17):
         assert f"{story_num}. **SLATE-" in roadmap
+
+
+def test_public_url_parity_and_prod_cookbook_route(monkeypatch: pytest.MonkeyPatch) -> None:
+    import yaml
+
+    prod_compose = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
+    cb_svc = prod_compose["services"]["cookbook"]
+    assert cb_svc["build"]["dockerfile"] == "deploy/cookbook.Dockerfile"
+    assert not cb_svc.get("ports")
+
+    cookbook_dockerfile = (REPO_ROOT / "deploy/cookbook.Dockerfile").read_text(encoding="utf-8")
+    assert "nginxinc/nginx-unprivileged:1.27-alpine" in cookbook_dockerfile
+
+    caddy = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
+    assert "handle_path /cookbook/*" in caddy
+    assert "reverse_proxy cookbook:8080" in caddy
+
+    monkeypatch.setenv("COOKBOOK_PUBLIC_URL", "https://data.university.edu/cookbook")
+    monkeypatch.setenv("DAGSTER_PUBLIC_URL", "https://data.university.edu/dagster")
+    monkeypatch.setenv("OPENMETADATA_PUBLIC_URL", "https://data.university.edu/governance")
+    monkeypatch.setenv("SUPERSET_PUBLIC_URL", "https://data.university.edu/superset")
+    monkeypatch.setenv("FRAPPE_PUBLIC_URL", "https://data.university.edu/helpdesk")
+
+    mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm/ticketing/seed_frappe_helpdesk.py"))
+    urls = mod["resolve_public_urls"]()
+    assert urls["cookbook"] == "https://data.university.edu/cookbook"
+    assert urls["dagster"] == "https://data.university.edu/dagster"
+    assert urls["openmetadata"] == "https://data.university.edu/governance"
+    assert urls["superset"] == "https://data.university.edu/superset"
+    assert urls["frappe"] == "https://data.university.edu/helpdesk"

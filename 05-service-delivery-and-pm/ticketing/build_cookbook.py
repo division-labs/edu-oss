@@ -18,12 +18,12 @@ COOKBOOK_DIR = REPO_ROOT / "data" / "cookbook"
 DOCS_DIR = COOKBOOK_DIR / "docs"
 SITE_DIR = COOKBOOK_DIR / "site"
 
-COOKBOOK_URL = os.getenv("COOKBOOK_URL", "http://127.0.0.1:3080").rstrip("/")
-SUPERSET_URL = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
-FRAPPE_URL = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
-OPENMETADATA_URL = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").rstrip("/")
-DAGSTER_URL = os.getenv("DAGSTER_URL", "http://127.0.0.1:3000").rstrip("/")
-EDUAI_URL = f"http://127.0.0.1:{os.getenv('IR_AI_PORT', '8502')}"
+COOKBOOK_URL = os.getenv("COOKBOOK_PUBLIC_URL", os.getenv("COOKBOOK_URL", "http://127.0.0.1:3080")).rstrip("/")
+SUPERSET_URL = os.getenv("SUPERSET_PUBLIC_URL", os.getenv("SUPERSET_URL", "http://127.0.0.1:8088")).rstrip("/")
+FRAPPE_URL = os.getenv("FRAPPE_PUBLIC_URL", os.getenv("FRAPPE_URL", "http://127.0.0.1:8089")).rstrip("/")
+OPENMETADATA_URL = os.getenv("OPENMETADATA_PUBLIC_URL", os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585")).rstrip("/")
+DAGSTER_URL = os.getenv("DAGSTER_PUBLIC_URL", os.getenv("DAGSTER_URL", "http://127.0.0.1:3000")).rstrip("/")
+EDUAI_URL = os.getenv("EDUAI_PUBLIC_URL", f"http://127.0.0.1:{os.getenv('IR_AI_PORT', '8502')}").rstrip("/")
 MINIO_CONSOLE_URL = os.getenv("MINIO_CONSOLE_URL", "http://127.0.0.1:9001").rstrip("/")
 
 
