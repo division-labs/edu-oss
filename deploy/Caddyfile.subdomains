@@ -116,7 +116,12 @@ cookbook.{$EDUOSS_DOMAIN:eduoss.local} {
 	tls {$EDUOSS_TLS_MODE:internal}
 	import eduoss_edge_strip
 	import eduoss_forward_auth
-	reverse_proxy cookbook:8080
+	handle /cookbook-api/* {
+		reverse_proxy eduai:8502
+	}
+	handle {
+		reverse_proxy cookbook:8080
+	}
 }
 
 dagster.{$EDUOSS_DOMAIN:eduoss.local} {

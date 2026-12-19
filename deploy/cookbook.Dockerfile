@@ -14,6 +14,7 @@ COPY 04-bi-and-analytics/ 04-bi-and-analytics/
 COPY 05-service-delivery-and-pm/ 05-service-delivery-and-pm/
 COPY 06-federal-reporting-accreditation-plan/ 06-federal-reporting-accreditation-plan/
 COPY 07-executive-strategy-and-tco/ 07-executive-strategy-and-tco/
+COPY docs/cookbook/ docs/cookbook/
 
 ARG COOKBOOK_PUBLIC_URL=https://localhost/cookbook
 ARG SUPERSET_PUBLIC_URL=https://localhost/superset
@@ -34,6 +35,8 @@ RUN python 05-service-delivery-and-pm/ticketing/build_cookbook.py
 FROM nginxinc/nginx-unprivileged:1.27-alpine
 
 COPY --from=0 /src/data/cookbook/site /usr/share/nginx/html
+USER root
+RUN chown -R 10001:101 /usr/share/nginx/html && chmod -R a+rX,ug+w /usr/share/nginx/html
 
 USER 101:101
 

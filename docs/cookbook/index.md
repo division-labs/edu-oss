@@ -1,0 +1,89 @@
+<div class="edu-masthead" markdown>
+<div class="edu-masthead-kicker">INSTITUTIONAL RESEARCH &amp; ANALYTICS &bull; DATA COOKBOOK</div>
+<h1>Institutional Data Cookbook</h1>
+<p class="edu-masthead-sub">Official metric definitions, certified DuckDB SQL recipes, dbt Medallion contracts, FERPA classification rules, and statutory reporting runbooks for IR analysts and analytics engineers.</p>
+</div>
+
+## Core Practice Areas
+
+<div class="grid cards" markdown>
+
+-   :lucide-bar-chart-3:{ .lg .middle } **SQL & BI Cookbook**
+
+    ---
+
+    Copy-paste DuckDB SQL recipes for Headcount, SCH, FTFT Retention, Gateway DFW, Net Tuition, and Superset RLS.
+
+    [Open SQL Cookbook](cookbook/index.md) · [Superset BI & RLS](cookbook/superset-bi-and-rls.md)
+
+-   :lucide-workflow:{ .lg .middle } **Architecture & Medallion Catalog**
+
+    ---
+
+    Dual-Server OLTP/OLAP design, dbt `schema.yml` sensitivity matrix, term snapshots, and Dagster `03:30 AM` ELT.
+
+    [Medallion Data Catalog](architecture/medallion-data-catalog.md) · [Snapshots & Restatements](architecture/snapshot-and-restatement.md)
+
+-   :lucide-shield-check:{ .lg .middle } **Governance, Glossary & FERPA**
+
+    ---
+
+    Orthogonal `Sensitivity` (`L1`–`L4`) × `FERPA` (`T1`–`T4`), canonical metric variants, `n < 10` masking, and IRB rules.
+
+    [Business Glossary & Variants](governance/business-glossary-and-metrics.md) · [Dual-Axis Classification](governance/data-classification-and-ferpa.md)
+
+-   :lucide-clipboard-check:{ .lg .middle } **Statutory Reporting & Ops Runbooks**
+
+    ---
+
+    IPEDS EF1/GR, State SLDS 10-rule edit checks, NSC StudentTracker 3.0, quarantine triage, and analyst onboarding.
+
+    [SOP-01: IPEDS](runbooks/sop-01-ipeds-fall-enrollment.md) · [SOP-02: SLDS & NSC](runbooks/sop-02-state-slds-and-nsc-exchange.md) · [Triage](runbooks/incident-quarantine-and-drift-triage.md)
+
+</div>
+
+## Analyst Quick-Reference: Common Analytical Gotchas
+
+| Analytical Question | Canonical Rule & Where to Look |
+| :--- | :--- |
+| **Which headcount or SCH variant should I use?** | Use `headcount_by_student_campus` for institutional unduplicated headcount, `headcount_primary_plan` for college reporting, and `sch_by_class_campus` for instructional load. See [Business Glossary & Variants](governance/business-glossary-and-metrics.md). |
+| **How do post-EOT grade appeals work vs. formal restatements?** | Routine grade appeals populate `amended_grade` (`COALESCE(amended_grade, final_grade)`) without changing `snapshot_version`; material ETL defects increment `snapshot_version` under dual control. See [Snapshots & Restatements](architecture/snapshot-and-restatement.md). |
+| **Why is a model missing from `university_lakehouse_bi.duckdb`?** | Only `L1_Public` and `L2_Internal` Gold/Semantic models export to BI & EduAI; `L3_Confidential` and `L4_Restricted` models (ACTS, Survey Frame, Financial Aid) stay in the lakehouse. See [Medallion Data Catalog](architecture/medallion-data-catalog.md). |
+| **Why are subgroups masked as `Suppressed (n < 10)`?** | `mart_ipeds_retention` and `mart_ipeds_fall_enrollment_gr` apply primary (`1 <= n < 10`) and complementary masking to prevent back-calculation. See [Dual-Axis Classification & FERPA](governance/data-classification-and-ferpa.md). |
+| **Where do unmapped program or aid records go?** | Unmapped codes never drop silently — inspect `main_quarantine.quarantine_unmapped_programs` and `quarantine_orphan_aid`. See [Incident & Quarantine Triage](runbooks/incident-quarantine-and-drift-triage.md). |
+| **Why do live SIS screens differ from certified census tables?** | Certified tables freeze on `days_from_census = 0` (`snapshot_type = 'census'`) via `dim_academic_calendar`. See [FAQ: Census vs. Live Banner](guides/faq-census-vs-live-data.md). |
+
+## Domain Steward Sign-Off Directory
+
+| Domain & Data Scope | Owning Steward | Key Approvals & Governance Artifacts |
+| :--- | :--- | :--- |
+| **Student Records, Census, Residency, Opt-Outs & Program Crosswalks** | `University Registrar` | `seed_program_plan_crosswalk.csv`, `T3_Directory_Info` opt-outs · [RACI](governance/steward-directory-and-raci.md) |
+| **Financial Aid, Pell Eligibility, Fund Codes & Tuition Discounting** | `Financial Aid Director` / `CFO Budget` | `ref_aid_fund_codes`, `UNRESTRICTED_OP` vs `RESTRICTED_ENDOW` · [DFW & NTR SQL](cookbook/dfw-and-net-tuition-sql.md) |
+| **Course Catalog, Gateway DFW & Academic Affairs** | `Provost Academic Affairs` | `mart_course_bottlenecks`, `mart_ipeds_retention` · [Retention & Grad SQL](cookbook/retention-and-grad-sql.md) |
+| **IPEDS, State SLDS, NSC, Surveys & Strategic KPIs** | `IR Director` | Dual-control `snapshot_version` restatements, statutory filings · [Master Calendar](strategy/master-reporting-calendar.md) |
+
+## Platform Architecture & Overnight Cadence
+
+```mermaid
+flowchart LR
+    S1["Server 1 (OLTP)<br/>Postgres 16 + PgBouncer"] --> DLT["dlt Bronze<br/>SIS · Slate · Canvas · NSC"]
+    DLT --> DBT["dbt Core + DuckDB<br/>Silver · Snapshots · Gold"]
+    DBT --> OM["OpenMetadata (:8585)<br/>Lineage & Glossary"]
+    DBT --> BI["Superset (:8088) & EduAI (:8502)<br/>L1/L2 Only + RLS"]
+    DBT --> STAT["Phase 6 Exports<br/>IPEDS · SLDS · NSC · SEM"]
+    DBT -.->|Quarantine / Drift| FR["Frappe Helpdesk (:8089)<br/>4-Tier SLA Triage"]
+```
+
+!!! info "Automated 03:30 AM ET Pipeline Refresh"
+    Dagster (`eduoss_daily_elt_job`) refreshes Bronze ingestion, dbt Medallion models/snapshots/tests, MinIO `lakehouse-gold` Parquet, `university_lakehouse_bi.duckdb`, Superset Redis cache, OpenMetadata sync, and Phase 6 exports nightly at `03:30 AM` ET.
+
+## Local Service Consoles & Dev Credentials
+
+| Platform | Purpose | Local Credentials & Access | Endpoint |
+| :--- | :--- | :--- | :--- |
+| **Apache Superset (Certified BI)** | 5-Tab Executive Analytics, Automated RLS (`EduOSS_Provost`, `EduOSS_Dean_ENG`), SQL Lab | `admin` / `admin` · `provost_user`/`provost`, `dean_eng_user`/`deaneng` | [`http://127.0.0.1:8088/superset/dashboard/eduoss-executive-command-center/`](http://127.0.0.1:8088/superset/dashboard/eduoss-executive-command-center/) |
+| **EduAI (Local Chat)** | Sensitivity-gated local Ollama Text-to-SQL + Superset & Frappe verification | Server-enforced RBAC (`IR_AI_ROLE` / `X-Eduoss-Role`) | [`http://127.0.0.1:8502/`](http://127.0.0.1:8502/) |
+| **Dagster OSS** | Asset orchestration, `03:30 AM` ET overnight ELT, calendar & MAD drift sensors | Local UI (no login in dev) | [`http://127.0.0.1:3000/`](http://127.0.0.1:3000/) |
+| **OpenMetadata Catalog** | Column lineage, Domain Stewards, Business Glossary & synced dbt Data Quality | `admin@open-metadata.org` / `admin` | [`http://localhost:8585/`](http://localhost:8585/) |
+| **Frappe Helpdesk & `EduOSS Hub`** | 4-Tier SLA Service Desk, `EduOSS Triage Board` Kanban & PM Dashboard | `Administrator` / `admin` · `ir_analyst@eduoss.local` / `analyst` | [`http://127.0.0.1:8089/helpdesk`](http://127.0.0.1:8089/helpdesk) |
+| **MinIO S3 Console** | Versioned Bronze/Silver/Gold Zstd Parquet & statutory compliance archives | `minioadmin` / `change_me_local_minio` | [`http://127.0.0.1:9001/`](http://127.0.0.1:9001/) |

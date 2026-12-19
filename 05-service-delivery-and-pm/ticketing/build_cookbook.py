@@ -15,8 +15,26 @@ load_dotenv()
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 COOKBOOK_DIR = REPO_ROOT / "data" / "cookbook"
+COOKBOOK_SOURCE_DIR = REPO_ROOT / "docs" / "cookbook"
 DOCS_DIR = COOKBOOK_DIR / "docs"
 SITE_DIR = COOKBOOK_DIR / "site"
+
+EDITABLE_COOKBOOK_PAGES: tuple[str, ...] = (
+    "index.md",
+    "cookbook/index.md",
+    "cookbook/enrollment-and-census-sql.md",
+    "cookbook/retention-and-grad-sql.md",
+    "cookbook/dfw-and-net-tuition-sql.md",
+    "cookbook/superset-bi-and-rls.md",
+    "architecture/snapshot-and-restatement.md",
+    "architecture/dagster-orchestration-and-drift.md",
+    "governance/survey-governance-and-cooldown.md",
+    "governance/column-classification-qa.md",
+    "runbooks/sop-02-state-slds-and-nsc-exchange.md",
+    "runbooks/incident-quarantine-and-drift-triage.md",
+    "runbooks/sem-forecast-and-accreditation.md",
+    "guides/eduai-self-service-and-verification.md",
+)
 
 COOKBOOK_URL = os.getenv("COOKBOOK_PUBLIC_URL", os.getenv("COOKBOOK_URL", "http://127.0.0.1:3080")).rstrip("/")
 SUPERSET_URL = os.getenv("SUPERSET_PUBLIC_URL", os.getenv("SUPERSET_URL", "http://127.0.0.1:8088")).rstrip("/")
@@ -175,6 +193,7 @@ def _write_pages() -> int:
         shutil.rmtree(DOCS_DIR)
     DOCS_DIR.mkdir(parents=True, exist_ok=True)
     (DOCS_DIR / "stylesheets").mkdir(parents=True, exist_ok=True)
+    (DOCS_DIR / "javascripts").mkdir(parents=True, exist_ok=True)
 
     bi_info = _load_bi_snapshot_summary()
     latest_fall = str(bi_info["latest_fall_term"])
@@ -884,6 +903,11 @@ sequenceDiagram
         "cookbook/superset-bi-and-rls.md": superset_rls_md,
         "governance/data-classification-and-ferpa.md": charter_md,
         "governance/business-glossary-and-metrics.md": _render_business_glossary_markdown(),
+        "governance/column-classification-qa.md": (
+            "# Column Classification Reference & QA High-Water-Mark\n\n"
+            "Query `main_semantic.sem_column_governance` or `{{ qa_max_classification('referenced_columns_cte') }}` "
+            "to compute the highest sensitivity (`MAX(sensitivity_rank)`) and FERPA tier of any analysis."
+        ),
         "governance/steward-directory-and-raci.md": raci_md,
         "governance/survey-governance-and-cooldown.md": survey_gov_md,
         "runbooks/sop-01-ipeds-fall-enrollment.md": (kb_dir / "SOP-01-IPEDS-Fall-Enrollment.md").read_text(encoding="utf-8"),
@@ -900,13 +924,29 @@ sequenceDiagram
         "onboarding/new-analytics-engineer.md": (kb_dir / "Onboarding-New-Analytics-Engineer.md").read_text(encoding="utf-8"),
     }
 
-    for rel, content in pages.items():
+    COOKBOOK_SOURCE_DIR.mkdir(parents=True, exist_ok=True)
+    for rel, default_content in pages.items():
+        if rel in EDITABLE_COOKBOOK_PAGES:
+            git_src = COOKBOOK_SOURCE_DIR / rel
+            if git_src.is_file():
+                content = git_src.read_text(encoding="utf-8")
+            else:
+                git_src.parent.mkdir(parents=True, exist_ok=True)
+                git_src.write_text(default_content, encoding="utf-8")
+                content = default_content
+        else:
+            content = default_content
         target = DOCS_DIR / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
 
     (DOCS_DIR / "stylesheets" / "extra.css").write_text(
-        """/* Unified macOS Monochrome + Pastel Theme aligned with Portal, EduAI & Kanban */
+        """/* Unified macOS Monochrome + Pastel Theme aligned 1:1 with Portal, EduAI & Kanban */
+html {
+  font-size: 16px !important;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
+}
+
 :root > *,
 [data-md-color-scheme="default"] {
   --md-primary-fg-color: #111827;
@@ -929,9 +969,25 @@ sequenceDiagram
   --md-code-font: "SF Mono", "Menlo", ui-monospace, monospace;
 }
 
-body {
+body,
+input,
+textarea,
+button,
+.md-header,
+.md-tabs,
+.md-nav,
+.md-typeset {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+}
+
+code,
+pre,
+kbd,
+.md-typeset code,
+.md-typeset pre > code {
+  font-family: "SF Mono", "Menlo", ui-monospace, monospace !important;
 }
 
 /* Frosted light-first top bar with subtle hairline */
@@ -987,11 +1043,11 @@ body {
 
 .edu-masthead h1 {
   margin: 0 0 7px 0;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", sans-serif;
   font-size: 30px;
   line-height: 1.15;
-  font-weight: 650;
-  letter-spacing: -0.028em;
+  font-weight: 700;
+  letter-spacing: -0.025em;
   color: #111827;
 }
 
@@ -1053,7 +1109,7 @@ body {
   display: block;
   margin-top: 3px;
   font-size: 18px;
-  font-weight: 650;
+  font-weight: 600;
   color: #111827;
 }
 
@@ -1067,6 +1123,13 @@ body {
 }
 
 /* Unified macOS typography scale (aligned with Portal 16px root), cards & tables */
+.md-header__title,
+.md-tabs__link,
+.md-nav__link {
+  font-size: 13.5px;
+  letter-spacing: -0.008em;
+}
+
 .md-typeset {
   font-size: 14px;
   line-height: 1.55;
@@ -1075,7 +1138,7 @@ body {
 .md-typeset h1 {
   font-size: 28px;
   letter-spacing: -0.025em;
-  font-weight: 650;
+  font-weight: 700;
 }
 
 .md-typeset h2 {
@@ -1152,6 +1215,231 @@ body {
   color: #111827;
   border-radius: 6px;
 }
+
+.edu-edit-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.35);
+  backdrop-filter: blur(4px);
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.edu-edit-modal {
+  width: min(860px, 96vw);
+  max-height: 90vh;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  border-radius: 14px;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.16);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
+}
+
+.edu-edit-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  background: #fafafa;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #111827;
+}
+
+.edu-edit-textarea {
+  width: 100%;
+  min-height: 420px;
+  padding: 14px 16px;
+  border: 0;
+  outline: none;
+  resize: vertical;
+  font-family: "SF Mono", "Menlo", ui-monospace, monospace;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #111827;
+  background: #ffffff;
+}
+
+.edu-edit-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 16px;
+  background: #fafafa;
+  border-top: 1px solid rgba(15, 23, 42, 0.08);
+  gap: 10px;
+}
+
+.edu-edit-btn {
+  border-radius: 8px;
+  padding: 6px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  background: #ffffff;
+  color: #111827;
+}
+
+.edu-edit-btn-primary {
+  background: #111827;
+  color: #ffffff;
+  border-color: #111827;
+}
+""",
+        encoding="utf-8",
+    )
+
+    (DOCS_DIR / "javascripts" / "cookbook-editor.js").write_text(
+        """(function () {
+  var canEdit = false;
+  var editablePages = new Set([
+    "index.md",
+    "cookbook/index.md",
+    "cookbook/enrollment-and-census-sql.md",
+    "cookbook/retention-and-grad-sql.md",
+    "cookbook/dfw-and-net-tuition-sql.md",
+    "cookbook/superset-bi-and-rls.md",
+    "architecture/snapshot-and-restatement.md",
+    "architecture/dagster-orchestration-and-drift.md",
+    "governance/survey-governance-and-cooldown.md",
+    "governance/column-classification-qa.md",
+    "runbooks/sop-02-state-slds-and-nsc-exchange.md",
+    "runbooks/incident-quarantine-and-drift-triage.md",
+    "runbooks/sem-forecast-and-accreditation.md",
+    "guides/eduai-self-service-and-verification.md"
+  ]);
+
+  function resolveCurrentMarkdownPath() {
+    var rel = window.location.pathname.replace(/^\\/cookbook\\/?/, "").replace(/\\/$/, "");
+    if (!rel) return "index.md";
+    if (rel.endsWith(".html")) rel = rel.slice(0, -5);
+    var direct = rel + ".md";
+    if (editablePages.has(direct)) return direct;
+    var idx = rel + "/index.md";
+    if (editablePages.has(idx)) return idx;
+    return null;
+  }
+
+  function openEditor(mdPath) {
+    fetch("/cookbook-api/page?path=" + encodeURIComponent(mdPath), { credentials: "same-origin" })
+      .then(function (r) {
+        if (!r.ok) throw new Error("Unable to load page (" + r.status + ")");
+        return r.json();
+      })
+      .then(function (data) {
+        var backdrop = document.createElement("div");
+        backdrop.className = "edu-edit-modal-backdrop";
+        var modal = document.createElement("div");
+        modal.className = "edu-edit-modal";
+
+        var header = document.createElement("div");
+        header.className = "edu-edit-header";
+        var title = document.createElement("span");
+        title.textContent = "Edit Cookbook Page: " + mdPath;
+        var closeBtn = document.createElement("button");
+        closeBtn.className = "edu-edit-btn";
+        closeBtn.textContent = "Cancel";
+        closeBtn.onclick = function () { backdrop.remove(); };
+        header.appendChild(title);
+        header.appendChild(closeBtn);
+
+        var ta = document.createElement("textarea");
+        ta.className = "edu-edit-textarea";
+        ta.value = data.content || "";
+
+        var footer = document.createElement("div");
+        footer.className = "edu-edit-footer";
+        var status = document.createElement("span");
+        status.style.fontSize = "12px";
+        status.style.color = "#6b7280";
+        status.textContent = "Saved changes persist to docs/cookbook/ and rebuild live.";
+
+        var saveBtn = document.createElement("button");
+        saveBtn.className = "edu-edit-btn edu-edit-btn-primary";
+        saveBtn.textContent = "Save & Publish";
+        saveBtn.onclick = function () {
+          saveBtn.disabled = true;
+          saveBtn.textContent = "Publishing...";
+          fetch("/cookbook-api/save", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ path: mdPath, content: ta.value })
+          })
+            .then(function (resp) {
+              if (!resp.ok) return resp.text().then(function (t) { throw new Error(t || resp.statusText); });
+              return resp.json();
+            })
+            .then(function () {
+              backdrop.remove();
+              window.location.reload();
+            })
+            .catch(function (err) {
+              status.textContent = "Error: " + err.message;
+              status.style.color = "#dc2626";
+              saveBtn.disabled = false;
+              saveBtn.textContent = "Save & Publish";
+            });
+        };
+
+        footer.appendChild(status);
+        footer.appendChild(saveBtn);
+        modal.appendChild(header);
+        modal.appendChild(ta);
+        modal.appendChild(footer);
+        backdrop.appendChild(modal);
+        document.body.appendChild(backdrop);
+      })
+      .catch(function (err) {
+        alert(err.message);
+      });
+  }
+
+  function wireEditButtons() {
+    var mdPath = resolveCurrentMarkdownPath();
+    var editLinks = document.querySelectorAll('a.md-content__button[title*="Edit"]');
+    editLinks.forEach(function (el) {
+      if (!canEdit || !mdPath) {
+        el.style.display = "none";
+        return;
+      }
+      el.style.display = "";
+      if (el.dataset.eduWired) return;
+      el.dataset.eduWired = "1";
+      el.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        openEditor(mdPath);
+      });
+    });
+  }
+
+  function refreshSession() {
+    fetch("/cookbook-api/session", { credentials: "same-origin" })
+      .then(function (r) { return r.ok ? r.json() : { can_edit: false }; })
+      .then(function (s) {
+        canEdit = Boolean(s && s.can_edit);
+        wireEditButtons();
+      })
+      .catch(function () {
+        canEdit = false;
+        wireEditButtons();
+      });
+  }
+
+  if (typeof document$ !== "undefined" && document$.subscribe) {
+    document$.subscribe(refreshSession);
+  } else {
+    document.addEventListener("DOMContentLoaded", refreshSession);
+  }
+})();
 """,
         encoding="utf-8",
     )
@@ -1160,9 +1448,13 @@ body {
 site_name = "edu-oss Data Cookbook"
 site_url = "{COOKBOOK_URL}/"
 site_description = "Higher-Education Institutional Research, Governance, SQL Cookbook, and Analytics Knowledge Base"
+repo_url = "https://github.com/division-labs/edu-oss"
+repo_name = "division-labs/edu-oss"
+edit_uri = "edit/main/docs/cookbook/"
 docs_dir = "docs"
-site_dir = "site"
+site_dir = "site_stage"
 extra_css = ["stylesheets/extra.css"]
+extra_javascript = ["javascripts/cookbook-editor.js"]
 
 nav = [
   {{ "Home" = "index.md" }},
@@ -1182,6 +1474,7 @@ nav = [
   {{ "Governance & FERPA" = [
     {{ "Dual-Axis Sensitivity & FERPA" = "governance/data-classification-and-ferpa.md" }},
     {{ "Business Glossary & Variants" = "governance/business-glossary-and-metrics.md" }},
+    {{ "Column Classification & QA" = "governance/column-classification-qa.md" }},
     {{ "Domain Stewards & Central IT RACI" = "governance/steward-directory-and-raci.md" }},
     {{ "Survey IRB & 30-Day Cooldown" = "governance/survey-governance-and-cooldown.md" }},
   ] }},
@@ -1206,6 +1499,8 @@ nav = [
 [project.theme]
 language = "en"
 features = [
+  "content.action.edit",
+  "content.action.view",
   "content.code.copy",
   "content.tabs.link",
   "content.tooltips",
@@ -1222,10 +1517,6 @@ features = [
 
 [project.theme.icon]
 logo = "lucide/layers"
-
-[project.theme.font]
-text = "Inter"
-code = "JetBrains Mono"
 
 [[project.theme.palette]]
 scheme = "default"
@@ -1265,7 +1556,23 @@ def main() -> None:
     zensical_bin = Path(sys.executable).with_name("zensical")
     if not zensical_bin.exists():
         zensical_bin = Path(shutil.which("zensical") or "zensical")
-    subprocess.run([str(zensical_bin), "build", "--clean"], cwd=COOKBOOK_DIR, check=True)
+    stage_dir = COOKBOOK_DIR / "site_stage"
+    if stage_dir.exists():
+        shutil.rmtree(stage_dir)
+    subprocess.run([str(zensical_bin), "build"], cwd=COOKBOOK_DIR, check=True)
+    SITE_DIR.mkdir(parents=True, exist_ok=True)
+    for child in list(SITE_DIR.iterdir()):
+        if child.is_dir():
+            shutil.rmtree(child)
+        else:
+            child.unlink()
+    for item in stage_dir.iterdir():
+        dst = SITE_DIR / item.name
+        if item.is_dir():
+            shutil.copytree(item, dst)
+        else:
+            shutil.copy2(item, dst)
+    shutil.rmtree(stage_dir, ignore_errors=True)
     print(f"Built Zensical Data Cookbook ({count} pages) -> {SITE_DIR}")
 
 

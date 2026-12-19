@@ -355,7 +355,18 @@
 		reverse_proxy frappe-frontend:8080
 	}
 
-	# Zensical Data Cookbook (internal :8080) — forward_auth required
+	# Zensical Data Cookbook (internal :8080) & live editor API — forward_auth required
+	handle /cookbook-api/* {
+		forward_auth oauth2-proxy:4180 {
+			uri /oauth2/auth
+			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups
+			@error status 401
+			handle_response @error {
+				redir * /oauth2/start?rd={http.request.uri}
+			}
+		}
+		reverse_proxy eduai:8502
+	}
 	handle /cookbook {
 		redir * /cookbook/ 308
 	}
