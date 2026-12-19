@@ -182,6 +182,8 @@ def test_demo_stack_and_init_campus_config_cli_parity(
     dry_json = json.loads(capsys.readouterr().out)
     assert dry_json["erp"] == "banner"
     assert dry_json["campuses_count"] == 2
+    assert isinstance(dry_json["missing_secret_ref_count"], int)
+    assert isinstance(dry_json["secret_preflight_ok"], bool)
     assert not env_path.exists()
 
     # CLI flags override JSON manifest cleanly

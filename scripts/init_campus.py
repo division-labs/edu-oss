@@ -503,6 +503,7 @@ def main(argv: list[str] | None = None) -> int:
                 extra_env_updates[key] = prov_env[key]
         if args.dry_run:
             merged_check = {**{k: v for k, v in dotenv_values(args.env_path).items() if k and v is not None}, **os.environ}
+            missing_count = len(check_secret_refs_present(prov_cfg, merged_check))
             plan = {
                 "dry_run": True,
                 "mode": prov_cfg.mode,
@@ -513,7 +514,8 @@ def main(argv: list[str] | None = None) -> int:
                 "unitid": unitid,
                 "campuses_count": len(prov_cfg.campuses),
                 "systems_count": len(prov_cfg.systems),
-                "missing_secret_refs": check_secret_refs_present(prov_cfg, merged_check),
+                "missing_secret_ref_count": missing_count,
+                "secret_preflight_ok": missing_count == 0,
                 "env_updates": {"SOURCE_MODE": "campus", "SOURCE_ERP": erp, "INGESTION_TARGET": target, "INGESTION_TIER": str(tier), **extra_env_updates},
             }
             print(json.dumps(plan, indent=2))
