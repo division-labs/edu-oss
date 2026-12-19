@@ -1366,7 +1366,9 @@ def test_demo_auth_dex_profile_config_roles_and_production_guard() -> None:
 
 
 def test_landing_portal_and_subdomain_caddyfile(monkeypatch: object) -> None:
+    import re
     import sys
+    from urllib.parse import urlparse
 
     sys.path.insert(0, str(REPO_ROOT / "04-bi-and-analytics/ai_assistant"))
     import web_app  # type: ignore[import-not-found]
@@ -1374,6 +1376,7 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: object) -> None:
     # 1. Subpath Portal renders all 9 consoles and exposes Demo Persona cards only in demo/dev
     monkeypatch.setenv("EDUOSS_ENV", "demo")  # type: ignore[attr-defined]
     demo_html = web_app.render_portal_html(role="dean_eng_user", eduoss_env="demo")
+    demo_hrefs = set(re.findall(r'href="([^"]+)"', demo_html))
     for path_href in (
         "/eduai/",
         "/superset/",
@@ -1385,7 +1388,7 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: object) -> None:
         "/dba/",
         "/ide/",
     ):
-        assert f'href="{path_href}"' in demo_html
+        assert path_href in demo_hrefs
     assert "Demo OIDC Personas" in demo_html
     assert "dean_eng_user@eduoss.local" in demo_html
 
@@ -1400,8 +1403,22 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: object) -> None:
         domain="analytics.stateu.edu",
         subdomain_mode=True,
     )
+    sub_hrefs = set(re.findall(r'href="([^"]+)"', sub_html))
     for sub in ("eduai", "superset", "helpdesk", "governance", "cookbook", "dagster", "sql", "dba", "ide"):
-        assert f'href="https://{sub}.analytics.stateu.edu/"' in sub_html
+        expected_url = f"https://{sub}.analytics.stateu.edu/"
+        assert expected_url in sub_hrefs
+        parsed = urlparse(expected_url)
+        assert parsed.scheme == "https" and parsed.hostname == f"{sub}.analytics.stateu.edu"
+
+    # Rejects malformed domain injection in X-Eduoss-Domain (falls back to localhost relative paths)
+    bad_html = web_app.render_portal_html(
+        role="provost_user",
+        eduoss_env="production",
+        domain="evil.example/path?x=1",
+        subdomain_mode=True,
+    )
+    bad_hrefs = set(re.findall(r'href="([^"]+)"', bad_html))
+    assert all(urlparse(h).scheme == "" and urlparse(h).hostname is None for h in bad_hrefs)
 
     # 3. EduAI frontend uses relative api/ URLs so subpath /eduai/ works identically to /
     assert 'fetch("/api/' not in web_app.HTML_PAGE
@@ -1409,7 +1426,7 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: object) -> None:
     assert 'fetch("api/ask"' in web_app.HTML_PAGE
     assert 'fetch("api/escalate"' in web_app.HTML_PAGE
 
-    # 4. GET /portal via HTTP handler returns portal HTML with XSS-safe escaping
+    # 4. GET /portal via HTTP handler returns portal HTML with exact href set
     captured: dict[str, object] = {}
 
     class PortalReq(web_app.AssistantHandler):
@@ -1427,7 +1444,8 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: object) -> None:
 
     PortalReq().do_GET()
     assert captured["status"] == 200
-    assert "https://superset.demo.eduoss.org/" in str(captured["body"])
+    portal_hrefs = set(re.findall(r'href="([^"]+)"', str(captured["body"])))
+    assert "https://superset.demo.eduoss.org/" in portal_hrefs
     assert "dean_eng_user" in str(captured["body"])
 
     # 5. Subdomain Caddyfile enforces edge header stripping and forward_auth on every vhost

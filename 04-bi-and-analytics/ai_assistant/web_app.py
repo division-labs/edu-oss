@@ -7,6 +7,7 @@ import html
 import json
 import os
 import queue
+import re
 import runpy
 import signal
 import threading
@@ -900,7 +901,8 @@ def render_portal_html(
 ) -> str:
     r"""Render the lightweight EduOSS Platform Landing Portal (`/` behind Caddy)."""
     active_env = (eduoss_env or os.getenv("EDUOSS_ENV", EDUOSS_ENV)).strip().lower() or "dev"
-    base_domain = (domain or os.getenv("EDUOSS_DOMAIN", "localhost")).strip() or "localhost"
+    raw_domain = (domain or os.getenv("EDUOSS_DOMAIN", "localhost")).strip() or "localhost"
+    base_domain = raw_domain if re.fullmatch(r"[A-Za-z0-9.-]{1,253}", raw_domain) else "localhost"
 
     def svc_href(subpath: str, subdomain: str) -> str:
         if subdomain_mode and base_domain not in {"localhost", "127.0.0.1"}:
