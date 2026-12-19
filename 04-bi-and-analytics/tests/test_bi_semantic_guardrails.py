@@ -400,6 +400,7 @@ def test_github_workflows_declare_least_privilege_permissions() -> None:
 
     workflows = sorted((REPO_ROOT / ".github/workflows").glob("*.y*ml"))
     assert workflows, "Expected at least one GitHub Actions workflow under .github/workflows/"
+    allowed_write_jobs = {("ghcr_images.yml", "build-and-push"): {"packages"}}
     for wf_path in workflows:
         wf = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
         wf_perms = wf.get("permissions")
@@ -410,12 +411,58 @@ def test_github_workflows_declare_least_privilege_permissions() -> None:
             assert isinstance(effective, dict) and effective, (
                 f"{wf_path.name} job '{job_name}' must declare explicit GITHUB_TOKEN permissions"
             )
-            assert "write-all" not in effective and "write" not in set(effective.values()), (
-                f"{wf_path.name} job '{job_name}' grants unexpected write permissions: {effective}"
+            assert "write-all" not in effective, (
+                f"{wf_path.name} job '{job_name}' must not grant write-all"
+            )
+            allowed_writes = allowed_write_jobs.get((wf_path.name, job_name), set())
+            unexpected_writes = {
+                perm for perm, level in effective.items() if level == "write" and perm not in allowed_writes
+            }
+            assert not unexpected_writes, (
+                f"{wf_path.name} job '{job_name}' grants unexpected write permissions: {unexpected_writes}"
             )
             assert effective.get("contents") == "read", (
                 f"{wf_path.name} job '{job_name}' expected contents: read, got {effective}"
             )
+
+
+def test_ghcr_multiarch_workflow_and_prod_image_tag_parity() -> None:
+    import yaml
+
+    wf = yaml.safe_load((REPO_ROOT / ".github/workflows/ghcr_images.yml").read_text(encoding="utf-8"))
+    matrix = wf["jobs"]["build-and-push"]["strategy"]["matrix"]["include"]
+    images = {entry["image"]: entry["dockerfile"] for entry in matrix}
+    assert images == {
+        "eduoss-app": "deploy/Dockerfile",
+        "eduoss-superset": "deploy/superset.Dockerfile",
+        "eduoss-cookbook": "deploy/cookbook.Dockerfile",
+        "eduoss-tabularis": "deploy/tabularis.Dockerfile",
+        "eduoss-code-server": "deploy/code-server.Dockerfile",
+    }
+    for df_rel in images.values():
+        assert (REPO_ROOT / df_rel).is_file(), f"Missing Dockerfile {df_rel}"
+
+    steps = wf["jobs"]["build-and-push"]["steps"]
+    build_step = next(s for s in steps if str(s.get("uses", "")).startswith("docker/build-push-action@"))
+    platforms_expr = str(build_step["with"]["platforms"])
+    assert "linux/amd64" in platforms_expr and "linux/arm64" in platforms_expr
+
+    compose = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
+    services = compose["services"]
+    expected_image_svcs = {
+        "superset": "eduoss-superset",
+        "cookbook": "eduoss-cookbook",
+        "dagster-webserver": "eduoss-app",
+        "dagster-daemon": "eduoss-app",
+        "eduai": "eduoss-app",
+        "tabularis": "eduoss-tabularis",
+        "code-server": "eduoss-code-server",
+    }
+    for svc_name, repo_name in expected_image_svcs.items():
+        img = services[svc_name]["image"]
+        assert "EDUOSS_IMAGE_REGISTRY" in img and "EDUOSS_IMAGE_TAG" in img, f"{svc_name} missing GHCR env interpolation"
+        assert f"/{repo_name}:" in img
+        assert "EDUOSS_PULL_POLICY" in str(services[svc_name].get("pull_policy", ""))
 
 
 def test_frappe_oidc_payload_builder() -> None:

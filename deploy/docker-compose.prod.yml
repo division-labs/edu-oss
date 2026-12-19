@@ -239,7 +239,8 @@ services:
     build:
       context: ..
       dockerfile: deploy/superset.Dockerfile
-    image: eduoss-superset:4.1.1
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-superset:${EDUOSS_IMAGE_TAG:-0.3.0}
+    pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     restart: unless-stopped
     logging: *default_logging
     depends_on:
@@ -475,7 +476,8 @@ services:
         OPENMETADATA_PUBLIC_URL: ${OPENMETADATA_PUBLIC_URL:-https://localhost/governance}
         DAGSTER_PUBLIC_URL: ${DAGSTER_PUBLIC_URL:-https://localhost/dagster}
         EDUAI_PUBLIC_URL: ${EDUAI_PUBLIC_URL:-https://localhost/eduai}
-    image: eduoss-cookbook:0.2.0
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-cookbook:${EDUOSS_IMAGE_TAG:-0.3.0}
+    pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     restart: unless-stopped
     logging: *default_logging
     healthcheck:
@@ -490,7 +492,8 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: eduoss-runtime:0.2.0
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.3.0}
+    pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     restart: unless-stopped
     logging: *default_logging
     labels:
@@ -522,7 +525,8 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: eduoss-runtime:0.2.0
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.3.0}
+    pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     restart: unless-stopped
     logging: *default_logging
     labels:
@@ -554,7 +558,8 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: eduoss-runtime:0.2.0
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.3.0}
+    pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     restart: unless-stopped
     logging: *default_logging
     command: ["eduai"]
@@ -716,7 +721,8 @@ services:
     build:
       context: ..
       dockerfile: deploy/tabularis.Dockerfile
-    image: eduoss-tabularis:0.37.0
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-tabularis:${EDUOSS_IMAGE_TAG:-0.3.0}
+    pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     profiles: ["dba"]
     restart: unless-stopped
     logging: *default_logging
@@ -750,7 +756,8 @@ services:
     build:
       context: ..
       dockerfile: deploy/code-server.Dockerfile
-    image: eduoss-code-server:0.2.0
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-code-server:${EDUOSS_IMAGE_TAG:-0.3.0}
+    pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     profiles: ["ide"]
     restart: unless-stopped
     logging: *default_logging
