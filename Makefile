@@ -4,7 +4,7 @@ PYTHON ?= python3
 VENV_BIN ?= .venv/bin
 EDGE_BIN ?= /Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge
 
-.PHONY: help bootstrap quickstart quickstart-full start start-core prod-up validate-env compliance-audit restore-drill stop down reset eduai dagster phase1-up phase1-down minio-init init-campus purge-synthetic bronze-contract-check seed-ci seed-full dbt-build reconcile lint test smoke-test live-e2e vscode-setup pdf clean
+.PHONY: help bootstrap quickstart quickstart-full start start-core prod-up validate-env doctor compliance-audit restore-drill stop down reset eduai dagster phase1-up phase1-down minio-init init-campus purge-synthetic bronze-contract-check seed-ci seed-full dbt-build reconcile lint test smoke-test live-e2e vscode-setup pdf clean
 
 help: ## Show available edu-oss starter commands
 	@awk 'BEGIN {FS = ":.*##"; printf "\n\033[1medu-oss — Higher-Education Data & Analytics Stack Commands\033[0m\n\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2} END {print ""}' $(MAKEFILE_LIST)
@@ -27,6 +27,9 @@ prod-up: ## Start unified containerized v0.2.0 stack (deploy/docker-compose.prod
 
 validate-env: ## Validate .env secrets and OIDC preflight via pydantic
 	$(VENV_BIN)/python scripts/validate_env.py
+
+doctor: ## Read-only operator preflight & FERPA/ingress/backup health diagnostic
+	$(VENV_BIN)/python scripts/doctor.py
 
 compliance-audit: ## Generate quarterly FERPA, pg_roles/pgaudit, Sandbox & EduAI compliance report
 	$(VENV_BIN)/python scripts/compliance_audit_report.py
