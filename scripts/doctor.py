@@ -1,0 +1,714 @@
+#!/usr/bin/env python3
+"""Read-only, non-destructive operator preflight & health diagnostic (`make doctor`, Issue #92)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import TypedDict
+
+import duckdb
+import psycopg2
+import requests
+import yaml
+from dotenv import dotenv_values
+from minio.error import S3Error
+from pydantic import ValidationError
+from urllib3.exceptions import HTTPError as Urllib3HTTPError
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.validate_env import validate_environment
+
+STATUS_PASS = "PASS"
+STATUS_WARN = "WARN"
+STATUS_FAIL = "FAIL"
+
+DISALLOWED_BI_PREFIXES = ("raw_", "main_silver", "main_quarantine", "snapshots")
+RESTRICTED_BI_MODELS = frozenset(
+    {
+        "main_gold.mart_acts_cohort_extract",
+        "main_gold.fct_survey_frame",
+        "main_gold.fct_survey_responses",
+        "main_gold.mart_nsf_sed_doctoral_extract",
+    }
+)
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    """Single read-only diagnostic check result."""
+
+    category: str
+    name: str
+    status: str
+    detail: str
+    remediation: str = ""
+
+
+class CheckDict(TypedDict):
+    category: str
+    name: str
+    status: str
+    detail: str
+    remediation: str
+
+
+class DoctorSummary(TypedDict):
+    pass_count: int
+    warn_count: int
+    fail_count: int
+    passed: bool
+
+
+class DoctorReport(TypedDict):
+    timestamp_utc: str
+    eduoss_env: str
+    source_mode: str
+    summary: dict[str, int | bool]
+    checks: list[CheckDict]
+
+
+def _load_merged_env(repo_root: Path, env_override: dict[str, str] | None = None) -> dict[str, str]:
+    file_env = {
+        k: v
+        for k, v in dotenv_values(repo_root / ".env").items()
+        if k and v is not None
+    }
+    merged = {**file_env, **os.environ}
+    if env_override is not None:
+        merged.update(env_override)
+    return merged
+
+
+def _detect_ram_gib() -> float | None:
+    try:
+        if platform.system() == "Darwin":
+            out = subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True, timeout=3).strip()
+            return int(out) / (1024**3)
+        meminfo = Path("/proc/meminfo")
+        if meminfo.is_file():
+            for line in meminfo.read_text(encoding="utf-8").splitlines():
+                if line.startswith("MemTotal:"):
+                    kb = int(line.split()[1])
+                    return kb / (1024**2)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return None
+
+
+def check_host_and_env(
+    repo_root: Path,
+    env_map: dict[str, str],
+    cmd_runner: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None,
+) -> list[CheckResult]:
+    """Check Docker/Compose v2, disk space, RAM, .env presence, and Pydantic runtime config."""
+    results: list[CheckResult] = []
+    runner = cmd_runner or (
+        lambda cmd: subprocess.run(cmd, capture_output=True, text=True, timeout=5, check=False)
+    )
+    eduoss_env = (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev"
+
+    try:
+        dk = runner(["docker", "info"])
+        dc = runner(["docker", "compose", "version"])
+        if dk.returncode == 0 and dc.returncode == 0:
+            results.append(CheckResult("host_env", "docker_compose", STATUS_PASS, dc.stdout.strip() or "Docker & Compose v2 ready"))
+        else:
+            results.append(
+                CheckResult(
+                    "host_env",
+                    "docker_compose",
+                    STATUS_FAIL,
+                    "Docker daemon or Compose v2 unavailable",
+                    "Start Colima (`colima start --cpu 4 --memory 12`) or Docker Desktop.",
+                )
+            )
+    except (OSError, subprocess.SubprocessError) as exc:
+        results.append(
+            CheckResult(
+                "host_env",
+                "docker_compose",
+                STATUS_FAIL,
+                f"Docker check failed: {exc}",
+                "Install Docker CLI + Compose v2 and ensure the daemon is running.",
+            )
+        )
+
+    free_gib = shutil.disk_usage(repo_root).free / (1024**3)
+    if free_gib >= 10.0:
+        results.append(CheckResult("host_env", "disk_space", STATUS_PASS, f"{free_gib:.1f} GiB free"))
+    elif free_gib >= 3.0:
+        results.append(
+            CheckResult(
+                "host_env",
+                "disk_space",
+                STATUS_WARN,
+                f"Low disk space ({free_gib:.1f} GiB free)",
+                "Free >= 10 GiB for Docker volumes, Parquet exports, and MinIO backups.",
+            )
+        )
+    else:
+        results.append(
+            CheckResult(
+                "host_env",
+                "disk_space",
+                STATUS_FAIL,
+                f"Critical disk space ({free_gib:.1f} GiB free)",
+                "Reclaim disk space immediately (>= 3 GiB required).",
+            )
+        )
+
+    ram_gib = _detect_ram_gib()
+    if ram_gib is None:
+        results.append(CheckResult("host_env", "memory", STATUS_WARN, "Unable to detect host RAM"))
+    elif ram_gib >= 12.0:
+        results.append(CheckResult("host_env", "memory", STATUS_PASS, f"{ram_gib:.1f} GiB host RAM"))
+    else:
+        results.append(
+            CheckResult(
+                "host_env",
+                "memory",
+                STATUS_WARN,
+                f"{ram_gib:.1f} GiB host RAM (< 12 GiB recommended for full stack)",
+                "Use `make start-core` for low-RAM hosts or allocate >= 12 GiB.",
+            )
+        )
+
+    env_path = repo_root / ".env"
+    if env_path.is_file():
+        results.append(CheckResult("host_env", "env_file", STATUS_PASS, f"Found {env_path}"))
+    else:
+        st = STATUS_FAIL if eduoss_env in {"production", "sandbox"} else STATUS_WARN
+        results.append(
+            CheckResult(
+                "host_env",
+                "env_file",
+                st,
+                f"Missing {env_path}",
+                "Run `make bootstrap` or `cp .env.example .env`.",
+            )
+        )
+
+    try:
+        cfg = validate_environment(env_map, data_dir=repo_root / "data")
+        results.append(
+            CheckResult(
+                "host_env",
+                "env_preflight",
+                STATUS_PASS,
+                f"EDUOSS_ENV={cfg.eduoss_env}, SOURCE_MODE={cfg.source_mode}, SOURCE_ERP={cfg.source_erp}, TIER={cfg.ingestion_tier}",
+            )
+        )
+    except ValidationError as exc:
+        results.append(
+            CheckResult(
+                "host_env",
+                "env_preflight",
+                STATUS_FAIL,
+                f"Environment validation failed: {exc.errors()[0].get('msg', exc)}",
+                "Fix .env variables and verify with `make validate-env`.",
+            )
+        )
+    return results
+
+
+def _default_pg_inspector(env_map: dict[str, str]) -> tuple[list[tuple[str, bool, bool]], int]:
+    conn = psycopg2.connect(
+        host=env_map.get("SIS_POSTGRES_HOST", "127.0.0.1"),
+        port=int(env_map.get("SIS_POSTGRES_PORT", "5432")),
+        dbname=env_map.get("SIS_POSTGRES_DB", "sis_oltp"),
+        user=env_map.get("SIS_POSTGRES_USER", "sis_admin"),
+        password=env_map.get("SIS_POSTGRES_PASSWORD", "change_me_local_oltp"),
+        connect_timeout=3,
+    )
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT rolname, rolsuper, rolbypassrls
+                FROM pg_roles
+                WHERE rolname IN (
+                    'role_ir_analyst', 'ir_analyst_user', 'dean_eng_user',
+                    'dean_arts_user', 'role_dean_engineering', 'role_dean_arts'
+                )
+                ORDER BY rolname;
+                """
+            )
+            roles = [(str(r[0]), bool(r[1]), bool(r[2])) for r in cur.fetchall()]
+            cur.execute("SELECT COUNT(*) FROM pg_policies WHERE schemaname = 'public';")
+            row = cur.fetchone()
+            policy_cnt = int(row[0]) if row else 0
+            return roles, policy_cnt
+    finally:
+        conn.close()
+
+
+def check_data_and_ferpa(
+    repo_root: Path,
+    env_map: dict[str, str],
+    pg_inspector: Callable[[dict[str, str]], tuple[list[tuple[str, bool, bool]], int]] | None = None,
+    bronze_validator: Callable[[], object] | None = None,
+) -> list[CheckResult]:
+    """Verify synthetic-vs-campus isolation, BI DuckDB L1/L2 perimeter, Bronze contract, and PG RLS."""
+    results: list[CheckResult] = []
+    data_dir = repo_root / "data"
+    eduoss_env = (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev"
+    source_mode = (env_map.get("SOURCE_MODE") or "synthetic").strip().lower() or "synthetic"
+
+    campus_m = (data_dir / ".campus_initialized").is_file()
+    synth_m = (data_dir / ".synthetic_initialized").is_file()
+    if campus_m and synth_m:
+        results.append(
+            CheckResult(
+                "data_ferpa",
+                "campus_synthetic_hygiene",
+                STATUS_FAIL,
+                "Both .campus_initialized and .synthetic_initialized markers exist",
+                "Run `make purge-synthetic` before loading campus records.",
+            )
+        )
+    elif source_mode == "campus" and synth_m:
+        results.append(
+            CheckResult(
+                "data_ferpa",
+                "campus_synthetic_hygiene",
+                STATUS_FAIL,
+                "Synthetic marker (.synthetic_initialized) present while SOURCE_MODE=campus",
+                "Run `make purge-synthetic` to wipe synthetic data cleanly.",
+            )
+        )
+    else:
+        state_lbl = "campus_initialized" if campus_m else ("synthetic_initialized" if synth_m else "clean/unmarked")
+        results.append(CheckResult("data_ferpa", "campus_synthetic_hygiene", STATUS_PASS, f"Data perimeter state: {state_lbl}"))
+
+    bi_db = data_dir / "university_lakehouse_bi.duckdb"
+    if not bi_db.is_file():
+        results.append(
+            CheckResult(
+                "data_ferpa",
+                "bi_duckdb_isolation",
+                STATUS_WARN if eduoss_env in {"dev", "demo"} else STATUS_FAIL,
+                f"BI DuckDB snapshot not found at {bi_db}",
+                "Run `04-bi-and-analytics/superset/bootstrap_superset.py` or `make quickstart-full`.",
+            )
+        )
+    else:
+        con = duckdb.connect(str(bi_db), read_only=True)
+        try:
+            tables = [
+                f"{r[0]}.{r[1]}"
+                for r in con.execute(
+                    "SELECT table_schema, table_name FROM information_schema.tables "
+                    "WHERE table_schema NOT IN ('pg_catalog', 'information_schema')"
+                ).fetchall()
+            ]
+        finally:
+            con.close()
+
+        bad = [
+            t
+            for t in tables
+            if t in RESTRICTED_BI_MODELS or any(t.startswith(pfx) for pfx in DISALLOWED_BI_PREFIXES)
+        ]
+        if not bad:
+            try:
+                import importlib.util
+
+                bs_path = repo_root / "04-bi-and-analytics" / "superset" / "bootstrap_superset.py"
+                spec = importlib.util.spec_from_file_location("_eduoss_bs", bs_path)
+                if spec and spec.loader:
+                    bs_mod = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(bs_mod)
+                    allowed = {f"{s}.{n}" for s, n in bs_mod.get_bi_eligible_models()}
+                    bad = [t for t in tables if t not in allowed]
+            except (OSError, RuntimeError, ValueError):
+                pass
+        if bad:
+            results.append(
+                CheckResult(
+                    "data_ferpa",
+                    "bi_duckdb_isolation",
+                    STATUS_FAIL,
+                    f"Disallowed L3/L4 or non-certified tables in BI DuckDB: {', '.join(sorted(bad))}",
+                    "Rebuild BI snapshot cleanly via `bootstrap_superset.py`.",
+                )
+            )
+        else:
+            results.append(
+                CheckResult(
+                    "data_ferpa",
+                    "bi_duckdb_isolation",
+                    STATUS_PASS,
+                    f"Verified {len(tables)} L1/L2 BI objects; zero L3/L4 leaks",
+                )
+            )
+
+    if source_mode == "campus":
+        try:
+            if bronze_validator is None:
+                elt_dir = str(repo_root / "02-elt-and-orchestration")
+                if elt_dir not in sys.path:
+                    sys.path.insert(0, elt_dir)
+                from ingestion.bronze_contract_gate import validate_bronze_schema_contract
+
+                report = validate_bronze_schema_contract()
+            else:
+                report = bronze_validator()
+            passed = bool(getattr(report, "passed", False))
+            checked = getattr(report, "checked_tables", 0)
+            if passed:
+                results.append(CheckResult("data_ferpa", "bronze_schema_contract", STATUS_PASS, f"Bronze contract passed ({checked} tables)"))
+            else:
+                results.append(
+                    CheckResult(
+                        "data_ferpa",
+                        "bronze_schema_contract",
+                        STATUS_FAIL,
+                        "Bronze schema contract violations detected",
+                        "Run `make bronze-contract-check` for column-level details.",
+                    )
+                )
+        except (OSError, RuntimeError, ValueError, duckdb.Error) as exc:
+            results.append(
+                CheckResult(
+                    "data_ferpa",
+                    "bronze_schema_contract",
+                    STATUS_FAIL,
+                    f"Bronze contract check errored: {exc}",
+                    "Run `make bronze-contract-check` after Bronze ingestion.",
+                )
+            )
+    else:
+        results.append(CheckResult("data_ferpa", "bronze_schema_contract", STATUS_PASS, "Synthetic mode active (campus contract gate optional)"))
+
+    inspector = pg_inspector or _default_pg_inspector
+    try:
+        roles, policy_cnt = inspector(env_map)
+        bad_roles = [name for name, is_super, bypass in roles if is_super or bypass]
+        if bad_roles:
+            results.append(
+                CheckResult(
+                    "data_ferpa",
+                    "postgres_rls_and_roles",
+                    STATUS_FAIL,
+                    f"Privileged bypass on non-admin roles: {', '.join(bad_roles)}",
+                    "Re-apply `01-oltp-olap-and-dba/sql/rls_policies.sql` & `analyst_rbac_roles.sql`.",
+                )
+            )
+        elif not roles or policy_cnt == 0:
+            results.append(
+                CheckResult(
+                    "data_ferpa",
+                    "postgres_rls_and_roles",
+                    STATUS_FAIL,
+                    f"Missing RBAC roles ({len(roles)}) or RLS policies ({policy_cnt})",
+                    "Apply `01-oltp-olap-and-dba/sql/rls_policies.sql` & `analyst_rbac_roles.sql`.",
+                )
+            )
+        else:
+            results.append(
+                CheckResult(
+                    "data_ferpa",
+                    "postgres_rls_and_roles",
+                    STATUS_PASS,
+                    f"Verified {len(roles)} NOBYPASSRLS non-superuser roles and {policy_cnt} RLS policies",
+                )
+            )
+    except (OSError, RuntimeError, ValueError, psycopg2.Error) as exc:
+        st = STATUS_FAIL if eduoss_env in {"production", "sandbox"} else STATUS_WARN
+        results.append(
+            CheckResult(
+                "data_ferpa",
+                "postgres_rls_and_roles",
+                st,
+                f"PostgreSQL unreachable for RLS check ({exc})",
+                "Start Phase 1 Postgres via `make start` or `make phase1-up`.",
+            )
+        )
+
+    return results
+
+
+def _default_http_get(url: str, verify_tls: bool = True) -> int | None:
+    try:
+        if not verify_tls:
+            import urllib3
+
+            urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+        resp = requests.get(url, timeout=3, allow_redirects=False, verify=verify_tls)
+        return resp.status_code
+    except requests.RequestException:
+        return None
+
+
+def check_ingress_and_services(
+    repo_root: Path,
+    env_map: dict[str, str],
+    http_getter: Callable[[str, bool], int | None] | None = None,
+) -> list[CheckResult]:
+    """Check zero-trust Compose port policy, Caddy TLS health, and live service endpoints."""
+    results: list[CheckResult] = []
+    getter = http_getter or _default_http_get
+    eduoss_env = (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev"
+
+    prod_compose = repo_root / "deploy" / "docker-compose.prod.yml"
+    if prod_compose.is_file():
+        doc = yaml.safe_load(prod_compose.read_text(encoding="utf-8")) or {}
+        exposed = {
+            name: svc.get("ports")
+            for name, svc in (doc.get("services") or {}).items()
+            if svc.get("ports")
+        }
+        if list(exposed.keys()) == ["caddy"] and exposed["caddy"] == ["80:80", "443:443"]:
+            results.append(CheckResult("ingress_services", "prod_compose_ports", STATUS_PASS, "Zero-trust port policy verified (only caddy binds 80/443)"))
+        else:
+            results.append(
+                CheckResult(
+                    "ingress_services",
+                    "prod_compose_ports",
+                    STATUS_FAIL,
+                    f"Unexpected host ports in deploy/docker-compose.prod.yml: {exposed}",
+                    "Expose only caddy ports 80:80 and 443:443 in production Compose.",
+                )
+            )
+
+    domain = (env_map.get("EDUOSS_DOMAIN") or "127.0.0.1").strip()
+    tls_mode = (env_map.get("EDUOSS_TLS_MODE") or "internal").strip().lower()
+    caddy_code = getter(f"https://{domain}/caddy-healthz", tls_mode != "internal")
+    if caddy_code == 200:
+        results.append(CheckResult("ingress_services", "caddy_ingress", STATUS_PASS, f"Caddy HTTPS healthy at https://{domain}/caddy-healthz"))
+    else:
+        st = STATUS_FAIL if eduoss_env == "production" else STATUS_WARN
+        results.append(
+            CheckResult(
+                "ingress_services",
+                "caddy_ingress",
+                st,
+                f"Caddy HTTPS not responding at https://{domain}/caddy-healthz (normal in local dev)",
+                "Run `make prod-up` for unified Caddy + OIDC TLS ingress.",
+            )
+        )
+
+    endpoints = (
+        ("minio", "http://127.0.0.1:9000/minio/health/live", True, True),
+        ("superset", "http://127.0.0.1:8088/health", True, True),
+        ("frappe", "http://127.0.0.1:8089/api/method/ping", True, True),
+        ("cookbook", "http://127.0.0.1:3080/", True, False),
+        ("openmetadata", "http://127.0.0.1:8585/api/v1/system/version", True, False),
+        ("dagster", "http://127.0.0.1:3000/", True, True),
+        ("eduai", f"http://127.0.0.1:{env_map.get('IR_AI_PORT', '8502')}/healthz", True, True),
+        ("whodb", "http://127.0.0.1:8085/health", True, False),
+        ("tabularis", "https://127.0.0.1:8978/healthz", False, False),
+    )
+    if eduoss_env == "production" and caddy_code == 200:
+        results.append(CheckResult("ingress_services", "live_services", STATUS_PASS, "Production services fronted behind healthy Caddy TLS ingress"))
+        return results
+
+    down_required: list[str] = []
+    down_optional: list[str] = []
+    up_count = 0
+    for name, url, verify_tls, required in endpoints:
+        code = getter(url, verify_tls)
+        if code in (200, 302):
+            up_count += 1
+        elif required:
+            down_required.append(name)
+        else:
+            down_optional.append(name)
+
+    if not down_required and not down_optional:
+        results.append(CheckResult("ingress_services", "live_services", STATUS_PASS, f"All {up_count}/{len(endpoints)} service endpoints healthy"))
+    elif down_required:
+        st = STATUS_FAIL if eduoss_env in {"production", "sandbox"} else STATUS_WARN
+        results.append(
+            CheckResult(
+                "ingress_services",
+                "live_services",
+                st,
+                f"{up_count}/{len(endpoints)} up; down required: {', '.join(down_required)}",
+                "Run `make start` (or `make prod-up` in production) to start services.",
+            )
+        )
+    else:
+        results.append(
+            CheckResult(
+                "ingress_services",
+                "live_services",
+                STATUS_WARN,
+                f"{up_count}/{len(endpoints)} up; down optional: {', '.join(down_optional)}",
+                "Run `make start` if you need all optional consoles.",
+            )
+        )
+    return results
+
+
+def _default_backup_inspector(env_map: dict[str, str]) -> tuple[bool, bool, datetime | None]:
+    from minio import Minio
+
+    endpoint = env_map.get("MINIO_ENDPOINT", "http://127.0.0.1:9000")
+    secure = endpoint.startswith("https://")
+    host = endpoint.replace("https://", "").replace("http://", "").rstrip("/")
+    bucket = env_map.get("MINIO_BUCKET_BACKUP", "lakehouse-backups")
+    client = Minio(
+        host,
+        access_key=env_map.get("MINIO_ROOT_USER", "minioadmin"),
+        secret_key=env_map.get("MINIO_ROOT_PASSWORD", "change_me_local_minio"),
+        secure=secure,
+    )
+    if not client.bucket_exists(bucket):
+        return False, False, None
+    ver = client.get_bucket_versioning(bucket)
+    ver_ok = getattr(ver, "status", None) == "Enabled"
+    latest: datetime | None = None
+    for obj in client.list_objects(bucket, recursive=True):
+        if obj.last_modified and (latest is None or obj.last_modified > latest):
+            latest = obj.last_modified
+    return True, ver_ok, latest
+
+
+def check_backup_readiness(
+    env_map: dict[str, str],
+    backup_inspector: Callable[[dict[str, str]], tuple[bool, bool, datetime | None]] | None = None,
+) -> list[CheckResult]:
+    """Verify MinIO lakehouse-backups versioning and latest backup RPO recency."""
+    eduoss_env = (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev"
+    inspector = backup_inspector or _default_backup_inspector
+    try:
+        exists, versioned, latest = inspector(env_map)
+    except (OSError, RuntimeError, ValueError, S3Error, Urllib3HTTPError) as exc:
+        st = STATUS_FAIL if eduoss_env == "production" else STATUS_WARN
+        return [
+            CheckResult(
+                "backups",
+                "backup_readiness",
+                st,
+                f"MinIO backup check unavailable ({exc})",
+                "Ensure MinIO is running and run `make minio-init`.",
+            )
+        ]
+
+    if not exists:
+        st = STATUS_FAIL if eduoss_env == "production" else STATUS_WARN
+        return [
+            CheckResult(
+                "backups",
+                "backup_readiness",
+                st,
+                "Backup bucket 'lakehouse-backups' missing",
+                "Run `make minio-init` to create versioned backup bucket.",
+            )
+        ]
+    if not versioned:
+        return [
+            CheckResult(
+                "backups",
+                "backup_readiness",
+                STATUS_WARN if eduoss_env != "production" else STATUS_FAIL,
+                "Bucket 'lakehouse-backups' versioning is not Enabled",
+                "Run `make minio-init` to enable MinIO bucket versioning.",
+            )
+        ]
+    if latest is None:
+        return [
+            CheckResult(
+                "backups",
+                "backup_readiness",
+                STATUS_WARN,
+                "Bucket 'lakehouse-backups' is versioned but contains no archives yet",
+                "Run `offen/docker-volume-backup` or `make restore-drill` once backups exist.",
+            )
+        ]
+
+    now = datetime.now(UTC)
+    latest_utc = latest if latest.tzinfo else latest.replace(tzinfo=UTC)
+    age_h = max(0.0, (now - latest_utc).total_seconds() / 3600.0)
+    if age_h <= 36.0:
+        return [CheckResult("backups", "backup_readiness", STATUS_PASS, f"Versioned backup bucket healthy (latest archive {age_h:.1f}h old)")]
+    st = STATUS_FAIL if (eduoss_env == "production" and age_h > 48.0) else STATUS_WARN
+    return [
+        CheckResult(
+            "backups",
+            "backup_readiness",
+            st,
+            f"Latest backup archive is {age_h:.1f}h old",
+            "Verify `volume-backup` sidecar logs and run `make restore-drill`.",
+        )
+    ]
+
+
+def run_doctor(
+    repo_root: Path = REPO_ROOT,
+    env_override: dict[str, str] | None = None,
+    cmd_runner: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None,
+    pg_inspector: Callable[[dict[str, str]], tuple[list[tuple[str, bool, bool]], int]] | None = None,
+    bronze_validator: Callable[[], object] | None = None,
+    http_getter: Callable[[str, bool], int | None] | None = None,
+    backup_inspector: Callable[[dict[str, str]], tuple[bool, bool, datetime | None]] | None = None,
+) -> DoctorReport:
+    """Execute all read-only diagnostic checks and return structured summary."""
+    env_map = _load_merged_env(repo_root, env_override)
+    checks = [
+        *check_host_and_env(repo_root, env_map, cmd_runner=cmd_runner),
+        *check_data_and_ferpa(repo_root, env_map, pg_inspector=pg_inspector, bronze_validator=bronze_validator),
+        *check_ingress_and_services(repo_root, env_map, http_getter=http_getter),
+        *check_backup_readiness(env_map, backup_inspector=backup_inspector),
+    ]
+    pass_n = sum(1 for c in checks if c.status == STATUS_PASS)
+    warn_n = sum(1 for c in checks if c.status == STATUS_WARN)
+    fail_n = sum(1 for c in checks if c.status == STATUS_FAIL)
+    check_dicts: list[CheckDict] = [
+        {
+            "category": c.category,
+            "name": c.name,
+            "status": c.status,
+            "detail": c.detail,
+            "remediation": c.remediation,
+        }
+        for c in checks
+    ]
+    return {
+        "timestamp_utc": datetime.now(UTC).isoformat(),
+        "eduoss_env": (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev",
+        "source_mode": (env_map.get("SOURCE_MODE") or "synthetic").strip().lower() or "synthetic",
+        "summary": {"pass": pass_n, "warn": warn_n, "fail": fail_n, "passed": fail_n == 0},
+        "checks": check_dicts,
+    }
+
+
+def _print_human(report: DoctorReport) -> None:
+    print(f"edu-oss doctor (EDUOSS_ENV={report['eduoss_env']}, SOURCE_MODE={report['source_mode']})")
+    for chk in report["checks"]:
+        line = f"  [{chk['status']}] {chk['category']}.{chk['name']}: {chk['detail']}"
+        print(line)
+        if chk["remediation"] and chk["status"] != STATUS_PASS:
+            print(f"         -> {chk['remediation']}")
+    s = report["summary"]
+    print(f"Summary: PASS={s['pass']} WARN={s['warn']} FAIL={s['fail']}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Read-only EduOSS operator preflight and health diagnostic.")
+    parser.add_argument("--json", action="store_true", help="Emit JSON report")
+    args = parser.parse_args(argv)
+    report = run_doctor()
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        _print_human(report)
+    return 0 if bool(report["summary"]["passed"]) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
