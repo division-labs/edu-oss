@@ -1758,3 +1758,82 @@ def test_m040_hardening_secrets_sensor_idempotency_e2e_and_upgrade(
     assert proc.returncode == 0, proc.stderr
     rep = json.loads(mig_out.read_text(encoding="utf-8"))
     assert rep["dry_run"] is True and rep["passed"] is True
+
+
+def test_zensical_cookbook_editable_api_rbac_and_typography(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import io
+    import runpy
+
+    build_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm/ticketing/build_cookbook.py"))
+    count = build_mod["_write_pages"]()
+    assert count >= 24
+
+    docs_dir = REPO_ROOT / "data/cookbook/docs"
+    toml_txt = (REPO_ROOT / "data/cookbook/zensical.toml").read_text(encoding="utf-8")
+    css_txt = (docs_dir / "stylesheets/extra.css").read_text(encoding="utf-8")
+    js_txt = (docs_dir / "javascripts/cookbook-editor.js").read_text(encoding="utf-8")
+
+    assert '"content.action.edit"' in toml_txt and '"content.action.view"' in toml_txt
+    assert "[project.theme.font]" not in toml_txt
+    assert "html {\n  font-size: 16px !important;" in css_txt
+    assert "font-weight: 650" not in css_txt
+    assert "/cookbook-api/save" in js_txt
+    assert "/cookbook-api/create" in js_txt
+    assert "renderMarkdownPreview" in js_txt
+    assert "htmlToMarkdown" in js_txt
+    assert 'contentEditable = "true"' in js_txt
+    assert "edu-edit-toolbar" in js_txt
+    assert "edu-edit-tab-block" in js_txt
+    assert "edu-edit-inline-form" in js_txt
+    assert "Discard unsaved Cookbook edits?" in js_txt
+    assert '[data-md-color-scheme="slate"] .edu-edit-modal' in css_txt
+    assert (docs_dir / "governance/column-classification-qa.md").is_file()
+
+    # Verify /cookbook-api/* RBAC enforcement & path traversal blocking
+    web_app = _load_web_app()
+    src_copy = tmp_path / "docs_cookbook"
+    src_copy.mkdir()
+    (src_copy / "index.md").write_text("# Original\n", encoding="utf-8")
+    monkeypatch.setattr(web_app, "COOKBOOK_SOURCE_DIR", src_copy)
+
+    def _call_handler(method: str, path: str, role: str, body: dict[str, object] | None = None) -> tuple[int, dict[str, object]]:
+        captured: list[tuple[int, dict[str, object]]] = []
+
+        class _Req(web_app.AssistantHandler):
+            def __init__(self) -> None:
+                self.path = path
+                self.headers = _http_headers({"X-Eduoss-Role": role, "Content-Length": "0"})
+                if body is not None:
+                    raw = json.dumps(body).encode("utf-8")
+                    self.rfile = io.BytesIO(raw)
+                    self.headers = _http_headers({"X-Eduoss-Role": role, "Content-Length": str(len(raw))})
+
+            def _send_bytes(self, data: bytes, _ctype: str, status: int = 200) -> None:
+                captured.append((status, json.loads(data.decode("utf-8"))))
+
+        req = _Req()
+        if method == "GET":
+            req.do_GET()
+        else:
+            req.do_POST()
+        return captured[0]
+
+    st_p, sess_p = _call_handler("GET", "/cookbook-api/session", "provost_user")
+    assert st_p == 200 and sess_p["can_edit"] is False
+    st_a, sess_a = _call_handler("GET", "/cookbook-api/session", "ir_analyst_user")
+    assert st_a == 200 and sess_a["can_edit"] is True
+
+    st_deny, _ = _call_handler("POST", "/cookbook-api/save", "dean_eng_user", {"path": "index.md", "content": "# Hack"})
+    assert st_deny == 403
+    st_bad, _ = _call_handler("POST", "/cookbook-api/save", "admin", {"path": "../../etc/passwd", "content": "x"})
+    assert st_bad == 400
+    st_gen, _ = _call_handler("GET", "/cookbook-api/page?path=governance/business-glossary-and-metrics.md", "admin")
+    assert st_gen == 400
+    st_pg, pg_body = _call_handler("GET", "/cookbook-api/page?path=index.md", "admin")
+    assert st_pg == 200 and pg_body["content"] == "# Original\n"
+    st_cr_deny, _ = _call_handler("POST", "/cookbook-api/create", "provost_user", {"section": "cookbook", "title": "New"})
+    assert st_cr_deny == 403
+    st_cr_bad, _ = _call_handler("POST", "/cookbook-api/create", "admin", {"section": "invalid_sec", "title": "New"})
+    assert st_cr_bad == 400
