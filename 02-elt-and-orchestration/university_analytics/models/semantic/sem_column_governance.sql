@@ -1,0 +1,20 @@
+select
+    table_schema,
+    table_name,
+    column_name,
+    data_type,
+    sensitivity_level,
+    sensitivity_rank,
+    ferpa_tier,
+    ferpa_rank,
+    is_pii,
+    is_rhi,
+    is_phi,
+    is_ferpa_record,
+    is_title_iv,
+    glossary_terms,
+    domain_owner,
+    description,
+    source_authority,
+    synced_at_utc
+from {{ ref('dim_column_governance') }}

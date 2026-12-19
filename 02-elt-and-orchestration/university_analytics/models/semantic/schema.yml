@@ -26,3 +26,47 @@ models:
         description: "Unduplicated student headcount attributed to student_campus_code (sums cleanly across campuses)."
       - name: sch_by_class_campus
         description: "Student Credit Hours (SCH) attributed to class_campus_code (instructional delivery workload)."
+
+  - name: sem_column_governance
+    meta:
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L1_Public
+      domain_owner: CISO_Security
+      accreditation_standards: ["FERPA_34CFR99", "NIST_IR_8496"]
+    description: "Certified semantic view exposing column sensitivity, FERPA tiers, and PII/RHI/PHI/TitleIV flags for analyst QA high-water-mark checks."
+    columns:
+      - name: table_schema
+        description: "Target database or dbt schema name."
+        tests: [not_null]
+      - name: table_name
+        description: "Target table, view, or dbt model name."
+        tests: [not_null]
+      - name: column_name
+        description: "Normalized lowercase column name."
+        tests: [not_null]
+      - name: sensitivity_level
+        description: "Operational Sensitivity classification (L1_Public .. L4_Restricted)."
+        tests: [not_null]
+      - name: sensitivity_rank
+        description: "Numeric operational sensitivity rank (1..4) for MAX() rollups."
+        tests: [not_null]
+      - name: ferpa_tier
+        description: "Statutory 34 CFR Part 99 FERPA tier (T1_Non_FERPA .. T4_FERPA_Record)."
+        tests: [not_null]
+      - name: ferpa_rank
+        description: "Numeric FERPA rank (1..4) for MAX() rollups."
+        tests: [not_null]
+      - name: is_pii
+        description: "Boolean PII flag."
+      - name: is_rhi
+        description: "Boolean Restricted Health Information (RHI) flag."
+      - name: is_phi
+        description: "Boolean HIPAA Protected Health Information (PHI) flag."
+      - name: is_ferpa_record
+        description: "Boolean non-directory FERPA record flag."
+      - name: is_title_iv
+        description: "Boolean Title IV / FAFSA financial aid flag."
+      - name: domain_owner
+        description: "Canonical Domain Steward team owning the model."
+      - name: synced_at_utc
+        description: "UTC synchronization timestamp."
