@@ -183,6 +183,8 @@ write_files:
       OM_DB_PASSWORD=$(rand_hex)
       SUPERSET_SECRET_KEY=$(rand_hex)
       SUPERSET_PASSWORD=$(rand_hex)
+      SUPERSET_DB_PASSWORD=$(rand_hex)
+      MLFLOW_DB_PASSWORD=$(rand_hex)
       FRAPPE_PASSWORD=$(rand_hex)
       TABULARIS_WEB_PROXY_SECRET=$(rand_hex)
       TABULARIS_SECRET_KEY=$(rand_hex)

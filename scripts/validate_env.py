@@ -62,12 +62,18 @@ class EduossRuntimeConfig(BaseModel):
     campus_marker_exists: bool = False
     synthetic_marker_exists: bool = False
     demo_auth_enabled: bool = False
+    ml_profile_enabled: bool = False
     sis_postgres_password: str = ""
     minio_root_password: str = ""
     superset_secret_key: str = ""
     superset_password: str = ""
+    superset_db_password: str = ""
     frappe_password: str = ""
     om_db_password: str = ""
+    tabularis_web_proxy_secret: str = ""
+    tabularis_secret_key: str = ""
+    backup_gpg_passphrase: str = ""
+    mlflow_db_password: str = ""
     oidc_issuer_url: str = ""
     oidc_client_id: str = ""
     oidc_client_secret: str = ""
@@ -107,11 +113,17 @@ class EduossRuntimeConfig(BaseModel):
             "MINIO_ROOT_PASSWORD": self.minio_root_password,
             "SUPERSET_SECRET_KEY": self.superset_secret_key,
             "SUPERSET_PASSWORD": self.superset_password,
+            "SUPERSET_DB_PASSWORD": self.superset_db_password,
             "FRAPPE_PASSWORD": self.frappe_password,
             "OM_DB_PASSWORD": self.om_db_password,
+            "TABULARIS_WEB_PROXY_SECRET": self.tabularis_web_proxy_secret,
+            "TABULARIS_SECRET_KEY": self.tabularis_secret_key,
+            "BACKUP_GPG_PASSPHRASE": self.backup_gpg_passphrase,
             "OIDC_CLIENT_SECRET": self.oidc_client_secret,
             "OAUTH2_PROXY_COOKIE_SECRET": self.oauth2_proxy_cookie_secret,
         }
+        if self.ml_profile_enabled or self.mlflow_db_password:
+            secret_fields["MLFLOW_DB_PASSWORD"] = self.mlflow_db_password
         weak = [k for k, v in secret_fields.items() if _is_weak_or_placeholder(v)]
         if weak:
             raise ValueError(
@@ -161,12 +173,18 @@ def validate_environment(
         campus_marker_exists=campus_marker,
         synthetic_marker_exists=synthetic_marker,
         demo_auth_enabled=("demo-auth" in compose_profiles) or demo_auth_flag,
+        ml_profile_enabled="ml" in compose_profiles,
         sis_postgres_password=resolve_secret(src, "SIS_POSTGRES_PASSWORD", "change_me_local_oltp"),
         minio_root_password=resolve_secret(src, "MINIO_ROOT_PASSWORD", "change_me_local_minio"),
         superset_secret_key=resolve_secret(src, "SUPERSET_SECRET_KEY", "change_me_superset_secret_key"),
         superset_password=resolve_secret(src, "SUPERSET_PASSWORD", "admin"),
+        superset_db_password=resolve_secret(src, "SUPERSET_DB_PASSWORD", "change_me_superset_db"),
         frappe_password=resolve_secret(src, "FRAPPE_PASSWORD", "admin"),
         om_db_password=resolve_secret(src, "OM_DB_PASSWORD", "openmetadata_local_pw"),
+        tabularis_web_proxy_secret=resolve_secret(src, "TABULARIS_WEB_PROXY_SECRET", "change_me_tabularis_proxy_secret_32chars"),
+        tabularis_secret_key=resolve_secret(src, "TABULARIS_SECRET_KEY", "change_me_tabularis_secret_key_16"),
+        backup_gpg_passphrase=resolve_secret(src, "BACKUP_GPG_PASSPHRASE", "change_me_backup_gpg_passphrase"),
+        mlflow_db_password=resolve_secret(src, "MLFLOW_DB_PASSWORD", ""),
         oidc_issuer_url=src.get("OIDC_ISSUER_URL", "").strip(),
         oidc_client_id=src.get("OIDC_CLIENT_ID", "").strip(),
         oidc_client_secret=resolve_secret(src, "OIDC_CLIENT_SECRET", ""),

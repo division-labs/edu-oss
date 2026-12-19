@@ -383,8 +383,12 @@ def test_validate_env_allows_dev_and_blocks_prod_placeholders(tmp_path: Path) ->
             "MINIO_ROOT_PASSWORD": "Prod_Minio_Secret_9988",
             "SUPERSET_SECRET_KEY": "Prod_Superset_Key_9988",
             "SUPERSET_PASSWORD": "Prod_Superset_Adm_9988",
+            "SUPERSET_DB_PASSWORD": "Prod_Superset_Db_9988",
             "FRAPPE_PASSWORD": "Prod_Frappe_Adm_9988",
             "OM_DB_PASSWORD": "Prod_OM_Mysql_Pw_9988",
+            "TABULARIS_WEB_PROXY_SECRET": "Prod_Tabularis_Proxy_Secret_32chars",
+            "TABULARIS_SECRET_KEY": "Prod_Tabularis_Key_9988",
+            "BACKUP_GPG_PASSPHRASE": "Prod_Backup_Gpg_Pass_9988",
             "OIDC_ISSUER_URL": "https://sso.university.edu/realms/eduoss",
             "OIDC_CLIENT_ID": "eduoss-portal",
             "OIDC_CLIENT_SECRET": "Prod_Oidc_Secret_9988",
@@ -1379,8 +1383,12 @@ def test_demo_auth_dex_profile_config_roles_and_production_guard() -> None:
         "MINIO_ROOT_PASSWORD": "Prod_Minio_Strong_2026!",
         "SUPERSET_SECRET_KEY": "Prod_Superset_Key_2026!",
         "SUPERSET_PASSWORD": "Prod_Superset_Adm_2026!",
+        "SUPERSET_DB_PASSWORD": "Prod_Superset_Db_2026!",
         "FRAPPE_PASSWORD": "Prod_Frappe_Adm_2026!",
         "OM_DB_PASSWORD": "Prod_OM_Mysql_Pw_2026!",
+        "TABULARIS_WEB_PROXY_SECRET": "Prod_Tabularis_Proxy_Secret_2026!",
+        "TABULARIS_SECRET_KEY": "Prod_Tabularis_Key_2026!",
+        "BACKUP_GPG_PASSPHRASE": "Prod_Backup_Gpg_Pass_2026!",
         "OIDC_ISSUER_URL": "https://sso.university.edu/realms/eduoss",
         "OIDC_CLIENT_ID": "eduoss-portal",
         "OIDC_CLIENT_SECRET": "Prod_Oidc_Secret_2026!",
@@ -1663,3 +1671,90 @@ def test_demo_stack_and_stop_stack_lifecycle_configs(
         assert any("dbt_target:/app/02-elt-and-orchestration/university_analytics/target" in str(v) for v in services[dag_svc]["volumes"])
     sup_df = (REPO_ROOT / "deploy/superset.Dockerfile").read_text(encoding="utf-8")
     assert "psycopg2-binary" in sup_df and "pillow" in sup_df
+
+
+def test_m040_hardening_secrets_sensor_idempotency_e2e_and_upgrade(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import logging
+    import runpy
+    import subprocess
+
+    import duckdb
+    from pydantic import ValidationError
+
+    # 1. Production secret parity enforces SUPERSET_DB_PASSWORD, TABULARIS_*, BACKUP_GPG_PASSPHRASE, and MLFLOW_DB_PASSWORD
+    val_mod = runpy.run_path(str(REPO_ROOT / "scripts/validate_env.py"))
+    validate_fn = val_mod["validate_environment"]
+    valid_prod = {
+        "EDUOSS_ENV": "production",
+        "SIS_POSTGRES_PASSWORD": "Prod_Pg_Strong_Pass_2026!",
+        "MINIO_ROOT_PASSWORD": "Prod_Minio_Strong_2026!",
+        "SUPERSET_SECRET_KEY": "Prod_Superset_Key_2026!",
+        "SUPERSET_PASSWORD": "Prod_Superset_Adm_2026!",
+        "SUPERSET_DB_PASSWORD": "Prod_Superset_Db_2026!",
+        "FRAPPE_PASSWORD": "Prod_Frappe_Adm_2026!",
+        "OM_DB_PASSWORD": "Prod_OM_Mysql_Pw_2026!",
+        "TABULARIS_WEB_PROXY_SECRET": "Prod_Tabularis_Proxy_Secret_2026!",
+        "TABULARIS_SECRET_KEY": "Prod_Tabularis_Key_2026!",
+        "BACKUP_GPG_PASSPHRASE": "Prod_Backup_Gpg_Pass_2026!",
+        "OIDC_ISSUER_URL": "https://sso.university.edu/realms/eduoss",
+        "OIDC_CLIENT_ID": "eduoss-portal",
+        "OIDC_CLIENT_SECRET": "Prod_Oidc_Secret_2026!",
+        "OAUTH2_PROXY_COOKIE_SECRET": "UHJvZF9Db29raWVfU2VjcmV0XzMyX0J5dGVzIQ==",
+    }
+    assert validate_fn(valid_prod).eduoss_env == "production"
+    for key in ("SUPERSET_DB_PASSWORD", "TABULARIS_WEB_PROXY_SECRET", "TABULARIS_SECRET_KEY", "BACKUP_GPG_PASSPHRASE"):
+        with pytest.raises(ValidationError, match=key):
+            validate_fn({**valid_prod, key: "change_me_weak"})
+    with pytest.raises(ValidationError, match="MLFLOW_DB_PASSWORD"):
+        validate_fn({**valid_prod, "COMPOSE_PROFILES": "admin,ml"})
+    assert validate_fn({**valid_prod, "COMPOSE_PROFILES": "admin,ml", "MLFLOW_DB_PASSWORD": "Prod_Mlflow_Db_2026!"}).ml_profile_enabled is True
+
+    # 2. Dagster quarantine triage sensor idempotency via cursor + open Frappe ticket deduplication
+    defs_mod = runpy.run_path(str(REPO_ROOT / "02-elt-and-orchestration/orchestration/definitions.py"))
+    eval_triage = defs_mod["evaluate_quarantine_triage"]
+    q_db = tmp_path / "quarantine.duckdb"
+    con = duckdb.connect(str(q_db))
+    con.execute("CREATE SCHEMA main_quarantine")
+    con.execute("CREATE TABLE main_quarantine.quarantine_unmapped_programs AS SELECT 1 AS id")
+    con.execute("CREATE TABLE main_quarantine.quarantine_orphan_aid AS SELECT 1 AS id WHERE FALSE")
+    con.close()
+
+    cursor1, tickets1, _ = eval_triage(q_db, cursor_raw=None, open_subjects=set())
+    assert len(tickets1) == 1
+    _cursor2, tickets2, _ = eval_triage(q_db, cursor_raw=cursor1, open_subjects=set())
+    assert tickets2 == [], "Unchanged quarantine count must not emit duplicate tickets"
+    # Even with cleared cursor, existing open Frappe subject prevents duplicate filing
+    _, tickets3, _ = eval_triage(q_db, cursor_raw=None, open_subjects={tickets1[0]["subject"]})
+    assert tickets3 == []
+
+    # 3. Structured JSON logging helper emits valid JSON lines
+    log_mod = runpy.run_path(str(REPO_ROOT / "scripts/structured_log.py"))
+    logger = log_mod["get_logger"]("eduoss.test_json", fmt="json", level="INFO")
+    log_mod["log_event"](logger, logging.INFO, "probe_event", role="admin")
+    rec = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert rec["message"] == "probe_event" and rec["role"] == "admin"
+
+    # 4. Playwright E2E plan matrix covers all 4 roles and expected RBAC bounds
+    e2e_mod = runpy.run_path(str(REPO_ROOT / "scripts/verify_portal_e2e.py"))
+    plan = e2e_mod["build_e2e_plan"]("https://localhost", include_mlflow=True, include_ide=True)
+    assert plan["persona_count"] == 4
+    by_role = {row["role_id"]: row for row in plan["matrix"]}
+    assert "https://localhost/mlflow/" in by_role["provost"]["allowed_urls"]
+    assert "https://localhost/mlflow/" in by_role["dean_eng"]["blocked_urls"]
+    assert "https://localhost/ide/" in by_role["ir_analyst"]["allowed_urls"]
+
+    # 5. v0.3.0 -> v0.4.0 upgrade script passes bash -n and dry-run JSON report
+    mig_script = REPO_ROOT / "scripts/migrate_v0.3_to_v0.4.sh"
+    assert subprocess.run(["bash", "-n", str(mig_script)], check=False).returncode == 0
+    mig_out = tmp_path / "v04_upgrade_report.json"
+    proc = subprocess.run(
+        ["bash", str(mig_script), "--dry-run", "--report", str(mig_out)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    rep = json.loads(mig_out.read_text(encoding="utf-8"))
+    assert rep["dry_run"] is True and rep["passed"] is True

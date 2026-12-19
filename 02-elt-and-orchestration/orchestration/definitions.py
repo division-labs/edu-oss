@@ -20,6 +20,7 @@ from dagster import (
     RunFailureSensorContext,
     RunRequest,
     ScheduleDefinition,
+    SensorEvaluationContext,
     SkipReason,
     asset,
     define_asset_job,
@@ -420,15 +421,26 @@ def academic_calendar_milestone_sensor() -> list[RunRequest] | SkipReason:
     return evaluate_calendar_milestones(_duckdb_path())
 
 
-@sensor(minimum_interval_seconds=3600)
-def frappe_quarantine_triage_sensor() -> SkipReason:
-    """Auto-open Frappe Helpdesk steward tickets if dbt quarantine_* tables contain rows."""
-    duckdb_path = _duckdb_path()
+def evaluate_quarantine_triage(
+    duckdb_path: Path,
+    cursor_raw: str | None = None,
+    open_subjects: set[str] | None = None,
+) -> tuple[str, list[dict[str, str]], str]:
+    """Inspect quarantine views idempotently against cursor state and open Frappe ticket subjects."""
+    prev_counts: dict[str, int] = {}
+    if cursor_raw:
+        try:
+            loaded = json.loads(cursor_raw)
+            if isinstance(loaded, dict):
+                prev_counts = {str(k): int(v) for k, v in loaded.items()}
+        except (ValueError, TypeError):
+            prev_counts = {}
+
     if not duckdb_path.exists():
-        return SkipReason("Lakehouse DuckDB not initialized yet.")
+        return json.dumps(prev_counts, sort_keys=True), [], "Lakehouse DuckDB not initialized yet."
 
     con = duckdb.connect(str(duckdb_path), read_only=True)
-    findings: list[tuple[str, int]] = []
+    current_counts: dict[str, int] = {}
     try:
         for tbl, code in (
             ("main_quarantine.quarantine_unmapped_programs", "UNMAPPED_PROGRAM_CODE"),
@@ -438,41 +450,86 @@ def frappe_quarantine_triage_sensor() -> SkipReason:
                 row = con.execute(f"SELECT COUNT(*) FROM {tbl};").fetchone()
                 cnt = int(row[0]) if row else 0
                 if cnt > 0:
-                    findings.append((code, cnt))
+                    current_counts[code] = cnt
             except duckdb.Error:
                 continue
     finally:
         con.close()
 
-    if not findings:
-        return SkipReason("Zero quarantined rows in main_quarantine.")
+    next_cursor = json.dumps(current_counts, sort_keys=True)
+    if not current_counts:
+        return next_cursor, [], "Zero quarantined rows in main_quarantine."
 
     router_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing" / "frappe_webhook_router.py"))
     route_alert = router_mod["route_quarantine_alert"]
+    existing = open_subjects or set()
+    tickets_to_create: list[dict[str, str]] = []
+    for code, cnt in sorted(current_counts.items()):
+        if prev_counts.get(code) == cnt:
+            continue
+        ticket = route_alert(code, f"Detected {cnt} quarantined records in DuckDB main_quarantine.")
+        if ticket["subject"] in existing:
+            continue
+        tickets_to_create.append(
+            {
+                "subject": str(ticket["subject"]),
+                "description": str(ticket["details"]),
+                "priority": "High" if ticket["priority"] == "P2_Urgent" else "Medium",
+                "agent_group": str(ticket["queue"]),
+                "raised_by": "dagster-alerts@eduoss.local",
+            }
+        )
+
+    if not tickets_to_create:
+        return next_cursor, [], f"Quarantine findings already ticketed/tracked: {sorted(current_counts.items())}"
+    return next_cursor, tickets_to_create, f"Opened Frappe Helpdesk tickets for quarantine findings: {sorted(current_counts.items())}"
+
+
+@sensor(minimum_interval_seconds=3600)
+def frappe_quarantine_triage_sensor(context: SensorEvaluationContext) -> SkipReason:
+    """Idempotently open Frappe Helpdesk steward tickets if dbt quarantine_* tables contain new rows."""
+    duckdb_path = _duckdb_path()
     frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+    sess = requests.Session()
+    open_subjects: set[str] = set()
+    frappe_authed = False
     try:
-        sess = requests.Session()
         sess.post(
             f"{frappe_url}/api/method/login",
             data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": os.getenv("FRAPPE_PASSWORD", "admin")},
             timeout=5,
         ).raise_for_status()
-        for code, cnt in findings:
-            ticket = route_alert(code, f"Detected {cnt} quarantined records in DuckDB main_quarantine.")
-            sess.post(
-                f"{frappe_url}/api/resource/HD Ticket",
-                json={
-                    "subject": ticket["subject"],
-                    "description": ticket["details"],
-                    "priority": "High" if ticket["priority"] == "P2_Urgent" else "Medium",
-                    "agent_group": ticket["queue"],
-                    "raised_by": "dagster-alerts@eduoss.local",
-                },
-                timeout=10,
-            ).raise_for_status()
+        frappe_authed = True
+        res = sess.get(
+            f"{frappe_url}/api/resource/HD Ticket",
+            params={"fields": '["subject","status"]', "limit_page_length": 500},
+            timeout=10,
+        )
+        if res.ok:
+            for item in res.json().get("data", []):
+                if str(item.get("status", "")) not in {"Resolved", "Closed"} and item.get("subject"):
+                    open_subjects.add(str(item["subject"]))
+    except requests.RequestException:
+        frappe_authed = False
+
+    next_cursor, tickets_to_create, reason = evaluate_quarantine_triage(
+        duckdb_path=duckdb_path,
+        cursor_raw=context.cursor,
+        open_subjects=open_subjects,
+    )
+    if not tickets_to_create:
+        context.update_cursor(next_cursor)
+        return SkipReason(reason)
+    if not frappe_authed:
+        return SkipReason(f"Pending quarantine tickets ({len(tickets_to_create)}); Frappe unreachable.")
+
+    try:
+        for payload in tickets_to_create:
+            sess.post(f"{frappe_url}/api/resource/HD Ticket", json=payload, timeout=10).raise_for_status()
     except requests.RequestException as exc:
-        return SkipReason(f"Quarantine findings {findings}; Frappe unreachable ({exc}).")
-    return SkipReason(f"Opened Frappe Helpdesk tickets for quarantine findings: {findings}")
+        return SkipReason(f"Quarantine ticket creation failed ({exc}).")
+    context.update_cursor(next_cursor)
+    return SkipReason(reason)
 
 
 _VENV_DBT = REPO_ROOT / ".venv" / "bin" / "dbt"
