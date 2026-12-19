@@ -51,7 +51,8 @@ def inspect_postgres_roles_and_pgaudit() -> dict[str, object]:
                 for r in cur.fetchall()
             ]
             cur.execute("SELECT EXISTS(SELECT 1 FROM pg_extension WHERE extname = 'pgaudit');")
-            pgaudit_installed = bool(cur.fetchone()[0])
+            pgaudit_row = cur.fetchone()
+            pgaudit_installed = bool(pgaudit_row[0]) if pgaudit_row is not None else False
         return {
             "status": "ok",
             "role_count": len(roles),

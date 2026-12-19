@@ -16,8 +16,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=ghcr.io/astral-sh/uv:0.6.14 /uv /uvx /usr/local/bin/
 
-COPY pyproject.toml ./
-RUN uv pip install --no-cache -e ".[phase1,phase2,phase6]" python-dotenv markdown-it-py
+COPY pyproject.toml uv.lock ./
+RUN uv export --frozen --no-dev --extra phase1 --extra phase2 --extra phase6 --no-emit-project -o /tmp/requirements.txt \
+    && uv pip install --no-cache -r /tmp/requirements.txt \
+    && uv pip install --no-cache --no-deps -e . \
+    && uv pip install --no-cache python-dotenv markdown-it-py \
+    && rm -f /tmp/requirements.txt
 
 COPY . .
 

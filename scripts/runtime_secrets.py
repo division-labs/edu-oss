@@ -5,10 +5,22 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict
 
 if TYPE_CHECKING:
     from minio import Minio
+
+
+class PgConnectKwargs(TypedDict, total=False):
+    """Typed psycopg2 connection arguments returned by `get_pg_connect_kwargs`."""
+
+    host: str
+    port: int
+    dbname: str
+    user: str
+    password: str
+    sslmode: str
+    sslrootcert: str
 
 MINIO_SERVICE_ACCOUNT_ENV_MAP: dict[str, tuple[str, str]] = {
     "bronze-writer": ("MINIO_BRONZE_WRITER_ACCESS_KEY", "MINIO_BRONZE_WRITER_SECRET_KEY"),
@@ -30,11 +42,11 @@ def get_secret(key: str, default: str = "") -> str:
     return val if val else default
 
 
-def get_pg_connect_kwargs(port: int | None = None) -> dict[str, object]:
+def get_pg_connect_kwargs(port: int | None = None) -> PgConnectKwargs:
     """Return psycopg2 connection kwargs honoring Docker _FILE secrets and production TLS."""
     eduoss_env = os.getenv("EDUOSS_ENV", "dev").strip().lower()
     default_ssl = "require" if eduoss_env == "production" else "prefer"
-    kwargs: dict[str, object] = {
+    kwargs: PgConnectKwargs = {
         "host": os.getenv("SIS_POSTGRES_HOST", "127.0.0.1"),
         "port": port or int(os.getenv("SIS_POSTGRES_PORT", "5432")),
         "dbname": os.getenv("SIS_POSTGRES_DB", "sis_oltp"),

@@ -56,8 +56,12 @@ dagster: ## Start Dagster UI on http://127.0.0.1:3000
 bootstrap: ## Create Python 3.12 venv (via uv when available), install dev tooling, and copy .env
 	@test -f .env || cp .env.example .env
 	@if command -v uv >/dev/null 2>&1; then \
-		test -x $(VENV_BIN)/python || uv venv .venv --python 3.12; \
-		uv pip install --python $(VENV_BIN)/python -e ".[phase1,phase2,phase5,phase6,dev]"; \
+		if test -f uv.lock; then \
+			uv sync --frozen --extra phase1 --extra phase2 --extra phase5 --extra phase6 --extra dev; \
+		else \
+			test -x $(VENV_BIN)/python || uv venv .venv --python 3.12; \
+			uv pip install --python $(VENV_BIN)/python -e ".[phase1,phase2,phase5,phase6,dev]"; \
+		fi; \
 	else \
 		test -x $(VENV_BIN)/python || $(PYTHON) -m venv .venv; \
 		$(VENV_BIN)/pip install -e ".[phase1,phase2,phase5,phase6,dev]"; \
@@ -104,8 +108,9 @@ dbt-build: ## Install dbt packages, run unified dbt Core build, and generate cat
 reconcile: ## Run dbt-audit-helper parallel-run shadow reconciliation across Gold marts
 	cd 02-elt-and-orchestration/university_analytics && DUCKDB_PATH="$(abspath $(or $(DUCKDB_PATH),data/university_lakehouse.duckdb))" ../../$(VENV_BIN)/dbt deps && DUCKDB_PATH="$(abspath $(or $(DUCKDB_PATH),data/university_lakehouse.duckdb))" ../../$(VENV_BIN)/dbt run-operation compare_all_shadow_marts
 
-lint: ## Lint Python (ruff) and SQL (sqlfluff)
+lint: ## Lint Python (ruff + pyright) and SQL (sqlfluff)
 	$(VENV_BIN)/ruff check .
+	$(VENV_BIN)/pyright
 	$(VENV_BIN)/sqlfluff lint 02-elt-and-orchestration/university_analytics/models
 	$(VENV_BIN)/sqlfluff lint --templater jinja 02-elt-and-orchestration/university_analytics/models/adapters
 
