@@ -1780,6 +1780,9 @@ def test_zensical_cookbook_editable_api_rbac_and_typography(
     assert "html {\n  font-size: 16px !important;" in css_txt
     assert "font-weight: 650" not in css_txt
     assert "/cookbook-api/save" in js_txt
+    assert "/cookbook-api/create" in js_txt
+    assert "renderMarkdownPreview" in js_txt
+    assert "edu-edit-toolbar" in js_txt
     assert (docs_dir / "governance/column-classification-qa.md").is_file()
 
     # Verify /cookbook-api/* RBAC enforcement & path traversal blocking
@@ -1824,3 +1827,7 @@ def test_zensical_cookbook_editable_api_rbac_and_typography(
     assert st_gen == 400
     st_pg, pg_body = _call_handler("GET", "/cookbook-api/page?path=index.md", "admin")
     assert st_pg == 200 and pg_body["content"] == "# Original\n"
+    st_cr_deny, _ = _call_handler("POST", "/cookbook-api/create", "provost_user", {"section": "cookbook", "title": "New"})
+    assert st_cr_deny == 403
+    st_cr_bad, _ = _call_handler("POST", "/cookbook-api/create", "admin", {"section": "invalid_sec", "title": "New"})
+    assert st_cr_bad == 400
