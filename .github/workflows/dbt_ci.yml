@@ -43,6 +43,7 @@ jobs:
         uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
+          cache-dependency-glob: pyproject.toml
 
       - name: Install dependencies
         run: uv sync --extra phase1 --extra phase2 --extra phase5 --extra phase6 --extra dev
@@ -96,6 +97,7 @@ jobs:
         uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
+          cache-dependency-glob: pyproject.toml
 
       - name: Audit Python dependencies (pip-audit)
         run: |
