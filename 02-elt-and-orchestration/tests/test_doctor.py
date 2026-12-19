@@ -100,6 +100,7 @@ def test_doctor_cli_json_against_live_workspace() -> None:
         text=True,
         check=False,
     )
+    assert proc.stdout, f"doctor --json produced empty stdout; stderr={proc.stderr}"
     payload = json.loads(proc.stdout)
     assert "summary" in payload and "checks" in payload
     assert isinstance(payload["checks"], list) and len(payload["checks"]) >= 8

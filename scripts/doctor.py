@@ -23,6 +23,7 @@ import yaml
 from dotenv import dotenv_values
 from minio.error import S3Error
 from pydantic import ValidationError
+from urllib3.exceptions import HTTPError as Urllib3HTTPError
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -586,7 +587,7 @@ def check_backup_readiness(
     inspector = backup_inspector or _default_backup_inspector
     try:
         exists, versioned, latest = inspector(env_map)
-    except (OSError, RuntimeError, ValueError, S3Error) as exc:
+    except (OSError, RuntimeError, ValueError, S3Error, Urllib3HTTPError) as exc:
         st = STATUS_FAIL if eduoss_env == "production" else STATUS_WARN
         return [
             CheckResult(
