@@ -1782,6 +1782,8 @@ def test_zensical_cookbook_editable_api_rbac_and_typography(
     assert "/cookbook-api/save" in js_txt
     assert "/cookbook-api/create" in js_txt
     assert "renderMarkdownPreview" in js_txt
+    assert "htmlToMarkdown" in js_txt
+    assert 'contentEditable = "true"' in js_txt
     assert "edu-edit-toolbar" in js_txt
     assert (docs_dir / "governance/column-classification-qa.md").is_file()
 

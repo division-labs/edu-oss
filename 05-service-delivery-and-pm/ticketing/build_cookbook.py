@@ -1469,27 +1469,55 @@ kbd,
     var lines = String(md || "").split(/\\r?\\n/);
     var html = [];
     var inCode = false;
+    var codeLang = "";
+    var codeBuf = [];
     var inTable = false;
+    var inList = false;
+    var inRawGrid = false;
+    var rawGridBuf = [];
     for (var i = 0; i < lines.length; i++) {{
       var ln = lines[i];
+      if (!inCode && /^<div class="grid cards"/.test(ln.trim())) {{
+        if (inList) {{ html.push("</ul>"); inList = false; }}
+        if (inTable) {{ html.push("</tbody></table>"); inTable = false; }}
+        inRawGrid = true;
+        rawGridBuf = [ln];
+        continue;
+      }}
+      if (inRawGrid) {{
+        rawGridBuf.push(ln);
+        if (ln.trim() === "</div>") {{
+          inRawGrid = false;
+          html.push('<div class="edu-edit-raw-card" contenteditable="false" data-raw-md="' + escHtml(rawGridBuf.join("\\n")) + '">Card Grid Block (edit in Split/Markdown)</div>');
+        }}
+        continue;
+      }}
       if (/^\\s*```/.test(ln)) {{
         if (!inCode) {{
+          if (inList) {{ html.push("</ul>"); inList = false; }}
           if (inTable) {{ html.push("</tbody></table>"); inTable = false; }}
           inCode = true;
-          html.push("<pre><code>");
+          codeLang = ln.replace(/^\\s*```/, "").trim();
+          codeBuf = [];
         }} else {{
           inCode = false;
-          html.push("</code></pre>");
+          if (codeLang === "mermaid") {{
+            var rawMermaid = "```mermaid\\n" + codeBuf.join("\\n") + "\\n```";
+            html.push('<div class="edu-edit-raw-card" contenteditable="false" data-raw-md="' + escHtml(rawMermaid) + '">Mermaid Diagram Block\\n' + escHtml(codeBuf.join("\\n")) + "</div>");
+          }} else {{
+            html.push('<pre data-lang="' + escHtml(codeLang) + '"><code>' + escHtml(codeBuf.join("\\n")) + "</code></pre>");
+          }}
         }}
         continue;
       }}
       if (inCode) {{
-        html.push(escHtml(ln) + "\\n");
+        codeBuf.push(ln);
         continue;
       }}
       if (/^\\s*\\|.+\\|\\s*$/.test(ln)) {{
+        if (inList) {{ html.push("</ul>"); inList = false; }}
         var cells = ln.trim().slice(1, -1).split("|").map(function (c) {{ return c.trim(); }});
-        if (cells.every(function (c) {{ return /^:?-{2,}:?$/.test(c); }})) continue;
+        if (cells.every(function (c) {{ return /^:?--+?:?$/.test(c); }})) continue;
         if (!inTable) {{
           inTable = true;
           html.push("<table><thead><tr>" + cells.map(function (c) {{ return "<th>" + inlineMd(c) + "</th>"; }}).join("") + "</tr></thead><tbody>");
@@ -1499,19 +1527,88 @@ kbd,
         continue;
       }}
       if (inTable) {{ html.push("</tbody></table>"); inTable = false; }}
+      if (/^[-*]\\s+/.test(ln)) {{
+        if (!inList) {{ html.push("<ul>"); inList = true; }}
+        html.push("<li>" + inlineMd(ln.replace(/^[-*]\\s+/, "")) + "</li>");
+        continue;
+      }}
+      if (inList) {{ html.push("</ul>"); inList = false; }}
       if (/^###\\s+/.test(ln)) {{ html.push("<h3>" + inlineMd(ln.replace(/^###\\s+/, "")) + "</h3>"); continue; }}
       if (/^##\\s+/.test(ln)) {{ html.push("<h2>" + inlineMd(ln.replace(/^##\\s+/, "")) + "</h2>"); continue; }}
       if (/^#\\s+/.test(ln)) {{ html.push("<h1>" + inlineMd(ln.replace(/^#\\s+/, "")) + "</h1>"); continue; }}
-      if (/^!!!\\s+/.test(ln)) {{ html.push('<div class="edu-edit-callout"><strong>' + escHtml(ln.replace(/^!!!\\s+/, "")) + "</strong></div>"); continue; }}
+      if (/^!!!\\s+/.test(ln)) {{ html.push('<div class="edu-edit-callout">' + inlineMd(ln.replace(/^!!!\\s+/, "")) + "</div>"); continue; }}
       if (/^===\\s+/.test(ln)) {{ html.push("<h4>" + inlineMd(ln.replace(/^===\\s+/, "")) + "</h4>"); continue; }}
       if (/^>\\s+/.test(ln)) {{ html.push("<blockquote>" + inlineMd(ln.replace(/^>\\s+/, "")) + "</blockquote>"); continue; }}
-      if (/^[-*]\\s+/.test(ln)) {{ html.push("<li>" + inlineMd(ln.replace(/^[-*]\\s+/, "")) + "</li>"); continue; }}
-      if (!ln.trim()) {{ html.push(""); continue; }}
+      if (!ln.trim()) continue;
       html.push("<p>" + inlineMd(ln) + "</p>");
     }}
-    if (inCode) html.push("</code></pre>");
+    if (inCode) html.push("<pre><code>" + escHtml(codeBuf.join("\\n")) + "</code></pre>");
+    if (inList) html.push("</ul>");
     if (inTable) html.push("</tbody></table>");
     return html.join("\\n");
+  }}
+
+  function inlineNodeToMd(node) {{
+    if (node.nodeType === 3) return node.nodeValue || "";
+    if (node.nodeType !== 1) return "";
+    var tag = node.tagName.toLowerCase();
+    var inner = Array.prototype.map.call(node.childNodes, inlineNodeToMd).join("");
+    if (tag === "strong" || tag === "b") return "**" + inner + "**";
+    if (tag === "em" || tag === "i") return "*" + inner + "*";
+    if (tag === "code") return "`" + inner + "`";
+    if (tag === "a") return "[" + inner + "](" + (node.getAttribute("href") || "") + ")";
+    if (tag === "br") return " ";
+    return inner;
+  }}
+
+  function htmlToMarkdown(root) {{
+    var blocks = [];
+    Array.prototype.forEach.call(root.childNodes, function (node) {{
+      if (node.nodeType === 3) {{
+        var txt = (node.nodeValue || "").trim();
+        if (txt) blocks.push(txt);
+        return;
+      }}
+      if (node.nodeType !== 1) return;
+      if (node.dataset && node.dataset.rawMd) {{
+        blocks.push(node.dataset.rawMd);
+        return;
+      }}
+      var tag = node.tagName.toLowerCase();
+      if (tag === "h1") {{ blocks.push("# " + inlineNodeToMd(node).trim()); }}
+      else if (tag === "h2") {{ blocks.push("## " + inlineNodeToMd(node).trim()); }}
+      else if (tag === "h3") {{ blocks.push("### " + inlineNodeToMd(node).trim()); }}
+      else if (tag === "h4") {{ blocks.push("=== " + inlineNodeToMd(node).trim()); }}
+      else if (tag === "blockquote") {{ blocks.push("> " + inlineNodeToMd(node).trim()); }}
+      else if (tag === "ul") {{
+        var items = Array.prototype.map.call(node.querySelectorAll("li"), function (li) {{
+          return "- " + inlineNodeToMd(li).trim();
+        }});
+        if (items.length) blocks.push(items.join("\\n"));
+      }} else if (tag === "pre") {{
+        var lang = node.getAttribute("data-lang") || "";
+        var codeText = (node.textContent || "").replace(/\\n+$/, "");
+        blocks.push("```" + lang + "\\n" + codeText + "\\n```");
+      }} else if (tag === "table") {{
+        var rows = [];
+        var ths = Array.prototype.map.call(node.querySelectorAll("thead th"), function (th) {{ return inlineNodeToMd(th).trim(); }});
+        if (ths.length) {{
+          rows.push("| " + ths.join(" | ") + " |");
+          rows.push("| " + ths.map(function () {{ return ":---"; }}).join(" | ") + " |");
+        }}
+        Array.prototype.forEach.call(node.querySelectorAll("tbody tr"), function (tr) {{
+          var tds = Array.prototype.map.call(tr.querySelectorAll("td"), function (td) {{ return inlineNodeToMd(td).trim(); }});
+          if (tds.length) rows.push("| " + tds.join(" | ") + " |");
+        }});
+        if (rows.length) blocks.push(rows.join("\\n"));
+      }} else if (node.classList && node.classList.contains("edu-edit-callout")) {{
+        blocks.push("!!! " + inlineNodeToMd(node).trim());
+      }} else {{
+        var p = inlineNodeToMd(node).trim();
+        if (p) blocks.push(p);
+      }}
+    }});
+    return blocks.join("\\n\\n") + "\\n";
   }}
 
   function wrapOrInsert(ta, before, after, placeholder) {{
@@ -1586,17 +1683,19 @@ kbd,
         modeGroup.appendChild(newBtn);
 
         var body = document.createElement("div");
-        body.className = "edu-edit-body";
+        body.className = "edu-edit-body mode-visual";
+        var currentMode = "visual";
 
         var modeBtns = [];
-        [["split", "Split"], ["write", "Write"], ["preview", "Preview"]].forEach(function (pair) {{
+        [["visual", "Visual"], ["split", "Split"], ["markdown", "Markdown"]].forEach(function (pair) {{
           var b = document.createElement("button");
-          b.className = "edu-tool-btn" + (pair[0] === "split" ? " active" : "");
+          b.className = "edu-tool-btn" + (pair[0] === "visual" ? " active" : "");
           b.textContent = pair[1];
           b.onclick = function () {{
+            currentMode = pair[0];
             modeBtns.forEach(function (x) {{ x.classList.remove("active"); }});
             b.classList.add("active");
-            body.className = "edu-edit-body" + (pair[0] === "split" ? "" : " mode-" + pair[0]);
+            body.className = "edu-edit-body mode-" + pair[0];
           }};
           modeBtns.push(b);
           modeGroup.appendChild(b);
@@ -1617,31 +1716,52 @@ kbd,
 
         var preview = document.createElement("div");
         preview.className = "edu-edit-preview";
+        preview.contentEditable = "true";
+        preview.spellcheck = true;
         preview.innerHTML = renderMarkdownPreview(bodyText);
+
+        var syncing = false;
         ta.addEventListener("input", function () {{
+          if (syncing) return;
+          syncing = true;
           preview.innerHTML = renderMarkdownPreview(ta.value);
+          syncing = false;
+        }});
+        preview.addEventListener("input", function () {{
+          if (syncing) return;
+          syncing = true;
+          ta.value = htmlToMarkdown(preview);
+          syncing = false;
         }});
 
         var toolbar = document.createElement("div");
         toolbar.className = "edu-edit-toolbar";
         var tools = [
-          ["H2", "## ", "", "Section Heading"],
-          ["H3", "### ", "", "Subsection Heading"],
-          ["Bold", "**", "**", "bold text"],
-          ["Italic", "*", "*", "italic text"],
-          ["Code", "`", "`", "column_name"],
-          ["SQL Recipe", '\\n=== "SQL Recipe"\\n\\n    ```sql\\n    ', '\\n    ```\\n', "SELECT * FROM main_semantic.sem_enrollment_kpis LIMIT 10;"],
-          ["Table", "\\n| Column | Rule |\\n| :--- | :--- |\\n| ", " | Description |\\n", "term_code"],
-          ["Callout", '\\n!!! info "Note"\\n    ', "\\n", "Add guidance for analysts here."],
-          ["List", "- ", "", "List item"],
-          ["Link", "[", "](https://localhost/cookbook/)", "Link text"]
+          ["H2", "## ", "", "Section Heading", function () {{ document.execCommand("formatBlock", false, "h2"); }}],
+          ["H3", "### ", "", "Subsection Heading", function () {{ document.execCommand("formatBlock", false, "h3"); }}],
+          ["Bold", "**", "**", "bold text", function () {{ document.execCommand("bold"); }}],
+          ["Italic", "*", "*", "italic text", function () {{ document.execCommand("italic"); }}],
+          ["Code", "`", "`", "column_name", function () {{ document.execCommand("insertHTML", false, "<code>" + escHtml(window.getSelection().toString() || "column_name") + "</code>"); }}],
+          ["SQL Recipe", '\\n```sql\\n', '\\n```\\n', "SELECT * FROM main_semantic.sem_enrollment_kpis LIMIT 10;", function () {{ document.execCommand("insertHTML", false, '<pre data-lang="sql"><code>SELECT * FROM main_semantic.sem_enrollment_kpis LIMIT 10;</code></pre><p></p>'); }}],
+          ["Table", "\\n| Column | Rule |\\n| :--- | :--- |\\n| ", " | Description |\\n", "term_code", function () {{ document.execCommand("insertHTML", false, "<table><thead><tr><th>Column</th><th>Rule</th></tr></thead><tbody><tr><td>term_code</td><td>Description</td></tr></tbody></table><p></p>"); }}],
+          ["Callout", '\\n!!! info "Note" ', "\\n", "Add guidance for analysts here.", function () {{ document.execCommand("insertHTML", false, '<div class="edu-edit-callout">info "Note": Add guidance for analysts here.</div><p></p>'); }}],
+          ["List", "- ", "", "List item", function () {{ document.execCommand("insertUnorderedList"); }}],
+          ["Link", "[", "](https://localhost/cookbook/)", "Link text", function () {{ var u = prompt("Target URL:", "https://localhost/cookbook/"); if (u) document.execCommand("createLink", false, u); }}]
         ];
         tools.forEach(function (t) {{
           var btn = document.createElement("button");
           btn.className = "edu-tool-btn";
           btn.type = "button";
           btn.textContent = t[0];
-          btn.onclick = function () {{ wrapOrInsert(ta, t[1], t[2], t[3]); }};
+          btn.onclick = function () {{
+            if (currentMode === "markdown") {{
+              wrapOrInsert(ta, t[1], t[2], t[3]);
+            }} else {{
+              preview.focus();
+              t[4]();
+              preview.dispatchEvent(new Event("input"));
+            }}
+          }};
           toolbar.appendChild(btn);
         }});
 
