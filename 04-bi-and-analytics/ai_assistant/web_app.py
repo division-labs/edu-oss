@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import os
 import queue
@@ -39,6 +40,7 @@ AUDIT_MAX_ARCHIVES = int(os.getenv("EDUOSS_AUDIT_MAX_ARCHIVES", "20"))
 LEDGER_LOCK = threading.Lock()
 ALLOWED_ROLES = {"provost_user", "dean_eng_user", "dean_arts_user", "ir_analyst_user"}
 DEFAULT_ROLE = os.getenv("IR_AI_ROLE", "provost_user")
+EDUOSS_ENV = os.getenv("EDUOSS_ENV", "dev").strip().lower() or "dev"
 AI_QUEUE_MAX = max(1, int(os.getenv("EDUOSS_AI_QUEUE_MAX", "25")))
 AI_MAX_WORKERS = max(1, int(os.getenv("EDUOSS_AI_MAX_WORKERS", "1")))
 AI_JOB_TTL_SECONDS = max(1, int(os.getenv("EDUOSS_AI_JOB_TTL_SECONDS", "900")))
@@ -421,7 +423,7 @@ HTML_PAGE = """<!doctype html>
     qInput.addEventListener("input", resizeInput);
 
     async function loadLedger() {
-      const r = await fetch("/api/history");
+      const r = await fetch("api/history");
       if (!r.ok) return;
       const d = await r.json();
       historyList.innerHTML = "";
@@ -523,7 +525,7 @@ HTML_PAGE = """<!doctype html>
           btn.disabled = true;
           btn.textContent = "Submitting...";
           try {
-            const er = await fetch("/api/escalate", {
+            const er = await fetch("api/escalate", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ question, sql: data.sql }),
@@ -560,7 +562,7 @@ HTML_PAGE = """<!doctype html>
 
       sendBtn.disabled = true;
       try {
-        const resp = await fetch("/api/ask", {
+        const resp = await fetch("api/ask", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ question }),
@@ -575,7 +577,7 @@ HTML_PAGE = """<!doctype html>
                 : (data.stage || "Generating SQL & querying DuckDB");
             }
             await new Promise(r => setTimeout(r, 350));
-            const jr = await fetch(`/api/jobs/${encodeURIComponent(data.job_id)}`);
+            const jr = await fetch(`api/jobs/${encodeURIComponent(data.job_id)}`);
             const jd = await jr.json();
             if (!jr.ok) {
               bTurn.className = "turn err";
@@ -890,6 +892,127 @@ def get_job_queue() -> EduAIJobQueue:
         return _JOB_QUEUE
 
 
+def render_portal_html(
+    role: str,
+    eduoss_env: str | None = None,
+    domain: str | None = None,
+    subdomain_mode: bool = False,
+) -> str:
+    r"""Render the lightweight EduOSS Platform Landing Portal (`/` behind Caddy)."""
+    active_env = (eduoss_env or os.getenv("EDUOSS_ENV", EDUOSS_ENV)).strip().lower() or "dev"
+    base_domain = (domain or os.getenv("EDUOSS_DOMAIN", "localhost")).strip() or "localhost"
+
+    def svc_href(subpath: str, subdomain: str) -> str:
+        if subdomain_mode and base_domain not in {"localhost", "127.0.0.1"}:
+            return f"https://{subdomain}.{base_domain}/"
+        return subpath
+
+    consoles = [
+        ("EduAI Assistant", "Local Ollama Text-to-SQL gated by L1/L2 manifest & sqlglot AST", svc_href("/eduai/", "eduai"), "AI · L1/L2", False),
+        ("Apache Superset", "Institutionally Certified multi-tab dashboards, RLS & n < 10 suppression", svc_href("/superset/", "superset"), "BI · Certified", False),
+        ("Frappe Helpdesk", "4-Tier SLAs, EduOSS Hub, Triage Board Kanban & Agile PM Dashboard", svc_href("/helpdesk/", "helpdesk"), "ITSM · PM", False),
+        ("OpenMetadata", "Column lineage, Higher-Ed Business Glossary & L1–L4 × T1–T4 FERPA tags", svc_href("/governance/", "governance"), "Governance", False),
+        ("Data Cookbook", "Git-backed Zensical IR SQL Cookbook, Data Catalog & statutory SOPs", svc_href("/cookbook/", "cookbook"), "Docs · SOPs", False),
+        ("Dagster OSS", "Term-partitioned Medallion ELT, overnight schedule & quarantine sensors", svc_href("/dagster/", "dagster"), "ELT · Ops", False),
+        ("WhoDB Web SQL", "Browser analyst SQL & ER workbench over L1/L2 DuckDB & PgBouncer", svc_href("/sql/", "sql"), "SQL · Analyst", False),
+        ("Tabularis Web", "Browser DBM studio with SQL Notebooks, Visual EXPLAIN & DDL", svc_href("/dba/", "dba"), "DBM · --profile dba", True),
+        ("code-server IDE", "Optional browser VS Code workbench for dbt, SQLFluff, Ruff & Python", svc_href("/ide/", "ide"), "IDE · --profile ide", True),
+    ]
+
+    cards_html = "\n".join(
+        f"""<a class="card{' card-opt' if is_opt else ''}" href="{html.escape(href)}">
+          <div class="card-top">
+            <span class="card-title">{html.escape(title)}</span>
+            <span class="badge">{html.escape(tag)}</span>
+          </div>
+          <p class="card-desc">{html.escape(desc)}</p>
+        </a>"""
+        for title, desc, href, tag, is_opt in consoles
+    )
+
+    personas_section = ""
+    if active_env in {"demo", "dev"}:
+        personas = [
+            ("Provost / Executive", "provost_user@eduoss.local", "provost", "All colleges, Net Tuition & Aid (L2_Internal), Census & 6-Yr Graduation"),
+            ("Engineering Dean (RLS)", "dean_eng_user@eduoss.local", "deaneng", "Scoped via RLS to college_code = 'ENG'; Net Tuition & L4 restricted"),
+            ("Arts & Sciences Dean (RLS)", "dean_arts_user@eduoss.local", "deanarts", "Scoped via RLS to college_code = 'ARTS'; Net Tuition & L4 restricted"),
+            ("IR Analyst / Steward", "ir_analyst@eduoss.local", "eduoss_demo_2026", "All L1/L2 Gold marts, OpenMetadata DataSteward & Frappe Triage Board"),
+        ]
+        p_cards = "\n".join(
+            f"""<div class="persona-card">
+              <div class="persona-name">{html.escape(name)}</div>
+              <div class="persona-creds"><code>{html.escape(email)}</code> &middot; pw: <code>{html.escape(pw)}</code></div>
+              <div class="persona-scope">{html.escape(scope)}</div>
+            </div>"""
+            for name, email, pw, scope in personas
+        )
+        personas_section = f"""
+        <section class="section">
+          <h2>Demo OIDC Personas (<code>--profile demo-auth</code>)</h2>
+          <p class="sub">Sign out and re-authenticate via Dex OIDC to verify live Row-Level Security across roles.</p>
+          <div class="persona-grid">{p_cards}</div>
+        </section>"""
+
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>edu-oss Platform Portal</title>
+<style>
+  :root {{ --bg:#0f172a; --card:#1e293b; --border:#334155; --ink:#f8fafc; --muted:#94a3b8; --accent:#38bdf8; --opt:#475569; }}
+  * {{ box-sizing:border-box; }}
+  body {{ margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); line-height:1.5; }}
+  .wrap {{ max-width:1120px; margin:0 auto; padding:2rem 1.25rem 3rem; }}
+  header {{ display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:1rem; padding-bottom:1.25rem; border-bottom:1px solid var(--border); }}
+  h1 {{ margin:0; font-size:1.65rem; letter-spacing:-0.02em; }}
+  .meta {{ display:flex; flex-wrap:wrap; align-items:center; gap:0.5rem; font-size:0.85rem; color:var(--muted); }}
+  .pill {{ background:#1e293b; border:1px solid var(--border); border-radius:999px; padding:0.2rem 0.65rem; color:var(--accent); font-weight:600; }}
+  .btn-out {{ color:var(--ink); text-decoration:none; border:1px solid var(--border); border-radius:6px; padding:0.25rem 0.7rem; font-size:0.82rem; }}
+  .btn-out:hover {{ border-color:var(--accent); color:var(--accent); }}
+  .section {{ margin-top:1.75rem; }}
+  h2 {{ margin:0 0 0.35rem; font-size:1.15rem; }}
+  .sub {{ margin:0 0 1rem; color:var(--muted); font-size:0.9rem; }}
+  .grid {{ display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:0.9rem; }}
+  .card {{ display:block; text-decoration:none; color:inherit; background:var(--card); border:1px solid var(--border); border-radius:10px; padding:1rem 1.1rem; transition:border-color .15s,transform .15s; }}
+  .card:hover {{ border-color:var(--accent); transform:translateY(-2px); }}
+  .card-opt {{ border-style:dashed; border-color:var(--opt); }}
+  .card-top {{ display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.4rem; }}
+  .card-title {{ font-weight:650; font-size:1rem; }}
+  .badge {{ font-size:0.72rem; padding:0.15rem 0.5rem; border-radius:999px; background:#0f172a; border:1px solid var(--border); color:var(--accent); white-space:nowrap; }}
+  .card-desc {{ margin:0; color:var(--muted); font-size:0.86rem; }}
+  .persona-grid {{ display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:0.8rem; }}
+  .persona-card {{ background:var(--card); border:1px solid var(--border); border-radius:8px; padding:0.85rem 1rem; }}
+  .persona-name {{ font-weight:650; margin-bottom:0.25rem; }}
+  .persona-creds {{ font-size:0.8rem; color:var(--accent); margin-bottom:0.35rem; word-break:break-all; }}
+  .persona-scope {{ font-size:0.82rem; color:var(--muted); }}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>edu-oss Platform Portal</h1>
+        <div class="meta">Zero-Trust Higher-Education Data Lakehouse &amp; Institutional Research Stack</div>
+      </div>
+      <div class="meta">
+        <span class="pill">Env: {html.escape(active_env)}</span>
+        <span class="pill">Role: {html.escape(role)}</span>
+        <a class="btn-out" href="/oauth2/sign_out">Sign Out</a>
+      </div>
+    </header>
+    <section class="section">
+      <h2>Platform Consoles</h2>
+      <p class="sub">Single sign-on via Caddy + oauth2-proxy across analytics, governance, ELT, SQL, and service delivery.</p>
+      <div class="grid">{cards_html}</div>
+    </section>
+    {personas_section}
+  </div>
+</body>
+</html>
+"""
+
+
 class AssistantHandler(BaseHTTPRequestHandler):
     r"""HTTP handler for the interactive Self-Service IR Assistant Chat UI."""
 
@@ -926,16 +1049,27 @@ class AssistantHandler(BaseHTTPRequestHandler):
         return DEFAULT_ROLE
 
     def do_GET(self) -> None:
-        if self.path == "/healthz":
+        clean_path = self.path.split("?", 1)[0]
+        if clean_path == "/healthz":
             self._send_bytes(b'{"status":"ok","service":"eduai"}\n', "application/json")
             return
         role = self._resolve_role()
-        if self.path == "/api/history":
+        if clean_path in {"/portal", "/portal/"}:
+            portal_mode = self.headers.get("X-Eduoss-Portal-Mode", "").strip().lower()
+            portal_domain = self.headers.get("X-Eduoss-Domain", "").strip() or None
+            portal_html = render_portal_html(
+                role=role,
+                domain=portal_domain,
+                subdomain_mode=(portal_mode == "subdomains"),
+            )
+            self._send_bytes(portal_html.encode("utf-8"), "text/html; charset=utf-8")
+            return
+        if clean_path == "/api/history":
             payload = {"entries": _read_ledger(20, role=role), "starters": _top_starters(role=role)}
             self._send_bytes(json.dumps(payload).encode("utf-8"), "application/json")
             return
-        if self.path.startswith("/api/jobs/"):
-            job_id = self.path.split("/api/jobs/", 1)[1].split("?", 1)[0].strip("/")
+        if clean_path.startswith("/api/jobs/"):
+            job_id = clean_path.split("/api/jobs/", 1)[1].strip("/")
             status, job_payload = get_job_queue().get_job(job_id, caller_role=role)
             self._send_bytes(json.dumps(job_payload, default=str).encode("utf-8"), "application/json", status)
             return

@@ -1363,3 +1363,80 @@ def test_demo_auth_dex_profile_config_roles_and_production_guard() -> None:
         )._resolve_role()
         == "provost_user"
     )
+
+
+def test_landing_portal_and_subdomain_caddyfile(monkeypatch: object) -> None:
+    import sys
+
+    sys.path.insert(0, str(REPO_ROOT / "04-bi-and-analytics/ai_assistant"))
+    import web_app  # type: ignore[import-not-found]
+
+    # 1. Subpath Portal renders all 9 consoles and exposes Demo Persona cards only in demo/dev
+    monkeypatch.setenv("EDUOSS_ENV", "demo")  # type: ignore[attr-defined]
+    demo_html = web_app.render_portal_html(role="dean_eng_user", eduoss_env="demo")
+    for path_href in (
+        "/eduai/",
+        "/superset/",
+        "/helpdesk/",
+        "/governance/",
+        "/cookbook/",
+        "/dagster/",
+        "/sql/",
+        "/dba/",
+        "/ide/",
+    ):
+        assert f'href="{path_href}"' in demo_html
+    assert "Demo OIDC Personas" in demo_html
+    assert "dean_eng_user@eduoss.local" in demo_html
+
+    prod_html = web_app.render_portal_html(role="provost_user", eduoss_env="production")
+    assert "Demo OIDC Personas" not in prod_html
+    assert "eduoss_demo_2026" not in prod_html
+
+    # 2. Subdomain Portal renders https://<svc>.<domain>/ links
+    sub_html = web_app.render_portal_html(
+        role="ir_analyst_user",
+        eduoss_env="production",
+        domain="analytics.stateu.edu",
+        subdomain_mode=True,
+    )
+    for sub in ("eduai", "superset", "helpdesk", "governance", "cookbook", "dagster", "sql", "dba", "ide"):
+        assert f'href="https://{sub}.analytics.stateu.edu/"' in sub_html
+
+    # 3. EduAI frontend uses relative api/ URLs so subpath /eduai/ works identically to /
+    assert 'fetch("/api/' not in web_app.HTML_PAGE
+    assert 'fetch("api/history")' in web_app.HTML_PAGE
+    assert 'fetch("api/ask"' in web_app.HTML_PAGE
+    assert 'fetch("api/escalate"' in web_app.HTML_PAGE
+
+    # 4. GET /portal via HTTP handler returns portal HTML with XSS-safe escaping
+    captured: dict[str, object] = {}
+
+    class PortalReq(web_app.AssistantHandler):
+        def __init__(self) -> None:
+            self.path = "/portal?from=root"
+            self.headers = {
+                "X-Auth-Request-Email": "dean_eng_user@eduoss.local",
+                "X-Eduoss-Portal-Mode": "subdomains",
+                "X-Eduoss-Domain": "demo.eduoss.org",
+            }  # type: ignore[assignment]
+
+        def _send_bytes(self, res_body: bytes, content_type: str, status: int = 200) -> None:
+            captured["status"] = status
+            captured["body"] = res_body.decode("utf-8")
+
+    PortalReq().do_GET()
+    assert captured["status"] == 200
+    assert "https://superset.demo.eduoss.org/" in str(captured["body"])
+    assert "dean_eng_user" in str(captured["body"])
+
+    # 5. Subdomain Caddyfile enforces edge header stripping and forward_auth on every vhost
+    sub_caddy = (REPO_ROOT / "deploy/Caddyfile.subdomains").read_text(encoding="utf-8")
+    assert "import eduoss_edge_strip" in sub_caddy
+    assert "import eduoss_forward_auth" in sub_caddy
+    for host_prefix in ("eduai.", "superset.", "helpdesk.", "governance.", "cookbook.", "dagster.", "sql.", "dba.", "ide.", "auth."):
+        assert host_prefix in sub_caddy
+
+    main_caddy = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
+    assert "rewrite * /portal" in main_caddy
+    assert "redir /eduai/ 308" in main_caddy
