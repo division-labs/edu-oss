@@ -119,8 +119,8 @@ services:
       AUTH_QUERY: "SELECT usename, passwd FROM pg_shadow WHERE usename=$1"
       ADMIN_USERS: ${SIS_POSTGRES_USER:-sis_admin}
       IGNORE_STARTUP_PARAMETERS: extra_float_digits
-      SERVER_TLS_SSLMODE: ${PGBOUNCER_SERVER_TLS_SSLMODE:-prefer}
-      CLIENT_TLS_SSLMODE: ${PGBOUNCER_CLIENT_TLS_SSLMODE:-prefer}
+      SERVER_TLS_SSLMODE: ${PGBOUNCER_SERVER_TLS_SSLMODE:-disable}
+      CLIENT_TLS_SSLMODE: ${PGBOUNCER_CLIENT_TLS_SSLMODE:-disable}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U ${SIS_POSTGRES_USER:-sis_admin}"]
       interval: 10s
@@ -215,7 +215,7 @@ services:
       AUTHENTICATION_PUBLIC_KEYS: ${OM_OIDC_JWKS_URL:-[]}
       AUTHENTICATION_CALLBACK_URL: ${OM_OIDC_CALLBACK_URL:-https://localhost/governance/callback}
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8585/api/v1/system/version >/dev/null || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8585/api/v1/system/version >/dev/null || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 12
@@ -251,6 +251,7 @@ services:
       SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY:-change_me_superset_secret_key}
       SUPERSET_CONFIG_PATH: /app/pythonpath/superset_config.py
       SUPERSET_LOAD_EXAMPLES: "no"
+      SUPERSET_STATIC_ASSETS_PREFIX: ${SUPERSET_STATIC_ASSETS_PREFIX:-}
       REDIS_HOST: superset-redis
       REDIS_PORT: 6379
       OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-}
@@ -509,11 +510,12 @@ services:
         required: false
     environment:
       <<: *common_env
+      DAGSTER_PATH_PREFIX: ${DAGSTER_PATH_PREFIX:-/dagster}
     volumes:
       - ../data:/app/data:rw
       - dagster_home:/app/.dagster
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:3000/server_info >/dev/null || exit 1"]
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:3000$${DAGSTER_PATH_PREFIX:-/dagster}/server_info >/dev/null || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 10
@@ -598,6 +600,7 @@ services:
     volumes:
       - ./dex/config.yaml.tmpl:/etc/dex/config.yaml.tmpl:ro
       - ./dex/entrypoint.sh:/etc/dex/entrypoint.sh:ro
+      - ./dex/templates/password.html:/srv/dex/web/templates/password.html:ro
       - dex_data:/var/dex
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:5558/healthz >/dev/null || exit 1"]
@@ -625,6 +628,8 @@ services:
       OAUTH2_PROXY_SET_XAUTHREQUEST: "true"
       OAUTH2_PROXY_PASS_ACCESS_TOKEN: "false"
       OAUTH2_PROXY_SKIP_PROVIDER_BUTTON: "true"
+      OAUTH2_PROXY_APPROVAL_PROMPT: ${OAUTH2_PROXY_APPROVAL_PROMPT:-auto}
+      OAUTH2_PROXY_REDIRECT_URL: ${OAUTH2_PROXY_REDIRECT_URL:-}
       OAUTH2_PROXY_SKIP_OIDC_DISCOVERY: ${OAUTH2_PROXY_SKIP_OIDC_DISCOVERY:-false}
       OAUTH2_PROXY_LOGIN_URL: ${OAUTH2_PROXY_LOGIN_URL:-}
       OAUTH2_PROXY_REDEEM_URL: ${OAUTH2_PROXY_REDEEM_URL:-}
@@ -648,7 +653,7 @@ services:
       oauth2-proxy:
         condition: service_started
     environment:
-      EDUOSS_SITE_ADDRESS: ${EDUOSS_SITE_ADDRESS:-:443}
+      EDUOSS_SITE_ADDRESS: ${EDUOSS_SITE_ADDRESS:-localhost}
       EDUOSS_TLS_MODE: ${EDUOSS_TLS_MODE:-internal}
       EDUOSS_ACME_EMAIL: ${EDUOSS_ACME_EMAIL:-admin@eduoss.local}
     ports:
@@ -754,7 +759,7 @@ services:
       dockerfile: deploy/tabularis.Dockerfile
     image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-tabularis:${EDUOSS_IMAGE_TAG:-0.3.0}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
-    profiles: ["dba"]
+    profiles: ["admin"]
     restart: unless-stopped
     logging: *default_logging
     depends_on:
@@ -783,32 +788,74 @@ services:
     networks:
       - eduoss_internal
 
-  code-server:
+  tabularis-analyst:
     build:
       context: ..
-      dockerfile: deploy/code-server.Dockerfile
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-code-server:${EDUOSS_IMAGE_TAG:-0.3.0}
+      dockerfile: deploy/tabularis.Dockerfile
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-tabularis:${EDUOSS_IMAGE_TAG:-0.3.0}
+    pull_policy: ${EDUOSS_PULL_POLICY:-missing}
+    profiles: ["admin"]
+    restart: unless-stopped
+    logging: *default_logging
+    depends_on:
+      sis-pgbouncer:
+        condition: service_healthy
+    command: ["web", "--base-path", "/dba/"]
+    environment:
+      TABULARIS_AUTH: proxy
+      TABULARIS_PUBLIC_URL: https://${EDUOSS_DOMAIN:-localhost}
+      TABULARIS_ALLOWED_ORIGINS: https://${EDUOSS_DOMAIN:-localhost}
+      TABULARIS_TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1/32
+      TABULARIS_WEB_PROXY_SECRET: ${TABULARIS_WEB_PROXY_SECRET:-change_me_tabularis_proxy_secret_32chars}
+      TABULARIS_SECRET_KEY: ${TABULARIS_SECRET_KEY:-change_me_tabularis_secret_key_16}
+      TABULARIS_ALLOW_HIGH_RISK: "true"
+      TABULARIS_DISABLE_PLUGIN_AUTO_INSTALL: "true"
+    volumes:
+      - ../data/university_lakehouse_bi.duckdb:/ro-data/university_lakehouse_bi.duckdb:ro
+      - tabularis_analyst_data:/data
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/docker-entrypoint.sh", "healthcheck"]
+      interval: 20s
+      timeout: 5s
+      retries: 10
+    networks:
+      - eduoss_internal
+
+  vscodium:
+    build:
+      context: ..
+      dockerfile: deploy/vscodium.Dockerfile
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-vscodium:${EDUOSS_IMAGE_TAG:-0.3.0}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     profiles: ["ide"]
     restart: unless-stopped
     logging: *default_logging
     user: "1000:1000"
     command:
-      - --auth
-      - none
-      - --bind-addr
-      - 0.0.0.0:8080
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --without-connection-token
+      - --accept-server-license-terms
+      - --telemetry-level
+      - off
+      - --server-base-path
+      - /ide
       - --extensions-dir
-      - /opt/eduoss-code-server/extensions
-      - /home/coder/workspace
+      - /opt/eduoss-vscodium/extensions
+      - --server-data-dir
+      - /home/eduoss/.vscodium-server
+      - --user-data-dir
+      - /home/eduoss/.vscodium-server/data
     volumes:
-      - ../02-elt-and-orchestration/university_analytics:/home/coder/workspace/university_analytics:ro
+      - ../02-elt-and-orchestration/university_analytics:/home/eduoss/workspace/university_analytics:ro
       - ../data/university_lakehouse_bi.duckdb:/app/data/university_lakehouse_bi.duckdb:ro
-      - ./code-server/settings.json:/home/coder/.local/share/code-server/User/settings.json:ro
-      - code_server_scratch:/home/coder/workspace/scratch:rw
-      - code_server_data:/home/coder/.local/share/code-server
+      - ./vscodium/settings.json:/home/eduoss/.vscodium-server/data/User/settings.json:ro
+      - vscodium_scratch:/home/eduoss/workspace/scratch:rw
+      - vscodium_data:/home/eduoss/.vscodium-server
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/healthz >/dev/null || exit 1"]
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/ide/ >/dev/null || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -832,8 +879,9 @@ volumes:
   superset_home:
   whodb_data:
   tabularis_data:
-  code_server_data:
-  code_server_scratch:
+  tabularis_analyst_data:
+  vscodium_data:
+  vscodium_scratch:
 
 networks:
   eduoss_internal:

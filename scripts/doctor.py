@@ -241,7 +241,7 @@ def _default_pg_inspector(env_map: dict[str, str]) -> tuple[list[tuple[str, bool
                 FROM pg_roles
                 WHERE rolname IN (
                     'role_ir_analyst', 'ir_analyst_user', 'dean_eng_user',
-                    'dean_arts_user', 'role_dean_engineering', 'role_dean_arts'
+                    'role_dean_engineering'
                 )
                 ORDER BY rolname;
                 """

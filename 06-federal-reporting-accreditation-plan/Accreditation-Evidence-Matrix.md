@@ -19,7 +19,7 @@
 <!-- EVIDENCE_AS_CODE_START -->
 ## Live Evidence-as-Code Provenance (`dbt` `manifest.json` + `run_results.json`)
 
-> Auto-generated | Git Commit: `a3d1f16` | dbt Invocation: `0925ea66-a96f-4f58-810f-b4398be8b58a` | Built: `2026-12-18T18:56:40.453396Z`
+> Auto-generated | Git Commit: `8002762` | dbt Invocation: `dc023a76-0706-452c-aba2-7494339ee887` | Built: `2026-12-19T07:43:28.716804Z`
 
 | Gold Model | Accreditation / Statutory Standards | Domain Owner | FERPA Tier | Last Build Status |
 | :--- | :--- | :--- | :--- | :--- |

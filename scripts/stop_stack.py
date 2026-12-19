@@ -13,12 +13,14 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PID_FILES = (REPO_ROOT / "logs" / "dagster.pid", REPO_ROOT / "logs" / "eduai.pid")
-COMPOSE_STACKS = (
-    ("deploy/docker-compose.prod.yml", None),
-    ("05-service-delivery-and-pm/ticketing/docker-compose.itsm.yml", "itsm"),
-    ("04-bi-and-analytics/superset/docker-compose.superset.yml", "bi"),
-    ("03-data-governance/openmetadata/docker-compose.yml", "governance"),
-    ("01-oltp-olap-and-dba/docker-compose.yml", "phase1"),
+PROD_PROFILES = ("demo-auth", "admin", "ide", "gpu")
+COMPOSE_STACKS: tuple[tuple[str, tuple[str, ...], str | None], ...] = (
+    ("deploy/docker-compose.prod.yml", PROD_PROFILES, None),
+    ("deploy/docker-compose.prod.yml", PROD_PROFILES, "eduoss_demo"),
+    ("05-service-delivery-and-pm/ticketing/docker-compose.itsm.yml", ("itsm",), None),
+    ("04-bi-and-analytics/superset/docker-compose.superset.yml", ("bi",), None),
+    ("03-data-governance/openmetadata/docker-compose.yml", ("governance",), None),
+    ("01-oltp-olap-and-dba/docker-compose.yml", ("phase1",), None),
 )
 
 
@@ -62,16 +64,16 @@ def stop_host_processes() -> None:
 
 
 def stop_compose_stacks(action: str = "stop", remove_volumes: bool = False) -> None:
-    """Run docker compose stop/down across all edu-oss Compose stacks (prod + phase profiles)."""
-    for rel_file, profile in COMPOSE_STACKS:
+    """Run docker compose stop/down across all edu-oss Compose stacks (prod, demo, and phase profiles)."""
+    for rel_file, profiles, project_name in COMPOSE_STACKS:
         compose_path = REPO_ROOT / rel_file
         if not compose_path.exists():
             continue
         cmd = ["docker", "compose", "-f", str(compose_path)]
-        if profile is not None:
+        if project_name:
+            cmd.extend(["-p", project_name])
+        for profile in profiles:
             cmd.extend(["--profile", profile])
-        else:
-            cmd.extend(["--profile", "gpu"])
         cmd.append(action)
         if action == "down" and remove_volumes:
             cmd.append("-v")

@@ -27,7 +27,7 @@ Running IPEDS, multi-year retention, and BI queries directly against transaction
 
 ## 4. Security & FERPA Controls
 
-- PostgreSQL RBAC & Row-Level Security (`role_ir_admin`, `role_dean_engineering`, `role_dean_arts`, `role_finaid_analyst`) with `security_invoker = true` on `*_vw` views, verified via `pytest` (`tests/test_rls_isolation.py`).
+- PostgreSQL RBAC & Row-Level Security (`role_ir_admin`, `role_dean_engineering`, `role_finaid_analyst`) with `security_invoker = true` on `*_vw` views, verified via `pytest` (`tests/test_rls_isolation.py`).
 - Dynamic masking / hash isolation for `ssn_hash` and `sis_financial_aid_awards` (all privileges revoked from deans and `PUBLIC`).
 - `wal_level=logical` for non-intrusive Change Data Capture.
 

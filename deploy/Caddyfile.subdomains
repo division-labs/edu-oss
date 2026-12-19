@@ -4,6 +4,15 @@
 
 {
 	email {$EDUOSS_ACME_EMAIL:admin@eduoss.local}
+	default_sni 127.0.0.1
+}
+
+# Loopback TLS block ensures 127.0.0.1 healthchecks always have an internal cert
+127.0.0.1 {
+	tls internal
+	handle /caddy-healthz {
+		respond "ok" 200
+	}
 }
 
 (eduoss_edge_strip) {
@@ -12,6 +21,9 @@
 	request_header -X-Auth-Request-Email
 	request_header -X-Auth-Request-Groups
 	request_header -X-Auth-Request-Preferred-Username
+	request_header -X-Tabularis-User
+	request_header -X-Tabularis-Tenant
+	request_header -X-Tabularis-Proxy-Secret
 }
 
 (eduoss_forward_auth) {
@@ -20,7 +32,7 @@
 		copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
 		@error status 401
 		handle_response @error {
-			redir * https://{$EDUOSS_DOMAIN:eduoss.local}/oauth2/start?rd=https://{http.request.host}{http.request.uri}
+			redir * https://auth.{$EDUOSS_DOMAIN:eduoss.local}/oauth2/start?rd={http.request.uri}
 		}
 	}
 }
@@ -74,7 +86,10 @@ superset.{$EDUOSS_DOMAIN:eduoss.local} {
 	tls {$EDUOSS_TLS_MODE:internal}
 	import eduoss_edge_strip
 	import eduoss_forward_auth
-	reverse_proxy superset:8088
+	reverse_proxy superset:8088 {
+		header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+		header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
+	}
 }
 
 helpdesk.{$EDUOSS_DOMAIN:eduoss.local} {
@@ -87,8 +102,14 @@ helpdesk.{$EDUOSS_DOMAIN:eduoss.local} {
 governance.{$EDUOSS_DOMAIN:eduoss.local} {
 	tls {$EDUOSS_TLS_MODE:internal}
 	import eduoss_edge_strip
-	import eduoss_forward_auth
-	reverse_proxy openmetadata-server:8585
+	route {
+		import eduoss_forward_auth
+		@eduoss_gov_sub expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local|provost_user@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-(admin|ir-analyst|provost)([ ,]|$)")`
+		handle @eduoss_gov_sub {
+			reverse_proxy openmetadata-server:8585
+		}
+		respond "Forbidden: Governance access requires Provost, IR Analyst, or Admin role" 403
+	}
 }
 
 cookbook.{$EDUOSS_DOMAIN:eduoss.local} {
@@ -101,34 +122,64 @@ cookbook.{$EDUOSS_DOMAIN:eduoss.local} {
 dagster.{$EDUOSS_DOMAIN:eduoss.local} {
 	tls {$EDUOSS_TLS_MODE:internal}
 	import eduoss_edge_strip
-	import eduoss_forward_auth
-	reverse_proxy dagster-webserver:3000
+	route {
+		import eduoss_forward_auth
+		@eduoss_dagster_sub expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)")`
+		handle @eduoss_dagster_sub {
+			reverse_proxy dagster-webserver:3000
+		}
+		respond "Forbidden: Admin or IR Analyst role required" 403
+	}
 }
 
 sql.{$EDUOSS_DOMAIN:eduoss.local} {
 	tls {$EDUOSS_TLS_MODE:internal}
 	import eduoss_edge_strip
-	import eduoss_forward_auth
-	reverse_proxy whodb:8080
+	route {
+		import eduoss_forward_auth
+		@eduoss_sql_sub expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)")`
+		handle @eduoss_sql_sub {
+			reverse_proxy whodb:8080
+		}
+		respond "Forbidden: Admin or IR Analyst role required" 403
+	}
 }
 
 dba.{$EDUOSS_DOMAIN:eduoss.local} {
 	tls {$EDUOSS_TLS_MODE:internal}
 	import eduoss_edge_strip
-	import eduoss_forward_auth
-	reverse_proxy tabularis:8080 {
-		header_up -X-Tabularis-User
-		header_up -X-Tabularis-Proxy-Secret
-		header_up X-Tabularis-User {http.request.header.X-Auth-Request-User}
-		header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:change_me_tabularis_proxy_secret_32chars}
+	route {
+		import eduoss_forward_auth
+		@eduoss_is_admin_sub expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^admin@eduoss\\.local$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-admin([ ,]|$)")`
+		handle @eduoss_is_admin_sub {
+			reverse_proxy tabularis:8080 {
+				header_up X-Tabularis-User {http.request.header.X-Auth-Request-Email}
+				header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:change_me_tabularis_proxy_secret_32chars}
+			}
+		}
+		@eduoss_is_analyst_sub expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^ir_analyst@eduoss\\.local$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-ir-analyst([ ,]|$)")`
+		handle @eduoss_is_analyst_sub {
+			reverse_proxy tabularis-analyst:8080 {
+				header_up X-Tabularis-User ir_analyst@eduoss.local
+				header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:change_me_tabularis_proxy_secret_32chars}
+			}
+		}
+		respond "Forbidden: Admin or IR Analyst role required" 403
 	}
 }
 
 ide.{$EDUOSS_DOMAIN:eduoss.local} {
 	tls {$EDUOSS_TLS_MODE:internal}
 	import eduoss_edge_strip
-	import eduoss_forward_auth
-	reverse_proxy code-server:8080
+	route {
+		import eduoss_forward_auth
+		@eduoss_ide_sub expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)")`
+		handle @eduoss_ide_sub {
+			rewrite * /ide{uri}
+			reverse_proxy vscodium:8080
+		}
+		respond "Forbidden: Admin or IR Analyst role required" 403
+	}
 }
 
 auth.{$EDUOSS_DOMAIN:eduoss.local} {

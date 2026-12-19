@@ -11,7 +11,11 @@ fi
 case "$ROLE" in
   dagster-webserver)
     cd /app/02-elt-and-orchestration
-    exec dagster-webserver -f orchestration/definitions.py -h 0.0.0.0 -p "${DAGSTER_PORT:-3000}"
+    PREFIX_ARGS=()
+    if [[ -n "${DAGSTER_PATH_PREFIX:-}" ]]; then
+      PREFIX_ARGS+=(--path-prefix "${DAGSTER_PATH_PREFIX}")
+    fi
+    exec dagster-webserver -f orchestration/definitions.py -h 0.0.0.0 -p "${DAGSTER_PORT:-3000}" "${PREFIX_ARGS[@]}"
     ;;
   dagster-daemon)
     cd /app/02-elt-and-orchestration

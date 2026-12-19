@@ -42,20 +42,6 @@
         "mart_ipeds_ef_key_value_upload",
         "dim_academic_calendar"
       ]
-    },
-    "dean_arts_user": {
-      "superset_role": "EduOSS_Dean_ARTS",
-      "scope": "college_code = 'ARTS' / entry_college_code = 'ARTS' (Finance NTR excluded)",
-      "allowed_datasets": [
-        "sem_enrollment_kpis",
-        "mart_census_control_totals",
-        "mart_ipeds_retention",
-        "mart_course_bottlenecks",
-        "mart_cds_enrollment_admissions",
-        "mart_ipeds_fall_enrollment_gr",
-        "mart_ipeds_ef_key_value_upload",
-        "dim_academic_calendar"
-      ]
     }
   },
   "rls_rules": [
@@ -70,18 +56,6 @@
       "role": "EduOSS_Dean_ENG",
       "table": "mart_course_bottlenecks",
       "clause": "college_code = 'ENG'"
-    },
-    {
-      "name": "EduOSS_Dean_ARTS_Retention",
-      "role": "EduOSS_Dean_ARTS",
-      "table": "mart_ipeds_retention",
-      "clause": "entry_college_code = 'ARTS'"
-    },
-    {
-      "name": "EduOSS_Dean_ARTS_Bottlenecks",
-      "role": "EduOSS_Dean_ARTS",
-      "table": "mart_course_bottlenecks",
-      "clause": "college_code = 'ARTS'"
     }
   ],
   "tabs": [

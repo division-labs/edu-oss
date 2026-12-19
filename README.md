@@ -4,69 +4,95 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB.svg)](./pyproject.toml)
 
-> **An Open-Source Playbook & Reference Implementation for Higher-Education Data Engineering, Dual-Server OLTP/OLAP, Cross-Silo Governance, Statutory Reporting, and Strategic Analytics** — companion to the [*EduOSS Playbook*](./edu-oss-playbook.pdf) & [`docs/MIGRATION-V0.2.md`](./docs/MIGRATION-V0.2.md).
+> **An Open-Source Playbook & Reference Implementation for Higher-Education Data Engineering, Dual-Server OLTP/OLAP, Cross-Silo Governance, Statutory Reporting, and Strategic Analytics** — companion to the [*EduOSS Playbook*](./edu-oss-playbook.pdf) & [`docs/REMOTE-DEMO-VM.md`](./docs/REMOTE-DEMO-VM.md).
 
 https://github.com/user-attachments/assets/29555614-d24e-4e85-b391-c2c9ae681c2b
 
-Anyone preparing for a pre-census enrollment briefing recognizes a recurring higher-education paradox: Admissions, the Registrar, Financial Aid, and Institutional Research can each arrive at the same leadership table with different numbers despite running capable local operations. As Karl Weick (1976) observed, universities function as *"loosely coupled systems"* in which academic and administrative units preserve local responsiveness at the cost of tight institution-wide coordination. Building on that framework, Trinidad et al. (2024) show how data-capable campus offices become *"effective subunits in ineffective systems"* — tightly coupled to their own internal workflows while remaining loosely coupled to shared institutional definitions.
+Anyone preparing for a pre-census enrollment briefing recognizes a recurring higher-education paradox: Admissions, the Registrar, Financial Aid, and Institutional Research can each arrive at the same leadership table with different numbers despite running capable local operations. As Karl Weick (1976) observed, universities function as *"loosely coupled systems"* in which academic and administrative units preserve local responsiveness at the cost of tight institution-wide coordination. Building on that framework, Trinidad et al. (2024) show how data-capable campus offices become *"effective subunits in ineffective systems,"* tightly coupled to their own internal workflows while remaining loosely coupled to shared institutional definitions.
 
-This repository bridges foundational database systems research with the practical realities of leading a campus data, BI, or Institutional Research organization (Fournier, 2017; DeGrandis, 2022). By pairing a **low-cost open-source data stack** (Docker/Colima, PostgreSQL 16 + PgBouncer, MinIO, DuckDB, dbt Core, Dagster OSS, OpenMetadata, Apache Superset, Frappe Helpdesk, and **EduAI**) with **local AI-assisted engineering** via **Ollama** (any local model; defaulting to `gemma4:26b`), lean campus teams can unify technical architecture and cross-unit governance without six-figure commercial SaaS lock-in.
+This repository bridges foundational database systems research with the practical realities of leading a campus data, BI, or Institutional Research organization (Fournier, 2017; DeGrandis, 2022). By pairing a low-cost open-source data stack (Docker/Colima, PostgreSQL 16 + PgBouncer, MinIO, DuckDB, dbt Core, Dagster OSS, OpenMetadata, Apache Superset, Frappe Helpdesk, and EduAI) with local AI-assisted engineering via Ollama (any local model; defaulting to `gemma4:26b`), lean campus teams can unify technical architecture and cross-unit governance without six-figure commercial SaaS lock-in.
 
 ---
 
 ## Core Architectural Thesis: Isolate Workloads, Automate Compliance & Elevate Campus Analytics
 
-Traditional campus reporting shops frequently execute heavy IPEDS, accreditation, and BI queries directly against live Student Information System (SIS) replicas — degrading registration performance precisely when students and advisors need sub-second responsiveness, while incurring steep vendor licensing fees.
+Traditional campus reporting shops frequently execute heavy IPEDS, accreditation, and BI queries directly against live Student Information System (SIS) replicas, degrading registration performance precisely when students and advisors need sub-second responsiveness while incurring steep vendor licensing fees.
 
 This playbook establishes three foundational shifts so lean campus data and IR teams spend less time reconciling conflicting spreadsheets and more time advancing strategic enrollment and student-success analytics:
 
 1. **Workload Isolation (Dual-Server OLTP / OLAP):** Separate row-oriented transactional registration writes (Server 1: PostgreSQL 16 + PgBouncer) from columnar analytical scans and immutable 10th-day census snapshots (Server 2: MinIO + Parquet / Apache Iceberg + DuckDB).
 2. **Cross-Silo Coupling & Governance:** Address both technical and cultural coupling (*Weick, 1976; Trinidad et al., 2024*) through dbt Core Medallion modeling, OpenMetadata lineage, Domain Steward ownership, a governed Higher-Ed Business Glossary, and orthogonal 4-level `Sensitivity` (`L1`–`L4`) + 4-tier `FERPA` (`T1`–`T4`) classifications.
-3. **Local AI-Assisted Open-Source Operations:** Use local AI coding and operations assistants (`Ollama`, supporting any local model and defaulting to `gemma4:26b`) to scaffold FERPA-safe synthetic datasets, dbt tests, connectors, and SOPs — and power **EduAI**, a sensitivity-gated, role-scoped Text-to-SQL assistant confined strictly to certified Gold views.
+3. **Local AI-Assisted Open-Source Operations:** Use local AI coding and operations assistants (Ollama, supporting any local model and defaulting to `gemma4:26b`) to scaffold FERPA-safe synthetic datasets, dbt tests, connectors, and SOPs, and to power EduAI, a sensitivity-gated, role-scoped Text-to-SQL assistant confined strictly to certified Gold views.
 
 ---
 
-## Quickstart, Daily Lifecycle & Live Consoles
+## Quickstart & Deployment Pathways
 
-Stand up the stack for the first time with `make quickstart` (core) or `make quickstart-full` (all 7 phases), then pause and resume daily in seconds without re-seeding (see [`docs/QUICKSTART.md`](./docs/QUICKSTART.md) and [`docs/WALKTHROUGH.md`](./docs/WALKTHROUGH.md)):
+`edu-oss` uses one unified Docker Compose stack ([`deploy/docker-compose.prod.yml`](./deploy/docker-compose.prod.yml)) across three lifecycle stages: `demo` (full synthetic university + embedded Dex OIDC), `sandbox` (real campus ERP shadow run), and `production` (campus IdP OIDC + encrypted backups):
+
+### 1. Turnkey Demo (`EDUOSS_ENV=demo`, Full Synthetic Data)
+
+Bring up the entire platform behind Caddy HTTPS + embedded Dex OIDC and open the EduOSS Platform Portal (`https://localhost/`) in one command, then spin everything down cleanly when finished:
 
 ```bash
-# First-time setup (creates .env/.venv, seeds data, runs dlt + dbt + tests)
-make bootstrap
-make quickstart-full    # Or `make quickstart` for core Postgres + MinIO + dbt only
+# Bring up the full Turnkey Portal & display the landing page (https://localhost/)
+make bootstrap          # First-time only: creates .env & Python 3.12 .venv
+make demo-up            # Boots unified stack, seeds full synthetic data on first run, and opens https://localhost/
 
-# Production / Campus Cutover & Daily Diagnostics
-make prod-up            # Validate .env & start unified deploy/docker-compose.prod.yml behind Caddy OIDC
-make doctor             # Read-only preflight: Docker, .env/OIDC, L1/L2 BI isolation, Bronze contract, RLS & backups
-make reconcile          # Run dbt-audit-helper parallel-run shadow reconciliation across Gold marts
-make restore-drill      # Non-destructive restore verification from MinIO lakehouse-backups
-
-# Daily local workflow (preserves Postgres, MinIO, OpenMetadata, Superset, Frappe & DuckDB state)
-make stop               # End of day: stop Dagster/EduAI & pause all containers
-make start              # Next day: fast-resume everything without re-seeding (`make start-core` for Phase 1)
-make down               # Tear down containers/networks while keeping all data volumes
-make reset              # Factory reset: delete all volumes, DuckDB files, exports & logs
+# Spin everything down when finished
+make stop               # Pause all stacks & host processes (preserves state for fast resume)
+make down               # Remove all containers & networks across stacks (keeps database/MinIO volumes)
+make demo-reset         # Remove demo volumes so the next `make demo-up` re-seeds fresh
 ```
 
-| Console | URL | Default Local Credentials (Admin & Demo Personas) | Role in the Stack |
-| :--- | :--- | :--- | :--- |
-| **Apache Superset** | `http://127.0.0.1:8088` | `admin` / `admin` · Personas: `provost_user` / `provost`, `dean_eng_user` / `deaneng`, `dean_arts_user` / `deanarts` | `edu-oss Institutional Analytics (Certified)` — multi-tab dashboards, RLS & `n < 10` suppression |
-| **EduAI** | `http://127.0.0.1:8502` | Server-enforced RBAC (`IR_AI_ROLE=provost_user` / `X-Eduoss-Role`) | Bounded FIFO local Ollama Text-to-SQL assistant with `sqlglot` AST & `L1`/`L2` `manifest.json` parity |
-| **WhoDB** | `http://127.0.0.1:8085` | DuckDB (`university_lakehouse_bi.duckdb`) · Postgres RBAC (`ir_analyst_user` / `test_analyst_pw`, `dean_eng_user` / `test_eng_pw`) | Browser analyst SQL workbench (`/sql/` in prod) over `L1`/`L2` BI DuckDB & PgBouncer `NOBYPASSRLS` |
-| **Tabularis Web** | `https://127.0.0.1:8978` | Web login: `TABULARIS_WEB_PASSWORD` (`EduossTabularisLocal2026!`) · Pre-seeded Postgres & `L1`/`L2` DuckDB connections | Browser DBM/DBA workbench (`/dba/` `--profile dba` in prod) with SQL Notebooks, Visual `EXPLAIN` & DDL |
-| **Frappe Helpdesk** | `http://127.0.0.1:8089/helpdesk` | `Administrator` / `admin` · Agent: `ir_analyst@eduoss.local` / `eduoss_demo_2026` · Requesters: `provost_user@eduoss.local`, `dean_*` / `eduoss_demo_2026` | 4-Tier SLA intake, `EduOSS Hub`, `EduOSS Triage Board` Kanban & `EduOSS PM Dashboard` |
-| **Zensical Cookbook** | `http://127.0.0.1:3080` | Static Git-backed IR & Analyst docs (no login required) | IR/Analyst SQL Cookbook, Medallion Data Catalog, Business Glossary & statutory SOPs |
-| **Dagster OSS** | `http://127.0.0.1:3000` | Local UI (no login in dev) | Term-partitioned Medallion assets, `03:30 AM` overnight schedule, quarantine & failure sensors |
-| **OpenMetadata** | `http://127.0.0.1:8585` | `admin@open-metadata.org` / `admin` (also seeded: `ir_analyst`, `provost_user`, `dean_eng_user`, `dean_arts_user`) | End-to-end lineage, Higher-Ed Business Glossary, Domain Stewards & dbt Data Quality tests |
-| **MinIO Console** | `http://127.0.0.1:9001` | `minioadmin` / `change_me_local_minio` | Versioned Bronze/Silver/Gold & backup Parquet buckets (`lakehouse-gold`, `lakehouse-backups`) |
+*(Low-RAM / contributor pipeline check: run `make quickstart` for the ~60s Postgres + MinIO + `dlt` + `dbt` + `pytest` core loop without BI/ITSM containers. Direct localhost dev-port mode `make quickstart-full` and manual phase-by-phase setup remain documented in [`docs/QUICKSTART.md`](./docs/QUICKSTART.md).)*
 
-> **Local Dev Credentials Only:** Replace all default passwords in `.env` (`EDUOSS_ENV=production` enforces strong secrets via `make validate-env`) and deploy [`deploy/docker-compose.prod.yml`](./deploy/docker-compose.prod.yml) behind [`deploy/Caddyfile`](./deploy/Caddyfile) + `oauth2-proxy` before exposing any port beyond `localhost`. See [`docs/MIGRATION-V0.2.md`](./docs/MIGRATION-V0.2.md) for campus cutover.
+### 2. Campus Dev / Migration Sandbox (`EDUOSS_ENV=sandbox`)
+
+When ready to connect real campus ERP/API/SFTP sources (`Banner`, `Ethos`/Colleague, `PeopleSoft`, `Jenzabar`, `Canvas`, `Slate`, `NSC`) without losing governance/ITSM workflows:
+
+```bash
+make purge-synthetic    # Clean-wipe synthetic student/DuckDB/MinIO records & stamp .campus_initialized
+make init-campus        # Progressive Tier 1-3 campus onboarding & seed crosswalk wizard
+make bronze-contract-check && make dbt-build
+make reconcile          # Run 2-4 week dbt-audit-helper parallel-run reconciliation vs. legacy ODS
+```
+
+### 3. Campus Production & Remote VM (`EDUOSS_ENV=production` / `cloud-init.yaml`)
+
+Promote to live institutional production behind your campus IdP (Entra ID, Okta, Shibboleth), or provision an 8 vCPU / 32 GB Ubuntu 24.04 demo/pilot VM automatically with [`deploy/cloud-init.yaml`](./deploy/cloud-init.yaml) ([`docs/REMOTE-DEMO-VM.md`](./docs/REMOTE-DEMO-VM.md)):
+
+```bash
+make validate-env       # Rejects placeholder secrets and --profile demo-auth in production
+make prod-up            # Start unified deploy/docker-compose.prod.yml behind campus OIDC
+make doctor             # Read-only preflight: Docker, .env/OIDC, L1/L2 BI isolation, Bronze contract, RLS & backups
+make restore-drill      # Non-destructive restore verification from MinIO lakehouse-backups
+```
+
+### Unified Portal Routes (`https://localhost/`) & Demo Personas
+
+Sign in at `https://localhost/` (accept Caddy's local self-signed TLS certificate once in your browser; or use wildcard subdomains via [`deploy/Caddyfile.subdomains`](./deploy/Caddyfile.subdomains)) using the clickable Demo presets on the login screen (`provost_user@eduoss.local` / `provost`, `dean_eng_user@eduoss.local` / `deaneng`, `ir_analyst@eduoss.local` / `analyst`, `admin@eduoss.local` / `admin`):
+
+| Portal Route | Console | Authorized Roles | Role in the Unified Stack |
+| :--- | :--- | :--- | :--- |
+| **`/`** | **EduOSS Platform Portal** | All roles | Role-scoped SSO landing page showing active vs. restricted tools and top-right Sign out |
+| **`/eduai/`** | **EduAI** | All roles | Bounded FIFO local Ollama Text-to-SQL (`Provost`/`Admin`/`Analyst`: `L1`/`L2`; `Dean`: `ENG` RLS) |
+| **`/superset/`** | **Apache Superset** | All roles | `edu-oss Institutional Analytics (Certified)` (`Admin`: Admin; `Analyst`: Alpha; `Provost`/`Dean`: RLS) |
+| **`/helpdesk`** | **Frappe Helpdesk** | All roles | `Admin`/`Analyst`: 4-Tier SLA Agent Triage Kanban; `Provost`/`Dean`: Request Intake & KB |
+| **`/governance/`** | **OpenMetadata** | `Admin`, `Analyst`, `Provost` | Column lineage, Higher-Ed Business Glossary, Domain Stewards & `L1`–`L4` × `T1`–`T4` tags |
+| **`/cookbook/`** | **Zensical Cookbook** | All roles | Git-backed IR SQL Cookbook, Medallion Data Catalog, Data Literacy & statutory SOPs |
+| **`/dagster/`** | **Dagster OSS** | `Admin`, `Analyst` | Term-partitioned Medallion assets, `03:30 AM` overnight schedule, calendar & quarantine sensors |
+| **`/sql/`** | **WhoDB Web SQL** | `Admin`, `Analyst` | Browser analyst SQL & ER workbench over `L1`/`L2` BI DuckDB & PgBouncer `NOBYPASSRLS` |
+| **`/dba/`** | **Tabularis Web** | `Admin` (Full), `Analyst` (Limited) | `--profile admin`: `Admin` gets full DBM (`Postgres Direct` + `PgBouncer` + `DuckDB`); `Analyst` gets `managed-only` IR read-only |
+| **`/ide/`** | **VSCodium IDE** | `Admin`, `Analyst` | Optional browser Code - OSS & Remote-SSH workbench (`--profile ide`) for dbt, SQLFluff, Ruff & Python |
+
+> **Portal & Security Highlights (`v0.3.0`):** The EduOSS Platform Portal (`/`), EduAI (`/eduai/`), Frappe Kanban (`EduOSS Triage Board`), and Data Cookbook (`/cookbook/`) share a cohesive macOS-inspired monochrome + pastel UI. Caddy enforces strict role boundaries via `forward_auth` (`Admin` / `Analyst` / `Provost` / `Dean`), OpenMetadata (`/sso/openmetadata`) and Frappe (`/sso/frappe`, including Desk `/app/*`) auto-authenticate demo personas, Tabularis Web isolates `Admin` (`tabularis`) from `Analyst` (`tabularis-analyst`, `managed-only` IR read-only + DuckDB), and default passwords should be replaced in `.env` before exposing any host beyond `localhost` (`EDUOSS_ENV=production` rejects `--profile demo-auth` via `make validate-env`). For legacy direct-port localhost access without Caddy/OIDC, see [`docs/QUICKSTART.md`](./docs/QUICKSTART.md).
 
 ### Stack & Host Specifications
 
 - **Transactional & Object Storage:** PostgreSQL 16 + PgBouncer (`AUTH_QUERY` multi-user RBAC & curated `ir_analyst` schema), MinIO (S3-compatible Zstd Parquet, versioned `lakehouse-gold` & `lakehouse-backups`), DuckDB (Medallion lakehouse + `L1`/`L2`-filtered `university_lakehouse_bi.duckdb`), Redis
 - **ELT, Orchestration & Governance:** `dlt`, dbt Core (Medallion staging, intermediate, quarantine, Gold/Semantic models, SCD2 snapshots & automated tests), Dagster OSS (asset orchestration, calendar/quarantine/failure sensors), OpenMetadata (`L1`–`L4` Sensitivity × `T1`–`T4` FERPA)
-- **BI, Web SQL, ITSM & Local AI:** Apache Superset (certified multi-tab dashboards, RLS & `n < 10` suppression), **WhoDB** (analyst web SQL), **Tabularis Web** (DBM SQL Notebooks & Visual `EXPLAIN`), optional `code-server` (`--profile ide`), Frappe Helpdesk (4-tier SLAs, Kanban & PM Dashboard), **EduAI** via local Ollama (`gemma4:26b` default, model-agnostic; `sqlglot` AST + `L1`/`L2` `manifest.json` parity & bounded FIFO queue)
+- **BI, Web SQL, ITSM & Local AI:** Apache Superset (certified multi-tab dashboards, RLS & `n < 10` suppression), **WhoDB** (analyst web SQL), **Tabularis Web** (DBM SQL Notebooks & Visual `EXPLAIN`), optional **VSCodium** (`--profile ide`), Frappe Helpdesk (4-tier SLAs, Kanban & PM Dashboard), **EduAI** via local Ollama (`gemma4:26b` default, model-agnostic; `sqlglot` AST + `L1`/`L2` `manifest.json` parity & bounded FIFO queue)
 - **Security, DR & Statutory Standards:** IPEDS (`EF`/`EF1`/`GR`), ACTS, State SLDS, CDS (`B`/`C`), NSC StudentTracker 3.0, HECVAT 4, `pgaudit` + PostgreSQL RLS, Caddy + `oauth2-proxy` OIDC (`deploy/docker-compose.prod.yml`), GPG-encrypted `offen/docker-volume-backup`, and `make restore-drill`
 - **Host / Workstation Targets:** macOS (Colima + Docker), Linux, Windows WSL 2 (Docker Desktop / Rancher / Podman); `4+ CPU`, `12 GiB+ RAM` for full Docker stack (`32 GiB` with local `gemma4:26b`; `make quickstart` runs without Ollama) — see [`docs/WALKTHROUGH.md`](./docs/WALKTHROUGH.md) for all console walkthroughs
 
@@ -74,47 +100,42 @@ make reset              # Factory reset: delete all volumes, DuckDB files, expor
 
 ## Platform Architecture
 
-Each layer of the stack is designed around strict separation of concerns — keeping live registration traffic isolated on Server 1 while feeding versioned, tested, and governed analytical products on Server 2:
+Each layer of the stack enforces clear separation of concerns, keeping live registration traffic isolated on Server 1 while feeding versioned, tested, and governed analytical products on Server 2:
 
 ```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'clusterBkg': '#f8fafc', 'clusterBorder': '#cbd5e1', 'lineColor': '#64748b', 'fontSize': '12px'}}}%%
 flowchart TB
-    classDef olap fill:#eff6ff,stroke:#1d4ed8,stroke-width:1.5px,color:#0f172a
-    classDef oltp fill:#f8fafc,stroke:#475569,stroke-width:1.5px,color:#0f172a
-    classDef gov fill:#f0fdf4,stroke:#15803d,stroke-width:1.5px,color:#0f172a
-    classDef sec fill:#fefce8,stroke:#a16207,stroke-width:1.5px,color:#0f172a
-    classDef ops fill:#f8fafc,stroke:#64748b,stroke-width:1.2px,color:#0f172a
+    classDef olap fill:#eff6ff,stroke:#93c5fd,stroke-width:1.2px,color:#0f172a
+    classDef oltp fill:#ffffff,stroke:#cbd5e1,stroke-width:1.2px,color:#0f172a
+    classDef gov fill:#f0fdf4,stroke:#86efac,stroke-width:1.2px,color:#0f172a
+    classDef sec fill:#fefce8,stroke:#fde047,stroke-width:1.2px,color:#0f172a
+    classDef ops fill:#f8fafc,stroke:#cbd5e1,stroke-width:1.2px,color:#0f172a
 
-    subgraph EDGE["0 · Zero-Trust Ingress (deploy/Caddyfile + oauth2-proxy OIDC)"]
+    subgraph SRC["1 · Sources & Server 1 (OLTP Isolation)"]
         direction LR
-        CADDY["Caddy TLS (:443) + oauth2-proxy<br/>Verified IdP Groups → X-Eduoss-Role · /superset, /ai/, /sql/, /dba/, /cookbook/, /helpdesk, /ide/"]:::sec
+        SIS["Campus ERPs & Postgres<br/>Banner · Ethos · PeopleSoft · EX<br/>PgBouncer RBAC & Optional ODS"]:::oltp ~~~ EXT["External Campus Feeds<br/>Canvas · Slate · Workday RaaS<br/>NSC ST3 · PowerFAIDS · CSV"]:::oltp
     end
 
-    subgraph SRC["1 · Sources & Server 1 (OLTP Isolation / Optional IR ODS Mirror)"]
+    subgraph ING["2 · Ingestion & Orchestration"]
         direction LR
-        SIS["Campus ERPs & Server 1 Postgres<br/>Banner · Ethos/Colleague · PeopleSoft · Jenzabar<br/>Synthetic SIS, PgBouncer RBAC & Optional postgres_ods"]:::oltp ~~~ EXT["External Campus Feeds<br/>Canvas LMS · Slate CRM · Workday RaaS<br/>NSC StudentTracker · PowerFAIDS · CSV/SFTP"]:::oltp
+        DLT["dlt Connector Router<br/>sql_database · rest_api · filesystem<br/>Blackout Pacing & Contract Gate"]:::olap ~~~ DAG["Dagster OSS<br/>Term Partitions · 03:30 AM Batch<br/>Calendar & Quarantine Sensors"]:::olap
     end
 
-    subgraph ING["2 · Pluggable Ingestion, Contract Gate & Orchestration"]
+    subgraph LAKE["3 · Server 2: OLAP Lakehouse & dbt Core"]
         direction LR
-        DLT["dlt Connector Router (SOURCE_MODE / Tier 1–3)<br/>sql_database · rest_api · filesystem<br/>Peak-Blackout Pacing & Bronze Contract Gate"]:::olap ~~~ DAG["Dagster OSS (webserver + daemon)<br/>Term-Partitioned Assets · Overnight Schedule<br/>Calendar Milestone, Quarantine & Failure Sensors"]:::olap
+        MINIO["MinIO Object Store<br/>Zstd Parquet / Iceberg<br/>Versioned Gold & Backups"]:::olap ~~~ DBT["DuckDB + dbt Core<br/>adapters/erp → Medallion<br/>dbt-audit-helper (reconcile)"]:::olap ~~~ SEM["Certified BI Perimeter<br/>L1/L2 DuckDB Snapshot<br/>Metric Views & n &lt; 10 Mask"]:::olap
     end
 
-    subgraph LAKE["3 · Server 2: OLAP Lakehouse, dbt Adapters & Shadow Reconciliation"]
+    subgraph OUT["4 · Governance, BI, Web SQL & Statutory Reporting"]
         direction LR
-        MINIO["MinIO Object Store (Scoped IAM)<br/>Zstd Parquet / Iceberg<br/>Versioned Gold & Encrypted Backups"]:::olap ~~~ DBT["DuckDB + dbt Core<br/>models/adapters/&lt;erp&gt;/ → Bronze → Silver → Gold<br/>dbt-audit-helper (make reconcile)"]:::olap ~~~ SEM["Certified Perimeter & Contracts<br/>L1/L2 BI DuckDB Snapshot Filter<br/>Metric Views & FERPA Suppression Macros"]:::olap
+        OM["OpenMetadata OSS<br/>Column Lineage & Glossary<br/>L1–L4 × T1–T4 FERPA Tags"]:::gov ~~~ SUP["Superset, EduAI & SQL<br/>Certified BI & Ollama AI<br/>WhoDB · Tabularis · Cookbook"]:::gov ~~~ REP["Statutory & Planning<br/>IPEDS + DCS · ACTS · SLDS<br/>CDS B–I · CUPA-HR · SEM"]:::gov
     end
 
-    subgraph OUT["4 · Governance, Self-Service BI, Web SQL & Statutory Reporting"]
+    subgraph OPS["5 · Zero-Trust Ingress, ITSM & Executive Governance"]
         direction LR
-        OM["OpenMetadata OSS<br/>Column Lineage, Glossary & Stewards<br/>L1–L4 Sensitivity × T1–T4 FERPA"]:::gov ~~~ SUP["Superset + Redis, EduAI & Web SQL<br/>Certified BI, sqlglot AST EduAI (Ollama)<br/>WhoDB (/sql/) · Tabularis (/dba/) · Zensical (/cookbook/)"]:::gov ~~~ REP["Statutory & Integrated Planning<br/>IPEDS Suite + DCS · ACTS · State SLDS<br/>CDS B–I · NSF/CUPA-HR/SAM · SEM"]:::gov
+        CADDY["Zero-Trust Ingress & Portal<br/>Caddy + oauth2-proxy + Dex<br/>Portal (/) · VSCodium (/ide/)"]:::sec ~~~ ITSM["Frappe Helpdesk & Hub<br/>4-Tier SLAs, KB & Kanban<br/>make doctor · restore-drill"]:::ops ~~~ EXEC["Executive Strategy<br/>5-Yr TCO & HECVAT 4 Rubric<br/>8-FTE Org & Central IT RACI"]:::ops
     end
 
-    subgraph OPS["5 · Service Delivery, DR & Executive Strategy"]
-        direction LR
-        ITSM["Frappe Helpdesk & EduOSS Hub<br/>4-Tier SLA Triage, KB & Kanban PM"]:::ops ~~~ DR["Production Ops & DR<br/>docker-volume-backup → MinIO<br/>make doctor · restore-drill · compliance-audit"]:::ops ~~~ EXEC["Executive Governance<br/>5-Yr TCO, HECVAT 4 & RACI<br/>MIGRATION-V0.2 Cutover Runbook"]:::ops
-    end
-
-    EDGE --> OUT
     SRC --> ING --> LAKE --> OUT --> OPS
 ```
 
@@ -122,7 +143,7 @@ flowchart TB
 
 ## Enterprise vs. Open-Source + AI Force Multiplier Matrix
 
-Every enterprise capability in a modern campus data shop has a mature, zero-license open-source counterpart — and local AI (`Ollama`) narrows the staffing gap for lean IR teams:
+Every enterprise capability in a modern campus data shop has a mature, zero-license open-source counterpart, and local AI (`Ollama`) narrows the staffing gap for lean IR teams:
 
 | Domain | Higher-Ed Enterprise Tools | Open-Source Stack in `edu-oss` | AI Force Multiplier |
 | :--- | :--- | :--- | :--- |
@@ -139,7 +160,7 @@ Every enterprise capability in a modern campus data shop has a mature, zero-lice
 
 ## Reference Repository & Release Roadmap
 
-Maintained as a public GitHub repository under `division-labs` (leveraging GitHub Actions CI and GitHub Projects), `edu-oss` builds across seven progressive phase milestones (`phase-1-oltp-olap` through `phase-7-executive-capstone`, first consolidated at `v0.1.0`) and ships **`v0.2.0` — the Production & Campus Migration Package** (`ROADMAP.md` `M0.2.1`–`M0.2.5`) with unified zero-trust Docker deployment, pluggable campus ERP connectors, encrypted backups, shadow reconciliation, and [`docs/MIGRATION-V0.2.md`](./docs/MIGRATION-V0.2.md):
+Maintained as a public GitHub repository under `division-labs` (leveraging GitHub Actions CI and GitHub Projects), `edu-oss` builds across seven progressive phase milestones (`phase-1-oltp-olap` through `phase-7-executive-capstone`, first consolidated at `v0.1.0`), adds production runtime, zero-trust ingress, and campus ERP connectors in `v0.2.0`, and delivers the Turnkey Portal & Remote Pilot Box in `v0.3.0` (`ROADMAP.md` `M0.3.0`) with embedded Dex OIDC, a unified Platform Portal (`/`), dual Tabularis isolation, optional VSCodium Web IDE (`--profile ide`), multi-arch GHCR images, and [`deploy/cloud-init.yaml`](./deploy/cloud-init.yaml):
 
 | Phase | Weeks | Phase Milestone | Directory | Key Deliverables |
 | :---: | :---: | :--- | :--- | :--- |
@@ -153,12 +174,12 @@ Maintained as a public GitHub repository under `division-labs` (leveraging GitHu
 
 Supporting documentation, production deployment & operations tooling:
 - [`Makefile`](./Makefile) & [`scripts/`](./scripts/) — One-command CLI (`make quickstart`, `make quickstart-full`, `make start`, `make prod-up`, `make init-campus`, `make purge-synthetic`, `make doctor`, `make bronze-contract-check`, `make dbt-build`, `make reconcile`, `make compliance-audit`, `make restore-drill`, `make live-e2e`, `make vscode-setup`, `make lint`, `make test`, `make pdf`).
-- [`deploy/`](./deploy/) — Unified zero-trust production runtime (`docker-compose.prod.yml`, `Caddyfile` + `oauth2-proxy`, `Dockerfile`, `superset.Dockerfile`, `cookbook.Dockerfile`, `tabularis.Dockerfile`, `code-server.Dockerfile`, scoped MinIO IAM, PgBouncer SCRAM/TLS, and `offen/docker-volume-backup`).
-- [`docs/MIGRATION-V0.2.md`](./docs/MIGRATION-V0.2.md) — Step-by-step campus cutover runbook (`make purge-synthetic` → `make init-campus`, 2–4 week `dbt-audit-helper` parallel run, Steward sign-off, `Sandbox` → `Institutionally Certified` promotion, legacy decommission, plus optional `v0.1.0` upgrade appendix via [`scripts/migrate_v0.1_to_v0.2.sh`](./scripts/migrate_v0.1_to_v0.2.sh)).
+- [`deploy/`](./deploy/) — Unified zero-trust production & demo runtime (`docker-compose.prod.yml`, `Caddyfile`, `Caddyfile.subdomains`, `oauth2-proxy`, `--profile demo-auth` Dex OIDC, `cloud-init.yaml`, `Dockerfile`, `superset.Dockerfile`, `cookbook.Dockerfile`, `tabularis.Dockerfile`, `vscodium.Dockerfile`, scoped MinIO IAM, PgBouncer SCRAM/TLS, and `offen/docker-volume-backup`).
+- [`docs/REMOTE-DEMO-VM.md`](./docs/REMOTE-DEMO-VM.md) & [`docs/MIGRATION-V0.2.md`](./docs/MIGRATION-V0.2.md) — Turnkey remote Ubuntu VM demo/pilot box guide and campus cutover runbook.
 - [`pyproject.toml`](./pyproject.toml) & [`.sqlfluff`](./.sqlfluff) — Phased open-source Python dependencies (`phase1`, `phase2`, `phase5`, `phase6`, `campus`, `dev`), Ruff/pytest config, and SQLFluff linting targeting DuckDB + dbt Core.
 - [`docs/QUICKSTART.md`](./docs/QUICKSTART.md) & [`docs/WALKTHROUGH.md`](./docs/WALKTHROUGH.md) — Cross-platform prerequisites, `make` CLI reference, WhoDB/Tabularis/IDE setup, and end-to-end operator walkthrough.
 - [`docs/edu-oss-playbook.html`](./docs/edu-oss-playbook.html) — Print-ready HTML/CSS source for the [*EduOSS Playbook* (`edu-oss-playbook.pdf`)](./edu-oss-playbook.pdf) (renderable via headless Chromium/Edge `--print-to-pdf`).
-- [`docs/ADR-TEMPLATE.md`](./docs/ADR-TEMPLATE.md), [`docs/Caddyfile.example`](./docs/Caddyfile.example), [`docs/REFERENCES.md`](./docs/REFERENCES.md), [`ROADMAP.md`](./ROADMAP.md), & [`CHANGELOG.md`](./CHANGELOG.md) — ADR template, reverse-proxy reference, canonical literature, `v0.2.0`/`v0.3.0` roadmap, and `v0.1.0` → `v0.2.0` release notes.
+- [`docs/ADR-TEMPLATE.md`](./docs/ADR-TEMPLATE.md), [`docs/Caddyfile.example`](./docs/Caddyfile.example), [`docs/REFERENCES.md`](./docs/REFERENCES.md), [`ROADMAP.md`](./ROADMAP.md), & [`CHANGELOG.md`](./CHANGELOG.md) — ADR template, reverse-proxy reference, canonical literature, `v0.1.0`–`v0.3.0` roadmap, and `v0.1.0` → `v0.3.0` release notes.
 
 ---
 
@@ -185,10 +206,10 @@ Every campus room looks at a data platform through a different lens. Whether you
 
 ## Local Prerequisites & Manual Setup
 
-For full macOS, Linux, and Windows WSL 2 instructions, troubleshooting, and `make` targets, see [`docs/QUICKSTART.md`](./docs/QUICKSTART.md). For the **Complete End-to-End Operator Walkthrough** across every tool, SQL view, dashboard, AI guardrail, ITSM board, and statutory export, see [`docs/WALKTHROUGH.md`](./docs/WALKTHROUGH.md) — or dive into any individual phase `README.md` (`01`–`07`) in the roadmap above.
+For full macOS, Linux, and Windows WSL 2 instructions, troubleshooting, and `make` targets, see [`docs/QUICKSTART.md`](./docs/QUICKSTART.md). For the **Complete End-to-End Operator Walkthrough** across every tool, SQL view, dashboard, AI guardrail, ITSM board, and statutory export, see [`docs/WALKTHROUGH.md`](./docs/WALKTHROUGH.md), or explore any individual phase `README.md` (`01`–`07`) in the roadmap above.
 
-- **Option A — One-Command Quickstart:** Run `make bootstrap && make quickstart` (or `make quickstart-full` for all consoles + `make smoke-test` to verify).
-- **Option B — Manual Phase-by-Phase Setup:**
+- **Option A — One-Command Turnkey Demo:** Run `make bootstrap && make demo-up` (opens `https://localhost/` with embedded Dex OIDC + all consoles + Tabularis), and `make stop` or `make down` when finished. For a lightweight ~60s core-only pipeline run, use `make quickstart`.
+- **Option B — Manual / Custom Setup:**
   1. **Container Runtime (macOS / Linux / Windows WSL 2):** Install OSS **Colima + Docker CLI + Docker Compose** (macOS/Linux), or **Docker Desktop / Podman / Rancher Desktop** with the **WSL 2** backend on Windows (run all `make` commands inside your Ubuntu WSL 2 shell):
      ```bash
      # macOS (Homebrew)
@@ -199,7 +220,6 @@ For full macOS, Linux, and Windows WSL 2 instructions, troubleshooting, and `mak
      # Windows (PowerShell, once — then open Ubuntu WSL 2)
      wsl --install -d Ubuntu
      ```
-  2. **Python 3.12 Tooling & `.env`:** Install [`uv`](https://docs.astral.sh/uv/), then run `make bootstrap` to copy [`.env.example`](./.env.example) → `.env` and install `[phase1,phase2,phase6,dev]` dependencies.
-  3. **Local AI (Configured by Default; Optional for Core Pipeline):** **EduAI** (`:8502`) is launched by default in `make quickstart-full` and preconfigured for local **Ollama** (`OLLAMA_MODEL` in `.env`, defaulting to `gemma4:26b`, a 26B-A4B MoE model resolving to 16 GB MLX `nvfp4` on Apple Silicon and `Q4_K_M` on Linux/Windows so it fits cleanly on 32 GB machines alongside Docker/Colima). Install Ollama and run `ollama pull gemma4:26b` (or `gemma4:26b-mlx`, `gemma4:26b-a4b-it-qat`, or any other local Ollama model tag) to enable live Text-to-SQL; `make quickstart` runs the full data, dbt, and reporting pipeline without requiring Ollama.
-  4. **Start Phase 1 Dual-Server Stack:** Run `make phase1-up && make minio-init`, then follow [`docs/WALKTHROUGH.md`](./docs/WALKTHROUGH.md) or [`01-oltp-olap-and-dba/README.md`](./01-oltp-olap-and-dba/README.md).
-  5. **Container Profiles (RAM Hygiene):** Run only the active phase's Docker Compose profile on the shared bridge network rather than keeping all seven phases active simultaneously unless you have 16+ GiB allocated.
+  2. **Python 3.12 Tooling & `.env`:** Install [`uv`](https://docs.astral.sh/uv/), then run `make bootstrap` to copy [`.env.example`](./.env.example) → `.env` and install `[phase1,phase2,phase5,phase6,dev]` dependencies.
+  3. **Local AI (Configured by Default; Optional for Core Pipeline):** EduAI (`/eduai/`) is enabled by default in `make demo-up` and preconfigured for local Ollama (`OLLAMA_MODEL` in `.env`, defaulting to `gemma4:26b`, a 26B-A4B MoE model resolving to 16 GB MLX `nvfp4` on Apple Silicon and `Q4_K_M` on Linux/Windows so it fits cleanly on 32 GB machines alongside Docker/Colima; remote CPU VMs default to `gemma3:4b`). Install Ollama and run `ollama pull gemma4:26b` (or any other local Ollama model tag) to enable live Text-to-SQL; `make quickstart` runs the core data, dbt, and reporting pipeline without requiring Ollama.
+  4. **Stage Promotion (`demo` → `sandbox` → `production`):** Purge synthetic records (`make purge-synthetic`), onboard campus ERP/API sources (`make init-campus`), run the 2–4 week `dbt-audit-helper` parallel run (`make reconcile`), and switch to campus OIDC (`make prod-up`; see [`docs/MIGRATION-V0.2.md`](./docs/MIGRATION-V0.2.md)).

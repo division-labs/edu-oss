@@ -79,7 +79,7 @@ Confirm source-protection settings in `.env`:
 ```bash
 make prod-up
 # Optional browser DBM (/dba/) or remote IDE (/ide/):
-# docker compose -f deploy/docker-compose.prod.yml --profile dba --profile ide up -d --build
+# docker compose -f deploy/docker-compose.prod.yml --profile admin --profile ide up -d --build
 make bronze-contract-check
 make dbt-build
 make doctor
@@ -149,7 +149,7 @@ Follow the 3-Tier BI Certification Ladder ([`04-bi-and-analytics/Campus-Data-Lit
 | :--- | :--- |
 | **`Sandbox`** | Exploratory Superset SQL Lab saved queries (`[Sandbox]` prefix) or **EduAI** Sandbox drafts (`:8502`). Not approved for external or executive decisions; subject to 90-day stale sandbox cleanup (`make compliance-audit`). |
 | **`Department Verified`** | Reviewed by a unit analyst for operational workflows; draws from `L1`/`L2` `university_lakehouse_bi.duckdb` (`snapshot_type = 'census'`) and includes explicit cohort `n` denominators. |
-| **`Institutionally Certified`** | Sourced exclusively from certified Gold/Semantic IR marts, reconciled with the Business Glossary (`make reconcile` = 0 variance), enforces `n < 10` primary + complementary FERPA suppression (`macros/ferpa_suppression.sql`), passes Superset RLS (`provost_user` vs. `dean_eng_user` / `dean_arts_user`), meets WCAG 2.1 AA / Okabe-Ito colorblind-safe standards with accessible summary tables, carries Domain Steward sign-off, and displays the `Institutionally Certified` badge in Superset & OpenMetadata. |
+| **`Institutionally Certified`** | Sourced exclusively from certified Gold/Semantic IR marts, reconciled with the Business Glossary (`make reconcile` = 0 variance), enforces `n < 10` primary + complementary FERPA suppression (`macros/ferpa_suppression.sql`), passes Superset RLS (`provost_user` vs. `dean_eng_user`), meets WCAG 2.1 AA / Okabe-Ito colorblind-safe standards with accessible summary tables, carries Domain Steward sign-off, and displays the `Institutionally Certified` badge in Superset & OpenMetadata. |
 
 To promote a validated query or chart:
 1. Click **Submit for verification** in **EduAI** (or open a `Dashboard Access or Bug` / `Ad-Hoc Data Request` ticket in Frappe Helpdesk) to create a `[Sandbox]` Saved Query in Superset SQL Lab and a Steward ticket.
@@ -178,8 +178,8 @@ Once the 2–4 week parallel run has zero unexplained variances, Domain Stewards
    - Certified BI Dashboards: `https://<host>/superset/dashboard/eduoss-executive-command-center/`
    - IR Data Cookbook & Glossary SOPs: `https://<host>/cookbook/`
    - Service Desk & Data Requests: `https://<host>/helpdesk`
-   - Governed Self-Service AI: `https://<host>/ai/`
-   - Analyst / DBA Web SQL: `https://<host>/sql/` (WhoDB) and `https://<host>/dba/` (Tabularis Web, `--profile dba`)
+   - Governed Self-Service AI: `https://<host>/eduai/`
+   - Analyst / DBA Web SQL: `https://<host>/sql/` (WhoDB) and `https://<host>/dba/` (Tabularis Web, `--profile admin`)
 3. **Revoke Legacy Ad-Hoc Replica Access:** Disable direct legacy reporting replica logins for ad-hoc BI tools so all campus analytics traffic runs through `edu-oss` Server 2 + PgBouncer RBAC (`role_ir_analyst`, `NOBYPASSRLS`).
 
 ---

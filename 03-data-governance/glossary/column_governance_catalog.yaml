@@ -716,7 +716,7 @@ columns:
     description: "NCES IPEDS survey form line number (e.g., '01', '08', '15')."
   major_term_seq:
     description: "Monotonic integer indexing major Fall/Spring terms only (Fall N -> Fall N+1 is +2)."
-    glossary_terms: ["higher_ed_business_glossary.fall_to_fall_retention", "higher_ed_business_glossary.academic_fiscal_calendar"]
+    glossary_terms: ["higher_ed_business_glossary.academic_fiscal_calendar"]
   mandatory_fee_per_term:
     description: "Fixed mandatory student fees assessed per enrolled term."
     glossary_terms: ["higher_ed_business_glossary.net_tuition_revenue"]
