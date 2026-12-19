@@ -1418,10 +1418,111 @@ kbd,
 .edu-edit-callout {
   background: #eff6ff;
   border-left: 3px solid #2563eb;
-  border-radius: 6px;
-  padding: 8px 12px;
+  border-radius: 8px;
+  padding: 10px 14px;
   margin: 10px 0;
   font-size: 13px;
+}
+
+.edu-edit-callout-head {
+  font-weight: 600;
+  color: #1d4ed8;
+  margin-bottom: 4px;
+}
+
+.edu-edit-tab-block {
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin: 12px 0;
+  background: #fbfbfd;
+}
+
+.edu-edit-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #111827;
+  background: #e2e8f0;
+  border-radius: 6px;
+  padding: 2px 8px;
+  margin-bottom: 6px;
+}
+
+.edu-edit-inline-form {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  background: #eff6ff;
+  border-bottom: 1px solid rgba(37, 99, 235, 0.18);
+  font-size: 12.5px;
+}
+
+.edu-edit-inline-form.open {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.edu-edit-inline-input,
+.edu-edit-inline-select {
+  border: 1px solid rgba(15, 23, 42, 0.16);
+  border-radius: 7px;
+  padding: 5px 10px;
+  font-size: 12.5px;
+  background: #ffffff;
+  color: #111827;
+}
+
+[data-md-color-scheme="slate"] .edu-edit-modal {
+  background: #0f172a;
+  border-color: #334155;
+}
+
+[data-md-color-scheme="slate"] .edu-edit-header,
+[data-md-color-scheme="slate"] .edu-edit-toolbar,
+[data-md-color-scheme="slate"] .edu-edit-footer {
+  background: #1e293b;
+  border-color: #334155;
+  color: #f8fafc;
+}
+
+[data-md-color-scheme="slate"] .edu-edit-textarea,
+[data-md-color-scheme="slate"] .edu-edit-preview {
+  background: #0f172a;
+  color: #f1f5f9;
+  border-color: #334155;
+}
+
+[data-md-color-scheme="slate"] .edu-edit-preview pre,
+[data-md-color-scheme="slate"] .edu-edit-tab-block,
+[data-md-color-scheme="slate"] .edu-edit-raw-card {
+  background: #1e293b;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+
+[data-md-color-scheme="slate"] .edu-edit-callout {
+  background: rgba(37, 99, 235, 0.16);
+  color: #e2e8f0;
+}
+
+[data-md-color-scheme="slate"] .edu-tool-btn,
+[data-md-color-scheme="slate"] .edu-edit-btn,
+[data-md-color-scheme="slate"] .edu-edit-inline-input,
+[data-md-color-scheme="slate"] .edu-edit-inline-select {
+  background: #0f172a;
+  color: #f8fafc;
+  border-color: #475569;
+}
+
+[data-md-color-scheme="slate"] .edu-tool-btn.active,
+[data-md-color-scheme="slate"] .edu-edit-btn-primary {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
 }
 
 .edu-edit-footer {
@@ -1555,8 +1656,30 @@ kbd,
       if (/^###\\s+/.test(ln)) {{ html.push("<h3>" + inlineMd(ln.replace(/^###\\s+/, "")) + "</h3>"); continue; }}
       if (/^##\\s+/.test(ln)) {{ html.push("<h2>" + inlineMd(ln.replace(/^##\\s+/, "")) + "</h2>"); continue; }}
       if (/^#\\s+/.test(ln)) {{ html.push("<h1>" + inlineMd(ln.replace(/^#\\s+/, "")) + "</h1>"); continue; }}
-      if (/^!!!\\s+/.test(ln)) {{ html.push('<div class="edu-edit-callout">' + inlineMd(ln.replace(/^!!!\\s+/, "")) + "</div>"); continue; }}
-      if (/^===\\s+/.test(ln)) {{ html.push("<h4>" + inlineMd(ln.replace(/^===\\s+/, "")) + "</h4>"); continue; }}
+      if (/^!!!\\s+/.test(ln)) {{
+        var admHead = ln.replace(/^!!!\\s+/, "").trim();
+        var admBodyLines = [];
+        while (i + 1 < lines.length && (/^    /.test(lines[i + 1]) || !lines[i + 1].trim())) {{
+          if (!lines[i + 1].trim() && (i + 2 >= lines.length || !/^    /.test(lines[i + 2]))) break;
+          i++;
+          admBodyLines.push(lines[i].replace(/^    /, ""));
+        }}
+        var admInner = admBodyLines.length ? renderMarkdownPreview(admBodyLines.join("\\n")) : "<p></p>";
+        html.push('<div class="edu-edit-callout" data-admonition-head="' + escHtml(admHead) + '"><div class="edu-edit-callout-head" contenteditable="false">' + escHtml(admHead) + '</div><div class="edu-edit-callout-body">' + admInner + "</div></div>");
+        continue;
+      }}
+      if (/^===\\s+/.test(ln)) {{
+        var tabTitle = ln.replace(/^===\\s+/, "").trim().replace(/^"(.*)"$/, "$1");
+        var tabBodyLines = [];
+        while (i + 1 < lines.length && (/^    /.test(lines[i + 1]) || !lines[i + 1].trim())) {{
+          if (!lines[i + 1].trim() && (i + 2 >= lines.length || !/^    /.test(lines[i + 2]))) break;
+          i++;
+          tabBodyLines.push(lines[i].replace(/^    /, ""));
+        }}
+        var tabInner = tabBodyLines.length ? renderMarkdownPreview(tabBodyLines.join("\\n")) : "<p></p>";
+        html.push('<div class="edu-edit-tab-block" data-tab-title="' + escHtml(tabTitle) + '"><div class="edu-edit-tab-badge" contenteditable="false">Tab: ' + escHtml(tabTitle) + '</div><div class="edu-edit-tab-body">' + tabInner + "</div></div>");
+        continue;
+      }}
       if (/^>\\s+/.test(ln)) {{ html.push("<blockquote>" + inlineMd(ln.replace(/^>\\s+/, "")) + "</blockquote>"); continue; }}
       if (!ln.trim()) continue;
       html.push("<p>" + inlineMd(ln) + "</p>");
@@ -1621,7 +1744,17 @@ kbd,
         }});
         if (rows.length) blocks.push(rows.join("\\n"));
       }} else if (node.classList && node.classList.contains("edu-edit-callout")) {{
-        blocks.push("!!! " + inlineNodeToMd(node).trim());
+        var admHead = node.getAttribute("data-admonition-head") || 'info "Note"';
+        var admBodyEl = node.querySelector(".edu-edit-callout-body") || node;
+        var admMd = htmlToMarkdown(admBodyEl).trim();
+        var admIndented = admMd.split("\\n").map(function (l) {{ return l ? "    " + l : ""; }}).join("\\n");
+        blocks.push("!!! " + admHead + (admIndented ? "\\n" + admIndented : ""));
+      }} else if (node.classList && node.classList.contains("edu-edit-tab-block")) {{
+        var tabT = node.getAttribute("data-tab-title") || "Recipe";
+        var tabBodyEl = node.querySelector(".edu-edit-tab-body") || node;
+        var tabMd = htmlToMarkdown(tabBodyEl).trim();
+        var tabIndented = tabMd.split("\\n").map(function (l) {{ return l ? "    " + l : ""; }}).join("\\n");
+        blocks.push('=== "' + tabT + '"\\n\\n' + tabIndented);
       }} else {{
         var p = inlineNodeToMd(node).trim();
         if (p) blocks.push(p);
@@ -1640,28 +1773,6 @@ kbd,
     ta.selectionStart = start + before.length;
     ta.selectionEnd = start + before.length + selected.length;
     ta.dispatchEvent(new Event("input"));
-  }}
-
-  function openNewPageDialog() {{
-    var sec = prompt("Section folder (cookbook, governance, runbooks, guides):", "cookbook");
-    if (!sec) return;
-    var title = prompt("New Cookbook Page Title:", "Custom IR Metric Recipe");
-    if (!title) return;
-    fetch("/cookbook-api/create", {{
-      method: "POST",
-      credentials: "same-origin",
-      headers: {{ "Content-Type": "application/json" }},
-      body: JSON.stringify({{ section: sec.trim().toLowerCase(), title: title.trim() }})
-    }})
-      .then(function (r) {{
-        if (!r.ok) return r.text().then(function (t) {{ throw new Error(t || r.statusText); }});
-        return r.json();
-      }})
-      .then(function (created) {{
-        var targetUrl = "/cookbook/" + created.path.replace(/\\.md$/, "/");
-        window.location.href = targetUrl;
-      }})
-      .catch(function (err) {{ alert(err.message); }});
   }}
 
   function openEditor(mdPath) {{
@@ -1684,6 +1795,18 @@ kbd,
         backdrop.className = "edu-edit-modal-backdrop";
         var modal = document.createElement("div");
         modal.className = "edu-edit-modal";
+        modal.setAttribute("role", "dialog");
+        modal.setAttribute("aria-modal", "true");
+        modal.setAttribute("aria-label", "Cookbook Editor for " + mdPath);
+
+        var isDirty = false;
+        function tryClose() {{
+          if (isDirty && !window.confirm("Discard unsaved Cookbook edits?")) return;
+          backdrop.remove();
+        }}
+        backdrop.addEventListener("click", function (ev) {{
+          if (ev.target === backdrop) tryClose();
+        }});
 
         var header = document.createElement("div");
         header.className = "edu-edit-header";
@@ -1695,10 +1818,62 @@ kbd,
         modeGroup.style.gap = "6px";
         modeGroup.style.alignItems = "center";
 
+        var inlineForm = document.createElement("div");
+        inlineForm.className = "edu-edit-inline-form";
+
         var newBtn = document.createElement("button");
         newBtn.className = "edu-tool-btn";
         newBtn.textContent = "+ New Page";
-        newBtn.onclick = openNewPageDialog;
+        newBtn.onclick = function () {{
+          inlineForm.innerHTML = "";
+          inlineForm.className = "edu-edit-inline-form open";
+          var secSel = document.createElement("select");
+          secSel.className = "edu-edit-inline-select";
+          [["cookbook", "SQL & BI Cookbook"], ["governance", "Governance & FERPA"], ["runbooks", "Runbooks"], ["guides", "Strategy & Guides"]].forEach(function (opt) {{
+            var o = document.createElement("option");
+            o.value = opt[0];
+            o.textContent = opt[1];
+            secSel.appendChild(o);
+          }});
+          var titleInp = document.createElement("input");
+          titleInp.className = "edu-edit-inline-input";
+          titleInp.placeholder = "New Cookbook Page Title";
+          titleInp.style.minWidth = "260px";
+          var createBtn = document.createElement("button");
+          createBtn.className = "edu-edit-btn edu-edit-btn-primary";
+          createBtn.textContent = "Create Page";
+          var cancelNew = document.createElement("button");
+          cancelNew.className = "edu-edit-btn";
+          cancelNew.textContent = "Close";
+          cancelNew.onclick = function () {{ inlineForm.className = "edu-edit-inline-form"; }};
+          createBtn.onclick = function () {{
+            if (!titleInp.value.trim()) return;
+            createBtn.disabled = true;
+            fetch("/cookbook-api/create", {{
+              method: "POST",
+              credentials: "same-origin",
+              headers: {{ "Content-Type": "application/json" }},
+              body: JSON.stringify({{ section: secSel.value, title: titleInp.value.trim() }})
+            }})
+              .then(function (r) {{
+                if (!r.ok) return r.text().then(function (t) {{ throw new Error(t || r.statusText); }});
+                return r.json();
+              }})
+              .then(function (created) {{
+                window.location.href = "/cookbook/" + created.path.replace(/\\.md$/, "/");
+              }})
+              .catch(function (err) {{
+                createBtn.disabled = false;
+                status.textContent = "Error: " + err.message;
+                status.style.color = "#dc2626";
+              }});
+          }};
+          inlineForm.appendChild(secSel);
+          inlineForm.appendChild(titleInp);
+          inlineForm.appendChild(createBtn);
+          inlineForm.appendChild(cancelNew);
+          titleInp.focus();
+        }};
         modeGroup.appendChild(newBtn);
 
         var body = document.createElement("div");
@@ -1723,7 +1898,7 @@ kbd,
         var closeBtn = document.createElement("button");
         closeBtn.className = "edu-edit-btn";
         closeBtn.textContent = "Cancel";
-        closeBtn.onclick = function () {{ backdrop.remove(); }};
+        closeBtn.onclick = tryClose;
         modeGroup.appendChild(closeBtn);
 
         header.appendChild(title);
@@ -1739,39 +1914,103 @@ kbd,
         preview.spellcheck = true;
         preview.innerHTML = renderMarkdownPreview(bodyText);
 
+        var footer = document.createElement("div");
+        footer.className = "edu-edit-footer";
+        var status = document.createElement("span");
+        status.style.fontSize = "12px";
+        status.style.color = "#6b7280";
+        status.textContent = "Tip: Cmd/Ctrl + S to Save & Publish to docs/cookbook/ · Esc to cancel";
+
+        var saveBtn = document.createElement("button");
+        saveBtn.className = "edu-edit-btn edu-edit-btn-primary";
+        saveBtn.textContent = "Save & Publish";
+
+        function markDirty() {{
+          if (!isDirty) {{
+            isDirty = true;
+            saveBtn.textContent = "Save & Publish ●";
+            status.textContent = "Unsaved changes · Cmd/Ctrl + S to Save & Publish";
+          }}
+        }}
+
         var syncing = false;
         ta.addEventListener("input", function () {{
+          markDirty();
           if (syncing) return;
           syncing = true;
           preview.innerHTML = renderMarkdownPreview(ta.value);
           syncing = false;
         }});
         preview.addEventListener("input", function () {{
+          markDirty();
           if (syncing) return;
           syncing = true;
           ta.value = htmlToMarkdown(preview);
           syncing = false;
         }});
 
+        var savedRange = null;
+        function saveSelection() {{
+          var sel = window.getSelection();
+          if (sel && sel.rangeCount > 0 && preview.contains(sel.anchorNode)) {{
+            savedRange = sel.getRangeAt(0).cloneRange();
+          }}
+        }}
+
         var toolbar = document.createElement("div");
         toolbar.className = "edu-edit-toolbar";
         var tools = [
-          ["H2", "## ", "", "Section Heading", function () {{ document.execCommand("formatBlock", false, "h2"); }}],
-          ["H3", "### ", "", "Subsection Heading", function () {{ document.execCommand("formatBlock", false, "h3"); }}],
-          ["Bold", "**", "**", "bold text", function () {{ document.execCommand("bold"); }}],
-          ["Italic", "*", "*", "italic text", function () {{ document.execCommand("italic"); }}],
-          ["Code", "`", "`", "column_name", function () {{ document.execCommand("insertHTML", false, "<code>" + escHtml(window.getSelection().toString() || "column_name") + "</code>"); }}],
-          ["SQL Recipe", '\\n```sql\\n', '\\n```\\n', "SELECT * FROM main_semantic.sem_enrollment_kpis LIMIT 10;", function () {{ document.execCommand("insertHTML", false, '<pre data-lang="sql"><code>SELECT * FROM main_semantic.sem_enrollment_kpis LIMIT 10;</code></pre><p></p>'); }}],
-          ["Table", "\\n| Column | Rule |\\n| :--- | :--- |\\n| ", " | Description |\\n", "term_code", function () {{ document.execCommand("insertHTML", false, "<table><thead><tr><th>Column</th><th>Rule</th></tr></thead><tbody><tr><td>term_code</td><td>Description</td></tr></tbody></table><p></p>"); }}],
-          ["Callout", '\\n!!! info "Note" ', "\\n", "Add guidance for analysts here.", function () {{ document.execCommand("insertHTML", false, '<div class="edu-edit-callout">info "Note": Add guidance for analysts here.</div><p></p>'); }}],
-          ["List", "- ", "", "List item", function () {{ document.execCommand("insertUnorderedList"); }}],
-          ["Link", "[", "](https://localhost/cookbook/)", "Link text", function () {{ var u = prompt("Target URL:", "https://localhost/cookbook/"); if (u) document.execCommand("createLink", false, u); }}]
+          ["H2", "## ", "", "Section Heading", function () {{ document.execCommand("formatBlock", false, "h2"); }}, "h2"],
+          ["H3", "### ", "", "Subsection Heading", function () {{ document.execCommand("formatBlock", false, "h3"); }}, "h3"],
+          ["Bold", "**", "**", "bold text", function () {{ document.execCommand("bold"); }}, "bold"],
+          ["Italic", "*", "*", "italic text", function () {{ document.execCommand("italic"); }}, "italic"],
+          ["Code", "`", "`", "column_name", function () {{ document.execCommand("insertHTML", false, "<code>" + escHtml(window.getSelection().toString() || "column_name") + "</code>"); }}, null],
+          ["SQL Recipe", '\\n=== "SQL Recipe"\\n\\n    ```sql\\n    ', '\\n    ```\\n', "SELECT * FROM main_semantic.sem_enrollment_kpis LIMIT 10;", function () {{ document.execCommand("insertHTML", false, '<div class="edu-edit-tab-block" data-tab-title="SQL Recipe"><div class="edu-edit-tab-badge" contenteditable="false">Tab: SQL Recipe</div><div class="edu-edit-tab-body"><pre data-lang="sql"><code>SELECT * FROM main_semantic.sem_enrollment_kpis LIMIT 10;</code></pre></div></div><p></p>'); }}, null],
+          ["Table", "\\n| Column | Rule |\\n| :--- | :--- |\\n| ", " | Description |\\n", "term_code", function () {{ document.execCommand("insertHTML", false, "<table><thead><tr><th>Column</th><th>Rule</th></tr></thead><tbody><tr><td>term_code</td><td>Description</td></tr></tbody></table><p></p>"); }}, null],
+          ["Callout", '\\n!!! info "Note"\\n    ', "\\n", "Add guidance for analysts here.", function () {{ document.execCommand("insertHTML", false, '<div class="edu-edit-callout" data-admonition-head="info &quot;Note&quot;"><div class="edu-edit-callout-head" contenteditable="false">info "Note"</div><div class="edu-edit-callout-body"><p>Add guidance for analysts here.</p></div></div><p></p>'); }}, null],
+          ["List", "- ", "", "List item", function () {{ document.execCommand("insertUnorderedList"); }}, "list"],
+          ["Link", "[", "](https://localhost/cookbook/)", "Link text", function () {{
+            saveSelection();
+            inlineForm.innerHTML = "";
+            inlineForm.className = "edu-edit-inline-form open";
+            var urlInp = document.createElement("input");
+            urlInp.className = "edu-edit-inline-input";
+            urlInp.placeholder = "https://localhost/cookbook/";
+            urlInp.value = "https://localhost/cookbook/";
+            urlInp.style.minWidth = "280px";
+            var applyLink = document.createElement("button");
+            applyLink.className = "edu-edit-btn edu-edit-btn-primary";
+            applyLink.textContent = "Insert Link";
+            var cancelLink = document.createElement("button");
+            cancelLink.className = "edu-edit-btn";
+            cancelLink.textContent = "Close";
+            cancelLink.onclick = function () {{ inlineForm.className = "edu-edit-inline-form"; }};
+            applyLink.onclick = function () {{
+              var u = urlInp.value.trim();
+              if (!u) return;
+              preview.focus();
+              if (savedRange) {{
+                var s = window.getSelection();
+                s.removeAllRanges();
+                s.addRange(savedRange);
+              }}
+              document.execCommand("createLink", false, u);
+              inlineForm.className = "edu-edit-inline-form";
+              preview.dispatchEvent(new Event("input"));
+            }};
+            inlineForm.appendChild(urlInp);
+            inlineForm.appendChild(applyLink);
+            inlineForm.appendChild(cancelLink);
+            urlInp.focus();
+          }}, null]
         ];
+        var toolBtnMap = {{}};
         tools.forEach(function (t) {{
           var btn = document.createElement("button");
           btn.className = "edu-tool-btn";
           btn.type = "button";
           btn.textContent = t[0];
+          if (t[5]) toolBtnMap[t[5]] = btn;
           btn.onclick = function () {{
             if (currentMode === "markdown") {{
               wrapOrInsert(ta, t[1], t[2], t[3]);
@@ -1784,19 +2023,22 @@ kbd,
           toolbar.appendChild(btn);
         }});
 
+        function updateActiveTools() {{
+          if (currentMode === "markdown") return;
+          try {{
+            if (toolBtnMap.bold) toolBtnMap.bold.classList.toggle("active", document.queryCommandState("bold"));
+            if (toolBtnMap.italic) toolBtnMap.italic.classList.toggle("active", document.queryCommandState("italic"));
+            if (toolBtnMap.list) toolBtnMap.list.classList.toggle("active", document.queryCommandState("insertUnorderedList"));
+            var blk = String(document.queryCommandValue("formatBlock") || "").toLowerCase();
+            if (toolBtnMap.h2) toolBtnMap.h2.classList.toggle("active", blk === "h2");
+            if (toolBtnMap.h3) toolBtnMap.h3.classList.toggle("active", blk === "h3");
+          }} catch (_e) {{}}
+        }}
+        document.addEventListener("selectionchange", updateActiveTools);
+
         body.appendChild(ta);
         body.appendChild(preview);
 
-        var footer = document.createElement("div");
-        footer.className = "edu-edit-footer";
-        var status = document.createElement("span");
-        status.style.fontSize = "12px";
-        status.style.color = "#6b7280";
-        status.textContent = "Tip: Cmd/Ctrl + S to Save & Publish to docs/cookbook/ · Esc to cancel";
-
-        var saveBtn = document.createElement("button");
-        saveBtn.className = "edu-edit-btn edu-edit-btn-primary";
-        saveBtn.textContent = "Save & Publish";
         function doSave() {{
           saveBtn.disabled = true;
           saveBtn.textContent = "Publishing...";
@@ -1811,6 +2053,7 @@ kbd,
               return resp.json();
             }})
             .then(function () {{
+              isDirty = false;
               backdrop.remove();
               window.location.reload();
             }})
@@ -1818,7 +2061,7 @@ kbd,
               status.textContent = "Error: " + err.message;
               status.style.color = "#dc2626";
               saveBtn.disabled = false;
-              saveBtn.textContent = "Save & Publish";
+              saveBtn.textContent = isDirty ? "Save & Publish ●" : "Save & Publish";
             }});
         }}
         saveBtn.onclick = doSave;
@@ -1827,13 +2070,14 @@ kbd,
             ev.preventDefault();
             doSave();
           }} else if (ev.key === "Escape") {{
-            backdrop.remove();
+            tryClose();
           }}
         }});
 
         footer.appendChild(status);
         footer.appendChild(saveBtn);
         modal.appendChild(header);
+        modal.appendChild(inlineForm);
         modal.appendChild(toolbar);
         modal.appendChild(body);
         modal.appendChild(footer);

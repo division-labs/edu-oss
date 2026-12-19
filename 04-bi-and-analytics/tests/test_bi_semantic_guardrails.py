@@ -1785,6 +1785,10 @@ def test_zensical_cookbook_editable_api_rbac_and_typography(
     assert "htmlToMarkdown" in js_txt
     assert 'contentEditable = "true"' in js_txt
     assert "edu-edit-toolbar" in js_txt
+    assert "edu-edit-tab-block" in js_txt
+    assert "edu-edit-inline-form" in js_txt
+    assert "Discard unsaved Cookbook edits?" in js_txt
+    assert '[data-md-color-scheme="slate"] .edu-edit-modal' in css_txt
     assert (docs_dir / "governance/column-classification-qa.md").is_file()
 
     # Verify /cookbook-api/* RBAC enforcement & path traversal blocking
