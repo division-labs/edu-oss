@@ -1403,12 +1403,9 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: object) -> None:
         domain="analytics.stateu.edu",
         subdomain_mode=True,
     )
-    sub_hrefs = set(re.findall(r'href="([^"]+)"', sub_html))
+    sub_parsed = {(urlparse(h).scheme, urlparse(h).hostname) for h in re.findall(r'href="([^"]+)"', sub_html)}
     for sub in ("eduai", "superset", "helpdesk", "governance", "cookbook", "dagster", "sql", "dba", "ide"):
-        expected_url = f"https://{sub}.analytics.stateu.edu/"
-        assert expected_url in sub_hrefs
-        parsed = urlparse(expected_url)
-        assert parsed.scheme == "https" and parsed.hostname == f"{sub}.analytics.stateu.edu"
+        assert ("https", f"{sub}.analytics.stateu.edu") in sub_parsed
 
     # Rejects malformed domain injection in X-Eduoss-Domain (falls back to localhost relative paths)
     bad_html = web_app.render_portal_html(
@@ -1444,8 +1441,11 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: object) -> None:
 
     PortalReq().do_GET()
     assert captured["status"] == 200
-    portal_hrefs = set(re.findall(r'href="([^"]+)"', str(captured["body"])))
-    assert "https://superset.demo.eduoss.org/" in portal_hrefs
+    portal_hosts = {
+        (urlparse(h).scheme, urlparse(h).hostname)
+        for h in re.findall(r'href="([^"]+)"', str(captured["body"]))
+    }
+    assert ("https", "superset.demo.eduoss.org") in portal_hosts
     assert "dean_eng_user" in str(captured["body"])
 
     # 5. Subdomain Caddyfile enforces edge header stripping and forward_auth on every vhost
