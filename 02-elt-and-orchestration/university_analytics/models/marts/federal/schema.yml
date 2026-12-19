@@ -170,6 +170,41 @@ models:
       - name: total_amount_usd
         description: "Aggregated IPEDS Finance GL dollar amount."
 
+  - name: mart_ipeds_finance_quarterly
+    meta:
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L1_Public
+      domain_owner: CFO_Budget
+      accreditation_standards: ["IPEDS_F", "HLC_5A"]
+    description: "Fiscal-quarter and term-phase pacing of IPEDS Finance GL transactions joined against dim_institutional_calendar."
+    columns:
+      - name: fiscal_year
+        description: "Institutional fiscal year integer."
+      - name: fiscal_year_label
+        description: "Human-readable fiscal year label (e.g., 'FY26')."
+      - name: fiscal_quarter
+        description: "Institutional fiscal quarter integer (1..4)."
+      - name: fiscal_quarter_label
+        description: "Human-readable fiscal quarter label (e.g., 'FY26-Q1')."
+      - name: calendar_quarter_label
+        description: "Human-readable calendar quarter label."
+      - name: planning_cycle_code
+        description: "Institutional planning cycle code."
+      - name: term_code
+        description: "Associated academic term code."
+      - name: term_phase_code
+        description: "Calendar phase when GL entry posted."
+      - name: campus_code
+        description: "Campus code attributing the GL balance."
+      - name: fund_type_code
+        description: "GL fund restriction type."
+      - name: ipeds_functional_class
+        description: "IPEDS Finance functional revenue or expense classification."
+      - name: is_revenue
+        description: "Boolean flag distinguishing revenue lines from expense lines."
+      - name: total_amount_usd
+        description: "Aggregated quarterly GL dollar amount."
+
   - name: mart_ipeds_ic_institutional
     meta:
       ferpa_tier: T1_Non_FERPA

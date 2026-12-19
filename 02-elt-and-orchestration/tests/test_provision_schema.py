@@ -46,6 +46,8 @@ def test_builtin_provision_templates_and_json_schema_in_sync() -> None:
     env_map = provision_to_env_overrides(campus_cfg)
     assert env_map["SOURCE_ERP"] == "banner"
     assert env_map["INGESTION_TARGET"] == "postgres_ods"
+    assert env_map["EDUOSS_CALENDAR_SYSTEM"] == "SEMESTER"
+    assert env_map["EDUOSS_FISCAL_YEAR_START_MONTH"] == "7"
     assert env_map["EDUOSS_PEAK_BLACKOUT_WINDOWS"] == "08:00-18:00"
     assert env_map["OM_STRICT_SYNC"] == "true"
 

@@ -357,31 +357,47 @@ def evaluate_calendar_milestones(
     duckdb_path: Path,
     target_date: str | None = None,
 ) -> list[RunRequest] | SkipReason:
-    """Inspect `dim_academic_calendar` for census/midterm/EOT milestones and build RunRequests."""
+    """Inspect `dim_institutional_calendar` (or `dim_academic_calendar`) for census/midterm/EOT/R2T4 milestones and breaks."""
     if not duckdb_path.exists():
         return SkipReason("Lakehouse DuckDB not initialized yet.")
     con = duckdb.connect(str(duckdb_path), read_only=True)
     try:
+        has_inst = con.execute(
+            "SELECT COUNT(*) FROM information_schema.tables "
+            "WHERE table_schema = 'main_gold' AND table_name = 'dim_institutional_calendar'"
+        ).fetchone()
+        use_inst = bool(has_inst and has_inst[0] > 0)
+        tbl_name = "main_gold.dim_institutional_calendar" if use_inst else "main_gold.dim_academic_calendar"
+        cols = (
+            "career_code, term_code, is_census_day, is_midterm_day, is_eot_day, "
+            "is_r2t4_60pct_day, is_campus_break_or_closure, CAST(calendar_date AS VARCHAR) AS milestone_date"
+            if use_inst
+            else "career_code, term_code, is_census_day, is_midterm_day, is_eot_day, "
+            "FALSE AS is_r2t4_60pct_day, FALSE AS is_campus_break_or_closure, CAST(calendar_date AS VARCHAR) AS milestone_date"
+        )
+        cond = (
+            "(is_census_day IS TRUE OR is_midterm_day IS TRUE OR is_eot_day IS TRUE OR is_r2t4_60pct_day IS TRUE)"
+            if use_inst
+            else "(is_census_day IS TRUE OR is_midterm_day IS TRUE OR is_eot_day IS TRUE)"
+        )
         if target_date is not None:
             hits = con.execute(
-                """
-                SELECT career_code, term_code, is_census_day, is_midterm_day, is_eot_day,
-                       CAST(calendar_date AS VARCHAR) AS milestone_date
-                FROM main_gold.dim_academic_calendar
+                f"""
+                SELECT {cols}
+                FROM {tbl_name}
                 WHERE calendar_date = CAST(? AS DATE)
-                  AND (is_census_day IS TRUE OR is_midterm_day IS TRUE OR is_eot_day IS TRUE)
+                  AND {cond}
                 ORDER BY term_code, career_code;
                 """,
                 [target_date],
             ).fetchall()
         else:
             hits = con.execute(
-                """
-                SELECT career_code, term_code, is_census_day, is_midterm_day, is_eot_day,
-                       CAST(calendar_date AS VARCHAR) AS milestone_date
-                FROM main_gold.dim_academic_calendar
+                f"""
+                SELECT {cols}
+                FROM {tbl_name}
                 WHERE calendar_date = CURRENT_DATE
-                  AND (is_census_day IS TRUE OR is_midterm_day IS TRUE OR is_eot_day IS TRUE)
+                  AND {cond}
                 ORDER BY term_code, career_code;
                 """
             ).fetchall()
@@ -389,35 +405,89 @@ def evaluate_calendar_milestones(
         con.close()
 
     if not hits:
-        return SkipReason("No career census, midterm, or EOT milestone scheduled for today.")
+        return SkipReason("No career census, midterm, EOT, or R2T4 60% milestone scheduled for today.")
 
-    grouped: dict[tuple[str, str, str], list[str]] = {}
-    for career_code, term_code, is_census, is_midterm, is_eot, m_date in hits:
-        for flag, m_type in ((is_census, "census"), (is_midterm, "midterm"), (is_eot, "eot")):
+    grouped: dict[tuple[str, str, str], tuple[list[str], bool]] = {}
+    for career_code, term_code, is_census, is_midterm, is_eot, is_r2t4, is_brk, m_date in hits:
+        for flag, m_type in (
+            (is_census, "census"),
+            (is_midterm, "midterm"),
+            (is_eot, "eot"),
+            (is_r2t4, "r2t4_60pct"),
+        ):
             if flag:
-                grouped.setdefault((m_type, str(term_code), str(m_date)), []).append(str(career_code))
+                bucket, _brk_flag = grouped.setdefault((m_type, str(term_code), str(m_date)), ([], False))
+                bucket.append(str(career_code))
+                if is_brk:
+                    grouped[(m_type, str(term_code), str(m_date))] = (bucket, True)
 
     requests_out: list[RunRequest] = []
-    for (m_type, term_code, m_date), careers in sorted(grouped.items()):
+    for (m_type, term_code, m_date), (careers, is_brk) in sorted(grouped.items()):
         careers_csv = ",".join(sorted(set(careers)))
         requests_out.append(
             RunRequest(
                 run_key=f"milestone:{m_type}:{term_code}:{m_date}",
                 tags={
                     "eduoss/milestone": m_type,
-                    "eduoss/snapshot_type": m_type,
+                    "eduoss/snapshot_type": "eot" if m_type == "r2t4_60pct" else m_type,
                     "eduoss/term_code": term_code,
                     "eduoss/careers": careers_csv,
                     "eduoss/milestone_date": m_date,
+                    "eduoss/campus_break": "true" if is_brk else "false",
                 },
             )
         )
     return requests_out
 
 
+def evaluate_statutory_deadline_alerts(
+    duckdb_path: Path,
+    target_date: str | None = None,
+    within_days: int = 7,
+) -> list[dict[str, object]]:
+    """Return statutory filing windows closing within `within_days` of `target_date` (or CURRENT_DATE)."""
+    if not duckdb_path.exists():
+        return []
+    con = duckdb.connect(str(duckdb_path), read_only=True)
+    try:
+        has_ev = con.execute(
+            "SELECT COUNT(*) FROM information_schema.tables "
+            "WHERE table_schema = 'main_gold' AND table_name = 'fct_institutional_planning_events'"
+        ).fetchone()
+        if not has_ev or has_ev[0] == 0:
+            return []
+        ref_expr = "CAST(? AS DATE)" if target_date is not None else "CURRENT_DATE"
+        params = [target_date] if target_date is not None else []
+        rows = con.execute(
+            f"""
+            SELECT event_id, event_name, event_owner, CAST(end_date AS VARCHAR),
+                   (end_date - {ref_expr}) AS days_remaining, accreditation_ref
+            FROM main_gold.fct_institutional_planning_events
+            WHERE event_category = 'STATUTORY_FILING'
+              AND end_date >= {ref_expr}
+              AND (end_date - {ref_expr}) <= ?
+            ORDER BY end_date, event_id;
+            """,
+            [*params, *params, *params, within_days],
+        ).fetchall()
+        return [
+            {
+                "event_id": r[0],
+                "event_name": r[1],
+                "event_owner": r[2],
+                "end_date": r[3],
+                "days_remaining": int(r[4]),
+                "accreditation_ref": r[5],
+            }
+            for r in rows
+        ]
+    finally:
+        con.close()
+
+
 @sensor(job=full_elt_job)
 def academic_calendar_milestone_sensor() -> list[RunRequest] | SkipReason:
-    """Trigger snapshot & reporting builds when today matches a career census/midterm/EOT milestone."""
+    """Trigger snapshot & reporting builds when today matches a career census/midterm/EOT/R2T4 milestone."""
     return evaluate_calendar_milestones(_duckdb_path())
 
 

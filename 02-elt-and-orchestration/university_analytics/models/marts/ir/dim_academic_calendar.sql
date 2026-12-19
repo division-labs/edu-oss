@@ -78,6 +78,12 @@ enriched as (
         {{ eduoss_fiscal_quarter_label('s.calendar_date') }} as fiscal_quarter_label,
         {{ eduoss_planning_cycle_code('s.calendar_date') }} as planning_cycle_code,
         cast(s.calendar_date as DATE) - s.start_date + 1 as term_day_number,
+        (s.end_date - s.start_date) + 1 as term_total_days,
+        round(
+            100.0 * least(greatest(cast(s.calendar_date as DATE) - s.start_date + 1, 0), (s.end_date - s.start_date) + 1)
+            / nullif((s.end_date - s.start_date) + 1, 0),
+            2
+        ) as term_pct_elapsed,
         cast(s.calendar_date as DATE) - s.census_date as days_from_census,
         case
             when cast(s.calendar_date as DATE) < s.start_date then 'PRE_TERM'
@@ -85,9 +91,20 @@ enriched as (
             when cast(s.calendar_date as DATE) <= s.end_date then 'IN_TERM'
             else 'BREAK'
         end as term_phase_code,
+        coalesce(cast(s.calendar_date as DATE) <= s.add_drop_deadline, FALSE) as is_add_drop_window,
         coalesce(cast(s.calendar_date as DATE) = s.census_date, FALSE) as is_census_day,
         coalesce(cast(s.calendar_date as DATE) = s.midterm_date, FALSE) as is_midterm_day,
+        coalesce(
+            (cast(s.calendar_date as DATE) - s.start_date + 1)
+            = cast(ceil(0.60 * ((s.end_date - s.start_date) + 1)) as INTEGER),
+            FALSE
+        ) as is_r2t4_60pct_day,
         coalesce(cast(s.calendar_date as DATE) = s.end_date, FALSE) as is_eot_day,
+        coalesce(
+            {{ eduoss_term_season_name('s.term_code', 't.term_season_code', 's.start_date') }} = 'SUMMER'
+            and {{ eduoss_fiscal_year('s.start_date') }} <> {{ eduoss_fiscal_year('s.end_date') }},
+            FALSE
+        ) as is_summer_fy_crossover,
         {{ eduoss_is_leap_year('s.calendar_date') }} as is_leap_year,
         coalesce(extract(isodow from s.calendar_date) in (6, 7), FALSE) as is_weekend,
         coalesce(

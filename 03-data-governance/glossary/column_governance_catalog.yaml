@@ -3161,3 +3161,63 @@ columns:
     description: Institutional academic calendar system (SEMESTER, QUARTER, TRIMESTER) matching seed_fte_rules.
     glossary_terms:
     - higher_ed_business_glossary.academic_fiscal_calendar
+  term_total_days:
+    description: Total calendar days in the academic term from start_date through end_date.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  term_pct_elapsed:
+    description: Percentage of term duration elapsed (0.00..100.00) used for Title IV R2T4 earned-aid thresholds.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  is_add_drop_window:
+    description: True through the term add/drop deadline.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  tuition_refund_tier:
+    description: Bursar tuition refund schedule tier derived dynamically from FIN_TUITION_REFUND_* seed rules.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  is_withdrawal_deadline:
+    description: True on the seed-configured course withdrawal deadline (ACAD_WITHDRAWAL_WINDOW end_date).
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  is_r2t4_60pct_day:
+    description: True on the Federal Title IV 60% payment-period earned-aid cliff (34 CFR § 668.22).
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  is_summer_fy_crossover:
+    description: True for Summer terms spanning two institutional fiscal years across June 30 / July 1.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  instructional_days_in_term:
+    description: Count of active instructional weekdays in the term from dim_institutional_calendar.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  break_days_in_term:
+    description: Count of weekday campus break or holiday closures during the term.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  calendar_adjusted_utilization_pct:
+    description: Weekly 40h classroom utilization weighted by active instructional weekday share.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  q4_fiscal_close_cash_usd:
+    description: Hard-credit cash received during Fiscal Q4 (year-end giving window via dim_institutional_calendar).
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  summer_melt_count:
+    description: Confirmed FTFT applicants who did not matriculate by official census.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  summer_melt_rate_pct:
+    description: Percentage of confirmed FTFT applicants who melted before official census.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  term_census_date:
+    description: Official UG 10th-day census date from dim_institutional_calendar.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield
+  mean_admit_to_census_days:
+    description: Mean elapsed days from admission offer to official census date.
+    glossary_terms:
+    - higher_ed_business_glossary.admissions_funnel_yield

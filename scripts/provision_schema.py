@@ -163,6 +163,8 @@ class EduossProvisionConfig(BaseModel):
     schema_version: Literal["1.0"] = "1.0"
     mode: Literal["dev", "demo", "sandbox", "production"] = "demo"
     source_mode: Literal["synthetic", "campus"] = "synthetic"
+    calendar_system: Literal["SEMESTER", "QUARTER", "TRIMESTER"] = "SEMESTER"
+    fiscal_year_start_month: int = Field(default=7, ge=1, le=12)
     domain: str = Field(default="localhost", min_length=1)
     tls_mode: str = Field(default="internal", min_length=1)
     ingress_mode: Literal["caddy_internal", "caddy_acme", "tailscale"] = "caddy_internal"
@@ -244,6 +246,8 @@ def provision_to_env_overrides(
         "SOURCE_ERP": active_sis.vendor.lower() if (cfg.source_mode == "campus" and active_sis) else "",
         "INGESTION_TARGET": active_sis.ingestion_target if active_sis else "lakehouse",
         "INGESTION_TIER": str(active_sis.ingestion_tier if active_sis else 3),
+        "EDUOSS_CALENDAR_SYSTEM": cfg.calendar_system,
+        "EDUOSS_FISCAL_YEAR_START_MONTH": str(cfg.fiscal_year_start_month),
         "EDUOSS_DOMAIN": cfg.domain,
         "EDUOSS_SITE_ADDRESS": f"{cfg.domain}:443" if cfg.ingress_mode == "tailscale" else cfg.domain,
         "EDUOSS_TLS_MODE": cfg.tls_mode,

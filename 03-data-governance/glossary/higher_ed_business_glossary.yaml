@@ -166,7 +166,7 @@ glossary:
       ferpa_tier: T1_Non_FERPA
       sensitivity_level: L1_Public
       snapshot_rule: census
-      dbt_models: ["dim_academic_calendar", "dim_institutional_calendar", "fct_institutional_planning_events", "sem_institutional_calendar"]
+      dbt_models: ["dim_academic_calendar", "dim_institutional_calendar", "fct_institutional_planning_events", "sem_institutional_calendar", "mart_ipeds_finance_quarterly"]
       definition: "Gap-free (calendar_date, career_code) spine mapping term_code (YYYY1=Spring, YYYY2=Summer, YYYY3=Fall), Jul-Jun fiscal_year, federal aid_year, planning_cycle_code, and days_from_census."
 
     - id: admissions_funnel_yield

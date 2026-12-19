@@ -361,6 +361,51 @@ def test_calendar_milestone_sensor_yields_run_requests_and_skips(tmp_path: Path)
     skip_res = evaluate_calendar_milestones(db_path, target_date="2026-09-10")
     assert isinstance(skip_res, SkipReason)
 
+    # Also verify dim_institutional_calendar R2T4 60% cliff + break tag + statutory deadline alerts
+    from orchestration.definitions import evaluate_statutory_deadline_alerts
+
+    con2 = duckdb.connect(str(db_path))
+    try:
+        con2.execute(
+            """
+            CREATE TABLE main_gold.dim_institutional_calendar (
+                calendar_date DATE,
+                career_code VARCHAR,
+                term_code VARCHAR,
+                is_census_day BOOLEAN,
+                is_midterm_day BOOLEAN,
+                is_eot_day BOOLEAN,
+                is_r2t4_60pct_day BOOLEAN,
+                is_campus_break_or_closure BOOLEAN
+            );
+            INSERT INTO main_gold.dim_institutional_calendar VALUES
+                ('2026-11-05', 'UG', '20263', FALSE, FALSE, FALSE, TRUE, TRUE);
+            CREATE TABLE main_gold.fct_institutional_planning_events (
+                event_id VARCHAR,
+                event_category VARCHAR,
+                event_name VARCHAR,
+                event_owner VARCHAR,
+                end_date DATE,
+                accreditation_ref VARCHAR
+            );
+            INSERT INTO main_gold.fct_institutional_planning_events VALUES
+                ('STAT_IPEDS_FALL', 'STATUTORY_FILING', 'IPEDS Fall Lock', 'IR_Director', DATE '2026-10-15', 'IPEDS_COMP'),
+                ('STAT_LATER', 'STATUTORY_FILING', 'IPEDS Winter', 'IR_Director', DATE '2027-02-14', 'IPEDS_GR');
+            """
+        )
+    finally:
+        con2.close()
+
+    r2t4_res = evaluate_calendar_milestones(db_path, target_date="2026-11-05")
+    assert isinstance(r2t4_res, list) and len(r2t4_res) == 1
+    assert r2t4_res[0].tags["eduoss/milestone"] == "r2t4_60pct"
+    assert r2t4_res[0].tags["eduoss/campus_break"] == "true"
+
+    alerts = evaluate_statutory_deadline_alerts(db_path, target_date="2026-10-10", within_days=7)
+    assert len(alerts) == 1
+    assert alerts[0]["event_id"] == "STAT_IPEDS_FALL"
+    assert alerts[0]["days_remaining"] == 5
+
 
 def test_eduoss_env_modes_and_synthetic_campus_non_mixing(tmp_path: Path) -> None:
     val_mod = runpy.run_path(str(REPO_ROOT / "scripts" / "validate_env.py"))

@@ -458,6 +458,23 @@
       "title": "Source Mode",
       "type": "string"
     },
+    "calendar_system": {
+      "default": "SEMESTER",
+      "enum": [
+        "SEMESTER",
+        "QUARTER",
+        "TRIMESTER"
+      ],
+      "title": "Calendar System",
+      "type": "string"
+    },
+    "fiscal_year_start_month": {
+      "default": 7,
+      "maximum": 12,
+      "minimum": 1,
+      "title": "Fiscal Year Start Month",
+      "type": "integer"
+    },
     "domain": {
       "default": "localhost",
       "minLength": 1,
