@@ -26,6 +26,7 @@ import os
 import random
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 
 import psycopg2
 from dotenv import load_dotenv
@@ -234,11 +235,46 @@ def clamp(val: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, val))
 
 
+def assert_not_campus_initialized(data_dir: Path) -> None:
+    r"""Abort synthetic seeding if `.campus_initialized` exists to protect real campus records."""
+    marker = data_dir / ".campus_initialized"
+    if marker.exists():
+        raise RuntimeError(
+            f"Refusing to run synthetic SIS loader: campus data marker exists at {marker}. "
+            "Remove only if intentionally resetting a non-campus sandbox."
+        )
+
+
+def write_synthetic_marker(data_dir: Path, scale: str, seed: int) -> Path:
+    r"""Record a local `.synthetic_initialized` marker so production campus cutover cannot mix data."""
+    import json
+
+    data_dir.mkdir(parents=True, exist_ok=True)
+    marker = data_dir / ".synthetic_initialized"
+    marker.write_text(
+        json.dumps(
+            {
+                "initialized_at_utc": datetime.now(UTC).isoformat(),
+                "source_mode": "synthetic",
+                "scale": scale,
+                "seed": seed,
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return marker
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Load deterministic synthetic SIS data.")
     parser.add_argument("--scale", choices=["ci", "full"], default="ci")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
+
+    data_dir = Path(__file__).resolve().parents[2] / "data"
+    assert_not_campus_initialized(data_dir)
 
     rng = random.Random(args.seed)
     fake = Faker()
@@ -1516,6 +1552,7 @@ def main() -> None:
     conn.commit()
     cur.close()
     conn.close()
+    write_synthetic_marker(data_dir, args.scale, args.seed)
     print(
         f"Seeded --scale {args.scale} (seed={args.seed}): "
         f"persons={len(person_rows)}, apps={len(app_rows)}, careers={len(career_rows)}, "
