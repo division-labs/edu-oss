@@ -1,4 +1,4 @@
-FROM ghcr.io/tabularisdb/tabularis@sha256:457b3fb318bb8ba470356f36f51d9b1c94a79edcc9073f8f7a84aae06555300f
+FROM ghcr.io/tabularisdb/tabularis@sha256:1250ce43999474edd993debd015a08f90a741b741cb34902a1209456a3e2b3f8
 
 USER root
 
