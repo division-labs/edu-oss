@@ -1,0 +1,521 @@
+{
+  "$defs": {
+    "BackupStorageConfig": {
+      "description": "Object storage, backup cadence, and GPG encryption retention settings.",
+      "properties": {
+        "cron_expression": {
+          "default": "0 2 * * *",
+          "title": "Cron Expression",
+          "type": "string"
+        },
+        "retention_days": {
+          "default": 14,
+          "maximum": 3650,
+          "minimum": 1,
+          "title": "Retention Days",
+          "type": "integer"
+        },
+        "gpg_passphrase_secret_ref": {
+          "default": "BACKUP_GPG_PASSPHRASE",
+          "title": "Gpg Passphrase Secret Ref",
+          "type": "string"
+        },
+        "s3_endpoint": {
+          "default": "http://minio:9000",
+          "title": "S3 Endpoint",
+          "type": "string"
+        },
+        "bucket_bronze": {
+          "default": "lakehouse-bronze",
+          "title": "Bucket Bronze",
+          "type": "string"
+        },
+        "bucket_silver": {
+          "default": "lakehouse-silver",
+          "title": "Bucket Silver",
+          "type": "string"
+        },
+        "bucket_gold": {
+          "default": "lakehouse-gold",
+          "title": "Bucket Gold",
+          "type": "string"
+        },
+        "bucket_backup": {
+          "default": "lakehouse-backups",
+          "title": "Bucket Backup",
+          "type": "string"
+        }
+      },
+      "title": "BackupStorageConfig",
+      "type": "object"
+    },
+    "CampusEntry": {
+      "description": "Institutional campus entry synchronized to `seed_campuses.csv`.",
+      "properties": {
+        "campus_code": {
+          "pattern": "^[A-Z0-9_]+$",
+          "title": "Campus Code",
+          "type": "string"
+        },
+        "campus_name": {
+          "minLength": 1,
+          "title": "Campus Name",
+          "type": "string"
+        },
+        "institution_code": {
+          "default": "INST_01",
+          "pattern": "^[A-Z0-9_]+$",
+          "title": "Institution Code",
+          "type": "string"
+        },
+        "ipeds_unitid": {
+          "pattern": "^\\d{6}$",
+          "title": "Ipeds Unitid",
+          "type": "string"
+        },
+        "opeid": {
+          "pattern": "^\\d{8}$",
+          "title": "Opeid",
+          "type": "string"
+        },
+        "state_campus_code": {
+          "default": "ST01",
+          "minLength": 1,
+          "title": "State Campus Code",
+          "type": "string"
+        },
+        "is_main_campus": {
+          "default": false,
+          "title": "Is Main Campus",
+          "type": "boolean"
+        },
+        "is_online_campus": {
+          "default": false,
+          "title": "Is Online Campus",
+          "type": "boolean"
+        },
+        "is_active": {
+          "default": true,
+          "title": "Is Active",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "campus_code",
+        "campus_name",
+        "ipeds_unitid",
+        "opeid"
+      ],
+      "title": "CampusEntry",
+      "type": "object"
+    },
+    "IdentityConfig": {
+      "description": "OIDC / SSO identity provider and RBAC group mapping configuration.",
+      "properties": {
+        "issuer_url": {
+          "default": "",
+          "title": "Issuer Url",
+          "type": "string"
+        },
+        "client_id": {
+          "default": "eduoss-portal",
+          "title": "Client Id",
+          "type": "string"
+        },
+        "client_secret_ref": {
+          "default": "OIDC_CLIENT_SECRET",
+          "title": "Client Secret Ref",
+          "type": "string"
+        },
+        "cookie_secret_ref": {
+          "default": "OAUTH2_PROXY_COOKIE_SECRET",
+          "title": "Cookie Secret Ref",
+          "type": "string"
+        },
+        "group_claim": {
+          "default": "groups",
+          "title": "Group Claim",
+          "type": "string"
+        },
+        "role_mappings": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "propertyNames": {
+            "enum": [
+              "admin",
+              "ir_analyst",
+              "provost",
+              "dean_eng"
+            ]
+          },
+          "title": "Role Mappings",
+          "type": "object"
+        }
+      },
+      "title": "IdentityConfig",
+      "type": "object"
+    },
+    "NetworkRoutingConfig": {
+      "description": "Ingress routing style, trusted proxies, custom CA bundle, and outbound proxy settings.",
+      "properties": {
+        "routing_mode": {
+          "default": "path",
+          "enum": [
+            "path",
+            "subdomain"
+          ],
+          "title": "Routing Mode",
+          "type": "string"
+        },
+        "trusted_proxies": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Trusted Proxies",
+          "type": "array"
+        },
+        "custom_ca_bundle_path": {
+          "default": "",
+          "title": "Custom Ca Bundle Path",
+          "type": "string"
+        },
+        "http_proxy": {
+          "default": "",
+          "title": "Http Proxy",
+          "type": "string"
+        },
+        "https_proxy": {
+          "default": "",
+          "title": "Https Proxy",
+          "type": "string"
+        },
+        "no_proxy": {
+          "default": "localhost,127.0.0.1,sis-postgres,minio,openmetadata-server,superset,frappe-frontend",
+          "title": "No Proxy",
+          "type": "string"
+        }
+      },
+      "title": "NetworkRoutingConfig",
+      "type": "object"
+    },
+    "ObservabilityConfig": {
+      "description": "Structured logging, alerting webhook reference, and governance sync strictness.",
+      "properties": {
+        "log_format": {
+          "default": "json",
+          "enum": [
+            "json",
+            "text"
+          ],
+          "title": "Log Format",
+          "type": "string"
+        },
+        "log_level": {
+          "default": "INFO",
+          "enum": [
+            "DEBUG",
+            "INFO",
+            "WARNING",
+            "ERROR"
+          ],
+          "title": "Log Level",
+          "type": "string"
+        },
+        "alert_webhook_secret_ref": {
+          "default": "",
+          "title": "Alert Webhook Secret Ref",
+          "type": "string"
+        },
+        "openmetadata_strict_sync": {
+          "default": false,
+          "title": "Openmetadata Strict Sync",
+          "type": "boolean"
+        }
+      },
+      "title": "ObservabilityConfig",
+      "type": "object"
+    },
+    "RuntimeSizingConfig": {
+      "description": "Hardware & runtime sizing parameters for Docker VM, dlt/DuckDB, and Ollama.",
+      "properties": {
+        "cpu": {
+          "default": 4,
+          "maximum": 128,
+          "minimum": 2,
+          "title": "Cpu",
+          "type": "integer"
+        },
+        "memory_gb": {
+          "default": 12.0,
+          "maximum": 1024.0,
+          "minimum": 2.0,
+          "title": "Memory Gb",
+          "type": "number"
+        },
+        "duckdb_memory_limit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duckdb Memory Limit"
+        },
+        "duckdb_threads": {
+          "default": 2,
+          "maximum": 32,
+          "minimum": 1,
+          "title": "Duckdb Threads",
+          "type": "integer"
+        },
+        "dlt_workers": {
+          "default": 1,
+          "maximum": 8,
+          "minimum": 1,
+          "title": "Dlt Workers",
+          "type": "integer"
+        },
+        "seed_scale": {
+          "default": "full",
+          "enum": [
+            "ci",
+            "full"
+          ],
+          "title": "Seed Scale",
+          "type": "string"
+        },
+        "profiles": {
+          "items": {
+            "enum": [
+              "demo-auth",
+              "admin",
+              "ide",
+              "ml",
+              "gpu"
+            ],
+            "type": "string"
+          },
+          "title": "Profiles",
+          "type": "array"
+        },
+        "pull_policy": {
+          "default": "missing",
+          "enum": [
+            "missing",
+            "always",
+            "never"
+          ],
+          "title": "Pull Policy",
+          "type": "string"
+        },
+        "ollama_host": {
+          "default": "http://host.docker.internal:11434",
+          "title": "Ollama Host",
+          "type": "string"
+        },
+        "ollama_model": {
+          "default": "gemma4:26b",
+          "title": "Ollama Model",
+          "type": "string"
+        }
+      },
+      "title": "RuntimeSizingConfig",
+      "type": "object"
+    },
+    "SystemConnectorSpec": {
+      "description": "Declarative upstream campus system connector entry (references secret names, never plaintext).",
+      "properties": {
+        "system_id": {
+          "pattern": "^[a-z0-9][a-z0-9_-]*$",
+          "title": "System Id",
+          "type": "string"
+        },
+        "system_role": {
+          "enum": [
+            "sis_erp",
+            "lms",
+            "crm",
+            "aid",
+            "clearinghouse",
+            "finance_gl",
+            "advancement"
+          ],
+          "title": "System Role",
+          "type": "string"
+        },
+        "vendor": {
+          "minLength": 1,
+          "title": "Vendor",
+          "type": "string"
+        },
+        "ingestion_target": {
+          "default": "lakehouse",
+          "enum": [
+            "lakehouse",
+            "postgres_ods"
+          ],
+          "title": "Ingestion Target",
+          "type": "string"
+        },
+        "ingestion_tier": {
+          "default": 3,
+          "enum": [
+            1,
+            2,
+            3
+          ],
+          "title": "Ingestion Tier",
+          "type": "integer"
+        },
+        "host_or_url": {
+          "default": "",
+          "title": "Host Or Url",
+          "type": "string"
+        },
+        "auth_mode": {
+          "default": "env_secret",
+          "enum": [
+            "none",
+            "env_secret",
+            "docker_secret_file",
+            "oauth2_client_credentials",
+            "sftp_key"
+          ],
+          "title": "Auth Mode",
+          "type": "string"
+        },
+        "secret_ref": {
+          "default": "",
+          "title": "Secret Ref",
+          "type": "string"
+        },
+        "blackout_windows": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Blackout Windows",
+          "type": "array"
+        },
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "system_id",
+        "system_role",
+        "vendor"
+      ],
+      "title": "SystemConnectorSpec",
+      "type": "object"
+    }
+  },
+  "description": "Top-level declarative provisioning manifest (`eduoss.provision.json`).",
+  "properties": {
+    "$schema": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "$Schema"
+    },
+    "schema_version": {
+      "const": "1.0",
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "mode": {
+      "default": "demo",
+      "enum": [
+        "dev",
+        "demo",
+        "sandbox",
+        "production"
+      ],
+      "title": "Mode",
+      "type": "string"
+    },
+    "source_mode": {
+      "default": "synthetic",
+      "enum": [
+        "synthetic",
+        "campus"
+      ],
+      "title": "Source Mode",
+      "type": "string"
+    },
+    "domain": {
+      "default": "localhost",
+      "minLength": 1,
+      "title": "Domain",
+      "type": "string"
+    },
+    "tls_mode": {
+      "default": "internal",
+      "minLength": 1,
+      "title": "Tls Mode",
+      "type": "string"
+    },
+    "ingress_mode": {
+      "default": "caddy_internal",
+      "enum": [
+        "caddy_internal",
+        "caddy_acme",
+        "tailscale"
+      ],
+      "title": "Ingress Mode",
+      "type": "string"
+    },
+    "acme_email": {
+      "default": "admin@eduoss.local",
+      "title": "Acme Email",
+      "type": "string"
+    },
+    "runtime": {
+      "$ref": "#/$defs/RuntimeSizingConfig"
+    },
+    "identity": {
+      "$ref": "#/$defs/IdentityConfig"
+    },
+    "backup": {
+      "$ref": "#/$defs/BackupStorageConfig"
+    },
+    "network": {
+      "$ref": "#/$defs/NetworkRoutingConfig"
+    },
+    "observability": {
+      "$ref": "#/$defs/ObservabilityConfig"
+    },
+    "campuses": {
+      "items": {
+        "$ref": "#/$defs/CampusEntry"
+      },
+      "title": "Campuses",
+      "type": "array"
+    },
+    "systems": {
+      "items": {
+        "$ref": "#/$defs/SystemConnectorSpec"
+      },
+      "title": "Systems",
+      "type": "array"
+    }
+  },
+  "title": "EduossProvisionConfig",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

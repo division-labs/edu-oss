@@ -1,0 +1,124 @@
+{
+  "$schema": "./schemas/eduoss.provision.schema.json",
+  "schema_version": "1.0",
+  "mode": "sandbox",
+  "source_mode": "campus",
+  "domain": "ir-sandbox.university.edu",
+  "tls_mode": "ir-ops@university.edu",
+  "ingress_mode": "caddy_acme",
+  "acme_email": "ir-ops@university.edu",
+  "runtime": {
+    "cpu": 8,
+    "memory_gb": 32.0,
+    "duckdb_memory_limit": "4GB",
+    "duckdb_threads": 4,
+    "dlt_workers": 2,
+    "seed_scale": "full",
+    "profiles": ["admin", "ide", "ml"],
+    "pull_policy": "always",
+    "ollama_host": "http://host.docker.internal:11434",
+    "ollama_model": "gemma4:26b"
+  },
+  "identity": {
+    "issuer_url": "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/v2.0",
+    "client_id": "eduoss-portal",
+    "client_secret_ref": "OIDC_CLIENT_SECRET",
+    "cookie_secret_ref": "OAUTH2_PROXY_COOKIE_SECRET",
+    "group_claim": "groups",
+    "role_mappings": {
+      "admin": ["IR-Platform-Admins"],
+      "ir_analyst": ["IR-Analysts"],
+      "provost": ["Executive-Provost"],
+      "dean_eng": ["College-Engineering-Deans"]
+    }
+  },
+  "backup": {
+    "cron_expression": "0 2 * * *",
+    "retention_days": 30,
+    "gpg_passphrase_secret_ref": "BACKUP_GPG_PASSPHRASE",
+    "s3_endpoint": "http://minio:9000"
+  },
+  "network": {
+    "routing_mode": "path"
+  },
+  "observability": {
+    "log_format": "json",
+    "log_level": "INFO",
+    "alert_webhook_secret_ref": "ALERT_WEBHOOK_URL",
+    "openmetadata_strict_sync": true
+  },
+  "campuses": [
+    {
+      "campus_code": "MAIN",
+      "campus_name": "Main Campus",
+      "institution_code": "UNIV_01",
+      "ipeds_unitid": "204796",
+      "opeid": "00309000",
+      "state_campus_code": "OH01",
+      "is_main_campus": true,
+      "is_online_campus": false,
+      "is_active": true
+    },
+    {
+      "campus_code": "ONLINE",
+      "campus_name": "University Online",
+      "institution_code": "UNIV_01",
+      "ipeds_unitid": "204796",
+      "opeid": "00309001",
+      "state_campus_code": "OHON",
+      "is_main_campus": false,
+      "is_online_campus": true,
+      "is_active": true
+    }
+  ],
+  "systems": [
+    {
+      "system_id": "banner-sis",
+      "system_role": "sis_erp",
+      "vendor": "banner",
+      "ingestion_target": "postgres_ods",
+      "ingestion_tier": 3,
+      "host_or_url": "banner-ods.university.edu:1521",
+      "auth_mode": "docker_secret_file",
+      "secret_ref": "/run/secrets/banner_db_password",
+      "blackout_windows": ["08:00-18:00"],
+      "enabled": true
+    },
+    {
+      "system_id": "canvas-lms",
+      "system_role": "lms",
+      "vendor": "canvas",
+      "ingestion_target": "lakehouse",
+      "ingestion_tier": 2,
+      "host_or_url": "https://university.instructure.com/api/v1",
+      "auth_mode": "env_secret",
+      "secret_ref": "CANVAS_API_TOKEN",
+      "blackout_windows": [],
+      "enabled": true
+    },
+    {
+      "system_id": "slate-crm",
+      "system_role": "crm",
+      "vendor": "slate",
+      "ingestion_target": "lakehouse",
+      "ingestion_tier": 3,
+      "host_or_url": "https://apply.university.edu/manage/query",
+      "auth_mode": "env_secret",
+      "secret_ref": "SLATE_QUERY_SECRET",
+      "blackout_windows": [],
+      "enabled": true
+    },
+    {
+      "system_id": "nsc-st3",
+      "system_role": "clearinghouse",
+      "vendor": "nsc",
+      "ingestion_target": "lakehouse",
+      "ingestion_tier": 2,
+      "host_or_url": "sftp.studentclearinghouse.org",
+      "auth_mode": "sftp_key",
+      "secret_ref": "NSC_SFTP_KEY_PATH",
+      "blackout_windows": [],
+      "enabled": true
+    }
+  ]
+}

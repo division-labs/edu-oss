@@ -16,8 +16,9 @@ quickstart-full: ## One-command full stack (+ OpenMetadata, Superset, Frappe Hel
 	./scripts/quickstart.sh --full
 
 DEMO_SCALE ?= full
+PROVISION_CONFIG ?=
 demo-up: ## One-command turnkey Portal stack (Caddy HTTPS + Dex OIDC + all consoles + Tabularis)
-	@$(VENV_BIN)/python scripts/demo_stack.py up --scale $(DEMO_SCALE)
+	@$(VENV_BIN)/python scripts/demo_stack.py up --scale $(DEMO_SCALE) $(if $(PROVISION_CONFIG),--config $(PROVISION_CONFIG),)
 
 demo-down: ## Tear down turnkey Portal containers/networks (preserves volumes)
 	@$(VENV_BIN)/python scripts/demo_stack.py down
@@ -87,8 +88,9 @@ reset: ## Factory reset: stop all services, delete Compose volumes, DuckDB data/
 minio-init: ## Create lakehouse-bronze, lakehouse-silver, lakehouse-gold, and lakehouse-backups (versioned) in MinIO
 	$(VENV_BIN)/python -c 'import os; from dotenv import load_dotenv; from minio import Minio; from minio.versioningconfig import VersioningConfig, ENABLED; load_dotenv(); c = Minio(os.getenv("MINIO_ENDPOINT", "http://localhost:9000").replace("http://", "").replace("https://", ""), access_key=os.getenv("MINIO_ROOT_USER", "minioadmin"), secret_key=os.getenv("MINIO_ROOT_PASSWORD", "change_me_local_minio"), secure=False); [c.make_bucket(b) for b in [os.getenv("MINIO_BUCKET_BRONZE", "lakehouse-bronze"), os.getenv("MINIO_BUCKET_SILVER", "lakehouse-silver"), os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold"), os.getenv("MINIO_BUCKET_BACKUP", "lakehouse-backups")] if not c.bucket_exists(b)]; c.set_bucket_versioning(os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold"), VersioningConfig(ENABLED)); c.set_bucket_versioning(os.getenv("MINIO_BUCKET_BACKUP", "lakehouse-backups"), VersioningConfig(ENABLED))'
 
+CONFIG ?=
 init-campus: ## Interactive/CLI Progressive Tier 1-3 campus onboarding & seed crosswalk wizard
-	$(VENV_BIN)/python scripts/init_campus.py
+	$(VENV_BIN)/python scripts/init_campus.py $(if $(CONFIG),--config $(CONFIG),)
 
 purge-synthetic: ## Clean-wipe synthetic SIS/DuckDB/MinIO/demo tickets & stamp .campus_initialized
 	$(VENV_BIN)/python scripts/init_campus.py --purge-synthetic

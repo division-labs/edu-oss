@@ -1,0 +1,103 @@
+{
+  "$schema": "./schemas/eduoss.provision.schema.json",
+  "schema_version": "1.0",
+  "mode": "demo",
+  "source_mode": "synthetic",
+  "domain": "localhost",
+  "tls_mode": "internal",
+  "ingress_mode": "caddy_internal",
+  "acme_email": "admin@eduoss.local",
+  "runtime": {
+    "cpu": 4,
+    "memory_gb": 12.0,
+    "duckdb_memory_limit": "1500MB",
+    "duckdb_threads": 2,
+    "dlt_workers": 1,
+    "seed_scale": "full",
+    "profiles": ["demo-auth", "admin", "ide", "ml"],
+    "pull_policy": "missing",
+    "ollama_host": "http://host.docker.internal:11434",
+    "ollama_model": "gemma4:26b"
+  },
+  "identity": {
+    "issuer_url": "https://localhost/dex",
+    "client_id": "eduoss-portal",
+    "client_secret_ref": "OIDC_CLIENT_SECRET",
+    "cookie_secret_ref": "OAUTH2_PROXY_COOKIE_SECRET",
+    "group_claim": "groups"
+  },
+  "backup": {
+    "cron_expression": "0 2 * * *",
+    "retention_days": 14,
+    "gpg_passphrase_secret_ref": "BACKUP_GPG_PASSPHRASE",
+    "s3_endpoint": "http://minio:9000"
+  },
+  "network": {
+    "routing_mode": "path"
+  },
+  "observability": {
+    "log_format": "json",
+    "log_level": "INFO",
+    "openmetadata_strict_sync": false
+  },
+  "campuses": [
+    {
+      "campus_code": "CAMP_01",
+      "campus_name": "Primary Campus",
+      "institution_code": "INST_01",
+      "ipeds_unitid": "100001",
+      "opeid": "00100100",
+      "state_campus_code": "ST01",
+      "is_main_campus": true,
+      "is_online_campus": false,
+      "is_active": true
+    },
+    {
+      "campus_code": "CAMP_02",
+      "campus_name": "Regional Campus A",
+      "institution_code": "INST_01",
+      "ipeds_unitid": "100001",
+      "opeid": "00100101",
+      "state_campus_code": "ST02",
+      "is_main_campus": false,
+      "is_online_campus": false,
+      "is_active": true
+    },
+    {
+      "campus_code": "CAMP_03",
+      "campus_name": "Regional Campus B",
+      "institution_code": "INST_01",
+      "ipeds_unitid": "100001",
+      "opeid": "00100102",
+      "state_campus_code": "ST03",
+      "is_main_campus": false,
+      "is_online_campus": false,
+      "is_active": true
+    },
+    {
+      "campus_code": "CAMP_ONL",
+      "campus_name": "Online Campus",
+      "institution_code": "INST_01",
+      "ipeds_unitid": "100001",
+      "opeid": "00100103",
+      "state_campus_code": "ST04",
+      "is_main_campus": false,
+      "is_online_campus": true,
+      "is_active": true
+    }
+  ],
+  "systems": [
+    {
+      "system_id": "synthetic-sis",
+      "system_role": "sis_erp",
+      "vendor": "synthetic",
+      "ingestion_target": "lakehouse",
+      "ingestion_tier": 3,
+      "host_or_url": "sis-postgres:5432",
+      "auth_mode": "env_secret",
+      "secret_ref": "SIS_POSTGRES_PASSWORD",
+      "blackout_windows": [],
+      "enabled": true
+    }
+  ]
+}
