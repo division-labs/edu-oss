@@ -8,12 +8,14 @@ References:
 
 from __future__ import annotations
 
+import gc
 import os
 from collections.abc import Iterator
 from pathlib import Path
 
 import dlt
 import psycopg2
+from dlt.destinations.impl.duckdb.configuration import DuckDbCredentials
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -130,17 +132,19 @@ TABLE_COLUMN_HINTS: dict[str, dict[str, dict[str, str]]] = {
 def extract_table(table_name: str) -> Iterator[list[dict[str, object]]]:
     import sys
 
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+    scripts_dir = str(Path(__file__).resolve().parents[2] / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
     from runtime_secrets import get_pg_connect_kwargs
 
     conn = psycopg2.connect(**get_pg_connect_kwargs())
     try:
         with conn.cursor(name=f"cur_{table_name}") as cur:
-            cur.itersize = 10_000
+            cur.itersize = 5_000
             cur.execute(f"SELECT * FROM {table_name};")
             cols: list[str] | None = None
             while True:
-                batch = cur.fetchmany(10_000)
+                batch = cur.fetchmany(5_000)
                 if not batch:
                     break
                 if cols is None:
@@ -151,26 +155,47 @@ def extract_table(table_name: str) -> Iterator[list[dict[str, object]]]:
 
 
 def run_sis_bronze() -> None:
+    os.environ.setdefault("EXTRACT__WORKERS", "1")
+    os.environ.setdefault("NORMALIZE__WORKERS", "1")
+    os.environ.setdefault("LOAD__WORKERS", "1")
+    os.environ.setdefault("DATA_WRITER__BUFFER_MAX_ITEMS", "2000")
+    os.environ.setdefault("DATA_WRITER__FILE_MAX_ITEMS", "25000")
+
     duckdb_path = Path(os.getenv("DUCKDB_PATH", "./data/university_lakehouse.duckdb"))
     duckdb_path.parent.mkdir(parents=True, exist_ok=True)
+    mem_limit = os.getenv("EDUOSS_DUCKDB_MEM_LIMIT", "1500MB")
 
     pipeline = dlt.pipeline(
         pipeline_name="sis_oltp_to_bronze",
-        destination=dlt.destinations.duckdb(str(duckdb_path)),
+        destination=dlt.destinations.duckdb(
+            DuckDbCredentials(
+                str(duckdb_path),
+                global_config={"memory_limit": mem_limit, "threads": 2},
+            )
+        ),
         dataset_name="raw_sis",
     )
 
-    resources = [
-        dlt.resource(
-            extract_table(tbl),
-            name=tbl,
-            write_disposition="replace",
-            columns=TABLE_COLUMN_HINTS.get(tbl),
-        )
-        for tbl in SIS_TABLES
+    ref_tables = [t for t in SIS_TABLES if t.startswith(("ref_", "xw_"))]
+    data_tables = [t for t in SIS_TABLES if t not in ref_tables]
+    batches: list[list[str]] = [ref_tables[i : i + 9] for i in range(0, len(ref_tables), 9)] + [
+        [t] for t in data_tables
     ]
-    info = pipeline.run(resources)
-    print(f"SIS Bronze load complete -> {duckdb_path}: {info}")
+
+    last_info = None
+    for batch_tables in batches:
+        resources = [
+            dlt.resource(
+                extract_table(tbl),
+                name=tbl,
+                write_disposition="replace",
+                columns=TABLE_COLUMN_HINTS.get(tbl),
+            )
+            for tbl in batch_tables
+        ]
+        last_info = pipeline.run(resources, loader_file_format="parquet")
+        gc.collect()
+    print(f"SIS Bronze load complete ({len(SIS_TABLES)} tables) -> {duckdb_path}: {last_info}")
 
 
 if __name__ == "__main__":
