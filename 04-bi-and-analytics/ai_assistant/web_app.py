@@ -923,7 +923,7 @@ def render_portal_html(
         f"""<a class="card{' card-opt' if is_opt else ''}" href="{html.escape(href)}">
           <div class="card-top">
             <span class="card-title">{html.escape(title)}</span>
-            <span class="badge">{html.escape(tag)}</span>
+            <span class="badge{' badge-opt' if is_opt else ''}">{html.escape(tag)}</span>
           </div>
           <p class="card-desc">{html.escape(desc)}</p>
         </a>"""
@@ -941,68 +941,206 @@ def render_portal_html(
         p_cards = "\n".join(
             f"""<div class="persona-card">
               <div class="persona-name">{html.escape(name)}</div>
-              <div class="persona-creds"><code>{html.escape(email)}</code> &middot; pw: <code>{html.escape(pw)}</code></div>
+              <div class="persona-creds"><code>{html.escape(email)}</code><span>pw: <code>{html.escape(pw)}</code></span></div>
               <div class="persona-scope">{html.escape(scope)}</div>
             </div>"""
             for name, email, pw, scope in personas
         )
         personas_section = f"""
         <section class="section">
-          <h2>Demo OIDC Personas (<code>--profile demo-auth</code>)</h2>
-          <p class="sub">Sign out and re-authenticate via Dex OIDC to verify live Row-Level Security across roles.</p>
+          <div class="sec-kicker">Demo OIDC Personas &bull; --profile demo-auth</div>
+          <h2>Role-Scoped Evaluation Accounts</h2>
+          <p class="sub">Sign out and re-authenticate via embedded Dex OIDC to verify live Row-Level Security across roles.</p>
           <div class="persona-grid">{p_cards}</div>
         </section>"""
 
-    return f"""<!DOCTYPE html>
+    return f"""<!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>edu-oss Platform Portal</title>
-<style>
-  :root {{ --bg:#0f172a; --card:#1e293b; --border:#334155; --ink:#f8fafc; --muted:#94a3b8; --accent:#38bdf8; --opt:#475569; }}
-  * {{ box-sizing:border-box; }}
-  body {{ margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); line-height:1.5; }}
-  .wrap {{ max-width:1120px; margin:0 auto; padding:2rem 1.25rem 3rem; }}
-  header {{ display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:1rem; padding-bottom:1.25rem; border-bottom:1px solid var(--border); }}
-  h1 {{ margin:0; font-size:1.65rem; letter-spacing:-0.02em; }}
-  .meta {{ display:flex; flex-wrap:wrap; align-items:center; gap:0.5rem; font-size:0.85rem; color:var(--muted); }}
-  .pill {{ background:#1e293b; border:1px solid var(--border); border-radius:999px; padding:0.2rem 0.65rem; color:var(--accent); font-weight:600; }}
-  .btn-out {{ color:var(--ink); text-decoration:none; border:1px solid var(--border); border-radius:6px; padding:0.25rem 0.7rem; font-size:0.82rem; }}
-  .btn-out:hover {{ border-color:var(--accent); color:var(--accent); }}
-  .section {{ margin-top:1.75rem; }}
-  h2 {{ margin:0 0 0.35rem; font-size:1.15rem; }}
-  .sub {{ margin:0 0 1rem; color:var(--muted); font-size:0.9rem; }}
-  .grid {{ display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:0.9rem; }}
-  .card {{ display:block; text-decoration:none; color:inherit; background:var(--card); border:1px solid var(--border); border-radius:10px; padding:1rem 1.1rem; transition:border-color .15s,transform .15s; }}
-  .card:hover {{ border-color:var(--accent); transform:translateY(-2px); }}
-  .card-opt {{ border-style:dashed; border-color:var(--opt); }}
-  .card-top {{ display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.4rem; }}
-  .card-title {{ font-weight:650; font-size:1rem; }}
-  .badge {{ font-size:0.72rem; padding:0.15rem 0.5rem; border-radius:999px; background:#0f172a; border:1px solid var(--border); color:var(--accent); white-space:nowrap; }}
-  .card-desc {{ margin:0; color:var(--muted); font-size:0.86rem; }}
-  .persona-grid {{ display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:0.8rem; }}
-  .persona-card {{ background:var(--card); border:1px solid var(--border); border-radius:8px; padding:0.85rem 1rem; }}
-  .persona-name {{ font-weight:650; margin-bottom:0.25rem; }}
-  .persona-creds {{ font-size:0.8rem; color:var(--accent); margin-bottom:0.35rem; word-break:break-all; }}
-  .persona-scope {{ font-size:0.82rem; color:var(--muted); }}
-</style>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>edu-oss · Platform Portal</title>
+  <style>
+    :root {{
+      --bg: #ffffff;
+      --surface: #f8fafc;
+      --sidebar-bg: #fafafa;
+      --border: #e5e7eb;
+      --border-strong: #cbd5e1;
+      --ink: #0f172a;
+      --text: #1e293b;
+      --muted: #64748b;
+      --accent: #1d4ed8;
+      --accent-soft: #eff6ff;
+      --accent-border: #bfdbfe;
+      --ok: #059669;
+    }}
+    * {{ box-sizing: border-box; }}
+    body {{
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }}
+    .wrap {{ max-width: 1120px; margin: 0 auto; padding: 1.75rem 1.5rem 3rem; }}
+    .masthead {{
+      padding-bottom: 1.15rem;
+      border-bottom: 1.5px solid var(--ink);
+      margin-bottom: 1.5rem;
+    }}
+    .masthead-bar {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      padding-bottom: 0.55rem;
+      margin-bottom: 0.9rem;
+      border-bottom: 1px solid var(--border);
+      font-family: "SF Mono", "Menlo", monospace;
+      font-size: 0.72rem;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }}
+    .org-mark {{ font-weight: 700; color: var(--accent); }}
+    .status-dot {{
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      color: var(--muted);
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+      text-transform: none;
+      letter-spacing: 0;
+      font-size: 0.78rem;
+    }}
+    .status-dot::before {{ content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }}
+    .masthead-main {{
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 1rem;
+    }}
+    h1 {{ margin: 0; font-size: 1.85rem; font-weight: 600; letter-spacing: -0.025em; color: var(--ink); line-height: 1.15; }}
+    .accent-dash {{ width: 28px; height: 2.5px; background: var(--accent); margin: 0.5rem 0; }}
+    .lead {{ margin: 0; color: var(--muted); font-size: 0.9rem; max-width: 600px; }}
+    .controls {{ display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }}
+    .pill {{
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.32rem 0.65rem;
+      font-size: 0.78rem;
+      font-weight: 500;
+      color: var(--ink);
+    }}
+    .pill strong {{ color: var(--muted); font-weight: 600; margin-right: 0.25rem; }}
+    .btn-out {{
+      text-decoration: none;
+      background: #fff;
+      color: var(--ink);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 0.32rem 0.75rem;
+      font-size: 0.78rem;
+      font-weight: 500;
+      transition: background 0.15s, border-color 0.15s;
+    }}
+    .btn-out:hover {{ background: var(--surface); border-color: var(--ink); }}
+    .section {{ margin-top: 1.75rem; }}
+    .sec-kicker {{
+      font-family: "SF Mono", "Menlo", monospace;
+      font-size: 0.7rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 0.15rem;
+    }}
+    h2 {{ margin: 0 0 0.25rem; font-size: 1.15rem; font-weight: 600; letter-spacing: -0.015em; color: var(--ink); }}
+    .sub {{ margin: 0 0 1rem; color: var(--muted); font-size: 0.86rem; }}
+    .grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 0.75rem; }}
+    .card {{
+      display: block;
+      text-decoration: none;
+      color: inherit;
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 0.95rem 1.05rem;
+      transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+    }}
+    .card:hover {{
+      border-color: var(--border-strong);
+      background: var(--surface);
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+    }}
+    .card-opt {{ border-style: dashed; background: var(--sidebar-bg); }}
+    .card-top {{ display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin-bottom: 0.35rem; }}
+    .card-title {{ font-weight: 600; font-size: 0.95rem; color: var(--ink); }}
+    .badge {{
+      font-family: "SF Mono", "Menlo", monospace;
+      font-size: 0.68rem;
+      font-weight: 600;
+      padding: 0.14rem 0.48rem;
+      border-radius: 6px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      color: var(--accent);
+      white-space: nowrap;
+    }}
+    .badge-opt {{
+      background: #fff;
+      border-color: var(--border);
+      color: var(--muted);
+    }}
+    .card-desc {{ margin: 0; color: var(--muted); font-size: 0.83rem; line-height: 1.45; }}
+    .persona-grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(245px, 1fr)); gap: 0.75rem; }}
+    .persona-card {{
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.85rem 1rem;
+    }}
+    .persona-name {{ font-weight: 600; font-size: 0.88rem; color: var(--ink); margin-bottom: 0.25rem; }}
+    .persona-creds {{ display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; font-size: 0.77rem; color: var(--muted); margin-bottom: 0.4rem; }}
+    .persona-creds code {{
+      font-family: "SF Mono", "Menlo", monospace;
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 0.08rem 0.32rem;
+      color: var(--ink);
+      white-space: nowrap;
+    }}
+    .persona-scope {{ font-size: 0.8rem; color: var(--muted); line-height: 1.4; }}
+  </style>
 </head>
 <body>
   <div class="wrap">
-    <header>
-      <div>
-        <h1>edu-oss Platform Portal</h1>
-        <div class="meta">Zero-Trust Higher-Education Data Lakehouse &amp; Institutional Research Stack</div>
+    <header class="masthead">
+      <div class="masthead-bar">
+        <span class="org-mark">division-labs / edu-oss</span>
+        <span class="status-dot">Zero-Trust OIDC Ingress &middot; L1/L2 BI Perimeter</span>
       </div>
-      <div class="meta">
-        <span class="pill">Env: {html.escape(active_env)}</span>
-        <span class="pill">Role: {html.escape(role)}</span>
-        <a class="btn-out" href="/oauth2/sign_out">Sign Out</a>
+      <div class="masthead-main">
+        <div>
+          <h1>edu-oss Platform Portal</h1>
+          <div class="accent-dash"></div>
+          <p class="lead">Higher-Education Dual-Server Data Lakehouse, Governance, Certified BI, Statutory Reporting &amp; Local AI</p>
+        </div>
+        <div class="controls">
+          <span class="pill"><strong>Env</strong>{html.escape(active_env)}</span>
+          <span class="pill"><strong>Role</strong>{html.escape(role)}</span>
+          <a class="btn-out" href="/oauth2/sign_out">Sign out</a>
+        </div>
       </div>
     </header>
     <section class="section">
-      <h2>Platform Consoles</h2>
+      <div class="sec-kicker">Unified Consoles</div>
+      <h2>Platform Services</h2>
       <p class="sub">Single sign-on via Caddy + oauth2-proxy across analytics, governance, ELT, SQL, and service delivery.</p>
       <div class="grid">{cards_html}</div>
     </section>
