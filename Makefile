@@ -4,7 +4,7 @@ PYTHON ?= python3
 VENV_BIN ?= .venv/bin
 EDGE_BIN ?= /Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge
 
-.PHONY: help bootstrap quickstart quickstart-full start start-core prod-up validate-env compliance-audit restore-drill stop down reset eduai dagster phase1-up phase1-down minio-init init-campus bronze-contract-check seed-ci seed-full dbt-build lint test smoke-test live-e2e vscode-setup pdf clean
+.PHONY: help bootstrap quickstart quickstart-full start start-core prod-up validate-env compliance-audit restore-drill stop down reset eduai dagster phase1-up phase1-down minio-init init-campus bronze-contract-check seed-ci seed-full dbt-build reconcile lint test smoke-test live-e2e vscode-setup pdf clean
 
 help: ## Show available edu-oss starter commands
 	@awk 'BEGIN {FS = ":.*##"; printf "\n\033[1medu-oss — Higher-Education Data & Analytics Stack Commands\033[0m\n\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2} END {print ""}' $(MAKEFILE_LIST)
@@ -82,8 +82,11 @@ seed-ci: ## Load deterministic CI-scale SIS dataset (~1,000 students, seed=42)
 seed-full: ## Load full-scale university dataset (~18k Fall headcount / 100k persons / 2M regs)
 	$(VENV_BIN)/python 01-oltp-olap-and-dba/scripts/load_synthetic_sis.py --scale full --seed 42
 
-dbt-build: ## Run unified dbt Core build (models, snapshots, tests) and generate catalog.json
-	cd 02-elt-and-orchestration/university_analytics && ../../$(VENV_BIN)/dbt build && ../../$(VENV_BIN)/dbt docs generate --no-compile
+dbt-build: ## Install dbt packages, run unified dbt Core build, and generate catalog.json
+	cd 02-elt-and-orchestration/university_analytics && ../../$(VENV_BIN)/dbt deps && ../../$(VENV_BIN)/dbt build && ../../$(VENV_BIN)/dbt docs generate --no-compile
+
+reconcile: ## Run dbt-audit-helper parallel-run shadow reconciliation across Gold marts
+	cd 02-elt-and-orchestration/university_analytics && ../../$(VENV_BIN)/dbt deps && ../../$(VENV_BIN)/dbt run-operation compare_all_shadow_marts
 
 lint: ## Lint Python (ruff) and SQL (sqlfluff)
 	$(VENV_BIN)/ruff check .

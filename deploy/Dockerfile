@@ -25,6 +25,7 @@ RUN groupadd --gid 10001 eduoss \
     && useradd --uid 10001 --gid eduoss --create-home --shell /bin/bash eduoss \
     && mkdir -p /app/.dagster /app/data/exports /app/logs \
     && cd /app/02-elt-and-orchestration/university_analytics \
+    && dbt deps \
     && dbt parse --target lint \
     && chmod +x /app/deploy/entrypoint.sh \
     && chown -R eduoss:eduoss /app

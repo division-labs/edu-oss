@@ -67,16 +67,22 @@ jobs:
           docker compose -f 04-bi-and-analytics/superset/docker-compose.superset.yml --profile bi config --quiet
           docker compose -f 05-service-delivery-and-pm/ticketing/docker-compose.itsm.yml --profile itsm config --quiet
 
+      - name: Install dbt packages (dbt-labs/audit_helper)
+        run: |
+          cd 02-elt-and-orchestration/university_analytics
+          uv run dbt deps
+
       - name: Run Ruff & SQLFluff lint
         run: |
           uv run ruff check .
           uv run sqlfluff lint 02-elt-and-orchestration/university_analytics/models
           uv run sqlfluff lint --templater jinja 02-elt-and-orchestration/university_analytics/models/adapters
 
-      - name: Run dbt build (models, snapshots, schema & singular tests)
+      - name: Run dbt build & audit_helper shadow reconciliation
         run: |
           cd 02-elt-and-orchestration/university_analytics
           uv run dbt build
+          uv run dbt run-operation compare_census_totals
 
       - name: Run full pytest suite (RLS isolation + Phases 3-6 guardrails)
         run: uv run pytest
