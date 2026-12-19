@@ -5,11 +5,13 @@ from __future__ import annotations
 import hashlib
 import html
 import json
+import logging
 import os
 import queue
 import re
 import runpy
 import signal
+import sys
 import threading
 import time
 import uuid
@@ -38,6 +40,12 @@ def _origin_for_prefixed_url(url: str, path_prefix: str) -> str:
 
 AI_MOD_PATH = Path(__file__).resolve().parent / "eduai_engine.py"
 SUPERSET_MOD_PATH = Path(__file__).resolve().parents[1] / "superset" / "bootstrap_superset.py"
+_SCRIPTS_DIR = str(Path(__file__).resolve().parents[2] / "scripts")
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+from structured_log import get_logger, log_event
+
+LOGGER = get_logger("eduoss.eduai")
 FRAPPE_URL = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
 FRAPPE_PUBLIC_URL = os.getenv("FRAPPE_PUBLIC_URL", FRAPPE_URL).rstrip("/")
 FRAPPE_PUBLIC_ORIGIN = _origin_for_prefixed_url(FRAPPE_PUBLIC_URL, "/helpdesk")
@@ -1335,7 +1343,15 @@ class AssistantHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         clean_path = self.path.split("?", 1)[0]
         if clean_path == "/healthz":
-            self._send_bytes(b'{"status":"ok","service":"eduai"}\n', "application/json")
+            bi_path = Path(__file__).resolve().parents[2] / "data" / "university_lakehouse_bi.duckdb"
+            q = get_job_queue()
+            health_payload = {
+                "status": "ok",
+                "service": "eduai",
+                "bi_db_ready": bi_path.is_file(),
+                "queue_depth": q._queue.qsize(),
+            }
+            self._send_bytes((json.dumps(health_payload) + "\n").encode("utf-8"), "application/json")
             return
         role = self._resolve_role()
         if clean_path in {"/sso/frappe", "/sso/frappe/"}:
@@ -1530,8 +1546,9 @@ def main() -> None:
 
     server_thread = threading.Thread(target=server.serve_forever, daemon=True)
     server_thread.start()
-    print(f"edu-oss Self-Service IR Assistant running at http://{host}:{port}", flush=True)
+    log_event(LOGGER, logging.INFO, "EduAI HTTP server started", host=host, port=port, env=EDUOSS_ENV)
     stop_event.wait()
+    log_event(LOGGER, logging.INFO, "EduAI HTTP server shutting down", host=host, port=port)
     server.shutdown()
     server.server_close()
     job_queue.shutdown()

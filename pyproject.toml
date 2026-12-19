@@ -33,6 +33,7 @@ phase5 = [
 dev = [
   "ruff>=0.6",
   "pyright>=1.1.390",
+  "playwright>=1.49",
   "sqlfluff>=3.1",
   "sqlfluff-templater-dbt>=3.1",
   "pytest>=8.0",
@@ -41,6 +42,9 @@ campus = [
   "oracledb>=2.0",
   "pymssql>=2.2",
   "paramiko>=3.4",
+]
+e2e = [
+  "playwright>=1.49",
 ]
 
 [tool.setuptools]
