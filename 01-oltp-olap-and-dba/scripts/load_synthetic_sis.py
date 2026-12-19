@@ -123,7 +123,13 @@ ROOMS = [
     ("HALL_BUS-220", "HALL_BUS", "220", "SEMINAR", 28, 680, True, True),
     ("HALL_HLT-115", "HALL_HLT", "115", "LAB", 32, 1350, True, False),
     ("HALL_REG2-101", "HALL_REG2", "101", "LECTURE", 45, 920, True, True),
+    ("HALL_REG2-102", "HALL_REG2", "102", "LECTURE", 38, 780, True, True),
+    ("HALL_REG2-104", "HALL_REG2", "104", "SEMINAR", 26, 620, True, True),
+    ("HALL_REG2-201", "HALL_REG2", "201", "LAB", 32, 1150, True, False),
     ("HALL_REG3-101", "HALL_REG3", "101", "LECTURE", 42, 880, True, True),
+    ("HALL_REG3-102", "HALL_REG3", "102", "LECTURE", 36, 760, True, True),
+    ("HALL_REG3-104", "HALL_REG3", "104", "SEMINAR", 24, 580, False, True),
+    ("HALL_REG3-201", "HALL_REG3", "201", "LAB", 30, 1100, True, False),
 ]
 
 RESIDENCE_HALLS = [
