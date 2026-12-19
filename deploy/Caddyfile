@@ -96,6 +96,22 @@
 		reverse_proxy openmetadata-server:8585
 	}
 
+	# Zensical Data Cookbook (internal :8080) — forward_auth required
+	handle /cookbook {
+		redir /cookbook/ 308
+	}
+	handle_path /cookbook/* {
+		forward_auth oauth2-proxy:4180 {
+			uri /oauth2/auth
+			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups
+			@error status 401
+			handle_response @error {
+				redir * /oauth2/start?rd={http.request.uri}
+			}
+		}
+		reverse_proxy cookbook:8080
+	}
+
 	# WhoDB Web SQL Workbench (internal :8080, WHODB_BASE_PATH=/sql) — forward_auth required
 	handle /sql* {
 		forward_auth oauth2-proxy:4180 {

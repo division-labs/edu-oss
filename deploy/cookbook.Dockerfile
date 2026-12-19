@@ -1,0 +1,40 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /src
+
+RUN pip install --no-cache-dir "zensical>=0.1.7" pyyaml python-dotenv
+
+COPY 01-oltp-olap-and-dba/ 01-oltp-olap-and-dba/
+COPY 02-elt-and-orchestration/ 02-elt-and-orchestration/
+COPY 03-data-governance/ 03-data-governance/
+COPY 04-bi-and-analytics/ 04-bi-and-analytics/
+COPY 05-service-delivery-and-pm/ 05-service-delivery-and-pm/
+COPY 06-federal-reporting-accreditation-plan/ 06-federal-reporting-accreditation-plan/
+COPY 07-executive-strategy-and-tco/ 07-executive-strategy-and-tco/
+
+ARG COOKBOOK_PUBLIC_URL=https://localhost/cookbook
+ARG SUPERSET_PUBLIC_URL=https://localhost/superset
+ARG FRAPPE_PUBLIC_URL=https://localhost/helpdesk
+ARG OPENMETADATA_PUBLIC_URL=https://localhost/governance
+ARG DAGSTER_PUBLIC_URL=https://localhost/dagster
+ARG EDUAI_PUBLIC_URL=https://localhost/eduai
+
+ENV COOKBOOK_PUBLIC_URL=$COOKBOOK_PUBLIC_URL \
+    SUPERSET_PUBLIC_URL=$SUPERSET_PUBLIC_URL \
+    FRAPPE_PUBLIC_URL=$FRAPPE_PUBLIC_URL \
+    OPENMETADATA_PUBLIC_URL=$OPENMETADATA_PUBLIC_URL \
+    DAGSTER_PUBLIC_URL=$DAGSTER_PUBLIC_URL \
+    EDUAI_PUBLIC_URL=$EDUAI_PUBLIC_URL
+
+RUN python 05-service-delivery-and-pm/ticketing/build_cookbook.py
+
+FROM nginxinc/nginx-unprivileged:1.27-alpine
+
+COPY --from=0 /src/data/cookbook/site /usr/share/nginx/html
+
+USER 101:101
+
+EXPOSE 8080

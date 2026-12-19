@@ -15,6 +15,10 @@ from dotenv import load_dotenv
 load_dotenv()
 
 SUPERSET_URL = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
+SUPERSET_PUBLIC_URL = os.getenv("SUPERSET_PUBLIC_URL", SUPERSET_URL).rstrip("/")
+FRAPPE_PUBLIC_URL = os.getenv("FRAPPE_PUBLIC_URL", os.getenv("FRAPPE_URL", "http://127.0.0.1:8089")).rstrip("/")
+OPENMETADATA_PUBLIC_URL = os.getenv("OPENMETADATA_PUBLIC_URL", os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585")).rstrip("/")
+COOKBOOK_PUBLIC_URL = os.getenv("COOKBOOK_PUBLIC_URL", os.getenv("COOKBOOK_URL", "http://127.0.0.1:3080")).rstrip("/")
 SUPERSET_USER = os.getenv("SUPERSET_USER", "admin")
 SUPERSET_PASSWORD = os.getenv("SUPERSET_PASSWORD", "admin")
 
@@ -1049,7 +1053,7 @@ def main() -> None:
                 "WHERE snapshot_type = 'census'\n"
                 "ORDER BY term_code DESC, student_campus_code;"
             ),
-            "Governed semantic query separating headcount_by_student_campus from sch_by_class_campus (snapshot_type='census'). Dashboard: http://127.0.0.1:8088/superset/dashboard/eduoss-executive-command-center/ | Glossary & Lineage: http://127.0.0.1:8585/ | KB: http://127.0.0.1:8089/helpdesk/kb",
+            f"Governed semantic query separating headcount_by_student_campus from sch_by_class_campus (snapshot_type='census'). Dashboard: {SUPERSET_PUBLIC_URL}/superset/dashboard/eduoss-executive-command-center/ | Glossary & Lineage: {OPENMETADATA_PUBLIC_URL}/ | KB: {FRAPPE_PUBLIC_URL}/helpdesk/kb",
         ),
         (
             "Fall-to-Fall FTFT Retention (FERPA Suppressed)",
@@ -1065,7 +1069,7 @@ def main() -> None:
                 "FROM main_gold.mart_ipeds_retention\n"
                 "ORDER BY cohort_term_code DESC, entry_college_code;"
             ),
-            "Disaggregated FTFT retention by college and entering Pell status with FERPA n < 10 suppression. Dashboard Tab 2: http://127.0.0.1:8088/superset/dashboard/eduoss-executive-command-center/ | OpenMetadata: http://127.0.0.1:8585/",
+            f"Disaggregated FTFT retention by college and entering Pell status with FERPA n < 10 suppression. Dashboard Tab 2: {SUPERSET_PUBLIC_URL}/superset/dashboard/eduoss-executive-command-center/ | OpenMetadata: {OPENMETADATA_PUBLIC_URL}/",
         ),
         (
             "Gateway & Developmental Course DFW Bottlenecks",
@@ -1082,7 +1086,7 @@ def main() -> None:
                 "WHERE is_gateway_course IS TRUE OR is_developmental IS TRUE\n"
                 "ORDER BY dfw_rate_pct DESC, enrollment_n DESC;"
             ),
-            "Primary-component census enrollment and DFW rate using effective_final_grade. Dashboard Tab 3: http://127.0.0.1:8088/superset/dashboard/eduoss-executive-command-center/ | OpenMetadata: http://127.0.0.1:8585/",
+            f"Primary-component census enrollment and DFW rate using effective_final_grade. Dashboard Tab 3: {SUPERSET_PUBLIC_URL}/superset/dashboard/eduoss-executive-command-center/ | OpenMetadata: {OPENMETADATA_PUBLIC_URL}/",
         ),
         (
             "Net Tuition Revenue (Unfunded Discount vs Endowed Aid)",
@@ -1098,7 +1102,7 @@ def main() -> None:
                 "FROM main_gold.mart_net_tuition_aid\n"
                 "ORDER BY academic_year DESC, student_campus_code;"
             ),
-            "Gross tuition/fees minus UNRESTRICTED_OP discounts, with RESTRICTED_ENDOW aid shown separately. Dashboard Tab 4: http://127.0.0.1:8088/superset/dashboard/eduoss-executive-command-center/ | OpenMetadata: http://127.0.0.1:8585/",
+            f"Gross tuition/fees minus UNRESTRICTED_OP discounts, with RESTRICTED_ENDOW aid shown separately. Dashboard Tab 4: {SUPERSET_PUBLIC_URL}/superset/dashboard/eduoss-executive-command-center/ | OpenMetadata: {OPENMETADATA_PUBLIC_URL}/",
         ),
         (
             "Census Control Totals & Pell Career Audit",
@@ -1116,7 +1120,7 @@ def main() -> None:
                 "WHERE snapshot_type = 'census'\n"
                 "ORDER BY term_code DESC, student_campus_code;"
             ),
-            "Official 10th-day census control totals for reconciliation against IPEDS / state reporting. Frappe KB: http://127.0.0.1:8089/helpdesk/kb | OpenMetadata: http://127.0.0.1:8585/",
+            f"Official 10th-day census control totals for reconciliation against IPEDS / state reporting. Frappe KB: {FRAPPE_PUBLIC_URL}/helpdesk/kb | OpenMetadata: {OPENMETADATA_PUBLIC_URL}/",
         ),
         (
             "IPEDS EF1 Key-Value Statutory Upload",
@@ -1133,7 +1137,7 @@ def main() -> None:
                 "FROM main_gold.mart_ipeds_ef_key_value_upload\n"
                 "ORDER BY term_code DESC, line_code, ipeds_var_name;"
             ),
-            "NCES IPEDS Data Collection System (DCS) EF1 key-value upload strings ready for statutory submission. Zensical Cookbook SOP-01: http://127.0.0.1:3080/runbooks/sop-01-ipeds-fall-enrollment/ | OpenMetadata: http://127.0.0.1:8585/",
+            f"NCES IPEDS Data Collection System (DCS) EF1 key-value upload strings ready for statutory submission. Zensical Cookbook SOP-01: {COOKBOOK_PUBLIC_URL}/runbooks/sop-01-ipeds-fall-enrollment/ | OpenMetadata: {OPENMETADATA_PUBLIC_URL}/",
         ),
     ]
     for sq_label, sq_schema, sq_sql, sq_desc in saved_queries:

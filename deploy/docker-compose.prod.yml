@@ -35,6 +35,7 @@ x-common-env: &common_env
   MINIO_BUCKET_GOLD: ${MINIO_BUCKET_GOLD:-lakehouse-gold}
   MINIO_BUCKET_BACKUP: ${MINIO_BUCKET_BACKUP:-lakehouse-backups}
   OPENMETADATA_HOST: http://openmetadata-server:8585
+  OPENMETADATA_PUBLIC_URL: ${OPENMETADATA_PUBLIC_URL:-https://localhost/governance}
   OPENMETADATA_API_URL: http://openmetadata-server:8585/api/v1
   SUPERSET_URL: http://superset:8088
   SUPERSET_PUBLIC_URL: ${SUPERSET_PUBLIC_URL:-https://localhost/superset}
@@ -45,6 +46,10 @@ x-common-env: &common_env
   FRAPPE_USER: ${FRAPPE_USER:-Administrator}
   FRAPPE_PASSWORD: ${FRAPPE_PASSWORD:-admin}
   DAGSTER_URL: http://dagster-webserver:3000
+  DAGSTER_PUBLIC_URL: ${DAGSTER_PUBLIC_URL:-https://localhost/dagster}
+  COOKBOOK_URL: http://cookbook:8080
+  COOKBOOK_PUBLIC_URL: ${COOKBOOK_PUBLIC_URL:-https://localhost/cookbook}
+  EDUAI_PUBLIC_URL: ${EDUAI_PUBLIC_URL:-https://localhost/eduai}
   OLLAMA_HOST: ${OLLAMA_HOST:-http://host.docker.internal:11434}
   OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma4:26b}
   IR_AI_ROLE: ${IR_AI_ROLE:-provost_user}
@@ -456,6 +461,28 @@ services:
       timeout: 5s
       retries: 10
       start_period: 20s
+    networks:
+      - eduoss_internal
+
+  cookbook:
+    build:
+      context: ..
+      dockerfile: deploy/cookbook.Dockerfile
+      args:
+        COOKBOOK_PUBLIC_URL: ${COOKBOOK_PUBLIC_URL:-https://localhost/cookbook}
+        SUPERSET_PUBLIC_URL: ${SUPERSET_PUBLIC_URL:-https://localhost/superset}
+        FRAPPE_PUBLIC_URL: ${FRAPPE_PUBLIC_URL:-https://localhost/helpdesk}
+        OPENMETADATA_PUBLIC_URL: ${OPENMETADATA_PUBLIC_URL:-https://localhost/governance}
+        DAGSTER_PUBLIC_URL: ${DAGSTER_PUBLIC_URL:-https://localhost/dagster}
+        EDUAI_PUBLIC_URL: ${EDUAI_PUBLIC_URL:-https://localhost/eduai}
+    image: eduoss-cookbook:0.2.0
+    restart: unless-stopped
+    logging: *default_logging
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     networks:
       - eduoss_internal
 
