@@ -1,0 +1,14 @@
+# Ignore transient outputs, checkpoints, and scratch artifacts while keeping starter notebooks/READMEs tracked
+.ipynb_checkpoints/
+__pycache__/
+*.pyc
+*.parquet
+*.duckdb
+*.duckdb.wal
+mlruns/
+mlartifacts/
+scratch/*
+!scratch/.gitkeep
+models/*.ubj
+models/*.json
+!models/.gitkeep

@@ -2,6 +2,17 @@
 
 All notable changes to **edu-oss** are documented in this file.
 
+## [0.4.0-rc.1] — 2026-12-19
+
+### Added & Changed — `M0.4.0` Editable Cookbook, Integrated Planning Calendar, MLflow & XGBoost Workbench
+- **Editable Zensical Cookbook & macOS WYSIWYG (`#120`, PR `#129`, `#130`):** Added live Visual/Split/Markdown editor with `!!!` callouts, `=== "Tab"` round-tripping, RBAC guard, keyboard shortcuts, and Playwright E2E coverage.
+- **Integrated Institutional Planning Calendar (`#121`, PR `#131`, `#132`, `#133`):** Added 4-mode scheduling rule engine (`seed_institutional_planning_events.csv`) with leap-year clamping, floating holidays, `SEMESTER`/`QUARTER`/`TRIMESTER` flexibility, NACUBO/IPEDS ending-year fiscal calendar alignment (`macros/fiscal_calendar.sql`), `34 CFR § 668.22` 60% R2T4 statutory cliff, seed-driven withdrawal/refund tracking, `mart_ipeds_finance_quarterly`, enriched downstream marts, Superset Tab 6, Dagster statutory/milestone sensors, and Frappe survey cooldown guards.
+- **Unified Disk Space, `--profile ml` MLflow & `XGBoost` ML Pipeline (`#123`):**
+  - Added shared persistent `workspace/` + `data/exports/` mounts across `vscodium`, `dagster-*`, and `eduai`, plus versioned `lakehouse-ml-features` and `lakehouse-ml-models` MinIO buckets (`L2` isolated; `L3`/`L4` warehouse remains unmounted in VSCodium) and `ml-pipeline-rw` IAM policy.
+  - Added optional `--profile ml` `mlflow` + `mlflow-db` containers (`deploy/mlflow.Dockerfile`) behind Caddy SSO (`/mlflow/*`, `mlflow.<domain>`) and `ml` extra (`xgboost>=2.1`, `shap`, `scikit-learn`, `mlflow>=2.18,<3.0`, `sqlalchemy>=2.0,<2.1`, `jupyterlab`, `ipykernel`).
+  - Built `04-bi-and-analytics/ml/gateway_dfw_xgboost.py` (`QuantileDMatrix`/Arrow zero-copy, Platt calibration, `TreeSHAP` explainability, Pell demographic-parity fairness audit, and MLflow/MinIO dual logging), `mart_ml_gateway_dfw_risk` Gold mart, Dagster `ml_gateway_dfw_scoring` asset, starter notebook `workspace/notebooks/01_gateway_dfw_xgboost_workbench.ipynb`, and OpenMetadata `eduoss_mlflow` `mlModels` lineage.
+  - Patched VSCodium Reh-Web (`deploy/vscodium/patch_webview.py`) for same-origin webviews, notebooks, and Markdown previews without external CDN/ServiceWorker dependencies, unified `scripts/brand_tokens.py` across Portal, EduAI, Frappe Kanban, and Cookbook, and redesigned the Portal into a single-screen Apple Bento layout with a pinned, zero-jitter **Where Are We Now?** calendar.
+
 ## [0.3.0] — 2026-12-19
 
 ### Added & Changed — `M0.3.0` Turnkey Portal, 4-Role Perimeter & Remote Pilot Box

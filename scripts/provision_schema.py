@@ -122,6 +122,8 @@ class BackupStorageConfig(BaseModel):
     bucket_silver: str = "lakehouse-silver"
     bucket_gold: str = "lakehouse-gold"
     bucket_backup: str = "lakehouse-backups"
+    bucket_ml_features: str = "lakehouse-ml-features"
+    bucket_ml_models: str = "lakehouse-ml-models"
 
     @field_validator("gpg_passphrase_secret_ref")
     @classmethod
@@ -270,6 +272,8 @@ def provision_to_env_overrides(
         "MINIO_BUCKET_SILVER": cfg.backup.bucket_silver,
         "MINIO_BUCKET_GOLD": cfg.backup.bucket_gold,
         "MINIO_BUCKET_BACKUP": cfg.backup.bucket_backup,
+        "MINIO_BUCKET_ML_FEATURES": cfg.backup.bucket_ml_features,
+        "MINIO_BUCKET_ML_MODELS": cfg.backup.bucket_ml_models,
         "EDUOSS_LOG_FORMAT": cfg.observability.log_format,
         "EDUOSS_LOG_LEVEL": cfg.observability.log_level,
         "OM_STRICT_SYNC": "true" if cfg.observability.openmetadata_strict_sync else "false",

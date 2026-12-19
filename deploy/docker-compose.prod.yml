@@ -35,6 +35,10 @@ x-common-env: &common_env
   MINIO_BUCKET_SILVER: ${MINIO_BUCKET_SILVER:-lakehouse-silver}
   MINIO_BUCKET_GOLD: ${MINIO_BUCKET_GOLD:-lakehouse-gold}
   MINIO_BUCKET_BACKUP: ${MINIO_BUCKET_BACKUP:-lakehouse-backups}
+  MINIO_BUCKET_ML_FEATURES: ${MINIO_BUCKET_ML_FEATURES:-lakehouse-ml-features}
+  MINIO_BUCKET_ML_MODELS: ${MINIO_BUCKET_ML_MODELS:-lakehouse-ml-models}
+  MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://mlflow:5000}
+  MLFLOW_PUBLIC_URL: ${MLFLOW_PUBLIC_URL:-https://localhost/mlflow}
   OPENMETADATA_HOST: http://openmetadata-server:8585
   OPENMETADATA_PUBLIC_URL: ${OPENMETADATA_PUBLIC_URL:-https://localhost/governance}
   OPENMETADATA_API_URL: http://openmetadata-server:8585/api/v1
@@ -260,7 +264,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/superset.Dockerfile
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-superset:${EDUOSS_IMAGE_TAG:-0.3.0}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-superset:${EDUOSS_IMAGE_TAG:-0.4.0-rc.1}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     restart: unless-stopped
     logging: *default_logging
@@ -501,7 +505,7 @@ services:
         OPENMETADATA_PUBLIC_URL: ${OPENMETADATA_PUBLIC_URL:-https://localhost/governance}
         DAGSTER_PUBLIC_URL: ${DAGSTER_PUBLIC_URL:-https://localhost/dagster}
         EDUAI_PUBLIC_URL: ${EDUAI_PUBLIC_URL:-https://localhost/eduai}
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-cookbook:${EDUOSS_IMAGE_TAG:-0.3.0}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-cookbook:${EDUOSS_IMAGE_TAG:-0.4.0-rc.1}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     restart: unless-stopped
     logging: *default_logging
@@ -519,7 +523,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.3.0}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.4.0-rc.1}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     restart: unless-stopped
     logging: *default_logging
@@ -539,6 +543,7 @@ services:
       DAGSTER_PATH_PREFIX: ${DAGSTER_PATH_PREFIX:-/dagster}
     volumes:
       - ../data:/app/data:rw
+      - ../workspace:/app/workspace:rw
       - dagster_home:/app/.dagster
       - dbt_target:/app/02-elt-and-orchestration/university_analytics/target
     healthcheck:
@@ -554,7 +559,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.3.0}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.4.0-rc.1}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     restart: unless-stopped
     logging: *default_logging
@@ -573,6 +578,7 @@ services:
       <<: *common_env
     volumes:
       - ../data:/app/data:rw
+      - ../workspace:/app/workspace:rw
       - dagster_home:/app/.dagster
       - dbt_target:/app/02-elt-and-orchestration/university_analytics/target
     healthcheck:
@@ -588,7 +594,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.3.0}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.4.0-rc.1}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     restart: unless-stopped
     logging: *default_logging
@@ -605,6 +611,7 @@ services:
     volumes:
       - ../data:/app/data:ro
       - ../data/exports:/app/data/exports:rw
+      - ../workspace:/app/workspace:rw
       - cookbook_work:/app/data/cookbook:rw
       - cookbook_site:/app/data/cookbook/site:rw
       - ../docs/cookbook:/app/docs/cookbook:rw
@@ -789,7 +796,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/tabularis.Dockerfile
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-tabularis:${EDUOSS_IMAGE_TAG:-0.3.0}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-tabularis:${EDUOSS_IMAGE_TAG:-0.4.0-rc.1}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     profiles: ["admin"]
     restart: unless-stopped
@@ -824,7 +831,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/tabularis.Dockerfile
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-tabularis:${EDUOSS_IMAGE_TAG:-0.3.0}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-tabularis:${EDUOSS_IMAGE_TAG:-0.4.0-rc.1}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     profiles: ["admin"]
     restart: unless-stopped
@@ -853,16 +860,89 @@ services:
     networks:
       - eduoss_internal
 
+  mlflow-db:
+    image: postgres:16-alpine
+    profiles: ["ml"]
+    restart: unless-stopped
+    logging: *default_logging
+    labels:
+      - "docker-volume-backup.stop-during-backup=true"
+    environment:
+      POSTGRES_DB: ${MLFLOW_DB_NAME:-mlflow}
+      POSTGRES_USER: ${MLFLOW_DB_USER:-mlflow}
+      POSTGRES_PASSWORD: ${MLFLOW_DB_PASSWORD:-change_me_mlflow_db}
+    volumes:
+      - mlflow_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${MLFLOW_DB_USER:-mlflow} -d ${MLFLOW_DB_NAME:-mlflow}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - eduoss_internal
+
+  mlflow:
+    build:
+      context: ..
+      dockerfile: deploy/mlflow.Dockerfile
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-mlflow:${EDUOSS_IMAGE_TAG:-0.4.0-rc.1}
+    pull_policy: ${EDUOSS_PULL_POLICY:-missing}
+    profiles: ["ml"]
+    restart: unless-stopped
+    logging: *default_logging
+    depends_on:
+      mlflow-db:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    command:
+      - mlflow
+      - server
+      - --host
+      - 0.0.0.0
+      - --port
+      - "5000"
+      - --workers
+      - "2"
+      - --backend-store-uri
+      - postgresql+psycopg2://${MLFLOW_DB_USER:-mlflow}:${MLFLOW_DB_PASSWORD:-change_me_mlflow_db}@mlflow-db:5432/${MLFLOW_DB_NAME:-mlflow}
+      - --artifacts-destination
+      - s3://${MINIO_BUCKET_ML_MODELS:-lakehouse-ml-models}
+      - --serve-artifacts
+    environment:
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minioadmin}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-change_me_local_minio}
+      AWS_DEFAULT_REGION: us-east-1
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:5000/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - eduoss_internal
+
   vscodium:
     build:
       context: ..
       dockerfile: deploy/vscodium.Dockerfile
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-vscodium:${EDUOSS_IMAGE_TAG:-0.3.0}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-vscodium:${EDUOSS_IMAGE_TAG:-0.4.0-rc.1}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     profiles: ["ide"]
     restart: unless-stopped
     logging: *default_logging
     user: "1000:1000"
+    environment:
+      DUCKDB_PATH: /app/data/university_lakehouse_bi.duckdb
+      MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://mlflow:5000}
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_BUCKET_ML_FEATURES: ${MINIO_BUCKET_ML_FEATURES:-lakehouse-ml-features}
+      MINIO_BUCKET_ML_MODELS: ${MINIO_BUCKET_ML_MODELS:-lakehouse-ml-models}
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minioadmin}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-change_me_local_minio}
+      AWS_DEFAULT_REGION: us-east-1
     command:
       - --host
       - 0.0.0.0
@@ -881,9 +961,11 @@ services:
       - --user-data-dir
       - /home/eduoss/.vscodium-server/data
     volumes:
+      - ../workspace:/home/eduoss/workspace/projects:rw
+      - ../04-bi-and-analytics/ml:/home/eduoss/workspace/ml:rw
       - ../02-elt-and-orchestration/university_analytics:/home/eduoss/workspace/university_analytics:ro
+      - ../data/exports:/app/data/exports:rw
       - ../data/university_lakehouse_bi.duckdb:/app/data/university_lakehouse_bi.duckdb:ro
-      - ./vscodium/settings.json:/home/eduoss/.vscodium-server/data/User/settings.json:ro
       - vscodium_scratch:/home/eduoss/workspace/scratch:rw
       - vscodium_data:/home/eduoss/.vscodium-server
     healthcheck:
@@ -910,6 +992,7 @@ volumes:
   dex_data:
   superset_home:
   superset_db_data:
+  mlflow_db_data:
   dbt_target:
   cookbook_work:
   cookbook_site:

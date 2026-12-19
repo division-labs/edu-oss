@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import runpy
+import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -67,6 +68,11 @@ FRAPPE_PUBLIC_ORIGIN = _origin_for_prefixed_url(FRAPPE_PUBLIC_URL, "/helpdesk")
 SUPERSET_PUBLIC_ORIGIN = _origin_for_prefixed_url(SUPERSET_PUBLIC_URL, "/superset")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.brand_tokens import BRAND_PALETTE, FONT_SANS, KANBAN_STATUS_PILLS
+
 SLA_TO_PRIORITY = {
     "P1_Critical": "Urgent",
     "P2_Urgent": "High",
@@ -887,14 +893,19 @@ class FrappeClient:
         with_navbar_css = (
             ".kanban .kanban-column:not(.add-new-column) { height: calc(100vh - 148px) !important; max-height: calc(100vh - 148px) !important; } "
         )
+        p_urg = KANBAN_STATUS_PILLS["urgent"]
+        p_high = KANBAN_STATUS_PILLS["high"]
+        p_med = KANBAN_STATUS_PILLS["medium"]
+        p_low = KANBAN_STATUS_PILLS["low"]
+        p_neu = KANBAN_STATUS_PILLS["neutral"]
         shared_kanban_css = (
-            ".kanban { padding-top: 10px !important; gap: 12px !important; overflow-x: auto; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', sans-serif !important; -webkit-font-smoothing: antialiased; } "
-            ".kanban .kanban-column:not(.add-new-column) { position: relative !important; display: flex !important; flex-direction: column !important; flex: 1 1 0 !important; min-width: 190px !important; max-width: none !important; margin-right: 0 !important; padding: 11px 10px 8px !important; background: #fafafa !important; border: 1px solid rgba(15, 23, 42, 0.07) !important; border-radius: 14px !important; } "
+            f".kanban {{ padding-top: 10px !important; gap: 12px !important; overflow-x: auto; font-family: {FONT_SANS} !important; -webkit-font-smoothing: antialiased; }} "
+            f".kanban .kanban-column:not(.add-new-column) {{ position: relative !important; display: flex !important; flex-direction: column !important; flex: 1 1 0 !important; min-width: 190px !important; max-width: none !important; margin-right: 0 !important; padding: 11px 10px 8px !important; background: {BRAND_PALETTE['bg']} !important; border: 1px solid {BRAND_PALETTE['border']} !important; border-radius: 14px !important; }} "
             ".kanban .kanban-column.add-new-column, .kanban .kanban-column-header .kanban-actions { display: none !important; } "
             ".kanban .kanban-column-header, .kanban .add-card { flex-shrink: 0 !important; } "
-            ".kanban .kanban-column-title { font-weight: 600 !important; letter-spacing: -0.01em !important; color: #111827 !important; } "
-            ".kanban .add-card { height: 30px !important; min-height: 30px !important; margin-bottom: 8px !important; border-radius: 10px !important; background: rgba(255, 255, 255, 0.78) !important; border: 1px solid rgba(15, 23, 42, 0.07) !important; color: #6b7280 !important; font-size: 12px !important; transition: background 0.15s ease, border-color 0.15s ease; } "
-            ".kanban .add-card:hover { background: #ffffff !important; border-color: rgba(15, 23, 42, 0.14) !important; color: #111827 !important; } "
+            f".kanban .kanban-column-title {{ font-weight: 600 !important; letter-spacing: -0.01em !important; color: {BRAND_PALETTE['ink']} !important; }} "
+            f".kanban .add-card {{ height: 30px !important; min-height: 30px !important; margin-bottom: 8px !important; border-radius: 10px !important; background: rgba(255, 255, 255, 0.78) !important; border: 1px solid {BRAND_PALETTE['border']} !important; color: {BRAND_PALETTE['muted']} !important; font-size: 12px !important; transition: background 0.15s ease, border-color 0.15s ease; }} "
+            f".kanban .add-card:hover {{ background: {BRAND_PALETTE['surface']} !important; border-color: {BRAND_PALETTE['border_strong']} !important; color: {BRAND_PALETTE['ink']} !important; }} "
             ".kanban .kanban-column-title .eduoss-col-count { display: inline-flex; align-items: center; justify-content: center; margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.92); border: 1px solid rgba(15, 23, 42, 0.08); color: #4b5563; font-size: 11px; font-weight: 600; line-height: 1.45; } "
             ".kanban .kanban-cards { flex: 1 1 auto !important; height: auto !important; max-height: none !important; min-height: 0 !important; overflow-y: auto !important; margin-top: 0 !important; margin-bottom: 0 !important; padding-top: 6px !important; padding-bottom: 34px !important; scrollbar-width: none !important; } "
             ".kanban .kanban-cards::-webkit-scrollbar { display: none !important; } "
@@ -904,26 +915,26 @@ class FrappeClient:
             ".eduoss-scroll-btn { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); width: 26px; height: 26px; border-radius: 999px; border: 1px solid rgba(15, 23, 42, 0.12); background: rgba(255, 255, 255, 0.9); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: #4b5563; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08); display: none; align-items: center; justify-content: center; cursor: pointer; z-index: 4; padding: 0; transition: background-color 140ms ease, transform 140ms ease, color 140ms ease; } "
             ".eduoss-scroll-btn:hover { background: #ffffff; color: #111827; transform: translateX(-50%) translateY(1px); } "
             ".kanban .kanban-column[data-scroll-bottom=\"1\"] .eduoss-scroll-btn { display: inline-flex; } "
-            ".kanban-card { overflow: hidden !important; border-radius: 12px !important; border: 1px solid rgba(15, 23, 42, 0.08) !important; background: #ffffff !important; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025) !important; transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease !important; } "
+            f".kanban-card {{ overflow: hidden !important; border-radius: 12px !important; border: 1px solid {BRAND_PALETTE['border']} !important; background: {BRAND_PALETTE['surface']} !important; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025) !important; transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease !important; }} "
             ".kanban-card:not(.add-card):hover { transform: translateY(-1px); border-color: rgba(15, 23, 42, 0.16) !important; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.05) !important; } "
             ".kanban-card-wrapper, .kanban-card-body, .kanban-title-area { min-width: 0 !important; max-width: 100% !important; } "
             ".kanban-title-area { height: auto !important; min-height: 22px !important; margin-bottom: 6px !important; } "
-            ".kanban-title-area a, .kanban-title-area a * { font-size: 12.2px !important; font-weight: 550 !important; color: #111827 !important; white-space: normal !important; overflow: visible !important; text-overflow: clip !important; overflow-wrap: anywhere !important; word-break: break-word !important; line-height: 1.35 !important; display: block !important; } "
+            f".kanban-title-area a, .kanban-title-area a * {{ font-size: 12.2px !important; font-weight: 550 !important; color: {BRAND_PALETTE['ink']} !important; white-space: normal !important; overflow: visible !important; text-overflow: clip !important; overflow-wrap: anywhere !important; word-break: break-word !important; line-height: 1.35 !important; display: block !important; }} "
             ".kanban-card-doc { display: flex !important; flex-wrap: wrap !important; gap: 4px !important; margin-bottom: 8px !important; } "
-            ".kanban-card-doc .text-truncate { display: inline-flex !important; align-items: center !important; gap: 3px !important; width: auto !important; max-width: 100% !important; padding: 1.5px 8px !important; border-radius: 999px !important; background: #f8fafc !important; border: 1px solid rgba(15, 23, 42, 0.08) !important; color: #374151 !important; font-size: 10.5px !important; font-weight: 500 !important; line-height: 1.42 !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; } "
+            f".kanban-card-doc .text-truncate {{ display: inline-flex !important; align-items: center !important; gap: 3px !important; width: auto !important; max-width: 100% !important; padding: 1.5px 8px !important; border-radius: 999px !important; background: {p_neu.bg} !important; border: 1px solid {p_neu.border} !important; color: {p_neu.fg} !important; font-size: 10.5px !important; font-weight: 500 !important; line-height: 1.42 !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; }} "
             ".kanban-card-doc .text-truncate::before { font-size: 10px !important; font-weight: 600 !important; opacity: 0.7 !important; flex-shrink: 0 !important; } "
             ".kanban-card-doc .text-truncate:has(a[data-doctype=\"HD Ticket Priority\"])::before { content: \"Priority:\"; } "
             ".kanban-card-doc .text-truncate:has(a[data-doctype=\"HD Team\"])::before { content: \"Team:\"; } "
             ".kanban-card-doc .text-truncate:has(a[data-doctype=\"HD Ticket Type\"])::before { content: \"Type:\"; } "
             ".kanban-card-doc .text-truncate:not(:has(a))::before { content: \"From:\"; } "
-            ".kanban-card-doc .text-truncate:has(a[data-value=\"Urgent\"]) { background: #fef2f2 !important; border-color: #fecaca !important; color: #b91c1c !important; } "
-            ".kanban-card-doc .text-truncate:has(a[data-value=\"Urgent\"]) a { color: #b91c1c !important; font-weight: 600 !important; } "
-            ".kanban-card-doc .text-truncate:has(a[data-value=\"High\"]) { background: #fffbeb !important; border-color: #fde68a !important; color: #b45309 !important; } "
-            ".kanban-card-doc .text-truncate:has(a[data-value=\"High\"]) a { color: #b45309 !important; font-weight: 600 !important; } "
-            ".kanban-card-doc .text-truncate:has(a[data-value=\"Medium\"]) { background: rgba(37, 99, 235, 0.07) !important; border-color: rgba(37, 99, 235, 0.18) !important; color: #2563eb !important; } "
-            ".kanban-card-doc .text-truncate:has(a[data-value=\"Medium\"]) a { color: #2563eb !important; font-weight: 600 !important; } "
-            ".kanban-card-doc .text-truncate:has(a[data-value=\"Low\"]) { background: #f0fdf4 !important; border-color: #bbf7d0 !important; color: #15803d !important; } "
-            ".kanban-card-doc .text-truncate:has(a[data-value=\"Low\"]) a { color: #15803d !important; font-weight: 600 !important; } "
+            f".kanban-card-doc .text-truncate:has(a[data-value=\"Urgent\"]) {{ background: {p_urg.bg} !important; border-color: {p_urg.border} !important; color: {p_urg.fg} !important; }} "
+            f".kanban-card-doc .text-truncate:has(a[data-value=\"Urgent\"]) a {{ color: {p_urg.fg} !important; font-weight: 600 !important; }} "
+            f".kanban-card-doc .text-truncate:has(a[data-value=\"High\"]) {{ background: {p_high.bg} !important; border-color: {p_high.border} !important; color: {p_high.fg} !important; }} "
+            f".kanban-card-doc .text-truncate:has(a[data-value=\"High\"]) a {{ color: {p_high.fg} !important; font-weight: 600 !important; }} "
+            f".kanban-card-doc .text-truncate:has(a[data-value=\"Medium\"]) {{ background: {p_med.bg} !important; border-color: {p_med.border} !important; color: {p_med.fg} !important; }} "
+            f".kanban-card-doc .text-truncate:has(a[data-value=\"Medium\"]) a {{ color: {p_med.fg} !important; font-weight: 600 !important; }} "
+            f".kanban-card-doc .text-truncate:has(a[data-value=\"Low\"]) {{ background: {p_low.bg} !important; border-color: {p_low.border} !important; color: {p_low.fg} !important; }} "
+            f".kanban-card-doc .text-truncate:has(a[data-value=\"Low\"]) a {{ color: {p_low.fg} !important; font-weight: 600 !important; }} "
             ".kanban-card-doc .text-truncate span, .kanban-card-doc .text-truncate a { display: inline !important; color: inherit !important; font-size: 10.5px !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; } "
             ".kanban-card .avatar-group.overlap .avatar { margin-left: 3px !important; }"
         )

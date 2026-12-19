@@ -58,14 +58,14 @@ bootstrap: ## Create Python 3.12 venv (via uv when available), install dev tooli
 	@test -f .env || cp .env.example .env
 	@if command -v uv >/dev/null 2>&1; then \
 		if test -f uv.lock; then \
-			uv sync --frozen --extra phase1 --extra phase2 --extra phase5 --extra phase6 --extra dev; \
+			uv sync --frozen --extra phase1 --extra phase2 --extra phase5 --extra phase6 --extra ml --extra dev; \
 		else \
 			test -x $(VENV_BIN)/python || uv venv .venv --python 3.12; \
-			uv pip install --python $(VENV_BIN)/python -e ".[phase1,phase2,phase5,phase6,dev]"; \
+			uv pip install --python $(VENV_BIN)/python -e ".[phase1,phase2,phase5,phase6,ml,dev]"; \
 		fi; \
 	else \
 		test -x $(VENV_BIN)/python || $(PYTHON) -m venv .venv; \
-		$(VENV_BIN)/pip install -e ".[phase1,phase2,phase5,phase6,dev]"; \
+		$(VENV_BIN)/pip install -e ".[phase1,phase2,phase5,phase6,ml,dev]"; \
 	fi
 
 phase1-up: ## Start Phase 1 dual-server stack (Postgres 16 + PgBouncer + MinIO)
@@ -85,8 +85,8 @@ reset: ## Factory reset: stop all services, delete Compose volumes, DuckDB data/
 	rm -rf data/*.duckdb data/*.duckdb.wal data/exports logs .dagster
 	@echo "Factory reset complete (volumes, DuckDB snapshots, exports, and logs cleared)."
 
-minio-init: ## Create lakehouse-bronze, lakehouse-silver, lakehouse-gold, and lakehouse-backups (versioned) in MinIO
-	$(VENV_BIN)/python -c 'import os; from dotenv import load_dotenv; from minio import Minio; from minio.versioningconfig import VersioningConfig, ENABLED; load_dotenv(); c = Minio(os.getenv("MINIO_ENDPOINT", "http://localhost:9000").replace("http://", "").replace("https://", ""), access_key=os.getenv("MINIO_ROOT_USER", "minioadmin"), secret_key=os.getenv("MINIO_ROOT_PASSWORD", "change_me_local_minio"), secure=False); [c.make_bucket(b) for b in [os.getenv("MINIO_BUCKET_BRONZE", "lakehouse-bronze"), os.getenv("MINIO_BUCKET_SILVER", "lakehouse-silver"), os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold"), os.getenv("MINIO_BUCKET_BACKUP", "lakehouse-backups")] if not c.bucket_exists(b)]; c.set_bucket_versioning(os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold"), VersioningConfig(ENABLED)); c.set_bucket_versioning(os.getenv("MINIO_BUCKET_BACKUP", "lakehouse-backups"), VersioningConfig(ENABLED))'
+minio-init: ## Create lakehouse-bronze, lakehouse-silver, lakehouse-gold, lakehouse-backups, and L2 ML buckets (versioned) in MinIO
+	$(VENV_BIN)/python -c 'import os; from dotenv import load_dotenv; from minio import Minio; from minio.versioningconfig import VersioningConfig, ENABLED; load_dotenv(); c = Minio(os.getenv("MINIO_ENDPOINT", "http://localhost:9000").replace("http://", "").replace("https://", ""), access_key=os.getenv("MINIO_ROOT_USER", "minioadmin"), secret_key=os.getenv("MINIO_ROOT_PASSWORD", "change_me_local_minio"), secure=False); buckets = [os.getenv("MINIO_BUCKET_BRONZE", "lakehouse-bronze"), os.getenv("MINIO_BUCKET_SILVER", "lakehouse-silver"), os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold"), os.getenv("MINIO_BUCKET_BACKUP", "lakehouse-backups"), os.getenv("MINIO_BUCKET_ML_FEATURES", "lakehouse-ml-features"), os.getenv("MINIO_BUCKET_ML_MODELS", "lakehouse-ml-models")]; [c.make_bucket(b) for b in buckets if not c.bucket_exists(b)]; [c.set_bucket_versioning(b, VersioningConfig(ENABLED)) for b in buckets[2:]]'
 
 CONFIG ?=
 init-campus: ## Interactive/CLI Progressive Tier 1-3 campus onboarding & seed crosswalk wizard

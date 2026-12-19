@@ -30,6 +30,16 @@ phase6 = [
 phase5 = [
   "zensical>=0.1.7",
 ]
+ml = [
+  "xgboost>=2.1",
+  "scikit-learn>=1.5",
+  "shap>=0.46",
+  "mlflow>=2.18,<3.0",
+  "sqlalchemy>=2.0,<2.1",
+  "boto3>=1.35",
+  "jupyterlab>=4.2",
+  "ipykernel>=6.29",
+]
 dev = [
   "ruff>=0.6",
   "pyright>=1.1.390",
@@ -68,6 +78,7 @@ include = [
   "scripts",
   "02-elt-and-orchestration/orchestration",
   "04-bi-and-analytics/ai_assistant",
+  "04-bi-and-analytics/ml",
 ]
 
 [tool.pytest.ini_options]

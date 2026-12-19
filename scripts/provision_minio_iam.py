@@ -13,6 +13,8 @@ def build_iam_policies(
     bronze_bucket: str = "lakehouse-bronze",
     gold_bucket: str = "lakehouse-gold",
     backup_bucket: str = "lakehouse-backups",
+    ml_features_bucket: str = "lakehouse-ml-features",
+    ml_models_bucket: str = "lakehouse-ml-models",
 ) -> dict[str, dict[str, object]]:
     """Return least-privilege S3 IAM policy documents for each edu-oss workload role."""
     return {
@@ -76,6 +78,32 @@ def build_iam_policies(
                 },
             ],
         },
+        "ml-pipeline-rw": {
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Effect": "Allow",
+                    "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
+                    "Resource": [
+                        f"arn:aws:s3:::{ml_features_bucket}",
+                        f"arn:aws:s3:::{ml_models_bucket}",
+                    ],
+                },
+                {
+                    "Effect": "Allow",
+                    "Action": [
+                        "s3:GetObject",
+                        "s3:PutObject",
+                        "s3:AbortMultipartUpload",
+                        "s3:ListMultipartUploadParts",
+                    ],
+                    "Resource": [
+                        f"arn:aws:s3:::{ml_features_bucket}/*",
+                        f"arn:aws:s3:::{ml_models_bucket}/*",
+                    ],
+                },
+            ],
+        },
     }
 
 
@@ -90,6 +118,8 @@ def main() -> int:
         bronze_bucket=os.getenv("MINIO_BUCKET_BRONZE", "lakehouse-bronze"),
         gold_bucket=os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold"),
         backup_bucket=os.getenv("MINIO_BUCKET_BACKUP", "lakehouse-backups"),
+        ml_features_bucket=os.getenv("MINIO_BUCKET_ML_FEATURES", "lakehouse-ml-features"),
+        ml_models_bucket=os.getenv("MINIO_BUCKET_ML_MODELS", "lakehouse-ml-models"),
     )
     for name, doc in policies.items():
         (out_dir / f"{name}.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")

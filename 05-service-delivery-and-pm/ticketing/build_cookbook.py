@@ -15,6 +15,17 @@ from dotenv import load_dotenv
 load_dotenv()
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.brand_tokens import (
+    BRAND_PALETTE,
+    FONT_DISPLAY,
+    FONT_MONO,
+    FONT_SANS,
+    KANBAN_STATUS_PILLS,
+)
+
 COOKBOOK_DIR = REPO_ROOT / "data" / "cookbook"
 COOKBOOK_SOURCE_DIR = REPO_ROOT / "docs" / "cookbook"
 DOCS_DIR = COOKBOOK_DIR / "docs"
@@ -976,34 +987,35 @@ sequenceDiagram
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
 
+    p_med = KANBAN_STATUS_PILLS["medium"]
     (DOCS_DIR / "stylesheets" / "extra.css").write_text(
-        """/* Unified macOS Monochrome + Pastel Theme aligned 1:1 with Portal, EduAI & Kanban */
-html {
+        f"""/* Unified macOS Monochrome + Pastel Theme aligned 1:1 with Portal, EduAI, Cookbook & Kanban */
+html {{
   font-size: 16px !important;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
-}
+  font-family: {FONT_SANS};
+}}
 
 :root > *,
-[data-md-color-scheme="default"] {
-  --md-primary-fg-color: #111827;
-  --md-primary-fg-color--light: #1f2937;
-  --md-primary-fg-color--dark: #111827;
-  --md-accent-fg-color: #2563eb;
-  --md-accent-fg-color--transparent: rgba(37, 99, 235, 0.07);
-  --md-typeset-a-color: #2563eb;
-  --md-default-bg-color: #fafafa;
-  --md-code-bg-color: #f8fafc;
-  --md-text-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
-  --md-code-font: "SF Mono", "Menlo", ui-monospace, monospace;
-}
+[data-md-color-scheme="default"] {{
+  --md-primary-fg-color: {BRAND_PALETTE["ink"]};
+  --md-primary-fg-color--light: {BRAND_PALETTE["text"]};
+  --md-primary-fg-color--dark: {BRAND_PALETTE["ink"]};
+  --md-accent-fg-color: {BRAND_PALETTE["accent"]};
+  --md-accent-fg-color--transparent: {p_med.bg};
+  --md-typeset-a-color: {BRAND_PALETTE["accent"]};
+  --md-default-bg-color: {BRAND_PALETTE["bg"]};
+  --md-code-bg-color: {BRAND_PALETTE["surface_subtle"]};
+  --md-text-font: {FONT_SANS};
+  --md-code-font: {FONT_MONO};
+}}
 
-[data-md-color-scheme="slate"] {
+[data-md-color-scheme="slate"] {{
   --md-hue: 222;
-  --md-primary-fg-color: #111827;
+  --md-primary-fg-color: {BRAND_PALETTE["ink"]};
   --md-accent-fg-color: #60a5fa;
-  --md-text-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
-  --md-code-font: "SF Mono", "Menlo", ui-monospace, monospace;
-}
+  --md-text-font: {FONT_SANS};
+  --md-code-font: {FONT_MONO};
+}}
 
 body,
 input,
@@ -1012,80 +1024,81 @@ button,
 .md-header,
 .md-tabs,
 .md-nav,
-.md-typeset {
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
+.md-typeset {{
+  font-family: {FONT_SANS};
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
-}
+}}
 
 code,
 pre,
 kbd,
 .md-typeset code,
-.md-typeset pre > code {
-  font-family: "SF Mono", "Menlo", ui-monospace, monospace !important;
-}
+.md-typeset pre > code {{
+  font-family: {FONT_MONO} !important;
+}}
 
 /* Frosted light-first top bar with subtle hairline */
 [data-md-color-scheme="default"] .md-header,
-[data-md-color-scheme="default"] .md-tabs {
+[data-md-color-scheme="default"] .md-tabs {{
   background-color: rgba(255, 255, 255, 0.86);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
-  color: #111827;
-  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+  color: {BRAND_PALETTE["ink"]};
+  border-bottom: 1px solid {BRAND_PALETTE["border"]};
   box-shadow: none;
-}
+}}
 
 [data-md-color-scheme="default"] .md-header__button,
-[data-md-color-scheme="default"] .md-tabs__link {
-  color: #6b7280;
-}
+[data-md-color-scheme="default"] .md-tabs__link {{
+  color: {BRAND_PALETTE["muted"]};
+}}
 
 [data-md-color-scheme="default"] .md-tabs__link--active,
-[data-md-color-scheme="default"] .md-tabs__link:hover {
-  color: #2563eb;
+[data-md-color-scheme="default"] .md-tabs__link:hover {{
+  color: {BRAND_PALETTE["accent"]};
   font-weight: 600;
-}
+}}
 
-[data-md-color-scheme="default"] .md-search__input {
+[data-md-color-scheme="default"] .md-search__input {{
   background-color: rgba(245, 245, 247, 0.9);
-  color: #111827;
-  border: 1px solid rgba(15, 23, 42, 0.08);
+  color: {BRAND_PALETTE["ink"]};
+  border: 1px solid {BRAND_PALETTE["border"]};
   border-radius: 999px;
-}
+}}
 
 [data-md-color-scheme="default"] .md-search__input::placeholder,
-[data-md-color-scheme="default"] .md-search__icon {
-  color: #6b7280;
-}
+[data-md-color-scheme="default"] .md-search__icon {{
+  color: {BRAND_PALETTE["muted"]};
+}}
 
 /* Unified editorial masthead */
-.edu-masthead {
+.edu-masthead {{
   padding-bottom: 18px;
   margin-bottom: 24px;
-  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
-}
+  border-bottom: 1px solid {BRAND_PALETTE["border"]};
+}}
 
-.edu-masthead-kicker {
-  font-family: "SF Mono", "Menlo", ui-monospace, monospace;
+.edu-masthead-kicker {{
+  font-family: {FONT_MONO};
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.07em;
-  color: #2563eb;
+  color: {BRAND_PALETTE["accent"]};
   text-transform: uppercase;
   margin-bottom: 7px;
-}
+}}
 
-.edu-masthead h1 {
+.edu-masthead h1 {{
   margin: 0 0 7px 0;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", sans-serif;
+  font-family: {FONT_DISPLAY};
   font-size: 30px;
   line-height: 1.15;
   font-weight: 700;
   letter-spacing: -0.025em;
-  color: #111827;
-}
+  color: {BRAND_PALETTE["ink"]};
+}}"""
+        + """
 
 [data-md-color-scheme="slate"] .edu-masthead {
   border-bottom-color: #334155;

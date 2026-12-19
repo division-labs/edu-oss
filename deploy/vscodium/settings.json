@@ -1,5 +1,13 @@
 {
-  "python.defaultInterpreterPath": "/usr/local/bin/python",
+  "workbench.colorTheme": "Default Light Modern",
+  "security.workspace.trust.enabled": false,
+  "python.defaultInterpreterPath": "/opt/eduoss-venv/bin/python",
+  "python.terminal.activateEnvironment": true,
+  "python.testing.pytestEnabled": true,
+  "jupyter.askForKernelRestart": false,
+  "ruff.importStrategy": "useBundled",
+  "ruff.path": ["/opt/eduoss-venv/bin/ruff"],
+  "sqlfluff.executablePath": "/opt/eduoss-venv/bin/sqlfluff",
   "sqlfluff.linter.run": "onSave",
   "telemetry.telemetryLevel": "off"
 }

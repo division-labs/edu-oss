@@ -16,7 +16,7 @@ import threading
 import time
 import uuid
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,6 +28,12 @@ import requests
 from dotenv import load_dotenv
 
 load_dotenv()
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.brand_tokens import BRAND_PALETTE, FONT_SANS, KANBAN_STATUS_PILLS
 
 
 def _origin_for_prefixed_url(url: str, path_prefix: str) -> str:
@@ -1036,7 +1042,9 @@ def get_institutional_calendar_context(
         "active_planning_event_count": 0,
         "active_events": [],
         "quarter_events": [],
+        "upcoming_events": [],
         "cooldown_instruments": [],
+        "conflict_alerts": [],
         "source": "seed_fallback",
     }
 
@@ -1131,6 +1139,57 @@ def get_institutional_calendar_context(
                     }
                     for r in q_rows
                 ]
+                up_rows = con.execute(
+                    """
+                    SELECT DISTINCT event_id, event_category, event_name, event_owner,
+                           CAST(start_date AS VARCHAR), CAST(end_date AS VARCHAR),
+                           instrument_code, CAST(cooldown_end_date AS VARCHAR)
+                    FROM main_gold.fct_institutional_planning_events
+                    WHERE start_date > CAST(? AS DATE)
+                    ORDER BY start_date, event_category, event_name
+                    LIMIT 6
+                    """,
+                    [resolved_dt.isoformat()],
+                ).fetchall()
+                summary["upcoming_events"] = [
+                    {
+                        "event_id": r[0],
+                        "event_category": r[1],
+                        "event_name": r[2],
+                        "event_owner": r[3],
+                        "start_date": r[4],
+                        "end_date": r[5],
+                        "instrument_code": r[6],
+                        "cooldown_end_date": r[7],
+                    }
+                    for r in up_rows
+                ]
+                has_conf = con.execute(
+                    "SELECT COUNT(*) FROM information_schema.tables "
+                    "WHERE table_schema = 'main_gold' AND table_name = 'fct_survey_calendar_conflicts'"
+                ).fetchone()
+                if has_conf and has_conf[0] > 0:
+                    conf_rows = con.execute(
+                        """
+                        SELECT instrument_code, event_name, CAST(start_date AS VARCHAR), conflict_details
+                        FROM main_gold.fct_survey_calendar_conflicts
+                        WHERE conflict_count > 0
+                          AND end_date >= CAST(? AS DATE)
+                          AND start_date <= CAST(? AS DATE) + INTERVAL '60 days'
+                        ORDER BY start_date
+                        LIMIT 3
+                        """,
+                        [resolved_dt.isoformat(), resolved_dt.isoformat()],
+                    ).fetchall()
+                    summary["conflict_alerts"] = [
+                        {
+                            "instrument_code": r[0],
+                            "event_name": r[1],
+                            "start_date": r[2],
+                            "conflict_details": r[3],
+                        }
+                        for r in conf_rows
+                    ]
                 return summary
         finally:
             con.close()
@@ -1156,6 +1215,10 @@ def get_institutional_calendar_context(
                 quarter_list.append(ev)
         summary["active_events"] = active_list
         summary["quarter_events"] = sorted(quarter_list, key=lambda x: (str(x["start_date"]), str(x["event_name"])))
+        summary["upcoming_events"] = sorted(
+            [ev for ev in all_ev if str(ev["start_date"]) > dt_s],
+            key=lambda x: (str(x["start_date"]), str(x["event_name"])),
+        )[:6]
         summary["cooldown_instruments"] = sorted(set(cooldown_list))
         summary["active_planning_event_count"] = len(active_list)
     return summary
@@ -1177,86 +1240,273 @@ def render_portal_html(
             return f"https://{subdomain}.{base_domain}/"
         return subpath
 
-    all_consoles = [
-        ("EduAI Assistant", "Local Ollama Text-to-SQL gated by L1/L2 manifest & sqlglot AST", svc_href("/eduai/", "eduai"), "AI · L1/L2", {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"}),
-        ("Apache Superset", "Institutionally Certified multi-tab dashboards, RLS & n < 10 suppression", svc_href("/superset/", "superset"), "BI · Certified", {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"}),
+    icons: dict[str, str] = {
+        "ai": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"/><path d="M5 18l.9 2.1L8 21l-2.1.9L5 24l-.9-2.1L2 21l2.1-.9L5 18z"/></svg>',
+        "bi": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><rect x="7" y="10" width="3" height="7" rx="1"/><rect x="12" y="6" width="3" height="11" rx="1"/><rect x="17" y="13" width="3" height="4" rx="1"/></svg>',
+        "helpdesk": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/><path d="M15 4v16"/></svg>',
+        "gov": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>',
+        "docs": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>',
+        "elt": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M8.5 7.5L11 15"/><path d="M15.5 7.5L13 15"/></svg>',
+        "sql": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></svg>',
+        "dba": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01"/><path d="M7 17h.01"/></svg>',
+        "ide": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
+        "ml": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>',
+    }
+
+    featured_consoles = [
+        ("EduAI Assistant", "Ask campus data questions in plain English — local Text-to-SQL gated by L1/L2 governance & sqlglot AST.", svc_href("/eduai/", "eduai"), "AI · L1/L2", "Ollama · L1/L2 AST", "ai", {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"}, None),
+        ("Apache Superset", "Institutionally Certified multi-tab executive dashboards with college-scoped RLS & FERPA n < 10 suppression.", svc_href("/superset/", "superset"), "BI · Certified", "6 Tabs · College RLS", "bi", {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"}, None),
+    ]
+    workspace_consoles = [
         (
             "Frappe Helpdesk",
-            "4-Tier SLAs, EduOSS Hub & Kanban Triage Board"
+            "4-Tier SLAs, edu-oss Hub & Kanban triage"
             if role in {"admin", "ir_analyst_user"}
-            else "Submit IR data requests & browse campus analytics Knowledge Base",
+            else "IR data request intake & Knowledge Base",
             svc_href("/sso/frappe" if active_env in {"demo", "dev"} else "/helpdesk", "helpdesk"),
             "ITSM · PM" if role in {"admin", "ir_analyst_user"} else "ITSM · Intake",
+            "helpdesk",
             {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"},
+            None,
         ),
-        ("OpenMetadata", "Governance catalog, Business Glossary, Lineage & FERPA tags", svc_href("/sso/openmetadata" if active_env in {"demo", "dev"} else "/governance/", "governance"), "Governance", {"admin", "provost_user", "ir_analyst_user"}),
-        ("Data Cookbook", "Git-backed Zensical IR SQL Cookbook, Data Catalog & statutory SOPs", svc_href("/cookbook/", "cookbook"), "Docs · SOPs", {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"}),
-        ("Dagster OSS", "Medallion ELT & sensors (auto-authenticated via OIDC)", svc_href("/dagster/", "dagster"), "ELT · Ops", {"admin", "ir_analyst_user"}),
-        ("WhoDB Web SQL", "Select DuckDB BI profile or Postgres (ir_analyst_user / test_analyst_pw)", svc_href("/sql/", "sql"), "SQL · Analyst", {"admin", "ir_analyst_user"}),
+        ("OpenMetadata", "Catalog, Business Glossary, lineage & FERPA tags", svc_href("/sso/openmetadata" if active_env in {"demo", "dev"} else "/governance/", "governance"), "Governance", "gov", {"admin", "provost_user", "ir_analyst_user"}, None),
+        ("Data Cookbook", "Live-editable SQL recipes, catalog & SOPs", svc_href("/cookbook/", "cookbook"), "Docs · SOPs", "docs", {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"}, None),
+        ("Dagster OSS", "Medallion ELT pipelines & calendar sensors", svc_href("/dagster/", "dagster"), "ELT · Ops", "elt", {"admin", "ir_analyst_user"}, None),
+    ]
+    engineering_consoles = [
+        ("WhoDB Web SQL", "Interactive DuckDB BI & Postgres explorer", svc_href("/sql/", "sql"), "SQL · Analyst", "sql", {"admin", "ir_analyst_user"}, None),
         (
             "Tabularis Web",
-            "Full DBM studio — Postgres Direct (sis_admin), PgBouncer & Gold/Semantic DuckDB"
+            "Postgres Direct, PgBouncer & DuckDB BI"
             if role == "admin"
-            else "Limited read-only DBM — IR PgBouncer (NOBYPASSRLS) & Gold/Semantic DuckDB",
+            else "Read-only PgBouncer & DuckDB BI studio",
             svc_href("/dba/", "dba"),
             "DBM · Admin" if role == "admin" else "DBM · Read-Only",
+            "dba",
             {"admin", "ir_analyst_user"},
+            None,
         ),
-        ("VSCodium IDE", "Browser Code - OSS & Remote-SSH workbench for dbt, SQLFluff, Ruff & Python", svc_href("/ide/?folder=/home/eduoss/workspace", "ide"), "IDE · Code-OSS", {"admin", "ir_analyst_user"}),
+        ("VSCodium IDE", "Python 3.12 ML, Jupyter, dbt & SQLFluff IDE", svc_href("/ide/?folder=/home/eduoss/workspace", "ide"), "IDE · ML/dbt", "ide", {"admin", "ir_analyst_user"}, None),
+        ("MLflow Registry", "XGBoost tracking, SHAP cards & S3 models", svc_href("/mlflow/", "mlflow"), "ML · Registry", "ml", {"admin", "ir_analyst_user"}, None),
     ]
 
-    card_items: list[str] = []
-    for title, desc, href, tag, allowed_roles in all_consoles:
-        if role in allowed_roles:
-            card_items.append(
-                f"""<a class="card" href="{html.escape(href)}">
-          <div class="card-top">
-            <span class="card-title">{html.escape(title)}</span>
+    def _render_hero_cards() -> str:
+        out: list[str] = []
+        for idx, (title, desc, href, tag, meta_note, icon_key, allowed_roles, _) in enumerate(featured_consoles):
+            svg = icons.get(icon_key, "")
+            tone = "hero-ai" if idx == 0 else "hero-bi"
+            if role in allowed_roles:
+                out.append(
+                    f"""<a class="card-hero {tone}" href="{html.escape(href)}">
+          <div class="hero-top">
+            <div class="hero-brand">
+              <span class="app-icon app-icon-lg">{svg}</span>
+              <div>
+                <div class="card-title">{html.escape(title)}</div>
+                <div class="hero-meta">{html.escape(meta_note)}</div>
+              </div>
+            </div>
             <span class="badge">{html.escape(tag)}</span>
           </div>
           <p class="card-desc">{html.escape(desc)}</p>
+          <div class="hero-foot"><span>Open console</span><span aria-hidden="true">&rarr;</span></div>
         </a>"""
-            )
-        else:
-            req_label = "Admin / Analyst only" if "provost_user" not in allowed_roles else "Governance · Provost+"
-            card_items.append(
-                f"""<div class="card card-disabled" aria-disabled="true" title="{html.escape(req_label)}">
-          <div class="card-top">
-            <span class="card-title">{html.escape(title)}</span>
-            <span class="badge badge-disabled">{html.escape(req_label)}</span>
+                )
+            else:
+                out.append(
+                    f"""<div class="card-hero {tone} card-disabled" aria-disabled="true">
+          <div class="hero-top">
+            <div class="hero-brand">
+              <span class="app-icon app-icon-lg">{svg}</span>
+              <div>
+                <div class="card-title">{html.escape(title)}</div>
+                <div class="hero-meta">{html.escape(meta_note)}</div>
+              </div>
+            </div>
+            <span class="badge badge-disabled">Restricted</span>
           </div>
           <p class="card-desc">{html.escape(desc)}</p>
         </div>"""
-            )
-    cards_html = "\n".join(card_items)
+                )
+        return "\n".join(out)
+
+    def _render_list_rows(console_list: Sequence[tuple[str, str, str, str, str, set[str], tuple[str, str] | None]]) -> str:
+        out: list[str] = []
+        for title, desc, href, tag, icon_key, allowed_roles, sub_action in console_list:
+            svg = icons.get(icon_key, "")
+            if role in allowed_roles:
+                sub_html = (
+                    f'<a class="row-pill-link" href="{html.escape(sub_action[1])}">{html.escape(sub_action[0])}</a>'
+                    if sub_action
+                    else ""
+                )
+                out.append(
+                    f"""<div class="app-row">
+          <a class="app-row-main" href="{html.escape(href)}">
+            <span class="app-icon">{svg}</span>
+            <span class="app-row-text">
+              <span class="app-row-title">{html.escape(title)}</span>
+              <span class="app-row-desc">{html.escape(desc)}</span>
+            </span>
+          </a>
+          <div class="app-row-actions">
+            {sub_html}
+            <a class="app-row-badge-link" href="{html.escape(href)}" tabindex="-1" aria-hidden="true"><span class="badge">{html.escape(tag)}</span><span class="chev">&rsaquo;</span></a>
+          </div>
+        </div>"""
+                )
+            else:
+                req_label = "Admin / Analyst" if "provost_user" not in allowed_roles else "Provost+"
+                out.append(
+                    f"""<div class="app-row card-disabled" aria-disabled="true" title="{html.escape(req_label)}">
+          <div class="app-row-main">
+            <span class="app-icon">{svg}</span>
+            <span class="app-row-text">
+              <span class="app-row-title">{html.escape(title)}</span>
+              <span class="app-row-desc">{html.escape(desc)}</span>
+            </span>
+          </div>
+          <div class="app-row-actions">
+            <span class="badge badge-disabled">{html.escape(req_label)}</span>
+          </div>
+        </div>"""
+                )
+        return "\n".join(out)
+
+    hero_cards_html = _render_hero_cards()
+    workspace_cards_html = _render_list_rows(workspace_consoles)
+    engineering_cards_html = _render_list_rows(engineering_consoles)
     cal_ctx = get_institutional_calendar_context()
     cal_api_href = svc_href("/eduai/api/calendar", "eduai") if not (subdomain_mode and base_domain not in {"localhost", "127.0.0.1"}) else f"https://eduai.{base_domain}/api/calendar"
     cal_active_raw = cal_ctx.get("active_events", [])
     cal_active: list[dict[str, object]] = cal_active_raw if isinstance(cal_active_raw, list) else []
-    cal_quarter_raw = cal_ctx.get("quarter_events", [])
-    cal_quarter: list[dict[str, object]] = cal_quarter_raw if isinstance(cal_quarter_raw, list) else []
+    cal_upcoming_raw = cal_ctx.get("upcoming_events", [])
+    cal_upcoming: list[dict[str, object]] = cal_upcoming_raw if isinstance(cal_upcoming_raw, list) else []
+    if not cal_upcoming:
+        cal_quarter_raw = cal_ctx.get("quarter_events", [])
+        cal_dt_s = str(cal_ctx.get("calendar_date", ""))
+        cal_upcoming = [
+            ev
+            for ev in (cal_quarter_raw if isinstance(cal_quarter_raw, list) else [])
+            if str(ev.get("start_date", "")) > cal_dt_s
+        ]
     cooldown_raw = cal_ctx.get("cooldown_instruments", [])
     cooldown_items: list[str] = [str(x) for x in cooldown_raw] if isinstance(cooldown_raw, list) else []
+    conflict_raw = cal_ctx.get("conflict_alerts", [])
+    conflict_items: list[dict[str, object]] = conflict_raw if isinstance(conflict_raw, list) else []
 
-    def _render_cal_chips(events_list: list[dict[str, object]], empty_msg: str) -> str:
+    from datetime import date as _date
+
+    ref_dt = _date.fromisoformat(str(cal_ctx.get("calendar_date", _date.today().isoformat())))
+
+    def _fmt_short_range(start_s: str, end_s: str) -> str:
+        try:
+            sd = _date.fromisoformat(start_s)
+            ed = _date.fromisoformat(end_s)
+            if sd == ed:
+                return sd.strftime("%b %-d")
+            if sd.month == ed.month and sd.year == ed.year:
+                return f"{sd.strftime('%b %-d')}–{ed.day}"
+            return f"{sd.strftime('%b %-d')} – {ed.strftime('%b %-d')}"
+        except ValueError:
+            return f"{start_s} .. {end_s}"
+
+    def _rel_badge(start_s: str, end_s: str, is_active: bool) -> tuple[str, bool]:
+        try:
+            sd = _date.fromisoformat(start_s)
+            ed = _date.fromisoformat(end_s)
+            if is_active:
+                rem = (ed - ref_dt).days
+                if rem == 0:
+                    return ("Ends today", True)
+                if rem <= 3:
+                    return (f"{rem}d left", True)
+                return ("Active", False)
+            diff = (sd - ref_dt).days
+            if diff == 1:
+                return ("Tomorrow", True)
+            if diff <= 7:
+                return (f"In {diff}d", True)
+            return (f"In {diff}d", False)
+        except ValueError:
+            return ("", False)
+
+    cat_labels: dict[str, str] = {
+        "STRATEGY_ACCRED": "Strategy",
+        "BREAK_CLOSURE": "Break",
+        "STATUTORY_FILING": "Filing",
+        "BUDGET_BOARD": "Budget",
+        "ACADEMIC": "Academic",
+        "SURVEY_IRB": "Survey",
+    }
+
+    def _render_cal_chips(events_list: list[dict[str, object]], empty_msg: str, *, is_active: bool) -> str:
         if not events_list:
             return f'<span class="cal-empty">{html.escape(empty_msg)}</span>'
         items: list[str] = []
-        for ev in events_list[:8]:
-            cat = str(ev.get("event_category", "PLANNING")).replace("_", " ")
+        for ev in events_list[:3]:
+            raw_cat = str(ev.get("event_category", "PLANNING"))
+            cat = cat_labels.get(raw_cat, raw_cat.replace("_", " ").title())
             nm = str(ev.get("event_name", ""))
-            rng = f"{ev.get('start_date', '')} .. {ev.get('end_date', '')}"
+            st_s = str(ev.get("start_date", ""))
+            en_s = str(ev.get("end_date", ""))
+            rng = _fmt_short_range(st_s, en_s)
+            rel_txt, is_soon = _rel_badge(st_s, en_s, is_active=is_active)
+            if is_soon:
+                rel_cls = "cal-rel cal-rel-high"
+                dot_cls = "cal-dot cal-dot-high"
+            elif raw_cat == "STATUTORY_FILING":
+                rel_cls = "cal-rel cal-rel-med"
+                dot_cls = "cal-dot cal-dot-med"
+            else:
+                rel_cls = "cal-rel"
+                dot_cls = "cal-dot"
             items.append(
-                f'<div class="cal-item"><span class="cal-cat">{html.escape(cat)}</span>'
-                f'<span class="cal-name">{html.escape(nm)}</span>'
-                f'<span class="cal-dates">{html.escape(rng)}</span></div>'
+                f'<div class="cal-item"><span class="cal-tag"><span class="{dot_cls}" aria-hidden="true"></span>{html.escape(cat)}</span>'
+                f'<span class="cal-name" title="{html.escape(nm)}">{html.escape(nm)}</span>'
+                f'<span class="cal-meta"><span class="cal-dates">{html.escape(rng)}</span>'
+                + (f'<span class="{rel_cls}">{html.escape(rel_txt)}</span>' if rel_txt else "")
+                + "</span></div>"
             )
         return "".join(items)
 
-    active_cal_html = _render_cal_chips(cal_active, "No active milestones today — explore quarter schedule below.")
-    quarter_cal_html = _render_cal_chips(cal_quarter, "No scheduled events in this quarter.")
-    cooldown_badge = ", ".join(cooldown_items) if cooldown_items else "None active"
+    active_cal_html = _render_cal_chips(cal_active, "No active milestones", is_active=True)
+    quarter_cal_html = _render_cal_chips(cal_upcoming, "No upcoming milestones", is_active=False)
+
+    alert_pills: list[str] = []
+    alert_level = "high"
+    if conflict_items:
+        alert_pills.append(f"{len(conflict_items)} Survey Conflict{'s' if len(conflict_items) > 1 else ''}")
+        alert_level = "urgent"
+    if cal_ctx.get("is_campus_break_or_closure"):
+        alert_pills.append("Campus Break / Closure")
+    if cooldown_items:
+        alert_pills.append(f"30d Cooldown: {', '.join(cooldown_items)}")
+    for ev in cal_upcoming[:4]:
+        try:
+            days_until = (_date.fromisoformat(str(ev.get("start_date", ""))) - ref_dt).days
+        except ValueError:
+            days_until = 999
+        cat = str(ev.get("event_category", ""))
+        if cat == "BREAK_CLOSURE" and 0 < days_until <= 3:
+            alert_pills.append(f"Break in {days_until}d")
+            break
+        if cat == "STATUTORY_FILING" and 0 < days_until <= 14:
+            alert_pills.append(f"Statutory filing in {days_until}d")
+            break
+
+    issue_cls = "badge-urgent" if alert_level == "urgent" else "badge-warn"
+    issue_badge_html = (
+        f'<span class="badge {issue_cls}" id="edu-cal-issue">{html.escape(" · ".join(alert_pills[:2]))}</span>'
+        if alert_pills
+        else '<span class="badge badge-ok" id="edu-cal-issue">On track</span>'
+    )
     term_badge = str(cal_ctx.get("term_code") or "Planned Horizon")
+    p_urg = KANBAN_STATUS_PILLS["urgent"]
+    p_high = KANBAN_STATUS_PILLS["high"]
+    p_med = KANBAN_STATUS_PILLS["medium"]
+    p_low = KANBAN_STATUS_PILLS["low"]
+    p_neu = KANBAN_STATUS_PILLS["neutral"]
 
     return f"""<!doctype html>
 <html lang="en">
@@ -1266,39 +1516,39 @@ def render_portal_html(
   <title>edu-oss · Platform Portal</title>
   <style>
     :root {{
-      --bg: #fafafa;
-      --surface: #ffffff;
+      --bg: {BRAND_PALETTE["bg"]};
+      --surface: {BRAND_PALETTE["surface"]};
       --surface-muted: rgba(255, 255, 255, 0.65);
-      --border: rgba(15, 23, 42, 0.08);
-      --border-strong: rgba(15, 23, 42, 0.14);
-      --ink: #111827;
-      --text: #1f2937;
-      --muted: #6b7280;
-      --accent: #2563eb;
-      --accent-soft: rgba(37, 99, 235, 0.06);
-      --accent-border: rgba(37, 99, 235, 0.16);
-      --ok: #059669;
+      --border: {BRAND_PALETTE["border"]};
+      --border-strong: {BRAND_PALETTE["border_strong"]};
+      --ink: {BRAND_PALETTE["ink"]};
+      --text: {BRAND_PALETTE["text"]};
+      --muted: {BRAND_PALETTE["muted"]};
+      --accent: {BRAND_PALETTE["accent"]};
+      --accent-soft: {p_med.bg};
+      --accent-border: {p_med.border};
+      --ok: {BRAND_PALETTE["ok"]};
     }}
     * {{ box-sizing: border-box; }}
     html, body {{ min-height: 100vh; }}
     body {{
       margin: 0;
-      padding: clamp(2.5rem, 6.5vh, 4.75rem) 2rem 3.5rem;
+      padding: clamp(1.35rem, 3vh, 2.2rem) 2rem 2rem;
       display: flex;
       align-items: flex-start;
       justify-content: center;
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
+      font-family: {FONT_SANS};
       background: var(--bg);
       color: var(--text);
-      line-height: 1.5;
+      line-height: 1.45;
       -webkit-font-smoothing: antialiased;
       text-rendering: optimizeLegibility;
     }}
     .wrap {{ width: 100%; max-width: 1080px; margin: 0 auto; }}
     .masthead {{
-      padding-bottom: 1.45rem;
+      padding-bottom: 0.95rem;
       border-bottom: 1px solid var(--border);
-      margin-bottom: 1.65rem;
+      margin-bottom: 1.05rem;
     }}
     .masthead-bar {{
       display: flex;
@@ -1306,8 +1556,8 @@ def render_portal_html(
       align-items: center;
       flex-wrap: wrap;
       gap: 0.75rem;
-      padding-bottom: 0.85rem;
-      margin-bottom: 1.05rem;
+      padding-bottom: 0.65rem;
+      margin-bottom: 0.78rem;
       border-bottom: 1px solid var(--border);
       font-family: "SF Mono", "Menlo", ui-monospace, monospace;
       font-size: 0.7rem;
@@ -1408,132 +1658,437 @@ def render_portal_html(
       color: var(--ink);
     }}
     .sub {{ margin: 0; color: var(--muted); font-size: 0.87rem; }}
-    .grid {{
+    .grid-hero {{
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 0.95rem;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.85rem;
+      margin-bottom: 0.85rem;
     }}
-    @media (max-width: 960px) {{
-      .grid {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
+    .bento-pair {{
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.85rem;
+      align-items: stretch;
     }}
-    @media (max-width: 640px) {{
-      body {{ padding: 1.75rem 1.15rem 2.5rem; }}
-      .grid {{ grid-template-columns: 1fr; }}
+    @media (max-width: 860px) {{
+      body {{ padding: 1.5rem 1.15rem 2rem; }}
+      .grid-hero, .bento-pair {{ grid-template-columns: 1fr; }}
     }}
-    .card {{
+    .card-hero {{
+      position: relative;
       display: flex;
       flex-direction: column;
-      min-height: 112px;
+      justify-content: space-between;
       text-decoration: none;
       color: inherit;
+      border: 1px solid var(--border);
+      border-radius: 15px;
+      padding: 1.05rem 1.25rem 0.92rem;
+      background: #ffffff;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
+      transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+    }}
+    .hero-ai, .hero-bi {{
+      background: #ffffff;
+    }}
+    .card-hero:hover {{
+      transform: translateY(-2px);
+      border-color: var(--border-strong);
+      box-shadow: 0 10px 24px rgba(15, 23, 42, 0.065);
+    }}
+    .card-hero:hover .app-icon-lg {{
+      color: var(--accent);
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+    }}
+    .hero-top {{
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 0.75rem;
+      margin-bottom: 0.55rem;
+    }}
+    .hero-brand {{
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+    }}
+    .hero-meta {{
+      font-family: "SF Mono", "Menlo", ui-monospace, monospace;
+      font-size: 0.66rem;
+      letter-spacing: 0.03em;
+      color: var(--muted);
+      margin-top: 0.08rem;
+    }}
+    .card-hero .card-title {{
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", sans-serif;
+      font-weight: 650;
+      font-size: 1.06rem;
+      letter-spacing: -0.022em;
+      color: var(--ink);
+    }}
+    .card-hero .card-desc {{
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.82rem;
+      line-height: 1.44;
+    }}
+    .hero-foot {{
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 0.3rem;
+      margin-top: 0.6rem;
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--accent);
+      opacity: 0.85;
+      transition: opacity 0.16s ease, transform 0.16s ease;
+    }}
+    .card-hero:hover .hero-foot {{ opacity: 1; transform: translateX(2px); }}
+    .bento-module {{
       background: #ffffff;
       border: 1px solid var(--border);
-      border-radius: 13px;
-      padding: 1.15rem 1.25rem;
-      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025);
-      transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+      border-radius: 15px;
+      padding: 0.78rem 1rem 0.5rem;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.025);
+      display: flex;
+      flex-direction: column;
     }}
-    .card:hover {{
-      transform: translateY(-1px);
-      border-color: var(--border-strong);
-      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.05);
+    .module-head {{
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 0.25rem 0.5rem;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 0.25rem;
     }}
-    .card:active {{ transform: translateY(0); }}
+    .module-kicker {{
+      font-family: "SF Mono", "Menlo", ui-monospace, monospace;
+      font-size: 0.65rem;
+      font-weight: 600;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }}
+    .app-list {{
+      display: flex;
+      flex-direction: column;
+    }}
+    .app-row {{
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.48rem 0.4rem;
+      border-radius: 10px;
+      transition: background 0.14s ease;
+    }}
+    .app-row + .app-row {{
+      border-top: 1px solid rgba(15, 23, 42, 0.045);
+    }}
+    .app-row:not(.card-disabled):hover {{
+      background: #f8fafc;
+    }}
+    .app-row:not(.card-disabled):hover .app-icon {{
+      color: var(--accent);
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+    }}
+    .app-row-main {{
+      display: flex;
+      align-items: center;
+      gap: 0.78rem;
+      text-decoration: none;
+      color: inherit;
+      flex: 1;
+      min-width: 0;
+    }}
+    .app-row-text {{
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }}
+    .app-row-title {{
+      font-weight: 600;
+      font-size: 0.9rem;
+      letter-spacing: -0.012em;
+      color: var(--ink);
+      line-height: 1.25;
+    }}
+    .app-row-desc {{
+      font-size: 0.77rem;
+      color: var(--muted);
+      line-height: 1.35;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }}
+    .app-row-actions {{
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      flex-shrink: 0;
+    }}
+    .app-row-badge-link {{
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      text-decoration: none;
+      color: inherit;
+    }}
+    .chev {{
+      color: #9ca3af;
+      font-size: 1rem;
+      line-height: 1;
+      transition: transform 0.14s ease, color 0.14s ease;
+    }}
+    .app-row:not(.card-disabled):hover .chev {{
+      color: var(--accent);
+      transform: translateX(2px);
+    }}
+    .row-pill-link {{
+      font-size: 0.69rem;
+      font-weight: 600;
+      padding: 0.16rem 0.52rem;
+      border-radius: 999px;
+      background: #f8fafc;
+      border: 1px solid var(--border-strong);
+      color: var(--ink);
+      text-decoration: none;
+      white-space: nowrap;
+      transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+    }}
+    .row-pill-link:hover {{
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent);
+    }}
     .card-disabled {{
-      opacity: 0.54;
+      opacity: 0.5;
       filter: grayscale(0.75);
-      background: var(--surface-muted);
-      border-color: rgba(15, 23, 42, 0.06);
-      box-shadow: none;
       cursor: not-allowed;
       pointer-events: none;
       user-select: none;
     }}
-    .card-top {{ display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; margin-bottom: 0.45rem; }}
-    .card-title {{ font-weight: 600; font-size: 0.96rem; letter-spacing: -0.01em; color: var(--ink); }}
+    .app-icon {{
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      background: #f8fafc;
+      border: 1px solid rgba(15, 23, 42, 0.07);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--ink);
+      flex-shrink: 0;
+      transition: color 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+    }}
+    .app-icon svg {{ width: 17px; height: 17px; }}
+    .app-icon-lg {{
+      width: 42px;
+      height: 42px;
+      border-radius: 11px;
+    }}
+    .app-icon-lg svg {{ width: 20px; height: 20px; }}
     .badge {{
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", sans-serif;
-      font-size: 0.69rem;
+      font-family: {FONT_SANS};
+      font-size: 0.68rem;
       font-weight: 600;
-      padding: 0.16rem 0.56rem;
+      padding: 0.16rem 0.54rem;
       border-radius: 999px;
-      background: var(--accent-soft);
-      border: 1px solid var(--accent-border);
-      color: var(--accent);
+      background: {p_med.bg};
+      border: 1px solid {p_med.border};
+      color: {p_med.fg};
       white-space: nowrap;
       letter-spacing: 0.005em;
+    }}
+    .badge-neutral {{
+      background: {p_neu.bg};
+      border-color: {p_neu.border};
+      color: {p_neu.fg};
+    }}
+    .badge-urgent {{
+      background: {p_urg.bg};
+      border-color: {p_urg.border};
+      color: {p_urg.fg};
+    }}
+    .badge-warn {{
+      background: {p_high.bg};
+      border-color: {p_high.border};
+      color: {p_high.fg};
+    }}
+    .badge-ok {{
+      background: {p_low.bg};
+      border-color: {p_low.border};
+      color: {p_low.fg};
     }}
     .badge-disabled {{
       background: rgba(15, 23, 42, 0.05);
       border-color: rgba(15, 23, 42, 0.09);
       color: #6b7280;
     }}
-    .card-desc {{ margin: 0; color: var(--muted); font-size: 0.83rem; line-height: 1.46; }}
-    .cal-panel {{
-      margin-top: 1.85rem;
+    .cal-strip {{
+      margin-bottom: 0.95rem;
       background: #ffffff;
       border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 1.25rem 1.35rem;
+      border-radius: 15px;
+      padding: 0.9rem 1.2rem 0.95rem;
       box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025);
     }}
-    .cal-head {{
+    .cal-bar {{
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 1.25rem;
+      padding-bottom: 0.72rem;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 0.72rem;
+    }}
+    @media (max-width: 720px) {{
+      .cal-bar {{ grid-template-columns: 1fr; gap: 0.65rem; }}
+    }}
+    .cal-head-left {{
+      display: flex;
+      flex-direction: column;
+      gap: 0.3rem;
+      min-width: 0;
+    }}
+    .cal-top-row {{
       display: flex;
       flex-wrap: wrap;
-      justify-content: space-between;
       align-items: center;
-      gap: 0.85rem;
-      padding-bottom: 0.9rem;
-      border-bottom: 1px solid var(--border);
-      margin-bottom: 1rem;
+      gap: 0.55rem;
+    }}
+    .cal-label {{
+      font-weight: 600;
+      font-size: 0.9rem;
+      color: var(--ink);
+      letter-spacing: -0.015em;
+      white-space: nowrap;
+    }}
+    .cal-meta-strip {{
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.77rem;
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+      color: var(--muted);
+    }}
+    .cal-meta-strip strong {{
+      color: var(--ink);
+      font-weight: 600;
+    }}
+    .cal-sep {{
+      width: 1px;
+      height: 11px;
+      background: var(--border-strong);
+      display: inline-block;
     }}
     .cal-badges {{ display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; }}
-    .cal-controls {{ display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }}
+    .cal-controls {{ display: flex; gap: 0.42rem; align-items: center; justify-self: end; flex-shrink: 0; }}
     .cal-input {{
-      border: 1px solid var(--border-strong);
+      border: 1px solid var(--border);
       border-radius: 8px;
-      padding: 0.34rem 0.6rem;
-      font-size: 0.78rem;
+      padding: 0.24rem 0.55rem;
+      font-size: 0.75rem;
       font-family: inherit;
+      font-variant-numeric: tabular-nums;
       background: #fafafa;
       color: var(--ink);
     }}
+    .cal-reset-btn {{
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #fafafa;
+      color: var(--ink);
+      cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+    }}
+    .cal-reset-btn:hover:not(:disabled) {{
+      background: #ffffff;
+      border-color: var(--border-strong);
+    }}
+    .cal-reset-btn:disabled {{
+      opacity: 0.32;
+      color: var(--muted);
+      cursor: default;
+    }}
+    .cal-reset-btn svg {{ width: 14px; height: 14px; }}
     .cal-cols {{
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 1rem;
+      gap: 1.5rem;
     }}
-    @media (max-width: 760px) {{ .cal-cols {{ grid-template-columns: 1fr; }} }}
+    @media (max-width: 760px) {{ .cal-cols {{ grid-template-columns: 1fr; gap: 0.85rem; }} }}
     .cal-subhead {{
-      font-size: 0.74rem;
+      font-family: "SF Mono", "Menlo", ui-monospace, monospace;
+      font-size: 0.64rem;
       font-weight: 600;
       text-transform: uppercase;
-      letter-spacing: 0.05em;
+      letter-spacing: 0.06em;
       color: var(--muted);
-      margin-bottom: 0.5rem;
+      margin-bottom: 0.35rem;
     }}
-    .cal-list {{ display: flex; flex-direction: column; gap: 0.45rem; }}
+    .cal-list {{ display: flex; flex-direction: column; min-height: 90px; }}
     .cal-item {{
       display: grid;
-      grid-template-columns: auto 1fr auto;
-      gap: 0.55rem;
+      grid-template-columns: 4.5rem 1fr auto;
+      gap: 0.65rem;
       align-items: center;
-      font-size: 0.8rem;
-      padding: 0.42rem 0.6rem;
-      border-radius: 8px;
-      background: #f8fafc;
-      border: 1px solid rgba(15, 23, 42, 0.05);
+      font-size: 0.79rem;
+      line-height: 1.3;
+      height: 30px;
+      padding: 0 0.15rem;
     }}
-    .cal-cat {{
-      font-family: "SF Mono", "Menlo", ui-monospace, monospace;
-      font-size: 0.66rem;
-      font-weight: 600;
-      color: var(--accent);
+    .cal-item + .cal-item {{
+      border-top: 1px solid rgba(15, 23, 42, 0.05);
+    }}
+    .cal-tag {{
+      display: inline-flex;
+      align-items: center;
+      gap: 0.36rem;
+      font-size: 0.73rem;
+      font-weight: 500;
+      color: var(--muted);
       white-space: nowrap;
     }}
+    .cal-dot {{
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #9ca3af;
+      flex-shrink: 0;
+    }}
+    .cal-dot-med {{ background: {p_med.fg}; }}
+    .cal-dot-high {{ background: {p_high.fg}; }}
     .cal-name {{ color: var(--ink); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
-    .cal-dates {{ font-family: "SF Mono", "Menlo", ui-monospace, monospace; font-size: 0.68rem; color: var(--muted); white-space: nowrap; }}
-    .cal-empty {{ font-size: 0.8rem; color: var(--muted); }}
+    .cal-meta {{ display: inline-flex; align-items: center; gap: 0.42rem; white-space: nowrap; }}
+    .cal-dates {{ font-size: 0.73rem; color: var(--muted); }}
+    .cal-rel {{
+      font-size: 0.66rem;
+      font-weight: 600;
+      color: var(--muted);
+    }}
+    .cal-rel-med {{
+      color: {p_med.fg};
+    }}
+    .cal-rel-high {{
+      padding: 0.08rem 0.44rem;
+      border-radius: 999px;
+      background: {p_high.bg};
+      border: 1px solid {p_high.border};
+      color: {p_high.fg};
+    }}
+    .cal-empty {{ font-size: 0.78rem; color: var(--muted); padding: 0.35rem 0; }}
   </style>
 </head>
 <body>
@@ -1558,41 +2113,55 @@ def render_portal_html(
         </div>
       </div>
     </header>
-    <section class="section">
-      <div class="sec-head">
-        <div class="sec-kicker">Unified Consoles</div>
-        <h2>Platform Services</h2>
-        <p class="sub">Single sign-on via Caddy + oauth2-proxy across analytics, governance, ELT, SQL, and service delivery.</p>
-      </div>
-      <div class="grid">{cards_html}</div>
-    </section>
-    <section class="cal-panel" id="edu-calendar-panel" data-api="{html.escape(cal_api_href)}">
-      <div class="cal-head">
-        <div>
-          <div class="sec-kicker">Integrated Planning Driver &middot; dim_institutional_calendar</div>
-          <h2>Where Are We Now?</h2>
-          <div class="cal-badges" id="edu-cal-badges">
-            <span class="badge" id="edu-cal-date">{html.escape(str(cal_ctx["calendar_date"]))}</span>
-            <span class="badge" id="edu-cal-cq">{html.escape(str(cal_ctx["calendar_quarter_label"]))}</span>
-            <span class="badge" id="edu-cal-fq">{html.escape(str(cal_ctx["fiscal_quarter_label"]))}</span>
-            <span class="badge" id="edu-cal-cycle">{html.escape(str(cal_ctx["planning_cycle_code"]))}</span>
-            <span class="badge" id="edu-cal-term">Term: {html.escape(term_badge)}</span>
-            <span class="badge" id="edu-cal-cd">30d Cooldown: {html.escape(cooldown_badge)}</span>
+    <section class="cal-strip" id="edu-calendar-panel" data-api="{html.escape(cal_api_href)}" data-source="dim_institutional_calendar">
+      <div class="cal-bar">
+        <div class="cal-head-left">
+          <div class="cal-top-row">
+            <span class="cal-label">Where Are We Now?</span>
+            {issue_badge_html}
+          </div>
+          <div class="cal-meta-strip" id="edu-cal-badges">
+            <strong id="edu-cal-date">{html.escape(ref_dt.strftime("%b %-d, %Y"))}</strong>
+            <span class="cal-sep" aria-hidden="true"></span>
+            <span><span id="edu-cal-fq">{html.escape(str(cal_ctx["fiscal_quarter_label"]))}</span> &middot; <span id="edu-cal-cq">{html.escape(str(cal_ctx["calendar_quarter_label"]))}</span></span>
+            <span class="cal-sep" aria-hidden="true"></span>
+            <span id="edu-cal-cycle">{html.escape(str(cal_ctx["planning_cycle_code"]))}</span>
+            <span class="cal-sep" aria-hidden="true"></span>
+            <span id="edu-cal-term">{html.escape(term_badge)}</span>
           </div>
         </div>
         <div class="cal-controls">
-          <input type="date" class="cal-input" id="edu-cal-date-input" value="{html.escape(str(cal_ctx["calendar_date"]))}" aria-label="Inspect planning date" />
-          <button type="button" class="btn-out" id="edu-cal-inspect-btn">Inspect Date</button>
+          <input type="date" class="cal-input" id="edu-cal-date-input" value="{html.escape(str(cal_ctx["calendar_date"]))}" data-initial="{html.escape(str(cal_ctx["calendar_date"]))}" aria-label="Calendar date" />
+          <button type="button" class="cal-reset-btn" id="edu-cal-reset-btn" title="Reset to current date" aria-label="Reset to current date" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+          </button>
         </div>
       </div>
       <div class="cal-cols">
         <div>
-          <div class="cal-subhead">Active Overlapping Milestones</div>
+          <div class="cal-subhead">Active</div>
           <div class="cal-list" id="edu-cal-active">{active_cal_html}</div>
         </div>
         <div>
-          <div class="cal-subhead">Quarter Planning Horizon (<span id="edu-cal-q-label">{html.escape(str(cal_ctx["calendar_quarter_label"]))}</span>)</div>
+          <div class="cal-subhead">Upcoming (<span id="edu-cal-q-label">{html.escape(str(cal_ctx["calendar_quarter_label"]))}</span>)</div>
           <div class="cal-list" id="edu-cal-quarter">{quarter_cal_html}</div>
+        </div>
+      </div>
+    </section>
+    <section class="section">
+      <div class="grid-hero">{hero_cards_html}</div>
+      <div class="bento-pair">
+        <div class="bento-module">
+          <div class="module-head">
+            <span class="module-kicker">Governance, Service &amp; ELT</span>
+          </div>
+          <div class="app-list">{workspace_cards_html}</div>
+        </div>
+        <div class="bento-module">
+          <div class="module-head">
+            <span class="module-kicker">SQL, IDE &amp; Machine Learning</span>
+          </div>
+          <div class="app-list">{engineering_cards_html}</div>
         </div>
       </div>
     </section>
@@ -1601,38 +2170,109 @@ def render_portal_html(
   (function () {{
     var panel = document.getElementById("edu-calendar-panel");
     var inp = document.getElementById("edu-cal-date-input");
-    var btn = document.getElementById("edu-cal-inspect-btn");
-    if (!panel || !inp || !btn) return;
+    var resetBtn = document.getElementById("edu-cal-reset-btn");
+    if (!panel || !inp) return;
+    var MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+    var CAT_LABELS = {{
+      STRATEGY_ACCRED: "Strategy",
+      BREAK_CLOSURE: "Break",
+      STATUTORY_FILING: "Filing",
+      BUDGET_BOARD: "Budget",
+      ACADEMIC: "Academic",
+      SURVEY_IRB: "Survey"
+    }};
     function esc(s) {{
       return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     }}
-    function renderList(el, items, emptyMsg) {{
+    function parseIso(s) {{
+      var p = String(s || "").split("-");
+      return p.length === 3 ? new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])) : null;
+    }}
+    function fmtRange(s, e) {{
+      var sd = parseIso(s), ed = parseIso(e);
+      if (!sd || !ed) return s + " .. " + e;
+      if (s === e) return MONTHS[sd.getMonth()] + " " + sd.getDate();
+      if (sd.getMonth() === ed.getMonth() && sd.getFullYear() === ed.getFullYear()) {{
+        return MONTHS[sd.getMonth()] + " " + sd.getDate() + "\\u2013" + ed.getDate();
+      }}
+      return MONTHS[sd.getMonth()] + " " + sd.getDate() + " \\u2013 " + MONTHS[ed.getMonth()] + " " + ed.getDate();
+    }}
+    function relBadge(s, e, refS, isAct) {{
+      var sd = parseIso(s), ed = parseIso(e), rd = parseIso(refS);
+      if (!sd || !ed || !rd) return ["", false];
+      var dayMs = 86400000;
+      if (isAct) {{
+        var rem = Math.round((ed - rd) / dayMs);
+        if (rem === 0) return ["Ends today", true];
+        if (rem <= 3) return [rem + "d left", true];
+        return ["Active", false];
+      }}
+      var diff = Math.round((sd - rd) / dayMs);
+      if (diff === 1) return ["Tomorrow", true];
+      return ["In " + diff + "d", diff <= 3];
+    }}
+    function renderItem(ev, refS, isAct) {{
+      var rawCat = String(ev.event_category || "PLANNING");
+      var cat = CAT_LABELS[rawCat] || rawCat.replace(/_/g, " ");
+      var rb = relBadge(ev.start_date, ev.end_date, refS, isAct);
+      var relCls = rb[1] ? "cal-rel cal-rel-high" : (rawCat === "STATUTORY_FILING" ? "cal-rel cal-rel-med" : "cal-rel");
+      var dotCls = rb[1] ? "cal-dot cal-dot-high" : (rawCat === "STATUTORY_FILING" ? "cal-dot cal-dot-med" : "cal-dot");
+      var relHtml = rb[0] ? '<span class="' + relCls + '">' + esc(rb[0]) + "</span>" : "";
+      return '<div class="cal-item"><span class="cal-tag"><span class="' + dotCls + '" aria-hidden="true"></span>' + esc(cat) + '</span><span class="cal-name" title="' + esc(ev.event_name) + '">' + esc(ev.event_name) + '</span><span class="cal-meta"><span class="cal-dates">' + esc(fmtRange(ev.start_date, ev.end_date)) + "</span>" + relHtml + "</span></div>";
+    }}
+    function renderList(el, items, emptyMsg, refS, isAct) {{
       if (!items || !items.length) {{
         el.innerHTML = '<span class="cal-empty">' + esc(emptyMsg) + "</span>";
         return;
       }}
-      el.innerHTML = items.slice(0, 8).map(function (ev) {{
-        var cat = String(ev.event_category || "PLANNING").replace(/_/g, " ");
-        return '<div class="cal-item"><span class="cal-cat">' + esc(cat) + '</span><span class="cal-name">' + esc(ev.event_name) + '</span><span class="cal-dates">' + esc(ev.start_date + " .. " + ev.end_date) + "</span></div>";
-      }}).join("");
+      el.innerHTML = items.slice(0, 3).map(function (ev) {{ return renderItem(ev, refS, isAct); }}).join("");
     }}
-    btn.addEventListener("click", function () {{
-      if (!inp.value) return;
-      fetch(panel.dataset.api + "?date=" + encodeURIComponent(inp.value), {{ credentials: "same-origin" }})
+    function loadDate(dateStr) {{
+      if (!dateStr) return;
+      if (resetBtn) {{
+        resetBtn.disabled = (dateStr === inp.dataset.initial);
+      }}
+      fetch(panel.dataset.api + "?date=" + encodeURIComponent(dateStr), {{ credentials: "same-origin" }})
         .then(function (r) {{ return r.ok ? r.json() : null; }})
         .then(function (d) {{
           if (!d) return;
-          document.getElementById("edu-cal-date").textContent = d.calendar_date;
+          var rd = parseIso(d.calendar_date);
+          document.getElementById("edu-cal-date").textContent = rd ? (MONTHS[rd.getMonth()] + " " + rd.getDate() + ", " + rd.getFullYear()) : d.calendar_date;
           document.getElementById("edu-cal-cq").textContent = d.calendar_quarter_label;
           document.getElementById("edu-cal-fq").textContent = d.fiscal_quarter_label;
           document.getElementById("edu-cal-cycle").textContent = d.planning_cycle_code;
-          document.getElementById("edu-cal-term").textContent = "Term: " + (d.term_code || "Planned Horizon");
-          document.getElementById("edu-cal-cd").textContent = "30d Cooldown: " + ((d.cooldown_instruments && d.cooldown_instruments.length) ? d.cooldown_instruments.join(", ") : "None active");
+          document.getElementById("edu-cal-term").textContent = d.term_code || "Planned Horizon";
           document.getElementById("edu-cal-q-label").textContent = d.calendar_quarter_label;
-          renderList(document.getElementById("edu-cal-active"), d.active_events, "No active milestones on this date.");
-          renderList(document.getElementById("edu-cal-quarter"), d.quarter_events, "No scheduled events in this quarter.");
+          var upItems = (d.upcoming_events && d.upcoming_events.length) ? d.upcoming_events : (d.quarter_events || []).filter(function (ev) {{
+            return String(ev.start_date || "") > String(d.calendar_date || "");
+          }});
+          var issueEl = document.getElementById("edu-cal-issue");
+          var alerts = [];
+          var isUrgent = false;
+          if (d.conflict_alerts && d.conflict_alerts.length) {{
+            alerts.push(d.conflict_alerts.length + " Survey Conflict" + (d.conflict_alerts.length > 1 ? "s" : ""));
+            isUrgent = true;
+          }}
+          if (d.is_campus_break_or_closure) alerts.push("Campus Break / Closure");
+          if (d.cooldown_instruments && d.cooldown_instruments.length) alerts.push("30d Cooldown: " + d.cooldown_instruments.join(", "));
+          if (alerts.length) {{
+            issueEl.textContent = alerts.slice(0, 2).join(" \\u00b7 ");
+            issueEl.className = isUrgent ? "badge badge-urgent" : "badge badge-warn";
+          }} else {{
+            issueEl.textContent = "On track";
+            issueEl.className = "badge badge-ok";
+          }}
+          renderList(document.getElementById("edu-cal-active"), d.active_events, "No active milestones", d.calendar_date, true);
+          renderList(document.getElementById("edu-cal-quarter"), upItems, "No upcoming milestones", d.calendar_date, false);
         }});
-    }});
+    }}
+    inp.addEventListener("change", function () {{ loadDate(inp.value); }});
+    if (resetBtn) {{
+      resetBtn.addEventListener("click", function () {{
+        inp.value = inp.dataset.initial || "";
+        loadDate(inp.value);
+      }});
+    }}
   }})();
   </script>
 </body>

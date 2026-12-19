@@ -46,7 +46,7 @@ jobs:
           cache-dependency-glob: uv.lock
 
       - name: Install dependencies
-        run: uv sync --frozen --extra phase1 --extra phase2 --extra phase5 --extra phase6 --extra dev
+        run: uv sync --frozen --extra phase1 --extra phase2 --extra phase5 --extra phase6 --extra ml --extra dev
 
       - name: Initialize PostgreSQL SIS DDL, CI fixture & RLS policies (--scale ci, seed=42)
         run: |
@@ -62,7 +62,7 @@ jobs:
       - name: Validate Docker Compose manifests
         run: |
           test -f .env || cp .env.example .env
-          docker compose -f deploy/docker-compose.prod.yml --profile gpu config --quiet
+          docker compose -f deploy/docker-compose.prod.yml --profile ml --profile gpu config --quiet
           docker compose -f 01-oltp-olap-and-dba/docker-compose.yml --profile phase1 config --quiet
           docker compose -f 03-data-governance/openmetadata/docker-compose.yml --profile governance config --quiet
           docker compose -f 04-bi-and-analytics/superset/docker-compose.superset.yml --profile bi config --quiet
@@ -102,7 +102,7 @@ jobs:
 
       - name: Audit Python dependencies (pip-audit)
         run: |
-          uv sync --frozen --extra phase1 --extra phase2 --extra phase5 --extra phase6 --extra dev
+          uv sync --frozen --extra phase1 --extra phase2 --extra phase5 --extra phase6 --extra ml --extra dev
           # Transitive orjson 3.13.0 (via dlt) currently has no upstream PyPI fix for PYSEC-2026-4403..4406 (tracked in #29); fail on all other CVEs.
           uv run --with pip-audit pip-audit --desc on \
             --ignore-vuln PYSEC-2026-4403 \
