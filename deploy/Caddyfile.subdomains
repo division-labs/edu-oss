@@ -1,0 +1,138 @@
+# Optional Wildcard-Subdomain Zero-Trust Ingress for edu-oss (Issue #96 / M0.3.0-03)
+# Pair with OAUTH2_PROXY_COOKIE_DOMAINS=.${EDUOSS_DOMAIN} and
+# OAUTH2_PROXY_WHITELIST_DOMAINS=.${EDUOSS_DOMAIN} in .env for shared SSO across subdomains.
+
+{
+	email {$EDUOSS_ACME_EMAIL:admin@eduoss.local}
+}
+
+(eduoss_edge_strip) {
+	request_header -X-Eduoss-Role
+	request_header -X-Auth-Request-User
+	request_header -X-Auth-Request-Email
+	request_header -X-Auth-Request-Groups
+	request_header -X-Auth-Request-Preferred-Username
+}
+
+(eduoss_forward_auth) {
+	forward_auth oauth2-proxy:4180 {
+		uri /oauth2/auth
+		copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
+		@error status 401
+		handle_response @error {
+			redir * https://{$EDUOSS_DOMAIN:eduoss.local}/oauth2/start?rd=https://{http.request.host}{http.request.uri}
+		}
+	}
+}
+
+# Root Landing Portal & OIDC auth endpoints
+{$EDUOSS_DOMAIN:eduoss.local} {
+	tls {$EDUOSS_TLS_MODE:internal}
+	import eduoss_edge_strip
+
+	handle /caddy-healthz {
+		respond "ok" 200
+	}
+
+	handle /dex/* {
+		reverse_proxy dex:5556
+	}
+
+	handle /oauth2/* {
+		reverse_proxy oauth2-proxy:4180 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	handle {
+		import eduoss_forward_auth
+		rewrite * /portal
+		reverse_proxy eduai:8502 {
+			header_up -X-Eduoss-Role
+			header_up X-Eduoss-Portal-Mode subdomains
+			header_up X-Eduoss-Domain {$EDUOSS_DOMAIN:eduoss.local}
+			header_up X-Auth-Request-Groups {http.request.header.X-Auth-Request-Groups}
+			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
+		}
+	}
+}
+
+eduai.{$EDUOSS_DOMAIN:eduoss.local} {
+	tls {$EDUOSS_TLS_MODE:internal}
+	import eduoss_edge_strip
+	import eduoss_forward_auth
+	reverse_proxy eduai:8502 {
+		header_up -X-Eduoss-Role
+		header_up X-Auth-Request-Groups {http.request.header.X-Auth-Request-Groups}
+		header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+		header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
+	}
+}
+
+superset.{$EDUOSS_DOMAIN:eduoss.local} {
+	tls {$EDUOSS_TLS_MODE:internal}
+	import eduoss_edge_strip
+	import eduoss_forward_auth
+	reverse_proxy superset:8088
+}
+
+helpdesk.{$EDUOSS_DOMAIN:eduoss.local} {
+	tls {$EDUOSS_TLS_MODE:internal}
+	import eduoss_edge_strip
+	import eduoss_forward_auth
+	reverse_proxy frappe-frontend:8080
+}
+
+governance.{$EDUOSS_DOMAIN:eduoss.local} {
+	tls {$EDUOSS_TLS_MODE:internal}
+	import eduoss_edge_strip
+	import eduoss_forward_auth
+	reverse_proxy openmetadata-server:8585
+}
+
+cookbook.{$EDUOSS_DOMAIN:eduoss.local} {
+	tls {$EDUOSS_TLS_MODE:internal}
+	import eduoss_edge_strip
+	import eduoss_forward_auth
+	reverse_proxy cookbook:8080
+}
+
+dagster.{$EDUOSS_DOMAIN:eduoss.local} {
+	tls {$EDUOSS_TLS_MODE:internal}
+	import eduoss_edge_strip
+	import eduoss_forward_auth
+	reverse_proxy dagster-webserver:3000
+}
+
+sql.{$EDUOSS_DOMAIN:eduoss.local} {
+	tls {$EDUOSS_TLS_MODE:internal}
+	import eduoss_edge_strip
+	import eduoss_forward_auth
+	reverse_proxy whodb:8080
+}
+
+dba.{$EDUOSS_DOMAIN:eduoss.local} {
+	tls {$EDUOSS_TLS_MODE:internal}
+	import eduoss_edge_strip
+	import eduoss_forward_auth
+	reverse_proxy tabularis:8080 {
+		header_up -X-Tabularis-User
+		header_up -X-Tabularis-Proxy-Secret
+		header_up X-Tabularis-User {http.request.header.X-Auth-Request-User}
+		header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:change_me_tabularis_proxy_secret_32chars}
+	}
+}
+
+ide.{$EDUOSS_DOMAIN:eduoss.local} {
+	tls {$EDUOSS_TLS_MODE:internal}
+	import eduoss_edge_strip
+	import eduoss_forward_auth
+	reverse_proxy code-server:8080
+}
+
+auth.{$EDUOSS_DOMAIN:eduoss.local} {
+	tls {$EDUOSS_TLS_MODE:internal}
+	import eduoss_edge_strip
+	reverse_proxy dex:5556
+}

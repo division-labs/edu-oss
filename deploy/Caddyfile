@@ -33,6 +33,9 @@
 	}
 
 	# EduAI (internal :8502) — forward_auth required; verified groups/role forwarded
+	handle /eduai {
+		redir /eduai/ 308
+	}
 	handle_path /eduai/* {
 		forward_auth oauth2-proxy:4180 {
 			uri /oauth2/auth
@@ -165,19 +168,22 @@
 		reverse_proxy code-server:8080
 	}
 
-	# Default root lands on EduAI behind forward_auth
+	# Root Landing Portal (/) behind forward_auth -> serves /portal on eduai:8502
 	handle {
 		forward_auth oauth2-proxy:4180 {
 			uri /oauth2/auth
-			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups
+			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
 			@error status 401
 			handle_response @error {
 				redir * /oauth2/start?rd={http.request.uri}
 			}
 		}
+		rewrite * /portal
 		reverse_proxy eduai:8502 {
 			header_up -X-Eduoss-Role
 			header_up X-Auth-Request-Groups {http.request.header.X-Auth-Request-Groups}
+			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
 		}
 	}
 }
