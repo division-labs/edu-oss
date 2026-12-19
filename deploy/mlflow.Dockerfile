@@ -14,8 +14,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=ghcr.io/astral-sh/uv:0.6.14 /uv /uvx /usr/local/bin/
 
 RUN uv pip install --no-cache \
-    "mlflow>=2.18,<3.0" \
-    "sqlalchemy>=2.0,<2.1" \
+    "mlflow>=3.18.0" \
+    "pyarrow>=23.0.1" \
     "psycopg2-binary>=2.9" \
     "boto3>=1.35" \
     "gunicorn>=23.0"

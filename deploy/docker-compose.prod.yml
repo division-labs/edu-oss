@@ -909,7 +909,10 @@ services:
       - --artifacts-destination
       - s3://${MINIO_BUCKET_ML_MODELS:-lakehouse-ml-models}
       - --serve-artifacts
+      - --allowed-hosts
+      - mlflow,mlflow:5000,localhost,127.0.0.1,${EDUOSS_DOMAIN:-localhost},mlflow.${EDUOSS_DOMAIN:-localhost}
     environment:
+      MLFLOW_DISABLE_AGENT_HINT: "1"
       MLFLOW_S3_ENDPOINT_URL: http://minio:9000
       AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minioadmin}
       AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-change_me_local_minio}

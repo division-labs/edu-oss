@@ -7,12 +7,38 @@ import hashlib
 import json
 import pathlib
 import re
+from html.parser import HTMLParser
 
 OLD_TPL = (
     "https://{{uuid}}.vscode-cdn.net/insider/"
     "ef65ac1ba57f57f2a3961bfe94aa20481caca4c6/out/vs/workbench/contrib/webview/browser/pre/"
 )
 NEW_TPL = "/ide/stable-{{commit}}/static/out/vs/workbench/contrib/webview/browser/pre/"
+
+
+class _InlineScriptExtractor(HTMLParser):
+    r"""Extract the inner text of the first inline <script> tag without HTML regexes."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self._in_script = False
+        self._buf: list[str] = []
+        self.first_script: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() == "script" and self.first_script is None:
+            self._in_script = True
+            self._buf.clear()
+
+    def handle_data(self, data: str) -> None:
+        if self._in_script:
+            self._buf.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() == "script" and self._in_script:
+            self._in_script = False
+            if self.first_script is None:
+                self.first_script = "".join(self._buf)
 
 
 def main() -> None:
@@ -76,9 +102,10 @@ def main() -> None:
     assert old_sw in s and old_text in s and old_host in s, "Expected pre/index.html symbols not found"
     s = s.replace(old_sw, new_sw).replace(old_text, new_text).replace(old_host, new_host)
 
-    m = re.search(r"<script[^>]*>([\s\S]*?)</script>", s)
-    assert m is not None
-    digest = base64.b64encode(hashlib.sha256(m.group(1).encode("utf-8")).digest()).decode("ascii")
+    extractor = _InlineScriptExtractor()
+    extractor.feed(s)
+    assert extractor.first_script is not None, "Expected inline <script> block not found in pre/index.html"
+    digest = base64.b64encode(hashlib.sha256(extractor.first_script.encode("utf-8")).digest()).decode("ascii")
     s = re.sub(r"sha256-[A-Za-z0-9+/=]+", f"sha256-{digest}", s, count=1)
     idx_path.write_text(s, encoding="utf-8")
 

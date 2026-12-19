@@ -15,6 +15,7 @@ COPY 05-service-delivery-and-pm/ 05-service-delivery-and-pm/
 COPY 06-federal-reporting-accreditation-plan/ 06-federal-reporting-accreditation-plan/
 COPY 07-executive-strategy-and-tco/ 07-executive-strategy-and-tco/
 COPY docs/cookbook/ docs/cookbook/
+COPY scripts/brand_tokens.py scripts/brand_tokens.py
 
 ARG COOKBOOK_PUBLIC_URL=https://localhost/cookbook
 ARG SUPERSET_PUBLIC_URL=https://localhost/superset
