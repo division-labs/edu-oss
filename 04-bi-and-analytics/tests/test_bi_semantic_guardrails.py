@@ -548,6 +548,28 @@ def test_prod_compose_volume_backup_and_restore_drill_dry_run(tmp_path: Path) ->
     assert report["bucket"] == "lakehouse-backups"
     assert report["passed"] is True
 
+    # 3. v0.1 -> v0.2 volume & DuckDB migration script passes bash syntax & dry-run check
+    mig_script = REPO_ROOT / "scripts/migrate_v0.1_to_v0.2.sh"
+    assert subprocess.run(["bash", "-n", str(mig_script)], check=False).returncode == 0
+    mig_report_out = tmp_path / "v02_migration_report.json"
+    mig_proc = subprocess.run(
+        ["bash", str(mig_script), "--dry-run", "--report", str(mig_report_out)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert mig_proc.returncode == 0, mig_proc.stderr
+    mig_report = json.loads(mig_report_out.read_text(encoding="utf-8"))
+    assert mig_report["dry_run"] is True
+    assert mig_report["passed"] is True
+    mapped_targets = {m["target"] for m in mig_report["volume_mappings"]}
+    assert {
+        "deploy_sis_postgres_data",
+        "deploy_om_db_data",
+        "deploy_frappe_mariadb_data",
+        "deploy_superset_home",
+    }.issubset(mapped_targets)
+
 
 def test_start_stack_preflight_compose_resume_and_pid_tracking(tmp_path: Path, monkeypatch: object) -> None:
     import runpy
