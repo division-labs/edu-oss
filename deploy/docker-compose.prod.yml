@@ -224,6 +224,26 @@ services:
     networks:
       - eduoss_internal
 
+  superset-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    logging: *default_logging
+    labels:
+      - "docker-volume-backup.stop-during-backup=true"
+    environment:
+      POSTGRES_DB: ${SUPERSET_DB_NAME:-superset}
+      POSTGRES_USER: ${SUPERSET_DB_USER:-superset}
+      POSTGRES_PASSWORD: ${SUPERSET_DB_PASSWORD:-change_me_superset_db}
+    volumes:
+      - superset_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SUPERSET_DB_USER:-superset} -d ${SUPERSET_DB_NAME:-superset}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - eduoss_internal
+
   superset-redis:
     image: redis:7-alpine
     restart: unless-stopped
@@ -245,12 +265,15 @@ services:
     restart: unless-stopped
     logging: *default_logging
     depends_on:
+      superset-db:
+        condition: service_healthy
       superset-redis:
         condition: service_healthy
     environment:
       EDUOSS_ENV: ${EDUOSS_ENV:-dev}
       SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY:-change_me_superset_secret_key}
       SUPERSET_CONFIG_PATH: /app/pythonpath/superset_config.py
+      SUPERSET_SQLALCHEMY_DATABASE_URI: postgresql+psycopg2://${SUPERSET_DB_USER:-superset}:${SUPERSET_DB_PASSWORD:-change_me_superset_db}@superset-db:5432/${SUPERSET_DB_NAME:-superset}
       SUPERSET_LOAD_EXAMPLES: "no"
       SUPERSET_STATIC_ASSETS_PREFIX: ${SUPERSET_STATIC_ASSETS_PREFIX:-}
       REDIS_HOST: superset-redis
@@ -515,6 +538,7 @@ services:
     volumes:
       - ../data:/app/data:rw
       - dagster_home:/app/.dagster
+      - dbt_target:/app/02-elt-and-orchestration/university_analytics/target
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:3000$${DAGSTER_PATH_PREFIX:-/dagster}/server_info >/dev/null || exit 1"]
       interval: 15s
@@ -548,6 +572,7 @@ services:
     volumes:
       - ../data:/app/data:rw
       - dagster_home:/app/.dagster
+      - dbt_target:/app/02-elt-and-orchestration/university_analytics/target
     healthcheck:
       test: ["CMD-SHELL", "dagster-daemon liveness-check || exit 1"]
       interval: 30s
@@ -712,6 +737,7 @@ services:
       AWS_SECRET_ACCESS_KEY: ${MINIO_BACKUP_WRITER_SECRET_KEY:-${MINIO_ROOT_PASSWORD:-change_me_local_minio}}
     volumes:
       - sis_postgres_data:/backup/sis_postgres_data:ro
+      - superset_db_data:/backup/superset_db_data:ro
       - frappe_mariadb_data:/backup/frappe_mariadb_data:ro
       - frappe_sites:/backup/frappe_sites:ro
       - om_db_data:/backup/om_db_data:ro
@@ -878,6 +904,8 @@ volumes:
   caddy_config:
   dex_data:
   superset_home:
+  superset_db_data:
+  dbt_target:
   whodb_data:
   tabularis_data:
   tabularis_analyst_data:

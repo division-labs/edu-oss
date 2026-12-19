@@ -418,6 +418,12 @@ def test_superset_config_gates_oidc_on_production(monkeypatch: pytest.MonkeyPatc
     assert prod_cfg["AUTH_TYPE"] == 4
     assert prod_cfg["OAUTH_PROVIDERS"][0]["remote_app"]["client_id"] == "eduoss-superset"
     assert "eduoss-dean-eng" in prod_cfg["AUTH_ROLES_MAPPING"]
+    assert prod_cfg["RATELIMIT_STORAGE_URI"] == "redis://localhost:6379/2"
+    assert "SQLALCHEMY_DATABASE_URI" not in prod_cfg
+
+    monkeypatch.setenv("SUPERSET_SQLALCHEMY_DATABASE_URI", "postgresql+psycopg2://superset:pw@superset-db:5432/superset")
+    pg_cfg = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/superset_config.py"))
+    assert pg_cfg["SQLALCHEMY_DATABASE_URI"] == "postgresql+psycopg2://superset:pw@superset-db:5432/superset"
 
 
 def test_github_workflows_declare_least_privilege_permissions() -> None:
@@ -595,8 +601,8 @@ def test_prod_compose_volume_backup_and_restore_drill_dry_run(tmp_path: Path) ->
     compose = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
     services = compose["services"]
 
-    # 1. Stateful DB & Dagster containers must stop cleanly during volume backup
-    for stateful in ("sis-postgres", "frappe-mariadb", "openmetadata-mysql", "dagster-webserver", "dagster-daemon"):
+    # Stateful DB & Dagster containers must stop cleanly during volume backup
+    for stateful in ("sis-postgres", "superset-db", "frappe-mariadb", "openmetadata-mysql", "dagster-webserver", "dagster-daemon"):
         labels = services[stateful].get("labels", [])
         assert "docker-volume-backup.stop-during-backup=true" in labels, (
             f"{stateful} missing stop-during-backup label"
@@ -1641,3 +1647,18 @@ def test_demo_stack_and_stop_stack_lifecycle_configs(
     assert 'loader_file_format="parquet"' in sis_bronze_src
     assert 'loader_file_format="parquet"' in ext_bronze_src
     assert "DuckDbCredentials" in sis_bronze_src and "DuckDbCredentials" in ext_bronze_src
+
+    # 5. Superset Postgres metadata DB, Pillow, and shared dbt_target volume wiring
+    import yaml
+
+    compose = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
+    services = compose["services"]
+    assert services["superset-db"]["image"].startswith("postgres:16")
+    assert "superset_db_data" in compose["volumes"]
+    assert "dbt_target" in compose["volumes"]
+    assert "SUPERSET_SQLALCHEMY_DATABASE_URI" in services["superset"]["environment"]
+    assert "superset-db" in services["superset"]["depends_on"]
+    for dag_svc in ("dagster-webserver", "dagster-daemon"):
+        assert any("dbt_target:/app/02-elt-and-orchestration/university_analytics/target" in str(v) for v in services[dag_svc]["volumes"])
+    sup_df = (REPO_ROOT / "deploy/superset.Dockerfile").read_text(encoding="utf-8")
+    assert "psycopg2-binary" in sup_df and "pillow" in sup_df
