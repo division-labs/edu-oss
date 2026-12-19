@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import os
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from flask import Flask
 
 SECRET_KEY = os.getenv("SUPERSET_SECRET_KEY", "change_me_superset_secret_key")
 
@@ -27,11 +31,49 @@ DATA_CACHE_CONFIG = {
 PUBLIC_ROLE_LIKE = None
 ENABLE_PROXY_FIX = True
 FAB_ADD_SECURITY_API = True
+if os.getenv("SUPERSET_STATIC_ASSETS_PREFIX", "").strip():
+    STATIC_ASSETS_PREFIX = os.getenv("SUPERSET_STATIC_ASSETS_PREFIX", "").strip()
 
 EDUOSS_ENV = os.getenv("EDUOSS_ENV", "dev").strip().lower()
 OIDC_ISSUER_URL = os.getenv("OIDC_ISSUER_URL", "").rstrip("/")
 OIDC_CLIENT_ID = os.getenv("OIDC_CLIENT_ID", "eduoss-superset")
 OIDC_CLIENT_SECRET = os.getenv("OIDC_CLIENT_SECRET", "")
+
+if EDUOSS_ENV == "demo":
+    DEMO_PROXY_USER_MAP = {
+        "provost_user@eduoss.local": "provost_user",
+        "provost_user": "provost_user",
+        "dean_eng_user@eduoss.local": "dean_eng_user",
+        "dean_eng_user": "dean_eng_user",
+        "ir_analyst@eduoss.local": "ir_analyst",
+        "ir_analyst": "ir_analyst",
+        "admin@eduoss.local": "admin",
+        "admin": "admin",
+    }
+
+    def FLASK_APP_MUTATOR(app: Flask) -> None:
+        from flask import request
+        from flask_login import current_user, login_user
+
+        @app.before_request
+        def _auto_login_demo_proxy_user() -> None:
+            if request.path.startswith("/api/") or request.path.startswith("/static/"):
+                return
+            ident = (
+                request.headers.get("X-Auth-Request-Email")
+                or request.headers.get("X-Auth-Request-Preferred-Username")
+                or ""
+            ).strip().lower()
+            target_username = DEMO_PROXY_USER_MAP.get(ident)
+            if not target_username:
+                return
+            if getattr(current_user, "is_authenticated", False) and getattr(current_user, "username", None) == target_username:
+                return
+            sm = app.appbuilder.sm
+            user = sm.find_user(username=target_username)
+            if user is not None and getattr(user, "is_active", True):
+                login_user(user, remember=False)
+
 
 if EDUOSS_ENV == "production":
     AUTH_TYPE = 4  # flask_appbuilder.security.manager.AUTH_OAUTH
@@ -43,7 +85,6 @@ if EDUOSS_ENV == "production":
         "eduoss-provost": ["Alpha"],
         "eduoss-ir-analyst": ["Alpha"],
         "eduoss-dean-eng": ["Gamma"],
-        "eduoss-dean-arts": ["Gamma"],
     }
     OAUTH_PROVIDERS = [
         {

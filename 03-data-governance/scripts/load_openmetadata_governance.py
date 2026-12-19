@@ -9,6 +9,7 @@ import os
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import urlparse
 
 import duckdb
 import psycopg2
@@ -20,6 +21,17 @@ load_dotenv()
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 OM_BASE = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").rstrip("/") + "/api/v1"
+SUPERSET_PUBLIC_URL = os.getenv("SUPERSET_PUBLIC_URL", os.getenv("SUPERSET_URL", "http://127.0.0.1:8088")).rstrip("/")
+COOKBOOK_PUBLIC_URL = os.getenv("COOKBOOK_PUBLIC_URL", "http://127.0.0.1:3080").rstrip("/")
+_sup_parsed = urlparse(SUPERSET_PUBLIC_URL)
+SUPERSET_PUBLIC_ORIGIN = (
+    f"{_sup_parsed.scheme}://{_sup_parsed.netloc}" if _sup_parsed.scheme and _sup_parsed.netloc else SUPERSET_PUBLIC_URL
+)
+SUPERSET_DASHBOARD_PUBLIC_URL = (
+    f"{SUPERSET_PUBLIC_URL}/dashboard/eduoss-executive-command-center/"
+    if SUPERSET_PUBLIC_URL.endswith("/superset")
+    else f"{SUPERSET_PUBLIC_URL}/superset/dashboard/eduoss-executive-command-center/"
+)
 COLUMN_CATALOG_PATH = REPO_ROOT / "03-data-governance" / "glossary" / "column_governance_catalog.yaml"
 DUCKDB_PATH = REPO_ROOT / "data" / "university_lakehouse.duckdb"
 BI_DUCKDB_PATH = REPO_ROOT / "data" / "university_lakehouse_bi.duckdb"
@@ -31,6 +43,21 @@ def load_column_catalog() -> dict[str, dict[str, object]]:
         return {}
     raw = yaml.safe_load(COLUMN_CATALOG_PATH.read_text(encoding="utf-8")) or {}
     return {str(k).lower(): dict(v) for k, v in (raw.get("columns") or {}).items()}
+
+
+def load_glossary_tag_map() -> dict[str, tuple[str, str]]:
+    """Return {glossary_term_fqn: (ferpa_tier, sensitivity_level)} from business glossary YAML."""
+    gpath = REPO_ROOT / "03-data-governance" / "glossary" / "higher_ed_business_glossary.yaml"
+    if not gpath.exists():
+        return {}
+    doc = yaml.safe_load(gpath.read_text(encoding="utf-8")) or {}
+    glossary = doc.get("glossary") or {}
+    g_name = str(glossary.get("name") or "higher_ed_business_glossary")
+    return {
+        f"{g_name}.{t['id']}": (str(t.get("ferpa_tier") or ""), str(t.get("sensitivity_level") or ""))
+        for t in (glossary.get("terms") or [])
+        if isinstance(t, dict) and t.get("id")
+    }
 
 
 def is_sample_data_allowed(sensitivity_level: str | None) -> bool:
@@ -81,6 +108,9 @@ def enrich_column(
     is_directory_table: bool = False,
     not_null_cols: set[str] | None = None,
     pk_cols: set[str] | None = None,
+    table_ferpa_tier: str | None = None,
+    table_sensitivity: str | None = None,
+    glossary_tag_map: dict[str, tuple[str, str]] | None = None,
 ) -> dict[str, object]:
     """Attach description, mutually-exclusive classification tags, glossary terms, and constraints."""
     cname = str(col_obj["name"]).lower()
@@ -90,30 +120,46 @@ def enrich_column(
 
     tags_by_fqn: dict[str, dict[str, str]] = {}
     seen_classifications: set[str] = set()
-    for existing in col_obj.get("tags", []) or []:  # type: ignore[union-attr]
+    raw_existing = col_obj.get("tags")
+    existing_tags = raw_existing if isinstance(raw_existing, list) else []
+    for existing in existing_tags:
+        if not isinstance(existing, dict):
+            continue
         fqn = str(existing["tagFQN"])
         cls_prefix = fqn.split(".", maxsplit=1)[0]
         if existing.get("source") == "Classification" and cls_prefix in {"FERPA", "Sensitivity"}:
             if cls_prefix in seen_classifications:
                 continue
             seen_classifications.add(cls_prefix)
-        tags_by_fqn[fqn] = dict(existing)
+        tags_by_fqn[fqn] = {str(k): str(v) for k, v in existing.items()}
 
     if is_directory_table and cname in DIRECTORY_ELIGIBLE_COLUMNS and "FERPA" not in seen_classifications:
         tags_by_fqn["FERPA.T3_Directory_Info"] = {"tagFQN": "FERPA.T3_Directory_Info", "source": "Classification"}
         seen_classifications.add("FERPA")
 
-    for t_fqn in entry.get("tags", []) or []:  # type: ignore[union-attr]
+    raw_entry_tags = entry.get("tags")
+    for t_fqn in (raw_entry_tags if isinstance(raw_entry_tags, list) else []):
         fqn = str(t_fqn)
         cls_prefix = fqn.split(".", maxsplit=1)[0]
+        if cls_prefix == "FERPA" and table_ferpa_tier and fqn != f"FERPA.{table_ferpa_tier}":
+            continue
+        if cls_prefix == "Sensitivity" and table_sensitivity and fqn != f"Sensitivity.{table_sensitivity}":
+            continue
         if cls_prefix in {"FERPA", "Sensitivity"}:
             if cls_prefix in seen_classifications:
                 continue
             seen_classifications.add(cls_prefix)
         tags_by_fqn.setdefault(fqn, {"tagFQN": fqn, "source": "Classification"})
 
-    for g_fqn in entry.get("glossary_terms", []) or []:  # type: ignore[union-attr]
+    raw_glossary_terms = entry.get("glossary_terms")
+    for g_fqn in (raw_glossary_terms if isinstance(raw_glossary_terms, list) else []):
         fqn = str(g_fqn)
+        if glossary_tag_map and fqn in glossary_tag_map:
+            g_ferpa, g_sens = glossary_tag_map[fqn]
+            if table_ferpa_tier and g_ferpa and g_ferpa != table_ferpa_tier:
+                continue
+            if table_sensitivity and g_sens and g_sens != table_sensitivity:
+                continue
         tags_by_fqn.setdefault(fqn, {"tagFQN": fqn, "source": "Glossary"})
 
     if tags_by_fqn:
@@ -334,7 +380,7 @@ def load_glossary(
                     f"{term['definition']} "
                     f"(Owner: {owner_key} | Snapshot: {term['snapshot_rule']} | "
                     f"FERPA: {term['ferpa_tier']} | Sensitivity: {term.get('sensitivity_level', 'L2_Internal')} | "
-                    f"Zensical Data Cookbook: http://127.0.0.1:3080/governance/business-glossary-and-metrics/#{term['id']})"
+                    f"Zensical Data Cookbook: {COOKBOOK_PUBLIC_URL}/governance/business-glossary-and-metrics/#{term['id']})"
                 ),
             },
         )
@@ -458,6 +504,7 @@ def load_postgres_and_dbt(
     owners: dict[str, dict[str, str]],
 ) -> tuple[dict[str, str], list[dict[str, object]], dict[str, str]]:
     col_catalog = load_column_catalog()
+    glossary_tag_map = load_glossary_tag_map()
     ensure_table_custom_properties(headers)
     table_registry: list[dict[str, object]] = []
     table_cols_by_id: dict[str, dict[str, str]] = {}
@@ -542,15 +589,6 @@ def load_postgres_and_dbt(
                 }
                 for cname, dtype, _nullable in col_rows
             ]
-            cols = [
-                enrich_column(
-                    c,
-                    col_catalog,
-                    is_directory_table=(tname == "sis_person_identity"),
-                    not_null_cols=not_null_pg,
-                )
-                for c in cols
-            ]
             default_sens = "L1_Public" if tname.startswith(("ref_", "xw_")) else "L3_Confidential"
             default_tier = "T1_Non_FERPA" if tname.startswith(("ref_", "xw_")) else "T4_FERPA_Record"
             pg_meta = PG_TABLE_METADATA.get(
@@ -563,9 +601,21 @@ def load_postgres_and_dbt(
                     f"Authoritative PostgreSQL 16 SIS {'view' if ttype == 'VIEW' else 'table'}: {tname}.",
                 ),
             )
+            cols = [
+                enrich_column(
+                    c,
+                    col_catalog,
+                    is_directory_table=(tname == "sis_person_identity"),
+                    not_null_cols=not_null_pg,
+                    table_ferpa_tier=pg_meta[2],
+                    table_sensitivity=pg_meta[3],
+                    glossary_tag_map=glossary_tag_map,
+                )
+                for c in cols
+            ]
             ret_iso, ret_label = resolve_retention_period(tname)
             rls_desc = (
-                "PostgreSQL Row-Level Security (role_dean_eng / role_dean_arts / role_finaid_analyst)"
+                "PostgreSQL Row-Level Security (role_dean_engineering / role_finaid_analyst)"
                 if pg_meta[3] in {"L3_Confidential", "L4_Restricted"}
                 else "Reference/Public Schedule (No PII)"
             )
@@ -654,6 +704,9 @@ def load_postgres_and_dbt(
                     **({"dataLength": 64} if c_type == "VARCHAR" else {}),
                 },
                 col_catalog,
+                table_ferpa_tier=ext_tier,
+                table_sensitivity=ext_sens,
+                glossary_tag_map=glossary_tag_map,
             )
             for c_name, c_type in ext_cols
         ]
@@ -758,6 +811,11 @@ def load_postgres_and_dbt(
         if sensitivity_level:
             tags.append({"tagFQN": f"Sensitivity.{sensitivity_level}", "source": "Classification"})
         for g_fqn in model_to_terms.get(node["name"], []):
+            g_ferpa, g_sens = glossary_tag_map.get(g_fqn, ("", ""))
+            if ferpa_tier and g_ferpa and g_ferpa != ferpa_tier:
+                continue
+            if sensitivity_level and g_sens and g_sens != sensitivity_level:
+                continue
             tags.append({"tagFQN": g_fqn, "source": "Glossary"})
 
         cat_cols = catalog_nodes.get(uid, {}).get("columns", {})
@@ -796,6 +854,9 @@ def load_postgres_and_dbt(
                 col_catalog,
                 is_directory_table=(node["name"] == "stg_sis__students"),
                 not_null_cols=model_not_null,
+                table_ferpa_tier=ferpa_tier,
+                table_sensitivity=sensitivity_level,
+                glossary_tag_map=glossary_tag_map,
             )
             for c in cols
         ]
@@ -909,7 +970,8 @@ def load_postgres_and_dbt(
         (
             "official_census_headcount_by_campus",
             "Official Census Headcount & SCH by Campus",
-            "Governed semantic query separating headcount_by_student_campus from sch_by_class_campus (snapshot_type='census'). Superset Dashboard: http://127.0.0.1:8088/superset/dashboard/eduoss-executive-command-center/",
+            ("Governed semantic query separating headcount_by_student_campus from sch_by_class_campus (snapshot_type='census'). "
+            f"Superset Dashboard: {SUPERSET_DASHBOARD_PUBLIC_URL}"),
             ("SELECT term_code, student_campus_code, headcount_by_student_campus, sch_by_class_campus\n"
             "FROM main_semantic.sem_enrollment_kpis\nWHERE snapshot_type = 'census'\nORDER BY term_code, student_campus_code;"),
             ["sem_enrollment_kpis", "mart_census_control_totals"],
@@ -927,7 +989,8 @@ def load_postgres_and_dbt(
         (
             "ftft_retention_with_ferpa_suppression",
             "Fall-to-Fall FTFT Retention (FERPA Suppressed)",
-            "Disaggregated FTFT retention by college and entering Pell status with n < 10 suppression. Superset Dashboard: http://127.0.0.1:8088/superset/dashboard/eduoss-executive-command-center/",
+            ("Disaggregated FTFT retention by college and entering Pell status with n < 10 suppression. "
+            f"Superset Dashboard: {SUPERSET_DASHBOARD_PUBLIC_URL}"),
             ("SELECT cohort_term_code, entry_college_code, is_entry_pell_eligible,\n"
             "       cohort_n_suppressed, retained_n_suppressed, retention_rate_pct, suppression_status\n"
             "FROM main_gold.mart_ipeds_retention\nORDER BY cohort_term_code, entry_college_code;"),
@@ -937,7 +1000,8 @@ def load_postgres_and_dbt(
         (
             "gateway_dfw_bottlenecks",
             "Gateway & Developmental Course DFW Bottlenecks",
-            "Primary-component census enrollment and DFW rate using effective_final_grade. Superset Dashboard: http://127.0.0.1:8088/superset/dashboard/eduoss-executive-command-center/",
+            ("Primary-component census enrollment and DFW rate using effective_final_grade. "
+            f"Superset Dashboard: {SUPERSET_DASHBOARD_PUBLIC_URL}"),
             ("SELECT term_code, class_campus_code, subject_code, course_number, enrollment_n, dfw_rate_pct\n"
             "FROM main_gold.mart_course_bottlenecks\nWHERE is_gateway_course IS TRUE OR is_developmental IS TRUE\n"
             "ORDER BY dfw_rate_pct DESC;"),
@@ -947,7 +1011,8 @@ def load_postgres_and_dbt(
         (
             "net_tuition_revenue_by_fund_type",
             "Net Tuition Revenue (Unfunded Discount vs Endowed Aid)",
-            "Gross tuition/fees minus UNRESTRICTED_OP discounts, with RESTRICTED_ENDOW aid shown separately. Superset Dashboard: http://127.0.0.1:8088/superset/dashboard/eduoss-executive-command-center/",
+            ("Gross tuition/fees minus UNRESTRICTED_OP discounts, with RESTRICTED_ENDOW aid shown separately. "
+            f"Superset Dashboard: {SUPERSET_DASHBOARD_PUBLIC_URL}"),
             ("SELECT academic_year, student_campus_code, gross_tuition_fees,\n"
             "       unfunded_institutional_discount, endowed_aid_offset, net_tuition_revenue\n"
             "FROM main_gold.mart_net_tuition_aid\nORDER BY academic_year, student_campus_code;"),
@@ -1024,7 +1089,7 @@ def load_superset_dashboards(
             "connection": {
                 "config": {
                     "type": "Superset",
-                    "hostPort": "http://127.0.0.1:8088",
+                    "hostPort": SUPERSET_PUBLIC_ORIGIN,
                     "connection": {
                         "username": "admin",
                         "password": "admin",
@@ -1076,7 +1141,7 @@ def load_superset_dashboards(
             if sc_resp.ok:
                 for ch in sc_resp.json().get("result", []):
                     if ch.get("slice_name") and ch.get("id"):
-                        sup_chart_urls[str(ch["slice_name"])] = f"{sup_base}/explore/?slice_id={ch['id']}"
+                        sup_chart_urls[str(ch["slice_name"])] = f"{SUPERSET_PUBLIC_ORIGIN}/explore/?slice_id={ch['id']}"
     except requests.RequestException:
         pass
 
@@ -1092,7 +1157,7 @@ def load_superset_dashboards(
                 "service": "eduoss_superset",
                 "owners": [owners[c_owner]],
                 "domain": "Institutional_Reporting",
-                "sourceUrl": sup_chart_urls.get(c_disp, f"{sup_base}/superset/dashboard/eduoss-executive-command-center/"),
+                "sourceUrl": sup_chart_urls.get(c_disp, SUPERSET_DASHBOARD_PUBLIC_URL),
             },
         )
         chart_fqns.append(str(res["fullyQualifiedName"]))
@@ -1108,7 +1173,7 @@ def load_superset_dashboards(
             "charts": chart_fqns,
             "owners": [owners["IR_Director"]],
             "domain": "Institutional_Reporting",
-            "sourceUrl": "http://127.0.0.1:8088/superset/dashboard/eduoss-executive-command-center/",
+            "sourceUrl": SUPERSET_DASHBOARD_PUBLIC_URL,
         },
     )
     dash_id = str(dash["id"])
@@ -1374,7 +1439,6 @@ def load_persona_users(headers: dict[str, str], owners: dict[str, dict[str, str]
         ("ir_analyst", "IR Analyst", "ir_analyst@eduoss.local", "IR_Director", "DataSteward"),
         ("provost_user", "Provost Office", "provost_user@eduoss.local", "Provost_Academic_Affairs", "DataConsumer"),
         ("dean_eng_user", "Dean Engineering", "dean_eng_user@eduoss.local", "Provost_Academic_Affairs", "DataConsumer"),
-        ("dean_arts_user", "Dean Arts", "dean_arts_user@eduoss.local", "Provost_Academic_Affairs", "DataConsumer"),
     ]
     user_refs: dict[str, dict[str, str]] = {}
     for uname, disp, email, team_key, role_name in personas:
@@ -1473,7 +1537,8 @@ def sync_profiles_sample_data_and_usage(
             schema = str(entry["schema"])
             tname = str(entry["table"])
             sensitivity = str(entry.get("sensitivity") or "L3_Confidential")
-            col_names = list(entry.get("col_names") or [])  # type: ignore[arg-type]
+            raw_col_names = entry.get("col_names")
+            col_names = [str(c) for c in raw_col_names] if isinstance(raw_col_names, list) else []
             allow_samples = is_sample_data_allowed(sensitivity)
 
             row_count = 0

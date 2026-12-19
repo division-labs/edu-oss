@@ -178,8 +178,10 @@ def _write_pages() -> int:
 
     bi_info = _load_bi_snapshot_summary()
     latest_fall = str(bi_info["latest_fall_term"])
-    campuses_csv = ", ".join(f"`{c}`" for c in bi_info["campuses"])  # type: ignore[arg-type]
-    colleges_csv = ", ".join(f"`{c}`" for c in bi_info["colleges"])  # type: ignore[arg-type]
+    raw_campuses = bi_info["campuses"]
+    raw_colleges = bi_info["colleges"]
+    campuses_csv = ", ".join(f"`{c}`" for c in (raw_campuses if isinstance(raw_campuses, list) else []))
+    colleges_csv = ", ".join(f"`{c}`" for c in (raw_colleges if isinstance(raw_colleges, list) else []))
 
     kb_dir = REPO_ROOT / "05-service-delivery-and-pm" / "kb-sops"
     literacy_md = (REPO_ROOT / "04-bi-and-analytics" / "Campus-Data-Literacy-Guide.md").read_text(encoding="utf-8")
@@ -299,11 +301,11 @@ flowchart LR
 
 | Platform | Purpose | Local Credentials & Access | Endpoint |
 | :--- | :--- | :--- | :--- |
-| **Apache Superset (Certified BI)** | 5-Tab Executive Analytics, Automated RLS (`EduOSS_Provost`, `EduOSS_Dean_*`), SQL Lab | `admin` / `admin` · `provost_user`/`provost`, `dean_eng_user`/`deaneng`, `dean_arts_user`/`deanarts` | [`{SUPERSET_URL}/superset/dashboard/eduoss-executive-command-center/`]({SUPERSET_URL}/superset/dashboard/eduoss-executive-command-center/) |
+| **Apache Superset (Certified BI)** | 5-Tab Executive Analytics, Automated RLS (`EduOSS_Provost`, `EduOSS_Dean_ENG`), SQL Lab | `admin` / `admin` · `provost_user`/`provost`, `dean_eng_user`/`deaneng` | [`{SUPERSET_URL}/superset/dashboard/eduoss-executive-command-center/`]({SUPERSET_URL}/superset/dashboard/eduoss-executive-command-center/) |
 | **EduAI (Local Chat)** | Sensitivity-gated local Ollama Text-to-SQL + Superset & Frappe verification | Server-enforced RBAC (`IR_AI_ROLE` / `X-Eduoss-Role`) | [`{EDUAI_URL}/`]({EDUAI_URL}/) |
 | **Dagster OSS** | Asset orchestration, `03:30 AM` ET overnight ELT, calendar & MAD drift sensors | Local UI (no login in dev) | [`{DAGSTER_URL}/`]({DAGSTER_URL}/) |
 | **OpenMetadata Catalog** | Column lineage, Domain Stewards, Business Glossary & synced dbt Data Quality | `admin@open-metadata.org` / `admin` | [`{OPENMETADATA_URL}/`]({OPENMETADATA_URL}/) |
-| **Frappe Helpdesk & `EduOSS Hub`** | 4-Tier SLA Service Desk, `EduOSS Triage Board` Kanban & PM Dashboard | `Administrator` / `admin` · `ir_analyst@eduoss.local` / `eduoss_demo_2026` | [`{FRAPPE_URL}/helpdesk`]({FRAPPE_URL}/helpdesk) |
+| **Frappe Helpdesk & `EduOSS Hub`** | 4-Tier SLA Service Desk, `EduOSS Triage Board` Kanban & PM Dashboard | `Administrator` / `admin` · `ir_analyst@eduoss.local` / `analyst` | [`{FRAPPE_URL}/helpdesk`]({FRAPPE_URL}/helpdesk) |
 | **MinIO S3 Console** | Versioned Bronze/Silver/Gold Zstd Parquet & statutory compliance archives | `minioadmin` / `change_me_local_minio` | [`{MINIO_CONSOLE_URL}/`]({MINIO_CONSOLE_URL}/) |
 """
 
@@ -537,7 +539,7 @@ All SQL recipes in this section run **directly against the Certified BI DuckDB s
 To comply with 34 CFR § 99.31 and institutional FERPA small-cell policy, `mart_ipeds_retention` and `mart_ipeds_fall_enrollment_gr` publish pre-suppressed counts (`cohort_n_suppressed`, `retained_n_suppressed`, `grad_150_n_suppressed`) paired with an explicit `suppression_status` column (`VISIBLE`, `SUPPRESSED_PRIMARY`, or `SUPPRESSED_COMPLEMENTARY`).
 
 !!! tip "Deans: Querying Within Your RLS Scope"
-    When signed into Apache Superset or EduAI as `dean_eng_user` (`ENG`) or `dean_arts_user` (`ARTS`), you do **not** need to alter the SQL below — Row-Level Security (`entry_college_code = 'ENG'` or `'ARTS'`) is injected automatically at execution time.
+    When signed into Apache Superset or EduAI as `dean_eng_user` (`ENG`), you do **not** need to alter the SQL below — Row-Level Security (`entry_college_code = 'ENG'`) is injected automatically at execution time.
 
 ## Copy-Paste DuckDB Recipes
 
@@ -649,7 +651,7 @@ To comply with 34 CFR § 99.31 and institutional FERPA small-cell policy, `mart_
 ## 2. Net Tuition Revenue (NTR) & Tuition Discounting
 
 !!! danger "Restricted Access Boundary"
-    `main_gold.mart_net_tuition_aid` is classified **`L2_Internal`** and authorized for **`EduOSS_Provost`** and **`ir_analyst_user`**. It is intentionally hidden from College Dean RLS roles (`EduOSS_Dean_ENG`, `EduOSS_Dean_ARTS`) in both Superset and EduAI.
+    `main_gold.mart_net_tuition_aid` is classified **`L2_Internal`** and authorized for **`EduOSS_Provost`** and **`ir_analyst_user`**. It is intentionally hidden from College Dean RLS roles (`EduOSS_Dean_ENG` / `dean_eng_user`) in both Superset and EduAI.
 
 === "Net Tuition & Unfunded Discount Rate"
 
@@ -703,7 +705,6 @@ Apache Superset ([`{SUPERSET_URL}/superset/dashboard/eduoss-executive-command-ce
 | `admin` | `admin` | `Admin` | Unrestricted | Unrestricted | Allowed |
 | `provost_user` | `provost` | `EduOSS_Provost` | Unrestricted | Unrestricted | Allowed |
 | `dean_eng_user` | `deaneng` | `EduOSS_Dean_ENG` | `entry_college_code = 'ENG'` | `college_code = 'ENG'` | **Hidden / Denied** |
-| `dean_arts_user` | `deanarts` | `EduOSS_Dean_ARTS` | `entry_college_code = 'ARTS'` | `college_code = 'ARTS'` | **Hidden / Denied** |
 """
 
     survey_gov_md = """# Survey Governance: IRB & 30-Day Contact Cooldown
@@ -905,78 +906,93 @@ sequenceDiagram
         target.write_text(content, encoding="utf-8")
 
     (DOCS_DIR / "stylesheets" / "extra.css").write_text(
-        """/* Minimal Swiss-Cobalt Editorial Theme aligned with edu-oss Playbook & EduAI */
+        """/* Unified macOS Monochrome + Pastel Theme aligned with Portal, EduAI & Kanban */
 :root > *,
 [data-md-color-scheme="default"] {
-  --md-primary-fg-color: #0f172a;
-  --md-primary-fg-color--light: #1e3a8a;
-  --md-primary-fg-color--dark: #0f172a;
-  --md-accent-fg-color: #1d4ed8;
-  --md-accent-fg-color--transparent: rgba(29, 78, 216, 0.08);
-  --md-typeset-a-color: #1d4ed8;
-  --md-default-bg-color: #ffffff;
+  --md-primary-fg-color: #111827;
+  --md-primary-fg-color--light: #1f2937;
+  --md-primary-fg-color--dark: #111827;
+  --md-accent-fg-color: #2563eb;
+  --md-accent-fg-color--transparent: rgba(37, 99, 235, 0.07);
+  --md-typeset-a-color: #2563eb;
+  --md-default-bg-color: #fafafa;
   --md-code-bg-color: #f8fafc;
+  --md-text-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
+  --md-code-font: "SF Mono", "Menlo", ui-monospace, monospace;
 }
 
 [data-md-color-scheme="slate"] {
   --md-hue: 222;
-  --md-primary-fg-color: #0f172a;
+  --md-primary-fg-color: #111827;
   --md-accent-fg-color: #60a5fa;
+  --md-text-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
+  --md-code-font: "SF Mono", "Menlo", ui-monospace, monospace;
 }
 
-/* Crisp light-first top bar with subtle bottom hairline */
+body {
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Frosted light-first top bar with subtle hairline */
 [data-md-color-scheme="default"] .md-header,
 [data-md-color-scheme="default"] .md-tabs {
-  background-color: #ffffff;
-  color: #0f172a;
-  border-bottom: 1px solid #e2e8f0;
+  background-color: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: #111827;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
   box-shadow: none;
 }
 
 [data-md-color-scheme="default"] .md-header__button,
 [data-md-color-scheme="default"] .md-tabs__link {
-  color: #475569;
+  color: #6b7280;
 }
 
 [data-md-color-scheme="default"] .md-tabs__link--active,
 [data-md-color-scheme="default"] .md-tabs__link:hover {
-  color: #1d4ed8;
+  color: #2563eb;
   font-weight: 600;
 }
 
 [data-md-color-scheme="default"] .md-search__input {
-  background-color: #f8fafc;
-  color: #0f172a;
-  border: 1px solid #e2e8f0;
+  background-color: rgba(245, 245, 247, 0.9);
+  color: #111827;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 999px;
 }
 
 [data-md-color-scheme="default"] .md-search__input::placeholder,
 [data-md-color-scheme="default"] .md-search__icon {
-  color: #64748b;
+  color: #6b7280;
 }
 
-/* Playbook-inspired editorial masthead */
+/* Unified editorial masthead */
 .edu-masthead {
-  padding-bottom: 1.1rem;
-  margin-bottom: 1.5rem;
-  border-bottom: 1.5px solid #0f172a;
+  padding-bottom: 18px;
+  margin-bottom: 24px;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
 }
 
 .edu-masthead-kicker {
-  font-family: "JetBrains Mono", monospace;
-  font-size: 0.68rem;
+  font-family: "SF Mono", "Menlo", ui-monospace, monospace;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  color: #1e3a8a;
+  letter-spacing: 0.07em;
+  color: #2563eb;
   text-transform: uppercase;
-  margin-bottom: 0.45rem;
+  margin-bottom: 7px;
 }
 
 .edu-masthead h1 {
-  margin: 0 0 0.45rem 0;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  color: #0f172a;
+  margin: 0 0 7px 0;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", sans-serif;
+  font-size: 30px;
+  line-height: 1.15;
+  font-weight: 650;
+  letter-spacing: -0.028em;
+  color: #111827;
 }
 
 [data-md-color-scheme="slate"] .edu-masthead {
@@ -993,13 +1009,10 @@ sequenceDiagram
 
 .edu-masthead-sub {
   margin: 0;
-  color: #475569;
-  font-size: 0.92rem;
-  line-height: 1.55;
-}
-
-[data-md-color-scheme="slate"] .edu-masthead-sub {
-  color: #94a3b8;
+  color: #6b7280;
+  font-size: 14.5px;
+  line-height: 1.5;
+  max-width: 660px;
 }
 
 [data-md-color-scheme="slate"] .edu-masthead-sub {
@@ -1009,7 +1022,7 @@ sequenceDiagram
 .edu-kpi-strip {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.65rem;
+  gap: 12px;
 }
 
 @media (max-width: 720px) {
@@ -1017,10 +1030,11 @@ sequenceDiagram
 }
 
 .edu-kpi {
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  padding: 0.6rem 0.75rem;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 13px;
+  padding: 12px 14px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -1028,19 +1042,19 @@ sequenceDiagram
 
 .edu-kpi span {
   display: block;
-  font-family: "JetBrains Mono", monospace;
-  font-size: 0.62rem;
+  font-family: "SF Mono", "Menlo", ui-monospace, monospace;
+  font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.06em;
-  color: #64748b;
+  color: #6b7280;
 }
 
 .edu-kpi strong {
   display: block;
-  margin-top: 0.15rem;
-  font-size: 1.15rem;
-  font-weight: 700;
-  color: #0f172a;
+  margin-top: 3px;
+  font-size: 18px;
+  font-weight: 650;
+  color: #111827;
 }
 
 [data-md-color-scheme="slate"] .edu-kpi {
@@ -1052,28 +1066,66 @@ sequenceDiagram
   color: #f8fafc;
 }
 
-/* Refined typography, cards & tables */
-.md-typeset h1, .md-typeset h2, .md-typeset h3 {
-  letter-spacing: -0.015em;
+/* Unified macOS typography scale (aligned with Portal 16px root), cards & tables */
+.md-typeset {
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.md-typeset h1 {
+  font-size: 28px;
+  letter-spacing: -0.025em;
   font-weight: 650;
 }
 
-.md-typeset .grid.cards > ul > li,
-.md-typeset .grid.cards > ol > li {
-  border-radius: 10px;
-  border: 1px solid #e2e8f0;
-  transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+.md-typeset h2 {
+  font-size: 19px;
+  letter-spacing: -0.018em;
+  font-weight: 600;
+  margin-top: 1.65em;
+  margin-bottom: 0.65em;
 }
 
-.md-typeset .grid.cards > ul > li:hover,
-.md-typeset .grid.cards > ol > li:hover {
-  border-color: #cbd5e1;
-  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+.md-typeset h3 {
+  font-size: 15.5px;
+  letter-spacing: -0.012em;
+  font-weight: 600;
+}
+
+[data-md-color-scheme="default"] .md-typeset .grid.cards > ul > li,
+[data-md-color-scheme="default"] .md-typeset .grid.cards > ol > li {
+  background: #ffffff;
+  border-radius: 13px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  padding: 16px 18px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025);
+  transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+}
+
+.md-typeset .grid.cards > ul > li > p:first-child,
+.md-typeset .grid.cards > ol > li > p:first-child {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.md-typeset .grid.cards > ul > li > p:not(:first-child),
+.md-typeset .grid.cards > ol > li > p:not(:first-child) {
+  font-size: 13.25px;
+  line-height: 1.48;
+  color: #6b7280;
+}
+
+[data-md-color-scheme="default"] .md-typeset .grid.cards > ul > li:hover,
+[data-md-color-scheme="default"] .md-typeset .grid.cards > ol > li:hover {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.16);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.05);
   transform: translateY(-1px);
 }
 
 .md-typeset .grid.cards .lg.middle {
-  color: #1d4ed8;
+  color: #2563eb;
 }
 
 [data-md-color-scheme="slate"] .md-typeset .grid.cards .lg.middle {
@@ -1081,21 +1133,24 @@ sequenceDiagram
 }
 
 [data-md-color-scheme="default"] .md-typeset table:not([class]) {
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 12px;
+  font-size: 13px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025);
 }
 
 [data-md-color-scheme="default"] .md-typeset table:not([class]) th {
-  background: #f8fafc;
-  color: #0f172a;
+  background: #fbfbfd;
+  color: #111827;
   font-weight: 600;
-  border-bottom: 1px solid #cbd5e1;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
 }
 
 [data-md-color-scheme="default"] .md-typeset code:not(pre code) {
-  background: #f1f5f9;
-  color: #0f172a;
-  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.05);
+  color: #111827;
+  border-radius: 6px;
 }
 """,
         encoding="utf-8",

@@ -2,6 +2,18 @@
 
 All notable changes to **edu-oss** are documented in this file.
 
+## [0.3.0] — 2026-12-19
+
+### Added & Changed — `M0.3.0` Turnkey Portal, 4-Role Perimeter & Remote Pilot Box
+- **Multi-Arch GHCR Container Images (`#94`):** Added `.github/workflows/ghcr_images.yml` building `linux/amd64` + `linux/arm64` images for `eduoss-app`, `eduoss-superset`, `eduoss-cookbook`, `eduoss-tabularis`, and `eduoss-vscodium`, and parameterized `EDUOSS_IMAGE_REGISTRY`, `EDUOSS_IMAGE_TAG`, and `EDUOSS_PULL_POLICY` in `deploy/docker-compose.prod.yml`.
+- **Embedded Dex OIDC (`--profile demo-auth`, `#95`):** Added pinned `ghcr.io/dexidp/dex` (`v2.42.1`) under `profiles: ["demo-auth"]` (`deploy/dex/config.yaml.tmpl`, `deploy/dex/entrypoint.sh`, `deploy/dex/templates/password.html`) pre-seeded with 4 consolidated evaluation personas (`provost_user` / `provost`, `dean_eng_user` / `deaneng`, `ir_analyst` / `analyst`, `admin` / `admin`) and clickable login presets, added `OIDC_IDENTITY_ROLE_MAP` in `04-bi-and-analytics/ai_assistant/web_app.py`, and enforced `validate_env.py` rejection of `demo-auth` / `/dex` issuers in `EDUOSS_ENV=production`.
+- **EduOSS Platform Portal (`/`), Unified macOS Theme & Subdomain Routing (`#96`):** Added EduOSS Platform Portal (`render_portal_html()`, `/portal`) behind `forward_auth` at `/` in `deploy/Caddyfile`, unified the monochrome + pastel macOS-inspired visual language across Portal (`/`), EduAI (`/eduai/`), Frappe Kanban (`EduOSS Triage Board`), and Data Cookbook (`/cookbook/`), fixed relative `api/` fetches in EduAI for `/eduai/`, and added `deploy/Caddyfile.subdomains` for wildcard-subdomain SSO (`OAUTH2_PROXY_COOKIE_DOMAINS`).
+- **4-Role Zero-Trust Perimeter, Dual Tabularis, VSCodium IDE & Seamless SSO (`#97`):**
+  - Replaced `code-server` with MIT VSCodium (`Code - OSS` + `jeanp413.open-remote-ssh`, `deploy/vscodium.Dockerfile`) under `--profile ide` (`/ide/*`).
+  - Isolated Tabularis Web (`--profile admin`) into `tabularis` (Admin full DBM: Postgres Direct `sis_admin` + PgBouncer + DuckDB) and `tabularis-analyst` (Analyst `managed-only` IR PgBouncer `NOBYPASSRLS` + `L1`/`L2` BI DuckDB).
+  - Enforced Caddy `handle`/`route` role checks (`Admin`, `Analyst`, `Provost`, `Dean`), added `EduOSS_IR_Analyst` Certified Dashboard access in `bootstrap_superset.py`, wired seamless `/sso/frappe` and `/sso/openmetadata` (`om-session` JWT) bridges, routed Frappe Desk (`/app/*`, `/desk/*`) and OpenMetadata → Superset cross-links cleanly, and normalized `*_PUBLIC_ORIGIN` links across Frappe, Superset, and EduAI.
+- **Cloud-Init Remote Demo VM Provisioner & `make demo-up` (`#97`):** Added `scripts/demo_stack.py` (`make demo-up` / `demo-down` / `demo-reset`), `deploy/cloud-init.yaml`, and [`docs/REMOTE-DEMO-VM.md`](./docs/REMOTE-DEMO-VM.md) targeting Ubuntu 24.04 (`8 vCPU / 32 GB RAM / 100 GB NVMe`) with random secret generation, `ufw` firewall locking (public Caddy ACME or private Tailscale), CPU Ollama default (`gemma3:4b`) with optional `--profile gpu`, `make doctor` preflight, and `make live-e2e STAGE=m0.3.0`.
+
 ## [0.2.0] — 2026-12-18
 
 ### Production & Campus Migration Package (`M0.2.1`–`M0.2.5`)

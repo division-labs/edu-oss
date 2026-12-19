@@ -4,7 +4,7 @@ PYTHON ?= python3
 VENV_BIN ?= .venv/bin
 EDGE_BIN ?= /Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge
 
-.PHONY: help bootstrap quickstart quickstart-full start start-core prod-up validate-env doctor compliance-audit restore-drill stop down reset eduai dagster phase1-up phase1-down minio-init init-campus purge-synthetic bronze-contract-check seed-ci seed-full dbt-build reconcile lint test smoke-test live-e2e vscode-setup pdf clean
+.PHONY: help bootstrap quickstart quickstart-full demo-up demo-down demo-reset start start-core prod-up validate-env doctor compliance-audit restore-drill stop down reset eduai dagster phase1-up phase1-down minio-init init-campus purge-synthetic bronze-contract-check seed-ci seed-full dbt-build reconcile lint test smoke-test live-e2e vscode-setup pdf clean
 
 help: ## Show available edu-oss starter commands
 	@awk 'BEGIN {FS = ":.*##"; printf "\n\033[1medu-oss — Higher-Education Data & Analytics Stack Commands\033[0m\n\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2} END {print ""}' $(MAKEFILE_LIST)
@@ -14,6 +14,16 @@ quickstart: ## One-command fast core quickstart (Postgres, MinIO, dlt, dbt, Phas
 
 quickstart-full: ## One-command full stack (+ OpenMetadata, Superset, Frappe Helpdesk, Dagster, EduAI)
 	./scripts/quickstart.sh --full
+
+DEMO_SCALE ?= full
+demo-up: ## One-command turnkey Portal stack (Caddy HTTPS + Dex OIDC + all consoles + Tabularis)
+	@$(VENV_BIN)/python scripts/demo_stack.py up --scale $(DEMO_SCALE)
+
+demo-down: ## Tear down turnkey Portal containers/networks (preserves volumes)
+	@$(VENV_BIN)/python scripts/demo_stack.py down
+
+demo-reset: ## Wipe turnkey Portal volumes for a fresh demo re-seed
+	@$(VENV_BIN)/python scripts/demo_stack.py reset
 
 start: ## Fast-resume initialized full stack after make stop/down (no re-seeding)
 	$(VENV_BIN)/python scripts/start_stack.py
@@ -120,7 +130,7 @@ smoke-test: ## Health-check live local consoles (:8088, :8502, :8089, :3080, :30
 	@$(VENV_BIN)/python -c 'import urllib.request, json; req = urllib.request.Request("http://127.0.0.1:8502/api/history", headers={"X-Eduoss-Role": "dean_eng_user"}); data = json.loads(urllib.request.urlopen(req, timeout=5).read()); assert isinstance(data.get("starters"), list); print("  EduAI role-scoped /api/history check            -> OK")'
 
 STAGE ?= baseline
-live-e2e: ## Run live E2E stage verification & artifact injection (STAGE=baseline|m0.2.1..m0.2.5)
+live-e2e: ## Run live E2E stage verification & artifact injection (STAGE=baseline|m0.2.1..m0.2.5|m0.3.0)
 	$(VENV_BIN)/python scripts/verify_stage_e2e.py --stage $(STAGE)
 
 vscode-setup: ## Pre-install VS Code extensions (dbt, SQLFluff, Ruff, Python) and local ~/.pgpass

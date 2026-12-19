@@ -5,6 +5,9 @@ storage:
     file: /var/dex/dex.db
 web:
   http: 0.0.0.0:5556
+frontend:
+  dir: /srv/dex/web
+  issuer: "edu-oss"
 telemetry:
   http: 0.0.0.0:5558
 enablePasswordDB: true
@@ -17,6 +20,9 @@ staticClients:
       - https://localhost/oauth2/callback
       - https://127.0.0.1/oauth2/callback
       - __EDUOSS_BASE_URL__/oauth2/callback
+      - https://localhost/api/method/frappe.integrations.oauth2_logins.custom/eduoss_oidc
+      - https://127.0.0.1/api/method/frappe.integrations.oauth2_logins.custom/eduoss_oidc
+      - __EDUOSS_BASE_URL__/api/method/frappe.integrations.oauth2_logins.custom/eduoss_oidc
     name: "EduOSS Portal (oauth2-proxy)"
     secretEnv: OIDC_CLIENT_SECRET
   - id: eduoss-superset
@@ -36,15 +42,11 @@ staticPasswords:
     hash: "$2b$10$Ya/MnuaRToymjqS2NoJHYOk81s8IKKs2qJRrYsSSjPmN8w91nYJmy"
     username: "dean_eng_user"
     userID: "0002-dean-eng"
-  - email: "dean_arts_user@eduoss.local"
-    hash: "$2b$10$PVWO.Sj5duD/WODa82Ci3ePNE7V3my1gn0DEEbjXU8LavcUDMlwk6"
-    username: "dean_arts_user"
-    userID: "0003-dean-arts"
   - email: "ir_analyst@eduoss.local"
-    hash: "$2b$10$qp6kQ02M27Y/C00vL89OKeFudlgI7vKOaybMY.08BrCmXMN5PNr1C"
+    hash: "$2b$10$kvxGcKB2Jh4yf6GFiOTnSuA6.hLEleTLRWhHLvLO3A1yKvon0BLiW"
     username: "ir_analyst"
-    userID: "0004-ir-analyst"
+    userID: "0003-ir-analyst"
   - email: "admin@eduoss.local"
     hash: "$2b$10$hNh46LOJh2jQaF1SrMKFBe11DCyER78VjLDzJOI98MGKJRb11/t6q"
     username: "admin"
-    userID: "0005-admin"
+    userID: "0004-admin"

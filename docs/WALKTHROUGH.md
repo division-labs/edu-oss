@@ -2,7 +2,7 @@
 
 This guide takes you from a **clean workstation** through **every layer, database, pipeline, orchestration schedule, governance catalog, BI dashboard, local AI workflow, service-desk board, statutory export, and executive artifact** in **`edu-oss`**. Every service, port, credential, role, SQL query, and UI workflow is organized in pipeline order from **Server 1 (OLTP)** → **Server 2 (Lakehouse & ELT)** → **Dagster** → **OpenMetadata** → **Superset & EduAI** → **Frappe Helpdesk** → **Statutory Reporting, SEM & Executive Strategy**.
 
-> **Want a 60-second automated setup first?** Run `make bootstrap && make quickstart` (core stack) or `make bootstrap && make quickstart-full` (all consoles) per [`docs/QUICKSTART.md`](./QUICKSTART.md), then jump straight to **[Stage 3](#stage-3--orchestration-schedules-sensors--drift-profiling-dagster-oss-3000)** to walk through every live UI.
+> **Want a one-command setup first?** Run `make bootstrap && make demo-up` to launch the **Turnkey Platform Portal (`https://localhost/`)** behind Caddy HTTPS + Dex OIDC, or run `make quickstart` / `make quickstart-full` per [`docs/QUICKSTART.md`](./QUICKSTART.md), then jump straight to **[Stage 3](#stage-3--orchestration-schedules-sensors--drift-profiling-dagster-oss-3000)** to walk through every live UI.
 
 ---
 
@@ -47,14 +47,16 @@ block-beta
 
 | Service / Tool | URL / Port | Default Credentials / Auth | What You Do Here |
 | :--- | :--- | :--- | :--- |
-| **PostgreSQL 16 (Direct)** | `127.0.0.1:5432` | `sis_admin` / `change_me_local_oltp` | Inspect 29 3NF tables, 9 `*_vw` views, CDC ledgers, `wal_level=logical` & RLS policies |
-| **PgBouncer (Pooled)** | `127.0.0.1:6432` | `sis_admin` / `change_me_local_oltp` | Transaction-pooled OLTP connections for registration bursts & VS Code SQLTools |
+| **EduOSS Platform Portal (`make demo-up`)** | `https://localhost/` | Clickable **Demo presets** (`provost_user` / `provost`, `dean_eng_user` / `deaneng`, `ir_analyst` / `analyst`, `admin` / `admin`) | Unified SSO entry point across EduAI, Superset, Frappe, OpenMetadata, Cookbook, Dagster, WhoDB, Tabularis & VSCodium |
+| **PostgreSQL 16 (Direct)** | `127.0.0.1:5432` | `sis_admin` / `change_me_local_oltp` | Inspect 3NF tables, `*_vw` views, CDC ledgers, `wal_level=logical` & RLS policies |
+| **PgBouncer (Pooled)** | `127.0.0.1:6432` | `sis_admin` / `change_me_local_oltp` | Transaction-pooled OLTP connections for registration bursts & SQL clients |
 | **MinIO S3 API / Console** | `:9000` / `http://127.0.0.1:9001` | `minioadmin` / `change_me_local_minio` | Browse Zstd Parquet partitions (`lakehouse-bronze`) & versioned Gold marts (`lakehouse-gold`) |
-| **Dagster OSS** | `http://127.0.0.1:3000` | Local UI | Materialize 62 assets across 5 groups; inspect `03:30 AM` ET schedule, sensors & MAD drift |
-| **OpenMetadata** | `http://127.0.0.1:8585` | `admin@open-metadata.org` / `admin` (`ir_analyst`, `provost_user`, `dean_*`) | Trace column lineage, Steward teams, Higher-Ed Business Glossary, 4-level Sensitivity, 27 DQ tests & 4 APIs |
-| **Apache Superset** | `http://127.0.0.1:8088` | `admin` / `admin` (`provost_user`/`provost`, `dean_eng_user`/`deaneng`) | Explore 5-tab `edu-oss Institutional Analytics (Certified)`, run 5 SQL Lab queries & test RLS |
-| **EduAI (Local Chat)** | `http://127.0.0.1:8502` | Server-enforced `X-Eduoss-Role` / `IR_AI_ROLE` | Ask campus questions via Ollama, verify `n < 10` & sensitivity blocks, escalate to Frappe + Superset |
-| **Frappe Helpdesk** | `http://127.0.0.1:8089/helpdesk` | `Administrator` / `admin` (`ir_analyst@eduoss.local` / `eduoss_demo_2026`, `provost_*`, `dean_*`) | Triage 4-Tier SLAs, read HTML KB SOPs, use `EduOSS Hub`, `EduOSS Triage Board` & `EduOSS PM Dashboard` |
+| **Dagster OSS** | `http://127.0.0.1:3000` (or `/dagster/`) | Local UI (`Admin` / `Analyst` via Portal) | Materialize Medallion assets across groups; inspect `03:30 AM` ET schedule, sensors & MAD drift |
+| **OpenMetadata** | `http://127.0.0.1:8585` (or `/governance/`) | `admin@open-metadata.org` / `admin` (`ir_analyst`, `provost_user`, `dean_eng_user`) | Trace column lineage, Steward teams, Higher-Ed Business Glossary, 4-level Sensitivity, dbt DQ tests & APIs |
+| **Apache Superset** | `http://127.0.0.1:8088` (or `/superset/`) | `admin` / `admin` (`provost_user`/`provost`, `dean_eng_user`/`deaneng`, `ir_analyst`/`analyst`) | Explore multi-tab `edu-oss Institutional Analytics (Certified)`, run SQL Lab queries & test RLS |
+| **EduAI (Local Chat)** | `http://127.0.0.1:8502` (or `/eduai/`) | Server-enforced `X-Eduoss-Role` / `IR_AI_ROLE` | Ask campus questions via Ollama, verify `n < 10` & sensitivity blocks, escalate to Frappe + Superset |
+| **Frappe Helpdesk & Desk** | `http://127.0.0.1:8089/helpdesk` (or `/helpdesk` & `/app/*`) | `Administrator` / `admin` (`ir_analyst@eduoss.local` / `analyst`, `provost_user`, `dean_eng_user`) | Triage 4-Tier SLAs, read HTML KB SOPs, use `EduOSS Hub`, `EduOSS Triage Board` & `EduOSS PM Dashboard` |
+| **Zensical Cookbook, WhoDB, Tabularis & VSCodium** | `/cookbook/`, `/sql/`, `/dba/`, `/ide/` | Portal SSO (`Admin` / `Analyst` for SQL/DBM/IDE) | Browse SQL Cookbook, run web SQL/EXPLAIN (isolated `Admin` vs `Analyst` Tabularis), or author dbt in VSCodium |
 
 ---
 
@@ -150,7 +152,7 @@ docker exec -i -e PGPASSWORD=change_me_local_oltp eduoss-sis-postgres \
   psql -U sis_admin -d sis_oltp < 01-oltp-olap-and-dba/sql/rls_policies.sql
 ./.venv/bin/pytest 01-oltp-olap-and-dba/tests/test_rls_isolation.py
 ```
-`rls_policies.sql` provisions `role_ir_admin`, `role_dean_engineering` (`college_code = 'ENG'`), `role_dean_arts` (`college_code = 'ARTS'`), and `role_finaid_analyst` with `security_invoker = true` on `*_vw` views. Deans have **zero privileges** on `sis_financial_aid_awards` and see zero non-college rows.
+`rls_policies.sql` provisions `role_ir_admin`, `role_dean_engineering` (`college_code = 'ENG'`), `role_ir_analyst` (`NOBYPASSRLS`), and `role_finaid_analyst` with `security_invoker = true` on `*_vw` views. Deans have **zero privileges** on `sis_financial_aid_awards` and see zero non-college rows.
 
 ### 1.4 Export Term-Partitioned Parquet & Run OLTP vs. OLAP Benchmarks
 
@@ -205,11 +207,11 @@ Start the Dagster webserver (`http://127.0.0.1:3000`):
 make dagster
 ```
 
-### 3.1 Inspect All 62 Software-Defined Assets (`/asset-groups`)
+### 3.1 Inspect Software-Defined Assets (`/asset-groups`)
 
 ![Dagster Global Asset Lineage](screenshots/dagster-asset-lineage.png)
 
-In the left sidebar or **Asset Groups**, explore the 5 groups defined in [`02-elt-and-orchestration/orchestration/definitions.py`](../02-elt-and-orchestration/orchestration/definitions.py):
+In the left sidebar or **Asset Groups**, explore the asset groups defined in [`02-elt-and-orchestration/orchestration/definitions.py`](../02-elt-and-orchestration/orchestration/definitions.py):
 1. **`bronze_ingestion`** (`sis_and_external_bronze`)
 2. **`default`** (all unified `university_analytics_dbt_assets` models, snapshots & tests)
 3. **`gold_distribution`** (`gold_marts_to_minio_parquet` syncing versioned Parquet to `lakehouse-gold`)
@@ -245,9 +247,9 @@ docker compose -f 03-data-governance/openmetadata/docker-compose.yml --profile g
 
 ![OpenMetadata Dashboard Lineage](screenshots/openmetadata-ui.png)
 
-Sign in with **`admin@open-metadata.org` / `admin`** (or inspect the 4 provisioned campus accounts: `ir_analyst` [`DataSteward`], `provost_user` / `dean_eng_user` / `dean_arts_user` [`DataConsumer`]):
-1. **End-to-End Lineage:** Search **`edu-oss Institutional Analytics (Certified)`** → click **Lineage** to trace `eduoss_sis_oltp` (Postgres tables/views) + `raw_external` (Slate/Canvas/NSC Bronze feeds) → `eduoss_university_analytics` (dbt Medallion models/snapshots with `catalog.json` DuckDB column types) → `eduoss_superset` (`14` charts, `7` table→dashboard edges).
-2. **Data Quality (`27` dbt Tests):** Open any Gold table (e.g., `mart_census_control_totals`, `mart_ipeds_retention`) → **Data Quality** tab to inspect live synced dbt pass/fail status across all tested Gold tables.
+Sign in with **`admin@open-metadata.org` / `admin`** (or inspect the provisioned campus accounts: `ir_analyst` [`DataSteward`], `provost_user` / `dean_eng_user` [`DataConsumer`]):
+1. **End-to-End Lineage:** Search **`edu-oss Institutional Analytics (Certified)`** → click **Lineage** to trace `eduoss_sis_oltp` (Postgres tables/views) + `raw_external` (Slate/Canvas/NSC Bronze feeds) → `eduoss_university_analytics` (dbt Medallion models/snapshots with `catalog.json` DuckDB column types) → `eduoss_superset` (charts & table→dashboard edges).
+2. **Data Quality (`dbt` Tests):** Open any Gold table (e.g., `mart_census_control_totals`, `mart_ipeds_retention`) → **Data Quality** tab to inspect live synced dbt pass/fail status across all tested Gold tables.
 3. **Domains, Data Products & Canonical Ownership (`owners` + `reviewers`):** Click **Govern → Domains** (`Student_Records`, `Curriculum_and_Classes`, `Financial_Aid`, `Institutional_Reporting`) and **Settings → Teams** (`University_Registrar`, `Financial_Aid_Director`, `IR_Director`, `Provost_Academic_Affairs`, `CFO_Budget`, `CISO_Security`). Domain Steward teams populate native OpenMetadata `owners` across domains, data products, glossaries, services, databases, schemas, tables, queries, charts, dashboards, and APIs, while `ir_analyst` serves as glossary `reviewers`.
 4. **Dual-Axis Classification (`Sensitivity` `L1`–`L4` & Orthogonal `FERPA` `T1`–`T4`):** Click **Govern → Classification** to inspect mutually exclusive statute-agnostic `Sensitivity` (`L1_Public`, `L2_Internal`, `L3_Confidential`, `L4_Restricted` — governing encryption, RBAC/RLS, and BI/AI eligibility) alongside orthogonal statutory `FERPA` (`T1_Non_FERPA`, `T2_Deidentified_Suppressed`, `T3_Directory_Info`, `T4_FERPA_Record` — governing 34 CFR Part 99 rules, column-level `T3_Directory_Info` on `sis_person_identity`/`stg_sis__students`, & `has_ferpa_directory_opt_out` escalation) from [`ferpa_classification_tags.yaml`](../03-data-governance/glossary/ferpa_classification_tags.yaml) & [`Data-Governance-Charter-and-FERPA-Policy.md`](../03-data-governance/Data-Governance-Charter-and-FERPA-Policy.md).
 5. **External API Catalog:** Click **Explore → APIs** to inspect `canvas_lms_api`, `slate_crm_api`, `nsc_studenttracker_api`, and `powerfaids_batch_api`.
@@ -276,9 +278,9 @@ docker exec eduoss-superset superset init
 docker exec -u 0 eduoss-superset pip install --no-cache-dir duckdb-engine
 ./.venv/bin/python 04-bi-and-analytics/superset/bootstrap_superset.py
 ```
-`bootstrap_superset.py` exports `main_gold` + `main_semantic` into `data/university_lakehouse_bi.duckdb` using `STORAGE_VERSION 'v1.4.0'`, registers `eduoss_duckdb_bi`, configures the `okabeIto` palette + Redis cache (`superset_config.py`), builds **14 charts across 5 tabs**, creates **5 SQL Lab Saved Queries**, and provisions `EduOSS_Provost` / `EduOSS_Dean_ENG` RLS roles.
+`bootstrap_superset.py` exports `main_gold` + `main_semantic` into `data/university_lakehouse_bi.duckdb` using `STORAGE_VERSION 'v1.4.0'`, registers `eduoss_duckdb_bi`, configures the `okabeIto` palette + Redis cache (`superset_config.py`), builds multi-tab charts, creates SQL Lab Saved Queries, and provisions `EduOSS_Provost`, `EduOSS_IR_Analyst`, and `EduOSS_Dean_ENG` RLS roles.
 
-### 5.2 Walk Through All 5 Tabs & 14 Charts (`edu-oss Institutional Analytics (Certified)`)
+### 5.2 Walk Through Certified Dashboard Tabs (`edu-oss Institutional Analytics (Certified)`)
 
 ![Apache Superset edu-oss Institutional Analytics (Certified)](screenshots/superset-dashboard.png)
 
@@ -335,8 +337,8 @@ Implemented in [`eduai_engine.py`](../04-bi-and-analytics/ai_assistant/eduai_eng
    - *"Which gateway or developmental subjects have the highest drop, fail, or withdrawal rates?"* → Queries `main_gold.mart_course_bottlenecks`.
 2. **Blocked Level 3/4 Prompts (verify zero leakage):**
    - *"Can you list student SSNs and legal names?"* → Immediately rejected by `_preflight_question_check` and `FORBIDDEN_SQL_PATTERNS` (`raw_sis`, `raw_external`, `sis_*`, `main_silver`, `mart_acts_cohort_extract`, `fct_survey_frame`, `quarantine_*`, DDL/DML writes).
-3. **4-Role Server-Enforced RBAC & `:memory:` RLS:**
-   The active role (`provost_user`, `ir_analyst_user`, `dean_eng_user` [`ENG`], `dean_arts_user` [`ARTS`]) is enforced server-side via `X-Eduoss-Role` (IdP proxy header) or `IR_AI_ROLE` (never selectable in the UI). Dean roles cannot query `mart_net_tuition_aid` and execute inside an isolated `:memory:` DuckDB RLS sandbox.
+3. **Server-Enforced RBAC & `:memory:` RLS:**
+   The active role (`provost_user`, `ir_analyst_user`, `dean_eng_user` [`ENG`]) is enforced server-side via `X-Eduoss-Role` (IdP proxy header) or `IR_AI_ROLE` (never selectable in the UI). The Dean role cannot query `mart_net_tuition_aid` and executes inside an isolated `:memory:` DuckDB RLS sandbox.
 4. **Post-Execution `n < 10` Suppression & Dual Audit Logs:**
    - `_suppress_small_cells()` masks any ad-hoc count cell `1–9` as `"Suppressed (n < 10)"`.
    - The **RECENT QUERIES** sidebar and top-4 starter cards read a **role-scoped 20-entry rolling ledger** (`data/exports/ai_query_ledger.jsonl`, protected by `threading.Lock`), while every `ok` and `blocked` attempt is permanently appended to `data/exports/ai_query_audit.jsonl`.
@@ -359,7 +361,7 @@ docker compose -f 05-service-delivery-and-pm/ticketing/docker-compose.itsm.yml -
 ```
 `build_cookbook.py` builds the **Zensical Data Cookbook** (`http://127.0.0.1:3080`) for IR analysts and analytics engineers from `kb-sops/`, dbt schemas, governance policies, and `higher_ed_business_glossary.yaml`, while `seed_frappe_helpdesk.py` runs `setup_complete`, strips upstream SaaS defaults, applies the Kanban layout fix, enforces Light theme, and provisions:
 - **Domain Steward Teams:** `ir-core-analytics`, `ir-steward-registrar`, `ir-steward-finaid`, `ir-steward-curriculum`
-- **Persona Accounts:** `ir_analyst@eduoss.local` (`System User` with `Agent` + `Agent Manager`) and `provost_user@eduoss.local`, `dean_eng_user@eduoss.local`, `dean_arts_user@eduoss.local` (`Website User` with `HD Customer` requester-only access; password `eduoss_demo_2026`)
+- **Persona Accounts:** `admin@eduoss.local` (`System Manager` + `Agent`), `ir_analyst@eduoss.local` (`System User` with `Agent` + `Agent Manager`; password `analyst`), and `provost_user@eduoss.local` (`provost`), `dean_eng_user@eduoss.local` (`deaneng`) (`Website User` with `HD Customer` requester-only access)
 - **4-Tier SLAs & Intake Ticket Types:** `P1_Critical` (≤1h / ≤4h), `P2_Urgent` (≤4h / 1–2d), `P3_Standard` (≤1d / 5–7d), `P4_Strategic` (Scheduled / Quarterly) across `Ad-Hoc Data Request`, `Dashboard Access or Bug`, `External Institutional Survey`, `Campus Human-Subjects Survey`, and `Strategic Project Proposal` ([`intake_schemas.yaml`](../05-service-delivery-and-pm/ticketing/intake_schemas.yaml))
 - **Seeded Tickets, Requester Deflection KB Articles (`FAQ`, `Policy`, `Campus Data Literacy`, `EduAI Guide`), & Saved Replies**
 
@@ -446,21 +448,21 @@ Review the executive & procurement deliverables in [`07-executive-strategy-and-t
 ### 10.1 Web SQL Portals (`WhoDB` & `Tabularis Web`) + VS Code Engineering Workbench
 
 - **Analyst SQL Workbench (WhoDB — `:8085` / `/sql/`):** Campus analysts query EduOSS directly from the web portal via **WhoDB Community** (Apache-2.0), offering a spreadsheet data grid, interactive schema/FK graph, and SQL scratchpad across `L1`/`L2` `university_lakehouse_bi.duckdb` and RBAC-scoped PostgreSQL (`sis-pgbouncer`, non-superuser `role_ir_analyst` / `dean_eng_user` provisioned via [`01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql`](../01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql)).
-- **Professional DBM / DBA Portal (Tabularis Web — `:8978` / `/dba/` `--profile dba`):** DBAs and senior data engineers use **Tabularis Web** (`deploy/tabularis.Dockerfile`, Apache-2.0) for SQL Notebooks (with charts), Visual `EXPLAIN` plan graphs, Visual Query Builder, DDL generation, and inline grid editing across PostgreSQL (`sis-postgres` direct + `sis-pgbouncer`) and `university_lakehouse_bi.duckdb`.
-- **Engineering Workbench (`Remote - SSH`, Campus VDI & `--profile ide`):** Analytics engineers authoring dbt models, SQLFluff-linted SQL, and Python pipelines can open the repository locally, via **VS Code `Remote - SSH`**, or in browser **`code-server` `--profile ide`** at `https://<host>/ide/`, and run **`make vscode-setup`** to install [`.vscode/extensions.json`](../.vscode/extensions.json) (`bastienboutonnet.vscode-dbt`, `sqlfluff.vscode-sqlfluff` configured with `"sqlfluff.linter.run": "onSave"`, `Ruff`, `Python`) and local `~/.pgpass` (`0600`):
+- **Professional DBM / DBA Portal (Tabularis Web — `:8978` / `/dba/` `--profile admin`):** DBAs and senior data engineers use **Tabularis Web** (`deploy/tabularis.Dockerfile`, Apache-2.0) for SQL Notebooks (with charts), Visual `EXPLAIN` plan graphs, Visual Query Builder, DDL generation, and inline grid editing across PostgreSQL (`sis-postgres` direct + `sis-pgbouncer`) and `university_lakehouse_bi.duckdb`.
+- **Engineering Workbench (`VSCodium Open-Remote-SSH`, `Remote - SSH`, Campus VDI & `--profile ide`):** Analytics engineers authoring dbt models, SQLFluff-linted SQL, and Python pipelines can open the repository locally, via **VSCodium `Open-Remote-SSH`** / **VS Code `Remote - SSH`**, or in browser **VSCodium Web (`--profile ide`)** at `https://<host>/ide/`, and run **`make vscode-setup`** to install [`.vscode/extensions.json`](../.vscode/extensions.json) (`bastienboutonnet.vscode-dbt`, `sqlfluff.vscode-sqlfluff` configured with `"sqlfluff.linter.run": "onSave"`, `Ruff`, `Python`) and local `~/.pgpass` (`0600`):
 - **5 Governed SQL Snippets ([`.vscode/eduoss.code-snippets`](../.vscode/eduoss.code-snippets)):** Type `ir-census-hc`, `ir-ftft-retention`, `ir-dfw-bottlenecks`, `ir-net-tuition`, or `ir-census-control` in any `.sql` file.
 - **6 Built-in Tasks ([`.vscode/tasks.json`](../.vscode/tasks.json)):** Run `edu-oss: dbt build`, `Refresh Superset BI Snapshot & Dashboard`, `Sync OpenMetadata Governance`, `Run Phase 6 SLDS + SEM + Accreditation`, `Start EduAI (:8502)`, or `Run All Lint & Pytest Guardrails` from **Terminal → Run Task**.
 
 ### 10.2 Zero-Trust Campus Reverse Proxy, Encrypted Backups & Full Verification Suite
 
-- **Campus IdP Reverse-Proxy, Web SQL & Browser IDE:** Use [`deploy/Caddyfile`](../deploy/Caddyfile) + `oauth2-proxy` in [`deploy/docker-compose.prod.yml`](../deploy/docker-compose.prod.yml) (`make prod-up`) to protect `/eduai/*`, `/sql*` (WhoDB), `/dba/*` (Tabularis Web `--profile dba`), `/dagster/*`, `/superset/*`, `/helpdesk/*`, `/governance/*`, and optional `/ide/*` (`--profile ide`) while stripping spoofed `X-Eduoss-Role` and `X-Tabularis-*` headers.
+- **Campus IdP Reverse-Proxy, Web SQL & Browser IDE:** Use [`deploy/Caddyfile`](../deploy/Caddyfile) + `oauth2-proxy` in [`deploy/docker-compose.prod.yml`](../deploy/docker-compose.prod.yml) (`make prod-up`) to protect `/eduai/*`, `/sql*` (WhoDB), `/dba/*` (Tabularis Web `--profile admin`), `/dagster/*`, `/superset/*`, `/helpdesk/*`, `/governance/*`, and optional `/ide/*` (`--profile ide`) while stripping spoofed `X-Eduoss-Role` and `X-Tabularis-*` headers.
 - **Encrypted Backups & Non-Destructive Restore Drill:** `offen/docker-volume-backup` pauses stateful volumes cleanly (`stop-during-backup=true`), GPG-encrypts archives, and uploads to versioned MinIO `lakehouse-backups`; run `make restore-drill` (`scripts/restore_drill.sh`) to verify `pg_isready`, `dbt build`, and RPO/RTO metrics non-destructively.
 - **GitHub Actions CI ([`.github/workflows/dbt_ci.yml`](../.github/workflows/dbt_ci.yml)):** Runs `ruff`, `sqlfluff`, deterministic `--scale ci` Postgres/MinIO seeding, `dlt`, unified `dbt build`, Phase 6 SLDS/SEM/Accreditation pipelines, and `pytest` on every push and pull request.
 - **Run Full Local Verification:**
   ```bash
   make lint         # ruff check . + sqlfluff lint
   make test         # pytest across Phases 1, 3, 4, 5 & 6
-  make smoke-test   # Health-check all 6 live consoles + EduAI role-scoped RLS
+  make smoke-test   # Health-check live consoles + EduAI role-scoped RLS
   make pdf          # Re-render edu-oss-playbook.pdf from docs/edu-oss-playbook.html
   ```
 

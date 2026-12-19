@@ -1,0 +1,5 @@
+{
+  "python.defaultInterpreterPath": "/usr/local/bin/python",
+  "sqlfluff.linter.run": "onSave",
+  "telemetry.telemetryLevel": "off"
+}

@@ -1,0 +1,238 @@
+#cloud-config
+# edu-oss Turnkey Remote Demo & Pilot Box Provisioner (Issue #97 / M0.3.0-04)
+# Target Host: Ubuntu 24.04 LTS · 8 vCPU · 32 GB RAM · 100 GB NVMe
+# Usage:
+#   Pass directly as VM user-data (AWS/Azure/GCP/Hetzner/DigitalOcean/KVM).
+#   Optional overrides in /etc/eduoss-vm.env before running /opt/eduoss/bin/bootstrap-vm.sh:
+#     EDUOSS_DOMAIN=demo.campus.edu        # Public DNS name (or omit for Tailscale/self-signed)
+#     EDUOSS_INGRESS_MODE=caddy_acme       # caddy_acme | caddy_internal | tailscale
+#     EDUOSS_ACME_EMAIL=ir-ops@campus.edu
+#     TAILSCALE_AUTHKEY=tskey-auth-...     # Required when EDUOSS_INGRESS_MODE=tailscale
+#     EDUOSS_GPU_MODE=false                # true enables --profile gpu + gemma4:26b
+#     EDUOSS_CPU_OLLAMA_MODEL=gemma3:4b    # Lightweight CPU demo model (e.g. gemma3:4b or qwen2.5:3b)
+#     EDUOSS_IMAGE_TAG=0.3.0               # GHCR multi-arch release tag
+#     EDUOSS_SEED_SCALE=full               # ci | full
+
+package_update: true
+package_upgrade: true
+
+packages:
+  - ca-certificates
+  - curl
+  - docker.io
+  - docker-compose-v2
+  - git
+  - jq
+  - make
+  - openssl
+  - python3-venv
+  - ufw
+
+write_files:
+  - path: /etc/eduoss-vm.env
+    permissions: "0600"
+    owner: root:root
+    content: |
+      EDUOSS_REPO_URL=https://github.com/division-labs/edu-oss.git
+      EDUOSS_REF=main
+      EDUOSS_DIR=/opt/eduoss/repo
+      EDUOSS_DOMAIN=localhost
+      EDUOSS_INGRESS_MODE=caddy_internal
+      EDUOSS_ACME_EMAIL=admin@eduoss.local
+      EDUOSS_GPU_MODE=false
+      EDUOSS_CPU_OLLAMA_MODEL=gemma3:4b
+      EDUOSS_IMAGE_REGISTRY=ghcr.io/division-labs
+      EDUOSS_IMAGE_TAG=0.3.0
+      EDUOSS_SEED_SCALE=full
+
+  - path: /opt/eduoss/bin/bootstrap-vm.sh
+    permissions: "0750"
+    owner: root:root
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      if [[ -f /etc/eduoss-vm.env ]]; then
+        set -a
+        # shellcheck disable=SC1091
+        source /etc/eduoss-vm.env
+        set +a
+      fi
+
+      EDUOSS_REPO_URL="${EDUOSS_REPO_URL:-https://github.com/division-labs/edu-oss.git}"
+      EDUOSS_REF="${EDUOSS_REF:-main}"
+      EDUOSS_DIR="${EDUOSS_DIR:-/opt/eduoss/repo}"
+      EDUOSS_DOMAIN="${EDUOSS_DOMAIN:-localhost}"
+      EDUOSS_INGRESS_MODE="${EDUOSS_INGRESS_MODE:-caddy_internal}"
+      EDUOSS_ACME_EMAIL="${EDUOSS_ACME_EMAIL:-admin@eduoss.local}"
+      EDUOSS_GPU_MODE="${EDUOSS_GPU_MODE:-false}"
+      EDUOSS_CPU_OLLAMA_MODEL="${EDUOSS_CPU_OLLAMA_MODEL:-gemma3:4b}"
+      EDUOSS_IMAGE_REGISTRY="${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}"
+      EDUOSS_IMAGE_TAG="${EDUOSS_IMAGE_TAG:-0.3.0}"
+      EDUOSS_SEED_SCALE="${EDUOSS_SEED_SCALE:-full}"
+
+      systemctl enable --now docker
+
+      # 1. Configure firewall (allow SSH + HTTP/HTTPS or Tailscale-only ingress)
+      ufw --force reset
+      ufw default deny incoming
+      ufw default allow outgoing
+      ufw allow 22/tcp comment "SSH"
+      if [[ "$EDUOSS_INGRESS_MODE" == "tailscale" ]]; then
+        if ! command -v tailscale >/dev/null 2>&1; then
+          curl -fsSL https://tailscale.com/install.sh | sh
+        fi
+        if [[ -n "${TAILSCALE_AUTHKEY:-}" ]]; then
+          tailscale up --authkey="$TAILSCALE_AUTHKEY" --ssh
+        fi
+        ufw allow in on tailscale0 to any port 443 proto tcp comment "EduOSS HTTPS over Tailscale"
+        TS_DNS="$(tailscale status --json 2>/dev/null | jq -r '.Self.DNSName // empty' | sed 's/\.$//')"
+        if [[ -n "$TS_DNS" ]]; then
+          EDUOSS_DOMAIN="$TS_DNS"
+        fi
+        TLS_MODE="internal"
+        SITE_ADDR="${EDUOSS_DOMAIN}:443"
+      elif [[ "$EDUOSS_INGRESS_MODE" == "caddy_acme" ]]; then
+        ufw allow 80/tcp comment "Caddy ACME HTTP challenge"
+        ufw allow 443/tcp comment "EduOSS HTTPS"
+        TLS_MODE="$EDUOSS_ACME_EMAIL"
+        SITE_ADDR="${EDUOSS_DOMAIN}"
+      else
+        ufw allow 80/tcp comment "Caddy HTTP->HTTPS redirect"
+        ufw allow 443/tcp comment "EduOSS HTTPS"
+        TLS_MODE="internal"
+        SITE_ADDR="${EDUOSS_DOMAIN}"
+      fi
+      ufw --force enable
+
+      # 2. Clone or fast-forward repository
+      mkdir -p "$(dirname "$EDUOSS_DIR")"
+      if [[ ! -d "$EDUOSS_DIR/.git" ]]; then
+        git clone --branch "$EDUOSS_REF" --depth 1 "$EDUOSS_REPO_URL" "$EDUOSS_DIR"
+      fi
+      cd "$EDUOSS_DIR"
+
+      # 3. Install uv and Python 3.12 runtime tooling
+      if ! command -v uv >/dev/null 2>&1; then
+        curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+      fi
+      make bootstrap
+
+      # 4. Generate strong random .env secrets on first boot (zero placeholders)
+      if [[ ! -f "$EDUOSS_DIR/.env.vm.initialized" ]]; then
+        rand_hex() { openssl rand -hex 24; }
+        rand_b64_32() { openssl rand -base64 32 | tr -d '\n'; }
+        OLLAMA_SELECTED="$EDUOSS_CPU_OLLAMA_MODEL"
+        OLLAMA_HOST_VAL="http://host.docker.internal:11434"
+        PROFILES_VAL="demo-auth"
+        if [[ "$EDUOSS_GPU_MODE" == "true" ]]; then
+          OLLAMA_SELECTED="gemma4:26b"
+          OLLAMA_HOST_VAL="http://ollama:11434"
+          PROFILES_VAL="demo-auth,gpu"
+        fi
+
+        cat > "$EDUOSS_DIR/.env" <<EOF
+      EDUOSS_ENV=demo
+      COMPOSE_PROFILES=${PROFILES_VAL}
+      SOURCE_MODE=synthetic
+      SOURCE_ERP=
+      INGESTION_TARGET=lakehouse
+      INGESTION_TIER=3
+      DUCKDB_PATH=./data/university_lakehouse.duckdb
+
+      EDUOSS_IMAGE_REGISTRY=${EDUOSS_IMAGE_REGISTRY}
+      EDUOSS_IMAGE_TAG=${EDUOSS_IMAGE_TAG}
+      EDUOSS_PULL_POLICY=missing
+
+      EDUOSS_DOMAIN=${EDUOSS_DOMAIN}
+      EDUOSS_SITE_ADDRESS=${SITE_ADDR}
+      EDUOSS_TLS_MODE=${TLS_MODE}
+      EDUOSS_ACME_EMAIL=${EDUOSS_ACME_EMAIL}
+      EDUOSS_BASE_URL=https://${EDUOSS_DOMAIN}
+      OIDC_ISSUER_URL=https://${EDUOSS_DOMAIN}/dex
+      OIDC_CLIENT_ID=eduoss-portal
+      OIDC_CLIENT_SECRET=$(rand_hex)
+      OAUTH2_PROXY_COOKIE_SECRET=$(rand_b64_32)
+      OAUTH2_PROXY_SKIP_OIDC_DISCOVERY=true
+      OAUTH2_PROXY_LOGIN_URL=https://${EDUOSS_DOMAIN}/dex/auth
+      OAUTH2_PROXY_REDEEM_URL=http://dex:5556/dex/token
+      OAUTH2_PROXY_OIDC_JWKS_URL=http://dex:5556/dex/keys
+      OAUTH2_PROXY_REDIRECT_URL=https://${EDUOSS_DOMAIN}/oauth2/callback
+      OAUTH2_PROXY_SSL_INSECURE_SKIP_VERIFY=$([[ "$TLS_MODE" == "internal" ]] && echo "true" || echo "false")
+
+      SIS_POSTGRES_HOST=127.0.0.1
+      SIS_POSTGRES_PORT=5432
+      SIS_POSTGRES_DB=sis_oltp
+      SIS_POSTGRES_USER=sis_admin
+      SIS_POSTGRES_PASSWORD=$(rand_hex)
+
+      MINIO_ENDPOINT=http://127.0.0.1:9000
+      MINIO_ROOT_USER=minioadmin
+      MINIO_ROOT_PASSWORD=$(rand_hex)
+      MINIO_BUCKET_BRONZE=lakehouse-bronze
+      MINIO_BUCKET_SILVER=lakehouse-silver
+      MINIO_BUCKET_GOLD=lakehouse-gold
+      MINIO_BUCKET_BACKUP=lakehouse-backups
+
+      BACKUP_CRON_EXPRESSION="0 2 * * *"
+      BACKUP_RETENTION_DAYS=14
+      BACKUP_GPG_PASSPHRASE=$(rand_hex)
+
+      OPENMETADATA_HOST=http://127.0.0.1:8585
+      OM_DB_PASSWORD=$(rand_hex)
+      SUPERSET_SECRET_KEY=$(rand_hex)
+      SUPERSET_PASSWORD=$(rand_hex)
+      FRAPPE_PASSWORD=$(rand_hex)
+      TABULARIS_WEB_PROXY_SECRET=$(rand_hex)
+      TABULARIS_SECRET_KEY=$(rand_hex)
+
+      COOKBOOK_PUBLIC_URL=https://${EDUOSS_DOMAIN}/cookbook
+      SUPERSET_PUBLIC_URL=https://${EDUOSS_DOMAIN}/superset
+      FRAPPE_PUBLIC_URL=https://${EDUOSS_DOMAIN}/helpdesk
+      OPENMETADATA_PUBLIC_URL=https://${EDUOSS_DOMAIN}/governance
+      DAGSTER_PUBLIC_URL=https://${EDUOSS_DOMAIN}/dagster
+      EDUAI_PUBLIC_URL=https://${EDUOSS_DOMAIN}/eduai
+
+      REDIS_HOST=127.0.0.1
+      REDIS_PORT=6379
+      OLLAMA_HOST=${OLLAMA_HOST_VAL}
+      OLLAMA_MODEL=${OLLAMA_SELECTED}
+      IR_AI_ROLE=provost_user
+      IR_AI_PORT=8502
+      EOF
+        chmod 600 "$EDUOSS_DIR/.env"
+        touch "$EDUOSS_DIR/.env.vm.initialized"
+      fi
+
+      # 5. Install host Ollama on CPU VMs & pull lightweight model unless GPU container is used
+      if [[ "$EDUOSS_GPU_MODE" != "true" ]]; then
+        if ! command -v ollama >/dev/null 2>&1; then
+          curl -fsSL https://ollama.com/install.sh | sh
+        fi
+        systemctl enable --now ollama || true
+        ollama pull "$EDUOSS_CPU_OLLAMA_MODEL" || true
+      fi
+
+      # 6. Validate environment, pull pre-built GHCR images, and boot demo stack
+      make validate-env
+      docker compose -f deploy/docker-compose.prod.yml --profile demo-auth pull || true
+      docker compose -f deploy/docker-compose.prod.yml --profile demo-auth up -d
+
+      # 7. Seed synthetic dataset if lakehouse DuckDB does not exist yet
+      if [[ ! -f "$EDUOSS_DIR/data/university_lakehouse.duckdb" ]]; then
+        if [[ "$EDUOSS_SEED_SCALE" == "ci" ]]; then
+          make seed-ci
+        else
+          make seed-full
+        fi
+        .venv/bin/python 02-elt-and-orchestration/ingestion/dlt_sis_bronze.py
+        .venv/bin/python 02-elt-and-orchestration/ingestion/dlt_external_sources.py
+        make dbt-build
+        .venv/bin/python 04-bi-and-analytics/superset/bootstrap_superset.py --snapshot-only
+      fi
+
+      # 8. Final operator preflight verification
+      make doctor -- --json > "$EDUOSS_DIR/data/exports/vm_doctor_report.json" 2>/dev/null || make doctor
+
+runcmd:
+  - ["/opt/eduoss/bin/bootstrap-vm.sh"]

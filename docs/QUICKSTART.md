@@ -52,7 +52,7 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 *(Tip: Clone the repository inside the WSL 2 filesystem, e.g. `~/projects/EduOSS`, for fast Docker volume I/O, and open it in VS Code via the **Remote - WSL** extension.)*
 
 ### Local AI (Configured by Default for EduAI; Optional for Core Pipeline)
-`make quickstart-full` launches **EduAI (`:8502`)** by default, preconfigured via `OLLAMA_HOST` and `OLLAMA_MODEL` (default `gemma4:26b` — a 26B-A4B MoE model resolving to 16 GB MLX `nvfp4` on Apple Silicon and `Q4_K_M` on Linux/Windows, fitting cleanly on 32 GB machines alongside Docker/Colima) in `.env`. Install [Ollama](https://ollama.com) and pull weights to enable live Text-to-SQL:
+`make demo-up` and `make quickstart-full` launch **EduAI** (`/eduai/` or `:8502`) by default, preconfigured via `OLLAMA_HOST` and `OLLAMA_MODEL` (default `gemma4:26b` — a 26B-A4B MoE model resolving to 16 GB MLX `nvfp4` on Apple Silicon and `Q4_K_M` on Linux/Windows, fitting cleanly on 32 GB machines alongside Docker/Colima; remote CPU VMs default to `gemma3:4b`) in `.env`. Install [Ollama](https://ollama.com) and pull weights to enable live Text-to-SQL:
 ```bash
 ollama pull gemma4:26b
 ```
@@ -61,6 +61,23 @@ ollama pull gemma4:26b
 ### Verify Prerequisites
 ```bash
 docker --version && docker compose version && uv --version
+```
+
+---
+
+## Option 0: Turnkey Portal Stack (Caddy HTTPS + Dex OIDC + Tabularis)
+
+Brings up the unified `deploy/docker-compose.prod.yml` stack with embedded **Dex** OIDC (`--profile demo-auth`) and **Tabularis Web** (`--profile admin`), seeds synthetic university data and connections on first boot, and opens the **EduOSS Platform Portal (`https://localhost/`)**:
+
+```bash
+# Bring up the full Portal stack & open https://localhost/
+make bootstrap
+make demo-up            # Or `DEMO_SCALE=ci make demo-up` for fast ~1k-student seeding
+
+# Spin everything down when finished
+make stop               # Pause containers (keeps state)
+make down               # Remove containers/networks across all stacks (keeps volumes)
+make demo-reset         # Wipe demo volumes for a clean re-seed
 ```
 
 ---
@@ -92,11 +109,12 @@ make smoke-test
 
 | Service | URL | Credentials |
 | :--- | :--- | :--- |
+| **Turnkey Portal (`make demo-up`)** | `https://localhost/` | Clickable **Demo presets** (`provost_user` / `provost`, `dean_eng_user` / `deaneng`, `ir_analyst` / `analyst`, `admin` / `admin`) |
 | **MinIO Console** | `http://127.0.0.1:9001` | `minioadmin` / `change_me_local_minio` |
 | **Dagster UI** | `http://127.0.0.1:3000` | — |
-| **OpenMetadata** | `http://127.0.0.1:8585` | `admin@open-metadata.org` / `admin` (`ir_analyst`, `provost_user`, `dean_eng_user`, `dean_arts_user`) |
-| **Apache Superset** | `http://127.0.0.1:8088` | `admin` / `admin` (`provost_user`/`provost`, `dean_eng_user`/`deaneng`, `dean_arts_user`/`deanarts`) |
-| **Frappe Helpdesk** | `http://127.0.0.1:8089/helpdesk` | `Administrator` / `admin` (`ir_analyst@eduoss.local` / `eduoss_demo_2026`, `provost_user@eduoss.local`, `dean_*`) |
+| **OpenMetadata** | `http://127.0.0.1:8585` | `admin@open-metadata.org` / `admin` (`ir_analyst`, `provost_user`, `dean_eng_user`) |
+| **Apache Superset** | `http://127.0.0.1:8088` | `admin` / `admin` (`provost_user`/`provost`, `dean_eng_user`/`deaneng`, `ir_analyst`/`analyst`) |
+| **Frappe Helpdesk** | `http://127.0.0.1:8089/helpdesk` | `Administrator` / `admin` (`ir_analyst@eduoss.local` / `analyst`, `provost_user@eduoss.local` / `provost`, `dean_eng_user@eduoss.local` / `deaneng`) |
 | **Zensical Cookbook** | `http://127.0.0.1:3080` | Static IR & Analyst Cookbook (no login required) |
 | **EduAI (Local Chat)** | `http://127.0.0.1:8502` | Server-enforced RBAC (`X-Eduoss-Role` / `IR_AI_ROLE`) |
 
@@ -110,17 +128,18 @@ make smoke-test
 | :--- | :--- |
 | `make help` | List all available `edu-oss` starter targets |
 | `make bootstrap` | Copy `.env.example` → `.env`, create Python 3.12 `.venv` via `uv`, and install dependencies |
+| `make demo-up` / `demo-down` / `demo-reset` | One-command turnkey Portal stack (`https://localhost/` + Dex OIDC + Tabularis), teardown, or volume wipe |
 | `make quickstart` / `quickstart-full` | One-command core stack or full 7-phase platform launch |
 | `make start` / `make start-core` | Fast-resume an already-initialized stack after `make stop` / `make down` (no re-seeding) |
-| `make smoke-test` | Health-check all 6 live consoles and verify EduAI role-scoped RLS |
-| `make live-e2e` | Run live E2E injection check across EduAI, Superset & Frappe (`STAGE=baseline\|m0.2.1..m0.2.5`) |
+| `make smoke-test` | Health-check all live consoles and verify EduAI role-scoped RLS |
+| `make live-e2e` | Run live E2E injection check across EduAI, Superset & Frappe (`STAGE=baseline\|m0.2.1..m0.2.5\|m0.3.0`) |
 | `make phase1-up` / `phase1-down` | Start or stop Phase 1 containers (`sis-postgres`, `sis-pgbouncer`, `minio`) |
 | `make stop` | Gracefully stop Dagster (`:3000`) & EduAI (`:8502`) and pause all Compose stacks (keeps volumes) |
 | `make down` | Stop Dagster & EduAI and tear down all Compose containers/networks (keeps named volumes) |
 | `make reset` | Factory reset: `make down -v` and clear local `data/*.duckdb`, `data/exports/`, `logs/`, `.dagster/` |
 | `make minio-init` | Idempotently create `lakehouse-bronze`, `lakehouse-silver`, and `lakehouse-gold` (versioned) |
 | `make seed-ci` / `seed-full` | Load deterministic `--scale ci` (~1k) or `--scale full` (120k+ persons) SIS data |
-| `make dbt-build` | Run unified `university_analytics` models, snapshots, and 27 tests |
+| `make dbt-build` | Run unified `university_analytics` models, snapshots, and data quality tests |
 | `make eduai` / `make dagster` | Launch **EduAI** (`:8502`) or **Dagster UI** (`:3000`) standalone |
 | `make lint` / `make test` | Run `ruff check .` + `sqlfluff lint` and `pytest` suites |
 | `make vscode-setup` | Pre-install VS Code extensions (`dbt`, `SQLFluff`, `Ruff`, `Python`) & `~/.pgpass` |
@@ -145,15 +164,15 @@ Analysts and DBAs keep **zero campus databases or `L3`/`L4` student PII on perso
 
 2. **Tabularis Web (Professional DBM / DBA Portal — Apache-2.0):**
    - **Local / LAN Dev (`make start`):** Open **`https://<analytics-host>:8978`** (or `https://127.0.0.1:8978`, accepting Caddy's local self-signed TLS cert; dev password `EduossTabularisLocal2026!`) for SQL Notebooks, Visual `EXPLAIN` plan graphs, Visual Query Builder, inline CRUD, and DDL generation across **PostgreSQL** (`sis-postgres` direct DBA + `sis-pgbouncer` analyst RBAC) and **DuckDB** (`university_lakehouse_bi.duckdb`).
-   - **Production Zero-Trust (`--profile dba`):** Enable behind Caddy + `oauth2-proxy` at **`https://<host>/dba/`** (`TABULARIS_AUTH=proxy`, `--base-path /dba/`, `TABULARIS_ALLOW_HIGH_RISK=true`, zero host ports):
+   - **Production Zero-Trust (`--profile admin`):** Enable behind Caddy + `oauth2-proxy` at **`https://<host>/dba/`** (`TABULARIS_AUTH=proxy`, `--base-path /dba/`, `--connection-mode managed-only --access-scope tenant`, zero host ports):
      ```bash
-     docker compose -f deploy/docker-compose.prod.yml --profile dba up -d --build
+     docker compose -f deploy/docker-compose.prod.yml --profile admin up -d --build
      ```
 
-3. **VS Code `Remote - SSH` / Campus VDI & Optional `code-server` (`--profile ide`):**
-   - For engineers authoring dbt models, Python scripts, and SQLFluff-linted SQL, connect via **Remote - SSH** (`ms-vscode-remote.remote-ssh`) from any client OS to `<user>@<analytics-host>` (or open VS Code on a Campus VDI jumpbox) and open the `EduOSS` folder.
+3. **VSCodium (`Open-Remote-SSH`) / VS Code `Remote - SSH` / Campus VDI & Optional VSCodium Web (`--profile ide`):**
+   - For engineers authoring dbt models, Python scripts, and SQLFluff-linted SQL, connect via **Open-Remote-SSH** (`jeanp413.open-remote-ssh` in VSCodium) or **Remote - SSH** (`ms-vscode-remote.remote-ssh`) from any client OS to `<user>@<analytics-host>` (or open VSCodium/VS Code on a Campus VDI jumpbox) and open the `EduOSS` folder.
    - Run **`make vscode-setup`** in the integrated terminal (or accept the workspace recommended extensions prompt) to install [`.vscode/extensions.json`](../.vscode/extensions.json) (`bastienboutonnet.vscode-dbt`, `sqlfluff.vscode-sqlfluff`, `charliermarsh.ruff`, `ms-python.python`) and write local-dev `~/.pgpass` (`0600`) entries for `psql` / CLI access without committing plaintext passwords to git.
-   - For deployments without VDI/SSH access, enable the optional browser IDE behind Caddy + `oauth2-proxy` at `https://<host>/ide/` (`docker compose -f deploy/docker-compose.prod.yml --profile ide up -d --build`), pre-baked from [`deploy/code-server.Dockerfile`](../deploy/code-server.Dockerfile).
+   - For deployments without VDI/SSH access, enable the optional browser VSCodium (Code - OSS) IDE behind Caddy + `oauth2-proxy` at `https://<host>/ide/` (`docker compose -f deploy/docker-compose.prod.yml --profile ide up -d --build`), pre-baked from [`deploy/vscodium.Dockerfile`](../deploy/vscodium.Dockerfile).
 
 ---
 

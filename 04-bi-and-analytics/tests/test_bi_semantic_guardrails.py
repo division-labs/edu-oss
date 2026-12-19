@@ -2,11 +2,36 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
+import sys
+from http.client import HTTPMessage
 from pathlib import Path
+from types import ModuleType
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DASHBOARD_PATH = REPO_ROOT / "04-bi-and-analytics/superset/institutional_analytics_dashboard.json"
+WEB_APP_PATH = REPO_ROOT / "04-bi-and-analytics/ai_assistant/web_app.py"
+
+
+def _load_web_app() -> ModuleType:
+    if "web_app" in sys.modules:
+        return sys.modules["web_app"]
+    spec = importlib.util.spec_from_file_location("web_app", WEB_APP_PATH)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["web_app"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _http_headers(items: dict[str, str]) -> HTTPMessage:
+    msg = HTTPMessage()
+    for key, val in items.items():
+        msg[key] = val
+    return msg
 
 
 def test_dashboard_uses_only_semantic_and_gold_datasets() -> None:
@@ -39,8 +64,7 @@ def test_dashboard_enforces_ferpa_suppression_rls_and_accessibility() -> None:
     assert "Okabe-Ito" in dash["color_palette"]["name"]
     assert "provost_user" in dash["rls_roles"]
     assert "dean_eng_user" in dash["rls_roles"]
-    assert "dean_arts_user" in dash["rls_roles"]
-    assert len(dash["rls_rules"]) == 4
+    assert len(dash["rls_rules"]) == 2
 
     ret_tab = next(t for t in dash["tabs"] if t["id"] == "tab_retention_equity")
     metrics = ret_tab["charts"][0]["metrics"]
@@ -84,8 +108,6 @@ def test_ai_assistant_sensitivity_and_role_guardrails() -> None:
         validate_fn("SELECT * FROM main_gold.fct_survey_responses", role="provost_user")
     with pytest.raises(ValueError, match="not authorized"):
         validate_fn("SELECT * FROM main_gold.mart_net_tuition_aid", role="dean_eng_user")
-    with pytest.raises(ValueError, match="not authorized"):
-        validate_fn("SELECT * FROM main_gold.mart_net_tuition_aid", role="dean_arts_user")
 
     # AST-specific bypass attempts (CTE smuggling, multi-statement, UNION, file I/O, catalog escape)
     with pytest.raises(ValueError, match="not authorized"):
@@ -114,8 +136,8 @@ def test_ai_assistant_sensitivity_and_role_guardrails() -> None:
     with pytest.raises(ValueError, match="external catalog"):
         validate_fn("SELECT * FROM bi.main_semantic.sem_enrollment_kpis", role="provost_user")
 
-    arts_meta = mod["extract_role_scoped_metadata"]("dean_arts_user")
-    assert "college_code = 'ARTS'" in arts_meta
+    eng_meta = mod["extract_role_scoped_metadata"]("dean_eng_user")
+    assert "college_code = 'ENG'" in eng_meta
     ir_meta = mod["extract_role_scoped_metadata"]("ir_analyst_user")
     assert "mart_net_tuition_aid" in ir_meta
 
@@ -125,16 +147,13 @@ def test_ai_assistant_sensitivity_and_role_guardrails() -> None:
     assert suppressed == [{"headcount": 0, "cohort_n": "Suppressed (n < 10)", "enrolled": 15, "pct": 5.2}]
 
 
-def test_eduai_role_scoped_ledger_and_audit(tmp_path: Path, monkeypatch: object) -> None:
-    import sys
-
-    sys.path.insert(0, str(REPO_ROOT / "04-bi-and-analytics/ai_assistant"))
-    import web_app  # type: ignore[import-not-found]
+def test_eduai_role_scoped_ledger_and_audit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    web_app = _load_web_app()
 
     ledger = tmp_path / "ai_query_ledger.jsonl"
     audit = tmp_path / "ai_query_audit.jsonl"
-    monkeypatch.setattr(web_app, "LEDGER_PATH", ledger)  # type: ignore[attr-defined]
-    monkeypatch.setattr(web_app, "AUDIT_PATH", audit)  # type: ignore[attr-defined]
+    monkeypatch.setattr(web_app, "LEDGER_PATH", ledger)
+    monkeypatch.setattr(web_app, "AUDIT_PATH", audit)
 
     for i in range(22):
         web_app._append_ledger({"role": "provost_user", "question": f"P{i}", "status": "ok"})
@@ -147,7 +166,7 @@ def test_eduai_role_scoped_ledger_and_audit(tmp_path: Path, monkeypatch: object)
     assert ok is True and count == 23
 
     # Trigger audit log rotation & verify hash-chain continuity across rotated archive + active log
-    monkeypatch.setattr(web_app, "AUDIT_MAX_BYTES", 250)  # type: ignore[attr-defined]
+    monkeypatch.setattr(web_app, "AUDIT_MAX_BYTES", 250)
     web_app._append_ledger({"role": "ir_analyst_user", "question": "Post-rotation check", "status": "ok"})
     archives = list(tmp_path.glob("ai_query_audit.*.jsonl"))
     assert len(archives) == 1
@@ -163,8 +182,8 @@ def test_eduai_role_scoped_ledger_and_audit(tmp_path: Path, monkeypatch: object)
     # Legacy pre-chain lines anchor the first signed entry via raw line SHA-256
     legacy_audit = tmp_path / "legacy_audit.jsonl"
     legacy_ledger = tmp_path / "legacy_ledger.jsonl"
-    monkeypatch.setattr(web_app, "LEDGER_PATH", legacy_ledger)  # type: ignore[attr-defined]
-    monkeypatch.setattr(web_app, "AUDIT_PATH", legacy_audit)  # type: ignore[attr-defined]
+    monkeypatch.setattr(web_app, "LEDGER_PATH", legacy_ledger)
+    monkeypatch.setattr(web_app, "AUDIT_PATH", legacy_audit)
     legacy_audit.write_text('{"role":"provost_user","question":"legacy","status":"ok"}\n', encoding="utf-8")
     web_app._append_ledger({"role": "provost_user", "question": "signed_after_legacy", "status": "ok"})
     ok_legacy, cnt_legacy = web_app.verify_audit_chain(legacy_audit)
@@ -281,15 +300,16 @@ def test_live_e2e_stage_harness_payloads() -> None:
     seen_sql: set[str] = set()
     seen_roles: set[str] = set()
     seen_prompts: set[str] = set()
-    for stage in ("baseline", "m0.2.1", "m0.2.2", "m0.2.3", "m0.2.4", "m0.2.5"):
+    for stage in ("baseline", "m0.2.1", "m0.2.2", "m0.2.3", "m0.2.4", "m0.2.5", "m0.3.0"):
         payload = mod["build_stage_payloads"](stage, "TEST")
         assert payload["stage"] == stage
         seen_sql.add(str(payload["sql"]))
         seen_roles.add(str(payload["role"]))
         seen_prompts.add(str(payload["blocked_prompt"]))
-        assert len(payload["blocked_probes"]) >= 2  # type: ignore[arg-type]
-    assert len(seen_sql) == 6, "Each stage must inject a distinct realistic SQL query"
-    assert len(seen_roles) == 4, "Stages should exercise all 4 EduAI RBAC roles"
+        probes = payload["blocked_probes"]
+        assert isinstance(probes, list) and len(probes) >= 2
+    assert len(seen_sql) == 7, "Each stage must inject a distinct realistic SQL query"
+    assert len(seen_roles) == 3, "Stages should exercise all 3 EduAI RBAC roles"
     assert len(seen_prompts) >= 5, "Stages should exercise varied adversarial probes"
 
 
@@ -326,18 +346,15 @@ def test_prod_compose_exposes_only_caddy_ingress_ports() -> None:
 
 
 def test_eduai_resolves_oidc_groups_to_rbac_role() -> None:
-    import sys
-
-    sys.path.insert(0, str(REPO_ROOT / "04-bi-and-analytics/ai_assistant"))
-    import web_app  # type: ignore[import-not-found]
+    web_app = _load_web_app()
 
     class FakeReq(web_app.AssistantHandler):
         def __init__(self, headers: dict[str, str]) -> None:
-            self.headers = headers  # type: ignore[assignment]
+            self.headers = _http_headers(headers)
 
     assert FakeReq({"X-Auth-Request-Groups": "campus-all, eduoss-dean-eng"})._resolve_role() == "dean_eng_user"
     assert FakeReq({"X-Auth-Request-Groups": "eduoss-ir-analyst"})._resolve_role() == "ir_analyst_user"
-    assert FakeReq({"X-Auth-Request-Groups": "unmapped-group", "X-Eduoss-Role": "dean_arts_user"})._resolve_role() == "dean_arts_user"
+    assert FakeReq({"X-Auth-Request-Groups": "unmapped-group", "X-Eduoss-Role": "dean_eng_user"})._resolve_role() == "dean_eng_user"
 
 
 def test_validate_env_allows_dev_and_blocks_prod_placeholders(tmp_path: Path) -> None:
@@ -378,17 +395,25 @@ def test_validate_env_allows_dev_and_blocks_prod_placeholders(tmp_path: Path) ->
     assert prod_cfg.sis_postgres_password == "S3cur3_Pg_Prod_Pass_2026!"
 
 
-def test_superset_config_gates_oidc_on_production(monkeypatch: object) -> None:
+def test_superset_config_gates_oidc_on_production(monkeypatch: pytest.MonkeyPatch) -> None:
     import runpy
 
-    monkeypatch.setenv("EDUOSS_ENV", "dev")  # type: ignore[attr-defined]
+    monkeypatch.setenv("EDUOSS_ENV", "dev")
     dev_cfg = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/superset_config.py"))
     assert "OAUTH_PROVIDERS" not in dev_cfg
+    assert "FLASK_APP_MUTATOR" not in dev_cfg
 
-    monkeypatch.setenv("EDUOSS_ENV", "production")  # type: ignore[attr-defined]
-    monkeypatch.setenv("OIDC_ISSUER_URL", "https://sso.university.edu/realms/eduoss")  # type: ignore[attr-defined]
-    monkeypatch.setenv("OIDC_CLIENT_ID", "eduoss-superset")  # type: ignore[attr-defined]
-    monkeypatch.setenv("OIDC_CLIENT_SECRET", "Prod_Oidc_Secret_9988")  # type: ignore[attr-defined]
+    monkeypatch.setenv("EDUOSS_ENV", "demo")
+    demo_cfg = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/superset_config.py"))
+    assert "FLASK_APP_MUTATOR" in demo_cfg
+    assert demo_cfg["DEMO_PROXY_USER_MAP"]["dean_eng_user@eduoss.local"] == "dean_eng_user"
+    assert demo_cfg["DEMO_PROXY_USER_MAP"]["ir_analyst@eduoss.local"] == "ir_analyst"
+    assert demo_cfg["DEMO_PROXY_USER_MAP"]["admin@eduoss.local"] == "admin"
+
+    monkeypatch.setenv("EDUOSS_ENV", "production")
+    monkeypatch.setenv("OIDC_ISSUER_URL", "https://sso.university.edu/realms/eduoss")
+    monkeypatch.setenv("OIDC_CLIENT_ID", "eduoss-superset")
+    monkeypatch.setenv("OIDC_CLIENT_SECRET", "Prod_Oidc_Secret_9988")
     prod_cfg = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/superset_config.py"))
     assert prod_cfg["AUTH_TYPE"] == 4
     assert prod_cfg["OAUTH_PROVIDERS"][0]["remote_app"]["client_id"] == "eduoss-superset"
@@ -437,7 +462,7 @@ def test_ghcr_multiarch_workflow_and_prod_image_tag_parity() -> None:
         "eduoss-superset": "deploy/superset.Dockerfile",
         "eduoss-cookbook": "deploy/cookbook.Dockerfile",
         "eduoss-tabularis": "deploy/tabularis.Dockerfile",
-        "eduoss-code-server": "deploy/code-server.Dockerfile",
+        "eduoss-vscodium": "deploy/vscodium.Dockerfile",
     }
     for df_rel in images.values():
         assert (REPO_ROOT / df_rel).is_file(), f"Missing Dockerfile {df_rel}"
@@ -456,7 +481,7 @@ def test_ghcr_multiarch_workflow_and_prod_image_tag_parity() -> None:
         "dagster-daemon": "eduoss-app",
         "eduai": "eduoss-app",
         "tabularis": "eduoss-tabularis",
-        "code-server": "eduoss-code-server",
+        "vscodium": "eduoss-vscodium",
     }
     for svc_name, repo_name in expected_image_svcs.items():
         img = services[svc_name]["image"]
@@ -476,32 +501,41 @@ def test_frappe_oidc_payload_builder() -> None:
     )
     assert payload["doctype"] == "Social Login Key"
     assert payload["authorize_url"] == "https://sso.university.edu/realms/eduoss/protocol/openid-connect/auth"
+    assert '"response_type": "code"' in str(payload["auth_url_data"])
+
+    dex_payload = mod["build_frappe_oidc_payload"](
+        "https://localhost/dex",
+        "eduoss-portal",
+        "demo_secret",
+        internal_dex_url="http://dex:5556/dex",
+    )
+    assert dex_payload["authorize_url"] == "https://localhost/dex/auth"
+    assert dex_payload["access_token_url"] == "http://dex:5556/dex/token"
+    assert dex_payload["api_endpoint"] == "http://dex:5556/dex/userinfo"
 
 
-def test_runtime_secrets_file_and_prod_minio_guard(tmp_path: Path, monkeypatch: object) -> None:
+def test_runtime_secrets_file_and_prod_minio_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import runpy
-
-    import pytest
 
     mod = runpy.run_path(str(REPO_ROOT / "scripts/runtime_secrets.py"))
     pg_pw_file = tmp_path / "pg_pw"
     pg_pw_file.write_text("Tls_Pg_Secret_2026!\n", encoding="utf-8")
-    monkeypatch.setenv("SIS_POSTGRES_PASSWORD_FILE", str(pg_pw_file))  # type: ignore[attr-defined]
-    monkeypatch.setenv("EDUOSS_ENV", "production")  # type: ignore[attr-defined]
-    monkeypatch.delenv("SIS_POSTGRES_SSLMODE", raising=False)  # type: ignore[attr-defined]
+    monkeypatch.setenv("SIS_POSTGRES_PASSWORD_FILE", str(pg_pw_file))
+    monkeypatch.setenv("EDUOSS_ENV", "production")
+    monkeypatch.delenv("SIS_POSTGRES_SSLMODE", raising=False)
 
     pg_kwargs = mod["get_pg_connect_kwargs"]()
     assert pg_kwargs["password"] == "Tls_Pg_Secret_2026!"
     assert pg_kwargs["sslmode"] == "require"
 
     # Production refuses to fall back to MINIO_ROOT_USER for scoped service account roles
-    monkeypatch.delenv("MINIO_BRONZE_WRITER_ACCESS_KEY", raising=False)  # type: ignore[attr-defined]
-    monkeypatch.delenv("MINIO_BRONZE_WRITER_SECRET_KEY", raising=False)  # type: ignore[attr-defined]
+    monkeypatch.delenv("MINIO_BRONZE_WRITER_ACCESS_KEY", raising=False)
+    monkeypatch.delenv("MINIO_BRONZE_WRITER_SECRET_KEY", raising=False)
     with pytest.raises(RuntimeError, match="scoped MinIO credentials"):
         mod["get_minio_credentials"]("bronze-writer")
 
-    monkeypatch.setenv("MINIO_BRONZE_WRITER_ACCESS_KEY", "svc-bronze-writer")  # type: ignore[attr-defined]
-    monkeypatch.setenv("MINIO_BRONZE_WRITER_SECRET_KEY", "Svc_Bronze_Secret_2026")  # type: ignore[attr-defined]
+    monkeypatch.setenv("MINIO_BRONZE_WRITER_ACCESS_KEY", "svc-bronze-writer")
+    monkeypatch.setenv("MINIO_BRONZE_WRITER_SECRET_KEY", "Svc_Bronze_Secret_2026")
     assert mod["get_minio_credentials"]("bronze-writer") == ("svc-bronze-writer", "Svc_Bronze_Secret_2026")
 
 
@@ -526,17 +560,17 @@ def test_scram_userlist_hashing() -> None:
     assert "My_Strong_Pg_Secret_2026!" not in out
 
 
-def test_compliance_audit_report_summarizes_blocked_pii_and_bi_perimeter(tmp_path: Path, monkeypatch: object) -> None:
+def test_compliance_audit_report_summarizes_blocked_pii_and_bi_perimeter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import runpy
-    import sys
 
-    sys.path.insert(0, str(REPO_ROOT / "04-bi-and-analytics/ai_assistant"))
-    import web_app  # type: ignore[import-not-found]
+    web_app = _load_web_app()
 
     ledger = tmp_path / "ai_query_ledger.jsonl"
     audit = tmp_path / "ai_query_audit.jsonl"
-    monkeypatch.setattr(web_app, "LEDGER_PATH", ledger)  # type: ignore[attr-defined]
-    monkeypatch.setattr(web_app, "AUDIT_PATH", audit)  # type: ignore[attr-defined]
+    monkeypatch.setattr(web_app, "LEDGER_PATH", ledger)
+    monkeypatch.setattr(web_app, "AUDIT_PATH", audit)
     web_app._append_ledger({"role": "provost_user", "question": "Fall 2025 headcount", "status": "ok"})
     web_app._append_ledger({"role": "dean_eng_user", "question": "SSN lookup", "status": "blocked: sensitivity"})
 
@@ -618,16 +652,16 @@ def test_prod_compose_volume_backup_and_restore_drill_dry_run(tmp_path: Path) ->
     }.issubset(mapped_targets)
 
 
-def test_start_stack_preflight_compose_resume_and_pid_tracking(tmp_path: Path, monkeypatch: object) -> None:
+def test_start_stack_preflight_compose_resume_and_pid_tracking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import runpy
     from types import SimpleNamespace
-
-    import pytest
 
     mod = runpy.run_path(str(REPO_ROOT / "scripts/start_stack.py"))
 
     # 1. Fails fast when stack is not initialized yet
-    monkeypatch.setattr(  # type: ignore[attr-defined]
+    monkeypatch.setattr(
         mod["subprocess"],
         "run",
         lambda *a, **kw: SimpleNamespace(returncode=0, stdout=""),
@@ -653,12 +687,12 @@ def test_start_stack_preflight_compose_resume_and_pid_tracking(tmp_path: Path, m
             return SimpleNamespace(returncode=0, stdout="sis-postgres\nsis-pgbouncer\nminio\nwhodb\ntabularis\ntabularis-tls\n")
         return SimpleNamespace(returncode=0, stdout="")
 
-    monkeypatch.setattr(mod["subprocess"], "run", fake_run)  # type: ignore[attr-defined]
+    monkeypatch.setattr(mod["subprocess"], "run", fake_run)
     mod["start_compose_phase"]("phase1", repo_root=REPO_ROOT)
     assert any("start" in c and "sis-postgres" in c for c in calls)
 
     calls.clear()
-    monkeypatch.setattr(  # type: ignore[attr-defined]
+    monkeypatch.setattr(
         mod["subprocess"],
         "run",
         lambda cmd, **kw: (calls.append(cmd), SimpleNamespace(returncode=0, stdout=""))[1],
@@ -667,10 +701,10 @@ def test_start_stack_preflight_compose_resume_and_pid_tracking(tmp_path: Path, m
     assert any("up" in c and "-d" in c and "sis-postgres" in c for c in calls)
 
     # 3. Host launcher writes PID files and skips already-listening services
-    monkeypatch.setitem(mod["start_host_services"].__globals__, "_is_http_up", lambda url: False)  # type: ignore[attr-defined]
-    monkeypatch.setitem(mod["start_host_services"].__globals__, "wait_for_http", lambda *a, **kw: None)  # type: ignore[attr-defined]
+    monkeypatch.setitem(mod["start_host_services"].__globals__, "_is_http_up", lambda url: False)
+    monkeypatch.setitem(mod["start_host_services"].__globals__, "wait_for_http", lambda *a, **kw: None)
     pids = iter([41001, 41002])
-    monkeypatch.setattr(  # type: ignore[attr-defined]
+    monkeypatch.setattr(
         mod["subprocess"],
         "Popen",
         lambda *a, **kw: SimpleNamespace(pid=next(pids)),
@@ -680,7 +714,7 @@ def test_start_stack_preflight_compose_resume_and_pid_tracking(tmp_path: Path, m
     assert (tmp_path / "logs" / "eduai.pid").read_text(encoding="utf-8").strip() == "41002"
 
 
-def test_openmetadata_compose_persists_opensearch_and_reindexes(monkeypatch: object) -> None:
+def test_openmetadata_compose_persists_opensearch_and_reindexes(monkeypatch: pytest.MonkeyPatch) -> None:
     import runpy
 
     import yaml
@@ -723,13 +757,13 @@ def test_openmetadata_compose_persists_opensearch_and_reindexes(monkeypatch: obj
                 return FakeResp({"paging": {"total": 71}})
             return FakeResp({"hits": {"total": {"value": next(search_hits)}}})
 
-    monkeypatch.setattr(mod["requests"], "Session", FakeSession)  # type: ignore[attr-defined]
-    monkeypatch.setattr(mod["time"], "sleep", lambda _s: None)  # type: ignore[attr-defined]
+    monkeypatch.setattr(mod["requests"], "Session", FakeSession)
+    monkeypatch.setattr(mod["time"], "sleep", lambda _s: None)
     assert mod["ensure_openmetadata_search_index"]({}) is True
     assert any("SearchIndexingApplication" in u for u in triggered)
 
 
-def test_superset_compose_persists_home_and_bootstraps_when_missing(monkeypatch: object) -> None:
+def test_superset_compose_persists_home_and_bootstraps_when_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     import runpy
     from types import SimpleNamespace
 
@@ -749,12 +783,12 @@ def test_superset_compose_persists_home_and_bootstraps_when_missing(monkeypatch:
     mod = runpy.run_path(str(REPO_ROOT / "scripts/start_stack.py"))
 
     # Skips bootstrap when login succeeds and duckdb_engine is installed
-    monkeypatch.setattr(  # type: ignore[attr-defined]
+    monkeypatch.setattr(
         mod["requests"],
         "post",
         lambda *a, **kw: SimpleNamespace(ok=True, json=lambda: {"access_token": "jwt"}),
     )
-    monkeypatch.setattr(  # type: ignore[attr-defined]
+    monkeypatch.setattr(
         mod["subprocess"],
         "run",
         lambda *a, **kw: SimpleNamespace(returncode=0),
@@ -763,7 +797,7 @@ def test_superset_compose_persists_home_and_bootstraps_when_missing(monkeypatch:
 
     # Bootstraps when login fails
     cmds: list[list[str]] = []
-    monkeypatch.setattr(  # type: ignore[attr-defined]
+    monkeypatch.setattr(
         mod["requests"],
         "post",
         lambda *a, **kw: SimpleNamespace(ok=False, json=dict),
@@ -775,17 +809,17 @@ def test_superset_compose_persists_home_and_bootstraps_when_missing(monkeypatch:
             return SimpleNamespace(returncode=1)
         return SimpleNamespace(returncode=0)
 
-    monkeypatch.setattr(mod["subprocess"], "run", fake_run)  # type: ignore[attr-defined]
+    monkeypatch.setattr(mod["subprocess"], "run", fake_run)
     assert mod["ensure_superset_bootstrapped"]({}, repo_root=REPO_ROOT) is True
     assert any("bootstrap_superset.py" in " ".join(c) for c in cmds)
 
 
-def test_eduai_resolves_installed_gemma_model_fallback(monkeypatch: object) -> None:
+def test_eduai_resolves_installed_gemma_model_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     import runpy
     from types import SimpleNamespace
 
     mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/ai_assistant/eduai_engine.py"))
-    monkeypatch.setattr(  # type: ignore[attr-defined]
+    monkeypatch.setattr(
         mod["requests"],
         "get",
         lambda *a, **kw: SimpleNamespace(
@@ -803,12 +837,10 @@ def test_eduai_resolves_installed_gemma_model_fallback(monkeypatch: object) -> N
     assert mod["resolve_ollama_model"]("gemma4:e4b") == "gemma4:e4b"
 
 
-def test_eduai_escalate_routes_to_frappe_and_superset(monkeypatch: object) -> None:
+def test_eduai_escalate_routes_to_frappe_and_superset(monkeypatch: pytest.MonkeyPatch) -> None:
     import io
-    import sys
 
-    sys.path.insert(0, str(REPO_ROOT / "04-bi-and-analytics/ai_assistant"))
-    import web_app  # type: ignore[import-not-found]
+    web_app = _load_web_app()
 
     posted: list[dict[str, object]] = []
 
@@ -829,8 +861,8 @@ def test_eduai_escalate_routes_to_frappe_and_superset(monkeypatch: object) -> No
                 return FakeResp({"data": {"name": "0099"}})
             return FakeResp({"ok": True})
 
-    monkeypatch.setattr(web_app.requests, "Session", FakeSession)  # type: ignore[attr-defined]
-    monkeypatch.setattr(  # type: ignore[attr-defined]
+    monkeypatch.setattr(web_app.requests, "Session", FakeSession)
+    monkeypatch.setattr(
         web_app,
         "_create_superset_sandbox_query",
         lambda role, question, sql: "http://127.0.0.1:8088/sqllab/?savedQueryId=42",
@@ -848,7 +880,7 @@ def test_eduai_escalate_routes_to_frappe_and_superset(monkeypatch: object) -> No
     class DummyHandler(web_app.AssistantHandler):
         def __init__(self) -> None:
             self.path = "/api/escalate"
-            self.headers = {"Content-Length": str(len(body)), "X-Eduoss-Role": "ir_analyst_user"}
+            self.headers = _http_headers({"Content-Length": str(len(body)), "X-Eduoss-Role": "ir_analyst_user"})
             self.rfile = io.BytesIO(body)
 
         def _send_bytes(self, res_body: bytes, content_type: str, status: int = 200) -> None:
@@ -857,12 +889,17 @@ def test_eduai_escalate_routes_to_frappe_and_superset(monkeypatch: object) -> No
 
     DummyHandler().do_POST()
     assert captured["status"] == 200
-    assert captured["body"]["ticket_id"] == "0099"
-    assert captured["body"]["ticket_url"] == f"{web_app.FRAPPE_URL}/helpdesk/tickets/0099"
-    assert captured["body"]["superset_url"] == "http://127.0.0.1:8088/sqllab/?savedQueryId=42"
-    assert captured["body"]["steward"] == "University_Registrar"
-    assert posted and posted[0]["json"]["agent_group"] == "ir-steward-registrar"  # type: ignore[index]
-    assert posted[0]["json"]["raised_by"] == "ir_analyst@eduoss.local"  # type: ignore[index]
+    resp_body = captured["body"]
+    assert isinstance(resp_body, dict)
+    assert resp_body["ticket_id"] == "0099"
+    assert resp_body["ticket_url"] == f"{web_app.FRAPPE_URL}/helpdesk/tickets/0099"
+    assert resp_body["superset_url"] == "http://127.0.0.1:8088/sqllab/?savedQueryId=42"
+    assert resp_body["steward"] == "University_Registrar"
+    assert posted
+    posted_json = posted[0]["json"]
+    assert isinstance(posted_json, dict)
+    assert posted_json["agent_group"] == "ir-steward-registrar"
+    assert posted_json["raised_by"] == "ir_analyst@eduoss.local"
 
     # /api/escalate must reject adversarial or unauthorized SQL via sqlglot AST validation
     bad_body = json.dumps(
@@ -875,7 +912,7 @@ def test_eduai_escalate_routes_to_frappe_and_superset(monkeypatch: object) -> No
     class BadHandler(web_app.AssistantHandler):
         def __init__(self) -> None:
             self.path = "/api/escalate"
-            self.headers = {"Content-Length": str(len(bad_body)), "X-Eduoss-Role": "dean_eng_user"}
+            self.headers = _http_headers({"Content-Length": str(len(bad_body)), "X-Eduoss-Role": "dean_eng_user"})
             self.rfile = io.BytesIO(bad_body)
 
         def _send_bytes(self, res_body: bytes, content_type: str, status: int = 200) -> None:
@@ -932,11 +969,11 @@ def test_bi_duckdb_snapshot_excludes_restricted_models(tmp_path: Path) -> None:
     assert "main_gold.fct_survey_responses" not in actual
 
 
-def test_bootstrap_scripts_skip_demo_data_in_production(tmp_path: Path, monkeypatch: object) -> None:
+def test_bootstrap_scripts_skip_demo_data_in_production(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import runpy
     from types import SimpleNamespace
 
-    monkeypatch.setenv("EDUOSS_ENV", "production")  # type: ignore[attr-defined]
+    monkeypatch.setenv("EDUOSS_ENV", "production")
 
     # 1. Superset bootstrap keeps EduOSS_* roles & RLS rules but skips hardcoded demo users
     sup_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py"))
@@ -978,7 +1015,7 @@ def test_bootstrap_scripts_skip_demo_data_in_production(tmp_path: Path, monkeypa
         dash_id=5,
     )
     assert summary["roles"] == 3
-    assert summary["rls_rules"] == 4
+    assert summary["rls_rules"] == 2
     assert summary["users"] == 0
     assert not any("security/users" in u for u in sup_posts)
 
@@ -1030,7 +1067,6 @@ def test_bootstrap_scripts_skip_demo_data_in_production(tmp_path: Path, monkeypa
         def cleanup_upstream_defaults(self) -> None:
             calls.append("cleanup")
 
-    fr_mod["FrappeClient"] = FakeFrappeClient  # type: ignore[assignment]
     # Run with monkeypatched main globals
     fr_globals = fr_mod["main"].__globals__
     fr_globals["FrappeClient"] = FakeFrappeClient
@@ -1042,19 +1078,19 @@ def test_bootstrap_scripts_skip_demo_data_in_production(tmp_path: Path, monkeypa
     assert "team:ir-core-analytics:Administrator" in calls
 
 
-def test_eduai_fifo_queue_backpressure_role_isolation_and_ttl(tmp_path: Path, monkeypatch: object) -> None:
-    import sys
+def test_eduai_fifo_queue_backpressure_role_isolation_and_ttl(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import threading
     import time
     from http.server import ThreadingHTTPServer
 
     import requests
 
-    sys.path.insert(0, str(REPO_ROOT / "04-bi-and-analytics/ai_assistant"))
-    import web_app  # type: ignore[import-not-found]
+    web_app = _load_web_app()
 
-    monkeypatch.setattr(web_app, "LEDGER_PATH", tmp_path / "ledger.jsonl")  # type: ignore[attr-defined]
-    monkeypatch.setattr(web_app, "AUDIT_PATH", tmp_path / "audit.jsonl")  # type: ignore[attr-defined]
+    monkeypatch.setattr(web_app, "LEDGER_PATH", tmp_path / "ledger.jsonl")
+    monkeypatch.setattr(web_app, "AUDIT_PATH", tmp_path / "audit.jsonl")
 
     release_first = threading.Event()
     active = 0
@@ -1084,7 +1120,7 @@ def test_eduai_fifo_queue_backpressure_role_isolation_and_ttl(tmp_path: Path, mo
         }
 
     test_q = web_app.EduAIJobQueue(max_queue=2, max_workers=1, ttl_seconds=1, runner=slow_runner)
-    monkeypatch.setattr(web_app, "_JOB_QUEUE", test_q)  # type: ignore[attr-defined]
+    monkeypatch.setattr(web_app, "_JOB_QUEUE", test_q)
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), web_app.AssistantHandler)
     t = threading.Thread(target=server.serve_forever, daemon=True)
@@ -1180,7 +1216,7 @@ def test_eduai_fifo_queue_backpressure_role_isolation_and_ttl(tmp_path: Path, mo
         server.server_close()
 
 
-def test_vscode_sql_hardening_and_code_server_ide_profile(tmp_path: Path) -> None:
+def test_vscode_sql_hardening_and_vscodium_ide_profile(tmp_path: Path) -> None:
     import runpy
 
     import yaml
@@ -1193,22 +1229,23 @@ def test_vscode_sql_hardening_and_code_server_ide_profile(tmp_path: Path) -> Non
     assert "sqltools.connections" not in vscode_cfg
     assert "duckdb.databases" not in vscode_cfg
 
-    # 2. code-server builds from pinned digest via deploy/code-server.Dockerfile for dbt/SQLFluff/Ruff/Python
+    # 2. VSCodium (Code - OSS) builds via deploy/vscodium.Dockerfile for dbt/SQLFluff/Ruff/Python
     compose = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
-    ide_svc = compose["services"]["code-server"]
+    ide_svc = compose["services"]["vscodium"]
     assert ide_svc["profiles"] == ["ide"]
-    assert ide_svc["build"]["dockerfile"] == "deploy/code-server.Dockerfile"
+    assert ide_svc["build"]["dockerfile"] == "deploy/vscodium.Dockerfile"
     assert not ide_svc.get("ports")
     vols = [str(v) for v in ide_svc["volumes"]]
     assert any("university_lakehouse_bi.duckdb:/app/data/university_lakehouse_bi.duckdb:ro" in v for v in vols)
     assert not any("university_lakehouse.duckdb" in v for v in vols)
 
-    ide_dockerfile = (REPO_ROOT / "deploy/code-server.Dockerfile").read_text(encoding="utf-8")
-    assert "codercom/code-server@sha256:" in ide_dockerfile
+    ide_dockerfile = (REPO_ROOT / "deploy/vscodium.Dockerfile").read_text(encoding="utf-8")
+    assert "VSCodium/vscodium/releases/download" in ide_dockerfile
+    assert "sha256sum -c -" in ide_dockerfile
     assert "sqlfluff.vscode-sqlfluff" in ide_dockerfile
     assert "chuckjonas.duckdb" not in ide_dockerfile
 
-    ide_settings = json.loads((REPO_ROOT / "deploy/code-server/settings.json").read_text(encoding="utf-8"))
+    ide_settings = json.loads((REPO_ROOT / "deploy/vscodium/settings.json").read_text(encoding="utf-8"))
     assert ide_settings["sqlfluff.linter.run"] == "onSave"
 
     # 3. Workbench onboarding helper reads .vscode/extensions.json and seeds ~/.pgpass (0600) idempotently
@@ -1248,9 +1285,9 @@ def test_whodb_web_sql_portal_security_and_caddy_route() -> None:
     assert "ir_analyst_user" in whodb_dev["environment"]["WHODB_POSTGRES"]
     assert "sis_admin" not in whodb_dev["environment"]["WHODB_POSTGRES"]
 
-    # Tabularis Web DBM Studio (Apache-2.0) sits under --profile dba in prod & :8978 (TLS) in dev
+    # Admin gets full Tabularis DBM (tabularis); Analyst gets managed-only limited Tabularis (tabularis-analyst)
     tab_prod = prod_compose["services"]["tabularis"]
-    assert tab_prod["profiles"] == ["dba"]
+    assert tab_prod["profiles"] == ["admin"]
     assert tab_prod["build"]["dockerfile"] == "deploy/tabularis.Dockerfile"
     assert not tab_prod.get("ports")
     assert tab_prod["environment"]["TABULARIS_AUTH"] == "proxy"
@@ -1260,6 +1297,15 @@ def test_whodb_web_sql_portal_security_and_caddy_route() -> None:
     tab_vols = [str(v) for v in tab_prod["volumes"]]
     assert any("university_lakehouse_bi.duckdb:/ro-data/university_lakehouse_bi.duckdb:ro" in v for v in tab_vols)
     assert not any("university_lakehouse.duckdb" in v for v in tab_vols)
+
+    tab_analyst = prod_compose["services"]["tabularis-analyst"]
+    assert tab_analyst["profiles"] == ["admin"]
+    assert tab_analyst["build"]["dockerfile"] == "deploy/tabularis.Dockerfile"
+    assert not tab_analyst.get("ports")
+    assert tab_analyst["environment"]["TABULARIS_AUTH"] == "proxy"
+    assert tab_analyst["environment"]["TABULARIS_ALLOW_HIGH_RISK"] == "true"
+    assert "--base-path" in tab_analyst["command"] and "/dba/" in tab_analyst["command"]
+    assert "sis-postgres" not in tab_analyst.get("depends_on", {})
 
     tab_dockerfile = (REPO_ROOT / "deploy/tabularis.Dockerfile").read_text(encoding="utf-8")
     assert "ghcr.io/tabularisdb/tabularis@sha256:" in tab_dockerfile
@@ -1279,14 +1325,13 @@ def test_whodb_web_sql_portal_security_and_caddy_route() -> None:
     assert "reverse_proxy whodb:8080" in caddy
     assert "handle_path /dba/*" in caddy
     assert "reverse_proxy tabularis:8080" in caddy
+    assert "reverse_proxy tabularis-analyst:8080" in caddy
     assert "X-Tabularis-Proxy-Secret" in caddy
 
 
 def test_demo_auth_dex_profile_config_roles_and_production_guard() -> None:
     import runpy
-    import sys
 
-    import pytest
     import yaml
     from pydantic import ValidationError
 
@@ -1297,18 +1342,23 @@ def test_demo_auth_dex_profile_config_roles_and_production_guard() -> None:
     assert "@sha256:" in dex_svc["image"]
     assert not dex_svc.get("ports")
     assert "dex_data" in compose.get("volumes", {})
+    assert any("/srv/dex/web/templates/password.html" in str(v) for v in dex_svc["volumes"])
+    dex_login_html = (REPO_ROOT / "deploy/dex/templates/password.html").read_text(encoding="utf-8")
+    for persona_email in ("provost_user@eduoss.local", "dean_eng_user@eduoss.local", "ir_analyst@eduoss.local", "admin@eduoss.local"):
+        assert persona_email in dex_login_html
+    assert "Demo presets" in dex_login_html
 
     caddy = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
     assert "handle /dex/*" in caddy
     assert "reverse_proxy dex:5556" in caddy
 
-    # 2. Dex template defines expected OIDC clients and 5 demo personas with bcrypt hashes
+    # 2. Dex template defines expected OIDC clients and 4 demo personas with bcrypt hashes
     dex_tmpl = yaml.safe_load((REPO_ROOT / "deploy/dex/config.yaml.tmpl").read_text(encoding="utf-8"))
     assert dex_tmpl["enablePasswordDB"] is True
     client_ids = {c["id"] for c in dex_tmpl["staticClients"]}
     assert "__OIDC_CLIENT_ID__" in client_ids and "eduoss-superset" in client_ids
     passwords_by_user = {u["username"]: u for u in dex_tmpl["staticPasswords"]}
-    assert set(passwords_by_user) == {"provost_user", "dean_eng_user", "dean_arts_user", "ir_analyst", "admin"}
+    assert set(passwords_by_user) == {"provost_user", "dean_eng_user", "ir_analyst", "admin"}
     for uname, rec in passwords_by_user.items():
         assert str(rec["hash"]).startswith("$2b$"), f"{uname} password must use bcrypt hash"
         assert str(rec["email"]).endswith("@eduoss.local")
@@ -1332,7 +1382,7 @@ def test_demo_auth_dex_profile_config_roles_and_production_guard() -> None:
     assert validate_fn(base_prod).eduoss_env == "production"
 
     with pytest.raises(ValidationError, match="demo-auth"):
-        validate_fn({**base_prod, "COMPOSE_PROFILES": "dba,demo-auth"})
+        validate_fn({**base_prod, "COMPOSE_PROFILES": "admin,demo-auth"})
 
     with pytest.raises(ValidationError, match="demo-auth"):
         validate_fn({**base_prod, "EDUOSS_DEMO_AUTH": "true"})
@@ -1344,16 +1394,16 @@ def test_demo_auth_dex_profile_config_roles_and_production_guard() -> None:
     assert demo_cfg.eduoss_env == "demo" and demo_cfg.demo_auth_enabled is True
 
     # 4. EduAI resolves Dex email / preferred_username assertions while giving OIDC groups precedence
-    sys.path.insert(0, str(REPO_ROOT / "04-bi-and-analytics/ai_assistant"))
-    import web_app  # type: ignore[import-not-found]
+    web_app = _load_web_app()
 
     class FakeReq(web_app.AssistantHandler):
         def __init__(self, headers: dict[str, str]) -> None:
-            self.headers = headers  # type: ignore[assignment]
+            self.headers = _http_headers(headers)
 
     assert FakeReq({"X-Auth-Request-Email": "dean_eng_user@eduoss.local"})._resolve_role() == "dean_eng_user"
     assert FakeReq({"X-Auth-Request-Preferred-Username": "ir_analyst"})._resolve_role() == "ir_analyst_user"
-    assert FakeReq({"X-Auth-Request-Email": "dean_arts_user@eduoss.local"})._resolve_role() == "dean_arts_user"
+    assert FakeReq({"X-Auth-Request-Email": "admin@eduoss.local"})._resolve_role() == "admin"
+    assert FakeReq({"X-Auth-Request-Groups": "eduoss-admin"})._resolve_role() == "admin"
     assert (
         FakeReq(
             {
@@ -1365,36 +1415,41 @@ def test_demo_auth_dex_profile_config_roles_and_production_guard() -> None:
     )
 
 
-def test_landing_portal_and_subdomain_caddyfile(monkeypatch: object) -> None:
+def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch) -> None:
     import re
-    import sys
     from urllib.parse import urlparse
 
-    sys.path.insert(0, str(REPO_ROOT / "04-bi-and-analytics/ai_assistant"))
-    import web_app  # type: ignore[import-not-found]
+    web_app = _load_web_app()
 
-    # 1. Subpath Portal renders all 9 consoles and exposes Demo Persona cards only in demo/dev
-    monkeypatch.setenv("EDUOSS_ENV", "demo")  # type: ignore[attr-defined]
-    demo_html = web_app.render_portal_html(role="dean_eng_user", eduoss_env="demo")
-    demo_hrefs = set(re.findall(r'href="([^"]+)"', demo_html))
-    for path_href in (
-        "/eduai/",
-        "/superset/",
-        "/helpdesk/",
-        "/governance/",
-        "/cookbook/",
-        "/dagster/",
-        "/sql/",
-        "/dba/",
-        "/ide/",
-    ):
-        assert path_href in demo_hrefs
-    assert "Demo OIDC Personas" in demo_html
-    assert "dean_eng_user@eduoss.local" in demo_html
+    # 1. Portal greys out unauthorized console cards per role, highlights active persona, and hides Demo cards in production
+    monkeypatch.setenv("EDUOSS_ENV", "demo")
+    admin_html = web_app.render_portal_html(role="admin", eduoss_env="demo")
+    analyst_html = web_app.render_portal_html(role="ir_analyst_user", eduoss_env="demo")
+    provost_html = web_app.render_portal_html(role="provost_user", eduoss_env="demo")
+    dean_html = web_app.render_portal_html(role="dean_eng_user", eduoss_env="demo")
+
+    admin_hrefs = set(re.findall(r'href="([^"]+)"', admin_html))
+    analyst_hrefs = set(re.findall(r'href="([^"]+)"', analyst_html))
+    provost_hrefs = set(re.findall(r'href="([^"]+)"', provost_html))
+    dean_hrefs = set(re.findall(r'href="([^"]+)"', dean_html))
+
+    all_paths = {"/eduai/", "/superset/", "/sso/frappe", "/sso/openmetadata", "/cookbook/", "/dagster/", "/sql/", "/dba/", "/ide/?folder=/home/eduoss/workspace"}
+    assert all_paths.issubset(admin_hrefs)
+    assert all_paths.issubset(analyst_hrefs)
+    assert {"/eduai/", "/superset/", "/sso/frappe", "/sso/openmetadata", "/cookbook/"}.issubset(provost_hrefs)
+    assert provost_hrefs.isdisjoint({"/dagster/", "/sql/", "/dba/", "/ide/?folder=/home/eduoss/workspace"})
+    assert {"/eduai/", "/superset/", "/sso/frappe", "/cookbook/"}.issubset(dean_hrefs)
+    assert dean_hrefs.isdisjoint({"/sso/openmetadata", "/governance/", "/dagster/", "/sql/", "/dba/", "/ide/?folder=/home/eduoss/workspace"})
+    assert 'class="card card-disabled"' not in admin_html
+    assert provost_html.count('class="card card-disabled"') == 4
+    assert dean_html.count('class="card card-disabled"') == 5
+    assert "/oauth2/sign_out" in dean_html
+    assert "Role-Scoped Evaluation Accounts" not in dean_html
 
     prod_html = web_app.render_portal_html(role="provost_user", eduoss_env="production")
-    assert "Demo OIDC Personas" not in prod_html
-    assert "eduoss_demo_2026" not in prod_html
+    assert "/helpdesk" in prod_html and "/governance/" in prod_html
+    assert "Role-Scoped Evaluation Accounts" not in prod_html
+    assert "provost_user@eduoss.local" not in prod_html
 
     # 2. Subdomain Portal renders https://<svc>.<domain>/ links
     sub_html = web_app.render_portal_html(
@@ -1429,11 +1484,13 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: object) -> None:
     class PortalReq(web_app.AssistantHandler):
         def __init__(self) -> None:
             self.path = "/portal?from=root"
-            self.headers = {
-                "X-Auth-Request-Email": "dean_eng_user@eduoss.local",
-                "X-Eduoss-Portal-Mode": "subdomains",
-                "X-Eduoss-Domain": "demo.eduoss.org",
-            }  # type: ignore[assignment]
+            self.headers = _http_headers(
+                {
+                    "X-Auth-Request-Email": "dean_eng_user@eduoss.local",
+                    "X-Eduoss-Portal-Mode": "subdomains",
+                    "X-Eduoss-Domain": "demo.eduoss.org",
+                }
+            )
 
         def _send_bytes(self, res_body: bytes, content_type: str, status: int = 200) -> None:
             captured["status"] = status
@@ -1457,4 +1514,84 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: object) -> None:
 
     main_caddy = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
     assert "rewrite * /portal" in main_caddy
-    assert "redir /eduai/ 308" in main_caddy
+    assert "redir * /eduai/ 308" in main_caddy
+    assert "default_sni 127.0.0.1" in main_caddy
+    assert "handle @superset_routes" in main_caddy
+    assert "reverse_proxy tabularis:8080" in main_caddy
+    assert "reverse_proxy tabularis-analyst:8080" in main_caddy
+    assert "header_up X-Tabularis-User ir_analyst@eduoss.local" in main_caddy
+    assert "@eduoss_dagster_allowed" in main_caddy and "@eduoss_gov_prefix" in main_caddy
+
+
+def test_cloud_init_remote_vm_spec_and_bootstrap_script(tmp_path: Path) -> None:
+    import subprocess
+
+    import yaml
+
+    raw_text = (REPO_ROOT / "deploy/cloud-init.yaml").read_text(encoding="utf-8")
+    assert raw_text.startswith("#cloud-config\n")
+    assert "change_me_" not in raw_text, "cloud-init must generate random secrets instead of placeholders"
+
+    ci = yaml.safe_load(raw_text)
+    assert {"docker.io", "docker-compose-v2", "ufw", "openssl", "make"}.issubset(set(ci["packages"]))
+    assert ci["runcmd"] == [["/opt/eduoss/bin/bootstrap-vm.sh"]]
+
+    files = {entry["path"]: entry for entry in ci["write_files"]}
+    assert "/etc/eduoss-vm.env" in files
+    assert "/opt/eduoss/bin/bootstrap-vm.sh" in files
+    boot_script = str(files["/opt/eduoss/bin/bootstrap-vm.sh"]["content"])
+
+    # Syntax-check the embedded bash bootstrap script
+    script_path = tmp_path / "bootstrap-vm.sh"
+    script_path.write_text(boot_script, encoding="utf-8")
+    assert subprocess.run(["bash", "-n", str(script_path)], check=False).returncode == 0
+
+    for expected in (
+        "openssl rand -hex 24",
+        "openssl rand -base64 32",
+        "ufw default deny incoming",
+        "tailscale0",
+        "gemma3:4b",
+        "--profile demo-auth",
+        "make validate-env",
+        "make doctor",
+    ):
+        assert expected in boot_script
+    assert (REPO_ROOT / "docs/REMOTE-DEMO-VM.md").is_file()
+
+
+def test_demo_stack_and_stop_stack_lifecycle_configs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import runpy
+
+    demo_mod = runpy.run_path(str(REPO_ROOT / "scripts/demo_stack.py"))
+    stop_mod = runpy.run_path(str(REPO_ROOT / "scripts/stop_stack.py"))
+
+    # 1. build_demo_env enforces turnkey OIDC/proxy/Portal defaults without mutating caller .env
+    monkeypatch.delenv("EDUOSS_DOMAIN", raising=False)
+    monkeypatch.delenv("COMPOSE_PROFILES", raising=False)
+    env = demo_mod["build_demo_env"]({"SIS_POSTGRES_PASSWORD": "local_pw"})
+    assert env["EDUOSS_ENV"] == "demo"
+    assert env["COMPOSE_PROFILES"] == "demo-auth,admin,ide"
+    assert env["OIDC_ISSUER_URL"] == "https://localhost/dex"
+    assert env["OAUTH2_PROXY_SKIP_OIDC_DISCOVERY"] == "true"
+    assert env["OAUTH2_PROXY_REDEEM_URL"] == "http://dex:5556/dex/token"
+    assert env["OAUTH2_PROXY_OIDC_JWKS_URL"] == "http://dex:5556/dex/keys"
+    assert env["OAUTH2_PROXY_APPROVAL_PROMPT"] == "auto"
+    assert env["OAUTH2_PROXY_SSL_INSECURE_SKIP_VERIFY"] == "true"
+
+    # 2. demo_up dry-run returns unified compose command & landing URL
+    (tmp_path / ".env").write_text("EDUOSS_DOMAIN=demo.campus.edu\n", encoding="utf-8")
+    plan = demo_mod["demo_up"](repo_root=tmp_path, scale="ci", open_browser=False, dry_run=True)
+    assert plan["dry_run"] is True
+    assert plan["project"] == "eduoss_demo"
+    assert plan["portal_url"] == "https://demo.campus.edu/"
+    assert "--profile" in plan["command"] and "demo-auth" in plan["command"] and "admin" in plan["command"] and "ide" in plan["command"]
+
+    # 3. stop_stack covers all prod profiles (including demo-auth, admin, ide, gpu) and eduoss_demo
+    prod_entries = [entry for entry in stop_mod["COMPOSE_STACKS"] if entry[0] == "deploy/docker-compose.prod.yml"]
+    assert len(prod_entries) == 2
+    assert {entry[2] for entry in prod_entries} == {None, "eduoss_demo"}
+    for _, profiles, _ in prod_entries:
+        assert {"demo-auth", "admin", "ide", "gpu"}.issubset(set(profiles))

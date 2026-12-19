@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Idempotent VS Code / Remote-SSH / code-server engineering workbench setup.
+"""Idempotent VSCodium (Open-Remote-SSH) / Code - OSS / VS Code engineering workbench setup.
 
 Reads `.vscode/extensions.json` and installs missing recommended extensions
-(dbt, SQLFluff, Ruff, Python) when a VS Code / code-server CLI is present, and
-provisions local-dev `~/.pgpass` (`0600`) entries for PgBouncer (`:6432`) so
-CLI tools (`psql`) authenticate without committing plaintext passwords to git.
-Analysts use WhoDB (`:8085` / `/sql/`) and DBAs/engineers use CloudBeaver
+(dbt, SQLFluff, Ruff, Python, plus `jeanp413.open-remote-ssh` for VSCodium)
+when a `codium` / `codium-server` / `code` CLI is present, and provisions
+local-dev `~/.pgpass` (`0600`) entries for PgBouncer (`:6432`) so CLI tools
+(`psql`) authenticate without committing plaintext passwords to git.
+Analysts use WhoDB (`:8085` / `/sql/`) and Admin/DBAs use Tabularis Web
 (`:8978` / `/dba/`) for browser-based SQL and schema management.
 """
 
@@ -72,22 +73,26 @@ def ensure_pgpass_entries(
 
 
 def find_vscode_cli() -> Path | None:
-    """Locate VS Code (`code`), Remote-SSH server CLI, or `code-server`."""
-    for name in ("code", "code-server"):
+    """Locate VSCodium (`codium`), `codium-server`, VS Code (`code`), or Remote-SSH CLI."""
+    for name in ("codium", "codium-server", "code"):
         found = shutil.which(name)
         if found:
             return Path(found)
 
-    mac_code = Path("/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code")
-    if mac_code.is_file():
-        return mac_code
+    for mac_cli in (
+        Path("/Applications/VSCodium.app/Contents/Resources/app/bin/codium"),
+        Path("/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"),
+    ):
+        if mac_cli.is_file():
+            return mac_cli
 
-    remote_clis = sorted(
-        (Path.home() / ".vscode-server").glob("cli/servers/*/server/bin/remote-cli/code"),
-        reverse=True,
-    )
-    if remote_clis:
-        return remote_clis[0]
+    for glob_base, rel in (
+        (Path.home() / ".vscodium-server", "bin/*/bin/remote-cli/codium"),
+        (Path.home() / ".vscode-server", "cli/servers/*/server/bin/remote-cli/code"),
+    ):
+        remote_clis = sorted(glob_base.glob(rel), reverse=True)
+        if remote_clis:
+            return remote_clis[0]
     return None
 
 
@@ -112,6 +117,8 @@ def setup_workbench(
 ) -> dict[str, object]:
     recommendations = load_recommended_extensions()
     cli_path = None if skip_extensions else find_vscode_cli()
+    if cli_path is not None and "codium" in cli_path.name.lower() and "jeanp413.open-remote-ssh" not in recommendations:
+        recommendations.append("jeanp413.open-remote-ssh")
 
     installed_extensions: list[str] = []
     skipped_extensions: list[str] = []

@@ -19,6 +19,7 @@ from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlparse
 
 import duckdb
 import requests
@@ -26,12 +27,23 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+
+def _origin_for_prefixed_url(url: str, path_prefix: str) -> str:
+    """Strip a single-host path prefix (e.g. /helpdesk, /superset) to obtain the root origin."""
+    parsed = urlparse(url)
+    if parsed.path.rstrip("/") == path_prefix and parsed.scheme and parsed.netloc:
+        return f"{parsed.scheme}://{parsed.netloc}"
+    return url.rstrip("/")
+
+
 AI_MOD_PATH = Path(__file__).resolve().parent / "eduai_engine.py"
 SUPERSET_MOD_PATH = Path(__file__).resolve().parents[1] / "superset" / "bootstrap_superset.py"
 FRAPPE_URL = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
 FRAPPE_PUBLIC_URL = os.getenv("FRAPPE_PUBLIC_URL", FRAPPE_URL).rstrip("/")
+FRAPPE_PUBLIC_ORIGIN = _origin_for_prefixed_url(FRAPPE_PUBLIC_URL, "/helpdesk")
 SUPERSET_URL = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
 SUPERSET_PUBLIC_URL = os.getenv("SUPERSET_PUBLIC_URL", SUPERSET_URL).rstrip("/")
+SUPERSET_PUBLIC_ORIGIN = _origin_for_prefixed_url(SUPERSET_PUBLIC_URL, "/superset")
 OPENMETADATA_URL = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").rstrip("/")
 LEDGER_PATH = Path(__file__).resolve().parents[2] / "data" / "exports" / "ai_query_ledger.jsonl"
 AUDIT_PATH = Path(__file__).resolve().parents[2] / "data" / "exports" / "ai_query_audit.jsonl"
@@ -39,27 +51,25 @@ AUDIT_MAX_BYTES = int(os.getenv("EDUOSS_AUDIT_MAX_BYTES", str(5 * 1024 * 1024)))
 AUDIT_RETENTION_DAYS = int(os.getenv("EDUOSS_AUDIT_RETENTION_DAYS", "365"))
 AUDIT_MAX_ARCHIVES = int(os.getenv("EDUOSS_AUDIT_MAX_ARCHIVES", "20"))
 LEDGER_LOCK = threading.Lock()
-ALLOWED_ROLES = {"provost_user", "dean_eng_user", "dean_arts_user", "ir_analyst_user"}
+ALLOWED_ROLES = {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"}
 DEFAULT_ROLE = os.getenv("IR_AI_ROLE", "provost_user")
 EDUOSS_ENV = os.getenv("EDUOSS_ENV", "dev").strip().lower() or "dev"
 AI_QUEUE_MAX = max(1, int(os.getenv("EDUOSS_AI_QUEUE_MAX", "25")))
 AI_MAX_WORKERS = max(1, int(os.getenv("EDUOSS_AI_MAX_WORKERS", "1")))
 AI_JOB_TTL_SECONDS = max(1, int(os.getenv("EDUOSS_AI_JOB_TTL_SECONDS", "900")))
 OIDC_GROUP_ROLE_MAP: dict[str, str] = {
+    "eduoss-admin": "admin",
     "eduoss-provost": "provost_user",
     "eduoss-ir-analyst": "ir_analyst_user",
     "eduoss-dean-eng": "dean_eng_user",
-    "eduoss-dean-arts": "dean_arts_user",
 }
 OIDC_IDENTITY_ROLE_MAP: dict[str, str] = {
     "provost_user": "provost_user",
     "provost_user@eduoss.local": "provost_user",
-    "admin": "provost_user",
-    "admin@eduoss.local": "provost_user",
+    "admin": "admin",
+    "admin@eduoss.local": "admin",
     "dean_eng_user": "dean_eng_user",
     "dean_eng_user@eduoss.local": "dean_eng_user",
-    "dean_arts_user": "dean_arts_user",
-    "dean_arts_user@eduoss.local": "dean_arts_user",
     "ir_analyst": "ir_analyst_user",
     "ir_analyst@eduoss.local": "ir_analyst_user",
     "ir_analyst_user": "ir_analyst_user",
@@ -186,7 +196,7 @@ def _append_ledger(entry: dict[str, object]) -> None:
         all_entries = _read_ledger(limit=200, role=None)
         same_role = [e for e in all_entries if e.get("role") == role][:19]
         other_roles = [e for e in all_entries if e.get("role") != role]
-        trimmed = list(reversed(other_roles + same_role)) + [entry]
+        trimmed = [*list(reversed(other_roles + same_role)), entry]
         LEDGER_PATH.write_text("\n".join(json.dumps(e) for e in trimmed) + "\n", encoding="utf-8")
 
 
@@ -212,71 +222,128 @@ HTML_PAGE = """<!doctype html>
       --sidebar-bg: #fafafa;
       --bg: #ffffff;
       --surface: #f8fafc;
-      --border: #e5e7eb;
+      --border: rgba(15, 23, 42, 0.08);
+      --border-strong: rgba(15, 23, 42, 0.14);
       --text: #111827;
       --muted: #6b7280;
       --accent: #111827;
       --accent-soft: #f3f4f6;
+      --pastel-blue: #2563eb;
       --ok: #059669;
       --err-bg: #fef2f2;
       --err-border: #fecaca;
     }
     * { box-sizing: border-box; }
     body {
-      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
-      background: var(--bg); color: var(--text); height: 100vh; display: flex; overflow: hidden;
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      display: flex;
+      overflow: hidden;
       -webkit-font-smoothing: antialiased;
     }
     aside {
-      width: 248px; background: var(--sidebar-bg); border-right: 1px solid var(--border);
-      display: flex; flex-direction: column; padding: 1rem 0.85rem; gap: 0.9rem; flex-shrink: 0;
+      width: 248px;
+      background: var(--sidebar-bg);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      padding: 1rem 0.85rem;
+      gap: 0.9rem;
+      flex-shrink: 0;
     }
     .side-top { display: flex; align-items: center; justify-content: space-between; padding: 0 0.25rem; }
     .side-brand { font-weight: 600; font-size: 0.92rem; letter-spacing: -0.01em; }
     .new-chat {
-      width: 100%; background: #fff; color: var(--text); border: 1px solid var(--border);
-      border-radius: 9px; padding: 0.5rem 0.75rem; font-size: 0.82rem; font-weight: 500;
-      cursor: pointer; text-align: left; transition: background 0.15s;
+      width: 100%;
+      background: #fff;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.5rem 0.75rem;
+      font-size: 0.82rem;
+      font-weight: 500;
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.15s, border-color 0.15s;
     }
-    .new-chat:hover { background: var(--accent-soft); }
-    .side-label { font-size: 0.7rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); padding: 0 0.25rem; }
+    .new-chat:hover { background: var(--accent-soft); border-color: var(--border-strong); }
+    .side-label {
+      font-family: "SF Mono", "Menlo", ui-monospace, monospace;
+      font-size: 0.67rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      padding: 0 0.25rem;
+    }
     .role-badge {
-      padding: 0.48rem 0.65rem; border-radius: 8px; border: 1px solid var(--border);
-      background: #fff; color: var(--text); font-size: 0.79rem; font-weight: 500;
+      padding: 0.48rem 0.65rem;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--text);
+      font-size: 0.79rem;
+      font-weight: 500;
     }
     .history-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 0.2rem; }
     .hist-item {
-      padding: 0.42rem 0.55rem; border-radius: 7px; font-size: 0.79rem; color: var(--muted);
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+      padding: 0.42rem 0.55rem;
+      border-radius: 8px;
+      font-size: 0.79rem;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      cursor: pointer;
     }
     .hist-item:hover { background: var(--accent-soft); color: var(--text); }
     .side-footer { font-size: 0.73rem; color: var(--muted); border-top: 1px solid var(--border); padding-top: 0.7rem; line-height: 1.45; }
     .main-col { flex: 1; display: flex; flex-direction: column; min-width: 0; background: var(--bg); }
     .topbar {
-      padding: 0.7rem 1.5rem; display: flex; align-items: center; justify-content: space-between;
-      font-size: 0.78rem; color: var(--muted);
+      padding: 0.75rem 1.5rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.78rem;
+      color: var(--muted);
     }
     .status-dot { display: inline-flex; align-items: center; gap: 0.4rem; }
     .status-dot::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
     .chat-scroll {
-      flex: 0 1 auto; overflow-y: auto; padding: 1.5rem 1.25rem 0.75rem; display: flex; flex-direction: column; align-items: center;
+      flex: 0 1 auto;
+      overflow-y: auto;
+      padding: 1.5rem 1.25rem 0.75rem;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
       width: 100%;
     }
     .chat-scroll.is-empty { margin-top: 12vh; }
     .chat-thread { width: 100%; max-width: 700px; display: flex; flex-direction: column; gap: 1.35rem; }
     .hero { text-align: center; padding-bottom: 0.5rem; transition: opacity 0.25s ease, max-height 0.3s ease; max-height: 160px; overflow: hidden; }
     .hero.fade-out { opacity: 0; max-height: 0; padding: 0; pointer-events: none; }
-    .hero h2 { margin: 0 0 0.4rem; font-size: 1.65rem; font-weight: 600; letter-spacing: -0.025em; }
+    .hero h2 { margin: 0 0 0.4rem; font-size: 1.68rem; font-weight: 600; letter-spacing: -0.025em; }
     .hero p { margin: 0 auto; max-width: 500px; color: var(--muted); font-size: 0.88rem; line-height: 1.5; }
-    #starterBlock { overflow: hidden; transition: opacity 0.28s ease, max-height 0.35s ease, margin 0.35s ease; max-height: 420px; opacity: 1; margin-top: 0.85rem; }
+    #starterBlock { overflow: hidden; transition: opacity 0.28s ease, max-height 0.35s ease, margin 0.35s ease; max-height: 420px; opacity: 1; margin-top: 0.85rem; width: 100%; max-width: 700px; }
     #starterBlock.fade-out { opacity: 0; max-height: 0; margin-top: 0; pointer-events: none; }
-    .prompt-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.55rem; margin-top: 0.85rem; }
+    .prompt-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; margin-top: 0.85rem; }
     .prompt-card {
-      background: #fff; border: 1px solid var(--border); border-radius: 12px;
-      padding: 0.7rem 0.85rem; cursor: pointer; transition: all 0.15s ease;
-      display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; text-align: left;
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 0.72rem 0.9rem;
+      cursor: pointer;
+      transition: border-color 0.15s ease, background 0.15s ease;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      text-align: left;
     }
-    .prompt-card:hover { border-color: #9ca3af; background: var(--surface); }
+    .prompt-card:hover { border-color: var(--border-strong); background: var(--surface); }
     .prompt-card strong { display: block; font-size: 0.8rem; font-weight: 500; color: var(--text); line-height: 1.35; }
     .prompt-arrow { color: var(--muted); font-size: 0.9rem; flex-shrink: 0; }
     .turn { display: flex; gap: 0.85rem; align-items: flex-start; animation: fadeIn 0.18s ease-out; }
@@ -290,16 +357,36 @@ HTML_PAGE = """<!doctype html>
     .turn-body { flex: 1; min-width: 0; font-size: 0.91rem; line-height: 1.55; }
     .turn.user .turn-body { background: var(--accent-soft); border-radius: 14px; padding: 0.65rem 0.95rem; }
     .turn.err .turn-body { background: var(--err-bg); border: 1px solid var(--err-border); border-radius: 12px; padding: 0.7rem 0.95rem; color: #991b1b; }
-    .tbl-wrap { overflow-x: auto; margin-top: 0.55rem; border: 1px solid var(--border); border-radius: 10px; }
+    .tbl-wrap { overflow-x: auto; margin-top: 0.55rem; border: 1px solid var(--border); border-radius: 11px; }
     table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
     th, td { padding: 0.45rem 0.7rem; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
     th { background: var(--surface); font-weight: 600; color: #374151; }
     tr:last-child td { border-bottom: none; }
     details { margin-top: 0.55rem; }
     summary { cursor: pointer; font-size: 0.78rem; color: var(--muted); font-weight: 500; }
-    pre { background: #111827; color: #e5e7eb; padding: 0.75rem; border-radius: 8px; white-space: pre-wrap; word-break: break-word; font-size: 0.79rem; margin: 0.4rem 0 0; line-height: 1.45; }
+    pre {
+      background: #111827;
+      color: #e5e7eb;
+      padding: 0.75rem;
+      border-radius: 10px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-family: "SF Mono", "Menlo", ui-monospace, monospace;
+      font-size: 0.79rem;
+      margin: 0.4rem 0 0;
+      line-height: 1.45;
+    }
     .actions { display: flex; gap: 0.45rem; margin-top: 0.6rem; flex-wrap: wrap; }
-    .btn { border: 1px solid var(--border); border-radius: 8px; padding: 0.38rem 0.75rem; font-size: 0.77rem; font-weight: 500; cursor: pointer; background: #fff; color: var(--text); }
+    .btn {
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 0.38rem 0.8rem;
+      font-size: 0.77rem;
+      font-weight: 500;
+      cursor: pointer;
+      background: #fff;
+      color: var(--text);
+    }
     .btn:hover { background: var(--accent-soft); }
     .btn-ir { background: var(--accent); color: #fff; border-color: var(--accent); }
     .btn-ir:hover { opacity: 0.9; background: var(--accent); }
@@ -309,25 +396,24 @@ HTML_PAGE = """<!doctype html>
       transition: margin-top 0.35s cubic-bezier(0.22, 1, 0.36, 1);
     }
     .composer-dock.is-bottom { margin-top: 0.25rem; }
-    #starterBlock { width: 100%; max-width: 700px; }
     .bottom-notes {
       margin-top: auto; width: 100%; padding: 0.75rem 1.5rem 0.9rem;
       text-align: center; font-size: 0.72rem; color: var(--muted); opacity: 0.78;
     }
     .composer-pill {
       width: 100%; max-width: 700px; display: flex; align-items: center; gap: 0.5rem;
-      background: #fff; border: 1px solid #d1d5db; border-radius: 22px; padding: 0.45rem 0.55rem 0.45rem 1rem;
-      box-shadow: 0 2px 12px rgba(0, 0, 0, 0.04); transition: border-color 0.15s;
+      background: #fff; border: 1px solid var(--border-strong); border-radius: 22px; padding: 0.45rem 0.55rem 0.45rem 1rem;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04); transition: border-color 0.15s;
     }
-    .composer-pill:focus-within { border-color: #6b7280; }
+    .composer-pill:focus-within { border-color: rgba(15, 23, 42, 0.28); }
     textarea {
       flex: 1; min-width: 0; border: none; background: transparent; resize: none; outline: none;
       font-family: inherit; font-size: 0.92rem; line-height: 1.45; max-height: 140px; padding: 0.25rem 0;
       overflow-x: hidden; overflow-y: hidden;
     }
     .send-btn {
-      background: var(--accent); color: #fff; border: none; border-radius: 16px;
-      padding: 0.45rem 0.9rem; font-weight: 500; font-size: 0.83rem; cursor: pointer;
+      background: var(--accent); color: #fff; border: none; border-radius: 999px;
+      padding: 0.45rem 0.95rem; font-weight: 500; font-size: 0.83rem; cursor: pointer;
     }
     .send-btn:disabled { opacity: 0.45; cursor: wait; }
     .dots::after { content: " ..."; animation: pulse 1.2s infinite; }
@@ -646,7 +732,7 @@ def _create_superset_sandbox_query(role: str, question: str, sql: str) -> str | 
                 f"OpenMetadata: {OPENMETADATA_URL}/ | Frappe Helpdesk: {FRAPPE_URL}/helpdesk"
             ),
         )
-        return f"{SUPERSET_PUBLIC_URL}/sqllab/?savedQueryId={sq_id}"
+        return f"{SUPERSET_PUBLIC_ORIGIN}/sqllab/?savedQueryId={sq_id}"
     except (requests.RequestException, KeyError, ValueError):
         return None
 
@@ -664,9 +750,9 @@ def _resolve_steward_for_sql(sql: str) -> tuple[str, str]:
 
 
 FRAPPE_ROLE_EMAILS: dict[str, str] = {
+    "admin": "admin@eduoss.local",
     "provost_user": "provost_user@eduoss.local",
     "dean_eng_user": "dean_eng_user@eduoss.local",
-    "dean_arts_user": "dean_arts_user@eduoss.local",
     "ir_analyst_user": "ir_analyst@eduoss.local",
 }
 
@@ -681,7 +767,7 @@ def _submit_to_frappe(role: str, question: str, sql: str, superset_url: str | No
     ).raise_for_status()
     sup_line = f"\n\nSuperset SQL Lab Draft:\n{superset_url}" if superset_url else ""
     links = (
-        f"\nSuperset Certified Dashboard:\n{SUPERSET_PUBLIC_URL}/superset/dashboard/eduoss-executive-command-center/\n"
+        f"\nSuperset Certified Dashboard:\n{SUPERSET_PUBLIC_ORIGIN}/superset/dashboard/eduoss-executive-command-center/\n"
         f"OpenMetadata Governance Catalog:\n{OPENMETADATA_URL}/"
     )
     q_snip = (question or "Sandbox Query")[:48]
@@ -909,52 +995,58 @@ def render_portal_html(
             return f"https://{subdomain}.{base_domain}/"
         return subpath
 
-    consoles = [
-        ("EduAI Assistant", "Local Ollama Text-to-SQL gated by L1/L2 manifest & sqlglot AST", svc_href("/eduai/", "eduai"), "AI · L1/L2", False),
-        ("Apache Superset", "Institutionally Certified multi-tab dashboards, RLS & n < 10 suppression", svc_href("/superset/", "superset"), "BI · Certified", False),
-        ("Frappe Helpdesk", "4-Tier SLAs, EduOSS Hub, Triage Board Kanban & Agile PM Dashboard", svc_href("/helpdesk/", "helpdesk"), "ITSM · PM", False),
-        ("OpenMetadata", "Column lineage, Higher-Ed Business Glossary & L1–L4 × T1–T4 FERPA tags", svc_href("/governance/", "governance"), "Governance", False),
-        ("Data Cookbook", "Git-backed Zensical IR SQL Cookbook, Data Catalog & statutory SOPs", svc_href("/cookbook/", "cookbook"), "Docs · SOPs", False),
-        ("Dagster OSS", "Term-partitioned Medallion ELT, overnight schedule & quarantine sensors", svc_href("/dagster/", "dagster"), "ELT · Ops", False),
-        ("WhoDB Web SQL", "Browser analyst SQL & ER workbench over L1/L2 DuckDB & PgBouncer", svc_href("/sql/", "sql"), "SQL · Analyst", False),
-        ("Tabularis Web", "Browser DBM studio with SQL Notebooks, Visual EXPLAIN & DDL", svc_href("/dba/", "dba"), "DBM · --profile dba", True),
-        ("code-server IDE", "Optional browser VS Code workbench for dbt, SQLFluff, Ruff & Python", svc_href("/ide/", "ide"), "IDE · --profile ide", True),
+    all_consoles = [
+        ("EduAI Assistant", "Local Ollama Text-to-SQL gated by L1/L2 manifest & sqlglot AST", svc_href("/eduai/", "eduai"), "AI · L1/L2", {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"}),
+        ("Apache Superset", "Institutionally Certified multi-tab dashboards, RLS & n < 10 suppression", svc_href("/superset/", "superset"), "BI · Certified", {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"}),
+        (
+            "Frappe Helpdesk",
+            "4-Tier SLAs, EduOSS Hub & Kanban Triage Board"
+            if role in {"admin", "ir_analyst_user"}
+            else "Submit IR data requests & browse campus analytics Knowledge Base",
+            svc_href("/sso/frappe" if active_env in {"demo", "dev"} else "/helpdesk", "helpdesk"),
+            "ITSM · PM" if role in {"admin", "ir_analyst_user"} else "ITSM · Intake",
+            {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"},
+        ),
+        ("OpenMetadata", "Governance catalog, Business Glossary, Lineage & FERPA tags", svc_href("/sso/openmetadata" if active_env in {"demo", "dev"} else "/governance/", "governance"), "Governance", {"admin", "provost_user", "ir_analyst_user"}),
+        ("Data Cookbook", "Git-backed Zensical IR SQL Cookbook, Data Catalog & statutory SOPs", svc_href("/cookbook/", "cookbook"), "Docs · SOPs", {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"}),
+        ("Dagster OSS", "Medallion ELT & sensors (auto-authenticated via OIDC)", svc_href("/dagster/", "dagster"), "ELT · Ops", {"admin", "ir_analyst_user"}),
+        ("WhoDB Web SQL", "Select DuckDB BI profile or Postgres (ir_analyst_user / test_analyst_pw)", svc_href("/sql/", "sql"), "SQL · Analyst", {"admin", "ir_analyst_user"}),
+        (
+            "Tabularis Web",
+            "Full DBM studio — Postgres Direct (sis_admin), PgBouncer & Gold/Semantic DuckDB"
+            if role == "admin"
+            else "Limited read-only DBM — IR PgBouncer (NOBYPASSRLS) & Gold/Semantic DuckDB",
+            svc_href("/dba/", "dba"),
+            "DBM · Admin" if role == "admin" else "DBM · Read-Only",
+            {"admin", "ir_analyst_user"},
+        ),
+        ("VSCodium IDE", "Browser Code - OSS & Remote-SSH workbench for dbt, SQLFluff, Ruff & Python", svc_href("/ide/?folder=/home/eduoss/workspace", "ide"), "IDE · Code-OSS", {"admin", "ir_analyst_user"}),
     ]
 
-    cards_html = "\n".join(
-        f"""<a class="card{' card-opt' if is_opt else ''}" href="{html.escape(href)}">
+    card_items: list[str] = []
+    for title, desc, href, tag, allowed_roles in all_consoles:
+        if role in allowed_roles:
+            card_items.append(
+                f"""<a class="card" href="{html.escape(href)}">
           <div class="card-top">
             <span class="card-title">{html.escape(title)}</span>
-            <span class="badge{' badge-opt' if is_opt else ''}">{html.escape(tag)}</span>
+            <span class="badge">{html.escape(tag)}</span>
           </div>
           <p class="card-desc">{html.escape(desc)}</p>
         </a>"""
-        for title, desc, href, tag, is_opt in consoles
-    )
-
-    personas_section = ""
-    if active_env in {"demo", "dev"}:
-        personas = [
-            ("Provost / Executive", "provost_user@eduoss.local", "provost", "All colleges, Net Tuition & Aid (L2_Internal), Census & 6-Yr Graduation"),
-            ("Engineering Dean (RLS)", "dean_eng_user@eduoss.local", "deaneng", "Scoped via RLS to college_code = 'ENG'; Net Tuition & L4 restricted"),
-            ("Arts & Sciences Dean (RLS)", "dean_arts_user@eduoss.local", "deanarts", "Scoped via RLS to college_code = 'ARTS'; Net Tuition & L4 restricted"),
-            ("IR Analyst / Steward", "ir_analyst@eduoss.local", "eduoss_demo_2026", "All L1/L2 Gold marts, OpenMetadata DataSteward & Frappe Triage Board"),
-        ]
-        p_cards = "\n".join(
-            f"""<div class="persona-card">
-              <div class="persona-name">{html.escape(name)}</div>
-              <div class="persona-creds"><code>{html.escape(email)}</code><span>pw: <code>{html.escape(pw)}</code></span></div>
-              <div class="persona-scope">{html.escape(scope)}</div>
-            </div>"""
-            for name, email, pw, scope in personas
-        )
-        personas_section = f"""
-        <section class="section">
-          <div class="sec-kicker">Demo OIDC Personas &bull; --profile demo-auth</div>
-          <h2>Role-Scoped Evaluation Accounts</h2>
-          <p class="sub">Sign out and re-authenticate via embedded Dex OIDC to verify live Row-Level Security across roles.</p>
-          <div class="persona-grid">{p_cards}</div>
-        </section>"""
+            )
+        else:
+            req_label = "Admin / Analyst only" if "provost_user" not in allowed_roles else "Governance · Provost+"
+            card_items.append(
+                f"""<div class="card card-disabled" aria-disabled="true" title="{html.escape(req_label)}">
+          <div class="card-top">
+            <span class="card-title">{html.escape(title)}</span>
+            <span class="badge badge-disabled">{html.escape(req_label)}</span>
+          </div>
+          <p class="card-desc">{html.escape(desc)}</p>
+        </div>"""
+            )
+    cards_html = "\n".join(card_items)
 
     return f"""<!doctype html>
 <html lang="en">
@@ -964,33 +1056,39 @@ def render_portal_html(
   <title>edu-oss · Platform Portal</title>
   <style>
     :root {{
-      --bg: #ffffff;
-      --surface: #f8fafc;
-      --sidebar-bg: #fafafa;
-      --border: #e5e7eb;
-      --border-strong: #cbd5e1;
-      --ink: #0f172a;
-      --text: #1e293b;
-      --muted: #64748b;
-      --accent: #1d4ed8;
-      --accent-soft: #eff6ff;
-      --accent-border: #bfdbfe;
+      --bg: #fafafa;
+      --surface: #ffffff;
+      --surface-muted: rgba(255, 255, 255, 0.65);
+      --border: rgba(15, 23, 42, 0.08);
+      --border-strong: rgba(15, 23, 42, 0.14);
+      --ink: #111827;
+      --text: #1f2937;
+      --muted: #6b7280;
+      --accent: #2563eb;
+      --accent-soft: rgba(37, 99, 235, 0.06);
+      --accent-border: rgba(37, 99, 235, 0.16);
       --ok: #059669;
     }}
     * {{ box-sizing: border-box; }}
+    html, body {{ min-height: 100vh; }}
     body {{
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+      padding: clamp(2.5rem, 6.5vh, 4.75rem) 2rem 3.5rem;
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
       background: var(--bg);
       color: var(--text);
       line-height: 1.5;
       -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
     }}
-    .wrap {{ max-width: 1120px; margin: 0 auto; padding: 1.75rem 1.5rem 3rem; }}
+    .wrap {{ width: 100%; max-width: 1080px; margin: 0 auto; }}
     .masthead {{
-      padding-bottom: 1.15rem;
-      border-bottom: 1.5px solid var(--ink);
-      margin-bottom: 1.5rem;
+      padding-bottom: 1.45rem;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 1.65rem;
     }}
     .masthead-bar {{
       display: flex;
@@ -998,126 +1096,169 @@ def render_portal_html(
       align-items: center;
       flex-wrap: wrap;
       gap: 0.75rem;
-      padding-bottom: 0.55rem;
-      margin-bottom: 0.9rem;
+      padding-bottom: 0.85rem;
+      margin-bottom: 1.05rem;
       border-bottom: 1px solid var(--border);
-      font-family: "SF Mono", "Menlo", monospace;
-      font-size: 0.72rem;
+      font-family: "SF Mono", "Menlo", ui-monospace, monospace;
+      font-size: 0.7rem;
       letter-spacing: 0.06em;
       text-transform: uppercase;
     }}
-    .org-mark {{ font-weight: 700; color: var(--accent); }}
+    .org-mark {{ font-weight: 600; color: var(--accent); }}
     .status-dot {{
       display: inline-flex;
       align-items: center;
-      gap: 0.4rem;
+      gap: 0.42rem;
       color: var(--muted);
-      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
       text-transform: none;
       letter-spacing: 0;
       font-size: 0.78rem;
+      font-weight: 500;
     }}
-    .status-dot::before {{ content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }}
+    .status-dot::before {{
+      content: "";
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--ok);
+    }}
     .masthead-main {{
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
-      align-items: flex-end;
-      gap: 1rem;
+      align-items: center;
+      gap: 1.25rem;
     }}
-    h1 {{ margin: 0; font-size: 1.85rem; font-weight: 600; letter-spacing: -0.025em; color: var(--ink); line-height: 1.15; }}
-    .accent-dash {{ width: 28px; height: 2.5px; background: var(--accent); margin: 0.5rem 0; }}
-    .lead {{ margin: 0; color: var(--muted); font-size: 0.9rem; max-width: 600px; }}
-    .controls {{ display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }}
-    .pill {{
-      background: var(--surface);
+    .title-block {{ max-width: 580px; }}
+    h1 {{
+      margin: 0 0 0.45rem;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", sans-serif;
+      font-size: 1.9rem;
+      font-weight: 650;
+      letter-spacing: -0.028em;
+      color: var(--ink);
+      line-height: 1.12;
+    }}
+    .lead {{ margin: 0; color: var(--muted); font-size: 0.91rem; line-height: 1.48; }}
+    .controls {{ display: flex; flex-wrap: wrap; align-items: center; gap: 0.55rem; }}
+    .status-group {{
+      display: inline-flex;
+      align-items: center;
+      background: rgba(255, 255, 255, 0.85);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
       border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 0.32rem 0.65rem;
+      border-radius: 999px;
+      padding: 0.34rem 0.85rem;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
       font-size: 0.78rem;
       font-weight: 500;
       color: var(--ink);
+      gap: 0.7rem;
     }}
-    .pill strong {{ color: var(--muted); font-weight: 600; margin-right: 0.25rem; }}
+    .pill {{ display: inline-flex; align-items: center; gap: 0.32rem; }}
+    .pill strong {{ color: var(--muted); font-weight: 500; }}
+    .status-sep {{ width: 1px; height: 12px; background: var(--border-strong); }}
     .btn-out {{
       text-decoration: none;
-      background: #fff;
+      background: rgba(255, 255, 255, 0.92);
       color: var(--ink);
       border: 1px solid var(--border-strong);
-      border-radius: 8px;
-      padding: 0.32rem 0.75rem;
+      border-radius: 999px;
+      padding: 0.35rem 0.9rem;
       font-size: 0.78rem;
       font-weight: 500;
-      transition: background 0.15s, border-color 0.15s;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+      transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
     }}
-    .btn-out:hover {{ background: var(--surface); border-color: var(--ink); }}
-    .section {{ margin-top: 1.75rem; }}
+    .btn-out:hover {{
+      background: #ffffff;
+      border-color: rgba(15, 23, 42, 0.28);
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.07);
+      transform: translateY(-0.5px);
+    }}
+    .section {{ margin-top: 0; }}
+    .sec-head {{ margin-bottom: 1.1rem; }}
     .sec-kicker {{
-      font-family: "SF Mono", "Menlo", monospace;
-      font-size: 0.7rem;
-      font-weight: 700;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      color: var(--accent);
-      margin-bottom: 0.15rem;
-    }}
-    h2 {{ margin: 0 0 0.25rem; font-size: 1.15rem; font-weight: 600; letter-spacing: -0.015em; color: var(--ink); }}
-    .sub {{ margin: 0 0 1rem; color: var(--muted); font-size: 0.86rem; }}
-    .grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 0.75rem; }}
-    .card {{
-      display: block;
-      text-decoration: none;
-      color: inherit;
-      background: #fff;
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 0.95rem 1.05rem;
-      transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
-    }}
-    .card:hover {{
-      border-color: var(--border-strong);
-      background: var(--surface);
-      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
-    }}
-    .card-opt {{ border-style: dashed; background: var(--sidebar-bg); }}
-    .card-top {{ display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin-bottom: 0.35rem; }}
-    .card-title {{ font-weight: 600; font-size: 0.95rem; color: var(--ink); }}
-    .badge {{
-      font-family: "SF Mono", "Menlo", monospace;
+      font-family: "SF Mono", "Menlo", ui-monospace, monospace;
       font-size: 0.68rem;
       font-weight: 600;
-      padding: 0.14rem 0.48rem;
-      border-radius: 6px;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 0.2rem;
+    }}
+    h2 {{
+      margin: 0 0 0.25rem;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", sans-serif;
+      font-size: 1.18rem;
+      font-weight: 600;
+      letter-spacing: -0.018em;
+      color: var(--ink);
+    }}
+    .sub {{ margin: 0; color: var(--muted); font-size: 0.87rem; }}
+    .grid {{
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0.95rem;
+    }}
+    @media (max-width: 960px) {{
+      .grid {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
+    }}
+    @media (max-width: 640px) {{
+      body {{ padding: 1.75rem 1.15rem 2.5rem; }}
+      .grid {{ grid-template-columns: 1fr; }}
+    }}
+    .card {{
+      display: flex;
+      flex-direction: column;
+      min-height: 112px;
+      text-decoration: none;
+      color: inherit;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      padding: 1.15rem 1.25rem;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025);
+      transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+    }}
+    .card:hover {{
+      transform: translateY(-1px);
+      border-color: var(--border-strong);
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.05);
+    }}
+    .card:active {{ transform: translateY(0); }}
+    .card-disabled {{
+      opacity: 0.54;
+      filter: grayscale(0.75);
+      background: var(--surface-muted);
+      border-color: rgba(15, 23, 42, 0.06);
+      box-shadow: none;
+      cursor: not-allowed;
+      pointer-events: none;
+      user-select: none;
+    }}
+    .card-top {{ display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; margin-bottom: 0.45rem; }}
+    .card-title {{ font-weight: 600; font-size: 0.96rem; letter-spacing: -0.01em; color: var(--ink); }}
+    .badge {{
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", sans-serif;
+      font-size: 0.69rem;
+      font-weight: 600;
+      padding: 0.16rem 0.56rem;
+      border-radius: 999px;
       background: var(--accent-soft);
       border: 1px solid var(--accent-border);
       color: var(--accent);
       white-space: nowrap;
+      letter-spacing: 0.005em;
     }}
-    .badge-opt {{
-      background: #fff;
-      border-color: var(--border);
-      color: var(--muted);
+    .badge-disabled {{
+      background: rgba(15, 23, 42, 0.05);
+      border-color: rgba(15, 23, 42, 0.09);
+      color: #6b7280;
     }}
-    .card-desc {{ margin: 0; color: var(--muted); font-size: 0.83rem; line-height: 1.45; }}
-    .persona-grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(245px, 1fr)); gap: 0.75rem; }}
-    .persona-card {{
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 0.85rem 1rem;
-    }}
-    .persona-name {{ font-weight: 600; font-size: 0.88rem; color: var(--ink); margin-bottom: 0.25rem; }}
-    .persona-creds {{ display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; font-size: 0.77rem; color: var(--muted); margin-bottom: 0.4rem; }}
-    .persona-creds code {{
-      font-family: "SF Mono", "Menlo", monospace;
-      background: #fff;
-      border: 1px solid var(--border);
-      border-radius: 4px;
-      padding: 0.08rem 0.32rem;
-      color: var(--ink);
-      white-space: nowrap;
-    }}
-    .persona-scope {{ font-size: 0.8rem; color: var(--muted); line-height: 1.4; }}
+    .card-desc {{ margin: 0; color: var(--muted); font-size: 0.83rem; line-height: 1.46; }}
   </style>
 </head>
 <body>
@@ -1128,25 +1269,28 @@ def render_portal_html(
         <span class="status-dot">Zero-Trust OIDC Ingress &middot; L1/L2 BI Perimeter</span>
       </div>
       <div class="masthead-main">
-        <div>
+        <div class="title-block">
           <h1>edu-oss Platform Portal</h1>
-          <div class="accent-dash"></div>
           <p class="lead">Higher-Education Dual-Server Data Lakehouse, Governance, Certified BI, Statutory Reporting &amp; Local AI</p>
         </div>
         <div class="controls">
-          <span class="pill"><strong>Env</strong>{html.escape(active_env)}</span>
-          <span class="pill"><strong>Role</strong>{html.escape(role)}</span>
+          <div class="status-group">
+            <span class="pill"><strong>Env</strong>{html.escape(active_env)}</span>
+            <span class="status-sep" aria-hidden="true"></span>
+            <span class="pill"><strong>Role</strong>{html.escape(role)}</span>
+          </div>
           <a class="btn-out" href="/oauth2/sign_out">Sign out</a>
         </div>
       </div>
     </header>
     <section class="section">
-      <div class="sec-kicker">Unified Consoles</div>
-      <h2>Platform Services</h2>
-      <p class="sub">Single sign-on via Caddy + oauth2-proxy across analytics, governance, ELT, SQL, and service delivery.</p>
+      <div class="sec-head">
+        <div class="sec-kicker">Unified Consoles</div>
+        <h2>Platform Services</h2>
+        <p class="sub">Single sign-on via Caddy + oauth2-proxy across analytics, governance, ELT, SQL, and service delivery.</p>
+      </div>
       <div class="grid">{cards_html}</div>
     </section>
-    {personas_section}
   </div>
 </body>
 </html>
@@ -1194,6 +1338,82 @@ class AssistantHandler(BaseHTTPRequestHandler):
             self._send_bytes(b'{"status":"ok","service":"eduai"}\n', "application/json")
             return
         role = self._resolve_role()
+        if clean_path in {"/sso/frappe", "/sso/frappe/"}:
+            from urllib.parse import parse_qs, urlparse
+
+            active_env = os.getenv("EDUOSS_ENV", EDUOSS_ENV).strip().lower() or "dev"
+            qs = parse_qs(urlparse(self.path).query)
+            raw_rd = (qs.get("rd") or ["/helpdesk"])[0]
+            target_rd = raw_rd if (raw_rd.startswith(("/helpdesk", "/app")) and not raw_rd.startswith("//")) else "/helpdesk"
+            if active_env not in {"demo", "dev"}:
+                self.send_response(HTTPStatus.FOUND)
+                self.send_header("Location", "/login")
+                self.end_headers()
+                return
+            fr_creds = {
+                "admin": ("admin@eduoss.local", os.getenv("FRAPPE_PASSWORD", "admin")),
+                "ir_analyst_user": ("ir_analyst@eduoss.local", os.getenv("FRAPPE_DEMO_PASSWORD", "analyst")),
+                "provost_user": ("provost_user@eduoss.local", os.getenv("FRAPPE_PROVOST_PASSWORD", "provost")),
+                "dean_eng_user": ("dean_eng_user@eduoss.local", os.getenv("FRAPPE_DEAN_PASSWORD", "deaneng")),
+            }
+            usr, pwd = fr_creds.get(role, fr_creds["provost_user"])
+            set_cookies: list[str] = []
+            try:
+                fr_sess = requests.Session()
+                fr_res = fr_sess.post(f"{FRAPPE_URL}/api/method/login", data={"usr": usr, "pwd": pwd}, timeout=10)
+                if fr_res.ok:
+                    for c in fr_sess.cookies:
+                        set_cookies.append(f"{c.name}={c.value}; Path=/; SameSite=Lax")
+            except requests.RequestException:
+                pass
+            self.send_response(HTTPStatus.FOUND)
+            for sc in set_cookies:
+                self.send_header("Set-Cookie", sc)
+            self.send_header("Location", target_rd if set_cookies else "/login")
+            self.end_headers()
+            return
+        if clean_path in {"/sso/openmetadata", "/sso/openmetadata/"}:
+            import base64
+
+            active_env = os.getenv("EDUOSS_ENV", EDUOSS_ENV).strip().lower() or "dev"
+            if active_env not in {"demo", "dev"} or role not in {"admin", "ir_analyst_user", "provost_user"}:
+                self.send_response(HTTPStatus.FORBIDDEN if role == "dean_eng_user" else HTTPStatus.FOUND)
+                if role != "dean_eng_user":
+                    self.send_header("Location", "/my-data")
+                self.end_headers()
+                return
+            pw_b64 = base64.b64encode(b"admin").decode()
+            try:
+                om_res = requests.post(
+                    f"{OPENMETADATA_URL}/api/v1/users/login",
+                    json={"email": "admin@open-metadata.org", "password": pw_b64},
+                    timeout=10,
+                )
+                om_res.raise_for_status()
+                tokens = om_res.json()
+                state_json = json.dumps(
+                    {
+                        "state": {
+                            "oidcIdToken": str(tokens.get("accessToken", "")),
+                            "refreshTokenKey": str(tokens.get("refreshToken", "")),
+                        },
+                        "version": 0,
+                    }
+                )
+                bridge_html = (
+                    "<!doctype html><html><head><meta charset='utf-8'></head><body>"
+                    "<script>try{localStorage.setItem('om-session',"
+                    + json.dumps(state_json)
+                    + ");}catch(e){}window.location.replace('/my-data');</script>"
+                    "</body></html>"
+                )
+                self._send_bytes(bridge_html.encode("utf-8"), "text/html; charset=utf-8")
+                return
+            except requests.RequestException:
+                self.send_response(HTTPStatus.FOUND)
+                self.send_header("Location", "/signin")
+                self.end_headers()
+                return
         if clean_path in {"/portal", "/portal/"}:
             portal_mode = self.headers.get("X-Eduoss-Portal-Mode", "").strip().lower()
             portal_domain = self.headers.get("X-Eduoss-Domain", "").strip() or None
@@ -1232,7 +1452,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 mod["validate_role_scoped_sql"](sql, role=role)
                 superset_url = _create_superset_sandbox_query(role, question, sql)
                 ticket_id, steward = _submit_to_frappe(role, question, sql, superset_url=superset_url)
-                ticket_url = f"{FRAPPE_PUBLIC_URL}/helpdesk/tickets/{ticket_id}"
+                ticket_url = f"{FRAPPE_PUBLIC_ORIGIN}/helpdesk/tickets/{ticket_id}"
                 out = json.dumps(
                     {
                         "ticket_id": ticket_id,

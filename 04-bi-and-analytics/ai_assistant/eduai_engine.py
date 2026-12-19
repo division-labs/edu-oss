@@ -34,7 +34,7 @@ DEAN_SCOPED_MODELS = frozenset(
         "main_gold.mart_course_bottlenecks",
     }
 )
-KNOWN_AI_ROLES = frozenset({"provost_user", "dean_eng_user", "dean_arts_user", "ir_analyst_user"})
+KNOWN_AI_ROLES = frozenset({"admin", "provost_user", "dean_eng_user", "ir_analyst_user"})
 
 
 def load_sensitivity_catalog(
@@ -94,7 +94,7 @@ def get_allowed_tables_for_role(
     if role not in KNOWN_AI_ROLES:
         raise ValueError(f"Unknown RBAC role for AI assistant: {role}")
     catalog, _ = load_sensitivity_catalog(manifest_path=manifest_path, analytics_dir=analytics_dir)
-    if role in {"dean_eng_user", "dean_arts_user"}:
+    if role == "dean_eng_user":
         return {fq: tier for fq, tier in catalog.items() if fq in DEAN_SCOPED_MODELS}
     return catalog
 
@@ -225,8 +225,6 @@ def extract_role_scoped_metadata(
     rls_note = ""
     if role == "dean_eng_user":
         rls_note = "RLS Constraint: You only have access to college_code = 'ENG' / entry_college_code = 'ENG'."
-    elif role == "dean_arts_user":
-        rls_note = "RLS Constraint: You only have access to college_code = 'ARTS' / entry_college_code = 'ARTS'."
     return (
         f"Role: {role}\n{rls_note}\n\n"
         "Allowed Certified Tables (Level 1 Public / Level 2 Internal Aggregated ONLY):\n"
@@ -322,16 +320,15 @@ def _open_role_scoped_connection(role: str, duckdb_path: Path = BI_DUCKDB_PATH) 
     con.execute(f"ATTACH '{duckdb_path}' AS bi (READ_ONLY)")
     con.execute("CREATE SCHEMA IF NOT EXISTS main_semantic")
     con.execute("CREATE SCHEMA IF NOT EXISTS main_gold")
-    if role in {"dean_eng_user", "dean_arts_user"}:
-        college = "ENG" if role == "dean_eng_user" else "ARTS"
+    if role == "dean_eng_user":
         con.execute("CREATE VIEW main_semantic.sem_enrollment_kpis AS SELECT * FROM bi.main_semantic.sem_enrollment_kpis")
         con.execute(
             "CREATE VIEW main_gold.mart_ipeds_retention AS "
-            f"SELECT * FROM bi.main_gold.mart_ipeds_retention WHERE entry_college_code = '{college}'"
+            "SELECT * FROM bi.main_gold.mart_ipeds_retention WHERE entry_college_code = 'ENG'"
         )
         con.execute(
             "CREATE VIEW main_gold.mart_course_bottlenecks AS "
-            f"SELECT * FROM bi.main_gold.mart_course_bottlenecks WHERE college_code = '{college}'"
+            "SELECT * FROM bi.main_gold.mart_course_bottlenecks WHERE college_code = 'ENG'"
         )
     else:
         for fq in get_allowed_tables_for_role(role):
@@ -373,7 +370,7 @@ def _preflight_question_check(
     for name in sorted(blocked_names):
         if re.search(rf"\b{re.escape(name)}\b", q_low):
             raise ValueError(f"Request blocked by sensitivity pre-flight guardrail ({name}).")
-    if role in {"dean_eng_user", "dean_arts_user"} and re.search(r"\bmart_net_tuition_aid\b|\bnet_tuition\b", q_low):
+    if role == "dean_eng_user" and re.search(r"\bmart_net_tuition_aid\b|\bnet_tuition\b", q_low):
         raise ValueError(f"Role '{role}' is not authorized to query Finance/NTR datasets.")
 
 

@@ -255,7 +255,8 @@
     margin-bottom: 3px;
   }
 
-  li strong {
+  strong {
+    font-weight: 600;
     color: var(--ink);
   }
 
@@ -600,7 +601,7 @@
       <aside class="hero-specs">
         <div class="spec-row">
           <span class="spec-key">Scope</span>
-          <span class="spec-val">7-Phase Stack (v0.1.0 &rarr; v0.2.0)</span>
+          <span class="spec-val">7-Phase Stack (v0.1.0 &rarr; v0.3.0)</span>
         </div>
         <div class="spec-row">
           <span class="spec-key">Profile</span>
@@ -627,7 +628,7 @@
     universities function as &ldquo;loosely coupled systems&rdquo; in which academic and administrative units preserve
     local responsiveness at the cost of tight institution-wide coordination. Building on that framework, Trinidad
     et al. (2024) show how data-capable campus offices become &ldquo;effective subunits in ineffective
-    systems&rdquo; — tightly coupled to their own internal workflows while remaining loosely coupled to shared
+    systems,&rdquo; tightly coupled to their own internal workflows while remaining loosely coupled to shared
     institutional definitions.
   </p>
   <p>
@@ -643,9 +644,9 @@
     <p>
       Traditional campus reporting shops frequently execute heavy IPEDS and BI queries directly against live Student
       Information System (SIS) replicas, degrading registration performance while incurring steep vendor fees. This
-      blueprint establishes a practical dual-server architecture — isolating row-oriented OLTP writes from columnar
-      OLAP scans and immutable census snapshots — so lean campus data and IR teams spend less time reconciling conflicting
-      spreadsheets and more time advancing strategic enrollment and student-success analytics.
+      blueprint establishes a practical dual-server architecture that isolates row-oriented OLTP writes from columnar
+      OLAP scans and immutable census snapshots, letting lean campus data and IR teams spend less time reconciling
+      conflicting spreadsheets and more time advancing strategic enrollment and student-success analytics.
     </p>
   </div>
 
@@ -675,10 +676,11 @@
     Maintained on GitHub under <code>division-labs/edu-oss</code>, the repository organizes seven progressive
     milestones (<code>phase-1-oltp-olap</code> through <code>phase-7-executive-capstone</code>, first released as
     <code>v0.1.0</code>) into a reproducible &ldquo;University in a Box.&rdquo; The <code>v0.2.0</code> Production &amp;
-    Campus Migration Package (<code>ROADMAP.md</code>, <code>docs/MIGRATION-V0.2.md</code>) adds a unified Docker
-    runtime (<code>M0.2.1</code>), zero-trust OIDC/AST/IAM perimeter (<code>M0.2.2</code>), campus <code>dlt</code>
-    connectors &amp; dbt adapters (<code>M0.2.3</code>), backups, DR &amp; remote SQL/IDE ops (<code>M0.2.4</code>), and
-    shadow reconciliation &amp; cutover tooling (<code>M0.2.5</code>).
+    Campus Migration Package (<code>ROADMAP.md</code>, <code>docs/MIGRATION-V0.2.md</code>) adds unified Docker
+    orchestration, zero-trust OIDC/AST/IAM guards, campus <code>dlt</code> connectors, DR drills, and shadow
+    reconciliation; <code>v0.3.0</code> adds the turnkey EduOSS Platform Portal (<code>/</code>),
+    embedded Dex OIDC (<code>--profile demo-auth</code>), dual Tabularis isolation, optional VSCodium IDE
+    (<code>--profile ide</code>), multi-arch GHCR images, and <code>deploy/cloud-init.yaml</code> remote pilot boxes.
   </p>
 
   <div class="codeblock" style="margin: 7px 0 9px 0;">
@@ -690,9 +692,9 @@
       <span class="codeblock-lang">Repo Tree</span>
     </div>
     <pre style="padding: 8px 12px; line-height: 1.38;"><span class="tok-dir">edu-oss/</span>
-├── <span class="tok-file">README.md</span>, <span class="tok-file">ROADMAP.md</span>, <span class="tok-file">Makefile</span> &amp; <span class="tok-file">pyproject.toml</span> <span class="tok-cmt"># Summary, v0.2.0 roadmap, CLI, Python/SQL lint</span>
-├── <span class="tok-dir">deploy/</span> &amp; <span class="tok-dir">scripts/</span>                     <span class="tok-cmt"># Unified Prod Compose, Caddy OIDC, doctor, migrate</span>
-├── <span class="tok-dir">docs/</span>                                  <span class="tok-cmt"># QUICKSTART, WALKTHROUGH, MIGRATION-V0.2, Playbook</span>
+├── <span class="tok-file">README.md</span>, <span class="tok-file">ROADMAP.md</span>, <span class="tok-file">Makefile</span> &amp; <span class="tok-file">pyproject.toml</span> <span class="tok-cmt"># Summary, v0.1–v0.3 roadmap, CLI, Python/SQL lint</span>
+├── <span class="tok-dir">deploy/</span> &amp; <span class="tok-dir">scripts/</span>                     <span class="tok-cmt"># Unified Prod/Demo Compose, Caddy/Dex OIDC, cloud-init</span>
+├── <span class="tok-dir">docs/</span>                                  <span class="tok-cmt"># QUICKSTART, WALKTHROUGH, MIGRATION-V0.2, REMOTE-DEMO-VM, Playbook</span>
 ├── <span class="tok-dir">01-oltp-olap-and-dba/</span>                  <span class="tok-cmt"># Compose + PgBouncer, 3NF/CDC &amp; ODS DDL, RLS, ADR-001</span>
 ├── <span class="tok-dir">02-elt-and-orchestration/</span>              <span class="tok-cmt"># dlt router &amp; connectors, dbt adapters, Dagster OSS</span>
 ├── <span class="tok-dir">03-data-governance/</span>                    <span class="tok-cmt"># OpenMetadata, lineage, Glossary, L1-L4 x T1-T4 FERPA</span>
@@ -746,7 +748,7 @@
         <tr>
           <td><strong>BI &amp; Analytics</strong></td>
           <td>Tableau Server, Power BI Premium, Looker</td>
-          <td>Superset + Redis, <strong>EduAI</strong>, WhoDB &amp; Tabularis</td>
+          <td>Superset + Redis, EduAI, WhoDB &amp; Tabularis</td>
           <td>Generate semantic SQL metrics, small-cell suppression macros, and governed Text-to-SQL</td>
         </tr>
         <tr>
@@ -758,8 +760,14 @@
         <tr>
           <td><strong>Knowledge Base &amp; PM</strong></td>
           <td>Confluence, SharePoint, Jira Software, Smartsheet</td>
-          <td>Zensical Data Cookbook + Frappe Helpdesk KB, <code>EduOSS PM Dashboard</code>, GitHub Projects</td>
+          <td>Zensical Data Cookbook (<code>/cookbook/</code>) + Frappe KB, <code>EduOSS PM Dashboard</code>, GitHub Projects</td>
           <td>Convert SQL/dbt changes into updated IPEDS SOPs and summarize sprint bottlenecks</td>
+        </tr>
+        <tr>
+          <td><strong>Ingress, Portal &amp; Ops</strong></td>
+          <td>Okta / Entra WAF, Veeam / Commvault, VDI</td>
+          <td>Caddy + <code>oauth2-proxy</code> + Dex OIDC, Portal (<code>/</code>), VSCodium (<code>/ide/</code>), <code>docker-volume-backup</code></td>
+          <td>Generate OIDC/TLS hardening checks, compliance audit reports &amp; cutover runbooks</td>
         </tr>
       </tbody>
     </table>
@@ -787,22 +795,22 @@
 
   <h3>Phase 1 Reference Implementation: Dual-Server SIS Lakehouse &amp; Benchmarks</h3>
   <ol>
-    <li><strong>Build a Wide 3NF SIS Schema + Automatic Audit Columns (Server 1 — <code>sql/init_sis_oltp.sql</code>):</strong> Anchor the stack to a simulated ~18,000 Fall headcount regional/R2 public university (6 colleges, 45 departments, 85 majors). Model the 8 core SIS/curriculum/stack tables, 7 domain extension &amp; CDC ledger tables (admissions, completions, faculty, transfer credits, registration/application/aid event ledgers), and reference/crosswalk tables (<code>ref_*</code> &amp; <code>xw_*</code>) with automatic PostgreSQL + upstream provenance triggers (<code>created_at</code>, <code>created_by</code>, <code>updated_at</code>, <code>updated_by</code>, <code>source_system_code</code>, <code>source_user_id</code>) and <code>pgaudit</code>. These columns represent a baseline reference schema; institutional business needs will necessitate additional attributes:</li>
+    <li><strong>Wide 3NF SIS Schema &amp; Audit Columns</strong> (Server 1, <code>sql/init_sis_oltp.sql</code>): Anchor the stack to a simulated ~18,000 Fall headcount regional/R2 public university (6 colleges, 45 departments, 85 majors). Model the core SIS/curriculum/stack tables, domain extension &amp; CDC ledger tables (admissions, completions, faculty, transfer credits, registration/application/aid event ledgers), and reference/crosswalk tables (<code>ref_*</code> &amp; <code>xw_*</code>) with automatic PostgreSQL + upstream provenance triggers (<code>created_at</code>, <code>created_by</code>, <code>updated_at</code>, <code>updated_by</code>, <code>source_system_code</code>, <code>source_user_id</code>) and <code>pgaudit</code>. These columns represent a baseline reference schema; institutional business needs will necessitate additional attributes:</li>
   </ol>
 
   <div class="schema-grid">
     <div class="schema-card">
       <div class="schema-card-head">
-        <span class="schema-name">sis_person_identity (32 columns)</span>
+        <span class="schema-name">sis_person_identity</span>
         <span class="schema-pk">PK: person_id</span>
       </div>
       <div class="schema-cols">
-        Captures raw Two-Question federal race/ethnicity booleans (<code>is_hispanic_latino</code>, <code>is_race_aian</code>, <code>is_race_asian</code>, <code>is_race_black</code>, <code>is_race_nhpi</code>, <code>is_race_white</code>) — deriving <code>ipeds_race_ethnicity_code</code> in <code>sis_student_term_record_vw</code>/dbt — plus <code>university_id</code>, <code>ssn_hash</code>, <code>legal_first_name</code>, <code>legal_last_name</code>, <code>preferred_name</code>, <code>birth_date</code>, <code>sex_code</code>, <code>citizenship_code</code>, <code>visa_type</code>, <code>is_first_gen</code>, <code>veteran_status_code</code>, <code>has_ferpa_directory_opt_out</code>, <code>high_school_ceeb</code>, <code>hs_gpa</code>, <code>sat_composite</code>, <code>act_composite</code>, <code>merged_into_person_id</code>, <code>merged_at</code>, and audit columns.
+        Captures raw Two-Question federal race/ethnicity booleans (<code>is_hispanic_latino</code>, <code>is_race_aian</code>, <code>is_race_asian</code>, <code>is_race_black</code>, <code>is_race_nhpi</code>, <code>is_race_white</code>), deriving <code>ipeds_race_ethnicity_code</code> in <code>sis_student_term_record_vw</code>/dbt, plus <code>university_id</code>, <code>ssn_hash</code>, <code>legal_first_name</code>, <code>legal_last_name</code>, <code>preferred_name</code>, <code>birth_date</code>, <code>sex_code</code>, <code>citizenship_code</code>, <code>visa_type</code>, <code>is_first_gen</code>, <code>veteran_status_code</code>, <code>has_ferpa_directory_opt_out</code>, <code>high_school_ceeb</code>, <code>hs_gpa</code>, <code>sat_composite</code>, <code>act_composite</code>, <code>merged_into_person_id</code>, <code>merged_at</code>, and audit columns.
       </div>
     </div>
     <div class="schema-card">
       <div class="schema-card-head">
-        <span class="schema-name">sis_student_career (17 columns)</span>
+        <span class="schema-name">sis_student_career</span>
         <span class="schema-pk">PK: career_id</span>
       </div>
       <div class="schema-cols">
@@ -811,7 +819,7 @@
     </div>
     <div class="schema-card">
       <div class="schema-card-head">
-        <span class="schema-name">sis_student_term_record (28 columns)</span>
+        <span class="schema-name">sis_student_term_record</span>
         <span class="schema-pk">PK: (person_id, career_id, term_code)</span>
       </div>
       <div class="schema-cols">
@@ -820,7 +828,7 @@
     </div>
     <div class="schema-card">
       <div class="schema-card-head">
-        <span class="schema-name">sis_student_program_plan_stack (25 columns)</span>
+        <span class="schema-name">sis_student_program_plan_stack</span>
         <span class="schema-pk">PK: stack_id</span>
       </div>
       <div class="schema-cols">
@@ -829,7 +837,7 @@
     </div>
     <div class="schema-card">
       <div class="schema-card-head">
-        <span class="schema-name">sis_course_catalog &amp; sis_class_sections (25 / 27 columns)</span>
+        <span class="schema-name">sis_course_catalog &amp; sis_class_sections</span>
         <span class="schema-pk">PK: course_id | (term_code, crn)</span>
       </div>
       <div class="schema-cols">
@@ -838,7 +846,7 @@
     </div>
     <div class="schema-card">
       <div class="schema-card-head">
-        <span class="schema-name">sis_student_registrations (30 columns)</span>
+        <span class="schema-name">sis_student_registrations</span>
         <span class="schema-pk">PK: (person_id, career_id, term_code, crn)</span>
       </div>
       <div class="schema-cols">
@@ -847,7 +855,7 @@
     </div>
     <div class="schema-card">
       <div class="schema-card-head">
-        <span class="schema-name">sis_financial_aid_awards (30 columns)</span>
+        <span class="schema-name">sis_financial_aid_awards</span>
         <span class="schema-pk">PK: (person_id, aid_year, fund_code)</span>
       </div>
       <div class="schema-cols">
@@ -856,7 +864,7 @@
     </div>
     <div class="schema-card">
       <div class="schema-card-head">
-        <span class="schema-name">sis_admissions_applications (31 columns)</span>
+        <span class="schema-name">sis_admissions_applications</span>
         <span class="schema-pk">PK: (person_id, admit_term_code, app_seq)</span>
       </div>
       <div class="schema-cols">
@@ -865,7 +873,7 @@
     </div>
     <div class="schema-card">
       <div class="schema-card-head">
-        <span class="schema-name">sis_degree_completions (19 columns)</span>
+        <span class="schema-name">sis_degree_completions</span>
         <span class="schema-pk">PK: (person_id, career_id, award_term_code, degree_seq)</span>
       </div>
       <div class="schema-cols">
@@ -874,7 +882,7 @@
     </div>
     <div class="schema-card">
       <div class="schema-card-head">
-        <span class="schema-name">sis_faculty_appointments (16 columns)</span>
+        <span class="schema-name">sis_faculty_appointments</span>
         <span class="schema-pk">PK: (person_id, term_code)</span>
       </div>
       <div class="schema-cols">
@@ -883,7 +891,7 @@
     </div>
     <div class="schema-card">
       <div class="schema-card-head">
-        <span class="schema-name">sis_transfer_credits &amp; CDC / Aid Event Ledgers (18 / 12 / 9 / 16 columns)</span>
+        <span class="schema-name">sis_transfer_credits &amp; CDC / Aid Event Ledgers</span>
         <span class="schema-pk">PK: transfer_credit_id | (event_id, event_ts)</span>
       </div>
       <div class="schema-cols">
@@ -939,30 +947,30 @@
         </tr>
         <tr>
           <td><code>ref_aid_fund_codes</code> &amp; <code>ref_tuition_rates</code></td>
-          <td><code>FEDG-PELL-0001</code>, <code>INST-MRIT-0001</code> | <code>(UG, IN, *, 201880)</code></td>
+          <td><code>FEDG-PELL-0001</code>, <code>INST-MRIT-0001</code> | <code>(UG, IN, *, 20183)</code></td>
           <td>14-char fund hierarchy (<code>gl_fund_type_code</code>, <code>cost_center_code</code>) &amp; tuition rates for NTR</td>
         </tr>
       </tbody>
     </table>
   </div>
   <p>
-    <strong>Reference-Joined Views (<code>sql/init_sis_oltp.sql</code>):</strong> Standard <code>*_vw</code> views
-    — <code>sis_student_term_record_vw</code>, <code>sis_student_registrations_vw</code>, <code>sis_degree_completions_vw</code>,
-    <code>sis_financial_aid_awards_vw</code>, <code>sis_admissions_applications_vw</code>, and <code>sis_transfer_credits_vw</code> — join every 3NF SIS table
+    <strong>Reference-Joined Views</strong> (<code>sql/init_sis_oltp.sql</code>): Standard <code>*_vw</code> views
+    (<code>sis_student_term_record_vw</code>, <code>sis_student_registrations_vw</code>, <code>sis_degree_completions_vw</code>,
+    <code>sis_financial_aid_awards_vw</code>, <code>sis_admissions_applications_vw</code>, and <code>sis_transfer_credits_vw</code>) join every 3NF SIS table
     to <code>ref_*</code> and <code>xw_*</code> tables with zero gaps (live operational views; analytics query snapshot-pinned Gold marts).
   </p>
 
   <ol start="2">
-    <li><strong>Deterministic Scale &amp; Higher-Ed Anomalies (<code>scripts/load_synthetic_sis.py</code>):</strong> Scaffold a seeded (<code>seed=42</code>) Python <code>Faker</code> + <code>psycopg2</code> <code>COPY</code> loader supporting <code>--scale full</code> (120,593 persons including Common App surge, 12,000 sections, and 603,181 registrations across 16 terms / 8 years) and <code>--scale ci</code> (~1,000 students for fast PR CI). Inject 2% duplicate identities, 6% mid-year major changes, retroactive post-census withdrawals, missing residency codes, audit/repeat/incomplete/pass-fail grade modes, zero-credit paired labs, and dual-enrolled high schoolers.</li>
-    <li><strong>Columnar Export, Iceberg Hygiene &amp; Benchmarks (<code>benchmarks.md</code>):</strong> Export term-partitioned Parquet/Iceberg files to MinIO sorted by <code>(term_code, college_code)</code>, document Iceberg compaction/snapshot-expiration rules, and compare via <code>EXPLAIN (ANALYZE, BUFFERS)</code> + <code>pg_stat_statements</code>:
+    <li><strong>Deterministic Scale &amp; Anomalies</strong> (<code>scripts/load_synthetic_sis.py</code>): Scaffold a seeded (<code>seed=42</code>) Python <code>Faker</code> + <code>psycopg2</code> <code>COPY</code> loader supporting <code>--scale full</code> (120,593 persons including Common App surge, 12,000 sections, and 603,181 registrations across 16 terms / 8 years) and <code>--scale ci</code> (~1,000 students for fast PR CI). Inject 2% duplicate identities, 6% mid-year major changes, retroactive post-census withdrawals, missing residency codes, audit/repeat/incomplete/pass-fail grade modes, zero-credit paired labs, and dual-enrolled high schoolers.</li>
+    <li><strong>Columnar Export &amp; Benchmarks</strong> (<code>benchmarks.md</code>): Export term-partitioned Parquet/Iceberg files to MinIO sorted by <code>(term_code, college_code)</code>, document Iceberg compaction/snapshot-expiration rules, and compare via <code>EXPLAIN (ANALYZE, BUFFERS)</code> + <code>pg_stat_statements</code>:
       <ul>
-        <li><strong>Workload A (OLTP Registration Burst):</strong> 200 concurrent add/drop updates via PgBouncer achieving sub-10ms p95 latency with zero analytical lock contention.</li>
+        <li><strong>Workload A (OLTP Registration Burst):</strong> 200 concurrent add/drop updates via PgBouncer achieving sub-15ms p95 latency (13.65 ms observed) with zero analytical lock contention.</li>
         <li><strong>Workload B (OLAP Multi-Year Cohort Aggregation):</strong> 8-year disaggregated retention and DFW rate scan across 603,181 registrations comparing Server 1 (B-Tree) vs. Server 2 (columnar Parquet/DuckDB, 30.8&times; speedup &amp; 15.9&times; compression).</li>
       </ul>
     </li>
-    <li><strong>Enforce RBAC &amp; Row-Level Security (<code>sql/rls_policies.sql</code>, <code>sql/analyst_rbac_roles.sql</code> &amp; <code>tests/test_rls_isolation.py</code>):</strong> Create roles <code>role_ir_admin</code>, non-superuser <code>role_ir_analyst</code> (<code>NOBYPASSRLS</code> + curated <code>ir_analyst</code> schema), <code>role_dean_engineering</code>, <code>role_dean_arts</code>, and <code>role_finaid_analyst</code> behind PgBouncer <code>AUTH_QUERY</code>. Enable RLS restricting <code>role_dean_engineering</code> to <code>college_code = 'ENG'</code> while revoking all privileges on <code>sis_financial_aid_awards</code> from deans and general analysts. Prove zero cross-college leakage via <code>pytest</code>.</li>
-    <li><strong>Optional Postgres ODS Mirror &amp; Joint Custody (<code>sql/init_postgres_ods.sql</code>):</strong> When campuses enable <code>INGESTION_TARGET=postgres_ods</code> for vendor-outage continuity and PgBouncer RLS lookups, <code>central_it_dba</code> administers host, TLS, backups, <code>pgaudit</code>, and ERP standby connectivity while <code>role_ir_ods_owner</code> governs <code>raw_&lt;erp&gt;</code>, server-side <code>ods_audit.change_history</code> triggers (hardened with <code>SET search_path = ods_audit, pg_temp</code>), and <code>ods_conformed</code> views (<code>role_ods_reader</code>, <code>NOBYPASSRLS</code>).</li>
-    <li><strong>Draft ADR-001 (<code>ADR-001-Dual-Server-Lakehouse.md</code>):</strong> 2-page ADR comparing the AI-assisted OSS Dual-Server Lakehouse against an on-prem Banner ODS and managed Snowflake, including a FinOps &amp; operational readiness checklist.</li>
+    <li><strong>RBAC &amp; Row-Level Security</strong> (<code>sql/rls_policies.sql</code>, <code>sql/analyst_rbac_roles.sql</code> &amp; <code>tests/test_rls_isolation.py</code>): Create roles <code>role_ir_admin</code>, non-superuser <code>role_ir_analyst</code> (<code>NOBYPASSRLS</code> + curated <code>ir_analyst</code> schema), <code>role_dean_engineering</code>, and <code>role_finaid_analyst</code> behind PgBouncer <code>AUTH_QUERY</code>. Enable RLS restricting <code>role_dean_engineering</code> to <code>college_code = 'ENG'</code> while revoking all privileges on <code>sis_financial_aid_awards</code> from deans and general analysts. Prove zero cross-college leakage via <code>pytest</code>.</li>
+    <li><strong>Optional Postgres ODS Mirror</strong> (<code>sql/init_postgres_ods.sql</code>): When campuses enable <code>INGESTION_TARGET=postgres_ods</code> for vendor-outage continuity and PgBouncer RLS lookups, <code>central_it_dba</code> administers host, TLS, backups, <code>pgaudit</code>, and ERP standby connectivity while <code>role_ir_ods_owner</code> governs <code>raw_&lt;erp&gt;</code>, server-side <code>ods_audit.change_history</code> triggers (hardened with <code>SET search_path = ods_audit, pg_temp</code>), and <code>ods_conformed</code> views (<code>role_ods_reader</code>, <code>NOBYPASSRLS</code>).</li>
+    <li><strong>ADR-001</strong> (<code>ADR-001-Dual-Server-Lakehouse.md</code>): 2-page ADR comparing the AI-assisted OSS Dual-Server Lakehouse against an on-prem Banner ODS and managed Snowflake, including a FinOps &amp; operational readiness checklist.</li>
   </ol>
 
   <!-- SECTION 4: PHASE 2 -->
@@ -973,9 +981,9 @@
   <p>
     <strong>Why This Matters on Campus:</strong> Many IR teams still depend on undocumented stored procedures or manual
     CSV extracts that break silently whenever an upstream system alters a column or code table. Replacing them with
-    version-controlled, tested, term-partitioned pipelines — and using local AI assistants via Ollama (model-agnostic; defaulting to <code>gemma4:26b</code>)
-    to scaffold schema tests, SQL linting rules, and REST normalizers — enables a lean team to operate reliably rather
-    than reactively troubleshooting overnight batch failures.
+    version-controlled, tested, term-partitioned pipelines, and using local AI assistants via Ollama (model-agnostic; defaulting to <code>gemma4:26b</code>)
+    to scaffold schema tests, SQL linting rules, and REST normalizers, lets a lean team operate reliably rather
+    than firefighting overnight batch failures.
   </p>
 
   <h3>Core Technical Competencies &amp; Reference Guides</h3>
@@ -988,13 +996,13 @@
 
   <h3>Phase 2 Reference Implementation: Automated CDC/ELT, Census Snapshots &amp; CI/CD</h3>
   <ol>
-    <li><strong>Upstream <code>dlt</code> / CDC Ingestion Router &amp; Connectors (<code>ingestion/</code>):</strong> <code>SOURCE_MODE=synthetic|campus</code> routes via <code>ingestion/connectors/router.py</code> between (a) synthetic extractors (<code>dlt_sis_bronze.py</code>, <code>dlt_external_sources.py</code>) and (b) campus <code>sql_database</code> (<code>sql_sis.py</code>: Banner, PeopleSoft, Jenzabar), shared Ellucian Ethos EEDM REST (<code>ethos.py</code>: Banner &amp; Colleague), declarative <code>rest_api</code> (<code>rest_external.py</code>: Canvas v1/DAP, Slate Query, Workday RaaS / Populi CSV), and <code>filesystem</code> (<code>filesystem_external.py</code>: NSC ST3, PowerFAIDS/COD over local/MinIO/<code>sftp://</code>) with optional <code>[campus]</code> drivers in <code>pyproject.toml</code>. Connectors enforce <code>dlt</code> <code>schema_contract</code> (<code>data_type: freeze</code>), pre-dbt validation via <code>bronze_contract_gate.py</code>, <code>make init-campus</code> progressive Tier 1&ndash;3 seed onboarding, sequential pacing (<code>CAMPUS_SQL_WORKERS=1</code>), <code>EDUOSS_PEAK_BLACKOUT_WINDOWS</code> deferral, PK soft-delete reconciliation, and incremental <code>_ods_source_load_id</code> sync when <code>INGESTION_TARGET=postgres_ods</code>.</li>
-    <li><strong>Unified dbt Core Project, ERP Adapters &amp; Semantic Layer (<code>university_analytics/</code>):</strong>
+    <li><strong>Upstream <code>dlt</code>/CDC Router</strong> (<code>ingestion/</code>): <code>SOURCE_MODE=synthetic|campus</code> routes via <code>ingestion/connectors/router.py</code> between (a) synthetic extractors (<code>dlt_sis_bronze.py</code>, <code>dlt_external_sources.py</code>) and (b) campus <code>sql_database</code> (<code>sql_sis.py</code>: Banner, PeopleSoft, Jenzabar), shared Ellucian Ethos EEDM REST (<code>ethos.py</code>: Banner &amp; Colleague), declarative <code>rest_api</code> (<code>rest_external.py</code>: Canvas v1/DAP, Slate Query, Workday RaaS / Populi CSV), and <code>filesystem</code> (<code>filesystem_external.py</code>: NSC ST3, PowerFAIDS/COD over local/MinIO/<code>sftp://</code>) with optional <code>[campus]</code> drivers in <code>pyproject.toml</code>. Connectors enforce <code>dlt</code> <code>schema_contract</code> (<code>data_type: freeze</code>), pre-dbt validation via <code>bronze_contract_gate.py</code>, <code>make init-campus</code> progressive Tier 1&ndash;3 seed onboarding, sequential pacing (<code>CAMPUS_SQL_WORKERS=1</code>), <code>EDUOSS_PEAK_BLACKOUT_WINDOWS</code> deferral, PK soft-delete reconciliation, and incremental <code>_ods_source_load_id</code> sync when <code>INGESTION_TARGET=postgres_ods</code>.</li>
+    <li><strong>Unified dbt Core &amp; ERP Adapters</strong> (<code>university_analytics/</code>):
       <ul>
         <li><code>models/adapters/{banner,ethos,peoplesoft,jenzabar,csv}/</code> &amp; <code>macros/sis_source.sql</code>: Pure-SQL Anti-Corruption adapter views projecting vendor schemas (<code>SPRIDEN</code>/<code>SGBSTDN</code>/<code>SFRSTCR</code>, Ethos EEDM JSON, <code>PS_*</code>, <code>NAME_MASTER</code>, Workday/Populi CSV) into the baseline <code>raw_sis</code> interface when <code>SOURCE_MODE=campus</code> with zero downstream Gold rewrites.</li>
         <li><code>models/staging/</code>: 1-to-1 views cleaning types, deriving <code>ipeds_race_ethnicity_code</code> from raw multi-select booleans (<code>is_hispanic_latino</code>, <code>is_race_*</code>), and staging CRM/LMS/NSC feeds (<code>stg_sis__students.sql</code>, <code>stg_sis__enrollments.sql</code>, <code>stg_crm__prospects_apps.sql</code>, <code>stg_lms__activity.sql</code>, <code>stg_nsc__outcomes.sql</code>).</li>
         <li><code>models/intermediate/int_student_identity_resolved.sql</code>, <code>int_program_plan_stack_ranked.sql</code>, <code>int_cohort_entry.sql</code>, <code>int_student_test_superscores.sql</code> &amp; <code>int_student_fte_metrics.sql</code>: Links Slate/Common App IDs to <code>person_id</code>, resolves duplicate identities to <code>canonical_person_id</code>, ranks effective-dated (<code>effdt</code>, <code>effseq</code>) stacks, computes SAT/ACT superscores with official 2018 ACT/SAT concordance &amp; CDS C9 test-optional gating, and parameterizes IPEDS EF / E12 / CDS / Budget FTE via <code>seed_fte_rules</code>.</li>
-        <li><code>snapshots/snp_student_term_snapshots.sql</code> &amp; <code>snp_financial_aid_snapshots.sql</code>: Two-Layer Snapshot &amp; Restatement Architecture — Layer 1 freezes point-in-time inputs via SCD Type 2 effective dates (<code>dbt_valid_from</code>, <code>dbt_valid_to</code>) and effective-dated <code>ref_*</code>/<code>xw_*</code> tables; Layer 2 materializes immutable Gold partitions keyed by <code>(term_code, snapshot_type, snapshot_version)</code> with <code>is_official_filing</code>, <code>git_commit_sha</code>, and <code>invocation_id</code>. Routine post-EOT grade changes populate <code>amended_grade</code> without altering <code>'eot'</code> snapshots; <code>snapshot_version</code> increments only for formal restatements.</li>
+        <li><code>snapshots/snp_student_term_snapshots.sql</code> &amp; <code>snp_financial_aid_snapshots.sql</code>: Two-Layer Snapshot &amp; Restatement Architecture. Layer 1 freezes point-in-time inputs via SCD Type 2 effective dates (<code>dbt_valid_from</code>, <code>dbt_valid_to</code>) and effective-dated <code>ref_*</code>/<code>xw_*</code> tables; Layer 2 materializes immutable Gold partitions keyed by <code>(term_code, snapshot_type, snapshot_version)</code> with <code>is_official_filing</code>, <code>git_commit_sha</code>, and <code>invocation_id</code>. Routine post-EOT grade changes populate <code>amended_grade</code> without altering <code>'eot'</code> snapshots; <code>snapshot_version</code> increments only for formal restatements.</li>
         <li><code>models/intermediate/int_student_term_cohort.sql</code> &amp; <code>quarantine_*</code>: Computes 15/30/60/90 credit momentum, SCH/FTE bands, SAP 67%-pace / 2.0-GPA midterm early-warning flags, embedded-credential detection, and grading edge cases (<code>W</code>/<code>WF</code>, <code>I</code>, <code>P/NP</code>, repeats), while routing unmapped codes or orphan aid into <code>quarantine_*</code>.</li>
         <li><code>models/marts/</code> &amp; <code>models/semantic/</code>: Materializes certified Gold marts across Enrollment, Retention, Bottlenecks, Bursar-reconciled NTR, FTE Reconciliation, Faculty Workload / IPEDS HR, IPEDS Finance, Space Utilization, Housing/Auxiliary, Transfer Mobility, Registration Holds, CAE VSE Advancement, NACE Career Outcomes, Survey Frame/Responses, and CDS/IPEDS statutory views with enforced contracts and semantic guardrails (<code>snapshot_type = 'census'</code>, <code>headcount_by_student_campus</code> vs. <code>sch_by_class_campus</code>).</li>
       </ul>
@@ -1010,13 +1018,13 @@
       </span>
       <span class="codeblock-lang">SQL / dbt</span>
     </div>
-    <pre><span class="tok-fn">assert_credit_load_reasonable.sql</span>        <span class="tok-cmt">-- Flags students enrolled in &gt; 24 credit hours in a term</span>
-<span class="tok-fn">assert_no_orphan_aid.sql</span>                 <span class="tok-cmt">-- Flags disbursed financial aid with zero active enrollments</span>
-<span class="tok-fn">assert_no_aid_fanout.sql</span>                 <span class="tok-cmt">-- Guards aid_year -&gt; term_code joins against award duplication</span>
-<span class="tok-fn">assert_100pct_program_plan_crosswalk.sql</span> <span class="tok-cmt">-- Ensures all active program/plan stacks map to CIP &amp; award level</span>
-<span class="tok-fn">assert_completion_matches_stack.sql</span>      <span class="tok-cmt">-- Verifies completions link to COMP stack rows &amp; IPEDS major num</span>
-<span class="tok-fn">assert_census_control_reconciliation.sql</span> <span class="tok-cmt">-- Reconciles Bronze vs. Gold census control totals (&lt;= 3% dup tol.)</span>
-<span class="tok-fn">assert_census_headcount_variance.sql</span>     <span class="tok-cmt">-- Warns if term-over-term census headcount shifts &gt; 15%</span></pre>
+    <pre><span class="tok-fn">assert_credit_load_reasonable.sql</span>                 <span class="tok-cmt">-- Flags students enrolled in &gt; 24 credit hours in a term</span>
+<span class="tok-fn">assert_no_orphan_aid.sql</span>                          <span class="tok-cmt">-- Flags disbursed financial aid with zero active enrollments</span>
+<span class="tok-fn">assert_no_aid_fanout.sql</span>                          <span class="tok-cmt">-- Guards aid_year -&gt; term_code joins against award duplication</span>
+<span class="tok-fn">assert_100pct_program_plan_crosswalk_coverage.sql</span> <span class="tok-cmt">-- Ensures active program/plan stacks map to CIP &amp; award level</span>
+<span class="tok-fn">assert_completion_matches_stack_status.sql</span>        <span class="tok-cmt">-- Verifies completions link to COMP stack rows &amp; IPEDS major num</span>
+<span class="tok-fn">assert_census_control_reconciliation.sql</span>          <span class="tok-cmt">-- Reconciles Bronze vs. Gold census control totals (&lt;= 3% dup tol.)</span>
+<span class="tok-fn">assert_census_headcount_variance.sql</span>              <span class="tok-cmt">-- Warns if term-over-term census headcount shifts &gt; 15%</span></pre>
   </div>
 
   <ol start="4">
@@ -1045,13 +1053,13 @@
           <td><strong>Silver</strong><br/><span style="color:#64748b;font-size:10px;">Conformed &amp; SCD2</span></td>
           <td><code>main_silver_staging</code> (<code>view</code>), <code>main_silver</code>, <code>main_snapshots</code>, <code>main_quarantine</code>; <code>lakehouse-silver</code></td>
           <td>Type cleaning &amp; race derivation; <code>canonical_person_id</code> merge; <code>effdt</code>/<code>effseq</code> ranking; SCD2 freezes; exception queues.</td>
-          <td>Student-grain <code>L3_Confidential</code> / <code>L4_Restricted</code> (<code>T4_FERPA_Record</code>); <strong>blocked</strong> from BI &amp; EduAI.</td>
+          <td>Student-grain <code>L3_Confidential</code> / <code>L4_Restricted</code> (<code>T4_FERPA_Record</code>); blocked from BI &amp; EduAI.</td>
         </tr>
         <tr>
           <td><strong>Gold</strong><br/><span style="color:#64748b;font-size:10px;">Certified Serving</span></td>
           <td><code>main_gold</code> (<code>table</code>), <code>main_semantic</code> (<code>view</code>); <code>lakehouse-gold</code>; BI file <code>university_lakehouse_bi.duckdb</code></td>
           <td>Contract-enforced IR/Federal/CDS marts &amp; semantic views (<code>snapshot_type='census'</code>, campus parity, <code>n &lt; 10</code> masking).</td>
-          <td><code>L1_Public</code> / <code>L2_Internal</code> (<code>T1</code>/<code>T2</code>) feed Superset &amp; EduAI; ACTS &amp; IRB marts stay <code>L4_Restricted</code> (<code>T4_FERPA_Record</code>, <strong>blocked</strong>).</td>
+          <td><code>L1_Public</code> / <code>L2_Internal</code> (<code>T1</code>/<code>T2</code>) feed Superset &amp; EduAI; ACTS &amp; IRB marts stay <code>L4_Restricted</code> (<code>T4_FERPA_Record</code>, blocked).</td>
         </tr>
       </tbody>
     </table>
@@ -1063,25 +1071,25 @@
     <h2><span class="sec-num">05</span> Data Governance, Fragmented Systems &amp; FERPA Compliance</h2>
   </div>
   <p>
-    <strong>Why This Matters on Campus:</strong> Even a well-engineered ELT pipeline falls short when administrative
-    offices maintain independent definitions of institutional truth — producing the &ldquo;effective subunits in
-    ineffective systems&rdquo; fragmentation documented by Trinidad et al. (2024). Applying the integrated planning
-    principle of horizontal alignment (&ldquo;Alignment Up, Down, and Sideways&rdquo;; SCUP, 2024), taking stock
-    of cross-unit data silos and pairing OpenMetadata ownership and column lineage with governed glossary variants and
-    dual-axis Sensitivity &amp; FERPA classifications turns isolated unit conventions into transparent, campus-wide agreements (EDUCAUSE, 2023; AIR, 2016).
+    <strong>Why This Matters on Campus:</strong> Clean ELT pipelines still leave leadership with conflicting numbers when
+    campus offices maintain independent definitions of institutional truth, creating the &ldquo;effective subunits in
+    ineffective systems&rdquo; fragmentation documented by Trinidad et al. (2024). Applying horizontal alignment
+    (&ldquo;Alignment Up, Down, and Sideways&rdquo;; SCUP, 2024) across cross-unit silos, and pairing OpenMetadata
+    ownership and column lineage with governed glossary variants and dual-axis Sensitivity &amp; FERPA tags, turns
+    isolated unit conventions into transparent, campus-wide agreements (EDUCAUSE, 2023; AIR, 2016).
   </p>
 
   <h3>Phase 3 Reference Implementation: OpenMetadata Ownership, Glossary &amp; Dual-Axis Classification</h3>
   <ol>
-    <li><strong>Deploy OpenMetadata OSS &amp; Canonical Ownership (<code>--profile governance</code>):</strong> Run OpenMetadata locally via Docker Compose (automatic <code>openmetadata-migrate</code> pre-start) and ingest Server 1 Postgres OLTP, Bronze <code>raw_external</code> feeds, Phase 2 dbt artifacts (<code>manifest.json</code>, <code>catalog.json</code>, <code>run_results.json</code>), Superset charts/dashboards, governed queries, and external APIs. Following UT Austin IRUSP and OpenMetadata&rsquo;s native ownership model:
+    <li><strong>OpenMetadata &amp; Canonical Ownership</strong> (<code>--profile governance</code>): Run OpenMetadata locally via Docker Compose (automatic <code>openmetadata-migrate</code> pre-start) and ingest Server 1 Postgres OLTP, Bronze <code>raw_external</code> feeds, Phase 2 dbt artifacts (<code>manifest.json</code>, <code>catalog.json</code>, <code>run_results.json</code>), Superset charts/dashboards, governed queries, and external APIs. Following UT Austin IRUSP and OpenMetadata&rsquo;s native ownership model:
       <ul>
-        <li><strong>Data Owners (<code>owners</code> = 6 Domain Steward Teams):</strong> <code>University_Registrar</code>, <code>Financial_Aid_Director</code>, <code>IR_Director</code>, <code>Provost_Academic_Affairs</code>, <code>CFO_Budget</code>, and <code>CISO_Security</code> own all domains, data products, services, databases, schemas, tables, glossary terms, queries, charts, dashboards, and APIs.</li>
-        <li><strong>Operational Stewards (<code>reviewers</code> = User):</strong> <code>ir_analyst</code> (<code>DataSteward</code> role) reviews Business Glossary definitions, CI parity gates, and dbt Data Quality checks alongside functional owners.</li>
+        <li><strong>Data Owners</strong> (<code>owners</code> = 6 Domain Steward Teams): <code>University_Registrar</code>, <code>Financial_Aid_Director</code>, <code>IR_Director</code>, <code>Provost_Academic_Affairs</code>, <code>CFO_Budget</code>, and <code>CISO_Security</code> own all domains, data products, services, databases, schemas, tables, glossary terms, queries, charts, dashboards, and APIs.</li>
+        <li><strong>Operational Stewards</strong> (<code>reviewers</code> = User): <code>ir_analyst</code> (<code>DataSteward</code> role) reviews Business Glossary definitions, CI parity gates, and dbt Data Quality checks alongside functional owners.</li>
         <li><strong>Technical Custodians:</strong> Central IT &amp; Analytics Engineering implement owner-defined encryption, PostgreSQL RLS, <code>pgaudit</code>, OpenMetadata tag propagation, and Caddy OIDC controls.</li>
       </ul>
     </li>
-    <li><strong>Publish an Extensible Business Glossary + All-Gold/Semantic CI Parity Gate (<code>glossary/higher_ed_business_glossary.yaml</code>):</strong> Define explicit named variants (&ldquo;IPEDS Official Census Headcount&rdquo; vs. &ldquo;State Funding Headcount&rdquo;, <code>headcount_by_student_campus</code> vs. <code>sch_by_class_campus</code>, <code>amended_grade</code> vs. <code>final_grade</code>, <code>UNRESTRICTED_OP</code> vs. <code>RESTRICTED_ENDOW</code> aid), formulas, snapshot rules, dual-axis tags, and canonical Domain Owners across an extensible starter catalog (covering FTFT Cohort, Retention, 6-Year Graduation, Census Headcount, SCH, FTE, Dual-Enrolled High Schoolers, DFW Rate, NTR, Discount Rate, Pell/First-Gen, Equity Gap, Small-Cell Suppression, Calendar Spine, Admissions Funnel/Yield, IPEDS Race Rollup, ACTS Cohort, Survey Eligibility/Cooldown, and Snapshot Restatement), gated by CI parity across all Gold (<code>ir</code>, <code>federal</code>, <code>cds</code>) and <code>semantic</code> models.</li>
-    <li><strong>Dual-Axis Classification: Operational Sensitivity (<code>L1</code>–<code>L4</code>) vs. Statutory FERPA Status (<code>T1</code>–<code>T4</code>) (<code>glossary/ferpa_classification_tags.yaml</code>):</strong> Grounded in U.S. Dept. of Education SPPO / NCES PTAC guidance (2012, 2015), NIST IR 8496 (IPD), UC BFB IS-3 (P1–P4), Penn State AD95, and UT Austin IRUSP Standard 9, <code>edu-oss</code> separates statute-agnostic <strong>operational sensitivity</strong> (security controls &amp; BI/AI perimeter) from <strong>statutory FERPA status</strong> (34 CFR Part 99). Because FERPA itself defines legal disclosure statuses rather than numbered security tiers, <code>T1</code>–<code>T4</code> serve as ordinal OpenMetadata sorting prefixes over those four statutory categories — independent of <code>L1</code>–<code>L4</code> (for example, <code>mart_net_tuition_aid</code> is <code>L2_Internal &times; T1_Non_FERPA</code> while <code>mart_ipeds_retention</code> is <code>L2_Internal &times; T2_Deidentified_Suppressed</code>):</li>
+    <li><strong>Extensible Business Glossary &amp; CI Parity</strong> (<code>glossary/higher_ed_business_glossary.yaml</code>): Define explicit named variants (&ldquo;IPEDS Official Census Headcount&rdquo; vs. &ldquo;State Funding Headcount&rdquo;, <code>headcount_by_student_campus</code> vs. <code>sch_by_class_campus</code>, <code>amended_grade</code> vs. <code>final_grade</code>, <code>UNRESTRICTED_OP</code> vs. <code>RESTRICTED_ENDOW</code> aid), formulas, snapshot rules, dual-axis tags, and canonical Domain Owners across an extensible starter catalog (covering FTFT Cohort, Retention, 6-Year Graduation, Census Headcount, SCH, FTE, Dual-Enrolled High Schoolers, DFW Rate, NTR, Discount Rate, Pell/First-Gen, Equity Gap, Small-Cell Suppression, Calendar Spine, Admissions Funnel/Yield, IPEDS Race Rollup, ACTS Cohort, Survey Eligibility/Cooldown, and Snapshot Restatement), gated by CI parity across all Gold (<code>ir</code>, <code>federal</code>, <code>cds</code>) and <code>semantic</code> models.</li>
+    <li><strong>Dual-Axis Classification</strong> (<code>glossary/ferpa_classification_tags.yaml</code>): Grounded in U.S. Dept. of Education SPPO / NCES PTAC guidance (2012, 2015), NIST IR 8496 (IPD), UC BFB IS-3 (P1–P4), Penn State AD95, and UT Austin IRUSP Standard 9, <code>edu-oss</code> separates statute-agnostic operational sensitivity (security controls &amp; BI/AI perimeter) from statutory FERPA status (34 CFR Part 99). Because FERPA itself defines legal disclosure statuses rather than numbered security tiers, <code>T1</code>–<code>T4</code> serve as ordinal OpenMetadata sorting prefixes over those four statutory categories, independent of <code>L1</code>–<code>L4</code> (for example, <code>mart_net_tuition_aid</code> is <code>L2_Internal &times; T1_Non_FERPA</code> while <code>mart_ipeds_retention</code> is <code>L2_Internal &times; T2_Deidentified_Suppressed</code>):</li>
   </ol>
 
   <div class="table-wrap">
@@ -1097,12 +1105,12 @@
         <tr>
           <td><span class="badge b-red">L4 · Restricted</span><br/><code style="font-size:6.8pt;">L4_Restricted</code></td>
           <td>SSNs/hashes, GLBA/Title IV aid (<code>sis_financial_aid_*</code>, <code>quarantine_orphan_aid</code>), HIPAA PHI, student-level ACTS &amp; IRB survey frames (<code>mart_acts_cohort_extract</code>, <code>fct_survey_*</code>)</td>
-          <td>Strictest isolation &amp; role grants; <strong>never</strong> exposed to Superset BI or EduAI.</td>
+          <td>Strictest isolation &amp; role grants; never exposed to Superset BI or EduAI.</td>
         </tr>
         <tr>
           <td><span class="badge b-amber">L3 · Confidential</span><br/><code style="font-size:6.8pt;">L3_Confidential</code></td>
           <td>Individual non-public records without L4 secrets (<code>sis_student_*</code>, <code>raw_external.*</code>, Silver <code>main_silver*</code>/<code>snapshots</code>, <code>quarantine_unmapped_programs</code>) &amp; opted-out directory rows</td>
-          <td>Legitimate educational interest + PostgreSQL RLS; <strong>blocked</strong> from self-service BI &amp; EduAI.</td>
+          <td>Legitimate educational interest + PostgreSQL RLS; blocked from self-service BI &amp; EduAI.</td>
         </tr>
         <tr>
           <td><span class="badge b-blue">L2 · Internal</span><br/><code style="font-size:6.8pt;">L2_Internal</code></td>
@@ -1136,7 +1144,7 @@
         <tr>
           <td><span class="badge b-amber">T3 · Directory Info</span><br/><code style="font-size:6.8pt;">T3_Directory_Info</code></td>
           <td>34 CFR &sect; 99.37</td>
-          <td>Directory-eligible student attributes (tagged at column level on <code>sis_person_identity</code> &amp; <code>stg_sis__students</code>) releasable <strong>only</strong> when <code>has_ferpa_directory_opt_out = false</code>; opt-out reverts to <code>T4_FERPA_Record</code> &amp; escalates Sensitivity to <code>L3_Confidential</code>.</td>
+          <td>Directory-eligible student attributes (tagged at column level on <code>sis_person_identity</code> &amp; <code>stg_sis__students</code>) releasable only when <code>has_ferpa_directory_opt_out = false</code>; opt-out reverts to <code>T4_FERPA_Record</code> &amp; escalates Sensitivity to <code>L3_Confidential</code>.</td>
         </tr>
         <tr>
           <td><span class="badge b-blue">T2 · De-Identified</span><br/><code style="font-size:6.8pt;">T2_Deidentified_Suppressed</code></td>
@@ -1162,8 +1170,8 @@
     <h2><span class="sec-num">06</span> BI Architecture, Self-Service &amp; AI Enablement</h2>
   </div>
   <p>
-    <strong>Why This Matters on Campus:</strong> Unchecked self-service BI leads to &ldquo;dashboard sprawl&rdquo; — dozens
-    of departmental workbooks applying slightly different filter logic that obscure institutional trends. Establishing
+    <strong>Why This Matters on Campus:</strong> Unchecked self-service BI leads to &ldquo;dashboard sprawl,&rdquo; with dozens
+    of departmental workbooks applying slightly different filter logic that obscures institutional trends. Establishing
     a 3-tier certification ladder (<code>Sandbox</code> &rarr; <code>Department Verified</code> &rarr; <code>Institutionally
     Certified</code>), SQL-enforced small-cell suppression, and a concise Data Literacy Guide builds leadership
     confidence while confining conversational Text-to-SQL strictly to certified Gold views (EDUCAUSE, 2024).
@@ -1171,17 +1179,17 @@
 
   <h3>Phase 4 Reference Implementation: Certified Institutional Analytics &amp; Local EduAI</h3>
   <ol>
-    <li><strong>Deploy Apache Superset + Redis Warming, Queued EduAI, WhoDB &amp; Tabularis Web DBM:</strong> Connect Superset (via the <code>L1_Public</code>/<code>L2_Internal</code>-filtered <code>university_lakehouse_bi.duckdb</code> snapshot) and the local <strong>EduAI</strong> assistant (<code>:8502</code>, bounded FIFO worker queue + async polling over local Ollama) exclusively to certified Gold/Semantic tables (mandatory <code>snapshot_type = 'census'</code> and dynamic <code>manifest.json</code> sensitivity parity). EduAI enforces single-statement read-only SQL via <code>sqlglot</code> AST validation, executes in an in-memory role-scoped DuckDB sandbox, logs every query to <code>ai_query_audit.jsonl</code>, and supports one-click <strong>Submit for verification</strong> escalation into Frappe Helpdesk. Alongside BI/AI, deploy browser-based <strong>WhoDB</strong> (<code>/sql/</code>, Apache-2.0) for analyst SQL/ER exploration and <strong>Tabularis Web</strong> (<code>/dba/</code>, Apache-2.0) for DBM notebooks &amp; Visual <code>EXPLAIN</code> over PgBouncer RBAC and <code>L1</code>/<code>L2</code> BI DuckDB.</li>
-    <li><strong>Build the Certified Institutional Dashboard (<code>edu-oss Institutional Analytics (Certified)</code>):</strong>
+    <li><strong>Superset, EduAI, WhoDB &amp; Tabularis Web:</strong> Connect Superset (via the <code>L1_Public</code>/<code>L2_Internal</code>-filtered <code>university_lakehouse_bi.duckdb</code> snapshot) and the local EduAI assistant (<code>/eduai/</code> or <code>:8502</code>, bounded FIFO worker queue + async polling over local Ollama) exclusively to certified Gold/Semantic tables (mandatory <code>snapshot_type = 'census'</code> and dynamic <code>manifest.json</code> sensitivity parity). EduAI enforces single-statement read-only SQL via <code>sqlglot</code> AST validation, executes in an in-memory role-scoped DuckDB sandbox, logs every query to <code>ai_query_audit.jsonl</code>, and supports one-click Submit for verification escalation into Frappe Helpdesk. Alongside BI/AI, deploy browser-based WhoDB (<code>/sql/</code>, Apache-2.0) for analyst SQL/ER exploration and isolated Tabularis Web instances (<code>/dba/</code>, Apache-2.0: full DBM for <code>Admin</code> vs. <code>managed-only</code> IR PgBouncer <code>NOBYPASSRLS</code> + BI DuckDB for <code>Analyst</code>), plus optional VSCodium Web IDE (<code>--profile ide</code>, <code>/ide/</code>).</li>
+    <li><strong>Certified Institutional Dashboard</strong> (<code>edu-oss Institutional Analytics (Certified)</code>):
       <ul>
         <li><strong>Tab 1 (Enrollment &amp; Census):</strong> KPI cards (Headcount, Instructional SCH, Gross Tuition), campus-disaggregated trendlines, and <code>headcount_by_student_campus</code> vs. <code>sch_by_class_campus</code> parity.</li>
-        <li><strong>Tab 2 (Retention &amp; Equity Gaps):</strong> Disaggregated retention comparing overall vs. Pell/First-Gen cohorts — surfacing cohort <code>n</code> denominators, distinguishing <code>Suppressed (n &lt; 10)</code> from <code>0</code>, and applying complementary suppression via <code>macros/ferpa_suppression.sql</code>.</li>
+        <li><strong>Tab 2 (Retention &amp; Equity Gaps):</strong> Disaggregated retention comparing overall vs. Pell/First-Gen cohorts, surfacing cohort <code>n</code> denominators, distinguishing <code>Suppressed (n &lt; 10)</code> from <code>0</code>, and applying complementary suppression via <code>macros/ferpa_suppression.sql</code>.</li>
         <li><strong>Tab 3 (Course Bottlenecks &amp; DFW):</strong> Gateway &amp; developmental subject DFW rate analysis pinpointing high-impact courses needing tutoring or redesign.</li>
         <li><strong>Tab 4 (Net Tuition &amp; Aid) &amp; Tab 5 (Admissions &amp; 6-Yr Grad):</strong> Net Tuition Revenue &amp; discount rate by academic year, campus tuition share, CDS Section C admissions funnel, and IPEDS 150% 6-year graduation rate.</li>
       </ul>
     </li>
-    <li><strong>Visualization &amp; Accessibility Standards:</strong> Target ADA Title II / WCAG 2.1 AA accessibility via colorblind-safe palettes (Okabe-Ito / Viridis), direct text/data labels, descriptive chart captions, and keyboard-navigable filters — noting that dense multi-dimensional visuals cannot always satisfy every guideline natively, so governed accessible summary tables and CSV exports accompany each tab.</li>
-    <li><strong>Verify RBAC, RLS &amp; Lifecycle Governance:</strong> Test <code>provost_user</code> vs. <code>dean_eng_user</code> (<code>college_code = 'ENG'</code>), institute a 90-day stale Sandbox audit, export dashboard JSON/screenshots, and publish the 1-page <code>Campus-Data-Literacy-Guide.md</code>.</li>
+    <li><strong>Visualization &amp; Accessibility Standards:</strong> Target ADA Title II / WCAG 2.1 AA accessibility via colorblind-safe palettes (Okabe-Ito / Viridis), direct text/data labels, descriptive chart captions, and keyboard-navigable filters. Because dense multi-dimensional visuals cannot always satisfy every guideline natively, governed accessible summary tables and CSV exports accompany each tab.</li>
+    <li><strong>Verify RBAC, RLS &amp; Lifecycle Governance:</strong> Test <code>EduOSS_Provost</code> (<code>provost_user</code>), <code>EduOSS_IR_Analyst</code> (<code>ir_analyst</code>), and <code>EduOSS_Dean_ENG</code> (<code>dean_eng_user</code>, <code>college_code = 'ENG'</code>), institute a 90-day stale Sandbox audit, export dashboard JSON/screenshots, and publish the 1-page <code>Campus-Data-Literacy-Guide.md</code>.</li>
   </ol>
 
   <!-- SECTION 7: PHASE 5 -->
@@ -1245,7 +1253,7 @@
   <h3>Phase 5 Reference Implementation: Campus Data Service Desk &amp; Operating System</h3>
   <ol>
     <li><strong>Ticketing &amp; Intake Triage (Frappe Helpdesk, Self-Hosted):</strong> Deploy Frappe Helpdesk inside the campus perimeter (dual Agent/Requester portals, email-to-ticket, native SLAs, auto-assignment, and built-in KB deflection) with commit schemas in <code>ticketing/</code> for all five Ticket Types: (a) &ldquo;Ad-Hoc Data Request&rdquo; (Business Question, Audience, External Release Flag, FERPA Steward Approval, Hard Deadline), (b) &ldquo;Dashboard Access or Bug&rdquo;, (c) &ldquo;External Institutional Survey&rdquo;, (d) &ldquo;Campus Human-Subjects Survey&rdquo; (IRB + 30-day cooldown), and (e) &ldquo;Strategic Project Proposal&rdquo;.</li>
-    <li><strong>Knowledge Base &amp; Git-Backed SOPs (<code>kb-sops/</code> &rarr; Zensical + Frappe KB):</strong> Author production-ready SOPs (<code>SOP-01-IPEDS-Fall-Enrollment.md</code>, <code>Policy-Data-Request-Prioritization.md</code>, <code>Onboarding-New-Analytics-Engineer.md</code>, and <code>FAQ-Census-vs-Live-Data.md</code>), publish the IR Data Cookbook via <strong>Zensical</strong> (<code>:3080</code>), and cross-link campus deflection guides in Frappe Helpdesk.</li>
+    <li><strong>Knowledge Base &amp; SOPs</strong> (<code>kb-sops/</code> &rarr; Zensical + Frappe KB): Author production-ready SOPs (<code>SOP-01-IPEDS-Fall-Enrollment.md</code>, <code>Policy-Data-Request-Prioritization.md</code>, <code>Onboarding-New-Analytics-Engineer.md</code>, and <code>FAQ-Census-vs-Live-Data.md</code>), publish the IR Data Cookbook via Zensical (<code>/cookbook/</code> or <code>:3080</code>), and cross-link campus deflection guides in Frappe Helpdesk.</li>
     <li><strong>Scrumban &amp; 12-Week Roadmap (<code>EduOSS Triage Board</code>, <code>EduOSS PM Dashboard</code> &amp; GitHub Projects):</strong> Configure a 5-stage Kanban board (<code>Open</code> &rarr; <code>In Progress [WIP Limit: 2/analyst]</code> &rarr; <code>On Hold</code> &rarr; <code>QA</code> &rarr; <code>Closed</code>) in Frappe Helpdesk alongside a 12-week Slate Admissions CRM Migration roadmap (4 Epics, 16 stories, IT Security &amp; Admissions Ops dependencies).</li>
   </ol>
 
@@ -1257,25 +1265,24 @@
   <p>
     <strong>Why This Matters on Campus:</strong> Institutional Research carries direct statutory and financial
     accountability across IPEDS, ACTS, State SLDS unit-records, Common Data Set filings, and accreditation evidence.
-    Moving beyond standalone strategic plans that &ldquo;sit on the shelf,&rdquo; Integrated Planning serves as the
-    connective tissue that aligns internal units (&ldquo;up, down, and sideways&rdquo;), links assessment to resource
-    allocation and operating budget cycles, and pairs governance with external STEEP environmental scanning
-    (Hinton, 2022; SCUP, 2024) — keeping institutional decisions aligned with legislative calendars and shifting
-    federal/state mandates.
+    Instead of letting strategic plans sit disconnected from daily operations, Integrated Planning connects internal
+    units (&ldquo;up, down, and sideways&rdquo;), ties assessment to resource allocation and budget cycles, and pairs
+    governance with external STEEP environmental scanning (Hinton, 2022; SCUP, 2024) to keep institutional decisions
+    aligned with legislative calendars and shifting federal/state mandates.
   </p>
 
   <h3>Core Higher-Ed Reporting &amp; Integrated Planning Competencies</h3>
   <ul>
-    <li><strong>Federal Reporting (IPEDS &amp; ACTS):</strong> Fall, Winter, and Spring IPEDS collections plus the two-stage Admissions and Consumer Transparency Supplement (ACTS) workflow — 6-year student-level cohorts validated locally with the NCES ACTS Aggregator Tool before DCS upload and General Counsel privacy review (NCES, 2026).</li>
+    <li><strong>Federal Reporting (IPEDS &amp; ACTS):</strong> Fall, Winter, and Spring IPEDS collections plus the two-stage Admissions and Consumer Transparency Supplement (ACTS) workflow, using 6-year student-level cohorts validated locally with the NCES ACTS Aggregator Tool before DCS upload and General Counsel privacy review (NCES, 2026).</li>
     <li><strong>State &amp; System Reporting (SLDS &amp; Performance-Based Funding):</strong> Term-by-term student, course, and faculty unit-record flat files (e.g., THECB, BOG, NYSED, Ohio HEI), 6-digit CIP/residency crosswalks, pre-submission edit checks, and PBF formulas (STEM/healthcare completions, Pell/first-gen bonuses, excess-credit penalties, 30/60/90 momentum, UI wage linkages).</li>
     <li><strong>NSC &amp; Consortia Benchmarking:</strong> Monthly NSC EnrollmentVerify/DegreeVerify, NSC StudentTracker transfer/placement analytics, automated Common Data Set (CDS), CUPA-HR, Delaware Cost Study, and NCAA APR/GSR.</li>
-    <li><strong>Dual-Track Survey Governance, Program Review &amp; Legal Compliance:</strong> Governing (a) annual External Institutional Surveys (CDS, rankings, consortia &mdash; Steward sign-off &amp; canonical <code>snapshot_version</code> provenance) and (b) Campus Surveys (NSSE, climate, NACE First-Destination) via <code>ref_survey_instruments</code>, <code>fct_survey_frame</code> &amp; <code>fct_survey_responses</code> (cooldowns, IRB, AAPOR dispositions &amp; weighting), plus Program Review (CIP &rarr; SOC FVT) and FOIA/DUAs.</li>
+    <li><strong>Dual-Track Survey Governance, Program Review &amp; Legal Compliance:</strong> Governing (a) annual External Institutional Surveys (CDS, rankings, consortia, with Steward sign-off and canonical <code>snapshot_version</code> provenance) and (b) Campus Surveys (NSSE, climate, NACE First-Destination) via <code>ref_survey_instruments</code>, <code>fct_survey_frame</code> &amp; <code>fct_survey_responses</code> (cooldowns, IRB, AAPOR dispositions &amp; weighting), plus Program Review (CIP &rarr; SOC FVT) and FOIA/DUAs.</li>
     <li><strong>Accreditation (&ldquo;Evidence-as-Code&rdquo;), Strategic &amp; Integrated Planning:</strong> Tagging dbt models with accreditation/IP metadata to auto-update the Evidence Repository (HLC, SACSCOC, MSCHE, ABET, AACSB, CCNE), tracking President&rsquo;s Office &amp; Board Strategic Plan KPIs (both accreditation-driven and institutional goals like affordability &amp; workforce impact), and operationalizing &ldquo;Plan &rarr; Resource &rarr; Do &rarr; Assess &rarr; Adjust&rdquo; (SCUP, 2024).</li>
   </ul>
 
   <h3>Phase 6 Reference Implementation: Compliance Automation, Accreditation &amp; Integrated Planning</h3>
   <ol>
-    <li><strong>Automated IPEDS, ACTS &amp; National Reporting Marts (<code>university_analytics/models/marts/federal/</code> &amp; <code>exports/export_reporting_packages.py</code>):</strong>
+    <li><strong>Automated IPEDS, ACTS &amp; National Reporting Marts</strong> (<code>university_analytics/models/marts/federal/</code> &amp; <code>exports/export_reporting_packages.py</code>):
       <ul>
         <li>Complete IPEDS survey suite (<code>IC</code>, <code>ADM</code>, <code>C</code>, <code>E12</code>, <code>EF</code> Parts A&ndash;G, <code>GR</code>/<code>GR200</code>/<code>OM</code>, <code>SFA</code>, <code>HR</code>, <code>F</code>) + unified DCS batch upload (<code>mart_ipeds_dcs_key_value_upload.sql</code>), 6-year NCES ACTS extract (<code>mart_acts_cohort_extract.sql</code>), CGS/GRE Graduate Survey, NSF SED (<code>L4_Restricted</code> unit-record gated + <code>L2_Internal</code> summary), U.S. News, CUPA-HR, Delaware Cost Study, and SAM outcomes.</li>
         <li>Federal dbt QC tests verifying zero invalid IPEDS codes, 100% Registrar census reconciliation, primary + complementary small-cell flagging (<code>n &lt; 10</code>), and SHA-256 provenance receipts stamping <code>git_commit_sha</code>, <code>invocation_id</code>, Dagster run ID, and <code>snapshot_version</code>.</li>
@@ -1301,10 +1308,10 @@
 
   <h3>Phase 7 Reference Implementation: Executive Strategy &amp; Procurement Artifacts</h3>
   <ol>
-    <li><strong>3-Year Modernization Memo (<code>3-Year-Modernization-Memo.md</code>):</strong> Phased institutional transition from legacy ERP reporting replicas to an isolated dual-server lakehouse, governed metrics, automated statutory compliance, and strategic SEM/AI enablement.</li>
-    <li><strong>5-Year TCO Model (<code>5-Year-TCO-Model.md</code>):</strong> Side-by-side financial comparison of the low-cost OSS + local Ollama (any local model; e.g., <code>gemma4:26b</code>) stack against commercial SaaS equivalents (Snowflake/Databricks, Fivetran, dbt Cloud, Astronomer, Collibra, Tableau/Power BI, ServiceNow) across licensing, compute, implementation, and fully loaded FTE capacity.</li>
-    <li><strong>15-Point HECVAT 4 RFP Rubric (<code>HECVAT-4-RFP-Rubric.md</code>):</strong> Procurement scoring matrix aligned with EDUCAUSE HECVAT 4 covering FERPA/GLBA, encryption/IAM, SOC 2, AI training opt-out &amp; zero data retention, open Parquet/SQL exit portability, and WCAG 2.1 AA accessibility.</li>
-    <li><strong>8-FTE Org Chart &amp; Central IT RACI (<code>Org-Chart-and-Central-IT-RACI.md</code>):</strong> Target 8-FTE structure (IR &amp; Compliance, Data Engineering, BI &amp; Governance) paired with a RACI matrix clarifying decision rights with Central IT, Registrar, and General Counsel without shadow IT.</li>
+    <li><strong>3-Year Modernization Memo</strong> (<code>3-Year-Modernization-Memo.md</code>): Phased institutional transition from legacy ERP reporting replicas to an isolated dual-server lakehouse, governed metrics, automated statutory compliance, and strategic SEM/AI enablement.</li>
+    <li><strong>5-Year TCO Model</strong> (<code>5-Year-TCO-Model.md</code>): Side-by-side financial comparison of the low-cost OSS + local Ollama (any local model; e.g., <code>gemma4:26b</code>) stack against commercial SaaS equivalents (Snowflake/Databricks, Fivetran, dbt Cloud, Astronomer, Collibra, Tableau/Power BI, ServiceNow) across licensing, compute, implementation, and fully loaded FTE capacity.</li>
+    <li><strong>15-Point HECVAT 4 RFP Rubric</strong> (<code>HECVAT-4-RFP-Rubric.md</code>): Procurement scoring matrix aligned with EDUCAUSE HECVAT 4 covering FERPA/GLBA, encryption/IAM, SOC 2, AI training opt-out &amp; zero data retention, open Parquet/SQL exit portability, and WCAG 2.1 AA accessibility.</li>
+    <li><strong>8-FTE Org Chart &amp; Central IT RACI</strong> (<code>Org-Chart-and-Central-IT-RACI.md</code>): Target 8-FTE structure (IR &amp; Compliance, Data Engineering, BI &amp; Governance) paired with a RACI matrix clarifying decision rights with Central IT, Registrar, and General Counsel without shadow IT.</li>
   </ol>
 
   <!-- SECTION 10: STAKEHOLDER WALKTHROUGH -->

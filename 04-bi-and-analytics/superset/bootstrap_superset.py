@@ -6,6 +6,7 @@ import json
 import os
 import time
 from pathlib import Path
+from urllib.parse import urlparse
 
 import duckdb
 import requests
@@ -14,9 +15,20 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+
+def _origin_for_prefixed_url(url: str, path_prefix: str) -> str:
+    """Strip a single-host path prefix (e.g. /superset, /helpdesk) to obtain the root origin."""
+    parsed = urlparse(url)
+    if parsed.path.rstrip("/") == path_prefix and parsed.scheme and parsed.netloc:
+        return f"{parsed.scheme}://{parsed.netloc}"
+    return url.rstrip("/")
+
+
 SUPERSET_URL = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
 SUPERSET_PUBLIC_URL = os.getenv("SUPERSET_PUBLIC_URL", SUPERSET_URL).rstrip("/")
+SUPERSET_PUBLIC_ORIGIN = _origin_for_prefixed_url(SUPERSET_PUBLIC_URL, "/superset")
 FRAPPE_PUBLIC_URL = os.getenv("FRAPPE_PUBLIC_URL", os.getenv("FRAPPE_URL", "http://127.0.0.1:8089")).rstrip("/")
+FRAPPE_PUBLIC_ORIGIN = _origin_for_prefixed_url(FRAPPE_PUBLIC_URL, "/helpdesk")
 OPENMETADATA_PUBLIC_URL = os.getenv("OPENMETADATA_PUBLIC_URL", os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585")).rstrip("/")
 COOKBOOK_PUBLIC_URL = os.getenv("COOKBOOK_PUBLIC_URL", os.getenv("COOKBOOK_URL", "http://127.0.0.1:3080")).rstrip("/")
 SUPERSET_USER = os.getenv("SUPERSET_USER", "admin")
@@ -1053,7 +1065,7 @@ def main() -> None:
                 "WHERE snapshot_type = 'census'\n"
                 "ORDER BY term_code DESC, student_campus_code;"
             ),
-            f"Governed semantic query separating headcount_by_student_campus from sch_by_class_campus (snapshot_type='census'). Dashboard: {SUPERSET_PUBLIC_URL}/superset/dashboard/eduoss-executive-command-center/ | Glossary & Lineage: {OPENMETADATA_PUBLIC_URL}/ | KB: {FRAPPE_PUBLIC_URL}/helpdesk/kb",
+            f"Governed semantic query separating headcount_by_student_campus from sch_by_class_campus (snapshot_type='census'). Dashboard: {SUPERSET_PUBLIC_ORIGIN}/superset/dashboard/eduoss-executive-command-center/ | Glossary & Lineage: {OPENMETADATA_PUBLIC_URL}/ | KB: {FRAPPE_PUBLIC_ORIGIN}/helpdesk/kb",
         ),
         (
             "Fall-to-Fall FTFT Retention (FERPA Suppressed)",
@@ -1069,7 +1081,7 @@ def main() -> None:
                 "FROM main_gold.mart_ipeds_retention\n"
                 "ORDER BY cohort_term_code DESC, entry_college_code;"
             ),
-            f"Disaggregated FTFT retention by college and entering Pell status with FERPA n < 10 suppression. Dashboard Tab 2: {SUPERSET_PUBLIC_URL}/superset/dashboard/eduoss-executive-command-center/ | OpenMetadata: {OPENMETADATA_PUBLIC_URL}/",
+            f"Disaggregated FTFT retention by college and entering Pell status with FERPA n < 10 suppression. Dashboard Tab 2: {SUPERSET_PUBLIC_ORIGIN}/superset/dashboard/eduoss-executive-command-center/ | OpenMetadata: {OPENMETADATA_PUBLIC_URL}/",
         ),
         (
             "Gateway & Developmental Course DFW Bottlenecks",
@@ -1086,7 +1098,7 @@ def main() -> None:
                 "WHERE is_gateway_course IS TRUE OR is_developmental IS TRUE\n"
                 "ORDER BY dfw_rate_pct DESC, enrollment_n DESC;"
             ),
-            f"Primary-component census enrollment and DFW rate using effective_final_grade. Dashboard Tab 3: {SUPERSET_PUBLIC_URL}/superset/dashboard/eduoss-executive-command-center/ | OpenMetadata: {OPENMETADATA_PUBLIC_URL}/",
+            f"Primary-component census enrollment and DFW rate using effective_final_grade. Dashboard Tab 3: {SUPERSET_PUBLIC_ORIGIN}/superset/dashboard/eduoss-executive-command-center/ | OpenMetadata: {OPENMETADATA_PUBLIC_URL}/",
         ),
         (
             "Net Tuition Revenue (Unfunded Discount vs Endowed Aid)",
@@ -1102,7 +1114,7 @@ def main() -> None:
                 "FROM main_gold.mart_net_tuition_aid\n"
                 "ORDER BY academic_year DESC, student_campus_code;"
             ),
-            f"Gross tuition/fees minus UNRESTRICTED_OP discounts, with RESTRICTED_ENDOW aid shown separately. Dashboard Tab 4: {SUPERSET_PUBLIC_URL}/superset/dashboard/eduoss-executive-command-center/ | OpenMetadata: {OPENMETADATA_PUBLIC_URL}/",
+            f"Gross tuition/fees minus UNRESTRICTED_OP discounts, with RESTRICTED_ENDOW aid shown separately. Dashboard Tab 4: {SUPERSET_PUBLIC_ORIGIN}/superset/dashboard/eduoss-executive-command-center/ | OpenMetadata: {OPENMETADATA_PUBLIC_URL}/",
         ),
         (
             "Census Control Totals & Pell Career Audit",
@@ -1120,7 +1132,7 @@ def main() -> None:
                 "WHERE snapshot_type = 'census'\n"
                 "ORDER BY term_code DESC, student_campus_code;"
             ),
-            f"Official 10th-day census control totals for reconciliation against IPEDS / state reporting. Frappe KB: {FRAPPE_PUBLIC_URL}/helpdesk/kb | OpenMetadata: {OPENMETADATA_PUBLIC_URL}/",
+            f"Official 10th-day census control totals for reconciliation against IPEDS / state reporting. Frappe KB: {FRAPPE_PUBLIC_ORIGIN}/helpdesk/kb | OpenMetadata: {OPENMETADATA_PUBLIC_URL}/",
         ),
         (
             "IPEDS EF1 Key-Value Statutory Upload",
@@ -1162,7 +1174,7 @@ def ensure_rls_personas(
     datasets: dict[str, int],
     dash_id: int | None = None,
 ) -> dict[str, int]:
-    """Seed EduOSS_Provost / EduOSS_Dean_ENG / EduOSS_Dean_ARTS roles, RLS filters, and dev-only demo users."""
+    r"""Seed EduOSS_Provost, EduOSS_IR_Analyst, and EduOSS_Dean_ENG roles, RLS filters, and dev-only demo users."""
     roles_resp = client.session.get(f"{client.base_url}/api/v1/security/roles/?q=(page_size:200)", timeout=15)
     if not roles_resp.ok:
         return {"roles": 0, "users": 0, "rls_rules": 0}
@@ -1205,8 +1217,8 @@ def ensure_rls_personas(
 
     role_specs = {
         "EduOSS_Provost": alpha_perms,
+        "EduOSS_IR_Analyst": alpha_perms,
         "EduOSS_Dean_ENG": sorted(set(gamma_perms + dean_ds_perm_ids)),
-        "EduOSS_Dean_ARTS": sorted(set(gamma_perms + dean_ds_perm_ids)),
     }
     for r_name, perm_ids in role_specs.items():
         if r_name not in roles_by_name:
@@ -1223,7 +1235,7 @@ def ensure_rls_personas(
     persona_users = [
         ("provost_user", "provost", "Provost", "Office", "provost_user@eduoss.local", "EduOSS_Provost"),
         ("dean_eng_user", "deaneng", "Dean", "Engineering", "dean_eng_user@eduoss.local", "EduOSS_Dean_ENG"),
-        ("dean_arts_user", "deanarts", "Dean", "Arts", "dean_arts_user@eduoss.local", "EduOSS_Dean_ARTS"),
+        ("ir_analyst", "analyst", "IR", "Analyst", "ir_analyst@eduoss.local", "EduOSS_IR_Analyst"),
     ]
     users_created = 0
     if not is_production_env():
@@ -1231,6 +1243,11 @@ def ensure_rls_personas(
         existing_users = {u["username"]: int(u["id"]) for u in users_resp.json().get("result", [])}
         for uname, pwd, fn, ln, email, r_name in persona_users:
             if uname in existing_users:
+                client.session.put(
+                    f"{client.base_url}/api/v1/security/users/{existing_users[uname]}",
+                    json={"roles": [roles_by_name[r_name]]},
+                    timeout=15,
+                ).raise_for_status()
                 continue
             ur = client.session.post(
                 f"{client.base_url}/api/v1/security/users/",
@@ -1257,8 +1274,6 @@ def ensure_rls_personas(
     rls_specs = [
         ("RLS_Dean_ENG_Retention", "Scope Engineering Dean to entry_college_code = 'ENG'", datasets["mart_ipeds_retention"], roles_by_name["EduOSS_Dean_ENG"], "entry_college_code = 'ENG'"),
         ("RLS_Dean_ENG_Bottlenecks", "Scope Engineering Dean to college_code = 'ENG'", datasets["mart_course_bottlenecks"], roles_by_name["EduOSS_Dean_ENG"], "college_code = 'ENG'"),
-        ("RLS_Dean_ARTS_Retention", "Scope Arts Dean to entry_college_code = 'ARTS'", datasets["mart_ipeds_retention"], roles_by_name["EduOSS_Dean_ARTS"], "entry_college_code = 'ARTS'"),
-        ("RLS_Dean_ARTS_Bottlenecks", "Scope Arts Dean to college_code = 'ARTS'", datasets["mart_course_bottlenecks"], roles_by_name["EduOSS_Dean_ARTS"], "college_code = 'ARTS'"),
     ]
     for name, desc, tbl_id, role_id, clause in rls_specs:
         payload = {
@@ -1281,7 +1296,7 @@ def ensure_rls_personas(
                 "roles": [
                     roles_by_name["EduOSS_Provost"],
                     roles_by_name["EduOSS_Dean_ENG"],
-                    roles_by_name["EduOSS_Dean_ARTS"],
+                    roles_by_name["EduOSS_IR_Analyst"],
                 ]
             },
             timeout=15,

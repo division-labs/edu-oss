@@ -256,7 +256,6 @@ DEMO_FRAPPE_RAISERS = frozenset(
         "dagster-alerts@eduoss.local",
         "provost_user@eduoss.local",
         "dean_eng_user@eduoss.local",
-        "dean_arts_user@eduoss.local",
         "admissions-ops@eduoss.local",
     }
 )

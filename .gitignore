@@ -47,6 +47,7 @@ storage/
 logs/
 .pipeline_scratch/
 .pipeline_state.json
+.pipeline_errors.log
 
 # State SLDS flat-file exports & error logs (generated outputs)
 06-federal-reporting-accreditation-plan/state_slds/output/

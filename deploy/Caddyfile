@@ -4,17 +4,37 @@
 
 {
 	email {$EDUOSS_ACME_EMAIL:admin@eduoss.local}
+	default_sni 127.0.0.1
 }
 
-{$EDUOSS_SITE_ADDRESS::443} {
-	tls {$EDUOSS_TLS_MODE:internal}
+(eduoss_om_proxy) {
+	route {
+		forward_auth oauth2-proxy:4180 {
+			uri /oauth2/auth
+			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups
+			@error status 401
+			handle_response @error {
+				redir * /oauth2/start?rd={http.request.uri}
+			}
+		}
+		@eduoss_gov_ok expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local|provost_user@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-(admin|ir-analyst|provost)([ ,]|$)")`
+		handle @eduoss_gov_ok {
+			reverse_proxy openmetadata-server:8585
+		}
+		respond "Forbidden: Governance access requires Provost, IR Analyst, or Admin role" 403
+	}
+}
 
+(eduoss_routes) {
 	# Strip any client-spoofed identity/role assertions at the ingress edge.
 	request_header -X-Eduoss-Role
 	request_header -X-Auth-Request-User
 	request_header -X-Auth-Request-Email
 	request_header -X-Auth-Request-Groups
 	request_header -X-Auth-Request-Preferred-Username
+	request_header -X-Tabularis-User
+	request_header -X-Tabularis-Tenant
+	request_header -X-Tabularis-Proxy-Secret
 
 	handle /caddy-healthz {
 		respond "ok" 200
@@ -34,7 +54,7 @@
 
 	# EduAI (internal :8502) — forward_auth required; verified groups/role forwarded
 	handle /eduai {
-		redir /eduai/ 308
+		redir * /eduai/ 308
 	}
 	handle_path /eduai/* {
 		forward_auth oauth2-proxy:4180 {
@@ -53,34 +73,277 @@
 		}
 	}
 
-	# Dagster OSS (internal :3000) — forward_auth required
-	handle_path /dagster/* {
+	# Dagster OSS (internal :3000 with --path-prefix /dagster) — Admin & IR Analyst only
+	handle /dagster {
+		redir * /dagster/ 308
+	}
+	handle /dagster/* {
+		route {
+			forward_auth oauth2-proxy:4180 {
+				uri /oauth2/auth
+				copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups
+				@error status 401
+				handle_response @error {
+					redir * /oauth2/start?rd={http.request.uri}
+				}
+			}
+			@eduoss_dagster_allowed expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)")`
+			handle @eduoss_dagster_allowed {
+				reverse_proxy dagster-webserver:3000
+			}
+			respond "Forbidden: Admin or IR Analyst role required" 403
+		}
+	}
+
+	# Seamless Frappe & OpenMetadata SSO bridges in demo/dev behind forward_auth
+	handle /sso/frappe* {
 		forward_auth oauth2-proxy:4180 {
 			uri /oauth2/auth
-			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups
+			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
 			@error status 401
 			handle_response @error {
 				redir * /oauth2/start?rd={http.request.uri}
 			}
 		}
-		reverse_proxy dagster-webserver:3000
+		reverse_proxy eduai:8502 {
+			header_up -X-Eduoss-Role
+			header_up X-Auth-Request-Groups {http.request.header.X-Auth-Request-Groups}
+			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
+		}
+	}
+	handle /sso/openmetadata* {
+		route {
+			forward_auth oauth2-proxy:4180 {
+				uri /oauth2/auth
+				copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
+				@error status 401
+				handle_response @error {
+					redir * /oauth2/start?rd={http.request.uri}
+				}
+			}
+			@eduoss_gov_sso expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local|provost_user@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-(admin|ir-analyst|provost)([ ,]|$)")`
+			handle @eduoss_gov_sso {
+				reverse_proxy eduai:8502 {
+					header_up -X-Eduoss-Role
+					header_up X-Auth-Request-Groups {http.request.header.X-Auth-Request-Groups}
+					header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+					header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
+				}
+			}
+			respond "Forbidden: Governance access requires Provost, IR Analyst, or Admin role" 403
+		}
 	}
 
-	# Apache Superset (internal :8088) — forward_auth + native OIDC
-	handle_path /superset/* {
+	# Apache Superset (internal :8088) — forward_auth + native root & /superset/* paths (no prefix stripping)
+	handle /superset {
+		redir * /superset/welcome/ 302
+	}
+	handle /superset/ {
+		redir * /superset/welcome/ 302
+	}
+	@superset_explore_slice {
+		path /explore /explore/
+		query slice_id=*
+	}
+	@superset_explore_fd {
+		path /explore /explore/
+		query form_data_key=*
+	}
+	@superset_explore_dash {
+		path /explore /explore/
+		query dashboard_page_id=*
+	}
+	@superset_api_explore {
+		path /api/v1/explore*
+	}
+	@superset_routes {
+		path /superset/* /dashboard/list* /dashboard/new* /chart/list* /chart/add* /tablemodelview/* /savedqueryview/* /sqllab* /static/* /databaseconnectorview/* /csstemplatemodelview/* /annotationlayermodelview/* /rowlevelsecurityfiltersmodelview/* /users/* /roles/* /superset_api/*
+	}
+	handle @superset_explore_slice {
 		forward_auth oauth2-proxy:4180 {
 			uri /oauth2/auth
-			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups
+			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
 			@error status 401
 			handle_response @error {
 				redir * /oauth2/start?rd={http.request.uri}
 			}
 		}
-		reverse_proxy superset:8088
+		reverse_proxy superset:8088 {
+			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
+		}
+	}
+	handle @superset_explore_fd {
+		forward_auth oauth2-proxy:4180 {
+			uri /oauth2/auth
+			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
+			@error status 401
+			handle_response @error {
+				redir * /oauth2/start?rd={http.request.uri}
+			}
+		}
+		reverse_proxy superset:8088 {
+			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
+		}
+	}
+	handle @superset_explore_dash {
+		forward_auth oauth2-proxy:4180 {
+			uri /oauth2/auth
+			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
+			@error status 401
+			handle_response @error {
+				redir * /oauth2/start?rd={http.request.uri}
+			}
+		}
+		reverse_proxy superset:8088 {
+			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
+		}
+	}
+	handle @superset_api_explore {
+		forward_auth oauth2-proxy:4180 {
+			uri /oauth2/auth
+			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
+			@error status 401
+			handle_response @error {
+				redir * /oauth2/start?rd={http.request.uri}
+			}
+		}
+		reverse_proxy superset:8088 {
+			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
+		}
+	}
+	handle @superset_routes {
+		forward_auth oauth2-proxy:4180 {
+			uri /oauth2/auth
+			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
+			@error status 401
+			handle_response @error {
+				redir * /oauth2/start?rd={http.request.uri}
+			}
+		}
+		reverse_proxy superset:8088 {
+			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
+		}
+	}
+	@superset_api_ref {
+		path /api/v1/* /explore*
+		header Referer *localhost/superset*
+	}
+	@superset_api_dash {
+		path /api/v1/* /explore*
+		header Referer *localhost/dashboard/list*
+	}
+	@superset_api_chart {
+		path /api/v1/* /explore*
+		header Referer *localhost/chart/list*
+	}
+	@superset_api_tbl {
+		path /api/v1/* /explore*
+		header Referer *localhost/tablemodelview*
+	}
+	@superset_api_sqllab {
+		path /api/v1/* /explore*
+		header Referer *localhost/sqllab*
+	}
+	@superset_api_sq {
+		path /api/v1/* /explore*
+		header Referer *localhost/savedqueryview*
+	}
+	handle @superset_api_ref {
+		forward_auth oauth2-proxy:4180 {
+			uri /oauth2/auth
+			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
+			@error status 401
+			handle_response @error {
+				redir * /oauth2/start?rd={http.request.uri}
+			}
+		}
+		reverse_proxy superset:8088 {
+			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
+		}
+	}
+	handle @superset_api_dash {
+		forward_auth oauth2-proxy:4180 {
+			uri /oauth2/auth
+			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
+			@error status 401
+			handle_response @error {
+				redir * /oauth2/start?rd={http.request.uri}
+			}
+		}
+		reverse_proxy superset:8088 {
+			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
+		}
+	}
+	handle @superset_api_chart {
+		forward_auth oauth2-proxy:4180 {
+			uri /oauth2/auth
+			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
+			@error status 401
+			handle_response @error {
+				redir * /oauth2/start?rd={http.request.uri}
+			}
+		}
+		reverse_proxy superset:8088 {
+			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
+		}
+	}
+	handle @superset_api_tbl {
+		forward_auth oauth2-proxy:4180 {
+			uri /oauth2/auth
+			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
+			@error status 401
+			handle_response @error {
+				redir * /oauth2/start?rd={http.request.uri}
+			}
+		}
+		reverse_proxy superset:8088 {
+			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
+		}
+	}
+	handle @superset_api_sqllab {
+		forward_auth oauth2-proxy:4180 {
+			uri /oauth2/auth
+			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
+			@error status 401
+			handle_response @error {
+				redir * /oauth2/start?rd={http.request.uri}
+			}
+		}
+		reverse_proxy superset:8088 {
+			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
+		}
+	}
+	handle @superset_api_sq {
+		forward_auth oauth2-proxy:4180 {
+			uri /oauth2/auth
+			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
+			@error status 401
+			handle_response @error {
+				redir * /oauth2/start?rd={http.request.uri}
+			}
+		}
+		reverse_proxy superset:8088 {
+			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
+		}
 	}
 
-	# Frappe Helpdesk (internal :8080) — forward_auth + native OIDC
-	handle_path /helpdesk/* {
+	# Frappe Helpdesk & Desk (internal :8080, serves /helpdesk, /desk, /app, /login, /assets/*, /files/*, /private/*, /api/*)
+	@frappe_paths {
+		path /helpdesk /helpdesk/* /desk /desk/* /app /app/* /login /login/* /assets/* /files/* /private/* /printview* /website_script.js /api/method/* /api/resource/* /api/v2/method/* /api/v2/document/* /api/v2/doctype/* /socket.io/*
+	}
+	handle @frappe_paths {
 		forward_auth oauth2-proxy:4180 {
 			uri /oauth2/auth
 			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups
@@ -92,22 +355,9 @@
 		reverse_proxy frappe-frontend:8080
 	}
 
-	# OpenMetadata (internal :8585) — forward_auth + native OIDC
-	handle_path /governance/* {
-		forward_auth oauth2-proxy:4180 {
-			uri /oauth2/auth
-			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups
-			@error status 401
-			handle_response @error {
-				redir * /oauth2/start?rd={http.request.uri}
-			}
-		}
-		reverse_proxy openmetadata-server:8585
-	}
-
 	# Zensical Data Cookbook (internal :8080) — forward_auth required
 	handle /cookbook {
-		redir /cookbook/ 308
+		redir * /cookbook/ 308
 	}
 	handle_path /cookbook/* {
 		forward_auth oauth2-proxy:4180 {
@@ -121,51 +371,154 @@
 		reverse_proxy cookbook:8080
 	}
 
-	# WhoDB Web SQL Workbench (internal :8080, WHODB_BASE_PATH=/sql) — forward_auth required
+	# WhoDB Web SQL Workbench (internal :8080, WHODB_BASE_PATH=/sql) — Admin & IR Analyst only
 	handle /sql* {
-		forward_auth oauth2-proxy:4180 {
-			uri /oauth2/auth
-			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups
-			@error status 401
-			handle_response @error {
-				redir * /oauth2/start?rd={http.request.uri}
+		route {
+			forward_auth oauth2-proxy:4180 {
+				uri /oauth2/auth
+				copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups
+				@error status 401
+				handle_response @error {
+					redir * /oauth2/start?rd={http.request.uri}
+				}
 			}
+			@eduoss_sql_allowed expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)")`
+			handle @eduoss_sql_allowed {
+				reverse_proxy whodb:8080
+			}
+			respond "Forbidden: Admin or IR Analyst role required" 403
 		}
-		reverse_proxy whodb:8080
 	}
 
-	# Tabularis Web DBM Studio (--profile dba, internal :8080, --base-path /dba/) — forward_auth required
+	# Tabularis Web DBM Studio (--profile admin, internal :8080, --base-path /dba/)
+	# Admin gets full DBM (tabularis); Analyst gets managed-only IR read-only + DuckDB (tabularis-analyst)
 	handle /dba {
-		redir /dba/ 308
+		redir * /dba/ 308
 	}
 	handle_path /dba/* {
-		forward_auth oauth2-proxy:4180 {
-			uri /oauth2/auth
-			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups
-			@error status 401
-			handle_response @error {
-				redir * /oauth2/start?rd={http.request.uri}
+		route {
+			forward_auth oauth2-proxy:4180 {
+				uri /oauth2/auth
+				copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups
+				@error status 401
+				handle_response @error {
+					redir * /oauth2/start?rd={http.request.uri}
+				}
 			}
-		}
-		reverse_proxy tabularis:8080 {
-			header_up -X-Tabularis-User
-			header_up -X-Tabularis-Proxy-Secret
-			header_up X-Tabularis-User {http.request.header.X-Auth-Request-User}
-			header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:change_me_tabularis_proxy_secret_32chars}
+			@eduoss_is_admin expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^admin@eduoss\\.local$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-admin([ ,]|$)")`
+			handle @eduoss_is_admin {
+				reverse_proxy tabularis:8080 {
+					header_up X-Tabularis-User {http.request.header.X-Auth-Request-Email}
+					header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:change_me_tabularis_proxy_secret_32chars}
+				}
+			}
+			@eduoss_is_analyst expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^ir_analyst@eduoss\\.local$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-ir-analyst([ ,]|$)")`
+			handle @eduoss_is_analyst {
+				reverse_proxy tabularis-analyst:8080 {
+					header_up X-Tabularis-User ir_analyst@eduoss.local
+					header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:change_me_tabularis_proxy_secret_32chars}
+				}
+			}
+			respond "Forbidden: Admin or IR Analyst role required" 403
 		}
 	}
 
-	# Optional Browser IDE (code-server --profile ide, internal :8080) — forward_auth required
-	handle_path /ide/* {
+	# Optional Browser IDE (VSCodium / Code - OSS --profile ide, internal :8080, --server-base-path /ide) — Admin & IR Analyst only
+	handle /ide {
+		redir * /ide/ 308
+	}
+	handle /ide/* {
+		route {
+			forward_auth oauth2-proxy:4180 {
+				uri /oauth2/auth
+				copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups
+				@error status 401
+				handle_response @error {
+					redir * /oauth2/start?rd={http.request.uri}
+				}
+			}
+			@eduoss_ide_allowed expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)")`
+			handle @eduoss_ide_allowed {
+				reverse_proxy vscodium:8080
+			}
+			respond "Forbidden: Admin or IR Analyst role required" 403
+		}
+	}
+
+	# OpenMetadata (internal :8585) — Admin, IR Analyst & Provost governance access (Dean excluded)
+	handle /governance {
+		redir * /my-data 302
+	}
+	handle /governance/ {
+		redir * /my-data 302
+	}
+	handle_path /governance/* {
+		route {
+			forward_auth oauth2-proxy:4180 {
+				uri /oauth2/auth
+				copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups
+				@error status 401
+				handle_response @error {
+					redir * /oauth2/start?rd={http.request.uri}
+				}
+			}
+			@eduoss_gov_prefix expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local|provost_user@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-(admin|ir-analyst|provost)([ ,]|$)")`
+			handle @eduoss_gov_prefix {
+				reverse_proxy openmetadata-server:8585
+			}
+			respond "Forbidden: Governance access requires Provost, IR Analyst, or Admin role" 403
+		}
+	}
+	@superset_api_explore_ref {
+		path /api/v1/*
+		header_regexp Referer .*/explore/\?(slice_id|form_data_key|dashboard_page_id)=.*
+	}
+	handle @superset_api_explore_ref {
 		forward_auth oauth2-proxy:4180 {
 			uri /oauth2/auth
-			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups
+			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
 			@error status 401
 			handle_response @error {
 				redir * /oauth2/start?rd={http.request.uri}
 			}
 		}
-		reverse_proxy code-server:8080
+		reverse_proxy superset:8088 {
+			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
+		}
+	}
+	@om_api_and_assets {
+		path /openmetadata.* /favicons/* /favicon.png* /api/v1/* /api/v2/* /manifest.json /locales/* /images/* /fonts/* /doc-images/* /en-US/* /fr-FR/*
+	}
+	@om_ext_assets {
+		path_regexp om_ext \.(js|css|map|png|svg|jpg|webp|woff2|woff|ttf|ico|json)$
+	}
+	handle @om_api_and_assets {
+		import eduoss_om_proxy
+	}
+	handle @om_ext_assets {
+		import eduoss_om_proxy
+	}
+	@om_native_routes {
+		path /signin* /my-data* /glossary* /domain* /table/* /database* /schema/* /bots* /settings* /service/* /tags* /data-marketplace* /incidents* /explore /explore/* /data-quality* /observability* /insights* /lineage* /persona* /teams* /classifications* /metrics* /storedProcedures* /apiCollection* /container* /pipeline* /topic* /mlmodel* /dashboard/eduoss_* /chart/eduoss_*
+	}
+	handle @om_native_routes {
+		route {
+			forward_auth oauth2-proxy:4180 {
+				uri /oauth2/auth
+				copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups
+				@error status 401
+				handle_response @error {
+					redir * /oauth2/start?rd={http.request.uri}
+				}
+			}
+			@eduoss_gov_native expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local|provost_user@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-(admin|ir-analyst|provost)([ ,]|$)")`
+			handle @eduoss_gov_native {
+				rewrite * /
+				reverse_proxy openmetadata-server:8585
+			}
+			respond "Forbidden: Governance access requires Provost, IR Analyst, or Admin role" 403
+		}
 	}
 
 	# Root Landing Portal (/) behind forward_auth -> serves /portal on eduai:8502
@@ -186,4 +539,15 @@
 			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
 		}
 	}
+}
+
+# Loopback TLS block ensures 127.0.0.1 healthchecks & local access always have an internal cert
+127.0.0.1 {
+	tls internal
+	import eduoss_routes
+}
+
+{$EDUOSS_SITE_ADDRESS:localhost} {
+	tls {$EDUOSS_TLS_MODE:internal}
+	import eduoss_routes
 }

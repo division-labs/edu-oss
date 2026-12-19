@@ -38,8 +38,8 @@ jobs:
             dockerfile: deploy/cookbook.Dockerfile
           - image: eduoss-tabularis
             dockerfile: deploy/tabularis.Dockerfile
-          - image: eduoss-code-server
-            dockerfile: deploy/code-server.Dockerfile
+          - image: eduoss-vscodium
+            dockerfile: deploy/vscodium.Dockerfile
 
     steps:
       - uses: actions/checkout@v4

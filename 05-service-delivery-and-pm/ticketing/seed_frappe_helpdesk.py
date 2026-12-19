@@ -6,6 +6,7 @@ import json
 import os
 import runpy
 from pathlib import Path
+from urllib.parse import urlparse
 
 import requests
 from dotenv import load_dotenv
@@ -52,6 +53,18 @@ DAGSTER_PUBLIC_URL = _PUBLIC_URLS["dagster"]
 OPENMETADATA_PUBLIC_URL = _PUBLIC_URLS["openmetadata"]
 COOKBOOK_PUBLIC_URL = _PUBLIC_URLS["cookbook"]
 EDUAI_PUBLIC_URL = _PUBLIC_URLS["eduai"]
+
+
+def _origin_for_prefixed_url(url: str, path_prefix: str) -> str:
+    """Strip a single-host path prefix (e.g. /helpdesk, /superset) to obtain the root origin."""
+    parsed = urlparse(url)
+    if parsed.path.rstrip("/") == path_prefix and parsed.scheme and parsed.netloc:
+        return f"{parsed.scheme}://{parsed.netloc}"
+    return url.rstrip("/")
+
+
+FRAPPE_PUBLIC_ORIGIN = _origin_for_prefixed_url(FRAPPE_PUBLIC_URL, "/helpdesk")
+SUPERSET_PUBLIC_ORIGIN = _origin_for_prefixed_url(SUPERSET_PUBLIC_URL, "/superset")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SLA_TO_PRIORITY = {
@@ -392,7 +405,7 @@ class FrappeClient:
                 "label_customer": "Awaiting Response",
                 "enabled": 1,
             },
-            {"label_agent": "QA", "order": 4, "category": "Open", "color": "Gray", "different_view": 0, "enabled": 1},
+            {"label_agent": "QA", "order": 4, "category": "Resolved", "color": "Gray", "different_view": 0, "enabled": 1},
             {"label_agent": "Closed", "order": 5, "category": "Resolved", "color": "Gray", "different_view": 0, "enabled": 1},
         ]
         for st in status_specs:
@@ -605,20 +618,26 @@ class FrappeClient:
             '{"id":"ch3","type":"chart","data":{"chart_name":"Ticket Status Pipeline","col":6}},'
             '{"id":"ch4","type":"chart","data":{"chart_name":"Priority Distribution","col":6}}]'
         )
+        om_shortcut_url = (
+            f"{FRAPPE_PUBLIC_ORIGIN}/sso/openmetadata"
+            if OPENMETADATA_PUBLIC_URL.rstrip("/").endswith("/governance")
+            else f"{OPENMETADATA_PUBLIC_URL}/"
+        )
         ws_payload = {
             "name": ws_name,
             "title": ws_name,
             "label": ws_name,
             "public": 1,
+            "sequence_id": 2.0,
             "roles": [{"role": "Agent"}, {"role": "Agent Manager"}, {"role": "System Manager"}],
-            "icon": "dashboard",
+            "icon": "es-line-dashboard",
             "content": ws_content,
             "shortcuts": [
-                {"label": "Superset Analytics", "type": "URL", "url": f"{SUPERSET_PUBLIC_URL}/superset/dashboard/eduoss-executive-command-center/"},
+                {"label": "Superset Analytics", "type": "URL", "url": f"{SUPERSET_PUBLIC_ORIGIN}/superset/dashboard/eduoss-executive-command-center/"},
                 {"label": "EduAI Query Assistant", "type": "URL", "url": f"{EDUAI_PUBLIC_URL}/"},
                 {"label": "Dagster Orchestration", "type": "URL", "url": f"{DAGSTER_PUBLIC_URL}/"},
-                {"label": "Triage Kanban Board", "type": "URL", "url": f"{FRAPPE_PUBLIC_URL}/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board"},
-                {"label": "OpenMetadata Governance", "type": "URL", "url": f"{OPENMETADATA_PUBLIC_URL}/"},
+                {"label": "Triage Kanban Board", "type": "URL", "url": f"{FRAPPE_PUBLIC_ORIGIN}/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board"},
+                {"label": "OpenMetadata Governance", "type": "URL", "url": om_shortcut_url},
                 {"label": "Zensical Data Cookbook", "type": "URL", "url": f"{COOKBOOK_PUBLIC_URL}/"},
             ],
             "number_cards": [
@@ -674,7 +693,41 @@ class FrappeClient:
             self.session.post(f"{self.base_url}/api/resource/Dashboard", json=dash_payload, timeout=15).raise_for_status()
 
     def ensure_system_settings_and_light_theme(self) -> None:
-        """Complete Frappe setup wizard and enforce Light desk theme on Administrator."""
+        """Complete Frappe setup wizard (setting desktop:home_page=workspace) and enforce Light theme."""
+        ss_resp = self.session.get(
+            f"{self.base_url}/api/resource/System Settings/System Settings",
+            timeout=15,
+        )
+        ss_resp.raise_for_status()
+        already_complete = bool(ss_resp.json().get("data", {}).get("setup_complete"))
+        if not already_complete:
+            ia = self.session.get(
+                f"{self.base_url}/api/resource/Installed Applications/Installed Applications",
+                timeout=15,
+            )
+            if ia.ok:
+                apps = ia.json().get("data", {}).get("installed_applications", [])
+                for row in apps:
+                    row["is_setup_complete"] = 0
+                self.session.put(
+                    f"{self.base_url}/api/resource/Installed Applications/Installed Applications",
+                    json={"installed_applications": apps},
+                    timeout=15,
+                ).raise_for_status()
+            self.session.post(
+                f"{self.base_url}/api/method/frappe.desk.page.setup_wizard.setup_wizard.setup_complete",
+                json={
+                    "args": json.dumps(
+                        {
+                            "language": "English",
+                            "country": "United States",
+                            "timezone": "America/New_York",
+                            "currency": "USD",
+                        }
+                    )
+                },
+                timeout=30,
+            ).raise_for_status()
         self.session.put(
             f"{self.base_url}/api/resource/System Settings/System Settings",
             json={
@@ -704,6 +757,12 @@ class FrappeClient:
             json={"desk_theme": "Light"},
             timeout=15,
         ).raise_for_status()
+        if not is_production_env():
+            self.session.put(
+                f"{self.base_url}/api/resource/System Settings/System Settings",
+                json={"enable_password_policy": 0},
+                timeout=15,
+            ).raise_for_status()
 
     def ensure_persona_users(self) -> list[str]:
         r"""Provision campus persona accounts with role-scoped Helpdesk vs. Agent permissions."""
@@ -713,15 +772,23 @@ class FrappeClient:
                 "first_name": "IR",
                 "last_name": "Analyst",
                 "user_type": "System User",
-                "new_password": os.getenv("FRAPPE_DEMO_PASSWORD", "eduoss_demo_2026"),
+                "new_password": os.getenv("FRAPPE_DEMO_PASSWORD", "analyst"),
                 "roles": [{"role": "Agent"}, {"role": "Agent Manager"}],
+            },
+            {
+                "email": "admin@eduoss.local",
+                "first_name": "Platform",
+                "last_name": "Admin",
+                "user_type": "System User",
+                "new_password": os.getenv("FRAPPE_PASSWORD", "admin"),
+                "roles": [{"role": "Agent"}, {"role": "Agent Manager"}, {"role": "System Manager"}],
             },
             {
                 "email": "provost_user@eduoss.local",
                 "first_name": "Provost",
                 "last_name": "Office",
                 "user_type": "Website User",
-                "new_password": os.getenv("FRAPPE_DEMO_PASSWORD", "eduoss_demo_2026"),
+                "new_password": os.getenv("FRAPPE_PROVOST_PASSWORD", "provost"),
                 "roles": [{"role": "HD Customer"}],
             },
             {
@@ -729,15 +796,7 @@ class FrappeClient:
                 "first_name": "Dean",
                 "last_name": "Engineering",
                 "user_type": "Website User",
-                "new_password": os.getenv("FRAPPE_DEMO_PASSWORD", "eduoss_demo_2026"),
-                "roles": [{"role": "HD Customer"}],
-            },
-            {
-                "email": "dean_arts_user@eduoss.local",
-                "first_name": "Dean",
-                "last_name": "Arts",
-                "user_type": "Website User",
-                "new_password": os.getenv("FRAPPE_DEMO_PASSWORD", "eduoss_demo_2026"),
+                "new_password": os.getenv("FRAPPE_DEAN_PASSWORD", "deaneng"),
                 "roles": [{"role": "HD Customer"}],
             },
         ]
@@ -750,7 +809,7 @@ class FrappeClient:
                 timeout=15,
             )
             r.raise_for_status()
-            payload = {
+            payload: dict[str, object] = {
                 "email": email,
                 "first_name": user["first_name"],
                 "last_name": user["last_name"],
@@ -818,32 +877,41 @@ class FrappeClient:
         self._ensure_kanban_layout_script()
 
     def _ensure_kanban_layout_script(self) -> None:
-        """Fix Desk navbar-height offset on Form/List/Kanban, text overflow, pill tags, and subtle scroll fades."""
-        css_text = (
+        """Fix Desk navbar-height offset, locked Kanban columns, scroll fades, counts, text wrap, and pill tags."""
+        no_navbar_css = (
             ":root { --navbar-height: 0px !important; } "
             ".page-head { top: 0px !important; } "
             ".form-tabs-list { top: 60px !important; } "
-            ".kanban { padding-top: 10px !important; gap: 10px !important; overflow-x: auto; } "
-            ".kanban .kanban-column:not(.add-new-column) { position: relative !important; height: calc(100vh - 95px) !important; max-height: calc(100vh - 95px) !important; display: flex !important; flex-direction: column !important; flex: 1 1 0 !important; min-width: 185px !important; max-width: none !important; margin-right: 0 !important; padding-bottom: 6px !important; } "
-            ".kanban .kanban-column.add-new-column { display: none !important; } "
+            ".kanban .kanban-column:not(.add-new-column) { height: calc(100vh - 95px) !important; max-height: calc(100vh - 95px) !important; } "
+        )
+        with_navbar_css = (
+            ".kanban .kanban-column:not(.add-new-column) { height: calc(100vh - 148px) !important; max-height: calc(100vh - 148px) !important; } "
+        )
+        shared_kanban_css = (
+            ".kanban { padding-top: 10px !important; gap: 12px !important; overflow-x: auto; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', sans-serif !important; -webkit-font-smoothing: antialiased; } "
+            ".kanban .kanban-column:not(.add-new-column) { position: relative !important; display: flex !important; flex-direction: column !important; flex: 1 1 0 !important; min-width: 190px !important; max-width: none !important; margin-right: 0 !important; padding: 11px 10px 8px !important; background: #fafafa !important; border: 1px solid rgba(15, 23, 42, 0.07) !important; border-radius: 14px !important; } "
+            ".kanban .kanban-column.add-new-column, .kanban .kanban-column-header .kanban-actions { display: none !important; } "
             ".kanban .kanban-column-header, .kanban .add-card { flex-shrink: 0 !important; } "
-            ".kanban .add-card { height: 28px !important; min-height: 28px !important; margin-bottom: 8px !important; } "
-            ".kanban .kanban-column-title .eduoss-col-count { display: inline-flex; align-items: center; justify-content: center; margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: #e2e8f0; color: #475569; font-size: 11px; font-weight: 600; line-height: 1.4; } "
+            ".kanban .kanban-column-title { font-weight: 600 !important; letter-spacing: -0.01em !important; color: #111827 !important; } "
+            ".kanban .add-card { height: 30px !important; min-height: 30px !important; margin-bottom: 8px !important; border-radius: 10px !important; background: rgba(255, 255, 255, 0.78) !important; border: 1px solid rgba(15, 23, 42, 0.07) !important; color: #6b7280 !important; font-size: 12px !important; transition: background 0.15s ease, border-color 0.15s ease; } "
+            ".kanban .add-card:hover { background: #ffffff !important; border-color: rgba(15, 23, 42, 0.14) !important; color: #111827 !important; } "
+            ".kanban .kanban-column-title .eduoss-col-count { display: inline-flex; align-items: center; justify-content: center; margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.92); border: 1px solid rgba(15, 23, 42, 0.08); color: #4b5563; font-size: 11px; font-weight: 600; line-height: 1.45; } "
             ".kanban .kanban-cards { flex: 1 1 auto !important; height: auto !important; max-height: none !important; min-height: 0 !important; overflow-y: auto !important; margin-top: 0 !important; margin-bottom: 0 !important; padding-top: 6px !important; padding-bottom: 34px !important; scrollbar-width: none !important; } "
             ".kanban .kanban-cards::-webkit-scrollbar { display: none !important; } "
             ".kanban .kanban-column[data-scroll-top=\"0\"][data-scroll-bottom=\"1\"] .kanban-cards { -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 94px), rgba(0, 0, 0, 0.72) calc(100% - 76px), rgba(0, 0, 0, 0.36) calc(100% - 58px), rgba(0, 0, 0, 0.1) calc(100% - 45px), transparent calc(100% - 37px)); mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 94px), rgba(0, 0, 0, 0.72) calc(100% - 76px), rgba(0, 0, 0, 0.36) calc(100% - 58px), rgba(0, 0, 0, 0.1) calc(100% - 45px), transparent calc(100% - 37px)); } "
             ".kanban .kanban-column[data-scroll-top=\"1\"][data-scroll-bottom=\"0\"] .kanban-cards { -webkit-mask-image: linear-gradient(to bottom, transparent 0%, transparent 6px, rgba(0, 0, 0, 0.28) 18px, rgba(0, 0, 0, 0.72) 32px, #000 46px, #000 100%); mask-image: linear-gradient(to bottom, transparent 0%, transparent 6px, rgba(0, 0, 0, 0.28) 18px, rgba(0, 0, 0, 0.72) 32px, #000 46px, #000 100%); } "
             ".kanban .kanban-column[data-scroll-top=\"1\"][data-scroll-bottom=\"1\"] .kanban-cards { -webkit-mask-image: linear-gradient(to bottom, transparent 0%, transparent 6px, rgba(0, 0, 0, 0.28) 18px, rgba(0, 0, 0, 0.72) 32px, #000 46px, #000 calc(100% - 94px), rgba(0, 0, 0, 0.72) calc(100% - 76px), rgba(0, 0, 0, 0.36) calc(100% - 58px), rgba(0, 0, 0, 0.1) calc(100% - 45px), transparent calc(100% - 37px)); mask-image: linear-gradient(to bottom, transparent 0%, transparent 6px, rgba(0, 0, 0, 0.28) 18px, rgba(0, 0, 0, 0.72) 32px, #000 46px, #000 calc(100% - 94px), rgba(0, 0, 0, 0.72) calc(100% - 76px), rgba(0, 0, 0, 0.36) calc(100% - 58px), rgba(0, 0, 0, 0.1) calc(100% - 45px), transparent calc(100% - 37px)); } "
-            ".eduoss-scroll-btn { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); width: 24px; height: 24px; border-radius: 999px; border: 1px solid #cbd5e1; background: rgba(255, 255, 255, 0.92); color: #475569; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08); display: none; align-items: center; justify-content: center; cursor: pointer; z-index: 4; padding: 0; transition: background-color 120ms ease, transform 120ms ease; } "
-            ".eduoss-scroll-btn:hover { background: #ffffff; color: #0f172a; transform: translateX(-50%) translateY(1px); } "
+            ".eduoss-scroll-btn { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); width: 26px; height: 26px; border-radius: 999px; border: 1px solid rgba(15, 23, 42, 0.12); background: rgba(255, 255, 255, 0.9); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: #4b5563; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08); display: none; align-items: center; justify-content: center; cursor: pointer; z-index: 4; padding: 0; transition: background-color 140ms ease, transform 140ms ease, color 140ms ease; } "
+            ".eduoss-scroll-btn:hover { background: #ffffff; color: #111827; transform: translateX(-50%) translateY(1px); } "
             ".kanban .kanban-column[data-scroll-bottom=\"1\"] .eduoss-scroll-btn { display: inline-flex; } "
-            ".kanban-card { overflow: hidden !important; } "
+            ".kanban-card { overflow: hidden !important; border-radius: 12px !important; border: 1px solid rgba(15, 23, 42, 0.08) !important; background: #ffffff !important; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025) !important; transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease !important; } "
+            ".kanban-card:not(.add-card):hover { transform: translateY(-1px); border-color: rgba(15, 23, 42, 0.16) !important; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.05) !important; } "
             ".kanban-card-wrapper, .kanban-card-body, .kanban-title-area { min-width: 0 !important; max-width: 100% !important; } "
             ".kanban-title-area { height: auto !important; min-height: 22px !important; margin-bottom: 6px !important; } "
-            ".kanban-title-area a, .kanban-title-area a * { font-size: 12px !important; font-weight: 500 !important; white-space: normal !important; overflow: visible !important; text-overflow: clip !important; overflow-wrap: anywhere !important; word-break: break-word !important; line-height: 1.32 !important; display: block !important; } "
+            ".kanban-title-area a, .kanban-title-area a * { font-size: 12.2px !important; font-weight: 550 !important; color: #111827 !important; white-space: normal !important; overflow: visible !important; text-overflow: clip !important; overflow-wrap: anywhere !important; word-break: break-word !important; line-height: 1.35 !important; display: block !important; } "
             ".kanban-card-doc { display: flex !important; flex-wrap: wrap !important; gap: 4px !important; margin-bottom: 8px !important; } "
-            ".kanban-card-doc .text-truncate { display: inline-flex !important; align-items: center !important; gap: 3px !important; width: auto !important; max-width: 100% !important; padding: 1px 7px !important; border-radius: 999px !important; background: #f8fafc !important; border: 1px solid #e2e8f0 !important; color: #334155 !important; font-size: 10.5px !important; font-weight: 500 !important; line-height: 1.4 !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; } "
-            ".kanban-card-doc .text-truncate::before { font-size: 10px !important; font-weight: 600 !important; opacity: 0.72 !important; flex-shrink: 0 !important; } "
+            ".kanban-card-doc .text-truncate { display: inline-flex !important; align-items: center !important; gap: 3px !important; width: auto !important; max-width: 100% !important; padding: 1.5px 8px !important; border-radius: 999px !important; background: #f8fafc !important; border: 1px solid rgba(15, 23, 42, 0.08) !important; color: #374151 !important; font-size: 10.5px !important; font-weight: 500 !important; line-height: 1.42 !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; } "
+            ".kanban-card-doc .text-truncate::before { font-size: 10px !important; font-weight: 600 !important; opacity: 0.7 !important; flex-shrink: 0 !important; } "
             ".kanban-card-doc .text-truncate:has(a[data-doctype=\"HD Ticket Priority\"])::before { content: \"Priority:\"; } "
             ".kanban-card-doc .text-truncate:has(a[data-doctype=\"HD Team\"])::before { content: \"Team:\"; } "
             ".kanban-card-doc .text-truncate:has(a[data-doctype=\"HD Ticket Type\"])::before { content: \"Type:\"; } "
@@ -852,8 +920,8 @@ class FrappeClient:
             ".kanban-card-doc .text-truncate:has(a[data-value=\"Urgent\"]) a { color: #b91c1c !important; font-weight: 600 !important; } "
             ".kanban-card-doc .text-truncate:has(a[data-value=\"High\"]) { background: #fffbeb !important; border-color: #fde68a !important; color: #b45309 !important; } "
             ".kanban-card-doc .text-truncate:has(a[data-value=\"High\"]) a { color: #b45309 !important; font-weight: 600 !important; } "
-            ".kanban-card-doc .text-truncate:has(a[data-value=\"Medium\"]) { background: #eff6ff !important; border-color: #bfdbfe !important; color: #1d4ed8 !important; } "
-            ".kanban-card-doc .text-truncate:has(a[data-value=\"Medium\"]) a { color: #1d4ed8 !important; font-weight: 600 !important; } "
+            ".kanban-card-doc .text-truncate:has(a[data-value=\"Medium\"]) { background: rgba(37, 99, 235, 0.07) !important; border-color: rgba(37, 99, 235, 0.18) !important; color: #2563eb !important; } "
+            ".kanban-card-doc .text-truncate:has(a[data-value=\"Medium\"]) a { color: #2563eb !important; font-weight: 600 !important; } "
             ".kanban-card-doc .text-truncate:has(a[data-value=\"Low\"]) { background: #f0fdf4 !important; border-color: #bbf7d0 !important; color: #15803d !important; } "
             ".kanban-card-doc .text-truncate:has(a[data-value=\"Low\"]) a { color: #15803d !important; font-weight: 600 !important; } "
             ".kanban-card-doc .text-truncate span, .kanban-card-doc .text-truncate a { display: inline !important; color: inherit !important; font-size: 10.5px !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; } "
@@ -910,15 +978,14 @@ class FrappeClient:
         )
         script_injector = (
             "(function() {\n"
-            "  if (!document.querySelector('header .navbar')) {\n"
-            "    let st = document.getElementById('eduoss-kanban-fix');\n"
-            "    if (!st) {\n"
-            "      st = document.createElement('style');\n"
-            "      st.id = 'eduoss-kanban-fix';\n"
-            "      document.head.appendChild(st);\n"
-            "    }\n"
-            f"    st.textContent = {json.dumps(css_text)};\n"
+            "  let st = document.getElementById('eduoss-kanban-fix');\n"
+            "  if (!st) {\n"
+            "    st = document.createElement('style');\n"
+            "    st.id = 'eduoss-kanban-fix';\n"
+            "    document.head.appendChild(st);\n"
             "  }\n"
+            "  const hasNavbar = !!document.querySelector('header.navbar');\n"
+            f"  st.textContent = (hasNavbar ? {json.dumps(with_navbar_css)} : {json.dumps(no_navbar_css)}) + {json.dumps(shared_kanban_css)};\n"
             + sync_scroll_js
             + "  syncKanbanScroll();\n"
             "  setTimeout(syncKanbanScroll, 250);\n"
@@ -992,7 +1059,7 @@ def _fetch_superset_saved_query_urls() -> dict[str, str]:
         if not r.ok:
             return {}
         return {
-            str(item["label"]): f"{SUPERSET_PUBLIC_URL}/sqllab/?savedQueryId={item['id']}"
+            str(item["label"]): f"{SUPERSET_PUBLIC_ORIGIN}/sqllab/?savedQueryId={item['id']}"
             for item in r.json().get("result", [])
             if item.get("label") and item.get("id")
         }
@@ -1056,15 +1123,15 @@ def main() -> None:
     kb_ids: dict[str, str] = {}
     for title, raw_md in kb_sources:
         kb_ids[title] = client.ensure_article(title, raw_md, cat_name)
-    kb_urls = {title: f"{FRAPPE_PUBLIC_URL}/helpdesk/kb/articles/{art_id}" for title, art_id in kb_ids.items()}
+    kb_urls = {title: f"{FRAPPE_PUBLIC_ORIGIN}/helpdesk/kb/articles/{art_id}" for title, art_id in kb_ids.items()}
 
     sq_urls = _fetch_superset_saved_query_urls()
-    sup_dash_url = f"{SUPERSET_PUBLIC_URL}/superset/dashboard/eduoss-executive-command-center/"
-    sq_census_audit = sq_urls.get("Census Control Totals & Pell Career Audit", f"{SUPERSET_PUBLIC_URL}/sqllab/")
-    sq_census_hc = sq_urls.get("Official Census Headcount & SCH by Campus", f"{SUPERSET_PUBLIC_URL}/sqllab/")
-    sq_retention = sq_urls.get("Fall-to-Fall FTFT Retention (FERPA Suppressed)", f"{SUPERSET_PUBLIC_URL}/sqllab/")
-    sq_dfw = sq_urls.get("Gateway & Developmental Course DFW Bottlenecks", f"{SUPERSET_PUBLIC_URL}/sqllab/")
-    sq_ntr = sq_urls.get("Net Tuition Revenue (Unfunded Discount vs Endowed Aid)", f"{SUPERSET_PUBLIC_URL}/sqllab/")
+    sup_dash_url = f"{SUPERSET_PUBLIC_ORIGIN}/superset/dashboard/eduoss-executive-command-center/"
+    sq_census_audit = sq_urls.get("Census Control Totals & Pell Career Audit", f"{SUPERSET_PUBLIC_ORIGIN}/sqllab/")
+    sq_census_hc = sq_urls.get("Official Census Headcount & SCH by Campus", f"{SUPERSET_PUBLIC_ORIGIN}/sqllab/")
+    sq_retention = sq_urls.get("Fall-to-Fall FTFT Retention (FERPA Suppressed)", f"{SUPERSET_PUBLIC_ORIGIN}/sqllab/")
+    sq_dfw = sq_urls.get("Gateway & Developmental Course DFW Bottlenecks", f"{SUPERSET_PUBLIC_ORIGIN}/sqllab/")
+    sq_ntr = sq_urls.get("Net Tuition Revenue (Unfunded Discount vs Endowed Aid)", f"{SUPERSET_PUBLIC_ORIGIN}/sqllab/")
 
     client.ensure_saved_reply(
         "Census vs Live Banner Delta",
@@ -1246,27 +1313,27 @@ def main() -> None:
                 ),
                 "Medium",
                 "ir-steward-registrar",
-                "dean_arts_user@eduoss.local",
+                "provost_user@eduoss.local",
                 "On Hold",
                 "Campus Human-Subjects Survey",
                 "Validated IRB-2026-0412 approval and confirmed 312 opt-out students (`has_ferpa_directory_opt_out = true`) are excluded in fct_survey_frame.",
                 "Awaiting IRB Chair confirmation of final spring invitation window.",
             ),
             (
-                "[P3_Standard] Enable Arts & Sciences Dean RLS Role in Superset BI",
+                "[P3_Standard] Enable Engineering Dean RLS Role in Superset BI",
                 (
-                    "Requesting scoped Superset dashboard access for Dean of Arts & Sciences (college_code = 'ARTS') "
+                    "Requesting scoped Superset dashboard access for Dean of Engineering (college_code = 'ENG') "
                     "with Finance NTR restricted.\n\n"
                     f"- Superset Certified Dashboard: {sup_dash_url}\n"
                     f"- Data Cookbook Data Literacy Guide: {COOKBOOK_PUBLIC_URL}/guides/campus-data-literacy/"
                 ),
                 "Medium",
                 "ir-steward-curriculum",
-                "dean_arts_user@eduoss.local",
+                "dean_eng_user@eduoss.local",
                 "Closed",
                 "Dashboard Access or Bug",
-                "Provisioned EduOSS_Dean_ARTS role + ARTS_Retention_RLS / ARTS_Bottlenecks_RLS in bootstrap_superset.py.",
-                "Verified live API returns only ARTS rows for dean_arts_user and blocks mart_net_tuition_aid.",
+                "Provisioned EduOSS_Dean_ENG role + RLS_Dean_ENG_Retention / RLS_Dean_ENG_Bottlenecks in bootstrap_superset.py.",
+                "Verified live API returns only ENG rows for dean_eng_user and blocks mart_net_tuition_aid.",
             ),
             (
                 "[P2_Urgent] Gateway Calculus & Chemistry DFW Spike Investigation (Fall 2025)",
@@ -1322,8 +1389,8 @@ def main() -> None:
                 (
                     "12-week Scrumban roadmap approved (4 Epics, 16 stories, WIP Limit: 2/analyst). "
                     "HECVAT 4 & GLBA review scheduled with CISO in Weeks 1-2.\n\n"
-                    f"- Frappe PM Dashboard: {FRAPPE_PUBLIC_URL}/app/dashboard-view/EduOSS%20PM%20Dashboard\n"
-                    f"- Frappe Triage Kanban: {FRAPPE_PUBLIC_URL}/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board\n"
+                    f"- Frappe PM Dashboard: {FRAPPE_PUBLIC_ORIGIN}/app/dashboard-view/EduOSS%20PM%20Dashboard\n"
+                    f"- Frappe Triage Kanban: {FRAPPE_PUBLIC_ORIGIN}/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board\n"
                     f"- Superset CDS Funnel Tab: {sup_dash_url}\n"
                     f"- OpenMetadata (slate_crm_api): {OPENMETADATA_PUBLIC_URL}/"
                 ),

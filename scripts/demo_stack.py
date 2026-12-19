@@ -1,0 +1,533 @@
+#!/usr/bin/env python3
+"""One-command turnkey Portal + Dex OIDC demo stack launcher (`make demo-up`, `make demo-down`)."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import time
+import urllib.parse
+from pathlib import Path
+
+import requests
+import urllib3
+from dotenv import dotenv_values
+
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.stop_stack import stop_compose_stacks, stop_host_processes
+
+DEMO_PROJECT = "eduoss_demo"
+DEMO_PROFILES = ("demo-auth", "admin", "ide")
+PROD_COMPOSE_FILE = "deploy/docker-compose.prod.yml"
+
+
+def build_demo_env(env_map: dict[str, str], extra_profiles: tuple[str, ...] = ()) -> dict[str, str]:
+    """Merge .env + host environment with turnkey Portal + Dex OIDC defaults."""
+    merged = {**env_map, **os.environ}
+    domain = (merged.get("EDUOSS_DOMAIN") or "localhost").strip() or "localhost"
+    profiles: list[str] = []
+    raw_profiles = merged.get("COMPOSE_PROFILES", "")
+    for item in [*raw_profiles.split(","), *DEMO_PROFILES, *extra_profiles]:
+        cleaned = item.strip()
+        if cleaned and cleaned not in profiles:
+            profiles.append(cleaned)
+
+    tls_mode = (merged.get("EDUOSS_TLS_MODE") or "internal").strip() or "internal"
+    base_url = (merged.get("EDUOSS_BASE_URL") or f"https://{domain}").rstrip("/")
+    oidc_client_id = (merged.get("OIDC_CLIENT_ID") or "eduoss-portal").strip() or "eduoss-portal"
+    oidc_secret = (merged.get("OIDC_CLIENT_SECRET") or "change_me_oidc_client_secret").strip()
+
+    defaults = {
+        "EDUOSS_ENV": "demo",
+        "COMPOSE_PROFILES": ",".join(profiles),
+        "SOURCE_MODE": "synthetic",
+        "SOURCE_ERP": "",
+        "INGESTION_TARGET": "lakehouse",
+        "INGESTION_TIER": "3",
+        "EDUOSS_DOMAIN": domain,
+        "EDUOSS_SITE_ADDRESS": (merged.get("EDUOSS_SITE_ADDRESS") or domain).strip() or domain,
+        "EDUOSS_TLS_MODE": tls_mode,
+        "EDUOSS_BASE_URL": base_url,
+        "EDUOSS_PULL_POLICY": (merged.get("EDUOSS_PULL_POLICY") or "missing").strip() or "missing",
+        "OIDC_ISSUER_URL": f"{base_url}/dex",
+        "OIDC_CLIENT_ID": oidc_client_id,
+        "OIDC_CLIENT_SECRET": oidc_secret,
+        "OAUTH2_PROXY_SKIP_OIDC_DISCOVERY": "true",
+        "OAUTH2_PROXY_LOGIN_URL": f"{base_url}/dex/auth",
+        "OAUTH2_PROXY_REDEEM_URL": "http://dex:5556/dex/token",
+        "OAUTH2_PROXY_OIDC_JWKS_URL": "http://dex:5556/dex/keys",
+        "OAUTH2_PROXY_REDIRECT_URL": f"{base_url}/oauth2/callback",
+        "OAUTH2_PROXY_APPROVAL_PROMPT": "auto",
+        "OAUTH2_PROXY_SSL_INSECURE_SKIP_VERIFY": "true" if tls_mode == "internal" else "false",
+        "COOKBOOK_PUBLIC_URL": f"{base_url}/cookbook",
+        "SUPERSET_PUBLIC_URL": f"{base_url}/superset",
+        "FRAPPE_PUBLIC_URL": f"{base_url}/helpdesk",
+        "OPENMETADATA_PUBLIC_URL": f"{base_url}/governance",
+        "DAGSTER_PUBLIC_URL": f"{base_url}/dagster",
+        "EDUAI_PUBLIC_URL": f"{base_url}/eduai",
+        "TABULARIS_PUBLIC_URL": base_url,
+        "TABULARIS_ALLOWED_ORIGINS": base_url,
+        "TABULARIS_WEB_PROXY_SECRET": (
+            merged.get("TABULARIS_WEB_PROXY_SECRET") or "change_me_tabularis_proxy_secret_32chars"
+        ).strip(),
+        "TABULARIS_PROVISIONING_TOKEN": (
+            merged.get("TABULARIS_PROVISIONING_TOKEN") or "change_me_tabularis_provisioning_token_32chars"
+        ).strip(),
+    }
+    merged.update(defaults)
+    return merged
+
+
+def _load_env_file(repo_root: Path) -> dict[str, str]:
+    env_path = repo_root / ".env"
+    if not env_path.is_file():
+        return {}
+    return {k: v for k, v in dotenv_values(env_path).items() if k and v is not None}
+
+
+def _compose_cmd(repo_root: Path, profiles: tuple[str, ...] = DEMO_PROFILES, project: str = DEMO_PROJECT) -> list[str]:
+    cmd = ["docker", "compose", "-f", str(repo_root / PROD_COMPOSE_FILE), "-p", project]
+    for p in profiles:
+        cmd.extend(["--profile", p])
+    return cmd
+
+
+def _container_name(service: str, project: str = DEMO_PROJECT) -> str:
+    return f"{project}-{service}-1"
+
+
+def _wait_for_container_healthy(container: str, timeout_s: int = 180) -> None:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        res = subprocess.run(
+            ["docker", "inspect", "--format", "{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}", container],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        state = res.stdout.strip().lower()
+        if state in {"healthy", "running"}:
+            return
+        if state in {"exited", "dead"}:
+            raise RuntimeError(f"Container {container} stopped unexpectedly (state={state}).")
+        time.sleep(2)
+    raise RuntimeError(f"Timed out waiting for container {container} to become healthy.")
+
+
+def _wait_for_exited_zero(container: str, timeout_s: int = 420) -> None:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        res = subprocess.run(
+            ["docker", "inspect", "--format", "{{.State.Status}}:{{.State.ExitCode}}", container],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        raw = res.stdout.strip().lower()
+        if raw == "exited:0":
+            return
+        if raw.startswith("exited:"):
+            raise RuntimeError(f"Init container {container} failed ({raw}).")
+        time.sleep(3)
+    raise RuntimeError(f"Timed out waiting for init container {container}.")
+
+
+def _docker_exec(
+    container: str,
+    cmd: list[str],
+    stdin_path: Path | None = None,
+    check: bool = True,
+    env_vars: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    full = ["docker", "exec"]
+    for key, val in (env_vars or {}).items():
+        full.extend(["-e", f"{key}={val}"])
+    stdin_data: str | None = None
+    if stdin_path is not None:
+        full.append("-i")
+        stdin_data = stdin_path.read_text(encoding="utf-8")
+    full.extend([container, *cmd])
+    return subprocess.run(full, input=stdin_data, text=True, check=check)
+
+
+def _seed_demo_if_needed(repo_root: Path, env: dict[str, str], scale: str) -> bool:
+    pg_ctr = _container_name("sis-postgres")
+    app_ctr = _container_name("dagster-webserver")
+
+    pg_user = env.get("SIS_POSTGRES_USER", "sis_admin")
+    pg_db = env.get("SIS_POSTGRES_DB", "sis_oltp")
+
+    print("==> [2/5] Ensuring MinIO buckets & checking Postgres SIS state...")
+    _docker_exec(
+        app_ctr,
+        [
+            "python",
+            "-c",
+            (
+                "import os; from minio import Minio; "
+                "from minio.versioningconfig import VersioningConfig, ENABLED; "
+                "c = Minio('minio:9000', access_key=os.getenv('MINIO_ROOT_USER', 'minioadmin'), "
+                "secret_key=os.getenv('MINIO_ROOT_PASSWORD', 'change_me_local_minio'), secure=False); "
+                "[c.make_bucket(b) for b in ('lakehouse-bronze','lakehouse-silver','lakehouse-gold','lakehouse-backups') if not c.bucket_exists(b)]; "
+                "c.set_bucket_versioning('lakehouse-gold', VersioningConfig(ENABLED)); "
+                "c.set_bucket_versioning('lakehouse-backups', VersioningConfig(ENABLED))"
+            ),
+        ],
+    )
+
+    cnt_res = subprocess.run(
+        ["docker", "exec", pg_ctr, "psql", "-U", pg_user, "-d", pg_db, "-tAc", "SELECT COUNT(*) FROM sis_person_identity;"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    person_count = int(cnt_res.stdout.strip() or "0") if cnt_res.returncode == 0 else 0
+    bi_db = repo_root / "data" / "university_lakehouse_bi.duckdb"
+    lakehouse_db = repo_root / "data" / "university_lakehouse.duckdb"
+    fresh_seed = person_count == 0 or not lakehouse_db.exists()
+
+    if fresh_seed:
+        print(f"==> [3/5] Seeding synthetic SIS (--scale {scale}), applying RLS/RBAC, and running dlt + dbt build...")
+        if person_count == 0:
+            _docker_exec(app_ctr, ["python", "01-oltp-olap-and-dba/scripts/load_synthetic_sis.py", "--scale", scale, "--seed", "42"])
+            _docker_exec(
+                pg_ctr,
+                ["psql", "-v", "ON_ERROR_STOP=1", "-U", pg_user, "-d", pg_db],
+                stdin_path=repo_root / "01-oltp-olap-and-dba/sql/rls_policies.sql",
+            )
+            _docker_exec(
+                pg_ctr,
+                ["psql", "-v", "ON_ERROR_STOP=1", "-U", pg_user, "-d", pg_db],
+                stdin_path=repo_root / "01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql",
+            )
+        _docker_exec(app_ctr, ["python", "02-elt-and-orchestration/ingestion/dlt_sis_bronze.py"])
+        _docker_exec(app_ctr, ["python", "02-elt-and-orchestration/ingestion/dlt_external_sources.py"])
+        _docker_exec(
+            app_ctr,
+            ["bash", "-lc", "cd /app/02-elt-and-orchestration/university_analytics && dbt deps && dbt build"],
+        )
+        _docker_exec(
+            app_ctr,
+            [
+                "python",
+                "-c",
+                "import runpy; runpy.run_path('/app/04-bi-and-analytics/superset/bootstrap_superset.py')['build_bi_duckdb_snapshot']()",
+            ],
+        )
+    elif not bi_db.exists():
+        print("==> [3/5] Building L1/L2 BI DuckDB snapshot...")
+        _docker_exec(
+            app_ctr,
+            [
+                "python",
+                "-c",
+                "import runpy; runpy.run_path('/app/04-bi-and-analytics/superset/bootstrap_superset.py')['build_bi_duckdb_snapshot']()",
+            ],
+        )
+    else:
+        print("==> [3/5] Existing synthetic SIS and BI DuckDB detected; skipping re-seed.")
+    return fresh_seed
+
+
+def _bootstrap_consoles(repo_root: Path, env: dict[str, str], fresh_seed: bool) -> None:
+    app_ctr = _container_name("dagster-webserver")
+    sup_ctr = _container_name("superset")
+    tab_ctr = _container_name("tabularis")
+    tab_analyst_ctr = _container_name("tabularis-analyst")
+    frappe_init_ctr = _container_name("frappe-create-site")
+    frappe_web_ctr = _container_name("frappe-frontend")
+    om_ctr = _container_name("openmetadata-server")
+
+    print("==> [4/5] Bootstrapping Superset, OpenMetadata, Frappe Helpdesk, WhoDB & Tabularis...")
+    _wait_for_container_healthy(sup_ctr, timeout_s=180)
+    sup_chk = subprocess.run(
+        [
+            "docker",
+            "exec",
+            app_ctr,
+            "python",
+            "-c",
+            (
+                "import os, requests; "
+                "r = requests.post('http://superset:8088/api/v1/security/login', "
+                "json={'username': os.getenv('SUPERSET_USER','admin'), 'password': os.getenv('SUPERSET_PASSWORD','admin'), 'provider':'db'}, timeout=5); "
+                "assert r.ok; tok = r.json()['access_token']; "
+                "d = requests.get('http://superset:8088/api/v1/dashboard/eduoss-executive-command-center', headers={'Authorization': f'Bearer {tok}'}, timeout=5); "
+                "assert d.ok"
+            ),
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    if sup_chk.returncode != 0:
+        _docker_exec(sup_ctr, ["superset", "db", "upgrade"])
+        _docker_exec(
+            sup_ctr,
+            [
+                "superset",
+                "fab",
+                "create-admin",
+                "--username",
+                env.get("SUPERSET_USER", "admin"),
+                "--firstname",
+                "Admin",
+                "--lastname",
+                "User",
+                "--email",
+                "admin@eduoss.local",
+                "--password",
+                env.get("SUPERSET_PASSWORD", "admin"),
+            ],
+            check=False,
+        )
+        _docker_exec(sup_ctr, ["superset", "init"])
+        _docker_exec(app_ctr, ["python", "04-bi-and-analytics/superset/bootstrap_superset.py"])
+
+    _wait_for_container_healthy(om_ctr, timeout_s=240)
+    om_chk = subprocess.run(
+        [
+            "docker",
+            "exec",
+            app_ctr,
+            "python",
+            "-c",
+            (
+                "import base64, requests; "
+                "pw = base64.b64encode(b'admin').decode(); "
+                "tok = requests.post('http://openmetadata-server:8585/api/v1/users/login', json={'email':'admin@open-metadata.org','password':pw}, timeout=5).json()['accessToken']; "
+                "hdrs = {'Authorization': f'Bearer {tok}'}; "
+                "tot = requests.get('http://openmetadata-server:8585/api/v1/tables?limit=1', headers=hdrs, timeout=5).json()['paging']['total']; "
+                "assert int(tot) >= 50; "
+                "hits = requests.get('http://openmetadata-server:8585/api/v1/search/query?q=*&index=table_search_index&from=0&size=1', headers=hdrs, timeout=5).json()['hits']['total']['value']; "
+                "assert int(hits) >= 50"
+            ),
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    if om_chk.returncode != 0:
+        _docker_exec(app_ctr, ["python", "03-data-governance/scripts/load_openmetadata_governance.py"])
+
+    _wait_for_exited_zero(frappe_init_ctr, timeout_s=420)
+    _wait_for_container_healthy(frappe_web_ctr, timeout_s=180)
+    fr_chk = subprocess.run(
+        [
+            "docker",
+            "exec",
+            app_ctr,
+            "python",
+            "-c",
+            (
+                "import os, requests; s = requests.Session(); "
+                "s.post('http://frappe-frontend:8080/api/method/login', data={'usr': os.getenv('FRAPPE_USER','Administrator'), 'pwd': os.getenv('FRAPPE_PASSWORD','admin')}, timeout=5).raise_for_status(); "
+                "r = s.get('http://frappe-frontend:8080/api/resource/HD Team/ir-core-analytics', timeout=5); "
+                "assert r.ok"
+            ),
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    if fr_chk.returncode != 0:
+        _docker_exec(app_ctr, ["python", "05-service-delivery-and-pm/ticketing/seed_frappe_helpdesk.py"])
+    _docker_exec(
+        app_ctr,
+        ["python", "05-service-delivery-and-pm/ticketing/configure_oidc.py"],
+        check=False,
+        env_vars={
+            "EDUOSS_ENV": env.get("EDUOSS_ENV", "demo"),
+            "OIDC_ISSUER_URL": env.get("OIDC_ISSUER_URL", "https://localhost/dex"),
+            "OIDC_CLIENT_ID": env.get("OIDC_CLIENT_ID", "eduoss-portal"),
+            "OIDC_CLIENT_SECRET": env.get("OIDC_CLIENT_SECRET", "change_me_oidc_client_secret"),
+        },
+    )
+
+    if fresh_seed:
+        subprocess.run([*_compose_cmd(repo_root), "restart", "whodb"], cwd=repo_root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+    _wait_for_container_healthy(tab_ctr, timeout_s=180)
+    _docker_exec(tab_ctr, ["/usr/local/bin/eduoss-sync-duckdb.sh"], check=False)
+    _wait_for_container_healthy(tab_analyst_ctr, timeout_s=180)
+    _docker_exec(tab_analyst_ctr, ["/usr/local/bin/eduoss-sync-duckdb.sh"], check=False)
+    _provision_tabularis_connections(app_ctr, env)
+
+
+def _provision_tabularis_connections(app_ctr: str, env: dict[str, str]) -> None:
+    """Provision full Tabularis (Admin) and isolated IR-only Tabularis (Analyst)."""
+    pg_db = env.get("SIS_POSTGRES_DB", "sis_oltp")
+    pg_user = env.get("SIS_POSTGRES_USER", "sis_admin")
+    pg_pw = env.get("SIS_POSTGRES_PASSWORD", "change_me_local_oltp")
+    base_url = env.get("TABULARIS_PUBLIC_URL", "https://localhost")
+    proxy_secret = env.get("TABULARIS_WEB_PROXY_SECRET", "change_me_tabularis_proxy_secret_32chars")
+    host_hdr = urllib.parse.urlparse(base_url).netloc or "localhost"
+
+    script = f"""
+import requests
+
+def sync_instance(base: str, user_email: str, specs: list[dict], allowed_names: set[str]) -> None:
+    s = requests.Session()
+    s.headers.update({{
+        "Host": {host_hdr!r},
+        "Origin": {base_url!r},
+        "Referer": f"{{{base_url!r}}}/dba/",
+        "X-Forwarded-Proto": "https",
+        "X-Tabularis-User": user_email,
+        "X-Tabularis-Proxy-Secret": {proxy_secret!r},
+        "X-Forwarded-For": "172.18.0.1",
+    }})
+    sess = s.get(f"{{base}}/api/v1/session", timeout=10)
+    sess.raise_for_status()
+    csrf = sess.json().get("csrfToken", "")
+    cookie_hdr = "; ".join(f"{{c.name}}={{c.value}}" for c in s.cookies)
+    rpc = {{"x-tabularis-csrf": csrf}}
+    if cookie_hdr:
+        rpc["Cookie"] = cookie_hdr
+    existing = s.post(f"{{base}}/api/v1/rpc/get_connections_with_groups", headers=rpc, timeout=10)
+    existing.raise_for_status()
+    seen = set()
+    for c in existing.json().get("data", {{}}).get("connections", []):
+        if not isinstance(c, dict):
+            continue
+        cname = c.get("name", "")
+        cid = str(c.get("id", ""))
+        if cname not in allowed_names or cname in seen or cid.startswith("provisioned-"):
+            s.post(f"{{base}}/api/v1/rpc/delete_connection", headers=rpc, json={{"id": cid}}, timeout=10)
+        else:
+            seen.add(cname)
+    for spec in specs:
+        if spec["name"] not in seen:
+            s.post(f"{{base}}/api/v1/rpc/save_connection", headers=rpc, json=spec, timeout=10).raise_for_status()
+
+adm_specs = [
+    {{"name": "EduOSS OLTP — DBA Admin (Postgres Direct)", "params": {{"driver": "postgresql", "host": "sis-postgres", "port": 5432, "database": {pg_db!r}, "username": {pg_user!r}, "password": {pg_pw!r}, "read_only": False}}}},
+    {{"name": "EduOSS OLTP — IR Analyst (PgBouncer)", "params": {{"driver": "postgresql", "host": "sis-pgbouncer", "port": 5432, "database": {pg_db!r}, "username": "ir_analyst_user", "password": "test_analyst_pw", "read_only": True}}}},
+    {{"name": "EduOSS Gold/Semantic BI (DuckDB)", "params": {{"driver": "duckdb", "database": "/data/db/university_lakehouse_bi.duckdb", "read_only": False}}}},
+]
+analyst_specs = adm_specs[1:]
+sync_instance("http://tabularis:8080", "admin@eduoss.local", adm_specs, {{s["name"] for s in adm_specs}})
+sync_instance("http://tabularis-analyst:8080", "ir_analyst@eduoss.local", analyst_specs, {{s["name"] for s in analyst_specs}})
+"""
+    _docker_exec(app_ctr, ["python", "-c", script], check=True)
+
+
+def _open_browser(url: str) -> None:
+    system = platform.system()
+    if system == "Darwin" and shutil.which("open"):
+        subprocess.Popen(["open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    elif system == "Linux":
+        opener = shutil.which("wslview") or shutil.which("xdg-open")
+        if opener:
+            subprocess.Popen([opener, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def demo_up(
+    repo_root: Path = REPO_ROOT,
+    scale: str = "full",
+    open_browser: bool = True,
+    build: bool = True,
+    dry_run: bool = False,
+) -> dict[str, object]:
+    """Bring up the unified turnkey Portal stack (Caddy + Dex OIDC + all consoles + Tabularis)."""
+    file_env = _load_env_file(repo_root)
+    if not file_env and not dry_run:
+        subprocess.run(["make", "bootstrap"], cwd=repo_root, check=True)
+        file_env = _load_env_file(repo_root)
+
+    env = build_demo_env(file_env)
+    cmd = [*_compose_cmd(repo_root), "up", "-d"]
+    if build:
+        cmd.append("--build")
+
+    if dry_run:
+        return {"dry_run": True, "project": DEMO_PROJECT, "profiles": list(DEMO_PROFILES), "command": cmd, "portal_url": f"{env['EDUOSS_BASE_URL']}/"}
+
+    print("==> [1/5] Stopping conflicting local stacks & starting core data services (Postgres + MinIO + Dagster)...")
+    stop_host_processes()
+    stop_compose_stacks(action="stop")
+    # Stage A: Start core data/ELT containers first so full-scale dlt + dbt runs with ample VM RAM.
+    stage_a_cmd = [*_compose_cmd(repo_root), "up", "-d"]
+    if build:
+        stage_a_cmd.append("--build")
+    stage_a_cmd.extend(["sis-postgres", "minio", "dagster-webserver"])
+    subprocess.run(stage_a_cmd, cwd=repo_root, env=env, check=True)
+
+    _wait_for_container_healthy(_container_name("sis-postgres"), timeout_s=120)
+    _wait_for_container_healthy(_container_name("dagster-webserver"), timeout_s=180)
+
+    fresh_seed = _seed_demo_if_needed(repo_root, env, scale=scale)
+
+    print("==> [3b/5] Starting full unified Portal stack (Caddy + Dex + Superset + OpenMetadata + Frappe + Tabularis)...")
+    subprocess.run(cmd, cwd=repo_root, env=env, check=True)
+    _wait_for_container_healthy(_container_name("caddy"), timeout_s=120)
+    _bootstrap_consoles(repo_root, env, fresh_seed=fresh_seed)
+
+    print("==> [5/5] Verifying Caddy HTTPS & Dex OIDC landing readiness...")
+    base_url = env["EDUOSS_BASE_URL"]
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        try:
+            hz = requests.get("https://127.0.0.1/caddy-healthz", verify=False, timeout=5)
+            disc = requests.get("https://127.0.0.1/dex/.well-known/openid-configuration", verify=False, timeout=5)
+            if hz.status_code == 200 and disc.status_code == 200:
+                break
+        except requests.RequestException:
+            pass
+        time.sleep(2)
+    else:
+        raise RuntimeError("Timed out waiting for https://127.0.0.1/caddy-healthz and /dex OIDC discovery.")
+
+    portal_url = f"{base_url}/"
+    print()
+    print("✅ edu-oss Turnkey Portal is LIVE!")
+    print(f"   Landing Portal : {portal_url}")
+    print("   Demo Personas  : provost_user@eduoss.local / provost (Provost)")
+    print("                    dean_eng_user@eduoss.local / deaneng (Dean)")
+    print("                    ir_analyst@eduoss.local / analyst (Analyst)")
+    print("                    admin@eduoss.local / admin (Admin / DBA)")
+    print("   Spin Down      : make stop   (pause, keep state) | make down (remove containers, keep volumes)")
+    print("   Factory Reset  : make demo-reset (wipe demo volumes)")
+
+    if open_browser:
+        _open_browser(portal_url)
+    return {"dry_run": False, "project": DEMO_PROJECT, "portal_url": portal_url}
+
+
+def demo_down(repo_root: Path = REPO_ROOT, remove_volumes: bool = False) -> None:
+    """Stop/remove the unified turnkey Portal stack (`eduoss_demo`)."""
+    cmd = [*_compose_cmd(repo_root, profiles=("demo-auth", "admin", "ide", "gpu")), "down"]
+    if remove_volumes:
+        cmd.append("-v")
+    subprocess.run(cmd, cwd=repo_root, check=False)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Manage the turnkey edu-oss Portal + Dex OIDC demo stack.")
+    parser.add_argument("action", choices=("up", "down", "reset"), help="Lifecycle action")
+    parser.add_argument("--scale", choices=("ci", "full"), default="full", help="Synthetic SIS seed scale on first boot")
+    parser.add_argument("--no-open", action="store_true", help="Do not launch default browser after startup")
+    parser.add_argument("--no-build", action="store_true", help="Skip Docker image rebuild (use pulled/cached images)")
+    parser.add_argument("--dry-run", action="store_true", help="Return resolved configuration without mutating containers")
+    args = parser.parse_args()
+
+    if args.action == "up":
+        demo_up(scale=args.scale, open_browser=not args.no_open, build=not args.no_build, dry_run=args.dry_run)
+    elif args.action == "down":
+        demo_down(remove_volumes=False)
+    elif args.action == "reset":
+        demo_down(remove_volumes=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
