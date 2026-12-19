@@ -44,10 +44,14 @@ def _is_weak_or_placeholder(val: str) -> bool:
     return len(val.strip()) < 12
 
 
-class EduossRuntimeConfig(BaseModel):
-    """Typed runtime configuration validating production secret & OIDC readiness."""
+REPO_ROOT = Path(__file__).resolve().parents[1]
+VALID_EDUOSS_ENVS = ("dev", "demo", "sandbox", "production")
 
-    eduoss_env: str = Field(default="dev", pattern="^(dev|production)$")
+
+class EduossRuntimeConfig(BaseModel):
+    """Typed runtime configuration validating environment modes, non-mixing, and OIDC readiness."""
+
+    eduoss_env: str = Field(default="dev", pattern="^(dev|demo|sandbox|production)$")
     source_mode: str = Field(default="synthetic", pattern="^(synthetic|campus)$")
     source_erp: str = Field(
         default="synthetic",
@@ -55,6 +59,8 @@ class EduossRuntimeConfig(BaseModel):
     )
     ingestion_target: str = Field(default="lakehouse", pattern="^(lakehouse|postgres_ods)$")
     ingestion_tier: int = Field(default=3, ge=1, le=3)
+    campus_marker_exists: bool = False
+    synthetic_marker_exists: bool = False
     sis_postgres_password: str = ""
     minio_root_password: str = ""
     superset_secret_key: str = ""
@@ -75,6 +81,15 @@ class EduossRuntimeConfig(BaseModel):
         if self.source_mode == "synthetic" and self.source_erp != "synthetic":
             raise ValueError(
                 f"SOURCE_MODE=synthetic does not permit SOURCE_ERP={self.source_erp!r}."
+            )
+        if self.campus_marker_exists and self.source_mode == "synthetic":
+            raise ValueError(
+                "Campus data marker (.campus_initialized) detected; SOURCE_MODE=synthetic is blocked to protect campus records."
+            )
+        if self.eduoss_env in {"production", "sandbox"} and self.source_mode == "campus" and self.synthetic_marker_exists:
+            raise ValueError(
+                f"Synthetic data marker (.synthetic_initialized) detected under EDUOSS_ENV={self.eduoss_env} + "
+                "SOURCE_MODE=campus. Run 'make purge-synthetic' before loading campus data."
             )
         if self.eduoss_env != "production":
             return self
@@ -101,21 +116,36 @@ class EduossRuntimeConfig(BaseModel):
         return self
 
 
-def validate_environment(env: dict[str, str] | None = None) -> EduossRuntimeConfig:
+def validate_environment(
+    env: dict[str, str] | None = None,
+    data_dir: Path | None = None,
+) -> EduossRuntimeConfig:
     """Validate the provided (or os.environ) dictionary against EduossRuntimeConfig."""
     src = dict(os.environ) if env is None else env
+    resolved_data = data_dir if data_dir is not None else Path(src.get("EDUOSS_DATA_DIR", str(REPO_ROOT / "data")))
+    campus_marker = (resolved_data / ".campus_initialized").exists()
+    synthetic_marker = (resolved_data / ".synthetic_initialized").exists()
     source_mode = src.get("SOURCE_MODE", "synthetic").strip().lower() or "synthetic"
     default_erp = "synthetic" if source_mode == "synthetic" else "banner"
     source_erp = src.get("SOURCE_ERP", "").strip().lower() or default_erp
     ingestion_target = src.get("INGESTION_TARGET", "lakehouse").strip().lower() or "lakehouse"
     default_tier = "3" if source_mode == "synthetic" else "1"
     tier_raw = src.get("INGESTION_TIER", "").strip() or default_tier
+    try:
+        tier_val = int(tier_raw)
+    except ValueError as exc:
+        raise ValidationError.from_exception_data(
+            "EduossRuntimeConfig",
+            [{"type": "int_parsing", "loc": ("ingestion_tier",), "input": tier_raw}],
+        ) from exc
     return EduossRuntimeConfig(
         eduoss_env=src.get("EDUOSS_ENV", "dev").strip().lower() or "dev",
         source_mode=source_mode,
         source_erp=source_erp,
         ingestion_target=ingestion_target,
-        ingestion_tier=tier_raw,  # type: ignore[arg-type]
+        ingestion_tier=tier_val,
+        campus_marker_exists=campus_marker,
+        synthetic_marker_exists=synthetic_marker,
         sis_postgres_password=resolve_secret(src, "SIS_POSTGRES_PASSWORD", "change_me_local_oltp"),
         minio_root_password=resolve_secret(src, "MINIO_ROOT_PASSWORD", "change_me_local_minio"),
         superset_secret_key=resolve_secret(src, "SUPERSET_SECRET_KEY", "change_me_superset_secret_key"),

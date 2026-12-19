@@ -6,9 +6,14 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import re
 import sys
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
+
+from dotenv import dotenv_values
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SEEDS_DIR = REPO_ROOT / "02-elt-and-orchestration" / "university_analytics" / "seeds"
@@ -205,6 +210,213 @@ def generate_onboarding_checklist(
     return out_path
 
 
+SYNTHETIC_SIS_TABLES = (
+    "adv_alumni_outcomes",
+    "adv_gifts_pledges",
+    "adv_constituents",
+    "sis_meal_plan_assignments",
+    "sis_housing_assignments",
+    "ref_residence_halls",
+    "sis_section_meetings",
+    "ref_rooms",
+    "ref_buildings",
+    "gl_finance_transactions",
+    "sis_student_payments",
+    "sis_student_charges",
+    "sis_student_prior_education",
+    "sis_student_test_scores",
+    "sis_advisor_assignments",
+    "sis_student_holds",
+    "sis_student_cohorts",
+    "sis_section_instructors",
+    "sis_registration_events",
+    "sis_application_events",
+    "sis_financial_aid_events",
+    "sis_transfer_credits",
+    "sis_degree_completions",
+    "sis_admissions_applications",
+    "sis_financial_aid_awards",
+    "sis_student_registrations",
+    "sis_class_sections",
+    "sis_course_catalog",
+    "sis_faculty_appointments",
+    "sis_student_program_plan_stack",
+    "sis_student_term_record",
+    "sis_student_career",
+    "sis_person_identity",
+    "ref_tuition_rates",
+    "ref_term_calendar",
+    "xw_term_year",
+    "ref_terms",
+    "ref_campuses",
+)
+
+DEMO_FRAPPE_RAISERS = frozenset(
+    {
+        "dagster-alerts@eduoss.local",
+        "provost_user@eduoss.local",
+        "dean_eng_user@eduoss.local",
+        "dean_arts_user@eduoss.local",
+        "admissions-ops@eduoss.local",
+    }
+)
+DEMO_SUBJECT_PREFIXES = (
+    "[P1_Critical]",
+    "[P2_Urgent]",
+    "[P3_Standard]",
+    "[P4_Strategic]",
+    "[E2E-",
+)
+
+
+def _default_pg_truncate(env_map: dict[str, str], dry_run: bool) -> str:
+    import psycopg2
+
+    if dry_run:
+        return "dry_run"
+    try:
+        conn = psycopg2.connect(
+            host=env_map.get("SIS_POSTGRES_HOST", "127.0.0.1"),
+            port=int(env_map.get("SIS_POSTGRES_PORT", "5432")),
+            dbname=env_map.get("SIS_POSTGRES_DB", "sis_oltp"),
+            user=env_map.get("SIS_POSTGRES_USER", "sis_admin"),
+            password=env_map.get("SIS_POSTGRES_PASSWORD", "change_me_local_oltp"),
+            connect_timeout=3,
+        )
+    except psycopg2.OperationalError:
+        return "skipped_unreachable"
+    try:
+        conn.autocommit = False
+        with conn.cursor() as cur:
+            cur.execute(f"TRUNCATE TABLE {', '.join(SYNTHETIC_SIS_TABLES)} RESTART IDENTITY CASCADE;")
+        conn.commit()
+    finally:
+        conn.close()
+    return "purged"
+
+
+def _default_minio_purge(env_map: dict[str, str], dry_run: bool) -> dict[str, int]:
+    from minio import Minio
+    from minio.deleteobjects import DeleteObject
+    from minio.error import S3Error
+
+    buckets = (
+        env_map.get("MINIO_BUCKET_BRONZE", "lakehouse-bronze"),
+        env_map.get("MINIO_BUCKET_SILVER", "lakehouse-silver"),
+        env_map.get("MINIO_BUCKET_GOLD", "lakehouse-gold"),
+    )
+    endpoint = env_map.get("MINIO_ENDPOINT", "http://127.0.0.1:9000")
+    secure = endpoint.startswith("https://")
+    host = endpoint.replace("https://", "").replace("http://", "").rstrip("/")
+    client = Minio(
+        host,
+        access_key=env_map.get("MINIO_ROOT_USER", "minioadmin"),
+        secret_key=env_map.get("MINIO_ROOT_PASSWORD", "change_me_local_minio"),
+        secure=secure,
+    )
+    removed: dict[str, int] = {}
+    for bucket in buckets:
+        try:
+            if not client.bucket_exists(bucket):
+                removed[bucket] = 0
+                continue
+            objs = [DeleteObject(o.object_name) for o in client.list_objects(bucket, recursive=True) if o.object_name]
+            removed[bucket] = len(objs)
+            if objs and not dry_run:
+                list(client.remove_objects(bucket, objs))
+        except (S3Error, OSError):
+            removed[bucket] = -1
+    return removed
+
+
+def _default_frappe_purge(env_map: dict[str, str], dry_run: bool) -> dict[str, int | str]:
+    import requests
+
+    frappe_url = env_map.get("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+    user = env_map.get("FRAPPE_USER", "Administrator")
+    pw = env_map.get("FRAPPE_PASSWORD", "admin")
+    sess = requests.Session()
+    try:
+        login = sess.post(f"{frappe_url}/api/method/login", data={"usr": user, "pwd": pw}, timeout=5)
+        if not login.ok:
+            return {"status": "skipped_unreachable", "deleted": 0}
+        res = sess.get(
+            f"{frappe_url}/api/resource/HD Ticket",
+            params={"fields": '["name","subject","raised_by"]', "limit_page_length": 500},
+            timeout=10,
+        )
+        if not res.ok:
+            return {"status": "skipped_error", "deleted": 0}
+        deleted = 0
+        for row in res.json().get("data", []):
+            subj = str(row.get("subject", ""))
+            raiser = str(row.get("raised_by", ""))
+            if raiser in DEMO_FRAPPE_RAISERS or subj.startswith(DEMO_SUBJECT_PREFIXES):
+                deleted += 1
+                if not dry_run:
+                    sess.delete(f"{frappe_url}/api/resource/HD Ticket/{row['name']}", timeout=10)
+        return {"status": "dry_run" if dry_run else "purged", "deleted": deleted}
+    except requests.RequestException:
+        return {"status": "skipped_unreachable", "deleted": 0}
+
+
+def purge_synthetic_data(
+    repo_root: Path = REPO_ROOT,
+    env_map: dict[str, str] | None = None,
+    dry_run: bool = False,
+    pg_truncator: Callable[[dict[str, str], bool], str] | None = None,
+    minio_purger: Callable[[dict[str, str], bool], dict[str, int]] | None = None,
+    frappe_purger: Callable[[dict[str, str], bool], dict[str, int | str]] | None = None,
+) -> dict[str, object]:
+    r"""Cleanly wipe synthetic SIS, DuckDB, MinIO, and demo Frappe tickets while preserving structure."""
+    merged_env = {**{k: v for k, v in dotenv_values(repo_root / ".env").items() if k and v is not None}, **os.environ}
+    if env_map:
+        merged_env.update(env_map)
+
+    data_dir = repo_root / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+
+    pg_fn = pg_truncator or _default_pg_truncate
+    minio_fn = minio_purger or _default_minio_purge
+    frappe_fn = frappe_purger or _default_frappe_purge
+
+    pg_status = pg_fn(merged_env, dry_run)
+    minio_removed = minio_fn(merged_env, dry_run)
+    frappe_status = frappe_fn(merged_env, dry_run)
+
+    removed_files: list[str] = []
+    for pattern in ("university_lakehouse*.duckdb*", ".synthetic_initialized"):
+        for fpath in sorted(data_dir.glob(pattern)):
+            if fpath.is_file():
+                removed_files.append(fpath.name)
+                if not dry_run:
+                    fpath.unlink()
+
+    campus_marker = data_dir / ".campus_initialized"
+    if not dry_run:
+        campus_marker.write_text(
+            json.dumps(
+                {
+                    "initialized_at_utc": datetime.now(UTC).isoformat(),
+                    "purged_synthetic": True,
+                    "source_mode": "campus",
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+    return {
+        "dry_run": dry_run,
+        "postgres_status": pg_status,
+        "duckdb_removed": removed_files,
+        "minio_removed": minio_removed,
+        "frappe_status": frappe_status,
+        "campus_marker": str(campus_marker),
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Configure Progressive Tier 1-3 campus onboarding & seeds.")
     parser.add_argument("--erp", choices=CAMPUS_ERPS, default="banner")
@@ -220,7 +432,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--write-env", action="store_true")
     parser.add_argument("--update-unitid", action="store_true")
     parser.add_argument("--non-interactive", action="store_true")
+    parser.add_argument("--purge-synthetic", action="store_true", help="Purge synthetic data and stamp .campus_initialized")
+    parser.add_argument("--dry-run", action="store_true", help="Preview --purge-synthetic actions without modifying data")
     args = parser.parse_args(argv)
+
+    if args.purge_synthetic:
+        summary = purge_synthetic_data(repo_root=REPO_ROOT, dry_run=args.dry_run)
+        print(json.dumps(summary, indent=2))
+        return 0
 
     erp = args.erp
     target = args.target

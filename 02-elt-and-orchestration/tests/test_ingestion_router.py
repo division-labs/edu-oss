@@ -360,3 +360,110 @@ def test_calendar_milestone_sensor_yields_run_requests_and_skips(tmp_path: Path)
 
     skip_res = evaluate_calendar_milestones(db_path, target_date="2026-09-10")
     assert isinstance(skip_res, SkipReason)
+
+
+def test_eduoss_env_modes_and_synthetic_campus_non_mixing(tmp_path: Path) -> None:
+    val_mod = runpy.run_path(str(REPO_ROOT / "scripts" / "validate_env.py"))
+    validate_fn = val_mod["validate_environment"]
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+
+    for mode in ("dev", "demo", "sandbox"):
+        cfg = validate_fn({"EDUOSS_ENV": mode}, data_dir=data_dir)
+        assert cfg.eduoss_env == mode
+
+    with pytest.raises(ValidationError):
+        validate_fn({"EDUOSS_ENV": "staging"}, data_dir=data_dir)
+
+    prod_base = {
+        "EDUOSS_ENV": "production",
+        "SOURCE_MODE": "campus",
+        "SOURCE_ERP": "banner",
+        "SIS_POSTGRES_PASSWORD": "S3cur3_Pg_Prod_Pass_2026!",
+        "MINIO_ROOT_PASSWORD": "Prod_Minio_Secret_9988",
+        "SUPERSET_SECRET_KEY": "Prod_Superset_Key_9988",
+        "SUPERSET_PASSWORD": "Prod_Superset_Adm_9988",
+        "FRAPPE_PASSWORD": "Prod_Frappe_Adm_9988",
+        "OM_DB_PASSWORD": "Prod_OM_Mysql_Pw_9988",
+        "OIDC_ISSUER_URL": "https://sso.university.edu/realms/eduoss",
+        "OIDC_CLIENT_ID": "eduoss-portal",
+        "OIDC_CLIENT_SECRET": "Prod_Oidc_Secret_9988",
+        "OAUTH2_PROXY_COOKIE_SECRET": "UHJvZF9Db29raWVfU2VjcmV0XzMyX0J5dGVzIQ==",
+    }
+    assert validate_fn(prod_base, data_dir=data_dir).eduoss_env == "production"
+
+    # Synthetic marker must be rejected when EDUOSS_ENV=production + SOURCE_MODE=campus
+    (data_dir / ".synthetic_initialized").write_text('{"source_mode":"synthetic"}\n', encoding="utf-8")
+    with pytest.raises(ValidationError, match="Synthetic data marker"):
+        validate_fn(prod_base, data_dir=data_dir)
+    with pytest.raises(ValidationError, match="Synthetic data marker"):
+        validate_fn(
+            {"EDUOSS_ENV": "sandbox", "SOURCE_MODE": "campus", "SOURCE_ERP": "banner"},
+            data_dir=data_dir,
+        )
+
+    # Campus marker must block SOURCE_MODE=synthetic and load_synthetic_sis
+    (data_dir / ".synthetic_initialized").unlink()
+    (data_dir / ".campus_initialized").write_text('{"source_mode":"campus"}\n', encoding="utf-8")
+    with pytest.raises(ValidationError, match="Campus data marker"):
+        validate_fn({"EDUOSS_ENV": "dev", "SOURCE_MODE": "synthetic"}, data_dir=data_dir)
+
+    sis_mod = runpy.run_path(str(REPO_ROOT / "01-oltp-olap-and-dba" / "scripts" / "load_synthetic_sis.py"))
+    with pytest.raises(RuntimeError, match="campus data marker"):
+        sis_mod["assert_not_campus_initialized"](data_dir)
+
+
+def test_purge_synthetic_data_wipes_artifacts_and_stamps_campus_marker(tmp_path: Path) -> None:
+    init_mod = runpy.run_path(str(REPO_ROOT / "scripts" / "init_campus.py"))
+    purge_fn = init_mod["purge_synthetic_data"]
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "university_lakehouse.duckdb").write_text("synth", encoding="utf-8")
+    (data_dir / "university_lakehouse_bi.duckdb").write_text("synth_bi", encoding="utf-8")
+    (data_dir / ".synthetic_initialized").write_text("{}", encoding="utf-8")
+    (data_dir / "keep_notes.txt").write_text("keep", encoding="utf-8")
+
+    # Dry-run leaves synthetic files untouched and does not write .campus_initialized
+    dry_res = purge_fn(
+        repo_root=tmp_path,
+        dry_run=True,
+        pg_truncator=lambda _e, d: "dry_run" if d else "purged",
+        minio_purger=lambda _e, _d: {"lakehouse-bronze": 3, "lakehouse-silver": 0, "lakehouse-gold": 2},
+        frappe_purger=lambda _e, d: {"status": "dry_run" if d else "purged", "deleted": 14},
+    )
+    assert dry_res["dry_run"] is True
+    assert (data_dir / "university_lakehouse.duckdb").exists()
+    assert not (data_dir / ".campus_initialized").exists()
+
+    # Live purge clears synthetic files, invokes PG/MinIO/Frappe purgers, and stamps .campus_initialized
+    res = purge_fn(
+        repo_root=tmp_path,
+        dry_run=False,
+        pg_truncator=lambda _e, _d: "purged",
+        minio_purger=lambda _e, _d: {"lakehouse-bronze": 3, "lakehouse-silver": 0, "lakehouse-gold": 2},
+        frappe_purger=lambda _e, _d: {"status": "purged", "deleted": 14},
+    )
+    assert res["postgres_status"] == "purged"
+    assert set(res["duckdb_removed"]) == {
+        ".synthetic_initialized",
+        "university_lakehouse.duckdb",
+        "university_lakehouse_bi.duckdb",
+    }
+    assert not (data_dir / "university_lakehouse.duckdb").exists()
+    assert not (data_dir / "university_lakehouse_bi.duckdb").exists()
+    assert not (data_dir / ".synthetic_initialized").exists()
+    assert (data_dir / "keep_notes.txt").exists()
+    assert (data_dir / ".campus_initialized").exists()
+
+    # Idempotent second run
+    res2 = purge_fn(
+        repo_root=tmp_path,
+        dry_run=False,
+        pg_truncator=lambda _e, _d: "purged",
+        minio_purger=lambda _e, _d: {"lakehouse-bronze": 0, "lakehouse-silver": 0, "lakehouse-gold": 0},
+        frappe_purger=lambda _e, _d: {"status": "purged", "deleted": 0},
+    )
+    assert res2["duckdb_removed"] == []
+    assert (data_dir / ".campus_initialized").exists()

@@ -4,7 +4,7 @@ PYTHON ?= python3
 VENV_BIN ?= .venv/bin
 EDGE_BIN ?= /Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge
 
-.PHONY: help bootstrap quickstart quickstart-full start start-core prod-up validate-env compliance-audit restore-drill stop down reset eduai dagster phase1-up phase1-down minio-init init-campus bronze-contract-check seed-ci seed-full dbt-build reconcile lint test smoke-test live-e2e vscode-setup pdf clean
+.PHONY: help bootstrap quickstart quickstart-full start start-core prod-up validate-env compliance-audit restore-drill stop down reset eduai dagster phase1-up phase1-down minio-init init-campus purge-synthetic bronze-contract-check seed-ci seed-full dbt-build reconcile lint test smoke-test live-e2e vscode-setup pdf clean
 
 help: ## Show available edu-oss starter commands
 	@awk 'BEGIN {FS = ":.*##"; printf "\n\033[1medu-oss — Higher-Education Data & Analytics Stack Commands\033[0m\n\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2} END {print ""}' $(MAKEFILE_LIST)
@@ -72,6 +72,9 @@ minio-init: ## Create lakehouse-bronze, lakehouse-silver, lakehouse-gold, and la
 
 init-campus: ## Interactive/CLI Progressive Tier 1-3 campus onboarding & seed crosswalk wizard
 	$(VENV_BIN)/python scripts/init_campus.py
+
+purge-synthetic: ## Clean-wipe synthetic SIS/DuckDB/MinIO/demo tickets & stamp .campus_initialized
+	$(VENV_BIN)/python scripts/init_campus.py --purge-synthetic
 
 bronze-contract-check: ## Validate DuckDB Bronze tables & columns against active dbt adapter/staging contracts
 	$(VENV_BIN)/python -c 'import sys; sys.path.insert(0, "02-elt-and-orchestration"); from ingestion.bronze_contract_gate import validate_bronze_schema_contract; r = validate_bronze_schema_contract(); print(f"Bronze contract gate PASSED ({r.checked_tables} tables, {r.checked_columns} columns).")'
