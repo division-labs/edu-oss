@@ -3153,3 +3153,11 @@ columns:
     description: Pipe-delimited summary of detected survey calendar and cooldown conflicts.
     glossary_terms:
     - higher_ed_business_glossary.survey_eligibility_cooldown
+  term_season_name:
+    description: Semantic academic term season (FALL, WINTER, SPRING, SUMMER) supporting semester, quarter, and trimester schedules.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  calendar_system:
+    description: Institutional academic calendar system (SEMESTER, QUARTER, TRIMESTER) matching seed_fte_rules.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar

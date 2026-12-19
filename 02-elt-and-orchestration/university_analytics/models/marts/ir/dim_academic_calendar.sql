@@ -45,6 +45,8 @@ enriched as (
         s.career_code,
         s.term_code,
         coalesce(t.term_season_code, right(s.term_code, 1)) as term_season_code,
+        {{ eduoss_term_season_name('s.term_code', 't.term_season_code', 's.start_date') }} as term_season_name,
+        {{ eduoss_calendar_system() }} as calendar_system,
         coalesce(
             t.academic_year,
             cast(left(s.term_code, 4) as SMALLINT) - case when right(s.term_code, 1) = '1' then 1 else 0 end

@@ -20,6 +20,7 @@ vars:
   source_erp: synthetic
   ingestion_target: lakehouse
   ingestion_tier: 3
+  calendar_system: SEMESTER
   fiscal_year_start_month: 7
   planning_horizon_years: 3
 
@@ -114,6 +115,7 @@ seeds:
         event_name: varchar(120)
         event_owner: varchar(40)
         instrument_code: varchar(32)
+        calendar_system: varchar(16)
         campus_code: varchar(16)
         career_code: varchar(8)
         rule_type: varchar(24)
@@ -131,7 +133,7 @@ seeds:
         weekday_iso: smallint
         nth_occurrence: smallint
         duration_days: smallint
-        anchor_term_season: varchar(4)
+        anchor_term_season: varchar(12)
         anchor_milestone: varchar(16)
         offset_start_days: smallint
         offset_end_days: smallint

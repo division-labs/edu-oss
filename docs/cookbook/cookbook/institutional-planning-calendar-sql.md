@@ -2,8 +2,8 @@
 
 `main_gold.dim_institutional_calendar` and `main_semantic.sem_institutional_calendar` extend `dim_academic_calendar` into a future-ready **Integrated Planning Driver** joinable by `calendar_date`, `term_code`, `calendar_quarter`, `fiscal_quarter`, `fiscal_year` (standard NACUBO/IPEDS ending-year convention: `Jul 2025 – Jun 2026` = `2026` / `FY26`), and `planning_cycle_code`.
 
-!!! info "Rule-Driven Future Flexibility & Leap-Year Safety"
-    `fct_institutional_planning_events` evaluates 4 declarative rule modes from `seed_institutional_planning_events.csv` (`ANNUAL_MONTH_DAY` with month-end leap-year clamping, `NTH_WEEKDAY` for floating holidays like MLK/Memorial/Labor/Thanksgiving, `TERM_RELATIVE` for Spring/Fall breaks and post-census/midterm/EOT survey windows, and `FIXED_DATE` for multi-year accreditation visits or Board votes).
+!!! info "Rule-Driven Future Flexibility, Semester/Quarter/Trimester & Leap-Year Safety"
+    `fct_institutional_planning_events` evaluates 4 declarative rule modes from `seed_institutional_planning_events.csv` (`ANNUAL_MONTH_DAY` with month-end leap-year clamping, `NTH_WEEKDAY` for floating holidays like MLK/Memorial/Labor/Thanksgiving, `TERM_RELATIVE` using semantic `FALL`/`WINTER`/`SPRING`/`SUMMER`/`MAJOR` season tokens + `calendar_system` (`SEMESTER`, `QUARTER`, `TRIMESTER`) matching `seed_fte_rules`, and `FIXED_DATE` for multi-year accreditation visits or Board votes). Override `--vars '{"calendar_system": "QUARTER", "fiscal_year_start_month": 9}'` in dbt for quarter/trimester or custom fiscal calendars without SQL changes.
 
 ## Copy-Paste DuckDB Recipes
 

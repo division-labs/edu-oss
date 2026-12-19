@@ -689,6 +689,176 @@ def test_intraday_schedule_uses_lightweight_bi_refresh_job() -> None:
     assert "openmetadata_governance_sync" not in selected
 
 
+def test_institutional_calendar_quarter_and_trimester_systems(tmp_path: Path) -> None:
+    """Prove dim_academic_calendar, fct_institutional_planning_events, and dim_institutional_calendar support QUARTER and TRIMESTER systems + custom FY start."""
+    q_duckdb = tmp_path / "quarter_cal.duckdb"
+    con = duckdb.connect(str(q_duckdb))
+    con.execute("CREATE SCHEMA raw_sis")
+    con.execute(
+        """
+        CREATE TABLE raw_sis.ref_terms (
+            term_code VARCHAR,
+            term_desc VARCHAR,
+            term_season_code VARCHAR,
+            academic_year SMALLINT,
+            academic_year_label VARCHAR,
+            aid_year SMALLINT,
+            aid_year_label VARCHAR,
+            term_seq INTEGER,
+            major_term_seq INTEGER,
+            is_summer_term BOOLEAN
+        )
+        """
+    )
+    con.execute(
+        """
+        INSERT INTO raw_sis.ref_terms VALUES
+            ('20254', 'Fall Quarter 2025', '4', 2025, '2025-2026', 2025, '2025-2026', 1, 1, FALSE),
+            ('20261', 'Winter Quarter 2026', '1', 2025, '2025-2026', 2025, '2025-2026', 2, 2, FALSE),
+            ('20262', 'Spring Quarter 2026', '2', 2025, '2025-2026', 2025, '2025-2026', 3, 3, FALSE),
+            ('20263', 'Summer Quarter 2026', '3', 2025, '2025-2026', 2025, '2025-2026', 4, 3, TRUE)
+        """
+    )
+    con.execute(
+        """
+        CREATE TABLE raw_sis.ref_term_calendar (
+            term_code VARCHAR,
+            career_code VARCHAR,
+            coverage_start_date DATE,
+            coverage_end_date DATE,
+            start_date DATE,
+            add_drop_deadline DATE,
+            census_date DATE,
+            midterm_date DATE,
+            withdrawal_deadline DATE,
+            end_date DATE
+        )
+        """
+    )
+    con.execute(
+        """
+        INSERT INTO raw_sis.ref_term_calendar VALUES
+            ('20254', 'UG', DATE '2025-09-15', DATE '2025-12-20', DATE '2025-09-22', DATE '2025-09-29', DATE '2025-10-06', DATE '2025-11-03', DATE '2025-11-17', DATE '2025-12-12'),
+            ('20261', 'UG', DATE '2025-12-21', DATE '2026-03-29', DATE '2026-01-05', DATE '2026-01-12', DATE '2026-01-19', DATE '2026-02-09', DATE '2026-02-23', DATE '2026-03-20'),
+            ('20262', 'UG', DATE '2026-03-30', DATE '2026-06-21', DATE '2026-04-06', DATE '2026-04-13', DATE '2026-04-20', DATE '2026-05-11', DATE '2026-05-25', DATE '2026-06-15'),
+            ('20263', 'UG', DATE '2026-06-22', DATE '2026-09-13', DATE '2026-06-29', DATE '2026-07-06', DATE '2026-07-13', DATE '2026-08-03', DATE '2026-08-17', DATE '2026-09-04')
+        """
+    )
+    con.close()
+
+    profiles_dir = tmp_path / "dbt_profiles"
+    profiles_dir.mkdir(parents=True, exist_ok=True)
+    (profiles_dir / "profiles.yml").write_text(
+        f"""university_analytics:
+  target: q_test
+  outputs:
+    q_test:
+      type: duckdb
+      path: "{q_duckdb}"
+      threads: 2
+""",
+        encoding="utf-8",
+    )
+
+    dbt_bin = shutil.which("dbt", path=str(Path(sys.executable).parent)) or "dbt"
+    q_vars = json.dumps({"calendar_system": "QUARTER", "fiscal_year_start_month": 9})
+    assert (
+        subprocess.run(
+            [dbt_bin, "seed", "--profiles-dir", str(profiles_dir), "--select", "seed_institutional_planning_events", "--vars", q_vars],
+            cwd=str(DBT_DIR),
+            capture_output=True,
+            text=True,
+            check=False,
+        ).returncode
+        == 0
+    )
+    proc = subprocess.run(
+        [
+            dbt_bin,
+            "run",
+            "--profiles-dir",
+            str(profiles_dir),
+            "--select",
+            "dim_academic_calendar",
+            "fct_institutional_planning_events",
+            "dim_institutional_calendar",
+            "--vars",
+            q_vars,
+        ],
+        cwd=str(DBT_DIR),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Quarter dbt run failed:\n{proc.stdout}\n{proc.stderr}"
+
+    chk = duckdb.connect(str(q_duckdb), read_only=True)
+    try:
+        seasons = {
+            r[0]: (r[1], r[2])
+            for r in chk.execute(
+                "SELECT DISTINCT term_code, term_season_name, calendar_system FROM main_gold.dim_academic_calendar"
+            ).fetchall()
+        }
+        assert seasons == {
+            "20254": ("FALL", "QUARTER"),
+            "20261": ("WINTER", "QUARTER"),
+            "20262": ("SPRING", "QUARTER"),
+            "20263": ("SUMMER", "QUARTER"),
+        }
+        # September start FY -> 2025-09-22 is FY26-Q1
+        fy_sep = chk.execute(
+            "SELECT fiscal_year, fiscal_quarter_label FROM main_gold.dim_institutional_calendar WHERE calendar_date = DATE '2025-09-22'"
+        ).fetchone()
+        assert fy_sep == (2026, "FY26-Q1")
+        # Quarter-specific Winter rules materialized using semantic WINTER anchor
+        winter_events = {
+            r[0]
+            for r in chk.execute(
+                "SELECT DISTINCT event_id FROM main_gold.fct_institutional_planning_events WHERE event_id IN ('BRK_WINTER_RECESS', 'STAT_SLDS_WINTER', 'BRK_SPRING_BREAK')"
+            ).fetchall()
+        }
+        assert winter_events == {"BRK_WINTER_RECESS", "STAT_SLDS_WINTER", "BRK_SPRING_BREAK"}
+    finally:
+        chk.close()
+
+    # Re-run as TRIMESTER and confirm QUARTER-only rules drop while SPRING/FALL still resolve
+    t_vars = json.dumps({"calendar_system": "TRIMESTER"})
+    proc_t = subprocess.run(
+        [
+            dbt_bin,
+            "run",
+            "--profiles-dir",
+            str(profiles_dir),
+            "--select",
+            "dim_academic_calendar",
+            "fct_institutional_planning_events",
+            "dim_institutional_calendar",
+            "--vars",
+            t_vars,
+        ],
+        cwd=str(DBT_DIR),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_t.returncode == 0
+    chk2 = duckdb.connect(str(q_duckdb), read_only=True)
+    try:
+        ev_ids = {
+            r[0]
+            for r in chk2.execute(
+                "SELECT DISTINCT event_id FROM main_gold.fct_institutional_planning_events WHERE event_id IN ('BRK_WINTER_RECESS', 'STAT_SLDS_WINTER', 'BRK_SPRING_BREAK')"
+            ).fetchall()
+        }
+        assert ev_ids == {"BRK_SPRING_BREAK"}
+        cal_sys = chk2.execute("SELECT DISTINCT calendar_system FROM main_gold.dim_institutional_calendar").fetchall()
+        assert cal_sys == [("TRIMESTER",)]
+    finally:
+        chk2.close()
+
+
+
 def test_banner_tbbdetc_ssrmeet_and_slbrdef_adapters(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

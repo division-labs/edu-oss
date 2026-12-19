@@ -87,6 +87,10 @@ models:
         tests: [not_null]
       - name: term_code
         description: "Authoritative academic term key (NULL on future un-termed horizon dates)."
+      - name: term_season_name
+        description: "Semantic academic term season (FALL, WINTER, SPRING, SUMMER)."
+      - name: calendar_system
+        description: "Institutional academic calendar system (SEMESTER, QUARTER, TRIMESTER)."
       - name: academic_year
         description: "Four-digit academic year integer."
       - name: academic_year_label
