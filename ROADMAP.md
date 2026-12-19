@@ -11,7 +11,7 @@ This roadmap tracks the evolution of **`edu-oss`** from its `v0.1.0` single-work
 | Version | Focus | Status |
 | :--- | :--- | :--- |
 | **`v0.1.0`** | 7-phase synthetic reference stack (`phase-1-oltp-olap` through `phase-7-executive-capstone`), dbt Core Medallion warehouse, Dagster OSS, OpenMetadata dual-axis governance (`L1`–`L4` Sensitivity × `T1`–`T4` FERPA), Superset Certified BI, local EduAI, Frappe Helpdesk ITSM, IPEDS/ACTS/SLDS/NSC/SEM, and `edu-oss-playbook.pdf` | **Released** ([`v0.1.0`](https://github.com/division-labs/edu-oss/releases/tag/v0.1.0)) |
-| **`v0.2.0`** | **Production & Campus Migration Package** — unified Docker runtime, zero-trust OIDC/TLS ingress, incremental campus SIS/API connectors, automated encrypted backups & restore drills, `make doctor` preflight, and shadow parallel-run reconciliation | **In Progress (`M0.2.1`–`M0.2.4` RCs shipped; `M0.2.5` active)** |
+| **`v0.2.0`** | **Production & Campus Migration Package** — unified Docker runtime, zero-trust OIDC/TLS ingress, incremental campus SIS/API connectors, automated encrypted backups & restore drills, `make doctor` preflight, and shadow parallel-run reconciliation | **Released** ([`v0.2.0`](https://github.com/division-labs/edu-oss/releases/tag/v0.2.0)) |
 | **`v0.3.0`** | **Turnkey Remote Demo & Pilot Box** — pre-built multi-arch GHCR images, embedded Dex demo OIDC (`--profile demo-auth`), EduOSS Landing Portal (`/`), subdomain Caddy option, and `cloud-init.yaml` remote VM provisioner | **Planned (`M0.3.0`)** |
 
 ---
@@ -271,37 +271,37 @@ GitHub native **Blocked by / Blocking** links are wired directly on the issues b
 
 **Goal:** Provide institutional proof that `edu-oss` matches legacy ERP/ODS numbers to the penny and student before retiring legacy reports.
 
-### `M0.2.5-01` — Integrate `dbt-labs/dbt-audit-helper` for Shadow Reconciliation
+### `M0.2.5-01` — Integrate `dbt-labs/dbt-audit-helper` for Shadow Reconciliation *(Completed — [#15](https://github.com/division-labs/edu-oss/issues/15))*
 - **Labels:** `milestone:v0.2`, `area:cutover`, `priority:P1`, `enhancement`
 - **Scope:** Add `02-elt-and-orchestration/university_analytics/packages.yml` with `dbt-labs/audit_helper` and author shadow comparison analyses/operations (`legacy_ods` vs. `mart_census_control_totals`, `mart_ipeds_retention`, `mart_net_tuition_aid`).
 - **Acceptance Criteria:**
   - `dbt deps && dbt run-operation compare_census_totals` outputs row-count and column-level variance reports during the shadow run.
 
-### `M0.2.5-02` — Author `docs/MIGRATION-V0.2.md` & Update Playbook / ADR-001
+### `M0.2.5-02` — Author `docs/MIGRATION-V0.2.md` & Update Playbook / ADR-001 *(Completed — [#16](https://github.com/division-labs/edu-oss/issues/16))*
 - **Labels:** `milestone:v0.2`, `area:cutover`, `priority:P2`, `documentation`
 - **Scope:** Publish the step-by-step campus cutover runbook (2–4 week parallel run, Domain Steward glossary sign-off, dashboard promotion `Sandbox` → `Institutionally Certified`, legacy report decommission), complete the production checklist in [`ADR-001-Dual-Server-Lakehouse.md`](./01-oltp-olap-and-dba/ADR-001-Dual-Server-Lakehouse.md), and release `v0.2.0` in [`CHANGELOG.md`](./CHANGELOG.md).
 - **Acceptance Criteria:**
   - Complete migration walkthrough verified end-to-end and linked from [`README.md`](./README.md) and [`docs/edu-oss-playbook.html`](./docs/edu-oss-playbook.html).
 
-### `M0.2.5-03` — Scripted `v0.1.0` → `v0.2.0` Volume & DuckDB Upgrade Path (`scripts/migrate_v0.1_to_v0.2.sh`)
+### `M0.2.5-03` — Scripted `v0.1.0` → `v0.2.0` Volume & DuckDB Upgrade Path (`scripts/migrate_v0.1_to_v0.2.sh`) *(Completed — [#23](https://github.com/division-labs/edu-oss/issues/23))*
 - **Labels:** `milestone:v0.2`, `area:cutover`, `priority:P2`, `enhancement`
 - **Scope:** Provide a non-destructive upgrade script migrating `v0.1.0` separate-network Compose volumes (`sis_postgres_data`, `om_db_data`, `frappe_mariadb_data`), `.dagster/`, and `data/*.duckdb` into the unified `deploy/docker-compose.prod.yml` stack with pre/post `make smoke-test` checks.
 - **Acceptance Criteria:**
   - Existing `v0.1.0` pilot deployments upgrade to `v0.2.0` without losing Frappe tickets, OpenMetadata lineage, or Superset saved queries.
 
-### `M0.2.5-04` — Zensical Cookbook & `*_PUBLIC_URL` Parity in `deploy/` ([#90](https://github.com/division-labs/edu-oss/issues/90))
+### `M0.2.5-04` — Zensical Cookbook & `*_PUBLIC_URL` Parity in `deploy/` *(Completed — [#90](https://github.com/division-labs/edu-oss/issues/90))*
 - **Labels:** `milestone:v0.2`, `area:docker`, `area:cutover`, `priority:P1`, `enhancement`
 - **Scope:** Add `eduoss-cookbook` to [`deploy/docker-compose.prod.yml`](./deploy/docker-compose.prod.yml), expose `/cookbook/*` behind `oauth2-proxy` in [`deploy/Caddyfile`](./deploy/Caddyfile), and parameterize `COOKBOOK_PUBLIC_URL`, `DAGSTER_PUBLIC_URL`, and `OPENMETADATA_PUBLIC_URL` in [`05-service-delivery-and-pm/ticketing/seed_frappe_helpdesk.py`](./05-service-delivery-and-pm/ticketing/seed_frappe_helpdesk.py) so `EduOSS Hub` links work behind remote HTTPS.
 
-### `M0.2.5-05` — `make purge-synthetic` Clean-Wipe & Env Mode Guards ([#91](https://github.com/division-labs/edu-oss/issues/91))
+### `M0.2.5-05` — `make purge-synthetic` Clean-Wipe & Env Mode Guards *(Completed — [#91](https://github.com/division-labs/edu-oss/issues/91))*
 - **Labels:** `milestone:v0.2`, `area:connectors`, `area:security-sso`, `area:cutover`, `priority:P1`, `enhancement`
 - **Scope:** Add `make purge-synthetic` (`scripts/init_campus.py --purge-synthetic`) to clear synthetic SIS/DuckDB/MinIO data and demo Frappe tickets while preserving teams, SLAs, dashboards, and governance taxonomies, stamp `.campus_initialized`, and extend [`scripts/validate_env.py`](./scripts/validate_env.py) for `EDUOSS_ENV=dev|demo|sandbox|production`.
 
-### `M0.2.5-06` — Read-Only `make doctor` (`scripts/doctor.py`) Operator Preflight ([#92](https://github.com/division-labs/edu-oss/issues/92))
+### `M0.2.5-06` — Read-Only `make doctor` (`scripts/doctor.py`) Operator Preflight *(Completed — [#92](https://github.com/division-labs/edu-oss/issues/92))*
 - **Labels:** `milestone:v0.2`, `area:ops-dr`, `area:cutover`, `priority:P1`, `enhancement`
 - **Scope:** Non-destructive diagnostic checking Docker/Compose, `.env` & OIDC preflight, synthetic-vs-campus hygiene (`.campus_initialized`), `L1`/`L2`-only `university_lakehouse_bi.duckdb` isolation, `validate_bronze_schema_contract()`, PostgreSQL RLS/`NOBYPASSRLS`, Caddy TLS & port exposure, live service health, and MinIO backup recency (`PASS / WARN / FAIL` + `--json`).
 
-### `M0.2.5-07` — Fix `--scale full` dbt Test Failures ([#93](https://github.com/division-labs/edu-oss/issues/93))
+### `M0.2.5-07` — Fix `--scale full` dbt Test Failures *(Completed — [#93](https://github.com/division-labs/edu-oss/issues/93))*
 - **Labels:** `milestone:v0.2`, `area:cutover`, `priority:P2`, `bug`
 - **Scope:** Resolve `assert_space_capacity_positive` and `assert_100pct_program_plan_crosswalk_coverage` under `load_synthetic_sis.py --scale full` so `make seed-full && make dbt-build` passes cleanly alongside `--scale ci`.
 

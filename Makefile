@@ -89,10 +89,10 @@ seed-full: ## Load full-scale university dataset (~18k Fall headcount / 100k per
 	$(VENV_BIN)/python 01-oltp-olap-and-dba/scripts/load_synthetic_sis.py --scale full --seed 42
 
 dbt-build: ## Install dbt packages, run unified dbt Core build, and generate catalog.json
-	cd 02-elt-and-orchestration/university_analytics && ../../$(VENV_BIN)/dbt deps && ../../$(VENV_BIN)/dbt build && ../../$(VENV_BIN)/dbt docs generate --no-compile
+	cd 02-elt-and-orchestration/university_analytics && DUCKDB_PATH="$(abspath $(or $(DUCKDB_PATH),data/university_lakehouse.duckdb))" ../../$(VENV_BIN)/dbt deps && DUCKDB_PATH="$(abspath $(or $(DUCKDB_PATH),data/university_lakehouse.duckdb))" ../../$(VENV_BIN)/dbt build && DUCKDB_PATH="$(abspath $(or $(DUCKDB_PATH),data/university_lakehouse.duckdb))" ../../$(VENV_BIN)/dbt docs generate --no-compile
 
 reconcile: ## Run dbt-audit-helper parallel-run shadow reconciliation across Gold marts
-	cd 02-elt-and-orchestration/university_analytics && ../../$(VENV_BIN)/dbt deps && ../../$(VENV_BIN)/dbt run-operation compare_all_shadow_marts
+	cd 02-elt-and-orchestration/university_analytics && DUCKDB_PATH="$(abspath $(or $(DUCKDB_PATH),data/university_lakehouse.duckdb))" ../../$(VENV_BIN)/dbt deps && DUCKDB_PATH="$(abspath $(or $(DUCKDB_PATH),data/university_lakehouse.duckdb))" ../../$(VENV_BIN)/dbt run-operation compare_all_shadow_marts
 
 lint: ## Lint Python (ruff) and SQL (sqlfluff)
 	$(VENV_BIN)/ruff check .

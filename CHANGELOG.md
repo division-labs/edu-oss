@@ -2,6 +2,18 @@
 
 All notable changes to **edu-oss** are documented in this file.
 
+## [0.2.0] — 2026-12-18
+
+### Production & Campus Migration Package (`M0.2.1`–`M0.2.5`)
+Consolidates milestone pre-releases `v0.2.0-rc.1` through `v0.2.0-rc.4` plus `M0.2.5` parallel-run reconciliation and campus cutover tooling into the GA **`v0.2.0`** release:
+
+- **Parallel-Run Shadow Reconciliation (`#15`):** Integrated `dbt-labs/audit_helper` (`0.14.0`) via `02-elt-and-orchestration/university_analytics/packages.yml`, `analyses/reconcile_*.sql`, `macros/reconcile_shadow_run.sql` (`compare_census_totals`, `compare_all_shadow_marts`), and `make reconcile` for row- and column-level legacy ODS vs. Gold reconciliation.
+- **Campus Cutover Runbook, `README.md`, `ADR-001` & Playbook (`#16`):** Published [`docs/MIGRATION-V0.2.md`](./docs/MIGRATION-V0.2.md) (`make purge-synthetic` → `make init-campus`, 2–4 week `dbt-audit-helper` parallel run, Domain Steward glossary sign-off, `Sandbox` → `Institutionally Certified` dashboard promotion, legacy report decommission, and optional `v0.1.0` upgrade appendix), completed the production operational readiness checklist in [`01-oltp-olap-and-dba/ADR-001-Dual-Server-Lakehouse.md`](./01-oltp-olap-and-dba/ADR-001-Dual-Server-Lakehouse.md), and refreshed `README.md` + `docs/edu-oss-playbook.html` / `edu-oss-playbook.pdf`.
+- **Optional `v0.1.0` → `v0.2.0` Volume & DuckDB Migration (`#23`):** Added `scripts/migrate_v0.1_to_v0.2.sh` copying `v0.1.0` separate-network Compose volumes, `.dagster/` run history, and DuckDB snapshots (`data/backups/`) into `deploy/docker-compose.prod.yml` with `--dry-run`, `--skip-up`, `--skip-smoke`, and JSON migration reporting.
+- **Zensical Cookbook & `*_PUBLIC_URL` Parity in `deploy/` (`#90`):** Added non-root `deploy/cookbook.Dockerfile` (`nginxinc/nginx-unprivileged:1.27-alpine`, `USER 101:101`) to `deploy/docker-compose.prod.yml` behind `/cookbook/*` in `deploy/Caddyfile`, and parameterized `*_PUBLIC_URL` in `seed_frappe_helpdesk.py`, `build_cookbook.py`, and `bootstrap_superset.py`.
+- **`make purge-synthetic`, `.campus_initialized` & `EDUOSS_ENV` Non-Mixing (`#91`):** Added `make purge-synthetic` (`scripts/init_campus.py --purge-synthetic`) to clear synthetic SIS/DuckDB/MinIO/demo ticket records while preserving governance/ITSM structures, and enforced `EDUOSS_ENV=dev|demo|sandbox|production` non-mixing rules in `scripts/validate_env.py`.
+- **Read-Only `make doctor` Preflight & Full-Scale dbt Fixes (`#92`, `#93`):** Added `scripts/doctor.py` (`make doctor`, `--json`) checking Docker/Compose, disk/RAM, `.env`/OIDC preflight, marker hygiene, `L1`/`L2` BI perimeter, Bronze schema contracts, PG RLS/`NOBYPASSRLS`, Caddy TLS, live service health, and MinIO backup recency; fixed `--scale full` regional room capacities and `DNP-HLTH` crosswalk start term so `make seed-full && make dbt-build` passes cleanly.
+
 ## [0.2.0-rc.4] — 2026-12-18
 
 ### Added & Changed — `M0.2.4` Backup, Disaster Recovery & Production Ops

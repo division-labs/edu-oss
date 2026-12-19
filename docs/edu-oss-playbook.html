@@ -673,11 +673,12 @@
   <h2><span class="sec-num">02</span> Reference Repository &amp; Open-Source Stack</h2>
   <p>
     Maintained on GitHub under <code>division-labs/edu-oss</code>, the repository organizes seven progressive
-    milestones (<code>phase-1-oltp-olap</code> through <code>phase-7-executive-capstone</code>, released as
-    <code>v0.1.0</code>) into a reproducible &ldquo;University in a Box.&rdquo; Ongoing <code>v0.2.0</code>
-    hardening (<code>ROADMAP.md</code>) adds a unified Docker runtime (<code>M0.2.1</code>), zero-trust
-    OIDC/AST/IAM perimeter (<code>M0.2.2</code>), campus <code>dlt</code> connectors &amp; dbt adapters
-    (<code>M0.2.3</code>), backups, DR &amp; remote SQL/IDE ops (<code>M0.2.4</code>), and cutover tooling (<code>M0.2.5</code>).
+    milestones (<code>phase-1-oltp-olap</code> through <code>phase-7-executive-capstone</code>, first released as
+    <code>v0.1.0</code>) into a reproducible &ldquo;University in a Box.&rdquo; The <code>v0.2.0</code> Production &amp;
+    Campus Migration Package (<code>ROADMAP.md</code>, <code>docs/MIGRATION-V0.2.md</code>) adds a unified Docker
+    runtime (<code>M0.2.1</code>), zero-trust OIDC/AST/IAM perimeter (<code>M0.2.2</code>), campus <code>dlt</code>
+    connectors &amp; dbt adapters (<code>M0.2.3</code>), backups, DR &amp; remote SQL/IDE ops (<code>M0.2.4</code>), and
+    shadow reconciliation &amp; cutover tooling (<code>M0.2.5</code>).
   </p>
 
   <div class="codeblock" style="margin: 7px 0 9px 0;">
@@ -690,8 +691,8 @@
     </div>
     <pre style="padding: 8px 12px; line-height: 1.38;"><span class="tok-dir">edu-oss/</span>
 ├── <span class="tok-file">README.md</span>, <span class="tok-file">ROADMAP.md</span>, <span class="tok-file">Makefile</span> &amp; <span class="tok-file">pyproject.toml</span> <span class="tok-cmt"># Summary, v0.2.0 roadmap, CLI, Python/SQL lint</span>
-├── <span class="tok-dir">deploy/</span> &amp; <span class="tok-dir">scripts/</span>                     <span class="tok-cmt"># Unified Prod Compose, Caddy OIDC, start/stop, audit</span>
-├── <span class="tok-dir">docs/</span>                                  <span class="tok-cmt"># QUICKSTART, WALKTHROUGH, playbook HTML, ADR, REFS</span>
+├── <span class="tok-dir">deploy/</span> &amp; <span class="tok-dir">scripts/</span>                     <span class="tok-cmt"># Unified Prod Compose, Caddy OIDC, doctor, migrate</span>
+├── <span class="tok-dir">docs/</span>                                  <span class="tok-cmt"># QUICKSTART, WALKTHROUGH, MIGRATION-V0.2, Playbook</span>
 ├── <span class="tok-dir">01-oltp-olap-and-dba/</span>                  <span class="tok-cmt"># Compose + PgBouncer, 3NF/CDC &amp; ODS DDL, RLS, ADR-001</span>
 ├── <span class="tok-dir">02-elt-and-orchestration/</span>              <span class="tok-cmt"># dlt router &amp; connectors, dbt adapters, Dagster OSS</span>
 ├── <span class="tok-dir">03-data-governance/</span>                    <span class="tok-cmt"># OpenMetadata, lineage, Glossary, L1-L4 x T1-T4 FERPA</span>
@@ -721,31 +722,31 @@
         <tr>
           <td><strong>Ingestion &amp; CDC</strong></td>
           <td>Fivetran, Informatica IICS, Ellucian Ethos, Workday RaaS</td>
-          <td><code>dlt</code> (data load tool), Debezium, Airbyte OSS</td>
+          <td><code>dlt</code> (SQL/REST/SFTP + Ethos), <code>postgres_ods</code> audit</td>
           <td>Scaffold REST API connectors (Canvas, Slate, NSC) and schema-drift handlers</td>
         </tr>
         <tr>
           <td><strong>Transformation &amp; Modeling</strong></td>
           <td>dbt Cloud, SQLMesh, Matillion, Cube Cloud</td>
-          <td>dbt Core (CLI), MetricFlow / Cube OSS, SQLMesh</td>
+          <td>dbt Core (CLI), ERP SQL adapters, <code>dbt-audit-helper</code></td>
           <td>Auto-generate dbt YAML docs, model contracts, unit tests, and SQL refactoring</td>
         </tr>
         <tr>
           <td><strong>Orchestration</strong></td>
           <td>Astronomer (Airflow), Dagster+, Prefect Cloud</td>
-          <td>Dagster OSS, Apache Airflow (Docker)</td>
+          <td>Dagster OSS (webserver, daemon &amp; sensors)</td>
           <td>Draft term-partitioned assets, compaction jobs, and failure-triage runbooks</td>
         </tr>
         <tr>
           <td><strong>Governance &amp; Catalog</strong></td>
           <td>Collibra, Alation, Atlan, Informatica CDGC</td>
-          <td>OpenMetadata OSS, DataHub</td>
+          <td>OpenMetadata OSS (<code>L1</code>–<code>L4</code> &times; <code>T1</code>–<code>T4</code>)</td>
           <td>Draft glossary definitions, suggest FERPA/PII tags, summarize lineage impacts</td>
         </tr>
         <tr>
           <td><strong>BI &amp; Analytics</strong></td>
           <td>Tableau Server, Power BI Premium, Looker</td>
-          <td>Apache Superset + Redis, <strong>EduAI</strong> (Local Ollama)</td>
+          <td>Superset + Redis, <strong>EduAI</strong>, WhoDB &amp; Tabularis</td>
           <td>Generate semantic SQL metrics, small-cell suppression macros, and governed Text-to-SQL</td>
         </tr>
         <tr>
