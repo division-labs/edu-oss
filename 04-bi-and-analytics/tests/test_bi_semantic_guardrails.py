@@ -41,7 +41,7 @@ def test_dashboard_uses_only_semantic_and_gold_datasets() -> None:
     assert dash["certification_badge"] == "Institutionally Certified"
     assert dash["slug"] == "eduoss-executive-command-center"
     assert "snapshot_type = 'census'" in dash["snapshot_watermark"]
-    assert len(dash["tabs"]) == 5
+    assert len(dash["tabs"]) == 6
 
     for tab in dash["tabs"]:
         for ds in tab["datasets"]:
@@ -1846,3 +1846,67 @@ def test_zensical_cookbook_editable_api_rbac_and_typography(
     assert st_cr_deny == 403
     st_cr_bad, _ = _call_handler("POST", "/cookbook-api/create", "admin", {"section": "invalid_sec", "title": "New"})
     assert st_cr_bad == 400
+
+
+def test_institutional_planning_calendar_portal_api_and_superset_tab() -> None:
+    import runpy
+
+    web_app = _load_web_app()
+    ctx_dec = web_app.get_institutional_calendar_context(target_date="2026-12-19")
+    assert ctx_dec["calendar_quarter_label"] == "2026-Q4"
+    assert ctx_dec["fiscal_year"] == 2027
+    assert ctx_dec["fiscal_year_label"] == "FY27"
+    assert ctx_dec["fiscal_quarter_label"] == "FY27-Q2"
+    assert ctx_dec["planning_cycle_code"] == "IP-FY27"
+    assert any(
+        isinstance(e, dict) and e.get("event_id") == "STR_YEAREND_SCORECARD"
+        for e in (ctx_dec["active_events"] if isinstance(ctx_dec["active_events"], list) else [])
+    )
+
+    ctx_leap = web_app.get_institutional_calendar_context(target_date="2028-02-29")
+    assert ctx_leap["is_leap_year"] is True
+    assert any(
+        isinstance(e, dict) and e.get("event_id") == "STAT_CDS_PUB"
+        for e in (ctx_leap["active_events"] if isinstance(ctx_leap["active_events"], list) else [])
+    )
+
+    ctx_reaffirm = web_app.get_institutional_calendar_context(target_date="2028-03-14")
+    assert ctx_reaffirm["fiscal_quarter_label"] == "FY28-Q3"
+    assert any(
+        isinstance(e, dict) and e.get("event_id") == "STR_HLC_REAFFIRM_2028"
+        for e in (ctx_reaffirm["active_events"] if isinstance(ctx_reaffirm["active_events"], list) else [])
+    )
+
+    portal_html = web_app.render_portal_html("provost_user", eduoss_env="demo")
+    assert "Where Are We Now?" in portal_html
+    assert "dim_institutional_calendar" in portal_html
+
+    # /api/calendar HTTP endpoint test
+    captured: list[tuple[int, dict[str, object]]] = []
+
+    class _CalReq(web_app.AssistantHandler):
+        def __init__(self) -> None:
+            self.path = "/api/calendar?date=2028-02-29"
+            self.headers = _http_headers({"X-Eduoss-Role": "provost_user"})
+
+        def _send_bytes(self, data: bytes, _ctype: str, status: int = 200) -> None:
+            captured.append((status, json.loads(data.decode("utf-8"))))
+
+    _CalReq().do_GET()
+    assert captured[0][0] == 200
+    assert captured[0][1]["is_leap_year"] is True
+    assert captured[0][1]["calendar_quarter_label"] == "2028-Q1"
+
+    sup_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py"))
+    eligible = sup_mod["get_bi_eligible_models"]()
+    for tbl in (
+        ("main_gold", "dim_institutional_calendar"),
+        ("main_gold", "fct_institutional_planning_events"),
+        ("main_gold", "fct_survey_calendar_conflicts"),
+        ("main_semantic", "sem_institutional_calendar"),
+    ):
+        assert tbl in eligible, f"{tbl} missing from BI eligible models"
+    dash_spec = sup_mod["load_dashboard_spec"]()
+    tabs = dash_spec["tabs"]
+    assert isinstance(tabs, list) and any(isinstance(t, dict) and t.get("id") == "tab_where_are_we_now" for t in tabs)
+    assert (REPO_ROOT / "docs/cookbook/cookbook/institutional-planning-calendar-sql.md").is_file()

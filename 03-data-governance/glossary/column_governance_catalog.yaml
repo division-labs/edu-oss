@@ -2965,3 +2965,191 @@ columns:
     description: UTC timestamp when the governance classification row was last synchronized.
     glossary_terms:
     - higher_ed_business_glossary.column_governance_classification
+  description:
+    description: Curated governance description of the database column.
+    glossary_terms:
+    - higher_ed_business_glossary.column_governance_classification
+  domain_owner:
+    description: Canonical Domain Steward team responsible for governing the model or milestone.
+    glossary_terms:
+    - higher_ed_business_glossary.column_governance_classification
+  calendar_year:
+    description: Four-digit Gregorian calendar year integer.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  calendar_quarter:
+    description: Gregorian calendar quarter integer (1=Jan-Mar, 2=Apr-Jun, 3=Jul-Sep, 4=Oct-Dec).
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  calendar_quarter_label:
+    description: Human-readable Gregorian calendar quarter label (e.g., '2026-Q4').
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  fiscal_quarter:
+    description: Institutional fiscal quarter integer (1..4 anchored to fiscal_year_start_month).
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  fiscal_quarter_label:
+    description: Human-readable institutional fiscal quarter label (e.g., 'FY26-Q1').
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  is_leap_year:
+    description: Boolean flag identifying Gregorian leap years (divisible by 4, excluding centuries unless divisible by 400).
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  is_weekend:
+    description: Boolean flag identifying Saturday or Sunday (ISO weekday 6 or 7).
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  is_holiday_or_break:
+    description: Boolean flag identifying official campus holiday closures and instructional breaks.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  is_campus_break_or_closure:
+    description: Boolean flag identifying campus holiday closures or instructional breaks on dim_institutional_calendar.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  has_academic_milestone:
+    description: True when an academic start, add/drop, census, midterm, or EOT milestone falls on calendar_date.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  academic_milestone_names:
+    description: Pipe-delimited overlapping academic milestone names on calendar_date.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  break_closure_names:
+    description: Pipe-delimited overlapping campus breaks or holiday closures on calendar_date.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  has_budget_board_event:
+    description: True when a budget planning session or Board approval window overlaps calendar_date.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  budget_board_events:
+    description: Pipe-delimited overlapping budget and Board of Trustees event names.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  has_strategy_accred_event:
+    description: True when a strategic plan cycle or accreditation checkpoint overlaps calendar_date.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  strategy_accred_events:
+    description: Pipe-delimited overlapping strategic planning and accreditation checkpoint names.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  has_statutory_filing_window:
+    description: True when an IPEDS, State SLDS, or CDS statutory filing window overlaps calendar_date.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  statutory_filing_windows:
+    description: Pipe-delimited overlapping statutory filing window names.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  has_survey_admin_window:
+    description: True when a campus IRB survey administration window is active on calendar_date.
+    glossary_terms:
+    - higher_ed_business_glossary.survey_eligibility_cooldown
+  survey_admin_instruments:
+    description: Pipe-delimited active survey instrument codes on calendar_date.
+    glossary_terms:
+    - higher_ed_business_glossary.survey_eligibility_cooldown
+  has_survey_cooldown_window:
+    description: True when a 30-day post-survey contact cooldown blackout is active on calendar_date.
+    glossary_terms:
+    - higher_ed_business_glossary.survey_eligibility_cooldown
+  survey_cooldown_instruments:
+    description: Pipe-delimited survey instrument codes currently in 30-day contact cooldown.
+    glossary_terms:
+    - higher_ed_business_glossary.survey_eligibility_cooldown
+  active_planning_event_count:
+    description: Count of distinct active planning events overlapping calendar_date.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  active_planning_events_summary:
+    description: Formatted summary of all active overlapping events across all planning tracks.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  is_today:
+    description: True when calendar_date equals CURRENT_DATE.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  is_current_calendar_quarter:
+    description: True when calendar_date falls in CURRENT_DATE's Gregorian calendar quarter.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  event_instance_id:
+    description: Unique identifier for each realized planning event instance.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  event_category:
+    description: Planning event track (ACADEMIC, BREAK_CLOSURE, BUDGET_BOARD, STRATEGY_ACCRED, STATUTORY_FILING, SURVEY_IRB).
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  event_name:
+    description: Human-readable milestone or planning window title.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  event_owner:
+    description: Canonical Domain Steward team responsible for the planning milestone.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  rule_type:
+    description: Scheduling rule engine mode (ANNUAL_MONTH_DAY, NTH_WEEKDAY, TERM_RELATIVE, FIXED_DATE, TERM_MILESTONE).
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  planning_horizon_code:
+    description: Planning cadence classification (ANNUAL, MULTI_YEAR_STRATEGIC, STATUTORY, ACADEMIC).
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  cooldown_days:
+    description: Configured post-survey contact cooldown window in days.
+    glossary_terms:
+    - higher_ed_business_glossary.survey_eligibility_cooldown
+  cooldown_end_date:
+    description: Inclusive expiration date of post-survey 30-day contact cooldown blackout window.
+    glossary_terms:
+    - higher_ed_business_glossary.survey_eligibility_cooldown
+  accreditation_ref:
+    description: Linked accreditation criterion or statutory reporting authority code.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  notes:
+    description: Operational planning guidance and notes for the milestone.
+    glossary_terms:
+    - higher_ed_business_glossary.academic_fiscal_calendar
+  total_frame_n:
+    description: Total student records in fct_survey_frame for the instrument.
+    glossary_terms:
+    - higher_ed_business_glossary.survey_eligibility_cooldown
+  eligible_sample_n:
+    description: Eligible non-opt-out student records in fct_survey_frame.
+    glossary_terms:
+    - higher_ed_business_glossary.survey_eligibility_cooldown
+  respondent_n:
+    description: Total respondents recorded in fct_survey_responses.
+    glossary_terms:
+    - higher_ed_business_glossary.survey_eligibility_cooldown
+  complete_n:
+    description: Complete (COMPLETE_1100) respondents recorded in fct_survey_responses.
+    glossary_terms:
+    - higher_ed_business_glossary.survey_eligibility_cooldown
+  conflict_count:
+    description: Count of overlapping survey cooldown collisions, campus breaks, or census/EOT blackouts.
+    glossary_terms:
+    - higher_ed_business_glossary.survey_eligibility_cooldown
+  has_survey_cooldown_collision:
+    description: True if this survey window or its 30-day cooldown overlaps another campus IRB survey.
+    glossary_terms:
+    - higher_ed_business_glossary.survey_eligibility_cooldown
+  has_break_overlap:
+    description: True if this survey window overlaps a campus break or holiday closure.
+    glossary_terms:
+    - higher_ed_business_glossary.survey_eligibility_cooldown
+  has_academic_blackout_overlap:
+    description: True if this survey window overlaps an official census or EOT freeze date.
+    glossary_terms:
+    - higher_ed_business_glossary.survey_eligibility_cooldown
+  conflict_details:
+    description: Pipe-delimited summary of detected survey calendar and cooldown conflicts.
+    glossary_terms:
+    - higher_ed_business_glossary.survey_eligibility_cooldown

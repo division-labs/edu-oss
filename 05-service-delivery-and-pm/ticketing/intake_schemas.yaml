@@ -132,8 +132,10 @@ intake_forms:
     survey_track: "Campus_Human_Subjects_Survey"
     automated_governance_checks:
       - "ref_survey_instruments_cooldown_check"
+      - "dim_institutional_calendar_survey_conflict_check"
       - "fct_survey_frame_ferpa_opt_out_exclusion"
       - "irb_protocol_verification"
+    conflict_guard_module: "05-service-delivery-and-pm/ticketing/survey_calendar_guard.py"
     required_fields:
       - name: "instrument_code"
         type: "string"

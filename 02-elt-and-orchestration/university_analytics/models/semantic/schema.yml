@@ -70,3 +70,96 @@ models:
         description: "Canonical Domain Steward team owning the model."
       - name: synced_at_utc
         description: "UTC synchronization timestamp."
+
+  - name: sem_institutional_calendar
+    meta:
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L1_Public
+      domain_owner: IR_Director
+      accreditation_standards: ["HLC_4B", "HLC_5A", "IPEDS_EF"]
+    description: "Certified semantic view exposing the integrated institutional planning calendar ('UG' term dates + 'ALL' future planning horizon) with 'Where Are We Now?' current-date and current-quarter flags."
+    columns:
+      - name: calendar_date
+        description: "Calendar date (YYYY-MM-DD)."
+        tests: [not_null]
+      - name: career_code
+        description: "Academic career ('UG' for term-anchored dates, 'ALL' for future planning horizon dates)."
+        tests: [not_null]
+      - name: term_code
+        description: "Authoritative academic term key (NULL on future un-termed horizon dates)."
+      - name: academic_year
+        description: "Four-digit academic year integer."
+      - name: academic_year_label
+        description: "Human-readable academic year label."
+      - name: aid_year
+        description: "Federal Title IV aid year integer."
+      - name: aid_year_label
+        description: "Human-readable Title IV aid year label."
+      - name: calendar_year
+        description: "Four-digit Gregorian calendar year."
+      - name: calendar_quarter
+        description: "Gregorian calendar quarter (1..4)."
+      - name: calendar_quarter_label
+        description: "Human-readable calendar quarter label."
+      - name: fiscal_year
+        description: "Institutional fiscal year integer."
+      - name: fiscal_year_label
+        description: "Human-readable fiscal year label."
+      - name: fiscal_quarter
+        description: "Institutional fiscal quarter (1..4)."
+      - name: fiscal_quarter_label
+        description: "Human-readable fiscal quarter label."
+      - name: planning_cycle_code
+        description: "Institutional planning cycle code."
+      - name: term_phase_code
+        description: "Operational calendar phase."
+      - name: days_from_census
+        description: "Signed days relative to census_date."
+      - name: is_census_day
+        description: "Boolean census milestone indicator."
+      - name: is_midterm_day
+        description: "Boolean midterm milestone indicator."
+      - name: is_eot_day
+        description: "Boolean EOT milestone indicator."
+      - name: is_leap_year
+        description: "Boolean Gregorian leap-year indicator."
+      - name: is_weekend
+        description: "Boolean weekend indicator."
+      - name: is_campus_break_or_closure
+        description: "Boolean campus break or closure indicator."
+      - name: is_instructional_day
+        description: "Boolean active instructional day indicator."
+      - name: has_academic_milestone
+        description: "True when an academic milestone overlaps calendar_date."
+      - name: academic_milestone_names
+        description: "Overlapping academic milestone names."
+      - name: break_closure_names
+        description: "Overlapping campus break/closure names."
+      - name: has_budget_board_event
+        description: "True when a budget or Board event overlaps calendar_date."
+      - name: budget_board_events
+        description: "Overlapping budget & Board event names."
+      - name: has_strategy_accred_event
+        description: "True when a strategic or accreditation checkpoint overlaps calendar_date."
+      - name: strategy_accred_events
+        description: "Overlapping strategic & accreditation checkpoint names."
+      - name: has_statutory_filing_window
+        description: "True when a statutory filing window overlaps calendar_date."
+      - name: statutory_filing_windows
+        description: "Overlapping statutory filing window names."
+      - name: has_survey_admin_window
+        description: "True when an IRB survey administration window is active."
+      - name: survey_admin_instruments
+        description: "Active survey instrument codes."
+      - name: has_survey_cooldown_window
+        description: "True when a 30-day survey cooldown blackout is active."
+      - name: survey_cooldown_instruments
+        description: "Survey instrument codes in 30-day cooldown."
+      - name: active_planning_event_count
+        description: "Count of distinct active planning events."
+      - name: active_planning_events_summary
+        description: "Human-readable summary of all active overlapping planning events."
+      - name: is_today
+        description: "True when calendar_date equals CURRENT_DATE."
+      - name: is_current_calendar_quarter
+        description: "True when calendar_date falls in CURRENT_DATE's calendar quarter."

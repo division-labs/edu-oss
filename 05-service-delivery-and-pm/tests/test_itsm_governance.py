@@ -83,3 +83,45 @@ def test_public_url_parity_and_prod_cookbook_route(monkeypatch: pytest.MonkeyPat
     assert urls["openmetadata"] == "https://data.university.edu/governance"
     assert urls["superset"] == "https://data.university.edu/superset"
     assert urls["frappe"] == "https://data.university.edu/helpdesk"
+
+
+def test_survey_calendar_guard_detects_cooldown_and_break_conflicts(tmp_path: Path) -> None:
+    guard = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm/ticketing/survey_calendar_guard.py"))
+    check_fn = guard["check_survey_window_conflicts"]
+    missing_db = tmp_path / "no_warehouse.duckdb"
+
+    # Overlaps CAMPUS_CLIMATE 30-day cooldown window (Jan 20 - Feb 10 + 30d -> Mar 12)
+    res_cd = check_fn(
+        "BELONGING_PULSE",
+        "2026-02-20",
+        "2026-03-05",
+        cooldown_window_days=30,
+        duckdb_path=missing_db,
+    )
+    assert res_cd["is_approved"] is False
+    assert any(c["conflict_type"] == "SURVEY_COOLDOWN_COLLISION" for c in res_cd["conflicts"])
+
+    # Overlaps floating NTH_WEEKDAY Thanksgiving break in 2026 (4th Thu Nov = Nov 26-29)
+    res_brk = check_fn(
+        "AUTUMN_CHECKIN",
+        "2026-11-26",
+        "2026-11-28",
+        cooldown_window_days=30,
+        duckdb_path=missing_db,
+    )
+    assert res_brk["is_approved"] is False
+    assert any(c["conflict_type"] == "CAMPUS_BREAK_OVERLAP" for c in res_brk["conflicts"])
+
+    # Clean August window outside active surveys, 30-day cooldowns, and breaks
+    res_ok = check_fn(
+        "SUMMER_ORIENTATION",
+        "2026-07-10",
+        "2026-07-20",
+        cooldown_window_days=30,
+        duckdb_path=missing_db,
+    )
+    assert res_ok["is_approved"] is True
+    assert res_ok["conflict_count"] == 0
+
+    with pytest.raises(ValueError, match="cooldown_window_days >= 30"):
+        check_fn("BAD_SURVEY", "2026-07-10", "2026-07-20", cooldown_window_days=14, duckdb_path=missing_db)

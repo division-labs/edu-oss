@@ -389,6 +389,10 @@ def main() -> None:
         "mart_ipeds_fall_enrollment_gr": client.ensure_dataset(db_id, "main_gold", "mart_ipeds_fall_enrollment_gr"),
         "mart_ipeds_ef_key_value_upload": client.ensure_dataset(db_id, "main_gold", "mart_ipeds_ef_key_value_upload"),
         "dim_academic_calendar": client.ensure_dataset(db_id, "main_gold", "dim_academic_calendar"),
+        "dim_institutional_calendar": client.ensure_dataset(db_id, "main_gold", "dim_institutional_calendar"),
+        "fct_institutional_planning_events": client.ensure_dataset(db_id, "main_gold", "fct_institutional_planning_events"),
+        "fct_survey_calendar_conflicts": client.ensure_dataset(db_id, "main_gold", "fct_survey_calendar_conflicts"),
+        "sem_institutional_calendar": client.ensure_dataset(db_id, "main_semantic", "sem_institutional_calendar"),
     }
 
     census_eq = _census_filter()
@@ -808,6 +812,87 @@ def main() -> None:
         description="IPEDS GR 150% completion rate by FT/PT attendance and entering Pell eligibility.",
     )
 
+    # Tab 6: Where Are We Now? & Planning
+    tbl_where_now = client.ensure_chart(
+        "Where Are We Now? — Institutional Planning Calendar",
+        datasets["sem_institutional_calendar"],
+        "table",
+        {
+            "viz_type": "table",
+            "query_mode": "raw",
+            "all_columns": [
+                "calendar_date",
+                "term_code",
+                "calendar_quarter_label",
+                "fiscal_quarter_label",
+                "planning_cycle_code",
+                "term_phase_code",
+                "days_from_census",
+                "is_campus_break_or_closure",
+                "survey_cooldown_instruments",
+                "active_planning_events_summary",
+            ],
+            "adhoc_filters": [
+                {
+                    "clause": "WHERE",
+                    "expressionType": "SIMPLE",
+                    "subject": "is_current_calendar_quarter",
+                    "operator": "==",
+                    "comparator": "true",
+                }
+            ],
+            "page_length": 20,
+            "include_search": True,
+        },
+        description="Current-quarter daily institutional planning calendar surfacing overlapping academic, budget, strategic, statutory, and survey windows.",
+    )
+    tbl_planning_events = client.ensure_chart(
+        "Integrated Institutional Planning Milestones & Windows",
+        datasets["fct_institutional_planning_events"],
+        "table",
+        {
+            "viz_type": "table",
+            "query_mode": "raw",
+            "all_columns": [
+                "event_category",
+                "event_name",
+                "event_owner",
+                "start_date",
+                "end_date",
+                "calendar_quarter_label",
+                "fiscal_quarter_label",
+                "planning_cycle_code",
+                "term_code",
+            ],
+            "page_length": 20,
+            "include_search": True,
+        },
+        description="Multi-year rule-driven schedule of academic milestones, campus breaks, Board/budget cycles, accreditation checkpoints, statutory filings, and IRB surveys.",
+    )
+    tbl_survey_conflicts = client.ensure_chart(
+        "Survey Administration & 30-Day Cooldown Conflict Matrix",
+        datasets["fct_survey_calendar_conflicts"],
+        "table",
+        {
+            "viz_type": "table",
+            "query_mode": "raw",
+            "all_columns": [
+                "instrument_code",
+                "term_code",
+                "start_date",
+                "end_date",
+                "cooldown_end_date",
+                "eligible_sample_n",
+                "respondent_n",
+                "conflict_count",
+                "conflict_details",
+            ],
+            "page_length": 15,
+            "include_search": True,
+        },
+        description="Automated survey governance conflict matrix flagging 30-day cooldown collisions, campus breaks, and census/EOT blackout overlaps.",
+    )
+
     all_chart_ids = [
         kpi_headcount,
         kpi_sch,
@@ -823,6 +908,9 @@ def main() -> None:
         donut_tuition_campus,
         bar_cds_funnel,
         bar_ipeds_gr,
+        tbl_where_now,
+        tbl_planning_events,
+        tbl_survey_conflicts,
     ]
 
     def _chart_node(cid: int, width: int, height: int, parents: list[str]) -> dict[str, object]:
@@ -873,7 +961,7 @@ def main() -> None:
         "TABS-MAIN": {
             "type": "TABS",
             "id": "TABS-MAIN",
-            "children": ["TAB-1", "TAB-2", "TAB-3", "TAB-4", "TAB-5"],
+            "children": ["TAB-1", "TAB-2", "TAB-3", "TAB-4", "TAB-5", "TAB-6"],
             "parents": ["ROOT_ID", "GRID_ID"],
         },
         # Tab 1
@@ -979,6 +1067,31 @@ def main() -> None:
         },
         f"CHART-{bar_cds_funnel}": _chart_node(bar_cds_funnel, 6, 56, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-5", "ROW-T5-MAIN"]),
         f"CHART-{bar_ipeds_gr}": _chart_node(bar_ipeds_gr, 6, 56, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-5", "ROW-T5-MAIN"]),
+        # Tab 6
+        "TAB-6": {
+            "type": "TAB",
+            "id": "TAB-6",
+            "children": ["ROW-T6-TOP", "ROW-T6-BOT"],
+            "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN"],
+            "meta": {"text": "Where Are We Now? & Planning"},
+        },
+        "ROW-T6-TOP": {
+            "type": "ROW",
+            "id": "ROW-T6-TOP",
+            "children": [f"CHART-{tbl_where_now}"],
+            "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-6"],
+            "meta": {"background": "BACKGROUND_TRANSPARENT"},
+        },
+        f"CHART-{tbl_where_now}": _chart_node(tbl_where_now, 12, 42, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-6", "ROW-T6-TOP"]),
+        "ROW-T6-BOT": {
+            "type": "ROW",
+            "id": "ROW-T6-BOT",
+            "children": [f"CHART-{tbl_planning_events}", f"CHART-{tbl_survey_conflicts}"],
+            "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-6"],
+            "meta": {"background": "BACKGROUND_TRANSPARENT"},
+        },
+        f"CHART-{tbl_planning_events}": _chart_node(tbl_planning_events, 6, 48, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-6", "ROW-T6-BOT"]),
+        f"CHART-{tbl_survey_conflicts}": _chart_node(tbl_survey_conflicts, 6, 48, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-6", "ROW-T6-BOT"]),
     }
 
     json_metadata: dict[str, object] = {

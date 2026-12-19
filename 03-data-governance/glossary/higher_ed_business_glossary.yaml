@@ -166,7 +166,7 @@ glossary:
       ferpa_tier: T1_Non_FERPA
       sensitivity_level: L1_Public
       snapshot_rule: census
-      dbt_models: ["dim_academic_calendar"]
+      dbt_models: ["dim_academic_calendar", "dim_institutional_calendar", "fct_institutional_planning_events", "sem_institutional_calendar"]
       definition: "Gap-free (calendar_date, career_code) spine mapping term_code (YYYY1=Spring, YYYY2=Summer, YYYY3=Fall), Jul-Jun fiscal_year, federal aid_year, planning_cycle_code, and days_from_census."
 
     - id: admissions_funnel_yield
@@ -202,7 +202,7 @@ glossary:
       ferpa_tier: T4_FERPA_Record
       sensitivity_level: L4_Restricted
       snapshot_rule: census
-      dbt_models: ["fct_survey_frame", "fct_survey_responses"]
+      dbt_models: ["fct_survey_frame", "fct_survey_responses", "fct_survey_calendar_conflicts"]
       definition: "Human-subjects survey governance separating external statutory/consortia filings from campus/IRB surveys, enforcing has_ferpa_directory_opt_out exclusions, 30-day contact cooldowns, AAPOR disposition codes, and post-stratification weights (T4_FERPA_Record / L4_Restricted IRB RHI)."
 
     - id: snapshot_restatement_policy
