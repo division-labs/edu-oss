@@ -67,17 +67,18 @@ docker --version && docker compose version && uv --version
 
 ## Option 0: Turnkey Portal Stack (Caddy HTTPS + Dex OIDC + Tabularis)
 
-Brings up the unified `deploy/docker-compose.prod.yml` stack with embedded **Dex** OIDC (`--profile demo-auth`) and **Tabularis Web** (`--profile admin`), seeds synthetic university data and connections on first boot, and opens the **EduOSS Platform Portal (`https://localhost/`)**:
+Navigate to the folder where you want the repository placed (or create one first), clone `edu-oss`, and launch the unified `deploy/docker-compose.prod.yml` stack with embedded Dex OIDC (`--profile demo-auth`) and Tabularis Web (`--profile admin`) at `https://localhost/`:
 
 ```bash
-# Bring up the full Portal stack & open https://localhost/
+mkdir -p ~/projects && cd ~/projects   # Or any folder where you want the clone placed
+git clone https://github.com/division-labs/edu-oss.git && cd edu-oss
 make bootstrap
-make demo-up            # Or `DEMO_SCALE=ci make demo-up` for fast ~1k-student seeding
+make demo-up                           # Or `DEMO_SCALE=ci make demo-up` for fast ~1k-student seeding
 
 # Spin everything down when finished
-make stop               # Pause containers (keeps state)
-make down               # Remove containers/networks across all stacks (keeps volumes)
-make demo-reset         # Wipe demo volumes for a clean re-seed
+make stop                              # Pause containers (keeps state)
+make down                              # Remove containers/networks across all stacks (keeps volumes)
+make demo-reset                        # Wipe demo volumes for a clean re-seed
 ```
 
 ---
