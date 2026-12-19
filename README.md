@@ -103,44 +103,39 @@ Sign in at `https://localhost/` (accept Caddy's local self-signed TLS certificat
 Each layer of the stack enforces clear separation of concerns, keeping live registration traffic isolated on Server 1 while feeding versioned, tested, and governed analytical products on Server 2:
 
 ```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'clusterBkg': '#f8fafc', 'clusterBorder': '#cbd5e1', 'lineColor': '#64748b', 'fontSize': '12px'}}}%%
 flowchart TB
-    classDef olap fill:#eff6ff,stroke:#1d4ed8,stroke-width:1.5px,color:#0f172a
-    classDef oltp fill:#f8fafc,stroke:#475569,stroke-width:1.5px,color:#0f172a
-    classDef gov fill:#f0fdf4,stroke:#15803d,stroke-width:1.5px,color:#0f172a
-    classDef sec fill:#fefce8,stroke:#a16207,stroke-width:1.5px,color:#0f172a
-    classDef ops fill:#f8fafc,stroke:#64748b,stroke-width:1.2px,color:#0f172a
+    classDef olap fill:#eff6ff,stroke:#93c5fd,stroke-width:1.2px,color:#0f172a
+    classDef oltp fill:#ffffff,stroke:#cbd5e1,stroke-width:1.2px,color:#0f172a
+    classDef gov fill:#f0fdf4,stroke:#86efac,stroke-width:1.2px,color:#0f172a
+    classDef sec fill:#fefce8,stroke:#fde047,stroke-width:1.2px,color:#0f172a
+    classDef ops fill:#f8fafc,stroke:#cbd5e1,stroke-width:1.2px,color:#0f172a
 
-    subgraph EDGE["0 · Zero-Trust Ingress (deploy/Caddyfile + oauth2-proxy OIDC)"]
+    subgraph SRC["1 · Sources & Server 1 (OLTP Isolation)"]
         direction LR
-        CADDY["Caddy TLS (:443) + oauth2-proxy<br/>Verified IdP Groups → Role-Scoped Routing · /, /eduai/, /superset/, /governance/, /cookbook/, /helpdesk, /sql/, /dba/, /ide/"]:::sec
+        SIS["Campus ERPs & Postgres<br/>Banner · Ethos · PeopleSoft · EX<br/>PgBouncer RBAC & Optional ODS"]:::oltp ~~~ EXT["External Campus Feeds<br/>Canvas · Slate · Workday RaaS<br/>NSC ST3 · PowerFAIDS · CSV"]:::oltp
     end
 
-    subgraph SRC["1 · Sources & Server 1 (OLTP Isolation / Optional IR ODS Mirror)"]
+    subgraph ING["2 · Ingestion & Orchestration"]
         direction LR
-        SIS["Campus ERPs & Server 1 Postgres<br/>Banner · Ethos/Colleague · PeopleSoft · Jenzabar<br/>Synthetic SIS, PgBouncer RBAC & Optional postgres_ods"]:::oltp ~~~ EXT["External Campus Feeds<br/>Canvas LMS · Slate CRM · Workday RaaS<br/>NSC StudentTracker · PowerFAIDS · CSV/SFTP"]:::oltp
+        DLT["dlt Connector Router<br/>sql_database · rest_api · filesystem<br/>Blackout Pacing & Contract Gate"]:::olap ~~~ DAG["Dagster OSS<br/>Term Partitions · 03:30 AM Batch<br/>Calendar & Quarantine Sensors"]:::olap
     end
 
-    subgraph ING["2 · Pluggable Ingestion, Contract Gate & Orchestration"]
+    subgraph LAKE["3 · Server 2: OLAP Lakehouse & dbt Core"]
         direction LR
-        DLT["dlt Connector Router (SOURCE_MODE / Tier 1–3)<br/>sql_database · rest_api · filesystem<br/>Peak-Blackout Pacing & Bronze Contract Gate"]:::olap ~~~ DAG["Dagster OSS (webserver + daemon)<br/>Term-Partitioned Assets · Overnight Schedule<br/>Calendar Milestone, Quarantine & Failure Sensors"]:::olap
+        MINIO["MinIO Object Store<br/>Zstd Parquet / Iceberg<br/>Versioned Gold & Backups"]:::olap ~~~ DBT["DuckDB + dbt Core<br/>adapters/erp → Medallion<br/>dbt-audit-helper (reconcile)"]:::olap ~~~ SEM["Certified BI Perimeter<br/>L1/L2 DuckDB Snapshot<br/>Metric Views & n &lt; 10 Mask"]:::olap
     end
 
-    subgraph LAKE["3 · Server 2: OLAP Lakehouse, dbt Adapters & Shadow Reconciliation"]
+    subgraph OUT["4 · Governance, BI, Web SQL & Statutory Reporting"]
         direction LR
-        MINIO["MinIO Object Store (Scoped IAM)<br/>Zstd Parquet / Iceberg<br/>Versioned Gold & Encrypted Backups"]:::olap ~~~ DBT["DuckDB + dbt Core<br/>models/adapters/&lt;erp&gt;/ → Bronze → Silver → Gold<br/>dbt-audit-helper (make reconcile)"]:::olap ~~~ SEM["Certified Perimeter & Contracts<br/>L1/L2 BI DuckDB Snapshot Filter<br/>Metric Views & FERPA Suppression Macros"]:::olap
+        OM["OpenMetadata OSS<br/>Column Lineage & Glossary<br/>L1–L4 × T1–T4 FERPA Tags"]:::gov ~~~ SUP["Superset, EduAI & SQL<br/>Certified BI & Ollama AI<br/>WhoDB · Tabularis · Cookbook"]:::gov ~~~ REP["Statutory & Planning<br/>IPEDS + DCS · ACTS · SLDS<br/>CDS B–I · CUPA-HR · SEM"]:::gov
     end
 
-    subgraph OUT["4 · Governance, Self-Service BI, Web SQL & Statutory Reporting"]
+    subgraph OPS["5 · Zero-Trust Ingress, ITSM & Executive Governance"]
         direction LR
-        OM["OpenMetadata OSS<br/>Column Lineage, Glossary & Stewards<br/>L1–L4 Sensitivity × T1–T4 FERPA"]:::gov ~~~ SUP["Superset + Redis, EduAI & Web SQL<br/>Certified BI, sqlglot AST EduAI (Ollama)<br/>WhoDB (/sql/) · Tabularis (/dba/) · Zensical (/cookbook/)"]:::gov ~~~ REP["Statutory & Integrated Planning<br/>IPEDS Suite + DCS · ACTS · State SLDS<br/>CDS B–I · NSF/CUPA-HR/SAM · SEM"]:::gov
+        CADDY["Zero-Trust Ingress & Portal<br/>Caddy + oauth2-proxy + Dex<br/>Portal (/) · VSCodium (/ide/)"]:::sec ~~~ ITSM["Frappe Helpdesk & Hub<br/>4-Tier SLAs, KB & Kanban<br/>make doctor · restore-drill"]:::ops ~~~ EXEC["Executive Strategy<br/>5-Yr TCO & HECVAT 4 Rubric<br/>8-FTE Org & Central IT RACI"]:::ops
     end
 
-    subgraph OPS["5 · Service Delivery, DR & Executive Strategy"]
-        direction LR
-        ITSM["Frappe Helpdesk & EduOSS Hub<br/>4-Tier SLA Triage, KB & Kanban PM"]:::ops ~~~ DR["Production Ops & DR<br/>docker-volume-backup → MinIO<br/>make doctor · restore-drill · compliance-audit"]:::ops ~~~ EXEC["Executive Governance<br/>5-Yr TCO, HECVAT 4 & RACI<br/>Modernization Memo & Cutover Docs"]:::ops
-    end
-
-    EDGE --> OUT
     SRC --> ING --> LAKE --> OUT --> OPS
 ```
 
