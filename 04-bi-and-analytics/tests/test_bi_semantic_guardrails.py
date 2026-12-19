@@ -411,6 +411,7 @@ def test_superset_config_gates_oidc_on_production(monkeypatch: pytest.MonkeyPatc
     assert demo_cfg["DEMO_PROXY_USER_MAP"]["admin@eduoss.local"] == "admin"
 
     monkeypatch.setenv("EDUOSS_ENV", "production")
+    monkeypatch.setenv("REDIS_HOST", "superset-redis")
     monkeypatch.setenv("OIDC_ISSUER_URL", "https://sso.university.edu/realms/eduoss")
     monkeypatch.setenv("OIDC_CLIENT_ID", "eduoss-superset")
     monkeypatch.setenv("OIDC_CLIENT_SECRET", "Prod_Oidc_Secret_9988")
@@ -418,7 +419,7 @@ def test_superset_config_gates_oidc_on_production(monkeypatch: pytest.MonkeyPatc
     assert prod_cfg["AUTH_TYPE"] == 4
     assert prod_cfg["OAUTH_PROVIDERS"][0]["remote_app"]["client_id"] == "eduoss-superset"
     assert "eduoss-dean-eng" in prod_cfg["AUTH_ROLES_MAPPING"]
-    assert prod_cfg["RATELIMIT_STORAGE_URI"] == "redis://localhost:6379/2"
+    assert prod_cfg["RATELIMIT_STORAGE_URI"] == "redis://superset-redis:6379/2"
     assert "SQLALCHEMY_DATABASE_URI" not in prod_cfg
 
     monkeypatch.setenv("SUPERSET_SQLALCHEMY_DATABASE_URI", "postgresql+psycopg2://superset:pw@superset-db:5432/superset")
