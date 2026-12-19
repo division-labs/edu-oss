@@ -73,8 +73,11 @@
 │   └── ai_workflow_notes.md                   # Notes on AI-assisted JSON normalizer & test scaffolding
 ├── university_analytics/                      # Unified dbt Core project (Phases 2 & 6) targeting Server 2 (DuckDB/Iceberg)
 │   ├── dbt_project.yml
+│   ├── packages.yml                           # dbt-labs/audit_helper for parallel-run shadow reconciliation
+│   ├── analyses/                              # Shadow reconciliation SQL (census, retention, NTR)
 │   ├── macros/
 │   │   ├── ferpa_suppression.sql              # Shared primary (n < 10) & secondary suppression macro
+│   │   ├── reconcile_shadow_run.sql           # compare_census_totals & compare_all_shadow_marts ops
 │   │   └── sis_source.sql                     # Dynamic raw_sis vs. models/adapters/<erp>/ router
 │   ├── models/
 │   │   ├── adapters/                          # Pure-SQL ERP adapters ({banner,ethos,peoplesoft,jenzabar,csv}/)
