@@ -61,6 +61,7 @@ class EduossRuntimeConfig(BaseModel):
     ingestion_tier: int = Field(default=3, ge=1, le=3)
     campus_marker_exists: bool = False
     synthetic_marker_exists: bool = False
+    demo_auth_enabled: bool = False
     sis_postgres_password: str = ""
     minio_root_password: str = ""
     superset_secret_key: str = ""
@@ -93,6 +94,13 @@ class EduossRuntimeConfig(BaseModel):
             )
         if self.eduoss_env != "production":
             return self
+
+        issuer_lower = self.oidc_issuer_url.strip().rstrip("/").lower()
+        if self.demo_auth_enabled or issuer_lower.endswith("/dex") or "://dex:" in issuer_lower:
+            raise ValueError(
+                "EDUOSS_ENV=production forbids --profile demo-auth or embedded Dex local OIDC issuers; "
+                "configure your campus OIDC_ISSUER_URL (Entra ID, Okta, Shibboleth) instead."
+            )
 
         secret_fields = {
             "SIS_POSTGRES_PASSWORD": self.sis_postgres_password,
@@ -138,6 +146,12 @@ def validate_environment(
             "EduossRuntimeConfig",
             [{"type": "int_parsing", "loc": ("ingestion_tier",), "input": tier_raw}],
         ) from exc
+    compose_profiles = {
+        p.strip().lower()
+        for p in src.get("COMPOSE_PROFILES", "").split(",")
+        if p.strip()
+    }
+    demo_auth_flag = src.get("EDUOSS_DEMO_AUTH", "").strip().lower() in {"1", "true", "yes"}
     return EduossRuntimeConfig(
         eduoss_env=src.get("EDUOSS_ENV", "dev").strip().lower() or "dev",
         source_mode=source_mode,
@@ -146,6 +160,7 @@ def validate_environment(
         ingestion_tier=tier_val,
         campus_marker_exists=campus_marker,
         synthetic_marker_exists=synthetic_marker,
+        demo_auth_enabled=("demo-auth" in compose_profiles) or demo_auth_flag,
         sis_postgres_password=resolve_secret(src, "SIS_POSTGRES_PASSWORD", "change_me_local_oltp"),
         minio_root_password=resolve_secret(src, "MINIO_ROOT_PASSWORD", "change_me_local_minio"),
         superset_secret_key=resolve_secret(src, "SUPERSET_SECRET_KEY", "change_me_superset_secret_key"),

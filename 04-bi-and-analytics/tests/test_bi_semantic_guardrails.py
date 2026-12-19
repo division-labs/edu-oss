@@ -1280,3 +1280,86 @@ def test_whodb_web_sql_portal_security_and_caddy_route() -> None:
     assert "handle_path /dba/*" in caddy
     assert "reverse_proxy tabularis:8080" in caddy
     assert "X-Tabularis-Proxy-Secret" in caddy
+
+
+def test_demo_auth_dex_profile_config_roles_and_production_guard() -> None:
+    import runpy
+    import sys
+
+    import pytest
+    import yaml
+    from pydantic import ValidationError
+
+    # 1. Compose config: dex sits behind --profile demo-auth with immutable digest and zero host ports
+    compose = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
+    dex_svc = compose["services"]["dex"]
+    assert dex_svc["profiles"] == ["demo-auth"]
+    assert "@sha256:" in dex_svc["image"]
+    assert not dex_svc.get("ports")
+    assert "dex_data" in compose.get("volumes", {})
+
+    caddy = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
+    assert "handle /dex/*" in caddy
+    assert "reverse_proxy dex:5556" in caddy
+
+    # 2. Dex template defines expected OIDC clients and 5 demo personas with bcrypt hashes
+    dex_tmpl = yaml.safe_load((REPO_ROOT / "deploy/dex/config.yaml.tmpl").read_text(encoding="utf-8"))
+    assert dex_tmpl["enablePasswordDB"] is True
+    client_ids = {c["id"] for c in dex_tmpl["staticClients"]}
+    assert "__OIDC_CLIENT_ID__" in client_ids and "eduoss-superset" in client_ids
+    passwords_by_user = {u["username"]: u for u in dex_tmpl["staticPasswords"]}
+    assert set(passwords_by_user) == {"provost_user", "dean_eng_user", "dean_arts_user", "ir_analyst", "admin"}
+    for uname, rec in passwords_by_user.items():
+        assert str(rec["hash"]).startswith("$2b$"), f"{uname} password must use bcrypt hash"
+        assert str(rec["email"]).endswith("@eduoss.local")
+
+    # 3. validate_env.py rejects demo-auth / Dex issuer in production, allows in demo/dev
+    val_mod = runpy.run_path(str(REPO_ROOT / "scripts/validate_env.py"))
+    validate_fn = val_mod["validate_environment"]
+    base_prod = {
+        "EDUOSS_ENV": "production",
+        "SIS_POSTGRES_PASSWORD": "Prod_Pg_Strong_Pass_2026!",
+        "MINIO_ROOT_PASSWORD": "Prod_Minio_Strong_2026!",
+        "SUPERSET_SECRET_KEY": "Prod_Superset_Key_2026!",
+        "SUPERSET_PASSWORD": "Prod_Superset_Adm_2026!",
+        "FRAPPE_PASSWORD": "Prod_Frappe_Adm_2026!",
+        "OM_DB_PASSWORD": "Prod_OM_Mysql_Pw_2026!",
+        "OIDC_ISSUER_URL": "https://sso.university.edu/realms/eduoss",
+        "OIDC_CLIENT_ID": "eduoss-portal",
+        "OIDC_CLIENT_SECRET": "Prod_Oidc_Secret_2026!",
+        "OAUTH2_PROXY_COOKIE_SECRET": "UHJvZF9Db29raWVfU2VjcmV0XzMyX0J5dGVzIQ==",
+    }
+    assert validate_fn(base_prod).eduoss_env == "production"
+
+    with pytest.raises(ValidationError, match="demo-auth"):
+        validate_fn({**base_prod, "COMPOSE_PROFILES": "dba,demo-auth"})
+
+    with pytest.raises(ValidationError, match="demo-auth"):
+        validate_fn({**base_prod, "EDUOSS_DEMO_AUTH": "true"})
+
+    with pytest.raises(ValidationError, match="Dex"):
+        validate_fn({**base_prod, "OIDC_ISSUER_URL": "https://demo.campus.edu/dex"})
+
+    demo_cfg = validate_fn({"EDUOSS_ENV": "demo", "COMPOSE_PROFILES": "demo-auth", "OIDC_ISSUER_URL": "https://localhost/dex"})
+    assert demo_cfg.eduoss_env == "demo" and demo_cfg.demo_auth_enabled is True
+
+    # 4. EduAI resolves Dex email / preferred_username assertions while giving OIDC groups precedence
+    sys.path.insert(0, str(REPO_ROOT / "04-bi-and-analytics/ai_assistant"))
+    import web_app  # type: ignore[import-not-found]
+
+    class FakeReq(web_app.AssistantHandler):
+        def __init__(self, headers: dict[str, str]) -> None:
+            self.headers = headers  # type: ignore[assignment]
+
+    assert FakeReq({"X-Auth-Request-Email": "dean_eng_user@eduoss.local"})._resolve_role() == "dean_eng_user"
+    assert FakeReq({"X-Auth-Request-Preferred-Username": "ir_analyst"})._resolve_role() == "ir_analyst_user"
+    assert FakeReq({"X-Auth-Request-Email": "dean_arts_user@eduoss.local"})._resolve_role() == "dean_arts_user"
+    assert (
+        FakeReq(
+            {
+                "X-Auth-Request-Groups": "eduoss-provost",
+                "X-Auth-Request-Email": "dean_eng_user@eduoss.local",
+            }
+        )._resolve_role()
+        == "provost_user"
+    )

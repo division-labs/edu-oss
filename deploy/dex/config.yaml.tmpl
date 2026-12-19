@@ -1,0 +1,50 @@
+issuer: __DEX_ISSUER__
+storage:
+  type: sqlite3
+  config:
+    file: /var/dex/dex.db
+web:
+  http: 0.0.0.0:5556
+telemetry:
+  http: 0.0.0.0:5558
+enablePasswordDB: true
+oauth2:
+  skipApprovalScreen: true
+
+staticClients:
+  - id: __OIDC_CLIENT_ID__
+    redirectURIs:
+      - https://localhost/oauth2/callback
+      - https://127.0.0.1/oauth2/callback
+      - __EDUOSS_BASE_URL__/oauth2/callback
+    name: "EduOSS Portal (oauth2-proxy)"
+    secretEnv: OIDC_CLIENT_SECRET
+  - id: eduoss-superset
+    redirectURIs:
+      - https://localhost/superset/oauth-authorized/eduoss_oidc
+      - https://127.0.0.1/superset/oauth-authorized/eduoss_oidc
+      - __EDUOSS_BASE_URL__/superset/oauth-authorized/eduoss_oidc
+    name: "EduOSS Apache Superset"
+    secretEnv: OIDC_CLIENT_SECRET
+
+staticPasswords:
+  - email: "provost_user@eduoss.local"
+    hash: "$2b$10$0/Nb9oslDxyqJ1OOLQhIQe3Ab12NQL3rX3wfAKaa7eVfMmvR5qFBS"
+    username: "provost_user"
+    userID: "0001-provost"
+  - email: "dean_eng_user@eduoss.local"
+    hash: "$2b$10$Ya/MnuaRToymjqS2NoJHYOk81s8IKKs2qJRrYsSSjPmN8w91nYJmy"
+    username: "dean_eng_user"
+    userID: "0002-dean-eng"
+  - email: "dean_arts_user@eduoss.local"
+    hash: "$2b$10$PVWO.Sj5duD/WODa82Ci3ePNE7V3my1gn0DEEbjXU8LavcUDMlwk6"
+    username: "dean_arts_user"
+    userID: "0003-dean-arts"
+  - email: "ir_analyst@eduoss.local"
+    hash: "$2b$10$qp6kQ02M27Y/C00vL89OKeFudlgI7vKOaybMY.08BrCmXMN5PNr1C"
+    username: "ir_analyst"
+    userID: "0004-ir-analyst"
+  - email: "admin@eduoss.local"
+    hash: "$2b$10$hNh46LOJh2jQaF1SrMKFBe11DCyER78VjLDzJOI98MGKJRb11/t6q"
+    username: "admin"
+    userID: "0005-admin"

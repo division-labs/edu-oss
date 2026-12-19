@@ -48,6 +48,20 @@ OIDC_GROUP_ROLE_MAP: dict[str, str] = {
     "eduoss-dean-eng": "dean_eng_user",
     "eduoss-dean-arts": "dean_arts_user",
 }
+OIDC_IDENTITY_ROLE_MAP: dict[str, str] = {
+    "provost_user": "provost_user",
+    "provost_user@eduoss.local": "provost_user",
+    "admin": "provost_user",
+    "admin@eduoss.local": "provost_user",
+    "dean_eng_user": "dean_eng_user",
+    "dean_eng_user@eduoss.local": "dean_eng_user",
+    "dean_arts_user": "dean_arts_user",
+    "dean_arts_user@eduoss.local": "dean_arts_user",
+    "ir_analyst": "ir_analyst_user",
+    "ir_analyst@eduoss.local": "ir_analyst_user",
+    "ir_analyst_user": "ir_analyst_user",
+    "ir_analyst_user@eduoss.local": "ir_analyst_user",
+}
 
 DEFAULT_STARTERS = [
     "How many students and credit hours did we have by campus in Fall 2025?",
@@ -902,6 +916,10 @@ class AssistantHandler(BaseHTTPRequestHandler):
             for grp in [g.strip().lower() for g in groups_hdr.split(",") if g.strip()]:
                 if grp in OIDC_GROUP_ROLE_MAP:
                     return OIDC_GROUP_ROLE_MAP[grp]
+        for hdr_name in ("X-Auth-Request-Preferred-Username", "X-Auth-Request-Email"):
+            ident = self.headers.get(hdr_name, "").strip().lower()
+            if ident and ident in OIDC_IDENTITY_ROLE_MAP:
+                return OIDC_IDENTITY_ROLE_MAP[ident]
         hdr_role = self.headers.get("X-Eduoss-Role", "").strip()
         if hdr_role in ALLOWED_ROLES:
             return hdr_role
