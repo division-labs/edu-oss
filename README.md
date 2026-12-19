@@ -32,20 +32,21 @@ This playbook establishes three foundational shifts so lean campus data and IR t
 
 ### 1. Turnkey Demo (`EDUOSS_ENV=demo`, Full Synthetic Data)
 
-Bring up the entire platform behind Caddy HTTPS + embedded Dex OIDC and open the EduOSS Platform Portal (`https://localhost/`) in one command, then spin everything down cleanly when finished:
+Navigate to the folder where you want the repository placed (or create one first), clone `edu-oss`, and launch the Turnkey Portal (`https://localhost/`):
 
 ```bash
-# Bring up the full Turnkey Portal & display the landing page (https://localhost/)
-make bootstrap          # First-time only: creates .env & Python 3.12 .venv
-make demo-up            # Boots unified stack, seeds full synthetic data on first run, and opens https://localhost/
+mkdir -p ~/projects && cd ~/projects   # Or any folder where you want the clone placed
+git clone https://github.com/division-labs/edu-oss.git && cd edu-oss
+make bootstrap                         # First-time only: creates .env & Python 3.12 .venv
+make demo-up                           # Boots unified stack, seeds full synthetic data, and opens https://localhost/
 
 # Spin everything down when finished
-make stop               # Pause all stacks & host processes (preserves state for fast resume)
-make down               # Remove all containers & networks across stacks (keeps database/MinIO volumes)
-make demo-reset         # Remove demo volumes so the next `make demo-up` re-seeds fresh
+make stop                              # Pause all stacks & host processes (preserves state for fast resume)
+make down                              # Remove all containers & networks across stacks (keeps database/MinIO volumes)
+make demo-reset                        # Remove demo volumes so the next `make demo-up` re-seeds fresh
 ```
 
-*(Low-RAM / contributor pipeline check: run `make quickstart` for the ~60s Postgres + MinIO + `dlt` + `dbt` + `pytest` core loop without BI/ITSM containers. Direct localhost dev-port mode `make quickstart-full` and manual phase-by-phase setup remain documented in [`docs/QUICKSTART.md`](./docs/QUICKSTART.md).)*
+*(To pull pre-built multi-arch `0.3.0` GHCR images instead of building locally, set `EDUOSS_PULL_POLICY=always` in `.env` and run `./.venv/bin/python scripts/demo_stack.py up --no-build`. Low-RAM / contributor pipeline check: run `make quickstart` for the ~60s Postgres + MinIO + `dlt` + `dbt` + `pytest` core loop without BI/ITSM containers. Direct localhost dev-port mode `make quickstart-full` and manual phase-by-phase setup remain documented in [`docs/QUICKSTART.md`](./docs/QUICKSTART.md).)*
 
 ### 2. Campus Dev / Migration Sandbox (`EDUOSS_ENV=sandbox`)
 
