@@ -1327,19 +1327,19 @@ kbd,
   grid-template-columns: 1fr 1fr;
 }
 
-.edu-edit-body.mode-write {
+.edu-edit-body.mode-markdown {
   grid-template-columns: 1fr;
 }
 
-.edu-edit-body.mode-write .edu-edit-preview {
+.edu-edit-body.mode-markdown .edu-edit-preview {
   display: none;
 }
 
-.edu-edit-body.mode-preview {
+.edu-edit-body.mode-visual {
   grid-template-columns: 1fr;
 }
 
-.edu-edit-body.mode-preview .edu-edit-textarea {
+.edu-edit-body.mode-visual .edu-edit-textarea {
   display: none;
 }
 
@@ -1361,11 +1361,30 @@ kbd,
 .edu-edit-preview {
   height: 100%;
   overflow-y: auto;
-  padding: 16px 20px;
+  padding: 20px 26px;
   background: #ffffff;
   font-size: 14px;
-  line-height: 1.55;
+  line-height: 1.6;
   color: #111827;
+  outline: none;
+}
+
+.edu-edit-preview h1 { font-size: 24px; font-weight: 700; margin: 0 0 12px; }
+.edu-edit-preview h2 { font-size: 18px; font-weight: 600; margin: 20px 0 8px; }
+.edu-edit-preview h3 { font-size: 15px; font-weight: 600; margin: 14px 0 6px; }
+.edu-edit-preview ul { padding-left: 20px; margin: 8px 0; }
+.edu-edit-preview p { margin: 8px 0; }
+
+.edu-edit-raw-card {
+  background: #f8fafc;
+  border: 1px dashed rgba(37, 99, 235, 0.35);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin: 10px 0;
+  font-family: "SF Mono", "Menlo", ui-monospace, monospace;
+  font-size: 11.5px;
+  color: #475569;
+  white-space: pre-wrap;
 }
 
 .edu-edit-preview pre {
