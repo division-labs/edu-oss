@@ -4,7 +4,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB.svg)](./pyproject.toml)
 
-> **An Open-Source Playbook & Reference Implementation for Higher-Education Data Engineering, Dual-Server OLTP/OLAP, Cross-Silo Governance, Statutory Reporting, and Strategic Analytics** — companion to the [*EduOSS Playbook*](./edu-oss-playbook.pdf), [`docs/REMOTE-DEMO-VM.md`](./docs/REMOTE-DEMO-VM.md), & [`docs/MIGRATION-V0.2.md`](./docs/MIGRATION-V0.2.md).
+> **An Open-Source Playbook & Reference Implementation for Higher-Education Data Engineering, Dual-Server OLTP/OLAP, Cross-Silo Governance, Statutory Reporting, and Strategic Analytics** — companion to the [*EduOSS Playbook*](./edu-oss-playbook.pdf) & [`docs/REMOTE-DEMO-VM.md`](./docs/REMOTE-DEMO-VM.md).
 
 https://github.com/user-attachments/assets/29555614-d24e-4e85-b391-c2c9ae681c2b
 
@@ -49,7 +49,7 @@ make demo-reset         # Remove demo volumes so the next `make demo-up` re-seed
 
 ### 2. Campus Dev / Migration Sandbox (`EDUOSS_ENV=sandbox`)
 
-When ready to connect real campus ERP/API/SFTP sources (`Banner`, `Ethos`/Colleague, `PeopleSoft`, `Jenzabar`, `Canvas`, `Slate`, `NSC`) without losing governance/ITSM workflows, follow [`docs/MIGRATION-V0.2.md`](./docs/MIGRATION-V0.2.md):
+When ready to connect real campus ERP/API/SFTP sources (`Banner`, `Ethos`/Colleague, `PeopleSoft`, `Jenzabar`, `Canvas`, `Slate`, `NSC`) without losing governance/ITSM workflows:
 
 ```bash
 make purge-synthetic    # Clean-wipe synthetic student/DuckDB/MinIO records & stamp .campus_initialized
@@ -137,7 +137,7 @@ flowchart TB
 
     subgraph OPS["5 · Service Delivery, DR & Executive Strategy"]
         direction LR
-        ITSM["Frappe Helpdesk & EduOSS Hub<br/>4-Tier SLA Triage, KB & Kanban PM"]:::ops ~~~ DR["Production Ops & DR<br/>docker-volume-backup → MinIO<br/>make doctor · restore-drill · compliance-audit"]:::ops ~~~ EXEC["Executive Governance<br/>5-Yr TCO, HECVAT 4 & RACI<br/>MIGRATION-V0.2 Cutover Runbook"]:::ops
+        ITSM["Frappe Helpdesk & EduOSS Hub<br/>4-Tier SLA Triage, KB & Kanban PM"]:::ops ~~~ DR["Production Ops & DR<br/>docker-volume-backup → MinIO<br/>make doctor · restore-drill · compliance-audit"]:::ops ~~~ EXEC["Executive Governance<br/>5-Yr TCO, HECVAT 4 & RACI<br/>Modernization Memo & Cutover Docs"]:::ops
     end
 
     EDGE --> OUT
@@ -165,7 +165,7 @@ Every enterprise capability in a modern campus data shop has a mature, zero-lice
 
 ## Reference Repository & Release Roadmap
 
-Maintained as a public GitHub repository under `division-labs` (leveraging GitHub Actions CI and GitHub Projects), `edu-oss` builds across seven progressive phase milestones (`phase-1-oltp-olap` through `phase-7-executive-capstone`, first consolidated at `v0.1.0`), adds production cutover and zero-trust connectors in `v0.2.0` ([`docs/MIGRATION-V0.2.md`](./docs/MIGRATION-V0.2.md)), and delivers the Turnkey Portal & Remote Pilot Box in `v0.3.0` (`ROADMAP.md` `M0.3.0`) with embedded Dex OIDC, a unified Platform Portal (`/`), dual Tabularis isolation, optional VSCodium Web IDE (`--profile ide`), multi-arch GHCR images, and [`deploy/cloud-init.yaml`](./deploy/cloud-init.yaml):
+Maintained as a public GitHub repository under `division-labs` (leveraging GitHub Actions CI and GitHub Projects), `edu-oss` builds across seven progressive phase milestones (`phase-1-oltp-olap` through `phase-7-executive-capstone`, first consolidated at `v0.1.0`), adds production runtime, zero-trust ingress, and campus ERP connectors in `v0.2.0`, and delivers the Turnkey Portal & Remote Pilot Box in `v0.3.0` (`ROADMAP.md` `M0.3.0`) with embedded Dex OIDC, a unified Platform Portal (`/`), dual Tabularis isolation, optional VSCodium Web IDE (`--profile ide`), multi-arch GHCR images, and [`deploy/cloud-init.yaml`](./deploy/cloud-init.yaml):
 
 | Phase | Weeks | Phase Milestone | Directory | Key Deliverables |
 | :---: | :---: | :--- | :--- | :--- |
@@ -180,7 +180,7 @@ Maintained as a public GitHub repository under `division-labs` (leveraging GitHu
 Supporting documentation, production deployment & operations tooling:
 - [`Makefile`](./Makefile) & [`scripts/`](./scripts/) — One-command CLI (`make quickstart`, `make quickstart-full`, `make start`, `make prod-up`, `make init-campus`, `make purge-synthetic`, `make doctor`, `make bronze-contract-check`, `make dbt-build`, `make reconcile`, `make compliance-audit`, `make restore-drill`, `make live-e2e`, `make vscode-setup`, `make lint`, `make test`, `make pdf`).
 - [`deploy/`](./deploy/) — Unified zero-trust production & demo runtime (`docker-compose.prod.yml`, `Caddyfile`, `Caddyfile.subdomains`, `oauth2-proxy`, `--profile demo-auth` Dex OIDC, `cloud-init.yaml`, `Dockerfile`, `superset.Dockerfile`, `cookbook.Dockerfile`, `tabularis.Dockerfile`, `vscodium.Dockerfile`, scoped MinIO IAM, PgBouncer SCRAM/TLS, and `offen/docker-volume-backup`).
-- [`docs/MIGRATION-V0.2.md`](./docs/MIGRATION-V0.2.md) & [`docs/REMOTE-DEMO-VM.md`](./docs/REMOTE-DEMO-VM.md) — Campus cutover runbook (`make purge-synthetic` → `make init-campus`, 2–4 week `dbt-audit-helper` parallel run, Steward sign-off, `Sandbox` → `Institutionally Certified` promotion, legacy decommission, optional `v0.1.0` upgrade appendix via [`scripts/migrate_v0.1_to_v0.2.sh`](./scripts/migrate_v0.1_to_v0.2.sh)) and turnkey remote Ubuntu VM demo/pilot box guide.
+- [`docs/REMOTE-DEMO-VM.md`](./docs/REMOTE-DEMO-VM.md) & [`docs/MIGRATION-V0.2.md`](./docs/MIGRATION-V0.2.md) — Turnkey remote Ubuntu VM demo/pilot box guide and campus cutover runbook.
 - [`pyproject.toml`](./pyproject.toml) & [`.sqlfluff`](./.sqlfluff) — Phased open-source Python dependencies (`phase1`, `phase2`, `phase5`, `phase6`, `campus`, `dev`), Ruff/pytest config, and SQLFluff linting targeting DuckDB + dbt Core.
 - [`docs/QUICKSTART.md`](./docs/QUICKSTART.md) & [`docs/WALKTHROUGH.md`](./docs/WALKTHROUGH.md) — Cross-platform prerequisites, `make` CLI reference, WhoDB/Tabularis/IDE setup, and end-to-end operator walkthrough.
 - [`docs/edu-oss-playbook.html`](./docs/edu-oss-playbook.html) — Print-ready HTML/CSS source for the [*EduOSS Playbook* (`edu-oss-playbook.pdf`)](./edu-oss-playbook.pdf) (renderable via headless Chromium/Edge `--print-to-pdf`).
@@ -227,4 +227,4 @@ For full macOS, Linux, and Windows WSL 2 instructions, troubleshooting, and `mak
      ```
   2. **Python 3.12 Tooling & `.env`:** Install [`uv`](https://docs.astral.sh/uv/), then run `make bootstrap` to copy [`.env.example`](./.env.example) → `.env` and install `[phase1,phase2,phase5,phase6,dev]` dependencies.
   3. **Local AI (Configured by Default; Optional for Core Pipeline):** EduAI (`/eduai/`) is enabled by default in `make demo-up` and preconfigured for local Ollama (`OLLAMA_MODEL` in `.env`, defaulting to `gemma4:26b`, a 26B-A4B MoE model resolving to 16 GB MLX `nvfp4` on Apple Silicon and `Q4_K_M` on Linux/Windows so it fits cleanly on 32 GB machines alongside Docker/Colima; remote CPU VMs default to `gemma3:4b`). Install Ollama and run `ollama pull gemma4:26b` (or any other local Ollama model tag) to enable live Text-to-SQL; `make quickstart` runs the core data, dbt, and reporting pipeline without requiring Ollama.
-  4. **Stage Promotion (`demo` → `sandbox` → `production`):** Follow [`docs/MIGRATION-V0.2.md`](./docs/MIGRATION-V0.2.md) to purge synthetic records (`make purge-synthetic`), onboard campus ERP/API sources (`make init-campus`), run the 2–4 week `dbt-audit-helper` parallel run (`make reconcile`), and switch to campus OIDC (`make prod-up`).
+  4. **Stage Promotion (`demo` → `sandbox` → `production`):** Purge synthetic records (`make purge-synthetic`), onboard campus ERP/API sources (`make init-campus`), run the 2–4 week `dbt-audit-helper` parallel run (`make reconcile`), and switch to campus OIDC (`make prod-up`; see [`docs/MIGRATION-V0.2.md`](./docs/MIGRATION-V0.2.md)).
