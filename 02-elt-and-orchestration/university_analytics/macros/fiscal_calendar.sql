@@ -38,3 +38,27 @@
         FALSE
     )
 {%- endmacro %}
+
+{% macro eduoss_calendar_system() -%}
+    cast('{{ var("calendar_system", "SEMESTER") | upper }}' as VARCHAR)
+{%- endmacro %}
+
+{% macro eduoss_term_season_name(term_code_expr, term_season_code_expr, start_date_expr) -%}
+    {%- set cal_sys = var('calendar_system', 'SEMESTER') | upper -%}
+    case
+        when upper(coalesce({{ term_season_code_expr }}, '')) in ('FA', 'FALL', 'AU', 'AUTUMN') then 'FALL'
+        when upper(coalesce({{ term_season_code_expr }}, '')) in ('WI', 'WIN', 'WINTER', 'W') then 'WINTER'
+        when upper(coalesce({{ term_season_code_expr }}, '')) in ('SP', 'SPR', 'SPRING') then 'SPRING'
+        when upper(coalesce({{ term_season_code_expr }}, '')) in ('SU', 'SUM', 'SUMMER') then 'SUMMER'
+        when extract(month from {{ start_date_expr }}) between 8 and 10 then 'FALL'
+        when extract(month from {{ start_date_expr }}) in (12, 1, 2)
+            then {% if cal_sys == 'QUARTER' %}'WINTER'{% else %}'SPRING'{% endif %}
+        when extract(month from {{ start_date_expr }}) in (3, 4) then 'SPRING'
+        when extract(month from {{ start_date_expr }}) between 5 and 7 then 'SUMMER'
+        when coalesce({{ term_season_code_expr }}, right({{ term_code_expr }}, 1)) = '3' then 'FALL'
+        when coalesce({{ term_season_code_expr }}, right({{ term_code_expr }}, 1)) = '4' then 'WINTER'
+        when coalesce({{ term_season_code_expr }}, right({{ term_code_expr }}, 1)) = '2' then 'SUMMER'
+        else 'SPRING'
+    end
+{%- endmacro %}
+

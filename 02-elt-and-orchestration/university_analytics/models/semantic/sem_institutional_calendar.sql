@@ -2,6 +2,8 @@ select
     calendar_date,
     career_code,
     term_code,
+    term_season_name,
+    calendar_system,
     academic_year,
     academic_year_label,
     aid_year,

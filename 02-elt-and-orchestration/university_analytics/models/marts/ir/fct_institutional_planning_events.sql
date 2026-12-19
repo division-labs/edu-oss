@@ -10,8 +10,12 @@ with term_bounds as (
         tc.add_drop_deadline,
         tc.census_date,
         tc.midterm_date,
-        tc.end_date
+        tc.end_date,
+        coalesce(t.term_season_code, right(tc.term_code, 1)) as term_season_code,
+        {{ eduoss_term_season_name('tc.term_code', 't.term_season_code', 'tc.start_date') }} as term_season_name
     from {{ sis_source('ref_term_calendar') }} as tc
+    left join {{ sis_source('ref_terms') }} as t
+        on tc.term_code = t.term_code
 ),
 
 year_bounds as (
@@ -36,7 +40,12 @@ cal_years as (
 active_rules as (
     select *
     from {{ ref('seed_institutional_planning_events') }}
-    where is_active is TRUE
+    where
+        is_active is TRUE
+        and (
+            coalesce(upper(trim(calendar_system)), '*') = '*'
+            or upper(trim(calendar_system)) = {{ eduoss_calendar_system() }}
+        )
 ),
 
 expanded as (
@@ -46,6 +55,7 @@ expanded as (
         r.event_name,
         r.event_owner,
         nullif(trim(r.instrument_code), '') as instrument_code,
+        {{ eduoss_calendar_system() }} as calendar_system,
         r.campus_code,
         r.career_code,
         r.rule_type,
@@ -67,6 +77,7 @@ expanded as (
         r.event_name,
         r.event_owner,
         nullif(trim(r.instrument_code), '') as instrument_code,
+        {{ eduoss_calendar_system() }} as calendar_system,
         r.campus_code,
         r.career_code,
         r.rule_type,
@@ -112,6 +123,7 @@ expanded as (
         r.event_name,
         r.event_owner,
         nullif(trim(r.instrument_code), '') as instrument_code,
+        {{ eduoss_calendar_system() }} as calendar_system,
         r.campus_code,
         r.career_code,
         r.rule_type,
@@ -169,6 +181,7 @@ expanded as (
         r.event_name,
         r.event_owner,
         nullif(trim(r.instrument_code), '') as instrument_code,
+        {{ eduoss_calendar_system() }} as calendar_system,
         r.campus_code,
         case when r.career_code = '*' then 'UG' else r.career_code end as career_code,
         r.rule_type,
@@ -202,7 +215,12 @@ expanded as (
     from active_rules as r
     inner join term_bounds as tb
         on
-            (r.anchor_term_season = '*' or right(tb.term_code, 1) = r.anchor_term_season)
+            (
+                upper(trim(r.anchor_term_season)) = '*'
+                or upper(trim(r.anchor_term_season)) = tb.term_season_name
+                or (upper(trim(r.anchor_term_season)) = 'MAJOR' and tb.term_season_name <> 'SUMMER')
+                or upper(trim(r.anchor_term_season)) = tb.term_season_code
+            )
             and (
                 (r.career_code = '*' and tb.career_code = 'UG')
                 or r.career_code = tb.career_code
@@ -220,6 +238,7 @@ expanded as (
         tb.career_code || ' ' || tb.term_code || ' ' || m.milestone_label as event_name,
         'University_Registrar' as event_owner,
         cast(NULL as VARCHAR) as instrument_code,
+        {{ eduoss_calendar_system() }} as calendar_system,
         '*' as campus_code,
         tb.career_code,
         'TERM_MILESTONE' as rule_type,
@@ -249,6 +268,7 @@ with_calendar as (
         e.event_name,
         e.event_owner,
         e.instrument_code,
+        e.calendar_system,
         e.campus_code,
         e.career_code,
         e.rule_type,

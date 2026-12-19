@@ -18,7 +18,11 @@ models:
         description: "Authoritative 5-character academic term key (YYYY1=Spring, YYYY2=Summer, YYYY3=Fall)."
         tests: [not_null]
       - name: term_season_code
-        description: "Single-digit season suffix of term_code ('1'=Spring, '2'=Summer, '3'=Fall)."
+        description: "Single-digit season suffix of term_code ('1'=Spring, '2'=Summer, '3'=Fall, '4'=Winter)."
+      - name: term_season_name
+        description: "Semantic academic term season (FALL, WINTER, SPRING, SUMMER) supporting semester, quarter, and trimester systems."
+      - name: calendar_system
+        description: "Institutional academic calendar system (SEMESTER, QUARTER, TRIMESTER) matching seed_fte_rules."
       - name: academic_year
         description: "Four-digit academic year integer (e.g., 2025 spanning Summer/Fall/Spring per xw_term_year)."
       - name: academic_year_label
@@ -600,6 +604,8 @@ models:
         tests: [not_null]
       - name: instrument_code
         description: "Associated survey instrument code when event_category = 'SURVEY_IRB' (NULL otherwise)."
+      - name: calendar_system
+        description: "Institutional academic calendar system (SEMESTER, QUARTER, TRIMESTER)."
       - name: campus_code
         description: "Applicable campus scope ('*' for all campuses or specific campus_code)."
       - name: career_code
@@ -660,6 +666,10 @@ models:
         description: "Authoritative 5-character academic term key (NULL on future un-termed horizon dates)."
       - name: term_season_code
         description: "Single-digit season suffix of term_code."
+      - name: term_season_name
+        description: "Semantic academic term season (FALL, WINTER, SPRING, SUMMER)."
+      - name: calendar_system
+        description: "Institutional academic calendar system (SEMESTER, QUARTER, TRIMESTER)."
       - name: academic_year
         description: "Four-digit academic year integer."
       - name: academic_year_label
