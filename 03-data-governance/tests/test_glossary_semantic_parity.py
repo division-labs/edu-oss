@@ -166,3 +166,100 @@ def test_api_lineage_targets_cover_required_bronze_tables() -> None:
     assert endpoint_methods["list_enrollments"] == "GET"
     assert endpoint_methods["run_applicants_query"] == "GET"
     assert endpoint_methods["submit_cohort"] == "POST"
+
+
+def test_openmetadata_native_dq_containers_pipelines_glossary_and_qa_table() -> None:
+    import json
+    import runpy
+    from unittest.mock import patch
+
+    glossary = yaml.safe_load(GLOSSARY_PATH.read_text(encoding="utf-8"))
+    term_ids = {t["id"] for t in glossary["glossary"]["terms"]}
+    for term in glossary["glossary"]["terms"]:
+        for rt in term.get("related_terms", []) or []:
+            assert rt in term_ids, f"Glossary term '{term['id']}' references unknown related_term '{rt}'"
+
+    col_catalog = yaml.safe_load(
+        (REPO_ROOT / "03-data-governance/glossary/column_governance_catalog.yaml").read_text(encoding="utf-8")
+    )["columns"]
+    for cname, cmeta in col_catalog.items():
+        for tag in cmeta.get("tags", []) or []:
+            assert str(tag).startswith(("FERPA.", "Sensitivity.")), (
+                f"Column '{cname}' should use unified Dual-Axis tags only, got {tag!r}"
+            )
+
+    loader = runpy.run_path(str(REPO_ROOT / "03-data-governance/scripts/load_openmetadata_governance.py"))
+    assert loader["resolve_tier_tag"]("main_semantic", "L1_Public") == "Tier.Tier1"
+    assert loader["resolve_tier_tag"]("main_silver", "L3_Confidential") == "Tier.Tier2"
+    assert loader["resolve_tier_tag"]("raw_external", "L4_Restricted") == "Tier.Tier3"
+
+    avail = {"columnValuesToBeNotNull", "columnValuesToBeUnique", "columnValuesToBeInSet", "tableCustomSQLQuery"}
+    table_fqn = "eduoss_university_analytics.university_lakehouse.main_gold.mart_census_control_totals"
+    d1, l1, p1 = loader["map_dbt_test_to_openmetadata"](
+        "test.not_null",
+        {"test_metadata": {"name": "not_null"}, "column_name": "term_code"},
+        table_fqn,
+        avail,
+    )
+    assert (d1, l1, p1) == ("columnValuesToBeNotNull", f"<#E::table::{table_fqn}::columns::term_code>", [])
+
+    d2, l2, p2 = loader["map_dbt_test_to_openmetadata"](
+        "test.acc",
+        {"test_metadata": {"name": "accepted_values", "kwargs": {"values": ["census", "eot"]}}, "column_name": "snapshot_type"},
+        table_fqn,
+        avail,
+    )
+    assert d2 == "columnValuesToBeInSet"
+    assert l2 == f"<#E::table::{table_fqn}::columns::snapshot_type>"
+    assert json.loads(p2[0]["value"]) == ["census", "eot"]
+
+    d3, _, p3 = loader["map_dbt_test_to_openmetadata"](
+        "test.singular",
+        {"compiled_code": "SELECT * FROM main_gold.mart_census_control_totals WHERE unduplicated_headcount < 0"},
+        table_fqn,
+        avail,
+    )
+    assert d3 == "tableCustomSQLQuery"
+    assert "unduplicated_headcount < 0" in p3[0]["value"]
+
+    # Storage containers (#49), Dagster pipelines (#50), and KPIs (#53)
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    def fake_put(_hdrs: dict[str, str], path: str, payload: dict[str, object]) -> dict[str, object]:
+        calls.append((path, payload))
+        return {"id": f"id-{payload.get('name', 'x')}"}
+
+    owners = {k: {"id": k, "type": "team"} for k in CANONICAL_STEWARD_TEAMS}
+    with patch.dict(loader["load_storage_containers"].__globals__, {"om_put": fake_put}):
+        loader["load_storage_containers"]({}, owners, {"mart_census_control_totals": "tbl-census"})
+        loader["load_dagster_pipelines"]({}, owners)
+        loader["load_governance_kpis_and_alerts"]({}, owners)
+
+    paths = [p for p, _ in calls]
+    assert "/services/storageServices" in paths
+    assert "/containers" in paths
+    assert "/services/pipelineServices" in paths
+    assert "/pipelines" in paths
+    assert "/kpi" in paths
+
+    # Downstream QA classification reference table & MAX high-water-mark check (#119)
+    sync_mod = runpy.run_path(str(REPO_ROOT / "03-data-governance/scripts/sync_column_governance.py"))
+    rows = sync_mod["build_column_governance_rows"]()
+    assert len(rows) >= 500
+    l1_summary = sync_mod["compute_analysis_max_classification"](
+        rows, [("main_semantic", "sem_enrollment_kpis", "headcount_by_student_campus")]
+    )
+    assert l1_summary["max_sensitivity_level"] == "L1_Public"
+    assert l1_summary["any_pii"] is False
+
+    mixed_summary = sync_mod["compute_analysis_max_classification"](
+        rows,
+        [
+            ("main_semantic", "sem_enrollment_kpis", "term_code"),
+            ("main_silver_staging", "stg_sis__students", "ssn_hash"),
+            ("main_gold", "fct_survey_responses", "aapor_disposition_code"),
+        ],
+    )
+    assert mixed_summary["max_sensitivity_level"] == "L4_Restricted"
+    assert mixed_summary["max_ferpa_tier"] == "T4_FERPA_Record"
+    assert mixed_summary["any_pii"] is True

@@ -11,6 +11,10 @@ glossary:
       sensitivity_level: L2_Internal
       snapshot_rule: census
       dbt_models: ["mart_ipeds_retention", "mart_ipeds_fall_enrollment_gr", "mart_acts_cohort_extract", "mart_cds_enrollment_admissions"]
+      related_terms: ["fall_to_fall_retention", "six_year_graduation_rate", "official_census_headcount", "dual_enrolled_student"]
+      references:
+        - name: "NCES IPEDS Fall Enrollment & Graduation Rates Glossary"
+          endpoint: "https://nces.ed.gov/ipeds/use-the-data/survey-components"
       definition: "First-Time, Full-Time degree-seeking undergraduate students entering in Fall (or prior Summer) with admit_type_code = 'FTFT' and enrollment_load_code = 'FT'."
       variants:
         - name: IPEDS Official FTFT Cohort
@@ -25,6 +29,10 @@ glossary:
       sensitivity_level: L2_Internal
       snapshot_rule: census
       dbt_models: ["mart_ipeds_retention"]
+      related_terms: ["ftft_cohort", "six_year_graduation_rate", "equity_gap", "small_cell_suppression"]
+      references:
+        - name: "NCES IPEDS Fall Enrollment Retention Methodology"
+          endpoint: "https://nces.ed.gov/ipeds/report-your-data/data-tip-sheet-retention-rates"
       definition: "Percentage of Fall FTFT cohort enrolled at official census in the subsequent Fall term (major_term_seq + 2)."
       formula: "COUNT(DISTINCT retained_n) / COUNT(DISTINCT cohort_n)"
 
@@ -35,6 +43,10 @@ glossary:
       sensitivity_level: L2_Internal
       snapshot_rule: eot
       dbt_models: ["mart_ipeds_retention", "mart_ipeds_fall_enrollment_gr"]
+      related_terms: ["ftft_cohort", "fall_to_fall_retention", "small_cell_suppression", "ipeds_comprehensive_statutory_suite"]
+      references:
+        - name: "NCES IPEDS Graduation Rates (GR)"
+          endpoint: "https://nces.ed.gov/ipeds/use-the-data/survey-components/7/graduation-rates"
       definition: "Percentage of Fall FTFT Bachelor's-seeking cohort completing an award within 6 academic years (completion.academic_year - cohort.academic_year <= 6)."
 
     - id: official_census_headcount
@@ -44,6 +56,7 @@ glossary:
       sensitivity_level: L1_Public
       snapshot_rule: census
       dbt_models: ["mart_census_control_totals", "sem_enrollment_kpis", "mart_ipeds_ef_key_value_upload"]
+      related_terms: ["student_credit_hours", "fte_student", "snapshot_restatement_policy", "academic_fiscal_calendar"]
       definition: "Unduplicated count of distinct canonical_person_id enrolled at the career census milestone (counts_in_census = true)."
       variants:
         - name: headcount_by_student_campus
@@ -101,6 +114,10 @@ glossary:
       sensitivity_level: L2_Internal
       snapshot_rule: census
       dbt_models: ["mart_net_tuition_aid", "mart_ipeds_finance_summary"]
+      related_terms: ["institutional_discount_rate", "pell_first_gen_flag", "academic_fiscal_calendar"]
+      references:
+        - name: "NACUBO Tuition Discounting Study Conventions"
+          endpoint: "https://www.nacubo.org/Research/2024/Tuition-Discounting-Study"
       definition: "Gross tuition and mandatory fees (ref_tuition_rates) minus unfunded institutional aid & waivers (gl_fund_type_code = 'UNRESTRICTED_OP'). Donor-funded RESTRICTED_ENDOW aid is tracked separately as an offset."
 
     - id: institutional_discount_rate
@@ -137,6 +154,10 @@ glossary:
       sensitivity_level: L2_Internal
       snapshot_rule: census
       dbt_models: ["mart_ipeds_retention", "mart_ipeds_fall_enrollment_gr"]
+      related_terms: ["fall_to_fall_retention", "six_year_graduation_rate", "equity_gap", "column_governance_classification"]
+      references:
+        - name: "34 CFR Part 99 (FERPA Regulations)"
+          endpoint: "https://www.ecfr.gov/current/title-34/subtitle-A/part-99"
       definition: "Primary suppression for any disaggregated subgroup with 0 < n < 10 plus complementary (secondary) suppression on non-IR BI exports."
 
     - id: academic_fiscal_calendar
@@ -326,3 +347,20 @@ glossary:
           "mart_cds_full_extract",
         ]
       definition: "Reconciled external reporting extracts for Common Data Set Sections B-I, U.S. News Statistical Survey, CUPA-HR faculty salary benchmarks, Delaware Cost Study instructional cost/SCH, and Student Achievement Measure (SAM) multi-institutional outcomes."
+      related_terms: ["admissions_funnel_yield", "faculty_workload_delaware", "ipeds_comprehensive_statutory_suite"]
+      references:
+        - name: "Common Data Set Initiative"
+          endpoint: "https://commondataset.org/"
+
+    - id: column_governance_classification
+      name: Downstream Column Classification & QA High-Water-Mark
+      domain_owner: CISO_Security
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L1_Public
+      snapshot_rule: census
+      dbt_models: ["dim_column_governance", "sem_column_governance"]
+      related_terms: ["small_cell_suppression", "survey_eligibility_cooldown", "snapshot_restatement_policy"]
+      references:
+        - name: "34 CFR Part 99 (FERPA) & NIST IR 8496"
+          endpoint: "https://www.ecfr.gov/current/title-34/subtitle-A/part-99"
+      definition: "OpenMetadata-governed downstream column classification reference table mapping every table_schema, table_name, and column_name to Sensitivity (L1-L4), FERPA (T1-T4), and PII/RHI/PHI/TitleIV flags so analysts compute MAX classification during QA."

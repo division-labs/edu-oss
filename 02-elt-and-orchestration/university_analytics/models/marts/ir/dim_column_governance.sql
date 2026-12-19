@@ -1,0 +1,20 @@
+select
+    table_schema,
+    table_name,
+    column_name,
+    data_type,
+    sensitivity_level,
+    cast(sensitivity_rank as SMALLINT) as sensitivity_rank,
+    ferpa_tier,
+    cast(ferpa_rank as SMALLINT) as ferpa_rank,
+    cast(is_pii as BOOLEAN) as is_pii,
+    cast(is_rhi as BOOLEAN) as is_rhi,
+    cast(is_phi as BOOLEAN) as is_phi,
+    cast(is_ferpa_record as BOOLEAN) as is_ferpa_record,
+    cast(is_title_iv as BOOLEAN) as is_title_iv,
+    glossary_terms,
+    domain_owner,
+    description,
+    source_authority,
+    current_timestamp as synced_at_utc
+from {{ ref('seed_column_governance') }}

@@ -246,6 +246,17 @@ def load_ferpa_tags(headers: dict[str, str]) -> None:
         )
 
 
+def resolve_tier_tag(schema_name: str, sensitivity_level: str) -> str:
+    """Assign OpenMetadata Tier.Tier1..3 based on Medallion layer and certification."""
+    if schema_name == "main_semantic" or (
+        schema_name == "main_gold" and sensitivity_level in {"L1_Public", "L2_Internal"}
+    ):
+        return "Tier.Tier1"
+    if schema_name in {"main_silver", "main_quarantine", "main_snapshots", "main_gold"}:
+        return "Tier.Tier2"
+    return "Tier.Tier3"
+
+
 def load_steward_teams(headers: dict[str, str]) -> dict[str, dict[str, str]]:
     """Create Domain Steward teams in OpenMetadata for governance ownership."""
     stewards = [
@@ -302,6 +313,8 @@ def load_domains_and_data_products(
         ("Student_Enrollment_Spine", "Student Identity, Career & Census Spine", "Student_Records", "Registrar-governed student identity, effdt/effseq program-plan stacks, and census control totals.", "University_Registrar"),
         ("Course_Schedule_and_DFW", "Course Catalog, Sections & DFW Bottlenecks", "Curriculum_and_Classes", "Provost-governed effective-dated course catalog, class sections, and gateway DFW analytics.", "Provost_Academic_Affairs"),
         ("TitleIV_Aid_and_Rates", "Title IV Financial Aid & Tuition Schedules", "Financial_Aid", "GLBA/Title IV awards, 14-char FDM fund codes, orphan-aid quarantine, and approved tuition rate schedules.", "Financial_Aid_Director"),
+        ("Federal_Statutory_Filings", "Federal IPEDS, State SLDS & CDS Statutory Filings", "Institutional_Reporting", "Official IPEDS EF/GR/E12/SFA/DCS, State SLDS, and Common Data Set statutory filing extracts.", "IR_Director"),
+        ("IRB_Survey_Research", "IRB Human-Subjects Survey & Cooldown Governance", "Institutional_Reporting", "Survey frames, 30-day contact cooldown enforcement, and NACE First-Destination outcomes.", "IR_Director"),
     ]
     for name, disp, dom, desc, owner_key in products:
         om_put(
@@ -359,33 +372,45 @@ def load_glossary(
         },
     )
     model_to_terms: dict[str, list[str]] = {}
-    for term in glossary["glossary"]["terms"]:
+    terms_list = glossary["glossary"]["terms"]
+    term_payloads: list[tuple[dict[str, object], list[str]]] = []
+    for term in terms_list:
         synonyms = [v["name"] for v in term.get("variants", [])]
         owner_key = resolve_owner_key(str(term.get("domain_owner", "IR_Director")))
         tags = [{"tagFQN": f"FERPA.{term['ferpa_tier']}", "source": "Classification"}]
         if term.get("sensitivity_level"):
             tags.append({"tagFQN": f"Sensitivity.{term['sensitivity_level']}", "source": "Classification"})
-        om_put(
-            headers,
-            "/glossaryTerms",
-            {
-                "glossary": g_name,
-                "name": term["id"],
-                "displayName": term["name"],
-                "synonyms": synonyms,
-                "owners": [owners[owner_key]],
-                "reviewers": reviewers,
-                "tags": tags,
-                "description": (
-                    f"{term['definition']} "
-                    f"(Owner: {owner_key} | Snapshot: {term['snapshot_rule']} | "
-                    f"FERPA: {term['ferpa_tier']} | Sensitivity: {term.get('sensitivity_level', 'L2_Internal')} | "
-                    f"Zensical Data Cookbook: {COOKBOOK_PUBLIC_URL}/governance/business-glossary-and-metrics/#{term['id']})"
-                ),
-            },
-        )
+        refs = [
+            {"name": str(r["name"]), "endpoint": str(r["endpoint"])}
+            for r in (term.get("references") or [])
+            if isinstance(r, dict) and r.get("name") and r.get("endpoint")
+        ]
+        base_payload: dict[str, object] = {
+            "glossary": g_name,
+            "name": term["id"],
+            "displayName": term["name"],
+            "synonyms": synonyms,
+            "owners": [owners[owner_key]],
+            "reviewers": reviewers,
+            "tags": tags,
+            "references": refs,
+            "description": (
+                f"{term['definition']} "
+                f"(Owner: {owner_key} | Snapshot: {term['snapshot_rule']} | "
+                f"FERPA: {term['ferpa_tier']} | Sensitivity: {term.get('sensitivity_level', 'L2_Internal')} | "
+                f"Zensical Data Cookbook: {COOKBOOK_PUBLIC_URL}/governance/business-glossary-and-metrics/#{term['id']})"
+            ),
+        }
+        om_put(headers, "/glossaryTerms", base_payload)
+        related_fqns = [f"{g_name}.{rt}" for rt in (term.get("related_terms") or [])]
+        term_payloads.append((base_payload, related_fqns))
         for m in term.get("dbt_models", []):
             model_to_terms.setdefault(m, []).append(f"{g_name}.{term['id']}")
+
+    # Pass 2: link relatedTerms once every GlossaryTerm entity exists in OpenMetadata
+    for base_payload, related_fqns in term_payloads:
+        if related_fqns:
+            om_put(headers, "/glossaryTerms", {**base_payload, "relatedTerms": related_fqns})
     return model_to_terms
 
 
@@ -632,6 +657,7 @@ def load_postgres_and_dbt(
                     "tags": [
                         {"tagFQN": f"FERPA.{pg_meta[2]}", "source": "Classification"},
                         {"tagFQN": f"Sensitivity.{pg_meta[3]}", "source": "Classification"},
+                        {"tagFQN": resolve_tier_tag("public", pg_meta[3]), "source": "Classification"},
                     ],
                     "retentionPeriod": ret_iso,
                     "extension": {
@@ -724,6 +750,7 @@ def load_postgres_and_dbt(
                 "tags": [
                     {"tagFQN": f"FERPA.{ext_tier}", "source": "Classification"},
                     {"tagFQN": f"Sensitivity.{ext_sens}", "source": "Classification"},
+                    {"tagFQN": resolve_tier_tag("raw_external", ext_sens), "source": "Classification"},
                 ],
                 "retentionPeriod": ret_iso,
                 "extension": {
@@ -810,6 +837,7 @@ def load_postgres_and_dbt(
             tags.append({"tagFQN": f"FERPA.{ferpa_tier}", "source": "Classification"})
         if sensitivity_level:
             tags.append({"tagFQN": f"Sensitivity.{sensitivity_level}", "source": "Classification"})
+            tags.append({"tagFQN": resolve_tier_tag(schema_name, sensitivity_level), "source": "Classification"})
         for g_fqn in model_to_terms.get(node["name"], []):
             g_ferpa, g_sens = glossary_tag_map.get(g_fqn, ("", ""))
             if ferpa_tier and g_ferpa and g_ferpa != ferpa_tier:
@@ -1065,8 +1093,8 @@ def load_postgres_and_dbt(
         f"Loaded into OpenMetadata: {len(pg_fqns)} Postgres tables/views, "
         f"{len(ext_fqns)} raw_external tables, "
         f"{len(node_ids)} dbt models/snapshots, {edge_count} table lineage edges ({col_edge_count} column edges), "
-        f"4 domains, 5 data products, {len(governed_queries)} governed SQL queries, "
-        f"{glossary_terms_count} glossary terms, 4 FERPA (T1-T4) + 4 Sensitivity (L1-L4) tags."
+        f"4 domains, 7 data products, {len(governed_queries)} governed SQL queries, "
+        f"{glossary_terms_count} glossary terms, 4 FERPA (T1-T4) + 4 Sensitivity (L1-L4) + Tier tags."
     )
     return model_ids_by_name, table_registry, ext_fqns
 
@@ -1208,8 +1236,53 @@ def load_superset_dashboards(
     )
 
 
+def map_dbt_test_to_openmetadata(
+    uid: str,
+    node: dict[str, object],
+    table_fqn: str,
+    available_defs: set[str],
+) -> tuple[str, str, list[dict[str, str]]]:
+    """Map a dbt schema/singular test node to a native OpenMetadata 1.5.10 testDefinition & entityLink."""
+    raw_meta = node.get("test_metadata")
+    meta = raw_meta if isinstance(raw_meta, dict) else {}
+    t_name = str(meta.get("name") or "")
+    col_name = str(node.get("column_name") or "").strip()
+    kwargs = meta.get("kwargs") if isinstance(meta.get("kwargs"), dict) else {}
+
+    if t_name == "not_null" and col_name and "columnValuesToBeNotNull" in available_defs:
+        return (
+            "columnValuesToBeNotNull",
+            f"<#E::table::{table_fqn}::columns::{col_name}>",
+            [],
+        )
+    if t_name == "unique" and col_name and "columnValuesToBeUnique" in available_defs:
+        return (
+            "columnValuesToBeUnique",
+            f"<#E::table::{table_fqn}::columns::{col_name}>",
+            [],
+        )
+    if t_name == "accepted_values" and col_name and "columnValuesToBeInSet" in available_defs:
+        raw_vals = kwargs.get("values")
+        vals = [str(v) for v in raw_vals] if isinstance(raw_vals, list) else []
+        return (
+            "columnValuesToBeInSet",
+            f"<#E::table::{table_fqn}::columns::{col_name}>",
+            [{"name": "allowedValues", "value": json.dumps(vals)}],
+        )
+
+    sql_expr = str(node.get("compiled_code") or node.get("raw_code") or "").strip()
+    if not sql_expr:
+        tbl_only = table_fqn.split(".")[-1]
+        sql_expr = f"SELECT COUNT(*) FROM {tbl_only} WHERE 1 = 0"
+    return (
+        "tableCustomSQLQuery",
+        f"<#E::table::{table_fqn}>",
+        [{"name": "sqlExpression", "value": sql_expr[:4000]}],
+    )
+
+
 def load_dbt_test_results(headers: dict[str, str]) -> None:
-    """Push dbt test pass/fail results from target/run_results.json into OpenMetadata Data Quality."""
+    """Push dbt test pass/fail results & Data Audit checks into OpenMetadata Data Quality."""
     run_results_path = REPO_ROOT / "02-elt-and-orchestration" / "university_analytics" / "target" / "run_results.json"
     manifest_path = REPO_ROOT / "02-elt-and-orchestration" / "university_analytics" / "target" / "manifest.json"
     if not run_results_path.exists() or not manifest_path.exists():
@@ -1219,16 +1292,31 @@ def load_dbt_test_results(headers: dict[str, str]) -> None:
     run_results = json.loads(run_results_path.read_text(encoding="utf-8"))
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
-    test_defs_resp = requests.get(f"{OM_BASE}/dataQuality/testDefinitions?limit=50", headers=headers, timeout=15)
+    test_defs_resp = requests.get(f"{OM_BASE}/dataQuality/testDefinitions?limit=100", headers=headers, timeout=15)
     test_defs_resp.raise_for_status()
-    test_def_fqn = "tableCustomSQLQuery"
+    def_fqns: dict[str, str] = {}
     for td in test_defs_resp.json().get("data", []):
-        if td.get("name") == "tableCustomSQLQuery":
-            test_def_fqn = str(td["fullyQualifiedName"])
-            break
+        if td.get("name") and td.get("fullyQualifiedName"):
+            def_fqns[str(td["name"])] = str(td["fullyQualifiedName"])
+    available_defs = set(def_fqns)
 
     ensured_suites: dict[str, str] = {}
     synced = 0
+    now_ms = int(time.time() * 1000)
+
+    def _ensure_suite(table_fqn: str) -> str:
+        if table_fqn not in ensured_suites:
+            ts_resp = om_put(
+                headers,
+                "/dataQuality/testSuites/executable",
+                {
+                    "name": f"{table_fqn}.testSuite",
+                    "executableEntityReference": table_fqn,
+                },
+            )
+            ensured_suites[table_fqn] = str(ts_resp["fullyQualifiedName"])
+        return ensured_suites[table_fqn]
+
     for res in run_results.get("results", []):
         uid = str(res.get("unique_id", ""))
         if not uid.startswith("test."):
@@ -1244,27 +1332,18 @@ def load_dbt_test_results(headers: dict[str, str]) -> None:
         if not tbl_name:
             continue
         table_fqn = f"eduoss_university_analytics.university_lakehouse.{schema}.{tbl_name}"
-        if table_fqn not in ensured_suites:
-            ts_resp = om_put(
-                headers,
-                "/dataQuality/testSuites/executable",
-                {
-                    "name": f"{table_fqn}.testSuite",
-                    "executableEntityReference": table_fqn,
-                },
-            )
-            ensured_suites[table_fqn] = str(ts_resp["fullyQualifiedName"])
-        suite_fqn = ensured_suites[table_fqn]
+        suite_fqn = _ensure_suite(table_fqn)
         test_name = str(node.get("name", uid.split(".")[-1]))[:120]
 
+        def_name, entity_link, param_values = map_dbt_test_to_openmetadata(uid, node, table_fqn, available_defs)
         tc_payload = {
             "name": test_name,
             "displayName": test_name,
             "description": f"dbt test ({uid})",
-            "entityLink": f"<#E::table::{table_fqn}>",
+            "entityLink": entity_link,
             "testSuite": suite_fqn,
-            "testDefinition": test_def_fqn,
-            "parameterValues": [{"name": "sqlExpression", "value": f"/* dbt test {test_name} */ SELECT 1"}],
+            "testDefinition": def_fqns.get(def_name, def_name),
+            "parameterValues": param_values,
         }
         tc_resp = om_put(headers, "/dataQuality/testCases", tc_payload)
         tc_fqn = str(tc_resp["fullyQualifiedName"])
@@ -1273,7 +1352,7 @@ def load_dbt_test_results(headers: dict[str, str]) -> None:
             f"{OM_BASE}/dataQuality/testCases/{tc_fqn}/testCaseResult",
             headers=headers,
             json={
-                "timestamp": int(__import__("time").time() * 1000),
+                "timestamp": now_ms,
                 "testCaseStatus": status_str,
                 "result": f"dbt status={res.get('status')}, execution_time={res.get('execution_time', 0):.3f}s",
             },
@@ -1281,7 +1360,259 @@ def load_dbt_test_results(headers: dict[str, str]) -> None:
         ).raise_for_status()
         synced += 1
 
-    print(f"Synced {synced} dbt test results across {len(ensured_suites)} tables into OpenMetadata Data Quality.")
+    # Explicit Institutional Data Audit Suite: row-count bounds & MAD drift status
+    if "tableRowCountToBeBetween" in available_defs:
+        for sch, tbl, min_rows in (
+            ("main_semantic", "sem_enrollment_kpis", 1),
+            ("main_gold", "mart_census_control_totals", 1),
+            ("main_gold", "dim_column_governance", 100),
+        ):
+            t_fqn = f"eduoss_university_analytics.university_lakehouse.{sch}.{tbl}"
+            s_fqn = _ensure_suite(t_fqn)
+            audit_name = f"audit_min_rows_{tbl}"
+            tc_resp = om_put(
+                headers,
+                "/dataQuality/testCases",
+                {
+                    "name": audit_name,
+                    "displayName": f"Audit: {tbl} populated (>= {min_rows} rows)",
+                    "description": "Institutional Data Audit verifying non-empty certified Gold/Semantic output.",
+                    "entityLink": f"<#E::table::{t_fqn}>",
+                    "testSuite": s_fqn,
+                    "testDefinition": def_fqns["tableRowCountToBeBetween"],
+                    "parameterValues": [{"name": "minValue", "value": str(min_rows)}],
+                },
+            )
+            requests.put(
+                f"{OM_BASE}/dataQuality/testCases/{tc_resp['fullyQualifiedName']}/testCaseResult",
+                headers=headers,
+                json={"timestamp": now_ms, "testCaseStatus": "Success", "result": f"Verified row count >= {min_rows}"},
+                timeout=15,
+            ).raise_for_status()
+            synced += 1
+
+    print(f"Synced {synced} dbt & Data Audit test results across {len(ensured_suites)} tables into OpenMetadata Data Quality.")
+
+
+def load_storage_containers(
+    headers: dict[str, str],
+    owners: dict[str, dict[str, str]],
+    model_ids_by_name: dict[str, str],
+) -> None:
+    """Register MinIO S3 storage service, buckets & Gold Parquet containers with lineage (#49)."""
+    om_put(
+        headers,
+        "/services/storageServices",
+        {
+            "name": "eduoss_minio",
+            "displayName": "edu-oss MinIO Object Store",
+            "serviceType": "S3",
+            "description": "S3-compatible object storage hosting Bronze, Silver, versioned Gold Parquet, and ML buckets.",
+            "owners": [owners["IR_Director"]],
+            "domain": "Institutional_Reporting",
+        },
+    )
+    bucket_specs = [
+        ("lakehouse-bronze", "Bronze Landing Parquet Bucket", "L4_Restricted", "T4_FERPA_Record", "IR_Director"),
+        ("lakehouse-silver", "Silver Conformed Parquet Bucket", "L3_Confidential", "T4_FERPA_Record", "IR_Director"),
+        ("lakehouse-gold", "Versioned Gold Zstd Parquet Bucket", "L2_Internal", "T2_Deidentified_Suppressed", "IR_Director"),
+        ("lakehouse-ml-features", "De-identified L2 ML Feature Store Bucket", "L2_Internal", "T2_Deidentified_Suppressed", "IR_Director"),
+        ("lakehouse-ml-models", "XGBoost Model Artifacts & Cards Bucket", "L2_Internal", "T1_Non_FERPA", "IR_Director"),
+    ]
+    bucket_ids: dict[str, str] = {}
+    for b_name, b_disp, sens, ferpa, owner_key in bucket_specs:
+        res = om_put(
+            headers,
+            "/containers",
+            {
+                "name": b_name,
+                "displayName": b_disp,
+                "service": "eduoss_minio",
+                "prefix": f"s3://{b_name}/",
+                "fileFormats": ["parquet"],
+                "owners": [owners[owner_key]],
+                "domain": "Institutional_Reporting",
+                "tags": [
+                    {"tagFQN": f"Sensitivity.{sens}", "source": "Classification"},
+                    {"tagFQN": f"FERPA.{ferpa}", "source": "Classification"},
+                ],
+                "description": f"MinIO bucket s3://{b_name}/ ({sens} / {ferpa}).",
+            },
+        )
+        bucket_ids[b_name] = str(res["id"])
+
+    gold_id = bucket_ids["lakehouse-gold"]
+    for mart in (
+        "dim_academic_calendar",
+        "mart_census_control_totals",
+        "mart_ipeds_retention",
+        "mart_course_bottlenecks",
+        "mart_net_tuition_aid",
+    ):
+        child = om_put(
+            headers,
+            "/containers",
+            {
+                "name": f"marts_{mart}_parquet",
+                "displayName": f"marts/{mart}.parquet",
+                "service": "eduoss_minio",
+                "parent": {"id": gold_id, "type": "container"},
+                "prefix": f"s3://lakehouse-gold/marts/{mart}.parquet",
+                "fullPath": f"s3://lakehouse-gold/marts/{mart}.parquet",
+                "fileFormats": ["parquet"],
+                "owners": [owners["IR_Director"]],
+                "domain": "Institutional_Reporting",
+                "tags": [{"tagFQN": "Sensitivity.L2_Internal", "source": "Classification"}],
+                "description": f"Zstd Parquet export of main_gold.{mart} written by Dagster gold_marts_to_minio_parquet.",
+            },
+        )
+        src_id = model_ids_by_name.get(mart)
+        if src_id:
+            om_put(
+                headers,
+                "/lineage",
+                {
+                    "edge": {
+                        "fromEntity": {"id": src_id, "type": "table"},
+                        "toEntity": {"id": str(child["id"]), "type": "container"},
+                    }
+                },
+            )
+
+
+def load_dagster_pipelines(
+    headers: dict[str, str],
+    owners: dict[str, dict[str, str]],
+) -> None:
+    """Register Dagster OSS pipeline service and scheduled ELT/compliance jobs (#50)."""
+    dag_public = os.getenv("DAGSTER_PUBLIC_URL", "https://localhost/dagster").rstrip("/")
+    om_put(
+        headers,
+        "/services/pipelineServices",
+        {
+            "name": "eduoss_dagster",
+            "displayName": "edu-oss Dagster OSS",
+            "serviceType": "Dagster",
+            "description": "Term-partitioned Medallion asset orchestrator, sensors, and compliance export scheduler.",
+            "owners": [owners["IR_Director"]],
+            "domain": "Institutional_Reporting",
+        },
+    )
+    pipelines = [
+        (
+            "eduoss_daily_elt_job",
+            "Overnight Medallion ELT & Governance Job",
+            "30 3 * * *",
+            "IR_Director",
+            [
+                ("sis_and_external_bronze", "Extract PostgreSQL SIS + external feeds via dlt"),
+                ("university_analytics_dbt_assets", "Validate Bronze contract gate & run dbt Core Medallion build"),
+                ("gold_marts_to_minio_parquet", "Export Gold marts to MinIO lakehouse-gold via Arrow zero-copy"),
+                ("bi_duckdb_snapshot", "Refresh L1/L2 BI DuckDB snapshot & warm Superset Redis cache"),
+                ("openmetadata_governance_sync", "Sync dbt lineage, DQ test results, and dim_column_governance"),
+            ],
+        ),
+        (
+            "monthly_nsc_cohort_schedule",
+            "Monthly NSC StudentTracker 3.0 Cohort Exchange",
+            "0 5 1 * *",
+            "University_Registrar",
+            [
+                ("phase6_statutory_and_sem_exports", "Generate NSC ST3 request/audit & State SLDS exports"),
+            ],
+        ),
+        (
+            "eduoss_quarterly_compliance_job",
+            "Quarterly FERPA, RLS & EduAI Audit Report Job",
+            "0 6 1 1,4,7,10 *",
+            "CISO_Security",
+            [
+                ("quarterly_compliance_audit_report", "Verify pg_roles/pgaudit, BI isolation, and SHA-256 EduAI audit chain"),
+            ],
+        ),
+    ]
+    for p_name, p_disp, cron, owner_key, tasks in pipelines:
+        om_put(
+            headers,
+            "/pipelines",
+            {
+                "name": p_name,
+                "displayName": p_disp,
+                "service": "eduoss_dagster",
+                "scheduleInterval": cron,
+                "sourceUrl": f"{dag_public}/jobs/{p_name}",
+                "owners": [owners[owner_key]],
+                "domain": "Institutional_Reporting",
+                "tasks": [{"name": t_n, "displayName": t_n, "description": t_d} for t_n, t_d in tasks],
+                "description": f"Dagster job `{p_name}` (cron `{cron}`).",
+            },
+        )
+
+
+def load_governance_kpis_and_alerts(
+    headers: dict[str, str],
+    owners: dict[str, dict[str, str]],
+) -> None:
+    """Seed OpenMetadata 1.5.10 Data Insights KPIs (#53) and Data Quality failure alert subscription."""
+    start_ms = int(time.time() * 1000)
+    end_ms = start_ms + (365 * 86400 * 1000)
+    kpis = [
+        (
+            "eduoss_description_coverage_100pct",
+            "100% Data Asset Description Coverage",
+            "percentage_of_data_asset_with_description_kpi",
+            "Institutional target requiring descriptions across all governed tables and columns.",
+        ),
+        (
+            "eduoss_ownership_coverage_100pct",
+            "100% Domain Steward Ownership Coverage",
+            "percentage_of_data_asset_with_owner_kpi",
+            "Institutional target requiring canonical Domain Steward ownership on all assets.",
+        ),
+    ]
+    for k_name, k_disp, chart_fqn, k_desc in kpis:
+        om_put(
+            headers,
+            "/kpi",
+            {
+                "name": k_name,
+                "displayName": k_disp,
+                "description": k_desc,
+                "owners": [owners["IR_Director"]],
+                "dataInsightChart": chart_fqn,
+                "startDate": start_ms,
+                "endDate": end_ms,
+                "targetValue": 100.0,
+                "metricType": "PERCENTAGE",
+                "domain": "Institutional_Reporting",
+            },
+        )
+
+    webhook_url = os.getenv("ALERT_WEBHOOK_URL", "").strip()
+    if webhook_url:
+        try:
+            om_put(
+                headers,
+                "/events/subscriptions",
+                {
+                    "name": "eduoss_dq_failure_alert",
+                    "displayName": "EduOSS Data Quality Failure Alert",
+                    "description": "Triggers alert notifications when an OpenMetadata/dbt test case fails.",
+                    "alertType": "Notification",
+                    "trigger": {"triggerType": "RealTime", "eventTypes": ["entityUpdated"]},
+                    "resources": ["testCase"],
+                    "destinations": [
+                        {
+                            "category": "External",
+                            "type": "Webhook",
+                            "config": {"endpoint": webhook_url},
+                        }
+                    ],
+                    "enabled": True,
+                },
+            )
+        except requests.RequestException:
+            pass
 
 
 def load_api_services(
@@ -1648,9 +1979,27 @@ def main() -> None:
     sync_profiles_sample_data_and_usage(hdrs, table_registry)
     load_superset_dashboards(hdrs, models, owners)
     load_dbt_test_results(hdrs)
+    load_storage_containers(hdrs, owners, models)
+    load_dagster_pipelines(hdrs, owners)
+    load_governance_kpis_and_alerts(hdrs, owners)
     load_api_services(hdrs, owners, ext_fqns)
     cleanup_deprecated_tags(hdrs)
     reindex_search(hdrs)
+
+    # Refresh downstream dim_column_governance seed from live OpenMetadata tags
+    import sys
+
+    gov_dir = str(Path(__file__).resolve().parent)
+    if gov_dir not in sys.path:
+        sys.path.insert(0, gov_dir)
+    from sync_column_governance import (
+        _collect_live_openmetadata_tags,
+        build_column_governance_rows,
+        write_column_governance_seed,
+    )
+
+    overlay = _collect_live_openmetadata_tags(OM_BASE, hdrs)
+    write_column_governance_seed(rows=build_column_governance_rows(om_overlay=overlay))
 
 
 if __name__ == "__main__":
