@@ -80,15 +80,21 @@ SELECT
     t.aid_year_label,
     t.term_seq,
     t.major_term_seq,
+    EXTRACT(YEAR FROM d)::SMALLINT AS calendar_year,
+    EXTRACT(QUARTER FROM d)::SMALLINT AS calendar_quarter,
     (CASE
-        WHEN EXTRACT(MONTH FROM d) >= 7 THEN EXTRACT(YEAR FROM d)::SMALLINT
-        ELSE (EXTRACT(YEAR FROM d)::INT - 1)::SMALLINT
+        WHEN EXTRACT(MONTH FROM d) >= 7 THEN (EXTRACT(YEAR FROM d)::INT + 1)::SMALLINT
+        ELSE EXTRACT(YEAR FROM d)::SMALLINT
     END) AS fiscal_year,
-    (CASE
-        WHEN EXTRACT(MONTH FROM d) >= 7 THEN EXTRACT(YEAR FROM d)::INT::TEXT || '-' || (EXTRACT(YEAR FROM d)::INT + 1)::TEXT
-        ELSE (EXTRACT(YEAR FROM d)::INT - 1)::TEXT || '-' || EXTRACT(YEAR FROM d)::INT::TEXT
-    END) AS fiscal_year_label,
-    ('IP-' || t.academic_year_label) AS planning_cycle_code,
+    ('FY' || RIGHT((CASE
+        WHEN EXTRACT(MONTH FROM d) >= 7 THEN EXTRACT(YEAR FROM d)::INT + 1
+        ELSE EXTRACT(YEAR FROM d)::INT
+    END)::TEXT, 2)) AS fiscal_year_label,
+    ((((EXTRACT(MONTH FROM d)::INT - 7 + 12) % 12) / 3) + 1)::SMALLINT AS fiscal_quarter,
+    ('IP-FY' || RIGHT((CASE
+        WHEN EXTRACT(MONTH FROM d) >= 7 THEN EXTRACT(YEAR FROM d)::INT + 1
+        ELSE EXTRACT(YEAR FROM d)::INT
+    END)::TEXT, 2)) AS planning_cycle_code,
     (d::DATE - tc.start_date) + 1 AS term_day_number,
     (d::DATE - tc.census_date) AS days_from_census,
     CASE

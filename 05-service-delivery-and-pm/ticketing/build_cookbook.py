@@ -27,6 +27,7 @@ EDITABLE_COOKBOOK_PAGES: tuple[str, ...] = (
     "cookbook/retention-and-grad-sql.md",
     "cookbook/dfw-and-net-tuition-sql.md",
     "cookbook/superset-bi-and-rls.md",
+    "cookbook/institutional-planning-calendar-sql.md",
     "architecture/snapshot-and-restatement.md",
     "architecture/dagster-orchestration-and-drift.md",
     "governance/survey-governance-and-cooldown.md",
@@ -2657,6 +2658,7 @@ nav = [
     {{ "Retention, 6-Yr Grad & Suppression" = "cookbook/retention-and-grad-sql.md" }},
     {{ "Gateway DFW & Net Tuition SQL" = "cookbook/dfw-and-net-tuition-sql.md" }},
     {{ "Superset BI & Role-Level Security" = "cookbook/superset-bi-and-rls.md" }},
+    {{ "Integrated Planning Calendar SQL" = "cookbook/institutional-planning-calendar-sql.md" }},
 {nav_cookbook_extra}
   ] }},
   {{ "Architecture & Catalog" = [

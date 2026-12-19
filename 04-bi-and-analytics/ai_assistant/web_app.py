@@ -41,6 +41,8 @@ def _origin_for_prefixed_url(url: str, path_prefix: str) -> str:
 AI_MOD_PATH = Path(__file__).resolve().parent / "eduai_engine.py"
 SUPERSET_MOD_PATH = Path(__file__).resolve().parents[1] / "superset" / "bootstrap_superset.py"
 COOKBOOK_MOD_PATH = Path(__file__).resolve().parents[2] / "05-service-delivery-and-pm" / "ticketing" / "build_cookbook.py"
+SURVEY_GUARD_PATH = Path(__file__).resolve().parents[2] / "05-service-delivery-and-pm" / "ticketing" / "survey_calendar_guard.py"
+BI_DUCKDB_PATH = Path(os.getenv("DUCKDB_PATH", str(Path(__file__).resolve().parents[2] / "data" / "university_lakehouse_bi.duckdb")))
 COOKBOOK_SOURCE_DIR = Path(__file__).resolve().parents[2] / "docs" / "cookbook"
 COOKBOOK_EDIT_LOCK = threading.Lock()
 COOKBOOK_EDIT_ROLES = frozenset({"admin", "ir_analyst_user"})
@@ -991,6 +993,174 @@ def get_job_queue() -> EduAIJobQueue:
         return _JOB_QUEUE
 
 
+def get_institutional_calendar_context(
+    target_date: str | None = None,
+    quarter_label: str | None = None,
+    duckdb_path: Path | None = None,
+) -> dict[str, object]:
+    r"""Return 'Where Are We Now?' planning calendar state and overlapping events for a date or quarter."""
+    from datetime import date as _date
+
+    resolved_dt = _date.today()
+    if target_date and re.fullmatch(r"\d{4}-\d{2}-\d{2}", target_date.strip()):
+        try:
+            resolved_dt = _date.fromisoformat(target_date.strip())
+        except ValueError:
+            pass
+    elif quarter_label and re.fullmatch(r"\d{4}-Q[1-4]", quarter_label.strip().upper()):
+        q_yr_s, q_num_s = quarter_label.strip().upper().split("-Q", 1)
+        q_month = (int(q_num_s) - 1) * 3 + 1
+        resolved_dt = _date(int(q_yr_s), q_month, 15)
+
+    cal_q = (resolved_dt.month - 1) // 3 + 1
+    cal_q_label = f"{resolved_dt.year}-Q{cal_q}"
+    fy_num = resolved_dt.year + 1 if resolved_dt.month >= 7 else resolved_dt.year
+    fy_label = f"FY{str(fy_num)[-2:]}"
+    fy_q = ((resolved_dt.month - 7 + 12) % 12) // 3 + 1
+    fy_q_label = f"{fy_label}-Q{fy_q}"
+    is_leap = (resolved_dt.year % 4 == 0 and resolved_dt.year % 100 != 0) or (resolved_dt.year % 400 == 0)
+
+    summary: dict[str, object] = {
+        "calendar_date": resolved_dt.isoformat(),
+        "calendar_quarter_label": cal_q_label,
+        "fiscal_year": fy_num,
+        "fiscal_year_label": fy_label,
+        "fiscal_quarter_label": fy_q_label,
+        "planning_cycle_code": f"IP-{fy_label}",
+        "term_code": None,
+        "term_phase_code": "PLANNED_HORIZON",
+        "days_from_census": None,
+        "is_leap_year": is_leap,
+        "is_campus_break_or_closure": False,
+        "is_instructional_day": False,
+        "active_planning_event_count": 0,
+        "active_events": [],
+        "quarter_events": [],
+        "cooldown_instruments": [],
+        "source": "seed_fallback",
+    }
+
+    db_candidate = duckdb_path or BI_DUCKDB_PATH
+    if db_candidate.is_file():
+        con = duckdb.connect(str(db_candidate), read_only=True)
+        try:
+            has_cal = con.execute(
+                "SELECT COUNT(*) FROM information_schema.tables "
+                "WHERE table_schema = 'main_semantic' AND table_name = 'sem_institutional_calendar'"
+            ).fetchone()
+            has_ev = con.execute(
+                "SELECT COUNT(*) FROM information_schema.tables "
+                "WHERE table_schema = 'main_gold' AND table_name = 'fct_institutional_planning_events'"
+            ).fetchone()
+            if has_cal and has_cal[0] > 0:
+                row = con.execute(
+                    """
+                    SELECT term_code, term_phase_code, days_from_census, calendar_quarter_label,
+                           fiscal_year, fiscal_year_label, fiscal_quarter_label, planning_cycle_code,
+                           is_leap_year, is_campus_break_or_closure, is_instructional_day,
+                           survey_cooldown_instruments, active_planning_event_count
+                    FROM main_semantic.sem_institutional_calendar
+                    WHERE calendar_date = CAST(? AS DATE)
+                    LIMIT 1
+                    """,
+                    [resolved_dt.isoformat()],
+                ).fetchone()
+                if row:
+                    summary["term_code"] = row[0]
+                    summary["term_phase_code"] = row[1]
+                    summary["days_from_census"] = row[2]
+                    summary["calendar_quarter_label"] = row[3]
+                    summary["fiscal_year"] = int(row[4])
+                    summary["fiscal_year_label"] = row[5]
+                    summary["fiscal_quarter_label"] = row[6]
+                    summary["planning_cycle_code"] = row[7]
+                    summary["is_leap_year"] = bool(row[8])
+                    summary["is_campus_break_or_closure"] = bool(row[9])
+                    summary["is_instructional_day"] = bool(row[10])
+                    summary["cooldown_instruments"] = [x.strip() for x in str(row[11] or "").split("|") if x.strip()]
+                    summary["active_planning_event_count"] = int(row[12] or 0)
+                    summary["source"] = "lakehouse_duckdb"
+            if has_ev and has_ev[0] > 0:
+                active_rows = con.execute(
+                    """
+                    SELECT DISTINCT event_id, event_category, event_name, event_owner,
+                           CAST(start_date AS VARCHAR), CAST(end_date AS VARCHAR),
+                           instrument_code, CAST(cooldown_end_date AS VARCHAR)
+                    FROM main_gold.fct_institutional_planning_events
+                    WHERE CAST(? AS DATE) BETWEEN start_date AND end_date
+                    ORDER BY event_category, start_date, event_name
+                    """,
+                    [resolved_dt.isoformat()],
+                ).fetchall()
+                summary["active_events"] = [
+                    {
+                        "event_id": r[0],
+                        "event_category": r[1],
+                        "event_name": r[2],
+                        "event_owner": r[3],
+                        "start_date": r[4],
+                        "end_date": r[5],
+                        "instrument_code": r[6],
+                        "cooldown_end_date": r[7],
+                    }
+                    for r in active_rows
+                ]
+                q_start = _date(resolved_dt.year, (cal_q - 1) * 3 + 1, 1)
+                q_end = _date(resolved_dt.year + (1 if cal_q == 4 else 0), 1 if cal_q == 4 else cal_q * 3 + 1, 1) - timedelta(days=1)
+                q_rows = con.execute(
+                    """
+                    SELECT DISTINCT event_id, event_category, event_name, event_owner,
+                           CAST(start_date AS VARCHAR), CAST(end_date AS VARCHAR),
+                           instrument_code, CAST(cooldown_end_date AS VARCHAR)
+                    FROM main_gold.fct_institutional_planning_events
+                    WHERE start_date <= CAST(? AS DATE) AND end_date >= CAST(? AS DATE)
+                    ORDER BY start_date, event_category, event_name
+                    """,
+                    [q_end.isoformat(), q_start.isoformat()],
+                ).fetchall()
+                summary["quarter_events"] = [
+                    {
+                        "event_id": r[0],
+                        "event_category": r[1],
+                        "event_name": r[2],
+                        "event_owner": r[3],
+                        "start_date": r[4],
+                        "end_date": r[5],
+                        "instrument_code": r[6],
+                        "cooldown_end_date": r[7],
+                    }
+                    for r in q_rows
+                ]
+                return summary
+        finally:
+            con.close()
+
+    if SURVEY_GUARD_PATH.is_file():
+        guard_mod = runpy.run_path(str(SURVEY_GUARD_PATH))
+        all_ev = guard_mod["load_planning_events_fallback"](min_year=resolved_dt.year - 1, max_year=resolved_dt.year + 1)
+        q_start = _date(resolved_dt.year, (cal_q - 1) * 3 + 1, 1).isoformat()
+        q_end = (_date(resolved_dt.year + (1 if cal_q == 4 else 0), 1 if cal_q == 4 else cal_q * 3 + 1, 1) - timedelta(days=1)).isoformat()
+        dt_s = resolved_dt.isoformat()
+        active_list: list[dict[str, object]] = []
+        quarter_list: list[dict[str, object]] = []
+        cooldown_list: list[str] = []
+        for ev in all_ev:
+            s_s, e_s = str(ev["start_date"]), str(ev["end_date"])
+            if s_s <= dt_s <= e_s:
+                active_list.append(ev)
+                if ev.get("event_category") == "BREAK_CLOSURE":
+                    summary["is_campus_break_or_closure"] = True
+            if ev.get("cooldown_end_date") and e_s < dt_s <= str(ev["cooldown_end_date"]) and ev.get("instrument_code"):
+                cooldown_list.append(str(ev["instrument_code"]))
+            if s_s <= q_end and e_s >= q_start:
+                quarter_list.append(ev)
+        summary["active_events"] = active_list
+        summary["quarter_events"] = sorted(quarter_list, key=lambda x: (str(x["start_date"]), str(x["event_name"])))
+        summary["cooldown_instruments"] = sorted(set(cooldown_list))
+        summary["active_planning_event_count"] = len(active_list)
+    return summary
+
+
 def render_portal_html(
     role: str,
     eduoss_env: str | None = None,
@@ -1059,6 +1229,34 @@ def render_portal_html(
         </div>"""
             )
     cards_html = "\n".join(card_items)
+    cal_ctx = get_institutional_calendar_context()
+    cal_api_href = svc_href("/eduai/api/calendar", "eduai") if not (subdomain_mode and base_domain not in {"localhost", "127.0.0.1"}) else f"https://eduai.{base_domain}/api/calendar"
+    cal_active_raw = cal_ctx.get("active_events", [])
+    cal_active: list[dict[str, object]] = cal_active_raw if isinstance(cal_active_raw, list) else []
+    cal_quarter_raw = cal_ctx.get("quarter_events", [])
+    cal_quarter: list[dict[str, object]] = cal_quarter_raw if isinstance(cal_quarter_raw, list) else []
+    cooldown_raw = cal_ctx.get("cooldown_instruments", [])
+    cooldown_items: list[str] = [str(x) for x in cooldown_raw] if isinstance(cooldown_raw, list) else []
+
+    def _render_cal_chips(events_list: list[dict[str, object]], empty_msg: str) -> str:
+        if not events_list:
+            return f'<span class="cal-empty">{html.escape(empty_msg)}</span>'
+        items: list[str] = []
+        for ev in events_list[:8]:
+            cat = str(ev.get("event_category", "PLANNING")).replace("_", " ")
+            nm = str(ev.get("event_name", ""))
+            rng = f"{ev.get('start_date', '')} .. {ev.get('end_date', '')}"
+            items.append(
+                f'<div class="cal-item"><span class="cal-cat">{html.escape(cat)}</span>'
+                f'<span class="cal-name">{html.escape(nm)}</span>'
+                f'<span class="cal-dates">{html.escape(rng)}</span></div>'
+            )
+        return "".join(items)
+
+    active_cal_html = _render_cal_chips(cal_active, "No active milestones today — explore quarter schedule below.")
+    quarter_cal_html = _render_cal_chips(cal_quarter, "No scheduled events in this quarter.")
+    cooldown_badge = ", ".join(cooldown_items) if cooldown_items else "None active"
+    term_badge = str(cal_ctx.get("term_code") or "Planned Horizon")
 
     return f"""<!doctype html>
 <html lang="en">
@@ -1271,6 +1469,71 @@ def render_portal_html(
       color: #6b7280;
     }}
     .card-desc {{ margin: 0; color: var(--muted); font-size: 0.83rem; line-height: 1.46; }}
+    .cal-panel {{
+      margin-top: 1.85rem;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 1.25rem 1.35rem;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025);
+    }}
+    .cal-head {{
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.85rem;
+      padding-bottom: 0.9rem;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 1rem;
+    }}
+    .cal-badges {{ display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; }}
+    .cal-controls {{ display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }}
+    .cal-input {{
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 0.34rem 0.6rem;
+      font-size: 0.78rem;
+      font-family: inherit;
+      background: #fafafa;
+      color: var(--ink);
+    }}
+    .cal-cols {{
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1rem;
+    }}
+    @media (max-width: 760px) {{ .cal-cols {{ grid-template-columns: 1fr; }} }}
+    .cal-subhead {{
+      font-size: 0.74rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      margin-bottom: 0.5rem;
+    }}
+    .cal-list {{ display: flex; flex-direction: column; gap: 0.45rem; }}
+    .cal-item {{
+      display: grid;
+      grid-template-columns: auto 1fr auto;
+      gap: 0.55rem;
+      align-items: center;
+      font-size: 0.8rem;
+      padding: 0.42rem 0.6rem;
+      border-radius: 8px;
+      background: #f8fafc;
+      border: 1px solid rgba(15, 23, 42, 0.05);
+    }}
+    .cal-cat {{
+      font-family: "SF Mono", "Menlo", ui-monospace, monospace;
+      font-size: 0.66rem;
+      font-weight: 600;
+      color: var(--accent);
+      white-space: nowrap;
+    }}
+    .cal-name {{ color: var(--ink); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+    .cal-dates {{ font-family: "SF Mono", "Menlo", ui-monospace, monospace; font-size: 0.68rem; color: var(--muted); white-space: nowrap; }}
+    .cal-empty {{ font-size: 0.8rem; color: var(--muted); }}
   </style>
 </head>
 <body>
@@ -1303,7 +1566,75 @@ def render_portal_html(
       </div>
       <div class="grid">{cards_html}</div>
     </section>
+    <section class="cal-panel" id="edu-calendar-panel" data-api="{html.escape(cal_api_href)}">
+      <div class="cal-head">
+        <div>
+          <div class="sec-kicker">Integrated Planning Driver &middot; dim_institutional_calendar</div>
+          <h2>Where Are We Now?</h2>
+          <div class="cal-badges" id="edu-cal-badges">
+            <span class="badge" id="edu-cal-date">{html.escape(str(cal_ctx["calendar_date"]))}</span>
+            <span class="badge" id="edu-cal-cq">{html.escape(str(cal_ctx["calendar_quarter_label"]))}</span>
+            <span class="badge" id="edu-cal-fq">{html.escape(str(cal_ctx["fiscal_quarter_label"]))}</span>
+            <span class="badge" id="edu-cal-cycle">{html.escape(str(cal_ctx["planning_cycle_code"]))}</span>
+            <span class="badge" id="edu-cal-term">Term: {html.escape(term_badge)}</span>
+            <span class="badge" id="edu-cal-cd">30d Cooldown: {html.escape(cooldown_badge)}</span>
+          </div>
+        </div>
+        <div class="cal-controls">
+          <input type="date" class="cal-input" id="edu-cal-date-input" value="{html.escape(str(cal_ctx["calendar_date"]))}" aria-label="Inspect planning date" />
+          <button type="button" class="btn-out" id="edu-cal-inspect-btn">Inspect Date</button>
+        </div>
+      </div>
+      <div class="cal-cols">
+        <div>
+          <div class="cal-subhead">Active Overlapping Milestones</div>
+          <div class="cal-list" id="edu-cal-active">{active_cal_html}</div>
+        </div>
+        <div>
+          <div class="cal-subhead">Quarter Planning Horizon (<span id="edu-cal-q-label">{html.escape(str(cal_ctx["calendar_quarter_label"]))}</span>)</div>
+          <div class="cal-list" id="edu-cal-quarter">{quarter_cal_html}</div>
+        </div>
+      </div>
+    </section>
   </div>
+  <script>
+  (function () {{
+    var panel = document.getElementById("edu-calendar-panel");
+    var inp = document.getElementById("edu-cal-date-input");
+    var btn = document.getElementById("edu-cal-inspect-btn");
+    if (!panel || !inp || !btn) return;
+    function esc(s) {{
+      return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }}
+    function renderList(el, items, emptyMsg) {{
+      if (!items || !items.length) {{
+        el.innerHTML = '<span class="cal-empty">' + esc(emptyMsg) + "</span>";
+        return;
+      }}
+      el.innerHTML = items.slice(0, 8).map(function (ev) {{
+        var cat = String(ev.event_category || "PLANNING").replace(/_/g, " ");
+        return '<div class="cal-item"><span class="cal-cat">' + esc(cat) + '</span><span class="cal-name">' + esc(ev.event_name) + '</span><span class="cal-dates">' + esc(ev.start_date + " .. " + ev.end_date) + "</span></div>";
+      }}).join("");
+    }}
+    btn.addEventListener("click", function () {{
+      if (!inp.value) return;
+      fetch(panel.dataset.api + "?date=" + encodeURIComponent(inp.value), {{ credentials: "same-origin" }})
+        .then(function (r) {{ return r.ok ? r.json() : null; }})
+        .then(function (d) {{
+          if (!d) return;
+          document.getElementById("edu-cal-date").textContent = d.calendar_date;
+          document.getElementById("edu-cal-cq").textContent = d.calendar_quarter_label;
+          document.getElementById("edu-cal-fq").textContent = d.fiscal_quarter_label;
+          document.getElementById("edu-cal-cycle").textContent = d.planning_cycle_code;
+          document.getElementById("edu-cal-term").textContent = "Term: " + (d.term_code || "Planned Horizon");
+          document.getElementById("edu-cal-cd").textContent = "30d Cooldown: " + ((d.cooldown_instruments && d.cooldown_instruments.length) ? d.cooldown_instruments.join(", ") : "None active");
+          document.getElementById("edu-cal-q-label").textContent = d.calendar_quarter_label;
+          renderList(document.getElementById("edu-cal-active"), d.active_events, "No active milestones on this date.");
+          renderList(document.getElementById("edu-cal-quarter"), d.quarter_events, "No scheduled events in this quarter.");
+        }});
+    }});
+  }})();
+  </script>
 </body>
 </html>
 """
@@ -1451,6 +1782,16 @@ class AssistantHandler(BaseHTTPRequestHandler):
         if clean_path == "/api/history":
             payload = {"entries": _read_ledger(20, role=role), "starters": _top_starters(role=role)}
             self._send_bytes(json.dumps(payload).encode("utf-8"), "application/json")
+            return
+        if clean_path == "/api/calendar":
+            from urllib.parse import parse_qs
+            from urllib.parse import urlparse as _urlparse
+
+            qs = parse_qs(_urlparse(self.path).query)
+            dt_arg = (qs.get("date") or [None])[0]
+            q_arg = (qs.get("quarter") or [None])[0]
+            cal_payload = get_institutional_calendar_context(target_date=dt_arg, quarter_label=q_arg)
+            self._send_bytes(json.dumps(cal_payload, default=str).encode("utf-8"), "application/json")
             return
         if clean_path == "/cookbook-api/session":
             self._send_bytes(

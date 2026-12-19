@@ -20,6 +20,8 @@ vars:
   source_erp: synthetic
   ingestion_target: lakehouse
   ingestion_tier: 3
+  fiscal_year_start_month: 7
+  planning_horizon_years: 3
 
 models:
   university_analytics:
@@ -105,3 +107,34 @@ seeds:
         charge_code: varchar(16)
         charge_category: varchar(16)
         gl_account_code: varchar(16)
+    seed_institutional_planning_events:
+      +column_types:
+        event_id: varchar(32)
+        event_category: varchar(24)
+        event_name: varchar(120)
+        event_owner: varchar(40)
+        instrument_code: varchar(32)
+        campus_code: varchar(16)
+        career_code: varchar(8)
+        rule_type: varchar(24)
+        is_active: boolean
+        effective_from_year: smallint
+        effective_to_year: smallint
+        planning_horizon_code: varchar(24)
+        fixed_start_date: date
+        fixed_end_date: date
+        start_month: smallint
+        start_day: smallint
+        end_month: smallint
+        end_day: smallint
+        year_crosses: boolean
+        weekday_iso: smallint
+        nth_occurrence: smallint
+        duration_days: smallint
+        anchor_term_season: varchar(4)
+        anchor_milestone: varchar(16)
+        offset_start_days: smallint
+        offset_end_days: smallint
+        cooldown_days: smallint
+        accreditation_ref: varchar(32)
+        notes: varchar(255)

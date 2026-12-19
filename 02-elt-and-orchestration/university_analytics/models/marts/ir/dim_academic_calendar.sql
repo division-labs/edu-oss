@@ -37,40 +37,72 @@ spine as (
         end_date
     from spine
     where calendar_date < coverage_end_date
+),
+
+enriched as (
+    select
+        cast(s.calendar_date as DATE) as calendar_date,
+        s.career_code,
+        s.term_code,
+        coalesce(t.term_season_code, right(s.term_code, 1)) as term_season_code,
+        coalesce(
+            t.academic_year,
+            cast(left(s.term_code, 4) as SMALLINT) - case when right(s.term_code, 1) = '1' then 1 else 0 end
+        ) as academic_year,
+        coalesce(
+            t.academic_year_label,
+            cast(cast(left(s.term_code, 4) as INTEGER) - case when right(s.term_code, 1) = '1' then 1 else 0 end as VARCHAR)
+            || '-'
+            || cast(cast(left(s.term_code, 4) as INTEGER) - case when right(s.term_code, 1) = '1' then 0 else -1 end as VARCHAR)
+        ) as academic_year_label,
+        coalesce(
+            t.aid_year,
+            cast(left(s.term_code, 4) as SMALLINT) - case when right(s.term_code, 1) = '1' then 1 else 0 end
+        ) as aid_year,
+        coalesce(
+            t.aid_year_label,
+            cast(cast(left(s.term_code, 4) as INTEGER) - case when right(s.term_code, 1) = '1' then 1 else 0 end as VARCHAR)
+            || '-'
+            || cast(cast(left(s.term_code, 4) as INTEGER) - case when right(s.term_code, 1) = '1' then 0 else -1 end as VARCHAR)
+        ) as aid_year_label,
+        coalesce(t.term_seq, dense_rank() over (order by s.term_code)) as term_seq,
+        coalesce(t.major_term_seq, dense_rank() over (order by s.term_code)) as major_term_seq,
+        cast(extract(year from s.calendar_date) as SMALLINT) as calendar_year,
+        cast(extract(quarter from s.calendar_date) as SMALLINT) as calendar_quarter,
+        cast(extract(year from s.calendar_date) as VARCHAR) || '-Q' || cast(extract(quarter from s.calendar_date) as VARCHAR) as calendar_quarter_label,
+        {{ eduoss_fiscal_year('s.calendar_date') }} as fiscal_year,
+        {{ eduoss_fiscal_year_label('s.calendar_date') }} as fiscal_year_label,
+        {{ eduoss_fiscal_quarter('s.calendar_date') }} as fiscal_quarter,
+        {{ eduoss_fiscal_quarter_label('s.calendar_date') }} as fiscal_quarter_label,
+        {{ eduoss_planning_cycle_code('s.calendar_date') }} as planning_cycle_code,
+        cast(s.calendar_date as DATE) - s.start_date + 1 as term_day_number,
+        cast(s.calendar_date as DATE) - s.census_date as days_from_census,
+        case
+            when cast(s.calendar_date as DATE) < s.start_date then 'PRE_TERM'
+            when cast(s.calendar_date as DATE) <= s.add_drop_deadline then 'ADD_DROP'
+            when cast(s.calendar_date as DATE) <= s.end_date then 'IN_TERM'
+            else 'BREAK'
+        end as term_phase_code,
+        coalesce(cast(s.calendar_date as DATE) = s.census_date, FALSE) as is_census_day,
+        coalesce(cast(s.calendar_date as DATE) = s.midterm_date, FALSE) as is_midterm_day,
+        coalesce(cast(s.calendar_date as DATE) = s.end_date, FALSE) as is_eot_day,
+        {{ eduoss_is_leap_year('s.calendar_date') }} as is_leap_year,
+        coalesce(extract(isodow from s.calendar_date) in (6, 7), FALSE) as is_weekend,
+        coalesce(
+            cast(s.calendar_date as DATE) < s.start_date or cast(s.calendar_date as DATE) > s.end_date,
+            FALSE
+        ) as is_holiday_or_break
+    from spine as s
+    left join {{ sis_source('ref_terms') }} as t
+        on s.term_code = t.term_code
 )
 
 select
-    cast(s.calendar_date as DATE) as calendar_date,
-    s.career_code,
-    s.term_code,
-    t.term_season_code,
-    t.academic_year,
-    t.academic_year_label,
-    t.aid_year,
-    t.aid_year_label,
-    t.term_seq,
-    t.major_term_seq,
-    case
-        when extract(month from s.calendar_date) >= 7 then cast(extract(year from s.calendar_date) as SMALLINT)
-        else cast(extract(year from s.calendar_date) - 1 as SMALLINT)
-    end as fiscal_year,
-    case
-        when extract(month from s.calendar_date) >= 7
-            then cast(extract(year from s.calendar_date) as VARCHAR) || '-' || cast(extract(year from s.calendar_date) + 1 as VARCHAR)
-        else cast(extract(year from s.calendar_date) - 1 as VARCHAR) || '-' || cast(extract(year from s.calendar_date) as VARCHAR)
-    end as fiscal_year_label,
-    'IP-' || t.academic_year_label as planning_cycle_code,
-    cast(s.calendar_date as DATE) - s.start_date + 1 as term_day_number,
-    cast(s.calendar_date as DATE) - s.census_date as days_from_census,
-    case
-        when cast(s.calendar_date as DATE) < s.start_date then 'PRE_TERM'
-        when cast(s.calendar_date as DATE) <= s.add_drop_deadline then 'ADD_DROP'
-        when cast(s.calendar_date as DATE) <= s.end_date then 'IN_TERM'
-        else 'BREAK'
-    end as term_phase_code,
-    coalesce(cast(s.calendar_date as DATE) = s.census_date, FALSE) as is_census_day,
-    coalesce(cast(s.calendar_date as DATE) = s.midterm_date, FALSE) as is_midterm_day,
-    coalesce(cast(s.calendar_date as DATE) = s.end_date, FALSE) as is_eot_day
-from spine as s
-inner join {{ sis_source('ref_terms') }} as t
-    on s.term_code = t.term_code
+    *,
+    coalesce(
+        term_phase_code in ('ADD_DROP', 'IN_TERM')
+        and is_weekend is FALSE
+        and is_holiday_or_break is FALSE,
+        FALSE
+    ) as is_instructional_day
+from enriched

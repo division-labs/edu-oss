@@ -31,24 +31,42 @@ models:
         description: "Monotonic chronological integer ordering all terms (Spring/Summer/Fall)."
       - name: major_term_seq
         description: "Monotonic integer indexing major Fall/Spring terms only (Fall N -> Fall N+1 is +2)."
+      - name: calendar_year
+        description: "Four-digit Gregorian calendar year integer."
+      - name: calendar_quarter
+        description: "Gregorian calendar quarter integer (1=Jan-Mar, 2=Apr-Jun, 3=Jul-Sep, 4=Oct-Dec)."
+      - name: calendar_quarter_label
+        description: "Human-readable calendar quarter label (e.g., '2026-Q4')."
       - name: fiscal_year
         description: "July-June institutional fiscal year integer (e.g., 2026 for Jul 2025 - Jun 2026)."
       - name: fiscal_year_label
         description: "Human-readable fiscal year label (e.g., 'FY26')."
+      - name: fiscal_quarter
+        description: "Institutional fiscal quarter integer (1..4 anchored to var('fiscal_year_start_month', 7))."
+      - name: fiscal_quarter_label
+        description: "Human-readable fiscal quarter label (e.g., 'FY26-Q1')."
       - name: planning_cycle_code
-        description: "Multi-year institutional strategic planning / budget cycle identifier."
+        description: "Multi-year institutional strategic planning / budget cycle identifier (e.g., 'IP-FY26')."
       - name: term_day_number
         description: "1-based day index within the academic term from term_start_date."
       - name: days_from_census
         description: "Signed integer days relative to career_census_date (0 = census day; negative = pre-census)."
       - name: term_phase_code
-        description: "Operational calendar phase for calendar_date (PRE_TERM, ADD_DROP, CENSUS, POST_CENSUS, FINALS, BREAK)."
+        description: "Operational calendar phase for calendar_date (PRE_TERM, ADD_DROP, IN_TERM, BREAK)."
       - name: is_census_day
         description: "Boolean flag identifying official 10th-day career census dates in dim_academic_calendar."
       - name: is_midterm_day
         description: "Boolean flag identifying official career midterm milestone dates in dim_academic_calendar."
       - name: is_eot_day
         description: "Boolean flag identifying official career end-of-term (EOT) milestone dates in dim_academic_calendar."
+      - name: is_leap_year
+        description: "Boolean flag identifying Gregorian leap years (divisible by 4, excluding centuries unless divisible by 400)."
+      - name: is_weekend
+        description: "Boolean flag identifying Saturday or Sunday (ISO weekday 6 or 7)."
+      - name: is_holiday_or_break
+        description: "Boolean flag identifying official campus holiday closures and instructional breaks."
+      - name: is_instructional_day
+        description: "Boolean flag identifying active instructional weekdays excluding campus holidays and breaks."
 
   - name: mart_census_control_totals
     config:
@@ -552,3 +570,229 @@ models:
         description: "Provenance source (openmetadata_api or governance_catalog)."
       - name: synced_at_utc
         description: "UTC synchronization timestamp."
+
+  - name: fct_institutional_planning_events
+    meta:
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L1_Public
+      domain_owner: IR_Director
+      accreditation_standards: ["HLC_4B", "HLC_5A", "IPEDS_EF"]
+    description: "Expanded rule-driven institutional planning event ledger covering academic milestones, floating/fixed campus breaks, budget/board approvals, strategic/accreditation cycles, statutory filings, and IRB survey + 30-day cooldown windows."
+    columns:
+      - name: event_instance_id
+        description: "Unique identifier for each realized planning event instance."
+        tests: [not_null, unique]
+      - name: event_id
+        description: "Canonical planning event rule identifier."
+        tests: [not_null]
+      - name: event_category
+        description: "Planning event track (ACADEMIC, BREAK_CLOSURE, BUDGET_BOARD, STRATEGY_ACCRED, STATUTORY_FILING, SURVEY_IRB)."
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["ACADEMIC", "BREAK_CLOSURE", "BUDGET_BOARD", "STRATEGY_ACCRED", "STATUTORY_FILING", "SURVEY_IRB"]
+      - name: event_name
+        description: "Human-readable milestone or planning window title."
+        tests: [not_null]
+      - name: event_owner
+        description: "Canonical Domain Steward team responsible for the milestone."
+        tests: [not_null]
+      - name: instrument_code
+        description: "Associated survey instrument code when event_category = 'SURVEY_IRB' (NULL otherwise)."
+      - name: campus_code
+        description: "Applicable campus scope ('*' for all campuses or specific campus_code)."
+      - name: career_code
+        description: "Applicable academic career ('*' for all careers or UG/GR/etc.)."
+      - name: rule_type
+        description: "Scheduling rule engine mode (ANNUAL_MONTH_DAY, NTH_WEEKDAY, TERM_RELATIVE, FIXED_DATE, TERM_MILESTONE)."
+        tests: [not_null]
+      - name: planning_horizon_code
+        description: "Planning cadence classification (ANNUAL, MULTI_YEAR_STRATEGIC, STATUTORY, ACADEMIC)."
+      - name: start_date
+        description: "Resolved inclusive start date (YYYY-MM-DD)."
+        tests: [not_null]
+      - name: end_date
+        description: "Resolved inclusive end date (YYYY-MM-DD)."
+        tests: [not_null]
+      - name: cooldown_days
+        description: "Post-window contact cooldown days (30 for campus human-subjects surveys)."
+      - name: cooldown_end_date
+        description: "Inclusive end date of post-survey contact cooldown blackout window (NULL when cooldown_days = 0)."
+      - name: term_code
+        description: "Anchored or overlapping academic term_code when within SIS term bounds."
+      - name: calendar_year
+        description: "Four-digit Gregorian calendar year of start_date."
+      - name: calendar_quarter
+        description: "Gregorian calendar quarter (1..4) of start_date."
+      - name: calendar_quarter_label
+        description: "Human-readable calendar quarter label (e.g., '2026-Q4')."
+      - name: fiscal_year
+        description: "July-June institutional fiscal year integer of start_date (e.g., 2026 for FY26)."
+      - name: fiscal_year_label
+        description: "Human-readable fiscal year label (e.g., 'FY26')."
+      - name: fiscal_quarter
+        description: "Institutional fiscal quarter (1..4) of start_date."
+      - name: fiscal_quarter_label
+        description: "Human-readable fiscal quarter label (e.g., 'FY26-Q1')."
+      - name: accreditation_ref
+        description: "Linked accreditation criterion or statutory authority code."
+      - name: notes
+        description: "Operational planning guidance for the milestone."
+      - name: planning_cycle_code
+        description: "Institutional planning cycle identifier (e.g., 'IP-FY26')."
+
+  - name: dim_institutional_calendar
+    meta:
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L1_Public
+      domain_owner: University_Registrar
+      accreditation_standards: ["HLC_4B", "HLC_5A", "IPEDS_EF"]
+    description: "Integrated institutional planning calendar spine joinable by calendar_date, term_code, calendar_quarter, fiscal_quarter, fiscal_year, and planning_cycle_code across academic, break, budget, strategic, statutory, and survey/cooldown tracks."
+    columns:
+      - name: calendar_date
+        description: "Gap-free daily calendar date covering historical terms and future planning_horizon_years."
+        tests: [not_null]
+      - name: career_code
+        description: "Academic career level (UG, GR, etc., or 'ALL' for future planning horizon dates)."
+        tests: [not_null]
+      - name: term_code
+        description: "Authoritative 5-character academic term key (NULL on future un-termed horizon dates)."
+      - name: term_season_code
+        description: "Single-digit season suffix of term_code."
+      - name: academic_year
+        description: "Four-digit academic year integer."
+      - name: academic_year_label
+        description: "Human-readable academic year label."
+      - name: aid_year
+        description: "Federal Title IV aid year integer."
+      - name: aid_year_label
+        description: "Human-readable Title IV aid year label."
+      - name: term_seq
+        description: "Monotonic term sequence integer."
+      - name: major_term_seq
+        description: "Monotonic major term sequence integer."
+      - name: calendar_year
+        description: "Four-digit Gregorian calendar year integer."
+      - name: calendar_quarter
+        description: "Gregorian calendar quarter (1..4)."
+      - name: calendar_quarter_label
+        description: "Human-readable calendar quarter label (e.g., '2026-Q4')."
+      - name: fiscal_year
+        description: "Institutional fiscal year integer (ending-year NACUBO/IPEDS convention, e.g., 2026 for FY26)."
+      - name: fiscal_year_label
+        description: "Human-readable fiscal year label (e.g., 'FY26')."
+      - name: fiscal_quarter
+        description: "Institutional fiscal quarter integer (1..4)."
+      - name: fiscal_quarter_label
+        description: "Human-readable fiscal quarter label (e.g., 'FY26-Q1')."
+      - name: planning_cycle_code
+        description: "Institutional strategic planning and budget cycle code (e.g., 'IP-FY26')."
+      - name: term_day_number
+        description: "1-based day index within term_code."
+      - name: days_from_census
+        description: "Signed days relative to census_date."
+      - name: term_phase_code
+        description: "Calendar phase (PRE_TERM, ADD_DROP, IN_TERM, BREAK, or PLANNED_HORIZON)."
+      - name: is_census_day
+        description: "Boolean flag identifying official census freeze dates."
+      - name: is_midterm_day
+        description: "Boolean flag identifying official midterm dates."
+      - name: is_eot_day
+        description: "Boolean flag identifying official end-of-term freeze dates."
+      - name: is_leap_year
+        description: "Boolean flag identifying Gregorian leap years."
+      - name: is_weekend
+        description: "Boolean flag identifying Saturday/Sunday."
+      - name: is_campus_break_or_closure
+        description: "Boolean flag identifying campus holiday closures or breaks."
+      - name: is_instructional_day
+        description: "Boolean flag identifying active instructional weekdays."
+      - name: has_academic_milestone
+        description: "True when an academic start/add-drop/census/midterm/EOT milestone falls on calendar_date."
+      - name: academic_milestone_names
+        description: "Pipe-delimited overlapping academic milestones on calendar_date."
+      - name: break_closure_names
+        description: "Pipe-delimited overlapping campus breaks or closures on calendar_date."
+      - name: has_budget_board_event
+        description: "True when a budget planning session or Board approval window overlaps calendar_date."
+      - name: budget_board_events
+        description: "Pipe-delimited overlapping budget & Board events."
+      - name: has_strategy_accred_event
+        description: "True when a strategic plan cycle or accreditation checkpoint overlaps calendar_date."
+      - name: strategy_accred_events
+        description: "Pipe-delimited overlapping strategic & accreditation checkpoints."
+      - name: has_statutory_filing_window
+        description: "True when an IPEDS, State SLDS, or CDS statutory filing window overlaps calendar_date."
+      - name: statutory_filing_windows
+        description: "Pipe-delimited overlapping statutory filing windows."
+      - name: has_survey_admin_window
+        description: "True when a campus IRB survey administration window is active on calendar_date."
+      - name: survey_admin_instruments
+        description: "Pipe-delimited active survey instrument codes on calendar_date."
+      - name: has_survey_cooldown_window
+        description: "True when a 30-day post-survey contact cooldown blackout is active on calendar_date."
+      - name: survey_cooldown_instruments
+        description: "Pipe-delimited survey instrument codes currently in 30-day contact cooldown."
+      - name: active_planning_event_count
+        description: "Count of distinct active planning events overlapping calendar_date."
+      - name: active_planning_events_summary
+        description: "Formatted summary of all active overlapping events across all planning tracks."
+
+  - name: fct_survey_calendar_conflicts
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L1_Public
+      domain_owner: IR_Director
+      accreditation_standards: ["HLC_4B", "IRB_HUMAN_SUBJECTS"]
+    description: "Survey administration & 30-day cooldown conflict matrix linking fct_survey_frame and fct_survey_responses aggregates to institutional breaks, census/EOT blackouts, and colliding IRB surveys."
+    columns:
+      - name: event_instance_id
+        description: "Unique survey administration event instance key."
+        tests: [not_null, unique]
+      - name: event_id
+        description: "Survey event rule identifier."
+      - name: event_name
+        description: "Human-readable survey administration window title."
+      - name: instrument_code
+        description: "Survey instrument identifier joining to fct_survey_frame and fct_survey_responses."
+      - name: campus_code
+        description: "Target campus scope."
+      - name: career_code
+        description: "Target academic career scope."
+      - name: term_code
+        description: "Academic term code."
+      - name: start_date
+        description: "Survey administration start date."
+      - name: end_date
+        description: "Survey administration end date."
+      - name: cooldown_days
+        description: "Configured contact cooldown days (30)."
+      - name: cooldown_end_date
+        description: "Post-survey 30-day contact cooldown expiration date."
+      - name: calendar_quarter_label
+        description: "Calendar quarter label of survey launch."
+      - name: fiscal_year_label
+        description: "Fiscal year label of survey launch."
+      - name: fiscal_quarter_label
+        description: "Fiscal quarter label of survey launch."
+      - name: planning_cycle_code
+        description: "Institutional planning cycle code."
+      - name: total_frame_n
+        description: "Total student records in fct_survey_frame for (term_code, instrument_code)."
+      - name: eligible_sample_n
+        description: "Eligible non-opt-out student records in fct_survey_frame."
+      - name: respondent_n
+        description: "Total respondents in fct_survey_responses."
+      - name: complete_n
+        description: "Complete (COMPLETE_1100) respondents in fct_survey_responses."
+      - name: conflict_count
+        description: "Count of overlapping survey cooldown collisions, campus breaks, or census/EOT blackouts."
+      - name: has_survey_cooldown_collision
+        description: "True if this survey window or its 30-day cooldown overlaps another campus IRB survey."
+      - name: has_break_overlap
+        description: "True if this survey window overlaps a campus break or holiday closure."
+      - name: has_academic_blackout_overlap
+        description: "True if this survey window overlaps a census or EOT freeze date."
+      - name: conflict_details
+        description: "Pipe-delimited summary of detected calendar/cooldown conflicts."
