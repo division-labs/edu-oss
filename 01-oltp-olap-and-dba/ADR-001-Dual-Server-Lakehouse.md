@@ -38,7 +38,7 @@ Running IPEDS, multi-year retention, and BI queries directly against transaction
 - [x] Phased Docker Compose profiles (`--profile phase1`) sized for local/low-cost compute
 - [x] Partition pruning enforced on `(term_code, college_code)` Parquet exports and declarative OLTP `term_code` partitions
 - [x] Iceberg compaction & snapshot-expiration policy documented (`benchmarks.md`)
-- [ ] Automated `pg_dump`/WAL backup schedule and budget alerts configured for production deployment
+- [x] Automated encrypted volume/DB backups (`offen/docker-volume-backup` → MinIO `lakehouse-backups`), non-destructive restore drill (`make restore-drill`), and `make doctor` operational preflight configured for production deployment (`deploy/docker-compose.prod.yml`)
 
 ## 6. References
 
