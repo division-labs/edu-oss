@@ -12,6 +12,7 @@ x-common-env: &common_env
   INGESTION_TIER: ${INGESTION_TIER:-3}
   DAGSTER_HOME: /app/.dagster
   DUCKDB_PATH: /app/data/university_lakehouse.duckdb
+  EDUOSS_DUCKDB_MEM_LIMIT: ${EDUOSS_DUCKDB_MEM_LIMIT:-1500MB}
   SIS_POSTGRES_HOST: sis-postgres
   SIS_POSTGRES_PORT: "5432"
   SIS_POSTGRES_DB: ${SIS_POSTGRES_DB:-sis_oltp}

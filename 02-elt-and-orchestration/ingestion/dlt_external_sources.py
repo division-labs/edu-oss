@@ -18,17 +18,24 @@ from pathlib import Path
 
 import dlt
 import duckdb
+from dlt.destinations.impl.duckdb.configuration import DuckDbCredentials
 from dotenv import load_dotenv
 
 load_dotenv()
 
 
 def run_external_bronze(seed: int = 42) -> None:
+    os.environ.setdefault("EXTRACT__WORKERS", "1")
+    os.environ.setdefault("NORMALIZE__WORKERS", "1")
+    os.environ.setdefault("LOAD__WORKERS", "1")
+    os.environ.setdefault("DATA_WRITER__BUFFER_MAX_ITEMS", "2000")
+
     rng = random.Random(seed)
     duckdb_path = Path(os.getenv("DUCKDB_PATH", "./data/university_lakehouse.duckdb"))
     duckdb_path.parent.mkdir(parents=True, exist_ok=True)
+    mem_limit = os.getenv("EDUOSS_DUCKDB_MEM_LIMIT", "1500MB")
 
-    con = duckdb.connect(str(duckdb_path))
+    con = duckdb.connect(str(duckdb_path), config={"memory_limit": mem_limit, "threads": 2})
     applicants = con.execute(
         """
         SELECT aa.person_id, pi.university_id, aa.admit_term_code, aa.source_system_code,
@@ -183,7 +190,12 @@ def run_external_bronze(seed: int = 42) -> None:
 
     pipeline = dlt.pipeline(
         pipeline_name="external_sources_to_bronze",
-        destination=dlt.destinations.duckdb(str(duckdb_path)),
+        destination=dlt.destinations.duckdb(
+            DuckDbCredentials(
+                str(duckdb_path),
+                global_config={"memory_limit": mem_limit, "threads": 2},
+            )
+        ),
         dataset_name="raw_external",
     )
     info = pipeline.run(
@@ -192,7 +204,8 @@ def run_external_bronze(seed: int = 42) -> None:
             dlt.resource(canvas_enrollments, name="canvas_enrollments", write_disposition="replace"),
             dlt.resource(canvas_submissions, name="canvas_submissions", write_disposition="replace"),
             dlt.resource(nsc_rows, name="nsc_student_tracker", write_disposition="replace"),
-        ]
+        ],
+        loader_file_format="parquet",
     )
     print(f"External Bronze load complete -> {duckdb_path}: {info}")
 

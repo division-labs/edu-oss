@@ -159,12 +159,42 @@ def _docker_exec(
     return subprocess.run(full, input=stdin_data, text=True, check=check)
 
 
+def _get_docker_mem_gib() -> float | None:
+    res = subprocess.run(
+        ["docker", "info", "--format", "{{.MemTotal}}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        return None
+    raw = res.stdout.strip()
+    try:
+        mem_bytes = int(raw)
+    except ValueError:
+        return None
+    return mem_bytes / (1024**3) if mem_bytes > 0 else None
+
+
+def _recommended_duckdb_mem_limit(mem_gib: float | None, configured: str | None = None) -> str:
+    if configured and configured.strip():
+        return configured.strip()
+    if mem_gib is not None:
+        if mem_gib < 5.5:
+            return "900MB"
+        if mem_gib < 9.5:
+            return "1200MB"
+    return "1500MB"
+
+
 def _seed_demo_if_needed(repo_root: Path, env: dict[str, str], scale: str) -> bool:
     pg_ctr = _container_name("sis-postgres")
     app_ctr = _container_name("dagster-webserver")
 
     pg_user = env.get("SIS_POSTGRES_USER", "sis_admin")
     pg_db = env.get("SIS_POSTGRES_DB", "sis_oltp")
+    duckdb_mem_limit = env.get("EDUOSS_DUCKDB_MEM_LIMIT", "1500MB")
+    elt_env = {"EDUOSS_DUCKDB_MEM_LIMIT": duckdb_mem_limit}
 
     print("==> [2/5] Ensuring MinIO buckets & checking Postgres SIS state...")
     _docker_exec(
@@ -193,10 +223,31 @@ def _seed_demo_if_needed(repo_root: Path, env: dict[str, str], scale: str) -> bo
     person_count = int(cnt_res.stdout.strip() or "0") if cnt_res.returncode == 0 else 0
     bi_db = repo_root / "data" / "university_lakehouse_bi.duckdb"
     lakehouse_db = repo_root / "data" / "university_lakehouse.duckdb"
-    fresh_seed = person_count == 0 or not lakehouse_db.exists()
+    lakehouse_complete = False
+    if lakehouse_db.exists():
+        chk = subprocess.run(
+            [
+                "docker",
+                "exec",
+                app_ctr,
+                "python",
+                "-c",
+                (
+                    "import duckdb; con = duckdb.connect('/app/data/university_lakehouse.duckdb', read_only=True); "
+                    "req = {('raw_sis','sis_financial_aid_events'),('raw_external','nsc_student_tracker'),('main_gold','mart_cds_enrollment_admissions'),('main_semantic','sem_enrollment_kpis')}; "
+                    "have = set(con.execute(\"SELECT table_schema, table_name FROM information_schema.tables\").fetchall()); "
+                    "assert req <= have"
+                ),
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        lakehouse_complete = chk.returncode == 0
+    fresh_seed = person_count == 0 or not lakehouse_complete
 
     if fresh_seed:
-        print(f"==> [3/5] Seeding synthetic SIS (--scale {scale}), applying RLS/RBAC, and running dlt + dbt build...")
+        print(f"==> [3/5] Seeding synthetic SIS (--scale {scale}), applying RLS/RBAC, and running dlt + dbt build (DuckDB limit={duckdb_mem_limit})...")
         if person_count == 0:
             _docker_exec(app_ctr, ["python", "01-oltp-olap-and-dba/scripts/load_synthetic_sis.py", "--scale", scale, "--seed", "42"])
             _docker_exec(
@@ -209,11 +260,12 @@ def _seed_demo_if_needed(repo_root: Path, env: dict[str, str], scale: str) -> bo
                 ["psql", "-v", "ON_ERROR_STOP=1", "-U", pg_user, "-d", pg_db],
                 stdin_path=repo_root / "01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql",
             )
-        _docker_exec(app_ctr, ["python", "02-elt-and-orchestration/ingestion/dlt_sis_bronze.py"])
-        _docker_exec(app_ctr, ["python", "02-elt-and-orchestration/ingestion/dlt_external_sources.py"])
+        _docker_exec(app_ctr, ["python", "02-elt-and-orchestration/ingestion/dlt_sis_bronze.py"], env_vars=elt_env)
+        _docker_exec(app_ctr, ["python", "02-elt-and-orchestration/ingestion/dlt_external_sources.py"], env_vars=elt_env)
         _docker_exec(
             app_ctr,
             ["bash", "-lc", "cd /app/02-elt-and-orchestration/university_analytics && dbt deps && dbt build"],
+            env_vars=elt_env,
         )
         _docker_exec(
             app_ctr,
@@ -222,6 +274,7 @@ def _seed_demo_if_needed(repo_root: Path, env: dict[str, str], scale: str) -> bo
                 "-c",
                 "import runpy; runpy.run_path('/app/04-bi-and-analytics/superset/bootstrap_superset.py')['build_bi_duckdb_snapshot']()",
             ],
+            env_vars=elt_env,
         )
     elif not bi_db.exists():
         print("==> [3/5] Building L1/L2 BI DuckDB snapshot...")
@@ -232,6 +285,7 @@ def _seed_demo_if_needed(repo_root: Path, env: dict[str, str], scale: str) -> bo
                 "-c",
                 "import runpy; runpy.run_path('/app/04-bi-and-analytics/superset/bootstrap_superset.py')['build_bi_duckdb_snapshot']()",
             ],
+            env_vars=elt_env,
         )
     else:
         print("==> [3/5] Existing synthetic SIS and BI DuckDB detected; skipping re-seed.")
@@ -438,7 +492,7 @@ def demo_up(
     build: bool = True,
     dry_run: bool = False,
 ) -> dict[str, object]:
-    """Bring up the unified turnkey Portal stack (Caddy + Dex OIDC + all consoles + Tabularis)."""
+    r"""Bring up the unified turnkey Portal stack (Caddy + Dex OIDC + all consoles + Tabularis)."""
     file_env = _load_env_file(repo_root)
     if not file_env and not dry_run:
         subprocess.run(["make", "bootstrap"], cwd=repo_root, check=True)
@@ -451,6 +505,16 @@ def demo_up(
 
     if dry_run:
         return {"dry_run": True, "project": DEMO_PROJECT, "profiles": list(DEMO_PROFILES), "command": cmd, "portal_url": f"{env['EDUOSS_BASE_URL']}/"}
+
+    mem_gib = _get_docker_mem_gib()
+    env["EDUOSS_DUCKDB_MEM_LIMIT"] = _recommended_duckdb_mem_limit(mem_gib, env.get("EDUOSS_DUCKDB_MEM_LIMIT"))
+    if mem_gib is not None and mem_gib < 9.5:
+        print(
+            f"⚠️  Docker VM memory is {mem_gib:.1f} GiB (12 GiB+ recommended for full 7-phase stack).\n"
+            f"   Applying EDUOSS_DUCKDB_MEM_LIMIT={env['EDUOSS_DUCKDB_MEM_LIMIT']} to reduce container memory spikes.\n"
+            "   On macOS, increase Docker VM RAM via: colima stop && colima start --cpu 4 --memory 12\n"
+            "   (or Docker Desktop -> Settings -> Resources -> Memory >= 12 GB)."
+        )
 
     print("==> [1/5] Stopping conflicting local stacks & starting core data services (Postgres + MinIO + Dagster)...")
     stop_host_processes()

@@ -4,7 +4,9 @@ university_analytics:
     dev:
       type: duckdb
       path: "{{ env_var('DUCKDB_PATH', '../../data/university_lakehouse.duckdb') }}"
-      threads: 4
+      threads: 2
+      settings:
+        memory_limit: "{{ env_var('EDUOSS_DUCKDB_MEM_LIMIT', '1500MB') }}"
     lint:
       type: duckdb
       path: ":memory:"

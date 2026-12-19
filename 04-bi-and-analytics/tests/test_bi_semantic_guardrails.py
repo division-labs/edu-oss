@@ -1629,3 +1629,15 @@ def test_demo_stack_and_stop_stack_lifecycle_configs(
     assert {entry[2] for entry in prod_entries} == {None, "eduoss_demo"}
     for _, profiles, _ in prod_entries:
         assert {"demo-auth", "admin", "ide", "gpu"}.issubset(set(profiles))
+
+    # 4. Adaptive DuckDB memory limits & Parquet dlt loading prevent exit-137 OOM on constrained Docker VMs
+    rec = demo_mod["_recommended_duckdb_mem_limit"]
+    assert rec(4.0) == "900MB"
+    assert rec(8.0) == "1200MB"
+    assert rec(12.0) == "1500MB"
+    assert rec(4.0, "2GB") == "2GB"
+    sis_bronze_src = (REPO_ROOT / "02-elt-and-orchestration/ingestion/dlt_sis_bronze.py").read_text(encoding="utf-8")
+    ext_bronze_src = (REPO_ROOT / "02-elt-and-orchestration/ingestion/dlt_external_sources.py").read_text(encoding="utf-8")
+    assert 'loader_file_format="parquet"' in sis_bronze_src
+    assert 'loader_file_format="parquet"' in ext_bronze_src
+    assert "DuckDbCredentials" in sis_bronze_src and "DuckDbCredentials" in ext_bronze_src

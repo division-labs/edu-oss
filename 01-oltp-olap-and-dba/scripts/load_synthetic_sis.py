@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import gc
 import hashlib
 import io
 import os
@@ -635,6 +636,372 @@ def main() -> None:
     housing_rows, meal_rows = [], []
     adv_constit_rows, adv_gift_rows, adv_outcome_rows = [], [], []
 
+    counts: dict[str, int] = {
+        "persons": 0, "apps": 0, "careers": 0, "term_records": 0, "stack": 0,
+        "regs": 0, "aid": 0, "completions": 0, "charges": 0, "holds": 0,
+        "tests": 0, "housing": 0, "gl": 0, "outcomes": 0,
+    }
+
+    # Flush reference, faculty, catalog, and section tables early so student batch loops stay low-memory
+    counts["persons"] += copy_rows(
+        cur,
+        "sis_person_identity",
+        [
+            "person_id", "university_id", "ssn_hash", "legal_first_name", "legal_last_name",
+            "preferred_name", "birth_date", "is_hispanic_latino", "is_race_aian", "is_race_asian",
+            "is_race_black", "is_race_nhpi", "is_race_white", "sex_code", "citizenship_code",
+            "visa_type", "is_first_gen", "veteran_status_code", "has_ferpa_directory_opt_out",
+            "high_school_ceeb", "hs_gpa", "sat_composite", "act_composite",
+            "home_state_code", "home_county_fips", "home_postal_prefix", "origin_country_code",
+            "merged_into_person_id", "merged_at", "merged_by",
+            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+        ],
+        person_rows,
+    )
+    person_rows.clear()
+    copy_rows(
+        cur,
+        "sis_faculty_appointments",
+        [
+            "person_id", "term_code", "appointment_campus_code", "primary_dept_code",
+            "primary_college_code", "rank_code", "tenure_status_code", "highest_degree_code",
+            "fte_allocation", "contract_months", "ipeds_hr_category", "is_adjunct",
+            "secondary_dept_code", "secondary_college_code", "primary_dept_fte_pct",
+            "salary_base_annual", "salary_9mo_equated", "salary_band",
+            "source_system_code", "source_user_id",
+            "created_at", "created_by", "updated_at", "updated_by",
+        ],
+        fac_rows,
+    )
+    fac_rows.clear()
+    copy_rows(
+        cur,
+        "sis_course_catalog",
+        [
+            "course_id", "subject_code", "course_number", "effective_from_term", "effective_to_term",
+            "course_title", "college_code", "dept_code", "course_level_code", "cip_code_6",
+            "credit_hours_min", "credit_hours_max", "default_grade_mode_code", "course_status_code",
+            "is_gateway_course", "is_gen_ed", "gen_ed_domain_code", "is_developmental",
+            "is_repeatable_for_credit", "source_system_code", "source_user_id",
+            "created_at", "created_by", "updated_at", "updated_by",
+        ],
+        cat_rows,
+    )
+    cat_rows.clear()
+    copy_rows(
+        cur,
+        "sis_class_sections",
+        [
+            "term_code", "crn", "course_id", "section_number", "class_campus_code",
+            "instructional_method_code", "component_code", "is_primary_component",
+            "session_code", "session_start_date", "session_census_date", "session_end_date",
+            "combined_section_id", "is_combined_primary", "class_status_code",
+            "cancelled_at", "cancelled_by", "cancel_reason_code",
+            "max_enrollment", "waitlist_capacity", "instructor_id",
+            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+        ],
+        sec_rows,
+    )
+    sec_rows.clear()
+    copy_rows(
+        cur,
+        "sis_section_instructors",
+        [
+            "term_code", "crn", "person_id", "instructional_role_code",
+            "is_primary_instructor", "responsibility_pct", "workload_fte",
+            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+        ],
+        sec_inst_rows,
+    )
+    sec_inst_rows.clear()
+    copy_rows(
+        cur,
+        "sis_section_meetings",
+        [
+            "term_code", "crn", "meeting_seq", "building_code", "room_id",
+            "days_pattern", "start_time", "end_time", "weekly_contact_hours", "is_prime_time",
+            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+        ],
+        sec_meeting_rows,
+    )
+    sec_meeting_rows.clear()
+    gc.collect()
+
+    def _flush_student_batch() -> None:
+        counts["persons"] += copy_rows(
+            cur,
+            "sis_person_identity",
+            [
+                "person_id", "university_id", "ssn_hash", "legal_first_name", "legal_last_name",
+                "preferred_name", "birth_date", "is_hispanic_latino", "is_race_aian", "is_race_asian",
+                "is_race_black", "is_race_nhpi", "is_race_white", "sex_code", "citizenship_code",
+                "visa_type", "is_first_gen", "veteran_status_code", "has_ferpa_directory_opt_out",
+                "high_school_ceeb", "hs_gpa", "sat_composite", "act_composite",
+                "home_state_code", "home_county_fips", "home_postal_prefix", "origin_country_code",
+                "merged_into_person_id", "merged_at", "merged_by",
+                "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+            ],
+            person_rows,
+        )
+        counts["careers"] += copy_rows(
+            cur,
+            "sis_student_career",
+            [
+                "career_id", "person_id", "career_code", "career_seq", "student_campus_code",
+                "admit_term_code", "admit_type_code", "career_status_code", "completed_term_code",
+                "cum_gpa", "cum_earned_credits", "source_system_code", "source_user_id",
+                "created_at", "created_by", "updated_at", "updated_by",
+            ],
+            career_rows,
+        )
+        counts["term_records"] += copy_rows(
+            cur,
+            "sis_student_term_record",
+            [
+                "person_id", "career_id", "term_code", "student_campus_code", "student_type_code",
+                "enrollment_status_code", "term_withdrawn_at", "term_withdrawn_by",
+                "term_withdrawal_reason_code", "last_attendance_date", "residency_code",
+                "academic_standing_code", "enrollment_load_code", "attempted_credits",
+                "earned_credits", "term_gpa", "cum_gpa", "is_pell_eligible", "advisor_id",
+                "is_frozen", "frozen_at", "frozen_by",
+                "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+            ],
+            str_rows,
+        )
+        counts["stack"] += copy_rows(
+            cur,
+            "sis_student_program_plan_stack",
+            [
+                "stack_id", "person_id", "career_id", "term_code", "program_seq", "plan_seq",
+                "effdt", "effseq", "program_code", "plan_code", "subplan_code",
+                "program_campus_code", "program_status_code", "action_code", "action_reason_code",
+                "is_primary_for_career", "is_frozen", "frozen_at", "frozen_by",
+                "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+            ],
+            stack_rows,
+        )
+        counts["regs"] += copy_rows(
+            cur,
+            "sis_student_registrations",
+            [
+                "person_id", "career_id", "term_code", "crn", "reg_status_code", "reg_status_date",
+                "credit_hours_billed", "grade_mode_code", "midterm_grade", "final_grade", "grade_date",
+                "amended_grade", "amended_grade_at", "amended_grade_by", "amended_grade_reason_code",
+                "repeat_status_code", "enrolled_at", "dropped_at", "withdrawn_at", "last_attendance_date",
+                "is_frozen", "frozen_at", "frozen_by",
+                "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+            ],
+            reg_rows,
+        )
+        counts["aid"] += copy_rows(
+            cur,
+            "sis_financial_aid_awards",
+            [
+                "person_id", "aid_year", "fund_code", "sai_index", "cost_of_attendance",
+                "offered_amount", "accepted_amount", "disbursed_amount", "cancelled_amount",
+                "offer_date", "offered_at", "offered_by", "accepted_at", "accepted_by",
+                "disbursement_date", "disbursed_at", "disbursed_by", "cancelled_at", "cancelled_by",
+                "aid_status_code", "aid_adjustment_reason_code",
+                "is_frozen", "frozen_at", "frozen_by",
+                "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+            ],
+            aid_rows,
+        )
+        counts["apps"] += copy_rows(
+            cur,
+            "sis_admissions_applications",
+            [
+                "person_id", "admit_term_code", "app_seq", "admit_type_code",
+                "intended_campus_code", "intended_career_code", "intended_program_code",
+                "intended_plan_code", "decision_code",
+                "is_prospect", "prospected_at", "is_applied", "applied_at",
+                "is_complete", "completed_at", "is_admitted", "admitted_at",
+                "is_confirmed", "confirmed_at", "is_registered", "registered_at",
+                "is_matriculated", "matriculated_at", "test_score_quintile", "hs_gpa",
+                "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+            ],
+            app_rows,
+        )
+        counts["completions"] += copy_rows(
+            cur,
+            "sis_degree_completions",
+            [
+                "person_id", "career_id", "stack_id", "award_term_code", "degree_seq",
+                "award_campus_code", "program_code", "plan_code", "subplan_code",
+                "ipeds_major_num", "conferral_date", "honors_code", "is_primary_award",
+                "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+            ],
+            comp_rows,
+        )
+        copy_rows(
+            cur,
+            "sis_transfer_credits",
+            [
+                "person_id", "career_id", "applied_term_code", "credit_source_type_code",
+                "source_institution_ceeb", "source_course_code", "equivalent_course_id",
+                "credits_attempted", "credits_accepted", "transfer_grade", "is_applied_to_degree",
+                "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+            ],
+            trns_rows,
+        )
+        copy_rows(
+            cur,
+            "sis_registration_events",
+            [
+                "person_id", "term_code", "crn", "event_type", "prev_reg_status_code",
+                "new_reg_status_code", "credit_hours_billed",
+                "source_system_code", "actor_user_id", "db_user", "event_ts",
+            ],
+            reg_evt_rows,
+        )
+        copy_rows(
+            cur,
+            "sis_financial_aid_events",
+            [
+                "person_id", "aid_year", "fund_code", "event_type",
+                "prev_offered_amount", "new_offered_amount",
+                "prev_disbursed_amount", "new_disbursed_amount",
+                "prev_aid_status_code", "new_aid_status_code", "adjustment_reason_code",
+                "source_system_code", "actor_user_id", "db_user", "event_ts",
+            ],
+            aid_evt_rows,
+        )
+        copy_rows(
+            cur,
+            "sis_student_cohorts",
+            [
+                "person_id", "career_id", "cohort_code", "cohort_term_code", "end_term_code", "is_active",
+                "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+            ],
+            cohort_rows,
+        )
+        counts["holds"] += copy_rows(
+            cur,
+            "sis_student_holds",
+            [
+                "person_id", "term_code", "hold_type_code", "hold_category",
+                "blocks_registration", "blocks_transcript", "amount_owed_usd",
+                "placed_at", "released_at", "release_reason_code",
+                "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+            ],
+            hold_rows,
+        )
+        copy_rows(
+            cur,
+            "sis_advisor_assignments",
+            [
+                "person_id", "career_id", "term_code", "advisor_id", "advisor_role_code",
+                "effective_from_date", "effective_to_date", "is_primary",
+                "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+            ],
+            advisor_rows,
+        )
+        counts["tests"] += copy_rows(
+            cur,
+            "sis_student_test_scores",
+            [
+                "person_id", "test_type_code", "test_scale_version", "test_date", "composite_score",
+                "subscore_erw", "subscore_english", "subscore_math", "subscore_reading", "subscore_science",
+                "is_official", "is_considered_in_decision", "is_superscore_eligible",
+                "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+            ],
+            test_score_rows,
+        )
+        copy_rows(
+            cur,
+            "sis_student_prior_education",
+            [
+                "person_id", "institution_ceeb", "institution_name", "institution_type_code",
+                "institution_state_code", "graduation_date", "prior_gpa", "gpa_scale",
+                "is_weighted_gpa", "normalized_gpa_4pt", "class_rank", "class_size", "degree_earned_code",
+                "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+            ],
+            prior_ed_rows,
+        )
+        counts["housing"] += copy_rows(
+            cur,
+            "sis_housing_assignments",
+            [
+                "person_id", "career_id", "term_code", "hall_code", "room_occupancy_type",
+                "housing_status_code", "billed_housing_rate", "prorated_credit_usd",
+                "move_in_date", "move_out_date",
+                "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+            ],
+            housing_rows,
+        )
+        copy_rows(
+            cur,
+            "sis_meal_plan_assignments",
+            [
+                "person_id", "term_code", "meal_plan_code", "billed_meal_rate", "plan_status_code",
+                "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+            ],
+            meal_rows,
+        )
+        counts["charges"] += copy_rows(
+            cur,
+            "sis_student_charges",
+            [
+                "person_id", "career_id", "term_code", "fiscal_year", "charge_code",
+                "charge_status_code", "charge_date", "gross_amount", "waiver_amount",
+                "refund_amount", "net_billed_amount", "is_frozen",
+                "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+            ],
+            charge_rows,
+        )
+        copy_rows(
+            cur,
+            "sis_student_payments",
+            [
+                "person_id", "term_code", "payment_date", "payment_source_code",
+                "amount_usd", "is_third_party_sponsor", "is_bad_debt_writeoff",
+                "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+            ],
+            payment_rows,
+        )
+        copy_rows(
+            cur,
+            "adv_constituents",
+            [
+                "constituent_id", "person_id", "constituent_type_code", "first_degree_year",
+                "primary_college_code", "is_living", "is_degree_holder", "is_solicitable",
+                "lifetime_giving_usd", "wealth_rating_tier",
+                "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+            ],
+            adv_constit_rows,
+        )
+        copy_rows(
+            cur,
+            "adv_gifts_pledges",
+            [
+                "constituent_id", "fiscal_year", "gift_date", "gift_type_code",
+                "designation_purpose", "fund_restriction_type", "is_hard_credit",
+                "pledge_commitment_usd", "amount_usd",
+                "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+            ],
+            adv_gift_rows,
+        )
+        counts["outcomes"] += copy_rows(
+            cur,
+            "adv_alumni_outcomes",
+            [
+                "person_id", "career_id", "award_term_code", "survey_window_months",
+                "outcome_status_code", "is_in_field_employment", "employer_industry_naics",
+                "annual_starting_salary_usd", "continuing_ed_institution", "knowledge_rate_source",
+                "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
+            ],
+            adv_outcome_rows,
+        )
+        for lst in (
+            person_rows, career_rows, str_rows, stack_rows, reg_rows, aid_rows,
+            app_rows, comp_rows, trns_rows, reg_evt_rows, aid_evt_rows,
+            cohort_rows, hold_rows, advisor_rows, test_score_rows, prior_ed_rows,
+            housing_rows, meal_rows, charge_rows, payment_rows,
+            adv_constit_rows, adv_gift_rows, adv_outcome_rows,
+        ):
+            lst.clear()
+        gc.collect()
+
     career_id_seq = 1
     stack_id_seq = 1
     constit_id_seq = 1
@@ -1157,6 +1524,11 @@ def main() -> None:
                         datetime.combine(start_dt - timedelta(days=5), datetime.min.time(), tzinfo=UTC),
                     ))
 
+        if pid % 5_000 == 0:
+            _flush_student_batch()
+
+    _flush_student_batch()
+
     # Historical pre-2018 alumni baseline (shows higher historical donor participation vs recent cohorts)
     n_hist_alumni = 2_000 if is_full else 120
     for h_i in range(n_hist_alumni):
@@ -1208,300 +1580,7 @@ def main() -> None:
                 "FINANCE_GL", "gl_close", now_ts, "gl_close", now_ts, "gl_close",
             ))
 
-    copy_rows(
-        cur,
-        "sis_person_identity",
-        [
-            "person_id", "university_id", "ssn_hash", "legal_first_name", "legal_last_name",
-            "preferred_name", "birth_date", "is_hispanic_latino", "is_race_aian", "is_race_asian",
-            "is_race_black", "is_race_nhpi", "is_race_white", "sex_code", "citizenship_code",
-            "visa_type", "is_first_gen", "veteran_status_code", "has_ferpa_directory_opt_out",
-            "high_school_ceeb", "hs_gpa", "sat_composite", "act_composite",
-            "home_state_code", "home_county_fips", "home_postal_prefix", "origin_country_code",
-            "merged_into_person_id", "merged_at", "merged_by",
-            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
-        ],
-        person_rows,
-    )
-    copy_rows(
-        cur,
-        "sis_faculty_appointments",
-        [
-            "person_id", "term_code", "appointment_campus_code", "primary_dept_code",
-            "primary_college_code", "rank_code", "tenure_status_code", "highest_degree_code",
-            "fte_allocation", "contract_months", "ipeds_hr_category", "is_adjunct",
-            "secondary_dept_code", "secondary_college_code", "primary_dept_fte_pct",
-            "salary_base_annual", "salary_9mo_equated", "salary_band",
-            "source_system_code", "source_user_id",
-            "created_at", "created_by", "updated_at", "updated_by",
-        ],
-        fac_rows,
-    )
-    copy_rows(
-        cur,
-        "sis_course_catalog",
-        [
-            "course_id", "subject_code", "course_number", "effective_from_term", "effective_to_term",
-            "course_title", "college_code", "dept_code", "course_level_code", "cip_code_6",
-            "credit_hours_min", "credit_hours_max", "default_grade_mode_code", "course_status_code",
-            "is_gateway_course", "is_gen_ed", "gen_ed_domain_code", "is_developmental",
-            "is_repeatable_for_credit", "source_system_code", "source_user_id",
-            "created_at", "created_by", "updated_at", "updated_by",
-        ],
-        cat_rows,
-    )
-    copy_rows(
-        cur,
-        "sis_class_sections",
-        [
-            "term_code", "crn", "course_id", "section_number", "class_campus_code",
-            "instructional_method_code", "component_code", "is_primary_component",
-            "session_code", "session_start_date", "session_census_date", "session_end_date",
-            "combined_section_id", "is_combined_primary", "class_status_code",
-            "cancelled_at", "cancelled_by", "cancel_reason_code",
-            "max_enrollment", "waitlist_capacity", "instructor_id",
-            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
-        ],
-        sec_rows,
-    )
-    copy_rows(
-        cur,
-        "sis_student_career",
-        [
-            "career_id", "person_id", "career_code", "career_seq", "student_campus_code",
-            "admit_term_code", "admit_type_code", "career_status_code", "completed_term_code",
-            "cum_gpa", "cum_earned_credits", "source_system_code", "source_user_id",
-            "created_at", "created_by", "updated_at", "updated_by",
-        ],
-        career_rows,
-    )
-    copy_rows(
-        cur,
-        "sis_student_term_record",
-        [
-            "person_id", "career_id", "term_code", "student_campus_code", "student_type_code",
-            "enrollment_status_code", "term_withdrawn_at", "term_withdrawn_by",
-            "term_withdrawal_reason_code", "last_attendance_date", "residency_code",
-            "academic_standing_code", "enrollment_load_code", "attempted_credits",
-            "earned_credits", "term_gpa", "cum_gpa", "is_pell_eligible", "advisor_id",
-            "is_frozen", "frozen_at", "frozen_by",
-            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
-        ],
-        str_rows,
-    )
-    copy_rows(
-        cur,
-        "sis_student_program_plan_stack",
-        [
-            "stack_id", "person_id", "career_id", "term_code", "program_seq", "plan_seq",
-            "effdt", "effseq", "program_code", "plan_code", "subplan_code",
-            "program_campus_code", "program_status_code", "action_code", "action_reason_code",
-            "is_primary_for_career", "is_frozen", "frozen_at", "frozen_by",
-            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
-        ],
-        stack_rows,
-    )
-    copy_rows(
-        cur,
-        "sis_student_registrations",
-        [
-            "person_id", "career_id", "term_code", "crn", "reg_status_code", "reg_status_date",
-            "credit_hours_billed", "grade_mode_code", "midterm_grade", "final_grade", "grade_date",
-            "amended_grade", "amended_grade_at", "amended_grade_by", "amended_grade_reason_code",
-            "repeat_status_code", "enrolled_at", "dropped_at", "withdrawn_at", "last_attendance_date",
-            "is_frozen", "frozen_at", "frozen_by",
-            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
-        ],
-        reg_rows,
-    )
-    copy_rows(
-        cur,
-        "sis_financial_aid_awards",
-        [
-            "person_id", "aid_year", "fund_code", "sai_index", "cost_of_attendance",
-            "offered_amount", "accepted_amount", "disbursed_amount", "cancelled_amount",
-            "offer_date", "offered_at", "offered_by", "accepted_at", "accepted_by",
-            "disbursement_date", "disbursed_at", "disbursed_by", "cancelled_at", "cancelled_by",
-            "aid_status_code", "aid_adjustment_reason_code",
-            "is_frozen", "frozen_at", "frozen_by",
-            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
-        ],
-        aid_rows,
-    )
-    copy_rows(
-        cur,
-        "sis_admissions_applications",
-        [
-            "person_id", "admit_term_code", "app_seq", "admit_type_code",
-            "intended_campus_code", "intended_career_code", "intended_program_code",
-            "intended_plan_code", "decision_code",
-            "is_prospect", "prospected_at", "is_applied", "applied_at",
-            "is_complete", "completed_at", "is_admitted", "admitted_at",
-            "is_confirmed", "confirmed_at", "is_registered", "registered_at",
-            "is_matriculated", "matriculated_at", "test_score_quintile", "hs_gpa",
-            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
-        ],
-        app_rows,
-    )
-    copy_rows(
-        cur,
-        "sis_degree_completions",
-        [
-            "person_id", "career_id", "stack_id", "award_term_code", "degree_seq",
-            "award_campus_code", "program_code", "plan_code", "subplan_code",
-            "ipeds_major_num", "conferral_date", "honors_code", "is_primary_award",
-            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
-        ],
-        comp_rows,
-    )
-    copy_rows(
-        cur,
-        "sis_transfer_credits",
-        [
-            "person_id", "career_id", "applied_term_code", "credit_source_type_code",
-            "source_institution_ceeb", "source_course_code", "equivalent_course_id",
-            "credits_attempted", "credits_accepted", "transfer_grade", "is_applied_to_degree",
-            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
-        ],
-        trns_rows,
-    )
-    copy_rows(
-        cur,
-        "sis_registration_events",
-        [
-            "person_id", "term_code", "crn", "event_type", "prev_reg_status_code",
-            "new_reg_status_code", "credit_hours_billed",
-            "source_system_code", "actor_user_id", "db_user", "event_ts",
-        ],
-        reg_evt_rows,
-    )
-    copy_rows(
-        cur,
-        "sis_financial_aid_events",
-        [
-            "person_id", "aid_year", "fund_code", "event_type",
-            "prev_offered_amount", "new_offered_amount",
-            "prev_disbursed_amount", "new_disbursed_amount",
-            "prev_aid_status_code", "new_aid_status_code", "adjustment_reason_code",
-            "source_system_code", "actor_user_id", "db_user", "event_ts",
-        ],
-        aid_evt_rows,
-    )
-
-    copy_rows(
-        cur,
-        "sis_section_instructors",
-        [
-            "term_code", "crn", "person_id", "instructional_role_code",
-            "is_primary_instructor", "responsibility_pct", "workload_fte",
-            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
-        ],
-        sec_inst_rows,
-    )
-    copy_rows(
-        cur,
-        "sis_section_meetings",
-        [
-            "term_code", "crn", "meeting_seq", "building_code", "room_id",
-            "days_pattern", "start_time", "end_time", "weekly_contact_hours", "is_prime_time",
-            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
-        ],
-        sec_meeting_rows,
-    )
-    copy_rows(
-        cur,
-        "sis_student_cohorts",
-        [
-            "person_id", "career_id", "cohort_code", "cohort_term_code", "end_term_code", "is_active",
-            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
-        ],
-        cohort_rows,
-    )
-    copy_rows(
-        cur,
-        "sis_student_holds",
-        [
-            "person_id", "term_code", "hold_type_code", "hold_category",
-            "blocks_registration", "blocks_transcript", "amount_owed_usd",
-            "placed_at", "released_at", "release_reason_code",
-            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
-        ],
-        hold_rows,
-    )
-    copy_rows(
-        cur,
-        "sis_advisor_assignments",
-        [
-            "person_id", "career_id", "term_code", "advisor_id", "advisor_role_code",
-            "effective_from_date", "effective_to_date", "is_primary",
-            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
-        ],
-        advisor_rows,
-    )
-    copy_rows(
-        cur,
-        "sis_student_test_scores",
-        [
-            "person_id", "test_type_code", "test_scale_version", "test_date", "composite_score",
-            "subscore_erw", "subscore_english", "subscore_math", "subscore_reading", "subscore_science",
-            "is_official", "is_considered_in_decision", "is_superscore_eligible",
-            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
-        ],
-        test_score_rows,
-    )
-    copy_rows(
-        cur,
-        "sis_student_prior_education",
-        [
-            "person_id", "institution_ceeb", "institution_name", "institution_type_code",
-            "institution_state_code", "graduation_date", "prior_gpa", "gpa_scale",
-            "is_weighted_gpa", "normalized_gpa_4pt", "class_rank", "class_size", "degree_earned_code",
-            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
-        ],
-        prior_ed_rows,
-    )
-    copy_rows(
-        cur,
-        "sis_housing_assignments",
-        [
-            "person_id", "career_id", "term_code", "hall_code", "room_occupancy_type",
-            "housing_status_code", "billed_housing_rate", "prorated_credit_usd",
-            "move_in_date", "move_out_date",
-            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
-        ],
-        housing_rows,
-    )
-    copy_rows(
-        cur,
-        "sis_meal_plan_assignments",
-        [
-            "person_id", "term_code", "meal_plan_code", "billed_meal_rate", "plan_status_code",
-            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
-        ],
-        meal_rows,
-    )
-    copy_rows(
-        cur,
-        "sis_student_charges",
-        [
-            "person_id", "career_id", "term_code", "fiscal_year", "charge_code",
-            "charge_status_code", "charge_date", "gross_amount", "waiver_amount",
-            "refund_amount", "net_billed_amount", "is_frozen",
-            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
-        ],
-        charge_rows,
-    )
-    copy_rows(
-        cur,
-        "sis_student_payments",
-        [
-            "person_id", "term_code", "payment_date", "payment_source_code",
-            "amount_usd", "is_third_party_sponsor", "is_bad_debt_writeoff",
-            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
-        ],
-        payment_rows,
-    )
-    copy_rows(
+    counts["gl"] += copy_rows(
         cur,
         "gl_finance_transactions",
         [
@@ -1533,17 +1612,6 @@ def main() -> None:
         ],
         adv_gift_rows,
     )
-    copy_rows(
-        cur,
-        "adv_alumni_outcomes",
-        [
-            "person_id", "career_id", "award_term_code", "survey_window_months",
-            "outcome_status_code", "is_in_field_employment", "employer_industry_naics",
-            "annual_starting_salary_usd", "continuing_ed_institution", "knowledge_rate_source",
-            "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
-        ],
-        adv_outcome_rows,
-    )
 
     cur.execute(
         "SELECT setval(pg_get_serial_sequence('adv_constituents', 'constituent_id'), "
@@ -1555,11 +1623,11 @@ def main() -> None:
     write_synthetic_marker(data_dir, args.scale, args.seed)
     print(
         f"Seeded --scale {args.scale} (seed={args.seed}): "
-        f"persons={len(person_rows)}, apps={len(app_rows)}, careers={len(career_rows)}, "
-        f"term_records={len(str_rows)}, stack={len(stack_rows)}, "
-        f"regs={len(reg_rows)}, aid={len(aid_rows)}, completions={len(comp_rows)}, "
-        f"charges={len(charge_rows)}, holds={len(hold_rows)}, tests={len(test_score_rows)}, "
-        f"housing={len(housing_rows)}, gl={len(gl_rows)}, outcomes={len(adv_outcome_rows)}"
+        f"persons={counts['persons']}, apps={counts['apps']}, careers={counts['careers']}, "
+        f"term_records={counts['term_records']}, stack={counts['stack']}, "
+        f"regs={counts['regs']}, aid={counts['aid']}, completions={counts['completions']}, "
+        f"charges={counts['charges']}, holds={counts['holds']}, tests={counts['tests']}, "
+        f"housing={counts['housing']}, gl={counts['gl']}, outcomes={counts['outcomes']}"
     )
 
 
