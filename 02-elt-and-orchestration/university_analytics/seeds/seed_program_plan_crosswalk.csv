@@ -44,7 +44,7 @@ MED-EDU,MED_LDR,,*,20183,,Master of Education,Educational Leadership (MEd),MAJ,,
 MA-ARTS,PSYC_MA,,*,20183,,Master of Arts,Clinical Psychology (MA),MAJ,,MA,7,ARTS,PSY,42.2801,Clinical Psychology,2020,false,false,ST-422801,2003,,19-3033,ACTV
 PHD-ENG,CSCI_PHD,,*,20183,,Doctor of Philosophy,Computer Science (PhD),MAJ,,PHD,17,ENG,CS,11.0701,Computer Science,2020,true,true,ST-110799,0701,,15-1221,ACTV
 PHD-ARTS,BIOL_PHD,,*,20183,,Doctor of Philosophy,Biological Sciences (PhD),MAJ,,PHD,17,ARTS,BIO,26.0101,Biology/Biological Sciences General,2020,true,true,ST-260199,0401,,19-1029,ACTV
-DNP-HLTH,DNP,,*,20193,,Doctor of Nursing Practice,Nursing Practice (DNP),MAJ,,DNP,18,HLTH,NUR,51.3818,Nursing Practice,2020,false,true,ST-513818,1203,CCNE,29-1171,ACTV
+DNP-HLTH,DNP,,*,20183,,Doctor of Nursing Practice,Nursing Practice (DNP),MAJ,,DNP,18,HLTH,NUR,51.3818,Nursing Practice,2020,false,true,ST-513818,1203,CCNE,29-1171,ACTV
 JD-LAW,LAW_JD,,*,20183,,Juris Doctor,Law (JD),MAJ,,JD,18,LAW,LAW,22.0101,Law,2020,false,false,ST-220101,1401,ABA,23-1011,ACTV
 PB-CERT,DATA-PB,,*,20183,,Post-Baccalaureate Certificate,Applied Data Analytics (Post-Bacc),CERT,,CERT,6,ENG,CS,30.7001,Data Science General,2020,true,true,ST-307002,,,15-2051,ACTV
 PB-CERT,CYBR-PB,,CAMP_ONL,20213,,Post-Baccalaureate Certificate,Cybersecurity Foundations (Post-Bacc),CERT,,CERT,6,ENG,CS,11.1003,Computer and Information Systems Security,2020,true,true,ST-111004,,,15-1212,ACTV

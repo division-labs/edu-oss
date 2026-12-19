@@ -177,3 +177,40 @@ def test_pgbouncer_multi_user_rbac_when_available() -> None:
             assert {row[0] for row in cur.fetchall() if row[0] is not None} == {"ENG"}
     finally:
         dean_conn.close()
+
+
+def test_full_scale_program_crosswalk_and_regional_room_capacity() -> None:
+    import csv
+    import runpy
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[2]
+    loader = runpy.run_path(str(repo_root / "01-oltp-olap-and-dba/scripts/load_synthetic_sis.py"))
+    first_term = loader["TERMS_FULL"][0][0]
+    all_progs = {(p[0], p[1]) for p in (*loader["UG_PROGRAMS"], *loader["GR_PROGRAMS"], *loader["PB_PROGRAMS"])}
+
+    seed_path = repo_root / "02-elt-and-orchestration/university_analytics/seeds/seed_program_plan_crosswalk.csv"
+    with seed_path.open(encoding="utf-8") as fh:
+        rows = list(csv.DictReader(fh))
+    covered = {
+        (r["program_code"], r["plan_code"])
+        for r in rows
+        if r["campus_code"] == "*" and r["effective_from_term"] <= first_term and not r["effective_to_term"]
+    }
+    covered_from_start = {
+        (r["program_code"], r["plan_code"])
+        for r in rows
+        if r["campus_code"] == "*" and r["effective_from_term"] <= first_term
+    }
+    assert all_progs.issubset(covered | covered_from_start), (
+        f"Missing full-scale initial term ({first_term}) crosswalk coverage: {all_progs - (covered | covered_from_start)}"
+    )
+
+    bldg_campus = {b[0]: b[1] for b in loader["BUILDINGS"]}
+    rooms_per_campus: dict[str, int] = {}
+    for room in loader["ROOMS"]:
+        camp = bldg_campus[room[1]]
+        rooms_per_campus[camp] = rooms_per_campus.get(camp, 0) + 1
+        assert room[4] > 0, f"Room {room[0]} must have positive seat_capacity"
+    for camp in ("CAMP_01", "CAMP_02", "CAMP_03"):
+        assert rooms_per_campus.get(camp, 0) >= 4, f"{camp} needs >=4 rooms to stay under 168h/wk at --scale full"
