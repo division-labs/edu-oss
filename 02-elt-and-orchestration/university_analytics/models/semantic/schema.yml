@@ -117,14 +117,26 @@ models:
         description: "Institutional planning cycle code."
       - name: term_phase_code
         description: "Operational calendar phase."
+      - name: term_pct_elapsed
+        description: "Percentage of term duration elapsed (0.00..100.00)."
       - name: days_from_census
         description: "Signed days relative to census_date."
+      - name: is_add_drop_window
+        description: "True through the term add/drop deadline."
+      - name: tuition_refund_tier
+        description: "Bursar tuition refund schedule tier derived dynamically from FIN_TUITION_REFUND_* seed rules."
       - name: is_census_day
         description: "Boolean census milestone indicator."
       - name: is_midterm_day
         description: "Boolean midterm milestone indicator."
+      - name: is_withdrawal_deadline
+        description: "True on the seed-configured course withdrawal deadline (ACAD_WITHDRAWAL_WINDOW end_date)."
+      - name: is_r2t4_60pct_day
+        description: "True on the Federal Title IV 60% earned-aid milestone (34 CFR § 668.22)."
       - name: is_eot_day
         description: "Boolean EOT milestone indicator."
+      - name: is_summer_fy_crossover
+        description: "True for Summer terms spanning two institutional fiscal years."
       - name: is_leap_year
         description: "Boolean Gregorian leap-year indicator."
       - name: is_weekend

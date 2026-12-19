@@ -25,6 +25,14 @@ models:
         description: "Common Data Set Section C1 count of first-time, degree-seeking applicants offered admission."
       - name: cds_c1_enrolled
         description: "Common Data Set Section C1 count of admitted applicants who matriculated."
+      - name: summer_melt_count
+        description: "Confirmed FTFT applicants who did not matriculate by census."
+      - name: summer_melt_rate_pct
+        description: "Percentage of confirmed FTFT applicants who melted before census."
+      - name: term_census_date
+        description: "Official UG 10th-day census date from dim_institutional_calendar."
+      - name: mean_admit_to_census_days
+        description: "Mean elapsed days from admission offer to official census date."
       - name: admit_rate_pct
         description: "CDS Section C admissions selectivity percentage: (cds_c1_admitted / cds_c1_applicants) * 100."
       - name: yield_rate_pct

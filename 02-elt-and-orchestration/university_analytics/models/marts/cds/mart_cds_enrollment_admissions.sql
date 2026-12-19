@@ -19,14 +19,36 @@ with census_b as (
     group by 1
 ),
 
+term_census as (
+    select
+        term_code as reporting_term_code,
+        min(calendar_date) as term_census_date
+    from {{ ref('dim_institutional_calendar') }}
+    where career_code = 'UG' and is_census_day is TRUE and term_code is not NULL
+    group by 1
+),
+
 admissions_c as (
     select
-        admit_term_code as reporting_term_code,
-        count(distinct case when is_applied is TRUE then person_id end) as total_applicants,
-        count(distinct case when is_admitted is TRUE then person_id end) as total_admitted,
-        count(distinct case when is_matriculated is TRUE then person_id end) as total_enrolled_ftft
-    from {{ ref('stg_sis__admissions') }}
-    where admit_type_code = 'FTFT'
+        a.admit_term_code as reporting_term_code,
+        count(distinct case when a.is_applied is TRUE then a.person_id end) as total_applicants,
+        count(distinct case when a.is_admitted is TRUE then a.person_id end) as total_admitted,
+        count(distinct case when a.is_confirmed is TRUE then a.person_id end) as total_confirmed,
+        count(distinct case when a.is_matriculated is TRUE then a.person_id end) as total_enrolled_ftft,
+        count(distinct case when a.is_melted is TRUE then a.person_id end) as summer_melt_count,
+        round(
+            avg(
+                case
+                    when a.admitted_at is not NULL and tc.term_census_date is not NULL
+                        then tc.term_census_date - cast(a.admitted_at as DATE)
+                end
+            ),
+            1
+        ) as mean_admit_to_census_days
+    from {{ ref('stg_sis__admissions') }} as a
+    left join term_census as tc
+        on a.admit_term_code = tc.reporting_term_code
+    where a.admit_type_code = 'FTFT'
     group by 1
 ),
 
@@ -98,6 +120,13 @@ select
     coalesce(c.total_applicants, 0) as cds_c1_applicants,
     coalesce(c.total_admitted, 0) as cds_c1_admitted,
     coalesce(c.total_enrolled_ftft, 0) as cds_c1_enrolled,
+    coalesce(c.summer_melt_count, 0) as summer_melt_count,
+    case
+        when coalesce(c.total_confirmed, 0) > 0
+            then round(100.0 * coalesce(c.summer_melt_count, 0) / c.total_confirmed, 2)
+    end as summer_melt_rate_pct,
+    tc.term_census_date,
+    c.mean_admit_to_census_days,
     round(fs.cds_sat_25th, 0) as cds_sat_25th,
     round(fs.cds_sat_50th, 0) as cds_sat_50th,
     round(fs.cds_sat_75th, 0) as cds_sat_75th,
@@ -132,6 +161,8 @@ select
 from census_b as b
 left join admissions_c as c
     on b.reporting_term_code = c.reporting_term_code
+left join term_census as tc
+    on b.reporting_term_code = tc.reporting_term_code
 left join ftft_scores_f1 as fs
     on b.reporting_term_code = fs.reporting_term_code
 left join ug_housing as uh

@@ -1,5 +1,5 @@
 {% macro eduoss_fiscal_year(date_expr) -%}
-    {%- set fy_start = var('fiscal_year_start_month', 7) -%}
+    {%- set fy_start = (var('fiscal_year_start_month', env_var('EDUOSS_FISCAL_YEAR_START_MONTH', '7')) | int) -%}
     {%- if fy_start == 1 -%}
         cast(extract(year from {{ date_expr }}) as SMALLINT)
     {%- else -%}
@@ -16,7 +16,7 @@
 {%- endmacro %}
 
 {% macro eduoss_fiscal_quarter(date_expr) -%}
-    {%- set fy_start = var('fiscal_year_start_month', 7) -%}
+    {%- set fy_start = (var('fiscal_year_start_month', env_var('EDUOSS_FISCAL_YEAR_START_MONTH', '7')) | int) -%}
     cast(floor(((cast(extract(month from {{ date_expr }}) as INTEGER) - {{ fy_start }} + 12) % 12) / 3.0) + 1 as SMALLINT)
 {%- endmacro %}
 
@@ -40,11 +40,11 @@
 {%- endmacro %}
 
 {% macro eduoss_calendar_system() -%}
-    cast('{{ var("calendar_system", "SEMESTER") | upper }}' as VARCHAR)
+    cast('{{ (var("calendar_system", env_var("EDUOSS_CALENDAR_SYSTEM", "SEMESTER")) | upper) }}' as VARCHAR)
 {%- endmacro %}
 
 {% macro eduoss_term_season_name(term_code_expr, term_season_code_expr, start_date_expr) -%}
-    {%- set cal_sys = var('calendar_system', 'SEMESTER') | upper -%}
+    {%- set cal_sys = (var('calendar_system', env_var('EDUOSS_CALENDAR_SYSTEM', 'SEMESTER')) | upper) -%}
     case
         when upper(coalesce({{ term_season_code_expr }}, '')) in ('FA', 'FALL', 'AU', 'AUTUMN') then 'FALL'
         when upper(coalesce({{ term_season_code_expr }}, '')) in ('WI', 'WIN', 'WINTER', 'W') then 'WINTER'

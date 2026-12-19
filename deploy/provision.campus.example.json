@@ -3,6 +3,8 @@
   "schema_version": "1.0",
   "mode": "sandbox",
   "source_mode": "campus",
+  "calendar_system": "SEMESTER",
+  "fiscal_year_start_month": 7,
   "domain": "ir-sandbox.university.edu",
   "tls_mode": "ir-ops@university.edu",
   "ingress_mode": "caddy_acme",

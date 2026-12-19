@@ -23,11 +23,16 @@ with academic_rows as (
         fiscal_quarter_label,
         planning_cycle_code,
         term_day_number,
+        term_total_days,
+        term_pct_elapsed,
         days_from_census,
         term_phase_code,
+        is_add_drop_window,
         is_census_day,
         is_midterm_day,
+        is_r2t4_60pct_day,
         is_eot_day,
+        is_summer_fy_crossover,
         is_leap_year,
         is_weekend,
         is_holiday_or_break,
@@ -79,11 +84,16 @@ future_rows as (
         {{ eduoss_fiscal_quarter_label('fd.calendar_date') }} as fiscal_quarter_label,
         {{ eduoss_planning_cycle_code('fd.calendar_date') }} as planning_cycle_code,
         cast(null as INTEGER) as term_day_number,
+        cast(null as INTEGER) as term_total_days,
+        cast(null as DECIMAL(5, 2)) as term_pct_elapsed,
         cast(null as INTEGER) as days_from_census,
         'PLANNED_HORIZON' as term_phase_code,
+        false as is_add_drop_window,
         false as is_census_day,
         false as is_midterm_day,
+        false as is_r2t4_60pct_day,
         false as is_eot_day,
+        false as is_summer_fy_crossover,
         {{ eduoss_is_leap_year('fd.calendar_date') }} as is_leap_year,
         coalesce(extract(isodow from fd.calendar_date) in (6, 7), false) as is_weekend,
         false as is_holiday_or_break,
@@ -105,9 +115,11 @@ events as (
 joined as (
     select
         s.*,
+        e.event_id,
         e.event_category,
         e.event_name,
         e.instrument_code,
+        e.end_date as event_end_date,
         case
             when e.event_id is not null and s.calendar_date between e.start_date and e.end_date then 'ACTIVE'
             when e.event_id is not null and e.cooldown_end_date is not null and s.calendar_date > e.end_date and s.calendar_date <= e.cooldown_end_date then 'COOLDOWN'
@@ -148,13 +160,24 @@ select
     fiscal_quarter_label,
     planning_cycle_code,
     term_day_number,
+    term_total_days,
+    term_pct_elapsed,
     days_from_census,
     term_phase_code,
+    is_add_drop_window,
     is_census_day,
     is_midterm_day,
+    is_r2t4_60pct_day,
     is_eot_day,
+    is_summer_fy_crossover,
     is_leap_year,
     is_weekend,
+    case
+        when max(case when match_type = 'ACTIVE' and event_id like 'FIN_TUITION_REFUND_%' then try_cast(replace(event_id, 'FIN_TUITION_REFUND_', '') as INTEGER) end) is not null
+            then cast(max(case when match_type = 'ACTIVE' and event_id like 'FIN_TUITION_REFUND_%' then try_cast(replace(event_id, 'FIN_TUITION_REFUND_', '') as INTEGER) end) as VARCHAR) || '_PCT'
+        when term_phase_code in ('ADD_DROP', 'IN_TERM') then '0_PCT'
+    end as tuition_refund_tier,
+    coalesce(bool_or(match_type = 'ACTIVE' and event_id = 'ACAD_WITHDRAWAL_WINDOW' and calendar_date = event_end_date), false) as is_withdrawal_deadline,
     coalesce(
         term_phase_code in ('ADD_DROP', 'IN_TERM')
         and is_weekend is false
@@ -208,11 +231,16 @@ group by
     fiscal_quarter_label,
     planning_cycle_code,
     term_day_number,
+    term_total_days,
+    term_pct_elapsed,
     days_from_census,
     term_phase_code,
+    is_add_drop_window,
     is_census_day,
     is_midterm_day,
+    is_r2t4_60pct_day,
     is_eot_day,
+    is_summer_fy_crossover,
     is_leap_year,
     is_weekend,
     is_instructional_day
