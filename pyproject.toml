@@ -1,7 +1,7 @@
 [project]
 name = "eduoss-higher-ed-blueprint"
 version = "0.1.0"
-description = "28-Week Higher-Education Data Platform Blueprint (University in a Box)"
+description = "Open-Source Higher-Education Data, Governance & Analytics Reference Platform"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []

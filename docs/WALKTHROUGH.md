@@ -248,8 +248,12 @@ docker compose -f 03-data-governance/openmetadata/docker-compose.yml --profile g
 ![OpenMetadata Dashboard Lineage](screenshots/openmetadata-ui.png)
 
 Sign in with **`admin@open-metadata.org` / `admin`** (or inspect the provisioned campus accounts: `ir_analyst` [`DataSteward`], `provost_user` / `dean_eng_user` [`DataConsumer`]):
-1. **End-to-End Lineage:** Search **`edu-oss Institutional Analytics (Certified)`** → click **Lineage** to trace `eduoss_sis_oltp` (Postgres tables/views) + `raw_external` (Slate/Canvas/NSC Bronze feeds) → `eduoss_university_analytics` (dbt Medallion models/snapshots with `catalog.json` DuckDB column types) → `eduoss_superset` (charts & table→dashboard edges).
-2. **Data Quality (`dbt` Tests):** Open any Gold table (e.g., `mart_census_control_totals`, `mart_ipeds_retention`) → **Data Quality** tab to inspect live synced dbt pass/fail status across all tested Gold tables.
+1. **End-to-End & Column-Level Lineage:** Search **`edu-oss Institutional Analytics (Certified)`** → click **Lineage** to trace `eduoss_sis_oltp` (Postgres tables/views) + `raw_external` (Slate/Canvas/NSC Bronze feeds) → `eduoss_university_analytics` (dbt Medallion models/snapshots with `catalog.json` DuckDB column types and column-level edges) → `eduoss_superset` (charts & table→dashboard edges), as well as **`gateway_dfw_risk_xgboost`** under **Explore → ML Models** (`eduoss_mlflow` table↔`mlModel` lineage when `--profile ml` is active).
+2. **Schema, Sample Data (`L1`/`L2` Only), Profiler, Queries & Custom Properties:** Open any Gold table (e.g., `mart_census_control_totals`, `mart_ipeds_retention`) to inspect:
+   - **Schema:** Column descriptions, linked **Glossary Terms**, and column-level `FERPA` / `Sensitivity` classification tags.
+   - **Sample Data:** Live preview rows populated strictly for `L1_Public` and `L2_Internal` tables (`L3`/`L4` tables remain excluded).
+   - **Profiler & Data Quality:** Column-level profiler distributions, native `testDefinitions`, and synced dbt pass/fail status across tested Gold tables.
+   - **Queries, Retention Period & Custom Properties:** Governed SQL queries, institutional retention metadata, and custom governance attributes (`snapshot_grain`, `domain_owner`).
 3. **Domains, Data Products & Canonical Ownership (`owners` + `reviewers`):** Click **Govern → Domains** (`Student_Records`, `Curriculum_and_Classes`, `Financial_Aid`, `Institutional_Reporting`) and **Settings → Teams** (`University_Registrar`, `Financial_Aid_Director`, `IR_Director`, `Provost_Academic_Affairs`, `CFO_Budget`, `CISO_Security`). Domain Steward teams populate native OpenMetadata `owners` across domains, data products, glossaries, services, databases, schemas, tables, queries, charts, dashboards, and APIs, while `ir_analyst` serves as glossary `reviewers`.
 4. **Dual-Axis Classification (`Sensitivity` `L1`–`L4` & Orthogonal `FERPA` `T1`–`T4`):** Click **Govern → Classification** to inspect mutually exclusive statute-agnostic `Sensitivity` (`L1_Public`, `L2_Internal`, `L3_Confidential`, `L4_Restricted` — governing encryption, RBAC/RLS, and BI/AI eligibility) alongside orthogonal statutory `FERPA` (`T1_Non_FERPA`, `T2_Deidentified_Suppressed`, `T3_Directory_Info`, `T4_FERPA_Record` — governing 34 CFR Part 99 rules, column-level `T3_Directory_Info` on `sis_person_identity`/`stg_sis__students`, & `has_ferpa_directory_opt_out` escalation) from [`ferpa_classification_tags.yaml`](../03-data-governance/glossary/ferpa_classification_tags.yaml) & [`Data-Governance-Charter-and-FERPA-Policy.md`](../03-data-governance/Data-Governance-Charter-and-FERPA-Policy.md).
 5. **External API Catalog:** Click **Explore → APIs** to inspect `canvas_lms_api`, `slate_crm_api`, `nsc_studenttracker_api`, and `powerfaids_batch_api`.
@@ -284,26 +288,28 @@ docker exec -u 0 eduoss-superset pip install --no-cache-dir duckdb-engine
 
 ![Apache Superset edu-oss Institutional Analytics (Certified)](screenshots/superset-dashboard.png)
 
-Open **Dashboards → `edu-oss Institutional Analytics (Certified)`** (`/superset/dashboard/eduoss-executive-command-center/`). Use the left **Term Code** and **Student Campus** native cross-filters across all 5 tabs:
-1. **Tab 1 — `Enrollment & Census` (6 charts):**
+Open **Dashboards → `edu-oss Institutional Analytics (Certified)`** (`/superset/dashboard/eduoss-executive-command-center/`). Use the left **Term Code** and **Student Campus** native cross-filters across all certified tabs:
+1. **Tab 1 — `Enrollment & Census`:**
    - KPI Big Numbers: *Latest Fall Census Headcount*, *Latest Fall Instructional SCH*, *Latest Fall Gross Tuition*
    - Stacked Bars: *Unduplicated Census Headcount by Student Campus* (`headcount_by_student_campus`) vs. *Instructional SCH by Class Campus* (`sch_by_class_campus`)
    - WCAG Summary Table: *Census Control Totals Summary*
-2. **Tab 2 — `Retention & Equity Gaps` (2 charts):**
+2. **Tab 2 — `Retention & Equity Gaps`:**
    - Grouped Bar: *Fall-to-Fall FTFT Retention by College & Pell*
    - WCAG Summary Table: *Disaggregated Retention & FERPA Suppression Detail* (`cohort_n_suppressed`, `suppression_status` masking `n < 10`)
 
    ![Superset Retention and Equity Gaps Tab](screenshots/superset-retention-tab.png)
 
-3. **Tab 3 — `Course Bottlenecks & DFW` (2 charts):**
+3. **Tab 3 — `Course Bottlenecks & DFW`:**
    - Horizontal Bar: *Gateway & Developmental DFW Rate (%) by Subject*
    - WCAG Summary Table: *Course-Level Gateway Bottleneck Detail*
-4. **Tab 4 — `Net Tuition & Aid` (2 charts):**
+4. **Tab 4 — `Net Tuition & Aid`:**
    - Stacked Bar: *Net Tuition Revenue & Unfunded Discount by Academic Year*
    - Donut Chart: *Gross Tuition Share by Student Campus*
-5. **Tab 5 — `Admissions & 6-Yr Grad` (2 charts):**
+5. **Tab 5 — `Admissions & 6-Yr Grad`:**
    - Bar Chart: *CDS Section C — FTFT Admissions Funnel by Term* (`Prospect → Apply → Admit → Confirm → Matriculate`)
    - Bar Chart: *IPEDS 150% 6-Year Graduation Rate (%) by Pell & FT/PT*
+6. **Tab 6 — `Integrated Planning, Quarterly Finance & R2T4`:**
+   - NACUBO/IPEDS ending-year fiscal quarter alignment (`mart_ipeds_finance_quarterly`) and `34 CFR § 668.22` 60% R2T4 statutory withdrawal cliff tracking alongside Gateway DFW ML risk (`mart_ml_gateway_dfw_risk`).
 
 ### 5.3 Run All 5 SQL Lab Saved Queries & Verify BI Row-Level Security
 
