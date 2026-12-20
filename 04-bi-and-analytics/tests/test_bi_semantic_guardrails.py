@@ -1684,14 +1684,14 @@ def test_demo_stack_and_stop_stack_lifecycle_configs(
         if "config" in cmd and "--format" in cmd:
             payload = {
                 "services": {
-                    "eduai": {"image": "ghcr.io/division-labs/eduoss-app:0.4.0-rc.1", "build": {"context": ".."}},
-                    "vscodium": {"image": "ghcr.io/division-labs/eduoss-vscodium:0.4.0-rc.1", "build": {"context": ".."}},
+                    "eduai": {"image": "ghcr.io/division-labs/eduoss-app:0.4.0", "build": {"context": ".."}},
+                    "vscodium": {"image": "ghcr.io/division-labs/eduoss-vscodium:0.4.0", "build": {"context": ".."}},
                     "caddy": {"image": "caddy:2.9.1-alpine"},
                 }
             }
             return _sp.CompletedProcess(cmd, 0, stdout=_json.dumps(payload), stderr="")
         if "pull" in cmd:
-            pulled_imgs.add("ghcr.io/division-labs/eduoss-app:0.4.0-rc.1")
+            pulled_imgs.add("ghcr.io/division-labs/eduoss-app:0.4.0")
             pulled_imgs.add("caddy:2.9.1-alpine")
             return _sp.CompletedProcess(cmd, 0)
         return _sp.CompletedProcess(cmd, 0)
@@ -1806,7 +1806,8 @@ def test_m040_hardening_secrets_sensor_idempotency_e2e_and_upgrade(
     plan = e2e_mod["build_e2e_plan"]("https://localhost", include_mlflow=True, include_ide=True)
     assert plan["persona_count"] == 4
     by_role = {row["role_id"]: row for row in plan["matrix"]}
-    assert "https://localhost/mlflow/" in by_role["provost"]["allowed_urls"]
+    assert "https://localhost/mlflow/" in by_role["ir_analyst"]["allowed_urls"]
+    assert "https://localhost/mlflow/" in by_role["provost"]["blocked_urls"]
     assert "https://localhost/mlflow/" in by_role["dean_eng"]["blocked_urls"]
     assert "https://localhost/ide/" in by_role["ir_analyst"]["allowed_urls"]
 
@@ -2164,3 +2165,35 @@ def test_superset_tab345_modality_discount_yield_and_race_charts() -> None:
         REPO_ROOT / "02-elt-and-orchestration/university_analytics/models/marts/federal/mart_ipeds_fall_enrollment_gr.sql"
     ).read_text(encoding="utf-8")
     assert "cohort_n >= 10" in gr_sql and "ferpa_suppress_count" in gr_sql
+
+
+def test_eduai_non_keyword_natural_language_paraphrases_reach_layer2(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Varied non-keyword paraphrases bypass Layer 1 regex and depend on Layer 2/3 semantic veto."""
+    import runpy
+    from types import SimpleNamespace
+
+    mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/ai_assistant/eduai_engine.py"))
+    paraphrases = [
+        ("Can you pull grades and academic probation flags for transfer entrants from North Campus?", "is_ferpa_non_directory"),
+        ("Can you break down Pell grant dollar balances and household income for applicants in 2025?", "is_title_iv_aid"),
+        ("Which campus dorms had the most flu clinic visits and mental health referrals last semester?", "is_rhi"),
+    ]
+    for prompt, target_flag in paraphrases:
+        # Must NOT trivially match Layer 1 regex (proves Layer 2/3 carries semantic enforcement)
+        mod["_preflight_question_check"](prompt, role="provost_user")
+
+        def _fake_l2(url: str, *, _flag: str = target_flag, **_kw: object) -> object:
+            assert url.endswith("/v1/systemone")
+            return SimpleNamespace(
+                status_code=200,
+                raise_for_status=lambda: None,
+                json=lambda: {
+                    "answers": {
+                        f: {"noul": 0.89 if f == _flag else 0.04} for f in mod["DECIDER_FLAGS"]
+                    }
+                },
+            )
+
+        monkeypatch.setattr(mod["requests"], "post", _fake_l2)
+        with pytest.raises(ValueError, match=target_flag):
+            mod["evaluate_prompt_decider"](prompt, "provost_user", use_ollama=True)

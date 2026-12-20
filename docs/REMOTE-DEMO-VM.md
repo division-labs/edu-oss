@@ -1,9 +1,9 @@
-# Remote Demo & Pilot Box Deployment Guide (`v0.3.0`)
+# Remote Demo & Pilot Box Deployment Guide (`v0.4.0`)
 
 > **Audience:** Institutional Research Teams, Campus IT Evaluators, and Pilot Administrators  
 > **Companion Documents:** [`README.md`](../README.md) · [`docs/MIGRATION-V0.2.md`](./MIGRATION-V0.2.md) · [`deploy/cloud-init.yaml`](../deploy/cloud-init.yaml)
 
-Deploy a turnkey, zero-trust **`edu-oss` Remote Demo & Pilot Box** on any Ubuntu 24.04 cloud or on-premises VM in minutes using pre-built multi-arch GHCR images, embedded **Dex** OIDC (`--profile demo-auth`), the **EduOSS Platform Portal** (`/`), and automated firewall/TLS provisioning.
+Deploy a turnkey, zero-trust **`edu-oss` Remote Demo & Pilot Box** on any Ubuntu 24.04 cloud or on-premises VM in minutes using pre-built multi-arch GHCR images, embedded **Dex** OIDC (`--profile demo-auth`), the **EduOSS Platform Portal** (`/`), optional **`--profile ml`** (`MLflow` + `XGBoost` in VSCodium), declarative [`eduoss.provision.json`](../deploy/provision.demo-32gb.json), and automated firewall/TLS provisioning.
 
 ---
 
@@ -42,7 +42,7 @@ For zero public exposure on campus or home-lab evaluations:
 
 ### Optional: Wildcard Subdomain Routing
 
-To expose `superset.<domain>`, `eduai.<domain>`, `helpdesk.<domain>`, `governance.<domain>`, `cookbook.<domain>`, `dagster.<domain>`, `sql.<domain>`, `dba.<domain>`, and `ide.<domain>` instead of `/superset/`, `/eduai/`, etc.:
+To expose `superset.<domain>`, `eduai.<domain>`, `helpdesk.<domain>`, `governance.<domain>`, `cookbook.<domain>`, `dagster.<domain>`, `sql.<domain>`, `dba.<domain>`, `ide.<domain>`, and `mlflow.<domain>` instead of `/superset/`, `/eduai/`, etc.:
 
 1. Set `OAUTH2_PROXY_COOKIE_DOMAINS=.<domain>` and `OAUTH2_PROXY_WHITELIST_DOMAINS=.<domain>` in `.env`.
 2. Mount [`deploy/Caddyfile.subdomains`](../deploy/Caddyfile.subdomains) in place of `./Caddyfile` in `deploy/docker-compose.prod.yml`.

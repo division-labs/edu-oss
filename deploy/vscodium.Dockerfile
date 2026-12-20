@@ -49,7 +49,7 @@ RUN printf '#!/bin/sh\nset -e\nmkdir -p /home/eduoss/.vscodium-server/data/Machi
 COPY --from=ghcr.io/astral-sh/uv:0.6.14 /uv /uvx /usr/local/bin/
 
 COPY pyproject.toml uv.lock /tmp/eduoss-deps/
-RUN uv venv /opt/eduoss-venv --python 3.12 \
+RUN uv venv /opt/eduoss-venv --python 3.12 --seed \
     && uv export --directory /tmp/eduoss-deps --frozen --no-dev --extra phase1 --extra phase2 --extra phase5 --extra phase6 --extra ml --no-emit-project -o /tmp/requirements.txt \
     && uv pip install --python /opt/eduoss-venv/bin/python --no-cache -r /tmp/requirements.txt \
     && uv pip install --python /opt/eduoss-venv/bin/python --no-cache ruff sqlfluff \

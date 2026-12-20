@@ -125,3 +125,26 @@ def test_survey_calendar_guard_detects_cooldown_and_break_conflicts(tmp_path: Pa
 
     with pytest.raises(ValueError, match="cooldown_window_days >= 30"):
         check_fn("BAD_SURVEY", "2026-07-10", "2026-07-20", cooldown_window_days=14, duckdb_path=missing_db)
+
+
+def test_build_cookbook_writes_every_editable_and_nav_page(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import re
+
+    cb_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm/ticketing/build_cookbook.py"))
+    # Redirect temporary staging write target into tmp_path while reading real repo sources
+    tmp_cb = tmp_path / "cookbook"
+    monkeypatch.setitem(cb_mod["__builtins__"] if isinstance(cb_mod["__builtins__"], dict) else {}, "__never__", None)
+    orig_docs = cb_mod["_write_pages"].__globals__["DOCS_DIR"]
+    orig_cb = cb_mod["_write_pages"].__globals__["COOKBOOK_DIR"]
+    cb_mod["_write_pages"].__globals__["COOKBOOK_DIR"] = tmp_cb
+    cb_mod["_write_pages"].__globals__["DOCS_DIR"] = tmp_cb / "docs"
+    try:
+        cb_mod["_write_pages"]()
+        for rel in cb_mod["EDITABLE_COOKBOOK_PAGES"]:
+            assert (tmp_cb / "docs" / rel).is_file(), f"Editable cookbook page missing from DOCS_DIR: {rel}"
+        toml_txt = (tmp_cb / "zensical.toml").read_text(encoding="utf-8")
+        for md_rel in re.findall(r'=\s*"([^"]+\.md)"', toml_txt):
+            assert (tmp_cb / "docs" / md_rel).is_file(), f"Nav page missing from DOCS_DIR: {md_rel}"
+    finally:
+        cb_mod["_write_pages"].__globals__["COOKBOOK_DIR"] = orig_cb
+        cb_mod["_write_pages"].__globals__["DOCS_DIR"] = orig_docs

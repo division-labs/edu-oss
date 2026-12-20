@@ -56,7 +56,7 @@ block-beta
 | **Apache Superset** | `http://127.0.0.1:8088` (or `/superset/`) | `admin` / `admin` (`provost_user`/`provost`, `dean_eng_user`/`deaneng`, `ir_analyst`/`analyst`) | Explore multi-tab `edu-oss Institutional Analytics (Certified)`, run SQL Lab queries & test RLS |
 | **EduAI (Local Chat)** | `http://127.0.0.1:8502` (or `/eduai/`) | Server-enforced `X-Eduoss-Role` / `IR_AI_ROLE` | Ask campus questions via Ollama, verify `n < 10` & sensitivity blocks, escalate to Frappe + Superset |
 | **Frappe Helpdesk & Desk** | `http://127.0.0.1:8089/helpdesk` (or `/helpdesk` & `/app/*`) | `Administrator` / `admin` (`ir_analyst@eduoss.local` / `analyst`, `provost_user`, `dean_eng_user`) | Triage 4-Tier SLAs, read HTML KB SOPs, use `EduOSS Hub`, `EduOSS Triage Board` & `EduOSS PM Dashboard` |
-| **Zensical Cookbook, WhoDB, Tabularis & VSCodium** | `/cookbook/`, `/sql/`, `/dba/`, `/ide/` | Portal SSO (`Admin` / `Analyst` for SQL/DBM/IDE) | Browse SQL Cookbook, run web SQL/EXPLAIN (isolated `Admin` vs `Analyst` Tabularis), or author dbt in VSCodium |
+| **Zensical Cookbook, WhoDB, Tabularis, VSCodium & MLflow** | `/cookbook/`, `/sql/`, `/dba/`, `/ide/`, `/mlflow/` | Portal SSO (`Admin` / `Analyst` for SQL/DBM/IDE/MLflow) | Edit & publish SQL Cookbook SOPs, run web SQL/EXPLAIN, author dbt/XGBoost+`ipywidgets` notebooks in VSCodium, or inspect MLflow runs |
 
 ---
 

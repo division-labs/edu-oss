@@ -116,7 +116,7 @@ make smoke-test
 | **OpenMetadata** | `http://127.0.0.1:8585` | `admin@open-metadata.org` / `admin` (`ir_analyst`, `provost_user`, `dean_eng_user`) |
 | **Apache Superset** | `http://127.0.0.1:8088` | `admin` / `admin` (`provost_user`/`provost`, `dean_eng_user`/`deaneng`, `ir_analyst`/`analyst`) |
 | **Frappe Helpdesk** | `http://127.0.0.1:8089/helpdesk` | `Administrator` / `admin` (`ir_analyst@eduoss.local` / `analyst`, `provost_user@eduoss.local` / `provost`, `dean_eng_user@eduoss.local` / `deaneng`) |
-| **Zensical Cookbook** | `http://127.0.0.1:3080` | Static IR & Analyst Cookbook (no login required) |
+| **Zensical Cookbook** | `http://127.0.0.1:3080` (or `/cookbook/`) | Editable IR & Analyst Cookbook (`Admin`/`Analyst` inline WYSIWYG editing behind Portal SSO) |
 | **EduAI (Local Chat)** | `http://127.0.0.1:8502` | Server-enforced RBAC (`X-Eduoss-Role` / `IR_AI_ROLE`) |
 
 > **Security Note:** Replace placeholder credentials in `.env` and front services with [`docs/Caddyfile.example`](./Caddyfile.example) + campus OIDC before exposing any port beyond `localhost`.
@@ -142,7 +142,7 @@ make smoke-test
 | `make seed-ci` / `seed-full` | Load deterministic `--scale ci` (~1k) or `--scale full` (120k+ persons) SIS data |
 | `make dbt-build` | Run unified `university_analytics` models, snapshots, and data quality tests |
 | `make eduai` / `make dagster` | Launch **EduAI** (`:8502`) or **Dagster UI** (`:3000`) standalone |
-| `make lint` / `make test` | Run `ruff check .` + `sqlfluff lint` and `pytest` suites |
+| `make lint` / `make test` | Run `ruff check .` + `pyright` + `sqlfluff lint` and `pytest` suites |
 | `make vscode-setup` | Pre-install VS Code extensions (`dbt`, `SQLFluff`, `Ruff`, `Python`) & `~/.pgpass` |
 | `make pdf` | Render [*EduOSS Playbook* (`edu-oss-playbook.pdf`)](../edu-oss-playbook.pdf) from [`docs/edu-oss-playbook.html`](./edu-oss-playbook.html) |
 | `make restore-drill` | Run non-destructive encrypted backup restore drill into temp volumes & log RPO/RTO |
