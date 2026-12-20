@@ -1763,6 +1763,32 @@ def test_demo_stack_and_stop_stack_lifecycle_configs(
     sup_df = (REPO_ROOT / "deploy/superset.Dockerfile").read_text(encoding="utf-8")
     assert "psycopg2-binary" in sup_df and "pillow" in sup_df
 
+    # 6. _seed_demo_if_needed passes PGPASSWORD to every psql docker exec call (scram-sha-256 local auth)
+    psql_cmds: list[list[str]] = []
+
+    def _fake_seed_run(cmd: list[str], **kwargs: object) -> object:
+        import subprocess as _sp
+
+        if "psql" in cmd:
+            psql_cmds.append(list(cmd))
+            if "-tAc" in cmd:
+                return _sp.CompletedProcess(cmd, 0, stdout="0\n", stderr="")
+        return _sp.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr("subprocess.run", _fake_seed_run)
+    (tmp_path / "01-oltp-olap-and-dba/sql").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "01-oltp-olap-and-dba/sql/rls_policies.sql").write_text("SELECT 1;", encoding="utf-8")
+    (tmp_path / "01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql").write_text("SELECT 1;", encoding="utf-8")
+    seeded = demo_mod["_seed_demo_if_needed"](
+        tmp_path,
+        {"SIS_POSTGRES_PASSWORD": "scram_test_pw", "SIS_POSTGRES_USER": "sis_admin", "SIS_POSTGRES_DB": "sis_oltp"},
+        scale="ci",
+    )
+    assert seeded is True
+    assert len(psql_cmds) == 3
+    for pcmd in psql_cmds:
+        assert "PGPASSWORD=scram_test_pw" in pcmd, f"Missing PGPASSWORD in psql command: {pcmd}"
+
 
 def test_m040_hardening_secrets_sensor_idempotency_e2e_and_upgrade(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -2583,6 +2609,16 @@ def test_m051_04_worm_backups_socket_proxy_pitr_and_atomic_rollback(tmp_path: Pa
     pitr_dry = br_mod["run_hot_pitr_snapshot"](repo_root=tmp_path, dry_run=True)
     assert pitr_dry["passed"] is True and "pg_switch_wal" in pitr_dry["steps"]
 
+    pitr_cmds: list[list[str]] = []
+    br_mod["run_hot_pitr_snapshot"](
+        repo_root=tmp_path,
+        out_dir=tmp_path / "pitr_out",
+        dry_run=False,
+        cmd_runner=lambda cmd: (pitr_cmds.append(list(cmd)) or subprocess.CompletedProcess(cmd, 0, stdout="0/100\n", stderr="")),
+    )
+    pg_pitr_cmds = [c for c in pitr_cmds if "psql" in c]
+    assert len(pg_pitr_cmds) == 1 and any(arg.startswith("PGPASSWORD=") for arg in pg_pitr_cmds[0])
+
     with pytest.raises(PermissionError, match="--confirm"):
         br_mod["restore_live"](repo_root=tmp_path, confirm=False, dry_run=False)
     assert br_mod["restore_live"](repo_root=tmp_path, dry_run=True)["ready"] is True
@@ -2607,10 +2643,11 @@ def test_m051_04_worm_backups_socket_proxy_pitr_and_atomic_rollback(tmp_path: Pa
     assert row == ("v1", True)
     assert (tmp_path / "data/exports/rollback_audit.jsonl").is_file()
 
-    # 4. restore_drill.sh supports .age/.gpg, passes bash -n and --dry-run
+    # 4. restore_drill.sh supports .age/.gpg, passes PGPASSWORD to psql, passes bash -n and --dry-run
     rd_script = REPO_ROOT / "scripts/restore_drill.sh"
     assert subprocess.run(["bash", "-n", str(rd_script)], check=False).returncode == 0
-    assert "AGE_KEY_FILE" in rd_script.read_text(encoding="utf-8")
+    rd_text = rd_script.read_text(encoding="utf-8")
+    assert "AGE_KEY_FILE" in rd_text and "PGPASSWORD=" in rd_text
 
 
 def test_m051_07_data_refresh_calendar_and_unified_timing(
