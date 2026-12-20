@@ -89,6 +89,8 @@ class EduossRuntimeConfig(BaseModel):
     campus_marker_exists: bool = False
     synthetic_marker_exists: bool = False
     demo_auth_enabled: bool = False
+    mail_demo_enabled: bool = False
+    email_mode: str = Field(default="disabled", pattern="^(disabled|mailpit_demo|campus_relay)$")
     ml_profile_enabled: bool = False
     sis_postgres_password: str = ""
     minio_root_password: str = ""
@@ -135,6 +137,11 @@ class EduossRuntimeConfig(BaseModel):
             raise ValueError(
                 "EDUOSS_ENV=production / standup forbids --profile demo-auth or embedded Dex local OIDC issuers; "
                 "configure your campus OIDC_ISSUER_URL (Entra ID, Okta, Shibboleth) instead."
+            )
+        if self.mail_demo_enabled or self.email_mode == "mailpit_demo":
+            raise ValueError(
+                "EDUOSS_ENV=production / standup forbids --profile mail-demo or EDUOSS_EMAIL_MODE=mailpit_demo; "
+                "configure EDUOSS_EMAIL_MODE=campus_relay or disabled."
             )
 
         secret_fields = {
@@ -243,6 +250,8 @@ def validate_environment(
         campus_marker_exists=campus_marker,
         synthetic_marker_exists=synthetic_marker,
         demo_auth_enabled=("demo-auth" in compose_profiles) or demo_auth_flag,
+        mail_demo_enabled=("mail-demo" in compose_profiles),
+        email_mode=src.get("EDUOSS_EMAIL_MODE", "disabled").strip().lower() or "disabled",
         ml_profile_enabled="ml" in compose_profiles,
         sis_postgres_password=resolve_secret(src, "SIS_POSTGRES_PASSWORD", "change_me_local_oltp"),
         minio_root_password=resolve_secret(src, "MINIO_ROOT_PASSWORD", "change_me_local_minio"),
