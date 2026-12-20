@@ -565,6 +565,7 @@ services:
     volumes:
       - frappe_sites:/home/frappe/frappe-bench/sites
       - frappe_logs:/home/frappe/frappe-bench/logs
+      - frappe_config:/home/frappe/frappe-bench/config
     networks:
       - eduoss_data_internal
 
@@ -595,6 +596,7 @@ services:
     volumes:
       - frappe_sites:/home/frappe/frappe-bench/sites
       - frappe_logs:/home/frappe/frappe-bench/logs
+      - frappe_config:/home/frappe/frappe-bench/config
     networks:
       - eduoss_data_internal
 
@@ -624,6 +626,7 @@ services:
     volumes:
       - frappe_sites:/home/frappe/frappe-bench/sites
       - frappe_logs:/home/frappe/frappe-bench/logs
+      - frappe_config:/home/frappe/frappe-bench/config
     networks:
       - eduoss_data_internal
 
@@ -645,6 +648,7 @@ services:
     volumes:
       - frappe_sites:/home/frappe/frappe-bench/sites
       - frappe_logs:/home/frappe/frappe-bench/logs
+      - frappe_config:/home/frappe/frappe-bench/config
     networks:
       - eduoss_data_internal
 
@@ -669,6 +673,7 @@ services:
     volumes:
       - frappe_sites:/home/frappe/frappe-bench/sites
       - frappe_logs:/home/frappe/frappe-bench/logs
+      - frappe_config:/home/frappe/frappe-bench/config
     networks:
       - eduoss_data_internal
 
@@ -690,6 +695,7 @@ services:
     volumes:
       - frappe_sites:/home/frappe/frappe-bench/sites
       - frappe_logs:/home/frappe/frappe-bench/logs
+      - frappe_config:/home/frappe/frappe-bench/config
     networks:
       - eduoss_data_internal
 
@@ -1508,6 +1514,7 @@ volumes:
   frappe_redis_queue_data:
   frappe_sites:
   frappe_logs:
+  frappe_config:
   dagster_home:
   ollama_models:
   ollama_decider_models:
