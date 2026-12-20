@@ -908,14 +908,15 @@ services:
       OM_AUTH_PROVIDER: ${OM_AUTH_PROVIDER:-basic}
       OM_BOT_JWT_TOKEN: ${OM_BOT_JWT_TOKEN:-}
       OM_BOT_JWT_TOKEN_FILE: ${OM_BOT_JWT_TOKEN_FILE:-}
+      COOKBOOK_WORK_DIR: /app/cookbook_work
       IR_AI_HOST: 0.0.0.0
       IR_AI_PORT: "8502"
     volumes:
       - ../data:/app/data:ro
       - ../data/exports:/app/data/exports:rw
       - ../workspace:/app/workspace:rw
-      - cookbook_work:/app/data/cookbook:rw
-      - cookbook_site:/app/data/cookbook/site:rw
+      - cookbook_work:/app/cookbook_work:rw
+      - cookbook_site:/app/cookbook_work/site:rw
       - ../docs/cookbook:/app/docs/cookbook:rw
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8502/healthz >/dev/null || exit 1"]

@@ -721,6 +721,8 @@ def demo_up(
             "   (or Docker Desktop -> Settings -> Resources -> Memory >= 12 GB)."
         )
 
+    (repo_root / "data" / "exports").mkdir(parents=True, exist_ok=True)
+    (repo_root / "workspace").mkdir(parents=True, exist_ok=True)
     _ensure_demo_images(repo_root, env, active_profiles, build=build)
 
     print("==> [1/5] Stopping conflicting local stacks & starting core data services (Postgres + MinIO + Dagster)...")

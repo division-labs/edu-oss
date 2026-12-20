@@ -26,7 +26,7 @@ from scripts.brand_tokens import (
     KANBAN_STATUS_PILLS,
 )
 
-COOKBOOK_DIR = REPO_ROOT / "data" / "cookbook"
+COOKBOOK_DIR = Path(os.getenv("COOKBOOK_WORK_DIR", str(REPO_ROOT / "data" / "cookbook")))
 COOKBOOK_SOURCE_DIR = REPO_ROOT / "docs" / "cookbook"
 DOCS_DIR = COOKBOOK_DIR / "docs"
 SITE_DIR = COOKBOOK_DIR / "site"

@@ -34,7 +34,7 @@ COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md /usr/share/licenses/edu-oss/
 
 RUN groupadd --gid 10001 eduoss \
     && useradd --uid 10001 --gid eduoss --create-home --shell /bin/bash eduoss \
-    && mkdir -p /app/.dagster /app/data/exports /app/logs \
+    && mkdir -p /app/.dagster /app/data/exports /app/cookbook_work/site /app/logs \
     && chmod -R a+rX /usr/share/licenses/edu-oss \
     && cd /app/02-elt-and-orchestration/university_analytics \
     && dbt deps \

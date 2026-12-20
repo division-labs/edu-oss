@@ -240,12 +240,34 @@ def harden_openmetadata_standup_admin(headers: dict[str, str]) -> bool:
 
 def om_put(headers: dict[str, str], path: str, payload: dict[str, object]) -> dict[str, object]:
     resp = requests.put(f"{OM_BASE}{path}", headers=headers, json=payload, timeout=20)
-    resp.raise_for_status()
+    if not resp.ok:
+        raise requests.HTTPError(
+            f"{resp.status_code} Error for PUT {OM_BASE}{path}: {resp.text[:500]}",
+            response=resp,
+        )
     return resp.json() if resp.text.strip() else {}
+
+
+def _put_test_case_result(headers: dict[str, str], tc_fqn: str, payload: dict[str, object]) -> None:
+    resp = requests.put(
+        f"{OM_BASE}/dataQuality/testCases/{tc_fqn}/testCaseResult",
+        headers=headers,
+        json=payload,
+        timeout=15,
+    )
+    if resp.status_code == 409:
+        return
+    if not resp.ok:
+        raise requests.HTTPError(
+            f"{resp.status_code} Error for PUT testCaseResult ({tc_fqn}): {resp.text[:500]}",
+            response=resp,
+        )
 
 
 def load_ferpa_tags(headers: dict[str, str]) -> None:
     ferpa = yaml.safe_load((REPO_ROOT / "03-data-governance/glossary/ferpa_classification_tags.yaml").read_text())
+    # OpenMetadata 1.5.10 TestCaseRepository rejects column-level testCaseResult when both table and column
+    # carry tags from a server-side mutuallyExclusive classification; single-tag exclusivity is enforced in Python.
     om_put(
         headers,
         "/classifications",
@@ -253,7 +275,7 @@ def load_ferpa_tags(headers: dict[str, str]) -> None:
             "name": "FERPA",
             "displayName": "FERPA Privacy Classification (34 CFR Part 99)",
             "description": "Orthogonal 4-tier statutory FERPA privacy status (T1_Non_FERPA -> T4_FERPA_Record) aligned with 34 CFR Part 99.",
-            "mutuallyExclusive": True,
+            "mutuallyExclusive": False,
         },
     )
     for tier in ferpa["taxonomy"]["tiers"]:
@@ -274,17 +296,17 @@ def load_ferpa_tags(headers: dict[str, str]) -> None:
             "name": "Sensitivity",
             "displayName": "Higher-Ed Data Sensitivity Classification",
             "description": "Mutually exclusive 4-level statute-agnostic operational sensitivity taxonomy (L1_Public -> L4_Restricted).",
-            "mutuallyExclusive": True,
+            "mutuallyExclusive": False,
         },
     )
     for cls_name in ("FERPA", "Sensitivity"):
         cls_obj = requests.get(f"{OM_BASE}/classifications/name/{cls_name}", headers=headers, timeout=15).json()
-        if not cls_obj.get("mutuallyExclusive"):
+        if cls_obj.get("mutuallyExclusive"):
             patch_hdr = {**headers, "Content-Type": "application/json-patch+json"}
             requests.patch(
                 f"{OM_BASE}/classifications/{cls_obj['id']}",
                 headers=patch_hdr,
-                json=[{"op": "replace", "path": "/mutuallyExclusive", "value": True}],
+                json=[{"op": "replace", "path": "/mutuallyExclusive", "value": False}],
                 timeout=15,
             ).raise_for_status()
     for lvl in ferpa["taxonomy"]["sensitivity_levels"]:
@@ -1414,16 +1436,15 @@ def load_dbt_test_results(headers: dict[str, str]) -> None:
         tc_resp = om_put(headers, "/dataQuality/testCases", tc_payload)
         tc_fqn = str(tc_resp["fullyQualifiedName"])
         status_str = "Success" if res.get("status") == "pass" else "Failed"
-        requests.put(
-            f"{OM_BASE}/dataQuality/testCases/{tc_fqn}/testCaseResult",
-            headers=headers,
-            json={
+        _put_test_case_result(
+            headers,
+            tc_fqn,
+            {
                 "timestamp": now_ms,
                 "testCaseStatus": status_str,
                 "result": f"dbt status={res.get('status')}, execution_time={res.get('execution_time', 0):.3f}s",
             },
-            timeout=15,
-        ).raise_for_status()
+        )
         synced += 1
 
     # Explicit Institutional Data Audit Suite: row-count bounds & MAD drift status
@@ -1449,12 +1470,11 @@ def load_dbt_test_results(headers: dict[str, str]) -> None:
                     "parameterValues": [{"name": "minValue", "value": str(min_rows)}],
                 },
             )
-            requests.put(
-                f"{OM_BASE}/dataQuality/testCases/{tc_resp['fullyQualifiedName']}/testCaseResult",
-                headers=headers,
-                json={"timestamp": now_ms, "testCaseStatus": "Success", "result": f"Verified row count >= {min_rows}"},
-                timeout=15,
-            ).raise_for_status()
+            _put_test_case_result(
+                headers,
+                str(tc_resp["fullyQualifiedName"]),
+                {"timestamp": now_ms, "testCaseStatus": "Success", "result": f"Verified row count >= {min_rows}"},
+            )
             synced += 1
 
     print(f"Synced {synced} dbt & Data Audit test results across {len(ensured_suites)} tables into OpenMetadata Data Quality.")
@@ -2209,7 +2229,10 @@ def main() -> None:
     )
 
     overlay = _collect_live_openmetadata_tags(OM_BASE, hdrs)
-    write_column_governance_seed(rows=build_column_governance_rows(om_overlay=overlay))
+    try:
+        write_column_governance_seed(rows=build_column_governance_rows(om_overlay=overlay))
+    except OSError as exc:
+        print(f"Skipping seed_column_governance.csv update on read-only filesystem: {exc}")
     harden_openmetadata_standup_admin(hdrs)
 
 

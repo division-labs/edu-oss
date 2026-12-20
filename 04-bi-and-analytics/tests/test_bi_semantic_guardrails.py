@@ -1802,6 +1802,11 @@ def test_demo_stack_and_stop_stack_lifecycle_configs(
     assert "MinioAdminException" in iam_src
     om_src = (REPO_ROOT / "03-data-governance/scripts/load_openmetadata_governance.py").read_text(encoding="utf-8")
     assert "keep_idx" in om_src
+    assert services["eduai"]["environment"]["COOKBOOK_WORK_DIR"] == "/app/cookbook_work"
+    assert "cookbook_work:/app/cookbook_work:rw" in [str(v) for v in services["eduai"]["volumes"]]
+    assert "cookbook_site:/app/cookbook_work/site:rw" in [str(v) for v in services["eduai"]["volumes"]]
+    app_df = (REPO_ROOT / "deploy/Dockerfile").read_text(encoding="utf-8")
+    assert "/app/cookbook_work/site" in app_df
 
 
 def test_m040_hardening_secrets_sensor_idempotency_e2e_and_upgrade(
