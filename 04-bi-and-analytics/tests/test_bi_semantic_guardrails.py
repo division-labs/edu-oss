@@ -2611,3 +2611,108 @@ def test_m051_04_worm_backups_socket_proxy_pitr_and_atomic_rollback(tmp_path: Pa
     rd_script = REPO_ROOT / "scripts/restore_drill.sh"
     assert subprocess.run(["bash", "-n", str(rd_script)], check=False).returncode == 0
     assert "AGE_KEY_FILE" in rd_script.read_text(encoding="utf-8")
+
+
+def test_m051_07_data_refresh_calendar_and_unified_timing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify #151 Data Refresh & Planned Downtime Calendar, TZ parity, blackout & intra-day sensors."""
+    import csv
+    import runpy
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    import duckdb
+    import yaml
+
+    # 1. seed_data_refresh_schedule.csv covers both DATA_REFRESH & PLANNED_SHUTDOWN elements
+    seed_path = REPO_ROOT / "02-elt-and-orchestration/university_analytics/seeds/seed_data_refresh_schedule.csv"
+    with seed_path.open("r", encoding="utf-8", newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    ids = {r["data_element_id"] for r in rows}
+    assert {"SRC_SIS_OLTP_CORE", "SRC_CANVAS_LMS", "SRC_NSC_STUDENTTRACKER", "BI_DUCKDB_AND_SUPERSET", "MAINT_BACKUP_QUIESCE", "MAINT_BREAK_UPGRADE_WINDOW"}.issubset(ids)
+    assert any(r["window_kind"] == "PLANNED_SHUTDOWN" for r in rows)
+
+    # 2. Compose & Dagster share EDUOSS_TIMEZONE + single-writer max_concurrent_runs + calendar-gated intraday sensor
+    compose = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
+    assert "EDUOSS_TIMEZONE" in compose["services"]["volume-backup"]["environment"]["TZ"]
+    assert "EDUOSS_TIMEZONE" in compose["x-service-urls"]["TZ"]
+
+    defs_mod = runpy.run_path(str(REPO_ROOT / "02-elt-and-orchestration/orchestration/definitions.py"))
+    assert defs_mod["full_elt_job"].tags.get("dagster/max_concurrent_runs") == "1"
+    assert defs_mod["intraday_bi_refresh_job"].tags.get("dagster/max_concurrent_runs") == "1"
+
+    cal_db = tmp_path / "cal_intraday.duckdb"
+    con = duckdb.connect(str(cal_db))
+    con.execute("CREATE SCHEMA main_gold")
+    con.execute(
+        """
+        CREATE TABLE main_gold.dim_institutional_calendar (
+            calendar_date DATE, career_code VARCHAR, term_code VARCHAR,
+            is_add_drop_window BOOLEAN, days_from_census INTEGER,
+            is_campus_break_or_closure BOOLEAN, is_weekend BOOLEAN
+        )
+        """
+    )
+    con.execute(
+        """
+        INSERT INTO main_gold.dim_institutional_calendar VALUES
+        (DATE '2026-09-01', 'UG', '20263', TRUE, -2, FALSE, FALSE),
+        (DATE '2026-11-26', 'UG', '20263', TRUE, -1, TRUE, FALSE),
+        (DATE '2026-10-15', 'UG', '20263', FALSE, 40, FALSE, FALSE)
+        """
+    )
+    con.close()
+
+    monkeypatch.setenv("EDUOSS_PEAK_BLACKOUT_WINDOWS", "Mon-Fri 08:00-11:30")
+    # Outside blackout (12:30 ET) on Add/Drop day -> fires RunRequest
+    ok_res = defs_mod["evaluate_intraday_census_delta"](
+        cal_db,
+        target_date="2026-09-01",
+        now=datetime(2026, 9, 1, 12, 30, tzinfo=ZoneInfo("America/New_York")),
+    )
+    assert isinstance(ok_res, list) and len(ok_res) == 1
+    # Inside blackout (09:30 ET) -> deferred
+    blk_res = defs_mod["evaluate_intraday_census_delta"](
+        cal_db,
+        target_date="2026-09-01",
+        now=datetime(2026, 9, 1, 9, 30, tzinfo=ZoneInfo("America/New_York")),
+    )
+    assert not isinstance(blk_res, list) and "blackout" in blk_res.skip_message
+    # Campus break -> deferred
+    brk_res = defs_mod["evaluate_intraday_census_delta"](
+        cal_db,
+        target_date="2026-11-26",
+        now=datetime(2026, 11, 26, 12, 30, tzinfo=ZoneInfo("America/New_York")),
+    )
+    assert not isinstance(brk_res, list) and "break" in brk_res.skip_message
+
+    # 3. Ethos & Canvas REST connectors respect EDUOSS_PEAK_BLACKOUT_WINDOWS
+    from ingestion.connectors.router import ConnectorConfig
+
+    cfg = ConnectorConfig(
+        source_mode="campus",
+        source_erp="ethos",
+        ingestion_target="lakehouse",
+        ingestion_tier=1,
+        duckdb_path=tmp_path / "x.duckdb",
+    )
+    monkeypatch.setenv("EDUOSS_PEAK_BLACKOUT_WINDOWS", "Mon-Sun 00:00-23:59")
+    monkeypatch.setenv("CAMPUS_SQL_ALLOW_BLACKOUT", "false")
+    eth_mod = runpy.run_path(str(REPO_ROOT / "02-elt-and-orchestration/ingestion/connectors/ethos.py"))
+    eth_res = eth_mod["run_ethos_connector"](cfg)
+    assert eth_res["status"] == "deferred" and eth_res["reason"] == "peak_blackout_window"
+    rest_mod = runpy.run_path(str(REPO_ROOT / "02-elt-and-orchestration/ingestion/connectors/rest_external.py"))
+    can_res = rest_mod["run_canvas_connector"](cfg)
+    assert can_res["status"] == "deferred" and can_res["reason"] == "peak_blackout_window"
+
+    # 4. BI eligibility, Superset Tab 6, Cookbook recipe & Portal exception-only behavior
+    sup_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py"))
+    eligible = sup_mod["get_bi_eligible_models"]()
+    for tbl in (
+        ("main_gold", "fct_data_refresh_schedule"),
+        ("main_gold", "dim_data_refresh_calendar"),
+        ("main_semantic", "sem_data_refresh_calendar"),
+    ):
+        assert tbl in eligible
+    assert (REPO_ROOT / "docs/cookbook/cookbook/data-refresh-calendar-sql.md").is_file()

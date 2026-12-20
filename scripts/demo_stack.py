@@ -120,6 +120,17 @@ def _container_name(service: str, project: str = DEMO_PROJECT) -> str:
     return f"{project}-{service}-1"
 
 
+def _container_logs_tail(container: str, lines: int = 25) -> str:
+    res = subprocess.run(
+        ["docker", "logs", "--tail", str(lines), container],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    out = (res.stdout + "\n" + res.stderr).strip()
+    return f"\n--- {container} last {lines} log lines ---\n{out}" if out else ""
+
+
 def _wait_for_container_healthy(container: str, timeout_s: int = 180) -> None:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
@@ -133,9 +144,9 @@ def _wait_for_container_healthy(container: str, timeout_s: int = 180) -> None:
         if state in {"healthy", "running"}:
             return
         if state in {"exited", "dead"}:
-            raise RuntimeError(f"Container {container} stopped unexpectedly (state={state}).")
+            raise RuntimeError(f"Container {container} stopped unexpectedly (state={state}).{_container_logs_tail(container)}")
         time.sleep(2)
-    raise RuntimeError(f"Timed out waiting for container {container} to become healthy.")
+    raise RuntimeError(f"Timed out waiting for container {container} to become healthy.{_container_logs_tail(container)}")
 
 
 def _wait_for_exited_zero(container: str, timeout_s: int = 420) -> None:

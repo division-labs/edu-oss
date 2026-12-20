@@ -882,3 +882,165 @@ models:
       - name: scored_at_utc
         description: "UTC timestamp when the ML model scored the row."
 
+  - name: fct_data_refresh_schedule
+    meta:
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L1_Public
+      domain_owner: IR_Director
+      accreditation_standards: ["HLC_4B", "HECVAT_4"]
+    description: "Authoritative Data Refresh & Planned Downtime schedule covering upstream campus feeds, Medallion ELT, BI snapshots, OpenMetadata sync, ML scoring, statutory locks, and backup/upgrade quiesce windows."
+    columns:
+      - name: data_element_id
+        description: "Canonical data element or maintenance window identifier."
+        tests: [not_null, unique]
+      - name: window_kind
+        description: "Window type ('DATA_REFRESH' or 'PLANNED_SHUTDOWN')."
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["DATA_REFRESH", "PLANNED_SHUTDOWN"]
+      - name: data_domain
+        description: "OpenMetadata data domain."
+      - name: source_system
+        description: "Upstream source or operational service."
+      - name: target_schema
+        description: "Target DuckDB/lakehouse schema."
+      - name: target_asset_name
+        description: "Target dbt model or Dagster asset name."
+      - name: medallion_layer
+        description: "Medallion or operational layer."
+      - name: sensitivity_level
+        description: "Highest sensitivity level processed by the element."
+      - name: owner_steward
+        description: "Owning Domain Steward team."
+      - name: visible_roles
+        description: "Comma-separated Portal/console visibility scope."
+      - name: dagster_job_name
+        description: "Associated Dagster job, sensor, or ops command."
+      - name: refresh_cadence
+        description: "Execution cadence (DAILY, DAILY_WINDOWED, MONTHLY, QUARTERLY, TERM_CENSUS, TERM_EOT, MAINTENANCE)."
+      - name: day_of_month_or_rule
+        description: "Calendar activation rule."
+      - name: scheduled_time_local
+        description: "Local scheduled start time (HH:MM)."
+      - name: expected_ready_time_local
+        description: "Expected completion/ready time (HH:MM)."
+      - name: expected_downtime_minutes
+        description: "Expected quiesce/downtime duration in minutes (0 for online refreshes)."
+      - name: timezone_name
+        description: "Authoritative IANA timezone (EDUOSS_TIMEZONE)."
+      - name: sla_max_latency_hours
+        description: "Maximum acceptable freshness latency in hours."
+      - name: peak_blackout_windows
+        description: "ERP peak blackout ranges deferred during daytime runs."
+      - name: holiday_deferral_policy
+        description: "Campus break/closure handling policy."
+      - name: is_planned_shutdown
+        description: "True when window_kind = 'PLANNED_SHUTDOWN'."
+      - name: notes
+        description: "Operational guidance."
+
+  - name: dim_data_refresh_calendar
+    meta:
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L1_Public
+      domain_owner: IR_Director
+      accreditation_standards: ["HLC_4B", "HECVAT_4"]
+    description: "Distinct daily Data Refresh & Planned Downtime calendar joinable with dim_institutional_calendar and fct_survey_calendar_conflicts on calendar_date, term_code, fiscal_quarter_label, and planning_cycle_code."
+    columns:
+      - name: calendar_date
+        description: "Calendar date (YYYY-MM-DD)."
+        tests: [not_null]
+      - name: term_code
+        description: "Authoritative academic term key (NULL on future un-termed horizon dates)."
+      - name: term_season_name
+        description: "Semantic academic term season."
+      - name: calendar_year
+        description: "Four-digit Gregorian calendar year."
+      - name: calendar_quarter
+        description: "Gregorian calendar quarter (1..4)."
+      - name: calendar_quarter_label
+        description: "Calendar quarter label (YYYY-QN)."
+      - name: fiscal_year
+        description: "Institutional fiscal year integer."
+      - name: fiscal_year_label
+        description: "Institutional fiscal year label."
+      - name: fiscal_quarter
+        description: "Institutional fiscal quarter (1..4)."
+      - name: fiscal_quarter_label
+        description: "Institutional fiscal quarter label."
+      - name: planning_cycle_code
+        description: "Institutional planning cycle identifier."
+      - name: data_element_id
+        description: "Canonical data element or planned shutdown identifier."
+        tests: [not_null]
+      - name: window_kind
+        description: "Window type ('DATA_REFRESH' or 'PLANNED_SHUTDOWN')."
+      - name: data_domain
+        description: "OpenMetadata data domain."
+      - name: source_system
+        description: "Upstream source or operational service."
+      - name: target_schema
+        description: "Target DuckDB/lakehouse schema."
+      - name: target_asset_name
+        description: "Target dbt model or Dagster asset name."
+      - name: medallion_layer
+        description: "Medallion or operational layer."
+      - name: sensitivity_level
+        description: "Highest sensitivity level processed by the element."
+      - name: owner_steward
+        description: "Owning Domain Steward team."
+      - name: visible_roles
+        description: "Visibility scope for ops/analytics views."
+      - name: dagster_job_name
+        description: "Associated Dagster job, sensor, or ops command."
+      - name: refresh_cadence
+        description: "Execution cadence."
+      - name: scheduled_time_local
+        description: "Local scheduled start time (HH:MM)."
+      - name: expected_ready_time_local
+        description: "Expected ready time (HH:MM)."
+      - name: expected_downtime_minutes
+        description: "Expected downtime duration in minutes."
+      - name: timezone_name
+        description: "Authoritative IANA timezone (EDUOSS_TIMEZONE)."
+      - name: sla_max_latency_hours
+        description: "Maximum acceptable freshness latency in hours."
+      - name: peak_blackout_windows
+        description: "ERP peak blackout ranges."
+      - name: holiday_deferral_policy
+        description: "Campus break handling policy."
+      - name: is_campus_break_or_closure
+        description: "True on campus breaks or holiday closures."
+      - name: is_add_drop_window
+        description: "True during term add/drop window."
+      - name: days_from_census
+        description: "Signed days relative to term census_date."
+      - name: is_census_day
+        description: "True on term census date."
+      - name: is_eot_day
+        description: "True on term end-of-term date."
+      - name: has_statutory_filing_window
+        description: "True when a statutory filing window overlaps calendar_date."
+      - name: statutory_filing_windows
+        description: "Overlapping statutory filing window names."
+      - name: has_survey_admin_window
+        description: "True when an IRB survey administration window is active."
+      - name: survey_admin_instruments
+        description: "Active IRB survey instruments."
+      - name: survey_conflict_count
+        description: "Survey calendar/cooldown conflict count for the term."
+      - name: is_scheduled_refresh_day
+        description: "True when the data element is scheduled to refresh on calendar_date."
+      - name: is_planned_shutdown_day
+        description: "True when a planned shutdown/quiesce window applies on calendar_date."
+      - name: refresh_window_status
+        description: "Resolved daily status (PLANNED_SHUTDOWN, CENSUS_PRIORITY_LOCK, EOT_LOCK, BREAK_DEFERRED, SURVEY_WINDOW_ACTIVE, SCHEDULED, OFF_CYCLE)."
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["PLANNED_SHUTDOWN", "CENSUS_PRIORITY_LOCK", "EOT_LOCK", "BREAK_DEFERRED", "SURVEY_WINDOW_ACTIVE", "SCHEDULED", "OFF_CYCLE"]
+
+

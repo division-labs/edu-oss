@@ -393,6 +393,9 @@ def main() -> None:
         "fct_institutional_planning_events": client.ensure_dataset(db_id, "main_gold", "fct_institutional_planning_events"),
         "fct_survey_calendar_conflicts": client.ensure_dataset(db_id, "main_gold", "fct_survey_calendar_conflicts"),
         "sem_institutional_calendar": client.ensure_dataset(db_id, "main_semantic", "sem_institutional_calendar"),
+        "fct_data_refresh_schedule": client.ensure_dataset(db_id, "main_gold", "fct_data_refresh_schedule"),
+        "dim_data_refresh_calendar": client.ensure_dataset(db_id, "main_gold", "dim_data_refresh_calendar"),
+        "sem_data_refresh_calendar": client.ensure_dataset(db_id, "main_semantic", "sem_data_refresh_calendar"),
     }
 
     census_eq = _census_filter()
@@ -1036,6 +1039,40 @@ def main() -> None:
         },
         description="Automated survey governance conflict matrix flagging 30-day cooldown collisions, campus breaks, and census/EOT blackout overlaps.",
     )
+    tbl_refresh_calendar = client.ensure_chart(
+        "Data Refresh & Planned Downtime Schedule",
+        datasets["sem_data_refresh_calendar"],
+        "table",
+        {
+            "viz_type": "table",
+            "query_mode": "raw",
+            "all_columns": [
+                "data_element_id",
+                "window_kind",
+                "data_domain",
+                "source_system",
+                "refresh_cadence",
+                "scheduled_time_local",
+                "expected_ready_time_local",
+                "expected_downtime_minutes",
+                "timezone_name",
+                "sla_max_latency_hours",
+                "refresh_window_status",
+            ],
+            "adhoc_filters": [
+                {
+                    "clause": "WHERE",
+                    "expressionType": "SIMPLE",
+                    "subject": "is_today",
+                    "operator": "==",
+                    "comparator": "true",
+                }
+            ],
+            "page_length": 20,
+            "include_search": True,
+        },
+        description="Distinct daily Data Refresh & Planned Downtime Calendar joined to dim_institutional_calendar.",
+    )
 
     all_chart_ids = [
         kpi_headcount,
@@ -1059,6 +1096,7 @@ def main() -> None:
         tbl_where_now,
         tbl_planning_events,
         tbl_survey_conflicts,
+        tbl_refresh_calendar,
     ]
 
     def _chart_node(cid: int, width: int, height: int, parents: list[str]) -> dict[str, object]:
@@ -1244,7 +1282,7 @@ def main() -> None:
         "TAB-6": {
             "type": "TAB",
             "id": "TAB-6",
-            "children": ["ROW-T6-TOP", "ROW-T6-BOT"],
+            "children": ["ROW-T6-TOP", "ROW-T6-BOT", "ROW-T6-REFRESH"],
             "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN"],
             "meta": {"text": "Where Are We Now? & Planning"},
         },
@@ -1265,6 +1303,14 @@ def main() -> None:
         },
         f"CHART-{tbl_planning_events}": _chart_node(tbl_planning_events, 6, 48, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-6", "ROW-T6-BOT"]),
         f"CHART-{tbl_survey_conflicts}": _chart_node(tbl_survey_conflicts, 6, 48, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-6", "ROW-T6-BOT"]),
+        "ROW-T6-REFRESH": {
+            "type": "ROW",
+            "id": "ROW-T6-REFRESH",
+            "children": [f"CHART-{tbl_refresh_calendar}"],
+            "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-6"],
+            "meta": {"background": "BACKGROUND_TRANSPARENT"},
+        },
+        f"CHART-{tbl_refresh_calendar}": _chart_node(tbl_refresh_calendar, 12, 46, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-6", "ROW-T6-REFRESH"]),
     }
 
     json_metadata: dict[str, object] = {

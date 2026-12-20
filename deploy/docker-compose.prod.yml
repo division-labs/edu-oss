@@ -19,6 +19,8 @@ x-service-urls: &service_urls
   INGESTION_TARGET: ${INGESTION_TARGET:-lakehouse}
   INGESTION_TIER: ${INGESTION_TIER:-3}
   DAGSTER_HOME: /app/.dagster
+  TZ: ${EDUOSS_TIMEZONE:-America/New_York}
+  EDUOSS_TIMEZONE: ${EDUOSS_TIMEZONE:-America/New_York}
   DUCKDB_PATH: /app/data/university_lakehouse.duckdb
   EDUOSS_DUCKDB_MEM_LIMIT: ${EDUOSS_DUCKDB_MEM_LIMIT:-1500MB}
   MINIO_ENDPOINT: http://minio:9000
@@ -92,8 +94,8 @@ services:
     cpus: 2.0
     mem_limit: 1536m
     tmpfs:
-      - /tmp
-      - /var/run/postgresql
+      - /tmp:mode=1777
+      - /var/run/postgresql:mode=1777
     labels:
       - "docker-volume-backup.stop-during-backup=true"
     env_file:
@@ -149,9 +151,9 @@ services:
     cpus: 1.0
     mem_limit: 256m
     tmpfs:
-      - /tmp
-      - /var/run/pgbouncer
-      - /etc/pgbouncer
+      - /tmp:mode=1777
+      - /var/run/pgbouncer:mode=1777
+      - /etc/pgbouncer:mode=1777
     depends_on:
       sis-postgres:
         condition: service_healthy
@@ -188,7 +190,7 @@ services:
     cpus: 1.0
     mem_limit: 512m
     tmpfs:
-      - /tmp
+      - /tmp:mode=1777
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
@@ -213,8 +215,8 @@ services:
     cpus: 1.0
     mem_limit: 768m
     tmpfs:
-      - /tmp
-      - /var/run/mysqld
+      - /tmp:mode=1777
+      - /var/run/mysqld:mode=1777
     labels:
       - "docker-volume-backup.stop-during-backup=true"
     environment:
@@ -238,8 +240,8 @@ services:
     cpus: 1.5
     mem_limit: 1536m
     tmpfs:
-      - /tmp
-      - /usr/share/opensearch/logs
+      - /tmp:mode=1777
+      - /usr/share/opensearch/logs:mode=1777
     environment:
       - discovery.type=single-node
       - DISABLE_SECURITY_PLUGIN=true
@@ -263,8 +265,8 @@ services:
     cpus: 1.0
     mem_limit: 1024m
     tmpfs:
-      - /tmp
-      - /opt/openmetadata/logs
+      - /tmp:mode=1777
+      - /opt/openmetadata/logs:mode=1777
     depends_on:
       openmetadata-mysql:
         condition: service_healthy
@@ -289,8 +291,8 @@ services:
     cpus: 1.5
     mem_limit: 1536m
     tmpfs:
-      - /tmp
-      - /opt/openmetadata/logs
+      - /tmp:mode=1777
+      - /opt/openmetadata/logs:mode=1777
     depends_on:
       openmetadata-mysql:
         condition: service_healthy
@@ -351,8 +353,8 @@ services:
     cpus: 1.0
     mem_limit: 512m
     tmpfs:
-      - /tmp
-      - /var/run/postgresql
+      - /tmp:mode=1777
+      - /var/run/postgresql:mode=1777
     labels:
       - "docker-volume-backup.stop-during-backup=true"
     environment:
@@ -383,8 +385,8 @@ services:
     cpus: 0.5
     mem_limit: 256m
     tmpfs:
-      - /tmp
-      - /data
+      - /tmp:mode=1777
+      - /data:mode=1777
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -406,8 +408,8 @@ services:
     cpus: 1.5
     mem_limit: 1024m
     tmpfs:
-      - /tmp
-      - /app/superset_home/.cache
+      - /tmp:mode=1777
+      - /app/superset_home/.cache:mode=1777
     depends_on:
       superset-db:
         condition: service_healthy
@@ -461,8 +463,8 @@ services:
     cpus: 1.0
     mem_limit: 768m
     tmpfs:
-      - /tmp
-      - /var/run/mysqld
+      - /tmp:mode=1777
+      - /var/run/mysqld:mode=1777
     labels:
       - "docker-volume-backup.stop-during-backup=true"
     healthcheck:
@@ -498,8 +500,8 @@ services:
     cpus: 0.5
     mem_limit: 192m
     tmpfs:
-      - /tmp
-      - /data
+      - /tmp:mode=1777
+      - /data:mode=1777
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -522,7 +524,7 @@ services:
     cpus: 0.5
     mem_limit: 192m
     tmpfs:
-      - /tmp
+      - /tmp:mode=1777
     volumes:
       - frappe_redis_queue_data:/data
     healthcheck:
@@ -541,8 +543,9 @@ services:
     cpus: 1.0
     mem_limit: 512m
     tmpfs:
-      - /tmp
-      - /run
+      - /tmp:mode=1777
+      - /run:mode=1777
+      - /home/frappe/.cache:mode=1777
     entrypoint: ["bash", "-c"]
     command:
       - >
@@ -573,8 +576,9 @@ services:
     cpus: 1.0
     mem_limit: 768m
     tmpfs:
-      - /tmp
-      - /run
+      - /tmp:mode=1777
+      - /run:mode=1777
+      - /home/frappe/.cache:mode=1777
     depends_on:
       frappe-mariadb:
         condition: service_healthy
@@ -602,8 +606,9 @@ services:
     cpus: 1.0
     mem_limit: 768m
     tmpfs:
-      - /tmp
-      - /run
+      - /tmp:mode=1777
+      - /run:mode=1777
+      - /home/frappe/.cache:mode=1777
     depends_on:
       frappe-create-site:
         condition: service_completed_successfully
@@ -630,8 +635,9 @@ services:
     cpus: 0.5
     mem_limit: 256m
     tmpfs:
-      - /tmp
-      - /run
+      - /tmp:mode=1777
+      - /run:mode=1777
+      - /home/frappe/.cache:mode=1777
     depends_on:
       frappe-create-site:
         condition: service_completed_successfully
@@ -650,8 +656,9 @@ services:
     cpus: 0.5
     mem_limit: 512m
     tmpfs:
-      - /tmp
-      - /run
+      - /tmp:mode=1777
+      - /run:mode=1777
+      - /home/frappe/.cache:mode=1777
     depends_on:
       frappe-create-site:
         condition: service_completed_successfully
@@ -673,8 +680,9 @@ services:
     cpus: 0.5
     mem_limit: 384m
     tmpfs:
-      - /tmp
-      - /run
+      - /tmp:mode=1777
+      - /run:mode=1777
+      - /home/frappe/.cache:mode=1777
     depends_on:
       frappe-create-site:
         condition: service_completed_successfully
@@ -698,11 +706,11 @@ services:
     cpus: 0.5
     mem_limit: 256m
     tmpfs:
-      - /tmp
-      - /run
-      - /var/cache/nginx
-      - /var/log/nginx
-      - /etc/nginx/conf.d
+      - /tmp:mode=1777
+      - /run:mode=1777
+      - /var/cache/nginx:mode=1777
+      - /var/log/nginx:mode=1777
+      - /etc/nginx/conf.d:mode=1777
     depends_on:
       - frappe-backend
       - frappe-websocket
@@ -748,9 +756,9 @@ services:
     cpus: 0.5
     mem_limit: 128m
     tmpfs:
-      - /tmp
-      - /var/cache/nginx
-      - /var/run
+      - /tmp:mode=1777
+      - /var/cache/nginx:mode=1777
+      - /var/run:mode=1777
     volumes:
       - cookbook_site:/usr/share/nginx/html
     healthcheck:
@@ -774,9 +782,12 @@ services:
     cpus: 1.5
     mem_limit: 1536m
     tmpfs:
-      - /tmp
-      - /app/logs
-      - /home/eduoss/.cache
+      - /tmp:mode=1777
+      - /app/logs:mode=1777
+      - /home/eduoss/.cache:mode=1777
+      - /home/eduoss/.dagster:mode=1777
+      - /home/eduoss/.dbt:mode=1777
+      - /app/02-elt-and-orchestration/university_analytics/logs:mode=1777
     labels:
       - "docker-volume-backup.stop-during-backup=true"
     command: ["dagster-webserver"]
@@ -818,9 +829,12 @@ services:
     cpus: 1.5
     mem_limit: 1536m
     tmpfs:
-      - /tmp
-      - /app/logs
-      - /home/eduoss/.cache
+      - /tmp:mode=1777
+      - /app/logs:mode=1777
+      - /home/eduoss/.cache:mode=1777
+      - /home/eduoss/.dagster:mode=1777
+      - /home/eduoss/.dbt:mode=1777
+      - /app/02-elt-and-orchestration/university_analytics/logs:mode=1777
     labels:
       - "docker-volume-backup.stop-during-backup=true"
     command: ["dagster-daemon"]
@@ -865,9 +879,10 @@ services:
     cpus: 1.0
     mem_limit: 768m
     tmpfs:
-      - /tmp
-      - /app/logs
-      - /home/eduoss/.cache
+      - /tmp:mode=1777
+      - /app/logs:mode=1777
+      - /home/eduoss/.cache:mode=1777
+      - /home/eduoss/.dagster:mode=1777
     command: ["eduai"]
     env_file:
       - path: ../.env
@@ -911,7 +926,7 @@ services:
     cpus: 0.25
     mem_limit: 128m
     tmpfs:
-      - /tmp
+      - /tmp:mode=1777
     entrypoint: ["/bin/sh", "-c"]
     command:
       - >
@@ -940,7 +955,7 @@ services:
     cpus: 0.5
     mem_limit: 192m
     tmpfs:
-      - /tmp
+      - /tmp:mode=1777
     entrypoint: ["/bin/sh", "/etc/dex/entrypoint.sh"]
     environment:
       EDUOSS_DOMAIN: ${EDUOSS_DOMAIN:-localhost}
@@ -972,7 +987,7 @@ services:
     cpus: 1.0
     mem_limit: 768m
     tmpfs:
-      - /tmp
+      - /tmp:mode=1777
     command: ["start-dev", "--import-realm", "--http-relative-path", "/kc"]
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
@@ -1003,7 +1018,7 @@ services:
     cpus: 0.5
     mem_limit: 192m
     tmpfs:
-      - /tmp
+      - /tmp:mode=1777
     depends_on:
       superset-redis:
         condition: service_healthy
@@ -1055,7 +1070,7 @@ services:
     cpus: 0.5
     mem_limit: 256m
     tmpfs:
-      - /tmp
+      - /tmp:mode=1777
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
@@ -1094,7 +1109,7 @@ services:
     cpus: 4.0
     mem_limit: 8192m
     tmpfs:
-      - /tmp
+      - /tmp:mode=1777
     volumes:
       - ollama_models:/root/.ollama
     healthcheck:
@@ -1115,7 +1130,7 @@ services:
     cpus: 2.0
     mem_limit: 1536m
     tmpfs:
-      - /tmp
+      - /tmp:mode=1777
     environment:
       OLLAMA_MAX_LOADED_MODELS: "1"
       OLLAMA_KEEP_ALIVE: "0"
@@ -1138,8 +1153,8 @@ services:
     cpus: 0.25
     mem_limit: 64m
     tmpfs:
-      - /tmp
-      - /run
+      - /tmp:mode=1777
+      - /run:mode=1777
     # Note: On Linux SELinux/AppArmor hosts, docker-socket-proxy may require host-specific
     # socket-label exemptions (e.g. security_opt: [label=disable]) to read /var/run/docker.sock.
     environment:
@@ -1164,7 +1179,7 @@ services:
     cpus: 0.5
     mem_limit: 512m
     tmpfs:
-      - /tmp
+      - /tmp:mode=1777
     depends_on:
       minio:
         condition: service_started
@@ -1174,6 +1189,7 @@ services:
       - path: ../.env
         required: false
     environment:
+      TZ: ${EDUOSS_TIMEZONE:-America/New_York}
       DOCKER_HOST: tcp://docker-socket-proxy:2375
       BACKUP_CRON_EXPRESSION: ${BACKUP_CRON_EXPRESSION:-0 2 * * *}
       BACKUP_COMPRESSION: zst
@@ -1220,8 +1236,8 @@ services:
     cpus: 0.5
     mem_limit: 384m
     tmpfs:
-      - /tmp
-      - /db
+      - /tmp:mode=1777
+      - /db:mode=1777
     depends_on:
       sis-pgbouncer:
         condition: service_healthy
@@ -1268,7 +1284,7 @@ services:
     cpus: 0.5
     mem_limit: 384m
     tmpfs:
-      - /tmp
+      - /tmp:mode=1777
     depends_on:
       sis-postgres:
         condition: service_healthy
@@ -1309,7 +1325,7 @@ services:
     cpus: 0.5
     mem_limit: 384m
     tmpfs:
-      - /tmp
+      - /tmp:mode=1777
     depends_on:
       sis-pgbouncer:
         condition: service_healthy
@@ -1350,8 +1366,8 @@ services:
     cpus: 0.5
     mem_limit: 384m
     tmpfs:
-      - /tmp
-      - /var/run/postgresql
+      - /tmp:mode=1777
+      - /var/run/postgresql:mode=1777
     labels:
       - "docker-volume-backup.stop-during-backup=true"
     environment:
@@ -1382,7 +1398,7 @@ services:
     cpus: 1.0
     mem_limit: 768m
     tmpfs:
-      - /tmp
+      - /tmp:mode=1777
     depends_on:
       mlflow-db:
         condition: service_healthy
@@ -1434,9 +1450,10 @@ services:
     cpus: 2.0
     mem_limit: 2048m
     tmpfs:
-      - /tmp
-      - /home/eduoss/.local
-      - /home/eduoss/.cache
+      - /tmp:mode=1777
+      - /home/eduoss/.local:mode=1777
+      - /home/eduoss/.cache:mode=1777
+      - /home/eduoss/.dbt:mode=1777
     environment:
       DUCKDB_PATH: /app/data/university_lakehouse_bi.duckdb
       OLLAMA_HOST: ${EDUOSS_CONTAINER_OLLAMA_HOST:-http://caddy:11434}

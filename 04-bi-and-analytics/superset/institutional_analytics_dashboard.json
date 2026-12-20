@@ -30,7 +30,10 @@
         "dim_institutional_calendar",
         "fct_institutional_planning_events",
         "fct_survey_calendar_conflicts",
-        "sem_institutional_calendar"
+        "sem_institutional_calendar",
+        "fct_data_refresh_schedule",
+        "dim_data_refresh_calendar",
+        "sem_data_refresh_calendar"
       ]
     },
     "dean_eng_user": {
@@ -48,7 +51,10 @@
         "dim_institutional_calendar",
         "fct_institutional_planning_events",
         "fct_survey_calendar_conflicts",
-        "sem_institutional_calendar"
+        "sem_institutional_calendar",
+        "fct_data_refresh_schedule",
+        "dim_data_refresh_calendar",
+        "sem_data_refresh_calendar"
       ]
     }
   },
@@ -123,11 +129,12 @@
     {
       "id": "tab_where_are_we_now",
       "title": "Where Are We Now? & Planning",
-      "datasets": ["main_semantic.sem_institutional_calendar", "main_gold.fct_institutional_planning_events", "main_gold.fct_survey_calendar_conflicts"],
+      "datasets": ["main_semantic.sem_institutional_calendar", "main_gold.fct_institutional_planning_events", "main_gold.fct_survey_calendar_conflicts", "main_semantic.sem_data_refresh_calendar"],
       "charts": [
         {"title": "Where Are We Now? — Institutional Planning Calendar", "columns": ["calendar_date", "term_code", "calendar_quarter_label", "fiscal_quarter_label", "planning_cycle_code", "active_planning_events_summary"]},
         {"title": "Integrated Institutional Planning Milestones & Windows", "columns": ["event_category", "event_name", "start_date", "end_date", "calendar_quarter_label", "fiscal_quarter_label"]},
-        {"title": "Survey Administration & 30-Day Cooldown Conflict Matrix", "columns": ["instrument_code", "term_code", "start_date", "end_date", "cooldown_end_date", "conflict_count", "conflict_details"]}
+        {"title": "Survey Administration & 30-Day Cooldown Conflict Matrix", "columns": ["instrument_code", "term_code", "start_date", "end_date", "cooldown_end_date", "conflict_count", "conflict_details"]},
+        {"title": "Data Refresh & Planned Downtime Schedule", "columns": ["data_element_id", "window_kind", "source_system", "refresh_cadence", "scheduled_time_local", "expected_ready_time_local", "sla_max_latency_hours", "refresh_window_status"]}
       ]
     }
   ]

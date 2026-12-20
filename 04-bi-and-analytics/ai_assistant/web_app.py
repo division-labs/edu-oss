@@ -1075,6 +1075,7 @@ def get_institutional_calendar_context(
         "upcoming_events": [],
         "cooldown_instruments": [],
         "conflict_alerts": [],
+        "planned_downtime_alerts": [],
         "source": "seed_fallback",
     }
 
@@ -1219,6 +1220,36 @@ def get_institutional_calendar_context(
                             "conflict_details": r[3],
                         }
                         for r in conf_rows
+                    ]
+                # Surface ONLY non-routine planned downtime exceptions (never repeating daily jobs)
+                has_ref = con.execute(
+                    "SELECT COUNT(*) FROM information_schema.tables "
+                    "WHERE table_schema = 'main_semantic' AND table_name = 'sem_data_refresh_calendar'"
+                ).fetchone()
+                if has_ref and has_ref[0] > 0:
+                    dt_rows = con.execute(
+                        """
+                        SELECT data_element_id, CAST(calendar_date AS VARCHAR),
+                               scheduled_time_local, expected_downtime_minutes, visible_roles
+                        FROM main_semantic.sem_data_refresh_calendar
+                        WHERE window_kind = 'PLANNED_SHUTDOWN'
+                          AND is_planned_shutdown_day IS TRUE
+                          AND refresh_cadence <> 'DAILY'
+                          AND calendar_date BETWEEN CAST(? AS DATE) AND CAST(? AS DATE) + INTERVAL '7 days'
+                        ORDER BY calendar_date, scheduled_time_local
+                        LIMIT 2
+                        """,
+                        [resolved_dt.isoformat(), resolved_dt.isoformat()],
+                    ).fetchall()
+                    summary["planned_downtime_alerts"] = [
+                        {
+                            "data_element_id": r[0],
+                            "calendar_date": r[1],
+                            "scheduled_time_local": r[2],
+                            "expected_downtime_minutes": int(r[3] or 0),
+                            "visible_roles": r[4],
+                        }
+                        for r in dt_rows
                     ]
                 return summary
         finally:
@@ -1510,6 +1541,13 @@ def render_portal_html(
     if conflict_items:
         alert_pills.append(f"{len(conflict_items)} Survey Conflict{'s' if len(conflict_items) > 1 else ''}")
         alert_level = "urgent"
+    dt_alerts_raw = cal_ctx.get("planned_downtime_alerts", [])
+    dt_alerts: list[dict[str, object]] = dt_alerts_raw if isinstance(dt_alerts_raw, list) else []
+    for dt_ev in dt_alerts:
+        vis = {r.strip() for r in str(dt_ev.get("visible_roles", "admin")).split(",") if r.strip()}
+        if "all" in vis or role in vis:
+            alert_pills.append(f"Planned Maintenance {dt_ev.get('calendar_date', '')}")
+            break
     if cal_ctx.get("is_campus_break_or_closure"):
         alert_pills.append("Campus Break / Closure")
     if cooldown_items:

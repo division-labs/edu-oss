@@ -39,6 +39,7 @@ EDITABLE_COOKBOOK_PAGES: tuple[str, ...] = (
     "cookbook/dfw-and-net-tuition-sql.md",
     "cookbook/superset-bi-and-rls.md",
     "cookbook/institutional-planning-calendar-sql.md",
+    "cookbook/data-refresh-calendar-sql.md",
     "architecture/snapshot-and-restatement.md",
     "architecture/dagster-orchestration-and-drift.md",
     "governance/survey-governance-and-cooldown.md",
@@ -947,6 +948,12 @@ sequenceDiagram
             "# Integrated Planning Calendar SQL\n\n"
             "Query `main_semantic.sem_institutional_calendar` for active academic, fiscal, "
             "statutory filing, and survey cooldown windows.\n"
+        ),
+        "cookbook/data-refresh-calendar-sql.md": (
+            "# Data Refresh & Planned Downtime Calendar SQL\n\n"
+            "Query `main_semantic.sem_data_refresh_calendar` joined with `sem_institutional_calendar` "
+            "and `fct_survey_calendar_conflicts` for refresh schedules, expected ready times, SLA bounds, "
+            "and planned maintenance/quiesce windows.\n"
         ),
         "governance/data-classification-and-ferpa.md": charter_md,
         "governance/business-glossary-and-metrics.md": _render_business_glossary_markdown(),
@@ -2677,6 +2684,7 @@ nav = [
     {{ "Gateway DFW & Net Tuition SQL" = "cookbook/dfw-and-net-tuition-sql.md" }},
     {{ "Superset BI & Role-Level Security" = "cookbook/superset-bi-and-rls.md" }},
     {{ "Integrated Planning Calendar SQL" = "cookbook/institutional-planning-calendar-sql.md" }},
+    {{ "Data Refresh & Downtime Calendar SQL" = "cookbook/data-refresh-calendar-sql.md" }},
 {nav_cookbook_extra}
   ] }},
   {{ "Architecture & Catalog" = [

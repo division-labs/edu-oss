@@ -369,6 +369,44 @@ def rollback_to_checkpoint(
     }
 
 
+def check_safe_upgrade_window(repo_root: Path = REPO_ROOT) -> dict[str, object]:
+    """Inspect Data Refresh & Institutional Calendars for active statutory filings before upgrade (#151)."""
+    bi_db = repo_root / "data" / "university_lakehouse_bi.duckdb"
+    if not bi_db.is_file():
+        return {"checked": False, "is_break_window": None, "active_statutory_filings": [], "advisory": "No BI snapshot on disk."}
+    import duckdb
+
+    con = duckdb.connect(str(bi_db), read_only=True)
+    try:
+        has_cal = con.execute(
+            "SELECT COUNT(*) FROM information_schema.tables "
+            "WHERE table_schema = 'main_semantic' AND table_name = 'sem_data_refresh_calendar'"
+        ).fetchone()
+        if not has_cal or has_cal[0] == 0:
+            return {"checked": False, "is_break_window": None, "active_statutory_filings": [], "advisory": "Refresh calendar not present."}
+        row = con.execute(
+            "SELECT is_campus_break_or_closure, has_statutory_filing_window, statutory_filing_windows "
+            "FROM main_semantic.sem_data_refresh_calendar WHERE calendar_date = CURRENT_DATE LIMIT 1"
+        ).fetchone()
+        if not row:
+            return {"checked": True, "is_break_window": False, "active_statutory_filings": [], "advisory": "Standard operational day."}
+        is_brk, has_stat, stat_wins = bool(row[0]), bool(row[1]), str(row[2] or "")
+        filings = [s.strip() for s in stat_wins.split("|") if s.strip()]
+        advisory = (
+            "Preferred campus break upgrade window."
+            if is_brk
+            else ("Caution: active statutory filing window(s) today." if has_stat else "Standard operational day.")
+        )
+        return {
+            "checked": True,
+            "is_break_window": is_brk,
+            "active_statutory_filings": filings,
+            "advisory": advisory,
+        }
+    finally:
+        con.close()
+
+
 def deploy_upgrade(
     repo_root: Path = REPO_ROOT,
     *,
@@ -387,10 +425,12 @@ def deploy_upgrade(
         dry_run=dry_run,
         cmd_runner=cmd_runner,
     )
+    safe_window = check_safe_upgrade_window(repo_root=repo_root)
     if dry_run:
         return {
             "dry_run": True,
             "checkpoint": ckpt,
+            "safe_window": safe_window,
             "target_tag": target_tag,
             "auto_rollback_armed": True,
             "passed": True,
