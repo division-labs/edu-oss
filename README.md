@@ -187,7 +187,7 @@ Supporting documentation, production deployment & operations tooling:
 
 ## Institutional Adoption & Operating Rhythm
 
-Rather than prescribing a greenfield software build, the [*EduOSS Playbook*](./edu-oss-playbook.pdf) organizes production stand-up around a five-term integrated planning cycle (`Term 1 Plan Signoff` → `Term 2 Tick: Pilot Review` → `Term 2 Tock: Stand-Up Signoff` → `Term 3 Tick: Parallel-Run Signoff` → `Term 3 Tock: Shadow Signoff` → `Term 4 Assessment Signoff` → `Term 5 Adjustment Plan`), anchored in three core platform pillars:
+Rather than prescribing a greenfield software build, the [*EduOSS Playbook*](./edu-oss-playbook.pdf) organizes production stand-up around a five-term integrated planning cycle (`Term 1 (Plan Signoff)` → `Term 2 (Tick: Pilot Review)` → `Term 2 (Tock: Stand-Up Signoff)` → `Term 3 (Tick: Parallel-Run Signoff)` → `Term 3 (Tock: Shadow Signoff)` → `Term 4 (Assessment Signoff)` → `Term 5 (Adjustment Plan)`), anchored in three core platform pillars:
 
 - **Workload Isolation:** Separate row-oriented registration writes (Server 1) from columnar analytics and census snapshots (Server 2) so reporting never degrades ERP performance.
 - **Cross-Silo Governance:** Align admissions, registrar, financial aid, and IR around shared glossary definitions, Domain Steward ownership, and enforced FERPA privacy boundaries.
