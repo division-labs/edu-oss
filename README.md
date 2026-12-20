@@ -50,7 +50,7 @@ make demo-reset                        # Remove demo volumes so the next `make d
 
 ### 2. Campus Dev / Migration Sandbox (`EDUOSS_ENV=sandbox`)
 
-When ready to connect real campus ERP/API/SFTP sources (`Banner`, `Ethos`/Colleague, `PeopleSoft`, `Jenzabar`, `Canvas`, `Slate`, `NSC`) without losing governance/ITSM workflows:
+When ready to connect real campus ERP/API/SFTP sources (`Banner`, `Ethos`/`Colleague`, `PeopleSoft`, `Jenzabar`, `Canvas`, `Slate`, `NSC`) without losing governance/ITSM workflows:
 
 ```bash
 make purge-synthetic    # Clean-wipe synthetic student/DuckDB/MinIO records & stamp .campus_initialized
