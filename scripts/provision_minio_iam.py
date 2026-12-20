@@ -8,6 +8,14 @@ import json
 import os
 from pathlib import Path
 
+DEFAULT_SCOPED_ACCOUNTS: tuple[tuple[str, str, str], ...] = (
+    ("bronze-writer", "MINIO_BRONZE_WRITER_ACCESS_KEY", "MINIO_BRONZE_WRITER_SECRET_KEY"),
+    ("gold-reader", "MINIO_GOLD_READER_ACCESS_KEY", "MINIO_GOLD_READER_SECRET_KEY"),
+    ("gold-writer", "MINIO_GOLD_WRITER_ACCESS_KEY", "MINIO_GOLD_WRITER_SECRET_KEY"),
+    ("backup-writer", "MINIO_BACKUP_WRITER_ACCESS_KEY", "MINIO_BACKUP_WRITER_SECRET_KEY"),
+    ("ml-pipeline-rw", "MINIO_ML_PIPELINE_ACCESS_KEY", "MINIO_ML_PIPELINE_SECRET_KEY"),
+)
+
 
 def build_iam_policies(
     bronze_bucket: str = "lakehouse-bronze",
@@ -107,9 +115,53 @@ def build_iam_policies(
     }
 
 
+def provision_minio_service_accounts(
+    policies: dict[str, dict[str, object]],
+    *,
+    endpoint: str | None = None,
+    root_user: str | None = None,
+    root_password: str | None = None,
+    env_map: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Idempotently register policies and scoped service accounts on live MinIO via MinioAdmin."""
+    from minio.credentials.providers import StaticProvider
+    from minio.error import S3Error
+    from minio.minioadmin import MinioAdmin
+
+    src_env = dict(os.environ) if env_map is None else env_map
+    raw_ep = (endpoint or src_env.get("MINIO_ENDPOINT", "http://127.0.0.1:9000")).strip()
+    secure = raw_ep.startswith("https://")
+    host = raw_ep.replace("https://", "").replace("http://", "").rstrip("/")
+    admin = MinioAdmin(
+        endpoint=host,
+        credentials=StaticProvider(
+            access_key=root_user or src_env.get("MINIO_ROOT_USER", "minioadmin"),
+            secret_key=root_password or src_env.get("MINIO_ROOT_PASSWORD", "change_me_local_minio"),
+        ),
+        secure=secure,
+    )
+    results: dict[str, str] = {}
+    for policy_name, ak_var, sk_var in DEFAULT_SCOPED_ACCOUNTS:
+        policy_doc = policies[policy_name]
+        admin.policy_add(policy_name, policy=policy_doc)
+        ak = src_env.get(ak_var, "").strip()
+        sk = src_env.get(sk_var, "").strip()
+        if ak and sk:
+            try:
+                admin.add_service_account(access_key=ak, secret_key=sk, name=f"eduoss-{policy_name}", policy=policy_doc)
+                results[policy_name] = "created"
+            except (S3Error, ValueError, RuntimeError, OSError):
+                admin.update_service_account(access_key=ak, secret_key=sk, name=f"eduoss-{policy_name}", policy=policy_doc)
+                results[policy_name] = "updated"
+        else:
+            results[policy_name] = "policy_only"
+    return results
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Write MinIO IAM policies and print mc provisioning commands.")
+    parser = argparse.ArgumentParser(description="Write MinIO IAM policies and optionally apply live service accounts.")
     parser.add_argument("--out-dir", default="deploy/minio-iam", help="Directory for policy JSON files")
+    parser.add_argument("--apply", action="store_true", help="Provision policies & service accounts on live MinIO")
     args = parser.parse_args()
 
     out_dir = Path(args.out_dir)
@@ -125,9 +177,13 @@ def main() -> int:
         (out_dir / f"{name}.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
 
     print(f"Wrote {len(policies)} MinIO IAM policy files to {out_dir}/")
-    for name in policies:
-        print(f"  mc admin policy create eduoss {name} {out_dir / f'{name}.json'}")
-        print(f"  mc admin user svcacct add --policy {out_dir / f'{name}.json'} eduoss <MINIO_ROOT_USER>")
+    if args.apply:
+        applied = provision_minio_service_accounts(policies)
+        print(f"Applied live MinIO IAM service accounts: {applied}")
+    else:
+        for name in policies:
+            print(f"  mc admin policy create eduoss {name} {out_dir / f'{name}.json'}")
+            print(f"  mc admin user svcacct add --policy {out_dir / f'{name}.json'} eduoss <MINIO_ROOT_USER>")
     return 0
 
 

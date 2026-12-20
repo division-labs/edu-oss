@@ -597,3 +597,11 @@
 	tls {$EDUOSS_TLS_MODE:internal}
 	import eduoss_routes
 }
+
+# Internal-only Ollama gateway so containers on eduoss_data_internal (internal: true)
+# reach Host Metal or remote GPU Ollama without any public internet egress.
+http://:11434 {
+	reverse_proxy {$EDUOSS_OLLAMA_UPSTREAM:host.docker.internal:11434} {
+		header_up Host localhost:11434
+	}
+}

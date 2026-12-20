@@ -14,6 +14,8 @@ BEGIN
 END
 $$;
 
+ALTER ROLE role_ir_analyst SET statement_timeout = '30s';
+
 GRANT USAGE ON SCHEMA public TO role_ir_analyst;
 GRANT SELECT ON
     ref_terms, xw_term_year, ref_term_calendar, ref_academic_calendar_vw,

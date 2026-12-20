@@ -270,12 +270,14 @@ def _upload_bytes_to_minio(bucket: str, object_name: str, payload: bytes, conten
             secure = endpoint.startswith("https://")
             host = endpoint.replace("https://", "").replace("http://", "").rstrip("/")
             access_key = (
-                os.getenv("MINIO_GOLD_WRITER_ACCESS_KEY")
+                os.getenv("MINIO_ML_PIPELINE_ACCESS_KEY")
+                or os.getenv("MINIO_GOLD_WRITER_ACCESS_KEY")
                 or os.getenv("AWS_ACCESS_KEY_ID")
                 or os.getenv("MINIO_ROOT_USER", "minioadmin")
             )
             secret_key = (
-                os.getenv("MINIO_GOLD_WRITER_SECRET_KEY")
+                os.getenv("MINIO_ML_PIPELINE_SECRET_KEY")
+                or os.getenv("MINIO_GOLD_WRITER_SECRET_KEY")
                 or os.getenv("AWS_SECRET_ACCESS_KEY")
                 or os.getenv("MINIO_ROOT_PASSWORD", "change_me_local_minio")
             )

@@ -511,6 +511,30 @@ def check_ingress_and_services(
                     "Expose only caddy ports 80:80 and 443:443 in production Compose.",
                 )
             )
+        if isinstance(doc.get("networks"), dict):
+            from scripts.check_container_hardening import audit_compose_hardening
+
+            hardening_issues = audit_compose_hardening(repo_root)
+            if not hardening_issues:
+                results.append(
+                    CheckResult(
+                        "ingress_services",
+                        "container_hardening",
+                        STATUS_PASS,
+                        "CIS/NIST hardening, eduoss_data_internal (internal: true), and credential isolation verified",
+                    )
+                )
+            else:
+                st = STATUS_FAIL if eduoss_env in {"production", "sandbox"} else STATUS_WARN
+                results.append(
+                    CheckResult(
+                        "ingress_services",
+                        "container_hardening",
+                        st,
+                        f"{len(hardening_issues)} container hardening violation(s): {hardening_issues[0]}",
+                        "Run `make check-hardening` to inspect and remediate Compose/Dockerfile violations.",
+                    )
+                )
 
     domain = (env_map.get("EDUOSS_DOMAIN") or "127.0.0.1").strip()
     tls_mode = (env_map.get("EDUOSS_TLS_MODE") or "internal").strip().lower()

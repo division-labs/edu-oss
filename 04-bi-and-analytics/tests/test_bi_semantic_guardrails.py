@@ -2354,3 +2354,46 @@ def test_m051_01_oidc_mfa_session_revocation_and_break_glass(
         token_out_path=bg_tok,
     )
     assert bg_res["token_sha256"] and bg_audit.is_file() and bg_tok.is_file()
+
+
+def test_m051_02_network_split_container_hardening_and_scoped_iam() -> None:
+    """Verify #140 eduoss_data_internal split, CIS/NIST controls, zero root broadcast & scoped MinIO/PG IAM."""
+    import runpy
+
+    import yaml
+
+    hard_mod = runpy.run_path(str(REPO_ROOT / "scripts/check_container_hardening.py"))
+    violations = hard_mod["audit_compose_hardening"](REPO_ROOT)
+    assert violations == [], f"Container hardening violations: {violations}"
+
+    compose = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
+    nets = compose["networks"]
+    assert nets["eduoss_data_internal"]["internal"] is True
+    assert "eduoss_ingress" in nets and "eduoss_egress" in nets
+    assert (REPO_ROOT / "deploy/docker-compose.egress.yml").is_file()
+
+    # Internal Caddy Ollama gateway allows internal:true containers to reach Host Metal Ollama safely
+    for caddy_rel in ("deploy/Caddyfile", "deploy/Caddyfile.subdomains"):
+        ctxt = (REPO_ROOT / caddy_rel).read_text(encoding="utf-8")
+        assert "http://:11434" in ctxt and "header_up Host localhost:11434" in ctxt
+
+    # sis-postgres enforces SCRAM-SHA-256 and interactive roles bound statement_timeout = '30s'
+    pg_svc = compose["services"]["sis-postgres"]
+    assert "scram-sha-256" in pg_svc["environment"]["POSTGRES_INITDB_ARGS"]
+    assert "password_encryption=scram-sha-256" in pg_svc["command"]
+    rls_sql = (REPO_ROOT / "01-oltp-olap-and-dba/sql/rls_policies.sql").read_text(encoding="utf-8")
+    assert "ALTER ROLE role_ir_analyst SET statement_timeout = '30s';" in rls_sql
+    assert "ALTER ROLE dean_eng_user SET statement_timeout = '30s';" in rls_sql
+
+    # Scoped MinIO IAM includes ml-pipeline-rw and runtime_secrets maps ml-pipeline-rw cleanly
+    iam_mod = runpy.run_path(str(REPO_ROOT / "scripts/provision_minio_iam.py"))
+    policies = iam_mod["build_iam_policies"]()
+    assert set(policies) == {"bronze-writer", "gold-reader", "gold-writer", "backup-writer", "ml-pipeline-rw"}
+    sec_mod = runpy.run_path(str(REPO_ROOT / "scripts/runtime_secrets.py"))
+    assert "ml-pipeline-rw" in sec_mod["MINIO_SERVICE_ACCOUNT_ENV_MAP"]
+
+    # demo_stack build_demo_env provisions scoped MinIO service-account defaults
+    demo_mod = runpy.run_path(str(REPO_ROOT / "scripts/demo_stack.py"))
+    demo_env = demo_mod["build_demo_env"]({})
+    assert demo_env["MINIO_ML_PIPELINE_ACCESS_KEY"] == "eduoss-ml-pipeline"
+    assert demo_env["MINIO_BACKUP_WRITER_ACCESS_KEY"] == "eduoss-backup-writer"
