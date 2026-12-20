@@ -683,10 +683,59 @@ def main() -> None:
         },
         description="Course-level bottleneck table showing enrollment volume, SCH, and DFW rate.",
     )
+    course_tier_expr = {
+        "expressionType": "SQL",
+        "sqlExpression": (
+            "CASE WHEN is_gateway_course THEN 'Gateway Course' "
+            "WHEN is_developmental THEN 'Developmental' ELSE 'Standard Course' END"
+        ),
+        "label": "Course Tier",
+    }
+    bar_dfw_modality = client.ensure_chart(
+        "Campus & Modality DFW Comparison",
+        datasets["mart_course_bottlenecks"],
+        "echarts_timeseries_bar",
+        {
+            "viz_type": "echarts_timeseries_bar",
+            "x_axis": "class_campus_code",
+            "metrics": [m_dfw],
+            "groupby": [course_tier_expr],
+            "show_legend": True,
+            "show_value": True,
+            "rich_tooltip": True,
+            "color_scheme": "okabeIto",
+            "y_axis_format": ".1f",
+            "y_axis_bounds": [0, 100],
+            "x_axis_title": "Class Campus / Modality",
+            "x_axis_title_margin": 30,
+            "y_axis_title": "Avg DFW Rate (%)",
+            "y_axis_title_position": "Top",
+            "y_axis_title_margin": 20,
+        },
+        queries=[
+            {
+                "columns": ["class_campus_code", course_tier_expr],
+                "metrics": [m_dfw],
+                "orderby": [["class_campus_code", True]],
+                "row_limit": 200,
+            }
+        ],
+        description="Online (CAMP_ONL) vs. residential DFW comparison across gateway, developmental, and standard courses.",
+    )
 
     # Tab 4: Net Tuition & Aid
     m_gross = _simple_metric("gross_tuition_fees", "SUM", "Gross Tuition & Fees")
     m_disc = _simple_metric("unfunded_institutional_discount", "SUM", "Unfunded Institutional Discount")
+    m_disc_rate = {
+        "expressionType": "SQL",
+        "sqlExpression": "ROUND(100.0 * SUM(unfunded_institutional_discount) / NULLIF(SUM(gross_tuition_fees), 0), 2)",
+        "label": "Institutional Discount Rate (%)",
+    }
+    m_endow_rate = {
+        "expressionType": "SQL",
+        "sqlExpression": "ROUND(100.0 * SUM(endowed_aid_offset) / NULLIF(SUM(gross_tuition_fees), 0), 2)",
+        "label": "Endowed Aid Offset (%)",
+    }
     bar_tuition = client.ensure_chart(
         "Net Tuition Revenue & Institutional Discount by Academic Year",
         datasets["mart_net_tuition_aid"],
@@ -744,11 +793,44 @@ def main() -> None:
         ],
         description="Donut breakdown of cumulative gross tuition & fees by student_campus_code with direct % labels.",
     )
+    line_discount_rate = client.ensure_chart(
+        "Institutional Discount Rate (%) & Endowed Aid Offset",
+        datasets["mart_net_tuition_aid"],
+        "echarts_timeseries_line",
+        {
+            "viz_type": "echarts_timeseries_line",
+            "x_axis": "academic_year",
+            "metrics": [m_disc_rate, m_endow_rate],
+            "show_legend": True,
+            "show_value": True,
+            "rich_tooltip": True,
+            "color_scheme": "okabeIto",
+            "y_axis_format": ".1f",
+            "y_axis_bounds": [0, 100],
+            "xAxisForceCategorical": True,
+            "x_axis_title": "Academic Year",
+            "x_axis_title_margin": 30,
+            "y_axis_title": "Share of Gross Tuition (%)",
+            "y_axis_title_position": "Top",
+            "y_axis_title_margin": 20,
+        },
+        queries=[
+            {
+                "columns": ["academic_year"],
+                "metrics": [m_disc_rate, m_endow_rate],
+                "orderby": [["academic_year", True]],
+                "row_limit": 100,
+            }
+        ],
+        description="Multi-year trend comparing unfunded institutional discount rate against endowed aid offset as a share of gross tuition.",
+    )
 
     # Tab 5: Admissions Funnel (CDS) & IPEDS 6-Yr Graduation
     m_apps = _simple_metric("cds_c1_applicants", "SUM", "Applicants")
     m_admit = _simple_metric("cds_c1_admitted", "SUM", "Admitted")
     m_enr = _simple_metric("cds_c1_enrolled", "SUM", "Enrolled (FTFT)")
+    m_admit_rate = _simple_metric("admit_rate_pct", "AVG", "Admit Rate (%)")
+    m_yield_rate = _simple_metric("yield_rate_pct", "AVG", "Yield Rate (%)")
     bar_cds_funnel = client.ensure_chart(
         "CDS Section C — FTFT Admissions Funnel by Term",
         datasets["mart_cds_enrollment_admissions"],
@@ -777,6 +859,36 @@ def main() -> None:
             }
         ],
         description="Common Data Set (CDS) Section C applicants, admitted, and matriculated FTFT students.",
+    )
+    line_admit_yield = client.ensure_chart(
+        "CDS Admit Rate (%) & Yield Rate (%) Trend",
+        datasets["mart_cds_enrollment_admissions"],
+        "echarts_timeseries_line",
+        {
+            "viz_type": "echarts_timeseries_line",
+            "x_axis": "reporting_term_code",
+            "metrics": [m_admit_rate, m_yield_rate],
+            "show_legend": True,
+            "show_value": True,
+            "rich_tooltip": True,
+            "color_scheme": "okabeIto",
+            "y_axis_format": ".1f",
+            "y_axis_bounds": [0, 100],
+            "x_axis_title": "Reporting Term",
+            "x_axis_title_margin": 30,
+            "y_axis_title": "Rate (%)",
+            "y_axis_title_position": "Top",
+            "y_axis_title_margin": 20,
+        },
+        queries=[
+            {
+                "columns": ["reporting_term_code"],
+                "metrics": [m_admit_rate, m_yield_rate],
+                "orderby": [["reporting_term_code", True]],
+                "row_limit": 100,
+            }
+        ],
+        description="CDS Section C admit rate and matriculation yield rate trend across reporting terms.",
     )
 
     m_grad150 = _simple_metric("grad_rate_150_pct", "AVG", "Avg 150% Grad Rate (%)")
@@ -810,6 +922,38 @@ def main() -> None:
             }
         ],
         description="IPEDS GR 150% completion rate by FT/PT attendance and entering Pell eligibility.",
+    )
+    bar_ipeds_gr_race = client.ensure_chart(
+        "IPEDS 150% 6-Year Graduation Rate by Race/Ethnicity",
+        datasets["mart_ipeds_fall_enrollment_gr"],
+        "echarts_timeseries_bar",
+        {
+            "viz_type": "echarts_timeseries_bar",
+            "x_axis": "ipeds_race_ethnicity_code",
+            "metrics": [m_grad150],
+            "groupby": ["sex_code"],
+            "show_legend": True,
+            "show_value": True,
+            "rich_tooltip": True,
+            "color_scheme": "okabeIto",
+            "y_axis_format": ".1f",
+            "y_axis_bounds": [0, 100],
+            "xAxisForceCategorical": True,
+            "x_axis_title": "IPEDS Race/Ethnicity Code",
+            "x_axis_title_margin": 30,
+            "y_axis_title": "150% Grad Rate (%)",
+            "y_axis_title_position": "Top",
+            "y_axis_title_margin": 20,
+        },
+        queries=[
+            {
+                "columns": ["ipeds_race_ethnicity_code", "sex_code"],
+                "metrics": [m_grad150],
+                "orderby": [["ipeds_race_ethnicity_code", True]],
+                "row_limit": 200,
+            }
+        ],
+        description="IPEDS 150% 6-year graduation rate by race/ethnicity and sex with FERPA n < 10 suppression preserved.",
     )
 
     # Tab 6: Where Are We Now? & Planning
@@ -903,11 +1047,15 @@ def main() -> None:
         bar_retention,
         tbl_retention,
         bar_dfw,
+        bar_dfw_modality,
         tbl_dfw,
         bar_tuition,
         donut_tuition_campus,
+        line_discount_rate,
         bar_cds_funnel,
+        line_admit_yield,
         bar_ipeds_gr,
+        bar_ipeds_gr_race,
         tbl_where_now,
         tbl_planning_events,
         tbl_survey_conflicts,
@@ -1020,53 +1168,78 @@ def main() -> None:
         "TAB-3": {
             "type": "TAB",
             "id": "TAB-3",
-            "children": ["ROW-T3-MAIN"],
+            "children": ["ROW-T3-TOP", "ROW-T3-BOT"],
             "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN"],
             "meta": {"text": "Course Bottlenecks & DFW"},
         },
-        "ROW-T3-MAIN": {
+        "ROW-T3-TOP": {
             "type": "ROW",
-            "id": "ROW-T3-MAIN",
-            "children": [f"CHART-{bar_dfw}", f"CHART-{tbl_dfw}"],
+            "id": "ROW-T3-TOP",
+            "children": [f"CHART-{bar_dfw}", f"CHART-{bar_dfw_modality}"],
             "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-3"],
             "meta": {"background": "BACKGROUND_TRANSPARENT"},
         },
-        f"CHART-{bar_dfw}": _chart_node(bar_dfw, 6, 58, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-3", "ROW-T3-MAIN"]),
-        f"CHART-{tbl_dfw}": _chart_node(tbl_dfw, 6, 58, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-3", "ROW-T3-MAIN"]),
+        f"CHART-{bar_dfw}": _chart_node(bar_dfw, 6, 48, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-3", "ROW-T3-TOP"]),
+        f"CHART-{bar_dfw_modality}": _chart_node(bar_dfw_modality, 6, 48, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-3", "ROW-T3-TOP"]),
+        "ROW-T3-BOT": {
+            "type": "ROW",
+            "id": "ROW-T3-BOT",
+            "children": [f"CHART-{tbl_dfw}"],
+            "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-3"],
+            "meta": {"background": "BACKGROUND_TRANSPARENT"},
+        },
+        f"CHART-{tbl_dfw}": _chart_node(tbl_dfw, 12, 46, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-3", "ROW-T3-BOT"]),
         # Tab 4
         "TAB-4": {
             "type": "TAB",
             "id": "TAB-4",
-            "children": ["ROW-T4-MAIN"],
+            "children": ["ROW-T4-TOP", "ROW-T4-BOT"],
             "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN"],
             "meta": {"text": "Net Tuition & Aid"},
         },
-        "ROW-T4-MAIN": {
+        "ROW-T4-TOP": {
             "type": "ROW",
-            "id": "ROW-T4-MAIN",
+            "id": "ROW-T4-TOP",
             "children": [f"CHART-{bar_tuition}", f"CHART-{donut_tuition_campus}"],
             "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-4"],
             "meta": {"background": "BACKGROUND_TRANSPARENT"},
         },
-        f"CHART-{bar_tuition}": _chart_node(bar_tuition, 8, 56, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-4", "ROW-T4-MAIN"]),
-        f"CHART-{donut_tuition_campus}": _chart_node(donut_tuition_campus, 4, 56, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-4", "ROW-T4-MAIN"]),
+        f"CHART-{bar_tuition}": _chart_node(bar_tuition, 8, 48, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-4", "ROW-T4-TOP"]),
+        f"CHART-{donut_tuition_campus}": _chart_node(donut_tuition_campus, 4, 48, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-4", "ROW-T4-TOP"]),
+        "ROW-T4-BOT": {
+            "type": "ROW",
+            "id": "ROW-T4-BOT",
+            "children": [f"CHART-{line_discount_rate}"],
+            "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-4"],
+            "meta": {"background": "BACKGROUND_TRANSPARENT"},
+        },
+        f"CHART-{line_discount_rate}": _chart_node(line_discount_rate, 12, 44, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-4", "ROW-T4-BOT"]),
         # Tab 5
         "TAB-5": {
             "type": "TAB",
             "id": "TAB-5",
-            "children": ["ROW-T5-MAIN"],
+            "children": ["ROW-T5-TOP", "ROW-T5-BOT"],
             "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN"],
             "meta": {"text": "Admissions & 6-Yr Grad"},
         },
-        "ROW-T5-MAIN": {
+        "ROW-T5-TOP": {
             "type": "ROW",
-            "id": "ROW-T5-MAIN",
-            "children": [f"CHART-{bar_cds_funnel}", f"CHART-{bar_ipeds_gr}"],
+            "id": "ROW-T5-TOP",
+            "children": [f"CHART-{bar_cds_funnel}", f"CHART-{line_admit_yield}"],
             "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-5"],
             "meta": {"background": "BACKGROUND_TRANSPARENT"},
         },
-        f"CHART-{bar_cds_funnel}": _chart_node(bar_cds_funnel, 6, 56, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-5", "ROW-T5-MAIN"]),
-        f"CHART-{bar_ipeds_gr}": _chart_node(bar_ipeds_gr, 6, 56, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-5", "ROW-T5-MAIN"]),
+        f"CHART-{bar_cds_funnel}": _chart_node(bar_cds_funnel, 6, 48, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-5", "ROW-T5-TOP"]),
+        f"CHART-{line_admit_yield}": _chart_node(line_admit_yield, 6, 48, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-5", "ROW-T5-TOP"]),
+        "ROW-T5-BOT": {
+            "type": "ROW",
+            "id": "ROW-T5-BOT",
+            "children": [f"CHART-{bar_ipeds_gr}", f"CHART-{bar_ipeds_gr_race}"],
+            "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-5"],
+            "meta": {"background": "BACKGROUND_TRANSPARENT"},
+        },
+        f"CHART-{bar_ipeds_gr}": _chart_node(bar_ipeds_gr, 6, 48, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-5", "ROW-T5-BOT"]),
+        f"CHART-{bar_ipeds_gr_race}": _chart_node(bar_ipeds_gr_race, 6, 48, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-5", "ROW-T5-BOT"]),
         # Tab 6
         "TAB-6": {
             "type": "TAB",
@@ -1114,6 +1287,13 @@ def main() -> None:
             "Applicants": "#56B4E9",
             "Admitted": "#E69F00",
             "Enrolled (FTFT)": "#009E73",
+            "Admit Rate (%)": "#0072B2",
+            "Yield Rate (%)": "#009E73",
+            "Institutional Discount Rate (%)": "#D55E00",
+            "Endowed Aid Offset (%)": "#009E73",
+            "Gateway Course": "#D55E00",
+            "Developmental": "#CC79A7",
+            "Standard Course": "#0072B2",
         },
         "native_filter_configuration": [
             {

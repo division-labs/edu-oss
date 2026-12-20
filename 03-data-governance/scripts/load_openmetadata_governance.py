@@ -1143,11 +1143,15 @@ def load_superset_dashboards(
         ("ftft_retention_rate_by_college_pell", "FTFT Retention Rate (%) by College & Pell", "Bar", "IR_Director"),
         ("ftft_retention_by_college_pell", "Fall-to-Fall FTFT Retention by College & Pell", "Table", "IR_Director"),
         ("gateway_dfw_rate_by_subject", "Gateway & Developmental DFW Rate (%) by Subject", "Bar", "Provost_Academic_Affairs"),
+        ("campus_modality_dfw_comparison", "Campus & Modality DFW Comparison", "Bar", "Provost_Academic_Affairs"),
         ("gateway_dfw_bottlenecks", "Gateway & Developmental Enrollment vs. DFW Rate", "Table", "Provost_Academic_Affairs"),
         ("net_tuition_revenue_and_discount", "Net Tuition Revenue & Institutional Discount by Academic Year", "Bar", "CFO_Budget"),
         ("gross_tuition_share_by_campus", "Gross Tuition Share by Student Campus", "Pie", "CFO_Budget"),
+        ("institutional_discount_rate_trend", "Institutional Discount Rate (%) & Endowed Aid Offset", "Line", "CFO_Budget"),
         ("cds_section_c_admissions_funnel", "CDS Section C — FTFT Admissions Funnel by Term", "Bar", "University_Registrar"),
+        ("cds_admit_and_yield_rate_trend", "CDS Admit Rate (%) & Yield Rate (%) Trend", "Line", "University_Registrar"),
         ("ipeds_150pct_graduation_rate", "IPEDS 150% 6-Year Graduation Rate (%) by Pell & FT/PT", "Bar", "IR_Director"),
+        ("ipeds_150pct_graduation_by_race", "IPEDS 150% 6-Year Graduation Rate by Race/Ethnicity", "Bar", "IR_Director"),
     ]
     sup_base = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
     sup_chart_urls: dict[str, str] = {}
