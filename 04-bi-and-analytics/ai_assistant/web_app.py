@@ -55,7 +55,8 @@ COOKBOOK_EDIT_ROLES = frozenset({"admin", "ir_analyst_user"})
 _SCRIPTS_DIR = str(Path(__file__).resolve().parents[2] / "scripts")
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
-from structured_log import get_logger, log_event
+from runtime_secrets import get_secret
+from structured_log import get_logger, get_request_id, log_event, set_request_id
 
 LOGGER = get_logger("eduoss.eduai")
 FRAPPE_URL = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
@@ -751,7 +752,7 @@ def _create_superset_sandbox_query(role: str, question: str, sql: str) -> str | 
         client = sup_mod["SupersetClient"](
             SUPERSET_URL,
             os.getenv("SUPERSET_USER", "admin"),
-            os.getenv("SUPERSET_PASSWORD", "admin"),
+            get_secret("SUPERSET_PASSWORD", "admin"),
         )
         db_id = client.ensure_database(
             "eduoss_duckdb_bi",
@@ -799,7 +800,7 @@ def _submit_to_frappe(role: str, question: str, sql: str, superset_url: str | No
     sess = requests.Session()
     sess.post(
         f"{FRAPPE_URL}/api/method/login",
-        data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": os.getenv("FRAPPE_PASSWORD", "admin")},
+        data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": get_secret("FRAPPE_PASSWORD", "admin")},
         timeout=10,
     ).raise_for_status()
     sup_line = f"\n\nSuperset SQL Lab Draft:\n{superset_url}" if superset_url else ""
@@ -2383,8 +2384,47 @@ def verify_mfa_claims(
     return False, "Missing required MFA acr/amr claim in OIDC session."
 
 
+def render_prometheus_metrics() -> str:
+    r"""Render lightweight read-only Prometheus gauges for queue depth, BI readiness & audit health (#141)."""
+    q = get_job_queue()
+    bi_ready = 1 if BI_DUCKDB_PATH.is_file() else 0
+    ok_chain, chain_entries = verify_audit_chain(AUDIT_PATH)
+    backup_age_hours = -1.0
+    backup_dir = Path(__file__).resolve().parents[2] / "data" / "exports" / "backup_heartbeats"
+    if backup_dir.is_dir():
+        stamps = sorted(backup_dir.glob("*.json"))
+        if stamps:
+            backup_age_hours = round(max(0.0, (time.time() - stamps[-1].stat().st_mtime) / 3600.0), 3)
+    lines = [
+        "# HELP eduoss_ai_queue_depth Current queued EduAI Text-to-SQL requests",
+        "# TYPE eduoss_ai_queue_depth gauge",
+        f"eduoss_ai_queue_depth {q._queue.qsize()}",
+        "# HELP eduoss_ai_queue_capacity Configured maximum EduAI FIFO queue size",
+        "# TYPE eduoss_ai_queue_capacity gauge",
+        f"eduoss_ai_queue_capacity {q.max_queue}",
+        "# HELP eduoss_bi_db_ready Whether L1/L2 BI DuckDB snapshot exists on disk (1=ready, 0=missing)",
+        "# TYPE eduoss_bi_db_ready gauge",
+        f"eduoss_bi_db_ready {bi_ready}",
+        "# HELP eduoss_audit_chain_valid Whether EduAI SHA-256 audit log chain verifies cleanly (1=valid, 0=invalid)",
+        "# TYPE eduoss_audit_chain_valid gauge",
+        f"eduoss_audit_chain_valid {1 if ok_chain else 0}",
+        "# HELP eduoss_audit_chain_entries Total entries verified in EduAI SHA-256 audit ledger",
+        "# TYPE eduoss_audit_chain_entries gauge",
+        f"eduoss_audit_chain_entries {chain_entries}",
+        "# HELP eduoss_backup_latest_age_hours Latest recorded backup heartbeat age in hours (-1 if unavailable)",
+        "# TYPE eduoss_backup_latest_age_hours gauge",
+        f"eduoss_backup_latest_age_hours {backup_age_hours}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 class AssistantHandler(BaseHTTPRequestHandler):
     r"""HTTP handler for the interactive Self-Service IR Assistant Chat UI."""
+
+    def _bind_request_id(self) -> str:
+        req_id = (self.headers.get("X-Request-ID") or "").strip() or uuid.uuid4().hex
+        set_request_id(req_id)
+        return req_id
 
     def _send_bytes(
         self,
@@ -2396,6 +2436,9 @@ class AssistantHandler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
+        req_id = get_request_id()
+        if req_id:
+            self.send_header("X-Request-ID", req_id)
         if extra_headers:
             for k, v in extra_headers.items():
                 self.send_header(k, v)
@@ -2424,6 +2467,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
         return active_env == "production" or sec_prof == "standup"
 
     def do_GET(self) -> None:
+        self._bind_request_id()
         clean_path = self.path.split("?", 1)[0]
         if clean_path == "/healthz":
             bi_path = Path(__file__).resolve().parents[2] / "data" / "university_lakehouse_bi.duckdb"
@@ -2435,6 +2479,9 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 "queue_depth": q._queue.qsize(),
             }
             self._send_bytes((json.dumps(health_payload) + "\n").encode("utf-8"), "application/json")
+            return
+        if clean_path == "/metrics":
+            self._send_bytes(render_prometheus_metrics().encode("utf-8"), "text/plain; version=0.0.4; charset=utf-8")
             return
         mfa_ok, mfa_reason = verify_mfa_claims(self.headers)
         if not mfa_ok:
@@ -2597,6 +2644,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
         self._send_bytes(rendered.encode("utf-8"), "text/html; charset=utf-8")
 
     def do_POST(self) -> None:
+        self._bind_request_id()
         mfa_ok, mfa_reason = verify_mfa_claims(self.headers)
         if not mfa_ok:
             self._send_bytes(

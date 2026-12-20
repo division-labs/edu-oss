@@ -87,12 +87,46 @@ def get_minio_credentials(account_role: str = "admin") -> tuple[str, str]:
     )
 
 
-def get_minio_client(account_role: str = "admin") -> Minio:
-    """Construct a Minio client using scoped IAM service account credentials."""
-    from minio import Minio
-
-    raw_ep = os.getenv("MINIO_ENDPOINT", "http://127.0.0.1:9000").strip()
+def get_s3_client_config(account_role: str = "admin") -> dict[str, object]:
+    """Resolve cloud-pluggable S3/MinIO endpoint, IAM/IRSA mode, SSE-KMS, and credentials (#141)."""
+    raw_ep = (
+        os.getenv("EDUOSS_S3_ENDPOINT", "").strip()
+        or os.getenv("MINIO_ENDPOINT", "http://127.0.0.1:9000").strip()
+    )
     secure = raw_ep.startswith("https://")
     endpoint = raw_ep.replace("http://", "").replace("https://", "").rstrip("/")
-    ak, sk = get_minio_credentials(account_role=account_role)
-    return Minio(endpoint, access_key=ak, secret_key=sk, secure=secure)
+    use_iam = os.getenv("EDUOSS_S3_USE_IAM_ROLE", "").strip().lower() in {"1", "true", "yes"}
+    ak, sk = ("", "") if use_iam else get_minio_credentials(account_role=account_role)
+    return {
+        "endpoint": endpoint,
+        "secure": secure,
+        "region": os.getenv("EDUOSS_S3_REGION", os.getenv("AWS_DEFAULT_REGION", "us-east-1")).strip() or "us-east-1",
+        "use_iam_role": use_iam,
+        "access_key": ak,
+        "secret_key": sk,
+        "sse_mode": os.getenv("MINIO_SSE_MODE", "").strip().upper(),
+        "kms_key_id": get_secret("KMS_KEY_ID", ""),
+    }
+
+
+def get_minio_client(account_role: str = "admin") -> Minio:
+    """Construct a Minio client using scoped IAM service account credentials or IAM/IRSA provider."""
+    from minio import Minio
+
+    cfg = get_s3_client_config(account_role=account_role)
+    if cfg["use_iam_role"]:
+        from minio.credentials.providers import IamAwsProvider
+
+        return Minio(
+            str(cfg["endpoint"]),
+            credentials=IamAwsProvider(),
+            region=str(cfg["region"]),
+            secure=bool(cfg["secure"]),
+        )
+    return Minio(
+        str(cfg["endpoint"]),
+        access_key=str(cfg["access_key"]),
+        secret_key=str(cfg["secret_key"]),
+        region=str(cfg["region"]),
+        secure=bool(cfg["secure"]),
+    )

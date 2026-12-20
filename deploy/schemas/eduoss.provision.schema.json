@@ -1,7 +1,7 @@
 {
   "$defs": {
     "BackupStorageConfig": {
-      "description": "Object storage, backup cadence, and GPG encryption retention settings.",
+      "description": "Object storage, backup cadence, cloud S3/IRSA, and asymmetric/KMS encryption settings.",
       "properties": {
         "cron_expression": {
           "default": "0 2 * * *",
@@ -23,6 +23,26 @@
         "s3_endpoint": {
           "default": "http://minio:9000",
           "title": "S3 Endpoint",
+          "type": "string"
+        },
+        "s3_use_iam_role": {
+          "default": false,
+          "title": "S3 Use Iam Role",
+          "type": "boolean"
+        },
+        "s3_region": {
+          "default": "us-east-1",
+          "title": "S3 Region",
+          "type": "string"
+        },
+        "sse_mode": {
+          "default": "",
+          "enum": [
+            "",
+            "SSE-S3",
+            "SSE-KMS"
+          ],
+          "title": "Sse Mode",
           "type": "string"
         },
         "bucket_bronze": {
@@ -276,6 +296,11 @@
           "title": "Alert Webhook Secret Ref",
           "type": "string"
         },
+        "otlp_endpoint": {
+          "default": "",
+          "title": "Otlp Endpoint",
+          "type": "string"
+        },
         "openmetadata_strict_sync": {
           "default": false,
           "title": "Openmetadata Strict Sync",
@@ -375,6 +400,55 @@
         }
       },
       "title": "RuntimeSizingConfig",
+      "type": "object"
+    },
+    "SecurityCryptoConfig": {
+      "description": "Crypto-agility, PQC readiness, internal TLS, and KMS envelope configuration (#141).",
+      "properties": {
+        "crypto_profile": {
+          "default": "classical_modern",
+          "enum": [
+            "classical_modern",
+            "pqc_hybrid",
+            "pqc_strict"
+          ],
+          "title": "Crypto Profile",
+          "type": "string"
+        },
+        "backup_cipher_backend": {
+          "anyOf": [
+            {
+              "enum": [
+                "gpg",
+                "age",
+                "kms"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Backup Cipher Backend"
+        },
+        "internal_tls_enabled": {
+          "default": false,
+          "title": "Internal Tls Enabled",
+          "type": "boolean"
+        },
+        "kms_key_id_secret_ref": {
+          "default": "",
+          "title": "Kms Key Id Secret Ref",
+          "type": "string"
+        },
+        "require_file_secrets": {
+          "default": false,
+          "title": "Require File Secrets",
+          "type": "boolean"
+        }
+      },
+      "title": "SecurityCryptoConfig",
       "type": "object"
     },
     "SystemConnectorSpec": {
@@ -574,6 +648,9 @@
     },
     "backup": {
       "$ref": "#/$defs/BackupStorageConfig"
+    },
+    "security": {
+      "$ref": "#/$defs/SecurityCryptoConfig"
     },
     "network": {
       "$ref": "#/$defs/NetworkRoutingConfig"

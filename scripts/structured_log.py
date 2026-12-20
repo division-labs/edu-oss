@@ -6,7 +6,20 @@ import json
 import logging
 import os
 import sys
+from contextvars import ContextVar
 from datetime import UTC, datetime
+
+_REQUEST_ID_CTX: ContextVar[str] = ContextVar("eduoss_request_id", default="")
+
+
+def set_request_id(request_id: str) -> None:
+    """Bind the current thread/task correlation X-Request-ID for structured logging."""
+    _REQUEST_ID_CTX.set(request_id.strip())
+
+
+def get_request_id() -> str:
+    """Return the active correlation X-Request-ID (empty string when outside request scope)."""
+    return _REQUEST_ID_CTX.get()
 
 
 class _JsonLineFormatter(logging.Formatter):
@@ -19,6 +32,9 @@ class _JsonLineFormatter(logging.Formatter):
             "logger": record.name,
             "message": record.getMessage(),
         }
+        req_id = get_request_id()
+        if req_id:
+            payload["request_id"] = req_id
         extra_fields = getattr(record, "eduoss_fields", None)
         if isinstance(extra_fields, dict):
             for k, v in extra_fields.items():
@@ -47,5 +63,54 @@ def get_logger(name: str, fmt: str | None = None, level: str | None = None) -> l
 
 
 def log_event(logger: logging.Logger, level: int, message: str, **fields: object) -> None:
-    """Emit a structured log record with safe operational metadata fields."""
+    """Emit a structured log record with safe operational metadata fields and optional OTLP export."""
     logger.log(level, message, extra={"eduoss_fields": fields})
+    emit_otel_event(logger.name, message, **fields)
+
+
+def emit_otel_event(service_name: str, event_name: str, **attributes: object) -> bool:
+    """Best-effort OTLP/HTTP JSON log-event export when OTEL_EXPORTER_OTLP_ENDPOINT is set."""
+    endpoint = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip().rstrip("/")
+    if not endpoint:
+        return False
+    import urllib.error
+    import urllib.request
+
+    now_ns = str(int(datetime.now(UTC).timestamp() * 1_000_000_000))
+    req_id = get_request_id()
+    attrs = [{"key": str(k), "value": {"stringValue": str(v)}} for k, v in attributes.items()]
+    if req_id:
+        attrs.append({"key": "request_id", "value": {"stringValue": req_id}})
+    body = json.dumps(
+        {
+            "resourceLogs": [
+                {
+                    "resource": {
+                        "attributes": [{"key": "service.name", "value": {"stringValue": service_name}}]
+                    },
+                    "scopeLogs": [
+                        {
+                            "logRecords": [
+                                {
+                                    "timeUnixNano": now_ns,
+                                    "body": {"stringValue": event_name},
+                                    "attributes": attrs,
+                                }
+                            ]
+                        }
+                    ],
+                }
+            ]
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        f"{endpoint}/v1/logs",
+        data=body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=1.5):
+            return True
+    except (urllib.error.URLError, OSError, TimeoutError):
+        return False

@@ -5,11 +5,19 @@ from __future__ import annotations
 import json
 import os
 import sys
+from pathlib import Path
 
 import requests
 from dotenv import load_dotenv
 
 load_dotenv()
+
+
+def _resolve_secret(key: str, default: str = "") -> str:
+    fp = os.getenv(f"{key}_FILE", "").strip()
+    if fp and Path(fp).is_file():
+        return Path(fp).read_text(encoding="utf-8").strip()
+    return os.getenv(key, default).strip()
 
 DEFAULT_FRAPPE_GROUP_ROLE_MAP: dict[str, list[str]] = {
     "eduoss-admin": ["System Manager", "Agent Manager", "Agent"],
@@ -108,7 +116,7 @@ def apply_frappe_oidc() -> None:
     frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
     issuer_url = os.getenv("OIDC_ISSUER_URL", "").strip()
     client_id = os.getenv("OIDC_CLIENT_ID", "").strip()
-    client_secret = os.getenv("OIDC_CLIENT_SECRET", "").strip()
+    client_secret = _resolve_secret("OIDC_CLIENT_SECRET", "")
     group_claim = os.getenv("OIDC_GROUP_CLAIM", "groups").strip() or "groups"
     internal_dex = "http://dex:5556/dex" if env_mode == "demo" and issuer_url.rstrip("/").endswith("/dex") else None
     payload = build_frappe_oidc_payload(
@@ -123,7 +131,7 @@ def apply_frappe_oidc() -> None:
     sess = requests.Session()
     sess.post(
         f"{frappe_url}/api/method/login",
-        data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": os.getenv("FRAPPE_PASSWORD", "admin")},
+        data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": _resolve_secret("FRAPPE_PASSWORD", "admin")},
         timeout=20,
     ).raise_for_status()
     existing = sess.get(f"{frappe_url}/api/resource/Social Login Key/eduoss_oidc", timeout=15)
