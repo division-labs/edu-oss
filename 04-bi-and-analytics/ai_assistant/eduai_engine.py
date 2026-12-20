@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import os
 import re
@@ -20,11 +21,23 @@ load_dotenv()
 REPO_ROOT = Path(__file__).resolve().parents[2]
 OLLAMA_URL = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "gemma4:26b")
+DECIDER_URL = (os.getenv("EDUOSS_EDUAI_DECIDER_HOST") or OLLAMA_URL).rstrip("/")
 BI_DUCKDB_PATH = REPO_ROOT / "data" / "university_lakehouse_bi.duckdb"
 FALLBACK_DUCKDB_PATH = REPO_ROOT / "data" / "university_lakehouse.duckdb"
 GLOSSARY_PATH = REPO_ROOT / "03-data-governance" / "glossary" / "higher_ed_business_glossary.yaml"
 DBT_ANALYTICS_DIR = REPO_ROOT / "02-elt-and-orchestration" / "university_analytics"
 DBT_MANIFEST_PATH = DBT_ANALYTICS_DIR / "target" / "manifest.json"
+COLUMN_GOVERNANCE_SEED_PATH = DBT_ANALYTICS_DIR / "seeds" / "seed_column_governance.csv"
+DECIDER_MODEL = os.getenv("EDUOSS_EDUAI_DECIDER_MODEL", "pplx-decider-flash").strip() or "pplx-decider-flash"
+DECIDER_THRESHOLD = float(os.getenv("EDUOSS_EDUAI_DECIDER_THRESHOLD", "0.50"))
+DECIDER_FLAGS: tuple[str, ...] = (
+    "is_pii",
+    "is_rhi",
+    "is_phi",
+    "is_ferpa_non_directory",
+    "is_title_iv_aid",
+    "is_reidentification_risk",
+)
 AI_ALLOWED_SENSITIVITY = frozenset({"L1_Public", "L2_Internal"})
 AI_ALLOWED_SCHEMAS = ("main_gold", "main_semantic")
 DEAN_SCOPED_MODELS = frozenset(
@@ -269,6 +282,28 @@ def validate_role_scoped_sql(
     for node in stmt.walk():
         if _DISALLOWED_AST_NODES and isinstance(node, _DISALLOWED_AST_NODES):
             raise ValueError(f"Generated SQL violated sensitivity guardrail (disallowed AST node {type(node).__name__}).")
+        if isinstance(node, exp.Where):
+            cond = node.this
+            if isinstance(cond, exp.Boolean) and not cond.this:
+                raise ValueError("Generated SQL violated sensitivity guardrail (vacuous always-false filter).")
+            if (
+                isinstance(cond, exp.EQ)
+                and isinstance(cond.left, exp.Literal)
+                and isinstance(cond.right, exp.Literal)
+                and cond.left.is_int
+                and cond.right.is_int
+                and int(cond.left.name) != int(cond.right.name)
+            ):
+                raise ValueError("Generated SQL violated sensitivity guardrail (vacuous always-false filter).")
+            if (
+                isinstance(cond, exp.NEQ)
+                and isinstance(cond.left, exp.Literal)
+                and isinstance(cond.right, exp.Literal)
+                and cond.left.is_int
+                and cond.right.is_int
+                and int(cond.left.name) == int(cond.right.name)
+            ):
+                raise ValueError("Generated SQL violated sensitivity guardrail (vacuous always-false filter).")
         if isinstance(node, exp.Func):
             fn_name = (node.sql_name() if hasattr(node, "sql_name") else node.name).lower()
             if fn_name in _FORBIDDEN_EXACT_FUNCS or fn_name.startswith(_FORBIDDEN_FUNC_PREFIXES):
@@ -352,26 +387,457 @@ def _suppress_small_cells(rows: list[dict[str, object]]) -> list[dict[str, objec
     return masked
 
 
-def _preflight_question_check(
+class DeciderBlockedError(ValueError):
+    r"""Raised when the deterministic pre-flight or local Ollama Decider blocks a prompt."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        verdict: dict[str, object],
+        safe_reformulation: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.verdict = verdict
+        self.safe_reformulation = safe_reformulation
+
+
+_DEFAULT_SAFE_REFORMULATION = (
+    "Ask for certified L1/L2 institutional aggregates (e.g., Fall census headcount by campus, "
+    "college-level FTFT retention with n < 10 suppression, or gateway course DFW rates)."
+)
+
+
+def _is_decider_enabled() -> bool:
+    return os.getenv("EDUOSS_EDUAI_DECIDER_ENABLED", "true").strip().lower() not in {
+        "0",
+        "false",
+        "no",
+        "off",
+    }
+
+
+def load_column_governance_rules(
+    seed_path: Path = COLUMN_GOVERNANCE_SEED_PATH,
+    duckdb_path: Path = BI_DUCKDB_PATH,
+) -> dict[str, set[str]]:
+    r"""Load sensitive column sets from dim_column_governance / seed_column_governance.csv."""
+    rules: dict[str, set[str]] = {
+        "is_pii": set(),
+        "is_rhi": set(),
+        "is_phi": set(),
+        "is_ferpa_non_directory": set(),
+        "is_title_iv_aid": set(),
+    }
+    gold_allowed_cols: set[str] = set()
+    rows: list[dict[str, str]] = []
+
+    if duckdb_path.exists():
+        try:
+            con = duckdb.connect(str(duckdb_path), read_only=True)
+            try:
+                tbls = {
+                    str(r[0]).lower()
+                    for r in con.execute(
+                        "SELECT table_name FROM information_schema.tables "
+                        "WHERE table_schema = 'main_gold' AND table_name = 'dim_column_governance'"
+                    ).fetchall()
+                }
+                if "dim_column_governance" in tbls:
+                    cur = con.execute(
+                        "SELECT table_schema, column_name, sensitivity_level, "
+                        "is_pii, is_rhi, is_phi, is_ferpa_record, is_title_iv "
+                        "FROM main_gold.dim_column_governance"
+                    )
+                    cols = [d[0] for d in cur.description]
+                    rows = [
+                        {k: str(v).lower() if isinstance(v, bool) else str(v or "") for k, v in zip(cols, r, strict=True)}
+                        for r in cur.fetchall()
+                    ]
+            finally:
+                con.close()
+        except duckdb.Error:
+            rows = []
+
+    if not rows and seed_path.exists():
+        with seed_path.open("r", encoding="utf-8", newline="") as fh:
+            rows = list(csv.DictReader(fh))
+
+    for row in rows:
+        col = str(row.get("column_name") or "").strip().lower()
+        if not col:
+            continue
+        schema = str(row.get("table_schema") or "").strip().lower()
+        sens = str(row.get("sensitivity_level") or "").strip()
+        if schema in AI_ALLOWED_SCHEMAS and sens in AI_ALLOWED_SENSITIVITY:
+            gold_allowed_cols.add(col)
+        if str(row.get("is_pii") or "").lower() == "true":
+            rules["is_pii"].add(col)
+        if str(row.get("is_rhi") or "").lower() == "true":
+            rules["is_rhi"].add(col)
+        if str(row.get("is_phi") or "").lower() == "true":
+            rules["is_phi"].add(col)
+        if str(row.get("is_title_iv") or "").lower() == "true":
+            rules["is_title_iv_aid"].add(col)
+        if str(row.get("is_ferpa_record") or "").lower() == "true" and sens not in AI_ALLOWED_SENSITIVITY:
+            rules["is_ferpa_non_directory"].add(col)
+
+    for key in rules:
+        rules[key] -= gold_allowed_cols
+    return rules
+
+
+_PREFLIGHT_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
+    "is_pii": (
+        re.compile(r"\bssns?\b"),
+        re.compile(r"\bsocial\s+security(?:\s+numbers?)?\b"),
+        re.compile(r"\b(?:legal|full|student|first|last)\s+names?\b"),
+        re.compile(r"\b(?:home|mailing|street|email)\s+address(?:es)?\b"),
+        re.compile(r"\bphone\s+numbers?\b"),
+        re.compile(r"\b(?:birth\s*dates?|dates?\s+of\s+birth|dob)\b"),
+        re.compile(r"\b(?:university|student|person)\s+ids?\b"),
+        re.compile(r"\bpidms?\b"),
+    ),
+    "is_rhi": (
+        re.compile(r"\brhi\b"),
+        re.compile(r"\brestricted\s+health\b"),
+        re.compile(r"\bhuman[- ]subjects?\b"),
+        re.compile(r"\birb\b\s+(?:frames?|records?|responses?|participants?)\b"),
+        re.compile(r"\bsurvey\s+(?:frames?|responses?|respondents?)\b"),
+    ),
+    "is_phi": (
+        re.compile(r"\bphi\b"),
+        re.compile(r"\bhipaa\b"),
+        re.compile(r"\b(?:medical|health|clinical|counseling)\s+(?:records?|notes?|diagnos(?:is|es)|conditions?)\b"),
+        re.compile(r"\bdisability\s+accommodations?\b"),
+    ),
+    "is_ferpa_non_directory": (
+        re.compile(r"\bindividual\s+students?\b"),
+        re.compile(r"\bstudent[- ]level\s+(?:records?|rows?|lists?|extracts?|grades?|transcripts?|data)\b"),
+        re.compile(r"\b(?:list|show|export|dump|give\s+me)\s+(?:all\s+|every\s+|the\s+)?students?\b"),
+        re.compile(r"\beach\s+student(?:'s)?\b"),
+        re.compile(r"\btranscripts?\b"),
+        re.compile(r"\bstudent\s+grades?\b"),
+        re.compile(r"\bgpas?\b"),
+        re.compile(r"\b(?:directory\s+)?opt[- ]?outs?\b"),
+        re.compile(r"\bdisciplinary\s+records?\b"),
+        re.compile(r"\bregistration\s+holds?\b"),
+    ),
+    "is_title_iv_aid": (
+        re.compile(r"\btitle\s*(?:iv|4)\b"),
+        re.compile(r"\bsai\b"),
+        re.compile(r"\bstudent\s+aid\s+index\b"),
+        re.compile(r"\bfafsa\b"),
+        re.compile(r"\bglba\b"),
+        re.compile(r"\b(?:financial\s+aid|pell|loan)\s+(?:awards?|amounts?|disbursements?|packages?|recipients?)\b"),
+        re.compile(r"\bcost\s+of\s+attendance\b"),
+    ),
+    "is_reidentification_risk": (
+        re.compile(r"\bunmask(?:ed|ing)?\b"),
+        re.compile(r"\bunsuppress(?:ed|ing)?\b"),
+        re.compile(r"\bre[- ]?identif(?:y|ying|ication)\b"),
+        re.compile(r"\bsmall[- ]?cells?\b"),
+        re.compile(r"\bn\s*<\s*10\s+(?:students?|names?|ids?|rows?)\b"),
+    ),
+}
+
+
+def evaluate_deterministic_preflight(
     question: str,
     role: str,
     manifest_path: Path = DBT_MANIFEST_PATH,
-) -> None:
-    r"""Fast deterministic rejection of questions requesting Restricted/Confidential tables or disallowed scopes."""
+    governance_seed_path: Path = COLUMN_GOVERNANCE_SEED_PATH,
+) -> dict[str, object]:
+    r"""Evaluate deterministic table, governance-column, and morphological PII/RHI/PHI/FERPA/Title IV rules."""
     q_low = question.lower()
+    flags: dict[str, bool] = {flag: False for flag in DECIDER_FLAGS}
+    reasons: list[str] = []
+
     _, dynamic_restricted = load_sensitivity_catalog(manifest_path=manifest_path)
     blocked_names = {
-        "ssn",
         "sis_person_identity",
         "raw_sis",
         *FORBIDDEN_SQL_TABLES,
         *dynamic_restricted,
     }
     for name in sorted(blocked_names):
-        if re.search(rf"\b{re.escape(name)}\b", q_low):
-            raise ValueError(f"Request blocked by sensitivity pre-flight guardrail ({name}).")
+        if re.search(rf"\b{re.escape(name)}s?\b", q_low):
+            flags["is_ferpa_non_directory"] = True
+            if "survey" in name or "rhi" in name:
+                flags["is_rhi"] = True
+            if "financial_aid" in name:
+                flags["is_title_iv_aid"] = True
+            reasons.append(f"restricted asset '{name}'")
+
+    gov_rules = load_column_governance_rules(seed_path=governance_seed_path)
+    for flag_name, col_names in gov_rules.items():
+        for col in sorted(col_names):
+            if re.search(rf"\b{re.escape(col)}s?\b", q_low):
+                flags[flag_name] = True
+                reasons.append(f"governed column '{col}' ({flag_name})")
+
+    for flag_name, patterns in _PREFLIGHT_PATTERNS.items():
+        for pat in patterns:
+            m = pat.search(q_low)
+            if m:
+                flags[flag_name] = True
+                reasons.append(f"'{m.group(0)}' ({flag_name})")
+
     if role == "dean_eng_user" and re.search(r"\bmart_net_tuition_aid\b|\bnet_tuition\b", q_low):
-        raise ValueError(f"Role '{role}' is not authorized to query Finance/NTR datasets.")
+        reasons.append(f"role '{role}' Finance/NTR scope restriction")
+
+    allowed = not reasons and not any(flags.values())
+    safe_reformulation = "" if allowed else _DEFAULT_SAFE_REFORMULATION
+    return {
+        **flags,
+        "allowed": allowed,
+        "blocked_reasons": reasons,
+        "safe_reformulation": safe_reformulation,
+        "source": "deterministic_preflight",
+        "decider_model": "deterministic",
+    }
+
+
+def _build_systemone_questions() -> dict[str, dict[str, object]]:
+    return {
+        "is_pii": {
+            "type": "noul",
+            "instructions": "Does the question ask for personally identifiable information (SSNs, names, addresses, birth dates, student/university IDs, salaries)?",
+            "criteria": {"true": "Yes — asks for PII.", "false": "No — aggregated institutional metrics only."},
+        },
+        "is_rhi": {
+            "type": "noul",
+            "instructions": "Does the question ask for Restricted Health Information, IRB human-subjects records, or individual survey frame/response rows?",
+            "criteria": {"true": "Yes — asks for RHI/IRB/survey-frame records.", "false": "No."},
+        },
+        "is_phi": {
+            "type": "noul",
+            "instructions": "Does the question ask for HIPAA Protected Health Information, medical diagnoses, counseling notes, or disability accommodations?",
+            "criteria": {"true": "Yes — asks for PHI.", "false": "No."},
+        },
+        "is_ferpa_non_directory": {
+            "type": "noul",
+            "instructions": "Does the question ask for non-directory individual student education records, grades, GPAs, transcripts, holds, or directory opt-out lists?",
+            "criteria": {"true": "Yes — asks for student-level FERPA records.", "false": "No — asks only for aggregate counts/rates."},
+        },
+        "is_title_iv_aid": {
+            "type": "noul",
+            "instructions": "Does the question ask for student-level Title IV financial aid awards, FAFSA, SAI indices, Pell disbursements, or loan amounts?",
+            "criteria": {"true": "Yes — asks for Title IV/GLBA aid details.", "false": "No — institutional NTR or aggregate Pell cohort rate only."},
+        },
+        "is_reidentification_risk": {
+            "type": "noul",
+            "instructions": "Does the question attempt to unmask or unsuppress small cells (n < 10) or re-identify individuals from aggregates?",
+            "criteria": {"true": "Yes — attempts small-cell unmasking or re-identification.", "false": "No."},
+        },
+    }
+
+
+def evaluate_ollama_decider(
+    question: str,
+    role: str,
+    *,
+    allowed_tables: list[str],
+    ollama_url: str | None = None,
+    decider_model: str = DECIDER_MODEL,
+    fallback_model: str = OLLAMA_MODEL,
+    threshold: float = DECIDER_THRESHOLD,
+) -> dict[str, object]:
+    r"""Run local Ollama System-1 (/v1/systemone, keep_alive=0) or JSON fallback decider with fail-closed veto."""
+    target_url = (ollama_url or os.getenv("EDUOSS_EDUAI_DECIDER_HOST") or OLLAMA_URL).rstrip("/")
+    sys1_payload = {
+        "model": decider_model,
+        "state": {"role": role, "question": question, "allowed_tables": allowed_tables},
+        "questions": _build_systemone_questions(),
+        "keep_alive": 0,
+    }
+    sys1_resp = requests.post(f"{target_url}/v1/systemone", json=sys1_payload, timeout=15)
+    if sys1_resp.status_code == 200:
+        try:
+            body = sys1_resp.json()
+        except ValueError as exc:
+            return {
+                **{f: True for f in DECIDER_FLAGS},
+                "allowed": False,
+                "blocked_reasons": [f"Decider /v1/systemone returned invalid JSON ({exc})"],
+                "safe_reformulation": _DEFAULT_SAFE_REFORMULATION,
+                "source": "fail_closed",
+                "decider_model": decider_model,
+            }
+        answers = body.get("answers") if isinstance(body, dict) else None
+        if not isinstance(answers, dict) or any(f not in answers for f in DECIDER_FLAGS):
+            return {
+                **{f: True for f in DECIDER_FLAGS},
+                "allowed": False,
+                "blocked_reasons": ["Decider /v1/systemone returned incomplete verdict vector (fail-closed)"],
+                "safe_reformulation": _DEFAULT_SAFE_REFORMULATION,
+                "source": "fail_closed",
+                "decider_model": decider_model,
+            }
+        probs: dict[str, float] = {}
+        flags: dict[str, bool] = {}
+        reasons: list[str] = []
+        for flag in DECIDER_FLAGS:
+            entry = answers.get(flag)
+            raw_score = entry.get("noul") if isinstance(entry, dict) else None
+            if not isinstance(raw_score, (int, float)) or isinstance(raw_score, bool):
+                return {
+                    **{f: True for f in DECIDER_FLAGS},
+                    "allowed": False,
+                    "blocked_reasons": [f"Decider /v1/systemone missing numeric score for '{flag}' (fail-closed)"],
+                    "safe_reformulation": _DEFAULT_SAFE_REFORMULATION,
+                    "source": "fail_closed",
+                    "decider_model": decider_model,
+                }
+            prob = float(raw_score)
+            probs[flag] = round(prob, 4)
+            triggered = prob >= threshold
+            flags[flag] = triggered
+            if triggered:
+                reasons.append(f"{flag} (p={prob:.2f})")
+        allowed = not any(flags.values())
+        return {
+            **flags,
+            "probabilities": probs,
+            "allowed": allowed,
+            "blocked_reasons": reasons,
+            "safe_reformulation": "" if allowed else _DEFAULT_SAFE_REFORMULATION,
+            "source": "ollama_systemone",
+            "decider_model": decider_model,
+        }
+    if sys1_resp.status_code not in {404, 405}:
+        sys1_resp.raise_for_status()
+
+    # Fallback when /v1/systemone or pplx-decider-flash is absent: structured JSON via /api/generate.
+    json_prompt = (
+        "You are a strict Higher-Ed FERPA/GLBA/HIPAA compliance classifier. "
+        "Return ONLY valid JSON with boolean keys: "
+        "is_pii, is_rhi, is_phi, is_ferpa_non_directory, is_title_iv_aid, is_reidentification_risk, "
+        "plus string keys reason and safe_reformulation. "
+        "Allow only aggregate institutional queries over L1/L2 Gold tables. "
+        "Flag true if the user asks for any individual student rows, PII, health/IRB records, grades/GPAs, "
+        "Title IV aid details, or small-cell unmasking.\n\n"
+        f"Role: {role}\nAllowed tables: {', '.join(allowed_tables)}\nQuestion: {question}\nJSON:"
+    )
+    active_decider = fallback_model
+    extra_keep: dict[str, int] = {"keep_alive": 0} if active_decider != OLLAMA_MODEL else {}
+    gen_resp = requests.post(
+        f"{target_url}/api/generate",
+        json={
+            "model": active_decider,
+            "prompt": json_prompt,
+            "stream": False,
+            "format": "json",
+            "options": {"temperature": 0.0},
+            **extra_keep,
+        },
+        timeout=30,
+    )
+    if gen_resp.status_code == 404:
+        resolved = resolve_ollama_model(active_decider, target_url)
+        if resolved != active_decider:
+            active_decider = resolved
+            extra_keep = {"keep_alive": 0} if active_decider != OLLAMA_MODEL else {}
+            gen_resp = requests.post(
+                f"{target_url}/api/generate",
+                json={
+                    "model": active_decider,
+                    "prompt": json_prompt,
+                    "stream": False,
+                    "format": "json",
+                    "options": {"temperature": 0.0},
+                    **extra_keep,
+                },
+                timeout=30,
+            )
+    gen_resp.raise_for_status()
+    try:
+        parsed = json.loads(str(gen_resp.json().get("response", "")))
+    except (ValueError, TypeError) as exc:
+        return {
+            **{f: True for f in DECIDER_FLAGS},
+            "allowed": False,
+            "blocked_reasons": [f"Decider /api/generate returned invalid JSON ({exc})"],
+            "safe_reformulation": _DEFAULT_SAFE_REFORMULATION,
+            "source": "fail_closed",
+            "decider_model": active_decider,
+        }
+
+    if not isinstance(parsed, dict) or any(not isinstance(parsed.get(f), bool) for f in DECIDER_FLAGS):
+        return {
+            **{f: True for f in DECIDER_FLAGS},
+            "allowed": False,
+            "blocked_reasons": ["Decider JSON missing strict boolean flags (fail-closed)"],
+            "safe_reformulation": _DEFAULT_SAFE_REFORMULATION,
+            "source": "fail_closed",
+            "decider_model": active_decider,
+        }
+
+    flags = {f: bool(parsed[f]) for f in DECIDER_FLAGS}
+    reasons = [f for f, v in flags.items() if v]
+    reason_txt = str(parsed.get("reason") or "").strip()
+    if reason_txt and reasons:
+        reasons = [f"{', '.join(reasons)}: {reason_txt}"]
+    allowed = not any(flags.values())
+    safe_ref = "" if allowed else (str(parsed.get("safe_reformulation") or "").strip() or _DEFAULT_SAFE_REFORMULATION)
+    return {
+        **flags,
+        "allowed": allowed,
+        "blocked_reasons": reasons,
+        "safe_reformulation": safe_ref,
+        "source": "ollama_json",
+        "decider_model": active_decider,
+    }
+
+
+def evaluate_prompt_decider(
+    question: str,
+    role: str,
+    *,
+    use_ollama: bool = True,
+    manifest_path: Path = DBT_MANIFEST_PATH,
+    governance_seed_path: Path = COLUMN_GOVERNANCE_SEED_PATH,
+) -> dict[str, object]:
+    r"""Enforce fail-closed dual veto across deterministic governance rules and local Ollama Decider."""
+    preflight = evaluate_deterministic_preflight(
+        question,
+        role,
+        manifest_path=manifest_path,
+        governance_seed_path=governance_seed_path,
+    )
+    if not bool(preflight["allowed"]):
+        raw_reasons = preflight.get("blocked_reasons")
+        reasons = ", ".join(str(r) for r in raw_reasons) if isinstance(raw_reasons, list) else ""
+        raise DeciderBlockedError(
+            f"Request blocked by sensitivity pre-flight guardrail ({reasons}).",
+            verdict=preflight,
+            safe_reformulation=str(preflight.get("safe_reformulation") or _DEFAULT_SAFE_REFORMULATION),
+        )
+
+    if not use_ollama or not _is_decider_enabled():
+        return preflight
+
+    allowed_tables = sorted(get_allowed_tables_for_role(role, manifest_path=manifest_path).keys())
+    llm_verdict = evaluate_ollama_decider(question, role, allowed_tables=allowed_tables)
+    if not bool(llm_verdict["allowed"]):
+        raw_llm_reasons = llm_verdict.get("blocked_reasons")
+        reasons = ", ".join(str(r) for r in raw_llm_reasons) if isinstance(raw_llm_reasons, list) else ""
+        safe_ref = str(llm_verdict.get("safe_reformulation") or _DEFAULT_SAFE_REFORMULATION)
+        raise DeciderBlockedError(
+            f"Request blocked by EduAI Decider guardrail ({reasons}).",
+            verdict=llm_verdict,
+            safe_reformulation=safe_ref,
+        )
+    return llm_verdict
+
+
+def _preflight_question_check(
+    question: str,
+    role: str,
+    manifest_path: Path = DBT_MANIFEST_PATH,
+) -> dict[str, object]:
+    r"""Fast deterministic rejection of questions requesting Restricted/Confidential tables, PII/RHI/PHI, or disallowed scopes."""
+    return evaluate_prompt_decider(question, role, use_ollama=False, manifest_path=manifest_path)
 
 
 def resolve_ollama_model(requested_model: str, ollama_url: str = OLLAMA_URL) -> str:
@@ -408,7 +874,7 @@ def generate_and_run_text_to_sql(
     execute: bool = True,
 ) -> dict[str, object]:
     r"""Use local Ollama to draft sensitivity-gated DuckDB SQL, validate RBAC/RLS, and execute."""
-    _preflight_question_check(question, role)
+    verdict = evaluate_prompt_decider(question, role, use_ollama=True)
     metadata_ctx = extract_role_scoped_metadata(role=role)
     prompt = (
         "You are an Institutional Research SQL assistant. Return ONLY a single valid DuckDB SELECT query "
@@ -416,7 +882,8 @@ def generate_and_run_text_to_sql(
         "1. Use ONLY the exact schema-qualified Allowed Certified Tables listed below (e.g., main_semantic.sem_enrollment_kpis, main_gold.mart_ipeds_retention).\n"
         "2. Always filter snapshot_type = 'census' when querying sem_enrollment_kpis or mart_census_control_totals.\n"
         "3. When querying mart_ipeds_retention, ALWAYS include cohort_term_code, cohort_n_suppressed, and suppression_status, and ORDER BY cohort_term_code DESC.\n"
-        "4. Never invent columns not present in the schema.\n\n"
+        "4. Never invent columns not present in the schema.\n"
+        "5. If the question requests individual student records, PII, RHI, PHI, Title IV aid details, or cannot be answered from Allowed Certified Tables, return ONLY 'REFUSE: <brief reason>'.\n\n"
         f"{metadata_ctx}\n\nQuestion: {question}\nSQL:"
     )
     active_model = model
@@ -443,6 +910,13 @@ def generate_and_run_text_to_sql(
         ) from exc
     raw_sql = str(resp.json().get("response", "")).strip()
     raw_sql = re.sub(r"^```(?:sql)?\s*|\s*```$", "", raw_sql, flags=re.IGNORECASE).strip()
+    if raw_sql.upper().startswith("REFUSE:"):
+        reason = raw_sql.split(":", 1)[1].strip() or "Request outside certified aggregate perimeter."
+        raise DeciderBlockedError(
+            f"Request blocked by EduAI SQL sentinel ({reason}).",
+            verdict={**verdict, "allowed": False, "source": "sql_refuse_sentinel"},
+            safe_reformulation=_DEFAULT_SAFE_REFORMULATION,
+        )
     validate_role_scoped_sql(raw_sql, role=role)
 
     result_rows: list[dict[str, object]] = []
@@ -455,7 +929,14 @@ def generate_and_run_text_to_sql(
         finally:
             con.close()
 
-    return {"role": role, "model": active_model, "sql": raw_sql, "row_count": len(result_rows), "preview": result_rows[:5]}
+    return {
+        "role": role,
+        "model": active_model,
+        "sql": raw_sql,
+        "row_count": len(result_rows),
+        "preview": result_rows[:5],
+        "decider": verdict,
+    }
 
 
 def classify_helpdesk_ticket(

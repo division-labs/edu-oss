@@ -701,7 +701,7 @@ def demo_up(
 
 def demo_down(repo_root: Path = REPO_ROOT, remove_volumes: bool = False) -> None:
     """Stop/remove the unified turnkey Portal stack (`eduoss_demo`)."""
-    cmd = [*_compose_cmd(repo_root, profiles=("demo-auth", "admin", "ide", "ml", "gpu")), "down"]
+    cmd = [*_compose_cmd(repo_root, profiles=("demo-auth", "admin", "ide", "ml", "gpu", "decider")), "down"]
     if remove_volumes:
         cmd.append("-v")
     subprocess.run(cmd, cwd=repo_root, check=False)

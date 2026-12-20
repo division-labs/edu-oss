@@ -57,6 +57,8 @@ x-common-env: &common_env
   EDUAI_PUBLIC_URL: ${EDUAI_PUBLIC_URL:-https://localhost/eduai}
   OLLAMA_HOST: ${OLLAMA_HOST:-http://host.docker.internal:11434}
   OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma4:26b}
+  EDUOSS_EDUAI_DECIDER_HOST: ${EDUOSS_EDUAI_DECIDER_HOST:-}
+  EDUOSS_EDUAI_DECIDER_MODEL: ${EDUOSS_EDUAI_DECIDER_MODEL:-pplx-decider-flash}
   IR_AI_ROLE: ${IR_AI_ROLE:-provost_user}
 
 x-frappe-image: &frappe_image
@@ -530,6 +532,8 @@ services:
     labels:
       - "docker-volume-backup.stop-during-backup=true"
     command: ["dagster-webserver"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       sis-postgres:
         condition: service_healthy
@@ -566,6 +570,8 @@ services:
     labels:
       - "docker-volume-backup.stop-during-backup=true"
     command: ["dagster-daemon"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       sis-postgres:
         condition: service_healthy
@@ -710,12 +716,38 @@ services:
       - eduoss_internal
 
   ollama:
-    image: ollama/ollama:0.6.8
+    image: ollama/ollama:0.40.25
     profiles: ["gpu"]
     restart: unless-stopped
     logging: *default_logging
     volumes:
       - ollama_models:/root/.ollama
+    # On Linux NVIDIA GPU hosts, uncomment below (or use a compose override) to pass host GPUs:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+    networks:
+      - eduoss_internal
+
+  ollama-decider:
+    image: ollama/ollama:0.40.25
+    profiles: ["decider"]
+    restart: unless-stopped
+    logging: *default_logging
+    environment:
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_KEEP_ALIVE: "0"
+    volumes:
+      - ollama_decider_models:/root/.ollama
     healthcheck:
       test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || exit 1"]
       interval: 20s
@@ -779,8 +811,12 @@ services:
       WHODB_DISABLE_UPDATE_CHECK: "true"
       WHODB_AUDIT_LOG_FILE: /data/whodb.audit.log
       WHODB_ENCRYPTION_KEY: ${WHODB_ENCRYPTION_KEY:-}
-      WHODB_OLLAMA_HOST: host.docker.internal
+      WHODB_OLLAMA_HOST: ${WHODB_OLLAMA_HOST:-host.docker.internal}
+      OLLAMA_HOST: ${OLLAMA_HOST:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma4:26b}
       WHODB_DUCKDB: '[{"alias":"EduOSS Gold/Semantic BI (DuckDB)","database":"university_lakehouse_bi.duckdb"}]'
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ../data/university_lakehouse_bi.duckdb:/ro-data/university_lakehouse_bi.duckdb:ro
       - whodb_data:/data
@@ -936,8 +972,12 @@ services:
     restart: unless-stopped
     logging: *default_logging
     user: "1000:1000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       DUCKDB_PATH: /app/data/university_lakehouse_bi.duckdb
+      OLLAMA_HOST: ${OLLAMA_HOST:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma4:26b}
       MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://mlflow:5000}
       MLFLOW_S3_ENDPOINT_URL: http://minio:9000
       MINIO_ENDPOINT: http://minio:9000
@@ -990,6 +1030,7 @@ volumes:
   frappe_logs:
   dagster_home:
   ollama_models:
+  ollama_decider_models:
   caddy_data:
   caddy_config:
   dex_data:
