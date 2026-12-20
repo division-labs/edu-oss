@@ -217,6 +217,7 @@ services:
     tmpfs:
       - /tmp:mode=1777
       - /var/run/mysqld:mode=1777
+      - /var/lib/mysql-files:mode=1777
     labels:
       - "docker-volume-backup.stop-during-backup=true"
     environment:
@@ -248,6 +249,7 @@ services:
       - OPENSEARCH_JAVA_OPTS=-Xms1g -Xmx1g
     volumes:
       - om_search_data:/usr/share/opensearch/data
+      - om_search_config:/usr/share/opensearch/config
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9200/_cluster/health >/dev/null || exit 1"]
       interval: 10s
@@ -309,7 +311,7 @@ services:
       AUTHORIZER_CLASS_NAME: ${OM_AUTHORIZER_CLASS_NAME:-org.openmetadata.service.security.DefaultAuthorizer}
       AUTHORIZER_REQUEST_FILTER: ${OM_AUTHORIZER_REQUEST_FILTER:-org.openmetadata.service.security.JwtFilter}
       AUTHORIZER_ADMIN_PRINCIPALS: ${OM_ADMIN_PRINCIPALS:-[admin]}
-      AUTHORIZER_PRINCIPAL_DOMAIN: ${OM_PRINCIPAL_DOMAIN:-${EDUOSS_DOMAIN:-eduoss.local}}
+      AUTHORIZER_PRINCIPAL_DOMAIN: ${OM_PRINCIPAL_DOMAIN:-open-metadata.org}
       AUTHORIZER_ENFORCE_PRINCIPAL_DOMAIN: ${OM_ENFORCE_PRINCIPAL_DOMAIN:-false}
       AUTHORIZER_USE_ROLES_FROM_PROVIDER: ${OM_USE_ROLES_FROM_PROVIDER:-false}
       AUTHENTICATION_CLIENT_TYPE: ${OM_AUTH_CLIENT_TYPE:-public}
@@ -715,6 +717,7 @@ services:
       - /tmp:mode=1777
       - /run:mode=1777
       - /var/cache/nginx:mode=1777
+      - /var/lib/nginx:mode=1777
       - /var/log/nginx:mode=1777
       - /etc/nginx/conf.d:mode=1777
     depends_on:
@@ -1510,6 +1513,7 @@ volumes:
   minio_data:
   om_db_data:
   om_search_data:
+  om_search_config:
   frappe_mariadb_data:
   frappe_redis_queue_data:
   frappe_sites:

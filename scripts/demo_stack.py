@@ -228,6 +228,16 @@ def _seed_demo_if_needed(repo_root: Path, env: dict[str, str], scale: str) -> bo
     minio_admin_env = {
         "MINIO_ROOT_USER": env.get("MINIO_ROOT_USER", "minioadmin"),
         "MINIO_ROOT_PASSWORD": env.get("MINIO_ROOT_PASSWORD", "change_me_local_minio"),
+        "MINIO_BRONZE_WRITER_ACCESS_KEY": env.get("MINIO_BRONZE_WRITER_ACCESS_KEY", ""),
+        "MINIO_BRONZE_WRITER_SECRET_KEY": env.get("MINIO_BRONZE_WRITER_SECRET_KEY", ""),
+        "MINIO_GOLD_READER_ACCESS_KEY": env.get("MINIO_GOLD_READER_ACCESS_KEY", ""),
+        "MINIO_GOLD_READER_SECRET_KEY": env.get("MINIO_GOLD_READER_SECRET_KEY", ""),
+        "MINIO_GOLD_WRITER_ACCESS_KEY": env.get("MINIO_GOLD_WRITER_ACCESS_KEY", ""),
+        "MINIO_GOLD_WRITER_SECRET_KEY": env.get("MINIO_GOLD_WRITER_SECRET_KEY", ""),
+        "MINIO_BACKUP_WRITER_ACCESS_KEY": env.get("MINIO_BACKUP_WRITER_ACCESS_KEY", ""),
+        "MINIO_BACKUP_WRITER_SECRET_KEY": env.get("MINIO_BACKUP_WRITER_SECRET_KEY", ""),
+        "MINIO_ML_PIPELINE_ACCESS_KEY": env.get("MINIO_ML_PIPELINE_ACCESS_KEY", ""),
+        "MINIO_ML_PIPELINE_SECRET_KEY": env.get("MINIO_ML_PIPELINE_SECRET_KEY", ""),
     }
     _docker_exec(
         app_ctr,
@@ -318,7 +328,7 @@ def _seed_demo_if_needed(repo_root: Path, env: dict[str, str], scale: str) -> bo
         _docker_exec(app_ctr, ["python", "02-elt-and-orchestration/ingestion/dlt_external_sources.py"], env_vars=elt_env)
         _docker_exec(
             app_ctr,
-            ["bash", "-lc", "cd /app/02-elt-and-orchestration/university_analytics && dbt deps && dbt build"],
+            ["bash", "-lc", "cd /app/02-elt-and-orchestration/university_analytics && (test -d dbt_packages/dbt_utils || dbt deps) && dbt build"],
             env_vars=elt_env,
         )
         _docker_exec(
@@ -412,7 +422,9 @@ def _bootstrap_consoles(repo_root: Path, env: dict[str, str], fresh_seed: bool) 
             (
                 "import base64, requests; "
                 "pw = base64.b64encode(b'admin').decode(); "
-                "tok = requests.post('http://openmetadata-server:8585/api/v1/users/login', json={'email':'admin@open-metadata.org','password':pw}, timeout=5).json()['accessToken']; "
+                "tok = next((r.json()['accessToken'] for em in ('admin@open-metadata.org','admin@localhost','admin@eduoss.local') "
+                "if (r := requests.post('http://openmetadata-server:8585/api/v1/users/login', json={'email':em,'password':pw}, timeout=5)).ok), ''); "
+                "assert tok; "
                 "hdrs = {'Authorization': f'Bearer {tok}'}; "
                 "tot = requests.get('http://openmetadata-server:8585/api/v1/tables?limit=1', headers=hdrs, timeout=5).json()['paging']['total']; "
                 "assert int(tot) >= 50; "
@@ -430,7 +442,7 @@ def _bootstrap_consoles(repo_root: Path, env: dict[str, str], fresh_seed: bool) 
             [
                 "bash",
                 "-lc",
-                "cd /app/02-elt-and-orchestration/university_analytics && test -f target/run_results.json || (dbt deps && dbt test)",
+                "cd /app/02-elt-and-orchestration/university_analytics && test -f target/run_results.json || ((test -d dbt_packages/dbt_utils || dbt deps) && dbt test)",
             ],
             env_vars={"EDUOSS_DUCKDB_MEM_LIMIT": env.get("EDUOSS_DUCKDB_MEM_LIMIT", "1500MB")},
             check=False,

@@ -1789,6 +1789,20 @@ def test_demo_stack_and_stop_stack_lifecycle_configs(
     for pcmd in psql_cmds:
         assert "PGPASSWORD=scram_test_pw" in pcmd, f"Missing PGPASSWORD in psql command: {pcmd}"
 
+    # 7. read_only runtime tmpfs/volumes + offline dbt_packages + OpenMetadata principal/sampleData parity
+    assert "/var/lib/mysql-files:mode=1777" in services["openmetadata-mysql"]["tmpfs"]
+    assert "om_search_config:/usr/share/opensearch/config" in services["openmetadata-elasticsearch"]["volumes"]
+    assert "om_search_config" in compose["volumes"]
+    assert "/var/lib/nginx:mode=1777" in services["frappe-frontend"]["tmpfs"]
+    assert services["openmetadata-server"]["environment"]["AUTHORIZER_PRINCIPAL_DOMAIN"] == "${OM_PRINCIPAL_DOMAIN:-open-metadata.org}"
+    demo_src = (REPO_ROOT / "scripts/demo_stack.py").read_text(encoding="utf-8")
+    assert "test -d dbt_packages/dbt_utils || dbt deps" in demo_src
+    assert "MINIO_BACKUP_WRITER_ACCESS_KEY" in demo_src
+    iam_src = (REPO_ROOT / "scripts/provision_minio_iam.py").read_text(encoding="utf-8")
+    assert "MinioAdminException" in iam_src
+    om_src = (REPO_ROOT / "03-data-governance/scripts/load_openmetadata_governance.py").read_text(encoding="utf-8")
+    assert "keep_idx" in om_src
+
 
 def test_m040_hardening_secrets_sensor_idempotency_e2e_and_upgrade(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]

@@ -191,14 +191,33 @@ def om_login() -> dict[str, str]:
             "OM_AUTH_PROVIDER != 'basic' requires OM_BOT_JWT_TOKEN (or OM_BOT_JWT_TOKEN_FILE) for automated sync."
         )
     pw_b64 = base64.b64encode(os.getenv("OM_ADMIN_PASSWORD", "admin").encode("utf-8")).decode()
-    resp = requests.post(
-        f"{OM_BASE}/users/login",
-        json={"email": os.getenv("OM_ADMIN_EMAIL", "admin@open-metadata.org"), "password": pw_b64},
-        timeout=15,
-    )
-    resp.raise_for_status()
-    token = resp.json()["accessToken"]
-    return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    explicit_email = os.getenv("OM_ADMIN_EMAIL", "").strip()
+    principal_domain = os.getenv("OM_PRINCIPAL_DOMAIN", "").strip()
+    candidates = [
+        e
+        for e in (
+            explicit_email,
+            "admin@open-metadata.org",
+            f"admin@{principal_domain}" if principal_domain else "",
+            "admin@localhost",
+            "admin@eduoss.local",
+        )
+        if e
+    ]
+    last_resp: requests.Response | None = None
+    for email in dict.fromkeys(candidates):
+        resp = requests.post(
+            f"{OM_BASE}/users/login",
+            json={"email": email, "password": pw_b64},
+            timeout=15,
+        )
+        if resp.ok:
+            token = resp.json()["accessToken"]
+            return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        last_resp = resp
+    assert last_resp is not None
+    last_resp.raise_for_status()
+    raise RuntimeError("OpenMetadata login failed")
 
 
 def harden_openmetadata_standup_admin(headers: dict[str, str]) -> bool:
@@ -2126,6 +2145,11 @@ def sync_profiles_sample_data_and_usage(
                             cur.execute(f'SELECT * FROM "public"."{tname}" LIMIT 10;')
                             s_cols = [d[0] for d in cur.description]
                             sample_rows = [[_json_safe(v) for v in r] for r in cur.fetchall()]
+                if s_cols and sample_rows:
+                    col_name_set = set(col_names)
+                    keep_idx = [i for i, c in enumerate(s_cols) if c in col_name_set]
+                    s_cols = [s_cols[i] for i in keep_idx]
+                    sample_rows = [[row[i] for i in keep_idx] for row in sample_rows]
                 if s_cols and sample_rows:
                     om_put(
                         headers,

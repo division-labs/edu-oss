@@ -2587,11 +2587,17 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 return
             pw_b64 = base64.b64encode(b"admin").decode()
             try:
-                om_res = requests.post(
-                    f"{OPENMETADATA_URL}/api/v1/users/login",
-                    json={"email": "admin@open-metadata.org", "password": pw_b64},
-                    timeout=10,
-                )
+                om_res = None
+                for om_email in ("admin@open-metadata.org", "admin@localhost", "admin@eduoss.local"):
+                    cand = requests.post(
+                        f"{OPENMETADATA_URL}/api/v1/users/login",
+                        json={"email": om_email, "password": pw_b64},
+                        timeout=10,
+                    )
+                    om_res = cand
+                    if cand.ok:
+                        break
+                assert om_res is not None
                 om_res.raise_for_status()
                 tokens = om_res.json()
                 state_json = json.dumps(
