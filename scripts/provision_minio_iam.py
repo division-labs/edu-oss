@@ -125,7 +125,7 @@ def provision_minio_service_accounts(
 ) -> dict[str, str]:
     """Idempotently register policies and scoped service accounts on live MinIO via MinioAdmin."""
     from minio.credentials.providers import StaticProvider
-    from minio.error import S3Error
+    from minio.error import MinioAdminException, S3Error
     from minio.minioadmin import MinioAdmin
 
     src_env = dict(os.environ) if env_map is None else env_map
@@ -150,7 +150,7 @@ def provision_minio_service_accounts(
             try:
                 admin.add_service_account(access_key=ak, secret_key=sk, name=f"eduoss-{policy_name}", policy=policy_doc)
                 results[policy_name] = "created"
-            except (S3Error, ValueError, RuntimeError, OSError):
+            except (MinioAdminException, S3Error, ValueError, RuntimeError, OSError):
                 admin.update_service_account(access_key=ak, secret_key=sk, name=f"eduoss-{policy_name}", policy=policy_doc)
                 results[policy_name] = "updated"
         else:
@@ -165,7 +165,6 @@ def main() -> int:
     args = parser.parse_args()
 
     out_dir = Path(args.out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
     policies = build_iam_policies(
         bronze_bucket=os.getenv("MINIO_BUCKET_BRONZE", "lakehouse-bronze"),
         gold_bucket=os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold"),
@@ -173,10 +172,15 @@ def main() -> int:
         ml_features_bucket=os.getenv("MINIO_BUCKET_ML_FEATURES", "lakehouse-ml-features"),
         ml_models_bucket=os.getenv("MINIO_BUCKET_ML_MODELS", "lakehouse-ml-models"),
     )
-    for name, doc in policies.items():
-        (out_dir / f"{name}.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
-
-    print(f"Wrote {len(policies)} MinIO IAM policy files to {out_dir}/")
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for name, doc in policies.items():
+            (out_dir / f"{name}.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+        print(f"Wrote {len(policies)} MinIO IAM policy files to {out_dir}/")
+    except OSError:
+        if not args.apply:
+            raise
+        print(f"Skipping policy file export to read-only path {out_dir}/ during --apply")
     if args.apply:
         applied = provision_minio_service_accounts(policies)
         print(f"Applied live MinIO IAM service accounts: {applied}")

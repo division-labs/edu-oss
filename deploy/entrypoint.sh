@@ -2,9 +2,12 @@
 set -euo pipefail
 
 ROLE="${1:-dagster-webserver}"
-mkdir -p "${DAGSTER_HOME:-/app/.dagster}" /app/data/exports /app/logs
-if [[ ! -f "${DAGSTER_HOME:-/app/.dagster}/dagster.yaml" ]]; then
-  printf 'telemetry:\n  enabled: false\n' > "${DAGSTER_HOME:-/app/.dagster}/dagster.yaml" 2>/dev/null || true
+mkdir -p /app/data/exports /app/logs
+if [[ "$ROLE" == "dagster-webserver" || "$ROLE" == "dagster-daemon" ]]; then
+  mkdir -p "${DAGSTER_HOME:-/app/.dagster}"
+  if [[ -w "${DAGSTER_HOME:-/app/.dagster}" && ! -f "${DAGSTER_HOME:-/app/.dagster}/dagster.yaml" ]]; then
+    printf 'telemetry:\n  enabled: false\n' > "${DAGSTER_HOME:-/app/.dagster}/dagster.yaml" 2>/dev/null || true
+  fi
 fi
 
 if [[ "$ROLE" == "dagster-webserver" || "$ROLE" == "dagster-daemon" || "$ROLE" == "eduai" ]]; then

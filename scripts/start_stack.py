@@ -212,12 +212,31 @@ def _is_http_up(url: str) -> bool:
 
 def ensure_openmetadata_search_index(env_map: dict[str, str], om_url: str = "http://127.0.0.1:8585") -> bool:
     """Reindex OpenMetadata OpenSearch if MySQL contains tables while search index has 0 hits."""
-    email = env_map.get("OPENMETADATA_ADMIN_EMAIL", "admin@open-metadata.org")
+    explicit = env_map.get("OPENMETADATA_ADMIN_EMAIL", "").strip()
+    principal_domain = env_map.get("OM_PRINCIPAL_DOMAIN", "").strip()
+    candidates = [
+        e
+        for e in (
+            explicit,
+            "admin@open-metadata.org",
+            f"admin@{principal_domain}" if principal_domain else "",
+            "admin@localhost",
+            "admin@eduoss.local",
+        )
+        if e
+    ]
     password = env_map.get("OPENMETADATA_ADMIN_PASSWORD", "admin")
     pw_b64 = base64.b64encode(password.encode("utf-8")).decode("ascii")
     try:
         sess = requests.Session()
-        login = sess.post(f"{om_url}/api/v1/users/login", json={"email": email, "password": pw_b64}, timeout=10)
+        login = None
+        for email in dict.fromkeys(candidates):
+            cand = sess.post(f"{om_url}/api/v1/users/login", json={"email": email, "password": pw_b64}, timeout=10)
+            login = cand
+            if cand.ok:
+                break
+        if login is None:
+            return False
         if not login.ok:
             return False
         tok = login.json().get("accessToken")
