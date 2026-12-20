@@ -213,3 +213,10 @@ auth.{$EDUOSS_DOMAIN:eduoss.local} {
 	import eduoss_edge_strip
 	reverse_proxy dex:5556
 }
+
+# Internal-only Ollama gateway for eduoss_data_internal (internal: true) containers
+http://:11434 {
+	reverse_proxy {$EDUOSS_OLLAMA_UPSTREAM:host.docker.internal:11434} {
+		header_up Host localhost:11434
+	}
+}

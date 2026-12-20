@@ -33,6 +33,14 @@ BEGIN
 END
 $$;
 
+-- Bound interactive query execution to 30s on non-admin roles (#140)
+ALTER ROLE role_ir_analyst SET statement_timeout = '30s';
+ALTER ROLE role_dean_engineering SET statement_timeout = '30s';
+ALTER ROLE role_finaid_analyst SET statement_timeout = '30s';
+ALTER ROLE ir_analyst_user SET statement_timeout = '30s';
+ALTER ROLE dean_eng_user SET statement_timeout = '30s';
+ALTER ROLE finaid_user SET statement_timeout = '30s';
+
 -- Ensure views execute with the caller's privileges so RLS applies to *_vw queries
 ALTER VIEW sis_student_term_record_vw SET (security_invoker = true);
 ALTER VIEW sis_student_registrations_vw SET (security_invoker = true);

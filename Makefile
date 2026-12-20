@@ -4,7 +4,7 @@ PYTHON ?= python3
 VENV_BIN ?= .venv/bin
 EDGE_BIN ?= /Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge
 
-.PHONY: help bootstrap quickstart quickstart-full demo-up demo-down demo-reset start start-core prod-up validate-env doctor break-glass compliance-audit restore-drill stop down reset eduai dagster phase1-up phase1-down minio-init init-campus purge-synthetic bronze-contract-check seed-ci seed-full dbt-build reconcile lint test smoke-test live-e2e vscode-setup pdf clean
+.PHONY: help bootstrap quickstart quickstart-full demo-up demo-down demo-reset start start-core prod-up validate-env doctor check-hardening break-glass compliance-audit restore-drill stop down reset eduai dagster phase1-up phase1-down minio-init init-campus purge-synthetic bronze-contract-check seed-ci seed-full dbt-build reconcile lint test smoke-test live-e2e vscode-setup pdf clean
 
 help: ## Show available edu-oss starter commands
 	@awk 'BEGIN {FS = ":.*##"; printf "\n\033[1medu-oss — Higher-Education Data & Analytics Stack Commands\033[0m\n\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2} END {print ""}' $(MAKEFILE_LIST)
@@ -42,6 +42,9 @@ validate-env: ## Validate .env secrets and OIDC preflight via pydantic
 
 doctor: ## Read-only operator preflight & FERPA/ingress/backup health diagnostic
 	$(VENV_BIN)/python scripts/doctor.py
+
+check-hardening: ## Audit CIS/NIST container hardening, internal network split, and zero credential broadcast
+	$(VENV_BIN)/python scripts/check_container_hardening.py
 
 BREAK_GLASS_REASON ?=
 break-glass: ## Issue an audited local break-glass emergency token during IdP outages (pass BREAK_GLASS_REASON="...")

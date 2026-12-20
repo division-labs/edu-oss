@@ -1,0 +1,13 @@
+# Optional Compose overlay granting outbound connector egress ONLY to Dagster ELT workers
+# when SOURCE_MODE=campus connects to external SaaS REST/SQL ERPs (Canvas, Slate, Ethos).
+# Usage: docker compose -f deploy/docker-compose.prod.yml -f deploy/docker-compose.egress.yml up -d
+services:
+  dagster-webserver:
+    networks:
+      - eduoss_data_internal
+      - eduoss_egress
+
+  dagster-daemon:
+    networks:
+      - eduoss_data_internal
+      - eduoss_egress

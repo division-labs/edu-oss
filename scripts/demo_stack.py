@@ -87,6 +87,16 @@ def build_demo_env(env_map: dict[str, str], extra_profiles: tuple[str, ...] = ()
         "TABULARIS_PROVISIONING_TOKEN": (
             merged.get("TABULARIS_PROVISIONING_TOKEN") or "change_me_tabularis_provisioning_token_32chars"
         ).strip(),
+        "MINIO_BRONZE_WRITER_ACCESS_KEY": (merged.get("MINIO_BRONZE_WRITER_ACCESS_KEY") or "eduoss-bronze-writer").strip(),
+        "MINIO_BRONZE_WRITER_SECRET_KEY": (merged.get("MINIO_BRONZE_WRITER_SECRET_KEY") or "demo_bronze_writer_secret_2026").strip(),
+        "MINIO_GOLD_READER_ACCESS_KEY": (merged.get("MINIO_GOLD_READER_ACCESS_KEY") or "eduoss-gold-reader").strip(),
+        "MINIO_GOLD_READER_SECRET_KEY": (merged.get("MINIO_GOLD_READER_SECRET_KEY") or "demo_gold_reader_secret_2026").strip(),
+        "MINIO_GOLD_WRITER_ACCESS_KEY": (merged.get("MINIO_GOLD_WRITER_ACCESS_KEY") or "eduoss-gold-writer").strip(),
+        "MINIO_GOLD_WRITER_SECRET_KEY": (merged.get("MINIO_GOLD_WRITER_SECRET_KEY") or "demo_gold_writer_secret_2026").strip(),
+        "MINIO_BACKUP_WRITER_ACCESS_KEY": (merged.get("MINIO_BACKUP_WRITER_ACCESS_KEY") or "eduoss-backup-writer").strip(),
+        "MINIO_BACKUP_WRITER_SECRET_KEY": (merged.get("MINIO_BACKUP_WRITER_SECRET_KEY") or "demo_backup_writer_secret_2026").strip(),
+        "MINIO_ML_PIPELINE_ACCESS_KEY": (merged.get("MINIO_ML_PIPELINE_ACCESS_KEY") or "eduoss-ml-pipeline").strip(),
+        "MINIO_ML_PIPELINE_SECRET_KEY": (merged.get("MINIO_ML_PIPELINE_SECRET_KEY") or "demo_ml_pipeline_secret_2026").strip(),
     }
     merged.update(defaults)
     return merged
@@ -201,7 +211,11 @@ def _seed_demo_if_needed(repo_root: Path, env: dict[str, str], scale: str) -> bo
     duckdb_mem_limit = env.get("EDUOSS_DUCKDB_MEM_LIMIT", "1500MB")
     elt_env = {"EDUOSS_DUCKDB_MEM_LIMIT": duckdb_mem_limit}
 
-    print("==> [2/5] Ensuring MinIO buckets & checking Postgres SIS state...")
+    print("==> [2/5] Ensuring MinIO buckets & scoped IAM service accounts, checking Postgres SIS state...")
+    minio_admin_env = {
+        "MINIO_ROOT_USER": env.get("MINIO_ROOT_USER", "minioadmin"),
+        "MINIO_ROOT_PASSWORD": env.get("MINIO_ROOT_PASSWORD", "change_me_local_minio"),
+    }
     _docker_exec(
         app_ctr,
         [
@@ -217,6 +231,13 @@ def _seed_demo_if_needed(repo_root: Path, env: dict[str, str], scale: str) -> bo
                 "[c.set_bucket_versioning(b, VersioningConfig(ENABLED)) for b in ('lakehouse-gold','lakehouse-backups','lakehouse-ml-features','lakehouse-ml-models')]"
             ),
         ],
+        env_vars=minio_admin_env,
+    )
+    _docker_exec(
+        app_ctr,
+        ["python", "scripts/provision_minio_iam.py", "--apply"],
+        env_vars=minio_admin_env,
+        check=False,
     )
 
     cnt_res = subprocess.run(

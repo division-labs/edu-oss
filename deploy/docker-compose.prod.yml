@@ -4,7 +4,15 @@ x-logging: &default_logging
     max-size: "50m"
     max-file: "5"
 
-x-common-env: &common_env
+x-hardened: &hardened_security
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  read_only: true
+
+# Non-secret topology & public URLs only (zero credentials broadcast to app/AI containers)
+x-service-urls: &service_urls
   EDUOSS_ENV: ${EDUOSS_ENV:-dev}
   SOURCE_MODE: ${SOURCE_MODE:-synthetic}
   SOURCE_ERP: ${SOURCE_ERP:-}
@@ -13,24 +21,7 @@ x-common-env: &common_env
   DAGSTER_HOME: /app/.dagster
   DUCKDB_PATH: /app/data/university_lakehouse.duckdb
   EDUOSS_DUCKDB_MEM_LIMIT: ${EDUOSS_DUCKDB_MEM_LIMIT:-1500MB}
-  SIS_POSTGRES_HOST: sis-postgres
-  SIS_POSTGRES_PORT: "5432"
-  SIS_POSTGRES_DB: ${SIS_POSTGRES_DB:-sis_oltp}
-  SIS_POSTGRES_USER: ${SIS_POSTGRES_USER:-sis_admin}
-  SIS_POSTGRES_PASSWORD: ${SIS_POSTGRES_PASSWORD:-change_me_local_oltp}
-  SIS_POSTGRES_PASSWORD_FILE: ${SIS_POSTGRES_PASSWORD_FILE:-}
-  SIS_POSTGRES_SSLMODE: ${SIS_POSTGRES_SSLMODE:-prefer}
   MINIO_ENDPOINT: http://minio:9000
-  MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
-  MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-change_me_local_minio}
-  MINIO_BRONZE_WRITER_ACCESS_KEY: ${MINIO_BRONZE_WRITER_ACCESS_KEY:-}
-  MINIO_BRONZE_WRITER_SECRET_KEY: ${MINIO_BRONZE_WRITER_SECRET_KEY:-}
-  MINIO_GOLD_READER_ACCESS_KEY: ${MINIO_GOLD_READER_ACCESS_KEY:-}
-  MINIO_GOLD_READER_SECRET_KEY: ${MINIO_GOLD_READER_SECRET_KEY:-}
-  MINIO_GOLD_WRITER_ACCESS_KEY: ${MINIO_GOLD_WRITER_ACCESS_KEY:-}
-  MINIO_GOLD_WRITER_SECRET_KEY: ${MINIO_GOLD_WRITER_SECRET_KEY:-}
-  MINIO_BACKUP_WRITER_ACCESS_KEY: ${MINIO_BACKUP_WRITER_ACCESS_KEY:-}
-  MINIO_BACKUP_WRITER_SECRET_KEY: ${MINIO_BACKUP_WRITER_SECRET_KEY:-}
   MINIO_BUCKET_BRONZE: ${MINIO_BUCKET_BRONZE:-lakehouse-bronze}
   MINIO_BUCKET_SILVER: ${MINIO_BUCKET_SILVER:-lakehouse-silver}
   MINIO_BUCKET_GOLD: ${MINIO_BUCKET_GOLD:-lakehouse-gold}
@@ -44,31 +35,59 @@ x-common-env: &common_env
   OPENMETADATA_API_URL: http://openmetadata-server:8585/api/v1
   SUPERSET_URL: http://superset:8088
   SUPERSET_PUBLIC_URL: ${SUPERSET_PUBLIC_URL:-https://localhost/superset}
-  SUPERSET_USER: ${SUPERSET_USER:-admin}
-  SUPERSET_PASSWORD: ${SUPERSET_PASSWORD:-admin}
   FRAPPE_URL: http://frappe-frontend:8080
   FRAPPE_PUBLIC_URL: ${FRAPPE_PUBLIC_URL:-https://localhost/helpdesk}
-  FRAPPE_USER: ${FRAPPE_USER:-Administrator}
-  FRAPPE_PASSWORD: ${FRAPPE_PASSWORD:-admin}
   DAGSTER_URL: http://dagster-webserver:3000
   DAGSTER_PUBLIC_URL: ${DAGSTER_PUBLIC_URL:-https://localhost/dagster}
   COOKBOOK_URL: http://cookbook:8080
   COOKBOOK_PUBLIC_URL: ${COOKBOOK_PUBLIC_URL:-https://localhost/cookbook}
   EDUAI_PUBLIC_URL: ${EDUAI_PUBLIC_URL:-https://localhost/eduai}
-  OLLAMA_HOST: ${OLLAMA_HOST:-http://host.docker.internal:11434}
+  OLLAMA_HOST: ${EDUOSS_CONTAINER_OLLAMA_HOST:-http://caddy:11434}
   OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma4:26b}
   EDUOSS_EDUAI_DECIDER_HOST: ${EDUOSS_EDUAI_DECIDER_HOST:-}
   EDUOSS_EDUAI_DECIDER_MODEL: ${EDUOSS_EDUAI_DECIDER_MODEL:-pplx-decider-flash}
   IR_AI_ROLE: ${IR_AI_ROLE:-provost_user}
+
+# Scoped ELT credentials for Dagster workers only (no MINIO_ROOT_* or backup writer keys)
+x-elt-env: &elt_env
+  <<: *service_urls
+  SIS_POSTGRES_HOST: sis-postgres
+  SIS_POSTGRES_PORT: "5432"
+  SIS_POSTGRES_DB: ${SIS_POSTGRES_DB:-sis_oltp}
+  SIS_POSTGRES_USER: ${SIS_POSTGRES_USER:-sis_admin}
+  SIS_POSTGRES_PASSWORD: ${SIS_POSTGRES_PASSWORD:-change_me_local_oltp}
+  SIS_POSTGRES_PASSWORD_FILE: ${SIS_POSTGRES_PASSWORD_FILE:-}
+  SIS_POSTGRES_SSLMODE: ${SIS_POSTGRES_SSLMODE:-prefer}
+  MINIO_BRONZE_WRITER_ACCESS_KEY: ${MINIO_BRONZE_WRITER_ACCESS_KEY:-}
+  MINIO_BRONZE_WRITER_SECRET_KEY: ${MINIO_BRONZE_WRITER_SECRET_KEY:-}
+  MINIO_GOLD_READER_ACCESS_KEY: ${MINIO_GOLD_READER_ACCESS_KEY:-}
+  MINIO_GOLD_READER_SECRET_KEY: ${MINIO_GOLD_READER_SECRET_KEY:-}
+  MINIO_GOLD_WRITER_ACCESS_KEY: ${MINIO_GOLD_WRITER_ACCESS_KEY:-}
+  MINIO_GOLD_WRITER_SECRET_KEY: ${MINIO_GOLD_WRITER_SECRET_KEY:-}
+  MINIO_ML_PIPELINE_ACCESS_KEY: ${MINIO_ML_PIPELINE_ACCESS_KEY:-}
+  MINIO_ML_PIPELINE_SECRET_KEY: ${MINIO_ML_PIPELINE_SECRET_KEY:-}
 
 x-frappe-image: &frappe_image
   image: ghcr.io/frappe/helpdesk@sha256:1f2c2f4e2dad3f9e83f3ab699332a393ff50db5642616644e27c84107cd98975
 
 services:
   sis-postgres:
+    <<: *hardened_security
     image: postgres:16-alpine
     restart: unless-stopped
     logging: *default_logging
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    pids_limit: 256
+    cpus: 2.0
+    mem_limit: 1536m
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql
     labels:
       - "docker-volume-backup.stop-during-backup=true"
     env_file:
@@ -78,8 +97,11 @@ services:
       POSTGRES_DB: ${SIS_POSTGRES_DB:-sis_oltp}
       POSTGRES_USER: ${SIS_POSTGRES_USER:-sis_admin}
       POSTGRES_PASSWORD: ${SIS_POSTGRES_PASSWORD:-change_me_local_oltp}
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=scram-sha-256"
     command:
       - postgres
+      - -c
+      - password_encryption=scram-sha-256
       - -c
       - wal_level=logical
       - -c
@@ -103,12 +125,25 @@ services:
       timeout: 5s
       retries: 10
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   sis-pgbouncer:
+    <<: *hardened_security
     image: edoburu/pgbouncer@sha256:8638aa563607256d3c7440437534195f1066a92b68015d89ae9d6b935b444a6d
     restart: unless-stopped
     logging: *default_logging
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - SETGID
+      - SETUID
+    pids_limit: 128
+    cpus: 1.0
+    mem_limit: 256m
+    tmpfs:
+      - /tmp
+      - /var/run/pgbouncer
+      - /etc/pgbouncer
     depends_on:
       sis-postgres:
         condition: service_healthy
@@ -134,12 +169,18 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   minio:
+    <<: *hardened_security
     image: cgr.dev/chainguard/minio@sha256:a5d54a78afeaed84a5e8b58e68bb19257945156cecf1ed3bf463e9301a514ac4
     restart: unless-stopped
     logging: *default_logging
+    pids_limit: 256
+    cpus: 1.0
+    mem_limit: 512m
+    tmpfs:
+      - /tmp
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
@@ -147,12 +188,25 @@ services:
     volumes:
       - minio_data:/data
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   openmetadata-mysql:
+    <<: *hardened_security
     image: docker.io/openmetadata/db:1.5.10
     restart: unless-stopped
     logging: *default_logging
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    pids_limit: 256
+    cpus: 1.0
+    mem_limit: 768m
+    tmpfs:
+      - /tmp
+      - /var/run/mysqld
     labels:
       - "docker-volume-backup.stop-during-backup=true"
     environment:
@@ -160,12 +214,24 @@ services:
     volumes:
       - om_db_data:/var/lib/mysql
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   openmetadata-elasticsearch:
+    <<: *hardened_security
     image: docker.io/opensearchproject/opensearch:2.15.0
     restart: unless-stopped
     logging: *default_logging
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - SETGID
+      - SETUID
+    pids_limit: 256
+    cpus: 1.5
+    mem_limit: 1536m
+    tmpfs:
+      - /tmp
+      - /usr/share/opensearch/logs
     environment:
       - discovery.type=single-node
       - DISABLE_SECURITY_PLUGIN=true
@@ -178,12 +244,19 @@ services:
       timeout: 5s
       retries: 12
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   openmetadata-migrate:
+    <<: *hardened_security
     image: docker.io/openmetadata/server:1.5.10
     restart: "no"
     logging: *default_logging
+    pids_limit: 128
+    cpus: 1.0
+    mem_limit: 1024m
+    tmpfs:
+      - /tmp
+      - /opt/openmetadata/logs
     depends_on:
       openmetadata-mysql:
         condition: service_healthy
@@ -197,12 +270,19 @@ services:
       ELASTICSEARCH_PORT: 9200
     command: ["/opt/openmetadata/bootstrap/openmetadata-ops.sh", "migrate"]
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   openmetadata-server:
+    <<: *hardened_security
     image: docker.io/openmetadata/server:1.5.10
     restart: unless-stopped
     logging: *default_logging
+    pids_limit: 256
+    cpus: 1.5
+    mem_limit: 1536m
+    tmpfs:
+      - /tmp
+      - /opt/openmetadata/logs
     depends_on:
       openmetadata-mysql:
         condition: service_healthy
@@ -246,12 +326,25 @@ services:
       retries: 12
       start_period: 30s
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   superset-db:
+    <<: *hardened_security
     image: postgres:16-alpine
     restart: unless-stopped
     logging: *default_logging
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    pids_limit: 128
+    cpus: 1.0
+    mem_limit: 512m
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql
     labels:
       - "docker-volume-backup.stop-during-backup=true"
     environment:
@@ -266,21 +359,34 @@ services:
       timeout: 5s
       retries: 10
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   superset-redis:
+    <<: *hardened_security
     image: redis:7-alpine
     restart: unless-stopped
     logging: *default_logging
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - SETGID
+      - SETUID
+    pids_limit: 64
+    cpus: 0.5
+    mem_limit: 256m
+    tmpfs:
+      - /tmp
+      - /data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
       timeout: 3s
       retries: 5
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   superset:
+    <<: *hardened_security
     build:
       context: ..
       dockerfile: deploy/superset.Dockerfile
@@ -288,6 +394,12 @@ services:
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     restart: unless-stopped
     logging: *default_logging
+    pids_limit: 256
+    cpus: 1.5
+    mem_limit: 1024m
+    tmpfs:
+      - /tmp
+      - /app/superset_home/.cache
     depends_on:
       superset-db:
         condition: service_healthy
@@ -319,12 +431,25 @@ services:
       retries: 10
       start_period: 20s
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   frappe-mariadb:
+    <<: *hardened_security
     image: mariadb:11.8
     restart: unless-stopped
     logging: *default_logging
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    pids_limit: 256
+    cpus: 1.0
+    mem_limit: 768m
+    tmpfs:
+      - /tmp
+      - /var/run/mysqld
     labels:
       - "docker-volume-backup.stop-during-backup=true"
     healthcheck:
@@ -339,29 +464,52 @@ services:
       - --skip-character-set-client-handshake
       - --innodb-snapshot-isolation=OFF
     environment:
-      MYSQL_ROOT_PASSWORD: admin
-      MARIADB_ROOT_PASSWORD: admin
+      MYSQL_ROOT_PASSWORD: ${FRAPPE_DB_ROOT_PASSWORD:-admin}
+      MARIADB_ROOT_PASSWORD: ${FRAPPE_DB_ROOT_PASSWORD:-admin}
     volumes:
       - frappe_mariadb_data:/var/lib/mysql
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   frappe-redis-cache:
+    <<: *hardened_security
     image: redis:7-alpine
     restart: unless-stopped
     logging: *default_logging
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - SETGID
+      - SETUID
+    pids_limit: 64
+    cpus: 0.5
+    mem_limit: 192m
+    tmpfs:
+      - /tmp
+      - /data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
       timeout: 3s
       retries: 5
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   frappe-redis-queue:
+    <<: *hardened_security
     image: redis:7-alpine
     restart: unless-stopped
     logging: *default_logging
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - SETGID
+      - SETUID
+    pids_limit: 64
+    cpus: 0.5
+    mem_limit: 192m
+    tmpfs:
+      - /tmp
     volumes:
       - frappe_redis_queue_data:/data
     healthcheck:
@@ -370,12 +518,18 @@ services:
       timeout: 3s
       retries: 5
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   frappe-configurator:
-    <<: *frappe_image
+    <<: [*hardened_security, *frappe_image]
     restart: "no"
     logging: *default_logging
+    pids_limit: 128
+    cpus: 1.0
+    mem_limit: 512m
+    tmpfs:
+      - /tmp
+      - /run
     entrypoint: ["bash", "-c"]
     command:
       - >
@@ -396,12 +550,18 @@ services:
       - frappe_sites:/home/frappe/frappe-bench/sites
       - frappe_logs:/home/frappe/frappe-bench/logs
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   frappe-create-site:
-    <<: *frappe_image
+    <<: [*hardened_security, *frappe_image]
     restart: "no"
     logging: *default_logging
+    pids_limit: 128
+    cpus: 1.0
+    mem_limit: 768m
+    tmpfs:
+      - /tmp
+      - /run
     depends_on:
       frappe-mariadb:
         condition: service_healthy
@@ -413,18 +573,24 @@ services:
         if [ -d "sites/frontend" ]; then
           echo "Site frontend already exists, skipping creation";
         else
-          bench new-site --mariadb-user-host-login-scope='%' --admin-password=admin --db-root-username=root --db-root-password=admin --install-app helpdesk --set-default frontend;
+          bench new-site --mariadb-user-host-login-scope='%' --admin-password=${FRAPPE_PASSWORD:-admin} --db-root-username=root --db-root-password=${FRAPPE_DB_ROOT_PASSWORD:-admin} --install-app helpdesk --set-default frontend;
         fi;
     volumes:
       - frappe_sites:/home/frappe/frappe-bench/sites
       - frappe_logs:/home/frappe/frappe-bench/logs
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   frappe-backend:
-    <<: *frappe_image
+    <<: [*hardened_security, *frappe_image]
     restart: unless-stopped
     logging: *default_logging
+    pids_limit: 256
+    cpus: 1.0
+    mem_limit: 768m
+    tmpfs:
+      - /tmp
+      - /run
     depends_on:
       frappe-create-site:
         condition: service_completed_successfully
@@ -435,18 +601,24 @@ services:
     environment:
       DB_HOST: frappe-mariadb
       DB_PORT: "3306"
-      MYSQL_ROOT_PASSWORD: admin
-      MARIADB_ROOT_PASSWORD: admin
+      MYSQL_ROOT_PASSWORD: ${FRAPPE_DB_ROOT_PASSWORD:-admin}
+      MARIADB_ROOT_PASSWORD: ${FRAPPE_DB_ROOT_PASSWORD:-admin}
     volumes:
       - frappe_sites:/home/frappe/frappe-bench/sites
       - frappe_logs:/home/frappe/frappe-bench/logs
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   frappe-websocket:
-    <<: *frappe_image
+    <<: [*hardened_security, *frappe_image]
     restart: unless-stopped
     logging: *default_logging
+    pids_limit: 128
+    cpus: 0.5
+    mem_limit: 256m
+    tmpfs:
+      - /tmp
+      - /run
     depends_on:
       frappe-create-site:
         condition: service_completed_successfully
@@ -455,12 +627,18 @@ services:
       - frappe_sites:/home/frappe/frappe-bench/sites
       - frappe_logs:/home/frappe/frappe-bench/logs
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   frappe-queue-short:
-    <<: *frappe_image
+    <<: [*hardened_security, *frappe_image]
     restart: unless-stopped
     logging: *default_logging
+    pids_limit: 128
+    cpus: 0.5
+    mem_limit: 512m
+    tmpfs:
+      - /tmp
+      - /run
     depends_on:
       frappe-create-site:
         condition: service_completed_successfully
@@ -472,12 +650,18 @@ services:
       - frappe_sites:/home/frappe/frappe-bench/sites
       - frappe_logs:/home/frappe/frappe-bench/logs
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   frappe-scheduler:
-    <<: *frappe_image
+    <<: [*hardened_security, *frappe_image]
     restart: unless-stopped
     logging: *default_logging
+    pids_limit: 128
+    cpus: 0.5
+    mem_limit: 384m
+    tmpfs:
+      - /tmp
+      - /run
     depends_on:
       frappe-create-site:
         condition: service_completed_successfully
@@ -486,12 +670,26 @@ services:
       - frappe_sites:/home/frappe/frappe-bench/sites
       - frappe_logs:/home/frappe/frappe-bench/logs
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   frappe-frontend:
-    <<: *frappe_image
+    <<: [*hardened_security, *frappe_image]
     restart: unless-stopped
     logging: *default_logging
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - SETGID
+      - SETUID
+    pids_limit: 128
+    cpus: 0.5
+    mem_limit: 256m
+    tmpfs:
+      - /tmp
+      - /run
+      - /var/cache/nginx
+      - /var/log/nginx
+      - /etc/nginx/conf.d
     depends_on:
       - frappe-backend
       - frappe-websocket
@@ -515,9 +713,10 @@ services:
       retries: 10
       start_period: 20s
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   cookbook:
+    <<: *hardened_security
     build:
       context: ..
       dockerfile: deploy/cookbook.Dockerfile
@@ -532,6 +731,13 @@ services:
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     restart: unless-stopped
     logging: *default_logging
+    pids_limit: 64
+    cpus: 0.5
+    mem_limit: 128m
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx
+      - /var/run
     volumes:
       - cookbook_site:/usr/share/nginx/html
     healthcheck:
@@ -540,9 +746,10 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   dagster-webserver:
+    <<: *hardened_security
     build:
       context: ..
       dockerfile: deploy/Dockerfile
@@ -550,11 +757,16 @@ services:
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     restart: unless-stopped
     logging: *default_logging
+    pids_limit: 256
+    cpus: 1.5
+    mem_limit: 1536m
+    tmpfs:
+      - /tmp
+      - /app/logs
+      - /home/eduoss/.cache
     labels:
       - "docker-volume-backup.stop-during-backup=true"
     command: ["dagster-webserver"]
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     depends_on:
       sis-postgres:
         condition: service_healthy
@@ -564,7 +776,7 @@ services:
       - path: ../.env
         required: false
     environment:
-      <<: *common_env
+      <<: *elt_env
       DAGSTER_PATH_PREFIX: ${DAGSTER_PATH_PREFIX:-/dagster}
     volumes:
       - ../data:/app/data:rw
@@ -578,9 +790,10 @@ services:
       retries: 10
       start_period: 15s
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   dagster-daemon:
+    <<: *hardened_security
     build:
       context: ..
       dockerfile: deploy/Dockerfile
@@ -588,11 +801,16 @@ services:
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     restart: unless-stopped
     logging: *default_logging
+    pids_limit: 256
+    cpus: 1.5
+    mem_limit: 1536m
+    tmpfs:
+      - /tmp
+      - /app/logs
+      - /home/eduoss/.cache
     labels:
       - "docker-volume-backup.stop-during-backup=true"
     command: ["dagster-daemon"]
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     depends_on:
       sis-postgres:
         condition: service_healthy
@@ -602,7 +820,11 @@ services:
       - path: ../.env
         required: false
     environment:
-      <<: *common_env
+      <<: *elt_env
+      SUPERSET_USER: ${SUPERSET_USER:-admin}
+      SUPERSET_PASSWORD: ${SUPERSET_PASSWORD:-admin}
+      FRAPPE_USER: ${FRAPPE_USER:-Administrator}
+      FRAPPE_PASSWORD: ${FRAPPE_PASSWORD:-admin}
     volumes:
       - ../data:/app/data:rw
       - ../workspace:/app/workspace:rw
@@ -615,9 +837,10 @@ services:
       retries: 5
       start_period: 20s
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   eduai:
+    <<: *hardened_security
     build:
       context: ..
       dockerfile: deploy/Dockerfile
@@ -625,14 +848,23 @@ services:
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     restart: unless-stopped
     logging: *default_logging
+    pids_limit: 128
+    cpus: 1.0
+    mem_limit: 768m
+    tmpfs:
+      - /tmp
+      - /app/logs
+      - /home/eduoss/.cache
     command: ["eduai"]
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     env_file:
       - path: ../.env
         required: false
     environment:
-      <<: *common_env
+      <<: *service_urls
+      SUPERSET_USER: ${SUPERSET_USER:-admin}
+      SUPERSET_PASSWORD: ${SUPERSET_PASSWORD:-admin}
+      FRAPPE_USER: ${FRAPPE_USER:-Administrator}
+      FRAPPE_PASSWORD: ${FRAPPE_PASSWORD:-admin}
       EDUOSS_SECURITY_PROFILE: ${EDUOSS_SECURITY_PROFILE:-demo}
       EDUOSS_REQUIRE_MFA: ${EDUOSS_REQUIRE_MFA:-false}
       OAUTH2_PROXY_ACR_VALUES: ${OAUTH2_PROXY_ACR_VALUES:-}
@@ -654,13 +886,19 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   dex:
+    <<: *hardened_security
     image: ghcr.io/dexidp/dex@sha256:8186d6dd81f400bf0424a4c978c8217736822fcbdf65ba454d025fbf2c0ff300
     profiles: ["demo-auth"]
     restart: unless-stopped
     logging: *default_logging
+    pids_limit: 64
+    cpus: 0.5
+    mem_limit: 192m
+    tmpfs:
+      - /tmp
     entrypoint: ["/bin/sh", "/etc/dex/entrypoint.sh"]
     environment:
       EDUOSS_DOMAIN: ${EDUOSS_DOMAIN:-localhost}
@@ -679,13 +917,20 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - eduoss_internal
+      - eduoss_ingress
+      - eduoss_data_internal
 
   keycloak:
+    <<: *hardened_security
     image: quay.io/keycloak/keycloak:26.8@sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222
     profiles: ["idp-mfa"]
     restart: unless-stopped
     logging: *default_logging
+    pids_limit: 256
+    cpus: 1.0
+    mem_limit: 768m
+    tmpfs:
+      - /tmp
     command: ["start-dev", "--import-realm", "--http-relative-path", "/kc"]
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
@@ -704,12 +949,19 @@ services:
       retries: 10
       start_period: 30s
     networks:
-      - eduoss_internal
+      - eduoss_ingress
+      - eduoss_data_internal
 
   oauth2-proxy:
+    <<: *hardened_security
     image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
     restart: unless-stopped
     logging: *default_logging
+    pids_limit: 64
+    cpus: 0.5
+    mem_limit: 192m
+    tmpfs:
+      - /tmp
     depends_on:
       superset-redis:
         condition: service_healthy
@@ -747,12 +999,23 @@ services:
       timeout: 5s
       retries: 3
     networks:
-      - eduoss_internal
+      - eduoss_ingress
+      - eduoss_data_internal
 
   caddy:
+    <<: *hardened_security
     image: caddy:2.9.1-alpine
     restart: unless-stopped
     logging: *default_logging
+    cap_add:
+      - NET_BIND_SERVICE
+    pids_limit: 128
+    cpus: 0.5
+    mem_limit: 256m
+    tmpfs:
+      - /tmp
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       eduai:
         condition: service_healthy
@@ -762,6 +1025,7 @@ services:
       EDUOSS_SITE_ADDRESS: ${EDUOSS_SITE_ADDRESS:-localhost}
       EDUOSS_TLS_MODE: ${EDUOSS_TLS_MODE:-internal}
       EDUOSS_ACME_EMAIL: ${EDUOSS_ACME_EMAIL:-admin@eduoss.local}
+      EDUOSS_OLLAMA_UPSTREAM: ${EDUOSS_OLLAMA_UPSTREAM:-host.docker.internal:11434}
     ports:
       - "80:80"
       - "443:443"
@@ -775,36 +1039,41 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - eduoss_internal
+      - eduoss_ingress
+      - eduoss_data_internal
 
   ollama:
+    <<: *hardened_security
     image: ollama/ollama:0.40.25
     profiles: ["gpu"]
     restart: unless-stopped
     logging: *default_logging
+    pids_limit: 256
+    cpus: 4.0
+    mem_limit: 8192m
+    tmpfs:
+      - /tmp
     volumes:
       - ollama_models:/root/.ollama
-    # On Linux NVIDIA GPU hosts, uncomment below (or use a compose override) to pass host GPUs:
-    # deploy:
-    #   resources:
-    #     reservations:
-    #       devices:
-    #         - driver: nvidia
-    #           count: all
-    #           capabilities: [gpu]
     healthcheck:
       test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || exit 1"]
       interval: 20s
       timeout: 5s
       retries: 5
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   ollama-decider:
+    <<: *hardened_security
     image: ollama/ollama:0.40.25
     profiles: ["decider"]
     restart: unless-stopped
     logging: *default_logging
+    pids_limit: 128
+    cpus: 2.0
+    mem_limit: 1536m
+    tmpfs:
+      - /tmp
     environment:
       OLLAMA_MAX_LOADED_MODELS: "1"
       OLLAMA_KEEP_ALIVE: "0"
@@ -816,12 +1085,18 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   volume-backup:
+    <<: *hardened_security
     image: offen/docker-volume-backup@sha256:9b611d0a0f87add85a05ad7e13110f6d64363da8515da7103fc564a77d079c3f
     restart: unless-stopped
     logging: *default_logging
+    pids_limit: 128
+    cpus: 0.5
+    mem_limit: 512m
+    tmpfs:
+      - /tmp
     depends_on:
       minio:
         condition: service_started
@@ -839,8 +1114,8 @@ services:
       AWS_ENDPOINT_PROTO: http
       AWS_S3_BUCKET_LOOKUP: path
       AWS_S3_BUCKET_NAME: ${MINIO_BUCKET_BACKUP:-lakehouse-backups}
-      AWS_ACCESS_KEY_ID: ${MINIO_BACKUP_WRITER_ACCESS_KEY:-${MINIO_ROOT_USER:-minioadmin}}
-      AWS_SECRET_ACCESS_KEY: ${MINIO_BACKUP_WRITER_SECRET_KEY:-${MINIO_ROOT_PASSWORD:-change_me_local_minio}}
+      AWS_ACCESS_KEY_ID: ${MINIO_BACKUP_WRITER_ACCESS_KEY:-}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_BACKUP_WRITER_SECRET_KEY:-}
     volumes:
       - sis_postgres_data:/backup/sis_postgres_data:ro
       - superset_db_data:/backup/superset_db_data:ro
@@ -851,12 +1126,19 @@ services:
       - ../data:/backup/lakehouse_data:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   whodb:
+    <<: *hardened_security
     image: clidey/whodb@sha256:be7fc222094d4446cb21c02322f355b3b0667eeec6f30886ce1cd10e4c7d99d8
     restart: unless-stopped
     logging: *default_logging
+    pids_limit: 128
+    cpus: 0.5
+    mem_limit: 384m
+    tmpfs:
+      - /tmp
+      - /db
     depends_on:
       sis-pgbouncer:
         condition: service_healthy
@@ -873,12 +1155,11 @@ services:
       WHODB_DISABLE_UPDATE_CHECK: "true"
       WHODB_AUDIT_LOG_FILE: /data/whodb.audit.log
       WHODB_ENCRYPTION_KEY: ${WHODB_ENCRYPTION_KEY:-}
-      WHODB_OLLAMA_HOST: ${WHODB_OLLAMA_HOST:-host.docker.internal}
-      OLLAMA_HOST: ${OLLAMA_HOST:-http://host.docker.internal:11434}
+      WHODB_OLLAMA_HOST: ${WHODB_OLLAMA_HOST:-caddy}
+      WHODB_OLLAMA_PORT: ${WHODB_OLLAMA_PORT:-11434}
+      OLLAMA_HOST: ${EDUOSS_CONTAINER_OLLAMA_HOST:-http://caddy:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma4:26b}
       WHODB_DUCKDB: '[{"alias":"EduOSS Gold/Semantic BI (DuckDB)","database":"university_lakehouse_bi.duckdb"}]'
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     volumes:
       - ../data/university_lakehouse_bi.duckdb:/ro-data/university_lakehouse_bi.duckdb:ro
       - whodb_data:/data
@@ -888,9 +1169,10 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   tabularis:
+    <<: *hardened_security
     build:
       context: ..
       dockerfile: deploy/tabularis.Dockerfile
@@ -899,6 +1181,11 @@ services:
     profiles: ["admin"]
     restart: unless-stopped
     logging: *default_logging
+    pids_limit: 128
+    cpus: 0.5
+    mem_limit: 384m
+    tmpfs:
+      - /tmp
     depends_on:
       sis-postgres:
         condition: service_healthy
@@ -923,9 +1210,10 @@ services:
       timeout: 5s
       retries: 10
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   tabularis-analyst:
+    <<: *hardened_security
     build:
       context: ..
       dockerfile: deploy/tabularis.Dockerfile
@@ -934,6 +1222,11 @@ services:
     profiles: ["admin"]
     restart: unless-stopped
     logging: *default_logging
+    pids_limit: 128
+    cpus: 0.5
+    mem_limit: 384m
+    tmpfs:
+      - /tmp
     depends_on:
       sis-pgbouncer:
         condition: service_healthy
@@ -956,13 +1249,26 @@ services:
       timeout: 5s
       retries: 10
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   mlflow-db:
+    <<: *hardened_security
     image: postgres:16-alpine
     profiles: ["ml"]
     restart: unless-stopped
     logging: *default_logging
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    pids_limit: 128
+    cpus: 0.5
+    mem_limit: 384m
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql
     labels:
       - "docker-volume-backup.stop-during-backup=true"
     environment:
@@ -977,9 +1283,10 @@ services:
       timeout: 5s
       retries: 10
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   mlflow:
+    <<: *hardened_security
     build:
       context: ..
       dockerfile: deploy/mlflow.Dockerfile
@@ -988,6 +1295,11 @@ services:
     profiles: ["ml"]
     restart: unless-stopped
     logging: *default_logging
+    pids_limit: 128
+    cpus: 1.0
+    mem_limit: 768m
+    tmpfs:
+      - /tmp
     depends_on:
       mlflow-db:
         condition: service_healthy
@@ -1012,8 +1324,8 @@ services:
     environment:
       MLFLOW_DISABLE_AGENT_HINT: "1"
       MLFLOW_S3_ENDPOINT_URL: http://minio:9000
-      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minioadmin}
-      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-change_me_local_minio}
+      AWS_ACCESS_KEY_ID: ${MINIO_ML_PIPELINE_ACCESS_KEY:-}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ML_PIPELINE_SECRET_KEY:-}
       AWS_DEFAULT_REGION: us-east-1
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:5000/health >/dev/null || exit 1"]
@@ -1022,9 +1334,10 @@ services:
       retries: 10
       start_period: 20s
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
   vscodium:
+    <<: *hardened_security
     build:
       context: ..
       dockerfile: deploy/vscodium.Dockerfile
@@ -1034,19 +1347,24 @@ services:
     restart: unless-stopped
     logging: *default_logging
     user: "1000:1000"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+    pids_limit: 256
+    cpus: 2.0
+    mem_limit: 2048m
+    tmpfs:
+      - /tmp
+      - /home/eduoss/.local
+      - /home/eduoss/.cache
     environment:
       DUCKDB_PATH: /app/data/university_lakehouse_bi.duckdb
-      OLLAMA_HOST: ${OLLAMA_HOST:-http://host.docker.internal:11434}
+      OLLAMA_HOST: ${EDUOSS_CONTAINER_OLLAMA_HOST:-http://caddy:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma4:26b}
       MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://mlflow:5000}
       MLFLOW_S3_ENDPOINT_URL: http://minio:9000
       MINIO_ENDPOINT: http://minio:9000
       MINIO_BUCKET_ML_FEATURES: ${MINIO_BUCKET_ML_FEATURES:-lakehouse-ml-features}
       MINIO_BUCKET_ML_MODELS: ${MINIO_BUCKET_ML_MODELS:-lakehouse-ml-models}
-      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minioadmin}
-      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-change_me_local_minio}
+      AWS_ACCESS_KEY_ID: ${MINIO_ML_PIPELINE_ACCESS_KEY:-}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ML_PIPELINE_SECRET_KEY:-}
       AWS_DEFAULT_REGION: us-east-1
     command:
       - --host
@@ -1079,7 +1397,7 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - eduoss_internal
+      - eduoss_data_internal
 
 volumes:
   sis_postgres_data:
@@ -1110,5 +1428,10 @@ volumes:
   vscodium_scratch:
 
 networks:
-  eduoss_internal:
+  eduoss_ingress:
+    driver: bridge
+  eduoss_data_internal:
+    driver: bridge
+    internal: true
+  eduoss_egress:
     driver: bridge
