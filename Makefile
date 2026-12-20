@@ -33,9 +33,14 @@ start: ## Fast-resume initialized full stack after make stop/down (no re-seeding
 start-core: ## Fast-resume initialized Phase 1 + Dagster + EduAI without re-seeding
 	$(VENV_BIN)/python scripts/start_stack.py --core
 
-prod-up: ## Start unified containerized v0.2.0 stack (deploy/docker-compose.prod.yml)
+prod-up: ## Start unified containerized standup/production stack (auto-provisions internal TLS if enabled)
 	@$(VENV_BIN)/python scripts/validate_env.py
-	docker compose -f deploy/docker-compose.prod.yml up -d --build
+	@if [ "$${EDUOSS_INTERNAL_TLS:-false}" = "true" ]; then \
+		bash deploy/tls/generate_internal_tls.sh deploy/tls/certs; \
+		docker compose -f deploy/docker-compose.prod.yml -f deploy/docker-compose.internal-tls.yml up -d --build; \
+	else \
+		docker compose -f deploy/docker-compose.prod.yml up -d --build; \
+	fi
 
 validate-env: ## Validate .env secrets and OIDC preflight via pydantic
 	$(VENV_BIN)/python scripts/validate_env.py

@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Centralized crypto-agility & Post-Quantum Cryptography (PQC) drop-in policy registry (#141)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+CryptoProfile = Literal["classical_modern", "pqc_hybrid", "pqc_strict"]
+
+
+@dataclass(frozen=True)
+class CryptoPolicy:
+    """Resolved cryptographic parameters for TLS, backups, OIDC JWS, and audit hashes."""
+
+    profile: CryptoProfile
+    min_tls_protocol: str
+    tls_curves: tuple[str, ...]
+    backup_cipher_backend: Literal["gpg", "age", "kms"]
+    oidc_jws_algs: tuple[str, ...]
+    audit_hash_algorithm: Literal["sha256", "sha384"]
+
+
+_POLICIES: dict[CryptoProfile, CryptoPolicy] = {
+    "classical_modern": CryptoPolicy(
+        profile="classical_modern",
+        min_tls_protocol="tls1.2",
+        tls_curves=("x25519", "X25519MLKEM768", "secp256r1"),
+        backup_cipher_backend="gpg",
+        oidc_jws_algs=("RS256", "ES256", "EdDSA"),
+        audit_hash_algorithm="sha256",
+    ),
+    "pqc_hybrid": CryptoPolicy(
+        profile="pqc_hybrid",
+        min_tls_protocol="tls1.3",
+        tls_curves=("X25519MLKEM768", "x25519"),
+        backup_cipher_backend="age",
+        oidc_jws_algs=("ES256", "EdDSA", "RS256"),
+        audit_hash_algorithm="sha384",
+    ),
+    "pqc_strict": CryptoPolicy(
+        profile="pqc_strict",
+        min_tls_protocol="tls1.3",
+        tls_curves=("X25519MLKEM768",),
+        backup_cipher_backend="age",
+        oidc_jws_algs=("ML-DSA-65", "EdDSA", "ES256"),
+        audit_hash_algorithm="sha384",
+    ),
+}
+
+
+def resolve_crypto_policy(profile: str = "classical_modern") -> CryptoPolicy:
+    """Resolve a `CryptoProfile` into centralized TLS, backup, OIDC, and hash defaults."""
+    key = profile.strip().lower()
+    if key not in _POLICIES:
+        raise ValueError(f"Unsupported crypto_profile {profile!r}; expected one of {tuple(_POLICIES)}.")
+    return _POLICIES[key]  # type: ignore[index]

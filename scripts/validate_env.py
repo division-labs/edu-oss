@@ -73,6 +73,9 @@ class EduossRuntimeConfig(BaseModel):
 
     eduoss_env: str = Field(default="dev", pattern="^(dev|demo|sandbox|production)$")
     security_profile: str = Field(default="demo", pattern="^(demo|standup)$")
+    crypto_profile: str = Field(default="classical_modern", pattern="^(classical_modern|pqc_hybrid|pqc_strict)$")
+    require_file_secrets: bool = False
+    inline_secret_keys: tuple[str, ...] = ()
     mfa_required: bool = False
     oidc_allowed_domains: str = "*"
     om_auth_provider: str = "basic"
@@ -168,6 +171,11 @@ class EduossRuntimeConfig(BaseModel):
             pass
         if self.oidc_allowed_domains.strip() == "*" and self.security_profile == "standup" and os.getenv("EDUOSS_STRICT_STANDUP_DOMAINS", "").strip().lower() in {"1", "true", "yes"}:
             raise ValueError("EDUOSS_SECURITY_PROFILE=standup forbids wildcard OIDC_ALLOWED_DOMAINS='*'.")
+        if self.require_file_secrets and self.inline_secret_keys:
+            raise ValueError(
+                "EDUOSS_REQUIRE_FILE_SECRETS=true forbids inline plaintext secrets without *_FILE: "
+                + ", ".join(sorted(self.inline_secret_keys))
+            )
         return self
 
 
@@ -203,9 +211,28 @@ def validate_environment(
     sec_profile = src.get("EDUOSS_SECURITY_PROFILE", "standup" if env_mode == "production" else "demo").strip().lower()
     raw_mfa = src.get("EDUOSS_REQUIRE_MFA", "").strip().lower()
     mfa_req = raw_mfa in {"1", "true", "yes"} if raw_mfa else (sec_profile == "standup")
+    req_file_secrets = src.get("EDUOSS_REQUIRE_FILE_SECRETS", "").strip().lower() in {"1", "true", "yes"}
+    tracked_secret_keys = (
+        "SIS_POSTGRES_PASSWORD",
+        "MINIO_ROOT_PASSWORD",
+        "SUPERSET_SECRET_KEY",
+        "SUPERSET_PASSWORD",
+        "SUPERSET_DB_PASSWORD",
+        "FRAPPE_PASSWORD",
+        "OM_DB_PASSWORD",
+        "TABULARIS_WEB_PROXY_SECRET",
+        "TABULARIS_SECRET_KEY",
+        "BACKUP_GPG_PASSPHRASE",
+        "OIDC_CLIENT_SECRET",
+        "OAUTH2_PROXY_COOKIE_SECRET",
+    )
+    inline_keys = tuple(k for k in tracked_secret_keys if src.get(k, "").strip())
     return EduossRuntimeConfig(
         eduoss_env=env_mode,
         security_profile=sec_profile,
+        crypto_profile=src.get("EDUOSS_CRYPTO_PROFILE", "classical_modern").strip().lower() or "classical_modern",
+        require_file_secrets=req_file_secrets,
+        inline_secret_keys=inline_keys,
         mfa_required=mfa_req,
         oidc_allowed_domains=src.get("OIDC_ALLOWED_DOMAINS", "*").strip() or "*",
         om_auth_provider=src.get("OM_AUTH_PROVIDER", "basic").strip().lower() or "basic",

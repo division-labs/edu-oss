@@ -3,12 +3,21 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from flask import Flask
 
-SECRET_KEY = os.getenv("SUPERSET_SECRET_KEY", "change_me_superset_secret_key")
+
+def _resolve_secret(key: str, default: str = "") -> str:
+    fp = os.getenv(f"{key}_FILE", "").strip()
+    if fp and Path(fp).is_file():
+        return Path(fp).read_text(encoding="utf-8").strip()
+    return os.getenv(key, default)
+
+
+SECRET_KEY = _resolve_secret("SUPERSET_SECRET_KEY", "change_me_superset_secret_key")
 
 REDIS_HOST = os.getenv("REDIS_HOST", "localhost")
 REDIS_PORT = int(os.getenv("REDIS_PORT", "6379"))
@@ -43,7 +52,7 @@ EDUOSS_ENV = os.getenv("EDUOSS_ENV", "dev").strip().lower()
 EDUOSS_SECURITY_PROFILE = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if EDUOSS_ENV == "production" else "demo").strip().lower()
 OIDC_ISSUER_URL = os.getenv("OIDC_ISSUER_URL", "").rstrip("/")
 OIDC_CLIENT_ID = os.getenv("OIDC_CLIENT_ID", "eduoss-superset")
-OIDC_CLIENT_SECRET = os.getenv("OIDC_CLIENT_SECRET", "")
+OIDC_CLIENT_SECRET = _resolve_secret("OIDC_CLIENT_SECRET", "")
 OIDC_GROUP_CLAIM = os.getenv("OIDC_GROUP_CLAIM", "groups").strip() or "groups"
 
 

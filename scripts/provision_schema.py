@@ -119,12 +119,15 @@ class IdentityConfig(BaseModel):
 
 
 class BackupStorageConfig(BaseModel):
-    """Object storage, backup cadence, and GPG encryption retention settings."""
+    """Object storage, backup cadence, cloud S3/IRSA, and asymmetric/KMS encryption settings."""
 
     cron_expression: str = "0 2 * * *"
     retention_days: int = Field(default=14, ge=1, le=3650)
     gpg_passphrase_secret_ref: str = "BACKUP_GPG_PASSPHRASE"
     s3_endpoint: str = "http://minio:9000"
+    s3_use_iam_role: bool = False
+    s3_region: str = "us-east-1"
+    sse_mode: Literal["", "SSE-S3", "SSE-KMS"] = ""
     bucket_bronze: str = "lakehouse-bronze"
     bucket_silver: str = "lakehouse-silver"
     bucket_gold: str = "lakehouse-gold"
@@ -135,6 +138,21 @@ class BackupStorageConfig(BaseModel):
     @field_validator("gpg_passphrase_secret_ref")
     @classmethod
     def _validate_gpg_ref(cls, val: str) -> str:
+        return _validate_secret_ref(val)
+
+
+class SecurityCryptoConfig(BaseModel):
+    """Crypto-agility, PQC readiness, internal TLS, and KMS envelope configuration (#141)."""
+
+    crypto_profile: Literal["classical_modern", "pqc_hybrid", "pqc_strict"] = "classical_modern"
+    backup_cipher_backend: Literal["gpg", "age", "kms"] | None = None
+    internal_tls_enabled: bool = False
+    kms_key_id_secret_ref: str = ""
+    require_file_secrets: bool = False
+
+    @field_validator("kms_key_id_secret_ref")
+    @classmethod
+    def _validate_kms_ref(cls, val: str) -> str:
         return _validate_secret_ref(val)
 
 
@@ -157,6 +175,7 @@ class ObservabilityConfig(BaseModel):
     log_format: Literal["json", "text"] = "json"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     alert_webhook_secret_ref: str = ""
+    otlp_endpoint: str = ""
     openmetadata_strict_sync: bool = False
 
     @field_validator("alert_webhook_secret_ref")
@@ -182,6 +201,7 @@ class EduossProvisionConfig(BaseModel):
     runtime: RuntimeSizingConfig = Field(default_factory=RuntimeSizingConfig)
     identity: IdentityConfig = Field(default_factory=IdentityConfig)
     backup: BackupStorageConfig = Field(default_factory=BackupStorageConfig)
+    security: SecurityCryptoConfig = Field(default_factory=SecurityCryptoConfig)
     network: NetworkRoutingConfig = Field(default_factory=NetworkRoutingConfig)
     observability: ObservabilityConfig = Field(default_factory=ObservabilityConfig)
     campuses: list[CampusEntry] = Field(default_factory=list)
@@ -255,12 +275,24 @@ def provision_to_env_overrides(
                 if bw and bw not in all_blackouts:
                     all_blackouts.append(bw)
 
+    from scripts.crypto_policy import resolve_crypto_policy
+
     effective_sec = cfg.security_profile or ("standup" if cfg.mode == "production" else "demo")
     mfa_req = cfg.identity.mfa_required or (effective_sec == "standup")
+    crypto_pol = resolve_crypto_policy(cfg.security.crypto_profile)
+    backup_cipher = cfg.security.backup_cipher_backend or crypto_pol.backup_cipher_backend
     env_map: dict[str, str] = {
         "EDUOSS_ENV": cfg.mode,
         "EDUOSS_SECURITY_PROFILE": effective_sec,
         "EDUOSS_REQUIRE_MFA": "true" if mfa_req else "false",
+        "EDUOSS_CRYPTO_PROFILE": crypto_pol.profile,
+        "EDUOSS_TLS_MIN_PROTOCOL": crypto_pol.min_tls_protocol,
+        "EDUOSS_TLS_CURVES": " ".join(crypto_pol.tls_curves),
+        "EDUOSS_BACKUP_CIPHER_BACKEND": backup_cipher,
+        "EDUOSS_AUDIT_HASH_ALG": crypto_pol.audit_hash_algorithm,
+        "OM_PREFERRED_JWS": crypto_pol.oidc_jws_algs[0],
+        "EDUOSS_INTERNAL_TLS": "true" if cfg.security.internal_tls_enabled else "false",
+        "EDUOSS_REQUIRE_FILE_SECRETS": "true" if cfg.security.require_file_secrets else "false",
         "SOURCE_MODE": cfg.source_mode,
         "SOURCE_ERP": active_sis.vendor.lower() if (cfg.source_mode == "campus" and active_sis) else "",
         "INGESTION_TARGET": active_sis.ingestion_target if active_sis else "lakehouse",
@@ -285,6 +317,10 @@ def provision_to_env_overrides(
         "BACKUP_CRON_EXPRESSION": cfg.backup.cron_expression,
         "BACKUP_RETENTION_DAYS": str(cfg.backup.retention_days),
         "MINIO_ENDPOINT": cfg.backup.s3_endpoint,
+        "EDUOSS_S3_ENDPOINT": cfg.backup.s3_endpoint,
+        "EDUOSS_S3_REGION": cfg.backup.s3_region,
+        "EDUOSS_S3_USE_IAM_ROLE": "true" if cfg.backup.s3_use_iam_role else "false",
+        "MINIO_SSE_MODE": cfg.backup.sse_mode,
         "MINIO_BUCKET_BRONZE": cfg.backup.bucket_bronze,
         "MINIO_BUCKET_SILVER": cfg.backup.bucket_silver,
         "MINIO_BUCKET_GOLD": cfg.backup.bucket_gold,
@@ -293,6 +329,7 @@ def provision_to_env_overrides(
         "MINIO_BUCKET_ML_MODELS": cfg.backup.bucket_ml_models,
         "EDUOSS_LOG_FORMAT": cfg.observability.log_format,
         "EDUOSS_LOG_LEVEL": cfg.observability.log_level,
+        "OTEL_EXPORTER_OTLP_ENDPOINT": cfg.observability.otlp_endpoint,
         "OM_STRICT_SYNC": "true" if cfg.observability.openmetadata_strict_sync else "false",
     }
     if cfg.identity.issuer_url:

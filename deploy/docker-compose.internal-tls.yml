@@ -1,0 +1,68 @@
+# Optional internal TLS overlay for Postgres + PgBouncer + ELT/BI clients (#141).
+# Auto-generated certs live in deploy/tls/certs/ via deploy/tls/generate_internal_tls.sh.
+# Usage: docker compose -f deploy/docker-compose.prod.yml -f deploy/docker-compose.internal-tls.yml up -d
+services:
+  sis-postgres:
+    command:
+      - postgres
+      - -c
+      - password_encryption=scram-sha-256
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/etc/eduoss-tls/server.crt
+      - -c
+      - ssl_key_file=/etc/eduoss-tls/server.key
+      - -c
+      - ssl_ca_file=/etc/eduoss-tls/ca.crt
+      - -c
+      - wal_level=logical
+      - -c
+      - max_wal_senders=4
+      - -c
+      - max_replication_slots=4
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - log_statement=ddl
+      - -c
+      - autovacuum_vacuum_scale_factor=0.05
+      - -c
+      - autovacuum_analyze_scale_factor=0.02
+    volumes:
+      - sis_postgres_data:/var/lib/postgresql/data
+      - ../01-oltp-olap-and-dba/sql/init_sis_oltp.sql:/docker-entrypoint-initdb.d/01_init_sis_oltp.sql:ro
+      - ./tls/certs:/etc/eduoss-tls:ro
+
+  sis-pgbouncer:
+    environment:
+      SERVER_TLS_SSLMODE: verify-full
+      SERVER_TLS_CA_FILE: /etc/eduoss-tls/ca.crt
+      CLIENT_TLS_SSLMODE: require
+      CLIENT_TLS_KEY_FILE: /etc/eduoss-tls/server.key
+      CLIENT_TLS_CERT_FILE: /etc/eduoss-tls/server.crt
+      CLIENT_TLS_CA_FILE: /etc/eduoss-tls/ca.crt
+    volumes:
+      - ./tls/certs:/etc/eduoss-tls:ro
+
+  dagster-webserver:
+    environment:
+      SIS_POSTGRES_SSLMODE: verify-full
+      SIS_POSTGRES_SSLROOTCERT: /etc/eduoss-tls/ca.crt
+    volumes:
+      - ../data:/app/data:rw
+      - ../workspace:/app/workspace:rw
+      - dagster_home:/app/.dagster
+      - dbt_target:/app/02-elt-and-orchestration/university_analytics/target
+      - ./tls/certs:/etc/eduoss-tls:ro
+
+  dagster-daemon:
+    environment:
+      SIS_POSTGRES_SSLMODE: verify-full
+      SIS_POSTGRES_SSLROOTCERT: /etc/eduoss-tls/ca.crt
+    volumes:
+      - ../data:/app/data:rw
+      - ../workspace:/app/workspace:rw
+      - dagster_home:/app/.dagster
+      - dbt_target:/app/02-elt-and-orchestration/university_analytics/target
+      - ./tls/certs:/etc/eduoss-tls:ro

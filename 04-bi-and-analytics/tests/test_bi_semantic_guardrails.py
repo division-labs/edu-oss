@@ -2397,3 +2397,141 @@ def test_m051_02_network_split_container_hardening_and_scoped_iam() -> None:
     demo_env = demo_mod["build_demo_env"]({})
     assert demo_env["MINIO_ML_PIPELINE_ACCESS_KEY"] == "eduoss-ml-pipeline"
     assert demo_env["MINIO_BACKUP_WRITER_ACCESS_KEY"] == "eduoss-backup-writer"
+
+
+def test_m051_03_secrets_pqc_cloud_seams_tls_and_telemetry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify #141 PQC crypto policy, *_FILE strictness, cloud S3 seams, X-Request-ID, /metrics & README tables."""
+    import io
+    import logging
+    import re
+    import runpy
+
+    import yaml
+    from pydantic import ValidationError
+
+    # 1. PQC crypto-agility registry & provision_schema integration
+    cp_mod = runpy.run_path(str(REPO_ROOT / "scripts/crypto_policy.py"))
+    pol_hyb = cp_mod["resolve_crypto_policy"]("pqc_hybrid")
+    assert pol_hyb.min_tls_protocol == "tls1.3"
+    assert "X25519MLKEM768" in pol_hyb.tls_curves
+    assert pol_hyb.backup_cipher_backend == "age"
+    assert pol_hyb.audit_hash_algorithm == "sha384"
+
+    prov_mod = runpy.run_path(str(REPO_ROOT / "scripts/provision_schema.py"))
+    cfg = prov_mod["EduossProvisionConfig"](
+        mode="sandbox",
+        security={"crypto_profile": "pqc_hybrid", "internal_tls_enabled": True, "require_file_secrets": True},
+        backup={"s3_endpoint": "https://s3.us-east-1.amazonaws.com", "s3_use_iam_role": True, "sse_mode": "SSE-KMS"},
+        observability={"otlp_endpoint": "http://otel-collector:4318"},
+    )
+    ov = prov_mod["provision_to_env_overrides"](cfg)
+    assert ov["EDUOSS_TLS_MIN_PROTOCOL"] == "tls1.3"
+    assert "X25519MLKEM768" in ov["EDUOSS_TLS_CURVES"]
+    assert ov["EDUOSS_BACKUP_CIPHER_BACKEND"] == "age"
+    assert ov["EDUOSS_S3_USE_IAM_ROLE"] == "true"
+    assert ov["MINIO_SSE_MODE"] == "SSE-KMS"
+    assert ov["OTEL_EXPORTER_OTLP_ENDPOINT"] == "http://otel-collector:4318"
+
+    # 2. validate_env enforces EDUOSS_REQUIRE_FILE_SECRETS=true against inline plaintext secrets
+    val_mod = runpy.run_path(str(REPO_ROOT / "scripts/validate_env.py"))
+    sec_keys = (
+        "SIS_POSTGRES_PASSWORD",
+        "MINIO_ROOT_PASSWORD",
+        "SUPERSET_SECRET_KEY",
+        "SUPERSET_PASSWORD",
+        "SUPERSET_DB_PASSWORD",
+        "FRAPPE_PASSWORD",
+        "OM_DB_PASSWORD",
+        "TABULARIS_WEB_PROXY_SECRET",
+        "TABULARIS_SECRET_KEY",
+        "BACKUP_GPG_PASSPHRASE",
+        "OIDC_CLIENT_SECRET",
+        "OAUTH2_PROXY_COOKIE_SECRET",
+    )
+    file_env: dict[str, str] = {
+        "EDUOSS_ENV": "production",
+        "EDUOSS_SECURITY_PROFILE": "standup",
+        "EDUOSS_REQUIRE_FILE_SECRETS": "true",
+        "OIDC_ISSUER_URL": "https://sso.university.edu/realms/eduoss",
+        "OIDC_CLIENT_ID": "eduoss-portal",
+    }
+    for k in sec_keys:
+        fpath = tmp_path / k.lower()
+        val = "UHJvZF9Db29raWVfU2VjcmV0XzMyX0J5dGVzXzEyMzQ=" if k == "OAUTH2_PROXY_COOKIE_SECRET" else f"Strong_{k}_2026!"
+        fpath.write_text(val, encoding="utf-8")
+        file_env[f"{k}_FILE"] = str(fpath)
+    assert val_mod["validate_environment"](file_env).require_file_secrets is True
+    with pytest.raises(ValidationError, match="EDUOSS_REQUIRE_FILE_SECRETS=true"):
+        val_mod["validate_environment"]({**file_env, "SIS_POSTGRES_PASSWORD": "Inline_Password_2026!"})
+
+    # 3. Cloud S3 / SSE-KMS config & *_FILE overlays
+    rs_mod = runpy.run_path(str(REPO_ROOT / "scripts/runtime_secrets.py"))
+    monkeypatch.setenv("EDUOSS_S3_ENDPOINT", "https://s3.us-east-1.amazonaws.com")
+    monkeypatch.setenv("EDUOSS_S3_USE_IAM_ROLE", "true")
+    monkeypatch.setenv("MINIO_SSE_MODE", "SSE-KMS")
+    kms_f = tmp_path / "kms_key"
+    kms_f.write_text("arn:aws:kms:us-east-1:123456789012:key/abc\n", encoding="utf-8")
+    monkeypatch.setenv("KMS_KEY_ID_FILE", str(kms_f))
+    s3_cfg = rs_mod["get_s3_client_config"]("gold-writer")
+    assert s3_cfg["endpoint"] == "s3.us-east-1.amazonaws.com"
+    assert s3_cfg["secure"] is True and s3_cfg["use_iam_role"] is True
+    assert s3_cfg["sse_mode"] == "SSE-KMS" and str(s3_cfg["kms_key_id"]).startswith("arn:aws:kms:")
+
+    sec_overlay = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.secrets.yml").read_text(encoding="utf-8"))
+    assert sec_overlay["services"]["sis-postgres"]["environment"]["POSTGRES_PASSWORD_FILE"] == "/run/secrets/sis_postgres_password"
+    assert sec_overlay["services"]["volume-backup"]["environment"]["GPG_PASSPHRASE_FILE"] == "/run/secrets/backup_gpg_passphrase"
+    tls_overlay = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.internal-tls.yml").read_text(encoding="utf-8"))
+    assert tls_overlay["services"]["sis-pgbouncer"]["environment"]["SERVER_TLS_SSLMODE"] == "verify-full"
+
+    # 4. X-Request-ID correlation in structured_log & GET /metrics Prometheus exposition
+    log_mod = runpy.run_path(str(REPO_ROOT / "scripts/structured_log.py"))
+    log_mod["set_request_id"]("req-trace-9988")
+    buf = io.StringIO()
+    lgr = logging.getLogger("eduoss.reqid_test")
+    lgr.handlers.clear()
+    lgr.setLevel(logging.INFO)
+    h = logging.StreamHandler(buf)
+    h.setFormatter(log_mod["_JsonLineFormatter"]())
+    lgr.addHandler(h)
+    log_mod["log_event"](lgr, logging.INFO, "correlated_probe", role="admin")
+    rec = json.loads(buf.getvalue().strip())
+    assert rec["request_id"] == "req-trace-9988"
+    log_mod["set_request_id"]("")
+
+    web_app = _load_web_app()
+    captured_metrics: list[tuple[int, str, dict[str, str]]] = []
+
+    class _MetricsReq(web_app.AssistantHandler):
+        def __init__(self) -> None:
+            self.path = "/metrics"
+            self.headers = _http_headers({"X-Request-ID": "trace-metrics-42", "X-Eduoss-Role": "admin"})
+
+        def _send_bytes(
+            self,
+            body: bytes,
+            _ctype: str,
+            status: int = 200,
+            extra_headers: dict[str, str] | None = None,
+        ) -> None:
+            captured_metrics.append((int(status), body.decode("utf-8"), extra_headers or {}))
+
+    _MetricsReq().do_GET()
+    assert captured_metrics[0][0] == 200
+    assert "eduoss_ai_queue_depth" in captured_metrics[0][1]
+    assert "eduoss_audit_chain_valid" in captured_metrics[0][1]
+
+    # 5. README.md tables contain no bold formatting inside table body rows
+    readme_lines = (REPO_ROOT / "README.md").read_text(encoding="utf-8").splitlines()
+    in_table = False
+    for line_no, line in enumerate(readme_lines, start=1):
+        if line.startswith("|") and line.endswith("|"):
+            if not in_table:
+                in_table = True
+                continue  # header row
+            if re.match(r"^\|[\s:|-]+\|$", line):
+                continue  # separator row
+            assert "**" not in line and "__" not in line, f"README.md:{line_no} table body must not bold contents: {line}"
+        else:
+            in_table = False
