@@ -120,7 +120,7 @@
       "type": "object"
     },
     "IdentityConfig": {
-      "description": "OIDC / SSO identity provider and RBAC group mapping configuration.",
+      "description": "OIDC / SSO identity provider, MFA enforcement, session store, and RBAC group mapping.",
       "properties": {
         "issuer_url": {
           "default": "",
@@ -145,6 +145,42 @@
         "group_claim": {
           "default": "groups",
           "title": "Group Claim",
+          "type": "string"
+        },
+        "mfa_required": {
+          "default": false,
+          "title": "Mfa Required",
+          "type": "boolean"
+        },
+        "acr_values": {
+          "default": "",
+          "title": "Acr Values",
+          "type": "string"
+        },
+        "allowed_email_domains": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed Email Domains",
+          "type": "array"
+        },
+        "session_expire_hours": {
+          "default": 8,
+          "maximum": 72,
+          "minimum": 1,
+          "title": "Session Expire Hours",
+          "type": "integer"
+        },
+        "cookie_refresh_minutes": {
+          "default": 15,
+          "maximum": 120,
+          "minimum": 1,
+          "title": "Cookie Refresh Minutes",
+          "type": "integer"
+        },
+        "backend_logout_url": {
+          "default": "",
+          "title": "Backend Logout Url",
           "type": "string"
         },
         "role_mappings": {
@@ -305,6 +341,7 @@
           "items": {
             "enum": [
               "demo-auth",
+              "idp-mfa",
               "admin",
               "ide",
               "ml",
@@ -459,6 +496,22 @@
       ],
       "title": "Mode",
       "type": "string"
+    },
+    "security_profile": {
+      "anyOf": [
+        {
+          "enum": [
+            "demo",
+            "standup"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Security Profile"
     },
     "source_mode": {
       "default": "synthetic",

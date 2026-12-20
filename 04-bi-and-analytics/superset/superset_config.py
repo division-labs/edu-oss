@@ -40,11 +40,95 @@ if os.getenv("SUPERSET_STATIC_ASSETS_PREFIX", "").strip():
     STATIC_ASSETS_PREFIX = os.getenv("SUPERSET_STATIC_ASSETS_PREFIX", "").strip()
 
 EDUOSS_ENV = os.getenv("EDUOSS_ENV", "dev").strip().lower()
+EDUOSS_SECURITY_PROFILE = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if EDUOSS_ENV == "production" else "demo").strip().lower()
 OIDC_ISSUER_URL = os.getenv("OIDC_ISSUER_URL", "").rstrip("/")
 OIDC_CLIENT_ID = os.getenv("OIDC_CLIENT_ID", "eduoss-superset")
 OIDC_CLIENT_SECRET = os.getenv("OIDC_CLIENT_SECRET", "")
+OIDC_GROUP_CLAIM = os.getenv("OIDC_GROUP_CLAIM", "groups").strip() or "groups"
 
-if EDUOSS_ENV == "demo":
+
+def _load_role_mapping() -> dict[str, list[str]]:
+    default_map = {
+        "eduoss-admin": ["Admin"],
+        "eduoss-provost": ["Alpha", "EduOSS_Provost"],
+        "eduoss-ir-analyst": ["Alpha", "EduOSS_IR_Analyst"],
+        "eduoss-dean-eng": ["Gamma", "EduOSS_Dean_ENG"],
+    }
+    raw_json = os.getenv("OIDC_ROLE_MAPPING_JSON", "").strip()
+    if not raw_json:
+        return default_map
+    import json
+
+    try:
+        parsed = json.loads(raw_json)
+    except json.JSONDecodeError:
+        return default_map
+    if not isinstance(parsed, dict):
+        return default_map
+    merged = dict(default_map)
+    for role_key, groups in parsed.items():
+        if not isinstance(groups, list):
+            continue
+        target_roles = {
+            "admin": ["Admin"],
+            "provost": ["Alpha", "EduOSS_Provost"],
+            "ir_analyst": ["Alpha", "EduOSS_IR_Analyst"],
+            "dean_eng": ["Gamma", "EduOSS_Dean_ENG"],
+        }.get(str(role_key).strip().lower())
+        if target_roles:
+            for grp in groups:
+                g_str = str(grp).strip()
+                if g_str:
+                    merged[g_str] = target_roles
+    return merged
+
+
+def _build_oidc_security_manager() -> type[object]:
+    """Lazily construct a SupersetSecurityManager subclass extracting OIDC groups into role_keys."""
+    from superset.security import SupersetSecurityManager
+
+    class EduossOidcSecurityManager(SupersetSecurityManager):  # type: ignore[misc]
+        def oauth_user_info(
+            self,
+            provider: str,
+            response: dict[str, object] | None = None,
+        ) -> dict[str, object]:
+            if provider != "eduoss_oidc":
+                return dict(super().oauth_user_info(provider, response))
+            remote = self.appbuilder.sm.oauth_remotes[provider]
+            me: dict[str, object] = {}
+            id_token_claims = (response or {}).get("userinfo") if isinstance(response, dict) else None
+            if isinstance(id_token_claims, dict):
+                me.update(id_token_claims)
+            try:
+                userinfo_resp = remote.userinfo()
+                if isinstance(userinfo_resp, dict):
+                    me.update(userinfo_resp)
+            except (OSError, ValueError, KeyError, RuntimeError):
+                import logging
+
+                logging.getLogger(__name__).debug("Optional OIDC userinfo endpoint lookup skipped", exc_info=True)
+            raw_groups = me.get(OIDC_GROUP_CLAIM) or me.get("groups") or []
+            if isinstance(raw_groups, str):
+                role_keys = [g.strip() for g in raw_groups.split(",") if g.strip()]
+            elif isinstance(raw_groups, list):
+                role_keys = [str(g).strip() for g in raw_groups if str(g).strip()]
+            else:
+                role_keys = []
+            email = str(me.get("email") or "").strip()
+            username = str(me.get("preferred_username") or email.split("@", 1)[0] or me.get("sub") or "oidc_user")
+            return {
+                "username": username,
+                "email": email or f"{username}@localhost",
+                "first_name": str(me.get("given_name") or username),
+                "last_name": str(me.get("family_name") or "User"),
+                "role_keys": role_keys,
+            }
+
+    return EduossOidcSecurityManager
+
+
+if EDUOSS_ENV == "demo" and EDUOSS_SECURITY_PROFILE != "standup":
     DEMO_PROXY_USER_MAP = {
         "provost_user@eduoss.local": "provost_user",
         "provost_user": "provost_user",
@@ -80,17 +164,12 @@ if EDUOSS_ENV == "demo":
                 login_user(user, remember=False)
 
 
-if EDUOSS_ENV == "production":
+if EDUOSS_ENV == "production" or EDUOSS_SECURITY_PROFILE == "standup":
     AUTH_TYPE = 4  # flask_appbuilder.security.manager.AUTH_OAUTH
     AUTH_USER_REGISTRATION = True
     AUTH_USER_REGISTRATION_ROLE = "Gamma"
     AUTH_ROLES_SYNC_AT_LOGIN = True
-    AUTH_ROLES_MAPPING = {
-        "eduoss-admin": ["Admin"],
-        "eduoss-provost": ["Alpha"],
-        "eduoss-ir-analyst": ["Alpha"],
-        "eduoss-dean-eng": ["Gamma"],
-    }
+    AUTH_ROLES_MAPPING = _load_role_mapping()
     OAUTH_PROVIDERS = [
         {
             "name": "eduoss_oidc",
@@ -100,10 +179,14 @@ if EDUOSS_ENV == "production":
                 "client_id": OIDC_CLIENT_ID,
                 "client_secret": OIDC_CLIENT_SECRET,
                 "server_metadata_url": f"{OIDC_ISSUER_URL}/.well-known/openid-configuration",
-                "client_kwargs": {"scope": "openid email profile groups"},
+                "client_kwargs": {"scope": f"openid email profile {OIDC_GROUP_CLAIM}".strip()},
             },
         }
     ]
+    try:
+        CUSTOM_SECURITY_MANAGER = _build_oidc_security_manager()
+    except ImportError:
+        pass
 
 FEATURE_FLAGS = {
     "DASHBOARD_RBAC": True,

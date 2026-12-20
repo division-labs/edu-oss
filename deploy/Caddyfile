@@ -4,14 +4,14 @@
 
 {
 	email {$EDUOSS_ACME_EMAIL:admin@eduoss.local}
-	default_sni 127.0.0.1
+	default_sni {$EDUOSS_DOMAIN:127.0.0.1}
 }
 
 (eduoss_om_proxy) {
 	route {
 		forward_auth oauth2-proxy:4180 {
 			uri /oauth2/auth
-			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups
+			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups Authorization
 			@error status 401
 			handle_response @error {
 				redir * /oauth2/start?rd={http.request.uri}
@@ -26,12 +26,14 @@
 }
 
 (eduoss_routes) {
-	# Strip any client-spoofed identity/role assertions at the ingress edge.
+	# Strip any client-spoofed identity/role/MFA assertions at the ingress edge.
 	request_header -X-Eduoss-Role
 	request_header -X-Auth-Request-User
 	request_header -X-Auth-Request-Email
 	request_header -X-Auth-Request-Groups
 	request_header -X-Auth-Request-Preferred-Username
+	request_header -X-Auth-Request-Acr
+	request_header -X-Auth-Request-Amr
 	request_header -X-Tabularis-User
 	request_header -X-Tabularis-Tenant
 	request_header -X-Tabularis-Proxy-Secret
@@ -45,6 +47,11 @@
 		reverse_proxy dex:5556
 	}
 
+	# Optional local MFA IdP (--profile idp-mfa)
+	handle /kc/* {
+		reverse_proxy keycloak:8080
+	}
+
 	# OAuth2 / OIDC callback & login flow handled by oauth2-proxy
 	handle /oauth2/* {
 		reverse_proxy oauth2-proxy:4180 {
@@ -52,14 +59,15 @@
 		}
 	}
 
-	# EduAI (internal :8502) — forward_auth required; verified groups/role forwarded
+	# EduAI (internal :8502) — forward_auth required; verified groups/role & OIDC token claims forwarded
 	handle /eduai {
 		redir * /eduai/ 308
 	}
 	handle_path /eduai/* {
+		request_header -Authorization
 		forward_auth oauth2-proxy:4180 {
 			uri /oauth2/auth
-			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
+			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username Authorization
 			@error status 401
 			handle_response @error {
 				redir * /oauth2/start?rd={http.request.uri}
@@ -70,6 +78,7 @@
 			header_up X-Auth-Request-Groups {http.request.header.X-Auth-Request-Groups}
 			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
 			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
+			header_up Authorization {http.request.header.Authorization}
 		}
 	}
 
@@ -232,27 +241,27 @@
 	}
 	@superset_api_ref {
 		path /api/v1/* /explore*
-		header Referer *localhost/superset*
+		header Referer */superset*
 	}
 	@superset_api_dash {
 		path /api/v1/* /explore*
-		header Referer *localhost/dashboard/list*
+		header Referer */dashboard/list*
 	}
 	@superset_api_chart {
 		path /api/v1/* /explore*
-		header Referer *localhost/chart/list*
+		header Referer */chart/list*
 	}
 	@superset_api_tbl {
 		path /api/v1/* /explore*
-		header Referer *localhost/tablemodelview*
+		header Referer */tablemodelview*
 	}
 	@superset_api_sqllab {
 		path /api/v1/* /explore*
-		header Referer *localhost/sqllab*
+		header Referer */sqllab*
 	}
 	@superset_api_sq {
 		path /api/v1/* /explore*
-		header Referer *localhost/savedqueryview*
+		header Referer */savedqueryview*
 	}
 	handle @superset_api_ref {
 		forward_auth oauth2-proxy:4180 {
@@ -420,13 +429,15 @@
 			handle @eduoss_is_admin {
 				reverse_proxy tabularis:8080 {
 					header_up X-Tabularis-User {http.request.header.X-Auth-Request-Email}
+					header_up X-Tabularis-Tenant {http.request.header.X-Auth-Request-Groups}
 					header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:change_me_tabularis_proxy_secret_32chars}
 				}
 			}
 			@eduoss_is_analyst expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^ir_analyst@eduoss\\.local$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-ir-analyst([ ,]|$)")`
 			handle @eduoss_is_analyst {
 				reverse_proxy tabularis-analyst:8080 {
-					header_up X-Tabularis-User ir_analyst@eduoss.local
+					header_up X-Tabularis-User {http.request.header.X-Auth-Request-Email}
+					header_up X-Tabularis-Tenant {http.request.header.X-Auth-Request-Groups}
 					header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:change_me_tabularis_proxy_secret_32chars}
 				}
 			}
@@ -556,9 +567,10 @@
 
 	# Root Landing Portal (/) behind forward_auth -> serves /portal on eduai:8502
 	handle {
+		request_header -Authorization
 		forward_auth oauth2-proxy:4180 {
 			uri /oauth2/auth
-			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
+			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username Authorization
 			@error status 401
 			handle_response @error {
 				redir * /oauth2/start?rd={http.request.uri}
@@ -570,6 +582,7 @@
 			header_up X-Auth-Request-Groups {http.request.header.X-Auth-Request-Groups}
 			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
 			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
+			header_up Authorization {http.request.header.Authorization}
 		}
 	}
 }

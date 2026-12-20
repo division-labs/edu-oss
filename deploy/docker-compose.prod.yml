@@ -216,11 +216,29 @@ services:
       SEARCH_TYPE: opensearch
       ELASTICSEARCH_HOST: openmetadata-elasticsearch
       ELASTICSEARCH_PORT: 9200
+      AUTHORIZER_CLASS_NAME: ${OM_AUTHORIZER_CLASS_NAME:-org.openmetadata.service.security.DefaultAuthorizer}
+      AUTHORIZER_REQUEST_FILTER: ${OM_AUTHORIZER_REQUEST_FILTER:-org.openmetadata.service.security.JwtFilter}
+      AUTHORIZER_ADMIN_PRINCIPALS: ${OM_ADMIN_PRINCIPALS:-[admin]}
+      AUTHORIZER_PRINCIPAL_DOMAIN: ${OM_PRINCIPAL_DOMAIN:-${EDUOSS_DOMAIN:-eduoss.local}}
+      AUTHORIZER_ENFORCE_PRINCIPAL_DOMAIN: ${OM_ENFORCE_PRINCIPAL_DOMAIN:-false}
+      AUTHORIZER_USE_ROLES_FROM_PROVIDER: ${OM_USE_ROLES_FROM_PROVIDER:-false}
+      AUTHENTICATION_CLIENT_TYPE: ${OM_AUTH_CLIENT_TYPE:-public}
       AUTHENTICATION_PROVIDER: ${OM_AUTH_PROVIDER:-basic}
       AUTHENTICATION_AUTHORITY: ${OIDC_ISSUER_URL:-}
       AUTHENTICATION_CLIENT_ID: ${OIDC_CLIENT_ID:-}
-      AUTHENTICATION_PUBLIC_KEYS: ${OM_OIDC_JWKS_URL:-[]}
-      AUTHENTICATION_CALLBACK_URL: ${OM_OIDC_CALLBACK_URL:-https://localhost/governance/callback}
+      AUTHENTICATION_PUBLIC_KEYS: ${OM_OIDC_JWKS_URL:-[http://openmetadata-server:8585/api/v1/system/config/jwks]}
+      AUTHENTICATION_CALLBACK_URL: ${OM_OIDC_CALLBACK_URL:-https://${EDUOSS_DOMAIN:-localhost}/governance/callback}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_SCOPE: ${OM_OIDC_SCOPE:-openid email profile groups}
+      OIDC_DISCOVERY_URI: ${OM_OIDC_DISCOVERY_URI:-}
+      OIDC_CALLBACK: ${OM_OIDC_CALLBACK_URL:-https://${EDUOSS_DOMAIN:-localhost}/governance/callback}
+      OIDC_SERVER_URL: ${OPENMETADATA_PUBLIC_URL:-https://${EDUOSS_DOMAIN:-localhost}/governance}
+      OIDC_TYPE: ${OM_OIDC_TYPE:-CustomOidc}
+      JWT_ISSUER: ${OM_JWT_ISSUER:-open-metadata.org}
+      JWT_KEY_ID: ${OM_JWT_KEY_ID:-Gb389a-9f76-gdjs-a92j-0242bk94356}
+      RSA_PUBLIC_KEY_FILE_PATH: ${OM_RSA_PUBLIC_KEY_FILE_PATH:-./conf/public_key.der}
+      RSA_PRIVATE_KEY_FILE_PATH: ${OM_RSA_PRIVATE_KEY_FILE_PATH:-./conf/private_key.der}
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8585/api/v1/system/version >/dev/null || exit 1"]
       interval: 15s
@@ -277,6 +295,7 @@ services:
         condition: service_healthy
     environment:
       EDUOSS_ENV: ${EDUOSS_ENV:-dev}
+      EDUOSS_SECURITY_PROFILE: ${EDUOSS_SECURITY_PROFILE:-demo}
       SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY:-change_me_superset_secret_key}
       SUPERSET_CONFIG_PATH: /app/pythonpath/superset_config.py
       SUPERSET_SQLALCHEMY_DATABASE_URI: postgresql+psycopg2://${SUPERSET_DB_USER:-superset}:${SUPERSET_DB_PASSWORD:-change_me_superset_db}@superset-db:5432/${SUPERSET_DB_NAME:-superset}
@@ -287,6 +306,8 @@ services:
       OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-eduoss-superset}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_GROUP_CLAIM: ${OIDC_GROUP_CLAIM:-groups}
+      OIDC_ROLE_MAPPING_JSON: ${OIDC_ROLE_MAPPING_JSON:-}
     volumes:
       - ../04-bi-and-analytics/superset/superset_config.py:/app/pythonpath/superset_config.py:ro
       - ../data:/app/data:ro
@@ -612,6 +633,12 @@ services:
         required: false
     environment:
       <<: *common_env
+      EDUOSS_SECURITY_PROFILE: ${EDUOSS_SECURITY_PROFILE:-demo}
+      EDUOSS_REQUIRE_MFA: ${EDUOSS_REQUIRE_MFA:-false}
+      OAUTH2_PROXY_ACR_VALUES: ${OAUTH2_PROXY_ACR_VALUES:-}
+      OM_AUTH_PROVIDER: ${OM_AUTH_PROVIDER:-basic}
+      OM_BOT_JWT_TOKEN: ${OM_BOT_JWT_TOKEN:-}
+      OM_BOT_JWT_TOKEN_FILE: ${OM_BOT_JWT_TOKEN_FILE:-}
       IR_AI_HOST: 0.0.0.0
       IR_AI_PORT: "8502"
     volumes:
@@ -654,10 +681,38 @@ services:
     networks:
       - eduoss_internal
 
-  oauth2-proxy:
-    image: quay.io/oauth2-proxy/oauth2-proxy:v7.8.1
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8@sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222
+    profiles: ["idp-mfa"]
     restart: unless-stopped
     logging: *default_logging
+    command: ["start-dev", "--import-realm", "--http-relative-path", "/kc"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-change_me_keycloak_admin}
+      KC_HOSTNAME: https://${EDUOSS_DOMAIN:-localhost}/kc
+      KC_PROXY_HEADERS: xforwarded
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+    volumes:
+      - ./keycloak/eduoss-realm.json:/opt/keycloak/data/import/eduoss-realm.json:ro
+      - keycloak_data:/opt/keycloak/data
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && echo -e 'GET /kc/health/ready HTTP/1.1\r\nHost: localhost\r\n\r\n' >&3 && grep -q '200 OK' <&3"]
+      interval: 20s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - eduoss_internal
+
+  oauth2-proxy:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
+    restart: unless-stopped
+    logging: *default_logging
+    depends_on:
+      superset-redis:
+        condition: service_healthy
     environment:
       OAUTH2_PROXY_PROVIDER: oidc
       OAUTH2_PROXY_OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-https://idp.eduoss.local/realms/eduoss}
@@ -667,6 +722,13 @@ services:
       OAUTH2_PROXY_COOKIE_DOMAINS: ${OAUTH2_PROXY_COOKIE_DOMAINS:-}
       OAUTH2_PROXY_WHITELIST_DOMAINS: ${OAUTH2_PROXY_WHITELIST_DOMAINS:-}
       OAUTH2_PROXY_EMAIL_DOMAINS: ${OIDC_ALLOWED_DOMAINS:-*}
+      OAUTH2_PROXY_SESSION_STORE_TYPE: ${OAUTH2_PROXY_SESSION_STORE_TYPE:-redis}
+      OAUTH2_PROXY_REDIS_CONNECTION_URL: ${OAUTH2_PROXY_REDIS_CONNECTION_URL:-redis://superset-redis:6379/3}
+      OAUTH2_PROXY_COOKIE_REFRESH: ${OAUTH2_PROXY_COOKIE_REFRESH:-15m}
+      OAUTH2_PROXY_COOKIE_EXPIRE: ${OAUTH2_PROXY_COOKIE_EXPIRE:-8h}
+      OAUTH2_PROXY_ACR_VALUES: ${OAUTH2_PROXY_ACR_VALUES:-}
+      OAUTH2_PROXY_BACKEND_LOGOUT_URL: ${OAUTH2_PROXY_BACKEND_LOGOUT_URL:-}
+      OAUTH2_PROXY_SET_AUTHORIZATION_HEADER: ${OAUTH2_PROXY_SET_AUTHORIZATION_HEADER:-true}
       OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
       OAUTH2_PROXY_UPSTREAMS: static://202
       OAUTH2_PROXY_SET_XAUTHREQUEST: "true"
@@ -883,7 +945,7 @@ services:
       TABULARIS_TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1/32
       TABULARIS_WEB_PROXY_SECRET: ${TABULARIS_WEB_PROXY_SECRET:-change_me_tabularis_proxy_secret_32chars}
       TABULARIS_SECRET_KEY: ${TABULARIS_SECRET_KEY:-change_me_tabularis_secret_key_16}
-      TABULARIS_ALLOW_HIGH_RISK: "true"
+      TABULARIS_ALLOW_HIGH_RISK: ${TABULARIS_ANALYST_ALLOW_HIGH_RISK:-false}
       TABULARIS_DISABLE_PLUGIN_AUTO_INSTALL: "true"
     volumes:
       - ../data/university_lakehouse_bi.duckdb:/ro-data/university_lakehouse_bi.duckdb:ro
@@ -1034,6 +1096,7 @@ volumes:
   caddy_data:
   caddy_config:
   dex_data:
+  keycloak_data:
   superset_home:
   superset_db_data:
   mlflow_db_data:
