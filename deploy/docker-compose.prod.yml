@@ -890,6 +890,35 @@ services:
     networks:
       - eduoss_data_internal
 
+  mailpit:
+    <<: *hardened_security
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+    profiles: ["mail-demo"]
+    restart: unless-stopped
+    logging: *default_logging
+    pids_limit: 64
+    cpus: 0.25
+    mem_limit: 128m
+    tmpfs:
+      - /tmp
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        printf '%s:%s\n' "$${EMAIL_INTAKE_ADDRESS:-ir-helpdesk@eduoss.local}" "$${EMAIL_IMAP_PASSWORD:-demo_mailpit_pw}" > /tmp/pop3-auth.txt &&
+        exec /mailpit --database /data/mailpit.db --webroot /mail --pop3 0.0.0.0:1110 --pop3-auth-file /tmp/pop3-auth.txt --smtp-auth-accept-any --smtp-auth-allow-insecure
+    environment:
+      EMAIL_INTAKE_ADDRESS: ${EMAIL_INTAKE_ADDRESS:-ir-helpdesk@eduoss.local}
+      EMAIL_IMAP_PASSWORD: ${EMAIL_IMAP_PASSWORD:-demo_mailpit_pw}
+    volumes:
+      - mailpit_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8025/mail/api/v1/info >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - eduoss_data_internal
+
   dex:
     <<: *hardened_security
     image: ghcr.io/dexidp/dex@sha256:8186d6dd81f400bf0424a4c978c8217736822fcbdf65ba454d025fbf2c0ff300
@@ -1458,6 +1487,7 @@ volumes:
   caddy_config:
   dex_data:
   keycloak_data:
+  mailpit_data:
   superset_home:
   superset_db_data:
   mlflow_db_data:

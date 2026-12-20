@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-ProfileName = Literal["demo-auth", "idp-mfa", "admin", "ide", "ml", "gpu", "decider"]
+ProfileName = Literal["demo-auth", "idp-mfa", "mail-demo", "admin", "ide", "ml", "gpu", "decider"]
 SecurityProfile = Literal["demo", "standup"]
 SystemRole = Literal["sis_erp", "lms", "crm", "aid", "clearinghouse", "finance_gl", "advancement"]
 AuthMode = Literal["none", "env_secret", "docker_secret_file", "oauth2_client_credentials", "sftp_key"]
@@ -156,6 +156,29 @@ class SecurityCryptoConfig(BaseModel):
         return _validate_secret_ref(val)
 
 
+class EmailConfig(BaseModel):
+    """Inbound/outbound Email-to-Ticket configuration for Frappe Helpdesk & platform relay (#148)."""
+
+    mode: Literal["disabled", "mailpit_demo", "campus_relay"] = "disabled"
+    intake_address: str = "ir-helpdesk@eduoss.local"
+    auth_method: Literal["Basic", "OAuth"] = "Basic"
+    connected_app: str = ""
+    imap_host: str = "mailpit"
+    imap_port: int = Field(default=1110, ge=1, le=65535)
+    use_imap: bool = False
+    imap_use_ssl: bool = False
+    smtp_host: str = "mailpit"
+    smtp_port: int = Field(default=1025, ge=1, le=65535)
+    smtp_use_starttls: bool = False
+    imap_password_secret_ref: str = "EMAIL_IMAP_PASSWORD"
+    smtp_password_secret_ref: str = "EMAIL_SMTP_PASSWORD"
+
+    @field_validator("imap_password_secret_ref", "smtp_password_secret_ref")
+    @classmethod
+    def _validate_email_refs(cls, val: str) -> str:
+        return _validate_secret_ref(val)
+
+
 class NetworkRoutingConfig(BaseModel):
     """Ingress routing style, trusted proxies, custom CA bundle, and outbound proxy settings."""
 
@@ -202,6 +225,7 @@ class EduossProvisionConfig(BaseModel):
     identity: IdentityConfig = Field(default_factory=IdentityConfig)
     backup: BackupStorageConfig = Field(default_factory=BackupStorageConfig)
     security: SecurityCryptoConfig = Field(default_factory=SecurityCryptoConfig)
+    email: EmailConfig = Field(default_factory=EmailConfig)
     network: NetworkRoutingConfig = Field(default_factory=NetworkRoutingConfig)
     observability: ObservabilityConfig = Field(default_factory=ObservabilityConfig)
     campuses: list[CampusEntry] = Field(default_factory=list)
@@ -218,6 +242,10 @@ class EduossProvisionConfig(BaseModel):
             raise ValueError("mode='production' / security_profile='standup' forbids 'demo-auth' in runtime.profiles.")
         if effective_sec == "standup" and "*" in [d.strip() for d in self.identity.allowed_email_domains]:
             raise ValueError("security_profile='standup' forbids wildcard '*' in identity.allowed_email_domains.")
+        if (self.mode == "production" or effective_sec == "standup") and (
+            self.email.mode == "mailpit_demo" or "mail-demo" in self.runtime.profiles
+        ):
+            raise ValueError("security_profile='standup' / mode='production' forbids mailpit_demo / mail-demo profile.")
         codes = [c.campus_code for c in self.campuses]
         if len(codes) != len(set(codes)):
             raise ValueError("campuses[].campus_code values must be unique.")
@@ -262,8 +290,11 @@ def provision_to_env_overrides(
     detected_mem_gib: float | None = None,
 ) -> dict[str, str]:
     """Translate a validated `EduossProvisionConfig` into `.env` / Compose environment variables."""
+    base_profiles = list(cfg.runtime.profiles)
+    if cfg.email.mode == "mailpit_demo" and "mail-demo" not in base_profiles:
+        base_profiles.append("mail-demo")
     profiles = resolve_profiles(
-        cfg.runtime.profiles,
+        base_profiles,
         detected_mem_gib=detected_mem_gib,
         configured_mem_gb=cfg.runtime.memory_gb,
     )
@@ -331,6 +362,17 @@ def provision_to_env_overrides(
         "EDUOSS_LOG_LEVEL": cfg.observability.log_level,
         "OTEL_EXPORTER_OTLP_ENDPOINT": cfg.observability.otlp_endpoint,
         "OM_STRICT_SYNC": "true" if cfg.observability.openmetadata_strict_sync else "false",
+        "EDUOSS_EMAIL_MODE": cfg.email.mode,
+        "EMAIL_INTAKE_ADDRESS": cfg.email.intake_address,
+        "EMAIL_AUTH_METHOD": cfg.email.auth_method,
+        "EMAIL_CONNECTED_APP": cfg.email.connected_app,
+        "EMAIL_IMAP_HOST": cfg.email.imap_host,
+        "EMAIL_IMAP_PORT": str(cfg.email.imap_port),
+        "EMAIL_USE_IMAP": "true" if cfg.email.use_imap else "false",
+        "EMAIL_IMAP_SSL": "true" if cfg.email.imap_use_ssl else "false",
+        "EMAIL_SMTP_HOST": cfg.email.smtp_host,
+        "EMAIL_SMTP_PORT": str(cfg.email.smtp_port),
+        "EMAIL_SMTP_STARTTLS": "true" if cfg.email.smtp_use_starttls else "false",
     }
     if cfg.identity.issuer_url:
         issuer_clean = cfg.identity.issuer_url.rstrip("/")

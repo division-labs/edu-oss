@@ -1,0 +1,271 @@
+r"""Configure Frappe Helpdesk inbound/outbound Email-to-Ticket & Mailpit/campus relay transition (#148)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+import requests
+from dotenv import load_dotenv
+
+load_dotenv()
+
+PII_INTAKE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("ssn_pattern", re.compile(r"\b\d{3}-\d{2}-\d{4}\b|\bssn\b|social security", re.IGNORECASE)),
+    ("ferpa_transcript", re.compile(r"\btranscript\b|\bgpa\b|\bgrade\s+report\b|\bstudent\s+id\b", re.IGNORECASE)),
+    ("title_iv_aid", re.compile(r"\bfafsa\b|\bsai\b|\bisir\b|\btitle\s*iv\b", re.IGNORECASE)),
+    ("health_rhi_phi", re.compile(r"\bhipaa\b|\bmedical\b|\bcounseling\b|\bimmunization\b", re.IGNORECASE)),
+)
+RISKY_ATTACHMENT_EXTENSIONS: frozenset[str] = frozenset({".csv", ".xlsx", ".xls", ".tsv", ".parquet", ".sql", ".zip"})
+
+
+def _resolve_secret(key: str, default: str = "") -> str:
+    fp = os.getenv(f"{key}_FILE", "").strip()
+    if fp and Path(fp).is_file():
+        return Path(fp).read_text(encoding="utf-8").strip()
+    return os.getenv(key, default).strip()
+
+
+def assess_inbound_email_ferpa_risk(
+    subject: str,
+    body: str,
+    attachment_names: list[str] | tuple[str, ...] = (),
+) -> dict[str, object]:
+    r"""Screen inbound Email-to-Ticket content for potential PII/FERPA/Title IV data needing redaction."""
+    reasons: list[str] = []
+    combined = f"{subject}\n{body}"
+    for label, pat in PII_INTAKE_PATTERNS:
+        if pat.search(combined):
+            reasons.append(label)
+    for fname in attachment_names:
+        suffix = Path(str(fname).strip()).suffix.lower()
+        if suffix in RISKY_ATTACHMENT_EXTENSIONS:
+            reasons.append(f"attachment_ext:{suffix}")
+
+    flagged = bool(reasons)
+    banner = (
+        "[FERPA / GLBA INTAKE NOTICE] Potential restricted student/aid data or bulk attachment detected "
+        f"({', '.join(reasons)}). Domain Steward must inspect and redact before triage."
+        if flagged
+        else ""
+    )
+    return {"flagged": flagged, "reasons": reasons, "warning_banner": banner}
+
+
+def build_email_domain_payload(
+    *,
+    domain_name: str,
+    imap_host: str,
+    imap_port: int,
+    use_imap: bool,
+    imap_use_ssl: bool,
+    smtp_host: str,
+    smtp_port: int,
+    smtp_use_starttls: bool,
+    attachment_limit_mb: int = 10,
+) -> dict[str, object]:
+    """Build a Frappe Email Domain document for Mailpit demo or campus IMAP/SMTP relay."""
+    return {
+        "doctype": "Email Domain",
+        "domain_name": domain_name,
+        "email_server": imap_host,
+        "use_imap": 1 if use_imap else 0,
+        "incoming_port": str(imap_port),
+        "use_ssl": 1 if imap_use_ssl else 0,
+        "smtp_server": smtp_host,
+        "smtp_port": str(smtp_port),
+        "use_tls": 1 if smtp_use_starttls else 0,
+        "use_ssl_for_outgoing": 0,
+        "attachment_limit": attachment_limit_mb,
+    }
+
+
+def build_email_account_payload(
+    *,
+    intake_address: str,
+    domain_name: str,
+    imap_host: str,
+    imap_port: int,
+    use_imap: bool,
+    imap_use_ssl: bool,
+    imap_password: str,
+    smtp_host: str,
+    smtp_port: int,
+    smtp_use_starttls: bool,
+    smtp_password: str,
+    auth_method: str = "Basic",
+    connected_app: str = "",
+) -> dict[str, object]:
+    """Build a Frappe Email Account document appending inbound messages to HD Ticket."""
+    payload: dict[str, object] = {
+        "doctype": "Email Account",
+        "email_account_name": "EduOSS IR Helpdesk",
+        "email_id": intake_address,
+        "domain": domain_name,
+        "auth_method": auth_method,
+        "enable_incoming": 1,
+        "use_imap": 1 if use_imap else 0,
+        "email_server": imap_host,
+        "incoming_port": str(imap_port),
+        "use_ssl": 1 if imap_use_ssl else 0,
+        "append_to": "HD Ticket",
+        "default_incoming": 1,
+        "email_sync_option": "UNSEEN",
+        "initial_sync_count": "50",
+        "create_contact": 1,
+        "track_email_status": 1,
+        "enable_outgoing": 1,
+        "smtp_server": smtp_host,
+        "smtp_port": str(smtp_port),
+        "use_tls": 1 if smtp_use_starttls else 0,
+        "default_outgoing": 1,
+        "always_use_account_email_id_as_sender": 1,
+        "always_use_account_name_as_sender_name": 1,
+    }
+    if auth_method == "OAuth" and connected_app:
+        payload["connected_app"] = connected_app
+        payload["connected_user"] = intake_address
+    else:
+        payload["password"] = imap_password
+        payload["smtp_password"] = smtp_password
+    return payload
+
+
+def resolve_email_settings(env_map: dict[str, str] | None = None) -> dict[str, object]:
+    """Resolve Frappe Email-to-Ticket configuration from environment/files."""
+    src = dict(os.environ) if env_map is None else env_map
+    mode = src.get("EDUOSS_EMAIL_MODE", "mailpit_demo").strip().lower() or "mailpit_demo"
+    if mode not in {"disabled", "mailpit_demo", "campus_relay"}:
+        raise ValueError(f"Unsupported EDUOSS_EMAIL_MODE={mode!r}; expected disabled|mailpit_demo|campus_relay.")
+
+    if mode == "mailpit_demo":
+        intake = src.get("EMAIL_INTAKE_ADDRESS", "ir-helpdesk@eduoss.local").strip() or "ir-helpdesk@eduoss.local"
+        domain = intake.split("@", 1)[1] if "@" in intake else "eduoss.local"
+        imap_host = src.get("EMAIL_IMAP_HOST", "mailpit").strip() or "mailpit"
+        imap_port = int(src.get("EMAIL_IMAP_PORT", "1110") or "1110")
+        use_imap = src.get("EMAIL_USE_IMAP", "false").strip().lower() in {"1", "true", "yes"}
+        imap_ssl = src.get("EMAIL_IMAP_SSL", "false").strip().lower() in {"1", "true", "yes"}
+        smtp_host = src.get("EMAIL_SMTP_HOST", "mailpit").strip() or "mailpit"
+        smtp_port = int(src.get("EMAIL_SMTP_PORT", "1025") or "1025")
+        smtp_tls = src.get("EMAIL_SMTP_STARTTLS", "false").strip().lower() in {"1", "true", "yes"}
+        imap_pw = _resolve_secret("EMAIL_IMAP_PASSWORD", "demo_mailpit_pw")
+        smtp_pw = _resolve_secret("EMAIL_SMTP_PASSWORD", "demo_mailpit_pw")
+    else:
+        intake = src.get("EMAIL_INTAKE_ADDRESS", "ir-helpdesk@campus.edu").strip() or "ir-helpdesk@campus.edu"
+        domain = intake.split("@", 1)[1] if "@" in intake else "campus.edu"
+        imap_host = src.get("EMAIL_IMAP_HOST", f"imap.{domain}").strip()
+        imap_port = int(src.get("EMAIL_IMAP_PORT", "993") or "993")
+        use_imap = src.get("EMAIL_USE_IMAP", "true").strip().lower() in {"1", "true", "yes"}
+        imap_ssl = src.get("EMAIL_IMAP_SSL", "true").strip().lower() in {"1", "true", "yes"}
+        smtp_host = src.get("EMAIL_SMTP_HOST", f"smtp.{domain}").strip()
+        smtp_port = int(src.get("EMAIL_SMTP_PORT", "587") or "587")
+        smtp_tls = src.get("EMAIL_SMTP_STARTTLS", "true").strip().lower() in {"1", "true", "yes"}
+        imap_pw = _resolve_secret("EMAIL_IMAP_PASSWORD", "")
+        smtp_pw = _resolve_secret("EMAIL_SMTP_PASSWORD", "")
+
+    return {
+        "mode": mode,
+        "intake_address": intake,
+        "domain_name": domain,
+        "auth_method": src.get("EMAIL_AUTH_METHOD", "Basic").strip() or "Basic",
+        "connected_app": src.get("EMAIL_CONNECTED_APP", "").strip(),
+        "imap_host": imap_host,
+        "imap_port": imap_port,
+        "use_imap": use_imap,
+        "imap_use_ssl": imap_ssl,
+        "imap_password": imap_pw,
+        "smtp_host": smtp_host,
+        "smtp_port": smtp_port,
+        "smtp_use_starttls": smtp_tls,
+        "smtp_password": smtp_pw,
+    }
+
+
+def apply_frappe_email_config(
+    *,
+    env_map: dict[str, str] | None = None,
+    dry_run: bool = False,
+) -> dict[str, object]:
+    """Provision or transition Frappe Email Domain and Email Account (idempotent)."""
+    cfg = resolve_email_settings(env_map=env_map)
+    if cfg["mode"] == "disabled":
+        return {"mode": "disabled", "applied": False, "dry_run": dry_run}
+
+    domain_payload = build_email_domain_payload(
+        domain_name=str(cfg["domain_name"]),
+        imap_host=str(cfg["imap_host"]),
+        imap_port=int(cfg["imap_port"]),  # type: ignore[arg-type]
+        use_imap=bool(cfg["use_imap"]),
+        imap_use_ssl=bool(cfg["imap_use_ssl"]),
+        smtp_host=str(cfg["smtp_host"]),
+        smtp_port=int(cfg["smtp_port"]),  # type: ignore[arg-type]
+        smtp_use_starttls=bool(cfg["smtp_use_starttls"]),
+    )
+    acct_payload = build_email_account_payload(
+        intake_address=str(cfg["intake_address"]),
+        domain_name=str(cfg["domain_name"]),
+        imap_host=str(cfg["imap_host"]),
+        imap_port=int(cfg["imap_port"]),  # type: ignore[arg-type]
+        use_imap=bool(cfg["use_imap"]),
+        imap_use_ssl=bool(cfg["imap_use_ssl"]),
+        imap_password=str(cfg["imap_password"]),
+        smtp_host=str(cfg["smtp_host"]),
+        smtp_port=int(cfg["smtp_port"]),  # type: ignore[arg-type]
+        smtp_use_starttls=bool(cfg["smtp_use_starttls"]),
+        smtp_password=str(cfg["smtp_password"]),
+        auth_method=str(cfg["auth_method"]),
+        connected_app=str(cfg["connected_app"]),
+    )
+    if dry_run:
+        redacted_acct = {**acct_payload, "password": "***", "smtp_password": "***"}
+        return {
+            "dry_run": True,
+            "mode": cfg["mode"],
+            "email_domain": domain_payload,
+            "email_account": redacted_acct,
+        }
+
+    frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+    sess = requests.Session()
+    sess.post(
+        f"{frappe_url}/api/method/login",
+        data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": _resolve_secret("FRAPPE_PASSWORD", "admin")},
+        timeout=20,
+    ).raise_for_status()
+
+    dom_name = str(cfg["domain_name"])
+    ex_dom = sess.get(f"{frappe_url}/api/resource/Email Domain/{dom_name}", timeout=15)
+    if ex_dom.status_code == 200:
+        sess.put(f"{frappe_url}/api/resource/Email Domain/{dom_name}", json=domain_payload, timeout=15).raise_for_status()
+    else:
+        sess.post(f"{frappe_url}/api/resource/Email Domain", json=domain_payload, timeout=15).raise_for_status()
+
+    acct_name = "EduOSS IR Helpdesk"
+    ex_acct = sess.get(f"{frappe_url}/api/resource/Email Account/{acct_name}", timeout=15)
+    if ex_acct.status_code == 200:
+        sess.put(f"{frappe_url}/api/resource/Email Account/{acct_name}", json=acct_payload, timeout=15).raise_for_status()
+    else:
+        sess.post(f"{frappe_url}/api/resource/Email Account", json=acct_payload, timeout=15).raise_for_status()
+
+    return {"dry_run": False, "applied": True, "mode": cfg["mode"], "intake_address": cfg["intake_address"]}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Configure or transition Frappe Helpdesk Email-to-Ticket.")
+    parser.add_argument("--dry-run", action="store_true", help="Print resolved Email Domain & Account payloads without mutating Frappe")
+    args = parser.parse_args(argv)
+    try:
+        res = apply_frappe_email_config(dry_run=args.dry_run)
+    except (ValueError, requests.RequestException) as exc:
+        print(f"Frappe Email-to-Ticket configuration failed: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(res, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

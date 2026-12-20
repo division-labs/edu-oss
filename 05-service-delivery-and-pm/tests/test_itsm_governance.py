@@ -148,3 +148,100 @@ def test_build_cookbook_writes_every_editable_and_nav_page(tmp_path: Path, monke
     finally:
         cb_mod["_write_pages"].__globals__["COOKBOOK_DIR"] = orig_cb
         cb_mod["_write_pages"].__globals__["DOCS_DIR"] = orig_docs
+
+
+def test_m051_05_frappe_email_to_ticket_mailpit_and_campus_transition() -> None:
+    """Verify #148 Frappe Email-to-Ticket, Mailpit demo sandbox, FERPA intake guard & standup rejection."""
+    import yaml
+    from pydantic import ValidationError
+
+    # 1. configure_email.py dry-run resolves Mailpit POP3/SMTP and campus IMAP/STARTTLS/OAuth cleanly
+    em_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm/ticketing/configure_email.py"))
+    demo_res = em_mod["apply_frappe_email_config"](
+        env_map={"EDUOSS_EMAIL_MODE": "mailpit_demo"},
+        dry_run=True,
+    )
+    assert demo_res["dry_run"] is True and demo_res["mode"] == "mailpit_demo"
+    assert demo_res["email_account"]["append_to"] == "HD Ticket"
+    assert demo_res["email_account"]["email_id"] == "ir-helpdesk@eduoss.local"
+    assert demo_res["email_account"]["incoming_port"] == "1110"
+    assert demo_res["email_account"]["use_imap"] == 0
+
+    campus_res = em_mod["apply_frappe_email_config"](
+        env_map={
+            "EDUOSS_EMAIL_MODE": "campus_relay",
+            "EMAIL_INTAKE_ADDRESS": "ir-helpdesk@university.edu",
+            "EMAIL_AUTH_METHOD": "OAuth",
+            "EMAIL_CONNECTED_APP": "m365-exchange-oauth",
+        },
+        dry_run=True,
+    )
+    assert campus_res["email_account"]["use_imap"] == 1
+    assert campus_res["email_account"]["incoming_port"] == "993"
+    assert campus_res["email_account"]["smtp_port"] == "587"
+    assert campus_res["email_account"]["connected_app"] == "m365-exchange-oauth"
+
+    # 2. Inbound FERPA/PII & risky-attachment screening flags SSN/transcripts/CSVs
+    safe_chk = em_mod["assess_inbound_email_ferpa_risk"](
+        "Need Fall enrollment summary by campus",
+        "Could IR provide aggregated Fall census counts?",
+        ["summary.pdf"],
+    )
+    assert safe_chk["flagged"] is False
+    risky_chk = em_mod["assess_inbound_email_ferpa_risk"](
+        "Student transcript SSN lookup",
+        "Please check student 123-45-6789 transcript.",
+        ["roster.csv"],
+    )
+    assert risky_chk["flagged"] is True
+    assert "ssn_pattern" in risky_chk["reasons"]
+    assert "attachment_ext:.csv" in risky_chk["reasons"]
+    assert "FERPA / GLBA INTAKE NOTICE" in risky_chk["warning_banner"]
+
+    # 3. Compose mailpit --profile mail-demo & Caddy /mail/* Admin/Analyst RBAC
+    compose = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
+    mp = compose["services"]["mailpit"]
+    assert mp["profiles"] == ["mail-demo"]
+    assert "@sha256:" in mp["image"]
+    assert mp["networks"] == ["eduoss_data_internal"]
+    assert "MP_WEBROOT" in str(mp["command"]) or "/mail" in str(mp["command"])
+
+    caddy = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
+    assert "handle /mail/*" in caddy and "reverse_proxy mailpit:8025" in caddy
+    sub_caddy = (REPO_ROOT / "deploy/Caddyfile.subdomains").read_text(encoding="utf-8")
+    assert "mail.{$EDUOSS_DOMAIN:eduoss.local}" in sub_caddy
+
+    # 4. provision_schema & validate_env forbid mailpit_demo / mail-demo in production/standup
+    prov_mod = runpy.run_path(str(REPO_ROOT / "scripts/provision_schema.py"))
+    with pytest.raises(ValidationError, match="mailpit_demo"):
+        prov_mod["EduossProvisionConfig"](
+            mode="sandbox",
+            security_profile="standup",
+            runtime={"profiles": ["admin", "ide"]},
+            identity={"allowed_email_domains": ["university.edu"]},
+            email={"mode": "mailpit_demo"},
+        )
+
+    val_mod = runpy.run_path(str(REPO_ROOT / "scripts/validate_env.py"))
+    with pytest.raises(ValidationError, match="mailpit_demo"):
+        val_mod["validate_environment"](
+            {
+                "EDUOSS_ENV": "production",
+                "EDUOSS_SECURITY_PROFILE": "standup",
+                "EDUOSS_EMAIL_MODE": "mailpit_demo",
+                "SIS_POSTGRES_PASSWORD": "Prod_Pg_Strong_Pass_2026!",
+                "MINIO_ROOT_PASSWORD": "Prod_Minio_Strong_2026!",
+                "SUPERSET_SECRET_KEY": "Prod_Superset_Key_2026!",
+                "SUPERSET_PASSWORD": "Prod_Superset_Adm_2026!",
+                "SUPERSET_DB_PASSWORD": "Prod_Superset_Db_2026!",
+                "FRAPPE_PASSWORD": "Prod_Frappe_Adm_2026!",
+                "OM_DB_PASSWORD": "Prod_OM_Mysql_Pw_2026!",
+                "TABULARIS_WEB_PROXY_SECRET": "Prod_Tabularis_Proxy_Secret_2026!",
+                "TABULARIS_SECRET_KEY": "Prod_Tabularis_Key_2026!",
+                "BACKUP_GPG_PASSPHRASE": "Prod_Backup_Gpg_Pass_2026!",
+                "OIDC_ISSUER_URL": "https://sso.university.edu/realms/eduoss",
+                "OIDC_CLIENT_ID": "eduoss-portal",
+                "OIDC_CLIENT_SECRET": "Prod_Oidc_Secret_2026!",
+                "OAUTH2_PROXY_COOKIE_SECRET": "UHJvZF9Db29raWVfU2VjcmV0XzMyX0J5dGVzXzEyMzQ=",
+            }
+        )

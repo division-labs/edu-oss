@@ -442,6 +442,16 @@ def _bootstrap_consoles(repo_root: Path, env: dict[str, str], fresh_seed: bool) 
             "OIDC_CLIENT_SECRET": env.get("OIDC_CLIENT_SECRET", "change_me_oidc_client_secret"),
         },
     )
+    if "mail-demo" in env.get("COMPOSE_PROFILES", "").split(",") or env.get("EDUOSS_EMAIL_MODE") in {"mailpit_demo", "campus_relay"}:
+        _docker_exec(
+            app_ctr,
+            ["python", "05-service-delivery-and-pm/ticketing/configure_email.py"],
+            check=False,
+            env_vars={
+                "EDUOSS_EMAIL_MODE": env.get("EDUOSS_EMAIL_MODE", "mailpit_demo"),
+                "EMAIL_INTAKE_ADDRESS": env.get("EMAIL_INTAKE_ADDRESS", "ir-helpdesk@eduoss.local"),
+            },
+        )
 
     if fresh_seed:
         subprocess.run(

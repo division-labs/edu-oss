@@ -139,6 +139,91 @@
       "title": "CampusEntry",
       "type": "object"
     },
+    "EmailConfig": {
+      "description": "Inbound/outbound Email-to-Ticket configuration for Frappe Helpdesk & platform relay (#148).",
+      "properties": {
+        "mode": {
+          "default": "disabled",
+          "enum": [
+            "disabled",
+            "mailpit_demo",
+            "campus_relay"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "intake_address": {
+          "default": "ir-helpdesk@eduoss.local",
+          "title": "Intake Address",
+          "type": "string"
+        },
+        "auth_method": {
+          "default": "Basic",
+          "enum": [
+            "Basic",
+            "OAuth"
+          ],
+          "title": "Auth Method",
+          "type": "string"
+        },
+        "connected_app": {
+          "default": "",
+          "title": "Connected App",
+          "type": "string"
+        },
+        "imap_host": {
+          "default": "mailpit",
+          "title": "Imap Host",
+          "type": "string"
+        },
+        "imap_port": {
+          "default": 1110,
+          "maximum": 65535,
+          "minimum": 1,
+          "title": "Imap Port",
+          "type": "integer"
+        },
+        "use_imap": {
+          "default": false,
+          "title": "Use Imap",
+          "type": "boolean"
+        },
+        "imap_use_ssl": {
+          "default": false,
+          "title": "Imap Use Ssl",
+          "type": "boolean"
+        },
+        "smtp_host": {
+          "default": "mailpit",
+          "title": "Smtp Host",
+          "type": "string"
+        },
+        "smtp_port": {
+          "default": 1025,
+          "maximum": 65535,
+          "minimum": 1,
+          "title": "Smtp Port",
+          "type": "integer"
+        },
+        "smtp_use_starttls": {
+          "default": false,
+          "title": "Smtp Use Starttls",
+          "type": "boolean"
+        },
+        "imap_password_secret_ref": {
+          "default": "EMAIL_IMAP_PASSWORD",
+          "title": "Imap Password Secret Ref",
+          "type": "string"
+        },
+        "smtp_password_secret_ref": {
+          "default": "EMAIL_SMTP_PASSWORD",
+          "title": "Smtp Password Secret Ref",
+          "type": "string"
+        }
+      },
+      "title": "EmailConfig",
+      "type": "object"
+    },
     "IdentityConfig": {
       "description": "OIDC / SSO identity provider, MFA enforcement, session store, and RBAC group mapping.",
       "properties": {
@@ -367,6 +452,7 @@
             "enum": [
               "demo-auth",
               "idp-mfa",
+              "mail-demo",
               "admin",
               "ide",
               "ml",
@@ -651,6 +737,9 @@
     },
     "security": {
       "$ref": "#/$defs/SecurityCryptoConfig"
+    },
+    "email": {
+      "$ref": "#/$defs/EmailConfig"
     },
     "network": {
       "$ref": "#/$defs/NetworkRoutingConfig"
