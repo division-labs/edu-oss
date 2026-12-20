@@ -2132,3 +2132,35 @@ def test_eduai_defense_in_depth_decider_and_plural_pii_blocks(
     assert audit_lines[0]["decider"]["is_pii"] is True
     ok_chain, chain_cnt = web_app.verify_audit_chain(audit)
     assert ok_chain is True and chain_cnt == 1
+
+
+def test_superset_tab345_modality_discount_yield_and_race_charts() -> None:
+    dash = json.loads(DASHBOARD_PATH.read_text(encoding="utf-8"))
+    tabs_by_id = {t["id"]: t for t in dash["tabs"]}
+    expected_charts = {
+        "tab_course_bottlenecks": "Campus & Modality DFW Comparison",
+        "tab_net_tuition_aid": "Institutional Discount Rate (%) & Endowed Aid Offset",
+        "tab_admissions_graduation": "CDS Admit Rate (%) & Yield Rate (%) Trend",
+    }
+    for tab_id, title in expected_charts.items():
+        titles = {c["title"] for c in tabs_by_id[tab_id]["charts"]}
+        assert title in titles, f"Missing {title} on {tab_id}"
+    assert "IPEDS 150% 6-Year Graduation Rate by Race/Ethnicity" in {
+        c["title"] for c in tabs_by_id["tab_admissions_graduation"]["charts"]
+    }
+
+    boot_src = (REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py").read_text(encoding="utf-8")
+    om_src = (REPO_ROOT / "03-data-governance/scripts/load_openmetadata_governance.py").read_text(encoding="utf-8")
+    for title in (
+        "Campus & Modality DFW Comparison",
+        "Institutional Discount Rate (%) & Endowed Aid Offset",
+        "CDS Admit Rate (%) & Yield Rate (%) Trend",
+        "IPEDS 150% 6-Year Graduation Rate by Race/Ethnicity",
+    ):
+        assert title in boot_src, f"{title} missing from bootstrap_superset.py"
+        assert title in om_src, f"{title} missing from load_openmetadata_governance.py chart_specs"
+
+    gr_sql = (
+        REPO_ROOT / "02-elt-and-orchestration/university_analytics/models/marts/federal/mart_ipeds_fall_enrollment_gr.sql"
+    ).read_text(encoding="utf-8")
+    assert "cohort_n >= 10" in gr_sql and "ferpa_suppress_count" in gr_sql

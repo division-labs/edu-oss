@@ -95,6 +95,7 @@
       "datasets": ["main_gold.mart_course_bottlenecks"],
       "charts": [
         {"title": "Gateway & Developmental DFW Rate (%) by Subject", "metrics": ["dfw_rate_pct"]},
+        {"title": "Campus & Modality DFW Comparison", "metrics": ["dfw_rate_pct"]},
         {"title": "Gateway & Developmental Enrollment vs. DFW Rate", "metrics": ["enrollment_n", "sch_by_class_campus", "dfw_rate_pct"]}
       ]
     },
@@ -104,7 +105,8 @@
       "datasets": ["main_gold.mart_net_tuition_aid"],
       "charts": [
         {"title": "Net Tuition Revenue & Institutional Discount by Academic Year", "metrics": ["gross_tuition_fees", "unfunded_institutional_discount", "net_tuition_revenue"]},
-        {"title": "Gross Tuition Share by Student Campus", "metrics": ["gross_tuition_fees"]}
+        {"title": "Gross Tuition Share by Student Campus", "metrics": ["gross_tuition_fees"]},
+        {"title": "Institutional Discount Rate (%) & Endowed Aid Offset", "metrics": ["unfunded_institutional_discount", "gross_tuition_fees", "endowed_aid_offset"]}
       ]
     },
     {
@@ -113,7 +115,9 @@
       "datasets": ["main_gold.mart_cds_enrollment_admissions", "main_gold.mart_ipeds_fall_enrollment_gr"],
       "charts": [
         {"title": "CDS Section C — FTFT Admissions Funnel by Term", "metrics": ["ftft_applicants", "ftft_admitted", "ftft_enrolled"]},
-        {"title": "IPEDS 150% 6-Year Graduation Rate (%) by Pell & FT/PT", "metrics": ["grad_6yr_rate_pct"]}
+        {"title": "CDS Admit Rate (%) & Yield Rate (%) Trend", "metrics": ["admit_rate_pct", "yield_rate_pct"]},
+        {"title": "IPEDS 150% 6-Year Graduation Rate (%) by Pell & FT/PT", "metrics": ["grad_6yr_rate_pct"]},
+        {"title": "IPEDS 150% 6-Year Graduation Rate by Race/Ethnicity", "metrics": ["grad_rate_150_pct"]}
       ]
     },
     {
