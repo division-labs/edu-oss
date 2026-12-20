@@ -119,9 +119,9 @@ bucket = os.getenv("MINIO_BUCKET_BACKUP", "lakehouse-backups")
 client = get_minio_client("admin")
 if not client.bucket_exists(bucket):
     raise SystemExit(f"Backup bucket '{bucket}' does not exist in MinIO.")
-objs = [o for o in client.list_objects(bucket, recursive=True) if o.object_name.endswith(".gpg")]
+objs = [o for o in client.list_objects(bucket, recursive=True) if o.object_name.endswith((".gpg", ".age"))]
 if not objs:
-    raise SystemExit(f"No encrypted .gpg backup archives found in s3://{bucket}/.")
+    raise SystemExit(f"No encrypted .gpg or .age backup archives found in s3://{bucket}/.")
 latest = max(objs, key=lambda o: o.last_modified)
 client.fget_object(bucket, latest.object_name, str(out_path))
 print(json.dumps({"name": latest.object_name, "epoch": int(latest.last_modified.timestamp())}))
@@ -136,15 +136,27 @@ if [[ "$RPO_SECONDS" -lt 0 ]]; then
   RPO_SECONDS=0
 fi
 
-PASSPHRASE=""
-if [[ -n "${BACKUP_GPG_PASSPHRASE_FILE:-}" && -f "${BACKUP_GPG_PASSPHRASE_FILE}" ]]; then
-  PASSPHRASE="$(cat "$BACKUP_GPG_PASSPHRASE_FILE")"
-else
-  PASSPHRASE="${BACKUP_GPG_PASSPHRASE:-change_me_backup_gpg_passphrase}"
-fi
-
 DECRYPTED_TAR="$WORK_DIR/backup.tar.out"
-printf '%s' "$PASSPHRASE" | gpg --batch --yes --passphrase-fd 0 --output "$DECRYPTED_TAR" --decrypt "$ENCRYPTED_PATH"
+if [[ "$ARCHIVE_NAME" == *.age ]]; then
+  AGE_KEY_FILE="${BACKUP_AGE_IDENTITY_FILE:-}"
+  [[ -n "$AGE_KEY_FILE" && -f "$AGE_KEY_FILE" ]] || { echo "ERROR: BACKUP_AGE_IDENTITY_FILE required for .age archives" >&2; exit 1; }
+  if command -v age >/dev/null 2>&1; then
+    age -d -i "$AGE_KEY_FILE" -o "$DECRYPTED_TAR" "$ENCRYPTED_PATH"
+  elif command -v rage >/dev/null 2>&1; then
+    rage -d -i "$AGE_KEY_FILE" -o "$DECRYPTED_TAR" "$ENCRYPTED_PATH"
+  else
+    echo "ERROR: age or rage CLI is required to decrypt .age backup archives" >&2
+    exit 1
+  fi
+else
+  PASSPHRASE=""
+  if [[ -n "${BACKUP_GPG_PASSPHRASE_FILE:-}" && -f "${BACKUP_GPG_PASSPHRASE_FILE}" ]]; then
+    PASSPHRASE="$(cat "$BACKUP_GPG_PASSPHRASE_FILE")"
+  else
+    PASSPHRASE="${BACKUP_GPG_PASSPHRASE:-change_me_backup_gpg_passphrase}"
+  fi
+  printf '%s' "$PASSPHRASE" | gpg --batch --yes --passphrase-fd 0 --output "$DECRYPTED_TAR" --decrypt "$ENCRYPTED_PATH"
+fi
 
 EXTRACT_DIR="$WORK_DIR/extracted"
 mkdir -p "$EXTRACT_DIR"
@@ -153,6 +165,13 @@ if tar --zstd -tf "$DECRYPTED_TAR" >/dev/null 2>&1; then
 else
   tar -xzf "$DECRYPTED_TAR" -C "$EXTRACT_DIR"
 fi
+
+VERIFIED_VOLUME_CLASSES=""
+for vol_cls in sis_postgres_data superset_db_data frappe_mariadb_data frappe_sites om_db_data mlflow_db_data cookbook_work tabularis_data tabularis_analyst_data whodb_data vscodium_scratch dagster_home lakehouse_data; do
+  if [[ -n "$(find "$EXTRACT_DIR" -maxdepth 3 -type d -name "$vol_cls" | head -n 1 || true)" ]]; then
+    VERIFIED_VOLUME_CLASSES="${VERIFIED_VOLUME_CLASSES}${vol_cls},"
+  fi
+done
 
 # 1. Non-destructive PostgreSQL volume restore + pg_isready + table check
 PG_BACKUP_DIR="$(find "$EXTRACT_DIR" -maxdepth 3 -type d -name 'sis_postgres_data' | head -n 1 || true)"
@@ -214,7 +233,7 @@ fi
 END_EPOCH="$(date -u +%s)"
 RTO_SECONDS="$((END_EPOCH - START_EPOCH))"
 
-"$VENV_PY" - "$REPORT_PATH" "$ARCHIVE_NAME" "$RPO_SECONDS" "$RTO_SECONDS" "$PG_PASSED" "${PG_PERSON_COUNT:-0}" "$DBT_PASSED" "$SMOKE_PASSED" "$TEMP_VOL" <<'PY'
+"$VENV_PY" - "$REPORT_PATH" "$ARCHIVE_NAME" "$RPO_SECONDS" "$RTO_SECONDS" "$PG_PASSED" "${PG_PERSON_COUNT:-0}" "$DBT_PASSED" "$SMOKE_PASSED" "$TEMP_VOL" "$VERIFIED_VOLUME_CLASSES" <<'PY'
 import json, sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -229,18 +248,21 @@ from pathlib import Path
     dbt_ok,
     smoke_raw,
     temp_vol,
+    vol_classes_raw,
 ) = sys.argv[1:]
 
 smoke_val = None if smoke_raw == "null" else (smoke_raw == "true")
 pg_passed = pg_ok == "1"
 dbt_passed = dbt_ok == "1"
 overall = pg_passed and dbt_passed and (smoke_val is not False)
+vol_classes = [v for v in vol_classes_raw.split(",") if v]
 
 payload = {
     "timestamp_utc": datetime.now(UTC).isoformat(),
     "dry_run": False,
     "archive_name": archive_name,
     "temp_volume": temp_vol,
+    "verified_volume_classes": vol_classes,
     "pg_isready_passed": pg_passed,
     "restored_sis_person_identity_count": int(pg_cnt or 0),
     "dbt_build_passed": dbt_passed,

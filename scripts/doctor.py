@@ -687,15 +687,16 @@ def check_backup_readiness(
     now = datetime.now(UTC)
     latest_utc = latest if latest.tzinfo else latest.replace(tzinfo=UTC)
     age_h = max(0.0, (now - latest_utc).total_seconds() / 3600.0)
-    if age_h <= 36.0:
+    sec_profile = (env_map.get("EDUOSS_SECURITY_PROFILE") or ("standup" if eduoss_env == "production" else "demo")).strip().lower()
+    if age_h <= 26.0:
         return [CheckResult("backups", "backup_readiness", STATUS_PASS, f"Versioned backup bucket healthy (latest archive {age_h:.1f}h old)")]
-    st = STATUS_FAIL if (eduoss_env == "production" and age_h > 48.0) else STATUS_WARN
+    st = STATUS_FAIL if (eduoss_env == "production" or sec_profile == "standup") else STATUS_WARN
     return [
         CheckResult(
             "backups",
             "backup_readiness",
             st,
-            f"Latest backup archive is {age_h:.1f}h old",
+            f"Latest backup archive is {age_h:.1f}h old (> 26h SLA)",
             "Verify `volume-backup` sidecar logs and run `make restore-drill`.",
         )
     ]
