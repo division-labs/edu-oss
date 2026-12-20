@@ -943,6 +943,11 @@ sequenceDiagram
         "cookbook/retention-and-grad-sql.md": retention_sql_md,
         "cookbook/dfw-and-net-tuition-sql.md": dfw_ntr_sql_md,
         "cookbook/superset-bi-and-rls.md": superset_rls_md,
+        "cookbook/institutional-planning-calendar-sql.md": (
+            "# Integrated Planning Calendar SQL\n\n"
+            "Query `main_semantic.sem_institutional_calendar` for active academic, fiscal, "
+            "statutory filing, and survey cooldown windows.\n"
+        ),
         "governance/data-classification-and-ferpa.md": charter_md,
         "governance/business-glossary-and-metrics.md": _render_business_glossary_markdown(),
         "governance/column-classification-qa.md": (

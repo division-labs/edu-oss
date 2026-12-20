@@ -266,7 +266,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/superset.Dockerfile
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-superset:${EDUOSS_IMAGE_TAG:-0.4.0-rc.1}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-superset:${EDUOSS_IMAGE_TAG:-0.4.0}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     restart: unless-stopped
     logging: *default_logging
@@ -507,7 +507,7 @@ services:
         OPENMETADATA_PUBLIC_URL: ${OPENMETADATA_PUBLIC_URL:-https://localhost/governance}
         DAGSTER_PUBLIC_URL: ${DAGSTER_PUBLIC_URL:-https://localhost/dagster}
         EDUAI_PUBLIC_URL: ${EDUAI_PUBLIC_URL:-https://localhost/eduai}
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-cookbook:${EDUOSS_IMAGE_TAG:-0.4.0-rc.1}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-cookbook:${EDUOSS_IMAGE_TAG:-0.4.0}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     restart: unless-stopped
     logging: *default_logging
@@ -525,7 +525,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.4.0-rc.1}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.4.0}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     restart: unless-stopped
     logging: *default_logging
@@ -563,7 +563,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.4.0-rc.1}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.4.0}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     restart: unless-stopped
     logging: *default_logging
@@ -600,7 +600,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.4.0-rc.1}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.4.0}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     restart: unless-stopped
     logging: *default_logging
@@ -832,7 +832,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/tabularis.Dockerfile
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-tabularis:${EDUOSS_IMAGE_TAG:-0.4.0-rc.1}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-tabularis:${EDUOSS_IMAGE_TAG:-0.4.0}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     profiles: ["admin"]
     restart: unless-stopped
@@ -867,7 +867,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/tabularis.Dockerfile
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-tabularis:${EDUOSS_IMAGE_TAG:-0.4.0-rc.1}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-tabularis:${EDUOSS_IMAGE_TAG:-0.4.0}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     profiles: ["admin"]
     restart: unless-stopped
@@ -921,7 +921,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/mlflow.Dockerfile
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-mlflow:${EDUOSS_IMAGE_TAG:-0.4.0-rc.1}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-mlflow:${EDUOSS_IMAGE_TAG:-0.4.0}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     profiles: ["ml"]
     restart: unless-stopped
@@ -966,7 +966,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/vscodium.Dockerfile
-    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-vscodium:${EDUOSS_IMAGE_TAG:-0.4.0-rc.1}
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-vscodium:${EDUOSS_IMAGE_TAG:-0.4.0}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     profiles: ["ide"]
     restart: unless-stopped

@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import math
 import os
 import sys
+import warnings
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,7 +25,11 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 import requests
-import shap
+
+with warnings.catch_warnings():
+    warnings.filterwarnings("ignore", message=".*IProgress not found.*")
+    import shap
+
 import sklearn
 import xgboost as xgb
 from numpy.typing import NDArray
@@ -488,6 +494,7 @@ def run_gateway_dfw_pipeline(
 
         mlflow.set_tracking_uri(tracking_uri)
         mlflow.set_experiment("eduoss-gateway-dfw-risk")
+        logging.getLogger("mlflow.utils.environment").setLevel(logging.ERROR)
         sample_df = pd.DataFrame(x_mat[:5], columns=pd.Index(FEATURE_COLUMNS))
         sig = infer_signature(sample_df, calibrated_probs[:5])
         with mlflow.start_run(run_name=run_id):

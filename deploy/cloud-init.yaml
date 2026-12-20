@@ -10,7 +10,7 @@
 #     TAILSCALE_AUTHKEY=tskey-auth-...     # Required when EDUOSS_INGRESS_MODE=tailscale
 #     EDUOSS_GPU_MODE=false                # true enables --profile gpu + gemma4:26b
 #     EDUOSS_CPU_OLLAMA_MODEL=gemma3:4b    # Lightweight CPU demo model (e.g. gemma3:4b or qwen2.5:3b)
-#     EDUOSS_IMAGE_TAG=0.3.0               # GHCR multi-arch release tag
+#     EDUOSS_IMAGE_TAG=0.4.0               # GHCR multi-arch release tag
 #     EDUOSS_SEED_SCALE=full               # ci | full
 
 package_update: true
@@ -42,7 +42,7 @@ write_files:
       EDUOSS_GPU_MODE=false
       EDUOSS_CPU_OLLAMA_MODEL=gemma3:4b
       EDUOSS_IMAGE_REGISTRY=ghcr.io/division-labs
-      EDUOSS_IMAGE_TAG=0.3.0
+      EDUOSS_IMAGE_TAG=0.4.0
       EDUOSS_SEED_SCALE=full
       EDUOSS_PROVISION_CONFIG=
 
@@ -69,7 +69,7 @@ write_files:
       EDUOSS_GPU_MODE="${EDUOSS_GPU_MODE:-false}"
       EDUOSS_CPU_OLLAMA_MODEL="${EDUOSS_CPU_OLLAMA_MODEL:-gemma3:4b}"
       EDUOSS_IMAGE_REGISTRY="${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}"
-      EDUOSS_IMAGE_TAG="${EDUOSS_IMAGE_TAG:-0.3.0}"
+      EDUOSS_IMAGE_TAG="${EDUOSS_IMAGE_TAG:-0.4.0}"
       EDUOSS_SEED_SCALE="${EDUOSS_SEED_SCALE:-full}"
 
       systemctl enable --now docker

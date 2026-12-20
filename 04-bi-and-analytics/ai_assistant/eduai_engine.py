@@ -195,6 +195,8 @@ def extract_role_scoped_metadata(
 
     target_db = duckdb_path if duckdb_path.exists() else FALLBACK_DUCKDB_PATH
     con = duckdb.connect(str(target_db), read_only=True)
+    max_enroll_term = ""
+    max_ret_cohort = ""
     try:
         rows = con.execute(
             """
@@ -206,6 +208,18 @@ def extract_role_scoped_metadata(
             ORDER BY 1
             """
         ).fetchall()
+        try:
+            r_enr = con.execute("SELECT MAX(term_code) FROM main_semantic.sem_enrollment_kpis").fetchone()
+            if r_enr and r_enr[0]:
+                max_enroll_term = str(r_enr[0])
+        except duckdb.Error:
+            pass
+        try:
+            r_ret = con.execute("SELECT MAX(cohort_term_code) FROM main_gold.mart_ipeds_retention").fetchone()
+            if r_ret and r_ret[0]:
+                max_ret_cohort = str(r_ret[0])
+        except duckdb.Error:
+            pass
     finally:
         con.close()
 
@@ -227,14 +241,22 @@ def extract_role_scoped_metadata(
         glossary_lines.append(f"- {t['name']}: {t['definition']}{variant_txt}{model_txt}")
 
     alias_lines = [
-        "- 'Fall YYYY' -> term_code = 'YYYY3' (e.g., Fall 2025 = '20253', Fall 2024 = '20243'); 'Spring YYYY' -> 'YYYY1'; 'Summer YYYY' -> 'YYYY2'.",
+        "- 'Fall YYYY' -> term_code = 'YYYY3'; 'Spring YYYY' -> 'YYYY1'; 'Summer YYYY' -> 'YYYY2'.",
         "- 'students / enrollment / headcount' -> headcount_by_student_campus (or unduplicated_headcount).",
         "- 'credit hours / SCH / credits' -> sch_by_class_campus (or total_attempted_credits).",
         "- 'campus' -> student_campus_code (or class_campus_code in mart_course_bottlenecks).",
         "- 'college / school' -> entry_college_code (in mart_ipeds_retention) or college_code (in mart_course_bottlenecks).",
         "- 'Pell / low-income' -> is_entry_pell_eligible.",
         "- 'drop fail withdraw / DFW' -> dfw_rate_pct.",
+        "- 'retention cohort' -> cohort_term_code in mart_ipeds_retention is the Fall ENTRY cohort ('YYYY3'), whose 1-year fall-to-fall retention is measured in the following Fall ('(YYYY+1)3'). For 'Fall YYYY retention', subtract 1 year from YYYY for cohort_term_code (or filter cohort_term_code = (SELECT MAX(cohort_term_code) FROM main_gold.mart_ipeds_retention)).",
     ]
+    if max_enroll_term or max_ret_cohort:
+        bounds = []
+        if max_enroll_term:
+            bounds.append(f"latest enrollment term_code = '{max_enroll_term}'")
+        if max_ret_cohort:
+            bounds.append(f"latest retained entry cohort_term_code = '{max_ret_cohort}'")
+        alias_lines.append("- Active Warehouse Bounds: " + "; ".join(bounds) + ".")
     rls_note = ""
     if role == "dean_eng_user":
         rls_note = "RLS Constraint: You only have access to college_code = 'ENG' / entry_college_code = 'ENG'."
