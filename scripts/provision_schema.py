@@ -169,6 +169,8 @@ class EmailConfig(BaseModel):
     imap_use_ssl: bool = False
     smtp_host: str = "mailpit"
     smtp_port: int = Field(default=1025, ge=1, le=65535)
+    smtp_user: str = ""
+    mail_from: str = ""
     smtp_use_starttls: bool = False
     imap_password_secret_ref: str = "EMAIL_IMAP_PASSWORD"
     smtp_password_secret_ref: str = "EMAIL_SMTP_PASSWORD"
@@ -312,6 +314,16 @@ def provision_to_env_overrides(
     mfa_req = cfg.identity.mfa_required or (effective_sec == "standup")
     crypto_pol = resolve_crypto_policy(cfg.security.crypto_profile)
     backup_cipher = cfg.security.backup_cipher_backend or crypto_pol.backup_cipher_backend
+    base_url = f"https://{cfg.domain}"
+    sub_mode = cfg.network.routing_mode == "subdomain" and cfg.domain not in {"localhost", "127.0.0.1"}
+
+    def _svc_url(path_suffix: str, sub: str) -> str:
+        return f"https://{sub}.{cfg.domain}" if sub_mode else f"{base_url}{path_suffix}"
+
+    allowed_domains = [d.strip() for d in cfg.identity.allowed_email_domains if d.strip()]
+    principal_domain = next((d for d in allowed_domains if d != "*"), cfg.domain)
+    mail_from_addr = cfg.email.mail_from.strip() or cfg.email.intake_address
+
     env_map: dict[str, str] = {
         "EDUOSS_ENV": cfg.mode,
         "EDUOSS_SECURITY_PROFILE": effective_sec,
@@ -333,8 +345,26 @@ def provision_to_env_overrides(
         "EDUOSS_DOMAIN": cfg.domain,
         "EDUOSS_SITE_ADDRESS": f"{cfg.domain}:443" if cfg.ingress_mode == "tailscale" else cfg.domain,
         "EDUOSS_TLS_MODE": cfg.tls_mode,
+        "EDUOSS_INGRESS_MODE": cfg.ingress_mode,
         "EDUOSS_ACME_EMAIL": cfg.acme_email,
-        "EDUOSS_BASE_URL": f"https://{cfg.domain}",
+        "EDUOSS_BASE_URL": base_url,
+        "COOKBOOK_PUBLIC_URL": _svc_url("/cookbook", "cookbook"),
+        "SUPERSET_PUBLIC_URL": _svc_url("/superset", "superset"),
+        "FRAPPE_PUBLIC_URL": _svc_url("/helpdesk", "helpdesk"),
+        "OPENMETADATA_PUBLIC_URL": _svc_url("/governance", "governance"),
+        "DAGSTER_PUBLIC_URL": _svc_url("/dagster", "dagster"),
+        "EDUAI_PUBLIC_URL": _svc_url("/eduai", "eduai"),
+        "MLFLOW_PUBLIC_URL": _svc_url("/mlflow", "mlflow"),
+        "TABULARIS_PUBLIC_URL": f"https://dba.{cfg.domain}" if sub_mode else base_url,
+        "TABULARIS_ALLOWED_ORIGINS": f"https://dba.{cfg.domain},{base_url}" if sub_mode else base_url,
+        "OM_OIDC_CALLBACK_URL": f"{_svc_url('/governance', 'governance')}/callback",
+        "OM_PRINCIPAL_DOMAIN": principal_domain,
+        "OAUTH2_PROXY_REDIRECT_URL": (
+            f"https://auth.{cfg.domain}/oauth2/callback" if sub_mode else f"{base_url}/oauth2/callback"
+        ),
+        "OAUTH2_PROXY_COOKIE_DOMAINS": f".{cfg.domain}" if sub_mode else "",
+        "OAUTH2_PROXY_WHITELIST_DOMAINS": f".{cfg.domain}" if sub_mode else "",
+        "OAUTH2_PROXY_SSL_INSECURE_SKIP_VERIFY": "true" if cfg.ingress_mode == "caddy_internal" else "false",
         "EDUOSS_PULL_POLICY": cfg.runtime.pull_policy,
         "COMPOSE_PROFILES": ",".join(profiles),
         "EDUOSS_VM_CPU": str(cfg.runtime.cpu),
@@ -373,6 +403,12 @@ def provision_to_env_overrides(
         "EMAIL_SMTP_HOST": cfg.email.smtp_host,
         "EMAIL_SMTP_PORT": str(cfg.email.smtp_port),
         "EMAIL_SMTP_STARTTLS": "true" if cfg.email.smtp_use_starttls else "false",
+        "SMTP_HOST": "" if cfg.email.mode == "disabled" else cfg.email.smtp_host,
+        "SMTP_PORT": str(cfg.email.smtp_port),
+        "SMTP_USER": cfg.email.smtp_user or cfg.email.intake_address,
+        "MAIL_FROM": mail_from_addr,
+        "SMTP_USE_STARTTLS": "true" if cfg.email.smtp_use_starttls else "false",
+        "ALERT_MODE": "live" if effective_sec == "standup" and cfg.mode == "production" else "shadow",
     }
     if cfg.identity.issuer_url:
         issuer_clean = cfg.identity.issuer_url.rstrip("/")

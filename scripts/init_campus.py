@@ -315,6 +315,7 @@ def _default_minio_purge(env_map: dict[str, str], dry_run: bool) -> dict[str, in
     from minio import Minio
     from minio.deleteobjects import DeleteObject
     from minio.error import S3Error
+    from urllib3.exceptions import HTTPError as Urllib3HTTPError
 
     buckets = (
         env_map.get("MINIO_BUCKET_BRONZE", "lakehouse-bronze"),
@@ -340,7 +341,7 @@ def _default_minio_purge(env_map: dict[str, str], dry_run: bool) -> dict[str, in
             removed[bucket] = len(objs)
             if objs and not dry_run:
                 list(client.remove_objects(bucket, objs))
-        except (S3Error, OSError):
+        except (S3Error, OSError, Urllib3HTTPError):
             removed[bucket] = -1
     return removed
 
@@ -376,6 +377,22 @@ def _default_frappe_purge(env_map: dict[str, str], dry_run: bool) -> dict[str, i
         return {"status": "skipped_unreachable", "deleted": 0}
 
 
+def _default_mailpit_purge(env_map: dict[str, str], dry_run: bool) -> dict[str, int | str]:
+    import requests
+
+    mailpit_url = env_map.get("MAILPIT_URL", "http://127.0.0.1:8025/mail").rstrip("/")
+    try:
+        info = requests.get(f"{mailpit_url}/api/v1/messages", timeout=3)
+        if not info.ok:
+            return {"status": "skipped_unreachable", "deleted": 0}
+        total = int(info.json().get("total", 0) or 0)
+        if total > 0 and not dry_run:
+            requests.delete(f"{mailpit_url}/api/v1/messages", json={"IDs": []}, timeout=5).raise_for_status()
+        return {"status": "dry_run" if dry_run else "purged", "deleted": total}
+    except requests.RequestException:
+        return {"status": "skipped_unreachable", "deleted": 0}
+
+
 def purge_synthetic_data(
     repo_root: Path = REPO_ROOT,
     env_map: dict[str, str] | None = None,
@@ -383,8 +400,9 @@ def purge_synthetic_data(
     pg_truncator: Callable[[dict[str, str], bool], str] | None = None,
     minio_purger: Callable[[dict[str, str], bool], dict[str, int]] | None = None,
     frappe_purger: Callable[[dict[str, str], bool], dict[str, int | str]] | None = None,
+    mailpit_purger: Callable[[dict[str, str], bool], dict[str, int | str]] | None = None,
 ) -> dict[str, object]:
-    r"""Cleanly wipe synthetic SIS, DuckDB, MinIO, and demo Frappe tickets while preserving structure."""
+    r"""Cleanly wipe synthetic SIS, DuckDB, MinIO, Mailpit, and demo Frappe tickets while preserving structure."""
     merged_env = {**{k: v for k, v in dotenv_values(repo_root / ".env").items() if k and v is not None}, **os.environ}
     if env_map:
         merged_env.update(env_map)
@@ -395,10 +413,12 @@ def purge_synthetic_data(
     pg_fn = pg_truncator or _default_pg_truncate
     minio_fn = minio_purger or _default_minio_purge
     frappe_fn = frappe_purger or _default_frappe_purge
+    mailpit_fn = mailpit_purger or _default_mailpit_purge
 
     pg_status = pg_fn(merged_env, dry_run)
     minio_removed = minio_fn(merged_env, dry_run)
     frappe_status = frappe_fn(merged_env, dry_run)
+    mailpit_status = mailpit_fn(merged_env, dry_run)
 
     removed_files: list[str] = []
     for pattern in ("university_lakehouse*.duckdb*", ".synthetic_initialized"):
@@ -429,6 +449,7 @@ def purge_synthetic_data(
         "duckdb_removed": removed_files,
         "minio_removed": minio_removed,
         "frappe_status": frappe_status,
+        "mailpit_status": mailpit_status,
         "campus_marker": str(campus_marker),
     }
 

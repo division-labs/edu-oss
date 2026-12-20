@@ -47,6 +47,12 @@ x-service-urls: &service_urls
   EDUOSS_EDUAI_DECIDER_HOST: ${EDUOSS_EDUAI_DECIDER_HOST:-}
   EDUOSS_EDUAI_DECIDER_MODEL: ${EDUOSS_EDUAI_DECIDER_MODEL:-pplx-decider-flash}
   IR_AI_ROLE: ${IR_AI_ROLE:-provost_user}
+  ALERT_MODE: ${ALERT_MODE:-live}
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-1025}
+  SMTP_USER: ${SMTP_USER:-}
+  MAIL_FROM: ${MAIL_FROM:-ir-helpdesk@eduoss.local}
+  SMTP_USE_STARTTLS: ${SMTP_USE_STARTTLS:-false}
 
 # Scoped ELT credentials for Dagster workers only (no MINIO_ROOT_* or backup writer keys)
 x-elt-env: &elt_env
@@ -422,6 +428,11 @@ services:
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       OIDC_GROUP_CLAIM: ${OIDC_GROUP_CLAIM:-groups}
       OIDC_ROLE_MAPPING_JSON: ${OIDC_ROLE_MAPPING_JSON:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      MAIL_FROM: ${MAIL_FROM:-ir-helpdesk@eduoss.local}
+      SMTP_USE_STARTTLS: ${SMTP_USE_STARTTLS:-true}
     volumes:
       - ../04-bi-and-analytics/superset/superset_config.py:/app/pythonpath/superset_config.py:ro
       - ../data:/app/data:ro

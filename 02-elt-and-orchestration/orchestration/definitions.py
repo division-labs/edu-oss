@@ -338,6 +338,37 @@ def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
         fh.write(json.dumps(alert) + "\n")
     context.log.error(f"ELT FAILURE ALERT recorded to {alert_file}: {alert}")
 
+    alert_mode = os.getenv("ALERT_MODE", "live").strip().lower()
+    if alert_mode == "shadow":
+        context.log.info("ALERT_MODE=shadow active; skipping external webhook/SMTP/Frappe delivery.")
+        return
+
+    smtp_host = os.getenv("SMTP_HOST", os.getenv("EMAIL_SMTP_HOST", "")).strip()
+    mail_to = os.getenv("ALERT_EMAIL_TO", os.getenv("EMAIL_INTAKE_ADDRESS", "")).strip()
+    if smtp_host and mail_to:
+        import smtplib
+        from email.message import EmailMessage
+
+        smtp_port = int(os.getenv("SMTP_PORT", os.getenv("EMAIL_SMTP_PORT", "1025")) or "1025")
+        use_tls = os.getenv("SMTP_USE_STARTTLS", os.getenv("EMAIL_SMTP_STARTTLS", "false")).strip().lower() in {"1", "true", "yes"}
+        smtp_user = os.getenv("SMTP_USER", "").strip()
+        smtp_pw_file = os.getenv("EMAIL_SMTP_PASSWORD_FILE", "").strip()
+        smtp_pw = Path(smtp_pw_file).read_text(encoding="utf-8").strip() if (smtp_pw_file and Path(smtp_pw_file).is_file()) else os.getenv("EMAIL_SMTP_PASSWORD", "")
+        msg = EmailMessage()
+        msg["Subject"] = f"[edu-oss ALERT] Dagster job {alert['job_name']} failed ({str(alert['run_id'])[:8]})"
+        msg["From"] = os.getenv("MAIL_FROM", mail_to)
+        msg["To"] = mail_to
+        msg.set_content(f"Dagster job `{alert['job_name']}` failed (run `{alert['run_id']}`):\n\n{alert['error']}")
+        try:
+            with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as client:
+                if use_tls:
+                    client.starttls()
+                if smtp_user and smtp_pw:
+                    client.login(smtp_user, smtp_pw)
+                client.send_message(msg)
+        except (OSError, smtplib.SMTPException) as exc:
+            context.log.warning(f"SMTP failure alert skipped ({exc}).")
+
     webhook_url = os.getenv("ALERT_WEBHOOK_URL", "").strip()
     if webhook_url:
         try:

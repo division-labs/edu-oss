@@ -201,7 +201,18 @@ FEATURE_FLAGS = {
     "DASHBOARD_RBAC": True,
     "ENABLE_TEMPLATE_PROCESSING": True,
     "DASHBOARD_CROSS_FILTERS": True,
+    "ALERT_REPORTS": bool(os.getenv("SMTP_HOST", "").strip()),
 }
+
+_SMTP_HOST = os.getenv("SMTP_HOST", os.getenv("EMAIL_SMTP_HOST", "")).strip()
+if _SMTP_HOST:
+    SMTP_HOST = _SMTP_HOST
+    SMTP_PORT = int(os.getenv("SMTP_PORT", os.getenv("EMAIL_SMTP_PORT", "587")) or "587")
+    SMTP_STARTTLS = os.getenv("SMTP_USE_STARTTLS", os.getenv("EMAIL_SMTP_STARTTLS", "true")).strip().lower() in {"1", "true", "yes"}
+    SMTP_SSL = False
+    SMTP_USER = os.getenv("SMTP_USER", os.getenv("EMAIL_INTAKE_ADDRESS", "")).strip()
+    SMTP_PASSWORD = _resolve_secret("EMAIL_SMTP_PASSWORD", _resolve_secret("SMTP_PASSWORD", ""))
+    SMTP_MAIL_FROM = os.getenv("MAIL_FROM", os.getenv("EMAIL_INTAKE_ADDRESS", "ir-helpdesk@eduoss.local")).strip()
 
 EXTRA_CATEGORICAL_COLOR_SCHEMES = [
     {

@@ -245,3 +245,90 @@ def test_m051_05_frappe_email_to_ticket_mailpit_and_campus_transition() -> None:
                 "OAUTH2_PROXY_COOKIE_SECRET": "UHJvZF9Db29raWVfU2VjcmV0XzMyX0J5dGVzXzEyMzQ=",
             }
         )
+
+
+def test_m051_06_full_platform_domain_email_and_transition_standup(tmp_path: Path) -> None:
+    """Verify #149 unified domain/subdomain URLs, platform SMTP relay, Mailpit purge & transition-standup."""
+    import json
+
+    prov_mod = runpy.run_path(str(REPO_ROOT / "scripts/provision_schema.py"))
+    tr_mod = runpy.run_path(str(REPO_ROOT / "scripts/transition_standup.py"))
+
+    # 1. Subdomain & path routing derive all *_PUBLIC_URL, OIDC callbacks, Tabularis CORS & platform SMTP relay cleanly
+    cfg_sub = prov_mod["EduossProvisionConfig"](
+        mode="production",
+        security_profile="standup",
+        source_mode="campus",
+        domain="analytics.university.edu",
+        ingress_mode="caddy_acme",
+        tls_mode="ir-ops@university.edu",
+        acme_email="ir-ops@university.edu",
+        runtime={"profiles": ["admin", "ide", "ml"]},
+        identity={
+            "issuer_url": "https://sso.university.edu/realms/eduoss",
+            "allowed_email_domains": ["university.edu"],
+        },
+        email={
+            "mode": "campus_relay",
+            "intake_address": "ir-helpdesk@university.edu",
+            "smtp_host": "smtp.university.edu",
+            "smtp_port": 587,
+            "smtp_use_starttls": True,
+        },
+        network={"routing_mode": "subdomain"},
+        campuses=[
+            {
+                "campus_code": "MAIN",
+                "campus_name": "Main Campus",
+                "ipeds_unitid": "204796",
+                "opeid": "00309000",
+                "is_main_campus": True,
+            }
+        ],
+        systems=[
+            {
+                "system_id": "banner-sis",
+                "system_role": "sis_erp",
+                "vendor": "banner",
+                "enabled": True,
+            }
+        ],
+    )
+    ov = prov_mod["provision_to_env_overrides"](cfg_sub)
+    assert ov["SUPERSET_PUBLIC_URL"] == "https://superset.analytics.university.edu"
+    assert ov["OAUTH2_PROXY_REDIRECT_URL"] == "https://auth.analytics.university.edu/oauth2/callback"
+    assert ov["OAUTH2_PROXY_COOKIE_DOMAINS"] == ".analytics.university.edu"
+    assert ov["OM_PRINCIPAL_DOMAIN"] == "university.edu"
+    assert ov["SMTP_HOST"] == "smtp.university.edu" and ov["MAIL_FROM"] == "ir-helpdesk@university.edu"
+    assert ov["ALERT_MODE"] == "live"
+
+    # 2. Superset SMTP config & Dagster shadow/SMTP alert wiring
+    sup_src = (REPO_ROOT / "04-bi-and-analytics/superset/superset_config.py").read_text(encoding="utf-8")
+    assert "SMTP_MAIL_FROM" in sup_src and '"ALERT_REPORTS"' in sup_src
+    dag_src = (REPO_ROOT / "02-elt-and-orchestration/orchestration/definitions.py").read_text(encoding="utf-8")
+    assert "ALERT_MODE" in dag_src and "smtplib" in dag_src
+
+    # 3. transition_standup dry-run + live env/checklist promotion + Mailpit purge
+    cfg_path = tmp_path / "standup.provision.json"
+    cfg_path.write_text(json.dumps(cfg_sub.model_dump(by_alias=True)), encoding="utf-8")
+    dry = tr_mod["transition_standup"](config_path=cfg_path, repo_root=tmp_path, dry_run=True)
+    assert dry["dry_run"] is True and dry["passed"] is True
+    assert dry["domain"] == "analytics.university.edu"
+    assert "https://superset.analytics.university.edu/oauth-authorized/eduoss_oidc" in dry["checklist"]["oidc_redirect_uris"]
+
+    (tmp_path / "02-elt-and-orchestration/university_analytics/seeds").mkdir(parents=True)
+    (tmp_path / "data/exports").mkdir(parents=True)
+    env_file = tmp_path / ".env"
+    env_file.write_text("SOURCE_MODE=synthetic\nEDUOSS_DOMAIN=localhost\n", encoding="utf-8")
+
+    # Also test purge_synthetic_data invokes mailpit_purger cleanly
+    init_mod = runpy.run_path(str(REPO_ROOT / "scripts/init_campus.py"))
+    purge_res = init_mod["purge_synthetic_data"](
+        repo_root=tmp_path,
+        dry_run=True,
+        pg_truncator=lambda _e, _d: "dry_run",
+        minio_purger=lambda _e, _d: {"lakehouse-gold": 0},
+        frappe_purger=lambda _e, _d: {"status": "dry_run", "deleted": 0},
+        mailpit_purger=lambda _e, _d: {"status": "dry_run", "deleted": 3},
+    )
+    assert purge_res["mailpit_status"]["deleted"] == 3
