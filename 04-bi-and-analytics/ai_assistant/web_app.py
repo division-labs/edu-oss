@@ -2349,6 +2349,12 @@ def render_portal_html(
     if (!window.localStorage.getItem("dagster-theme")) {{
       window.localStorage.setItem("dagster-theme", '"Light"');
     }}
+    if (window.localStorage.getItem("_mlflow_dark_mode_toggle_enabled") === null) {{
+      window.localStorage.setItem("_mlflow_dark_mode_toggle_enabled", "false");
+    }}
+    if (!window.localStorage.getItem("databricks-dark-mode-pref")) {{
+      window.localStorage.setItem("databricks-dark-mode-pref", "light");
+    }}
   }} catch (_e) {{}}
   (function () {{
     var panel = document.getElementById("edu-calendar-panel");

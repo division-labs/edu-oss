@@ -1541,6 +1541,8 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
     ml_auto_analyst = web_app.render_portal_html(role="ir_analyst_user", eduoss_env="demo")
     assert 'href="/mlflow/"' in ml_auto_analyst
     assert "dagster-theme" in ml_auto_analyst
+    assert "_mlflow_dark_mode_toggle_enabled" in ml_auto_analyst
+    assert "databricks-dark-mode-pref" in ml_auto_analyst
     monkeypatch.delenv("EDUOSS_ML_ENABLED", raising=False)
 
     prod_html = web_app.render_portal_html(role="provost_user", eduoss_env="production")

@@ -23,7 +23,8 @@ RUN uv pip install --no-cache \
     "pyarrow>=23.0.1" \
     "psycopg2-binary>=2.9" \
     "boto3>=1.35" \
-    "gunicorn>=23.0"
+    "gunicorn>=23.0" \
+    && python -c "import mlflow, pathlib; p = pathlib.Path(mlflow.__file__).parent / 'server' / 'js' / 'build' / 'index.html'; s = p.read_text(encoding='utf-8'); tag = '<script>try{if(window.localStorage.getItem(\"_mlflow_dark_mode_toggle_enabled\")===null)window.localStorage.setItem(\"_mlflow_dark_mode_toggle_enabled\",\"false\");if(!window.localStorage.getItem(\"databricks-dark-mode-pref\"))window.localStorage.setItem(\"databricks-dark-mode-pref\",\"light\");}catch(e){}</script>'; p.write_text(s.replace('<head>', '<head>' + tag, 1) if p.is_file() and '_mlflow_dark_mode_toggle_enabled' not in s else s, encoding='utf-8')"
 
 COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md /usr/share/licenses/edu-oss/
 
