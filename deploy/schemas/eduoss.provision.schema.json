@@ -205,6 +205,16 @@
           "title": "Smtp Port",
           "type": "integer"
         },
+        "smtp_user": {
+          "default": "",
+          "title": "Smtp User",
+          "type": "string"
+        },
+        "mail_from": {
+          "default": "",
+          "title": "Mail From",
+          "type": "string"
+        },
         "smtp_use_starttls": {
           "default": false,
           "title": "Smtp Use Starttls",
