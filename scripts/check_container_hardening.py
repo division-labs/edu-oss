@@ -13,6 +13,23 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 INGRESS_ALLOWED_SERVICES = frozenset({"caddy", "oauth2-proxy", "dex", "keycloak"})
+SOCKET_HOLDER_SERVICES = frozenset({"docker-socket-proxy"})
+REQUIRED_BACKUP_VOLUME_MOUNTS = frozenset(
+    {
+        "sis_postgres_data",
+        "superset_db_data",
+        "frappe_mariadb_data",
+        "frappe_sites",
+        "om_db_data",
+        "mlflow_db_data",
+        "cookbook_work",
+        "tabularis_data",
+        "tabularis_analyst_data",
+        "whodb_data",
+        "vscodium_scratch",
+        "dagster_home",
+    }
+)
 FORBIDDEN_SHARED_CREDENTIALS = frozenset(
     {
         "MINIO_ROOT_USER",
@@ -47,6 +64,9 @@ def audit_compose_hardening(repo_root: Path = REPO_ROOT) -> list[str]:
     data_net = networks.get("eduoss_data_internal") or {}
     if not isinstance(data_net, dict) or data_net.get("internal") is not True:
         violations.append("network 'eduoss_data_internal' must declare internal: true")
+    sock_net = networks.get("eduoss_socket_proxy") or {}
+    if not isinstance(sock_net, dict) or sock_net.get("internal") is not True:
+        violations.append("network 'eduoss_socket_proxy' must declare internal: true")
     if "eduoss_ingress" not in networks:
         violations.append("network 'eduoss_ingress' missing")
 
@@ -79,8 +99,20 @@ def audit_compose_hardening(repo_root: Path = REPO_ROOT) -> list[str]:
         if svc_name not in INGRESS_ALLOWED_SERVICES:
             if "eduoss_ingress" in svc_nets or "eduoss_egress" in svc_nets:
                 violations.append(f"{svc_name}: must remain isolated on eduoss_data_internal (found {svc_nets})")
-            if "eduoss_data_internal" not in svc_nets:
+            if svc_name in SOCKET_HOLDER_SERVICES:
+                if "eduoss_socket_proxy" not in svc_nets:
+                    violations.append(f"{svc_name}: missing eduoss_socket_proxy network")
+            elif "eduoss_data_internal" not in svc_nets:
                 violations.append(f"{svc_name}: missing eduoss_data_internal network")
+
+        vols = [str(v) for v in (svc.get("volumes") or [])]
+        if svc_name not in SOCKET_HOLDER_SERVICES and any("/var/run/docker.sock" in v for v in vols):
+            violations.append(f"{svc_name}: must not mount raw /var/run/docker.sock directly")
+        if svc_name == "volume-backup":
+            vol_joined = "\n".join(vols)
+            for req_vol in sorted(REQUIRED_BACKUP_VOLUME_MOUNTS):
+                if f"{req_vol}:/backup/" not in vol_joined:
+                    violations.append(f"volume-backup: missing stateful volume mount {req_vol}")
 
         env = svc.get("environment") or {}
         if isinstance(env, dict) and svc_name in SERVICES_FORBIDDEN_MINIO_ROOT:

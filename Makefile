@@ -4,7 +4,7 @@ PYTHON ?= python3
 VENV_BIN ?= .venv/bin
 EDGE_BIN ?= /Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge
 
-.PHONY: help bootstrap quickstart quickstart-full demo-up demo-down demo-reset start start-core prod-up validate-env doctor check-hardening break-glass compliance-audit restore-drill stop down reset eduai dagster phase1-up phase1-down minio-init init-campus purge-synthetic bronze-contract-check seed-ci seed-full dbt-build reconcile lint test smoke-test live-e2e vscode-setup pdf clean
+.PHONY: help bootstrap quickstart quickstart-full demo-up demo-down demo-reset start start-core prod-up validate-env doctor check-hardening break-glass compliance-audit restore-drill backup-worm-init deploy-upgrade rollback restore-live stop down reset eduai dagster phase1-up phase1-down minio-init init-campus purge-synthetic bronze-contract-check seed-ci seed-full dbt-build reconcile lint test smoke-test live-e2e vscode-setup pdf clean
 
 help: ## Show available edu-oss starter commands
 	@awk 'BEGIN {FS = ":.*##"; printf "\n\033[1medu-oss — Higher-Education Data & Analytics Stack Commands\033[0m\n\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2} END {print ""}' $(MAKEFILE_LIST)
@@ -60,6 +60,20 @@ compliance-audit: ## Generate quarterly FERPA, pg_roles/pgaudit, Sandbox & EduAI
 
 restore-drill: ## Execute non-destructive backup restore drill into temp volumes & log RPO/RTO
 	./scripts/restore_drill.sh
+
+backup-worm-init: ## Enable MinIO Object Lock WORM retention & off-site S3 replication
+	$(VENV_BIN)/python scripts/backup_rollback.py worm-init
+
+UPGRADE_TAG ?= 0.5.0
+deploy-upgrade: ## Checkpoint all volumes/digests and run atomic upgrade with auto-rollback on failure
+	$(VENV_BIN)/python scripts/backup_rollback.py deploy-upgrade --target-tag "$(UPGRADE_TAG)"
+
+CHECKPOINT ?=
+rollback: ## Roll back images, volumes & DuckDB snapshots to a pre-upgrade checkpoint
+	$(VENV_BIN)/python scripts/backup_rollback.py rollback $(if $(CHECKPOINT),--checkpoint "$(CHECKPOINT)",)
+
+restore-live: ## Guarded live destructive restore (requires CONFIRM=1)
+	$(VENV_BIN)/python scripts/backup_rollback.py restore-live $(if $(filter 1 true yes,$(CONFIRM)),--confirm,)
 
 eduai: ## Start EduAI local sensitivity-gated chat UI on http://127.0.0.1:8502
 	$(VENV_BIN)/python 04-bi-and-analytics/ai_assistant/web_app.py

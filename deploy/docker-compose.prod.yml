@@ -103,6 +103,8 @@ services:
       - -c
       - password_encryption=scram-sha-256
       - -c
+      - max_wal_size=512MB
+      - -c
       - wal_level=logical
       - -c
       - max_wal_senders=4
@@ -1087,6 +1089,32 @@ services:
     networks:
       - eduoss_data_internal
 
+  docker-socket-proxy:
+    <<: *hardened_security
+    image: tecnativa/docker-socket-proxy:lts@sha256:2cfd6b651b35e7721f16a1c7920e2892ba1d24f534c66395881e3777b6335774
+    restart: unless-stopped
+    logging: *default_logging
+    pids_limit: 64
+    cpus: 0.25
+    mem_limit: 64m
+    tmpfs:
+      - /tmp
+      - /run
+    # Note: On Linux SELinux/AppArmor hosts, docker-socket-proxy may require host-specific
+    # socket-label exemptions (e.g. security_opt: [label=disable]) to read /var/run/docker.sock.
+    environment:
+      CONTAINERS: "1"
+      POST: "1"
+      EXEC: ${BACKUP_EXEC_HOOKS:-0}
+      IMAGES: "0"
+      VOLUMES: "0"
+      NETWORKS: "0"
+      SYSTEM: "0"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - eduoss_socket_proxy
+
   volume-backup:
     <<: *hardened_security
     image: offen/docker-volume-backup@sha256:9b611d0a0f87add85a05ad7e13110f6d64363da8515da7103fc564a77d079c3f
@@ -1100,16 +1128,23 @@ services:
     depends_on:
       minio:
         condition: service_started
+      docker-socket-proxy:
+        condition: service_started
     env_file:
       - path: ../.env
         required: false
     environment:
+      DOCKER_HOST: tcp://docker-socket-proxy:2375
       BACKUP_CRON_EXPRESSION: ${BACKUP_CRON_EXPRESSION:-0 2 * * *}
       BACKUP_COMPRESSION: zst
       BACKUP_FILENAME: eduoss-backup-%Y-%m-%dT%H-%M-%S.{{ .Extension }}
       BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
       BACKUP_SKIP_BACKENDS_FROM_PRUNE: ${BACKUP_SKIP_BACKENDS_FROM_PRUNE:-s3}
+      EXEC_LABEL: ${BACKUP_EXEC_LABEL:-eduoss}
       GPG_PASSPHRASE: ${BACKUP_GPG_PASSPHRASE:-change_me_backup_gpg_passphrase}
+      GPG_PUBLIC_KEY_RING: ${BACKUP_GPG_PUBLIC_KEY_RING:-}
+      AGE_PUBLIC_KEYS: ${BACKUP_AGE_PUBLIC_KEYS:-}
+      NOTIFICATION_URLS: ${BACKUP_NOTIFICATION_URLS:-}
       AWS_ENDPOINT: minio:9000
       AWS_ENDPOINT_PROTO: http
       AWS_S3_BUCKET_LOOKUP: path
@@ -1122,11 +1157,19 @@ services:
       - frappe_mariadb_data:/backup/frappe_mariadb_data:ro
       - frappe_sites:/backup/frappe_sites:ro
       - om_db_data:/backup/om_db_data:ro
+      - mlflow_db_data:/backup/mlflow_db_data:ro
+      - cookbook_work:/backup/cookbook_work:ro
+      - ../docs/cookbook:/backup/cookbook_docs:ro
+      - tabularis_data:/backup/tabularis_data:ro
+      - tabularis_analyst_data:/backup/tabularis_analyst_data:ro
+      - whodb_data:/backup/whodb_data:ro
+      - vscodium_scratch:/backup/vscodium_scratch:ro
+      - ../workspace:/backup/workspace_projects:ro
       - dagster_home:/backup/dagster_home:ro
       - ../data:/backup/lakehouse_data:ro
-      - /var/run/docker.sock:/var/run/docker.sock:ro
     networks:
       - eduoss_data_internal
+      - eduoss_socket_proxy
 
   whodb:
     <<: *hardened_security
@@ -1431,6 +1474,9 @@ networks:
   eduoss_ingress:
     driver: bridge
   eduoss_data_internal:
+    driver: bridge
+    internal: true
+  eduoss_socket_proxy:
     driver: bridge
     internal: true
   eduoss_egress:

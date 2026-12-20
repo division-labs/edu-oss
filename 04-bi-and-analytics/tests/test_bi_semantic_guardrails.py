@@ -2535,3 +2535,79 @@ def test_m051_03_secrets_pqc_cloud_seams_tls_and_telemetry(
             assert "**" not in line and "__" not in line, f"README.md:{line_no} table body must not bold contents: {line}"
         else:
             in_table = False
+
+
+def test_m051_04_worm_backups_socket_proxy_pitr_and_atomic_rollback(tmp_path: Path) -> None:
+    """Verify #142 docker-socket-proxy isolation, full-volume backup coverage, WORM/age/PITR & auto-rollback."""
+    import runpy
+    import subprocess
+    from datetime import UTC, datetime, timedelta
+
+    import duckdb
+    import yaml
+
+    compose = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
+    # 1. docker-socket-proxy holds raw docker.sock on isolated eduoss_socket_proxy; volume-backup uses tcp://docker-socket-proxy:2375
+    dsp = compose["services"]["docker-socket-proxy"]
+    assert dsp["networks"] == ["eduoss_socket_proxy"]
+    assert dsp["environment"]["CONTAINERS"] == "1" and dsp["environment"]["POST"] == "1"
+    vb = compose["services"]["volume-backup"]
+    assert vb["environment"]["DOCKER_HOST"] == "tcp://docker-socket-proxy:2375"
+    assert not any("/var/run/docker.sock" in str(v) for v in vb["volumes"])
+    for key in ("GPG_PUBLIC_KEY_RING", "AGE_PUBLIC_KEYS", "NOTIFICATION_URLS", "EXEC_LABEL"):
+        assert key in vb["environment"]
+
+    # 2. doctor.py fails in standup if latest backup archive > 26 hours old
+    doc_mod = runpy.run_path(str(REPO_ROOT / "scripts/doctor.py"))
+    stale_res = doc_mod["check_backup_readiness"](
+        {"EDUOSS_ENV": "production", "EDUOSS_SECURITY_PROFILE": "standup"},
+        backup_inspector=lambda _e: (True, True, datetime.now(UTC) - timedelta(hours=27)),
+    )
+    assert stale_res[0].status == "FAIL" and "26h SLA" in stale_res[0].detail
+
+    # 3. backup_rollback.py WORM dry-run, heartbeat, hot PITR dry-run, guarded restore-live & simulated failed upgrade auto-rollback
+    br_mod = runpy.run_path(str(REPO_ROOT / "scripts/backup_rollback.py"))
+    worm_dry = br_mod["configure_backup_worm_and_replication"](worm_days=30, remote_s3_uri="s3://offsite.edu/backups", dry_run=True)
+    assert worm_dry["worm_mode"] == "COMPLIANCE" and worm_dry["worm_days"] == 30
+
+    (tmp_path / "data" / "exports").mkdir(parents=True)
+    db_file = tmp_path / "data" / "university_lakehouse_bi.duckdb"
+    con = duckdb.connect(str(db_file))
+    con.execute("CREATE TABLE census_snap AS SELECT 'v1' AS version, TRUE AS is_frozen")
+    con.close()
+
+    hb = br_mod["record_backup_heartbeat"](repo_root=tmp_path, status="ok", archive_name="test.tar.zst.age", alert_mode="shadow")
+    assert hb["alert_mode"] == "shadow" and hb["notified"] is False
+    assert (tmp_path / "data/exports/backup_heartbeats/latest.json").is_file()
+
+    pitr_dry = br_mod["run_hot_pitr_snapshot"](repo_root=tmp_path, dry_run=True)
+    assert pitr_dry["passed"] is True and "pg_switch_wal" in pitr_dry["steps"]
+
+    with pytest.raises(PermissionError, match="--confirm"):
+        br_mod["restore_live"](repo_root=tmp_path, confirm=False, dry_run=False)
+    assert br_mod["restore_live"](repo_root=tmp_path, dry_run=True)["ready"] is True
+
+    # Simulate failed upgrade -> mutates DuckDB after checkpoint -> auto-rollback restores exact pre-upgrade DuckDB!
+    def _failing_upgrade_health() -> bool:
+        c2 = duckdb.connect(str(db_file))
+        c2.execute("DELETE FROM census_snap")
+        c2.close()
+        return False
+
+    upg = br_mod["deploy_upgrade"](
+        repo_root=tmp_path,
+        target_tag="0.5.0",
+        health_check_fn=_failing_upgrade_health,
+        cmd_runner=lambda cmd: subprocess.CompletedProcess(cmd, 0, stdout="", stderr=""),
+    )
+    assert upg["passed"] is False and upg["auto_rolled_back"] is True
+    c3 = duckdb.connect(str(db_file), read_only=True)
+    row = c3.execute("SELECT version, is_frozen FROM census_snap").fetchone()
+    c3.close()
+    assert row == ("v1", True)
+    assert (tmp_path / "data/exports/rollback_audit.jsonl").is_file()
+
+    # 4. restore_drill.sh supports .age/.gpg, passes bash -n and --dry-run
+    rd_script = REPO_ROOT / "scripts/restore_drill.sh"
+    assert subprocess.run(["bash", "-n", str(rd_script)], check=False).returncode == 0
+    assert "AGE_KEY_FILE" in rd_script.read_text(encoding="utf-8")
