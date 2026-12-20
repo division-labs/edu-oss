@@ -4,7 +4,7 @@
 
 {
 	email {$EDUOSS_ACME_EMAIL:admin@eduoss.local}
-	default_sni 127.0.0.1
+	default_sni {$EDUOSS_DOMAIN:127.0.0.1}
 }
 
 # Loopback TLS block ensures 127.0.0.1 healthchecks always have an internal cert
@@ -21,6 +21,8 @@
 	request_header -X-Auth-Request-Email
 	request_header -X-Auth-Request-Groups
 	request_header -X-Auth-Request-Preferred-Username
+	request_header -X-Auth-Request-Acr
+	request_header -X-Auth-Request-Amr
 	request_header -X-Tabularis-User
 	request_header -X-Tabularis-Tenant
 	request_header -X-Tabularis-Proxy-Secret
@@ -29,7 +31,7 @@
 (eduoss_forward_auth) {
 	forward_auth oauth2-proxy:4180 {
 		uri /oauth2/auth
-		copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
+		copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username Authorization
 		@error status 401
 		handle_response @error {
 			redir * https://auth.{$EDUOSS_DOMAIN:eduoss.local}/oauth2/start?rd={http.request.uri}
@@ -57,6 +59,7 @@
 	}
 
 	handle {
+		request_header -Authorization
 		import eduoss_forward_auth
 		rewrite * /portal
 		reverse_proxy eduai:8502 {
@@ -66,6 +69,7 @@
 			header_up X-Auth-Request-Groups {http.request.header.X-Auth-Request-Groups}
 			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
 			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
+			header_up Authorization {http.request.header.Authorization}
 		}
 	}
 }
@@ -73,12 +77,14 @@
 eduai.{$EDUOSS_DOMAIN:eduoss.local} {
 	tls {$EDUOSS_TLS_MODE:internal}
 	import eduoss_edge_strip
+	request_header -Authorization
 	import eduoss_forward_auth
 	reverse_proxy eduai:8502 {
 		header_up -X-Eduoss-Role
 		header_up X-Auth-Request-Groups {http.request.header.X-Auth-Request-Groups}
 		header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
 		header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
+		header_up Authorization {http.request.header.Authorization}
 	}
 }
 
@@ -159,13 +165,15 @@ dba.{$EDUOSS_DOMAIN:eduoss.local} {
 		handle @eduoss_is_admin_sub {
 			reverse_proxy tabularis:8080 {
 				header_up X-Tabularis-User {http.request.header.X-Auth-Request-Email}
+				header_up X-Tabularis-Tenant {http.request.header.X-Auth-Request-Groups}
 				header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:change_me_tabularis_proxy_secret_32chars}
 			}
 		}
 		@eduoss_is_analyst_sub expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^ir_analyst@eduoss\\.local$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-ir-analyst([ ,]|$)")`
 		handle @eduoss_is_analyst_sub {
 			reverse_proxy tabularis-analyst:8080 {
-				header_up X-Tabularis-User ir_analyst@eduoss.local
+				header_up X-Tabularis-User {http.request.header.X-Auth-Request-Email}
+				header_up X-Tabularis-Tenant {http.request.header.X-Auth-Request-Groups}
 				header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:change_me_tabularis_proxy_secret_32chars}
 			}
 		}

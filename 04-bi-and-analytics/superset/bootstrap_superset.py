@@ -1464,8 +1464,32 @@ def main() -> None:
 
 
 def is_production_env() -> bool:
-    """Return True when EDUOSS_ENV=production (skips local demo accounts and synthetic sandboxes)."""
-    return os.getenv("EDUOSS_ENV", "dev").strip().lower() == "production"
+    """Return True when EDUOSS_ENV=production or EDUOSS_SECURITY_PROFILE=standup (skips local demo accounts)."""
+    env_mode = os.getenv("EDUOSS_ENV", "dev").strip().lower()
+    sec_profile = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if env_mode == "production" else "demo").strip().lower()
+    return env_mode == "production" or sec_profile == "standup"
+
+
+def filter_dean_role_permissions(
+    all_perms: list[dict[str, object]],
+    gamma_perm_ids: list[int],
+    dean_allowed_ids: set[str],
+) -> list[int]:
+    """Build Dean_ENG permissions from Gamma + allowed datasources while stripping CSV export rights."""
+    disallowed_perm_names = {"can_csv", "can_export_csv"}
+    csv_perm_ids = {
+        int(p["id"])
+        for p in all_perms
+        if (p.get("permission") or {}).get("name") in disallowed_perm_names
+    }
+    dean_ds_perm_ids = [
+        int(p["id"])
+        for p in all_perms
+        if (p.get("permission") or {}).get("name") == "datasource_access"
+        and any(f"(id:{ds_id})" in str((p.get("view_menu") or {}).get("name", "")) for ds_id in dean_allowed_ids)
+    ]
+    base_gamma = [pid for pid in gamma_perm_ids if pid not in csv_perm_ids]
+    return sorted(set(base_gamma + dean_ds_perm_ids))
 
 
 def ensure_rls_personas(
@@ -1504,20 +1528,26 @@ def ensure_rls_personas(
         str(datasets["mart_ipeds_retention"]),
         str(datasets["mart_course_bottlenecks"]),
     }
-    dean_ds_perm_ids = [
-        int(p["id"])
-        for p in all_perms
-        if (p.get("permission") or {}).get("name") == "datasource_access"
-        and any(f"(id:{ds_id})" in str((p.get("view_menu") or {}).get("name", "")) for ds_id in dean_allowed_ids)
-    ]
 
     alpha_perms = _role_perm_ids(roles_by_name["Alpha"]) if "Alpha" in roles_by_name else []
     gamma_perms = _role_perm_ids(roles_by_name["Gamma"]) if "Gamma" in roles_by_name else []
+    csv_perm_ids = {
+        int(p["id"])
+        for p in all_perms
+        if (p.get("permission") or {}).get("name") in {"can_csv", "can_export_csv"}
+    }
+    if "Gamma" in roles_by_name and csv_perm_ids and any(pid in csv_perm_ids for pid in gamma_perms):
+        gamma_no_csv = [pid for pid in gamma_perms if pid not in csv_perm_ids]
+        client.session.post(
+            f"{client.base_url}/api/v1/security/roles/{roles_by_name['Gamma']}/permissions",
+            json={"permission_view_menu_ids": gamma_no_csv},
+            timeout=15,
+        ).raise_for_status()
 
     role_specs = {
         "EduOSS_Provost": alpha_perms,
         "EduOSS_IR_Analyst": alpha_perms,
-        "EduOSS_Dean_ENG": sorted(set(gamma_perms + dean_ds_perm_ids)),
+        "EduOSS_Dean_ENG": filter_dean_role_permissions(all_perms, gamma_perms, dean_allowed_ids),
     }
     for r_name, perm_ids in role_specs.items():
         if r_name not in roles_by_name:

@@ -677,6 +677,85 @@ def check_backup_readiness(
     ]
 
 
+def check_oidc_and_mfa(
+    env_map: dict[str, str],
+    http_getter: Callable[[str, bool], int | None] | None = None,
+) -> list[CheckResult]:
+    """Verify OIDC discovery reachability, MFA claim posture, and Redis session store readiness."""
+    results: list[CheckResult] = []
+    getter = http_getter or _default_http_get
+    eduoss_env = (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev"
+    sec_profile = (env_map.get("EDUOSS_SECURITY_PROFILE") or ("standup" if eduoss_env == "production" else "demo")).strip().lower()
+    mfa_req = (env_map.get("EDUOSS_REQUIRE_MFA") or ("true" if sec_profile == "standup" else "false")).strip().lower() in {"1", "true", "yes"}
+    issuer = (env_map.get("OIDC_ISSUER_URL") or "").strip().rstrip("/")
+    allowed_domains = (env_map.get("OIDC_ALLOWED_DOMAINS") or "*").strip()
+    tls_mode = (env_map.get("EDUOSS_TLS_MODE") or "internal").strip().lower()
+
+    if sec_profile == "standup" and not mfa_req:
+        results.append(
+            CheckResult(
+                "identity_sso",
+                "mfa_posture",
+                STATUS_FAIL,
+                "EDUOSS_SECURITY_PROFILE=standup has EDUOSS_REQUIRE_MFA disabled",
+                "Set EDUOSS_REQUIRE_MFA=true and configure OAUTH2_PROXY_ACR_VALUES.",
+            )
+        )
+    elif sec_profile == "standup" and allowed_domains == "*":
+        results.append(
+            CheckResult(
+                "identity_sso",
+                "mfa_posture",
+                STATUS_WARN,
+                "Standup MFA enabled, but OIDC_ALLOWED_DOMAINS='*' permits any IdP domain",
+                "Restrict OIDC_ALLOWED_DOMAINS to your institutional domain (e.g. university.edu).",
+            )
+        )
+    else:
+        results.append(
+            CheckResult(
+                "identity_sso",
+                "mfa_posture",
+                STATUS_PASS,
+                f"security_profile={sec_profile}, mfa_required={mfa_req}, allowed_domains={allowed_domains}",
+            )
+        )
+
+    if issuer:
+        disc_url = f"{issuer}/.well-known/openid-configuration"
+        code = getter(disc_url, tls_mode != "internal")
+        if code == 200:
+            results.append(CheckResult("identity_sso", "oidc_discovery", STATUS_PASS, f"OIDC discovery reachable at {disc_url}"))
+        else:
+            st = STATUS_FAIL if sec_profile == "standup" else STATUS_WARN
+            results.append(
+                CheckResult(
+                    "identity_sso",
+                    "oidc_discovery",
+                    st,
+                    f"OIDC discovery unreachable at {disc_url} (HTTP {code})",
+                    "Ensure IdP / Dex is running and Caddy TLS is reachable.",
+                )
+            )
+    else:
+        st = STATUS_FAIL if sec_profile == "standup" else STATUS_PASS
+        detail = (
+            "OIDC_ISSUER_URL is empty"
+            if sec_profile == "standup"
+            else "Local dev mode without external OIDC_ISSUER_URL"
+        )
+        results.append(
+            CheckResult(
+                "identity_sso",
+                "oidc_discovery",
+                st,
+                detail,
+                "Configure OIDC_ISSUER_URL in .env or eduoss.provision.json." if st == STATUS_FAIL else "",
+            )
+        )
+    return results
+
+
 def run_doctor(
     repo_root: Path = REPO_ROOT,
     env_override: dict[str, str] | None = None,
@@ -690,6 +769,7 @@ def run_doctor(
     env_map = _load_merged_env(repo_root, env_override)
     checks = [
         *check_host_and_env(repo_root, env_map, cmd_runner=cmd_runner),
+        *check_oidc_and_mfa(env_map, http_getter=http_getter),
         *check_data_and_ferpa(repo_root, env_map, pg_inspector=pg_inspector, bronze_validator=bronze_validator),
         *check_ingress_and_services(repo_root, env_map, http_getter=http_getter),
         *check_backup_readiness(env_map, backup_inspector=backup_inspector),

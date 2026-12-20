@@ -50,6 +50,9 @@ def build_demo_env(env_map: dict[str, str], extra_profiles: tuple[str, ...] = ()
 
     defaults = {
         "EDUOSS_ENV": "demo",
+        "EDUOSS_SECURITY_PROFILE": (merged.get("EDUOSS_SECURITY_PROFILE") or "demo").strip() or "demo",
+        "EDUOSS_REQUIRE_MFA": (merged.get("EDUOSS_REQUIRE_MFA") or "false").strip() or "false",
+        "TABULARIS_ANALYST_ALLOW_HIGH_RISK": (merged.get("TABULARIS_ANALYST_ALLOW_HIGH_RISK") or "true").strip() or "true",
         "COMPOSE_PROFILES": ",".join(profiles),
         "SOURCE_MODE": "synthetic",
         "SOURCE_ERP": "",

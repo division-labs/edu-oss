@@ -74,6 +74,21 @@ LEDGER_LOCK = threading.Lock()
 ALLOWED_ROLES = {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"}
 DEFAULT_ROLE = os.getenv("IR_AI_ROLE", "provost_user")
 EDUOSS_ENV = os.getenv("EDUOSS_ENV", "dev").strip().lower() or "dev"
+EDUOSS_SECURITY_PROFILE = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if EDUOSS_ENV == "production" else "demo").strip().lower()
+EDUOSS_REQUIRE_MFA = os.getenv("EDUOSS_REQUIRE_MFA", "true" if (EDUOSS_ENV == "production" or EDUOSS_SECURITY_PROFILE == "standup") else "false").strip().lower() in {"1", "true", "yes"}
+DEFAULT_MFA_AMR_VALUES = frozenset({"mfa", "otp", "totp", "hwk", "swk", "webauthn", "fido", "sms", "kba"})
+DEFAULT_MFA_ACR_VALUES = frozenset(
+    {
+        "urn:mace:incommon:iap:silver",
+        "urn:mace:incommon:iap:bronze",
+        "urn:oasis:names:tc:SAML:2.0:ac:classes:TimeSyncToken",
+        "phr",
+        "phrh",
+        "2",
+        "loa2",
+        "mfa",
+    }
+)
 AI_QUEUE_MAX = max(1, int(os.getenv("EDUOSS_AI_QUEUE_MAX", "25")))
 AI_MAX_WORKERS = max(1, int(os.getenv("EDUOSS_AI_MAX_WORKERS", "1")))
 AI_JOB_TTL_SECONDS = max(1, int(os.getenv("EDUOSS_AI_JOB_TTL_SECONDS", "900")))
@@ -1246,6 +1261,8 @@ def render_portal_html(
 ) -> str:
     r"""Render the lightweight EduOSS Platform Landing Portal (`/` behind Caddy)."""
     active_env = (eduoss_env or os.getenv("EDUOSS_ENV", EDUOSS_ENV)).strip().lower() or "dev"
+    sec_prof = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if active_env == "production" else EDUOSS_SECURITY_PROFILE).strip().lower()
+    use_demo_sso = active_env in {"demo", "dev"} and sec_prof != "standup"
     raw_domain = (domain or os.getenv("EDUOSS_DOMAIN", "localhost")).strip() or "localhost"
     base_domain = raw_domain if re.fullmatch(r"[A-Za-z0-9.-]{1,253}", raw_domain) else "localhost"
 
@@ -1277,13 +1294,13 @@ def render_portal_html(
             "4-Tier SLAs, edu-oss Hub & Kanban triage"
             if role in {"admin", "ir_analyst_user"}
             else "IR data request intake & Knowledge Base",
-            svc_href("/sso/frappe" if active_env in {"demo", "dev"} else "/helpdesk", "helpdesk"),
+            svc_href("/sso/frappe" if use_demo_sso else "/helpdesk", "helpdesk"),
             "ITSM · PM" if role in {"admin", "ir_analyst_user"} else "ITSM · Intake",
             "helpdesk",
             {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"},
             None,
         ),
-        ("OpenMetadata", "Catalog, Business Glossary, lineage & FERPA tags", svc_href("/sso/openmetadata" if active_env in {"demo", "dev"} else "/governance/", "governance"), "Governance", "gov", {"admin", "provost_user", "ir_analyst_user"}, None),
+        ("OpenMetadata", "Catalog, Business Glossary, lineage & FERPA tags", svc_href("/sso/openmetadata" if use_demo_sso else "/governance/", "governance"), "Governance", "gov", {"admin", "provost_user", "ir_analyst_user"}, None),
         ("Data Cookbook", "Live-editable SQL recipes, catalog & SOPs", svc_href("/cookbook/", "cookbook"), "Docs · SOPs", "docs", {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"}, None),
         ("Dagster OSS", "Medallion ELT pipelines & calendar sensors", svc_href("/dagster/", "dagster"), "ELT · Ops", "elt", {"admin", "ir_analyst_user"}, None),
     ]
@@ -2294,6 +2311,78 @@ def render_portal_html(
 """
 
 
+def _decode_jwt_claims_unverified(token: str) -> dict[str, object]:
+    r"""Extract payload claims from an edge-verified Bearer JWT without accepting unverified client headers."""
+    import base64
+
+    parts = token.split(".")
+    if len(parts) < 2:
+        return {}
+    b64 = parts[1].replace("-", "+").replace("_", "/")
+    pad = "=" * ((4 - len(b64) % 4) % 4)
+    try:
+        raw = base64.b64decode(b64 + pad)
+        parsed = json.loads(raw.decode("utf-8"))
+        return dict(parsed) if isinstance(parsed, dict) else {}
+    except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
+        return {}
+
+
+def verify_mfa_claims(
+    headers: object,
+    *,
+    require_mfa: bool | None = None,
+    allowed_acr: set[str] | frozenset[str] | None = None,
+    allowed_amr: set[str] | frozenset[str] | None = None,
+) -> tuple[bool, str]:
+    r"""Enforce explicit `acr`/`amr` MFA claim checks on verified proxy headers/JWTs when MFA is required."""
+    env_mode = os.getenv("EDUOSS_ENV", EDUOSS_ENV).strip().lower() or "dev"
+    sec_prof = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if env_mode == "production" else EDUOSS_SECURITY_PROFILE).strip().lower()
+    if require_mfa is None:
+        raw_req = os.getenv("EDUOSS_REQUIRE_MFA", "").strip().lower()
+        enforced = raw_req in {"1", "true", "yes"} if raw_req else (env_mode == "production" or sec_prof == "standup")
+    else:
+        enforced = require_mfa
+    if not enforced:
+        return True, "mfa_not_required"
+
+    valid_acr = {x.strip().lower() for x in (allowed_acr or DEFAULT_MFA_ACR_VALUES) if x.strip()}
+    extra_acr = os.getenv("OAUTH2_PROXY_ACR_VALUES", "").strip()
+    if extra_acr:
+        valid_acr.update(x.strip().lower() for x in re.split(r"[\s,]+", extra_acr) if x.strip())
+    valid_amr = {x.strip().lower() for x in (allowed_amr or DEFAULT_MFA_AMR_VALUES) if x.strip()}
+
+    get_hdr = getattr(headers, "get", None)
+    if not callable(get_hdr):
+        return False, "missing_headers"
+
+    claims: dict[str, object] = {}
+    auth_hdr = str(get_hdr("Authorization", "") or "").strip()
+    if auth_hdr.lower().startswith("bearer "):
+        claims = _decode_jwt_claims_unverified(auth_hdr[7:].strip())
+
+    acr_candidates: list[str] = []
+    hdr_acr = str(get_hdr("X-Auth-Request-Acr", "") or "").strip()
+    if hdr_acr:
+        acr_candidates.extend(x.strip().lower() for x in re.split(r"[\s,]+", hdr_acr) if x.strip())
+    if isinstance(claims.get("acr"), str):
+        acr_candidates.append(str(claims["acr"]).strip().lower())
+
+    amr_candidates: list[str] = []
+    hdr_amr = str(get_hdr("X-Auth-Request-Amr", "") or "").strip()
+    if hdr_amr:
+        amr_candidates.extend(x.strip().lower() for x in re.split(r"[\s,]+", hdr_amr) if x.strip())
+    raw_amr = claims.get("amr")
+    if isinstance(raw_amr, list):
+        amr_candidates.extend(str(x).strip().lower() for x in raw_amr if str(x).strip())
+    elif isinstance(raw_amr, str):
+        amr_candidates.extend(x.strip().lower() for x in re.split(r"[\s,]+", raw_amr) if x.strip())
+
+    if any(c in valid_acr for c in acr_candidates) or any(m in valid_amr for m in amr_candidates):
+        return True, "mfa_verified"
+    return False, "Missing required MFA acr/amr claim in OIDC session."
+
+
 class AssistantHandler(BaseHTTPRequestHandler):
     r"""HTTP handler for the interactive Self-Service IR Assistant Chat UI."""
 
@@ -2329,6 +2418,11 @@ class AssistantHandler(BaseHTTPRequestHandler):
             return hdr_role
         return DEFAULT_ROLE
 
+    def _is_standup_mode(self) -> bool:
+        active_env = os.getenv("EDUOSS_ENV", EDUOSS_ENV).strip().lower() or "dev"
+        sec_prof = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if active_env == "production" else EDUOSS_SECURITY_PROFILE).strip().lower()
+        return active_env == "production" or sec_prof == "standup"
+
     def do_GET(self) -> None:
         clean_path = self.path.split("?", 1)[0]
         if clean_path == "/healthz":
@@ -2342,6 +2436,14 @@ class AssistantHandler(BaseHTTPRequestHandler):
             }
             self._send_bytes((json.dumps(health_payload) + "\n").encode("utf-8"), "application/json")
             return
+        mfa_ok, mfa_reason = verify_mfa_claims(self.headers)
+        if not mfa_ok:
+            self._send_bytes(
+                json.dumps({"error": mfa_reason}).encode("utf-8"),
+                "application/json",
+                HTTPStatus.FORBIDDEN,
+            )
+            return
         role = self._resolve_role()
         if clean_path in {"/sso/frappe", "/sso/frappe/"}:
             from urllib.parse import parse_qs, urlparse
@@ -2351,10 +2453,12 @@ class AssistantHandler(BaseHTTPRequestHandler):
             raw_rd = (qs.get("rd") or ["/helpdesk"])[0].replace("\r", "").replace("\n", "")
             safe_match = re.fullmatch(r"/(?:helpdesk|app)(?:/[A-Za-z0-9._~/%-]*)?", raw_rd)
             target_rd = safe_match.group(0) if (safe_match and not raw_rd.startswith("//")) else "/helpdesk"
-            if active_env not in {"demo", "dev"}:
-                self.send_response(HTTPStatus.FOUND)
-                self.send_header("Location", "/login")
-                self.end_headers()
+            if self._is_standup_mode() or active_env not in {"demo", "dev"}:
+                self._send_bytes(
+                    b'{"error":"Demo SSO password bridge is disabled in standup/production; use native OIDC login."}',
+                    "application/json",
+                    HTTPStatus.NOT_FOUND,
+                )
                 return
             fr_creds = {
                 "admin": ("admin@eduoss.local", os.getenv("FRAPPE_PASSWORD", "admin")),
@@ -2385,10 +2489,15 @@ class AssistantHandler(BaseHTTPRequestHandler):
             import base64
 
             active_env = os.getenv("EDUOSS_ENV", EDUOSS_ENV).strip().lower() or "dev"
-            if active_env not in {"demo", "dev"} or role not in {"admin", "ir_analyst_user", "provost_user"}:
-                self.send_response(HTTPStatus.FORBIDDEN if role == "dean_eng_user" else HTTPStatus.FOUND)
-                if role != "dean_eng_user":
-                    self.send_header("Location", "/my-data")
+            if self._is_standup_mode() or active_env not in {"demo", "dev"}:
+                self._send_bytes(
+                    b'{"error":"Demo SSO password bridge is disabled in standup/production; use native OIDC login."}',
+                    "application/json",
+                    HTTPStatus.NOT_FOUND,
+                )
+                return
+            if role not in {"admin", "ir_analyst_user", "provost_user"}:
+                self.send_response(HTTPStatus.FORBIDDEN)
                 self.end_headers()
                 return
             pw_b64 = base64.b64encode(b"admin").decode()
@@ -2488,6 +2597,14 @@ class AssistantHandler(BaseHTTPRequestHandler):
         self._send_bytes(rendered.encode("utf-8"), "text/html; charset=utf-8")
 
     def do_POST(self) -> None:
+        mfa_ok, mfa_reason = verify_mfa_claims(self.headers)
+        if not mfa_ok:
+            self._send_bytes(
+                json.dumps({"error": mfa_reason}).encode("utf-8"),
+                "application/json",
+                HTTPStatus.FORBIDDEN,
+            )
+            return
         length = int(self.headers.get("Content-Length", "0"))
         payload = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
         role = self._resolve_role()

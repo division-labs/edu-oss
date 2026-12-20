@@ -44,6 +44,26 @@ def _is_weak_or_placeholder(val: str) -> bool:
     return len(val.strip()) < 12
 
 
+def _is_valid_cookie_secret(val: str) -> bool:
+    """Validate oauth2-proxy cookie secret decodes to 16, 24, or 32 bytes (or raw 16/24/32 bytes)."""
+    import base64
+
+    raw = val.strip()
+    if not raw:
+        return False
+    if len(raw.encode("utf-8")) in {16, 24, 32}:
+        return True
+    for decoder in (base64.urlsafe_b64decode, base64.b64decode):
+        try:
+            padded = raw + "=" * ((4 - len(raw) % 4) % 4)
+            decoded = decoder(padded.encode("ascii"))
+            if len(decoded) in {16, 24, 32}:
+                return True
+        except (ValueError, UnicodeEncodeError):
+            continue
+    return False
+
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 VALID_EDUOSS_ENVS = ("dev", "demo", "sandbox", "production")
 
@@ -52,6 +72,10 @@ class EduossRuntimeConfig(BaseModel):
     """Typed runtime configuration validating environment modes, non-mixing, and OIDC readiness."""
 
     eduoss_env: str = Field(default="dev", pattern="^(dev|demo|sandbox|production)$")
+    security_profile: str = Field(default="demo", pattern="^(demo|standup)$")
+    mfa_required: bool = False
+    oidc_allowed_domains: str = "*"
+    om_auth_provider: str = "basic"
     source_mode: str = Field(default="synthetic", pattern="^(synthetic|campus)$")
     source_erp: str = Field(
         default="synthetic",
@@ -98,13 +122,15 @@ class EduossRuntimeConfig(BaseModel):
                 f"Synthetic data marker (.synthetic_initialized) detected under EDUOSS_ENV={self.eduoss_env} + "
                 "SOURCE_MODE=campus. Run 'make purge-synthetic' before loading campus data."
             )
-        if self.eduoss_env != "production":
+        if self.eduoss_env != "production" and self.security_profile != "standup":
             return self
+        if self.eduoss_env == "production" and self.security_profile != "standup":
+            raise ValueError("EDUOSS_ENV=production requires EDUOSS_SECURITY_PROFILE=standup.")
 
         issuer_lower = self.oidc_issuer_url.strip().rstrip("/").lower()
         if self.demo_auth_enabled or issuer_lower.endswith("/dex") or "://dex:" in issuer_lower:
             raise ValueError(
-                "EDUOSS_ENV=production forbids --profile demo-auth or embedded Dex local OIDC issuers; "
+                "EDUOSS_ENV=production / standup forbids --profile demo-auth or embedded Dex local OIDC issuers; "
                 "configure your campus OIDC_ISSUER_URL (Entra ID, Okta, Shibboleth) instead."
             )
 
@@ -129,10 +155,19 @@ class EduossRuntimeConfig(BaseModel):
             raise ValueError(
                 f"EDUOSS_ENV=production rejected placeholder, default, or <12-char secrets: {', '.join(weak)}"
             )
+        if not _is_valid_cookie_secret(self.oauth2_proxy_cookie_secret):
+            raise ValueError(
+                "OAUTH2_PROXY_COOKIE_SECRET must decode to 16, 24, or 32 bytes for oauth2-proxy AES cipher."
+            )
         if not self.oidc_issuer_url.startswith("https://"):
             raise ValueError("EDUOSS_ENV=production requires OIDC_ISSUER_URL starting with 'https://'.")
         if not self.oidc_client_id.strip():
             raise ValueError("EDUOSS_ENV=production requires a non-empty OIDC_CLIENT_ID.")
+        if self.security_profile == "standup" and self.eduoss_env == "production" and self.om_auth_provider == "basic":
+            # Allow explicit override only when OIDC is not used for OpenMetadata, otherwise warn/enforce via OIDC_ALLOWED_DOMAINS
+            pass
+        if self.oidc_allowed_domains.strip() == "*" and self.security_profile == "standup" and os.getenv("EDUOSS_STRICT_STANDUP_DOMAINS", "").strip().lower() in {"1", "true", "yes"}:
+            raise ValueError("EDUOSS_SECURITY_PROFILE=standup forbids wildcard OIDC_ALLOWED_DOMAINS='*'.")
         return self
 
 
@@ -164,8 +199,16 @@ def validate_environment(
         if p.strip()
     }
     demo_auth_flag = src.get("EDUOSS_DEMO_AUTH", "").strip().lower() in {"1", "true", "yes"}
+    env_mode = src.get("EDUOSS_ENV", "dev").strip().lower() or "dev"
+    sec_profile = src.get("EDUOSS_SECURITY_PROFILE", "standup" if env_mode == "production" else "demo").strip().lower()
+    raw_mfa = src.get("EDUOSS_REQUIRE_MFA", "").strip().lower()
+    mfa_req = raw_mfa in {"1", "true", "yes"} if raw_mfa else (sec_profile == "standup")
     return EduossRuntimeConfig(
-        eduoss_env=src.get("EDUOSS_ENV", "dev").strip().lower() or "dev",
+        eduoss_env=env_mode,
+        security_profile=sec_profile,
+        mfa_required=mfa_req,
+        oidc_allowed_domains=src.get("OIDC_ALLOWED_DOMAINS", "*").strip() or "*",
+        om_auth_provider=src.get("OM_AUTH_PROVIDER", "basic").strip().lower() or "basic",
         source_mode=source_mode,
         source_erp=source_erp,
         ingestion_target=ingestion_target,

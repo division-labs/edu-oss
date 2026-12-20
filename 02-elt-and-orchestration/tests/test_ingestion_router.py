@@ -438,7 +438,7 @@ def test_eduoss_env_modes_and_synthetic_campus_non_mixing(tmp_path: Path) -> Non
         "OIDC_ISSUER_URL": "https://sso.university.edu/realms/eduoss",
         "OIDC_CLIENT_ID": "eduoss-portal",
         "OIDC_CLIENT_SECRET": "Prod_Oidc_Secret_9988",
-        "OAUTH2_PROXY_COOKIE_SECRET": "UHJvZF9Db29raWVfU2VjcmV0XzMyX0J5dGVzIQ==",
+        "OAUTH2_PROXY_COOKIE_SECRET": "UHJvZF9Db29raWVfU2VjcmV0XzMyX0J5dGVzXzEyMzQ=",
     }
     assert validate_fn(prod_base, data_dir=data_dir).eduoss_env == "production"
 

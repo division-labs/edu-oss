@@ -11,7 +11,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-ProfileName = Literal["demo-auth", "admin", "ide", "ml", "gpu", "decider"]
+ProfileName = Literal["demo-auth", "idp-mfa", "admin", "ide", "ml", "gpu", "decider"]
+SecurityProfile = Literal["demo", "standup"]
 SystemRole = Literal["sis_erp", "lms", "crm", "aid", "clearinghouse", "finance_gl", "advancement"]
 AuthMode = Literal["none", "env_secret", "docker_secret_file", "oauth2_client_credentials", "sftp_key"]
 _SECRET_REF_RE = re.compile(r"^[A-Z][A-Z0-9_]{2,}$|^/run/secrets/[A-Za-z0-9._-]+$")
@@ -89,13 +90,19 @@ class SystemConnectorSpec(BaseModel):
 
 
 class IdentityConfig(BaseModel):
-    """OIDC / SSO identity provider and RBAC group mapping configuration."""
+    """OIDC / SSO identity provider, MFA enforcement, session store, and RBAC group mapping."""
 
     issuer_url: str = ""
     client_id: str = "eduoss-portal"
     client_secret_ref: str = "OIDC_CLIENT_SECRET"
     cookie_secret_ref: str = "OAUTH2_PROXY_COOKIE_SECRET"
     group_claim: str = "groups"
+    mfa_required: bool = False
+    acr_values: str = ""
+    allowed_email_domains: list[str] = Field(default_factory=lambda: ["*"])
+    session_expire_hours: int = Field(default=8, ge=1, le=72)
+    cookie_refresh_minutes: int = Field(default=15, ge=1, le=120)
+    backend_logout_url: str = ""
     role_mappings: dict[Literal["admin", "ir_analyst", "provost", "dean_eng"], list[str]] = Field(
         default_factory=lambda: {
             "admin": ["eduoss-admin"],
@@ -164,6 +171,7 @@ class EduossProvisionConfig(BaseModel):
     schema_ref: str | None = Field(default=None, alias="$schema")
     schema_version: Literal["1.0"] = "1.0"
     mode: Literal["dev", "demo", "sandbox", "production"] = "demo"
+    security_profile: SecurityProfile | None = None
     source_mode: Literal["synthetic", "campus"] = "synthetic"
     calendar_system: Literal["SEMESTER", "QUARTER", "TRIMESTER"] = "SEMESTER"
     fiscal_year_start_month: int = Field(default=7, ge=1, le=12)
@@ -183,8 +191,13 @@ class EduossProvisionConfig(BaseModel):
 
     @model_validator(mode="after")
     def _validate_topology(self) -> EduossProvisionConfig:
-        if self.mode == "production" and "demo-auth" in self.runtime.profiles:
-            raise ValueError("mode='production' forbids 'demo-auth' in runtime.profiles.")
+        effective_sec = self.security_profile or ("standup" if self.mode == "production" else "demo")
+        if self.mode == "production" and effective_sec != "standup":
+            raise ValueError("mode='production' requires security_profile='standup'.")
+        if (self.mode == "production" or effective_sec == "standup") and "demo-auth" in self.runtime.profiles:
+            raise ValueError("mode='production' / security_profile='standup' forbids 'demo-auth' in runtime.profiles.")
+        if effective_sec == "standup" and "*" in [d.strip() for d in self.identity.allowed_email_domains]:
+            raise ValueError("security_profile='standup' forbids wildcard '*' in identity.allowed_email_domains.")
         codes = [c.campus_code for c in self.campuses]
         if len(codes) != len(set(codes)):
             raise ValueError("campuses[].campus_code values must be unique.")
@@ -242,8 +255,12 @@ def provision_to_env_overrides(
                 if bw and bw not in all_blackouts:
                     all_blackouts.append(bw)
 
+    effective_sec = cfg.security_profile or ("standup" if cfg.mode == "production" else "demo")
+    mfa_req = cfg.identity.mfa_required or (effective_sec == "standup")
     env_map: dict[str, str] = {
         "EDUOSS_ENV": cfg.mode,
+        "EDUOSS_SECURITY_PROFILE": effective_sec,
+        "EDUOSS_REQUIRE_MFA": "true" if mfa_req else "false",
         "SOURCE_MODE": cfg.source_mode,
         "SOURCE_ERP": active_sis.vendor.lower() if (cfg.source_mode == "campus" and active_sis) else "",
         "INGESTION_TARGET": active_sis.ingestion_target if active_sis else "lakehouse",
@@ -279,9 +296,24 @@ def provision_to_env_overrides(
         "OM_STRICT_SYNC": "true" if cfg.observability.openmetadata_strict_sync else "false",
     }
     if cfg.identity.issuer_url:
-        env_map["OIDC_ISSUER_URL"] = cfg.identity.issuer_url.rstrip("/")
+        issuer_clean = cfg.identity.issuer_url.rstrip("/")
+        env_map["OIDC_ISSUER_URL"] = issuer_clean
+        env_map["OM_OIDC_DISCOVERY_URI"] = f"{issuer_clean}/.well-known/openid-configuration"
     if cfg.identity.client_id:
         env_map["OIDC_CLIENT_ID"] = cfg.identity.client_id
+    env_map["OIDC_GROUP_CLAIM"] = cfg.identity.group_claim
+    env_map["OIDC_ROLE_MAPPING_JSON"] = json.dumps(cfg.identity.role_mappings)
+    env_map["OIDC_ALLOWED_DOMAINS"] = ",".join(cfg.identity.allowed_email_domains)
+    env_map["OAUTH2_PROXY_COOKIE_REFRESH"] = f"{cfg.identity.cookie_refresh_minutes}m"
+    env_map["OAUTH2_PROXY_COOKIE_EXPIRE"] = f"{cfg.identity.session_expire_hours}h"
+    if cfg.identity.acr_values:
+        env_map["OAUTH2_PROXY_ACR_VALUES"] = cfg.identity.acr_values
+    if cfg.identity.backend_logout_url:
+        env_map["OAUTH2_PROXY_BACKEND_LOGOUT_URL"] = cfg.identity.backend_logout_url
+    if effective_sec == "standup":
+        env_map["OM_AUTH_PROVIDER"] = "customOidc"
+        env_map["OM_AUTH_CLIENT_TYPE"] = "confidential"
+        env_map["TABULARIS_ANALYST_ALLOW_HIGH_RISK"] = "false"
     if cfg.network.custom_ca_bundle_path:
         env_map["REQUESTS_CA_BUNDLE"] = cfg.network.custom_ca_bundle_path
     if cfg.network.http_proxy:

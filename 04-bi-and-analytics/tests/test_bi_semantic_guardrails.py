@@ -392,7 +392,7 @@ def test_validate_env_allows_dev_and_blocks_prod_placeholders(tmp_path: Path) ->
             "OIDC_ISSUER_URL": "https://sso.university.edu/realms/eduoss",
             "OIDC_CLIENT_ID": "eduoss-portal",
             "OIDC_CLIENT_SECRET": "Prod_Oidc_Secret_9988",
-            "OAUTH2_PROXY_COOKIE_SECRET": "UHJvZF9Db29raWVfU2VjcmV0XzMyX0J5dGVzIQ==",
+            "OAUTH2_PROXY_COOKIE_SECRET": "UHJvZF9Db29raWVfU2VjcmV0XzMyX0J5dGVzXzEyMzQ=",
         }
     )
     assert prod_cfg.eduoss_env == "production"
@@ -422,9 +422,23 @@ def test_superset_config_gates_oidc_on_production(monkeypatch: pytest.MonkeyPatc
     prod_cfg = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/superset_config.py"))
     assert prod_cfg["AUTH_TYPE"] == 4
     assert prod_cfg["OAUTH_PROVIDERS"][0]["remote_app"]["client_id"] == "eduoss-superset"
-    assert "eduoss-dean-eng" in prod_cfg["AUTH_ROLES_MAPPING"]
+    assert prod_cfg["AUTH_ROLES_MAPPING"]["eduoss-dean-eng"] == ["Gamma", "EduOSS_Dean_ENG"]
+    assert prod_cfg["AUTH_ROLES_MAPPING"]["eduoss-provost"] == ["Alpha", "EduOSS_Provost"]
+    assert prod_cfg["AUTH_ROLES_MAPPING"]["eduoss-ir-analyst"] == ["Alpha", "EduOSS_IR_Analyst"]
+    assert "_build_oidc_security_manager" in prod_cfg
     assert prod_cfg["RATELIMIT_STORAGE_URI"] == "redis://superset-redis:6379/2"
     assert "SQLALCHEMY_DATABASE_URI" not in prod_cfg
+
+    # bootstrap_superset strips can_csv / can_export_csv from EduOSS_Dean_ENG
+    bs_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py"))
+    sample_perms = [
+        {"id": 1, "permission": {"name": "can_read"}, "view_menu": {"name": "Dashboard"}},
+        {"id": 2, "permission": {"name": "can_csv"}, "view_menu": {"name": "Superset"}},
+        {"id": 3, "permission": {"name": "can_export_csv"}, "view_menu": {"name": "Superset"}},
+        {"id": 4, "permission": {"name": "datasource_access"}, "view_menu": {"name": "[eduoss_duckdb_bi].[mart_ipeds_retention](id:10)"}},
+    ]
+    dean_perms = bs_mod["filter_dean_role_permissions"](sample_perms, [1, 2, 3], {"10"})
+    assert dean_perms == [1, 4]
 
     monkeypatch.setenv("SUPERSET_SQLALCHEMY_DATABASE_URI", "postgresql+psycopg2://superset:pw@superset-db:5432/superset")
     pg_cfg = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/superset_config.py"))
@@ -531,10 +545,19 @@ def test_frappe_oidc_payload_builder() -> None:
         "https://sso.university.edu/realms/eduoss",
         "eduoss-frappe",
         "Prod_Oidc_Secret_9988",
+        discovered_endpoints={
+            "authorization_endpoint": "https://login.microsoftonline.com/tenant/oauth2/v2.0/authorize",
+            "token_endpoint": "https://login.microsoftonline.com/tenant/oauth2/v2.0/token",
+            "userinfo_endpoint": "https://graph.microsoft.com/oidc/userinfo",
+        },
     )
     assert payload["doctype"] == "Social Login Key"
-    assert payload["authorize_url"] == "https://sso.university.edu/realms/eduoss/protocol/openid-connect/auth"
+    assert payload["authorize_url"] == "https://login.microsoftonline.com/tenant/oauth2/v2.0/authorize"
+    assert payload["access_token_url"] == "https://login.microsoftonline.com/tenant/oauth2/v2.0/token"
+    assert "groups" in str(payload["auth_url_data"])
     assert '"response_type": "code"' in str(payload["auth_url_data"])
+    assert mod["map_oidc_groups_to_frappe_roles"](["eduoss-ir-analyst"]) == ["Agent Manager", "Agent"]
+    assert mod["map_oidc_groups_to_frappe_roles"](["eduoss-provost"]) == ["Customer"]
 
     dex_payload = mod["build_frappe_oidc_payload"](
         "https://localhost/dex",
@@ -1336,7 +1359,7 @@ def test_whodb_web_sql_portal_security_and_caddy_route() -> None:
     assert tab_analyst["build"]["dockerfile"] == "deploy/tabularis.Dockerfile"
     assert not tab_analyst.get("ports")
     assert tab_analyst["environment"]["TABULARIS_AUTH"] == "proxy"
-    assert tab_analyst["environment"]["TABULARIS_ALLOW_HIGH_RISK"] == "true"
+    assert "TABULARIS_ANALYST_ALLOW_HIGH_RISK:-false" in str(tab_analyst["environment"]["TABULARIS_ALLOW_HIGH_RISK"])
     assert "--base-path" in tab_analyst["command"] and "/dba/" in tab_analyst["command"]
     assert "sis-postgres" not in tab_analyst.get("depends_on", {})
 
@@ -1414,7 +1437,7 @@ def test_demo_auth_dex_profile_config_roles_and_production_guard() -> None:
         "OIDC_ISSUER_URL": "https://sso.university.edu/realms/eduoss",
         "OIDC_CLIENT_ID": "eduoss-portal",
         "OIDC_CLIENT_SECRET": "Prod_Oidc_Secret_2026!",
-        "OAUTH2_PROXY_COOKIE_SECRET": "UHJvZF9Db29raWVfU2VjcmV0XzMyX0J5dGVzIQ==",
+        "OAUTH2_PROXY_COOKIE_SECRET": "UHJvZF9Db29raWVfU2VjcmV0XzMyX0J5dGVzXzEyMzQ=",
     }
     assert validate_fn(base_prod).eduoss_env == "production"
 
@@ -1554,11 +1577,14 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
     main_caddy = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
     assert "rewrite * /portal" in main_caddy
     assert "redir * /eduai/ 308" in main_caddy
-    assert "default_sni 127.0.0.1" in main_caddy
+    assert "default_sni {$EDUOSS_DOMAIN:127.0.0.1}" in main_caddy
     assert "handle @superset_routes" in main_caddy
     assert "reverse_proxy tabularis:8080" in main_caddy
     assert "reverse_proxy tabularis-analyst:8080" in main_caddy
-    assert "header_up X-Tabularis-User ir_analyst@eduoss.local" in main_caddy
+    assert "header_up X-Tabularis-User {http.request.header.X-Auth-Request-Email}" in main_caddy
+    assert "header_up X-Tabularis-Tenant {http.request.header.X-Auth-Request-Groups}" in main_caddy
+    assert "header_up X-Tabularis-User ir_analyst@eduoss.local" not in main_caddy
+    assert "*localhost/superset*" not in main_caddy
     assert "@eduoss_dagster_allowed" in main_caddy and "@eduoss_gov_prefix" in main_caddy
 
     # 6. /sso/frappe sanitizes CRLF and external redirect targets before Location header
@@ -1766,7 +1792,7 @@ def test_m040_hardening_secrets_sensor_idempotency_e2e_and_upgrade(
         "OIDC_ISSUER_URL": "https://sso.university.edu/realms/eduoss",
         "OIDC_CLIENT_ID": "eduoss-portal",
         "OIDC_CLIENT_SECRET": "Prod_Oidc_Secret_2026!",
-        "OAUTH2_PROXY_COOKIE_SECRET": "UHJvZF9Db29raWVfU2VjcmV0XzMyX0J5dGVzIQ==",
+        "OAUTH2_PROXY_COOKIE_SECRET": "UHJvZF9Db29raWVfU2VjcmV0XzMyX0J5dGVzXzEyMzQ=",
     }
     assert validate_fn(valid_prod).eduoss_env == "production"
     for key in ("SUPERSET_DB_PASSWORD", "TABULARIS_WEB_PROXY_SECRET", "TABULARIS_SECRET_KEY", "BACKUP_GPG_PASSPHRASE"):
@@ -2197,3 +2223,134 @@ def test_eduai_non_keyword_natural_language_paraphrases_reach_layer2(monkeypatch
         monkeypatch.setattr(mod["requests"], "post", _fake_l2)
         with pytest.raises(ValueError, match=target_flag):
             mod["evaluate_prompt_decider"](prompt, "provost_user", use_ollama=True)
+
+
+def test_m051_01_oidc_mfa_session_revocation_and_break_glass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    r"""Verify #139 OIDC SSO, MFA acr/amr enforcement, Redis session store, OpenMetadata authorizer & break-glass."""
+    import base64
+    import runpy
+
+    import yaml
+    from pydantic import ValidationError
+
+    # 1. oauth2-proxy v7.15.6 digest + Redis session store + MFA acr_values + optional keycloak idp-mfa profile
+    compose = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
+    o2p = compose["services"]["oauth2-proxy"]
+    assert "v7.15.6@sha256:" in o2p["image"]
+    assert o2p["environment"]["OAUTH2_PROXY_SESSION_STORE_TYPE"].endswith("redis}")
+    assert "superset-redis:6379/3" in o2p["environment"]["OAUTH2_PROXY_REDIS_CONNECTION_URL"]
+    assert "OAUTH2_PROXY_ACR_VALUES" in o2p["environment"]
+    assert "OAUTH2_PROXY_BACKEND_LOGOUT_URL" in o2p["environment"]
+    assert "keycloak" in compose["services"] and compose["services"]["keycloak"]["profiles"] == ["idp-mfa"]
+    assert (REPO_ROOT / "deploy/keycloak/eduoss-realm.json").is_file()
+
+    # 2. OpenMetadata 1.5.10 full DefaultAuthorizer + JwtFilter + OIDC discovery env vars & bot token login
+    om_env = compose["services"]["openmetadata-server"]["environment"]
+    assert "DefaultAuthorizer" in om_env["AUTHORIZER_CLASS_NAME"]
+    assert "JwtFilter" in om_env["AUTHORIZER_REQUEST_FILTER"]
+    assert "OIDC_DISCOVERY_URI" in om_env
+    assert "AUTHORIZER_PRINCIPAL_DOMAIN" in om_env
+    om_mod = runpy.run_path(str(REPO_ROOT / "03-data-governance/scripts/load_openmetadata_governance.py"))
+    tok_file = tmp_path / "om_bot_jwt"
+    tok_file.write_text("bot-jwt-token-abc\n", encoding="utf-8")
+    monkeypatch.setenv("OM_BOT_JWT_TOKEN_FILE", str(tok_file))
+    assert om_mod["_resolve_om_bot_token"]() == "bot-jwt-token-abc"
+    assert om_mod["om_login"]()["Authorization"] == "Bearer bot-jwt-token-abc"
+    monkeypatch.delenv("OM_BOT_JWT_TOKEN_FILE", raising=False)
+    monkeypatch.setenv("OM_AUTH_PROVIDER", "customOidc")
+    with pytest.raises(RuntimeError, match="OM_BOT_JWT_TOKEN"):
+        om_mod["om_login"]()
+
+    # 3. EduAI verify_mfa_claims fails closed in standup without acr/amr & passes with verified JWT amr=["mfa"]
+    web_app = _load_web_app()
+    ok_demo, _ = web_app.verify_mfa_claims(_http_headers({}), require_mfa=False)
+    assert ok_demo is True
+    ok_missing, _ = web_app.verify_mfa_claims(_http_headers({}), require_mfa=True)
+    assert ok_missing is False
+    hdr_b64 = base64.urlsafe_b64encode(b'{"alg":"RS256"}').decode().rstrip("=")
+    pay_b64 = base64.urlsafe_b64encode(b'{"sub":"u1","amr":["pwd","mfa"]}').decode().rstrip("=")
+    ok_jwt, _ = web_app.verify_mfa_claims(
+        _http_headers({"Authorization": f"Bearer {hdr_b64}.{pay_b64}.sig"}),
+        require_mfa=True,
+    )
+    assert ok_jwt is True
+
+    # Standup disables /sso/frappe & /sso/openmetadata password bridges with 404
+    monkeypatch.setenv("EDUOSS_ENV", "demo")
+    monkeypatch.setenv("EDUOSS_SECURITY_PROFILE", "standup")
+    monkeypatch.setenv("EDUOSS_REQUIRE_MFA", "true")
+    captured_sso: list[int] = []
+
+    class _StandupSsoReq(web_app.AssistantHandler):
+        def __init__(self, path: str) -> None:
+            self.path = path
+            self.headers = _http_headers(
+                {
+                    "X-Auth-Request-Email": "admin@eduoss.local",
+                    "Authorization": f"Bearer {hdr_b64}.{pay_b64}.sig",
+                }
+            )
+
+        def _send_bytes(self, _data: bytes, _ctype: str, status: int = 200, **_kw: object) -> None:
+            captured_sso.append(int(status))
+
+    _StandupSsoReq("/sso/frappe").do_GET()
+    _StandupSsoReq("/sso/openmetadata").do_GET()
+    assert captured_sso == [404, 404]
+
+    # 4. validate_env.py & provision_schema.py enforce cookie-secret byte length and standup constraints
+    val_mod = runpy.run_path(str(REPO_ROOT / "scripts/validate_env.py"))
+    bad_cookie_env = {
+        "EDUOSS_ENV": "production",
+        "SIS_POSTGRES_PASSWORD": "Prod_Pg_Strong_Pass_2026!",
+        "MINIO_ROOT_PASSWORD": "Prod_Minio_Strong_2026!",
+        "SUPERSET_SECRET_KEY": "Prod_Superset_Key_2026!",
+        "SUPERSET_PASSWORD": "Prod_Superset_Adm_2026!",
+        "SUPERSET_DB_PASSWORD": "Prod_Superset_Db_2026!",
+        "FRAPPE_PASSWORD": "Prod_Frappe_Adm_2026!",
+        "OM_DB_PASSWORD": "Prod_OM_Mysql_Pw_2026!",
+        "TABULARIS_WEB_PROXY_SECRET": "Prod_Tabularis_Proxy_Secret_2026!",
+        "TABULARIS_SECRET_KEY": "Prod_Tabularis_Key_2026!",
+        "BACKUP_GPG_PASSPHRASE": "Prod_Backup_Gpg_Pass_2026!",
+        "OIDC_ISSUER_URL": "https://sso.university.edu/realms/eduoss",
+        "OIDC_CLIENT_ID": "eduoss-portal",
+        "OIDC_CLIENT_SECRET": "Prod_Oidc_Secret_2026!",
+        "OAUTH2_PROXY_COOKIE_SECRET": "not_16_24_32_bytes_secret",
+    }
+    with pytest.raises(ValidationError, match="OAUTH2_PROXY_COOKIE_SECRET"):
+        val_mod["validate_environment"](bad_cookie_env)
+
+    prov_mod = runpy.run_path(str(REPO_ROOT / "scripts/provision_schema.py"))
+    with pytest.raises(ValidationError, match="allowed_email_domains"):
+        prov_mod["EduossProvisionConfig"](
+            mode="sandbox",
+            security_profile="standup",
+            runtime={"profiles": ["admin", "ide"]},
+        )
+
+    # 5. doctor.py check_oidc_and_mfa & break_glass.py audited emergency session
+    doc_mod = runpy.run_path(str(REPO_ROOT / "scripts/doctor.py"))
+    mfa_checks = doc_mod["check_oidc_and_mfa"](
+        {
+            "EDUOSS_ENV": "production",
+            "EDUOSS_SECURITY_PROFILE": "standup",
+            "EDUOSS_REQUIRE_MFA": "true",
+            "OIDC_ISSUER_URL": "https://sso.university.edu/realms/eduoss",
+            "OIDC_ALLOWED_DOMAINS": "university.edu",
+        },
+        http_getter=lambda _url, _v: 200,
+    )
+    assert all(c.status == "PASS" for c in mfa_checks)
+
+    bg_mod = runpy.run_path(str(REPO_ROOT / "scripts/break_glass.py"))
+    bg_audit = tmp_path / "break_glass.jsonl"
+    bg_tok = tmp_path / "bg_tok.json"
+    bg_res = bg_mod["issue_break_glass_session"](
+        reason="Campus Entra ID outage recovery",
+        ttl_minutes=15,
+        audit_path=bg_audit,
+        token_out_path=bg_tok,
+    )
+    assert bg_res["token_sha256"] and bg_audit.is_file() and bg_tok.is_file()

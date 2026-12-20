@@ -1,0 +1,87 @@
+{
+  "realm": "eduoss",
+  "enabled": true,
+  "displayName": "EduOSS Local MFA IdP",
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "requiredActions": [
+    {
+      "alias": "CONFIGURE_TOTP",
+      "name": "Configure OTP",
+      "providerId": "CONFIGURE_TOTP",
+      "enabled": true,
+      "defaultAction": true,
+      "priority": 10
+    }
+  ],
+  "groups": [
+    { "name": "eduoss-admin" },
+    { "name": "eduoss-ir-analyst" },
+    { "name": "eduoss-provost" },
+    { "name": "eduoss-dean-eng" }
+  ],
+  "clients": [
+    {
+      "clientId": "eduoss-portal",
+      "name": "EduOSS Portal (oauth2-proxy)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "https://localhost/oauth2/callback",
+        "https://127.0.0.1/oauth2/callback",
+        "https://localhost/api/method/frappe.integrations.oauth2_logins.custom/eduoss_oidc",
+        "https://localhost/governance/callback"
+      ],
+      "webOrigins": ["+"],
+      "defaultClientScopes": ["openid", "email", "profile", "roles"],
+      "protocolMappers": [
+        {
+          "name": "groups-claim",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "full.path": "false",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "claim.name": "groups"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "eduoss-superset",
+      "name": "EduOSS Apache Superset",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "https://localhost/superset/oauth-authorized/eduoss_oidc",
+        "https://127.0.0.1/superset/oauth-authorized/eduoss_oidc"
+      ],
+      "webOrigins": ["+"],
+      "defaultClientScopes": ["openid", "email", "profile", "roles"],
+      "protocolMappers": [
+        {
+          "name": "groups-claim",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "full.path": "false",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "claim.name": "groups"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -172,16 +172,51 @@ def enrich_column(
     return col_obj
 
 
+def _resolve_om_bot_token() -> str:
+    """Resolve OpenMetadata ingestion bot JWT from OM_BOT_JWT_TOKEN_FILE or OM_BOT_JWT_TOKEN."""
+    tok_file = os.getenv("OM_BOT_JWT_TOKEN_FILE", "").strip()
+    if tok_file and Path(tok_file).is_file():
+        return Path(tok_file).read_text(encoding="utf-8").strip()
+    return os.getenv("OM_BOT_JWT_TOKEN", "").strip()
+
+
 def om_login() -> dict[str, str]:
-    pw_b64 = base64.b64encode(b"admin").decode()
+    """Authenticate via OIDC/ingestion bot JWT when configured, falling back to basic auth in demo/dev."""
+    bot_token = _resolve_om_bot_token()
+    if bot_token:
+        return {"Authorization": f"Bearer {bot_token}", "Content-Type": "application/json"}
+    auth_provider = os.getenv("OM_AUTH_PROVIDER", "basic").strip().lower()
+    if auth_provider != "basic":
+        raise RuntimeError(
+            "OM_AUTH_PROVIDER != 'basic' requires OM_BOT_JWT_TOKEN (or OM_BOT_JWT_TOKEN_FILE) for automated sync."
+        )
+    pw_b64 = base64.b64encode(os.getenv("OM_ADMIN_PASSWORD", "admin").encode("utf-8")).decode()
     resp = requests.post(
         f"{OM_BASE}/users/login",
-        json={"email": "admin@open-metadata.org", "password": pw_b64},
+        json={"email": os.getenv("OM_ADMIN_EMAIL", "admin@open-metadata.org"), "password": pw_b64},
         timeout=15,
     )
     resp.raise_for_status()
     token = resp.json()["accessToken"]
     return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+
+
+def harden_openmetadata_standup_admin(headers: dict[str, str]) -> bool:
+    """Deactivate/remove the default basic-auth admin@open-metadata.org user in OIDC standup mode."""
+    env_mode = os.getenv("EDUOSS_ENV", "dev").strip().lower()
+    sec_profile = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if env_mode == "production" else "demo").strip().lower()
+    auth_provider = os.getenv("OM_AUTH_PROVIDER", "basic").strip().lower()
+    if (env_mode != "production" and sec_profile != "standup") or auth_provider == "basic":
+        return False
+    resp = requests.get(f"{OM_BASE}/users/name/admin", headers=headers, timeout=15)
+    if resp.status_code != 200:
+        return False
+    uid = resp.json().get("id")
+    if not uid:
+        return False
+    del_resp = requests.delete(f"{OM_BASE}/users/{uid}", params={"hardDelete": "true"}, headers=headers, timeout=15)
+    del_resp.raise_for_status()
+    return True
 
 
 def om_put(headers: dict[str, str], path: str, payload: dict[str, object]) -> dict[str, object]:
@@ -2148,6 +2183,7 @@ def main() -> None:
 
     overlay = _collect_live_openmetadata_tags(OM_BASE, hdrs)
     write_column_governance_seed(rows=build_column_governance_rows(om_overlay=overlay))
+    harden_openmetadata_standup_admin(hdrs)
 
 
 if __name__ == "__main__":
