@@ -411,7 +411,9 @@
 				redir * /oauth2/start?rd={http.request.uri}
 			}
 		}
-		reverse_proxy cookbook:8080
+		reverse_proxy cookbook:8080 {
+			header_down Cache-Control "no-cache"
+		}
 	}
 
 	# Tabularis Web DBM Studio (--profile admin, internal :8080, --base-path /dba/)

@@ -515,6 +515,11 @@ def _bootstrap_consoles(repo_root: Path, env: dict[str, str], fresh_seed: bool) 
     _wait_for_container_healthy(tab_analyst_ctr, timeout_s=180)
     _docker_exec(tab_analyst_ctr, ["/usr/local/bin/eduoss-sync-duckdb.sh"], check=False)
     _provision_tabularis_connections(app_ctr, env)
+    _docker_exec(
+        _container_name("eduai"),
+        ["python", "/app/05-service-delivery-and-pm/ticketing/build_cookbook.py"],
+        check=False,
+    )
 
 
 def _provision_tabularis_connections(app_ctr: str, env: dict[str, str]) -> None:
