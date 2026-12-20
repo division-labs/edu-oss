@@ -67,7 +67,7 @@ def is_sample_data_allowed(sensitivity_level: str | None) -> bool:
 
 def resolve_retention_period(table_name: str, schema_name: str = "") -> tuple[str, str]:
     """Return (ISO-8601 retentionPeriod, human-readable AACRAO/FERPA schedule)."""
-    if table_name in {"dim_academic_calendar", "dim_institutional_calendar", "fct_institutional_planning_events", "sem_institutional_calendar", "mart_census_control_totals", "sem_enrollment_kpis", "sis_degree_completions", "sis_degree_completions_vw"} or table_name.startswith(("ref_", "xw_")):
+    if table_name in {"dim_academic_calendar", "dim_institutional_calendar", "fct_institutional_planning_events", "sem_institutional_calendar", "fct_data_refresh_schedule", "dim_data_refresh_calendar", "sem_data_refresh_calendar", "mart_census_control_totals", "sem_enrollment_kpis", "sis_degree_completions", "sis_degree_completions_vw"} or table_name.startswith(("ref_", "xw_")):
         return "P99Y", "Permanent Institutional Census, Calendar & Conferral Archive (AACRAO)"
     if schema_name in {"main_silver_staging", "main_quarantine"} or table_name.endswith("_events"):
         return "P3Y", "3-Year Operational Staging / CDC Event Retention"
@@ -543,6 +543,9 @@ RAW_EXTERNAL_METADATA: dict[str, tuple[str, str, str, str, str, list[tuple[str, 
 DBT_MODEL_DESCRIPTIONS: dict[str, tuple[str, str, str, str, str]] = {
     "dim_academic_calendar": ("Institutional_Reporting", "University_Registrar", "T1_Non_FERPA", "L1_Public", "Gap-free (calendar_date, career_code) academic & fiscal calendar spine for census/EOT milestones."),
     "dim_institutional_calendar": ("Institutional_Reporting", "University_Registrar", "T1_Non_FERPA", "L1_Public", "Integrated institutional planning calendar joining academic, break, budget/Board, strategic/accreditation, statutory, and survey/cooldown windows."),
+    "fct_data_refresh_schedule": ("Institutional_Reporting", "IR_Director", "T1_Non_FERPA", "L1_Public", "Declarative Data Refresh & Planned Downtime schedule covering upstream feeds, ELT, BI snapshots, ML scoring, statutory locks, and backup/upgrade quiesce windows."),
+    "dim_data_refresh_calendar": ("Institutional_Reporting", "IR_Director", "T1_Non_FERPA", "L1_Public", "Distinct daily Data Refresh & Planned Downtime calendar joinable with dim_institutional_calendar and fct_survey_calendar_conflicts."),
+    "sem_data_refresh_calendar": ("Institutional_Reporting", "IR_Director", "T1_Non_FERPA", "L1_Public", "Certified semantic view exposing the Data Refresh & Planned Downtime Calendar for analyst SQL, EduAI, and SLA checks."),
     "fct_institutional_planning_events": ("Institutional_Reporting", "IR_Director", "T1_Non_FERPA", "L1_Public", "Rule-driven institutional planning event ledger supporting fixed, annual, nth-weekday, and term-relative milestones."),
     "fct_survey_calendar_conflicts": ("Institutional_Reporting", "IR_Director", "T2_Deidentified_Suppressed", "L1_Public", "Survey administration and 30-day cooldown conflict matrix joined with survey frame and response counts."),
     "sem_institutional_calendar": ("Institutional_Reporting", "IR_Director", "T1_Non_FERPA", "L1_Public", "Certified semantic view exposing the integrated institutional planning calendar with 'Where Are We Now?' current-date/quarter flags."),

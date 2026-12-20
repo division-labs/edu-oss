@@ -265,6 +265,7 @@ def quarterly_compliance_audit_report(context: AssetExecutionContext) -> str:
 full_elt_job = define_asset_job(
     name="eduoss_daily_elt_job",
     selection=AssetSelection.all() - AssetSelection.assets(quarterly_compliance_audit_report),
+    tags={"dagster/max_concurrent_runs": "1"},
 )
 
 intraday_bi_refresh_job = define_asset_job(
@@ -275,6 +276,7 @@ intraday_bi_refresh_job = define_asset_job(
         ml_gateway_dfw_scoring,
         bi_duckdb_snapshot,
     ),
+    tags={"dagster/max_concurrent_runs": "1"},
 )
 
 quarterly_compliance_job = define_asset_job(
@@ -282,24 +284,25 @@ quarterly_compliance_job = define_asset_job(
     selection=AssetSelection.assets(quarterly_compliance_audit_report),
 )
 
+EDUOSS_TIMEZONE = os.getenv("EDUOSS_TIMEZONE", "America/New_York").strip() or "America/New_York"
+
 # Staggered overnight schedule: runs at 03:30 AM local after PowerFAIDS/COD (02:30-03:00 AM),
 # SIS OLTP nightly batch (01:00-03:00 AM), and Slate overnight exports (02:00 AM) settle.
 daily_elt_schedule = ScheduleDefinition(
     name="daily_overnight_elt_schedule",
     job=full_elt_job,
     cron_schedule="30 3 * * *",
-    execution_timezone="America/New_York",
+    execution_timezone=EDUOSS_TIMEZONE,
     default_status=DefaultScheduleStatus.RUNNING,
 )
 
-# Optional Add-Drop / Census-week intra-day delta schedule (disabled by default; enable in
-# Dagster UI during peak census weeks; refreshes Bronze -> dbt -> BI snapshot only and
-# automatically defers during EDUOSS_PEAK_BLACKOUT_WINDOWS).
+# Optional Add-Drop / Census-week intra-day delta schedule (complemented by intraday_census_calendar_sensor;
+# automatically defers on campus breaks and during EDUOSS_PEAK_BLACKOUT_WINDOWS).
 intraday_census_tier1_delta_schedule = ScheduleDefinition(
     name="intraday_census_tier1_delta_schedule",
     job=intraday_bi_refresh_job,
     cron_schedule="0 8,12,16,20 * * 1-5",
-    execution_timezone="America/New_York",
+    execution_timezone=EDUOSS_TIMEZONE,
     default_status=DefaultScheduleStatus.STOPPED,
 )
 
@@ -308,14 +311,14 @@ monthly_nsc_cohort_schedule = ScheduleDefinition(
     name="monthly_nsc_cohort_schedule",
     job=full_elt_job,
     cron_schedule="0 5 1 * *",
-    execution_timezone="America/New_York",
+    execution_timezone=EDUOSS_TIMEZONE,
 )
 
 quarterly_compliance_schedule = ScheduleDefinition(
     name="quarterly_compliance_schedule",
     job=quarterly_compliance_job,
     cron_schedule="0 6 1 1,4,7,10 *",
-    execution_timezone="America/New_York",
+    execution_timezone=EDUOSS_TIMEZONE,
 )
 
 
@@ -544,6 +547,72 @@ def academic_calendar_milestone_sensor() -> list[RunRequest] | SkipReason:
     return evaluate_calendar_milestones(_duckdb_path())
 
 
+def evaluate_intraday_census_delta(
+    duckdb_path: Path,
+    target_date: str | None = None,
+    now: datetime | None = None,
+) -> list[RunRequest] | SkipReason:
+    """Calendar-gate intra-day BI delta refreshes to Add/Drop or Census +/-3 days outside breaks/blackouts (#151)."""
+    from ingestion.connectors.sql_sis import is_in_peak_blackout_window
+
+    in_blackout, active_win = is_in_peak_blackout_window(now=now)
+    if in_blackout:
+        return SkipReason(f"Deferred intra-day census refresh during ERP blackout window ({active_win}).")
+    if not duckdb_path.exists():
+        return SkipReason("Lakehouse DuckDB not initialized yet.")
+
+    con = duckdb.connect(str(duckdb_path), read_only=True)
+    try:
+        has_inst = con.execute(
+            "SELECT COUNT(*) FROM information_schema.tables "
+            "WHERE table_schema = 'main_gold' AND table_name = 'dim_institutional_calendar'"
+        ).fetchone()
+        if not has_inst or has_inst[0] == 0:
+            return SkipReason("dim_institutional_calendar not materialized yet.")
+        ref_expr = "CAST(? AS DATE)" if target_date is not None else "CURRENT_DATE"
+        params = [target_date] if target_date is not None else []
+        row = con.execute(
+            f"""
+            SELECT CAST(calendar_date AS VARCHAR), term_code, is_add_drop_window,
+                   days_from_census, is_campus_break_or_closure, is_weekend
+            FROM main_gold.dim_institutional_calendar
+            WHERE calendar_date = {ref_expr}
+              AND career_code IN ('UG', 'ALL')
+            ORDER BY CASE WHEN career_code = 'UG' THEN 0 ELSE 1 END
+            LIMIT 1;
+            """,
+            params,
+        ).fetchone()
+    finally:
+        con.close()
+
+    if not row:
+        return SkipReason("No calendar row found for target date.")
+    cal_dt, term_code, is_add_drop, days_from_census, is_break, is_wknd = row
+    if is_break or is_wknd:
+        return SkipReason(f"Deferred intra-day census refresh on weekend/campus break ({cal_dt}).")
+    near_census = days_from_census is not None and abs(int(days_from_census)) <= 3
+    if not (is_add_drop or near_census):
+        return SkipReason(f"Outside Add/Drop or Census +/-3d window ({cal_dt}).")
+    bucket_hr = (now or datetime.now(UTC)).strftime("%H")
+    return [
+        RunRequest(
+            run_key=f"intraday-census:{cal_dt}:{bucket_hr}",
+            tags={
+                "eduoss/trigger": "intraday_census_calendar",
+                "eduoss/term_code": str(term_code or ""),
+                "eduoss/calendar_date": str(cal_dt),
+            },
+        )
+    ]
+
+
+@sensor(job=intraday_bi_refresh_job, minimum_interval_seconds=14400)
+def intraday_census_calendar_sensor() -> list[RunRequest] | SkipReason:
+    """Automatically schedule intra-day BI refreshes during Add/Drop & Census weeks outside breaks/blackouts."""
+    return evaluate_intraday_census_delta(_duckdb_path())
+
+
 def evaluate_quarantine_triage(
     duckdb_path: Path,
     cursor_raw: str | None = None,
@@ -675,6 +744,11 @@ defs = Definitions(
         monthly_nsc_cohort_schedule,
         quarterly_compliance_schedule,
     ],
-    sensors=[academic_calendar_milestone_sensor, elt_failure_alert_sensor, frappe_quarantine_triage_sensor],
+    sensors=[
+        academic_calendar_milestone_sensor,
+        intraday_census_calendar_sensor,
+        elt_failure_alert_sensor,
+        frappe_quarantine_triage_sensor,
+    ],
     resources={"dbt": DbtCliResource(project_dir=os.fspath(DBT_PROJECT_DIR), dbt_executable=_DBT_EXECUTABLE)},
 )

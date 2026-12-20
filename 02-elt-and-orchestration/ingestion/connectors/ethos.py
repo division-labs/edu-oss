@@ -741,6 +741,19 @@ def run_ethos_connector(
     configured_resources: list[str] | tuple[str, ...] | None = None,
 ) -> dict[str, object]:
     """Extract Ellucian Ethos EEDM JSON resources into `raw_ethos.*`."""
+    from ingestion.connectors.sql_sis import get_source_pacing_config, is_in_peak_blackout_window
+
+    _, _, allow_blackout = get_source_pacing_config()
+    in_blackout, active_win = is_in_peak_blackout_window()
+    if in_blackout and not allow_blackout:
+        return {
+            "tables": [],
+            "dataset": "raw_ethos",
+            "destination": config.ingestion_target,
+            "status": "deferred",
+            "reason": "peak_blackout_window",
+            "active_window": active_win,
+        }
     resolved_token = bearer_token if bearer_token is not None else _get_secret("ETHOS_BEARER_TOKEN", "")
     resolved_key = api_key if api_key is not None else _get_secret("ETHOS_API_KEY", "")
     if not resolved_token and not resolved_key:

@@ -3,6 +3,9 @@ set -euo pipefail
 
 ROLE="${1:-dagster-webserver}"
 mkdir -p "${DAGSTER_HOME:-/app/.dagster}" /app/data/exports /app/logs
+if [[ ! -f "${DAGSTER_HOME:-/app/.dagster}/dagster.yaml" ]]; then
+  printf 'telemetry:\n  enabled: false\n' > "${DAGSTER_HOME:-/app/.dagster}/dagster.yaml" 2>/dev/null || true
+fi
 
 if [[ "$ROLE" == "dagster-webserver" || "$ROLE" == "dagster-daemon" || "$ROLE" == "eduai" ]]; then
   python /app/scripts/validate_env.py --quiet

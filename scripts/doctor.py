@@ -355,6 +355,41 @@ def check_data_and_ferpa(
                 )
             )
 
+        # Data Refresh Calendar SLA freshness check (#151)
+        if "main_semantic.sem_data_refresh_calendar" in tables:
+            try:
+                con_sla = duckdb.connect(str(bi_db), read_only=True)
+                try:
+                    sla_row = con_sla.execute(
+                        "SELECT sla_max_latency_hours FROM main_semantic.sem_data_refresh_calendar "
+                        "WHERE data_element_id = 'BI_DUCKDB_AND_SUPERSET' LIMIT 1"
+                    ).fetchone()
+                finally:
+                    con_sla.close()
+                max_sla_h = float(sla_row[0]) if sla_row and sla_row[0] else 26.0
+                age_h = max(0.0, (datetime.now(UTC).timestamp() - bi_db.stat().st_mtime) / 3600.0)
+                if age_h <= max_sla_h:
+                    results.append(
+                        CheckResult(
+                            "data_ferpa",
+                            "data_refresh_sla",
+                            STATUS_PASS,
+                            f"BI snapshot freshness {age_h:.1f}h <= {max_sla_h:.0f}h calendar SLA",
+                        )
+                    )
+                else:
+                    results.append(
+                        CheckResult(
+                            "data_ferpa",
+                            "data_refresh_sla",
+                            STATUS_FAIL if eduoss_env == "production" else STATUS_WARN,
+                            f"BI snapshot freshness {age_h:.1f}h exceeds {max_sla_h:.0f}h calendar SLA",
+                            "Trigger Dagster `eduoss_daily_elt_job` or `bi_duckdb_snapshot`.",
+                        )
+                    )
+            except (OSError, duckdb.Error):
+                pass
+
     if source_mode == "campus":
         try:
             if bronze_validator is None:

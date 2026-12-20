@@ -152,6 +152,18 @@ def run_canvas_connector(
     token: str | None = None,
 ) -> dict[str, object]:
     """Extract Canvas LMS enrollments and submissions into `raw_external.*`."""
+    from ingestion.connectors.sql_sis import get_source_pacing_config, is_in_peak_blackout_window
+
+    _, _, allow_blackout = get_source_pacing_config()
+    in_blackout, active_win = is_in_peak_blackout_window()
+    if in_blackout and not allow_blackout:
+        return {
+            "tables": [],
+            "dataset": "raw_external",
+            "status": "deferred",
+            "reason": "peak_blackout_window",
+            "active_window": active_win,
+        }
     resolved_url = (base_url or os.getenv("CANVAS_BASE_URL", "")).strip()
     if not resolved_url:
         raise RuntimeError("Missing CANVAS_BASE_URL for Canvas LMS REST connector.")
@@ -243,6 +255,18 @@ def run_slate_connector(
     query_url: str | None = None,
 ) -> dict[str, object]:
     """Extract Technolutions Slate Query JSON rows into `raw_external.crm_prospects_apps`."""
+    from ingestion.connectors.sql_sis import get_source_pacing_config, is_in_peak_blackout_window
+
+    _, _, allow_blackout = get_source_pacing_config()
+    in_blackout, active_win = is_in_peak_blackout_window()
+    if in_blackout and not allow_blackout:
+        return {
+            "tables": [],
+            "dataset": "raw_external",
+            "status": "deferred",
+            "reason": "peak_blackout_window",
+            "active_window": active_win,
+        }
     resolved_url = (query_url or os.getenv("SLATE_QUERY_URL", "")).strip()
     if not resolved_url:
         raise RuntimeError("Missing SLATE_QUERY_URL for Slate CRM Query Web Service connector.")
