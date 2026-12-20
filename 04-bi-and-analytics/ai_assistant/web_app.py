@@ -699,7 +699,8 @@ HTML_PAGE = """<!doctype html>
             if (jd.status === "failed") {
               bTurn.className = "turn err";
               const label = jd.http_status === 502 ? "Local AI Unavailable" : "Blocked by Sensitivity / RBAC Guardrail";
-              bTurn.innerHTML = `<div class="avatar">!</div><div class="turn-body"><strong>${label}:</strong> ${esc(jd.error || "Execution failed")}</div>`;
+              const hint = jd.safe_reformulation ? `<div class="muted" style="margin-top:6px;"><strong>Safe reformulation:</strong> ${esc(jd.safe_reformulation)}</div>` : "";
+              bTurn.innerHTML = `<div class="avatar">!</div><div class="turn-body"><strong>${label}:</strong> ${esc(jd.error || "Execution failed")}${hint}</div>`;
               break;
             }
           }
@@ -708,7 +709,8 @@ HTML_PAGE = """<!doctype html>
           const label = resp.status === 429
             ? "Queue Full (429)"
             : (resp.status === 502 ? "Local AI Unavailable" : "Blocked by Sensitivity / RBAC Guardrail");
-          bTurn.innerHTML = `<div class="avatar">!</div><div class="turn-body"><strong>${label}:</strong> ${esc(data.error || resp.statusText)}</div>`;
+          const hint = data.safe_reformulation ? `<div class="muted" style="margin-top:6px;"><strong>Safe reformulation:</strong> ${esc(data.safe_reformulation)}</div>` : "";
+          bTurn.innerHTML = `<div class="avatar">!</div><div class="turn-body"><strong>${label}:</strong> ${esc(data.error || resp.statusText)}${hint}</div>`;
         } else {
           renderSuccess(data);
         }
@@ -877,6 +879,8 @@ class EduAIJobQueue:
                 "finished_at_mono": None,
                 "result": None,
                 "error": None,
+                "safe_reformulation": "",
+                "decider": None,
                 "http_status": None,
             }
             return True, {"job_id": job_id, "status": "queued", "position": pos}
@@ -908,6 +912,8 @@ class EduAIJobQueue:
                 "position": pos,
                 "result": rec["result"],
                 "error": rec["error"],
+                "safe_reformulation": rec.get("safe_reformulation", ""),
+                "decider": rec.get("decider"),
                 "http_status": rec["http_status"],
                 "elapsed_ms": elapsed_ms,
             }
@@ -940,6 +946,7 @@ class EduAIJobQueue:
                             "question": question,
                             "sql": res.get("sql", ""),
                             "row_count": res.get("row_count", 0),
+                            "decider": res.get("decider"),
                             "status": "ok",
                         }
                     )
@@ -948,6 +955,7 @@ class EduAIJobQueue:
                             self._jobs[job_id]["status"] = "completed"
                             self._jobs[job_id]["stage"] = "Completed"
                             self._jobs[job_id]["result"] = res
+                            self._jobs[job_id]["decider"] = res.get("decider")
                             self._jobs[job_id]["http_status"] = int(HTTPStatus.OK)
                             self._jobs[job_id]["finished_at_mono"] = time.monotonic()
                 except requests.RequestException as exc:
@@ -959,6 +967,8 @@ class EduAIJobQueue:
                             self._jobs[job_id]["http_status"] = int(HTTPStatus.BAD_GATEWAY)
                             self._jobs[job_id]["finished_at_mono"] = time.monotonic()
                 except (ValueError, duckdb.Error) as exc:
+                    verdict = getattr(exc, "verdict", None)
+                    safe_ref = str(getattr(exc, "safe_reformulation", "") or "")
                     _append_ledger(
                         {
                             "timestamp_utc": datetime.now(UTC).isoformat(),
@@ -966,6 +976,8 @@ class EduAIJobQueue:
                             "question": question,
                             "sql": "",
                             "row_count": 0,
+                            "decider": verdict,
+                            "safe_reformulation": safe_ref,
                             "status": f"blocked: {exc}",
                         }
                     )
@@ -974,6 +986,8 @@ class EduAIJobQueue:
                             self._jobs[job_id]["status"] = "failed"
                             self._jobs[job_id]["stage"] = "Blocked"
                             self._jobs[job_id]["error"] = str(exc)
+                            self._jobs[job_id]["safe_reformulation"] = safe_ref
+                            self._jobs[job_id]["decider"] = verdict
                             self._jobs[job_id]["http_status"] = int(HTTPStatus.BAD_REQUEST)
                             self._jobs[job_id]["finished_at_mono"] = time.monotonic()
             finally:
@@ -2572,6 +2586,8 @@ class AssistantHandler(BaseHTTPRequestHandler):
         try:
             mod["_preflight_question_check"](question, role=role)
         except ValueError as exc:
+            verdict = getattr(exc, "verdict", None)
+            safe_ref = str(getattr(exc, "safe_reformulation", "") or "")
             _append_ledger(
                 {
                     "timestamp_utc": datetime.now(UTC).isoformat(),
@@ -2579,10 +2595,18 @@ class AssistantHandler(BaseHTTPRequestHandler):
                     "question": question,
                     "sql": "",
                     "row_count": 0,
+                    "decider": verdict,
+                    "safe_reformulation": safe_ref,
                     "status": f"blocked: {exc}",
                 }
             )
-            out = json.dumps({"error": str(exc)}).encode("utf-8")
+            out = json.dumps(
+                {
+                    "error": str(exc),
+                    "safe_reformulation": safe_ref,
+                    "decider": verdict,
+                }
+            ).encode("utf-8")
             self._send_bytes(out, "application/json", HTTPStatus.BAD_REQUEST)
             return
 

@@ -13,7 +13,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PID_FILES = (REPO_ROOT / "logs" / "dagster.pid", REPO_ROOT / "logs" / "eduai.pid")
-PROD_PROFILES = ("demo-auth", "admin", "ide", "gpu")
+PROD_PROFILES = ("demo-auth", "admin", "ide", "gpu", "decider")
 COMPOSE_STACKS: tuple[tuple[str, tuple[str, ...], str | None], ...] = (
     ("deploy/docker-compose.prod.yml", PROD_PROFILES, None),
     ("deploy/docker-compose.prod.yml", PROD_PROFILES, "eduoss_demo"),

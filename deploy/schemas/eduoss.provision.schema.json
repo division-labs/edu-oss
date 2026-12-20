@@ -308,7 +308,8 @@
               "admin",
               "ide",
               "ml",
-              "gpu"
+              "gpu",
+              "decider"
             ],
             "type": "string"
           },
