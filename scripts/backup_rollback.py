@@ -247,8 +247,9 @@ def run_hot_pitr_snapshot(
     runner = cmd_runner or _default_cmd_runner
     dest.mkdir(parents=True, exist_ok=True)
     pg_user = os.getenv("SIS_POSTGRES_USER", "sis_admin")
+    pg_pw = get_secret("SIS_POSTGRES_PASSWORD", "change_me_local_oltp")
     pg_db = os.getenv("SIS_POSTGRES_DB", "sis_oltp")
-    pg_res = runner(["docker", "exec", f"{project_name}-sis-postgres-1", "psql", "-U", pg_user, "-d", pg_db, "-tAc", "SELECT pg_current_wal_lsn();"])
+    pg_res = runner(["docker", "exec", "-e", f"PGPASSWORD={pg_pw}", f"{project_name}-sis-postgres-1", "psql", "-U", pg_user, "-d", pg_db, "-tAc", "SELECT pg_current_wal_lsn();"])
     pg_lsn = pg_res.stdout.strip() if pg_res.returncode == 0 else "unavailable"
 
     maria_pw = get_secret("FRAPPE_DB_ROOT_PASSWORD", "admin")

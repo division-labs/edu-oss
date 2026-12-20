@@ -218,7 +218,9 @@ def _seed_demo_if_needed(repo_root: Path, env: dict[str, str], scale: str) -> bo
     app_ctr = _container_name("dagster-webserver")
 
     pg_user = env.get("SIS_POSTGRES_USER", "sis_admin")
+    pg_pw = env.get("SIS_POSTGRES_PASSWORD", "change_me_local_oltp")
     pg_db = env.get("SIS_POSTGRES_DB", "sis_oltp")
+    pg_env = {"PGPASSWORD": pg_pw}
     duckdb_mem_limit = env.get("EDUOSS_DUCKDB_MEM_LIMIT", "1500MB")
     elt_env = {"EDUOSS_DUCKDB_MEM_LIMIT": duckdb_mem_limit}
 
@@ -252,7 +254,20 @@ def _seed_demo_if_needed(repo_root: Path, env: dict[str, str], scale: str) -> bo
     )
 
     cnt_res = subprocess.run(
-        ["docker", "exec", pg_ctr, "psql", "-U", pg_user, "-d", pg_db, "-tAc", "SELECT COUNT(*) FROM sis_person_identity;"],
+        [
+            "docker",
+            "exec",
+            "-e",
+            f"PGPASSWORD={pg_pw}",
+            pg_ctr,
+            "psql",
+            "-U",
+            pg_user,
+            "-d",
+            pg_db,
+            "-tAc",
+            "SELECT COUNT(*) FROM sis_person_identity;",
+        ],
         capture_output=True,
         text=True,
         check=False,
@@ -291,11 +306,13 @@ def _seed_demo_if_needed(repo_root: Path, env: dict[str, str], scale: str) -> bo
                 pg_ctr,
                 ["psql", "-v", "ON_ERROR_STOP=1", "-U", pg_user, "-d", pg_db],
                 stdin_path=repo_root / "01-oltp-olap-and-dba/sql/rls_policies.sql",
+                env_vars=pg_env,
             )
             _docker_exec(
                 pg_ctr,
                 ["psql", "-v", "ON_ERROR_STOP=1", "-U", pg_user, "-d", pg_db],
                 stdin_path=repo_root / "01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql",
+                env_vars=pg_env,
             )
         _docker_exec(app_ctr, ["python", "02-elt-and-orchestration/ingestion/dlt_sis_bronze.py"], env_vars=elt_env)
         _docker_exec(app_ctr, ["python", "02-elt-and-orchestration/ingestion/dlt_external_sources.py"], env_vars=elt_env)

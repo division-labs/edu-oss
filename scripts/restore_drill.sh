@@ -193,7 +193,7 @@ if [[ -n "$PG_BACKUP_DIR" && -d "$PG_BACKUP_DIR" ]]; then
     sleep 2
   done
   if [[ "$PG_PASSED" -eq 1 ]]; then
-    PG_PERSON_COUNT="$(docker exec "$TEMP_PG" psql -U "${SIS_POSTGRES_USER:-sis_admin}" -d "${SIS_POSTGRES_DB:-sis_oltp}" -tAc "SELECT COUNT(*) FROM sis_person_identity;" | tr -d '[:space:]')"
+    PG_PERSON_COUNT="$(docker exec -e PGPASSWORD="${SIS_POSTGRES_PASSWORD:-change_me_local_oltp}" "$TEMP_PG" psql -U "${SIS_POSTGRES_USER:-sis_admin}" -d "${SIS_POSTGRES_DB:-sis_oltp}" -tAc "SELECT COUNT(*) FROM sis_person_identity;" | tr -d '[:space:]')"
   fi
 fi
 
