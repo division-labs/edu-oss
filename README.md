@@ -46,7 +46,7 @@ make down                              # Remove all containers & networks across
 make demo-reset                        # Remove demo volumes so the next `make demo-up` re-seeds fresh
 ```
 
-*(To pull pre-built multi-arch `0.3.0` GHCR images instead of building locally, set `EDUOSS_PULL_POLICY=always` in `.env` and run `./.venv/bin/python scripts/demo_stack.py up --no-build`. Low-RAM / contributor pipeline check: run `make quickstart` for the ~60s Postgres + MinIO + `dlt` + `dbt` + `pytest` core loop without BI/ITSM containers. Direct localhost dev-port mode `make quickstart-full` and manual phase-by-phase setup remain documented in [`docs/QUICKSTART.md`](./docs/QUICKSTART.md).)*
+*(Pull-first by default: `make demo-up` pulls pre-built multi-arch GHCR images automatically when `EDUOSS_PULL_POLICY=missing` or `always`, and falls back to local build only if an image is unavailable; pass `BUILD=1 make demo-up` to force a local rebuild from source. Low-RAM / contributor pipeline check: run `make quickstart` for the ~60s Postgres + MinIO + `dlt` + `dbt` + `pytest` core loop without BI/ITSM containers. Direct localhost dev-port mode `make quickstart-full` and manual phase-by-phase setup remain documented in [`docs/QUICKSTART.md`](./docs/QUICKSTART.md).)*
 
 ### 2. Campus Dev / Migration Sandbox (`EDUOSS_ENV=sandbox`)
 
@@ -224,3 +224,19 @@ For full macOS, Linux, and Windows WSL 2 instructions, troubleshooting, and `mak
   2. **Python 3.12 Tooling & `.env`:** Install [`uv`](https://docs.astral.sh/uv/), then run `make bootstrap` to copy [`.env.example`](./.env.example) → `.env` and install `[phase1,phase2,phase5,phase6,dev]` dependencies.
   3. **Local AI (Configured by Default; Optional for Core Pipeline):** EduAI (`/eduai/`) is enabled by default in `make demo-up` and preconfigured for local Ollama (`OLLAMA_MODEL` in `.env`, defaulting to `gemma4:26b`, a 26B-A4B MoE model resolving to 16 GB MLX `nvfp4` on Apple Silicon and `Q4_K_M` on Linux/Windows so it fits cleanly on 32 GB machines alongside Docker/Colima; remote CPU VMs default to `gemma3:4b`). Install Ollama and run `ollama pull gemma4:26b` (or any other local Ollama model tag) to enable live Text-to-SQL; `make quickstart` runs the core data, dbt, and reporting pipeline without requiring Ollama.
   4. **Stage Promotion (`demo` → `sandbox` → `production`):** Purge synthetic records (`make purge-synthetic`), onboard campus ERP/API sources (`make init-campus`), run the 2–4 week `dbt-audit-helper` parallel run (`make reconcile`), and switch to campus OIDC (`make prod-up`; see [`docs/MIGRATION-V0.2.md`](./docs/MIGRATION-V0.2.md)).
+
+---
+
+## Upstream Open-Source Components & Attribution
+
+`edu-oss` is released under the [Apache License 2.0](./LICENSE) (see [`NOTICE`](./NOTICE)) and orchestrates best-in-class open-source projects across its pre-built GHCR images and runtime Compose services. Full component inventories, copyleft source pointers, and modification notices are published in [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md) and embedded inside every `eduoss-*` container image at `/usr/share/licenses/edu-oss/`.
+
+| Layer | Core Upstream Projects | Primary Licenses |
+| :--- | :--- | :--- |
+| **OLTP, Storage & SQL** | PostgreSQL 16, PgBouncer, MinIO, DuckDB, Apache Arrow (`pyarrow`), Tabularis + PostgreSQL/DuckDB plugins, WhoDB | PostgreSQL, ISC, Apache-2.0, MIT |
+| **ELT, Orchestration & Docs** | Dagster OSS, dbt Core (`dbt-duckdb`), dlt, Zensical, NGINX Unprivileged | Apache-2.0, MIT, BSD-2-Clause |
+| **Governance & Catalog** | OpenMetadata, OpenSearch, SQLFluff, Ruff | Apache-2.0, MIT |
+| **BI, ML & Workbench** | Apache Superset, MLflow, XGBoost, SHAP, scikit-learn, VSCodium (`reh-web`) + Open-VSX Python/Jupyter/Ruff/SQLFluff/Jinja extensions | Apache-2.0, MIT, BSD-3-Clause |
+| **Service Desk, Ingress & Auth** | Frappe Helpdesk, MariaDB, Redis, Dex IdP, `oauth2-proxy`, Caddy, Ollama, `docker-volume-backup` | AGPL-3.0, GPL-2.0, Apache-2.0, MIT, MPL-2.0 |
+
+*(Note: `mariadb` and `ghcr.io/frappe/helpdesk` are referenced and pulled directly from their unmodified upstream registries rather than rebuilt or republished by `edu-oss`.)*

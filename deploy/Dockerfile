@@ -1,5 +1,10 @@
 FROM python:3.12-slim
 
+LABEL org.opencontainers.image.title="eduoss-app" \
+      org.opencontainers.image.source="https://github.com/division-labs/edu-oss" \
+      org.opencontainers.image.vendor="Division Labs" \
+      org.opencontainers.image.licenses="Apache-2.0"
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     UV_SYSTEM_PYTHON=1 \
@@ -25,10 +30,12 @@ RUN uv export --frozen --no-dev --extra phase1 --extra phase2 --extra phase5 --e
     && rm -f /tmp/requirements.txt
 
 COPY . .
+COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md /usr/share/licenses/edu-oss/
 
 RUN groupadd --gid 10001 eduoss \
     && useradd --uid 10001 --gid eduoss --create-home --shell /bin/bash eduoss \
     && mkdir -p /app/.dagster /app/data/exports /app/logs \
+    && chmod -R a+rX /usr/share/licenses/edu-oss \
     && cd /app/02-elt-and-orchestration/university_analytics \
     && dbt deps \
     && dbt parse --target lint \

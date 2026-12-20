@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import platform
 import shutil
@@ -503,11 +504,83 @@ def _open_browser(url: str) -> None:
             subprocess.Popen([opener, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def _local_image_exists(image_ref: str) -> bool:
+    res = subprocess.run(
+        ["docker", "image", "inspect", image_ref],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    return res.returncode == 0
+
+
+def _ensure_demo_images(
+    repo_root: Path,
+    env: dict[str, str],
+    profiles: tuple[str, ...],
+    *,
+    build: bool,
+) -> None:
+    """Pull prebuilt GHCR & upstream images first; build missing custom images locally only on fallback."""
+    if build:
+        return
+
+    pull_policy = (env.get("EDUOSS_PULL_POLICY") or "missing").strip().lower() or "missing"
+    if pull_policy == "never":
+        return
+
+    cfg_cmd = [*_compose_cmd(repo_root, profiles=profiles), "config", "--format", "json"]
+    cfg_res = subprocess.run(cfg_cmd, cwd=repo_root, env=env, capture_output=True, text=True, check=False)
+    services_map: dict[str, dict[str, object]] = {}
+    if cfg_res.returncode == 0 and cfg_res.stdout.strip():
+        try:
+            loaded = json.loads(cfg_res.stdout)
+            raw_services = loaded.get("services") if isinstance(loaded, dict) else None
+            if isinstance(raw_services, dict):
+                services_map = raw_services
+        except json.JSONDecodeError:
+            services_map = {}
+
+    missing_services: list[str] = []
+    for svc_name, svc_cfg in services_map.items():
+        if not isinstance(svc_cfg, dict):
+            continue
+        img = str(svc_cfg.get("image") or "").strip()
+        if img and not _local_image_exists(img):
+            missing_services.append(svc_name)
+
+    if pull_policy == "always" or missing_services:
+        print(f"==> [0/5] Pulling prebuilt GHCR & upstream container images (pull_policy={pull_policy})...")
+        pull_cmd = [*_compose_cmd(repo_root, profiles=profiles), "pull", "--ignore-pull-failures"]
+        if pull_policy != "always" and missing_services:
+            pull_cmd.extend(missing_services)
+        subprocess.run(pull_cmd, cwd=repo_root, env=env, check=False)
+
+    fallback_build: list[str] = []
+    for svc_name, svc_cfg in services_map.items():
+        if not isinstance(svc_cfg, dict):
+            continue
+        img = str(svc_cfg.get("image") or "").strip()
+        if svc_cfg.get("build") and img and not _local_image_exists(img):
+            fallback_build.append(svc_name)
+    if fallback_build:
+        print(
+            "   ⚠️  Prebuilt image(s) unavailable from registry; building locally for: "
+            + ", ".join(fallback_build)
+        )
+        subprocess.run(
+            [*_compose_cmd(repo_root, profiles=profiles), "build", *fallback_build],
+            cwd=repo_root,
+            env=env,
+            check=True,
+        )
+
+
 def demo_up(
     repo_root: Path = REPO_ROOT,
     scale: str = "full",
     open_browser: bool = True,
-    build: bool = True,
+    build: bool = False,
     dry_run: bool = False,
     config_path: Path | None = None,
     extra_profiles: tuple[str, ...] = (),
@@ -548,8 +621,7 @@ def demo_up(
 
     active_profiles = tuple(p for p in env["COMPOSE_PROFILES"].split(",") if p)
     cmd = [*_compose_cmd(repo_root, profiles=active_profiles), "up", "-d"]
-    if build:
-        cmd.append("--build")
+    cmd.append("--build" if build else "--no-build")
 
     if dry_run:
         return {
@@ -557,6 +629,8 @@ def demo_up(
             "project": DEMO_PROJECT,
             "profiles": list(active_profiles),
             "scale": effective_scale,
+            "build": build,
+            "pull_policy": env["EDUOSS_PULL_POLICY"],
             "config_path": str(resolved_cfg_path) if resolved_cfg_path else None,
             "command": cmd,
             "portal_url": f"{env['EDUOSS_BASE_URL']}/",
@@ -573,13 +647,14 @@ def demo_up(
             "   (or Docker Desktop -> Settings -> Resources -> Memory >= 12 GB)."
         )
 
+    _ensure_demo_images(repo_root, env, active_profiles, build=build)
+
     print("==> [1/5] Stopping conflicting local stacks & starting core data services (Postgres + MinIO + Dagster)...")
     stop_host_processes()
     stop_compose_stacks(action="stop")
     # Stage A: Start core data/ELT containers first so full-scale dlt + dbt runs with ample VM RAM.
     stage_a_cmd = [*_compose_cmd(repo_root, profiles=active_profiles), "up", "-d"]
-    if build:
-        stage_a_cmd.append("--build")
+    stage_a_cmd.append("--build" if build else "--no-build")
     stage_a_cmd.extend(["sis-postgres", "minio", "dagster-webserver"])
     subprocess.run(stage_a_cmd, cwd=repo_root, env=env, check=True)
 
@@ -642,7 +717,16 @@ def main() -> int:
     parser.add_argument("--ollama-model", default=None, help="Override OLLAMA_MODEL")
     parser.add_argument("--pull-policy", choices=("missing", "always", "never"), default=None, help="Override EDUOSS_PULL_POLICY")
     parser.add_argument("--no-open", action="store_true", help="Do not launch default browser after startup")
-    parser.add_argument("--no-build", action="store_true", help="Skip Docker image rebuild (use pulled/cached images)")
+    parser.add_argument(
+        "--build",
+        action="store_true",
+        help="Force rebuilding custom Docker images locally instead of pulling prebuilt GHCR images",
+    )
+    parser.add_argument(
+        "--no-build",
+        action="store_true",
+        help="Skip Docker image rebuild (default; retained for backwards compatibility)",
+    )
     parser.add_argument("--dry-run", action="store_true", help="Return resolved configuration without mutating containers")
     args = parser.parse_args()
 
@@ -651,7 +735,7 @@ def main() -> int:
         demo_up(
             scale=args.scale,
             open_browser=not args.no_open,
-            build=not args.no_build,
+            build=bool(args.build and not args.no_build),
             dry_run=args.dry_run,
             config_path=args.config,
             extra_profiles=extra,
