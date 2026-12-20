@@ -1,5 +1,10 @@
 FROM python:3.12-slim
 
+LABEL org.opencontainers.image.title="eduoss-vscodium" \
+      org.opencontainers.image.source="https://github.com/division-labs/edu-oss" \
+      org.opencontainers.image.vendor="Division Labs" \
+      org.opencontainers.image.licenses="Apache-2.0"
+
 ARG VSCODIUM_VERSION=1.143.17232
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -50,6 +55,9 @@ RUN uv venv /opt/eduoss-venv --python 3.12 \
     && uv pip install --python /opt/eduoss-venv/bin/python --no-cache ruff sqlfluff \
     && rm -rf /tmp/eduoss-deps /tmp/requirements.txt \
     && chown -R 1000:1000 /opt/eduoss-venv
+
+COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md /usr/share/licenses/edu-oss/
+RUN chmod -R a+rX /usr/share/licenses/edu-oss
 
 USER 1000:1000
 

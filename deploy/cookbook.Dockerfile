@@ -35,9 +35,15 @@ RUN python 05-service-delivery-and-pm/ticketing/build_cookbook.py
 
 FROM nginxinc/nginx-unprivileged:1.27-alpine
 
+LABEL org.opencontainers.image.title="eduoss-cookbook" \
+      org.opencontainers.image.source="https://github.com/division-labs/edu-oss" \
+      org.opencontainers.image.vendor="Division Labs" \
+      org.opencontainers.image.licenses="Apache-2.0"
+
 COPY --from=0 /src/data/cookbook/site /usr/share/nginx/html
+COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md /usr/share/licenses/edu-oss/
 USER root
-RUN chown -R 10001:101 /usr/share/nginx/html && chmod -R a+rX,ug+w /usr/share/nginx/html
+RUN chown -R 10001:101 /usr/share/nginx/html && chmod -R a+rX,ug+w /usr/share/nginx/html && chmod -R a+rX /usr/share/licenses/edu-oss
 
 USER 101:101
 

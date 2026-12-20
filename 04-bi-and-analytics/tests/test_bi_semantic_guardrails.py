@@ -476,13 +476,33 @@ def test_ghcr_multiarch_workflow_and_prod_image_tag_parity() -> None:
         "eduoss-vscodium": "deploy/vscodium.Dockerfile",
         "eduoss-mlflow": "deploy/mlflow.Dockerfile",
     }
-    for df_rel in images.values():
-        assert (REPO_ROOT / df_rel).is_file(), f"Missing Dockerfile {df_rel}"
+    for image_name, df_rel in images.items():
+        df_path = REPO_ROOT / df_rel
+        assert df_path.is_file(), f"Missing Dockerfile {df_rel}"
+        df_text = df_path.read_text(encoding="utf-8")
+        assert "COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md /usr/share/licenses/edu-oss/" in df_text, (
+            f"{df_rel} missing /usr/share/licenses/edu-oss/ license bundle"
+        )
+        assert "org.opencontainers.image.licenses=\"Apache-2.0\"" in df_text, (
+            f"{df_rel} missing OCI license label"
+        )
+        assert f'org.opencontainers.image.title="{image_name}"' in df_text, (
+            f"{df_rel} missing OCI title label"
+        )
+
+    notices_text = (REPO_ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+    for required_ref in [*images.keys(), "frappe/helpdesk", "mariadb", "psycopg2-binary", "patch_webview.py"]:
+        assert required_ref in notices_text, f"THIRD_PARTY_NOTICES.md missing {required_ref}"
 
     steps = wf["jobs"]["build-and-push"]["steps"]
     build_step = next(s for s in steps if str(s.get("uses", "")).startswith("docker/build-push-action@"))
     platforms_expr = str(build_step["with"]["platforms"])
     assert "linux/amd64" in platforms_expr and "linux/arm64" in platforms_expr
+    assert "sbom" in build_step["with"] and "provenance" in build_step["with"]
+    meta_step = next(s for s in steps if str(s.get("uses", "")).startswith("docker/metadata-action@"))
+    assert "org.opencontainers.image.licenses=Apache-2.0" in str(meta_step["with"].get("labels", ""))
+    assert any(str(s.get("uses", "")).startswith("aquasecurity/trivy-action@") and s["with"].get("format") == "spdx-json" for s in steps)
+    assert any(str(s.get("uses", "")).startswith("actions/upload-artifact@") for s in steps)
 
     compose = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
     services = compose["services"]
@@ -1634,13 +1654,54 @@ def test_demo_stack_and_stop_stack_lifecycle_configs(
     assert env["OAUTH2_PROXY_APPROVAL_PROMPT"] == "auto"
     assert env["OAUTH2_PROXY_SSL_INSECURE_SKIP_VERIFY"] == "true"
 
-    # 2. demo_up dry-run returns unified compose command & landing URL
+    # 2. demo_up dry-run defaults to pull-first (--no-build) and supports explicit --build override
     (tmp_path / ".env").write_text("EDUOSS_DOMAIN=demo.campus.edu\n", encoding="utf-8")
     plan = demo_mod["demo_up"](repo_root=tmp_path, scale="ci", open_browser=False, dry_run=True)
     assert plan["dry_run"] is True
     assert plan["project"] == "eduoss_demo"
     assert plan["portal_url"] == "https://demo.campus.edu/"
+    assert plan["build"] is False
+    assert plan["pull_policy"] == "missing"
+    assert "--no-build" in plan["command"] and "--build" not in plan["command"]
     assert "--profile" in plan["command"] and "demo-auth" in plan["command"] and "admin" in plan["command"] and "ide" in plan["command"]
+
+    plan_build = demo_mod["demo_up"](repo_root=tmp_path, scale="ci", open_browser=False, build=True, dry_run=True)
+    assert plan_build["build"] is True
+    assert "--build" in plan_build["command"]
+
+    # 2b. _ensure_demo_images pulls missing GHCR images first and only builds custom services still missing
+    recorded_cmds: list[list[str]] = []
+    pulled_imgs: set[str] = set()
+
+    def _fake_run(cmd: list[str], **kwargs: object) -> object:
+        import json as _json
+        import subprocess as _sp
+
+        recorded_cmds.append(list(cmd))
+        if cmd[:3] == ["docker", "image", "inspect"]:
+            img = cmd[3]
+            return _sp.CompletedProcess(cmd, 0 if img in pulled_imgs else 1)
+        if "config" in cmd and "--format" in cmd:
+            payload = {
+                "services": {
+                    "eduai": {"image": "ghcr.io/division-labs/eduoss-app:0.4.0-rc.1", "build": {"context": ".."}},
+                    "vscodium": {"image": "ghcr.io/division-labs/eduoss-vscodium:0.4.0-rc.1", "build": {"context": ".."}},
+                    "caddy": {"image": "caddy:2.9.1-alpine"},
+                }
+            }
+            return _sp.CompletedProcess(cmd, 0, stdout=_json.dumps(payload), stderr="")
+        if "pull" in cmd:
+            pulled_imgs.add("ghcr.io/division-labs/eduoss-app:0.4.0-rc.1")
+            pulled_imgs.add("caddy:2.9.1-alpine")
+            return _sp.CompletedProcess(cmd, 0)
+        return _sp.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr("subprocess.run", _fake_run)
+    demo_mod["_ensure_demo_images"](tmp_path, {"EDUOSS_PULL_POLICY": "missing"}, ("demo-auth",), build=False)
+    pull_cmds = [c for c in recorded_cmds if "pull" in c]
+    build_cmds = [c for c in recorded_cmds if "build" in c]
+    assert len(pull_cmds) == 1 and "--ignore-pull-failures" in pull_cmds[0]
+    assert len(build_cmds) == 1 and build_cmds[0][-1] == "vscodium" and "eduai" not in build_cmds[0]
 
     # 3. stop_stack covers all prod profiles (including demo-auth, admin, ide, gpu) and eduoss_demo
     prod_entries = [entry for entry in stop_mod["COMPOSE_STACKS"] if entry[0] == "deploy/docker-compose.prod.yml"]

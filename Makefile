@@ -17,8 +17,9 @@ quickstart-full: ## One-command full stack (+ OpenMetadata, Superset, Frappe Hel
 
 DEMO_SCALE ?= full
 PROVISION_CONFIG ?=
-demo-up: ## One-command turnkey Portal stack (Caddy HTTPS + Dex OIDC + all consoles + Tabularis)
-	@$(VENV_BIN)/python scripts/demo_stack.py up --scale $(DEMO_SCALE) $(if $(PROVISION_CONFIG),--config $(PROVISION_CONFIG),)
+BUILD ?=
+demo-up: ## One-command turnkey Portal stack (pulls GHCR images first; pass BUILD=1 to rebuild locally)
+	@$(VENV_BIN)/python scripts/demo_stack.py up --scale $(DEMO_SCALE) $(if $(PROVISION_CONFIG),--config $(PROVISION_CONFIG),) $(if $(filter 1 true yes,$(BUILD)),--build,)
 
 demo-down: ## Tear down turnkey Portal containers/networks (preserves volumes)
 	@$(VENV_BIN)/python scripts/demo_stack.py down

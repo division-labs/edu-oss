@@ -1,5 +1,10 @@
 FROM ghcr.io/tabularisdb/tabularis@sha256:1250ce43999474edd993debd015a08f90a741b741cb34902a1209456a3e2b3f8
 
+LABEL org.opencontainers.image.title="eduoss-tabularis" \
+      org.opencontainers.image.source="https://github.com/division-labs/edu-oss" \
+      org.opencontainers.image.vendor="Division Labs" \
+      org.opencontainers.image.licenses="Apache-2.0"
+
 USER root
 
 RUN apt-get update && apt-get install -y --no-install-recommends unzip \
@@ -20,9 +25,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends unzip \
     && rm -f /tmp/pg.zip /tmp/duck.zip \
     && chown -R 10001:10001 /opt/tabularis-plugins
 
+COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md /usr/share/licenses/edu-oss/
 COPY deploy/tabularis-entrypoint.sh /usr/local/bin/eduoss-tabularis-entrypoint.sh
 COPY deploy/tabularis-sync-duckdb.sh /usr/local/bin/eduoss-sync-duckdb.sh
-RUN chmod 755 /usr/local/bin/eduoss-tabularis-entrypoint.sh /usr/local/bin/eduoss-sync-duckdb.sh
+RUN chmod -R a+rX /usr/share/licenses/edu-oss \
+    && chmod 755 /usr/local/bin/eduoss-tabularis-entrypoint.sh /usr/local/bin/eduoss-sync-duckdb.sh
 
 USER 10001:10001
 
