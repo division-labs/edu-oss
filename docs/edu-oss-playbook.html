@@ -798,9 +798,9 @@
     Rather than prescribing a greenfield software build, <code>edu-oss</code> structures its technical and governance
     signoffs around a five-term integrated planning cycle (Salem et al., 2020; SCUP, 2024):
     <strong>Term 1 (Plan &amp; Resource)</strong> aligns planning, TCO, HECVAT 4, and budget, infrastructure, and FTE
-    authorization; <strong>Term 2 (Resource &amp; Do)</strong> pairs turnkey <code>make demo-up</code> pilot evaluation
-    and Central IT perimeter hardening with role onboarding and read-only ERP custody stand-up;
-    <strong>Term 3 (Do)</strong> executes full-term shadow validation; <strong>Term 4 (Assess)</strong> evaluates
+    authorization; <strong>Term 2 Tick</strong> pairs turnkey <code>make demo-up</code> pilot evaluation
+    and Central IT perimeter hardening with <strong>Term 2 Tock</strong> role onboarding and read-only ERP custody stand-up;
+    <strong>Term 3 Tick</strong> executes full-term parallel-run validation and <strong>Term 3 Tock</strong> completes steward/BI shadow signoff; <strong>Term 4 (Assess)</strong> evaluates
     operational, capacity, and fairness telemetry; and <strong>Term 5 (Adjust)</strong> refines workflows and planning
     baselines for the next cycle.
   </p>
@@ -941,7 +941,7 @@
 
   <!-- SECTION 6: PILOT REVIEW & DUAL-SERVER OLTP/OLAP -->
   <div class="section-head">
-    <div class="sec-kicker">Term 2 (Pilot Review &amp; Stand-Up Signoff) &bull; 01-oltp-olap-and-dba</div>
+    <div class="sec-kicker">Term 2 Tick &rarr; Tock (Pilot Review &rarr; Stand-Up Signoff) &bull; 01-oltp-olap-and-dba</div>
     <h2><span class="sec-num">06</span> Dual-Server OLTP/OLAP Architecture, RBAC/RLS &amp; DR</h2>
   </div>
   <p>
@@ -1141,7 +1141,7 @@
 
   <!-- SECTION 7: CDC / ELT & INTEGRATED CALENDAR -->
   <div class="section-head">
-    <div class="sec-kicker">Term 2–3 (Stand-Up Signoff &rarr; Parallel-Run Signoff) &bull; 02-elt-and-orchestration</div>
+    <div class="sec-kicker">Term 2 Tock &rarr; Term 3 Tick (Stand-Up Signoff &rarr; Parallel-Run Signoff) &bull; 02-elt-and-orchestration</div>
     <h2><span class="sec-num">07</span> CDC / ELT Ingestion, dbt Core, Integrated Calendar &amp; Orchestration</h2>
   </div>
   <p>
@@ -1206,7 +1206,7 @@
       </ul>
     </li>
     <li><strong>Dagster OSS, Cross-Stack Sensors &amp; <code>division-labs</code> CI:</strong> Orchestrates <code>dlt</code>, dbt, and ML scoring (<code>ml_gateway_dfw_scoring</code>) as Software-Defined Assets with overnight batch runs (<code>daily_overnight_elt_schedule</code> at <code>03:30 AM</code>), optional Add-Drop/Census-week intra-day delta refreshes (<code>intraday_census_tier1_delta_schedule</code>), <code>academic_calendar_milestone_sensor</code> yielding idempotent <code>RunRequest</code>s on Registrar-governed census/midterm/R2T4/EOT/statutory dates, quarterly FERPA/<code>pgaudit</code> compliance reporting (<code>make compliance-audit</code>), and Frappe Helpdesk failure/quarantine triage sensors. GitHub Actions CI enforces <code>ruff</code>, <code>pyright</code>, <code>sqlfluff</code> (including adapter templates), <code>dbt build</code>, <code>pytest</code>, <code>pip-audit</code>, CodeQL, and Trivy scans on every PR.</li>
-    <li><strong>Automated Data Quality, Singular Tests &amp; Shadow Reconciliation:</strong> YAML schema tests, Gold model contracts, <code>meta:</code> FERPA tags, <code>dbt-labs/audit_helper</code> (<code>make reconcile</code>) comparing legacy ODS vs. Gold row- and column-by-column during Term 3 until zero unexplained variance is achieved, plus singular SQL reconciliation tests in <code>tests/</code>:</li>
+    <li><strong>Automated Data Quality, Singular Tests &amp; Shadow Reconciliation:</strong> YAML schema tests, Gold model contracts, <code>meta:</code> FERPA tags, <code>dbt-labs/audit_helper</code> (<code>make reconcile</code>) comparing legacy ODS vs. Gold row- and column-by-column     during Term 3 Tick until zero unexplained variance is achieved, plus singular SQL reconciliation tests in <code>tests/</code>:</li>
   </ol>
 
   <div class="codeblock">
@@ -1228,7 +1228,7 @@
 
   <!-- SECTION 8: GOVERNANCE & FERPA -->
   <div class="section-head">
-    <div class="sec-kicker">Term 2–3 (Stand-Up Signoff &rarr; Shadow Signoff) &bull; 03-data-governance</div>
+    <div class="sec-kicker">Term 2 Tock &rarr; Term 3 Tock (Stand-Up Signoff &rarr; Shadow Signoff) &bull; 03-data-governance</div>
     <h2><span class="sec-num">08</span> Data Governance, Lineage &amp; Dual-Axis FERPA Classification</h2>
   </div>
   <p>
@@ -1327,7 +1327,7 @@
 
   <!-- SECTION 9: BI, EDUAI & ML -->
   <div class="section-head">
-    <div class="sec-kicker">Term 3–4 (Shadow Signoff &rarr; Assessment Signoff) &bull; 04-bi-and-analytics</div>
+    <div class="sec-kicker">Term 3 Tock &rarr; Term 4 (Shadow Signoff &rarr; Assessment Signoff) &bull; 04-bi-and-analytics</div>
     <h2><span class="sec-num">09</span> Certified BI, Local EduAI &amp; Governed Machine Learning</h2>
   </div>
   <p>
@@ -1355,13 +1355,13 @@
 
   <!-- SECTION 10: ITSM, COOKBOOK & OPERATIONAL ASSESSMENT -->
   <div class="section-head">
-    <div class="sec-kicker">Term 2–4 (Stand-Up Signoff &rarr; Assessment Signoff) &bull; 05-service-delivery-and-pm</div>
+    <div class="sec-kicker">Term 2 Tock &rarr; Term 4 (Stand-Up Signoff &rarr; Assessment Signoff) &bull; 05-service-delivery-and-pm</div>
     <h2><span class="sec-num">10</span> Service Delivery (ITSM), Editable Cookbook &amp; Operational Assessment</h2>
   </div>
   <p>
     <strong>Why This Matters Across Stand-Up &amp; Assessment:</strong> Standing up Frappe Helpdesk and the Editable Data
     Cookbook for the Stand-Up Signoff equips campus units with structured intake, survey cooldowns, and Steward
-    Sign-Off routing before Term 3 Shadow begins. Then in Term 4 (Assessment Signoff), IR leadership evaluates
+    Sign-Off routing before Term 3 Tock (Shadow Signoff) begins. Then in Term 4 (Assessment Signoff), IR leadership evaluates
     full-term ticket telemetry, Kanban WIP bottlenecks, KB deflection, and compliance logs
     (<code>make compliance-audit</code>) to decide what to start, improve, continue, or stop (DeGrandis, 2022; Fournier,
     2017; SCUP, 2024).
@@ -1420,7 +1420,7 @@
 
   <!-- SECTION 11: STATUTORY REPORTING, ACCREDITATION & INTEGRATED PLANNING -->
   <div class="section-head">
-    <div class="sec-kicker">Term 3–5 (Parallel-Run Signoff &rarr; Adjustment Plan) &bull; 06-federal-reporting-accreditation-plan</div>
+    <div class="sec-kicker">Term 3 Tick &rarr; Term 5 (Parallel-Run Signoff &rarr; Adjustment Plan) &bull; 06-federal-reporting-accreditation-plan</div>
     <h2><span class="sec-num">11</span> Institutional Reporting, Accreditation &amp; Integrated Planning</h2>
   </div>
   <p>
