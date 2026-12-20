@@ -63,7 +63,7 @@ Open `https://<your-domain>/` in a browser. You will be routed through **Caddy �
 
 - `provost_user@eduoss.local` (`provost`) — EduAI, Superset (all colleges + Net Tuition `L2_Internal`), OpenMetadata (`DataConsumer`), Data Cookbook & Frappe Helpdesk (`HD Customer`)
 - `dean_eng_user@eduoss.local` (`deaneng`) — EduAI (`ENG` RLS), Superset (`ENG` RLS, Net Tuition excluded), Data Cookbook & Frappe Helpdesk (`HD Customer`)
-- `ir_analyst@eduoss.local` (`analyst`) — EduAI, Superset (`Alpha`), Dagster, WhoDB, limited Tabularis (`managed-only` IR PgBouncer + DuckDB), VSCodium (`--profile ide`), OpenMetadata (`DataSteward`) & Frappe (`Agent`)
+- `ir_analyst@eduoss.local` (`analyst`) — EduAI, Superset (`Alpha`), Dagster, limited Tabularis (`managed-only` IR PgBouncer + DuckDB), VSCodium (`--profile ide`), OpenMetadata (`DataSteward`) & Frappe Ticket Desk + Kanban (`Agent`)
 - `admin@eduoss.local` (`admin`) — Full platform & DBA access across all consoles including full Tabularis DBM (`Postgres Direct` + `PgBouncer` + `DuckDB`), VSCodium, Superset (`Admin`), Dagster & Frappe (`System Manager`)
 
 ---

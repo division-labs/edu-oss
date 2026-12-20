@@ -724,13 +724,14 @@ def frappe_quarantine_triage_sensor(context: SensorEvaluationContext) -> SkipRea
     return SkipReason(reason)
 
 
-_VENV_DBT = REPO_ROOT / ".venv" / "bin" / "dbt"
+_VENV_DBT = REPO_ROOT / ".venv" / ("Scripts" if os.name == "nt" else "bin") / ("dbt.exe" if os.name == "nt" else "dbt")
 _DBT_EXECUTABLE = str(_VENV_DBT) if _VENV_DBT.exists() else "dbt"
 
 defs = Definitions(
     assets=[
         sis_and_external_bronze,
         university_analytics_dbt_assets,
+        ml_gateway_dfw_scoring,
         gold_marts_to_minio_parquet,
         bi_duckdb_snapshot,
         openmetadata_governance_sync,

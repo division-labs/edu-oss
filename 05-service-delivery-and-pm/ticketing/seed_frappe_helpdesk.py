@@ -71,7 +71,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.brand_tokens import BRAND_PALETTE, FONT_SANS, KANBAN_STATUS_PILLS
+from scripts.brand_tokens import BRAND_PALETTE, FONT_DISPLAY, FONT_SANS, KANBAN_STATUS_PILLS
 
 SLA_TO_PRIORITY = {
     "P1_Critical": "Urgent",
@@ -610,6 +610,7 @@ class FrappeClient:
         ws_name = "EduOSS Hub"
         ws_content = (
             '[{"id":"hdr1","type":"header","data":{"text":"<span class=\\"h4\\">EduOSS Platform &amp; Analytics Hub</span>","col":12}},'
+            '{"id":"sc0","type":"shortcut","data":{"shortcut_name":"Platform Portal","col":4}},'
             '{"id":"sc1","type":"shortcut","data":{"shortcut_name":"Superset Analytics","col":4}},'
             '{"id":"sc2","type":"shortcut","data":{"shortcut_name":"EduAI Query Assistant","col":4}},'
             '{"id":"sc3","type":"shortcut","data":{"shortcut_name":"Dagster Orchestration","col":4}},'
@@ -623,6 +624,11 @@ class FrappeClient:
             '{"id":"ch2","type":"chart","data":{"chart_name":"Work Mix by Intake Type","col":6}},'
             '{"id":"ch3","type":"chart","data":{"chart_name":"Ticket Status Pipeline","col":6}},'
             '{"id":"ch4","type":"chart","data":{"chart_name":"Priority Distribution","col":6}}]'
+        )
+        portal_shortcut_url = (
+            f"{FRAPPE_PUBLIC_ORIGIN}/"
+            if FRAPPE_PUBLIC_ORIGIN.endswith("localhost") or not FRAPPE_PUBLIC_ORIGIN.startswith("https://helpdesk.")
+            else FRAPPE_PUBLIC_ORIGIN.replace("https://helpdesk.", "https://", 1) + "/"
         )
         om_shortcut_url = (
             f"{FRAPPE_PUBLIC_ORIGIN}/sso/openmetadata"
@@ -639,6 +645,7 @@ class FrappeClient:
             "icon": "es-line-dashboard",
             "content": ws_content,
             "shortcuts": [
+                {"label": "Platform Portal", "type": "URL", "url": portal_shortcut_url},
                 {"label": "Superset Analytics", "type": "URL", "url": f"{SUPERSET_PUBLIC_ORIGIN}/superset/dashboard/eduoss-executive-command-center/"},
                 {"label": "EduAI Query Assistant", "type": "URL", "url": f"{EDUAI_PUBLIC_URL}/"},
                 {"label": "Dagster Orchestration", "type": "URL", "url": f"{DAGSTER_PUBLIC_URL}/"},
@@ -833,6 +840,48 @@ class FrappeClient:
             seeded.append(email)
         return seeded
 
+        self._ensure_helpdesk_polish()
+
+    def _ensure_helpdesk_polish(self) -> None:
+        """Mark Helpdesk onboarding complete for Administrator and demo personas."""
+        self.session.put(
+            f"{self.base_url}/api/resource/HD Settings/HD Settings",
+            json={"setup_complete": 1, "initial_helpdesk_name_setup_skipped": 1},
+            timeout=15,
+        )
+        step_keys = (
+            "setup_email_account",
+            "invite_agents",
+            "setup_sla",
+            "create_first_ticket",
+            "assign_to_agent",
+            "reply_on_ticket",
+            "comment_on_ticket",
+            "first_article",
+            "add_invite_contact",
+            "explore_customer_portal",
+        )
+        onb_json = json.dumps(
+            {"helpdesk_onboarding_status": [{"name": k, "completed": True} for k in step_keys]}
+        )
+        uids = (
+            ("Administrator",)
+            if is_production_env()
+            else (
+                "Administrator",
+                "admin@eduoss.local",
+                "ir_analyst@eduoss.local",
+                "provost_user@eduoss.local",
+                "dean_eng_user@eduoss.local",
+            )
+        )
+        for uid in uids:
+            self.session.put(
+                f"{self.base_url}/api/resource/User/{uid}",
+                json={"onboarding_status": onb_json},
+                timeout=10,
+            )
+
     def ensure_kanban_board(self) -> None:
         for field_name in ("agent_group", "ticket_type"):
             ps_name = f"HD Ticket-{field_name}-in_list_view"
@@ -915,6 +964,10 @@ class FrappeClient:
             ".eduoss-scroll-btn { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); width: 26px; height: 26px; border-radius: 999px; border: 1px solid rgba(15, 23, 42, 0.12); background: rgba(255, 255, 255, 0.9); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: #4b5563; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08); display: none; align-items: center; justify-content: center; cursor: pointer; z-index: 4; padding: 0; transition: background-color 140ms ease, transform 140ms ease, color 140ms ease; } "
             ".eduoss-scroll-btn:hover { background: #ffffff; color: #111827; transform: translateX(-50%) translateY(1px); } "
             ".kanban .kanban-column[data-scroll-bottom=\"1\"] .eduoss-scroll-btn { display: inline-flex; } "
+            ".eduoss-portal-pill { display: inline-flex !important; align-items: center !important; gap: 5px !important; height: 28px !important; padding: 0 11px !important; border-radius: 999px !important; background: #ffffff !important; border: 1px solid rgba(15, 23, 42, 0.12) !important; color: #111827 !important; font-size: 12px !important; font-weight: 500 !important; text-decoration: none !important; margin-right: 6px !important; } "
+            ".eduoss-portal-pill:hover { background: #f8fafc !important; border-color: rgba(15, 23, 42, 0.22) !important; } "
+            f".page-head {{ min-height: 48px !important; background: #ffffff !important; border-bottom: 1px solid {BRAND_PALETTE['border']} !important; }} "
+            f".page-head .title-text {{ font-family: {FONT_DISPLAY} !important; font-size: 16.5px !important; font-weight: 600 !important; letter-spacing: -0.02em !important; color: {BRAND_PALETTE['ink']} !important; }} "
             f".kanban-card {{ overflow: hidden !important; border-radius: 12px !important; border: 1px solid {BRAND_PALETTE['border']} !important; background: {BRAND_PALETTE['surface']} !important; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025) !important; transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease !important; }} "
             ".kanban-card:not(.add-card):hover { transform: translateY(-1px); border-color: rgba(15, 23, 42, 0.16) !important; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.05) !important; } "
             ".kanban-card-wrapper, .kanban-card-body, .kanban-title-area { min-width: 0 !important; max-width: 100% !important; } "
@@ -939,7 +992,25 @@ class FrappeClient:
             ".kanban-card .avatar-group.overlap .avatar { margin-left: 3px !important; }"
         )
         sync_scroll_js = (
+            "  function ensurePortalPill() {\n"
+            "    if (window.location.pathname.indexOf('/kanban/EduOSS') !== -1) {\n"
+            "      document.querySelectorAll('.page-head .title-text').forEach(function(tt) {\n"
+            "        if (tt.textContent !== 'EduOSS Kanban') tt.textContent = 'EduOSS Kanban';\n"
+            "      });\n"
+            "    }\n"
+            "    document.querySelectorAll('.page-head .page-actions').forEach(function(pa) {\n"
+            "      if (pa.querySelector('.eduoss-portal-pill')) return;\n"
+            "      var a = document.createElement('a');\n"
+            "      a.className = 'eduoss-portal-pill';\n"
+            "      a.innerHTML = '<span>Portal</span><svg width=\"11\" height=\"11\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" style=\"opacity:0.72;\"><path d=\"M7 17 17 7M7 7h10v10\"/></svg>';\n"
+            "      a.title = 'Up to edu-oss Platform Portal';\n"
+            "      var h = window.location.hostname || '';\n"
+            "      a.href = h.indexOf('helpdesk.') === 0 ? (window.location.protocol + '//' + h.slice('helpdesk.'.length) + '/') : '/';\n"
+            "      pa.insertBefore(a, pa.firstChild);\n"
+            "    });\n"
+            "  }\n"
             "  function syncKanbanScroll() {\n"
+            "    ensurePortalPill();\n"
             "    document.querySelectorAll('.kanban .kanban-column:not(.add-new-column)').forEach(function(col) {\n"
             "      var cards = col.querySelector('.kanban-cards');\n"
             "      var titleEl = col.querySelector('.kanban-column-title');\n"

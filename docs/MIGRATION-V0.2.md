@@ -16,7 +16,7 @@ This runbook is the step-by-step **campus production cutover guide** for **`v0.2
 
 | `EDUOSS_ENV` | Intended Use | Ingress & Auth Behavior | Demo Data & Secrets Rules |
 | :--- | :--- | :--- | :--- |
-| **`dev`** | Local workstation playground (`make quickstart` / `quickstart-full`) | Direct localhost ports (`:8088`, `:8502`, `:8089`, `:3080`, `:8085`, `:8978`) | Placeholder `.env.example` secrets allowed; demo personas & synthetic tickets seeded |
+| **`dev`** | Local workstation playground (`make quickstart` / `quickstart-full`) | Direct localhost ports (`:8088`, `:8502`, `:8089`, `:3080`, `:8978`) | Placeholder `.env.example` secrets allowed; demo personas & synthetic tickets seeded |
 | **`demo`** | Remote evaluation VM with synthetic university data | `deploy/docker-compose.prod.yml` behind Caddy TLS (`:443`) | Allows demo personas/tickets; blocks mixing if `.campus_initialized` is present |
 | **`sandbox`** | Campus pilot staging connected to real ERP/API extracts (`SOURCE_MODE=campus`) | `deploy/docker-compose.prod.yml` behind Caddy + `oauth2-proxy` | Blocks `SOURCE_MODE=campus` until `make purge-synthetic` clears `.synthetic_initialized` |
 | **`production`** | Live institutional analytics & statutory reporting (`SOURCE_MODE=campus`) | Zero-trust Caddy (`:443` only) + `oauth2-proxy` + native OIDC (`https://`) | Rejects weak/placeholder/`<12`-char secrets (`validate_env.py`); skips demo users & synthetic tickets |
@@ -179,7 +179,7 @@ Once the 2–4 week parallel run has zero unexplained variances, Domain Stewards
    - IR Data Cookbook & Glossary SOPs: `https://<host>/cookbook/`
    - Service Desk & Data Requests: `https://<host>/helpdesk`
    - Governed Self-Service AI: `https://<host>/eduai/`
-   - Analyst / DBA Web SQL: `https://<host>/sql/` (WhoDB) and `https://<host>/dba/` (Tabularis Web, `--profile admin`)
+   - Analyst / DBA Web SQL: `https://<host>/dba/` (Tabularis Web, `--profile admin`)
 3. **Revoke Legacy Ad-Hoc Replica Access:** Disable direct legacy reporting replica logins for ad-hoc BI tools so all campus analytics traffic runs through `edu-oss` Server 2 + PgBouncer RBAC (`role_ir_analyst`, `NOBYPASSRLS`).
 
 ---

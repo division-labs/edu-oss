@@ -36,7 +36,18 @@ sudo usermod -aG docker "$USER" && newgrp docker
 curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
-### Windows (WSL 2 Ubuntu)
+### Windows (Native PowerShell or WSL 2 Ubuntu)
+
+**Option 1 — Native Windows PowerShell (Docker Desktop + [`uv`](https://docs.astral.sh/uv/)):**
+```powershell
+# Ensure Git preserves LF line endings for container scripts (already enforced by .gitattributes)
+uv run python scripts/eduoss_cli.py bootstrap
+.venv\Scripts\python.exe scripts/demo_stack.py up
+# Stop / pause later:
+.venv\Scripts\python.exe scripts/stop_stack.py stop
+```
+
+**Option 2 — Windows WSL 2 Ubuntu (full `make` parity):**
 ```powershell
 # 1. In PowerShell (Administrator): install WSL 2 with Ubuntu and reboot if prompted
 wsl --install -d Ubuntu
@@ -155,22 +166,15 @@ make smoke-test
 
 ---
 
-## Remote Analyst & DBM Access (WhoDB, Tabularis Web & Engineering IDEs)
+## Remote Analyst & DBM Access (Tabularis Web & Engineering IDEs)
 
 Analysts and DBAs keep **zero campus databases or `L3`/`L4` student PII on personal laptops** and most users never need SSH tunnels or local SQL client installs:
 
-1. **WhoDB Web SQL Workbench (Analyst Portal — Zero SSH, Zero Client Installs):**
-   - **Local / LAN Dev (`make start` / `make quickstart-full`):** Open **`http://<analytics-host>:8085`** (or `http://127.0.0.1:8085` locally) in any browser—or inside VS Code's **Simple Browser**—to explore schemas, view interactive relationship graphs, and query both **`EduOSS Gold/Semantic BI (DuckDB)`** (`L1`/`L2` snapshot copy) and **`EduOSS OLTP`** (`ir_analyst_user` / `dean_eng_user` over PgBouncer) with zero `BYPASSRLS` defaults.
-   - **Production Zero-Trust (`make prod-up`):** Access **`https://<host>/sql/`** behind Caddy + `oauth2-proxy` (`WHODB_SECURE=true`, append-only audit log in `/data/whodb.audit.log`). Named analysts enter their own PostgreSQL RBAC credentials (`analyst_<netid>` / `dean_*` provisioned via [`01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql`](../01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql)) against `sis-pgbouncer:5432` / `sis_oltp`.
-
-2. **Tabularis Web (Professional DBM / DBA Portal — Apache-2.0):**
+1. **Tabularis Web (Role-Isolated DBM & Analyst SQL Portal — Apache-2.0):**
    - **Local / LAN Dev (`make start`):** Open **`https://<analytics-host>:8978`** (or `https://127.0.0.1:8978`, accepting Caddy's local self-signed TLS cert; dev password `EduossTabularisLocal2026!`) for SQL Notebooks, Visual `EXPLAIN` plan graphs, Visual Query Builder, inline CRUD, and DDL generation across **PostgreSQL** (`sis-postgres` direct DBA + `sis-pgbouncer` analyst RBAC) and **DuckDB** (`university_lakehouse_bi.duckdb`).
-   - **Production Zero-Trust (`--profile admin`):** Enable behind Caddy + `oauth2-proxy` at **`https://<host>/dba/`** (`TABULARIS_AUTH=proxy`, `--base-path /dba/`, `--connection-mode managed-only --access-scope tenant`, zero host ports):
-     ```bash
-     docker compose -f deploy/docker-compose.prod.yml --profile admin up -d --build
-     ```
+   - **Production Zero-Trust (`--profile admin`):** Access **`https://<host>/dba/`** behind Caddy + `oauth2-proxy` (`TABULARIS_AUTH=proxy`, `--base-path /dba/`, zero host ports). `Admin` routes to full `tabularis` (`Postgres Direct` + `PgBouncer` + `DuckDB`), while `Analyst` routes to isolated `tabularis-analyst` (`PgBouncer` read-only + `DuckDB`).
 
-3. **VSCodium (`Open-Remote-SSH`) / VS Code `Remote - SSH` / Campus VDI & Optional VSCodium Web (`--profile ide`):**
+2. **VSCodium (`Open-Remote-SSH`) / VS Code `Remote - SSH` / Campus VDI & Optional VSCodium Web (`--profile ide`):**
    - For engineers authoring dbt models, Python scripts, and SQLFluff-linted SQL, connect via **Open-Remote-SSH** (`jeanp413.open-remote-ssh` in VSCodium) or **Remote - SSH** (`ms-vscode-remote.remote-ssh`) from any client OS to `<user>@<analytics-host>` (or open VSCodium/VS Code on a Campus VDI jumpbox) and open the `EduOSS` folder.
    - Run **`make vscode-setup`** in the integrated terminal (or accept the workspace recommended extensions prompt) to install [`.vscode/extensions.json`](../.vscode/extensions.json) (`bastienboutonnet.vscode-dbt`, `sqlfluff.vscode-sqlfluff`, `charliermarsh.ruff`, `ms-python.python`) and write local-dev `~/.pgpass` (`0600`) entries for `psql` / CLI access without committing plaintext passwords to git.
    - For deployments without VDI/SSH access, enable the optional browser VSCodium (Code - OSS) IDE behind Caddy + `oauth2-proxy` at `https://<host>/ide/` (`docker compose -f deploy/docker-compose.prod.yml --profile ide up -d --build`), pre-baked from [`deploy/vscodium.Dockerfile`](../deploy/vscodium.Dockerfile).

@@ -25,7 +25,6 @@ REQUIRED_BACKUP_VOLUME_MOUNTS = frozenset(
         "cookbook_work",
         "tabularis_data",
         "tabularis_analyst_data",
-        "whodb_data",
         "vscodium_scratch",
         "dagster_home",
     }
@@ -47,7 +46,6 @@ SERVICES_FORBIDDEN_MINIO_ROOT = frozenset(
         "vscodium",
         "volume-backup",
         "superset",
-        "whodb",
         "tabularis",
         "tabularis-analyst",
     }

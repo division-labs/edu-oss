@@ -245,14 +245,24 @@ def _build_feature_matrix(feature_table: pa.Table) -> tuple[NDArray[np.float64],
     return x_mat, y_vec
 
 
+def _resolve_mlflow_tracking_uri(tracking_uri: str) -> str | None:
+    """Return a reachable MLflow tracking URI (handling root or `/mlflow` static-prefix)."""
+    base = tracking_uri.strip().rstrip("/")
+    if not base:
+        return None
+    candidates = [base] if base.endswith("/mlflow") else [base, f"{base}/mlflow"]
+    for cand in candidates:
+        try:
+            resp = requests.get(f"{cand}/health", timeout=2)
+            if resp.ok:
+                return cand
+        except requests.RequestException:
+            continue
+    return None
+
+
 def _mlflow_reachable(tracking_uri: str) -> bool:
-    if not tracking_uri:
-        return False
-    try:
-        resp = requests.get(f"{tracking_uri.rstrip('/')}/health", timeout=2)
-        return resp.ok
-    except requests.RequestException:
-        return False
+    return _resolve_mlflow_tracking_uri(tracking_uri) is not None
 
 
 def _upload_bytes_to_minio(bucket: str, object_name: str, payload: bytes, content_type: str) -> bool:
@@ -487,14 +497,15 @@ def run_gateway_dfw_pipeline(
     tracking_uri = (
         mlflow_tracking_uri if mlflow_tracking_uri is not None else os.getenv("MLFLOW_TRACKING_URI", "")
     ).strip()
+    resolved_mlflow_uri = _resolve_mlflow_tracking_uri(tracking_uri)
     mlflow_logged = False
-    if _mlflow_reachable(tracking_uri):
+    if resolved_mlflow_uri is not None:
         import mlflow
         import mlflow.xgboost as mlflow_xgboost
         import pandas as pd
         from mlflow.models import infer_signature
 
-        mlflow.set_tracking_uri(tracking_uri)
+        mlflow.set_tracking_uri(resolved_mlflow_uri)
         mlflow.set_experiment("eduoss-gateway-dfw-risk")
         logging.getLogger("mlflow.utils.environment").setLevel(logging.ERROR)
         sample_df = pd.DataFrame(x_mat[:5], columns=pd.Index(FEATURE_COLUMNS))

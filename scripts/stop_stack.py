@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -24,33 +25,64 @@ COMPOSE_STACKS: tuple[tuple[str, tuple[str, ...], str | None], ...] = (
 )
 
 
+def _stop_windows_port_listeners(ports: tuple[int, ...]) -> None:
+    """Terminate host listeners on Windows via `netstat -ano` + `taskkill`."""
+    res = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, check=False)
+    port_tokens = {f":{p}" for p in ports}
+    pids: set[int] = set()
+    for line in res.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 5 and parts[3].upper() == "LISTENING":
+            local_addr = parts[1]
+            if any(local_addr.endswith(tok) for tok in port_tokens) and parts[-1].isdigit():
+                pids.add(int(parts[-1]))
+    for pid in pids:
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+
 def stop_host_processes() -> None:
-    """Stop Dagster and EduAI via PID files (process group) and port listeners, escalating SIGTERM -> SIGKILL."""
-    tracked_pgids: list[int] = []
+    """Stop Dagster and EduAI via PID files and port listeners across POSIX and Windows."""
+    tracked_pids: list[int] = []
     for pid_path in PID_FILES:
         if pid_path.exists():
             raw = pid_path.read_text(encoding="utf-8").strip()
             if raw.isdigit():
-                tracked_pgids.append(int(raw))
+                tracked_pids.append(int(raw))
             pid_path.unlink(missing_ok=True)
 
-    for pgid in tracked_pgids:
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(pgid, signal.SIGTERM)
+    if os.name == "nt":
+        for pid in tracked_pids:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        _stop_windows_port_listeners((3000, 8502))
+        return
 
-    for port in (3000, 8502):
-        res = subprocess.run(["lsof", "-ti", f":{port}"], capture_output=True, text=True, check=False)
-        for pid_str in res.stdout.split():
-            if pid_str.isdigit():
-                with contextlib.suppress(ProcessLookupError, PermissionError):
-                    os.kill(int(pid_str), signal.SIGTERM)
+    killpg_fn = getattr(os, "killpg", None)
+    sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
+
+    for pgid in tracked_pids:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            if killpg_fn is not None:
+                killpg_fn(pgid, signal.SIGTERM)
+            else:
+                os.kill(pgid, signal.SIGTERM)
+
+    if shutil.which("lsof"):
+        for port in (3000, 8502):
+            res = subprocess.run(["lsof", "-ti", f":{port}"], capture_output=True, text=True, check=False)
+            for pid_str in res.stdout.split():
+                if pid_str.isdigit():
+                    with contextlib.suppress(ProcessLookupError, PermissionError):
+                        os.kill(int(pid_str), signal.SIGTERM)
 
     deadline = time.time() + 5.0
-    while tracked_pgids and time.time() < deadline:
+    while tracked_pids and time.time() < deadline:
         still_alive = False
-        for pgid in tracked_pgids:
+        for pgid in tracked_pids:
             try:
-                os.killpg(pgid, 0)
+                if killpg_fn is not None:
+                    killpg_fn(pgid, 0)
+                else:
+                    os.kill(pgid, 0)
                 still_alive = True
             except (ProcessLookupError, PermissionError):
                 pass
@@ -58,9 +90,12 @@ def stop_host_processes() -> None:
             break
         time.sleep(0.25)
 
-    for pgid in tracked_pgids:
+    for pgid in tracked_pids:
         with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(pgid, signal.SIGKILL)
+            if killpg_fn is not None:
+                killpg_fn(pgid, sigkill)
+            else:
+                os.kill(pgid, sigkill)
 
 
 def stop_compose_stacks(action: str = "stop", remove_volumes: bool = False) -> None:

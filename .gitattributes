@@ -1,0 +1,39 @@
+* text=auto eol=lf
+
+# Container entrypoints & POSIX shell scripts must never check out with CRLF on Windows
+*.sh text eol=lf
+*.bash text eol=lf
+
+# Source, SQL, config, and documentation
+*.py text eol=lf
+*.sql text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.toml text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.html text eol=lf
+*.css text eol=lf
+*.js text eol=lf
+*.txt text eol=lf
+Dockerfile* text eol=lf
+Caddyfile* text eol=lf
+Makefile text eol=lf
+
+# Native Windows scripts if added later
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary assets
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.pdf binary
+*.mp4 binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.duckdb binary

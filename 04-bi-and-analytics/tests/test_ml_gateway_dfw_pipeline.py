@@ -190,6 +190,7 @@ def test_dagster_ml_asset_and_openmetadata_mlmodel_lineage() -> None:
     from orchestration.definitions import defs, intraday_bi_refresh_job
 
     graph = defs.resolve_asset_graph()
+    defs.get_repository_def().load_all_definitions()
     keys = {k.to_user_string() for k in graph.get_all_asset_keys()}
     assert "ml_gateway_dfw_scoring" in keys
     selected = {k.to_user_string() for k in intraday_bi_refresh_job.selection.resolve(graph)}
@@ -249,7 +250,7 @@ def test_unified_storage_ml_profile_and_caddy_isolation() -> None:
 
     caddy = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
     caddy_sub = (REPO_ROOT / "deploy/Caddyfile.subdomains").read_text(encoding="utf-8")
-    assert "handle_path /mlflow/*" in caddy
+    assert "handle /mlflow*" in caddy
     assert "reverse_proxy mlflow:5000" in caddy
     assert "mlflow.{$EDUOSS_DOMAIN:eduoss.local}" in caddy_sub
 

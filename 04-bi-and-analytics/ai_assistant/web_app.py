@@ -10,6 +10,7 @@ import os
 import queue
 import re
 import runpy
+import shutil
 import signal
 import sys
 import threading
@@ -33,7 +34,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.brand_tokens import BRAND_PALETTE, FONT_SANS, KANBAN_STATUS_PILLS
+from scripts.brand_tokens import BRAND_PALETTE, FLAT_PILL_BUTTONS, FONT_SANS, KANBAN_STATUS_PILLS
 
 
 def _origin_for_prefixed_url(url: str, path_prefix: str) -> str:
@@ -255,8 +256,8 @@ HTML_PAGE = """<!doctype html>
   <title>EduAI</title>
   <style>
     :root {
-      --sidebar-bg: #fafafa;
-      --bg: #ffffff;
+      --sidebar-bg: #ffffff;
+      --bg: #fafafa;
       --surface: #f8fafc;
       --border: rgba(15, 23, 42, 0.08);
       --border-strong: rgba(15, 23, 42, 0.14);
@@ -265,6 +266,8 @@ HTML_PAGE = """<!doctype html>
       --accent: #111827;
       --accent-soft: #f3f4f6;
       --pastel-blue: #2563eb;
+      --pastel-blue-bg: rgba(37, 99, 235, 0.07);
+      --pastel-blue-border: rgba(37, 99, 235, 0.18);
       --ok: #059669;
       --err-bg: #fef2f2;
       --err-border: #fecaca;
@@ -286,26 +289,41 @@ HTML_PAGE = """<!doctype html>
       border-right: 1px solid var(--border);
       display: flex;
       flex-direction: column;
-      padding: 1rem 0.85rem;
+      padding: 0 0.85rem 1rem;
       gap: 0.9rem;
       flex-shrink: 0;
     }
-    .side-top { display: flex; align-items: center; justify-content: space-between; padding: 0 0.25rem; }
-    .side-brand { font-weight: 600; font-size: 0.92rem; letter-spacing: -0.01em; }
+    .side-top {
+      height: 48px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin: 0 -0.85rem;
+      padding: 0 1.1rem;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .side-brand {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", sans-serif;
+      font-weight: 600;
+      font-size: 16.5px;
+      letter-spacing: -0.02em;
+      color: var(--text);
+    }
     .new-chat {
       width: 100%;
       background: #fff;
       color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 0.5rem 0.75rem;
-      font-size: 0.82rem;
+      border: 1px solid var(--border-strong);
+      border-radius: 999px;
+      padding: 0.45rem 0.85rem;
+      font-size: 0.8rem;
       font-weight: 500;
       cursor: pointer;
-      text-align: left;
-      transition: background 0.15s, border-color 0.15s;
+      text-align: center;
+      transition: background 0.14s, border-color 0.14s;
     }
-    .new-chat:hover { background: var(--accent-soft); border-color: var(--border-strong); }
+    .new-chat:hover { background: var(--surface); border-color: rgba(15, 23, 42, 0.22); }
     .side-label {
       font-family: "SF Mono", "Menlo", ui-monospace, monospace;
       font-size: 0.67rem;
@@ -316,13 +334,16 @@ HTML_PAGE = """<!doctype html>
       padding: 0 0.25rem;
     }
     .role-badge {
-      padding: 0.48rem 0.65rem;
-      border-radius: 9px;
-      border: 1px solid var(--border);
-      background: #fff;
-      color: var(--text);
-      font-size: 0.79rem;
-      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      width: fit-content;
+      padding: 0.2rem 0.68rem;
+      border-radius: 999px;
+      border: 1px solid var(--pastel-blue-border);
+      background: var(--pastel-blue-bg);
+      color: var(--pastel-blue);
+      font-size: 0.74rem;
+      font-weight: 600;
     }
     .history-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 0.2rem; }
     .hist-item {
@@ -339,38 +360,65 @@ HTML_PAGE = """<!doctype html>
     .side-footer { font-size: 0.73rem; color: var(--muted); border-top: 1px solid var(--border); padding-top: 0.7rem; line-height: 1.45; }
     .main-col { flex: 1; display: flex; flex-direction: column; min-width: 0; background: var(--bg); }
     .topbar {
-      padding: 0.75rem 1.5rem;
+      height: 48px;
+      padding: 0 1.75rem;
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 1rem;
       font-size: 0.78rem;
       color: var(--muted);
+      background: #ffffff;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
     }
+    .topbar-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.85rem;
+    }
+    .portal-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 28px;
+      padding: 0 12px;
+      border-radius: 999px;
+      background: #ffffff;
+      border: 1px solid var(--border-strong);
+      color: var(--text);
+      font-size: 0.76rem;
+      font-weight: 500;
+      text-decoration: none;
+      white-space: nowrap;
+      transition: background 0.14s, border-color 0.14s;
+    }
+    .portal-pill:hover { background: var(--surface); border-color: rgba(15, 23, 42, 0.22); }
     .status-dot { display: inline-flex; align-items: center; gap: 0.4rem; }
     .status-dot::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
     .chat-scroll {
       flex: 0 1 auto;
       overflow-y: auto;
-      padding: 1.5rem 1.25rem 0.75rem;
+      padding: 1.5rem 1.5rem 0.75rem;
       display: flex;
       flex-direction: column;
       align-items: center;
       width: 100%;
     }
-    .chat-scroll.is-empty { margin-top: 12vh; }
-    .chat-thread { width: 100%; max-width: 700px; display: flex; flex-direction: column; gap: 1.35rem; }
-    .hero { text-align: center; padding-bottom: 0.5rem; transition: opacity 0.25s ease, max-height 0.3s ease; max-height: 160px; overflow: hidden; }
+    .chat-scroll.is-empty { margin-top: auto; padding-top: 1.5rem; }
+    .chat-thread { width: 100%; max-width: 720px; display: flex; flex-direction: column; gap: 1.35rem; }
+    .hero { text-align: center; padding-bottom: 0.35rem; transition: opacity 0.25s ease, max-height 0.3s ease; max-height: 160px; overflow: hidden; }
     .hero.fade-out { opacity: 0; max-height: 0; padding: 0; pointer-events: none; }
     .hero h2 { margin: 0 0 0.4rem; font-size: 1.68rem; font-weight: 600; letter-spacing: -0.025em; }
-    .hero p { margin: 0 auto; max-width: 500px; color: var(--muted); font-size: 0.88rem; line-height: 1.5; }
-    #starterBlock { overflow: hidden; transition: opacity 0.28s ease, max-height 0.35s ease, margin 0.35s ease; max-height: 420px; opacity: 1; margin-top: 0.85rem; width: 100%; max-width: 700px; }
+    .hero p { margin: 0 auto; max-width: 520px; color: var(--muted); font-size: 0.88rem; line-height: 1.5; }
+    #starterBlock { overflow: hidden; transition: opacity 0.28s ease, max-height 0.35s ease, margin 0.35s ease; max-height: 420px; opacity: 1; margin-top: 0.9rem; width: 100%; max-width: 720px; }
     #starterBlock.fade-out { opacity: 0; max-height: 0; margin-top: 0; pointer-events: none; }
-    .prompt-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; margin-top: 0.85rem; }
+    .prompt-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.65rem; margin-top: 0.25rem; }
     .prompt-card {
       background: #fff;
       border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 0.72rem 0.9rem;
+      border-radius: 14px;
+      padding: 0.78rem 0.95rem;
       cursor: pointer;
       transition: border-color 0.15s ease, background 0.15s ease;
       display: flex;
@@ -414,32 +462,33 @@ HTML_PAGE = """<!doctype html>
     }
     .actions { display: flex; gap: 0.45rem; margin-top: 0.6rem; flex-wrap: wrap; }
     .btn {
-      border: 1px solid var(--border);
+      border: 1px solid var(--border-strong);
       border-radius: 999px;
-      padding: 0.38rem 0.8rem;
+      padding: 0.38rem 0.9rem;
       font-size: 0.77rem;
       font-weight: 500;
       cursor: pointer;
       background: #fff;
       color: var(--text);
     }
-    .btn:hover { background: var(--accent-soft); }
-    .btn-ir { background: var(--accent); color: #fff; border-color: var(--accent); }
-    .btn-ir:hover { opacity: 0.9; background: var(--accent); }
+    .btn:hover { background: var(--surface); }
+    .btn-ir { background: #2563eb; color: #fff; border-color: #2563eb; }
+    .btn-ir:hover { background: #1d4ed8; border-color: #1d4ed8; }
     .btn:disabled { opacity: 0.55; cursor: default; }
     .composer-dock {
-      width: 100%; padding: 0.5rem 1.25rem 1.5rem; display: flex; flex-direction: column; align-items: center;
+      width: 100%; padding: 0.5rem 1.5rem 1.5rem; display: flex; flex-direction: column; align-items: center;
+      margin-bottom: auto;
       transition: margin-top 0.35s cubic-bezier(0.22, 1, 0.36, 1);
     }
-    .composer-dock.is-bottom { margin-top: 0.25rem; }
+    .composer-dock.is-bottom { margin-top: 0.25rem; margin-bottom: 0; }
     .bottom-notes {
       margin-top: auto; width: 100%; padding: 0.75rem 1.5rem 0.9rem;
       text-align: center; font-size: 0.72rem; color: var(--muted); opacity: 0.78;
     }
     .composer-pill {
-      width: 100%; max-width: 700px; display: flex; align-items: center; gap: 0.5rem;
+      width: 100%; max-width: 720px; display: flex; align-items: center; gap: 0.5rem;
       background: #fff; border: 1px solid var(--border-strong); border-radius: 22px; padding: 0.45rem 0.55rem 0.45rem 1rem;
-      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04); transition: border-color 0.15s;
+      transition: border-color 0.15s;
     }
     .composer-pill:focus-within { border-color: rgba(15, 23, 42, 0.28); }
     textarea {
@@ -475,7 +524,10 @@ HTML_PAGE = """<!doctype html>
   <div class="main-col">
     <div class="topbar">
       <span class="status-dot">Local On-Prem · Metadata-Only</span>
-      <span>Sandbox Drafts · Submit to Domain Steward for Certification</span>
+      <span class="topbar-right">
+        <span>Sandbox Drafts · Submit to Domain Steward for Certification</span>
+        <a class="portal-pill" id="eduaiPortalLink" href="/" title="Up to edu-oss Platform Portal"><span>Portal</span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.72;" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg></a>
+      </span>
     </div>
 
     <div class="chat-scroll is-empty" id="chatWrap">
@@ -505,6 +557,12 @@ HTML_PAGE = """<!doctype html>
 
   <script>
     const chat = document.getElementById("chat");
+    (function () {
+      const pl = document.getElementById("eduaiPortalLink");
+      if (pl && window.location.hostname.startsWith("eduai.")) {
+        pl.href = window.location.protocol + "//" + window.location.hostname.slice("eduai.".length) + "/";
+      }
+    })();
     const chatWrap = document.getElementById("chatWrap");
     const form = document.getElementById("askForm");
     const qInput = document.getElementById("question");
@@ -1285,6 +1343,34 @@ def get_institutional_calendar_context(
     return summary
 
 
+_MLFLOW_HEALTH_CACHE: tuple[float, bool] = (0.0, False)
+
+
+def _is_mlflow_enabled() -> bool:
+    raw = os.getenv("EDUOSS_ML_ENABLED", "").strip().lower()
+    if raw in {"0", "false", "no"}:
+        return False
+    if raw in {"1", "true", "yes"}:
+        return True
+    if raw == "auto":
+        global _MLFLOW_HEALTH_CACHE
+        now = time.monotonic()
+        cached_at, cached_val = _MLFLOW_HEALTH_CACHE
+        if now - cached_at < 15.0:
+            return cached_val
+        tracking_uri = os.getenv("MLFLOW_TRACKING_URI", "http://mlflow:5000/mlflow").strip().rstrip("/")
+        health_url = f"{tracking_uri}/health" if tracking_uri.endswith("/mlflow") else f"{tracking_uri}/mlflow/health"
+        ok = False
+        try:
+            resp = requests.get(health_url, timeout=0.6)
+            ok = resp.status_code == 200
+        except requests.RequestException:
+            ok = False
+        _MLFLOW_HEALTH_CACHE = (now, ok)
+        return ok
+    return True
+
+
 def render_portal_html(
     role: str,
     eduoss_env: str | None = None,
@@ -1298,48 +1384,63 @@ def render_portal_html(
     raw_domain = (domain or os.getenv("EDUOSS_DOMAIN", "localhost")).strip() or "localhost"
     base_domain = raw_domain if re.fullmatch(r"[A-Za-z0-9.-]{1,253}", raw_domain) else "localhost"
 
-    def svc_href(subpath: str, subdomain: str) -> str:
+    ml_enabled = _is_mlflow_enabled()
+
+    def svc_href(subpath: str, subdomain: str, subdomain_path: str = "/") -> str:
         if subdomain_mode and base_domain not in {"localhost", "127.0.0.1"}:
-            return f"https://{subdomain}.{base_domain}/"
+            suffix = subdomain_path if subdomain_path.startswith("/") else f"/{subdomain_path}"
+            return f"https://{subdomain}.{base_domain}{suffix}"
         return subpath
 
     icons: dict[str, str] = {
         "ai": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"/><path d="M5 18l.9 2.1L8 21l-2.1.9L5 24l-.9-2.1L2 21l2.1-.9L5 18z"/></svg>',
         "bi": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><rect x="7" y="10" width="3" height="7" rx="1"/><rect x="12" y="6" width="3" height="11" rx="1"/><rect x="17" y="13" width="3" height="4" rx="1"/></svg>',
-        "helpdesk": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/><path d="M15 4v16"/></svg>',
+        "helpdesk": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v3a2 2 0 0 0 0 4v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a2 2 0 0 0 0-4V7z"/><path d="M9 10h6"/><path d="M9 14h4"/></svg>',
+        "kanban": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/><path d="M15 4v16"/></svg>',
         "gov": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>',
         "docs": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>',
         "elt": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M8.5 7.5L11 15"/><path d="M15.5 7.5L13 15"/></svg>',
-        "sql": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></svg>',
         "dba": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01"/><path d="M7 17h.01"/></svg>',
         "ide": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
         "ml": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>',
     }
 
     featured_consoles = [
-        ("EduAI Assistant", "Ask campus data questions in plain English — local Text-to-SQL gated by L1/L2 governance & sqlglot AST.", svc_href("/eduai/", "eduai"), "AI · L1/L2", "Ollama · L1/L2 AST", "ai", {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"}, None),
+        ("EduAI", "Ask campus data questions in plain English — local Text-to-SQL gated by L1/L2 governance & sqlglot AST.", svc_href("/eduai/", "eduai"), "AI · L1/L2", "Ollama · L1/L2 AST", "ai", {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"}, None),
         ("Apache Superset", "Institutionally Certified multi-tab executive dashboards with college-scoped RLS & FERPA n < 10 suppression.", svc_href("/superset/", "superset"), "BI · Certified", "6 Tabs · College RLS", "bi", {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"}, None),
     ]
     workspace_consoles = [
         (
             "Frappe Helpdesk",
-            "4-Tier SLAs, edu-oss Hub & Kanban triage"
-            if role in {"admin", "ir_analyst_user"}
-            else "IR data request intake & Knowledge Base",
-            svc_href("/sso/frappe" if use_demo_sso else "/helpdesk", "helpdesk"),
-            "ITSM · PM" if role in {"admin", "ir_analyst_user"} else "ITSM · Intake",
+            "4-Tier SLAs, data requests & Knowledge Base",
+            svc_href("/sso/frappe" if use_demo_sso else "/helpdesk", "helpdesk", "/helpdesk"),
+            "ITSM · Desk",
             "helpdesk",
             {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"},
             None,
         ),
+        (
+            "EduOSS Kanban",
+            "Scrumban WIP limits, steward queues & triage",
+            svc_href(
+                "/sso/frappe?rd=/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board"
+                if use_demo_sso
+                else "/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board",
+                "helpdesk",
+                "/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board",
+            ),
+            "ITSM · Kanban",
+            "kanban",
+            {"admin", "ir_analyst_user"},
+            None,
+        ),
         ("OpenMetadata", "Catalog, Business Glossary, lineage & FERPA tags", svc_href("/sso/openmetadata" if use_demo_sso else "/governance/", "governance"), "Governance", "gov", {"admin", "provost_user", "ir_analyst_user"}, None),
-        ("Data Cookbook", "Live-editable SQL recipes, catalog & SOPs", svc_href("/cookbook/", "cookbook"), "Docs · SOPs", "docs", {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"}, None),
-        ("Dagster OSS", "Medallion ELT pipelines & calendar sensors", svc_href("/dagster/", "dagster"), "ELT · Ops", "elt", {"admin", "ir_analyst_user"}, None),
+        ("EduOSS Cookbook", "5-tab SQL recipes, data catalog, SOPs & live editor", svc_href("/cookbook/", "cookbook"), "Docs · SOPs", "docs", {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"}, None),
     ]
     engineering_consoles = [
-        ("WhoDB Web SQL", "Interactive DuckDB BI & Postgres explorer", svc_href("/sql/", "sql"), "SQL · Analyst", "sql", {"admin", "ir_analyst_user"}, None),
+        ("Dagster OSS", "Medallion ELT pipelines & calendar sensors", svc_href("/dagster/", "dagster"), "ELT · Ops", "elt", {"admin", "ir_analyst_user"}, None),
         (
-            "Tabularis Web",
+            "Tabularis",
             "Postgres Direct, PgBouncer & DuckDB BI"
             if role == "admin"
             else "Read-only PgBouncer & DuckDB BI studio",
@@ -1349,8 +1450,18 @@ def render_portal_html(
             {"admin", "ir_analyst_user"},
             None,
         ),
-        ("VSCodium IDE", "Python 3.12 ML, Jupyter, dbt & SQLFluff IDE", svc_href("/ide/?folder=/home/eduoss/workspace", "ide"), "IDE · ML/dbt", "ide", {"admin", "ir_analyst_user"}, None),
-        ("MLflow Registry", "XGBoost tracking, SHAP cards & S3 models", svc_href("/mlflow/", "mlflow"), "ML · Registry", "ml", {"admin", "ir_analyst_user"}, None),
+        ("VSCodium", "Python 3.12 ML, Jupyter, dbt & SQLFluff IDE", svc_href("/ide/?folder=/home/eduoss/workspace", "ide"), "IDE · ML/dbt", "ide", {"admin", "ir_analyst_user"}, None),
+        (
+            "MLflow",
+            "XGBoost tracking, SHAP cards & S3 models"
+            if ml_enabled
+            else "Requires Docker VM >= 10 GiB (--profile ml)",
+            svc_href("/mlflow/", "mlflow"),
+            "ML · Registry",
+            "ml",
+            {"admin", "ir_analyst_user"} if ml_enabled else set(),
+            None,
+        ),
     ]
 
     def _render_hero_cards() -> str:
@@ -1419,7 +1530,11 @@ def render_portal_html(
         </div>"""
                 )
             else:
-                req_label = "Admin / Analyst" if "provost_user" not in allowed_roles else "Provost+"
+                req_label = (
+                    "Profile: ml"
+                    if not allowed_roles
+                    else ("Admin / Analyst" if "provost_user" not in allowed_roles else "Provost+")
+                )
                 out.append(
                     f"""<div class="app-row card-disabled" aria-disabled="true" title="{html.escape(req_label)}">
           <div class="app-row-main">
@@ -1675,13 +1790,10 @@ def render_portal_html(
     .status-group {{
       display: inline-flex;
       align-items: center;
-      background: rgba(255, 255, 255, 0.85);
-      backdrop-filter: blur(10px);
-      -webkit-backdrop-filter: blur(10px);
-      border: 1px solid var(--border);
+      background: {FLAT_PILL_BUTTONS["standard"].bg};
+      border: 1px solid {FLAT_PILL_BUTTONS["standard"].border};
       border-radius: 999px;
       padding: 0.34rem 0.85rem;
-      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
       font-size: 0.78rem;
       font-weight: 500;
       color: var(--ink);
@@ -1692,21 +1804,17 @@ def render_portal_html(
     .status-sep {{ width: 1px; height: 12px; background: var(--border-strong); }}
     .btn-out {{
       text-decoration: none;
-      background: rgba(255, 255, 255, 0.92);
-      color: var(--ink);
-      border: 1px solid var(--border-strong);
+      background: {FLAT_PILL_BUTTONS["standard"].bg};
+      color: {FLAT_PILL_BUTTONS["standard"].fg};
+      border: 1px solid {FLAT_PILL_BUTTONS["standard"].border};
       border-radius: 999px;
       padding: 0.35rem 0.9rem;
       font-size: 0.78rem;
       font-weight: 500;
-      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-      transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+      transition: background 0.14s ease;
     }}
     .btn-out:hover {{
-      background: #ffffff;
-      border-color: rgba(15, 23, 42, 0.28);
-      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.07);
-      transform: translateY(-0.5px);
+      background: {FLAT_PILL_BUTTONS["standard"].hover_bg};
     }}
     .section {{ margin-top: 0; }}
     .sec-head {{ margin-bottom: 1.1rem; }}
@@ -2223,13 +2331,13 @@ def render_portal_html(
       <div class="bento-pair">
         <div class="bento-module">
           <div class="module-head">
-            <span class="module-kicker">Governance, Service &amp; ELT</span>
+            <span class="module-kicker">Governance &amp; Service Desk</span>
           </div>
           <div class="app-list">{workspace_cards_html}</div>
         </div>
         <div class="bento-module">
           <div class="module-head">
-            <span class="module-kicker">SQL, IDE &amp; Machine Learning</span>
+            <span class="module-kicker">ELT, SQL, IDE &amp; ML</span>
           </div>
           <div class="app-list">{engineering_cards_html}</div>
         </div>
@@ -2237,6 +2345,11 @@ def render_portal_html(
     </section>
   </div>
   <script>
+  try {{
+    if (!window.localStorage.getItem("dagster-theme")) {{
+      window.localStorage.setItem("dagster-theme", '"Light"');
+    }}
+  }} catch (_e) {{}}
   (function () {{
     var panel = document.getElementById("edu-calendar-panel");
     var inp = document.getElementById("edu-cal-date-input");
@@ -2536,8 +2649,8 @@ class AssistantHandler(BaseHTTPRequestHandler):
             active_env = os.getenv("EDUOSS_ENV", EDUOSS_ENV).strip().lower() or "dev"
             qs = parse_qs(urlparse(self.path).query)
             raw_rd = (qs.get("rd") or ["/helpdesk"])[0].replace("\r", "").replace("\n", "")
-            safe_match = re.fullmatch(r"/(?:helpdesk|app)(?:/[A-Za-z0-9._~/%-]*)?", raw_rd)
-            target_rd = safe_match.group(0) if (safe_match and not raw_rd.startswith("//")) else "/helpdesk"
+            safe_match = re.fullmatch(r"/(?:helpdesk|app)(?:/[A-Za-z0-9._~/% -]*)?", raw_rd)
+            target_rd = safe_match.group(0).replace(" ", "%20") if (safe_match and not raw_rd.startswith("//")) else "/helpdesk"
             if self._is_standup_mode() or active_env not in {"demo", "dev"}:
                 self._send_bytes(
                     b'{"error":"Demo SSO password bridge is disabled in standup/production; use native OIDC login."}',
@@ -2648,8 +2761,10 @@ class AssistantHandler(BaseHTTPRequestHandler):
             self._send_bytes(json.dumps(cal_payload, default=str).encode("utf-8"), "application/json")
             return
         if clean_path == "/cookbook-api/session":
+            build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
+            tabs_info = build_mod["get_cookbook_tab_summary"]()
             self._send_bytes(
-                json.dumps({"role": role, "can_edit": role in COOKBOOK_EDIT_ROLES}).encode("utf-8"),
+                json.dumps({"role": role, "can_edit": role in COOKBOOK_EDIT_ROLES, **tabs_info}).encode("utf-8"),
                 "application/json",
             )
             return
@@ -2671,8 +2786,15 @@ class AssistantHandler(BaseHTTPRequestHandler):
             if not str(target).startswith(str(COOKBOOK_SOURCE_DIR.resolve())) or not target.is_file():
                 self._send_bytes(b'{"error":"Cookbook source page not found."}', "application/json", HTTPStatus.NOT_FOUND)
                 return
+            generated_pages = set(build_mod.get("GENERATED_COOKBOOK_PAGES", ()))
             self._send_bytes(
-                json.dumps({"path": rel_path, "content": target.read_text(encoding="utf-8")}).encode("utf-8"),
+                json.dumps(
+                    {
+                        "path": rel_path,
+                        "content": target.read_text(encoding="utf-8"),
+                        "is_generated": rel_path in generated_pages,
+                    }
+                ).encode("utf-8"),
                 "application/json",
             )
             return
@@ -2702,14 +2824,62 @@ class AssistantHandler(BaseHTTPRequestHandler):
         role = self._resolve_role()
         question = str(payload.get("question", "")).strip()
 
+        if self.path == "/cookbook-api/create-tab":
+            if role not in COOKBOOK_EDIT_ROLES:
+                self._send_bytes(b'{"error":"Cookbook tab creation requires Admin or IR Analyst role."}', "application/json", HTTPStatus.FORBIDDEN)
+                return
+            title = re.sub(r"\s+", " ", str(payload.get("title", "")).strip())
+            build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
+            max_len = int(build_mod["MAX_TAB_TITLE_LEN"])
+            max_tabs = int(build_mod["MAX_TAB_SLOTS"])
+            if not title or len(title) > max_len:
+                self._send_bytes(
+                    json.dumps({"error": f"Tab title must be 1-{max_len} characters."}).encode("utf-8"),
+                    "application/json",
+                    HTTPStatus.BAD_REQUEST,
+                )
+                return
+            slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "custom-tab"
+            rel_path = f"{slug}/index.md"
+            target = (COOKBOOK_SOURCE_DIR / rel_path).resolve()
+            if not str(target).startswith(str(COOKBOOK_SOURCE_DIR.resolve())):
+                self._send_bytes(b'{"error":"Invalid cookbook tab path."}', "application/json", HTTPStatus.BAD_REQUEST)
+                return
+            with COOKBOOK_EDIT_LOCK:
+                tabs_summary = build_mod["get_cookbook_tab_summary"]()
+                if int(tabs_summary["tab_count"]) >= max_tabs:
+                    self._send_bytes(
+                        json.dumps({"error": f"Maximum of {max_tabs} Cookbook tab slots reached."}).encode("utf-8"),
+                        "application/json",
+                        HTTPStatus.BAD_REQUEST,
+                    )
+                    return
+                tabs_file = COOKBOOK_SOURCE_DIR / "_custom_tabs.json"
+                existing_raw = json.loads(tabs_file.read_text(encoding="utf-8")) if tabs_file.is_file() else []
+                tab_list = [x for x in (existing_raw if isinstance(existing_raw, list) else []) if isinstance(x, dict)]
+                if slug in build_mod["ALLOWED_CUSTOM_SECTIONS"] or any(x.get("slug") == slug for x in tab_list):
+                    self._send_bytes(b'{"error":"A Cookbook tab with that name already exists."}', "application/json", HTTPStatus.BAD_REQUEST)
+                    return
+                tab_list.append({"slug": slug, "title": title, "path": rel_path})
+                tabs_file.parent.mkdir(parents=True, exist_ok=True)
+                tabs_file.write_text(json.dumps(tab_list, indent=2) + "\n", encoding="utf-8")
+                if not target.exists():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(f"# {title}\n\n## Overview\n\nAdd certified recipes, governance rules, or runbooks for **{title}** here.\n", encoding="utf-8")
+                build_mod["main"]()
+            log_event(LOGGER, logging.INFO, "Cookbook tab created", slug=slug, path=rel_path, role=role)
+            self._send_bytes(json.dumps({"status": "created", "slug": slug, "path": rel_path, "url": f"/cookbook/{slug}/"}).encode("utf-8"), "application/json")
+            return
+
         if self.path == "/cookbook-api/create":
             if role not in COOKBOOK_EDIT_ROLES:
                 self._send_bytes(b'{"error":"Cookbook page creation requires Admin or IR Analyst role."}', "application/json", HTTPStatus.FORBIDDEN)
                 return
             sec = str(payload.get("section", "")).strip().lower()
-            title = str(payload.get("title", "")).strip()
+            title = re.sub(r"\s+", " ", str(payload.get("title", "")).strip())
             build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
-            if sec not in build_mod["ALLOWED_CUSTOM_SECTIONS"] or not title:
+            allowed_sections = build_mod["get_allowed_sections"]()
+            if sec not in allowed_sections or not title:
                 self._send_bytes(b'{"error":"Invalid section or empty title."}', "application/json", HTTPStatus.BAD_REQUEST)
                 return
             slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "custom-page"
@@ -2728,10 +2898,106 @@ class AssistantHandler(BaseHTTPRequestHandler):
                     manifest_file.write_text(json.dumps(custom_list, indent=2) + "\n", encoding="utf-8")
                 if not target.exists():
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_text(f"# {title}\n\nAdd your institutional documentation or SQL recipes here.\n", encoding="utf-8")
+                    target.write_text(f"# {title}\n\n## Overview\n\nAdd your institutional documentation or SQL recipes here.\n", encoding="utf-8")
                 build_mod["main"]()
             log_event(LOGGER, logging.INFO, "Cookbook page created", path=rel_path, role=role)
             self._send_bytes(json.dumps({"status": "created", "path": rel_path}).encode("utf-8"), "application/json")
+            return
+
+        if self.path == "/cookbook-api/delete-page":
+            if role not in COOKBOOK_EDIT_ROLES:
+                self._send_bytes(b'{"error":"Cookbook page deletion requires Admin or IR Analyst role."}', "application/json", HTTPStatus.FORBIDDEN)
+                return
+            rel_path = str(payload.get("path", "")).strip()
+            target = (COOKBOOK_SOURCE_DIR / rel_path).resolve()
+            root_resolved = COOKBOOK_SOURCE_DIR.resolve()
+            if not rel_path or not str(target).startswith(str(root_resolved) + os.sep):
+                self._send_bytes(b'{"error":"Invalid cookbook page path."}', "application/json", HTTPStatus.BAD_REQUEST)
+                return
+            build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
+            section_home_urls = {
+                "cookbook": "/cookbook/cookbook/",
+                "governance": "/cookbook/governance/business-glossary-and-metrics/",
+                "runbooks": "/cookbook/architecture/dual-server-lakehouse/",
+                "guides": "/cookbook/guides/campus-data-literacy/",
+            }
+            with COOKBOOK_EDIT_LOCK:
+                manifest_file = COOKBOOK_SOURCE_DIR / "_custom_pages.json"
+                existing_raw = json.loads(manifest_file.read_text(encoding="utf-8")) if manifest_file.is_file() else []
+                custom_list = [x for x in (existing_raw if isinstance(existing_raw, list) else []) if isinstance(x, dict)]
+                matched = [x for x in custom_list if x.get("path") == rel_path]
+                if not matched:
+                    self._send_bytes(b'{"error":"Only custom Cookbook pages can be deleted."}', "application/json", HTTPStatus.BAD_REQUEST)
+                    return
+                sec = str(matched[0].get("section", "")).strip()
+                remaining = [x for x in custom_list if x.get("path") != rel_path]
+                manifest_file.write_text(json.dumps(remaining, indent=2) + "\n", encoding="utf-8")
+                if target.is_file():
+                    target.unlink()
+                build_mod["main"]()
+            redirect_url = section_home_urls.get(sec, f"/cookbook/{sec}/" if sec else "/cookbook/")
+            log_event(LOGGER, logging.INFO, "Cookbook page deleted", path=rel_path, role=role)
+            self._send_bytes(json.dumps({"status": "deleted", "path": rel_path, "redirect_url": redirect_url}).encode("utf-8"), "application/json")
+            return
+
+        if self.path == "/cookbook-api/delete-tab":
+            if role not in COOKBOOK_EDIT_ROLES:
+                self._send_bytes(b'{"error":"Cookbook tab deletion requires Admin or IR Analyst role."}', "application/json", HTTPStatus.FORBIDDEN)
+                return
+            slug = str(payload.get("slug", "")).strip()
+            build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
+            if not slug or slug in build_mod["ALLOWED_CUSTOM_SECTIONS"]:
+                self._send_bytes(b'{"error":"Built-in Cookbook tabs cannot be deleted."}', "application/json", HTTPStatus.BAD_REQUEST)
+                return
+            target_dir = (COOKBOOK_SOURCE_DIR / slug).resolve()
+            root_resolved = COOKBOOK_SOURCE_DIR.resolve()
+            if not str(target_dir).startswith(str(root_resolved) + os.sep) or target_dir == root_resolved:
+                self._send_bytes(b'{"error":"Invalid cookbook tab slug."}', "application/json", HTTPStatus.BAD_REQUEST)
+                return
+            with COOKBOOK_EDIT_LOCK:
+                tabs_file = COOKBOOK_SOURCE_DIR / "_custom_tabs.json"
+                existing_raw = json.loads(tabs_file.read_text(encoding="utf-8")) if tabs_file.is_file() else []
+                tab_list = [x for x in (existing_raw if isinstance(existing_raw, list) else []) if isinstance(x, dict)]
+                if not any(x.get("slug") == slug for x in tab_list):
+                    self._send_bytes(b'{"error":"Custom Cookbook tab not found."}', "application/json", HTTPStatus.NOT_FOUND)
+                    return
+                tabs_file.write_text(
+                    json.dumps([x for x in tab_list if x.get("slug") != slug], indent=2) + "\n",
+                    encoding="utf-8",
+                )
+                manifest_file = COOKBOOK_SOURCE_DIR / "_custom_pages.json"
+                if manifest_file.is_file():
+                    pages_raw = json.loads(manifest_file.read_text(encoding="utf-8"))
+                    if isinstance(pages_raw, list):
+                        kept = [x for x in pages_raw if isinstance(x, dict) and x.get("section") != slug]
+                        manifest_file.write_text(json.dumps(kept, indent=2) + "\n", encoding="utf-8")
+                if target_dir.is_dir():
+                    shutil.rmtree(target_dir)
+                build_mod["main"]()
+            log_event(LOGGER, logging.INFO, "Cookbook tab deleted", slug=slug, role=role)
+            self._send_bytes(json.dumps({"status": "deleted", "slug": slug, "redirect_url": "/cookbook/"}).encode("utf-8"), "application/json")
+            return
+
+        if self.path == "/cookbook-api/reset":
+            if role not in COOKBOOK_EDIT_ROLES:
+                self._send_bytes(b'{"error":"Cookbook reset requires Admin or IR Analyst role."}', "application/json", HTTPStatus.FORBIDDEN)
+                return
+            rel_path = str(payload.get("path", "")).strip()
+            build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
+            generated_pages = set(build_mod.get("GENERATED_COOKBOOK_PAGES", ()))
+            if rel_path not in generated_pages:
+                self._send_bytes(b'{"error":"Only generated pages support reset."}', "application/json", HTTPStatus.BAD_REQUEST)
+                return
+            target = (COOKBOOK_SOURCE_DIR / rel_path).resolve()
+            if not str(target).startswith(str(COOKBOOK_SOURCE_DIR.resolve())):
+                self._send_bytes(b'{"error":"Invalid cookbook path."}', "application/json", HTTPStatus.BAD_REQUEST)
+                return
+            with COOKBOOK_EDIT_LOCK:
+                if target.is_file():
+                    target.unlink()
+                build_mod["main"]()
+                refreshed = target.read_text(encoding="utf-8") if target.is_file() else ""
+            self._send_bytes(json.dumps({"status": "reset", "path": rel_path, "content": refreshed}).encode("utf-8"), "application/json")
             return
 
         if self.path == "/cookbook-api/save":

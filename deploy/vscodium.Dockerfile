@@ -10,6 +10,8 @@ ARG VSCODIUM_VERSION=1.143.17232
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     VIRTUAL_ENV=/opt/eduoss-venv \
+    JUPYTER_PATH=/opt/eduoss-venv/share/jupyter \
+    JUPYTER_RUNTIME_DIR=/tmp/jupyter-runtime \
     PATH="/opt/eduoss-venv/bin:${PATH}"
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -61,7 +63,7 @@ RUN chmod -R a+rX /usr/share/licenses/edu-oss
 
 USER 1000:1000
 
-RUN /opt/eduoss-venv/bin/python -m ipykernel install --user --name eduoss-ml --display-name "EduOSS Python 3.12 (ML + dbt)" \
+RUN /opt/eduoss-venv/bin/python -m ipykernel install --prefix /opt/eduoss-venv --name eduoss-ml --display-name "EduOSS Python 3.12 (ML + dbt)" \
     && for ext in \
       samuelcolvin.jinjahtml \
       sqlfluff.vscode-sqlfluff \

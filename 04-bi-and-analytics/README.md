@@ -14,7 +14,9 @@
 ├── Campus-Data-Literacy-Guide.md          # Guide on refresh cadence, census, RLS & suppression
 ├── ai_assistant/
 │   ├── eduai_engine.py                    # Sensitivity-gated local Ollama Text-to-SQL engine
-│   └── web_app.py                         # EduAI (:8502) web UI with RBAC, ledger & Frappe/Superset escalation
+│   └── web_app.py                         # Portal (/), EduAI (/eduai/) & Cookbook API (/cookbook-api/*)
+├── ml/
+│   └── gateway_dfw_xgboost.py             # Calibrated XGBoost + TreeSHAP + Pell fairness + MLflow pipeline
 ├── superset/
 │   ├── docker-compose.superset.yml        # Superset + Redis cache overlay (--profile bi)
 │   ├── superset_config.py                 # Okabe-Ito palette, Redis cache & DASHBOARD_RBAC
@@ -29,7 +31,8 @@
 ## Deliverables Checklist
 
 - [x] **Deploy Apache Superset + Redis (`superset/`):** Configured `superset/docker-compose.superset.yml` (`--profile bi`, Redis 7 + Apache Superset 4.1.1) and `superset/superset_config.py` (Redis cache, `PUBLIC_ROLE_LIKE = None`, `DASHBOARD_RBAC = True`, `FAB_ADD_SECURITY_API = True`) connecting exclusively to Server 2 `main_semantic` / `main_gold` datasets (strictly filtered to `L1_Public` and `L2_Internal` in `university_lakehouse_bi.duckdb`).
-- [x] **Multi-Tab Certified Analytics (`superset/bootstrap_superset.py` & `institutional_analytics_dashboard.json`):** Provisioned **`edu-oss Institutional Analytics (Certified)`** across *Enrollment & Census*, *Retention & Equity Gaps*, *Course Bottlenecks & DFW*, *Net Tuition & Aid*, and *Admissions & 6-Yr Grad* with Okabe-Ito colorblind-safe palette, `snapshot_type = 'census'` watermark, `headcount_by_student_campus` vs. `sch_by_class_campus`, native Term/Campus filters, and `suppression_status` / `cohort_n_suppressed` fields.
+- [x] **Multi-Tab Certified Analytics (`superset/bootstrap_superset.py` & `institutional_analytics_dashboard.json`):** Provisioned **`edu-oss Institutional Analytics (Certified)`** across *Enrollment & Census*, *Retention & Equity Gaps*, *Course Bottlenecks & DFW*, *Net Tuition & Aid*, *Admissions & 6-Yr Grad*, and *Planning & Refresh* with Okabe-Ito colorblind-safe palette, `snapshot_type = 'census'` watermark, `headcount_by_student_campus` vs. `sch_by_class_campus`, native Term/Campus filters, and `suppression_status` / `cohort_n_suppressed` fields.
+- [x] **Governed ML Pipeline (`ml/gateway_dfw_xgboost.py`):** Trains calibrated `XGBoost` `QuantileDMatrix` gateway DFW risk models over `L2` features with `TreeSHAP` model cards, Pell demographic-parity fairness auditing, S3 MinIO archival, and MLflow experiment tracking (`--profile ml`, `--static-prefix /mlflow`).
 - [x] **EduAI Local Assistant (`ai_assistant/`):** Built sensitivity-gated local Ollama assistant (`:8502`) enforcing role-scoped RBAC/RLS (`provost_user`, `ir_analyst_user`, `dean_eng_user`), post-execution `n < 10` suppression, thread-safe role-scoped history + append-only audit log, and guardrail-validated Frappe Helpdesk + Superset SQL Lab escalation.
 - [x] **BI Guardrail & Accessibility Verification (`tests/test_bi_semantic_guardrails.py`):** Verified via `pytest` (`make test`) that `institutional_analytics_dashboard.json` and `bootstrap_superset.py` touch only `L1_Public`/`L2_Internal` `main_semantic` / `main_gold` datasets (never `raw_sis`, live `*_vw`, or `L4_Restricted` marts), enforce FERPA small-cell suppression, and enforce EduAI + Superset RLS rules.
 - [x] **Visualization & Accessibility Standards (ADA Title II / WCAG 2.1 AA Target):** Implemented `okabeIto` colorblind-safe palette in `superset_config.py`, direct data labels (`show_value`, `key_value_percent`), descriptive chart captions, and paired WCAG summary tables.

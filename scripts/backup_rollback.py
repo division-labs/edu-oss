@@ -31,7 +31,6 @@ STATEFUL_VOLUMES: tuple[str, ...] = (
     "cookbook_work",
     "tabularis_data",
     "tabularis_analyst_data",
-    "whodb_data",
     "vscodium_scratch",
     "dagster_home",
 )
