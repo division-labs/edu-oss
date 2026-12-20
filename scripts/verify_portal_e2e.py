@@ -31,27 +31,27 @@ DEFAULT_PERSONAS: tuple[PersonaSpec, ...] = (
         email="provost_user@eduoss.local",
         credential="provost",
         allowed_paths=("/", "/eduai/", "/superset/", "/helpdesk", "/governance/", "/cookbook/"),
-        blocked_paths=("/dagster/", "/sql/", "/dba/", "/ide/"),
+        blocked_paths=("/dagster/", "/dba/", "/ide/"),
     ),
     PersonaSpec(
         role_id="dean_eng",
         email="dean_eng_user@eduoss.local",
         credential="deaneng",
         allowed_paths=("/", "/eduai/", "/superset/", "/helpdesk", "/cookbook/"),
-        blocked_paths=("/governance/", "/dagster/", "/sql/", "/dba/", "/ide/"),
+        blocked_paths=("/governance/", "/dagster/", "/dba/", "/ide/"),
     ),
     PersonaSpec(
         role_id="ir_analyst",
         email="ir_analyst@eduoss.local",
         credential="analyst",
-        allowed_paths=("/", "/eduai/", "/superset/", "/helpdesk", "/governance/", "/cookbook/", "/dagster/", "/sql/", "/dba/"),
+        allowed_paths=("/", "/eduai/", "/superset/", "/helpdesk", "/governance/", "/cookbook/", "/dagster/", "/dba/"),
         blocked_paths=(),
     ),
     PersonaSpec(
         role_id="admin",
         email="admin@eduoss.local",
         credential="admin",
-        allowed_paths=("/", "/eduai/", "/superset/", "/helpdesk", "/governance/", "/cookbook/", "/dagster/", "/sql/", "/dba/"),
+        allowed_paths=("/", "/eduai/", "/superset/", "/helpdesk", "/governance/", "/cookbook/", "/dagster/", "/dba/"),
         blocked_paths=(),
     ),
 )
@@ -114,14 +114,10 @@ def verify_portal_playwright(
     results: list[dict[str, object]] = []
 
     with sync_playwright() as pw:
-        import os
+        from scripts.render_pdf import find_chromium_executable
 
-        exec_path = os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH", "").strip()
-        if not exec_path:
-            edge_mac = "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"
-            if Path(edge_mac).is_file():
-                exec_path = edge_mac
-        browser = pw.chromium.launch(headless=True, executable_path=exec_path or None)
+        exec_path = find_chromium_executable()
+        browser = pw.chromium.launch(headless=True, executable_path=str(exec_path) if exec_path else None)
         try:
             raw_matrix = plan.get("matrix")
             matrix_items = raw_matrix if isinstance(raw_matrix, list) else []

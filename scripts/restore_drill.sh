@@ -167,7 +167,7 @@ else
 fi
 
 VERIFIED_VOLUME_CLASSES=""
-for vol_cls in sis_postgres_data superset_db_data frappe_mariadb_data frappe_sites om_db_data mlflow_db_data cookbook_work tabularis_data tabularis_analyst_data whodb_data vscodium_scratch dagster_home lakehouse_data; do
+for vol_cls in sis_postgres_data superset_db_data frappe_mariadb_data frappe_sites om_db_data mlflow_db_data cookbook_work tabularis_data tabularis_analyst_data vscodium_scratch dagster_home lakehouse_data; do
   if [[ -n "$(find "$EXTRACT_DIR" -maxdepth 3 -type d -name "$vol_cls" | head -n 1 || true)" ]]; then
     VERIFIED_VOLUME_CLASSES="${VERIFIED_VOLUME_CLASSES}${vol_cls},"
   fi

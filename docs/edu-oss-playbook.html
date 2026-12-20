@@ -349,7 +349,7 @@
     background: var(--code-bg);
     border-radius: 8px;
     overflow: hidden;
-    margin: 10px 0 14px 0;
+    margin: 10px 0 12px 0;
     border: 1px solid #1e293b;
     break-inside: avoid;
   }
@@ -401,10 +401,10 @@
 
   .codeblock pre {
     margin: 0;
-    padding: 10px 13px;
+    padding: 9px 13px;
     font-family: "SF Mono", "SFNSMono", "Menlo", monospace;
     font-size: 6.7pt;
-    line-height: 1.48;
+    line-height: 1.42;
     color: #e2e8f0;
     white-space: pre;
     overflow-x: hidden;
@@ -422,14 +422,14 @@
     border: 1px solid var(--border);
     border-radius: 8px;
     overflow: hidden;
-    margin: 8px 0 11px 0;
+    margin: 10px 0 12px 0;
     break-inside: avoid;
     page-break-inside: avoid;
   }
 
   /* Multi-Page Editorial Tables (No clipped outer box on page breaks) */
   .table-flow {
-    margin: 8px 0 14px 0;
+    margin: 10px 0 13px 0;
   }
 
   .table-flow table {
@@ -473,13 +473,13 @@
     text-transform: uppercase;
     letter-spacing: 0.055em;
     text-align: left;
-    padding: 5.5px 8px;
+    padding: 5px 8px;
     border-bottom: 1px solid var(--border);
     vertical-align: bottom;
   }
 
   td {
-    padding: 4.2px 8px;
+    padding: 3.8px 8px;
     border-bottom: 1px solid #f1f5f9;
     vertical-align: top;
     color: var(--ink-body);
@@ -682,7 +682,7 @@
     <code>ghcr.io/frappe/helpdesk</code> AGPL-3.0) are pulled unmodified from their upstream registries.
   </p>
 
-  <div class="codeblock" style="margin: 7px 0 9px 0;">
+  <div class="codeblock">
     <div class="codeblock-header">
       <span style="display:flex;align-items:center;">
         <span class="codeblock-dots"><span class="dot dot-r"></span><span class="dot dot-y"></span><span class="dot dot-g"></span></span>
@@ -690,23 +690,23 @@
       </span>
       <span class="codeblock-lang">Repo Tree</span>
     </div>
-    <pre style="padding: 8px 12px; line-height: 1.38;"><span class="tok-dir">edu-oss/</span>
-├── <span class="tok-file">README.md</span>, <span class="tok-file">CHANGELOG.md</span>, <span class="tok-file">Makefile</span>, <span class="tok-file">pyproject.toml</span> &amp; <span class="tok-file">uv.lock</span> <span class="tok-cmt"># Turnkey CLI &amp; locked Python 3.12 runtime</span>
+    <pre><span class="tok-dir">edu-oss/</span>
+├── <span class="tok-file">README.md</span>, <span class="tok-file">CHANGELOG.md</span>, <span class="tok-file">Makefile</span>, <span class="tok-file">pyproject.toml</span> &amp; <span class="tok-file">uv.lock</span> <span class="tok-cmt"># Cross-platform CLI &amp; locked Python 3.12 runtime</span>
 ├── <span class="tok-file">LICENSE</span>, <span class="tok-file">NOTICE</span> &amp; <span class="tok-file">THIRD_PARTY_NOTICES.md</span>        <span class="tok-cmt"># Apache-2.0, copyleft &amp; SBOM docs</span>
-├── <span class="tok-dir">deploy/</span> &amp; <span class="tok-dir">scripts/</span>                                <span class="tok-cmt"># Unified Compose, Caddy/Dex OIDC, provision JSON</span>
+├── <span class="tok-dir">deploy/</span> &amp; <span class="tok-dir">scripts/</span>                                <span class="tok-cmt"># Unified Compose, Caddy/Dex OIDC, cross-platform CLIs</span>
 ├── <span class="tok-dir">workspace/</span>                                        <span class="tok-cmt"># Shared L2-isolated VSCodium/Dagster/EduAI disk</span>
 ├── <span class="tok-dir">docs/</span>                                             <span class="tok-cmt"># QUICKSTART, WALKTHROUGH, MIGRATION, Playbook</span>
 ├── <span class="tok-dir">01-oltp-olap-and-dba/</span>                             <span class="tok-cmt"># Postgres 16 + PgBouncer, 3NF/CDC &amp; ODS, RLS, ADR-001</span>
 ├── <span class="tok-dir">02-elt-and-orchestration/</span>                         <span class="tok-cmt"># dlt 5-ERP router, Bronze gate, dbt, Dagster, Calendar</span>
 ├── <span class="tok-dir">03-data-governance/</span>                               <span class="tok-cmt"># OpenMetadata 1.5.10, table/ML lineage, Glossary, FERPA</span>
 ├── <span class="tok-dir">04-bi-and-analytics/</span>                              <span class="tok-cmt"># Superset, EduAI (sqlglot AST), XGBoost + SHAP + MLflow</span>
-├── <span class="tok-dir">05-service-delivery-and-pm/</span>                       <span class="tok-cmt"># Frappe Helpdesk, 4-Tier SLAs, Zensical Cookbook, Kanban</span>
+├── <span class="tok-dir">05-service-delivery-and-pm/</span>                       <span class="tok-cmt"># Frappe Desk &amp; Kanban, 4-Tier SLAs, Zensical Cookbook</span>
 ├── <span class="tok-dir">06-federal-reporting-accreditation-plan/</span>          <span class="tok-cmt"># IPEDS/ACTS/CDS/SLDS exports, Evidence-as-Code, SEM</span>
 └── <span class="tok-dir">07-executive-strategy-and-tco/</span>                    <span class="tok-cmt"># 3-Yr Memo, 5-Yr TCO (OSS+AI), HECVAT 4, 8-FTE RACI</span></pre>
   </div>
 
-  <div class="table-wrap" style="margin: 6px 0 8px 0;">
-    <table style="font-size: 7.7pt; line-height: 1.28;">
+  <div class="table-wrap">
+    <table style="font-size: 7.35pt; line-height: 1.24;">
       <thead>
         <tr>
           <th style="width:18%;">Domain</th>
@@ -749,7 +749,7 @@
         <tr>
           <td><strong>BI, ML &amp; Workbench</strong></td>
           <td>Tableau Server, Power BI Premium, Databricks ML</td>
-          <td>Superset + Redis, EduAI, WhoDB, Tabularis, MLflow + XGBoost/SHAP</td>
+          <td>Superset + Redis, EduAI, Tabularis, MLflow + XGBoost/SHAP</td>
           <td>Generate semantic SQL metrics, small-cell suppression macros, and governed Text-to-SQL</td>
         </tr>
         <tr>
@@ -785,7 +785,7 @@
   </p>
   <ul style="margin: 5px 0 11px 0;">
     <li style="margin-bottom: 5px;"><strong>EduOSS Platform Portal (<code>/</code>):</strong> Unified single-screen Apple Bento landing page built with shared design tokens (<code>scripts/brand_tokens.py</code>) across Portal, EduAI, Frappe Kanban, and Cookbook, surfacing role-aware console cards alongside a pinned Where Are We Now? integrated planning calendar widget.</li>
-    <li style="margin-bottom: 5px;"><strong>4-Role Zero-Trust Access Perimeter:</strong> Verified OIDC groups map to <code>Provost</code> (Certified BI + EduAI), <code>Dean</code> (college-scoped BI + EduAI via RLS), <code>Analyst</code> (BI, EduAI, Dagster, OpenMetadata, Frappe, WhoDB, <code>tabularis-analyst</code> <code>NOBYPASSRLS</code>, and <code>L2</code>-isolated VSCodium), and <code>Admin</code> (full DBM <code>tabularis</code>, MLflow, and ops consoles), backed by seamless <code>/sso/frappe</code> and <code>/sso/openmetadata</code> JWT bridges.</li>
+    <li style="margin-bottom: 5px;"><strong>4-Role Zero-Trust Access Perimeter:</strong> Verified OIDC groups map to <code>Provost</code> (Certified BI + EduAI), <code>Dean</code> (college-scoped BI + EduAI via RLS), <code>Analyst</code> (BI, EduAI, Dagster, OpenMetadata, Frappe Desk &amp; Kanban, <code>tabularis-analyst</code> <code>NOBYPASSRLS</code>, and <code>L2</code>-isolated VSCodium), and <code>Admin</code> (full DBM <code>tabularis</code>, MLflow, and ops consoles), backed by seamless <code>/sso/frappe</code> and <code>/sso/openmetadata</code> JWT bridges.</li>
     <li><strong>Browser IDE &amp; Strict <code>L2</code> Isolation:</strong> Optional VSCodium (<code>--profile ide</code>, <code>/ide/</code>) uses <code>patch_webview.py</code> for same-origin notebooks and Markdown previews over shared <code>workspace/</code> + <code>data/exports/</code> while keeping raw <code>L3</code>/<code>L4</code> <code>university_lakehouse.duckdb</code> unmounted.</li>
   </ul>
 
@@ -805,7 +805,7 @@
     baselines for the next cycle.
   </p>
 
-  <div class="codeblock" style="margin: 10px 0 12px 0;">
+  <div class="codeblock">
     <div class="codeblock-header">
       <span style="display:flex;align-items:center;">
         <span class="codeblock-dots"><span class="dot dot-r"></span><span class="dot dot-y"></span><span class="dot dot-g"></span></span>
@@ -813,8 +813,8 @@
       </span>
       <span class="codeblock-lang">Make / CLI</span>
     </div>
-    <pre style="padding: 11px 13px; line-height: 1.52;"><span class="tok-cmt"># 1. Turnkey Evaluation (EDUOSS_ENV=demo; pull-first GHCR images; BUILD=1 for local dev)</span>
-<span class="tok-fn">make bootstrap</span> &amp;&amp; <span class="tok-fn">make demo-up</span>              <span class="tok-cmt"># Or pass PROVISION_CONFIG=deploy/provision.*.json</span>
+    <pre><span class="tok-cmt"># 1. Turnkey Evaluation (EDUOSS_ENV=demo; pull-first GHCR images; BUILD=1 for local dev)</span>
+<span class="tok-fn">make bootstrap</span> &amp;&amp; <span class="tok-fn">make demo-up</span>              <span class="tok-cmt"># Cross-platform: python scripts/demo_stack.py up</span>
 
 <span class="tok-cmt"># 2. Campus Sandbox &amp; Progressive Tier 1-3 Stand-Up (EDUOSS_ENV=sandbox)</span>
 <span class="tok-fn">make purge-synthetic</span>                          <span class="tok-cmt"># Clears Faker rows &amp; stamps data/.campus_initialized</span>
@@ -827,8 +827,8 @@
 <span class="tok-fn">make compliance-audit</span> &amp;&amp; <span class="tok-fn">make restore-drill</span>   <span class="tok-cmt"># FERPA/pgaudit evidence &amp; non-destructive RPO/RTO</span></pre>
   </div>
 
-  <div class="table-wrap" style="margin: 4px 0 7px 0;">
-    <table style="font-size: 7.5pt; line-height: 1.25;">
+  <div class="table-flow">
+    <table style="font-size: 7.35pt; line-height: 1.23;">
       <thead>
         <tr>
           <th style="width:15%;">Term &amp; Stage</th>
@@ -905,7 +905,7 @@
     <li><strong>8-FTE Org Chart &amp; Central IT RACI</strong> (<code>Org-Chart-and-Central-IT-RACI.md</code>): Target 8-FTE structure (IR &amp; Compliance, Data Engineering, BI &amp; Governance) clarifying decision rights with Central IT, Registrar, CISO, and General Counsel without shadow IT.</li>
   </ol>
 
-  <div class="table-wrap" style="margin: 6px 0 10px 0;">
+  <div class="table-flow">
     <table>
       <thead>
         <tr>
@@ -1340,13 +1340,13 @@
 
   <h3>Shadow &amp; Assessment Reference Implementation: Certified BI, Local EduAI &amp; <code>--profile ml</code></h3>
   <ol>
-    <li><strong>Superset, EduAI, WhoDB &amp; Tabularis Web:</strong> Superset (via the <code>L1_Public</code>/<code>L2_Internal</code>-filtered <code>university_lakehouse_bi.duckdb</code> snapshot) and the local EduAI assistant (<code>/eduai/</code>, bounded FIFO worker queue + async polling over local Ollama) connect exclusively to certified Gold/Semantic     tables (mandatory <code>snapshot_type = 'census'</code> and dynamic <code>manifest.json</code> sensitivity parity). EduAI pairs a fail-closed defense-in-depth Decider (<code>dim_column_governance</code> + morphological PII/RHI/PHI/FERPA/Title IV rules + local Ollama structured classifier) with single-statement read-only SQL via <code>sqlglot</code> AST validation (blocking vacuous <code>WHERE 1=0</code> bypasses), executes in an in-memory role-scoped DuckDB sandbox, logs every query and decider vector to hash-chained <code>ai_query_audit.jsonl</code>, and provides one-click Submit for verification escalation into Frappe Helpdesk. Browser-based WhoDB (<code>/sql/</code>) serves analyst SQL/ER exploration while isolated Tabularis Web instances (<code>/dba/</code>) separate full DBM (<code>Admin</code>) from <code>managed-only</code> IR PgBouncer <code>NOBYPASSRLS</code> + BI DuckDB (<code>Analyst</code>).</li>
+    <li><strong>Superset, EduAI &amp; Tabularis Web:</strong> Superset (via the <code>L1_Public</code>/<code>L2_Internal</code>-filtered <code>university_lakehouse_bi.duckdb</code> snapshot) and the local EduAI assistant (<code>/eduai/</code>, bounded FIFO worker queue + async polling over local Ollama) connect exclusively to certified Gold/Semantic     tables (mandatory <code>snapshot_type = 'census'</code> and dynamic <code>manifest.json</code> sensitivity parity). EduAI pairs a fail-closed defense-in-depth Decider (<code>dim_column_governance</code> + morphological PII/RHI/PHI/FERPA/Title IV rules + local Ollama structured classifier) with single-statement read-only SQL via <code>sqlglot</code> AST validation (blocking vacuous <code>WHERE 1=0</code> bypasses), executes in an in-memory role-scoped DuckDB sandbox, logs every query and decider vector to hash-chained <code>ai_query_audit.jsonl</code>, and provides one-click Submit for verification escalation into Frappe Helpdesk. Isolated Tabularis Web instances (<code>/dba/</code>) separate full DBM (<code>Admin</code>) from <code>managed-only</code> IR PgBouncer <code>NOBYPASSRLS</code> + BI DuckDB (<code>Analyst</code>).</li>
     <li><strong>Certified Institutional Dashboard</strong> (<code>edu-oss Institutional Analytics (Certified)</code>):
       <ul>
         <li><strong>Tab 1 (Enrollment &amp; Census):</strong> KPI cards (Headcount, Instructional SCH, Gross Tuition), campus-disaggregated trendlines, and <code>headcount_by_student_campus</code> vs. <code>sch_by_class_campus</code> parity.</li>
         <li><strong>Tab 2 (Retention &amp; Equity Gaps):</strong> Disaggregated retention comparing overall vs. Pell/First-Gen cohorts, surfacing cohort <code>n</code> denominators, distinguishing <code>Suppressed (n &lt; 10)</code> from <code>0</code>, and applying complementary suppression via <code>macros/ferpa_suppression.sql</code>.</li>
         <li><strong>Tab 3 (Course Bottlenecks &amp; DFW) &amp; Tab 4 (Net Tuition &amp; Aid):</strong> Gateway/developmental DFW rate analysis and Bursar-reconciled Net Tuition Revenue &amp; discount rates by academic year.</li>
-        <li><strong>Tab 5 (Admissions &amp; 6-Yr Grad) &amp; Tab 6 (Integrated Planning, Quarterly Finance &amp; R2T4):</strong> CDS Section C admissions funnel, IPEDS 150% 6-year graduation rate, NACUBO quarterly finance views, and <code>34 CFR &sect; 668.22</code> 60% R2T4 cliff tracking.</li>
+        <li><strong>Tab 5 (Admissions &amp; 6-Yr Grad) &amp; Tab 6 (Planning &amp; Refresh):</strong> CDS Section C admissions funnel, IPEDS 150% 6-year graduation rate, quarterly planning milestone distribution, survey cooldown conflicts, data refresh SLA latency, and current-quarter <em>Where Are We Now?</em> calendar.</li>
       </ul>
     </li>
     <li><strong>Governed ML Workbench (<code>--profile ml</code> + <code>--profile ide</code>):</strong> Optional MLflow (<code>/mlflow/</code>) + same-origin VSCodium notebooks (<code>workspace/notebooks/01_gateway_dfw_xgboost_workbench.ipynb</code>) train calibrated gateway course DFW risk models via <code>XGBoost</code> <code>QuantileDMatrix</code> (Arrow zero-copy), Platt scaling, <code>TreeSHAP</code> feature attribution, and Pell demographic-parity fairness auditing (<code>04-bi-and-analytics/ml/gateway_dfw_xgboost.py</code>), dual-logged to MLflow and versioned <code>L2</code> MinIO buckets (<code>lakehouse-ml-features</code>, <code>lakehouse-ml-models</code>) with raw <code>L3</code>/<code>L4</code> warehouse files strictly unmounted.</li>
@@ -1414,7 +1414,7 @@
   <h3>Pilot, Shadow &amp; Assessment Reference Implementation: Campus Data Service Desk &amp; Editable Cookbook</h3>
   <ol>
     <li><strong>Ticketing, Intake Triage &amp; Cooldown Guards (Frappe Helpdesk, Self-Hosted):</strong> Operates inside the campus perimeter (dual Agent/Requester portals, email-to-ticket, native SLAs, auto-assignment, and built-in KB deflection) across five Ticket Types: (a) &ldquo;Ad-Hoc Data Request&rdquo; (Business Question, Audience, External Release Flag, FERPA Steward Approval, Hard Deadline), (b) &ldquo;Dashboard Access or Bug&rdquo;, (c) &ldquo;External Institutional Survey&rdquo;, (d) &ldquo;Campus Human-Subjects Survey&rdquo; (IRB + automated 30-day survey cooldown guards), and (e) &ldquo;Strategic Project Proposal&rdquo;.</li>
-    <li><strong>Editable Data Cookbook &amp; SOPs</strong> (<code>kb-sops/</code> &rarr; Zensical + Frappe KB): Publishes SOPs (<code>SOP-01-IPEDS-Fall-Enrollment.md</code>, <code>Policy-Data-Request-Prioritization.md</code>, <code>Onboarding-New-Analytics-Engineer.md</code>, and <code>FAQ-Census-vs-Live-Data.md</code>) as a static site (<code>/cookbook/</code>) backed by an RBAC-protected live WYSIWYG Visual/Split/Markdown editor supporting <code>!!!</code> callouts and <code>=== &ldquo;Tab&rdquo;</code> round-tripping, cross-linked to Frappe KB deflection guides.</li>
+    <li><strong>Editable Data Cookbook &amp; SOPs</strong> (<code>kb-sops/</code> &rarr; Zensical + Frappe KB): Publishes SOPs (<code>SOP-01-IPEDS-Fall-Enrollment.md</code>, <code>Policy-Data-Request-Prioritization.md</code>, <code>Onboarding-New-Analytics-Engineer.md</code>, and <code>FAQ-Census-vs-Live-Data.md</code>) as a unified 5-tab static site (<code>/cookbook/</code>) with collapsible recipe cards, inline tab/page creation, and a shared Pop-Up Sheet Editor (Visual/Split/Markdown, backtick-safe table parsing, and one-click <em>Publish</em>), cross-linked to Frappe KB deflection guides.</li>
     <li><strong>Scrumban &amp; Delivery Board (<code>EduOSS Triage Board</code>, <code>EduOSS PM Dashboard</code> &amp; GitHub Projects):</strong> Runs a 5-stage Kanban board (<code>Open</code> &rarr; <code>In Progress [WIP Limit: 2/analyst]</code> &rarr; <code>On Hold</code> &rarr; <code>QA</code> &rarr; <code>Closed</code>) in Frappe Helpdesk alongside multi-epic migration tracking (such as the 4-epic Slate Admissions CRM Migration roadmap).</li>
   </ol>
 
@@ -1432,32 +1432,32 @@
     aligned with legislative calendars and shifting federal/state mandates.
   </p>
 
-  <h3>Core Higher-Ed Reporting &amp; Integrated Planning Competencies</h3>
-  <ul>
-    <li><strong>Federal Reporting (IPEDS &amp; ACTS):</strong> Fall, Winter, and Spring IPEDS collections plus the two-stage Admissions and Consumer Transparency Supplement (ACTS) workflow, using 6-year student-level cohorts validated locally with the NCES ACTS Aggregator Tool before DCS upload and General Counsel privacy review (NCES, 2026).</li>
-    <li><strong>State &amp; System Reporting (SLDS &amp; Performance-Based Funding):</strong> Term-by-term student, course, and faculty unit-record flat files (e.g., THECB, BOG, NYSED, Ohio HEI), 6-digit CIP/residency crosswalks, pre-submission edit checks, and PBF formulas (STEM/healthcare completions, Pell/first-gen bonuses, excess-credit penalties, 30/60/90 momentum, UI wage linkages).</li>
-    <li><strong>NSC &amp; Consortia Benchmarking:</strong> Monthly NSC EnrollmentVerify/DegreeVerify, NSC StudentTracker transfer/placement analytics, automated Common Data Set (CDS), CUPA-HR, Delaware Cost Study, and NCAA APR/GSR.</li>
-    <li><strong>Dual-Track Survey Governance, Program Review &amp; Legal Compliance:</strong> Governing (a) annual External Institutional Surveys (CDS, rankings, consortia, with Steward sign-off and canonical <code>snapshot_version</code> provenance) and (b) Campus Surveys (NSSE, climate, NACE First-Destination) via <code>ref_survey_instruments</code>, <code>fct_survey_frame</code> &amp; <code>fct_survey_responses</code> (cooldowns, IRB, AAPOR dispositions &amp; weighting), plus Program Review (CIP &rarr; SOC FVT) and FOIA/DUAs.</li>
-    <li><strong>Accreditation (&ldquo;Evidence-as-Code&rdquo;), Strategic &amp; Integrated Planning:</strong> Tagging dbt models with accreditation/IP metadata to auto-update the Evidence Repository (HLC, SACSCOC, MSCHE, ABET, AACSB, CCNE), tracking President&rsquo;s Office &amp; Board Strategic Plan KPIs (both accreditation-driven and institutional goals like affordability &amp; workforce impact), and operationalizing &ldquo;Plan &rarr; Resource &rarr; Do &rarr; Assess &rarr; Adjust&rdquo; (SCUP, 2024).</li>
+  <h3 style="margin: 7px 0 3px 0;">Core Higher-Ed Reporting &amp; Integrated Planning Competencies</h3>
+  <ul style="margin: 2px 0 5px 0;">
+    <li style="margin-bottom: 1.5px;"><strong>Federal Reporting (IPEDS &amp; ACTS):</strong> Fall, Winter, and Spring IPEDS collections plus the two-stage Admissions and Consumer Transparency Supplement (ACTS) workflow, using 6-year student-level cohorts validated locally with the NCES ACTS Aggregator Tool before DCS upload and General Counsel privacy review (NCES, 2026).</li>
+    <li style="margin-bottom: 1.5px;"><strong>State &amp; System Reporting (SLDS &amp; Performance-Based Funding):</strong> Term-by-term student, course, and faculty unit-record flat files (e.g., THECB, BOG, NYSED, Ohio HEI), 6-digit CIP/residency crosswalks, pre-submission edit checks, and PBF formulas (STEM/healthcare completions, Pell/first-gen bonuses, excess-credit penalties, 30/60/90 momentum, UI wage linkages).</li>
+    <li style="margin-bottom: 1.5px;"><strong>NSC &amp; Consortia Benchmarking:</strong> Monthly NSC EnrollmentVerify/DegreeVerify, NSC StudentTracker transfer/placement analytics, automated Common Data Set (CDS), CUPA-HR, Delaware Cost Study, and NCAA APR/GSR.</li>
+    <li style="margin-bottom: 1.5px;"><strong>Dual-Track Survey Governance, Program Review &amp; Legal Compliance:</strong> Governing (a) annual External Institutional Surveys (CDS, rankings, consortia, with Steward sign-off and canonical <code>snapshot_version</code> provenance) and (b) Campus Surveys (NSSE, climate, NACE First-Destination) via <code>ref_survey_instruments</code>, <code>fct_survey_frame</code> &amp; <code>fct_survey_responses</code> (cooldowns, IRB, AAPOR dispositions &amp; weighting), plus Program Review (CIP &rarr; SOC FVT) and FOIA/DUAs.</li>
+    <li style="margin-bottom: 1.5px;"><strong>Accreditation (&ldquo;Evidence-as-Code&rdquo;), Strategic &amp; Integrated Planning:</strong> Tagging dbt models with accreditation/IP metadata to auto-update the Evidence Repository (HLC, SACSCOC, MSCHE, ABET, AACSB, CCNE), tracking President&rsquo;s Office &amp; Board Strategic Plan KPIs (both accreditation-driven and institutional goals like affordability &amp; workforce impact), and operationalizing &ldquo;Plan &rarr; Resource &rarr; Do &rarr; Assess &rarr; Adjust&rdquo; (SCUP, 2024).</li>
   </ul>
 
-  <h3>Shadow &amp; Adjustment Reference Implementation: Compliance Automation, Accreditation &amp; Integrated Planning</h3>
-  <ol>
-    <li><strong>Automated IPEDS, ACTS &amp; National Reporting Marts</strong> (<code>university_analytics/models/marts/federal/</code> &amp; <code>exports/export_reporting_packages.py</code>):
-      <ul>
-        <li>Complete IPEDS survey suite (<code>IC</code>, <code>ADM</code>, <code>C</code>, <code>E12</code>, <code>EF</code> Parts A&ndash;G, <code>GR</code>/<code>GR200</code>/<code>OM</code>, <code>SFA</code>, <code>HR</code>, <code>F</code>) + unified DCS batch upload (<code>mart_ipeds_dcs_key_value_upload.sql</code>), 6-year NCES ACTS extract (<code>mart_acts_cohort_extract.sql</code>), CGS/GRE Graduate Survey, NSF SED (<code>L4_Restricted</code> unit-record gated + <code>L2_Internal</code> summary), U.S. News, CUPA-HR, Delaware Cost Study, and SAM outcomes.</li>
-        <li>Federal dbt QC tests verifying zero invalid IPEDS codes, 100% Registrar census reconciliation, primary + complementary small-cell flagging (<code>n &lt; 10</code>), and SHA-256 provenance receipts stamping <code>git_commit_sha</code>, <code>invocation_id</code>, Dagster run ID, and <code>snapshot_version</code>.</li>
+  <h3 style="margin: 7px 0 3px 0;">Shadow &amp; Adjustment Reference Implementation: Compliance Automation, Accreditation &amp; Integrated Planning</h3>
+  <ol style="margin: 2px 0 5px 0;">
+    <li style="margin-bottom: 1.5px;"><strong>Automated IPEDS, ACTS &amp; National Reporting Marts</strong> (<code>university_analytics/models/marts/federal/</code> &amp; <code>exports/export_reporting_packages.py</code>):
+      <ul style="margin: 2px 0 3px 0;">
+        <li style="margin-bottom: 1.5px;">Complete IPEDS survey suite (<code>IC</code>, <code>ADM</code>, <code>C</code>, <code>E12</code>, <code>EF</code> Parts A&ndash;G, <code>GR</code>/<code>GR200</code>/<code>OM</code>, <code>SFA</code>, <code>HR</code>, <code>F</code>) + unified DCS batch upload (<code>mart_ipeds_dcs_key_value_upload.sql</code>), 6-year NCES ACTS extract (<code>mart_acts_cohort_extract.sql</code>), CGS/GRE Graduate Survey, NSF SED (<code>L4_Restricted</code> unit-record gated + <code>L2_Internal</code> summary), U.S. News, CUPA-HR, Delaware Cost Study, and SAM outcomes.</li>
+        <li style="margin-bottom: 1.5px;">Federal dbt QC tests verifying zero invalid IPEDS codes, 100% Registrar census reconciliation, primary + complementary small-cell flagging (<code>n &lt; 10</code>), and SHA-256 provenance receipts stamping <code>git_commit_sha</code>, <code>invocation_id</code>, Dagster run ID, and <code>snapshot_version</code>.</li>
       </ul>
     </li>
-    <li><strong>State Unit-Record Export &amp; 10-Rule Edit Check (<code>state_slds/state_slds_export.py</code>):</strong> Generates pipe-delimited state SLDS flat files (6-digit CIP crosswalks &amp; residency flags) and executes a 10-rule pre-submission validator producing a structured error-log report.</li>
-    <li><strong>Automated Complete Common Data Set (<code>models/marts/cds/mart_cds_enrollment_admissions.sql</code> &amp; <code>mart_cds_full_extract.sql</code>):</strong> Generates annual CDS Sections B, C, F, G, H, and I directly from certified snapshots.</li>
-    <li><strong>Master 12-Month Calendar &amp; Accreditation Matrix:</strong> Maintains <code>Master-Reporting-Calendar.md</code> aligning Federal, State, Consortia, institution-wide Survey/IRB windows, Accreditation, Board, and budget/legislative decision windows alongside <code>Accreditation-Evidence-Matrix.md</code>.</li>
-    <li><strong>5-Year Integrated Planning Scorecard, STEEP Scan &amp; SEM Forecast (<code>sem_forecast/sem_cohort_forecast.py</code>):</strong> Models 5-year headcount, retention, 6-year graduation, state PBF impacts, and Net Tuition Revenue across Baseline, Target, and Downside scenarios paired with STEEP scan triggers in <code>Strategic-Plan-KPI-Scorecard.md</code>.</li>
+    <li style="margin-bottom: 1.5px;"><strong>State Unit-Record Export &amp; 10-Rule Edit Check (<code>state_slds/state_slds_export.py</code>):</strong> Generates pipe-delimited state SLDS flat files (6-digit CIP crosswalks &amp; residency flags) and executes a 10-rule pre-submission validator producing a structured error-log report.</li>
+    <li style="margin-bottom: 1.5px;"><strong>Automated Complete Common Data Set (<code>models/marts/cds/mart_cds_enrollment_admissions.sql</code> &amp; <code>mart_cds_full_extract.sql</code>):</strong> Generates annual CDS Sections B, C, F, G, H, and I directly from certified snapshots.</li>
+    <li style="margin-bottom: 1.5px;"><strong>Master 12-Month Calendar &amp; Accreditation Matrix:</strong> Maintains <code>Master-Reporting-Calendar.md</code> aligning Federal, State, Consortia, institution-wide Survey/IRB windows, Accreditation, Board, and budget/legislative decision windows alongside <code>Accreditation-Evidence-Matrix.md</code>.</li>
+    <li style="margin-bottom: 1.5px;"><strong>5-Year Integrated Planning Scorecard, STEEP Scan &amp; SEM Forecast (<code>sem_forecast/sem_cohort_forecast.py</code>):</strong> Models 5-year headcount, retention, 6-year graduation, state PBF impacts, and Net Tuition Revenue across Baseline, Target, and Downside scenarios paired with STEEP scan triggers in <code>Strategic-Plan-KPI-Scorecard.md</code>.</li>
   </ol>
 
   <!-- SECTION 12: GLOSSARY & REFERENCES -->
-  <h2 style="margin-top: 10px;"><span class="sec-num">12</span> Glossary of Acronyms &amp; Technical Terms</h2>
-  <div class="table-flow" style="margin: 6px 0 10px 0;">
+  <h2 style="margin-top: 10px;"><span class="sec-num">12</span> Glossary</h2>
+  <div class="table-flow">
     <table>
       <thead>
         <tr>

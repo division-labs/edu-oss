@@ -39,6 +39,17 @@
 	}
 }
 
+(eduoss_forward_auth_no_authz) {
+	forward_auth oauth2-proxy:4180 {
+		uri /oauth2/auth
+		copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
+		@error status 401
+		handle_response @error {
+			redir * https://auth.{$EDUOSS_DOMAIN:eduoss.local}/oauth2/start?rd={http.request.uri}
+		}
+	}
+}
+
 # Root Landing Portal & OIDC auth endpoints
 {$EDUOSS_DOMAIN:eduoss.local} {
 	tls {$EDUOSS_TLS_MODE:internal}
@@ -127,7 +138,7 @@ governance.{$EDUOSS_DOMAIN:eduoss.local} {
 	tls {$EDUOSS_TLS_MODE:internal}
 	import eduoss_edge_strip
 	route {
-		import eduoss_forward_auth
+		import eduoss_forward_auth_no_authz
 		@eduoss_gov_sub expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local|provost_user@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-(admin|ir-analyst|provost)([ ,]|$)")`
 		handle @eduoss_gov_sub {
 			reverse_proxy openmetadata-server:8585
@@ -156,19 +167,6 @@ dagster.{$EDUOSS_DOMAIN:eduoss.local} {
 		@eduoss_dagster_sub expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)")`
 		handle @eduoss_dagster_sub {
 			reverse_proxy dagster-webserver:3000
-		}
-		respond "Forbidden: Admin or IR Analyst role required" 403
-	}
-}
-
-sql.{$EDUOSS_DOMAIN:eduoss.local} {
-	tls {$EDUOSS_TLS_MODE:internal}
-	import eduoss_edge_strip
-	route {
-		import eduoss_forward_auth
-		@eduoss_sql_sub expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)")`
-		handle @eduoss_sql_sub {
-			reverse_proxy whodb:8080
 		}
 		respond "Forbidden: Admin or IR Analyst role required" 403
 	}
@@ -233,6 +231,8 @@ mlflow.{$EDUOSS_DOMAIN:eduoss.local} {
 		import eduoss_forward_auth
 		@eduoss_mlflow_sub expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)")`
 		handle @eduoss_mlflow_sub {
+			@mlflow_root path /
+			redir @mlflow_root /mlflow/ 308
 			reverse_proxy mlflow:5000
 		}
 		respond "Forbidden: Admin or IR Analyst role required" 403

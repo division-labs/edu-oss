@@ -6,8 +6,8 @@ Reads `.vscode/extensions.json` and installs missing recommended extensions
 when a `codium` / `codium-server` / `code` CLI is present, and provisions
 local-dev `~/.pgpass` (`0600`) entries for PgBouncer (`:6432`) so CLI tools
 (`psql`) authenticate without committing plaintext passwords to git.
-Analysts use WhoDB (`:8085` / `/sql/`) and Admin/DBAs use Tabularis Web
-(`:8978` / `/dba/`) for browser-based SQL and schema management.
+Analysts and Admin/DBAs use Tabularis Web (`:8978` / `/dba/`) for browser-based
+SQL and schema management (role-isolated between `tabularis` and `tabularis-analyst`).
 """
 
 from __future__ import annotations
@@ -65,8 +65,9 @@ def ensure_pgpass_entries(
     if added_users and not dry_run:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text("\n".join(existing_lines) + "\n", encoding="utf-8")
-        os.chmod(target, stat.S_IRUSR | stat.S_IWUSR)
-    elif target.is_file() and not dry_run:
+        if os.name != "nt":
+            os.chmod(target, stat.S_IRUSR | stat.S_IWUSR)
+    elif target.is_file() and not dry_run and os.name != "nt":
         os.chmod(target, stat.S_IRUSR | stat.S_IWUSR)
 
     return {"path": str(target), "added_users": added_users}
@@ -74,7 +75,7 @@ def ensure_pgpass_entries(
 
 def find_vscode_cli() -> Path | None:
     """Locate VSCodium (`codium`), `codium-server`, VS Code (`code`), or Remote-SSH CLI."""
-    for name in ("codium", "codium-server", "code"):
+    for name in ("codium", "codium.cmd", "codium-server", "code", "code.cmd"):
         found = shutil.which(name)
         if found:
             return Path(found)
@@ -85,6 +86,20 @@ def find_vscode_cli() -> Path | None:
     ):
         if mac_cli.is_file():
             return mac_cli
+
+    for env_key in ("LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)"):
+        base = os.getenv(env_key, "").strip()
+        if not base:
+            continue
+        root = Path(base)
+        for win_cli in (
+            root / "Programs" / "VSCodium" / "bin" / "codium.cmd",
+            root / "VSCodium" / "bin" / "codium.cmd",
+            root / "Programs" / "Microsoft VS Code" / "bin" / "code.cmd",
+            root / "Microsoft VS Code" / "bin" / "code.cmd",
+        ):
+            if win_cli.is_file():
+                return win_cli
 
     for glob_base, rel in (
         (Path.home() / ".vscodium-server", "bin/*/bin/remote-cli/codium"),

@@ -13,6 +13,7 @@ import sys
 import time
 import urllib.parse
 from pathlib import Path
+from typing import cast
 
 import requests
 import urllib3
@@ -24,7 +25,12 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.provision_schema import load_provision_config, provision_to_env_overrides
+from scripts.provision_schema import (
+    ProfileName,
+    load_provision_config,
+    provision_to_env_overrides,
+    resolve_profiles,
+)
 from scripts.stop_stack import stop_compose_stacks, stop_host_processes
 
 DEMO_PROJECT = "eduoss_demo"
@@ -51,6 +57,7 @@ def build_demo_env(env_map: dict[str, str], extra_profiles: tuple[str, ...] = ()
     defaults = {
         "EDUOSS_ENV": "demo",
         "EDUOSS_SECURITY_PROFILE": (merged.get("EDUOSS_SECURITY_PROFILE") or "demo").strip() or "demo",
+        "EDUOSS_ML_ENABLED": "true" if "ml" in profiles else "false",
         "EDUOSS_REQUIRE_MFA": (merged.get("EDUOSS_REQUIRE_MFA") or "false").strip() or "false",
         "TABULARIS_ANALYST_ALLOW_HIGH_RISK": (merged.get("TABULARIS_ANALYST_ALLOW_HIGH_RISK") or "true").strip() or "true",
         "COMPOSE_PROFILES": ",".join(profiles),
@@ -365,7 +372,7 @@ def _bootstrap_consoles(repo_root: Path, env: dict[str, str], fresh_seed: bool) 
     frappe_web_ctr = _container_name("frappe-frontend")
     om_ctr = _container_name("openmetadata-server")
 
-    print("==> [4/5] Bootstrapping Superset, OpenMetadata, Frappe Helpdesk, WhoDB & Tabularis...")
+    print("==> [4/5] Bootstrapping Superset, OpenMetadata, Frappe Helpdesk & Tabularis...")
     _wait_for_container_healthy(sup_ctr, timeout_s=180)
     sup_chk = subprocess.run(
         [
@@ -495,7 +502,7 @@ def _bootstrap_consoles(repo_root: Path, env: dict[str, str], fresh_seed: bool) 
 
     if fresh_seed:
         subprocess.run(
-            [*_compose_cmd(repo_root), "up", "-d", "--no-deps", "--force-recreate", "whodb", "tabularis", "tabularis-analyst"],
+            [*_compose_cmd(repo_root), "up", "-d", "--no-deps", "--force-recreate", "tabularis", "tabularis-analyst"],
             cwd=repo_root,
             env=env,
             stdout=subprocess.DEVNULL,
@@ -555,6 +562,16 @@ def sync_instance(base: str, user_email: str, specs: list[dict], allowed_names: 
     for spec in specs:
         if spec["name"] not in seen:
             s.post(f"{{base}}/api/v1/rpc/save_connection", headers=rpc, json=spec, timeout=10).raise_for_status()
+    cfg_resp = s.post(f"{{base}}/api/v1/rpc/get_config", headers=rpc, json={{}}, timeout=10)
+    if cfg_resp.ok:
+        cfg_data = cfg_resp.json().get("data") or {{}}
+        if not cfg_data.get("theme") or cfg_data.get("followSystemTheme") is not False:
+            s.post(
+                f"{{base}}/api/v1/rpc/save_config",
+                headers=rpc,
+                json={{"config": {{"theme": "tabularis-light", "followSystemTheme": False}}}},
+                timeout=10,
+            )
 
 adm_specs = [
     {{"name": "EduOSS OLTP — DBA Admin (Postgres Direct)", "params": {{"driver": "postgresql", "host": "sis-postgres", "port": 5432, "database": {pg_db!r}, "username": {pg_user!r}, "password": {pg_pw!r}, "read_only": False}}}},
@@ -570,7 +587,11 @@ sync_instance("http://tabularis-analyst:8080", "ir_analyst@eduoss.local", analys
 
 def _open_browser(url: str) -> None:
     system = platform.system()
-    if system == "Darwin" and shutil.which("open"):
+    if system == "Windows":
+        startfile = getattr(os, "startfile", None)
+        if startfile is not None:
+            startfile(url)
+    elif system == "Darwin" and shutil.which("open"):
         subprocess.Popen(["open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     elif system == "Linux":
         opener = shutil.which("wslview") or shutil.which("xdg-open")
@@ -595,14 +616,7 @@ def _ensure_demo_images(
     *,
     build: bool,
 ) -> None:
-    """Pull prebuilt GHCR & upstream images first; build missing custom images locally only on fallback."""
-    if build:
-        return
-
-    pull_policy = (env.get("EDUOSS_PULL_POLICY") or "missing").strip().lower() or "missing"
-    if pull_policy == "never":
-        return
-
+    """Pull prebuilt GHCR & upstream images first; build unique custom images sequentially without tag races."""
     cfg_cmd = [*_compose_cmd(repo_root, profiles=profiles), "config", "--format", "json"]
     cfg_res = subprocess.run(cfg_cmd, cwd=repo_root, env=env, capture_output=True, text=True, check=False)
     services_map: dict[str, dict[str, object]] = {}
@@ -614,6 +628,30 @@ def _ensure_demo_images(
                 services_map = raw_services
         except json.JSONDecodeError:
             services_map = {}
+
+    if build:
+        seen_imgs: set[str] = set()
+        unique_build: list[str] = []
+        for svc_name, svc_cfg in services_map.items():
+            if not isinstance(svc_cfg, dict) or not svc_cfg.get("build"):
+                continue
+            img = str(svc_cfg.get("image") or svc_name).strip()
+            if img not in seen_imgs:
+                seen_imgs.add(img)
+                unique_build.append(svc_name)
+        if unique_build:
+            print("==> [0/5] Building unique local custom images: " + ", ".join(unique_build))
+            subprocess.run(
+                [*_compose_cmd(repo_root, profiles=profiles), "build", *unique_build],
+                cwd=repo_root,
+                env=env,
+                check=True,
+            )
+        return
+
+    pull_policy = (env.get("EDUOSS_PULL_POLICY") or "missing").strip().lower() or "missing"
+    if pull_policy == "never":
+        return
 
     missing_services: list[str] = []
     for svc_name, svc_cfg in services_map.items():
@@ -630,12 +668,14 @@ def _ensure_demo_images(
             pull_cmd.extend(missing_services)
         subprocess.run(pull_cmd, cwd=repo_root, env=env, check=False)
 
+    seen_fallback_imgs: set[str] = set()
     fallback_build: list[str] = []
     for svc_name, svc_cfg in services_map.items():
         if not isinstance(svc_cfg, dict):
             continue
         img = str(svc_cfg.get("image") or "").strip()
-        if svc_cfg.get("build") and img and not _local_image_exists(img):
+        if svc_cfg.get("build") and img and not _local_image_exists(img) and img not in seen_fallback_imgs:
+            seen_fallback_imgs.add(img)
             fallback_build.append(svc_name)
     if fallback_build:
         print(
@@ -665,7 +705,7 @@ def demo_up(
     r"""Bring up the unified turnkey Portal stack (Caddy + Dex OIDC + all consoles + Tabularis)."""
     file_env = _load_env_file(repo_root)
     if not file_env and not dry_run:
-        subprocess.run(["make", "bootstrap"], cwd=repo_root, check=True)
+        subprocess.run([sys.executable, str(repo_root / "scripts" / "eduoss_cli.py"), "bootstrap"], cwd=repo_root, check=True)
         file_env = _load_env_file(repo_root)
 
     mem_gib = None if dry_run else _get_docker_mem_gib()
@@ -686,7 +726,17 @@ def demo_up(
             effective_scale = prov_cfg.runtime.seed_scale
 
     merged_input_env = {**file_env, **provision_env}
-    merged_profiles = tuple(dict.fromkeys([*DEMO_PROFILES, *provision_profiles, *extra_profiles]))
+    raw_profiles = [*DEMO_PROFILES, *provision_profiles, *extra_profiles]
+    if resolved_cfg_path is None:
+        known_set = frozenset({"demo-auth", "idp-mfa", "admin", "ide", "ml", "gpu", "decider", "mail-demo"})
+        known_profiles: list[ProfileName] = []
+        for p in raw_profiles:
+            if p in known_set:
+                known_profiles.append(cast("ProfileName", p))
+        resolved_profiles = resolve_profiles(known_profiles, detected_mem_gib=mem_gib)
+        merged_profiles = tuple(dict.fromkeys([*resolved_profiles, *raw_profiles]))
+    else:
+        merged_profiles = tuple(dict.fromkeys(raw_profiles))
     env = build_demo_env(merged_input_env, extra_profiles=merged_profiles)
     if ollama_model:
         env["OLLAMA_MODEL"] = ollama_model.strip()
@@ -729,8 +779,7 @@ def demo_up(
     stop_host_processes()
     stop_compose_stacks(action="stop")
     # Stage A: Start core data/ELT containers first so full-scale dlt + dbt runs with ample VM RAM.
-    stage_a_cmd = [*_compose_cmd(repo_root, profiles=active_profiles), "up", "-d"]
-    stage_a_cmd.append("--build" if build else "--no-build")
+    stage_a_cmd = [*_compose_cmd(repo_root, profiles=active_profiles), "up", "-d", "--no-build"]
     stage_a_cmd.extend(["sis-postgres", "minio", "dagster-webserver"])
     subprocess.run(stage_a_cmd, cwd=repo_root, env=env, check=True)
 
@@ -740,7 +789,8 @@ def demo_up(
     fresh_seed = _seed_demo_if_needed(repo_root, env, scale=effective_scale)
 
     print("==> [3b/5] Starting full unified Portal stack (Caddy + Dex + Superset + OpenMetadata + Frappe + Tabularis)...")
-    subprocess.run(cmd, cwd=repo_root, env=env, check=True)
+    up_cmd = [*_compose_cmd(repo_root, profiles=active_profiles), "up", "-d", "--no-build"]
+    subprocess.run(up_cmd, cwd=repo_root, env=env, check=True)
     _wait_for_container_healthy(_container_name("caddy"), timeout_s=120)
     _bootstrap_consoles(repo_root, env, fresh_seed=fresh_seed)
 

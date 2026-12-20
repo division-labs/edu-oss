@@ -27,7 +27,8 @@ RUN uv export --frozen --no-dev --extra phase1 --extra phase2 --extra phase5 --e
     && uv pip install --no-cache -r /tmp/requirements.txt \
     && uv pip install --no-cache --no-deps -e . \
     && uv pip install --no-cache python-dotenv markdown-it-py \
-    && rm -f /tmp/requirements.txt
+    && rm -f /tmp/requirements.txt \
+    && python -c "import dagster_webserver, pathlib; p = pathlib.Path(dagster_webserver.__file__).parent / 'webapp' / 'build' / 'index.html'; s = p.read_text(encoding='utf-8'); tag = '<script nonce=\"NONCE-PLACEHOLDER\">try{if(!window.localStorage.getItem(\"dagster-theme\"))window.localStorage.setItem(\"dagster-theme\",\'\"Light\"\');}catch(e){}</script>'; p.write_text(s.replace('</head>', tag + '</head>', 1) if p.is_file() and 'dagster-theme' not in s else s, encoding='utf-8')"
 
 COPY . .
 COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md /usr/share/licenses/edu-oss/

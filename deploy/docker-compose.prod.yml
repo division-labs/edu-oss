@@ -30,7 +30,7 @@ x-service-urls: &service_urls
   MINIO_BUCKET_BACKUP: ${MINIO_BUCKET_BACKUP:-lakehouse-backups}
   MINIO_BUCKET_ML_FEATURES: ${MINIO_BUCKET_ML_FEATURES:-lakehouse-ml-features}
   MINIO_BUCKET_ML_MODELS: ${MINIO_BUCKET_ML_MODELS:-lakehouse-ml-models}
-  MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://mlflow:5000}
+  MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://mlflow:5000/mlflow}
   MLFLOW_PUBLIC_URL: ${MLFLOW_PUBLIC_URL:-https://localhost/mlflow}
   OPENMETADATA_HOST: http://openmetadata-server:8585
   OPENMETADATA_PUBLIC_URL: ${OPENMETADATA_PUBLIC_URL:-https://localhost/governance}
@@ -903,6 +903,7 @@ services:
       FRAPPE_USER: ${FRAPPE_USER:-Administrator}
       FRAPPE_PASSWORD: ${FRAPPE_PASSWORD:-admin}
       EDUOSS_SECURITY_PROFILE: ${EDUOSS_SECURITY_PROFILE:-demo}
+      EDUOSS_ML_ENABLED: ${EDUOSS_ML_ENABLED:-auto}
       EDUOSS_REQUIRE_MFA: ${EDUOSS_REQUIRE_MFA:-false}
       OAUTH2_PROXY_ACR_VALUES: ${OAUTH2_PROXY_ACR_VALUES:-}
       OM_AUTH_PROVIDER: ${OM_AUTH_PROVIDER:-basic}
@@ -998,7 +999,7 @@ services:
     mem_limit: 768m
     tmpfs:
       - /tmp:mode=1777
-    command: ["start-dev", "--import-realm", "--http-relative-path", "/kc"]
+      - /home/jboss:mode=1777
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-change_me_keycloak_admin}
@@ -1228,7 +1229,6 @@ services:
       - ../docs/cookbook:/backup/cookbook_docs:ro
       - tabularis_data:/backup/tabularis_data:ro
       - tabularis_analyst_data:/backup/tabularis_analyst_data:ro
-      - whodb_data:/backup/whodb_data:ro
       - vscodium_scratch:/backup/vscodium_scratch:ro
       - ../workspace:/backup/workspace_projects:ro
       - dagster_home:/backup/dagster_home:ro
@@ -1236,49 +1236,6 @@ services:
     networks:
       - eduoss_data_internal
       - eduoss_socket_proxy
-
-  whodb:
-    <<: *hardened_security
-    image: clidey/whodb@sha256:be7fc222094d4446cb21c02322f355b3b0667eeec6f30886ce1cd10e4c7d99d8
-    restart: unless-stopped
-    logging: *default_logging
-    pids_limit: 128
-    cpus: 0.5
-    mem_limit: 384m
-    tmpfs:
-      - /tmp:mode=1777
-      - /db:mode=1777
-    depends_on:
-      sis-pgbouncer:
-        condition: service_healthy
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - >
-        mkdir -p /db &&
-        cp /ro-data/university_lakehouse_bi.duckdb /db/university_lakehouse_bi.duckdb &&
-        exec /docker-start
-    environment:
-      WHODB_LOG_LEVEL: warn
-      WHODB_BASE_PATH: /sql
-      WHODB_SECURE: "true"
-      WHODB_DISABLE_UPDATE_CHECK: "true"
-      WHODB_AUDIT_LOG_FILE: /data/whodb.audit.log
-      WHODB_ENCRYPTION_KEY: ${WHODB_ENCRYPTION_KEY:-}
-      WHODB_OLLAMA_HOST: ${WHODB_OLLAMA_HOST:-caddy}
-      WHODB_OLLAMA_PORT: ${WHODB_OLLAMA_PORT:-11434}
-      OLLAMA_HOST: ${EDUOSS_CONTAINER_OLLAMA_HOST:-http://caddy:11434}
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma4:26b}
-      WHODB_DUCKDB: '[{"alias":"EduOSS Gold/Semantic BI (DuckDB)","database":"university_lakehouse_bi.duckdb"}]'
-    volumes:
-      - ../data/university_lakehouse_bi.duckdb:/ro-data/university_lakehouse_bi.duckdb:ro
-      - whodb_data:/data
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health >/dev/null || exit 1"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-    networks:
-      - eduoss_data_internal
 
   tabularis:
     <<: *hardened_security
@@ -1404,11 +1361,12 @@ services:
     profiles: ["ml"]
     restart: unless-stopped
     logging: *default_logging
-    pids_limit: 128
+    pids_limit: 256
     cpus: 1.0
-    mem_limit: 768m
+    mem_limit: 1024m
     tmpfs:
       - /tmp:mode=1777
+      - /home/eduoss:mode=1777
     depends_on:
       mlflow-db:
         condition: service_healthy
@@ -1422,7 +1380,9 @@ services:
       - --port
       - "5000"
       - --workers
-      - "2"
+      - "1"
+      - --static-prefix
+      - /mlflow
       - --backend-store-uri
       - postgresql+psycopg2://${MLFLOW_DB_USER:-mlflow}:${MLFLOW_DB_PASSWORD:-change_me_mlflow_db}@mlflow-db:5432/${MLFLOW_DB_NAME:-mlflow}
       - --artifacts-destination
@@ -1432,16 +1392,18 @@ services:
       - mlflow,mlflow:5000,localhost,127.0.0.1,${EDUOSS_DOMAIN:-localhost},mlflow.${EDUOSS_DOMAIN:-localhost}
     environment:
       MLFLOW_DISABLE_AGENT_HINT: "1"
+      MLFLOW_SERVER_ENABLE_JOB_EXECUTION: "false"
       MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+      AWS_EC2_METADATA_DISABLED: "true"
       AWS_ACCESS_KEY_ID: ${MINIO_ML_PIPELINE_ACCESS_KEY:-}
       AWS_SECRET_ACCESS_KEY: ${MINIO_ML_PIPELINE_SECRET_KEY:-}
       AWS_DEFAULT_REGION: us-east-1
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:5000/health >/dev/null || exit 1"]
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:5000/mlflow/health >/dev/null || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 10
-      start_period: 20s
+      start_period: 30s
     networks:
       - eduoss_data_internal
 
@@ -1463,16 +1425,22 @@ services:
       - /tmp:mode=1777
       - /home/eduoss/.local:mode=1777
       - /home/eduoss/.cache:mode=1777
+      - /home/eduoss/.config:mode=1777
       - /home/eduoss/.dbt:mode=1777
+      - /home/eduoss/.jupyter:mode=1777
+      - /home/eduoss/.ipython:mode=1777
     environment:
       DUCKDB_PATH: /app/data/university_lakehouse_bi.duckdb
+      JUPYTER_PATH: /opt/eduoss-venv/share/jupyter
+      JUPYTER_RUNTIME_DIR: /tmp/jupyter-runtime
       OLLAMA_HOST: ${EDUOSS_CONTAINER_OLLAMA_HOST:-http://caddy:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma4:26b}
-      MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://mlflow:5000}
+      MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://mlflow:5000/mlflow}
       MLFLOW_S3_ENDPOINT_URL: http://minio:9000
       MINIO_ENDPOINT: http://minio:9000
       MINIO_BUCKET_ML_FEATURES: ${MINIO_BUCKET_ML_FEATURES:-lakehouse-ml-features}
       MINIO_BUCKET_ML_MODELS: ${MINIO_BUCKET_ML_MODELS:-lakehouse-ml-models}
+      AWS_EC2_METADATA_DISABLED: "true"
       AWS_ACCESS_KEY_ID: ${MINIO_ML_PIPELINE_ACCESS_KEY:-}
       AWS_SECRET_ACCESS_KEY: ${MINIO_ML_PIPELINE_SECRET_KEY:-}
       AWS_DEFAULT_REGION: us-east-1
@@ -1534,7 +1502,6 @@ volumes:
   dbt_target:
   cookbook_work:
   cookbook_site:
-  whodb_data:
   tabularis_data:
   tabularis_analyst_data:
   vscodium_data:

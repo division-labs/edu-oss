@@ -94,9 +94,32 @@ def _load_merged_env(repo_root: Path, env_override: dict[str, str] | None = None
 
 def _detect_ram_gib() -> float | None:
     try:
-        if platform.system() == "Darwin":
+        sys_name = platform.system()
+        if sys_name == "Darwin":
             out = subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True, timeout=3).strip()
             return int(out) / (1024**3)
+        if sys_name == "Windows":
+            import ctypes
+
+            class _MemoryStatusEx(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            stat = _MemoryStatusEx()
+            stat.dwLength = ctypes.sizeof(_MemoryStatusEx)
+            windll = getattr(ctypes, "windll", None)
+            if windll is not None and windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+                return float(stat.ullTotalPhys) / (1024**3)
+            return None
         meminfo = Path("/proc/meminfo")
         if meminfo.is_file():
             for line in meminfo.read_text(encoding="utf-8").splitlines():
@@ -596,9 +619,8 @@ def check_ingress_and_services(
         ("openmetadata", "http://127.0.0.1:8585/api/v1/system/version", True, False),
         ("dagster", "http://127.0.0.1:3000/", True, True),
         ("eduai", f"http://127.0.0.1:{env_map.get('IR_AI_PORT', '8502')}/healthz", True, True),
-        ("whodb", "http://127.0.0.1:8085/health", True, False),
         ("tabularis", "https://127.0.0.1:8978/healthz", False, False),
-        ("mlflow", "http://127.0.0.1:5000/health", True, False),
+        ("mlflow", "http://127.0.0.1:5000/mlflow/health", True, False),
     )
     if eduoss_env == "production" and caddy_code == 200:
         results.append(CheckResult("ingress_services", "live_services", STATUS_PASS, "Production services fronted behind healthy Caddy TLS ingress"))

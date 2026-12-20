@@ -35,6 +35,24 @@ KANBAN_STATUS_PILLS: dict[str, PillToken] = {
     "neutral": PillToken(bg="#f8fafc", border="rgba(15, 23, 42, 0.08)", fg="#374151"),
 }
 
+@dataclass(frozen=True)
+class FlatPillButtonToken:
+    """Flat, unshaded 999px pill button token matching EduAI's button grammar."""
+
+    bg: str
+    hover_bg: str
+    border: str
+    fg: str
+
+
+FLAT_PILL_BUTTONS: dict[str, FlatPillButtonToken] = {
+    "primary": FlatPillButtonToken(bg="#2563eb", hover_bg="#1d4ed8", border="#2563eb", fg="#ffffff"),
+    "standard": FlatPillButtonToken(bg="#ffffff", hover_bg="#f8fafc", border="rgba(15, 23, 42, 0.14)", fg="#111827"),
+    "quiet": FlatPillButtonToken(bg="#f8fafc", hover_bg="rgba(37, 99, 235, 0.07)", border="rgba(15, 23, 42, 0.08)", fg="#374151"),
+    "eduai_ask": FlatPillButtonToken(bg="#111827", hover_bg="#1f2937", border="transparent", fg="#ffffff"),
+}
+
+FIELD_RADIUS = "8px"
 FONT_SANS = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif'
 FONT_DISPLAY = '-apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", sans-serif'
 FONT_MONO = '"SF Mono", "Menlo", ui-monospace, monospace'

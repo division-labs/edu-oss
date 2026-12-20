@@ -15,18 +15,20 @@ from pathlib import Path
 import requests
 from dotenv import dotenv_values
 
+from scripts.eduoss_cli import venv_executable
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LOGS_DIR = REPO_ROOT / "logs"
 DATA_DIR = REPO_ROOT / "data"
-VENV_PYTHON = REPO_ROOT / ".venv" / "bin" / "python"
-VENV_DAGSTER = REPO_ROOT / ".venv" / "bin" / "dagster"
+VENV_PYTHON = venv_executable("python", REPO_ROOT)
+VENV_DAGSTER = venv_executable("dagster", REPO_ROOT)
 
 # Ordered long-running Compose services per phase (omitting one-shot init containers on start)
 PHASE_COMPOSE_SPECS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "phase1": (
         "01-oltp-olap-and-dba/docker-compose.yml",
         "phase1",
-        ("sis-postgres", "sis-pgbouncer", "minio", "whodb", "tabularis", "tabularis-tls"),
+        ("sis-postgres", "sis-pgbouncer", "minio", "tabularis", "tabularis-tls"),
     ),
     "governance": (
         "03-data-governance/openmetadata/docker-compose.yml",
@@ -71,7 +73,7 @@ def check_initialized(mode: str, repo_root: Path = REPO_ROOT) -> None:
     if mode == "prod":
         return
 
-    venv_py = repo_root / ".venv" / "bin" / "python"
+    venv_py = venv_executable("python", repo_root)
     if not venv_py.exists():
         raise RuntimeError("Missing Python .venv. Run 'make quickstart-full' first.")
 
@@ -337,7 +339,7 @@ def ensure_superset_bootstrapped(
             check=True,
         )
     subprocess.run(
-        [str(repo_root / ".venv" / "bin" / "python"), "04-bi-and-analytics/superset/bootstrap_superset.py"],
+        [str(venv_executable("python", repo_root)), "04-bi-and-analytics/superset/bootstrap_superset.py"],
         cwd=repo_root,
         check=True,
     )
@@ -434,6 +436,16 @@ def ensure_tabularis_provisioned(
             )
             if not saved.ok:
                 return False
+        cfg_res = sess.post(f"{base}/api/v1/rpc/get_config", headers=rpc_hdrs, json={}, timeout=10)
+        if cfg_res.ok:
+            cfg_data = cfg_res.json().get("data") or {}
+            if not cfg_data.get("theme") or cfg_data.get("followSystemTheme") is not False:
+                sess.post(
+                    f"{base}/api/v1/rpc/save_config",
+                    headers=rpc_hdrs,
+                    json={"config": {"theme": "tabularis-light", "followSystemTheme": False}},
+                    timeout=10,
+                )
         return True
     except (requests.RequestException, ValueError):
         return False
@@ -465,31 +477,55 @@ def start_host_services(env_map: dict[str, str], repo_root: Path = REPO_ROOT) ->
 
     if not _is_http_up("http://127.0.0.1:3000/"):
         dagster_env = {**proc_env, "PYTHONPATH": str(repo_root / "02-elt-and-orchestration")}
+        dagster_cmd = [str(venv_executable("dagster", repo_root)), "dev", "-f", "orchestration/definitions.py", "-h", "127.0.0.1", "-p", "3000"]
         with (logs_dir / "dagster.log").open("ab") as logf:
-            proc = subprocess.Popen(
-                [str(repo_root / ".venv" / "bin" / "dagster"), "dev", "-f", "orchestration/definitions.py", "-h", "127.0.0.1", "-p", "3000"],
-                cwd=repo_root / "02-elt-and-orchestration",
-                env=dagster_env,
-                stdin=subprocess.DEVNULL,
-                stdout=logf,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
+            if os.name == "nt":
+                proc = subprocess.Popen(
+                    dagster_cmd,
+                    cwd=repo_root / "02-elt-and-orchestration",
+                    env=dagster_env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=logf,
+                    stderr=subprocess.STDOUT,
+                    creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+                )
+            else:
+                proc = subprocess.Popen(
+                    dagster_cmd,
+                    cwd=repo_root / "02-elt-and-orchestration",
+                    env=dagster_env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=logf,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
             (logs_dir / "dagster.pid").write_text(f"{proc.pid}\n", encoding="utf-8")
         wait_for_http("http://127.0.0.1:3000/", "Dagster UI", timeout_s=60)
 
     ai_port = proc_env.get("IR_AI_PORT", "8502")
     if not _is_http_up(f"http://127.0.0.1:{ai_port}/healthz"):
+        eduai_cmd = [str(venv_executable("python", repo_root)), "04-bi-and-analytics/ai_assistant/web_app.py"]
         with (logs_dir / "eduai.log").open("ab") as logf:
-            proc = subprocess.Popen(
-                [str(repo_root / ".venv" / "bin" / "python"), "04-bi-and-analytics/ai_assistant/web_app.py"],
-                cwd=repo_root,
-                env=proc_env,
-                stdin=subprocess.DEVNULL,
-                stdout=logf,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
+            if os.name == "nt":
+                proc = subprocess.Popen(
+                    eduai_cmd,
+                    cwd=repo_root,
+                    env=proc_env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=logf,
+                    stderr=subprocess.STDOUT,
+                    creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+                )
+            else:
+                proc = subprocess.Popen(
+                    eduai_cmd,
+                    cwd=repo_root,
+                    env=proc_env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=logf,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
             (logs_dir / "eduai.pid").write_text(f"{proc.pid}\n", encoding="utf-8")
         wait_for_http(f"http://127.0.0.1:{ai_port}/healthz", "EduAI", timeout_s=45)
 
@@ -501,7 +537,7 @@ def start_stack(mode: str = "full", repo_root: Path = REPO_ROOT) -> None:
     env_map = {k: v for k, v in raw_env.items() if k and v is not None}
 
     if mode == "prod":
-        subprocess.run([str(repo_root / ".venv" / "bin" / "python"), "scripts/validate_env.py"], cwd=repo_root, check=True)
+        subprocess.run([str(venv_executable("python", repo_root)), "scripts/validate_env.py"], cwd=repo_root, check=True)
         subprocess.run(
             ["docker", "compose", "-f", str(repo_root / PROD_COMPOSE_FILE), "up", "-d"],
             cwd=repo_root,
@@ -510,7 +546,7 @@ def start_stack(mode: str = "full", repo_root: Path = REPO_ROOT) -> None:
         print("Started unified containerized stack (deploy/docker-compose.prod.yml).")
         return
 
-    print("==> Resuming Phase 1 (PostgreSQL 16 + PgBouncer + MinIO + WhoDB + Tabularis)...")
+    print("==> Resuming Phase 1 (PostgreSQL 16 + PgBouncer + MinIO + Tabularis)...")
     phase1_env = _tabularis_dev_env(env_map)
     start_compose_phase("phase1", repo_root=repo_root, env=phase1_env)
     subprocess.run(
@@ -537,19 +573,6 @@ def start_stack(mode: str = "full", repo_root: Path = REPO_ROOT) -> None:
         [
             "docker",
             "exec",
-            "eduoss-whodb",
-            "sh",
-            "-c",
-            "mkdir -p /db && [ -f /ro-data/university_lakehouse_bi.duckdb ] && cp /ro-data/university_lakehouse_bi.duckdb /db/university_lakehouse_bi.duckdb || true",
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
-    subprocess.run(
-        [
-            "docker",
-            "exec",
             "eduoss-tabularis",
             "/usr/local/bin/eduoss-sync-duckdb.sh",
         ],
@@ -557,7 +580,6 @@ def start_stack(mode: str = "full", repo_root: Path = REPO_ROOT) -> None:
         stderr=subprocess.DEVNULL,
         check=False,
     )
-    wait_for_http("http://127.0.0.1:8085/health", "WhoDB", timeout_s=45)
     import urllib3
 
     urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -593,7 +615,6 @@ def start_stack(mode: str = "full", repo_root: Path = REPO_ROOT) -> None:
     pg_port = env_map.get("SIS_POSTGRES_PORT", "5432")
     print(f"\n✅ edu-oss resumed ({mode}) without re-seeding:")
     print(f"   - Postgres / PgBouncer : 127.0.0.1:{pg_port} / :6432")
-    print("   - WhoDB (Analyst SQL)  : http://127.0.0.1:8085")
     print("   - Tabularis (DBM Web)  : https://127.0.0.1:8978")
     print("   - MinIO Console        : http://127.0.0.1:9001")
     print("   - Dagster UI           : http://127.0.0.1:3000")

@@ -8,6 +8,7 @@ import getpass
 import hashlib
 import json
 import os
+import platform
 import secrets
 import sys
 from datetime import UTC, datetime, timedelta
@@ -43,7 +44,7 @@ def issue_break_glass_session(
         "timestamp_utc": now_utc.isoformat(),
         "expires_at_utc": expires_utc.isoformat(),
         "operator": operator,
-        "host": os.uname().nodename,
+        "host": platform.node(),
         "reason": reason.strip(),
         "token_sha256": token_sha256,
         "status": "issued",
@@ -65,7 +66,8 @@ def issue_break_glass_session(
             + "\n",
             encoding="utf-8",
         )
-        os.chmod(token_out_path, 0o600)
+        if os.name != "nt":
+            os.chmod(token_out_path, 0o600)
 
     return {
         **record,

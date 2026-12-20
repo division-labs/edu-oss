@@ -47,7 +47,7 @@ block-beta
 
 | Service / Tool | URL / Port | Default Credentials / Auth | What You Do Here |
 | :--- | :--- | :--- | :--- |
-| **EduOSS Platform Portal (`make demo-up`)** | `https://localhost/` | Clickable **Demo presets** (`provost_user` / `provost`, `dean_eng_user` / `deaneng`, `ir_analyst` / `analyst`, `admin` / `admin`) | Unified SSO entry point across EduAI, Superset, Frappe, OpenMetadata, Cookbook, Dagster, WhoDB, Tabularis & VSCodium |
+| **EduOSS Platform Portal (`make demo-up`)** | `https://localhost/` | Clickable **Demo presets** (`provost_user` / `provost`, `dean_eng_user` / `deaneng`, `ir_analyst` / `analyst`, `admin` / `admin`) | Unified SSO entry point across EduAI, Superset, Frappe Desk & Kanban, OpenMetadata, Cookbook, Dagster, Tabularis, VSCodium & MLflow |
 | **PostgreSQL 16 (Direct)** | `127.0.0.1:5432` | `sis_admin` / `change_me_local_oltp` | Inspect 3NF tables, `*_vw` views, CDC ledgers, `wal_level=logical` & RLS policies |
 | **PgBouncer (Pooled)** | `127.0.0.1:6432` | `sis_admin` / `change_me_local_oltp` | Transaction-pooled OLTP connections for registration bursts & SQL clients |
 | **MinIO S3 API / Console** | `:9000` / `http://127.0.0.1:9001` | `minioadmin` / `change_me_local_minio` | Browse Zstd Parquet partitions (`lakehouse-bronze`) & versioned Gold marts (`lakehouse-gold`) |
@@ -56,7 +56,7 @@ block-beta
 | **Apache Superset** | `http://127.0.0.1:8088` (or `/superset/`) | `admin` / `admin` (`provost_user`/`provost`, `dean_eng_user`/`deaneng`, `ir_analyst`/`analyst`) | Explore multi-tab `edu-oss Institutional Analytics (Certified)`, run SQL Lab queries & test RLS |
 | **EduAI (Local Chat)** | `http://127.0.0.1:8502` (or `/eduai/`) | Server-enforced `X-Eduoss-Role` / `IR_AI_ROLE` | Ask campus questions via Ollama, verify `n < 10` & sensitivity blocks, escalate to Frappe + Superset |
 | **Frappe Helpdesk & Desk** | `http://127.0.0.1:8089/helpdesk` (or `/helpdesk` & `/app/*`) | `Administrator` / `admin` (`ir_analyst@eduoss.local` / `analyst`, `provost_user`, `dean_eng_user`) | Triage 4-Tier SLAs, read HTML KB SOPs, use `EduOSS Hub`, `EduOSS Triage Board` & `EduOSS PM Dashboard` |
-| **Zensical Cookbook, WhoDB, Tabularis, VSCodium & MLflow** | `/cookbook/`, `/sql/`, `/dba/`, `/ide/`, `/mlflow/` | Portal SSO (`Admin` / `Analyst` for SQL/DBM/IDE/MLflow) | Edit & publish SQL Cookbook SOPs, run web SQL/EXPLAIN, author dbt/XGBoost+`ipywidgets` notebooks in VSCodium, or inspect MLflow runs |
+| **Zensical Cookbook, Tabularis, VSCodium & MLflow** | `/cookbook/`, `/dba/`, `/ide/`, `/mlflow/` | Portal SSO (`Admin` / `Analyst` for DBM/IDE/MLflow) | Edit & publish SQL Cookbook SOPs, run web SQL/EXPLAIN, author dbt/XGBoost+`ipywidgets` notebooks in VSCodium, or inspect MLflow runs |
 
 ---
 
@@ -449,19 +449,18 @@ Review the executive & procurement deliverables in [`07-executive-strategy-and-t
 
 ---
 
-## Stage 10 — WhoDB Analyst SQL, Tabularis Web DBM, Engineering Workbench & Zero-Trust Verification
+## Stage 10 — Tabularis Web DBM, Engineering Workbench & Zero-Trust Verification
 
-### 10.1 Web SQL Portals (`WhoDB` & `Tabularis Web`) + VS Code Engineering Workbench
+### 10.1 Web SQL Portal (`Tabularis Web`) + VS Code Engineering Workbench
 
-- **Analyst SQL Workbench (WhoDB — `:8085` / `/sql/`):** Campus analysts query EduOSS directly from the web portal via **WhoDB Community** (Apache-2.0), offering a spreadsheet data grid, interactive schema/FK graph, and SQL scratchpad across `L1`/`L2` `university_lakehouse_bi.duckdb` and RBAC-scoped PostgreSQL (`sis-pgbouncer`, non-superuser `role_ir_analyst` / `dean_eng_user` provisioned via [`01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql`](../01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql)).
-- **Professional DBM / DBA Portal (Tabularis Web — `:8978` / `/dba/` `--profile admin`):** DBAs and senior data engineers use **Tabularis Web** (`deploy/tabularis.Dockerfile`, Apache-2.0) for SQL Notebooks (with charts), Visual `EXPLAIN` plan graphs, Visual Query Builder, DDL generation, and inline grid editing across PostgreSQL (`sis-postgres` direct + `sis-pgbouncer`) and `university_lakehouse_bi.duckdb`.
+- **Role-Isolated Web SQL & DBM Portal (Tabularis Web — `:8978` / `/dba/` `--profile admin`):** Analysts and DBAs use **Tabularis Web** (`deploy/tabularis.Dockerfile`, Apache-2.0) for SQL Notebooks (with charts), Visual `EXPLAIN` plan graphs, Visual Query Builder, DDL generation, and inline grid editing across PostgreSQL (`sis-postgres` direct for `Admin`, `sis-pgbouncer` `NOBYPASSRLS` for `Analyst`) and `L1`/`L2` `university_lakehouse_bi.duckdb`.
 - **Engineering Workbench (`VSCodium Open-Remote-SSH`, `Remote - SSH`, Campus VDI & `--profile ide`):** Analytics engineers authoring dbt models, SQLFluff-linted SQL, and Python pipelines can open the repository locally, via **VSCodium `Open-Remote-SSH`** / **VS Code `Remote - SSH`**, or in browser **VSCodium Web (`--profile ide`)** at `https://<host>/ide/`, and run **`make vscode-setup`** to install [`.vscode/extensions.json`](../.vscode/extensions.json) (`bastienboutonnet.vscode-dbt`, `sqlfluff.vscode-sqlfluff` configured with `"sqlfluff.linter.run": "onSave"`, `Ruff`, `Python`) and local `~/.pgpass` (`0600`):
 - **5 Governed SQL Snippets ([`.vscode/eduoss.code-snippets`](../.vscode/eduoss.code-snippets)):** Type `ir-census-hc`, `ir-ftft-retention`, `ir-dfw-bottlenecks`, `ir-net-tuition`, or `ir-census-control` in any `.sql` file.
 - **6 Built-in Tasks ([`.vscode/tasks.json`](../.vscode/tasks.json)):** Run `edu-oss: dbt build`, `Refresh Superset BI Snapshot & Dashboard`, `Sync OpenMetadata Governance`, `Run Phase 6 SLDS + SEM + Accreditation`, `Start EduAI (:8502)`, or `Run All Lint & Pytest Guardrails` from **Terminal → Run Task**.
 
 ### 10.2 Zero-Trust Campus Reverse Proxy, Encrypted Backups & Full Verification Suite
 
-- **Campus IdP Reverse-Proxy, Web SQL & Browser IDE:** Use [`deploy/Caddyfile`](../deploy/Caddyfile) + `oauth2-proxy` in [`deploy/docker-compose.prod.yml`](../deploy/docker-compose.prod.yml) (`make prod-up`) to protect `/eduai/*`, `/sql*` (WhoDB), `/dba/*` (Tabularis Web `--profile admin`), `/dagster/*`, `/superset/*`, `/helpdesk/*`, `/governance/*`, and optional `/ide/*` (`--profile ide`) while stripping spoofed `X-Eduoss-Role` and `X-Tabularis-*` headers.
+- **Campus IdP Reverse-Proxy, Web SQL & Browser IDE:** Use [`deploy/Caddyfile`](../deploy/Caddyfile) + `oauth2-proxy` in [`deploy/docker-compose.prod.yml`](../deploy/docker-compose.prod.yml) (`make prod-up`) to protect `/eduai/*`, `/dba/*` (Tabularis Web `--profile admin`), `/dagster/*`, `/superset/*`, `/helpdesk/*`, `/app/*`, `/governance/*`, `/mlflow/*`, and optional `/ide/*` (`--profile ide`) while stripping spoofed `X-Eduoss-Role` and `X-Tabularis-*` headers.
 - **Encrypted Backups & Non-Destructive Restore Drill:** `offen/docker-volume-backup` pauses stateful volumes cleanly (`stop-during-backup=true`), GPG-encrypts archives, and uploads to versioned MinIO `lakehouse-backups`; run `make restore-drill` (`scripts/restore_drill.sh`) to verify `pg_isready`, `dbt build`, and RPO/RTO metrics non-destructively.
 - **GitHub Actions CI ([`.github/workflows/dbt_ci.yml`](../.github/workflows/dbt_ci.yml)):** Runs `ruff`, `sqlfluff`, deterministic `--scale ci` Postgres/MinIO seeding, `dlt`, unified `dbt build`, Phase 6 SLDS/SEM/Accreditation pipelines, and `pytest` on every push and pull request.
 - **Run Full Local Verification:**

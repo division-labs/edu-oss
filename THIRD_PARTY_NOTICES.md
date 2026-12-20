@@ -106,7 +106,6 @@ These images are pulled directly from their upstream registries during `make dem
 | `caddy` | `caddy:2.9.1-alpine` | Apache-2.0 |
 | `ollama` | `ollama/ollama:0.6.8` | MIT |
 | `volume-backup` | `offen/docker-volume-backup` | MPL-2.0 |
-| `whodb` | `clidey/whodb` | Apache-2.0 |
 
 ---
 

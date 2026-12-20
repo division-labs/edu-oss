@@ -383,10 +383,12 @@ def main() -> None:
         "sem_enrollment_kpis": client.ensure_dataset(db_id, "main_semantic", "sem_enrollment_kpis"),
         "mart_census_control_totals": client.ensure_dataset(db_id, "main_gold", "mart_census_control_totals"),
         "mart_ipeds_retention": client.ensure_dataset(db_id, "main_gold", "mart_ipeds_retention"),
+        "mart_student_risk_holds": client.ensure_dataset(db_id, "main_gold", "mart_student_risk_holds"),
         "mart_course_bottlenecks": client.ensure_dataset(db_id, "main_gold", "mart_course_bottlenecks"),
         "mart_net_tuition_aid": client.ensure_dataset(db_id, "main_gold", "mart_net_tuition_aid"),
         "mart_cds_enrollment_admissions": client.ensure_dataset(db_id, "main_gold", "mart_cds_enrollment_admissions"),
         "mart_ipeds_fall_enrollment_gr": client.ensure_dataset(db_id, "main_gold", "mart_ipeds_fall_enrollment_gr"),
+        "mart_ipeds_gr_om_outcomes": client.ensure_dataset(db_id, "main_gold", "mart_ipeds_gr_om_outcomes"),
         "mart_ipeds_ef_key_value_upload": client.ensure_dataset(db_id, "main_gold", "mart_ipeds_ef_key_value_upload"),
         "dim_academic_calendar": client.ensure_dataset(db_id, "main_gold", "dim_academic_calendar"),
         "dim_institutional_calendar": client.ensure_dataset(db_id, "main_gold", "dim_institutional_calendar"),
@@ -631,6 +633,65 @@ def main() -> None:
         },
         description="FERPA small-cell suppressed (n < 10) cohort retention table paired with the equity gap chart.",
     )
+    m_persist = _simple_metric("next_term_persistence_pct", "AVG", "Avg Persistence Rate (%)")
+    pell_persist_expr = {
+        "expressionType": "SQL",
+        "sqlExpression": "CASE WHEN is_pell_eligible THEN 'Pell Eligible' ELSE 'Non-Pell' END",
+        "label": "Pell Status",
+    }
+    bar_persistence = client.ensure_chart(
+        "Term-to-Term Persistence Rate (%) by College & Pell",
+        datasets["mart_student_risk_holds"],
+        "echarts_timeseries_bar",
+        {
+            "viz_type": "echarts_timeseries_bar",
+            "x_axis": "college_code",
+            "metrics": [m_persist],
+            "groupby": [pell_persist_expr],
+            "show_legend": True,
+            "show_value": True,
+            "rich_tooltip": True,
+            "color_scheme": "okabeIto",
+            "y_axis_format": ".1f",
+            "y_axis_bounds": [0, 100],
+            "x_axis_title": "College",
+            "x_axis_title_margin": 30,
+            "y_axis_title": "Persistence (%)",
+            "y_axis_title_position": "Top",
+            "y_axis_title_margin": 20,
+        },
+        queries=[
+            {
+                "columns": ["college_code", pell_persist_expr],
+                "metrics": [m_persist],
+                "orderby": [["college_code", True]],
+                "row_limit": 500,
+            }
+        ],
+        description="Term-to-term persistence rate by college and Pell eligibility with FERPA n < 10 suppression preserved.",
+    )
+    tbl_risk_holds = client.ensure_chart(
+        "Term-to-Term Persistence & Hold Risk by College",
+        datasets["mart_student_risk_holds"],
+        "table",
+        {
+            "viz_type": "table",
+            "query_mode": "raw",
+            "all_columns": [
+                "term_code",
+                "college_code",
+                "hold_category",
+                "is_pell_eligible",
+                "student_n_suppressed",
+                "avg_term_gpa",
+                "next_term_persistence_pct",
+                "suppression_status",
+            ],
+            "page_length": 15,
+            "include_search": True,
+        },
+        description="Accessible summary of student hold risk, average GPA, and FERPA-suppressed persistence rates.",
+    )
 
     # Tab 3: Course Bottlenecks & DFW
     m_dfw = _simple_metric("dfw_rate_pct", "AVG", "Avg DFW Rate (%)")
@@ -778,10 +839,10 @@ def main() -> None:
             "groupby": ["student_campus_code"],
             "metric": m_gross,
             "donut": True,
-            "innerRadius": 45,
-            "outerRadius": 75,
+            "innerRadius": 42,
+            "outerRadius": 68,
             "show_labels": True,
-            "label_type": "key_value_percent",
+            "label_type": "percent",
             "show_legend": True,
             "color_scheme": "okabeIto",
             "number_format": "$,.0f",
@@ -903,7 +964,7 @@ def main() -> None:
             "viz_type": "echarts_timeseries_bar",
             "x_axis": "full_time_part_time",
             "metrics": [m_grad150],
-            "groupby": ["is_entry_pell_eligible"],
+            "groupby": [pell_expr],
             "show_legend": True,
             "show_value": True,
             "rich_tooltip": True,
@@ -918,7 +979,7 @@ def main() -> None:
         },
         queries=[
             {
-                "columns": ["full_time_part_time", "is_entry_pell_eligible"],
+                "columns": ["full_time_part_time", pell_expr],
                 "metrics": [m_grad150],
                 "orderby": [["full_time_part_time", True]],
                 "row_limit": 100,
@@ -958,10 +1019,144 @@ def main() -> None:
         ],
         description="IPEDS 150% 6-year graduation rate by race/ethnicity and sex with FERPA n < 10 suppression preserved.",
     )
+    bar_ipeds_gr_om = client.ensure_chart(
+        "IPEDS Outcome Measures 150% Grad Rate (%) by Cohort & Pell",
+        datasets["mart_ipeds_gr_om_outcomes"],
+        "echarts_timeseries_bar",
+        {
+            "viz_type": "echarts_timeseries_bar",
+            "x_axis": "om_cohort_group",
+            "metrics": [m_grad150],
+            "groupby": [pell_expr],
+            "show_legend": True,
+            "show_value": True,
+            "rich_tooltip": True,
+            "color_scheme": "okabeIto",
+            "y_axis_format": ".1f",
+            "y_axis_bounds": [0, 100],
+            "x_axis_title": "Outcome Measures Cohort",
+            "x_axis_title_margin": 30,
+            "y_axis_title": "150% Grad Rate (%)",
+            "y_axis_title_position": "Top",
+            "y_axis_title_margin": 20,
+        },
+        queries=[
+            {
+                "columns": ["om_cohort_group", pell_expr],
+                "metrics": [m_grad150],
+                "orderby": [["om_cohort_group", True]],
+                "row_limit": 100,
+            }
+        ],
+        description="IPEDS Outcome Measures 150% completion rate by cohort group and entering Pell status.",
+    )
 
-    # Tab 6: Where Are We Now? & Planning
+    # Tab 6: Planning & Refresh (Visual Milestones, Survey Cooldown & Refresh SLAs)
+    m_evt_cnt = _simple_metric("event_id", "COUNT", "Planning Milestones")
+    bar_planning_milestones = client.ensure_chart(
+        "Planning Milestones by Category & Quarter",
+        datasets["fct_institutional_planning_events"],
+        "echarts_timeseries_bar",
+        {
+            "viz_type": "echarts_timeseries_bar",
+            "x_axis": "calendar_quarter_label",
+            "metrics": [m_evt_cnt],
+            "groupby": ["event_category"],
+            "stack": "Stack",
+            "show_legend": True,
+            "legendOrientation": "bottom",
+            "show_value": False,
+            "rich_tooltip": True,
+            "color_scheme": "okabeIto",
+            "y_axis_format": ",d",
+            "xAxisForceCategorical": True,
+            "x_axis_title": "Calendar Quarter",
+            "x_axis_title_margin": 30,
+            "y_axis_title": "Milestones",
+            "y_axis_title_position": "Top",
+            "y_axis_title_margin": 20,
+        },
+        queries=[
+            {
+                "columns": ["calendar_quarter_label", "event_category"],
+                "metrics": [m_evt_cnt],
+                "orderby": [["calendar_quarter_label", True]],
+                "row_limit": 500,
+            }
+        ],
+        description="Stacked distribution of academic, budget, accreditation, statutory, and survey milestones across quarters.",
+    )
+    m_elig = _simple_metric("eligible_sample_n", "SUM", "Eligible Sample (n)")
+    m_resp = _simple_metric("respondent_n", "SUM", "Respondents (n)")
+    m_conf = _simple_metric("conflict_count", "SUM", "Cooldown Conflicts")
+    bar_survey_conflicts = client.ensure_chart(
+        "Survey Sample Eligibility vs. Respondents & Conflicts",
+        datasets["fct_survey_calendar_conflicts"],
+        "echarts_timeseries_bar",
+        {
+            "viz_type": "echarts_timeseries_bar",
+            "x_axis": "instrument_code",
+            "metrics": [m_elig, m_resp, m_conf],
+            "show_legend": True,
+            "legendOrientation": "bottom",
+            "show_value": True,
+            "rich_tooltip": True,
+            "color_scheme": "okabeIto",
+            "y_axis_format": ",d",
+            "xAxisForceCategorical": True,
+            "truncateXAxis": False,
+            "x_axis_label_rotate": 15,
+            "x_axis_title": "Survey Instrument",
+            "x_axis_title_margin": 30,
+            "y_axis_title": "Count",
+            "y_axis_title_position": "Top",
+            "y_axis_title_margin": 20,
+        },
+        queries=[
+            {
+                "columns": ["instrument_code"],
+                "metrics": [m_elig, m_resp, m_conf],
+                "orderby": [["instrument_code", True]],
+                "row_limit": 100,
+            }
+        ],
+        description="Grouped comparison of eligible survey sample size, completed responses, and 30-day cooldown conflicts by instrument.",
+    )
+    m_sla_hrs = _simple_metric("sla_max_latency_hours", "MAX", "Max SLA Latency (hrs)")
+    bar_refresh_sla = client.ensure_chart(
+        "Data Refresh SLA Latency by Domain & Window Kind",
+        datasets["sem_data_refresh_calendar"],
+        "echarts_timeseries_bar",
+        {
+            "viz_type": "echarts_timeseries_bar",
+            "orientation": "horizontal",
+            "x_axis": "data_domain",
+            "metrics": [m_sla_hrs],
+            "groupby": ["window_kind"],
+            "show_legend": True,
+            "show_value": True,
+            "rich_tooltip": True,
+            "color_scheme": "okabeIto",
+            "y_axis_format": ",d",
+            "xAxisForceCategorical": True,
+            "x_axis_title": "Data Domain",
+            "x_axis_title_margin": 60,
+            "y_axis_title": "SLA Latency (hrs)",
+            "y_axis_title_position": "Top",
+            "y_axis_title_margin": 24,
+        },
+        queries=[
+            {
+                "columns": ["data_domain", "window_kind"],
+                "metrics": [m_sla_hrs],
+                "orderby": [["data_domain", True]],
+                "row_limit": 200,
+            }
+        ],
+        description="Horizontal SLA latency & planned maintenance overview across analytical domains.",
+    )
     tbl_where_now = client.ensure_chart(
-        "Where Are We Now? — Institutional Planning Calendar",
+        "Where Are We Now? — Current Quarter Calendar",
         datasets["sem_institutional_calendar"],
         "table",
         {
@@ -969,14 +1164,9 @@ def main() -> None:
             "query_mode": "raw",
             "all_columns": [
                 "calendar_date",
-                "term_code",
-                "calendar_quarter_label",
                 "fiscal_quarter_label",
                 "planning_cycle_code",
                 "term_phase_code",
-                "days_from_census",
-                "is_campus_break_or_closure",
-                "survey_cooldown_instruments",
                 "active_planning_events_summary",
             ],
             "adhoc_filters": [
@@ -988,91 +1178,30 @@ def main() -> None:
                     "comparator": "true",
                 }
             ],
-            "page_length": 20,
-            "include_search": True,
-        },
-        description="Current-quarter daily institutional planning calendar surfacing overlapping academic, budget, strategic, statutory, and survey windows.",
-    )
-    tbl_planning_events = client.ensure_chart(
-        "Integrated Institutional Planning Milestones & Windows",
-        datasets["fct_institutional_planning_events"],
-        "table",
-        {
-            "viz_type": "table",
-            "query_mode": "raw",
-            "all_columns": [
-                "event_category",
-                "event_name",
-                "event_owner",
-                "start_date",
-                "end_date",
-                "calendar_quarter_label",
-                "fiscal_quarter_label",
-                "planning_cycle_code",
-                "term_code",
-            ],
-            "page_length": 20,
-            "include_search": True,
-        },
-        description="Multi-year rule-driven schedule of academic milestones, campus breaks, Board/budget cycles, accreditation checkpoints, statutory filings, and IRB surveys.",
-    )
-    tbl_survey_conflicts = client.ensure_chart(
-        "Survey Administration & 30-Day Cooldown Conflict Matrix",
-        datasets["fct_survey_calendar_conflicts"],
-        "table",
-        {
-            "viz_type": "table",
-            "query_mode": "raw",
-            "all_columns": [
-                "instrument_code",
-                "term_code",
-                "start_date",
-                "end_date",
-                "cooldown_end_date",
-                "eligible_sample_n",
-                "respondent_n",
-                "conflict_count",
-                "conflict_details",
-            ],
             "page_length": 15,
             "include_search": True,
         },
-        description="Automated survey governance conflict matrix flagging 30-day cooldown collisions, campus breaks, and census/EOT blackout overlaps.",
+        description="Curated current-quarter daily institutional planning calendar surfacing overlapping academic, budget, strategic, statutory, and survey windows.",
     )
-    tbl_refresh_calendar = client.ensure_chart(
-        "Data Refresh & Planned Downtime Schedule",
-        datasets["sem_data_refresh_calendar"],
-        "table",
-        {
-            "viz_type": "table",
-            "query_mode": "raw",
-            "all_columns": [
-                "data_element_id",
-                "window_kind",
-                "data_domain",
-                "source_system",
-                "refresh_cadence",
-                "scheduled_time_local",
-                "expected_ready_time_local",
-                "expected_downtime_minutes",
-                "timezone_name",
-                "sla_max_latency_hours",
-                "refresh_window_status",
-            ],
-            "adhoc_filters": [
-                {
-                    "clause": "WHERE",
-                    "expressionType": "SIMPLE",
-                    "subject": "is_today",
-                    "operator": "==",
-                    "comparator": "true",
-                }
-            ],
-            "page_length": 20,
-            "include_search": True,
-        },
-        description="Distinct daily Data Refresh & Planned Downtime Calendar joined to dim_institutional_calendar.",
-    )
+
+    def _bi_has_non_null(schema_table: str, column: str) -> bool:
+        if not BI_DUCKDB.is_file():
+            return True
+        try:
+            con = duckdb.connect(str(BI_DUCKDB), read_only=True)
+            try:
+                row = con.execute(f"SELECT COUNT({column}) FROM {schema_table}").fetchone()
+                return bool(row and int(row[0]) > 0)
+            finally:
+                con.close()
+        except duckdb.Error:
+            return True
+
+    has_ftft_ret = _bi_has_non_null("main_gold.mart_ipeds_retention", "retention_rate_pct")
+    has_ipeds_gr = _bi_has_non_null("main_gold.mart_ipeds_fall_enrollment_gr", "grad_rate_150_pct")
+    t2_bar = bar_retention if has_ftft_ret else bar_persistence
+    t2_tbl = tbl_retention if has_ftft_ret else tbl_risk_holds
+    t5_bot_charts = [bar_ipeds_gr, bar_ipeds_gr_race] if has_ipeds_gr else [bar_ipeds_gr_om]
 
     all_chart_ids = [
         kpi_headcount,
@@ -1081,8 +1210,8 @@ def main() -> None:
         bar_headcount,
         bar_sch,
         tbl_census,
-        bar_retention,
-        tbl_retention,
+        t2_bar,
+        t2_tbl,
         bar_dfw,
         bar_dfw_modality,
         tbl_dfw,
@@ -1091,12 +1220,11 @@ def main() -> None:
         line_discount_rate,
         bar_cds_funnel,
         line_admit_yield,
-        bar_ipeds_gr,
-        bar_ipeds_gr_race,
+        *t5_bot_charts,
+        bar_planning_milestones,
+        bar_survey_conflicts,
+        bar_refresh_sla,
         tbl_where_now,
-        tbl_planning_events,
-        tbl_survey_conflicts,
-        tbl_refresh_calendar,
     ]
 
     def _chart_node(cid: int, width: int, height: int, parents: list[str]) -> dict[str, object]:
@@ -1196,12 +1324,12 @@ def main() -> None:
         "ROW-T2-MAIN": {
             "type": "ROW",
             "id": "ROW-T2-MAIN",
-            "children": [f"CHART-{bar_retention}", f"CHART-{tbl_retention}"],
+            "children": [f"CHART-{t2_bar}", f"CHART-{t2_tbl}"],
             "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-2"],
             "meta": {"background": "BACKGROUND_TRANSPARENT"},
         },
-        f"CHART-{bar_retention}": _chart_node(bar_retention, 5, 52, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-2", "ROW-T2-MAIN"]),
-        f"CHART-{tbl_retention}": _chart_node(tbl_retention, 7, 52, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-2", "ROW-T2-MAIN"]),
+        f"CHART-{t2_bar}": _chart_node(t2_bar, 5, 52, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-2", "ROW-T2-MAIN"]),
+        f"CHART-{t2_tbl}": _chart_node(t2_tbl, 7, 52, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-2", "ROW-T2-MAIN"]),
         # Tab 3
         "TAB-3": {
             "type": "TAB",
@@ -1242,8 +1370,8 @@ def main() -> None:
             "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-4"],
             "meta": {"background": "BACKGROUND_TRANSPARENT"},
         },
-        f"CHART-{bar_tuition}": _chart_node(bar_tuition, 8, 48, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-4", "ROW-T4-TOP"]),
-        f"CHART-{donut_tuition_campus}": _chart_node(donut_tuition_campus, 4, 48, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-4", "ROW-T4-TOP"]),
+        f"CHART-{bar_tuition}": _chart_node(bar_tuition, 7, 48, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-4", "ROW-T4-TOP"]),
+        f"CHART-{donut_tuition_campus}": _chart_node(donut_tuition_campus, 5, 48, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-4", "ROW-T4-TOP"]),
         "ROW-T4-BOT": {
             "type": "ROW",
             "id": "ROW-T4-BOT",
@@ -1272,45 +1400,45 @@ def main() -> None:
         "ROW-T5-BOT": {
             "type": "ROW",
             "id": "ROW-T5-BOT",
-            "children": [f"CHART-{bar_ipeds_gr}", f"CHART-{bar_ipeds_gr_race}"],
+            "children": [f"CHART-{cid}" for cid in t5_bot_charts],
             "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-5"],
             "meta": {"background": "BACKGROUND_TRANSPARENT"},
         },
-        f"CHART-{bar_ipeds_gr}": _chart_node(bar_ipeds_gr, 6, 48, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-5", "ROW-T5-BOT"]),
-        f"CHART-{bar_ipeds_gr_race}": _chart_node(bar_ipeds_gr_race, 6, 48, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-5", "ROW-T5-BOT"]),
+        **{
+            f"CHART-{cid}": _chart_node(
+                cid,
+                6 if len(t5_bot_charts) == 2 else 12,
+                48,
+                ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-5", "ROW-T5-BOT"],
+            )
+            for cid in t5_bot_charts
+        },
         # Tab 6
         "TAB-6": {
             "type": "TAB",
             "id": "TAB-6",
-            "children": ["ROW-T6-TOP", "ROW-T6-BOT", "ROW-T6-REFRESH"],
+            "children": ["ROW-T6-TOP", "ROW-T6-BOT"],
             "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN"],
-            "meta": {"text": "Where Are We Now? & Planning"},
+            "meta": {"text": "Planning & Refresh"},
         },
         "ROW-T6-TOP": {
             "type": "ROW",
             "id": "ROW-T6-TOP",
-            "children": [f"CHART-{tbl_where_now}"],
+            "children": [f"CHART-{bar_planning_milestones}", f"CHART-{bar_survey_conflicts}"],
             "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-6"],
             "meta": {"background": "BACKGROUND_TRANSPARENT"},
         },
-        f"CHART-{tbl_where_now}": _chart_node(tbl_where_now, 12, 42, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-6", "ROW-T6-TOP"]),
+        f"CHART-{bar_planning_milestones}": _chart_node(bar_planning_milestones, 6, 48, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-6", "ROW-T6-TOP"]),
+        f"CHART-{bar_survey_conflicts}": _chart_node(bar_survey_conflicts, 6, 48, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-6", "ROW-T6-TOP"]),
         "ROW-T6-BOT": {
             "type": "ROW",
             "id": "ROW-T6-BOT",
-            "children": [f"CHART-{tbl_planning_events}", f"CHART-{tbl_survey_conflicts}"],
+            "children": [f"CHART-{bar_refresh_sla}", f"CHART-{tbl_where_now}"],
             "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-6"],
             "meta": {"background": "BACKGROUND_TRANSPARENT"},
         },
-        f"CHART-{tbl_planning_events}": _chart_node(tbl_planning_events, 6, 48, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-6", "ROW-T6-BOT"]),
-        f"CHART-{tbl_survey_conflicts}": _chart_node(tbl_survey_conflicts, 6, 48, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-6", "ROW-T6-BOT"]),
-        "ROW-T6-REFRESH": {
-            "type": "ROW",
-            "id": "ROW-T6-REFRESH",
-            "children": [f"CHART-{tbl_refresh_calendar}"],
-            "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-6"],
-            "meta": {"background": "BACKGROUND_TRANSPARENT"},
-        },
-        f"CHART-{tbl_refresh_calendar}": _chart_node(tbl_refresh_calendar, 12, 46, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-6", "ROW-T6-REFRESH"]),
+        f"CHART-{bar_refresh_sla}": _chart_node(bar_refresh_sla, 6, 48, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-6", "ROW-T6-BOT"]),
+        f"CHART-{tbl_where_now}": _chart_node(tbl_where_now, 6, 48, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-6", "ROW-T6-BOT"]),
     }
 
     json_metadata: dict[str, object] = {
@@ -1389,6 +1517,7 @@ def main() -> None:
         json_metadata,
         css=dashboard_css,
     )
+    active_chart_set = set(all_chart_ids)
     for cid in all_chart_ids:
         link_resp = client.session.put(
             f"{client.base_url}/api/v1/chart/{cid}",
@@ -1396,6 +1525,21 @@ def main() -> None:
             timeout=30,
         )
         link_resp.raise_for_status()
+    attached_resp = client.session.get(
+        f"{client.base_url}/api/v1/dashboard/{dash_id}/charts",
+        timeout=30,
+    )
+    if attached_resp.ok:
+        for ch in attached_resp.json().get("result", []):
+            if not isinstance(ch, dict):
+                continue
+            cid = int(ch["id"])
+            if cid not in active_chart_set:
+                client.session.put(
+                    f"{client.base_url}/api/v1/chart/{cid}",
+                    json={"dashboards": []},
+                    timeout=30,
+                )
 
     saved_queries = [
         (
@@ -1650,6 +1794,10 @@ def ensure_rls_personas(
         ("RLS_Dean_ENG_Retention", "Scope Engineering Dean to entry_college_code = 'ENG'", datasets["mart_ipeds_retention"], roles_by_name["EduOSS_Dean_ENG"], "entry_college_code = 'ENG'"),
         ("RLS_Dean_ENG_Bottlenecks", "Scope Engineering Dean to college_code = 'ENG'", datasets["mart_course_bottlenecks"], roles_by_name["EduOSS_Dean_ENG"], "college_code = 'ENG'"),
     ]
+    if "mart_student_risk_holds" in datasets:
+        rls_specs.append(
+            ("RLS_Dean_ENG_Risk_Holds", "Scope Engineering Dean to college_code = 'ENG'", datasets["mart_student_risk_holds"], roles_by_name["EduOSS_Dean_ENG"], "college_code = 'ENG'"),
+        )
     for name, desc, tbl_id, role_id, clause in rls_specs:
         payload = {
             "name": name,

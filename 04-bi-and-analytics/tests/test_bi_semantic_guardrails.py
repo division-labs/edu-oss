@@ -341,8 +341,9 @@ def test_prod_compose_exposes_only_caddy_ingress_ports() -> None:
     caddyfile = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
     assert "request_header -X-Eduoss-Role" in caddyfile
     assert "forward_auth oauth2-proxy:4180" in caddyfile
-    for route in ("/eduai/*", "/dagster/*", "/superset/*", "/helpdesk/*", "/governance/*", "/cookbook/*", "/ide/*", "/sql*", "/dba/*"):
+    for route in ("/eduai/*", "/dagster/*", "/superset/*", "/helpdesk/*", "/governance/*", "/cookbook/*", "/ide/*", "/dba/*", "/mlflow*"):
         assert route in caddyfile
+    assert "reverse_proxy whodb" not in caddyfile
 
 
 def test_eduai_resolves_oidc_groups_to_rbac_role() -> None:
@@ -740,7 +741,7 @@ def test_start_stack_preflight_compose_resume_and_pid_tracking(
     def fake_run(cmd: list[str], **kwargs: object) -> SimpleNamespace:
         calls.append(cmd)
         if "ps" in cmd:
-            return SimpleNamespace(returncode=0, stdout="sis-postgres\nsis-pgbouncer\nminio\nwhodb\ntabularis\ntabularis-tls\n")
+            return SimpleNamespace(returncode=0, stdout="sis-postgres\nsis-pgbouncer\nminio\ntabularis\ntabularis-tls\n")
         return SimpleNamespace(returncode=0, stdout="")
 
     monkeypatch.setattr(mod["subprocess"], "run", fake_run)
@@ -1319,27 +1320,16 @@ def test_vscode_sql_hardening_and_vscodium_ide_profile(tmp_path: Path) -> None:
     assert summary["installed_extensions"] == []
 
 
-def test_whodb_web_sql_portal_security_and_caddy_route() -> None:
+def test_tabularis_web_sql_portal_security_and_caddy_route() -> None:
     import yaml
 
     prod_compose = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
-    whodb_prod = prod_compose["services"]["whodb"]
-    assert "@sha256:" in whodb_prod["image"]
-    assert not whodb_prod.get("ports")
-    assert whodb_prod["environment"]["WHODB_BASE_PATH"] == "/sql"
-    assert whodb_prod["environment"]["WHODB_SECURE"] == "true"
-    assert "WHODB_POSTGRES" not in whodb_prod["environment"], (
-        "Production WhoDB must not embed shared PostgreSQL passwords"
-    )
-    vols = [str(v) for v in whodb_prod["volumes"]]
-    assert any("university_lakehouse_bi.duckdb:/ro-data/university_lakehouse_bi.duckdb:ro" in v for v in vols)
-    assert not any("university_lakehouse.duckdb" in v for v in vols)
+    assert "whodb" not in prod_compose["services"]
+    assert "whodb_data" not in prod_compose.get("volumes", {})
 
     dev_compose = yaml.safe_load((REPO_ROOT / "01-oltp-olap-and-dba/docker-compose.yml").read_text(encoding="utf-8"))
-    whodb_dev = dev_compose["services"]["whodb"]
-    assert whodb_dev["ports"] == ["8085:8080"]
-    assert "ir_analyst_user" in whodb_dev["environment"]["WHODB_POSTGRES"]
-    assert "sis_admin" not in whodb_dev["environment"]["WHODB_POSTGRES"]
+    assert "whodb" not in dev_compose["services"]
+    assert "whodb_data" not in dev_compose.get("volumes", {})
 
     # Admin gets full Tabularis DBM (tabularis); Analyst gets managed-only limited Tabularis (tabularis-analyst)
     tab_prod = prod_compose["services"]["tabularis"]
@@ -1377,8 +1367,8 @@ def test_whodb_web_sql_portal_security_and_caddy_route() -> None:
     assert tab_dev_tls["ports"] == ["8978:8978"]
 
     caddy = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
-    assert "handle /sql*" in caddy
-    assert "reverse_proxy whodb:8080" in caddy
+    assert "whodb" not in caddy
+    assert "handle /mlflow*" in caddy
     assert "handle_path /dba/*" in caddy
     assert "reverse_proxy tabularis:8080" in caddy
     assert "reverse_proxy tabularis-analyst:8080" in caddy
@@ -1493,25 +1483,72 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
     provost_hrefs = set(re.findall(r'href="([^"]+)"', provost_html))
     dean_hrefs = set(re.findall(r'href="([^"]+)"', dean_html))
 
-    all_paths = {"/eduai/", "/superset/", "/sso/frappe", "/sso/openmetadata", "/cookbook/", "/dagster/", "/sql/", "/dba/", "/ide/?folder=/home/eduoss/workspace", "/mlflow/"}
+    all_paths = {
+        "/eduai/",
+        "/superset/",
+        "/sso/frappe",
+        "/sso/frappe?rd=/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board",
+        "/sso/openmetadata",
+        "/cookbook/",
+        "/dagster/",
+        "/dba/",
+        "/ide/?folder=/home/eduoss/workspace",
+        "/mlflow/",
+    }
     assert all_paths.issubset(admin_hrefs)
     assert all_paths.issubset(analyst_hrefs)
+    assert "/sql/" not in admin_hrefs and "WhoDB" not in admin_html
     assert {"/eduai/", "/superset/", "/sso/frappe", "/sso/openmetadata", "/cookbook/"}.issubset(provost_hrefs)
-    assert provost_hrefs.isdisjoint({"/dagster/", "/sql/", "/dba/", "/ide/?folder=/home/eduoss/workspace", "/mlflow/"})
+    assert provost_hrefs.isdisjoint(
+        {
+            "/sso/frappe?rd=/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board",
+            "/dagster/",
+            "/dba/",
+            "/ide/?folder=/home/eduoss/workspace",
+            "/mlflow/",
+        }
+    )
     assert {"/eduai/", "/superset/", "/sso/frappe", "/cookbook/"}.issubset(dean_hrefs)
-    assert dean_hrefs.isdisjoint({"/sso/openmetadata", "/governance/", "/dagster/", "/sql/", "/dba/", "/ide/?folder=/home/eduoss/workspace", "/mlflow/"})
+    assert dean_html.count('aria-disabled="true"') == 6
+    assert dean_hrefs.isdisjoint(
+        {
+            "/sso/frappe?rd=/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board",
+            "/sso/openmetadata",
+            "/governance/",
+            "/dagster/",
+            "/dba/",
+            "/ide/?folder=/home/eduoss/workspace",
+            "/mlflow/",
+        }
+    )
     assert 'aria-disabled="true"' not in admin_html
     assert provost_html.count('aria-disabled="true"') == 5
-    assert dean_html.count('aria-disabled="true"') == 6
     assert "/oauth2/sign_out" in dean_html
     assert "Role-Scoped Evaluation Accounts" not in dean_html
+
+    # MLflow gates cleanly when EDUOSS_ML_ENABLED=false and auto-probes when EDUOSS_ML_ENABLED=auto
+    monkeypatch.setenv("EDUOSS_ML_ENABLED", "false")
+    ml_off_html = web_app.render_portal_html(role="admin", eduoss_env="demo")
+    assert 'href="/mlflow/"' not in ml_off_html
+    assert "Profile: ml" in ml_off_html
+
+    class _OkResp:
+        status_code = 200
+
+    monkeypatch.setattr(web_app, "_MLFLOW_HEALTH_CACHE", (0.0, False))
+    monkeypatch.setattr(web_app.requests, "get", lambda *_a, **_kw: _OkResp())
+    monkeypatch.setenv("EDUOSS_ML_ENABLED", "auto")
+    ml_auto_analyst = web_app.render_portal_html(role="ir_analyst_user", eduoss_env="demo")
+    assert 'href="/mlflow/"' in ml_auto_analyst
+    assert "dagster-theme" in ml_auto_analyst
+    monkeypatch.delenv("EDUOSS_ML_ENABLED", raising=False)
 
     prod_html = web_app.render_portal_html(role="provost_user", eduoss_env="production")
     assert "/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board" not in prod_html
     assert "/helpdesk" in prod_html and "/governance/" in prod_html
     assert "Role-Scoped Evaluation Accounts" not in prod_html
     assert "provost_user@eduoss.local" not in prod_html
-    assert "Frappe Helpdesk" in admin_html and "Kanban" in admin_html
+    assert "Frappe Helpdesk" in admin_html and "EduOSS Kanban" in admin_html and "EduOSS Cookbook" in admin_html
 
     # 2. Subdomain Portal renders https://<svc>.<domain>/ links
     sub_html = web_app.render_portal_html(
@@ -1521,8 +1558,9 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
         subdomain_mode=True,
     )
     sub_parsed = {(urlparse(h).scheme, urlparse(h).hostname) for h in re.findall(r'href="([^"]+)"', sub_html)}
-    for sub in ("eduai", "superset", "helpdesk", "governance", "cookbook", "dagster", "sql", "dba", "ide", "mlflow"):
+    for sub in ("eduai", "superset", "helpdesk", "governance", "cookbook", "dagster", "dba", "ide", "mlflow"):
         assert ("https", f"{sub}.analytics.stateu.edu") in sub_parsed
+    assert ("https", "sql.analytics.stateu.edu") not in sub_parsed
 
     # Rejects malformed domain injection in X-Eduoss-Domain (falls back to localhost relative paths)
     bad_html = web_app.render_portal_html(
@@ -1571,8 +1609,9 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
     sub_caddy = (REPO_ROOT / "deploy/Caddyfile.subdomains").read_text(encoding="utf-8")
     assert "import eduoss_edge_strip" in sub_caddy
     assert "import eduoss_forward_auth" in sub_caddy
-    for host_prefix in ("eduai.", "superset.", "helpdesk.", "governance.", "cookbook.", "dagster.", "sql.", "dba.", "ide.", "auth."):
+    for host_prefix in ("eduai.", "superset.", "helpdesk.", "governance.", "cookbook.", "dagster.", "dba.", "ide.", "mlflow.", "auth."):
         assert host_prefix in sub_caddy
+    assert "sql." not in sub_caddy
 
     main_caddy = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
     assert "rewrite * /portal" in main_caddy
@@ -1918,15 +1957,21 @@ def test_zensical_cookbook_editable_api_rbac_and_typography(
     assert "font-weight: 650" not in css_txt
     assert "/cookbook-api/save" in js_txt
     assert "/cookbook-api/create" in js_txt
+    assert "/cookbook-api/create-tab" in js_txt
+    assert "/cookbook-api/delete-page" in js_txt
+    assert "/cookbook-api/delete-tab" in js_txt
+    assert "edu-portal-link" in js_txt and "edu-portal-link" in css_txt
+    assert "splitMarkdownTableRow" in js_txt
     assert "renderMarkdownPreview" in js_txt
     assert "htmlToMarkdown" in js_txt
     assert 'contentEditable = "true"' in js_txt
     assert "edu-edit-toolbar" in js_txt
     assert "edu-edit-tab-block" in js_txt
+    assert "edu-edit-details-block" in js_txt
     assert "edu-edit-inline-form" in js_txt
     assert "edu-edit-segmented" in js_txt
-    assert "edu-edit-slug-preview" in js_txt
     assert "edu-edit-table-tools" in js_txt
+    assert "edu-edit-slash-menu" in js_txt
     assert "edu-cookbook-pages-dl" in js_txt
     assert "svgBold" in js_txt
     assert "svgItalic" in js_txt
@@ -1935,14 +1980,18 @@ def test_zensical_cookbook_editable_api_rbac_and_typography(
     assert "Discard unsaved Cookbook edits?" in js_txt
     assert '[data-md-color-scheme="slate"] .edu-edit-modal' in css_txt
     assert "edu-edit-segmented" in css_txt
+    assert "edu-cards-stage" in css_txt
     assert (docs_dir / "governance/column-classification-qa.md").is_file()
 
-    # Verify /cookbook-api/* RBAC enforcement & path traversal blocking
+    # Verify /cookbook-api/* RBAC enforcement, shared editor across generated pages & path traversal blocking
     web_app = _load_web_app()
     src_copy = tmp_path / "docs_cookbook"
-    src_copy.mkdir()
+    (src_copy / "governance").mkdir(parents=True)
     (src_copy / "index.md").write_text("# Original\n", encoding="utf-8")
+    (src_copy / "governance/business-glossary-and-metrics.md").write_text("# Glossary\n", encoding="utf-8")
     monkeypatch.setattr(web_app, "COOKBOOK_SOURCE_DIR", src_copy)
+    monkeypatch.setenv("COOKBOOK_SOURCE_DIR", str(src_copy))
+    monkeypatch.setenv("COOKBOOK_WORK_DIR", str(tmp_path / "work_cookbook"))
 
     def _call_handler(method: str, path: str, role: str, body: dict[str, object] | None = None) -> tuple[int, dict[str, object]]:
         captured: list[tuple[int, dict[str, object]]] = []
@@ -1970,19 +2019,47 @@ def test_zensical_cookbook_editable_api_rbac_and_typography(
     assert st_p == 200 and sess_p["can_edit"] is False
     st_a, sess_a = _call_handler("GET", "/cookbook-api/session", "ir_analyst_user")
     assert st_a == 200 and sess_a["can_edit"] is True
+    assert sess_a["max_tabs"] == 8 and sess_a["max_tab_title_len"] == 22
 
     st_deny, _ = _call_handler("POST", "/cookbook-api/save", "dean_eng_user", {"path": "index.md", "content": "# Hack"})
     assert st_deny == 403
     st_bad, _ = _call_handler("POST", "/cookbook-api/save", "admin", {"path": "../../etc/passwd", "content": "x"})
     assert st_bad == 400
-    st_gen, _ = _call_handler("GET", "/cookbook-api/page?path=governance/business-glossary-and-metrics.md", "admin")
-    assert st_gen == 400
+    st_gen, gen_body = _call_handler("GET", "/cookbook-api/page?path=governance/business-glossary-and-metrics.md", "admin")
+    assert st_gen == 200 and gen_body["is_generated"] is True
     st_pg, pg_body = _call_handler("GET", "/cookbook-api/page?path=index.md", "admin")
     assert st_pg == 200 and pg_body["content"] == "# Original\n"
     st_cr_deny, _ = _call_handler("POST", "/cookbook-api/create", "provost_user", {"section": "cookbook", "title": "New"})
     assert st_cr_deny == 403
     st_cr_bad, _ = _call_handler("POST", "/cookbook-api/create", "admin", {"section": "invalid_sec", "title": "New"})
     assert st_cr_bad == 400
+    st_tab_deny, _ = _call_handler("POST", "/cookbook-api/create-tab", "provost_user", {"title": "Finance"})
+    assert st_tab_deny == 403
+    st_tab_long, _ = _call_handler("POST", "/cookbook-api/create-tab", "admin", {"title": "A" * 23})
+    assert st_tab_long == 400
+
+    # Custom tab & page create -> delete round-trip + built-in protection + RBAC
+    st_tab_ok, tab_body = _call_handler("POST", "/cookbook-api/create-tab", "admin", {"title": "Finance"})
+    assert st_tab_ok == 200 and tab_body["slug"] == "finance"
+    st_pg_ok, pg_body = _call_handler("POST", "/cookbook-api/create", "ir_analyst_user", {"section": "finance", "title": "Aid Rules"})
+    assert st_pg_ok == 200 and pg_body["path"] == "finance/aid-rules.md"
+    assert (src_copy / "finance" / "aid-rules.md").is_file()
+
+    st_del_pg_deny, _ = _call_handler("POST", "/cookbook-api/delete-page", "provost_user", {"path": "finance/aid-rules.md"})
+    assert st_del_pg_deny == 403
+    st_del_builtin_pg, _ = _call_handler("POST", "/cookbook-api/delete-page", "admin", {"path": "index.md"})
+    assert st_del_builtin_pg == 400
+    st_del_pg_ok, del_pg_body = _call_handler("POST", "/cookbook-api/delete-page", "admin", {"path": "finance/aid-rules.md"})
+    assert st_del_pg_ok == 200 and del_pg_body["redirect_url"] == "/cookbook/finance/"
+    assert not (src_copy / "finance" / "aid-rules.md").exists()
+
+    st_del_tab_deny, _ = _call_handler("POST", "/cookbook-api/delete-tab", "provost_user", {"slug": "finance"})
+    assert st_del_tab_deny == 403
+    st_del_builtin_tab, _ = _call_handler("POST", "/cookbook-api/delete-tab", "admin", {"slug": "cookbook"})
+    assert st_del_builtin_tab == 400
+    st_del_tab_ok, del_tab_body = _call_handler("POST", "/cookbook-api/delete-tab", "admin", {"slug": "finance"})
+    assert st_del_tab_ok == 200 and del_tab_body["redirect_url"] == "/cookbook/"
+    assert not (src_copy / "finance").exists()
 
 
 def test_institutional_planning_calendar_portal_api_and_superset_tab() -> None:
@@ -2772,3 +2849,60 @@ def test_m051_07_data_refresh_calendar_and_unified_timing(
     ):
         assert tbl in eligible
     assert (REPO_ROOT / "docs/cookbook/cookbook/data-refresh-calendar-sql.md").is_file()
+
+
+def test_cross_platform_windows_support_and_vscodium_mlflow_hardening(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import runpy
+
+    import yaml
+
+    # 1. .gitattributes enforces LF on container shell entrypoints & code
+    gitattr = (REPO_ROOT / ".gitattributes").read_text(encoding="utf-8")
+    assert "*.sh text eol=lf" in gitattr
+    assert "*.py text eol=lf" in gitattr
+
+    # 2. VSCodium & MLflow hardening fixes
+    vsc_df = (REPO_ROOT / "deploy/vscodium.Dockerfile").read_text(encoding="utf-8")
+    assert "ipykernel install --prefix /opt/eduoss-venv" in vsc_df and "ipykernel install --user" not in vsc_df
+    assert "JUPYTER_PATH=/opt/eduoss-venv/share/jupyter" in vsc_df
+
+    prod = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
+    vsc_svc = prod["services"]["vscodium"]
+    assert "/home/eduoss/.jupyter:mode=1777" in vsc_svc["tmpfs"]
+    assert "/home/eduoss/.ipython:mode=1777" in vsc_svc["tmpfs"]
+    ml_svc = prod["services"]["mlflow"]
+    assert "/home/eduoss:mode=1777" in ml_svc["tmpfs"]
+    assert ml_svc["mem_limit"] == "1024m" and ml_svc["pids_limit"] == 256
+    assert "--workers" in ml_svc["command"] and "1" in ml_svc["command"]
+    assert "--static-prefix" in ml_svc["command"] and "/mlflow" in ml_svc["command"]
+    assert "/mlflow/health" in str(ml_svc["healthcheck"]["test"])
+
+    # 3. demo_stack auto-enables `ml` via resolve_profiles on >=10 GiB Docker VM
+    demo_mod = runpy.run_path(str(REPO_ROOT / "scripts/demo_stack.py"))
+    env_with_ml = demo_mod["build_demo_env"]({}, extra_profiles=("ml",))
+    assert env_with_ml["EDUOSS_ML_ENABLED"] == "true"
+    env_no_ml = demo_mod["build_demo_env"]({})
+    assert env_no_ml["EDUOSS_ML_ENABLED"] == "false"
+
+    # 4. Windows paths & no-crash guards in cross-platform CLI helpers
+    cli_mod = runpy.run_path(str(REPO_ROOT / "scripts/eduoss_cli.py"))
+    bg_mod = runpy.run_path(str(REPO_ROOT / "scripts/break_glass.py"))
+    with monkeypatch.context() as mp:
+        mp.setattr(cli_mod["os"], "name", "nt")
+        assert cli_mod["venv_bin_dir"](tmp_path) == tmp_path.joinpath(".venv", "Scripts")
+        cert_dir = tmp_path / "certs"
+        cli_mod["ensure_internal_tls_certs"](cert_dir)
+        assert (cert_dir / "ca.crt").is_file() and (cert_dir / "server.crt").is_file()
+
+        mp.setattr(bg_mod["os"], "name", "nt")
+        res = bg_mod["issue_break_glass_session"](
+            reason="Windows IdP recovery test",
+            audit_path=tmp_path / "audit.jsonl",
+            token_out_path=tmp_path / "tok.json",
+        )
+        assert res["host"] and (tmp_path / "tok.json").is_file()
+
+    pdf_mod = runpy.run_path(str(REPO_ROOT / "scripts/render_pdf.py"))
+    assert callable(pdf_mod["find_chromium_executable"])

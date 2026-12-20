@@ -863,29 +863,48 @@ def _preflight_question_check(
 
 
 def resolve_ollama_model(requested_model: str, ollama_url: str = OLLAMA_URL) -> str:
-    r"""Resolve an installed Ollama tag matching `requested_model` (e.g., gemma4:26b -> gemma4:26b-a4b-it-q8_0)."""
+    r"""Resolve an installed Ollama tag matching `requested_model`, preferring 32 GB-friendly 4-bit quants."""
     try:
         tags_resp = requests.get(f"{ollama_url}/api/tags", timeout=5)
         if not tags_resp.ok:
             return requested_model
-        installed = [
-            str(m["name"])
+        raw_models = [
+            m
             for m in tags_resp.json().get("models", [])
             if m.get("name") and "embedding" not in str(m["name"]).lower()
         ]
     except (requests.RequestException, ValueError, KeyError):
         return requested_model
 
+    installed = [str(m["name"]) for m in raw_models]
     if not installed or requested_model in installed:
         return requested_model
+
+    def _fit_rank(m: dict[str, object]) -> tuple[int, int]:
+        name = str(m.get("name", "")).lower()
+        size_bytes = int(str(m.get("size", 0) or 0))
+        is_heavy = 1 if ("q8" in name or "bf16" in name or "fp16" in name or size_bytes > 22_000_000_000) else 0
+        return (is_heavy, size_bytes)
+
     prefix = requested_model.split("-", maxsplit=1)[0].lower()
-    for cand in installed:
-        if cand.lower().startswith(prefix):
-            return cand
+    prefix_matches = [m for m in raw_models if str(m.get("name", "")).lower().startswith(prefix)]
+    compact_prefix = [m for m in prefix_matches if _fit_rank(m)[0] == 0]
+    if compact_prefix:
+        compact_prefix.sort(key=_fit_rank)
+        return str(compact_prefix[0]["name"])
+    if prefix_matches:
+        prefix_matches.sort(key=_fit_rank)
+        return str(prefix_matches[0]["name"])
+
     base_family = requested_model.split(":", maxsplit=1)[0].lower()
-    for cand in installed:
-        if cand.lower().startswith(f"{base_family}:"):
-            return cand
+    family_matches = [m for m in raw_models if str(m.get("name", "")).lower().startswith(f"{base_family}:")]
+    compact_family = [m for m in family_matches if _fit_rank(m)[0] == 0]
+    if compact_family:
+        compact_family.sort(key=_fit_rank)
+        return str(compact_family[0]["name"])
+    if family_matches:
+        family_matches.sort(key=_fit_rank)
+        return str(family_matches[0]["name"])
     return requested_model
 
 
