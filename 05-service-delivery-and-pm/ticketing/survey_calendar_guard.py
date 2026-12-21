@@ -35,10 +35,39 @@ def _nth_weekday(year: int, month: int, weekday_iso: int, nth: int) -> date:
     return last - timedelta(days=offset)
 
 
+def _fallback_term_milestones(
+    year: int,
+    calendar_system: str = "SEMESTER",
+) -> dict[str, dict[str, date]]:
+    """Compute baseline academic term milestones when DuckDB ref_term_calendar is absent."""
+    cal = calendar_system.strip().upper() or "SEMESTER"
+    spring_start = _nth_weekday(year, 1, 1, 2)
+    summer_start = _nth_weekday(year, 5, 1, 3)
+    fall_start = _nth_weekday(year, 8, 1, 4)
+    specs: dict[str, tuple[date, int]] = {
+        "SPRING": (spring_start, 105),
+        "SUMMER": (summer_start, 70),
+        "FALL": (fall_start, 105),
+    }
+    if cal == "QUARTER":
+        specs["WINTER"] = (spring_start, 75)
+    out: dict[str, dict[str, date]] = {}
+    for season, (s_dt, eot_days) in specs.items():
+        out[season] = {
+            "START": s_dt,
+            "ADD_DROP": s_dt + timedelta(days=7),
+            "CENSUS": s_dt + timedelta(days=14),
+            "MIDTERM": s_dt + timedelta(days=52),
+            "EOT": s_dt + timedelta(days=eot_days),
+        }
+    return out
+
+
 def load_planning_events_fallback(
     seed_path: Path = DEFAULT_SEED_PATH,
     min_year: int | None = None,
     max_year: int | None = None,
+    calendar_system: str = "SEMESTER",
 ) -> list[dict[str, object]]:
     """Evaluate seed_institutional_planning_events.csv directly when DuckDB is absent."""
     if not seed_path.is_file():
@@ -46,10 +75,14 @@ def load_planning_events_fallback(
     today_yr = date.today().year
     y0 = min_year if min_year is not None else today_yr - 1
     y1 = max_year if max_year is not None else today_yr + 3
+    eff_cal = calendar_system.strip().upper() or "SEMESTER"
     out: list[dict[str, object]] = []
     with seed_path.open(encoding="utf-8", newline="") as handle:
         for row in csv.DictReader(handle):
             if str(row.get("is_active", "true")).strip().lower() != "true":
+                continue
+            row_cal = str(row.get("calendar_system") or "*").strip().upper() or "*"
+            if row_cal not in {"*", eff_cal}:
                 continue
             rule = str(row.get("rule_type", "")).strip()
             eff_from = int(row["effective_from_year"]) if row.get("effective_from_year") else None
@@ -112,6 +145,52 @@ def load_planning_events_fallback(
                             "cooldown_end_date": (e_dt + timedelta(days=cooldown_days)).isoformat() if cooldown_days > 0 else None,
                         }
                     )
+            elif rule == "TERM_RELATIVE":
+                season_sel = str(row.get("anchor_term_season") or "*").strip().upper()
+                milestone = str(row.get("anchor_milestone") or "EOT").strip().upper()
+                off_s = int(row["offset_start_days"] or 0)
+                off_e = int(row["offset_end_days"] or 0)
+                for yr in range(y0, y1 + 1):
+                    if (eff_from and yr < eff_from) or (eff_to and yr > eff_to):
+                        continue
+                    term_map = _fallback_term_milestones(yr, calendar_system=eff_cal)
+                    for season_name, ms_dates in term_map.items():
+                        if season_sel == "MAJOR" and season_name == "SUMMER":
+                            continue
+                        if season_sel not in {"*", "MAJOR", season_name}:
+                            continue
+                        anchor = ms_dates.get(milestone) or ms_dates["EOT"]
+                        s_dt = anchor + timedelta(days=off_s)
+                        e_dt = anchor + timedelta(days=off_e)
+                        out.append(
+                            {
+                                **base,
+                                "start_date": s_dt.isoformat(),
+                                "end_date": e_dt.isoformat(),
+                                "cooldown_end_date": (e_dt + timedelta(days=cooldown_days)).isoformat() if cooldown_days > 0 else None,
+                            }
+                        )
+
+    for yr in range(y0, y1 + 1):
+        for season_name, ms_dates in _fallback_term_milestones(yr, calendar_system=eff_cal).items():
+            for ms_key in ("CENSUS", "EOT"):
+                m_dt = ms_dates[ms_key]
+                out.append(
+                    {
+                        "event_id": f"ACAD_{ms_key}_{yr}_{season_name}_UG",
+                        "event_category": "ACADEMIC",
+                        "event_name": f"UG {season_name.title()} {yr} {ms_key}",
+                        "event_owner": "University_Registrar",
+                        "instrument_code": None,
+                        "career_code": "UG",
+                        "cooldown_days": 0,
+                        "accreditation_ref": "IPEDS_EF",
+                        "notes": "",
+                        "start_date": m_dt.isoformat(),
+                        "end_date": m_dt.isoformat(),
+                        "cooldown_end_date": None,
+                    }
+                )
     return out
 
 
