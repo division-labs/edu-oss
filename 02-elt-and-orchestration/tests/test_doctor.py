@@ -55,6 +55,24 @@ def test_doctor_passes_cleanly_and_makes_zero_mutations(tmp_path: Path) -> None:
     assert report["summary"]["passed"] is True
     assert report["summary"]["fail"] == 0
     assert report["summary"]["warn"] == 0
+    assert any(c["name"] == "eduai_audit_chain" and c["status"] == "PASS" for c in report["checks"])
+
+    # Verify eduai_audit_chain detects tampered audit log even when Postgres is healthy
+    exports_dir = tmp_path / "data" / "exports"
+    exports_dir.mkdir(parents=True, exist_ok=True)
+    (exports_dir / "ai_query_audit.jsonl").write_text(
+        json.dumps({"role": "provost_user", "prev_sha256": "GENESIS", "entry_sha256": "tampered"}) + "\n",
+        encoding="utf-8",
+    )
+    tampered_report = doctor.run_doctor(
+        repo_root=tmp_path,
+        env_override={"EDUOSS_ENV": "dev", "SOURCE_MODE": "synthetic"},
+        cmd_runner=lambda cmd: subprocess.CompletedProcess(cmd, 0, stdout="Docker Compose version v2.29.0\n", stderr=""),
+        pg_inspector=lambda _e: ([("ir_analyst_user", False, False)], 4),
+        http_getter=lambda _u, _v: 200,
+        backup_inspector=lambda _e: (True, True, datetime.now(UTC) - timedelta(hours=3)),
+    )
+    assert any(c["name"] == "eduai_audit_chain" and c["status"] == "FAIL" for c in tampered_report["checks"])
 
 
 def test_doctor_fails_on_bi_leak_bypassrls_and_synthetic_campus_mix(tmp_path: Path) -> None:

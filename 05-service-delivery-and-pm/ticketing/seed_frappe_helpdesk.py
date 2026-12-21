@@ -844,9 +844,8 @@ class FrappeClient:
             else:
                 self.session.post(f"{self.base_url}/api/resource/User", json=payload, timeout=15).raise_for_status()
             seeded.append(email)
-        return seeded
-
         self._ensure_helpdesk_polish()
+        return seeded
 
     def _ensure_helpdesk_polish(self) -> None:
         """Mark Helpdesk onboarding complete for Administrator and demo personas."""
