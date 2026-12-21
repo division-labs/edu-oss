@@ -496,33 +496,35 @@ def check_data_and_ferpa(
             )
         )
 
-        audit_log = data_dir / "exports" / "ai_query_audit.jsonl"
-        if audit_log.is_file():
-            try:
-                import importlib.util
+    audit_log = data_dir / "exports" / "ai_query_audit.jsonl"
+    if audit_log.is_file():
+        try:
+            import importlib.util
 
-                wa_path = repo_root / "04-bi-and-analytics" / "ai_assistant" / "web_app.py"
-                wa_spec = importlib.util.spec_from_file_location("_eduoss_wa", wa_path)
-                if wa_spec and wa_spec.loader:
-                    wa_mod = importlib.util.module_from_spec(wa_spec)
-                    wa_spec.loader.exec_module(wa_mod)
-                    ok_chain, total_entries = wa_mod.verify_audit_chain(audit_log)
-                    if ok_chain:
-                        results.append(CheckResult("data_ferpa", "eduai_audit_chain", STATUS_PASS, f"Verified SHA-256 audit chain ({total_entries} entries)"))
-                    else:
-                        results.append(
-                            CheckResult(
-                                "data_ferpa",
-                                "eduai_audit_chain",
-                                STATUS_FAIL,
-                                f"EduAI audit hash chain mismatch at entry {total_entries}",
-                                "Inspect data/exports/ai_query_audit.jsonl for tampering or truncation.",
-                            )
+            wa_path = repo_root / "04-bi-and-analytics" / "ai_assistant" / "web_app.py"
+            if not wa_path.is_file():
+                wa_path = REPO_ROOT / "04-bi-and-analytics" / "ai_assistant" / "web_app.py"
+            wa_spec = importlib.util.spec_from_file_location("_eduoss_wa", wa_path)
+            if wa_spec and wa_spec.loader:
+                wa_mod = importlib.util.module_from_spec(wa_spec)
+                wa_spec.loader.exec_module(wa_mod)
+                ok_chain, total_entries = wa_mod.verify_audit_chain(audit_log)
+                if ok_chain:
+                    results.append(CheckResult("data_ferpa", "eduai_audit_chain", STATUS_PASS, f"Verified SHA-256 audit chain ({total_entries} entries)"))
+                else:
+                    results.append(
+                        CheckResult(
+                            "data_ferpa",
+                            "eduai_audit_chain",
+                            STATUS_FAIL,
+                            f"EduAI audit hash chain mismatch at entry {total_entries}",
+                            "Inspect data/exports/ai_query_audit.jsonl for tampering or truncation.",
                         )
-            except (OSError, RuntimeError, ValueError) as exc:
-                results.append(CheckResult("data_ferpa", "eduai_audit_chain", STATUS_WARN, f"Unable to verify audit chain: {exc}"))
-        else:
-            results.append(CheckResult("data_ferpa", "eduai_audit_chain", STATUS_PASS, "No EduAI audit ledger entries yet"))
+                    )
+        except (OSError, RuntimeError, ValueError) as exc:
+            results.append(CheckResult("data_ferpa", "eduai_audit_chain", STATUS_WARN, f"Unable to verify audit chain: {exc}"))
+    else:
+        results.append(CheckResult("data_ferpa", "eduai_audit_chain", STATUS_PASS, "No EduAI audit ledger entries yet"))
 
     return results
 

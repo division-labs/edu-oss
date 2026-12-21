@@ -12,13 +12,30 @@ load_dotenv()
 
 
 def connect_as(user: str, password: str) -> psycopg2.extensions.connection:
-    return psycopg2.connect(
-        host=os.getenv("SIS_POSTGRES_HOST", "localhost"),
-        port=int(os.getenv("SIS_POSTGRES_PORT", "5432")),
-        dbname=os.getenv("SIS_POSTGRES_DB", "sis_oltp"),
-        user=user,
-        password=password,
-    )
+    host = os.getenv("SIS_POSTGRES_HOST", "localhost")
+    port = int(os.getenv("SIS_POSTGRES_PORT", "5432"))
+    try:
+        return psycopg2.connect(
+            host=host,
+            port=port,
+            dbname=os.getenv("SIS_POSTGRES_DB", "sis_oltp"),
+            user=user,
+            password=password,
+            connect_timeout=2,
+        )
+    except psycopg2.OperationalError as exc:
+        require_live = (
+            os.getenv("CI", "").strip().lower() in {"1", "true", "yes"}
+            or os.getenv("EDUOSS_REQUIRE_LIVE_DB", "").strip().lower() in {"1", "true", "yes"}
+        )
+        msg = str(exc).lower()
+        if not require_live and (
+            "could not connect" in msg
+            or "connection refused" in msg
+            or "does not exist" in msg
+        ):
+            pytest.skip(f"PostgreSQL / edu-oss RLS roles unavailable on {host}:{port}: {exc}")
+        raise
 
 
 def test_dean_engineering_sees_only_eng_students() -> None:

@@ -2334,6 +2334,34 @@ def test_eduai_defense_in_depth_decider_and_plural_pii_blocks(
     assert responses[0][1]["decider"]["is_pii"] is True  # type: ignore[index]
     assert responses[0][1]["safe_reformulation"]
 
+    # Malformed JSON & invalid Content-Length return 400 instead of 500
+    bad_bodies = [
+        ("invalid", b"{}"),
+        ("-1", b"{}"),
+        ("11", b"{not-json!}"),
+    ]
+    for cl, raw_b in bad_bodies:
+        bad_resp: list[int] = []
+
+        class _BadPostReq(web_app.AssistantHandler):
+            def __init__(self, _cl: str = cl, _raw: bytes = raw_b) -> None:
+                self.path = "/api/query"
+                self.headers = _http_headers({"X-Eduoss-Role": "provost_user", "Content-Length": _cl})
+                self.rfile = io.BytesIO(_raw)
+
+            def _send_bytes(
+                self,
+                _data: bytes,
+                _ctype: str,
+                status: int = 200,
+                _out: list[int] = bad_resp,
+                **_kw: object,
+            ) -> None:
+                _out.append(int(status))
+
+        _BadPostReq().do_POST()
+        assert bad_resp == [400]
+
     audit_lines = [json.loads(line) for line in audit.read_text(encoding="utf-8").splitlines() if line.strip()]
     assert len(audit_lines) == 1
     assert audit_lines[0]["decider"]["is_pii"] is True

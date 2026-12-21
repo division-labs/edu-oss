@@ -347,13 +347,15 @@ def run_gateway_dfw_pipeline(
         stratify_arg: NDArray[np.int64] | None = (
             y_vec if int(np.min(np.bincount(y_vec))) >= 2 else None
         )
-        x_train, x_val, y_train, y_val = train_test_split(
-            x_mat,
-            y_vec,
+        idx_all = np.arange(x_mat.shape[0])
+        idx_train, idx_val = train_test_split(
+            idx_all,
             test_size=0.25,
             random_state=42,
             stratify=stratify_arg,
         )
+        x_train, x_val = x_mat[idx_train], x_mat[idx_val]
+        y_train, y_val = y_vec[idx_train], y_vec[idx_val]
         dtrain = xgb.QuantileDMatrix(x_train, label=y_train, feature_names=list(FEATURE_COLUMNS))
         dval = xgb.QuantileDMatrix(x_val, label=y_val, ref=dtrain, feature_names=list(FEATURE_COLUMNS))
         booster = xgb.train(
@@ -384,6 +386,7 @@ def run_gateway_dfw_pipeline(
                 dtype=np.float64,
             )
     else:
+        idx_val = np.arange(x_mat.shape[0])
         dtrain = xgb.QuantileDMatrix(x_mat, label=y_vec, feature_names=list(FEATURE_COLUMNS))
         booster = xgb.train(xgb_params, dtrain, num_boost_round=15, verbose_eval=False)
         prior = float(np.mean(y_vec))
@@ -414,19 +417,21 @@ def run_gateway_dfw_pipeline(
         }
         top_shap_json_rows.append(json.dumps(drivers, separators=(",", ":")))
 
-    if np.unique(y_vec).shape[0] >= 2:
-        raw_auc = roc_auc_score(y_vec, calibrated_probs)
+    eval_y = y_vec[idx_val]
+    eval_probs = calibrated_probs[idx_val]
+    if np.unique(eval_y).shape[0] >= 2:
+        raw_auc = roc_auc_score(eval_y, eval_probs)
         roc_auc = round(float(np.asarray(raw_auc, dtype=np.float64).reshape(-1)[0]), 6)
     else:
-        roc_auc = 1.0 if math.isclose(float(np.mean(y_vec)), 1.0, rel_tol=1e-9, abs_tol=1e-9) else 0.5
-    brier = round(float(brier_score_loss(y_vec, calibrated_probs)), 6)
-    ece = compute_expected_calibration_error(y_vec, calibrated_probs)
+        roc_auc = 1.0 if math.isclose(float(np.mean(eval_y)), 1.0, rel_tol=1e-9, abs_tol=1e-9) else 0.5
+    brier = round(float(brier_score_loss(eval_y, eval_probs)), 6)
+    ece = compute_expected_calibration_error(eval_y, eval_probs)
 
     pell_share = np.asarray(
         feature_table.column("college_pell_share_pct").to_numpy(zero_copy_only=False),
         dtype=np.float64,
     )
-    dp_diff, eo_diff = compute_pell_fairness_metrics(y_vec, calibrated_probs, pell_share)
+    dp_diff, eo_diff = compute_pell_fairness_metrics(eval_y, eval_probs, pell_share[idx_val])
     fairness_alert = dp_diff > FAIRNESS_PARITY_ALERT_THRESHOLD
 
     risk_tiers = [

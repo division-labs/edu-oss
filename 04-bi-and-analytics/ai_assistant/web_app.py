@@ -1271,8 +1271,6 @@ def get_institutional_calendar_context(
 
 _MLFLOW_HEALTH_CACHE: tuple[float, bool] = (0.0, False)
 
-_MLFLOW_HEALTH_CACHE: tuple[float, bool] = (0.0, False)
-
 
 def _is_mlflow_enabled() -> bool:
     global _MLFLOW_HEALTH_CACHE
@@ -1327,7 +1325,8 @@ def render_prometheus_metrics() -> str:
     r"""Render lightweight read-only Prometheus gauges for queue depth, BI readiness & audit health (#141)."""
     q = get_job_queue()
     bi_ready = 1 if BI_DUCKDB_PATH.is_file() else 0
-    ok_chain, chain_entries = verify_audit_chain(AUDIT_PATH)
+    with LEDGER_LOCK:
+        ok_chain, chain_entries = verify_audit_chain(AUDIT_PATH)
     backup_age_hours = -1.0
     backup_dir = Path(__file__).resolve().parents[2] / "data" / "exports" / "backup_heartbeats"
     if backup_dir.is_dir():
@@ -1622,8 +1621,22 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 HTTPStatus.FORBIDDEN,
             )
             return
-        length = int(self.headers.get("Content-Length", "0"))
-        payload = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self._send_bytes(b'{"error":"Invalid Content-Length header."}', "application/json", HTTPStatus.BAD_REQUEST)
+            return
+        if length < 0 or length > 2 * 1024 * 1024:
+            self._send_bytes(b'{"error":"Request payload out of bounds."}', "application/json", HTTPStatus.BAD_REQUEST)
+            return
+        try:
+            payload = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self._send_bytes(b'{"error":"Malformed JSON request body."}', "application/json", HTTPStatus.BAD_REQUEST)
+            return
+        if not isinstance(payload, dict):
+            self._send_bytes(b'{"error":"JSON request body must be an object."}', "application/json", HTTPStatus.BAD_REQUEST)
+            return
         role = self._resolve_role()
         if not role:
             self._send_bytes(
