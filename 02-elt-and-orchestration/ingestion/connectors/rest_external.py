@@ -18,7 +18,7 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote_plus
+from urllib.parse import parse_qsl, quote_plus, urlsplit
 
 import dlt
 from dlt.sources.filesystem import filesystem, read_csv
@@ -27,6 +27,7 @@ from dlt.sources.rest_api.typing import RESTAPIConfig
 
 from ingestion.connectors.router import (
     ConnectorConfig,
+    make_duckdb_destination,
     register_campus_connector,
     resolve_dlt_schema_contract,
 )
@@ -59,8 +60,7 @@ def _resolve_destination(config: ConnectorConfig) -> Any:
         sslmode = str(kw.get("sslmode", "prefer"))
         return dlt.destinations.postgres(f"postgresql://{user}:{pw}@{host}:{port}/{db}?sslmode={sslmode}")
 
-    config.duckdb_path.parent.mkdir(parents=True, exist_ok=True)
-    return dlt.destinations.duckdb(str(config.duckdb_path))
+    return make_duckdb_destination(config.duckdb_path)
 
 
 def _snake_case_dict(row: Mapping[str, object]) -> dict[str, object]:
@@ -203,8 +203,15 @@ def build_slate_rest_config(
     data_selector: str = "row",
 ) -> RESTAPIConfig:
     """Build declarative `RESTAPIConfig` for Technolutions Slate Query Web Service."""
-    base_url = query_url.rsplit("/", 1)[0] + "/"
-    endpoint_path = query_url.rsplit("/", 1)[-1] or "query"
+    parsed = urlsplit(query_url.strip())
+    clean_path = parsed.path or "/query"
+    if "/" in clean_path:
+        prefix, leaf = clean_path.rsplit("/", 1)
+    else:
+        prefix, leaf = "", clean_path
+    base_url = f"{parsed.scheme}://{parsed.netloc}{prefix}/" if parsed.scheme and parsed.netloc else (prefix + "/")
+    endpoint_path = leaf or "query"
+    endpoint_params = dict(parse_qsl(parsed.query, keep_blank_values=True))
 
     auth: dict[str, Any] | None = None
     if token:
@@ -218,6 +225,20 @@ def build_slate_rest_config(
     }
     if auth is not None:
         client_cfg["auth"] = auth
+
+    endpoint_cfg: dict[str, Any] = {
+        "path": endpoint_path,
+        "data_selector": data_selector,
+        "incremental": {
+            "cursor_path": "ingested_at",
+            "initial_value": os.getenv("SLATE_INITIAL_CURSOR", "1970-01-01T00:00:00Z"),
+            "start_param": "dtstart",
+        },
+    }
+    if endpoint_params:
+        endpoint_params.pop("dtstart", None)
+        if endpoint_params:
+            endpoint_cfg["params"] = endpoint_params
 
     return {
         "client": client_cfg,  # type: ignore[typeddict-item]
@@ -236,15 +257,7 @@ def build_slate_rest_config(
                     "sat_composite": {"data_type": "bigint"},
                     "act_composite": {"data_type": "bigint"},
                 },
-                "endpoint": {
-                    "path": endpoint_path,
-                    "data_selector": data_selector,
-                    "incremental": {
-                        "cursor_path": "ingested_at",
-                        "initial_value": os.getenv("SLATE_INITIAL_CURSOR", "1970-01-01T00:00:00Z"),
-                        "start_param": "dtstart",
-                    },
-                },
+                "endpoint": endpoint_cfg,  # type: ignore[typeddict-item]
             }
         ],
     }

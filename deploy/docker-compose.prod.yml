@@ -59,6 +59,8 @@ x-service-urls: &service_urls
 # Scoped ELT credentials for Dagster workers only (no MINIO_ROOT_* or backup writer keys)
 x-elt-env: &elt_env
   <<: *service_urls
+  TMPDIR: /app/data/.tmp
+  DLT_DATA_DIR: /app/data/.dlt-staging
   SIS_POSTGRES_HOST: sis-postgres
   SIS_POSTGRES_PORT: "5432"
   SIS_POSTGRES_DB: ${SIS_POSTGRES_DB:-sis_oltp}

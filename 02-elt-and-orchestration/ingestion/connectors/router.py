@@ -12,23 +12,41 @@ References:
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 import dlt
 import duckdb
 import psycopg2
 from dlt.common.schema.typing import TSchemaContractDict, TSchemaEvolutionMode
+from dlt.destinations.impl.duckdb.configuration import DuckDbCredentials
 from psycopg2 import sql
 from pydantic import BaseModel, Field, model_validator
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 ELT_ROOT = REPO_ROOT / "02-elt-and-orchestration"
+
+
+def make_duckdb_destination(duckdb_path: Path) -> Any:
+    """Create a dlt DuckDB destination enforcing memory_limit and thread bounds."""
+    duckdb_path.parent.mkdir(parents=True, exist_ok=True)
+    mem_limit = os.getenv("EDUOSS_DUCKDB_MEM_LIMIT", "1500MB").strip() or "1500MB"
+    try:
+        threads = max(1, int(os.getenv("EDUOSS_DUCKDB_THREADS", "2").strip() or "2"))
+    except ValueError:
+        threads = 2
+    return dlt.destinations.duckdb(
+        DuckDbCredentials(
+            str(duckdb_path),
+            global_config={"memory_limit": mem_limit, "threads": threads},
+        )
+    )
 
 SOURCE_MODES = ("synthetic", "campus")
 CAMPUS_ERPS = ("banner", "ethos", "peoplesoft", "jenzabar", "csv")
@@ -410,7 +428,7 @@ def sync_postgres_ods_to_duckdb(
 
         pipeline = dlt.pipeline(
             pipeline_name=f"ods_{ods_schema}_to_lakehouse",
-            destination=dlt.destinations.duckdb(str(duckdb_path)),
+            destination=make_duckdb_destination(duckdb_path),
             dataset_name=ods_schema,
         )
         resources = []
@@ -501,8 +519,14 @@ def route_bronze_ingestion(
                 f"Routing Bronze ingestion: mode={cfg.source_mode}, "
                 f"target={cfg.ingestion_target}, tier={cfg.ingestion_tier}"
             )
-        run_sis_bronze()
-        run_external_bronze()
+        if "duckdb_path" in inspect.signature(run_sis_bronze).parameters:
+            run_sis_bronze(duckdb_path=cfg.duckdb_path)
+        else:
+            run_sis_bronze()
+        if "duckdb_path" in inspect.signature(run_external_bronze).parameters:
+            run_external_bronze(duckdb_path=cfg.duckdb_path)
+        else:
+            run_external_bronze()
         return IngestionRouterResult(
             source_mode=cfg.source_mode,
             source_erp=cfg.source_erp,

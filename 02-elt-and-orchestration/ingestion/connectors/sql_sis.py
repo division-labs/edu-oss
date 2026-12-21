@@ -34,6 +34,7 @@ from sqlalchemy.pool import NullPool
 
 from ingestion.connectors.router import (
     ConnectorConfig,
+    make_duckdb_destination,
     register_campus_connector,
     resolve_dlt_schema_contract,
 )
@@ -1565,8 +1566,7 @@ def run_sql_sis_connector(
         if config.ingestion_target == "postgres_ods":
             destination = dlt.destinations.postgres(_resolve_postgres_ods_dlt_credentials())
         else:
-            config.duckdb_path.parent.mkdir(parents=True, exist_ok=True)
-            destination = dlt.destinations.duckdb(str(config.duckdb_path))
+            destination = make_duckdb_destination(config.duckdb_path)
 
         pipeline = dlt.pipeline(
             pipeline_name=f"campus_sql_{erp}_{config.ingestion_target}",

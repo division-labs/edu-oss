@@ -89,6 +89,7 @@ SIS_TABLES = [
     "adv_gifts_pledges",
     "adv_alumni_outcomes",
     "sis_registration_events",
+    "sis_application_events",
     "sis_financial_aid_events",
 ]
 
@@ -191,6 +192,7 @@ def extract_table_arrow(
                 column_types=col_types,
                 null_values=["\\N"],
                 strings_can_be_null=True,
+                quoted_strings_can_be_null=False,
                 true_values=["t", "true", "True", "TRUE"],
                 false_values=["f", "false", "False", "FALSE"],
             ),
@@ -200,17 +202,26 @@ def extract_table_arrow(
                 yield batch
 
 
+def _ensure_staging_dirs() -> None:
+    for env_key in ("TMPDIR", "DLT_DATA_DIR"):
+        val = os.getenv(env_key, "").strip()
+        if val:
+            Path(val).mkdir(parents=True, exist_ok=True)
+
+
 def extract_table(table_name: str) -> Iterator[list[dict[str, object]]]:
     scripts_dir = str(Path(__file__).resolve().parents[2] / "scripts")
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
     from runtime_secrets import get_pg_connect_kwargs
 
+    safe_tbl = table_name.replace('"', '""')
     conn = psycopg2.connect(**get_pg_connect_kwargs())
     try:
+        conn.set_session(readonly=True, autocommit=True)
         with conn.cursor(name=f"cur_{table_name}") as cur:
             cur.itersize = 5_000
-            cur.execute(f"SELECT * FROM {table_name};")
+            cur.execute(f'SELECT * FROM "{safe_tbl}";')
             cols: list[str] | None = None
             while True:
                 batch = cur.fetchmany(5_000)
@@ -223,7 +234,7 @@ def extract_table(table_name: str) -> Iterator[list[dict[str, object]]]:
         conn.close()
 
 
-def run_sis_bronze() -> None:
+def run_sis_bronze(duckdb_path: Path | None = None) -> None:
     os.environ.setdefault("EXTRACT__WORKERS", "1")
     os.environ.setdefault("NORMALIZE__WORKERS", "1")
     os.environ.setdefault("LOAD__WORKERS", "1")
@@ -232,20 +243,23 @@ def run_sis_bronze() -> None:
     os.environ.setdefault("DATA_WRITER__BUFFER_MAX_ITEMS", "2000")
     os.environ.setdefault("DATA_WRITER__FILE_MAX_ITEMS", "25000")
 
-    duckdb_path = Path(os.getenv("DUCKDB_PATH", "./data/university_lakehouse.duckdb"))
-    duckdb_path.parent.mkdir(parents=True, exist_ok=True)
-    mem_limit = os.getenv("EDUOSS_DUCKDB_MEM_LIMIT", "1500MB")
-
-    scripts_dir = str(Path(__file__).resolve().parents[2] / "scripts")
+    _ensure_staging_dirs()
+    repo_root = Path(__file__).resolve().parents[2]
+    scripts_dir = str(repo_root / "scripts")
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
+    from runtime_env import resolve_duckdb_path
     from runtime_secrets import get_pg_connect_kwargs
+
+    target_duckdb = duckdb_path if duckdb_path is not None else resolve_duckdb_path(repo_root)
+    target_duckdb.parent.mkdir(parents=True, exist_ok=True)
+    mem_limit = os.getenv("EDUOSS_DUCKDB_MEM_LIMIT", "1500MB")
 
     pipeline = dlt.pipeline(
         pipeline_name="sis_oltp_to_bronze",
         destination=dlt.destinations.duckdb(
             DuckDbCredentials(
-                str(duckdb_path),
+                str(target_duckdb),
                 global_config={"memory_limit": mem_limit, "threads": 2},
             )
         ),
@@ -258,9 +272,12 @@ def run_sis_bronze() -> None:
         [t] for t in data_tables
     ]
 
-    last_info = None
+    load_infos: list[object] = []
     conn = psycopg2.connect(**get_pg_connect_kwargs())
     try:
+        conn.set_session(readonly=True, autocommit=True)
+        with conn.cursor() as cur:
+            cur.execute("SET datestyle = ISO; SET timezone = 'UTC';")
         pg_col_types = _fetch_pg_arrow_column_types(conn)
         for batch_tables in batches:
             resources = [
@@ -274,11 +291,14 @@ def run_sis_bronze() -> None:
                 )
                 for tbl in batch_tables
             ]
-            last_info = pipeline.run(resources, loader_file_format="parquet")
+            load_infos.append(pipeline.run(resources, loader_file_format="parquet"))
             gc.collect()
     finally:
         conn.close()
-    print(f"SIS Bronze load complete ({len(SIS_TABLES)} tables) -> {duckdb_path}: {last_info}")
+    print(
+        f"SIS Bronze load complete ({len(SIS_TABLES)} tables, {len(load_infos)} batches) "
+        f"-> {target_duckdb}: {load_infos[-1] if load_infos else None}"
+    )
 
 
 if __name__ == "__main__":
