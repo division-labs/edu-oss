@@ -47,6 +47,7 @@ from scripts.runtime_env import (
     wait_for_exited_zero as _wait_for_exited_zero,
 )
 from scripts.stop_stack import stop_compose_stacks, stop_host_processes
+from scripts.transition_standup import export_caddy_root_ca
 
 _PROVISIONERS_PATH = REPO_ROOT / "scripts" / "console_provisioners.py"
 
@@ -800,6 +801,34 @@ def _gpu_overlay_files(
     return (overlay_rel,) if has_nvidia_runtime else ()
 
 
+def _macos_ca_trust_hint(repo_root: Path, env: dict[str, str]) -> str | None:
+    """Export Caddy's internal Root CA on macOS and return a trust command if Keychain does not trust it yet."""
+    if platform.system() != "Darwin":
+        return None
+    tls_mode = (env.get("EDUOSS_TLS_MODE") or "internal").strip().lower()
+    if tls_mode != "internal":
+        return None
+    try:
+        res = export_caddy_root_ca(repo_root=repo_root, project_name=DEMO_PROJECT)
+    except OSError:
+        return None
+    ca_path = str(res.get("ca_cert_path") or "")
+    if not res.get("exported") or not ca_path or not Path(ca_path).is_file():
+        return None
+    verify = subprocess.run(
+        ["security", "verify-cert", "-c", ca_path, "-p", "basic"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if verify.returncode == 0:
+        return None
+    return (
+        "Trust Caddy Root CA once for Safari (run): "
+        f"sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain {ca_path}"
+    )
+
+
 def demo_up(
     repo_root: Path = REPO_ROOT,
     scale: str = "full",
@@ -918,9 +947,12 @@ def demo_up(
                 raise RuntimeError("Timed out waiting for https://127.0.0.1/caddy-healthz and /dex OIDC discovery.")
 
     portal_url = f"{base_url}/"
+    ca_hint = _macos_ca_trust_hint(repo_root, env)
     print()
     print("✅ edu-oss Turnkey Portal is LIVE!")
     print(f"   Landing Portal : {portal_url}")
+    if ca_hint:
+        print(f"   Safari TLS Tip : {ca_hint}")
     print("   Demo Personas  : provost_user@eduoss.local / provost (Provost)")
     print("                    dean_eng_user@eduoss.local / deaneng (Dean)")
     print("                    ir_analyst@eduoss.local / analyst (Analyst)")

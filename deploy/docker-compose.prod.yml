@@ -1457,6 +1457,7 @@ services:
       - --accept-server-license-terms
       - --telemetry-level
       - off
+      - --disable-workspace-trust
       - --server-base-path
       - /ide
       - --extensions-dir
