@@ -258,7 +258,7 @@ def write_column_governance_seed(
     final_rows = rows if rows is not None else build_column_governance_rows()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open("w", encoding="utf-8", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=SEED_FIELDNAMES)
+        writer = csv.DictWriter(fh, fieldnames=SEED_FIELDNAMES, lineterminator="\n")
         writer.writeheader()
         writer.writerows(final_rows)
     return out_path

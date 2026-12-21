@@ -278,7 +278,7 @@ def _put_test_case_result(headers: dict[str, str], tc_fqn: str, payload: dict[st
 
 
 def load_ferpa_tags(headers: dict[str, str]) -> None:
-    ferpa = yaml.safe_load((REPO_ROOT / "03-data-governance/glossary/ferpa_classification_tags.yaml").read_text())
+    ferpa = yaml.safe_load((REPO_ROOT / "03-data-governance/glossary/ferpa_classification_tags.yaml").read_text(encoding="utf-8"))
     # OpenMetadata 1.5.10 TestCaseRepository rejects column-level testCaseResult when both table and column
     # carry tags from a server-side mutuallyExclusive classification; single-tag exclusivity is enforced in Python.
     om_put(
@@ -447,7 +447,7 @@ def load_glossary(
     owners: dict[str, dict[str, str]],
     reviewers: list[dict[str, str]],
 ) -> dict[str, list[str]]:
-    glossary = yaml.safe_load((REPO_ROOT / "03-data-governance/glossary/higher_ed_business_glossary.yaml").read_text())
+    glossary = yaml.safe_load((REPO_ROOT / "03-data-governance/glossary/higher_ed_business_glossary.yaml").read_text(encoding="utf-8"))
     g_name = glossary["glossary"]["name"]
     om_put(
         headers,
@@ -871,7 +871,7 @@ def load_postgres_and_dbt(
         )
 
     manifest = json.loads(
-        (REPO_ROOT / "02-elt-and-orchestration/university_analytics/target/manifest.json").read_text()
+        (REPO_ROOT / "02-elt-and-orchestration/university_analytics/target/manifest.json").read_text(encoding="utf-8")
     )
     not_null_by_model: dict[str, set[str]] = {}
     for tnode in manifest.get("nodes", {}).values():
@@ -884,7 +884,7 @@ def load_postgres_and_dbt(
                     not_null_by_model.setdefault(dep, set()).add(str(tnode["column_name"]).lower())
     catalog_path = REPO_ROOT / "02-elt-and-orchestration/university_analytics/target/catalog.json"
     catalog_nodes = (
-        json.loads(catalog_path.read_text()).get("nodes", {})
+        json.loads(catalog_path.read_text(encoding="utf-8")).get("nodes", {})
         if catalog_path.exists()
         else {}
     )
@@ -1176,7 +1176,7 @@ def load_postgres_and_dbt(
         )
 
     glossary_terms_count = len(
-        yaml.safe_load((REPO_ROOT / "03-data-governance/glossary/higher_ed_business_glossary.yaml").read_text())[
+        yaml.safe_load((REPO_ROOT / "03-data-governance/glossary/higher_ed_business_glossary.yaml").read_text(encoding="utf-8"))[
             "glossary"
         ]["terms"]
     )

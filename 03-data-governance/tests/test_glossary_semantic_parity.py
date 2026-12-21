@@ -26,8 +26,8 @@ CANONICAL_STEWARD_TEAMS = {
 
 
 def test_glossary_and_ferpa_tags_are_valid() -> None:
-    glossary = yaml.safe_load(GLOSSARY_PATH.read_text())
-    ferpa = yaml.safe_load(FERPA_PATH.read_text())
+    glossary = yaml.safe_load(GLOSSARY_PATH.read_text(encoding="utf-8"))
+    ferpa = yaml.safe_load(FERPA_PATH.read_text(encoding="utf-8"))
 
     terms = glossary["glossary"]["terms"]
     assert len(terms) >= 12, "Business glossary must define at least 12 governed terms."
@@ -57,8 +57,8 @@ def test_glossary_and_ferpa_tags_are_valid() -> None:
 
 
 def test_gold_and_semantic_marts_have_glossary_and_dual_axis_parity() -> None:
-    glossary = yaml.safe_load(GLOSSARY_PATH.read_text())
-    ferpa = yaml.safe_load(FERPA_PATH.read_text())
+    glossary = yaml.safe_load(GLOSSARY_PATH.read_text(encoding="utf-8"))
+    ferpa = yaml.safe_load(FERPA_PATH.read_text(encoding="utf-8"))
 
     valid_tiers = {t["tag"] for t in ferpa["taxonomy"]["tiers"]}
     valid_sens = {s["tag"] for s in ferpa["taxonomy"]["sensitivity_levels"]}
@@ -67,7 +67,7 @@ def test_gold_and_semantic_marts_have_glossary_and_dual_axis_parity() -> None:
     }
 
     for schema_path in GOLD_AND_SEMANTIC_SCHEMAS:
-        schema_doc = yaml.safe_load(schema_path.read_text())
+        schema_doc = yaml.safe_load(schema_path.read_text(encoding="utf-8"))
         for model in schema_doc["models"]:
             name = model["name"]
             meta = model.get("meta", {})
@@ -246,6 +246,8 @@ def test_openmetadata_native_dq_containers_pipelines_glossary_and_qa_table() -> 
     sync_mod = runpy.run_path(str(REPO_ROOT / "03-data-governance/scripts/sync_column_governance.py"))
     rows = sync_mod["build_column_governance_rows"]()
     assert len(rows) >= 500
+    seed_csv = REPO_ROOT / "02-elt-and-orchestration/university_analytics/seeds/seed_column_governance.csv"
+    assert b"\r\n" not in seed_csv.read_bytes()
     l1_summary = sync_mod["compute_analysis_max_classification"](
         rows, [("main_semantic", "sem_enrollment_kpis", "headcount_by_student_campus")]
     )
