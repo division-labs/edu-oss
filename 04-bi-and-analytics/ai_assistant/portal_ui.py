@@ -146,7 +146,7 @@ def render_portal_html(
             tone = "hero-ai" if idx == 0 else "hero-bi"
             if role in allowed_roles:
                 out.append(
-                    f"""<a class="card-hero {tone}" href="{html.escape(href)}">
+                    f"""<a class="card-hero {tone}" href="{html.escape(href)}" target="_blank" rel="noopener noreferrer">
           <div class="hero-top">
             <div class="hero-brand">
               <span class="app-icon app-icon-lg">{svg}</span>
@@ -185,13 +185,13 @@ def render_portal_html(
             svg = icons.get(icon_key, "")
             if role in allowed_roles:
                 sub_html = (
-                    f'<a class="row-pill-link" href="{html.escape(sub_action[1])}">{html.escape(sub_action[0])}</a>'
+                    f'<a class="row-pill-link" href="{html.escape(sub_action[1])}" target="_blank" rel="noopener noreferrer">{html.escape(sub_action[0])}</a>'
                     if sub_action
                     else ""
                 )
                 out.append(
                     f"""<div class="app-row">
-          <a class="app-row-main" href="{html.escape(href)}">
+          <a class="app-row-main" href="{html.escape(href)}" target="_blank" rel="noopener noreferrer">
             <span class="app-icon">{svg}</span>
             <span class="app-row-text">
               <span class="app-row-title">{html.escape(title)}</span>
@@ -200,7 +200,7 @@ def render_portal_html(
           </a>
           <div class="app-row-actions">
             {sub_html}
-            <a class="app-row-badge-link" href="{html.escape(href)}" tabindex="-1" aria-hidden="true"><span class="badge">{html.escape(tag)}</span><span class="chev">&rsaquo;</span></a>
+            <a class="app-row-badge-link" href="{html.escape(href)}" target="_blank" rel="noopener noreferrer" tabindex="-1" aria-hidden="true"><span class="badge">{html.escape(tag)}</span><span class="chev">&rsaquo;</span></a>
           </div>
         </div>"""
                 )

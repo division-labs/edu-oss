@@ -303,23 +303,6 @@ HTML_PAGE = """<!doctype html>
       align-items: center;
       gap: 0.85rem;
     }
-    .portal-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      height: 28px;
-      padding: 0 12px;
-      border-radius: 999px;
-      background: #ffffff;
-      border: 1px solid var(--border-strong);
-      color: var(--text);
-      font-size: 0.76rem;
-      font-weight: 500;
-      text-decoration: none;
-      white-space: nowrap;
-      transition: background 0.14s, border-color 0.14s;
-    }
-    .portal-pill:hover { background: var(--surface); border-color: rgba(15, 23, 42, 0.22); }
     .status-dot { display: inline-flex; align-items: center; gap: 0.4rem; }
     .status-dot::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
     .chat-scroll {
@@ -452,7 +435,6 @@ HTML_PAGE = """<!doctype html>
       <span class="status-dot">Local On-Prem · Metadata-Only</span>
       <span class="topbar-right">
         <span>Sandbox Drafts · Submit to Domain Steward for Certification</span>
-        <a class="portal-pill" id="eduaiPortalLink" href="/" title="Up to edu-oss Platform Portal"><span>Portal</span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.72;" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg></a>
       </span>
     </div>
 
@@ -483,12 +465,6 @@ HTML_PAGE = """<!doctype html>
 
   <script>
     const chat = document.getElementById("chat");
-    (function () {
-      const pl = document.getElementById("eduaiPortalLink");
-      if (pl && window.location.hostname.startsWith("eduai.")) {
-        pl.href = window.location.protocol + "//" + window.location.hostname.slice("eduai.".length) + "/";
-      }
-    })();
     const chatWrap = document.getElementById("chatWrap");
     const form = document.getElementById("askForm");
     const qInput = document.getElementById("question");
