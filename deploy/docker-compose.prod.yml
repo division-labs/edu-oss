@@ -633,6 +633,12 @@ services:
       - frappe_sites:/home/frappe/frappe-bench/sites
       - frappe_logs:/home/frappe/frappe-bench/logs
       - frappe_config:/home/frappe/frappe-bench/config
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -H 'Host: frontend' http://127.0.0.1:8000/api/method/ping >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
     networks:
       - eduoss_data_internal
 
@@ -725,8 +731,10 @@ services:
       - /var/log/nginx:mode=1777
       - /etc/nginx/conf.d:mode=1777
     depends_on:
-      - frappe-backend
-      - frappe-websocket
+      frappe-backend:
+        condition: service_healthy
+      frappe-websocket:
+        condition: service_started
     command: ["nginx-entrypoint.sh"]
     environment:
       BACKEND: frappe-backend:8000

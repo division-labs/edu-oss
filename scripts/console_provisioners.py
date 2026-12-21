@@ -80,30 +80,37 @@ def check_lakehouse_complete(duckdb_path: str = "/app/data/university_lakehouse.
         con.close()
 
 
+_PROBE_TIMEOUT_S = 30
+
+
 def check_superset_ready() -> bool:
     """Return True when Superset login succeeds and the certified dashboard exists."""
     import requests
 
-    resp = requests.post(
-        "http://superset:8088/api/v1/security/login",
-        json={
-            "username": os.getenv("SUPERSET_USER", "admin"),
-            "password": _resolve_secret("SUPERSET_PASSWORD", "admin"),
-            "provider": "db",
-        },
-        timeout=5,
-    )
-    if not resp.ok:
+    try:
+        resp = requests.post(
+            "http://superset:8088/api/v1/security/login",
+            json={
+                "username": os.getenv("SUPERSET_USER", "admin"),
+                "password": _resolve_secret("SUPERSET_PASSWORD", "admin"),
+                "provider": "db",
+            },
+            timeout=_PROBE_TIMEOUT_S,
+        )
+        if not resp.ok:
+            return False
+        tok = resp.json().get("access_token", "")
+        if not tok:
+            return False
+        dash = requests.get(
+            "http://superset:8088/api/v1/dashboard/eduoss-executive-command-center",
+            headers={"Authorization": f"Bearer {tok}"},
+            timeout=_PROBE_TIMEOUT_S,
+        )
+        return bool(dash.ok)
+    except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+        print(f"check_superset_ready probe incomplete: {exc}", file=sys.stderr)
         return False
-    tok = resp.json().get("access_token", "")
-    if not tok:
-        return False
-    dash = requests.get(
-        "http://superset:8088/api/v1/dashboard/eduoss-executive-command-center",
-        headers={"Authorization": f"Bearer {tok}"},
-        timeout=5,
-    )
-    return bool(dash.ok)
 
 
 def check_openmetadata_ready() -> bool:
@@ -112,28 +119,36 @@ def check_openmetadata_ready() -> bool:
 
     pw = base64.b64encode(b"admin").decode("ascii")
     tok = ""
-    for email in ("admin@open-metadata.org", "admin@localhost", "admin@eduoss.local"):
-        res = requests.post(
-            "http://openmetadata-server:8585/api/v1/users/login",
-            json={"email": email, "password": pw},
-            timeout=5,
-        )
-        if res.ok:
-            tok = str(res.json().get("accessToken") or "")
-            if tok:
-                break
-    if not tok:
+    try:
+        for email in ("admin@open-metadata.org", "admin@localhost", "admin@eduoss.local"):
+            res = requests.post(
+                "http://openmetadata-server:8585/api/v1/users/login",
+                json={"email": email, "password": pw},
+                timeout=_PROBE_TIMEOUT_S,
+            )
+            if res.ok:
+                tok = str(res.json().get("accessToken") or "")
+                if tok:
+                    break
+        if not tok:
+            return False
+        hdrs = {"Authorization": f"Bearer {tok}"}
+        tot = requests.get(
+            "http://openmetadata-server:8585/api/v1/tables?limit=1",
+            headers=hdrs,
+            timeout=_PROBE_TIMEOUT_S,
+        ).json()["paging"]["total"]
+        if int(tot) < 50:
+            return False
+        hits = requests.get(
+            "http://openmetadata-server:8585/api/v1/search/query?q=*&index=table_search_index&from=0&size=1",
+            headers=hdrs,
+            timeout=_PROBE_TIMEOUT_S,
+        ).json()["hits"]["total"]["value"]
+        return int(hits) >= 50
+    except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+        print(f"check_openmetadata_ready probe incomplete: {exc}", file=sys.stderr)
         return False
-    hdrs = {"Authorization": f"Bearer {tok}"}
-    tot = requests.get("http://openmetadata-server:8585/api/v1/tables?limit=1", headers=hdrs, timeout=5).json()["paging"]["total"]
-    if int(tot) < 50:
-        return False
-    hits = requests.get(
-        "http://openmetadata-server:8585/api/v1/search/query?q=*&index=table_search_index&from=0&size=1",
-        headers=hdrs,
-        timeout=5,
-    ).json()["hits"]["total"]["value"]
-    return int(hits) >= 50
 
 
 def check_frappe_seeded() -> bool:
@@ -141,18 +156,25 @@ def check_frappe_seeded() -> bool:
     import requests
 
     sess = requests.Session()
-    login = sess.post(
-        "http://frappe-frontend:8080/api/method/login",
-        data={
-            "usr": os.getenv("FRAPPE_USER", "Administrator"),
-            "pwd": _resolve_secret("FRAPPE_PASSWORD", "admin"),
-        },
-        timeout=5,
-    )
-    if not login.ok:
+    try:
+        login = sess.post(
+            "http://frappe-frontend:8080/api/method/login",
+            data={
+                "usr": os.getenv("FRAPPE_USER", "Administrator"),
+                "pwd": _resolve_secret("FRAPPE_PASSWORD", "admin"),
+            },
+            timeout=_PROBE_TIMEOUT_S,
+        )
+        if not login.ok:
+            return False
+        team = sess.get(
+            "http://frappe-frontend:8080/api/resource/HD Team/ir-core-analytics",
+            timeout=_PROBE_TIMEOUT_S,
+        )
+        return bool(team.ok)
+    except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+        print(f"check_frappe_seeded probe incomplete: {exc}", file=sys.stderr)
         return False
-    team = sess.get("http://frappe-frontend:8080/api/resource/HD Team/ir-core-analytics", timeout=5)
-    return bool(team.ok)
 
 
 def sync_tabularis_instance(
