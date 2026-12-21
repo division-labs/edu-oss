@@ -753,6 +753,33 @@ def _build_systemone_questions() -> dict[str, dict[str, object]]:
     }
 
 
+def _ollama_generate_post(
+    target_url: str,
+    payload: dict[str, object],
+    *,
+    timeout: int,
+) -> tuple[requests.Response, str]:
+    """POST to Ollama /api/generate with think=false (retrying without think if unsupported and resolving 404)."""
+    active_model = str(payload.get("model") or OLLAMA_MODEL)
+    req_payload = {"think": False, **payload, "model": active_model}
+    resp = requests.post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
+    if resp.status_code == 400 and "think" in req_payload:
+        req_payload = {k: v for k, v in req_payload.items() if k != "think"}
+        resp = requests.post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
+    if resp.status_code == 404:
+        resolved = resolve_ollama_model(active_model, target_url)
+        if resolved != active_model:
+            active_model = resolved
+            req_payload = {**req_payload, "model": active_model}
+            if req_payload.get("keep_alive") == 0 and active_model == OLLAMA_MODEL:
+                req_payload.pop("keep_alive", None)
+            resp = requests.post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
+            if resp.status_code == 400 and "think" in req_payload:
+                req_payload = {k: v for k, v in req_payload.items() if k != "think"}
+                resp = requests.post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
+    return resp, active_model
+
+
 def evaluate_ollama_decider(
     question: str,
     role: str,
@@ -841,9 +868,9 @@ def evaluate_ollama_decider(
     )
     active_decider = fallback_model
     extra_keep: dict[str, int] = {"keep_alive": 0} if active_decider != OLLAMA_MODEL else {}
-    gen_resp = requests.post(
-        f"{target_url}/api/generate",
-        json={
+    gen_resp, active_decider = _ollama_generate_post(
+        target_url,
+        {
             "model": active_decider,
             "prompt": json_prompt,
             "stream": False,
@@ -851,25 +878,8 @@ def evaluate_ollama_decider(
             "options": {"temperature": 0.0},
             **extra_keep,
         },
-        timeout=30,
+        timeout=60,
     )
-    if gen_resp.status_code == 404:
-        resolved = resolve_ollama_model(active_decider, target_url)
-        if resolved != active_decider:
-            active_decider = resolved
-            extra_keep = {"keep_alive": 0} if active_decider != OLLAMA_MODEL else {}
-            gen_resp = requests.post(
-                f"{target_url}/api/generate",
-                json={
-                    "model": active_decider,
-                    "prompt": json_prompt,
-                    "stream": False,
-                    "format": "json",
-                    "options": {"temperature": 0.0},
-                    **extra_keep,
-                },
-                timeout=30,
-            )
     gen_resp.raise_for_status()
     try:
         parsed = json.loads(str(gen_resp.json().get("response", "")))
@@ -1059,20 +1069,11 @@ def generate_and_run_text_to_sql(
     )
     active_model = model
     try:
-        resp = requests.post(
-            f"{OLLAMA_URL}/api/generate",
-            json={"model": active_model, "prompt": prompt, "stream": False, "options": {"temperature": 0.0}},
+        resp, active_model = _ollama_generate_post(
+            OLLAMA_URL,
+            {"model": active_model, "prompt": prompt, "stream": False, "options": {"temperature": 0.0}},
             timeout=120,
         )
-        if resp.status_code == 404:
-            fallback = resolve_ollama_model(active_model, OLLAMA_URL)
-            if fallback != active_model:
-                active_model = fallback
-                resp = requests.post(
-                    f"{OLLAMA_URL}/api/generate",
-                    json={"model": active_model, "prompt": prompt, "stream": False, "options": {"temperature": 0.0}},
-                    timeout=120,
-                )
         resp.raise_for_status()
     except requests.RequestException as exc:
         raise requests.RequestException(
@@ -1128,9 +1129,9 @@ def classify_helpdesk_ticket(
         "kb_deflection (string).\n\n"
         f"Subject: {subject}\nDescription: {description}\nJSON:"
     )
-    resp = requests.post(
-        f"{OLLAMA_URL}/api/generate",
-        json={"model": model, "prompt": prompt, "stream": False, "format": "json", "options": {"temperature": 0.0}},
+    resp, _ = _ollama_generate_post(
+        OLLAMA_URL,
+        {"model": model, "prompt": prompt, "stream": False, "format": "json", "options": {"temperature": 0.0}},
         timeout=60,
     )
     resp.raise_for_status()
