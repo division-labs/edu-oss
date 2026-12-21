@@ -12,11 +12,16 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
 
 import requests
 import urllib3
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
@@ -54,6 +59,8 @@ _PROVISIONERS_PATH = REPO_ROOT / "scripts" / "console_provisioners.py"
 DEMO_PROJECT = "eduoss_demo"
 DEMO_PROFILES = ("demo-auth", "admin", "ide")
 PROD_COMPOSE_FILE = "deploy/docker-compose.prod.yml"
+DEFAULT_DEMO_TLS_DIR = Path.home() / ".eduoss" / "demo-tls"
+_DEMO_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1"})
 
 
 def build_demo_env(
@@ -801,13 +808,160 @@ def _gpu_overlay_files(
     return (overlay_rel,) if has_nvidia_runtime else ()
 
 
+def _is_demo_loopback_tls(env: dict[str, str]) -> bool:
+    """Return True only when running demo mode with internal TLS on localhost/127.0.0.1."""
+    return (
+        (env.get("EDUOSS_ENV") or "demo").strip().lower() == "demo"
+        and (env.get("EDUOSS_SECURITY_PROFILE") or "demo").strip().lower() == "demo"
+        and (env.get("EDUOSS_TLS_MODE") or "internal").strip().lower() == "internal"
+        and (env.get("EDUOSS_DOMAIN") or "localhost").strip().lower() in _DEMO_LOOPBACK_HOSTS
+    )
+
+
+def ensure_demo_local_ca(
+    tls_dir: Path | None = None,
+    *,
+    rotate: bool = False,
+) -> dict[str, Path]:
+    """Ensure a persistent user-local ECDSA Root CA and Caddy PKI snippet exist outside the repo."""
+    target = (tls_dir or DEFAULT_DEMO_TLS_DIR).expanduser().resolve()
+    target.mkdir(parents=True, exist_ok=True)
+    if os.name != "nt":
+        os.chmod(target, 0o700)
+
+    cert_path = target / "root.crt"
+    key_path = target / "root.key"
+    caddy_snip = target / "demo-pki.caddy"
+
+    if rotate or not cert_path.is_file() or not key_path.is_file():
+        private_key = ec.generate_private_key(ec.SECP256R1())
+        now = datetime.now(UTC)
+        subject = issuer = x509.Name(
+            [
+                x509.NameAttribute(NameOID.ORGANIZATION_NAME, "EduOSS Local Demo"),
+                x509.NameAttribute(NameOID.COMMON_NAME, "EduOSS Demo Local Authority"),
+            ]
+        )
+        ski = x509.SubjectKeyIdentifier.from_public_key(private_key.public_key())
+        cert = (
+            x509.CertificateBuilder()
+            .subject_name(subject)
+            .issuer_name(issuer)
+            .public_key(private_key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(minutes=5))
+            .not_valid_after(now + timedelta(days=3650))
+            .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+            .add_extension(
+                x509.KeyUsage(
+                    digital_signature=True,
+                    content_commitment=False,
+                    key_encipherment=False,
+                    data_encipherment=False,
+                    key_agreement=False,
+                    key_cert_sign=True,
+                    crl_sign=True,
+                    encipher_only=False,
+                    decipher_only=False,
+                ),
+                critical=True,
+            )
+            .add_extension(ski, critical=False)
+            .add_extension(
+                x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ski),
+                critical=False,
+            )
+            .sign(private_key, hashes.SHA256())
+        )
+        key_bytes = private_key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+        cert_bytes = cert.public_bytes(serialization.Encoding.PEM)
+        key_path.write_bytes(key_bytes)
+        if os.name != "nt":
+            os.chmod(key_path, 0o600)
+        cert_path.write_bytes(cert_bytes)
+        if os.name != "nt":
+            os.chmod(cert_path, 0o644)
+
+    caddy_snip.write_text(
+        "pki {\n"
+        "\tca local {\n"
+        "\t\troot {\n"
+        "\t\t\tformat pem_file\n"
+        "\t\t\tcert /etc/caddy/demo-ca/root.crt\n"
+        "\t\t\tkey /etc/caddy/demo-ca/root.key\n"
+        "\t\t}\n"
+        "\t}\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    if os.name != "nt":
+        os.chmod(caddy_snip, 0o644)
+    return {"dir": target, "cert": cert_path, "key": key_path, "caddy": caddy_snip}
+
+
+def _demo_tls_overlay_files(
+    repo_root: Path,
+    env: dict[str, str],
+    *,
+    dry_run: bool = False,
+) -> tuple[str, ...]:
+    if not _is_demo_loopback_tls(env):
+        return ()
+    overlay_rel = "deploy/docker-compose.demo-tls.yml"
+    if not (repo_root / overlay_rel).is_file():
+        return ()
+    tls_dir = Path(env.get("EDUOSS_DEMO_TLS_DIR") or DEFAULT_DEMO_TLS_DIR)
+    if not dry_run:
+        paths = ensure_demo_local_ca(tls_dir)
+        env["EDUOSS_DEMO_TLS_DIR"] = str(paths["dir"])
+    else:
+        env.setdefault("EDUOSS_DEMO_TLS_DIR", str(tls_dir))
+    return (overlay_rel,)
+
+
+def _ensure_macos_login_keychain_trust(ca_cert: Path) -> tuple[bool, str | None]:
+    """Trust the local demo Root CA in macOS user login keychain (no sudo); returns (trusted, fallback_hint)."""
+    if platform.system() != "Darwin" or not ca_cert.is_file():
+        return False, None
+    verify = subprocess.run(
+        ["security", "verify-cert", "-c", str(ca_cert), "-p", "basic"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if verify.returncode == 0:
+        return True, None
+    login_kc = Path.home() / "Library" / "Keychains" / "login.keychain-db"
+    add_cmd = ["security", "add-trusted-cert", "-r", "trustRoot", "-k", str(login_kc), str(ca_cert)]
+    add_res = subprocess.run(add_cmd, capture_output=True, text=True, check=False)
+    if add_res.returncode == 0:
+        reverify = subprocess.run(
+            ["security", "verify-cert", "-c", str(ca_cert), "-p", "basic"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if reverify.returncode == 0:
+            return True, None
+    return False, f"Trust Demo Root CA once in Keychain: {' '.join(add_cmd)}"
+
+
 def _macos_ca_trust_hint(repo_root: Path, env: dict[str, str]) -> str | None:
-    """Export Caddy's internal Root CA on macOS and return a trust command if Keychain does not trust it yet."""
+    """Export Caddy's internal Root CA on macOS and ensure/explain trust for Safari."""
     if platform.system() != "Darwin":
         return None
     tls_mode = (env.get("EDUOSS_TLS_MODE") or "internal").strip().lower()
     if tls_mode != "internal":
         return None
+    if _is_demo_loopback_tls(env) and (env.get("EDUOSS_DEMO_TLS_DIR") or "").strip():
+        demo_cert = Path(env["EDUOSS_DEMO_TLS_DIR"]) / "root.crt"
+        if demo_cert.is_file():
+            trusted, hint = _ensure_macos_login_keychain_trust(demo_cert)
+            return None if trusted else hint
     try:
         res = export_caddy_root_ca(repo_root=repo_root, project_name=DEMO_PROJECT)
     except OSError:
@@ -855,7 +1009,10 @@ def demo_up(
         ollama_model=ollama_model,
         pull_policy=pull_policy,
     )
-    extra_compose = _gpu_overlay_files(repo_root, active_profiles, dry_run=dry_run)
+    extra_compose = (
+        *_gpu_overlay_files(repo_root, active_profiles, dry_run=dry_run),
+        *_demo_tls_overlay_files(repo_root, env, dry_run=dry_run),
+    )
     if not dry_run and not env.get("OLLAMA_MODEL"):
         topo = resolve_ollama_topology(
             eduoss_env=env.get("EDUOSS_ENV", "demo"),
@@ -988,7 +1145,7 @@ def demo_pull(
         _ensure_demo_images(repo_root, env, active_profiles, build=False, ui=ui)
 
 
-def demo_down(repo_root: Path = REPO_ROOT, remove_volumes: bool = False) -> None:
+def demo_down(repo_root: Path = REPO_ROOT, remove_volumes: bool = False, rotate_ca: bool = False) -> None:
     """Stop/remove the unified turnkey Portal stack (`eduoss_demo`)."""
     cmd = [*_compose_cmd(repo_root, profiles=ALL_PROD_PROFILES), "down"]
     if remove_volumes:
@@ -1005,6 +1162,12 @@ def demo_down(repo_root: Path = REPO_ROOT, remove_volumes: bool = False) -> None
         ui.step(label, done_label=done),
     ):
         ui.run(cmd, cwd=repo_root, check=False)
+        if remove_volumes and rotate_ca:
+            tls_dir = Path(os.getenv("EDUOSS_DEMO_TLS_DIR") or DEFAULT_DEMO_TLS_DIR).expanduser()
+            for fname in ("root.crt", "root.key", "demo-pki.caddy"):
+                fpath = tls_dir / fname
+                if fpath.is_file():
+                    fpath.unlink()
 
 
 def main() -> int:
@@ -1028,6 +1191,11 @@ def main() -> int:
         help="Skip Docker image rebuild (default; retained for backwards compatibility)",
     )
     parser.add_argument("--dry-run", action="store_true", help="Return resolved configuration without mutating containers")
+    parser.add_argument(
+        "--rotate-ca",
+        action="store_true",
+        help="With `reset`, also delete the persistent demo Root CA in ~/.eduoss/demo-tls",
+    )
     args = parser.parse_args()
 
     extra = tuple(p.strip() for p in args.profiles.split(",") if p.strip())
@@ -1048,7 +1216,7 @@ def main() -> int:
     elif args.action == "down":
         demo_down(remove_volumes=False)
     elif args.action == "reset":
-        demo_down(remove_volumes=True)
+        demo_down(remove_volumes=True, rotate_ca=bool(args.rotate_ca))
     return 0
 
 

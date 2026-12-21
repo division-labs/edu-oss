@@ -5,6 +5,7 @@
 {
 	email {$EDUOSS_ACME_EMAIL:admin@eduoss.local}
 	default_sni {$EDUOSS_DOMAIN:127.0.0.1}
+	import /etc/caddy/demo-ca/*.caddy
 }
 
 (eduoss_om_proxy) {
