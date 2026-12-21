@@ -75,6 +75,35 @@ if (hostname === parentOriginHash || hostname.startsWith(parentOriginHash + '.')
         assert "vscodium:8080" in caddy_txt and 'header_down Cache-Control "no-cache"' in caddy_txt
     vsc_df = (REPO_ROOT / "deploy" / "vscodium.Dockerfile").read_text(encoding="utf-8")
     assert ".noConfigDebugAdapterEndpoints" in vsc_df
+    assert '"--disable-workspace-trust"' in vsc_df
+    compose_txt = (REPO_ROOT / "deploy" / "docker-compose.prod.yml").read_text(encoding="utf-8")
+    assert "--disable-workspace-trust" in compose_txt
+
+    import scripts.demo_stack as ds
+
+    monkeypatch_calls: list[list[str]] = []
+    orig_sys = ds.platform.system
+    orig_exp = ds.export_caddy_root_ca
+    orig_run = ds.subprocess.run
+    try:
+        ds.platform.system = lambda: "Darwin"  # type: ignore[assignment]
+        ds.export_caddy_root_ca = lambda **_kw: {  # type: ignore[assignment]
+            "exported": True,
+            "ca_cert_path": str(tmp_path / "ca.crt"),
+        }
+        (tmp_path / "ca.crt").write_text("dummy", encoding="utf-8")
+
+        def _fake_verify(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
+            monkeypatch_calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 1, "", "CSSMERR_TP_NOT_TRUSTED")
+
+        ds.subprocess.run = _fake_verify  # type: ignore[assignment]
+        hint = ds._macos_ca_trust_hint(tmp_path, {"EDUOSS_TLS_MODE": "internal"})
+        assert hint is not None and "security add-trusted-cert" in hint
+    finally:
+        ds.platform.system = orig_sys  # type: ignore[assignment]
+        ds.export_caddy_root_ca = orig_exp  # type: ignore[assignment]
+        ds.subprocess.run = orig_run  # type: ignore[assignment]
 
 
 def test_openmetadata_single_pass_duckdb_profile_equivalence() -> None:

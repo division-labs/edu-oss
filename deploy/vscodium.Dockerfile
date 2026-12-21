@@ -82,4 +82,4 @@ RUN /opt/eduoss-venv/bin/python -m ipykernel install --prefix /opt/eduoss-venv -
 EXPOSE 8080
 
 ENTRYPOINT ["/opt/eduoss-vscodium/entrypoint.sh"]
-CMD ["--host", "0.0.0.0", "--port", "8080", "--without-connection-token", "--accept-server-license-terms", "--telemetry-level", "off", "--server-base-path", "/ide", "--extensions-dir", "/opt/eduoss-vscodium/extensions", "--server-data-dir", "/home/eduoss/.vscodium-server", "--user-data-dir", "/home/eduoss/.vscodium-server/data"]
+CMD ["--host", "0.0.0.0", "--port", "8080", "--without-connection-token", "--accept-server-license-terms", "--telemetry-level", "off", "--disable-workspace-trust", "--server-base-path", "/ide", "--extensions-dir", "/opt/eduoss-vscodium/extensions", "--server-data-dir", "/home/eduoss/.vscodium-server", "--user-data-dir", "/home/eduoss/.vscodium-server/data"]
