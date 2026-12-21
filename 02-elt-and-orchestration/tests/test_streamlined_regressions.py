@@ -401,6 +401,48 @@ def test_console_provisioners_lakehouse_check_and_tabularis_sync(tmp_path: Path)
     assert saved_names == ["Keep"]
     assert saved_cfgs == [{"theme": "tabularis-light", "followSystemTheme": False}]
 
+    import requests
+    import yaml
+
+    import scripts.console_provisioners as cp
+
+    assert cp._PROBE_TIMEOUT_S >= 30
+    seen_timeouts: list[object] = []
+
+    def _timeout_post(*_a: object, **kw: object) -> object:
+        seen_timeouts.append(kw.get("timeout"))
+        raise requests.ReadTimeout("cold start")
+
+    orig_post = requests.post
+    orig_session = requests.Session
+    try:
+        requests.post = _timeout_post  # type: ignore[assignment]
+
+        class _TimeoutSession:
+            def post(self, *a: object, **kw: object) -> object:
+                return _timeout_post(*a, **kw)
+
+        requests.Session = _TimeoutSession  # type: ignore[assignment]
+        assert cp.check_superset_ready() is False
+        assert cp.check_openmetadata_ready() is False
+        assert cp.check_frappe_seeded() is False
+        assert seen_timeouts == [cp._PROBE_TIMEOUT_S, cp._PROBE_TIMEOUT_S, cp._PROBE_TIMEOUT_S]
+    finally:
+        requests.post = orig_post
+        requests.Session = orig_session
+
+    dbt_proj = yaml.safe_load(
+        (REPO_ROOT / "02-elt-and-orchestration/university_analytics/dbt_project.yml").read_text(encoding="utf-8")
+    )
+    seed_cfg = dbt_proj["seeds"]["university_analytics"]
+    assert "fulltime_credit_threshold" in seed_cfg["seed_fte_rules"]["+column_types"]
+    assert set(seed_cfg["seed_term_calendar_overrides"]["+column_types"]) == {
+        "term_code",
+        "career_code",
+        "census_date",
+        "midterm_date",
+    }
+
 
 def test_backup_rollback_batched_inspect_and_dry_run_skips_docker(tmp_path: Path) -> None:
     r"""Verify collect_runtime_fingerprint batches image inspect and dry_run checkpoint avoids Docker CLI."""

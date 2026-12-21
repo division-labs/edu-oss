@@ -83,6 +83,9 @@ seeds:
         career_code: varchar(4)
         calendar_system: varchar(12)
         basis_type: varchar(24)
+        fulltime_credit_threshold: numeric(4, 2)
+        parttime_headcount_factor: numeric(8, 6)
+        credit_divisor: numeric(5, 2)
     seed_campuses:
       +column_types:
         campus_code: varchar(8)
@@ -96,9 +99,6 @@ seeds:
         career_code: varchar(4)
         census_date: date
         midterm_date: date
-        fulltime_credit_threshold: numeric(4, 2)
-        parttime_headcount_factor: numeric(8, 6)
-        credit_divisor: numeric(5, 2)
     seed_act_sat_concordance:
       +column_types:
         act_composite: smallint
