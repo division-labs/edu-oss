@@ -1291,7 +1291,7 @@ def load_superset_dashboards(
         {
             "name": "eduoss_executive_command_center",
             "displayName": "edu-oss Institutional Analytics (Certified)",
-            "description": "Institutionally Certified 5-tab executive dashboard | snapshot_type = 'census' | snapshot_version = 1 | Okabe-Ito WCAG 2.1 AA.",
+            "description": "Institutionally Certified 6-tab executive dashboard | snapshot_type = 'census' | snapshot_version = 1 | Okabe-Ito WCAG 2.1 AA.",
             "service": "eduoss_superset",
             "charts": chart_fqns,
             "owners": [owners["IR_Director"]],

@@ -120,9 +120,9 @@
       "title": "Admissions & 6-Yr Grad",
       "datasets": ["main_gold.mart_cds_enrollment_admissions", "main_gold.mart_ipeds_fall_enrollment_gr"],
       "charts": [
-        {"title": "CDS Section C — FTFT Admissions Funnel by Term", "metrics": ["ftft_applicants", "ftft_admitted", "ftft_enrolled"]},
+        {"title": "CDS Section C — FTFT Admissions Funnel by Term", "metrics": ["cds_c1_applicants", "cds_c1_admitted", "cds_c1_enrolled"]},
         {"title": "CDS Admit Rate (%) & Yield Rate (%) Trend", "metrics": ["admit_rate_pct", "yield_rate_pct"]},
-        {"title": "IPEDS 150% 6-Year Graduation Rate (%) by Pell & FT/PT", "metrics": ["grad_6yr_rate_pct"]},
+        {"title": "IPEDS 150% 6-Year Graduation Rate (%) by Pell & FT/PT", "metrics": ["grad_rate_150_pct"]},
         {"title": "IPEDS 150% 6-Year Graduation Rate by Race/Ethnicity", "metrics": ["grad_rate_150_pct"]}
       ]
     },

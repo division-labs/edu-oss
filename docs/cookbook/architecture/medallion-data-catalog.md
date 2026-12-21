@@ -88,6 +88,17 @@ flowchart LR
     | `combined_section_id` | Cross-listed combined section group key (used to deduplicate room occupancy). |
     | `is_combined_primary` | Boolean flag identifying the primary CRN within combined_section_id. |
 
+## Silver Intermediate & Conformed
+
+| Model / Table | Sensitivity | FERPA Tier | BI / EduAI | Domain Owner | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `int_student_identity_resolved` | `L3_Confidential` | `T4_FERPA_Record` | **Blocked** | `University_Registrar` | Silver entity resolution linking Slate/Common App IDs and duplicate person_id records to canonical_person_id. |
+| `int_program_plan_stack_ranked` | `L3_Confidential` | `T4_FERPA_Record` | **Blocked** | `University_Registrar` | Silver effective-dated (effdt, effseq) program-plan stack ranked per career_id and joined to CIP/award crosswalks. |
+| `int_cohort_entry` | `L3_Confidential` | `T4_FERPA_Record` | **Blocked** | `IR_Director` | Silver immutable entering cohort attribution separating entry college, admit type, and entry Pell eligibility from te... |
+| `int_student_term_cohort` | `L3_Confidential` | `T4_FERPA_Record` | **Blocked** | `IR_Director` | Silver term-level student enrollment, 15/30/60/90 credit momentum, and Title IV SAP 67%-pace/2.0-GPA flags. |
+| `int_student_test_superscores` | `L3_Confidential` | `T4_FERPA_Record` | **Blocked** | `University_Registrar` | Computes highest single sitting, section-level SAT/ACT superscores, official 2018 ACT/SAT concordance, and CDS C9 tes... |
+| `int_student_fte_metrics` | `L3_Confidential` | `T4_FERPA_Record` | **Blocked** | `IR_Director` | Computes parameterized student FTE variants (IPEDS EF, CDS 1/3, Budget capped, Term SCH, IPEDS E12 annual) from seed_... |
+
 ## Quarantine Exception Views
 
 | Model / Table | Sensitivity | FERPA Tier | BI / EduAI | Domain Owner | Description |
@@ -943,6 +954,79 @@ flowchart LR
     | `graduated_this_institution_pct` | Percentage of cohort graduating from this institution (NULL when suppressed). |
     | `graduated_elsewhere_pct` | Percentage of cohort graduating from a subsequent institution (NULL when suppressed). |
     | `still_enrolled_this_or_other_pct` | Percentage of cohort still enrolled at any institution (NULL when suppressed). |
+    | `invocation_id` | Unique dbt run invocation UUID. |
+
+## Gold Marts — Common Data Set (CDS)
+
+| Model / Table | Sensitivity | FERPA Tier | BI / EduAI | Domain Owner | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `mart_cds_enrollment_admissions` | `L1_Public` | `T2_Deidentified_Suppressed` | **Allowed** | `IR_Director` |  |
+| `mart_cds_full_extract` | `L1_Public` | `T2_Deidentified_Suppressed` | **Allowed** | `IR_Director` | Unified Common Data Set (CDS) extract covering Sections B (Enrollment), C (Admissions & Scores), F (Housing), G (Expe... |
+
+??? info "Column Dictionary: `mart_cds_enrollment_admissions` (25 columns)"
+
+    | Column | Description |
+    | :--- | :--- |
+    | `reporting_term_code` | Reporting Fall term code (YYYY3) for Common Data Set Sections B & C. |
+    | `total_ug_headcount` | CDS Section B total undergraduate degree-seeking headcount. |
+    | `full_time_ug_headcount` | CDS Section B count of full-time degree-seeking undergraduates. |
+    | `part_time_ug_headcount` | CDS Section B count of part-time degree-seeking undergraduates. |
+    | `cds_c1_applicants` | Common Data Set Section C1 count of complete first-time, degree-seeking applicants. |
+    | `cds_c1_admitted` | Common Data Set Section C1 count of first-time, degree-seeking applicants offered admission. |
+    | `cds_c1_enrolled` | Common Data Set Section C1 count of admitted applicants who matriculated. |
+    | `summer_melt_count` | Confirmed FTFT applicants who did not matriculate by census. |
+    | `summer_melt_rate_pct` | Percentage of confirmed FTFT applicants who melted before census. |
+    | `term_census_date` | Official UG 10th-day census date from dim_institutional_calendar. |
+    | `mean_admit_to_census_days` | Mean elapsed days from admission offer to official census date. |
+    | `admit_rate_pct` | CDS Section C admissions selectivity percentage: (cds_c1_admitted / cds_c1_applicants) * 100. |
+    | `yield_rate_pct` | CDS Section C admissions yield percentage: (cds_c1_enrolled / cds_c1_admitted) * 100. |
+    | `invocation_id` | Unique dbt run invocation UUID linking materialized rows to target/run_results.json provenance. |
+    | `cds_ug_fte_onethird` | CDS Section B undergraduate FTE using the standard 1/3 part-time rule. |
+    | `cds_sat_25th` | CDS Section C9 25th percentile SAT superscore across applicants with scores considered in decision. |
+    | `cds_sat_50th` | CDS Section C9 50th percentile SAT superscore across applicants with scores considered in decision. |
+    | `cds_sat_75th` | CDS Section C9 75th percentile SAT superscore across applicants with scores considered in decision. |
+    | `cds_act_25th` | CDS Section C9 25th percentile ACT single-sitting composite across applicants with scores considered. |
+    | `cds_act_50th` | CDS Section C9 50th percentile ACT single-sitting composite across applicants with scores considered. |
+    | `cds_act_75th` | CDS Section C9 75th percentile ACT single-sitting composite across applicants with scores considered. |
+    | `cds_pct_submitting_sat` | CDS Section C9 share of enrolled FTFT students whose SAT scores were considered. |
+    | `cds_pct_submitting_act` | CDS Section C9 share of enrolled FTFT students whose ACT scores were considered. |
+    | `cds_pct_ftft_living_on_campus` | CDS Section F1 share of degree-seeking FTFT undergraduates living in campus housing. |
+    | `cds_pct_ug_living_on_campus` | CDS Section F1 share of all degree-seeking undergraduates living in campus housing. |
+
+??? info "Column Dictionary: `mart_cds_full_extract` (31 columns)"
+
+    | Column | Description |
+    | :--- | :--- |
+    | `reporting_term_code` | Reporting Fall term code (YYYY3). |
+    | `academic_year` | Four-digit academic year integer. |
+    | `cds_b1_ug_headcount` | CDS B1 total undergraduate degree-seeking headcount. |
+    | `cds_b1_ug_ft_headcount` | CDS B1 full-time undergraduate headcount. |
+    | `cds_b1_ug_pt_headcount` | CDS B1 part-time undergraduate headcount. |
+    | `cds_b1_ug_fte` | CDS B1 undergraduate FTE using the 1/3 part-time rule. |
+    | `cds_c1_applicants` | CDS C1 first-time degree-seeking applicants. |
+    | `cds_c1_admitted` | CDS C1 first-time degree-seeking admitted applicants. |
+    | `cds_c1_enrolled` | CDS C1 first-time degree-seeking enrolled freshmen. |
+    | `cds_c1_admit_rate_pct` | CDS C1 selectivity rate percentage. |
+    | `cds_c1_yield_rate_pct` | CDS C1 enrollment yield percentage. |
+    | `cds_c9_sat_25th` | CDS C9 25th percentile SAT superscore. |
+    | `cds_c9_sat_75th` | CDS C9 75th percentile SAT superscore. |
+    | `cds_c9_act_25th` | CDS C9 25th percentile ACT composite. |
+    | `cds_c9_act_75th` | CDS C9 75th percentile ACT composite. |
+    | `cds_f1_pct_ftft_housed` | CDS F1 share of FTFT students living on campus. |
+    | `cds_f1_pct_ug_housed` | CDS F1 share of all degree-seeking undergraduates living on campus. |
+    | `cds_g1_in_state_tuition` | CDS G1 published annual in-state undergraduate tuition. |
+    | `cds_g1_out_state_tuition` | CDS G1 published annual out-of-state undergraduate tuition. |
+    | `cds_g1_required_fees` | CDS G1 published annual undergraduate mandatory fees. |
+    | `cds_g1_room_and_board` | CDS G1 published annual room and board charge. |
+    | `cds_h1_institutional_aid_usd` | CDS H1 total institutional scholarship and grant aid. |
+    | `cds_h2_avg_discount_rate_pct` | CDS H2 average institutional discount rate percentage. |
+    | `cds_i1_pct_faculty_full_time` | CDS I1 percentage of instructional faculty who are full-time. |
+    | `cds_i1_pct_faculty_terminal_degree` | CDS I1 percentage of instructional faculty holding terminal degrees. |
+    | `cds_i2_student_faculty_ratio` | CDS I2 student-to-faculty FTE ratio. |
+    | `cds_i3_class_size_under_20_pct` | CDS I3 percentage of lecture sections with under 20 students. |
+    | `cds_i3_class_size_20_to_29_pct` | CDS I3 percentage of lecture sections with 20 to 29 students. |
+    | `cds_i3_class_size_50_to_99_pct` | CDS I3 percentage of lecture sections with 50 to 99 students. |
+    | `cds_i3_class_size_100_plus_pct` | CDS I3 percentage of lecture sections with 100 or more students. |
     | `invocation_id` | Unique dbt run invocation UUID. |
 
 ## Semantic Layer (Certified BI & EduAI)
