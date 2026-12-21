@@ -119,18 +119,6 @@ kbd,
   border-radius: __FIELD_RADIUS__ !important;
 }
 
-.edu-portal-link {
-  margin-left: 10px;
-  height: 28px !important;
-  flex-shrink: 0;
-}
-
-[data-md-color-scheme="slate"] .edu-portal-link {
-  background: rgba(30, 41, 59, 0.85);
-  border-color: #334155;
-  color: #e2e8f0;
-}
-
 /* Calm light header without noisy GitHub stars/forks pill */
 .md-header__source,
 a.md-content__button[title*="View"] {
@@ -1512,7 +1500,6 @@ def render_editor_js(
   var tabSummary = __TAB_SUMMARY__;
   var editablePages = new Set(__EDITABLE_PAGES__);
   var PLUS_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>';
-  var UP_SVG = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.72;"><path d="M7 17 17 7M7 7h10v10"/></svg>';
   var DELETE_SVG = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>';
   var SCROLL_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
 
@@ -3002,30 +2989,6 @@ def render_editor_js(
     });
   }
 
-  function resolvePortalUrl() {
-    var host = window.location.hostname || "";
-    if (host.indexOf("cookbook.") === 0) {
-      return window.location.protocol + "//" + host.slice("cookbook.".length) + "/";
-    }
-    return "/";
-  }
-
-  function injectPortalLink() {
-    var hdr = document.querySelector(".md-header__inner");
-    if (!hdr || hdr.querySelector(".edu-portal-link")) return;
-    var link = document.createElement("a");
-    link.className = "edu-btn edu-portal-link";
-    link.href = resolvePortalUrl();
-    link.innerHTML = '<span>Portal</span>' + UP_SVG;
-    link.title = "Up to edu-oss Platform Portal";
-    var search = hdr.querySelector(".md-search");
-    if (search && search.nextSibling) {
-      hdr.insertBefore(link, search.nextSibling);
-    } else {
-      hdr.appendChild(link);
-    }
-  }
-
   function wireEditButtons() {
     var mdPath = resolveCurrentMarkdownPath();
     var editLinks = document.querySelectorAll('a.md-content__button[title*="Edit"]');
@@ -3038,7 +3001,6 @@ def render_editor_js(
         openEditor(mdPath, false);
       });
     });
-    injectPortalLink();
     injectTopTabPlus();
     injectRailPagePlus();
     upgradePageCardsAndHeader(mdPath);

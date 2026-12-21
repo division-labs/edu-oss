@@ -2092,7 +2092,16 @@ def test_zensical_cookbook_editable_api_rbac_and_typography(
     assert "/cookbook-api/create-tab" in js_txt
     assert "/cookbook-api/delete-page" in js_txt
     assert "/cookbook-api/delete-tab" in js_txt
-    assert "edu-portal-link" in js_txt and "edu-portal-link" in css_txt
+    assert "edu-portal-link" not in js_txt and "edu-portal-link" not in css_txt
+    portal_html = _load_web_app().render_portal_html(role="admin", eduoss_env="demo")
+    assert 'target="_blank" rel="noopener noreferrer"' in portal_html
+    assert 'href="/eduai/" target="_blank" rel="noopener noreferrer"' in portal_html
+    assert 'href="/oauth2/sign_out"' in portal_html
+    assert 'href="/oauth2/sign_out" target="_blank"' not in portal_html
+    eduai_src = (REPO_ROOT / "04-bi-and-analytics/ai_assistant/web_app.py").read_text(encoding="utf-8")
+    assert "eduaiPortalLink" not in eduai_src
+    frappe_src = (REPO_ROOT / "05-service-delivery-and-pm/ticketing/seed_frappe_helpdesk.py").read_text(encoding="utf-8")
+    assert "eduoss-portal-pill" not in frappe_src
     assert "splitMarkdownTableRow" in js_txt
     assert "renderMarkdownPreview" in js_txt
     assert "htmlToMarkdown" in js_txt
