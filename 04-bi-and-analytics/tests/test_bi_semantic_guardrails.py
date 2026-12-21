@@ -2855,7 +2855,9 @@ def test_m051_03_secrets_pqc_cloud_seams_tls_and_telemetry(
             in_table = False
 
 
-def test_m051_04_worm_backups_socket_proxy_pitr_and_atomic_rollback(tmp_path: Path) -> None:
+def test_m051_04_worm_backups_socket_proxy_pitr_and_atomic_rollback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Verify #142 docker-socket-proxy isolation, full-volume backup coverage, WORM/age/PITR & auto-rollback."""
     import runpy
     import subprocess
@@ -2885,6 +2887,19 @@ def test_m051_04_worm_backups_socket_proxy_pitr_and_atomic_rollback(tmp_path: Pa
 
     # 3. backup_rollback.py WORM dry-run, heartbeat, hot PITR dry-run, guarded restore-live & simulated failed upgrade auto-rollback
     br_mod = runpy.run_path(str(REPO_ROOT / "scripts/backup_rollback.py"))
+    # Verify disk headroom check rejects genuinely low disk and handles macOS APFS purgeable capacity
+    with monkeypatch.context() as mp:
+        mp.setitem(br_mod["check_disk_headroom"].__globals__, "_available_disk_bytes", lambda _p=REPO_ROOT: (50 * 1024**3, 1000 * 1024**3))
+        assert br_mod["check_disk_headroom"](tmp_path)["ok"] is False
+        with pytest.raises(RuntimeError, match="Insufficient free disk"):
+            br_mod["run_hot_pitr_snapshot"](repo_root=tmp_path, dry_run=False)
+    with monkeypatch.context() as mp:
+        mp.setattr(br_mod["sys"], "platform", "darwin")
+        mp.setattr(br_mod["shutil"], "disk_usage", lambda _p: type("_U", (), {"free": 25 * 1024**3, "total": 1000 * 1024**3})())
+        mp.setitem(br_mod["_available_disk_bytes"].__globals__, "_macos_important_available_bytes", lambda _p: 300 * 1024**3)
+        assert br_mod["check_disk_headroom"](tmp_path)["ok"] is True
+    monkeypatch.setitem(br_mod["check_disk_headroom"].__globals__, "_available_disk_bytes", lambda _p=REPO_ROOT: (400 * 1024**3, 1000 * 1024**3))
+
     worm_dry = br_mod["configure_backup_worm_and_replication"](worm_days=30, remote_s3_uri="s3://offsite.edu/backups", dry_run=True)
     assert worm_dry["worm_mode"] == "COMPLIANCE" and worm_dry["worm_days"] == 30
 

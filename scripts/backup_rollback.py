@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
+import ctypes.util
 import hashlib
 import json
 import os
@@ -45,11 +47,71 @@ class DiskHeadroomResult(TypedDict):
     min_free_pct: float
 
 
+def _macos_important_available_bytes(target_path: Path) -> int | None:
+    """Return macOS APFS available capacity including purgeable space via CoreFoundation, or None."""
+    try:
+        cf_path = ctypes.util.find_library("CoreFoundation")
+        if not cf_path:
+            return None
+        cf = ctypes.CDLL(cf_path)
+        cf.CFURLCreateFromFileSystemRepresentation.restype = ctypes.c_void_p
+        cf.CFURLCreateFromFileSystemRepresentation.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_bool]
+        cf.CFStringCreateWithCString.restype = ctypes.c_void_p
+        cf.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+        cf.CFURLCopyResourcePropertyForKey.restype = ctypes.c_bool
+        cf.CFURLCopyResourcePropertyForKey.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_void_p),
+        ]
+        cf.CFNumberGetValue.restype = ctypes.c_bool
+        cf.CFNumberGetValue.argtypes = [ctypes.c_void_p, ctypes.c_int32, ctypes.POINTER(ctypes.c_int64)]
+        cf.CFRelease.argtypes = [ctypes.c_void_p]
+
+        raw_path = str(target_path.resolve()).encode("utf-8")
+        url = cf.CFURLCreateFromFileSystemRepresentation(None, raw_path, len(raw_path), True)
+        key = cf.CFStringCreateWithCString(None, b"NSURLVolumeAvailableCapacityForImportantUsageKey", 0x08000100)
+        val = ctypes.c_void_p()
+        err = ctypes.c_void_p()
+        try:
+            if not url or not key:
+                return None
+            if cf.CFURLCopyResourcePropertyForKey(url, key, ctypes.byref(val), ctypes.byref(err)) and val.value:
+                out = ctypes.c_int64()
+                if cf.CFNumberGetValue(val, 4, ctypes.byref(out)) and out.value > 0:
+                    return int(out.value)
+            return None
+        finally:
+            if val.value:
+                cf.CFRelease(val)
+            if err.value:
+                cf.CFRelease(err)
+            if key:
+                cf.CFRelease(key)
+            if url:
+                cf.CFRelease(url)
+    except (OSError, AttributeError, ValueError, TypeError, ctypes.ArgumentError):
+        return None
+
+
+def _available_disk_bytes(target_path: Path = REPO_ROOT) -> tuple[int, int]:
+    """Return `(free_bytes, total_bytes)`, accounting for macOS APFS purgeable capacity."""
+    resolved = target_path if target_path.exists() else REPO_ROOT
+    usage = shutil.disk_usage(resolved)
+    free_bytes = usage.free
+    if sys.platform == "darwin":
+        important_bytes = _macos_important_available_bytes(resolved)
+        if important_bytes is not None and important_bytes > free_bytes:
+            free_bytes = min(important_bytes, usage.total)
+    return free_bytes, usage.total
+
+
 def check_disk_headroom(target_path: Path = REPO_ROOT, min_free_pct: float = 25.0) -> DiskHeadroomResult:
     """Enforce >= `min_free_pct` free disk space before backups, checkpoints, or upgrades."""
-    usage = shutil.disk_usage(target_path if target_path.exists() else REPO_ROOT)
-    free_pct = round((usage.free / usage.total) * 100.0, 2) if usage.total > 0 else 0.0
-    free_gib = round(usage.free / (1024**3), 2)
+    free_bytes, total_bytes = _available_disk_bytes(target_path)
+    free_pct = round((free_bytes / total_bytes) * 100.0, 2) if total_bytes > 0 else 0.0
+    free_gib = round(free_bytes / (1024**3), 2)
     return {
         "ok": free_pct >= min_free_pct,
         "free_pct": free_pct,
