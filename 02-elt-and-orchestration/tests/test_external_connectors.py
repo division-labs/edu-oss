@@ -254,6 +254,17 @@ def test_csv_and_workday_raas_router_dispatch(
         con.close()
 
 
+def test_slate_rest_config_splits_query_params_from_path() -> None:
+    from ingestion.connectors.rest_external import build_slate_rest_config
+
+    cfg = build_slate_rest_config("https://apply.university.edu/manage/query?id=abc123&cmd=service")
+    assert cfg["client"]["base_url"] == "https://apply.university.edu/manage/"
+    ep = cfg["resources"][0]["endpoint"]
+    assert isinstance(ep, dict)
+    assert ep["path"] == "query"
+    assert ep["params"] == {"id": "abc123", "cmd": "service"}
+
+
 def test_sftp_credentials_and_filesystem_mock(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

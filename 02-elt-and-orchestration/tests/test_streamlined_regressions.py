@@ -150,12 +150,15 @@ def test_dlt_sis_bronze_arrow_copy_type_preservation_and_duckdb_load(
         sys.path.insert(0, elt_dir)
     import dlt
     from dlt.destinations.impl.duckdb.configuration import DuckDbCredentials
-    from ingestion.dlt_sis_bronze import _PG_TO_PA, extract_table_arrow
+    from ingestion.dlt_sis_bronze import _PG_TO_PA, SIS_TABLES, extract_table_arrow
+
+    assert "sis_application_events" in SIS_TABLES
 
     csv_payload = (
         b"term_code,ceeb_code,is_active,start_time,gpa,updated_at\n"
         b"20253,003037,t,08:30:00,3.750,2026-01-10 12:00:00+00\n"
-        b"20261,\\N,f,13:45:00,\\N,2026-01-11 12:00:00+00\n"
+        b'20261,"\\N",f,13:45:00,\\N,2026-01-11 12:00:00+00\n'
+        b"20262,\\N,f,14:00:00,\\N,2026-01-12 12:00:00+00\n"
     )
 
     class _FakeCursor:
@@ -187,7 +190,7 @@ def test_dlt_sis_bronze_arrow_copy_type_preservation_and_duckdb_load(
     assert tbl.schema.field("term_code").type == pa.string()
     assert tbl.schema.field("ceeb_code").type == pa.string()
     assert tbl.schema.field("start_time").type == pa.time64("us")
-    assert tbl["ceeb_code"].to_pylist() == ["003037", None]
+    assert tbl["ceeb_code"].to_pylist() == ["003037", "\\N", None]
 
     duck_path = tmp_path / "arrow_test.duckdb"
     pipe = dlt.pipeline(
@@ -209,7 +212,7 @@ def test_dlt_sis_bronze_arrow_copy_type_preservation_and_duckdb_load(
         loads_cnt = con.execute("SELECT COUNT(*) FROM raw_sis._dlt_loads WHERE status = 0").fetchone()[0]
         assert loads_cnt >= 1
         rows = con.execute("SELECT term_code, ceeb_code, is_active FROM raw_sis.sis_test_tbl ORDER BY term_code").fetchall()
-        assert rows == [("20253", "003037", True), ("20261", None, False)]
+        assert rows == [("20253", "003037", True), ("20261", "\\N", False), ("20262", None, False)]
     finally:
         con.close()
 

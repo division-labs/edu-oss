@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import random
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -24,18 +25,29 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
-def run_external_bronze(seed: int = 42) -> None:
+def run_external_bronze(seed: int = 42, duckdb_path: Path | None = None) -> None:
     os.environ.setdefault("EXTRACT__WORKERS", "1")
     os.environ.setdefault("NORMALIZE__WORKERS", "1")
     os.environ.setdefault("LOAD__WORKERS", "1")
     os.environ.setdefault("DATA_WRITER__BUFFER_MAX_ITEMS", "2000")
 
+    for env_key in ("TMPDIR", "DLT_DATA_DIR"):
+        val = os.getenv(env_key, "").strip()
+        if val:
+            Path(val).mkdir(parents=True, exist_ok=True)
+
+    repo_root = Path(__file__).resolve().parents[2]
+    scripts_dir = str(repo_root / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from runtime_env import resolve_duckdb_path
+
     rng = random.Random(seed)
-    duckdb_path = Path(os.getenv("DUCKDB_PATH", "./data/university_lakehouse.duckdb"))
-    duckdb_path.parent.mkdir(parents=True, exist_ok=True)
+    target_duckdb = duckdb_path if duckdb_path is not None else resolve_duckdb_path(repo_root)
+    target_duckdb.parent.mkdir(parents=True, exist_ok=True)
     mem_limit = os.getenv("EDUOSS_DUCKDB_MEM_LIMIT", "1500MB")
 
-    con = duckdb.connect(str(duckdb_path), config={"memory_limit": mem_limit, "threads": 2})
+    con = duckdb.connect(str(target_duckdb), config={"memory_limit": mem_limit, "threads": 2})
     applicants = con.execute(
         """
         SELECT aa.person_id, pi.university_id, aa.admit_term_code, aa.source_system_code,
@@ -192,7 +204,7 @@ def run_external_bronze(seed: int = 42) -> None:
         pipeline_name="external_sources_to_bronze",
         destination=dlt.destinations.duckdb(
             DuckDbCredentials(
-                str(duckdb_path),
+                str(target_duckdb),
                 global_config={"memory_limit": mem_limit, "threads": 2},
             )
         ),
@@ -207,7 +219,7 @@ def run_external_bronze(seed: int = 42) -> None:
         ],
         loader_file_format="parquet",
     )
-    print(f"External Bronze load complete -> {duckdb_path}: {info}")
+    print(f"External Bronze load complete -> {target_duckdb}: {info}")
 
 
 if __name__ == "__main__":

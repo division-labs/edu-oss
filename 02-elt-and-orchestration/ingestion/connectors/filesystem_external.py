@@ -24,7 +24,11 @@ import dlt
 from dlt.common.configuration.specs.sftp_credentials import SFTPCredentials
 from dlt.sources.filesystem import filesystem, read_csv
 
-from ingestion.connectors.router import ConnectorConfig, resolve_dlt_schema_contract
+from ingestion.connectors.router import (
+    ConnectorConfig,
+    make_duckdb_destination,
+    resolve_dlt_schema_contract,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -86,8 +90,7 @@ def _resolve_destination(config: ConnectorConfig) -> Any:
         sslmode = str(kw.get("sslmode", "prefer"))
         return dlt.destinations.postgres(f"postgresql://{user}:{pw}@{host}:{port}/{db}?sslmode={sslmode}")
 
-    config.duckdb_path.parent.mkdir(parents=True, exist_ok=True)
-    return dlt.destinations.duckdb(str(config.duckdb_path))
+    return make_duckdb_destination(config.duckdb_path)
 
 
 def _normalize_row(row: Mapping[str, object], aliases: Mapping[str, str]) -> dict[str, object]:

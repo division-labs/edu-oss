@@ -668,8 +668,9 @@ def _resolve_destination(config: ConnectorConfig) -> Any:
         sslmode = str(kw.get("sslmode", "prefer"))
         return dlt.destinations.postgres(f"postgresql://{user}:{pw}@{host}:{port}/{db}?sslmode={sslmode}")
 
-    config.duckdb_path.parent.mkdir(parents=True, exist_ok=True)
-    return dlt.destinations.duckdb(str(config.duckdb_path))
+    from ingestion.connectors.router import make_duckdb_destination
+
+    return make_duckdb_destination(config.duckdb_path)
 
 
 def exchange_ethos_api_key(base_url: str, api_key: str, timeout: int = 15) -> str:

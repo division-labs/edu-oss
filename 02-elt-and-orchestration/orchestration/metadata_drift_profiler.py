@@ -4,15 +4,20 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import statistics
+import sys
 from pathlib import Path
 from typing import TypedDict
 
 import duckdb
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DUCKDB_PATH = Path(os.getenv("DUCKDB_PATH", str(REPO_ROOT / "data" / "university_lakehouse.duckdb")))
+_SCRIPTS_DIR = str(REPO_ROOT / "scripts")
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+from runtime_env import resolve_duckdb_path
+
+DUCKDB_PATH = resolve_duckdb_path(REPO_ROOT)
 EXPORT_DIR = REPO_ROOT / "data" / "exports"
 
 TIME_COL_CANDIDATES = ("term_code", "cohort_term_code", "reporting_term_code", "academic_year")
@@ -47,11 +52,12 @@ def _modified_z_score(latest: float, history: list[float]) -> float | None:
 
 
 def profile_gold_and_semantic_drift(
-    duckdb_path: Path = DUCKDB_PATH,
+    duckdb_path: Path | None = None,
     z_threshold: float = 3.5,
 ) -> dict[str, object]:
     """Dynamically profile all Gold & Semantic tables for missingness, zero-spikes, and temporal drift."""
-    con = duckdb.connect(str(duckdb_path), read_only=True)
+    target_db = duckdb_path if duckdb_path is not None else resolve_duckdb_path(REPO_ROOT)
+    con = duckdb.connect(str(target_db), read_only=True)
     findings: list[DriftFinding] = []
     tables_profiled = 0
 
