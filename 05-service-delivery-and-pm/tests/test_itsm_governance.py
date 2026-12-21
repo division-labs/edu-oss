@@ -112,7 +112,29 @@ def test_survey_calendar_guard_detects_cooldown_and_break_conflicts(tmp_path: Pa
     assert res_brk["is_approved"] is False
     assert any(c["conflict_type"] == "CAMPUS_BREAK_OVERLAP" for c in res_brk["conflicts"])
 
-    # Clean August window outside active surveys, 30-day cooldowns, and breaks
+    # Overlaps TERM_RELATIVE SRV_FALL_FIRST_YEAR (Fall 2026 CENSUS+14..+32 + 30d cooldown) without DuckDB
+    res_term_srv = check_fn(
+        "FALL_CLIMATE_CHECK",
+        "2026-10-12",
+        "2026-10-20",
+        cooldown_window_days=30,
+        duckdb_path=missing_db,
+    )
+    assert res_term_srv["is_approved"] is False
+    assert any(c["event_id"] == "SRV_FALL_FIRST_YEAR" and c["conflict_type"] == "SURVEY_COOLDOWN_COLLISION" for c in res_term_srv["conflicts"])
+
+    # Overlaps TERM_RELATIVE BRK_SPRING_BREAK (Spring 2026 MIDTERM+5..+11) without DuckDB
+    res_term_brk = check_fn(
+        "SPRING_CHECK",
+        "2026-03-11",
+        "2026-03-13",
+        cooldown_window_days=30,
+        duckdb_path=missing_db,
+    )
+    assert res_term_brk["is_approved"] is False
+    assert any(c["event_id"] == "BRK_SPRING_BREAK" and c["conflict_type"] == "CAMPUS_BREAK_OVERLAP" for c in res_term_brk["conflicts"])
+
+    # Clean July window outside active surveys, 30-day cooldowns, and breaks
     res_ok = check_fn(
         "SUMMER_ORIENTATION",
         "2026-07-10",
