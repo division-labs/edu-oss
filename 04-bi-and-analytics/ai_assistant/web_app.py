@@ -1395,6 +1395,8 @@ class AssistantHandler(BaseHTTPRequestHandler):
             ident = self.headers.get(hdr_name, "").strip().lower()
             if ident and ident in OIDC_IDENTITY_ROLE_MAP:
                 return OIDC_IDENTITY_ROLE_MAP[ident]
+        if self._is_standup_mode():
+            return ""
         hdr_role = self.headers.get("X-Eduoss-Role", "").strip()
         if hdr_role in ALLOWED_ROLES:
             return hdr_role
@@ -1431,6 +1433,13 @@ class AssistantHandler(BaseHTTPRequestHandler):
             )
             return
         role = self._resolve_role()
+        if not role:
+            self._send_bytes(
+                b'{"error":"Missing verified OIDC identity or group assertion."}',
+                "application/json",
+                HTTPStatus.FORBIDDEN,
+            )
+            return
         if clean_path in {"/sso/frappe", "/sso/frappe/"}:
             from urllib.parse import parse_qs, urlparse
 
@@ -1486,7 +1495,13 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 self.send_response(HTTPStatus.FORBIDDEN)
                 self.end_headers()
                 return
-            pw_b64 = base64.b64encode(b"admin").decode()
+            if role != "admin":
+                self.send_response(HTTPStatus.FOUND)
+                self.send_header("Location", "/signin")
+                self.end_headers()
+                return
+            om_pw = get_secret("OM_ADMIN_PASSWORD", "") or get_secret("OPENMETADATA_ADMIN_PASSWORD", "admin")
+            pw_b64 = base64.b64encode(om_pw.encode("utf-8")).decode()
             try:
                 om_res = None
                 for om_email in ("admin@open-metadata.org", "admin@localhost", "admin@eduoss.local"):
@@ -1610,6 +1625,13 @@ class AssistantHandler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0"))
         payload = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
         role = self._resolve_role()
+        if not role:
+            self._send_bytes(
+                b'{"error":"Missing verified OIDC identity or group assertion."}',
+                "application/json",
+                HTTPStatus.FORBIDDEN,
+            )
+            return
         question = str(payload.get("question", "")).strip()
 
         if self.path == "/cookbook-api/create-tab":

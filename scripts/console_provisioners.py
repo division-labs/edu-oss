@@ -34,6 +34,14 @@ LAKEHOUSE_REQUIRED_TABLES: frozenset[tuple[str, str]] = frozenset(
 )
 
 
+def _resolve_secret(key: str, default: str = "") -> str:
+    fp = os.getenv(f"{key}_FILE", "").strip()
+    if fp and Path(fp).is_file():
+        return Path(fp).read_text(encoding="utf-8").strip()
+    val = os.getenv(key, "").strip()
+    return val if val else default
+
+
 def ensure_minio_buckets() -> None:
     """Create all Medallion/ML MinIO buckets and enable versioning on Gold/ML/Backup buckets."""
     from minio import Minio
@@ -44,8 +52,8 @@ def ensure_minio_buckets() -> None:
     secure = os.getenv("MINIO_ENDPOINT", "").startswith("https://")
     client = Minio(
         endpoint or "minio:9000",
-        access_key=os.getenv("MINIO_ROOT_USER", "minioadmin"),
-        secret_key=os.getenv("MINIO_ROOT_PASSWORD", "change_me_local_minio"),
+        access_key=_resolve_secret("MINIO_ROOT_USER", "minioadmin"),
+        secret_key=_resolve_secret("MINIO_ROOT_PASSWORD", "change_me_local_minio"),
         secure=secure,
     )
     for bucket in MINIO_REQUIRED_BUCKETS:
@@ -80,7 +88,7 @@ def check_superset_ready() -> bool:
         "http://superset:8088/api/v1/security/login",
         json={
             "username": os.getenv("SUPERSET_USER", "admin"),
-            "password": os.getenv("SUPERSET_PASSWORD", "admin"),
+            "password": _resolve_secret("SUPERSET_PASSWORD", "admin"),
             "provider": "db",
         },
         timeout=5,
@@ -137,7 +145,7 @@ def check_frappe_seeded() -> bool:
         "http://frappe-frontend:8080/api/method/login",
         data={
             "usr": os.getenv("FRAPPE_USER", "Administrator"),
-            "pwd": os.getenv("FRAPPE_PASSWORD", "admin"),
+            "pwd": _resolve_secret("FRAPPE_PASSWORD", "admin"),
         },
         timeout=5,
     )
@@ -214,9 +222,9 @@ def provision_tabularis_from_env() -> None:
     """Provision both Admin and IR-Analyst Tabularis instances from environment variables."""
     pg_db = os.getenv("SIS_POSTGRES_DB", "sis_oltp")
     pg_user = os.getenv("SIS_POSTGRES_USER", "sis_admin")
-    pg_pw = os.getenv("SIS_POSTGRES_PASSWORD", "change_me_local_oltp")
+    pg_pw = _resolve_secret("SIS_POSTGRES_PASSWORD", "change_me_local_oltp")
     base_url = os.getenv("TABULARIS_PUBLIC_URL", "https://localhost")
-    proxy_secret = os.getenv("TABULARIS_WEB_PROXY_SECRET", "change_me_tabularis_proxy_secret_32chars")
+    proxy_secret = _resolve_secret("TABULARIS_WEB_PROXY_SECRET", "change_me_tabularis_proxy_secret_32chars")
 
     adm_specs: list[dict[str, Any]] = [
         {

@@ -1752,6 +1752,27 @@ def test_demo_stack_and_stop_stack_lifecycle_configs(
     assert env["OAUTH2_PROXY_APPROVAL_PROMPT"] == "auto"
     assert env["OAUTH2_PROXY_SSL_INSECURE_SKIP_VERIFY"] == "true"
 
+    # 1b. build_demo_env preserves --config campus/sandbox/OIDC overrides instead of clobbering them
+    campus_env = demo_mod["build_demo_env"](
+        {},
+        extra_profiles=("admin", "ide"),
+        config_overrides={
+            "EDUOSS_ENV": "sandbox",
+            "SOURCE_MODE": "campus",
+            "SOURCE_ERP": "banner",
+            "INGESTION_TARGET": "postgres_ods",
+            "INGESTION_TIER": "2",
+            "OIDC_ISSUER_URL": "https://login.microsoftonline.com/tenant/v2.0",
+        },
+    )
+    assert campus_env["EDUOSS_ENV"] == "sandbox"
+    assert campus_env["SOURCE_MODE"] == "campus"
+    assert campus_env["SOURCE_ERP"] == "banner"
+    assert campus_env["INGESTION_TARGET"] == "postgres_ods"
+    assert campus_env["INGESTION_TIER"] == "2"
+    assert campus_env["OIDC_ISSUER_URL"] == "https://login.microsoftonline.com/tenant/v2.0"
+    assert campus_env["OAUTH2_PROXY_SKIP_OIDC_DISCOVERY"] == "false"
+
     # 2. demo_up dry-run defaults to pull-first (--no-build) and supports explicit --build override
     (tmp_path / ".env").write_text("EDUOSS_DOMAIN=demo.campus.edu\n", encoding="utf-8")
     plan = demo_mod["demo_up"](repo_root=tmp_path, scale="ci", open_browser=False, dry_run=True)
@@ -2454,6 +2475,38 @@ def test_m051_01_oidc_mfa_session_revocation_and_break_glass(
     _StandupSsoReq("/sso/frappe").do_GET()
     _StandupSsoReq("/sso/openmetadata").do_GET()
     assert captured_sso == [404, 404]
+
+    # Standup refuses X-Eduoss-Role header & DEFAULT_ROLE fallback when OIDC headers are absent
+    spoof_req = _StandupSsoReq("/api/history")
+    spoof_req.headers = _http_headers(
+        {"X-Eduoss-Role": "admin", "Authorization": f"Bearer {hdr_b64}.{pay_b64}.sig"}
+    )
+    assert spoof_req._resolve_role() == ""
+    spoof_req.do_GET()
+    assert captured_sso[-1] == 403
+
+    # Demo /sso/openmetadata refuses admin token minting for non-admin roles
+    monkeypatch.setenv("EDUOSS_ENV", "demo")
+    monkeypatch.setenv("EDUOSS_SECURITY_PROFILE", "demo")
+    monkeypatch.setenv("EDUOSS_REQUIRE_MFA", "false")
+    om_non_admin_headers: list[tuple[str, str]] = []
+
+    class _DemoOmReq(web_app.AssistantHandler):
+        def __init__(self) -> None:
+            self.path = "/sso/openmetadata"
+            self.headers = _http_headers({"X-Auth-Request-Email": "provost_user@eduoss.local"})
+
+        def send_response(self, _code: int, _msg: str | None = None) -> None:
+            return
+
+        def send_header(self, k: str, v: str) -> None:
+            om_non_admin_headers.append((k, v))
+
+        def end_headers(self) -> None:
+            return
+
+    _DemoOmReq().do_GET()
+    assert dict(om_non_admin_headers).get("Location") == "/signin"
 
     # 4. validate_env.py & provision_schema.py enforce cookie-secret byte length and standup constraints
     val_mod = runpy.run_path(str(REPO_ROOT / "scripts/validate_env.py"))

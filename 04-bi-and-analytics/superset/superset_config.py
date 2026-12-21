@@ -51,8 +51,12 @@ if os.getenv("SUPERSET_STATIC_ASSETS_PREFIX", "").strip():
 EDUOSS_ENV = os.getenv("EDUOSS_ENV", "dev").strip().lower()
 EDUOSS_SECURITY_PROFILE = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if EDUOSS_ENV == "production" else "demo").strip().lower()
 OIDC_ISSUER_URL = os.getenv("OIDC_ISSUER_URL", "").rstrip("/")
-OIDC_CLIENT_ID = os.getenv("OIDC_CLIENT_ID", "eduoss-superset")
-OIDC_CLIENT_SECRET = _resolve_secret("OIDC_CLIENT_SECRET", "")
+OIDC_CLIENT_ID = (
+    os.getenv("SUPERSET_OIDC_CLIENT_ID", "").strip()
+    or os.getenv("OIDC_CLIENT_ID", "eduoss-superset").strip()
+    or "eduoss-superset"
+)
+OIDC_CLIENT_SECRET = _resolve_secret("SUPERSET_OIDC_CLIENT_SECRET", "") or _resolve_secret("OIDC_CLIENT_SECRET", "")
 OIDC_GROUP_CLAIM = os.getenv("OIDC_GROUP_CLAIM", "groups").strip() or "groups"
 
 

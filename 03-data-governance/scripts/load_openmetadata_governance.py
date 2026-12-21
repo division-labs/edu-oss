@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,6 +27,11 @@ _OM_SESSION.mount("http://", _OM_ADAPTER)
 _OM_SESSION.mount("https://", _OM_ADAPTER)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+_SCRIPTS_DIR = str(REPO_ROOT / "scripts")
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+from runtime_secrets import get_pg_connect_kwargs, get_secret
+
 OM_BASE = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").rstrip("/") + "/api/v1"
 SUPERSET_PUBLIC_URL = os.getenv("SUPERSET_PUBLIC_URL", os.getenv("SUPERSET_URL", "http://127.0.0.1:8088")).rstrip("/")
 COOKBOOK_PUBLIC_URL = os.getenv("COOKBOOK_PUBLIC_URL", "http://127.0.0.1:3080").rstrip("/")
@@ -196,7 +202,8 @@ def om_login() -> dict[str, str]:
         raise RuntimeError(
             "OM_AUTH_PROVIDER != 'basic' requires OM_BOT_JWT_TOKEN (or OM_BOT_JWT_TOKEN_FILE) for automated sync."
         )
-    pw_b64 = base64.b64encode(os.getenv("OM_ADMIN_PASSWORD", "admin").encode("utf-8")).decode()
+    om_pw = get_secret("OM_ADMIN_PASSWORD", "") or get_secret("OPENMETADATA_ADMIN_PASSWORD", "admin")
+    pw_b64 = base64.b64encode(om_pw.encode("utf-8")).decode()
     explicit_email = os.getenv("OM_ADMIN_EMAIL", "").strip()
     principal_domain = os.getenv("OM_PRINCIPAL_DOMAIN", "").strip()
     candidates = [
@@ -663,13 +670,7 @@ def load_postgres_and_dbt(
         },
     )
 
-    pg = psycopg2.connect(
-        host=os.getenv("SIS_POSTGRES_HOST", "localhost"),
-        port=int(os.getenv("SIS_POSTGRES_PORT", "5432")),
-        dbname=os.getenv("SIS_POSTGRES_DB", "sis_oltp"),
-        user=os.getenv("SIS_POSTGRES_USER", "sis_admin"),
-        password=os.getenv("SIS_POSTGRES_PASSWORD", "change_me_local_oltp"),
-    )
+    pg = psycopg2.connect(**get_pg_connect_kwargs())
     pg_fqns: dict[str, str] = {}
     with pg.cursor() as cur:
         cur.execute(
@@ -1246,7 +1247,7 @@ def load_superset_dashboards(
             f"{sup_base}/api/v1/security/login",
             json={
                 "username": os.getenv("SUPERSET_USER", "admin"),
-                "password": os.getenv("SUPERSET_PASSWORD", "admin"),
+                "password": get_secret("SUPERSET_PASSWORD", "admin"),
                 "provider": "db",
                 "refresh": True,
             },
@@ -1983,8 +1984,10 @@ def load_ml_models(
 
 
 def is_production_env() -> bool:
-    """Return True when EDUOSS_ENV=production (skips local demo user personas)."""
-    return os.getenv("EDUOSS_ENV", "dev").strip().lower() == "production"
+    """Return True when EDUOSS_ENV=production or EDUOSS_SECURITY_PROFILE=standup."""
+    env_mode = os.getenv("EDUOSS_ENV", "dev").strip().lower()
+    sec_profile = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if env_mode == "production" else "demo").strip().lower()
+    return env_mode == "production" or sec_profile == "standup"
 
 
 def load_persona_users(headers: dict[str, str], owners: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:
@@ -2154,13 +2157,7 @@ def sync_profiles_sample_data_and_usage(
     today_str = datetime.now(UTC).strftime("%Y-%m-%d")
     duck = duckdb.connect(str(DUCKDB_PATH), read_only=True)
     bi_duck = duckdb.connect(str(BI_DUCKDB_PATH), read_only=True) if BI_DUCKDB_PATH.exists() else None
-    pg = psycopg2.connect(
-        host=os.getenv("SIS_POSTGRES_HOST", "localhost"),
-        port=int(os.getenv("SIS_POSTGRES_PORT", "5432")),
-        dbname=os.getenv("SIS_POSTGRES_DB", "sis_oltp"),
-        user=os.getenv("SIS_POSTGRES_USER", "sis_admin"),
-        password=os.getenv("SIS_POSTGRES_PASSWORD", "change_me_local_oltp"),
-    )
+    pg = psycopg2.connect(**get_pg_connect_kwargs())
 
     profiled = 0
     sampled = 0
