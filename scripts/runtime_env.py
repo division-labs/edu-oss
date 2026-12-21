@@ -11,6 +11,28 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from scripts.console_ui import StepProgress
 
+ALL_PROD_PROFILES: tuple[str, ...] = (
+    "demo-auth",
+    "idp-mfa",
+    "mail-demo",
+    "admin",
+    "ide",
+    "ml",
+    "gpu",
+    "decider",
+)
+
+
+def resolve_duckdb_path(
+    repo_root: Path,
+    default_rel: str = "data/university_lakehouse.duckdb",
+    env_var: str = "DUCKDB_PATH",
+) -> Path:
+    """Resolve DUCKDB_PATH relative to `repo_root` when not already absolute."""
+    raw = os.getenv(env_var, "").strip() or default_rel
+    p = Path(raw)
+    return p if p.is_absolute() else (repo_root / p).resolve()
+
 
 def parse_env_file(env_path: Path) -> dict[str, str]:
     """Parse a `.env` file using pure stdlib without requiring `python-dotenv`."""

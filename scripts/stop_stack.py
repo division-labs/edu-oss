@@ -13,8 +13,13 @@ import time
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.runtime_env import ALL_PROD_PROFILES
+
 PID_FILES = (REPO_ROOT / "logs" / "dagster.pid", REPO_ROOT / "logs" / "eduai.pid")
-PROD_PROFILES = ("demo-auth", "admin", "ide", "gpu", "decider")
+PROD_PROFILES = ALL_PROD_PROFILES
 COMPOSE_STACKS: tuple[tuple[str, tuple[str, ...], str | None], ...] = (
     ("deploy/docker-compose.prod.yml", PROD_PROFILES, None),
     ("deploy/docker-compose.prod.yml", PROD_PROFILES, "eduoss_demo"),

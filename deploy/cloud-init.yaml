@@ -104,6 +104,9 @@ write_files:
         TLS_MODE="internal"
         SITE_ADDR="${EDUOSS_DOMAIN}"
       fi
+      if [[ "$EDUOSS_GPU_MODE" != "true" ]]; then
+        ufw allow from 172.16.0.0/12 to any port 11434 proto tcp comment "Docker containers -> host Ollama"
+      fi
       ufw --force enable
 
       # 2. Clone or fast-forward repository
@@ -174,6 +177,18 @@ write_files:
       MINIO_BUCKET_SILVER=lakehouse-silver
       MINIO_BUCKET_GOLD=lakehouse-gold
       MINIO_BUCKET_BACKUP=lakehouse-backups
+      MINIO_BUCKET_ML_FEATURES=lakehouse-ml-features
+      MINIO_BUCKET_ML_MODELS=lakehouse-ml-models
+      MINIO_BRONZE_WRITER_ACCESS_KEY=eduoss-bronze-writer
+      MINIO_BRONZE_WRITER_SECRET_KEY=$(rand_hex)
+      MINIO_GOLD_READER_ACCESS_KEY=eduoss-gold-reader
+      MINIO_GOLD_READER_SECRET_KEY=$(rand_hex)
+      MINIO_GOLD_WRITER_ACCESS_KEY=eduoss-gold-writer
+      MINIO_GOLD_WRITER_SECRET_KEY=$(rand_hex)
+      MINIO_BACKUP_WRITER_ACCESS_KEY=eduoss-backup-writer
+      MINIO_BACKUP_WRITER_SECRET_KEY=$(rand_hex)
+      MINIO_ML_PIPELINE_ACCESS_KEY=eduoss-ml-pipeline
+      MINIO_ML_PIPELINE_SECRET_KEY=$(rand_hex)
 
       BACKUP_CRON_EXPRESSION="0 2 * * *"
       BACKUP_RETENTION_DAYS=14
@@ -207,12 +222,19 @@ write_files:
         touch "$EDUOSS_DIR/.env.vm.initialized"
       fi
 
-      # 5. Install host Ollama on CPU VMs & pull lightweight model unless GPU container is used
+      # 5. Install host Ollama on CPU VMs & bind 0.0.0.0:11434 for Docker Caddy ingress
       if [[ "$EDUOSS_GPU_MODE" != "true" ]]; then
         if ! command -v ollama >/dev/null 2>&1; then
           curl -fsSL https://ollama.com/install.sh | sh
         fi
+        mkdir -p /etc/systemd/system/ollama.service.d
+        cat > /etc/systemd/system/ollama.service.d/override.conf <<'OLLAMA_EOF'
+      [Service]
+      Environment="OLLAMA_HOST=0.0.0.0:11434"
+      OLLAMA_EOF
+        systemctl daemon-reload || true
         systemctl enable --now ollama || true
+        systemctl restart ollama || true
         ollama pull "$EDUOSS_CPU_OLLAMA_MODEL" || true
       fi
 
@@ -239,7 +261,7 @@ write_files:
       fi
 
       # 8. Final operator preflight verification
-      make doctor -- --json > "$EDUOSS_DIR/data/exports/vm_doctor_report.json" 2>/dev/null || make doctor
+      .venv/bin/python scripts/doctor.py --json > "$EDUOSS_DIR/data/exports/vm_doctor_report.json" 2>/dev/null || make doctor
 
 runcmd:
   - ["/opt/eduoss/bin/bootstrap-vm.sh"]
