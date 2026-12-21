@@ -467,7 +467,9 @@
 			}
 			@eduoss_ide_allowed expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)")`
 			handle @eduoss_ide_allowed {
-				reverse_proxy vscodium:8080
+				reverse_proxy vscodium:8080 {
+					header_down Cache-Control "no-cache"
+				}
 			}
 			respond "Forbidden: Admin or IR Analyst role required" 403
 		}

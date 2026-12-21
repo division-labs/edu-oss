@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import json
-import shutil
-import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,9 +16,12 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 ELT_ROOT = REPO_ROOT / "02-elt-and-orchestration"
 DBT_DIR = ELT_ROOT / "university_analytics"
 FIXTURE_FILE = Path(__file__).resolve().parent / "fixtures" / "ethos_eedm_bundle.json"
-if str(ELT_ROOT) not in sys.path:
-    sys.path.insert(0, str(ELT_ROOT))
+TESTS_DIR = Path(__file__).resolve().parent
+for _p in (str(ELT_ROOT), str(TESTS_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
+from dbt_test_utils import run_dbt
 from ingestion.connectors import (
     ETHOS_RESOURCE_SPECS,
     ConnectorConfig,
@@ -143,19 +144,15 @@ def test_ethos_connector_banner_colleague_parity_and_dbt_staging(
 """,
         encoding="utf-8",
     )
-    dbt_bin = shutil.which("dbt", path=str(Path(sys.executable).parent)) or "dbt"
     vars_json = json.dumps({"source_mode": "campus", "source_erp": "ethos", "ingestion_tier": 3})
-    seed_proc = subprocess.run(
-        [dbt_bin, "seed", "--profiles-dir", str(profiles_dir), "--select", "seed_charge_codes", "seed_term_calendar_overrides", "--vars", vars_json],
-        cwd=str(DBT_DIR),
-        capture_output=True,
-        text=True,
-        check=False,
+    ok_seed, seed_out = run_dbt(
+        ["seed", "--profiles-dir", str(profiles_dir), "--select", "seed_charge_codes", "seed_term_calendar_overrides", "--vars", vars_json],
+        dbt_dir=DBT_DIR,
+        work_dir=tmp_path,
     )
-    assert seed_proc.returncode == 0, f"dbt seed failed:\n{seed_proc.stdout}\n{seed_proc.stderr}"
-    proc = subprocess.run(
+    assert ok_seed, f"dbt seed failed:\n{seed_out}"
+    ok_run, run_out = run_dbt(
         [
-            dbt_bin,
             "run",
             "--profiles-dir",
             str(profiles_dir),
@@ -170,12 +167,10 @@ def test_ethos_connector_banner_colleague_parity_and_dbt_staging(
             "--vars",
             vars_json,
         ],
-        cwd=str(DBT_DIR),
-        capture_output=True,
-        text=True,
-        check=False,
+        dbt_dir=DBT_DIR,
+        work_dir=tmp_path,
     )
-    assert proc.returncode == 0, f"dbt run failed:\n{proc.stdout}\n{proc.stderr}"
+    assert ok_run, f"dbt run failed:\n{run_out}"
 
     con = duckdb.connect(str(duckdb_file), read_only=True)
     try:

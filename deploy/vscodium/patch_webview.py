@@ -41,18 +41,19 @@ class _InlineScriptExtractor(HTMLParser):
                 self.first_script = "".join(self._buf)
 
 
-def main() -> None:
-    prod_path = pathlib.Path("/opt/vscodium/product.json")
+def main(vscodium_root: pathlib.Path | None = None) -> None:
+    root = vscodium_root if vscodium_root is not None else pathlib.Path("/opt/vscodium")
+    prod_path = root / "product.json"
     prod_data = json.loads(prod_path.read_text(encoding="utf-8"))
     prod_data["webviewContentExternalBaseUrlTemplate"] = NEW_TPL
     prod_path.write_text(json.dumps(prod_data, indent=2) + "\n", encoding="utf-8")
 
-    for js_file in pathlib.Path("/opt/vscodium/out").rglob("*.js"):
+    for js_file in (root / "out").rglob("*.js"):
         txt = js_file.read_text(encoding="utf-8", errors="ignore")
         if OLD_TPL in txt:
             js_file.write_text(txt.replace(OLD_TPL, NEW_TPL), encoding="utf-8")
 
-    sm_path = pathlib.Path("/opt/vscodium/out/server-main.js")
+    sm_path = root / "out/server-main.js"
     sm_txt = sm_path.read_text(encoding="utf-8", errors="ignore")
     old_sm = 'if(i==="/vscode-remote-resource"){let s=o.searchParams.getAll("path");if(s.length!==1)return ar(e,n,400,"Bad request.");let a=s[0],l;'
     new_sm = (
@@ -63,7 +64,7 @@ def main() -> None:
     assert old_sm in sm_txt, "Expected server-main.js vscode-remote-resource handler not found"
     sm_path.write_text(sm_txt.replace(old_sm, new_sm), encoding="utf-8")
 
-    wb_path = pathlib.Path("/opt/vscodium/out/vs/code/browser/workbench/workbench.js")
+    wb_path = root / "out/vs/code/browser/workbench/workbench.js"
     wb_txt = wb_path.read_text(encoding="utf-8", errors="ignore")
     old_orig = '_webviewContentOrigin(e){let t=A.parse(this.webviewContentEndpoint(e));return t.scheme+"://"+t.authority.toLowerCase()}'
     new_orig = (
@@ -80,13 +81,18 @@ def main() -> None:
     assert old_orig in wb_txt and old_imp in wb_txt, "Expected workbench.js symbols not found"
     wb_path.write_text(wb_txt.replace(old_orig, new_orig).replace(old_imp, new_imp), encoding="utf-8")
 
-    idx_path = pathlib.Path("/opt/vscodium/out/vs/workbench/contrib/webview/browser/pre/index.html")
+    idx_path = root / "out/vs/workbench/contrib/webview/browser/pre/index.html"
     s = idx_path.read_text(encoding="utf-8")
     old_sw = "const disableServiceWorker = searchParams.has('disableServiceWorker');"
     new_sw = (
         "const disableServiceWorker = searchParams.has('disableServiceWorker') "
-        "|| Boolean(searchParams.get('parentOrigin') && location.hostname === new URL(searchParams.get('parentOrigin')).hostname);"
+        "|| Boolean(searchParams.get('parentOrigin') && location.hostname === new URL(searchParams.get('parentOrigin')).hostname);\n"
+        "\t\tif (disableServiceWorker && navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {\n"
+        "\t\t\tnavigator.serviceWorker.getRegistrations().then(regs => regs.forEach(r => r.unregister())).catch(() => {});\n"
+        "\t\t}"
     )
+    old_csp = "style-src 'unsafe-inline';"
+    new_csp = "style-src 'unsafe-inline' 'self';"
     old_text = "const text = data.contents;"
     new_text = (
         'const text = disableServiceWorker ? data.contents.replace('
@@ -99,8 +105,8 @@ def main() -> None:
         "if (hostname === parentOriginHash || hostname.startsWith(parentOriginHash + '.') "
         "|| (parentOrigin && hostname === new URL(parentOrigin).hostname)) {"
     )
-    assert old_sw in s and old_text in s and old_host in s, "Expected pre/index.html symbols not found"
-    s = s.replace(old_sw, new_sw).replace(old_text, new_text).replace(old_host, new_host)
+    assert old_sw in s and old_text in s and old_host in s and old_csp in s, "Expected pre/index.html symbols not found"
+    s = s.replace(old_sw, new_sw).replace(old_text, new_text).replace(old_host, new_host).replace(old_csp, new_csp)
 
     extractor = _InlineScriptExtractor()
     extractor.feed(s)

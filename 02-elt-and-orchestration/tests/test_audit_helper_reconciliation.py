@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
-import os
-import subprocess
+import sys
 from pathlib import Path
 
 import duckdb
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DBT_DIR = REPO_ROOT / "02-elt-and-orchestration" / "university_analytics"
-DBT_BIN = Path(os.sys.executable).with_name("dbt")
+ELT_ROOT = REPO_ROOT / "02-elt-and-orchestration"
+DBT_DIR = ELT_ROOT / "university_analytics"
+TESTS_DIR = Path(__file__).resolve().parent
+if str(TESTS_DIR) not in sys.path:
+    sys.path.insert(0, str(TESTS_DIR))
+
+from dbt_test_utils import run_dbt
 
 
 def test_audit_helper_package_and_analyses_present() -> None:
@@ -67,61 +71,52 @@ def test_compare_census_totals_detects_zero_and_nonzero_variance(tmp_path: Path)
     )
     con.close()
 
-    env = {**os.environ, "DUCKDB_PATH": str(db_path)}
-    # Verify dbt_packages/audit_helper is available
+    env = {"DUCKDB_PATH": str(db_path)}
     if not (DBT_DIR / "dbt_packages" / "audit_helper").exists():
-        subprocess.run([str(DBT_BIN), "deps"], cwd=DBT_DIR, env=env, check=True)
+        ok_deps, deps_out = run_dbt(["deps"], dbt_dir=DBT_DIR, work_dir=tmp_path, env_vars=env)
+        assert ok_deps, deps_out
 
     # 1. Exact match passes with zero variance
-    ok_res = subprocess.run(
+    ok_pass, ok_out = run_dbt(
         [
-            str(DBT_BIN),
             "run-operation",
             "compare_census_totals",
             "--args",
             '{"legacy_relation": "legacy_ods.mart_census_ok", "fail_on_variance": true}',
         ],
-        cwd=DBT_DIR,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
+        dbt_dir=DBT_DIR,
+        work_dir=tmp_path,
+        env_vars=env,
     )
-    assert ok_res.returncode == 0, ok_res.stdout + ok_res.stderr
-    assert "PASS: Zero row or column variance" in ok_res.stdout
+    assert ok_pass, ok_out
+    assert "PASS: Zero row or column variance" in ok_out
 
     # 2. Variance detected cleanly in report mode & fails hard when fail_on_variance=true
-    warn_res = subprocess.run(
+    warn_pass, warn_out = run_dbt(
         [
-            str(DBT_BIN),
             "run-operation",
             "compare_census_totals",
             "--args",
             '{"legacy_relation": "legacy_ods.mart_census_drift", "fail_on_variance": false}',
         ],
-        cwd=DBT_DIR,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
+        dbt_dir=DBT_DIR,
+        work_dir=tmp_path,
+        env_vars=env,
     )
-    assert warn_res.returncode == 0, warn_res.stdout + warn_res.stderr
-    assert "VARIANCE DETECTED" in warn_res.stdout
-    assert "col=UNDUPLICATED_HEADCOUNT" in warn_res.stdout and "conflicting=1" in warn_res.stdout
+    assert warn_pass, warn_out
+    assert "VARIANCE DETECTED" in warn_out
+    assert "col=UNDUPLICATED_HEADCOUNT" in warn_out and "conflicting=1" in warn_out
 
-    fail_res = subprocess.run(
+    fail_pass, fail_out = run_dbt(
         [
-            str(DBT_BIN),
             "run-operation",
             "compare_census_totals",
             "--args",
             '{"legacy_relation": "legacy_ods.mart_census_drift", "fail_on_variance": true}',
         ],
-        cwd=DBT_DIR,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
+        dbt_dir=DBT_DIR,
+        work_dir=tmp_path,
+        env_vars=env,
     )
-    assert fail_res.returncode != 0
-    assert "Shadow reconciliation failed" in (fail_res.stdout + fail_res.stderr)
+    assert not fail_pass
+    assert "Shadow reconciliation failed" in fail_out

@@ -1,0 +1,304 @@
+"""Typed in-container health probes and console provisioning helpers (executed via stdin or direct import)."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import os
+import sys
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+MINIO_REQUIRED_BUCKETS: tuple[str, ...] = (
+    "lakehouse-bronze",
+    "lakehouse-silver",
+    "lakehouse-gold",
+    "lakehouse-backups",
+    "lakehouse-ml-features",
+    "lakehouse-ml-models",
+)
+MINIO_VERSIONED_BUCKETS: tuple[str, ...] = (
+    "lakehouse-gold",
+    "lakehouse-backups",
+    "lakehouse-ml-features",
+    "lakehouse-ml-models",
+)
+LAKEHOUSE_REQUIRED_TABLES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("raw_sis", "sis_financial_aid_events"),
+        ("raw_external", "nsc_student_tracker"),
+        ("main_gold", "mart_cds_enrollment_admissions"),
+        ("main_semantic", "sem_enrollment_kpis"),
+    }
+)
+
+
+def ensure_minio_buckets() -> None:
+    """Create all Medallion/ML MinIO buckets and enable versioning on Gold/ML/Backup buckets."""
+    from minio import Minio
+    from minio.commonconfig import ENABLED
+    from minio.versioningconfig import VersioningConfig
+
+    endpoint = os.getenv("MINIO_ENDPOINT", "http://minio:9000").replace("https://", "").replace("http://", "").rstrip("/")
+    secure = os.getenv("MINIO_ENDPOINT", "").startswith("https://")
+    client = Minio(
+        endpoint or "minio:9000",
+        access_key=os.getenv("MINIO_ROOT_USER", "minioadmin"),
+        secret_key=os.getenv("MINIO_ROOT_PASSWORD", "change_me_local_minio"),
+        secure=secure,
+    )
+    for bucket in MINIO_REQUIRED_BUCKETS:
+        if not client.bucket_exists(bucket):
+            client.make_bucket(bucket)
+    for bucket in MINIO_VERSIONED_BUCKETS:
+        client.set_bucket_versioning(bucket, VersioningConfig(ENABLED))
+
+
+def check_lakehouse_complete(duckdb_path: str = "/app/data/university_lakehouse.duckdb") -> bool:
+    """Return True when the lakehouse DuckDB file contains all expected Bronze/Gold/Semantic tables."""
+    import duckdb
+
+    if not Path(duckdb_path).is_file():
+        return False
+    con = duckdb.connect(duckdb_path, read_only=True)
+    try:
+        have = {
+            (str(row[0]), str(row[1]))
+            for row in con.execute("SELECT table_schema, table_name FROM information_schema.tables").fetchall()
+        }
+        return LAKEHOUSE_REQUIRED_TABLES <= have
+    finally:
+        con.close()
+
+
+def check_superset_ready() -> bool:
+    """Return True when Superset login succeeds and the certified dashboard exists."""
+    import requests
+
+    resp = requests.post(
+        "http://superset:8088/api/v1/security/login",
+        json={
+            "username": os.getenv("SUPERSET_USER", "admin"),
+            "password": os.getenv("SUPERSET_PASSWORD", "admin"),
+            "provider": "db",
+        },
+        timeout=5,
+    )
+    if not resp.ok:
+        return False
+    tok = resp.json().get("access_token", "")
+    if not tok:
+        return False
+    dash = requests.get(
+        "http://superset:8088/api/v1/dashboard/eduoss-executive-command-center",
+        headers={"Authorization": f"Bearer {tok}"},
+        timeout=5,
+    )
+    return bool(dash.ok)
+
+
+def check_openmetadata_ready() -> bool:
+    """Return True when OpenMetadata has >= 50 cataloged tables and >= 50 indexed search hits."""
+    import requests
+
+    pw = base64.b64encode(b"admin").decode("ascii")
+    tok = ""
+    for email in ("admin@open-metadata.org", "admin@localhost", "admin@eduoss.local"):
+        res = requests.post(
+            "http://openmetadata-server:8585/api/v1/users/login",
+            json={"email": email, "password": pw},
+            timeout=5,
+        )
+        if res.ok:
+            tok = str(res.json().get("accessToken") or "")
+            if tok:
+                break
+    if not tok:
+        return False
+    hdrs = {"Authorization": f"Bearer {tok}"}
+    tot = requests.get("http://openmetadata-server:8585/api/v1/tables?limit=1", headers=hdrs, timeout=5).json()["paging"]["total"]
+    if int(tot) < 50:
+        return False
+    hits = requests.get(
+        "http://openmetadata-server:8585/api/v1/search/query?q=*&index=table_search_index&from=0&size=1",
+        headers=hdrs,
+        timeout=5,
+    ).json()["hits"]["total"]["value"]
+    return int(hits) >= 50
+
+
+def check_frappe_seeded() -> bool:
+    """Return True when Frappe Helpdesk has the core IR analytics team seeded."""
+    import requests
+
+    sess = requests.Session()
+    login = sess.post(
+        "http://frappe-frontend:8080/api/method/login",
+        data={
+            "usr": os.getenv("FRAPPE_USER", "Administrator"),
+            "pwd": os.getenv("FRAPPE_PASSWORD", "admin"),
+        },
+        timeout=5,
+    )
+    if not login.ok:
+        return False
+    team = sess.get("http://frappe-frontend:8080/api/resource/HD Team/ir-core-analytics", timeout=5)
+    return bool(team.ok)
+
+
+def sync_tabularis_instance(
+    base: str,
+    user_email: str,
+    specs: list[dict[str, Any]],
+    *,
+    base_url: str,
+    proxy_secret: str,
+    session_factory: Any | None = None,
+) -> None:
+    """Sync managed Tabularis DB connections and enforce default light theme on an instance."""
+    import requests
+
+    host_hdr = urlparse(base_url).netloc or "localhost"
+    sess = session_factory() if session_factory is not None else requests.Session()
+    sess.headers.update(
+        {
+            "Host": host_hdr,
+            "Origin": base_url,
+            "Referer": f"{base_url}/dba/",
+            "X-Forwarded-Proto": "https",
+            "X-Tabularis-User": user_email,
+            "X-Tabularis-Proxy-Secret": proxy_secret,
+            "X-Forwarded-For": "172.18.0.1",
+        }
+    )
+    sess_resp = sess.get(f"{base}/api/v1/session", timeout=10)
+    sess_resp.raise_for_status()
+    csrf = str(sess_resp.json().get("csrfToken") or "")
+    cookie_hdr = "; ".join(f"{c.name}={c.value}" for c in sess.cookies)
+    rpc: dict[str, str] = {"x-tabularis-csrf": csrf}
+    if cookie_hdr:
+        rpc["Cookie"] = cookie_hdr
+
+    existing = sess.post(f"{base}/api/v1/rpc/get_connections_with_groups", headers=rpc, timeout=10)
+    existing.raise_for_status()
+    allowed_names = {str(spec["name"]) for spec in specs}
+    seen: set[str] = set()
+    for conn in existing.json().get("data", {}).get("connections", []):
+        if not isinstance(conn, dict):
+            continue
+        cname = str(conn.get("name") or "")
+        cid = str(conn.get("id") or "")
+        if cname not in allowed_names or cname in seen or cid.startswith("provisioned-"):
+            sess.post(f"{base}/api/v1/rpc/delete_connection", headers=rpc, json={"id": cid}, timeout=10)
+        else:
+            seen.add(cname)
+
+    for spec in specs:
+        if str(spec["name"]) not in seen:
+            sess.post(f"{base}/api/v1/rpc/save_connection", headers=rpc, json=spec, timeout=10).raise_for_status()
+
+    cfg_resp = sess.post(f"{base}/api/v1/rpc/get_config", headers=rpc, json={}, timeout=10)
+    if cfg_resp.ok:
+        cfg_data = cfg_resp.json().get("data") or {}
+        if not cfg_data.get("theme") or cfg_data.get("followSystemTheme") is not False:
+            sess.post(
+                f"{base}/api/v1/rpc/save_config",
+                headers=rpc,
+                json={"config": {"theme": "tabularis-light", "followSystemTheme": False}},
+                timeout=10,
+            )
+
+
+def provision_tabularis_from_env() -> None:
+    """Provision both Admin and IR-Analyst Tabularis instances from environment variables."""
+    pg_db = os.getenv("SIS_POSTGRES_DB", "sis_oltp")
+    pg_user = os.getenv("SIS_POSTGRES_USER", "sis_admin")
+    pg_pw = os.getenv("SIS_POSTGRES_PASSWORD", "change_me_local_oltp")
+    base_url = os.getenv("TABULARIS_PUBLIC_URL", "https://localhost")
+    proxy_secret = os.getenv("TABULARIS_WEB_PROXY_SECRET", "change_me_tabularis_proxy_secret_32chars")
+
+    adm_specs: list[dict[str, Any]] = [
+        {
+            "name": "EduOSS OLTP — DBA Admin (Postgres Direct)",
+            "params": {
+                "driver": "postgresql",
+                "host": "sis-postgres",
+                "port": 5432,
+                "database": pg_db,
+                "username": pg_user,
+                "password": pg_pw,
+                "read_only": False,
+            },
+        },
+        {
+            "name": "EduOSS OLTP — IR Analyst (PgBouncer)",
+            "params": {
+                "driver": "postgresql",
+                "host": "sis-pgbouncer",
+                "port": 5432,
+                "database": pg_db,
+                "username": "ir_analyst_user",
+                "password": "test_analyst_pw",
+                "read_only": True,
+            },
+        },
+        {
+            "name": "EduOSS Gold/Semantic BI (DuckDB)",
+            "params": {
+                "driver": "duckdb",
+                "database": "/data/db/university_lakehouse_bi.duckdb",
+                "read_only": False,
+            },
+        },
+    ]
+    analyst_specs = adm_specs[1:]
+    sync_tabularis_instance(
+        "http://tabularis:8080",
+        "admin@eduoss.local",
+        adm_specs,
+        base_url=base_url,
+        proxy_secret=proxy_secret,
+    )
+    sync_tabularis_instance(
+        "http://tabularis-analyst:8080",
+        "ir_analyst@eduoss.local",
+        analyst_specs,
+        base_url=base_url,
+        proxy_secret=proxy_secret,
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Run typed EduOSS container provisioning probes.")
+    parser.add_argument(
+        "command",
+        choices=(
+            "ensure-minio",
+            "check-lakehouse",
+            "check-superset",
+            "check-openmetadata",
+            "check-frappe",
+            "provision-tabularis",
+        ),
+    )
+    args = parser.parse_args(argv)
+    if args.command == "ensure-minio":
+        ensure_minio_buckets()
+        return 0
+    if args.command == "check-lakehouse":
+        return 0 if check_lakehouse_complete() else 1
+    if args.command == "check-superset":
+        return 0 if check_superset_ready() else 1
+    if args.command == "check-openmetadata":
+        return 0 if check_openmetadata_ready() else 1
+    if args.command == "check-frappe":
+        return 0 if check_frappe_seeded() else 1
+    if args.command == "provision-tabularis":
+        provision_tabularis_from_env()
+        return 0
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

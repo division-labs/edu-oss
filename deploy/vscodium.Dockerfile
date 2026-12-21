@@ -76,6 +76,7 @@ RUN /opt/eduoss-venv/bin/python -m ipykernel install --prefix /opt/eduoss-venv -
         --extensions-dir /opt/eduoss-vscodium/extensions \
         --install-extension "$ext"; \
     done \
+    && find /opt/eduoss-vscodium/extensions -maxdepth 1 -type d -name 'ms-python.debugpy-*' -exec mkdir -p '{}/.noConfigDebugAdapterEndpoints' \; \
     && rm -rf /tmp/vsc-build
 
 EXPOSE 8080

@@ -11,13 +11,12 @@ import shutil
 import subprocess
 import sys
 import time
-import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import cast
 
 import requests
 import urllib3
-from dotenv import dotenv_values
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
@@ -32,7 +31,21 @@ from scripts.provision_schema import (
     provision_to_env_overrides,
     resolve_profiles,
 )
+from scripts.runtime_env import (
+    docker_exec as _docker_exec,
+)
+from scripts.runtime_env import (
+    parse_env_file,
+)
+from scripts.runtime_env import (
+    wait_for_container_healthy as _wait_for_container_healthy,
+)
+from scripts.runtime_env import (
+    wait_for_exited_zero as _wait_for_exited_zero,
+)
 from scripts.stop_stack import stop_compose_stacks, stop_host_processes
+
+_PROVISIONERS_PATH = REPO_ROOT / "scripts" / "console_provisioners.py"
 
 DEMO_PROJECT = "eduoss_demo"
 DEMO_PROFILES = ("demo-auth", "admin", "ide")
@@ -111,10 +124,7 @@ def build_demo_env(env_map: dict[str, str], extra_profiles: tuple[str, ...] = ()
 
 
 def _load_env_file(repo_root: Path) -> dict[str, str]:
-    env_path = repo_root / ".env"
-    if not env_path.is_file():
-        return {}
-    return {k: v for k, v in dotenv_values(env_path).items() if k and v is not None}
+    return parse_env_file(repo_root / ".env")
 
 
 def _compose_cmd(repo_root: Path, profiles: tuple[str, ...] = DEMO_PROFILES, project: str = DEMO_PROJECT) -> list[str]:
@@ -128,72 +138,44 @@ def _container_name(service: str, project: str = DEMO_PROJECT) -> str:
     return f"{project}-{service}-1"
 
 
-def _container_logs_tail(container: str, lines: int = 25) -> str:
-    res = subprocess.run(
-        ["docker", "logs", "--tail", str(lines), container],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    out = (res.stdout + "\n" + res.stderr).strip()
-    return f"\n--- {container} last {lines} log lines ---\n{out}" if out else ""
-
-
-def _wait_for_container_healthy(container: str, timeout_s: int = 180) -> None:
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        res = subprocess.run(
-            ["docker", "inspect", "--format", "{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}", container],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        state = res.stdout.strip().lower()
-        if state in {"healthy", "running"}:
-            return
-        if state in {"exited", "dead"}:
-            raise RuntimeError(f"Container {container} stopped unexpectedly (state={state}).{_container_logs_tail(container)}")
-        time.sleep(2)
-    raise RuntimeError(f"Timed out waiting for container {container} to become healthy.{_container_logs_tail(container)}")
-
-
-def _wait_for_exited_zero(container: str, timeout_s: int = 420) -> None:
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        res = subprocess.run(
-            ["docker", "inspect", "--format", "{{.State.Status}}:{{.State.ExitCode}}", container],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        raw = res.stdout.strip().lower()
-        if raw == "exited:0":
-            return
-        if raw.startswith("exited:"):
-            raise RuntimeError(f"Init container {container} failed ({raw}).")
-        time.sleep(3)
-    raise RuntimeError(f"Timed out waiting for init container {container}.")
-
-
-def _docker_exec(
+def _run_provisioner(
     container: str,
-    cmd: list[str],
-    stdin_path: Path | None = None,
-    check: bool = True,
+    subcommand: str,
+    *,
     env_vars: dict[str, str] | None = None,
+    check: bool = True,
     ui: StepProgress | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    full = ["docker", "exec"]
-    for key, val in (env_vars or {}).items():
-        full.extend(["-e", f"{key}={val}"])
-    stdin_data: str | None = None
-    if stdin_path is not None:
-        full.append("-i")
-        stdin_data = stdin_path.read_text(encoding="utf-8")
-    full.extend([container, *cmd])
-    if ui is not None:
-        return ui.run(full, input_text=stdin_data, check=check)
-    return subprocess.run(full, input=stdin_data, text=True, check=check)
+    """Execute `scripts/console_provisioners.py` inside a running container via stdin (zero host/image drift)."""
+    return _docker_exec(
+        container,
+        ["python", "-", subcommand],
+        stdin_text=_PROVISIONERS_PATH.read_text(encoding="utf-8"),
+        check=check,
+        env_vars=env_vars,
+        ui=ui,
+    )
+
+
+def _stage_a_services(active_profiles: tuple[str, ...], mem_gib: float | None) -> list[str]:
+    """Return Stage A services; on >=10 GiB VMs pre-start slow non-DuckDB DB/init services concurrently."""
+    services = ["sis-postgres", "minio", "dagster-webserver"]
+    if mem_gib is None or mem_gib >= 10.0:
+        services.extend(
+            [
+                "superset-db",
+                "openmetadata-mysql",
+                "openmetadata-elasticsearch",
+                "frappe-mariadb",
+                "frappe-redis-cache",
+                "frappe-redis-queue",
+                "frappe-create-site",
+                "dex",
+            ]
+        )
+        if "ml" in active_profiles:
+            services.append("mlflow-db")
+    return services
 
 
 def _get_docker_mem_gib() -> float | None:
@@ -238,7 +220,10 @@ def _seed_demo_if_needed(
     pg_db = env.get("SIS_POSTGRES_DB", "sis_oltp")
     pg_env = {"PGPASSWORD": pg_pw}
     duckdb_mem_limit = env.get("EDUOSS_DUCKDB_MEM_LIMIT", "1500MB")
-    elt_env = {"EDUOSS_DUCKDB_MEM_LIMIT": duckdb_mem_limit}
+    elt_env = {
+        "EDUOSS_DUCKDB_MEM_LIMIT": duckdb_mem_limit,
+        "EDUOSS_DBT_THREADS": env.get("EDUOSS_DBT_THREADS", "2"),
+    }
 
     def _provision_minio_and_check_state() -> tuple[int, bool]:
         if ui is not None:
@@ -259,24 +244,7 @@ def _seed_demo_if_needed(
             "MINIO_ML_PIPELINE_ACCESS_KEY": env.get("MINIO_ML_PIPELINE_ACCESS_KEY", ""),
             "MINIO_ML_PIPELINE_SECRET_KEY": env.get("MINIO_ML_PIPELINE_SECRET_KEY", ""),
         }
-        _docker_exec(
-            app_ctr,
-            [
-                "python",
-                "-c",
-                (
-                    "import os; from minio import Minio; "
-                    "from minio.versioningconfig import VersioningConfig, ENABLED; "
-                    "c = Minio('minio:9000', access_key=os.getenv('MINIO_ROOT_USER', 'minioadmin'), "
-                    "secret_key=os.getenv('MINIO_ROOT_PASSWORD', 'change_me_local_minio'), secure=False); "
-                    "buckets = ('lakehouse-bronze','lakehouse-silver','lakehouse-gold','lakehouse-backups','lakehouse-ml-features','lakehouse-ml-models'); "
-                    "[c.make_bucket(b) for b in buckets if not c.bucket_exists(b)]; "
-                    "[c.set_bucket_versioning(b, VersioningConfig(ENABLED)) for b in ('lakehouse-gold','lakehouse-backups','lakehouse-ml-features','lakehouse-ml-models')]"
-                ),
-            ],
-            env_vars=minio_admin_env,
-            ui=ui,
-        )
+        _run_provisioner(app_ctr, "ensure-minio", env_vars=minio_admin_env, ui=ui)
         _docker_exec(
             app_ctr,
             ["python", "scripts/provision_minio_iam.py", "--apply"],
@@ -308,24 +276,7 @@ def _seed_demo_if_needed(
         lakehouse_db = repo_root / "data" / "university_lakehouse.duckdb"
         lh_complete = False
         if lakehouse_db.exists():
-            chk = subprocess.run(
-                [
-                    "docker",
-                    "exec",
-                    app_ctr,
-                    "python",
-                    "-c",
-                    (
-                        "import duckdb; con = duckdb.connect('/app/data/university_lakehouse.duckdb', read_only=True); "
-                        "req = {('raw_sis','sis_financial_aid_events'),('raw_external','nsc_student_tracker'),('main_gold','mart_cds_enrollment_admissions'),('main_semantic','sem_enrollment_kpis')}; "
-                        "have = set(con.execute(\"SELECT table_schema, table_name FROM information_schema.tables\").fetchall()); "
-                        "assert req <= have"
-                    ),
-                ],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=False,
-            )
+            chk = _run_provisioner(app_ctr, "check-lakehouse", check=False)
             lh_complete = chk.returncode == 0
         return p_count, lh_complete
 
@@ -420,43 +371,17 @@ def _seed_demo_if_needed(
     return fresh_seed
 
 
-def _bootstrap_consoles(
-    repo_root: Path,
-    env: dict[str, str],
-    fresh_seed: bool,
-    ui: StepProgress | None = None,
-) -> None:
+def _bootstrap_superset(env: dict[str, str], ui: StepProgress | None = None) -> None:
     app_ctr = _container_name("dagster-webserver")
     sup_ctr = _container_name("superset")
-    tab_ctr = _container_name("tabularis")
-    tab_analyst_ctr = _container_name("tabularis-analyst")
-    frappe_init_ctr = _container_name("frappe-create-site")
-    frappe_web_ctr = _container_name("frappe-frontend")
-    om_ctr = _container_name("openmetadata-server")
-
-    if ui is None:
-        print("==> [4/5] Bootstrapping Superset, OpenMetadata, Frappe Helpdesk & Tabularis...")
-    else:
-        ui.update("Waiting for Superset")
     _wait_for_container_healthy(sup_ctr, timeout_s=180)
-    sup_chk = subprocess.run(
-        [
-            "docker",
-            "exec",
-            app_ctr,
-            "python",
-            "-c",
-            (
-                "import os, requests; "
-                "r = requests.post('http://superset:8088/api/v1/security/login', "
-                "json={'username': os.getenv('SUPERSET_USER','admin'), 'password': os.getenv('SUPERSET_PASSWORD','admin'), 'provider':'db'}, timeout=5); "
-                "assert r.ok; tok = r.json()['access_token']; "
-                "d = requests.get('http://superset:8088/api/v1/dashboard/eduoss-executive-command-center', headers={'Authorization': f'Bearer {tok}'}, timeout=5); "
-                "assert d.ok"
-            ),
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+    sup_chk = _run_provisioner(
+        app_ctr,
+        "check-superset",
+        env_vars={
+            "SUPERSET_USER": env.get("SUPERSET_USER", "admin"),
+            "SUPERSET_PASSWORD": env.get("SUPERSET_PASSWORD", "admin"),
+        },
         check=False,
     )
     if sup_chk.returncode != 0:
@@ -486,33 +411,12 @@ def _bootstrap_consoles(
         _docker_exec(sup_ctr, ["superset", "init"], ui=ui)
         _docker_exec(app_ctr, ["python", "04-bi-and-analytics/superset/bootstrap_superset.py"], ui=ui)
 
-    if ui is not None:
-        ui.update("Waiting for OpenMetadata")
+
+def _bootstrap_openmetadata(env: dict[str, str], ui: StepProgress | None = None) -> None:
+    app_ctr = _container_name("dagster-webserver")
+    om_ctr = _container_name("openmetadata-server")
     _wait_for_container_healthy(om_ctr, timeout_s=240)
-    om_chk = subprocess.run(
-        [
-            "docker",
-            "exec",
-            app_ctr,
-            "python",
-            "-c",
-            (
-                "import base64, requests; "
-                "pw = base64.b64encode(b'admin').decode(); "
-                "tok = next((r.json()['accessToken'] for em in ('admin@open-metadata.org','admin@localhost','admin@eduoss.local') "
-                "if (r := requests.post('http://openmetadata-server:8585/api/v1/users/login', json={'email':em,'password':pw}, timeout=5)).ok), ''); "
-                "assert tok; "
-                "hdrs = {'Authorization': f'Bearer {tok}'}; "
-                "tot = requests.get('http://openmetadata-server:8585/api/v1/tables?limit=1', headers=hdrs, timeout=5).json()['paging']['total']; "
-                "assert int(tot) >= 50; "
-                "hits = requests.get('http://openmetadata-server:8585/api/v1/search/query?q=*&index=table_search_index&from=0&size=1', headers=hdrs, timeout=5).json()['hits']['total']['value']; "
-                "assert int(hits) >= 50"
-            ),
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
+    om_chk = _run_provisioner(app_ctr, "check-openmetadata", check=False)
     if om_chk.returncode != 0:
         if ui is not None:
             ui.update("Loading OpenMetadata governance & lineage")
@@ -529,26 +433,20 @@ def _bootstrap_consoles(
         )
         _docker_exec(app_ctr, ["python", "03-data-governance/scripts/load_openmetadata_governance.py"], ui=ui)
 
-    if ui is not None:
-        ui.update("Waiting for Frappe Helpdesk")
+
+def _bootstrap_frappe(env: dict[str, str], ui: StepProgress | None = None) -> None:
+    app_ctr = _container_name("dagster-webserver")
+    frappe_init_ctr = _container_name("frappe-create-site")
+    frappe_web_ctr = _container_name("frappe-frontend")
     _wait_for_exited_zero(frappe_init_ctr, timeout_s=420)
     _wait_for_container_healthy(frappe_web_ctr, timeout_s=180)
-    fr_chk = subprocess.run(
-        [
-            "docker",
-            "exec",
-            app_ctr,
-            "python",
-            "-c",
-            (
-                "import os, requests; s = requests.Session(); "
-                "s.post('http://frappe-frontend:8080/api/method/login', data={'usr': os.getenv('FRAPPE_USER','Administrator'), 'pwd': os.getenv('FRAPPE_PASSWORD','admin')}, timeout=5).raise_for_status(); "
-                "r = s.get('http://frappe-frontend:8080/api/resource/HD Team/ir-core-analytics', timeout=5); "
-                "assert r.ok"
-            ),
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+    fr_chk = _run_provisioner(
+        app_ctr,
+        "check-frappe",
+        env_vars={
+            "FRAPPE_USER": env.get("FRAPPE_USER", "Administrator"),
+            "FRAPPE_PASSWORD": env.get("FRAPPE_PASSWORD", "admin"),
+        },
         check=False,
     )
     if fr_chk.returncode != 0:
@@ -579,6 +477,16 @@ def _bootstrap_consoles(
             ui=ui,
         )
 
+
+def _bootstrap_tabularis(
+    repo_root: Path,
+    env: dict[str, str],
+    fresh_seed: bool,
+    ui: StepProgress | None = None,
+) -> None:
+    app_ctr = _container_name("dagster-webserver")
+    tab_ctr = _container_name("tabularis")
+    tab_analyst_ctr = _container_name("tabularis-analyst")
     if fresh_seed:
         if ui is not None:
             ui.update("Syncing Tabularis DuckDB & connections")
@@ -596,8 +504,31 @@ def _bootstrap_consoles(
     _wait_for_container_healthy(tab_analyst_ctr, timeout_s=180)
     _docker_exec(tab_analyst_ctr, ["/usr/local/bin/eduoss-sync-duckdb.sh"], check=False, ui=ui)
     _provision_tabularis_connections(app_ctr, env, ui=ui)
+
+
+def _bootstrap_consoles(
+    repo_root: Path,
+    env: dict[str, str],
+    fresh_seed: bool,
+    ui: StepProgress | None = None,
+) -> None:
+    if ui is None:
+        print("==> [4/5] Bootstrapping Superset, OpenMetadata, Frappe Helpdesk & Tabularis in parallel...")
+    else:
+        ui.update("Bootstrapping Superset, OpenMetadata, Frappe & Tabularis in parallel")
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [
+            pool.submit(_bootstrap_superset, env, ui),
+            pool.submit(_bootstrap_openmetadata, env, ui),
+            pool.submit(_bootstrap_frappe, env, ui),
+            pool.submit(_bootstrap_tabularis, repo_root, env, fresh_seed, ui),
+        ]
+        for fut in futures:
+            fut.result()
+
     if ui is not None:
-        ui.update("Rebuilding EduOSS Cookbook static site")
+        ui.update("Verifying EduOSS Cookbook static site")
     _docker_exec(
         _container_name("eduai"),
         ["python", "/app/05-service-delivery-and-pm/ticketing/build_cookbook.py"],
@@ -612,70 +543,19 @@ def _provision_tabularis_connections(
     ui: StepProgress | None = None,
 ) -> None:
     """Provision full Tabularis (Admin) and isolated IR-only Tabularis (Analyst)."""
-    pg_db = env.get("SIS_POSTGRES_DB", "sis_oltp")
-    pg_user = env.get("SIS_POSTGRES_USER", "sis_admin")
-    pg_pw = env.get("SIS_POSTGRES_PASSWORD", "change_me_local_oltp")
-    base_url = env.get("TABULARIS_PUBLIC_URL", "https://localhost")
-    proxy_secret = env.get("TABULARIS_WEB_PROXY_SECRET", "change_me_tabularis_proxy_secret_32chars")
-    host_hdr = urllib.parse.urlparse(base_url).netloc or "localhost"
-
-    script = f"""
-import requests
-
-def sync_instance(base: str, user_email: str, specs: list[dict], allowed_names: set[str]) -> None:
-    s = requests.Session()
-    s.headers.update({{
-        "Host": {host_hdr!r},
-        "Origin": {base_url!r},
-        "Referer": f"{{{base_url!r}}}/dba/",
-        "X-Forwarded-Proto": "https",
-        "X-Tabularis-User": user_email,
-        "X-Tabularis-Proxy-Secret": {proxy_secret!r},
-        "X-Forwarded-For": "172.18.0.1",
-    }})
-    sess = s.get(f"{{base}}/api/v1/session", timeout=10)
-    sess.raise_for_status()
-    csrf = sess.json().get("csrfToken", "")
-    cookie_hdr = "; ".join(f"{{c.name}}={{c.value}}" for c in s.cookies)
-    rpc = {{"x-tabularis-csrf": csrf}}
-    if cookie_hdr:
-        rpc["Cookie"] = cookie_hdr
-    existing = s.post(f"{{base}}/api/v1/rpc/get_connections_with_groups", headers=rpc, timeout=10)
-    existing.raise_for_status()
-    seen = set()
-    for c in existing.json().get("data", {{}}).get("connections", []):
-        if not isinstance(c, dict):
-            continue
-        cname = c.get("name", "")
-        cid = str(c.get("id", ""))
-        if cname not in allowed_names or cname in seen or cid.startswith("provisioned-"):
-            s.post(f"{{base}}/api/v1/rpc/delete_connection", headers=rpc, json={{"id": cid}}, timeout=10)
-        else:
-            seen.add(cname)
-    for spec in specs:
-        if spec["name"] not in seen:
-            s.post(f"{{base}}/api/v1/rpc/save_connection", headers=rpc, json=spec, timeout=10).raise_for_status()
-    cfg_resp = s.post(f"{{base}}/api/v1/rpc/get_config", headers=rpc, json={{}}, timeout=10)
-    if cfg_resp.ok:
-        cfg_data = cfg_resp.json().get("data") or {{}}
-        if not cfg_data.get("theme") or cfg_data.get("followSystemTheme") is not False:
-            s.post(
-                f"{{base}}/api/v1/rpc/save_config",
-                headers=rpc,
-                json={{"config": {{"theme": "tabularis-light", "followSystemTheme": False}}}},
-                timeout=10,
-            )
-
-adm_specs = [
-    {{"name": "EduOSS OLTP — DBA Admin (Postgres Direct)", "params": {{"driver": "postgresql", "host": "sis-postgres", "port": 5432, "database": {pg_db!r}, "username": {pg_user!r}, "password": {pg_pw!r}, "read_only": False}}}},
-    {{"name": "EduOSS OLTP — IR Analyst (PgBouncer)", "params": {{"driver": "postgresql", "host": "sis-pgbouncer", "port": 5432, "database": {pg_db!r}, "username": "ir_analyst_user", "password": "test_analyst_pw", "read_only": True}}}},
-    {{"name": "EduOSS Gold/Semantic BI (DuckDB)", "params": {{"driver": "duckdb", "database": "/data/db/university_lakehouse_bi.duckdb", "read_only": False}}}},
-]
-analyst_specs = adm_specs[1:]
-sync_instance("http://tabularis:8080", "admin@eduoss.local", adm_specs, {{s["name"] for s in adm_specs}})
-sync_instance("http://tabularis-analyst:8080", "ir_analyst@eduoss.local", analyst_specs, {{s["name"] for s in analyst_specs}})
-"""
-    _docker_exec(app_ctr, ["python", "-c", script], check=True, ui=ui)
+    _run_provisioner(
+        app_ctr,
+        "provision-tabularis",
+        env_vars={
+            "SIS_POSTGRES_DB": env.get("SIS_POSTGRES_DB", "sis_oltp"),
+            "SIS_POSTGRES_USER": env.get("SIS_POSTGRES_USER", "sis_admin"),
+            "SIS_POSTGRES_PASSWORD": env.get("SIS_POSTGRES_PASSWORD", "change_me_local_oltp"),
+            "TABULARIS_PUBLIC_URL": env.get("TABULARIS_PUBLIC_URL", "https://localhost"),
+            "TABULARIS_WEB_PROXY_SECRET": env.get("TABULARIS_WEB_PROXY_SECRET", "change_me_tabularis_proxy_secret_32chars"),
+        },
+        check=True,
+        ui=ui,
+    )
 
 
 def _open_browser(url: str) -> None:
@@ -892,6 +772,7 @@ def demo_up(
     env["EDUOSS_DUCKDB_MEM_LIMIT"] = _recommended_duckdb_mem_limit(
         mem_gib, duckdb_memory_limit or env.get("EDUOSS_DUCKDB_MEM_LIMIT")
     )
+    env.setdefault("EDUOSS_DBT_THREADS", "4" if (mem_gib is None or mem_gib >= 10.0) else "2")
     (repo_root / "data" / "exports").mkdir(parents=True, exist_ok=True)
     (repo_root / "workspace").mkdir(parents=True, exist_ok=True)
 
@@ -914,9 +795,9 @@ def demo_up(
         with ui.step("Starting core data services (Postgres, MinIO, Dagster)", done_label="Core data services healthy"):
             stop_host_processes()
             stop_compose_stacks(action="stop")
-            # Stage A: Start core data/ELT containers first so full-scale dlt + dbt runs with ample VM RAM.
+            # Stage A: Start core data/ELT containers (and slow non-DuckDB DB/init services when RAM >= 10 GiB).
             stage_a_cmd = [*_compose_cmd(repo_root, profiles=active_profiles), "up", "-d", "--no-build"]
-            stage_a_cmd.extend(["sis-postgres", "minio", "dagster-webserver"])
+            stage_a_cmd.extend(_stage_a_services(active_profiles, mem_gib))
             ui.run(stage_a_cmd, cwd=repo_root, env=env)
             ui.update("Waiting for Postgres & Dagster healthchecks")
             _wait_for_container_healthy(_container_name("sis-postgres"), timeout_s=120)

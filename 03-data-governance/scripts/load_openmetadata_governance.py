@@ -16,8 +16,14 @@ import psycopg2
 import requests
 import yaml
 from dotenv import load_dotenv
+from requests.adapters import HTTPAdapter
 
 load_dotenv()
+
+_OM_SESSION = requests.Session()
+_OM_ADAPTER = HTTPAdapter(pool_connections=16, pool_maxsize=16)
+_OM_SESSION.mount("http://", _OM_ADAPTER)
+_OM_SESSION.mount("https://", _OM_ADAPTER)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 OM_BASE = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").rstrip("/") + "/api/v1"
@@ -239,7 +245,7 @@ def harden_openmetadata_standup_admin(headers: dict[str, str]) -> bool:
 
 
 def om_put(headers: dict[str, str], path: str, payload: dict[str, object]) -> dict[str, object]:
-    resp = requests.put(f"{OM_BASE}{path}", headers=headers, json=payload, timeout=20)
+    resp = _OM_SESSION.put(f"{OM_BASE}{path}", headers=headers, json=payload, timeout=20)
     if not resp.ok:
         raise requests.HTTPError(
             f"{resp.status_code} Error for PUT {OM_BASE}{path}: {resp.text[:500]}",
@@ -249,7 +255,7 @@ def om_put(headers: dict[str, str], path: str, payload: dict[str, object]) -> di
 
 
 def _put_test_case_result(headers: dict[str, str], tc_fqn: str, payload: dict[str, object]) -> None:
-    resp = requests.put(
+    resp = _OM_SESSION.put(
         f"{OM_BASE}/dataQuality/testCases/{tc_fqn}/testCaseResult",
         headers=headers,
         json=payload,
@@ -2062,6 +2068,79 @@ def _json_safe(val: object) -> object:
     return str(val)
 
 
+def compute_duckdb_table_profile(
+    duck: duckdb.DuckDBPyConnection,
+    schema: str,
+    tname: str,
+    col_names: list[str],
+    now_ms: int,
+) -> tuple[int, list[dict[str, object]]]:
+    """Compute row count and per-column null/distinct profiles in one DuckDB scan per table."""
+    q_schema = schema.replace('"', '""')
+    q_table = tname.replace('"', '""')
+    target_cols = col_names[:30]
+    if not target_cols:
+        row_cnt = int((duck.execute(f'SELECT COUNT(*) FROM "{q_schema}"."{q_table}";').fetchone() or (0,))[0])
+        return row_cnt, []
+
+    agg_exprs = ["COUNT(*)"]
+    for cname in target_cols:
+        qc = cname.replace('"', '""')
+        agg_exprs.append(f'SUM(CASE WHEN "{qc}" IS NULL THEN 1 ELSE 0 END)')
+        agg_exprs.append(f'COUNT(DISTINCT "{qc}")')
+    try:
+        agg_row = duck.execute(f'SELECT {", ".join(agg_exprs)} FROM "{q_schema}"."{q_table}";').fetchone()
+        if agg_row is not None:
+            row_count = int(agg_row[0] or 0)
+            col_profiles: list[dict[str, object]] = []
+            for idx, cname in enumerate(target_cols):
+                n_null = int(agg_row[1 + 2 * idx] or 0)
+                n_dist = int(agg_row[2 + 2 * idx] or 0)
+                col_profiles.append(
+                    {
+                        "name": cname,
+                        "timestamp": now_ms,
+                        "valuesCount": row_count,
+                        "nullCount": n_null,
+                        "nullProportion": round(n_null / row_count, 4) if row_count else 0.0,
+                        "distinctCount": n_dist,
+                        "distinctProportion": round(n_dist / row_count, 4) if row_count else 0.0,
+                    }
+                )
+            return row_count, col_profiles
+    except duckdb.Error:
+        pass
+
+    # Fallback when a table contains a non-hashable column type (e.g. STRUCT/MAP)
+    row_count = int((duck.execute(f'SELECT COUNT(*) FROM "{q_schema}"."{q_table}";').fetchone() or (0,))[0])
+    fallback_profiles: list[dict[str, object]] = []
+    for cname in target_cols:
+        qc = cname.replace('"', '""')
+        try:
+            res = duck.execute(
+                f'SELECT SUM(CASE WHEN "{qc}" IS NULL THEN 1 ELSE 0 END), '
+                f'COUNT(DISTINCT "{qc}") FROM "{q_schema}"."{q_table}";'
+            ).fetchone()
+            if res is None:
+                continue
+            n_null = int(res[0] or 0)
+            n_dist = int(res[1] or 0)
+            fallback_profiles.append(
+                {
+                    "name": cname,
+                    "timestamp": now_ms,
+                    "valuesCount": row_count,
+                    "nullCount": n_null,
+                    "nullProportion": round(n_null / row_count, 4) if row_count else 0.0,
+                    "distinctCount": n_dist,
+                    "distinctProportion": round(n_dist / row_count, 4) if row_count else 0.0,
+                }
+            )
+        except duckdb.Error:
+            continue
+    return row_count, fallback_profiles
+
+
 def sync_profiles_sample_data_and_usage(
     headers: dict[str, str],
     table_registry: list[dict[str, object]],
@@ -2100,30 +2179,9 @@ def sync_profiles_sample_data_and_usage(
             col_profiles: list[dict[str, object]] = []
             if source == "duckdb":
                 try:
-                    row_count = int(duck.execute(f'SELECT COUNT(*) FROM "{schema}"."{tname}";').fetchone()[0])
+                    row_count, col_profiles = compute_duckdb_table_profile(duck, schema, tname, col_names, now_ms)
                 except duckdb.Error:
                     continue
-                if row_count >= 0 and col_names:
-                    for cname in col_names[:30]:
-                        try:
-                            nulls, distincts = duck.execute(
-                                f'SELECT SUM(CASE WHEN "{cname}" IS NULL THEN 1 ELSE 0 END), '
-                                f'COUNT(DISTINCT "{cname}") FROM "{schema}"."{tname}";'
-                            ).fetchone()
-                            n_null = int(nulls or 0)
-                            n_dist = int(distincts or 0)
-                            cp: dict[str, object] = {
-                                "name": cname,
-                                "timestamp": now_ms,
-                                "valuesCount": row_count,
-                                "nullCount": n_null,
-                                "nullProportion": round(n_null / row_count, 4) if row_count else 0.0,
-                                "distinctCount": n_dist,
-                                "distinctProportion": round(n_dist / row_count, 4) if row_count else 0.0,
-                            }
-                            col_profiles.append(cp)
-                        except duckdb.Error:
-                            continue
             elif source == "postgres":
                 try:
                     with pg.cursor() as cur:
@@ -2181,7 +2239,7 @@ def sync_profiles_sample_data_and_usage(
             # Publish usage frequency for certified Gold/Semantic assets
             if schema in {"main_gold", "main_semantic"} and sensitivity in {"L1_Public", "L2_Internal"}:
                 usage_count = 120 if schema == "main_semantic" else 65
-                requests.post(
+                _OM_SESSION.post(
                     f"{OM_BASE}/usage/table/{tid}",
                     headers=headers,
                     json={"date": today_str, "count": usage_count},
