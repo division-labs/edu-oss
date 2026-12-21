@@ -93,7 +93,7 @@ if (hostname === parentOriginHash || hostname.startsWith(parentOriginHash + '.')
     assert ca1["key"].is_file() and (os.name == "nt" or (ca1["key"].stat().st_mode & 0o777) == 0o600)
     parsed = x509.load_pem_x509_certificate(cert1)
     bc = parsed.extensions.get_extension_for_class(x509.BasicConstraints).value
-    assert bc.ca is True
+    assert bc.ca is True and (bc.path_length is None or bc.path_length >= 1)
     assert "cert /etc/caddy/demo-ca/root.crt" in ca1["caddy"].read_text(encoding="utf-8")
 
     # Re-calling preserves persistent Root CA unless rotate=True

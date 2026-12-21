@@ -833,7 +833,17 @@ def ensure_demo_local_ca(
     key_path = target / "root.key"
     caddy_snip = target / "demo-pki.caddy"
 
-    if rotate or not cert_path.is_file() or not key_path.is_file():
+    needs_regen = rotate or not cert_path.is_file() or not key_path.is_file()
+    if not needs_regen:
+        try:
+            existing = x509.load_pem_x509_certificate(cert_path.read_bytes())
+            bc = existing.extensions.get_extension_for_class(x509.BasicConstraints).value
+            if bc.path_length == 0:
+                needs_regen = True
+        except (OSError, ValueError, x509.ExtensionNotFound):
+            needs_regen = True
+
+    if needs_regen:
         private_key = ec.generate_private_key(ec.SECP256R1())
         now = datetime.now(UTC)
         subject = issuer = x509.Name(
@@ -851,7 +861,7 @@ def ensure_demo_local_ca(
             .serial_number(x509.random_serial_number())
             .not_valid_before(now - timedelta(minutes=5))
             .not_valid_after(now + timedelta(days=3650))
-            .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+            .add_extension(x509.BasicConstraints(ca=True, path_length=1), critical=True)
             .add_extension(
                 x509.KeyUsage(
                     digital_signature=True,
