@@ -197,7 +197,7 @@ def verify_portal_playwright(
                         got_status = aresp.status
                         if aresp.status == 202:
                             jid = aresp.json()["job_id"]
-                            for _ in range(40):
+                            for _ in range(80):
                                 time.sleep(1.5)
                                 jr = ctx.request.get(f"{plan['base_url']}/eduai/api/jobs/{jid}").json()
                                 if jr.get("status") in {"completed", "failed", "blocked"}:

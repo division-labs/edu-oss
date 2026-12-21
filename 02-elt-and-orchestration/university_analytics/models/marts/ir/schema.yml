@@ -142,6 +142,10 @@ models:
         description: "Initial entry term code for the longitudinal tracking cohort (e.g., '20243')."
       - name: cohort_academic_year
         description: "Four-digit academic year integer of initial FTFT cohort entry."
+      - name: retention_term_code
+        description: "Measurement Fall term code one year after entry when retention is evaluated (e.g., '20253' for Fall 2024 cohort)."
+      - name: retention_academic_year
+        description: "Four-digit academic year integer of the Fall retention measurement term (e.g., 2025)."
       - name: entry_college_code
         description: "Academic college of initial cohort entry (drives dean-level retention RLS)."
       - name: is_entry_pell_eligible

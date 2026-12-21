@@ -1060,11 +1060,25 @@ columns:
     tags:
     - FERPA.T2_Deidentified_Suppressed
     - Sensitivity.L2_Internal
+  retention_academic_year:
+    description: Four-digit academic year integer of the Fall retention measurement term (e.g., 2025).
+    glossary_terms:
+    - higher_ed_business_glossary.fall_to_fall_retention
+    tags:
+    - FERPA.T2_Deidentified_Suppressed
+    - Sensitivity.L2_Internal
   retention_rate_pct:
     description: 'Fall-to-Fall FTFT retention percentage: (retained_n / cohort_n) * 100; NULL when suppressed.'
     glossary_terms:
     - higher_ed_business_glossary.fall_to_fall_retention
     - higher_ed_business_glossary.small_cell_suppression
+    tags:
+    - FERPA.T2_Deidentified_Suppressed
+    - Sensitivity.L2_Internal
+  retention_term_code:
+    description: Measurement Fall term code one year after entry when retention is evaluated (e.g., '20253' for Fall 2024 cohort).
+    glossary_terms:
+    - higher_ed_business_glossary.fall_to_fall_retention
     tags:
     - FERPA.T2_Deidentified_Suppressed
     - Sensitivity.L2_Internal
