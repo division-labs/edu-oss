@@ -37,7 +37,7 @@ def _http_headers(items: dict[str, str]) -> HTTPMessage:
 def test_dashboard_uses_only_semantic_and_gold_datasets() -> None:
     import runpy
 
-    dash = json.loads(DASHBOARD_PATH.read_text())
+    dash = json.loads(DASHBOARD_PATH.read_text(encoding="utf-8"))
     assert dash["certification_badge"] == "Institutionally Certified"
     assert dash["slug"] == "eduoss-executive-command-center"
     assert "snapshot_type = 'census'" in dash["snapshot_watermark"]
@@ -59,7 +59,7 @@ def test_dashboard_uses_only_semantic_and_gold_datasets() -> None:
 
 
 def test_dashboard_enforces_ferpa_suppression_rls_and_accessibility() -> None:
-    dash = json.loads(DASHBOARD_PATH.read_text())
+    dash = json.loads(DASHBOARD_PATH.read_text(encoding="utf-8"))
     assert dash["accessibility"]["summary_table_fallback"] is True
     assert "Okabe-Ito" in dash["color_palette"]["name"]
     assert "provost_user" in dash["rls_roles"]
@@ -3024,3 +3024,7 @@ def test_cross_platform_windows_support_and_vscodium_mlflow_hardening(
 
     pdf_mod = runpy.run_path(str(REPO_ROOT / "scripts/render_pdf.py"))
     assert callable(pdf_mod["find_chromium_executable"])
+    portal_src = (REPO_ROOT / "04-bi-and-analytics/ai_assistant/portal_ui.py").read_text(encoding="utf-8")
+    assert "%-d" not in portal_src
+    site_src = (REPO_ROOT / "05-service-delivery-and-pm/ticketing/cookbook_builder/site.py").read_text(encoding="utf-8")
+    assert "zensical.exe" in site_src

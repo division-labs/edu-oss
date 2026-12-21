@@ -257,10 +257,10 @@ def render_portal_html(
             sd = _date.fromisoformat(start_s)
             ed = _date.fromisoformat(end_s)
             if sd == ed:
-                return sd.strftime("%b %-d")
+                return f"{sd.strftime('%b')} {sd.day}"
             if sd.month == ed.month and sd.year == ed.year:
-                return f"{sd.strftime('%b %-d')}–{ed.day}"
-            return f"{sd.strftime('%b %-d')} – {ed.strftime('%b %-d')}"
+                return f"{sd.strftime('%b')} {sd.day}–{ed.day}"
+            return f"{sd.strftime('%b')} {sd.day} – {ed.strftime('%b')} {ed.day}"
         except ValueError:
             return f"{start_s} .. {end_s}"
 
@@ -974,7 +974,7 @@ def render_portal_html(
             {issue_badge_html}
           </div>
           <div class="cal-meta-strip" id="edu-cal-badges">
-            <strong id="edu-cal-date">{html.escape(ref_dt.strftime("%b %-d, %Y"))}</strong>
+            <strong id="edu-cal-date">{html.escape(f"{ref_dt.strftime('%b')} {ref_dt.day}, {ref_dt.year}")}</strong>
             <span class="cal-sep" aria-hidden="true"></span>
             <span><span id="edu-cal-fq">{html.escape(str(cal_ctx["fiscal_quarter_label"]))}</span> &middot; <span id="edu-cal-cq">{html.escape(str(cal_ctx["calendar_quarter_label"]))}</span></span>
             <span class="cal-sep" aria-hidden="true"></span>

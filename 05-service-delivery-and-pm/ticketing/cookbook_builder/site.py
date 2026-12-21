@@ -3,6 +3,7 @@ r"""Incremental `.build_hash` computation and Zensical site staging."""
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 import subprocess
 import sys
@@ -89,9 +90,10 @@ def build_cookbook_site(
         return False
 
     count = write_pages_fn()
-    zensical_bin = Path(sys.executable).with_name("zensical")
+    exe_name = "zensical.exe" if os.name == "nt" else "zensical"
+    zensical_bin = Path(sys.executable).with_name(exe_name)
     if not zensical_bin.exists():
-        zensical_bin = Path(shutil.which("zensical") or "zensical")
+        zensical_bin = Path(shutil.which("zensical") or exe_name)
     stage_dir = cookbook_dir / "site_stage"
     if stage_dir.exists():
         shutil.rmtree(stage_dir)
