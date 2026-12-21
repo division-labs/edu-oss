@@ -1,0 +1,7 @@
+# Demo-only persistent local Root CA overlay (loaded strictly by scripts/demo_stack.py
+# when EDUOSS_ENV=demo, EDUOSS_SECURITY_PROFILE=demo, EDUOSS_TLS_MODE=internal,
+# and EDUOSS_DOMAIN is localhost/127.0.0.1). Never used in shadow or production runs.
+services:
+  caddy:
+    volumes:
+      - ${EDUOSS_DEMO_TLS_DIR}:/etc/caddy/demo-ca:ro

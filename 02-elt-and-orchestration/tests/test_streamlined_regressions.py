@@ -73,13 +73,52 @@ if (hostname === parentOriginHash || hostname.startsWith(parentOriginHash + '.')
     for caddy_rel in ("deploy/Caddyfile", "deploy/Caddyfile.subdomains"):
         caddy_txt = (REPO_ROOT / caddy_rel).read_text(encoding="utf-8")
         assert "vscodium:8080" in caddy_txt and 'header_down Cache-Control "no-cache"' in caddy_txt
+        assert "import /etc/caddy/demo-ca/*.caddy" in caddy_txt
+    assert (REPO_ROOT / "deploy" / "docker-compose.demo-tls.yml").is_file()
     vsc_df = (REPO_ROOT / "deploy" / "vscodium.Dockerfile").read_text(encoding="utf-8")
     assert ".noConfigDebugAdapterEndpoints" in vsc_df
     assert '"--disable-workspace-trust"' in vsc_df
     compose_txt = (REPO_ROOT / "deploy" / "docker-compose.prod.yml").read_text(encoding="utf-8")
     assert "--disable-workspace-trust" in compose_txt
 
+    import os
+
+    from cryptography import x509
+
     import scripts.demo_stack as ds
+
+    tls_dir = tmp_path / "demo-tls"
+    ca1 = ds.ensure_demo_local_ca(tls_dir)
+    cert1 = ca1["cert"].read_bytes()
+    assert ca1["key"].is_file() and (os.name == "nt" or (ca1["key"].stat().st_mode & 0o777) == 0o600)
+    parsed = x509.load_pem_x509_certificate(cert1)
+    bc = parsed.extensions.get_extension_for_class(x509.BasicConstraints).value
+    assert bc.ca is True
+    assert "cert /etc/caddy/demo-ca/root.crt" in ca1["caddy"].read_text(encoding="utf-8")
+
+    # Re-calling preserves persistent Root CA unless rotate=True
+    assert ds.ensure_demo_local_ca(tls_dir)["cert"].read_bytes() == cert1
+    assert ds.ensure_demo_local_ca(tls_dir, rotate=True)["cert"].read_bytes() != cert1
+
+    # Demo TLS overlay activates strictly for demo + demo security_profile + internal + loopback
+    assert ds._demo_tls_overlay_files(
+        REPO_ROOT,
+        {
+            "EDUOSS_ENV": "demo",
+            "EDUOSS_SECURITY_PROFILE": "demo",
+            "EDUOSS_TLS_MODE": "internal",
+            "EDUOSS_DOMAIN": "localhost",
+            "EDUOSS_DEMO_TLS_DIR": str(tls_dir),
+        },
+        dry_run=True,
+    ) == ("deploy/docker-compose.demo-tls.yml",)
+    for non_demo_env in (
+        {"EDUOSS_ENV": "sandbox", "EDUOSS_SECURITY_PROFILE": "demo", "EDUOSS_TLS_MODE": "internal", "EDUOSS_DOMAIN": "localhost"},
+        {"EDUOSS_ENV": "production", "EDUOSS_SECURITY_PROFILE": "standup", "EDUOSS_TLS_MODE": "internal", "EDUOSS_DOMAIN": "localhost"},
+        {"EDUOSS_ENV": "demo", "EDUOSS_SECURITY_PROFILE": "demo", "EDUOSS_TLS_MODE": "acme", "EDUOSS_DOMAIN": "localhost"},
+        {"EDUOSS_ENV": "demo", "EDUOSS_SECURITY_PROFILE": "demo", "EDUOSS_TLS_MODE": "internal", "EDUOSS_DOMAIN": "demo.campus.edu"},
+    ):
+        assert ds._demo_tls_overlay_files(REPO_ROOT, non_demo_env, dry_run=True) == ()
 
     monkeypatch_calls: list[list[str]] = []
     orig_sys = ds.platform.system
@@ -95,11 +134,17 @@ if (hostname === parentOriginHash || hostname.startsWith(parentOriginHash + '.')
 
         def _fake_verify(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
             monkeypatch_calls.append(cmd)
-            return subprocess.CompletedProcess(cmd, 1, "", "CSSMERR_TP_NOT_TRUSTED")
+            if cmd[1] == "add-trusted-cert":
+                assert "-d" not in cmd and "login.keychain-db" in cmd[5]
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            # Fail initial verify-cert, pass after add-trusted-cert
+            rc = 0 if len(monkeypatch_calls) >= 3 else 1
+            return subprocess.CompletedProcess(cmd, rc, "", "" if rc == 0 else "CSSMERR_TP_NOT_TRUSTED")
 
         ds.subprocess.run = _fake_verify  # type: ignore[assignment]
-        hint = ds._macos_ca_trust_hint(tmp_path, {"EDUOSS_TLS_MODE": "internal"})
-        assert hint is not None and "security add-trusted-cert" in hint
+        trusted, hint = ds._ensure_macos_login_keychain_trust(ca1["cert"])
+        assert trusted is True and hint is None
+        assert any(c[1] == "add-trusted-cert" for c in monkeypatch_calls)
     finally:
         ds.platform.system = orig_sys  # type: ignore[assignment]
         ds.export_caddy_root_ca = orig_exp  # type: ignore[assignment]
