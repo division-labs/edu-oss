@@ -1085,6 +1085,7 @@ services:
   caddy:
     <<: *hardened_security
     image: caddy:2.9.1-alpine
+    init: true
     restart: unless-stopped
     logging: *default_logging
     cap_add:
@@ -1114,7 +1115,7 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- --no-check-certificate https://127.0.0.1/caddy-healthz >/dev/null 2>&1 || exit 1"]
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 443 && wget -qO- http://127.0.0.1:2019/config/ >/dev/null 2>&1 || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 5

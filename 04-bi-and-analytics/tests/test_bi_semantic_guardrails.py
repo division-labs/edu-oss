@@ -3106,3 +3106,25 @@ def test_cross_platform_windows_support_and_vscodium_mlflow_hardening(
     assert "%-d" not in portal_src
     site_src = (REPO_ROOT / "05-service-delivery-and-pm/ticketing/cookbook_builder/site.py").read_text(encoding="utf-8")
     assert "zensical.exe" in site_src
+
+
+def test_caddy_healthchecks_avoid_ssl_client_zombie_leak() -> None:
+    """Verify #203 Caddy containers enable init: true and avoid BusyBox wget https:// ssl_client zombie leaks."""
+    import yaml
+
+    prod = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
+    caddy = prod["services"]["caddy"]
+    assert caddy.get("init") is True
+    caddy_hc = " ".join(str(x) for x in caddy["healthcheck"]["test"])
+    assert "https://" not in caddy_hc
+    assert "nc -z 127.0.0.1 443" in caddy_hc
+    assert "http://127.0.0.1:2019/config/" in caddy_hc
+
+    dev = yaml.safe_load((REPO_ROOT / "01-oltp-olap-and-dba/docker-compose.yml").read_text(encoding="utf-8"))
+    tab_tls = dev["services"]["tabularis-tls"]
+    assert tab_tls.get("init") is True
+    tab_hc = " ".join(str(x) for x in tab_tls["healthcheck"]["test"])
+    assert "https://" not in tab_hc
+    assert "nc -z 127.0.0.1 8978" in tab_hc
+    assert "http://127.0.0.1:2019/config/" in tab_hc
+
