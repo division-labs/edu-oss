@@ -2472,7 +2472,11 @@ def test_superset_tab345_modality_discount_yield_and_race_charts() -> None:
     gr_sql = (
         REPO_ROOT / "02-elt-and-orchestration/university_analytics/models/marts/federal/mart_ipeds_fall_enrollment_gr.sql"
     ).read_text(encoding="utf-8")
-    assert "cohort_n >= 10" in gr_sql and "ferpa_suppress_count" in gr_sql
+    assert "ferpa_suppress_value" in gr_sql and "ferpa_suppress_count" in gr_sql
+    macro_sql = (
+        REPO_ROOT / "02-elt-and-orchestration/university_analytics/macros/ferpa_suppression.sql"
+    ).read_text(encoding="utf-8")
+    assert "ferpa_suppress_value" in macro_sql and "ferpa_suppression_threshold" in macro_sql
 
 
 def test_eduai_non_keyword_natural_language_paraphrases_reach_layer2(monkeypatch: pytest.MonkeyPatch) -> None:

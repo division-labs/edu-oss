@@ -89,11 +89,11 @@ select
     {{ ferpa_suppress_count('pell_recipients_n') }} as pell_recipients_n_suppressed,
     {{ ferpa_suppress_count('loan_recipients_n') }} as loan_recipients_n_suppressed,
     {{ ferpa_suppression_status('student_n') }} as suppression_status,
-    case when grant_recipients_n >= 10 then round(avg_grant_raw, 2) end
+    {{ ferpa_suppress_value('round(avg_grant_raw, 2)', 'grant_recipients_n') }}
         as avg_grant_aid_usd_suppressed,
-    case when pell_recipients_n >= 10 then round(avg_pell_raw, 2) end
+    {{ ferpa_suppress_value('round(avg_pell_raw, 2)', 'pell_recipients_n') }}
         as avg_pell_aid_usd_suppressed,
-    case when student_n >= 10 then round(avg_net_price_title_iv_raw, 2) end
+    {{ ferpa_suppress_value('round(avg_net_price_title_iv_raw, 2)', 'student_n') }}
         as avg_net_price_title_iv_usd_suppressed,
     '{{ invocation_id }}' as invocation_id
 from agg

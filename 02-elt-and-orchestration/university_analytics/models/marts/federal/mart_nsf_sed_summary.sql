@@ -28,9 +28,7 @@ select
     {{ ferpa_suppress_count('doctorates_n') }} as doctorates_n_suppressed,
     {{ ferpa_suppress_count('definite_commitment_n') }} as definite_commitment_n_suppressed,
     {{ ferpa_suppression_status('doctorates_n') }} as suppression_status,
-    case
-        when doctorates_n >= 10
-            then round(100.0 * definite_commitment_n / doctorates_n, 2)
-    end as definite_commitment_pct,
+    {{ ferpa_suppress_value('round(100.0 * definite_commitment_n / doctorates_n, 2)', 'doctorates_n') }}
+        as definite_commitment_pct,
     '{{ invocation_id }}' as invocation_id
 from agg

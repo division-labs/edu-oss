@@ -136,11 +136,11 @@ select
     {{ ferpa_suppress_count('external_award_n') }} as external_award_n_suppressed,
     {{ ferpa_suppress_count('external_transfer_n') }} as external_transfer_n_suppressed,
     {{ ferpa_suppression_status('cohort_n') }} as suppression_status,
-    case when cohort_n >= 10 then round(100.0 * awarded_4yr_100_n / cohort_n, 2) end
+    {{ ferpa_suppress_value('round(100.0 * awarded_4yr_100_n / cohort_n, 2)', 'cohort_n') }}
         as grad_rate_100_pct,
-    case when cohort_n >= 10 then round(100.0 * awarded_6yr_150_n / cohort_n, 2) end
+    {{ ferpa_suppress_value('round(100.0 * awarded_6yr_150_n / cohort_n, 2)', 'cohort_n') }}
         as grad_rate_150_pct,
-    case when cohort_n >= 10 then round(100.0 * awarded_8yr_200_n / cohort_n, 2) end
+    {{ ferpa_suppress_value('round(100.0 * awarded_8yr_200_n / cohort_n, 2)', 'cohort_n') }}
         as grad_rate_200_pct,
     '{{ invocation_id }}' as invocation_id
 from agg

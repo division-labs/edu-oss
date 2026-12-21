@@ -60,10 +60,8 @@ select
     {{ ferpa_suppress_count('faculty_n') }} as faculty_n_suppressed,
     {{ ferpa_suppression_status('faculty_n') }} as suppression_status,
     round(total_attributed_sch / nullif(total_section_workload_fte, 0), 2) as sch_per_workload_fte,
-    case
-        when faculty_n >= 10 then round(100.0 * tenured_tt_n / faculty_n, 2)
-    end as pct_tenured_or_tt,
-    case
-        when faculty_n >= 10 then round(100.0 * adjunct_n / faculty_n, 2)
-    end as pct_adjunct
+    {{ ferpa_suppress_value('round(100.0 * tenured_tt_n / faculty_n, 2)', 'faculty_n') }}
+        as pct_tenured_or_tt,
+    {{ ferpa_suppress_value('round(100.0 * adjunct_n / faculty_n, 2)', 'faculty_n') }}
+        as pct_adjunct
 from agg

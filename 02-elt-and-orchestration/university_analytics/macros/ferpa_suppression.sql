@@ -23,3 +23,15 @@ CASE
     ELSE 'VISIBLE'
 END
 {%- endmacro %}
+
+{% macro ferpa_suppress_value(value_expr, count_expr, threshold=none) -%}
+{%- set enabled = var('ferpa_suppression_enabled', true) -%}
+{%- set eff_threshold = threshold if threshold is not none else var('ferpa_suppression_threshold', 10) -%}
+CASE
+    WHEN {{ count_expr }} IS NULL OR {{ count_expr }} <= 0 THEN NULL
+    {% if enabled -%}
+    WHEN {{ count_expr }} < {{ eff_threshold }} THEN NULL
+    {% endif -%}
+    ELSE {{ value_expr }}
+END
+{%- endmacro %}

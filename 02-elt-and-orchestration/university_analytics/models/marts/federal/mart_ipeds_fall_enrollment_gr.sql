@@ -68,8 +68,7 @@ select
     {{ ferpa_suppress_count('cohort_n') }} as cohort_n_suppressed,
     {{ ferpa_suppress_count('grad_150_n') }} as grad_150_n_suppressed,
     {{ ferpa_suppression_status('cohort_n') }} as suppression_status,
-    case
-        when cohort_n >= 10 then round(100.0 * grad_150_n / cohort_n, 2)
-    end as grad_rate_150_pct,
+    {{ ferpa_suppress_value('round(100.0 * grad_150_n / cohort_n, 2)', 'cohort_n') }}
+        as grad_rate_150_pct,
     '{{ invocation_id }}' as invocation_id
 from joined

@@ -69,7 +69,6 @@ select
         when is_on_campus_resident and operational_bed_capacity > 0
             then round(100.0 * student_n / operational_bed_capacity, 2)
     end as occupancy_pct,
-    case
-        when student_n >= 10 then round(100.0 * persisted_n / student_n, 2)
-    end as next_term_persistence_pct
+    {{ ferpa_suppress_value('round(100.0 * persisted_n / student_n, 2)', 'student_n') }}
+        as next_term_persistence_pct
 from agg

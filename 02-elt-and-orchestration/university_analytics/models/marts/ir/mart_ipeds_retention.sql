@@ -58,7 +58,6 @@ select
     {{ ferpa_suppress_count('cohort_n') }} as cohort_n_suppressed,
     {{ ferpa_suppress_count('retained_n') }} as retained_n_suppressed,
     {{ ferpa_suppression_status('cohort_n') }} as suppression_status,
-    case
-        when cohort_n >= 10 then round(100.0 * retained_n / cohort_n, 2)
-    end as retention_rate_pct
+    {{ ferpa_suppress_value('round(100.0 * retained_n / cohort_n, 2)', 'cohort_n') }}
+        as retention_rate_pct
 from agg
