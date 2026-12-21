@@ -3250,3 +3250,18 @@ def test_retention_measurement_term_and_eduai_bounded_sql_repair(
     repair_prompt_txt = str(captured_calls[1]["prompt"])
     assert "'20253'" in repair_prompt_txt and "ARTS" not in repair_prompt_txt
 
+    # 3. verify_portal_e2e.py exposes cross-platform browser/TLS/notebook plan options
+    e2e_mod = runpy.run_path(str(REPO_ROOT / "scripts/verify_portal_e2e.py"))
+    multi_plan = e2e_mod["build_e2e_plan"](
+        "https://localhost",
+        include_mlflow=True,
+        include_ide_notebook=True,
+        browser="webkit,msedge",
+        strict_tls=True,
+    )
+    assert multi_plan["browser"] == "webkit,msedge"
+    assert multi_plan["strict_tls"] is True
+    assert multi_plan["include_ide_notebook"] is True
+    admin_row = next(r for r in multi_plan["matrix"] if r["role_id"] == "admin")
+    assert "https://localhost/ide/" in admin_row["allowed_urls"]
+

@@ -34,7 +34,7 @@ This ledger tracks which host platforms, container runtimes, remote access topol
 | Platform | Hardware / OS | Container Runtime & Arch | Status | Scope Verified | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Mac Mini** | Apple Silicon · macOS | Colima + Docker CLI (`linux/arm64`) | **Provisional** | — | Re-verify `v0.5.0-rc.1` clean-machine gate |
-| **MacBook Pro** | Apple Silicon · macOS | Colima / Docker Desktop (`linux/arm64`) | **Provisional** | — | Clean-slate `v0.5.0-rc.1` build + E2E passed; awaiting user browser sign-off |
+| **MacBook Pro** | Apple Silicon · macOS | Colima / Docker Desktop (`linux/arm64`) | **Certified** | Full `--scale full` clean-slate boot, `make doctor`, 4-role E2E + live `gemma4:26b` Decider/SQL, strict-TLS Safari/WebKit & Edge, Caddy `0`-zombie health | Tested with Colima (`linux/arm64`) + host Ollama `gemma4:26b` MLX Metal GPU; `frappe/helpdesk` runs via Rosetta `linux/amd64` |
 | **Windows 11 Workstation** | x86_64 · Windows 11 | Docker Desktop + Native Windows (`uv`) / WSL 2 (`linux/amd64`) | **Provisional** | — | Awaiting live Windows host verification |
 | **Linux Server / Remote VM** | x86_64 / ARM64 · Ubuntu 24.04 | Docker Engine + Compose plugin | **Provisional** | — | Awaiting live standalone Linux VM run |
 
@@ -42,9 +42,9 @@ This ledger tracks which host platforms, container runtimes, remote access topol
 
 | Browser | Engine & OS | Local Demo CA Trust Path | Status | Scope Verified | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Safari** | WebKit · macOS | `~/Library/Keychains/login.keychain-db` (auto-trusted by `demo_stack.py`) | **Provisional** | WebKit 27.2 E2E + VSCodium `eduoss-venv` notebook execution | Pending live Safari visual sign-off |
+| **Safari** | WebKit · macOS | `~/Library/Keychains/login.keychain-db` (auto-trusted by `demo_stack.py`) | **Certified** | Strict-TLS WebKit 27.2 E2E (`--strict-tls --include-mlflow --include-ide --include-ide-notebook`), `/sso/frappe`, Superset/OpenMetadata/Cookbook/Dagster/Tabularis/MLflow, VSCodium `eduoss-venv` notebook + Private Window sign-off | Clear Safari `localhost` Website Data once if upgrading from an older demo CA cert |
 | **Google Chrome** | Blink · macOS / Windows / Linux | macOS login Keychain / Windows Root store / Linux system CA | **Provisional** | — | Pending live Chrome sign-off |
-| **Microsoft Edge** | Blink · macOS / Windows | macOS login Keychain / Windows Root store | **Provisional** | Headless Edge Portal E2E (`verify_portal_e2e.py`) | Pending live interactive Edge sign-off |
+| **Microsoft Edge** | Blink · macOS / Windows | macOS login Keychain / Windows Root store | **Certified** | Strict-TLS `msedge` E2E (`--strict-tls --include-mlflow --include-ide --include-ide-notebook`), `/sso/frappe`, Superset/OpenMetadata/Cookbook/Dagster/Tabularis/MLflow, VSCodium `eduoss-venv` notebook | Verified on macOS (`--browser msedge --strict-tls`) |
 | **Mozilla Firefox** | Gecko · macOS / Windows / Linux | `security.enterprise_roots.enabled` / NSS cert store (`certutil`) | **Provisional** | — | Pending live Firefox sign-off |
 
 ### Remote Connections
@@ -56,3 +56,11 @@ This ledger tracks which host platforms, container runtimes, remote access topol
 | **MacBook Pro** | Mac Mini | LAN / Tailscale · Caddy HTTPS (`EDUOSS_DOMAIN`) | **Provisional** | Pending live cross-machine test |
 | **Windows Laptop** | Mac Mini | LAN / Tailscale · Caddy HTTPS (`EDUOSS_DOMAIN`) | **Provisional** | Pending live cross-machine test |
 | **Remote Browser** | Ubuntu Demo VM (`cloud-init.yaml`) | HTTPS (`nip.io` / custom DNS · Caddy ACME) | **Provisional** | Pending live VM test |
+
+### Gate Verification Ledger
+
+| Target | Gate Checklist | Passed Checks & Evidence |
+| :--- | :--- | :--- |
+| **MacBook Pro** (`linux/arm64` Colima) | Checklist 1 (Host) | `make bootstrap`; `make demo-reset && make demo-up` (`--scale full`, `dbt build` `PASS=178 WARN=0 ERROR=0`); `make doctor` (`FAIL=0`); `verify_portal_e2e.py --include-mlflow --include-ide --include-decider` (`passed: true`, 4 roles); local Ollama `gemma4:26b` (`nvfp4` Metal GPU MLX) Text-to-SQL & Decider; `caddy` (`0` zombies, `healthy`) |
+| **Safari** (`WebKit 27.2`, macOS) | Checklist 3 (Browser) | `verify_portal_e2e.py --browser webkit --strict-tls --include-mlflow --include-ide --include-ide-notebook` (`passed: true`, 4 roles, `page_errors=[]`, `failed_assets=[]`, `ide_notebook` 3 cells / `eduoss-venv` / executed); interactive Superset tabs, OpenMetadata, Cookbook, Dagster, Tabularis, MLflow, `/sso/frappe`, and Private Window sign-off |
+| **Microsoft Edge** (macOS) | Checklist 3 (Browser) | `verify_portal_e2e.py --browser msedge --strict-tls --include-mlflow --include-ide --include-ide-notebook` (`passed: true`, 4 roles, `page_errors=[]`, `failed_assets=[]`, `ide_notebook` 3 cells / `eduoss-venv` / executed); interactive Superset tabs, OpenMetadata, Cookbook, Dagster, Tabularis, MLflow, `/sso/frappe` |
