@@ -98,7 +98,38 @@ if (hostname === parentOriginHash || hostname.startsWith(parentOriginHash + '.')
 
     # Re-calling preserves persistent Root CA unless rotate=True
     assert ds.ensure_demo_local_ca(tls_dir)["cert"].read_bytes() == cert1
-    assert ds.ensure_demo_local_ca(tls_dir, rotate=True)["cert"].read_bytes() != cert1
+    ca2 = ds.ensure_demo_local_ca(tls_dir, rotate=True)
+    assert ca2["cert"].read_bytes() != cert1
+
+    # Scoped Keychain cleanup deletes only superseded EduOSS Demo Local Authority certs
+    fake_kc = tmp_path / "login.keychain-db"
+    fake_kc.write_text("stub", encoding="utf-8")
+    from datetime import UTC, datetime, timedelta
+
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    other_key = ec.generate_private_key(ec.SECP256R1())
+    now_dt = datetime.now(UTC)
+    other_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Other Corporate CA")])
+    other_cert = (
+        x509.CertificateBuilder()
+        .subject_name(other_name)
+        .issuer_name(other_name)
+        .public_key(other_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now_dt - timedelta(minutes=5))
+        .not_valid_after(now_dt + timedelta(days=30))
+        .sign(other_key, hashes.SHA256())
+    )
+    stale_fp = parsed.fingerprint(hashes.SHA256()).hex().upper()
+    active_fp = x509.load_pem_x509_certificate(ca2["cert"].read_bytes()).fingerprint(hashes.SHA256()).hex().upper()
+    combined_pem = (
+        cert1.decode("utf-8")
+        + ca2["cert"].read_text(encoding="utf-8")
+        + other_cert.public_bytes(serialization.Encoding.PEM).decode("utf-8")
+    )
 
     # Demo TLS overlay activates strictly for demo + demo security_profile + internal + loopback
     assert ds._demo_tls_overlay_files(
@@ -134,15 +165,23 @@ if (hostname === parentOriginHash || hostname.startsWith(parentOriginHash + '.')
 
         def _fake_verify(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
             monkeypatch_calls.append(cmd)
+            if cmd[1] == "find-certificate":
+                return subprocess.CompletedProcess(cmd, 0, combined_pem, "")
+            if cmd[1] == "delete-certificate":
+                return subprocess.CompletedProcess(cmd, 0, "", "")
             if cmd[1] == "add-trusted-cert":
                 assert "-d" not in cmd and "login.keychain-db" in cmd[5]
                 return subprocess.CompletedProcess(cmd, 0, "", "")
             # Fail initial verify-cert, pass after add-trusted-cert
-            rc = 0 if len(monkeypatch_calls) >= 3 else 1
+            verify_calls = [c for c in monkeypatch_calls if c[1] == "verify-cert"]
+            rc = 0 if len(verify_calls) >= 2 else 1
             return subprocess.CompletedProcess(cmd, rc, "", "" if rc == 0 else "CSSMERR_TP_NOT_TRUSTED")
 
         ds.subprocess.run = _fake_verify  # type: ignore[assignment]
-        trusted, hint = ds._ensure_macos_login_keychain_trust(ca1["cert"])
+        deleted_fps = ds._cleanup_stale_macos_demo_ca_certs(keep_cert=ca2["cert"], login_keychain=fake_kc)
+        assert deleted_fps == [stale_fp] and active_fp not in deleted_fps
+        monkeypatch_calls.clear()
+        trusted, hint = ds._ensure_macos_login_keychain_trust(ca2["cert"])
         assert trusted is True and hint is None
         assert any(c[1] == "add-trusted-cert" for c in monkeypatch_calls)
     finally:
