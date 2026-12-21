@@ -102,11 +102,11 @@ select
     {{ ferpa_suppress_count('graduated_elsewhere_n') }} as graduated_elsewhere_n_suppressed,
     {{ ferpa_suppress_count('still_enrolled_any_inst_n') }} as still_enrolled_any_inst_n_suppressed,
     {{ ferpa_suppression_status('cohort_n') }} as suppression_status,
-    case when cohort_n >= 10 then round(100.0 * graduated_this_inst_6yr_n / cohort_n, 2) end
+    {{ ferpa_suppress_value('round(100.0 * graduated_this_inst_6yr_n / cohort_n, 2)', 'cohort_n') }}
         as graduated_this_institution_pct,
-    case when cohort_n >= 10 then round(100.0 * graduated_elsewhere_n / cohort_n, 2) end
+    {{ ferpa_suppress_value('round(100.0 * graduated_elsewhere_n / cohort_n, 2)', 'cohort_n') }}
         as graduated_elsewhere_pct,
-    case when cohort_n >= 10 then round(100.0 * still_enrolled_any_inst_n / cohort_n, 2) end
+    {{ ferpa_suppress_value('round(100.0 * still_enrolled_any_inst_n / cohort_n, 2)', 'cohort_n') }}
         as still_enrolled_this_or_other_pct,
     '{{ invocation_id }}' as invocation_id
 from agg

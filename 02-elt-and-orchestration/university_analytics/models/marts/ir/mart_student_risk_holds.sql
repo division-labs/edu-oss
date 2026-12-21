@@ -60,7 +60,6 @@ select
     {{ ferpa_suppress_count('student_n') }} as student_n_suppressed,
     {{ ferpa_suppress_count('persisted_n') }} as persisted_n_suppressed,
     {{ ferpa_suppression_status('student_n') }} as suppression_status,
-    case
-        when student_n >= 10 then round(100.0 * persisted_n / student_n, 2)
-    end as next_term_persistence_pct
+    {{ ferpa_suppress_value('round(100.0 * persisted_n / student_n, 2)', 'student_n') }}
+        as next_term_persistence_pct
 from agg

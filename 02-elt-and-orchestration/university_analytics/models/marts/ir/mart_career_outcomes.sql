@@ -76,19 +76,12 @@ select
     {{ ferpa_suppress_count('graduates_n') }} as graduates_n_suppressed,
     {{ ferpa_suppress_count('known_outcomes_n') }} as known_outcomes_n_suppressed,
     {{ ferpa_suppression_status('graduates_n') }} as suppression_status,
-    case
-        when graduates_n >= 10
-            then round(100.0 * known_outcomes_n / graduates_n, 2)
-    end as knowledge_rate_pct,
-    case
-        when seeking_outcomes_denom_n >= 10
-            then round(100.0 * positive_outcomes_n / seeking_outcomes_denom_n, 2)
-    end as career_outcomes_rate_pct,
-    case
-        when total_employed_n >= 10
-            then round(100.0 * in_field_employed_n / total_employed_n, 2)
-    end as in_field_employment_pct,
-    case
-        when salary_n >= 10 then round(median_ft_salary_raw, 2)
-    end as median_starting_salary_usd_suppressed
+    {{ ferpa_suppress_value('round(100.0 * known_outcomes_n / graduates_n, 2)', 'graduates_n') }}
+        as knowledge_rate_pct,
+    {{ ferpa_suppress_value('round(100.0 * positive_outcomes_n / seeking_outcomes_denom_n, 2)', 'seeking_outcomes_denom_n') }}
+        as career_outcomes_rate_pct,
+    {{ ferpa_suppress_value('round(100.0 * in_field_employed_n / total_employed_n, 2)', 'total_employed_n') }}
+        as in_field_employment_pct,
+    {{ ferpa_suppress_value('round(median_ft_salary_raw, 2)', 'salary_n') }}
+        as median_starting_salary_usd_suppressed
 from agg

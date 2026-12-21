@@ -44,9 +44,9 @@ select
     appointed_fte,
     {{ ferpa_suppress_count('faculty_n') }} as faculty_n_suppressed,
     {{ ferpa_suppression_status('faculty_n') }} as suppression_status,
-    case when faculty_n >= 10 then round(mean_salary_raw, 2) end
+    {{ ferpa_suppress_value('round(mean_salary_raw, 2)', 'faculty_n') }}
         as mean_salary_9mo_equated_suppressed,
-    case when faculty_n >= 10 then round(median_salary_raw, 2) end
+    {{ ferpa_suppress_value('round(median_salary_raw, 2)', 'faculty_n') }}
         as median_salary_9mo_equated_suppressed,
     '{{ invocation_id }}' as invocation_id
 from agg
