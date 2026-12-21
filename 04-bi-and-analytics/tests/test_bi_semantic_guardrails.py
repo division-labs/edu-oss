@@ -1721,10 +1721,14 @@ def test_cloud_init_remote_vm_spec_and_bootstrap_script(tmp_path: Path) -> None:
         "openssl rand -hex 24",
         "openssl rand -base64 32",
         "ufw default deny incoming",
+        "11434",
+        "OLLAMA_HOST=0.0.0.0:11434",
+        "MINIO_BRONZE_WRITER_SECRET_KEY",
         "tailscale0",
         "gemma3:4b",
         "--profile demo-auth",
         "make validate-env",
+        "scripts/doctor.py --json",
         "make doctor",
     ):
         assert expected in boot_script
@@ -1827,7 +1831,7 @@ def test_demo_stack_and_stop_stack_lifecycle_configs(
     assert len(prod_entries) == 2
     assert {entry[2] for entry in prod_entries} == {None, "eduoss_demo"}
     for _, profiles, _ in prod_entries:
-        assert {"demo-auth", "admin", "ide", "gpu"}.issubset(set(profiles))
+        assert {"demo-auth", "idp-mfa", "mail-demo", "admin", "ide", "ml", "gpu", "decider"}.issubset(set(profiles))
 
     # 4. Adaptive DuckDB memory limits & Parquet dlt loading prevent exit-137 OOM on constrained Docker VMs
     rec = demo_mod["_recommended_duckdb_mem_limit"]

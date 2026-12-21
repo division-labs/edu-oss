@@ -32,10 +32,11 @@ from scripts.provision_schema import (
     resolve_profiles,
 )
 from scripts.runtime_env import (
-    docker_exec as _docker_exec,
+    ALL_PROD_PROFILES,
+    parse_env_file,
 )
 from scripts.runtime_env import (
-    parse_env_file,
+    docker_exec as _docker_exec,
 )
 from scripts.runtime_env import (
     wait_for_container_healthy as _wait_for_container_healthy,
@@ -911,7 +912,7 @@ def demo_pull(
 
 def demo_down(repo_root: Path = REPO_ROOT, remove_volumes: bool = False) -> None:
     """Stop/remove the unified turnkey Portal stack (`eduoss_demo`)."""
-    cmd = [*_compose_cmd(repo_root, profiles=("demo-auth", "admin", "ide", "ml", "gpu", "decider")), "down"]
+    cmd = [*_compose_cmd(repo_root, profiles=ALL_PROD_PROFILES), "down"]
     if remove_volumes:
         cmd.append("-v")
     title = "edu-oss Turnkey Portal Reset" if remove_volumes else "edu-oss Turnkey Portal Stop"
