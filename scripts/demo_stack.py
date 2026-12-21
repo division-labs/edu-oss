@@ -933,10 +933,81 @@ def _demo_tls_overlay_files(
     return (overlay_rel,)
 
 
+def _cert_matches_eduoss_demo_ca(cert: x509.Certificate) -> bool:
+    """Return True only when both Subject and Issuer match EduOSS Local Demo Authority."""
+    def _attrs(name: x509.Name) -> tuple[str | None, str | None]:
+        orgs = name.get_attributes_for_oid(NameOID.ORGANIZATION_NAME)
+        cns = name.get_attributes_for_oid(NameOID.COMMON_NAME)
+        return (
+            str(orgs[0].value) if orgs else None,
+            str(cns[0].value) if cns else None,
+        )
+
+    expected = ("EduOSS Local Demo", "EduOSS Demo Local Authority")
+    return _attrs(cert.subject) == expected and _attrs(cert.issuer) == expected
+
+
+def _cleanup_stale_macos_demo_ca_certs(
+    keep_cert: Path | None = None,
+    *,
+    login_keychain: Path | None = None,
+) -> list[str]:
+    """Delete superseded EduOSS Demo Local Authority certs from login.keychain-db only."""
+    if platform.system() != "Darwin":
+        return []
+    kc = login_keychain or (Path.home() / "Library" / "Keychains" / "login.keychain-db")
+    if not kc.is_file():
+        return []
+
+    keep_fp: str | None = None
+    if keep_cert is not None and keep_cert.is_file():
+        try:
+            active_cert = x509.load_pem_x509_certificate(keep_cert.read_bytes())
+            keep_fp = active_cert.fingerprint(hashes.SHA256()).hex().upper()
+        except ValueError:
+            keep_fp = None
+
+    res = subprocess.run(
+        ["security", "find-certificate", "-a", "-c", "EduOSS Demo Local Authority", "-p", str(kc)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0 or not res.stdout.strip():
+        return []
+
+    deleted: list[str] = []
+    marker = "-----BEGIN CERTIFICATE-----"
+    for block in res.stdout.split(marker):
+        if not block.strip():
+            continue
+        pem_bytes = (marker + block).encode("utf-8")
+        try:
+            cert = x509.load_pem_x509_certificate(pem_bytes)
+        except ValueError:
+            continue
+        if not _cert_matches_eduoss_demo_ca(cert):
+            continue
+        fp = cert.fingerprint(hashes.SHA256()).hex().upper()
+        if keep_fp is not None and fp == keep_fp:
+            continue
+        del_res = subprocess.run(
+            ["security", "delete-certificate", "-Z", fp, str(kc)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if del_res.returncode == 0:
+            deleted.append(fp)
+    return deleted
+
+
 def _ensure_macos_login_keychain_trust(ca_cert: Path) -> tuple[bool, str | None]:
     """Trust the local demo Root CA in macOS user login keychain (no sudo); returns (trusted, fallback_hint)."""
     if platform.system() != "Darwin" or not ca_cert.is_file():
         return False, None
+    login_kc = Path.home() / "Library" / "Keychains" / "login.keychain-db"
+    _cleanup_stale_macos_demo_ca_certs(keep_cert=ca_cert, login_keychain=login_kc)
     verify = subprocess.run(
         ["security", "verify-cert", "-c", str(ca_cert), "-p", "basic"],
         capture_output=True,
@@ -945,7 +1016,6 @@ def _ensure_macos_login_keychain_trust(ca_cert: Path) -> tuple[bool, str | None]
     )
     if verify.returncode == 0:
         return True, None
-    login_kc = Path.home() / "Library" / "Keychains" / "login.keychain-db"
     add_cmd = ["security", "add-trusted-cert", "-r", "trustRoot", "-k", str(login_kc), str(ca_cert)]
     add_res = subprocess.run(add_cmd, capture_output=True, text=True, check=False)
     if add_res.returncode == 0:
@@ -1173,6 +1243,7 @@ def demo_down(repo_root: Path = REPO_ROOT, remove_volumes: bool = False, rotate_
     ):
         ui.run(cmd, cwd=repo_root, check=False)
         if remove_volumes and rotate_ca:
+            _cleanup_stale_macos_demo_ca_certs(keep_cert=None)
             tls_dir = Path(os.getenv("EDUOSS_DEMO_TLS_DIR") or DEFAULT_DEMO_TLS_DIR).expanduser()
             for fname in ("root.crt", "root.key", "demo-pki.caddy"):
                 fpath = tls_dir / fname
