@@ -1700,7 +1700,10 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
         assert dict(ext_req.sent_headers)["Location"] == "/helpdesk"
 
 
-def test_cloud_init_remote_vm_spec_and_bootstrap_script(tmp_path: Path) -> None:
+def test_cloud_init_remote_vm_spec_and_bootstrap_script(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import runpy
     import subprocess
 
     import yaml
@@ -1731,7 +1734,9 @@ def test_cloud_init_remote_vm_spec_and_bootstrap_script(tmp_path: Path) -> None:
         "OLLAMA_HOST=0.0.0.0:11434",
         "MINIO_BRONZE_WRITER_SECRET_KEY",
         "tailscale0",
-        "gemma3:4b",
+        "hf.co/unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q2_K_XL",
+        "EDUOSS_OLLAMA_UPSTREAM",
+        "docker-compose.gpu-nvidia.yml",
         "--profile demo-auth",
         "make validate-env",
         "scripts/doctor.py --json",
@@ -1739,6 +1744,69 @@ def test_cloud_init_remote_vm_spec_and_bootstrap_script(tmp_path: Path) -> None:
     ):
         assert expected in boot_script
     assert (REPO_ROOT / "docs/REMOTE-DEMO-VM.md").is_file()
+
+    # Validate GPU topology resolution: Apple Silicon MLX, host/container NVIDIA, and 2-bit CPU fallback
+    rt_mod = runpy.run_path(str(REPO_ROOT / "scripts/runtime_env.py"))
+    topo_mac = rt_mod["resolve_ollama_topology"](
+        system_name="Darwin",
+        machine_arch="arm64",
+        host_ollama_probe=lambda: True,
+        nvidia_probe=lambda: (False, False),
+    )
+    assert topo_mac["accel_mode"] == "apple_mlx"
+    assert topo_mac["model"] == "gemma4:26b-mlx"
+    assert topo_mac["upstream"] == "host.docker.internal:11434"
+
+    topo_cpu = rt_mod["resolve_ollama_topology"](
+        system_name="Linux",
+        machine_arch="x86_64",
+        gpu_profile_requested=True,
+        host_ollama_probe=lambda: False,
+        nvidia_probe=lambda: (False, False),
+    )
+    assert topo_cpu["accel_mode"] == "cpu_2bit"
+    assert topo_cpu["use_nvidia_overlay"] is False
+    assert topo_cpu["model"] == "hf.co/unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q2_K_XL"
+    assert topo_cpu["upstream"] == "ollama:11434"
+
+    topo_nv = rt_mod["resolve_ollama_topology"](
+        system_name="Linux",
+        machine_arch="x86_64",
+        gpu_profile_requested=True,
+        host_ollama_probe=lambda: False,
+        nvidia_probe=lambda: (True, True),
+    )
+    assert topo_nv["accel_mode"] == "nvidia_container"
+    assert topo_nv["use_nvidia_overlay"] is True
+    assert topo_nv["model"] == "gemma4:26b"
+
+    # Validate eduai_engine.resolve_ollama_model prefers MLX on Apple Silicon and matches 2-bit 26B GGUF
+    eng_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/ai_assistant/eduai_engine.py"))
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        eng_mod["requests"],
+        "get",
+        lambda *a, **kw: SimpleNamespace(
+            ok=True,
+            json=lambda: {
+                "models": [
+                    {"name": "gemma4:26b-mlx"},
+                    {"name": "hf.co/unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q2_K_XL"},
+                ]
+            },
+        ),
+    )
+    assert eng_mod["resolve_ollama_model"]("gemma4:26b", prefer_mlx=True) == "gemma4:26b-mlx"
+    monkeypatch.setattr(
+        eng_mod["requests"],
+        "get",
+        lambda *a, **kw: SimpleNamespace(
+            ok=True,
+            json=lambda: {"models": [{"name": "hf.co/unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q2_K_XL"}]},
+        ),
+    )
+    assert eng_mod["resolve_ollama_model"]("gemma4:26b", prefer_mlx=False) == "hf.co/unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q2_K_XL"
 
 
 def test_demo_stack_and_stop_stack_lifecycle_configs(

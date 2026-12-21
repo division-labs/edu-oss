@@ -15,8 +15,8 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.console_ui import StepProgress
+from scripts.runtime_env import detect_nvidia_gpu_and_runtime, venv_bin_dir, venv_executable
 from scripts.runtime_env import load_env_defaults as _load_env_file
-from scripts.runtime_env import venv_bin_dir, venv_executable
 from scripts.runtime_secrets import get_secret
 
 __all__ = ["cmd_bootstrap", "cmd_prod_up", "ensure_internal_tls_certs", "main", "venv_bin_dir", "venv_executable"]
@@ -296,6 +296,11 @@ def cmd_prod_up(repo_root: Path = REPO_ROOT) -> int:
             if os.getenv("EDUOSS_INTERNAL_TLS", "false").strip().lower() == "true":
                 ensure_internal_tls_certs(repo_root / "deploy" / "tls" / "certs")
                 compose_cmd.extend(["-f", "deploy/docker-compose.internal-tls.yml"])
+            profiles_cfg = {p.strip() for p in os.getenv("COMPOSE_PROFILES", "").split(",") if p.strip()}
+            if "gpu" in profiles_cfg:
+                _, has_nvidia_rt = detect_nvidia_gpu_and_runtime()
+                if has_nvidia_rt and (repo_root / "deploy" / "docker-compose.gpu-nvidia.yml").is_file():
+                    compose_cmd.extend(["-f", "deploy/docker-compose.gpu-nvidia.yml"])
             compose_cmd.extend(["up", "-d", "--build"])
         with ui.step("Building & starting production Compose services", done_label="Production stack started"):
             ui.run(compose_cmd, cwd=repo_root)

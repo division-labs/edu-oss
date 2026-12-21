@@ -9,10 +9,11 @@ Deploy a turnkey, zero-trust **`edu-oss` Remote Demo & Pilot Box** on any Ubuntu
 
 ## 1. Recommended VM Sizing
 
-| Profile | vCPU | RAM | Disk | Ollama Model | Notes |
+| Profile | vCPU | RAM | Disk | Ollama Model (`ollama pull`) | Notes |
 | :--- | :---: | :---: | :---: | :--- | :--- |
-| **CPU Evaluation Box (Default)** | 8 | 32 GB | 100 GB NVMe | `gemma3:4b` (or `qwen2.5:3b`) | Runs all containers + responsive CPU Text-to-SQL |
-| **GPU-Enabled Box (`--profile gpu`)** | 8+ | 32+ GB (+16 GB VRAM) | 150 GB NVMe | `gemma4:26b` | Containerized Ollama GPU profile |
+| **Apple Silicon (macOS Host)** | 8+ | 24–32+ GB | 100 GB | `gemma4:26b-mlx` | Native Metal/MLX via `host.docker.internal:11434` bridge |
+| **Linux/Windows GPU (Host or `--profile gpu`)** | 8+ | 32+ GB (+16 GB VRAM) | 150 GB NVMe | `gemma4:26b` | Host GPU first, or `--profile gpu` + `deploy/docker-compose.gpu-nvidia.yml` |
+| **CPU-Only Evaluation Box (Fallback)** | 8 | 32 GB | 100 GB NVMe | `hf.co/unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q2_K_XL` | 2-bit Gemma 4 26B-A4B MoE quantization via `ollama pull` |
 
 ---
 
