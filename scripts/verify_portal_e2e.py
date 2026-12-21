@@ -181,37 +181,59 @@ def _verify_vscodium_notebook(page: object, base_url: str) -> dict[str, object]:
     if cell_count < 3:
         raise AssertionError(f"Expected >=3 notebook cells, got {cell_count}")
 
+    # Wait briefly for Jupyter extension to populate the kernel toolbar / picker
+    for _ in range(12):
+        wb_now = str(page.inner_text(".monaco-workbench"))  # type: ignore[attr-defined]
+        if ("eduoss-venv" in wb_now) or ("Python 3.12" in wb_now):
+            break
+        time.sleep(1)
+
     run_all_btn = page.locator(".notebook-toolbar-container [aria-label='Run All']").first  # type: ignore[attr-defined]
     run_all_btn.wait_for(state="visible", timeout=15000)
     run_all_btn.click()
-    time.sleep(2)
-
-    # Select eduoss-venv if VSCodium prompts for kernel selection
-    if page.locator(".quick-input-box input").is_visible():  # type: ignore[attr-defined]
-        venv_row = page.locator(".quick-input-list-row:has-text('eduoss-venv')").first  # type: ignore[attr-defined]
-        if venv_row.count() == 0:
-            py_env_row = page.locator(".quick-input-list-row:has-text('Python Environments')").first  # type: ignore[attr-defined]
-            if py_env_row.count() > 0:
-                py_env_row.click()
-                time.sleep(1.5)
-        if venv_row.count() > 0:
-            venv_row.click()
 
     outputs = 0
+    kernel_ok = False
     for _ in range(40):
+        # Select eduoss-venv if VSCodium opens the kernel picker
+        if page.locator(".quick-input-box input").is_visible():  # type: ignore[attr-defined]
+            venv_row = page.locator(".quick-input-list-row:has-text('eduoss-venv')").first  # type: ignore[attr-defined]
+            if venv_row.count() == 0:
+                py_env_row = page.locator(".quick-input-list-row:has-text('Python Environments')").first  # type: ignore[attr-defined]
+                if py_env_row.count() > 0:
+                    py_env_row.click()
+                    time.sleep(1)
+            if venv_row.count() > 0:
+                venv_row.click()
+        wb_txt = str(page.inner_text(".monaco-workbench"))  # type: ignore[attr-defined]
+        kernel_ok = ("eduoss-venv" in wb_txt) or ("Python 3.12" in wb_txt)
         outputs = page.locator(  # type: ignore[attr-defined]
             ".notebook-editor .output-container, .notebook-editor .cell-output-container, .notebook-editor iframe.webview"
         ).count()
-        if outputs >= 3:
+        if kernel_ok and outputs >= 3:
             break
         time.sleep(1)
     if outputs < 1:
         raise AssertionError(f"Expected notebook outputs after Run All, got {outputs}")
-    wb_txt = str(page.inner_text(".monaco-workbench"))  # type: ignore[attr-defined]
-    kernel_ok = ("eduoss-venv" in wb_txt) or ("Python 3.12" in wb_txt)
     if not kernel_ok:
         raise AssertionError("Expected eduoss-venv / Python 3.12 kernel indicator in VSCodium workbench.")
     return {"cells": cell_count, "outputs": outputs, "kernel_ok": kernel_ok}
+
+
+def _is_ignored_e2e_response(status: int, url: str, blocked_prefixes: list[str]) -> bool:
+    """Ignore expected RBAC blocks and harmless upstream optional probes during E2E asset checks."""
+    if any(bp in url for bp in blocked_prefixes):
+        return True
+    if status == 400 and "/socket.io/" in url:
+        return True
+    if status == 404 and (url.endswith("/favicon.ico") or "/favicons/" in url):
+        return True
+    # Tabularis optional plugin locales / disabled registry RPC and MLflow basic-auth probe
+    if status == 409 and "/dba/api/v1/rpc/fetch_plugin_registry" in url:
+        return True
+    if status == 404 and "/dba/api/v1/assets/plugins/" in url and "/locales/" in url:
+        return True
+    return bool(status == 404 and "/mlflow/ajax-api/2.0/mlflow/users/current" in url)
 
 
 def verify_portal_playwright(
@@ -227,6 +249,7 @@ def verify_portal_playwright(
 ) -> dict[str, object]:
     """Execute live headless browser checks across Portal, RBAC, EduAI guardrails & VSCodium notebooks."""
     try:
+        from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
         from playwright.sync_api import sync_playwright
     except ImportError as exc:
         raise RuntimeError(
@@ -269,10 +292,7 @@ def verify_portal_playwright(
                 page.on(
                     "response",
                     lambda resp, fa=failed_assets, bp_list=blocked_prefixes: fa.append(f"{resp.status} {resp.url}")
-                    if resp.status >= 400
-                    and not any(bp in resp.url for bp in bp_list)
-                    and not ("/socket.io/" in resp.url and resp.status == 400)
-                    and not (resp.status == 404 and resp.url.endswith("/favicon.ico"))
+                    if resp.status >= 400 and not _is_ignored_e2e_response(resp.status, resp.url, bp_list)
                     else None,
                 )
 
@@ -293,6 +313,10 @@ def verify_portal_playwright(
                     status = resp.status if resp else 0
                     if status >= 400:
                         raise AssertionError(f"Expected HTTP <400 for {role_id} at {target_url}, got {status}")
+                    try:
+                        page.wait_for_load_state("networkidle", timeout=4000)
+                    except PlaywrightTimeoutError:
+                        pass
                     if target_url.rstrip("/").endswith(("/helpdesk", "/sso/frappe")):
                         page.wait_for_load_state("networkidle")
                         oidc_btn = page.locator("text=Login with EduOSS OIDC")
