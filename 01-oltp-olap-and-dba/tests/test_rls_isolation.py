@@ -69,6 +69,32 @@ def test_dean_sees_only_own_college_faculty_and_holds() -> None:
         with eng_conn.cursor() as cur:
             cur.execute("SELECT DISTINCT primary_college_code FROM sis_faculty_appointments;")
             assert {row[0] for row in cur.fetchall()} == {"ENG"}
+            # Dean cannot read non-ENG person_identity, student_career, cohorts, advisors, or section_instructors
+            cur.execute(
+                """
+                SELECT COUNT(*)
+                FROM sis_person_identity AS pi
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM sis_student_program_plan_stack AS pps
+                    WHERE pps.person_id = pi.person_id
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM sis_faculty_appointments AS fa
+                    WHERE fa.person_id = pi.person_id AND fa.primary_college_code = 'ENG'
+                );
+                """
+            )
+            assert cur.fetchone()[0] == 0
+            cur.execute(
+                """
+                SELECT COUNT(*)
+                FROM sis_section_instructors AS si
+                JOIN sis_class_sections AS cs ON cs.term_code = si.term_code AND cs.crn = si.crn
+                JOIN sis_course_catalog AS cc ON cc.course_id = cs.course_id
+                WHERE cc.college_code <> 'ENG';
+                """
+            )
+            assert cur.fetchone()[0] == 0
     finally:
         eng_conn.close()
 

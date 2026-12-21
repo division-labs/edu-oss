@@ -1718,6 +1718,8 @@ def ensure_rls_personas(
         str(datasets["mart_ipeds_retention"]),
         str(datasets["mart_course_bottlenecks"]),
     }
+    if "mart_student_risk_holds" in datasets:
+        dean_allowed_ids.add(str(datasets["mart_student_risk_holds"]))
 
     alpha_perms = _role_perm_ids(roles_by_name["Alpha"]) if "Alpha" in roles_by_name else []
     gamma_perms = _role_perm_ids(roles_by_name["Gamma"]) if "Gamma" in roles_by_name else []
