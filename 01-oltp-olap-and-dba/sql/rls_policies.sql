@@ -96,13 +96,18 @@ GRANT SELECT ON
     sis_financial_aid_awards, sis_financial_aid_awards_vw, sis_financial_aid_events
 TO role_finaid_analyst;
 
--- Enable Row-Level Security on student, stack, section, registration, faculty, and holds tables
+-- Enable Row-Level Security on student, stack, section, registration, faculty, holds, and identity/cohort/advisor tables
 ALTER TABLE sis_student_program_plan_stack ENABLE ROW LEVEL SECURITY;
 ALTER TABLE sis_student_term_record ENABLE ROW LEVEL SECURITY;
 ALTER TABLE sis_class_sections ENABLE ROW LEVEL SECURITY;
 ALTER TABLE sis_student_registrations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE sis_faculty_appointments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE sis_student_holds ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sis_person_identity ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sis_student_career ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sis_student_cohorts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sis_advisor_assignments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sis_section_instructors ENABLE ROW LEVEL SECURITY;
 
 -- Drop existing policies for idempotency
 DROP POLICY IF EXISTS pps_ir_all ON sis_student_program_plan_stack;
@@ -128,6 +133,21 @@ DROP POLICY IF EXISTS fac_dean_arts ON sis_faculty_appointments;
 DROP POLICY IF EXISTS hold_ir_all ON sis_student_holds;
 DROP POLICY IF EXISTS hold_dean_eng ON sis_student_holds;
 DROP POLICY IF EXISTS hold_dean_arts ON sis_student_holds;
+
+DROP POLICY IF EXISTS pi_ir_all ON sis_person_identity;
+DROP POLICY IF EXISTS pi_dean_eng ON sis_person_identity;
+
+DROP POLICY IF EXISTS car_ir_all ON sis_student_career;
+DROP POLICY IF EXISTS car_dean_eng ON sis_student_career;
+
+DROP POLICY IF EXISTS coh_ir_all ON sis_student_cohorts;
+DROP POLICY IF EXISTS coh_dean_eng ON sis_student_cohorts;
+
+DROP POLICY IF EXISTS adv_ir_all ON sis_advisor_assignments;
+DROP POLICY IF EXISTS adv_dean_eng ON sis_advisor_assignments;
+
+DROP POLICY IF EXISTS si_ir_all ON sis_section_instructors;
+DROP POLICY IF EXISTS si_dean_eng ON sis_section_instructors;
 
 -- 1. sis_student_program_plan_stack policies
 CREATE POLICY pps_ir_all ON sis_student_program_plan_stack
@@ -213,6 +233,100 @@ CREATE POLICY hold_dean_eng ON sis_student_holds
         WHERE pps.person_id = sis_student_holds.person_id
           AND pps.term_code = sis_student_holds.term_code
           AND x.college_code = 'ENG'
+    ));
+
+-- 6b. sis_person_identity policies (dean sees only ENG students/faculty; finaid & IR retain full SELECT)
+CREATE POLICY pi_ir_all ON sis_person_identity
+    FOR SELECT TO role_ir_admin, role_ir_analyst, role_finaid_analyst USING (true);
+
+CREATE POLICY pi_dean_eng ON sis_person_identity
+    FOR SELECT TO role_dean_engineering
+    USING (
+        EXISTS (
+            SELECT 1
+            FROM sis_student_program_plan_stack AS pps
+            JOIN xw_program_plan AS x
+              ON pps.program_code = x.program_code
+             AND pps.plan_code = x.plan_code
+             AND pps.subplan_code = x.subplan_code
+            WHERE pps.person_id = sis_person_identity.person_id
+              AND x.college_code = 'ENG'
+        )
+        OR EXISTS (
+            SELECT 1
+            FROM sis_faculty_appointments AS fa
+            WHERE fa.person_id = sis_person_identity.person_id
+              AND fa.primary_college_code = 'ENG'
+        )
+    );
+
+-- 6c. sis_student_career policies
+CREATE POLICY car_ir_all ON sis_student_career
+    FOR SELECT TO role_ir_admin, role_ir_analyst USING (true);
+
+CREATE POLICY car_dean_eng ON sis_student_career
+    FOR SELECT TO role_dean_engineering
+    USING (EXISTS (
+        SELECT 1
+        FROM sis_student_program_plan_stack AS pps
+        JOIN xw_program_plan AS x
+          ON pps.program_code = x.program_code
+         AND pps.plan_code = x.plan_code
+         AND pps.subplan_code = x.subplan_code
+        WHERE pps.person_id = sis_student_career.person_id
+          AND pps.career_id = sis_student_career.career_id
+          AND x.college_code = 'ENG'
+    ));
+
+-- 6d. sis_student_cohorts policies
+CREATE POLICY coh_ir_all ON sis_student_cohorts
+    FOR SELECT TO role_ir_admin, role_ir_analyst USING (true);
+
+CREATE POLICY coh_dean_eng ON sis_student_cohorts
+    FOR SELECT TO role_dean_engineering
+    USING (EXISTS (
+        SELECT 1
+        FROM sis_student_program_plan_stack AS pps
+        JOIN xw_program_plan AS x
+          ON pps.program_code = x.program_code
+         AND pps.plan_code = x.plan_code
+         AND pps.subplan_code = x.subplan_code
+        WHERE pps.person_id = sis_student_cohorts.person_id
+          AND pps.career_id = sis_student_cohorts.career_id
+          AND x.college_code = 'ENG'
+    ));
+
+-- 6e. sis_advisor_assignments policies
+CREATE POLICY adv_ir_all ON sis_advisor_assignments
+    FOR SELECT TO role_ir_admin, role_ir_analyst USING (true);
+
+CREATE POLICY adv_dean_eng ON sis_advisor_assignments
+    FOR SELECT TO role_dean_engineering
+    USING (EXISTS (
+        SELECT 1
+        FROM sis_student_program_plan_stack AS pps
+        JOIN xw_program_plan AS x
+          ON pps.program_code = x.program_code
+         AND pps.plan_code = x.plan_code
+         AND pps.subplan_code = x.subplan_code
+        WHERE pps.person_id = sis_advisor_assignments.person_id
+          AND pps.career_id = sis_advisor_assignments.career_id
+          AND x.college_code = 'ENG'
+    ));
+
+-- 6f. sis_section_instructors policies
+CREATE POLICY si_ir_all ON sis_section_instructors
+    FOR SELECT TO role_ir_admin, role_ir_analyst USING (true);
+
+CREATE POLICY si_dean_eng ON sis_section_instructors
+    FOR SELECT TO role_dean_engineering
+    USING (EXISTS (
+        SELECT 1
+        FROM sis_class_sections AS cs
+        JOIN sis_course_catalog AS cc ON cs.course_id = cc.course_id
+        WHERE cs.term_code = sis_section_instructors.term_code
+          AND cs.crn = sis_section_instructors.crn
+          AND cc.college_code = 'ENG'
     ));
 
 -- 7. Curated `ir_analyst` schema exposing only authorized relations (hides GLBA/Title IV/Advancement & HR salary from DuckDB catalog browsers)

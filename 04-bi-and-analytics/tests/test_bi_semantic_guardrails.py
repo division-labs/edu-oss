@@ -146,6 +146,37 @@ def test_ai_assistant_sensitivity_and_role_guardrails() -> None:
     )
     assert suppressed == [{"headcount": 0, "cohort_n": "Suppressed (n < 10)", "enrolled": 15, "pct": 5.2}]
 
+    # AST projection suppression closes alias bypass (e.g., COUNT(*) AS x / SUM(...) AS total) for Provost/Dean while preserving rates/quarters
+    alias_sql = (
+        "SELECT snapshot_version, COUNT(*) AS x, SUM(headcount_by_student_campus) AS total, "
+        "SUM(sch_by_class_campus) AS total_sch FROM main_semantic.sem_enrollment_kpis GROUP BY 1"
+    )
+    provost_rows = mod["_suppress_small_cells"](
+        [{"snapshot_version": 1, "x": 4, "total": 8, "total_sch": 6.0}],
+        sql=alias_sql,
+        role="provost_user",
+    )
+    assert provost_rows == [
+        {"snapshot_version": 1, "x": "Suppressed (n < 10)", "total": "Suppressed (n < 10)", "total_sch": 6.0}
+    ]
+    # IR Analyst and Admin are exempt from small-cell suppression
+    for exempt_role in ("ir_analyst_user", "admin"):
+        exempt_rows = mod["_suppress_small_cells"](
+            [{"snapshot_version": 1, "x": 4, "total": 8, "total_sch": 6.0}],
+            sql=alias_sql,
+            role=exempt_role,
+        )
+        assert exempt_rows == [{"snapshot_version": 1, "x": 4, "total": 8, "total_sch": 6.0}]
+
+    # Additional DuckDB file/catalog functions blocked
+    for bad_fn in (
+        "SELECT * FROM scan_csv('/tmp/leak.csv')",
+        "SELECT * FROM iceberg_scan('/tmp/tbl')",
+        "SELECT * FROM pragma_database_list()",
+    ):
+        with pytest.raises(ValueError, match="sensitivity guardrail"):
+            validate_fn(bad_fn, role="provost_user")
+
 
 def test_eduai_role_scoped_ledger_and_audit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     web_app = _load_web_app()

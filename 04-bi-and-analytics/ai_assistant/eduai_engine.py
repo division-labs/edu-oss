@@ -165,6 +165,7 @@ _DISALLOWED_AST_NODES: tuple[type[exp.Expr], ...] = tuple(
 
 _FORBIDDEN_FUNC_PREFIXES = (
     "read_",
+    "scan_",
     "duckdb_",
     "sqlite_",
     "postgres_",
@@ -173,6 +174,10 @@ _FORBIDDEN_FUNC_PREFIXES = (
     "parquet_",
     "csv_",
     "json_",
+    "iceberg_",
+    "delta_",
+    "excel_",
+    "pragma_",
 )
 
 _FORBIDDEN_EXACT_FUNCS = {
@@ -327,7 +332,11 @@ def validate_role_scoped_sql(
             ):
                 raise ValueError("Generated SQL violated sensitivity guardrail (vacuous always-false filter).")
         if isinstance(node, exp.Func):
-            fn_name = (node.sql_name() if hasattr(node, "sql_name") else node.name).lower()
+            fn_name = (
+                node.name
+                if isinstance(node, exp.Anonymous)
+                else (node.sql_name() if hasattr(node, "sql_name") else node.name)
+            ).lower()
             if fn_name in _FORBIDDEN_EXACT_FUNCS or fn_name.startswith(_FORBIDDEN_FUNC_PREFIXES):
                 raise ValueError(f"Generated SQL violated sensitivity guardrail (disallowed function '{fn_name}').")
 
@@ -373,8 +382,9 @@ def validate_role_scoped_sql(
 
 def _open_role_scoped_connection(role: str, duckdb_path: Path = BI_DUCKDB_PATH) -> duckdb.DuckDBPyConnection:
     r"""Open an isolated in-memory DuckDB connection with read-only BI DB attached and RLS applied."""
+    target_db = duckdb_path if duckdb_path.exists() else FALLBACK_DUCKDB_PATH
     con = duckdb.connect(":memory:")
-    con.execute(f"ATTACH '{duckdb_path}' AS bi (READ_ONLY)")
+    con.execute(f"ATTACH '{target_db}' AS bi (READ_ONLY)")
     con.execute("CREATE SCHEMA IF NOT EXISTS main_semantic")
     con.execute("CREATE SCHEMA IF NOT EXISTS main_gold")
     if role == "dean_eng_user":
@@ -394,17 +404,104 @@ def _open_role_scoped_connection(role: str, duckdb_path: Path = BI_DUCKDB_PATH) 
     return con
 
 
-_COUNT_COL_RE = re.compile(r"(headcount|cohort_n|count|students|enrolled|retained|graduates|dfw_count|n_suppressed)", re.IGNORECASE)
+DEFAULT_FERPA_SUPPRESSED_ROLES = frozenset({"provost_user", "dean_eng_user"})
+
+_COUNT_COL_RE = re.compile(
+    r"(^n$|_n$|_n_suppressed$|headcount|cohort_n|count|cnt|total|sum|students|enrolled|retained|"
+    r"graduates|dfw_count|n_suppressed|applicants|admitted|awards|faculty|recipients|donors|slots|sections)",
+    re.IGNORECASE,
+)
+_NON_COUNT_COL_RE = re.compile(
+    r"(year|quarter|term_code|term_seq|major_term_seq|snapshot_version|line_code|course_number|"
+    r"ipeds_major_num|ipeds_race_ethnicity_code|quintile|rate|pct|percent|gpa|usd|amount|credits|"
+    r"sch|hours|fte|days|ratio|index|tuition|discount|offset|revenue|cash|pledge|salary|band|rank|weight|prob)",
+    re.IGNORECASE,
+)
 
 
-def _suppress_small_cells(rows: list[dict[str, object]]) -> list[dict[str, object]]:
-    r"""Enforce FERPA n < 10 small-cell suppression on ad-hoc count columns returned by AI SQL."""
+def get_ferpa_suppression_config() -> tuple[bool, int, frozenset[str]]:
+    r"""Return (enabled, threshold, suppressed_roles) from configurable environment settings."""
+    raw_enabled = os.getenv("EDUOSS_FERPA_SUPPRESSION_ENABLED", "true").strip().lower()
+    enabled = raw_enabled not in {"0", "false", "no", "off"}
+    raw_thresh = os.getenv("EDUOSS_FERPA_SUPPRESSION_THRESHOLD", "10").strip()
+    try:
+        threshold = max(1, int(raw_thresh))
+    except ValueError:
+        threshold = 10
+    raw_roles = os.getenv("EDUOSS_FERPA_SUPPRESSED_ROLES", "").strip()
+    if raw_roles:
+        roles = frozenset(r.strip() for r in raw_roles.split(",") if r.strip())
+    else:
+        roles = DEFAULT_FERPA_SUPPRESSED_ROLES
+    return enabled, threshold, roles
+
+
+def _ast_count_output_columns(sql: str | None) -> set[str]:
+    r"""Identify SELECT output column/alias names backed by COUNT/SUM or count-column projections."""
+    if not sql:
+        return set()
+    try:
+        parsed = sqlglot.parse_one(sql, read="duckdb")
+    except sqlglot_errors.ParseError:
+        return set()
+
+    out_cols: set[str] = set()
+    for select in parsed.find_all(exp.Select):
+        for expr in select.expressions:
+            alias = (expr.alias_or_name or "").strip().lower()
+            if not alias or alias == "*":
+                continue
+            has_count = any(isinstance(n, exp.Count) for n in expr.walk())
+            if has_count:
+                out_cols.add(alias)
+                continue
+            col_names = [
+                (col.name or "").strip().lower()
+                for col in expr.find_all(exp.Column)
+                if (col.name or "").strip()
+            ]
+            has_sum = any(isinstance(n, exp.Sum) for n in expr.walk())
+            if has_sum and not any(_NON_COUNT_COL_RE.search(c) for c in col_names):
+                out_cols.add(alias)
+                continue
+            if any(_COUNT_COL_RE.search(c) and not _NON_COUNT_COL_RE.search(c) for c in col_names):
+                out_cols.add(alias)
+    return out_cols
+
+
+def _suppress_small_cells(
+    rows: list[dict[str, object]],
+    *,
+    sql: str | None = None,
+    role: str | None = None,
+    threshold: int | None = None,
+    enabled: bool | None = None,
+) -> list[dict[str, object]]:
+    r"""Enforce configurable FERPA n < threshold small-cell suppression for suppressed roles (Provost/Dean)."""
+    cfg_enabled, cfg_threshold, suppressed_roles = get_ferpa_suppression_config()
+    eff_enabled = cfg_enabled if enabled is None else enabled
+    eff_threshold = cfg_threshold if threshold is None else max(1, threshold)
+    if not eff_enabled:
+        return [dict(row) for row in rows]
+    if role is not None and role not in suppressed_roles:
+        return [dict(row) for row in rows]
+
+    ast_cols = _ast_count_output_columns(sql)
+    label = f"Suppressed (n < {eff_threshold})"
     masked: list[dict[str, object]] = []
     for row in rows:
         new_row = dict(row)
         for col, val in new_row.items():
-            if _COUNT_COL_RE.search(col) and isinstance(val, (int, float)) and not isinstance(val, bool) and 0 < val < 10:
-                new_row[col] = "Suppressed (n < 10)"
+            col_low = col.lower()
+            is_ast_count = col_low in ast_cols
+            is_named_count = bool(_COUNT_COL_RE.search(col) and not _NON_COUNT_COL_RE.search(col))
+            if (
+                (is_ast_count or is_named_count)
+                and isinstance(val, (int, float))
+                and not isinstance(val, bool)
+                and 0 < val < eff_threshold
+            ):
+                new_row[col] = label
         masked.append(new_row)
     return masked
 
@@ -966,7 +1063,8 @@ def generate_and_run_text_to_sql(
         try:
             rel = con.execute(raw_sql)
             cols = [d[0] for d in rel.description]
-            result_rows = _suppress_small_cells([dict(zip(cols, r, strict=True)) for r in rel.fetchmany(25)])
+            raw_rows = [dict(zip(cols, r, strict=True)) for r in rel.fetchmany(25)]
+            result_rows = _suppress_small_cells(raw_rows, sql=raw_sql, role=role)
         finally:
             con.close()
 

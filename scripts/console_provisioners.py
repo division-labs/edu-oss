@@ -252,7 +252,17 @@ def provision_tabularis_from_env() -> None:
             },
         },
     ]
-    analyst_specs = adm_specs[1:]
+    analyst_specs: list[dict[str, Any]] = [
+        adm_specs[1],
+        {
+            "name": "EduOSS Gold/Semantic BI (DuckDB)",
+            "params": {
+                "driver": "duckdb",
+                "database": "/data/db/university_lakehouse_bi.duckdb",
+                "read_only": True,
+            },
+        },
+    ]
     sync_tabularis_instance(
         "http://tabularis:8080",
         "admin@eduoss.local",

@@ -23,6 +23,8 @@ vars:
   calendar_system: SEMESTER
   fiscal_year_start_month: 7
   planning_horizon_years: 3
+  ferpa_suppression_enabled: true
+  ferpa_suppression_threshold: 10
 
 models:
   university_analytics:
