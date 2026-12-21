@@ -10,15 +10,37 @@ from __future__ import annotations
 
 import gc
 import os
+import sys
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any, cast
 
 import dlt
 import psycopg2
+import pyarrow as pa
+import pyarrow.csv as pacsv
 from dlt.destinations.impl.duckdb.configuration import DuckDbCredentials
 from dotenv import load_dotenv
 
 load_dotenv()
+
+_PG_TO_PA: dict[str, pa.DataType] = {
+    "smallint": pa.int64(),
+    "integer": pa.int64(),
+    "bigint": pa.int64(),
+    "boolean": pa.bool_(),
+    "date": pa.date32(),
+    "time without time zone": pa.time64("us"),
+    "timestamp without time zone": pa.timestamp("us"),
+    "timestamp with time zone": pa.timestamp("us", tz="UTC"),
+    "numeric": pa.decimal128(38, 9),
+    "double precision": pa.float64(),
+    "real": pa.float64(),
+    "character varying": pa.string(),
+    "character": pa.string(),
+    "text": pa.string(),
+}
 
 SIS_TABLES = [
     "ref_terms",
@@ -129,9 +151,56 @@ TABLE_COLUMN_HINTS: dict[str, dict[str, dict[str, str]]] = {
 }
 
 
-def extract_table(table_name: str) -> Iterator[list[dict[str, object]]]:
-    import sys
+def _fetch_pg_arrow_column_types(
+    conn: psycopg2.extensions.connection,
+) -> dict[str, dict[str, pa.DataType]]:
+    r"""Query PostgreSQL `information_schema.columns` once to pin exact Arrow types during CSV COPY."""
+    col_map: dict[str, dict[str, pa.DataType]] = {}
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT table_name, column_name, data_type
+            FROM information_schema.columns
+            WHERE table_schema = 'public'
+            ORDER BY table_name, ordinal_position;
+            """
+        )
+        for tbl, col, dtype in cur.fetchall():
+            col_map.setdefault(str(tbl), {})[str(col)] = _PG_TO_PA.get(str(dtype), pa.string())
+    return col_map
 
+
+def extract_table_arrow(
+    table_name: str,
+    conn: psycopg2.extensions.connection,
+    col_types: dict[str, pa.DataType],
+) -> Iterator[pa.RecordBatch]:
+    r"""Stream a PostgreSQL table (including partitioned tables) via COPY -> PyArrow CSV batches."""
+    with tempfile.TemporaryFile() as tmp:
+        with conn.cursor() as cur:
+            cur.copy_expert(
+                f'COPY (SELECT * FROM "{table_name}") TO STDOUT WITH (FORMAT csv, HEADER true, NULL \'\\N\')',
+                tmp,
+            )
+        tmp.seek(0)
+        reader = pacsv.open_csv(
+            tmp,
+            read_options=pacsv.ReadOptions(block_size=8 * 1024 * 1024),
+            parse_options=pacsv.ParseOptions(newlines_in_values=True),
+            convert_options=pacsv.ConvertOptions(
+                column_types=col_types,
+                null_values=["\\N"],
+                strings_can_be_null=True,
+                true_values=["t", "true", "True", "TRUE"],
+                false_values=["f", "false", "False", "FALSE"],
+            ),
+        )
+        for batch in reader:
+            if batch.num_rows > 0:
+                yield batch
+
+
+def extract_table(table_name: str) -> Iterator[list[dict[str, object]]]:
     scripts_dir = str(Path(__file__).resolve().parents[2] / "scripts")
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
@@ -148,7 +217,7 @@ def extract_table(table_name: str) -> Iterator[list[dict[str, object]]]:
                 if not batch:
                     break
                 if cols is None:
-                    cols = [d[0] for d in cur.description]
+                    cols = [d[0] for d in (cur.description or ())]
                 yield [dict(zip(cols, row, strict=True)) for row in batch]
     finally:
         conn.close()
@@ -158,12 +227,19 @@ def run_sis_bronze() -> None:
     os.environ.setdefault("EXTRACT__WORKERS", "1")
     os.environ.setdefault("NORMALIZE__WORKERS", "1")
     os.environ.setdefault("LOAD__WORKERS", "1")
+    os.environ.setdefault("NORMALIZE__PARQUET_NORMALIZER__ADD_DLT_LOAD_ID", "true")
+    os.environ.setdefault("NORMALIZE__PARQUET_NORMALIZER__ADD_DLT_ID", "true")
     os.environ.setdefault("DATA_WRITER__BUFFER_MAX_ITEMS", "2000")
     os.environ.setdefault("DATA_WRITER__FILE_MAX_ITEMS", "25000")
 
     duckdb_path = Path(os.getenv("DUCKDB_PATH", "./data/university_lakehouse.duckdb"))
     duckdb_path.parent.mkdir(parents=True, exist_ok=True)
     mem_limit = os.getenv("EDUOSS_DUCKDB_MEM_LIMIT", "1500MB")
+
+    scripts_dir = str(Path(__file__).resolve().parents[2] / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from runtime_secrets import get_pg_connect_kwargs
 
     pipeline = dlt.pipeline(
         pipeline_name="sis_oltp_to_bronze",
@@ -183,18 +259,25 @@ def run_sis_bronze() -> None:
     ]
 
     last_info = None
-    for batch_tables in batches:
-        resources = [
-            dlt.resource(
-                extract_table(tbl),
-                name=tbl,
-                write_disposition="replace",
-                columns=TABLE_COLUMN_HINTS.get(tbl),
-            )
-            for tbl in batch_tables
-        ]
-        last_info = pipeline.run(resources, loader_file_format="parquet")
-        gc.collect()
+    conn = psycopg2.connect(**get_pg_connect_kwargs())
+    try:
+        pg_col_types = _fetch_pg_arrow_column_types(conn)
+        for batch_tables in batches:
+            resources = [
+                dlt.resource(
+                    cast("Any", extract_table_arrow(tbl, conn, pg_col_types[tbl]))
+                    if tbl in pg_col_types
+                    else extract_table(tbl),
+                    name=tbl,
+                    write_disposition="replace",
+                    columns=cast("Any", TABLE_COLUMN_HINTS.get(tbl)),
+                )
+                for tbl in batch_tables
+            ]
+            last_info = pipeline.run(resources, loader_file_format="parquet")
+            gc.collect()
+    finally:
+        conn.close()
     print(f"SIS Bronze load complete ({len(SIS_TABLES)} tables) -> {duckdb_path}: {last_info}")
 
 

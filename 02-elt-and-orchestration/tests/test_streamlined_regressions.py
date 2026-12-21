@@ -1,0 +1,409 @@
+r"""Non-trivial regression tests for Safari VSCodium webview, Arrow dlt, OM single-pass profiling, Cookbook cache, and parallel boot."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import io
+import json
+import math
+import runpy
+import subprocess
+import sys
+import threading
+from pathlib import Path
+from typing import Self
+
+import duckdb
+import pyarrow as pa
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+
+def test_vscodium_safari_webview_patch_and_caddy_nocache(tmp_path: Path) -> None:
+    r"""Verify patch_webview.py updates CSP, unregisters stale SWs, rewrites remote-fs, and recomputes SHA-256."""
+    (tmp_path / "out" / "vs" / "code" / "browser" / "workbench").mkdir(parents=True)
+    (tmp_path / "out" / "vs" / "workbench" / "contrib" / "webview" / "browser" / "pre").mkdir(parents=True)
+
+    (tmp_path / "product.json").write_text(json.dumps({"nameShort": "VSCodium"}), encoding="utf-8")
+    old_tpl = (
+        "https://{{uuid}}.vscode-cdn.net/insider/"
+        "ef65ac1ba57f57f2a3961bfe94aa20481caca4c6/out/vs/workbench/contrib/webview/browser/pre/"
+    )
+    (tmp_path / "out" / "server-main.js").write_text(
+        'if(i==="/vscode-remote-resource"){let s=o.searchParams.getAll("path");if(s.length!==1)return ar(e,n,400,"Bad request.");let a=s[0],l;}',
+        encoding="utf-8",
+    )
+    (tmp_path / "out" / "vs" / "code" / "browser" / "workbench" / "workbench.js").write_text(
+        f'const t="{old_tpl}";_webviewContentOrigin(e){{let t=A.parse(this.webviewContentEndpoint(e));return t.scheme+"://"+t.authority.toLowerCase()}}\nconst __import = (x) => import(x);',
+        encoding="utf-8",
+    )
+    pre_idx = tmp_path / "out" / "vs" / "workbench" / "contrib" / "webview" / "browser" / "pre" / "index.html"
+    pre_idx.write_text(
+        """<!DOCTYPE html><html><head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-OLDHASH=' 'self'; frame-src 'self'; style-src 'unsafe-inline';">
+</head><body><script type="module">
+const disableServiceWorker = searchParams.has('disableServiceWorker');
+const text = data.contents;
+if (hostname === parentOriginHash || hostname.startsWith(parentOriginHash + '.')) { return start(parentOrigin); }
+</script></body></html>""",
+        encoding="utf-8",
+    )
+
+    pw_mod = runpy.run_path(str(REPO_ROOT / "deploy" / "vscodium" / "patch_webview.py"))
+    pw_mod["main"](vscodium_root=tmp_path)
+
+    patched_html = pre_idx.read_text(encoding="utf-8")
+    assert "style-src 'unsafe-inline' 'self';" in patched_html
+    assert "navigator.serviceWorker.getRegistrations()" in patched_html
+    assert "sha256-OLDHASH=" not in patched_html
+
+    # Independently verify the CSP sha256 matches the exact patched inline script body
+    script_body = patched_html.split('<script type="module">', 1)[1].split("</script>", 1)[0]
+    expected_b64 = base64.b64encode(hashlib.sha256(script_body.encode("utf-8")).digest()).decode("ascii")
+    assert f"sha256-{expected_b64}" in patched_html
+
+    assert '/remote-fs/' in (tmp_path / "out" / "server-main.js").read_text(encoding="utf-8")
+    wb_out = (tmp_path / "out" / "vs" / "code" / "browser" / "workbench" / "workbench.js").read_text(encoding="utf-8")
+    assert old_tpl not in wb_out and "/remote-fs" in wb_out
+
+    for caddy_rel in ("deploy/Caddyfile", "deploy/Caddyfile.subdomains"):
+        caddy_txt = (REPO_ROOT / caddy_rel).read_text(encoding="utf-8")
+        assert "vscodium:8080" in caddy_txt and 'header_down Cache-Control "no-cache"' in caddy_txt
+    vsc_df = (REPO_ROOT / "deploy" / "vscodium.Dockerfile").read_text(encoding="utf-8")
+    assert ".noConfigDebugAdapterEndpoints" in vsc_df
+
+
+def test_openmetadata_single_pass_duckdb_profile_equivalence() -> None:
+    """Assert single-pass DuckDB profiling matches legacy per-column SQL across edge cases and pools HTTP."""
+    om_mod = runpy.run_path(str(REPO_ROOT / "03-data-governance" / "scripts" / "load_openmetadata_governance.py"))
+    compute_fn = om_mod["compute_duckdb_table_profile"]
+
+    con = duckdb.connect(":memory:")
+    try:
+        con.execute("CREATE SCHEMA main_gold")
+        con.execute(
+            """
+            CREATE TABLE main_gold.mart_sample (
+                id BIGINT,
+                campus VARCHAR,
+                all_null VARCHAR,
+                score DOUBLE
+            );
+            INSERT INTO main_gold.mart_sample VALUES
+                (1, 'CAMP_01', NULL, 3.5),
+                (2, 'CAMP_01', NULL, NULL),
+                (3, 'CAMP_02', NULL, 4.0),
+                (4, NULL, NULL, 3.5);
+            CREATE TABLE main_gold.mart_empty (id BIGINT, note VARCHAR);
+            CREATE TABLE main_gold.mart_struct (id BIGINT, meta STRUCT(k VARCHAR));
+            INSERT INTO main_gold.mart_struct VALUES (1, {'k': 'v'});
+            """
+        )
+        cols = ["id", "campus", "all_null", "score"]
+        row_cnt, profs = compute_fn(con, "main_gold", "mart_sample", cols, 1700000000000)
+        assert row_cnt == 4
+        by_name = {p["name"]: p for p in profs}
+        for cname in cols:
+            nulls, dist = con.execute(
+                f'SELECT SUM(CASE WHEN "{cname}" IS NULL THEN 1 ELSE 0 END), COUNT(DISTINCT "{cname}") FROM main_gold.mart_sample'
+            ).fetchone()
+            assert by_name[cname]["valuesCount"] == 4
+            assert by_name[cname]["nullCount"] == int(nulls)
+            assert by_name[cname]["distinctCount"] == int(dist)
+            assert math.isclose(
+                float(by_name[cname]["nullProportion"]),
+                round(int(nulls) / 4, 4),
+                rel_tol=1e-9,
+                abs_tol=1e-12,
+            )
+
+        empty_cnt, empty_profs = compute_fn(con, "main_gold", "mart_empty", ["id", "note"], 1700000000000)
+        assert empty_cnt == 0
+        assert all(
+            math.isclose(float(p["nullProportion"]), 0.0, rel_tol=1e-9, abs_tol=1e-12)
+            and p["distinctCount"] == 0
+            for p in empty_profs
+        )
+
+        # Fallback path handles non-simple STRUCT columns without crashing
+        st_cnt, st_profs = compute_fn(con, "main_gold", "mart_struct", ["id", "meta"], 1700000000000)
+        assert st_cnt == 1 and len(st_profs) == 2
+    finally:
+        con.close()
+
+    sess = om_mod["_OM_SESSION"]
+    assert "https://" in sess.adapters and "http://" in sess.adapters
+
+
+def test_dlt_sis_bronze_arrow_copy_type_preservation_and_duckdb_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    r"""Exercise extract_table_arrow with real pyarrow.csv + dlt DuckDB load preserving leading zeros & TIME."""
+    monkeypatch.setenv("NORMALIZE__PARQUET_NORMALIZER__ADD_DLT_LOAD_ID", "true")
+    monkeypatch.setenv("NORMALIZE__PARQUET_NORMALIZER__ADD_DLT_ID", "true")
+    elt_dir = str(REPO_ROOT / "02-elt-and-orchestration")
+    if elt_dir not in sys.path:
+        sys.path.insert(0, elt_dir)
+    import dlt
+    from dlt.destinations.impl.duckdb.configuration import DuckDbCredentials
+    from ingestion.dlt_sis_bronze import _PG_TO_PA, extract_table_arrow
+
+    csv_payload = (
+        b"term_code,ceeb_code,is_active,start_time,gpa,updated_at\n"
+        b"20253,003037,t,08:30:00,3.750,2026-01-10 12:00:00+00\n"
+        b"20261,\\N,f,13:45:00,\\N,2026-01-11 12:00:00+00\n"
+    )
+
+    class _FakeCursor:
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def copy_expert(self, sql: str, file_obj: io.BufferedRandom) -> None:
+            assert 'COPY (SELECT * FROM "sis_test_tbl") TO STDOUT' in sql
+            file_obj.write(csv_payload)
+
+    class _FakeConn:
+        def cursor(self) -> _FakeCursor:
+            return _FakeCursor()
+
+    col_types = {
+        "term_code": _PG_TO_PA["character varying"],
+        "ceeb_code": _PG_TO_PA["character varying"],
+        "is_active": _PG_TO_PA["boolean"],
+        "start_time": _PG_TO_PA["time without time zone"],
+        "gpa": _PG_TO_PA["numeric"],
+        "updated_at": _PG_TO_PA["timestamp with time zone"],
+    }
+    batches = list(extract_table_arrow("sis_test_tbl", _FakeConn(), col_types))  # type: ignore[arg-type]
+    assert len(batches) == 1
+    tbl = pa.Table.from_batches(batches)
+    assert tbl.schema.field("term_code").type == pa.string()
+    assert tbl.schema.field("ceeb_code").type == pa.string()
+    assert tbl.schema.field("start_time").type == pa.time64("us")
+    assert tbl["ceeb_code"].to_pylist() == ["003037", None]
+
+    duck_path = tmp_path / "arrow_test.duckdb"
+    pipe = dlt.pipeline(
+        pipeline_name="arrow_unit_pipe",
+        destination=dlt.destinations.duckdb(DuckDbCredentials(str(duck_path))),
+        dataset_name="raw_sis",
+    )
+    pipe.run(
+        [dlt.resource(iter([tbl]), name="sis_test_tbl", write_disposition="replace")],
+        loader_file_format="parquet",
+    )
+    con = duckdb.connect(str(duck_path), read_only=True)
+    try:
+        desc = {r[0]: r[1] for r in con.execute("DESCRIBE raw_sis.sis_test_tbl").fetchall()}
+        assert desc["term_code"] == "VARCHAR"
+        assert desc["ceeb_code"] == "VARCHAR"
+        assert desc["start_time"] == "TIME"
+        assert "_dlt_load_id" in desc and "_dlt_id" in desc
+        loads_cnt = con.execute("SELECT COUNT(*) FROM raw_sis._dlt_loads WHERE status = 0").fetchone()[0]
+        assert loads_cnt >= 1
+        rows = con.execute("SELECT term_code, ceeb_code, is_active FROM raw_sis.sis_test_tbl ORDER BY term_code").fetchall()
+        assert rows == [("20253", "003037", True), ("20261", None, False)]
+    finally:
+        con.close()
+
+
+def test_cookbook_build_hash_cache_hit_and_invalidation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    r"""Assert build_cookbook_site skips zensical on unchanged inputs and rebuilds on edit/URL change."""
+    tick_dir = str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing")
+    if tick_dir not in sys.path:
+        sys.path.insert(0, tick_dir)
+    from cookbook_builder.site import build_cookbook_site
+
+    cb_dir = tmp_path / "work"
+    site_dir = cb_dir / "site"
+    src_dir = tmp_path / "docs_src"
+    src_dir.mkdir(parents=True)
+    (src_dir / "index.md").write_text("# v1\n", encoding="utf-8")
+
+    build_calls = 0
+
+    def _write_pages() -> int:
+        (cb_dir / "docs").mkdir(parents=True, exist_ok=True)
+        return 1
+
+    def _fake_subproc(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        nonlocal build_calls
+        build_calls += 1
+        stage = cb_dir / "site_stage"
+        stage.mkdir(parents=True, exist_ok=True)
+        (stage / "index.html").write_text(f"build-{build_calls}", encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", _fake_subproc)
+    urls = {"COOKBOOK_URL": "https://localhost/cookbook"}
+
+    assert build_cookbook_site(write_pages_fn=_write_pages, cookbook_dir=cb_dir, site_dir=site_dir, cookbook_source_dir=src_dir, repo_root=tmp_path, urls=urls) is True
+    assert build_calls == 1 and (site_dir / ".build_hash").is_file()
+
+    # Unchanged inputs -> cache hit
+    assert build_cookbook_site(write_pages_fn=_write_pages, cookbook_dir=cb_dir, site_dir=site_dir, cookbook_source_dir=src_dir, repo_root=tmp_path, urls=urls) is False
+    assert build_calls == 1
+
+    # Editing source Markdown invalidates hash
+    (src_dir / "index.md").write_text("# v2\n", encoding="utf-8")
+    assert build_cookbook_site(write_pages_fn=_write_pages, cookbook_dir=cb_dir, site_dir=site_dir, cookbook_source_dir=src_dir, repo_root=tmp_path, urls=urls) is True
+    assert build_calls == 2
+
+    # Force rebuild bypasses cache
+    assert build_cookbook_site(write_pages_fn=_write_pages, cookbook_dir=cb_dir, site_dir=site_dir, cookbook_source_dir=src_dir, repo_root=tmp_path, urls=urls, force=True) is True
+    assert build_calls == 3
+
+
+def test_demo_stack_stage_overlap_and_parallel_bootstrap_barrier(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify <10GiB Stage A isolation, >=10GiB overlap, and concurrent _bootstrap_consoles error propagation."""
+    demo_mod = runpy.run_path(str(REPO_ROOT / "scripts" / "demo_stack.py"))
+    stage_fn = demo_mod["_stage_a_services"]
+
+    low_ram = stage_fn(("demo-auth", "admin", "ide", "ml"), mem_gib=8.0)
+    assert low_ram == ["sis-postgres", "minio", "dagster-webserver"]
+
+    high_ram = stage_fn(("demo-auth", "admin", "ide", "ml"), mem_gib=12.0)
+    assert {"sis-postgres", "minio", "dagster-webserver", "frappe-create-site", "openmetadata-elasticsearch", "superset-db", "mlflow-db"} <= set(high_ram)
+
+    no_ml = stage_fn(("demo-auth", "admin", "ide"), mem_gib=12.0)
+    assert "mlflow-db" not in no_ml
+
+    # Prove all 4 bootstrappers execute concurrently (barrier would deadlock if sequential!)
+    barrier = threading.Barrier(4, timeout=3.0)
+    boot_fn = demo_mod["_bootstrap_consoles"]
+    g = boot_fn.__globals__
+
+    def _ok_sup(*_a: object, **_kw: object) -> None:
+        barrier.wait()
+
+    def _ok_om(*_a: object, **_kw: object) -> None:
+        barrier.wait()
+
+    def _ok_fr(*_a: object, **_kw: object) -> None:
+        barrier.wait()
+
+    def _fail_tab(*_a: object, **_kw: object) -> None:
+        barrier.wait()
+        raise RuntimeError("tabularis-sync-boom")
+
+    with monkeypatch.context() as mp:
+        mp.setitem(g, "_bootstrap_superset", _ok_sup)
+        mp.setitem(g, "_bootstrap_openmetadata", _ok_om)
+        mp.setitem(g, "_bootstrap_frappe", _ok_fr)
+        mp.setitem(g, "_bootstrap_tabularis", _fail_tab)
+        mp.setitem(g, "_docker_exec", lambda *_a, **_kw: subprocess.CompletedProcess([], 0))
+        with pytest.raises(RuntimeError, match="tabularis-sync-boom"):
+            boot_fn(tmp_path, {}, False, None)
+
+
+def test_console_provisioners_lakehouse_check_and_tabularis_sync(tmp_path: Path) -> None:
+    """Verify check_lakehouse_complete and sync_tabularis_instance against real DuckDB & RPC state."""
+    from scripts.console_provisioners import check_lakehouse_complete, sync_tabularis_instance
+
+    db = tmp_path / "lh.duckdb"
+    con = duckdb.connect(str(db))
+    con.execute("CREATE SCHEMA raw_sis; CREATE TABLE raw_sis.sis_financial_aid_events AS SELECT 1 AS id;")
+    con.execute("CREATE SCHEMA raw_external; CREATE TABLE raw_external.nsc_student_tracker AS SELECT 1 AS id;")
+    con.execute("CREATE SCHEMA main_gold; CREATE TABLE main_gold.mart_cds_enrollment_admissions AS SELECT 1 AS id;")
+    con.close()
+    assert check_lakehouse_complete(str(db)) is False
+
+    con2 = duckdb.connect(str(db))
+    con2.execute("CREATE SCHEMA main_semantic; CREATE TABLE main_semantic.sem_enrollment_kpis AS SELECT 1 AS id;")
+    con2.close()
+    assert check_lakehouse_complete(str(db)) is True
+
+    calls: list[tuple[str, str, dict[str, object] | None]] = []
+
+    class _Resp:
+        def __init__(self, payload: dict[str, object], ok: bool = True) -> None:
+            self._payload = payload
+            self.ok = ok
+
+        def raise_for_status(self) -> None:
+            assert self.ok
+
+        def json(self) -> dict[str, object]:
+            return self._payload
+
+    class _FakeSession:
+        def __init__(self) -> None:
+            self.headers: dict[str, str] = {}
+            self.cookies: list[object] = []
+
+        def get(self, url: str, **_kw: object) -> _Resp:
+            calls.append(("GET", url, None))
+            return _Resp({"csrfToken": "tok-1"})
+
+        def post(self, url: str, json: dict[str, object] | None = None, **_kw: object) -> _Resp:
+            calls.append(("POST", url, json))
+            if url.endswith("get_connections_with_groups"):
+                return _Resp({"data": {"connections": [{"id": "old-1", "name": "Stale"}, {"id": "provisioned-1", "name": "Keep"}]}})
+            if url.endswith("get_config"):
+                return _Resp({"data": {"theme": "", "followSystemTheme": True}})
+            return _Resp({"ok": True})
+
+    sync_tabularis_instance(
+        "http://tabularis:8080",
+        "admin@eduoss.local",
+        [{"name": "Keep", "params": {"driver": "duckdb"}}],
+        base_url="https://localhost",
+        proxy_secret="secret",
+        session_factory=_FakeSession,
+    )
+    deleted_ids = [p["id"] for m, u, p in calls if m == "POST" and u.endswith("delete_connection")]
+    saved_names = [p["name"] for m, u, p in calls if m == "POST" and u.endswith("save_connection")]
+    saved_cfgs = [p["config"] for m, u, p in calls if m == "POST" and u.endswith("save_config")]
+    assert set(deleted_ids) == {"old-1", "provisioned-1"}
+    assert saved_names == ["Keep"]
+    assert saved_cfgs == [{"theme": "tabularis-light", "followSystemTheme": False}]
+
+
+def test_backup_rollback_batched_inspect_and_dry_run_skips_docker(tmp_path: Path) -> None:
+    r"""Verify collect_runtime_fingerprint batches image inspect and dry_run checkpoint avoids Docker CLI."""
+    from scripts.backup_rollback import capture_upgrade_checkpoint, collect_runtime_fingerprint
+
+    seen_cmds: list[list[str]] = []
+
+    def _runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+        seen_cmds.append(cmd)
+        if cmd[:2] == ["docker", "ps"]:
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                stdout="eduoss_demo-eduai-1=ghcr.io/division-labs/eduoss-app:0.4.0\n"
+                "eduoss_demo-dagster-webserver-1=ghcr.io/division-labs/eduoss-app:0.4.0\n"
+                "eduoss_demo-cookbook-1=ghcr.io/division-labs/eduoss-cookbook:0.4.0\n",
+                stderr="",
+            )
+        if cmd[:3] == ["docker", "image", "inspect"]:
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                stdout="ghcr.io/division-labs/eduoss-app@sha256:aaa\nghcr.io/division-labs/eduoss-cookbook@sha256:bbb\n",
+                stderr="",
+            )
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    fp = collect_runtime_fingerprint(repo_root=tmp_path, cmd_runner=_runner)
+    inspect_cmds = [c for c in seen_cmds if c[:3] == ["docker", "image", "inspect"]]
+    assert len(inspect_cmds) == 1  # single batched inspect for 2 unique images across 3 containers
+    assert fp["service_digests"]["eduoss_demo-eduai-1"] == "ghcr.io/division-labs/eduoss-app@sha256:aaa"
+    assert fp["service_digests"]["eduoss_demo-dagster-webserver-1"] == "ghcr.io/division-labs/eduoss-app@sha256:aaa"
+    assert fp["service_digests"]["eduoss_demo-cookbook-1"] == "ghcr.io/division-labs/eduoss-cookbook@sha256:bbb"
+
+    # dry_run=True without cmd_runner skips live docker CLI calls completely
+    seen_cmds.clear()
+    dry_ckpt = capture_upgrade_checkpoint(repo_root=tmp_path, dry_run=True)
+    assert dry_ckpt["dry_run"] is True and not seen_cmds

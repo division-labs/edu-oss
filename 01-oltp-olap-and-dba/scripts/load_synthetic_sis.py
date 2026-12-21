@@ -212,20 +212,57 @@ def regime_params(term_code: str) -> dict[str, float]:
     }
 
 
+_BULK_TRIGGER_TABLES: tuple[str, ...] = (
+    "sis_person_identity",
+    "sis_student_career",
+    "sis_student_term_record",
+    "sis_student_program_plan_stack",
+    "sis_course_catalog",
+    "sis_class_sections",
+    "sis_student_registrations",
+    "sis_financial_aid_awards",
+    "sis_admissions_applications",
+    "sis_degree_completions",
+    "sis_faculty_appointments",
+    "sis_transfer_credits",
+    "sis_section_instructors",
+    "sis_student_cohorts",
+    "sis_student_holds",
+    "sis_advisor_assignments",
+    "sis_student_test_scores",
+    "sis_student_prior_education",
+    "sis_student_charges",
+    "sis_student_payments",
+    "gl_finance_transactions",
+    "sis_section_meetings",
+    "sis_housing_assignments",
+    "sis_meal_plan_assignments",
+    "adv_constituents",
+    "adv_gifts_pledges",
+    "adv_alumni_outcomes",
+)
+
+
+def _set_bulk_user_triggers(cur: psycopg2.extensions.cursor, *, enabled: bool) -> None:
+    r"""Toggle user audit triggers during initial bulk COPY where timestamps are set explicitly."""
+    verb = "ENABLE" if enabled else "DISABLE"
+    for tbl in _BULK_TRIGGER_TABLES:
+        cur.execute(f"ALTER TABLE {tbl} {verb} TRIGGER USER;")
+
+
 def copy_rows(
     cur: psycopg2.extensions.cursor,
     table: str,
     columns: list[str],
     rows: Iterable[tuple[object, ...]],
 ) -> int:
-    buf = io.StringIO()
-    writer = csv.writer(buf, lineterminator="\n")
-    count = 0
-    for row in rows:
-        writer.writerow(["\\N" if v is None else v for v in row])
-        count += 1
+    materialized = rows if isinstance(rows, list) else list(rows)
+    count = len(materialized)
     if count == 0:
         return 0
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerows(["\\N" if v is None else v for v in row] for row in materialized)
     buf.seek(0)
     col_list = ", ".join(columns)
     cur.copy_expert(f"COPY {table} ({col_list}) FROM STDIN WITH (FORMAT csv, NULL '\\N')", buf)
@@ -278,8 +315,11 @@ def main() -> None:
     assert_not_campus_initialized(data_dir)
 
     rng = random.Random(args.seed)
+    name_rng = random.Random(args.seed)
     fake = Faker()
     Faker.seed(args.seed)
+    first_name_pool = [fake.first_name() for _ in range(2_000)]
+    last_name_pool = [fake.last_name() for _ in range(2_000)]
 
     is_full = args.scale == "full"
     terms = TERMS_FULL if is_full else TERMS_FULL[-10:]
@@ -296,6 +336,7 @@ def main() -> None:
     )
     conn.autocommit = False
     cur = conn.cursor()
+    cur.execute("SET LOCAL synchronous_commit = off;")
 
     cur.execute(
         """
@@ -316,6 +357,7 @@ def main() -> None:
         RESTART IDENTITY CASCADE;
         """
     )
+    _set_bulk_user_triggers(cur, enabled=False)
 
     copy_rows(
         cur,
@@ -503,7 +545,7 @@ def main() -> None:
 
         ssn_h = hashlib.sha256(f"eduoss-ssn-{pid}".encode()).hexdigest()
         person_rows.append((
-            pid, f"U{pid:08d}", ssn_h, fake.first_name(), fake.last_name(), None, bdate,
+            pid, f"U{pid:08d}", ssn_h, name_rng.choice(first_name_pool), name_rng.choice(last_name_pool), None, bdate,
             is_hisp, races[0], races[1], races[2], races[3], races[4],
             rng.choice(["F", "M", "X", "U"] if rng.random() < 0.03 else ["F", "M"]),
             "INTL" if is_intl else "US", "F1" if is_intl else None,
@@ -1617,6 +1659,7 @@ def main() -> None:
         "SELECT setval(pg_get_serial_sequence('adv_constituents', 'constituent_id'), "
         "COALESCE((SELECT MAX(constituent_id) FROM adv_constituents), 1));"
     )
+    _set_bulk_user_triggers(cur, enabled=True)
     conn.commit()
     cur.close()
     conn.close()

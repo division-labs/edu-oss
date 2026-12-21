@@ -87,7 +87,7 @@ jobs:
           uv run dbt run-operation compare_census_totals
 
       - name: Run full pytest suite (RLS isolation + Phases 3-6 guardrails)
-        run: uv run pytest
+        run: uv run pytest -n auto
 
   security-scan:
     runs-on: ubuntu-latest

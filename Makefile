@@ -153,7 +153,7 @@ lint: ## Lint Python (ruff + pyright) and SQL (sqlfluff)
 	$(VENV_BIN)/sqlfluff lint --templater jinja 02-elt-and-orchestration/university_analytics/models/adapters
 
 test: ## Run RLS isolation and State SLDS edit-check tests
-	$(VENV_BIN)/pytest
+	$(VENV_BIN)/pytest -n auto
 
 smoke-test: ## Health-check live local consoles (:8088, :8502, :8089, :3080, :3000, :8585, :9000) & EduAI RLS
 	@$(VENV_BIN)/python scripts/eduoss_cli.py smoke-test

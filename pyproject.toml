@@ -47,6 +47,7 @@ dev = [
   "sqlfluff>=3.1",
   "sqlfluff-templater-dbt>=3.1",
   "pytest>=8.0",
+  "pytest-xdist>=3.6",
 ]
 campus = [
   "oracledb>=2.0",

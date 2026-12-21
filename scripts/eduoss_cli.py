@@ -15,38 +15,10 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.console_ui import StepProgress
+from scripts.runtime_env import load_env_defaults as _load_env_file
+from scripts.runtime_env import venv_bin_dir, venv_executable
 
-
-def _load_env_file(env_path: Path) -> None:
-    """Load `.env` via python-dotenv when available, falling back to stdlib parsing."""
-    if not env_path.is_file():
-        return
-    try:
-        from dotenv import load_dotenv
-    except ImportError:
-        for line in env_path.read_text(encoding="utf-8").splitlines():
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#") or "=" not in stripped:
-                continue
-            k, v = stripped.split("=", 1)
-            os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
-        return
-    load_dotenv(env_path)
-
-
-def venv_bin_dir(repo_root: Path = REPO_ROOT) -> Path:
-    """Return `.venv/Scripts` on Windows or `.venv/bin` on POSIX."""
-    return repo_root / ".venv" / ("Scripts" if os.name == "nt" else "bin")
-
-
-def venv_executable(name: str, repo_root: Path = REPO_ROOT) -> Path:
-    """Resolve an executable inside `.venv`, appending `.exe` on Windows when needed."""
-    bin_dir = venv_bin_dir(repo_root)
-    if os.name == "nt" and not name.lower().endswith(".exe"):
-        exe = bin_dir / f"{name}.exe"
-        if exe.is_file():
-            return exe
-    return bin_dir / name
+__all__ = ["cmd_bootstrap", "cmd_prod_up", "ensure_internal_tls_certs", "main", "venv_bin_dir", "venv_executable"]
 
 
 def cmd_bootstrap(repo_root: Path = REPO_ROOT) -> int:

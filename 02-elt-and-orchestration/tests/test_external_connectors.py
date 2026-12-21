@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import json
 import shutil
-import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,9 +17,12 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 ELT_ROOT = REPO_ROOT / "02-elt-and-orchestration"
 DBT_DIR = ELT_ROOT / "university_analytics"
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
-if str(ELT_ROOT) not in sys.path:
-    sys.path.insert(0, str(ELT_ROOT))
+TESTS_DIR = Path(__file__).resolve().parent
+for _p in (str(ELT_ROOT), str(TESTS_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
+from dbt_test_utils import run_dbt
 from ingestion.connectors import (
     ConnectorConfig,
     reset_campus_connectors,
@@ -169,10 +171,8 @@ def test_rest_api_and_filesystem_external_connectors_feed_dbt_staging(
 """,
         encoding="utf-8",
     )
-    dbt_bin = shutil.which("dbt", path=str(Path(sys.executable).parent)) or "dbt"
-    proc = subprocess.run(
+    ok_run, run_out = run_dbt(
         [
-            dbt_bin,
             "run",
             "--profiles-dir",
             str(profiles_dir),
@@ -181,12 +181,10 @@ def test_rest_api_and_filesystem_external_connectors_feed_dbt_staging(
             "stg_lms__activity",
             "stg_nsc__outcomes",
         ],
-        cwd=str(DBT_DIR),
-        capture_output=True,
-        text=True,
-        check=False,
+        dbt_dir=DBT_DIR,
+        work_dir=tmp_path,
     )
-    assert proc.returncode == 0, f"dbt run failed:\n{proc.stdout}\n{proc.stderr}"
+    assert ok_run, f"dbt run failed:\n{run_out}"
 
     con = duckdb.connect(str(duckdb_file), read_only=True)
     try:

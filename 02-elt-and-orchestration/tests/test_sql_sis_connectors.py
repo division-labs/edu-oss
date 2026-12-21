@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import json
-import shutil
 import sqlite3
-import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -18,9 +16,12 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ELT_ROOT = REPO_ROOT / "02-elt-and-orchestration"
 DBT_DIR = ELT_ROOT / "university_analytics"
-if str(ELT_ROOT) not in sys.path:
-    sys.path.insert(0, str(ELT_ROOT))
+TESTS_DIR = Path(__file__).resolve().parent
+for _p in (str(ELT_ROOT), str(TESTS_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
+from dbt_test_utils import run_dbt
 from ingestion.connectors import (
     ConnectorConfig,
     build_sql_erp_connection_uri,
@@ -408,21 +409,15 @@ def test_banner_dbt_adapters_build_through_staging_with_zero_errors(
         encoding="utf-8",
     )
 
-    dbt_bin = shutil.which("dbt", path=str(Path(sys.executable).parent)) or "dbt"
     dbt_vars = json.dumps({"source_mode": "campus", "source_erp": "banner", "ingestion_tier": 3})
-    assert (
-        subprocess.run(
-            [dbt_bin, "seed", "--profiles-dir", str(profiles_dir), "--select", "seed_term_calendar_overrides", "--vars", dbt_vars],
-            cwd=str(DBT_DIR),
-            capture_output=True,
-            text=True,
-            check=False,
-        ).returncode
-        == 0
+    ok_seed, seed_out = run_dbt(
+        ["seed", "--profiles-dir", str(profiles_dir), "--select", "seed_term_calendar_overrides", "--vars", dbt_vars],
+        dbt_dir=DBT_DIR,
+        work_dir=tmp_path,
     )
-    proc = subprocess.run(
+    assert ok_seed, seed_out
+    ok_run, run_out = run_dbt(
         [
-            dbt_bin,
             "run",
             "--profiles-dir",
             str(profiles_dir),
@@ -439,12 +434,10 @@ def test_banner_dbt_adapters_build_through_staging_with_zero_errors(
             "--vars",
             dbt_vars,
         ],
-        cwd=str(DBT_DIR),
-        capture_output=True,
-        text=True,
-        check=False,
+        dbt_dir=DBT_DIR,
+        work_dir=tmp_path,
     )
-    assert proc.returncode == 0, f"dbt run failed:\n{proc.stdout}\n{proc.stderr}"
+    assert ok_run, f"dbt run failed:\n{run_out}"
 
     con = duckdb.connect(str(banner_duckdb), read_only=True)
     try:
@@ -760,21 +753,15 @@ def test_institutional_calendar_quarter_and_trimester_systems(tmp_path: Path) ->
         encoding="utf-8",
     )
 
-    dbt_bin = shutil.which("dbt", path=str(Path(sys.executable).parent)) or "dbt"
     q_vars = json.dumps({"calendar_system": "QUARTER", "fiscal_year_start_month": 9})
-    assert (
-        subprocess.run(
-            [dbt_bin, "seed", "--profiles-dir", str(profiles_dir), "--select", "seed_institutional_planning_events", "--vars", q_vars],
-            cwd=str(DBT_DIR),
-            capture_output=True,
-            text=True,
-            check=False,
-        ).returncode
-        == 0
+    ok_seed, seed_out = run_dbt(
+        ["seed", "--profiles-dir", str(profiles_dir), "--select", "seed_institutional_planning_events", "--vars", q_vars],
+        dbt_dir=DBT_DIR,
+        work_dir=tmp_path,
     )
-    proc = subprocess.run(
+    assert ok_seed, seed_out
+    ok_q, q_out = run_dbt(
         [
-            dbt_bin,
             "run",
             "--profiles-dir",
             str(profiles_dir),
@@ -785,12 +772,10 @@ def test_institutional_calendar_quarter_and_trimester_systems(tmp_path: Path) ->
             "--vars",
             q_vars,
         ],
-        cwd=str(DBT_DIR),
-        capture_output=True,
-        text=True,
-        check=False,
+        dbt_dir=DBT_DIR,
+        work_dir=tmp_path,
     )
-    assert proc.returncode == 0, f"Quarter dbt run failed:\n{proc.stdout}\n{proc.stderr}"
+    assert ok_q, f"Quarter dbt run failed:\n{q_out}"
 
     chk = duckdb.connect(str(q_duckdb), read_only=True)
     try:
@@ -824,9 +809,8 @@ def test_institutional_calendar_quarter_and_trimester_systems(tmp_path: Path) ->
 
     # Re-run as TRIMESTER and confirm QUARTER-only rules drop while SPRING/FALL still resolve
     t_vars = json.dumps({"calendar_system": "TRIMESTER"})
-    proc_t = subprocess.run(
+    ok_t, t_out = run_dbt(
         [
-            dbt_bin,
             "run",
             "--profiles-dir",
             str(profiles_dir),
@@ -837,12 +821,10 @@ def test_institutional_calendar_quarter_and_trimester_systems(tmp_path: Path) ->
             "--vars",
             t_vars,
         ],
-        cwd=str(DBT_DIR),
-        capture_output=True,
-        text=True,
-        check=False,
+        dbt_dir=DBT_DIR,
+        work_dir=tmp_path,
     )
-    assert proc_t.returncode == 0
+    assert ok_t, t_out
     chk2 = duckdb.connect(str(q_duckdb), read_only=True)
     try:
         ev_ids = {
@@ -939,19 +921,15 @@ def test_banner_tbbdetc_ssrmeet_and_slbrdef_adapters(
 """,
         encoding="utf-8",
     )
-    dbt_bin = shutil.which("dbt", path=str(Path(sys.executable).parent)) or "dbt"
     dbt_vars = json.dumps({"source_mode": "campus", "source_erp": "banner", "ingestion_tier": 3})
-    seed_proc = subprocess.run(
-        [dbt_bin, "seed", "--profiles-dir", str(profiles_dir), "--select", "seed_charge_codes", "--vars", dbt_vars],
-        cwd=str(DBT_DIR),
-        capture_output=True,
-        text=True,
-        check=False,
+    ok_seed, seed_out = run_dbt(
+        ["seed", "--profiles-dir", str(profiles_dir), "--select", "seed_charge_codes", "--vars", dbt_vars],
+        dbt_dir=DBT_DIR,
+        work_dir=tmp_path,
     )
-    assert seed_proc.returncode == 0, f"dbt seed failed:\n{seed_proc.stdout}\n{seed_proc.stderr}"
-    proc = subprocess.run(
+    assert ok_seed, f"dbt seed failed:\n{seed_out}"
+    ok_run, run_out = run_dbt(
         [
-            dbt_bin,
             "run",
             "--profiles-dir",
             str(profiles_dir),
@@ -962,12 +940,10 @@ def test_banner_tbbdetc_ssrmeet_and_slbrdef_adapters(
             "--vars",
             dbt_vars,
         ],
-        cwd=str(DBT_DIR),
-        capture_output=True,
-        text=True,
-        check=False,
+        dbt_dir=DBT_DIR,
+        work_dir=tmp_path,
     )
-    assert proc.returncode == 0, f"dbt run failed:\n{proc.stdout}\n{proc.stderr}"
+    assert ok_run, f"dbt run failed:\n{run_out}"
 
     con = duckdb.connect(str(banner_duckdb), read_only=True)
     try:
@@ -1143,21 +1119,15 @@ def test_peoplesoft_dbt_adapters_build_through_staging(
 """,
         encoding="utf-8",
     )
-    dbt_bin = shutil.which("dbt", path=str(Path(sys.executable).parent)) or "dbt"
     dbt_vars = json.dumps({"source_mode": "campus", "source_erp": "peoplesoft", "ingestion_tier": 3})
-    assert (
-        subprocess.run(
-            [dbt_bin, "seed", "--profiles-dir", str(profiles_dir), "--select", "seed_charge_codes", "seed_term_calendar_overrides", "--vars", dbt_vars],
-            cwd=str(DBT_DIR),
-            capture_output=True,
-            text=True,
-            check=False,
-        ).returncode
-        == 0
+    ok_seed, seed_out = run_dbt(
+        ["seed", "--profiles-dir", str(profiles_dir), "--select", "seed_charge_codes", "seed_term_calendar_overrides", "--vars", dbt_vars],
+        dbt_dir=DBT_DIR,
+        work_dir=tmp_path,
     )
-    proc = subprocess.run(
+    assert ok_seed, seed_out
+    ok_run, run_out = run_dbt(
         [
-            dbt_bin,
             "run",
             "--profiles-dir",
             str(profiles_dir),
@@ -1170,12 +1140,10 @@ def test_peoplesoft_dbt_adapters_build_through_staging(
             "--vars",
             dbt_vars,
         ],
-        cwd=str(DBT_DIR),
-        capture_output=True,
-        text=True,
-        check=False,
+        dbt_dir=DBT_DIR,
+        work_dir=tmp_path,
     )
-    assert proc.returncode == 0, f"PeopleSoft dbt run failed:\n{proc.stdout}\n{proc.stderr}"
+    assert ok_run, f"PeopleSoft dbt run failed:\n{run_out}"
 
     con = duckdb.connect(str(ps_duckdb), read_only=True)
     try:
@@ -1329,21 +1297,15 @@ def test_jenzabar_dbt_adapters_build_through_staging(
 """,
         encoding="utf-8",
     )
-    dbt_bin = shutil.which("dbt", path=str(Path(sys.executable).parent)) or "dbt"
     dbt_vars = json.dumps({"source_mode": "campus", "source_erp": "jenzabar", "ingestion_tier": 3})
-    assert (
-        subprocess.run(
-            [dbt_bin, "seed", "--profiles-dir", str(profiles_dir), "--select", "seed_charge_codes", "seed_term_calendar_overrides", "--vars", dbt_vars],
-            cwd=str(DBT_DIR),
-            capture_output=True,
-            text=True,
-            check=False,
-        ).returncode
-        == 0
+    ok_seed, seed_out = run_dbt(
+        ["seed", "--profiles-dir", str(profiles_dir), "--select", "seed_charge_codes", "seed_term_calendar_overrides", "--vars", dbt_vars],
+        dbt_dir=DBT_DIR,
+        work_dir=tmp_path,
     )
-    proc = subprocess.run(
+    assert ok_seed, seed_out
+    ok_run, run_out = run_dbt(
         [
-            dbt_bin,
             "run",
             "--profiles-dir",
             str(profiles_dir),
@@ -1355,12 +1317,10 @@ def test_jenzabar_dbt_adapters_build_through_staging(
             "--vars",
             dbt_vars,
         ],
-        cwd=str(DBT_DIR),
-        capture_output=True,
-        text=True,
-        check=False,
+        dbt_dir=DBT_DIR,
+        work_dir=tmp_path,
     )
-    assert proc.returncode == 0, f"Jenzabar dbt run failed:\n{proc.stdout}\n{proc.stderr}"
+    assert ok_run, f"Jenzabar dbt run failed:\n{run_out}"
 
     con = duckdb.connect(str(jz_duckdb), read_only=True)
     try:

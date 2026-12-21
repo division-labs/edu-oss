@@ -80,12 +80,26 @@ def collect_runtime_fingerprint(
     digests: dict[str, str] = {}
     ps_res = runner(["docker", "ps", "--filter", f"label=com.docker.compose.project={project_name}", "--format", "{{.Names}}={{.Image}}"])
     if ps_res.returncode == 0:
+        pairs: list[tuple[str, str]] = []
+        unique_imgs: list[str] = []
         for line in ps_res.stdout.splitlines():
             if "=" not in line:
                 continue
             cname, cimg = line.split("=", 1)
-            insp = runner(["docker", "image", "inspect", "--format", "{{index .RepoDigests 0}}", cimg.strip()])
-            digests[cname.strip()] = insp.stdout.strip() if (insp.returncode == 0 and insp.stdout.strip()) else cimg.strip()
+            cname_s = cname.strip()
+            cimg_s = cimg.strip()
+            pairs.append((cname_s, cimg_s))
+            if cimg_s and cimg_s not in unique_imgs:
+                unique_imgs.append(cimg_s)
+        digest_by_img: dict[str, str] = {}
+        if unique_imgs:
+            insp = runner(["docker", "image", "inspect", "--format", "{{index .RepoDigests 0}}", *unique_imgs])
+            if insp.returncode == 0:
+                for img, raw_dg in zip(unique_imgs, insp.stdout.splitlines(), strict=False):
+                    if raw_dg.strip():
+                        digest_by_img[img] = raw_dg.strip()
+        for cname_s, cimg_s in pairs:
+            digests[cname_s] = digest_by_img.get(cimg_s, cimg_s)
 
     return {
         "image_tag": src_env.get("EDUOSS_IMAGE_TAG", "0.4.0").strip() or "0.4.0",
@@ -278,6 +292,7 @@ def capture_upgrade_checkpoint(
     target_tag: str = "0.5.0",
     dry_run: bool = False,
     cmd_runner: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None,
+    include_fingerprint: bool | None = None,
 ) -> dict[str, object]:
     r"""Create a paired (image_tag + @sha256 digests + DuckDB/schema) pre-upgrade checkpoint."""
     headroom = check_disk_headroom(repo_root)
@@ -289,7 +304,12 @@ def capture_upgrade_checkpoint(
     ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     ckpt_id = f"pre-upgrade-{ts}"
     ckpt_dir = repo_root / "data" / "backups" / "checkpoints" / ckpt_id
-    fp = collect_runtime_fingerprint(repo_root=repo_root, project_name=project_name, cmd_runner=cmd_runner)
+    should_fp = include_fingerprint if include_fingerprint is not None else (not dry_run or cmd_runner is not None)
+    fp = (
+        collect_runtime_fingerprint(repo_root=repo_root, project_name=project_name, cmd_runner=cmd_runner)
+        if should_fp
+        else {"image_tag": os.getenv("EDUOSS_IMAGE_TAG", "0.4.0"), "project": project_name, "service_digests": {}}
+    )
     ckpt_payload: dict[str, object] = {
         "checkpoint_id": ckpt_id,
         "timestamp_utc": datetime.now(UTC).isoformat(),
