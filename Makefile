@@ -8,11 +8,22 @@ PYTHON ?= python3
 VENV_BIN ?= .venv/bin
 endif
 EDGE_BIN ?=
+V ?= 0
+VERBOSE ?= 0
+PULL ?= 0
+EDUOSS_PULL_POLICY ?=
 
-.PHONY: help bootstrap quickstart quickstart-full demo-up demo-down demo-reset start start-core prod-up validate-env doctor check-hardening break-glass transition-email transition-standup export-ca compliance-audit restore-drill backup-worm-init deploy-upgrade rollback restore-live stop down reset eduai dagster phase1-up phase1-down minio-init init-campus purge-synthetic bronze-contract-check seed-ci seed-full dbt-build reconcile lint test smoke-test live-e2e vscode-setup pdf clean
+ifneq ($(filter 1 true yes,$(V) $(VERBOSE)),)
+export EDUOSS_VERBOSE := 1
+endif
+ifneq ($(strip $(EDUOSS_PULL_POLICY)),)
+export EDUOSS_PULL_POLICY
+endif
+
+.PHONY: help bootstrap quickstart quickstart-full demo-up demo-pull demo-down demo-reset start start-core prod-up validate-env doctor check-hardening break-glass transition-email transition-standup export-ca compliance-audit restore-drill backup-worm-init deploy-upgrade rollback restore-live stop down reset eduai dagster phase1-up phase1-down minio-init init-campus purge-synthetic bronze-contract-check seed-ci seed-full dbt-build reconcile lint test smoke-test live-e2e vscode-setup pdf clean
 
 help: ## Show available edu-oss starter commands
-	@awk 'BEGIN {FS = ":.*##"; printf "\n\033[1medu-oss — Higher-Education Data & Analytics Stack Commands\033[0m\n\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2} END {print ""}' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*##"; printf "\n\033[1medu-oss — Higher-Education Data & Analytics Stack Commands\033[0m\n\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2} END {print ""} END {print "  Options: V=1 (or VERBOSE=1) for raw logs; PULL=1 to force-pull GHCR images.\n"}' $(MAKEFILE_LIST)
 
 quickstart: ## One-command fast core quickstart (Postgres, MinIO, dlt, dbt, Phase 6, tests)
 	./scripts/quickstart.sh
@@ -23,8 +34,11 @@ quickstart-full: ## One-command full stack (+ OpenMetadata, Superset, Frappe Hel
 DEMO_SCALE ?= full
 PROVISION_CONFIG ?=
 BUILD ?=
-demo-up: ## One-command turnkey Portal stack (pulls GHCR images first; pass BUILD=1 to rebuild locally)
-	@$(VENV_BIN)/python scripts/demo_stack.py up --scale $(DEMO_SCALE) $(if $(PROVISION_CONFIG),--config $(PROVISION_CONFIG),) $(if $(filter 1 true yes,$(BUILD)),--build,)
+demo-up: ## One-command turnkey Portal stack (pulls GHCR images first; pass PULL=1 to refresh, BUILD=1 to rebuild, V=1 for verbose)
+	@$(VENV_BIN)/python scripts/demo_stack.py up --scale $(DEMO_SCALE) $(if $(PROVISION_CONFIG),--config $(PROVISION_CONFIG),) $(if $(filter 1 true yes,$(BUILD)),--build,) $(if $(filter 1 true yes,$(PULL)),--pull-policy always,)
+
+demo-pull: ## Force-pull latest prebuilt GHCR & upstream container images for the turnkey Portal stack
+	@$(VENV_BIN)/python scripts/demo_stack.py pull $(if $(PROVISION_CONFIG),--config $(PROVISION_CONFIG),)
 
 demo-down: ## Tear down turnkey Portal containers/networks (preserves volumes)
 	@$(VENV_BIN)/python scripts/demo_stack.py down
@@ -90,7 +104,7 @@ dagster: ## Start Dagster UI on http://127.0.0.1:3000
 	$(VENV_BIN)/python -c "import os, subprocess; from pathlib import Path; r=Path.cwd(); d=r/'.dagster'; d.mkdir(exist_ok=True); env={**os.environ, 'DAGSTER_HOME': str(d), 'DUCKDB_PATH': str(r/'data/university_lakehouse.duckdb'), 'PYTHONPATH': str(r/'02-elt-and-orchestration')}; subprocess.run([str(r/'$(VENV_BIN)'/('dagster.exe' if os.name=='nt' else 'dagster')), 'dev', '-f', 'orchestration/definitions.py', '-h', '127.0.0.1', '-p', '3000'], cwd=r/'02-elt-and-orchestration', env=env, check=True)"
 
 bootstrap: ## Create Python 3.12 venv (via uv when available), install dev tooling, and copy .env
-	$(PYTHON) scripts/eduoss_cli.py bootstrap
+	@$(PYTHON) scripts/eduoss_cli.py bootstrap
 
 phase1-up: ## Start Phase 1 dual-server stack (Postgres 16 + PgBouncer + MinIO)
 	docker compose -f 01-oltp-olap-and-dba/docker-compose.yml --profile phase1 up -d

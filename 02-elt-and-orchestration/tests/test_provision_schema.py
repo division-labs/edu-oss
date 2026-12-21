@@ -214,3 +214,77 @@ def test_demo_stack_and_init_campus_config_cli_parity(
     checklist = json.loads(checklist_out.read_text(encoding="utf-8"))
     assert len(checklist["campuses"]) == 2
     assert len(checklist["systems"]) == 4
+
+
+def test_console_ui_spinner_verbose_and_strict_pull(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import io
+    import subprocess
+
+    from scripts.console_ui import StepProgress, is_verbose
+
+    assert is_verbose({"EDUOSS_VERBOSE": "1"}) is True
+    assert is_verbose({"V": "1"}) is True
+    assert is_verbose({"VERBOSE": "true"}) is True
+    assert is_verbose({}) is False
+
+    class _FakeTty(io.StringIO):
+        encoding = "utf-8"
+
+        def isatty(self) -> bool:
+            return True
+
+    tty_stream = _FakeTty()
+    log_file = tmp_path / "setup.log"
+    with (
+        StepProgress("Test Installer", total_steps=1, log_path=log_file, verbose=False, stream=tty_stream) as ui,
+        ui.step("Running step", done_label="Step finished"),
+    ):
+        ui.run([sys.executable, "-c", "print('hello-detail')"])
+
+    rendered = tty_stream.getvalue()
+    assert "✓ [1/1] Step finished" in rendered
+    assert "hello-detail" in log_file.read_text(encoding="utf-8")
+
+    # Verbose mode prints raw step markers and does not write log file
+    v_stream = io.StringIO()
+    v_log = tmp_path / "unused.log"
+    with (
+        StepProgress("Verbose Installer", total_steps=1, log_path=v_log, verbose=True, stream=v_stream) as ui,
+        ui.step("Verbose step"),
+    ):
+        pass
+    assert "==> [1/1] Verbose step..." in v_stream.getvalue()
+    assert not v_log.exists()
+
+    # Failure captures tail and prints X marker
+    err_stream = _FakeTty()
+    with (
+        pytest.raises(subprocess.CalledProcessError),
+        StepProgress("Fail Installer", total_steps=1, log_path=tmp_path / "fail.log", verbose=False, stream=err_stream) as ui,
+        ui.step("Failing step"),
+    ):
+        ui.run([sys.executable, "-c", "print('boom-line'); raise SystemExit(2)"])
+    err_out = err_stream.getvalue()
+    assert "✗ [1/1] Failing step failed" in err_out
+    assert "boom-line" in err_out
+
+    # Strict pull_policy="always" must fail loudly instead of silently booting stale images
+    demo_mod = runpy.run_path(str(REPO_ROOT / "scripts" / "demo_stack.py"))
+
+    def _fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if "config" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps({"services": {"eduai": {"image": "ghcr.io/division-labs/eduoss-app:0.4.0"}}}), stderr="")
+        if "pull" in cmd:
+            return subprocess.CompletedProcess(cmd, 1, stdout="unauthorized", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    with pytest.raises(RuntimeError, match="docker logout ghcr.io"):
+        demo_mod["_ensure_demo_images"](
+            REPO_ROOT,
+            {"EDUOSS_PULL_POLICY": "always"},
+            ("demo-auth",),
+            build=False,
+        )

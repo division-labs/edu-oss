@@ -14,6 +14,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from scripts.console_ui import StepProgress
+
 
 def _load_env_file(env_path: Path) -> None:
     """Load `.env` via python-dotenv when available, falling back to stdlib parsing."""
@@ -48,34 +50,40 @@ def venv_executable(name: str, repo_root: Path = REPO_ROOT) -> Path:
 
 
 def cmd_bootstrap(repo_root: Path = REPO_ROOT) -> int:
-    env_file = repo_root / ".env"
-    example_file = repo_root / ".env.example"
-    if not env_file.is_file() and example_file.is_file():
-        shutil.copy2(example_file, env_file)
+    with StepProgress(
+        "edu-oss Environment Bootstrap",
+        total_steps=2,
+        log_path=repo_root / "logs" / "eduoss-bootstrap.log",
+    ) as ui:
+        with ui.step("Checking .env & Python toolchain", done_label=".env & toolchain ready"):
+            env_file = repo_root / ".env"
+            example_file = repo_root / ".env.example"
+            if not env_file.is_file() and example_file.is_file():
+                shutil.copy2(example_file, env_file)
+            uv_bin = shutil.which("uv")
+            py_venv = venv_executable("python", repo_root)
 
-    uv_bin = shutil.which("uv")
-    py_venv = venv_executable("python", repo_root)
-    if uv_bin:
-        if (repo_root / "uv.lock").is_file():
-            subprocess.run(
-                [uv_bin, "sync", "--frozen", "--extra", "phase1", "--extra", "phase2", "--extra", "phase5", "--extra", "phase6", "--extra", "ml", "--extra", "dev"],
-                cwd=repo_root,
-                check=True,
-            )
-        else:
-            if not py_venv.is_file():
-                subprocess.run([uv_bin, "venv", ".venv", "--python", "3.12"], cwd=repo_root, check=True)
-            subprocess.run(
-                [uv_bin, "pip", "install", "--python", str(py_venv), "-e", ".[phase1,phase2,phase5,phase6,ml,dev]"],
-                cwd=repo_root,
-                check=True,
-            )
-    else:
-        if not py_venv.is_file():
-            subprocess.run([sys.executable, "-m", "venv", ".venv"], cwd=repo_root, check=True)
-        pip_bin = venv_executable("pip", repo_root)
-        subprocess.run([str(pip_bin), "install", "-e", ".[phase1,phase2,phase5,phase6,ml,dev]"], cwd=repo_root, check=True)
-    print(f"Bootstrapped environment in {repo_root / '.venv'}")
+        with ui.step("Provisioning Python 3.12 .venv & dependencies", done_label=f"Environment ready at {repo_root / '.venv'}"):
+            if uv_bin:
+                if (repo_root / "uv.lock").is_file():
+                    ui.run(
+                        [uv_bin, "sync", "--frozen", "--extra", "phase1", "--extra", "phase2", "--extra", "phase5", "--extra", "phase6", "--extra", "ml", "--extra", "dev"],
+                        cwd=repo_root,
+                    )
+                else:
+                    if not py_venv.is_file():
+                        ui.run([uv_bin, "venv", ".venv", "--python", "3.12"], cwd=repo_root)
+                    ui.run(
+                        [uv_bin, "pip", "install", "--python", str(py_venv), "-e", ".[phase1,phase2,phase5,phase6,ml,dev]"],
+                        cwd=repo_root,
+                    )
+            else:
+                if not py_venv.is_file():
+                    ui.run([sys.executable, "-m", "venv", ".venv"], cwd=repo_root)
+                pip_bin = venv_executable("pip", repo_root)
+                ui.run([str(pip_bin), "install", "-e", ".[phase1,phase2,phase5,phase6,ml,dev]"], cwd=repo_root)
+    if ui.verbose:
+        print(f"Bootstrapped environment in {repo_root / '.venv'}")
     return 0
 
 
@@ -304,13 +312,20 @@ def ensure_internal_tls_certs(out_dir: Path) -> None:
 def cmd_prod_up(repo_root: Path = REPO_ROOT) -> int:
     _load_env_file(repo_root / ".env")
     py_venv = venv_executable("python", repo_root)
-    subprocess.run([str(py_venv), "scripts/validate_env.py"], cwd=repo_root, check=True)
-    compose_cmd = ["docker", "compose", "-f", "deploy/docker-compose.prod.yml"]
-    if os.getenv("EDUOSS_INTERNAL_TLS", "false").strip().lower() == "true":
-        ensure_internal_tls_certs(repo_root / "deploy" / "tls" / "certs")
-        compose_cmd.extend(["-f", "deploy/docker-compose.internal-tls.yml"])
-    compose_cmd.extend(["up", "-d", "--build"])
-    subprocess.run(compose_cmd, cwd=repo_root, check=True)
+    with StepProgress(
+        "edu-oss Production Stack",
+        total_steps=2,
+        log_path=repo_root / "logs" / "eduoss-prod.log",
+    ) as ui:
+        with ui.step("Validating environment & internal TLS", done_label="Environment & TLS validated"):
+            ui.run([str(py_venv), "scripts/validate_env.py"], cwd=repo_root)
+            compose_cmd = ["docker", "compose", "-f", "deploy/docker-compose.prod.yml"]
+            if os.getenv("EDUOSS_INTERNAL_TLS", "false").strip().lower() == "true":
+                ensure_internal_tls_certs(repo_root / "deploy" / "tls" / "certs")
+                compose_cmd.extend(["-f", "deploy/docker-compose.internal-tls.yml"])
+            compose_cmd.extend(["up", "-d", "--build"])
+        with ui.step("Building & starting production Compose services", done_label="Production stack started"):
+            ui.run(compose_cmd, cwd=repo_root)
     return 0
 
 

@@ -40,13 +40,14 @@ git clone https://github.com/division-labs/edu-oss.git && cd edu-oss
 make bootstrap                         # First-time only: creates .env & Python 3.12 .venv
 make demo-up                           # Boots unified stack, seeds full synthetic data, and opens https://localhost/
 
-# Spin everything down when finished
+# Spin everything down or refresh images when finished
 make stop                              # Pause all stacks & host processes (preserves state for fast resume)
 make down                              # Remove all containers & networks across stacks (keeps database/MinIO volumes)
+make demo-pull                         # Force-pull latest GHCR & upstream images (ignores local tag cache)
 make demo-reset                        # Remove demo volumes so the next `make demo-up` re-seeds fresh
 ```
 
-*(Pull-first by default: `make demo-up` pulls pre-built multi-arch GHCR images automatically when `EDUOSS_PULL_POLICY=missing` or `always`, and falls back to local build only if an image is unavailable; pass `BUILD=1 make demo-up` to force a local rebuild from source. Low-RAM / contributor pipeline check: run `make quickstart` for the ~60s Postgres + MinIO + `dlt` + `dbt` + `pytest` core loop without BI/ITSM containers. Direct localhost dev-port mode `make quickstart-full` and manual phase-by-phase setup remain documented in [`docs/QUICKSTART.md`](./docs/QUICKSTART.md).)*
+*(Pull-first by default: `make demo-up` pulls missing multi-arch GHCR images automatically and falls back to local build only if unavailable; pass `PULL=1` to force-pull updated `:0.4.0` digests, `BUILD=1` to rebuild locally from source, and `V=1` / `VERBOSE=1` for raw streaming logs instead of the animated installer counter. Low-RAM / contributor pipeline check: run `make quickstart` for the ~60s Postgres + MinIO + `dlt` + `dbt` + `pytest` core loop without BI/ITSM containers. Direct localhost dev-port mode `make quickstart-full` and manual phase-by-phase setup remain documented in [`docs/QUICKSTART.md`](./docs/QUICKSTART.md).)*
 
 ### 2. Campus Dev / Migration Sandbox (`EDUOSS_ENV=sandbox`)
 
