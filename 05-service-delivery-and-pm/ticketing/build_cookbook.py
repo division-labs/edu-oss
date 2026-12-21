@@ -168,11 +168,11 @@ def _render_medallion_catalog_markdown() -> str:
     models_root = REPO_ROOT / "02-elt-and-orchestration" / "university_analytics" / "models"
     schema_files = [
         ("Bronze Staging (Raw Sources)", models_root / "staging" / "schema.yml"),
-        ("Silver Standardized & Conformed", models_root / "silver" / "schema.yml"),
+        ("Silver Intermediate & Conformed", models_root / "intermediate" / "schema.yml"),
         ("Quarantine Exception Views", models_root / "quarantine" / "schema.yml"),
         ("Gold Marts — Institutional Research", models_root / "marts" / "ir" / "schema.yml"),
         ("Gold Marts — Federal & State Statutory", models_root / "marts" / "federal" / "schema.yml"),
-        ("Gold Marts — Finance & Net Tuition", models_root / "marts" / "finance" / "schema.yml"),
+        ("Gold Marts — Common Data Set (CDS)", models_root / "marts" / "cds" / "schema.yml"),
         ("Semantic Layer (Certified BI & EduAI)", models_root / "semantic" / "schema.yml"),
     ]
 
@@ -380,7 +380,7 @@ flowchart LR
 
 | Platform | Purpose | Local Credentials & Access | Endpoint |
 | :--- | :--- | :--- | :--- |
-| **Apache Superset (Certified BI)** | 5-Tab Executive Analytics, Automated RLS (`EduOSS_Provost`, `EduOSS_Dean_ENG`), SQL Lab | `admin` / `admin` · `provost_user`/`provost`, `dean_eng_user`/`deaneng` | [`{SUPERSET_URL}/superset/dashboard/eduoss-executive-command-center/`]({SUPERSET_URL}/superset/dashboard/eduoss-executive-command-center/) |
+| **Apache Superset (Certified BI)** | 6-Tab Executive Analytics, Automated RLS (`EduOSS_Provost`, `EduOSS_Dean_ENG`), SQL Lab | `admin` / `admin` · `provost_user`/`provost`, `dean_eng_user`/`deaneng` | [`{SUPERSET_URL}/superset/dashboard/eduoss-executive-command-center/`]({SUPERSET_URL}/superset/dashboard/eduoss-executive-command-center/) |
 | **EduAI (Local Chat)** | Sensitivity-gated local Ollama Text-to-SQL + Superset & Frappe verification | Server-enforced RBAC (`IR_AI_ROLE` / `X-Eduoss-Role`) | [`{EDUAI_URL}/`]({EDUAI_URL}/) |
 | **Dagster OSS** | Asset orchestration, `03:30 AM` ET overnight ELT, calendar & MAD drift sensors | Local UI (no login in dev) | [`{DAGSTER_URL}/`]({DAGSTER_URL}/) |
 | **OpenMetadata Catalog** | Column lineage, Domain Stewards, Business Glossary & synced dbt Data Quality | `admin@open-metadata.org` / `admin` | [`{OPENMETADATA_URL}/`]({OPENMETADATA_URL}/) |
@@ -532,7 +532,7 @@ All SQL recipes in this section run **directly against the Certified BI DuckDB s
 
     ---
 
-    Explore the 5-tab Executive Dashboard, 6 SQL Lab Saved Queries, and Dean RLS boundaries.
+    Explore the 6-tab Executive Dashboard, 6 SQL Lab Saved Queries, and Dean RLS boundaries.
 
     [Open Superset BI Guide](superset-bi-and-rls.md)
 
@@ -940,7 +940,7 @@ sequenceDiagram
 
 === "Blocked (`L3_Confidential` / `L4_Restricted`)"
 
-    - *"Can you list student SSNs and legal names?"* → Immediately rejected by preflight check & `FORBIDDEN_SQL_PATTERNS`.
+    - *"Can you list student SSNs and legal names?"* → Immediately rejected by preflight check (`_PREFLIGHT_PATTERNS`) & `FORBIDDEN_SQL_TABLES` / `FORBIDDEN_SQL_SCHEMAS`.
     - *"Show me individual student financial aid SAI and Pell awards."* → Blocked (`L4_Restricted` schema excluded from BI snapshot).
     - *"Query `mart_net_tuition_aid`"* (as `dean_eng_user`) → Blocked by Dean RLS role isolation.
 

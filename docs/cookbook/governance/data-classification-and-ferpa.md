@@ -1,14 +1,3 @@
-## Quick Reference: Orthogonal `Sensitivity` × `FERPA` & `n < 10` Suppression
-
-!!! info "Statute-Agnostic Sensitivity (`L1`–`L4`) + Statutory FERPA (`T1`–`T4`)"
-    `Sensitivity` controls **where data can live and who can query it** (`L1`/`L2` enter BI & EduAI; `L3`/`L4` are blocked), while `FERPA` captures **legal classification under 34 CFR Part 99** (`T3_Directory_Info` + `has_ferpa_directory_opt_out`, `T4_FERPA_Record`).
-
-??? example "Illustrative Example: Primary + Complementary `n < 10` Suppression (`mart_ipeds_retention`)"
-
-    When one subgroup cell has `1 <= n < 10` (`SUPPRESSED_PRIMARY`), its complementary peer subgroup is also masked (`SUPPRESSED_COMPLEMENTARY`) so users cannot subtract the visible peer from the published college total to recover the small cell.
-
----
-
 # Cross-Silo Data Governance Charter & FERPA Policy
 
 - **Document Owner:** Director of Institutional Research / Executive Director of Data & Analytics
@@ -69,7 +58,7 @@ Consistent with **U.S. Department of Education SPPO / NCES PTAC (2012, 2015)**, 
 ### 4.3 Why Both Axes Are Required Together
 
 - **Why FERPA ≠ Sensitivity:** Operational security risk and statutory privacy rules are independent dimensions. For example, `mart_net_tuition_aid` sits at **`L2_Internal` × `T1_Non_FERPA`** (sensitive internal discount/budget strategy, yet zero student records), whereas `mart_ipeds_retention` also sits at **`L2_Internal` × `T2_Deidentified_Suppressed`** (same BI security tier, yet subject to 34 CFR § 99.31(b)(1) `n < 10` suppression). Meanwhile, `mart_census_control_totals` is **`L1_Public` × `T2_Deidentified_Suppressed`**, `sis_financial_aid_awards` is **`L4_Restricted` × `T4_FERPA_Record`**, `sis_student_registrations` is **`L3_Confidential` × `T4_FERPA_Record`**, and a directory row (`T3_Directory_Info`) flips to `T4_FERPA_Record` + `L3_Confidential` whenever `has_ferpa_directory_opt_out = true`.
-- **How `edu-oss` Enforces Both:** Every dbt `schema.yml` declares both `meta.ferpa_tier` (`T1`–`T4`) and `meta.sensitivity_level` (`L1`–`L4`); `load_openmetadata_governance.py` marks both classifications `mutuallyExclusive: true` and applies both tags to every Postgres table, `raw_external` table, dbt model/snapshot, and glossary term (plus column-level `T3_Directory_Info` on directory-eligible columns); `bi_duckdb_snapshot` and `eduai_engine.py` enforce hard perimeter filtering so only `L1_Public` and `L2_Internal` Gold/Semantic tables cross into BI and local AI.
+- **How `edu-oss` Enforces Both:** Every dbt `schema.yml` declares both `meta.ferpa_tier` (`T1`–`T4`) and `meta.sensitivity_level` (`L1`–`L4`); `load_openmetadata_governance.py` enforces single-tag exclusivity per axis in Python (setting `mutuallyExclusive: false` on OpenMetadata 1.5.10 classifications to avoid `TestCaseRepository` column-level `testCaseResult` rejections) and applies both tags to every Postgres table, `raw_external` table, dbt model/snapshot, and glossary term (plus column-level `T3_Directory_Info` on directory-eligible columns); `bi_duckdb_snapshot` and `eduai_engine.py` enforce hard perimeter filtering so only `L1_Public` and `L2_Internal` Gold/Semantic tables cross into BI and local AI.
 
 ## 5. Snapshot Restatement & Change-Control Policy
 

@@ -81,7 +81,7 @@ flowchart LR
 
 | Platform | Purpose | Local Credentials & Access | Endpoint |
 | :--- | :--- | :--- | :--- |
-| **Apache Superset (Certified BI)** | 5-Tab Executive Analytics, Automated RLS (`EduOSS_Provost`, `EduOSS_Dean_ENG`), SQL Lab | `admin` / `admin` · `provost_user`/`provost`, `dean_eng_user`/`deaneng` | [`http://127.0.0.1:8088/superset/dashboard/eduoss-executive-command-center/`](http://127.0.0.1:8088/superset/dashboard/eduoss-executive-command-center/) |
+| **Apache Superset (Certified BI)** | 6-Tab Executive Analytics, Automated RLS (`EduOSS_Provost`, `EduOSS_Dean_ENG`), SQL Lab | `admin` / `admin` · `provost_user`/`provost`, `dean_eng_user`/`deaneng` | [`http://127.0.0.1:8088/superset/dashboard/eduoss-executive-command-center/`](http://127.0.0.1:8088/superset/dashboard/eduoss-executive-command-center/) |
 | **EduAI (Local Chat)** | Sensitivity-gated local Ollama Text-to-SQL + Superset & Frappe verification | Server-enforced RBAC (`IR_AI_ROLE` / `X-Eduoss-Role`) | [`http://127.0.0.1:8502/`](http://127.0.0.1:8502/) |
 | **Dagster OSS** | Asset orchestration, `03:30 AM` ET overnight ELT, calendar & MAD drift sensors | Local UI (no login in dev) | [`http://127.0.0.1:3000/`](http://127.0.0.1:3000/) |
 | **OpenMetadata Catalog** | Column lineage, Domain Stewards, Business Glossary & synced dbt Data Quality | `admin@open-metadata.org` / `admin` | [`http://localhost:8585/`](http://localhost:8585/) |

@@ -57,6 +57,12 @@ def test_dashboard_uses_only_semantic_and_gold_datasets() -> None:
     assert ("main_gold", "fct_survey_frame") not in eligible
     assert ("main_gold", "fct_survey_responses") not in eligible
 
+    cb_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm/ticketing/build_cookbook.py"))
+    catalog_md = cb_mod["_render_medallion_catalog_markdown"]()
+    assert "Silver Intermediate & Conformed" in catalog_md
+    assert "mart_cds_enrollment_admissions" in catalog_md
+    assert "FORBIDDEN_SQL_PATTERNS" not in (REPO_ROOT / "05-service-delivery-and-pm/ticketing/build_cookbook.py").read_text(encoding="utf-8")
+
 
 def test_dashboard_enforces_ferpa_suppression_rls_and_accessibility() -> None:
     dash = json.loads(DASHBOARD_PATH.read_text(encoding="utf-8"))

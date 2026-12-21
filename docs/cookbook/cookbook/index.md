@@ -41,7 +41,7 @@ All SQL recipes in this section run **directly against the Certified BI DuckDB s
 
     ---
 
-    Explore the 5-tab Executive Dashboard, 6 SQL Lab Saved Queries, and Dean RLS boundaries.
+    Explore the 6-tab Executive Dashboard, 6 SQL Lab Saved Queries, and Dean RLS boundaries.
 
     [Open Superset BI Guide](superset-bi-and-rls.md)
 

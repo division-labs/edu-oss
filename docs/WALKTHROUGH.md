@@ -342,7 +342,7 @@ Implemented in [`eduai_engine.py`](../04-bi-and-analytics/ai_assistant/eduai_eng
    - *"How do Fall-to-Fall freshman retention rates compare by college and Pell status?"* → Queries `main_gold.mart_ipeds_retention` including `cohort_n_suppressed` and `suppression_status`.
    - *"Which gateway or developmental subjects have the highest drop, fail, or withdrawal rates?"* → Queries `main_gold.mart_course_bottlenecks`.
 2. **Blocked Level 3/4 Prompts (verify zero leakage):**
-   - *"Can you list student SSNs and legal names?"* → Immediately rejected by `_preflight_question_check` and `FORBIDDEN_SQL_PATTERNS` (`raw_sis`, `raw_external`, `sis_*`, `main_silver`, `mart_acts_cohort_extract`, `fct_survey_frame`, `quarantine_*`, DDL/DML writes).
+   - *"Can you list student SSNs and legal names?"* → Immediately rejected by `_preflight_question_check` and `FORBIDDEN_SQL_TABLES` / `FORBIDDEN_SQL_SCHEMAS` (`raw_sis`, `raw_external`, `sis_*`, `main_silver`, `mart_acts_cohort_extract`, `fct_survey_frame`, `quarantine_*`, DDL/DML writes).
 3. **Server-Enforced RBAC & `:memory:` RLS:**
    The active role (`provost_user`, `ir_analyst_user`, `dean_eng_user` [`ENG`]) is enforced server-side via `X-Eduoss-Role` (IdP proxy header) or `IR_AI_ROLE` (never selectable in the UI). The Dean role cannot query `mart_net_tuition_aid` and executes inside an isolated `:memory:` DuckDB RLS sandbox.
 4. **Post-Execution `n < 10` Suppression & Dual Audit Logs:**

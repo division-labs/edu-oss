@@ -33,7 +33,7 @@ sequenceDiagram
 
 === "Blocked (`L3_Confidential` / `L4_Restricted`)"
 
-    - *"Can you list student SSNs and legal names?"* → Immediately rejected by preflight check & `FORBIDDEN_SQL_PATTERNS`.
+    - *"Can you list student SSNs and legal names?"* → Immediately rejected by preflight check (`_PREFLIGHT_PATTERNS`) & `FORBIDDEN_SQL_TABLES` / `FORBIDDEN_SQL_SCHEMAS`.
     - *"Show me individual student financial aid SAI and Pell awards."* → Blocked (`L4_Restricted` schema excluded from BI snapshot).
     - *"Query `mart_net_tuition_aid`"* (as `dean_eng_user`) → Blocked by Dean RLS role isolation.
 
