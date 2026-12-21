@@ -1,0 +1,22 @@
+# Optional NVIDIA GPU passthrough overlay for containerized Ollama (--profile gpu / --profile decider).
+# Applied automatically by demo_stack / prod-up when NVIDIA Container Toolkit is detected on Linux,
+# and omitted on macOS (Metal/MLX via host.docker.internal) or CPU-only hosts.
+# Usage: docker compose -f deploy/docker-compose.prod.yml -f deploy/docker-compose.gpu-nvidia.yml --profile gpu up -d
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  ollama-decider:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

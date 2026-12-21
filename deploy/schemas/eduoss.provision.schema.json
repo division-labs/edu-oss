@@ -489,10 +489,20 @@
           "title": "Ollama Host",
           "type": "string"
         },
+        "ollama_upstream": {
+          "default": "",
+          "title": "Ollama Upstream",
+          "type": "string"
+        },
         "ollama_model": {
           "default": "gemma4:26b",
           "title": "Ollama Model",
           "type": "string"
+        },
+        "allow_cpu_fallback": {
+          "default": true,
+          "title": "Allow Cpu Fallback",
+          "type": "boolean"
         }
       },
       "title": "RuntimeSizingConfig",

@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import platform
 import re
 from pathlib import Path
 
@@ -959,8 +960,13 @@ def _preflight_question_check(
     return evaluate_prompt_decider(question, role, use_ollama=False, manifest_path=manifest_path)
 
 
-def resolve_ollama_model(requested_model: str, ollama_url: str = OLLAMA_URL) -> str:
-    r"""Resolve an installed Ollama tag matching `requested_model`, preferring 32 GB-friendly 4-bit quants."""
+def resolve_ollama_model(
+    requested_model: str,
+    ollama_url: str = OLLAMA_URL,
+    *,
+    prefer_mlx: bool | None = None,
+) -> str:
+    r"""Resolve an installed Ollama tag matching `requested_model` (MLX on Apple Silicon, compact 4/2-bit GGUF on CPU)."""
     try:
         tags_resp = requests.get(f"{ollama_url}/api/tags", timeout=5)
         if not tags_resp.ok:
@@ -974,7 +980,20 @@ def resolve_ollama_model(requested_model: str, ollama_url: str = OLLAMA_URL) -> 
         return requested_model
 
     installed = [str(m["name"]) for m in raw_models]
-    if not installed or requested_model in installed:
+    if not installed:
+        return requested_model
+
+    use_mlx = (
+        (platform.system() == "Darwin" and platform.machine().lower() in {"arm64", "aarch64"})
+        if prefer_mlx is None
+        else prefer_mlx
+    )
+    if use_mlx and requested_model == "gemma4:26b":
+        for mlx_tag in ("gemma4:26b-mlx", "gemma4:26b-nvfp4"):
+            if mlx_tag in installed:
+                return mlx_tag
+
+    if requested_model in installed:
         return requested_model
 
     def _fit_rank(m: dict[str, object]) -> tuple[int, int]:
@@ -992,6 +1011,20 @@ def resolve_ollama_model(requested_model: str, ollama_url: str = OLLAMA_URL) -> 
     if prefix_matches:
         prefix_matches.sort(key=_fit_rank)
         return str(prefix_matches[0]["name"])
+
+    if "26b" in requested_model.lower():
+        moe_26b_matches = [
+            m
+            for m in raw_models
+            if ("26b-a4b" in str(m.get("name", "")).lower() or "gemma-4-26b" in str(m.get("name", "")).lower())
+        ]
+        compact_moe = [m for m in moe_26b_matches if _fit_rank(m)[0] == 0]
+        if compact_moe:
+            compact_moe.sort(key=_fit_rank)
+            return str(compact_moe[0]["name"])
+        if moe_26b_matches:
+            moe_26b_matches.sort(key=_fit_rank)
+            return str(moe_26b_matches[0]["name"])
 
     base_family = requested_model.split(":", maxsplit=1)[0].lower()
     family_matches = [m for m in raw_models if str(m.get("name", "")).lower().startswith(f"{base_family}:")]

@@ -33,7 +33,9 @@ from scripts.provision_schema import (
 )
 from scripts.runtime_env import (
     ALL_PROD_PROFILES,
+    detect_nvidia_gpu_and_runtime,
     parse_env_file,
+    resolve_ollama_topology,
 )
 from scripts.runtime_env import (
     docker_exec as _docker_exec,
@@ -104,6 +106,11 @@ def build_demo_env(
         "EDUOSS_TLS_MODE": tls_mode,
         "EDUOSS_BASE_URL": base_url,
         "EDUOSS_PULL_POLICY": (merged.get("EDUOSS_PULL_POLICY") or "missing").strip() or "missing",
+        "EDUOSS_OLLAMA_UPSTREAM": (
+            merged.get("EDUOSS_OLLAMA_UPSTREAM")
+            or ("ollama:11434" if "gpu" in profiles else "host.docker.internal:11434")
+        ).strip(),
+        "EDUOSS_ALLOW_CPU_FALLBACK": (merged.get("EDUOSS_ALLOW_CPU_FALLBACK") or "true").strip(),
         "OIDC_ISSUER_URL": oidc_issuer_url,
         "OIDC_CLIENT_ID": oidc_client_id,
         "OIDC_CLIENT_SECRET": oidc_secret,
@@ -157,8 +164,16 @@ def _load_env_file(repo_root: Path) -> dict[str, str]:
     return parse_env_file(repo_root / ".env")
 
 
-def _compose_cmd(repo_root: Path, profiles: tuple[str, ...] = DEMO_PROFILES, project: str = DEMO_PROJECT) -> list[str]:
-    cmd = ["docker", "compose", "-f", str(repo_root / PROD_COMPOSE_FILE), "-p", project]
+def _compose_cmd(
+    repo_root: Path,
+    profiles: tuple[str, ...] = DEMO_PROFILES,
+    project: str = DEMO_PROJECT,
+    extra_compose_files: tuple[str, ...] = (),
+) -> list[str]:
+    cmd = ["docker", "compose", "-f", str(repo_root / PROD_COMPOSE_FILE)]
+    for extra_file in extra_compose_files:
+        cmd.extend(["-f", str(repo_root / extra_file)])
+    cmd.extend(["-p", project])
     for p in profiles:
         cmd.extend(["--profile", p])
     return cmd
@@ -770,6 +785,21 @@ def _resolve_demo_context(
     return env, active_profiles, effective_scale, resolved_cfg_path, mem_gib
 
 
+def _gpu_overlay_files(
+    repo_root: Path,
+    active_profiles: tuple[str, ...],
+    *,
+    dry_run: bool = False,
+) -> tuple[str, ...]:
+    if "gpu" not in active_profiles or dry_run:
+        return ()
+    overlay_rel = "deploy/docker-compose.gpu-nvidia.yml"
+    if not (repo_root / overlay_rel).is_file():
+        return ()
+    _, has_nvidia_runtime = detect_nvidia_gpu_and_runtime()
+    return (overlay_rel,) if has_nvidia_runtime else ()
+
+
 def demo_up(
     repo_root: Path = REPO_ROOT,
     scale: str = "full",
@@ -796,7 +826,18 @@ def demo_up(
         ollama_model=ollama_model,
         pull_policy=pull_policy,
     )
-    cmd = [*_compose_cmd(repo_root, profiles=active_profiles), "up", "-d"]
+    extra_compose = _gpu_overlay_files(repo_root, active_profiles, dry_run=dry_run)
+    if not dry_run and not env.get("OLLAMA_MODEL"):
+        topo = resolve_ollama_topology(
+            eduoss_env=env.get("EDUOSS_ENV", "demo"),
+            security_profile=env.get("EDUOSS_SECURITY_PROFILE", "demo"),
+            configured_upstream=env.get("EDUOSS_OLLAMA_UPSTREAM", ""),
+            configured_model=env.get("OLLAMA_MODEL", ""),
+            gpu_profile_requested="gpu" in active_profiles,
+            allow_cpu_fallback=env.get("EDUOSS_ALLOW_CPU_FALLBACK", "true").lower() not in {"0", "false", "no"},
+        )
+        env["OLLAMA_MODEL"] = str(topo["model"])
+    cmd = [*_compose_cmd(repo_root, profiles=active_profiles, extra_compose_files=extra_compose), "up", "-d"]
     cmd.append("--build" if build else "--no-build")
 
     if dry_run:
@@ -849,7 +890,12 @@ def demo_up(
         fresh_seed = _seed_demo_if_needed(repo_root, env, scale=effective_scale, ui=ui)
 
         with ui.step("Starting unified Portal stack (Caddy, Dex, Superset, OpenMetadata, Frappe, Tabularis)", done_label="Unified Portal containers started"):
-            up_cmd = [*_compose_cmd(repo_root, profiles=active_profiles), "up", "-d", "--no-build"]
+            up_cmd = [
+                *_compose_cmd(repo_root, profiles=active_profiles, extra_compose_files=extra_compose),
+                "up",
+                "-d",
+                "--no-build",
+            ]
             ui.run(up_cmd, cwd=repo_root, env=env)
             ui.update("Waiting for Caddy HTTPS gateway")
             _wait_for_container_healthy(_container_name("caddy"), timeout_s=120)

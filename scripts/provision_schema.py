@@ -42,7 +42,9 @@ class RuntimeSizingConfig(BaseModel):
     profiles: list[ProfileName] = Field(default_factory=lambda: ["demo-auth", "admin", "ide"])
     pull_policy: Literal["missing", "always", "never"] = "missing"
     ollama_host: str = "http://host.docker.internal:11434"
+    ollama_upstream: str = ""
     ollama_model: str = "gemma4:26b"
+    allow_cpu_fallback: bool = True
 
     @field_validator("duckdb_memory_limit")
     @classmethod
@@ -373,6 +375,7 @@ def provision_to_env_overrides(
         "EDUOSS_DLT_WORKERS": str(cfg.runtime.dlt_workers),
         "OLLAMA_HOST": cfg.runtime.ollama_host,
         "OLLAMA_MODEL": cfg.runtime.ollama_model,
+        "EDUOSS_ALLOW_CPU_FALLBACK": "true" if cfg.runtime.allow_cpu_fallback else "false",
         "EDUOSS_ROUTING_MODE": cfg.network.routing_mode,
         "TABULARIS_TRUSTED_PROXIES": ",".join(cfg.network.trusted_proxies),
         "BACKUP_CRON_EXPRESSION": cfg.backup.cron_expression,
@@ -437,6 +440,8 @@ def provision_to_env_overrides(
         env_map["HTTPS_PROXY"] = cfg.network.https_proxy
     if cfg.network.no_proxy:
         env_map["NO_PROXY"] = cfg.network.no_proxy
+    if cfg.runtime.ollama_upstream.strip():
+        env_map["EDUOSS_OLLAMA_UPSTREAM"] = cfg.runtime.ollama_upstream.strip()
     if cfg.runtime.duckdb_memory_limit:
         env_map["EDUOSS_DUCKDB_MEM_LIMIT"] = cfg.runtime.duckdb_memory_limit
     if all_blackouts:

@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import os
+import platform
+import shutil
 import subprocess
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.error import URLError
+from urllib.request import urlopen
 
 if TYPE_CHECKING:
     from scripts.console_ui import StepProgress
@@ -21,6 +26,101 @@ ALL_PROD_PROFILES: tuple[str, ...] = (
     "gpu",
     "decider",
 )
+
+DEFAULT_GEMMA_GPU_MODEL = "gemma4:26b"
+DEFAULT_GEMMA_MLX_MODEL = "gemma4:26b-mlx"
+DEFAULT_GEMMA_CPU_2BIT_MODEL = "hf.co/unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q2_K_XL"
+
+
+def detect_host_ollama_reachable(url: str = "http://127.0.0.1:11434/api/tags", timeout_s: float = 1.0) -> bool:
+    """Return True when a native Ollama server is listening on the host."""
+    try:
+        with urlopen(url, timeout=timeout_s) as resp:
+            return int(getattr(resp, "status", 200)) == 200
+    except (OSError, URLError, ValueError):
+        return False
+
+
+def detect_nvidia_gpu_and_runtime(
+    cmd_runner: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None,
+) -> tuple[bool, bool]:
+    """Return (has_nvidia_gpu, has_nvidia_docker_runtime) without raising on CPU/macOS hosts."""
+    runner = cmd_runner or (lambda cmd: subprocess.run(cmd, capture_output=True, text=True, check=False))
+    has_gpu = False
+    if shutil.which("nvidia-smi") or cmd_runner is not None:
+        smi = runner(["nvidia-smi", "-L"])
+        has_gpu = smi.returncode == 0 and "GPU" in (smi.stdout or "")
+    has_runtime = False
+    if has_gpu:
+        info = runner(["docker", "info", "--format", "{{json .Runtimes}}"])
+        has_runtime = info.returncode == 0 and '"nvidia"' in (info.stdout or "").lower()
+    return has_gpu, has_runtime
+
+
+def resolve_ollama_topology(
+    *,
+    eduoss_env: str = "demo",
+    security_profile: str = "demo",
+    configured_upstream: str = "",
+    configured_model: str = "",
+    gpu_profile_requested: bool = False,
+    allow_cpu_fallback: bool = True,
+    system_name: str | None = None,
+    machine_arch: str | None = None,
+    host_ollama_probe: Callable[[], bool] | None = None,
+    nvidia_probe: Callable[[], tuple[bool, bool]] | None = None,
+) -> dict[str, object]:
+    """Resolve host-GPU-first -> 2-bit Gemma 4 26B MoE CPU-fallback Ollama routing."""
+    sys_name = system_name if system_name is not None else platform.system()
+    arch = machine_arch if machine_arch is not None else platform.machine()
+    is_apple_silicon = sys_name == "Darwin" and arch.lower() in {"arm64", "aarch64"}
+
+    host_reachable = host_ollama_probe() if host_ollama_probe is not None else detect_host_ollama_reachable()
+    has_nvidia_gpu, has_nvidia_runtime = (
+        nvidia_probe() if nvidia_probe is not None else detect_nvidia_gpu_and_runtime()
+    )
+
+    upstream = configured_upstream.strip()
+    use_gpu_container = gpu_profile_requested and not (host_reachable and not gpu_profile_requested)
+    use_nvidia_overlay = bool(use_gpu_container and has_nvidia_runtime)
+
+    if not upstream:
+        if use_gpu_container:
+            upstream = "ollama:11434"
+        else:
+            upstream = "host.docker.internal:11434"
+
+    env_low = eduoss_env.strip().lower()
+    sec_low = security_profile.strip().lower()
+    is_standup = env_low == "production" or sec_low == "standup"
+
+    model = configured_model.strip()
+    if not model:
+        if is_apple_silicon and not use_gpu_container:
+            model = DEFAULT_GEMMA_MLX_MODEL
+        elif has_nvidia_gpu or (is_apple_silicon and host_reachable):
+            model = DEFAULT_GEMMA_GPU_MODEL
+        elif allow_cpu_fallback or not is_standup:
+            model = DEFAULT_GEMMA_CPU_2BIT_MODEL
+        else:
+            model = DEFAULT_GEMMA_GPU_MODEL
+
+    accel_mode = (
+        "apple_mlx"
+        if (is_apple_silicon and upstream.startswith("host.docker.internal"))
+        else ("nvidia_container" if use_nvidia_overlay else ("nvidia_host" if has_nvidia_gpu and upstream.startswith("host.docker.internal") else "cpu_2bit"))
+    )
+    return {
+        "upstream": upstream,
+        "model": model,
+        "use_gpu_container": use_gpu_container,
+        "use_nvidia_overlay": use_nvidia_overlay,
+        "host_ollama_reachable": host_reachable,
+        "has_nvidia_gpu": has_nvidia_gpu,
+        "has_nvidia_runtime": has_nvidia_runtime,
+        "is_apple_silicon": is_apple_silicon,
+        "accel_mode": accel_mode,
+    }
 
 
 def resolve_duckdb_path(

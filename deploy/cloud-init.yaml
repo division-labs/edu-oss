@@ -8,8 +8,8 @@
 #     EDUOSS_INGRESS_MODE=caddy_acme       # caddy_acme | caddy_internal | tailscale
 #     EDUOSS_ACME_EMAIL=ir-ops@campus.edu
 #     TAILSCALE_AUTHKEY=tskey-auth-...     # Required when EDUOSS_INGRESS_MODE=tailscale
-#     EDUOSS_GPU_MODE=false                # true enables --profile gpu + gemma4:26b
-#     EDUOSS_CPU_OLLAMA_MODEL=gemma3:4b    # Lightweight CPU demo model (e.g. gemma3:4b or qwen2.5:3b)
+#     EDUOSS_GPU_MODE=false                # true enables --profile gpu + gemma4:26b (auto-detects host GPU first)
+#     EDUOSS_CPU_OLLAMA_MODEL=hf.co/unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q2_K_XL  # 2-bit Gemma 4 26B MoE CPU fallback via ollama pull
 #     EDUOSS_IMAGE_TAG=0.4.0               # GHCR multi-arch release tag
 #     EDUOSS_SEED_SCALE=full               # ci | full
 
@@ -40,7 +40,7 @@ write_files:
       EDUOSS_INGRESS_MODE=caddy_internal
       EDUOSS_ACME_EMAIL=admin@eduoss.local
       EDUOSS_GPU_MODE=false
-      EDUOSS_CPU_OLLAMA_MODEL=gemma3:4b
+      EDUOSS_CPU_OLLAMA_MODEL=hf.co/unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q2_K_XL
       EDUOSS_IMAGE_REGISTRY=ghcr.io/division-labs
       EDUOSS_IMAGE_TAG=0.4.0
       EDUOSS_SEED_SCALE=full
@@ -67,7 +67,7 @@ write_files:
       EDUOSS_INGRESS_MODE="${EDUOSS_INGRESS_MODE:-caddy_internal}"
       EDUOSS_ACME_EMAIL="${EDUOSS_ACME_EMAIL:-admin@eduoss.local}"
       EDUOSS_GPU_MODE="${EDUOSS_GPU_MODE:-false}"
-      EDUOSS_CPU_OLLAMA_MODEL="${EDUOSS_CPU_OLLAMA_MODEL:-gemma3:4b}"
+      EDUOSS_CPU_OLLAMA_MODEL="${EDUOSS_CPU_OLLAMA_MODEL:-hf.co/unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q2_K_XL}"
       EDUOSS_IMAGE_REGISTRY="${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}"
       EDUOSS_IMAGE_TAG="${EDUOSS_IMAGE_TAG:-0.4.0}"
       EDUOSS_SEED_SCALE="${EDUOSS_SEED_SCALE:-full}"
@@ -126,13 +126,21 @@ write_files:
       if [[ ! -f "$EDUOSS_DIR/.env.vm.initialized" ]]; then
         rand_hex() { openssl rand -hex 24; }
         rand_b64_32() { openssl rand -base64 32 | tr -d '\n'; }
+        HAS_HOST_GPU=false
+        if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
+          HAS_HOST_GPU=true
+        fi
         OLLAMA_SELECTED="$EDUOSS_CPU_OLLAMA_MODEL"
         OLLAMA_HOST_VAL="http://host.docker.internal:11434"
+        OLLAMA_UPSTREAM_VAL="host.docker.internal:11434"
         PROFILES_VAL="demo-auth"
         if [[ "$EDUOSS_GPU_MODE" == "true" ]]; then
           OLLAMA_SELECTED="gemma4:26b"
           OLLAMA_HOST_VAL="http://ollama:11434"
+          OLLAMA_UPSTREAM_VAL="ollama:11434"
           PROFILES_VAL="demo-auth,gpu"
+        elif [[ "$HAS_HOST_GPU" == "true" ]]; then
+          OLLAMA_SELECTED="gemma4:26b"
         fi
 
         cat > "$EDUOSS_DIR/.env" <<EOF
@@ -214,6 +222,7 @@ write_files:
       REDIS_HOST=127.0.0.1
       REDIS_PORT=6379
       OLLAMA_HOST=${OLLAMA_HOST_VAL}
+      EDUOSS_OLLAMA_UPSTREAM=${OLLAMA_UPSTREAM_VAL}
       OLLAMA_MODEL=${OLLAMA_SELECTED}
       IR_AI_ROLE=provost_user
       IR_AI_PORT=8502
@@ -222,7 +231,7 @@ write_files:
         touch "$EDUOSS_DIR/.env.vm.initialized"
       fi
 
-      # 5. Install host Ollama on CPU VMs & bind 0.0.0.0:11434 for Docker Caddy ingress
+      # 5. Install host Ollama when using host GPU/CPU & bind 0.0.0.0:11434 for Docker Caddy ingress
       if [[ "$EDUOSS_GPU_MODE" != "true" ]]; then
         if ! command -v ollama >/dev/null 2>&1; then
           curl -fsSL https://ollama.com/install.sh | sh
@@ -235,7 +244,11 @@ write_files:
         systemctl daemon-reload || true
         systemctl enable --now ollama || true
         systemctl restart ollama || true
-        ollama pull "$EDUOSS_CPU_OLLAMA_MODEL" || true
+        if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
+          ollama pull "gemma4:26b" || true
+        else
+          ollama pull "$EDUOSS_CPU_OLLAMA_MODEL" || true
+        fi
       fi
 
       # 6. Validate environment, pull pre-built GHCR images, and boot demo stack
@@ -243,8 +256,22 @@ write_files:
         .venv/bin/python scripts/demo_stack.py up --config "$EDUOSS_PROVISION_CONFIG" --scale "$EDUOSS_SEED_SCALE" --no-open --no-build
       else
         make validate-env
-        docker compose -f deploy/docker-compose.prod.yml --profile demo-auth pull || true
-        docker compose -f deploy/docker-compose.prod.yml --profile demo-auth up -d
+        COMPOSE_ARGS=(-f deploy/docker-compose.prod.yml --profile demo-auth)
+        if [[ "$EDUOSS_GPU_MODE" == "true" ]]; then
+          COMPOSE_ARGS+=(--profile gpu)
+          if docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -qi '"nvidia"'; then
+            COMPOSE_ARGS+=(-f deploy/docker-compose.gpu-nvidia.yml)
+          fi
+        fi
+        docker compose "${COMPOSE_ARGS[@]}" pull || true
+        docker compose "${COMPOSE_ARGS[@]}" up -d
+        if [[ "$EDUOSS_GPU_MODE" == "true" ]]; then
+          if docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -qi '"nvidia"'; then
+            docker compose "${COMPOSE_ARGS[@]}" exec -T ollama ollama pull "gemma4:26b" || true
+          else
+            docker compose "${COMPOSE_ARGS[@]}" exec -T ollama ollama pull "$EDUOSS_CPU_OLLAMA_MODEL" || true
+          fi
+        fi
 
         # 7. Seed synthetic dataset if lakehouse DuckDB does not exist yet
         if [[ ! -f "$EDUOSS_DIR/data/university_lakehouse.duckdb" ]]; then
