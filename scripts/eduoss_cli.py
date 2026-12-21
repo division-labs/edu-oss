@@ -17,6 +17,7 @@ if str(REPO_ROOT) not in sys.path:
 from scripts.console_ui import StepProgress
 from scripts.runtime_env import load_env_defaults as _load_env_file
 from scripts.runtime_env import venv_bin_dir, venv_executable
+from scripts.runtime_secrets import get_secret
 
 __all__ = ["cmd_bootstrap", "cmd_prod_up", "ensure_internal_tls_certs", "main", "venv_bin_dir", "venv_executable"]
 
@@ -70,8 +71,8 @@ def cmd_minio_init(repo_root: Path = REPO_ROOT) -> int:
     host = endpoint.replace("https://", "").replace("http://", "").rstrip("/")
     client = Minio(
         host,
-        access_key=os.getenv("MINIO_ROOT_USER", "minioadmin"),
-        secret_key=os.getenv("MINIO_ROOT_PASSWORD", "change_me_local_minio"),
+        access_key=get_secret("MINIO_ROOT_USER", "minioadmin"),
+        secret_key=get_secret("MINIO_ROOT_PASSWORD", "change_me_local_minio"),
         secure=secure,
     )
     buckets = [

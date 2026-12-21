@@ -52,56 +52,85 @@ DEMO_PROFILES = ("demo-auth", "admin", "ide")
 PROD_COMPOSE_FILE = "deploy/docker-compose.prod.yml"
 
 
-def build_demo_env(env_map: dict[str, str], extra_profiles: tuple[str, ...] = ()) -> dict[str, str]:
-    """Merge .env + host environment with turnkey Portal + Dex OIDC defaults."""
-    merged = {**env_map, **os.environ}
+def build_demo_env(
+    env_map: dict[str, str],
+    extra_profiles: tuple[str, ...] = (),
+    config_overrides: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Merge .env + host environment + --config overrides with turnkey Portal + Dex OIDC defaults."""
+    merged = {**env_map, **os.environ, **(config_overrides or {})}
     domain = (merged.get("EDUOSS_DOMAIN") or "localhost").strip() or "localhost"
     profiles: list[str] = []
     raw_profiles = merged.get("COMPOSE_PROFILES", "")
-    for item in [*raw_profiles.split(","), *DEMO_PROFILES, *extra_profiles]:
+    default_profiles = extra_profiles if extra_profiles else DEMO_PROFILES
+    for item in [*raw_profiles.split(","), *default_profiles]:
         cleaned = item.strip()
         if cleaned and cleaned not in profiles:
             profiles.append(cleaned)
+    if not profiles:
+        profiles = list(DEMO_PROFILES)
 
     tls_mode = (merged.get("EDUOSS_TLS_MODE") or "internal").strip() or "internal"
     base_url = (merged.get("EDUOSS_BASE_URL") or f"https://{domain}").rstrip("/")
     oidc_client_id = (merged.get("OIDC_CLIENT_ID") or "eduoss-portal").strip() or "eduoss-portal"
     oidc_secret = (merged.get("OIDC_CLIENT_SECRET") or "change_me_oidc_client_secret").strip()
+    eduoss_env = (merged.get("EDUOSS_ENV") or "demo").strip() or "demo"
+    sec_profile = (
+        merged.get("EDUOSS_SECURITY_PROFILE") or ("standup" if eduoss_env == "production" else "demo")
+    ).strip() or "demo"
+    source_mode = (merged.get("SOURCE_MODE") or "synthetic").strip() or "synthetic"
+    source_erp = merged["SOURCE_ERP"].strip() if "SOURCE_ERP" in merged else ""
+    ingestion_target = (merged.get("INGESTION_TARGET") or "lakehouse").strip() or "lakehouse"
+    ingestion_tier = (merged.get("INGESTION_TIER") or "3").strip() or "3"
+    oidc_issuer_url = (merged.get("OIDC_ISSUER_URL") or f"{base_url}/dex").strip()
+    is_dex_issuer = oidc_issuer_url.rstrip("/").endswith("/dex") or "://dex:" in oidc_issuer_url
 
     defaults = {
-        "EDUOSS_ENV": "demo",
-        "EDUOSS_SECURITY_PROFILE": (merged.get("EDUOSS_SECURITY_PROFILE") or "demo").strip() or "demo",
+        "EDUOSS_ENV": eduoss_env,
+        "EDUOSS_SECURITY_PROFILE": sec_profile,
         "EDUOSS_ML_ENABLED": "true" if "ml" in profiles else "false",
-        "EDUOSS_REQUIRE_MFA": (merged.get("EDUOSS_REQUIRE_MFA") or "false").strip() or "false",
-        "TABULARIS_ANALYST_ALLOW_HIGH_RISK": (merged.get("TABULARIS_ANALYST_ALLOW_HIGH_RISK") or "true").strip() or "true",
+        "EDUOSS_REQUIRE_MFA": (merged.get("EDUOSS_REQUIRE_MFA") or ("true" if sec_profile == "standup" else "false")).strip(),
+        "TABULARIS_ANALYST_ALLOW_HIGH_RISK": (
+            merged.get("TABULARIS_ANALYST_ALLOW_HIGH_RISK") or ("false" if sec_profile == "standup" else "true")
+        ).strip(),
         "COMPOSE_PROFILES": ",".join(profiles),
-        "SOURCE_MODE": "synthetic",
-        "SOURCE_ERP": "",
-        "INGESTION_TARGET": "lakehouse",
-        "INGESTION_TIER": "3",
+        "SOURCE_MODE": source_mode,
+        "SOURCE_ERP": source_erp,
+        "INGESTION_TARGET": ingestion_target,
+        "INGESTION_TIER": ingestion_tier,
         "EDUOSS_DOMAIN": domain,
         "EDUOSS_SITE_ADDRESS": (merged.get("EDUOSS_SITE_ADDRESS") or domain).strip() or domain,
         "EDUOSS_TLS_MODE": tls_mode,
         "EDUOSS_BASE_URL": base_url,
         "EDUOSS_PULL_POLICY": (merged.get("EDUOSS_PULL_POLICY") or "missing").strip() or "missing",
-        "OIDC_ISSUER_URL": f"{base_url}/dex",
+        "OIDC_ISSUER_URL": oidc_issuer_url,
         "OIDC_CLIENT_ID": oidc_client_id,
         "OIDC_CLIENT_SECRET": oidc_secret,
-        "OAUTH2_PROXY_SKIP_OIDC_DISCOVERY": "true",
-        "OAUTH2_PROXY_LOGIN_URL": f"{base_url}/dex/auth",
-        "OAUTH2_PROXY_REDEEM_URL": "http://dex:5556/dex/token",
-        "OAUTH2_PROXY_OIDC_JWKS_URL": "http://dex:5556/dex/keys",
-        "OAUTH2_PROXY_REDIRECT_URL": f"{base_url}/oauth2/callback",
-        "OAUTH2_PROXY_APPROVAL_PROMPT": "auto",
-        "OAUTH2_PROXY_SSL_INSECURE_SKIP_VERIFY": "true" if tls_mode == "internal" else "false",
-        "COOKBOOK_PUBLIC_URL": f"{base_url}/cookbook",
-        "SUPERSET_PUBLIC_URL": f"{base_url}/superset",
-        "FRAPPE_PUBLIC_URL": f"{base_url}/helpdesk",
-        "OPENMETADATA_PUBLIC_URL": f"{base_url}/governance",
-        "DAGSTER_PUBLIC_URL": f"{base_url}/dagster",
-        "EDUAI_PUBLIC_URL": f"{base_url}/eduai",
-        "TABULARIS_PUBLIC_URL": base_url,
-        "TABULARIS_ALLOWED_ORIGINS": base_url,
+        "OAUTH2_PROXY_SKIP_OIDC_DISCOVERY": (
+            merged.get("OAUTH2_PROXY_SKIP_OIDC_DISCOVERY") or ("true" if is_dex_issuer else "false")
+        ).strip(),
+        "OAUTH2_PROXY_LOGIN_URL": (
+            merged.get("OAUTH2_PROXY_LOGIN_URL") or (f"{base_url}/dex/auth" if is_dex_issuer else "")
+        ).strip(),
+        "OAUTH2_PROXY_REDEEM_URL": (
+            merged.get("OAUTH2_PROXY_REDEEM_URL") or ("http://dex:5556/dex/token" if is_dex_issuer else "")
+        ).strip(),
+        "OAUTH2_PROXY_OIDC_JWKS_URL": (
+            merged.get("OAUTH2_PROXY_OIDC_JWKS_URL") or ("http://dex:5556/dex/keys" if is_dex_issuer else "")
+        ).strip(),
+        "OAUTH2_PROXY_REDIRECT_URL": (merged.get("OAUTH2_PROXY_REDIRECT_URL") or f"{base_url}/oauth2/callback").strip(),
+        "OAUTH2_PROXY_APPROVAL_PROMPT": (merged.get("OAUTH2_PROXY_APPROVAL_PROMPT") or "auto").strip(),
+        "OAUTH2_PROXY_SSL_INSECURE_SKIP_VERIFY": (
+            merged.get("OAUTH2_PROXY_SSL_INSECURE_SKIP_VERIFY") or ("true" if tls_mode == "internal" else "false")
+        ).strip(),
+        "COOKBOOK_PUBLIC_URL": (merged.get("COOKBOOK_PUBLIC_URL") or f"{base_url}/cookbook").strip(),
+        "SUPERSET_PUBLIC_URL": (merged.get("SUPERSET_PUBLIC_URL") or f"{base_url}/superset").strip(),
+        "FRAPPE_PUBLIC_URL": (merged.get("FRAPPE_PUBLIC_URL") or f"{base_url}/helpdesk").strip(),
+        "OPENMETADATA_PUBLIC_URL": (merged.get("OPENMETADATA_PUBLIC_URL") or f"{base_url}/governance").strip(),
+        "DAGSTER_PUBLIC_URL": (merged.get("DAGSTER_PUBLIC_URL") or f"{base_url}/dagster").strip(),
+        "EDUAI_PUBLIC_URL": (merged.get("EDUAI_PUBLIC_URL") or f"{base_url}/eduai").strip(),
+        "TABULARIS_PUBLIC_URL": (merged.get("TABULARIS_PUBLIC_URL") or base_url).strip(),
+        "TABULARIS_ALLOWED_ORIGINS": (merged.get("TABULARIS_ALLOWED_ORIGINS") or base_url).strip(),
         "TABULARIS_WEB_PROXY_SECRET": (
             merged.get("TABULARIS_WEB_PROXY_SECRET") or "change_me_tabularis_proxy_secret_32chars"
         ).strip(),
@@ -216,7 +245,12 @@ def _seed_demo_if_needed(
     app_ctr = _container_name("dagster-webserver")
 
     pg_user = env.get("SIS_POSTGRES_USER", "sis_admin")
-    pg_pw = env.get("SIS_POSTGRES_PASSWORD", "change_me_local_oltp")
+    pg_pw_file = (env.get("SIS_POSTGRES_PASSWORD_FILE") or "").strip()
+    pg_pw = (
+        Path(pg_pw_file).read_text(encoding="utf-8").strip()
+        if (pg_pw_file and Path(pg_pw_file).is_file())
+        else env.get("SIS_POSTGRES_PASSWORD", "change_me_local_oltp")
+    )
     pg_db = env.get("SIS_POSTGRES_DB", "sis_oltp")
     pg_env = {"PGPASSWORD": pg_pw}
     duckdb_mem_limit = env.get("EDUOSS_DUCKDB_MEM_LIMIT", "1500MB")
@@ -230,9 +264,15 @@ def _seed_demo_if_needed(
             ui.update("Creating MinIO buckets & scoped IAM accounts")
         elif ui is None:
             print("==> [2/5] Ensuring MinIO buckets & scoped IAM service accounts, checking Postgres SIS state...")
+        minio_pw_file = (env.get("MINIO_ROOT_PASSWORD_FILE") or "").strip()
+        minio_root_pw = (
+            Path(minio_pw_file).read_text(encoding="utf-8").strip()
+            if (minio_pw_file and Path(minio_pw_file).is_file())
+            else env.get("MINIO_ROOT_PASSWORD", "change_me_local_minio")
+        )
         minio_admin_env = {
             "MINIO_ROOT_USER": env.get("MINIO_ROOT_USER", "minioadmin"),
-            "MINIO_ROOT_PASSWORD": env.get("MINIO_ROOT_PASSWORD", "change_me_local_minio"),
+            "MINIO_ROOT_PASSWORD": minio_root_pw,
             "MINIO_BRONZE_WRITER_ACCESS_KEY": env.get("MINIO_BRONZE_WRITER_ACCESS_KEY", ""),
             "MINIO_BRONZE_WRITER_SECRET_KEY": env.get("MINIO_BRONZE_WRITER_SECRET_KEY", ""),
             "MINIO_GOLD_READER_ACCESS_KEY": env.get("MINIO_GOLD_READER_ACCESS_KEY", ""),
@@ -698,15 +738,17 @@ def _resolve_demo_context(
     provision_env: dict[str, str] = {}
     provision_profiles: tuple[str, ...] = ()
     effective_scale = scale
+    prov_mode = "demo"
     if resolved_cfg_path is not None:
         prov_cfg = load_provision_config(resolved_cfg_path)
+        prov_mode = prov_cfg.mode
         provision_env = provision_to_env_overrides(prov_cfg, detected_mem_gib=mem_gib)
         provision_profiles = tuple(p for p in provision_env.get("COMPOSE_PROFILES", "").split(",") if p)
         if scale == "full":
             effective_scale = prov_cfg.runtime.seed_scale
 
-    merged_input_env = {**file_env, **provision_env}
-    raw_profiles = [*DEMO_PROFILES, *provision_profiles, *extra_profiles]
+    base_profiles = DEMO_PROFILES if (resolved_cfg_path is None or prov_mode == "demo") else ()
+    raw_profiles = [*base_profiles, *provision_profiles, *extra_profiles]
     if resolved_cfg_path is None:
         known_set = frozenset({"demo-auth", "idp-mfa", "admin", "ide", "ml", "gpu", "decider", "mail-demo"})
         known_profiles: list[ProfileName] = []
@@ -717,7 +759,7 @@ def _resolve_demo_context(
         merged_profiles = tuple(dict.fromkeys([*resolved_profiles, *raw_profiles]))
     else:
         merged_profiles = tuple(dict.fromkeys(raw_profiles))
-    env = build_demo_env(merged_input_env, extra_profiles=merged_profiles)
+    env = build_demo_env(file_env, extra_profiles=merged_profiles, config_overrides=provision_env)
     if ollama_model:
         env["OLLAMA_MODEL"] = ollama_model.strip()
     if pull_policy:

@@ -17,12 +17,18 @@ load_dotenv()
 
 MD_RENDERER = MarkdownIt("commonmark").enable("table")
 
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_SCRIPTS_DIR = str(_REPO_ROOT / "scripts")
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+from runtime_secrets import get_secret
+
 FRAPPE_URL = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
 FRAPPE_USER = os.getenv("FRAPPE_USER", "Administrator")
-FRAPPE_PASSWORD = os.getenv("FRAPPE_PASSWORD", "admin")
+FRAPPE_PASSWORD = get_secret("FRAPPE_PASSWORD", "admin")
 SUPERSET_URL = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
 SUPERSET_USER = os.getenv("SUPERSET_USER", "admin")
-SUPERSET_PASSWORD = os.getenv("SUPERSET_PASSWORD", "admin")
+SUPERSET_PASSWORD = get_secret("SUPERSET_PASSWORD", "admin")
 DAGSTER_URL = os.getenv("DAGSTER_URL", "http://127.0.0.1:3000").rstrip("/")
 OPENMETADATA_UI_URL = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").rstrip("/")
 EDUAI_URL = f"http://127.0.0.1:{os.getenv('IR_AI_PORT', '8502')}"

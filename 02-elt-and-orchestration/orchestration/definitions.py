@@ -37,6 +37,11 @@ if str(ELT_ROOT) not in sys.path:
     sys.path.insert(0, str(ELT_ROOT))
 
 REPO_ROOT = ELT_ROOT.parent
+_SCRIPTS_DIR = str(REPO_ROOT / "scripts")
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+from runtime_secrets import get_secret
+
 DBT_PROJECT_DIR = ELT_ROOT / "university_analytics"
 dbt_project = DbtProject(project_dir=DBT_PROJECT_DIR)
 
@@ -166,7 +171,7 @@ def bi_duckdb_snapshot(context: AssetExecutionContext) -> str:
             client = mod["SupersetClient"](
                 superset_url,
                 os.getenv("SUPERSET_USER", "admin"),
-                os.getenv("SUPERSET_PASSWORD", "admin"),
+                get_secret("SUPERSET_PASSWORD", "admin"),
             )
             charts = client.session.get(f"{superset_url}/api/v1/chart/?q=(page_size:50)", timeout=10).json().get("result", [])
             warmed = 0
@@ -390,7 +395,7 @@ def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
         sess = requests.Session()
         sess.post(
             f"{frappe_url}/api/method/login",
-            data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": os.getenv("FRAPPE_PASSWORD", "admin")},
+            data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": get_secret("FRAPPE_PASSWORD", "admin")},
             timeout=5,
         ).raise_for_status()
         sess.post(
@@ -688,7 +693,7 @@ def frappe_quarantine_triage_sensor(context: SensorEvaluationContext) -> SkipRea
     try:
         sess.post(
             f"{frappe_url}/api/method/login",
-            data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": os.getenv("FRAPPE_PASSWORD", "admin")},
+            data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": get_secret("FRAPPE_PASSWORD", "admin")},
             timeout=5,
         ).raise_for_status()
         frappe_authed = True

@@ -23,8 +23,8 @@ import csv
 import gc
 import hashlib
 import io
-import os
 import random
+import sys
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -32,6 +32,12 @@ from pathlib import Path
 import psycopg2
 from dotenv import load_dotenv
 from faker import Faker
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_SCRIPTS_DIR = str(_REPO_ROOT / "scripts")
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+from runtime_secrets import get_pg_connect_kwargs
 
 load_dotenv()
 
@@ -327,13 +333,7 @@ def main() -> None:
     n_faculty = 1_200 if is_full else 60
     sections_per_term = 750 if is_full else 36
 
-    conn = psycopg2.connect(
-        host=os.getenv("SIS_POSTGRES_HOST", "localhost"),
-        port=int(os.getenv("SIS_POSTGRES_PORT", "5432")),
-        dbname=os.getenv("SIS_POSTGRES_DB", "sis_oltp"),
-        user=os.getenv("SIS_POSTGRES_USER", "sis_admin"),
-        password=os.getenv("SIS_POSTGRES_PASSWORD", "change_me_local_oltp"),
-    )
+    conn = psycopg2.connect(**get_pg_connect_kwargs())
     conn.autocommit = False
     cur = conn.cursor()
     cur.execute("SET LOCAL synchronous_commit = off;")
