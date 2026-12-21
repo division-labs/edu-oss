@@ -3108,6 +3108,34 @@ def test_cross_platform_windows_support_and_vscodium_mlflow_hardening(
     assert "zensical.exe" in site_src
 
 
+def test_eduai_ollama_generate_disables_thinking_with_400_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify _ollama_generate_post sends think=False and falls back cleanly on HTTP 400."""
+    import runpy
+
+    mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/ai_assistant/eduai_engine.py"))
+    seen_payloads: list[dict[str, object]] = []
+
+    class _FakeResp:
+        def __init__(self, code: int) -> None:
+            self.status_code = code
+
+        def json(self) -> dict[str, object]:
+            return {"response": "SELECT 1"}
+
+        def raise_for_status(self) -> None:
+            assert self.status_code < 400
+
+    def _fake_post(_url: str, json: dict[str, object], **_kw: object) -> _FakeResp:
+        seen_payloads.append(dict(json))
+        return _FakeResp(400 if len(seen_payloads) == 1 else 200)
+
+    monkeypatch.setattr(mod["requests"], "post", _fake_post)
+    resp, used_model = mod["_ollama_generate_post"]("http://caddy:11434", {"model": "gemma3:4b", "prompt": "hi"}, timeout=60)
+    assert resp.status_code == 200 and used_model == "gemma3:4b"
+    assert seen_payloads[0].get("think") is False
+    assert "think" not in seen_payloads[1]
+
+
 def test_caddy_healthchecks_avoid_ssl_client_zombie_leak() -> None:
     """Verify #203 Caddy containers enable init: true and avoid BusyBox wget https:// ssl_client zombie leaks."""
     import yaml
@@ -3127,4 +3155,3 @@ def test_caddy_healthchecks_avoid_ssl_client_zombie_leak() -> None:
     assert "https://" not in tab_hc
     assert "nc -z 127.0.0.1 8978" in tab_hc
     assert "http://127.0.0.1:2019/config/" in tab_hc
-
