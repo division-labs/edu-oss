@@ -28,14 +28,23 @@ next_fall as (
 ),
 
 mature_fall_seqs as (
-    select distinct major_term_seq
-    from next_fall
+    select
+        major_term_seq,
+        max(term_code) as retention_term_code,
+        max(academic_year) as retention_academic_year
+    from {{ ref('int_student_term_cohort') }}
+    where
+        counts_in_census is TRUE
+        and career_code = 'UG'
+    group by 1
 ),
 
 agg as (
     select
         fc.cohort_term_code,
         fc.cohort_academic_year,
+        mfs.retention_term_code,
+        mfs.retention_academic_year,
         fc.entry_college_code,
         fc.is_entry_pell_eligible,
         count(distinct fc.canonical_person_id) as cohort_n,
@@ -47,12 +56,14 @@ agg as (
         on
             fc.canonical_person_id = nf.canonical_person_id
             and nf.major_term_seq = fc.major_term_seq + 2
-    group by 1, 2, 3, 4
+    group by 1, 2, 3, 4, 5, 6
 )
 
 select
     cohort_term_code,
     cohort_academic_year,
+    retention_term_code,
+    retention_academic_year,
     entry_college_code,
     is_entry_pell_eligible,
     {{ ferpa_suppress_count('cohort_n') }} as cohort_n_suppressed,

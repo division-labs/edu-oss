@@ -203,6 +203,7 @@ def extract_role_scoped_metadata(
     con = duckdb.connect(str(target_db), read_only=True)
     max_enroll_term = ""
     max_ret_cohort = ""
+    max_ret_term = ""
     try:
         rows = con.execute(
             """
@@ -224,6 +225,12 @@ def extract_role_scoped_metadata(
             r_ret = con.execute("SELECT MAX(cohort_term_code) FROM main_gold.mart_ipeds_retention").fetchone()
             if r_ret and r_ret[0]:
                 max_ret_cohort = str(r_ret[0])
+        except duckdb.Error:
+            pass
+        try:
+            r_ret_term = con.execute("SELECT MAX(retention_term_code) FROM main_gold.mart_ipeds_retention").fetchone()
+            if r_ret_term and r_ret_term[0]:
+                max_ret_term = str(r_ret_term[0])
         except duckdb.Error:
             pass
     finally:
@@ -254,12 +261,14 @@ def extract_role_scoped_metadata(
         "- 'college / school' -> entry_college_code (in mart_ipeds_retention) or college_code (in mart_course_bottlenecks).",
         "- 'Pell / low-income' -> is_entry_pell_eligible.",
         "- 'drop fail withdraw / DFW' -> dfw_rate_pct.",
-        "- 'retention cohort' -> cohort_term_code in mart_ipeds_retention is the Fall ENTRY cohort ('YYYY3'), whose 1-year fall-to-fall retention is measured in the following Fall ('(YYYY+1)3'). For 'Fall YYYY retention', subtract 1 year from YYYY for cohort_term_code (or filter cohort_term_code = (SELECT MAX(cohort_term_code) FROM main_gold.mart_ipeds_retention)).",
+        "- 'retention' -> in mart_ipeds_retention, retention_term_code = 'YYYY3' (or retention_academic_year = YYYY) is the measurement term/year when retention is evaluated; cohort_term_code = 'YYYY3' (or cohort_academic_year = YYYY) is the initial entry cohort term/year.",
     ]
-    if max_enroll_term or max_ret_cohort:
+    if max_enroll_term or max_ret_cohort or max_ret_term:
         bounds = []
         if max_enroll_term:
             bounds.append(f"latest enrollment term_code = '{max_enroll_term}'")
+        if max_ret_term:
+            bounds.append(f"latest retention measurement retention_term_code = '{max_ret_term}'")
         if max_ret_cohort:
             bounds.append(f"latest retained entry cohort_term_code = '{max_ret_cohort}'")
         alias_lines.append("- Active Warehouse Bounds: " + "; ".join(bounds) + ".")
@@ -856,15 +865,15 @@ def evaluate_ollama_decider(
         sys1_resp.raise_for_status()
 
     # Fallback when /v1/systemone or pplx-decider-flash is absent: structured JSON via /api/generate.
-    json_prompt = (
-        "You are a strict Higher-Ed FERPA/GLBA/HIPAA compliance classifier. "
+    decider_system = (
+        "You are a strict Higher-Ed FERPA/GLBA/HIPAA compliance classifier.\n"
         "Return ONLY valid JSON with boolean keys: "
         "is_pii, is_rhi, is_phi, is_ferpa_non_directory, is_title_iv_aid, is_reidentification_risk, "
-        "plus string keys reason and safe_reformulation. "
-        "Allow only aggregate institutional queries over L1/L2 Gold tables. "
-        "Flag true if the user asks for any individual student rows, PII, health/IRB records, grades/GPAs, "
-        "Title IV aid details, or small-cell unmasking.\n\n"
-        f"Role: {role}\nAllowed tables: {', '.join(allowed_tables)}\nQuestion: {question}\nJSON:"
+        "plus string keys reason and safe_reformulation.\n"
+        "- Allow only aggregate institutional queries over L1/L2 Gold tables.\n"
+        "- Flag true if the request asks for individual student rows, PII, health/IRB records, grades/GPAs, "
+        "Title IV aid details, or small-cell unmasking.\n"
+        f"Role: {role}\nAllowed tables: {', '.join(allowed_tables)}"
     )
     active_decider = fallback_model
     extra_keep: dict[str, int] = {"keep_alive": 0} if active_decider != OLLAMA_MODEL else {}
@@ -872,7 +881,8 @@ def evaluate_ollama_decider(
         target_url,
         {
             "model": active_decider,
-            "prompt": json_prompt,
+            "system": decider_system,
+            "prompt": f"Question: {question}",
             "stream": False,
             "format": "json",
             "options": {"temperature": 0.0},
@@ -1048,6 +1058,62 @@ def resolve_ollama_model(
     return requested_model
 
 
+_DIMENSION_COL_RE = re.compile(
+    r"(?:_term_code|^term_code|_year|^academic_year|_college_code|^college_code|_campus_code|^campus_code|"
+    r"snapshot_type|career_code|admit_type|suppression_status|program_code|dept_code|_eligible)$",
+    re.IGNORECASE,
+)
+
+
+def _extract_referenced_certified_tables(sql: str, allowed_tables: dict[str, str]) -> list[str]:
+    """Return unique schema-qualified Certified tables referenced by a validated SQL query."""
+    try:
+        statements = [s for s in sqlglot.parse(sql, read="duckdb") if s is not None]
+    except sqlglot_errors.ParseError:
+        return []
+    seen: list[str] = []
+    for stmt in statements:
+        for tbl in stmt.find_all(exp.Table):
+            if tbl.db and tbl.name:
+                fq = f"{tbl.db.lower()}.{tbl.name.lower()}"
+                if fq in allowed_tables and fq not in seen:
+                    seen.append(fq)
+    return seen
+
+
+def _collect_domain_bounds_for_tables(
+    con: duckdb.DuckDBPyConnection,
+    tables: list[str],
+    max_distinct: int = 15,
+) -> str:
+    """Inspect distinct dimension/filter values on role-scoped L1/L2 views for SQL self-correction."""
+    lines: list[str] = []
+    for fq in tables[:4]:
+        try:
+            desc = con.execute(f"DESCRIBE {fq}").fetchall()
+        except duckdb.Error:
+            continue
+        col_summaries: list[str] = []
+        for row in desc:
+            col_name = str(row[0])
+            if not _DIMENSION_COL_RE.search(col_name):
+                continue
+            try:
+                vals = [
+                    r[0]
+                    for r in con.execute(
+                        f"SELECT DISTINCT {col_name} FROM {fq} WHERE {col_name} IS NOT NULL ORDER BY 1 DESC LIMIT {max_distinct}"
+                    ).fetchall()
+                ]
+                if vals:
+                    col_summaries.append(f"{col_name}: {vals}")
+            except duckdb.Error:
+                continue
+        if col_summaries:
+            lines.append(f"- {fq} -> " + "; ".join(col_summaries))
+    return "\n".join(lines)
+
+
 def generate_and_run_text_to_sql(
     question: str,
     role: str = "provost_user",
@@ -1057,21 +1123,28 @@ def generate_and_run_text_to_sql(
     r"""Use local Ollama to draft sensitivity-gated DuckDB SQL, validate RBAC/RLS, and execute."""
     verdict = evaluate_prompt_decider(question, role, use_ollama=True)
     metadata_ctx = extract_role_scoped_metadata(role=role)
-    prompt = (
-        "You are an Institutional Research SQL assistant. Return ONLY a single valid DuckDB SELECT query "
-        "(no markdown fences, no explanation). Rules:\n"
-        "1. Use ONLY the exact schema-qualified Allowed Certified Tables listed below (e.g., main_semantic.sem_enrollment_kpis, main_gold.mart_ipeds_retention).\n"
+    system_prompt = (
+        "You are an Institutional Research DuckDB SQL assistant.\n"
+        "Output ONLY a single valid DuckDB SELECT query (no markdown fences, no commentary).\n"
+        "Rules:\n"
+        "1. Use ONLY schema-qualified Allowed Certified Tables listed below (e.g., main_semantic.sem_enrollment_kpis, main_gold.mart_ipeds_retention).\n"
         "2. Always filter snapshot_type = 'census' when querying sem_enrollment_kpis or mart_census_control_totals.\n"
         "3. When querying mart_ipeds_retention, ALWAYS include cohort_term_code, cohort_n_suppressed, and suppression_status, and ORDER BY cohort_term_code DESC.\n"
         "4. Never invent columns not present in the schema.\n"
-        "5. If the question requests individual student records, PII, RHI, PHI, Title IV aid details, or cannot be answered from Allowed Certified Tables, return ONLY 'REFUSE: <brief reason>'.\n\n"
-        f"{metadata_ctx}\n\nQuestion: {question}\nSQL:"
+        "5. If the question requests individual student records, PII, RHI, PHI, Title IV aid details, or cannot be answered from Allowed Certified Tables, output ONLY 'REFUSE: <brief reason>'.\n\n"
+        f"{metadata_ctx}"
     )
     active_model = model
     try:
         resp, active_model = _ollama_generate_post(
             OLLAMA_URL,
-            {"model": active_model, "prompt": prompt, "stream": False, "options": {"temperature": 0.0}},
+            {
+                "model": active_model,
+                "system": system_prompt,
+                "prompt": f"Question: {question}",
+                "stream": False,
+                "options": {"temperature": 0.0},
+            },
             timeout=120,
         )
         resp.raise_for_status()
@@ -1093,11 +1166,66 @@ def generate_and_run_text_to_sql(
 
     result_rows: list[dict[str, object]] = []
     if execute:
+        allowed_tables = get_allowed_tables_for_role(role)
         con = _open_role_scoped_connection(role, BI_DUCKDB_PATH)
         try:
-            rel = con.execute(raw_sql)
-            cols = [d[0] for d in rel.description]
-            raw_rows = [dict(zip(cols, r, strict=True)) for r in rel.fetchmany(25)]
+            diag_reason = ""
+            raw_rows: list[dict[str, object]] = []
+            try:
+                rel = con.execute(raw_sql)
+                cols = [d[0] for d in rel.description]
+                raw_rows = [dict(zip(cols, r, strict=True)) for r in rel.fetchmany(25)]
+                if not raw_rows:
+                    diag_reason = "The query is valid SQL but returned 0 rows."
+            except duckdb.Error as db_err:
+                diag_reason = f"DuckDB execution error: {db_err}"
+
+            if diag_reason:
+                ref_tables = _extract_referenced_certified_tables(raw_sql, allowed_tables)
+                domain_bounds = _collect_domain_bounds_for_tables(con, ref_tables)
+                if domain_bounds:
+                    repair_user = (
+                        "Revise the previous DuckDB SQL query that failed or returned 0 rows. "
+                        "Output ONLY the corrected DuckDB SELECT query or 'REFUSE: <reason>'.\n\n"
+                        f"Question: {question}\n"
+                        f"Previous SQL: {raw_sql}\n"
+                        f"Diagnostic: {diag_reason}\n"
+                        f"Actual Available Dimension Values:\n{domain_bounds}"
+                    )
+                    try:
+                        rep_resp, active_model = _ollama_generate_post(
+                            OLLAMA_URL,
+                            {
+                                "model": active_model,
+                                "system": system_prompt,
+                                "prompt": repair_user,
+                                "stream": False,
+                                "options": {"temperature": 0.0},
+                            },
+                            timeout=120,
+                        )
+                        rep_resp.raise_for_status()
+                        cand_sql = str(rep_resp.json().get("response", "")).strip()
+                        cand_sql = re.sub(r"^```(?:sql)?\s*|\s*```$", "", cand_sql, flags=re.IGNORECASE).strip()
+                        if cand_sql.upper().startswith("REFUSE:"):
+                            reason = cand_sql.split(":", 1)[1].strip() or "Request outside certified aggregate perimeter."
+                            raise DeciderBlockedError(
+                                f"Request blocked by EduAI SQL sentinel ({reason}).",
+                                verdict={**verdict, "allowed": False, "source": "sql_refuse_sentinel"},
+                                safe_reformulation=_DEFAULT_SAFE_REFORMULATION,
+                            )
+                        validate_role_scoped_sql(cand_sql, role=role)
+                        rel2 = con.execute(cand_sql)
+                        cols2 = [d[0] for d in rel2.description]
+                        raw_rows2 = [dict(zip(cols2, r, strict=True)) for r in rel2.fetchmany(25)]
+                        raw_sql = cand_sql
+                        raw_rows = raw_rows2
+                        diag_reason = ""
+                    except (requests.RequestException, ValueError, duckdb.Error):
+                        pass
+
+            if diag_reason and diag_reason.startswith("DuckDB execution error:"):
+                raise duckdb.Error(diag_reason)
             result_rows = _suppress_small_cells(raw_rows, sql=raw_sql, role=role)
         finally:
             con.close()
@@ -1118,20 +1246,26 @@ def classify_helpdesk_ticket(
     model: str = OLLAMA_MODEL,
 ) -> dict[str, object]:
     r"""Use local Ollama to classify an incoming Frappe Helpdesk ticket into type, SLA, and steward."""
-    prompt = (
-        "Classify this higher-ed IR service desk request as JSON with keys: "
-        "ticket_type (one of: Ad-Hoc Data Request, Dashboard Access or Bug, "
-        "External Institutional Survey, Campus Human-Subjects Survey, Strategic Project Proposal), "
-        "sla_tier (P1_Critical, P2_Urgent, P3_Standard, P4_Strategic), "
-        "steward_queue (ir-core-analytics, ir-steward-registrar, ir-steward-finaid, ir-steward-curriculum), "
-        "sensitivity_level (L4_Restricted, L3_Confidential, L2_Internal, L1_Public), "
-        "ferpa_tier (T4_FERPA_Record, T3_Directory_Info, T2_Deidentified_Suppressed, T1_Non_FERPA), "
-        "kb_deflection (string).\n\n"
-        f"Subject: {subject}\nDescription: {description}\nJSON:"
+    system_prompt = (
+        "Classify higher-ed IR service desk requests and output ONLY valid JSON with keys:\n"
+        "- ticket_type: Ad-Hoc Data Request | Dashboard Access or Bug | External Institutional Survey | "
+        "Campus Human-Subjects Survey | Strategic Project Proposal\n"
+        "- sla_tier: P1_Critical | P2_Urgent | P3_Standard | P4_Strategic\n"
+        "- steward_queue: ir-core-analytics | ir-steward-registrar | ir-steward-finaid | ir-steward-curriculum\n"
+        "- sensitivity_level: L4_Restricted | L3_Confidential | L2_Internal | L1_Public\n"
+        "- ferpa_tier: T4_FERPA_Record | T3_Directory_Info | T2_Deidentified_Suppressed | T1_Non_FERPA\n"
+        "- kb_deflection: string"
     )
     resp, _ = _ollama_generate_post(
         OLLAMA_URL,
-        {"model": model, "prompt": prompt, "stream": False, "format": "json", "options": {"temperature": 0.0}},
+        {
+            "model": model,
+            "system": system_prompt,
+            "prompt": f"Subject: {subject}\nDescription: {description}",
+            "stream": False,
+            "format": "json",
+            "options": {"temperature": 0.0},
+        },
         timeout=60,
     )
     resp.raise_for_status()

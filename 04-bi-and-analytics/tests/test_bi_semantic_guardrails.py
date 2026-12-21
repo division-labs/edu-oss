@@ -3170,3 +3170,83 @@ def test_caddy_healthchecks_avoid_ssl_client_zombie_leak() -> None:
     assert "https://" not in tab_hc
     assert "nc -z 127.0.0.1 8978" in tab_hc
     assert "http://127.0.0.1:2019/config/" in tab_hc
+
+
+def test_retention_measurement_term_and_eduai_bounded_sql_repair(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify mart_ipeds_retention exposes measurement terms and EduAI runs 1-retry RLS-scoped SQL repair."""
+    import csv
+    import runpy
+
+    import duckdb
+    import yaml
+
+    # 1. Retention mart, schema.yml & seed_column_governance.csv expose both entry and measurement terms
+    ret_sql = (REPO_ROOT / "02-elt-and-orchestration/university_analytics/models/marts/ir/mart_ipeds_retention.sql").read_text(encoding="utf-8")
+    assert "retention_term_code" in ret_sql and "retention_academic_year" in ret_sql
+    ir_schema = yaml.safe_load(
+        (REPO_ROOT / "02-elt-and-orchestration/university_analytics/models/marts/ir/schema.yml").read_text(encoding="utf-8")
+    )
+    ret_model = next(m for m in ir_schema["models"] if m["name"] == "mart_ipeds_retention")
+    ret_cols = {c["name"] for c in ret_model["columns"]}
+    assert {"cohort_term_code", "cohort_academic_year", "retention_term_code", "retention_academic_year"} <= ret_cols
+    with (REPO_ROOT / "02-elt-and-orchestration/university_analytics/seeds/seed_column_governance.csv").open(encoding="utf-8") as fh:
+        seed_cols = {
+            r["column_name"]
+            for r in csv.DictReader(fh)
+            if r["table_name"] == "mart_ipeds_retention"
+        }
+    assert {"retention_term_code", "retention_academic_year"} <= seed_cols
+
+    # 2. EduAI bounded 1-retry diagnostic repair reuses identical system prompt & enforces RLS on domain bounds
+    db_file = tmp_path / "bi.duckdb"
+    con = duckdb.connect(str(db_file))
+    con.execute("CREATE SCHEMA main_gold")
+    con.execute("CREATE SCHEMA main_semantic")
+    con.execute("CREATE TABLE main_semantic.sem_enrollment_kpis (term_code VARCHAR, snapshot_type VARCHAR, headcount_by_student_campus BIGINT)")
+    con.execute("CREATE TABLE main_gold.mart_course_bottlenecks (college_code VARCHAR, dfw_rate_pct DOUBLE)")
+    con.execute(
+        "CREATE TABLE main_gold.mart_ipeds_retention ("
+        "cohort_term_code VARCHAR, cohort_academic_year INTEGER, retention_term_code VARCHAR, retention_academic_year INTEGER, "
+        "entry_college_code VARCHAR, is_entry_pell_eligible BOOLEAN, cohort_n_suppressed BIGINT, "
+        "retained_n_suppressed BIGINT, suppression_status VARCHAR, retention_rate_pct DOUBLE)"
+    )
+    con.execute(
+        "INSERT INTO main_gold.mart_ipeds_retention VALUES "
+        "('20243', 2024, '20253', 2025, 'ENG', TRUE, 120, 90, 'VISIBLE', 75.0),"
+        "('20243', 2024, '20253', 2025, 'ARTS', TRUE, 110, 75, 'VISIBLE', 68.2)"
+    )
+    con.close()
+
+    mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/ai_assistant/eduai_engine.py"))
+    monkeypatch.setitem(mod["generate_and_run_text_to_sql"].__globals__, "BI_DUCKDB_PATH", db_file)
+    monkeypatch.setitem(mod["generate_and_run_text_to_sql"].__globals__, "FALLBACK_DUCKDB_PATH", db_file)
+    monkeypatch.setitem(
+        mod["generate_and_run_text_to_sql"].__globals__,
+        "evaluate_prompt_decider",
+        lambda _q, _r, use_ollama=True: {"allowed": True, "source": "stub"},
+    )
+    captured_calls: list[dict[str, object]] = []
+    responses = iter(
+        [
+            "SELECT entry_college_code, cohort_term_code, cohort_n_suppressed, suppression_status, retention_rate_pct FROM main_gold.mart_ipeds_retention WHERE retention_term_code = '20263'",
+            "SELECT entry_college_code, cohort_term_code, cohort_n_suppressed, suppression_status, retention_rate_pct FROM main_gold.mart_ipeds_retention WHERE retention_term_code = '20253' ORDER BY cohort_term_code DESC",
+        ]
+    )
+
+    def _fake_gen(_url: str, payload: dict[str, object], **_kw: object) -> tuple[object, str]:
+        captured_calls.append(dict(payload))
+        txt = next(responses)
+        return type("_R", (), {"status_code": 200, "raise_for_status": lambda self: None, "json": lambda self: {"response": txt}})(), "gemma4:26b"
+
+    monkeypatch.setitem(mod["generate_and_run_text_to_sql"].__globals__, "_ollama_generate_post", _fake_gen)
+    res = mod["generate_and_run_text_to_sql"]("Fall 2025 retention?", role="dean_eng_user", execute=True)
+    assert res["row_count"] == 1
+    assert res["preview"][0]["entry_college_code"] == "ENG"
+    assert len(captured_calls) == 2
+    assert captured_calls[0]["system"] == captured_calls[1]["system"]
+    # Dean RLS ensures ARTS never leaks into Actual Available Dimension Values during repair
+    repair_prompt_txt = str(captured_calls[1]["prompt"])
+    assert "'20253'" in repair_prompt_txt and "ARTS" not in repair_prompt_txt
+
