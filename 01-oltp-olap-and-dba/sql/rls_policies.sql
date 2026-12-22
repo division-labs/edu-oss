@@ -17,19 +17,6 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'role_finaid_analyst') THEN
         CREATE ROLE role_finaid_analyst NOLOGIN;
     END IF;
-
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ir_admin_user') THEN
-        CREATE USER ir_admin_user WITH PASSWORD 'test_ir_pw' IN ROLE role_ir_admin;
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ir_analyst_user') THEN
-        CREATE USER ir_analyst_user WITH PASSWORD 'test_analyst_pw' IN ROLE role_ir_analyst;
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'dean_eng_user') THEN
-        CREATE USER dean_eng_user WITH PASSWORD 'test_eng_pw' IN ROLE role_dean_engineering;
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'finaid_user') THEN
-        CREATE USER finaid_user WITH PASSWORD 'test_finaid_pw' IN ROLE role_finaid_analyst;
-    END IF;
 END
 $$;
 
@@ -37,9 +24,6 @@ $$;
 ALTER ROLE role_ir_analyst SET statement_timeout = '30s';
 ALTER ROLE role_dean_engineering SET statement_timeout = '30s';
 ALTER ROLE role_finaid_analyst SET statement_timeout = '30s';
-ALTER ROLE ir_analyst_user SET statement_timeout = '30s';
-ALTER ROLE dean_eng_user SET statement_timeout = '30s';
-ALTER ROLE finaid_user SET statement_timeout = '30s';
 
 -- Ensure views execute with the caller's privileges so RLS applies to *_vw queries
 ALTER VIEW sis_student_term_record_vw SET (security_invoker = true);
@@ -96,18 +80,29 @@ GRANT SELECT ON
     sis_financial_aid_awards, sis_financial_aid_awards_vw, sis_financial_aid_events
 TO role_finaid_analyst;
 
--- Enable Row-Level Security on student, stack, section, registration, faculty, holds, and identity/cohort/advisor tables
+-- Enable and force Row-Level Security (preventing table-owner bypass) on student, stack, section, registration, faculty, holds, and identity/cohort/advisor tables
 ALTER TABLE sis_student_program_plan_stack ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sis_student_program_plan_stack FORCE ROW LEVEL SECURITY;
 ALTER TABLE sis_student_term_record ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sis_student_term_record FORCE ROW LEVEL SECURITY;
 ALTER TABLE sis_class_sections ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sis_class_sections FORCE ROW LEVEL SECURITY;
 ALTER TABLE sis_student_registrations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sis_student_registrations FORCE ROW LEVEL SECURITY;
 ALTER TABLE sis_faculty_appointments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sis_faculty_appointments FORCE ROW LEVEL SECURITY;
 ALTER TABLE sis_student_holds ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sis_student_holds FORCE ROW LEVEL SECURITY;
 ALTER TABLE sis_person_identity ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sis_person_identity FORCE ROW LEVEL SECURITY;
 ALTER TABLE sis_student_career ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sis_student_career FORCE ROW LEVEL SECURITY;
 ALTER TABLE sis_student_cohorts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sis_student_cohorts FORCE ROW LEVEL SECURITY;
 ALTER TABLE sis_advisor_assignments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sis_advisor_assignments FORCE ROW LEVEL SECURITY;
 ALTER TABLE sis_section_instructors ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sis_section_instructors FORCE ROW LEVEL SECURITY;
 
 -- Drop existing policies for idempotency
 DROP POLICY IF EXISTS pps_ir_all ON sis_student_program_plan_stack;

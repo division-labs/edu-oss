@@ -38,11 +38,20 @@ def render_userlist(users: dict[str, str]) -> str:
 
 def main() -> int:
     user = os.getenv("SIS_POSTGRES_USER", "sis_admin")
+    eduoss_env = os.getenv("EDUOSS_ENV", "dev").strip().lower()
     pw_file = os.getenv("SIS_POSTGRES_PASSWORD_FILE", "").strip()
-    if pw_file and Path(pw_file).is_file():
-        pw = Path(pw_file).read_text(encoding="utf-8").strip()
+    if pw_file:
+        p = Path(pw_file)
+        if not p.is_file():
+            raise FileNotFoundError(f"SIS_POSTGRES_PASSWORD_FILE points to missing file: {pw_file}")
+        pw = p.read_text(encoding="utf-8").strip()
+        if not pw:
+            raise ValueError(f"SIS_POSTGRES_PASSWORD_FILE is empty: {pw_file}")
     else:
-        pw = os.getenv("SIS_POSTGRES_PASSWORD", "change_me_local_oltp")
+        default_pw = "" if eduoss_env == "production" else "change_me_local_oltp"
+        pw = os.getenv("SIS_POSTGRES_PASSWORD", default_pw).strip()
+        if not pw:
+            raise ValueError("SIS_POSTGRES_PASSWORD or SIS_POSTGRES_PASSWORD_FILE must be non-empty.")
     print(render_userlist({user: pw}), end="")
     return 0
 

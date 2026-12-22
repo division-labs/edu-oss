@@ -30,10 +30,16 @@ PLACEHOLDER_SECRETS = frozenset(
 
 
 def resolve_secret(env: dict[str, str], key: str, default: str = "") -> str:
-    """Resolve KEY from `<KEY>_FILE` if mounted, else `<KEY>`."""
+    """Resolve KEY from `<KEY>_FILE` if configured (fail-closed), else `<KEY>`."""
     file_path = env.get(f"{key}_FILE", "").strip()
-    if file_path and Path(file_path).is_file():
-        return Path(file_path).read_text(encoding="utf-8").strip()
+    if file_path:
+        p = Path(file_path)
+        if not p.is_file():
+            raise ValueError(f"{key}_FILE points to missing or unreadable file: {file_path}")
+        secret_val = p.read_text(encoding="utf-8").strip()
+        if not secret_val:
+            raise ValueError(f"{key}_FILE is empty: {file_path}")
+        return secret_val
     return env.get(key, default).strip()
 
 
@@ -278,7 +284,7 @@ def main() -> int:
     load_dotenv()
     try:
         cfg = validate_environment()
-    except ValidationError as exc:
+    except (ValidationError, ValueError, OSError) as exc:
         print(f"[env-preflight] FAILED: {exc}", file=sys.stderr)
         return 1
     if not args.quiet:

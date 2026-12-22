@@ -185,7 +185,7 @@ dba.{$EDUOSS_DOMAIN:eduoss.local} {
 			reverse_proxy tabularis:8080 {
 				header_up X-Tabularis-User {http.request.header.X-Auth-Request-Email}
 				header_up X-Tabularis-Tenant {http.request.header.X-Auth-Request-Groups}
-				header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:change_me_tabularis_proxy_secret_32chars}
+				header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:}
 			}
 		}
 		@eduoss_is_analyst_sub expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^ir_analyst@eduoss\\.local$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-ir-analyst([ ,]|$)")`
@@ -193,7 +193,7 @@ dba.{$EDUOSS_DOMAIN:eduoss.local} {
 			reverse_proxy tabularis-analyst:8080 {
 				header_up X-Tabularis-User {http.request.header.X-Auth-Request-Email}
 				header_up X-Tabularis-Tenant {http.request.header.X-Auth-Request-Groups}
-				header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:change_me_tabularis_proxy_secret_32chars}
+				header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:}
 			}
 		}
 		respond "Forbidden: Admin or IR Analyst role required" 403

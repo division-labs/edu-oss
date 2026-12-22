@@ -84,11 +84,15 @@ def build_demo_env(
     tls_mode = (merged.get("EDUOSS_TLS_MODE") or "internal").strip() or "internal"
     base_url = (merged.get("EDUOSS_BASE_URL") or f"https://{domain}").rstrip("/")
     oidc_client_id = (merged.get("OIDC_CLIENT_ID") or "eduoss-portal").strip() or "eduoss-portal"
-    oidc_secret = (merged.get("OIDC_CLIENT_SECRET") or "change_me_oidc_client_secret").strip()
     eduoss_env = (merged.get("EDUOSS_ENV") or "demo").strip() or "demo"
     sec_profile = (
         merged.get("EDUOSS_SECURITY_PROFILE") or ("standup" if eduoss_env == "production" else "demo")
     ).strip() or "demo"
+    is_dev_or_demo = eduoss_env != "production" and sec_profile != "standup"
+    oidc_secret = (
+        merged.get("OIDC_CLIENT_SECRET")
+        or ("change_me_oidc_client_secret" if is_dev_or_demo else "")
+    ).strip()
     source_mode = (merged.get("SOURCE_MODE") or "synthetic").strip() or "synthetic"
     source_erp = merged["SOURCE_ERP"].strip() if "SOURCE_ERP" in merged else ""
     ingestion_target = (merged.get("INGESTION_TARGET") or "lakehouse").strip() or "lakehouse"
@@ -148,22 +152,44 @@ def build_demo_env(
         "TABULARIS_PUBLIC_URL": (merged.get("TABULARIS_PUBLIC_URL") or base_url).strip(),
         "TABULARIS_ALLOWED_ORIGINS": (merged.get("TABULARIS_ALLOWED_ORIGINS") or base_url).strip(),
         "TABULARIS_WEB_PROXY_SECRET": (
-            merged.get("TABULARIS_WEB_PROXY_SECRET") or "change_me_tabularis_proxy_secret_32chars"
+            merged.get("TABULARIS_WEB_PROXY_SECRET")
+            or ("change_me_tabularis_proxy_secret_32chars" if is_dev_or_demo else "")
         ).strip(),
         "TABULARIS_PROVISIONING_TOKEN": (
-            merged.get("TABULARIS_PROVISIONING_TOKEN") or "change_me_tabularis_provisioning_token_32chars"
+            merged.get("TABULARIS_PROVISIONING_TOKEN")
+            or ("change_me_tabularis_provisioning_token_32chars" if is_dev_or_demo else "")
         ).strip(),
-        "MINIO_BRONZE_WRITER_ACCESS_KEY": (merged.get("MINIO_BRONZE_WRITER_ACCESS_KEY") or "eduoss-bronze-writer").strip(),
-        "MINIO_BRONZE_WRITER_SECRET_KEY": (merged.get("MINIO_BRONZE_WRITER_SECRET_KEY") or "demo_bronze_writer_secret_2026").strip(),
-        "MINIO_GOLD_READER_ACCESS_KEY": (merged.get("MINIO_GOLD_READER_ACCESS_KEY") or "eduoss-gold-reader").strip(),
-        "MINIO_GOLD_READER_SECRET_KEY": (merged.get("MINIO_GOLD_READER_SECRET_KEY") or "demo_gold_reader_secret_2026").strip(),
-        "MINIO_GOLD_WRITER_ACCESS_KEY": (merged.get("MINIO_GOLD_WRITER_ACCESS_KEY") or "eduoss-gold-writer").strip(),
-        "MINIO_GOLD_WRITER_SECRET_KEY": (merged.get("MINIO_GOLD_WRITER_SECRET_KEY") or "demo_gold_writer_secret_2026").strip(),
-        "MINIO_BACKUP_WRITER_ACCESS_KEY": (merged.get("MINIO_BACKUP_WRITER_ACCESS_KEY") or "eduoss-backup-writer").strip(),
-        "MINIO_BACKUP_WRITER_SECRET_KEY": (merged.get("MINIO_BACKUP_WRITER_SECRET_KEY") or "demo_backup_writer_secret_2026").strip(),
-        "MINIO_ML_PIPELINE_ACCESS_KEY": (merged.get("MINIO_ML_PIPELINE_ACCESS_KEY") or "eduoss-ml-pipeline").strip(),
-        "MINIO_ML_PIPELINE_SECRET_KEY": (merged.get("MINIO_ML_PIPELINE_SECRET_KEY") or "demo_ml_pipeline_secret_2026").strip(),
     }
+    if is_dev_or_demo:
+        defaults.update(
+            {
+                "SIS_POSTGRES_PASSWORD": (merged.get("SIS_POSTGRES_PASSWORD") or "change_me_local_oltp").strip(),
+                "MINIO_ROOT_PASSWORD": (merged.get("MINIO_ROOT_PASSWORD") or "change_me_local_minio").strip(),
+                "SUPERSET_DB_PASSWORD": (merged.get("SUPERSET_DB_PASSWORD") or "change_me_superset_db").strip(),
+                "SUPERSET_SECRET_KEY": (merged.get("SUPERSET_SECRET_KEY") or "change_me_superset_secret_key").strip(),
+                "SUPERSET_PASSWORD": (merged.get("SUPERSET_PASSWORD") or "admin").strip(),
+                "FRAPPE_DB_ROOT_PASSWORD": (merged.get("FRAPPE_DB_ROOT_PASSWORD") or "admin").strip(),
+                "FRAPPE_PASSWORD": (merged.get("FRAPPE_PASSWORD") or "admin").strip(),
+                "OM_DB_PASSWORD": (merged.get("OM_DB_PASSWORD") or "openmetadata_local_pw").strip(),
+                "MLFLOW_DB_PASSWORD": (merged.get("MLFLOW_DB_PASSWORD") or "change_me_mlflow_db").strip(),
+                "TABULARIS_SECRET_KEY": (merged.get("TABULARIS_SECRET_KEY") or "change_me_tabularis_secret_key_16").strip(),
+                "BACKUP_GPG_PASSPHRASE": (merged.get("BACKUP_GPG_PASSPHRASE") or "change_me_backup_gpg_passphrase").strip(),
+                "KEYCLOAK_ADMIN_PASSWORD": (merged.get("KEYCLOAK_ADMIN_PASSWORD") or "change_me_keycloak_admin").strip(),
+                "OAUTH2_PROXY_COOKIE_SECRET": (
+                    merged.get("OAUTH2_PROXY_COOKIE_SECRET") or "Y2hhbmdlX21lXzMyX2J5dGVfY29va2llX3NlY3JldCE="
+                ).strip(),
+                "MINIO_BRONZE_WRITER_ACCESS_KEY": (merged.get("MINIO_BRONZE_WRITER_ACCESS_KEY") or "eduoss-bronze-writer").strip(),
+                "MINIO_BRONZE_WRITER_SECRET_KEY": (merged.get("MINIO_BRONZE_WRITER_SECRET_KEY") or "demo_bronze_writer_secret_2026").strip(),
+                "MINIO_GOLD_READER_ACCESS_KEY": (merged.get("MINIO_GOLD_READER_ACCESS_KEY") or "eduoss-gold-reader").strip(),
+                "MINIO_GOLD_READER_SECRET_KEY": (merged.get("MINIO_GOLD_READER_SECRET_KEY") or "demo_gold_reader_secret_2026").strip(),
+                "MINIO_GOLD_WRITER_ACCESS_KEY": (merged.get("MINIO_GOLD_WRITER_ACCESS_KEY") or "eduoss-gold-writer").strip(),
+                "MINIO_GOLD_WRITER_SECRET_KEY": (merged.get("MINIO_GOLD_WRITER_SECRET_KEY") or "demo_gold_writer_secret_2026").strip(),
+                "MINIO_BACKUP_WRITER_ACCESS_KEY": (merged.get("MINIO_BACKUP_WRITER_ACCESS_KEY") or "eduoss-backup-writer").strip(),
+                "MINIO_BACKUP_WRITER_SECRET_KEY": (merged.get("MINIO_BACKUP_WRITER_SECRET_KEY") or "demo_backup_writer_secret_2026").strip(),
+                "MINIO_ML_PIPELINE_ACCESS_KEY": (merged.get("MINIO_ML_PIPELINE_ACCESS_KEY") or "eduoss-ml-pipeline").strip(),
+                "MINIO_ML_PIPELINE_SECRET_KEY": (merged.get("MINIO_ML_PIPELINE_SECRET_KEY") or "demo_ml_pipeline_secret_2026").strip(),
+            }
+        )
     merged.update(defaults)
     return merged
 
@@ -370,6 +396,19 @@ def _seed_demo_if_needed(
                     env_vars=pg_env,
                     ui=ui,
                 )
+                dev_users_sql = repo_root / "01-oltp-olap-and-dba/sql/rls_dev_test_users.sql"
+                if (
+                    dev_users_sql.is_file()
+                    and env.get("EDUOSS_ENV", "demo").strip().lower() != "production"
+                    and env.get("EDUOSS_SECURITY_PROFILE", "demo").strip().lower() != "standup"
+                ):
+                    _docker_exec(
+                        pg_ctr,
+                        ["psql", "-v", "ON_ERROR_STOP=1", "-U", pg_user, "-d", pg_db],
+                        stdin_path=dev_users_sql,
+                        env_vars=pg_env,
+                        ui=ui,
+                    )
                 _docker_exec(
                     pg_ctr,
                     ["psql", "-v", "ON_ERROR_STOP=1", "-U", pg_user, "-d", pg_db],

@@ -65,7 +65,7 @@ x-elt-env: &elt_env
   SIS_POSTGRES_PORT: "5432"
   SIS_POSTGRES_DB: ${SIS_POSTGRES_DB:-sis_oltp}
   SIS_POSTGRES_USER: ${SIS_POSTGRES_USER:-sis_admin}
-  SIS_POSTGRES_PASSWORD: ${SIS_POSTGRES_PASSWORD:-change_me_local_oltp}
+  SIS_POSTGRES_PASSWORD: ${SIS_POSTGRES_PASSWORD:-}
   SIS_POSTGRES_PASSWORD_FILE: ${SIS_POSTGRES_PASSWORD_FILE:-}
   SIS_POSTGRES_SSLMODE: ${SIS_POSTGRES_SSLMODE:-prefer}
   MINIO_BRONZE_WRITER_ACCESS_KEY: ${MINIO_BRONZE_WRITER_ACCESS_KEY:-}
@@ -106,7 +106,7 @@ services:
     environment:
       POSTGRES_DB: ${SIS_POSTGRES_DB:-sis_oltp}
       POSTGRES_USER: ${SIS_POSTGRES_USER:-sis_admin}
-      POSTGRES_PASSWORD: ${SIS_POSTGRES_PASSWORD:-change_me_local_oltp}
+      POSTGRES_PASSWORD: ${SIS_POSTGRES_PASSWORD:-}
       POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=scram-sha-256"
     command:
       - postgres
@@ -164,7 +164,7 @@ services:
       DB_PORT: 5432
       DB_NAME: ${SIS_POSTGRES_DB:-sis_oltp}
       DB_USER: ${SIS_POSTGRES_USER:-sis_admin}
-      DB_PASSWORD: ${SIS_POSTGRES_PASSWORD:-change_me_local_oltp}
+      DB_PASSWORD: ${SIS_POSTGRES_PASSWORD:-}
       POOL_MODE: transaction
       MAX_CLIENT_CONN: 200
       DEFAULT_POOL_SIZE: 25
@@ -196,7 +196,7 @@ services:
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-change_me_local_minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-}
     volumes:
       - minio_data:/data
     networks:
@@ -223,7 +223,7 @@ services:
     labels:
       - "docker-volume-backup.stop-during-backup=true"
     environment:
-      MYSQL_ROOT_PASSWORD: ${OM_DB_PASSWORD:-openmetadata_local_pw}
+      MYSQL_ROOT_PASSWORD: ${OM_DB_PASSWORD:-}
     volumes:
       - om_db_data:/var/lib/mysql
     networks:
@@ -364,7 +364,7 @@ services:
     environment:
       POSTGRES_DB: ${SUPERSET_DB_NAME:-superset}
       POSTGRES_USER: ${SUPERSET_DB_USER:-superset}
-      POSTGRES_PASSWORD: ${SUPERSET_DB_PASSWORD:-change_me_superset_db}
+      POSTGRES_PASSWORD: ${SUPERSET_DB_PASSWORD:-}
     volumes:
       - superset_db_data:/var/lib/postgresql/data
     healthcheck:
@@ -422,9 +422,9 @@ services:
     environment:
       EDUOSS_ENV: ${EDUOSS_ENV:-dev}
       EDUOSS_SECURITY_PROFILE: ${EDUOSS_SECURITY_PROFILE:-demo}
-      SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY:-change_me_superset_secret_key}
+      SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY:-}
       SUPERSET_CONFIG_PATH: /app/pythonpath/superset_config.py
-      SUPERSET_SQLALCHEMY_DATABASE_URI: postgresql+psycopg2://${SUPERSET_DB_USER:-superset}:${SUPERSET_DB_PASSWORD:-change_me_superset_db}@superset-db:5432/${SUPERSET_DB_NAME:-superset}
+      SUPERSET_SQLALCHEMY_DATABASE_URI: postgresql+psycopg2://${SUPERSET_DB_USER:-superset}:${SUPERSET_DB_PASSWORD:-}@superset-db:5432/${SUPERSET_DB_NAME:-superset}
       SUPERSET_LOAD_EXAMPLES: "no"
       SUPERSET_STATIC_ASSETS_PREFIX: ${SUPERSET_STATIC_ASSETS_PREFIX:-}
       REDIS_HOST: superset-redis
@@ -485,8 +485,8 @@ services:
       - --skip-character-set-client-handshake
       - --innodb-snapshot-isolation=OFF
     environment:
-      MYSQL_ROOT_PASSWORD: ${FRAPPE_DB_ROOT_PASSWORD:-admin}
-      MARIADB_ROOT_PASSWORD: ${FRAPPE_DB_ROOT_PASSWORD:-admin}
+      MYSQL_ROOT_PASSWORD: ${FRAPPE_DB_ROOT_PASSWORD:-}
+      MARIADB_ROOT_PASSWORD: ${FRAPPE_DB_ROOT_PASSWORD:-}
     volumes:
       - frappe_mariadb_data:/var/lib/mysql
     networks:
@@ -597,7 +597,8 @@ services:
         if [ -d "sites/frontend" ]; then
           echo "Site frontend already exists, skipping creation";
         else
-          bench new-site --mariadb-user-host-login-scope='%' --admin-password=${FRAPPE_PASSWORD:-admin} --db-root-username=root --db-root-password=${FRAPPE_DB_ROOT_PASSWORD:-admin} --install-app helpdesk --set-default frontend;
+          [ -n "${FRAPPE_PASSWORD:-}" ] && [ -n "${FRAPPE_DB_ROOT_PASSWORD:-}" ] || { echo "FRAPPE_PASSWORD and FRAPPE_DB_ROOT_PASSWORD must be set" >&2; exit 1; };
+          bench new-site --mariadb-user-host-login-scope='%' --admin-password="${FRAPPE_PASSWORD}" --db-root-username=root --db-root-password="${FRAPPE_DB_ROOT_PASSWORD}" --install-app helpdesk --set-default frontend;
         fi;
     volumes:
       - frappe_sites:/home/frappe/frappe-bench/sites
@@ -627,8 +628,8 @@ services:
     environment:
       DB_HOST: frappe-mariadb
       DB_PORT: "3306"
-      MYSQL_ROOT_PASSWORD: ${FRAPPE_DB_ROOT_PASSWORD:-admin}
-      MARIADB_ROOT_PASSWORD: ${FRAPPE_DB_ROOT_PASSWORD:-admin}
+      MYSQL_ROOT_PASSWORD: ${FRAPPE_DB_ROOT_PASSWORD:-}
+      MARIADB_ROOT_PASSWORD: ${FRAPPE_DB_ROOT_PASSWORD:-}
     volumes:
       - frappe_sites:/home/frappe/frappe-bench/sites
       - frappe_logs:/home/frappe/frappe-bench/logs
@@ -870,9 +871,9 @@ services:
     environment:
       <<: *elt_env
       SUPERSET_USER: ${SUPERSET_USER:-admin}
-      SUPERSET_PASSWORD: ${SUPERSET_PASSWORD:-admin}
+      SUPERSET_PASSWORD: ${SUPERSET_PASSWORD:-}
       FRAPPE_USER: ${FRAPPE_USER:-Administrator}
-      FRAPPE_PASSWORD: ${FRAPPE_PASSWORD:-admin}
+      FRAPPE_PASSWORD: ${FRAPPE_PASSWORD:-}
     volumes:
       - ../data:/app/data:rw
       - ../workspace:/app/workspace:rw
@@ -911,9 +912,9 @@ services:
     environment:
       <<: *service_urls
       SUPERSET_USER: ${SUPERSET_USER:-admin}
-      SUPERSET_PASSWORD: ${SUPERSET_PASSWORD:-admin}
+      SUPERSET_PASSWORD: ${SUPERSET_PASSWORD:-}
       FRAPPE_USER: ${FRAPPE_USER:-Administrator}
-      FRAPPE_PASSWORD: ${FRAPPE_PASSWORD:-admin}
+      FRAPPE_PASSWORD: ${FRAPPE_PASSWORD:-}
       EDUOSS_SECURITY_PROFILE: ${EDUOSS_SECURITY_PROFILE:-demo}
       EDUOSS_ML_ENABLED: ${EDUOSS_ML_ENABLED:-auto}
       EDUOSS_REQUIRE_MFA: ${EDUOSS_REQUIRE_MFA:-false}
@@ -985,7 +986,7 @@ services:
       EDUOSS_BASE_URL: ${EDUOSS_BASE_URL:-https://${EDUOSS_DOMAIN:-localhost}}
       OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-https://${EDUOSS_DOMAIN:-localhost}/dex}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-eduoss-portal}
-      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-change_me_oidc_client_secret}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
     volumes:
       - ./dex/config.yaml.tmpl:/etc/dex/config.yaml.tmpl:ro
       - ./dex/entrypoint.sh:/etc/dex/entrypoint.sh:ro
@@ -1014,7 +1015,7 @@ services:
       - /home/jboss:mode=1777
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
-      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-change_me_keycloak_admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-}
       KC_HOSTNAME: https://${EDUOSS_DOMAIN:-localhost}/kc
       KC_PROXY_HEADERS: xforwarded
       KC_HTTP_ENABLED: "true"
@@ -1049,8 +1050,8 @@ services:
       OAUTH2_PROXY_PROVIDER: oidc
       OAUTH2_PROXY_OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-https://idp.eduoss.local/realms/eduoss}
       OAUTH2_PROXY_CLIENT_ID: ${OIDC_CLIENT_ID:-eduoss-portal}
-      OAUTH2_PROXY_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-change_me_oidc_client_secret}
-      OAUTH2_PROXY_COOKIE_SECRET: ${OAUTH2_PROXY_COOKIE_SECRET:-Y2hhbmdlX21lXzMyX2J5dGVfY29va2llX3NlY3JldCE=}
+      OAUTH2_PROXY_CLIENT_SECRET: ${OAUTH2_PROXY_CLIENT_SECRET:-${OIDC_CLIENT_SECRET:-}}
+      OAUTH2_PROXY_COOKIE_SECRET: ${OAUTH2_PROXY_COOKIE_SECRET:-}
       OAUTH2_PROXY_COOKIE_DOMAINS: ${OAUTH2_PROXY_COOKIE_DOMAINS:-}
       OAUTH2_PROXY_WHITELIST_DOMAINS: ${OAUTH2_PROXY_WHITELIST_DOMAINS:-}
       OAUTH2_PROXY_EMAIL_DOMAINS: ${OIDC_ALLOWED_DOMAINS:-*}
@@ -1221,7 +1222,7 @@ services:
       BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
       BACKUP_SKIP_BACKENDS_FROM_PRUNE: ${BACKUP_SKIP_BACKENDS_FROM_PRUNE:-s3}
       EXEC_LABEL: ${BACKUP_EXEC_LABEL:-eduoss}
-      GPG_PASSPHRASE: ${BACKUP_GPG_PASSPHRASE:-change_me_backup_gpg_passphrase}
+      GPG_PASSPHRASE: ${BACKUP_GPG_PASSPHRASE:-}
       GPG_PUBLIC_KEY_RING: ${BACKUP_GPG_PUBLIC_KEY_RING:-}
       AGE_PUBLIC_KEYS: ${BACKUP_AGE_PUBLIC_KEYS:-}
       NOTIFICATION_URLS: ${BACKUP_NOTIFICATION_URLS:-}
@@ -1276,8 +1277,8 @@ services:
       TABULARIS_PUBLIC_URL: https://${EDUOSS_DOMAIN:-localhost}
       TABULARIS_ALLOWED_ORIGINS: https://${EDUOSS_DOMAIN:-localhost}
       TABULARIS_TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1/32
-      TABULARIS_WEB_PROXY_SECRET: ${TABULARIS_WEB_PROXY_SECRET:-change_me_tabularis_proxy_secret_32chars}
-      TABULARIS_SECRET_KEY: ${TABULARIS_SECRET_KEY:-change_me_tabularis_secret_key_16}
+      TABULARIS_WEB_PROXY_SECRET: ${TABULARIS_WEB_PROXY_SECRET:-}
+      TABULARIS_SECRET_KEY: ${TABULARIS_SECRET_KEY:-}
       TABULARIS_ALLOW_HIGH_RISK: "true"
       TABULARIS_DISABLE_PLUGIN_AUTO_INSTALL: "true"
     volumes:
@@ -1315,8 +1316,8 @@ services:
       TABULARIS_PUBLIC_URL: https://${EDUOSS_DOMAIN:-localhost}
       TABULARIS_ALLOWED_ORIGINS: https://${EDUOSS_DOMAIN:-localhost}
       TABULARIS_TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1/32
-      TABULARIS_WEB_PROXY_SECRET: ${TABULARIS_WEB_PROXY_SECRET:-change_me_tabularis_proxy_secret_32chars}
-      TABULARIS_SECRET_KEY: ${TABULARIS_SECRET_KEY:-change_me_tabularis_secret_key_16}
+      TABULARIS_WEB_PROXY_SECRET: ${TABULARIS_WEB_PROXY_SECRET:-}
+      TABULARIS_SECRET_KEY: ${TABULARIS_SECRET_KEY:-}
       TABULARIS_ALLOW_HIGH_RISK: ${TABULARIS_ANALYST_ALLOW_HIGH_RISK:-false}
       TABULARIS_DISABLE_PLUGIN_AUTO_INSTALL: "true"
     volumes:
@@ -1353,7 +1354,7 @@ services:
     environment:
       POSTGRES_DB: ${MLFLOW_DB_NAME:-mlflow}
       POSTGRES_USER: ${MLFLOW_DB_USER:-mlflow}
-      POSTGRES_PASSWORD: ${MLFLOW_DB_PASSWORD:-change_me_mlflow_db}
+      POSTGRES_PASSWORD: ${MLFLOW_DB_PASSWORD:-}
     volumes:
       - mlflow_db_data:/var/lib/postgresql/data
     healthcheck:
@@ -1397,7 +1398,7 @@ services:
       - --static-prefix
       - /mlflow
       - --backend-store-uri
-      - postgresql+psycopg2://${MLFLOW_DB_USER:-mlflow}:${MLFLOW_DB_PASSWORD:-change_me_mlflow_db}@mlflow-db:5432/${MLFLOW_DB_NAME:-mlflow}
+      - postgresql+psycopg2://${MLFLOW_DB_USER:-mlflow}:${MLFLOW_DB_PASSWORD:-}@mlflow-db:5432/${MLFLOW_DB_NAME:-mlflow}
       - --artifacts-destination
       - s3://${MINIO_BUCKET_ML_MODELS:-lakehouse-ml-models}
       - --serve-artifacts

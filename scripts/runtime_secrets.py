@@ -33,12 +33,16 @@ MINIO_SERVICE_ACCOUNT_ENV_MAP: dict[str, tuple[str, str]] = {
 
 
 def get_secret(key: str, default: str = "") -> str:
-    """Resolve secret from `<KEY>_FILE` if mounted, else `<KEY>` env var, else `default`."""
+    """Resolve secret from `<KEY>_FILE` if configured (fail-closed), else `<KEY>` env var, else `default`."""
     file_path = os.getenv(f"{key}_FILE", "").strip()
     if file_path:
         p = Path(file_path)
-        if p.is_file():
-            return p.read_text(encoding="utf-8").strip()
+        if not p.is_file():
+            raise FileNotFoundError(f"{key}_FILE points to missing or unreadable file: {file_path}")
+        secret_val = p.read_text(encoding="utf-8").strip()
+        if not secret_val:
+            raise ValueError(f"{key}_FILE is empty: {file_path}")
+        return secret_val
     val = os.getenv(key, "").strip()
     return val if val else default
 
@@ -47,12 +51,16 @@ def get_pg_connect_kwargs(port: int | None = None) -> PgConnectKwargs:
     """Return psycopg2 connection kwargs honoring Docker _FILE secrets and production TLS."""
     eduoss_env = os.getenv("EDUOSS_ENV", "dev").strip().lower()
     default_ssl = "require" if eduoss_env == "production" else "prefer"
+    default_pw = "" if eduoss_env == "production" else "change_me_local_oltp"
+    password = get_secret("SIS_POSTGRES_PASSWORD", default_pw)
+    if eduoss_env == "production" and not password:
+        raise RuntimeError("EDUOSS_ENV=production requires SIS_POSTGRES_PASSWORD or SIS_POSTGRES_PASSWORD_FILE.")
     kwargs: PgConnectKwargs = {
         "host": os.getenv("SIS_POSTGRES_HOST", "127.0.0.1"),
         "port": port or int(os.getenv("SIS_POSTGRES_PORT", "5432")),
         "dbname": os.getenv("SIS_POSTGRES_DB", "sis_oltp"),
         "user": os.getenv("SIS_POSTGRES_USER", "sis_admin"),
-        "password": get_secret("SIS_POSTGRES_PASSWORD", "change_me_local_oltp"),
+        "password": password,
         "sslmode": os.getenv("SIS_POSTGRES_SSLMODE", default_ssl),
     }
     ssl_root = os.getenv("SIS_POSTGRES_SSLROOTCERT", "").strip()
@@ -76,11 +84,17 @@ def get_minio_credentials(account_role: str = "admin") -> tuple[str, str]:
         return ak, sk
 
     eduoss_env = os.getenv("EDUOSS_ENV", "dev").strip().lower()
-    if eduoss_env == "production" and account_role != "admin":
-        raise RuntimeError(
-            f"EDUOSS_ENV=production requires scoped MinIO credentials ({ak_var}/{sk_var}) "
-            "and prohibits falling back to MINIO_ROOT_USER."
-        )
+    if eduoss_env == "production":
+        if account_role != "admin":
+            raise RuntimeError(
+                f"EDUOSS_ENV=production requires scoped MinIO credentials ({ak_var}/{sk_var}) "
+                "and prohibits falling back to MINIO_ROOT_USER."
+            )
+        root_ak = get_secret("MINIO_ROOT_USER", "")
+        root_sk = get_secret("MINIO_ROOT_PASSWORD", "")
+        if not root_ak or not root_sk:
+            raise RuntimeError("EDUOSS_ENV=production requires MINIO_ROOT_USER and MINIO_ROOT_PASSWORD(_FILE).")
+        return root_ak, root_sk
     return (
         get_secret("MINIO_ROOT_USER", "minioadmin"),
         get_secret("MINIO_ROOT_PASSWORD", "change_me_local_minio"),
