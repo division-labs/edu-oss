@@ -50,11 +50,22 @@ def issue_break_glass_session(
         "status": "issued",
     }
     with resolved_audit.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(record) + "\n")
+        if os.name != "nt":
+            import fcntl
+
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            try:
+                os.chmod(resolved_audit, 0o600)
+                fh.write(json.dumps(record) + "\n")
+                fh.flush()
+            finally:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        else:
+            fh.write(json.dumps(record) + "\n")
 
     if token_out_path is not None:
         token_out_path.parent.mkdir(parents=True, exist_ok=True)
-        token_out_path.write_text(
+        payload = (
             json.dumps(
                 {
                     "token_sha256": token_sha256,
@@ -63,11 +74,15 @@ def issue_break_glass_session(
                 },
                 indent=2,
             )
-            + "\n",
-            encoding="utf-8",
+            + "\n"
         )
         if os.name != "nt":
+            fd = os.open(token_out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as tfh:
+                tfh.write(payload)
             os.chmod(token_out_path, 0o600)
+        else:
+            token_out_path.write_text(payload, encoding="utf-8")
 
     return {
         **record,

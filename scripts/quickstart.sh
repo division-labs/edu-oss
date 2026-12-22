@@ -160,6 +160,8 @@ echo "==> [3/6] Seeding synthetic SIS (${SCALE}) & applying PostgreSQL RLS polic
 .venv/bin/python 01-oltp-olap-and-dba/scripts/load_synthetic_sis.py --scale "$SCALE" --seed 42
 docker exec -i -e PGPASSWORD="${SIS_POSTGRES_PASSWORD:-change_me_local_oltp}" -e PGOPTIONS="-c client_min_messages=warning" eduoss-sis-postgres \
   psql -v ON_ERROR_STOP=1 -U "${SIS_POSTGRES_USER:-sis_admin}" -d "${SIS_POSTGRES_DB:-sis_oltp}" < 01-oltp-olap-and-dba/sql/rls_policies.sql >/dev/null
+docker exec -i -e PGPASSWORD="${SIS_POSTGRES_PASSWORD:-change_me_local_oltp}" -e PGOPTIONS="-c client_min_messages=warning" eduoss-sis-postgres \
+  psql -v ON_ERROR_STOP=1 -U "${SIS_POSTGRES_USER:-sis_admin}" -d "${SIS_POSTGRES_DB:-sis_oltp}" < 01-oltp-olap-and-dba/sql/rls_dev_test_users.sql >/dev/null
 
 echo "==> [4/6] Running dlt Bronze ingestion & unified dbt Core build..."
 .venv/bin/python 02-elt-and-orchestration/ingestion/dlt_sis_bronze.py

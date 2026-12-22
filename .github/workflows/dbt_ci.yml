@@ -53,6 +53,7 @@ jobs:
           psql "postgresql://sis_admin:change_me_local_oltp@127.0.0.1:5432/sis_oltp" -f 01-oltp-olap-and-dba/sql/init_sis_oltp.sql
           uv run python 01-oltp-olap-and-dba/scripts/load_synthetic_sis.py --scale ci --seed 42
           psql "postgresql://sis_admin:change_me_local_oltp@127.0.0.1:5432/sis_oltp" -f 01-oltp-olap-and-dba/sql/rls_policies.sql
+          psql "postgresql://sis_admin:change_me_local_oltp@127.0.0.1:5432/sis_oltp" -f 01-oltp-olap-and-dba/sql/rls_dev_test_users.sql
 
       - name: Run dlt Bronze ingestion
         run: |
