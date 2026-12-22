@@ -316,7 +316,7 @@ def check_data_and_ferpa(
         state_lbl = "campus_initialized" if campus_m else ("synthetic_initialized" if synth_m else "clean/unmarked")
         results.append(CheckResult("data_ferpa", "campus_synthetic_hygiene", STATUS_PASS, f"Data perimeter state: {state_lbl}"))
 
-    bi_db = data_dir / "university_lakehouse_bi.duckdb"
+    bi_db = data_dir / "bi" / "university_lakehouse_bi.duckdb"
     if not bi_db.is_file():
         results.append(
             CheckResult(
@@ -516,7 +516,7 @@ def check_data_and_ferpa(
             )
         )
 
-    audit_log = data_dir / "exports" / "ai_query_audit.jsonl"
+    audit_log = data_dir / "audit" / "ai_query_audit.jsonl"
     if audit_log.is_file():
         try:
             import importlib.util
@@ -538,7 +538,7 @@ def check_data_and_ferpa(
                             "eduai_audit_chain",
                             STATUS_FAIL,
                             f"EduAI audit hash chain mismatch at entry {total_entries}",
-                            "Inspect data/exports/ai_query_audit.jsonl for tampering or truncation.",
+                            "Inspect data/audit/ai_query_audit.jsonl for tampering or truncation.",
                         )
                     )
         except (OSError, RuntimeError, ValueError) as exc:

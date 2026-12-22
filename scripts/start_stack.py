@@ -15,6 +15,7 @@ from pathlib import Path
 import requests
 from dotenv import dotenv_values
 
+from scripts.console_provisioners import TabularisCapabilities, build_tabularis_connection_specs
 from scripts.eduoss_cli import venv_executable
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -83,7 +84,7 @@ def check_initialized(mode: str, repo_root: Path = REPO_ROOT) -> None:
         raise RuntimeError(f"Lakehouse DuckDB not initialized ({lakehouse_db}). Run '{hint}' first.")
 
     if mode == "full":
-        bi_db = repo_root / "data" / "university_lakehouse_bi.duckdb"
+        bi_db = repo_root / "data" / "bi" / "university_lakehouse_bi.duckdb"
         if not bi_db.exists():
             raise RuntimeError(f"BI DuckDB snapshot not initialized ({bi_db}). Run 'make quickstart-full' first.")
 
@@ -356,39 +357,12 @@ def ensure_tabularis_provisioned(
     pg_admin_user = env_map.get("SIS_POSTGRES_USER", "sis_admin")
     pg_admin_pw = env_map.get("SIS_POSTGRES_PASSWORD", "change_me_local_oltp")
 
-    specs = (
-        {
-            "name": "EduOSS OLTP — DBA Admin (Postgres Direct)",
-            "params": {
-                "driver": "postgresql",
-                "host": "sis-postgres",
-                "port": 5432,
-                "database": pg_db,
-                "username": pg_admin_user,
-                "password": pg_admin_pw,
-                "read_only": False,
-            },
-        },
-        {
-            "name": "EduOSS OLTP — IR Analyst (PgBouncer)",
-            "params": {
-                "driver": "postgresql",
-                "host": "sis-pgbouncer",
-                "port": 5432,
-                "database": pg_db,
-                "username": "ir_analyst_user",
-                "password": "test_analyst_pw",
-                "read_only": True,
-            },
-        },
-        {
-            "name": "EduOSS Gold/Semantic BI (DuckDB)",
-            "params": {
-                "driver": "duckdb",
-                "database": "/data/db/university_lakehouse_bi.duckdb",
-                "read_only": False,
-            },
-        },
+    specs = build_tabularis_connection_specs(
+        "admin",
+        pg_db=pg_db,
+        pg_user=pg_admin_user,
+        pg_pw=pg_admin_pw,
+        capabilities=TabularisCapabilities(allow_oltp_write=True, allow_bi_parquet_export=True),
     )
 
     try:

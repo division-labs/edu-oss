@@ -1330,7 +1330,7 @@ def test_vscode_sql_hardening_and_vscodium_ide_profile(tmp_path: Path) -> None:
     assert ide_svc["build"]["dockerfile"] == "deploy/vscodium.Dockerfile"
     assert not ide_svc.get("ports")
     vols = [str(v) for v in ide_svc["volumes"]]
-    assert any("university_lakehouse_bi.duckdb:/app/data/university_lakehouse_bi.duckdb:ro" in v for v in vols)
+    assert any("../data/bi:/app/data/bi:ro" in v for v in vols)
     assert not any("university_lakehouse.duckdb" in v for v in vols)
 
     ide_dockerfile = (REPO_ROOT / "deploy/vscodium.Dockerfile").read_text(encoding="utf-8")
@@ -1378,7 +1378,7 @@ def test_tabularis_web_sql_portal_security_and_caddy_route() -> None:
     assert "--base-path" in tab_prod["command"] and "/dba/" in tab_prod["command"]
     assert "managed-only" not in tab_prod["command"]
     tab_vols = [str(v) for v in tab_prod["volumes"]]
-    assert any("university_lakehouse_bi.duckdb:/ro-data/university_lakehouse_bi.duckdb:ro" in v for v in tab_vols)
+    assert any("../data/bi:/ro-data:ro" in v for v in tab_vols)
     assert not any("university_lakehouse.duckdb" in v for v in tab_vols)
 
     tab_analyst = prod_compose["services"]["tabularis-analyst"]
@@ -2951,15 +2951,15 @@ def test_m051_04_worm_backups_socket_proxy_pitr_and_atomic_rollback(
     worm_dry = br_mod["configure_backup_worm_and_replication"](worm_days=30, remote_s3_uri="s3://offsite.edu/backups", dry_run=True)
     assert worm_dry["worm_mode"] == "COMPLIANCE" and worm_dry["worm_days"] == 30
 
-    (tmp_path / "data" / "exports").mkdir(parents=True)
-    db_file = tmp_path / "data" / "university_lakehouse_bi.duckdb"
+    (tmp_path / "data" / "bi").mkdir(parents=True)
+    db_file = tmp_path / "data" / "bi" / "university_lakehouse_bi.duckdb"
     con = duckdb.connect(str(db_file))
     con.execute("CREATE TABLE census_snap AS SELECT 'v1' AS version, TRUE AS is_frozen")
     con.close()
 
     hb = br_mod["record_backup_heartbeat"](repo_root=tmp_path, status="ok", archive_name="test.tar.zst.age", alert_mode="shadow")
     assert hb["alert_mode"] == "shadow" and hb["notified"] is False
-    assert (tmp_path / "data/exports/backup_heartbeats/latest.json").is_file()
+    assert (tmp_path / "data/audit/backup_heartbeats/latest.json").is_file()
 
     pitr_dry = br_mod["run_hot_pitr_snapshot"](repo_root=tmp_path, dry_run=True)
     assert pitr_dry["passed"] is True and "pg_switch_wal" in pitr_dry["steps"]

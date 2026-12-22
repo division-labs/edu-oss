@@ -468,9 +468,9 @@ def test_purge_synthetic_data_wipes_artifacts_and_stamps_campus_marker(tmp_path:
     purge_fn = init_mod["purge_synthetic_data"]
 
     data_dir = tmp_path / "data"
-    data_dir.mkdir()
+    (data_dir / "bi").mkdir(parents=True)
     (data_dir / "university_lakehouse.duckdb").write_text("synth", encoding="utf-8")
-    (data_dir / "university_lakehouse_bi.duckdb").write_text("synth_bi", encoding="utf-8")
+    (data_dir / "bi" / "university_lakehouse_bi.duckdb").write_text("synth_bi", encoding="utf-8")
     (data_dir / ".synthetic_initialized").write_text("{}", encoding="utf-8")
     (data_dir / "keep_notes.txt").write_text("keep", encoding="utf-8")
 
@@ -501,7 +501,7 @@ def test_purge_synthetic_data_wipes_artifacts_and_stamps_campus_marker(tmp_path:
         "university_lakehouse_bi.duckdb",
     }
     assert not (data_dir / "university_lakehouse.duckdb").exists()
-    assert not (data_dir / "university_lakehouse_bi.duckdb").exists()
+    assert not (data_dir / "bi" / "university_lakehouse_bi.duckdb").exists()
     assert not (data_dir / ".synthetic_initialized").exists()
     assert (data_dir / "keep_notes.txt").exists()
     assert (data_dir / ".campus_initialized").exists()

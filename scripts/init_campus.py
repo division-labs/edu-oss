@@ -421,12 +421,15 @@ def purge_synthetic_data(
     mailpit_status = mailpit_fn(merged_env, dry_run)
 
     removed_files: list[str] = []
-    for pattern in ("university_lakehouse*.duckdb*", ".synthetic_initialized"):
-        for fpath in sorted(data_dir.glob(pattern)):
-            if fpath.is_file():
-                removed_files.append(fpath.name)
-                if not dry_run:
-                    fpath.unlink()
+    for search_dir in (data_dir, data_dir / "bi"):
+        if not search_dir.is_dir():
+            continue
+        for pattern in ("university_lakehouse*.duckdb*", ".synthetic_initialized"):
+            for fpath in sorted(search_dir.glob(pattern)):
+                if fpath.is_file():
+                    removed_files.append(fpath.name)
+                    if not dry_run:
+                        fpath.unlink()
 
     campus_marker = data_dir / ".campus_initialized"
     if not dry_run:

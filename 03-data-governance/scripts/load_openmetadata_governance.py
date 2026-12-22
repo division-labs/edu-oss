@@ -71,7 +71,7 @@ SUPERSET_DASHBOARD_PUBLIC_URL = (
 )
 COLUMN_CATALOG_PATH = REPO_ROOT / "03-data-governance" / "glossary" / "column_governance_catalog.yaml"
 DUCKDB_PATH = REPO_ROOT / "data" / "university_lakehouse.duckdb"
-BI_DUCKDB_PATH = REPO_ROOT / "data" / "university_lakehouse_bi.duckdb"
+BI_DUCKDB_PATH = REPO_ROOT / "data" / "bi" / "university_lakehouse_bi.duckdb"
 
 
 def load_column_catalog() -> dict[str, dict[str, object]]:

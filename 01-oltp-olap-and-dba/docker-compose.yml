@@ -104,7 +104,7 @@ services:
       TABULARIS_ALLOW_HIGH_RISK: "true"
       TABULARIS_DISABLE_PLUGIN_AUTO_INSTALL: "true"
     volumes:
-      - ../data/university_lakehouse_bi.duckdb:/ro-data/university_lakehouse_bi.duckdb:ro
+      - ../data/bi:/ro-data:ro
       - tabularis_data:/data
     healthcheck:
       test: ["CMD", "/usr/local/bin/docker-entrypoint.sh", "healthcheck"]

@@ -188,7 +188,7 @@ def cmd_reset(repo_root: Path = REPO_ROOT) -> int:
                 fp.unlink(missing_ok=True)
         for rel in (".synthetic_initialized",):
             (data_dir / rel).unlink(missing_ok=True)
-        for rel_dir in ("exports", ".dlt-staging", ".tmp"):
+        for rel_dir in ("bi", "audit", "exports", ".dlt-staging", ".tmp"):
             shutil.rmtree(data_dir / rel_dir, ignore_errors=True)
     for rel in ("logs", ".dagster"):
         shutil.rmtree(repo_root / rel, ignore_errors=True)

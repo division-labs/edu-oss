@@ -20,8 +20,8 @@ load_dotenv()
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUT_DIR = REPO_ROOT / "data" / "exports"
-BI_DUCKDB_PATH = REPO_ROOT / "data" / "university_lakehouse_bi.duckdb"
-AUDIT_PATH = REPO_ROOT / "data" / "exports" / "ai_query_audit.jsonl"
+BI_DUCKDB_PATH = REPO_ROOT / "data" / "bi" / "university_lakehouse_bi.duckdb"
+AUDIT_PATH = REPO_ROOT / "data" / "audit" / "ai_query_audit.jsonl"
 EDUAI_WEB_PATH = REPO_ROOT / "04-bi-and-analytics" / "ai_assistant" / "web_app.py"
 EDUAI_ENGINE_PATH = REPO_ROOT / "04-bi-and-analytics" / "ai_assistant" / "eduai_engine.py"
 

@@ -589,6 +589,10 @@ def test_demo_reset_cleans_stale_dlt_staging_and_duckdb(tmp_path: Path) -> None:
     (d_dir / ".dlt-staging" / "pipelines").mkdir(parents=True)
     (d_dir / ".dlt-staging" / "pipelines" / "stale.json").write_text("{}", encoding="utf-8")
     (d_dir / ".tmp").mkdir(parents=True)
+    (d_dir / "bi").mkdir(parents=True)
+    (d_dir / "bi" / "university_lakehouse_bi.duckdb").write_text("stale_bi", encoding="utf-8")
+    (d_dir / "audit").mkdir(parents=True)
+    (d_dir / "audit" / "ai_query_audit.jsonl").write_text("{}", encoding="utf-8")
     (d_dir / "university_lakehouse.duckdb").write_text("stale", encoding="utf-8")
     (d_dir / ".synthetic_initialized").write_text("stale", encoding="utf-8")
     (d_dir / "cookbook").mkdir(parents=True)
@@ -596,6 +600,32 @@ def test_demo_reset_cleans_stale_dlt_staging_and_duckdb(tmp_path: Path) -> None:
     demo_mod["_clean_demo_data_artifacts"](tmp_path)
     assert not (d_dir / ".dlt-staging").exists()
     assert not (d_dir / ".tmp").exists()
+    assert not (d_dir / "bi").exists()
+    assert not (d_dir / "audit").exists()
     assert not (d_dir / "university_lakehouse.duckdb").exists()
     assert not (d_dir / ".synthetic_initialized").exists()
     assert (d_dir / "cookbook" / "keep.md").is_file()
+
+
+def test_tabularis_capabilities_guard_and_demo_tls_probe_uses_base_url() -> None:
+    """Verify TabularisCapabilities rejects analyst OLTP write and demo_up probes base_url over strict TLS."""
+    from scripts.console_provisioners import TabularisCapabilities, build_tabularis_connection_specs
+
+    adm = build_tabularis_connection_specs("admin", pg_db="sis_oltp", pg_pw="pw")
+    ana = build_tabularis_connection_specs("analyst", pg_db="sis_oltp")
+    assert len(adm) == 3 and adm[0]["params"]["host"] == "sis-postgres"
+    assert len(ana) == 2 and all(s["params"].get("host") != "sis-postgres" for s in ana)
+    assert ana[0]["params"]["read_only"] is True
+    assert ana[1]["params"]["read_only"] is False
+
+    with pytest.raises(ValueError, match="never enable direct OLTP write"):
+        build_tabularis_connection_specs(
+            "analyst",
+            pg_db="sis_oltp",
+            capabilities=TabularisCapabilities(allow_oltp_write=True),
+        )
+
+    demo_src = (REPO_ROOT / "scripts" / "demo_stack.py").read_text(encoding="utf-8")
+    assert 'f"{base_url}/caddy-healthz"' in demo_src
+    assert 'f"{base_url}/dex/.well-known/openid-configuration"' in demo_src
+    assert "https://127.0.0.1/caddy-healthz" not in demo_src
