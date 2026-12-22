@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import shutil
 import sys
 import time
 from pathlib import Path
@@ -57,7 +56,7 @@ SUPERSET_PASSWORD = os.getenv("SUPERSET_PASSWORD", "admin")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SRC_DUCKDB = REPO_ROOT / "data" / "university_lakehouse.duckdb"
-BI_DUCKDB = REPO_ROOT / "data" / "university_lakehouse_bi.duckdb"
+BI_DUCKDB = REPO_ROOT / "data" / "bi" / "university_lakehouse_bi.duckdb"
 DBT_ANALYTICS_DIR = REPO_ROOT / "02-elt-and-orchestration" / "university_analytics"
 DBT_MANIFEST = DBT_ANALYTICS_DIR / "target" / "manifest.json"
 DASHBOARD_SPEC_PATH = Path(__file__).resolve().parent / "institutional_analytics_dashboard.json"
@@ -170,6 +169,7 @@ def build_bi_duckdb_snapshot(
 
     eligible = get_bi_eligible_models(manifest_path=manifest_path)
     # Build snapshot in `.tmp` first so failed exports never corrupt live BI DB.
+    bi_duckdb.parent.mkdir(parents=True, exist_ok=True)
     tmp_duckdb = bi_duckdb.with_name(f"{bi_duckdb.name}.tmp")
     if tmp_duckdb.exists():
         tmp_duckdb.unlink()
@@ -206,13 +206,8 @@ def build_bi_duckdb_snapshot(
         # Close coordinator connection before swapping `.tmp` file onto `bi_duckdb`.
         conn.close()
 
-    # Overwrite in place when the file already exists so single-file Docker bind mounts keep their inode.
-    if bi_duckdb.is_file():
-        shutil.copyfile(tmp_duckdb, bi_duckdb)
-        tmp_duckdb.unlink(missing_ok=True)
-    # Use atomic `os.replace` on initial creation when no bind-mount inode exists yet.
-    else:
-        os.replace(tmp_duckdb, bi_duckdb)
+    # Atomically swap `.tmp` onto `bi_duckdb` so directory-mounted readers never see partial writes.
+    os.replace(tmp_duckdb, bi_duckdb)
     return exported
 
 
@@ -610,7 +605,7 @@ def main() -> None:
     # Register or look up the read-only `eduoss_duckdb_bi` DuckDB SQLAlchemy connection.
     db_id = client.ensure_database(
         "eduoss_duckdb_bi",
-        "duckdb:////app/data/university_lakehouse_bi.duckdb",
+        "duckdb:////app/data/bi/university_lakehouse_bi.duckdb",
     )
 
     # Register every Certified Gold & Semantic BI dataset under `eduoss_duckdb_bi`.

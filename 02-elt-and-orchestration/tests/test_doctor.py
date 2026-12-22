@@ -29,8 +29,8 @@ def _make_clean_bi_duckdb(path: Path) -> None:
 
 def test_doctor_passes_cleanly_and_makes_zero_mutations(tmp_path: Path) -> None:
     (tmp_path / ".env").write_text("EDUOSS_ENV=dev\nSOURCE_MODE=synthetic\n", encoding="utf-8")
-    (tmp_path / "data").mkdir()
-    bi_db = tmp_path / "data" / "university_lakehouse_bi.duckdb"
+    (tmp_path / "data" / "bi").mkdir(parents=True)
+    bi_db = tmp_path / "data" / "bi" / "university_lakehouse_bi.duckdb"
     _make_clean_bi_duckdb(bi_db)
 
     deploy_dir = tmp_path / "deploy"
@@ -59,9 +59,9 @@ def test_doctor_passes_cleanly_and_makes_zero_mutations(tmp_path: Path) -> None:
     assert any(c["name"] == "eduai_audit_chain" and c["status"] == "PASS" for c in report["checks"])
 
     # Verify eduai_audit_chain detects tampered audit log even when Postgres is healthy
-    exports_dir = tmp_path / "data" / "exports"
-    exports_dir.mkdir(parents=True, exist_ok=True)
-    (exports_dir / "ai_query_audit.jsonl").write_text(
+    audit_dir = tmp_path / "data" / "audit"
+    audit_dir.mkdir(parents=True, exist_ok=True)
+    (audit_dir / "ai_query_audit.jsonl").write_text(
         json.dumps({"role": "provost_user", "prev_sha256": "GENESIS", "entry_sha256": "tampered"}) + "\n",
         encoding="utf-8",
     )
@@ -79,9 +79,9 @@ def test_doctor_passes_cleanly_and_makes_zero_mutations(tmp_path: Path) -> None:
 def test_doctor_fails_on_bi_leak_bypassrls_and_synthetic_campus_mix(tmp_path: Path) -> None:
     (tmp_path / ".env").write_text("EDUOSS_ENV=production\nSOURCE_MODE=campus\nSOURCE_ERP=banner\n", encoding="utf-8")
     data_dir = tmp_path / "data"
-    data_dir.mkdir()
+    (data_dir / "bi").mkdir(parents=True)
     (data_dir / ".synthetic_initialized").write_text("{}", encoding="utf-8")
-    bi_db = data_dir / "university_lakehouse_bi.duckdb"
+    bi_db = data_dir / "bi" / "university_lakehouse_bi.duckdb"
     con = duckdb.connect(str(bi_db))
     con.execute("CREATE SCHEMA main_gold")
     con.execute("CREATE TABLE main_gold.mart_acts_cohort_extract AS SELECT 1 AS ssn")
@@ -128,8 +128,8 @@ def test_doctor_cli_json_against_live_workspace() -> None:
 def test_doctor_fails_when_bootstrap_superset_allowlist_cannot_load(tmp_path: Path) -> None:
     """Verify #220 doctor never reports PASS on bi_duckdb_isolation when bootstrap_superset.py breaks."""
     (tmp_path / ".env").write_text("EDUOSS_ENV=production\nSOURCE_MODE=campus\nSOURCE_ERP=banner\n", encoding="utf-8")
-    (tmp_path / "data").mkdir()
-    _make_clean_bi_duckdb(tmp_path / "data" / "university_lakehouse_bi.duckdb")
+    (tmp_path / "data" / "bi").mkdir(parents=True)
+    _make_clean_bi_duckdb(tmp_path / "data" / "bi" / "university_lakehouse_bi.duckdb")
     bs_dir = tmp_path / "04-bi-and-analytics" / "superset"
     bs_dir.mkdir(parents=True)
     (bs_dir / "bootstrap_superset.py").write_text("def broken(:\n", encoding="utf-8")

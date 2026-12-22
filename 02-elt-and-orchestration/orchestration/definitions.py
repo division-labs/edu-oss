@@ -247,7 +247,7 @@ def bi_duckdb_snapshot(context: AssetExecutionContext) -> str:
     # runpy avoids import-path coupling when Dagster runs from 02-elt-and-orchestration/.
     mod = runpy.run_path(str(script))
     mod["build_bi_duckdb_snapshot"]()
-    context.log.info("Refreshed data/university_lakehouse_bi.duckdb for Superset.")
+    context.log.info("Refreshed data/bi/university_lakehouse_bi.duckdb for Superset.")
 
     # Probe Superset health and pre-warm chart data endpoints into Redis cache.
     superset_url = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")

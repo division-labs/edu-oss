@@ -31,7 +31,7 @@ from structured_log import append_compact_trace, get_logger, log_event
 
 LOGGER = get_logger("eduoss.eduai.engine")
 EDUAI_TRACE_PATH = Path(
-    os.getenv("EDUOSS_EDUAI_TRACE_PATH", str(REPO_ROOT / "data" / "exports" / "eduai_traces.jsonl"))
+    os.getenv("EDUOSS_EDUAI_TRACE_PATH", str(REPO_ROOT / "data" / "audit" / "eduai_traces.jsonl"))
 )
 
 
@@ -59,7 +59,7 @@ def _emit_eduai_trace(stage: str, *, level: int = logging.INFO, **fields: object
 OLLAMA_URL = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "gemma4:26b")
 DECIDER_URL = (os.getenv("EDUOSS_EDUAI_DECIDER_HOST") or OLLAMA_URL).rstrip("/")
-BI_DUCKDB_PATH = REPO_ROOT / "data" / "university_lakehouse_bi.duckdb"
+BI_DUCKDB_PATH = REPO_ROOT / "data" / "bi" / "university_lakehouse_bi.duckdb"
 FALLBACK_DUCKDB_PATH = REPO_ROOT / "data" / "university_lakehouse.duckdb"
 GLOSSARY_PATH = REPO_ROOT / "03-data-governance" / "glossary" / "higher_ed_business_glossary.yaml"
 DBT_ANALYTICS_DIR = REPO_ROOT / "02-elt-and-orchestration" / "university_analytics"

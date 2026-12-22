@@ -591,15 +591,18 @@ def purge_synthetic_data(
     frappe_status = frappe_fn(merged_env, dry_run)
     mailpit_status = mailpit_fn(merged_env, dry_run)
 
-    # Remove DuckDB warehouse/BI files and `.synthetic_initialized` marker under `data/`.
+    # Remove DuckDB warehouse/BI files and `.synthetic_initialized` marker under `data/` and `data/bi/`.
     removed_files: list[str] = []
-    for pattern in ("university_lakehouse*.duckdb*", ".synthetic_initialized"):
-        for fpath in sorted(data_dir.glob(pattern)):
-            # Record filename and unlink unless running in dry-run mode.
-            if fpath.is_file():
-                removed_files.append(fpath.name)
-                if not dry_run:
-                    fpath.unlink()
+    for search_dir in (data_dir, data_dir / "bi"):
+        if not search_dir.is_dir():
+            continue
+        for pattern in ("university_lakehouse*.duckdb*", ".synthetic_initialized"):
+            for fpath in sorted(search_dir.glob(pattern)):
+                # Record filename and unlink unless running in dry-run mode.
+                if fpath.is_file():
+                    removed_files.append(fpath.name)
+                    if not dry_run:
+                        fpath.unlink()
 
     # Stamp `.campus_initialized` marker to guard against future synthetic re-runs.
     campus_marker = data_dir / ".campus_initialized"

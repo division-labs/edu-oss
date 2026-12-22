@@ -401,8 +401,8 @@ def record_backup_heartbeat(
     Returns:
         Heartbeat payload enriched with ``notified`` and ``alert_mode``.
     """
-    # Persist latest backup heartbeat timestamp and archive name to `data/exports/`.
-    hb_dir = repo_root / "data" / "exports" / "backup_heartbeats"
+    # Persist latest backup heartbeat timestamp and archive name under `data/audit/`.
+    hb_dir = repo_root / "data" / "audit" / "backup_heartbeats"
     hb_dir.mkdir(parents=True, exist_ok=True)
     # Build UTC timestamped heartbeat JSON payload.
     hb_payload: dict[str, str] = {
@@ -521,9 +521,16 @@ def run_hot_pitr_snapshot(
 
     # Copy all DuckDB warehouse/BI files into the timestamped PITR folder.
     copied_dbs: list[str] = []
-    for db in sorted((repo_root / "data").glob("*.duckdb")):
-        shutil.copy2(db, dest / db.name)
-        copied_dbs.append(db.name)
+    data_dir = repo_root / "data"
+    for search_dir in (data_dir, data_dir / "bi"):
+        if not search_dir.is_dir():
+            continue
+        for db in sorted(search_dir.glob("*.duckdb")):
+            rel = db.relative_to(data_dir).as_posix()
+            dst = dest / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(db, dst)
+            copied_dbs.append(rel)
 
     # Require BOTH Postgres WAL LSN and MariaDB dump to succeed for PITR `passed`.
     passed = pg_ok and maria_ok
@@ -613,11 +620,18 @@ def capture_upgrade_checkpoint(
     # Snapshot all DuckDB files and write `checkpoint.json` to disk.
     ckpt_dir.mkdir(parents=True, exist_ok=True)
     snaps: list[str] = []
-    # Copy each `.duckdb` warehouse/BI file into the timestamped checkpoint directory.
-    for db in sorted((repo_root / "data").glob("*.duckdb")):
-        shutil.copy2(db, ckpt_dir / db.name)
-        snaps.append(db.name)
-    # Persist checkpoint metadata JSON with snapped DuckDB filenames.
+    # Copy each `.duckdb` warehouse/BI file under `data/` and `data/bi/` into checkpoint directory.
+    data_dir = repo_root / "data"
+    for search_dir in (data_dir, data_dir / "bi"):
+        if not search_dir.is_dir():
+            continue
+        for db in sorted(search_dir.glob("*.duckdb")):
+            rel = db.relative_to(data_dir).as_posix()
+            dst = ckpt_dir / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(db, dst)
+            snaps.append(rel)
+    # Persist checkpoint metadata JSON with snapped relative DuckDB paths.
     ckpt_payload["duckdb_snapshots"] = snaps
     (ckpt_dir / "checkpoint.json").write_text(json.dumps(ckpt_payload, indent=2) + "\n", encoding="utf-8")
     return {"dry_run": False, "checkpoint_dir": str(ckpt_dir), **ckpt_payload}
@@ -667,12 +681,15 @@ def rollback_to_checkpoint(
     restored_dbs: list[str] = []
     # Restore DuckDB files from checkpoint directory and append JSONL rollback audit entry.
     if not dry_run:
-        # Copy each saved DuckDB snapshot back into `data/`.
+        # Copy each saved DuckDB snapshot back under `data/` with path-traversal containment.
+        data_root = (repo_root / "data").resolve()
         for snap_name in meta.get("duckdb_snapshots", []):
-            src_db = ckpt_dir / str(snap_name)
-            # Overwrite live DuckDB file only when snapshot file exists in checkpoint dir.
-            if src_db.is_file():
-                shutil.copy2(src_db, repo_root / "data" / str(snap_name))
+            src_db = (ckpt_dir / str(snap_name)).resolve()
+            dst_db = (data_root / str(snap_name)).resolve()
+            # Overwrite live DuckDB file only when snapshot resolves cleanly inside both roots.
+            if src_db.is_relative_to(ckpt_dir.resolve()) and dst_db.is_relative_to(data_root) and src_db.is_file():
+                dst_db.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src_db, dst_db)
                 restored_dbs.append(str(snap_name))
 
         # Append immutable rollback audit event under `data/exports/rollback_audit.jsonl`.
@@ -717,7 +734,7 @@ def check_safe_upgrade_window(repo_root: Path = REPO_ROOT) -> dict[str, object]:
         Dictionary reporting ``checked``, ``is_break_window``, ``active_statutory_filings``, and ``advisory``.
     """
     # Return early when no BI DuckDB snapshot exists on disk yet.
-    bi_db = repo_root / "data" / "university_lakehouse_bi.duckdb"
+    bi_db = repo_root / "data" / "bi" / "university_lakehouse_bi.duckdb"
     if not bi_db.is_file():
         return {"checked": False, "is_break_window": None, "active_statutory_filings": [], "advisory": "No BI snapshot on disk."}
     import duckdb

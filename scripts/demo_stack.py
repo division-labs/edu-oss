@@ -534,7 +534,7 @@ def _seed_demo_if_needed(
         person_count, lakehouse_complete = _provision_minio_and_check_state()
 
     # Trigger fresh synthetic seed + dbt build whenever Postgres or lakehouse tables are incomplete.
-    bi_db = repo_root / "data" / "university_lakehouse_bi.duckdb"
+    bi_db = repo_root / "data" / "bi" / "university_lakehouse_bi.duckdb"
     fresh_seed = person_count == 0 or not lakehouse_complete
 
     def _run_seed_or_snapshot() -> None:
@@ -1714,6 +1714,8 @@ def demo_up(
     )
     # Scale dbt threads to 4 on >=10 GiB Docker VMs or 2 on smaller laptops.
     env.setdefault("EDUOSS_DBT_THREADS", "4" if (mem_gib is None or mem_gib >= 10.0) else "2")
+    (repo_root / "data" / "bi").mkdir(parents=True, exist_ok=True)
+    (repo_root / "data" / "audit").mkdir(parents=True, exist_ok=True)
     (repo_root / "data" / "exports" / "ml").mkdir(parents=True, exist_ok=True)
     (repo_root / "workspace" / "sql").mkdir(parents=True, exist_ok=True)
 
@@ -1785,9 +1787,9 @@ def demo_up(
                     with warnings.catch_warnings():
                         if probe_verify is False:
                             warnings.simplefilter("ignore")
-                        # Probe Caddy healthcheck and Dex OIDC discovery endpoint over HTTPS.
-                        hz = requests.get("https://127.0.0.1/caddy-healthz", verify=probe_verify, timeout=5)
-                        disc = requests.get("https://127.0.0.1/dex/.well-known/openid-configuration", verify=probe_verify, timeout=5)
+                        # Probe Caddy healthcheck and Dex OIDC discovery over configured `base_url` (SAN-safe).
+                        hz = requests.get(f"{base_url}/caddy-healthz", verify=probe_verify, timeout=5)
+                        disc = requests.get(f"{base_url}/dex/.well-known/openid-configuration", verify=probe_verify, timeout=5)
                     # Break immediately once both Caddy TLS healthz and Dex discovery return 200.
                     if hz.status_code == 200 and disc.status_code == 200:
                         break
@@ -1796,7 +1798,7 @@ def demo_up(
                 # Pause briefly between HTTPS/OIDC readiness polls.
                 time.sleep(2)
             else:
-                raise RuntimeError("Timed out waiting for https://127.0.0.1/caddy-healthz and /dex OIDC discovery.")
+                raise RuntimeError(f"Timed out waiting for {base_url}/caddy-healthz and /dex OIDC discovery.")
 
     # Print live Portal URL, optional macOS CA trust tip, and demo persona credentials.
     portal_url = f"{base_url}/"
@@ -1889,7 +1891,8 @@ def _clean_demo_data_artifacts(repo_root: Path) -> None:
     # Remove synthetic marker and exported report bundles while keeping `data/cookbook`.
     for rel in (".synthetic_initialized",):
         (data_dir / rel).unlink(missing_ok=True)
-    shutil.rmtree(data_dir / "exports", ignore_errors=True)
+    for rel_dir in ("bi", "audit", "exports"):
+        shutil.rmtree(data_dir / rel_dir, ignore_errors=True)
 
 
 def demo_down(repo_root: Path = REPO_ROOT, remove_volumes: bool = False, rotate_ca: bool = False) -> None:

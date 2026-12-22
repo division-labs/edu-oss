@@ -15,6 +15,7 @@ from pathlib import Path
 import requests
 from dotenv import dotenv_values
 
+from scripts.console_provisioners import TabularisCapabilities, build_tabularis_connection_specs
 from scripts.eduoss_cli import venv_executable
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -97,7 +98,7 @@ def check_initialized(mode: str, repo_root: Path = REPO_ROOT) -> None:
 
     # Also require L1/L2 BI DuckDB snapshot when resuming the full analytics stack.
     if mode == "full":
-        bi_db = repo_root / "data" / "university_lakehouse_bi.duckdb"
+        bi_db = repo_root / "data" / "bi" / "university_lakehouse_bi.duckdb"
         if not bi_db.exists():
             raise RuntimeError(f"BI DuckDB snapshot not initialized ({bi_db}). Run 'make quickstart-full' first.")
 
@@ -519,47 +520,13 @@ def ensure_tabularis_provisioned(
     pg_admin_user = env_map.get("SIS_POSTGRES_USER", "sis_admin")
     pg_admin_pw = env_map.get("SIS_POSTGRES_PASSWORD", "change_me_local_oltp")
 
-    # Declare DBA direct Postgres, RLS-enforced PgBouncer, and Gold/Semantic DuckDB profiles.
-    specs = (
-        # Seed RLS-scoped IR analyst profile routed through PgBouncer.
-        {
-            "name": "EduOSS OLTP — DBA Admin (Postgres Direct)",
-            "params": {
-                "driver": "postgresql",
-                # Connect directly to Postgres container on internal Compose network.
-                "host": "sis-postgres",
-                "port": 5432,
-                "database": pg_db,
-                # Authenticate as privileged `sis_admin` for DBA schema inspection.
-                "username": pg_admin_user,
-                "password": pg_admin_pw,
-                "read_only": False,
-            },
-        },
-        # Seed Gold/Semantic DuckDB connection pointing to synced BI snapshot.
-        {
-            "name": "EduOSS OLTP — IR Analyst (PgBouncer)",
-            "params": {
-                "driver": "postgresql",
-                # Route IR analyst queries through PgBouncer pooler with RLS enforcement.
-                "host": "sis-pgbouncer",
-                "port": 5432,
-                "database": pg_db,
-                # Use non-superuser `ir_analyst_user` in read-only mode.
-                "username": "ir_analyst_user",
-                "password": "test_analyst_pw",
-                "read_only": True,
-            },
-        },
-        {
-            "name": "EduOSS Gold/Semantic BI (DuckDB)",
-            "params": {
-                # Connect directly to synced L1/L2 BI DuckDB file inside Tabularis volume.
-                "driver": "duckdb",
-                "database": "/data/db/university_lakehouse_bi.duckdb",
-                "read_only": False,
-            },
-        },
+    # Build shared Admin Tabularis connection specs via declarative capability helper.
+    specs = build_tabularis_connection_specs(
+        "admin",
+        pg_db=pg_db,
+        pg_user=pg_admin_user,
+        pg_pw=pg_admin_pw,
+        capabilities=TabularisCapabilities(allow_oltp_write=True, allow_bi_parquet_export=True),
     )
 
     # Authenticate against Tabularis Web RPC API, obtain CSRF token, and upsert specs.

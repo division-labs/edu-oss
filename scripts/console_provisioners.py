@@ -6,8 +6,9 @@ import argparse
 import base64
 import os
 import sys
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 MINIO_REQUIRED_BUCKETS: tuple[str, ...] = (
@@ -338,6 +339,74 @@ def sync_tabularis_instance(
             )
 
 
+@dataclass(frozen=True)
+class TabularisCapabilities:
+    """Declarative capability policy for provisioned Tabularis connections."""
+
+    allow_oltp_write: bool = False
+    allow_oltp_sandbox_create: bool = False
+    allow_bi_parquet_export: bool = True
+
+
+def build_tabularis_connection_specs(
+    role: Literal["admin", "analyst"],
+    *,
+    pg_db: str,
+    pg_user: str = "sis_admin",
+    pg_pw: str = "",
+    analyst_user: str = "ir_analyst_user",
+    analyst_pw: str = "test_analyst_pw",
+    capabilities: TabularisCapabilities | None = None,
+) -> list[dict[str, Any]]:
+    """Build declarative Tabularis connection specs for Admin or IR-Analyst instances."""
+    caps = capabilities or TabularisCapabilities(allow_oltp_write=(role == "admin"))
+    if role == "analyst" and caps.allow_oltp_write:
+        raise ValueError("Analyst Tabularis specs must never enable direct OLTP write privileges.")
+
+    pg_analyst_spec: dict[str, Any] = {
+        "name": "EduOSS OLTP — IR Analyst (PgBouncer)",
+        "params": {
+            "driver": "postgresql",
+            "host": "sis-pgbouncer",
+            "port": 5432,
+            "database": pg_db,
+            "username": analyst_user,
+            "password": analyst_pw,
+            "read_only": not caps.allow_oltp_sandbox_create,
+        },
+    }
+    duckdb_bi_spec: dict[str, Any] = {
+        "name": "EduOSS Gold/Semantic BI (DuckDB)",
+        "params": {
+            "driver": "duckdb",
+            "database": "/data/db/university_lakehouse_bi.duckdb",
+            # tabularis-duckdb-plugin v0.4.0 rejects protected read_only queries (409);
+            # /ro-data/university_lakehouse_bi.duckdb is mounted :ro and mirrored ephemerally.
+            "read_only": False,
+        },
+    }
+    specs: list[dict[str, Any]] = []
+    if role == "admin" and caps.allow_oltp_write:
+        specs.append(
+            {
+                "name": "EduOSS OLTP — DBA Admin (Postgres Direct)",
+                "params": {
+                    "driver": "postgresql",
+                    "host": "sis-postgres",
+                    "port": 5432,
+                    "database": pg_db,
+                    "username": pg_user,
+                    "password": pg_pw,
+                    "read_only": False,
+                },
+            }
+        )
+    specs.append(pg_analyst_spec)
+    if caps.allow_bi_parquet_export or role == "admin":
+        specs.append(duckdb_bi_spec)
+    return specs
+
+
 def provision_tabularis_from_env() -> None:
     """Provision both Admin and IR-Analyst Tabularis instances from environment variables."""
     # Read OLTP Postgres credentials and Tabularis proxy secret from env / `_FILE`.
@@ -348,63 +417,19 @@ def provision_tabularis_from_env() -> None:
     base_url = os.getenv("TABULARIS_PUBLIC_URL", "https://localhost")
     proxy_secret = _resolve_secret("TABULARIS_WEB_PROXY_SECRET", "change_me_tabularis_proxy_secret_32chars")
 
-    # Admin Tabularis gets direct Postgres DBA access, PgBouncer analyst, and BI DuckDB.
-    adm_specs: list[dict[str, Any]] = [
-        {
-            "name": "EduOSS OLTP — DBA Admin (Postgres Direct)",
-            "params": {
-                "driver": "postgresql",
-                # Direct connection to `sis-postgres:5432` for DBA schema operations.
-                "host": "sis-postgres",
-                "port": 5432,
-                "database": pg_db,
-                # Authenticate with `sis_admin` DBA role (read/write).
-                "username": pg_user,
-                "password": pg_pw,
-                "read_only": False,
-            },
-        },
-        {
-            # PgBouncer-pooled read-only IR Analyst connection.
-            "name": "EduOSS OLTP — IR Analyst (PgBouncer)",
-            "params": {
-                "driver": "postgresql",
-                "host": "sis-pgbouncer",
-                # Connect through PgBouncer transaction pool using `ir_analyst_user`.
-                "port": 5432,
-                "database": pg_db,
-                "username": "ir_analyst_user",
-                # Force read-only mode in Tabularis UI for analyst role.
-                "password": "test_analyst_pw",
-                "read_only": True,
-            },
-        },
-        {
-            # BI-isolated DuckDB snapshot mounted into Tabularis containers.
-            "name": "EduOSS Gold/Semantic BI (DuckDB)",
-            "params": {
-                "driver": "duckdb",
-                # Allow Admin DBA container read/write inspection on BI DuckDB mount.
-                "database": "/data/db/university_lakehouse_bi.duckdb",
-                "read_only": False,
-            },
-        },
-    ]
-    # Analyst Tabularis gets read-only PgBouncer analyst + isolated ephemeral BI DuckDB mirror.
-    analyst_specs: list[dict[str, Any]] = [
-        adm_specs[1],
-        {
-            "name": "EduOSS Gold/Semantic BI (DuckDB)",
-            # Mirror source `/ro-data/` is `:ro`; plugin requires `read_only: False` on ephemeral mirror.
-            "params": {
-                "driver": "duckdb",
-                "database": "/data/db/university_lakehouse_bi.duckdb",
-                # tabularis-duckdb-plugin v0.4.0 rejects protected read_only queries (409);
-                # /ro-data/university_lakehouse_bi.duckdb is already mounted :ro and mirrored ephemerally.
-                "read_only": False,
-            },
-        },
-    ]
+    # Build declarative Admin (full DBM) and Analyst (PgBouncer RLS + ephemeral BI DuckDB) specs.
+    adm_specs = build_tabularis_connection_specs(
+        "admin",
+        pg_db=pg_db,
+        pg_user=pg_user,
+        pg_pw=pg_pw,
+        capabilities=TabularisCapabilities(allow_oltp_write=True, allow_bi_parquet_export=True),
+    )
+    analyst_specs = build_tabularis_connection_specs(
+        "analyst",
+        pg_db=pg_db,
+        capabilities=TabularisCapabilities(allow_oltp_write=False, allow_bi_parquet_export=True),
+    )
     # Sync Admin Tabularis first, then Analyst Tabularis.
     sync_tabularis_instance(
         "http://tabularis:8080",

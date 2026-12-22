@@ -416,7 +416,7 @@ def check_data_and_ferpa(
         results.append(CheckResult("data_ferpa", "campus_synthetic_hygiene", STATUS_PASS, f"Data perimeter state: {state_lbl}"))
 
     # Audit the L1/L2 BI DuckDB snapshot for any disallowed L3/L4 or non-Gold tables.
-    bi_db = data_dir / "university_lakehouse_bi.duckdb"
+    bi_db = data_dir / "bi" / "university_lakehouse_bi.duckdb"
     if not bi_db.is_file():
         # Missing BI DuckDB is WARN in dev/demo and FAIL in sandbox/production.
         results.append(
@@ -669,7 +669,7 @@ def check_data_and_ferpa(
         )
 
     # Verify EduAI JSONL cryptographic audit hash chain when ledger exists on disk.
-    audit_log = data_dir / "exports" / "ai_query_audit.jsonl"
+    audit_log = data_dir / "audit" / "ai_query_audit.jsonl"
     if audit_log.is_file():
         try:
             import importlib.util
@@ -695,7 +695,7 @@ def check_data_and_ferpa(
                             # Flag tampering or truncation immediately as FAIL.
                             STATUS_FAIL,
                             f"EduAI audit hash chain mismatch at entry {total_entries}",
-                            "Inspect data/exports/ai_query_audit.jsonl for tampering or truncation.",
+                            "Inspect data/audit/ai_query_audit.jsonl for tampering or truncation.",
                         )
                     )
         except (OSError, RuntimeError, ValueError) as exc:
