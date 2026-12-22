@@ -291,20 +291,28 @@ def sync_tabularis_instance(
     if cookie_hdr:
         rpc["Cookie"] = cookie_hdr
 
-    # Fetch existing connections; prune stale, duplicate, or legacy `provisioned-*` entries.
+    # Fetch existing connections; prune stale, duplicate, drifted, or legacy `provisioned-*` entries.
     existing = sess.post(f"{base}/api/v1/rpc/get_connections_with_groups", headers=rpc, timeout=10)
     existing.raise_for_status()
-    allowed_names = {str(spec["name"]) for spec in specs}
+    # Index desired connection specs by name so `read_only` drift can be detected.
+    specs_by_name = {str(spec["name"]): spec for spec in specs}
     # Track already-kept connection names so duplicates are pruned cleanly.
     seen: set[str] = set()
     for conn in existing.json().get("data", {}).get("connections", []):
         if not isinstance(conn, dict):
             continue
-        # Delete unauthorized, duplicate, or legacy `provisioned-*` connection entries.
+        # Delete unauthorized, duplicate, drifted, or legacy `provisioned-*` connection entries.
         cname = str(conn.get("name") or "")
         cid = str(conn.get("id") or "")
-        # Issue RPC delete when connection is stale, duplicate, or legacy `provisioned-*`.
-        if cname not in allowed_names or cname in seen or cid.startswith("provisioned-"):
+        # Compare persisted `read_only` flag against desired spec to self-heal upgraded volumes.
+        desired = specs_by_name.get(cname)
+        raw_cur = conn.get("params")
+        cur_params: dict[str, Any] = raw_cur if isinstance(raw_cur, dict) else {}
+        raw_des = desired.get("params") if isinstance(desired, dict) else None
+        des_params: dict[str, Any] = raw_des if isinstance(raw_des, dict) else {}
+        ro_mismatch = desired is not None and bool(cur_params.get("read_only", False)) != bool(des_params.get("read_only", False))
+        # Issue RPC delete when connection is stale, duplicate, legacy `provisioned-*`, or drifted.
+        if cname not in specs_by_name or cname in seen or cid.startswith("provisioned-") or ro_mismatch:
             sess.post(f"{base}/api/v1/rpc/delete_connection", headers=rpc, json={"id": cid}, timeout=10)
         else:
             seen.add(cname)
@@ -382,16 +390,18 @@ def provision_tabularis_from_env() -> None:
             },
         },
     ]
-    # Analyst Tabularis is strictly read-only (PgBouncer analyst + read-only BI DuckDB).
+    # Analyst Tabularis gets read-only PgBouncer analyst + isolated ephemeral BI DuckDB mirror.
     analyst_specs: list[dict[str, Any]] = [
         adm_specs[1],
         {
             "name": "EduOSS Gold/Semantic BI (DuckDB)",
-            # Restrict analyst DuckDB connection to read-only BI snapshot.
+            # Mirror source `/ro-data/` is `:ro`; plugin requires `read_only: False` on ephemeral mirror.
             "params": {
                 "driver": "duckdb",
                 "database": "/data/db/university_lakehouse_bi.duckdb",
-                "read_only": True,
+                # tabularis-duckdb-plugin v0.4.0 rejects protected read_only queries (409);
+                # /ro-data/university_lakehouse_bi.duckdb is already mounted :ro and mirrored ephemerally.
+                "read_only": False,
             },
         },
     ]

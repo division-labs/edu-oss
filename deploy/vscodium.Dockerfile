@@ -37,7 +37,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -f /tmp/vscodium.tar.gz /tmp/vscodium.sha256 \
     && groupadd --gid 1000 eduoss \
     && useradd --uid 1000 --gid eduoss --create-home --shell /bin/bash eduoss \
-    && mkdir -p /home/eduoss/workspace/projects /home/eduoss/workspace/ml /home/eduoss/workspace/scratch /home/eduoss/.vscodium-server/data/User /home/eduoss/.vscodium-server/data/Machine \
+    && mkdir -p /home/eduoss/workspace/projects /home/eduoss/workspace/ml /home/eduoss/workspace/exports /home/eduoss/workspace/scratch /home/eduoss/.vscodium-server/data/User /home/eduoss/.vscodium-server/data/Machine \
     && chown -R 1000:1000 /opt/vscodium /opt/eduoss-vscodium /opt/eduoss-venv /home/eduoss
 
 COPY deploy/vscodium/patch_webview.py /tmp/patch_webview.py
@@ -54,7 +54,7 @@ COPY pyproject.toml uv.lock /tmp/eduoss-deps/
 RUN uv venv /opt/eduoss-venv --python 3.12 --seed \
     && uv export --directory /tmp/eduoss-deps --frozen --no-dev --extra phase1 --extra phase2 --extra phase5 --extra phase6 --extra ml --no-emit-project -o /tmp/requirements.txt \
     && uv pip install --python /opt/eduoss-venv/bin/python --no-cache -r /tmp/requirements.txt \
-    && uv pip install --python /opt/eduoss-venv/bin/python --no-cache ruff sqlfluff \
+    && uv pip install --python /opt/eduoss-venv/bin/python --no-cache "ruff==0.17.8" "sqlfluff==4.6.1" \
     && rm -rf /tmp/eduoss-deps /tmp/requirements.txt \
     && chown -R 1000:1000 /opt/eduoss-venv
 

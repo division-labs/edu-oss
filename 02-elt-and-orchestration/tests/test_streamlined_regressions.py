@@ -465,7 +465,18 @@ def test_console_provisioners_lakehouse_check_and_tabularis_sync(tmp_path: Path)
         def post(self, url: str, json: dict[str, object] | None = None, **_kw: object) -> _Resp:
             calls.append(("POST", url, json))
             if url.endswith("get_connections_with_groups"):
-                return _Resp({"data": {"connections": [{"id": "old-1", "name": "Stale"}, {"id": "provisioned-1", "name": "Keep"}]}})
+                return _Resp(
+                    {
+                        "data": {
+                            "connections": [
+                                {"id": "old-1", "name": "Stale"},
+                                {"id": "provisioned-1", "name": "Keep", "params": {"read_only": False}},
+                                {"id": "drift-1", "name": "DuckRO", "params": {"read_only": True}},
+                                {"id": "match-1", "name": "PgRO", "params": {"read_only": True}},
+                            ]
+                        }
+                    }
+                )
             if url.endswith("get_config"):
                 return _Resp({"data": {"theme": "", "followSystemTheme": True}})
             return _Resp({"ok": True})
@@ -473,7 +484,11 @@ def test_console_provisioners_lakehouse_check_and_tabularis_sync(tmp_path: Path)
     sync_tabularis_instance(
         "http://tabularis:8080",
         "admin@eduoss.local",
-        [{"name": "Keep", "params": {"driver": "duckdb"}}],
+        [
+            {"name": "Keep", "params": {"driver": "duckdb", "read_only": False}},
+            {"name": "DuckRO", "params": {"driver": "duckdb", "read_only": False}},
+            {"name": "PgRO", "params": {"driver": "postgresql", "read_only": True}},
+        ],
         base_url="https://localhost",
         proxy_secret="secret",
         session_factory=_FakeSession,
@@ -481,8 +496,8 @@ def test_console_provisioners_lakehouse_check_and_tabularis_sync(tmp_path: Path)
     deleted_ids = [p["id"] for m, u, p in calls if m == "POST" and u.endswith("delete_connection")]
     saved_names = [p["name"] for m, u, p in calls if m == "POST" and u.endswith("save_connection")]
     saved_cfgs = [p["config"] for m, u, p in calls if m == "POST" and u.endswith("save_config")]
-    assert set(deleted_ids) == {"old-1", "provisioned-1"}
-    assert saved_names == ["Keep"]
+    assert set(deleted_ids) == {"old-1", "provisioned-1", "drift-1"}
+    assert saved_names == ["Keep", "DuckRO"]
     assert saved_cfgs == [{"theme": "tabularis-light", "followSystemTheme": False}]
 
     import requests

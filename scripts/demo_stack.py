@@ -1714,8 +1714,8 @@ def demo_up(
     )
     # Scale dbt threads to 4 on >=10 GiB Docker VMs or 2 on smaller laptops.
     env.setdefault("EDUOSS_DBT_THREADS", "4" if (mem_gib is None or mem_gib >= 10.0) else "2")
-    (repo_root / "data" / "exports").mkdir(parents=True, exist_ok=True)
-    (repo_root / "workspace").mkdir(parents=True, exist_ok=True)
+    (repo_root / "data" / "exports" / "ml").mkdir(parents=True, exist_ok=True)
+    (repo_root / "workspace" / "sql").mkdir(parents=True, exist_ok=True)
 
     # Execute 6-step turnkey Portal launch under animated terminal progress UI.
     with StepProgress(

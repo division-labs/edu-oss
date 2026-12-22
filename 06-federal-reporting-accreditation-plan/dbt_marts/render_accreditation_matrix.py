@@ -110,8 +110,12 @@ def render_markdown(rows: list[dict[str, str]], provenance: dict[str, str]) -> s
     return "\n".join(lines)
 
 
-def main() -> None:
-    """Update ``Accreditation-Evidence-Matrix.md`` between provenance comment markers."""
+def main(out_path: Path = OUT_PATH) -> None:
+    """Update ``Accreditation-Evidence-Matrix.md`` between provenance comment markers.
+
+    Args:
+        out_path: Destination Markdown file path (defaults to ``OUT_PATH``).
+    """
     rows, provenance = build_evidence_table()
     # In strict CI mode, fail fast if any accredited model did not pass its last build.
     if os.getenv("EVIDENCE_STRICT", "false").lower() == "true":
@@ -120,7 +124,7 @@ def main() -> None:
             raise RuntimeError(f"Non-passing accreditation models in run_results.json: {bad}")
     # Render replacement provenance block and splice between HTML comment markers.
     block = render_markdown(rows, provenance)
-    existing = OUT_PATH.read_text(encoding="utf-8") if OUT_PATH.exists() else ""
+    existing = out_path.read_text(encoding="utf-8") if out_path.exists() else ""
     start_tag = "<!-- EVIDENCE_AS_CODE_START -->"
     # Locate closing sentinel marker and splice updated Markdown table in place.
     end_tag = "<!-- EVIDENCE_AS_CODE_END -->"
@@ -129,10 +133,10 @@ def main() -> None:
         before = existing.split(start_tag)[0]
         after = existing.split(end_tag, maxsplit=1)[1]
         # Reassemble prefix, updated Evidence-as-Code table, and suffix.
-        OUT_PATH.write_text(f"{before}{block}{after}", encoding="utf-8")
+        out_path.write_text(f"{before}{block}{after}", encoding="utf-8")
     else:
-        OUT_PATH.write_text(f"{existing.rstrip()}\n\n{block}\n", encoding="utf-8")
-    print(f"Rendered {len(rows)} accredited Gold models -> {OUT_PATH}")
+        out_path.write_text(f"{existing.rstrip()}\n\n{block}\n", encoding="utf-8")
+    print(f"Rendered {len(rows)} accredited Gold models -> {out_path}")
 
 
 if __name__ == "__main__":

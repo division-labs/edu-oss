@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROLE="${1:-dagster-webserver}"
-mkdir -p /app/data/exports /app/logs
+mkdir -p /app/data/exports/ml /app/logs
 if [[ "$ROLE" == "dagster-webserver" || "$ROLE" == "dagster-daemon" ]]; then
   mkdir -p "${DAGSTER_HOME:-/app/.dagster}"
   if [[ -w "${DAGSTER_HOME:-/app/.dagster}" && ! -f "${DAGSTER_HOME:-/app/.dagster}/dagster.yaml" ]]; then
