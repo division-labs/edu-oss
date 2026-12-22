@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
 from typing import TypedDict
@@ -70,7 +71,16 @@ def project_5yr_sem(
     anchors: dict[str, float],
     start_year: int = 2026,
 ) -> list[ForecastYearRow]:
-    """Generate 5-year cohort-survival and NTR projections for Baseline, Target, and Downside."""
+    """Generate 5-year retention-coupled cohort-survival and NTR projections for Baseline, Target, and Downside."""
+    for key in ("base_headcount", "base_retention_pct", "tuition_per_student", "discount_rate", "endowed_aid_usd"):
+        val = float(anchors[key])
+        if not math.isfinite(val) or val < 0.0:
+            raise ValueError(f"SEM anchor {key!r} must be finite and non-negative (got {val!r}).")
+    if anchors["base_retention_pct"] > 100.0:
+        raise ValueError(f"base_retention_pct must be <= 100.0 (got {anchors['base_retention_pct']!r}).")
+    if anchors["discount_rate"] > 1.0:
+        raise ValueError(f"discount_rate must be <= 1.0 (got {anchors['discount_rate']!r}).")
+
     scenarios = {
         "Baseline": {"hc_growth": 0.005, "ret_delta": 0.3, "grad_base": 62.0, "tuition_infl": 0.025, "disc_shift": 0.002},
         "Target": {"hc_growth": 0.022, "ret_delta": 1.1, "grad_base": 65.5, "tuition_infl": 0.030, "disc_shift": -0.003},
@@ -85,8 +95,10 @@ def project_5yr_sem(
         endow = anchors["endowed_aid_usd"]
         for offset in range(5):
             yr = start_year + offset
-            hc = hc * (1.0 + params["hc_growth"])
+            prev_ret = max(ret, 1.0)
             ret = min(95.0, max(50.0, ret + params["ret_delta"]))
+            # Couple continuing-cohort retention ratio into headcount alongside new-cohort growth.
+            hc = hc * (1.0 + params["hc_growth"]) * (ret / prev_ret)
             grad_6yr = min(90.0, params["grad_base"] + offset * (params["ret_delta"] * 0.7))
             tuition_rate = tuition_rate * (1.0 + params["tuition_infl"])
             disc_rate = min(0.55, max(0.01, disc_rate + params["disc_shift"]))

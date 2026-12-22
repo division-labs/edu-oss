@@ -35,7 +35,7 @@ import xgboost as xgb
 from numpy.typing import NDArray
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import brier_score_loss, roc_auc_score
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import GroupShuffleSplit, train_test_split
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_EXPORT_DIR = (
@@ -266,6 +266,9 @@ def _mlflow_reachable(tracking_uri: str) -> bool:
 
 
 def _upload_bytes_to_minio(bucket: str, object_name: str, payload: bytes, content_type: str) -> bool:
+    from minio.error import S3Error
+
+    logger = logging.getLogger(__name__)
     try:
         scripts_dir = REPO_ROOT / "scripts"
         if (scripts_dir / "runtime_secrets.py").is_file():
@@ -297,8 +300,80 @@ def _upload_bytes_to_minio(bucket: str, object_name: str, payload: bytes, conten
         buf = io.BytesIO(payload)
         client.put_object(bucket, object_name, buf, length=len(payload), content_type=content_type)
         return True
-    except Exception:  # noqa: BLE001
+    except (S3Error, OSError, ConnectionError, TimeoutError, ValueError, RuntimeError) as exc:
+        logger.warning("MinIO upload skipped for s3://%s/%s (%s).", bucket, object_name, exc)
         return False
+
+
+def _split_grouped_temporal_train_cal_test(
+    feature_table: pa.Table,
+    y_vec: NDArray[np.int64],
+) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]:
+    """Split rows into non-leaking train / calibration / evaluation indices by course group or later term."""
+    n_rows = y_vec.shape[0]
+    idx_all = np.arange(n_rows, dtype=np.int64)
+    colleges = feature_table.column("college_code").to_pylist()
+    subjects = feature_table.column("subject_code").to_pylist()
+    numbers = feature_table.column("course_number").to_pylist()
+    groups = np.array([f"{c}|{s}|{n}" for c, s, n in zip(colleges, subjects, numbers, strict=True)])
+    term_seqs = np.asarray(feature_table.column("term_seq_num").to_numpy(zero_copy_only=False), dtype=np.float64)
+
+    idx_train: NDArray[np.int64] | None = None
+    idx_holdout: NDArray[np.int64] | None = None
+
+    # Prefer temporal holdout on later term(s) when >= 3 distinct terms exist and both splits hold both classes.
+    unique_terms = np.unique(term_seqs)
+    if unique_terms.shape[0] >= 3:
+        cutoff_idx = max(1, int(len(unique_terms) * 0.7))
+        cutoff_term = unique_terms[cutoff_idx]
+        cand_train = idx_all[term_seqs < cutoff_term]
+        cand_hold = idx_all[term_seqs >= cutoff_term]
+        if (
+            cand_train.shape[0] >= 4
+            and cand_hold.shape[0] >= 2
+            and np.unique(y_vec[cand_train]).shape[0] >= 2
+            and np.unique(y_vec[cand_hold]).shape[0] >= 2
+        ):
+            idx_train, idx_holdout = cand_train, cand_hold
+
+    # Otherwise split by course group (`college|subject|number`) so the same course never leaks across train/val.
+    if idx_train is None or idx_holdout is None:
+        unique_groups = np.unique(groups)
+        if unique_groups.shape[0] >= 4:
+            gss = GroupShuffleSplit(n_splits=1, test_size=0.30, random_state=42)
+            tr_pos, ho_pos = next(gss.split(idx_all, y_vec, groups=groups))
+            if np.unique(y_vec[tr_pos]).shape[0] >= 2 and np.unique(y_vec[ho_pos]).shape[0] >= 2:
+                idx_train, idx_holdout = idx_all[tr_pos], idx_all[ho_pos]
+
+    if idx_train is None or idx_holdout is None:
+        stratify_arg: NDArray[np.int64] | None = (
+            y_vec if int(np.min(np.bincount(y_vec))) >= 2 else None
+        )
+        tr_split, ho_split = train_test_split(
+            idx_all,
+            test_size=0.30,
+            random_state=42,
+            stratify=stratify_arg,
+        )
+        idx_train = np.asarray(tr_split, dtype=np.int64)
+        idx_holdout = np.asarray(ho_split, dtype=np.int64)
+
+    # Split holdout into separate calibration & untouched test partitions when large enough to hold both classes.
+    if idx_holdout.shape[0] >= 8 and np.unique(y_vec[idx_holdout]).shape[0] >= 2:
+        hold_y = y_vec[idx_holdout]
+        hold_strat = hold_y if int(np.min(np.bincount(hold_y))) >= 2 else None
+        cal_rel, test_rel = train_test_split(
+            np.arange(idx_holdout.shape[0], dtype=np.int64),
+            test_size=0.50,
+            random_state=42,
+            stratify=hold_strat,
+        )
+        idx_cal = idx_holdout[np.asarray(cal_rel, dtype=np.int64)]
+        idx_test = idx_holdout[np.asarray(test_rel, dtype=np.int64)]
+        if np.unique(y_vec[idx_cal]).shape[0] >= 2 and np.unique(y_vec[idx_test]).shape[0] >= 2:
+            return idx_train, idx_cal, idx_test
+
+    return idx_train, idx_holdout, idx_holdout
 
 
 def run_gateway_dfw_pipeline(
@@ -344,38 +419,29 @@ def run_gateway_dfw_pipeline(
     }
 
     if has_two_classes:
-        stratify_arg: NDArray[np.int64] | None = (
-            y_vec if int(np.min(np.bincount(y_vec))) >= 2 else None
-        )
-        idx_all = np.arange(x_mat.shape[0])
-        idx_train, idx_val = train_test_split(
-            idx_all,
-            test_size=0.25,
-            random_state=42,
-            stratify=stratify_arg,
-        )
-        x_train, x_val = x_mat[idx_train], x_mat[idx_val]
-        y_train, y_val = y_vec[idx_train], y_vec[idx_val]
+        idx_train, idx_cal, idx_val = _split_grouped_temporal_train_cal_test(feature_table, y_vec)
+        x_train, x_cal = x_mat[idx_train], x_mat[idx_cal]
+        y_train, y_cal = y_vec[idx_train], y_vec[idx_cal]
         dtrain = xgb.QuantileDMatrix(x_train, label=y_train, feature_names=list(FEATURE_COLUMNS))
-        dval = xgb.QuantileDMatrix(x_val, label=y_val, ref=dtrain, feature_names=list(FEATURE_COLUMNS))
+        dcal = xgb.QuantileDMatrix(x_cal, label=y_cal, ref=dtrain, feature_names=list(FEATURE_COLUMNS))
         booster = xgb.train(
             xgb_params,
             dtrain,
             num_boost_round=60,
-            evals=[(dval, "val")],
+            evals=[(dcal, "cal")],
             verbose_eval=False,
         )
-        raw_val_margins = np.asarray(
-            booster.predict(xgb.DMatrix(x_val, feature_names=list(FEATURE_COLUMNS)), output_margin=True),
+        raw_cal_margins = np.asarray(
+            booster.predict(xgb.DMatrix(x_cal, feature_names=list(FEATURE_COLUMNS)), output_margin=True),
             dtype=np.float64,
         )
         raw_all_margins = np.asarray(
             booster.predict(xgb.DMatrix(x_mat, feature_names=list(FEATURE_COLUMNS)), output_margin=True),
             dtype=np.float64,
         )
-        if np.unique(y_val).shape[0] >= 2 and float(np.std(raw_val_margins)) > 1e-9:
+        if np.unique(y_cal).shape[0] >= 2 and float(np.std(raw_cal_margins)) > 1e-9:
             calibrator = LogisticRegression(random_state=42)
-            calibrator.fit(raw_val_margins.reshape(-1, 1), y_val)
+            calibrator.fit(raw_cal_margins.reshape(-1, 1), y_cal)
             calibrated_probs = np.asarray(
                 calibrator.predict_proba(raw_all_margins.reshape(-1, 1))[:, 1],
                 dtype=np.float64,

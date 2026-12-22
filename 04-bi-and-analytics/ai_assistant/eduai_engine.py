@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import logging
 import os
 import platform
 import re
@@ -19,6 +20,7 @@ from sqlglot import exp
 
 load_dotenv()
 
+LOGGER = logging.getLogger(__name__)
 REPO_ROOT = Path(__file__).resolve().parents[2]
 OLLAMA_URL = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "gemma4:26b")
@@ -220,20 +222,26 @@ def extract_role_scoped_metadata(
             r_enr = con.execute("SELECT MAX(term_code) FROM main_semantic.sem_enrollment_kpis").fetchone()
             if r_enr and r_enr[0]:
                 max_enroll_term = str(r_enr[0])
-        except duckdb.Error:
+        except duckdb.CatalogException:
             pass
+        except duckdb.Error as exc:
+            LOGGER.warning("Skipping sem_enrollment_kpis bound probe: %s", exc)
         try:
             r_ret = con.execute("SELECT MAX(cohort_term_code) FROM main_gold.mart_ipeds_retention").fetchone()
             if r_ret and r_ret[0]:
                 max_ret_cohort = str(r_ret[0])
-        except duckdb.Error:
+        except duckdb.CatalogException:
             pass
+        except duckdb.Error as exc:
+            LOGGER.warning("Skipping mart_ipeds_retention cohort probe: %s", exc)
         try:
             r_ret_term = con.execute("SELECT MAX(retention_term_code) FROM main_gold.mart_ipeds_retention").fetchone()
             if r_ret_term and r_ret_term[0]:
                 max_ret_term = str(r_ret_term[0])
-        except duckdb.Error:
+        except duckdb.CatalogException:
             pass
+        except duckdb.Error as exc:
+            LOGGER.warning("Skipping mart_ipeds_retention term probe: %s", exc)
     finally:
         if con is not None:
             con.close()
@@ -1241,8 +1249,8 @@ def generate_and_run_text_to_sql(
                         raw_sql = cand_sql
                         raw_rows = raw_rows2
                         diag_reason = ""
-                    except (requests.RequestException, ValueError, duckdb.Error):
-                        pass
+                    except (requests.RequestException, ValueError, duckdb.Error) as exc:
+                        LOGGER.warning("EduAI SQL self-correction attempt failed: %s", exc)
 
             if diag_reason and diag_reason.startswith("DuckDB execution error:"):
                 raise duckdb.Error(diag_reason)

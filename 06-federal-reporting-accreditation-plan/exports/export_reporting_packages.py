@@ -16,7 +16,24 @@ DUCKDB_PATH = REPO_ROOT / "data" / "university_lakehouse.duckdb"
 EXPORT_DIR = REPO_ROOT / "data" / "exports" / "reporting_packages"
 
 
+ALLOWED_EXPORT_TABLES: frozenset[str] = frozenset(
+    {
+        "main_gold.mart_ipeds_dcs_key_value_upload",
+        "main_gold.mart_cgs_graduate_survey",
+        "main_gold.mart_usnews_ranking_extract",
+        "main_gold.mart_nsf_sed_summary",
+        "main_gold.mart_cds_full_extract",
+        "main_gold.mart_cupahr_faculty_survey",
+        "main_gold.mart_delaware_cost_study",
+        "main_gold.mart_sam_outcomes",
+        "main_gold.mart_nsf_sed_doctoral_extract",
+    }
+)
+
+
 def _fetch_table(con: duckdb.DuckDBPyConnection, fq_table: str) -> tuple[list[str], list[tuple[Any, ...]]]:
+    if fq_table not in ALLOWED_EXPORT_TABLES:
+        raise ValueError(f"Disallowed reporting export table: {fq_table!r}")
     rel = con.execute(f"SELECT * FROM {fq_table}")
     cols = [d[0] for d in rel.description]
     return cols, rel.fetchall()

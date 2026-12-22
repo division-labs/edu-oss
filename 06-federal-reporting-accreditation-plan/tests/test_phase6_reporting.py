@@ -114,3 +114,52 @@ def test_export_all_reporting_packages_and_sed_gating(tmp_path: Path) -> None:
     )
     files_sed = {a["file"] for a in manifest_sed["artifacts"]}
     assert "nsf_sed_doctoral_roster_RESTRICTED.csv" in files_sed
+
+
+def test_phase6_delimiter_table_allowlist_and_sem_anchor_validation(tmp_path: Path) -> None:
+    """Verify #220 Phase 6 delimiter escaping/validation, SQL table allowlist, and SEM anchor checks."""
+    import duckdb
+    import pytest
+
+    nsc_mod = runpy.run_path(
+        str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "nsc" / "nsc_studenttracker_exchange.py")
+    )
+    with pytest.raises(ValueError, match="forbidden delimiter"):
+        nsc_mod["_validate_nsc_field"]("Alice\tEvil", name="legal_first_name", max_len=40)
+
+    # Verify _resolve_default_cohort_term requires UG career on 20203
+    nsc_db = tmp_path / "nsc.duckdb"
+    con = duckdb.connect(str(nsc_db))
+    con.execute("CREATE SCHEMA main_silver")
+    con.execute("CREATE TABLE main_silver.int_cohort_entry (cohort_term_code VARCHAR, career_code VARCHAR)")
+    con.execute("INSERT INTO main_silver.int_cohort_entry VALUES ('20203', 'GR'), ('20223', 'UG')")
+    con.close()
+    assert nsc_mod["_resolve_default_cohort_term"](nsc_db) == "20223"
+
+    mat_mod = runpy.run_path(
+        str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "dbt_marts" / "render_accreditation_matrix.py")
+    )
+    assert mat_mod["_escape_md_cell"]("A | B\n<script>") == "A \\| B &lt;script&gt;"
+
+    exp_mod = runpy.run_path(
+        str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "exports" / "export_reporting_packages.py")
+    )
+    con2 = duckdb.connect(":memory:")
+    with pytest.raises(ValueError, match="Disallowed reporting export table"):
+        exp_mod["_fetch_table"](con2, "raw_sis.sis_person_identity")
+    con2.close()
+
+    sem_mod = runpy.run_path(
+        str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "sem_forecast" / "sem_cohort_forecast.py")
+    )
+    with pytest.raises(ValueError, match="finite and non-negative"):
+        sem_mod["project_5yr_sem"](
+            {
+                "base_headcount": -100.0,
+                "base_retention_pct": 80.0,
+                "tuition_per_student": 12000.0,
+                "discount_rate": 0.1,
+                "endowed_aid_usd": 1000.0,
+            }
+        )
+

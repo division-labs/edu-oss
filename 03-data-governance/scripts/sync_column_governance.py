@@ -7,6 +7,7 @@ import argparse
 import csv
 import json
 import os
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -97,8 +98,7 @@ def _collect_live_openmetadata_tags(om_base: str, headers: dict[str, str]) -> di
         if after:
             params["after"] = after
         resp = requests.get(f"{om_base}/tables", headers=headers, params=params, timeout=15)
-        if not resp.ok:
-            break
+        resp.raise_for_status()
         body = resp.json()
         for tbl in body.get("data", []):
             fqn = str(tbl.get("fullyQualifiedName") or "")
@@ -312,17 +312,30 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Sync column governance classification seed from OpenMetadata/dbt.")
     parser.add_argument("--out", type=Path, default=SEED_OUT_PATH)
     parser.add_argument("--from-openmetadata", action="store_true")
+    parser.add_argument("--strict", action="store_true", help="Fail if live OpenMetadata tag collection fails")
     args = parser.parse_args(argv)
 
     overlay: dict[tuple[str, str, str], dict[str, object]] = {}
     if args.from_openmetadata:
-        om_base = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").rstrip("/") + "/api/v1"
+        from urllib.parse import urlparse
+
+        raw_om = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").strip().rstrip("/")
+        parsed = urlparse(raw_om)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme == "http" and host not in {"127.0.0.1", "localhost", "::1", "openmetadata-server"}:
+            raise ValueError(f"Refusing plaintext HTTP OpenMetadata URL for non-local host {host!r}.")
+        om_base = f"{raw_om}/api/v1"
         try:
             from load_openmetadata_governance import om_login
 
             hdrs = om_login()
             overlay = _collect_live_openmetadata_tags(om_base, hdrs)
-        except Exception:  # noqa: BLE001
+        except (ImportError, requests.RequestException, TimeoutError, ValueError, RuntimeError) as exc:
+            is_prod = os.getenv("EDUOSS_ENV", "dev").strip().lower() == "production"
+            if args.strict or is_prod:
+                print(f"[sync_column_governance] ERROR: OpenMetadata live sync failed: {exc}", file=sys.stderr)
+                return 1
+            print(f"[sync_column_governance] WARN: OpenMetadata live sync unavailable ({exc}); using static catalog.", file=sys.stderr)
             overlay = {}
 
     rows = build_column_governance_rows(om_overlay=overlay)
