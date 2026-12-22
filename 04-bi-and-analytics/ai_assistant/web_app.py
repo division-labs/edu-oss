@@ -59,7 +59,7 @@ _SCRIPTS_DIR = str(Path(__file__).resolve().parents[2] / "scripts")
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 from runtime_secrets import get_secret
-from structured_log import get_logger, get_request_id, log_event, set_request_id
+from structured_log import bound_request_id, get_logger, get_request_id, log_event, set_request_id
 
 LOGGER = get_logger("eduoss.eduai")
 FRAPPE_URL = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
@@ -844,6 +844,7 @@ class EduAIJobQueue:
             pos = len(self._pending_ids)
             self._jobs[job_id] = {
                 "job_id": job_id,
+                "request_id": get_request_id(),
                 "role": role,
                 "question": question,
                 "status": "queued",
@@ -912,9 +913,11 @@ class EduAIJobQueue:
                     rec["started_at_mono"] = time.monotonic()
                     role = str(rec["role"])
                     question = str(rec["question"])
+                    req_id = str(rec.get("request_id") or "")
 
                 try:
-                    res = self._runner(question, role)
+                    with bound_request_id(req_id):
+                        res = self._runner(question, role)
                     _append_ledger(
                         {
                             "timestamp_utc": datetime.now(UTC).isoformat(),

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -14,6 +16,15 @@ import duckdb
 import requests
 import yaml
 from dotenv import load_dotenv
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_SCRIPTS_DIR = str(_REPO_ROOT / "scripts")
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from structured_log import get_logger, log_event
+
+SUP_LOGGER = get_logger("eduoss.superset")
 
 load_dotenv()
 
@@ -1828,6 +1839,14 @@ def ensure_rls_personas(
             timeout=15,
         ).raise_for_status()
 
+    log_event(
+        SUP_LOGGER,
+        logging.INFO,
+        "Superset RLS personas synced",
+        roles=len(role_specs),
+        users_created=users_created,
+        rls_rules=len(rls_specs),
+    )
     return {"roles": len(role_specs), "users": users_created, "rls_rules": len(rls_specs)}
 
 

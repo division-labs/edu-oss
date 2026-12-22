@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 import time
@@ -22,6 +23,9 @@ if _SCRIPTS_DIR not in sys.path:
 
 from om_http_client import OM_BASE, OM_SESSION, om_put, put_test_case_result
 from runtime_secrets import get_pg_connect_kwargs
+from structured_log import get_logger, log_event
+
+GOV_LOGGER = get_logger("eduoss.governance")
 
 PutFn = Callable[[dict[str, str], str, dict[str, Any]], dict[str, Any]]
 TestResultFn = Callable[[dict[str, str], str, dict[str, Any]], None]
@@ -596,4 +600,5 @@ def sync_profiles_sample_data_and_usage(
             bi_duck.close()
         pg.close()
 
+    log_event(GOV_LOGGER, logging.INFO, "OpenMetadata profiler sync finished", profiled=profiled, sampled=sampled)
     print(f"Synced OpenMetadata profiler for {profiled} tables and L1/L2 sample data for {sampled} tables.")

@@ -3408,4 +3408,99 @@ def test_audit_ferpa_standup_lock_and_audit_ledger_pruning(
         led_mod["last_audit_hash"](audit_p)
 
 
+def test_modular_structured_logging_and_compact_eduai_traces(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify #228 bound_request_id propagation, compact trace rotation/thinking cap, and EduAI trace output."""
+    import json
+    import runpy
+
+    import duckdb
+
+    log_mod = runpy.run_path(str(REPO_ROOT / "scripts/structured_log.py"))
+    assert log_mod["get_request_id"]() == ""
+    with log_mod["bound_request_id"]("req-trace-99"):
+        assert log_mod["get_request_id"]() == "req-trace-99"
+        trace_p = tmp_path / "eduai_traces.jsonl"
+        for idx in range(5):
+            log_mod["append_compact_trace"](
+                trace_p,
+                {"stage": f"s{idx}", "thinking_summary": "X" * 800},
+                max_bytes=250,
+                max_archives=1,
+                max_thinking_chars=128,
+            )
+    assert log_mod["get_request_id"]() == ""
+    archives = list(tmp_path.glob("eduai_traces.*.jsonl"))
+    assert len(archives) <= 1
+    lines = [json.loads(ln) for ln in trace_p.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    assert lines and lines[-1]["request_id"] == "req-trace-99"
+    assert len(lines[-1]["thinking_summary"]) == 128 and lines[-1]["thinking_summary"].endswith("...")
+
+    # End-to-end EduAI trace emission without raw row leakage
+    db_file = tmp_path / "bi.duckdb"
+    con = duckdb.connect(str(db_file))
+    con.execute("CREATE SCHEMA main_semantic")
+    con.execute(
+        "CREATE TABLE main_semantic.sem_enrollment_kpis AS "
+        "SELECT '20253' AS term_code, 'census' AS snapshot_type, 100 AS headcount_by_student_campus"
+    )
+    con.execute("CREATE SCHEMA main_gold")
+    con.execute(
+        "CREATE TABLE main_gold.mart_ipeds_retention AS "
+        "SELECT 'ENG' AS entry_college_code, '20243' AS cohort_term_code, '20253' AS retention_term_code, "
+        "50 AS cohort_n_suppressed, 'ok' AS suppression_status, 80.0 AS retention_rate_pct"
+    )
+    con.execute(
+        "CREATE TABLE main_gold.mart_course_bottlenecks AS "
+        "SELECT 'ENG' AS college_code, '20253' AS term_code, 100 AS enrollment_n, 15.0 AS dfw_rate_pct"
+    )
+    con.close()
+
+    import sys
+
+    scripts_dir = str(REPO_ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from structured_log import bound_request_id
+
+    eng_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/ai_assistant/eduai_engine.py"))
+    edu_trace = tmp_path / "engine_traces.jsonl"
+    monkeypatch.setitem(eng_mod["_emit_eduai_trace"].__globals__, "EDUAI_TRACE_PATH", edu_trace)
+    monkeypatch.setitem(eng_mod["generate_and_run_text_to_sql"].__globals__, "BI_DUCKDB_PATH", db_file)
+    monkeypatch.setitem(eng_mod["generate_and_run_text_to_sql"].__globals__, "FALLBACK_DUCKDB_PATH", db_file)
+    monkeypatch.setitem(
+        eng_mod["generate_and_run_text_to_sql"].__globals__,
+        "evaluate_prompt_decider",
+        lambda _q, _r, use_ollama=True: {"allowed": True, "source": "stub"},
+    )
+    monkeypatch.setitem(
+        eng_mod["generate_and_run_text_to_sql"].__globals__,
+        "_ollama_generate_post",
+        lambda _u, _p, **_kw: (
+            type(
+                "_R",
+                (),
+                {
+                    "status_code": 200,
+                    "raise_for_status": lambda self: None,
+                    "json": lambda self: {
+                        "response": "SELECT term_code, headcount_by_student_campus FROM main_semantic.sem_enrollment_kpis WHERE snapshot_type = 'census'"
+                    },
+                },
+            )(),
+            "gemma4:26b",
+        ),
+    )
+    with bound_request_id("req-e2e-7"):
+        res = eng_mod["generate_and_run_text_to_sql"]("Fall 2025 headcount?", role="dean_eng_user", execute=True)
+    assert res["row_count"] == 1
+    trace_lines = [json.loads(ln) for ln in edu_trace.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    stages = [rec["stage"] for rec in trace_lines]
+    assert "sql_generated" in stages and "query_completed" in stages
+    assert all(rec["request_id"] == "req-e2e-7" for rec in trace_lines)
+    assert "headcount_by_student_campus" not in edu_trace.read_text(encoding="utf-8")
+
+
+
 
