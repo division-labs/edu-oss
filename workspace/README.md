@@ -1,12 +1,13 @@
 # EduOSS Shared Analyst Workspace (`L2_Internal` / `L1_Public`)
 
 This directory is the persistent, host-backed shared workspace mounted into:
-- **VSCodium IDE** (`--profile ide`): `/home/eduoss/workspace/projects`
+- **VSCodium IDE** (`--profile ide`): `/home/eduoss/workspace/projects` (alongside `exports/` → `data/exports/ml/`, `ml/` → `04-bi-and-analytics/ml/`, `scratch/` → persistent Docker volume `vscodium_scratch`, and read-only `university_analytics/`)
 - **Dagster OSS** (`dagster-webserver` & `dagster-daemon`): `/app/workspace`
+- **Tabularis Web** (`tabularis` `:rw`, `tabularis-analyst` `:ro`): `workspace/sql/` mounted at `/workspace/sql` (code-only `.sql` scripts)
 
-Together with `data/exports/ml/` (`/app/data/exports/ml`, isolated from restricted statutory exports and `ai_query_audit.jsonl`) and MinIO buckets (`lakehouse-ml-features`, `lakehouse-ml-models`), analysts can prototype Python/Jupyter ML pipelines interactively in VSCodium against the `L1`/`L2` BI snapshot (`data/university_lakehouse_bi.duckdb`) and promote production pipelines straight into Dagster (`04-bi-and-analytics/ml/`).
+Together with `data/exports/ml/` (`/home/eduoss/workspace/exports` and `/app/data/exports/ml` in VSCodium, `/exports/ml` in Tabularis — isolated from restricted statutory exports and `ai_query_audit.jsonl`) and MinIO buckets (`lakehouse-ml-features`, `lakehouse-ml-models`), analysts can prototype queries in Tabularis against the `L1`/`L2` BI snapshot (`data/university_lakehouse_bi.duckdb`), export Zstd Parquet directly via `COPY (...) TO '/exports/ml/<name>.parquet' (FORMAT PARQUET, COMPRESSION ZSTD)` with zero local laptop downloads, and inspect or promote pipelines straight into VSCodium and Dagster (`04-bi-and-analytics/ml/`).
 
 ## Contents
 - `notebooks/01_gateway_dfw_xgboost_workbench.ipynb` — Interactive `QuantileDMatrix` + `SHAP` + MLflow starter notebook
+- `sql/01_gateway_bottlenecks_to_parquet.sql` — Zero-download Tabularis DuckDB → VSCodium Zstd Parquet handoff example
 - `models/` — Local staging directory for exported model cards (S3 artifacts live in `s3://lakehouse-ml-models/`)
-- `scratch/` — Git-ignored scratch space

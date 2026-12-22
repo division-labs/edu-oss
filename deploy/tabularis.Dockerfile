@@ -15,7 +15,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends unzip \
         aarch64|arm64) P_ARCH="linux-arm64" ;; \
         *) echo "Unsupported architecture: $arch" >&2; exit 1 ;; \
     esac \
-    && mkdir -p /opt/tabularis-plugins/postgresql /opt/tabularis-plugins/duckdb \
+    && mkdir -p /opt/tabularis-plugins/postgresql /opt/tabularis-plugins/duckdb /exports/ml /workspace/sql \
     && curl -fsSL "https://github.com/TabularisDB/tabularis-postgresql-plugin/releases/download/v1.0.0-rc.17/postgresql-plugin-${P_ARCH}.zip" -o /tmp/pg.zip \
     && unzip -q /tmp/pg.zip -d /opt/tabularis-plugins/postgresql \
     && chmod +x /opt/tabularis-plugins/postgresql/postgresql-plugin \
@@ -23,7 +23,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends unzip \
     && unzip -q /tmp/duck.zip -d /opt/tabularis-plugins/duckdb \
     && chmod +x /opt/tabularis-plugins/duckdb/tabularis-duckdb-plugin \
     && rm -f /tmp/pg.zip /tmp/duck.zip \
-    && chown -R 10001:10001 /opt/tabularis-plugins
+    && chown -R 10001:10001 /opt/tabularis-plugins /exports/ml /workspace/sql
 
 COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md /usr/share/licenses/edu-oss/
 COPY deploy/tabularis-entrypoint.sh /usr/local/bin/eduoss-tabularis-entrypoint.sh

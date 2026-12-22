@@ -1287,6 +1287,8 @@ services:
       TABULARIS_DISABLE_PLUGIN_AUTO_INSTALL: "true"
     volumes:
       - ../data/university_lakehouse_bi.duckdb:/ro-data/university_lakehouse_bi.duckdb:ro
+      - ../data/exports/ml:/exports/ml:rw
+      - ../workspace/sql:/workspace/sql:rw
       - tabularis_data:/data
     healthcheck:
       test: ["CMD", "/usr/local/bin/docker-entrypoint.sh", "healthcheck"]
@@ -1326,6 +1328,8 @@ services:
       TABULARIS_DISABLE_PLUGIN_AUTO_INSTALL: "true"
     volumes:
       - ../data/university_lakehouse_bi.duckdb:/ro-data/university_lakehouse_bi.duckdb:ro
+      - ../data/exports/ml:/exports/ml:rw
+      - ../workspace/sql:/workspace/sql:ro
       - tabularis_analyst_data:/data
     healthcheck:
       test: ["CMD", "/usr/local/bin/docker-entrypoint.sh", "healthcheck"]
@@ -1484,6 +1488,7 @@ services:
       - ../workspace:/home/eduoss/workspace/projects:rw
       - ../04-bi-and-analytics/ml:/home/eduoss/workspace/ml:rw
       - ../02-elt-and-orchestration/university_analytics:/home/eduoss/workspace/university_analytics:ro
+      - ../data/exports/ml:/home/eduoss/workspace/exports:rw
       - ../data/exports/ml:/app/data/exports/ml:rw
       - ../data/university_lakehouse_bi.duckdb:/app/data/university_lakehouse_bi.duckdb:ro
       - vscodium_scratch:/home/eduoss/workspace/scratch:rw

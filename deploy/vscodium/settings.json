@@ -9,5 +9,13 @@
   "ruff.path": ["/opt/eduoss-venv/bin/ruff"],
   "sqlfluff.executablePath": "/opt/eduoss-venv/bin/sqlfluff",
   "sqlfluff.linter.run": "onSave",
+  "files.exclude": {
+    "**/__pycache__": true,
+    "**/.ipynb_checkpoints": true,
+    "university_analytics/target": true,
+    "university_analytics/logs": true,
+    "university_analytics/dbt_packages": true,
+    "university_analytics/.user.yml": true
+  },
   "telemetry.telemetryLevel": "off"
 }

@@ -1164,7 +1164,7 @@ def demo_up(
     )
     env.setdefault("EDUOSS_DBT_THREADS", "4" if (mem_gib is None or mem_gib >= 10.0) else "2")
     (repo_root / "data" / "exports" / "ml").mkdir(parents=True, exist_ok=True)
-    (repo_root / "workspace").mkdir(parents=True, exist_ok=True)
+    (repo_root / "workspace" / "sql").mkdir(parents=True, exist_ok=True)
 
     with StepProgress(
         "edu-oss Turnkey Portal Setup",

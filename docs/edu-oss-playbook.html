@@ -797,7 +797,7 @@
   <ul style="margin: 5px 0 11px 0;">
     <li style="margin-bottom: 5px;"><strong><code>edu-oss</code> Platform Portal (<code>/</code>):</strong> Unified single-screen Apple Bento landing page built with shared design tokens (<code>scripts/brand_tokens.py</code>) across the Portal, <strong>EduAI</strong>, <strong>EduOSS Kanban</strong>, and <strong>EduOSS Cookbook</strong> (aligned <code>48px</code> headers, new-tab console links), surfacing role-aware console cards alongside a pinned <em>Where Are We Now?</em> integrated planning calendar widget.</li>
     <li style="margin-bottom: 5px;"><strong>4-Role Zero-Trust Access Perimeter:</strong> Verified OIDC groups map to <code>Provost</code> (Certified BI + EduAI), <code>Dean</code> (college-scoped BI + EduAI via RLS), <code>Analyst</code> (BI, EduAI, Dagster, OpenMetadata, Frappe Helpdesk &amp; EduOSS Kanban, <code>tabularis-analyst</code> <code>NOBYPASSRLS</code>, <code>L2</code>-isolated VSCodium, and MLflow when <code>--profile ml</code> is active), and <code>Admin</code> (full DBM <code>tabularis</code>, MLflow, and ops consoles), backed by <code>/sso/frappe</code> and <code>/sso/openmetadata</code> JWT bridges and verified in <code>docs/CERTIFIED-PLATFORMS.md</code>.</li>
-    <li><strong>Browser IDE &amp; Strict <code>L2</code> Isolation:</strong> Optional VSCodium (<code>--profile ide</code>, <code>/ide/</code>) uses <code>patch_webview.py</code> for same-origin notebooks and Markdown previews over shared <code>workspace/</code> + <code>data/exports/</code> while keeping raw <code>L3</code>/<code>L4</code> <code>university_lakehouse.duckdb</code> unmounted.</li>
+    <li><strong>Browser IDE &amp; Strict <code>L2</code> Isolation:</strong> Optional VSCodium (<code>--profile ide</code>, <code>/ide/</code>) uses <code>patch_webview.py</code> for same-origin notebooks and Markdown previews over shared <code>workspace/</code> + <code>data/exports/ml/</code> while keeping raw <code>L3</code>/<code>L4</code> <code>university_lakehouse.duckdb</code> unmounted.</li>
   </ul>
 
   <!-- SECTION 4: PRODUCTION READINESS & SIGNOFF TIMELINE -->
@@ -805,18 +805,7 @@
     <div class="sec-kicker">Adoption Lifecycle &bull; Integrated Planning &amp; Data Governance</div>
     <h2><span class="sec-num">04</span> Production Readiness &amp; Institutional Signoff Timeline</h2>
   </div>
-  <p style="margin-bottom: 9px;">
-    Rather than prescribing a greenfield software build, <code>edu-oss</code> structures its technical and governance
-    signoffs around a five-term integrated planning cycle (Salem et al., 2020; SCUP, 2024):
-    <strong>Term 1 (Plan &amp; Resource)</strong> aligns planning, TCO, HECVAT 4, and budget, infrastructure, and FTE
-    authorization; <strong>Term 2 (Tick)</strong> pairs turnkey <code>make demo-up</code> pilot evaluation
-    and Central IT perimeter hardening with <strong>Term 2 (Tock)</strong> role onboarding and read-only ERP custody stand-up;
-    <strong>Term 3 (Tick)</strong> executes full-term parallel-run validation and <strong>Term 3 (Tock)</strong> completes steward/BI shadow signoff; <strong>Term 4 (Assess)</strong> evaluates
-    operational, capacity, and fairness telemetry; and <strong>Term 5 (Adjust)</strong> refines workflows and planning
-    baselines for the next cycle.
-  </p>
-
-  <div class="codeblock">
+  <div class="codeblock" style="margin-bottom: 9px;">
     <div class="codeblock-header">
       <span style="display:flex;align-items:center;">
         <span class="codeblock-dots"><span class="dot dot-r"></span><span class="dot dot-y"></span><span class="dot dot-g"></span></span>
@@ -837,8 +826,18 @@
 <span class="tok-fn">make reconcile</span> &amp;&amp; <span class="tok-fn">make doctor</span>                 <span class="tok-cmt"># dbt-audit-helper shadow check &amp; stack health gate</span>
 <span class="tok-fn">make compliance-audit</span> &amp;&amp; <span class="tok-fn">make restore-drill</span>   <span class="tok-cmt"># FERPA/pgaudit evidence &amp; non-destructive RPO/RTO</span></pre>
   </div>
+  <p style="margin-bottom: 9px;">
+    Rather than prescribing a greenfield software build, <code>edu-oss</code> structures its technical and governance
+    signoffs around a five-term integrated planning cycle (Salem et al., 2020; SCUP, 2024):
+    <strong>Term 1 (Plan &amp; Resource)</strong> aligns planning, TCO, HECVAT 4, and budget, infrastructure, and FTE
+    authorization; <strong>Term 2 (Tick)</strong> pairs turnkey <code>make demo-up</code> pilot evaluation
+    and Central IT perimeter hardening with <strong>Term 2 (Tock)</strong> role onboarding and read-only ERP custody stand-up;
+    <strong>Term 3 (Tick)</strong> executes full-term parallel-run validation and <strong>Term 3 (Tock)</strong> completes steward/BI shadow signoff; <strong>Term 4 (Assess)</strong> evaluates
+    operational, capacity, and fairness telemetry; and <strong>Term 5 (Adjust)</strong> refines workflows and planning
+    baselines for the next cycle.
+  </p>
 
-  <div class="table-flow">
+  <div class="table-wrap">
     <table style="font-size: 7.35pt; line-height: 1.23;">
       <thead>
         <tr>
@@ -916,7 +915,7 @@
     <li><strong>8-FTE Org Chart &amp; Central IT RACI</strong> (<code>Org-Chart-and-Central-IT-RACI.md</code>): Target 8-FTE structure (IR &amp; Compliance, Data Engineering, BI &amp; Governance) clarifying decision rights with Central IT, Registrar, CISO, and General Counsel without shadow IT.</li>
   </ol>
 
-  <div class="table-flow">
+  <div class="table-wrap">
     <table>
       <thead>
         <tr>
