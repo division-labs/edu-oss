@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import calendar
 import csv
-from datetime import date, timedelta
+import os
+from datetime import date, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import duckdb
 
@@ -72,7 +74,8 @@ def load_planning_events_fallback(
     """Evaluate seed_institutional_planning_events.csv directly when DuckDB is absent."""
     if not seed_path.is_file():
         return []
-    today_yr = date.today().year
+    tz_name = os.getenv("EDUOSS_TIMEZONE", "America/New_York").strip() or "America/New_York"
+    today_yr = datetime.now(ZoneInfo(tz_name)).date().year
     y0 = min_year if min_year is not None else today_yr - 1
     y1 = max_year if max_year is not None else today_yr + 3
     eff_cal = calendar_system.strip().upper() or "SEMESTER"
@@ -210,6 +213,7 @@ def check_survey_window_conflicts(
     if cooldown_window_days < 30:
         raise ValueError("Campus human-subjects surveys require cooldown_window_days >= 30.")
 
+    # Post-survey cooldown spans 30 post-survey days (end_date, end_date + cooldown_window_days], matching dim_institutional_calendar.sql.
     p_cooldown_end = p_end + timedelta(days=cooldown_window_days)
     conflicts: list[dict[str, str]] = []
 

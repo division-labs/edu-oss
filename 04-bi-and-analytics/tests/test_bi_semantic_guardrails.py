@@ -3353,3 +3353,59 @@ def test_audit_secrets_compose_rls_and_break_glass(
         assert stat.S_IMODE(audit_log.stat().st_mode) == 0o600
 
 
+def test_audit_ferpa_standup_lock_and_audit_ledger_pruning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify #219 standup FERPA lock, audit ledger pruning anchor, and corrupt JSON tail rejection."""
+    import runpy
+    import threading
+
+    eng_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/ai_assistant/eduai_engine.py"))
+    monkeypatch.setenv("EDUOSS_ENV", "production")
+    monkeypatch.setenv("EDUOSS_SECURITY_PROFILE", "standup")
+    monkeypatch.setenv("EDUOSS_FERPA_SUPPRESSION_ENABLED", "false")
+    with pytest.raises(ValueError, match="cannot be disabled"):
+        eng_mod["get_ferpa_suppression_config"]()
+
+    monkeypatch.setenv("EDUOSS_FERPA_SUPPRESSION_ENABLED", "true")
+    monkeypatch.setenv("EDUOSS_FERPA_SUPPRESSION_THRESHOLD", "3")
+    with pytest.raises(ValueError, match=">= 10"):
+        eng_mod["get_ferpa_suppression_config"]()
+
+    monkeypatch.setenv("EDUOSS_FERPA_SUPPRESSION_THRESHOLD", "10")
+    suppressed = eng_mod["_suppress_small_cells"](
+        [{"headcount": 4}],
+        role="provost_user",
+        enabled=False,
+        threshold=2,
+    )
+    assert suppressed == [{"headcount": "Suppressed (n < 10)"}]
+
+    # Audit ledger archive pruning writes a verifiable anchor checkpoint so retained logs remain valid
+    led_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/ai_assistant/audit_ledger.py"))
+    ledger_p = tmp_path / "ledger.jsonl"
+    audit_p = tmp_path / "audit.jsonl"
+    lock = threading.Lock()
+    for i in range(6):
+        led_mod["append_ledger"](
+            {"role": "provost_user", "question": f"Q{i}", "status": "ok"},
+            ledger_path=ledger_p,
+            audit_path=audit_p,
+            lock=lock,
+            default_role="provost_user",
+            max_bytes=120,
+            retention_days=30,
+            max_archives=1,
+        )
+    ok_pruned, cnt_pruned = led_mod["verify_audit_chain"](audit_p)
+    assert ok_pruned is True and cnt_pruned >= 1
+    assert (tmp_path / "audit.anchor.json").is_file()
+
+    # Corrupt JSON tail raises instead of silently hashing truncated text
+    with audit_p.open("a", encoding="utf-8") as fh:
+        fh.write('{"role":"provost_user", "corrupt":\n')
+    with pytest.raises(ValueError, match="Corrupt JSON tail"):
+        led_mod["last_audit_hash"](audit_p)
+
+
+

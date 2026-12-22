@@ -200,11 +200,12 @@ def extract_role_scoped_metadata(
     allowed = get_allowed_tables_for_role(role, manifest_path=manifest_path)
 
     target_db = duckdb_path if duckdb_path.exists() else FALLBACK_DUCKDB_PATH
-    con = duckdb.connect(str(target_db), read_only=True)
+    con: duckdb.DuckDBPyConnection | None = None
     max_enroll_term = ""
     max_ret_cohort = ""
     max_ret_term = ""
     try:
+        con = duckdb.connect(str(target_db), read_only=True)
         rows = con.execute(
             """
             SELECT table_schema || '.' || table_name AS fq_name,
@@ -234,7 +235,8 @@ def extract_role_scoped_metadata(
         except duckdb.Error:
             pass
     finally:
-        con.close()
+        if con is not None:
+            con.close()
 
     schema_lines = [
         f"- {fq} [Sensitivity: {allowed[fq]}]: ({cols})"
@@ -429,20 +431,34 @@ _NON_COUNT_COL_RE = re.compile(
 )
 
 
+def _is_enforced_ferpa_environment() -> bool:
+    """Return True when running in production or standup security profile."""
+    eduoss_env = os.getenv("EDUOSS_ENV", "dev").strip().lower()
+    sec_profile = os.getenv("EDUOSS_SECURITY_PROFILE", "demo").strip().lower()
+    return eduoss_env == "production" or sec_profile == "standup"
+
+
 def get_ferpa_suppression_config() -> tuple[bool, int, frozenset[str]]:
     r"""Return (enabled, threshold, suppressed_roles) from configurable environment settings."""
+    enforced = _is_enforced_ferpa_environment()
     raw_enabled = os.getenv("EDUOSS_FERPA_SUPPRESSION_ENABLED", "true").strip().lower()
     enabled = raw_enabled not in {"0", "false", "no", "off"}
+    if enforced and not enabled:
+        raise ValueError("EDUOSS_FERPA_SUPPRESSION_ENABLED cannot be disabled in production or standup mode.")
     raw_thresh = os.getenv("EDUOSS_FERPA_SUPPRESSION_THRESHOLD", "10").strip()
     try:
         threshold = max(1, int(raw_thresh))
     except ValueError:
         threshold = 10
+    if enforced and threshold < 10:
+        raise ValueError("EDUOSS_FERPA_SUPPRESSION_THRESHOLD must be >= 10 in production or standup mode.")
     raw_roles = os.getenv("EDUOSS_FERPA_SUPPRESSED_ROLES", "").strip()
     if raw_roles:
         roles = frozenset(r.strip() for r in raw_roles.split(",") if r.strip())
     else:
         roles = DEFAULT_FERPA_SUPPRESSED_ROLES
+    if enforced:
+        roles = roles | DEFAULT_FERPA_SUPPRESSED_ROLES
     return enabled, threshold, roles
 
 
@@ -489,8 +505,12 @@ def _suppress_small_cells(
 ) -> list[dict[str, object]]:
     r"""Enforce configurable FERPA n < threshold small-cell suppression for suppressed roles (Provost/Dean)."""
     cfg_enabled, cfg_threshold, suppressed_roles = get_ferpa_suppression_config()
+    enforced = _is_enforced_ferpa_environment()
     eff_enabled = cfg_enabled if enabled is None else enabled
     eff_threshold = cfg_threshold if threshold is None else max(1, threshold)
+    if enforced:
+        eff_enabled = True
+        eff_threshold = max(10, eff_threshold)
     if not eff_enabled:
         return [dict(row) for row in rows]
     if role is not None and role not in suppressed_roles:

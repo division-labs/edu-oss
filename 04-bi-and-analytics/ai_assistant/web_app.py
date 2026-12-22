@@ -996,8 +996,10 @@ def get_institutional_calendar_context(
 ) -> dict[str, object]:
     r"""Return 'Where Are We Now?' planning calendar state and overlapping events for a date or quarter."""
     from datetime import date as _date
+    from zoneinfo import ZoneInfo
 
-    resolved_dt = _date.today()
+    tz_name = os.getenv("EDUOSS_TIMEZONE", "America/New_York").strip() or "America/New_York"
+    resolved_dt = datetime.now(ZoneInfo(tz_name)).date()
     if target_date and re.fullmatch(r"\d{4}-\d{2}-\d{2}", target_date.strip()):
         try:
             resolved_dt = _date.fromisoformat(target_date.strip())
@@ -1640,8 +1642,9 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 return
             slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "custom-tab"
             rel_path = f"{slug}/index.md"
+            root_resolved = COOKBOOK_SOURCE_DIR.resolve()
             target = (COOKBOOK_SOURCE_DIR / rel_path).resolve()
-            if not str(target).startswith(str(COOKBOOK_SOURCE_DIR.resolve())):
+            if not target.is_relative_to(root_resolved) or target == root_resolved:
                 self._send_bytes(b'{"error":"Invalid cookbook tab path."}', "application/json", HTTPStatus.BAD_REQUEST)
                 return
             with COOKBOOK_EDIT_LOCK:
@@ -1683,8 +1686,9 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 return
             slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "custom-page"
             rel_path = f"{sec}/{slug}.md"
+            root_resolved = COOKBOOK_SOURCE_DIR.resolve()
             target = (COOKBOOK_SOURCE_DIR / rel_path).resolve()
-            if not str(target).startswith(str(COOKBOOK_SOURCE_DIR.resolve())):
+            if not target.is_relative_to(root_resolved) or target == root_resolved:
                 self._send_bytes(b'{"error":"Invalid cookbook path."}', "application/json", HTTPStatus.BAD_REQUEST)
                 return
             with COOKBOOK_EDIT_LOCK:
@@ -1710,7 +1714,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
             rel_path = str(payload.get("path", "")).strip()
             target = (COOKBOOK_SOURCE_DIR / rel_path).resolve()
             root_resolved = COOKBOOK_SOURCE_DIR.resolve()
-            if not rel_path or not str(target).startswith(str(root_resolved) + os.sep):
+            if not rel_path or not target.is_relative_to(root_resolved) or target == root_resolved:
                 self._send_bytes(b'{"error":"Invalid cookbook page path."}', "application/json", HTTPStatus.BAD_REQUEST)
                 return
             build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
@@ -1750,7 +1754,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 return
             target_dir = (COOKBOOK_SOURCE_DIR / slug).resolve()
             root_resolved = COOKBOOK_SOURCE_DIR.resolve()
-            if not str(target_dir).startswith(str(root_resolved) + os.sep) or target_dir == root_resolved:
+            if not target_dir.is_relative_to(root_resolved) or target_dir == root_resolved:
                 self._send_bytes(b'{"error":"Invalid cookbook tab slug."}', "application/json", HTTPStatus.BAD_REQUEST)
                 return
             with COOKBOOK_EDIT_LOCK:
@@ -1787,8 +1791,9 @@ class AssistantHandler(BaseHTTPRequestHandler):
             if rel_path not in generated_pages:
                 self._send_bytes(b'{"error":"Only generated pages support reset."}', "application/json", HTTPStatus.BAD_REQUEST)
                 return
+            root_resolved = COOKBOOK_SOURCE_DIR.resolve()
             target = (COOKBOOK_SOURCE_DIR / rel_path).resolve()
-            if not str(target).startswith(str(COOKBOOK_SOURCE_DIR.resolve())):
+            if not target.is_relative_to(root_resolved) or target == root_resolved:
                 self._send_bytes(b'{"error":"Invalid cookbook path."}', "application/json", HTTPStatus.BAD_REQUEST)
                 return
             with COOKBOOK_EDIT_LOCK:
@@ -1813,8 +1818,9 @@ class AssistantHandler(BaseHTTPRequestHandler):
             if rel_path not in editable:
                 self._send_bytes(b'{"error":"Page is generated or not editable."}', "application/json", HTTPStatus.BAD_REQUEST)
                 return
+            root_resolved = COOKBOOK_SOURCE_DIR.resolve()
             target = (COOKBOOK_SOURCE_DIR / rel_path).resolve()
-            if not str(target).startswith(str(COOKBOOK_SOURCE_DIR.resolve())):
+            if not target.is_relative_to(root_resolved) or target == root_resolved:
                 self._send_bytes(b'{"error":"Invalid cookbook path."}', "application/json", HTTPStatus.BAD_REQUEST)
                 return
             with COOKBOOK_EDIT_LOCK:

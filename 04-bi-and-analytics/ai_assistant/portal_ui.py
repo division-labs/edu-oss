@@ -249,8 +249,12 @@ def render_portal_html(
     conflict_items: list[dict[str, object]] = conflict_raw if isinstance(conflict_raw, list) else []
 
     from datetime import date as _date
+    from datetime import datetime as _dt
+    from zoneinfo import ZoneInfo
 
-    ref_dt = _date.fromisoformat(str(cal_ctx.get("calendar_date", _date.today().isoformat())))
+    tz_name = os.getenv("EDUOSS_TIMEZONE", "America/New_York").strip() or "America/New_York"
+    fallback_today = _dt.now(ZoneInfo(tz_name)).date().isoformat()
+    ref_dt = _date.fromisoformat(str(cal_ctx.get("calendar_date", fallback_today)))
 
     def _fmt_short_range(start_s: str, end_s: str) -> str:
         try:
