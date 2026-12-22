@@ -242,14 +242,61 @@ def test_unified_storage_ml_profile_and_caddy_isolation() -> None:
     assert "ports" not in services["mlflow"]
     assert "ports" not in services["mlflow-db"]
 
+    # Enforce storage-isolation allowlists across ALL services in deploy/docker-compose.prod.yml
+    full_data_mount_services: set[str] = set()
+    unscoped_exports_services: set[str] = set()
+    l2_ml_exports_services: set[str] = set()
+    full_workspace_services: set[str] = set()
+    sql_workspace_services: dict[str, str] = {}
+    for svc_name, svc_cfg in services.items():
+        vols = [str(v) for v in (svc_cfg.get("volumes") or [])]
+        for v in vols:
+            src, _, rest = v.partition(":")
+            mode = rest.rsplit(":", 1)[-1] if ":" in rest else ""
+            assert "university_lakehouse.duckdb" not in src, f"{svc_name} must not mount L3/L4 lakehouse directly"
+            if src == "../data":
+                full_data_mount_services.add(svc_name)
+                if svc_name not in {"dagster-webserver", "dagster-daemon"}:
+                    assert mode == "ro", f"{svc_name} must mount ../data read-only"
+            elif src == "../data/exports":
+                unscoped_exports_services.add(svc_name)
+            elif src == "../data/exports/ml":
+                l2_ml_exports_services.add(svc_name)
+            elif src == "../workspace":
+                full_workspace_services.add(svc_name)
+            elif src == "../workspace/sql":
+                sql_workspace_services[svc_name] = mode
+
+    assert full_data_mount_services == {
+        "dagster-webserver",
+        "dagster-daemon",
+        "volume-backup",
+        "superset",
+        "eduai",
+    }
+    assert unscoped_exports_services == {"eduai"}
+    assert l2_ml_exports_services == {"vscodium", "tabularis", "tabularis-analyst"}
+    assert full_workspace_services == {
+        "dagster-webserver",
+        "dagster-daemon",
+        "volume-backup",
+        "vscodium",
+    }
+    assert sql_workspace_services == {"tabularis": "rw", "tabularis-analyst": "ro"}
+
     vsc_vols = "\n".join(services["vscodium"]["volumes"])
     assert "../workspace:/home/eduoss/workspace/projects:rw" in vsc_vols
+    assert "../data/exports/ml:/home/eduoss/workspace/exports:rw" in vsc_vols
     assert "../data/exports/ml:/app/data/exports/ml:rw" in vsc_vols
-    assert "../data/exports:/app/data/exports" not in vsc_vols
     assert "university_lakehouse_bi.duckdb:/app/data/university_lakehouse_bi.duckdb:ro" in vsc_vols
-    assert "university_lakehouse.duckdb:" not in vsc_vols
-    eduai_vols = "\n".join(services["eduai"]["volumes"])
-    assert "../workspace:" not in eduai_vols
+    assert not (REPO_ROOT / "workspace/scratch/.gitkeep").exists()
+    vsc_settings = json.loads((REPO_ROOT / "deploy/vscodium/settings.json").read_text(encoding="utf-8"))
+    assert vsc_settings["files.exclude"]["university_analytics/target"] is True
+    for tab_svc, sql_mode in (("tabularis", "rw"), ("tabularis-analyst", "ro")):
+        tab_vols = "\n".join(services[tab_svc]["volumes"])
+        assert "../data/exports/ml:/exports/ml:rw" in tab_vols
+        assert f"../workspace/sql:/workspace/sql:{sql_mode}" in tab_vols
+    assert (REPO_ROOT / "workspace/sql/01_gateway_bottlenecks_to_parquet.sql").is_file()
 
     caddy = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
     caddy_sub = (REPO_ROOT / "deploy/Caddyfile.subdomains").read_text(encoding="utf-8")

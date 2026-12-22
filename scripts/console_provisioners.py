@@ -212,14 +212,20 @@ def sync_tabularis_instance(
 
     existing = sess.post(f"{base}/api/v1/rpc/get_connections_with_groups", headers=rpc, timeout=10)
     existing.raise_for_status()
-    allowed_names = {str(spec["name"]) for spec in specs}
+    specs_by_name = {str(spec["name"]): spec for spec in specs}
     seen: set[str] = set()
     for conn in existing.json().get("data", {}).get("connections", []):
         if not isinstance(conn, dict):
             continue
         cname = str(conn.get("name") or "")
         cid = str(conn.get("id") or "")
-        if cname not in allowed_names or cname in seen or cid.startswith("provisioned-"):
+        desired = specs_by_name.get(cname)
+        raw_cur = conn.get("params")
+        cur_params: dict[str, Any] = raw_cur if isinstance(raw_cur, dict) else {}
+        raw_des = desired.get("params") if isinstance(desired, dict) else None
+        des_params: dict[str, Any] = raw_des if isinstance(raw_des, dict) else {}
+        ro_mismatch = desired is not None and bool(cur_params.get("read_only", False)) != bool(des_params.get("read_only", False))
+        if cname not in specs_by_name or cname in seen or cid.startswith("provisioned-") or ro_mismatch:
             sess.post(f"{base}/api/v1/rpc/delete_connection", headers=rpc, json={"id": cid}, timeout=10)
         else:
             seen.add(cname)
@@ -289,7 +295,9 @@ def provision_tabularis_from_env() -> None:
             "params": {
                 "driver": "duckdb",
                 "database": "/data/db/university_lakehouse_bi.duckdb",
-                "read_only": True,
+                # tabularis-duckdb-plugin v0.4.0 rejects protected read_only queries (409);
+                # /ro-data/university_lakehouse_bi.duckdb is already mounted :ro and mirrored ephemerally.
+                "read_only": False,
             },
         },
     ]

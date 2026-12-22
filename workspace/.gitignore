@@ -7,8 +7,7 @@ __pycache__/
 *.duckdb.wal
 mlruns/
 mlartifacts/
-scratch/*
-!scratch/.gitkeep
+scratch/
 models/*.ubj
 models/*.json
 !models/.gitkeep
