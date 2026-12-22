@@ -149,7 +149,25 @@ def _browser_api_json(
 
 
 def _verify_vscodium_notebook(page: object, base_url: str) -> dict[str, object]:
-    """Open and execute the gateway DFW notebook in /ide/ using OS-agnostic Explorer and toolbar clicks."""
+    """Open and execute the gateway DFW notebook inside VSCodium ``/ide/``.
+
+    Navigates the Explorer tree, asserts the workspace loads trusted (never
+    ``Restricted Mode``), waits for Jupyter kernel discovery, triggers
+    ``Run All`` (selecting ``eduoss-venv`` if prompted), and asserts rendered
+    cell outputs.
+
+    Args:
+        page: Authenticated Playwright ``Page`` object.
+        base_url: Public Portal HTTPS origin (e.g. ``https://localhost``).
+
+    Returns:
+        Dictionary with ``cells``, ``outputs``, and ``kernel_ok`` verification
+        counts.
+
+    Raises:
+        AssertionError: If ``/ide/`` returns >=400, opens in Restricted Mode,
+            or fails to execute notebook cells with ``eduoss-venv``.
+    """
     import time
 
     resp_ide = page.goto(f"{base_url}/ide/?folder=/home/eduoss/workspace", wait_until="domcontentloaded")  # type: ignore[attr-defined]
@@ -181,7 +199,8 @@ def _verify_vscodium_notebook(page: object, base_url: str) -> dict[str, object]:
     if cell_count < 3:
         raise AssertionError(f"Expected >=3 notebook cells, got {cell_count}")
 
-    # Wait briefly for Jupyter extension to populate the kernel toolbar / picker
+    # Allow the Jupyter extension host time to discover `/opt/eduoss-venv`
+    # before clicking Run All so cold kernel startup does not race picker UI.
     for _ in range(12):
         wb_now = str(page.inner_text(".monaco-workbench"))  # type: ignore[attr-defined]
         if ("eduoss-venv" in wb_now) or ("Python 3.12" in wb_now):
@@ -195,7 +214,7 @@ def _verify_vscodium_notebook(page: object, base_url: str) -> dict[str, object]:
     outputs = 0
     kernel_ok = False
     for _ in range(40):
-        # Select eduoss-venv if VSCodium opens the kernel picker
+        # Select eduoss-venv automatically if VSCodium opens the quick-pick kernel dialog.
         if page.locator(".quick-input-box input").is_visible():  # type: ignore[attr-defined]
             venv_row = page.locator(".quick-input-list-row:has-text('eduoss-venv')").first  # type: ignore[attr-defined]
             if venv_row.count() == 0:

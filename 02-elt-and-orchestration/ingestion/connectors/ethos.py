@@ -46,6 +46,16 @@ class EthosResourceSpec:
 
 
 def _cols(**extra: str) -> dict[str, dict[str, str]]:
+    """Build a ``dlt`` column-hint dictionary anchored with UUID ``id`` as ``text``.
+
+    Args:
+        **extra: Keyword mapping of EEDM JSON field names to ``dlt`` SQL column
+            types (e.g., ``text``, ``json``, ``double``, ``bigint``).
+
+    Returns:
+        Column-hint dict suitable for ``dlt.resource(..., columns=...)``.
+    """
+    # Every Ellucian Ethos EEDM record carries a UUID `id` primary key.
     base: dict[str, dict[str, str]] = {"id": {"data_type": "text"}}
     for name, dtype in extra.items():
         base[name] = {"data_type": dtype}
@@ -625,17 +635,29 @@ def get_ethos_resource_specs(
     ingestion_tier: int = 3,
     configured_resources: list[str] | tuple[str, ...] | None = None,
 ) -> tuple[EthosResourceSpec, ...]:
-    """Return active Ethos EEDM specs for `ingestion_tier` and optional `ETHOS_RESOURCES` allowlist."""
+    """Return active Ethos EEDM specs for ``ingestion_tier`` and optional allowlist.
+
+    Args:
+        ingestion_tier: Progressive onboarding tier (``1`` core, ``2`` mid, ``3`` full).
+        configured_resources: Optional sequence of EEDM resource names overriding
+            the ``ETHOS_RESOURCES`` environment variable.
+
+    Returns:
+        Tuple of ``EthosResourceSpec`` items matching tier and allowlist filters.
+    """
     allowlist: set[str] | None = None
+    # Normalize hyphenated Ethos path names (`academic-periods`) to snake_case table names.
     if configured_resources is not None:
         cleaned = {r.strip().lower().replace("-", "_") for r in configured_resources if r.strip()}
         if cleaned:
             allowlist = cleaned
     else:
+        # Fall back to comma-separated `ETHOS_RESOURCES` env var when no override is passed.
         raw_env = os.getenv("ETHOS_RESOURCES", "").strip()
         if raw_env:
             allowlist = {r.strip().lower().replace("-", "_") for r in raw_env.split(",") if r.strip()}
 
+    # Filter catalog specs inclusively by onboarding tier and optional resource allowlist.
     return tuple(
         spec
         for spec in ETHOS_RESOURCE_SPECS
@@ -644,44 +666,85 @@ def get_ethos_resource_specs(
 
 
 def _get_secret(key: str, default: str = "") -> str:
+    """Resolve an Ethos credential via ``runtime_secrets.get_secret`` (``_FILE`` or env).
+
+    Args:
+        key: Environment variable / Docker secret base key name.
+        default: Fallback string returned if neither secret file nor env var is set.
+
+    Returns:
+        Resolved secret string value.
+    """
+    # Ensure `scripts/` is on `sys.path` when Ethos connector runs standalone.
     scripts_dir = str(REPO_ROOT / "scripts")
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
+    # Delegate `_FILE` vs env lookup to shared `scripts/runtime_secrets.py`.
     from runtime_secrets import get_secret
 
     return get_secret(key, default)
 
 
 def _resolve_destination(config: ConnectorConfig) -> Any:
+    """Resolve ``dlt`` destination (Server 1 Postgres ODS or Server 2 DuckDB).
+
+    Args:
+        config: Active ``ConnectorConfig`` specifying target and DuckDB path.
+
+    Returns:
+        Configured ``dlt`` destination object.
+    """
     if config.ingestion_target == "postgres_ods":
+        # Add `scripts/` so `runtime_secrets` resolves ODS/SIS Postgres credentials.
         scripts_dir = str(REPO_ROOT / "scripts")
         if scripts_dir not in sys.path:
             sys.path.insert(0, scripts_dir)
         from runtime_secrets import get_pg_connect_kwargs, get_secret
 
+        # Allow dedicated `ODS_POSTGRES_*` overrides while inheriting SIS defaults.
         kw = get_pg_connect_kwargs()
         host = os.getenv("ODS_POSTGRES_HOST", "").strip() or str(kw["host"])
         port = int(os.getenv("ODS_POSTGRES_PORT", "").strip() or str(kw["port"]))
         db = os.getenv("ODS_POSTGRES_DB", "").strip() or str(kw["dbname"])
+        # URL-encode credentials so special symbols never corrupt the Postgres DSN.
         user = quote_plus(os.getenv("ODS_POSTGRES_USER", "").strip() or str(kw["user"]))
         pw = quote_plus(get_secret("ODS_POSTGRES_PASSWORD", "") or str(kw["password"]))
+        # Preserve configured TLS `sslmode` when constructing the dlt Postgres URI.
         sslmode = str(kw.get("sslmode", "prefer"))
         return dlt.destinations.postgres(f"postgresql://{user}:{pw}@{host}:{port}/{db}?sslmode={sslmode}")
 
     from ingestion.connectors.router import make_duckdb_destination
 
+    # Default target lands in Server 2 DuckDB (`raw_ethos.*`).
     return make_duckdb_destination(config.duckdb_path)
 
 
 def exchange_ethos_api_key(base_url: str, api_key: str, timeout: int = 15) -> str:
-    """Exchange an Ellucian Ethos Integration API key via `POST /auth` for a short-lived JWT."""
+    """Exchange an Ellucian Ethos Integration API key via ``POST /auth`` for a JWT.
+
+    Args:
+        base_url: Ethos Integration API root URL.
+        api_key: Long-lived Ethos application API key.
+        timeout: HTTP timeout in seconds for the ``/auth`` token exchange.
+
+    Returns:
+        Short-lived Bearer JWT string returned by Ethos Integration.
+
+    Raises:
+        requests.HTTPError: If Ethos ``/auth`` returns a non-2xx status.
+        RuntimeError: If Ethos ``/auth`` responds 200 with an empty token body.
+    """
+    # Ethos Integration exchanges the API key in `Authorization: Bearer <api_key>`
+    # for a ~5-minute JWT returned as plain text in the response body.
     resp = requests.post(
         base_url.rstrip("/") + "/auth",
         headers={"Authorization": f"Bearer {api_key}"},
         timeout=timeout,
     )
+    # Raise immediately on HTTP 401/403/5xx from Ethos `/auth`.
     resp.raise_for_status()
     token = resp.text.strip()
+    # Guard against proxies returning 200 HTML/empty body instead of a JWT string.
     if not token:
         raise RuntimeError("Ellucian Ethos /auth returned an empty access token.")
     return token
@@ -694,30 +757,58 @@ def build_ethos_rest_config(
     page_limit: int = 500,
     configured_resources: list[str] | tuple[str, ...] | None = None,
 ) -> RESTAPIConfig:
-    """Build declarative `RESTAPIConfig` for the active tier of EEDM resources."""
+    """Build declarative ``RESTAPIConfig`` for active-tier Ellucian Ethos EEDM APIs.
+
+    Configures each EEDM resource with its pinned ``Accept`` media-type header
+    (``application/vnd.hedtech.integration.v<N>+json``), ``OffsetPaginator``,
+    and ``merge`` disposition keyed by EEDM UUID ``id``.
+
+    Args:
+        base_url: Ethos Integration API root URL.
+        bearer_token: Short-lived JWT obtained from ``POST /auth``.
+        ingestion_tier: Progressive ingestion tier (``1``, ``2``, or ``3``).
+        page_limit: Maximum records requested per paginated HTTP GET.
+        configured_resources: Optional explicit resource allowlist override.
+
+    Returns:
+        ``RESTAPIConfig`` dictionary consumable by ``dlt.sources.rest_api.rest_api_source``.
+    """
+    # Filter Ethos EEDM resource catalog down to the active onboarding tier/allowlist.
     active_specs = get_ethos_resource_specs(
         ingestion_tier=ingestion_tier,
         configured_resources=configured_resources,
     )
+    # Build one paginated dlt resource config per active Ethos EEDM endpoint.
     resources: list[Any] = []
     for spec in active_specs:
+        # Ethos EEDM endpoints paginate with ?offset=<N>&limit=<M> and return []
+        # when exhausted; stop_after_empty_page=True avoids relying on total-count headers.
         paginator = OffsetPaginator(
+            # Set Ethos page size (`limit`) and initial 0-based `offset`.
             limit=page_limit,
             offset=0,
+            # Name `offset` and `limit` query parameters per Ethos REST convention.
             offset_param="offset",
+            # Use Ethos query parameter names (`offset`, `limit`) for paging.
             limit_param="limit",
+            # Stop only when Ethos returns an empty JSON array (`[]`).
             total_path=None,
             stop_after_empty_page=True,
         )
+        # Register one dlt REST resource per EEDM endpoint with merge-by-UUID hints.
         resources.append(
             {
+                # Map EEDM table name, UUID primary key, and `merge` disposition.
                 "name": spec.table_name,
                 "primary_key": "id",
                 "write_disposition": "merge",
+                # Pin explicit column types so empty EEDM fields still create typed columns.
                 "columns": spec.columns,
+                # Configure resource endpoint with versioned EEDM Accept header & offset paginator.
                 "endpoint": {
                     "path": spec.endpoint_path,
                     "headers": {
+                        # Ethos requires version-negotiated media types per EEDM entity.
                         "Accept": f"application/vnd.hedtech.integration.v{spec.version}+json",
                     },
                     "paginator": paginator,
@@ -725,11 +816,14 @@ def build_ethos_rest_config(
             }
         )
 
+    # Assemble root `RESTAPIConfig` sharing the base URL and short-lived Bearer JWT.
     return {
         "client": {
+            # Normalize trailing slash so relative `api/...` resource paths join cleanly.
             "base_url": base_url.rstrip("/") + "/",
             "auth": {"type": "bearer", "token": bearer_token},
         },
+        # Include all tier-filtered EEDM resource definitions built above.
         "resources": resources,
     }
 
@@ -741,63 +835,97 @@ def run_ethos_connector(
     bearer_token: str | None = None,
     configured_resources: list[str] | tuple[str, ...] | None = None,
 ) -> dict[str, object]:
-    """Extract Ellucian Ethos EEDM JSON resources into `raw_ethos.*`."""
+    """Extract Ellucian Ethos EEDM JSON resources into ``raw_ethos.*``.
+
+    Args:
+        config: Active ``ConnectorConfig`` specifying target and ingestion tier.
+        base_url: Optional Ethos API base URL override.
+        api_key: Optional Ethos Integration API key exchanged via ``/auth``.
+        bearer_token: Optional pre-minted Ethos JWT skipping ``/auth``.
+        configured_resources: Optional resource subset filter.
+
+    Returns:
+        Dictionary summarizing loaded EEDM tables, target dataset, and load
+        package count (or ``status="deferred"`` during peak blackout windows).
+
+    Raises:
+        RuntimeError: If neither ``ETHOS_API_KEY`` nor ``ETHOS_BEARER_TOKEN`` is set.
+    """
     from ingestion.connectors.sql_sis import get_source_pacing_config, is_in_peak_blackout_window
 
+    # Respect campus peak registration blackout windows before hammering Ethos APIs.
     _, _, allow_blackout = get_source_pacing_config()
     in_blackout, active_win = is_in_peak_blackout_window()
     if in_blackout and not allow_blackout:
+        # Return structured deferred status so Dagster sensors/logs record the skip cleanly.
         return {
             "tables": [],
             "dataset": "raw_ethos",
             "destination": config.ingestion_target,
+            # Surface active blackout window name for operator run-history visibility.
             "status": "deferred",
             "reason": "peak_blackout_window",
             "active_window": active_win,
         }
+    # Resolve pre-minted JWT or API key from explicit overrides / secret files.
     resolved_token = bearer_token if bearer_token is not None else _get_secret("ETHOS_BEARER_TOKEN", "")
     resolved_key = api_key if api_key is not None else _get_secret("ETHOS_API_KEY", "")
+    # Fail fast with actionable env var instructions when neither credential is present.
     if not resolved_token and not resolved_key:
         raise RuntimeError(
             "Missing Ellucian Ethos credentials: set ETHOS_API_KEY (or ETHOS_API_KEY_FILE) "
             "or ETHOS_BEARER_TOKEN."
         )
 
+    # Exchange long-lived API key via `POST /auth` when no pre-minted JWT was supplied.
     resolved_url = (
+        # Default to Ellucian's standard cloud Ethos Integration base URL.
         base_url or os.getenv("ETHOS_BASE_URL", "https://integrate.elluciancloud.com")
     ).strip()
     if not resolved_token:
         resolved_token = exchange_ethos_api_key(resolved_url, resolved_key)
 
+    # Clamp page size >= 1 (default 500 matches Ethos Integration max page limit).
     page_limit = max(1, int(os.getenv("ETHOS_PAGE_LIMIT", "500").strip() or "500"))
+    # Resolve active EEDM specs for reporting loaded table names after `pipeline.run`.
     active_specs = get_ethos_resource_specs(
         ingestion_tier=config.ingestion_tier,
         configured_resources=configured_resources,
     )
+    # Build declarative `RESTAPIConfig` covering active EEDM endpoints for this tier.
     rest_cfg = build_ethos_rest_config(
         base_url=resolved_url,
         bearer_token=resolved_token,
         ingestion_tier=config.ingestion_tier,
+        # Forward configured page size and optional resource allowlist.
         page_limit=page_limit,
         configured_resources=configured_resources,
     )
     from ingestion.connectors.router import resolve_dlt_schema_contract
 
+    # INVARIANT: `max_table_nesting=0` keeps nested EEDM objects (names, credentials,
+    # academicPeriod refs) as raw JSON columns on the top-level table so dbt Ethos
+    # adapter views (`json_extract_string`) receive predictable paths without child tables.
     source = rest_api_source(rest_cfg, max_table_nesting=0)
+    # Initialize dlt pipeline targeting `raw_ethos` on DuckDB or Postgres ODS.
     pipeline = dlt.pipeline(
         pipeline_name=f"campus_ethos_{config.ingestion_target}",
         destination=_resolve_destination(config),
         dataset_name="raw_ethos",
     )
+    # Apply `schema_contract` to guard against unexpected EEDM payload drift.
     load_info = pipeline.run(
         source,
         schema_contract=resolve_dlt_schema_contract(),
     )
     loaded_tables = [s.table_name for s in active_specs]
+    # Return summary dictionary consumed by `router.py` and Dagster asset metadata.
     return {
+        # Report loaded EEDM table names, target dataset, and load-package count.
         "tables": loaded_tables,
         "dataset": "raw_ethos",
         "destination": config.ingestion_target,
+        # Mark `ods_synced=False` so router triggers ODS -> DuckDB sync when applicable.
         "ods_synced": False,
         "load_packages": len(load_info.loads_ids),
     }

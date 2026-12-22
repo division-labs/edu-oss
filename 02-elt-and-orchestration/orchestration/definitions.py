@@ -47,18 +47,33 @@ dbt_project = DbtProject(project_dir=DBT_PROJECT_DIR)
 
 
 def _duckdb_path() -> Path:
+    """Resolve the active DuckDB lakehouse path relative to ``REPO_ROOT`` if relative.
+
+    Returns:
+        Absolute path to the DuckDB lakehouse file.
+    """
     raw = Path(os.getenv("DUCKDB_PATH", "data/university_lakehouse.duckdb"))
     return raw if raw.is_absolute() else (REPO_ROOT / raw).resolve()
 
 
 @asset(group_name="bronze_ingestion")
 def sis_and_external_bronze(context: AssetExecutionContext) -> str:
-    """Route Bronze ingestion across synthetic reference extractors and campus ERP connectors."""
+    """Route Bronze ingestion across synthetic extractors and campus ERP connectors.
+
+    Args:
+        context: Dagster execution context providing structured run logging.
+
+    Returns:
+        Encoded asset summary string returned by ``IngestionResult.as_asset_value()``.
+    """
     from ingestion.connectors.router import load_connector_config, route_bronze_ingestion
 
+    # Load `SOURCE_MODE`/`SOURCE_ERP`/`INGESTION_TIER` config and execute matching extractor.
     cfg = load_connector_config()
     result = route_bronze_ingestion(cfg, logger=context.log)
+    # Surface mode, ERP, target, and tier in Dagster run logs for auditability.
     context.log.info(
+        # Log active mode, ERP, target, and progressive tier in Dagster UI.
         f"Loaded Bronze schema '{result.raw_schema}' "
         f"(mode={result.source_mode}, erp={result.source_erp}, "
         f"target={result.ingestion_target}, tier={result.ingestion_tier})."
@@ -70,17 +85,33 @@ def sis_and_external_bronze(context: AssetExecutionContext) -> str:
 def university_analytics_dbt_assets(
     context: AssetExecutionContext, dbt: DbtCliResource
 ) -> Iterator[object]:
-    """Stream dbt Core asset materializations after validating the Bronze schema contract gate."""
+    """Stream dbt Core asset materializations after validating Bronze schema contracts.
+
+    Runs ``validate_bronze_schema_contract`` as a fail-fast preflight before
+    invoking ``dbt build`` via ``dagster-dbt`` so missing ERP columns surface
+    immediately with remediation hints rather than mid-DAG SQL failures.
+
+    Args:
+        context: Dagster execution context for the dbt asset group.
+        dbt: Configured ``DbtCliResource`` pointing at ``university_analytics``.
+
+    Yields:
+        ``dagster-dbt`` asset materialization and test check events.
+    """
     from ingestion.bronze_contract_gate import validate_bronze_schema_contract
     from ingestion.connectors.router import build_dbt_cli_args, load_connector_config
 
     cfg = load_connector_config()
+    # Assert every Bronze table/column referenced by active dbt models exists in DuckDB.
     report = validate_bronze_schema_contract(cfg)
     context.log.info(
         f"Bronze schema contract gate passed ({report.checked_tables} tables, "
         f"{report.checked_columns} columns)."
     )
+    # Assemble `dbt build` args including `--select` / `--vars` for campus mode.
     cli_args = build_dbt_cli_args(cfg)
+    # `.stream()` executes the dbt subprocess and yields Dagster AssetMaterialization
+    # / AssetCheckResult events as each node finishes.
     yield from dbt.cli(cli_args, context=context).stream()
 
 
@@ -89,45 +120,70 @@ def university_analytics_dbt_assets(
     deps=[university_analytics_dbt_assets],
 )
 def gold_marts_to_minio_parquet(context: AssetExecutionContext) -> str:
-    """Export Gold marts from DuckDB to MinIO lakehouse-gold as Zstd Parquet via Arrow zero-copy."""
+    """Export curated Gold marts from DuckDB to MinIO as Zstd Parquet via Arrow.
+
+    Uses DuckDB's ``.to_arrow_table()`` zero-copy C++ export piped directly into
+    ``pyarrow.parquet.write_table`` in an in-memory ``BytesIO`` buffer, avoiding
+    Python tuple-by-tuple materialization.
+
+    Args:
+        context: Dagster execution context for MinIO upload logging.
+
+    Returns:
+        Constant status marker ``"gold_exported"``.
+    """
+    # Import Arrow/Parquet writer lazily so Dagster code-server startup stays fast.
     import io
     import sys
 
+    # `pyarrow.parquet` writes in-memory Zstd Parquet buffers without temp files.
     import pyarrow.parquet as pq
 
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
     from runtime_secrets import get_minio_client
 
     duckdb_path = _duckdb_path()
+    # Use least-privilege `gold-writer` MinIO IAM credentials (never root admin).
     client = get_minio_client("gold-writer")
     bucket = os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold")
     if not client.bucket_exists(bucket):
         client.make_bucket(bucket)
 
+    # Export canonical L1/L2 Gold analytical marts for external BI/compliance consumers.
     marts = [
+        # Institutional academic calendar plus core enrollment, retention, DFW, and net-tuition marts.
         "dim_academic_calendar",
         "mart_census_control_totals",
         "mart_ipeds_retention",
+        # Gateway course DFW rates and net tuition/financial aid summary marts.
         "mart_course_bottlenecks",
         "mart_net_tuition_aid",
     ]
+    # Open DuckDB read-only to stream each Gold mart into Zstd Parquet buffers.
     con = duckdb.connect(str(duckdb_path), read_only=True)
     try:
         for mart in marts:
+            # Zero-copy columnar export directly from DuckDB C++ buffers into PyArrow.
             table = con.sql(f"SELECT * FROM main_gold.{mart}").to_arrow_table()
+            # Serialize Zstd-compressed Parquet into memory and rewind BytesIO to byte 0.
             buf = io.BytesIO()
             pq.write_table(table, buf, compression="zstd")
             data = buf.getvalue()
+            # Reset stream cursor to start so `put_object` reads the complete payload.
             buf.seek(0)
+            # Upload Parquet snapshot under `marts/<mart>.parquet` in `lakehouse-gold`.
             client.put_object(
                 bucket,
                 f"marts/{mart}.parquet",
                 buf,
+                # Provide exact byte length required by MinIO S3 streaming upload API.
                 length=len(data),
                 content_type="application/octet-stream",
             )
+            # Log exported Gold row count and destination MinIO URI.
             context.log.info(f"Exported main_gold.{mart} ({table.num_rows} rows) -> s3://{bucket}/marts/{mart}.parquet")
     finally:
+        # Release DuckDB read handle immediately after all mart uploads finish.
         con.close()
     return "gold_exported"
 
@@ -137,15 +193,31 @@ def gold_marts_to_minio_parquet(context: AssetExecutionContext) -> str:
     deps=[university_analytics_dbt_assets],
 )
 def ml_gateway_dfw_scoring(context: AssetExecutionContext) -> str:
-    """Train/score L2-isolated XGBoost DFW bottleneck risk model with SHAP, calibration, and MLflow/MinIO logging."""
+    """Train/score L2-isolated XGBoost DFW bottleneck risk model with SHAP & calibration.
+
+    Note:
+        Executes ``04-bi-and-analytics/ml/gateway_dfw_xgboost.py`` strictly
+        against ``L2_Internal``/``L1_Public`` features and writes predictions
+        back to Gold/MinIO/MLflow without ever touching ``L3``/``L4`` tables.
+
+    Args:
+        context: Dagster execution context.
+
+    Returns:
+        Run identifier string ``"ml_scored:<run_id>"``.
+    """
+    # Execute the ML scoring module via `runpy` so Dagster needs no package install of `04-bi-and-analytics`.
     script = REPO_ROOT / "04-bi-and-analytics" / "ml" / "gateway_dfw_xgboost.py"
     mod = runpy.run_path(str(script))
+    # Train/score L2-only XGBoost DFW model and persist predictions to DuckDB + MinIO.
     metrics = mod["run_gateway_dfw_pipeline"](
         duckdb_path=_duckdb_path(),
         write_to_duckdb=True,
         upload_to_minio=True,
     )
+    # Log ROC-AUC, Brier calibration, and demographic-parity fairness metrics in Dagster UI.
     context.log.info(
+        # Surface model quality, fairness, and artifact-logging status in run metadata.
         f"XGBoost DFW scoring run={metrics.run_id} rows={metrics.row_count} "
         f"roc_auc={metrics.roc_auc} brier={metrics.brier_score} "
         f"dp_diff={metrics.demographic_parity_diff} mlflow={metrics.mlflow_logged} minio={metrics.minio_logged}"
@@ -158,29 +230,49 @@ def ml_gateway_dfw_scoring(context: AssetExecutionContext) -> str:
     deps=[university_analytics_dbt_assets, ml_gateway_dfw_scoring],
 )
 def bi_duckdb_snapshot(context: AssetExecutionContext) -> str:
-    """Refresh read-only v1.4.0 DuckDB BI snapshot and warm Superset Redis cache."""
+    """Refresh read-only DuckDB BI snapshot and warm Superset Redis cache.
+
+    Executes ``bootstrap_superset.build_bi_duckdb_snapshot()`` to copy strictly
+    ``L1_Public``/``L2_Internal`` Gold and Semantic models into
+    ``data/university_lakehouse_bi.duckdb`` (DuckDB v1.4.0 storage format), then
+    pre-queries every chart via Superset's REST API so Redis cache is warm.
+
+    Args:
+        context: Dagster execution context for logging.
+
+    Returns:
+        Status marker ``"bi_snapshot_refreshed"``.
+    """
     script = REPO_ROOT / "04-bi-and-analytics" / "superset" / "bootstrap_superset.py"
+    # runpy avoids import-path coupling when Dagster runs from 02-elt-and-orchestration/.
     mod = runpy.run_path(str(script))
     mod["build_bi_duckdb_snapshot"]()
     context.log.info("Refreshed data/university_lakehouse_bi.duckdb for Superset.")
 
+    # Probe Superset health and pre-warm chart data endpoints into Redis cache.
     superset_url = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
     try:
         health = requests.get(f"{superset_url}/health", timeout=3)
         if health.ok:
+            # SupersetClient handles JWT login + CSRF token handshake automatically.
             client = mod["SupersetClient"](
+                # Authenticate against Superset API with admin service credentials.
                 superset_url,
                 os.getenv("SUPERSET_USER", "admin"),
                 get_secret("SUPERSET_PASSWORD", "admin"),
             )
+            # Rison query `(page_size:50)` fetches up to 50 chart IDs in one REST call.
             charts = client.session.get(f"{superset_url}/api/v1/chart/?q=(page_size:50)", timeout=10).json().get("result", [])
             warmed = 0
             for ch in charts:
+                # Requesting `/data/` forces Superset to execute and cache the chart query.
                 r = client.session.get(f"{superset_url}/api/v1/chart/{ch['id']}/data/", timeout=15)
                 if r.ok:
                     warmed += 1
+            # Log count of Superset charts whose Redis cache entries were warmed.
             context.log.info(f"Warmed Superset Redis cache for {warmed} charts.")
     except requests.RequestException as exc:
+        # Superset may be stopped in core-only dev runs; cache warming is best-effort.
         context.log.warning(f"Superset cache warming skipped ({exc}).")
     return "bi_snapshot_refreshed"
 
@@ -190,20 +282,36 @@ def bi_duckdb_snapshot(context: AssetExecutionContext) -> str:
     deps=[university_analytics_dbt_assets, ml_gateway_dfw_scoring, bi_duckdb_snapshot],
 )
 def openmetadata_governance_sync(context: AssetExecutionContext) -> str:
-    """Sync dbt manifest, lineage, Superset dashboards, and dbt test results to OpenMetadata."""
+    """Sync dbt manifest, lineage, Superset dashboards, and dbt tests to OpenMetadata.
+
+    Args:
+        context: Dagster execution context for logging.
+
+    Returns:
+        ``"openmetadata_synced"`` on completion, or ``"openmetadata_skipped"`` if
+        OpenMetadata is unreachable and ``OM_STRICT_SYNC`` is not ``"true"``.
+
+    Raises:
+        RuntimeError: If OpenMetadata is unreachable and ``OM_STRICT_SYNC=true``.
+    """
+    # Probe OpenMetadata version endpoint first to verify service reachability.
     om_url = os.getenv("OPENMETADATA_API_URL", "http://localhost:8585/api/v1").rstrip("/")
     try:
         health = requests.get(f"{om_url}/system/version", timeout=5)
         health.raise_for_status()
     except requests.RequestException as exc:
+        # Standup/production environments enable OM_STRICT_SYNC=true so governance
+        # drift cannot silently pass when OpenMetadata is down.
         if os.getenv("OM_STRICT_SYNC", "false").lower() == "true":
             raise RuntimeError(f"OpenMetadata unreachable at {om_url}: {exc}") from exc
         context.log.warning(f"OpenMetadata unreachable at {om_url}; skipping sync ({exc}).")
         return "openmetadata_skipped"
 
+    # Run `load_openmetadata_governance.py` to push dbt catalog, lineage, and tests.
     script = REPO_ROOT / "03-data-governance" / "scripts" / "load_openmetadata_governance.py"
     mod = runpy.run_path(str(script))
     mod["main"]()
+    # Record successful catalog/lineage/test synchronization in Dagster asset logs.
     context.log.info("Synced lineage, Superset dashboards, dbt test results, and APIs to OpenMetadata.")
     return "openmetadata_synced"
 
@@ -213,31 +321,49 @@ def openmetadata_governance_sync(context: AssetExecutionContext) -> str:
     deps=[university_analytics_dbt_assets],
 )
 def phase6_statutory_and_sem_exports(context: AssetExecutionContext) -> str:
-    """Generate State SLDS, SEM 5-yr forecast, NSC ST3 exchange, and Evidence-as-Code, then archive to MinIO."""
+    """Generate Phase 6 statutory/SEM exports and archive them to MinIO.
+
+    Produces State SLDS pipe-delimited files, 5-year SEM cohort forecasts,
+    NSC StudentTracker 3.0 request/audit files, HLC accreditation matrices, and
+    MAD drift reports, uploading each artifact to ``s3://<gold>/compliance/``.
+
+    Args:
+        context: Dagster execution context.
+
+    Returns:
+        Status marker ``"phase6_archived"``.
+    """
     import sys
 
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
     from runtime_secrets import get_minio_client
 
+    # Load all four Phase 6 statutory/SEM/accreditation generator scripts via `runpy`.
     slds_mod = runpy.run_path(str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "state_slds" / "state_slds_export.py"))
     sem_mod = runpy.run_path(str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "sem_forecast" / "sem_cohort_forecast.py"))
     nsc_mod = runpy.run_path(str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "nsc" / "nsc_studenttracker_exchange.py"))
     acc_mod = runpy.run_path(str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "dbt_marts" / "render_accreditation_matrix.py"))
 
+    # Materialize pipe-delimited SLDS, SEM forecast, NSC files, and HLC Markdown matrix.
     psv_path = slds_mod["export_slds_pipe_delimited"]()
     sem_path = sem_mod["main"]()
+    # Generate outbound NSC StudentTracker 3.0 request and validate sample return file.
     nsc_req = nsc_mod["generate_nsc_request_file"]()
     nsc_aud = nsc_mod["validate_nsc_return_file"]()
     acc_mod["main"]()
 
+    # Upload statutory/SEM exports to `lakehouse-gold/compliance/` using `gold-writer`.
     client = get_minio_client("gold-writer")
     bucket = os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold")
     for fpath in (psv_path, sem_path, nsc_req, nsc_aud):
+        # `fput_object` streams a local file path directly into MinIO S3 storage.
         client.fput_object(bucket, f"compliance/{fpath.name}", str(fpath))
         context.log.info(f"Archived {fpath.name} -> s3://{bucket}/compliance/{fpath.name}")
 
+    # Run metadata-driven MAD drift profiler and archive `data_drift_profile.json`.
     drift_mod = runpy.run_path(str(REPO_ROOT / "02-elt-and-orchestration" / "orchestration" / "metadata_drift_profiler.py"))
     drift_path = drift_mod["main"]()
+    # Archive drift JSON report alongside compliance artifacts in MinIO.
     client.fput_object(bucket, f"compliance/{drift_path.name}", str(drift_path))
     context.log.info(f"Archived {drift_path.name} -> s3://{bucket}/compliance/{drift_path.name}")
     return "phase6_archived"
@@ -247,19 +373,29 @@ def phase6_statutory_and_sem_exports(context: AssetExecutionContext) -> str:
     group_name="data_governance",
 )
 def quarterly_compliance_audit_report(context: AssetExecutionContext) -> str:
-    """Generate quarterly FERPA, pg_roles/pgaudit, Sandbox, and EduAI compliance artifacts."""
+    """Generate quarterly FERPA, pg_roles/pgaudit, Sandbox, and EduAI compliance artifacts.
+
+    Args:
+        context: Dagster execution context.
+
+    Returns:
+        Summary string ``"audit_generated:<total_entries>"``.
+    """
     import sys
 
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
     from runtime_secrets import get_minio_client
 
+    # Build quarterly FERPA + RBAC + EduAI SHA-256 audit evidence packet.
     audit_mod = runpy.run_path(str(REPO_ROOT / "scripts" / "compliance_audit_report.py"))
     json_path, md_path, report = audit_mod["generate_compliance_report"]()
     context.log.info(f"Generated compliance audit artifacts: {md_path.name}, {json_path.name}")
+    # Archive audit JSON/Markdown to `lakehouse-gold` when MinIO is running.
     try:
         client = get_minio_client("gold-writer")
         bucket = os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold")
         if client.bucket_exists(bucket):
+            # Upload both machine-readable JSON and human-readable Markdown audit evidence.
             for fpath in (json_path, md_path):
                 client.fput_object(bucket, f"compliance/audits/{fpath.name}", str(fpath))
     except Exception as exc:  # noqa: BLE001
@@ -267,6 +403,8 @@ def quarterly_compliance_audit_report(context: AssetExecutionContext) -> str:
     return f"audit_generated:{report['eduai_audit_summary']['total_entries']}"
 
 
+# Serialize DuckDB-writing jobs (`max_concurrent_runs: "1"`) because DuckDB
+# allows only a single read-write process lock on `university_lakehouse.duckdb`.
 full_elt_job = define_asset_job(
     name="eduoss_daily_elt_job",
     selection=AssetSelection.all() - AssetSelection.assets(quarterly_compliance_audit_report),
@@ -332,82 +470,120 @@ quarterly_compliance_schedule = ScheduleDefinition(
     default_status=DefaultSensorStatus.RUNNING,
 )
 def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
-    r"""Emit structured JSONL incident alert and optional webhook when the ELT job fails."""
+    """Emit structured JSONL incident alert and optional notifications on ELT failure.
+
+    Appends every job failure to ``logs/dagster_failure_alerts.jsonl``. When
+    ``ALERT_MODE`` is ``live`` (not ``shadow``), also dispatches SMTP email,
+    Slack/Teams webhook, and a ``P1_Critical`` Frappe Helpdesk ticket.
+
+    Args:
+        context: Dagster run-failure context carrying ``dagster_run`` and
+            ``failure_event`` metadata.
+    """
+    # Always persist a local JSONL incident record regardless of `ALERT_MODE`.
     alert = {
+        # Timestamp, job name, run ID, and exception message for structured triage.
         "timestamp_utc": datetime.now(UTC).isoformat(),
         "job_name": context.dagster_run.job_name,
         "run_id": context.dagster_run.run_id,
         "error": context.failure_event.message,
     }
+    # Write failure details to `logs/dagster_failure_alerts.jsonl` for local audit.
     log_dir = REPO_ROOT / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     alert_file = log_dir / "dagster_failure_alerts.jsonl"
+    # Append single-line JSONL record so log shippers/tests can tail failures safely.
     with alert_file.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(alert) + "\n")
     context.log.error(f"ELT FAILURE ALERT recorded to {alert_file}: {alert}")
 
     alert_mode = os.getenv("ALERT_MODE", "live").strip().lower()
+    # INVARIANT: In pilot/shadow mode, log locally without paging campus SMTP/helpdesk.
     if alert_mode == "shadow":
         context.log.info("ALERT_MODE=shadow active; skipping external webhook/SMTP/Frappe delivery.")
         return
 
+    # Optional SMTP email notification when `SMTP_HOST` and recipient are configured.
     smtp_host = os.getenv("SMTP_HOST", os.getenv("EMAIL_SMTP_HOST", "")).strip()
     mail_to = os.getenv("ALERT_EMAIL_TO", os.getenv("EMAIL_INTAKE_ADDRESS", "")).strip()
     if smtp_host and mail_to:
+        # Lazy-import stdlib SMTP helpers only when email alerting is enabled.
         import smtplib
         from email.message import EmailMessage
 
+        # Parse Mailpit/campus SMTP port, STARTTLS flag, and optional auth credentials.
         smtp_port = int(os.getenv("SMTP_PORT", os.getenv("EMAIL_SMTP_PORT", "1025")) or "1025")
         use_tls = os.getenv("SMTP_USE_STARTTLS", os.getenv("EMAIL_SMTP_STARTTLS", "false")).strip().lower() in {"1", "true", "yes"}
         smtp_user = os.getenv("SMTP_USER", "").strip()
         smtp_pw_file = os.getenv("EMAIL_SMTP_PASSWORD_FILE", "").strip()
+        # Prefer Docker/systemd secret file over plaintext env var when present.
         smtp_pw = Path(smtp_pw_file).read_text(encoding="utf-8").strip() if (smtp_pw_file and Path(smtp_pw_file).is_file()) else os.getenv("EMAIL_SMTP_PASSWORD", "")
+        # Build RFC-5322 email via stdlib `EmailMessage`.
         msg = EmailMessage()
         msg["Subject"] = f"[edu-oss ALERT] Dagster job {alert['job_name']} failed ({str(alert['run_id'])[:8]})"
+        # Populate sender and recipient headers before setting plain-text body.
         msg["From"] = os.getenv("MAIL_FROM", mail_to)
         msg["To"] = mail_to
+        # Embed failing job name, run ID, and exception message in plain-text body.
         msg.set_content(f"Dagster job `{alert['job_name']}` failed (run `{alert['run_id']}`):\n\n{alert['error']}")
         try:
+            # Open SMTP connection, upgrade to STARTTLS if configured, and send alert.
             with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as client:
                 if use_tls:
                     client.starttls()
+                # Authenticate only when both SMTP username and password are supplied.
                 if smtp_user and smtp_pw:
                     client.login(smtp_user, smtp_pw)
                 client.send_message(msg)
+        # Never block Slack/Frappe delivery if SMTP relay is misconfigured or down.
         except (OSError, smtplib.SMTPException) as exc:
             context.log.warning(f"SMTP failure alert skipped ({exc}).")
 
+    # Optional Slack/Teams incoming webhook notification.
     webhook_url = os.getenv("ALERT_WEBHOOK_URL", "").strip()
     if webhook_url:
+        # Dispatch Slack/Teams-compatible JSON `{"text": ...}` payload with 10s timeout.
         try:
+            # Post short alert summary so operators see failing job name and run ID.
             requests.post(
                 webhook_url,
                 json={
+                    # Format Slack/Teams `text` body with job name, run ID, and error summary.
                     "text": f"[edu-oss ALERT] Dagster job `{alert['job_name']}` failed (run `{alert['run_id']}`): {alert['error']}"
                 },
                 timeout=10,
             ).raise_for_status()
         except requests.RequestException as exc:
+            # Never raise from webhook failure so Frappe ticket creation still runs.
             context.log.warning(f"Failed to deliver alert webhook to {webhook_url}: {exc}")
 
+    # File a `P1_Critical` / `Urgent` incident ticket in Frappe Helpdesk.
     frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
     try:
         sess = requests.Session()
+        # Authenticate Frappe `Session` cookie jar before creating the `HD Ticket`.
         sess.post(
             f"{frappe_url}/api/method/login",
+            # Post form-encoded credentials (`usr`, `pwd`) to obtain `sid` cookie.
             data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": get_secret("FRAPPE_PASSWORD", "admin")},
             timeout=5,
         ).raise_for_status()
+        # Submit P1 incident ticket to Frappe Helpdesk with truncated run ID.
         sess.post(
             f"{frappe_url}/api/resource/HD Ticket",
+            # Embed full Dagster exception trace and route to IR analytics queue.
             json={
+                # Include P1 prefix, job name, and truncated run ID in ticket subject.
                 "subject": f"[P1_Critical] Dagster Failure: {alert['job_name']} ({alert['run_id'][:8]})",
                 "description": alert["error"],
                 "priority": "Urgent",
+                # Route pipeline failures directly to the core IR analytics agent queue.
                 "agent_group": "ir-core-analytics",
                 "ticket_type": "Dashboard Access or Bug",
+                # Attribute automated ticket creation to the Dagster alert sender.
                 "raised_by": "dagster-alerts@eduoss.local",
             },
+            # Cap ticket POST request at 10s so Frappe outages do not stall Dagster sensors.
             timeout=10,
         ).raise_for_status()
     except requests.RequestException as exc:
@@ -418,30 +594,55 @@ def evaluate_calendar_milestones(
     duckdb_path: Path,
     target_date: str | None = None,
 ) -> list[RunRequest] | SkipReason:
-    """Inspect `dim_institutional_calendar` (or `dim_academic_calendar`) for census/midterm/EOT/R2T4 milestones and breaks."""
+    """Inspect institutional calendar tables for census, midterm, EOT, and R2T4 milestones.
+
+    Groups matching careers by ``(milestone_type, term_code, milestone_date)``
+    so each milestone fires one deterministic ``RunRequest`` keyed by date.
+
+    Args:
+        duckdb_path: Path to ``university_lakehouse.duckdb``.
+        target_date: Optional ISO date ``YYYY-MM-DD`` override (defaults to
+            DuckDB ``CURRENT_DATE``).
+
+    Returns:
+        List of Dagster ``RunRequest`` objects with ``eduoss/*`` tags, or a
+        ``SkipReason`` when no milestone falls on the target date.
+    """
     if not duckdb_path.exists():
         return SkipReason("Lakehouse DuckDB not initialized yet.")
+    # Open DuckDB read-only to inspect institutional or academic calendar milestone flags.
     con = duckdb.connect(str(duckdb_path), read_only=True)
     try:
+        # Prefer `dim_institutional_calendar` (includes R2T4 60% & break flags) when built.
         has_inst = con.execute(
+            # Probe DuckDB catalog to check whether `dim_institutional_calendar` exists.
             "SELECT COUNT(*) FROM information_schema.tables "
             "WHERE table_schema = 'main_gold' AND table_name = 'dim_institutional_calendar'"
         ).fetchone()
+        # Select `dim_institutional_calendar` when present, else legacy `dim_academic_calendar`.
         use_inst = bool(has_inst and has_inst[0] > 0)
         tbl_name = "main_gold.dim_institutional_calendar" if use_inst else "main_gold.dim_academic_calendar"
+        # Fall back cleanly to `FALSE` constants when querying legacy `dim_academic_calendar`.
         cols = (
+            # Full institutional calendar includes R2T4 60% and campus break flags.
             "career_code, term_code, is_census_day, is_midterm_day, is_eot_day, "
             "is_r2t4_60pct_day, is_campus_break_or_closure, CAST(calendar_date AS VARCHAR) AS milestone_date"
             if use_inst
+            # Legacy academic calendar emits FALSE stubs for R2T4 and break booleans.
             else "career_code, term_code, is_census_day, is_midterm_day, is_eot_day, "
+            # Alias missing columns as FALSE so downstream tuple unpacking stays uniform.
             "FALSE AS is_r2t4_60pct_day, FALSE AS is_campus_break_or_closure, CAST(calendar_date AS VARCHAR) AS milestone_date"
         )
+        # Filter only rows where at least one reporting milestone boolean is TRUE.
         cond = (
+            # Include R2T4 60% day predicate only when `dim_institutional_calendar` exists.
             "(is_census_day IS TRUE OR is_midterm_day IS TRUE OR is_eot_day IS TRUE OR is_r2t4_60pct_day IS TRUE)"
             if use_inst
             else "(is_census_day IS TRUE OR is_midterm_day IS TRUE OR is_eot_day IS TRUE)"
         )
+        # Parameterize `target_date` if provided; otherwise evaluate DuckDB `CURRENT_DATE`.
         if target_date is not None:
+            # Query milestone flags for the explicit `target_date` test/backfill override.
             hits = con.execute(
                 f"""
                 SELECT {cols}
@@ -450,9 +651,11 @@ def evaluate_calendar_milestones(
                   AND {cond}
                 ORDER BY term_code, career_code;
                 """,
+                # Bind `target_date` ISO string parameter safely via `?`.
                 [target_date],
             ).fetchall()
         else:
+            # Production sensor ticks omit `target_date` and query live DuckDB `CURRENT_DATE`.
             hits = con.execute(
                 f"""
                 SELECT {cols}
@@ -463,35 +666,50 @@ def evaluate_calendar_milestones(
                 """
             ).fetchall()
     finally:
+        # Always close DuckDB read connection before returning RunRequests.
         con.close()
 
     if not hits:
         return SkipReason("No career census, midterm, EOT, or R2T4 60% milestone scheduled for today.")
 
+    # Coalesce multiple careers hitting the same `(milestone_type, term, date)` into one run.
     grouped: dict[tuple[str, str, str], tuple[list[str], bool]] = {}
     for career_code, term_code, is_census, is_midterm, is_eot, is_r2t4, is_brk, m_date in hits:
+        # Expand each milestone boolean flag into its canonical `m_type` tag.
         for flag, m_type in (
+            # Map calendar boolean columns to Dagster `eduoss/milestone` tag names.
             (is_census, "census"),
             (is_midterm, "midterm"),
+            # Map end-of-term and federal R2T4 60% checkpoints to milestone tags.
             (is_eot, "eot"),
             (is_r2t4, "r2t4_60pct"),
         ):
+            # Only group active milestone flags; track whether any row falls on a break.
             if flag:
+                # Track career list and whether any matching calendar row falls on a break.
                 bucket, _brk_flag = grouped.setdefault((m_type, str(term_code), str(m_date)), ([], False))
                 bucket.append(str(career_code))
+                # Mark group as campus-break if any matching career calendar row is a closure.
                 if is_brk:
                     grouped[(m_type, str(term_code), str(m_date))] = (bucket, True)
 
     requests_out: list[RunRequest] = []
+    # Emit one deterministic `RunRequest` per milestone keyed by `run_key` for idempotency.
     for (m_type, term_code, m_date), (careers, is_brk) in sorted(grouped.items()):
         careers_csv = ",".join(sorted(set(careers)))
+        # Build RunRequest with unique `milestone:...` run_key and tag payload.
         requests_out.append(
             RunRequest(
+                # Deterministic run_key prevents duplicate Dagster runs per milestone date.
                 run_key=f"milestone:{m_type}:{term_code}:{m_date}",
+                # Attach `eduoss/*` tags so downstream assets/audits see milestone context.
                 tags={
+                    # Canonical milestone identifier (`census`, `midterm`, `eot`, `r2t4_60pct`).
                     "eduoss/milestone": m_type,
+                    # Alias `r2t4_60pct` to `eot` snapshot_type for statutory archiver parity.
                     "eduoss/snapshot_type": "eot" if m_type == "r2t4_60pct" else m_type,
                     "eduoss/term_code": term_code,
+                    # Record affected career codes, milestone date, and break override flag.
                     "eduoss/careers": careers_csv,
                     "eduoss/milestone_date": m_date,
                     "eduoss/campus_break": "true" if is_brk else "false",
@@ -506,20 +724,36 @@ def evaluate_statutory_deadline_alerts(
     target_date: str | None = None,
     within_days: int = 7,
 ) -> list[dict[str, object]]:
-    """Return statutory filing windows closing within `within_days` of `target_date` (or CURRENT_DATE)."""
+    """Return statutory filing windows closing within ``within_days`` of a date.
+
+    Args:
+        duckdb_path: Path to ``university_lakehouse.duckdb``.
+        target_date: Optional ISO date ``YYYY-MM-DD``; defaults to ``CURRENT_DATE``.
+        within_days: Inclusive lookahead horizon in calendar days.
+
+    Returns:
+        List of dicts describing upcoming statutory filing deadlines ordered by
+        ``end_date`` and ``event_id``.
+    """
     if not duckdb_path.exists():
         return []
     con = duckdb.connect(str(duckdb_path), read_only=True)
     try:
+        # Guard against unbuilt Gold planning events table before querying deadlines.
         has_ev = con.execute(
+            # Check `information_schema` so uninitialized databases return `[]` safely.
             "SELECT COUNT(*) FROM information_schema.tables "
             "WHERE table_schema = 'main_gold' AND table_name = 'fct_institutional_planning_events'"
         ).fetchone()
+        # Return empty deadline list when Gold planning table has not been built yet.
         if not has_ev or has_ev[0] == 0:
             return []
+        # Repeat `target_date` parameter three times matching the three `{ref_expr}` placeholders.
         ref_expr = "CAST(? AS DATE)" if target_date is not None else "CURRENT_DATE"
         params = [target_date] if target_date is not None else []
+        # Query statutory filing deadlines closing within `[ref_expr, ref_expr + within_days]`.
         rows = con.execute(
+            # Compute `days_remaining` relative to `ref_expr` inside DuckDB SQL.
             f"""
             SELECT event_id, event_name, event_owner, CAST(end_date AS VARCHAR),
                    (end_date - {ref_expr}) AS days_remaining, accreditation_ref
@@ -529,20 +763,26 @@ def evaluate_statutory_deadline_alerts(
               AND (end_date - {ref_expr}) <= ?
             ORDER BY end_date, event_id;
             """,
+            # Bind optional `target_date` three times plus lookahead `within_days`.
             [*params, *params, *params, within_days],
         ).fetchall()
+        # Materialize query tuples into JSON-ready statutory alert dictionaries.
         return [
             {
+                # Map event identifier, display title, and responsible steward owner.
                 "event_id": r[0],
                 "event_name": r[1],
                 "event_owner": r[2],
+                # Include formatted deadline date, countdown days, and HLC/IPEDS reference.
                 "end_date": r[3],
                 "days_remaining": int(r[4]),
                 "accreditation_ref": r[5],
             }
+            # Convert each DuckDB row tuple into a serialized deadline alert object.
             for r in rows
         ]
     finally:
+        # Release DuckDB read handle after querying statutory filing window.
         con.close()
 
 
@@ -557,26 +797,48 @@ def evaluate_intraday_census_delta(
     target_date: str | None = None,
     now: datetime | None = None,
 ) -> list[RunRequest] | SkipReason:
-    """Calendar-gate intra-day BI delta refreshes to Add/Drop or Census +/-3 days outside breaks/blackouts (#151)."""
+    """Gate intra-day BI delta refreshes to Add/Drop or Census +/-3 days.
+
+    Defers automatically during configured Server 1 ERP peak blackout windows,
+    weekends, or campus breaks/closures so daytime OLTP and holidays stay quiet.
+
+    Args:
+        duckdb_path: Path to ``university_lakehouse.duckdb``.
+        target_date: Optional ISO date override (defaults to ``CURRENT_DATE``).
+        now: Optional UTC/local timestamp override used for blackout & run-key
+            hour bucketing in tests.
+
+    Returns:
+        Single-element ``RunRequest`` list when active, or ``SkipReason`` when
+        deferred or out of window.
+    """
     from ingestion.connectors.sql_sis import is_in_peak_blackout_window
 
+    # Check Server 1 ERP blackout windows before querying DuckDB calendar state.
     in_blackout, active_win = is_in_peak_blackout_window(now=now)
     if in_blackout:
         return SkipReason(f"Deferred intra-day census refresh during ERP blackout window ({active_win}).")
+    # Exit early before opening DuckDB when lakehouse file has not been created yet.
     if not duckdb_path.exists():
         return SkipReason("Lakehouse DuckDB not initialized yet.")
 
     con = duckdb.connect(str(duckdb_path), read_only=True)
     try:
+        # Ensure `dim_institutional_calendar` exists before probing Add/Drop/Census flags.
         has_inst = con.execute(
+            # Guard query until dbt builds `main_gold.dim_institutional_calendar`.
             "SELECT COUNT(*) FROM information_schema.tables "
             "WHERE table_schema = 'main_gold' AND table_name = 'dim_institutional_calendar'"
         ).fetchone()
+        # Skip gracefully if `dim_institutional_calendar` has not materialized yet.
         if not has_inst or has_inst[0] == 0:
             return SkipReason("dim_institutional_calendar not materialized yet.")
+        # Use parameterized date when testing; otherwise evaluate DuckDB `CURRENT_DATE`.
         ref_expr = "CAST(? AS DATE)" if target_date is not None else "CURRENT_DATE"
         params = [target_date] if target_date is not None else []
+        # Prefer `UG` career calendar row (falling back to `ALL`) for campus-wide window gating.
         row = con.execute(
+            # Fetch Add/Drop, census distance, break, and weekend flags for `ref_expr`.
             f"""
             SELECT CAST(calendar_date AS VARCHAR), term_code, is_add_drop_window,
                    days_from_census, is_campus_break_or_closure, is_weekend
@@ -586,23 +848,31 @@ def evaluate_intraday_census_delta(
             ORDER BY CASE WHEN career_code = 'UG' THEN 0 ELSE 1 END
             LIMIT 1;
             """,
+            # Bind optional `target_date` string when evaluating test/backfill dates.
             params,
         ).fetchone()
     finally:
+        # Release DuckDB read handle immediately after probing today's calendar row.
         con.close()
 
+    # Skip cleanly if no institutional calendar record matches the requested date.
     if not row:
         return SkipReason("No calendar row found for target date.")
     cal_dt, term_code, is_add_drop, days_from_census, is_break, is_wknd = row
+    # Defer intra-day BI refreshes on weekends and official campus closures.
     if is_break or is_wknd:
         return SkipReason(f"Deferred intra-day census refresh on weekend/campus break ({cal_dt}).")
+    # Trigger only during Add/Drop or within +/- 3 calendar days of Census Day.
     near_census = days_from_census is not None and abs(int(days_from_census)) <= 3
     if not (is_add_drop or near_census):
         return SkipReason(f"Outside Add/Drop or Census +/-3d window ({cal_dt}).")
+    # Bucket `run_key` by hour so multiple 4-hour sensor ticks in one day remain distinct.
     bucket_hr = (now or datetime.now(UTC)).strftime("%H")
     return [
+        # Request an `intraday_bi_refresh_job` run tagged with trigger & calendar date.
         RunRequest(
             run_key=f"intraday-census:{cal_dt}:{bucket_hr}",
+            # Tag run with trigger source, active term, and calendar date for auditability.
             tags={
                 "eduoss/trigger": "intraday_census_calendar",
                 "eduoss/term_code": str(term_code or ""),
@@ -623,60 +893,96 @@ def evaluate_quarantine_triage(
     cursor_raw: str | None = None,
     open_subjects: set[str] | None = None,
 ) -> tuple[str, list[dict[str, str]], str]:
-    """Inspect quarantine views idempotently against cursor state and open Frappe ticket subjects."""
+    """Compute idempotent Frappe ticket payloads for ``main_quarantine`` exceptions.
+
+    Compares current row counts in quarantine views against the persisted
+    Dagster sensor cursor and existing open ticket subjects so repeated sensor
+    ticks never file duplicate steward tickets.
+
+    Args:
+        duckdb_path: Path to ``university_lakehouse.duckdb``.
+        cursor_raw: JSON string from ``context.cursor`` mapping anomaly codes to
+            last-seen row counts.
+        open_subjects: Set of active (non-Resolved/Closed) Frappe ticket
+            subjects used to prevent duplicate ticket creation across restarts.
+
+    Returns:
+        Tuple ``(next_cursor_json, tickets_to_create, status_reason)``.
+    """
+    # Parse prior per-anomaly quarantine counts from persisted Dagster sensor cursor.
     prev_counts: dict[str, int] = {}
     if cursor_raw:
         try:
+            # Deserialize JSON cursor dictionary mapping anomaly codes to prior counts.
             loaded = json.loads(cursor_raw)
             if isinstance(loaded, dict):
                 prev_counts = {str(k): int(v) for k, v in loaded.items()}
         except (ValueError, TypeError):
+            # Ignore corrupt/legacy non-JSON cursor payloads safely.
             prev_counts = {}
 
     if not duckdb_path.exists():
         return json.dumps(prev_counts, sort_keys=True), [], "Lakehouse DuckDB not initialized yet."
 
     con = duckdb.connect(str(duckdb_path), read_only=True)
+    # Collect non-zero row counts keyed by quarantine anomaly code.
     current_counts: dict[str, int] = {}
     try:
+        # Count unmapped program/fund exceptions across dbt's `main_quarantine` views.
         for tbl, code in (
+            # Map quarantine view names to canonical steward triage anomaly codes.
             ("main_quarantine.quarantine_unmapped_programs", "UNMAPPED_PROGRAM_CODE"),
             ("main_quarantine.quarantine_orphan_aid", "UNMAPPED_FUND_CODE"),
         ):
+            # Probe each quarantine view individually so partial dbt builds still triage.
             try:
+                # Count quarantined rows; skip empty (`0`) tables cleanly.
                 row = con.execute(f"SELECT COUNT(*) FROM {tbl};").fetchone()
                 cnt = int(row[0]) if row else 0
+                # Record non-zero quarantine counts keyed by anomaly code.
                 if cnt > 0:
                     current_counts[code] = cnt
             except duckdb.Error:
+                # Ignore views absent in lower ingestion tiers or partial builds.
                 continue
     finally:
         con.close()
 
+    # Persist canonical sorted JSON cursor and exit early if zero anomalies remain.
     next_cursor = json.dumps(current_counts, sort_keys=True)
     if not current_counts:
         return next_cursor, [], "Zero quarantined rows in main_quarantine."
 
+    # Load `frappe_webhook_router.py` via `runpy` to map anomaly codes to steward queues.
     router_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing" / "frappe_webhook_router.py"))
     route_alert = router_mod["route_quarantine_alert"]
+    # Snapshot existing open Frappe subjects and prepare incremental ticket payloads.
     existing = open_subjects or set()
     tickets_to_create: list[dict[str, str]] = []
     for code, cnt in sorted(current_counts.items()):
+        # Skip anomaly codes whose row count has not changed since the last tick.
         if prev_counts.get(code) == cnt:
             continue
+        # Resolve steward queue and ticket subject from `frappe_webhook_router.py`.
         ticket = route_alert(code, f"Detected {cnt} quarantined records in DuckDB main_quarantine.")
+        # Also skip if an open Frappe ticket with the exact same subject already exists.
         if ticket["subject"] in existing:
             continue
+        # Append Frappe `HD Ticket` payload routed to the domain steward `agent_group`.
         tickets_to_create.append(
             {
+                # Deduplicated subject, diagnostic count body, SLA priority, and steward queue.
                 "subject": str(ticket["subject"]),
                 "description": str(ticket["details"]),
+                # Map internal `P2_Urgent` SLA tag to Frappe Helpdesk `High` priority.
                 "priority": "High" if ticket["priority"] == "P2_Urgent" else "Medium",
+                # Target Frappe Helpdesk `agent_group` and automated sender address.
                 "agent_group": str(ticket["queue"]),
                 "raised_by": "dagster-alerts@eduoss.local",
             }
         )
 
+    # Return early when every non-zero anomaly already matches cursor or open tickets.
     if not tickets_to_create:
         return next_cursor, [], f"Quarantine findings already ticketed/tracked: {sorted(current_counts.items())}"
     return next_cursor, tickets_to_create, f"Opened Frappe Helpdesk tickets for quarantine findings: {sorted(current_counts.items())}"
@@ -684,54 +990,86 @@ def evaluate_quarantine_triage(
 
 @sensor(minimum_interval_seconds=3600)
 def frappe_quarantine_triage_sensor(context: SensorEvaluationContext) -> SkipReason:
-    """Idempotently open Frappe Helpdesk steward tickets if dbt quarantine_* tables contain new rows."""
+    """Idempotently open Frappe Helpdesk steward tickets for ``quarantine_*`` rows.
+
+    Reads currently open ticket subjects from Frappe and reconciles against the
+    persisted Dagster cursor so each anomaly count change opens at most one
+    steward ticket, and advances the cursor only after ticket POST succeeds.
+
+    Args:
+        context: Dagster sensor context holding the persisted ``cursor`` string.
+
+    Returns:
+        Dagster ``SkipReason`` explaining how many tickets were created or why
+        the tick was a no-op (this sensor creates Frappe tickets directly rather
+        than launching a Dagster job).
+    """
     duckdb_path = _duckdb_path()
     frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
     sess = requests.Session()
     open_subjects: set[str] = set()
+    # Track auth status separately so Frappe downtime never drops queued tickets.
     frappe_authed = False
     try:
+        # Frappe REST API uses cookie-based session auth set by `/api/method/login`.
         sess.post(
+            # Authenticate with Frappe service credentials and validate HTTP 200.
             f"{frappe_url}/api/method/login",
             data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": get_secret("FRAPPE_PASSWORD", "admin")},
             timeout=5,
         ).raise_for_status()
+        # Mark Frappe session authenticated so downstream POSTs can run safely.
         frappe_authed = True
+        # Fetch up to 500 existing tickets so open anomaly subjects are deduplicated.
         res = sess.get(
+            # Request only `subject` and `status` fields to keep payload tiny.
             f"{frappe_url}/api/resource/HD Ticket",
             params={"fields": '["subject","status"]', "limit_page_length": 500},
             timeout=10,
         )
         if res.ok:
+            # Populate deduplication set from unresolved/open Frappe Helpdesk tickets.
             for item in res.json().get("data", []):
+                # Only treat unresolved/non-closed tickets as active duplicates.
                 if str(item.get("status", "")) not in {"Resolved", "Closed"} and item.get("subject"):
                     open_subjects.add(str(item["subject"]))
     except requests.RequestException:
         frappe_authed = False
 
+    # Compute incremental quarantine tickets relative to persisted Dagster cursor.
     next_cursor, tickets_to_create, reason = evaluate_quarantine_triage(
+        # Pass lakehouse path, persisted cursor JSON, and active ticket subjects.
         duckdb_path=duckdb_path,
         cursor_raw=context.cursor,
         open_subjects=open_subjects,
     )
     if not tickets_to_create:
+        # Advance cursor when counts dropped back to zero or were already tracked.
         context.update_cursor(next_cursor)
         return SkipReason(reason)
     if not frappe_authed:
+        # INVARIANT: Do NOT advance cursor if Frappe was offline so the next sensor
+        # evaluation retries filing the pending quarantine tickets.
         return SkipReason(f"Pending quarantine tickets ({len(tickets_to_create)}); Frappe unreachable.")
 
+    # POST each pending quarantine ticket before advancing the persisted cursor.
     try:
+        # Create each new `HD Ticket` via authenticated Frappe REST session.
         for payload in tickets_to_create:
             sess.post(f"{frappe_url}/api/resource/HD Ticket", json=payload, timeout=10).raise_for_status()
     except requests.RequestException as exc:
+        # Preserve cursor on HTTP error so the next sensor tick retries creation.
         return SkipReason(f"Quarantine ticket creation failed ({exc}).")
     context.update_cursor(next_cursor)
     return SkipReason(reason)
 
 
+# Resolve `.venv/bin/dbt` (or `.venv/Scripts/dbt.exe` on Windows) so `dagster dev`
+# works even when launched from outside an activated virtualenv.
 _VENV_DBT = REPO_ROOT / ".venv" / ("Scripts" if os.name == "nt" else "bin") / ("dbt.exe" if os.name == "nt" else "dbt")
 _DBT_EXECUTABLE = str(_VENV_DBT) if _VENV_DBT.exists() else "dbt"
 
+# Register all Dagster assets, jobs, schedules, sensors, and dbt CLI resource.
 defs = Definitions(
     assets=[
         sis_and_external_bronze,

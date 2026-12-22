@@ -823,10 +823,25 @@ def ensure_demo_local_ca(
     *,
     rotate: bool = False,
 ) -> dict[str, Path]:
-    """Ensure a persistent user-local ECDSA Root CA and Caddy PKI snippet exist outside the repo."""
+    """Ensure a persistent user-local ECDSA Root CA and Caddy PKI snippet exist.
+
+    Generates an ECDSA P-256 Root CA outside the repository (default
+    ``~/.eduoss/demo-tls/``) so ``make demo-reset`` preserves browser/keychain
+    trust across volume wipes while still rotating Caddy leaf certs.
+
+    Args:
+        tls_dir: Optional directory override for ``root.crt``, ``root.key``, and
+            ``demo-pki.caddy``.
+        rotate: Force regeneration of the Root CA keypair and certificate.
+
+    Returns:
+        Dictionary mapping ``"dir"``, ``"cert"``, ``"key"``, and ``"caddy"`` to
+        their resolved filesystem paths.
+    """
     target = (tls_dir or DEFAULT_DEMO_TLS_DIR).expanduser().resolve()
     target.mkdir(parents=True, exist_ok=True)
     if os.name != "nt":
+        # Restrict private CA directory to owner-only on POSIX.
         os.chmod(target, 0o700)
 
     cert_path = target / "root.crt"
@@ -838,6 +853,9 @@ def ensure_demo_local_ca(
         try:
             existing = x509.load_pem_x509_certificate(cert_path.read_bytes())
             bc = existing.extensions.get_extension_for_class(x509.BasicConstraints).value
+            # INVARIANT: Caddy's `pki.ca.local` signs an intermediate CA under
+            # this root; a root with path_length == 0 causes browsers/TLS to
+            # reject the intermediate certificate chain. Regenerate if legacy 0.
             if bc.path_length == 0:
                 needs_regen = True
         except (OSError, ValueError, x509.ExtensionNotFound):
@@ -859,8 +877,10 @@ def ensure_demo_local_ca(
             .issuer_name(issuer)
             .public_key(private_key.public_key())
             .serial_number(x509.random_serial_number())
+            # Backdate not_valid_before by 5 min to tolerate container clock skew.
             .not_valid_before(now - timedelta(minutes=5))
             .not_valid_after(now + timedelta(days=3650))
+            # INVARIANT: path_length=1 permits Caddy's intermediate signing CA (depth 1).
             .add_extension(x509.BasicConstraints(ca=True, path_length=1), critical=True)
             .add_extension(
                 x509.KeyUsage(
@@ -952,7 +972,20 @@ def _cleanup_stale_macos_demo_ca_certs(
     *,
     login_keychain: Path | None = None,
 ) -> list[str]:
-    """Delete superseded EduOSS Demo Local Authority certs from login.keychain-db only."""
+    """Delete superseded EduOSS Demo Local Authority certs from login keychain.
+
+    Strictly verifies both Subject and Issuer match ``("EduOSS Local Demo",
+    "EduOSS Demo Local Authority")`` and never touches the System keychain,
+    keeping only the active SHA-256 fingerprint matching ``keep_cert``.
+
+    Args:
+        keep_cert: Active Root CA PEM file whose SHA-256 fingerprint is retained.
+        login_keychain: Optional keychain file override (defaults to user
+            ``~/Library/Keychains/login.keychain-db``).
+
+    Returns:
+        List of deleted SHA-256 certificate fingerprints (uppercase hex).
+    """
     if platform.system() != "Darwin":
         return []
     kc = login_keychain or (Path.home() / "Library" / "Keychains" / "login.keychain-db")
@@ -963,10 +996,12 @@ def _cleanup_stale_macos_demo_ca_certs(
     if keep_cert is not None and keep_cert.is_file():
         try:
             active_cert = x509.load_pem_x509_certificate(keep_cert.read_bytes())
+            # Compute SHA-256 fingerprint matching macOS `security delete-certificate -Z`.
             keep_fp = active_cert.fingerprint(hashes.SHA256()).hex().upper()
         except ValueError:
             keep_fp = None
 
+    # Export all matching PEM blocks from the user's login keychain.
     res = subprocess.run(
         ["security", "find-certificate", "-a", "-c", "EduOSS Demo Local Authority", "-p", str(kc)],
         capture_output=True,

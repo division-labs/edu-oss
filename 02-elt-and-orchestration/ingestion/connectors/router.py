@@ -34,13 +34,25 @@ ELT_ROOT = REPO_ROOT / "02-elt-and-orchestration"
 
 
 def make_duckdb_destination(duckdb_path: Path) -> Any:
-    """Create a dlt DuckDB destination enforcing memory_limit and thread bounds."""
+    """Create a ``dlt`` DuckDB destination configured with memory and thread limits.
+
+    Args:
+        duckdb_path: Local filesystem path to the Server 2 DuckDB lakehouse.
+
+    Returns:
+        Configured ``dlt.destinations.duckdb`` instance with ``memory_limit`` and
+        ``threads`` injected into DuckDB's ``global_config``.
+    """
+    # Ensure parent folder exists before DuckDB file creation and parse resource caps.
     duckdb_path.parent.mkdir(parents=True, exist_ok=True)
     mem_limit = os.getenv("EDUOSS_DUCKDB_MEM_LIMIT", "1500MB").strip() or "1500MB"
     try:
+        # Clamp DuckDB thread count to >= 1 even if env overrides are invalid.
         threads = max(1, int(os.getenv("EDUOSS_DUCKDB_THREADS", "2").strip() or "2"))
     except ValueError:
         threads = 2
+    # DuckDbCredentials passes `global_config` as DuckDB `SET` pragmas on open so
+    # dlt loads respect container RAM caps instead of claiming 80% of host RAM.
     return dlt.destinations.duckdb(
         DuckDbCredentials(
             str(duckdb_path),
@@ -80,6 +92,11 @@ class IngestionRouterResult:
     details: dict[str, object] = field(default_factory=dict)
 
     def as_asset_value(self) -> str:
+        """Encode the active mode, ERP, target, and tier into a Dagster asset string.
+
+        Returns:
+            Colon-delimited summary tag stored on the Bronze Dagster asset.
+        """
         return (
             f"bronze_loaded:{self.source_mode}:{self.source_erp}:"
             f"{self.ingestion_target}:tier{self.ingestion_tier}"
@@ -98,9 +115,26 @@ _DEFAULT_ISSUE_HINTS: dict[str, str] = {
 
 
 def _make_unimplemented_connector(erp: str) -> CampusConnectorFn:
+    """Create a placeholder connector raising ``NotImplementedError`` with roadmap hint.
+
+    Args:
+        erp: Campus ERP name used to look up the tracking issue reference.
+
+    Returns:
+        Stub callable matching ``CampusConnectorFn``.
+    """
     hint = _DEFAULT_ISSUE_HINTS.get(erp, "M0.2.3")
 
     def _unimplemented(config: ConnectorConfig) -> Mapping[str, object]:
+        """Raise ``NotImplementedError`` describing the unimplemented campus connector.
+
+        Args:
+            config: Active ``ConnectorConfig`` requested by the caller.
+
+        Raises:
+            NotImplementedError: Always raised when invoked before registration.
+        """
+        # Surface actionable registration guidance if an unknown/unwired ERP is invoked.
         raise NotImplementedError(
             f"Campus connector for SOURCE_ERP={config.source_erp!r} (tier={config.ingestion_tier}, "
             f"target={config.ingestion_target}) is scheduled in {hint}; register a custom extractor "
@@ -116,9 +150,20 @@ _CONNECTOR_REGISTRY: dict[str, CampusConnectorFn] = {
 
 
 def register_campus_connector(source_erp: str, connector_fn: CampusConnectorFn) -> None:
-    """Register or override a pluggable campus extractor for `source_erp`."""
+    """Register or override a pluggable campus extractor for ``source_erp``.
+
+    Args:
+        source_erp: Supported campus ERP identifier (``banner``, ``ethos``,
+            ``peoplesoft``, ``jenzabar``, or ``csv``).
+        connector_fn: Extractor callable accepting ``ConnectorConfig``.
+
+    Raises:
+        ValueError: If ``source_erp`` is not in ``CAMPUS_ERPS``.
+    """
+    # Validate and register custom/built-in connector callable in `_CONNECTOR_REGISTRY`.
     normalized = source_erp.strip().lower()
     if normalized not in CAMPUS_ERPS:
+        # Reject unknown ERP keys early with the supported allowlist.
         raise ValueError(
             f"Unsupported campus SOURCE_ERP {source_erp!r}; expected one of {CAMPUS_ERPS}."
         )
@@ -126,9 +171,21 @@ def register_campus_connector(source_erp: str, connector_fn: CampusConnectorFn) 
 
 
 def get_campus_connector(source_erp: str) -> CampusConnectorFn:
-    """Resolve the registered extractor callable for `source_erp`."""
+    """Resolve the registered extractor callable for ``source_erp``.
+
+    Args:
+        source_erp: Campus ERP key to look up in ``_CONNECTOR_REGISTRY``.
+
+    Returns:
+        Registered ``CampusConnectorFn`` callable.
+
+    Raises:
+        ValueError: If ``source_erp`` is unknown.
+    """
+    # Normalize ERP key and fetch registered extractor from `_CONNECTOR_REGISTRY`.
     normalized = source_erp.strip().lower()
     if normalized not in _CONNECTOR_REGISTRY:
+        # Reject unknown ERP names before returning stub or live callable.
         raise ValueError(
             f"Unsupported campus SOURCE_ERP {source_erp!r}; expected one of {CAMPUS_ERPS}."
         )
@@ -136,10 +193,13 @@ def get_campus_connector(source_erp: str) -> CampusConnectorFn:
 
 
 def _register_builtin_connectors() -> None:
+    """Register built-in SQL ERP, Workday/CSV, and Ellucian Ethos connectors."""
+    # Defer imports until registry initialization so sub-modules can import `router` cleanly.
     from ingestion.connectors.ethos import register_ethos_connector
     from ingestion.connectors.rest_external import register_csv_connector
     from ingestion.connectors.sql_sis import register_sql_sis_connectors
 
+    # Populate `_CONNECTOR_REGISTRY` with Banner/PeopleSoft/Jenzabar, CSV/RaaS, and Ethos.
     register_sql_sis_connectors()
     register_csv_connector()
     register_ethos_connector()
@@ -164,12 +224,23 @@ class ConnectorConfig(BaseModel):
 
     @model_validator(mode="after")
     def validate_combinations(self) -> ConnectorConfig:
+        """Enforce mutual consistency between ``source_mode`` and ``source_erp``.
+
+        Returns:
+            Validated ``ConnectorConfig`` instance.
+
+        Raises:
+            ValueError: If ``campus`` mode uses ``synthetic`` ERP or vice versa.
+        """
+        # Prevent campus deployments from accidentally pointing at the synthetic generator.
         if self.source_mode == "campus" and self.source_erp == "synthetic":
             raise ValueError(
                 "SOURCE_MODE=campus requires a real SOURCE_ERP "
                 f"({', '.join(CAMPUS_ERPS)}); 'synthetic' is not permitted in campus mode."
             )
+        # Prevent synthetic CI/demo runs from accidentally invoking a campus ERP connector.
         if self.source_mode == "synthetic" and self.source_erp != "synthetic":
+            # Reject mismatched `SOURCE_ERP` when running in synthetic mode.
             raise ValueError(
                 "SOURCE_MODE=synthetic must use SOURCE_ERP='synthetic' "
                 f"(got {self.source_erp!r}). Set SOURCE_MODE=campus to use a campus ERP."
@@ -178,53 +249,80 @@ class ConnectorConfig(BaseModel):
 
     @property
     def raw_schema(self) -> str:
-        """Landing schema for raw Bronze tables (`raw_sis` or `raw_<erp>`)."""
+        """Landing schema for raw Bronze tables (``raw_sis`` or ``raw_<erp>``)."""
         return "raw_sis" if self.source_mode == "synthetic" else f"raw_{self.source_erp}"
 
     @property
     def dbt_raw_sis_schema(self) -> str:
-        """Target schema bound to dbt `source('raw_sis', ...)`."""
+        """Target schema bound to dbt ``source('raw_sis', ...)``.
+
+        Returns:
+            Adapter or synthetic schema name string.
+        """
+        # Honor explicit `DBT_RAW_SIS_SCHEMA` override before choosing synthetic vs adapter schema.
         override = os.getenv("DBT_RAW_SIS_SCHEMA", "").strip()
         if override:
             return override
+        # Synthetic mode reads `raw_sis` directly; campus mode reads `raw_<erp>_adapter`.
         if self.source_mode == "synthetic":
             return "raw_sis"
         return f"raw_{self.source_erp}_adapter"
 
 
 def load_connector_config(env: Mapping[str, str] | None = None) -> ConnectorConfig:
-    """Parse and validate routing variables from `env` (or `os.environ`)."""
+    """Parse and validate routing variables from ``env`` (or ``os.environ``).
+
+    Args:
+        env: Optional environment dictionary overriding ``os.environ``.
+
+    Returns:
+        Validated ``ConnectorConfig`` instance.
+
+    Raises:
+        ValueError: If ``SOURCE_MODE``, ``INGESTION_TARGET``, or ``INGESTION_TIER``
+            has an invalid value.
+    """
     src = os.environ if env is None else env
+    # Normalize and validate `SOURCE_MODE` (`synthetic` vs `campus`).
     mode_raw = src.get("SOURCE_MODE", "synthetic").strip().lower() or "synthetic"
     if mode_raw not in SOURCE_MODES:
         raise ValueError(f"Invalid SOURCE_MODE={mode_raw!r}; expected one of {SOURCE_MODES}.")
 
+    # Default ERP to `synthetic` in synthetic mode and `banner` in campus mode.
     default_erp = "synthetic" if mode_raw == "synthetic" else "banner"
     erp_raw = src.get("SOURCE_ERP", "").strip().lower() or default_erp
 
+    # Validate destination target (`lakehouse` direct DuckDB vs `postgres_ods` staging).
     target_raw = src.get("INGESTION_TARGET", "lakehouse").strip().lower() or "lakehouse"
     if target_raw not in INGESTION_TARGETS:
         raise ValueError(
             f"Invalid INGESTION_TARGET={target_raw!r}; expected one of {INGESTION_TARGETS}."
         )
 
+    # Default progressive tier to 3 in synthetic mode and 1 (core) in campus mode.
     default_tier = "3" if mode_raw == "synthetic" else "1"
     tier_raw = src.get("INGESTION_TIER", "").strip() or default_tier
     try:
+        # Parse tier integer and validate it belongs to `{1, 2, 3}`.
         tier_val = int(tier_raw)
     except ValueError as exc:
+        # Surface clear integer validation error when `INGESTION_TIER` is non-numeric.
         raise ValueError(
             f"Invalid INGESTION_TIER={tier_raw!r}; expected integer 1, 2, or 3."
         ) from exc
+    # Validate progressive tier is strictly 1 (core), 2 (mid), or 3 (full).
     if tier_val not in INGESTION_TIERS:
         raise ValueError(f"Invalid INGESTION_TIER={tier_val!r}; expected one of {INGESTION_TIERS}.")
 
+    # Resolve relative `DUCKDB_PATH` against `REPO_ROOT` so CWD never shifts DB location.
     duckdb_raw = Path(src.get("DUCKDB_PATH", "data/university_lakehouse.duckdb"))
     duckdb_path = duckdb_raw if duckdb_raw.is_absolute() else (REPO_ROOT / duckdb_raw).resolve()
 
+    # Construct and validate the typed `ConnectorConfig` Pydantic model.
     return ConnectorConfig(
         source_mode=mode_raw,  # type: ignore[arg-type]
         source_erp=erp_raw,  # type: ignore[arg-type]
+        # Pass validated target (`lakehouse`/`postgres_ods`), tier (`1..3`), and DuckDB path.
         ingestion_target=target_raw,  # type: ignore[arg-type]
         ingestion_tier=tier_val,  # type: ignore[arg-type]
         duckdb_path=duckdb_path,
@@ -258,27 +356,58 @@ TIER_2_DBT_SELECTORS: tuple[str, ...] = TIER_1_DBT_SELECTORS + (
 def resolve_dlt_schema_contract(
     mode: str | None = None,
 ) -> TSchemaContractDict | TSchemaEvolutionMode:
-    """Resolve `dlt` `schema_contract` policy (defaults to freezing column data types)."""
+    """Resolve the ``dlt`` ``schema_contract`` policy for campus Bronze loads.
+
+    Defaults to ``data_type_freeze`` so new vendor tables and columns may
+    evolve safely while unexpected upstream type shifts fail fast instead of
+    silently creating variant columns in DuckDB/PostgreSQL.
+
+    Args:
+        mode: Optional explicit mode (``"data_type_freeze"``, ``"freeze"``, or
+            ``"evolve"``); defaults to ``EDUOSS_DLT_SCHEMA_CONTRACT``.
+
+    Returns:
+        A ``dlt`` schema-contract dictionary or mode literal.
+
+    Raises:
+        ValueError: If ``mode`` is not one of the three supported policies.
+    """
+    # Resolve schema-contract mode from explicit argument or `EDUOSS_DLT_SCHEMA_CONTRACT`.
     raw = (
+        # Default to `data_type_freeze` when neither argument nor env var is provided.
         os.getenv("EDUOSS_DLT_SCHEMA_CONTRACT", "data_type_freeze")
         if mode is None
         else mode
     ).strip().lower() or "data_type_freeze"
+    # Map policy string to dlt's contract dictionary or evolution literal.
     if raw == "data_type_freeze":
+        # Allow new tables/columns (`evolve`) while rejecting silent type changes (`freeze`).
         return {"tables": "evolve", "columns": "evolve", "data_type": "freeze"}
+    # `freeze` locks all schema evolution; `evolve` permits automatic widening.
     if raw == "freeze":
         return "freeze"
     if raw == "evolve":
         return "evolve"
+    # Fail loudly on unrecognized contract policy names.
     raise ValueError(
+        # Show the exact invalid value and accepted schema-contract choices.
         f"Invalid EDUOSS_DLT_SCHEMA_CONTRACT={raw!r}; expected 'data_type_freeze', 'freeze', or 'evolve'."
     )
 
 
 def get_dbt_build_vars(config: ConnectorConfig | None = None) -> dict[str, object]:
-    """Return dbt `--vars` payload binding `raw_sis` to the active ERP adapter & tier."""
+    """Return the dbt ``--vars`` dictionary binding ``raw_sis`` to ERP & tier.
+
+    Args:
+        config: Optional connector configuration; resolved from env if omitted.
+
+    Returns:
+        JSON-serializable dict passed to ``dbt build --vars``.
+    """
     cfg = load_connector_config() if config is None else config
+    # Serialize active mode, ERP, target, and progressive tier for dbt `--vars`.
     return {
+        # Bind dbt `var('source_mode')` and `var('source_erp')` for adapter routing.
         "source_mode": cfg.source_mode,
         "source_erp": cfg.source_erp,
         "ingestion_target": cfg.ingestion_target,
@@ -287,49 +416,85 @@ def get_dbt_build_vars(config: ConnectorConfig | None = None) -> dict[str, objec
 
 
 def build_dbt_cli_args(config: ConnectorConfig | None = None) -> list[str]:
-    """Construct `dbt` CLI arguments, injecting `--vars` and tier selectors when `SOURCE_MODE=campus`."""
+    """Construct ``dbt`` CLI arguments with ``--vars`` and tier ``--select`` scopes.
+
+    Args:
+        config: Optional connector configuration; resolved from env if omitted.
+
+    Returns:
+        Argument list beginning with ``"build"`` ready for ``DbtCliResource``.
+    """
     cfg = load_connector_config() if config is None else config
     if cfg.source_mode == "synthetic":
         return ["build"]
     args = ["build", "--vars", json.dumps(get_dbt_build_vars(cfg), sort_keys=True)]
+    # Tier 1/2 deployments only ingest subsets of SIS tables, so narrow dbt node
+    # selection avoids failing on unpopulated Tier 3 marts (Aid, Housing, Adv).
     if cfg.ingestion_tier == 1:
         args.extend(["--select", *TIER_1_DBT_SELECTORS])
+    # Tier 2 adds retention, completions, HR, workload, and transfer marts.
     elif cfg.ingestion_tier == 2:
         args.extend(["--select", *TIER_2_DBT_SELECTORS])
     return args
 
 
 def _get_ods_pg_connect_kwargs() -> dict[str, object]:
+    """Resolve ``psycopg2.connect`` kwargs for Server 1 Postgres ODS with env overrides.
+
+    Returns:
+        Dictionary of PostgreSQL connection arguments.
+    """
+    # Add `scripts/` so `runtime_secrets` resolves base Postgres & ODS secret overrides.
     scripts_dir = str(REPO_ROOT / "scripts")
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
     from runtime_secrets import get_pg_connect_kwargs, get_secret
 
+    # Inherit SIS Postgres defaults, then override host/port/db/user/password for ODS.
     kwargs = get_pg_connect_kwargs()
     if os.getenv("ODS_POSTGRES_HOST", "").strip():
         kwargs["host"] = os.getenv("ODS_POSTGRES_HOST", "").strip()
+    # Allow overriding ODS TCP port independently from SIS OLTP.
     if os.getenv("ODS_POSTGRES_PORT", "").strip():
         kwargs["port"] = int(os.getenv("ODS_POSTGRES_PORT", "").strip())
+    # Allow overriding target ODS database name independently from SIS OLTP.
     if os.getenv("ODS_POSTGRES_DB", "").strip():
         kwargs["dbname"] = os.getenv("ODS_POSTGRES_DB", "").strip()
+    # Apply `ODS_POSTGRES_USER` and `_FILE` secret password when present.
     if os.getenv("ODS_POSTGRES_USER", "").strip():
         kwargs["user"] = os.getenv("ODS_POSTGRES_USER", "").strip()
+    # Override password when `ODS_POSTGRES_PASSWORD[_FILE]` is configured.
     ods_pw = get_secret("ODS_POSTGRES_PASSWORD", "")
+    # Only replace inherited SIS password when a non-empty ODS secret exists.
     if ods_pw:
         kwargs["password"] = ods_pw
     return kwargs
 
 
 def _get_duckdb_dlt_load_watermark(duckdb_path: Path, ods_schema: str, table_name: str) -> str | None:
+    """Query max ``_ods_source_load_id`` already mirrored in Server 2 DuckDB.
+
+    Args:
+        duckdb_path: Local path to the DuckDB lakehouse file.
+        ods_schema: Target DuckDB schema mirroring the Postgres ODS schema.
+        table_name: Target table name inside ``ods_schema``.
+
+    Returns:
+        Latest mirrored ``_dlt_load_id`` string, or ``None`` on first load.
+    """
     if not duckdb_path.exists():
         return None
+    # Open DuckDB read-only to read the high-watermark before launching dlt write pipeline.
     con = duckdb.connect(str(duckdb_path), read_only=True)
     try:
+        # Query max mirrored `_ods_source_load_id`; falls back to None if missing.
         row = con.execute(
+            # Safe double-quoted schema.table identifier lookup on DuckDB lakehouse.
             f'SELECT MAX("_ods_source_load_id") FROM "{ods_schema}"."{table_name}";'
         ).fetchone()
         return str(row[0]) if row and row[0] is not None else None
     except duckdb.Error:
+        # Table or `_ods_source_load_id` column missing on initial sync -> full replace.
         return None
     finally:
         con.close()
@@ -342,35 +507,61 @@ def _iter_postgres_ods_table(
     since_dlt_load_id: str | None = None,
     batch_size: int = 10_000,
 ) -> Iterator[list[dict[str, object]]]:
+    """Stream rows from a Server 1 PostgreSQL ODS table in bounded batches.
+
+    Args:
+        conn: Open read-only ``psycopg2`` connection to the ODS database.
+        ods_schema: Source PostgreSQL ODS schema name.
+        table_name: Source PostgreSQL ODS table or view name.
+        since_dlt_load_id: Optional exclusive lower-bound watermark on
+            ``"_dlt_load_id"`` for incremental sync.
+        batch_size: Maximum rows per yielded batch (defaults to ``10_000``).
+
+    Yields:
+        Lists of row dictionaries with ``_ods_source_load_id`` and
+        ``_ods_source_row_id`` lineage columns attached.
+    """
+    # Build identifier-safe `psycopg2.sql` SELECT filtered by `_dlt_load_id` when incremental.
     if since_dlt_load_id is not None:
         query: sql.Composed = sql.SQL('SELECT * FROM {}.{} WHERE "_dlt_load_id" > %s').format(
+            # Safely quote ODS schema and table identifiers for parameterized query.
             sql.Identifier(ods_schema),
             sql.Identifier(table_name),
         )
         params: tuple[object, ...] | None = (since_dlt_load_id,)
     else:
+        # Full table scan on initial mirror load or views lacking `_dlt_load_id`.
         query = sql.SQL("SELECT * FROM {}.{}").format(
+            # Safely quote Postgres ODS schema and table identifiers.
             sql.Identifier(ods_schema),
             sql.Identifier(table_name),
         )
         params = None
+    # Execute server query and yield normalized row-dict batches.
     with conn.cursor() as cur:  # type: ignore[attr-defined]
         if params is not None:
             cur.execute(query, params)
         else:
             cur.execute(query)
         cols: list[str] | None = None
+        # Page results via `fetchmany(batch_size)` to keep client memory flat.
         while True:
+            # Fetch bounded chunks via `fetchmany` so large ODS tables stay low-RAM.
             batch = cur.fetchmany(batch_size)
             if not batch:
                 break
+            # Cache column names once from `psycopg2` cursor description on first batch.
             if cols is None:
                 cols = [d[0] for d in cur.description]
+            # Convert raw driver tuples into dicts and preserve ODS lineage keys.
             records: list[dict[str, object]] = []
             for row in batch:
                 rec = dict(zip(cols, row, strict=True))
+                # Preserve upstream ODS `_dlt_load_id`/`_dlt_id` under `_ods_source_*`
+                # so DuckDB's own dlt run can generate fresh `_dlt_id` values.
                 if "_dlt_load_id" in rec:
                     rec["_ods_source_load_id"] = rec["_dlt_load_id"]
+                # Copy `_dlt_id` so incremental DuckDB `merge` has a stable PK.
                 if "_dlt_id" in rec:
                     rec["_ods_source_row_id"] = rec["_dlt_id"]
                 records.append(rec)
@@ -378,6 +569,16 @@ def _iter_postgres_ods_table(
 
 
 def _get_pg_table_columns(conn: object, ods_schema: str, table_name: str) -> set[str]:
+    """Query lowercase column names for ``ods_schema.table_name`` from Postgres catalogs.
+
+    Args:
+        conn: Open ``psycopg2`` connection to Postgres ODS.
+        ods_schema: PostgreSQL schema name.
+        table_name: PostgreSQL table/view name.
+
+    Returns:
+        Set of lowercase column names (empty if cursor mocks omit ``fetchall``).
+    """
     with conn.cursor() as cur:  # type: ignore[attr-defined]
         cur.execute(
             """
@@ -387,6 +588,7 @@ def _get_pg_table_columns(conn: object, ods_schema: str, table_name: str) -> set
             """,
             (ods_schema, table_name),
         )
+        # Guard against minimal cursor stubs in unit tests lacking `fetchall`.
         fetchall = getattr(cur, "fetchall", None)
         if fetchall is None:
             return set()
@@ -398,68 +600,103 @@ def sync_postgres_ods_to_duckdb(
     duckdb_path: Path,
     tables: Sequence[str] | None = None,
 ) -> list[str]:
-    """Read-only mirror from Server 1 PostgreSQL ODS (`raw_<erp>`) to Server 2 DuckDB.
+    """Mirror Server 1 PostgreSQL ODS (``raw_<erp>``) incrementally to Server 2 DuckDB.
 
-    Preserves `_ods_source_load_id` / `_ods_source_row_id` so subsequent runs extract
-    only `WHERE "_dlt_load_id" > :last_load_id` and merge incrementally on `_ods_source_row_id`,
-    falling back to `replace` on initial backfill or non-dlt tables.
+    Preserves source ``_dlt_load_id`` / ``_dlt_id`` columns as
+    ``_ods_source_load_id`` / ``_ods_source_row_id`` so subsequent syncs pull
+    only rows matching ``WHERE "_dlt_load_id" > :last_load_id`` and merge on
+    ``_ods_source_row_id``, falling back to ``replace`` on initial loads or
+    non-dlt tables.
+
+    Args:
+        ods_schema: Source PostgreSQL ODS schema name (e.g. ``"raw_banner"``).
+        duckdb_path: Local path to the Server 2 DuckDB lakehouse file.
+        tables: Optional explicit subset of table names; discovers all base
+            tables and views in ``ods_schema`` when omitted.
+
+    Returns:
+        List of table names synchronized into DuckDB.
     """
     duckdb_path.parent.mkdir(parents=True, exist_ok=True)
     conn = psycopg2.connect(**_get_ods_pg_connect_kwargs())
     try:
+        # Read-only autocommit prevents holding idle-in-transaction snapshots on ODS.
         conn.set_session(readonly=True, autocommit=True)
+        # Discover all base tables and views in `ods_schema` when `tables` is omitted.
         if tables is None:
             with conn.cursor() as cur:
+                # Query Postgres `information_schema.tables` for mirror candidates.
                 cur.execute(
+                    # Include both base tables and DBA-curated ODS views.
                     """
                     SELECT table_name
                     FROM information_schema.tables
                     WHERE table_schema = %s AND table_type IN ('BASE TABLE', 'VIEW')
                     ORDER BY table_name;
                     """,
+                    # Scope catalog lookup to the active `raw_<erp>` ODS schema.
                     (ods_schema,),
                 )
                 target_tables = [str(row[0]) for row in cur.fetchall()]
         else:
             target_tables = list(tables)
 
+        # Short-circuit cleanly when the ODS schema has no tables to mirror yet.
         if not target_tables:
             return []
 
+        # Create a DuckDB-targeted dlt pipeline mirroring `ods_schema`.
         pipeline = dlt.pipeline(
+            # Isolate dlt state per mirrored ODS schema.
             pipeline_name=f"ods_{ods_schema}_to_lakehouse",
             destination=make_duckdb_destination(duckdb_path),
             dataset_name=ods_schema,
         )
+        # Build incremental or full-replace resources for each discovered ODS table.
         resources = []
         for tbl in target_tables:
+            # Query DuckDB's max synced `_ods_source_load_id` watermark before opening
+            # incremental Postgres reads so only newer dlt loads are transferred.
             last_load_id = _get_duckdb_dlt_load_watermark(duckdb_path, ods_schema, tbl)
             pg_cols = _get_pg_table_columns(conn, ods_schema, tbl) if last_load_id is not None else set()
+            # Enable incremental merge only when both watermark and dlt lineage columns exist.
             use_incremental = (
+                # Require non-null DuckDB watermark plus Postgres `_dlt_load_id` and `_dlt_id`.
                 last_load_id is not None
                 and "_dlt_load_id" in pg_cols
                 and "_dlt_id" in pg_cols
             )
             if use_incremental:
+                # Incremental `merge` pulls only rows added/updated after `last_load_id`.
                 resources.append(
                     dlt.resource(
+                        # Stream only rows newer than DuckDB's `_ods_source_load_id` watermark.
                         _iter_postgres_ods_table(conn, ods_schema, tbl, since_dlt_load_id=last_load_id),
                         name=tbl,
+                        # Merge on `_ods_source_row_id` (copied from source `_dlt_id`)
+                        # rather than raw `_dlt_id` so the target DuckDB dlt pipeline
+                        # keeps its own independent `_dlt_id` / `_dlt_load_id` lineage.
                         write_disposition="merge",
                         primary_key="_ods_source_row_id",
                     )
                 )
             else:
+                # Initial sync or non-dlt Postgres view performs a full `replace` load.
                 resources.append(
                     dlt.resource(
+                        # Stream all rows without watermark filter for initial/view loads.
                         _iter_postgres_ods_table(conn, ods_schema, tbl),
+                        # Preserve target table name and full-replace disposition.
                         name=tbl,
                         write_disposition="replace",
                     )
                 )
+        # Materialize all ODS tables/deltas into DuckDB in one dlt run.
         pipeline.run(resources)
+        # Return synchronized table names for downstream router/Dagster telemetry.
         return target_tables
     finally:
+        # Always close Postgres ODS connection after mirror finishes.
         conn.close()
 
 
@@ -467,31 +704,52 @@ def run_campus_external_connectors(
     config: ConnectorConfig,
     logger: LoggerLike | None = None,
 ) -> list[str]:
-    """Run configured Canvas/Slate REST and NSC/PowerFAIDS filesystem extractors."""
+    """Run configured Canvas/Slate REST and NSC/PowerFAIDS filesystem extractors.
+
+    Args:
+        config: Active ``ConnectorConfig`` specifying target and DuckDB path.
+        logger: Optional Dagster-compatible logger.
+
+    Returns:
+        List of ``raw_external`` table names extracted across configured sources.
+    """
     from ingestion.connectors.filesystem_external import (
+        # NSC clearinghouse and PowerFAIDS/COD flat-file connectors.
         run_nsc_filesystem_connector,
         run_powerfaids_filesystem_connector,
     )
     from ingestion.connectors.rest_external import run_canvas_connector, run_slate_connector
 
+    # Collect loaded `raw_external` table names across all active external feeds.
     loaded: list[str] = []
+    # Probe each optional campus external feed env var and execute only configured feeds.
     checks: list[tuple[str, str, Callable[[ConnectorConfig], dict[str, object]]]] = [
+        # Pair required activation env var with connector label and entrypoint function.
         ("CANVAS_BASE_URL", "canvas", run_canvas_connector),
         ("SLATE_QUERY_URL", "slate", run_slate_connector),
+        # Filesystem/S3/SFTP external feeds (NSC clearinghouse & PowerFAIDS/COD).
         ("NSC_BUCKET_URL", "nsc", run_nsc_filesystem_connector),
         ("POWERFAIDS_BUCKET_URL", "powerfaids", run_powerfaids_filesystem_connector),
     ]
     for env_key, label, fn in checks:
+        # Execute each configured external connector and collect loaded table names.
         if os.getenv(env_key, "").strip():
+            # Log active external source when Dagster logger is attached.
             if logger is not None:
                 logger.info(f"Running configured campus external connector: {label}")
+            # Run external connector and extract loaded table list from result dict.
             res = fn(config)
+            # Extract loaded table list from connector result dictionary.
             tbls = res.get("tables")
+            # Collect loaded table names so postgres_ods mode can mirror `raw_external`.
             if isinstance(tbls, (list, tuple)):
                 loaded.extend(str(t) for t in tbls)
 
+    # Mirror newly extracted `raw_external` tables from Server 1 ODS down to DuckDB.
     if loaded and config.ingestion_target == "postgres_ods":
+        # Replicate only newly loaded `raw_external` tables into Server 2 DuckDB.
         sync_postgres_ods_to_duckdb(
+            # Target `raw_external` schema with explicit newly extracted table list.
             ods_schema="raw_external",
             duckdb_path=config.duckdb_path,
             tables=loaded,
@@ -503,74 +761,109 @@ def route_bronze_ingestion(
     config: ConnectorConfig | None = None,
     logger: LoggerLike | None = None,
 ) -> IngestionRouterResult:
-    """Dispatch Bronze ingestion based on `SOURCE_MODE`, `SOURCE_ERP`, and `INGESTION_TARGET`."""
+    """Dispatch Bronze ingestion based on ``SOURCE_MODE``, ``SOURCE_ERP``, and target.
+
+    In ``synthetic`` mode, invokes ``dlt_sis_bronze`` and ``dlt_external_sources``.
+    In ``campus`` mode, runs the registered ERP connector, optionally syncs
+    Server 1 ``postgres_ods`` deltas down to DuckDB, and executes Tier-3
+    external REST/filesystem feeds (Canvas, Slate, NSC, PowerFAIDS).
+
+    Args:
+        config: Optional pre-parsed ``ConnectorConfig``; loads from env if ``None``.
+        logger: Optional Dagster-compatible structured logger.
+
+    Returns:
+        Immutable ``IngestionRouterResult`` summarizing schema, dbt vars, and
+        loaded table names.
+    """
     cfg = load_connector_config() if config is None else config
     dbt_vars = get_dbt_build_vars(cfg)
 
+    # Ensure `02-elt-and-orchestration/` is importable for lazy extractor imports.
     if str(ELT_ROOT) not in sys.path:
         sys.path.insert(0, str(ELT_ROOT))
 
     if cfg.source_mode == "synthetic":
+        # Lazy-import synthetic extractors so campus-only containers avoid loading Faker/etc.
         from ingestion.dlt_external_sources import run_external_bronze
         from ingestion.dlt_sis_bronze import run_sis_bronze
 
+        # Log synthetic pipeline routing details when Dagster context logger is attached.
         if logger is not None:
+            # Emit target and tier context for synthetic Bronze execution.
             logger.info(
                 f"Routing Bronze ingestion: mode={cfg.source_mode}, "
                 f"target={cfg.ingestion_target}, tier={cfg.ingestion_tier}"
             )
+        # Inspect signature for backward compatibility with monkeypatched test doubles.
         if "duckdb_path" in inspect.signature(run_sis_bronze).parameters:
             run_sis_bronze(duckdb_path=cfg.duckdb_path)
         else:
             run_sis_bronze()
+        # Execute deterministic Canvas/Slate/NSC external mocks after SIS Bronze finishes.
         if "duckdb_path" in inspect.signature(run_external_bronze).parameters:
             run_external_bronze(duckdb_path=cfg.duckdb_path)
         else:
             run_external_bronze()
+        # Return synthetic mode routing outcome with `ods_synced=False`.
         return IngestionRouterResult(
             source_mode=cfg.source_mode,
             source_erp=cfg.source_erp,
             ingestion_target=cfg.ingestion_target,
+            # Record tier, target schema, dbt vars, and pipeline tag.
             ingestion_tier=cfg.ingestion_tier,
             raw_schema=cfg.raw_schema,
             dbt_vars=dbt_vars,
             ods_synced=False,
+            # Identify synthetic dual-pipeline run in `details` metadata.
             details={"pipeline": "synthetic_sis_and_external"},
         )
 
+    # Campus mode: look up registered extractor (`banner`, `peoplesoft`, `jenzabar`, `ethos`, `csv`).
     connector_fn = get_campus_connector(cfg.source_erp)
     if logger is not None:
+        # Log selected ERP connector, destination target, and onboarding tier.
         logger.info(
             f"Routing Bronze ingestion: mode={cfg.source_mode}, erp={cfg.source_erp}, "
             f"target={cfg.ingestion_target}, tier={cfg.ingestion_tier}"
         )
+    # Invoke pluggable connector and normalize returned table list.
     raw_details = dict(connector_fn(cfg))
     raw_tables = raw_details.get("tables")
     tables_loaded = tuple(str(t) for t in raw_tables) if isinstance(raw_tables, (list, tuple)) else ()
 
+    # Track whether the connector already synced ODS -> DuckDB (or skipped via blackout).
     ods_synced = bool(raw_details.get("ods_synced", False))
+    # When landing into Server 1 Postgres ODS first, mirror incremental `_dlt_load_id`
+    # batches into Server 2 DuckDB unless the connector skipped (e.g. blackout window).
     if not raw_details.get("skipped") and cfg.ingestion_target == "postgres_ods" and not ods_synced:
+        # Mirror incremental deltas from Server 1 ODS into Server 2 DuckDB.
         synced_tables = sync_postgres_ods_to_duckdb(
             ods_schema=cfg.raw_schema,
             duckdb_path=cfg.duckdb_path,
             tables=tables_loaded or None,
         )
+        # Preserve synced table names and mark `ods_synced=True` for caller telemetry.
         tables_loaded = tuple(synced_tables) if synced_tables else tables_loaded
         ods_synced = True
 
+    # External LMS/CRM/Clearinghouse/Aid connectors attach at full Tier 3.
     if not raw_details.get("skipped") and cfg.ingestion_tier >= 3:
         ext_tables = run_campus_external_connectors(cfg, logger=logger)
         if ext_tables:
             raw_details["external_tables"] = ext_tables
 
+    # Return immutable routing result consumed by Dagster assets and integration tests.
     return IngestionRouterResult(
         source_mode=cfg.source_mode,
         source_erp=cfg.source_erp,
         ingestion_target=cfg.ingestion_target,
+        # Include active tier, landing schema, dbt vars, and loaded tables tuple.
         ingestion_tier=cfg.ingestion_tier,
         raw_schema=cfg.raw_schema,
         dbt_vars=dbt_vars,
         tables_loaded=tables_loaded,
+        # Preserve ODS sync flag and connector telemetry dict.
         ods_synced=ods_synced,
         details=raw_details,
     )

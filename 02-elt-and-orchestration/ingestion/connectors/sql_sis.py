@@ -1330,6 +1330,14 @@ _DAY_INDEX: dict[str, int] = {
 
 
 def _parse_hhmm(raw: str) -> time:
+    """Parse an ``HH:MM`` 24-hour clock string into a ``datetime.time`` instance.
+
+    Args:
+        raw: Clock string such as ``"08:00"`` or ``"16:30"``.
+
+    Returns:
+        Naive ``datetime.time`` object representing hour and minute.
+    """
     hh, mm = raw.strip().split(":", 1)
     return time(hour=int(hh), minute=int(mm))
 
@@ -1339,62 +1347,103 @@ def is_in_peak_blackout_window(
     windows_spec: str | None = None,
     tz_name: str | None = None,
 ) -> tuple[bool, str | None]:
-    r"""Return `(True, window_str)` when current local time falls inside a peak blackout window.
+    """Return ``(True, window_str)`` when current local time falls inside a peak blackout window.
 
-    Accepts comma-separated entries like `"08:00-11:30,13:00-16:30"` or weekday-scoped
-    entries like `"Mon-Fri 08:00-11:30"`.
+    Accepts comma-separated entries like ``"08:00-11:30,13:00-16:30"`` or
+    weekday-scoped entries like ``"Mon-Fri 08:00-11:30"`` (supports overnight
+    wrap-around windows where ``start > end``).
+
+    Args:
+        now: Optional timestamp override used by unit tests.
+        windows_spec: Optional blackout specification string overriding
+            ``EDUOSS_PEAK_BLACKOUT_WINDOWS``.
+        tz_name: Optional IANA timezone string overriding ``EDUOSS_TIMEZONE``.
+
+    Returns:
+        Tuple ``(in_blackout, matching_window_entry)``.
+
+    Raises:
+        ValueError: If any entry in ``windows_spec`` does not match the
+            ``[Day[-Day] ]HH:MM-HH:MM`` grammar.
     """
+    # Read `EDUOSS_PEAK_BLACKOUT_WINDOWS` when caller did not inject a test override.
     spec = (
+        # Fallback to environment variable when `windows_spec` argument is None.
         os.getenv("EDUOSS_PEAK_BLACKOUT_WINDOWS", "")
         if windows_spec is None
         else windows_spec
     ).strip()
+    # Skip timezone parsing entirely when no blackout schedule is configured.
     if not spec:
         return False, None
 
+    # Resolve campus local timezone via stdlib `zoneinfo.ZoneInfo` so DST shifts apply accurately.
     zone = ZoneInfo(tz_name or os.getenv("EDUOSS_TIMEZONE", "America/New_York").strip() or "America/New_York")
+    # Convert `now` into campus local timezone (or attach zone if naive).
     cur = now.astimezone(zone) if now is not None and now.tzinfo is not None else (
+        # Attach campus timezone to naive `now`, or sample current local wall clock.
         now.replace(tzinfo=zone) if now is not None else datetime.now(zone)
     )
+    # Truncate seconds/microseconds for deterministic minute-boundary comparisons.
     cur_t = cur.time().replace(second=0, microsecond=0)
     cur_day = cur.weekday()
 
+    # Evaluate each comma-separated blackout rule in order until one matches.
     for raw_entry in spec.split(","):
+        # Trim surrounding whitespace and ignore trailing/empty comma items.
         entry = raw_entry.strip()
         if not entry:
             continue
+        # Parse optional weekday prefix (`Mon` or `Mon-Fri`) plus `HH:MM-HH:MM` span.
         m = re.match(
             r"^(?:(?P<days>[A-Za-z]{3}(?:-[A-Za-z]{3})?)\s+)?(?P<start>\d{1,2}:\d{2})-(?P<end>\d{1,2}:\d{2})$",
             entry,
         )
+        # Reject malformed time ranges early so invalid env config never fails silently.
         if not m:
             raise ValueError(
                 f"Invalid EDUOSS_PEAK_BLACKOUT_WINDOWS entry {entry!r}; "
                 "expected 'HH:MM-HH:MM' or 'Mon-Fri HH:MM-HH:MM'."
             )
+        # Apply optional weekday range filter (`Mon` or `Mon-Fri`) before comparing times.
         days_part = m.group("days")
         if days_part:
+            # Handle both normal weekday spans (`Mon-Fri`) and wrap-around spans (`Fri-Mon`).
             if "-" in days_part:
+                # Split `Start-End` day tokens and resolve 0..6 weekday integers.
                 d_start, d_end = days_part.upper().split("-", 1)
                 s_idx, e_idx = _DAY_INDEX[d_start], _DAY_INDEX[d_end]
+                # Compare weekday integer indices cleanly even across Sunday->Monday wrap.
                 in_day = (s_idx <= cur_day <= e_idx) if s_idx <= e_idx else (cur_day >= s_idx or cur_day <= e_idx)
+            # Single-day rule (e.g. `Mon`) checks exact weekday equality.
             else:
                 in_day = cur_day == _DAY_INDEX[days_part.upper()]
+            # Skip blackout window when today's weekday is outside the day filter.
             if not in_day:
                 continue
 
+        # Parse HH:MM window bounds once weekday filter passes.
         t_start = _parse_hhmm(m.group("start"))
         t_end = _parse_hhmm(m.group("end"))
+        # Support both same-day windows (`start <= end`) and overnight windows (`start > end`).
         if t_start <= t_end:
+            # Match half-open `[start, end)` so back-to-back windows do not overlap at boundary.
             if t_start <= cur_t < t_end:
                 return True, entry
+        # Overnight wrap-around (e.g., `22:00-02:00`) matches before midnight OR before end.
         elif cur_t >= t_start or cur_t < t_end:
+            # Current time falls inside overnight wrap-around blackout span.
             return True, entry
     return False, None
 
 
 def get_source_pacing_config() -> tuple[int, int, bool]:
-    """Return `(workers, chunk_size, allow_blackout)` protecting live ERP systems."""
+    """Return ``(workers, chunk_size, allow_blackout)`` protecting live ERP systems.
+
+    Returns:
+        Tuple ``(workers, chunk_size, allow_blackout)`` clamped to safe minimums
+        (``workers >= 1``, ``chunk_size >= 500``).
+    """
     workers = max(1, int(os.getenv("CAMPUS_SQL_WORKERS", "1").strip() or "1"))
     chunk_size = max(500, int(os.getenv("CAMPUS_SQL_CHUNK_SIZE", "10000").strip() or "10000"))
     allow_blackout = os.getenv("CAMPUS_SQL_ALLOW_BLACKOUT", "false").strip().lower() == "true"
@@ -1406,13 +1455,25 @@ def get_table_specs_for_erp(
     ingestion_tier: int = 3,
     configured_tables: Sequence[str] | None = None,
 ) -> list[SqlTableSpec]:
-    """Return active `SqlTableSpec` entries filtered by `ingestion_tier` and optional table list."""
+    """Return active ``SqlTableSpec`` entries filtered by ``ingestion_tier`` and allowlist.
+
+    Args:
+        source_erp: SQL-backed ERP identifier (``"banner"``, ``"peoplesoft"``, or
+            ``"jenzabar"``).
+        ingestion_tier: Progressive onboarding tier (``1`` core, ``2`` mid, ``3`` full).
+        configured_tables: Optional explicit uppercase/lowercase table allowlist.
+
+    Returns:
+        Filtered list of ``SqlTableSpec`` objects ordered per ``ERP_TABLE_CATALOGS``.
+    """
     catalog = ERP_TABLE_CATALOGS[source_erp]
+    # Normalize optional table filter to uppercase to match Oracle/Banner/Jenzabar catalogs.
     allowed_names = (
         {t.strip().upper() for t in configured_tables if t.strip()}
         if configured_tables
         else None
     )
+    # Include only tables unlocked at or below the configured progressive tier.
     specs = [spec for spec in catalog if spec.tier <= ingestion_tier]
     if allowed_names is not None:
         specs = [spec for spec in specs if spec.table_name.upper() in allowed_names]
@@ -1420,40 +1481,61 @@ def get_table_specs_for_erp(
 
 
 def build_sql_erp_connection_uri(source_erp: SqlErpName) -> str:
-    """Resolve SQLAlchemy connection URI for `source_erp` from env / `_FILE` secrets."""
+    """Resolve SQLAlchemy connection URI for ``source_erp`` from env / ``_FILE`` secrets.
+
+    Args:
+        source_erp: SQL-backed ERP identifier selecting the default SQLAlchemy dialect.
+
+    Returns:
+        SQLAlchemy connection URI string (Oracle, MSSQL, PostgreSQL, or SQLite).
+
+    Raises:
+        RuntimeError: If both ``CAMPUS_SQL_URI`` and ``CAMPUS_SQL_HOST`` are missing.
+        ValueError: If ``CAMPUS_SQL_DIALECT`` is unsupported.
+    """
     scripts_dir = str(REPO_ROOT / "scripts")
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
     from runtime_secrets import get_secret
 
+    # Prefer an explicit full SQLAlchemy URI (`CAMPUS_SQL_URI[_FILE]`) when supplied.
     explicit_uri = get_secret("CAMPUS_SQL_URI", "")
     if explicit_uri:
         return explicit_uri
 
+    # Require `CAMPUS_SQL_HOST` when constructing driver-specific connection URIs.
     host = os.getenv("CAMPUS_SQL_HOST", "").strip()
     if not host:
+        # Surface actionable error listing all supported env / `_FILE` secret keys.
         raise RuntimeError(
             f"Missing campus SQL connection config for SOURCE_ERP={source_erp!r}: "
             "set CAMPUS_SQL_URI (or CAMPUS_SQL_HOST, CAMPUS_SQL_DB, CAMPUS_SQL_USER, "
             "CAMPUS_SQL_PASSWORD / CAMPUS_SQL_PASSWORD_FILE)."
         )
 
+    # Default dialect per ERP (Banner->oracle, PeopleSoft->oracle, Jenzabar->mssql).
     dialect = os.getenv("CAMPUS_SQL_DIALECT", DEFAULT_DIALECT_BY_ERP[source_erp]).strip().lower()
+    # URL-encode credentials so special characters never break SQLAlchemy DSN parsing.
     user = quote_plus(os.getenv("CAMPUS_SQL_USER", "eduoss_ro").strip())
     password = quote_plus(get_secret("CAMPUS_SQL_PASSWORD", ""))
     db_name = os.getenv("CAMPUS_SQL_DB", "").strip()
 
+    # Construct driver-specific SQLAlchemy URI (`oracledb`, `pymssql`, `psycopg2`, or `sqlite`).
     if dialect == "oracle":
+        # Oracle Banner/PeopleSoft uses `oracledb` with `service_name` query param.
         port = int(os.getenv("CAMPUS_SQL_PORT", "1521"))
         service = quote_plus(os.getenv("CAMPUS_ORACLE_SERVICE", db_name or "ORCL"))
         return f"oracle+oracledb://{user}:{password}@{host}:{port}/?service_name={service}"
     if dialect == "mssql":
+        # Jenzabar / SQL Server uses `pymssql` on default TCP port 1433.
         port = int(os.getenv("CAMPUS_SQL_PORT", "1433"))
         return f"mssql+pymssql://{user}:{password}@{host}:{port}/{db_name}"
     if dialect == "postgres":
+        # PostgreSQL SIS sources use `psycopg2` on default TCP port 5432.
         port = int(os.getenv("CAMPUS_SQL_PORT", "5432"))
         return f"postgresql+psycopg2://{user}:{password}@{host}:{port}/{db_name}"
     if dialect == "sqlite":
+        # Local file path for SQLite fixture/CI dry-run tests.
         return f"sqlite:///{host}"
     raise ValueError(f"Unsupported CAMPUS_SQL_DIALECT={dialect!r}.")
 
@@ -1462,20 +1544,37 @@ def _resolve_case_insensitive_columns(
     actual_columns: Sequence[str],
     requested: Sequence[str],
 ) -> list[str]:
+    """Match requested column allowlists against live DB column casing.
+
+    Args:
+        actual_columns: Column names returned by SQLAlchemy ``inspector.get_columns``.
+        requested: Expected column names from ``SqlTableSpec``.
+
+    Returns:
+        Ordered list of actual database column names matching ``requested``.
+    """
+    # Map UPPERCASE -> exact DB column casing so Oracle UPPER and Postgres lower both match.
     by_upper = {col.upper(): col for col in actual_columns}
     return [by_upper[col.upper()] for col in requested if col.upper() in by_upper]
 
 
 def _resolve_postgres_ods_dlt_credentials() -> str:
+    """Build a ``postgresql://`` DSN for ``dlt.destinations.postgres`` pointing at ODS.
+
+    Returns:
+        SQLAlchemy/dlt PostgreSQL connection URI with ``sslmode`` preserved.
+    """
     scripts_dir = str(REPO_ROOT / "scripts")
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
     from runtime_secrets import get_pg_connect_kwargs, get_secret
 
+    # Inherit base SIS Postgres connection kwargs and layer `ODS_POSTGRES_*` overrides.
     kw = get_pg_connect_kwargs()
     host = os.getenv("ODS_POSTGRES_HOST", "").strip() or str(kw["host"])
     port = int(os.getenv("ODS_POSTGRES_PORT", "").strip() or str(kw["port"]))
     db = os.getenv("ODS_POSTGRES_DB", "").strip() or str(kw["dbname"])
+    # URL-encode user and password before assembling URI string.
     user = quote_plus(os.getenv("ODS_POSTGRES_USER", "").strip() or str(kw["user"]))
     pw = quote_plus(get_secret("ODS_POSTGRES_PASSWORD", "") or str(kw["password"]))
     sslmode = str(kw.get("sslmode", "prefer"))
@@ -1488,113 +1587,172 @@ def run_sql_sis_connector(
     source_schema: str | None = None,
     now: datetime | None = None,
 ) -> dict[str, object]:
-    """Execute incremental `dlt.sources.sql_database` extraction for Banner/PeopleSoft/Jenzabar."""
+    """Execute incremental ``dlt.sources.sql_database`` extraction for SIS ERPs.
+
+    Protects production Server 1 ERP databases (Banner Oracle, PeopleSoft,
+    Jenzabar) by honoring ``EDUOSS_PEAK_BLACKOUT_WINDOWS``, restricting columns to
+    tier allowlists (never extracting SSN), using case-insensitive column
+    matching, and defaulting to sequential extraction (``CAMPUS_SQL_WORKERS=1``).
+
+    Args:
+        config: Active ``ConnectorConfig`` specifying ERP, target, and tier.
+        connection_uri: Optional SQLAlchemy URI override (defaults to
+            ``build_sql_erp_connection_uri(erp)``).
+        source_schema: Optional vendor schema override (defaults to
+            ``CAMPUS_SQL_SCHEMA``).
+        now: Optional timestamp override for blackout-window evaluation in tests.
+
+    Returns:
+        Summary dictionary with loaded table names, target dataset, pacing
+        parameters, and ``dlt`` load-package count (or ``skipped=True`` when
+        deferred during a peak blackout window).
+
+    Raises:
+        ValueError: If ``config.source_erp`` is not a SQL-backed ERP.
+        RuntimeError: If no matching vendor tables exist in ``source_schema``.
+    """
     if config.source_erp not in ERP_TABLE_CATALOGS:
         raise ValueError(f"SOURCE_ERP={config.source_erp!r} is not a sql_database ERP.")
     erp: SqlErpName = config.source_erp  # type: ignore[assignment]
 
     workers, chunk_size, allow_blackout = get_source_pacing_config()
     in_blackout, active_window = is_in_peak_blackout_window(now=now)
+    # Defer non-emergency daytime extraction during registration/census peaks.
     if in_blackout and not allow_blackout:
         return {
             "skipped": True,
             "reason": "peak_blackout_window",
+            # Return active window + empty tables list so router skips ODS sync.
             "window": active_window,
             "tables": [],
             "ods_synced": True,
         }
 
+    # Resolve target connection URI, source schema, and optional table filter.
     uri = connection_uri or build_sql_erp_connection_uri(erp)
     schema = source_schema if source_schema is not None else (os.getenv("CAMPUS_SQL_SCHEMA", "").strip() or None)
+    # Parse optional comma-separated `CAMPUS_SQL_TABLES` allowlist.
     raw_tables_env = os.getenv("CAMPUS_SQL_TABLES", "").strip()
     configured_tables = [t.strip() for t in raw_tables_env.split(",") if t.strip()] or None
     specs = get_table_specs_for_erp(erp, config.ingestion_tier, configured_tables)
 
+    # Build SQLAlchemy Engine (`NullPool` for SQLite test fixtures, bounded pool for ERPs).
     if uri.startswith("sqlite:"):
+        # SQLite test fixtures require NullPool + check_same_thread=False for dlt.
         engine = create_engine(uri, poolclass=NullPool, connect_args={"check_same_thread": False})
     else:
+        # Cap connection pool size conservatively under workers=1 to avoid exhausting
+        # DBA-assigned read-only ERP session limits.
         pool_sz = max(5, workers + 2) if workers == 1 else max(25, len(specs) + 8)
         engine = create_engine(uri, pool_size=pool_sz, max_overflow=10)
     try:
+        # Reflect live database tables/columns once via SQLAlchemy `inspect(engine)`.
         inspector = inspect(engine)
         available_tables = {t.upper(): t for t in inspector.get_table_names(schema=schema)}
 
+        # Build per-table `sql_table` dlt resources for every present catalog table.
         resources = []
         extracted_tables: list[str] = []
         for spec in specs:
             actual_table = available_tables.get(spec.table_name.upper())
+            # Skip tables absent in this ERP deployment/tier rather than crashing whole batch.
             if actual_table is None:
                 continue
+            # Inspect live columns and intersect case-insensitively with `SqlTableSpec` allowlist.
             col_meta = inspector.get_columns(actual_table, schema=schema)
             actual_col_names = [str(c["name"]) for c in col_meta]
+            # Preserve exact source casing (e.g. Oracle UPPER vs Postgres lower).
             inc_cols = _resolve_case_insensitive_columns(actual_col_names, spec.included_columns)
             pk_cols = _resolve_case_insensitive_columns(actual_col_names, spec.primary_key)
+            # Skip table if none of its allowed columns exist in the inspected database.
             if not inc_cols:
                 continue
 
+            # Resolve optional incremental watermark column using case-insensitive match.
             watermark_col: str | None = None
             if spec.watermark_column:
                 matches = _resolve_case_insensitive_columns(actual_col_names, (spec.watermark_column,))
+                # Store matched DB column casing for `dlt.sources.incremental`.
                 if matches:
                     watermark_col = matches[0]
 
+            # Bind dlt incremental cursor state when a watermark column exists so
+            # subsequent runs emit `WHERE watermark >= last_value`.
             incremental = (
                 dlt.sources.incremental(watermark_col, initial_value=spec.initial_watermark)
                 if watermark_col
                 else None
             )
+            # Use `merge` when both PK and watermark exist; otherwise full-refresh `replace`.
             disposition = "merge" if pk_cols and incremental is not None else "replace"
+            # Pass incremental cursor, chunk size, and strict PII-safe column allowlist.
             res = sql_table(
+                # Target live SQLAlchemy engine, table name, and optional schema.
                 credentials=engine,
                 table=actual_table,
                 schema=schema,
+                # Apply incremental watermark state and server-side fetch chunk size.
                 incremental=incremental,
                 chunk_size=chunk_size,
+                # Restrict extracted columns and assign PK/merge disposition hints.
                 included_columns=inc_cols,
                 write_disposition=disposition,
                 primary_key=pk_cols or None,
             )
+            # Track resource and lowercase table name for downstream ODS index creation.
             resources.append(res)
             extracted_tables.append(actual_table.lower())
 
+        # Fail fast if zero configured vendor tables matched `source_schema`.
         if not resources:
             raise RuntimeError(
                 f"No matching {erp} vendor tables found in schema={schema!r} for tier={config.ingestion_tier}."
             )
 
         dataset = config.raw_schema
+        # Route extracted data to Server 1 Postgres ODS or directly to Server 2 DuckDB.
         if config.ingestion_target == "postgres_ods":
             destination = dlt.destinations.postgres(_resolve_postgres_ods_dlt_credentials())
         else:
             destination = make_duckdb_destination(config.duckdb_path)
 
+        # Initialize dlt pipeline with explicit ERP + destination namespace.
         pipeline = dlt.pipeline(
             pipeline_name=f"campus_sql_{erp}_{config.ingestion_target}",
             destination=destination,
+            # Land into `raw_<erp>` (e.g., `raw_banner`, `raw_peoplesoft`, `raw_jenzabar`).
             dataset_name=dataset,
         )
         schema_contract = resolve_dlt_schema_contract()
-        # Keep sequential extraction (max_parallel_items=1, workers=1) by default to protect source ERPs
+        # Run extract -> normalize -> load explicitly so max_parallel_items=1 is
+        # honored (preventing dlt from opening concurrent SQL queries against ERP).
         pipeline.extract(
             resources,
             max_parallel_items=1 if workers == 1 else workers,
+            # Honor configured worker count (default 1) and active schema contract.
             workers=workers,
             schema_contract=schema_contract,
         )
+        # Normalize staged records into load packages and commit to destination.
         pipeline.normalize()
         load_info = pipeline.load()
         if config.ingestion_target == "postgres_ods":
+            # Add B-tree indexes on `_dlt_load_id` so ODS -> DuckDB watermark scans stay O(log N).
             _ensure_postgres_ods_load_id_indexes(dataset, extracted_tables)
+        # Return extraction telemetry including pacing config and load package count.
         return {
+            # Loaded table list, target dataset, destination mode, and sync state.
             "tables": extracted_tables,
             "dataset": dataset,
             "destination": config.ingestion_target,
             "ods_synced": False,
+            # Report effective pacing settings (`workers`, `chunk_size`) for audit logs.
             "workers": workers,
             "chunk_size": chunk_size,
             "load_packages": len(load_info.loads_ids),
         }
     finally:
+        # Always dispose SQLAlchemy engine pool so ERP DB sessions close immediately.
         engine.dispose()
 
 
@@ -1606,12 +1764,26 @@ def reconcile_soft_deletes_pk_diff(
     source_table: str | None = None,
     source_schema: str | None = None,
 ) -> list[tuple[object, ...]]:
-    """Compare lightweight source PKs against Postgres ODS and mark missing rows soft-deleted.
+    """Detect physical ERP deletions by diffing lightweight source vs. ODS PK sets.
 
-    Intended for low-frequency (weekly / pre-census) runs so incremental watermark syncs
-    also detect physical source deletions without scanning wide columns.
+    Incremental watermark syncs catch inserts and updates, not hard deletes.
+    This helper fetches only primary-key tuples from the source ERP and marks
+    missing rows in Postgres ODS as ``_ods_is_deleted = TRUE``, bumping
+    ``_dlt_load_id`` so downstream DuckDB incremental sync picks up deletions.
+
+    Args:
+        source_uri: SQLAlchemy URI for the read-only source ERP database.
+        ods_schema: Target Server 1 PostgreSQL ODS schema (e.g. ``"raw_banner"``).
+        table_name: Lowercase ODS table name.
+        pk_cols: Ordered composite primary-key column names.
+        source_table: Optional uppercase vendor table name override.
+        source_schema: Optional source database schema name.
+
+    Returns:
+        Sorted list of primary-key tuples present in ODS but absent from source.
     """
     src_tbl = source_table or table_name.upper()
+    # Select SQLAlchemy pool settings matching SQLite test fixtures vs live ERP DBs.
     if source_uri.startswith("sqlite:"):
         engine = create_engine(source_uri, poolclass=NullPool, connect_args={"check_same_thread": False})
     else:
@@ -1619,62 +1791,87 @@ def reconcile_soft_deletes_pk_diff(
 
     pg_conn = psycopg2.connect(**_resolve_postgres_ods_psycopg_kwargs())
     try:
+        # Step 1: Fetch only primary-key columns from the source ERP to minimize I/O.
         with engine.connect() as sconn:
+            # Quote composite primary-key columns and include optional source schema prefix.
             if source_schema:
                 pk_expr = ", ".join(f'"{c}"' for c in pk_cols)
                 src_ref = f'"{source_schema}"."{src_tbl}"'
+            # Omit schema qualifier when ERP driver connects directly to default schema.
             else:
                 pk_expr = ", ".join(f'"{c}"' for c in pk_cols)
                 src_ref = f'"{src_tbl}"'
+            # Materialize lightweight set of active source primary-key tuples.
             src_pks = {tuple(row) for row in sconn.execute(text(f"SELECT {pk_expr} FROM {src_ref}"))}
 
         ods_tbl = table_name.lower()
         ods_pk_cols = [c.lower() for c in pk_cols]
         with pg_conn.cursor() as cur:
+            # Step 2: Fetch existing ODS primary keys using identifier-safe `psycopg2.sql`.
             select_ods = sql.SQL("SELECT {} FROM {}.{}").format(
+                # Safely quote each composite PK column, schema, and table identifier.
                 sql.SQL(", ").join(sql.Identifier(c) for c in ods_pk_cols),
                 sql.Identifier(ods_schema),
                 sql.Identifier(ods_tbl),
             )
+            # Execute PK scan and load existing ODS keys into a Python set.
             cur.execute(select_ods)
             ods_pks = {tuple(row) for row in cur.fetchall()}
 
+            # Step 3: Set-diff ODS minus source to find physically deleted keys.
             missing = sorted(ods_pks - src_pks, key=str)
             if missing:
+                # Inspect ODS columns so we only update `_ods_is_deleted` / `_dlt_load_id` if present.
                 cur.execute(
+                    # Query `information_schema.columns` for soft-delete & load-ID metadata columns.
                     """
                     SELECT column_name FROM information_schema.columns
                     WHERE table_schema = %s AND table_name = %s;
                     """,
+                    # Filter catalog rows to target ODS schema and lowercase table name.
                     (ods_schema, ods_tbl),
                 )
                 existing_cols = {str(r[0]).lower() for r in cur.fetchall()}
+                # Only tombstone rows if the ODS table has soft-delete tracking columns.
                 if "_ods_is_deleted" in existing_cols:
+                    # Build parameterized composite-PK WHERE predicate for row tombstones.
                     where_clause = sql.SQL(" AND ").join(
                         sql.SQL("{} = %s").format(sql.Identifier(c)) for c in ods_pk_cols
                     )
+                    # Bump `_dlt_load_id` when present so DuckDB incremental sync picks up tombstones.
                     if "_dlt_load_id" in existing_cols:
+                        # Generate monotonic microsecond-precision epoch load ID string.
                         new_load_id = f"{time_mod.time():.6f}"
                         upd = sql.SQL(
                             'UPDATE {}.{} SET _ods_is_deleted = TRUE, _ods_deleted_at = NOW(), "_dlt_load_id" = %s WHERE {}'
                         ).format(sql.Identifier(ods_schema), sql.Identifier(ods_tbl), where_clause)
+                        # Mark each deleted primary key with the bumped load ID.
                         for pk_val in missing:
                             cur.execute(upd, (new_load_id, *pk_val))
                     else:
+                        # Tables without `_dlt_load_id` still receive soft-delete timestamps.
                         upd = sql.SQL(
                             "UPDATE {}.{} SET _ods_is_deleted = TRUE, _ods_deleted_at = NOW() WHERE {}"
                         ).format(sql.Identifier(ods_schema), sql.Identifier(ods_tbl), where_clause)
+                        # Apply tombstone timestamp update per missing primary key.
                         for pk_val in missing:
                             cur.execute(upd, pk_val)
+            # Commit all tombstone updates atomically before returning deleted PK tuples.
             pg_conn.commit()
             return missing
     finally:
+        # Close both Postgres ODS and source ERP engines cleanly.
         pg_conn.close()
         engine.dispose()
 
 
 def _ensure_postgres_ods_load_id_indexes(ods_schema: str, tables: Sequence[str]) -> None:
-    """Create B-tree indexes on `_dlt_load_id` in Postgres ODS for fast incremental sync."""
+    """Create B-tree indexes on ``_dlt_load_id`` in Postgres ODS for fast incremental sync.
+
+    Args:
+        ods_schema: PostgreSQL ODS schema name (e.g., ``"raw_banner"``).
+        tables: Extracted ODS table names to inspect and index.
+    """
     if not tables:
         return
     try:
@@ -1684,7 +1881,9 @@ def _ensure_postgres_ods_load_id_indexes(ods_schema: str, tables: Sequence[str])
     try:
         with pg_conn.cursor() as cur:
             for tbl in tables:
+                # Verify `_dlt_load_id` exists before issuing `CREATE INDEX` on `tbl`.
                 cur.execute(
+                    # Probe `information_schema` so tables lacking `_dlt_load_id` are skipped cleanly.
                     """
                     SELECT 1 FROM information_schema.columns
                     WHERE table_schema = %s AND table_name = %s AND column_name = '_dlt_load_id';
@@ -1692,9 +1891,12 @@ def _ensure_postgres_ods_load_id_indexes(ods_schema: str, tables: Sequence[str])
                     (ods_schema, tbl),
                 )
                 if cur.fetchone():
+                    # PostgreSQL caps identifier length at 63 bytes; truncate index name safely.
                     idx_name = f"ix_{tbl}_dlt_load_id"[:63]
+                    # Create non-blocking `IF NOT EXISTS` B-tree index on quoted `"_dlt_load_id"`.
                     cur.execute(
                         sql.SQL('CREATE INDEX IF NOT EXISTS {} ON {}.{} ("_dlt_load_id");').format(
+                            # Pass identifier-quoted index, ODS schema, and ODS table names.
                             sql.Identifier(idx_name),
                             sql.Identifier(ods_schema),
                             sql.Identifier(tbl),
@@ -1702,26 +1904,37 @@ def _ensure_postgres_ods_load_id_indexes(ods_schema: str, tables: Sequence[str])
                     )
         pg_conn.commit()
     except Exception:  # noqa: BLE001
+        # Roll back partial index DDL without failing the already-committed dlt load.
         pg_conn.rollback()
     finally:
         pg_conn.close()
 
 
 def _resolve_postgres_ods_psycopg_kwargs() -> dict[str, object]:
+    """Build ``psycopg2.connect`` kwargs for Postgres ODS with ``ODS_POSTGRES_*`` overrides.
+
+    Returns:
+        Dictionary suitable for ``psycopg2.connect(**kwargs)``.
+    """
     scripts_dir = str(REPO_ROOT / "scripts")
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
     from runtime_secrets import get_pg_connect_kwargs, get_secret
 
+    # Start from SIS Postgres defaults, then apply any dedicated `ODS_POSTGRES_*` overrides.
     kw = get_pg_connect_kwargs()
     if os.getenv("ODS_POSTGRES_HOST", "").strip():
         kw["host"] = os.getenv("ODS_POSTGRES_HOST", "").strip()
+    # Allow overriding ODS TCP port independently from SIS OLTP.
     if os.getenv("ODS_POSTGRES_PORT", "").strip():
         kw["port"] = int(os.getenv("ODS_POSTGRES_PORT", "").strip())
+    # Allow overriding target database name independently from SIS OLTP.
     if os.getenv("ODS_POSTGRES_DB", "").strip():
         kw["dbname"] = os.getenv("ODS_POSTGRES_DB", "").strip()
+    # Override user and password from `_FILE` secret or env var when configured.
     if os.getenv("ODS_POSTGRES_USER", "").strip():
         kw["user"] = os.getenv("ODS_POSTGRES_USER", "").strip()
+    # Resolve optional ODS password override from Docker secret `_FILE` or env var.
     ods_pw = get_secret("ODS_POSTGRES_PASSWORD", "")
     if ods_pw:
         kw["password"] = ods_pw

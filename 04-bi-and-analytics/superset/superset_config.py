@@ -11,6 +11,15 @@ if TYPE_CHECKING:
 
 
 def _resolve_secret(key: str, default: str = "") -> str:
+    """Resolve a Superset configuration secret from ``<KEY>_FILE`` or env var.
+
+    Args:
+        key: Environment variable base name (e.g., ``"SUPERSET_SECRET_KEY"``).
+        default: Fallback string returned when neither file nor env var is set.
+
+    Returns:
+        Resolved secret string value.
+    """
     fp = os.getenv(f"{key}_FILE", "").strip()
     if fp and Path(fp).is_file():
         return Path(fp).read_text(encoding="utf-8").strip()
@@ -61,78 +70,132 @@ OIDC_GROUP_CLAIM = os.getenv("OIDC_GROUP_CLAIM", "groups").strip() or "groups"
 
 
 def _load_role_mapping() -> dict[str, list[str]]:
+    """Build OIDC group-to-Superset FAB role mapping merged with ``OIDC_ROLE_MAPPING_JSON``.
+
+    Returns:
+        Dictionary mapping IdP group names (e.g., ``"eduoss-provost"``) to
+        Superset role lists.
+    """
+    # Default group-to-role map matching EduOSS Keycloak/OIDC personas.
     default_map = {
+        # Map Keycloak/Okta group slugs to Superset Built-in + EduOSS RLS roles.
         "eduoss-admin": ["Admin"],
         "eduoss-provost": ["Alpha", "EduOSS_Provost"],
+        # Map IR analysts to Alpha and Engineering Dean to Gamma + college RLS.
         "eduoss-ir-analyst": ["Alpha", "EduOSS_IR_Analyst"],
         "eduoss-dean-eng": ["Gamma", "EduOSS_Dean_ENG"],
     }
     raw_json = os.getenv("OIDC_ROLE_MAPPING_JSON", "").strip()
+    # Skip JSON parsing when no campus-specific OIDC role override is configured.
     if not raw_json:
         return default_map
+    # Lazy-import stdlib `json` only when a custom OIDC mapping string is provided.
     import json
 
     try:
+        # Parse optional campus JSON override mapping role keys -> IdP group lists.
         parsed = json.loads(raw_json)
     except json.JSONDecodeError:
         return default_map
+    # Ignore non-object JSON values and fall back to default role mapping.
     if not isinstance(parsed, dict):
         return default_map
+    # Merge valid campus group overrides atop default `eduoss-*` group mappings.
     merged = dict(default_map)
     for role_key, groups in parsed.items():
         if not isinstance(groups, list):
             continue
+        # Map canonical role keys (`admin`/`provost`/`ir_analyst`/`dean_eng`) to FAB roles.
         target_roles = {
+            # Admin gets Superset Admin; Provost/Analyst get Alpha; Dean gets Gamma + RLS.
             "admin": ["Admin"],
             "provost": ["Alpha", "EduOSS_Provost"],
             "ir_analyst": ["Alpha", "EduOSS_IR_Analyst"],
             "dean_eng": ["Gamma", "EduOSS_Dean_ENG"],
+        # Lookup normalized `role_key` in the canonical role map.
         }.get(str(role_key).strip().lower())
+        # Bind each non-empty IdP group string to its resolved Superset role list.
         if target_roles:
+            # Normalize group names and map each one to the resolved FAB role list.
             for grp in groups:
                 g_str = str(grp).strip()
+                # Ignore blank group entries in custom JSON lists.
                 if g_str:
                     merged[g_str] = target_roles
+    # Return merged group-to-Superset-role dictionary.
     return merged
 
 
 def _build_oidc_security_manager() -> type[object]:
-    """Lazily construct a SupersetSecurityManager subclass extracting OIDC groups into role_keys."""
+    """Construct a ``SupersetSecurityManager`` subclass mapping OIDC groups to roles.
+
+    Flask-AppBuilder's built-in ``AUTH_OAUTH`` extracts standard profile fields
+    from OIDC providers, but does not automatically read custom ``groups``
+    claims unless ``oauth_user_info`` returns ``role_keys`` matched against
+    ``AUTH_ROLES_MAPPING``.
+
+    Returns:
+        Subclass of ``superset.security.SupersetSecurityManager`` imported lazily
+        so unit tests can inspect ``superset_config.py`` without Superset installed.
+    """
     from superset.security import SupersetSecurityManager
 
     class EduossOidcSecurityManager(SupersetSecurityManager):  # type: ignore[misc]
+        """Custom Superset security manager extracting OIDC group claims into ``role_keys``."""
+
         def oauth_user_info(
             self,
             provider: str,
             response: dict[str, object] | None = None,
         ) -> dict[str, object]:
+            """Extract OIDC username, email, and ``role_keys`` from ID token / userinfo.
+
+            Args:
+                provider: Flask-AppBuilder OAuth provider name (expects ``"eduoss_oidc"``).
+                response: Optional OAuth token/userinfo response dictionary.
+
+            Returns:
+                User-info dictionary consumed by ``AUTH_ROLES_MAPPING`` at login.
+            """
+            # Delegate unrelated OAuth providers to Superset's default handler.
             if provider != "eduoss_oidc":
                 return dict(super().oauth_user_info(provider, response))
             remote = self.appbuilder.sm.oauth_remotes[provider]
             me: dict[str, object] = {}
+            # Prefer claims already parsed from the ID token before hitting `/userinfo`.
             id_token_claims = (response or {}).get("userinfo") if isinstance(response, dict) else None
             if isinstance(id_token_claims, dict):
                 me.update(id_token_claims)
             try:
+                # Merge live OIDC `/userinfo` claims when the IdP exposes the endpoint.
                 userinfo_resp = remote.userinfo()
                 if isinstance(userinfo_resp, dict):
                     me.update(userinfo_resp)
+            # Fall back to ID token claims if optional `/userinfo` call fails.
             except (OSError, ValueError, KeyError, RuntimeError):
                 import logging
 
+                # Log non-fatal userinfo fallback at debug level without blocking login.
                 logging.getLogger(__name__).debug("Optional OIDC userinfo endpoint lookup skipped", exc_info=True)
+            # Support both comma-delimited string claims and JSON arrays for OIDC groups.
             raw_groups = me.get(OIDC_GROUP_CLAIM) or me.get("groups") or []
             if isinstance(raw_groups, str):
                 role_keys = [g.strip() for g in raw_groups.split(",") if g.strip()]
+            # Split/strip list-typed group claims into clean non-empty role keys.
             elif isinstance(raw_groups, list):
                 role_keys = [str(g).strip() for g in raw_groups if str(g).strip()]
+            # Default to empty `role_keys` when claim is missing or unexpected type.
             else:
                 role_keys = []
+            # Resolve username from `preferred_username`, email local-part, or `sub`.
             email = str(me.get("email") or "").strip()
             username = str(me.get("preferred_username") or email.split("@", 1)[0] or me.get("sub") or "oidc_user")
+            # Return normalized FAB user profile plus `role_keys` for role sync.
             return {
+                # Required Flask-AppBuilder OAuth user fields matched against `AUTH_ROLES_MAPPING`.
                 "username": username,
                 "email": email or f"{username}@localhost",
+                # Fall back to username/User when IdP omits `given_name`/`family_name`.
                 "first_name": str(me.get("given_name") or username),
                 "last_name": str(me.get("family_name") or "User"),
                 "role_keys": role_keys,
@@ -154,25 +217,37 @@ if EDUOSS_ENV == "demo" and EDUOSS_SECURITY_PROFILE != "standup":
     }
 
     def FLASK_APP_MUTATOR(app: Flask) -> None:
+        """Attach demo-mode proxy-header auto-login hook onto the Flask app.
+
+        Args:
+            app: Superset Flask application instance.
+        """
         from flask import request
         from flask_login import current_user, login_user
 
         @app.before_request
         def _auto_login_demo_proxy_user() -> None:
+            """Authenticate demo Superset sessions from Caddy ``X-Auth-Request-*`` headers."""
+            # Skip auto-login on static assets and REST API endpoints.
             if request.path.startswith("/api/") or request.path.startswith("/static/"):
                 return
+            # Read forwarded identity from Caddy / oauth2-proxy headers.
             ident = (
+                # Prefer email header, falling back to preferred-username claim.
                 request.headers.get("X-Auth-Request-Email")
                 or request.headers.get("X-Auth-Request-Preferred-Username")
                 or ""
             ).strip().lower()
+            # Resolve Superset local username from demo persona map; ignore unmapped traffic.
             target_username = DEMO_PROXY_USER_MAP.get(ident)
             if not target_username:
                 return
+            # Avoid redundant DB lookups if Flask-Login already holds the matching user.
             if getattr(current_user, "is_authenticated", False) and getattr(current_user, "username", None) == target_username:
                 return
             sm = app.appbuilder.sm
             user = sm.find_user(username=target_username)
+            # Log in active Superset FAB user without persisting a remember cookie.
             if user is not None and getattr(user, "is_active", True):
                 login_user(user, remember=False)
 

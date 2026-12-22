@@ -42,6 +42,26 @@ class _InlineScriptExtractor(HTMLParser):
 
 
 def main(vscodium_root: pathlib.Path | None = None) -> None:
+    """Rewrite VSCodium Reh-Web assets so notebook webviews run same-origin offline.
+
+    VSCodium webviews normally load extension scripts from
+    ``https://{{uuid}}.vscode-cdn.net`` and register a ServiceWorker. Under
+    EduOSS's air-gapped ``eduoss_data_internal`` Docker bridge (and Safari's
+    strict iframe/ServiceWorker rules), external CDN requests fail. This patch:
+      1. Points ``product.json`` and JS templates to same-origin ``/ide/stable-...``.
+      2. Exposes ``/remote-fs/*`` in ``server-main.js`` to serve local extension assets.
+      3. Rewrites ``workbench.js`` origin & dynamic ``import()`` CDN URLs to ``/remote-fs``.
+      4. Updates ``pre/index.html`` to skip & unregister ServiceWorkers on same-host
+         parents, allow ``style-src 'unsafe-inline' 'self'`` for Safari, and
+         recompute the inline ``<script>`` CSP ``sha256-...`` hash.
+
+    Args:
+        vscodium_root: Optional root directory override for unit testing
+            (defaults to ``/opt/vscodium`` inside the container image).
+
+    Raises:
+        AssertionError: If expected upstream VSCodium JS/HTML anchors are missing.
+    """
     root = vscodium_root if vscodium_root is not None else pathlib.Path("/opt/vscodium")
     prod_path = root / "product.json"
     prod_data = json.loads(prod_path.read_text(encoding="utf-8"))
@@ -53,6 +73,7 @@ def main(vscodium_root: pathlib.Path | None = None) -> None:
         if OLD_TPL in txt:
             js_file.write_text(txt.replace(OLD_TPL, NEW_TPL), encoding="utf-8")
 
+    # Expose `/remote-fs/<path>` in VSCodium's static server alongside `/vscode-remote-resource`.
     sm_path = root / "out/server-main.js"
     sm_txt = sm_path.read_text(encoding="utf-8", errors="ignore")
     old_sm = 'if(i==="/vscode-remote-resource"){let s=o.searchParams.getAll("path");if(s.length!==1)return ar(e,n,400,"Bad request.");let a=s[0],l;'
@@ -64,6 +85,7 @@ def main(vscodium_root: pathlib.Path | None = None) -> None:
     assert old_sm in sm_txt, "Expected server-main.js vscode-remote-resource handler not found"
     sm_path.write_text(sm_txt.replace(old_sm, new_sm), encoding="utf-8")
 
+    # Map same-origin webview origin & ESM dynamic `import()` URLs away from vscode-cdn.net.
     wb_path = root / "out/vs/code/browser/workbench/workbench.js"
     wb_txt = wb_path.read_text(encoding="utf-8", errors="ignore")
     old_orig = '_webviewContentOrigin(e){let t=A.parse(this.webviewContentEndpoint(e));return t.scheme+"://"+t.authority.toLowerCase()}'
@@ -91,6 +113,7 @@ def main(vscodium_root: pathlib.Path | None = None) -> None:
         "\t\t\tnavigator.serviceWorker.getRegistrations().then(regs => regs.forEach(r => r.unregister())).catch(() => {});\n"
         "\t\t}"
     )
+    # Safari blocks `<link rel="stylesheet">` inside webviews unless 'self' is in style-src.
     old_csp = "style-src 'unsafe-inline';"
     new_csp = "style-src 'unsafe-inline' 'self';"
     old_text = "const text = data.contents;"
@@ -108,6 +131,8 @@ def main(vscodium_root: pathlib.Path | None = None) -> None:
     assert old_sw in s and old_text in s and old_host in s and old_csp in s, "Expected pre/index.html symbols not found"
     s = s.replace(old_sw, new_sw).replace(old_text, new_text).replace(old_host, new_host).replace(old_csp, new_csp)
 
+    # Recompute the CSP SHA-256 hash of the patched inline <script> so browsers
+    # execute the modified loader instead of rejecting it with a CSP violation.
     extractor = _InlineScriptExtractor()
     extractor.feed(s)
     assert extractor.first_script is not None, "Expected inline <script> block not found in pre/index.html"

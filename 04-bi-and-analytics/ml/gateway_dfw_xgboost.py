@@ -96,13 +96,22 @@ class GatewayDfwMetrics:
 
 
 def resolve_duckdb_path(explicit_path: Path | None = None) -> Path:
-    """Resolve the active DuckDB path, preferring explicit path or `DUCKDB_PATH`."""
+    """Resolve the active DuckDB path, preferring explicit path or ``DUCKDB_PATH``.
+
+    Args:
+        explicit_path: Optional caller-supplied path overriding env resolution.
+
+    Returns:
+        Absolute filesystem path to the full lakehouse or BI DuckDB snapshot.
+    """
     if explicit_path is not None:
         return explicit_path.resolve()
+    # Respect `DUCKDB_PATH` override before falling back to workspace defaults.
     raw = os.getenv("DUCKDB_PATH", "").strip()
     if raw:
         candidate = Path(raw)
         return candidate if candidate.is_absolute() else (REPO_ROOT / candidate).resolve()
+    # Prefer full lakehouse when present (e.g. Dagster); else BI snapshot in VSCodium.
     full_db = REPO_ROOT / "data" / "university_lakehouse.duckdb"
     if full_db.is_file():
         return full_db
@@ -110,12 +119,28 @@ def resolve_duckdb_path(explicit_path: Path | None = None) -> Path:
 
 
 def extract_l2_feature_table(duckdb_path: Path) -> pa.Table:
-    """Extract strictly L2 de-identified course/cohort features via DuckDB Arrow zero-copy."""
+    """Extract strictly ``L2_Internal`` course/cohort features via DuckDB Arrow zero-copy.
+
+    Joins ``mart_course_bottlenecks``, ``mart_ipeds_retention``, and
+    ``dim_institutional_calendar`` into a PyArrow table and enforces an explicit
+    ``FORBIDDEN_PII_COLUMNS`` check before any ML matrix is constructed.
+
+    Args:
+        duckdb_path: Path to the full lakehouse or read-only BI DuckDB snapshot.
+
+    Returns:
+        Non-empty ``pyarrow.Table`` of de-identified course-term features.
+
+    Raises:
+        FileNotFoundError: If ``duckdb_path`` does not exist.
+        ValueError: If any forbidden PII column appears or 0 feature rows exist.
+    """
     if not duckdb_path.is_file():
         raise FileNotFoundError(f"DuckDB lakehouse not found: {duckdb_path}")
 
     con = duckdb.connect(str(duckdb_path), read_only=True)
     try:
+        # Join strictly L2_Internal Gold marts into de-identified course-term features.
         query = """
         WITH college_retention AS (
             SELECT
@@ -164,13 +189,16 @@ def extract_l2_feature_table(duckdb_path: Path) -> pa.Table:
             ON b.term_code = tc.term_code
         ORDER BY b.term_code, b.class_campus_code, b.subject_code, b.course_number
         """
+        # Stream DuckDB result columns straight into Arrow memory without Python tuple copies.
         arrow_table = con.sql(query).to_arrow_table()
     finally:
         con.close()
 
+    # Defense-in-depth gate: abort immediately if any PII column ever enters features.
     leaked = FORBIDDEN_PII_COLUMNS.intersection({name.lower() for name in arrow_table.column_names})
     if leaked:
         raise ValueError(f"L2 isolation violation: forbidden PII columns detected in ML features: {sorted(leaked)}")
+    # Guard against unpopulated bottleneck tables producing empty training matrices.
     if arrow_table.num_rows == 0:
         raise ValueError("main_gold.mart_course_bottlenecks returned 0 rows; cannot train ML model.")
     return arrow_table
@@ -181,23 +209,37 @@ def compute_expected_calibration_error(
     y_prob: NDArray[np.float64],
     n_bins: int = 10,
 ) -> float:
-    """Compute binned Expected Calibration Error (ECE) on calibrated probabilities."""
+    """Compute binned Expected Calibration Error (ECE) on calibrated probabilities.
+
+    Args:
+        y_true: Binary ground-truth label array ``{0, 1}``.
+        y_prob: Calibrated probability predictions in ``[0, 1]``.
+        n_bins: Number of uniform probability bins (defaults to ``10``).
+
+    Returns:
+        Scalar ECE value rounded to 6 decimal places.
+    """
     assert y_true.shape[0] == y_prob.shape[0], "y_true and y_prob length mismatch"
     if y_true.shape[0] == 0:
         return 0.0
+    # Partition `[0, 1]` into `n_bins` equal-width confidence intervals.
     bins = np.linspace(0.0, 1.0, n_bins + 1)
     ece = 0.0
     n = float(y_true.shape[0])
+    # Accumulate bin-size-weighted |accuracy - mean_confidence| across all bins.
     for idx in range(n_bins):
         low = float(bins[idx])
         high = float(bins[idx + 1])
+        # Close the final bin upper bound `[low, 1.0]` so probability 1.0 is included.
         if idx == n_bins - 1:
             mask = (y_prob >= low) & (y_prob <= high)
         else:
             mask = (y_prob >= low) & (y_prob < high)
         count = int(np.sum(mask))
+        # Skip empty probability bins and accumulate weighted `|acc - conf|` gap.
         if count == 0:
             continue
+        # Compute empirical accuracy and mean predicted confidence inside this bin.
         acc = float(np.mean(y_true[mask]))
         conf = float(np.mean(y_prob[mask]))
         ece += (count / n) * abs(acc - conf)
@@ -209,36 +251,61 @@ def compute_pell_fairness_metrics(
     y_prob: NDArray[np.float64],
     college_pell_share: NDArray[np.float64],
 ) -> tuple[float, float]:
-    """Compute Demographic Parity Difference and Equalized Opportunity Difference across Pell-share groups."""
+    """Compute Demographic Parity and Equalized Opportunity differences across Pell-share groups.
+
+    Args:
+        y_true: Binary high-DFW ground-truth labels.
+        y_prob: Calibrated predicted probabilities.
+        college_pell_share: College-level Pell cohort percentage per course row.
+
+    Returns:
+        Tuple ``(demographic_parity_diff, equalized_opportunity_diff)``.
+    """
     assert y_true.shape == y_prob.shape == college_pell_share.shape
+    # Split courses into high- vs low-Pell-share cohorts around the median Pell share.
     median_pell = float(np.median(college_pell_share))
     high_pell = college_pell_share >= median_pell
     low_pell = ~high_pell
+    # Return zero disparity if all rows belong to a single Pell-share cohort.
     if int(np.sum(high_pell)) == 0 or int(np.sum(low_pell)) == 0:
         return 0.0, 0.0
 
+    # Measure positive-prediction rate disparity across high/low Pell cohorts.
     pred_pos = y_prob >= 0.5
     rate_high = float(np.mean(pred_pos[high_pell]))
     rate_low = float(np.mean(pred_pos[low_pell]))
     dp_diff = round(abs(rate_high - rate_low), 6)
 
+    # Measure true-positive rate (recall) disparity on actual high-DFW (`y_true == 1`) courses.
     pos_high = high_pell & (y_true == 1)
     pos_low = low_pell & (y_true == 1)
     if int(np.sum(pos_high)) > 0 and int(np.sum(pos_low)) > 0:
+        # Compute TPR gap only when both cohorts contain positive high-DFW examples.
         tpr_high = float(np.mean(pred_pos[pos_high]))
         tpr_low = float(np.mean(pred_pos[pos_low]))
         eo_diff = round(abs(tpr_high - tpr_low), 6)
     else:
         eo_diff = 0.0
+    # Return rounded `(demographic_parity_diff, equalized_opportunity_diff)`.
     return dp_diff, eo_diff
 
 
 def _build_feature_matrix(feature_table: pa.Table) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+    """Convert Arrow feature columns to a finite ``float64`` matrix and binary DFW labels.
+
+    Args:
+        feature_table: Arrow table returned by ``extract_l2_feature_table``.
+
+    Returns:
+        Tuple ``(X_matrix, y_labels)`` with NaN/Inf sanitized to ``0.0``.
+    """
+    # Convert Arrow numeric columns to contiguous float64 NumPy arrays in FEATURE_COLUMNS order.
     cols = [
         np.asarray(feature_table.column(name).to_numpy(zero_copy_only=False), dtype=np.float64)
         for name in FEATURE_COLUMNS
     ]
     x_mat = np.column_stack(cols).astype(np.float64, copy=False)
+    # Replace NaN/Inf cleanly so QuantileDMatrix and Platt logistic regression stay finite.
     x_mat = np.nan_to_num(x_mat, nan=0.0, posinf=0.0, neginf=0.0)
     dfw_arr = np.asarray(feature_table.column("dfw_rate_pct").to_numpy(zero_copy_only=False), dtype=np.float64)
     y_vec = (np.nan_to_num(dfw_arr, nan=0.0) >= HIGH_DFW_THRESHOLD_PCT).astype(np.int64)
@@ -246,56 +313,88 @@ def _build_feature_matrix(feature_table: pa.Table) -> tuple[NDArray[np.float64],
 
 
 def _resolve_mlflow_tracking_uri(tracking_uri: str) -> str | None:
-    """Return a reachable MLflow tracking URI (handling root or `/mlflow` static-prefix)."""
+    """Return a reachable MLflow tracking URI (handling root or ``/mlflow`` static-prefix).
+
+    Args:
+        tracking_uri: Base MLflow HTTP URL configured via env or caller override.
+
+    Returns:
+        Reachable tracking URI string, or ``None`` if MLflow is unconfigured/offline.
+    """
     base = tracking_uri.strip().rstrip("/")
     if not base:
         return None
+    # Probe both bare URI and `/mlflow` prefix (used behind Caddy reverse proxy).
     candidates = [base] if base.endswith("/mlflow") else [base, f"{base}/mlflow"]
     for cand in candidates:
         try:
+            # Fast 2-second `/health` check keeps Dagster/ML runs snappy when MLflow is off.
             resp = requests.get(f"{cand}/health", timeout=2)
             if resp.ok:
                 return cand
+        # Ignore timeouts/connection refusals and probe remaining candidate URIs.
         except requests.RequestException:
             continue
     return None
 
 
 def _mlflow_reachable(tracking_uri: str) -> bool:
+    """Return ``True`` when MLflow responds healthy on ``tracking_uri``."""
     return _resolve_mlflow_tracking_uri(tracking_uri) is not None
 
 
 def _upload_bytes_to_minio(bucket: str, object_name: str, payload: bytes, content_type: str) -> bool:
+    """Upload an in-memory artifact buffer to MinIO using scoped ``gold-writer`` credentials.
+
+    Args:
+        bucket: Target S3/MinIO bucket name.
+        object_name: Object key within ``bucket``.
+        payload: Raw bytes payload to upload.
+        content_type: MIME content-type header stored on the object.
+
+    Returns:
+        ``True`` on successful MinIO upload, ``False`` if MinIO is unreachable.
+    """
     try:
         scripts_dir = REPO_ROOT / "scripts"
+        # Prefer least-privilege `runtime_secrets.get_minio_client` when available.
         if (scripts_dir / "runtime_secrets.py").is_file():
             sys.path.insert(0, str(scripts_dir))
             from runtime_secrets import get_minio_client
 
             client = get_minio_client("gold-writer")
         else:
+            # Standalone VSCodium fallback reads ML/gold MinIO keys directly from env.
             from minio import Minio
 
             endpoint = os.getenv("MINIO_ENDPOINT", "http://127.0.0.1:9000")
             secure = endpoint.startswith("https://")
             host = endpoint.replace("https://", "").replace("http://", "").rstrip("/")
+            # Resolve scoped ML/gold writer access key before root dev fallback.
             access_key = (
+                # Prefer dedicated ML pipeline key, then gold-writer, AWS, or MinIO root.
                 os.getenv("MINIO_ML_PIPELINE_ACCESS_KEY")
                 or os.getenv("MINIO_GOLD_WRITER_ACCESS_KEY")
                 or os.getenv("AWS_ACCESS_KEY_ID")
                 or os.getenv("MINIO_ROOT_USER", "minioadmin")
             )
+            # Resolve matching MinIO secret key from ML, gold-writer, or AWS env vars.
             secret_key = (
+                # Mirror access-key precedence for the corresponding MinIO secret key.
                 os.getenv("MINIO_ML_PIPELINE_SECRET_KEY")
                 or os.getenv("MINIO_GOLD_WRITER_SECRET_KEY")
                 or os.getenv("AWS_SECRET_ACCESS_KEY")
                 or os.getenv("MINIO_ROOT_PASSWORD", "change_me_local_minio")
             )
+            # Instantiate S3/MinIO client using resolved credentials and TLS flag.
             client = Minio(host, access_key=access_key, secret_key=secret_key, secure=secure)
+        # Ensure bucket exists and stream `BytesIO` buffer to S3 storage.
         if not client.bucket_exists(bucket):
             client.make_bucket(bucket)
+        # Wrap payload bytes in `BytesIO` and upload with exact length metadata.
         buf = io.BytesIO(payload)
         client.put_object(bucket, object_name, buf, length=len(payload), content_type=content_type)
+        # Return True once object upload completes cleanly.
         return True
     except Exception:  # noqa: BLE001
         return False
@@ -308,281 +407,390 @@ def run_gateway_dfw_pipeline(
     upload_to_minio: bool = True,
     mlflow_tracking_uri: str | None = None,
 ) -> GatewayDfwMetrics:
-    """Train calibrated XGBoost QuantileDMatrix DFW risk model, explain via SHAP, audit fairness, and persist."""
+    """Train calibrated XGBoost ``QuantileDMatrix`` DFW model, explain via SHAP, and log.
+
+    Pipeline stages:
+      1. Extracts strictly ``L2_Internal`` features into PyArrow.
+      2. Trains ``xgboost.train`` with ``tree_method='hist'`` and
+         ``QuantileDMatrix`` (passing ``ref=dtrain`` on validation so validation
+         histogram bin edges stay identical to training).
+      3. Fits Platt scaling (``LogisticRegression`` on raw log-odds margins)
+         for calibrated probabilities, computing Brier score and ECE.
+      4. Computes ``shap.TreeExplainer`` per-row top-3 drivers and Pell-cohort
+         Demographic Parity / Equalized Opportunity differences.
+      5. Persists Parquet/JSON artifacts locally and optionally to MinIO,
+         MLflow, and DuckDB ``main_gold.mart_ml_gateway_dfw_risk``.
+
+    Args:
+        duckdb_path: Optional override path to DuckDB.
+        export_dir: Output directory for Parquet & JSON model card artifacts.
+        write_to_duckdb: Whether to materialize predictions in DuckDB (auto-skips
+            when pointing at read-only ``university_lakehouse_bi.duckdb``).
+        upload_to_minio: Whether to upload artifacts to MinIO buckets.
+        mlflow_tracking_uri: Optional explicit MLflow tracking URI override.
+
+    Returns:
+        ``GatewayDfwMetrics`` summarizing evaluation, calibration, fairness,
+        and storage flags.
+    """
     resolved_db = resolve_duckdb_path(duckdb_path)
+    # Never attempt DDL writes against the read-only BI snapshot mounted in VSCodium.
     should_write_duckdb = (
         write_to_duckdb
         if write_to_duckdb is not None
         else (resolved_db.name != "university_lakehouse_bi.duckdb" and os.access(resolved_db, os.W_OK))
     )
+    # Materialize L2 feature matrix and enforce finiteness + exact column width.
     feature_table = extract_l2_feature_table(resolved_db)
     x_mat, y_vec = _build_feature_matrix(feature_table)
     assert x_mat.ndim == 2 and x_mat.shape[1] == len(FEATURE_COLUMNS)
     assert np.all(np.isfinite(x_mat))
 
+    # Prepare timestamped run identifier and persist Zstd Parquet feature snapshot.
     export_dir.mkdir(parents=True, exist_ok=True)
     features_path = export_dir / "gateway_dfw_features.parquet"
     predictions_path = export_dir / "gateway_dfw_predictions.parquet"
     run_ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    # Stamp UTC run_id for MLflow, MinIO model cards, and DuckDB lineage.
     run_id = f"xgb_dfw_{run_ts}"
 
     pq.write_table(feature_table, features_path, compression="zstd")
 
+    # Guard against degenerate single-class test fixtures before stratified splitting.
     unique_classes = np.unique(y_vec)
     has_two_classes = unique_classes.shape[0] >= 2 and x_mat.shape[0] >= 10
 
     xgb_params: dict[str, object] = {
+        # Shallow regularized hist trees prevent overfitting on course-level aggregates.
         "objective": "binary:logistic",
         "eval_metric": "logloss",
         "tree_method": "hist",
         "max_depth": 4,
+        # Tuned shrinkage and column/row subsampling for stable DFW calibration.
         "learning_rate": 0.08,
         "subsample": 0.85,
         "colsample_bytree": 0.85,
+        # Require >=2 samples per leaf and fix random seed for reproducible splits.
         "min_child_weight": 2.0,
         "seed": 42,
     }
 
     if has_two_classes:
+        # Stratified split preserves rare high-DFW class ratio across train/val folds.
         stratify_arg: NDArray[np.int64] | None = (
             y_vec if int(np.min(np.bincount(y_vec))) >= 2 else None
         )
         idx_all = np.arange(x_mat.shape[0])
+        # Hold out 25% of rows for Platt probability calibration and OOF evaluation.
         idx_train, idx_val = train_test_split(
+            # Split indices deterministically at 75/25 with optional stratification.
             idx_all,
             test_size=0.25,
             random_state=42,
             stratify=stratify_arg,
         )
+        # Partition feature matrix and binary high-DFW target arrays into train/val splits.
         x_train, x_val = x_mat[idx_train], x_mat[idx_val]
         y_train, y_val = y_vec[idx_train], y_vec[idx_val]
+        # QuantileDMatrix bins continuous features directly for `hist` without an
+        # intermediate dense DMatrix copy; passing `ref=dtrain` aligns bin cuts.
         dtrain = xgb.QuantileDMatrix(x_train, label=y_train, feature_names=list(FEATURE_COLUMNS))
         dval = xgb.QuantileDMatrix(x_val, label=y_val, ref=dtrain, feature_names=list(FEATURE_COLUMNS))
         booster = xgb.train(
+            # Train 60 histogram-binned gradient boosted rounds against validation logloss.
             xgb_params,
             dtrain,
             num_boost_round=60,
+            # Evaluate on aligned validation QuantileDMatrix silently.
             evals=[(dval, "val")],
             verbose_eval=False,
         )
+        # Extract uncalibrated log-odds (`output_margin=True`) for Platt scaling.
         raw_val_margins = np.asarray(
+            # Predict validation log-odds margins for Platt logistic regression fit.
             booster.predict(xgb.DMatrix(x_val, feature_names=list(FEATURE_COLUMNS)), output_margin=True),
             dtype=np.float64,
         )
         raw_all_margins = np.asarray(
+            # Predict full-dataset margins to map through fitted calibrator.
             booster.predict(xgb.DMatrix(x_mat, feature_names=list(FEATURE_COLUMNS)), output_margin=True),
             dtype=np.float64,
         )
+        # Fit 1D LogisticRegression (Platt scaling) on validation margins when non-degenerate.
         if np.unique(y_val).shape[0] >= 2 and float(np.std(raw_val_margins)) > 1e-9:
             calibrator = LogisticRegression(random_state=42)
             calibrator.fit(raw_val_margins.reshape(-1, 1), y_val)
+            # Predict calibrated positive-class probability across all course rows.
             calibrated_probs = np.asarray(
                 calibrator.predict_proba(raw_all_margins.reshape(-1, 1))[:, 1],
                 dtype=np.float64,
             )
         else:
+            # Fall back to native XGBoost logistic probabilities if margins are flat.
             calibrated_probs = np.asarray(
                 booster.predict(xgb.DMatrix(x_mat, feature_names=list(FEATURE_COLUMNS))),
                 dtype=np.float64,
             )
     else:
+        # Degenerate single-class CI fixture fallback: avoid crashing split/calibration.
         idx_val = np.arange(x_mat.shape[0])
         dtrain = xgb.QuantileDMatrix(x_mat, label=y_vec, feature_names=list(FEATURE_COLUMNS))
         booster = xgb.train(xgb_params, dtrain, num_boost_round=15, verbose_eval=False)
+        # Emit clamped empirical prior probabilities when only one label class exists.
         prior = float(np.mean(y_vec))
         calibrated_probs = np.full(x_mat.shape[0], min(0.99, max(0.01, prior)), dtype=np.float64)
 
     calibrated_probs = np.clip(calibrated_probs, 0.0001, 0.9999)
 
+    # Compute exact tree-path Shapley values for auditability of risk predictions.
     explainer = shap.TreeExplainer(booster)
     shap_raw = explainer.shap_values(x_mat)
+    # Handle older SHAP returning `[neg_class, pos_class]` lists or 3D tensors.
     if isinstance(shap_raw, list):
         shap_matrix = np.asarray(shap_raw[-1], dtype=np.float64)
     else:
         shap_matrix = np.asarray(shap_raw, dtype=np.float64)
+    # Collapse 3D binary-class SHAP tensors to positive-class attributions.
     if shap_matrix.ndim == 3:
         shap_matrix = shap_matrix[:, :, -1]
 
+    # Summarize global feature importance as mean absolute SHAP magnitude.
     global_shap_importance = {
         FEATURE_COLUMNS[i]: round(float(np.mean(np.abs(shap_matrix[:, i]))), 6)
         for i in range(len(FEATURE_COLUMNS))
     }
 
+    # Extract top-3 per-course SHAP attribution drivers as compact JSON strings.
     top_shap_json_rows: list[str] = []
     for row_idx in range(shap_matrix.shape[0]):
+        # Sort features by |SHAP| descending and serialize top 3 signed contributions.
         order = np.argsort(np.abs(shap_matrix[row_idx]))[::-1][:3]
         drivers = {
             FEATURE_COLUMNS[int(col_i)]: round(float(shap_matrix[row_idx, int(col_i)]), 4)
             for col_i in order
         }
+        # Persist compact top-3 SHAP drivers JSON string for BI tooltip rendering.
         top_shap_json_rows.append(json.dumps(drivers, separators=(",", ":")))
 
+    # Evaluate out-of-fold ROC-AUC, Brier score, and binned calibration error (ECE).
     eval_y = y_vec[idx_val]
     eval_probs = calibrated_probs[idx_val]
+    # Compute ROC-AUC only when validation fold contains both positive and negative labels.
     if np.unique(eval_y).shape[0] >= 2:
         raw_auc = roc_auc_score(eval_y, eval_probs)
         roc_auc = round(float(np.asarray(raw_auc, dtype=np.float64).reshape(-1)[0]), 6)
     else:
+        # Handle single-class CI fixtures gracefully without raising `roc_auc_score` ValueError.
         roc_auc = 1.0 if math.isclose(float(np.mean(eval_y)), 1.0, rel_tol=1e-9, abs_tol=1e-9) else 0.5
     brier = round(float(brier_score_loss(eval_y, eval_probs)), 6)
     ece = compute_expected_calibration_error(eval_y, eval_probs)
 
+    # Audit Pell-share cohort equity (Demographic Parity & Equalized Opportunity gaps).
     pell_share = np.asarray(
+        # Extract college Pell-share column as NumPy float64 for fairness grouping.
         feature_table.column("college_pell_share_pct").to_numpy(zero_copy_only=False),
         dtype=np.float64,
     )
+    # Compute Demographic Parity and Equalized Opportunity gaps on validation split.
     dp_diff, eo_diff = compute_pell_fairness_metrics(eval_y, eval_probs, pell_share[idx_val])
     fairness_alert = dp_diff > FAIRNESS_PARITY_ALERT_THRESHOLD
 
+    # Bucket calibrated risk scores into HIGH (>=0.65), MODERATE (>=0.35), and LOW tiers.
     risk_tiers = [
         "HIGH" if float(p) >= 0.65 else ("MODERATE" if float(p) >= 0.35 else "LOW")
         for p in calibrated_probs
     ]
     scored_utc = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
+    # Assemble Arrow prediction table reusing L2 course metadata without copying buffers.
     scored_table = pa.table(
         {
+            # Course grain identifiers and instructional classification flags.
             "term_code": feature_table.column("term_code"),
             "class_campus_code": feature_table.column("class_campus_code"),
             "college_code": feature_table.column("college_code"),
             "dept_code": feature_table.column("dept_code"),
+            # Course catalog subject/number/title and gateway/developmental flags.
             "subject_code": feature_table.column("subject_code"),
             "course_number": feature_table.column("course_number"),
             "course_title": feature_table.column("course_title"),
             "is_gateway_course": feature_table.column("is_gateway_course"),
+            # Observed enrollment volume and actual historical DFW rate.
             "is_developmental": feature_table.column("is_developmental"),
             "enrollment_n": feature_table.column("enrollment_n"),
             "dfw_rate_pct": feature_table.column("dfw_rate_pct"),
+            # Model predictions, risk tiers, top-3 SHAP explanations, and lineage columns.
             "predicted_high_dfw_prob": pa.array(np.round(calibrated_probs, 4), type=pa.float64()),
             "risk_tier": pa.array(risk_tiers, type=pa.string()),
             "top_shap_drivers": pa.array(top_shap_json_rows, type=pa.string()),
             "model_version": pa.array([run_id] * feature_table.num_rows, type=pa.string()),
+            # Persist cohort parity metric and scoring timestamp per row.
             "demographic_parity_diff": pa.array([dp_diff] * feature_table.num_rows, type=pa.float64()),
             "scored_at_utc": pa.array([scored_utc] * feature_table.num_rows, type=pa.string()),
         }
     )
     pq.write_table(scored_table, predictions_path, compression="zstd")
 
+    # Register Arrow predictions directly into DuckDB `main_gold.mart_ml_gateway_dfw_risk`.
     if should_write_duckdb:
         con_w = duckdb.connect(str(resolved_db))
         try:
+            # Zero-copy Arrow registration creates/replaces Gold ML table cleanly.
             con_w.execute("CREATE SCHEMA IF NOT EXISTS main_gold")
             con_w.register("scored_dfw_arrow", scored_table)
             con_w.execute("CREATE OR REPLACE TABLE main_gold.mart_ml_gateway_dfw_risk AS SELECT * FROM scored_dfw_arrow")
         finally:
             con_w.close()
 
+    # Build L2-governed JSON model card recording hyperparameters, calibration, and SHAP.
     model_card = {
         "model_name": "gateway_dfw_risk_xgboost",
         "run_id": run_id,
         "scored_at_utc": scored_utc,
+        # Governance metadata matching dbt L2_Internal & FERPA T2 classification.
         "sensitivity_level": "L2_Internal",
         "ferpa_tier": "T2_Deidentified_Suppressed",
         "domain_owner": "Provost_Academic_Affairs",
         "algorithm": "XGBoost QuantileDMatrix + Platt Calibration",
+        # Target cutoff, input feature schema, and training hyperparameters.
         "target_definition": f"dfw_rate_pct >= {HIGH_DFW_THRESHOLD_PCT}",
         "feature_columns": list(FEATURE_COLUMNS),
         "hyperparameters": xgb_params,
+        # Evaluation, calibration, and Pell fairness summary metrics.
         "metrics": {
             "row_count": int(feature_table.num_rows),
             "positive_rate": round(float(np.mean(y_vec)), 6),
             "roc_auc": roc_auc,
+            # Brier probability loss, binned calibration error, and parity gaps.
             "brier_score": brier,
             "expected_calibration_error": ece,
+            # Demographic Parity and Equalized Opportunity gaps across Pell cohorts.
             "demographic_parity_diff": dp_diff,
             "equalized_opportunity_diff": eo_diff,
             "fairness_alert": fairness_alert,
         },
         "global_shap_mean_abs": global_shap_importance,
     }
+    # Persist JSON model card alongside Parquet snapshots before optional remote logging.
     model_card_path = export_dir / "gateway_dfw_model_card.json"
     model_card_bytes = (json.dumps(model_card, indent=2) + "\n").encode("utf-8")
     model_card_path.write_bytes(model_card_bytes)
 
+    # Probe MLflow tracking server and log model + metrics when `--profile ml` is active.
     tracking_uri = (
+        # Honor explicit parameter override before checking `MLFLOW_TRACKING_URI`.
         mlflow_tracking_uri if mlflow_tracking_uri is not None else os.getenv("MLFLOW_TRACKING_URI", "")
     ).strip()
+    # Probe `/health` on resolved MLflow URI before importing heavy MLflow modules.
     resolved_mlflow_uri = _resolve_mlflow_tracking_uri(tracking_uri)
     mlflow_logged = False
     if resolved_mlflow_uri is not None:
+        # Lazy-import MLflow and pandas (`infer_signature`) only when MLflow is reachable.
         import mlflow
         import mlflow.xgboost as mlflow_xgboost
         import pandas as pd
         from mlflow.models import infer_signature
 
+        # Configure tracking URI and experiment name, silencing verbose env warnings.
         mlflow.set_tracking_uri(resolved_mlflow_uri)
         mlflow.set_experiment("eduoss-gateway-dfw-risk")
         logging.getLogger("mlflow.utils.environment").setLevel(logging.ERROR)
+        # Infer strict MLflow input/output signature from 5-row sample dataframe.
         sample_df = pd.DataFrame(x_mat[:5], columns=pd.Index(FEATURE_COLUMNS))
         sig = infer_signature(sample_df, calibrated_probs[:5])
         with mlflow.start_run(run_name=run_id):
+            # Log training hyperparameters, evaluation/fairness metrics, and L2 tags.
             mlflow.log_params({k: str(v) for k, v in xgb_params.items()})
+            # Record dataset size, positive rate, AUC, Brier, ECE, and fairness metrics.
             mlflow.log_metrics(
                 {
+                    # Dataset size, positive label rate, and out-of-fold ROC-AUC.
                     "row_count": float(feature_table.num_rows),
                     "positive_rate": float(np.mean(y_vec)),
                     "roc_auc": roc_auc,
+                    # Calibration & Pell demographic parity/opportunity gaps.
                     "brier_score": brier,
                     "expected_calibration_error": ece,
+                    # Fairness disparity metrics tracked across Pell cohorts.
                     "demographic_parity_diff": dp_diff,
                     "equalized_opportunity_diff": eo_diff,
                 }
             )
+            # Attach governance classification and fairness alert tags to the MLflow run.
             mlflow.set_tag("sensitivity_level", "L2_Internal")
             mlflow.set_tag("ferpa_tier", "T2_Deidentified_Suppressed")
             mlflow.set_tag("fairness_alert", str(fairness_alert).lower())
+            # Save booster in XGBoost UBJ binary format with pinned dependency versions.
             mlflow_xgboost.log_model(
                 booster,
                 artifact_path="model",
                 signature=sig,
+                # Provide 3-row input example so MLflow UI displays expected feature schema.
                 input_example=sample_df.iloc[:3],
+                # UBJ avoids legacy pickle/JSON warnings in modern XGBoost/MLflow.
                 model_format="ubj",
+                # Pin runtime ML dependency versions matching current container environment.
                 pip_requirements=[
                     f"xgboost=={xgb.__version__}",
                     f"numpy=={np.__version__}",
+                    # Pin scikit-learn and pandas versions alongside XGBoost/NumPy.
                     f"scikit-learn=={sklearn.__version__}",
                     f"pandas=={pd.__version__}",
                 ],
             )
+            # Upload JSON model card artifact alongside logged XGBoost model.
             mlflow.log_artifact(str(model_card_path), artifact_path="model_card")
         mlflow_logged = True
 
+    # Archive features, predictions, and model card to MinIO S3 buckets when enabled.
     minio_logged = False
     if upload_to_minio:
         feat_bucket = os.getenv("MINIO_BUCKET_ML_FEATURES", "lakehouse-ml-features")
         mod_bucket = os.getenv("MINIO_BUCKET_ML_MODELS", "lakehouse-ml-models")
+        # Upload Zstd feature Parquet into `lakehouse-ml-features`.
         ok1 = _upload_bytes_to_minio(
+            # Target ML feature bucket and deterministic feature-table key.
             feat_bucket,
             "gateway_dfw/features.parquet",
             features_path.read_bytes(),
             "application/octet-stream",
         )
+        # Upload immutable versioned model card JSON into `lakehouse-ml-models`.
         ok2 = _upload_bytes_to_minio(
+            # Target ML model bucket under immutable `run_id` prefix.
             mod_bucket,
             f"gateway_dfw/{run_id}/model_card.json",
             model_card_bytes,
             "application/json",
         )
+        # Upload latest predictions Parquet snapshot for downstream consumers.
         ok3 = _upload_bytes_to_minio(
+            # Overwrite `latest/predictions.parquet` so BI/downstream readers see newest scores.
             mod_bucket,
             "gateway_dfw/latest/predictions.parquet",
             predictions_path.read_bytes(),
             "application/octet-stream",
         )
+        # Mark MinIO artifact logging succeeded only if all three uploads passed.
         minio_logged = ok1 and ok2 and ok3
 
+    # Return frozen metrics summary dataclass to Dagster asset or CLI entrypoint.
     return GatewayDfwMetrics(
         run_id=run_id,
         row_count=int(feature_table.num_rows),
         positive_rate=round(float(np.mean(y_vec)), 6),
+        # Evaluation, calibration, and fairness metrics.
         roc_auc=roc_auc,
         brier_score=brier,
         expected_calibration_error=ece,
+        # Demographic Parity and Equalized Opportunity gaps.
         demographic_parity_diff=dp_diff,
         equalized_opportunity_diff=eo_diff,
+        # Alert flag, remote logging statuses, and local export paths.
         fairness_alert=fairness_alert,
         mlflow_logged=mlflow_logged,
         minio_logged=minio_logged,
+        # Local filesystem paths for Parquet features, predictions, and model card.
         features_parquet_path=str(features_path),
         predictions_parquet_path=str(predictions_path),
         model_card_path=str(model_card_path),
@@ -590,6 +798,11 @@ def run_gateway_dfw_pipeline(
 
 
 def main() -> int:
+    """CLI entrypoint running the L2 Gateway DFW pipeline and printing JSON metrics.
+
+    Returns:
+        Exit status ``0`` on completion.
+    """
     metrics = run_gateway_dfw_pipeline()
     print(json.dumps(asdict(metrics), indent=2))
     return 0

@@ -29,7 +29,19 @@ class EditCheckResult(TypedDict):
 
 
 def extract_slds_rows(term_code: str, duckdb_path: Path = DUCKDB_PATH) -> list[dict[str, object]]:
-    """Query census-frozen student term records from DuckDB Gold/Silver for SLDS export."""
+    """Query census-frozen student term records from DuckDB for State SLDS export.
+
+    Joins ``int_student_term_cohort`` with ``int_cohort_entry`` restricted to
+    ``counts_in_census IS TRUE`` and deduplicates via DuckDB ``QUALIFY ROW_NUMBER()``
+    keeping the highest-credit career record per ``(person_id, term, career, campus)``.
+
+    Args:
+        term_code: Five-digit SIS term code (e.g. ``"20253"``).
+        duckdb_path: Path to ``university_lakehouse.duckdb``.
+
+    Returns:
+        List of unit-record dictionaries ordered by ``canonical_person_id``.
+    """
     con = duckdb.connect(str(duckdb_path), read_only=True)
     try:
         rel = con.execute(
@@ -68,7 +80,16 @@ def run_10_rule_edit_checks(
     rows: list[dict[str, object]],
     expected_control_headcount: int | None = None,
 ) -> list[EditCheckResult]:
-    """Execute 10 pre-submission State SLDS edit checks on extracted unit-record rows."""
+    """Execute 10 pre-submission State SLDS edit rules on extracted unit-record rows.
+
+    Args:
+        rows: Extracted SLDS row dictionaries from ``extract_slds_rows``.
+        expected_control_headcount: Optional Gold ``mart_census_control_totals``
+            headcount to reconcile against (skipped if ``None``).
+
+    Returns:
+        Ordered list of 10 ``EditCheckResult`` dictionaries (``SLDS-01``..``SLDS-10``).
+    """
     seen_keys: set[tuple[str, str, str, str]] = set()
     dup_count = 0
     bad_term = 0

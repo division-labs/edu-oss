@@ -50,7 +50,19 @@ _POLICIES: dict[CryptoProfile, CryptoPolicy] = {
 
 
 def resolve_crypto_policy(profile: str = "classical_modern") -> CryptoPolicy:
-    """Resolve a `CryptoProfile` into centralized TLS, backup, OIDC, and hash defaults."""
+    """Resolve a ``CryptoProfile`` into centralized TLS, backup, OIDC, and hash defaults.
+
+    Args:
+        profile: Cryptographic posture selector (``"classical_modern"``,
+            ``"pqc_hybrid"`` enabling FIPS 203 ``X25519MLKEM768``, or
+            ``"pqc_strict"``).
+
+    Returns:
+        Immutable ``CryptoPolicy`` dataclass consumed by Caddy/TLS & audit scripts.
+
+    Raises:
+        ValueError: If ``profile`` is not a recognized crypto profile name.
+    """
     key = profile.strip().lower()
     if key not in _POLICIES:
         raise ValueError(f"Unsupported crypto_profile {profile!r}; expected one of {tuple(_POLICIES)}.")

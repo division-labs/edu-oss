@@ -48,12 +48,27 @@ class DiskHeadroomResult(TypedDict):
 
 
 def _macos_important_available_bytes(target_path: Path) -> int | None:
-    """Return macOS APFS available capacity including purgeable space via CoreFoundation, or None."""
+    """Query macOS APFS available capacity including purgeable space via CoreFoundation.
+
+    POSIX ``statvfs`` / ``shutil.disk_usage().free`` omits APFS purgeable
+    snapshots and local Time Machine caches on macOS, often reporting far less
+    usable headroom than Finder/macOS actually makes available. Uses ``ctypes``
+    against ``CoreFoundation`` to read ``NSURLVolumeAvailableCapacityForImportantUsageKey``
+    with zero third-party macOS dependencies (e.g. PyObjC).
+
+    Args:
+        target_path: Existing filesystem path on the target APFS volume.
+
+    Returns:
+        Available capacity in bytes as reported by macOS, or ``None`` if
+        unavailable or running on non-macOS hosts.
+    """
     try:
         cf_path = ctypes.util.find_library("CoreFoundation")
         if not cf_path:
             return None
         cf = ctypes.CDLL(cf_path)
+        # Declare explicit C argtypes/restype so 64-bit pointers are never truncated.
         cf.CFURLCreateFromFileSystemRepresentation.restype = ctypes.c_void_p
         cf.CFURLCreateFromFileSystemRepresentation.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_bool]
         cf.CFStringCreateWithCString.restype = ctypes.c_void_p
@@ -71,6 +86,7 @@ def _macos_important_available_bytes(target_path: Path) -> int | None:
 
         raw_path = str(target_path.resolve()).encode("utf-8")
         url = cf.CFURLCreateFromFileSystemRepresentation(None, raw_path, len(raw_path), True)
+        # 0x08000100 = kCFStringEncodingUTF8.
         key = cf.CFStringCreateWithCString(None, b"NSURLVolumeAvailableCapacityForImportantUsageKey", 0x08000100)
         val = ctypes.c_void_p()
         err = ctypes.c_void_p()
@@ -79,10 +95,12 @@ def _macos_important_available_bytes(target_path: Path) -> int | None:
                 return None
             if cf.CFURLCopyResourcePropertyForKey(url, key, ctypes.byref(val), ctypes.byref(err)) and val.value:
                 out = ctypes.c_int64()
+                # 4 = kCFNumberSInt64Type.
                 if cf.CFNumberGetValue(val, 4, ctypes.byref(out)) and out.value > 0:
                     return int(out.value)
             return None
         finally:
+            # Release CoreFoundation retained objects manually to prevent leaks.
             if val.value:
                 cf.CFRelease(val)
             if err.value:
@@ -96,7 +114,14 @@ def _macos_important_available_bytes(target_path: Path) -> int | None:
 
 
 def _available_disk_bytes(target_path: Path = REPO_ROOT) -> tuple[int, int]:
-    """Return `(free_bytes, total_bytes)`, accounting for macOS APFS purgeable capacity."""
+    """Return ``(free_bytes, total_bytes)``, factoring in macOS APFS purgeable space.
+
+    Args:
+        target_path: Path on the volume being checked.
+
+    Returns:
+        Tuple ``(free_bytes, total_bytes)`` clamped to ``total_bytes``.
+    """
     resolved = target_path if target_path.exists() else REPO_ROOT
     usage = shutil.disk_usage(resolved)
     free_bytes = usage.free
