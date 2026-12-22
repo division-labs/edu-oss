@@ -63,7 +63,7 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 *(Tip: Clone the repository inside the WSL 2 filesystem, e.g. `~/projects/EduOSS`, for fast Docker volume I/O, and open it in VS Code via the **Remote - WSL** extension.)*
 
 ### Local AI (Configured by Default for EduAI; Optional for Core Pipeline)
-`make demo-up` and `make quickstart-full` launch **EduAI** (`/eduai/` or `:8502`) by default, preconfigured via `OLLAMA_HOST` and `OLLAMA_MODEL` (default `gemma4:26b` — a 26B-A4B MoE model resolving to 16 GB MLX `nvfp4` on Apple Silicon and `Q4_K_M` on Linux/Windows, fitting cleanly on 32 GB machines alongside Docker/Colima; remote CPU VMs default to `gemma3:4b`) in `.env`. Install [Ollama](https://ollama.com) and pull weights to enable live Text-to-SQL:
+`make demo-up` and `make quickstart-full` launch **EduAI** (`/eduai/` or `:8502`) by default, preconfigured via `OLLAMA_HOST` and `OLLAMA_MODEL` (default `gemma4:26b` — a 26B-A4B MoE model resolving to 16 GB MLX `nvfp4` on Apple Silicon and `Q4_K_M` on Linux/Windows, fitting cleanly on 32 GB machines alongside Docker/Colima; remote CPU VMs default to `hf.co/unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q2_K_XL`) in `.env`. Install [Ollama](https://ollama.com) and pull weights to enable live Text-to-SQL:
 ```bash
 ollama pull gemma4:26b
 ```

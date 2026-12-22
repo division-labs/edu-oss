@@ -418,6 +418,7 @@ def _seed_demo_if_needed(
                 )
             if ui is not None:
                 ui.update("Running dlt Bronze ingestion")
+            _clean_dlt_staging_dirs(repo_root)
             _docker_exec(app_ctr, ["python", "02-elt-and-orchestration/ingestion/dlt_sis_bronze.py"], env_vars=elt_env, ui=ui)
             _docker_exec(app_ctr, ["python", "02-elt-and-orchestration/ingestion/dlt_external_sources.py"], env_vars=elt_env, ui=ui)
             if ui is not None:
@@ -1269,6 +1270,27 @@ def demo_pull(
         _ensure_demo_images(repo_root, env, active_profiles, build=False, ui=ui)
 
 
+def _clean_dlt_staging_dirs(repo_root: Path) -> None:
+    data_dir = repo_root / "data"
+    for rel in (".dlt-staging", ".tmp"):
+        target = data_dir / rel
+        if target.exists():
+            shutil.rmtree(target, ignore_errors=True)
+
+
+def _clean_demo_data_artifacts(repo_root: Path) -> None:
+    data_dir = repo_root / "data"
+    if not data_dir.is_dir():
+        return
+    _clean_dlt_staging_dirs(repo_root)
+    for pattern in ("*.duckdb", "*.duckdb.wal"):
+        for fp in data_dir.glob(pattern):
+            fp.unlink(missing_ok=True)
+    for rel in (".synthetic_initialized",):
+        (data_dir / rel).unlink(missing_ok=True)
+    shutil.rmtree(data_dir / "exports", ignore_errors=True)
+
+
 def demo_down(repo_root: Path = REPO_ROOT, remove_volumes: bool = False, rotate_ca: bool = False) -> None:
     """Stop/remove the unified turnkey Portal stack (`eduoss_demo`)."""
     cmd = [*_compose_cmd(repo_root, profiles=ALL_PROD_PROFILES), "down"]
@@ -1286,6 +1308,8 @@ def demo_down(repo_root: Path = REPO_ROOT, remove_volumes: bool = False, rotate_
         ui.step(label, done_label=done),
     ):
         ui.run(cmd, cwd=repo_root, check=False)
+        if remove_volumes:
+            _clean_demo_data_artifacts(repo_root)
         if remove_volumes and rotate_ca:
             _cleanup_stale_macos_demo_ca_certs(keep_cert=None)
             tls_dir = Path(os.getenv("EDUOSS_DEMO_TLS_DIR") or DEFAULT_DEMO_TLS_DIR).expanduser()

@@ -244,6 +244,8 @@
 
   p {
     margin: 0 0 6px 0;
+    orphans: 3;
+    widows: 3;
   }
 
   ul, ol {
@@ -566,6 +568,15 @@
     page-break-before: always;
   }
 
+  .glossary-flow table {
+    font-size: 7.22pt;
+    line-height: 1.22;
+  }
+
+  .glossary-flow td {
+    padding: 1.1px 7px;
+  }
+
   .refs ol {
     column-count: 2;
     column-gap: 20px;
@@ -691,7 +702,7 @@
       <span class="codeblock-lang">Repo Tree</span>
     </div>
     <pre><span class="tok-dir">edu-oss/</span>
-├── <span class="tok-file">README.md</span>, <span class="tok-file">CHANGELOG.md</span>, <span class="tok-file">Makefile</span>, <span class="tok-file">pyproject.toml</span> &amp; <span class="tok-file">uv.lock</span> <span class="tok-cmt"># Cross-platform CLI &amp; locked Python 3.12 runtime</span>
+├── <span class="tok-file">README.md</span>, <span class="tok-file">CHANGELOG.md</span>, <span class="tok-file">Makefile</span>, <span class="tok-file">pyproject.toml</span>, <span class="tok-file">uv.lock</span> <span class="tok-cmt"># Cross-platform CLI &amp; locked Python 3.12</span>
 ├── <span class="tok-file">LICENSE</span>, <span class="tok-file">NOTICE</span> &amp; <span class="tok-file">THIRD_PARTY_NOTICES.md</span>        <span class="tok-cmt"># Apache-2.0, copyleft &amp; SBOM docs</span>
 ├── <span class="tok-dir">deploy/</span> &amp; <span class="tok-dir">scripts/</span>                                <span class="tok-cmt"># Unified Compose, Caddy/Dex OIDC, cross-platform CLIs</span>
 ├── <span class="tok-dir">workspace/</span>                                        <span class="tok-cmt"># Shared L2-isolated VSCodium/Dagster/EduAI disk</span>
@@ -1206,7 +1217,7 @@
       </ul>
     </li>
     <li><strong>Dagster OSS, Cross-Stack Sensors &amp; <code>division-labs</code> CI:</strong> Orchestrates <code>dlt</code>, dbt, and ML scoring (<code>ml_gateway_dfw_scoring</code>) as Software-Defined Assets with overnight batch runs (<code>daily_overnight_elt_schedule</code> at <code>03:30 AM</code>), optional Add-Drop/Census-week intra-day delta refreshes (<code>intraday_census_tier1_delta_schedule</code>), <code>academic_calendar_milestone_sensor</code> yielding idempotent <code>RunRequest</code>s on Registrar-governed census/midterm/R2T4/EOT/statutory dates, quarterly FERPA/<code>pgaudit</code> compliance reporting (<code>make compliance-audit</code>), and Frappe Helpdesk failure/quarantine triage sensors. GitHub Actions CI enforces <code>ruff</code>, <code>pyright</code>, <code>sqlfluff</code> (including adapter templates), <code>dbt build</code>, <code>pytest</code>, <code>pip-audit</code>, CodeQL, and Trivy scans on every PR.</li>
-    <li><strong>Automated Data Quality, Singular Tests &amp; Shadow Reconciliation:</strong> YAML schema tests, Gold model contracts, <code>meta:</code> FERPA tags, <code>dbt-labs/audit_helper</code> (<code>make reconcile</code>) comparing legacy ODS vs. Gold row- and column-by-column     during Term 3 (Tick) until zero unexplained variance is achieved, plus singular SQL reconciliation tests in <code>tests/</code>:</li>
+    <li><strong>Automated Data Quality, Singular Tests &amp; Shadow Reconciliation:</strong> YAML schema tests, Gold model contracts, <code>meta:</code> FERPA tags, <code>dbt-labs/audit_helper</code> (<code>make reconcile</code>) comparing legacy ODS vs. Gold row- and column-by-column during Term 3 (Tick) until zero unexplained variance is achieved, plus singular SQL reconciliation tests in <code>tests/</code>:</li>
   </ol>
 
   <div class="codeblock">
@@ -1456,31 +1467,36 @@
   </ol>
 
   <!-- SECTION 12: GLOSSARY & REFERENCES -->
-  <h2 style="margin-top: 10px;"><span class="sec-num">12</span> Glossary</h2>
-  <div class="table-flow">
+  <div class="page-break"></div>
+  <h2 style="margin-top: 0;"><span class="sec-num">12</span> Glossary</h2>
+  <div class="table-flow glossary-flow">
     <table>
       <thead>
         <tr>
-          <th style="width:21%;">Term</th>
-          <th style="width:79%;">Definition</th>
+          <th style="width:19%;">Term</th>
+          <th style="width:81%;">Definition</th>
         </tr>
       </thead>
       <tbody>
-        <tr><td><code>3NF</code></td><td>Third Normal Form — Relational database design standard minimizing data redundancy and update anomalies in transactional SIS/ERP systems.</td></tr>
-        <tr><td><code>ADA / WCAG</code></td><td>ADA Title II &amp; WCAG 2.1 AA — Federal digital accessibility target guiding colorblind-safe BI palettes, direct data labels, and accessible summary-table fallbacks.</td></tr>
+        <tr><td><code>3NF</code></td><td>Third Normal Form — Relational database design standard minimizing redundancy and update anomalies in transactional SIS/ERP systems.</td></tr>
         <tr><td><code>ACID</code></td><td>Atomicity, Consistency, Isolation, Durability — Database transaction guarantees ensuring reliable concurrent writes and consistent lakehouse snapshots.</td></tr>
         <tr><td><code>ACTS</code></td><td>Admissions and Consumer Transparency Supplement — Federal NCES/IPEDS supplement collecting disaggregated multi-year admissions, aid, and completion data via a local aggregator and DCS submission.</td></tr>
+        <tr><td><code>ADA / WCAG</code></td><td>ADA Title II &amp; WCAG 2.1 AA — Federal digital accessibility target guiding colorblind-safe BI palettes, direct data labels, and accessible summary-table fallbacks.</td></tr>
         <tr><td><code>ADR</code></td><td>Architecture Decision Record — Short, version-controlled document capturing a major technical choice, its trade-offs, and its institutional rationale.</td></tr>
         <tr><td><code>AIR</code></td><td>Association for Institutional Research — Primary professional association for higher-education IR and data analytics leaders.</td></tr>
         <tr><td><code>CDC</code></td><td>Change Data Capture — Streaming or incremental replication of database inserts, updates, and deletes (e.g., via PostgreSQL logical WAL) without heavy batch queries on the source ERP.</td></tr>
         <tr><td><code>CDS</code></td><td>Common Data Set — Standardized annual higher-education dataset collaboratively developed by publishers (U.S. News, College Board, Peterson’s) and institutions to reduce duplicate survey burden.</td></tr>
-        <tr><td><code>CI/CD</code></td><td>Continuous Integration / Continuous Deployment — Automated testing, linting (<code>sqlfluff</code>), and deployment (<code>dbt build</code>) triggered on Git pull requests.</td></tr>
+        <tr><td><code>CI/CD</code></td><td>Continuous Integration / Continuous Deployment — Automated checks (<code>ruff</code>, <code>pyright</code>, <code>sqlfluff</code>, <code>dbt build</code>, <code>pytest</code>, <code>pip-audit</code>, CodeQL, Trivy) triggered on Git pull requests.</td></tr>
+        <tr><td><code>CIP</code></td><td>Classification of Instructional Programs — Six-digit NCES academic taxonomy (mapped via <code>xw_program_plan</code>) governing IPEDS Completions and State SLDS degree reporting.</td></tr>
         <tr><td><code>CRN</code></td><td>Course Reference Number — Term-specific identifier for a unique scheduled course section in Banner and similar SIS platforms.</td></tr>
         <tr><td><code>CUPA-HR</code></td><td>College &amp; University Professional Association for Human Resources — Primary national benchmark survey for higher-ed faculty, staff, and administrative salary equity.</td></tr>
+        <tr><td><code>Dagster</code></td><td>Open-source asset orchestrator managing term-partitioned <code>dlt</code>/<code>dbt</code>/ML assets, overnight schedules, and calendar/quarantine sensors (<code>/dagster/</code>).</td></tr>
         <tr><td><code>DFW Rate</code></td><td>Percentage of enrolled students in a course earning a grade of D, F, or Withdraw; a primary indicator of gateway course bottlenecks.</td></tr>
+        <tr><td><code>dlt</code></td><td>Data Load Tool — Python ELT library routing synthetic Arrow exports and campus SQL/REST/Ethos/SFTP sources into Bronze Parquet/DuckDB with schema contracts.</td></tr>
         <tr><td><code>DUA</code></td><td>Data Use Agreement — Formal legal contract governing sharing, privacy controls, retention, and destruction of institutional data with external researchers or state agencies.</td></tr>
+        <tr><td><code>EduAI</code></td><td>Sensitivity-gated, role-scoped local Ollama Text-to-SQL assistant (<code>/eduai/</code>) enforcing <code>sqlglot</code> AST validation, <code>L1</code>/<code>L2</code> parity, and SHA-256 audit chaining.</td></tr>
         <tr><td><code>ELT</code></td><td>Extract, Load, Transform — Modern pipeline pattern landing raw data into object storage/lakehouses before transforming it with SQL (dbt Core).</td></tr>
-        <tr><td><code>ERP / SIS</code></td><td>Enterprise Resource Planning / Student Information System — Core transactional campus systems (e.g., Ellucian Banner, PeopleSoft, Workday Student).</td></tr>
+        <tr><td><code>ERP / SIS</code></td><td>Enterprise Resource Planning / Student Information System — Core transactional campus systems (e.g., Ellucian Banner/Colleague, PeopleSoft, Jenzabar, Workday Student).</td></tr>
         <tr><td><code>FERPA</code></td><td>Family Educational Rights and Privacy Act — Federal law protecting the privacy of student education records and governing legitimate educational interest.</td></tr>
         <tr><td><code>FinOps</code></td><td>Cloud financial management practice combining engineering and finance controls (auto-suspend, query timeouts, partition pruning) to govern compute and storage spend.</td></tr>
         <tr><td><code>FOIA</code></td><td>Freedom of Information Act / State Sunshine Laws — Statutory public-records mandates requiring public universities to disclose non-exempt records while redacting FERPA-protected PII.</td></tr>
@@ -1494,7 +1510,6 @@
         <tr><td><code>ITSM</code></td><td>IT Service Management — Structured operational framework (ITIL 4) for managing incidents, service requests, SLAs, and knowledge bases.</td></tr>
         <tr><td><code>LMS</code></td><td>Learning Management System — Instructional platform (e.g., Canvas, Blackboard, D2L Brightspace) generating student engagement and gradebook logs.</td></tr>
         <tr><td><code>Medallion</code></td><td>Three-tiered lakehouse design organizing data into Bronze (raw), Silver (conformed, SCD2, quarantine), and Gold/Semantic (certified executive and federal marts).</td></tr>
-        <tr><td><code>MetricFlow</code></td><td>Semantic layer governing standardized metric definitions, dimensions, and joins between dbt Gold marts, BI dashboards, and Text-to-SQL.</td></tr>
         <tr><td><code>MLflow</code></td><td>Open-source ML experiment tracking and model registry (<code>--profile ml</code>) logging parameters, calibration metrics, artifacts, and OpenMetadata lineage.</td></tr>
         <tr><td><code>NACE</code></td><td>National Association of Colleges and Employers — Standards body governing First-Destination graduate career outcomes surveys.</td></tr>
         <tr><td><code>NCAA APR / GSR</code></td><td>Academic Progress Rate &amp; Graduation Success Rate — Mandatory athletic academic-eligibility and graduation metrics for Division I and II institutions.</td></tr>
@@ -1504,9 +1519,12 @@
         <tr><td><code>NTR</code></td><td>Net Tuition Revenue — Gross tuition and fee revenue minus institutional grant and scholarship aid (tuition discounting).</td></tr>
         <tr><td><code>OIDC</code></td><td>OpenID Connect — Identity layer atop OAuth 2.0 used by Dex (<code>--profile demo-auth</code>), campus IdPs, and <code>oauth2-proxy</code> for zero-trust SSO.</td></tr>
         <tr><td><code>OLAP / OLTP</code></td><td>Online Analytical Processing (columnar, read-heavy aggregations) vs. Online Transaction Processing (row-oriented, high-concurrency writes).</td></tr>
+        <tr><td><code>OpenMetadata</code></td><td>Open-source metadata catalog (<code>/governance/</code>) hosting column/ML lineage, Business Glossary, Domain Stewards, and <code>L1</code>–<code>L4</code> &times; <code>T1</code>–<code>T4</code> tags.</td></tr>
         <tr><td><code>PBF</code></td><td>Performance-Based Funding — State higher-education funding formulas tying public appropriations to completions, Pell/STEM bonuses, and credit-hour momentum.</td></tr>
         <tr><td><code>PgBouncer</code></td><td>Lightweight PostgreSQL connection pooler protecting Server 1 OLTP stability during high-concurrency registration bursts.</td></tr>
         <tr><td><code>PIDM</code></td><td>Personal Identification Master — Surrogate internal integer key uniquely identifying a person across tables in Banner-style SIS schemas.</td></tr>
+        <tr><td><code>PII / RHI / PHI</code></td><td>Personally Identifiable, Race/Ethnicity, and Protected Health Information — Regulated attributes blocked from self-service BI and EduAI prompts.</td></tr>
+        <tr><td><code>PITR / WORM</code></td><td>Point-in-Time Recovery (PostgreSQL WAL + MariaDB/DuckDB snapshots) &amp; Write-Once-Read-Many immutable MinIO backup object lock retention.</td></tr>
         <tr><td><code>R2T4</code></td><td>Return of Title IV Funds (<code>34 CFR &sect; 668.22</code>) — Federal statutory withdrawal rule requiring earned-aid proration prior to the 60% point of the term.</td></tr>
         <tr><td><code>RACI</code></td><td>Responsible, Accountable, Consulted, Informed — Governance matrix clarifying decision rights between IR/Analytics, Central IT, and Data Stewards.</td></tr>
         <tr><td><code>RBAC / RLS</code></td><td>Role-Based Access Control &amp; Row-Level Security — Database and BI controls restricting users to authorized tables and college/department rows.</td></tr>
@@ -1514,41 +1532,45 @@
         <tr><td><code>SBOM</code></td><td>Software Bill of Materials — Machine-readable SPDX inventory embedded in OCI attestations and workflow artifacts alongside <code>THIRD_PARTY_NOTICES.md</code>.</td></tr>
         <tr><td><code>SCD Type 2</code></td><td>Slowly Changing Dimension Type 2 — Data warehousing pattern preserving full historical versions of changing attributes (e.g., student majors) with effective dates.</td></tr>
         <tr><td><code>SEM</code></td><td>Strategic Enrollment Management — Integrated institutional planning aligning admissions, financial aid, retention, and multi-year tuition revenue forecasting.</td></tr>
+        <tr><td><code>Semantic Layer</code></td><td>Governed <code>main_semantic</code> dbt views + glossary contracts enforcing <code>snapshot_type = 'census'</code> and campus parity across Superset and EduAI.</td></tr>
         <tr><td><code>SLA / WIP</code></td><td>Service Level Agreement (committed response/resolution times) and Work-In-Progress limits (Kanban constraint preventing analyst overload).</td></tr>
         <tr><td><code>SLDS</code></td><td>State Longitudinal Data System — State-level education and workforce warehouse requiring term-by-term student, course, and faculty unit-record submissions.</td></tr>
         <tr><td><code>STEEP</code></td><td>Social, Technological, Economic, Environmental &amp; Political — Environmental-scanning taxonomy tracking demographic, fiscal, and regulatory shifts (SCUP, 2024).</td></tr>
+        <tr><td><code>Tabularis</code></td><td>Role-isolated web SQL/DBM console (<code>/dba/</code>) separating full Admin DBM from <code>managed-only</code> IR Analyst PgBouncer <code>NOBYPASSRLS</code> + BI DuckDB access.</td></tr>
         <tr><td><code>TCO</code></td><td>Total Cost of Ownership — Multi-year financial evaluation combining software licensing, cloud compute, implementation services, and fully loaded FTE costs.</td></tr>
         <tr><td><code>TreeSHAP</code></td><td>Exact tree-ensemble Shapley value explainer quantifying feature contributions for calibrated <code>XGBoost</code> gateway DFW risk predictions.</td></tr>
         <tr><td><code>VSCodium</code></td><td>Community-driven MIT-licensed VS Code distribution powering the optional <code>L2</code>-isolated browser workbench (<code>--profile ide</code>, <code>/ide/</code>).</td></tr>
         <tr><td><code>WAL</code></td><td>Write-Ahead Log — PostgreSQL transaction log enabling crash recovery and low-overhead logical Change Data Capture (CDC).</td></tr>
+        <tr><td><code>Zensical</code></td><td>Static documentation generator powering the editable 5-tab <strong>EduOSS Cookbook</strong> (<code>/cookbook/</code>) and Medallion Data Catalog.</td></tr>
       </tbody>
     </table>
   </div>
 
-  <h2 style="margin-top: 10px;"><span class="sec-num">13</span> References</h2>
+  <div class="page-break"></div>
+  <h2 style="margin-top: 0;"><span class="sec-num">13</span> References</h2>
   <div class="refs">
     <ol>
       <li>Association for Institutional Research (AIR). (2016). &ldquo;Statement of Aspirational Practice for Institutional Research.&rdquo; Tallahassee, FL: AIR.</li>
-      <li>Armbrust, M., Ghodsi, A., Xin, R., &amp; Zaharia, M. (2021). Lakehouse: A New Generation of Open Platforms that Unify Data Warehousing and Advanced Analytics. Proceedings of CIDR ’21.</li>
-      <li>Dageville, B., Cruanes, T., Zukowski, M., Antonov, V., Avanes, A., Bock, J., … &amp; Unterbrunner, P. (2016). The Snowflake Elastic Data Warehouse. Proceedings of ACM SIGMOD ’16, 215–226.</li>
-      <li>DeGrandis, D. (2022). Making Work Visible: Exposing Time Theft to Optimize Work &amp; Flow (2nd ed.). Portland, OR: IT Revolution Press.</li>
+      <li>Armbrust, M., Ghodsi, A., Xin, R., &amp; Zaharia, M. (2021). Lakehouse: A New Generation of Open Platforms that Unify Data Warehousing and Advanced Analytics. <em>Proceedings of CIDR ’21</em>.</li>
+      <li>Dageville, B., Cruanes, T., Zukowski, M., Antonov, V., Avanes, A., Bock, J., &hellip; &amp; Unterbrunner, P. (2016). The Snowflake Elastic Data Warehouse. <em>Proceedings of ACM SIGMOD ’16</em>, 215–226.</li>
+      <li>DeGrandis, D. (2022). <em>Making Work Visible: Exposing Time Theft to Optimize Work &amp; Flow</em> (2nd ed.). Portland, OR: IT Revolution Press.</li>
       <li>EDUCAUSE. (2023). &ldquo;2023 EDUCAUSE Data Governance Action Plan.&rdquo; Boulder, CO: EDUCAUSE Library.</li>
       <li>EDUCAUSE. (2024). &ldquo;2024 EDUCAUSE Horizon Action Plan: Unified Data Models &amp; EDUCAUSE Top 10 IT Issues.&rdquo; Boulder, CO: EDUCAUSE Library.</li>
       <li>EDUCAUSE. (2025). &ldquo;Higher Education Community Vendor Assessment Toolkit (HECVAT 4).&rdquo; Boulder, CO: EDUCAUSE Higher Education Information Security Council.</li>
-      <li>Fournier, C. (2017). The Manager’s Path: A Guide for Tech Leaders Navigating Growth and Change. Sebastopol, CA: O’Reilly Media.</li>
-      <li>Hinton, K. E. (2022). A Practical Guide to Strategic Planning in Higher Education (2nd ed.). Ann Arbor, MI: Society for College and University Planning (SCUP).</li>
-      <li>National Center for Education Statistics (NCES). (2026). &ldquo;IPEDS Data Collection Manuals and Admissions and Consumer Transparency Supplement (ACTS) Technical Specifications.&rdquo; Washington, DC: U.S. Department of Education.</li>
+      <li>Fournier, C. (2017). <em>The Manager’s Path: A Guide for Tech Leaders Navigating Growth and Change</em>. Sebastopol, CA: O’Reilly Media.</li>
+      <li>Hinton, K. E. (2022). <em>A Practical Guide to Strategic Planning in Higher Education</em> (2nd ed.). Ann Arbor, MI: Society for College and University Planning (SCUP).</li>
       <li>National Association of College and University Business Officers (NACUBO). &ldquo;Financial Accounting and Reporting Manual (FARM)&rdquo; &amp; U.S. Department of Education, <em>34 CFR &sect; 668.22</em> (Return of Title IV Funds / 60% R2T4).</li>
+      <li>National Center for Education Statistics (NCES). (2026). &ldquo;IPEDS Data Collection Manuals and Admissions and Consumer Transparency Supplement (ACTS) Technical Specifications.&rdquo; Washington, DC: U.S. Department of Education.</li>
       <li>National Institute of Standards and Technology (NIST). (2023). &ldquo;NIST IR 8496 (Initial Public Draft): Data Classification Concepts and Methods.&rdquo; Gaithersburg, MD: U.S. Department of Commerce.</li>
       <li>Pennsylvania State University. &ldquo;AD95: Information Assurance and IT Security.&rdquo; University Park, PA.</li>
       <li>Salem, D., Itani, H., &amp; El-Hajj, A. (2020). &ldquo;A Guide for Optimizing Resource Allocation: Link Assessment, Strategic Planning, and Budgeting to Achieve Institutional Effectiveness.&rdquo; <em>Planning for Higher Education Journal</em>, 48(2). Society for College and University Planning (SCUP).</li>
       <li>Society for College and University Planning (SCUP). (2024). &ldquo;Hallmarks of Integrated Planning,&rdquo; &ldquo;Integrated Planning Players,&rdquo; &amp; &ldquo;Integrated Planning Glossary.&rdquo; Ann Arbor, MI: SCUP.</li>
-      <li>Stonebraker, M., Abadi, D. J., Batkin, A., Chen, X., Cherniack, M., Ferreira, M., … &amp; Zdonik, S. (2005). C-Store: A Column-Oriented DBMS. Proceedings of VLDB ’05, 553–564.</li>
-      <li>Trinidad, J. E., San Andres, A. N., Garnace, P. L., &amp; Guevarra, S. (2024). Effective subunits in ineffective systems: Simultaneous tight and loose coupling in higher education data use. Acta Sociologica, 67(1), 50–65.</li>
+      <li>Stonebraker, M., Abadi, D. J., Batkin, A., Chen, X., Cherniack, M., Ferreira, M., &hellip; &amp; Zdonik, S. (2005). C-Store: A Column-Oriented DBMS. <em>Proceedings of VLDB ’05</em>, 553–564.</li>
+      <li>Trinidad, J. E., San Andres, A. N., Garnace, P. L., &amp; Guevarra, S. (2024). Effective subunits in ineffective systems: Simultaneous tight and loose coupling in higher education data use. <em>Acta Sociologica</em>, 67(1), 50–65.</li>
       <li>U.S. Department of Education, Privacy Technical Assistance Center (PTAC). (2012). &ldquo;Data De-identification: An Overview of Basic Terms.&rdquo; &amp; (2015). &ldquo;Guidance for Reasonable Methods and Written Agreements.&rdquo;</li>
       <li>UC Office of the President / UC Berkeley. &ldquo;BFB IS-3: Electronic Information Security — P1–P4 Data Classification Standard.&rdquo;</li>
       <li>University of Texas at Austin. &ldquo;Information Resources Use and Security Policy (IRUSP), Standard 9.&rdquo; Austin, TX.</li>
-      <li>Weick, K. E. (1976). Educational Organizations as Loosely Coupled Systems. Administrative Science Quarterly, 21(1), 1–19.</li>
+      <li>Weick, K. E. (1976). Educational Organizations as Loosely Coupled Systems. <em>Administrative Science Quarterly</em>, 21(1), 1–19.</li>
     </ol>
   </div>
 

@@ -105,7 +105,7 @@ Allocate **at least 4 vCPU and 12 GiB RAM** when running the full 7-phase stack 
    cd edu-oss
    make bootstrap
    ```
-   `make bootstrap` copies [`.env.example`](../.env.example) → `.env` (if missing), creates a Python 3.12 `.venv` via `uv`, and installs `[phase1,phase2,phase6,dev]` (`dbt-core`, `dbt-duckdb`, `dagster`, `dlt`, `duckdb`, `psycopg2-binary`, `pyarrow`, `minio`, `faker`, `ruff`, `sqlfluff`, `pytest`, `markdown-it-py`).
+   `make bootstrap` copies [`.env.example`](../.env.example) → `.env` (if missing), creates a Python 3.12 `.venv` via `uv`, and installs `[phase1,phase2,phase5,phase6,ml,dev]` (`dbt-core`, `dbt-duckdb`, `dagster`, `dlt`, `duckdb`, `psycopg2-binary`, `pyarrow`, `minio`, `faker`, `zensical`, `xgboost`, `mlflow`, `ruff`, `pyright`, `sqlfluff`, `pytest`).
 2. **Inspect `.env` defaults (override before non-local exposure):**
    - Postgres: `SIS_POSTGRES_HOST=127.0.0.1`, `SIS_POSTGRES_PORT=5432` (auto-adjusted by `quickstart.sh` if `5432` is already in use on the host), `SIS_POSTGRES_DB=sis_oltp`, `SIS_POSTGRES_USER=sis_admin`, `SIS_POSTGRES_PASSWORD=change_me_local_oltp`
    - MinIO: `MINIO_ENDPOINT=http://127.0.0.1:9000`, `MINIO_BUCKET_BRONZE=lakehouse-bronze`, `MINIO_BUCKET_SILVER=lakehouse-silver`, `MINIO_BUCKET_GOLD=lakehouse-gold`
@@ -132,7 +132,7 @@ Verify the loaded 3NF SIS schema ([`01-oltp-olap-and-dba/sql/init_sis_oltp.sql`]
 docker exec eduoss-sis-postgres psql -U sis_admin -d sis_oltp \
   -c "SELECT table_type, COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' GROUP BY 1 ORDER BY 1;"
 ```
-You should see **29 base tables** and **9 views**:
+You should see the base SIS/CDC/reference tables and `*_vw` views:
 - **Core & Lifecycle Tables:** `sis_person_identity` (Two-Question race booleans), `sis_student_career` (`UG`/`GR`/`PB`/`LAW`/`MED`/`ND`), `sis_student_term_record`, `sis_student_program_plan_stack` (`effdt`/`effseq`), `sis_course_catalog` vs. `sis_class_sections`, `sis_student_registrations` (declaratively partitioned by `term_code`, with post-EOT `amended_grade`), `sis_financial_aid_awards` (`14`-char positional `fund_code`), `sis_admissions_applications` (cumulative milestones `Prospect → Apply → Admit → Confirm → Registered → Matriculate`), `sis_degree_completions`, `sis_faculty_appointments`, and `sis_transfer_credits`.
 - **Append-Only CDC Ledgers:** `sis_registration_events`, `sis_application_events`, and `sis_financial_aid_events` partitioned by `RANGE (event_ts)` alongside `wal_level=logical` and `set_audit_columns()` provenance triggers (`created_by`, `updated_by`, `source_system_code`, `source_user_id`).
 - **Crosswalks & Reference Views (`*_vw`):** `ref_terms`, `ref_term_calendar`, `ref_academic_calendar_vw` (gap-free daily spine with `days_from_census`), `ref_campuses`, `xw_program_plan`, `ref_ipeds_race_ethnicity`, `ref_residency_codes`, `ref_reg_status_codes`, `ref_enrollment_status_codes`, `ref_aid_fund_codes`, and `ref_tuition_rates`.

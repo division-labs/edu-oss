@@ -565,3 +565,22 @@ def test_backup_rollback_batched_inspect_and_dry_run_skips_docker(tmp_path: Path
     seen_cmds.clear()
     dry_ckpt = capture_upgrade_checkpoint(repo_root=tmp_path, dry_run=True)
     assert dry_ckpt["dry_run"] is True and not seen_cmds
+
+
+def test_demo_reset_cleans_stale_dlt_staging_and_duckdb(tmp_path: Path) -> None:
+    """Verify _clean_demo_data_artifacts clears stale bind-mounted dlt staging & DuckDB while keeping cookbook."""
+    demo_mod = runpy.run_path(str(REPO_ROOT / "scripts" / "demo_stack.py"))
+    d_dir = tmp_path / "data"
+    (d_dir / ".dlt-staging" / "pipelines").mkdir(parents=True)
+    (d_dir / ".dlt-staging" / "pipelines" / "stale.json").write_text("{}", encoding="utf-8")
+    (d_dir / ".tmp").mkdir(parents=True)
+    (d_dir / "university_lakehouse.duckdb").write_text("stale", encoding="utf-8")
+    (d_dir / ".synthetic_initialized").write_text("stale", encoding="utf-8")
+    (d_dir / "cookbook").mkdir(parents=True)
+    (d_dir / "cookbook" / "keep.md").write_text("keep", encoding="utf-8")
+    demo_mod["_clean_demo_data_artifacts"](tmp_path)
+    assert not (d_dir / ".dlt-staging").exists()
+    assert not (d_dir / ".tmp").exists()
+    assert not (d_dir / "university_lakehouse.duckdb").exists()
+    assert not (d_dir / ".synthetic_initialized").exists()
+    assert (d_dir / "cookbook" / "keep.md").is_file()
