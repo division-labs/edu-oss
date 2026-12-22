@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import calendar
 import csv
-from datetime import date, timedelta
+import os
+from datetime import date, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import duckdb
 
@@ -21,6 +23,16 @@ DEFAULT_SEED_PATH = (
 
 
 def _clamp_month_day(year: int, month: int, day: int) -> date:
+    """Return ``datetime.date(year, month, day)`` clamped to the last valid day of ``month``.
+
+    Args:
+        year: Four-digit calendar year.
+        month: Calendar month (1–12).
+        day: Desired day of month (e.g. 29 for Feb 29).
+
+    Returns:
+        Valid ``datetime.date`` clamped to ``calendar.monthrange(year, month)[1]``.
+    """
     last_day = calendar.monthrange(year, month)[1]
     return date(year, month, min(day, last_day))
 
@@ -120,7 +132,8 @@ def load_planning_events_fallback(
     # Return empty list cleanly if seed CSV does not exist yet.
     if not seed_path.is_file():
         return []
-    today_yr = date.today().year
+    tz_name = os.getenv("EDUOSS_TIMEZONE", "America/New_York").strip() or "America/New_York"
+    today_yr = datetime.now(ZoneInfo(tz_name)).date().year
     # Default expansion window covers prior year through +3 academic planning years.
     y0 = min_year if min_year is not None else today_yr - 1
     y1 = max_year if max_year is not None else today_yr + 3
@@ -317,7 +330,7 @@ def check_survey_window_conflicts(
     if cooldown_window_days < 30:
         raise ValueError("Campus human-subjects surveys require cooldown_window_days >= 30.")
 
-    # Extend proposed blackout window by `cooldown_window_days` past close date.
+    # Post-survey cooldown spans 30 post-survey days (end_date, end_date + cooldown_window_days], matching dim_institutional_calendar.sql.
     p_cooldown_end = p_end + timedelta(days=cooldown_window_days)
     conflicts: list[dict[str, str]] = []
 
@@ -335,7 +348,6 @@ def check_survey_window_conflicts(
             if tbl_exists and tbl_exists[0] > 0:
                 # Load survey, break/closure, and academic milestone windows.
                 rows = con.execute(
-                    # Select fields needed for overlap and cooldown validation.
                     """
                     SELECT event_id, event_category, event_name, instrument_code,
                            CAST(start_date AS VARCHAR), CAST(end_date AS VARCHAR),
@@ -379,6 +391,7 @@ def check_survey_window_conflicts(
         if ecat == "SURVEY_IRB":
             # Reject if proposed survey+cooldown `[p_start, p_cooldown_end]` overlaps `[s_dt, c_dt]`.
             if p_start <= c_dt and s_dt <= p_cooldown_end:
+                # Record statutory Census/EOT blackout conflict against proposed window.
                 conflicts.append(
                     {
                         # Flag 30-day IRB survey fatigue collision with overlapping window.
@@ -410,7 +423,6 @@ def check_survey_window_conflicts(
             and p_start <= e_dt
             and s_dt <= p_end
         ):
-            # Record statutory Census/EOT blackout conflict against proposed window.
             conflicts.append(
                 {
                     # Flag statutory Census/EOT academic blackout conflict.

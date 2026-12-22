@@ -2,12 +2,55 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 import threading
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+
+@contextlib.contextmanager
+def _audit_file_lock(audit_path: Path, thread_lock: threading.Lock) -> Iterator[None]:
+    """Serialize audit rotation, hashing, and appends across threads and worker processes.
+
+    Args:
+        audit_path: Active JSONL audit log path whose sibling ``.lock`` file is locked.
+        thread_lock: In-process ``threading.Lock`` guarding intra-process callers.
+
+    Yields:
+        Control to the caller while both process and advisory ``flock`` locks are held.
+    """
+    # Acquire thread lock first, then exclusive POSIX advisory flock on sibling `.lock` file.
+    lock_path = audit_path.with_name(f"{audit_path.name}.lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with thread_lock, lock_path.open("a+", encoding="utf-8") as lock_fh:
+        # Use fcntl.flock on POSIX hosts; Windows falls back to the in-process thread lock.
+        if os.name != "nt":
+            import fcntl
+
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+            # Yield control while holding exclusive POSIX advisory flock, then release.
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+        else:
+            yield
+
+
+def _anchor_path(audit_path: Path) -> Path:
+    """Return the sibling ``<stem>.anchor.json`` checkpoint path storing the last pruned hash.
+
+    Args:
+        audit_path: Active JSONL audit log path.
+
+    Returns:
+        Path to the sibling JSON checkpoint file.
+    """
+    return audit_path.with_name(f"{audit_path.stem}.anchor.json")
 
 
 def canonical_entry_hash(entry_without_sig: dict[str, object]) -> str:
@@ -40,16 +83,44 @@ def last_audit_hash(audit_path: Path) -> str:
     lines = [ln for ln in audit_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
     if not lines:
         return "GENESIS"
+    # Reject truncated/corrupt JSON object tails rather than silently breaking the chain.
+    tail = lines[-1]
     try:
-        # Prefer explicit `entry_sha256` signature emitted by hash-chained writes.
-        last = dict(json.loads(lines[-1]))
-        if isinstance(last.get("entry_sha256"), str):
-            return str(last["entry_sha256"])
-    # Ignore corrupt JSON tail lines and fall back to raw-line SHA-256 hashing.
+        last = json.loads(tail)
+    except json.JSONDecodeError as exc:
+        # Raise immediately on truncated JSON object lines; hash non-JSON legacy tails.
+        if tail.lstrip().startswith("{"):
+            raise ValueError(f"Corrupt JSON tail in audit log {audit_path}") from exc
+        return hashlib.sha256(tail.encode("utf-8")).hexdigest()
+    # Prefer embedded `entry_sha256` signature when present; else hash legacy line bytes.
+    if isinstance(last, dict) and isinstance(last.get("entry_sha256"), str):
+        return str(last["entry_sha256"])
+    return hashlib.sha256(tail.encode("utf-8")).hexdigest()
+
+
+def _last_entry_hash_in_file(fpath: Path) -> str | None:
+    """Extract the trailing SHA-256 chain signature from an archived audit log file.
+
+    Args:
+        fpath: Path to a rotated archive JSONL file.
+
+    Returns:
+        Latest ``entry_sha256`` or raw-line SHA-256, or ``None`` if empty/corrupt JSON.
+    """
+    # Read non-empty lines from the archive file and inspect the final entry.
+    lines = [ln for ln in fpath.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    if not lines:
+        return None
+    # Parse final archive line as JSON, degrading to None on corrupt entries.
+    tail = lines[-1]
+    try:
+        rec = json.loads(tail)
     except json.JSONDecodeError:
-        pass
-    # Legacy pre-chaining lines link via raw UTF-8 SHA-256 digest.
-    return hashlib.sha256(lines[-1].encode("utf-8")).hexdigest()
+        return None
+    # Return explicit `entry_sha256` when available, else SHA-256 of raw tail text.
+    if isinstance(rec, dict) and isinstance(rec.get("entry_sha256"), str):
+        return str(rec["entry_sha256"])
+    return hashlib.sha256(tail.encode("utf-8")).hexdigest()
 
 
 def rotate_audit_if_needed(
@@ -85,17 +156,42 @@ def rotate_audit_if_needed(
     archives = sorted(audit_path.parent.glob(f"{audit_path.stem}.*{audit_path.suffix}"))
     cutoff = datetime.now(UTC) - timedelta(days=retention_days)
     kept: list[Path] = []
+    # Partition archive paths into expired/pruned vs retained lists.
+    pruned_paths: list[Path] = []
     for arc in archives:
         # Compare archive file mtime in UTC against the retention cutoff timestamp.
         mtime = datetime.fromtimestamp(arc.stat().st_mtime, tz=UTC)
         if mtime < cutoff:
-            arc.unlink(missing_ok=True)
+            pruned_paths.append(arc)
         else:
             kept.append(arc)
     # Enforce hard archive count cap (`max_archives`) by deleting oldest survivors.
     if len(kept) > max_archives:
-        for old_arc in kept[: len(kept) - max_archives]:
-            old_arc.unlink(missing_ok=True)
+        overflow = len(kept) - max_archives
+        pruned_paths.extend(kept[:overflow])
+        kept = kept[overflow:]
+
+    # Record the final hash of the pruned prefix before unlinking so retained chain checks stay verifiable.
+    last_pruned_hash: str | None = None
+    for old_arc in pruned_paths:
+        # Extract trailing digest of each pruned archive before unlinking it.
+        h = _last_entry_hash_in_file(old_arc)
+        if h:
+            last_pruned_hash = h
+        old_arc.unlink(missing_ok=True)
+    # Persist pruned prefix hash into `.anchor.json` for downstream chain verification.
+    if last_pruned_hash is not None:
+        _anchor_path(audit_path).write_text(
+            json.dumps(
+                {
+                    "anchor_sha256": last_pruned_hash,
+                    "pruned_at_utc": datetime.now(UTC).isoformat(),
+                },
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
     return prev_hash
 
 
@@ -121,6 +217,19 @@ def verify_audit_chain(audit_path: Path) -> tuple[bool, int]:
     if not files:
         return True, 0
 
+    # Load persisted anchor hash from `.anchor.json` when historical archives were pruned.
+    anchor_hash: str | None = None
+    anchor_file = _anchor_path(audit_path)
+    if anchor_file.is_file():
+        # Treat corrupt `.anchor.json` as an immediate ledger integrity failure.
+        try:
+            anchor_obj = json.loads(anchor_file.read_text(encoding="utf-8"))
+            if isinstance(anchor_obj, dict) and isinstance(anchor_obj.get("anchor_sha256"), str):
+                anchor_hash = str(anchor_obj["anchor_sha256"])
+        # Return verification failure on malformed `.anchor.json` content.
+        except json.JSONDecodeError:
+            return False, 0
+
     # Initialize hash-chain cursor at `"GENESIS"` before scanning chronological entries.
     expected_prev = "GENESIS"
     chain_started = False
@@ -143,9 +252,12 @@ def verify_audit_chain(audit_path: Path) -> tuple[bool, int]:
                 expected_prev = hashlib.sha256(ln.encode("utf-8")).hexdigest()
                 count += 1
                 continue
+            # Pop entry signature and align genesis pointer with `.anchor.json` if pruned.
+            sig = rec.pop("entry_sha256", None)
+            if not chain_started and count == 0 and anchor_hash is not None and rec.get("prev_sha256") == anchor_hash:
+                expected_prev = anchor_hash
             # Validate `prev_sha256` link and recompute canonical JSON SHA-256 signature.
             chain_started = True
-            sig = rec.pop("entry_sha256", None)
             if rec.get("prev_sha256") != expected_prev:
                 return False, count
             # Recompute canonical JSON SHA-256 and detect any field mutation.
@@ -210,7 +322,7 @@ def append_ledger(
         max_archives: Maximum rotated audit archives kept on disk.
     """
     role = str(entry.get("role", default_role))
-    with lock:
+    with _audit_file_lock(audit_path, lock):
         # Ensure parent directories exist and rotate audit log if size threshold reached.
         ledger_path.parent.mkdir(parents=True, exist_ok=True)
         audit_path.parent.mkdir(parents=True, exist_ok=True)

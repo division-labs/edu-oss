@@ -63,6 +63,19 @@ def build_evidence_table(
     return rows, provenance
 
 
+def _escape_md_cell(val: object) -> str:
+    """Escape Markdown pipe delimiters, newlines, and raw HTML angle brackets inside table cells.
+
+    Args:
+        val: Raw table cell value to sanitize for Markdown output.
+
+    Returns:
+        Sanitized single-line Markdown table cell string.
+    """
+    s = str(val or "").replace("\r", " ").replace("\n", " ")
+    return s.replace("|", "\\|").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def render_markdown(rows: list[dict[str, str]], provenance: dict[str, str]) -> str:
     r"""Render live Evidence-as-Code table with dbt invocation & git SHA provenance.
 
@@ -89,7 +102,8 @@ def render_markdown(rows: list[dict[str, str]], provenance: dict[str, str]) -> s
     # Append one pipe-delimited Markdown row per accredited Gold model.
     for r in rows:
         lines.append(
-            f"| `{r['model']}` | {r['standards']} | {r['domain_owner']} | {r['ferpa_tier']} | `{r['build_status']}` |"
+            f"| `{_escape_md_cell(r['model'])}` | {_escape_md_cell(r['standards'])} | "
+            f"{_escape_md_cell(r['domain_owner'])} | {_escape_md_cell(r['ferpa_tier'])} | `{_escape_md_cell(r['build_status'])}` |"
         )
     # Close HTML provenance sentinel and return joined Markdown block.
     lines.append("<!-- EVIDENCE_AS_CODE_END -->")

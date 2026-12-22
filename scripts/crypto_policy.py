@@ -63,7 +63,10 @@ def resolve_crypto_policy(profile: str = "classical_modern") -> CryptoPolicy:
     Raises:
         ValueError: If ``profile`` is not a recognized crypto profile name.
     """
+    # Match normalized profile name against immutable policy presets.
     key = profile.strip().lower()
-    if key not in _POLICIES:
-        raise ValueError(f"Unsupported crypto_profile {profile!r}; expected one of {tuple(_POLICIES)}.")
-    return _POLICIES[key]  # type: ignore[index]
+    for candidate, policy in _POLICIES.items():
+        if candidate == key:
+            return policy
+    # Fail fast with supported profile names when an unknown key is passed.
+    raise ValueError(f"Unsupported crypto_profile {profile!r}; expected one of {tuple(_POLICIES)}.")

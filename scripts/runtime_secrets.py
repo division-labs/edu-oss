@@ -5,13 +5,13 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING, NotRequired, TypedDict
 
 if TYPE_CHECKING:
     from minio import Minio
 
 
-class PgConnectKwargs(TypedDict, total=False):
+class PgConnectKwargs(TypedDict):
     """Typed psycopg2 connection arguments returned by `get_pg_connect_kwargs`."""
 
     host: str
@@ -20,7 +20,7 @@ class PgConnectKwargs(TypedDict, total=False):
     user: str
     password: str
     sslmode: str
-    sslrootcert: str
+    sslrootcert: NotRequired[str]
 
 MINIO_SERVICE_ACCOUNT_ENV_MAP: dict[str, tuple[str, str]] = {
     "bronze-writer": ("MINIO_BRONZE_WRITER_ACCESS_KEY", "MINIO_BRONZE_WRITER_SECRET_KEY"),
@@ -47,8 +47,13 @@ def get_secret(key: str, default: str = "") -> str:
     if file_path:
         # Read stripped secret text when the configured secret file exists.
         p = Path(file_path)
-        if p.is_file():
-            return p.read_text(encoding="utf-8").strip()
+        if not p.is_file():
+            raise FileNotFoundError(f"{key}_FILE points to missing or unreadable file: {file_path}")
+        # Reject empty mounted secret files instead of silently falling back to defaults.
+        secret_val = p.read_text(encoding="utf-8").strip()
+        if not secret_val:
+            raise ValueError(f"{key}_FILE is empty: {file_path}")
+        return secret_val
     # Fall back to inline env var or caller default when secret file is absent.
     val = os.getenv(key, "").strip()
     return val if val else default
@@ -66,14 +71,18 @@ def get_pg_connect_kwargs(port: int | None = None) -> PgConnectKwargs:
     # Require TLS (`sslmode=require`) by default in production; allow `prefer` in dev.
     eduoss_env = os.getenv("EDUOSS_ENV", "dev").strip().lower()
     default_ssl = "require" if eduoss_env == "production" else "prefer"
+    default_pw = "" if eduoss_env == "production" else "change_me_local_oltp"
+    # Resolve SIS DB password via `_FILE` secret or env, failing closed in production.
+    password = get_secret("SIS_POSTGRES_PASSWORD", default_pw)
+    if eduoss_env == "production" and not password:
+        raise RuntimeError("EDUOSS_ENV=production requires SIS_POSTGRES_PASSWORD or SIS_POSTGRES_PASSWORD_FILE.")
     kwargs: PgConnectKwargs = {
         "host": os.getenv("SIS_POSTGRES_HOST", "127.0.0.1"),
         # Resolve port, database, user, secret-file password, and TLS mode.
         "port": port or int(os.getenv("SIS_POSTGRES_PORT", "5432")),
         "dbname": os.getenv("SIS_POSTGRES_DB", "sis_oltp"),
         "user": os.getenv("SIS_POSTGRES_USER", "sis_admin"),
-        # Read password via `get_secret` and bind default or configured `sslmode`.
-        "password": get_secret("SIS_POSTGRES_PASSWORD", "change_me_local_oltp"),
+        "password": password,
         "sslmode": os.getenv("SIS_POSTGRES_SSLMODE", default_ssl),
     }
     # Attach optional CA root certificate path for verified TLS connections.
@@ -111,12 +120,20 @@ def get_minio_credentials(account_role: str = "admin") -> tuple[str, str]:
 
     # Block root fallback for pipeline roles in production; allow dev convenience fallback.
     eduoss_env = os.getenv("EDUOSS_ENV", "dev").strip().lower()
-    if eduoss_env == "production" and account_role != "admin":
-        # Refuse root MinIO credential fallback for pipeline roles in production.
-        raise RuntimeError(
-            f"EDUOSS_ENV=production requires scoped MinIO credentials ({ak_var}/{sk_var}) "
-            "and prohibits falling back to MINIO_ROOT_USER."
-        )
+    if eduoss_env == "production":
+        if account_role != "admin":
+            # Refuse root MinIO credential fallback for pipeline roles in production.
+            raise RuntimeError(
+                f"EDUOSS_ENV=production requires scoped MinIO credentials ({ak_var}/{sk_var}) "
+                "and prohibits falling back to MINIO_ROOT_USER."
+            )
+        # Require explicit MINIO_ROOT_USER and MINIO_ROOT_PASSWORD(_FILE) for admin role in production.
+        root_ak = get_secret("MINIO_ROOT_USER", "")
+        root_sk = get_secret("MINIO_ROOT_PASSWORD", "")
+        # Fail closed when production admin keys are missing or empty.
+        if not root_ak or not root_sk:
+            raise RuntimeError("EDUOSS_ENV=production requires MINIO_ROOT_USER and MINIO_ROOT_PASSWORD(_FILE).")
+        return root_ak, root_sk
     # Return root MinIO credentials in local dev/demo when scoped keys are unset.
     return (
         get_secret("MINIO_ROOT_USER", "minioadmin"),

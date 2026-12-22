@@ -3,36 +3,61 @@
 
 from __future__ import annotations
 
-import base64
 import json
 import os
 import sys
-import time
-from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
-import duckdb
 import psycopg2
 import requests
 import yaml
 from dotenv import load_dotenv
-from requests.adapters import HTTPAdapter
 
 load_dotenv()
 
-_OM_SESSION = requests.Session()
-_OM_ADAPTER = HTTPAdapter(pool_connections=16, pool_maxsize=16)
-_OM_SESSION.mount("http://", _OM_ADAPTER)
-_OM_SESSION.mount("https://", _OM_ADAPTER)
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
+_GOV_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _GOV_SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _GOV_SCRIPTS_DIR)
 _SCRIPTS_DIR = str(REPO_ROOT / "scripts")
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
+
+from om_http_client import (
+    OM_BASE,
+    OM_SESSION as _OM_SESSION,
+    harden_openmetadata_standup_admin as _client_harden_admin,
+    om_login as _client_om_login,
+    om_put as _client_om_put,
+    put_test_case_result as _client_put_test_case_result,
+    resolve_om_bot_token as _resolve_om_bot_token,
+    validate_om_base_url as _validate_om_base_url,
+)
+from om_profiler_and_dq import (
+    compute_duckdb_table_profile as compute_duckdb_table_profile,
+    is_sample_data_allowed as is_sample_data_allowed,
+    load_dbt_test_results as _impl_load_dbt_test_results,
+    load_governance_kpis_and_alerts as _impl_load_governance_kpis_and_alerts,
+    load_ml_models as _impl_load_ml_models,
+    load_storage_containers as _impl_load_storage_containers,
+    map_dbt_test_to_openmetadata as map_dbt_test_to_openmetadata,
+    sync_profiles_sample_data_and_usage as _impl_sync_profiles_sample_data_and_usage,
+)
 from runtime_secrets import get_pg_connect_kwargs, get_secret
 
-OM_BASE = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").rstrip("/") + "/api/v1"
+__all__ = [
+    "OM_BASE",
+    "_OM_SESSION",
+    "_resolve_om_bot_token",
+    "_validate_om_base_url",
+    "compute_duckdb_table_profile",
+    "get_secret",
+    "is_sample_data_allowed",
+    "map_dbt_test_to_openmetadata",
+]
+
 SUPERSET_PUBLIC_URL = os.getenv("SUPERSET_PUBLIC_URL", os.getenv("SUPERSET_URL", "http://127.0.0.1:8088")).rstrip("/")
 COOKBOOK_PUBLIC_URL = os.getenv("COOKBOOK_PUBLIC_URL", "http://127.0.0.1:3080").rstrip("/")
 _sup_parsed = urlparse(SUPERSET_PUBLIC_URL)
@@ -82,19 +107,6 @@ def load_glossary_tag_map() -> dict[str, tuple[str, str]]:
         for t in (glossary.get("terms") or [])
         if isinstance(t, dict) and t.get("id")
     }
-
-
-def is_sample_data_allowed(sensitivity_level: str | None) -> bool:
-    """Return ``True`` only for ``L1_Public`` and ``L2_Internal`` tables.
-
-    Args:
-        sensitivity_level: Table sensitivity tag string (or ``None``).
-
-    Returns:
-        ``True`` if OpenMetadata sample-row uploads are permitted; ``False`` for
-        ``L3_Confidential``, ``L4_Restricted``, or unclassified tables.
-    """
-    return sensitivity_level in {"L1_Public", "L2_Internal"}
 
 
 def resolve_retention_period(table_name: str, schema_name: str = "") -> tuple[str, str]:
@@ -260,18 +272,6 @@ def enrich_column(
     return col_obj
 
 
-def _resolve_om_bot_token() -> str:
-    """Resolve OpenMetadata ingestion bot JWT from ``OM_BOT_JWT_TOKEN_FILE`` or env.
-
-    Returns:
-        Bearer JWT token string, or empty string when unconfigured.
-    """
-    tok_file = os.getenv("OM_BOT_JWT_TOKEN_FILE", "").strip()
-    if tok_file and Path(tok_file).is_file():
-        return Path(tok_file).read_text(encoding="utf-8").strip()
-    return os.getenv("OM_BOT_JWT_TOKEN", "").strip()
-
-
 def om_login() -> dict[str, str]:
     """Authenticate via OIDC/ingestion bot JWT or demo basic auth.
 
@@ -284,60 +284,7 @@ def om_login() -> dict[str, str]:
             if all login attempts fail.
         requests.HTTPError: If OpenMetadata ``/users/login`` rejects credentials.
     """
-    # Prefer long-lived ingestion bot JWT in OIDC/standup deployments.
-    bot_token = _resolve_om_bot_token()
-    if bot_token:
-        return {"Authorization": f"Bearer {bot_token}", "Content-Type": "application/json"}
-    # Fail closed in OIDC standup mode (`OM_AUTH_PROVIDER != basic`) when bot JWT is absent.
-    auth_provider = os.getenv("OM_AUTH_PROVIDER", "basic").strip().lower()
-    if auth_provider != "basic":
-        raise RuntimeError(
-            "OM_AUTH_PROVIDER != 'basic' requires OM_BOT_JWT_TOKEN (or OM_BOT_JWT_TOKEN_FILE) for automated sync."
-        )
-    # Read OpenMetadata admin password (fall back to `admin` in local demo mode).
-    om_pw = get_secret("OM_ADMIN_PASSWORD", "") or get_secret("OPENMETADATA_ADMIN_PASSWORD", "admin")
-    # OpenMetadata `/api/v1/users/login` requires the password to be Base64-encoded.
-    pw_b64 = base64.b64encode(om_pw.encode("utf-8")).decode()
-    # Read optional explicit login email and custom principal domain overrides.
-    explicit_email = os.getenv("OM_ADMIN_EMAIL", "").strip()
-    principal_domain = os.getenv("OM_PRINCIPAL_DOMAIN", "").strip()
-    # Build ordered, deduplicated list of possible admin login email principals.
-    candidates = [
-        e
-        for e in (
-            explicit_email,
-            # Check standard OpenMetadata default admin principal first.
-            "admin@open-metadata.org",
-            # Support domain-customized standup principals before localhost defaults.
-            f"admin@{principal_domain}" if principal_domain else "",
-            "admin@localhost",
-            # Fall back to edu-oss local dev admin email alias.
-            "admin@eduoss.local",
-        )
-        # Drop empty optional candidates (e.g., unset `OM_ADMIN_EMAIL`).
-        if e
-    ]
-    last_resp: requests.Response | None = None
-    # Probe candidate admin email aliases until OpenMetadata issues a session JWT.
-    for email in dict.fromkeys(candidates):
-        # POST Base64-encoded credentials to OpenMetadata's `/users/login` endpoint.
-        resp = requests.post(
-            f"{OM_BASE}/users/login",
-            # OpenMetadata `/users/login` expects `email` + Base64-encoded `password`.
-            json={"email": email, "password": pw_b64},
-            timeout=15,
-        )
-        # Return Bearer headers on first matching admin account.
-        if resp.ok:
-            # Extract short-lived JWT `accessToken` from OpenMetadata's login JSON.
-            token = resp.json()["accessToken"]
-            return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-        last_resp = resp
-    # Surface HTTP error from the final login attempt if none succeeded.
-    assert last_resp is not None
-    # Raise `requests.HTTPError` with status code and response details.
-    last_resp.raise_for_status()
-    raise RuntimeError("OpenMetadata login failed")
+    return _client_om_login(OM_BASE)
 
 
 def harden_openmetadata_standup_admin(headers: dict[str, str]) -> bool:
@@ -350,27 +297,10 @@ def harden_openmetadata_standup_admin(headers: dict[str, str]) -> bool:
         ``True`` if the legacy basic-auth admin account was deleted; ``False`` in
         demo/dev/basic-auth environments or when already removed.
     """
-    env_mode = os.getenv("EDUOSS_ENV", "dev").strip().lower()
-    sec_profile = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if env_mode == "production" else "demo").strip().lower()
-    auth_provider = os.getenv("OM_AUTH_PROVIDER", "basic").strip().lower()
-    # Skip removal in dev/demo or when basic auth remains enabled.
-    if (env_mode != "production" and sec_profile != "standup") or auth_provider == "basic":
-        return False
-    # Look up legacy `admin` user UUID; exit cleanly if already deleted (404).
-    resp = requests.get(f"{OM_BASE}/users/name/admin", headers=headers, timeout=15)
-    if resp.status_code != 200:
-        return False
-    # Read UUID from user entity JSON before issuing hardDelete.
-    uid = resp.json().get("id")
-    if not uid:
-        return False
-    # Hard-delete the default seeded `admin` user once OIDC bot/admin users are active.
-    del_resp = requests.delete(f"{OM_BASE}/users/{uid}", params={"hardDelete": "true"}, headers=headers, timeout=15)
-    del_resp.raise_for_status()
-    return True
+    return _client_harden_admin(headers, OM_BASE)
 
 
-def om_put(headers: dict[str, str], path: str, payload: dict[str, object]) -> dict[str, object]:
+def om_put(headers: dict[str, str], path: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Issue an idempotent OpenMetadata ``PUT`` upsert via pooled ``_OM_SESSION``.
 
     Args:
@@ -384,18 +314,10 @@ def om_put(headers: dict[str, str], path: str, payload: dict[str, object]) -> di
     Raises:
         requests.HTTPError: With truncated response text when OpenMetadata rejects the PUT.
     """
-    # Reuse pooled HTTPAdapter keepalive connections across hundreds of OpenMetadata PUTs.
-    resp = _OM_SESSION.put(f"{OM_BASE}{path}", headers=headers, json=payload, timeout=20)
-    if not resp.ok:
-        # Include truncated server JSON message so schema/tag validation errors are readable.
-        raise requests.HTTPError(
-            f"{resp.status_code} Error for PUT {OM_BASE}{path}: {resp.text[:500]}",
-            response=resp,
-        )
-    return resp.json() if resp.text.strip() else {}
+    return _client_om_put(headers, path, payload, OM_BASE)
 
 
-def _put_test_case_result(headers: dict[str, str], tc_fqn: str, payload: dict[str, object]) -> None:
+def _put_test_case_result(headers: dict[str, str], tc_fqn: str, payload: dict[str, Any]) -> None:
     """Publish a Data Quality test result, ignoring benign 409 duplicate-timestamp conflicts.
 
     Args:
@@ -406,23 +328,7 @@ def _put_test_case_result(headers: dict[str, str], tc_fqn: str, payload: dict[st
     Raises:
         requests.HTTPError: On non-409 API errors.
     """
-    # Upsert test execution status (`Success`/`Failed`) onto the TestCase's time series.
-    resp = _OM_SESSION.put(
-        f"{OM_BASE}/dataQuality/testCases/{tc_fqn}/testCaseResult",
-        headers=headers,
-        json=payload,
-        # Keep 15s request timeout so Data Quality sync never stalls on hung sockets.
-        timeout=15,
-    )
-    # OpenMetadata returns 409 when re-posting a result at the exact same millisecond.
-    if resp.status_code == 409:
-        return
-    # Surface any non-409 API errors with truncated server body for fast debugging.
-    if not resp.ok:
-        raise requests.HTTPError(
-            f"{resp.status_code} Error for PUT testCaseResult ({tc_fqn}): {resp.text[:500]}",
-            response=resp,
-        )
+    _client_put_test_case_result(headers, tc_fqn, payload, OM_BASE)
 
 
 def load_ferpa_tags(headers: dict[str, str]) -> None:
@@ -447,7 +353,8 @@ def load_ferpa_tags(headers: dict[str, str]) -> None:
     )
     # Upsert all 4 statutory FERPA tier tags (`T1_Non_FERPA` .. `T4_FERPA_Record`).
     for tier in ferpa["taxonomy"]["tiers"]:
-        # Register each tier tag under the `FERPA` classification namespace.
+        # OpenMetadata 1.5.10 TestCaseRepository rejects column-level testCaseResult when both table and column
+        # carry tags from a server-side mutuallyExclusive classification; single-tag exclusivity is enforced in Python.
         om_put(
             headers,
             "/tags",
@@ -459,7 +366,7 @@ def load_ferpa_tags(headers: dict[str, str]) -> None:
                 "description": tier["description"],
             },
         )
-    # Upsert the orthogonal 4-level operational `Sensitivity` classification (`L1_Public` .. `L4_Restricted`).
+    # Register each tier tag under the `FERPA` classification namespace.
     om_put(
         headers,
         "/classifications",
@@ -487,7 +394,7 @@ def load_ferpa_tags(headers: dict[str, str]) -> None:
                 timeout=15,
             ).raise_for_status()
     for lvl in ferpa["taxonomy"]["sensitivity_levels"]:
-        # Register each operational sensitivity level tag under `Sensitivity.*`.
+        # Upsert the orthogonal 4-level operational `Sensitivity` classification (`L1_Public` .. `L4_Restricted`).
         om_put(
             headers,
             "/tags",
@@ -594,6 +501,7 @@ def load_domains_and_data_products(
                 # Assign domain identifier, UI display name, and governance charter text.
                 "name": name,
                 "displayName": disp,
+                # Include functional scope description and Steward Team reference.
                 "description": desc,
                 # `Aggregate` domain type groups cross-service source and Gold assets.
                 "domainType": "Aggregate",
@@ -625,7 +533,6 @@ def load_domains_and_data_products(
                 "name": name,
                 "displayName": disp,
                 "domain": domain_fqns[dom],
-                # Include functional scope description and Steward Team reference.
                 "description": desc,
                 "owners": [owners[owner_key]],
             },
@@ -997,6 +904,7 @@ def load_postgres_and_dbt(
             # Map Postgres types to OpenMetadata enums (`dataLength=64` required for VARCHAR).
             cols = [
                 {
+                    # Default manifest-only columns to VARCHAR(64) when DuckDB catalog is absent.
                     "name": cname,
                     "dataType": map_pg_type(dtype),
                     # Attach `dataLength=64` only when mapped OpenMetadata type is `VARCHAR`.
@@ -1010,6 +918,7 @@ def load_postgres_and_dbt(
             # Look up curated domain/steward/sensitivity overrides, falling back to `Student_Records`.
             pg_meta = PG_TABLE_METADATA.get(
                 tname,
+                # Calendar milestone spine query driving Dagster census/midterm/EOT snapshot runs.
                 (
                     "Student_Records",
                     "University_Registrar",
@@ -1022,6 +931,7 @@ def load_postgres_and_dbt(
             # Enrich every column with catalog descriptions, tags, glossary terms, and NOT_NULL.
             cols = [
                 enrich_column(
+                    # Pass base column metadata and central column catalog.
                     c,
                     col_catalog,
                     # Only `sis_person_identity` exposes FERPA T3 directory attributes.
@@ -1037,7 +947,6 @@ def load_postgres_and_dbt(
             # Resolve AACRAO/FERPA retention duration and human-readable RLS policy summary.
             ret_iso, ret_label = resolve_retention_period(tname)
             rls_desc = (
-                # Restricted/Confidential Postgres tables enforce role-based RLS policies.
                 "PostgreSQL Row-Level Security (role_dean_engineering / role_finaid_analyst)"
                 if pg_meta[3] in {"L3_Confidential", "L4_Restricted"}
                 else "Reference/Public Schedule (No PII)"
@@ -1051,6 +960,7 @@ def load_postgres_and_dbt(
                     "name": tname,
                     "tableType": "View" if ttype == "VIEW" else "Regular",
                     "databaseSchema": "eduoss_sis_oltp.sis_oltp.public",
+                    # Attach enriched columns, classification/glossary tags, and steward owner.
                     "columns": cols,
                     # Bind table to its owning institutional Domain and Steward team.
                     "domain": pg_meta[0],
@@ -1245,6 +1155,7 @@ def load_postgres_and_dbt(
     # Map short dbt model name (`mart_*`, `sem_*`) -> OpenMetadata UUID for dashboards/ML.
     model_ids_by_name: dict[str, str] = {}
 
+    # Push table-level and column-level lineage edges across Postgres -> Bronze -> Silver -> Gold -> Semantic.
     for uid, node in manifest["nodes"].items():
         # Skip dbt tests/seeds/analyses; only models and SCD2 snapshots become tables.
         if node.get("resource_type") not in {"model", "snapshot"}:
@@ -1254,7 +1165,7 @@ def load_postgres_and_dbt(
         if schema_name not in schemas_created:
             schema_owner = "University_Registrar" if schema_name in ("main_quarantine", "main_snapshots") else "IR_Director"
             schema_domain = "Student_Records" if schema_name in ("main_quarantine", "main_snapshots") else "Institutional_Reporting"
-            # Register schema entity under `university_lakehouse` before loading its models.
+            # Register Bronze raw_external tables so CRM/LMS/NSC feeds appear in lineage with owners & tags
             om_put(
                 headers,
                 "/databaseSchemas",
@@ -1323,7 +1234,6 @@ def load_postgres_and_dbt(
             # Fall back to manifest-declared columns when `dbt docs generate` hasn't run yet.
             cols = [
                 {
-                    # Default manifest-only columns to VARCHAR(64) when DuckDB catalog is absent.
                     "name": cname,
                     "dataType": "VARCHAR",
                     "dataLength": 64,
@@ -1345,7 +1255,6 @@ def load_postgres_and_dbt(
         model_not_null = not_null_by_model.get(uid, set())
         cols = [
             enrich_column(
-                # Pass base column metadata and central column catalog.
                 c,
                 col_catalog,
                 # Mark `stg_sis__students` as directory-eligible for FERPA T3 column tagging.
@@ -1390,7 +1299,6 @@ def load_postgres_and_dbt(
             "name": node["name"],
             "tableType": "View" if node.get("config", {}).get("materialized") == "view" else "Regular",
             "databaseSchema": f"eduoss_university_analytics.university_lakehouse.{schema_name}",
-            # Attach enriched columns, classification/glossary tags, and steward owner.
             "columns": cols,
             "tags": tags,
             "owners": [owners[owner_key]],
@@ -1453,7 +1361,6 @@ def load_postgres_and_dbt(
     # Track total table-level and column-level lineage edges pushed to OpenMetadata.
     edge_count = 0
     col_edge_count = 0
-    # Push table-level and column-level lineage edges across Postgres -> Bronze -> Silver -> Gold -> Semantic.
     for uid, node in manifest["nodes"].items():
         # Skip uncataloged dbt nodes (tests/macros/sources).
         if uid not in node_ids:
@@ -1501,6 +1408,7 @@ def load_postgres_and_dbt(
 
     # Curated governed SQL examples surfaced in OpenMetadata's `Queries` tab on each mart.
     governed_queries = [
+        # FERPA-suppressed Fall-to-Fall FTFT retention query.
         (
             "official_census_headcount_by_campus",
             # Query 1: Census-frozen headcount & SCH by campus.
@@ -1515,7 +1423,7 @@ def load_postgres_and_dbt(
             ["sem_enrollment_kpis", "mart_census_control_totals"],
             "University_Registrar",
         ),
-        # Calendar milestone spine query driving Dagster census/midterm/EOT snapshot runs.
+        # Gateway & developmental course DFW bottleneck query owned by Provost.
         (
             "census_milestone_calendar_lookup",
             # Query 2: Career census/midterm/EOT calendar spine lookup.
@@ -1528,7 +1436,7 @@ def load_postgres_and_dbt(
             ["dim_academic_calendar"],
             "University_Registrar",
         ),
-        # FERPA-suppressed Fall-to-Fall FTFT retention query.
+        # Net Tuition Revenue query separating UNRESTRICTED_OP discounts from endowed aid.
         (
             "ftft_retention_with_ferpa_suppression",
             # Query 3: Disaggregated FTFT retention with FERPA n < 10 suppression.
@@ -1544,7 +1452,7 @@ def load_postgres_and_dbt(
             ["mart_ipeds_retention"],
             "IR_Director",
         ),
-        # Gateway & developmental course DFW bottleneck query owned by Provost.
+        # CDS Section C admissions funnel and yield trend query.
         (
             "gateway_dfw_bottlenecks",
             # Query 4: Provost gateway & developmental course DFW bottleneck scan.
@@ -1560,7 +1468,7 @@ def load_postgres_and_dbt(
             ["mart_course_bottlenecks"],
             "Provost_Academic_Affairs",
         ),
-        # Net Tuition Revenue query separating UNRESTRICTED_OP discounts from endowed aid.
+        # IPEDS EF/GR 150% graduation rate query linked to DCS key-value upload mart.
         (
             "net_tuition_revenue_by_fund_type",
             # Query 5: Net Tuition Revenue separating unfunded discounts vs endowed aid.
@@ -1576,7 +1484,6 @@ def load_postgres_and_dbt(
             ["mart_net_tuition_aid"],
             "CFO_Budget",
         ),
-        # CDS Section C admissions funnel and yield trend query.
         (
             "cds_section_c_admissions_yield",
             # Query 6: Common Data Set Section C admissions funnel and yield trend.
@@ -1590,7 +1497,6 @@ def load_postgres_and_dbt(
             ["mart_cds_enrollment_admissions"],
             "IR_Director",
         ),
-        # IPEDS EF/GR 150% graduation rate query linked to DCS key-value upload mart.
         (
             "ipeds_ef_gr_reporting_summary",
             # Query 7: IPEDS Fall Enrollment & 150% 6-year graduation rate summary.
@@ -1608,7 +1514,7 @@ def load_postgres_and_dbt(
     # Upsert each curated SQL query into OpenMetadata and link it to its target tables (`queryUsedIn`).
     for q_name, q_disp, q_desc, q_sql, tbls, q_owner in governed_queries:
         used_in = [{"id": model_ids_by_name[t], "type": "table"} for t in tbls if t in model_ids_by_name]
-        # PUT `/queries` under `eduoss_university_analytics` so SQL examples appear on mart tabs.
+        # Register schema entity under `university_lakehouse` before loading its models.
         om_put(
             headers,
             "/queries",
@@ -1675,6 +1581,7 @@ def load_superset_dashboards(
                         # Placeholder DB auth credentials required by OpenMetadata connection model.
                         "username": "admin",
                         "password": "admin",
+                        # Use Superset DB auth provider for programmatic JWT login.
                         "provider": "db",
                     },
                 }
@@ -1721,7 +1628,6 @@ def load_superset_dashboards(
                 # Supply Superset admin credentials and DB provider flag.
                 "username": os.getenv("SUPERSET_USER", "admin"),
                 "password": get_secret("SUPERSET_PASSWORD", "admin"),
-                # Use Superset DB auth provider for programmatic JWT login.
                 "provider": "db",
                 "refresh": True,
             },
@@ -1761,6 +1667,7 @@ def load_superset_dashboards(
                 # Link chart service, Steward owner, domain, and live Superset Explore URL.
                 "service": "eduoss_superset",
                 "owners": [owners[c_owner]],
+                # Assign Institutional_Reporting domain and Superset public dashboard URL.
                 "domain": "Institutional_Reporting",
                 "sourceUrl": sup_chart_urls.get(c_disp, SUPERSET_DASHBOARD_PUBLIC_URL),
             },
@@ -1781,7 +1688,6 @@ def load_superset_dashboards(
             "service": "eduoss_superset",
             "charts": chart_fqns,
             "owners": [owners["IR_Director"]],
-            # Assign Institutional_Reporting domain and Superset public dashboard URL.
             "domain": "Institutional_Reporting",
             "sourceUrl": SUPERSET_DASHBOARD_PUBLIC_URL,
         },
@@ -1829,72 +1735,6 @@ def load_superset_dashboards(
     )
 
 
-def map_dbt_test_to_openmetadata(
-    uid: str,
-    node: dict[str, object],
-    table_fqn: str,
-    available_defs: set[str],
-) -> tuple[str, str, list[dict[str, str]]]:
-    """Map a dbt schema/singular test node to an OpenMetadata 1.5.10 testDefinition & entityLink.
-
-    Args:
-        uid: Unique dbt test node ID from ``manifest.json``.
-        node: dbt test node dictionary from ``manifest.json``.
-        table_fqn: Target OpenMetadata table FQN.
-        available_defs: Set of ``testDefinition`` names registered on the server.
-
-    Returns:
-        Tuple ``(test_definition_name, entity_link, parameter_values)``.
-    """
-    raw_meta = node.get("test_metadata")
-    meta = raw_meta if isinstance(raw_meta, dict) else {}
-    # Extract generic dbt test name, column target, and keyword parameters.
-    t_name = str(meta.get("name") or "")
-    col_name = str(node.get("column_name") or "").strip()
-    kwargs = meta.get("kwargs") if isinstance(meta.get("kwargs"), dict) else {}
-
-    # Map native column-level dbt schema tests (`not_null`, `unique`, `accepted_values`).
-    if t_name == "not_null" and col_name and "columnValuesToBeNotNull" in available_defs:
-        # Return OpenMetadata built-in NOT_NULL column test definition and entityLink.
-        return (
-            # Match OpenMetadata built-in NOT_NULL test definition on target column.
-            "columnValuesToBeNotNull",
-            f"<#E::table::{table_fqn}::columns::{col_name}>",
-            [],
-        )
-    if t_name == "unique" and col_name and "columnValuesToBeUnique" in available_defs:
-        # Return OpenMetadata built-in uniqueness column test definition and entityLink.
-        return (
-            # Match OpenMetadata built-in uniqueness test definition on target column.
-            "columnValuesToBeUnique",
-            f"<#E::table::{table_fqn}::columns::{col_name}>",
-            [],
-        )
-    # Encode `accepted_values` list as JSON `allowedValues` parameter for OpenMetadata.
-    if t_name == "accepted_values" and col_name and "columnValuesToBeInSet" in available_defs:
-        raw_vals = kwargs.get("values")
-        vals = [str(v) for v in raw_vals] if isinstance(raw_vals, list) else []
-        # Bind `allowedValues` parameter as JSON-encoded string array.
-        return (
-            "columnValuesToBeInSet",
-            f"<#E::table::{table_fqn}::columns::{col_name}>",
-            [{"name": "allowedValues", "value": json.dumps(vals)}],
-        )
-
-    # Fallback for singular/custom dbt tests: register SQL under `tableCustomSQLQuery`.
-    sql_expr = str(node.get("compiled_code") or node.get("raw_code") or "").strip()
-    if not sql_expr:
-        # Synthesize harmless dummy query when dbt compiled SQL is absent.
-        tbl_only = table_fqn.split(".")[-1]
-        sql_expr = f"SELECT COUNT(*) FROM {tbl_only} WHERE 1 = 0"
-    # Truncate SQL expression to 4000 characters to fit OpenMetadata parameter storage limits.
-    return (
-        "tableCustomSQLQuery",
-        f"<#E::table::{table_fqn}>",
-        [{"name": "sqlExpression", "value": sql_expr[:4000]}],
-    )
-
-
 def load_dbt_test_results(headers: dict[str, str]) -> None:
     """Push dbt test pass/fail results & Data Audit checks into OpenMetadata Data Quality.
 
@@ -1904,152 +1744,7 @@ def load_dbt_test_results(headers: dict[str, str]) -> None:
     Returns:
         None. Publishes test cases and latest execution outcomes directly via API.
     """
-    run_results_path = REPO_ROOT / "02-elt-and-orchestration" / "university_analytics" / "target" / "run_results.json"
-    manifest_path = REPO_ROOT / "02-elt-and-orchestration" / "university_analytics" / "target" / "manifest.json"
-    # Skip silently in unit/dry runs where dbt `target/` artifacts haven't been built.
-    if not run_results_path.exists() or not manifest_path.exists():
-        print("Skipping dbt test results sync: target/run_results.json or manifest.json not found.")
-        return
-
-    # Parse dbt execution results and compiled graph manifest from disk.
-    run_results = json.loads(run_results_path.read_text(encoding="utf-8"))
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-
-    # Fetch server-installed OpenMetadata `testDefinition` names & FQNs once.
-    test_defs_resp = requests.get(f"{OM_BASE}/dataQuality/testDefinitions?limit=100", headers=headers, timeout=15)
-    test_defs_resp.raise_for_status()
-    # Index registered OpenMetadata testDefinition `name -> fullyQualifiedName`.
-    def_fqns: dict[str, str] = {}
-    for td in test_defs_resp.json().get("data", []):
-        if td.get("name") and td.get("fullyQualifiedName"):
-            def_fqns[str(td["name"])] = str(td["fullyQualifiedName"])
-    # Retain fast membership set for test-definition availability checks.
-    available_defs = set(def_fqns)
-
-    # Track per-table TestSuite FQNs, total synced test count, and shared UTC ms timestamp.
-    ensured_suites: dict[str, str] = {}
-    synced = 0
-    now_ms = int(time.time() * 1000)
-
-    def _ensure_suite(table_fqn: str) -> str:
-        """Idempotently create or fetch an executable OpenMetadata TestSuite for ``table_fqn``.
-
-        Args:
-            table_fqn: Target OpenMetadata table FQN.
-
-        Returns:
-            Fully-qualified executable TestSuite name.
-        """
-        if table_fqn not in ensured_suites:
-            # OpenMetadata requires one executable TestSuite per table before creating TestCases.
-            ts_resp = om_put(
-                headers,
-                "/dataQuality/testSuites/executable",
-                {
-                    # Name suite `<table_fqn>.testSuite` and bind executableEntityReference.
-                    "name": f"{table_fqn}.testSuite",
-                    "executableEntityReference": table_fqn,
-                },
-            )
-            # Cache resolved TestSuite FQN to avoid duplicate PUT calls on the same table.
-            ensured_suites[table_fqn] = str(ts_resp["fullyQualifiedName"])
-        return ensured_suites[table_fqn]
-
-    # Iterate over executed dbt test results and publish TestCase + TestCaseResult pairs.
-    for res in run_results.get("results", []):
-        uid = str(res.get("unique_id", ""))
-        if not uid.startswith("test."):
-            continue
-        # Look up compiled dbt test node metadata and upstream model dependency.
-        node = manifest.get("nodes", {}).get(uid, {})
-        # Resolve the parent dbt model node tested by this `test.*` entry.
-        depends = node.get("depends_on", {}).get("nodes", [])
-        target_node_uid = next((d for d in depends if d.startswith("model.")), None)
-        if not target_node_uid:
-            continue
-        # Extract target model schema & alias/name matching its OpenMetadata table FQN.
-        target_node = manifest.get("nodes", {}).get(target_node_uid, {})
-        # Derive target schema and table/alias name matching OpenMetadata table FQN.
-        schema = target_node.get("schema", "main")
-        tbl_name = target_node.get("alias") or target_node.get("name")
-        if not tbl_name:
-            continue
-        # Build canonical OpenMetadata table FQN and ensure its executable TestSuite exists.
-        table_fqn = f"eduoss_university_analytics.university_lakehouse.{schema}.{tbl_name}"
-        suite_fqn = _ensure_suite(table_fqn)
-        # Truncate TestCase name to 120 chars to stay within OpenMetadata name limits.
-        test_name = str(node.get("name", uid.split(".")[-1]))[:120]
-
-        # Map dbt test type to OpenMetadata testDefinition, entityLink, and parameterValues.
-        def_name, entity_link, param_values = map_dbt_test_to_openmetadata(uid, node, table_fqn, available_defs)
-        tc_payload = {
-            # Bind truncated TestCase name, display label, and unique dbt node ID note.
-            "name": test_name,
-            "displayName": test_name,
-            "description": f"dbt test ({uid})",
-            # Link TestCase to either `<#E::table::fqn>` or `<#E::table::fqn::columns::col>`.
-            "entityLink": entity_link,
-            "testSuite": suite_fqn,
-            "testDefinition": def_fqns.get(def_name, def_name),
-            "parameterValues": param_values,
-        }
-        # Upsert TestCase definition and record latest execution status (`Success` vs `Failed`).
-        tc_resp = om_put(headers, "/dataQuality/testCases", tc_payload)
-        tc_fqn = str(tc_resp["fullyQualifiedName"])
-        # Map dbt `pass` -> OpenMetadata `Success`; warn/fail -> `Failed`.
-        status_str = "Success" if res.get("status") == "pass" else "Failed"
-        _put_test_case_result(
-            headers,
-            tc_fqn,
-            {
-                # Record timestamp, pass/fail status, and dbt execution timing summary.
-                "timestamp": now_ms,
-                "testCaseStatus": status_str,
-                "result": f"dbt status={res.get('status')}, execution_time={res.get('execution_time', 0):.3f}s",
-            },
-        )
-        synced += 1
-
-    # Explicit Institutional Data Audit Suite: row-count bounds & MAD drift status
-    if "tableRowCountToBeBetween" in available_defs:
-        # Audit non-empty population of key Gold/Semantic tables.
-        for sch, tbl, min_rows in (
-            ("main_semantic", "sem_enrollment_kpis", 1),
-            # Verify census control totals and column governance dimensions have rows.
-            ("main_gold", "mart_census_control_totals", 1),
-            ("main_gold", "dim_column_governance", 100),
-        ):
-            # Ensure executable TestSuite exists and upsert row-count audit TestCase.
-            t_fqn = f"eduoss_university_analytics.university_lakehouse.{sch}.{tbl}"
-            s_fqn = _ensure_suite(t_fqn)
-            audit_name = f"audit_min_rows_{tbl}"
-            # PUT institutional row-count audit TestCase under the table's TestSuite.
-            tc_resp = om_put(
-                headers,
-                "/dataQuality/testCases",
-                {
-                    # Bind institutional audit TestCase slug and threshold description.
-                    "name": audit_name,
-                    "displayName": f"Audit: {tbl} populated (>= {min_rows} rows)",
-                    "description": "Institutional Data Audit verifying non-empty certified Gold/Semantic output.",
-                    # Bind table-level entity link and minimum row-count threshold.
-                    "entityLink": f"<#E::table::{t_fqn}>",
-                    "testSuite": s_fqn,
-                    # Bind `tableRowCountToBeBetween` testDefinition and `minValue` parameter.
-                    "testDefinition": def_fqns["tableRowCountToBeBetween"],
-                    "parameterValues": [{"name": "minValue", "value": str(min_rows)}],
-                },
-            )
-            # Record passing audit execution timestamp on the newly ensured TestCase.
-            _put_test_case_result(
-                headers,
-                # Pass TestCase FQN and current UTC timestamp for audit history.
-                str(tc_resp["fullyQualifiedName"]),
-                {"timestamp": now_ms, "testCaseStatus": "Success", "result": f"Verified row count >= {min_rows}"},
-            )
-            synced += 1
-
-    print(f"Synced {synced} dbt & Data Audit test results across {len(ensured_suites)} tables into OpenMetadata Data Quality.")
+    _impl_load_dbt_test_results(headers, put_fn=om_put, result_fn=_put_test_case_result)
 
 
 def load_storage_containers(
@@ -2064,110 +1759,7 @@ def load_storage_containers(
         owners: Steward team reference mapping.
         model_ids_by_name: Mapping of dbt Gold mart names to OpenMetadata table UUIDs.
     """
-    # Upsert S3-compatible MinIO storage service entity.
-    om_put(
-        headers,
-        "/services/storageServices",
-        {
-            # Bind `eduoss_minio` storage service slug and S3 connector type.
-            "name": "eduoss_minio",
-            "displayName": "edu-oss MinIO Object Store",
-            "serviceType": "S3",
-            # Assign IR Director ownership and Institutional_Reporting domain.
-            "description": "S3-compatible object storage hosting Bronze, Silver, versioned Gold Parquet, and ML buckets.",
-            "owners": [owners["IR_Director"]],
-            "domain": "Institutional_Reporting",
-        },
-    )
-    # Define all 5 Medallion + ML MinIO buckets with explicit Sensitivity/FERPA tags.
-    bucket_specs = [
-        # Bronze and Silver landing buckets hold student-level FERPA records (L4/L3).
-        ("lakehouse-bronze", "Bronze Landing Parquet Bucket", "L4_Restricted", "T4_FERPA_Record", "IR_Director"),
-        ("lakehouse-silver", "Silver Conformed Parquet Bucket", "L3_Confidential", "T4_FERPA_Record", "IR_Director"),
-        # Include versioned Gold mart bucket, L2 ML feature bucket, and model artifact bucket.
-        ("lakehouse-gold", "Versioned Gold Zstd Parquet Bucket", "L2_Internal", "T2_Deidentified_Suppressed", "IR_Director"),
-        ("lakehouse-ml-features", "De-identified L2 ML Feature Store Bucket", "L2_Internal", "T2_Deidentified_Suppressed", "IR_Director"),
-        ("lakehouse-ml-models", "XGBoost Model Artifacts & Cards Bucket", "L2_Internal", "T1_Non_FERPA", "IR_Director"),
-    ]
-    # Collect root bucket UUIDs so Gold Parquet child objects can set `parent`.
-    bucket_ids: dict[str, str] = {}
-    for b_name, b_disp, sens, ferpa, owner_key in bucket_specs:
-        # Register each root S3 bucket container under `eduoss_minio`.
-        res = om_put(
-            headers,
-            "/containers",
-            {
-                # Bind S3 bucket name, URI prefix, and `eduoss_minio` storage service.
-                "name": b_name,
-                "displayName": b_disp,
-                "service": "eduoss_minio",
-                "prefix": f"s3://{b_name}/",
-                # Declare Parquet format plus Sensitivity and FERPA classification tags.
-                "fileFormats": ["parquet"],
-                "owners": [owners[owner_key]],
-                "domain": "Institutional_Reporting",
-                # Attach Sensitivity (L2-L4) and FERPA (T1-T4) perimeter tags.
-                "tags": [
-                    # Tag S3 bucket with operational Sensitivity and FERPA tier.
-                    {"tagFQN": f"Sensitivity.{sens}", "source": "Classification"},
-                    {"tagFQN": f"FERPA.{ferpa}", "source": "Classification"},
-                ],
-                # Document bucket S3 URI and assigned Sensitivity/FERPA perimeter.
-                "description": f"MinIO bucket s3://{b_name}/ ({sens} / {ferpa}).",
-            },
-        )
-        # Track root bucket UUIDs so child Parquet objects can set `parent`.
-        bucket_ids[b_name] = str(res["id"])
-
-    gold_id = bucket_ids["lakehouse-gold"]
-    # Register child Parquet object containers under `lakehouse-gold` and wire table->container lineage.
-    for mart in (
-        # Register calendar, census control totals, retention, DFW, and NTR Parquet exports.
-        "dim_academic_calendar",
-        "mart_census_control_totals",
-        "mart_ipeds_retention",
-        # Also catalog DFW bottlenecks and NTR Parquet object paths.
-        "mart_course_bottlenecks",
-        "mart_net_tuition_aid",
-    ):
-        # Upsert child container representing `s3://lakehouse-gold/marts/<mart>.parquet`.
-        child = om_put(
-            headers,
-            "/containers",
-            {
-                # Bind child Parquet key under parent `lakehouse-gold` bucket UUID.
-                "name": f"marts_{mart}_parquet",
-                "displayName": f"marts/{mart}.parquet",
-                "service": "eduoss_minio",
-                "parent": {"id": gold_id, "type": "container"},
-                # Bind S3 object URI, Parquet format, and L2 sensitivity tag.
-                "prefix": f"s3://lakehouse-gold/marts/{mart}.parquet",
-                "fullPath": f"s3://lakehouse-gold/marts/{mart}.parquet",
-                "fileFormats": ["parquet"],
-                # Assign IR Director steward and L2_Internal classification tag.
-                "owners": [owners["IR_Director"]],
-                "domain": "Institutional_Reporting",
-                # Tag child Gold Parquet object as L2_Internal and attach lineage description.
-                "tags": [{"tagFQN": "Sensitivity.L2_Internal", "source": "Classification"}],
-                "description": f"Zstd Parquet export of main_gold.{mart} written by Dagster gold_marts_to_minio_parquet.",
-            },
-        )
-        src_id = model_ids_by_name.get(mart)
-        # Connect Gold dbt table -> MinIO Parquet container lineage edge.
-        if src_id:
-            # Build `table -> container` lineage payload linking dbt Gold table to S3 Parquet file.
-            om_put(
-                headers,
-                "/lineage",
-                {
-                    # Wrap `fromEntity` -> `toEntity` lineage reference.
-                    "edge": {
-                        # Source is dbt Gold table; target is MinIO Parquet child container.
-                        "fromEntity": {"id": src_id, "type": "table"},
-                        "toEntity": {"id": str(child["id"]), "type": "container"},
-                    }
-                },
-            )
+    _impl_load_storage_containers(headers, owners, model_ids_by_name, put_fn=om_put)
 
 
 def load_dagster_pipelines(
@@ -2198,6 +1790,7 @@ def load_dagster_pipelines(
     )
     # Define the 3 scheduled Dagster jobs (daily overnight ELT, monthly NSC, quarterly audit).
     pipelines = [
+        # Monthly NSC StudentTracker 3.0 cohort exchange & State SLDS export job.
         (
             # Job 1: Overnight Medallion ELT, ML scoring, MinIO export, BI snapshot, and governance sync.
             "eduoss_daily_elt_job",
@@ -2215,7 +1808,7 @@ def load_dagster_pipelines(
                 ("openmetadata_governance_sync", "Sync dbt lineage, MLflow mlModels, DQ test results, and dim_column_governance"),
             ],
         ),
-        # Monthly NSC StudentTracker 3.0 cohort exchange & State SLDS export job.
+        # Quarterly FERPA, RLS, and EduAI SHA-256 audit compliance report job.
         (
             "monthly_nsc_cohort_schedule",
             "Monthly NSC StudentTracker 3.0 Cohort Exchange",
@@ -2226,7 +1819,6 @@ def load_dagster_pipelines(
                 ("phase6_statutory_and_sem_exports", "Generate NSC ST3 request/audit & State SLDS exports"),
             ],
         ),
-        # Quarterly FERPA, RLS, and EduAI SHA-256 audit compliance report job.
         (
             "eduoss_quarterly_compliance_job",
             "Quarterly FERPA, RLS & EduAI Audit Report Job",
@@ -2270,80 +1862,7 @@ def load_governance_kpis_and_alerts(
         headers: Authenticated OpenMetadata API headers.
         owners: Steward team reference mapping.
     """
-    start_ms = int(time.time() * 1000)
-    end_ms = start_ms + (365 * 86400 * 1000)
-    # Define 100% metadata description and steward ownership coverage KPIs over 365 days.
-    kpis = [
-        (
-            "eduoss_description_coverage_100pct",
-            # KPI 1: 100% description coverage across all governed tables and columns.
-            "100% Data Asset Description Coverage",
-            "percentage_of_data_asset_with_description_kpi",
-            "Institutional target requiring descriptions across all governed tables and columns.",
-        ),
-        (
-            "eduoss_ownership_coverage_100pct",
-            # KPI 2: 100% canonical Domain Steward ownership coverage.
-            "100% Domain Steward Ownership Coverage",
-            "percentage_of_data_asset_with_owner_kpi",
-            "Institutional target requiring canonical Domain Steward ownership on all assets.",
-        ),
-    ]
-    for k_name, k_disp, chart_fqn, k_desc in kpis:
-        # PUT `/kpi` targeting 100.0% across OpenMetadata's built-in Data Insights charts.
-        om_put(
-            headers,
-            "/kpi",
-            {
-                # Bind KPI slug, UI display title, and Steward team owner.
-                "name": k_name,
-                "displayName": k_disp,
-                "description": k_desc,
-                "owners": [owners["IR_Director"]],
-                # Reference OpenMetadata's built-in DataInsights chart FQN and 100% target.
-                "dataInsightChart": chart_fqn,
-                "startDate": start_ms,
-                "endDate": end_ms,
-                # Target 100% metadata coverage within `Institutional_Reporting`.
-                "targetValue": 100.0,
-                "metricType": "PERCENTAGE",
-                "domain": "Institutional_Reporting",
-            },
-        )
-
-    # Read optional webhook URL to enable real-time Data Quality failure alerts.
-    webhook_url = os.getenv("ALERT_WEBHOOK_URL", "").strip()
-    if webhook_url:
-        # Register real-time webhook alert subscription on `testCase` failures when configured.
-        try:
-            om_put(
-                headers,
-                "/events/subscriptions",
-                {
-                    # Bind DQ alert subscription slug and notification description.
-                    "name": "eduoss_dq_failure_alert",
-                    "displayName": "EduOSS Data Quality Failure Alert",
-                    "description": "Triggers alert notifications when an OpenMetadata/dbt test case fails.",
-                    # Trigger real-time notification on `entityUpdated` events for TestCases.
-                    "alertType": "Notification",
-                    "trigger": {"triggerType": "RealTime", "eventTypes": ["entityUpdated"]},
-                    "resources": ["testCase"],
-                    # Route failure alert events to external webhook endpoint.
-                    "destinations": [
-                        {
-                            # Configure OpenMetadata external Webhook destination URL.
-                            "category": "External",
-                            "type": "Webhook",
-                            # Point destination endpoint at configured `ALERT_WEBHOOK_URL`.
-                            "config": {"endpoint": webhook_url},
-                        }
-                    ],
-                    "enabled": True,
-                },
-            )
-        except requests.RequestException:
-            # Webhook subscription is optional; ignore transient failures.
-            pass
+    _impl_load_governance_kpis_and_alerts(headers, owners, put_fn=om_put)
 
 
 def load_api_services(
@@ -2375,6 +1894,7 @@ def load_api_services(
     }
     # Catalog all four higher-ed integration REST services (Canvas, Slate, NSC, PowerFAIDS).
     api_specs = [
+        # Slate CRM Query Web Service feeding `raw_external.crm_prospects_apps`.
         (
             "canvas_lms_api",
             # Canvas LMS v1 REST feed for course enrollments and submission activity.
@@ -2391,7 +1911,7 @@ def load_api_services(
                 ("list_enrollments", "GET /courses/:course_id/enrollments", "GET", "/courses/enrollments"),
             ],
         ),
-        # Slate CRM Query Web Service feeding `raw_external.crm_prospects_apps`.
+        # NSC StudentTracker 3.0 API feeding `raw_external.nsc_student_tracker`.
         (
             "slate_crm_api",
             # Technolutions Slate CRM query API for admissions funnel data.
@@ -2407,7 +1927,7 @@ def load_api_services(
                 ("run_applicants_query", "GET /run", "GET", "/run"),
             ],
         ),
-        # NSC StudentTracker 3.0 API feeding `raw_external.nsc_student_tracker`.
+        # College Board PowerFAIDS / COD integration feeding Title IV awards.
         (
             "nsc_studenttracker_api",
             # National Student Clearinghouse StudentTracker 3.0 API.
@@ -2423,7 +1943,6 @@ def load_api_services(
                 ("submit_cohort", "POST /cohorts/submit", "POST", "/cohorts/submit"),
             ],
         ),
-        # College Board PowerFAIDS / COD integration feeding Title IV awards.
         (
             "powerfaids_batch_api",
             # PowerFAIDS & COD/ISIR Title IV financial aid integration API.
@@ -2537,172 +2056,7 @@ def load_ml_models(
     Returns:
         OpenMetadata entity UUID string for ``gateway_dfw_risk_xgboost``.
     """
-    mlflow_public = os.getenv("MLFLOW_PUBLIC_URL", "https://localhost/mlflow").rstrip("/")
-    mlflow_internal = os.getenv("MLFLOW_TRACKING_URI", "http://mlflow:5000").rstrip("/")
-    # Register `eduoss_mlflow` MLmodelService pointing at internal MLflow tracking server.
-    om_put(
-        headers,
-        "/services/mlmodelServices",
-        {
-            # Bind `eduoss_mlflow` service slug and Mlflow serviceType.
-            "name": "eduoss_mlflow",
-            "displayName": "edu-oss MLflow Registry",
-            "description": "Experiment tracking & S3 model registry (--profile ml) backed by Postgres and MinIO lakehouse-ml-models.",
-            # Declare `Mlflow` service type and Institutional_Reporting ownership.
-            "serviceType": "Mlflow",
-            "owners": [owners["IR_Director"]],
-            # Bind `Mlflow` trackingUri and registryUri connection configuration.
-            "domain": "Institutional_Reporting",
-            "connection": {
-                # Connect OpenMetadata Mlflow service to internal tracking & registry URIs.
-                "config": {
-                    "type": "Mlflow",
-                    "trackingUri": mlflow_internal,
-                    "registryUri": mlflow_internal,
-                }
-            },
-        },
-    )
-
-    # Resolve upstream Gold mart UUIDs feeding features and downstream scored predictions table.
-    bottlenecks_id = model_ids_by_name.get("mart_course_bottlenecks")
-    retention_id = model_ids_by_name.get("mart_ipeds_retention")
-    # Also resolve the scored output table `mart_ml_gateway_dfw_risk` for mlModel->table lineage.
-    risk_mart_id = model_ids_by_name.get("mart_ml_gateway_dfw_risk")
-
-    # Declare strictly L2-isolated ML feature definitions linked back to upstream Gold tables.
-    features: list[dict[str, object]] = [
-        {
-            # Feature 1: primary-component census enrollment headcount (`mart_course_bottlenecks`).
-            "name": "enrollment_n",
-            "dataType": "numerical",
-            "description": "Primary-component census registration count (L2 aggregate).",
-            **(
-                {
-                    # Attach `featureSources` reference when `mart_course_bottlenecks` exists.
-                    "featureSources": [
-                        {
-                            # Link feature directly to `mart_course_bottlenecks` table UUID.
-                            "name": "enrollment_n",
-                            "dataType": "integer",
-                            "dataSource": {"id": bottlenecks_id, "type": "table"},
-                        }
-                    ]
-                }
-                # Omit `featureSources` when running before dbt Gold models exist.
-                if bottlenecks_id
-                else {}
-            ),
-        },
-        # Feature 2: instructional student credit hours by `class_campus_code`.
-        {
-            # Declare numerical `sch_by_class_campus` feature definition.
-            "name": "sch_by_class_campus",
-            "dataType": "numerical",
-            "description": "Instructional student credit hours attributed to class_campus_code.",
-            **(
-                {
-                    # Attach `featureSources` reference when `mart_course_bottlenecks` exists.
-                    "featureSources": [
-                        {
-                            # Link SCH feature source to `mart_course_bottlenecks`.
-                            "name": "sch_by_class_campus",
-                            "dataType": "number",
-                            "dataSource": {"id": bottlenecks_id, "type": "table"},
-                        }
-                    ]
-                }
-                # Omit `featureSources` when `mart_course_bottlenecks` wasn't cataloged.
-                if bottlenecks_id
-                else {}
-            ),
-        },
-        # Feature 3: de-identified college Pell-eligible share used for fairness auditing.
-        {
-            # Declare numerical `college_pell_share_pct` fairness-context feature.
-            "name": "college_pell_share_pct",
-            "dataType": "numerical",
-            "description": "De-identified college Pell-eligible cohort share (%) used for feature context and fairness audit.",
-            **(
-                {
-                    # Attach `featureSources` reference when `mart_ipeds_retention` exists.
-                    "featureSources": [
-                        {
-                            # Link Pell share feature context to `mart_ipeds_retention`.
-                            "name": "cohort_n_suppressed",
-                            "dataType": "integer",
-                            "dataSource": {"id": retention_id, "type": "table"},
-                        }
-                    ]
-                }
-                # Omit `featureSources` when `mart_ipeds_retention` wasn't cataloged.
-                if retention_id
-                else {}
-            ),
-        },
-    ]
-
-    # Upsert the `gateway_dfw_risk_xgboost` mlModel entity with hyperparameters & L2 tags.
-    ml_res = om_put(
-        headers,
-        "/mlmodels",
-        {
-            # Bind ML model slug, display name, and L2-isolated TreeSHAP summary.
-            "name": "gateway_dfw_risk_xgboost",
-            "displayName": "Gateway & Developmental Course DFW Risk (XGBoost)",
-            "description": (
-                # Describe QuantileDMatrix, Platt calibration, and TreeSHAP fairness checks.
-                "Strictly L2-isolated XGBoost QuantileDMatrix + Platt-calibrated classifier predicting "
-                "high-DFW bottleneck risk (>=20% DFW) with TreeSHAP explainability and Pell fairness auditing."
-            ),
-            # Record algorithm, target label, features, and model hyperparameters.
-            "algorithm": "XGBoost",
-            "target": "high_dfw_risk",
-            "mlFeatures": features,
-            "mlHyperParameters": [
-                # Record histogram tree builder and bounded depth to resist overfitting.
-                {"name": "tree_method", "value": "hist"},
-                {"name": "max_depth", "value": "4"},
-                # Log learning rate and Platt logistic probability calibration metadata.
-                {"name": "learning_rate", "value": "0.08"},
-                {"name": "calibration", "value": "Platt_Logistic"},
-            ],
-            # Point mlStore to MinIO artifact prefix and bind `eduoss_mlflow` service.
-            "mlStore": {"storage": "s3://lakehouse-ml-models/gateway_dfw/"},
-            "service": "eduoss_mlflow",
-            # Assign Provost ownership and L2_Internal / T2_Deidentified_Suppressed tags.
-            "domain": "Institutional_Reporting",
-            "owners": [owners["Provost_Academic_Affairs"]],
-            "tags": [
-                # Enforce L2_Internal + T2_Deidentified_Suppressed perimeter tags on ML entity.
-                {"tagFQN": "Sensitivity.L2_Internal", "source": "Classification"},
-                {"tagFQN": "FERPA.T2_Deidentified_Suppressed", "source": "Classification"},
-            ],
-            "sourceUrl": f"{mlflow_public}/",
-        },
-    )
-    ml_id = str(ml_res["id"])
-    # Wire `upstream Gold table -> mlModel` lineage edges for training inputs.
-    for src_id in (bottlenecks_id, retention_id):
-        if src_id:
-            # Link `mart_course_bottlenecks` and `mart_ipeds_retention` -> `gateway_dfw_risk_xgboost`.
-            om_put(
-                headers,
-                "/lineage",
-                # Build upstream Gold table -> mlModel lineage edge.
-                {"edge": {"fromEntity": {"id": src_id, "type": "table"}, "toEntity": {"id": ml_id, "type": "mlmodel"}}},
-            )
-    # Wire `mlModel -> mart_ml_gateway_dfw_risk` lineage edge for scored predictions output.
-    if risk_mart_id:
-        # Link `gateway_dfw_risk_xgboost` -> scored Gold mart `mart_ml_gateway_dfw_risk`.
-        om_put(
-            headers,
-            "/lineage",
-            # Build mlModel -> scored prediction mart lineage edge.
-            {"edge": {"fromEntity": {"id": ml_id, "type": "mlmodel"}, "toEntity": {"id": risk_mart_id, "type": "table"}}},
-        )
-    print("Loaded eduoss_mlflow service and gateway_dfw_risk_xgboost mlModel lineage into OpenMetadata.")
-    return ml_id
+    return _impl_load_ml_models(headers, owners, model_ids_by_name, put_fn=om_put)
 
 
 def is_production_env() -> bool:
@@ -2824,133 +2178,6 @@ def reindex_search(headers: dict[str, str]) -> None:
     ).raise_for_status()
 
 
-def _json_safe(val: object) -> object:
-    """Coerce non-JSON DuckDB/Python types (Decimal, date, UUID) to string for sample payloads.
-
-    Args:
-        val: Raw column value returned by DuckDB or PostgreSQL.
-
-    Returns:
-        JSON-serializable primitive or string representation.
-    """
-    if val is None or isinstance(val, (bool, int, float, str)):
-        return val
-    return str(val)
-
-
-def compute_duckdb_table_profile(
-    duck: duckdb.DuckDBPyConnection,
-    schema: str,
-    tname: str,
-    col_names: list[str],
-    now_ms: int,
-) -> tuple[int, list[dict[str, object]]]:
-    """Compute row count and per-column null/distinct profiles in one DuckDB scan.
-
-    Issues a single aggregate ``SELECT COUNT(*), SUM(CASE WHEN ...), COUNT(DISTINCT ...)``
-    across up to 30 columns per table instead of 30+ separate full-table scans.
-    Falls back to per-column queries only when a table contains non-hashable
-    nested types (e.g. ``STRUCT`` or ``MAP``) that reject ``COUNT(DISTINCT)``.
-
-    Args:
-        duck: Open read-only ``duckdb.DuckDBPyConnection``.
-        schema: DuckDB schema name (e.g. ``"main_gold"``).
-        tname: DuckDB table or view name.
-        col_names: Ordered column names to profile (capped at first 30).
-        now_ms: Epoch millisecond timestamp recorded on each OpenMetadata
-            ``columnProfile`` entry.
-
-    Returns:
-        Tuple ``(row_count, column_profile_dicts)`` formatted for OpenMetadata's
-        ``PUT /tables/{id}/tableProfile`` API.
-    """
-    q_schema = schema.replace('"', '""')
-    q_table = tname.replace('"', '""')
-    # Cap profiling to 30 columns per table to keep wide Bronze tables fast.
-    target_cols = col_names[:30]
-    if not target_cols:
-        row_cnt = int((duck.execute(f'SELECT COUNT(*) FROM "{q_schema}"."{q_table}";').fetchone() or (0,))[0])
-        return row_cnt, []
-
-    # Build a single vectorized SELECT computing null count & distinct count per column.
-    agg_exprs = ["COUNT(*)"]
-    for cname in target_cols:
-        # Escape embedded double quotes before constructing SQL column expressions.
-        qc = cname.replace('"', '""')
-        agg_exprs.append(f'SUM(CASE WHEN "{qc}" IS NULL THEN 1 ELSE 0 END)')
-        agg_exprs.append(f'COUNT(DISTINCT "{qc}")')
-    try:
-        # Execute the combined single-scan aggregation across all profiled columns.
-        agg_row = duck.execute(f'SELECT {", ".join(agg_exprs)} FROM "{q_schema}"."{q_table}";').fetchone()
-        if agg_row is not None:
-            # First element of `agg_row` holds total table row count.
-            row_count = int(agg_row[0] or 0)
-            col_profiles: list[dict[str, object]] = []
-            for idx, cname in enumerate(target_cols):
-                # Pair offsets follow [row_count, null_0, dist_0, null_1, dist_1, ...].
-                n_null = int(agg_row[1 + 2 * idx] or 0)
-                n_dist = int(agg_row[2 + 2 * idx] or 0)
-                # Build OpenMetadata `columnProfile` entry with rounded proportions.
-                col_profiles.append(
-                    {
-                        # Record column name, profiling timestamp, and total table row count.
-                        "name": cname,
-                        "timestamp": now_ms,
-                        "valuesCount": row_count,
-                        # Compute nullCount/nullProportion and distinctCount/distinctProportion.
-                        "nullCount": n_null,
-                        "nullProportion": round(n_null / row_count, 4) if row_count else 0.0,
-                        # Compute distinct count and uniqueness ratio across non-null rows.
-                        "distinctCount": n_dist,
-                        "distinctProportion": round(n_dist / row_count, 4) if row_count else 0.0,
-                    }
-                )
-            return row_count, col_profiles
-    except duckdb.Error:
-        # Fall back to per-column profiling if any column is an unhashable STRUCT/MAP.
-        pass
-
-    # Fallback when a table contains a non-hashable nested column (e.g. STRUCT/MAP).
-    row_count = int((duck.execute(f'SELECT COUNT(*) FROM "{q_schema}"."{q_table}";').fetchone() or (0,))[0])
-    fallback_profiles: list[dict[str, object]] = []
-    for cname in target_cols:
-        qc = cname.replace('"', '""')
-        # Profile each column individually, skipping only columns whose type rejects DISTINCT.
-        try:
-            # Query per-column null & distinct counts using double-quoted identifier escaping.
-            res = duck.execute(
-                # Compute per-column null count and distinct count when whole-table scan fails.
-                f'SELECT SUM(CASE WHEN "{qc}" IS NULL THEN 1 ELSE 0 END), '
-                # Append DISTINCT expression and target schema.table FROM clause.
-                f'COUNT(DISTINCT "{qc}") FROM "{q_schema}"."{q_table}";'
-            ).fetchone()
-            if res is None:
-                # Skip column if DuckDB returns no aggregate row.
-                continue
-            # Extract per-column null count and distinct cardinality.
-            n_null = int(res[0] or 0)
-            n_dist = int(res[1] or 0)
-            # Append per-column fallback profile dictionary matching single-pass format.
-            fallback_profiles.append(
-                {
-                    # Record column name, timestamp, and total values count.
-                    "name": cname,
-                    "timestamp": now_ms,
-                    "valuesCount": row_count,
-                    # Record null & distinct proportions relative to total `row_count`.
-                    "nullCount": n_null,
-                    "nullProportion": round(n_null / row_count, 4) if row_count else 0.0,
-                    # Compute distinct cardinality and rounded uniqueness proportion.
-                    "distinctCount": n_dist,
-                    "distinctProportion": round(n_dist / row_count, 4) if row_count else 0.0,
-                }
-            )
-        except duckdb.Error:
-            # Skip unhashable nested columns (`STRUCT`, `MAP`, `LIST`) without failing table profile.
-            continue
-    return row_count, fallback_profiles
-
-
 def sync_profiles_sample_data_and_usage(
     headers: dict[str, str],
     table_registry: list[dict[str, object]],
@@ -2968,135 +2195,13 @@ def sync_profiles_sample_data_and_usage(
         table_registry: List of registered table descriptors emitted by
             ``load_postgres_and_dbt``.
     """
-    if not DUCKDB_PATH.exists():
-        print("Skipping OpenMetadata profiler/sampleData sync: DuckDB lakehouse not found.")
-        return
-
-    # Capture current UTC epoch ms and YYYY-MM-DD date string for profile/usage APIs.
-    now_ms = int(time.time() * 1000)
-    today_str = datetime.now(UTC).strftime("%Y-%m-%d")
-    # Open main lakehouse and isolated BI DuckDB snapshots read-only for profiling.
-    duck = duckdb.connect(str(DUCKDB_PATH), read_only=True)
-    bi_duck = duckdb.connect(str(BI_DUCKDB_PATH), read_only=True) if BI_DUCKDB_PATH.exists() else None
-    pg = psycopg2.connect(**get_pg_connect_kwargs())
-
-    # Initialize synced profile and L1/L2 sample table counters.
-    profiled = 0
-    sampled = 0
-    try:
-        for entry in table_registry:
-            # Extract registered OpenMetadata table UUID, backend source, and schema.
-            tid = str(entry["id"])
-            source = str(entry["source"])
-            schema = str(entry["schema"])
-            # Read table name, sensitivity tier, and ordered columns from registry entry.
-            tname = str(entry["table"])
-            sensitivity = str(entry.get("sensitivity") or "L3_Confidential")
-            raw_col_names = entry.get("col_names")
-            # Normalize column list and evaluate whether L1/L2 sample rows are permitted.
-            col_names = [str(c) for c in raw_col_names] if isinstance(raw_col_names, list) else []
-            allow_samples = is_sample_data_allowed(sensitivity)
-
-            row_count = 0
-            col_profiles: list[dict[str, object]] = []
-            # Compute DuckDB single-pass profile or Postgres `COUNT(*)` row count.
-            if source == "duckdb":
-                # Catch DuckDB errors (e.g. broken view) and continue remaining tables.
-                try:
-                    row_count, col_profiles = compute_duckdb_table_profile(duck, schema, tname, col_names, now_ms)
-                except duckdb.Error:
-                    continue
-            elif source == "postgres":
-                # Query Postgres exact count while rolling back on transient permission errors.
-                try:
-                    # Open short-lived Postgres cursor to fetch exact table row count.
-                    with pg.cursor() as cur:
-                        cur.execute(f'SELECT COUNT(*) FROM "public"."{tname}";')
-                        row_count = int(cur.fetchone()[0])
-                except psycopg2.Error:
-                    # Roll back aborted Postgres transaction state before next iteration.
-                    pg.rollback()
-                    continue
-
-            # Push `tableProfile` + `columnProfile` summary to OpenMetadata.
-            om_put(
-                headers,
-                f"/tables/{tid}/tableProfile",
-                {
-                    # Attach table-level row & column counts plus per-column profile stats.
-                    "tableProfile": {
-                        # Timestamp, columnCount, and exact rowCount displayed in Profiler tab.
-                        "timestamp": now_ms,
-                        "columnCount": len(col_names),
-                        "rowCount": row_count,
-                    },
-                    # Attach per-column null/distinct profile dicts computed above.
-                    "columnProfile": col_profiles,
-                },
-            )
-            profiled += 1
-
-            # Sample Data: strictly L1_Public & L2_Internal only (never L3_Confidential / L4_Restricted)
-            if allow_samples and row_count > 0:
-                sample_rows: list[list[object]] = []
-                if source == "duckdb":
-                    # Read Gold/Semantic samples from isolated BI snapshot when available.
-                    reader = bi_duck if (bi_duck is not None and schema in {"main_gold", "main_semantic"}) else duck
-                    try:
-                        # Fetch up to 10 preview rows and coerce non-JSON values (`Decimal`, `date`).
-                        rel = reader.execute(f'SELECT * FROM "{schema}"."{tname}" LIMIT 10;')
-                        # Read ordered column headers from DB-API `description` tuple.
-                        s_cols = [d[0] for d in rel.description]
-                        sample_rows = [[_json_safe(v) for v in r] for r in rel.fetchall()]
-                    except duckdb.Error:
-                        # Clear `s_cols` if DuckDB query fails so sampleData upload is skipped.
-                        s_cols = []
-                else:
-                    s_cols = []
-                    # In Postgres, only `ref_*` and `xw_*` lookup tables may ever emit sample rows.
-                    if tname.startswith(("ref_", "xw_")):
-                        with pg.cursor() as cur:
-                            # Fetch up to 10 reference rows and coerce non-JSON scalars.
-                            cur.execute(f'SELECT * FROM "public"."{tname}" LIMIT 10;')
-                            s_cols = [d[0] for d in cur.description]
-                            sample_rows = [[_json_safe(v) for v in r] for r in cur.fetchall()]
-                # Project sample columns to match OpenMetadata's registered column list.
-                if s_cols and sample_rows:
-                    col_name_set = set(col_names)
-                    keep_idx = [i for i, c in enumerate(s_cols) if c in col_name_set]
-                    # Filter column headers and row slices to aligned registered columns.
-                    s_cols = [s_cols[i] for i in keep_idx]
-                    sample_rows = [[row[i] for i in keep_idx] for row in sample_rows]
-                # Upload up to 10 JSON-safe preview rows via `PUT /tables/{id}/sampleData`.
-                if s_cols and sample_rows:
-                    om_put(
-                        headers,
-                        f"/tables/{tid}/sampleData",
-                        # Upload column headers and coerced preview row matrix.
-                        {"columns": s_cols, "rows": sample_rows},
-                    )
-                    sampled += 1
-
-            # Publish usage frequency for certified Gold/Semantic assets
-            if schema in {"main_gold", "main_semantic"} and sensitivity in {"L1_Public", "L2_Internal"}:
-                usage_count = 120 if schema == "main_semantic" else 65
-                # POST synthetic daily usage telemetry so certified marts rank first in search.
-                _OM_SESSION.post(
-                    f"{OM_BASE}/usage/table/{tid}",
-                    headers=headers,
-                    # Record daily usage metric count on the certified Gold/Semantic asset.
-                    json={"date": today_str, "count": usage_count},
-                    timeout=10,
-                )
-    finally:
-        # Always close DuckDB and PostgreSQL connections once profiling finishes.
-        duck.close()
-        if bi_duck is not None:
-            bi_duck.close()
-        pg.close()
-
-    # Summarize total profiled tables and L1/L2 sampled tables synced to OpenMetadata.
-    print(f"Synced OpenMetadata profiler for {profiled} tables and L1/L2 sample data for {sampled} tables.")
+    _impl_sync_profiles_sample_data_and_usage(
+        headers,
+        table_registry,
+        duckdb_path=DUCKDB_PATH,
+        bi_duckdb_path=BI_DUCKDB_PATH,
+        put_fn=om_put,
+    )
 
 
 def main() -> None:

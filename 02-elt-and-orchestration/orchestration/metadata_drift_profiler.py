@@ -36,6 +36,34 @@ class DriftFinding(TypedDict):
     detail: str
 
 
+def _quote_ident(ident: str) -> str:
+    """Escape and double-quote a single DuckDB SQL identifier.
+
+    Args:
+        ident: Raw unquoted schema, table, or column identifier.
+
+    Returns:
+        Double-quoted SQL identifier with embedded quotes escaped.
+    """
+    return '"' + ident.replace('"', '""') + '"'
+
+
+def _quote_fq_table(fq_name: str) -> str:
+    """Quote a ``schema.table`` DuckDB identifier safely.
+
+    Args:
+        fq_name: Table name, optionally qualified as ``schema.table``.
+
+    Returns:
+        Safely quoted DuckDB table reference.
+    """
+    # Split optional schema prefix and quote each identifier part independently.
+    parts = fq_name.split(".", 1)
+    if len(parts) == 2:
+        return f"{_quote_ident(parts[0])}.{_quote_ident(parts[1])}"
+    return _quote_ident(fq_name)
+
+
 def _modified_z_score(latest: float, history: list[float]) -> float | None:
     """Compute Iglewicz & Hoaglin Modified Z-Score against historical periods.
 
@@ -51,15 +79,17 @@ def _modified_z_score(latest: float, history: list[float]) -> float | None:
         Signed modified Z-score rounded to 3 decimals, or ``None`` when
         fewer than 3 historical periods exist.
     """
-    if len(history) < 3:
+    # Filter non-finite history points and require at least 3 historical observations.
+    finite_hist = [x for x in history if math.isfinite(x)]
+    if not math.isfinite(latest) or len(finite_hist) < 3:
         return None
-    # Compute robust location (median) and dispersion (MAD) across baseline periods.
-    med = statistics.median(history)
-    devs = [abs(x - med) for x in history]
+    # Compute median and median absolute deviation (MAD) across historical points.
+    med = statistics.median(finite_hist)
+    devs = [abs(x - med) for x in finite_hist]
     mad = statistics.median(devs)
+    # Fall back to population standard deviation when MAD collapses to zero.
     if mad == 0.0:
-        # Flat historical series (all identical values): use pstdev or flag +/-99.0 if shifted.
-        stdev = statistics.pstdev(history)
+        stdev = statistics.pstdev(finite_hist)
         if stdev == 0.0:
             # Emit 0.0 when latest matches the constant baseline, else +/-99.0 sentinel.
             return 0.0 if math.isclose(latest, med, rel_tol=1e-9, abs_tol=1e-9) else 99.0
@@ -92,6 +122,7 @@ def profile_gold_and_semantic_drift(
     findings: list[DriftFinding] = []
     tables_profiled = 0
 
+    # Profile every non-calendar Gold/Semantic table while always closing `con`.
     try:
         # Query `information_schema.columns` dynamically to discover every Gold and
         # Semantic model column without maintaining static table lists.
@@ -115,16 +146,17 @@ def profile_gold_and_semantic_drift(
         for fq_name, cols in by_table.items():
             # Increment profiled table count and select best temporal grouping column.
             tables_profiled += 1
+            q_table = _quote_fq_table(fq_name)
             col_names = {c for c, _ in cols}
             # Pick the highest-priority temporal column available for period grouping.
             time_col = next((t for t in TIME_COL_CANDIDATES if t in col_names), None)
 
             # 1. Column-level missingness check (100% NULL columns)
             for cname, dtype in cols:
+                q_col = _quote_ident(cname)
                 # `COUNT(*) - COUNT(col)` counts SQL NULLs in one vectorized scan.
                 counts_row = con.execute(
-                    # Compute total row count and NULL count in a single table scan.
-                    f"SELECT COUNT(*), COUNT(*) - COUNT({cname}) FROM {fq_name}"
+                    f"SELECT COUNT(*), COUNT(*) - COUNT({q_col}) FROM {q_table}"
                 ).fetchone()
                 # Skip empty result tuples and unpack total vs NULL row counts.
                 if counts_row is None:
@@ -153,11 +185,11 @@ def profile_gold_and_semantic_drift(
             if not time_col:
                 continue
 
+            q_time = _quote_ident(time_col)
             # 2. Row-count & numeric mean drift vs. trailing periods via Modified Z-Score
             period_counts = con.execute(
-                # Aggregate row volume per non-NULL reporting period ordered chronologically.
-                f"SELECT CAST({time_col} AS VARCHAR) AS p, COUNT(*) "
-                f"FROM {fq_name} WHERE {time_col} IS NOT NULL "
+                f"SELECT CAST({q_time} AS VARCHAR) AS p, COUNT(*) "
+                f"FROM {q_table} WHERE {q_time} IS NOT NULL "
                 f"GROUP BY 1 ORDER BY 1"
             ).fetchall()
             # Require >= 4 periods (3+ historical baseline periods + 1 latest period).
@@ -184,28 +216,32 @@ def profile_gold_and_semantic_drift(
                         }
                     )
 
+            # 1. Column-level missingness check (100% NULL columns)
             for cname, dtype in cols:
                 # Skip string/boolean/date types and monotonic identifier columns.
                 if cname == time_col or any(k in dtype.upper() for k in ("VARCHAR", "BOOL", "DATE", "TIMESTAMP")):
                     continue
                 if cname in ("snapshot_version", "academic_year"):
                     continue
-                # Compute per-period mean as DOUBLE across non-NULL observations.
+                # Quote numeric column name and compute per-period finite averages.
+                q_col = _quote_ident(cname)
                 series = con.execute(
-                    # Group column mean per period, ignoring NULL observations.
-                    f"SELECT CAST({time_col} AS VARCHAR) AS p, AVG(CAST({cname} AS DOUBLE)) "
-                    f"FROM {fq_name} WHERE {time_col} IS NOT NULL AND {cname} IS NOT NULL "
+                    f"SELECT CAST({q_time} AS VARCHAR) AS p, AVG(CAST({q_col} AS DOUBLE)) "
+                    f"FROM {q_table} "
+                    f"WHERE {q_time} IS NOT NULL AND {q_col} IS NOT NULL "
+                    f"  AND isfinite(CAST({q_col} AS DOUBLE)) "
                     f"GROUP BY 1 ORDER BY 1"
                 ).fetchall()
                 # Skip metrics with < 4 non-null periods so MAD baseline has >= 3 points.
                 if len(series) < 4:
                     continue
-                # Partition series into historical baseline `[:-1]` and latest period `[-1]`.
-                hist_vals = [float(v) for _, v in series[:-1] if v is not None]
+                # Extract prior period means and latest finite observation.
+                hist_vals = [float(v) for _, v in series[:-1] if v is not None and math.isfinite(float(v))]
                 latest_p, latest_v = series[-1][0], series[-1][1]
-                # Require valid latest value and >= 3 baseline periods for MAD stability.
-                if latest_v is None or len(hist_vals) < 3:
+                # Require finite latest observation and >= 3 historical baseline points.
+                if latest_v is None or not math.isfinite(float(latest_v)) or len(hist_vals) < 3:
                     continue
+                # Score latest period mean against MAD baseline.
                 z_val = _modified_z_score(float(latest_v), hist_vals)
                 # Flag numeric mean shifts whose Modified Z-Score exceeds `z_threshold`.
                 if z_val is not None and abs(z_val) > z_threshold:

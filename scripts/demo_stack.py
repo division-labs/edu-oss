@@ -11,19 +11,17 @@ import shutil
 import subprocess
 import sys
 import time
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
 
 import requests
-import urllib3
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
-
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -38,8 +36,10 @@ from scripts.provision_schema import (
 )
 from scripts.runtime_env import (
     ALL_PROD_PROFILES,
+    compose_cmd,
     detect_nvidia_gpu_and_runtime,
     parse_env_file,
+    resolve_local_ca_verify,
     resolve_ollama_topology,
 )
 from scripts.runtime_env import (
@@ -98,13 +98,16 @@ def build_demo_env(
     tls_mode = (merged.get("EDUOSS_TLS_MODE") or "internal").strip() or "internal"
     base_url = (merged.get("EDUOSS_BASE_URL") or f"https://{domain}").rstrip("/")
     oidc_client_id = (merged.get("OIDC_CLIENT_ID") or "eduoss-portal").strip() or "eduoss-portal"
-    # Fall back to demo OIDC secret and infer `standup` profile automatically in production.
-    oidc_secret = (merged.get("OIDC_CLIENT_SECRET") or "change_me_oidc_client_secret").strip()
     eduoss_env = (merged.get("EDUOSS_ENV") or "demo").strip() or "demo"
+    # Derive `standup` profile automatically when `EDUOSS_ENV=production`.
     sec_profile = (
-        # Derive `standup` profile automatically when `EDUOSS_ENV=production`.
         merged.get("EDUOSS_SECURITY_PROFILE") or ("standup" if eduoss_env == "production" else "demo")
     ).strip() or "demo"
+    is_dev_or_demo = eduoss_env != "production" and sec_profile != "standup"
+    oidc_secret = (
+        merged.get("OIDC_CLIENT_SECRET")
+        or ("change_me_oidc_client_secret" if is_dev_or_demo else "")
+    ).strip()
     # Resolve synthetic vs campus source routing and OIDC issuer URL (Dex vs external IdP).
     source_mode = (merged.get("SOURCE_MODE") or "synthetic").strip() or "synthetic"
     source_erp = merged["SOURCE_ERP"].strip() if "SOURCE_ERP" in merged else ""
@@ -184,32 +187,61 @@ def build_demo_env(
         "TABULARIS_ALLOWED_ORIGINS": (merged.get("TABULARIS_ALLOWED_ORIGINS") or base_url).strip(),
         # Export Tabularis reverse-proxy shared secrets with deterministic demo fallbacks.
         "TABULARIS_WEB_PROXY_SECRET": (
-            merged.get("TABULARIS_WEB_PROXY_SECRET") or "change_me_tabularis_proxy_secret_32chars"
+            merged.get("TABULARIS_WEB_PROXY_SECRET")
+            or ("change_me_tabularis_proxy_secret_32chars" if is_dev_or_demo else "")
         ).strip(),
         # Export shared provisioning token for automated Tabularis connection sync.
         "TABULARIS_PROVISIONING_TOKEN": (
-            merged.get("TABULARIS_PROVISIONING_TOKEN") or "change_me_tabularis_provisioning_token_32chars"
+            merged.get("TABULARIS_PROVISIONING_TOKEN")
+            or ("change_me_tabularis_provisioning_token_32chars" if is_dev_or_demo else "")
         ).strip(),
-        # Export scoped MinIO IAM service-account keys for Bronze/Gold/Backup/ML workloads.
-        "MINIO_BRONZE_WRITER_ACCESS_KEY": (merged.get("MINIO_BRONZE_WRITER_ACCESS_KEY") or "eduoss-bronze-writer").strip(),
-        "MINIO_BRONZE_WRITER_SECRET_KEY": (merged.get("MINIO_BRONZE_WRITER_SECRET_KEY") or "demo_bronze_writer_secret_2026").strip(),
-        "MINIO_GOLD_READER_ACCESS_KEY": (merged.get("MINIO_GOLD_READER_ACCESS_KEY") or "eduoss-gold-reader").strip(),
-        "MINIO_GOLD_READER_SECRET_KEY": (merged.get("MINIO_GOLD_READER_SECRET_KEY") or "demo_gold_reader_secret_2026").strip(),
-        # Export Gold writer, Backup writer, and ML pipeline MinIO IAM credentials.
-        "MINIO_GOLD_WRITER_ACCESS_KEY": (merged.get("MINIO_GOLD_WRITER_ACCESS_KEY") or "eduoss-gold-writer").strip(),
-        "MINIO_GOLD_WRITER_SECRET_KEY": (merged.get("MINIO_GOLD_WRITER_SECRET_KEY") or "demo_gold_writer_secret_2026").strip(),
-        "MINIO_BACKUP_WRITER_ACCESS_KEY": (merged.get("MINIO_BACKUP_WRITER_ACCESS_KEY") or "eduoss-backup-writer").strip(),
-        "MINIO_BACKUP_WRITER_SECRET_KEY": (merged.get("MINIO_BACKUP_WRITER_SECRET_KEY") or "demo_backup_writer_secret_2026").strip(),
-        # Export ML pipeline scoped MinIO IAM credentials.
-        "MINIO_ML_PIPELINE_ACCESS_KEY": (merged.get("MINIO_ML_PIPELINE_ACCESS_KEY") or "eduoss-ml-pipeline").strip(),
-        "MINIO_ML_PIPELINE_SECRET_KEY": (merged.get("MINIO_ML_PIPELINE_SECRET_KEY") or "demo_ml_pipeline_secret_2026").strip(),
     }
+    if is_dev_or_demo:
+        defaults.update(
+            {
+                "SIS_POSTGRES_PASSWORD": (merged.get("SIS_POSTGRES_PASSWORD") or "change_me_local_oltp").strip(),
+                "MINIO_ROOT_PASSWORD": (merged.get("MINIO_ROOT_PASSWORD") or "change_me_local_minio").strip(),
+                "SUPERSET_DB_PASSWORD": (merged.get("SUPERSET_DB_PASSWORD") or "change_me_superset_db").strip(),
+                "SUPERSET_SECRET_KEY": (merged.get("SUPERSET_SECRET_KEY") or "change_me_superset_secret_key").strip(),
+                "SUPERSET_PASSWORD": (merged.get("SUPERSET_PASSWORD") or "admin").strip(),
+                "FRAPPE_DB_ROOT_PASSWORD": (merged.get("FRAPPE_DB_ROOT_PASSWORD") or "admin").strip(),
+                "FRAPPE_PASSWORD": (merged.get("FRAPPE_PASSWORD") or "admin").strip(),
+                "OM_DB_PASSWORD": (merged.get("OM_DB_PASSWORD") or "openmetadata_local_pw").strip(),
+                "MLFLOW_DB_PASSWORD": (merged.get("MLFLOW_DB_PASSWORD") or "change_me_mlflow_db").strip(),
+                "TABULARIS_SECRET_KEY": (merged.get("TABULARIS_SECRET_KEY") or "change_me_tabularis_secret_key_16").strip(),
+                "BACKUP_GPG_PASSPHRASE": (merged.get("BACKUP_GPG_PASSPHRASE") or "change_me_backup_gpg_passphrase").strip(),
+                "KEYCLOAK_ADMIN_PASSWORD": (merged.get("KEYCLOAK_ADMIN_PASSWORD") or "change_me_keycloak_admin").strip(),
+                "OAUTH2_PROXY_COOKIE_SECRET": (
+                    merged.get("OAUTH2_PROXY_COOKIE_SECRET") or "Y2hhbmdlX21lXzMyX2J5dGVfY29va2llX3NlY3JldCE="
+                ).strip(),
+                # Export scoped MinIO IAM service-account keys for Bronze/Gold/Backup/ML workloads.
+                "MINIO_BRONZE_WRITER_ACCESS_KEY": (merged.get("MINIO_BRONZE_WRITER_ACCESS_KEY") or "eduoss-bronze-writer").strip(),
+                "MINIO_BRONZE_WRITER_SECRET_KEY": (merged.get("MINIO_BRONZE_WRITER_SECRET_KEY") or "demo_bronze_writer_secret_2026").strip(),
+                "MINIO_GOLD_READER_ACCESS_KEY": (merged.get("MINIO_GOLD_READER_ACCESS_KEY") or "eduoss-gold-reader").strip(),
+                "MINIO_GOLD_READER_SECRET_KEY": (merged.get("MINIO_GOLD_READER_SECRET_KEY") or "demo_gold_reader_secret_2026").strip(),
+                # Export Gold writer, Backup writer, and ML pipeline MinIO IAM credentials.
+                "MINIO_GOLD_WRITER_ACCESS_KEY": (merged.get("MINIO_GOLD_WRITER_ACCESS_KEY") or "eduoss-gold-writer").strip(),
+                "MINIO_GOLD_WRITER_SECRET_KEY": (merged.get("MINIO_GOLD_WRITER_SECRET_KEY") or "demo_gold_writer_secret_2026").strip(),
+                "MINIO_BACKUP_WRITER_ACCESS_KEY": (merged.get("MINIO_BACKUP_WRITER_ACCESS_KEY") or "eduoss-backup-writer").strip(),
+                "MINIO_BACKUP_WRITER_SECRET_KEY": (merged.get("MINIO_BACKUP_WRITER_SECRET_KEY") or "demo_backup_writer_secret_2026").strip(),
+                # Export ML pipeline scoped MinIO IAM credentials.
+                "MINIO_ML_PIPELINE_ACCESS_KEY": (merged.get("MINIO_ML_PIPELINE_ACCESS_KEY") or "eduoss-ml-pipeline").strip(),
+                "MINIO_ML_PIPELINE_SECRET_KEY": (merged.get("MINIO_ML_PIPELINE_SECRET_KEY") or "demo_ml_pipeline_secret_2026").strip(),
+            }
+        )
     merged.update(defaults)
     return merged
 
 
 def _load_env_file(repo_root: Path) -> dict[str, str]:
-    """Parse ``.env`` variables from ``repo_root`` using pure stdlib helper."""
+    """Parse ``.env`` variables from ``repo_root`` using pure stdlib helper.
+
+    Args:
+        repo_root: Repository root directory containing ``.env``.
+
+    Returns:
+        Dictionary of parsed key-value environment strings.
+    """
     return parse_env_file(repo_root / ".env")
 
 
@@ -230,19 +262,25 @@ def _compose_cmd(
     Returns:
         Command argv list beginning with ``["docker", "compose", ...]``.
     """
-    # Start with base `deploy/docker-compose.prod.yml` and append any GPU/TLS overlays.
-    cmd = ["docker", "compose", "-f", str(repo_root / PROD_COMPOSE_FILE)]
-    for extra_file in extra_compose_files:
-        cmd.extend(["-f", str(repo_root / extra_file)])
-    # Pin Compose project name (`eduoss_demo`) and activate requested profiles.
-    cmd.extend(["-p", project])
-    for p in profiles:
-        cmd.extend(["--profile", p])
-    return cmd
+    return compose_cmd(
+        repo_root,
+        PROD_COMPOSE_FILE,
+        profiles=profiles,
+        project=project,
+        extra_compose_files=extra_compose_files,
+    )
 
 
 def _container_name(service: str, project: str = DEMO_PROJECT) -> str:
-    """Return Compose v2 container name ``<project>-<service>-1``."""
+    """Return Compose v2 container name ``<project>-<service>-1``.
+
+    Args:
+        service: Docker Compose service key.
+        project: Compose project prefix (defaults to ``eduoss_demo``).
+
+    Returns:
+        Formatted Compose v2 container name.
+    """
     return f"{project}-{service}-1"
 
 
@@ -327,14 +365,15 @@ def _get_docker_mem_gib() -> float | None:
         check=False,
     )
     if res.returncode != 0:
+        # Return None if Docker returned non-numeric output.
         return None
     # Parse positive integer byte count cleanly into GiB float.
     raw = res.stdout.strip()
     try:
         mem_bytes = int(raw)
     except ValueError:
-        # Return None if Docker returned non-numeric output.
         return None
+    # Convert positive byte total to GiB float.
     return mem_bytes / (1024**3) if mem_bytes > 0 else None
 
 
@@ -490,6 +529,7 @@ def _seed_demo_if_needed(
     if ui is not None:
         with ui.step("Provisioning MinIO buckets & checking SIS state", done_label="MinIO & SIS state verified"):
             person_count, lakehouse_complete = _provision_minio_and_check_state()
+    # Execute seeding/snapshot step directly when StepProgress UI is disabled.
     else:
         person_count, lakehouse_complete = _provision_minio_and_check_state()
 
@@ -501,12 +541,14 @@ def _seed_demo_if_needed(
         """Seed synthetic SIS + RLS/RBAC + dlt + dbt + BI DuckDB, or rebuild BI snapshot only."""
         # Execute full synthetic SIS load, RLS/RBAC DDL, dlt ingestion, and dbt build on first run.
         if fresh_seed:
+            # Rebuild missing L1/L2 BI snapshot without re-running full synthetic seeding.
             if ui is None:
                 print(
                     f"==> [3/5] Seeding synthetic SIS (--scale {scale}), applying RLS/RBAC, and running dlt + dbt build (DuckDB limit={duckdb_mem_limit})..."
                 )
             # Load synthetic SIS records and apply Postgres RLS + analyst RBAC policies when empty.
             if person_count == 0:
+                # Run dlt Bronze ingestion from Postgres SIS and external mock/CSV sources.
                 if ui is not None:
                     ui.update(f"Loading synthetic SIS (--scale {scale})")
                 _docker_exec(app_ctr, ["python", "01-oltp-olap-and-dba/scripts/load_synthetic_sis.py", "--scale", scale, "--seed", "42"], ui=ui)
@@ -519,7 +561,21 @@ def _seed_demo_if_needed(
                     env_vars=pg_env,
                     ui=ui,
                 )
-                # Apply PgBouncer NOBYPASSRLS analyst/dean roles.
+                dev_users_sql = repo_root / "01-oltp-olap-and-dba/sql/rls_dev_test_users.sql"
+                if (
+                    dev_users_sql.is_file()
+                    and env.get("EDUOSS_ENV", "demo").strip().lower() != "production"
+                    and env.get("EDUOSS_SECURITY_PROFILE", "demo").strip().lower() != "standup"
+                ):
+                    # Apply PgBouncer NOBYPASSRLS analyst/dean roles.
+                    _docker_exec(
+                        pg_ctr,
+                        ["psql", "-v", "ON_ERROR_STOP=1", "-U", pg_user, "-d", pg_db],
+                        stdin_path=dev_users_sql,
+                        env_vars=pg_env,
+                        ui=ui,
+                    )
+                # Run `dbt deps` only when `dbt_packages/dbt_utils` is missing, then `dbt build`.
                 _docker_exec(
                     pg_ctr,
                     ["psql", "-v", "ON_ERROR_STOP=1", "-U", pg_user, "-d", pg_db],
@@ -528,15 +584,15 @@ def _seed_demo_if_needed(
                     env_vars=pg_env,
                     ui=ui,
                 )
-            # Run dlt Bronze ingestion from Postgres SIS and external mock/CSV sources.
+            # Compile/build Silver, Gold, and Semantic dbt models in DuckDB.
             if ui is not None:
                 ui.update("Running dlt Bronze ingestion")
             _docker_exec(app_ctr, ["python", "02-elt-and-orchestration/ingestion/dlt_sis_bronze.py"], env_vars=elt_env, ui=ui)
             _docker_exec(app_ctr, ["python", "02-elt-and-orchestration/ingestion/dlt_external_sources.py"], env_vars=elt_env, ui=ui)
-            # Compile/build Silver, Gold, and Semantic dbt models in DuckDB.
+            # Materialize isolated L1/L2 BI DuckDB snapshot for Superset and EduAI.
             if ui is not None:
                 ui.update("Running dbt build across Silver/Gold/Semantic layers")
-            # Run `dbt deps` only when `dbt_packages/dbt_utils` is missing, then `dbt build`.
+            # Invoke `build_bi_duckdb_snapshot()` inside container to filter L1/L2 models only.
             _docker_exec(
                 app_ctr,
                 ["bash", "-lc", "cd /app/02-elt-and-orchestration/university_analytics && (test -d dbt_packages/dbt_utils || dbt deps) && dbt build"],
@@ -544,10 +600,9 @@ def _seed_demo_if_needed(
                 env_vars=elt_env,
                 ui=ui,
             )
-            # Materialize isolated L1/L2 BI DuckDB snapshot for Superset and EduAI.
             if ui is not None:
                 ui.update("Building L1/L2 BI DuckDB snapshot")
-            # Invoke `build_bi_duckdb_snapshot()` inside container to filter L1/L2 models only.
+            # Run snapshot builder directly via `runpy.run_path`.
             _docker_exec(
                 app_ctr,
                 [
@@ -556,14 +611,13 @@ def _seed_demo_if_needed(
                     # Invoke BI DuckDB snapshot builder directly inside Dagster container.
                     "import runpy; runpy.run_path('/app/04-bi-and-analytics/superset/bootstrap_superset.py')['build_bi_duckdb_snapshot']()",
                 ],
+                # Pass DuckDB memory cap into BI snapshot container call.
                 env_vars=elt_env,
                 ui=ui,
             )
         elif not bi_db.exists():
-            # Rebuild missing L1/L2 BI snapshot without re-running full synthetic seeding.
             if ui is None:
                 print("==> [3/5] Building L1/L2 BI DuckDB snapshot...")
-            # Run snapshot builder directly via `runpy.run_path`.
             _docker_exec(
                 app_ctr,
                 [
@@ -572,7 +626,6 @@ def _seed_demo_if_needed(
                     # Execute snapshot generator from `bootstrap_superset.py`.
                     "import runpy; runpy.run_path('/app/04-bi-and-analytics/superset/bootstrap_superset.py')['build_bi_duckdb_snapshot']()",
                 ],
-                # Pass DuckDB memory cap into BI snapshot container call.
                 env_vars=elt_env,
                 ui=ui,
             )
@@ -596,7 +649,6 @@ def _seed_demo_if_needed(
         )
         with ui.step(seed_label, done_label=seed_done):
             _run_seed_or_snapshot()
-    # Execute seeding/snapshot step directly when StepProgress UI is disabled.
     else:
         _run_seed_or_snapshot()
     return fresh_seed
@@ -956,7 +1008,15 @@ def _ensure_demo_images(
             services_map = {}
 
     def _run_cmd(cmd: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
-        """Execute Compose build/pull command via ``StepProgress`` when active, else directly."""
+        """Execute Compose build/pull command via ``StepProgress`` when active, else directly.
+
+        Args:
+            cmd: Docker Compose command argument list.
+            check: Raise ``CalledProcessError`` on non-zero exit when ``True``.
+
+        Returns:
+            CompletedProcess result from ``StepProgress.run`` or ``subprocess.run``.
+        """
         if ui is not None:
             return ui.run(cmd, cwd=repo_root, env=env, check=check)
         return subprocess.run(cmd, cwd=repo_root, env=env, check=check, text=True)
@@ -997,6 +1057,7 @@ def _ensure_demo_images(
         # Skip malformed service entries and check local image cache for each declared tag.
         if not isinstance(svc_cfg, dict):
             continue
+        # Queue unique custom build services whose image could not be pulled from GHCR.
         img = str(svc_cfg.get("image") or "").strip()
         # Queue service when its declared image tag is missing from local Docker cache.
         if img and not _local_image_exists(img):
@@ -1031,7 +1092,7 @@ def _ensure_demo_images(
         # Skip non-dict service definitions when scanning for missing custom images.
         if not isinstance(svc_cfg, dict):
             continue
-        # Queue unique custom build services whose image could not be pulled from GHCR.
+        # Queue build-enabled service images absent from the local Docker cache.
         img = str(svc_cfg.get("image") or "").strip()
         if svc_cfg.get("build") and img and not _local_image_exists(img) and img not in seen_fallback_imgs:
             seen_fallback_imgs.add(img)
@@ -1201,6 +1262,7 @@ def ensure_demo_local_ca(
     # Resolve target directory and restrict private CA directory to owner-only on POSIX.
     target = (tls_dir or DEFAULT_DEMO_TLS_DIR).expanduser().resolve()
     target.mkdir(parents=True, exist_ok=True)
+    # Make public Root CA cert world-readable (0644) for Caddy/host verification.
     if os.name != "nt":
         # Restrict private CA directory to owner-only on POSIX.
         os.chmod(target, 0o700)
@@ -1285,11 +1347,11 @@ def ensure_demo_local_ca(
         # Encode public Root CA certificate as PEM and write key/cert files to disk.
         cert_bytes = cert.public_bytes(serialization.Encoding.PEM)
         key_path.write_bytes(key_bytes)
+        # Mark Caddy PKI snippet readable inside container before returning paths dict.
         if os.name != "nt":
             os.chmod(key_path, 0o600)
         # Write public Root CA PEM file with 0644 permissions on POSIX.
         cert_path.write_bytes(cert_bytes)
-        # Make public Root CA cert world-readable (0644) for Caddy/host verification.
         if os.name != "nt":
             os.chmod(cert_path, 0o644)
 
@@ -1297,18 +1359,15 @@ def ensure_demo_local_ca(
     caddy_snip.write_text(
         "pki {\n"
         "\tca local {\n"
-        # Mount persistent Root CA cert & key into Caddy's local PKI authority block.
         "\t\troot {\n"
         "\t\t\tformat pem_file\n"
         "\t\t\tcert /etc/caddy/demo-ca/root.crt\n"
-        # Reference mounted Root CA key inside container and close PKI blocks.
         "\t\t\tkey /etc/caddy/demo-ca/root.key\n"
         "\t\t}\n"
         "\t}\n"
         "}\n",
         encoding="utf-8",
     )
-    # Mark Caddy PKI snippet readable inside container before returning paths dict.
     if os.name != "nt":
         os.chmod(caddy_snip, 0o644)
     return {"dir": target, "cert": cert_path, "key": key_path, "caddy": caddy_snip}
@@ -1435,6 +1494,7 @@ def _cleanup_stale_macos_demo_ca_certs(
     for block in res.stdout.split(marker):
         # Skip leading empty fragment before the first PEM header.
         if not block.strip():
+            # Skip malformed PEM fragments cleanly.
             continue
         # Reassemble PEM certificate text and skip unparseable blocks safely.
         pem_bytes = (marker + block).encode("utf-8")
@@ -1442,7 +1502,6 @@ def _cleanup_stale_macos_demo_ca_certs(
             # Parse PEM block into an X.509 certificate object.
             cert = x509.load_pem_x509_certificate(pem_bytes)
         except ValueError:
-            # Skip malformed PEM fragments cleanly.
             continue
         # Only delete certificates issued strictly by/for EduOSS Demo Local Authority.
         if not _cert_matches_eduoss_demo_ca(cert):
@@ -1712,14 +1771,22 @@ def demo_up(
         with ui.step("Bootstrapping consoles & verifying HTTPS/OIDC", done_label="Consoles & HTTPS/OIDC ready"):
             _bootstrap_consoles(repo_root, env, fresh_seed=fresh_seed, ui=ui)
             ui.update("Verifying Caddy HTTPS & Dex OIDC discovery")
+            # Resolve public URL and local demo CA trust bundle for HTTPS readiness probes.
             base_url = env["EDUOSS_BASE_URL"]
+            ca_verify = resolve_local_ca_verify(repo_root, env)
+            probe_verify: bool | str = ca_verify if isinstance(ca_verify, str) else False
             # Poll local Caddy HTTPS healthz and Dex `.well-known/openid-configuration` up to 60s.
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline:
                 # Ignore transient TLS/connection errors while Caddy and Dex finalize startup.
                 try:
-                    hz = requests.get("https://127.0.0.1/caddy-healthz", verify=False, timeout=5)
-                    disc = requests.get("https://127.0.0.1/dex/.well-known/openid-configuration", verify=False, timeout=5)
+                    # Suppress self-signed HTTPS warnings only when probing without local CA cert.
+                    with warnings.catch_warnings():
+                        if probe_verify is False:
+                            warnings.simplefilter("ignore")
+                        # Probe Caddy healthcheck and Dex OIDC discovery endpoint over HTTPS.
+                        hz = requests.get("https://127.0.0.1/caddy-healthz", verify=probe_verify, timeout=5)
+                        disc = requests.get("https://127.0.0.1/dex/.well-known/openid-configuration", verify=probe_verify, timeout=5)
                     # Break immediately once both Caddy TLS healthz and Dex discovery return 200.
                     if hz.status_code == 200 and disc.status_code == 200:
                         break

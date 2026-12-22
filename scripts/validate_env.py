@@ -42,8 +42,17 @@ def resolve_secret(env: dict[str, str], key: str, default: str = "") -> str:
     """
     # Prefer mounted Docker secret file over inline environment variable when present.
     file_path = env.get(f"{key}_FILE", "").strip()
-    if file_path and Path(file_path).is_file():
-        return Path(file_path).read_text(encoding="utf-8").strip()
+    if file_path:
+        # Verify secret file path exists before reading its contents.
+        p = Path(file_path)
+        if not p.is_file():
+            raise ValueError(f"{key}_FILE points to missing or unreadable file: {file_path}")
+        # Read secret text and fail closed if the mounted secret file is empty.
+        secret_val = p.read_text(encoding="utf-8").strip()
+        if not secret_val:
+            raise ValueError(f"{key}_FILE is empty: {file_path}")
+        return secret_val
+    # Fall back to trimmed inline environment variable when `<KEY>_FILE` is unset.
     return env.get(key, default).strip()
 
 
@@ -180,14 +189,12 @@ class EduossRuntimeConfig(BaseModel):
         if self.demo_auth_enabled or issuer_lower.endswith("/dex") or "://dex:" in issuer_lower:
             raise ValueError(
                 "EDUOSS_ENV=production / standup forbids --profile demo-auth or embedded Dex local OIDC issuers; "
-                # Guide operators to configure their campus OIDC IdP instead of Dex.
                 "configure your campus OIDC_ISSUER_URL (Entra ID, Okta, Shibboleth) instead."
             )
         # Reject local Mailpit relay in production/standup environments.
         if self.mail_demo_enabled or self.email_mode == "mailpit_demo":
             raise ValueError(
                 "EDUOSS_ENV=production / standup forbids --profile mail-demo or EDUOSS_EMAIL_MODE=mailpit_demo; "
-                # Guide operators to choose campus SMTP relay or disable email.
                 "configure EDUOSS_EMAIL_MODE=campus_relay or disabled."
             )
 
@@ -378,7 +385,7 @@ def main() -> int:
     # Run `validate_environment()` and print actionable failure diagnostics to stderr.
     try:
         cfg = validate_environment()
-    except ValidationError as exc:
+    except (ValidationError, ValueError, OSError) as exc:
         print(f"[env-preflight] FAILED: {exc}", file=sys.stderr)
         return 1
     # Print short OK status summary unless `--quiet` was specified.

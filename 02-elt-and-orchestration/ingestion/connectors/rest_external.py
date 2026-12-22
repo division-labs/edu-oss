@@ -17,13 +17,13 @@ import re
 import sys
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import parse_qsl, quote_plus, urlsplit
 
 import dlt
 from dlt.sources.filesystem import filesystem, read_csv
 from dlt.sources.rest_api import rest_api_source
-from dlt.sources.rest_api.typing import RESTAPIConfig
+from dlt.sources.rest_api.typing import ClientConfig, Endpoint, RESTAPIConfig
 
 from ingestion.connectors.router import (
     ConnectorConfig,
@@ -183,7 +183,7 @@ def build_canvas_rest_config(
                 # Canvas enrollments upsert on numeric Canvas enrollment `id`.
                 "name": "canvas_enrollments",
                 "primary_key": "id",
-                "endpoint": enr_endpoint,  # type: ignore[typeddict-item]
+                "endpoint": cast("Endpoint", enr_endpoint),
             },
             {
                 # Pin numeric/text types so unsubmitted/NULL submissions keep stable schemas.
@@ -201,7 +201,7 @@ def build_canvas_rest_config(
                     "graded_at": {"data_type": "text"},
                     "grader_id": {"data_type": "bigint"},
                 },
-                "endpoint": sub_endpoint,  # type: ignore[typeddict-item]
+                "endpoint": cast("Endpoint", sub_endpoint),
             },
         ],
     }
@@ -352,8 +352,7 @@ def build_slate_rest_config(
             endpoint_cfg["params"] = endpoint_params
 
     return {
-        # Share base URL, single-page paginator, and HTTP/Bearer auth across Slate feed.
-        "client": client_cfg,  # type: ignore[typeddict-item]
+        "client": cast("ClientConfig", client_cfg),
         "resources": [
             {
                 # Slate prospect/application rows merge by Slate GUID.
@@ -374,8 +373,7 @@ def build_slate_rest_config(
                     "sat_composite": {"data_type": "bigint"},
                     "act_composite": {"data_type": "bigint"},
                 },
-                # Attach configured Slate Query Web Service endpoint + `dtstart` cursor.
-                "endpoint": endpoint_cfg,  # type: ignore[typeddict-item]
+                "endpoint": cast("Endpoint", endpoint_cfg),
             }
         ],
     }
@@ -418,6 +416,7 @@ def run_slate_connector(
     resolved_url = (query_url or os.getenv("SLATE_QUERY_URL", "")).strip()
     if not resolved_url:
         raise RuntimeError("Missing SLATE_QUERY_URL for Slate CRM Query Web Service connector.")
+
     # Build Slate REST config using token or HTTP Basic credentials from env/secrets.
     rest_cfg = build_slate_rest_config(
         query_url=resolved_url,
@@ -506,8 +505,7 @@ def build_workday_raas_config(
         )
     # Return assembled Workday RaaS `RESTAPIConfig` dictionary.
     return {
-        # Share base URL and optional OAuth/Basic auth across all RaaS reports.
-        "client": client_cfg,  # type: ignore[typeddict-item]
+        "client": cast("ClientConfig", client_cfg),
         "resources": resources,
     }
 

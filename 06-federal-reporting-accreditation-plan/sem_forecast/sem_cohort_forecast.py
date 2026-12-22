@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
 from typing import TypedDict
@@ -48,6 +49,7 @@ def load_baseline_anchors(duckdb_path: Path = DUCKDB_PATH) -> dict[str, float]:
             "FROM main_gold.mart_census_control_totals "
             "WHERE snapshot_type = 'census' "
             "  AND term_code = (SELECT MAX(term_code) FROM main_gold.mart_census_control_totals WHERE snapshot_type = 'census')"
+        # Fetch single aggregated financial baseline tuple before closing DB.
         ).fetchone()
         # Average non-NULL IPEDS FTFT retention rate across available entry cohorts.
         ret_row = con.execute(
@@ -61,7 +63,6 @@ def load_baseline_anchors(duckdb_path: Path = DUCKDB_PATH) -> dict[str, float]:
             "COALESCE(SUM(endowed_aid_offset), 0) "
             "FROM main_gold.mart_net_tuition_aid "
             "WHERE academic_year = (SELECT MAX(academic_year) FROM main_gold.mart_net_tuition_aid)"
-        # Fetch single aggregated financial baseline tuple before closing DB.
         ).fetchone()
     finally:
         con.close()
@@ -96,6 +97,17 @@ def project_5yr_sem(
     Returns:
         List of 15 ``ForecastYearRow`` records (3 scenarios × 5 years).
     """
+    # Enforce finiteness and physical domain bounds on baseline SEM anchors before projecting.
+    for key in ("base_headcount", "base_retention_pct", "tuition_per_student", "discount_rate", "endowed_aid_usd"):
+        val = float(anchors[key])
+        if not math.isfinite(val) or val < 0.0:
+            raise ValueError(f"SEM anchor {key!r} must be finite and non-negative (got {val!r}).")
+    # Validate percentage retention and fractional discount bounds.
+    if anchors["base_retention_pct"] > 100.0:
+        raise ValueError(f"base_retention_pct must be <= 100.0 (got {anchors['base_retention_pct']!r}).")
+    if anchors["discount_rate"] > 1.0:
+        raise ValueError(f"discount_rate must be <= 1.0 (got {anchors['discount_rate']!r}).")
+
     # Define Baseline, Target, and Downside annual enrollment/tuition/discount drivers.
     scenarios = {
         "Baseline": {"hc_growth": 0.005, "ret_delta": 0.3, "grad_base": 62.0, "tuition_infl": 0.025, "disc_shift": 0.002},
@@ -115,8 +127,10 @@ def project_5yr_sem(
         for offset in range(5):
             # Step headcount, clamped retention/grad rates, tuition inflation, and discount shift.
             yr = start_year + offset
-            hc = hc * (1.0 + params["hc_growth"])
+            prev_ret = max(ret, 1.0)
             ret = min(95.0, max(50.0, ret + params["ret_delta"]))
+            # Couple continuing-cohort retention ratio into headcount alongside new-cohort growth.
+            hc = hc * (1.0 + params["hc_growth"]) * (ret / prev_ret)
             grad_6yr = min(90.0, params["grad_base"] + offset * (params["ret_delta"] * 0.7))
             # Compound tuition rate and bound discount rate within [1%, 55%].
             tuition_rate = tuition_rate * (1.0 + params["tuition_infl"])

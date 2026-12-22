@@ -4,8 +4,20 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import os
 import re
+import sys
+from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_SCRIPTS_DIR = str(_REPO_ROOT / "scripts")
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from structured_log import get_logger, log_event
+
+AUTH_LOGGER = get_logger("eduoss.auth")
 
 DEFAULT_MFA_AMR_VALUES = frozenset({"mfa", "otp", "totp", "hwk", "swk", "webauthn", "fido", "sms", "kba"})
 DEFAULT_MFA_ACR_VALUES = frozenset(
@@ -141,4 +153,11 @@ def verify_mfa_claims(
     # Grant access only when at least one `acr` or `amr` token matches the MFA policy.
     if any(c in valid_acr for c in acr_candidates) or any(m in valid_amr for m in amr_candidates):
         return True, "mfa_verified"
+    log_event(
+        AUTH_LOGGER,
+        logging.WARNING,
+        "MFA claim verification rejected session",
+        acr_count=len(acr_candidates),
+        amr_count=len(amr_candidates),
+    )
     return False, "Missing required MFA acr/amr claim in OIDC session."

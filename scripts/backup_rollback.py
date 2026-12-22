@@ -8,10 +8,12 @@ import ctypes
 import ctypes.util
 import hashlib
 import json
+import logging
 import os
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,6 +24,9 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.runtime_secrets import get_minio_client, get_s3_client_config, get_secret
+from scripts.structured_log import get_logger, log_event
+
+BACKUP_LOGGER = get_logger("eduoss.backup", log_file=REPO_ROOT / "logs" / "eduoss-backup.jsonl", stream=sys.stderr)
 
 STATEFUL_VOLUMES: tuple[str, ...] = (
     "sis_postgres_data",
@@ -68,10 +73,12 @@ def _macos_important_available_bytes(target_path: Path) -> int | None:
         cf_path = ctypes.util.find_library("CoreFoundation")
         if not cf_path:
             return None
+        # Load CoreFoundation shared library via ctypes.CDLL.
         cf = ctypes.CDLL(cf_path)
         # Declare explicit C argtypes/restype so 64-bit pointers are never truncated.
         cf.CFURLCreateFromFileSystemRepresentation.restype = ctypes.c_void_p
         cf.CFURLCreateFromFileSystemRepresentation.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_bool]
+        # Declare CFStringCreateWithCString C ABI signature for UTF-8 property keys.
         cf.CFStringCreateWithCString.restype = ctypes.c_void_p
         cf.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
         # Declare CFURLCopyResourcePropertyForKey and CFNumberGetValue C ABI signatures.
@@ -99,6 +106,7 @@ def _macos_important_available_bytes(target_path: Path) -> int | None:
         try:
             if not url or not key:
                 return None
+            # Extract signed 64-bit integer byte count from CoreFoundation property output.
             if cf.CFURLCopyResourcePropertyForKey(url, key, ctypes.byref(val), ctypes.byref(err)) and val.value:
                 out = ctypes.c_int64()
                 # 4 = kCFNumberSInt64Type.
@@ -168,7 +176,14 @@ def check_disk_headroom(target_path: Path = REPO_ROOT, min_free_pct: float = 25.
 
 
 def _default_cmd_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
-    """Execute a subprocess with 60s timeout capturing stdout/stderr without raising."""
+    """Execute a subprocess with 60s timeout capturing stdout/stderr without raising.
+
+    Args:
+        cmd: Argument vector passed to ``subprocess.run``.
+
+    Returns:
+        CompletedProcess result with captured text stdout/stderr.
+    """
     return subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)
 
 
@@ -271,6 +286,7 @@ def configure_backup_worm_and_replication(
     remote_uri = (remote_s3_uri if remote_s3_uri is not None else os.getenv("EDUOSS_BACKUP_REMOTE_S3_URI", "")).strip()
     # Return planned WORM/replication configuration without connecting to MinIO on dry-run.
     if dry_run:
+        # Return final WORM lock and off-site replication summary.
         return {
             "dry_run": True,
             "bucket": target_bucket,
@@ -300,6 +316,7 @@ def configure_backup_worm_and_replication(
     client.set_bucket_versioning(target_bucket, VersioningConfig(ENABLED))
     # Apply COMPLIANCE retention policy (gracefully tolerate pre-existing unlocked buckets).
     worm_applied = False
+    # Stream object bytes into off-site bucket and always release HTTP connection.
     try:
         # Enforce immutable COMPLIANCE retention for `worm_days` days.
         client.set_object_lock_config(target_bucket, ObjectLockConfig(COMPLIANCE, worm_days, DAYS))
@@ -336,7 +353,7 @@ def configure_backup_worm_and_replication(
                 # Filter solely encrypted `.gpg` / `.age` backup archives for replication.
                 if obj_name.endswith((".gpg", ".age")):
                     data = client.get_object(target_bucket, obj_name)
-                    # Stream object bytes into off-site bucket and always release HTTP connection.
+                    # Stream encrypted archive bytes to off-site bucket and always close HTTP response.
                     try:
                         raw_bytes = data.read()
                         rem_client.put_object(
@@ -352,7 +369,6 @@ def configure_backup_worm_and_replication(
                         data.close()
                         data.release_conn()
 
-    # Return final WORM lock and off-site replication summary.
     return {
         "dry_run": False,
         "bucket": target_bucket,
@@ -401,6 +417,7 @@ def record_backup_heartbeat(
     # Forward heartbeat webhook only when HTTP(S) URL is configured and not in shadow mode.
     mode = (alert_mode or os.getenv("ALERT_MODE", "live")).strip().lower()
     target_url = notify_url or get_secret("BACKUP_NOTIFICATION_URLS", "")
+    # Degrade gracefully when webhook receiver is unreachable.
     notified = False
     # Post heartbeat JSON when live alerting and HTTP(S) webhook URL are enabled.
     if target_url.startswith(("http://", "https://")) and mode != "shadow":
@@ -411,8 +428,8 @@ def record_backup_heartbeat(
             requests.post(target_url, json=hb_payload, timeout=5).raise_for_status()
             notified = True
         except requests.RequestException:
-            # Degrade gracefully when webhook receiver is unreachable.
             notified = False
+    # Return combined heartbeat record with delivery status and active alert mode.
     return {**hb_payload, "notified": notified, "alert_mode": mode}
 
 
@@ -460,22 +477,47 @@ def run_hot_pitr_snapshot(
             "passed": True,
         }
 
-    # Query current PostgreSQL WAL LSN via `docker exec psql` inside the Postgres container.
-    runner = cmd_runner or _default_cmd_runner
+    t0 = time.monotonic()
+    runner = None  # unused local placeholder removed; keep existing cmd_runner behavior
+    del runner
     dest.mkdir(parents=True, exist_ok=True)
+    eduoss_env = os.getenv("EDUOSS_ENV", "dev").strip().lower()
     # Read SIS Postgres user, password, and database name for `pg_current_wal_lsn()`.
     pg_user = os.getenv("SIS_POSTGRES_USER", "sis_admin")
-    pg_pw = get_secret("SIS_POSTGRES_PASSWORD", "change_me_local_oltp")
+    # Resolve Postgres SIS credentials via secret helper (fail-closed in production) and query WAL LSN.
+    pg_pw = get_secret("SIS_POSTGRES_PASSWORD", "" if eduoss_env == "production" else "change_me_local_oltp")
+    if eduoss_env == "production" and not pg_pw:
+        raise RuntimeError("EDUOSS_ENV=production requires SIS_POSTGRES_PASSWORD or SIS_POSTGRES_PASSWORD_FILE.")
     pg_db = os.getenv("SIS_POSTGRES_DB", "sis_oltp")
-    # Execute `pg_current_wal_lsn()` inside Postgres container and capture LSN string.
-    pg_res = runner(["docker", "exec", "-e", f"PGPASSWORD={pg_pw}", f"{project_name}-sis-postgres-1", "psql", "-U", pg_user, "-d", pg_db, "-tAc", "SELECT pg_current_wal_lsn();"])
+    # Pass PGPASSWORD via child env (`-e PGPASSWORD`), never in CLI argv.
+    pg_cmd = ["docker", "exec", "-e", "PGPASSWORD", f"{project_name}-sis-postgres-1", "psql", "-U", pg_user, "-d", pg_db, "-tAc", "SELECT pg_current_wal_lsn();"]
+    pg_res = (
+        cmd_runner(pg_cmd)
+        if cmd_runner is not None
+        else subprocess.run(pg_cmd, env={**os.environ, "PGPASSWORD": pg_pw}, capture_output=True, text=True, timeout=60, check=False)
+    )
+    # Record WAL LSN string and boolean check flag.
     pg_lsn = pg_res.stdout.strip() if pg_res.returncode == 0 else "unavailable"
+    pg_ok = pg_res.returncode == 0 and bool(pg_lsn) and pg_lsn != "unavailable"
 
-    # Capture consistent hot MariaDB dump (`--single-transaction`) for Frappe Helpdesk.
-    maria_pw = get_secret("FRAPPE_DB_ROOT_PASSWORD", "admin")
-    maria_res = runner(["docker", "exec", f"{project_name}-frappe-mariadb-1", "mariadb-dump", "-u", "root", f"-p{maria_pw}", "--single-transaction", "--all-databases"])
-    if maria_res.returncode == 0 and maria_res.stdout:
-        (dest / "frappe_mariadb.sql").write_text(maria_res.stdout, encoding="utf-8")
+    # Resolve MariaDB root secret and stream consistent `--single-transaction` dump via `MYSQL_PWD`.
+    maria_pw = get_secret("FRAPPE_DB_ROOT_PASSWORD", "" if eduoss_env == "production" else "admin")
+    if eduoss_env == "production" and not maria_pw:
+        raise RuntimeError("EDUOSS_ENV=production requires FRAPPE_DB_ROOT_PASSWORD or FRAPPE_DB_ROOT_PASSWORD_FILE.")
+    maria_cmd = ["docker", "exec", "-e", "MYSQL_PWD", f"{project_name}-frappe-mariadb-1", "mariadb-dump", "-u", "root", "--single-transaction", "--all-databases"]
+    # Execute MariaDB dump and write `frappe_mariadb.sql` only if non-empty and successful.
+    maria_res = (
+        cmd_runner(maria_cmd)
+        if cmd_runner is not None
+        else subprocess.run(maria_cmd, env={**os.environ, "MYSQL_PWD": maria_pw}, capture_output=True, text=True, timeout=60, check=False)
+    )
+    maria_ok = maria_res.returncode == 0 and bool(maria_res.stdout)
+    dump_path = dest / "frappe_mariadb.sql"
+    # Remove any stale SQL dump if MariaDB dump failed.
+    if maria_ok:
+        dump_path.write_text(maria_res.stdout, encoding="utf-8")
+    elif dump_path.exists():
+        dump_path.unlink()
 
     # Copy all DuckDB warehouse/BI files into the timestamped PITR folder.
     copied_dbs: list[str] = []
@@ -483,18 +525,31 @@ def run_hot_pitr_snapshot(
         shutil.copy2(db, dest / db.name)
         copied_dbs.append(db.name)
 
+    # Require BOTH Postgres WAL LSN and MariaDB dump to succeed for PITR `passed`.
+    passed = pg_ok and maria_ok
     # Persist PITR manifest JSON alongside copied DB files and return summary.
     manifest = {
         "timestamp_utc": datetime.now(UTC).isoformat(),
         "pg_wal_lsn": pg_lsn,
-        # Record MariaDB dump status, DuckDB filenames, and disk headroom metrics.
-        "mariadb_dumped": maria_res.returncode == 0,
+        "pg_wal_ok": pg_ok,
+        "mariadb_dumped": maria_ok,
         "duckdb_files": copied_dbs,
         "disk_headroom": headroom,
+        "passed": passed,
     }
     # Write PITR manifest JSON and return completed snapshot metadata.
     (dest / "pitr_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    return {"dry_run": False, "pitr_dir": str(dest), **manifest, "passed": True}
+    log_event(
+        BACKUP_LOGGER,
+        logging.INFO if passed else logging.ERROR,
+        "Hot PITR snapshot finished",
+        pg_wal_ok=pg_ok,
+        mariadb_dumped=maria_ok,
+        duckdb_count=len(copied_dbs),
+        passed=passed,
+        elapsed_ms=round((time.monotonic() - t0) * 1000.0, 1),
+    )
+    return {"dry_run": False, "pitr_dir": str(dest), **manifest}
 
 
 def capture_upgrade_checkpoint(
@@ -673,7 +728,6 @@ def check_safe_upgrade_window(repo_root: Path = REPO_ROOT) -> dict[str, object]:
         # Confirm `sem_data_refresh_calendar` exists before querying today's window flags.
         has_cal = con.execute(
             "SELECT COUNT(*) FROM information_schema.tables "
-            # Restrict lookup strictly to `main_semantic.sem_data_refresh_calendar`.
             "WHERE table_schema = 'main_semantic' AND table_name = 'sem_data_refresh_calendar'"
         ).fetchone()
         if not has_cal or has_cal[0] == 0:
@@ -681,7 +735,6 @@ def check_safe_upgrade_window(repo_root: Path = REPO_ROOT) -> dict[str, object]:
         # Fetch current date's break-window and statutory filing flags.
         row = con.execute(
             "SELECT is_campus_break_or_closure, has_statutory_filing_window, statutory_filing_windows "
-            # Filter strictly for `CURRENT_DATE` operational calendar row.
             "FROM main_semantic.sem_data_refresh_calendar WHERE calendar_date = CURRENT_DATE LIMIT 1"
         ).fetchone()
         if not row:
@@ -743,11 +796,13 @@ def deploy_upgrade(
     safe_window = check_safe_upgrade_window(repo_root=repo_root)
     # Return dry-run preview without executing health checks or rollback.
     if dry_run:
+        # Return failed upgrade payload containing rollback confirmation.
         return {
             "dry_run": True,
             "checkpoint": ckpt,
             # Include calendar advisory, target tag, and armed rollback flag.
             "safe_window": safe_window,
+            # Confirm post-upgrade health passed with no rollback triggered.
             "target_tag": target_tag,
             "auto_rollback_armed": True,
             "passed": True,
@@ -766,13 +821,20 @@ def deploy_upgrade(
 
     # Automatically roll back DuckDB snapshots & tag metadata if post-upgrade checks fail.
     if not healthy:
+        log_event(
+            BACKUP_LOGGER,
+            logging.ERROR,
+            "Post-upgrade healthcheck failed; initiating automatic rollback",
+            checkpoint_id=ckpt["checkpoint_id"],
+            target_tag=target_tag,
+        )
         # Restore DuckDB files and image tag from pre-upgrade checkpoint.
         rb = rollback_to_checkpoint(
             repo_root=repo_root,
             checkpoint_id=str(ckpt["checkpoint_id"]),
             dry_run=False,
         )
-        # Return failed upgrade payload containing rollback confirmation.
+        # Return clean upgrade completion summary.
         return {
             "dry_run": False,
             "checkpoint_id": ckpt["checkpoint_id"],
@@ -784,11 +846,17 @@ def deploy_upgrade(
             "passed": False,
         }
 
-    # Return clean upgrade completion summary.
+    log_event(
+        BACKUP_LOGGER,
+        logging.INFO,
+        "Atomic upgrade completed healthy",
+        checkpoint_id=ckpt["checkpoint_id"],
+        target_tag=target_tag,
+    )
+
     return {
         "dry_run": False,
         "checkpoint_id": ckpt["checkpoint_id"],
-        # Confirm post-upgrade health passed with no rollback triggered.
         "target_tag": target_tag,
         "upgrade_healthy": True,
         "auto_rolled_back": False,

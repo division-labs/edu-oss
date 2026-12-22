@@ -199,6 +199,7 @@ def start_compose_phase(phase: str, repo_root: Path = REPO_ROOT, env: dict[str, 
             return
         # Start MariaDB and Redis caches ahead of Frappe Helpdesk app workers.
         if phase == "itsm":
+            # Start Frappe web, websocket, queue workers, scheduler, nginx, and Cookbook.
             subprocess.run(
                 [*base, "start", "frappe-mariadb", "frappe-redis-cache", "frappe-redis-queue"],
                 cwd=repo_root,
@@ -207,7 +208,6 @@ def start_compose_phase(phase: str, repo_root: Path = REPO_ROOT, env: dict[str, 
                 check=True,
             )
             time.sleep(3)
-            # Start Frappe web, websocket, queue workers, scheduler, nginx, and Cookbook.
             subprocess.run(
                 [
                     *base,
@@ -350,6 +350,7 @@ def ensure_openmetadata_search_index(env_map: dict[str, str], om_url: str = "htt
                 break
         # Abort gracefully if authentication failed or JWT token is absent.
         if login is None:
+            # Degrade gracefully if OpenMetadata API is unavailable or returns unexpected JSON.
             return False
         # Abort if all candidate logins returned HTTP 4xx/5xx.
         if not login.ok:
@@ -379,6 +380,7 @@ def ensure_openmetadata_search_index(env_map: dict[str, str], om_url: str = "htt
         # Trigger SearchIndexingApplication and poll until search documents appear.
         sess.post(f"{om_url}/api/v1/apps/trigger/SearchIndexingApplication", headers=hdrs, json={}, timeout=15).raise_for_status()
         deadline = time.time() + 45
+        # Poll OpenSearch table index every 2s until at least one table is searchable.
         while time.time() < deadline:
             time.sleep(2)
             # Check whether at least one table document is now searchable.
@@ -386,8 +388,8 @@ def ensure_openmetadata_search_index(env_map: dict[str, str], om_url: str = "htt
             if int(chk.get("hits", {}).get("total", {}).get("value", 0) or 0) > 0:
                 return True
     except (requests.RequestException, ValueError, KeyError):
-        # Degrade gracefully if OpenMetadata API is unavailable or returns unexpected JSON.
         return False
+    # Return False when OpenSearch table indexing did not finish within 45s.
     return False
 
 
@@ -426,6 +428,7 @@ def ensure_superset_bootstrapped(
     # Verify `duckdb_engine` is installed inside `eduoss-superset` Python environment.
     drv = subprocess.run(
         ["docker", "exec", "eduoss-superset", "python", "-c", "import duckdb_engine"],
+        # Suppress verbose FAB role synchronization logs during `superset init`.
         stdout=subprocess.DEVNULL,
         # Ignore stderr if `duckdb_engine` is not installed yet.
         stderr=subprocess.DEVNULL,
@@ -437,6 +440,7 @@ def ensure_superset_bootstrapped(
     # Run `superset db upgrade`, seed admin user, and initialize Superset permissions.
     subprocess.run(
         ["docker", "exec", "eduoss-superset", "superset", "db", "upgrade"],
+        # Suppress pip output and require exit code 0.
         stdout=subprocess.DEVNULL,
         # Require Superset metadata migration to exit 0.
         stderr=subprocess.DEVNULL,
@@ -471,24 +475,22 @@ def ensure_superset_bootstrapped(
         stderr=subprocess.DEVNULL,
         check=False,
     )
+    # Run pip install as root inside Superset container for missing `duckdb-engine`.
     subprocess.run(
         ["docker", "exec", "eduoss-superset", "superset", "init"],
-        # Suppress verbose FAB role synchronization logs during `superset init`.
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=True,
     )
     # Install pinned DuckDB + SQLAlchemy dialect if missing inside custom/upstream container.
     if drv.returncode != 0:
-        # Run pip install as root inside Superset container for missing `duckdb-engine`.
+        # Execute idempotent dashboard, dataset, and RLS persona provisioning script.
         subprocess.run(
             ["docker", "exec", "-u", "0", "eduoss-superset", "pip", "install", "--no-cache-dir", "duckdb==1.5.6", "duckdb-engine==0.17.0"],
-            # Suppress pip output and require exit code 0.
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=True,
         )
-    # Execute idempotent dashboard, dataset, and RLS persona provisioning script.
     subprocess.run(
         [str(venv_executable("python", repo_root)), "04-bi-and-analytics/superset/bootstrap_superset.py"],
         # Run from repository root so relative data/dashboard paths resolve cleanly.
@@ -519,6 +521,7 @@ def ensure_tabularis_provisioned(
 
     # Declare DBA direct Postgres, RLS-enforced PgBouncer, and Gold/Semantic DuckDB profiles.
     specs = (
+        # Seed RLS-scoped IR analyst profile routed through PgBouncer.
         {
             "name": "EduOSS OLTP — DBA Admin (Postgres Direct)",
             "params": {
@@ -533,7 +536,7 @@ def ensure_tabularis_provisioned(
                 "read_only": False,
             },
         },
-        # Seed RLS-scoped IR analyst profile routed through PgBouncer.
+        # Seed Gold/Semantic DuckDB connection pointing to synced BI snapshot.
         {
             "name": "EduOSS OLTP — IR Analyst (PgBouncer)",
             "params": {
@@ -548,7 +551,6 @@ def ensure_tabularis_provisioned(
                 "read_only": True,
             },
         },
-        # Seed Gold/Semantic DuckDB connection pointing to synced BI snapshot.
         {
             "name": "EduOSS Gold/Semantic BI (DuckDB)",
             "params": {
@@ -562,79 +564,79 @@ def ensure_tabularis_provisioned(
 
     # Authenticate against Tabularis Web RPC API, obtain CSRF token, and upsert specs.
     try:
-        import urllib3
+        import warnings
 
-        # Suppress insecure TLS warnings for self-signed local Tabularis cert.
-        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
         base = tab_url.rstrip("/")
         sess = requests.Session()
         # Allow self-signed local HTTPS cert and sign in to obtain session cookie.
         sess.verify = False
-        login = sess.post(
-            f"{base}/api/v1/auth/login",
-            # Post Tabularis web password and Origin header required by CSRF middleware.
-            data={"password": web_pw},
-            headers={"Origin": base},
-            timeout=10,
-        )
-        # Abort gracefully when Tabularis rejects login or hasn't started listening.
-        if not login.ok:
-            return False
-        # Fetch CSRF token from `/api/v1/session` required by all Tabularis RPC calls.
-        sess_info = sess.get(f"{base}/api/v1/session", timeout=10)
-        # Return False when session endpoint fails or omits `csrfToken`.
-        if not sess_info.ok:
-            return False
-        # Extract CSRF token from session payload and fail fast if absent.
-        csrf = sess_info.json().get("csrfToken")
-        if not csrf:
-            return False
-        # List existing saved connections so missing profiles are added idempotently.
-        rpc_hdrs = {"Origin": base, "x-tabularis-csrf": csrf}
-        existing_res = sess.post(
-            f"{base}/api/v1/rpc/get_connections_with_groups",
-            # Supply Origin + CSRF token for Tabularis RPC call.
-            headers=rpc_hdrs,
-            timeout=10,
-        )
-        if not existing_res.ok:
-            return False
-        # Extract connection names currently stored in Tabularis config.
-        existing_names = {
-            c.get("name")
-            for c in existing_res.json().get("data", {}).get("connections", [])
-            # Guard against malformed non-dict elements in connections list.
-            if isinstance(c, dict)
-        }
-        # Save each missing connection spec via `/api/v1/rpc/save_connection`.
-        for payload in specs:
-            # Skip connection names already configured in Tabularis storage.
-            if payload["name"] in existing_names:
-                continue
-            saved = sess.post(
-                f"{base}/api/v1/rpc/save_connection",
-                # Supply CSRF + Origin headers required by Tabularis RPC middleware.
-                headers=rpc_hdrs,
-                json=payload,
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            login = sess.post(
+                f"{base}/api/v1/auth/login",
+                # Post Tabularis web password and Origin header required by CSRF middleware.
+                data={"password": web_pw},
+                headers={"Origin": base},
                 timeout=10,
             )
-            # Abort provisioning on HTTP error saving connection spec.
-            if not saved.ok:
+            # Abort gracefully when Tabularis rejects login or hasn't started listening.
+            if not login.ok:
                 return False
-        # Enforce light theme (`tabularis-light`) without OS dark-mode synchronization.
-        cfg_res = sess.post(f"{base}/api/v1/rpc/get_config", headers=rpc_hdrs, json={}, timeout=10)
-        if cfg_res.ok:
-            cfg_data = cfg_res.json().get("data") or {}
-            # Save explicit light theme if unset or OS dark-mode follow is still on.
-            if not cfg_data.get("theme") or cfg_data.get("followSystemTheme") is not False:
-                # Persist explicit light-theme config on Tabularis instance.
-                sess.post(
-                    f"{base}/api/v1/rpc/save_config",
+            # Fetch CSRF token from `/api/v1/session` required by all Tabularis RPC calls.
+            sess_info = sess.get(f"{base}/api/v1/session", timeout=10)
+            # Return False when session endpoint fails or omits `csrfToken`.
+            if not sess_info.ok:
+                return False
+            # Extract CSRF token from session payload and fail fast if absent.
+            csrf = sess_info.json().get("csrfToken")
+            if not csrf:
+                return False
+            # List existing saved connections so missing profiles are added idempotently.
+            rpc_hdrs = {"Origin": base, "x-tabularis-csrf": csrf}
+            existing_res = sess.post(
+                f"{base}/api/v1/rpc/get_connections_with_groups",
+                # Supply Origin + CSRF token for Tabularis RPC call.
+                headers=rpc_hdrs,
+                timeout=10,
+            )
+            if not existing_res.ok:
+                return False
+            # Extract connection names currently stored in Tabularis config.
+            existing_names = {
+                c.get("name")
+                for c in existing_res.json().get("data", {}).get("connections", [])
+                # Guard against malformed non-dict elements in connections list.
+                if isinstance(c, dict)
+            }
+            # Save each missing connection spec via `/api/v1/rpc/save_connection`.
+            for payload in specs:
+                # Skip connection names already configured in Tabularis storage.
+                if payload["name"] in existing_names:
+                    continue
+                saved = sess.post(
+                    f"{base}/api/v1/rpc/save_connection",
+                    # Supply CSRF + Origin headers required by Tabularis RPC middleware.
                     headers=rpc_hdrs,
-                    # Disable OS dark-mode sync and force `tabularis-light`.
-                    json={"config": {"theme": "tabularis-light", "followSystemTheme": False}},
+                    json=payload,
                     timeout=10,
                 )
+                # Abort provisioning on HTTP error saving connection spec.
+                if not saved.ok:
+                    return False
+            # Enforce light theme (`tabularis-light`) without OS dark-mode synchronization.
+            cfg_res = sess.post(f"{base}/api/v1/rpc/get_config", headers=rpc_hdrs, json={}, timeout=10)
+            if cfg_res.ok:
+                cfg_data = cfg_res.json().get("data") or {}
+                # Save explicit light theme if unset or OS dark-mode follow is still on.
+                if not cfg_data.get("theme") or cfg_data.get("followSystemTheme") is not False:
+                    # Persist explicit light-theme config on Tabularis instance.
+                    sess.post(
+                        f"{base}/api/v1/rpc/save_config",
+                        headers=rpc_hdrs,
+                        # Disable OS dark-mode sync and force `tabularis-light`.
+                        json={"config": {"theme": "tabularis-light", "followSystemTheme": False}},
+                        timeout=10,
+                    )
         # Return True after connections and light theme are synchronized.
         return True
     except (requests.RequestException, ValueError):
@@ -806,6 +808,7 @@ def start_stack(mode: str = "full", repo_root: Path = REPO_ROOT) -> None:
         env=phase1_env,
         # Suppress Compose stdout/stderr noise during resume.
         stdout=subprocess.DEVNULL,
+        # Ignore non-fatal sync errors if Tabularis container is disabled.
         stderr=subprocess.DEVNULL,
         check=False,
     )
@@ -822,22 +825,21 @@ def start_stack(mode: str = "full", repo_root: Path = REPO_ROOT) -> None:
             "/usr/local/bin/eduoss-sync-duckdb.sh",
         ],
         stdout=subprocess.DEVNULL,
-        # Ignore non-fatal sync errors if Tabularis container is disabled.
         stderr=subprocess.DEVNULL,
         check=False,
     )
-    # Poll Tabularis HTTPS `/healthz` before provisioning saved DB connections.
-    import urllib3
+    import warnings
 
-    # Silence self-signed certificate warnings during local Tabularis polling.
-    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
     deadline = time.time() + 60
     # Wait up to 60s for Tabularis HTTPS `/healthz` to respond HTTP 200.
     while time.time() < deadline:
         # Ignore transient TLS/connection errors while Tabularis finishes booting.
         try:
-            if requests.get("https://127.0.0.1:8978/healthz", verify=False, timeout=3).status_code == 200:
-                break
+            # Suppress self-signed HTTPS probe warnings scoped strictly to this check.
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                if requests.get("https://127.0.0.1:8978/healthz", verify=False, timeout=3).status_code == 200:
+                    break
         except requests.RequestException:
             # Continue polling until Tabularis binds port 8978.
             pass

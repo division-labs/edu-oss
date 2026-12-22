@@ -123,15 +123,15 @@ def run_10_rule_edit_checks(
             bad_term += 1
         if not CIP_RE.match(str(r.get("cip_code_6", ""))):
             bad_cip += 1
-        # Require `CAMP_` institutional campus prefix.
+        # Require `CAMP_` institutional campus prefix and validate [0, 30] credit range.
         if not str(r.get("student_campus_code", "")).startswith("CAMP_"):
             bad_campus += 1
-        # Enforce [0, 30] credit range, IPEDS race 1..9, sex M/F/X/U, and career code domain.
-        credits = float(r.get("attempted_credits", -1.0))
+        # Parse attempted credits float and verify [0.0, 30.0] per-term bounds.
+        credits = float(str(r.get("attempted_credits", -1.0)))
         if credits < 0.0 or credits > 30.0:
             bad_credits += 1
-        # Validate IPEDS race/ethnicity code sits within 1..9.
-        race = int(r.get("ipeds_race_ethnicity_code", 0))
+        # Validate IPEDS race/ethnicity code range (1..9).
+        race = int(str(r.get("ipeds_race_ethnicity_code", 0)))
         if race not in range(1, 10):
             bad_race += 1
         # Check sex and academic career code enumerations.
@@ -275,7 +275,16 @@ def export_slds_pipe_delimited(
     # Format pipe-delimited header and data lines and write `.psv` export file.
     lines = ["|".join(headers)]
     for r in rows:
-        lines.append("|".join(str(r[h]) for h in headers))
+        encoded_cells: list[str] = []
+        # Reject pipe/CR/LF delimiters in any cell before joining PSV columns.
+        for h in headers:
+            cell = "" if r[h] is None else str(r[h])
+            if any(bad in cell for bad in ("|", "\n", "\r")):
+                raise ValueError(f"SLDS field {h!r} contains forbidden pipe or newline delimiter: {cell!r}")
+            # Append validated cell string to current PSV row buffer.
+            encoded_cells.append(cell)
+        # Join validated row cells with pipe delimiter and append to PSV output.
+        lines.append("|".join(encoded_cells))
     # Flush newline-terminated PSV file and return path.
     out_psv.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return out_psv

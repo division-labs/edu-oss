@@ -53,6 +53,7 @@ jobs:
           psql "postgresql://sis_admin:change_me_local_oltp@127.0.0.1:5432/sis_oltp" -f 01-oltp-olap-and-dba/sql/init_sis_oltp.sql
           uv run python 01-oltp-olap-and-dba/scripts/load_synthetic_sis.py --scale ci --seed 42
           psql "postgresql://sis_admin:change_me_local_oltp@127.0.0.1:5432/sis_oltp" -f 01-oltp-olap-and-dba/sql/rls_policies.sql
+          psql "postgresql://sis_admin:change_me_local_oltp@127.0.0.1:5432/sis_oltp" -f 01-oltp-olap-and-dba/sql/rls_dev_test_users.sql
 
       - name: Run dlt Bronze ingestion
         run: |
@@ -103,12 +104,9 @@ jobs:
       - name: Audit Python dependencies (pip-audit)
         run: |
           uv sync --frozen --extra phase1 --extra phase2 --extra phase5 --extra phase6 --extra ml --extra dev
-          # Transitive orjson 3.13.0 (via dlt) currently has no upstream PyPI fix for PYSEC-2026-4403..4406 (tracked in #29); fail on all other CVEs.
+          # pillow 13.0.0 is the latest PyPI release with no upstream fix for CVE-2026-137940 (tracked in #223); fail on all other CVEs.
           uv run --with pip-audit pip-audit --desc on \
-            --ignore-vuln PYSEC-2026-4403 \
-            --ignore-vuln PYSEC-2026-4404 \
-            --ignore-vuln PYSEC-2026-4405 \
-            --ignore-vuln PYSEC-2026-4406
+            --ignore-vuln CVE-2026-137940
 
       - name: Scan deploy/ Compose & Dockerfiles with Trivy
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0

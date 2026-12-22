@@ -43,13 +43,27 @@ def is_verbose(env: Mapping[str, str] | None = None) -> bool:
 
 
 def _supports_utf8(stream: TextIO) -> bool:
-    """Return ``True`` when the output stream encoding supports UTF-8 Braille frames."""
+    """Return ``True`` when the output stream encoding supports UTF-8 Braille frames.
+
+    Args:
+        stream: Target text output stream to inspect.
+
+    Returns:
+        ``True`` if ``stream.encoding`` contains ``"utf"``.
+    """
     enc = (getattr(stream, "encoding", None) or "").lower()
     return "utf" in enc
 
 
 def _clean_line(raw: str) -> str:
-    """Strip ANSI escape codes, carriage returns, and surrounding whitespace from log lines."""
+    """Strip ANSI escape codes, carriage returns, and surrounding whitespace from log lines.
+
+    Args:
+        raw: Raw captured subprocess stdout/stderr line.
+
+    Returns:
+        Sanitized single-line string safe for spinner display.
+    """
     return _ANSI_RE.sub("", raw).replace("\r", "").strip()
 
 
@@ -122,7 +136,13 @@ class StepProgress:
         return self
 
     def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
-        """Stop any running background spinner thread cleanly on context exit."""
+        """Stop any running background spinner thread cleanly on context exit.
+
+        Args:
+            exc_type: Exception class if raised inside ``with`` block, else ``None``.
+            exc: Exception instance if raised, else ``None``.
+            tb: Traceback object if raised, else ``None``.
+        """
         self._stop_spinner()
 
     def _clear_tty_line(self) -> None:
@@ -357,6 +377,7 @@ class StepProgress:
         # Feed optional stdin text and close pipe immediately so child sees EOF.
         captured: list[str] = []
         if input_text is not None and proc.stdin is not None:
+            # Stream input_text and always close stdin so subprocess receives EOF.
             try:
                 proc.stdin.write(input_text)
             finally:
@@ -380,5 +401,6 @@ class StepProgress:
         # Join captured lines for caller return value and `CalledProcessError.output`.
         joined = "\n".join(captured)
         if check and rc != 0:
+            # Raise CalledProcessError carrying combined stdout/stderr tail on non-zero exit.
             raise subprocess.CalledProcessError(rc, cmd_list, output=joined)
         return subprocess.CompletedProcess(cmd_list, rc, stdout=joined, stderr="")

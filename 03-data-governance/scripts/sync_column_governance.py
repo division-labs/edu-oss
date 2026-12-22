@@ -7,6 +7,7 @@ import argparse
 import csv
 import json
 import os
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -124,10 +125,9 @@ def _collect_live_openmetadata_tags(om_base: str, headers: dict[str, str]) -> di
         params: dict[str, str | int] = {"fields": "tags,columns,owners,domain", "limit": 100}
         if after:
             params["after"] = after
+        # Fetch page of OpenMetadata table entities and iterate `data`.
         resp = requests.get(f"{om_base}/tables", headers=headers, params=params, timeout=15)
-        # Stop cleanly if OpenMetadata returns an auth/server error mid-pagination.
-        if not resp.ok:
-            break
+        resp.raise_for_status()
         body = resp.json()
         for tbl in body.get("data", []):
             # OpenMetadata FQNs use `<service>.<db>.<schema>.<table>` (4 dot segments).
@@ -212,14 +212,18 @@ def build_column_governance_rows(
             owner: Owning Domain Steward name.
             explicit_desc: Description defined in dbt ``schema.yml`` or ``manifest.json``.
         """
+        # Normalize column name and look up static catalog tags/regimes.
         cname = col_name.lower()
         cat_entry = col_catalog.get(cname, {})
-        # Combine static governance catalog tags with live OpenMetadata tags (deduplicated).
-        cat_tags = [str(t) for t in (cat_entry.get("tags") or [])]
-        cat_regimes = [str(r) for r in (cat_entry.get("regimes") or [])]
+        raw_cat_tags = cat_entry.get("tags")
+        cat_tags = [str(t) for t in raw_cat_tags] if isinstance(raw_cat_tags, list) else []
+        # Extract static privacy regimes and live OpenMetadata column overlay.
+        raw_regimes = cat_entry.get("regimes")
+        cat_regimes = [str(r) for r in raw_regimes] if isinstance(raw_regimes, list) else []
         live = overlay.get((schema, table, cname))
-        # Deduplicate static catalog tags + live OM tags while preserving declaration order.
-        live_tags = [str(t) for t in (live.get("tags") or [])] if live else []
+        raw_live_tags = live.get("tags") if live else None
+        # Merge catalog tags with live OpenMetadata tags while preserving order.
+        live_tags = [str(t) for t in raw_live_tags] if isinstance(raw_live_tags, list) else []
         merged_tags = list(dict.fromkeys([*cat_tags, *live_tags]))
 
         # Column classification respects table perimeter while flagging any higher column tag on L3/L4 tables
@@ -251,8 +255,8 @@ def build_column_governance_rows(
             or str(cat_entry.get("description") or "").strip()
             or f"Governed column {cname} on {schema}.{table}."
         )
-        # Join linked glossary term FQNs with pipe delimiter for dbt seed CSV.
-        g_terms = "|".join(str(g) for g in (cat_entry.get("glossary_terms") or []))
+        raw_g_terms = cat_entry.get("glossary_terms")
+        g_terms = "|".join(str(g) for g in raw_g_terms) if isinstance(raw_g_terms, list) else ""
         # Store normalized governance row keyed by `(schema, table, column)` to let manifest enrich schema.yml.
         records[(schema, table, cname)] = {
             # Identify column uniquely by `(table_schema, table_name, column_name)` and SQL type.
@@ -304,6 +308,7 @@ def build_column_governance_rows(
                     # Supply resolved table-level sensitivity, FERPA tier, and owner.
                     sens,
                     ferpa,
+                    # Supply resolved owner and compiled dbt column description.
                     owner,
                     str(col.get("description") or ""),
                 )
@@ -340,7 +345,6 @@ def build_column_governance_rows(
                     # Pass node-level defaults plus compiled column description.
                     sens,
                     ferpa,
-                    # Supply resolved owner and compiled dbt column description.
                     owner,
                     str(cmeta.get("description") or ""),
                 )
@@ -403,6 +407,7 @@ def compute_analysis_max_classification(
             )
     # Fail safe with `UNKNOWN` / rank 0 when none of the referenced columns exist in catalog.
     if not matched:
+        # Assemble high-water-mark summary across matched sensitivity/FERPA/privacy columns.
         return {
             # Zero matched columns signals uncataloged/custom references needing review.
             "matched_columns": 0,
@@ -421,7 +426,6 @@ def compute_analysis_max_classification(
     # Compute numeric high-water-mark across all matched columns (`max_s`, `max_f`).
     max_s = max(int(str(r["sensitivity_rank"])) for r in matched)
     max_f = max(int(str(r["ferpa_rank"])) for r in matched)
-    # Assemble high-water-mark summary across matched sensitivity/FERPA/privacy columns.
     return {
         "matched_columns": len(matched),
         "max_sensitivity_rank": max_s,
@@ -447,15 +451,28 @@ def main(argv: list[str] | None = None) -> int:
     Returns:
         Exit code ``0`` on success.
     """
+    # Parse CLI flags for output seed path, live OpenMetadata overlay, and strictness.
     parser = argparse.ArgumentParser(description="Sync column governance classification seed from OpenMetadata/dbt.")
     parser.add_argument("--out", type=Path, default=SEED_OUT_PATH)
     parser.add_argument("--from-openmetadata", action="store_true")
+    parser.add_argument("--strict", action="store_true", help="Fail if live OpenMetadata tag collection fails")
+    # Parse CLI arguments against sys.argv or injected test list.
     args = parser.parse_args(argv)
 
     # Optionally overlay live OpenMetadata tags/descriptions when `--from-openmetadata` is passed.
     overlay: dict[tuple[str, str, str], dict[str, object]] = {}
     if args.from_openmetadata:
-        om_base = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").rstrip("/") + "/api/v1"
+        from urllib.parse import urlparse
+
+        # Normalize OpenMetadata host URL and refuse non-local plaintext HTTP.
+        raw_om = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").strip().rstrip("/")
+        parsed = urlparse(raw_om)
+        host = (parsed.hostname or "").lower()
+        # Reject plaintext HTTP outside loopback or `openmetadata-server` DNS.
+        if parsed.scheme == "http" and host not in {"127.0.0.1", "localhost", "::1", "openmetadata-server"}:
+            raise ValueError(f"Refusing plaintext HTTP OpenMetadata URL for non-local host {host!r}.")
+        # Append API v1 path prefix before authenticating.
+        om_base = f"{raw_om}/api/v1"
         try:
             # Import `om_login` lazily so offline static builds work without OpenMetadata running.
             from load_openmetadata_governance import om_login
@@ -463,7 +480,14 @@ def main(argv: list[str] | None = None) -> int:
             # Authenticate and harvest live table/column tags as overlay metadata.
             hdrs = om_login()
             overlay = _collect_live_openmetadata_tags(om_base, hdrs)
-        except Exception:  # noqa: BLE001
+        except (ImportError, requests.RequestException, TimeoutError, ValueError, RuntimeError) as exc:
+            # Fail hard under `--strict` or production; otherwise degrade to static catalog.
+            is_prod = os.getenv("EDUOSS_ENV", "dev").strip().lower() == "production"
+            if args.strict or is_prod:
+                print(f"[sync_column_governance] ERROR: OpenMetadata live sync failed: {exc}", file=sys.stderr)
+                return 1
+            # Warn and continue with static catalog in non-strict dev/demo runs.
+            print(f"[sync_column_governance] WARN: OpenMetadata live sync unavailable ({exc}); using static catalog.", file=sys.stderr)
             # Gracefully fall back to static YAML + manifest if OpenMetadata is offline.
             overlay = {}
 

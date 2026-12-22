@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import duckdb
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
@@ -122,3 +123,78 @@ def test_doctor_cli_json_against_live_workspace() -> None:
     payload = json.loads(proc.stdout)
     assert "summary" in payload and "checks" in payload
     assert isinstance(payload["checks"], list) and len(payload["checks"]) >= 8
+
+
+def test_doctor_fails_when_bootstrap_superset_allowlist_cannot_load(tmp_path: Path) -> None:
+    """Verify #220 doctor never reports PASS on bi_duckdb_isolation when bootstrap_superset.py breaks."""
+    (tmp_path / ".env").write_text("EDUOSS_ENV=production\nSOURCE_MODE=campus\nSOURCE_ERP=banner\n", encoding="utf-8")
+    (tmp_path / "data").mkdir()
+    _make_clean_bi_duckdb(tmp_path / "data" / "university_lakehouse_bi.duckdb")
+    bs_dir = tmp_path / "04-bi-and-analytics" / "superset"
+    bs_dir.mkdir(parents=True)
+    (bs_dir / "bootstrap_superset.py").write_text("def broken(:\n", encoding="utf-8")
+
+    report = doctor.run_doctor(
+        repo_root=tmp_path,
+        env_override={"EDUOSS_ENV": "production", "SOURCE_MODE": "campus", "SOURCE_ERP": "banner"},
+        cmd_runner=lambda cmd: subprocess.CompletedProcess(cmd, 0, stdout="Docker Compose version v2.29.0\n", stderr=""),
+        pg_inspector=lambda _e: ([("ir_analyst_user", False, False)], 4),
+        bronze_validator=lambda: type("R", (), {"passed": True, "checked_tables": 1})(),
+        http_getter=lambda _u, _v: 200,
+        backup_inspector=lambda _e: (True, True, datetime.now(UTC) - timedelta(hours=3)),
+    )
+    iso_checks = [c for c in report["checks"] if c["name"] == "bi_duckdb_isolation"]
+    assert len(iso_checks) == 1
+    assert iso_checks[0]["status"] == "FAIL"
+
+
+def test_audit_drift_profiler_quoting_nan_and_sync_partial_http(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify #220 drift profiler identifier quoting + NaN guard, OpenMetadata URL TLS check, and partial HTTP raise."""
+    import runpy
+
+    import requests
+
+    db_path = tmp_path / "drift.duckdb"
+    con = duckdb.connect(str(db_path))
+    con.execute("CREATE SCHEMA main_gold")
+    con.execute('CREATE TABLE main_gold.mart_sample ("term_code" VARCHAR, "weird col" DOUBLE)')
+    con.executemany(
+        'INSERT INTO main_gold.mart_sample VALUES (?, ?)',
+        [
+            ("20241", 10.0),
+            ("20242", 10.2),
+            ("20243", float("nan")),
+            ("20251", 10.0),
+            ("20252", float("inf")),
+            ("20253", 10.1),
+        ],
+    )
+    con.close()
+
+    dp_mod = runpy.run_path(str(REPO_ROOT / "02-elt-and-orchestration/orchestration/metadata_drift_profiler.py"))
+    assert dp_mod["_modified_z_score"](float("nan"), [10.0, 10.1, 10.2]) is None
+    assert dp_mod["_modified_z_score"](10.1, [10.0, float("nan"), 10.1, float("inf"), 10.2]) == 0.0
+    res = dp_mod["profile_gold_and_semantic_drift"](duckdb_path=db_path)
+    assert res["tables_profiled"] == 1
+    assert res["anomaly_count"] == 0
+
+    om_mod = runpy.run_path(str(REPO_ROOT / "03-data-governance/scripts/load_openmetadata_governance.py"))
+    import pytest as _pytest
+
+    with _pytest.raises(ValueError, match="plaintext HTTP"):
+        om_mod["_validate_om_base_url"]("http://om.campus.edu:8585")
+    assert om_mod["_validate_om_base_url"]("https://om.campus.edu:8585") == "https://om.campus.edu:8585/api/v1"
+
+    sync_mod = runpy.run_path(str(REPO_ROOT / "03-data-governance/scripts/sync_column_governance.py"))
+
+    class _ErrResp:
+        ok = False
+        status_code = 503
+
+        def raise_for_status(self) -> None:
+            raise requests.HTTPError("503 Service Unavailable")
+
+    monkeypatch.setattr(sync_mod["requests"], "get", lambda *_a, **_kw: _ErrResp())
+    with _pytest.raises(requests.HTTPError, match="503"):
+        sync_mod["_collect_live_openmetadata_tags"]("https://om.campus.edu/api/v1", {})
+

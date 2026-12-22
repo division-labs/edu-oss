@@ -13,6 +13,7 @@ References:
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import sys
@@ -21,7 +22,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, time
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, cast
 from urllib.parse import quote_plus
 from zoneinfo import ZoneInfo
 
@@ -1429,10 +1430,10 @@ def is_in_peak_blackout_window(
         if t_start <= t_end:
             # Match half-open `[start, end)` so back-to-back windows do not overlap at boundary.
             if t_start <= cur_t < t_end:
+                # Current time falls inside overnight wrap-around blackout span.
                 return True, entry
         # Overnight wrap-around (e.g., `22:00-02:00`) matches before midnight OR before end.
         elif cur_t >= t_start or cur_t < t_end:
-            # Current time falls inside overnight wrap-around blackout span.
             return True, entry
     return False, None
 
@@ -1611,14 +1612,17 @@ def run_sql_sis_connector(
         ValueError: If ``config.source_erp`` is not a SQL-backed ERP.
         RuntimeError: If no matching vendor tables exist in ``source_schema``.
     """
+    # Verify selected ERP is supported by SQL connector and load pacing parameters.
     if config.source_erp not in ERP_TABLE_CATALOGS:
         raise ValueError(f"SOURCE_ERP={config.source_erp!r} is not a sql_database ERP.")
-    erp: SqlErpName = config.source_erp  # type: ignore[assignment]
+    erp = cast("SqlErpName", config.source_erp)
 
     workers, chunk_size, allow_blackout = get_source_pacing_config()
+    # Evaluate peak registration/census blackout windows before opening ERP engine.
     in_blackout, active_window = is_in_peak_blackout_window(now=now)
     # Defer non-emergency daytime extraction during registration/census peaks.
     if in_blackout and not allow_blackout:
+        # Return extraction telemetry including pacing config and load package count.
         return {
             "skipped": True,
             "reason": "peak_blackout_window",
@@ -1685,19 +1689,30 @@ def run_sql_sis_connector(
             )
             # Use `merge` when both PK and watermark exist; otherwise full-refresh `replace`.
             disposition = "merge" if pk_cols and incremental is not None else "replace"
-            # Pass incremental cursor, chunk size, and strict PII-safe column allowlist.
-            res = sql_table(
-                # Target live SQLAlchemy engine, table name, and optional schema.
-                credentials=engine,
-                table=actual_table,
-                schema=schema,
-                # Apply incremental watermark state and server-side fetch chunk size.
-                incremental=incremental,
-                chunk_size=chunk_size,
-                # Restrict extracted columns and assign PK/merge disposition hints.
-                included_columns=inc_cols,
-                write_disposition=disposition,
-                primary_key=pk_cols or None,
+            res = (
+                sql_table(
+                    # Target live SQLAlchemy engine, table name, and optional schema.
+                    credentials=engine,
+                    table=actual_table,
+                    schema=schema,
+                    # Apply incremental watermark state and server-side fetch chunk size.
+                    incremental=incremental,
+                    chunk_size=chunk_size,
+                    # Restrict extracted columns and assign PK/merge disposition hints.
+                    included_columns=inc_cols,
+                    write_disposition=disposition,
+                    primary_key=pk_cols,
+                )
+                if pk_cols
+                else sql_table(
+                    credentials=engine,
+                    table=actual_table,
+                    schema=schema,
+                    incremental=incremental,
+                    chunk_size=chunk_size,
+                    included_columns=inc_cols,
+                    write_disposition=disposition,
+                )
             )
             # Track resource and lowercase table name for downstream ODS index creation.
             resources.append(res)
@@ -1724,8 +1739,7 @@ def run_sql_sis_connector(
             dataset_name=dataset,
         )
         schema_contract = resolve_dlt_schema_contract()
-        # Run extract -> normalize -> load explicitly so max_parallel_items=1 is
-        # honored (preventing dlt from opening concurrent SQL queries against ERP).
+        # Keep sequential extraction (max_parallel_items=1, workers=1) by default to protect source ERPs
         pipeline.extract(
             resources,
             max_parallel_items=1 if workers == 1 else workers,
@@ -1739,7 +1753,6 @@ def run_sql_sis_connector(
         if config.ingestion_target == "postgres_ods":
             # Add B-tree indexes on `_dlt_load_id` so ODS -> DuckDB watermark scans stay O(log N).
             _ensure_postgres_ods_load_id_indexes(dataset, extracted_tables)
-        # Return extraction telemetry including pacing config and load package count.
         return {
             # Loaded table list, target dataset, destination mode, and sync state.
             "tables": extracted_tables,
@@ -1786,6 +1799,7 @@ def reconcile_soft_deletes_pk_diff(
     # Select SQLAlchemy pool settings matching SQLite test fixtures vs live ERP DBs.
     if source_uri.startswith("sqlite:"):
         engine = create_engine(source_uri, poolclass=NullPool, connect_args={"check_same_thread": False})
+    # Omit schema qualifier when ERP driver connects directly to default schema.
     else:
         engine = create_engine(source_uri, pool_size=2, max_overflow=2)
 
@@ -1797,13 +1811,14 @@ def reconcile_soft_deletes_pk_diff(
             if source_schema:
                 pk_expr = ", ".join(f'"{c}"' for c in pk_cols)
                 src_ref = f'"{source_schema}"."{src_tbl}"'
-            # Omit schema qualifier when ERP driver connects directly to default schema.
             else:
+                # Connect to default schema directly when `source_schema` is empty.
                 pk_expr = ", ".join(f'"{c}"' for c in pk_cols)
                 src_ref = f'"{src_tbl}"'
             # Materialize lightweight set of active source primary-key tuples.
             src_pks = {tuple(row) for row in sconn.execute(text(f"SELECT {pk_expr} FROM {src_ref}"))}
 
+        # Normalize ODS target table and PK names to lowercase for PostgreSQL catalog lookup.
         ods_tbl = table_name.lower()
         ods_pk_cols = [c.lower() for c in pk_cols]
         with pg_conn.cursor() as cur:
@@ -1823,7 +1838,6 @@ def reconcile_soft_deletes_pk_diff(
             if missing:
                 # Inspect ODS columns so we only update `_ods_is_deleted` / `_dlt_load_id` if present.
                 cur.execute(
-                    # Query `information_schema.columns` for soft-delete & load-ID metadata columns.
                     """
                     SELECT column_name FROM information_schema.columns
                     WHERE table_schema = %s AND table_name = %s;
@@ -1842,6 +1856,7 @@ def reconcile_soft_deletes_pk_diff(
                     if "_dlt_load_id" in existing_cols:
                         # Generate monotonic microsecond-precision epoch load ID string.
                         new_load_id = f"{time_mod.time():.6f}"
+                        # Tables without `_dlt_load_id` still receive soft-delete timestamps.
                         upd = sql.SQL(
                             'UPDATE {}.{} SET _ods_is_deleted = TRUE, _ods_deleted_at = NOW(), "_dlt_load_id" = %s WHERE {}'
                         ).format(sql.Identifier(ods_schema), sql.Identifier(ods_tbl), where_clause)
@@ -1849,7 +1864,6 @@ def reconcile_soft_deletes_pk_diff(
                         for pk_val in missing:
                             cur.execute(upd, (new_load_id, *pk_val))
                     else:
-                        # Tables without `_dlt_load_id` still receive soft-delete timestamps.
                         upd = sql.SQL(
                             "UPDATE {}.{} SET _ods_is_deleted = TRUE, _ods_deleted_at = NOW() WHERE {}"
                         ).format(sql.Identifier(ods_schema), sql.Identifier(ods_tbl), where_clause)
@@ -1874,16 +1888,19 @@ def _ensure_postgres_ods_load_id_indexes(ods_schema: str, tables: Sequence[str])
     """
     if not tables:
         return
+    logger = logging.getLogger(__name__)
+    # Connect to PostgreSQL ODS; skip gracefully if unreachable.
     try:
         pg_conn = psycopg2.connect(**_resolve_postgres_ods_psycopg_kwargs())
-    except Exception:  # noqa: BLE001
+    except psycopg2.Error as exc:
+        logger.warning("Skipping ODS _dlt_load_id indexing: PostgreSQL connect failed (%s).", exc)
         return
+    # Inspect each extracted ODS table and create B-tree index on `_dlt_load_id` when present.
     try:
         with pg_conn.cursor() as cur:
             for tbl in tables:
                 # Verify `_dlt_load_id` exists before issuing `CREATE INDEX` on `tbl`.
                 cur.execute(
-                    # Probe `information_schema` so tables lacking `_dlt_load_id` are skipped cleanly.
                     """
                     SELECT 1 FROM information_schema.columns
                     WHERE table_schema = %s AND table_name = %s AND column_name = '_dlt_load_id';
@@ -1903,14 +1920,15 @@ def _ensure_postgres_ods_load_id_indexes(ods_schema: str, tables: Sequence[str])
                         )
                     )
         pg_conn.commit()
-    except Exception:  # noqa: BLE001
+    except psycopg2.Error as exc:
+        logger.warning("Rolling back ODS _dlt_load_id indexing after error (%s).", exc)
         # Roll back partial index DDL without failing the already-committed dlt load.
         pg_conn.rollback()
     finally:
         pg_conn.close()
 
 
-def _resolve_postgres_ods_psycopg_kwargs() -> dict[str, object]:
+def _resolve_postgres_ods_psycopg_kwargs() -> dict[str, Any]:
     """Build ``psycopg2.connect`` kwargs for Postgres ODS with ``ODS_POSTGRES_*`` overrides.
 
     Returns:
@@ -1921,8 +1939,8 @@ def _resolve_postgres_ods_psycopg_kwargs() -> dict[str, object]:
         sys.path.insert(0, scripts_dir)
     from runtime_secrets import get_pg_connect_kwargs, get_secret
 
-    # Start from SIS Postgres defaults, then apply any dedicated `ODS_POSTGRES_*` overrides.
-    kw = get_pg_connect_kwargs()
+    # Inherit base PostgreSQL kwargs and override `host` when `ODS_POSTGRES_HOST` is set.
+    kw: dict[str, Any] = dict(get_pg_connect_kwargs())
     if os.getenv("ODS_POSTGRES_HOST", "").strip():
         kw["host"] = os.getenv("ODS_POSTGRES_HOST", "").strip()
     # Allow overriding ODS TCP port independently from SIS OLTP.

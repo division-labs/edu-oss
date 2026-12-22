@@ -16,6 +16,21 @@ DUCKDB_PATH = REPO_ROOT / "data" / "university_lakehouse.duckdb"
 EXPORT_DIR = REPO_ROOT / "data" / "exports" / "reporting_packages"
 
 
+ALLOWED_EXPORT_TABLES: frozenset[str] = frozenset(
+    {
+        "main_gold.mart_ipeds_dcs_key_value_upload",
+        "main_gold.mart_cgs_graduate_survey",
+        "main_gold.mart_usnews_ranking_extract",
+        "main_gold.mart_nsf_sed_summary",
+        "main_gold.mart_cds_full_extract",
+        "main_gold.mart_cupahr_faculty_survey",
+        "main_gold.mart_delaware_cost_study",
+        "main_gold.mart_sam_outcomes",
+        "main_gold.mart_nsf_sed_doctoral_extract",
+    }
+)
+
+
 def _fetch_table(con: duckdb.DuckDBPyConnection, fq_table: str) -> tuple[list[str], list[tuple[Any, ...]]]:
     """Fetch column names and all rows from a fully-qualified DuckDB table.
 
@@ -26,6 +41,8 @@ def _fetch_table(con: duckdb.DuckDBPyConnection, fq_table: str) -> tuple[list[st
     Returns:
         Tuple of ``(column_names, row_tuples)``.
     """
+    if fq_table not in ALLOWED_EXPORT_TABLES:
+        raise ValueError(f"Disallowed reporting export table: {fq_table!r}")
     # Query complete table and preserve column order from cursor metadata.
     rel = con.execute(f"SELECT * FROM {fq_table}")
     cols = [d[0] for d in rel.description]
@@ -106,6 +123,7 @@ def export_all_reporting_packages(
             "\n".join(str(r[kv_idx]) for r in dcs_rows) + ("\n" if dcs_rows else ""),
             encoding="utf-8",
         )
+        # Append hashed provenance record for this survey deliverable.
         artifacts.append(
             {
                 # Record NCES IPEDS DCS batch artifact metadata and SHA-256 digest.
@@ -195,7 +213,7 @@ def export_all_reporting_packages(
                     _write_csv(out_file, cols, rows)
                 else:
                     _write_json(out_file, cols, rows)
-                # Append hashed provenance record for this survey deliverable.
+                # Tag manifest entry as `L4_Restricted` for downstream DLP handling.
                 artifacts.append(
                     {
                         "platform": platform,
@@ -211,8 +229,8 @@ def export_all_reporting_packages(
         if include_restricted_sed:
             sed_cols, sed_rows = _fetch_table(con, "main_gold.mart_nsf_sed_doctoral_extract")
             sed_path = out_dir / "nsf_sed_doctoral_roster_RESTRICTED.csv"
+            # Write restricted CSV and append its SHA-256 digest to manifest artifacts.
             _write_csv(sed_path, sed_cols, sed_rows)
-            # Tag manifest entry as `L4_Restricted` for downstream DLP handling.
             artifacts.append(
                 {
                     "platform": "NSF_SED_Unit_Record",

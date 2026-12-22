@@ -68,12 +68,23 @@ def main() -> int:
     """
     # Prefer mounted Docker secret file over fallback env password when present.
     user = os.getenv("SIS_POSTGRES_USER", "sis_admin")
+    eduoss_env = os.getenv("EDUOSS_ENV", "dev").strip().lower()
     pw_file = os.getenv("SIS_POSTGRES_PASSWORD_FILE", "").strip()
-    if pw_file and Path(pw_file).is_file():
-        pw = Path(pw_file).read_text(encoding="utf-8").strip()
+    # Fail closed if *_FILE points to a missing or empty secret file.
+    if pw_file:
+        p = Path(pw_file)
+        if not p.is_file():
+            raise FileNotFoundError(f"SIS_POSTGRES_PASSWORD_FILE points to missing file: {pw_file}")
+        # Read stripped secret text and reject empty mounted files.
+        pw = p.read_text(encoding="utf-8").strip()
+        if not pw:
+            raise ValueError(f"SIS_POSTGRES_PASSWORD_FILE is empty: {pw_file}")
     else:
-        # Fall back to env password (or local dev default) when secret file is absent.
-        pw = os.getenv("SIS_POSTGRES_PASSWORD", "change_me_local_oltp")
+        # Refuse empty passwords in production; allow dev default only in non-prod.
+        default_pw = "" if eduoss_env == "production" else "change_me_local_oltp"
+        pw = os.getenv("SIS_POSTGRES_PASSWORD", default_pw).strip()
+        if not pw:
+            raise ValueError("SIS_POSTGRES_PASSWORD or SIS_POSTGRES_PASSWORD_FILE must be non-empty.")
     # Write rendered userlist entry directly to stdout for entrypoint redirection.
     print(render_userlist({user: pw}), end="")
     return 0

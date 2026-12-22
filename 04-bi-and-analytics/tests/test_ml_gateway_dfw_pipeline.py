@@ -260,3 +260,18 @@ def test_unified_storage_ml_profile_and_caddy_isolation() -> None:
     resources = policies["ml-pipeline-rw"]["Statement"][1]["Resource"]
     assert "arn:aws:s3:::lakehouse-ml-features/*" in resources
     assert "arn:aws:s3:::lakehouse-ml-models/*" in resources
+
+
+def test_grouped_temporal_split_prevents_course_and_term_leakage(tmp_path: Path) -> None:
+    """Verify #220 ML train/calibration/test split uses temporal or course-group holdout without leakage."""
+    db_path = tmp_path / "lakehouse_split.duckdb"
+    _create_synthetic_l2_duckdb(db_path)
+    feat_tbl = extract_l2_feature_table(db_path)
+    ml_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/ml/gateway_dfw_xgboost.py"))
+    _, y_vec = ml_mod["_build_feature_matrix"](feat_tbl)
+    idx_train, idx_cal, idx_test = ml_mod["_split_grouped_temporal_train_cal_test"](feat_tbl, y_vec)
+    assert set(idx_train).isdisjoint(set(idx_cal))
+    assert set(idx_train).isdisjoint(set(idx_test))
+    term_seqs = feat_tbl.column("term_seq_num").to_pylist()
+    assert max(term_seqs[i] for i in idx_train) < min(term_seqs[i] for i in [*idx_cal, *idx_test])
+

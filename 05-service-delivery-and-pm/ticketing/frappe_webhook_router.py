@@ -24,7 +24,14 @@ class RoutedTicket(TypedDict):
 
 
 def load_intake_config(path: Path = SCHEMA_PATH) -> dict[str, object]:
-    """Load declarative Frappe Helpdesk intake and routing configuration."""
+    """Load declarative Frappe Helpdesk intake and routing configuration.
+
+    Args:
+        path: Path to ``intake_schemas.yaml``.
+
+    Returns:
+        Parsed YAML intake schema dictionary.
+    """
     return dict(yaml.safe_load(path.read_text(encoding="utf-8")))
 
 

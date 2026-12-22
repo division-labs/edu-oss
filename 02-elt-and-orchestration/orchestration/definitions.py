@@ -392,13 +392,16 @@ def quarterly_compliance_audit_report(context: AssetExecutionContext) -> str:
     context.log.info(f"Generated compliance audit artifacts: {md_path.name}, {json_path.name}")
     # Archive audit JSON/Markdown to `lakehouse-gold` when MinIO is running.
     try:
+        from minio.error import S3Error
+
+        # Acquire gold-writer MinIO client and verify bucket existence before uploading.
         client = get_minio_client("gold-writer")
         bucket = os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold")
         if client.bucket_exists(bucket):
             # Upload both machine-readable JSON and human-readable Markdown audit evidence.
             for fpath in (json_path, md_path):
                 client.fput_object(bucket, f"compliance/audits/{fpath.name}", str(fpath))
-    except Exception as exc:  # noqa: BLE001
+    except (S3Error, OSError, ConnectionError, TimeoutError, ValueError, RuntimeError) as exc:
         context.log.warning(f"MinIO archival of compliance audit skipped ({exc}).")
     return f"audit_generated:{report['eduai_audit_summary']['total_entries']}"
 

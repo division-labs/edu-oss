@@ -19,8 +19,8 @@ services:
       - --skip-character-set-client-handshake
       - --innodb-snapshot-isolation=OFF
     environment:
-      MYSQL_ROOT_PASSWORD: admin
-      MARIADB_ROOT_PASSWORD: admin
+      MYSQL_ROOT_PASSWORD: ${FRAPPE_DB_ROOT_PASSWORD:-}
+      MARIADB_ROOT_PASSWORD: ${FRAPPE_DB_ROOT_PASSWORD:-}
     volumes:
       - frappe_mariadb_data:/var/lib/mysql
     networks:
@@ -87,7 +87,8 @@ services:
         if [ -d "sites/frontend" ]; then
           echo "Site frontend already exists, skipping creation";
         else
-          bench new-site --mariadb-user-host-login-scope='%' --admin-password=admin --db-root-username=root --db-root-password=admin --install-app helpdesk --set-default frontend;
+          [ -n "${FRAPPE_PASSWORD:-}" ] && [ -n "${FRAPPE_DB_ROOT_PASSWORD:-}" ] || { echo "FRAPPE_PASSWORD and FRAPPE_DB_ROOT_PASSWORD must be set" >&2; exit 1; };
+          bench new-site --mariadb-user-host-login-scope='%' --admin-password="${FRAPPE_PASSWORD}" --db-root-username=root --db-root-password="${FRAPPE_DB_ROOT_PASSWORD}" --install-app helpdesk --set-default frontend;
         fi;
     volumes:
       - frappe_sites:/home/frappe/frappe-bench/sites
@@ -110,8 +111,8 @@ services:
     environment:
       DB_HOST: frappe-mariadb
       DB_PORT: "3306"
-      MYSQL_ROOT_PASSWORD: admin
-      MARIADB_ROOT_PASSWORD: admin
+      MYSQL_ROOT_PASSWORD: ${FRAPPE_DB_ROOT_PASSWORD:-}
+      MARIADB_ROOT_PASSWORD: ${FRAPPE_DB_ROOT_PASSWORD:-}
     volumes:
       - frappe_sites:/home/frappe/frappe-bench/sites
       - frappe_logs:/home/frappe/frappe-bench/logs
@@ -188,7 +189,7 @@ services:
       - frappe_sites:/home/frappe/frappe-bench/sites
       - frappe_logs:/home/frappe/frappe-bench/logs
     ports:
-      - "8089:8080"
+      - "127.0.0.1:8089:8080"
     networks:
       - eduoss_itsm_net
 

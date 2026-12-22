@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import csv
 import json
+import logging
 import os
 import platform
 import re
+import sys
+import time
 from pathlib import Path
 
 import duckdb
@@ -20,6 +23,39 @@ from sqlglot import exp
 load_dotenv()
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+_SCRIPTS_DIR = str(REPO_ROOT / "scripts")
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from structured_log import append_compact_trace, get_logger, log_event
+
+LOGGER = get_logger("eduoss.eduai.engine")
+EDUAI_TRACE_PATH = Path(
+    os.getenv("EDUOSS_EDUAI_TRACE_PATH", str(REPO_ROOT / "data" / "exports" / "eduai_traces.jsonl"))
+)
+
+
+def _trace_thinking_enabled() -> bool:
+    """Return ``True`` when bounded EduAI thinking-summary capture is enabled via env."""
+    return os.getenv("EDUOSS_EDUAI_TRACE_THINKING", "false").strip().lower() in {"1", "true", "yes"}
+
+
+def _emit_eduai_trace(stage: str, *, level: int = logging.INFO, **fields: object) -> None:
+    """Emit a compact operational trace event to structured stdout and rotating ``eduai_traces.jsonl``.
+
+    Args:
+        stage: Lifecycle stage identifier (for example ``"decider_allowed"`` or ``"query_completed"``).
+        level: Standard ``logging`` severity level for stdout emission.
+        **fields: Compact metadata fields (never raw student rows).
+    """
+    # Filter null metadata fields before emitting to structured stdout and rotating JSONL sink.
+    clean_fields = {k: v for k, v in fields.items() if v is not None}
+    log_event(LOGGER, level, f"eduai:{stage}", stage=stage, **clean_fields)
+    # Persist compact trace entry best-effort without interrupting query execution on I/O errors.
+    try:
+        append_compact_trace(EDUAI_TRACE_PATH, {"stage": stage, **clean_fields})
+    except OSError as exc:
+        LOGGER.warning("Skipping eduai_traces.jsonl append: %s", exc)
 OLLAMA_URL = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "gemma4:26b")
 DECIDER_URL = (os.getenv("EDUOSS_EDUAI_DECIDER_HOST") or OLLAMA_URL).rstrip("/")
@@ -249,15 +285,16 @@ def extract_role_scoped_metadata(
 
     # Prefer isolated L1/L2 BI snapshot; fall back to full lakehouse only if absent.
     target_db = duckdb_path if duckdb_path.exists() else FALLBACK_DUCKDB_PATH
-    con = duckdb.connect(str(target_db), read_only=True)
+    con: duckdb.DuckDBPyConnection | None = None
     # Initialize latest-term watermark variables populated from live DuckDB bounds.
     max_enroll_term = ""
     max_ret_cohort = ""
     max_ret_term = ""
+    # Probe latest enrollment term_code so LLM prompt avoids future-year guesses.
     try:
+        con = duckdb.connect(str(target_db), read_only=True)
         # Query column schemas only (never data rows) from DuckDB catalog.
         rows = con.execute(
-            # Aggregate column names and types per `schema.table` for prompt context.
             """
             SELECT table_schema || '.' || table_name AS fq_name,
                    STRING_AGG(column_name || ' ' || data_type, ', ') AS cols
@@ -267,33 +304,41 @@ def extract_role_scoped_metadata(
             ORDER BY 1
             """
         ).fetchall()
-        # Probe latest enrollment term_code so LLM prompt avoids future-year guesses.
+        # Probe latest retention entry cohort term_code when retention mart exists.
         try:
             r_enr = con.execute("SELECT MAX(term_code) FROM main_semantic.sem_enrollment_kpis").fetchone()
             # Record max enrollment term when semantic KPI view is populated.
             if r_enr and r_enr[0]:
                 max_enroll_term = str(r_enr[0])
-        except duckdb.Error:
+        except duckdb.CatalogException:
             pass
-        # Probe latest retention entry cohort term_code when retention mart exists.
+        except duckdb.Error as exc:
+            LOGGER.warning("Skipping sem_enrollment_kpis bound probe: %s", exc)
+        # Probe latest retention cohort term_code for active-window context.
         try:
             r_ret = con.execute("SELECT MAX(cohort_term_code) FROM main_gold.mart_ipeds_retention").fetchone()
             # Record latest cohort term string if retention mart has rows.
             if r_ret and r_ret[0]:
                 max_ret_cohort = str(r_ret[0])
-        except duckdb.Error:
+        except duckdb.CatalogException:
             pass
-        # Probe latest retention measurement term_code for active-window context.
+        except duckdb.Error as exc:
+            LOGGER.warning("Skipping mart_ipeds_retention cohort probe: %s", exc)
+        # Probe latest retention measurement term_code alongside cohort term.
         try:
             r_ret_term = con.execute("SELECT MAX(retention_term_code) FROM main_gold.mart_ipeds_retention").fetchone()
             # Record latest measurement term string for retention prompt grounding.
             if r_ret_term and r_ret_term[0]:
                 max_ret_term = str(r_ret_term[0])
-        except duckdb.Error:
+        except duckdb.CatalogException:
             pass
+        except duckdb.Error as exc:
+            LOGGER.warning("Skipping mart_ipeds_retention term probe: %s", exc)
     finally:
-        # Always close read-only DuckDB connection before loading YAML glossary.
-        con.close()
+        # Close read-only DuckDB connection even when metadata probes fail.
+        if con is not None:
+            # Always close read-only DuckDB connection before loading YAML glossary.
+            con.close()
 
     # Format only role-authorized L1/L2 tables into the LLM schema prompt.
     schema_lines = [
@@ -351,7 +396,6 @@ def extract_role_scoped_metadata(
     # Assemble complete prompt context with schema, glossary, and term aliases.
     return (
         f"Role: {role}\n{rls_note}\n\n"
-        # Include schema definitions, glossary definitions, and term mappings.
         "Allowed Certified Tables (Level 1 Public / Level 2 Internal Aggregated ONLY):\n"
         + "\n".join(schema_lines)
         # Append governed Business Glossary definitions section.
@@ -380,6 +424,7 @@ def validate_role_scoped_sql(
             DuckDB table functions are used, or unauthorized tables/schemas are
             referenced.
     """
+    # Parse SQL under DuckDB dialect to inspect full AST structure.
     try:
         # Resolve role-authorized L1/L2 tables and union static + dynamic restricted sets.
         allowed = get_allowed_tables_for_role(role, manifest_path=manifest_path)
@@ -394,7 +439,7 @@ def validate_role_scoped_sql(
     if not cleaned:
         raise ValueError("Generated SQL is empty.")
 
-    # Parse SQL under DuckDB dialect to inspect full AST structure.
+    # Parse SQL string under DuckDB dialect to verify syntactic validity.
     try:
         statements = sqlglot.parse(cleaned, read="duckdb")
     except sqlglot_errors.ParseError as exc:
@@ -412,6 +457,7 @@ def validate_role_scoped_sql(
 
     # Walk every AST node to ban DML/DDL, vacuous `WHERE 1=0`, and file/env functions.
     for node in stmt.walk():
+        # Block any disallowed AST node (INSERT/UPDATE/DELETE/CREATE/DROP/COPY/CALL).
         if _DISALLOWED_AST_NODES and isinstance(node, _DISALLOWED_AST_NODES):
             raise ValueError(f"Generated SQL violated sensitivity guardrail (disallowed AST node {type(node).__name__}).")
         if isinstance(node, exp.Where):
@@ -560,6 +606,13 @@ _NON_COUNT_COL_RE = re.compile(
 )
 
 
+def _is_enforced_ferpa_environment() -> bool:
+    """Return True when running in production or standup security profile."""
+    eduoss_env = os.getenv("EDUOSS_ENV", "dev").strip().lower()
+    sec_profile = os.getenv("EDUOSS_SECURITY_PROFILE", "demo").strip().lower()
+    return eduoss_env == "production" or sec_profile == "standup"
+
+
 def get_ferpa_suppression_config() -> tuple[bool, int, frozenset[str]]:
     r"""Return ``(enabled, threshold, suppressed_roles)`` from configurable environment settings.
 
@@ -567,15 +620,22 @@ def get_ferpa_suppression_config() -> tuple[bool, int, frozenset[str]]:
         Tuple ``(enabled, threshold, suppressed_roles)`` governing small-cell
         masking on EduAI query results.
     """
+    # Enforce mandatory FERPA suppression when running in production/standup mode.
+    enforced = _is_enforced_ferpa_environment()
     # Parse boolean toggle (defaults enabled unless explicitly set false/off).
     raw_enabled = os.getenv("EDUOSS_FERPA_SUPPRESSION_ENABLED", "true").strip().lower()
     enabled = raw_enabled not in {"0", "false", "no", "off"}
+    if enforced and not enabled:
+        raise ValueError("EDUOSS_FERPA_SUPPRESSION_ENABLED cannot be disabled in production or standup mode.")
+    # Clamp threshold >= 1 (default 10 per IPEDS/FERPA small-cell convention) and >= 10 in prod.
     raw_thresh = os.getenv("EDUOSS_FERPA_SUPPRESSION_THRESHOLD", "10").strip()
-    # Clamp threshold >= 1 (default 10 per IPEDS/FERPA small-cell convention).
     try:
         threshold = max(1, int(raw_thresh))
     except ValueError:
         threshold = 10
+    # Enforce minimum n >= 10 cutoff in production/standup environments.
+    if enforced and threshold < 10:
+        raise ValueError("EDUOSS_FERPA_SUPPRESSION_THRESHOLD must be >= 10 in production or standup mode.")
     # Parse comma-separated suppressed roles (default Provost + Dean).
     raw_roles = os.getenv("EDUOSS_FERPA_SUPPRESSED_ROLES", "").strip()
     # Split custom role list if set; otherwise apply default `provost_user`/`dean_eng_user`.
@@ -583,6 +643,9 @@ def get_ferpa_suppression_config() -> tuple[bool, int, frozenset[str]]:
         roles = frozenset(r.strip() for r in raw_roles.split(",") if r.strip())
     else:
         roles = DEFAULT_FERPA_SUPPRESSED_ROLES
+    # Never allow standup/production overrides to drop default Provost/Dean suppression.
+    if enforced:
+        roles = roles | DEFAULT_FERPA_SUPPRESSED_ROLES
     return enabled, threshold, roles
 
 
@@ -656,9 +719,15 @@ def _suppress_small_cells(
         New list of row dictionaries with small-cell counts (``0 < val < threshold``)
         replaced by ``"Suppressed (n < <threshold>)"``.
     """
+    # Enforce `n >= 10` FERPA suppression unconditionally in production/standup environments.
     cfg_enabled, cfg_threshold, suppressed_roles = get_ferpa_suppression_config()
+    enforced = _is_enforced_ferpa_environment()
     eff_enabled = cfg_enabled if enabled is None else enabled
     eff_threshold = cfg_threshold if threshold is None else max(1, threshold)
+    # Lock suppression on with floor `n >= 10` whenever running in production/standup.
+    if enforced:
+        eff_enabled = True
+        eff_threshold = max(10, eff_threshold)
     # Bypass suppression when disabled globally or caller's role has full analyst clearance.
     if not eff_enabled:
         return [dict(row) for row in rows]
@@ -773,7 +842,6 @@ def load_column_governance_rules(
                     # Collect lowercase table names in `main_gold` matching `dim_column_governance`.
                     str(r[0]).lower()
                     for r in con.execute(
-                        # Verify `dim_column_governance` exists before querying it.
                         "SELECT table_name FROM information_schema.tables "
                         "WHERE table_schema = 'main_gold' AND table_name = 'dim_column_governance'"
                     ).fetchall()
@@ -781,7 +849,6 @@ def load_column_governance_rules(
                 if "dim_column_governance" in tbls:
                     # Fetch sensitivity flags for every governed column across warehouse layers.
                     cur = con.execute(
-                        # Select schema, column, sensitivity tier, and all five compliance flags.
                         "SELECT table_schema, column_name, sensitivity_level, "
                         "is_pii, is_rhi, is_phi, is_ferpa_record, is_title_iv "
                         "FROM main_gold.dim_column_governance"
@@ -1042,10 +1109,10 @@ def _ollama_generate_post(
         Tuple ``(requests.Response, active_model_tag)`` after any fallback retry.
     """
     active_model = str(payload.get("model") or OLLAMA_MODEL)
-    # Force non-thinking generation by default (`think: False` goes first so
-    # caller overrides in `payload` remain respected if explicitly supplied).
-    req_payload = {"think": False, **payload, "model": active_model}
+    req_payload = {"think": _trace_thinking_enabled(), **payload, "model": active_model}
+    # Retry `/api/generate` against the resolved model tag (and strip `think` if 400).
     resp = requests.post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
+    # Strip `think` flag if older Ollama binary returns 400 on resolved model.
     if resp.status_code == 400 and "think" in req_payload:
         # Older Ollama servers (< thinking support) return 400 Unknown field 'think'.
         req_payload = {k: v for k, v in req_payload.items() if k != "think"}
@@ -1060,12 +1127,12 @@ def _ollama_generate_post(
             # when the decider fell back to sharing the main conversational model.
             if req_payload.get("keep_alive") == 0 and active_model == OLLAMA_MODEL:
                 req_payload.pop("keep_alive", None)
-            # Retry `/api/generate` against the resolved model tag (and strip `think` if 400).
+            # Retry `/api/generate` against resolved Ollama tag (stripping `think` on HTTP 400).
             resp = requests.post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
-            # Strip `think` flag if older Ollama binary returns 400 on resolved model.
             if resp.status_code == 400 and "think" in req_payload:
                 req_payload = {k: v for k, v in req_payload.items() if k != "think"}
                 resp = requests.post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
+    # Return final HTTP response along with the active model tag used.
     return resp, active_model
 
 
@@ -1119,10 +1186,12 @@ def evaluate_ollama_decider(
         except ValueError as exc:
             # Fail closed when `/v1/systemone` returns non-JSON body.
             return {
+                # Set every compliance flag True on incomplete verdict vector (fail-closed).
                 **{f: True for f in DECIDER_FLAGS},
                 "allowed": False,
                 # Report parse exception and fallback suggestion in blocked verdict.
                 "blocked_reasons": [f"Decider /v1/systemone returned invalid JSON ({exc})"],
+                # Force `fail_closed` source marker when `/v1/systemone` drops flags.
                 "safe_reformulation": _DEFAULT_SAFE_REFORMULATION,
                 "source": "fail_closed",
                 "decider_model": decider_model,
@@ -1131,11 +1200,11 @@ def evaluate_ollama_decider(
         answers = body.get("answers") if isinstance(body, dict) else None
         if not isinstance(answers, dict) or any(f not in answers for f in DECIDER_FLAGS):
             return {
-                # Set every compliance flag True on incomplete verdict vector (fail-closed).
+                # Mark all flags True on non-numeric classifier outputs.
                 **{f: True for f in DECIDER_FLAGS},
                 "allowed": False,
                 "blocked_reasons": ["Decider /v1/systemone returned incomplete verdict vector (fail-closed)"],
-                # Force `fail_closed` source marker when `/v1/systemone` drops flags.
+                # Include default compliant reformulation hint on schema error.
                 "safe_reformulation": _DEFAULT_SAFE_REFORMULATION,
                 "source": "fail_closed",
                 "decider_model": decider_model,
@@ -1151,7 +1220,7 @@ def evaluate_ollama_decider(
             # Reject booleans or non-numeric scores fail-closed.
             if not isinstance(raw_score, (int, float)) or isinstance(raw_score, bool):
                 return {
-                    # Mark all flags True on non-numeric classifier outputs.
+                    # Fail closed with all six flags True if LLM output is malformed JSON.
                     **{f: True for f in DECIDER_FLAGS},
                     "allowed": False,
                     # Record exact offending flag name for audit diagnostics.
@@ -1171,6 +1240,7 @@ def evaluate_ollama_decider(
         # Permit prompt only when zero compliance flags crossed `threshold`.
         allowed = not any(flags.values())
         return {
+            # Emit all six boolean verdicts alongside approval and source metadata.
             **flags,
             "probabilities": probs,
             # Attach verdict outcome, flagged reasons, and safe reformulation hint.
@@ -1186,7 +1256,6 @@ def evaluate_ollama_decider(
 
     # Fallback when /v1/systemone or pplx-decider-flash is absent: structured JSON via /api/generate.
     decider_system = (
-        # Instruct general local LLM to output strict boolean JSON compliance flags.
         "You are a strict Higher-Ed FERPA/GLBA/HIPAA compliance classifier.\n"
         "Return ONLY valid JSON with boolean keys: "
         "is_pii, is_rhi, is_phi, is_ferpa_non_directory, is_title_iv_aid, is_reidentification_risk, "
@@ -1222,7 +1291,7 @@ def evaluate_ollama_decider(
         parsed = json.loads(str(gen_resp.json().get("response", "")))
     except (ValueError, TypeError) as exc:
         return {
-            # Fail closed with all six flags True if LLM output is malformed JSON.
+            # Fail closed when any compliance key is missing or non-boolean.
             **{f: True for f in DECIDER_FLAGS},
             "allowed": False,
             # Record parse failure reason in fail-closed verdict.
@@ -1235,11 +1304,9 @@ def evaluate_ollama_decider(
     # Require every flag in `DECIDER_FLAGS` to be a strict JSON boolean (never strings/nulls).
     if not isinstance(parsed, dict) or any(not isinstance(parsed.get(f), bool) for f in DECIDER_FLAGS):
         return {
-            # Fail closed when any compliance key is missing or non-boolean.
             **{f: True for f in DECIDER_FLAGS},
             "allowed": False,
             "blocked_reasons": ["Decider JSON missing strict boolean flags (fail-closed)"],
-            # Include default compliant reformulation hint on schema error.
             "safe_reformulation": _DEFAULT_SAFE_REFORMULATION,
             "source": "fail_closed",
             "decider_model": active_decider,
@@ -1256,7 +1323,6 @@ def evaluate_ollama_decider(
     allowed = not any(flags.values())
     safe_ref = "" if allowed else (str(parsed.get("safe_reformulation") or "").strip() or _DEFAULT_SAFE_REFORMULATION)
     return {
-        # Emit all six boolean verdicts alongside approval and source metadata.
         **flags,
         "allowed": allowed,
         "blocked_reasons": reasons,
@@ -1306,6 +1372,13 @@ def evaluate_prompt_decider(
         # Join all matched preflight block reasons into the error message.
         raw_reasons = preflight.get("blocked_reasons")
         reasons = ", ".join(str(r) for r in raw_reasons) if isinstance(raw_reasons, list) else ""
+        _emit_eduai_trace(
+            "preflight_blocked",
+            level=logging.WARNING,
+            role=role,
+            source=preflight.get("source"),
+            blocked_reasons=reasons,
+        )
         # Raise `DeciderBlockedError` before ever invoking Ollama on disallowed prompts.
         raise DeciderBlockedError(
             f"Request blocked by sensitivity pre-flight guardrail ({reasons}).",
@@ -1317,20 +1390,38 @@ def evaluate_prompt_decider(
     if not use_ollama or not _is_decider_enabled():
         return preflight
 
+    t_dec = time.monotonic()
     # Layer 2: semantic LLM compliance decider over role-authorized L1/L2 table scope.
     allowed_tables = sorted(get_allowed_tables_for_role(role, manifest_path=manifest_path).keys())
     llm_verdict = evaluate_ollama_decider(question, role, allowed_tables=allowed_tables)
+    dec_ms = round((time.monotonic() - t_dec) * 1000.0, 1)
     if not bool(llm_verdict["allowed"]):
         # Extract LLM block reasons and compliant reformulation suggestion.
         raw_llm_reasons = llm_verdict.get("blocked_reasons")
         reasons = ", ".join(str(r) for r in raw_llm_reasons) if isinstance(raw_llm_reasons, list) else ""
         safe_ref = str(llm_verdict.get("safe_reformulation") or _DEFAULT_SAFE_REFORMULATION)
+        _emit_eduai_trace(
+            "decider_blocked",
+            level=logging.WARNING,
+            role=role,
+            source=llm_verdict.get("source"),
+            decider_model=llm_verdict.get("decider_model"),
+            blocked_reasons=reasons,
+            elapsed_ms=dec_ms,
+        )
         # Raise `DeciderBlockedError` if semantic classifier detects privacy/FERPA risk.
         raise DeciderBlockedError(
             f"Request blocked by EduAI Decider guardrail ({reasons}).",
             verdict=llm_verdict,
             safe_reformulation=safe_ref,
         )
+    _emit_eduai_trace(
+        "decider_allowed",
+        role=role,
+        source=llm_verdict.get("source"),
+        decider_model=llm_verdict.get("decider_model"),
+        elapsed_ms=dec_ms,
+    )
     # Return approved Layer-2 semantic decider verdict to Text-to-SQL caller.
     return llm_verdict
 
@@ -1609,6 +1700,7 @@ def generate_and_run_text_to_sql(
         f"{metadata_ctx}"
     )
     active_model = model
+    t_sql = time.monotonic()
     try:
         # Generate candidate DuckDB SELECT query via Ollama at temperature 0.0.
         resp, active_model = _ollama_generate_post(
@@ -1627,18 +1719,34 @@ def generate_and_run_text_to_sql(
         # Raise HTTP errors cleanly so the except block adds `ollama pull` guidance.
         resp.raise_for_status()
     except requests.RequestException as exc:
+        _emit_eduai_trace(
+            "sql_generate_error",
+            level=logging.ERROR,
+            role=role,
+            model=active_model,
+            elapsed_ms=round((time.monotonic() - t_sql) * 1000.0, 1),
+            error=str(exc),
+        )
         # Surface actionable Ollama startup/pull instructions when endpoint fails.
         raise requests.RequestException(
             f"Local Ollama unavailable or model '{active_model}' not pulled at {OLLAMA_URL}. "
             f"Start Ollama and run 'ollama pull {active_model}'. ({exc})"
         ) from exc
-    # Extract generated SQL text and strip optional Markdown ```sql code fences.
-    raw_sql = str(resp.json().get("response", "")).strip()
+    resp_json = resp.json()
+    raw_sql = str(resp_json.get("response", "")).strip()
+    thinking_txt = str(resp_json.get("thinking") or "").strip() if _trace_thinking_enabled() else ""
     # Strip optional markdown ```sql fences if the model wrapped its response.
     raw_sql = re.sub(r"^```(?:sql)?\s*|\s*```$", "", raw_sql, flags=re.IGNORECASE).strip()
     if raw_sql.upper().startswith("REFUSE:"):
         # Propagate model-initiated compliance refusals as structured `DeciderBlockedError`.
         reason = raw_sql.split(":", 1)[1].strip() or "Request outside certified aggregate perimeter."
+        _emit_eduai_trace(
+            "sql_refuse_sentinel",
+            level=logging.WARNING,
+            role=role,
+            model=active_model,
+            reason=reason,
+        )
         raise DeciderBlockedError(
             f"Request blocked by EduAI SQL sentinel ({reason}).",
             # Embed `sql_refuse_sentinel` source tag so audit ledger records refusal.
@@ -1647,12 +1755,23 @@ def generate_and_run_text_to_sql(
         )
     # Enforce strict read-only AST & RBAC table allowlist before opening DuckDB.
     validate_role_scoped_sql(raw_sql, role=role)
+    _emit_eduai_trace(
+        "sql_generated",
+        role=role,
+        model=active_model,
+        sql_len=len(raw_sql),
+        elapsed_ms=round((time.monotonic() - t_sql) * 1000.0, 1),
+        thinking_summary=thinking_txt or None,
+    )
 
+    # Execute role-scoped SQL against L1/L2 BI snapshot with bounded 1-shot repair.
     result_rows: list[dict[str, object]] = []
     if execute:
         allowed_tables = get_allowed_tables_for_role(role)
         # Open strictly the L1/L2 BI snapshot in read-only mode (never full lakehouse).
         con = _open_role_scoped_connection(role, BI_DUCKDB_PATH)
+        repaired = False
+        # Execute query and clean up read-only DuckDB connection in `finally`.
         try:
             diag_reason = ""
             raw_rows: list[dict[str, object]] = []
@@ -1676,7 +1795,6 @@ def generate_and_run_text_to_sql(
                 if domain_bounds:
                     # Include original prompt, broken SQL, DuckDB diagnostic, and real bounds.
                     repair_user = (
-                        # Frame failure context and live distinct dimension values for 1-shot repair.
                         "Revise the previous DuckDB SQL query that failed or returned 0 rows. "
                         "Output ONLY the corrected DuckDB SELECT query or 'REFUSE: <reason>'.\n\n"
                         f"Question: {question}\n"
@@ -1700,10 +1818,12 @@ def generate_and_run_text_to_sql(
                             },
                             timeout=120,
                         )
+                        # Parse repaired SQL response and strip optional Markdown code fences.
                         rep_resp.raise_for_status()
-                        # Normalize markdown fences and enforce `REFUSE:` sentinel on repaired SQL.
-                        cand_sql = str(rep_resp.json().get("response", "")).strip()
+                        rep_json = rep_resp.json()
+                        cand_sql = str(rep_json.get("response", "")).strip()
                         cand_sql = re.sub(r"^```(?:sql)?\s*|\s*```$", "", cand_sql, flags=re.IGNORECASE).strip()
+                        # Handle `REFUSE:` sentinel from repaired LLM completion.
                         if cand_sql.upper().startswith("REFUSE:"):
                             # Propagate sentinel refusal from repaired SQL identically.
                             reason = cand_sql.split(":", 1)[1].strip() or "Request outside certified aggregate perimeter."
@@ -1722,16 +1842,28 @@ def generate_and_run_text_to_sql(
                         raw_rows2 = [dict(zip(cols2, r, strict=True)) for r in rel2.fetchmany(25)]
                         raw_sql = cand_sql
                         raw_rows = raw_rows2
+                        # Mark query as repaired and clear diagnostic failure string.
+                        repaired = True
                         diag_reason = ""
-                    # Swallow repair errors and preserve initial diagnostic for caller handling.
-                    except (requests.RequestException, ValueError, duckdb.Error):
-                        pass
+                    except (requests.RequestException, ValueError, duckdb.Error) as exc:
+                        # Log failed repair attempt and emit compact diagnostic trace.
+                        LOGGER.warning("EduAI SQL self-correction attempt failed: %s", exc)
+                        _emit_eduai_trace("sql_repair_failed", level=logging.WARNING, role=role, reason=diag_reason, error=str(exc))
 
             # Re-raise unresolved SQL execution errors so API callers/UI surface failure.
             if diag_reason and diag_reason.startswith("DuckDB execution error:"):
+                _emit_eduai_trace("duckdb_exec_failed", level=logging.WARNING, role=role, error=diag_reason)
                 raise duckdb.Error(diag_reason)
             # Apply FERPA n < 10 small-cell suppression before returning rows to the UI.
             result_rows = _suppress_small_cells(raw_rows, sql=raw_sql, role=role)
+            # Emit compact completion trace recording model, repair flag, and suppressed row count.
+            _emit_eduai_trace(
+                "query_completed",
+                role=role,
+                model=active_model,
+                repaired=repaired,
+                row_count=len(result_rows),
+            )
         finally:
             con.close()
 

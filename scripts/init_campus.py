@@ -485,6 +485,7 @@ def _default_frappe_purge(env_map: dict[str, str], dry_run: bool) -> dict[str, i
     frappe_url = env_map.get("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
     user = env_map.get("FRAPPE_USER", "Administrator")
     pw = env_map.get("FRAPPE_PASSWORD", "admin")
+    # Open persistent requests session for ticket cleanup queries.
     sess = requests.Session()
     try:
         # Skip gracefully if Frappe Helpdesk is unreachable or rejects login.
@@ -503,8 +504,8 @@ def _default_frappe_purge(env_map: dict[str, str], dry_run: bool) -> dict[str, i
         # Delete only tickets matching known demo raiser emails or `[E2E-`/`[P1_Critical]` prefixes.
         deleted = 0
         for row in res.json().get("data", []):
-            subj = str(row.get("subject", ""))
             # Check raiser email and synthetic subject prefix before deleting.
+            subj = str(row.get("subject", ""))
             raiser = str(row.get("raised_by", ""))
             if raiser in DEMO_FRAPPE_RAISERS or subj.startswith(DEMO_SUBJECT_PREFIXES):
                 deleted += 1

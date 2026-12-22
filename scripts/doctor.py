@@ -59,7 +59,6 @@ class CheckResult:
 
 class CheckDict(TypedDict):
     """JSON-serializable dictionary representation of a single diagnostic check."""
-
     category: str
     name: str
     status: str
@@ -69,7 +68,6 @@ class CheckDict(TypedDict):
 
 class DoctorSummary(TypedDict):
     """Aggregate pass/warn/fail counts returned by ``run_doctor``."""
-
     pass_count: int
     warn_count: int
     fail_count: int
@@ -78,7 +76,6 @@ class DoctorSummary(TypedDict):
 
 class DoctorReport(TypedDict):
     """Top-level structured report produced by ``run_doctor``."""
-
     timestamp_utc: str
     eduoss_env: str
     source_mode: str
@@ -126,7 +123,7 @@ def _detect_ram_gib() -> float | None:
             import ctypes
 
             class _MemoryStatusEx(ctypes.Structure):
-                """Win32 ``MEMORYSTATUSEX`` struct layout for ``GlobalMemoryStatusEx``."""
+                """Win32 ``MEMORYSTATUSEX`` ctypes struct for physical RAM discovery."""
 
                 _fields_ = [
                     ("dwLength", ctypes.c_ulong),
@@ -149,6 +146,7 @@ def _detect_ram_gib() -> float | None:
             # Call Win32 GlobalMemoryStatusEx and convert bytes to GiB.
             if windll is not None and windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
                 return float(stat.ullTotalPhys) / (1024**3)
+            # Return None gracefully if `/proc/meminfo` or `sysctl` fails.
             return None
         # Parse Linux `/proc/meminfo` `MemTotal` entry (expressed in KiB).
         meminfo = Path("/proc/meminfo")
@@ -161,7 +159,6 @@ def _detect_ram_gib() -> float | None:
                     kb = int(line.split()[1])
                     return kb / (1024**2)
     except (OSError, ValueError, subprocess.SubprocessError):
-        # Return None gracefully if `/proc/meminfo` or `sysctl` fails.
         return None
     return None
 
@@ -202,6 +199,7 @@ def check_host_and_env(
                     "host_env",
                     # Flag missing Docker daemon or Compose v2 plugin as FAIL.
                     "docker_compose",
+                    # Record FAIL with installation/daemon start instructions.
                     STATUS_FAIL,
                     # Explain daemon/Compose failure and suggest starting Colima or Docker Desktop.
                     "Docker daemon or Compose v2 unavailable",
@@ -214,7 +212,7 @@ def check_host_and_env(
             CheckResult(
                 "host_env",
                 "docker_compose",
-                # Record FAIL with installation/daemon start instructions.
+                # Emit critical FAIL below 3 GiB free space.
                 STATUS_FAIL,
                 f"Docker check failed: {exc}",
                 "Install Docker CLI + Compose v2 and ensure the daemon is running.",
@@ -243,7 +241,7 @@ def check_host_and_env(
             CheckResult(
                 "host_env",
                 "disk_space",
-                # Emit critical FAIL below 3 GiB free space.
+                # Surface concise Pydantic failure reason and `make validate-env` hint.
                 STATUS_FAIL,
                 f"Critical disk space ({free_gib:.1f} GiB free)",
                 "Reclaim disk space immediately (>= 3 GiB required).",
@@ -307,7 +305,6 @@ def check_host_and_env(
             CheckResult(
                 "host_env",
                 "env_preflight",
-                # Surface concise Pydantic failure reason and `make validate-env` hint.
                 STATUS_FAIL,
                 f"Environment validation failed: {exc.errors()[0].get('msg', exc)}",
                 "Fix .env variables and verify with `make validate-env`.",
@@ -412,6 +409,7 @@ def check_data_and_ferpa(
                 "Run `make purge-synthetic` to wipe synthetic data cleanly.",
             )
         )
+    # Otherwise invoke caller-injected mock validator callback.
     else:
         # Report active clean, synthetic, or campus marker label as PASS.
         state_lbl = "campus_initialized" if campus_m else ("synthetic_initialized" if synth_m else "clean/unmarked")
@@ -440,7 +438,6 @@ def check_data_and_ferpa(
                 f"{r[0]}.{r[1]}"
                 # Fetch user schema/table pairs from BI DuckDB catalog.
                 for r in con.execute(
-                    # Exclude DuckDB internal system catalog schemas.
                     "SELECT table_schema, table_name FROM information_schema.tables "
                     "WHERE table_schema NOT IN ('pg_catalog', 'information_schema')"
                 ).fetchall()
@@ -456,24 +453,39 @@ def check_data_and_ferpa(
         ]
         # Cross-check exported tables against `bootstrap_superset.get_bi_eligible_models()`.
         if not bad:
-            try:
-                import importlib.util
+            # Load `bootstrap_superset.py` dynamically by file path to inspect BI allowlist.
+            bs_path = repo_root / "04-bi-and-analytics" / "superset" / "bootstrap_superset.py"
+            if bs_path.is_file():
+                # Query BI_DUCKDB_AND_SUPERSET SLA latency and compare against BI file mtime.
+                try:
+                    import importlib.util
 
-                # Load `bootstrap_superset.py` dynamically by file path to inspect BI allowlist.
-                bs_path = repo_root / "04-bi-and-analytics" / "superset" / "bootstrap_superset.py"
-                spec = importlib.util.spec_from_file_location("_eduoss_bs", bs_path)
-                # Execute loaded module spec and filter BI tables against eligible model list.
-                if spec and spec.loader:
+                    # Load `bootstrap_superset.py` module spec before executing BI allowlist check.
+                    spec = importlib.util.spec_from_file_location("_eduoss_bs", bs_path)
+                    if spec is None or spec.loader is None:
+                        raise RuntimeError(f"Could not load module spec for {bs_path}")
+                    # Execute `bootstrap_superset.py` module and compare exported tables against L1/L2 allowlist.
                     bs_mod = importlib.util.module_from_spec(spec)
                     spec.loader.exec_module(bs_mod)
-                    # Build set of L1/L2 BI-eligible `schema.table` names.
+                    # Build set of L1/L2 BI-eligible `schema.table` names and flag leaks.
                     allowed = {f"{s}.{n}" for s, n in bs_mod.get_bi_eligible_models()}
                     bad = [t for t in tables if t not in allowed]
-            except (OSError, RuntimeError, ValueError):
-                pass
+                except (ImportError, OSError, RuntimeError, ValueError, SyntaxError) as exc:
+                    # Report exact leaked L3/L4 or non-certified object names for immediate remediation.
+                    results.append(
+                        CheckResult(
+                            "data_ferpa",
+                            "bi_duckdb_isolation",
+                            STATUS_FAIL if eduoss_env in {"production", "sandbox"} else STATUS_WARN,
+                            f"Failed to verify BI allowlist via bootstrap_superset.py: {exc}",
+                            "Ensure 04-bi-and-analytics/superset/bootstrap_superset.py imports cleanly.",
+                        )
+                    )
+                    bad = []
+                    tables = []
         # Record FAIL if any disallowed table leaked into BI DuckDB, else PASS.
         if bad:
-            # Report exact leaked L3/L4 or non-certified object names for immediate remediation.
+            # Confirm zero L3/L4 leaks across all inspected BI DuckDB tables.
             results.append(
                 CheckResult(
                     "data_ferpa",
@@ -484,8 +496,8 @@ def check_data_and_ferpa(
                     "Rebuild BI snapshot cleanly via `bootstrap_superset.py`.",
                 )
             )
-        else:
-            # Confirm zero L3/L4 leaks across all inspected BI DuckDB tables.
+        elif tables or not (repo_root / "04-bi-and-analytics" / "superset" / "bootstrap_superset.py").is_file():
+            # Confirm BI snapshot mtime satisfies SLA threshold.
             results.append(
                 CheckResult(
                     "data_ferpa",
@@ -498,16 +510,15 @@ def check_data_and_ferpa(
 
         # Data Refresh Calendar SLA freshness check (#151)
         if "main_semantic.sem_data_refresh_calendar" in tables:
-            # Query BI_DUCKDB_AND_SUPERSET SLA latency and compare against BI file mtime.
+            # Ensure SLA DuckDB connection closes cleanly even on query errors.
             try:
                 # Read BI_DUCKDB_AND_SUPERSET SLA latency window from semantic calendar.
                 con_sla = duckdb.connect(str(bi_db), read_only=True)
-                # Ensure SLA DuckDB connection closes cleanly even on query errors.
+                # Invoke Bronze contract gate and fail if any required source table/column drifted.
                 try:
                     # Fetch configured SLA max latency hours for the BI DuckDB snapshot.
                     sla_row = con_sla.execute(
                         "SELECT sla_max_latency_hours FROM main_semantic.sem_data_refresh_calendar "
-                        # Filter strictly for the BI DuckDB & Superset SLA element.
                         "WHERE data_element_id = 'BI_DUCKDB_AND_SUPERSET' LIMIT 1"
                     ).fetchone()
                 finally:
@@ -517,7 +528,7 @@ def check_data_and_ferpa(
                 age_h = max(0.0, (datetime.now(UTC).timestamp() - bi_db.stat().st_mtime) / 3600.0)
                 # Record PASS if snapshot age is within calendar SLA, else WARN/FAIL.
                 if age_h <= max_sla_h:
-                    # Confirm BI snapshot mtime satisfies SLA threshold.
+                    # Emit FAIL in production or WARN elsewhere when snapshot exceeds SLA age.
                     results.append(
                         CheckResult(
                             "data_ferpa",
@@ -528,7 +539,7 @@ def check_data_and_ferpa(
                         )
                     )
                 else:
-                    # Emit FAIL in production or WARN elsewhere when snapshot exceeds SLA age.
+                    # Surface Bronze schema contract violations as FAIL.
                     results.append(
                         CheckResult(
                             "data_ferpa",
@@ -540,13 +551,21 @@ def check_data_and_ferpa(
                             "Trigger Dagster `eduoss_daily_elt_job` or `bi_duckdb_snapshot`.",
                         )
                     )
-            # Ignore transient file-stat or DuckDB locking read errors during probe.
-            except (OSError, duckdb.Error):
-                pass
+            except (OSError, duckdb.Error) as exc:
+                # Treat missing/unreadable DuckDB or contract exceptions as FAIL in campus mode.
+                results.append(
+                    CheckResult(
+                        "data_ferpa",
+                        "data_refresh_sla",
+                        STATUS_FAIL if eduoss_env == "production" else STATUS_WARN,
+                        f"Unable to read BI snapshot SLA freshness: {exc}",
+                        "Verify BI DuckDB readability and re-run `bi_duckdb_snapshot`.",
+                    )
+                )
 
     # Run pre-dbt Bronze schema contract check when operating in real campus mode.
     if source_mode == "campus":
-        # Invoke Bronze contract gate and fail if any required source table/column drifted.
+        # Inspect analyst/dean roles and RLS policy count against Postgres.
         try:
             # Use default Bronze contract gate unless a mock validator callback was injected.
             if bronze_validator is None:
@@ -558,7 +577,6 @@ def check_data_and_ferpa(
                 from ingestion.bronze_contract_gate import validate_bronze_schema_contract
 
                 report = validate_bronze_schema_contract()
-            # Otherwise invoke caller-injected mock validator callback.
             else:
                 report = bronze_validator()
             # Record PASS/FAIL based on `report.passed` and checked table count.
@@ -568,7 +586,7 @@ def check_data_and_ferpa(
             if passed:
                 results.append(CheckResult("data_ferpa", "bronze_schema_contract", STATUS_PASS, f"Bronze contract passed ({checked} tables)"))
             else:
-                # Surface Bronze schema contract violations as FAIL.
+                # Fail immediately if any non-admin role can bypass Postgres RLS.
                 results.append(
                     CheckResult(
                         "data_ferpa",
@@ -580,7 +598,7 @@ def check_data_and_ferpa(
                     )
                 )
         except (OSError, RuntimeError, ValueError, duckdb.Error) as exc:
-            # Treat missing/unreadable DuckDB or contract exceptions as FAIL in campus mode.
+            # Fail when expected RBAC roles or public RLS policies have not been applied.
             results.append(
                 CheckResult(
                     "data_ferpa",
@@ -596,13 +614,13 @@ def check_data_and_ferpa(
 
     # Verify PostgreSQL analyst/dean roles lack SUPERUSER/BYPASSRLS and RLS policies exist.
     inspector = pg_inspector or _default_pg_inspector
-    # Inspect analyst/dean roles and RLS policy count against Postgres.
+    # Verify active and rotated EduAI audit ledger hash chain via `web_app.py`.
     try:
         roles, policy_cnt = inspector(env_map)
         # Collect any analyst/dean role holding dangerous SUPERUSER or BYPASSRLS privileges.
         bad_roles = [name for name, is_super, bypass in roles if is_super or bypass]
         if bad_roles:
-            # Fail immediately if any non-admin role can bypass Postgres RLS.
+            # Confirm non-superuser NOBYPASSRLS roles and active RLS policy count.
             results.append(
                 CheckResult(
                     "data_ferpa",
@@ -614,7 +632,7 @@ def check_data_and_ferpa(
                 )
             )
         elif not roles or policy_cnt == 0:
-            # Fail when expected RBAC roles or public RLS policies have not been applied.
+            # Report unreachable PostgreSQL container with startup command hint.
             results.append(
                 CheckResult(
                     "data_ferpa",
@@ -626,7 +644,7 @@ def check_data_and_ferpa(
                 )
             )
         else:
-            # Confirm non-superuser NOBYPASSRLS roles and active RLS policy count.
+            # Emit FAIL immediately when hash-chain verification detects tampering.
             results.append(
                 CheckResult(
                     "data_ferpa",
@@ -639,7 +657,6 @@ def check_data_and_ferpa(
     except (OSError, RuntimeError, ValueError, psycopg2.Error) as exc:
         # Degrade to WARN in dev/demo when Postgres isn't started; FAIL in sandbox/prod.
         st = STATUS_FAIL if eduoss_env in {"production", "sandbox"} else STATUS_WARN
-        # Report unreachable PostgreSQL container with startup command hint.
         results.append(
             CheckResult(
                 "data_ferpa",
@@ -654,7 +671,6 @@ def check_data_and_ferpa(
     # Verify EduAI JSONL cryptographic audit hash chain when ledger exists on disk.
     audit_log = data_dir / "exports" / "ai_query_audit.jsonl"
     if audit_log.is_file():
-        # Verify active and rotated EduAI audit ledger hash chain via `web_app.py`.
         try:
             import importlib.util
 
@@ -672,7 +688,6 @@ def check_data_and_ferpa(
                 if ok_chain:
                     results.append(CheckResult("data_ferpa", "eduai_audit_chain", STATUS_PASS, f"Verified SHA-256 audit chain ({total_entries} entries)"))
                 else:
-                    # Emit FAIL immediately when hash-chain verification detects tampering.
                     results.append(
                         CheckResult(
                             "data_ferpa",
@@ -703,14 +718,15 @@ def _default_http_get(url: str, verify_tls: bool = True) -> int | None:
     Returns:
         HTTP status code integer, or ``None`` on socket/TLS error.
     """
-    try:
-        # Suppress self-signed warning only when `verify_tls=False` is explicitly passed.
-        if not verify_tls:
-            import urllib3
+    import warnings
 
-            urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-        # Perform 3s non-redirecting GET probe and return raw HTTP status code.
-        resp = requests.get(url, timeout=3, allow_redirects=False, verify=verify_tls)
+    try:
+        with warnings.catch_warnings():
+            # Suppress self-signed warning only when `verify_tls=False` is explicitly passed.
+            if not verify_tls:
+                warnings.simplefilter("ignore")
+            # Perform 3s non-redirecting GET probe and return raw HTTP status code.
+            resp = requests.get(url, timeout=3, allow_redirects=False, verify=verify_tls)
         return resp.status_code
     except requests.RequestException:
         return None

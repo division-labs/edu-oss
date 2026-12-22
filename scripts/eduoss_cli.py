@@ -15,7 +15,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.console_ui import StepProgress
-from scripts.runtime_env import detect_nvidia_gpu_and_runtime, venv_bin_dir, venv_executable
+from scripts.runtime_env import detect_nvidia_gpu_and_runtime, resolve_local_ca_verify, venv_bin_dir, venv_executable
 from scripts.runtime_env import load_env_defaults as _load_env_file
 from scripts.runtime_secrets import get_secret
 
@@ -175,6 +175,18 @@ def cmd_reconcile(repo_root: Path = REPO_ROOT) -> int:
     return 0
 
 
+def _resolve_local_ca_verify(repo_root: Path = REPO_ROOT) -> bool | str:
+    """Resolve the local demo Root CA bundle path or system trust boolean.
+
+    Args:
+        repo_root: Repository root containing optional local CA artifacts.
+
+    Returns:
+        CA bundle path string when present, else ``True`` for system trust.
+    """
+    return resolve_local_ca_verify(repo_root)
+
+
 def cmd_smoke_test() -> int:
     """Probe local service health endpoints and verify role-scoped EduAI ``/api/history``.
 
@@ -186,9 +198,8 @@ def cmd_smoke_test() -> int:
     """
     # Disable insecure-cert warnings when probing local Tabularis HTTPS endpoint.
     import requests
-    import urllib3
 
-    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+    verify_tls = _resolve_local_ca_verify()
     ai_port = os.getenv("IR_AI_PORT", "8502")
     # List all local console health/landing URLs expected in `make start` dev topology.
     endpoints = (
@@ -207,7 +218,12 @@ def cmd_smoke_test() -> int:
     for url in endpoints:
         # Catch socket/connection errors as HTTP 000 so smoke test reports clean failures.
         try:
-            resp = requests.get(url, verify=False, allow_redirects=False, timeout=5)
+            resp = requests.get(
+                url,
+                verify=verify_tls if url.startswith("https://") else True,
+                allow_redirects=False,
+                timeout=5,
+            )
             code = resp.status_code
         except requests.RequestException:
             code = 0

@@ -3,16 +3,28 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
+import sys
 import time
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 import duckdb
 import requests
 import yaml
 from dotenv import load_dotenv
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_SCRIPTS_DIR = str(_REPO_ROOT / "scripts")
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from structured_log import get_logger, log_event
+
+SUP_LOGGER = get_logger("eduoss.superset")
 
 load_dotenv()
 
@@ -54,7 +66,14 @@ BI_SCHEMAS = ("main_gold", "main_semantic")
 
 
 def load_dashboard_spec(spec_path: Path = DASHBOARD_SPEC_PATH) -> dict[str, object]:
-    """Load the declarative Certified Dashboard, RBAC, and RLS specification."""
+    """Load the declarative Certified Dashboard, RBAC, and RLS specification.
+
+    Args:
+        spec_path: Path to ``institutional_analytics_dashboard.json``.
+
+    Returns:
+        Parsed JSON dashboard, role, dataset, and chart specification mapping.
+    """
     return dict(json.loads(spec_path.read_text(encoding="utf-8")))
 
 
@@ -88,6 +107,7 @@ def get_bi_eligible_models(
                 continue
             # Include only models explicitly marked L1_Public or L2_Internal in dbt meta.
             meta = node.get("meta") or node.get("config", {}).get("meta", {})
+            # Add `(schema_name, model_name)` only if L1_Public or L2_Internal.
             if meta.get("sensitivity_level") in BI_ALLOWED_SENSITIVITY:
                 # Prefer physical alias over filename when registering DuckDB table name.
                 tbl_name = str(node.get("alias") or node["name"])
@@ -107,8 +127,8 @@ def get_bi_eligible_models(
             # Parse model YAML declarations and enforce L1/L2 sensitivity gate.
             doc = yaml.safe_load(yml_path.read_text(encoding="utf-8")) or {}
             for model in doc.get("models", []):
+                # Register eligible Gold/Semantic models marked `L1_Public` or `L2_Internal`.
                 meta = model.get("meta", {})
-                # Add `(schema_name, model_name)` only if L1_Public or L2_Internal.
                 if meta.get("sensitivity_level") in BI_ALLOWED_SENSITIVITY:
                     eligible.add((schema_name, str(model["name"])))
 
@@ -165,7 +185,6 @@ def build_bi_duckdb_snapshot(
             # Create target schema and enumerate tables present in `src.<schema>`.
             conn.execute(f"CREATE SCHEMA IF NOT EXISTS bi.{schema}")
             tables = conn.execute(
-                # Parameterize schema filter safely against `src` catalog metadata.
                 "SELECT table_name FROM information_schema.tables "
                 "WHERE table_catalog = 'src' AND table_schema = ? "
                 "ORDER BY table_name",
@@ -297,6 +316,7 @@ class SupersetClient:
         r = self.session.get(
             f"{self.base_url}/api/v1/dataset/",
             params={"q": "(page_size:200)"},
+            # Allow up to 30s for Superset to reflect DuckDB column metadata.
             timeout=30,
         )
         # Return existing dataset primary key if `(schema, table_name)` matches.
@@ -313,7 +333,6 @@ class SupersetClient:
                 "schema": schema,
                 "table_name": table_name,
             },
-            # Allow up to 30s for Superset to reflect DuckDB column metadata.
             timeout=30,
         )
         create_resp.raise_for_status()
@@ -379,6 +398,7 @@ class SupersetClient:
             # Query up to 200 existing Superset charts.
             f"{self.base_url}/api/v1/chart/",
             params={"q": "(page_size:200)"},
+            # Use 30s HTTP timeout and parse created ID.
             timeout=30,
         )
         r.raise_for_status()
@@ -401,7 +421,6 @@ class SupersetClient:
             # POST new chart payload and return newly allocated ID.
             f"{self.base_url}/api/v1/chart/",
             json=payload,
-            # Use 30s HTTP timeout and parse created ID.
             timeout=30,
         )
         create_resp.raise_for_status()
@@ -443,8 +462,10 @@ class SupersetClient:
         }
         # Fetch existing dashboards to upsert cleanly by `slug` or `dashboard_title`.
         r = self.session.get(
+            # POST new dashboard layout/filter metadata and return ID.
             f"{self.base_url}/api/v1/dashboard/",
             params={"q": "(page_size:200)"},
+            # Use 30s timeout and return newly allocated dashboard ID.
             timeout=30,
         )
         # Parse response JSON and update existing matching dashboard in place.
@@ -466,10 +487,8 @@ class SupersetClient:
 
         # Create dashboard when neither slug nor title exists yet.
         create_resp = self.session.post(
-            # POST new dashboard layout/filter metadata and return ID.
             f"{self.base_url}/api/v1/dashboard/",
             json=payload,
-            # Use 30s timeout and return newly allocated dashboard ID.
             timeout=30,
         )
         create_resp.raise_for_status()
@@ -524,6 +543,7 @@ class SupersetClient:
                     f"{self.base_url}/api/v1/saved_query/{sq_id}",
                     # Send Saved Query JSON payload with 30s timeout.
                     json=payload,
+                    # Use 30s timeout and return newly created Saved Query ID.
                     timeout=30,
                 )
                 upd_resp.raise_for_status()
@@ -533,7 +553,6 @@ class SupersetClient:
             # POST new Saved Query payload and return created ID.
             f"{self.base_url}/api/v1/saved_query/",
             json=payload,
-            # Use 30s timeout and return newly created Saved Query ID.
             timeout=30,
         )
         create_resp.raise_for_status()
@@ -743,12 +762,17 @@ def main() -> None:
             "groupby": ["student_campus_code"],
             # Enforce census snapshot filter, stack series, and apply Okabe-Ito colors.
             "adhoc_filters": census_eq,
+            # Place legend along bottom so stacked quarter bars keep full width.
             "stack": "Stack",
+            # Show legend and direct bar value labels for immediate equity comparison.
             "show_legend": True,
+            # Suppress overlapping bar labels on currency bars; rely on rich tooltips.
             "show_value": False,
             # Enable rich hover tooltip and axis labels for WCAG readability.
             "rich_tooltip": True,
+            # Apply Okabe-Ito palette and leave 60px margin for horizontal subject codes.
             "color_scheme": "okabeIto",
+            # Format student counts with thousands separators on X/Y axes.
             "y_axis_format": ",d",
             "x_axis_title": "Term Code",
             # Set explicit axis title margins so tick labels never overlap axis titles.
@@ -756,6 +780,7 @@ def main() -> None:
             "y_axis_title": "Headcount",
             # Position Y-axis title at top with 20px margin.
             "y_axis_title_position": "Top",
+            # Leave 20px top margin on graduation rate axis label.
             "y_axis_title_margin": 20,
         },
         queries=[
@@ -786,11 +811,14 @@ def main() -> None:
             # Enforce census filter, stacking, legend, and Okabe-Ito palette.
             "adhoc_filters": census_eq,
             "stack": "Stack",
+            # Enable legend, value labels, and Okabe-Ito colorblind-safe palette.
             "show_legend": True,
             "show_value": False,
             # Configure rich tooltip and integer comma formatting on Y axis.
             "rich_tooltip": True,
+            # Reserve 60px horizontal domain-label margin with Okabe-Ito colors.
             "color_scheme": "okabeIto",
+            # Force categorical X-axis and prevent instrument-code clipping.
             "y_axis_format": ",d",
             "x_axis_title": "Term Code",
             # Apply axis title spacing for clean print/screenshot layout.
@@ -817,6 +845,7 @@ def main() -> None:
     tbl_census = client.ensure_chart(
         "Census Control Totals Summary",
         datasets["mart_census_control_totals"],
+        # Searchable table surfacing suppressed counts and suppression status.
         "table",
         {
             # Raw mode table displaying headcount, credits, and Pell career totals.
@@ -833,6 +862,7 @@ def main() -> None:
             ],
             # Filter to official census snapshots with search box enabled.
             "adhoc_filters": census_eq,
+            # Paginate 15 rows per page with client search enabled.
             "page_length": 15,
             "include_search": True,
         },
@@ -859,18 +889,23 @@ def main() -> None:
             "x_axis": "entry_college_code",
             "metrics": [m_ret],
             "groupby": [pell_expr],
-            # Show legend and direct bar value labels for immediate equity comparison.
+            # Enable legend, direct bar value labels, and Okabe-Ito colors.
             "show_legend": True,
+            # Display point labels and bind Y-axis strictly to [0, 100]%.
             "show_value": True,
+            # Enable rich hover tooltip and Okabe-Ito colorblind-safe series.
             "rich_tooltip": True,
             "color_scheme": "okabeIto",
             # Format retention percentages to 1 decimal place on fixed [0, 100] scale.
             "y_axis_format": ".1f",
+            # Force categorical X-axis so integer years never render with thousands commas.
             "y_axis_bounds": [0, 100],
             "x_axis_title": "Entry College",
+            # Configure X/Y axis margins and label positioning.
             "x_axis_title_margin": 30,
             # Position Y-axis label at top with 20px margin.
             "y_axis_title": "Retention (%)",
+            # Top-align Y-axis Students label with 20px margin.
             "y_axis_title_position": "Top",
             "y_axis_title_margin": 20,
         },
@@ -890,7 +925,7 @@ def main() -> None:
     tbl_retention = client.ensure_chart(
         "Fall-to-Fall FTFT Retention by College & Pell",
         datasets["mart_ipeds_retention"],
-        # Searchable table surfacing suppressed counts and suppression status.
+        # Raw summary table of hold categories, GPA, and persistence rates.
         "table",
         {
             # Raw table exposing suppressed cohort/retained counts and suppression flag.
@@ -934,15 +969,19 @@ def main() -> None:
             "x_axis": "college_code",
             "metrics": [m_persist],
             "groupby": [pell_persist_expr],
-            # Enable legend, value labels, and Okabe-Ito colorblind-safe palette.
+            # Show legend, Okabe-Ito slice colors, and USD tooltip formatting.
             "show_legend": True,
+            # Display point values along [0, 100]% Y axis.
             "show_value": True,
+            # Enable tooltips, Okabe-Ito colors, and integer milestone counts.
             "rich_tooltip": True,
             "color_scheme": "okabeIto",
             # Fix percentage bounds [0, 100] and configure axis titles.
             "y_axis_format": ".1f",
+            # Fix percentage bounds and axis title margins.
             "y_axis_bounds": [0, 100],
             "x_axis_title": "College",
+            # Top-align graduation rate axis label.
             "x_axis_title_margin": 30,
             # Top-align Y-axis title above percentage tick labels.
             "y_axis_title": "Persistence (%)",
@@ -965,7 +1004,7 @@ def main() -> None:
     tbl_risk_holds = client.ensure_chart(
         "Term-to-Term Persistence & Hold Risk by College",
         datasets["mart_student_risk_holds"],
-        # Raw summary table of hold categories, GPA, and persistence rates.
+        # Searchable table listing course enrollment, SCH, and DFW percentage.
         "table",
         {
             # Raw table of hold categories, GPA, and FERPA-suppressed persistence rates.
@@ -983,7 +1022,7 @@ def main() -> None:
                 "next_term_persistence_pct",
                 "suppression_status",
             ],
-            # Paginate 15 rows per page with client search enabled.
+            # Show 15 rows per page with search input enabled.
             "page_length": 15,
             "include_search": True,
         },
@@ -1006,13 +1045,15 @@ def main() -> None:
             "metrics": [m_dfw],
             # Group by `class_campus_code` to separate residential vs online bottlenecks.
             "groupby": ["class_campus_code"],
+            # Enable legend, bar value labels, and Okabe-Ito palette.
             "show_legend": True,
             "show_value": False,
             "rich_tooltip": True,
-            # Apply Okabe-Ito palette and leave 60px margin for horizontal subject codes.
             "color_scheme": "okabeIto",
+            # Pin Y-axis to [0, 100]% and label axes clearly.
             "y_axis_format": ".1f",
             "x_axis_title": "Subject",
+            # Configure domain and SLA-latency axis margins.
             "x_axis_title_margin": 60,
             # Format DFW rate axis label at top with 28px spacing.
             "y_axis_title": "DFW (%)",
@@ -1026,6 +1067,7 @@ def main() -> None:
                 "metrics": [m_dfw],
                 # Rank highest DFW subjects first with 200-row limit.
                 "orderby": [[m_dfw, False]],
+                # Cap demographic race/sex matrix at 200 groups.
                 "row_limit": 200,
             }
         ],
@@ -1035,7 +1077,7 @@ def main() -> None:
     tbl_dfw = client.ensure_chart(
         "Gateway & Developmental Enrollment vs. DFW Rate",
         datasets["mart_course_bottlenecks"],
-        # Searchable table listing course enrollment, SCH, and DFW percentage.
+        # Searchable current-quarter daily institutional planning calendar table.
         "table",
         {
             # Searchable course bottleneck table showing volume, SCH, and DFW %.
@@ -1052,7 +1094,7 @@ def main() -> None:
                 "sch_by_class_campus",
                 "dfw_rate_pct",
             ],
-            # Show 15 rows per page with search input enabled.
+            # Show 15 days per page with search input enabled.
             "page_length": 15,
             "include_search": True,
         },
@@ -1063,7 +1105,6 @@ def main() -> None:
     course_tier_expr = {
         "expressionType": "SQL",
         "sqlExpression": (
-            # Distinguish Gateway, Developmental, and Standard courses in chart legend.
             "CASE WHEN is_gateway_course THEN 'Gateway Course' "
             "WHEN is_developmental THEN 'Developmental' ELSE 'Standard Course' END"
         ),
@@ -1081,12 +1122,12 @@ def main() -> None:
             "x_axis": "class_campus_code",
             "metrics": [m_dfw],
             "groupby": [course_tier_expr],
-            # Enable legend, direct bar value labels, and Okabe-Ito colors.
+            # Enable legend, value labels, and Okabe-Ito palette.
             "show_legend": True,
             "show_value": True,
             "rich_tooltip": True,
             "color_scheme": "okabeIto",
-            # Pin Y-axis to [0, 100]% and label axes clearly.
+            # Fix percentage bounds [0, 100] and label attendance status axis.
             "y_axis_format": ".1f",
             "y_axis_bounds": [0, 100],
             "x_axis_title": "Class Campus / Modality",
@@ -1137,8 +1178,8 @@ def main() -> None:
             "viz_type": "echarts_timeseries_bar",
             "x_axis": "academic_year",
             "metrics": [m_gross, m_disc, m_net],
+            # Enable legend, bar labels, and Okabe-Ito colors.
             "show_legend": True,
-            # Suppress overlapping bar labels on currency bars; rely on rich tooltips.
             "show_value": False,
             "rich_tooltip": True,
             "color_scheme": "okabeIto",
@@ -1181,7 +1222,6 @@ def main() -> None:
             "outerRadius": 68,
             "show_labels": True,
             "label_type": "percent",
-            # Show legend, Okabe-Ito slice colors, and USD tooltip formatting.
             "show_legend": True,
             "color_scheme": "okabeIto",
             "number_format": "$,.0f",
@@ -1210,12 +1250,11 @@ def main() -> None:
             "x_axis": "academic_year",
             "metrics": [m_disc_rate, m_endow_rate],
             "show_legend": True,
-            # Display point labels and bind Y-axis strictly to [0, 100]%.
             "show_value": True,
             "rich_tooltip": True,
             "color_scheme": "okabeIto",
+            # Force categorical X-axis so integer race codes render cleanly.
             "y_axis_format": ".1f",
-            # Force categorical X-axis so integer years never render with thousands commas.
             "y_axis_bounds": [0, 100],
             "xAxisForceCategorical": True,
             "x_axis_title": "Academic Year",
@@ -1260,16 +1299,12 @@ def main() -> None:
             "metrics": [m_apps, m_admit, m_enr],
             "show_legend": True,
             "show_value": False,
-            # Enable rich hover tooltip and Okabe-Ito colorblind-safe series.
             "rich_tooltip": True,
             "color_scheme": "okabeIto",
-            # Format student counts with thousands separators on X/Y axes.
             "y_axis_format": ",d",
             "x_axis_title": "Reporting Term",
-            # Configure X/Y axis margins and label positioning.
             "x_axis_title_margin": 30,
             "y_axis_title": "Students",
-            # Top-align Y-axis Students label with 20px margin.
             "y_axis_title_position": "Top",
             "y_axis_title_margin": 20,
         },
@@ -1298,12 +1333,11 @@ def main() -> None:
             "x_axis": "reporting_term_code",
             "metrics": [m_admit_rate, m_yield_rate],
             "show_legend": True,
-            # Display point values along [0, 100]% Y axis.
             "show_value": True,
             "rich_tooltip": True,
             "color_scheme": "okabeIto",
+            # Fix percentage bounds [0, 100] and label OM cohort axis.
             "y_axis_format": ".1f",
-            # Fix percentage bounds and axis title margins.
             "y_axis_bounds": [0, 100],
             "x_axis_title": "Reporting Term",
             "x_axis_title_margin": 30,
@@ -1339,12 +1373,10 @@ def main() -> None:
             "x_axis": "full_time_part_time",
             "metrics": [m_grad150],
             "groupby": [pell_expr],
-            # Enable legend, bar value labels, and Okabe-Ito palette.
             "show_legend": True,
             "show_value": True,
             "rich_tooltip": True,
             "color_scheme": "okabeIto",
-            # Fix percentage bounds [0, 100] and label attendance status axis.
             "y_axis_format": ".1f",
             "y_axis_bounds": [0, 100],
             "x_axis_title": "Attendance Status",
@@ -1379,21 +1411,18 @@ def main() -> None:
             "x_axis": "ipeds_race_ethnicity_code",
             "metrics": [m_grad150],
             "groupby": ["sex_code"],
-            # Enable legend, value labels, and Okabe-Ito palette.
             "show_legend": True,
             "show_value": True,
             "rich_tooltip": True,
             "color_scheme": "okabeIto",
-            # Force categorical X-axis so integer race codes render cleanly.
             "y_axis_format": ".1f",
             "y_axis_bounds": [0, 100],
             "xAxisForceCategorical": True,
             "x_axis_title": "IPEDS Race/Ethnicity Code",
-            # Top-align graduation rate axis label.
             "x_axis_title_margin": 30,
+            # Top-align graduation rate axis label.
             "y_axis_title": "150% Grad Rate (%)",
             "y_axis_title_position": "Top",
-            # Leave 20px top margin on graduation rate axis label.
             "y_axis_title_margin": 20,
         },
         queries=[
@@ -1403,7 +1432,6 @@ def main() -> None:
                 "metrics": [m_grad150],
                 # Order by IPEDS race/ethnicity code with 200-row cap.
                 "orderby": [["ipeds_race_ethnicity_code", True]],
-                # Cap demographic race/sex matrix at 200 groups.
                 "row_limit": 200,
             }
         ],
@@ -1422,17 +1450,14 @@ def main() -> None:
             "x_axis": "om_cohort_group",
             "metrics": [m_grad150],
             "groupby": [pell_expr],
-            # Enable legend, bar labels, and Okabe-Ito colors.
             "show_legend": True,
             "show_value": True,
             "rich_tooltip": True,
             "color_scheme": "okabeIto",
-            # Fix percentage bounds [0, 100] and label OM cohort axis.
             "y_axis_format": ".1f",
             "y_axis_bounds": [0, 100],
             "x_axis_title": "Outcome Measures Cohort",
             "x_axis_title_margin": 30,
-            # Top-align graduation rate axis label.
             "y_axis_title": "150% Grad Rate (%)",
             "y_axis_title_position": "Top",
             "y_axis_title_margin": 20,
@@ -1464,12 +1489,11 @@ def main() -> None:
             "x_axis": "calendar_quarter_label",
             "metrics": [m_evt_cnt],
             "groupby": ["event_category"],
-            # Place legend along bottom so stacked quarter bars keep full width.
             "stack": "Stack",
             "show_legend": True,
+            # Rotate instrument labels 15 deg without truncation so names stay legible.
             "legendOrientation": "bottom",
             "show_value": False,
-            # Enable tooltips, Okabe-Ito colors, and integer milestone counts.
             "rich_tooltip": True,
             "color_scheme": "okabeIto",
             "y_axis_format": ",d",
@@ -1510,12 +1534,10 @@ def main() -> None:
             "x_axis": "instrument_code",
             "metrics": [m_elig, m_resp, m_conf],
             "show_legend": True,
-            # Rotate instrument labels 15 deg without truncation so names stay legible.
             "legendOrientation": "bottom",
             "show_value": True,
             "rich_tooltip": True,
             "color_scheme": "okabeIto",
-            # Force categorical X-axis and prevent instrument-code clipping.
             "y_axis_format": ",d",
             "xAxisForceCategorical": True,
             "truncateXAxis": False,
@@ -1559,12 +1581,10 @@ def main() -> None:
             "show_legend": True,
             "show_value": True,
             "rich_tooltip": True,
-            # Reserve 60px horizontal domain-label margin with Okabe-Ito colors.
             "color_scheme": "okabeIto",
             "y_axis_format": ",d",
             "xAxisForceCategorical": True,
             "x_axis_title": "Data Domain",
-            # Configure domain and SLA-latency axis margins.
             "x_axis_title_margin": 60,
             "y_axis_title": "SLA Latency (hrs)",
             "y_axis_title_position": "Top",
@@ -1588,7 +1608,6 @@ def main() -> None:
     tbl_where_now = client.ensure_chart(
         "Where Are We Now? — Current Quarter Calendar",
         datasets["sem_institutional_calendar"],
-        # Searchable current-quarter daily institutional planning calendar table.
         "table",
         {
             # Searchable current-quarter calendar table summarizing active planning windows.
@@ -1614,7 +1633,6 @@ def main() -> None:
                     "comparator": "true",
                 }
             ],
-            # Show 15 days per page with search input enabled.
             "page_length": 15,
             "include_search": True,
         },
@@ -1632,6 +1650,7 @@ def main() -> None:
             ``True`` when at least one non-NULL row exists or DB/query is unavailable.
         """
         if not BI_DUCKDB.is_file():
+            # Default to True on query error so chart registration stays resilient.
             return True
         try:
             # Open read-only BI DuckDB to inspect whether optional mart columns are populated.
@@ -1643,7 +1662,6 @@ def main() -> None:
             finally:
                 con.close()
         except duckdb.Error:
-            # Default to True on query error so chart registration stays resilient.
             return True
 
     # Fall back smoothly to persistence / Outcome Measures charts if FTFT/GR marts are empty.
@@ -1732,6 +1750,7 @@ def main() -> None:
             "children": ["MARKDOWN-BANNER"],
             # Nest banner row directly under `GRID_ID`.
             "parents": ["ROOT_ID", "GRID_ID"],
+            # Transparent row wrapper holding dual enrollment bars.
             "meta": {"background": "BACKGROUND_TRANSPARENT"},
         },
         # Governance callout Markdown block inside banner row.
@@ -1762,7 +1781,7 @@ def main() -> None:
             # Anchor tab container inside `GRID_ID`.
             "parents": ["ROOT_ID", "GRID_ID"],
         },
-        # Tab 1: Enrollment & Census (KPI row + 2-col bar row + full-width table).
+        # Tab 1
         "TAB-1": {
             "type": "TAB",
             "id": "TAB-1",
@@ -1779,6 +1798,7 @@ def main() -> None:
             "children": [f"CHART-{kpi_headcount}", f"CHART-{kpi_sch}", f"CHART-{kpi_net_tuition}"],
             # Parent path down to Tab 1 container.
             "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-1"],
+            # Transparent row wrapper holding retention bar and table.
             "meta": {"background": "BACKGROUND_TRANSPARENT"},
         },
         # Place the three top KPI Big Numbers side by side (4 cols each = 12 cols).
@@ -1792,7 +1812,7 @@ def main() -> None:
             "children": [f"CHART-{bar_headcount}", f"CHART-{bar_sch}"],
             # Parent path down to Tab 1 container.
             "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-1"],
-            # Transparent row wrapper holding dual enrollment bars.
+            # Transparent row wrapper holding DFW subject & modality bars.
             "meta": {"background": "BACKGROUND_TRANSPARENT"},
         },
         # Tab 1 dual 6-col enrollment & SCH bar chart nodes.
@@ -1805,10 +1825,11 @@ def main() -> None:
             "children": [f"CHART-{tbl_census}"],
             # Parent path down to Tab 1 container.
             "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-1"],
+            # Transparent row wrapper holding full-width DFW detail table.
             "meta": {"background": "BACKGROUND_TRANSPARENT"},
         },
         f"CHART-{tbl_census}": _chart_node(tbl_census, 12, 48, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-1", "ROW-T1-TBL"]),
-        # Tab 2: Retention & Equity Gaps (5-col bar + 7-col FERPA suppressed table).
+        # Tab 2
         "TAB-2": {
             "type": "TAB",
             "id": "TAB-2",
@@ -1825,13 +1846,13 @@ def main() -> None:
             "children": [f"CHART-{t2_bar}", f"CHART-{t2_tbl}"],
             # Parent path down to Tab 2 container.
             "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-2"],
-            # Transparent row wrapper holding retention bar and table.
+            # Transparent row wrapper holding NTR bar and campus donut.
             "meta": {"background": "BACKGROUND_TRANSPARENT"},
         },
         # Tab 2 left 5-col bar chart and right 7-col FERPA suppressed table.
         f"CHART-{t2_bar}": _chart_node(t2_bar, 5, 52, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-2", "ROW-T2-MAIN"]),
         f"CHART-{t2_tbl}": _chart_node(t2_tbl, 7, 52, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-2", "ROW-T2-MAIN"]),
-        # Tab 3: Course Bottlenecks & DFW (2-col bar row + full-width table).
+        # Tab 3
         "TAB-3": {
             "type": "TAB",
             "id": "TAB-3",
@@ -1848,7 +1869,7 @@ def main() -> None:
             "children": [f"CHART-{bar_dfw}", f"CHART-{bar_dfw_modality}"],
             # Parent path down to Tab 3 container.
             "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-3"],
-            # Transparent row wrapper holding DFW subject & modality bars.
+            # Transparent row wrapper holding discount trend line chart.
             "meta": {"background": "BACKGROUND_TRANSPARENT"},
         },
         # Tab 3 dual 6-col DFW subject and campus/modality chart nodes.
@@ -1861,12 +1882,12 @@ def main() -> None:
             "children": [f"CHART-{tbl_dfw}"],
             # Parent path down to Tab 3 container.
             "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-3"],
-            # Transparent row wrapper holding full-width DFW detail table.
+            # Transparent row wrapper holding CDS funnel bar and yield trend.
             "meta": {"background": "BACKGROUND_TRANSPARENT"},
         },
         # Full-width 12-col DFW course table node.
         f"CHART-{tbl_dfw}": _chart_node(tbl_dfw, 12, 46, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-3", "ROW-T3-BOT"]),
-        # Tab 4: Net Tuition & Aid (7/5 top split + 12-col discount-rate trend).
+        # Tab 4
         "TAB-4": {
             "type": "TAB",
             "id": "TAB-4",
@@ -1883,7 +1904,6 @@ def main() -> None:
             "children": [f"CHART-{bar_tuition}", f"CHART-{donut_tuition_campus}"],
             # Parent path down to Tab 4 container.
             "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-4"],
-            # Transparent row wrapper holding NTR bar and campus donut.
             "meta": {"background": "BACKGROUND_TRANSPARENT"},
         },
         # Tab 4 7-col NTR bar and 5-col campus gross-tuition donut nodes.
@@ -1896,12 +1916,11 @@ def main() -> None:
             "children": [f"CHART-{line_discount_rate}"],
             # Parent path down to Tab 4 container.
             "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-4"],
-            # Transparent row wrapper holding discount trend line chart.
             "meta": {"background": "BACKGROUND_TRANSPARENT"},
         },
         # Full-width 12-col Institutional Discount Rate trend line node.
         f"CHART-{line_discount_rate}": _chart_node(line_discount_rate, 12, 44, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-4", "ROW-T4-BOT"]),
-        # Tab 5: Admissions & 6-Yr Grad (2-col CDS top + 1-or-2-col IPEDS GR bottom).
+        # Tab 5
         "TAB-5": {
             "type": "TAB",
             "id": "TAB-5",
@@ -1918,7 +1937,6 @@ def main() -> None:
             "children": [f"CHART-{bar_cds_funnel}", f"CHART-{line_admit_yield}"],
             # Parent path down to Tab 5 container.
             "parents": ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-5"],
-            # Transparent row wrapper holding CDS funnel bar and yield trend.
             "meta": {"background": "BACKGROUND_TRANSPARENT"},
         },
         # Tab 5 dual 6-col CDS admissions funnel and yield trend nodes.
@@ -1944,7 +1962,7 @@ def main() -> None:
             )
             for cid in t5_bot_charts
         },
-        # Tab 6: Planning & Refresh (2x2 grid of milestones, survey conflicts, SLA, calendar).
+        # Tab 6
         "TAB-6": {
             "type": "TAB",
             "id": "TAB-6",
@@ -2113,7 +2131,6 @@ def main() -> None:
                 "       student_campus_code,\n"
                 "       headcount_by_student_campus,\n"
                 "       sch_by_class_campus\n"
-                # Query semantic enrollment view restricted to frozen census snapshots.
                 "FROM main_semantic.sem_enrollment_kpis\n"
                 "WHERE snapshot_type = 'census'\n"
                 "ORDER BY term_code DESC, student_campus_code;"
@@ -2129,7 +2146,6 @@ def main() -> None:
                 "       entry_college_code,\n"
                 "       is_entry_pell_eligible,\n"
                 "       cohort_n_suppressed,\n"
-                # Select suppressed retained count, rate, and suppression status flag.
                 "       retained_n_suppressed,\n"
                 "       retention_rate_pct,\n"
                 "       suppression_status\n"
@@ -2147,7 +2163,6 @@ def main() -> None:
                 "       class_campus_code,\n"
                 "       subject_code,\n"
                 "       course_number,\n"
-                # Include enrollment volume, SCH, and DFW % filtered to gateway/dev courses.
                 "       enrollment_n,\n"
                 "       sch_by_class_campus,\n"
                 "       dfw_rate_pct\n"
@@ -2166,7 +2181,6 @@ def main() -> None:
                 "       student_campus_code,\n"
                 "       billed_students,\n"
                 "       gross_tuition_fees,\n"
-                # Expose unfunded institutional discount separately from donor-funded endowed aid.
                 "       unfunded_institutional_discount,\n"
                 "       endowed_aid_offset,\n"
                 "       net_tuition_revenue\n"
@@ -2184,7 +2198,6 @@ def main() -> None:
                 "       snapshot_type,\n"
                 "       snapshot_version,\n"
                 "       is_official_filing,\n"
-                # Select campus headcount, attempted credits, and Pell career count.
                 "       student_campus_code,\n"
                 "       unduplicated_headcount,\n"
                 "       total_attempted_credits,\n"
@@ -2204,7 +2217,6 @@ def main() -> None:
                 "       survsect,\n"
                 "       part,\n"
                 "       term_code,\n"
-                # Select DCS variable name, numeric value, and formatted key-value string.
                 "       line_code,\n"
                 "       ipeds_var_name,\n"
                 "       var_value,\n"
@@ -2238,7 +2250,7 @@ def is_production_env() -> bool:
 
 
 def filter_dean_role_permissions(
-    all_perms: list[dict[str, object]],
+    all_perms: list[dict[str, Any]],
     gamma_perm_ids: list[int],
     dean_allowed_ids: set[str],
 ) -> list[int]:
@@ -2256,13 +2268,13 @@ def filter_dean_role_permissions(
     # Identify CSV download permission IDs so Dean_ENG cannot exfiltrate raw tables.
     csv_perm_ids = {
         int(p["id"])
+        # Keep only `datasource_access` entries matching `(id:<ds_id>)` for ENG-allowed datasets.
         for p in all_perms
         if (p.get("permission") or {}).get("name") in disallowed_perm_names
     }
     # Grant `datasource_access` strictly for `dean_allowed_ids` datasets.
     dean_ds_perm_ids = [
         int(p["id"])
-        # Keep only `datasource_access` entries matching `(id:<ds_id>)` for ENG-allowed datasets.
         for p in all_perms
         if (p.get("permission") or {}).get("name") == "datasource_access"
         and any(f"(id:{ds_id})" in str((p.get("view_menu") or {}).get("name", "")) for ds_id in dean_allowed_ids)
@@ -2287,6 +2299,7 @@ def ensure_rls_personas(
     Returns:
         Summary dictionary ``{"roles": N, "users": N, "rls_rules": N}``.
     """
+    # Query current Superset roles so permissions can be cloned and scoped cleanly.
     roles_resp = client.session.get(f"{client.base_url}/api/v1/security/roles/?q=(page_size:200)", timeout=15)
     if not roles_resp.ok:
         return {"roles": 0, "users": 0, "rls_rules": 0}
@@ -2306,14 +2319,15 @@ def ensure_rls_personas(
             return []
         return [int(p["id"]) for p in pr.json().get("result", [])]
 
-    # Paginate `/api/v1/security/permissions-resources/` to collect all Superset perms.
-    all_perms: list[dict[str, object]] = []
+    # Paginate FAB permissions-resources endpoint (100 items/page) to collect full ID set.
+    all_perms: list[dict[str, Any]] = []
     page = 0
     while True:
         # Fetch 100-item permission pages until `count` is exhausted.
         pr = client.session.get(
             # Request next 100-item slice of FAB permission-view-menu mappings.
             f"{client.base_url}/api/v1/security/permissions-resources/?q=(page:{page},page_size:100)",
+            # Apply 15s HTTP timeout on user creation.
             timeout=15,
         ).json()
         # Extract result page and stop once empty or all permissions collected.
@@ -2355,6 +2369,7 @@ def ensure_rls_personas(
             f"{client.base_url}/api/v1/security/roles/{roles_by_name['Gamma']}/permissions",
             # Submit filtered Gamma permission IDs excluding CSV download rights.
             json={"permission_view_menu_ids": gamma_no_csv},
+            # Use 15s HTTP timeout on dashboard role binding update.
             timeout=15,
         ).raise_for_status()
 
@@ -2420,7 +2435,6 @@ def ensure_rls_personas(
                     "active": True,
                     "roles": [roles_by_name[r_name]],
                 },
-                # Apply 15s HTTP timeout on user creation.
                 timeout=15,
             )
             ur.raise_for_status()
@@ -2478,10 +2492,17 @@ def ensure_rls_personas(
                     roles_by_name["EduOSS_IR_Analyst"],
                 ]
             },
-            # Use 15s HTTP timeout on dashboard role binding update.
             timeout=15,
         ).raise_for_status()
 
+    log_event(
+        SUP_LOGGER,
+        logging.INFO,
+        "Superset RLS personas synced",
+        roles=len(role_specs),
+        users_created=users_created,
+        rls_rules=len(rls_specs),
+    )
     return {"roles": len(role_specs), "users": users_created, "rls_rules": len(rls_specs)}
 
 

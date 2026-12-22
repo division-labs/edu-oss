@@ -162,6 +162,7 @@ def inspect_stale_superset_sandboxes(stale_days: int = 90) -> dict[str, object]:
         raw_ts = str(q.get("changed_on_utc") or q.get("changed_on") or "")
         try:
             dt = datetime.fromisoformat(raw_ts)
+            # Attach UTC tzinfo when Superset returns a naive ISO timestamp.
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=UTC)
             # Record query metadata when last modification precedes cutoff timestamp.

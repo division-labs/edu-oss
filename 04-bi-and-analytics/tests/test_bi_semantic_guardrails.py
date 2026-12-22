@@ -1949,6 +1949,7 @@ def test_demo_stack_and_stop_stack_lifecycle_configs(
     monkeypatch.setattr("subprocess.run", _fake_seed_run)
     (tmp_path / "01-oltp-olap-and-dba/sql").mkdir(parents=True, exist_ok=True)
     (tmp_path / "01-oltp-olap-and-dba/sql/rls_policies.sql").write_text("SELECT 1;", encoding="utf-8")
+    (tmp_path / "01-oltp-olap-and-dba/sql/rls_dev_test_users.sql").write_text("SELECT 1;", encoding="utf-8")
     (tmp_path / "01-oltp-olap-and-dba/sql/analyst_rbac_roles.sql").write_text("SELECT 1;", encoding="utf-8")
     seeded = demo_mod["_seed_demo_if_needed"](
         tmp_path,
@@ -1956,7 +1957,7 @@ def test_demo_stack_and_stop_stack_lifecycle_configs(
         scale="ci",
     )
     assert seeded is True
-    assert len(psql_cmds) == 3
+    assert len(psql_cmds) == 4
     for pcmd in psql_cmds:
         assert "PGPASSWORD=scram_test_pw" in pcmd, f"Missing PGPASSWORD in psql command: {pcmd}"
 
@@ -1971,8 +1972,8 @@ def test_demo_stack_and_stop_stack_lifecycle_configs(
     assert "MINIO_BACKUP_WRITER_ACCESS_KEY" in demo_src
     iam_src = (REPO_ROOT / "scripts/provision_minio_iam.py").read_text(encoding="utf-8")
     assert "MinioAdminException" in iam_src
-    om_src = (REPO_ROOT / "03-data-governance/scripts/load_openmetadata_governance.py").read_text(encoding="utf-8")
-    assert "keep_idx" in om_src
+    om_prof_src = (REPO_ROOT / "03-data-governance/scripts/om_profiler_and_dq.py").read_text(encoding="utf-8")
+    assert "keep_idx" in om_prof_src
     assert services["eduai"]["environment"]["COOKBOOK_WORK_DIR"] == "/app/cookbook_work"
     assert "cookbook_work:/app/cookbook_work:rw" in [str(v) for v in services["eduai"]["volumes"]]
     assert "cookbook_site:/app/cookbook_work/site:rw" in [str(v) for v in services["eduai"]["volumes"]]
@@ -2709,8 +2710,11 @@ def test_m051_02_network_split_container_hardening_and_scoped_iam() -> None:
     assert "scram-sha-256" in pg_svc["environment"]["POSTGRES_INITDB_ARGS"]
     assert "password_encryption=scram-sha-256" in pg_svc["command"]
     rls_sql = (REPO_ROOT / "01-oltp-olap-and-dba/sql/rls_policies.sql").read_text(encoding="utf-8")
+    rls_dev_sql = (REPO_ROOT / "01-oltp-olap-and-dba/sql/rls_dev_test_users.sql").read_text(encoding="utf-8")
     assert "ALTER ROLE role_ir_analyst SET statement_timeout = '30s';" in rls_sql
-    assert "ALTER ROLE dean_eng_user SET statement_timeout = '30s';" in rls_sql
+    assert "FORCE ROW LEVEL SECURITY;" in rls_sql
+    assert "WITH PASSWORD" not in rls_sql
+    assert "ALTER ROLE dean_eng_user SET statement_timeout = '30s';" in rls_dev_sql
 
     # Scoped MinIO IAM includes ml-pipeline-rw and runtime_secrets maps ml-pipeline-rw cleanly
     iam_mod = runpy.run_path(str(REPO_ROOT / "scripts/provision_minio_iam.py"))
@@ -2926,14 +2930,30 @@ def test_m051_04_worm_backups_socket_proxy_pitr_and_atomic_rollback(
     assert pitr_dry["passed"] is True and "pg_switch_wal" in pitr_dry["steps"]
 
     pitr_cmds: list[list[str]] = []
-    br_mod["run_hot_pitr_snapshot"](
+    monkeypatch.setenv("SIS_POSTGRES_PASSWORD", "SecretPgPw123!")
+    monkeypatch.setenv("FRAPPE_DB_ROOT_PASSWORD", "SecretMariaPw123!")
+    pitr_ok = br_mod["run_hot_pitr_snapshot"](
         repo_root=tmp_path,
         out_dir=tmp_path / "pitr_out",
         dry_run=False,
         cmd_runner=lambda cmd: (pitr_cmds.append(list(cmd)) or subprocess.CompletedProcess(cmd, 0, stdout="0/100\n", stderr="")),
     )
+    assert pitr_ok["passed"] is True
     pg_pitr_cmds = [c for c in pitr_cmds if "psql" in c]
-    assert len(pg_pitr_cmds) == 1 and any(arg.startswith("PGPASSWORD=") for arg in pg_pitr_cmds[0])
+    maria_pitr_cmds = [c for c in pitr_cmds if "mariadb-dump" in c]
+    assert len(pg_pitr_cmds) == 1 and "PGPASSWORD" in pg_pitr_cmds[0]
+    assert len(maria_pitr_cmds) == 1 and "MYSQL_PWD" in maria_pitr_cmds[0]
+    assert all("SecretPgPw123!" not in arg and "SecretMariaPw123!" not in arg for cmd in pitr_cmds for arg in cmd)
+
+    # Failed MariaDB dump or unavailable Postgres LSN must fail closed (passed=False)
+    pitr_fail = br_mod["run_hot_pitr_snapshot"](
+        repo_root=tmp_path,
+        out_dir=tmp_path / "pitr_fail",
+        dry_run=False,
+        cmd_runner=lambda cmd: subprocess.CompletedProcess(cmd, 1 if "mariadb-dump" in cmd else 0, stdout="0/100\n" if "psql" in cmd else "", stderr="err"),
+    )
+    assert pitr_fail["passed"] is False and pitr_fail["mariadb_dumped"] is False
+    assert not (tmp_path / "pitr_fail" / "frappe_mariadb.sql").exists()
 
     with pytest.raises(PermissionError, match="--confirm"):
         br_mod["restore_live"](repo_root=tmp_path, confirm=False, dry_run=False)
@@ -2959,11 +2979,13 @@ def test_m051_04_worm_backups_socket_proxy_pitr_and_atomic_rollback(
     assert row == ("v1", True)
     assert (tmp_path / "data/exports/rollback_audit.jsonl").is_file()
 
-    # 4. restore_drill.sh supports .age/.gpg, passes PGPASSWORD to psql, passes bash -n and --dry-run
+    # 4. restore_drill.sh supports .age/.gpg dynamically without upfront gpg requirement, fails closed on missing *_FILE, passes bash -n and --dry-run
     rd_script = REPO_ROOT / "scripts/restore_drill.sh"
     assert subprocess.run(["bash", "-n", str(rd_script)], check=False).returncode == 0
     rd_text = rd_script.read_text(encoding="utf-8")
     assert "AGE_KEY_FILE" in rd_text and "PGPASSWORD=" in rd_text
+    assert rd_text.index('if [[ "$ARCHIVE_NAME" == *.age ]]') < rd_text.index("command -v gpg")
+    assert "BACKUP_GPG_PASSPHRASE_FILE missing or unreadable" in rd_text
 
 
 def test_m051_07_data_refresh_calendar_and_unified_timing(
@@ -3273,4 +3295,212 @@ def test_retention_measurement_term_and_eduai_bounded_sql_repair(
     assert multi_plan["include_ide_notebook"] is True
     admin_row = next(r for r in multi_plan["matrix"] if r["role_id"] == "admin")
     assert "https://localhost/ide/" in admin_row["allowed_urls"]
+
+
+def test_audit_secrets_compose_rls_and_break_glass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify #217 fail-closed *_FILE resolution, Compose/ITSM credential isolation, and break-glass 0600 permissions."""
+    import os
+    import runpy
+    import stat
+
+    import yaml
+
+    rs_mod = runpy.run_path(str(REPO_ROOT / "scripts/runtime_secrets.py"))
+    missing_file = tmp_path / "missing_secret"
+    monkeypatch.setenv("SIS_POSTGRES_PASSWORD_FILE", str(missing_file))
+    monkeypatch.setenv("SIS_POSTGRES_PASSWORD", "fallback_should_not_be_used")
+    with pytest.raises(FileNotFoundError):
+        rs_mod["get_secret"]("SIS_POSTGRES_PASSWORD", "default_should_not_be_used")
+
+    empty_file = tmp_path / "empty_secret"
+    empty_file.write_text("   \n", encoding="utf-8")
+    monkeypatch.setenv("SIS_POSTGRES_PASSWORD_FILE", str(empty_file))
+    with pytest.raises(ValueError, match="empty"):
+        rs_mod["get_secret"]("SIS_POSTGRES_PASSWORD", "default_should_not_be_used")
+
+    monkeypatch.delenv("SIS_POSTGRES_PASSWORD_FILE", raising=False)
+    monkeypatch.delenv("SIS_POSTGRES_PASSWORD", raising=False)
+    monkeypatch.setenv("EDUOSS_ENV", "production")
+    with pytest.raises(RuntimeError, match="SIS_POSTGRES_PASSWORD"):
+        rs_mod["get_pg_connect_kwargs"]()
+
+    val_mod = runpy.run_path(str(REPO_ROOT / "scripts/validate_env.py"))
+    with pytest.raises(ValueError, match="missing or unreadable"):
+        val_mod["resolve_secret"]({"SIS_POSTGRES_PASSWORD_FILE": str(missing_file)}, "SIS_POSTGRES_PASSWORD", "fallback")
+
+    userlist_mod = runpy.run_path(str(REPO_ROOT / "deploy/pgbouncer/generate_userlist.py"))
+    monkeypatch.setenv("SIS_POSTGRES_PASSWORD_FILE", str(missing_file))
+    with pytest.raises(FileNotFoundError):
+        userlist_mod["main"]()
+
+    itsm_doc = yaml.safe_load((REPO_ROOT / "05-service-delivery-and-pm/ticketing/docker-compose.itsm.yml").read_text(encoding="utf-8"))
+    assert "admin" not in str(itsm_doc["services"]["frappe-mariadb"]["environment"])
+    assert itsm_doc["services"]["frappe-frontend"]["ports"] == ["127.0.0.1:8089:8080"]
+
+    bg_mod = runpy.run_path(str(REPO_ROOT / "scripts/break_glass.py"))
+    audit_log = tmp_path / "bg_audit.jsonl"
+    tok_file = tmp_path / "bg_token.json"
+    bg_mod["issue_break_glass_session"](
+        reason="IdP outage recovery drill",
+        ttl_minutes=10,
+        audit_path=audit_log,
+        token_out_path=tok_file,
+    )
+    if os.name != "nt":
+        assert stat.S_IMODE(tok_file.stat().st_mode) == 0o600
+        assert stat.S_IMODE(audit_log.stat().st_mode) == 0o600
+
+
+def test_audit_ferpa_standup_lock_and_audit_ledger_pruning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify #219 standup FERPA lock, audit ledger pruning anchor, and corrupt JSON tail rejection."""
+    import runpy
+    import threading
+
+    eng_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/ai_assistant/eduai_engine.py"))
+    monkeypatch.setenv("EDUOSS_ENV", "production")
+    monkeypatch.setenv("EDUOSS_SECURITY_PROFILE", "standup")
+    monkeypatch.setenv("EDUOSS_FERPA_SUPPRESSION_ENABLED", "false")
+    with pytest.raises(ValueError, match="cannot be disabled"):
+        eng_mod["get_ferpa_suppression_config"]()
+
+    monkeypatch.setenv("EDUOSS_FERPA_SUPPRESSION_ENABLED", "true")
+    monkeypatch.setenv("EDUOSS_FERPA_SUPPRESSION_THRESHOLD", "3")
+    with pytest.raises(ValueError, match=">= 10"):
+        eng_mod["get_ferpa_suppression_config"]()
+
+    monkeypatch.setenv("EDUOSS_FERPA_SUPPRESSION_THRESHOLD", "10")
+    suppressed = eng_mod["_suppress_small_cells"](
+        [{"headcount": 4}],
+        role="provost_user",
+        enabled=False,
+        threshold=2,
+    )
+    assert suppressed == [{"headcount": "Suppressed (n < 10)"}]
+
+    # Audit ledger archive pruning writes a verifiable anchor checkpoint so retained logs remain valid
+    led_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/ai_assistant/audit_ledger.py"))
+    ledger_p = tmp_path / "ledger.jsonl"
+    audit_p = tmp_path / "audit.jsonl"
+    lock = threading.Lock()
+    for i in range(6):
+        led_mod["append_ledger"](
+            {"role": "provost_user", "question": f"Q{i}", "status": "ok"},
+            ledger_path=ledger_p,
+            audit_path=audit_p,
+            lock=lock,
+            default_role="provost_user",
+            max_bytes=120,
+            retention_days=30,
+            max_archives=1,
+        )
+    ok_pruned, cnt_pruned = led_mod["verify_audit_chain"](audit_p)
+    assert ok_pruned is True and cnt_pruned >= 1
+    assert (tmp_path / "audit.anchor.json").is_file()
+
+    # Corrupt JSON tail raises instead of silently hashing truncated text
+    with audit_p.open("a", encoding="utf-8") as fh:
+        fh.write('{"role":"provost_user", "corrupt":\n')
+    with pytest.raises(ValueError, match="Corrupt JSON tail"):
+        led_mod["last_audit_hash"](audit_p)
+
+
+def test_modular_structured_logging_and_compact_eduai_traces(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify #228 bound_request_id propagation, compact trace rotation/thinking cap, and EduAI trace output."""
+    import json
+    import runpy
+
+    import duckdb
+
+    log_mod = runpy.run_path(str(REPO_ROOT / "scripts/structured_log.py"))
+    assert log_mod["get_request_id"]() == ""
+    with log_mod["bound_request_id"]("req-trace-99"):
+        assert log_mod["get_request_id"]() == "req-trace-99"
+        trace_p = tmp_path / "eduai_traces.jsonl"
+        for idx in range(5):
+            log_mod["append_compact_trace"](
+                trace_p,
+                {"stage": f"s{idx}", "thinking_summary": "X" * 800},
+                max_bytes=250,
+                max_archives=1,
+                max_thinking_chars=128,
+            )
+    assert log_mod["get_request_id"]() == ""
+    archives = list(tmp_path.glob("eduai_traces.*.jsonl"))
+    assert len(archives) <= 1
+    lines = [json.loads(ln) for ln in trace_p.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    assert lines and lines[-1]["request_id"] == "req-trace-99"
+    assert len(lines[-1]["thinking_summary"]) == 128 and lines[-1]["thinking_summary"].endswith("...")
+
+    # End-to-end EduAI trace emission without raw row leakage
+    db_file = tmp_path / "bi.duckdb"
+    con = duckdb.connect(str(db_file))
+    con.execute("CREATE SCHEMA main_semantic")
+    con.execute(
+        "CREATE TABLE main_semantic.sem_enrollment_kpis AS "
+        "SELECT '20253' AS term_code, 'census' AS snapshot_type, 100 AS headcount_by_student_campus"
+    )
+    con.execute("CREATE SCHEMA main_gold")
+    con.execute(
+        "CREATE TABLE main_gold.mart_ipeds_retention AS "
+        "SELECT 'ENG' AS entry_college_code, '20243' AS cohort_term_code, '20253' AS retention_term_code, "
+        "50 AS cohort_n_suppressed, 'ok' AS suppression_status, 80.0 AS retention_rate_pct"
+    )
+    con.execute(
+        "CREATE TABLE main_gold.mart_course_bottlenecks AS "
+        "SELECT 'ENG' AS college_code, '20253' AS term_code, 100 AS enrollment_n, 15.0 AS dfw_rate_pct"
+    )
+    con.close()
+
+    import sys
+
+    scripts_dir = str(REPO_ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from structured_log import bound_request_id
+
+    eng_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/ai_assistant/eduai_engine.py"))
+    edu_trace = tmp_path / "engine_traces.jsonl"
+    monkeypatch.setitem(eng_mod["_emit_eduai_trace"].__globals__, "EDUAI_TRACE_PATH", edu_trace)
+    monkeypatch.setitem(eng_mod["generate_and_run_text_to_sql"].__globals__, "BI_DUCKDB_PATH", db_file)
+    monkeypatch.setitem(eng_mod["generate_and_run_text_to_sql"].__globals__, "FALLBACK_DUCKDB_PATH", db_file)
+    monkeypatch.setitem(
+        eng_mod["generate_and_run_text_to_sql"].__globals__,
+        "evaluate_prompt_decider",
+        lambda _q, _r, use_ollama=True: {"allowed": True, "source": "stub"},
+    )
+    monkeypatch.setitem(
+        eng_mod["generate_and_run_text_to_sql"].__globals__,
+        "_ollama_generate_post",
+        lambda _u, _p, **_kw: (
+            type(
+                "_R",
+                (),
+                {
+                    "status_code": 200,
+                    "raise_for_status": lambda self: None,
+                    "json": lambda self: {
+                        "response": "SELECT term_code, headcount_by_student_campus FROM main_semantic.sem_enrollment_kpis WHERE snapshot_type = 'census'"
+                    },
+                },
+            )(),
+            "gemma4:26b",
+        ),
+    )
+    with bound_request_id("req-e2e-7"):
+        res = eng_mod["generate_and_run_text_to_sql"]("Fall 2025 headcount?", role="dean_eng_user", execute=True)
+    assert res["row_count"] == 1
+    trace_lines = [json.loads(ln) for ln in edu_trace.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    stages = [rec["stage"] for rec in trace_lines]
+    assert "sql_generated" in stages and "query_completed" in stages
+    assert all(rec["request_id"] == "req-e2e-7" for rec in trace_lines)
+    assert "headcount_by_student_campus" not in edu_trace.read_text(encoding="utf-8")
+
+
+
 

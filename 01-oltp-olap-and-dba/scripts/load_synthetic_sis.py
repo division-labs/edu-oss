@@ -470,6 +470,7 @@ def main() -> None:
     copy_rows(
         cur,
         "ref_campuses",
+        # Term, career, coverage bounds, and academic milestone dates.
         [
             # Campus code, IPEDS UNITID, OPEID, and active/online flags.
             "campus_code", "campus_name", "institution_code", "ipeds_unitid",
@@ -481,6 +482,7 @@ def main() -> None:
     copy_rows(
         cur,
         "ref_buildings",
+        # Effective term bounds, per-credit/flat rates, and mandatory term fee.
         [
             # Building code, campus, renovation dates, ASF metrics, and FCI score.
             "building_code", "campus_code", "building_name", "year_built", "year_renovated",
@@ -493,6 +495,7 @@ def main() -> None:
     copy_rows(
         cur,
         "ref_rooms",
+        # Identity keys, demographics, citizenship/first-gen/veteran/FERPA attributes.
         [
             # Room ID, building, capacity, square footage, and hybrid A/V capability.
             "room_id", "building_code", "room_number", "room_type_code",
@@ -504,6 +507,7 @@ def main() -> None:
     copy_rows(
         cur,
         "ref_residence_halls",
+        # Faculty person/term keys, home org, rank, tenure, and degree.
         [
             # Hall code, campus, bed capacity, offline maintenance beds, and term rate.
             "hall_code", "campus_code", "hall_name", "hall_tier",
@@ -515,6 +519,7 @@ def main() -> None:
     copy_rows(
         cur,
         "ref_terms",
+        # Course surrogate ID, subject/number, effective term span, and academic org.
         [
             # Term code, season, academic/aid year mappings, and sequence numbers.
             "term_code", "term_desc", "term_season_code", "academic_year", "academic_year_label",
@@ -555,7 +560,7 @@ def main() -> None:
     copy_rows(
         cur,
         "ref_term_calendar",
-        # Term, career, coverage bounds, and academic milestone dates.
+        # Section composite PK (`term_code`, `crn`), course FK, campus & modality.
         [
             "term_code", "career_code", "coverage_start_date", "coverage_end_date",
             # Start, add/drop, census, midterm, withdrawal, and end-of-term dates.
@@ -579,7 +584,7 @@ def main() -> None:
         ("PB", "IN", "*", terms[0][0], "20221" if any(t[0] == "20223" for t in terms) else None, 450.00, None, 12.00, 325.00),
         ("LAW", "IN", "*", terms[0][0], "20221" if any(t[0] == "20223" for t in terms) else None, 980.00, 14700.00, 12.00, 750.00),
     ]
-        # Add post-Fall-2022 (~11.8% inflation-adjusted) tuition rate tier when `20223` is in scope.
+    # Add post-Fall-2022 (~11.8% inflation-adjusted) tuition rate tier when `20223` is in scope.
     if any(t[0] == "20223" for t in terms):
         tuition_rows.extend([
             # Post-2022 UG In-State, Out-of-State, and Reciprocity tuition rates.
@@ -597,7 +602,7 @@ def main() -> None:
     copy_rows(
         cur,
         "ref_tuition_rates",
-        # Effective term bounds, per-credit/flat rates, and mandatory term fee.
+        # Composite key, instructor role, responsibility split & workload FTE.
         [
             "career_code", "residency_code", "student_campus_code", "effective_from_term",
             "effective_to_term", "per_credit_rate", "fulltime_flat_rate",
@@ -634,6 +639,7 @@ def main() -> None:
 
         # Pick initial entry term and look up historical regime probabilities.
         entry_idx = rng.choices(range(len(terms) - 1), weights=fall_weighted)[0]
+        # Resolve entry term code, start date, and term-specific historical regime.
         entry_term = terms[entry_idx][0]
         entry_dt = terms[entry_idx][9]
         # Look up regime weights and Spring/2024+ flags for cohort demographics.
@@ -846,6 +852,7 @@ def main() -> None:
                 # Cancellation reason, enrollment caps, lead instructor, and audit columns.
                 "sched_admin" if is_canc else None, "LOW_ENRL" if is_canc else None,
                 40, 10, lead_fid,
+                # Secondary instructor provenance metadata.
                 "SIS_OLTP", "sched_admin", now_ts, "sched_admin", now_ts, "sched_admin",
             ))
             # Only open (non-cancelled) sections accept student registrations and meetings.
@@ -866,7 +873,6 @@ def main() -> None:
                         # Secondary co-taught or lab-TA instructor assignment (`25%` split).
                         tcode, crn, co_fid, "LAB_TA" if is_lab else "CO_TAUGHT", False,
                         25.00, 0.10,
-                        # Secondary instructor provenance metadata.
                         "SIS_OLTP", "sched_admin", now_ts, "sched_admin", now_ts, "sched_admin",
                     ))
                 # Assign physical classroom meeting times only for INPR/HYBR sections.
@@ -901,7 +907,7 @@ def main() -> None:
     counts["persons"] += copy_rows(
         cur,
         "sis_person_identity",
-        # Identity keys, demographics, citizenship/first-gen/veteran/FERPA attributes.
+        # Section meeting sequence, building/room FK, bell schedule & prime-time flag.
         [
             "person_id", "university_id", "ssn_hash", "legal_first_name", "legal_last_name",
             "preferred_name", "birth_date", "is_hispanic_latino", "is_race_aian", "is_race_asian",
@@ -912,6 +918,7 @@ def main() -> None:
             "home_state_code", "home_county_fips", "home_postal_prefix", "origin_country_code",
             # MDM deduplication target and standard row-provenance columns.
             "merged_into_person_id", "merged_at", "merged_by",
+            # Provenance timestamps and user IDs for `sis_section_instructors`.
             "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
         ],
         person_rows,
@@ -921,7 +928,7 @@ def main() -> None:
     copy_rows(
         cur,
         "sis_faculty_appointments",
-        # Faculty person/term keys, home org, rank, tenure, and degree.
+        # GL fiscal year, campus, fund type, IPEDS class, account code & amount.
         [
             "person_id", "term_code", "appointment_campus_code", "primary_dept_code",
             "primary_college_code", "rank_code", "tenure_status_code", "highest_degree_code",
@@ -931,6 +938,7 @@ def main() -> None:
             "salary_base_annual", "salary_9mo_equated", "salary_band",
             # Standard ETL provenance timestamps and user columns.
             "source_system_code", "source_user_id",
+            # Course catalog audit timestamps and creator/updater IDs.
             "created_at", "created_by", "updated_at", "updated_by",
         ],
         fac_rows,
@@ -940,7 +948,7 @@ def main() -> None:
     copy_rows(
         cur,
         "sis_course_catalog",
-        # Course surrogate ID, subject/number, effective term span, and academic org.
+        # Pre-2018 historical constituent keys, degree year, college & wealth tier.
         [
             "course_id", "subject_code", "course_number", "effective_from_term", "effective_to_term",
             "course_title", "college_code", "dept_code", "course_level_code", "cip_code_6",
@@ -948,7 +956,6 @@ def main() -> None:
             "credit_hours_min", "credit_hours_max", "default_grade_mode_code", "course_status_code",
             "is_gateway_course", "is_gen_ed", "gen_ed_domain_code", "is_developmental",
             "is_repeatable_for_credit", "source_system_code", "source_user_id",
-            # Course catalog audit timestamps and creator/updater IDs.
             "created_at", "created_by", "updated_at", "updated_by",
         ],
         cat_rows,
@@ -958,7 +965,7 @@ def main() -> None:
     copy_rows(
         cur,
         "sis_class_sections",
-        # Section composite PK (`term_code`, `crn`), course FK, campus & modality.
+        # Pre-2018 historical gift date, designation, restriction & USD amount.
         [
             "term_code", "crn", "course_id", "section_number", "class_campus_code",
             "instructional_method_code", "component_code", "is_primary_component",
@@ -968,6 +975,7 @@ def main() -> None:
             "cancelled_at", "cancelled_by", "cancel_reason_code",
             # Seat/waitlist caps, primary instructor FK, and provenance metadata.
             "max_enrollment", "waitlist_capacity", "instructor_id",
+            # Provenance timestamps and user IDs for `sis_section_meetings`.
             "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
         ],
         sec_rows,
@@ -977,12 +985,11 @@ def main() -> None:
     copy_rows(
         cur,
         "sis_section_instructors",
-        # Composite key, instructor role, responsibility split & workload FTE.
         [
             # Term, CRN, instructor person_id, role, primary flag, split & FTE.
             "term_code", "crn", "person_id", "instructional_role_code",
             "is_primary_instructor", "responsibility_pct", "workload_fte",
-            # Provenance timestamps and user IDs for `sis_section_instructors`.
+            # GL provenance timestamps and source user IDs.
             "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
         ],
         sec_inst_rows,
@@ -992,12 +999,10 @@ def main() -> None:
     copy_rows(
         cur,
         "sis_section_meetings",
-        # Section meeting sequence, building/room FK, bell schedule & prime-time flag.
         [
             # Section keys, building/room FK, schedule pattern, hours & prime-time flag.
             "term_code", "crn", "meeting_seq", "building_code", "room_id",
             "days_pattern", "start_time", "end_time", "weekly_contact_hours", "is_prime_time",
-            # Provenance timestamps and user IDs for `sis_section_meetings`.
             "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
         ],
         sec_meeting_rows,
@@ -1010,6 +1015,7 @@ def main() -> None:
         """Stream buffered student, academic, financial, and advancement rows via COPY and clear."""
         # Flush extra Common App applicant person records accumulated in this 5k student batch.
         counts["persons"] += copy_rows(
+            # Pass open cursor, target table, column list, and buffered career tuples.
             cur,
             "sis_person_identity",
             [
@@ -1024,13 +1030,14 @@ def main() -> None:
                 "home_state_code", "home_county_fips", "home_postal_prefix", "origin_country_code",
                 # MDM deduplication target and row provenance columns.
                 "merged_into_person_id", "merged_at", "merged_by",
+                # Standard bursar payment system provenance columns.
                 "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
             ],
             person_rows,
         )
         # Flush student academic careers (`sis_student_career`).
         counts["careers"] += copy_rows(
-            # Pass open cursor, target table, column list, and buffered career tuples.
+            # Stream `sis_student_term_record` rows for the current 5k student batch.
             cur,
             "sis_student_career",
             [
@@ -1045,7 +1052,7 @@ def main() -> None:
         )
         # Flush per-term enrollment status, load, Pell, and GPA records (`sis_student_term_record`).
         counts["term_records"] += copy_rows(
-            # Stream `sis_student_term_record` rows for the current 5k student batch.
+            # Stream `sis_student_program_plan_stack` rows for the current batch.
             cur,
             "sis_student_term_record",
             [
@@ -1064,7 +1071,7 @@ def main() -> None:
         )
         # Flush effective-dated program/plan stack rows (`sis_student_program_plan_stack`).
         counts["stack"] += copy_rows(
-            # Stream `sis_student_program_plan_stack` rows for the current batch.
+            # Stream partitioned `sis_student_registrations` rows via COPY.
             cur,
             "sis_student_program_plan_stack",
             [
@@ -1080,7 +1087,7 @@ def main() -> None:
         )
         # Flush partitioned student registration & grade rows (`sis_student_registrations`).
         counts["regs"] += copy_rows(
-            # Stream partitioned `sis_student_registrations` rows via COPY.
+            # Stream `sis_financial_aid_awards` rows via COPY.
             cur,
             "sis_student_registrations",
             [
@@ -1098,7 +1105,7 @@ def main() -> None:
         )
         # Flush financial aid packaging & disbursement awards (`sis_financial_aid_awards`).
         counts["aid"] += copy_rows(
-            # Stream `sis_financial_aid_awards` rows via COPY.
+            # Stream `sis_admissions_applications` rows via COPY.
             cur,
             "sis_financial_aid_awards",
             [
@@ -1117,7 +1124,7 @@ def main() -> None:
         )
         # Flush admissions funnel application records (`sis_admissions_applications`).
         counts["apps"] += copy_rows(
-            # Stream `sis_admissions_applications` rows via COPY.
+            # Stream `sis_degree_completions` rows via COPY.
             cur,
             "sis_admissions_applications",
             [
@@ -1137,7 +1144,7 @@ def main() -> None:
         )
         # Flush conferred degree completions (`sis_degree_completions`).
         counts["completions"] += copy_rows(
-            # Stream `sis_degree_completions` rows via COPY.
+            # Stream `sis_transfer_credits` rows via COPY.
             cur,
             "sis_degree_completions",
             [
@@ -1152,7 +1159,7 @@ def main() -> None:
         )
         # Flush articulated transfer & AP credit rows (`sis_transfer_credits`).
         copy_rows(
-            # Stream `sis_transfer_credits` rows via COPY.
+            # Stream `sis_registration_events` append-only CDC rows.
             cur,
             "sis_transfer_credits",
             [
@@ -1167,7 +1174,7 @@ def main() -> None:
         )
         # Flush CDC registration ledger events (`sis_registration_events`).
         copy_rows(
-            # Stream `sis_registration_events` append-only CDC rows.
+            # Stream `sis_financial_aid_events` append-only CDC rows.
             cur,
             "sis_registration_events",
             [
@@ -1180,7 +1187,7 @@ def main() -> None:
         )
         # Flush CDC financial aid disbursement ledger events (`sis_financial_aid_events`).
         copy_rows(
-            # Stream `sis_financial_aid_events` append-only CDC rows.
+            # Stream `sis_student_cohorts` rows via COPY.
             cur,
             "sis_financial_aid_events",
             [
@@ -1196,7 +1203,7 @@ def main() -> None:
         )
         # Flush student success & IPEDS outcome sub-cohorts (`sis_student_cohorts`).
         copy_rows(
-            # Stream `sis_student_cohorts` rows via COPY.
+            # Stream `sis_student_holds` rows via COPY.
             cur,
             "sis_student_cohorts",
             [
@@ -1208,7 +1215,7 @@ def main() -> None:
         )
         # Flush financial and academic holds (`sis_student_holds`).
         counts["holds"] += copy_rows(
-            # Stream `sis_student_holds` rows via COPY.
+            # Stream `sis_advisor_assignments` rows via COPY.
             cur,
             "sis_student_holds",
             [
@@ -1223,7 +1230,7 @@ def main() -> None:
         )
         # Flush faculty advisor & success coach assignments (`sis_advisor_assignments`).
         copy_rows(
-            # Stream `sis_advisor_assignments` rows via COPY.
+            # Stream `sis_student_test_scores` rows via COPY.
             cur,
             "sis_advisor_assignments",
             [
@@ -1236,7 +1243,7 @@ def main() -> None:
         )
         # Flush multi-sitting ACT/SAT/AP/ALEKS test scores (`sis_student_test_scores`).
         counts["tests"] += copy_rows(
-            # Stream `sis_student_test_scores` rows via COPY.
+            # Stream `sis_student_prior_education` rows via COPY.
             cur,
             "sis_student_test_scores",
             [
@@ -1251,7 +1258,7 @@ def main() -> None:
         )
         # Flush prior HS & 2-year college education records (`sis_student_prior_education`).
         copy_rows(
-            # Stream `sis_student_prior_education` rows via COPY.
+            # Stream `sis_housing_assignments` rows via COPY.
             cur,
             "sis_student_prior_education",
             [
@@ -1266,7 +1273,7 @@ def main() -> None:
         )
         # Flush residential housing hall assignments (`sis_housing_assignments`).
         counts["housing"] += copy_rows(
-            # Stream `sis_housing_assignments` rows via COPY.
+            # Stream `sis_meal_plan_assignments` rows via COPY.
             cur,
             "sis_housing_assignments",
             [
@@ -1281,7 +1288,7 @@ def main() -> None:
         )
         # Flush student dining meal plan assignments (`sis_meal_plan_assignments`).
         copy_rows(
-            # Stream `sis_meal_plan_assignments` rows via COPY.
+            # Stream `sis_student_charges` rows via COPY.
             cur,
             "sis_meal_plan_assignments",
             [
@@ -1293,7 +1300,7 @@ def main() -> None:
         )
         # Flush student bursar tuition/fee/auxiliary charges (`sis_student_charges`).
         counts["charges"] += copy_rows(
-            # Stream `sis_student_charges` rows via COPY.
+            # Stream `sis_student_payments` rows via COPY.
             cur,
             "sis_student_charges",
             [
@@ -1308,21 +1315,20 @@ def main() -> None:
         )
         # Flush student bursar payment receipts (`sis_student_payments`).
         copy_rows(
-            # Stream `sis_student_payments` rows via COPY.
+            # Stream `adv_constituents` rows via COPY.
             cur,
             "sis_student_payments",
             [
                 # Payment date, funding source (`VA_GIBILL`/`PLAN_529`/`OUT_OF_POCKET`) & USD.
                 "person_id", "term_code", "payment_date", "payment_source_code",
                 "amount_usd", "is_third_party_sponsor", "is_bad_debt_writeoff",
-                # Standard bursar payment system provenance columns.
                 "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
             ],
             payment_rows,
         )
         # Flush alumni advancement constituent records (`adv_constituents`).
         copy_rows(
-            # Stream `adv_constituents` rows via COPY.
+            # Stream `adv_gifts_pledges` rows via COPY.
             cur,
             "adv_constituents",
             [
@@ -1337,7 +1343,7 @@ def main() -> None:
         )
         # Flush donor gift & pledge payments (`adv_gifts_pledges`).
         copy_rows(
-            # Stream `adv_gifts_pledges` rows via COPY.
+            # Stream `adv_alumni_outcomes` rows via COPY.
             cur,
             "adv_gifts_pledges",
             [
@@ -1352,7 +1358,6 @@ def main() -> None:
         )
         # Flush 6-month post-graduation NACE career outcomes (`adv_alumni_outcomes`).
         counts["outcomes"] += copy_rows(
-            # Stream `adv_alumni_outcomes` rows via COPY.
             cur,
             "adv_alumni_outcomes",
             [
@@ -1412,7 +1417,6 @@ def main() -> None:
             # Unpack career, admit type, adult/COVID-HS/vet indicators, and home state.
             career_code, admit_type, is_adult, is_covid_hs, is_vet, _home_state,
         ) = person_traits[pid]
-        # Resolve entry term code, start date, and term-specific historical regime.
         entry_term = terms[entry_idx][0]
         entry_dt = terms[entry_idx][9]
         reg_p = regime_params(entry_term)
@@ -1713,6 +1717,7 @@ def main() -> None:
             # Also pair at-risk students (first-gen, Pell, or GPA < 2.3) with a success coach.
             if is_first_gen or is_pell or term_gpa < 2.3:
                 coach_id = fac_ids[(fac_ids.index(lead_advisor) + 1) % len(fac_ids)]
+                # Advisors (faculty advisor + success coach for first-gen/Pell/probation)
                 advisor_rows.append((
                     # Success coach assignment (`is_primary=False`) for at-risk intervention.
                     pid, cid, tcode, coach_id, "SUCCESS_COACH", start_dt, None, False,
@@ -1723,6 +1728,7 @@ def main() -> None:
             sid = stack_id_seq
             stack_id_seq += 1
             is_comp_term = graduated and (t_i == active_end - 1)
+            # Emit post-census `PLNC` stack revision row (`effseq=1`).
             stack_rows.append((
                 # Stack row key, effective date/seq 0, program/plan codes & MATR/COMP action.
                 sid, pid, cid, tcode, 1, 1, start_dt, 0, cur_prog[0], cur_prog[1], "",
@@ -1739,7 +1745,7 @@ def main() -> None:
                 cur_prog = rng.choice(UG_PROGRAMS)
                 sid_chg = stack_id_seq
                 stack_id_seq += 1
-                # Emit post-census `PLNC` stack revision row (`effseq=1`).
+                # Append post-census `PLNC` stack row with bumped sequence ID.
                 stack_rows.append((
                     # Unfrozen post-census plan change (`PLNC`) stack entry.
                     sid_chg, pid, cid, tcode, 1, 1, census_dt + timedelta(days=20), 1,
@@ -1787,6 +1793,7 @@ def main() -> None:
                     # Alumni constituent row with college, lifetime giving & wealth tier.
                     c_id, pid, "ALUMNI", acad_yr, cur_prog[2], True, True, True,
                     gift_amt, "MID" if gift_amt >= 250 else "BASE",
+                    # Pre-2018 constituent provenance columns.
                     "ADVANCE_CRM", "adv_sync", now_ts, "adv_sync", now_ts, "adv_sync",
                 ))
                 # Record hard-credit gift/endowment row when recent graduate donated.
@@ -1805,9 +1812,9 @@ def main() -> None:
             n_courses = 2 if admit_type == "DUAL" else (3 if enr_load == "PT" else 4)
             chosen_secs = rng.sample(sec_keys[tcode], k=min(n_courses, len(sec_keys[tcode])))
             is_covid_period = tcode in ("20203", "20211", "20213")
+            # Track whether any selected section uses online delivery modality.
             has_online_course = any(m == "ONLN" for _, _, _, m, _ in chosen_secs)
-            # Generate `sis_student_registrations` and CDC events for each enrolled section.
-            for r_i, (crn, cr_hrs, base_dfw, sec_method, sec_is_adj) in enumerate(chosen_secs):
+            for r_i, (crn, cr_hrs, base_dfw, _sec_method, sec_is_adj) in enumerate(chosen_secs):
                 reg_st = "WD" if (r_i == 0 and rng.random() < 0.05) else ("DD" if (r_i == 3 and rng.random() < 0.04) else "RE")
                 # Combine course baseline DFW with COVID HS readiness, COVID leniency, adjunct, Pell & ability.
                 cohort_dfw_shift = 0.05 if (is_covid_hs and t_i == entry_idx) else 0.0
@@ -2071,14 +2078,14 @@ def main() -> None:
 
         # Stream buffered student tables every 5,000 students to keep memory flat at 100k scale.
         if pid % 5_000 == 0:
+            # Flush trailing partial batch (< 5,000 students).
             _flush_student_batch()
 
-    # Flush trailing partial batch (< 5,000 students).
     _flush_student_batch()
 
     # Historical pre-2018 alumni baseline (shows higher historical donor participation vs recent cohorts)
     n_hist_alumni = 2_000 if is_full else 120
-    for h_i in range(n_hist_alumni):
+    for _h_i in range(n_hist_alumni):
         c_id = constit_id_seq
         constit_id_seq += 1
         # Sample pre-2018 graduation year for historical alumni baseline.
@@ -2093,7 +2100,6 @@ def main() -> None:
             # Unlinked pre-2018 alumni constituent record (`person_id=None`).
             c_id, None, "ALUMNI", grad_yr, col_c, True, True, True,
             amt, "MAJOR" if is_major else "BASE",
-            # Pre-2018 constituent provenance columns.
             "ADVANCE_CRM", "adv_sync", now_ts, "adv_sync", now_ts, "adv_sync",
         ))
         # Record historical outright or pledge-payment gift under `adv_gifts_pledges`.
@@ -2147,12 +2153,10 @@ def main() -> None:
     counts["gl"] += copy_rows(
         cur,
         "gl_finance_transactions",
-        # GL fiscal year, campus, fund type, IPEDS class, account code & amount.
         [
             # GL fiscal year, term, campus, fund type & IPEDS functional class.
             "fiscal_year", "term_code", "campus_code", "fund_type_code",
             "ipeds_functional_class", "natural_account_code", "amount_usd", "posted_date",
-            # GL provenance timestamps and source user IDs.
             "source_system_code", "source_user_id", "created_at", "created_by", "updated_at", "updated_by",
         ],
         gl_rows,
@@ -2161,7 +2165,6 @@ def main() -> None:
     copy_rows(
         cur,
         "adv_constituents",
-        # Pre-2018 historical constituent keys, degree year, college & wealth tier.
         [
             # Constituent ID, type, graduation year, primary college & flags.
             "constituent_id", "person_id", "constituent_type_code", "first_degree_year",
@@ -2176,7 +2179,6 @@ def main() -> None:
     copy_rows(
         cur,
         "adv_gifts_pledges",
-        # Pre-2018 historical gift date, designation, restriction & USD amount.
         [
             # Gift constituent FK, fiscal year, gift date, type, purpose & restriction.
             "constituent_id", "fiscal_year", "gift_date", "gift_type_code",

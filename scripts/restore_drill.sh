@@ -97,7 +97,6 @@ PY
 fi
 
 command -v docker >/dev/null 2>&1 || { echo "ERROR: docker is required" >&2; exit 1; }
-command -v gpg >/dev/null 2>&1 || { echo "ERROR: gpg is required" >&2; exit 1; }
 
 ENCRYPTED_PATH="$WORK_DIR/backup.tar.gpg"
 ARCHIVE_NAME=""
@@ -149,9 +148,17 @@ if [[ "$ARCHIVE_NAME" == *.age ]]; then
     exit 1
   fi
 else
+  command -v gpg >/dev/null 2>&1 || { echo "ERROR: gpg is required to decrypt .gpg backup archives" >&2; exit 1; }
   PASSPHRASE=""
-  if [[ -n "${BACKUP_GPG_PASSPHRASE_FILE:-}" && -f "${BACKUP_GPG_PASSPHRASE_FILE}" ]]; then
+  if [[ -n "${BACKUP_GPG_PASSPHRASE_FILE:-}" ]]; then
+    if [[ ! -f "${BACKUP_GPG_PASSPHRASE_FILE}" ]]; then
+      echo "ERROR: BACKUP_GPG_PASSPHRASE_FILE missing or unreadable: ${BACKUP_GPG_PASSPHRASE_FILE}" >&2
+      exit 1
+    fi
     PASSPHRASE="$(cat "$BACKUP_GPG_PASSPHRASE_FILE")"
+    [[ -n "$PASSPHRASE" ]] || { echo "ERROR: BACKUP_GPG_PASSPHRASE_FILE is empty: ${BACKUP_GPG_PASSPHRASE_FILE}" >&2; exit 1; }
+  elif [[ "${EDUOSS_ENV:-dev}" == "production" ]]; then
+    PASSPHRASE="${BACKUP_GPG_PASSPHRASE:?BACKUP_GPG_PASSPHRASE or BACKUP_GPG_PASSPHRASE_FILE required in production}"
   else
     PASSPHRASE="${BACKUP_GPG_PASSPHRASE:-change_me_backup_gpg_passphrase}"
   fi
@@ -193,7 +200,18 @@ if [[ -n "$PG_BACKUP_DIR" && -d "$PG_BACKUP_DIR" ]]; then
     sleep 2
   done
   if [[ "$PG_PASSED" -eq 1 ]]; then
-    PG_PERSON_COUNT="$(docker exec -e PGPASSWORD="${SIS_POSTGRES_PASSWORD:-change_me_local_oltp}" "$TEMP_PG" psql -U "${SIS_POSTGRES_USER:-sis_admin}" -d "${SIS_POSTGRES_DB:-sis_oltp}" -tAc "SELECT COUNT(*) FROM sis_person_identity;" | tr -d '[:space:]')"
+    PG_PW=""
+    if [[ -n "${SIS_POSTGRES_PASSWORD_FILE:-}" ]]; then
+      if [[ ! -f "${SIS_POSTGRES_PASSWORD_FILE}" ]]; then
+        echo "ERROR: SIS_POSTGRES_PASSWORD_FILE missing or unreadable: ${SIS_POSTGRES_PASSWORD_FILE}" >&2
+        exit 1
+      fi
+      PG_PW="$(cat "$SIS_POSTGRES_PASSWORD_FILE")"
+      [[ -n "$PG_PW" ]] || { echo "ERROR: SIS_POSTGRES_PASSWORD_FILE is empty" >&2; exit 1; }
+    else
+      PG_PW="${SIS_POSTGRES_PASSWORD:-change_me_local_oltp}"
+    fi
+    PG_PERSON_COUNT="$(PGPASSWORD="$PG_PW" docker exec -e PGPASSWORD "$TEMP_PG" psql -U "${SIS_POSTGRES_USER:-sis_admin}" -d "${SIS_POSTGRES_DB:-sis_oltp}" -tAc "SELECT COUNT(*) FROM sis_person_identity;" | tr -d '[:space:]')"
   fi
 fi
 

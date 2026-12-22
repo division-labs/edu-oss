@@ -60,6 +60,7 @@ def issue_break_glass_session(
     # Build immutable JSONL audit record with reason and SHA-256 token digest.
     record = {
         "timestamp_utc": now_utc.isoformat(),
+        # Store UTC expiration timestamp and operator username.
         "expires_at_utc": expires_utc.isoformat(),
         # Capture OS user, hostname, incident justification, and token SHA-256 hash.
         "operator": operator,
@@ -71,29 +72,46 @@ def issue_break_glass_session(
     }
     # Append JSON line atomically onto break-glass ledger.
     with resolved_audit.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(record) + "\n")
+        # Enforce owner-only `0600` permissions on POSIX hosts.
+        if os.name != "nt":
+            import fcntl
+
+            # Acquire exclusive flock, enforce 0600 mode, flush JSON line, and unlock.
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            try:
+                os.chmod(resolved_audit, 0o600)
+                fh.write(json.dumps(record) + "\n")
+                # Flush buffered ledger entry before releasing advisory flock.
+                fh.flush()
+            finally:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        else:
+            fh.write(json.dumps(record) + "\n")
 
     # Optionally persist public token metadata (hash + expiry) with owner-only permissions.
     if token_out_path is not None:
         token_out_path.parent.mkdir(parents=True, exist_ok=True)
-        # Write SHA-256 hash, expiry, and operator metadata (never plaintext token).
-        token_out_path.write_text(
+        payload = (
             json.dumps(
                 {
                     "token_sha256": token_sha256,
-                    # Store UTC expiration timestamp and operator username.
                     "expires_at_utc": expires_utc.isoformat(),
                     "operator": operator,
                 },
                 indent=2,
             )
-            + "\n",
-            # Write UTF-8 token metadata before restricting POSIX file mode.
-            encoding="utf-8",
+            + "\n"
         )
-        # Enforce owner-only `0600` permissions on POSIX hosts.
+        # Create `token_out_path` atomically with `0o600` mode on POSIX hosts.
         if os.name != "nt":
+            # Open with O_CREAT|O_TRUNC|0o600 so token metadata is never world-readable.
+            fd = os.open(token_out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as tfh:
+                tfh.write(payload)
             os.chmod(token_out_path, 0o600)
+        else:
+            # Windows fallback writes owner-scoped file directly.
+            token_out_path.write_text(payload, encoding="utf-8")
 
     # Return audit metadata plus one-time plaintext break-glass token.
     return {

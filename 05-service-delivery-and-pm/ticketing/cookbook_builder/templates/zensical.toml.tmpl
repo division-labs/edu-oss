@@ -1,0 +1,107 @@
+[project]
+site_name = "EduOSS Cookbook"
+site_url = "__COOKBOOK_URL__/"
+site_description = "Higher-Education Institutional Research, Governance, SQL Cookbook, and Analytics Knowledge Base"
+repo_url = "https://github.com/division-labs/edu-oss"
+repo_name = "division-labs/edu-oss"
+edit_uri = "edit/main/docs/cookbook/"
+docs_dir = "docs"
+site_dir = "site_stage"
+extra_css = ["stylesheets/extra.css"]
+extra_javascript = ["javascripts/cookbook-editor.js"]
+
+nav = [
+  { "Home" = "index.md" },
+  { "SQL Cookbook" = [
+    { "Overview & Term Codes" = "cookbook/index.md" },
+    { "Enrollment, SCH & Census" = "cookbook/enrollment-and-census-sql.md" },
+    { "Retention, Grad & DFW" = "cookbook/retention-and-grad-sql.md" },
+    { "DFW & Net Tuition SQL" = "cookbook/dfw-and-net-tuition-sql.md" },
+    { "Superset BI & RLS" = "cookbook/superset-bi-and-rls.md" },
+    { "Planning Calendar SQL" = "cookbook/institutional-planning-calendar-sql.md" },
+    { "Refresh Calendar SQL" = "cookbook/data-refresh-calendar-sql.md" },
+__NAV_COOKBOOK_EXTRA__
+  ] },
+  { "Governance" = [
+    { "Business Glossary" = "governance/business-glossary-and-metrics.md" },
+    { "Medallion Data Catalog" = "architecture/medallion-data-catalog.md" },
+    { "Sensitivity & FERPA" = "governance/data-classification-and-ferpa.md" },
+    { "Column Classification QA" = "governance/column-classification-qa.md" },
+    { "Survey IRB & Cooldown" = "governance/survey-governance-and-cooldown.md" },
+    { "Stewards & RACI" = "governance/steward-directory-and-raci.md" },
+__NAV_GOV_EXTRA__
+  ] },
+  { "Operations" = [
+    { "Dual-Server Lakehouse" = "architecture/dual-server-lakehouse.md" },
+    { "Snapshots & Restatements" = "architecture/snapshot-and-restatement.md" },
+    { "Overnight ELT & Drift" = "architecture/dagster-orchestration-and-drift.md" },
+    { "SOP-01: IPEDS Filing" = "runbooks/sop-01-ipeds-fall-enrollment.md" },
+    { "SOP-02: SLDS & NSC" = "runbooks/sop-02-state-slds-and-nsc-exchange.md" },
+    { "Quarantine & Drift Triage" = "runbooks/incident-quarantine-and-drift-triage.md" },
+    { "SEM Forecast & HLC" = "runbooks/sem-forecast-and-accreditation.md" },
+__NAV_RUN_EXTRA__
+  ] },
+  { "Guides & Strategy" = [
+    { "Campus Data Literacy" = "guides/campus-data-literacy.md" },
+    { "EduAI Self-Service" = "guides/eduai-self-service-and-verification.md" },
+    { "FAQ: Census vs. Banner" = "guides/faq-census-vs-live-data.md" },
+    { "Request Intake & SLAs" = "guides/policy-data-request-prioritization.md" },
+    { "Engineer Onboarding" = "onboarding/new-analytics-engineer.md" },
+    { "Modernization & 5-Yr TCO" = "strategy/modernization-and-tco.md" },
+    { "HECVAT 4 & RFP Rubric" = "strategy/hecvat-4-rfp-rubric.md" },
+    { "Master Reporting Calendar" = "strategy/master-reporting-calendar.md" },
+__NAV_GUIDE_EXTRA__
+  ] },
+__NAV_CUSTOM_TABS__
+]
+
+[project.theme]
+language = "en"
+features = [
+  "content.action.edit",
+  "content.action.view",
+  "content.code.copy",
+  "content.tabs.link",
+  "content.tooltips",
+  "navigation.instant",
+  "navigation.instant.prefetch",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.tabs",
+  "navigation.tabs.sticky",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+]
+
+[project.theme.icon]
+logo = "lucide/book-open"
+
+[[project.theme.palette]]
+scheme = "default"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+scheme = "slate"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to light mode"
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+md_in_html = {}
+toc.permalink = true
+pymdownx.arithmatex.generic = true
+pymdownx.details = {}
+pymdownx.emoji.emoji_generator = "zensical.extensions.emoji.to_svg"
+pymdownx.emoji.emoji_index = "zensical.extensions.emoji.twemoji"
+pymdownx.inlinehilite = {}
+pymdownx.magiclink = {}
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
+pymdownx.tabbed.alternate_style = true
+pymdownx.tasklist.custom_checkbox = true

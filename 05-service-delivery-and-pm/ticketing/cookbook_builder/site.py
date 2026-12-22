@@ -69,6 +69,10 @@ def compute_cookbook_build_hash(
     builder_dir = repo_root / "05-service-delivery-and-pm" / "ticketing" / "cookbook_builder"
     if builder_dir.is_dir():
         extra_inputs.extend(sorted(builder_dir.glob("*.py")))
+        # Include static CSS/JS/TOML template files beneath `cookbook_builder/templates/`.
+        tmpl_dir = builder_dir / "templates"
+        if tmpl_dir.is_dir():
+            extra_inputs.extend(sorted(p for p in tmpl_dir.iterdir() if p.is_file()))
 
     # Stream each existing dependency file's repo-relative path and raw bytes into SHA-256.
     for fp in extra_inputs:
@@ -140,24 +144,71 @@ def build_cookbook_site(
     stage_dir = cookbook_dir / "site_stage"
     if stage_dir.exists():
         shutil.rmtree(stage_dir)
+    # Invoke `zensical build` and assert `site_stage/index.html` was generated.
     subprocess.run([str(zensical_bin), "build"], cwd=cookbook_dir, check=True)
-    # Ensure destination volume directory exists before clearing stale static files.
-    site_dir.mkdir(parents=True, exist_ok=True)
-    # Replace contents in-place rather than `shutil.rmtree(site_dir)` so Docker
-    # named-volume mount points (`cookbook_site`) stay mounted cleanly.
-    for child in list(site_dir.iterdir()):
-        if child.is_dir():
-            shutil.rmtree(child)
-        else:
-            child.unlink()
-    # Copy newly compiled static HTML/CSS/JS tree from `site_stage` into `site_dir`.
-    for item in stage_dir.iterdir():
-        dst = site_dir / item.name
-        # Preserve nested directory trees (`cookbook/`, `assets/`) vs top-level files.
-        if item.is_dir():
-            shutil.copytree(item, dst)
-        else:
-            shutil.copy2(item, dst)
+    if not (stage_dir / "index.html").is_file():
+        raise RuntimeError(f"Cookbook build succeeded without producing {stage_dir / 'index.html'}")
+    site_dir.parent.mkdir(parents=True, exist_ok=True)
+    # Atomic swap via sibling backup so a copy/move failure never leaves nginx without a live site.
+    # Note: site_dir may itself be a Docker volume mount point, so swap contents safely if rename fails.
+    backup_dir = site_dir.with_name(f".{site_dir.name}.prev")
+    if backup_dir.exists():
+        shutil.rmtree(backup_dir)
+    if site_dir.exists():
+        # Try fast atomic directory rename; fall back to in-place swap for Docker mount points.
+        try:
+            os.replace(site_dir, backup_dir)
+            os.replace(stage_dir, site_dir)
+        except OSError:
+            # Restore original site directory if the first `os.replace` succeeded before the second failed.
+            if not site_dir.exists() and backup_dir.exists():
+                os.replace(backup_dir, site_dir)
+            # Recreate empty sibling backup directory for in-place mount-point swap.
+            if backup_dir.exists():
+                shutil.rmtree(backup_dir, ignore_errors=True)
+            backup_dir.mkdir(parents=True, exist_ok=True)
+            # Replace contents in-place rather than `shutil.rmtree(site_dir)` so Docker
+            # named-volume mount points (`cookbook_site`) stay mounted cleanly.
+            for child in list(site_dir.iterdir()):
+                dst_b = backup_dir / child.name
+                shutil.move(str(child), str(dst_b))
+            # Copy staged build into `site_dir`, restoring `backup_dir` if copying fails.
+            try:
+                # Copy newly compiled static HTML/CSS/JS tree from `site_stage` into `site_dir`.
+                for item in stage_dir.iterdir():
+                    dst = site_dir / item.name
+                    # Preserve nested directory trees (`cookbook/`, `assets/`) vs top-level files.
+                    if item.is_dir():
+                        shutil.copytree(item, dst)
+                    else:
+                        shutil.copy2(item, dst)
+            except Exception:
+                # Clear partial contents and move the sibling backup back into `site_dir`.
+                for child in list(site_dir.iterdir()):
+                    if child.is_dir():
+                        shutil.rmtree(child, ignore_errors=True)
+                    else:
+                        child.unlink(missing_ok=True)
+                # Restore every backed-up entry before re-raising the copy error.
+                for b_item in backup_dir.iterdir():
+                    shutil.move(str(b_item), str(site_dir / b_item.name))
+                raise
+    else:
+        # Move freshly staged Cookbook build directly into empty `site_dir` (with copy fallback).
+        try:
+            os.replace(stage_dir, site_dir)
+        except OSError:
+            # Ensure destination volume directory exists before copying static files.
+            site_dir.mkdir(parents=True, exist_ok=True)
+            for item in stage_dir.iterdir():
+                dst = site_dir / item.name
+                # Copy nested subdirectories (`cookbook/`, `assets/`) or individual files.
+                if item.is_dir():
+                    shutil.copytree(item, dst)
+                else:
+                    shutil.copy2(item, dst)
+    # Remove sibling backup and temporary stage directory once `site_dir` is live.
+    shutil.rmtree(backup_dir, ignore_errors=True)
     # Clean temporary stage folder and record final `.build_hash` stamp.
     shutil.rmtree(stage_dir, ignore_errors=True)
     # Recompute after _write_pages() in case missing editable defaults were hydrated to disk.

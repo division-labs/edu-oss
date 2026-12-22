@@ -8,11 +8,38 @@ import os
 import re
 import sys
 from pathlib import Path
+from typing import Any, TypedDict
 
 import requests
 from dotenv import load_dotenv
 
+_THIS_DIR = str(Path(__file__).resolve().parent)
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+
+from frappe_client import SharedFrappeClient, resolve_frappe_secret
+
 load_dotenv()
+
+
+class EmailSettings(TypedDict):
+    """Typed resolved Frappe Email-to-Ticket settings."""
+
+    mode: str
+    intake_address: str
+    domain_name: str
+    auth_method: str
+    connected_app: str
+    imap_host: str
+    imap_port: int
+    use_imap: bool
+    imap_use_ssl: bool
+    imap_password: str
+    smtp_host: str
+    smtp_port: int
+    smtp_use_starttls: bool
+    smtp_password: str
+
 
 PII_INTAKE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("ssn_pattern", re.compile(r"\b\d{3}-\d{2}-\d{4}\b|\bssn\b|social security", re.IGNORECASE)),
@@ -33,10 +60,7 @@ def _resolve_secret(key: str, default: str = "") -> str:
     Returns:
         Stripped credential string.
     """
-    fp = os.getenv(f"{key}_FILE", "").strip()
-    if fp and Path(fp).is_file():
-        return Path(fp).read_text(encoding="utf-8").strip()
-    return os.getenv(key, default).strip()
+    return resolve_frappe_secret(key, default)
 
 
 def assess_inbound_email_ferpa_risk(
@@ -71,7 +95,6 @@ def assess_inbound_email_ferpa_risk(
     flagged = bool(reasons)
     # Build steward inspection notice banner only when one or more risk signals fired.
     banner = (
-        # Format flagged risk signals into a domain-steward warning banner.
         "[FERPA / GLBA INTAKE NOTICE] Potential restricted student/aid data or bulk attachment detected "
         f"({', '.join(reasons)}). Domain Steward must inspect and redact before triage."
         if flagged
@@ -205,7 +228,7 @@ def build_email_account_payload(
     return payload
 
 
-def resolve_email_settings(env_map: dict[str, str] | None = None) -> dict[str, object]:
+def resolve_email_settings(env_map: dict[str, str] | None = None) -> EmailSettings:
     """Resolve Frappe Email-to-Ticket configuration from environment or secret files.
 
     Args:
@@ -296,35 +319,32 @@ def apply_frappe_email_config(
     if cfg["mode"] == "disabled":
         return {"mode": "disabled", "applied": False, "dry_run": dry_run}
 
-    # Build Frappe Email Domain payload matching resolved IMAP/SMTP settings.
-    domain_payload = build_email_domain_payload(
-        domain_name=str(cfg["domain_name"]),
-        imap_host=str(cfg["imap_host"]),
-        imap_port=int(cfg["imap_port"]),  # type: ignore[arg-type]
-        # Inbound IMAP polling & SSL flags plus outbound SMTP coordinates.
-        use_imap=bool(cfg["use_imap"]),
-        imap_use_ssl=bool(cfg["imap_use_ssl"]),
-        smtp_host=str(cfg["smtp_host"]),
-        smtp_port=int(cfg["smtp_port"]),  # type: ignore[arg-type]
-        smtp_use_starttls=bool(cfg["smtp_use_starttls"]),
+    # Build Email Domain and Email Account payloads from validated environment settings.
+    domain_payload: dict[str, Any] = build_email_domain_payload(
+        domain_name=cfg["domain_name"],
+        imap_host=cfg["imap_host"],
+        imap_port=cfg["imap_port"],
+        use_imap=cfg["use_imap"],
+        imap_use_ssl=cfg["imap_use_ssl"],
+        smtp_host=cfg["smtp_host"],
+        smtp_port=cfg["smtp_port"],
+        smtp_use_starttls=cfg["smtp_use_starttls"],
     )
-    # Build Frappe Email Account payload routing inbound mail into `HD Ticket`.
-    acct_payload = build_email_account_payload(
-        intake_address=str(cfg["intake_address"]),
-        domain_name=str(cfg["domain_name"]),
-        imap_host=str(cfg["imap_host"]),
-        # Inbound IMAP port, toggle, SSL flag, and password.
-        imap_port=int(cfg["imap_port"]),  # type: ignore[arg-type]
-        use_imap=bool(cfg["use_imap"]),
-        imap_use_ssl=bool(cfg["imap_use_ssl"]),
-        imap_password=str(cfg["imap_password"]),
-        # Outbound SMTP host, port, STARTTLS toggle, password, and OAuth fields.
-        smtp_host=str(cfg["smtp_host"]),
-        smtp_port=int(cfg["smtp_port"]),  # type: ignore[arg-type]
-        smtp_use_starttls=bool(cfg["smtp_use_starttls"]),
-        smtp_password=str(cfg["smtp_password"]),
-        auth_method=str(cfg["auth_method"]),
-        connected_app=str(cfg["connected_app"]),
+    # Construct Frappe Email Account document payload targeting the intake domain.
+    acct_payload: dict[str, Any] = build_email_account_payload(
+        intake_address=cfg["intake_address"],
+        domain_name=cfg["domain_name"],
+        imap_host=cfg["imap_host"],
+        imap_port=cfg["imap_port"],
+        use_imap=cfg["use_imap"],
+        imap_use_ssl=cfg["imap_use_ssl"],
+        imap_password=cfg["imap_password"],
+        smtp_host=cfg["smtp_host"],
+        smtp_port=cfg["smtp_port"],
+        smtp_use_starttls=cfg["smtp_use_starttls"],
+        smtp_password=cfg["smtp_password"],
+        auth_method=cfg["auth_method"],
+        connected_app=cfg["connected_app"],
     )
     # Return redacted preview without hitting Frappe HTTP API during `--dry-run`.
     if dry_run:
@@ -340,34 +360,11 @@ def apply_frappe_email_config(
 
     # Authenticate admin session against Frappe Helpdesk REST API.
     frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
-    sess = requests.Session()
-    # Log in as Administrator (or configured `FRAPPE_USER`) so Email Doctype writes succeed.
-    sess.post(
-        # Submit Administrator form login to establish Frappe `sid` session cookie.
-        f"{frappe_url}/api/method/login",
-        data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": _resolve_secret("FRAPPE_PASSWORD", "admin")},
-        # Fail fast if Frappe login endpoint rejects credentials or times out.
-        timeout=20,
-    ).raise_for_status()
+    client = SharedFrappeClient(frappe_url)
+    client.upsert_resource("Email Domain", cfg["domain_name"], domain_payload)
+    client.upsert_resource("Email Account", "EduOSS IR Helpdesk", acct_payload)
 
-    # Upsert `Email Domain/<domain_name>` via PUT if present, else POST.
-    dom_name = str(cfg["domain_name"])
-    ex_dom = sess.get(f"{frappe_url}/api/resource/Email Domain/{dom_name}", timeout=15)
-    # Update existing Email Domain or create a new one.
-    if ex_dom.status_code == 200:
-        sess.put(f"{frappe_url}/api/resource/Email Domain/{dom_name}", json=domain_payload, timeout=15).raise_for_status()
-    else:
-        sess.post(f"{frappe_url}/api/resource/Email Domain", json=domain_payload, timeout=15).raise_for_status()
-
-    # Upsert `Email Account/EduOSS IR Helpdesk` linked to the domain above.
-    acct_name = "EduOSS IR Helpdesk"
-    ex_acct = sess.get(f"{frappe_url}/api/resource/Email Account/{acct_name}", timeout=15)
-    # Update existing Email Account or create a new one.
-    if ex_acct.status_code == 200:
-        sess.put(f"{frappe_url}/api/resource/Email Account/{acct_name}", json=acct_payload, timeout=15).raise_for_status()
-    else:
-        sess.post(f"{frappe_url}/api/resource/Email Account", json=acct_payload, timeout=15).raise_for_status()
-
+    # Return applied email configuration summary for CLI output.
     return {"dry_run": False, "applied": True, "mode": cfg["mode"], "intake_address": cfg["intake_address"]}
 
 

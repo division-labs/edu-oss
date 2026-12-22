@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 
 import duckdb
@@ -13,6 +14,34 @@ DUCKDB_PATH = Path(os.getenv("DUCKDB_PATH", str(REPO_ROOT / "data" / "university
 EXPORT_DIR = REPO_ROOT / "data" / "exports"
 
 VALID_NSC_STATUSES = {"F", "Q", "H", "L", "W", "A", "D", "G"}
+
+
+def _validate_nsc_field(value: object, *, name: str, max_len: int, pattern: re.Pattern[str] | None = None) -> str:
+    """Validate an NSC StudentTracker tab-delimited field against delimiter injection and length bounds.
+
+    Args:
+        value: Raw field value prior to serialization.
+        name: Field label included in validation errors.
+        max_len: Maximum allowed string length.
+        pattern: Optional compiled regex the trimmed field must fully match.
+
+    Returns:
+        Validated, whitespace-trimmed field string.
+
+    Raises:
+        ValueError: On tab/newline injection, empty/overlong string, or regex mismatch.
+    """
+    # Strip outer whitespace and block tab/CR/LF delimiter injection.
+    s = str(value or "").strip()
+    if any(ch in s for ch in ("\t", "\n", "\r")):
+        raise ValueError(f"NSC field {name!r} contains forbidden delimiter/newline character.")
+    # Enforce 1..max_len length bounds and optional regex format constraint.
+    if not s or len(s) > max_len:
+        raise ValueError(f"NSC field {name!r} must be 1..{max_len} chars (got len={len(s)}).")
+    # Verify value matches caller-supplied regex pattern when present.
+    if pattern is not None and not pattern.fullmatch(s):
+        raise ValueError(f"NSC field {name!r} failed format validation: {s!r}")
+    return s
 
 
 def _resolve_default_cohort_term(duckdb_path: Path = DUCKDB_PATH, fallback: str = "20203") -> str:
@@ -35,9 +64,10 @@ def _resolve_default_cohort_term(duckdb_path: Path = DUCKDB_PATH, fallback: str 
         ).fetchone()
         # Require at least a 2020+ fall cohort before probing for the 6-yr `20203` anchor.
         if row and row[0] and int(str(row[0])[:4]) >= 2020:
-            # Prefer a 6-year cohort (e.g., 20203) when available; otherwise fall back safely
+            # Prefer a 6-year UG cohort (e.g., 20203) when available; otherwise fall back safely
             has_20203 = con.execute(
-                "SELECT 1 FROM main_silver.int_cohort_entry WHERE cohort_term_code = '20203' LIMIT 1"
+                "SELECT 1 FROM main_silver.int_cohort_entry "
+                "WHERE cohort_term_code = '20203' AND career_code = 'UG' LIMIT 1"
             ).fetchone()
             # Return `20203` if populated, else the latest UG fall cohort term.
             return "20203" if has_20203 else str(row[0])
@@ -65,14 +95,30 @@ def generate_nsc_request_file(
     Returns:
         Path to the generated tab-delimited ``nsc_st3_request_<term>.txt`` file.
     """
+    # Validate and sanitize NSC header parameters and optional row cap.
     EXPORT_DIR.mkdir(parents=True, exist_ok=True)
-    # Resolve target cohort term, OPEID, institution header, and optional row limit.
-    resolved_term = cohort_term_code or os.getenv("NSC_COHORT_TERM_CODE") or _resolve_default_cohort_term(duckdb_path)
-    resolved_opeid = opeid or os.getenv("INSTITUTION_OPEID", "00999900")
-    resolved_inst = institution_name or os.getenv("INSTITUTION_NAME", "EDU-OSS UNIVERSITY")
-    # Apply optional row limit from function arg or `NSC_LIMIT` env var.
-    row_limit = limit if limit is not None else (int(os.getenv("NSC_LIMIT")) if os.getenv("NSC_LIMIT") else None)
+    resolved_term = _validate_nsc_field(
+        cohort_term_code or os.getenv("NSC_COHORT_TERM_CODE") or _resolve_default_cohort_term(duckdb_path),
+        name="cohort_term_code",
+        max_len=6,
+        pattern=re.compile(r"\d{5}"),
+    )
+    resolved_opeid = _validate_nsc_field(
+        opeid or os.getenv("INSTITUTION_OPEID", "00999900"),
+        name="opeid",
+        max_len=8,
+        pattern=re.compile(r"\d{6,8}"),
+    ).zfill(8)
+    # Validate institution display label and parse optional NSC_LIMIT cap.
+    resolved_inst = _validate_nsc_field(
+        institution_name or os.getenv("INSTITUTION_NAME", "EDU-OSS UNIVERSITY"),
+        name="institution_name",
+        max_len=60,
+    )
+    raw_nsc_limit = os.getenv("NSC_LIMIT")
+    row_limit = limit if limit is not None else (int(raw_nsc_limit) if raw_nsc_limit else None)
 
+    # Open read-only DuckDB connection and query Silver UG cohort with FERPA opt-out filter.
     limit_clause = f"LIMIT {int(row_limit)}" if row_limit is not None else ""
     con = duckdb.connect(str(duckdb_path), read_only=True)
     try:
@@ -100,11 +146,24 @@ def generate_nsc_request_file(
     finally:
         con.close()
 
+    date_re = re.compile(r"\d{8}")
     # Format NSC StudentTracker 3.0 H1 header, D1 detail lines, and T1 record-count trailer.
     out_path = EXPORT_DIR / f"nsc_st3_request_{resolved_term}.txt"
     lines = [f"H1\t{resolved_opeid}\t00\t{resolved_inst}\t{resolved_term[:4]}0901\tSE\tI"]
+    # Validate each student detail field and format `D1` fixed-field tab lines.
     for uid, fname, lname, dob, search_begin, req_id in rows:
-        lines.append(f"D1\t\t{fname}\t\t{lname}\t\t{dob}\t{search_begin}\t\t{resolved_opeid}\t00\t{uid}|{req_id}")
+        v_uid = _validate_nsc_field(uid, name="university_id", max_len=20)
+        v_fname = _validate_nsc_field(fname, name="legal_first_name", max_len=40)
+        v_lname = _validate_nsc_field(lname, name="legal_last_name", max_len=40)
+        # Validate YYYYMMDD dates, return field, and disallow `|` inside composite return key.
+        v_dob = _validate_nsc_field(dob, name="dob_yyyymmdd", max_len=8, pattern=date_re)
+        v_begin = _validate_nsc_field(search_begin, name="search_begin_yyyymmdd", max_len=8, pattern=date_re)
+        v_req = _validate_nsc_field(req_id, name="requester_return_field", max_len=30)
+        # Reject literal `|` because StudentTracker splits `university_id|requester_return_field`.
+        if "|" in v_uid or "|" in v_req:
+            raise ValueError("NSC university_id/requester_return_field must not contain '|'.")
+        # Emit StudentTracker 3.0 `D1` detail record.
+        lines.append(f"D1\t\t{v_fname}\t\t{v_lname}\t\t{v_dob}\t{v_begin}\t\t{resolved_opeid}\t00\t{v_uid}|{v_req}")
     # Include H1 and T1 lines in the T1 total record count (`len(rows) + 2`).
     lines.append(f"T1\t{len(rows) + 2}")
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")

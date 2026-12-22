@@ -15,6 +15,7 @@ from pathlib import Path
 import duckdb
 import sqlglot
 import yaml
+from sqlglot import errors as sqlglot_errors
 from sqlglot import exp
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -140,7 +141,11 @@ class BronzeSchemaContractError(RuntimeError):
     """Raised when DuckDB Bronze tables fail pre-dbt schema contract validation."""
 
     def __init__(self, report: BronzeContractReport) -> None:
-        """Store the structured ``BronzeContractReport`` and initialize ``RuntimeError``."""
+        """Store the structured ``BronzeContractReport`` and initialize ``RuntimeError``.
+
+        Args:
+            report: Structured Bronze schema contract violation report.
+        """
         self.report = report
         super().__init__(report.format_error())
 
@@ -242,7 +247,7 @@ def _extract_source_columns_from_sql(sql_text: str) -> dict[tuple[str, str], set
     try:
         # Parse sanitized SQL under DuckDB dialect into a `sqlglot` AST.
         parsed = sqlglot.parse_one(sanitized, read="duckdb")
-    except sqlglot.errors.ParseError:
+    except sqlglot_errors.ParseError:
         return refs
 
     # Walk each SELECT expression in the AST to bind local table aliases to source pairs.

@@ -354,3 +354,86 @@ def test_m051_06_full_platform_domain_email_and_transition_standup(tmp_path: Pat
         mailpit_purger=lambda _e, _d: {"status": "dry_run", "deleted": 3},
     )
     assert purge_res["mailpit_status"]["deleted"] == 3
+
+
+def test_audit_cookbook_traversal_xss_atomic_swap_and_cooldown_boundaries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify #219 Cookbook manifests containment, href XSS filter, atomic site swap, and 30d cooldown boundary."""
+    import json
+
+    man_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm/ticketing/cookbook_builder/manifests.py"))
+    tabs_f = tmp_path / "_custom_tabs.json"
+    pages_f = tmp_path / "_custom_pages.json"
+    pages_f.write_text(
+        json.dumps(
+            [
+                {"section": "cookbook", "path": "cookbook/../../secret.md", "title": "Traversal"},
+                {"section": "cookbook", "path": "cookbook/valid-note.md", "title": "Valid"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    loaded = man_mod["load_custom_pages"](pages_f, tabs_f)
+    assert [p["path"] for p in loaded] == ["cookbook/valid-note.md"]
+
+    assets_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm/ticketing/cookbook_builder/assets.py"))
+    rendered_js = assets_mod["render_editor_js"]({"cookbook/index.md"}, {"tabs": []})
+    assert "function sanitizeHref(" in rendered_js
+    assert "sanitizeHref(url)" in rendered_js
+
+    site_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm/ticketing/cookbook_builder/site.py"))
+    cb_dir = tmp_path / "cb"
+    cb_dir.mkdir()
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    live_site = tmp_path / "live_site"
+    live_site.mkdir()
+    (live_site / "index.html").write_text("<html>old</html>", encoding="utf-8")
+
+    monkeypatch.setattr(site_mod["subprocess"], "run", lambda *_a, **_kw: None)
+    with pytest.raises(RuntimeError, match="index.html"):
+        site_mod["build_cookbook_site"](
+            write_pages_fn=lambda: 1,
+            cookbook_dir=cb_dir,
+            site_dir=live_site,
+            cookbook_source_dir=src_dir,
+            repo_root=tmp_path,
+            urls={"cookbook": "https://localhost/cookbook"},
+            force=True,
+        )
+    assert (live_site / "index.html").read_text(encoding="utf-8") == "<html>old</html>"
+
+    # Exact 30-day post-survey cooldown boundary (ends 2026-02-10 -> cooldown through 2026-03-12)
+    guard = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm/ticketing/survey_calendar_guard.py"))
+    check_fn = guard["check_survey_window_conflicts"]
+    missing_db = tmp_path / "none.duckdb"
+    custom_seed = tmp_path / "events.csv"
+    custom_seed.write_text(
+        "event_id,event_category,event_name,event_owner,instrument_code,calendar_system,campus_code,career_code,"
+        "rule_type,fixed_start_date,fixed_end_date,start_month,start_day,end_month,end_day,year_crosses,"
+        "weekday_iso,nth_occurrence,duration_days,anchor_term_season,anchor_milestone,offset_start_days,"
+        "offset_end_days,cooldown_days,effective_from_year,effective_to_year,is_active,accreditation_ref,notes\n"
+        "SRV_TEST,SURVEY_IRB,Test Survey,IR_Director,SRV_TEST,*,*,*,FIXED_DATE,2026-01-20,2026-02-10,,,,,,,,,,,,,"
+        "30,,,true,,\n",
+        encoding="utf-8",
+    )
+    day30 = check_fn(
+        "BOUNDARY_CHECK",
+        "2026-03-12",
+        "2026-03-15",
+        cooldown_window_days=30,
+        duckdb_path=missing_db,
+        seed_path=custom_seed,
+    )
+    assert day30["is_approved"] is False
+    day31 = check_fn(
+        "BOUNDARY_CHECK",
+        "2026-03-13",
+        "2026-03-16",
+        cooldown_window_days=30,
+        duckdb_path=missing_db,
+        seed_path=custom_seed,
+    )
+    assert day31["is_approved"] is True
+

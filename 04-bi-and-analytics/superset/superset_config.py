@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
+import importlib
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from flask import Flask
+from typing import Any
 
 
 def _resolve_secret(key: str, default: str = "") -> str:
@@ -126,7 +124,7 @@ def _load_role_mapping() -> dict[str, list[str]]:
     return merged
 
 
-def _build_oidc_security_manager() -> type[object]:
+def _build_oidc_security_manager() -> type[Any]:
     """Construct a ``SupersetSecurityManager`` subclass mapping OIDC groups to roles.
 
     Flask-AppBuilder's built-in ``AUTH_OAUTH`` extracts standard profile fields
@@ -138,11 +136,11 @@ def _build_oidc_security_manager() -> type[object]:
         Subclass of ``superset.security.SupersetSecurityManager`` imported lazily
         so unit tests can inspect ``superset_config.py`` without Superset installed.
     """
-    from superset.security import SupersetSecurityManager
+    superset_sec_mod = importlib.import_module("superset.security")
+    base_cls: type[Any] = superset_sec_mod.SupersetSecurityManager
 
-    class EduossOidcSecurityManager(SupersetSecurityManager):  # type: ignore[misc]
+    class EduossOidcSecurityManager(base_cls):
         """Custom Superset security manager extracting OIDC group claims into ``role_keys``."""
-
         def oauth_user_info(
             self,
             provider: str,
@@ -216,18 +214,21 @@ if EDUOSS_ENV == "demo" and EDUOSS_SECURITY_PROFILE != "standup":
         "admin": "admin",
     }
 
-    def FLASK_APP_MUTATOR(app: Flask) -> None:
-        """Attach demo-mode proxy-header auto-login hook onto the Flask app.
+    def FLASK_APP_MUTATOR(app: Any) -> None:
+        """Attach a ``before_request`` hook auto-authenticating demo proxy persona headers.
 
         Args:
-            app: Superset Flask application instance.
+            app: Flask application instance created by Apache Superset.
         """
         from flask import request
-        from flask_login import current_user, login_user
+
+        flask_login_mod = importlib.import_module("flask_login")
+        current_user = flask_login_mod.current_user
+        login_user = flask_login_mod.login_user
 
         @app.before_request
         def _auto_login_demo_proxy_user() -> None:
-            """Authenticate demo Superset sessions from Caddy ``X-Auth-Request-*`` headers."""
+            """Auto-login the mapped Superset demo user from ``oauth2-proxy`` headers."""
             # Skip auto-login on static assets and REST API endpoints.
             if request.path.startswith("/api/") or request.path.startswith("/static/"):
                 return

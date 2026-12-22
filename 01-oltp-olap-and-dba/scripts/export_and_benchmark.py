@@ -61,6 +61,7 @@ def export_parquet_to_minio() -> dict[str, float]:
     conn = pg_conn()
     total_parquet_bytes = 0
     total_rows = 0
+    # Stream term-partitioned views to Parquet inside a single cursor session.
     try:
         with conn.cursor() as cur:
             # Query PostgreSQL system catalogs (`pg_inherits`, `pg_total_relation_size`)
@@ -74,8 +75,11 @@ def export_parquet_to_minio() -> dict[str, float]:
                     ROUND(pg_database_size('sis_oltp') / 1048576.0, 2);
                 """
             )
-            # Materialize Postgres partition/table/DB megabyte footprints.
-            pg_regs_mb, pg_term_mb, pg_db_mb = [float(x or 0.0) for x in cur.fetchone()]
+            # Extract rounded PostgreSQL table and database MB metrics.
+            if r_row := cur.fetchone():
+                pg_regs_mb, pg_term_mb, pg_db_mb = [float(x or 0.0) for x in r_row]
+            else:
+                pg_regs_mb, pg_term_mb, pg_db_mb = 0.0, 0.0, 0.0
 
             # Export each view one term at a time so Hive-style directory partitioning
             # (`term_code=YYYYT/`) lets DuckDB prune partitions during Workload B.
@@ -93,8 +97,8 @@ def export_parquet_to_minio() -> dict[str, float]:
                         f"SELECT * FROM {view_name} WHERE term_code = %s ORDER BY term_code, college_code;",
                         (tcode,),
                     )
-                    # Extract column names from `psycopg2` cursor metadata (`description`).
-                    cols = [d[0] for d in cur.description]
+                    # Fetch column headers and all rows for this term partition.
+                    cols = [d[0] for d in (cur.description or ())]
                     rows = cur.fetchall()
                     if not rows:
                         continue
@@ -234,7 +238,6 @@ def benchmark_workload_b() -> dict[str, object]:
     use_ssl = "true" if raw_ep.startswith("https://") else "false"
     endpoint = raw_ep.replace("http://", "").replace("https://", "").rstrip("/")
     ak, sk = get_minio_credentials("bronze-writer")
-
     # Open an ephemeral in-memory DuckDB engine and load the `httpfs` extension
     # so DuckDB can issue S3 range GETs directly against MinIO Parquet files.
     duck = duckdb.connect()

@@ -78,7 +78,7 @@ _SCRIPTS_DIR = str(Path(__file__).resolve().parents[2] / "scripts")
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 from runtime_secrets import get_secret
-from structured_log import get_logger, get_request_id, log_event, set_request_id
+from structured_log import bound_request_id, get_logger, get_request_id, log_event, set_request_id
 
 LOGGER = get_logger("eduoss.eduai")
 # Separate internal container/loopback service URLs (`FRAPPE_URL`, `SUPERSET_URL`)
@@ -1039,6 +1039,7 @@ class EduAIJobQueue:
         # Generate an unpredictable hex UUID4 so callers cannot enumerate other jobs.
         job_id = uuid.uuid4().hex
         now_mono = time.monotonic()
+        # Evict expired jobs and enqueue new job ID under bounded FIFO queue lock.
         with self._lock:
             self._evict_expired_locked(now_mono)
             try:
@@ -1058,6 +1059,7 @@ class EduAIJobQueue:
             self._jobs[job_id] = {
                 # Job UUID, owner role, question text, and initial `queued` state.
                 "job_id": job_id,
+                "request_id": get_request_id(),
                 "role": role,
                 "question": question,
                 # Mark job queued in initial `Queued` UI stage.
@@ -1145,6 +1147,7 @@ class EduAIJobQueue:
             except queue.Empty:
                 continue
             try:
+                # Atomically publish the completed result and terminal timestamp.
                 with self._lock:
                     # Look up queued job metadata under `_lock` and skip if evicted.
                     rec = self._jobs.get(job_id)
@@ -1160,11 +1163,14 @@ class EduAIJobQueue:
                     rec["started_at_mono"] = time.monotonic()
                     role = str(rec["role"])
                     question = str(rec["question"])
+                    req_id = str(rec.get("request_id") or "")
 
+                # Propagate caller `request_id` into EduAI worker thread for correlated tracing.
                 try:
-                    # Invoke the Text-to-SQL engine outside `_lock` so `/api/jobs/<id>`
-                    # status polls never block while Ollama/DuckDB runs.
-                    res = self._runner(question, role)
+                    with bound_request_id(req_id):
+                        # Invoke the Text-to-SQL engine outside `_lock` so `/api/jobs/<id>`
+                        # status polls never block while Ollama/DuckDB runs.
+                        res = self._runner(question, role)
                     # Record every successful SQL execution in both the tamper-evident
                     # SHA-256 audit log and the per-role UI history ledger.
                     _append_ledger(
@@ -1180,7 +1186,7 @@ class EduAIJobQueue:
                             "status": "ok",
                         }
                     )
-                    # Atomically publish the completed result and terminal timestamp.
+                    # Upstream Ollama connection/timeout failure maps to HTTP 502 in the UI.
                     with self._lock:
                         # Update status and result fields only if job wasn't evicted.
                         if job_id in self._jobs:
@@ -1192,7 +1198,7 @@ class EduAIJobQueue:
                             self._jobs[job_id]["http_status"] = int(HTTPStatus.OK)
                             self._jobs[job_id]["finished_at_mono"] = time.monotonic()
                 except requests.RequestException as exc:
-                    # Upstream Ollama connection/timeout failure maps to HTTP 502 in the UI.
+                    # Transition the job to `failed` with HTTP 400 so polling stops.
                     with self._lock:
                         # Transition job to `failed` with HTTP 502 if still tracked.
                         if job_id in self._jobs:
@@ -1222,7 +1228,6 @@ class EduAIJobQueue:
                             "status": f"blocked: {exc}",
                         }
                     )
-                    # Transition the job to `failed` with HTTP 400 so polling stops.
                     with self._lock:
                         # Update terminal `Blocked` stage and error message if job still exists.
                         if job_id in self._jobs:
@@ -1296,8 +1301,10 @@ def get_institutional_calendar_context(
         quarter events, upcoming events, survey cooldowns, and downtime alerts.
     """
     from datetime import date as _date
+    from zoneinfo import ZoneInfo
 
-    resolved_dt = _date.today()
+    tz_name = os.getenv("EDUOSS_TIMEZONE", "America/New_York").strip() or "America/New_York"
+    resolved_dt = datetime.now(ZoneInfo(tz_name)).date()
     # Validate ISO date format strictly before calling `date.fromisoformat` to
     # reject partial/malformed query-string inputs cleanly.
     if target_date and re.fullmatch(r"\d{4}-\d{2}-\d{2}", target_date.strip()):
@@ -1363,13 +1370,11 @@ def get_institutional_calendar_context(
             # Probe `information_schema.tables` before querying so partial builds
             # degrade gracefully instead of raising `CatalogException`.
             has_cal = con.execute(
-                # Verify `sem_institutional_calendar` exists before reading today's coordinates.
                 "SELECT COUNT(*) FROM information_schema.tables "
                 "WHERE table_schema = 'main_semantic' AND table_name = 'sem_institutional_calendar'"
             ).fetchone()
             # Probe Gold planning events table independently in case only semantic/gold subset exists.
             has_ev = con.execute(
-                # Verify `fct_institutional_planning_events` exists before querying milestones.
                 "SELECT COUNT(*) FROM information_schema.tables "
                 "WHERE table_schema = 'main_gold' AND table_name = 'fct_institutional_planning_events'"
             ).fetchone()
@@ -1514,7 +1519,6 @@ def get_institutional_calendar_context(
                 ]
                 # Guard optional conflict mart query behind `information_schema` check.
                 has_conf = con.execute(
-                    # Check if `fct_survey_calendar_conflicts` was built by dbt.
                     "SELECT COUNT(*) FROM information_schema.tables "
                     "WHERE table_schema = 'main_gold' AND table_name = 'fct_survey_calendar_conflicts'"
                 ).fetchone()
@@ -1548,7 +1552,6 @@ def get_institutional_calendar_context(
                     ]
                 # Surface ONLY non-routine planned downtime exceptions (never repeating daily jobs)
                 has_ref = con.execute(
-                    # Check if `sem_data_refresh_calendar` semantic view is materialized.
                     "SELECT COUNT(*) FROM information_schema.tables "
                     "WHERE table_schema = 'main_semantic' AND table_name = 'sem_data_refresh_calendar'"
                 ).fetchone()
@@ -1822,6 +1825,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _resolve_role(self) -> str:
+        # Role is enforced server-side from verified IdP/proxy assertions or server config, never user-selectable.
         """Resolve caller RBAC role from edge-verified OIDC headers or dev header fallback.
 
         INVARIANT: In ``standup`` or ``production`` mode, never fall back to the
@@ -2030,7 +2034,6 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 # Return a minimal HTML trampoline that seeds `om-session` in `localStorage`
                 # and replaces history with `/my-data` so back-button skips the bridge.
                 bridge_html = (
-                    # Inline `<script>` writes `om-session` into `localStorage` and redirects.
                     "<!doctype html><html><head><meta charset='utf-8'></head><body>"
                     "<script>try{localStorage.setItem('om-session',"
                     + json.dumps(state_json)
@@ -2145,6 +2148,451 @@ class AssistantHandler(BaseHTTPRequestHandler):
         )
         self._send_bytes(rendered.encode("utf-8"), "text/html; charset=utf-8")
 
+    def _parse_json_post_payload(self) -> dict[str, object] | None:
+        """Read, bound-check, and parse a JSON object POST request body.
+
+        Returns:
+            Parsed JSON object dict, or ``None`` after sending a ``400 Bad Request`` response.
+        """
+        # Parse and validate Content-Length header against 2 MiB payload cap.
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self._send_bytes(b'{"error":"Invalid Content-Length header."}', "application/json", HTTPStatus.BAD_REQUEST)
+            return None
+        # Reject negative or oversized (>2 MiB) request bodies.
+        if length < 0 or length > 2 * 1024 * 1024:
+            self._send_bytes(b'{"error":"Request payload out of bounds."}', "application/json", HTTPStatus.BAD_REQUEST)
+            return None
+        # Decode UTF-8 JSON body and enforce object root type.
+        try:
+            payload = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self._send_bytes(b'{"error":"Malformed JSON request body."}', "application/json", HTTPStatus.BAD_REQUEST)
+            return None
+        # Reject non-dict JSON payloads (arrays, primitives) cleanly.
+        if not isinstance(payload, dict):
+            self._send_bytes(b'{"error":"JSON request body must be an object."}', "application/json", HTTPStatus.BAD_REQUEST)
+            return None
+        return payload
+
+    def _require_cookbook_editor(self, role: str, message: str) -> bool:
+        """Verify caller holds Cookbook edit RBAC privileges, else respond ``403``.
+
+        Args:
+            role: Verified caller role string.
+            message: Human-readable 403 error message on denial.
+
+        Returns:
+            ``True`` when ``role`` is in ``COOKBOOK_EDIT_ROLES``, else ``False``.
+        """
+        if role in COOKBOOK_EDIT_ROLES:
+            return True
+        self._send_bytes(json.dumps({"error": message}).encode("utf-8"), "application/json", HTTPStatus.FORBIDDEN)
+        return False
+
+    @staticmethod
+    def _resolve_cookbook_target(rel_path: str) -> Path | None:
+        """Resolve ``rel_path`` inside ``COOKBOOK_SOURCE_DIR``, rejecting path traversal.
+
+        Args:
+            rel_path: Relative Cookbook Markdown/folder path from POST payload.
+
+        Returns:
+            Resolved ``Path`` strictly beneath ``COOKBOOK_SOURCE_DIR``, or ``None``.
+        """
+        # Reject empty strings or paths escaping `COOKBOOK_SOURCE_DIR`.
+        if not rel_path:
+            return None
+        root_resolved = COOKBOOK_SOURCE_DIR.resolve()
+        # Normalize target path and assert containment beneath `COOKBOOK_SOURCE_DIR`.
+        target = (COOKBOOK_SOURCE_DIR / rel_path).resolve()
+        if not target.is_relative_to(root_resolved) or target == root_resolved:
+            return None
+        return target
+
+    def _handle_cookbook_create_tab(self, role: str, payload: dict[str, object]) -> None:
+        """Create a custom Cookbook navigation tab and starter Markdown index page.
+
+        Args:
+            role: Verified caller RBAC role.
+            payload: Parsed JSON POST body containing ``title``.
+        """
+        # Enforce Cookbook editor RBAC and normalize requested tab title.
+        if not self._require_cookbook_editor(role, "Cookbook tab creation requires Admin or IR Analyst role."):
+            return
+        title = re.sub(r"\s+", " ", str(payload.get("title", "")).strip())
+        # Load Cookbook builder limits for max title length and tab slot cap.
+        build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
+        max_len = int(build_mod["MAX_TAB_TITLE_LEN"])
+        max_tabs = int(build_mod["MAX_TAB_SLOTS"])
+        # Validate non-empty title length against Cookbook tab constraints.
+        if not title or len(title) > max_len:
+            self._send_bytes(
+                json.dumps({"error": f"Tab title must be 1-{max_len} characters."}).encode("utf-8"),
+                "application/json",
+                HTTPStatus.BAD_REQUEST,
+            )
+            return
+        # Derive URL-safe tab slug and verify path containment under `COOKBOOK_SOURCE_DIR`.
+        slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "custom-tab"
+        rel_path = f"{slug}/index.md"
+        target = self._resolve_cookbook_target(rel_path)
+        # Reject escaping paths before locking `_custom_tabs.json`.
+        if target is None:
+            self._send_bytes(b'{"error":"Invalid cookbook tab path."}', "application/json", HTTPStatus.BAD_REQUEST)
+            return
+        # Serialize tab manifest mutation and Zensical site rebuild under `COOKBOOK_EDIT_LOCK`.
+        with COOKBOOK_EDIT_LOCK:
+            tabs_summary = build_mod["get_cookbook_tab_summary"]()
+            # Reject tab creation once `MAX_TAB_SLOTS` top-bar slots are full.
+            if int(tabs_summary["tab_count"]) >= max_tabs:
+                self._send_bytes(
+                    json.dumps({"error": f"Maximum of {max_tabs} Cookbook tab slots reached."}).encode("utf-8"),
+                    "application/json",
+                    HTTPStatus.BAD_REQUEST,
+                )
+                return
+            # Load `_custom_tabs.json` and reject duplicate built-in or custom slugs.
+            tabs_file = COOKBOOK_SOURCE_DIR / "_custom_tabs.json"
+            existing_raw = json.loads(tabs_file.read_text(encoding="utf-8")) if tabs_file.is_file() else []
+            tab_list = [x for x in (existing_raw if isinstance(existing_raw, list) else []) if isinstance(x, dict)]
+            # Prevent slug collision against built-in sections or existing custom tabs.
+            if slug in build_mod["ALLOWED_CUSTOM_SECTIONS"] or any(x.get("slug") == slug for x in tab_list):
+                self._send_bytes(b'{"error":"A Cookbook tab with that name already exists."}', "application/json", HTTPStatus.BAD_REQUEST)
+                return
+            # Append new custom tab entry, scaffold `index.md`, and rebuild static site.
+            tab_list.append({"slug": slug, "title": title, "path": rel_path})
+            tabs_file.parent.mkdir(parents=True, exist_ok=True)
+            tabs_file.write_text(json.dumps(tab_list, indent=2) + "\n", encoding="utf-8")
+            # Create starter Markdown `index.md` for new custom tab if absent.
+            if not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(
+                    f"# {title}\n\n## Overview\n\nAdd certified recipes, governance rules, or runbooks for **{title}** here.\n",
+                    encoding="utf-8",
+                )
+            build_mod["main"]()
+        # Log creation event and return new tab URL to browser editor.
+        log_event(LOGGER, logging.INFO, "Cookbook tab created", slug=slug, path=rel_path, role=role)
+        self._send_bytes(
+            json.dumps({"status": "created", "slug": slug, "path": rel_path, "url": f"/cookbook/{slug}/"}).encode("utf-8"),
+            "application/json",
+        )
+
+    def _handle_cookbook_create_page(self, role: str, payload: dict[str, object]) -> None:
+        """Create a custom Cookbook Markdown page inside an allowed section.
+
+        Args:
+            role: Verified caller RBAC role.
+            payload: Parsed JSON POST body containing ``section`` and ``title``.
+        """
+        # Enforce Cookbook editor RBAC and validate target section + page title.
+        if not self._require_cookbook_editor(role, "Cookbook page creation requires Admin or IR Analyst role."):
+            return
+        sec = str(payload.get("section", "")).strip().lower()
+        title = re.sub(r"\s+", " ", str(payload.get("title", "")).strip())
+        # Resolve permitted Cookbook section slugs before validating section input.
+        build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
+        allowed_sections = build_mod["get_allowed_sections"]()
+        # Reject unknown sections or blank titles before computing file path.
+        if sec not in allowed_sections or not title:
+            self._send_bytes(b'{"error":"Invalid section or empty title."}', "application/json", HTTPStatus.BAD_REQUEST)
+            return
+        # Derive safe Markdown path under `COOKBOOK_SOURCE_DIR` and verify containment.
+        slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "custom-page"
+        rel_path = f"{sec}/{slug}.md"
+        target = self._resolve_cookbook_target(rel_path)
+        # Reject path traversal outside `COOKBOOK_SOURCE_DIR`.
+        if target is None:
+            self._send_bytes(b'{"error":"Invalid cookbook path."}', "application/json", HTTPStatus.BAD_REQUEST)
+            return
+        # Update `_custom_pages.json`, scaffold Markdown if missing, and rebuild site under lock.
+        with COOKBOOK_EDIT_LOCK:
+            manifest_file = COOKBOOK_SOURCE_DIR / "_custom_pages.json"
+            existing_raw = json.loads(manifest_file.read_text(encoding="utf-8")) if manifest_file.is_file() else []
+            custom_list = [x for x in (existing_raw if isinstance(existing_raw, list) else []) if isinstance(x, dict)]
+            # Append page entry to `_custom_pages.json` only if not already registered.
+            if not any(x.get("path") == rel_path for x in custom_list):
+                custom_list.append({"section": sec, "path": rel_path, "title": title})
+                manifest_file.parent.mkdir(parents=True, exist_ok=True)
+                manifest_file.write_text(json.dumps(custom_list, indent=2) + "\n", encoding="utf-8")
+            # Write starter Markdown template on first creation and rebuild Cookbook.
+            if not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(
+                    f"# {title}\n\n## Overview\n\nAdd your institutional documentation or SQL recipes here.\n",
+                    encoding="utf-8",
+                )
+            build_mod["main"]()
+        # Log creation event and return relative page path.
+        log_event(LOGGER, logging.INFO, "Cookbook page created", path=rel_path, role=role)
+        self._send_bytes(json.dumps({"status": "created", "path": rel_path}).encode("utf-8"), "application/json")
+
+    def _handle_cookbook_delete_page(self, role: str, payload: dict[str, object]) -> None:
+        """Delete a user-created custom Cookbook page and rebuild the static site.
+
+        Args:
+            role: Verified caller RBAC role.
+            payload: Parsed JSON POST body containing ``path``.
+        """
+        # Enforce Cookbook editor RBAC and verify containment of target Markdown path.
+        if not self._require_cookbook_editor(role, "Cookbook page deletion requires Admin or IR Analyst role."):
+            return
+        rel_path = str(payload.get("path", "")).strip()
+        target = self._resolve_cookbook_target(rel_path)
+        # Reject invalid or traversing Cookbook page paths.
+        if target is None:
+            self._send_bytes(b'{"error":"Invalid cookbook page path."}', "application/json", HTTPStatus.BAD_REQUEST)
+            return
+        # Load built-in section redirect targets for post-delete browser navigation.
+        build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
+        section_home_urls = {
+            "cookbook": "/cookbook/cookbook/",
+            "governance": "/cookbook/governance/business-glossary-and-metrics/",
+            "runbooks": "/cookbook/architecture/dual-server-lakehouse/",
+            "guides": "/cookbook/guides/campus-data-literacy/",
+        }
+        # Remove matching entry from `_custom_pages.json`, unlink file, and rebuild under lock.
+        with COOKBOOK_EDIT_LOCK:
+            manifest_file = COOKBOOK_SOURCE_DIR / "_custom_pages.json"
+            existing_raw = json.loads(manifest_file.read_text(encoding="utf-8")) if manifest_file.is_file() else []
+            custom_list = [x for x in (existing_raw if isinstance(existing_raw, list) else []) if isinstance(x, dict)]
+            # Refuse deleting built-in Cookbook pages not tracked in `_custom_pages.json`.
+            matched = [x for x in custom_list if x.get("path") == rel_path]
+            if not matched:
+                self._send_bytes(b'{"error":"Only custom Cookbook pages can be deleted."}', "application/json", HTTPStatus.BAD_REQUEST)
+                return
+            # Persist remaining custom pages, delete target file, and trigger rebuild.
+            sec = str(matched[0].get("section", "")).strip()
+            remaining = [x for x in custom_list if x.get("path") != rel_path]
+            manifest_file.write_text(json.dumps(remaining, indent=2) + "\n", encoding="utf-8")
+            # Unlink Markdown source file if still present on disk before rebuilding.
+            if target.is_file():
+                target.unlink()
+            build_mod["main"]()
+        # Return parent section URL so the UI redirects away from the deleted page.
+        redirect_url = section_home_urls.get(sec, f"/cookbook/{sec}/" if sec else "/cookbook/")
+        log_event(LOGGER, logging.INFO, "Cookbook page deleted", path=rel_path, role=role)
+        self._send_bytes(json.dumps({"status": "deleted", "path": rel_path, "redirect_url": redirect_url}).encode("utf-8"), "application/json")
+
+    def _handle_cookbook_delete_tab(self, role: str, payload: dict[str, object]) -> None:
+        """Delete a user-created custom Cookbook tab, its child pages, and rebuild the site.
+
+        Args:
+            role: Verified caller RBAC role.
+            payload: Parsed JSON POST body containing ``slug``.
+        """
+        # Enforce Cookbook editor RBAC and reject attempts to delete built-in tabs.
+        if not self._require_cookbook_editor(role, "Cookbook tab deletion requires Admin or IR Analyst role."):
+            return
+        slug = str(payload.get("slug", "")).strip()
+        # Reject empty or built-in Cookbook tab slugs.
+        build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
+        if not slug or slug in build_mod["ALLOWED_CUSTOM_SECTIONS"]:
+            self._send_bytes(b'{"error":"Built-in Cookbook tabs cannot be deleted."}', "application/json", HTTPStatus.BAD_REQUEST)
+            return
+        # Resolve tab directory inside `COOKBOOK_SOURCE_DIR`.
+        target_dir = self._resolve_cookbook_target(slug)
+        if target_dir is None:
+            self._send_bytes(b'{"error":"Invalid cookbook tab slug."}', "application/json", HTTPStatus.BAD_REQUEST)
+            return
+        # Prune tab + child custom pages from manifests, delete directory, and rebuild under lock.
+        with COOKBOOK_EDIT_LOCK:
+            tabs_file = COOKBOOK_SOURCE_DIR / "_custom_tabs.json"
+            existing_raw = json.loads(tabs_file.read_text(encoding="utf-8")) if tabs_file.is_file() else []
+            tab_list = [x for x in (existing_raw if isinstance(existing_raw, list) else []) if isinstance(x, dict)]
+            # Verify requested custom tab slug exists before mutating manifests.
+            if not any(x.get("slug") == slug for x in tab_list):
+                self._send_bytes(b'{"error":"Custom Cookbook tab not found."}', "application/json", HTTPStatus.NOT_FOUND)
+                return
+            # Persist pruned custom-tabs manifest excluding `slug`.
+            tabs_file.write_text(
+                json.dumps([x for x in tab_list if x.get("slug") != slug], indent=2) + "\n",
+                encoding="utf-8",
+            )
+            # Cascade-remove any custom pages belonging to the deleted tab section.
+            manifest_file = COOKBOOK_SOURCE_DIR / "_custom_pages.json"
+            if manifest_file.is_file():
+                pages_raw = json.loads(manifest_file.read_text(encoding="utf-8"))
+                # Filter out custom pages whose `section` equals deleted `slug`.
+                if isinstance(pages_raw, list):
+                    kept = [x for x in pages_raw if isinstance(x, dict) and x.get("section") != slug]
+                    manifest_file.write_text(json.dumps(kept, indent=2) + "\n", encoding="utf-8")
+            # Remove tab source folder if present and rebuild static Cookbook HTML.
+            if target_dir.is_dir():
+                shutil.rmtree(target_dir)
+            build_mod["main"]()
+        # Log tab deletion and return root Cookbook redirect target.
+        log_event(LOGGER, logging.INFO, "Cookbook tab deleted", slug=slug, role=role)
+        self._send_bytes(json.dumps({"status": "deleted", "slug": slug, "redirect_url": "/cookbook/"}).encode("utf-8"), "application/json")
+
+    def _handle_cookbook_reset(self, role: str, payload: dict[str, object]) -> None:
+        """Regenerate a generated Cookbook Markdown page from live governance/calendar metadata.
+
+        Args:
+            role: Verified caller RBAC role.
+            payload: Parsed JSON POST body containing ``path``.
+        """
+        # Enforce Cookbook editor RBAC and verify `rel_path` is a generated Cookbook page.
+        if not self._require_cookbook_editor(role, "Cookbook reset requires Admin or IR Analyst role."):
+            return
+        rel_path = str(payload.get("path", "")).strip()
+        build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
+        # Load set of deterministic auto-generated Cookbook page paths.
+        generated_pages = set(build_mod.get("GENERATED_COOKBOOK_PAGES", ()))
+        # Reject manual pages that have no deterministic generator backing.
+        if rel_path not in generated_pages:
+            self._send_bytes(b'{"error":"Only generated pages support reset."}', "application/json", HTTPStatus.BAD_REQUEST)
+            return
+        # Resolve generated page target safely inside `COOKBOOK_SOURCE_DIR`.
+        target = self._resolve_cookbook_target(rel_path)
+        if target is None:
+            self._send_bytes(b'{"error":"Invalid cookbook path."}', "application/json", HTTPStatus.BAD_REQUEST)
+            return
+        # Unlink local overrides, re-run generator + site build, and return fresh Markdown.
+        with COOKBOOK_EDIT_LOCK:
+            if target.is_file():
+                target.unlink()
+            # Rebuild static site and read freshly hydrated Markdown content.
+            build_mod["main"]()
+            refreshed = target.read_text(encoding="utf-8") if target.is_file() else ""
+        self._send_bytes(json.dumps({"status": "reset", "path": rel_path, "content": refreshed}).encode("utf-8"), "application/json")
+
+    def _handle_cookbook_save(self, role: str, payload: dict[str, object]) -> None:
+        """Persist edited Markdown for an editable Cookbook page and rebuild the static site.
+
+        Args:
+            role: Verified caller RBAC role.
+            payload: Parsed JSON POST body containing ``path`` and ``content``.
+        """
+        # Enforce Cookbook editor RBAC and verify string Markdown payload.
+        if not self._require_cookbook_editor(role, "Cookbook editing requires Admin or IR Analyst role."):
+            return
+        rel_path = str(payload.get("path", "")).strip()
+        new_content = payload.get("content")
+        # Reject missing or non-string Markdown content payloads.
+        if not isinstance(new_content, str):
+            self._send_bytes(b'{"error":"content must be a string."}', "application/json", HTTPStatus.BAD_REQUEST)
+            return
+        # Verify requested page is editable and resolves inside `COOKBOOK_SOURCE_DIR`.
+        build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
+        editable = set(build_mod["get_editable_cookbook_pages"]())
+        # Reject generated or non-editable Cookbook pages cleanly with HTTP 400.
+        if rel_path not in editable:
+            self._send_bytes(b'{"error":"Page is generated or not editable."}', "application/json", HTTPStatus.BAD_REQUEST)
+            return
+        # Resolve destination Markdown path safely inside `COOKBOOK_SOURCE_DIR`.
+        target = self._resolve_cookbook_target(rel_path)
+        if target is None:
+            self._send_bytes(b'{"error":"Invalid cookbook path."}', "application/json", HTTPStatus.BAD_REQUEST)
+            return
+        # Write updated Markdown source and trigger Zensical static site rebuild under lock.
+        with COOKBOOK_EDIT_LOCK:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(new_content, encoding="utf-8")
+            build_mod["main"]()
+        # Log publish event and acknowledge save to browser editor.
+        log_event(LOGGER, logging.INFO, "Cookbook page published", path=rel_path, role=role)
+        self._send_bytes(json.dumps({"status": "published", "path": rel_path}).encode("utf-8"), "application/json")
+
+    def _handle_api_escalate(self, role: str, payload: dict[str, object], question: str) -> None:
+        """Validate draft SQL, open a Superset SQL Lab saved query, and file a Frappe ticket.
+
+        Args:
+            role: Verified caller RBAC role.
+            payload: Parsed JSON POST body containing ``sql``.
+            question: Original natural-language question accompanying the draft SQL.
+        """
+        # Validate SQL against role/FERPA perimeter before escalating to Superset and Frappe.
+        sql = str(payload.get("sql", ""))
+        mod = runpy.run_path(str(AI_MOD_PATH))
+        try:
+            # Verify SQL passes role/FERPA AST rules, then create Superset query + Frappe ticket.
+            mod["validate_role_scoped_sql"](sql, role=role)
+            superset_url = _create_superset_sandbox_query(role, question, sql)
+            ticket_id, steward = _submit_to_frappe(role, question, sql, superset_url=superset_url)
+            ticket_url = f"{FRAPPE_PUBLIC_ORIGIN}/helpdesk/tickets/{ticket_id}"
+            # Serialize ticket + Superset sandbox links for the EduAI escalation card.
+            out = json.dumps(
+                {
+                    "ticket_id": ticket_id,
+                    "ticket_url": ticket_url,
+                    "steward": steward,
+                    "superset_url": superset_url,
+                }
+            ).encode("utf-8")
+            self._send_bytes(out, "application/json")
+        except ValueError as exc:
+            # Return HTTP 400 when SQL validation rejects the escalation draft.
+            out = json.dumps({"error": str(exc)}).encode("utf-8")
+            self._send_bytes(out, "application/json", HTTPStatus.BAD_REQUEST)
+        except requests.RequestException as exc:
+            out = json.dumps({"error": str(exc)}).encode("utf-8")
+            self._send_bytes(out, "application/json", HTTPStatus.BAD_GATEWAY)
+
+    def _handle_eduai_query(self, role: str, question: str) -> None:
+        """Run synchronous sensitivity pre-flight and enqueue valid questions onto the FIFO worker.
+
+        Args:
+            role: Verified caller RBAC role.
+            question: Trimmed natural-language user question.
+        """
+        # Reject empty questions immediately with 400 Bad Request.
+        if not question:
+            out = json.dumps({"error": "Question cannot be empty."}).encode("utf-8")
+            self._send_bytes(out, "application/json", HTTPStatus.BAD_REQUEST)
+            return
+
+        # Fast synchronous sensitivity/RBAC pre-flight rejects adversarial probes before queueing.
+        mod = runpy.run_path(str(AI_MOD_PATH))
+        try:
+            mod["_preflight_question_check"](question, role=role)
+        except ValueError as exc:
+            # Record blocked adversarial probe in SHA-256 audit ledger and return safe reformulation.
+            verdict = getattr(exc, "verdict", None)
+            safe_ref = str(getattr(exc, "safe_reformulation", "") or "")
+            _append_ledger(
+                {
+                    "timestamp_utc": datetime.now(UTC).isoformat(),
+                    "role": role,
+                    "question": question,
+                    "sql": "",
+                    "row_count": 0,
+                    "decider": verdict,
+                    "safe_reformulation": safe_ref,
+                    "status": f"blocked: {exc}",
+                }
+            )
+            # Return HTTP 400 with safe reformulation guidance and Decider verdict.
+            out = json.dumps(
+                {
+                    "error": str(exc),
+                    "safe_reformulation": safe_ref,
+                    "decider": verdict,
+                }
+            ).encode("utf-8")
+            self._send_bytes(out, "application/json", HTTPStatus.BAD_REQUEST)
+            return
+
+        # Enqueue validated question onto bounded FIFO worker (`202 Accepted` or `429`).
+        accepted, queue_payload = get_job_queue().enqueue(role=role, question=question)
+        if not accepted:
+            # Return HTTP 429 with `Retry-After` header when bounded FIFO queue is full.
+            out = json.dumps(queue_payload).encode("utf-8")
+            self._send_bytes(
+                out,
+                "application/json",
+                HTTPStatus.TOO_MANY_REQUESTS,
+                extra_headers={"Retry-After": str(queue_payload.get("retry_after", 5))},
+            )
+            return
+        self._send_bytes(
+            json.dumps(queue_payload).encode("utf-8"),
+            "application/json",
+            HTTPStatus.ACCEPTED,
+        )
+
     def do_POST(self) -> None:
         """Handle Cookbook CMS mutations, Frappe/Superset escalation, and async EduAI queries."""
         self._bind_request_id()
@@ -2159,25 +2607,8 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 HTTPStatus.FORBIDDEN,
             )
             return
-        # Parse and bound `Content-Length` strictly (0..2 MiB) to prevent memory exhaustion.
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-        except ValueError:
-            self._send_bytes(b'{"error":"Invalid Content-Length header."}', "application/json", HTTPStatus.BAD_REQUEST)
-            return
-        # Reject negative or oversized (> 2 MiB) request bodies prior to reading socket.
-        if length < 0 or length > 2 * 1024 * 1024:
-            self._send_bytes(b'{"error":"Request payload out of bounds."}', "application/json", HTTPStatus.BAD_REQUEST)
-            return
-        # Read exact `Content-Length` bytes from the socket and decode strict JSON object.
-        try:
-            payload = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            self._send_bytes(b'{"error":"Malformed JSON request body."}', "application/json", HTTPStatus.BAD_REQUEST)
-            return
-        # Reject JSON arrays/primitives; every EduAI/Cookbook POST expects an object.
-        if not isinstance(payload, dict):
-            self._send_bytes(b'{"error":"JSON request body must be an object."}', "application/json", HTTPStatus.BAD_REQUEST)
+        payload = self._parse_json_post_payload()
+        if payload is None:
             return
         # Resolve verified RBAC role; fail closed (403) when unauthenticated in standup mode.
         role = self._resolve_role()
@@ -2193,380 +2624,26 @@ class AssistantHandler(BaseHTTPRequestHandler):
         # Extract and trim user question (used by `/api/ask` and `/api/escalate`).
         question = str(payload.get("question", "")).strip()
 
-        # POST Route 1: Create a new top-level Cookbook navigation tab and rebuild site.
-        if self.path == "/cookbook-api/create-tab":
-            # Only Admin and IR Analyst roles may mutate Cookbook tabs or pages.
-            if role not in COOKBOOK_EDIT_ROLES:
-                self._send_bytes(b'{"error":"Cookbook tab creation requires Admin or IR Analyst role."}', "application/json", HTTPStatus.FORBIDDEN)
-                return
-            # Collapse internal whitespace in user-entered tab titles before slugifying.
-            title = re.sub(r"\s+", " ", str(payload.get("title", "")).strip())
-            build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
-            max_len = int(build_mod["MAX_TAB_TITLE_LEN"])
-            max_tabs = int(build_mod["MAX_TAB_SLOTS"])
-            # Reject blank or overly long titles that would wrap the top navigation bar.
-            if not title or len(title) > max_len:
-                # Return HTTP 400 with exact configured character limit for inline UI toast.
-                self._send_bytes(
-                    # Include `MAX_TAB_TITLE_LEN` limit in validation error payload.
-                    json.dumps({"error": f"Tab title must be 1-{max_len} characters."}).encode("utf-8"),
-                    "application/json",
-                    HTTPStatus.BAD_REQUEST,
-                )
-                return
-            # Convert arbitrary title text into a URL-safe lowercase directory slug.
-            slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "custom-tab"
-            rel_path = f"{slug}/index.md"
-            target = (COOKBOOK_SOURCE_DIR / rel_path).resolve()
-            # Guard against path traversal outside `COOKBOOK_SOURCE_DIR`.
-            if not str(target).startswith(str(COOKBOOK_SOURCE_DIR.resolve())):
-                self._send_bytes(b'{"error":"Invalid cookbook tab path."}', "application/json", HTTPStatus.BAD_REQUEST)
-                return
-            # Serialize all Cookbook manifest writes + static HTML rebuilds under
-            # `COOKBOOK_EDIT_LOCK` so concurrent edits never corrupt `_custom_tabs.json`.
-            with COOKBOOK_EDIT_LOCK:
-                tabs_summary = build_mod["get_cookbook_tab_summary"]()
-                # Enforce fixed top-nav slot budget (`MAX_TAB_SLOTS`) so header never wraps.
-                if int(tabs_summary["tab_count"]) >= max_tabs:
-                    # Reject new tab when top-bar slot budget is exhausted.
-                    self._send_bytes(
-                        # Report maximum allowed navigation tab count to inline editor toast.
-                        json.dumps({"error": f"Maximum of {max_tabs} Cookbook tab slots reached."}).encode("utf-8"),
-                        "application/json",
-                        HTTPStatus.BAD_REQUEST,
-                    )
-                    return
-                # Load existing `_custom_tabs.json` manifest before collision check.
-                tabs_file = COOKBOOK_SOURCE_DIR / "_custom_tabs.json"
-                existing_raw = json.loads(tabs_file.read_text(encoding="utf-8")) if tabs_file.is_file() else []
-                tab_list = [x for x in (existing_raw if isinstance(existing_raw, list) else []) if isinstance(x, dict)]
-                # Reject collisions with either built-in tabs or existing custom tabs.
-                if slug in build_mod["ALLOWED_CUSTOM_SECTIONS"] or any(x.get("slug") == slug for x in tab_list):
-                    self._send_bytes(b'{"error":"A Cookbook tab with that name already exists."}', "application/json", HTTPStatus.BAD_REQUEST)
-                    return
-                # Append tab descriptor and persist `_custom_tabs.json` before regenerating HTML.
-                tab_list.append({"slug": slug, "title": title, "path": rel_path})
-                tabs_file.parent.mkdir(parents=True, exist_ok=True)
-                tabs_file.write_text(json.dumps(tab_list, indent=2) + "\n", encoding="utf-8")
-                # Seed an initial Markdown landing page if none exists for that slug.
-                if not target.exists():
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_text(f"# {title}\n\n## Overview\n\nAdd certified recipes, governance rules, or runbooks for **{title}** here.\n", encoding="utf-8")
-                # Trigger full static Cookbook HTML regeneration so the new tab goes live.
-                build_mod["main"]()
-            # Emit structured creation log and return new tab URL to reload browser onto it.
-            log_event(LOGGER, logging.INFO, "Cookbook tab created", slug=slug, path=rel_path, role=role)
-            self._send_bytes(json.dumps({"status": "created", "slug": slug, "path": rel_path, "url": f"/cookbook/{slug}/"}).encode("utf-8"), "application/json")
+        # Dispatch Cookbook CMS mutation routes or EduAI escalation/query handlers.
+        cookbook_routes = {
+            "/cookbook-api/create-tab": self._handle_cookbook_create_tab,
+            "/cookbook-api/create": self._handle_cookbook_create_page,
+            "/cookbook-api/delete-page": self._handle_cookbook_delete_page,
+            "/cookbook-api/delete-tab": self._handle_cookbook_delete_tab,
+            "/cookbook-api/reset": self._handle_cookbook_reset,
+            "/cookbook-api/save": self._handle_cookbook_save,
+        }
+        handler = cookbook_routes.get(self.path)
+        # Invoke matched Cookbook CMS endpoint when route is registered.
+        if handler is not None:
+            handler(role, payload)
             return
-
-        # POST Route 2: Create a custom Cookbook Markdown page inside an existing section.
-        if self.path == "/cookbook-api/create":
-            # Only Admin and IR Analyst roles may create Cookbook documentation pages.
-            if role not in COOKBOOK_EDIT_ROLES:
-                # Deny Cookbook page creation for non-editor roles with 403 Forbidden.
-                self._send_bytes(b'{"error":"Cookbook page creation requires Admin or IR Analyst role."}', "application/json", HTTPStatus.FORBIDDEN)
-                return
-            # Read target section and collapse whitespace in page title before loading builder.
-            sec = str(payload.get("section", "")).strip().lower()
-            title = re.sub(r"\s+", " ", str(payload.get("title", "")).strip())
-            build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
-            # Validate target section against built-in + custom tabs before creating files.
-            allowed_sections = build_mod["get_allowed_sections"]()
-            if sec not in allowed_sections or not title:
-                self._send_bytes(b'{"error":"Invalid section or empty title."}', "application/json", HTTPStatus.BAD_REQUEST)
-                return
-            # Derive safe lowercase slug and resolve against `COOKBOOK_SOURCE_DIR` to block traversal.
-            slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "custom-page"
-            rel_path = f"{sec}/{slug}.md"
-            target = (COOKBOOK_SOURCE_DIR / rel_path).resolve()
-            # Guard against `..` path traversal escaping `COOKBOOK_SOURCE_DIR`.
-            if not str(target).startswith(str(COOKBOOK_SOURCE_DIR.resolve())):
-                self._send_bytes(b'{"error":"Invalid cookbook path."}', "application/json", HTTPStatus.BAD_REQUEST)
-                return
-            # Hold `COOKBOOK_EDIT_LOCK` across `_custom_pages.json` update, file creation, and build.
-            with COOKBOOK_EDIT_LOCK:
-                manifest_file = COOKBOOK_SOURCE_DIR / "_custom_pages.json"
-                existing_raw = json.loads(manifest_file.read_text(encoding="utf-8")) if manifest_file.is_file() else []
-                custom_list = [x for x in (existing_raw if isinstance(existing_raw, list) else []) if isinstance(x, dict)]
-                # Register the custom page in `_custom_pages.json` idempotently.
-                if not any(x.get("path") == rel_path for x in custom_list):
-                    custom_list.append({"section": sec, "path": rel_path, "title": title})
-                    manifest_file.parent.mkdir(parents=True, exist_ok=True)
-                    manifest_file.write_text(json.dumps(custom_list, indent=2) + "\n", encoding="utf-8")
-                # Seed a starter Markdown file only if the target path does not yet exist.
-                if not target.exists():
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_text(f"# {title}\n\n## Overview\n\nAdd your institutional documentation or SQL recipes here.\n", encoding="utf-8")
-                # Rebuild static Cookbook site HTML immediately after writing source Markdown.
-                build_mod["main"]()
-            log_event(LOGGER, logging.INFO, "Cookbook page created", path=rel_path, role=role)
-            self._send_bytes(json.dumps({"status": "created", "path": rel_path}).encode("utf-8"), "application/json")
-            return
-
-        # POST Route 3: Delete a user-created custom Cookbook page and redirect to its section home.
-        if self.path == "/cookbook-api/delete-page":
-            # Restrict page deletion to Admin and IR Analyst roles.
-            if role not in COOKBOOK_EDIT_ROLES:
-                # Deny page deletion for non-editor roles with 403 Forbidden.
-                self._send_bytes(b'{"error":"Cookbook page deletion requires Admin or IR Analyst role."}', "application/json", HTTPStatus.FORBIDDEN)
-                return
-            # Resolve requested relative page path inside `COOKBOOK_SOURCE_DIR`.
-            rel_path = str(payload.get("path", "")).strip()
-            target = (COOKBOOK_SOURCE_DIR / rel_path).resolve()
-            root_resolved = COOKBOOK_SOURCE_DIR.resolve()
-            # Ensure target lies strictly underneath `root_resolved/` (never root itself).
-            if not rel_path or not str(target).startswith(str(root_resolved) + os.sep):
-                self._send_bytes(b'{"error":"Invalid cookbook page path."}', "application/json", HTTPStatus.BAD_REQUEST)
-                return
-            build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
-            # Map built-in sections to friendly fallback URLs after deleting a page.
-            section_home_urls = {
-                # Built-in top-level Cookbook tabs mapped to their canonical landing URLs.
-                "cookbook": "/cookbook/cookbook/",
-                "governance": "/cookbook/governance/business-glossary-and-metrics/",
-                "runbooks": "/cookbook/architecture/dual-server-lakehouse/",
-                "guides": "/cookbook/guides/campus-data-literacy/",
-            }
-            # Lock around `_custom_pages.json` mutation, Markdown deletion, and HTML rebuild.
-            with COOKBOOK_EDIT_LOCK:
-                manifest_file = COOKBOOK_SOURCE_DIR / "_custom_pages.json"
-                existing_raw = json.loads(manifest_file.read_text(encoding="utf-8")) if manifest_file.is_file() else []
-                custom_list = [x for x in (existing_raw if isinstance(existing_raw, list) else []) if isinstance(x, dict)]
-                # Refuse deletion unless `rel_path` exists in `_custom_pages.json` (protects core docs).
-                matched = [x for x in custom_list if x.get("path") == rel_path]
-                if not matched:
-                    self._send_bytes(b'{"error":"Only custom Cookbook pages can be deleted."}', "application/json", HTTPStatus.BAD_REQUEST)
-                    return
-                # Remove entry from `_custom_pages.json`, unlink Markdown, and rebuild HTML.
-                sec = str(matched[0].get("section", "")).strip()
-                remaining = [x for x in custom_list if x.get("path") != rel_path]
-                manifest_file.write_text(json.dumps(remaining, indent=2) + "\n", encoding="utf-8")
-                # Delete custom Markdown file if present on disk, then regenerate HTML.
-                if target.is_file():
-                    target.unlink()
-                build_mod["main"]()
-            # Redirect browser cleanly back to the parent Cookbook tab landing page.
-            redirect_url = section_home_urls.get(sec, f"/cookbook/{sec}/" if sec else "/cookbook/")
-            log_event(LOGGER, logging.INFO, "Cookbook page deleted", path=rel_path, role=role)
-            # Return redirect URL so UI navigates away from deleted page.
-            self._send_bytes(json.dumps({"status": "deleted", "path": rel_path, "redirect_url": redirect_url}).encode("utf-8"), "application/json")
-            return
-
-        # POST Route 4: Delete a custom Cookbook tab, its directory, and its manifest entries.
-        if self.path == "/cookbook-api/delete-tab":
-            if role not in COOKBOOK_EDIT_ROLES:
-                self._send_bytes(b'{"error":"Cookbook tab deletion requires Admin or IR Analyst role."}', "application/json", HTTPStatus.FORBIDDEN)
-                return
-            # Read tab slug and resolve `build_cookbook.py` built-in section guard.
-            slug = str(payload.get("slug", "")).strip()
-            build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
-            # Prevent deletion of built-in navigation tabs (`cookbook`, `governance`, etc.).
-            if not slug or slug in build_mod["ALLOWED_CUSTOM_SECTIONS"]:
-                # Reject attempts to delete built-in tabs before touching filesystem.
-                self._send_bytes(b'{"error":"Built-in Cookbook tabs cannot be deleted."}', "application/json", HTTPStatus.BAD_REQUEST)
-                return
-            target_dir = (COOKBOOK_SOURCE_DIR / slug).resolve()
-            root_resolved = COOKBOOK_SOURCE_DIR.resolve()
-            # Assert `target_dir` is a strict subdirectory of `COOKBOOK_SOURCE_DIR` before `rmtree`.
-            if not str(target_dir).startswith(str(root_resolved) + os.sep) or target_dir == root_resolved:
-                self._send_bytes(b'{"error":"Invalid cookbook tab slug."}', "application/json", HTTPStatus.BAD_REQUEST)
-                return
-            # Acquire edit lock across `_custom_tabs.json` read-modify-write and rebuild.
-            with COOKBOOK_EDIT_LOCK:
-                tabs_file = COOKBOOK_SOURCE_DIR / "_custom_tabs.json"
-                existing_raw = json.loads(tabs_file.read_text(encoding="utf-8")) if tabs_file.is_file() else []
-                tab_list = [x for x in (existing_raw if isinstance(existing_raw, list) else []) if isinstance(x, dict)]
-                # Return 404 if the requested custom tab slug is missing from `_custom_tabs.json`.
-                if not any(x.get("slug") == slug for x in tab_list):
-                    self._send_bytes(b'{"error":"Custom Cookbook tab not found."}', "application/json", HTTPStatus.NOT_FOUND)
-                    return
-                # Rewrite `_custom_tabs.json` excluding the deleted tab slug.
-                tabs_file.write_text(
-                    json.dumps([x for x in tab_list if x.get("slug") != slug], indent=2) + "\n",
-                    encoding="utf-8",
-                )
-                # Cascade-remove any custom pages belonging to the deleted tab from `_custom_pages.json`.
-                manifest_file = COOKBOOK_SOURCE_DIR / "_custom_pages.json"
-                if manifest_file.is_file():
-                    pages_raw = json.loads(manifest_file.read_text(encoding="utf-8"))
-                    # Filter `_custom_pages.json` only when existing manifest is a valid list.
-                    if isinstance(pages_raw, list):
-                        kept = [x for x in pages_raw if isinstance(x, dict) and x.get("section") != slug]
-                        manifest_file.write_text(json.dumps(kept, indent=2) + "\n", encoding="utf-8")
-                # Remove the tab's source folder and rebuild static site navigation.
-                if target_dir.is_dir():
-                    shutil.rmtree(target_dir)
-                build_mod["main"]()
-            # Emit audit event and redirect user to `/cookbook/` home.
-            log_event(LOGGER, logging.INFO, "Cookbook tab deleted", slug=slug, role=role)
-            self._send_bytes(json.dumps({"status": "deleted", "slug": slug, "redirect_url": "/cookbook/"}).encode("utf-8"), "application/json")
-            return
-
-        # POST Route 5: Reset a generated Cookbook page back to its dbt/OpenMetadata baseline.
-        if self.path == "/cookbook-api/reset":
-            # Only Admin and IR Analyst roles may reset generated Cookbook documentation.
-            if role not in COOKBOOK_EDIT_ROLES:
-                # Reject reset requests from non-editor roles with 403 Forbidden.
-                self._send_bytes(b'{"error":"Cookbook reset requires Admin or IR Analyst role."}', "application/json", HTTPStatus.FORBIDDEN)
-                return
-            rel_path = str(payload.get("path", "")).strip()
-            build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
-            # Restrict reset solely to auto-generated pages (never wipe authored runbooks).
-            generated_pages = set(build_mod.get("GENERATED_COOKBOOK_PAGES", ()))
-            if rel_path not in generated_pages:
-                # Reject reset on manually authored pages so custom docs are never wiped.
-                self._send_bytes(b'{"error":"Only generated pages support reset."}', "application/json", HTTPStatus.BAD_REQUEST)
-                return
-            target = (COOKBOOK_SOURCE_DIR / rel_path).resolve()
-            # Guard against path traversal escaping `COOKBOOK_SOURCE_DIR`.
-            if not str(target).startswith(str(COOKBOOK_SOURCE_DIR.resolve())):
-                self._send_bytes(b'{"error":"Invalid cookbook path."}', "application/json", HTTPStatus.BAD_REQUEST)
-                return
-            # Delete custom edits and regenerate the canonical dbt/OpenMetadata page.
-            with COOKBOOK_EDIT_LOCK:
-                if target.is_file():
-                    target.unlink()
-                # Rebuild static site and read refreshed Markdown back for the editor.
-                build_mod["main"]()
-                refreshed = target.read_text(encoding="utf-8") if target.is_file() else ""
-            # Return regenerated Markdown content so the UI editor updates in place.
-            self._send_bytes(json.dumps({"status": "reset", "path": rel_path, "content": refreshed}).encode("utf-8"), "application/json")
-            return
-
-        # POST Route 6: Persist edited Cookbook Markdown and rebuild static site HTML.
-        if self.path == "/cookbook-api/save":
-            # Enforce Admin/IR Analyst authorization before accepting Markdown writes.
-            if role not in COOKBOOK_EDIT_ROLES:
-                # Deny Markdown save for roles outside `COOKBOOK_EDIT_ROLES`.
-                self._send_bytes(b'{"error":"Cookbook editing requires Admin or IR Analyst role."}', "application/json", HTTPStatus.FORBIDDEN)
-                return
-            rel_path = str(payload.get("path", "")).strip()
-            new_content = payload.get("content")
-            # Reject non-string payloads before checking page whitelist or touching disk.
-            if not isinstance(new_content, str):
-                self._send_bytes(b'{"error":"content must be a string."}', "application/json", HTTPStatus.BAD_REQUEST)
-                return
-            build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
-            # Check editable page whitelist so locked/invalid paths cannot be overwritten.
-            editable = set(build_mod["get_editable_cookbook_pages"]())
-            if rel_path not in editable:
-                # Reject writes to auto-generated or non-whitelisted Cookbook paths.
-                self._send_bytes(b'{"error":"Page is generated or not editable."}', "application/json", HTTPStatus.BAD_REQUEST)
-                return
-            target = (COOKBOOK_SOURCE_DIR / rel_path).resolve()
-            # Assert resolved destination stays strictly under `COOKBOOK_SOURCE_DIR`.
-            if not str(target).startswith(str(COOKBOOK_SOURCE_DIR.resolve())):
-                self._send_bytes(b'{"error":"Invalid cookbook path."}', "application/json", HTTPStatus.BAD_REQUEST)
-                return
-            # Hold `COOKBOOK_EDIT_LOCK` across file write + full static site rebuild.
-            with COOKBOOK_EDIT_LOCK:
-                # Ensure parent folder exists, persist edited Markdown, and rebuild HTML.
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(new_content, encoding="utf-8")
-                build_mod["main"]()
-            # Emit structured audit log and confirm publication to the browser editor.
-            log_event(LOGGER, logging.INFO, "Cookbook page published", path=rel_path, role=role)
-            self._send_bytes(json.dumps({"status": "published", "path": rel_path}).encode("utf-8"), "application/json")
-            return
-
         # POST Route 7: Submit a validated EduAI draft to Superset SQL Lab + Frappe Helpdesk.
         if self.path == "/api/escalate":
-            sql = str(payload.get("sql", ""))
-            mod = runpy.run_path(str(AI_MOD_PATH))
-            try:
-                # Re-validate caller-submitted SQL against AST/RBAC guardrails before
-                # persisting it to Superset SQL Lab or Frappe Helpdesk.
-                mod["validate_role_scoped_sql"](sql, role=role)
-                superset_url = _create_superset_sandbox_query(role, question, sql)
-                # Open Frappe Helpdesk `HD Ticket` routed to owning Domain Steward.
-                ticket_id, steward = _submit_to_frappe(role, question, sql, superset_url=superset_url)
-                ticket_url = f"{FRAPPE_PUBLIC_ORIGIN}/helpdesk/tickets/{ticket_id}"
-                # Return both the Frappe ticket link and Superset SQL Lab link for UI buttons.
-                out = json.dumps(
-                    {
-                        # Ticket ID, browser-facing Frappe URL, steward name, and SQL Lab link.
-                        "ticket_id": ticket_id,
-                        "ticket_url": ticket_url,
-                        # Include routed Domain Steward name and optional SQL Lab saved query URL.
-                        "steward": steward,
-                        "superset_url": superset_url,
-                    }
-                ).encode("utf-8")
-                # Return HTTP 200 JSON containing ticket link and SQL Lab saved-query link.
-                self._send_bytes(out, "application/json")
-            except ValueError as exc:
-                # Return 400 when SQL guardrail validation rejects tampered escalation SQL.
-                out = json.dumps({"error": str(exc)}).encode("utf-8")
-                self._send_bytes(out, "application/json", HTTPStatus.BAD_REQUEST)
-            except requests.RequestException as exc:
-                # Return 502 Bad Gateway when upstream Frappe Helpdesk is unreachable.
-                out = json.dumps({"error": str(exc)}).encode("utf-8")
-                self._send_bytes(out, "application/json", HTTPStatus.BAD_GATEWAY)
+            self._handle_api_escalate(role, payload, question)
             return
-
-        # POST Route 8 (default `/api/ask`): Pre-flight sensitivity gate + bounded FIFO enqueue.
-        if not question:
-            out = json.dumps({"error": "Question cannot be empty."}).encode("utf-8")
-            self._send_bytes(out, "application/json", HTTPStatus.BAD_REQUEST)
-            return
-
-        # Fast synchronous sensitivity/RBAC pre-flight rejects adversarial probes before queueing.
-        mod = runpy.run_path(str(AI_MOD_PATH))
-        try:
-            mod["_preflight_question_check"](question, role=role)
-        except ValueError as exc:
-            # Extract Decider verdict and safe reformulation hint from exception.
-            verdict = getattr(exc, "verdict", None)
-            safe_ref = str(getattr(exc, "safe_reformulation", "") or "")
-            # Log blocked pre-flight probes into the immutable SHA-256 audit ledger.
-            _append_ledger(
-                {
-                    # Timestamp, caller role, rejected question, and empty SQL placeholder.
-                    "timestamp_utc": datetime.now(UTC).isoformat(),
-                    "role": role,
-                    "question": question,
-                    "sql": "",
-                    # Blocked pre-flight probes return 0 rows and capture safe reformulation.
-                    "row_count": 0,
-                    "decider": verdict,
-                    "safe_reformulation": safe_ref,
-                    "status": f"blocked: {exc}",
-                }
-            )
-            # Surface safe aggregate reformulation guidance to the chat UI on block.
-            out = json.dumps(
-                {
-                    # Surface error message, safe prompt hint, and classifier verdict JSON.
-                    "error": str(exc),
-                    "safe_reformulation": safe_ref,
-                    "decider": verdict,
-                }
-            ).encode("utf-8")
-            # Return HTTP 400 Bad Request so the UI renders the guardrail block card.
-            self._send_bytes(out, "application/json", HTTPStatus.BAD_REQUEST)
-            return
-
-        # Hand off to the bounded FIFO worker queue and return HTTP 202 Accepted + `job_id`.
-        accepted, queue_payload = get_job_queue().enqueue(role=role, question=question)
-        if not accepted:
-            out = json.dumps(queue_payload).encode("utf-8")
-            # Signal HTTP 429 Too Many Requests with standard `Retry-After` seconds header.
-            self._send_bytes(
-                # Return queue-full JSON error and `Retry-After: 5` HTTP header.
-                out,
-                "application/json",
-                HTTPStatus.TOO_MANY_REQUESTS,
-                # Instruct client polling UI to back off by configured `retry_after` seconds.
-                extra_headers={"Retry-After": str(queue_payload.get("retry_after", 5))},
-            )
-            return
-        # Return HTTP 202 Accepted with `job_id` so the UI polls `/api/jobs/<id>`.
-        self._send_bytes(
-            # Serialize `{job_id, status, position}` payload with HTTP 202 status.
-            json.dumps(queue_payload).encode("utf-8"),
-            "application/json",
-            HTTPStatus.ACCEPTED,
-        )
+        # Fallback POST route executes EduAI pre-flight and async queue dispatch.
+        self._handle_eduai_query(role, question)
 
 
 def main() -> None:
@@ -2580,7 +2657,12 @@ def main() -> None:
     stop_event = threading.Event()
 
     def _request_shutdown(_signum: int, _frame: object) -> None:
-        """Signal the main thread to stop serving on SIGINT/SIGTERM."""
+        """Signal the main thread to stop serving on SIGINT/SIGTERM.
+
+        Args:
+            _signum: POSIX signal number received by the handler.
+            _frame: Interrupted stack frame object (unused).
+        """
         stop_event.set()
 
     signal.signal(signal.SIGINT, _request_shutdown)

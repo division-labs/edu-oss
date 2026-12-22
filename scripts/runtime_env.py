@@ -240,7 +240,14 @@ def load_env_defaults(env_path: Path) -> None:
 
 
 def venv_bin_dir(repo_root: Path) -> Path:
-    r"""Return ``.venv/Scripts`` on Windows or ``.venv/bin`` on POSIX."""
+    r"""Return ``.venv/Scripts`` on Windows or ``.venv/bin`` on POSIX.
+
+    Args:
+        repo_root: Repository root directory containing ``.venv``.
+
+    Returns:
+        Path to the virtual environment's executable directory.
+    """
     return repo_root / ".venv" / ("Scripts" if os.name == "nt" else "bin")
 
 
@@ -354,6 +361,71 @@ def wait_for_exited_zero(container: str, timeout_s: int = 420) -> None:
             raise RuntimeError(f"Init container {container} failed ({raw}).{container_logs_tail(container)}")
         time.sleep(3)
     raise RuntimeError(f"Timed out waiting for init container {container}.{container_logs_tail(container)}")
+
+
+def resolve_local_ca_verify(
+    repo_root: Path,
+    env_map: dict[str, str] | None = None,
+) -> bool | str:
+    """Return configured local CA bundle path for HTTPS probes, or ``True`` for system trust.
+
+    Args:
+        repo_root: Repository root containing ``deploy/tls/certs/ca.crt``.
+        env_map: Optional environment mapping overriding ``os.environ``.
+
+    Returns:
+        Filesystem path string to the discovered CA certificate, or ``True``.
+    """
+    # Check explicit `EDUOSS_CA_CERT` override before probing demo/standup CA locations.
+    src = env_map if env_map is not None else os.environ
+    explicit = str(src.get("EDUOSS_CA_CERT", "")).strip()
+    if explicit and Path(explicit).is_file():
+        return explicit
+    # Probe demo TLS directory, repo TLS cert directory, and `~/.eduoss/demo-tls/root.crt`.
+    demo_dir = str(src.get("EDUOSS_DEMO_TLS_DIR", "")).strip()
+    candidates = [
+        *( [Path(demo_dir) / "root.crt"] if demo_dir else [] ),
+        repo_root / "deploy" / "tls" / "certs" / "ca.crt",
+        Path.home() / ".eduoss" / "demo-tls" / "root.crt",
+    ]
+    # Return first existing CA certificate path, else fall back to system trust (`True`).
+    for cand in candidates:
+        if cand.is_file():
+            return str(cand)
+    return True
+
+
+def compose_cmd(
+    repo_root: Path,
+    compose_file: str = "deploy/docker-compose.prod.yml",
+    *,
+    profiles: tuple[str, ...] = (),
+    project: str | None = None,
+    extra_compose_files: tuple[str, ...] = (),
+) -> list[str]:
+    """Build a canonical ``docker compose`` CLI invocation across lifecycle scripts.
+
+    Args:
+        repo_root: Repository root containing Compose manifest files.
+        compose_file: Primary Compose YAML path relative to ``repo_root``.
+        profiles: Compose ``--profile`` names to activate.
+        project: Optional isolated Compose project name (``-p``).
+        extra_compose_files: Additional overlay Compose YAML paths relative to ``repo_root``.
+
+    Returns:
+        Argument list beginning with ``["docker", "compose", ...]``.
+    """
+    # Assemble base `-f` flags for primary and overlay Compose manifests.
+    cmd = ["docker", "compose", "-f", str(repo_root / compose_file)]
+    for extra_file in extra_compose_files:
+        cmd.extend(["-f", str(repo_root / extra_file)])
+    # Append optional project namespace and profile selectors.
+    if project:
+        cmd.extend(["-p", project])
+    # Append each requested Compose `--profile` flag.
+    for profile in profiles:
+        cmd.extend(["--profile", profile])
+    return cmd
 
 
 def docker_exec(

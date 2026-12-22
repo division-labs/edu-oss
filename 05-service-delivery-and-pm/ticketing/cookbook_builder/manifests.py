@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 MAX_TAB_SLOTS = 8
 MAX_TAB_TITLE_LEN = 22
@@ -64,6 +64,42 @@ ALLOWED_CUSTOM_SECTIONS = {
 }
 
 
+def _is_safe_custom_slug(slug: str) -> bool:
+    """Return ``True`` when ``slug`` is a single non-traversing POSIX path component.
+
+    Args:
+        slug: Candidate custom Cookbook tab slug string.
+
+    Returns:
+        ``True`` if ``slug`` is safe for relative URL/directory construction.
+    """
+    return bool(slug) and "/" not in slug and "\\" not in slug and ".." not in slug and PurePosixPath(slug).parts == (slug,)
+
+
+def _is_safe_section_md_path(sec: str, path: str) -> bool:
+    """Return ``True`` when ``path`` is a traversal-free ``.md`` path inside section ``sec``.
+
+    Args:
+        sec: Allowed Cookbook section slug.
+        path: Candidate relative Markdown file path.
+
+    Returns:
+        ``True`` when ``path`` safely stays beneath ``sec/`` and ends in ``.md``.
+    """
+    # Reject empty strings, backslashes, or absolute leading slashes.
+    if not path or "\\" in path or path.startswith("/"):
+        return False
+    # Verify PurePosixPath components belong to `sec` with zero `.` or `..` traversal.
+    parts = PurePosixPath(path).parts
+    return (
+        len(parts) >= 2
+        and parts[0] == sec
+        and ".." not in parts
+        and "." not in parts
+        and path.endswith(".md")
+    )
+
+
 def load_custom_tabs(custom_tabs_manifest: Path) -> list[dict[str, str]]:
     """Load user-created Cookbook top tabs from ``docs/cookbook/_custom_tabs.json``.
 
@@ -87,8 +123,8 @@ def load_custom_tabs(custom_tabs_manifest: Path) -> list[dict[str, str]]:
         slug = str(item.get("slug", "")).strip()
         title = str(item.get("title", "")).strip()[:MAX_TAB_TITLE_LEN]
         path = str(item.get("path", "")).strip()
-        # Require non-built-in slug, canonical `<slug>/index.md` path, and non-empty title.
-        if slug and slug not in ALLOWED_CUSTOM_SECTIONS and path == f"{slug}/index.md" and title:
+        # Append custom tab only when slug is traversal-safe and non-colliding.
+        if _is_safe_custom_slug(slug) and slug not in ALLOWED_CUSTOM_SECTIONS and path == f"{slug}/index.md" and title:
             out.append({"slug": slug, "title": title, "path": path})
     # Enforce hard cap of `MAX_TAB_SLOTS - 5` custom tabs alongside 5 core tabs.
     return out[: max(0, MAX_TAB_SLOTS - 5)]
@@ -138,7 +174,7 @@ def load_custom_pages(
         path = str(item.get("path", "")).strip()
         # Require path containment inside `<section>/` and `.md` suffix.
         title = str(item.get("title", "")).strip()
-        if sec in allowed and path.startswith(f"{sec}/") and path.endswith(".md") and title:
+        if sec in allowed and _is_safe_section_md_path(sec, path) and title:
             out.append({"section": sec, "path": path, "title": title})
     return out
 

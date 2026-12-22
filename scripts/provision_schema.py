@@ -108,6 +108,14 @@ class SystemConnectorSpec(BaseModel):
     @field_validator("secret_ref")
     @classmethod
     def _reject_plaintext_secrets(cls, val: str) -> str:
+        """Validate that connector ``secret_ref`` is an env/secret key name, not plaintext.
+
+        Args:
+            val: Candidate secret reference string.
+
+        Returns:
+            Validated secret reference name.
+        """
         return _validate_secret_ref(val)
 
 
@@ -137,6 +145,14 @@ class IdentityConfig(BaseModel):
     @field_validator("client_secret_ref", "cookie_secret_ref")
     @classmethod
     def _validate_refs(cls, val: str) -> str:
+        """Validate OIDC client/cookie secret reference names.
+
+        Args:
+            val: Candidate secret reference string.
+
+        Returns:
+            Validated secret reference name.
+        """
         return _validate_secret_ref(val)
 
 
@@ -160,6 +176,14 @@ class BackupStorageConfig(BaseModel):
     @field_validator("gpg_passphrase_secret_ref")
     @classmethod
     def _validate_gpg_ref(cls, val: str) -> str:
+        """Validate backup GPG passphrase secret reference name.
+
+        Args:
+            val: Candidate secret reference string.
+
+        Returns:
+            Validated secret reference name.
+        """
         return _validate_secret_ref(val)
 
 
@@ -175,6 +199,14 @@ class SecurityCryptoConfig(BaseModel):
     @field_validator("kms_key_id_secret_ref")
     @classmethod
     def _validate_kms_ref(cls, val: str) -> str:
+        """Validate KMS key ID secret reference name.
+
+        Args:
+            val: Candidate secret reference string.
+
+        Returns:
+            Validated secret reference name.
+        """
         return _validate_secret_ref(val)
 
 
@@ -200,6 +232,14 @@ class EmailConfig(BaseModel):
     @field_validator("imap_password_secret_ref", "smtp_password_secret_ref")
     @classmethod
     def _validate_email_refs(cls, val: str) -> str:
+        """Validate email IMAP/SMTP secret reference names.
+
+        Args:
+            val: Candidate secret reference string.
+
+        Returns:
+            Validated secret reference name.
+        """
         return _validate_secret_ref(val)
 
 
@@ -228,6 +268,14 @@ class ObservabilityConfig(BaseModel):
     @field_validator("alert_webhook_secret_ref")
     @classmethod
     def _validate_webhook_ref(cls, val: str) -> str:
+        """Validate alerting webhook secret reference name.
+
+        Args:
+            val: Candidate secret reference string.
+
+        Returns:
+            Validated secret reference name.
+        """
         return _validate_secret_ref(val)
 
 
@@ -302,7 +350,14 @@ class EduossProvisionConfig(BaseModel):
 
 
 def load_provision_config(path: Path) -> EduossProvisionConfig:
-    """Load and Pydantic-validate an ``eduoss.provision.json`` file."""
+    """Load and Pydantic-validate an ``eduoss.provision.json`` file.
+
+    Args:
+        path: Path to the declarative ``eduoss.provision.json`` manifest.
+
+    Returns:
+        Validated ``EduossProvisionConfig`` model instance.
+    """
     raw = json.loads(path.read_text(encoding="utf-8"))
     return EduossProvisionConfig.model_validate(raw)
 
@@ -380,7 +435,15 @@ def provision_to_env_overrides(
     sub_mode = cfg.network.routing_mode == "subdomain" and cfg.domain not in {"localhost", "127.0.0.1"}
 
     def _svc_url(path_suffix: str, sub: str) -> str:
-        """Format a public console URL using subdomain vs path-prefix routing."""
+        """Format a public console URL using subdomain vs path-prefix routing.
+
+        Args:
+            path_suffix: Path-mode route suffix (e.g. ``"/superset"``).
+            sub: Subdomain prefix used when ``routing_mode == "subdomain"``.
+
+        Returns:
+            Fully qualified HTTPS console URL.
+        """
         return f"https://{sub}.{cfg.domain}" if sub_mode else f"{base_url}{path_suffix}"
 
     # Resolve primary institutional email domain and Mail-From header address.
