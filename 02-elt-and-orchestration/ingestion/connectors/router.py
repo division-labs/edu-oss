@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import inspect
 import json
+import logging
 import os
 import sys
+import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -31,6 +33,13 @@ from pydantic import BaseModel, Field, model_validator
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 ELT_ROOT = REPO_ROOT / "02-elt-and-orchestration"
+_SCRIPTS_DIR = str(REPO_ROOT / "scripts")
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from structured_log import get_logger, log_event
+
+CONN_LOGGER = get_logger("eduoss.connectors")
 
 
 def make_duckdb_destination(duckdb_path: Path) -> Any:
@@ -536,6 +545,15 @@ def route_bronze_ingestion(
         )
 
     connector_fn = get_campus_connector(cfg.source_erp)
+    t_conn = time.monotonic()
+    log_event(
+        CONN_LOGGER,
+        logging.INFO,
+        "Campus Bronze connector started",
+        erp=cfg.source_erp,
+        target=cfg.ingestion_target,
+        tier=cfg.ingestion_tier,
+    )
     if logger is not None:
         logger.info(
             f"Routing Bronze ingestion: mode={cfg.source_mode}, erp={cfg.source_erp}, "
@@ -544,6 +562,17 @@ def route_bronze_ingestion(
     raw_details = dict(connector_fn(cfg))
     raw_tables = raw_details.get("tables")
     tables_loaded = tuple(str(t) for t in raw_tables) if isinstance(raw_tables, (list, tuple)) else ()
+    log_event(
+        CONN_LOGGER,
+        logging.INFO,
+        "Campus Bronze connector finished",
+        erp=cfg.source_erp,
+        target=cfg.ingestion_target,
+        tier=cfg.ingestion_tier,
+        table_count=len(tables_loaded),
+        status=str(raw_details.get("status", "ok")),
+        elapsed_ms=round((time.monotonic() - t_conn) * 1000.0, 1),
+    )
 
     ods_synced = bool(raw_details.get("ods_synced", False))
     if not raw_details.get("skipped") and cfg.ingestion_target == "postgres_ods" and not ods_synced:

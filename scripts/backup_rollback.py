@@ -8,10 +8,12 @@ import ctypes
 import ctypes.util
 import hashlib
 import json
+import logging
 import os
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,6 +24,9 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.runtime_secrets import get_minio_client, get_s3_client_config, get_secret
+from scripts.structured_log import get_logger, log_event
+
+BACKUP_LOGGER = get_logger("eduoss.backup", log_file=REPO_ROOT / "logs" / "eduoss-backup.jsonl", stream=sys.stderr)
 
 STATEFUL_VOLUMES: tuple[str, ...] = (
     "sis_postgres_data",
@@ -319,6 +324,9 @@ def run_hot_pitr_snapshot(
             "passed": True,
         }
 
+    t0 = time.monotonic()
+    runner = None  # unused local placeholder removed; keep existing cmd_runner behavior
+    del runner
     dest.mkdir(parents=True, exist_ok=True)
     eduoss_env = os.getenv("EDUOSS_ENV", "dev").strip().lower()
     pg_user = os.getenv("SIS_POSTGRES_USER", "sis_admin")
@@ -367,6 +375,16 @@ def run_hot_pitr_snapshot(
         "passed": passed,
     }
     (dest / "pitr_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    log_event(
+        BACKUP_LOGGER,
+        logging.INFO if passed else logging.ERROR,
+        "Hot PITR snapshot finished",
+        pg_wal_ok=pg_ok,
+        mariadb_dumped=maria_ok,
+        duckdb_count=len(copied_dbs),
+        passed=passed,
+        elapsed_ms=round((time.monotonic() - t0) * 1000.0, 1),
+    )
     return {"dry_run": False, "pitr_dir": str(dest), **manifest}
 
 
@@ -550,6 +568,13 @@ def deploy_upgrade(
         healthy = bool(run_doctor(repo_root=repo_root)["summary"]["passed"])
 
     if not healthy:
+        log_event(
+            BACKUP_LOGGER,
+            logging.ERROR,
+            "Post-upgrade healthcheck failed; initiating automatic rollback",
+            checkpoint_id=ckpt["checkpoint_id"],
+            target_tag=target_tag,
+        )
         rb = rollback_to_checkpoint(
             repo_root=repo_root,
             checkpoint_id=str(ckpt["checkpoint_id"]),
@@ -564,6 +589,14 @@ def deploy_upgrade(
             "rollback": rb,
             "passed": False,
         }
+
+    log_event(
+        BACKUP_LOGGER,
+        logging.INFO,
+        "Atomic upgrade completed healthy",
+        checkpoint_id=ckpt["checkpoint_id"],
+        target_tag=target_tag,
+    )
 
     return {
         "dry_run": False,

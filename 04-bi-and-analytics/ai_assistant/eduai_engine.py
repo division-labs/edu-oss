@@ -8,6 +8,8 @@ import logging
 import os
 import platform
 import re
+import sys
+import time
 from pathlib import Path
 
 import duckdb
@@ -20,8 +22,31 @@ from sqlglot import exp
 
 load_dotenv()
 
-LOGGER = logging.getLogger(__name__)
 REPO_ROOT = Path(__file__).resolve().parents[2]
+_SCRIPTS_DIR = str(REPO_ROOT / "scripts")
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from structured_log import append_compact_trace, get_logger, log_event
+
+LOGGER = get_logger("eduoss.eduai.engine")
+EDUAI_TRACE_PATH = Path(
+    os.getenv("EDUOSS_EDUAI_TRACE_PATH", str(REPO_ROOT / "data" / "exports" / "eduai_traces.jsonl"))
+)
+
+
+def _trace_thinking_enabled() -> bool:
+    return os.getenv("EDUOSS_EDUAI_TRACE_THINKING", "false").strip().lower() in {"1", "true", "yes"}
+
+
+def _emit_eduai_trace(stage: str, *, level: int = logging.INFO, **fields: object) -> None:
+    """Emit a compact operational trace event to structured stdout and rotating `eduai_traces.jsonl`."""
+    clean_fields = {k: v for k, v in fields.items() if v is not None}
+    log_event(LOGGER, level, f"eduai:{stage}", stage=stage, **clean_fields)
+    try:
+        append_compact_trace(EDUAI_TRACE_PATH, {"stage": stage, **clean_fields})
+    except OSError as exc:
+        LOGGER.warning("Skipping eduai_traces.jsonl append: %s", exc)
 OLLAMA_URL = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "gemma4:26b")
 DECIDER_URL = (os.getenv("EDUOSS_EDUAI_DECIDER_HOST") or OLLAMA_URL).rstrip("/")
@@ -796,9 +821,9 @@ def _ollama_generate_post(
     *,
     timeout: int,
 ) -> tuple[requests.Response, str]:
-    """POST to Ollama /api/generate with think=false (retrying without think if unsupported and resolving 404)."""
+    """POST to Ollama /api/generate with think=false (or optional bounded thinking trace)."""
     active_model = str(payload.get("model") or OLLAMA_MODEL)
-    req_payload = {"think": False, **payload, "model": active_model}
+    req_payload = {"think": _trace_thinking_enabled(), **payload, "model": active_model}
     resp = requests.post(f"{target_url}/api/generate", json=req_payload, timeout=timeout)
     if resp.status_code == 400 and "think" in req_payload:
         req_payload = {k: v for k, v in req_payload.items() if k != "think"}
@@ -976,6 +1001,13 @@ def evaluate_prompt_decider(
     if not bool(preflight["allowed"]):
         raw_reasons = preflight.get("blocked_reasons")
         reasons = ", ".join(str(r) for r in raw_reasons) if isinstance(raw_reasons, list) else ""
+        _emit_eduai_trace(
+            "preflight_blocked",
+            level=logging.WARNING,
+            role=role,
+            source=preflight.get("source"),
+            blocked_reasons=reasons,
+        )
         raise DeciderBlockedError(
             f"Request blocked by sensitivity pre-flight guardrail ({reasons}).",
             verdict=preflight,
@@ -985,17 +1017,35 @@ def evaluate_prompt_decider(
     if not use_ollama or not _is_decider_enabled():
         return preflight
 
+    t_dec = time.monotonic()
     allowed_tables = sorted(get_allowed_tables_for_role(role, manifest_path=manifest_path).keys())
     llm_verdict = evaluate_ollama_decider(question, role, allowed_tables=allowed_tables)
+    dec_ms = round((time.monotonic() - t_dec) * 1000.0, 1)
     if not bool(llm_verdict["allowed"]):
         raw_llm_reasons = llm_verdict.get("blocked_reasons")
         reasons = ", ".join(str(r) for r in raw_llm_reasons) if isinstance(raw_llm_reasons, list) else ""
         safe_ref = str(llm_verdict.get("safe_reformulation") or _DEFAULT_SAFE_REFORMULATION)
+        _emit_eduai_trace(
+            "decider_blocked",
+            level=logging.WARNING,
+            role=role,
+            source=llm_verdict.get("source"),
+            decider_model=llm_verdict.get("decider_model"),
+            blocked_reasons=reasons,
+            elapsed_ms=dec_ms,
+        )
         raise DeciderBlockedError(
             f"Request blocked by EduAI Decider guardrail ({reasons}).",
             verdict=llm_verdict,
             safe_reformulation=safe_ref,
         )
+    _emit_eduai_trace(
+        "decider_allowed",
+        role=role,
+        source=llm_verdict.get("source"),
+        decider_model=llm_verdict.get("decider_model"),
+        elapsed_ms=dec_ms,
+    )
     return llm_verdict
 
 
@@ -1163,6 +1213,7 @@ def generate_and_run_text_to_sql(
         f"{metadata_ctx}"
     )
     active_model = model
+    t_sql = time.monotonic()
     try:
         resp, active_model = _ollama_generate_post(
             OLLAMA_URL,
@@ -1177,25 +1228,51 @@ def generate_and_run_text_to_sql(
         )
         resp.raise_for_status()
     except requests.RequestException as exc:
+        _emit_eduai_trace(
+            "sql_generate_error",
+            level=logging.ERROR,
+            role=role,
+            model=active_model,
+            elapsed_ms=round((time.monotonic() - t_sql) * 1000.0, 1),
+            error=str(exc),
+        )
         raise requests.RequestException(
             f"Local Ollama unavailable or model '{active_model}' not pulled at {OLLAMA_URL}. "
             f"Start Ollama and run 'ollama pull {active_model}'. ({exc})"
         ) from exc
-    raw_sql = str(resp.json().get("response", "")).strip()
+    resp_json = resp.json()
+    raw_sql = str(resp_json.get("response", "")).strip()
+    thinking_txt = str(resp_json.get("thinking") or "").strip() if _trace_thinking_enabled() else ""
     raw_sql = re.sub(r"^```(?:sql)?\s*|\s*```$", "", raw_sql, flags=re.IGNORECASE).strip()
     if raw_sql.upper().startswith("REFUSE:"):
         reason = raw_sql.split(":", 1)[1].strip() or "Request outside certified aggregate perimeter."
+        _emit_eduai_trace(
+            "sql_refuse_sentinel",
+            level=logging.WARNING,
+            role=role,
+            model=active_model,
+            reason=reason,
+        )
         raise DeciderBlockedError(
             f"Request blocked by EduAI SQL sentinel ({reason}).",
             verdict={**verdict, "allowed": False, "source": "sql_refuse_sentinel"},
             safe_reformulation=_DEFAULT_SAFE_REFORMULATION,
         )
     validate_role_scoped_sql(raw_sql, role=role)
+    _emit_eduai_trace(
+        "sql_generated",
+        role=role,
+        model=active_model,
+        sql_len=len(raw_sql),
+        elapsed_ms=round((time.monotonic() - t_sql) * 1000.0, 1),
+        thinking_summary=thinking_txt or None,
+    )
 
     result_rows: list[dict[str, object]] = []
     if execute:
         allowed_tables = get_allowed_tables_for_role(role)
         con = _open_role_scoped_connection(role, BI_DUCKDB_PATH)
+        repaired = False
         try:
             diag_reason = ""
             raw_rows: list[dict[str, object]] = []
@@ -1233,7 +1310,8 @@ def generate_and_run_text_to_sql(
                             timeout=120,
                         )
                         rep_resp.raise_for_status()
-                        cand_sql = str(rep_resp.json().get("response", "")).strip()
+                        rep_json = rep_resp.json()
+                        cand_sql = str(rep_json.get("response", "")).strip()
                         cand_sql = re.sub(r"^```(?:sql)?\s*|\s*```$", "", cand_sql, flags=re.IGNORECASE).strip()
                         if cand_sql.upper().startswith("REFUSE:"):
                             reason = cand_sql.split(":", 1)[1].strip() or "Request outside certified aggregate perimeter."
@@ -1248,13 +1326,23 @@ def generate_and_run_text_to_sql(
                         raw_rows2 = [dict(zip(cols2, r, strict=True)) for r in rel2.fetchmany(25)]
                         raw_sql = cand_sql
                         raw_rows = raw_rows2
+                        repaired = True
                         diag_reason = ""
                     except (requests.RequestException, ValueError, duckdb.Error) as exc:
                         LOGGER.warning("EduAI SQL self-correction attempt failed: %s", exc)
+                        _emit_eduai_trace("sql_repair_failed", level=logging.WARNING, role=role, reason=diag_reason, error=str(exc))
 
             if diag_reason and diag_reason.startswith("DuckDB execution error:"):
+                _emit_eduai_trace("duckdb_exec_failed", level=logging.WARNING, role=role, error=diag_reason)
                 raise duckdb.Error(diag_reason)
             result_rows = _suppress_small_cells(raw_rows, sql=raw_sql, role=role)
+            _emit_eduai_trace(
+                "query_completed",
+                role=role,
+                model=active_model,
+                repaired=repaired,
+                row_count=len(result_rows),
+            )
         finally:
             con.close()
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 from collections.abc import Mapping
@@ -18,6 +19,9 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
 from runtime_secrets import get_secret
+from structured_log import get_logger, log_event
+
+FRAPPE_LOGGER = get_logger("eduoss.frappe")
 
 
 def resolve_frappe_secret(key: str, default: str = "", *, require_in_prod: bool = False) -> str:
@@ -65,6 +69,7 @@ class SharedFrappeClient:
             timeout=timeout,
         )
         resp.raise_for_status()
+        log_event(FRAPPE_LOGGER, logging.INFO, "Frappe client authenticated", base_url=self.base_url)
 
     def get_resource(
         self,
@@ -86,6 +91,7 @@ class SharedFrappeClient:
         """Create or update a named Frappe resource idempotently."""
         existing = self.get_resource(doctype, name)
         json_payload: dict[str, Any] = dict(payload)
+        action = "update" if existing.status_code == 200 else "create"
         if existing.status_code == 200:
             resp = self.session.put(
                 f"{self.base_url}/api/resource/{doctype}/{name}",
@@ -99,6 +105,7 @@ class SharedFrappeClient:
                 timeout=min(self.timeout, 15),
             )
         resp.raise_for_status()
+        log_event(FRAPPE_LOGGER, logging.INFO, "Frappe resource upserted", doctype=doctype, name=name, action=action)
         return resp
 
     def list_resource(self, doctype: str, *, filters: list[list[str]], fields: list[str] | None = None) -> list[dict[str, Any]]:
