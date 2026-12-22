@@ -443,7 +443,7 @@ services:
       SMTP_USE_STARTTLS: ${SMTP_USE_STARTTLS:-true}
     volumes:
       - ../04-bi-and-analytics/superset/superset_config.py:/app/pythonpath/superset_config.py:ro
-      - ../data:/app/data:ro
+      - ../data/bi:/app/data/bi:ro
       - superset_home:/app/superset_home
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8088/health >/dev/null || exit 1"]
@@ -925,11 +925,12 @@ services:
       OM_BOT_JWT_TOKEN: ${OM_BOT_JWT_TOKEN:-}
       OM_BOT_JWT_TOKEN_FILE: ${OM_BOT_JWT_TOKEN_FILE:-}
       COOKBOOK_WORK_DIR: /app/cookbook_work
+      DUCKDB_PATH: /app/data/bi/university_lakehouse_bi.duckdb
       IR_AI_HOST: 0.0.0.0
       IR_AI_PORT: "8502"
     volumes:
-      - ../data:/app/data:ro
-      - ../data/exports:/app/data/exports:rw
+      - ../data/bi:/app/data/bi:ro
+      - ../data/audit:/app/data/audit:rw
       - cookbook_work:/app/cookbook_work:rw
       - cookbook_site:/app/cookbook_work/site:rw
       - ../docs/cookbook:/app/docs/cookbook:rw
@@ -1286,7 +1287,7 @@ services:
       TABULARIS_ALLOW_HIGH_RISK: "true"
       TABULARIS_DISABLE_PLUGIN_AUTO_INSTALL: "true"
     volumes:
-      - ../data/university_lakehouse_bi.duckdb:/ro-data/university_lakehouse_bi.duckdb:ro
+      - ../data/bi:/ro-data:ro
       - ../data/exports/ml:/exports/ml:rw
       - ../workspace/sql:/workspace/sql:rw
       - tabularis_data:/data
@@ -1327,7 +1328,7 @@ services:
       TABULARIS_ALLOW_HIGH_RISK: ${TABULARIS_ANALYST_ALLOW_HIGH_RISK:-false}
       TABULARIS_DISABLE_PLUGIN_AUTO_INSTALL: "true"
     volumes:
-      - ../data/university_lakehouse_bi.duckdb:/ro-data/university_lakehouse_bi.duckdb:ro
+      - ../data/bi:/ro-data:ro
       - ../data/exports/ml:/exports/ml:rw
       - ../workspace/sql:/workspace/sql:ro
       - tabularis_analyst_data:/data
@@ -1452,7 +1453,7 @@ services:
       - /home/eduoss/.jupyter:mode=1777
       - /home/eduoss/.ipython:mode=1777
     environment:
-      DUCKDB_PATH: /app/data/university_lakehouse_bi.duckdb
+      DUCKDB_PATH: /app/data/bi/university_lakehouse_bi.duckdb
       JUPYTER_PATH: /opt/eduoss-venv/share/jupyter
       JUPYTER_RUNTIME_DIR: /tmp/jupyter-runtime
       OLLAMA_HOST: ${EDUOSS_CONTAINER_OLLAMA_HOST:-http://caddy:11434}
@@ -1490,7 +1491,7 @@ services:
       - ../02-elt-and-orchestration/university_analytics:/home/eduoss/workspace/university_analytics:ro
       - ../data/exports/ml:/home/eduoss/workspace/exports:rw
       - ../data/exports/ml:/app/data/exports/ml:rw
-      - ../data/university_lakehouse_bi.duckdb:/app/data/university_lakehouse_bi.duckdb:ro
+      - ../data/bi:/app/data/bi:ro
       - vscodium_scratch:/home/eduoss/workspace/scratch:rw
       - vscodium_data:/home/eduoss/.vscodium-server
     healthcheck:

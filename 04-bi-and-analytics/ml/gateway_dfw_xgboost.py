@@ -106,7 +106,7 @@ def resolve_duckdb_path(explicit_path: Path | None = None) -> Path:
     full_db = REPO_ROOT / "data" / "university_lakehouse.duckdb"
     if full_db.is_file():
         return full_db
-    return REPO_ROOT / "data" / "university_lakehouse_bi.duckdb"
+    return REPO_ROOT / "data" / "bi" / "university_lakehouse_bi.duckdb"
 
 
 def extract_l2_feature_table(duckdb_path: Path) -> pa.Table:

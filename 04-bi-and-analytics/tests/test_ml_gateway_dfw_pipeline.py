@@ -244,6 +244,8 @@ def test_unified_storage_ml_profile_and_caddy_isolation() -> None:
 
     # Enforce storage-isolation allowlists across ALL services in deploy/docker-compose.prod.yml
     full_data_mount_services: set[str] = set()
+    bi_dir_services: dict[str, str] = {}
+    audit_dir_services: dict[str, str] = {}
     unscoped_exports_services: set[str] = set()
     l2_ml_exports_services: set[str] = set()
     full_workspace_services: set[str] = set()
@@ -258,6 +260,10 @@ def test_unified_storage_ml_profile_and_caddy_isolation() -> None:
                 full_data_mount_services.add(svc_name)
                 if svc_name not in {"dagster-webserver", "dagster-daemon"}:
                     assert mode == "ro", f"{svc_name} must mount ../data read-only"
+            elif src == "../data/bi":
+                bi_dir_services[svc_name] = mode
+            elif src == "../data/audit":
+                audit_dir_services[svc_name] = mode
             elif src == "../data/exports":
                 unscoped_exports_services.add(svc_name)
             elif src == "../data/exports/ml":
@@ -271,10 +277,16 @@ def test_unified_storage_ml_profile_and_caddy_isolation() -> None:
         "dagster-webserver",
         "dagster-daemon",
         "volume-backup",
-        "superset",
-        "eduai",
     }
-    assert unscoped_exports_services == {"eduai"}
+    assert bi_dir_services == {
+        "superset": "ro",
+        "eduai": "ro",
+        "vscodium": "ro",
+        "tabularis": "ro",
+        "tabularis-analyst": "ro",
+    }
+    assert audit_dir_services == {"eduai": "rw"}
+    assert unscoped_exports_services == set()
     assert l2_ml_exports_services == {"vscodium", "tabularis", "tabularis-analyst"}
     assert full_workspace_services == {
         "dagster-webserver",
@@ -288,12 +300,18 @@ def test_unified_storage_ml_profile_and_caddy_isolation() -> None:
     assert "../workspace:/home/eduoss/workspace/projects:rw" in vsc_vols
     assert "../data/exports/ml:/home/eduoss/workspace/exports:rw" in vsc_vols
     assert "../data/exports/ml:/app/data/exports/ml:rw" in vsc_vols
-    assert "university_lakehouse_bi.duckdb:/app/data/university_lakehouse_bi.duckdb:ro" in vsc_vols
+    assert "../data/bi:/app/data/bi:ro" in vsc_vols
+    assert services["vscodium"]["environment"]["DUCKDB_PATH"] == "/app/data/bi/university_lakehouse_bi.duckdb"
+    assert services["eduai"]["environment"]["DUCKDB_PATH"] == "/app/data/bi/university_lakehouse_bi.duckdb"
     assert not (REPO_ROOT / "workspace/scratch/.gitkeep").exists()
     vsc_settings = json.loads((REPO_ROOT / "deploy/vscodium/settings.json").read_text(encoding="utf-8"))
     assert vsc_settings["files.exclude"]["university_analytics/target"] is True
+    vsc_df = (REPO_ROOT / "deploy/vscodium.Dockerfile").read_text(encoding="utf-8")
+    assert 'cp /opt/eduoss-vscodium/default-settings.json "$machine_cfg"' in vsc_df
+    assert r'printf "{}\\n" > "$user_cfg"' in vsc_df
     for tab_svc, sql_mode in (("tabularis", "rw"), ("tabularis-analyst", "ro")):
         tab_vols = "\n".join(services[tab_svc]["volumes"])
+        assert "../data/bi:/ro-data:ro" in tab_vols
         assert "../data/exports/ml:/exports/ml:rw" in tab_vols
         assert f"../workspace/sql:/workspace/sql:{sql_mode}" in tab_vols
     assert (REPO_ROOT / "workspace/sql/01_gateway_bottlenecks_to_parquet.sql").is_file()

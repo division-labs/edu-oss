@@ -51,7 +51,7 @@ AI_MOD_PATH = Path(__file__).resolve().parent / "eduai_engine.py"
 SUPERSET_MOD_PATH = Path(__file__).resolve().parents[1] / "superset" / "bootstrap_superset.py"
 COOKBOOK_MOD_PATH = Path(__file__).resolve().parents[2] / "05-service-delivery-and-pm" / "ticketing" / "build_cookbook.py"
 SURVEY_GUARD_PATH = Path(__file__).resolve().parents[2] / "05-service-delivery-and-pm" / "ticketing" / "survey_calendar_guard.py"
-BI_DUCKDB_PATH = Path(os.getenv("DUCKDB_PATH", str(Path(__file__).resolve().parents[2] / "data" / "university_lakehouse_bi.duckdb")))
+BI_DUCKDB_PATH = Path(os.getenv("DUCKDB_PATH", str(Path(__file__).resolve().parents[2] / "data" / "bi" / "university_lakehouse_bi.duckdb")))
 COOKBOOK_SOURCE_DIR = Path(__file__).resolve().parents[2] / "docs" / "cookbook"
 COOKBOOK_EDIT_LOCK = threading.Lock()
 COOKBOOK_EDIT_ROLES = frozenset({"admin", "ir_analyst_user"})
@@ -69,8 +69,8 @@ SUPERSET_URL = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
 SUPERSET_PUBLIC_URL = os.getenv("SUPERSET_PUBLIC_URL", SUPERSET_URL).rstrip("/")
 SUPERSET_PUBLIC_ORIGIN = _origin_for_prefixed_url(SUPERSET_PUBLIC_URL, "/superset")
 OPENMETADATA_URL = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").rstrip("/")
-LEDGER_PATH = Path(__file__).resolve().parents[2] / "data" / "exports" / "ai_query_ledger.jsonl"
-AUDIT_PATH = Path(__file__).resolve().parents[2] / "data" / "exports" / "ai_query_audit.jsonl"
+LEDGER_PATH = Path(__file__).resolve().parents[2] / "data" / "audit" / "ai_query_ledger.jsonl"
+AUDIT_PATH = Path(__file__).resolve().parents[2] / "data" / "audit" / "ai_query_audit.jsonl"
 AUDIT_MAX_BYTES = int(os.getenv("EDUOSS_AUDIT_MAX_BYTES", str(5 * 1024 * 1024)))
 AUDIT_RETENTION_DAYS = int(os.getenv("EDUOSS_AUDIT_RETENTION_DAYS", "365"))
 AUDIT_MAX_ARCHIVES = int(os.getenv("EDUOSS_AUDIT_MAX_ARCHIVES", "20"))
@@ -716,7 +716,7 @@ def _create_superset_sandbox_query(role: str, question: str, sql: str) -> str | 
         )
         db_id = client.ensure_database(
             "eduoss_duckdb_bi",
-            "duckdb:////app/data/university_lakehouse_bi.duckdb",
+            "duckdb:////app/data/bi/university_lakehouse_bi.duckdb",
         )
         schema = "main_gold" if "main_gold." in sql.lower() else "main_semantic"
         label = f"[Sandbox] {(question or 'EduAI Query')[:55]}"
@@ -1309,7 +1309,7 @@ def render_prometheus_metrics() -> str:
     with LEDGER_LOCK:
         ok_chain, chain_entries = verify_audit_chain(AUDIT_PATH)
     backup_age_hours = -1.0
-    backup_dir = Path(__file__).resolve().parents[2] / "data" / "exports" / "backup_heartbeats"
+    backup_dir = Path(__file__).resolve().parents[2] / "data" / "audit" / "backup_heartbeats"
     if backup_dir.is_dir():
         stamps = sorted(backup_dir.glob("*.json"))
         if stamps:
@@ -1391,7 +1391,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
         self._bind_request_id()
         clean_path = self.path.split("?", 1)[0]
         if clean_path == "/healthz":
-            bi_path = Path(__file__).resolve().parents[2] / "data" / "university_lakehouse_bi.duckdb"
+            bi_path = Path(__file__).resolve().parents[2] / "data" / "bi" / "university_lakehouse_bi.duckdb"
             q = get_job_queue()
             health_payload = {
                 "status": "ok",

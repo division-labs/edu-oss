@@ -491,7 +491,7 @@ flowchart LR
 
     cookbook_index_md = f"""# Certified SQL & Analytics Cookbook
 
-All SQL recipes in this section run **directly against the Certified BI DuckDB snapshot** (`data/university_lakehouse_bi.duckdb` / Superset connection `eduoss_duckdb_bi`) or via **EduAI** (`{EDUAI_URL}/`). Every table here is **`L1_Public`** or **`L2_Internal`**, already excludes `L3`/`L4` student PII, and enforces `n < 10` FERPA small-cell masking.
+All SQL recipes in this section run **directly against the Certified BI DuckDB snapshot** (`data/bi/university_lakehouse_bi.duckdb` / Superset connection `eduoss_duckdb_bi`) or via **EduAI** (`{EDUAI_URL}/`). Every table here is **`L1_Public`** or **`L2_Internal`**, already excludes `L3`/`L4` student PII, and enforces `n < 10` FERPA small-cell masking.
 
 ## Term Codes, Campuses & Colleges Reference
 
@@ -947,7 +947,7 @@ sequenceDiagram
 ## 3. Small-Cell Masking & Audit Ledger
 
 - **Small-Cell Masking:** Any count cell between `1` and `9` returned by ad-hoc SQL is masked post-execution as `Suppressed (n < 10)`.
-- **Dual Audit Trails:** Recent queries in the UI come from a role-scoped 20-entry ledger (`ai_query_ledger.jsonl`), while every allowed and blocked query is permanently appended to `data/exports/ai_query_audit.jsonl`.
+- **Dual Audit Trails:** Recent queries in the UI come from a role-scoped 20-entry ledger (`ai_query_ledger.jsonl`), while every allowed and blocked query is permanently appended to `data/audit/ai_query_audit.jsonl`.
 """
 
     pages: dict[str, str] = {

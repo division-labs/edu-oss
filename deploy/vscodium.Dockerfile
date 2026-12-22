@@ -44,7 +44,7 @@ COPY deploy/vscodium/patch_webview.py /tmp/patch_webview.py
 RUN python3 /tmp/patch_webview.py && rm -f /tmp/patch_webview.py && chown -R 1000:1000 /opt/vscodium
 
 COPY deploy/vscodium/settings.json /opt/eduoss-vscodium/default-settings.json
-RUN printf '#!/bin/sh\nset -e\nmkdir -p /home/eduoss/.vscodium-server/data/Machine /home/eduoss/.vscodium-server/data/User\nfor p in /home/eduoss/.vscodium-server/data/Machine/settings.json /home/eduoss/.vscodium-server/data/User/settings.json; do\n  if [ -d "$p" ]; then rmdir "$p" 2>/dev/null || rm -rf "$p"; fi\n  if [ ! -s "$p" ]; then cp /opt/eduoss-vscodium/default-settings.json "$p"; fi\ndone\nexec /opt/vscodium/bin/codium-server "$@"\n' > /opt/eduoss-vscodium/entrypoint.sh \
+RUN printf '#!/bin/sh\nset -e\nmkdir -p /home/eduoss/.vscodium-server/data/Machine /home/eduoss/.vscodium-server/data/User\nmachine_cfg="/home/eduoss/.vscodium-server/data/Machine/settings.json"\nuser_cfg="/home/eduoss/.vscodium-server/data/User/settings.json"\nif [ -d "$machine_cfg" ]; then rmdir "$machine_cfg" 2>/dev/null || rm -rf "$machine_cfg"; fi\ncp /opt/eduoss-vscodium/default-settings.json "$machine_cfg"\nif [ -d "$user_cfg" ]; then rmdir "$user_cfg" 2>/dev/null || rm -rf "$user_cfg"; fi\nif [ ! -s "$user_cfg" ]; then printf "{}\\n" > "$user_cfg"; fi\nexec /opt/vscodium/bin/codium-server "$@"\n' > /opt/eduoss-vscodium/entrypoint.sh \
     && chmod +x /opt/eduoss-vscodium/entrypoint.sh \
     && chown -R 1000:1000 /opt/eduoss-vscodium
 

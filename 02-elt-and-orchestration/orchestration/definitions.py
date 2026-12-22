@@ -162,7 +162,7 @@ def bi_duckdb_snapshot(context: AssetExecutionContext) -> str:
     script = REPO_ROOT / "04-bi-and-analytics" / "superset" / "bootstrap_superset.py"
     mod = runpy.run_path(str(script))
     mod["build_bi_duckdb_snapshot"]()
-    context.log.info("Refreshed data/university_lakehouse_bi.duckdb for Superset.")
+    context.log.info("Refreshed data/bi/university_lakehouse_bi.duckdb for Superset.")
 
     superset_url = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
     try:

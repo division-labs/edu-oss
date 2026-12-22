@@ -274,7 +274,7 @@ def record_backup_heartbeat(
     alert_mode: str | None = None,
 ) -> dict[str, object]:
     r"""Record backup heartbeat JSON for /metrics & dead-man's-switch alerting."""
-    hb_dir = repo_root / "data" / "exports" / "backup_heartbeats"
+    hb_dir = repo_root / "data" / "audit" / "backup_heartbeats"
     hb_dir.mkdir(parents=True, exist_ok=True)
     hb_payload: dict[str, str] = {
         "timestamp_utc": datetime.now(UTC).isoformat(),
@@ -360,9 +360,16 @@ def run_hot_pitr_snapshot(
         dump_path.unlink()
 
     copied_dbs: list[str] = []
-    for db in sorted((repo_root / "data").glob("*.duckdb")):
-        shutil.copy2(db, dest / db.name)
-        copied_dbs.append(db.name)
+    data_dir = repo_root / "data"
+    for search_dir in (data_dir, data_dir / "bi"):
+        if not search_dir.is_dir():
+            continue
+        for db in sorted(search_dir.glob("*.duckdb")):
+            rel = db.relative_to(data_dir).as_posix()
+            dst = dest / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(db, dst)
+            copied_dbs.append(rel)
 
     passed = pg_ok and maria_ok
     manifest = {
@@ -426,9 +433,16 @@ def capture_upgrade_checkpoint(
 
     ckpt_dir.mkdir(parents=True, exist_ok=True)
     snaps: list[str] = []
-    for db in sorted((repo_root / "data").glob("*.duckdb")):
-        shutil.copy2(db, ckpt_dir / db.name)
-        snaps.append(db.name)
+    data_dir = repo_root / "data"
+    for search_dir in (data_dir, data_dir / "bi"):
+        if not search_dir.is_dir():
+            continue
+        for db in sorted(search_dir.glob("*.duckdb")):
+            rel = db.relative_to(data_dir).as_posix()
+            dst = ckpt_dir / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(db, dst)
+            snaps.append(rel)
     ckpt_payload["duckdb_snapshots"] = snaps
     (ckpt_dir / "checkpoint.json").write_text(json.dumps(ckpt_payload, indent=2) + "\n", encoding="utf-8")
     return {"dry_run": False, "checkpoint_dir": str(ckpt_dir), **ckpt_payload}
@@ -459,10 +473,13 @@ def rollback_to_checkpoint(
     prev_fp = meta.get("previous_fingerprint") or {}
     restored_dbs: list[str] = []
     if not dry_run:
+        data_root = (repo_root / "data").resolve()
         for snap_name in meta.get("duckdb_snapshots", []):
-            src_db = ckpt_dir / str(snap_name)
-            if src_db.is_file():
-                shutil.copy2(src_db, repo_root / "data" / str(snap_name))
+            src_db = (ckpt_dir / str(snap_name)).resolve()
+            dst_db = (data_root / str(snap_name)).resolve()
+            if src_db.is_relative_to(ckpt_dir.resolve()) and dst_db.is_relative_to(data_root) and src_db.is_file():
+                dst_db.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src_db, dst_db)
                 restored_dbs.append(str(snap_name))
 
         audit_file = repo_root / "data" / "exports" / "rollback_audit.jsonl"
@@ -493,7 +510,7 @@ def rollback_to_checkpoint(
 
 def check_safe_upgrade_window(repo_root: Path = REPO_ROOT) -> dict[str, object]:
     """Inspect Data Refresh & Institutional Calendars for active statutory filings before upgrade (#151)."""
-    bi_db = repo_root / "data" / "university_lakehouse_bi.duckdb"
+    bi_db = repo_root / "data" / "bi" / "university_lakehouse_bi.duckdb"
     if not bi_db.is_file():
         return {"checked": False, "is_break_window": None, "active_statutory_filings": [], "advisory": "No BI snapshot on disk."}
     import duckdb
