@@ -24,10 +24,22 @@ def build_iam_policies(
     ml_features_bucket: str = "lakehouse-ml-features",
     ml_models_bucket: str = "lakehouse-ml-models",
 ) -> dict[str, dict[str, object]]:
-    """Return least-privilege S3 IAM policy documents for each edu-oss workload role."""
+    """Return least-privilege S3 IAM policy documents for each edu-oss workload role.
+
+    Args:
+        bronze_bucket: S3 bucket for Bronze Parquet/Iceberg landings.
+        gold_bucket: S3 bucket for Gold analytical exports.
+        backup_bucket: S3 bucket for off-host PITR backup snapshots.
+        ml_features_bucket: S3 bucket for ML feature tables.
+        ml_models_bucket: S3 bucket for serialized MLflow/XGBoost artifacts.
+
+    Returns:
+        Dictionary mapping IAM role names to AWS/MinIO S3 policy documents.
+    """
     return {
         "bronze-writer": {
             "Version": "2012-10-17",
+            # Allow dlt ingestion to inspect Bronze bucket and upload multipart Parquet objects.
             "Statement": [
                 {
                     "Effect": "Allow",
@@ -35,14 +47,17 @@ def build_iam_policies(
                     "Resource": [f"arn:aws:s3:::{bronze_bucket}"],
                 },
                 {
+                    # Write-only object + multipart upload actions on `bronze_bucket/*`.
                     "Effect": "Allow",
                     "Action": ["s3:PutObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"],
                     "Resource": [f"arn:aws:s3:::{bronze_bucket}/*"],
                 },
             ],
         },
+        # Read-only BI/consumer IAM role scoped strictly to `gold_bucket`.
         "gold-reader": {
             "Version": "2012-10-17",
+            # Grant read-only object access to BI/analytics consumers on `gold_bucket`.
             "Statement": [
                 {
                     "Effect": "Allow",
@@ -50,14 +65,17 @@ def build_iam_policies(
                     "Resource": [f"arn:aws:s3:::{gold_bucket}"],
                 },
                 {
+                    # Restrict object operations strictly to `s3:GetObject`.
                     "Effect": "Allow",
                     "Action": ["s3:GetObject"],
                     "Resource": [f"arn:aws:s3:::{gold_bucket}/*"],
                 },
             ],
         },
+        # Dagster/dbt Gold publisher role (PutObject + GetObject without Delete).
         "gold-writer": {
             "Version": "2012-10-17",
+            # Allow Dagster/dbt publishing jobs to read and write Gold objects.
             "Statement": [
                 {
                     "Effect": "Allow",
@@ -65,14 +83,17 @@ def build_iam_policies(
                     "Resource": [f"arn:aws:s3:::{gold_bucket}"],
                 },
                 {
+                    # Permit PutObject and GetObject on `gold_bucket/*` (no DeleteBucket/DeleteObject).
                     "Effect": "Allow",
                     "Action": ["s3:PutObject", "s3:GetObject"],
                     "Resource": [f"arn:aws:s3:::{gold_bucket}/*"],
                 },
             ],
         },
+        # Backup cron write-only IAM role isolated to `backup_bucket`.
         "backup-writer": {
             "Version": "2012-10-17",
+            # Isolate PITR backup cron strictly to `backup_bucket` (append/upload only).
             "Statement": [
                 {
                     "Effect": "Allow",
@@ -80,17 +101,21 @@ def build_iam_policies(
                     "Resource": [f"arn:aws:s3:::{backup_bucket}"],
                 },
                 {
+                    # Write-only backup uploads; cannot delete or overwrite outside `backup_bucket`.
                     "Effect": "Allow",
                     "Action": ["s3:PutObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"],
                     "Resource": [f"arn:aws:s3:::{backup_bucket}/*"],
                 },
             ],
         },
+        # ML pipeline read/write IAM role scoped to features and models buckets.
         "ml-pipeline-rw": {
             "Version": "2012-10-17",
+            # Scope MLflow/XGBoost pipelines to ML features and model artifact buckets.
             "Statement": [
                 {
                     "Effect": "Allow",
+                    # Grant ListBucket and GetBucketLocation on ML feature & model buckets.
                     "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
                     "Resource": [
                         f"arn:aws:s3:::{ml_features_bucket}",
@@ -98,13 +123,16 @@ def build_iam_policies(
                     ],
                 },
                 {
+                    # Allow read/write/multipart operations across both ML S3 buckets.
                     "Effect": "Allow",
                     "Action": [
                         "s3:GetObject",
                         "s3:PutObject",
+                        # Multipart upload actions for large MLflow model checkpoints.
                         "s3:AbortMultipartUpload",
                         "s3:ListMultipartUploadParts",
                     ],
+                    # Scope object ARNs to ML feature and model prefixes only.
                     "Resource": [
                         f"arn:aws:s3:::{ml_features_bucket}/*",
                         f"arn:aws:s3:::{ml_models_bucket}/*",
@@ -123,68 +151,108 @@ def provision_minio_service_accounts(
     root_password: str | None = None,
     env_map: dict[str, str] | None = None,
 ) -> dict[str, str]:
-    """Idempotently register policies and scoped service accounts on live MinIO via MinioAdmin."""
+    """Idempotently register policies and scoped service accounts on live MinIO via ``MinioAdmin``.
+
+    Args:
+        policies: Policy dictionary returned by ``build_iam_policies``.
+        endpoint: Optional MinIO HTTP/HTTPS URL override.
+        root_user: Optional MinIO root access key override.
+        root_password: Optional MinIO root secret key override.
+        env_map: Optional environment mapping for unit tests (defaults to ``os.environ``).
+
+    Returns:
+        Mapping from policy name to provisioning status (``created``, ``updated``,
+        or ``policy_only``).
+    """
+    # Import `minio` admin SDK lazily so policy JSON generation works without network/SDK deps.
     from minio.credentials.providers import StaticProvider
     from minio.error import MinioAdminException, S3Error
     from minio.minioadmin import MinioAdmin
 
+    # Parse endpoint scheme and initialize authenticated `MinioAdmin` client.
     src_env = dict(os.environ) if env_map is None else env_map
     raw_ep = (endpoint or src_env.get("MINIO_ENDPOINT", "http://127.0.0.1:9000")).strip()
     secure = raw_ep.startswith("https://")
     host = raw_ep.replace("https://", "").replace("http://", "").rstrip("/")
+    # Authenticate with root credentials solely during IAM policy/service-account setup.
     admin = MinioAdmin(
         endpoint=host,
         credentials=StaticProvider(
+            # Supply MinIO root credentials solely for policy/account registration.
             access_key=root_user or src_env.get("MINIO_ROOT_USER", "minioadmin"),
             secret_key=root_password or src_env.get("MINIO_ROOT_PASSWORD", "change_me_local_minio"),
         ),
         secure=secure,
     )
+    # Iterate over all default scoped workload accounts to bind policies and keys.
     results: dict[str, str] = {}
     for policy_name, ak_var, sk_var in DEFAULT_SCOPED_ACCOUNTS:
+        # Register or overwrite the named IAM policy document first.
         policy_doc = policies[policy_name]
         admin.policy_add(policy_name, policy=policy_doc)
+        # Read workload-specific access/secret key pair from environment.
         ak = src_env.get(ak_var, "").strip()
         sk = src_env.get(sk_var, "").strip()
+        # Create service account with scoped policy, falling back to update if it already exists.
         if ak and sk:
+            # Try creating a new service account; update policy/secret if it already exists.
             try:
+                # Register scoped service account bound to `policy_doc`.
                 admin.add_service_account(access_key=ak, secret_key=sk, name=f"eduoss-{policy_name}", policy=policy_doc)
+                # Record newly provisioned status.
                 results[policy_name] = "created"
             except (MinioAdminException, S3Error, ValueError, RuntimeError, OSError):
+                # Overwrite existing service account secret and attached policy document.
                 admin.update_service_account(access_key=ak, secret_key=sk, name=f"eduoss-{policy_name}", policy=policy_doc)
                 results[policy_name] = "updated"
         else:
             results[policy_name] = "policy_only"
+    # Return per-role provisioning status summary.
     return results
 
 
 def main() -> int:
+    """Export MinIO IAM policy JSON files and optionally apply them to a live MinIO server.
+
+    Returns:
+        Process exit code ``0``.
+    """
+    # Parse `--out-dir` and `--apply` CLI flags.
     parser = argparse.ArgumentParser(description="Write MinIO IAM policies and optionally apply live service accounts.")
     parser.add_argument("--out-dir", default="deploy/minio-iam", help="Directory for policy JSON files")
     parser.add_argument("--apply", action="store_true", help="Provision policies & service accounts on live MinIO")
     args = parser.parse_args()
 
+    # Build least-privilege policies parameterized by configured bucket names.
     out_dir = Path(args.out_dir)
     policies = build_iam_policies(
         bronze_bucket=os.getenv("MINIO_BUCKET_BRONZE", "lakehouse-bronze"),
         gold_bucket=os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold"),
+        # Bind backup bucket name before ML feature/model buckets.
         backup_bucket=os.getenv("MINIO_BUCKET_BACKUP", "lakehouse-backups"),
+        # Bind ML feature and model artifact bucket names from environment.
         ml_features_bucket=os.getenv("MINIO_BUCKET_ML_FEATURES", "lakehouse-ml-features"),
         ml_models_bucket=os.getenv("MINIO_BUCKET_ML_MODELS", "lakehouse-ml-models"),
     )
+    # Write JSON policy files unless running `--apply` inside a read-only container fs.
     try:
         out_dir.mkdir(parents=True, exist_ok=True)
+        # Emit one formatted `.json` policy file per IAM role.
         for name, doc in policies.items():
+            # Write pretty-printed S3 IAM policy document to `<out_dir>/<name>.json`.
             (out_dir / f"{name}.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
         print(f"Wrote {len(policies)} MinIO IAM policy files to {out_dir}/")
     except OSError:
+        # Ignore read-only filesystem errors when only live `--apply` was requested.
         if not args.apply:
             raise
         print(f"Skipping policy file export to read-only path {out_dir}/ during --apply")
+    # Apply scoped service accounts live when `--apply` is passed, else print `mc` CLI commands.
     if args.apply:
         applied = provision_minio_service_accounts(policies)
         print(f"Applied live MinIO IAM service accounts: {applied}")
     else:
+        # Print copy-pasteable `mc admin` commands for manual MinIO bootstrap.
         for name in policies:
             print(f"  mc admin policy create eduoss {name} {out_dir / f'{name}.json'}")
             print(f"  mc admin user svcacct add --policy {out_dir / f'{name}.json'} eduoss <MINIO_ROOT_USER>")

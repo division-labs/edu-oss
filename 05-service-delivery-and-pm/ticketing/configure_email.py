@@ -333,6 +333,7 @@ def apply_frappe_email_config(
         return {
             "dry_run": True,
             "mode": cfg["mode"],
+            # Include non-secret domain config alongside redacted account credentials.
             "email_domain": domain_payload,
             "email_account": redacted_acct,
         }
@@ -342,6 +343,7 @@ def apply_frappe_email_config(
     sess = requests.Session()
     # Log in as Administrator (or configured `FRAPPE_USER`) so Email Doctype writes succeed.
     sess.post(
+        # Submit Administrator form login to establish Frappe `sid` session cookie.
         f"{frappe_url}/api/method/login",
         data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": _resolve_secret("FRAPPE_PASSWORD", "admin")},
         # Fail fast if Frappe login endpoint rejects credentials or times out.

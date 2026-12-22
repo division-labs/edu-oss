@@ -65,24 +65,44 @@ ALLOWED_CUSTOM_SECTIONS = {
 
 
 def load_custom_tabs(custom_tabs_manifest: Path) -> list[dict[str, str]]:
-    """Load user-created Cookbook top tabs from `docs/cookbook/_custom_tabs.json`."""
+    """Load user-created Cookbook top tabs from ``docs/cookbook/_custom_tabs.json``.
+
+    Args:
+        custom_tabs_manifest: Path to ``_custom_tabs.json``.
+
+    Returns:
+        Validated list of ``{"slug", "title", "path"}`` dicts capped at the
+        remaining top-bar tab slot budget (``MAX_TAB_SLOTS - 5``).
+    """
+    # Return empty list cleanly when no custom tabs manifest exists yet.
     if not custom_tabs_manifest.is_file():
         return []
     raw = json.loads(custom_tabs_manifest.read_text(encoding="utf-8"))
     out: list[dict[str, str]] = []
+    # Validate each manifest entry, clamping title length and rejecting built-in collisions.
     for item in (raw if isinstance(raw, list) else []):
         if not isinstance(item, dict):
             continue
+        # Extract slug, truncated display title, and canonical `<slug>/index.md` path.
         slug = str(item.get("slug", "")).strip()
         title = str(item.get("title", "")).strip()[:MAX_TAB_TITLE_LEN]
         path = str(item.get("path", "")).strip()
+        # Require non-built-in slug, canonical `<slug>/index.md` path, and non-empty title.
         if slug and slug not in ALLOWED_CUSTOM_SECTIONS and path == f"{slug}/index.md" and title:
             out.append({"slug": slug, "title": title, "path": path})
+    # Enforce hard cap of `MAX_TAB_SLOTS - 5` custom tabs alongside 5 core tabs.
     return out[: max(0, MAX_TAB_SLOTS - 5)]
 
 
 def get_allowed_sections(custom_tabs_manifest: Path) -> dict[str, str]:
-    """Return mapping of section slug -> tab title including custom tabs."""
+    """Return mapping of section slug -> tab title including custom tabs.
+
+    Args:
+        custom_tabs_manifest: Path to ``_custom_tabs.json``.
+
+    Returns:
+        Combined dictionary mapping built-in and custom section slugs to titles.
+    """
     merged = dict(ALLOWED_CUSTOM_SECTIONS)
     for ct in load_custom_tabs(custom_tabs_manifest):
         merged[ct["slug"]] = ct["title"]
@@ -93,17 +113,30 @@ def load_custom_pages(
     custom_pages_manifest: Path,
     custom_tabs_manifest: Path,
 ) -> list[dict[str, str]]:
-    """Load user-created Cookbook KB pages from `docs/cookbook/_custom_pages.json`."""
+    """Load user-created Cookbook KB pages from ``docs/cookbook/_custom_pages.json``.
+
+    Args:
+        custom_pages_manifest: Path to ``_custom_pages.json``.
+        custom_tabs_manifest: Path to ``_custom_tabs.json`` for section validation.
+
+    Returns:
+        Validated list of ``{"section", "path", "title"}`` page descriptors.
+    """
+    # Return empty list cleanly when no custom pages have been authored yet.
     if not custom_pages_manifest.is_file():
         return []
+    # Merge built-in and custom tab slugs to validate target page sections.
     allowed = get_allowed_sections(custom_tabs_manifest)
     raw = json.loads(custom_pages_manifest.read_text(encoding="utf-8"))
     out: list[dict[str, str]] = []
+    # Keep only well-formed `.md` entries scoped under an active built-in or custom section.
     for item in (raw if isinstance(raw, list) else []):
         if not isinstance(item, dict):
             continue
+        # Extract section slug, relative `.md` path, and page title.
         sec = str(item.get("section", "")).strip()
         path = str(item.get("path", "")).strip()
+        # Require path containment inside `<section>/` and `.md` suffix.
         title = str(item.get("title", "")).strip()
         if sec in allowed and path.startswith(f"{sec}/") and path.endswith(".md") and title:
             out.append({"section": sec, "path": path, "title": title})
@@ -114,24 +147,39 @@ def get_cookbook_tab_summary(
     custom_tabs_manifest: Path,
     custom_pages_manifest: Path,
 ) -> dict[str, object]:
-    """Return active Cookbook tab metadata and slot budget for the UI and API."""
+    """Return active Cookbook tab metadata and slot budget for the UI and API.
+
+    Args:
+        custom_tabs_manifest: Path to ``_custom_tabs.json``.
+        custom_pages_manifest: Path to ``_custom_pages.json``.
+
+    Returns:
+        JSON-serializable summary containing ``tab_count``, ``max_tabs``,
+        ``tabs``, ``custom_tabs``, and ``custom_pages``.
+    """
+    # Five fixed core tabs occupy slots 1..5 in the top Zensical navigation bar.
     core_tabs = [
         {"slug": "home", "title": "Home", "section": "cookbook", "is_custom": False},
         {"slug": "cookbook", "title": "SQL Cookbook", "section": "cookbook", "is_custom": False},
         {"slug": "governance", "title": "Governance", "section": "governance", "is_custom": False},
+        # Operations maps to `runbooks/` and Guides & Strategy maps to `guides/`.
         {"slug": "operations", "title": "Operations", "section": "runbooks", "is_custom": False},
         {"slug": "guides", "title": "Guides & Strategy", "section": "guides", "is_custom": False},
     ]
+    # Append validated custom tabs up to `MAX_TAB_SLOTS` (8 total).
     custom_tabs_raw = load_custom_tabs(custom_tabs_manifest)
     custom_tabs = [
+        # Mark user-created top tabs with `is_custom=True` so UI shows delete button.
         {"slug": ct["slug"], "title": ct["title"], "section": ct["slug"], "is_custom": True}
         for ct in custom_tabs_raw
     ]
     all_tabs = [*core_tabs, *custom_tabs][:MAX_TAB_SLOTS]
+    # Return full tab metadata and slot limits consumed by `/cookbook-api/session`.
     return {
         "tab_count": len(all_tabs),
         "max_tabs": MAX_TAB_SLOTS,
         "max_tab_title_len": MAX_TAB_TITLE_LEN,
+        # Include ordered tab descriptors plus raw custom tab/page slug lists.
         "tabs": all_tabs,
         "custom_tabs": [ct["slug"] for ct in custom_tabs_raw],
         "custom_pages": [cp["path"] for cp in load_custom_pages(custom_pages_manifest, custom_tabs_manifest)],
@@ -142,7 +190,15 @@ def get_editable_cookbook_pages(
     custom_tabs_manifest: Path,
     custom_pages_manifest: Path,
 ) -> set[str]:
-    """Return all editable relative Markdown paths (all built-in + custom tabs + custom pages)."""
+    """Return all editable relative Markdown paths (all built-in + custom tabs + custom pages).
+
+    Args:
+        custom_tabs_manifest: Path to ``_custom_tabs.json``.
+        custom_pages_manifest: Path to ``_custom_pages.json``.
+
+    Returns:
+        Set of relative Markdown paths permitted for inline editor reads/writes.
+    """
     return (
         set(EDITABLE_COOKBOOK_PAGES)
         | {ct["path"] for ct in load_custom_tabs(custom_tabs_manifest)}

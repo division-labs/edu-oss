@@ -16,15 +16,23 @@ from scripts.brand_tokens import (
 
 
 def render_extra_css() -> str:
-    """Render unified macOS monochrome + pastel `extra.css` aligned with Portal, EduAI & Kanban."""
+    """Render unified macOS monochrome + pastel ``extra.css`` aligned with Portal, EduAI & Kanban.
+
+    Returns:
+        Interpolated CSS stylesheet string substituting design-system tokens from
+        ``scripts/brand_tokens.py``.
+    """
+    # Resolve Kanban severity pill & flat pill button color tuples from shared tokens.
     p_med = KANBAN_STATUS_PILLS["medium"]
     p_low = KANBAN_STATUS_PILLS["low"]
     p_high = KANBAN_STATUS_PILLS["high"]
     p_urg = KANBAN_STATUS_PILLS["urgent"]
+    # Neutral pill and primary/standard/quiet flat pill button styles.
     p_neu = KANBAN_STATUS_PILLS["neutral"]
     btn_pri = FLAT_PILL_BUTTONS["primary"]
     btn_std = FLAT_PILL_BUTTONS["standard"]
     btn_q = FLAT_PILL_BUTTONS["quiet"]
+    # Substitute `__TOKEN__` placeholders into the static CSS template below.
     extra_css_text = (
         """/* Unified macOS Monochrome + Pastel Theme aligned 1:1 with Portal, EduAI, Cookbook & Kanban */
 html {
@@ -1445,43 +1453,55 @@ a.md-content__button[title*="View"] {
   color: #f8fafc;
 }
 """
+        # Replace placeholder CSS variables with shared `brand_tokens` values.
         .replace("__FONT_SANS__", FONT_SANS)
         .replace("__FONT_DISPLAY__", FONT_DISPLAY)
         .replace("__FONT_MONO__", FONT_MONO)
+        # Core monochrome ink, text, muted, accent, background, and border colors.
         .replace("__INK__", BRAND_PALETTE["ink"])
         .replace("__TEXT__", BRAND_PALETTE["text"])
         .replace("__MUTED__", BRAND_PALETTE["muted"])
         .replace("__ACCENT__", BRAND_PALETTE["accent"])
+        # Surface and border palette entries.
         .replace("__BG__", BRAND_PALETTE["bg"])
         .replace("__SURFACE_SUBTLE__", BRAND_PALETTE["surface_subtle"])
         .replace("__BORDER__", BRAND_PALETTE["border"])
+        # Medium-severity pastel pill tokens (blue).
         .replace("__PMED_BG__", p_med.bg)
         .replace("__PMED_BORDER__", p_med.border)
         .replace("__PMED_FG__", p_med.fg)
+        # Low-severity pastel pill tokens (green).
         .replace("__PLOW_BG__", p_low.bg)
         .replace("__PLOW_BORDER__", p_low.border)
         .replace("__PLOW_FG__", p_low.fg)
+        # High-severity pastel pill tokens (amber).
         .replace("__PHIGH_BG__", p_high.bg)
         .replace("__PHIGH_BORDER__", p_high.border)
         .replace("__PHIGH_FG__", p_high.fg)
+        # Urgent-severity pastel pill tokens (red).
         .replace("__PURG_BG__", p_urg.bg)
         .replace("__PURG_BORDER__", p_urg.border)
         .replace("__PURG_FG__", p_urg.fg)
+        # Neutral pill tokens and shared input field corner radius.
         .replace("__PNEU_BG__", p_neu.bg)
         .replace("__PNEU_BORDER__", p_neu.border)
         .replace("__PNEU_FG__", p_neu.fg)
         .replace("__FIELD_RADIUS__", FIELD_RADIUS)
+        # Primary flat pill button states.
         .replace("__BTN_PRI_BG__", btn_pri.bg)
         .replace("__BTN_PRI_HOVER__", btn_pri.hover_bg)
         .replace("__BTN_PRI_BORDER__", btn_pri.border)
         .replace("__BTN_PRI_FG__", btn_pri.fg)
+        # Standard flat pill button states.
         .replace("__BTN_STD_BG__", btn_std.bg)
         .replace("__BTN_STD_HOVER__", btn_std.hover_bg)
         .replace("__BTN_STD_BORDER__", btn_std.border)
         .replace("__BTN_STD_FG__", btn_std.fg)
+        # Quiet ghost pill button states.
         .replace("__BTN_Q_BG__", btn_q.bg)
         .replace("__BTN_Q_HOVER__", btn_q.hover_bg)
         .replace("__BTN_Q_BORDER__", btn_q.border)
+        # Apply quiet button foreground text color and return rendered CSS.
         .replace("__BTN_Q_FG__", btn_q.fg)
     )
     return extra_css_text
@@ -1491,9 +1511,20 @@ def render_editor_js(
     editable_set: set[str],
     tab_summary: dict[str, object],
 ) -> str:
-    """Render the shared Pop-Up Sheet Editor & card-stack fade `cookbook-editor.js`."""
+    """Render the shared Pop-Up Sheet Editor & card-stack fade ``cookbook-editor.js``.
+
+    Args:
+        editable_set: Set of relative Markdown paths editable through the UI.
+        tab_summary: Active tab inventory and slot budget dict from
+            ``get_cookbook_tab_summary``.
+
+    Returns:
+        Rendered JavaScript bundle string with JSON manifests embedded.
+    """
+    # Serialize editable page list and tab budget JSON for client-side injection.
     extra_editable_json = json.dumps(sorted(editable_set))
     tab_summary_json = json.dumps(tab_summary)
+    # Substitute JSON payloads into the self-executing JS editor bundle template.
     editor_js_text = (
         r"""(function () {
   var canEdit = false;
@@ -3027,6 +3058,7 @@ def render_editor_js(
   }
 })();
 """
+        # Inject sorted editable paths and active tab inventory into JS bundle.
         .replace("__EDITABLE_PAGES__", extra_editable_json)
         .replace("__TAB_SUMMARY__", tab_summary_json)
     )
@@ -3039,27 +3071,45 @@ def render_zensical_toml(
     custom_pages: list[dict[str, str]],
     allowed_custom_sections: dict[str, str],
 ) -> str:
-    r"""Render `zensical.toml` navigation and theme configuration."""
+    r"""Render ``zensical.toml`` navigation and theme configuration.
+
+    Args:
+        cookbook_url: Public Cookbook root URL written to ``site_url``.
+        custom_tabs: User-created top-level tab descriptors.
+        custom_pages: User-created Markdown page descriptors.
+        allowed_custom_sections: Mapping of valid section slugs to display titles.
+
+    Returns:
+        Rendered TOML configuration string for Zensical static site builds.
+    """
+    # Alias parameters locally so the TOML f-string mirrors module-level names.
     COOKBOOK_URL = cookbook_url
     ALLOWED_CUSTOM_SECTIONS = allowed_custom_sections
     custom_nav_lines: dict[str, list[str]] = {sec: [] for sec in ALLOWED_CUSTOM_SECTIONS}
+    # Append custom pages into their owning built-in section's navigation block.
     for cp in custom_pages:
         if cp["section"] in custom_nav_lines:
             custom_nav_lines[cp["section"]].append(f'    {{ "{cp["title"]}" = "{cp["path"]}" }},')
+    # Join custom sub-page TOML lines for SQL Cookbook and Governance tabs.
     nav_cookbook_extra = "\n".join(custom_nav_lines["cookbook"])
     nav_gov_extra = "\n".join(custom_nav_lines["governance"])
+    # Join custom Operations (`runbooks`) and Guides (`guides`) navigation entries.
     nav_run_extra = "\n".join(custom_nav_lines["runbooks"])
     nav_guide_extra = "\n".join(custom_nav_lines["guides"])
 
+    # Build top-level TOML nav arrays for each user-created custom tab and its pages.
     custom_tab_nav_blocks: list[str] = []
     for ct in custom_tabs:
         ct_pages = [f'    {{ "{ct["title"]}" = "{ct["path"]}" }},']
+        # Collect any custom pages filed under this custom tab's slug.
         for cp in custom_pages:
             if cp["section"] == ct["slug"]:
                 ct_pages.append(f'    {{ "{cp["title"]}" = "{cp["path"]}" }},')
+        # Format TOML nested array block for this custom top tab.
         custom_tab_nav_blocks.append(f'  {{ "{ct["title"]}" = [\n' + "\n".join(ct_pages) + "\n  ] },")
     nav_custom_tabs = "\n".join(custom_tab_nav_blocks)
 
+    # Interpolate site URL, custom navigation entries, theme features, and extensions.
     zensical_toml = f"""[project]
 site_name = "EduOSS Cookbook"
 site_url = "{COOKBOOK_URL}/"

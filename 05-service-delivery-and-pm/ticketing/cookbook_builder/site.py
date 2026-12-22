@@ -18,46 +18,67 @@ def compute_cookbook_build_hash(
     repo_root: Path,
     urls: Mapping[str, str],
 ) -> str:
-    r"""Hash all Cookbook inputs (Markdown/manifests, dbt/glossary specs, generator code, and public URLs)."""
+    r"""Hash all Cookbook inputs (Markdown/manifests, dbt/glossary specs, generator code, and public URLs).
+
+    Args:
+        cookbook_source_dir: Git-tracked editable Markdown and manifest root.
+        repo_root: Repository root containing governance/dbt/brand source specs.
+        urls: Mapping of public console URLs embedded into generated pages.
+
+    Returns:
+        Hexadecimal SHA-256 digest covering all Cookbook inputs.
+    """
+    # Seed SHA-256 digest with sorted public console URLs so endpoint changes bust cache.
     hasher = hashlib.sha256()
     for key in sorted(urls):
         hasher.update(f"url:{key}={urls[key]}\n".encode())
 
+    # Hash every editable Markdown and JSON manifest file under `docs/cookbook/`.
     if cookbook_source_dir.is_dir():
         for fp in sorted(p for p in cookbook_source_dir.rglob("*") if p.is_file()):
+            # Feed POSIX-relative path and raw file bytes to make digest OS-independent.
             rel = fp.relative_to(cookbook_source_dir).as_posix()
             hasher.update(f"src:{rel}\n".encode())
             hasher.update(fp.read_bytes())
 
+    # Collect upstream governance docs, ADRs, brand tokens, and generator scripts.
     extra_inputs = [
         repo_root / "03-data-governance" / "glossary" / "higher_ed_business_glossary.yaml",
         repo_root / "04-bi-and-analytics" / "Campus-Data-Literacy-Guide.md",
         repo_root / "03-data-governance" / "Data-Governance-Charter-and-FERPA-Policy.md",
+        # RACI, modernization memo, TCO model, and HECVAT 4 RFP rubric docs.
         repo_root / "07-executive-strategy-and-tco" / "Org-Chart-and-Central-IT-RACI.md",
         repo_root / "07-executive-strategy-and-tco" / "3-Year-Modernization-Memo.md",
         repo_root / "07-executive-strategy-and-tco" / "5-Year-TCO-Model.md",
         repo_root / "07-executive-strategy-and-tco" / "HECVAT-4-RFP-Rubric.md",
+        # Master calendar, dual-server ADR, UI tokens, and main Cookbook generator script.
         repo_root / "06-federal-reporting-accreditation-plan" / "Master-Reporting-Calendar.md",
         repo_root / "01-oltp-olap-and-dba" / "ADR-001-Dual-Server-Lakehouse.md",
         repo_root / "scripts" / "brand_tokens.py",
         repo_root / "05-service-delivery-and-pm" / "ticketing" / "build_cookbook.py",
     ]
+    # Also include all KB SOP Markdown docs, dbt `schema.yml` contracts, and builder modules.
     kb_sops = repo_root / "05-service-delivery-and-pm" / "kb-sops"
     if kb_sops.is_dir():
         extra_inputs.extend(sorted(kb_sops.glob("*.md")))
+    # Discover every dbt Medallion `schema.yml` feeding the Medallion Data Catalog.
     models_root = repo_root / "02-elt-and-orchestration" / "university_analytics" / "models"
     if models_root.is_dir():
         extra_inputs.extend(sorted(models_root.rglob("schema.yml")))
+    # Hash modular `cookbook_builder/*.py` sources so CSS/JS/TOML changes trigger rebuilds.
     builder_dir = repo_root / "05-service-delivery-and-pm" / "ticketing" / "cookbook_builder"
     if builder_dir.is_dir():
         extra_inputs.extend(sorted(builder_dir.glob("*.py")))
 
+    # Stream each existing dependency file's repo-relative path and raw bytes into SHA-256.
     for fp in extra_inputs:
         if fp.is_file():
             try:
                 rel = fp.relative_to(repo_root).as_posix()
+            # Fall back to filename if a test passes a temp directory outside `repo_root`.
             except ValueError:
                 rel = fp.name
+            # Hash path prefix + bytes so renames or content edits both invalidate cache.
             hasher.update(f"dep:{rel}\n".encode())
             hasher.update(fp.read_bytes())
 
@@ -93,20 +114,25 @@ def build_cookbook_site(
     Returns:
         ``True`` if ``zensical build`` ran, or ``False`` if skipped on cache hit.
     """
+    # Compute input digest and return early if built site + `.build_hash` already match.
     expected_hash = compute_cookbook_build_hash(cookbook_source_dir, repo_root, urls)
     stamp_path = site_dir / BUILD_HASH_FILENAME
     if (
+        # Skip `zensical build` only when not forced and `.build_hash` matches `expected_hash`.
         not force
         and (site_dir / "index.html").is_file()
         and stamp_path.is_file()
+        # Compare persisted SHA-256 digest against freshly computed input hash.
         and stamp_path.read_text(encoding="utf-8").strip() == expected_hash
     ):
         print(f"EduOSS Cookbook up-to-date ({expected_hash[:12]}); skipping zensical build.")
         return False
 
+    # Hydrate staged Markdown, CSS/JS, and `zensical.toml`, then locate `zensical` CLI.
     count = write_pages_fn()
     exe_name = "zensical.exe" if os.name == "nt" else "zensical"
     zensical_bin = Path(sys.executable).with_name(exe_name)
+    # Fall back to PATH lookup if `zensical` lives outside the active Python `bin/` dir.
     if not zensical_bin.exists():
         zensical_bin = Path(shutil.which("zensical") or exe_name)
     # Build into a temporary `site_stage` dir first so live Nginx readers in `site_dir`
@@ -115,6 +141,7 @@ def build_cookbook_site(
     if stage_dir.exists():
         shutil.rmtree(stage_dir)
     subprocess.run([str(zensical_bin), "build"], cwd=cookbook_dir, check=True)
+    # Ensure destination volume directory exists before clearing stale static files.
     site_dir.mkdir(parents=True, exist_ok=True)
     # Replace contents in-place rather than `shutil.rmtree(site_dir)` so Docker
     # named-volume mount points (`cookbook_site`) stay mounted cleanly.
@@ -123,12 +150,15 @@ def build_cookbook_site(
             shutil.rmtree(child)
         else:
             child.unlink()
+    # Copy newly compiled static HTML/CSS/JS tree from `site_stage` into `site_dir`.
     for item in stage_dir.iterdir():
         dst = site_dir / item.name
+        # Preserve nested directory trees (`cookbook/`, `assets/`) vs top-level files.
         if item.is_dir():
             shutil.copytree(item, dst)
         else:
             shutil.copy2(item, dst)
+    # Clean temporary stage folder and record final `.build_hash` stamp.
     shutil.rmtree(stage_dir, ignore_errors=True)
     # Recompute after _write_pages() in case missing editable defaults were hydrated to disk.
     final_hash = compute_cookbook_build_hash(cookbook_source_dir, repo_root, urls)

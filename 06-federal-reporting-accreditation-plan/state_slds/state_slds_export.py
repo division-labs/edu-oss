@@ -42,6 +42,7 @@ def extract_slds_rows(term_code: str, duckdb_path: Path = DUCKDB_PATH) -> list[d
     Returns:
         List of unit-record dictionaries ordered by ``canonical_person_id``.
     """
+    # Query census-frozen student-term cohort rows deduplicated by highest attempted credits.
     con = duckdb.connect(str(duckdb_path), read_only=True)
     try:
         rel = con.execute(
@@ -68,6 +69,7 @@ def extract_slds_rows(term_code: str, duckdb_path: Path = DUCKDB_PATH) -> list[d
             ) = 1
             ORDER BY t.canonical_person_id, t.career_code
             """,
+            # Bind target 5-digit census `term_code` parameter.
             [term_code],
         )
         cols = [d[0] for d in rel.description]
@@ -90,53 +92,68 @@ def run_10_rule_edit_checks(
     Returns:
         Ordered list of 10 ``EditCheckResult`` dictionaries (``SLDS-01``..``SLDS-10``).
     """
+    # Track composite key uniqueness and per-field domain violation counters.
     seen_keys: set[tuple[str, str, str, str]] = set()
     dup_count = 0
     bad_term = 0
     bad_cip = 0
+    # Initialize campus, credit bounds, IPEDS race, sex, and career counters.
     bad_campus = 0
     bad_credits = 0
     bad_race = 0
+    # Track sex-code and career-code enumeration failures.
     bad_sex = 0
     bad_career = 0
 
     for r in rows:
+        # Build composite SLDS primary key and detect duplicate person/term/career/campus rows.
         pid = str(r.get("person_id", ""))
         term = str(r.get("term_code", ""))
+        # Extract academic career and student campus codes for key uniqueness.
         career = str(r.get("career_code", ""))
         campus = str(r.get("student_campus_code", ""))
+        # Record composite primary key and count collisions.
         key = (pid, term, career, campus)
         if key in seen_keys:
             dup_count += 1
         seen_keys.add(key)
 
+        # Check term regex, 6-digit CIP format, and `CAMP_` campus prefix.
         if not TERM_RE.match(term):
             bad_term += 1
         if not CIP_RE.match(str(r.get("cip_code_6", ""))):
             bad_cip += 1
+        # Require `CAMP_` institutional campus prefix.
         if not str(r.get("student_campus_code", "")).startswith("CAMP_"):
             bad_campus += 1
+        # Enforce [0, 30] credit range, IPEDS race 1..9, sex M/F/X/U, and career code domain.
         credits = float(r.get("attempted_credits", -1.0))
         if credits < 0.0 or credits > 30.0:
             bad_credits += 1
+        # Validate IPEDS race/ethnicity code sits within 1..9.
         race = int(r.get("ipeds_race_ethnicity_code", 0))
         if race not in range(1, 10):
             bad_race += 1
+        # Check sex and academic career code enumerations.
         if str(r.get("sex_code", "")) not in {"M", "F", "X", "U"}:
             bad_sex += 1
         if career not in {"UG", "GR", "PB", "ND", "LAW", "MED"}:
             bad_career += 1
 
+    # Compute unduplicated `(person_id, student_campus_code)` headcount delta against control total.
     unique_person_campus = len({(str(r.get("person_id", "")), str(r.get("student_campus_code", ""))) for r in rows})
     ctrl_delta = 0 if expected_control_headcount is None else abs(unique_person_campus - expected_control_headcount)
 
+    # Return ordered SLDS-01..SLDS-10 edit-check result rows.
     return [
         {"rule_id": "SLDS-01", "description": "Non-empty census extract", "passed": len(rows) > 0, "violation_count": 0 if rows else 1},
         {"rule_id": "SLDS-02", "description": "Zero duplicate (person_id, term_code, career_code, student_campus_code)", "passed": dup_count == 0, "violation_count": dup_count},
         {"rule_id": "SLDS-03", "description": "Valid YYYY1/2/3 term_code format", "passed": bad_term == 0, "violation_count": bad_term},
+        # CIP, campus prefix, and credit bounds rules (`SLDS-04`..`SLDS-06`).
         {"rule_id": "SLDS-04", "description": "Valid 6-digit CIP code", "passed": bad_cip == 0, "violation_count": bad_cip},
         {"rule_id": "SLDS-05", "description": "Valid student_campus_code prefix", "passed": bad_campus == 0, "violation_count": bad_campus},
         {"rule_id": "SLDS-06", "description": "Attempted credits within [0, 30]", "passed": bad_credits == 0, "violation_count": bad_credits},
+        # Race/ethnicity, sex, career code, and control-total reconciliation (`SLDS-07`..`SLDS-10`).
         {"rule_id": "SLDS-07", "description": "Valid IPEDS race/ethnicity code (1..9)", "passed": bad_race == 0, "violation_count": bad_race},
         {"rule_id": "SLDS-08", "description": "Valid sex code (M/F/X/U)", "passed": bad_sex == 0, "violation_count": bad_sex},
         {"rule_id": "SLDS-09", "description": "Valid academic career_code", "passed": bad_career == 0, "violation_count": bad_career},
@@ -145,12 +162,23 @@ def run_10_rule_edit_checks(
 
 
 def resolve_latest_census_term(duckdb_path: Path = DUCKDB_PATH, fallback: str = "20253") -> str:
-    """Return the latest official census term_code available in Gold control totals."""
+    """Return the latest official census ``term_code`` available in Gold control totals.
+
+    Args:
+        duckdb_path: Path to ``university_lakehouse.duckdb``.
+        fallback: Term code returned when no census rows exist.
+
+    Returns:
+        Five-digit term code string.
+    """
+    # Query maximum census `term_code` from Gold `mart_census_control_totals`.
     con = duckdb.connect(str(duckdb_path), read_only=True)
     try:
+        # Select highest `term_code` labeled `snapshot_type='census'`.
         row = con.execute(
             "SELECT MAX(term_code) FROM main_gold.mart_census_control_totals WHERE snapshot_type = 'census'"
         ).fetchone()
+        # Return resolved term code when populated, else fallback default.
         return str(row[0]) if row and row[0] else fallback
     finally:
         con.close()
@@ -161,62 +189,94 @@ def export_slds_pipe_delimited(
     duckdb_path: Path = DUCKDB_PATH,
     strict: bool | None = None,
 ) -> Path:
-    r"""Write pipe-delimited State SLDS flat file and 10-rule edit-check receipt."""
+    r"""Write pipe-delimited State SLDS flat file and 10-rule edit-check receipt.
+
+    Args:
+        term_code: Optional five-digit census term override.
+        duckdb_path: Source DuckDB lakehouse path.
+        strict: When ``True`` (or ``SLDS_STRICT=true``), raise ``RuntimeError``
+            if any of ``SLDS-01``..``SLDS-10`` fail.
+
+    Returns:
+        Path to the generated ``state_slds_<term>.psv`` pipe-delimited file.
+
+    Raises:
+        RuntimeError: If ``strict`` is enabled and any edit check fails.
+    """
     EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+    # Resolve target census term and strict-mode enforcement flag.
     resolved_term = term_code or os.getenv("SLDS_TERM_CODE") or resolve_latest_census_term(duckdb_path)
+    # Honor explicit `strict` flag first, falling back to `SLDS_STRICT=true`.
     enforce_strict = (
+        # Read strict-mode flag from explicit argument or `SLDS_STRICT` env var.
         strict if strict is not None else os.getenv("SLDS_STRICT", "false").lower() == "true"
     )
+    # Extract deduplicated census student-term unit records from Silver.
     rows = extract_slds_rows(resolved_term, duckdb_path=duckdb_path)
 
+    # Fetch authoritative Gold census control total for SLDS-10 reconciliation.
     con = duckdb.connect(str(duckdb_path), read_only=True)
     try:
+        # Sum campus unduplicated headcount from Gold control totals for `resolved_term`.
         ctrl = con.execute(
             "SELECT COALESCE(SUM(unduplicated_headcount), 0) FROM main_gold.mart_census_control_totals "
             "WHERE term_code = ? AND snapshot_type = 'census'",
+            # Bind `resolved_term` parameter and fetch single aggregate tuple.
             [resolved_term],
         ).fetchone()
+        # Default expected headcount to 0 if control mart has no matching term.
         expected_hc = int(ctrl[0]) if ctrl else 0
     finally:
         con.close()
 
+    # Run all 10 edit checks and persist JSON audit receipt before optional strict abort.
     checks = run_10_rule_edit_checks(rows, expected_control_headcount=expected_hc)
     all_passed = all(c["passed"] for c in checks)
 
+    # Write structured 10-rule edit-check JSON receipt alongside `.psv` export.
     receipt_path = EXPORT_DIR / f"state_slds_{resolved_term}_edit_checks.json"
     receipt_path.write_text(
         json.dumps(
             {
+                # Record term, UTC timestamp, row count, aggregate pass flag, and rule checks.
                 "term_code": resolved_term,
                 "generated_at_utc": datetime.now(UTC).isoformat(),
                 "row_count": len(rows),
+                # Store aggregate pass boolean and all 10 SLDS check dicts.
                 "all_passed": all_passed,
                 "checks": checks,
             },
             indent=2,
         ),
+        # Write UTF-8 JSON receipt before evaluating strict-mode guard.
         encoding="utf-8",
     )
     if enforce_strict and not all_passed:
         failed = [c["rule_id"] for c in checks if not c["passed"]]
         raise RuntimeError(f"State SLDS edit checks failed for {resolved_term}: {failed}")
 
+    # Emit header + pipe-delimited unit records into `.psv` flat file.
     out_psv = EXPORT_DIR / f"state_slds_{resolved_term}.psv"
     headers = [
         "person_id",
+        # Term and student campus code columns.
         "term_code",
         "student_campus_code",
+        # Academic career, admission type, CIP, credits, and demographic flags.
         "career_code",
         "admit_type_code",
         "cip_code_6",
         "attempted_credits",
+        # IPEDS race/ethnicity, sex code, and Pell flag.
         "ipeds_race_ethnicity_code",
         "sex_code",
         "is_pell_eligible",
     ]
+    # Format pipe-delimited header and data lines and write `.psv` export file.
     lines = ["|".join(headers)]
     for r in rows:
         lines.append("|".join(str(r[h]) for h in headers))
+    # Flush newline-terminated PSV file and return path.
     out_psv.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return out_psv
 

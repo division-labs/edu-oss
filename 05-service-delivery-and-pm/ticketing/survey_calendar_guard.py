@@ -406,6 +406,7 @@ def check_survey_window_conflicts(
             # Reject active fielding overlapping Registrar Census Day or EOT finals blackout.
             ecat == "ACADEMIC"
             and eid.startswith(("ACAD_CENSUS", "ACAD_EOT"))
+            # Overlap holds when proposed `[p_start, p_end]` intersects `[s_dt, e_dt]`.
             and p_start <= e_dt
             and s_dt <= p_end
         ):
@@ -416,6 +417,7 @@ def check_survey_window_conflicts(
                     "conflict_type": "ACADEMIC_BLACKOUT_OVERLAP",
                     "event_id": eid,
                     "event_name": ename,
+                    # Include exact ISO milestone window `[start, end]` in conflict entry.
                     "window": f"{s_dt.isoformat()} .. {e_dt.isoformat()}",
                 }
             )

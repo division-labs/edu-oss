@@ -17,28 +17,44 @@ def build_evidence_table(
     manifest_path: Path = MANIFEST_PATH,
     run_results_path: Path = RUN_RESULTS_PATH,
 ) -> tuple[list[dict[str, str]], dict[str, str]]:
-    """Extract accreditation_standards metadata and test status from dbt artifacts."""
+    """Extract ``accreditation_standards`` metadata and test status from dbt artifacts.
+
+    Args:
+        manifest_path: Path to compiled dbt ``target/manifest.json``.
+        run_results_path: Path to dbt execution ``target/run_results.json``.
+
+    Returns:
+        Tuple of ``(rows, provenance)`` where ``rows`` contains model metadata
+        dictionaries and ``provenance`` holds dbt ``invocation_id`` and timestamp.
+    """
+    # Load compiled dbt manifest and latest run_results execution receipt.
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     run_results = json.loads(run_results_path.read_text(encoding="utf-8"))
     meta_info = run_results.get("metadata", {})
+    # Capture dbt invocation ID and build timestamp for Evidence-as-Code header.
     provenance = {
         "invocation_id": str(meta_info.get("invocation_id", "unknown")),
         "generated_at": str(meta_info.get("generated_at", "unknown")),
     }
+    # Index execution status (`success`, `fail`, `error`) by dbt unique_id.
     status_by_uid = {r["unique_id"]: r["status"] for r in run_results.get("results", [])}
 
     rows: list[dict[str, str]] = []
     for uid, node in sorted(manifest.get("nodes", {}).items()):
+        # Skip non-model nodes and models lacking accreditation_standards metadata.
         if not uid.startswith("model.university_analytics."):
             continue
         meta = node.get("meta", {})
+        # Extract model-level accreditation standards list and skip unannotated models.
         standards = meta.get("accreditation_standards", [])
         if not standards:
             continue
+        # Append normalized Evidence-as-Code table row for Markdown rendering.
         rows.append(
             {
                 "model": str(node["name"]),
                 "standards": ", ".join(str(s) for s in standards),
+                # Default domain owner and FERPA tier conservatively when omitted.
                 "domain_owner": str(meta.get("domain_owner", "IR_Director")),
                 "ferpa_tier": str(meta.get("ferpa_tier", "T2_Deidentified_Suppressed")),
                 "build_status": str(status_by_uid.get(uid, "unknown")),
@@ -48,38 +64,57 @@ def build_evidence_table(
 
 
 def render_markdown(rows: list[dict[str, str]], provenance: dict[str, str]) -> str:
-    r"""Render live Evidence-as-Code table with dbt invocation & git SHA provenance."""
+    r"""Render live Evidence-as-Code table with dbt invocation & git SHA provenance.
+
+    Args:
+        rows: Accredited model metadata dictionaries from ``build_evidence_table``.
+        provenance: Dictionary containing ``invocation_id`` and ``generated_at``.
+
+    Returns:
+        Markdown table wrapped in ``<!-- EVIDENCE_AS_CODE_START/END -->`` markers.
+    """
+    # Capture short Git commit SHA alongside dbt invocation metadata.
     sha = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=REPO_ROOT, text=True).strip()
     lines = [
         "<!-- EVIDENCE_AS_CODE_START -->",
+        # Section heading for auto-generated dbt Evidence-as-Code table.
         "## Live Evidence-as-Code Provenance (`dbt` `manifest.json` + `run_results.json`)",
         "",
+        # Emit auto-generated provenance banner line and Markdown table header.
         f"> Auto-generated | Git Commit: `{sha}` | dbt Invocation: `{provenance['invocation_id']}` | Built: `{provenance['generated_at']}`",
         "",
         "| Gold Model | Accreditation / Statutory Standards | Domain Owner | FERPA Tier | Last Build Status |",
         "| :--- | :--- | :--- | :--- | :--- |",
     ]
+    # Append one pipe-delimited Markdown row per accredited Gold model.
     for r in rows:
         lines.append(
             f"| `{r['model']}` | {r['standards']} | {r['domain_owner']} | {r['ferpa_tier']} | `{r['build_status']}` |"
         )
+    # Close HTML provenance sentinel and return joined Markdown block.
     lines.append("<!-- EVIDENCE_AS_CODE_END -->")
     return "\n".join(lines)
 
 
 def main() -> None:
+    """Update ``Accreditation-Evidence-Matrix.md`` between provenance comment markers."""
     rows, provenance = build_evidence_table()
+    # In strict CI mode, fail fast if any accredited model did not pass its last build.
     if os.getenv("EVIDENCE_STRICT", "false").lower() == "true":
         bad = [r["model"] for r in rows if r["build_status"] != "success"]
         if bad:
             raise RuntimeError(f"Non-passing accreditation models in run_results.json: {bad}")
+    # Render replacement provenance block and splice between HTML comment markers.
     block = render_markdown(rows, provenance)
     existing = OUT_PATH.read_text(encoding="utf-8") if OUT_PATH.exists() else ""
     start_tag = "<!-- EVIDENCE_AS_CODE_START -->"
+    # Locate closing sentinel marker and splice updated Markdown table in place.
     end_tag = "<!-- EVIDENCE_AS_CODE_END -->"
+    # Preserve manual narrative outside markers; append block if markers don't exist yet.
     if start_tag in existing and end_tag in existing:
         before = existing.split(start_tag)[0]
         after = existing.split(end_tag, maxsplit=1)[1]
+        # Reassemble prefix, updated Evidence-as-Code table, and suffix.
         OUT_PATH.write_text(f"{before}{block}{after}", encoding="utf-8")
     else:
         OUT_PATH.write_text(f"{existing.rstrip()}\n\n{block}\n", encoding="utf-8")

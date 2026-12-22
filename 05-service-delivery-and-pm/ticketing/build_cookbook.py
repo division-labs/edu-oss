@@ -106,7 +106,11 @@ MINIO_CONSOLE_URL = os.getenv("MINIO_CONSOLE_URL", "http://127.0.0.1:9001").rstr
 
 
 def _load_bi_snapshot_summary() -> dict[str, object]:
-    """Read schema dimension values (campuses, colleges, latest term) without dumping data rows."""
+    """Read schema dimension values (campuses, colleges, latest term) without dumping data rows.
+
+    Returns:
+        Dictionary containing ``latest_fall_term``, ``campuses``, and ``colleges``.
+    """
     return {
         "latest_fall_term": "20253",
         "campuses": ["CAMP_01", "CAMP_02", "CAMP_03", "CAMP_ONL"],
@@ -115,49 +119,70 @@ def _load_bi_snapshot_summary() -> dict[str, object]:
 
 
 def _render_business_glossary_markdown() -> str:
+    """Render ``governance/business-glossary-and-metrics.md`` from glossary YAML.
+
+    Returns:
+        Rendered Markdown document containing quick-reference matrix and metric
+        disambiguation variants.
+    """
+    # Load authoritative higher-ed business glossary YAML from `03-data-governance/`.
     glossary = yaml.safe_load(
         (REPO_ROOT / "03-data-governance" / "glossary" / "higher_ed_business_glossary.yaml").read_text(
             encoding="utf-8"
         )
     )["glossary"]
+    # Build page header, governance callout, and quick-reference Markdown table header.
     lines = [
         "# Business Glossary & Official Metric Variants",
         "",
+        # Render committee governance header and link to OpenMetadata catalog.
         f"> **Governing Body:** {glossary['domain_committee']}  ",
         f"> **Stewardship Standard:** {glossary['stewardship_standard']}  ",
+        # Cross-link glossary verification test and live OpenMetadata UI.
         f"> **Catalog Sync:** Verified continuously via `test_glossary_semantic_parity.py` and published to [OpenMetadata]({OPENMETADATA_URL}/).",
         "",
         '!!! tip "Why Named Variants Matter"',
         "    Different campus audiences legitimately need different grains of the same concept (for example, *Unduplicated Institutional Headcount* vs. *College Primary-Plan Headcount* vs. *Duplicated Multi-Major Headcount*). Rather than letting units invent silent spreadsheets, `edu-oss` names and governs every official variant.",
+        # Table header separating term anchor, owner, snapshot rule, sensitivity, FERPA, and models.
         "",
         "## Quick Reference Matrix",
         "",
+        # Quick-reference matrix column headers and alignment row.
         "| Term | Domain Owner | Snapshot | Sensitivity | FERPA | dbt Models |",
         "| :--- | :--- | :--- | :--- | :--- | :--- |",
     ]
+    # Populate one summary table row per governed term linking to its anchor section below.
     for term in glossary["terms"]:
+        # Format certified dbt model names as inline code badges.
         models = ", ".join(f"`{m}`" for m in term.get("dbt_models", []))
         lines.append(
             f"| [{term['name']}](#{term['id']}) | `{term['domain_owner']}` | `{term['snapshot_rule']}` | "
             f"`{term['sensitivity_level']}` | `{term['ferpa_tier']}` | {models} |"
         )
+    # Append detailed definition blocks and institutional metric variants per term.
     lines.append("")
     lines.append("## Canonical Definitions & Disambiguation Variants")
     lines.append("")
     for term in glossary["terms"]:
+        # Emit `{#id}` anchor heading so quick-reference table links resolve cleanly.
         lines.append(f"### {term['name']} {{#{term['id']}}}")
         lines.append("")
+        # Render ownership, snapshot, and classification metadata bullet.
         lines.append(
             f"- **Owner:** `{term['domain_owner']}` · **Snapshot Rule:** `{term['snapshot_rule']}` · "
             f"**Classification:** `{term['sensitivity_level']}` × `{term['ferpa_tier']}`"
         )
+        # Render prose definition plus optional SQL formula, certified models, and variants.
         lines.append(f"- **Definition:** {term['definition']}")
+        # Include optional SQL formula and certified dbt model list when defined.
         if term.get("formula"):
             lines.append(f"- **Formula:** `{term['formula']}`")
         if term.get("dbt_models"):
             lines.append("- **Certified Models:** " + ", ".join(f"`{m}`" for m in term["dbt_models"]))
+        # List named institutional variants (e.g., primary-plan vs unduplicated headcount).
         if term.get("variants"):
             lines.append("- **Named Institutional Variants:**")
+            # Emit one bullet per variant rule under the canonical term.
             for v in term["variants"]:
                 lines.append(f"  - **{v['name']}:** `{v['rule']}`")
         lines.append("")
@@ -165,49 +190,69 @@ def _render_business_glossary_markdown() -> str:
 
 
 def _render_medallion_catalog_markdown() -> str:
+    """Render ``architecture/medallion-data-catalog.md`` from dbt ``schema.yml`` files.
+
+    Returns:
+        Rendered Markdown catalog listing every Bronze/Silver/Gold/Semantic model's
+        sensitivity tier, FERPA tier, BI eligibility, and L1/L2 column dictionaries.
+    """
+    # Enumerate dbt Medallion schema.yml files in Bronze -> Silver -> Gold -> Semantic order.
     models_root = REPO_ROOT / "02-elt-and-orchestration" / "university_analytics" / "models"
     schema_files = [
         ("Bronze Staging (Raw Sources)", models_root / "staging" / "schema.yml"),
         ("Silver Intermediate & Conformed", models_root / "intermediate" / "schema.yml"),
+        # Quarantine, IR, federal, CDS, and semantic schema contracts.
         ("Quarantine Exception Views", models_root / "quarantine" / "schema.yml"),
         ("Gold Marts — Institutional Research", models_root / "marts" / "ir" / "schema.yml"),
         ("Gold Marts — Federal & State Statutory", models_root / "marts" / "federal" / "schema.yml"),
+        # Common Data Set marts and certified semantic BI views.
         ("Gold Marts — Common Data Set (CDS)", models_root / "marts" / "cds" / "schema.yml"),
         ("Semantic Layer (Certified BI & EduAI)", models_root / "semantic" / "schema.yml"),
     ]
 
+    # Build top-level architecture overview and Mermaid Medallion lineage diagram.
     lines = [
         "# Medallion Data Catalog & Sensitivity Matrix",
         "",
+        # Summarize `schema.yml` source of truth and BI L1/L2 export gating.
         (
             "This catalog is generated directly from dbt `schema.yml` contracts and synchronized to **OpenMetadata** (`:8585`). "
             "Only models marked **`L1_Public`** or **`L2_Internal`** are exported to the BI DuckDB snapshot (`university_lakehouse_bi.duckdb`) for **Apache Superset** and **EduAI**."
         ),
+        # Mermaid flowchart illustrating Server 1 OLTP -> Bronze/Silver -> Gold/Semantic -> BI/EduAI.
         "",
         "```mermaid",
         "flowchart LR",
+        # Server 1 OLTP -> Bronze -> Silver nodes.
         '    S1["Server 1 OLTP<br/>PostgreSQL 16 + PgBouncer<br/>(L4_Restricted PII/Aid)"] -->|dlt CDC / Extract| BR["Bronze & Staging<br/>MinIO Parquet + DuckDB<br/>(L3/L4 Raw)"]',
         '    BR --> SI["Silver Conformed & SCD2<br/>Snapshots + Crosswalks<br/>(L3_Confidential)"]',
+        # Quarantine branch plus Gold/Semantic BI-eligible vs Gold Restricted nodes.
         '    SI -->|Unmapped Codes / Orphan Aid| QA["Quarantine Views<br/>main_quarantine.*<br/>(P2/P3 Frappe Alerts)"]',
         '    SI --> GO["Gold Marts & Semantic<br/>L1_Public / L2_Internal<br/>(n < 10 Suppressed)"]',
         '    SI -->|Student-Level ACTS & Survey Frame| GS["Gold Restricted<br/>L4_Restricted<br/>(Never Exported to BI)"]',
+        # Final BI serving node connecting Gold/Semantic to Superset and EduAI.
         '    GO -->|BI DuckDB Snapshot| BI["Superset (:8088) & EduAI (:8502)"]',
         "```",
         "",
     ]
 
     for section_title, yml_path in schema_files:
+        # Skip missing optional schema files and parse dbt `models` + `sources`.
         if not yml_path.exists():
             continue
         data = yaml.safe_load(yml_path.read_text(encoding="utf-8")) or {}
         entries = list(data.get("models", []))
+        # Flatten `sources[*].tables[*]` into uniform entry dicts alongside `models`.
         for src in data.get("sources", []):
             src_name = src.get("name", "source")
             for tbl in src.get("tables", []):
+                # Append each source table with its description, meta tags, and columns.
                 entries.append(
                     {
+                        # Qualify raw table name as `<source>.<table>` for catalog display.
                         "name": f"{src_name}.{tbl['name']}",
                         "description": tbl.get("description", ""),
+                        # Preserve dbt `meta` tags and column dictionary definitions.
                         "meta": tbl.get("meta", {}),
                         "columns": tbl.get("columns", []),
                     }
@@ -215,32 +260,44 @@ def _render_medallion_catalog_markdown() -> str:
         if not entries:
             continue
 
+        # Emit section heading and sensitivity/FERPA matrix table header.
         lines.append(f"## {section_title}")
         lines.append("")
+        # Markdown table headers for sensitivity, FERPA, BI status, owner, and summary.
         lines.append("| Model / Table | Sensitivity | FERPA Tier | BI / EduAI | Domain Owner | Description |")
         lines.append("| :--- | :--- | :--- | :--- | :--- | :--- |")
         for m in entries:
+            # Extract sensitivity/FERPA metadata (defaulting conservative to L3/T4).
             meta = m.get("meta", {}) or {}
             sens = str(meta.get("sensitivity_level", "L3_Confidential"))
             ferpa = str(meta.get("ferpa_tier", "T4_FERPA_Record"))
             owner = str(meta.get("domain_owner", "IR_Director"))
+            # Mark BI/EduAI exposure Allowed strictly for L1_Public and L2_Internal.
             bi_ok = "Allowed" if sens in {"L1_Public", "L2_Internal"} else "Blocked"
+            # Collapse newlines and truncate long descriptions to 120 chars for table layout.
             desc = str(m.get("description", "")).replace("\n", " ").strip()
             if len(desc) > 120:
                 desc = desc[:117] + "..."
+            # Emit one Markdown catalog row and a trailing blank line.
             lines.append(f"| `{m['name']}` | `{sens}` | `{ferpa}` | **{bi_ok}** | `{owner}` | {desc} |")
         lines.append("")
 
+        # Emit collapsible column dictionaries ONLY for BI-eligible L1/L2 models.
         for m in entries:
+            # Inspect model sensitivity tier before exposing column names in Cookbook.
             cols = m.get("columns", []) or []
             meta = m.get("meta", {}) or {}
             sens = str(meta.get("sensitivity_level", "L3_Confidential"))
             if sens in {"L1_Public", "L2_Internal"} and cols:
+                # Render PyMdownx `??? info` collapsible block with column descriptions.
                 lines.append(f'??? info "Column Dictionary: `{m["name"]}` ({len(cols)} columns)"')
                 lines.append("")
+                # Emit indented 2-column table header for column name & description.
                 lines.append("    | Column | Description |")
                 lines.append("    | :--- | :--- |")
+                # Emit one indented Markdown table row per documented column.
                 for c in cols:
+                    # Fall back to generic attribute note when column lacks a description.
                     cdesc = str(c.get("description", "")).replace("\n", " ").strip() or "Governed metric/dimension attribute."
                     lines.append(f"    | `{c['name']}` | {cdesc} |")
                 lines.append("")
@@ -249,42 +306,57 @@ def _render_medallion_catalog_markdown() -> str:
 
 
 def _write_pages() -> int:
+    """Hydrate staged Cookbook Markdown pages, CSS, editor JS, and ``zensical.toml``.
+
+    Returns:
+        Total number of Markdown pages written into ``DOCS_DIR``.
+    """
+    # Wipe and recreate staged `docs/` tree cleanly before writing assets/pages.
     if DOCS_DIR.exists():
         shutil.rmtree(DOCS_DIR)
     DOCS_DIR.mkdir(parents=True, exist_ok=True)
+    # Create asset folders for `extra.css` and `cookbook-editor.js`.
     (DOCS_DIR / "stylesheets").mkdir(parents=True, exist_ok=True)
     (DOCS_DIR / "javascripts").mkdir(parents=True, exist_ok=True)
 
+    # Resolve campus/college dimension lists embedded in SQL Cookbook landing page.
     bi_info = _load_bi_snapshot_summary()
     latest_fall = str(bi_info["latest_fall_term"])
     raw_campuses = bi_info["campuses"]
     raw_colleges = bi_info["colleges"]
+    # Format inline Markdown code lists for campuses and colleges.
     campuses_csv = ", ".join(f"`{c}`" for c in (raw_campuses if isinstance(raw_campuses, list) else []))
     colleges_csv = ", ".join(f"`{c}`" for c in (raw_colleges if isinstance(raw_colleges, list) else []))
 
+    # Load repo-tracked Markdown SOPs, Charter, RACI, TCO, HECVAT, Calendar, and ADR.
     kb_dir = REPO_ROOT / "05-service-delivery-and-pm" / "kb-sops"
     literacy_md = (REPO_ROOT / "04-bi-and-analytics" / "Campus-Data-Literacy-Guide.md").read_text(encoding="utf-8")
     charter_raw = (REPO_ROOT / "03-data-governance" / "Data-Governance-Charter-and-FERPA-Policy.md").read_text(encoding="utf-8")
     raci_md = (REPO_ROOT / "07-executive-strategy-and-tco" / "Org-Chart-and-Central-IT-RACI.md").read_text(encoding="utf-8")
+    # Concatenate 3-Year Modernization Memo and 5-Year TCO Model into one Strategy page.
     tco_md = (
         (REPO_ROOT / "07-executive-strategy-and-tco" / "3-Year-Modernization-Memo.md").read_text(encoding="utf-8")
         + "\n\n---\n\n"
         + (REPO_ROOT / "07-executive-strategy-and-tco" / "5-Year-TCO-Model.md").read_text(encoding="utf-8")
     )
+    # Read HECVAT rubric, Master Calendar, and rewrite repo-relative links for Zensical.
     hecvat_md = (REPO_ROOT / "07-executive-strategy-and-tco" / "HECVAT-4-RFP-Rubric.md").read_text(encoding="utf-8")
     calendar_md = (REPO_ROOT / "06-federal-reporting-accreditation-plan" / "Master-Reporting-Calendar.md").read_text(encoding="utf-8")
     adr_md = (
+        # Rewrite relative `./benchmarks.md` links since benchmarks live outside Cookbook `docs/`.
         (REPO_ROOT / "01-oltp-olap-and-dba" / "ADR-001-Dual-Server-Lakehouse.md")
         .read_text(encoding="utf-8")
         .replace("([`benchmarks.md`](./benchmarks.md))", "(see `01-oltp-olap-and-dba/benchmarks.md` in Git)")
         .replace("[`benchmarks.md`](./benchmarks.md)", "`01-oltp-olap-and-dba/benchmarks.md`")
     )
+    # Rewrite FAQ cross-link inside Prioritization Policy to Zensical's flat slug.
     policy_md = (
         (kb_dir / "Policy-Data-Request-Prioritization.md")
         .read_text(encoding="utf-8")
         .replace("[`FAQ-Census-vs-Live-Data.md`](./FAQ-Census-vs-Live-Data.md)", "[FAQ: Census vs. Live Banner](faq-census-vs-live-data.md)")
     )
 
+    # Prepend quick-reference sensitivity & complementary suppression callout onto Charter.
     charter_md = (
         "## Quick Reference: Orthogonal `Sensitivity` × `FERPA` & `n < 10` Suppression\n\n"
         '!!! info "Statute-Agnostic Sensitivity (`L1`–`L4`) + Statutory FERPA (`T1`–`T4`)"\n'
@@ -295,6 +367,7 @@ def _write_pages() -> int:
         + charter_raw
     )
 
+    # Build HTML editorial masthead banner for the Cookbook landing page.
     masthead = (
         '<div class="edu-masthead" markdown>\n'
         '<div class="edu-masthead-kicker">INSTITUTIONAL RESEARCH &amp; ANALYTICS &bull; DATA COOKBOOK</div>\n'
@@ -303,6 +376,7 @@ def _write_pages() -> int:
         "</div>\n\n"
     )
 
+    # Build Cookbook landing page (`index.md`) with practice area cards and service directory.
     home_md = f"""{masthead}## Core Practice Areas
 
 <div class="grid cards" markdown>
@@ -388,6 +462,7 @@ flowchart LR
 | **MinIO S3 Console** | Versioned Bronze/Silver/Gold Zstd Parquet & statutory compliance archives | `minioadmin` / `change_me_local_minio` | [`{MINIO_CONSOLE_URL}/`]({MINIO_CONSOLE_URL}/) |
 """
 
+    # Build term snapshot and dual-control restatement policy page.
     snapshot_md = f"""# Term Snapshot & Dual-Control Restatement Policy
 
 ## 1. Two-Layer Snapshot Architecture
@@ -458,6 +533,7 @@ stateDiagram-v2
     ```
 """
 
+    # Build Dagster overnight ELT orchestration & MAD drift profiler documentation.
     dagster_md = """# Overnight ELT, Dagster Sensors & MAD Drift Profiling
 
 Dagster OSS (`http://127.0.0.1:3000`) orchestrates the entire Bronze → Silver → Gold → BI → Governance → Statutory pipeline in `02-elt-and-orchestration/orchestration/definitions.py`.
@@ -489,6 +565,7 @@ flowchart LR
     Any metric or row count with $|M_i| > 3.5$ or an `ALL_NULL_COLUMN` is logged to `data/exports/data_drift_profile.json`, archived to MinIO, and routed to Frappe Helpdesk.
 """
 
+    # Build Certified SQL & Analytics Cookbook section landing page.
     cookbook_index_md = f"""# Certified SQL & Analytics Cookbook
 
 All SQL recipes in this section run **directly against the Certified BI DuckDB snapshot** (`data/university_lakehouse_bi.duckdb` / Superset connection `eduoss_duckdb_bi`) or via **EduAI** (`{EDUAI_URL}/`). Every table here is **`L1_Public`** or **`L2_Internal`**, already excludes `L3`/`L4` student PII, and enforces `n < 10` FERPA small-cell masking.
@@ -539,6 +616,7 @@ All SQL recipes in this section run **directly against the Certified BI DuckDB s
 </div>
 """
 
+    # Build Enrollment, SCH, and Census Control Totals SQL recipe page.
     enrollment_sql_md = f"""# SQL Cookbook: Enrollment, SCH & Census Control Totals
 
 !!! warning "Campus Attribution Rule: Student Campus vs. Class Campus"
@@ -613,6 +691,7 @@ All SQL recipes in this section run **directly against the Certified BI DuckDB s
     ```
 """
 
+    # Build Retention, 6-Year Graduation & FERPA small-cell suppression SQL page.
     retention_sql_md = """# SQL Cookbook: Retention, 6-Year Graduation & FERPA Suppression
 
 To comply with 34 CFR § 99.31 and institutional FERPA small-cell policy, `mart_ipeds_retention` and `mart_ipeds_fall_enrollment_gr` publish pre-suppressed counts (`cohort_n_suppressed`, `retained_n_suppressed`, `grad_150_n_suppressed`) paired with an explicit `suppression_status` column (`VISIBLE`, `SUPPRESSED_PRIMARY`, or `SUPPRESSED_COMPLEMENTARY`).
@@ -683,6 +762,7 @@ To comply with 34 CFR § 99.31 and institutional FERPA small-cell policy, `mart_
     ```
 """
 
+    # Build Gateway DFW Bottlenecks & Net Tuition Revenue SQL recipe page.
     dfw_ntr_sql_md = f"""# SQL Cookbook: Gateway DFW Bottlenecks & Net Tuition Revenue
 
 ## 1. Gateway & Developmental Course DFW Bottlenecks
@@ -763,6 +843,7 @@ To comply with 34 CFR § 99.31 and institutional FERPA small-cell policy, `mart_
     ```
 """
 
+    # Build Superset BI dashboard tabs and Role-Level Security (RLS) reference page.
     superset_rls_md = f"""# Superset BI & Role-Level Security (RLS) Guide
 
 Apache Superset ([`{SUPERSET_URL}/superset/dashboard/eduoss-executive-command-center/`]({SUPERSET_URL}/superset/dashboard/eduoss-executive-command-center/)) serves the **Institutionally Certified** tier of our 3-Tier BI Certification Ladder (`Sandbox` → `Department Verified` → `Institutionally Certified`).
@@ -786,6 +867,7 @@ Apache Superset ([`{SUPERSET_URL}/superset/dashboard/eduoss-executive-command-ce
 | `dean_eng_user` | `deaneng` | `EduOSS_Dean_ENG` | `entry_college_code = 'ENG'` | `college_code = 'ENG'` | **Hidden / Denied** |
 """
 
+    # Build Survey Governance IRB & 30-day contact cooldown policy page.
     survey_gov_md = """# Survey Governance: IRB & 30-Day Contact Cooldown
 
 `edu-oss` separates **Statutory / External Institutional Surveys** from **Campus Human-Subjects Surveys** inside both Frappe Helpdesk (`intake_schemas.yaml`) and DuckDB (`fct_survey_frame`).
@@ -801,6 +883,7 @@ Apache Superset ([`{SUPERSET_URL}/superset/dashboard/eduoss-executive-command-ce
     `main_gold.fct_survey_frame` and `main_gold.fct_survey_responses` carry **`L4_Restricted`** sensitivity and are **excluded** from `university_lakehouse_bi.duckdb`, Apache Superset, and EduAI. Only authorized IR Survey Administrators extract approved samples directly from the lakehouse.
 """
 
+    # Build SOP-02 State SLDS 10-rule edit check & NSC StudentTracker 3.0 runbook.
     slds_nsc_md = """# SOP-02: State SLDS Export & NSC StudentTracker 3.0
 
 Implemented in `06-federal-reporting-accreditation-plan/state_slds/state_slds_export.py` and `nsc/nsc_studenttracker_exchange.py`, and executed automatically by Dagster (`phase6_statutory_and_sem_exports`).
@@ -841,6 +924,7 @@ Implemented in `06-federal-reporting-accreditation-plan/state_slds/state_slds_ex
     ```
 """
 
+    # Build Incident, Quarantine & Drift Triage operational runbook page.
     triage_md = """# Incident, Quarantine & Drift Triage Runbook
 
 `edu-oss` eliminates silent data drops by routing upstream anomalies into dedicated Silver quarantine views (`main_quarantine.*`) and monitoring Gold trends dynamically in Dagster.
@@ -889,6 +973,7 @@ flowchart TD
 4. Run `make dbt-build` and verify `assert_100pct_program_plan_crosswalk_coverage` and `assert_no_orphan_aid` pass before resolving the ticket.
 """
 
+    # Build 5-year SEM Cohort Forecast & HLC/SACSCOC Accreditation Evidence page.
     sem_accred_md = """# 5-Year SEM Cohort Forecast & Accreditation Evidence
 
 ## 1. Cohort-Survival & Net Tuition Revenue Scenarios
@@ -905,6 +990,7 @@ flowchart TD
 ```
 """
 
+    # Build EduAI conversational Text-to-SQL self-service & escalation guide.
     eduai_guide_md = f"""# EduAI Self-Service & Steward Verification
 
 **EduAI** ([`{EDUAI_URL}/`]({EDUAI_URL}/)) provides conversational plain-English querying over **Certified Gold & Semantic views** using a 100% local Ollama LLM (`gemma4:26b` by default — zero external cloud API calls).
@@ -950,22 +1036,28 @@ sequenceDiagram
 - **Dual Audit Trails:** Recent queries in the UI come from a role-scoped 20-entry ledger (`ai_query_ledger.jsonl`), while every allowed and blocked query is permanently appended to `data/exports/ai_query_audit.jsonl`.
 """
 
+    # Map every generated and editable Cookbook relative path to its default Markdown text.
     pages: dict[str, str] = {
         "index.md": home_md,
         "architecture/dual-server-lakehouse.md": adr_md,
+        # Dynamically generated Medallion data catalog & snapshot/restatement policy.
         "architecture/medallion-data-catalog.md": _render_medallion_catalog_markdown(),
         "architecture/snapshot-and-restatement.md": snapshot_md,
         "architecture/dagster-orchestration-and-drift.md": dagster_md,
+        # SQL Cookbook landing page plus enrollment, retention, DFW, and BI guides.
         "cookbook/index.md": cookbook_index_md,
         "cookbook/enrollment-and-census-sql.md": enrollment_sql_md,
         "cookbook/retention-and-grad-sql.md": retention_sql_md,
         "cookbook/dfw-and-net-tuition-sql.md": dfw_ntr_sql_md,
+        # Superset RLS guide and institutional/refresh calendar SQL recipes.
         "cookbook/superset-bi-and-rls.md": superset_rls_md,
         "cookbook/institutional-planning-calendar-sql.md": (
+            # Default placeholder for Integrated Planning Calendar SQL recipe page.
             "# Integrated Planning Calendar SQL\n\n"
             "Query `main_semantic.sem_institutional_calendar` for active academic, fiscal, "
             "statutory filing, and survey cooldown windows.\n"
         ),
+        # Refresh SLA calendar SQL page and FERPA/glossary governance docs.
         "cookbook/data-refresh-calendar-sql.md": (
             "# Data Refresh & Planned Downtime Calendar SQL\n\n"
             "Query `main_semantic.sem_data_refresh_calendar` joined with `sem_institutional_calendar` "
@@ -973,61 +1065,77 @@ sequenceDiagram
             "and planned maintenance/quiesce windows.\n"
         ),
         "governance/data-classification-and-ferpa.md": charter_md,
+        # Business glossary generated from YAML plus column QA, RACI, and survey IRB rules.
         "governance/business-glossary-and-metrics.md": _render_business_glossary_markdown(),
         "governance/column-classification-qa.md": (
+            # Default placeholder for Column Classification QA High-Water-Mark macro guide.
             "# Column Classification Reference & QA High-Water-Mark\n\n"
             "Query `main_semantic.sem_column_governance` or `{{ qa_max_classification('referenced_columns_cte') }}` "
             "to compute the highest sensitivity (`MAX(sensitivity_rank)`) and FERPA tier of any analysis."
         ),
         "governance/steward-directory-and-raci.md": raci_md,
+        # Survey cooldown policy and operational SOPs (IPEDS, SLDS/NSC, triage, SEM).
         "governance/survey-governance-and-cooldown.md": survey_gov_md,
         "runbooks/sop-01-ipeds-fall-enrollment.md": (kb_dir / "SOP-01-IPEDS-Fall-Enrollment.md").read_text(encoding="utf-8"),
         "runbooks/sop-02-state-slds-and-nsc-exchange.md": slds_nsc_md,
         "runbooks/incident-quarantine-and-drift-triage.md": triage_md,
+        # SEM forecast, strategy TCO/HECVAT/calendar, and campus data-literacy guides.
         "runbooks/sem-forecast-and-accreditation.md": sem_accred_md,
         "strategy/modernization-and-tco.md": tco_md,
         "strategy/hecvat-4-rfp-rubric.md": hecvat_md,
         "strategy/master-reporting-calendar.md": calendar_md,
+        # Literacy, EduAI self-service, FAQ, prioritization policy, and onboarding guide.
         "guides/campus-data-literacy.md": literacy_md,
         "guides/eduai-self-service-and-verification.md": eduai_guide_md,
+        # Static KB markdown pages loaded from `05-service-delivery-and-pm/kb-sops/`.
         "guides/faq-census-vs-live-data.md": (kb_dir / "FAQ-Census-vs-Live-Data.md").read_text(encoding="utf-8"),
         "guides/policy-data-request-prioritization.md": policy_md,
         "onboarding/new-analytics-engineer.md": (kb_dir / "Onboarding-New-Analytics-Engineer.md").read_text(encoding="utf-8"),
     }
 
+    # Add stub pages for user-created custom navigation tabs and custom KB pages.
     custom_tabs = load_custom_tabs()
     for ct in custom_tabs:
+        # Generate default landing stub for each user-created custom tab.
         pages[ct["path"]] = (
             f"# {ct['title']}\n\n## Overview\n\nAdd certified recipes, governance rules, or runbooks for **{ct['title']}** here.\n"
         )
 
+    # Add default stub pages for user-created custom KB pages inside tabs.
     custom_pages = load_custom_pages()
     for cp in custom_pages:
         pages[cp["path"]] = f"# {cp['title']}\n\n## Overview\n\nAdd your institutional documentation or SQL recipes here.\n"
 
+    # Hydrate `docs/cookbook/` defaults on disk, then copy active content into `DOCS_DIR`.
     editable_set = get_editable_cookbook_pages()
     COOKBOOK_SOURCE_DIR.mkdir(parents=True, exist_ok=True)
     for rel, default_content in pages.items():
         if rel in editable_set:
+            # Prefer user-edited Git Markdown in `docs/cookbook/` if already present.
             git_src = COOKBOOK_SOURCE_DIR / rel
             if git_src.is_file():
                 content = git_src.read_text(encoding="utf-8")
+            # Seed initial editable default onto disk on first Cookbook bootstrap.
             else:
                 git_src.parent.mkdir(parents=True, exist_ok=True)
                 git_src.write_text(default_content, encoding="utf-8")
                 content = default_content
         else:
             content = default_content
+        # Write staged Markdown page into Zensical's `DOCS_DIR` build tree.
         target = DOCS_DIR / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
 
+    # Emit theme CSS, interactive Pop-Up Sheet Editor JS, and `zensical.toml` config.
     (DOCS_DIR / "stylesheets" / "extra.css").write_text(render_extra_css(), encoding="utf-8")
     (DOCS_DIR / "javascripts" / "cookbook-editor.js").write_text(
+        # Embed editable page whitelist and active tab budget into editor JS.
         render_editor_js(editable_set, get_cookbook_tab_summary()),
         encoding="utf-8",
     )
     (COOKBOOK_DIR / "zensical.toml").write_text(
+        # Render Zensical TOML navigation tree including custom tabs/pages.
         render_zensical_toml(COOKBOOK_URL, custom_tabs, custom_pages, ALLOWED_CUSTOM_SECTIONS),
         encoding="utf-8",
     )
@@ -1035,11 +1143,18 @@ sequenceDiagram
 
 
 def _public_urls() -> dict[str, str]:
+    """Collect public service URLs hashed into ``.build_hash`` for cache invalidation.
+
+    Returns:
+        Dictionary mapping environment URL names to resolved public URL strings.
+    """
     return {
+        # Include all seven service URLs embedded in generated Cookbook Markdown/TOML.
         "COOKBOOK_URL": COOKBOOK_URL,
         "SUPERSET_URL": SUPERSET_URL,
         "FRAPPE_URL": FRAPPE_URL,
         "OPENMETADATA_URL": OPENMETADATA_URL,
+        # Dagster, EduAI, and MinIO Console public endpoints.
         "DAGSTER_URL": DAGSTER_URL,
         "EDUAI_URL": EDUAI_URL,
         "MINIO_CONSOLE_URL": MINIO_CONSOLE_URL,
@@ -1047,13 +1162,21 @@ def _public_urls() -> dict[str, str]:
 
 
 def main(argv: list[str] | None = None) -> None:
+    """CLI entrypoint parsing ``--force`` and building the Zensical Cookbook site.
+
+    Args:
+        argv: Optional CLI argument list overriding ``sys.argv[1:]``.
+    """
+    # Parse `--force` flag to allow bypassing `.build_hash` incremental caching.
     parser = argparse.ArgumentParser(description="Build the Zensical Data Cookbook static site.")
     parser.add_argument("--force", action="store_true", help="Rebuild even when `.build_hash` matches inputs.")
     args = parser.parse_args([] if argv is None else argv)
+    # Delegate SHA-256 cache check, staging, and atomic volume copy to `build_cookbook_site`.
     build_cookbook_site(
         write_pages_fn=_write_pages,
         cookbook_dir=COOKBOOK_DIR,
         site_dir=SITE_DIR,
+        # Source dir, repo root, embedded public URLs, and force rebuild toggle.
         cookbook_source_dir=COOKBOOK_SOURCE_DIR,
         repo_root=REPO_ROOT,
         urls=_public_urls(),

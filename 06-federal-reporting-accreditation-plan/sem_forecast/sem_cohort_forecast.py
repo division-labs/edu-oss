@@ -29,37 +29,54 @@ class ForecastYearRow(TypedDict):
 
 
 def load_baseline_anchors(duckdb_path: Path = DUCKDB_PATH) -> dict[str, float]:
-    """Read latest official census headcount, retention, and NTR anchors from Gold marts."""
+    """Read latest official census headcount, retention, and NTR anchors from Gold marts.
+
+    Args:
+        duckdb_path: Path to ``university_lakehouse.duckdb``.
+
+    Returns:
+        Dictionary of baseline numeric anchors (``base_headcount``,
+        ``base_retention_pct``, ``tuition_per_student``, ``discount_rate``,
+        ``endowed_aid_usd``).
+    """
+    # Query latest official census headcount, FTFT retention, and NTR baseline anchors.
     con = duckdb.connect(str(duckdb_path), read_only=True)
     try:
+        # Sum latest official census headcount across campuses.
         hc_row = con.execute(
             "SELECT COALESCE(SUM(unduplicated_headcount), 0) "
             "FROM main_gold.mart_census_control_totals "
             "WHERE snapshot_type = 'census' "
             "  AND term_code = (SELECT MAX(term_code) FROM main_gold.mart_census_control_totals WHERE snapshot_type = 'census')"
         ).fetchone()
+        # Average non-NULL IPEDS FTFT retention rate across available entry cohorts.
         ret_row = con.execute(
             "SELECT COALESCE(AVG(retention_rate_pct), 78.0) FROM main_gold.mart_ipeds_retention "
             "WHERE retention_rate_pct IS NOT NULL"
         ).fetchone()
+        # Sum latest academic year's gross tuition, unfunded discount, and endowed aid.
         ntr_row = con.execute(
             "SELECT COALESCE(SUM(gross_tuition_fees), 0), "
             "COALESCE(SUM(unfunded_institutional_discount), 0), "
             "COALESCE(SUM(endowed_aid_offset), 0) "
             "FROM main_gold.mart_net_tuition_aid "
             "WHERE academic_year = (SELECT MAX(academic_year) FROM main_gold.mart_net_tuition_aid)"
+        # Fetch single aggregated financial baseline tuple before closing DB.
         ).fetchone()
     finally:
         con.close()
 
+    # Apply conservative fallbacks when mart rows are empty; normalize per-student tuition & discount rate.
     base_hc = float(hc_row[0]) if hc_row and hc_row[0] else 10000.0
     base_ret = float(ret_row[0]) if ret_row and ret_row[0] else 78.0
     gross = float(ntr_row[0]) if ntr_row and ntr_row[0] else 120_000_000.0
     disc = float(ntr_row[1]) if ntr_row and ntr_row[1] else 4_500_000.0
+    # Default endowed aid anchor to $500k when NTR mart has zero rows.
     endow = float(ntr_row[2]) if ntr_row and ntr_row[2] else 500_000.0
     return {
         "base_headcount": base_hc,
         "base_retention_pct": base_ret,
+        # Guard denominators with `max(..., 1.0)` against zero headcount or gross tuition.
         "tuition_per_student": gross / max(base_hc, 1.0),
         "discount_rate": disc / max(gross, 1.0),
         "endowed_aid_usd": endow,
@@ -70,38 +87,57 @@ def project_5yr_sem(
     anchors: dict[str, float],
     start_year: int = 2026,
 ) -> list[ForecastYearRow]:
-    """Generate 5-year cohort-survival and NTR projections for Baseline, Target, and Downside."""
+    """Generate 5-year cohort-survival and NTR projections for Baseline, Target, and Downside.
+
+    Args:
+        anchors: Baseline numeric anchors from ``load_baseline_anchors``.
+        start_year: First academic year of the 5-year projection horizon.
+
+    Returns:
+        List of 15 ``ForecastYearRow`` records (3 scenarios × 5 years).
+    """
+    # Define Baseline, Target, and Downside annual enrollment/tuition/discount drivers.
     scenarios = {
         "Baseline": {"hc_growth": 0.005, "ret_delta": 0.3, "grad_base": 62.0, "tuition_infl": 0.025, "disc_shift": 0.002},
         "Target": {"hc_growth": 0.022, "ret_delta": 1.1, "grad_base": 65.5, "tuition_infl": 0.030, "disc_shift": -0.003},
         "Downside": {"hc_growth": -0.020, "ret_delta": -0.6, "grad_base": 59.0, "tuition_infl": 0.015, "disc_shift": 0.008},
     }
+    # Accumulate 15 annual scenario rows (3 scenarios × 5 academic years).
     rows: list[ForecastYearRow] = []
     for name, params in scenarios.items():
+        # Initialize mutable scenario state from shared baseline anchors.
         hc = anchors["base_headcount"]
         ret = anchors["base_retention_pct"]
+        # Track compounding per-student tuition, discount rate, and base endowed aid.
         tuition_rate = anchors["tuition_per_student"]
         disc_rate = anchors["discount_rate"]
         endow = anchors["endowed_aid_usd"]
         for offset in range(5):
+            # Step headcount, clamped retention/grad rates, tuition inflation, and discount shift.
             yr = start_year + offset
             hc = hc * (1.0 + params["hc_growth"])
             ret = min(95.0, max(50.0, ret + params["ret_delta"]))
             grad_6yr = min(90.0, params["grad_base"] + offset * (params["ret_delta"] * 0.7))
+            # Compound tuition rate and bound discount rate within [1%, 55%].
             tuition_rate = tuition_rate * (1.0 + params["tuition_infl"])
             disc_rate = min(0.55, max(0.01, disc_rate + params["disc_shift"]))
             gross = hc * tuition_rate
+            # Derive unfunded tuition discount and net tuition revenue.
             unfunded_disc = gross * disc_rate
             net_ntr = gross - unfunded_disc
+            # Append rounded forecast row keeping endowed aid separate from unfunded discount.
             rows.append(
                 {
                     "scenario": name,
                     "academic_year": yr,
+                    # Round projected headcount to integer and rates to 2 decimals.
                     "projected_headcount": round(hc),
                     "projected_retention_pct": round(ret, 2),
+                    # Rounded 6-year graduation rate and gross/discount/endowed/net USD figures.
                     "projected_grad_6yr_pct": round(grad_6yr, 2),
                     "projected_gross_tuition_usd": round(gross, 2),
                     "projected_unfunded_discount_usd": round(unfunded_disc, 2),
+                    # Grow endowed scholarship offset by 2% per year independently of NTR.
                     "projected_endowed_aid_usd": round(endow * (1.02**offset), 2),
                     "projected_net_tuition_usd": round(net_ntr, 2),
                 }
@@ -110,9 +146,16 @@ def project_5yr_sem(
 
 
 def main() -> Path:
+    """Write the 5-year SEM scenario forecast JSON to ``data/exports/sem_5yr_forecast.json``.
+
+    Returns:
+        Path to the generated forecast JSON file.
+    """
+    # Ensure export directory exists, compute 3x5 scenario table, and write JSON artifact.
     EXPORT_DIR.mkdir(parents=True, exist_ok=True)
     anchors = load_baseline_anchors()
     forecast = project_5yr_sem(anchors)
+    # Persist combined anchors + 15-row forecast table to JSON.
     out = EXPORT_DIR / "sem_5yr_forecast.json"
     out.write_text(json.dumps({"anchors": anchors, "forecast": forecast}, indent=2), encoding="utf-8")
     print(f"Generated 5-year SEM forecast ({len(forecast)} rows) -> {out}")
