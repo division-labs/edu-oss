@@ -1163,7 +1163,7 @@ def demo_up(
         mem_gib, duckdb_memory_limit or env.get("EDUOSS_DUCKDB_MEM_LIMIT")
     )
     env.setdefault("EDUOSS_DBT_THREADS", "4" if (mem_gib is None or mem_gib >= 10.0) else "2")
-    (repo_root / "data" / "exports").mkdir(parents=True, exist_ok=True)
+    (repo_root / "data" / "exports" / "ml").mkdir(parents=True, exist_ok=True)
     (repo_root / "workspace").mkdir(parents=True, exist_ok=True)
 
     with StepProgress(

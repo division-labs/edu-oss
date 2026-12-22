@@ -54,7 +54,7 @@ COPY pyproject.toml uv.lock /tmp/eduoss-deps/
 RUN uv venv /opt/eduoss-venv --python 3.12 --seed \
     && uv export --directory /tmp/eduoss-deps --frozen --no-dev --extra phase1 --extra phase2 --extra phase5 --extra phase6 --extra ml --no-emit-project -o /tmp/requirements.txt \
     && uv pip install --python /opt/eduoss-venv/bin/python --no-cache -r /tmp/requirements.txt \
-    && uv pip install --python /opt/eduoss-venv/bin/python --no-cache ruff sqlfluff \
+    && uv pip install --python /opt/eduoss-venv/bin/python --no-cache "ruff==0.17.8" "sqlfluff==4.6.1" \
     && rm -rf /tmp/eduoss-deps /tmp/requirements.txt \
     && chown -R 1000:1000 /opt/eduoss-venv
 

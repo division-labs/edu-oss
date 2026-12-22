@@ -5,7 +5,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /src
 
-RUN pip install --no-cache-dir "zensical>=0.1.7" pyyaml python-dotenv
+RUN pip install --no-cache-dir "zensical==0.1.7" "pyyaml==6.0.5" "python-dotenv==1.2.4"
 
 COPY 01-oltp-olap-and-dba/ 01-oltp-olap-and-dba/
 COPY 02-elt-and-orchestration/ 02-elt-and-orchestration/

@@ -43,7 +43,7 @@ DEFAULT_EXPORT_DIR = (
     if os.getenv("EDUOSS_ML_EXPORT_DIR", "").strip()
     else (
         Path("/app/data/exports/ml")
-        if Path("/app/data/exports").is_dir()
+        if (Path("/app/data/exports/ml").is_dir() or Path("/app/data/exports").is_dir())
         else REPO_ROOT / "data" / "exports" / "ml"
     )
 )
