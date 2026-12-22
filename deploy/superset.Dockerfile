@@ -13,7 +13,7 @@ RUN chmod -R a+rX /usr/share/licenses/edu-oss \
     && pip install --no-cache-dir --root-user-action=ignore \
     duckdb==1.5.6 \
     duckdb-engine==0.17.0 \
-    psycopg2-binary>=2.9 \
-    pillow>=10.0
+    psycopg2-binary==2.9.13 \
+    pillow==12.3.0
 
 USER superset

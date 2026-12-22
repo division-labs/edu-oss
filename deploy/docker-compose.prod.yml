@@ -59,8 +59,8 @@ x-service-urls: &service_urls
 # Scoped ELT credentials for Dagster workers only (no MINIO_ROOT_* or backup writer keys)
 x-elt-env: &elt_env
   <<: *service_urls
-  TMPDIR: /app/data/.tmp
-  DLT_DATA_DIR: /app/data/.dlt-staging
+  TMPDIR: /var/lib/eduoss/dlt-staging/tmp
+  DLT_DATA_DIR: /var/lib/eduoss/dlt-staging
   SIS_POSTGRES_HOST: sis-postgres
   SIS_POSTGRES_PORT: "5432"
   SIS_POSTGRES_DB: ${SIS_POSTGRES_DB:-sis_oltp}
@@ -829,6 +829,7 @@ services:
       - ../workspace:/app/workspace:rw
       - dagster_home:/app/.dagster
       - dbt_target:/app/02-elt-and-orchestration/university_analytics/target
+      - dlt_staging:/var/lib/eduoss/dlt-staging
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:3000$${DAGSTER_PATH_PREFIX:-/dagster}/server_info >/dev/null || exit 1"]
       interval: 15s
@@ -879,6 +880,7 @@ services:
       - ../workspace:/app/workspace:rw
       - dagster_home:/app/.dagster
       - dbt_target:/app/02-elt-and-orchestration/university_analytics/target
+      - dlt_staging:/var/lib/eduoss/dlt-staging
     healthcheck:
       test: ["CMD-SHELL", "dagster-daemon liveness-check || exit 1"]
       interval: 30s
@@ -928,7 +930,6 @@ services:
     volumes:
       - ../data:/app/data:ro
       - ../data/exports:/app/data/exports:rw
-      - ../workspace:/app/workspace:rw
       - cookbook_work:/app/cookbook_work:rw
       - cookbook_site:/app/cookbook_work/site:rw
       - ../docs/cookbook:/app/docs/cookbook:rw
@@ -1104,10 +1105,13 @@ services:
       oauth2-proxy:
         condition: service_started
     environment:
+      EDUOSS_DOMAIN: ${EDUOSS_DOMAIN:-localhost}
       EDUOSS_SITE_ADDRESS: ${EDUOSS_SITE_ADDRESS:-localhost}
       EDUOSS_TLS_MODE: ${EDUOSS_TLS_MODE:-internal}
+      EDUOSS_TLS_MIN_PROTOCOL: ${EDUOSS_TLS_MIN_PROTOCOL:-tls1.2}
       EDUOSS_ACME_EMAIL: ${EDUOSS_ACME_EMAIL:-admin@eduoss.local}
       EDUOSS_OLLAMA_UPSTREAM: ${EDUOSS_OLLAMA_UPSTREAM:-host.docker.internal:11434}
+      TABULARIS_WEB_PROXY_SECRET: ${TABULARIS_WEB_PROXY_SECRET:-}
     ports:
       - "80:80"
       - "443:443"
@@ -1480,7 +1484,7 @@ services:
       - ../workspace:/home/eduoss/workspace/projects:rw
       - ../04-bi-and-analytics/ml:/home/eduoss/workspace/ml:rw
       - ../02-elt-and-orchestration/university_analytics:/home/eduoss/workspace/university_analytics:ro
-      - ../data/exports:/app/data/exports:rw
+      - ../data/exports/ml:/app/data/exports/ml:rw
       - ../data/university_lakehouse_bi.duckdb:/app/data/university_lakehouse_bi.duckdb:ro
       - vscodium_scratch:/home/eduoss/workspace/scratch:rw
       - vscodium_data:/home/eduoss/.vscodium-server
@@ -1504,6 +1508,7 @@ volumes:
   frappe_logs:
   frappe_config:
   dagster_home:
+  dlt_staging:
   ollama_models:
   ollama_decider_models:
   caddy_data:

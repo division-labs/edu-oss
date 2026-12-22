@@ -74,23 +74,23 @@ def render_markdown(rows: list[dict[str, str]], provenance: dict[str, str]) -> s
     return "\n".join(lines)
 
 
-def main() -> None:
+def main(out_path: Path = OUT_PATH) -> None:
     rows, provenance = build_evidence_table()
     if os.getenv("EVIDENCE_STRICT", "false").lower() == "true":
         bad = [r["model"] for r in rows if r["build_status"] != "success"]
         if bad:
             raise RuntimeError(f"Non-passing accreditation models in run_results.json: {bad}")
     block = render_markdown(rows, provenance)
-    existing = OUT_PATH.read_text(encoding="utf-8") if OUT_PATH.exists() else ""
+    existing = out_path.read_text(encoding="utf-8") if out_path.exists() else ""
     start_tag = "<!-- EVIDENCE_AS_CODE_START -->"
     end_tag = "<!-- EVIDENCE_AS_CODE_END -->"
     if start_tag in existing and end_tag in existing:
         before = existing.split(start_tag)[0]
         after = existing.split(end_tag, maxsplit=1)[1]
-        OUT_PATH.write_text(f"{before}{block}{after}", encoding="utf-8")
+        out_path.write_text(f"{before}{block}{after}", encoding="utf-8")
     else:
-        OUT_PATH.write_text(f"{existing.rstrip()}\n\n{block}\n", encoding="utf-8")
-    print(f"Rendered {len(rows)} accredited Gold models -> {OUT_PATH}")
+        out_path.write_text(f"{existing.rstrip()}\n\n{block}\n", encoding="utf-8")
+    print(f"Rendered {len(rows)} accredited Gold models -> {out_path}")
 
 
 if __name__ == "__main__":

@@ -244,9 +244,12 @@ def test_unified_storage_ml_profile_and_caddy_isolation() -> None:
 
     vsc_vols = "\n".join(services["vscodium"]["volumes"])
     assert "../workspace:/home/eduoss/workspace/projects:rw" in vsc_vols
-    assert "../data/exports:/app/data/exports:rw" in vsc_vols
+    assert "../data/exports/ml:/app/data/exports/ml:rw" in vsc_vols
+    assert "../data/exports:/app/data/exports" not in vsc_vols
     assert "university_lakehouse_bi.duckdb:/app/data/university_lakehouse_bi.duckdb:ro" in vsc_vols
     assert "university_lakehouse.duckdb:" not in vsc_vols
+    eduai_vols = "\n".join(services["eduai"]["volumes"])
+    assert "../workspace:" not in eduai_vols
 
     caddy = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
     caddy_sub = (REPO_ROOT / "deploy/Caddyfile.subdomains").read_text(encoding="utf-8")

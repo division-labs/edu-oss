@@ -2700,10 +2700,45 @@ def test_m051_02_network_split_container_hardening_and_scoped_iam() -> None:
     assert "eduoss_ingress" in nets and "eduoss_egress" in nets
     assert (REPO_ROOT / "deploy/docker-compose.egress.yml").is_file()
 
-    # Internal Caddy Ollama gateway allows internal:true containers to reach Host Metal Ollama safely
+    # Internal Caddy Ollama gateway allows internal:true containers to reach Host Metal Ollama safely,
+    # and every {$VAR} referenced by Caddyfile/Caddyfile.subdomains must be wired into caddy.environment.
+    import re
+    import tomllib
+
+    caddy_env = compose["services"]["caddy"]["environment"]
     for caddy_rel in ("deploy/Caddyfile", "deploy/Caddyfile.subdomains"):
         ctxt = (REPO_ROOT / caddy_rel).read_text(encoding="utf-8")
         assert "http://:11434" in ctxt and "header_up Host localhost:11434" in ctxt
+        referenced_vars = set(re.findall(r"\{\$([A-Za-z0-9_]+)", ctxt))
+        missing_caddy_vars = sorted(referenced_vars - set(caddy_env))
+        assert not missing_caddy_vars, f"{caddy_rel} references env vars missing from caddy service: {missing_caddy_vars}"
+
+    # Dagster workers use the Linux named volume dlt_staging (not host virtiofs bind-mount) for dlt/tmp scratch.
+    assert "dlt_staging" in compose["volumes"]
+    for dag_svc in ("dagster-webserver", "dagster-daemon"):
+        svc_cfg = compose["services"][dag_svc]
+        assert "dlt_staging:/var/lib/eduoss/dlt-staging" in svc_cfg["volumes"]
+        assert svc_cfg["environment"]["DLT_DATA_DIR"] == "/var/lib/eduoss/dlt-staging"
+        assert svc_cfg["environment"]["TMPDIR"] == "/var/lib/eduoss/dlt-staging/tmp"
+
+    # Inline Python 3.12 Dockerfile package pins must stay synchronized with uv.lock.
+    lock_versions: dict[str, set[str]] = {}
+    for pkg in tomllib.loads((REPO_ROOT / "uv.lock").read_text(encoding="utf-8")).get("package", []):
+        lock_versions.setdefault(str(pkg.get("name", "")).lower(), set()).add(str(pkg.get("version", "")))
+    for df_rel in (
+        "deploy/Dockerfile",
+        "deploy/mlflow.Dockerfile",
+        "deploy/cookbook.Dockerfile",
+        "deploy/vscodium.Dockerfile",
+    ):
+        df_txt = (REPO_ROOT / df_rel).read_text(encoding="utf-8")
+        pins = re.findall(r"([A-Za-z0-9][A-Za-z0-9_-]*)==([0-9][0-9A-Za-z._-]*)", df_txt)
+        assert pins, f"{df_rel} must pin inline pip packages to exact uv.lock versions"
+        for pkg_name, pinned_ver in pins:
+            norm = pkg_name.lower()
+            assert pinned_ver in lock_versions.get(norm, set()), (
+                f"{df_rel} pins {pkg_name}=={pinned_ver}, but uv.lock has {sorted(lock_versions.get(norm, set()))}"
+            )
 
     # sis-postgres enforces SCRAM-SHA-256 and interactive roles bound statement_timeout = '30s'
     pg_svc = compose["services"]["sis-postgres"]

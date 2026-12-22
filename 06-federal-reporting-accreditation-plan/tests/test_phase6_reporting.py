@@ -49,14 +49,15 @@ def test_sem_5yr_forecast_scenarios() -> None:
     assert target_yr5["projected_net_tuition_usd"] > down_yr5["projected_net_tuition_usd"]
 
 
-def test_accreditation_evidence_matrix_rendered() -> None:
+def test_accreditation_evidence_matrix_rendered(tmp_path: Path) -> None:
     mod = runpy.run_path(
         str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "dbt_marts" / "render_accreditation_matrix.py")
     )
-    mod["main"]()
-    md = (REPO_ROOT / "06-federal-reporting-accreditation-plan" / "Accreditation-Evidence-Matrix.md").read_text(
-        encoding="utf-8"
-    )
+    src_md = REPO_ROOT / "06-federal-reporting-accreditation-plan" / "Accreditation-Evidence-Matrix.md"
+    out_md = tmp_path / "Accreditation-Evidence-Matrix.md"
+    out_md.write_text(src_md.read_text(encoding="utf-8"), encoding="utf-8")
+    mod["main"](out_path=out_md)
+    md = out_md.read_text(encoding="utf-8")
     assert "mart_ipeds_fall_enrollment_gr" in md
     assert "mart_ipeds_ef_key_value_upload" in md
     assert "mart_cds_enrollment_admissions" in md

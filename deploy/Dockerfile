@@ -26,7 +26,7 @@ COPY pyproject.toml uv.lock ./
 RUN uv export --frozen --no-dev --extra phase1 --extra phase2 --extra phase5 --extra phase6 --extra ml --no-emit-project -o /tmp/requirements.txt \
     && uv pip install --no-cache -r /tmp/requirements.txt \
     && uv pip install --no-cache --no-deps -e . \
-    && uv pip install --no-cache python-dotenv markdown-it-py \
+    && uv pip install --no-cache python-dotenv==1.2.4 markdown-it-py==4.4.0 \
     && rm -f /tmp/requirements.txt \
     && python -c "import dagster_webserver, pathlib; p = pathlib.Path(dagster_webserver.__file__).parent / 'webapp' / 'build' / 'index.html'; s = p.read_text(encoding='utf-8'); tag = '<script nonce=\"NONCE-PLACEHOLDER\">try{if(!window.localStorage.getItem(\"dagster-theme\"))window.localStorage.setItem(\"dagster-theme\",\'\"Light\"\');}catch(e){}</script>'; p.write_text(s.replace('</head>', tag + '</head>', 1) if p.is_file() and 'dagster-theme' not in s else s, encoding='utf-8')"
 
@@ -35,13 +35,13 @@ COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md /usr/share/licenses/edu-oss/
 
 RUN groupadd --gid 10001 eduoss \
     && useradd --uid 10001 --gid eduoss --create-home --shell /bin/bash eduoss \
-    && mkdir -p /app/.dagster /app/data/exports /app/cookbook_work/site /app/logs \
+    && mkdir -p /app/.dagster /app/data/exports/ml /app/cookbook_work/site /app/logs /var/lib/eduoss/dlt-staging/tmp \
     && chmod -R a+rX /usr/share/licenses/edu-oss \
     && cd /app/02-elt-and-orchestration/university_analytics \
     && dbt deps \
     && dbt parse --target lint \
     && chmod +x /app/deploy/entrypoint.sh \
-    && chown -R eduoss:eduoss /app
+    && chown -R eduoss:eduoss /app /var/lib/eduoss
 
 USER eduoss
 
