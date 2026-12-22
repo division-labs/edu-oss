@@ -147,10 +147,13 @@ def build_column_governance_rows(
     ) -> None:
         cname = col_name.lower()
         cat_entry = col_catalog.get(cname, {})
-        cat_tags = [str(t) for t in (cat_entry.get("tags") or [])]
-        cat_regimes = [str(r) for r in (cat_entry.get("regimes") or [])]
+        raw_cat_tags = cat_entry.get("tags")
+        cat_tags = [str(t) for t in raw_cat_tags] if isinstance(raw_cat_tags, list) else []
+        raw_regimes = cat_entry.get("regimes")
+        cat_regimes = [str(r) for r in raw_regimes] if isinstance(raw_regimes, list) else []
         live = overlay.get((schema, table, cname))
-        live_tags = [str(t) for t in (live.get("tags") or [])] if live else []
+        raw_live_tags = live.get("tags") if live else None
+        live_tags = [str(t) for t in raw_live_tags] if isinstance(raw_live_tags, list) else []
         merged_tags = list(dict.fromkeys([*cat_tags, *live_tags]))
 
         # Column classification respects table perimeter while flagging any higher column tag on L3/L4 tables
@@ -176,7 +179,8 @@ def build_column_governance_rows(
             or str(cat_entry.get("description") or "").strip()
             or f"Governed column {cname} on {schema}.{table}."
         )
-        g_terms = "|".join(str(g) for g in (cat_entry.get("glossary_terms") or []))
+        raw_g_terms = cat_entry.get("glossary_terms")
+        g_terms = "|".join(str(g) for g in raw_g_terms) if isinstance(raw_g_terms, list) else ""
         records[(schema, table, cname)] = {
             "table_schema": schema,
             "table_name": table,

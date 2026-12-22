@@ -16,7 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.runtime_env import ALL_PROD_PROFILES
+from scripts.runtime_env import ALL_PROD_PROFILES, compose_cmd
 
 PID_FILES = (REPO_ROOT / "logs" / "dagster.pid", REPO_ROOT / "logs" / "eduai.pid")
 PROD_PROFILES = ALL_PROD_PROFILES
@@ -109,11 +109,7 @@ def stop_compose_stacks(action: str = "stop", remove_volumes: bool = False) -> N
         compose_path = REPO_ROOT / rel_file
         if not compose_path.exists():
             continue
-        cmd = ["docker", "compose", "-f", str(compose_path)]
-        if project_name:
-            cmd.extend(["-p", project_name])
-        for profile in profiles:
-            cmd.extend(["--profile", profile])
+        cmd = compose_cmd(REPO_ROOT, rel_file, profiles=profiles, project=project_name)
         cmd.append(action)
         if action == "down" and remove_volumes:
             cmd.append("-v")

@@ -377,9 +377,10 @@ def test_audit_cookbook_traversal_xss_atomic_swap_and_cooldown_boundaries(
     loaded = man_mod["load_custom_pages"](pages_f, tabs_f)
     assert [p["path"] for p in loaded] == ["cookbook/valid-note.md"]
 
-    assets_txt = (REPO_ROOT / "05-service-delivery-and-pm/ticketing/cookbook_builder/assets.py").read_text(encoding="utf-8")
-    assert "function sanitizeHref(" in assets_txt
-    assert "sanitizeHref(url)" in assets_txt
+    assets_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm/ticketing/cookbook_builder/assets.py"))
+    rendered_js = assets_mod["render_editor_js"]({"cookbook/index.md"}, {"tabs": []})
+    assert "function sanitizeHref(" in rendered_js
+    assert "sanitizeHref(url)" in rendered_js
 
     site_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm/ticketing/cookbook_builder/site.py"))
     cb_dir = tmp_path / "cb"

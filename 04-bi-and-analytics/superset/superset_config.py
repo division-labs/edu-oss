@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
+import importlib
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from flask import Flask
+from typing import Any
 
 
 def _resolve_secret(key: str, default: str = "") -> str:
@@ -96,11 +94,12 @@ def _load_role_mapping() -> dict[str, list[str]]:
     return merged
 
 
-def _build_oidc_security_manager() -> type[object]:
+def _build_oidc_security_manager() -> type[Any]:
     """Lazily construct a SupersetSecurityManager subclass extracting OIDC groups into role_keys."""
-    from superset.security import SupersetSecurityManager
+    superset_sec_mod = importlib.import_module("superset.security")
+    base_cls: type[Any] = superset_sec_mod.SupersetSecurityManager
 
-    class EduossOidcSecurityManager(SupersetSecurityManager):  # type: ignore[misc]
+    class EduossOidcSecurityManager(base_cls):
         def oauth_user_info(
             self,
             provider: str,
@@ -153,9 +152,12 @@ if EDUOSS_ENV == "demo" and EDUOSS_SECURITY_PROFILE != "standup":
         "admin": "admin",
     }
 
-    def FLASK_APP_MUTATOR(app: Flask) -> None:
+    def FLASK_APP_MUTATOR(app: Any) -> None:
         from flask import request
-        from flask_login import current_user, login_user
+
+        flask_login_mod = importlib.import_module("flask_login")
+        current_user = flask_login_mod.current_user
+        login_user = flask_login_mod.login_user
 
         @app.before_request
         def _auto_login_demo_proxy_user() -> None:

@@ -7,6 +7,7 @@ import os
 import shutil
 import time
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 import duckdb
@@ -1661,7 +1662,7 @@ def is_production_env() -> bool:
 
 
 def filter_dean_role_permissions(
-    all_perms: list[dict[str, object]],
+    all_perms: list[dict[str, Any]],
     gamma_perm_ids: list[int],
     dean_allowed_ids: set[str],
 ) -> list[int]:
@@ -1699,7 +1700,7 @@ def ensure_rls_personas(
             return []
         return [int(p["id"]) for p in pr.json().get("result", [])]
 
-    all_perms: list[dict[str, object]] = []
+    all_perms: list[dict[str, Any]] = []
     page = 0
     while True:
         pr = client.session.get(

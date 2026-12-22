@@ -550,12 +550,13 @@ def check_data_and_ferpa(
 
 
 def _default_http_get(url: str, verify_tls: bool = True) -> int | None:
-    try:
-        if not verify_tls:
-            import urllib3
+    import warnings
 
-            urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-        resp = requests.get(url, timeout=3, allow_redirects=False, verify=verify_tls)
+    try:
+        with warnings.catch_warnings():
+            if not verify_tls:
+                warnings.simplefilter("ignore")
+            resp = requests.get(url, timeout=3, allow_redirects=False, verify=verify_tls)
         return resp.status_code
     except requests.RequestException:
         return None

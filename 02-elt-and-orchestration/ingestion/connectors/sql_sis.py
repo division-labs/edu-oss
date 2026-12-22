@@ -22,7 +22,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, time
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, cast
 from urllib.parse import quote_plus
 from zoneinfo import ZoneInfo
 
@@ -1492,7 +1492,7 @@ def run_sql_sis_connector(
     """Execute incremental `dlt.sources.sql_database` extraction for Banner/PeopleSoft/Jenzabar."""
     if config.source_erp not in ERP_TABLE_CATALOGS:
         raise ValueError(f"SOURCE_ERP={config.source_erp!r} is not a sql_database ERP.")
-    erp: SqlErpName = config.source_erp  # type: ignore[assignment]
+    erp = cast("SqlErpName", config.source_erp)
 
     workers, chunk_size, allow_blackout = get_source_pacing_config()
     in_blackout, active_window = is_in_peak_blackout_window(now=now)
@@ -1545,15 +1545,27 @@ def run_sql_sis_connector(
                 else None
             )
             disposition = "merge" if pk_cols and incremental is not None else "replace"
-            res = sql_table(
-                credentials=engine,
-                table=actual_table,
-                schema=schema,
-                incremental=incremental,
-                chunk_size=chunk_size,
-                included_columns=inc_cols,
-                write_disposition=disposition,
-                primary_key=pk_cols or None,
+            res = (
+                sql_table(
+                    credentials=engine,
+                    table=actual_table,
+                    schema=schema,
+                    incremental=incremental,
+                    chunk_size=chunk_size,
+                    included_columns=inc_cols,
+                    write_disposition=disposition,
+                    primary_key=pk_cols,
+                )
+                if pk_cols
+                else sql_table(
+                    credentials=engine,
+                    table=actual_table,
+                    schema=schema,
+                    incremental=incremental,
+                    chunk_size=chunk_size,
+                    included_columns=inc_cols,
+                    write_disposition=disposition,
+                )
             )
             resources.append(res)
             extracted_tables.append(actual_table.lower())
@@ -1711,13 +1723,13 @@ def _ensure_postgres_ods_load_id_indexes(ods_schema: str, tables: Sequence[str])
         pg_conn.close()
 
 
-def _resolve_postgres_ods_psycopg_kwargs() -> dict[str, object]:
+def _resolve_postgres_ods_psycopg_kwargs() -> dict[str, Any]:
     scripts_dir = str(REPO_ROOT / "scripts")
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
     from runtime_secrets import get_pg_connect_kwargs, get_secret
 
-    kw = get_pg_connect_kwargs()
+    kw: dict[str, Any] = dict(get_pg_connect_kwargs())
     if os.getenv("ODS_POSTGRES_HOST", "").strip():
         kw["host"] = os.getenv("ODS_POSTGRES_HOST", "").strip()
     if os.getenv("ODS_POSTGRES_PORT", "").strip():

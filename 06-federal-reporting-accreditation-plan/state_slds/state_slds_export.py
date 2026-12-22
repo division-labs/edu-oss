@@ -95,10 +95,10 @@ def run_10_rule_edit_checks(
             bad_cip += 1
         if not str(r.get("student_campus_code", "")).startswith("CAMP_"):
             bad_campus += 1
-        credits = float(r.get("attempted_credits", -1.0))
+        credits = float(str(r.get("attempted_credits", -1.0)))
         if credits < 0.0 or credits > 30.0:
             bad_credits += 1
-        race = int(r.get("ipeds_race_ethnicity_code", 0))
+        race = int(str(r.get("ipeds_race_ethnicity_code", 0)))
         if race not in range(1, 10):
             bad_race += 1
         if str(r.get("sex_code", "")) not in {"M", "F", "X", "U"}:

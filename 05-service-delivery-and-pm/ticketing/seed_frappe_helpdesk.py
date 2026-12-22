@@ -7,11 +7,18 @@ import os
 import runpy
 import sys
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
-import requests
 from dotenv import load_dotenv
 from markdown_it import MarkdownIt
+import requests
+
+_THIS_DIR = str(Path(__file__).resolve().parent)
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+
+from frappe_client import SharedFrappeClient
 
 load_dotenv()
 
@@ -87,18 +94,11 @@ SLA_TO_PRIORITY = {
 }
 
 
-class FrappeClient:
-    """Minimal authenticated client for Frappe Helpdesk REST API."""
+class FrappeClient(SharedFrappeClient):
+    """Domain-specific Frappe Helpdesk client extending SharedFrappeClient for seeding teams, tickets & UI."""
 
     def __init__(self, base_url: str, username: str, password: str) -> None:
-        self.base_url = base_url
-        self.session = requests.Session()
-        resp = self.session.post(
-            f"{self.base_url}/api/method/login",
-            data={"usr": username, "pwd": password},
-            timeout=30,
-        )
-        resp.raise_for_status()
+        super().__init__(base_url, username, password, timeout=30)
 
     def ensure_team(self, team_name: str, members: list[str] | None = None) -> None:
         users = [{"user": u} for u in (members or ["Administrator"])]
@@ -822,13 +822,7 @@ class FrappeClient:
         seeded: list[str] = []
         for user in personas:
             email = str(user["email"])
-            r = self.session.get(
-                f"{self.base_url}/api/resource/User",
-                params={"filters": f'[["email","=","{email}"]]'},
-                timeout=15,
-            )
-            r.raise_for_status()
-            payload: dict[str, object] = {
+            payload: dict[str, Any] = {
                 "email": email,
                 "first_name": user["first_name"],
                 "last_name": user["last_name"],
@@ -839,10 +833,7 @@ class FrappeClient:
                 "new_password": user["new_password"],
                 "roles": user["roles"],
             }
-            if r.json().get("data"):
-                self.session.put(f"{self.base_url}/api/resource/User/{email}", json=payload, timeout=15).raise_for_status()
-            else:
-                self.session.post(f"{self.base_url}/api/resource/User", json=payload, timeout=15).raise_for_status()
+            self.upsert_resource("User", email, payload)
             seeded.append(email)
         self._ensure_helpdesk_polish()
         return seeded

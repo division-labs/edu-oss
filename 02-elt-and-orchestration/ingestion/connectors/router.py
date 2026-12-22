@@ -19,7 +19,7 @@ import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, cast
 
 import dlt
 import duckdb
@@ -223,10 +223,10 @@ def load_connector_config(env: Mapping[str, str] | None = None) -> ConnectorConf
     duckdb_path = duckdb_raw if duckdb_raw.is_absolute() else (REPO_ROOT / duckdb_raw).resolve()
 
     return ConnectorConfig(
-        source_mode=mode_raw,  # type: ignore[arg-type]
-        source_erp=erp_raw,  # type: ignore[arg-type]
-        ingestion_target=target_raw,  # type: ignore[arg-type]
-        ingestion_tier=tier_val,  # type: ignore[arg-type]
+        source_mode=cast("SourceMode", mode_raw),
+        source_erp=cast("SourceErp", erp_raw),
+        ingestion_target=cast("IngestionTarget", target_raw),
+        ingestion_tier=cast("IngestionTier", tier_val),
         duckdb_path=duckdb_path,
     )
 
@@ -299,13 +299,13 @@ def build_dbt_cli_args(config: ConnectorConfig | None = None) -> list[str]:
     return args
 
 
-def _get_ods_pg_connect_kwargs() -> dict[str, object]:
+def _get_ods_pg_connect_kwargs() -> dict[str, Any]:
     scripts_dir = str(REPO_ROOT / "scripts")
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
     from runtime_secrets import get_pg_connect_kwargs, get_secret
 
-    kwargs = get_pg_connect_kwargs()
+    kwargs: dict[str, Any] = dict(get_pg_connect_kwargs())
     if os.getenv("ODS_POSTGRES_HOST", "").strip():
         kwargs["host"] = os.getenv("ODS_POSTGRES_HOST", "").strip()
     if os.getenv("ODS_POSTGRES_PORT", "").strip():
@@ -336,7 +336,7 @@ def _get_duckdb_dlt_load_watermark(duckdb_path: Path, ods_schema: str, table_nam
 
 
 def _iter_postgres_ods_table(
-    conn: object,
+    conn: psycopg2.extensions.connection,
     ods_schema: str,
     table_name: str,
     since_dlt_load_id: str | None = None,
@@ -354,7 +354,7 @@ def _iter_postgres_ods_table(
             sql.Identifier(table_name),
         )
         params = None
-    with conn.cursor() as cur:  # type: ignore[attr-defined]
+    with conn.cursor() as cur:
         if params is not None:
             cur.execute(query, params)
         else:
@@ -365,7 +365,7 @@ def _iter_postgres_ods_table(
             if not batch:
                 break
             if cols is None:
-                cols = [d[0] for d in cur.description]
+                cols = [d[0] for d in (cur.description or ())]
             records: list[dict[str, object]] = []
             for row in batch:
                 rec = dict(zip(cols, row, strict=True))
@@ -377,8 +377,8 @@ def _iter_postgres_ods_table(
             yield records
 
 
-def _get_pg_table_columns(conn: object, ods_schema: str, table_name: str) -> set[str]:
-    with conn.cursor() as cur:  # type: ignore[attr-defined]
+def _get_pg_table_columns(conn: psycopg2.extensions.connection, ods_schema: str, table_name: str) -> set[str]:
+    with conn.cursor() as cur:
         cur.execute(
             """
             SELECT column_name
@@ -387,10 +387,7 @@ def _get_pg_table_columns(conn: object, ods_schema: str, table_name: str) -> set
             """,
             (ods_schema, table_name),
         )
-        fetchall = getattr(cur, "fetchall", None)
-        if fetchall is None:
-            return set()
-        return {str(row[0]).lower() for row in fetchall()}
+        return {str(row[0]).lower() for row in cur.fetchall()}
 
 
 def sync_postgres_ods_to_duckdb(

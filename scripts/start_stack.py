@@ -392,60 +392,61 @@ def ensure_tabularis_provisioned(
     )
 
     try:
-        import urllib3
+        import warnings
 
-        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
         base = tab_url.rstrip("/")
         sess = requests.Session()
         sess.verify = False
-        login = sess.post(
-            f"{base}/api/v1/auth/login",
-            data={"password": web_pw},
-            headers={"Origin": base},
-            timeout=10,
-        )
-        if not login.ok:
-            return False
-        sess_info = sess.get(f"{base}/api/v1/session", timeout=10)
-        if not sess_info.ok:
-            return False
-        csrf = sess_info.json().get("csrfToken")
-        if not csrf:
-            return False
-        rpc_hdrs = {"Origin": base, "x-tabularis-csrf": csrf}
-        existing_res = sess.post(
-            f"{base}/api/v1/rpc/get_connections_with_groups",
-            headers=rpc_hdrs,
-            timeout=10,
-        )
-        if not existing_res.ok:
-            return False
-        existing_names = {
-            c.get("name")
-            for c in existing_res.json().get("data", {}).get("connections", [])
-            if isinstance(c, dict)
-        }
-        for payload in specs:
-            if payload["name"] in existing_names:
-                continue
-            saved = sess.post(
-                f"{base}/api/v1/rpc/save_connection",
-                headers=rpc_hdrs,
-                json=payload,
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            login = sess.post(
+                f"{base}/api/v1/auth/login",
+                data={"password": web_pw},
+                headers={"Origin": base},
                 timeout=10,
             )
-            if not saved.ok:
+            if not login.ok:
                 return False
-        cfg_res = sess.post(f"{base}/api/v1/rpc/get_config", headers=rpc_hdrs, json={}, timeout=10)
-        if cfg_res.ok:
-            cfg_data = cfg_res.json().get("data") or {}
-            if not cfg_data.get("theme") or cfg_data.get("followSystemTheme") is not False:
-                sess.post(
-                    f"{base}/api/v1/rpc/save_config",
+            sess_info = sess.get(f"{base}/api/v1/session", timeout=10)
+            if not sess_info.ok:
+                return False
+            csrf = sess_info.json().get("csrfToken")
+            if not csrf:
+                return False
+            rpc_hdrs = {"Origin": base, "x-tabularis-csrf": csrf}
+            existing_res = sess.post(
+                f"{base}/api/v1/rpc/get_connections_with_groups",
+                headers=rpc_hdrs,
+                timeout=10,
+            )
+            if not existing_res.ok:
+                return False
+            existing_names = {
+                c.get("name")
+                for c in existing_res.json().get("data", {}).get("connections", [])
+                if isinstance(c, dict)
+            }
+            for payload in specs:
+                if payload["name"] in existing_names:
+                    continue
+                saved = sess.post(
+                    f"{base}/api/v1/rpc/save_connection",
                     headers=rpc_hdrs,
-                    json={"config": {"theme": "tabularis-light", "followSystemTheme": False}},
+                    json=payload,
                     timeout=10,
                 )
+                if not saved.ok:
+                    return False
+            cfg_res = sess.post(f"{base}/api/v1/rpc/get_config", headers=rpc_hdrs, json={}, timeout=10)
+            if cfg_res.ok:
+                cfg_data = cfg_res.json().get("data") or {}
+                if not cfg_data.get("theme") or cfg_data.get("followSystemTheme") is not False:
+                    sess.post(
+                        f"{base}/api/v1/rpc/save_config",
+                        headers=rpc_hdrs,
+                        json={"config": {"theme": "tabularis-light", "followSystemTheme": False}},
+                        timeout=10,
+                    )
         return True
     except (requests.RequestException, ValueError):
         return False
@@ -580,14 +581,15 @@ def start_stack(mode: str = "full", repo_root: Path = REPO_ROOT) -> None:
         stderr=subprocess.DEVNULL,
         check=False,
     )
-    import urllib3
+    import warnings
 
-    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
     deadline = time.time() + 60
     while time.time() < deadline:
         try:
-            if requests.get("https://127.0.0.1:8978/healthz", verify=False, timeout=3).status_code == 200:
-                break
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                if requests.get("https://127.0.0.1:8978/healthz", verify=False, timeout=3).status_code == 200:
+                    break
         except requests.RequestException:
             pass
         time.sleep(2)

@@ -8,6 +8,10 @@ import json
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from playwright.sync_api import Browser, Page, Playwright
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -101,17 +105,17 @@ def build_e2e_plan(
     }
 
 
-def _launch_playwright_browser(pw: object, browser_name: str) -> object:
+def _launch_playwright_browser(pw: Playwright, browser_name: str) -> Browser:
     """Launch a Playwright browser engine cleanly across macOS, Linux, and Windows."""
     clean = browser_name.strip().lower()
     if clean not in SUPPORTED_BROWSERS:
         raise ValueError(f"Unsupported browser '{browser_name}'. Expected one of {', '.join(SUPPORTED_BROWSERS)}.")
     if clean == "webkit":
-        return pw.webkit.launch(headless=True)  # type: ignore[attr-defined]
+        return pw.webkit.launch(headless=True)
     if clean == "firefox":
-        return pw.firefox.launch(headless=True)  # type: ignore[attr-defined]
+        return pw.firefox.launch(headless=True)
     if clean in {"chrome", "msedge"}:
-        return pw.chromium.launch(headless=True, channel=clean)  # type: ignore[attr-defined]
+        return pw.chromium.launch(headless=True, channel=clean)
 
     from playwright.sync_api import Error as PlaywrightError
 
@@ -119,19 +123,19 @@ def _launch_playwright_browser(pw: object, browser_name: str) -> object:
 
     exec_path = find_chromium_executable()
     try:
-        return pw.chromium.launch(headless=True)  # type: ignore[attr-defined]
+        return pw.chromium.launch(headless=True)
     except (PlaywrightError, OSError):
-        return pw.chromium.launch(headless=True, executable_path=str(exec_path) if exec_path else None)  # type: ignore[attr-defined]
+        return pw.chromium.launch(headless=True, executable_path=str(exec_path) if exec_path else None)
 
 
 def _browser_api_json(
-    page: object,
+    page: Page,
     method: str,
     url: str,
     payload: dict[str, object] | None = None,
 ) -> tuple[int, dict[str, object]]:
     """Invoke a same-origin JSON API call inside the browser context so real browser TLS/cookies apply."""
-    result = page.evaluate(  # type: ignore[attr-defined]
+    result = page.evaluate(
         """async ({ method, url, payload }) => {
             const opts = { method, credentials: "same-origin", headers: {} };
             if (payload !== null && payload !== undefined) {
@@ -148,47 +152,47 @@ def _browser_api_json(
     return int(result["status"]), dict(result.get("data") or {})
 
 
-def _verify_vscodium_notebook(page: object, base_url: str) -> dict[str, object]:
+def _verify_vscodium_notebook(page: Page, base_url: str) -> dict[str, object]:
     """Open and execute the gateway DFW notebook in /ide/ using OS-agnostic Explorer and toolbar clicks."""
     import time
 
-    resp_ide = page.goto(f"{base_url}/ide/?folder=/home/eduoss/workspace", wait_until="domcontentloaded")  # type: ignore[attr-defined]
+    resp_ide = page.goto(f"{base_url}/ide/?folder=/home/eduoss/workspace", wait_until="domcontentloaded")
     status = resp_ide.status if resp_ide else 0
     if status >= 400:
         raise AssertionError(f"Expected HTTP <400 at /ide/, got {status}")
-    page.wait_for_selector(".monaco-workbench", timeout=30000)  # type: ignore[attr-defined]
+    page.wait_for_selector(".monaco-workbench", timeout=30000)
     time.sleep(4)
-    body_txt = str(page.inner_text("body"))  # type: ignore[attr-defined]
+    body_txt = str(page.inner_text("body"))
     if "Restricted Mode" in body_txt:
         raise AssertionError("VSCodium opened in Restricted Mode; expected trusted workspace.")
 
     tree_sel = ".explorer-folders-view .monaco-list-row"
-    notebooks_row = page.locator(tree_sel, has_text="notebooks").first  # type: ignore[attr-defined]
+    notebooks_row = page.locator(tree_sel, has_text="notebooks").first
     if notebooks_row.count() == 0 or not notebooks_row.is_visible():
-        projects_row = page.locator(tree_sel, has_text="projects").first  # type: ignore[attr-defined]
+        projects_row = page.locator(tree_sel, has_text="projects").first
         projects_row.wait_for(state="visible", timeout=15000)
         projects_row.click()
         notebooks_row.wait_for(state="visible", timeout=15000)
 
-    nb_file_row = page.locator(tree_sel, has_text="01_gateway_dfw_xgboost_workbench.ipynb").first  # type: ignore[attr-defined]
+    nb_file_row = page.locator(tree_sel, has_text="01_gateway_dfw_xgboost_workbench.ipynb").first
     if nb_file_row.count() == 0 or not nb_file_row.is_visible():
         notebooks_row.click()
         nb_file_row.wait_for(state="visible", timeout=15000)
     nb_file_row.click()
 
-    page.wait_for_selector(".notebook-editor .code-cell-row", timeout=30000)  # type: ignore[attr-defined]
-    cell_count = int(page.locator(".notebook-editor .monaco-list-row").first.get_attribute("aria-setsize") or 0)  # type: ignore[attr-defined]
+    page.wait_for_selector(".notebook-editor .code-cell-row", timeout=30000)
+    cell_count = int(page.locator(".notebook-editor .monaco-list-row").first.get_attribute("aria-setsize") or 0)
     if cell_count < 3:
         raise AssertionError(f"Expected >=3 notebook cells, got {cell_count}")
 
     # Wait briefly for Jupyter extension to populate the kernel toolbar / picker
     for _ in range(12):
-        wb_now = str(page.inner_text(".monaco-workbench"))  # type: ignore[attr-defined]
+        wb_now = str(page.inner_text(".monaco-workbench"))
         if ("eduoss-venv" in wb_now) or ("Python 3.12" in wb_now):
             break
         time.sleep(1)
 
-    run_all_btn = page.locator(".notebook-toolbar-container [aria-label='Run All']").first  # type: ignore[attr-defined]
+    run_all_btn = page.locator(".notebook-toolbar-container [aria-label='Run All']").first
     run_all_btn.wait_for(state="visible", timeout=15000)
     run_all_btn.click()
 
@@ -196,18 +200,18 @@ def _verify_vscodium_notebook(page: object, base_url: str) -> dict[str, object]:
     kernel_ok = False
     for _ in range(40):
         # Select eduoss-venv if VSCodium opens the kernel picker
-        if page.locator(".quick-input-box input").is_visible():  # type: ignore[attr-defined]
-            venv_row = page.locator(".quick-input-list-row:has-text('eduoss-venv')").first  # type: ignore[attr-defined]
+        if page.locator(".quick-input-box input").is_visible():
+            venv_row = page.locator(".quick-input-list-row:has-text('eduoss-venv')").first
             if venv_row.count() == 0:
-                py_env_row = page.locator(".quick-input-list-row:has-text('Python Environments')").first  # type: ignore[attr-defined]
+                py_env_row = page.locator(".quick-input-list-row:has-text('Python Environments')").first
                 if py_env_row.count() > 0:
                     py_env_row.click()
                     time.sleep(1)
             if venv_row.count() > 0:
                 venv_row.click()
-        wb_txt = str(page.inner_text(".monaco-workbench"))  # type: ignore[attr-defined]
+        wb_txt = str(page.inner_text(".monaco-workbench"))
         kernel_ok = ("eduoss-venv" in wb_txt) or ("Python 3.12" in wb_txt)
-        outputs = page.locator(  # type: ignore[attr-defined]
+        outputs = page.locator(
             ".notebook-editor .output-container, .notebook-editor .cell-output-container, .notebook-editor iframe.webview"
         ).count()
         if kernel_ok and outputs >= 3:
@@ -278,7 +282,7 @@ def verify_portal_playwright(
                     continue
                 role_id = str(item["role_id"])
                 spec = personas_by_id[role_id]
-                ctx = browser.new_context(ignore_https_errors=not strict_tls)  # type: ignore[attr-defined]
+                ctx = browser.new_context(ignore_https_errors=not strict_tls)
                 page = ctx.new_page()
                 page.set_default_timeout(timeout_ms)
                 page_errors: list[str] = []
@@ -335,7 +339,7 @@ def verify_portal_playwright(
 
                 # Use a dedicated test-harness tab in the same browser context for negative API assertions
                 # so intentional HTTP 400 rejections do not pollute `page`'s strict asset monitor.
-                api_page = ctx.new_page()  # type: ignore[attr-defined]
+                api_page = ctx.new_page()
                 api_page.set_default_timeout(timeout_ms)
                 try:
                     api_page.goto(f"{plan['base_url']}/", wait_until="domcontentloaded")
@@ -407,7 +411,7 @@ def verify_portal_playwright(
                 )
                 ctx.close()
         finally:
-            browser.close()  # type: ignore[attr-defined]
+            browser.close()
 
     return {
         "base_url": plan["base_url"],
