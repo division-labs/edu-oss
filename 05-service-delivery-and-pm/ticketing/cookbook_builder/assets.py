@@ -1591,6 +1591,33 @@ def render_editor_js(
     return cells;
   }
 
+  function sanitizeHref(rawUrl) {
+    var trimmed = String(rawUrl || "").trim();
+    if (!trimmed) return "#";
+    var lower = trimmed.toLowerCase();
+    if (
+      lower.startsWith("http://") ||
+      lower.startsWith("https://") ||
+      lower.startsWith("mailto:") ||
+      trimmed.startsWith("/") ||
+      trimmed.startsWith("./") ||
+      trimmed.startsWith("../") ||
+      trimmed.startsWith("#")
+    ) {
+      return trimmed;
+    }
+    // Allow plain relative page paths (no scheme colon before slash/query/fragment).
+    var colonIdx = trimmed.indexOf(":");
+    var slashIdx = trimmed.indexOf("/");
+    var hashIdx = trimmed.indexOf("#");
+    var qIdx = trimmed.indexOf("?");
+    var firstDelim = [slashIdx, hashIdx, qIdx].filter(function (n) { return n !== -1; }).reduce(function (a, b) { return Math.min(a, b); }, Infinity);
+    if (colonIdx === -1 || colonIdx > firstDelim) {
+      return trimmed;
+    }
+    return "#";
+  }
+
   function inlineMd(s) {
     var codeTokens = [];
     var masked = String(s || "").replace(/`([^`]+)`/g, function (_m, inner) {
@@ -1601,7 +1628,9 @@ def render_editor_js(
     var out = escHtml(masked);
     out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
     out = out.replace(/\*([^*]+)\*/g, "<em>$1</em>");
-    out = out.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>');
+    out = out.replace(/\[([^\]]+)\]\(([^)]+)\)/g, function (_m, label, url) {
+      return '<a href="' + escHtml(sanitizeHref(url)) + '">' + label + "</a>";
+    });
     out = out.replace(/\u0000EDU_CODE_(\d+)\u0000/g, function (_m, idx) {
       return codeTokens[Number(idx)] || "";
     });

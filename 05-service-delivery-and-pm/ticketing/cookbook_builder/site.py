@@ -98,18 +98,55 @@ def build_cookbook_site(
     if stage_dir.exists():
         shutil.rmtree(stage_dir)
     subprocess.run([str(zensical_bin), "build"], cwd=cookbook_dir, check=True)
-    site_dir.mkdir(parents=True, exist_ok=True)
-    for child in list(site_dir.iterdir()):
-        if child.is_dir():
-            shutil.rmtree(child)
-        else:
-            child.unlink()
-    for item in stage_dir.iterdir():
-        dst = site_dir / item.name
-        if item.is_dir():
-            shutil.copytree(item, dst)
-        else:
-            shutil.copy2(item, dst)
+    if not (stage_dir / "index.html").is_file():
+        raise RuntimeError(f"Cookbook build succeeded without producing {stage_dir / 'index.html'}")
+    site_dir.parent.mkdir(parents=True, exist_ok=True)
+    # Atomic swap via sibling backup so a copy/move failure never leaves nginx without a live site.
+    # Note: site_dir may itself be a Docker volume mount point, so swap contents safely if rename fails.
+    backup_dir = site_dir.with_name(f".{site_dir.name}.prev")
+    if backup_dir.exists():
+        shutil.rmtree(backup_dir)
+    if site_dir.exists():
+        try:
+            os.replace(site_dir, backup_dir)
+            os.replace(stage_dir, site_dir)
+        except OSError:
+            if not site_dir.exists() and backup_dir.exists():
+                os.replace(backup_dir, site_dir)
+            if backup_dir.exists():
+                shutil.rmtree(backup_dir, ignore_errors=True)
+            backup_dir.mkdir(parents=True, exist_ok=True)
+            for child in list(site_dir.iterdir()):
+                dst_b = backup_dir / child.name
+                shutil.move(str(child), str(dst_b))
+            try:
+                for item in stage_dir.iterdir():
+                    dst = site_dir / item.name
+                    if item.is_dir():
+                        shutil.copytree(item, dst)
+                    else:
+                        shutil.copy2(item, dst)
+            except Exception:
+                for child in list(site_dir.iterdir()):
+                    if child.is_dir():
+                        shutil.rmtree(child, ignore_errors=True)
+                    else:
+                        child.unlink(missing_ok=True)
+                for b_item in backup_dir.iterdir():
+                    shutil.move(str(b_item), str(site_dir / b_item.name))
+                raise
+    else:
+        try:
+            os.replace(stage_dir, site_dir)
+        except OSError:
+            site_dir.mkdir(parents=True, exist_ok=True)
+            for item in stage_dir.iterdir():
+                dst = site_dir / item.name
+                if item.is_dir():
+                    shutil.copytree(item, dst)
+                else:
+                    shutil.copy2(item, dst)
+    shutil.rmtree(backup_dir, ignore_errors=True)
     shutil.rmtree(stage_dir, ignore_errors=True)
     final_hash = compute_cookbook_build_hash(cookbook_source_dir, repo_root, urls)
     stamp_path.write_text(final_hash + "\n", encoding="utf-8")

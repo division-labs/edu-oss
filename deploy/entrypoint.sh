@@ -29,7 +29,7 @@ case "$ROLE" in
     ;;
   eduai)
     export IR_AI_HOST="${IR_AI_HOST:-0.0.0.0}"
-    python /app/05-service-delivery-and-pm/ticketing/build_cookbook.py >/dev/null 2>&1 || true
+    python /app/05-service-delivery-and-pm/ticketing/build_cookbook.py
     exec python /app/04-bi-and-analytics/ai_assistant/web_app.py
     ;;
   *)
