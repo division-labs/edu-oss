@@ -319,33 +319,55 @@ def run_hot_pitr_snapshot(
             "passed": True,
         }
 
-    runner = cmd_runner or _default_cmd_runner
     dest.mkdir(parents=True, exist_ok=True)
+    eduoss_env = os.getenv("EDUOSS_ENV", "dev").strip().lower()
     pg_user = os.getenv("SIS_POSTGRES_USER", "sis_admin")
-    pg_pw = get_secret("SIS_POSTGRES_PASSWORD", "change_me_local_oltp")
+    pg_pw = get_secret("SIS_POSTGRES_PASSWORD", "" if eduoss_env == "production" else "change_me_local_oltp")
+    if eduoss_env == "production" and not pg_pw:
+        raise RuntimeError("EDUOSS_ENV=production requires SIS_POSTGRES_PASSWORD or SIS_POSTGRES_PASSWORD_FILE.")
     pg_db = os.getenv("SIS_POSTGRES_DB", "sis_oltp")
-    pg_res = runner(["docker", "exec", "-e", f"PGPASSWORD={pg_pw}", f"{project_name}-sis-postgres-1", "psql", "-U", pg_user, "-d", pg_db, "-tAc", "SELECT pg_current_wal_lsn();"])
+    pg_cmd = ["docker", "exec", "-e", "PGPASSWORD", f"{project_name}-sis-postgres-1", "psql", "-U", pg_user, "-d", pg_db, "-tAc", "SELECT pg_current_wal_lsn();"]
+    pg_res = (
+        cmd_runner(pg_cmd)
+        if cmd_runner is not None
+        else subprocess.run(pg_cmd, env={**os.environ, "PGPASSWORD": pg_pw}, capture_output=True, text=True, timeout=60, check=False)
+    )
     pg_lsn = pg_res.stdout.strip() if pg_res.returncode == 0 else "unavailable"
+    pg_ok = pg_res.returncode == 0 and bool(pg_lsn) and pg_lsn != "unavailable"
 
-    maria_pw = get_secret("FRAPPE_DB_ROOT_PASSWORD", "admin")
-    maria_res = runner(["docker", "exec", f"{project_name}-frappe-mariadb-1", "mariadb-dump", "-u", "root", f"-p{maria_pw}", "--single-transaction", "--all-databases"])
-    if maria_res.returncode == 0 and maria_res.stdout:
-        (dest / "frappe_mariadb.sql").write_text(maria_res.stdout, encoding="utf-8")
+    maria_pw = get_secret("FRAPPE_DB_ROOT_PASSWORD", "" if eduoss_env == "production" else "admin")
+    if eduoss_env == "production" and not maria_pw:
+        raise RuntimeError("EDUOSS_ENV=production requires FRAPPE_DB_ROOT_PASSWORD or FRAPPE_DB_ROOT_PASSWORD_FILE.")
+    maria_cmd = ["docker", "exec", "-e", "MYSQL_PWD", f"{project_name}-frappe-mariadb-1", "mariadb-dump", "-u", "root", "--single-transaction", "--all-databases"]
+    maria_res = (
+        cmd_runner(maria_cmd)
+        if cmd_runner is not None
+        else subprocess.run(maria_cmd, env={**os.environ, "MYSQL_PWD": maria_pw}, capture_output=True, text=True, timeout=60, check=False)
+    )
+    maria_ok = maria_res.returncode == 0 and bool(maria_res.stdout)
+    dump_path = dest / "frappe_mariadb.sql"
+    if maria_ok:
+        dump_path.write_text(maria_res.stdout, encoding="utf-8")
+    elif dump_path.exists():
+        dump_path.unlink()
 
     copied_dbs: list[str] = []
     for db in sorted((repo_root / "data").glob("*.duckdb")):
         shutil.copy2(db, dest / db.name)
         copied_dbs.append(db.name)
 
+    passed = pg_ok and maria_ok
     manifest = {
         "timestamp_utc": datetime.now(UTC).isoformat(),
         "pg_wal_lsn": pg_lsn,
-        "mariadb_dumped": maria_res.returncode == 0,
+        "pg_wal_ok": pg_ok,
+        "mariadb_dumped": maria_ok,
         "duckdb_files": copied_dbs,
         "disk_headroom": headroom,
+        "passed": passed,
     }
     (dest / "pitr_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    return {"dry_run": False, "pitr_dir": str(dest), **manifest, "passed": True}
+    return {"dry_run": False, "pitr_dir": str(dest), **manifest}
 
 
 def capture_upgrade_checkpoint(
