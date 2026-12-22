@@ -234,6 +234,46 @@ def wait_for_exited_zero(container: str, timeout_s: int = 420) -> None:
     raise RuntimeError(f"Timed out waiting for init container {container}.{container_logs_tail(container)}")
 
 
+def resolve_local_ca_verify(
+    repo_root: Path,
+    env_map: dict[str, str] | None = None,
+) -> bool | str:
+    """Return configured local CA bundle path for HTTPS probes, or True for system trust."""
+    src = env_map if env_map is not None else os.environ
+    explicit = str(src.get("EDUOSS_CA_CERT", "")).strip()
+    if explicit and Path(explicit).is_file():
+        return explicit
+    demo_dir = str(src.get("EDUOSS_DEMO_TLS_DIR", "")).strip()
+    candidates = [
+        *( [Path(demo_dir) / "root.crt"] if demo_dir else [] ),
+        repo_root / "deploy" / "tls" / "certs" / "ca.crt",
+        Path.home() / ".eduoss" / "demo-tls" / "root.crt",
+    ]
+    for cand in candidates:
+        if cand.is_file():
+            return str(cand)
+    return True
+
+
+def compose_cmd(
+    repo_root: Path,
+    compose_file: str = "deploy/docker-compose.prod.yml",
+    *,
+    profiles: tuple[str, ...] = (),
+    project: str | None = None,
+    extra_compose_files: tuple[str, ...] = (),
+) -> list[str]:
+    """Build a canonical `docker compose` CLI invocation across lifecycle scripts."""
+    cmd = ["docker", "compose", "-f", str(repo_root / compose_file)]
+    for extra_file in extra_compose_files:
+        cmd.extend(["-f", str(repo_root / extra_file)])
+    if project:
+        cmd.extend(["-p", project])
+    for profile in profiles:
+        cmd.extend(["--profile", profile])
+    return cmd
+
+
 def docker_exec(
     container: str,
     cmd: list[str],

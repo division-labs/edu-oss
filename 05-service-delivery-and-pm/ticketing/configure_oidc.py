@@ -6,18 +6,22 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 import requests
 from dotenv import load_dotenv
+
+_THIS_DIR = str(Path(__file__).resolve().parent)
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+
+from frappe_client import SharedFrappeClient, resolve_frappe_secret
 
 load_dotenv()
 
 
 def _resolve_secret(key: str, default: str = "") -> str:
-    fp = os.getenv(f"{key}_FILE", "").strip()
-    if fp and Path(fp).is_file():
-        return Path(fp).read_text(encoding="utf-8").strip()
-    return os.getenv(key, default).strip()
+    return resolve_frappe_secret(key, default)
 
 DEFAULT_FRAPPE_GROUP_ROLE_MAP: dict[str, list[str]] = {
     "eduoss-admin": ["System Manager", "Agent Manager", "Agent"],
@@ -119,7 +123,7 @@ def apply_frappe_oidc() -> None:
     client_secret = _resolve_secret("OIDC_CLIENT_SECRET", "")
     group_claim = os.getenv("OIDC_GROUP_CLAIM", "groups").strip() or "groups"
     internal_dex = "http://dex:5556/dex" if env_mode == "demo" and issuer_url.rstrip("/").endswith("/dex") else None
-    payload = build_frappe_oidc_payload(
+    payload: dict[str, Any] = build_frappe_oidc_payload(
         issuer_url,
         client_id,
         client_secret,
@@ -128,22 +132,13 @@ def apply_frappe_oidc() -> None:
         group_claim=group_claim,
     )
 
-    sess = requests.Session()
-    sess.post(
-        f"{frappe_url}/api/method/login",
-        data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": _resolve_secret("FRAPPE_PASSWORD", "admin")},
-        timeout=20,
-    ).raise_for_status()
-    existing = sess.get(f"{frappe_url}/api/resource/Social Login Key/eduoss_oidc", timeout=15)
-    if existing.status_code == 200:
-        sess.put(f"{frappe_url}/api/resource/Social Login Key/eduoss_oidc", json=payload, timeout=15).raise_for_status()
-    else:
-        sess.post(f"{frappe_url}/api/resource/Social Login Key", json=payload, timeout=15).raise_for_status()
+    client = SharedFrappeClient(frappe_url)
+    client.upsert_resource("Social Login Key", "eduoss_oidc", payload)
     if env_mode == "demo":
-        chk = sess.get(f"{frappe_url}/api/resource/User/admin@eduoss.local", timeout=15)
+        chk = client.get_resource("User", "admin@eduoss.local")
         if chk.status_code != 200:
-            sess.post(
-                f"{frappe_url}/api/resource/User",
+            client.session.post(
+                f"{client.base_url}/api/resource/User",
                 json={
                     "email": "admin@eduoss.local",
                     "first_name": "Platform",

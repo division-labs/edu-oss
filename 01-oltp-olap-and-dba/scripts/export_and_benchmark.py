@@ -47,7 +47,10 @@ def export_parquet_to_minio() -> dict[str, float]:
                     ROUND(pg_database_size('sis_oltp') / 1048576.0, 2);
                 """
             )
-            pg_regs_mb, pg_term_mb, pg_db_mb = [float(x or 0.0) for x in cur.fetchone()]
+            if r_row := cur.fetchone():
+                pg_regs_mb, pg_term_mb, pg_db_mb = [float(x or 0.0) for x in r_row]
+            else:
+                pg_regs_mb, pg_term_mb, pg_db_mb = 0.0, 0.0, 0.0
 
             for view_name, prefix in [
                 ("sis_student_term_record_vw", "sis_student_term_record"),
@@ -60,7 +63,7 @@ def export_parquet_to_minio() -> dict[str, float]:
                         f"SELECT * FROM {view_name} WHERE term_code = %s ORDER BY term_code, college_code;",
                         (tcode,),
                     )
-                    cols = [d[0] for d in cur.description]
+                    cols = [d[0] for d in (cur.description or ())]
                     rows = cur.fetchall()
                     if not rows:
                         continue

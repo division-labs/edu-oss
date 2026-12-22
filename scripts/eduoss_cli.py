@@ -15,7 +15,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.console_ui import StepProgress
-from scripts.runtime_env import detect_nvidia_gpu_and_runtime, venv_bin_dir, venv_executable
+from scripts.runtime_env import detect_nvidia_gpu_and_runtime, resolve_local_ca_verify, venv_bin_dir, venv_executable
 from scripts.runtime_env import load_env_defaults as _load_env_file
 from scripts.runtime_secrets import get_secret
 
@@ -116,17 +116,7 @@ def cmd_reconcile(repo_root: Path = REPO_ROOT) -> int:
 
 
 def _resolve_local_ca_verify(repo_root: Path = REPO_ROOT) -> bool | str:
-    """Return configured local CA bundle path for HTTPS smoke checks, or True for system trust."""
-    explicit = os.getenv("EDUOSS_CA_CERT", "").strip()
-    if explicit and Path(explicit).is_file():
-        return explicit
-    for cand in (
-        repo_root / "deploy" / "tls" / "certs" / "ca.crt",
-        Path.home() / ".eduoss" / "demo-tls" / "root.crt",
-    ):
-        if cand.is_file():
-            return str(cand)
-    return True
+    return resolve_local_ca_verify(repo_root)
 
 
 def cmd_smoke_test() -> int:

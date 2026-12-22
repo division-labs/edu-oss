@@ -5,13 +5,13 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING, NotRequired, TypedDict
 
 if TYPE_CHECKING:
     from minio import Minio
 
 
-class PgConnectKwargs(TypedDict, total=False):
+class PgConnectKwargs(TypedDict):
     """Typed psycopg2 connection arguments returned by `get_pg_connect_kwargs`."""
 
     host: str
@@ -20,7 +20,7 @@ class PgConnectKwargs(TypedDict, total=False):
     user: str
     password: str
     sslmode: str
-    sslrootcert: str
+    sslrootcert: NotRequired[str]
 
 MINIO_SERVICE_ACCOUNT_ENV_MAP: dict[str, tuple[str, str]] = {
     "bronze-writer": ("MINIO_BRONZE_WRITER_ACCESS_KEY", "MINIO_BRONZE_WRITER_SECRET_KEY"),

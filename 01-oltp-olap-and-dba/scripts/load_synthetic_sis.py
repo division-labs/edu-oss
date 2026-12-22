@@ -1367,7 +1367,7 @@ def main() -> None:
             chosen_secs = rng.sample(sec_keys[tcode], k=min(n_courses, len(sec_keys[tcode])))
             is_covid_period = tcode in ("20203", "20211", "20213")
             has_online_course = any(m == "ONLN" for _, _, _, m, _ in chosen_secs)
-            for r_i, (crn, cr_hrs, base_dfw, sec_method, sec_is_adj) in enumerate(chosen_secs):
+            for r_i, (crn, cr_hrs, base_dfw, _sec_method, sec_is_adj) in enumerate(chosen_secs):
                 reg_st = "WD" if (r_i == 0 and rng.random() < 0.05) else ("DD" if (r_i == 3 and rng.random() < 0.04) else "RE")
                 cohort_dfw_shift = 0.05 if (is_covid_hs and t_i == entry_idx) else 0.0
                 period_dfw_shift = -0.04 if is_covid_period else 0.0
@@ -1573,7 +1573,7 @@ def main() -> None:
 
     # Historical pre-2018 alumni baseline (shows higher historical donor participation vs recent cohorts)
     n_hist_alumni = 2_000 if is_full else 120
-    for h_i in range(n_hist_alumni):
+    for _h_i in range(n_hist_alumni):
         c_id = constit_id_seq
         constit_id_seq += 1
         grad_yr = rng.randint(1985, 2017)

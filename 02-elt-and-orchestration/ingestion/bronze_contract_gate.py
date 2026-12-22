@@ -15,6 +15,7 @@ from pathlib import Path
 import duckdb
 import sqlglot
 import yaml
+from sqlglot import errors as sqlglot_errors
 from sqlglot import exp
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -182,7 +183,7 @@ def _extract_source_columns_from_sql(sql_text: str) -> dict[tuple[str, str], set
     refs: dict[tuple[str, str], set[str]] = {v: set() for v in alias_to_source.values()}
     try:
         parsed = sqlglot.parse_one(sanitized, read="duckdb")
-    except sqlglot.errors.ParseError:
+    except sqlglot_errors.ParseError:
         return refs
 
     for select_node in parsed.find_all(exp.Select):

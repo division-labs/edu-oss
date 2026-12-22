@@ -178,7 +178,7 @@ def run_external_bronze(seed: int = 42, duckdb_path: Path | None = None) -> None
 
     # 3. National Student Clearinghouse (NSC) StudentTracker 3.0 standard layout
     nsc_rows = []
-    for idx, (pid, uid, term, *_) in enumerate(applicants[:800], start=1):
+    for _idx, (pid, uid, term, *_) in enumerate(applicants[:800], start=1):
         graduated = rng.random() < 0.22
         begin_dt = datetime(int(term[:4]) + 1, 8, 25, tzinfo=UTC).date()
         end_dt = begin_dt + timedelta(days=110)

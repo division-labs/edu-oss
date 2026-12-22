@@ -52,6 +52,7 @@ _POLICIES: dict[CryptoProfile, CryptoPolicy] = {
 def resolve_crypto_policy(profile: str = "classical_modern") -> CryptoPolicy:
     """Resolve a `CryptoProfile` into centralized TLS, backup, OIDC, and hash defaults."""
     key = profile.strip().lower()
-    if key not in _POLICIES:
-        raise ValueError(f"Unsupported crypto_profile {profile!r}; expected one of {tuple(_POLICIES)}.")
-    return _POLICIES[key]  # type: ignore[index]
+    for candidate, policy in _POLICIES.items():
+        if candidate == key:
+            return policy
+    raise ValueError(f"Unsupported crypto_profile {profile!r}; expected one of {tuple(_POLICIES)}.")

@@ -51,6 +51,9 @@ def compute_cookbook_build_hash(
     builder_dir = repo_root / "05-service-delivery-and-pm" / "ticketing" / "cookbook_builder"
     if builder_dir.is_dir():
         extra_inputs.extend(sorted(builder_dir.glob("*.py")))
+        tmpl_dir = builder_dir / "templates"
+        if tmpl_dir.is_dir():
+            extra_inputs.extend(sorted(p for p in tmpl_dir.iterdir() if p.is_file()))
 
     for fp in extra_inputs:
         if fp.is_file():

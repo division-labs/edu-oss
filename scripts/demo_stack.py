@@ -11,19 +11,17 @@ import shutil
 import subprocess
 import sys
 import time
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
 
 import requests
-import urllib3
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
-
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -38,8 +36,10 @@ from scripts.provision_schema import (
 )
 from scripts.runtime_env import (
     ALL_PROD_PROFILES,
+    compose_cmd,
     detect_nvidia_gpu_and_runtime,
     parse_env_file,
+    resolve_local_ca_verify,
     resolve_ollama_topology,
 )
 from scripts.runtime_env import (
@@ -204,13 +204,13 @@ def _compose_cmd(
     project: str = DEMO_PROJECT,
     extra_compose_files: tuple[str, ...] = (),
 ) -> list[str]:
-    cmd = ["docker", "compose", "-f", str(repo_root / PROD_COMPOSE_FILE)]
-    for extra_file in extra_compose_files:
-        cmd.extend(["-f", str(repo_root / extra_file)])
-    cmd.extend(["-p", project])
-    for p in profiles:
-        cmd.extend(["--profile", p])
-    return cmd
+    return compose_cmd(
+        repo_root,
+        PROD_COMPOSE_FILE,
+        profiles=profiles,
+        project=project,
+        extra_compose_files=extra_compose_files,
+    )
 
 
 def _container_name(service: str, project: str = DEMO_PROJECT) -> str:
@@ -1209,11 +1209,16 @@ def demo_up(
             _bootstrap_consoles(repo_root, env, fresh_seed=fresh_seed, ui=ui)
             ui.update("Verifying Caddy HTTPS & Dex OIDC discovery")
             base_url = env["EDUOSS_BASE_URL"]
+            ca_verify = resolve_local_ca_verify(repo_root, env)
+            probe_verify: bool | str = ca_verify if isinstance(ca_verify, str) else False
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline:
                 try:
-                    hz = requests.get("https://127.0.0.1/caddy-healthz", verify=False, timeout=5)
-                    disc = requests.get("https://127.0.0.1/dex/.well-known/openid-configuration", verify=False, timeout=5)
+                    with warnings.catch_warnings():
+                        if probe_verify is False:
+                            warnings.simplefilter("ignore")
+                        hz = requests.get("https://127.0.0.1/caddy-healthz", verify=probe_verify, timeout=5)
+                        disc = requests.get("https://127.0.0.1/dex/.well-known/openid-configuration", verify=probe_verify, timeout=5)
                     if hz.status_code == 200 and disc.status_code == 200:
                         break
                 except requests.RequestException:

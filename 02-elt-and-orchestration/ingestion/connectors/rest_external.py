@@ -17,13 +17,13 @@ import re
 import sys
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import parse_qsl, quote_plus, urlsplit
 
 import dlt
 from dlt.sources.filesystem import filesystem, read_csv
 from dlt.sources.rest_api import rest_api_source
-from dlt.sources.rest_api.typing import RESTAPIConfig
+from dlt.sources.rest_api.typing import ClientConfig, Endpoint, RESTAPIConfig
 
 from ingestion.connectors.router import (
     ConnectorConfig,
@@ -126,7 +126,7 @@ def build_canvas_rest_config(
             {
                 "name": "canvas_enrollments",
                 "primary_key": "id",
-                "endpoint": enr_endpoint,  # type: ignore[typeddict-item]
+                "endpoint": cast("Endpoint", enr_endpoint),
             },
             {
                 "name": "canvas_submissions",
@@ -140,7 +140,7 @@ def build_canvas_rest_config(
                     "graded_at": {"data_type": "text"},
                     "grader_id": {"data_type": "bigint"},
                 },
-                "endpoint": sub_endpoint,  # type: ignore[typeddict-item]
+                "endpoint": cast("Endpoint", sub_endpoint),
             },
         ],
     }
@@ -241,7 +241,7 @@ def build_slate_rest_config(
             endpoint_cfg["params"] = endpoint_params
 
     return {
-        "client": client_cfg,  # type: ignore[typeddict-item]
+        "client": cast("ClientConfig", client_cfg),
         "resources": [
             {
                 "name": "crm_prospects_apps",
@@ -257,7 +257,7 @@ def build_slate_rest_config(
                     "sat_composite": {"data_type": "bigint"},
                     "act_composite": {"data_type": "bigint"},
                 },
-                "endpoint": endpoint_cfg,  # type: ignore[typeddict-item]
+                "endpoint": cast("Endpoint", endpoint_cfg),
             }
         ],
     }
@@ -343,7 +343,7 @@ def build_workday_raas_config(
             }
         )
     return {
-        "client": client_cfg,  # type: ignore[typeddict-item]
+        "client": cast("ClientConfig", client_cfg),
         "resources": resources,
     }
 

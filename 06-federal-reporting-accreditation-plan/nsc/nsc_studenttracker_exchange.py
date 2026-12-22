@@ -73,7 +73,8 @@ def generate_nsc_request_file(
         name="institution_name",
         max_len=60,
     )
-    row_limit = limit if limit is not None else (int(os.getenv("NSC_LIMIT")) if os.getenv("NSC_LIMIT") else None)
+    raw_nsc_limit = os.getenv("NSC_LIMIT")
+    row_limit = limit if limit is not None else (int(raw_nsc_limit) if raw_nsc_limit else None)
 
     limit_clause = f"LIMIT {int(row_limit)}" if row_limit is not None else ""
     con = duckdb.connect(str(duckdb_path), read_only=True)
