@@ -26,50 +26,48 @@ This playbook establishes three foundational shifts so lean campus data and IR t
 
 ---
 
-## Quickstart & Deployment Pathways
+## Quickstart
 
-`edu-oss` uses one unified Docker Compose stack ([`deploy/docker-compose.prod.yml`](./deploy/docker-compose.prod.yml)) across three lifecycle stages: `demo` (full synthetic university + embedded Dex OIDC), `sandbox` (real campus ERP shadow run), and `production` (campus IdP OIDC + encrypted backups):
-
-### 1. Turnkey Demo (`EDUOSS_ENV=demo`, Full Synthetic Data)
-
-Navigate to the folder where you want the repository placed (or create one first), clone `edu-oss`, and launch the Turnkey Portal (`https://localhost/`):
+Launch the full synthetic university and Turnkey Portal (`https://localhost/`) in four commands:
 
 ```bash
-mkdir -p ~/projects && cd ~/projects   # Or any folder where you want the clone placed
-git clone https://github.com/division-labs/edu-oss.git && cd edu-oss
-make bootstrap                         # First-time only: creates .env & Python 3.12 .venv
-make demo-up                           # Boots unified stack, seeds full synthetic data, and opens https://localhost/
-
-# Spin everything down or refresh images when finished
-make stop                              # Pause all stacks & host processes (preserves state for fast resume)
-make down                              # Remove all containers & networks across stacks (keeps database/MinIO volumes)
-make demo-pull                         # Force-pull latest GHCR & upstream images (ignores local tag cache)
-make demo-reset                        # Remove demo volumes so the next `make demo-up` re-seeds fresh
+git clone https://github.com/division-labs/edu-oss.git
+cd edu-oss
+make bootstrap
+make demo-up
 ```
 
-*(Pull-first by default: `make demo-up` pulls missing multi-arch GHCR images automatically and falls back to local build only if unavailable; pass `PULL=1` to force-pull updated `:0.4.0` digests, `BUILD=1` to rebuild locally from source, and `V=1` / `VERBOSE=1` for raw streaming logs instead of the animated installer counter. Low-RAM / contributor pipeline check: run `make quickstart` for the ~60s Postgres + MinIO + `dlt` + `dbt` + `pytest` core loop without BI/ITSM containers. Direct localhost dev-port mode `make quickstart-full` and manual phase-by-phase setup remain documented in [`docs/QUICKSTART.md`](./docs/QUICKSTART.md).)*
+`make demo-up` pulls pre-built multi-arch GHCR images automatically, seeds synthetic campus data, and opens `https://localhost/` with clickable Demo personas. On Windows PowerShell without `make`, run `python scripts/eduoss_cli.py bootstrap` followed by `.venv\Scripts\python.exe scripts/demo_stack.py up`.
 
-### 2. Campus Dev / Migration Sandbox (`EDUOSS_ENV=sandbox`)
+**Day-to-day demo controls:** `make stop` (pause, keep data) · `make down` (remove containers, keep data) · `make demo-pull` (pull latest images) · `make demo-reset` (wipe demo volumes for a fresh seed).
 
-When ready to connect real campus ERP/API/SFTP sources (`Banner`, `Ethos`/`Colleague`, `PeopleSoft`, `Jenzabar`, `Canvas`, `Slate`, `NSC`) without losing governance/ITSM workflows:
+<details>
+<summary><strong>Promote to Campus Sandbox / Production &amp; Advanced Flags</strong></summary>
+
+`edu-oss` uses one unified Docker Compose stack ([`deploy/docker-compose.prod.yml`](./deploy/docker-compose.prod.yml)) across `demo`, `sandbox`, and `production`:
+
+**Campus Dev / Migration Sandbox (`EDUOSS_ENV=sandbox`)** — connect real campus ERP/API/SFTP sources (`Banner`, `Ethos`/`Colleague`, `PeopleSoft`, `Jenzabar`, `Canvas`, `Slate`, `NSC`):
 
 ```bash
-make purge-synthetic    # Clean-wipe synthetic student/DuckDB/MinIO records & stamp .campus_initialized
-make init-campus        # Progressive Tier 1-3 campus onboarding & seed crosswalk wizard
-make bronze-contract-check && make dbt-build
-make reconcile          # Run 2-4 week dbt-audit-helper parallel-run reconciliation vs. legacy ODS
+make purge-synthetic
+make init-campus
+make bronze-contract-check
+make dbt-build
+make reconcile
 ```
 
-### 3. Campus Production & Remote VM (`EDUOSS_ENV=production` / `cloud-init.yaml`)
-
-Promote to live institutional production behind your campus IdP (Entra ID, Okta, Shibboleth), or provision an 8 vCPU / 32 GB Ubuntu 24.04 demo/pilot VM automatically with [`deploy/cloud-init.yaml`](./deploy/cloud-init.yaml) ([`docs/REMOTE-DEMO-VM.md`](./docs/REMOTE-DEMO-VM.md)):
+**Campus Production & Remote VM (`EDUOSS_ENV=production` / [`deploy/cloud-init.yaml`](./deploy/cloud-init.yaml))** — run behind your campus IdP (Entra ID, Okta, Shibboleth) or provision an Ubuntu 24.04 pilot VM ([`docs/REMOTE-DEMO-VM.md`](./docs/REMOTE-DEMO-VM.md)):
 
 ```bash
-make validate-env       # Rejects placeholder secrets and --profile demo-auth in production
-make prod-up            # Start unified deploy/docker-compose.prod.yml behind campus OIDC
-make doctor             # Read-only preflight: Docker, .env/OIDC, L1/L2 BI isolation, Bronze contract, RLS & backups
-make restore-drill      # Non-destructive restore verification from MinIO lakehouse-backups
+make validate-env
+make prod-up
+make doctor
+make restore-drill
 ```
+
+**Optional flags & lightweight mode:** Pass `PULL=1` to force-pull updated digests, `BUILD=1` to rebuild locally from source, or `V=1` for raw streaming logs. For a ~60s core-only pipeline loop (Postgres + MinIO + `dlt` + `dbt` + `pytest`, no BI/ITSM containers), run `make quickstart`. See [`docs/QUICKSTART.md`](./docs/QUICKSTART.md) and [`docs/MIGRATION-V0.2.md`](./docs/MIGRATION-V0.2.md) for direct-port mode and full cutover steps.
+
+</details>
 
 ### Unified Portal Routes (`https://localhost/`) & Demo Personas
 
@@ -211,27 +209,20 @@ Every campus room looks at a data platform through a different lens. Whether you
 
 ## Local Prerequisites & Manual Setup
 
-For full macOS, Linux, and Windows WSL 2 instructions, troubleshooting, and `make` targets, see [`docs/QUICKSTART.md`](./docs/QUICKSTART.md). For the **Complete End-to-End Operator Walkthrough** across every tool, SQL view, dashboard, AI guardrail, ITSM board, and statutory export, see [`docs/WALKTHROUGH.md`](./docs/WALKTHROUGH.md), or explore any individual phase `README.md` (`01`–`07`) in the roadmap above.
+For full macOS, Linux, and Windows instructions, troubleshooting, and `make` targets, see [`docs/QUICKSTART.md`](./docs/QUICKSTART.md). For the **Complete End-to-End Operator Walkthrough** across every tool, SQL view, dashboard, AI guardrail, ITSM board, and statutory export, see [`docs/WALKTHROUGH.md`](./docs/WALKTHROUGH.md), or explore any individual phase `README.md` (`01`–`07`) in the roadmap above.
 
-- **Option A — One-Command Turnkey Demo:** Run `make bootstrap && make demo-up` (opens `https://localhost/` with embedded Dex OIDC + all consoles + Tabularis), and `make stop` or `make down` when finished. For a lightweight ~60s core-only pipeline run, use `make quickstart`.
-- **Option B — Manual / Custom Setup:**
-  1. **Container Runtime (macOS / Linux / Native Windows & WSL 2):** Install OSS **Colima + Docker CLI + Docker Compose** (macOS/Linux), or **Docker Desktop / Podman / Rancher Desktop** on Windows (use either Native PowerShell + `uv` + `python scripts/demo_stack.py up` or Ubuntu WSL 2 + `make`):
-     ```bash
-     # macOS (Homebrew)
-     brew install colima docker docker-compose
-     colima start --cpu 4 --memory 12   # 12 GiB supports OpenMetadata, Superset & MLflow cleanly
-     ```
-     ```powershell
-     # Windows Native PowerShell (with Docker Desktop & uv installed)
-     python scripts/eduoss_cli.py bootstrap
-     .venv\Scripts\python.exe scripts/demo_stack.py up
-
-     # Or Windows WSL 2 (PowerShell, once — then open Ubuntu WSL 2)
-     wsl --install -d Ubuntu
-     ```
-  2. **Python 3.12 Tooling & `.env`:** Install [`uv`](https://docs.astral.sh/uv/), then run `make bootstrap` to copy [`.env.example`](./.env.example) → `.env` and install `[phase1,phase2,phase5,phase6,dev]` dependencies.
-  3. **Local AI (Configured by Default; Optional for Core Pipeline):** EduAI (`/eduai/`) is enabled by default in `make demo-up` and preconfigured for local Ollama (`OLLAMA_MODEL` in `.env`, defaulting to `gemma4:26b`, a 26B-A4B MoE model resolving to 16 GB MLX `nvfp4` on Apple Silicon and `Q4_K_M` on Linux/Windows so it fits cleanly on 32 GB machines alongside Docker/Colima; remote CPU VMs default to `hf.co/unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q2_K_XL`). Install Ollama and run `ollama pull gemma4:26b` (or any other local Ollama model tag) to enable live Text-to-SQL; `make quickstart` runs the core data, dbt, and reporting pipeline without requiring Ollama.
-  4. **Stage Promotion (`demo` → `sandbox` → `production`):** Purge synthetic records (`make purge-synthetic`), onboard campus ERP/API sources (`make init-campus`), run the 2–4 week `dbt-audit-helper` parallel run (`make reconcile`), and switch to campus OIDC (`make prod-up`; see [`docs/MIGRATION-V0.2.md`](./docs/MIGRATION-V0.2.md)).
+1. **Container Runtime (macOS / Linux / Native Windows & WSL 2):** Install OSS **Colima + Docker CLI + Docker Compose** (macOS/Linux), or **Docker Desktop / Podman / Rancher Desktop** on Windows:
+   ```bash
+   # macOS (Homebrew)
+   brew install colima docker docker-compose
+   colima start --cpu 4 --memory 12
+   ```
+   ```powershell
+   # Windows WSL 2 (PowerShell, once — then open Ubuntu WSL 2)
+   wsl --install -d Ubuntu
+   ```
+2. **Python 3.12 Tooling:** Install [`uv`](https://docs.astral.sh/uv/) so `make bootstrap` can copy [`.env.example`](./.env.example) → `.env` and sync the locked Python 3.12 `.venv`.
+3. **Local AI (Optional for Core Pipeline):** EduAI (`/eduai/`) is enabled by default in `make demo-up` and preconfigured for local Ollama (`OLLAMA_MODEL` in `.env`, defaulting to `gemma4:26b`, a 26B-A4B MoE model resolving to 16 GB MLX `nvfp4` on Apple Silicon and `Q4_K_M` on Linux/Windows so it fits cleanly on 32 GB machines alongside Docker/Colima; remote CPU VMs default to `hf.co/unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q2_K_XL`). Install Ollama and run `ollama pull gemma4:26b` (or any other local Ollama model tag) to enable live Text-to-SQL; `make quickstart` runs the core data, dbt, and reporting pipeline without requiring Ollama.
 
 ---
 
