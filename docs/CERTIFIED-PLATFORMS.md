@@ -27,7 +27,7 @@ This ledger tracks which host platforms, container runtimes, remote access topol
 
 ---
 
-## Release `v0.5.0-rc.1` (Current Candidate)
+## Release `v0.5.0-rc.x` (Current Pre-Release Candidates)
 
 ### Local Host Platforms
 

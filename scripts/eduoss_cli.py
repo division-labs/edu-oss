@@ -294,7 +294,11 @@ def cmd_reset(repo_root: Path = REPO_ROOT) -> int:
         for pattern in ("*.duckdb", "*.duckdb.wal"):
             for fp in data_dir.glob(pattern):
                 fp.unlink(missing_ok=True)
-        shutil.rmtree(data_dir / "exports", ignore_errors=True)
+        # Remove synthetic marker, exported artifacts, and bind-mounted `dlt` staging/tmp dirs.
+        for rel in (".synthetic_initialized",):
+            (data_dir / rel).unlink(missing_ok=True)
+        for rel_dir in ("exports", ".dlt-staging", ".tmp"):
+            shutil.rmtree(data_dir / rel_dir, ignore_errors=True)
     # Remove local runtime log and Dagster state directories.
     for rel in ("logs", ".dagster"):
         shutil.rmtree(repo_root / rel, ignore_errors=True)

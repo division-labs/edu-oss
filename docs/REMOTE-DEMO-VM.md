@@ -43,7 +43,7 @@ For zero public exposure on campus or home-lab evaluations:
 
 ### Optional: Wildcard Subdomain Routing
 
-To expose `superset.<domain>`, `eduai.<domain>`, `helpdesk.<domain>`, `governance.<domain>`, `cookbook.<domain>`, `dagster.<domain>`, `sql.<domain>`, `dba.<domain>`, `ide.<domain>`, and `mlflow.<domain>` instead of `/superset/`, `/eduai/`, etc.:
+To expose `superset.<domain>`, `eduai.<domain>`, `helpdesk.<domain>`, `governance.<domain>`, `cookbook.<domain>`, `dagster.<domain>`, `dba.<domain>`, `ide.<domain>`, and `mlflow.<domain>` instead of `/superset/`, `/eduai/`, etc.:
 
 1. Set `OAUTH2_PROXY_COOKIE_DOMAINS=.<domain>` and `OAUTH2_PROXY_WHITELIST_DOMAINS=.<domain>` in `.env`.
 2. Mount [`deploy/Caddyfile.subdomains`](../deploy/Caddyfile.subdomains) in place of `./Caddyfile` in `deploy/docker-compose.prod.yml`.
