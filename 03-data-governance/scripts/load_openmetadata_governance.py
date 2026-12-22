@@ -32,7 +32,22 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 from runtime_secrets import get_pg_connect_kwargs, get_secret
 
-OM_BASE = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").rstrip("/") + "/api/v1"
+
+def _validate_om_base_url(raw_host: str) -> str:
+    """Require HTTPS for external OpenMetadata hosts; allow HTTP only for loopback or internal service DNS."""
+    cleaned = raw_host.strip().rstrip("/")
+    parsed = urlparse(cleaned)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme == "http" and host not in {"127.0.0.1", "localhost", "::1", "openmetadata-server"}:
+        raise ValueError(
+            f"Refusing plaintext HTTP OpenMetadata URL for non-local host {host!r}; configure https://."
+        )
+    if parsed.scheme not in {"http", "https"}:
+        raise ValueError(f"Unsupported OpenMetadata URL scheme in {cleaned!r}; expected http or https.")
+    return f"{cleaned}/api/v1"
+
+
+OM_BASE = _validate_om_base_url(os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585"))
 SUPERSET_PUBLIC_URL = os.getenv("SUPERSET_PUBLIC_URL", os.getenv("SUPERSET_URL", "http://127.0.0.1:8088")).rstrip("/")
 COOKBOOK_PUBLIC_URL = os.getenv("COOKBOOK_PUBLIC_URL", "http://127.0.0.1:3080").rstrip("/")
 _sup_parsed = urlparse(SUPERSET_PUBLIC_URL)

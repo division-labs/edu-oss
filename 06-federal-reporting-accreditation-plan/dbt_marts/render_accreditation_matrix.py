@@ -47,6 +47,12 @@ def build_evidence_table(
     return rows, provenance
 
 
+def _escape_md_cell(val: object) -> str:
+    """Escape Markdown pipe delimiters, newlines, and raw HTML angle brackets inside table cells."""
+    s = str(val or "").replace("\r", " ").replace("\n", " ")
+    return s.replace("|", "\\|").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def render_markdown(rows: list[dict[str, str]], provenance: dict[str, str]) -> str:
     r"""Render live Evidence-as-Code table with dbt invocation & git SHA provenance."""
     sha = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=REPO_ROOT, text=True).strip()
@@ -61,7 +67,8 @@ def render_markdown(rows: list[dict[str, str]], provenance: dict[str, str]) -> s
     ]
     for r in rows:
         lines.append(
-            f"| `{r['model']}` | {r['standards']} | {r['domain_owner']} | {r['ferpa_tier']} | `{r['build_status']}` |"
+            f"| `{_escape_md_cell(r['model'])}` | {_escape_md_cell(r['standards'])} | "
+            f"{_escape_md_cell(r['domain_owner'])} | {_escape_md_cell(r['ferpa_tier'])} | `{_escape_md_cell(r['build_status'])}` |"
         )
     lines.append("<!-- EVIDENCE_AS_CODE_END -->")
     return "\n".join(lines)

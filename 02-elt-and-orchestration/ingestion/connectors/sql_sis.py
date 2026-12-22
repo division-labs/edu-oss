@@ -13,6 +13,7 @@ References:
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import sys
@@ -1677,9 +1678,11 @@ def _ensure_postgres_ods_load_id_indexes(ods_schema: str, tables: Sequence[str])
     """Create B-tree indexes on `_dlt_load_id` in Postgres ODS for fast incremental sync."""
     if not tables:
         return
+    logger = logging.getLogger(__name__)
     try:
         pg_conn = psycopg2.connect(**_resolve_postgres_ods_psycopg_kwargs())
-    except Exception:  # noqa: BLE001
+    except psycopg2.Error as exc:
+        logger.warning("Skipping ODS _dlt_load_id indexing: PostgreSQL connect failed (%s).", exc)
         return
     try:
         with pg_conn.cursor() as cur:
@@ -1701,7 +1704,8 @@ def _ensure_postgres_ods_load_id_indexes(ods_schema: str, tables: Sequence[str])
                         )
                     )
         pg_conn.commit()
-    except Exception:  # noqa: BLE001
+    except psycopg2.Error as exc:
+        logger.warning("Rolling back ODS _dlt_load_id indexing after error (%s).", exc)
         pg_conn.rollback()
     finally:
         pg_conn.close()

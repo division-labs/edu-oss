@@ -36,15 +36,29 @@ class DriftFinding(TypedDict):
     detail: str
 
 
+def _quote_ident(ident: str) -> str:
+    """Escape and double-quote a single DuckDB SQL identifier."""
+    return '"' + ident.replace('"', '""') + '"'
+
+
+def _quote_fq_table(fq_name: str) -> str:
+    """Quote a `schema.table` DuckDB identifier safely."""
+    parts = fq_name.split(".", 1)
+    if len(parts) == 2:
+        return f"{_quote_ident(parts[0])}.{_quote_ident(parts[1])}"
+    return _quote_ident(fq_name)
+
+
 def _modified_z_score(latest: float, history: list[float]) -> float | None:
     """Compute Iglewicz & Hoaglin Modified Z-Score against historical periods (no hardcoded bounds)."""
-    if len(history) < 3:
+    finite_hist = [x for x in history if math.isfinite(x)]
+    if not math.isfinite(latest) or len(finite_hist) < 3:
         return None
-    med = statistics.median(history)
-    devs = [abs(x - med) for x in history]
+    med = statistics.median(finite_hist)
+    devs = [abs(x - med) for x in finite_hist]
     mad = statistics.median(devs)
     if mad == 0.0:
-        stdev = statistics.pstdev(history)
+        stdev = statistics.pstdev(finite_hist)
         if stdev == 0.0:
             return 0.0 if math.isclose(latest, med, rel_tol=1e-9, abs_tol=1e-9) else 99.0
         return round((latest - med) / stdev, 3)
@@ -80,13 +94,15 @@ def profile_gold_and_semantic_drift(
 
         for fq_name, cols in by_table.items():
             tables_profiled += 1
+            q_table = _quote_fq_table(fq_name)
             col_names = {c for c, _ in cols}
             time_col = next((t for t in TIME_COL_CANDIDATES if t in col_names), None)
 
             # 1. Column-level missingness check (100% NULL columns)
             for cname, dtype in cols:
+                q_col = _quote_ident(cname)
                 counts_row = con.execute(
-                    f"SELECT COUNT(*), COUNT(*) - COUNT({cname}) FROM {fq_name}"
+                    f"SELECT COUNT(*), COUNT(*) - COUNT({q_col}) FROM {q_table}"
                 ).fetchone()
                 if counts_row is None:
                     continue
@@ -108,10 +124,11 @@ def profile_gold_and_semantic_drift(
             if not time_col:
                 continue
 
+            q_time = _quote_ident(time_col)
             # 2. Row-count & numeric mean drift vs. trailing periods via Modified Z-Score
             period_counts = con.execute(
-                f"SELECT CAST({time_col} AS VARCHAR) AS p, COUNT(*) "
-                f"FROM {fq_name} WHERE {time_col} IS NOT NULL "
+                f"SELECT CAST({q_time} AS VARCHAR) AS p, COUNT(*) "
+                f"FROM {q_table} WHERE {q_time} IS NOT NULL "
                 f"GROUP BY 1 ORDER BY 1"
             ).fetchall()
             if len(period_counts) >= 4:
@@ -137,16 +154,19 @@ def profile_gold_and_semantic_drift(
                     continue
                 if cname in ("snapshot_version", "academic_year"):
                     continue
+                q_col = _quote_ident(cname)
                 series = con.execute(
-                    f"SELECT CAST({time_col} AS VARCHAR) AS p, AVG(CAST({cname} AS DOUBLE)) "
-                    f"FROM {fq_name} WHERE {time_col} IS NOT NULL AND {cname} IS NOT NULL "
+                    f"SELECT CAST({q_time} AS VARCHAR) AS p, AVG(CAST({q_col} AS DOUBLE)) "
+                    f"FROM {q_table} "
+                    f"WHERE {q_time} IS NOT NULL AND {q_col} IS NOT NULL "
+                    f"  AND isfinite(CAST({q_col} AS DOUBLE)) "
                     f"GROUP BY 1 ORDER BY 1"
                 ).fetchall()
                 if len(series) < 4:
                     continue
-                hist_vals = [float(v) for _, v in series[:-1] if v is not None]
+                hist_vals = [float(v) for _, v in series[:-1] if v is not None and math.isfinite(float(v))]
                 latest_p, latest_v = series[-1][0], series[-1][1]
-                if latest_v is None or len(hist_vals) < 3:
+                if latest_v is None or not math.isfinite(float(latest_v)) or len(hist_vals) < 3:
                     continue
                 z_val = _modified_z_score(float(latest_v), hist_vals)
                 if z_val is not None and abs(z_val) > z_threshold:

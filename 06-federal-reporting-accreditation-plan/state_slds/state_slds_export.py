@@ -195,7 +195,13 @@ def export_slds_pipe_delimited(
     ]
     lines = ["|".join(headers)]
     for r in rows:
-        lines.append("|".join(str(r[h]) for h in headers))
+        encoded_cells: list[str] = []
+        for h in headers:
+            cell = "" if r[h] is None else str(r[h])
+            if any(bad in cell for bad in ("|", "\n", "\r")):
+                raise ValueError(f"SLDS field {h!r} contains forbidden pipe or newline delimiter: {cell!r}")
+            encoded_cells.append(cell)
+        lines.append("|".join(encoded_cells))
     out_psv.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return out_psv
 

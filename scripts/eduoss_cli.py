@@ -115,11 +115,24 @@ def cmd_reconcile(repo_root: Path = REPO_ROOT) -> int:
     return 0
 
 
+def _resolve_local_ca_verify(repo_root: Path = REPO_ROOT) -> bool | str:
+    """Return configured local CA bundle path for HTTPS smoke checks, or True for system trust."""
+    explicit = os.getenv("EDUOSS_CA_CERT", "").strip()
+    if explicit and Path(explicit).is_file():
+        return explicit
+    for cand in (
+        repo_root / "deploy" / "tls" / "certs" / "ca.crt",
+        Path.home() / ".eduoss" / "demo-tls" / "root.crt",
+    ):
+        if cand.is_file():
+            return str(cand)
+    return True
+
+
 def cmd_smoke_test() -> int:
     import requests
-    import urllib3
 
-    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+    verify_tls = _resolve_local_ca_verify()
     ai_port = os.getenv("IR_AI_PORT", "8502")
     endpoints = (
         "http://127.0.0.1:9000/minio/health/live",
@@ -133,7 +146,12 @@ def cmd_smoke_test() -> int:
     )
     for url in endpoints:
         try:
-            resp = requests.get(url, verify=False, allow_redirects=False, timeout=5)
+            resp = requests.get(
+                url,
+                verify=verify_tls if url.startswith("https://") else True,
+                allow_redirects=False,
+                timeout=5,
+            )
             code = resp.status_code
         except requests.RequestException:
             code = 0

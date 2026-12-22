@@ -346,18 +346,30 @@ def check_data_and_ferpa(
             if t in RESTRICTED_BI_MODELS or any(t.startswith(pfx) for pfx in DISALLOWED_BI_PREFIXES)
         ]
         if not bad:
-            try:
-                import importlib.util
+            bs_path = repo_root / "04-bi-and-analytics" / "superset" / "bootstrap_superset.py"
+            if bs_path.is_file():
+                try:
+                    import importlib.util
 
-                bs_path = repo_root / "04-bi-and-analytics" / "superset" / "bootstrap_superset.py"
-                spec = importlib.util.spec_from_file_location("_eduoss_bs", bs_path)
-                if spec and spec.loader:
+                    spec = importlib.util.spec_from_file_location("_eduoss_bs", bs_path)
+                    if spec is None or spec.loader is None:
+                        raise RuntimeError(f"Could not load module spec for {bs_path}")
                     bs_mod = importlib.util.module_from_spec(spec)
                     spec.loader.exec_module(bs_mod)
                     allowed = {f"{s}.{n}" for s, n in bs_mod.get_bi_eligible_models()}
                     bad = [t for t in tables if t not in allowed]
-            except (OSError, RuntimeError, ValueError):
-                pass
+                except (ImportError, OSError, RuntimeError, ValueError, SyntaxError) as exc:
+                    results.append(
+                        CheckResult(
+                            "data_ferpa",
+                            "bi_duckdb_isolation",
+                            STATUS_FAIL if eduoss_env in {"production", "sandbox"} else STATUS_WARN,
+                            f"Failed to verify BI allowlist via bootstrap_superset.py: {exc}",
+                            "Ensure 04-bi-and-analytics/superset/bootstrap_superset.py imports cleanly.",
+                        )
+                    )
+                    bad = []
+                    tables = []
         if bad:
             results.append(
                 CheckResult(
@@ -368,7 +380,7 @@ def check_data_and_ferpa(
                     "Rebuild BI snapshot cleanly via `bootstrap_superset.py`.",
                 )
             )
-        else:
+        elif tables or not (repo_root / "04-bi-and-analytics" / "superset" / "bootstrap_superset.py").is_file():
             results.append(
                 CheckResult(
                     "data_ferpa",
@@ -410,8 +422,16 @@ def check_data_and_ferpa(
                             "Trigger Dagster `eduoss_daily_elt_job` or `bi_duckdb_snapshot`.",
                         )
                     )
-            except (OSError, duckdb.Error):
-                pass
+            except (OSError, duckdb.Error) as exc:
+                results.append(
+                    CheckResult(
+                        "data_ferpa",
+                        "data_refresh_sla",
+                        STATUS_FAIL if eduoss_env == "production" else STATUS_WARN,
+                        f"Unable to read BI snapshot SLA freshness: {exc}",
+                        "Verify BI DuckDB readability and re-run `bi_duckdb_snapshot`.",
+                    )
+                )
 
     if source_mode == "campus":
         try:

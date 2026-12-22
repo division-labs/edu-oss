@@ -257,12 +257,14 @@ def quarterly_compliance_audit_report(context: AssetExecutionContext) -> str:
     json_path, md_path, report = audit_mod["generate_compliance_report"]()
     context.log.info(f"Generated compliance audit artifacts: {md_path.name}, {json_path.name}")
     try:
+        from minio.error import S3Error
+
         client = get_minio_client("gold-writer")
         bucket = os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold")
         if client.bucket_exists(bucket):
             for fpath in (json_path, md_path):
                 client.fput_object(bucket, f"compliance/audits/{fpath.name}", str(fpath))
-    except Exception as exc:  # noqa: BLE001
+    except (S3Error, OSError, ConnectionError, TimeoutError, ValueError, RuntimeError) as exc:
         context.log.warning(f"MinIO archival of compliance audit skipped ({exc}).")
     return f"audit_generated:{report['eduai_audit_summary']['total_entries']}"
 
