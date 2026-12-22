@@ -2930,14 +2930,30 @@ def test_m051_04_worm_backups_socket_proxy_pitr_and_atomic_rollback(
     assert pitr_dry["passed"] is True and "pg_switch_wal" in pitr_dry["steps"]
 
     pitr_cmds: list[list[str]] = []
-    br_mod["run_hot_pitr_snapshot"](
+    monkeypatch.setenv("SIS_POSTGRES_PASSWORD", "SecretPgPw123!")
+    monkeypatch.setenv("FRAPPE_DB_ROOT_PASSWORD", "SecretMariaPw123!")
+    pitr_ok = br_mod["run_hot_pitr_snapshot"](
         repo_root=tmp_path,
         out_dir=tmp_path / "pitr_out",
         dry_run=False,
         cmd_runner=lambda cmd: (pitr_cmds.append(list(cmd)) or subprocess.CompletedProcess(cmd, 0, stdout="0/100\n", stderr="")),
     )
+    assert pitr_ok["passed"] is True
     pg_pitr_cmds = [c for c in pitr_cmds if "psql" in c]
-    assert len(pg_pitr_cmds) == 1 and any(arg.startswith("PGPASSWORD=") for arg in pg_pitr_cmds[0])
+    maria_pitr_cmds = [c for c in pitr_cmds if "mariadb-dump" in c]
+    assert len(pg_pitr_cmds) == 1 and "PGPASSWORD" in pg_pitr_cmds[0]
+    assert len(maria_pitr_cmds) == 1 and "MYSQL_PWD" in maria_pitr_cmds[0]
+    assert all("SecretPgPw123!" not in arg and "SecretMariaPw123!" not in arg for cmd in pitr_cmds for arg in cmd)
+
+    # Failed MariaDB dump or unavailable Postgres LSN must fail closed (passed=False)
+    pitr_fail = br_mod["run_hot_pitr_snapshot"](
+        repo_root=tmp_path,
+        out_dir=tmp_path / "pitr_fail",
+        dry_run=False,
+        cmd_runner=lambda cmd: subprocess.CompletedProcess(cmd, 1 if "mariadb-dump" in cmd else 0, stdout="0/100\n" if "psql" in cmd else "", stderr="err"),
+    )
+    assert pitr_fail["passed"] is False and pitr_fail["mariadb_dumped"] is False
+    assert not (tmp_path / "pitr_fail" / "frappe_mariadb.sql").exists()
 
     with pytest.raises(PermissionError, match="--confirm"):
         br_mod["restore_live"](repo_root=tmp_path, confirm=False, dry_run=False)
@@ -2963,11 +2979,13 @@ def test_m051_04_worm_backups_socket_proxy_pitr_and_atomic_rollback(
     assert row == ("v1", True)
     assert (tmp_path / "data/exports/rollback_audit.jsonl").is_file()
 
-    # 4. restore_drill.sh supports .age/.gpg, passes PGPASSWORD to psql, passes bash -n and --dry-run
+    # 4. restore_drill.sh supports .age/.gpg dynamically without upfront gpg requirement, fails closed on missing *_FILE, passes bash -n and --dry-run
     rd_script = REPO_ROOT / "scripts/restore_drill.sh"
     assert subprocess.run(["bash", "-n", str(rd_script)], check=False).returncode == 0
     rd_text = rd_script.read_text(encoding="utf-8")
     assert "AGE_KEY_FILE" in rd_text and "PGPASSWORD=" in rd_text
+    assert rd_text.index('if [[ "$ARCHIVE_NAME" == *.age ]]') < rd_text.index("command -v gpg")
+    assert "BACKUP_GPG_PASSPHRASE_FILE missing or unreadable" in rd_text
 
 
 def test_m051_07_data_refresh_calendar_and_unified_timing(
