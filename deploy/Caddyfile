@@ -18,7 +18,7 @@
 				redir * /oauth2/start?rd={http.request.uri}
 			}
 		}
-		@eduoss_gov_ok expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local|provost_user@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-(admin|ir-analyst|provost)([ ,]|$)")`
+		@eduoss_gov_ok expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local|provost_user@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_GOV_GROUP_REGEX:(?i)(^|[ ,])eduoss-(admin|ir-analyst|provost)([ ,]|$)}")`
 		handle @eduoss_gov_ok {
 			reverse_proxy openmetadata-server:8585
 		}
@@ -38,6 +38,7 @@
 	request_header -X-Tabularis-User
 	request_header -X-Tabularis-Tenant
 	request_header -X-Tabularis-Proxy-Secret
+	request_header -X-Eduoss-Workspace-Upstream
 
 	handle /caddy-healthz {
 		respond "ok" 200
@@ -72,7 +73,7 @@
 					redir * /oauth2/start?rd={http.request.uri}
 				}
 			}
-			@eduoss_metrics_allowed expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)")`
+			@eduoss_metrics_allowed expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_OPS_GROUP_REGEX:(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)}")`
 			handle @eduoss_metrics_allowed {
 				reverse_proxy eduai:8502 {
 					header_up X-Request-ID {http.request.uuid}
@@ -87,6 +88,9 @@
 		redir * /eduai/ 308
 	}
 	handle_path /eduai/* {
+		request_body {
+			max_size 64KB
+		}
 		request_header -Authorization
 		forward_auth oauth2-proxy:4180 {
 			uri /oauth2/auth
@@ -120,7 +124,7 @@
 					redir * /oauth2/start?rd={http.request.uri}
 				}
 			}
-			@eduoss_dagster_allowed expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)")`
+			@eduoss_dagster_allowed expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_OPS_GROUP_REGEX:(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)}")`
 			handle @eduoss_dagster_allowed {
 				reverse_proxy dagster-webserver:3000
 			}
@@ -155,7 +159,7 @@
 					redir * /oauth2/start?rd={http.request.uri}
 				}
 			}
-			@eduoss_gov_sso expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local|provost_user@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-(admin|ir-analyst|provost)([ ,]|$)")`
+			@eduoss_gov_sso expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local|provost_user@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_GOV_GROUP_REGEX:(?i)(^|[ ,])eduoss-(admin|ir-analyst|provost)([ ,]|$)}")`
 			handle @eduoss_gov_sso {
 				reverse_proxy eduai:8502 {
 					header_up -X-Eduoss-Role
@@ -432,27 +436,63 @@
 					redir * /oauth2/start?rd={http.request.uri}
 				}
 			}
-			@eduoss_is_admin expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^admin@eduoss\\.local$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-admin([ ,]|$)")`
+			@eduoss_is_admin expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^admin@eduoss\\.local$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_ADMIN_GROUP_REGEX:(?i)(^|[ ,])eduoss-admin([ ,]|$)}")`
 			handle @eduoss_is_admin {
-				reverse_proxy tabularis:8080 {
-					header_up X-Tabularis-User {http.request.header.X-Auth-Request-Email}
-					header_up X-Tabularis-Tenant {http.request.header.X-Auth-Request-Groups}
-					header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:}
+				@dba_admin_multi expression `"{$EDUOSS_MULTIUSER_ENABLED:false}" == "true"`
+				handle @dba_admin_multi {
+					forward_auth {$EDUOSS_WORKSPACE_BROKER_UPSTREAM:workspace-broker:8090} {
+						uri /api/workspaces/resolve?kind=tabularis
+						copy_headers X-Eduoss-Workspace-Upstream
+					}
+					reverse_proxy {http.request.header.X-Eduoss-Workspace-Upstream} {
+						header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+						header_up X-Auth-Request-Groups {http.request.header.X-Auth-Request-Groups}
+						header_up X-Tabularis-User {http.request.header.X-Auth-Request-Email}
+						header_up X-Tabularis-Tenant {http.request.header.X-Auth-Request-Groups}
+						header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:}
+					}
+				}
+				handle {
+					reverse_proxy tabularis:8080 {
+						header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+						header_up X-Auth-Request-Groups {http.request.header.X-Auth-Request-Groups}
+						header_up X-Tabularis-User {http.request.header.X-Auth-Request-Email}
+						header_up X-Tabularis-Tenant {http.request.header.X-Auth-Request-Groups}
+						header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:}
+					}
 				}
 			}
-			@eduoss_is_analyst expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^ir_analyst@eduoss\\.local$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-ir-analyst([ ,]|$)")`
+			@eduoss_is_analyst expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^ir_analyst@eduoss\\.local$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_ANALYST_GROUP_REGEX:(?i)(^|[ ,])eduoss-ir-analyst([ ,]|$)}")`
 			handle @eduoss_is_analyst {
-				reverse_proxy tabularis-analyst:8080 {
-					header_up X-Tabularis-User {http.request.header.X-Auth-Request-Email}
-					header_up X-Tabularis-Tenant {http.request.header.X-Auth-Request-Groups}
-					header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:}
+				@dba_analyst_multi expression `"{$EDUOSS_MULTIUSER_ENABLED:false}" == "true"`
+				handle @dba_analyst_multi {
+					forward_auth {$EDUOSS_WORKSPACE_BROKER_UPSTREAM:workspace-broker:8090} {
+						uri /api/workspaces/resolve?kind=tabularis
+						copy_headers X-Eduoss-Workspace-Upstream
+					}
+					reverse_proxy {http.request.header.X-Eduoss-Workspace-Upstream} {
+						header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+						header_up X-Auth-Request-Groups {http.request.header.X-Auth-Request-Groups}
+						header_up X-Tabularis-User {http.request.header.X-Auth-Request-Email}
+						header_up X-Tabularis-Tenant {http.request.header.X-Auth-Request-Groups}
+						header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:}
+					}
+				}
+				handle {
+					reverse_proxy tabularis-analyst:8080 {
+						header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+						header_up X-Auth-Request-Groups {http.request.header.X-Auth-Request-Groups}
+						header_up X-Tabularis-User {http.request.header.X-Auth-Request-Email}
+						header_up X-Tabularis-Tenant {http.request.header.X-Auth-Request-Groups}
+						header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:}
+					}
 				}
 			}
 			respond "Forbidden: Admin or IR Analyst role required" 403
 		}
 	}
 
-	# Optional Browser IDE (VSCodium / Code - OSS --profile ide, internal :8080, --server-base-path /ide) — Admin & IR Analyst only
+	# Optional Browser IDE (single-user VSCodium --profile ide or multi-user Workspace Broker --profile multiuser)
 	handle /ide {
 		redir * /ide/ 308
 	}
@@ -466,10 +506,22 @@
 					redir * /oauth2/start?rd={http.request.uri}
 				}
 			}
-			@eduoss_ide_allowed expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)")`
+			@eduoss_ide_allowed expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_IDE_GROUP_REGEX:(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)}")`
 			handle @eduoss_ide_allowed {
-				reverse_proxy vscodium:8080 {
-					header_down Cache-Control "no-cache"
+				@ide_multi expression `"{$EDUOSS_MULTIUSER_ENABLED:false}" == "true"`
+				handle @ide_multi {
+					forward_auth {$EDUOSS_WORKSPACE_BROKER_UPSTREAM:workspace-broker:8090} {
+						uri /api/workspaces/resolve?kind=ide
+						copy_headers X-Eduoss-Workspace-Upstream
+					}
+					reverse_proxy {http.request.header.X-Eduoss-Workspace-Upstream} {
+						header_down Cache-Control "no-cache"
+					}
+				}
+				handle {
+					reverse_proxy vscodium:8080 {
+						header_down Cache-Control "no-cache"
+					}
 				}
 			}
 			respond "Forbidden: Admin or IR Analyst role required" 403
@@ -490,7 +542,7 @@
 					redir * /oauth2/start?rd={http.request.uri}
 				}
 			}
-			@eduoss_mail_allowed expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)")`
+			@eduoss_mail_allowed expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_OPS_GROUP_REGEX:(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)}")`
 			handle @eduoss_mail_allowed {
 				reverse_proxy mailpit:8025
 			}
@@ -512,7 +564,7 @@
 					redir * /oauth2/start?rd={http.request.uri}
 				}
 			}
-			@eduoss_mlflow_allowed expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)")`
+			@eduoss_mlflow_allowed expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_OPS_GROUP_REGEX:(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)}")`
 			handle @eduoss_mlflow_allowed {
 				reverse_proxy mlflow:5000
 			}
@@ -537,7 +589,7 @@
 					redir * /oauth2/start?rd={http.request.uri}
 				}
 			}
-			@eduoss_gov_prefix expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local|provost_user@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-(admin|ir-analyst|provost)([ ,]|$)")`
+			@eduoss_gov_prefix expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local|provost_user@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_GOV_GROUP_REGEX:(?i)(^|[ ,])eduoss-(admin|ir-analyst|provost)([ ,]|$)}")`
 			handle @eduoss_gov_prefix {
 				reverse_proxy openmetadata-server:8585
 			}
@@ -587,7 +639,7 @@
 					redir * /oauth2/start?rd={http.request.uri}
 				}
 			}
-			@eduoss_gov_native expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local|provost_user@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("(?i)(^|[ ,])eduoss-(admin|ir-analyst|provost)([ ,]|$)")`
+			@eduoss_gov_native expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local|provost_user@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_GOV_GROUP_REGEX:(?i)(^|[ ,])eduoss-(admin|ir-analyst|provost)([ ,]|$)}")`
 			handle @eduoss_gov_native {
 				rewrite * /
 				reverse_proxy openmetadata-server:8585

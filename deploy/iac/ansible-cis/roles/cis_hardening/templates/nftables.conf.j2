@@ -1,0 +1,24 @@
+#!/usr/sbin/nft -f
+flush ruleset
+
+table inet eduoss_filter {
+  chain input {
+    type filter hook input priority 0; policy drop;
+    iif "lo" accept
+    ct state established,related accept
+    tcp dport 22 accept
+{% if eduoss_ingress_mode != 'tailscale' %}
+    tcp dport { 80, 443 } accept
+{% else %}
+    iifname "tailscale0" tcp dport 443 accept
+{% endif %}
+    ip saddr 172.16.0.0/12 tcp dport 11434 accept
+  }
+  chain forward {
+    type filter hook forward priority 0; policy drop;
+    ct state established,related accept
+  }
+  chain output {
+    type filter hook output priority 0; policy accept;
+  }
+}

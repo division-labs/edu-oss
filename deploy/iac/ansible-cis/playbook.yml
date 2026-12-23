@@ -1,0 +1,16 @@
+---
+- name: Harden EduOSS Linux Center Node and Pooled Cluster Nodes (CIS Level 1)
+  hosts: eduoss_all
+  become: true
+  vars:
+    eduoss_domain: data-sandbox.university.edu
+    eduoss_ingress_mode: caddy_acme
+    eduoss_topology_mode: pooled_cluster
+    eduoss_enable_luks: true
+    eduoss_enable_nftables: true
+    eduoss_enable_auditd: true
+    eduoss_enable_systemd_creds: true
+    eduoss_workspace_runtime_class: kata
+    eduoss_data_mount: /var/lib/eduoss
+  roles:
+    - cis_hardening

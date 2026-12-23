@@ -5,7 +5,7 @@
   "source_mode": "campus",
   "calendar_system": "SEMESTER",
   "fiscal_year_start_month": 7,
-  "domain": "ir-sandbox.university.edu",
+  "domain": "data-sandbox.university.edu",
   "tls_mode": "ir-ops@university.edu",
   "ingress_mode": "caddy_acme",
   "acme_email": "ir-ops@university.edu",
@@ -124,5 +124,43 @@
       "blackout_windows": [],
       "enabled": true
     }
-  ]
+  ],
+  "offices": [
+    {
+      "office_id": "institutional-research",
+      "display_name": "Institutional Research",
+      "oidc_groups": ["IR-Analysts", "IR-Platform-Admins"],
+      "shared_quota_gb": 50.0,
+      "minio_prefix": "offices/institutional-research/",
+      "pgbouncer_role": "role_ir_analyst"
+    },
+    {
+      "office_id": "engineering-dean",
+      "display_name": "College of Engineering",
+      "oidc_groups": ["College-Engineering-Deans", "IR-Platform-Admins"],
+      "shared_quota_gb": 25.0,
+      "minio_prefix": "offices/engineering-dean/",
+      "pgbouncer_role": "role_dean_engineering"
+    }
+  ],
+  "user_quotas": {
+    "max_cpu": 2.0,
+    "max_memory_gb": 2.0,
+    "pids_limit": 256,
+    "private_storage_gb": 10.0,
+    "idle_timeout_minutes": 45
+  },
+  "iac": {
+    "topology_mode": "pooled_cluster",
+    "workspace_runtime_class": "kata",
+    "storage_class_rwo": "local-path",
+    "storage_class_rwx": "longhorn",
+    "secret_store_name": "eduoss-vault-store",
+    "secret_store_kind": "ClusterSecretStore",
+    "enable_luks": true,
+    "enable_nftables": true,
+    "enable_auditd": true,
+    "enable_systemd_creds": true,
+    "k8s_namespace": "eduoss"
+  }
 }

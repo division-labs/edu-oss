@@ -2,7 +2,7 @@
 
 This roadmap tracks the evolution of `edu-oss` from its `v0.1.0` single-workstation reference implementation ("University in a Box") through `v0.2.0` (Production & Campus Migration Package), `v0.3.0` (Turnkey Portal & Remote Pilot Box), and `v0.4.0` (Governance, Calendar, ML & Knowledge Base Hardening) to `v0.5.0-rc.3` (Enterprise Security, Safari/VSCodium IDE, GPU-First Gemma 4, Observability & Platform Certification).
 
-> **Companion Documents:** [`README.md`](./README.md) · [`CHANGELOG.md`](./CHANGELOG.md) · [`01-oltp-olap-and-dba/ADR-001-Dual-Server-Lakehouse.md`](./01-oltp-olap-and-dba/ADR-001-Dual-Server-Lakehouse.md) · [`docs/Caddyfile.example`](./docs/Caddyfile.example)
+> **Companion Documents:** [`README.md`](./README.md) · [`CHANGELOG.md`](./CHANGELOG.md) · [`01-oltp-olap-and-dba/ADR-001-Dual-Server-Lakehouse.md`](./01-oltp-olap-and-dba/ADR-001-Dual-Server-Lakehouse.md) · [`deploy/Caddyfile`](./deploy/Caddyfile)
 
 ---
 
@@ -30,7 +30,7 @@ This roadmap tracks the evolution of `edu-oss` from its `v0.1.0` single-workstat
    - **Phase Compose Ports Preserved (`M0.2.2-03`):** Port removal behind Caddy + `oauth2-proxy` applies solely to `deploy/docker-compose.prod.yml`, leaving `01`–`05` Compose overlays untouched.
    - **Gated Production Enforcement & Drivers (`M0.2.2-04`, `M0.2.3-05`, `M0.2.4-03`):** Secret validation, OIDC auth, and demo-seed skipping activate only when `EDUOSS_ENV=production`; Oracle/MSSQL/SFTP drivers stay isolated in `[project.optional-dependencies] campus`.
 3. **Synergy-First OSS Footprint:** Reuse packages already in the stack (`dlt`, `sqlglot`, `pydantic`, `MinIO`, `Dagster`, `Frappe Helpdesk`) and introduce only **three** high-leverage open-source additions:
-   - **`caddy` + `oauth2-proxy`** (Apache-2.0 / MIT) — zero-trust TLS ingress and verified IdP header auth matching [`docs/Caddyfile.example`](./docs/Caddyfile.example)
+   - **`caddy` + `oauth2-proxy`** (Apache-2.0 / MIT) — zero-trust TLS ingress and verified IdP header auth configured in [`deploy/Caddyfile`](./deploy/Caddyfile)
    - **`offen/docker-volume-backup`** (MPL-2.0) — lightweight sidecar pausing stateful Compose containers and pushing GPG-encrypted, rotated volume archives to MinIO (`lakehouse-backups`)
    - **`dbt-labs/dbt-audit-helper`** (Apache-2.0) — pure Jinja/SQL dbt package for row- and column-level parallel-run reconciliation
 4. **Downstream Architectural Boundary, Configurable ODS Mirror & Anti-Corruption Layer (`M0.2.3`):**
@@ -48,7 +48,7 @@ This roadmap tracks the evolution of `edu-oss` from its `v0.1.0` single-workstat
 
 ## Mandatory Per-Stage Live E2E Testing & Injection Gate (`make live-e2e`)
 
-Before tagging any milestone pre-release (`v0.2.0-rc.1`..`rc.5`) or cutting `v0.2.0`, run `make live-e2e STAGE=<stage>` ([`scripts/verify_stage_e2e.py`](./scripts/verify_stage_e2e.py)) against the **live running stack** to prove end-to-end integration with fresh injected artifacts:
+Before tagging any milestone pre-release or cutting a release, run `make verify-seams` ([`scripts/verify_live_seams.py`](./scripts/verify_live_seams.py)), `make validate-diamond`, and `make security-redteam` against the **live running stack** to prove end-to-end integration:
 
 | Stage | Live Data / Pipeline Injection | Live Frappe Ticket Injection | Live Superset Visualization / Query | Live EduAI Validation Submission |
 | :--- | :--- | :--- | :--- | :--- |
@@ -142,7 +142,7 @@ GitHub native **Blocked by / Blocking** links are wired directly on the issues b
 ### `M0.2.2-03` — Wire `caddy` + `oauth2-proxy` Zero-Trust Ingress *(Completed — [#6](https://github.com/division-labs/edu-oss/issues/6))*
 - **Labels:** `milestone:v0.2`, `area:security-sso`, `priority:P1`, `enhancement`
 - **Scope:**
-  - Promote [`docs/Caddyfile.example`](./docs/Caddyfile.example) to `deploy/Caddyfile` paired with `oauth2-proxy` in `deploy/docker-compose.prod.yml`, exposing **only `:443` (and `:80` → `:443` redirect)** externally and removing direct host port exposures (`:3000`, `:8088`, `:8089`, `:8502`, `:8585`, `:9000/:9001`).
+  - Promote the Caddy reverse-proxy config to [`deploy/Caddyfile`](./deploy/Caddyfile) paired with `oauth2-proxy` in `deploy/docker-compose.prod.yml`, exposing **only `:443` (and `:80` → `:443` redirect)** externally and removing direct host port exposures (`:3000`, `:8088`, `:8089`, `:8502`, `:8585`, `:9000/:9001`).
   - Map verified campus IdP groups to `X-Auth-Request-Role` → `X-Eduoss-Role` for EduAI and `forward_auth` for Dagster.
 - **Acceptance Criteria:**
   - Direct unauthenticated requests fail; client-spoofed `X-Eduoss-Role` headers are stripped at ingress.

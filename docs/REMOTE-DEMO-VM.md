@@ -1,7 +1,7 @@
-# Remote Demo & Pilot Box Deployment Guide (`v0.4.0`)
+# Remote Demo & Pilot Box Deployment Guide
 
 > **Audience:** Institutional Research Teams, Campus IT Evaluators, and Pilot Administrators  
-> **Companion Documents:** [`README.md`](../README.md) · [`docs/MIGRATION-V0.2.md`](./MIGRATION-V0.2.md) · [`deploy/cloud-init.yaml`](../deploy/cloud-init.yaml)
+> **Companion Documents:** [`README.md`](../README.md) · [`docs/CAMPUS-CUTOVER-RUNBOOK.md`](./CAMPUS-CUTOVER-RUNBOOK.md) · [`deploy/cloud-init.yaml`](../deploy/cloud-init.yaml)
 
 Deploy a turnkey, zero-trust **`edu-oss` Remote Demo & Pilot Box** on any Ubuntu 24.04 cloud or on-premises VM in minutes using pre-built multi-arch GHCR images, embedded **Dex** OIDC (`--profile demo-auth`), the **EduOSS Platform Portal** (`/`), optional **`--profile ml`** (`MLflow` + `XGBoost` in VSCodium), declarative [`eduoss.provision.json`](../deploy/provision.demo-32gb.json), and automated firewall/TLS provisioning.
 
@@ -21,12 +21,12 @@ Deploy a turnkey, zero-trust **`edu-oss` Remote Demo & Pilot Box** on any Ubuntu
 
 ### Option A: Public HTTPS via Caddy ACME (Custom Domain)
 
-1. Point an `A` / `AAAA` DNS record (for example `demo.campus.edu`, and optionally wildcard `*.demo.campus.edu` if using [`deploy/Caddyfile.subdomains`](../deploy/Caddyfile.subdomains)) to your VM's public IP.
+1. Point an `A` / `AAAA` DNS record (for example `demo.university.edu`, and optionally wildcard `*.demo.university.edu` if using [`deploy/Caddyfile.subdomains`](../deploy/Caddyfile.subdomains)) to your VM's public IP.
 2. Provide [`deploy/cloud-init.yaml`](../deploy/cloud-init.yaml) as VM **user-data** on launch (or write `/etc/eduoss-vm.env` first):
    ```bash
-   EDUOSS_DOMAIN=demo.campus.edu
+   EDUOSS_DOMAIN=demo.university.edu
    EDUOSS_INGRESS_MODE=caddy_acme
-   EDUOSS_ACME_EMAIL=ir-ops@campus.edu
+   EDUOSS_ACME_EMAIL=ir-ops@university.edu
    ```
 3. Cloud-init configures `ufw` (`22`, `80`, `443` only), generates random `.env` secrets (`0600`), pulls `ghcr.io/division-labs/*:${EDUOSS_IMAGE_TAG}`, starts `deploy/docker-compose.prod.yml --profile demo-auth`, seeds the university dataset, and runs `make doctor`.
 
@@ -57,7 +57,9 @@ Once cloud-init completes (`/var/log/cloud-init-output.log`), verify the box (or
 ```bash
 cd /opt/eduoss/repo
 make doctor
-make live-e2e STAGE=m0.3.0
+make verify-seams
+make validate-diamond
+make security-redteam
 ```
 
 Open `https://<your-domain>/` in a browser. You will be routed through **Caddy → `oauth2-proxy` → embedded Dex OIDC** to the **EduOSS Platform Portal** (`/`), where you can launch any console or sign out and test all 4 evaluation personas:
@@ -74,4 +76,4 @@ Open `https://<your-domain>/` in a browser. You will be routed through **Caddy �
 When moving from evaluation to real institutional data:
 
 1. Switch `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, and `OIDC_CLIENT_SECRET` to your campus IdP (Entra ID, Okta, Shibboleth) and disable `--profile demo-auth` (`validate_env.py` automatically rejects `demo-auth` when `EDUOSS_ENV=production`).
-2. Follow [`docs/MIGRATION-V0.2.md`](./MIGRATION-V0.2.md) (`make purge-synthetic` → `make init-campus` → `make reconcile` shadow parallel run → Steward sign-off → dashboard certification).
+2. Follow [`docs/CAMPUS-CUTOVER-RUNBOOK.md`](./CAMPUS-CUTOVER-RUNBOOK.md) (`make purge-synthetic` → `make init-campus` → `make reconcile` shadow parallel run → Steward sign-off → dashboard certification).

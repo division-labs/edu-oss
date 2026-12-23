@@ -143,6 +143,109 @@ def build_iam_policies(
     }
 
 
+def build_office_iam_policy(
+    office_id: str,
+    minio_prefix: str,
+    *,
+    workspace_bucket: str = "lakehouse-ml-features",
+    gold_bucket: str = "lakehouse-gold",
+) -> dict[str, object]:
+    """Return a prefix-scoped S3 IAM policy for an authorized office workspace."""
+    clean_prefix = minio_prefix.strip().lstrip("/")
+    if not clean_prefix or ".." in clean_prefix or "\\" in clean_prefix:
+        raise ValueError(f"Invalid office minio_prefix for {office_id!r}: {minio_prefix!r}")
+    if not clean_prefix.endswith("/"):
+        clean_prefix = f"{clean_prefix}/"
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
+                "Resource": [f"arn:aws:s3:::{workspace_bucket}"],
+                "Condition": {"StringLike": {"s3:prefix": [f"{clean_prefix}*"]}},
+            },
+            {
+                "Effect": "Allow",
+                "Action": [
+                    "s3:GetObject",
+                    "s3:PutObject",
+                    "s3:DeleteObject",
+                    "s3:AbortMultipartUpload",
+                    "s3:ListMultipartUploadParts",
+                ],
+                "Resource": [f"arn:aws:s3:::{workspace_bucket}/{clean_prefix}*"],
+            },
+            {
+                "Effect": "Allow",
+                "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
+                "Resource": [f"arn:aws:s3:::{gold_bucket}"],
+            },
+            {
+                "Effect": "Allow",
+                "Action": ["s3:GetObject"],
+                "Resource": [f"arn:aws:s3:::{gold_bucket}/*"],
+            },
+        ],
+    }
+
+
+def provision_office_minio_accounts(
+    offices: list[dict[str, object]],
+    *,
+    endpoint: str | None = None,
+    root_user: str | None = None,
+    root_password: str | None = None,
+    env_map: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Idempotently register prefix-scoped MinIO policies & service accounts per office."""
+    from minio.credentials.providers import StaticProvider
+    from minio.error import MinioAdminException, S3Error
+    from minio.minioadmin import MinioAdmin
+
+    src_env = dict(os.environ) if env_map is None else env_map
+    raw_ep = (endpoint or src_env.get("MINIO_ENDPOINT", "http://127.0.0.1:9000")).strip()
+    secure = raw_ep.startswith("https://")
+    host = raw_ep.replace("https://", "").replace("http://", "").rstrip("/")
+    admin = MinioAdmin(
+        endpoint=host,
+        credentials=StaticProvider(
+            access_key=root_user or src_env.get("MINIO_ROOT_USER", "minioadmin"),
+            secret_key=root_password or src_env.get("MINIO_ROOT_PASSWORD", "change_me_local_minio"),
+        ),
+        secure=secure,
+    )
+    workspace_bucket = src_env.get("MINIO_BUCKET_ML_FEATURES", "lakehouse-ml-features")
+    gold_bucket = src_env.get("MINIO_BUCKET_GOLD", "lakehouse-gold")
+    results: dict[str, str] = {}
+    for off in offices:
+        office_id = str(off.get("office_id") or "").strip()
+        minio_prefix = str(off.get("minio_prefix") or f"offices/{office_id}/").strip()
+        if not office_id:
+            continue
+        policy_name = f"office-{office_id}"
+        policy_doc = build_office_iam_policy(
+            office_id,
+            minio_prefix,
+            workspace_bucket=workspace_bucket,
+            gold_bucket=gold_bucket,
+        )
+        admin.policy_add(policy_name, policy=policy_doc)
+        env_slug = office_id.upper().replace("-", "_")
+        ak = src_env.get(f"MINIO_OFFICE_{env_slug}_ACCESS_KEY", "").strip()
+        sk = src_env.get(f"MINIO_OFFICE_{env_slug}_SECRET_KEY", "").strip()
+        if ak and sk:
+            try:
+                admin.add_service_account(access_key=ak, secret_key=sk, name=f"eduoss-{policy_name}", policy=policy_doc)
+                results[office_id] = "created"
+            except (MinioAdminException, S3Error, ValueError, RuntimeError, OSError):
+                admin.update_service_account(access_key=ak, secret_key=sk, name=f"eduoss-{policy_name}", policy=policy_doc)
+                results[office_id] = "updated"
+        else:
+            results[office_id] = "policy_only"
+    return results
+
+
 def provision_minio_service_accounts(
     policies: dict[str, dict[str, object]],
     *,

@@ -182,8 +182,8 @@ def test_audit_drift_profiler_quoting_nan_and_sync_partial_http(tmp_path: Path, 
     import pytest as _pytest
 
     with _pytest.raises(ValueError, match="plaintext HTTP"):
-        om_mod["_validate_om_base_url"]("http://om.campus.edu:8585")
-    assert om_mod["_validate_om_base_url"]("https://om.campus.edu:8585") == "https://om.campus.edu:8585/api/v1"
+        om_mod["_validate_om_base_url"]("http://om.university.edu:8585")
+    assert om_mod["_validate_om_base_url"]("https://om.university.edu:8585") == "https://om.university.edu:8585/api/v1"
 
     sync_mod = runpy.run_path(str(REPO_ROOT / "03-data-governance/scripts/sync_column_governance.py"))
 
@@ -196,5 +196,83 @@ def test_audit_drift_profiler_quoting_nan_and_sync_partial_http(tmp_path: Path, 
 
     monkeypatch.setattr(sync_mod["requests"], "get", lambda *_a, **_kw: _ErrResp())
     with _pytest.raises(requests.HTTPError, match="503"):
-        sync_mod["_collect_live_openmetadata_tags"]("https://om.campus.edu/api/v1", {})
+        sync_mod["_collect_live_openmetadata_tags"]("https://om.university.edu/api/v1", {})
+
+
+def test_doctor_watch_alert_mode_shadow_tls_jwks_and_disk_saturation(tmp_path: Path) -> None:
+    # 1. Caddy internal 12h leaf cert passes; external 2d cert fails; external 10d cert warns
+    internal_res = doctor.check_tls_and_jwks_expiry(
+        {"EDUOSS_ENV": "demo", "EDUOSS_TLS_MODE": "internal"},
+        tls_inspector=lambda _u: (0.5, "CN=localhost"),
+    )
+    assert internal_res[0].status == doctor.STATUS_PASS
+
+    ext_fail = doctor.check_tls_and_jwks_expiry(
+        {"EDUOSS_ENV": "production", "EDUOSS_SECURITY_PROFILE": "standup", "EDUOSS_TLS_MODE": "acme", "OIDC_ISSUER_URL": "https://idp.university.edu"},
+        tls_inspector=lambda _u: (2.0, "CN=data.university.edu"),
+        jwks_inspector=lambda _i, _v: (True, 2, "https://idp.university.edu/keys"),
+    )
+    by_name = {c.name: c for c in ext_fail}
+    assert by_name["tls_cert_expiry"].status == doctor.STATUS_FAIL
+    assert by_name["oidc_jwks"].status == doctor.STATUS_PASS
+
+    ext_warn = doctor.check_tls_and_jwks_expiry(
+        {"EDUOSS_ENV": "production", "EDUOSS_SECURITY_PROFILE": "standup", "EDUOSS_TLS_MODE": "acme"},
+        tls_inspector=lambda _u: (10.0, "CN=data.university.edu"),
+    )
+    assert ext_warn[0].status == doctor.STATUS_WARN
+
+    # 2. Disk saturation thresholds & WAL PITR archive enforcement
+    sat_fail = doctor.check_wal_and_disk_saturation(
+        tmp_path,
+        {"EDUOSS_ENV": "production", "EDUOSS_SECURITY_PROFILE": "standup", "EDUOSS_ENABLE_PITR": "true"},
+        disk_usage_fn=lambda _p: (1000, 960, 40),
+    )
+    sat_map = {c.name: c for c in sat_fail}
+    assert sat_map["disk_saturation"].status == doctor.STATUS_FAIL
+    assert sat_map["wal_archive"].status == doctor.STATUS_FAIL
+
+    # 3. ALERT_MODE=shadow records alert event locally without paging external webhook; ALERT_MODE=live posts
+    sample_fail_report: doctor.DoctorReport = {
+        "timestamp_utc": datetime.now(UTC).isoformat(),
+        "eduoss_env": "production",
+        "source_mode": "campus",
+        "alert_mode": "shadow",
+        "summary": {"pass": 1, "warn": 0, "fail": 1, "passed": False},
+        "checks": [{"category": "host_env", "name": "disk_saturation", "status": "FAIL", "detail": "96% used", "remediation": ""}],
+    }
+    posted_urls: list[str] = []
+    alert_log = tmp_path / "doctor_alerts.jsonl"
+    ev_shadow = doctor.emit_doctor_alert(
+        sample_fail_report,
+        {"ALERT_MODE": "shadow", "DOCTOR_NOTIFICATION_URL": "https://hooks.university.edu/alert"},
+        alert_log_path=alert_log,
+        http_poster=lambda u, _p: (posted_urls.append(u), 200)[1],
+    )
+    assert ev_shadow["delivered"] is False and not posted_urls
+    ev_live = doctor.emit_doctor_alert(
+        sample_fail_report,
+        {"ALERT_MODE": "live", "DOCTOR_NOTIFICATION_URL": "https://hooks.university.edu/alert"},
+        alert_log_path=alert_log,
+        http_poster=lambda u, _p: (posted_urls.append(u), 200)[1],
+    )
+    assert ev_live["delivered"] is True and posted_urls == ["https://hooks.university.edu/alert"]
+
+    # 4. --watch executes exact bounded soak iterations cleanly
+    cycles: list[int] = []
+
+    def _fake_runner() -> doctor.DoctorReport:
+        cycles.append(1)
+        return {
+            "timestamp_utc": datetime.now(UTC).isoformat(),
+            "eduoss_env": "dev",
+            "source_mode": "synthetic",
+            "alert_mode": "shadow",
+            "summary": {"pass": 1, "warn": 0, "fail": 0, "passed": True},
+            "checks": [],
+        }
+
+    rc = doctor.run_doctor_watch(interval_s=0.1, iterations=2, runner_fn=_fake_runner, sleep_fn=lambda _s: None)
+    assert rc == 0 and len(cycles) == 2
+
 

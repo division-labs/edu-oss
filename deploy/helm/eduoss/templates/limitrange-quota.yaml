@@ -1,0 +1,25 @@
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: eduoss-namespace-quota
+  namespace: {{ .Values.namespace }}
+spec:
+  hard:
+    limits.cpu: {{ .Values.quotas.cpuLimit | quote }}
+    limits.memory: {{ .Values.quotas.memoryLimit | quote }}
+    pods: {{ .Values.quotas.pods | quote }}
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: eduoss-default-limits
+  namespace: {{ .Values.namespace }}
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: "1000m"
+        memory: "1Gi"
+      defaultRequest:
+        cpu: "100m"
+        memory: "128Mi"

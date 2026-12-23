@@ -1,0 +1,79 @@
+#cloud-config
+package_update: true
+package_upgrade: true
+packages:
+- auditd
+- audispd-plugins
+- ca-certificates
+- cryptsetup
+- curl
+- docker.io
+- docker-compose-v2
+- git
+- jq
+- nftables
+- python3-venv
+- unattended-upgrades
+write_files:
+- path: /etc/sysctl.d/99-eduoss-cis.conf
+  permissions: '0644'
+  owner: root:root
+  content: 'kernel.kptr_restrict=2
+
+    kernel.dmesg_restrict=1
+
+    kernel.unprivileged_bpf_disabled=1
+
+    net.ipv4.conf.all.rp_filter=1
+
+    net.ipv4.conf.all.accept_redirects=0
+
+    net.ipv4.conf.all.send_redirects=0
+
+    fs.protected_hardlinks=1
+
+    fs.protected_symlinks=1
+
+    '
+- path: /etc/audit/rules.d/99-eduoss-audit.rules
+  permissions: '0640'
+  owner: root:root
+  content: '-w /etc/eduoss/secrets -p wa -k eduoss_secrets
+
+    -w /etc/credstore.encrypted -p wa -k eduoss_systemd_creds
+
+    -w /var/run/docker.sock -p rwxa -k eduoss_docker_socket
+
+    -e 2
+
+    '
+- path: /etc/eduoss/provision-meta.json
+  permissions: '0600'
+  owner: root:root
+  content: "{\n  \"domain\": \"data-sandbox.university.edu\",\n  \"topology_mode\"\
+    : \"pooled_cluster\",\n  \"ingress_mode\": \"caddy_acme\",\n  \"security_profile\"\
+    : \"demo\"\n}\n"
+runcmd:
+- - sysctl
+  - --system
+- - systemctl
+  - enable
+  - --now
+  - auditd
+  - nftables
+  - docker
+- - mkdir
+  - -p
+  - /etc/eduoss/secrets
+  - /etc/credstore.encrypted
+  - /var/lib/eduoss/users
+  - /var/lib/eduoss/offices
+- - chmod
+  - '0700'
+  - /etc/eduoss/secrets
+  - /etc/credstore.encrypted
+- - chmod
+  - '0750'
+  - /var/lib/eduoss
+  - /var/lib/eduoss/users
+  - /var/lib/eduoss/offices

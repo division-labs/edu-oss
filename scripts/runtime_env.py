@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import platform
 import shutil
@@ -9,7 +10,7 @@ import subprocess
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.error import URLError
 from urllib.request import urlopen
 
@@ -22,6 +23,7 @@ ALL_PROD_PROFILES: tuple[str, ...] = (
     "mail-demo",
     "admin",
     "ide",
+    "multiuser",
     "ml",
     "gpu",
     "decider",
@@ -509,6 +511,26 @@ def run_in_app_network(
     return subprocess.run(full, input=stdin_text, capture_output=True, text=True, check=False, timeout=timeout)
 
 
+def cleanup_managed_user_workspaces(remove: bool = True) -> list[str]:
+    """Stop (and optionally remove) dynamically brokered `eduoss.component=user-workspace` containers."""
+    if not shutil.which("docker"):
+        return []
+    listed = subprocess.run(
+        ["docker", "ps", "-aq", "--filter", "label=eduoss.component=user-workspace"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    cids = [ln.strip() for ln in (listed.stdout or "").splitlines() if ln.strip()]
+    if not cids:
+        return []
+    if remove:
+        subprocess.run(["docker", "rm", "-f", *cids], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    else:
+        subprocess.run(["docker", "stop", *cids], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    return cids
+
+
 def resolve_portal_base_url(env_map: dict[str, str] | None = None) -> str:
     """Resolve canonical HTTPS portal base URL (matching Caddy default_sni / SAN)."""
     src = env_map if env_map is not None else os.environ
@@ -517,4 +539,32 @@ def resolve_portal_base_url(env_map: dict[str, str] | None = None) -> str:
         return explicit
     domain = str(src.get("EDUOSS_DOMAIN", "")).strip() or "localhost"
     return f"https://{domain}"
+
+
+def load_merged_env(
+    repo_root: Path,
+    filenames: tuple[str, ...] = (".env",),
+    *,
+    include_os_environ: bool = True,
+    env_override: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Merge repository env files, process environment, and explicit overrides deterministically."""
+    merged: dict[str, str] = {}
+    for fname in filenames:
+        merged.update(parse_env_file(repo_root / fname))
+    if include_os_environ:
+        merged.update({k: v for k, v in os.environ.items() if v is not None})
+    if env_override is not None:
+        merged.update(env_override)
+    return merged
+
+
+def load_python_module(module_name: str, path: Path) -> Any:
+    """Load an arbitrary repository Python file cleanly via importlib without mutating sys.path."""
+    spec = importlib.util.spec_from_file_location(module_name, path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Unable to load Python module spec from {path}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 

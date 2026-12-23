@@ -926,6 +926,8 @@ services:
       EDUOSS_ML_ENABLED: ${EDUOSS_ML_ENABLED:-auto}
       EDUOSS_REQUIRE_MFA: ${EDUOSS_REQUIRE_MFA:-false}
       OAUTH2_PROXY_ACR_VALUES: ${OAUTH2_PROXY_ACR_VALUES:-}
+      OIDC_ROLE_MAPPING_JSON: ${OIDC_ROLE_MAPPING_JSON:-}
+      EDUOSS_OFFICES_JSON: ${EDUOSS_OFFICES_JSON:-[]}
       OM_AUTH_PROVIDER: ${OM_AUTH_PROVIDER:-basic}
       OM_BOT_JWT_TOKEN: ${OM_BOT_JWT_TOKEN:-}
       OM_BOT_JWT_TOKEN_FILE: ${OM_BOT_JWT_TOKEN_FILE:-}
@@ -1118,6 +1120,16 @@ services:
       EDUOSS_ACME_EMAIL: ${EDUOSS_ACME_EMAIL:-admin@eduoss.local}
       EDUOSS_OLLAMA_UPSTREAM: ${EDUOSS_OLLAMA_UPSTREAM:-host.docker.internal:11434}
       TABULARIS_WEB_PROXY_SECRET: ${TABULARIS_WEB_PROXY_SECRET:-}
+      EDUOSS_MULTIUSER_ENABLED: ${EDUOSS_MULTIUSER_ENABLED:-false}
+      EDUOSS_WORKSPACE_BROKER_UPSTREAM: ${EDUOSS_WORKSPACE_BROKER_UPSTREAM:-workspace-broker:8090}
+      EDUOSS_IDE_UPSTREAM: ${EDUOSS_IDE_UPSTREAM:-vscodium:8080}
+      EDUOSS_DBA_ADMIN_UPSTREAM: ${EDUOSS_DBA_ADMIN_UPSTREAM:-tabularis:8080}
+      EDUOSS_DBA_ANALYST_UPSTREAM: ${EDUOSS_DBA_ANALYST_UPSTREAM:-tabularis-analyst:8080}
+      EDUOSS_IDE_GROUP_REGEX: ${EDUOSS_IDE_GROUP_REGEX:-(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)}
+      EDUOSS_OPS_GROUP_REGEX: ${EDUOSS_OPS_GROUP_REGEX:-(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)}
+      EDUOSS_GOV_GROUP_REGEX: ${EDUOSS_GOV_GROUP_REGEX:-(?i)(^|[ ,])eduoss-(admin|ir-analyst|provost)([ ,]|$)}
+      EDUOSS_ADMIN_GROUP_REGEX: ${EDUOSS_ADMIN_GROUP_REGEX:-(?i)(^|[ ,])eduoss-admin([ ,]|$)}
+      EDUOSS_ANALYST_GROUP_REGEX: ${EDUOSS_ANALYST_GROUP_REGEX:-(?i)(^|[ ,])eduoss-ir-analyst([ ,]|$)}
     ports:
       - "80:80"
       - "443:443"
@@ -1259,6 +1271,8 @@ services:
       - tabularis_data:/backup/tabularis_data:ro
       - tabularis_analyst_data:/backup/tabularis_analyst_data:ro
       - vscodium_scratch:/backup/vscodium_scratch:ro
+      - workspace_users:/backup/workspace_users:ro
+      - workspace_offices:/backup/workspace_offices:ro
       - ../workspace:/backup/workspace_projects:ro
       - dagster_home:/backup/dagster_home:ro
       - ../data:/backup/lakehouse_data:ro
@@ -1291,7 +1305,7 @@ services:
       TABULARIS_AUTH: proxy
       TABULARIS_PUBLIC_URL: https://${EDUOSS_DOMAIN:-localhost}
       TABULARIS_ALLOWED_ORIGINS: https://${EDUOSS_DOMAIN:-localhost}
-      TABULARIS_TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1/32
+      TABULARIS_TRUSTED_PROXIES: ${TABULARIS_TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1/32}
       TABULARIS_WEB_PROXY_SECRET: ${TABULARIS_WEB_PROXY_SECRET:-}
       TABULARIS_SECRET_KEY: ${TABULARIS_SECRET_KEY:-}
       TABULARIS_ALLOW_HIGH_RISK: "true"
@@ -1332,7 +1346,7 @@ services:
       TABULARIS_AUTH: proxy
       TABULARIS_PUBLIC_URL: https://${EDUOSS_DOMAIN:-localhost}
       TABULARIS_ALLOWED_ORIGINS: https://${EDUOSS_DOMAIN:-localhost}
-      TABULARIS_TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1/32
+      TABULARIS_TRUSTED_PROXIES: ${TABULARIS_TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1/32}
       TABULARIS_WEB_PROXY_SECRET: ${TABULARIS_WEB_PROXY_SECRET:-}
       TABULARIS_SECRET_KEY: ${TABULARIS_SECRET_KEY:-}
       TABULARIS_ALLOW_HIGH_RISK: ${TABULARIS_ANALYST_ALLOW_HIGH_RISK:-false}
@@ -1512,6 +1526,79 @@ services:
     networks:
       - eduoss_data_internal
 
+  workspace-broker:
+    <<: *hardened_security
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.4.0}
+    pull_policy: ${EDUOSS_PULL_POLICY:-missing}
+    profiles: ["multiuser"]
+    restart: unless-stopped
+    logging: *default_logging
+    user: "0:0"
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+    pids_limit: 128
+    cpus: 0.5
+    mem_limit: 256m
+    tmpfs:
+      - /tmp:mode=1777
+    depends_on:
+      docker-socket-proxy:
+        condition: service_started
+    entrypoint: []
+    command: ["python", "scripts/workspace_broker.py"]
+    environment:
+      DOCKER_HOST: tcp://docker-socket-proxy:2375
+      WORKSPACE_BROKER_HOST: 0.0.0.0
+      WORKSPACE_BROKER_PORT: "8090"
+      WORKSPACE_BROKER_TABULARIS_PORT: "8091"
+      EDUOSS_VSCODIUM_IMAGE: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-vscodium:${EDUOSS_IMAGE_TAG:-0.4.0}
+      EDUOSS_TABULARIS_IMAGE: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-tabularis:${EDUOSS_IMAGE_TAG:-0.4.0}
+      EDUOSS_INTERNAL_NETWORK: ${COMPOSE_PROJECT_NAME:-eduoss}_eduoss_data_internal
+      EDUOSS_USERS_ROOT: /var/lib/eduoss/users
+      EDUOSS_OFFICES_ROOT: /var/lib/eduoss/offices
+      EDUOSS_BI_DATA_ROOT: /app/data/bi
+      EDUOSS_ADMIN_GROUPS: ${EDUOSS_ADMIN_GROUPS:-eduoss-admin}
+      EDUOSS_IDE_GROUPS: ${EDUOSS_IDE_GROUPS:-eduoss-admin,eduoss-ir-analyst}
+      EDUOSS_OFFICES_JSON: ${EDUOSS_OFFICES_JSON:-[]}
+      EDUOSS_USER_MAX_CPU: ${EDUOSS_USER_MAX_CPU:-2.0}
+      EDUOSS_USER_MAX_MEMORY_GB: ${EDUOSS_USER_MAX_MEMORY_GB:-2.0}
+      EDUOSS_USER_PIDS_LIMIT: ${EDUOSS_USER_PIDS_LIMIT:-256}
+      EDUOSS_USER_PRIVATE_STORAGE_GB: ${EDUOSS_USER_PRIVATE_STORAGE_GB:-10.0}
+      EDUOSS_USER_IDLE_TIMEOUT_MINUTES: ${EDUOSS_USER_IDLE_TIMEOUT_MINUTES:-45}
+      MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://mlflow:5000/mlflow}
+      MINIO_ENDPOINT: http://minio:9000
+      OLLAMA_HOST: ${EDUOSS_CONTAINER_OLLAMA_HOST:-http://caddy:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma4:26b}
+      PGBOUNCER_HOST: sis-pgbouncer
+      PGBOUNCER_PORT: "5432"
+      SIS_POSTGRES_HOST: sis-postgres
+      SIS_POSTGRES_DB: ${SIS_POSTGRES_DB:-sis_oltp}
+      SIS_POSTGRES_USER: ${SIS_POSTGRES_USER:-sis_admin}
+      SIS_POSTGRES_PASSWORD: ${SIS_POSTGRES_PASSWORD:-}
+      TABULARIS_PUBLIC_URL: https://${EDUOSS_DOMAIN:-localhost}
+      TABULARIS_ALLOWED_ORIGINS: https://${EDUOSS_DOMAIN:-localhost}
+      TABULARIS_TRUSTED_PROXIES: ${TABULARIS_TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1/32}
+      TABULARIS_WEB_PROXY_SECRET: ${TABULARIS_WEB_PROXY_SECRET:-}
+      TABULARIS_SECRET_KEY: ${TABULARIS_SECRET_KEY:-}
+      TABULARIS_ANALYST_ALLOW_HIGH_RISK: ${TABULARIS_ANALYST_ALLOW_HIGH_RISK:-false}
+    volumes:
+      - ../data/bi:/app/data/bi:ro
+      - workspace_users:/var/lib/eduoss/users:rw
+      - workspace_offices:/var/lib/eduoss/offices:rw
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8090/healthz >/dev/null && curl -sf http://127.0.0.1:8091/healthz >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - eduoss_data_internal
+      - eduoss_socket_proxy
+
 volumes:
   sis_postgres_data:
   minio_data:
@@ -1542,6 +1629,8 @@ volumes:
   tabularis_analyst_data:
   vscodium_data:
   vscodium_scratch:
+  workspace_users:
+  workspace_offices:
   backup_scratch:
 
 networks:

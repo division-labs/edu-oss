@@ -130,7 +130,7 @@ make smoke-test
 | **Zensical Cookbook** | `http://127.0.0.1:3080` (or `/cookbook/`) | Editable IR & Analyst Cookbook (`Admin`/`Analyst` inline WYSIWYG editing behind Portal SSO) |
 | **EduAI (Local Chat)** | `http://127.0.0.1:8502` | Server-enforced RBAC (`X-Eduoss-Role` / `IR_AI_ROLE`) |
 
-> **Security Note:** Replace placeholder credentials in `.env` and front services with [`docs/Caddyfile.example`](./Caddyfile.example) + campus OIDC before exposing any port beyond `localhost`.
+> **Security Note:** Replace placeholder credentials in `.env` and front services with [`deploy/Caddyfile`](../deploy/Caddyfile) + campus OIDC before exposing any port beyond `localhost`.
 
 ---
 
@@ -144,7 +144,9 @@ make smoke-test
 | `make quickstart` / `quickstart-full` | One-command core stack or full 7-phase platform launch |
 | `make start` / `make start-core` | Fast-resume an already-initialized stack after `make stop` / `make down` (no re-seeding) |
 | `make smoke-test` | Health-check all live consoles and verify EduAI role-scoped RLS |
-| `make live-e2e` | Run live E2E injection check across EduAI, Superset & Frappe (`STAGE=baseline\|m0.2.1..m0.2.5\|m0.3.0`) |
+| `make verify-seams` | Run all live cross-service integration seams (including Postgres RLS & multi-user isolation) |
+| `make validate-diamond` | Run Diamond Service-Delivery Contract Suite and log hash-chained attestations |
+| `make security-redteam` | Run Adversarial Security Red-Team Suite and log hash-chained attestations |
 | `make phase1-up` / `phase1-down` | Start or stop Phase 1 containers (`sis-postgres`, `sis-pgbouncer`, `minio`) |
 | `make stop` | Gracefully stop Dagster (`:3000`) & EduAI (`:8502`) and pause all Compose stacks (keeps volumes) |
 | `make down` | Stop Dagster & EduAI and tear down all Compose containers/networks (keeps named volumes) |

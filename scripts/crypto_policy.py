@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Centralized crypto-agility & Post-Quantum Cryptography (PQC) drop-in policy registry (#141)."""
+"""Centralized crypto-agility & Post-Quantum Cryptography (PQC) drop-in policy registry."""
 
 from __future__ import annotations
 

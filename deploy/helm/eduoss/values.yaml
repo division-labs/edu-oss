@@ -1,0 +1,82 @@
+namespace: eduoss
+domain: data-sandbox.university.edu
+topologyMode: pooled_cluster
+image:
+  registry: ghcr.io/division-labs
+  tag: 0.5.0
+  pullPolicy: IfNotPresent
+storage:
+  rwoClassName: local-path
+  rwxClassName: longhorn
+  lakehouseSize: 50Gi
+  usersSize: 50Gi
+  officesSize: 75Gi
+externalSecrets:
+  enabled: true
+  apiVersion: external-secrets.io/v1
+  secretStoreName: eduoss-vault-store
+  secretStoreKind: ClusterSecretStore
+  targetSecretName: eduoss-platform-secrets
+workspaces:
+  multiuser: false
+  runtimeClassName: kata
+  maxCpu: '2.0'
+  maxMemory: 2048Mi
+  idleTimeoutMinutes: 45
+ai:
+  residencyPolicy: single_residency
+  ollamaMaxLoadedModels: 1
+  ollamaNumParallel: 1
+  ollamaKeepAlive: '0'
+  userMaxConcurrent: 2
+  userRpm: 12
+  userDailyBudget: 200
+  maxPromptChars: 2000
+  gpuEnabled: false
+pools:
+  core:
+    role: control-and-databases
+    count: 1
+    vcpu: 8
+    memory_gb: 32.0
+    disk_gb: 100
+    taints: []
+    labels:
+      eduoss.pool: core
+  storage:
+    role: pooled-storage-minio-rwx
+    count: 1
+    vcpu: 4
+    memory_gb: 16.0
+    disk_gb: 500
+    taints:
+    - eduoss.pool=storage:NoSchedule
+    labels:
+      eduoss.pool: storage
+      eduoss.luks: 'true'
+  workspaces:
+    role: ephemeral-analyst-and-agent-sandboxes
+    count: 1
+    vcpu: 4
+    memory_gb: 8.0
+    disk_gb: 100
+    taints:
+    - eduoss.pool=workspaces:NoSchedule
+    labels:
+      eduoss.pool: workspaces
+      eduoss.runtime: kata
+  gpu:
+    role: shared-inference-pool
+    count: 0
+    vcpu: 8
+    memory_gb: 32.0
+    disk_gb: 150
+    taints:
+    - nvidia.com/gpu=present:NoSchedule
+    labels:
+      eduoss.pool: gpu
+      eduoss.residency: single_residency
+quotas:
+  cpuLimit: '16'
+  memoryLimit: 64Gi
+  pods: '80'

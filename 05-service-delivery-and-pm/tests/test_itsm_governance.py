@@ -281,7 +281,7 @@ def test_m051_06_full_platform_domain_email_and_transition_standup(tmp_path: Pat
         mode="production",
         security_profile="standup",
         source_mode="campus",
-        domain="analytics.university.edu",
+        domain="data.university.edu",
         ingress_mode="caddy_acme",
         tls_mode="ir-ops@university.edu",
         acme_email="ir-ops@university.edu",
@@ -317,9 +317,9 @@ def test_m051_06_full_platform_domain_email_and_transition_standup(tmp_path: Pat
         ],
     )
     ov = prov_mod["provision_to_env_overrides"](cfg_sub)
-    assert ov["SUPERSET_PUBLIC_URL"] == "https://superset.analytics.university.edu"
-    assert ov["OAUTH2_PROXY_REDIRECT_URL"] == "https://auth.analytics.university.edu/oauth2/callback"
-    assert ov["OAUTH2_PROXY_COOKIE_DOMAINS"] == ".analytics.university.edu"
+    assert ov["SUPERSET_PUBLIC_URL"] == "https://superset.data.university.edu"
+    assert ov["OAUTH2_PROXY_REDIRECT_URL"] == "https://auth.data.university.edu/oauth2/callback"
+    assert ov["OAUTH2_PROXY_COOKIE_DOMAINS"] == ".data.university.edu"
     assert ov["OM_PRINCIPAL_DOMAIN"] == "university.edu"
     assert ov["SMTP_HOST"] == "smtp.university.edu" and ov["MAIL_FROM"] == "ir-helpdesk@university.edu"
     assert ov["ALERT_MODE"] == "live"
@@ -335,8 +335,8 @@ def test_m051_06_full_platform_domain_email_and_transition_standup(tmp_path: Pat
     cfg_path.write_text(json.dumps(cfg_sub.model_dump(by_alias=True)), encoding="utf-8")
     dry = tr_mod["transition_standup"](config_path=cfg_path, repo_root=tmp_path, dry_run=True)
     assert dry["dry_run"] is True and dry["passed"] is True
-    assert dry["domain"] == "analytics.university.edu"
-    assert "https://superset.analytics.university.edu/oauth-authorized/eduoss_oidc" in dry["checklist"]["oidc_redirect_uris"]
+    assert dry["domain"] == "data.university.edu"
+    assert "https://superset.data.university.edu/oauth-authorized/eduoss_oidc" in dry["checklist"]["oidc_redirect_uris"]
 
     (tmp_path / "02-elt-and-orchestration/university_analytics/seeds").mkdir(parents=True)
     (tmp_path / "data/exports").mkdir(parents=True)

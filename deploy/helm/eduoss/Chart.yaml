@@ -1,0 +1,7 @@
+apiVersion: v2
+name: eduoss
+description: EduOSS Higher-Education Lakehouse, Governance, BI & Multi-Office Workspace
+  Platform
+type: application
+version: 0.5.0
+appVersion: 0.5.0

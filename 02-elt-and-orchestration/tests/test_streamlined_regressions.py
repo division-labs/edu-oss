@@ -147,7 +147,7 @@ if (hostname === parentOriginHash || hostname.startsWith(parentOriginHash + '.')
         {"EDUOSS_ENV": "sandbox", "EDUOSS_SECURITY_PROFILE": "demo", "EDUOSS_TLS_MODE": "internal", "EDUOSS_DOMAIN": "localhost"},
         {"EDUOSS_ENV": "production", "EDUOSS_SECURITY_PROFILE": "standup", "EDUOSS_TLS_MODE": "internal", "EDUOSS_DOMAIN": "localhost"},
         {"EDUOSS_ENV": "demo", "EDUOSS_SECURITY_PROFILE": "demo", "EDUOSS_TLS_MODE": "acme", "EDUOSS_DOMAIN": "localhost"},
-        {"EDUOSS_ENV": "demo", "EDUOSS_SECURITY_PROFILE": "demo", "EDUOSS_TLS_MODE": "internal", "EDUOSS_DOMAIN": "demo.campus.edu"},
+        {"EDUOSS_ENV": "demo", "EDUOSS_SECURITY_PROFILE": "demo", "EDUOSS_TLS_MODE": "internal", "EDUOSS_DOMAIN": "demo.university.edu"},
     ):
         assert ds._demo_tls_overlay_files(REPO_ROOT, non_demo_env, dry_run=True) == ()
 

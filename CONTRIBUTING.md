@@ -13,20 +13,29 @@ Thank you for contributing to **edu-oss**!
    Keep every PR additive and non-breaking so `EDUOSS_ENV=dev` + `SOURCE_MODE=synthetic` (`make quickstart` / `make quickstart-full`) remain working on `main` at all times. Target `main` with `Closes #<issue-number>` in the PR body and squash-merge after CI passes.
 4. **Release cadence:** `v0.1.0`, `v0.2.0`, `v0.3.0`, and `v0.4.0` remain pinned by release tags (`main` stays green on every commit). Releases and pre-releases (`v0.4.0`, `v0.5.0-rc.1`, etc.) publish multi-arch GHCR images + OCI SBOMs via `.github/workflows/ghcr_images.yml`.
 
-## 5-Minute Local Verification Checklist
+## 5-Minute Local Verification Checklist (Zero Extra Global Installs)
+
+`make bootstrap` creates a self-contained `.venv/` from `uv.lock` bundling `ruff`, `pyright`, `sqlfluff`, `pytest`, `dbt`, `dlt`, and `duckdb`. Contributors do **not** need to install `tofu`, `helm`, `ansible-lint`, `trivy`, `cosign`, or Windows locally — GitHub Actions runs those checks automatically on every PR (including fork PRs).
 
 Before pushing a documentation, SQL, or Python branch, run the fast local loop:
 
 ```bash
-make bootstrap    # Creates .venv and copies .env.example -> .env
-make quickstart   # Runs core Postgres + MinIO + dlt + dbt + Phase 6 + pytest loop (~60s)
-make start        # Fast-resumes an initialized full stack (no re-seeding)
+make bootstrap    # Creates .venv from uv.lock and copies .env.example -> .env
 make lint         # Runs ruff, pyright, and sqlfluff (including ERP adapter templates)
 make test         # Runs full pytest guardrail suite (RLS, glossary parity, BI, ML, SLDS)
+make verify-iac   # Pure-Python parity check for OpenTofu/Ansible/Helm/cloud-init templates
+```
+
+If you are iterating on live containers locally, use:
+
+```bash
+make demo-up      # Starts the turnkey Portal stack (pulls GHCR images first)
+make doctor       # Read-only host, FERPA, RLS, TLS, and backup preflight diagnostic
+make verify-seams # Runs all live cross-service seams (including multi-user/multi-admin isolation)
 ```
 
 ## Pull Request Checklist
-Before opening a PR, run all automated quality gates locally:
+Before opening a PR, run the core local quality gates:
 
 ```bash
 make dbt-build   # Unified dbt Core models, snapshots & schema/singular tests
@@ -34,10 +43,11 @@ make lint        # ruff (Python) + pyright + sqlfluff (DuckDB/dbt SQL)
 make test        # pytest guardrails (RLS, glossary parity, BI, ML, SLDS)
 ```
 
-For milestone checkpoints, also run the live injection & E2E verification against the running stack:
+For milestone / release-candidate checkpoints against a running stack, maintainers also run:
 
 ```bash
-make live-e2e STAGE=m0.4.0   # Verifies live stack readiness, Portal/OIDC, Superset, Frappe & EduAI
+make validate-diamond  # Diamond service-delivery contract suite -> verification_ledger.jsonl
+make security-redteam  # Adversarial security red-team probes -> verification_ledger.jsonl
 ```
 
 ## Governance & Attribution

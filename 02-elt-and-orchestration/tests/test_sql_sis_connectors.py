@@ -72,19 +72,19 @@ def test_build_sql_erp_connection_uri_dialects_and_file_secret(
     with pytest.raises(RuntimeError, match="CAMPUS_SQL_URI"):
         build_sql_erp_connection_uri("banner")
 
-    monkeypatch.setenv("CAMPUS_SQL_HOST", "banner-db.campus.edu")
+    monkeypatch.setenv("CAMPUS_SQL_HOST", "banner-db.university.edu")
     monkeypatch.setenv("CAMPUS_SQL_DIALECT", "oracle")
     monkeypatch.setenv("CAMPUS_ORACLE_SERVICE", "BANPROD")
     monkeypatch.setenv("CAMPUS_SQL_USER", "ir_ro")
     monkeypatch.setenv("CAMPUS_SQL_PASSWORD_FILE", str(pw_file))
     uri_ora = build_sql_erp_connection_uri("banner")
-    assert uri_ora.startswith("oracle+oracledb://ir_ro:Campus_RO_Pw%2199@banner-db.campus.edu:1521/")
+    assert uri_ora.startswith("oracle+oracledb://ir_ro:Campus_RO_Pw%2199@banner-db.university.edu:1521/")
     assert "service_name=BANPROD" in uri_ora
 
     monkeypatch.setenv("CAMPUS_SQL_DIALECT", "mssql")
     monkeypatch.setenv("CAMPUS_SQL_DB", "JenzabarProd")
     uri_ms = build_sql_erp_connection_uri("jenzabar")
-    assert uri_ms == "mssql+pymssql://ir_ro:Campus_RO_Pw%2199@banner-db.campus.edu:1433/JenzabarProd"
+    assert uri_ms == "mssql+pymssql://ir_ro:Campus_RO_Pw%2199@banner-db.university.edu:1433/JenzabarProd"
 
 
 def _seed_banner_sqlite(db_path: Path) -> None:

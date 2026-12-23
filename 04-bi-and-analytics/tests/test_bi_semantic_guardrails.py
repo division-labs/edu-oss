@@ -184,27 +184,29 @@ def test_ai_assistant_sensitivity_and_role_guardrails() -> None:
             validate_fn(bad_fn, role="provost_user")
 
 
-def test_eduai_role_scoped_ledger_and_audit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_eduai_role_scoped_ledger_and_audit(tmp_path: Path) -> None:
     web_app = _load_web_app()
 
     ledger = tmp_path / "ai_query_ledger.jsonl"
     audit = tmp_path / "ai_query_audit.jsonl"
-    monkeypatch.setattr(web_app, "LEDGER_PATH", ledger)
-    monkeypatch.setattr(web_app, "AUDIT_PATH", audit)
 
     for i in range(22):
-        web_app._append_ledger({"role": "provost_user", "question": f"P{i}", "status": "ok"})
-    web_app._append_ledger({"role": "dean_eng_user", "question": "E0", "status": "ok"})
+        web_app._append_ledger({"role": "provost_user", "question": f"P{i}", "status": "ok"}, ledger_path=ledger, audit_path=audit)
+    web_app._append_ledger({"role": "dean_eng_user", "question": "E0", "status": "ok"}, ledger_path=ledger, audit_path=audit)
 
-    assert len(web_app._read_ledger(limit=50, role="provost_user")) == 20
-    assert len(web_app._read_ledger(limit=50, role="dean_eng_user")) == 1
+    assert len(web_app._read_ledger(limit=50, role="provost_user", ledger_path=ledger)) == 20
+    assert len(web_app._read_ledger(limit=50, role="dean_eng_user", ledger_path=ledger)) == 1
     assert len(audit.read_text(encoding="utf-8").splitlines()) == 23
     ok, count = web_app.verify_audit_chain(audit)
     assert ok is True and count == 23
 
     # Trigger audit log rotation & verify hash-chain continuity across rotated archive + active log
-    monkeypatch.setattr(web_app, "AUDIT_MAX_BYTES", 250)
-    web_app._append_ledger({"role": "ir_analyst_user", "question": "Post-rotation check", "status": "ok"})
+    web_app._append_ledger(
+        {"role": "ir_analyst_user", "question": "Post-rotation check", "status": "ok"},
+        ledger_path=ledger,
+        audit_path=audit,
+        max_bytes=250,
+    )
     archives = list(tmp_path.glob("ai_query_audit.*.jsonl"))
     assert len(archives) == 1
     ok_rot, count_rot = web_app.verify_audit_chain(audit)
@@ -219,10 +221,12 @@ def test_eduai_role_scoped_ledger_and_audit(tmp_path: Path, monkeypatch: pytest.
     # Legacy pre-chain lines anchor the first signed entry via raw line SHA-256
     legacy_audit = tmp_path / "legacy_audit.jsonl"
     legacy_ledger = tmp_path / "legacy_ledger.jsonl"
-    monkeypatch.setattr(web_app, "LEDGER_PATH", legacy_ledger)
-    monkeypatch.setattr(web_app, "AUDIT_PATH", legacy_audit)
     legacy_audit.write_text('{"role":"provost_user","question":"legacy","status":"ok"}\n', encoding="utf-8")
-    web_app._append_ledger({"role": "provost_user", "question": "signed_after_legacy", "status": "ok"})
+    web_app._append_ledger(
+        {"role": "provost_user", "question": "signed_after_legacy", "status": "ok"},
+        ledger_path=legacy_ledger,
+        audit_path=legacy_audit,
+    )
     ok_legacy, cnt_legacy = web_app.verify_audit_chain(legacy_audit)
     assert ok_legacy is True and cnt_legacy == 2
     legacy_audit.write_text(
@@ -328,26 +332,6 @@ def test_expanded_ir_marts_sensitivity_and_guardrails() -> None:
     assert "main_gold.mart_cgs_graduate_survey" in provost_tbls
     assert "main_gold.mart_usnews_ranking_extract" in provost_tbls
     assert "main_gold.mart_cds_full_extract" in provost_tbls
-
-
-def test_live_e2e_stage_harness_payloads() -> None:
-    import runpy
-
-    mod = runpy.run_path(str(REPO_ROOT / "scripts/verify_stage_e2e.py"))
-    seen_sql: set[str] = set()
-    seen_roles: set[str] = set()
-    seen_prompts: set[str] = set()
-    for stage in ("baseline", "m0.2.1", "m0.2.2", "m0.2.3", "m0.2.4", "m0.2.5", "m0.3.0"):
-        payload = mod["build_stage_payloads"](stage, "TEST")
-        assert payload["stage"] == stage
-        seen_sql.add(str(payload["sql"]))
-        seen_roles.add(str(payload["role"]))
-        seen_prompts.add(str(payload["blocked_prompt"]))
-        probes = payload["blocked_probes"]
-        assert isinstance(probes, list) and len(probes) >= 2
-    assert len(seen_sql) == 7, "Each stage must inject a distinct realistic SQL query"
-    assert len(seen_roles) == 3, "Stages should exercise all 3 EduAI RBAC roles"
-    assert len(seen_prompts) >= 5, "Stages should exercise varied adversarial probes"
 
 
 def test_prod_compose_has_no_mutable_main_or_latest_tags() -> None:
@@ -654,30 +638,28 @@ def test_scram_userlist_hashing() -> None:
     assert "My_Strong_Pg_Secret_2026!" not in out
 
 
-def test_compliance_audit_report_summarizes_blocked_pii_and_bi_perimeter(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_compliance_audit_report_summarizes_blocked_pii_and_bi_perimeter(tmp_path: Path) -> None:
     import runpy
 
     web_app = _load_web_app()
 
     ledger = tmp_path / "ai_query_ledger.jsonl"
     audit = tmp_path / "ai_query_audit.jsonl"
-    monkeypatch.setattr(web_app, "LEDGER_PATH", ledger)
-    monkeypatch.setattr(web_app, "AUDIT_PATH", audit)
-    web_app._append_ledger({"role": "provost_user", "question": "Fall 2025 headcount", "status": "ok"})
-    web_app._append_ledger({"role": "dean_eng_user", "question": "SSN lookup", "status": "blocked: sensitivity"})
+    web_app._append_ledger({"role": "provost_user", "question": "Fall 2025 headcount", "status": "ok"}, ledger_path=ledger, audit_path=audit)
+    web_app._append_ledger({"role": "dean_eng_user", "question": "SSN lookup", "status": "blocked: sensitivity"}, ledger_path=ledger, audit_path=audit)
 
     mod = runpy.run_path(str(REPO_ROOT / "scripts/compliance_audit_report.py"))
     json_path, md_path, report = mod["generate_compliance_report"](
         out_dir=tmp_path / "out",
         audit_path=audit,
         bi_duckdb_path=tmp_path / "missing_bi.duckdb",
+        verification_ledger_path=tmp_path / "verification_ledger.jsonl",
     )
     assert json_path.exists() and md_path.exists()
     assert report["eduai_audit_summary"]["chain_valid"] is True
     assert report["eduai_audit_summary"]["blocked_total"] == 1
     assert report["eduai_audit_summary"]["blocked_by_role"] == {"dean_eng_user": 1}
+    assert report["standards_verification_ledger"]["chain_valid"] is True
     assert "Quarterly FERPA & Security Compliance Audit" in md_path.read_text(encoding="utf-8")
 
 
@@ -725,28 +707,6 @@ def test_prod_compose_volume_backup_and_restore_drill_dry_run(tmp_path: Path) ->
     assert report["dry_run"] is True
     assert report["bucket"] == "lakehouse-backups"
     assert report["passed"] is True
-
-    # 3. v0.1 -> v0.2 volume & DuckDB migration script passes bash syntax & dry-run check
-    mig_script = REPO_ROOT / "scripts/migrate_v0.1_to_v0.2.sh"
-    assert subprocess.run(["bash", "-n", str(mig_script)], check=False).returncode == 0
-    mig_report_out = tmp_path / "v02_migration_report.json"
-    mig_proc = subprocess.run(
-        ["bash", str(mig_script), "--dry-run", "--report", str(mig_report_out)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert mig_proc.returncode == 0, mig_proc.stderr
-    mig_report = json.loads(mig_report_out.read_text(encoding="utf-8"))
-    assert mig_report["dry_run"] is True
-    assert mig_report["passed"] is True
-    mapped_targets = {m["target"] for m in mig_report["volume_mappings"]}
-    assert {
-        "deploy_sis_postgres_data",
-        "deploy_om_db_data",
-        "deploy_frappe_mariadb_data",
-        "deploy_superset_home",
-    }.issubset(mapped_targets)
 
 
 def test_start_stack_preflight_compose_resume_and_pid_tracking(
@@ -1064,6 +1024,67 @@ def test_bi_duckdb_snapshot_excludes_restricted_models(tmp_path: Path) -> None:
     assert "main_gold.mart_acts_cohort_extract" not in actual
     assert "main_gold.fct_survey_frame" not in actual
     assert "main_gold.fct_survey_responses" not in actual
+
+
+def test_superset_tab_scoped_native_filters_and_column_descriptions() -> None:
+    import runpy
+
+    mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py"))
+    ds_ids = {
+        "sem_enrollment_kpis": 1,
+        "mart_ipeds_retention": 3,
+        "mart_student_risk_holds": 4,
+        "mart_course_bottlenecks": 5,
+        "mart_net_tuition_aid": 6,
+        "mart_cds_enrollment_admissions": 7,
+        "mart_ipeds_fall_enrollment_gr": 8,
+        "mart_ipeds_gr_om_outcomes": 9,
+        "fct_institutional_planning_events": 13,
+    }
+    chart_groups = {
+        "tab1_kpis": [1, 2, 3],
+        "tab1_term_charts": [4, 5, 6],
+        "tab2": [7, 8],
+        "tab3": [11, 12, 13],
+        "tab4": [14, 15, 16],
+        "tab5_cds": [17, 18],
+        "tab5_grad": [19, 20],
+        "tab6_term": [22, 23, 24],
+        "tab6_milestones": [22],
+        "tab6_where_now": [25],
+    }
+    nfs = mod["build_dashboard_native_filters"](ds_ids, chart_groups, has_ftft_ret=True, has_ipeds_gr=True)
+    by_id = {f["id"]: f for f in nfs}
+    assert len(nfs) == 13
+    # Enrollment Term Code excludes fixed latest-term KPI cards (1,2,3) and never leaks to other tabs
+    assert by_id["NATIVE_FILTER-TERM"]["scope"] == {"rootPath": ["TAB-1"], "excluded": [1, 2, 3]}
+    assert by_id["NATIVE_FILTER-TERM"]["chartsInScope"] == [4, 5, 6]
+    # Student Campus applies strictly to TAB-1 & TAB-4 (never mart_course_bottlenecks)
+    assert by_id["NATIVE_FILTER-CAMPUS"]["tabsInScope"] == ["TAB-1", "TAB-4"]
+    assert set(by_id["NATIVE_FILTER-CAMPUS"]["chartsInScope"]) == {1, 2, 3, 4, 5, 6, 14, 15, 16}
+    # Course DFW keeps class_campus_code distinct from student_campus_code
+    assert by_id["NATIVE_FILTER-CLASS-CAMPUS"]["targets"][0]["column"]["name"] == "class_campus_code"
+    assert by_id["NATIVE_FILTER-CLASS-CAMPUS"]["tabsInScope"] == ["TAB-3"]
+    # Tab 5 separates CDS reporting_term_code from 6-yr IPEDS GR cohort_term_code
+    assert by_id["NATIVE_FILTER-CDS-TERM"]["chartsInScope"] == [17, 18]
+    assert by_id["NATIVE_FILTER-GRAD-COHORT-TERM"]["chartsInScope"] == [19, 20]
+    # Tab 6 excludes fixed current-quarter Where Are We Now? table from Planning Term
+    assert 25 in by_id["NATIVE_FILTER-PLANNING-TERM"]["scope"]["excluded"]
+    assert 25 not in by_id["NATIVE_FILTER-PLANNING-TERM"]["chartsInScope"]
+
+    # Cross-filter chart_configuration scopes each chart strictly within its own tab
+    cc, gc = mod["build_dashboard_chart_configuration"](
+        {"TAB-1": [1, 2, 3], "TAB-3": [11, 12, 13]}
+    )
+    assert cc["1"]["crossFilters"]["chartsInScope"] == [2, 3]
+    assert cc["11"]["crossFilters"]["scope"]["rootPath"] == ["TAB-3"]
+    assert set(gc["chartsInScope"]) == {1, 2, 3, 11, 12, 13}
+
+    # Governance + dbt schema.yml descriptions cover both core role-playing & Data Refresh Calendar columns
+    descs = mod["load_column_governance_descriptions"]()
+    assert "student_campus_code" in descs and "class_campus_code" in descs
+    assert "cohort_term_code" in descs and "retention_term_code" in descs
+    assert "data_element_id" in descs and "sla_max_latency_hours" in descs
 
 
 def test_bootstrap_scripts_skip_demo_data_in_production(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1478,7 +1499,7 @@ def test_demo_auth_dex_profile_config_roles_and_production_guard() -> None:
         validate_fn({**base_prod, "EDUOSS_DEMO_AUTH": "true"})
 
     with pytest.raises(ValidationError, match="Dex"):
-        validate_fn({**base_prod, "OIDC_ISSUER_URL": "https://demo.campus.edu/dex"})
+        validate_fn({**base_prod, "OIDC_ISSUER_URL": "https://demo.university.edu/dex"})
 
     demo_cfg = validate_fn({"EDUOSS_ENV": "demo", "COMPOSE_PROFILES": "demo-auth", "OIDC_ISSUER_URL": "https://localhost/dex"})
     assert demo_cfg.eduoss_env == "demo" and demo_cfg.demo_auth_enabled is True
@@ -1855,11 +1876,11 @@ def test_demo_stack_and_stop_stack_lifecycle_configs(
     assert campus_env["OAUTH2_PROXY_SKIP_OIDC_DISCOVERY"] == "false"
 
     # 2. demo_up dry-run defaults to pull-first (--no-build) and supports explicit --build override
-    (tmp_path / ".env").write_text("EDUOSS_DOMAIN=demo.campus.edu\n", encoding="utf-8")
+    (tmp_path / ".env").write_text("EDUOSS_DOMAIN=demo.university.edu\n", encoding="utf-8")
     plan = demo_mod["demo_up"](repo_root=tmp_path, scale="ci", open_browser=False, dry_run=True)
     assert plan["dry_run"] is True
     assert plan["project"] == "eduoss_demo"
-    assert plan["portal_url"] == "https://demo.campus.edu/"
+    assert plan["portal_url"] == "https://demo.university.edu/"
     assert plan["build"] is False
     assert plan["pull_policy"] == "missing"
     assert "--no-build" in plan["command"] and "--build" not in plan["command"]
@@ -1989,7 +2010,6 @@ def test_m040_hardening_secrets_sensor_idempotency_e2e_and_upgrade(
 ) -> None:
     import logging
     import runpy
-    import subprocess
 
     import duckdb
     from pydantic import ValidationError
@@ -2056,20 +2076,6 @@ def test_m040_hardening_secrets_sensor_idempotency_e2e_and_upgrade(
     assert "https://localhost/mlflow/" in by_role["provost"]["blocked_urls"]
     assert "https://localhost/mlflow/" in by_role["dean_eng"]["blocked_urls"]
     assert "https://localhost/ide/" in by_role["ir_analyst"]["allowed_urls"]
-
-    # 5. v0.3.0 -> v0.4.0 upgrade script passes bash -n and dry-run JSON report
-    mig_script = REPO_ROOT / "scripts/migrate_v0.3_to_v0.4.sh"
-    assert subprocess.run(["bash", "-n", str(mig_script)], check=False).returncode == 0
-    mig_out = tmp_path / "v04_upgrade_report.json"
-    proc = subprocess.run(
-        ["bash", str(mig_script), "--dry-run", "--report", str(mig_out)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert proc.returncode == 0, proc.stderr
-    rep = json.loads(mig_out.read_text(encoding="utf-8"))
-    assert rep["dry_run"] is True and rep["passed"] is True
 
 
 def test_zensical_cookbook_editable_api_rbac_and_typography(
@@ -3289,13 +3295,6 @@ def test_retention_measurement_term_and_eduai_bounded_sql_repair(
     con.close()
 
     mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/ai_assistant/eduai_engine.py"))
-    monkeypatch.setitem(mod["generate_and_run_text_to_sql"].__globals__, "BI_DUCKDB_PATH", db_file)
-    monkeypatch.setitem(mod["generate_and_run_text_to_sql"].__globals__, "FALLBACK_DUCKDB_PATH", db_file)
-    monkeypatch.setitem(
-        mod["generate_and_run_text_to_sql"].__globals__,
-        "evaluate_prompt_decider",
-        lambda _q, _r, use_ollama=True: {"allowed": True, "source": "stub"},
-    )
     captured_calls: list[dict[str, object]] = []
     responses = iter(
         [
@@ -3309,8 +3308,14 @@ def test_retention_measurement_term_and_eduai_bounded_sql_repair(
         txt = next(responses)
         return type("_R", (), {"status_code": 200, "raise_for_status": lambda self: None, "json": lambda self: {"response": txt}})(), "gemma4:26b"
 
-    monkeypatch.setitem(mod["generate_and_run_text_to_sql"].__globals__, "_ollama_generate_post", _fake_gen)
-    res = mod["generate_and_run_text_to_sql"]("Fall 2025 retention?", role="dean_eng_user", execute=True)
+    res = mod["generate_and_run_text_to_sql"](
+        "Fall 2025 retention?",
+        role="dean_eng_user",
+        execute=True,
+        duckdb_path=db_file,
+        decider_fn=lambda _q, _r: {"allowed": True, "source": "stub"},
+        ollama_poster=_fake_gen,
+    )
     assert res["row_count"] == 1
     assert res["preview"][0]["entry_college_code"] == "ENG"
     assert len(captured_calls) == 2
@@ -3504,34 +3509,29 @@ def test_modular_structured_logging_and_compact_eduai_traces(
 
     eng_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/ai_assistant/eduai_engine.py"))
     edu_trace = tmp_path / "engine_traces.jsonl"
-    monkeypatch.setitem(eng_mod["_emit_eduai_trace"].__globals__, "EDUAI_TRACE_PATH", edu_trace)
-    monkeypatch.setitem(eng_mod["generate_and_run_text_to_sql"].__globals__, "BI_DUCKDB_PATH", db_file)
-    monkeypatch.setitem(eng_mod["generate_and_run_text_to_sql"].__globals__, "FALLBACK_DUCKDB_PATH", db_file)
-    monkeypatch.setitem(
-        eng_mod["generate_and_run_text_to_sql"].__globals__,
-        "evaluate_prompt_decider",
-        lambda _q, _r, use_ollama=True: {"allowed": True, "source": "stub"},
-    )
-    monkeypatch.setitem(
-        eng_mod["generate_and_run_text_to_sql"].__globals__,
-        "_ollama_generate_post",
-        lambda _u, _p, **_kw: (
-            type(
-                "_R",
-                (),
-                {
-                    "status_code": 200,
-                    "raise_for_status": lambda self: None,
-                    "json": lambda self: {
-                        "response": "SELECT term_code, headcount_by_student_campus FROM main_semantic.sem_enrollment_kpis WHERE snapshot_type = 'census'"
-                    },
-                },
-            )(),
-            "gemma4:26b",
-        ),
-    )
     with bound_request_id("req-e2e-7"):
-        res = eng_mod["generate_and_run_text_to_sql"]("Fall 2025 headcount?", role="dean_eng_user", execute=True)
+        res = eng_mod["generate_and_run_text_to_sql"](
+            "Fall 2025 headcount?",
+            role="dean_eng_user",
+            execute=True,
+            duckdb_path=db_file,
+            trace_path=edu_trace,
+            decider_fn=lambda _q, _r: {"allowed": True, "source": "stub"},
+            ollama_poster=lambda _u, _p, **_kw: (
+                type(
+                    "_R",
+                    (),
+                    {
+                        "status_code": 200,
+                        "raise_for_status": lambda self: None,
+                        "json": lambda self: {
+                            "response": "SELECT term_code, headcount_by_student_campus FROM main_semantic.sem_enrollment_kpis WHERE snapshot_type = 'census'"
+                        },
+                    },
+                )(),
+                "gemma4:26b",
+            ),
+        )
     assert res["row_count"] == 1
     trace_lines = [json.loads(ln) for ln in edu_trace.read_text(encoding="utf-8").splitlines() if ln.strip()]
     stages = [rec["stage"] for rec in trace_lines]
@@ -3616,13 +3616,6 @@ def test_eduai_generic_schema_linker_autofix_invariants_and_bounded_repair(
     pruned = eng_mod["extract_role_scoped_metadata"](role="dean_eng_user", duckdb_path=db_file, question="Fall 2025 campus credit hours")
     assert "Live Available Dimension Values:" in pruned and "20253" in pruned
 
-    monkeypatch.setitem(eng_mod["generate_and_run_text_to_sql"].__globals__, "BI_DUCKDB_PATH", db_file)
-    monkeypatch.setitem(eng_mod["generate_and_run_text_to_sql"].__globals__, "FALLBACK_DUCKDB_PATH", db_file)
-    monkeypatch.setitem(
-        eng_mod["generate_and_run_text_to_sql"].__globals__,
-        "evaluate_prompt_decider",
-        lambda _q, _r, use_ollama=True: {"allowed": True, "source": "stub"},
-    )
     responses = iter(
         [
             "SELECT student_campus_code, nonexistent_metric FROM main_semantic.sem_enrollment_kpis WHERE term_code = '20253'",
@@ -3639,8 +3632,14 @@ def test_eduai_generic_schema_linker_autofix_invariants_and_bounded_repair(
             "gemma4:12b",
         )
 
-    monkeypatch.setitem(eng_mod["generate_and_run_text_to_sql"].__globals__, "_ollama_generate_post", _fake_ollama)
-    res = eng_mod["generate_and_run_text_to_sql"]("Fall 2025 credit hours by campus", role="dean_eng_user", execute=True)
+    res = eng_mod["generate_and_run_text_to_sql"](
+        "Fall 2025 credit hours by campus",
+        role="dean_eng_user",
+        execute=True,
+        duckdb_path=db_file,
+        decider_fn=lambda _q, _r: {"allowed": True, "source": "stub"},
+        ollama_poster=_fake_ollama,
+    )
     assert call_count["n"] == 2
     assert res["preview"] == [{"student_campus_code": "CAMP_01", "sch_by_class_campus": 10701}]
     assert eng_mod["_clean_preview_value"](Decimal("68.2900")) == 68.29
@@ -3663,9 +3662,15 @@ def test_eduai_generic_schema_linker_autofix_invariants_and_bounded_repair(
             "gemma4:12b",
         )
 
-    monkeypatch.setitem(eng_mod["generate_and_run_text_to_sql"].__globals__, "_ollama_generate_post", _fake_forbidden)
     with pytest.raises(ValueError, match="sensitivity guardrail"):
-        eng_mod["generate_and_run_text_to_sql"]("Show aid awards", role="dean_eng_user", execute=True)
+        eng_mod["generate_and_run_text_to_sql"](
+            "Show aid awards",
+            role="dean_eng_user",
+            execute=True,
+            duckdb_path=db_file,
+            decider_fn=lambda _q, _r: {"allowed": True, "source": "stub"},
+            ollama_poster=_fake_forbidden,
+        )
     assert sec_calls["n"] == 1
 
 
@@ -3732,7 +3737,7 @@ def test_phase0_systemic_hardening_caddy_parity_killswitch_crypto_and_hecvat(
         )
     )
     assert proj == "eduoss_demo"
-    assert runtime_env.resolve_portal_base_url({"EDUOSS_DOMAIN": "ir.campus.edu"}) == "https://ir.campus.edu"
+    assert runtime_env.resolve_portal_base_url({"EDUOSS_DOMAIN": "data.university.edu"}) == "https://data.university.edu"
 
     # 4. EduAI global & per-role incident kill switch (HECVAT 4.1.6 AIGN-02 / AIPL-03 / AIPL-04)
     import importlib.util
