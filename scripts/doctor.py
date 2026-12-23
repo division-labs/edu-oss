@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Read-only, non-destructive operator preflight & health diagnostic (`make doctor`, Issue #92)."""
+"""Read-only, non-destructive operator preflight & health diagnostic (`make doctor`)."""
 
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import platform
 import shutil
 import socket
@@ -24,7 +23,6 @@ import duckdb
 import psycopg2
 import requests
 import yaml
-from dotenv import dotenv_values
 from minio.error import S3Error
 from pydantic import ValidationError
 from urllib3.exceptions import HTTPError as Urllib3HTTPError
@@ -86,15 +84,9 @@ class DoctorReport(TypedDict):
 
 
 def _load_merged_env(repo_root: Path, env_override: dict[str, str] | None = None) -> dict[str, str]:
-    file_env = {
-        k: v
-        for k, v in dotenv_values(repo_root / ".env").items()
-        if k and v is not None
-    }
-    merged = {**file_env, **os.environ}
-    if env_override is not None:
-        merged.update(env_override)
-    return merged
+    from scripts.runtime_env import load_merged_env
+
+    return load_merged_env(repo_root, filenames=(".env",), env_override=env_override)
 
 
 def _detect_ram_gib() -> float | None:
@@ -424,7 +416,7 @@ def check_data_and_ferpa(
                 )
             )
 
-        # Data Refresh Calendar SLA freshness check (#151)
+        # Data Refresh Calendar SLA freshness check
         if "main_semantic.sem_data_refresh_calendar" in tables:
             try:
                 con_sla = duckdb.connect(str(bi_db), read_only=True)

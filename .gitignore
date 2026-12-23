@@ -1,7 +1,16 @@
 # Environment & secrets
 .env
+.env.demo
 .env.local
 .env.*.local
+deploy/secrets/
+deploy/tls/certs/
+
+# Infrastructure-as-Code state & caches
+.terraform/
+*.tfstate
+*.tfstate.*
+.terraform.lock.hcl
 
 # Python virtual environments & caches
 .venv/

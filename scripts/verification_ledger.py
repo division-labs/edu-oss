@@ -9,7 +9,6 @@ tamper-evident attestation ledger aligned with NIST SP 800-53 CA-7, SLSA, and HE
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import platform
 import subprocess
@@ -20,6 +19,10 @@ from pathlib import Path
 from typing import Any, Literal
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.runtime_env import load_python_module
 DEFAULT_VERIFICATION_LEDGER = REPO_ROOT / "data" / "audit" / "verification_ledger.jsonl"
 
 AttestationStatus = Literal["PASS", "FAIL", "PROVISIONAL", "WAIVED"]
@@ -39,12 +42,7 @@ def _get_audit_ledger_module() -> Any:
         scripts_dir = str(REPO_ROOT / "scripts")
         if scripts_dir not in sys.path:
             sys.path.insert(0, scripts_dir)
-        spec = importlib.util.spec_from_file_location("_eduoss_audit_ledger", mod_path)
-        if spec is None or spec.loader is None:
-            raise RuntimeError(f"Unable to load {mod_path}")
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _AUDIT_MOD = mod
+        _AUDIT_MOD = load_python_module("_eduoss_audit_ledger", mod_path)
     return _AUDIT_MOD
 
 

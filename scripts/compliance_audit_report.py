@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Quarterly FERPA, pg_roles/pgaudit, Superset Sandbox, and EduAI audit report (Issue #21)."""
+"""Quarterly FERPA, pg_roles/pgaudit, Superset Sandbox, and EduAI audit report."""
 
 from __future__ import annotations
 

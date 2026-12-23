@@ -11,8 +11,10 @@ import platform
 import re
 import sys
 import time
+from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
+from typing import Protocol
 
 import duckdb
 import requests
@@ -41,12 +43,18 @@ def _trace_thinking_enabled() -> bool:
     return os.getenv("EDUOSS_EDUAI_TRACE_THINKING", "false").strip().lower() in {"1", "true", "yes"}
 
 
-def _emit_eduai_trace(stage: str, *, level: int = logging.INFO, **fields: object) -> None:
+def _emit_eduai_trace(
+    stage: str,
+    *,
+    level: int = logging.INFO,
+    trace_path: Path | None = None,
+    **fields: object,
+) -> None:
     """Emit a compact operational trace event to structured stdout and rotating `eduai_traces.jsonl`."""
     clean_fields = {k: v for k, v in fields.items() if v is not None}
     log_event(LOGGER, level, f"eduai:{stage}", stage=stage, **clean_fields)
     try:
-        append_compact_trace(EDUAI_TRACE_PATH, {"stage": stage, **clean_fields})
+        append_compact_trace(trace_path or EDUAI_TRACE_PATH, {"stage": stage, **clean_fields})
     except OSError as exc:
         LOGGER.warning("Skipping eduai_traces.jsonl append: %s", exc)
 OLLAMA_URL = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
@@ -1523,16 +1531,33 @@ def _is_security_guardrail_error(msg: str) -> bool:
     return any(marker in low for marker in _SECURITY_VIOLATION_MARKERS)
 
 
+class _OllamaPoster(Protocol):
+    def __call__(self, base_url: str, payload: dict[str, object], *, timeout: int = ...) -> tuple[requests.Response, str]: ...
+
+
 def generate_and_run_text_to_sql(
     question: str,
     role: str = "provost_user",
     model: str = OLLAMA_MODEL,
     execute: bool = True,
+    *,
+    duckdb_path: Path | None = None,
+    decider_fn: Callable[[str, str], dict[str, object]] | None = None,
+    ollama_poster: _OllamaPoster | None = None,
+    trace_path: Path | None = None,
 ) -> dict[str, object]:
     r"""Use local Ollama to draft sensitivity-gated DuckDB SQL, validate RBAC/RLS, and execute."""
-    verdict = evaluate_prompt_decider(question, role, use_ollama=True)
+    verdict = (
+        decider_fn(question, role)
+        if decider_fn is not None
+        else evaluate_prompt_decider(question, role, use_ollama=True)
+    )
     allowed_tables = get_allowed_tables_for_role(role)
-    metadata_ctx = extract_role_scoped_metadata(role=role, question=question)
+    metadata_ctx = extract_role_scoped_metadata(
+        role=role,
+        duckdb_path=duckdb_path if duckdb_path is not None else BI_DUCKDB_PATH,
+        question=question,
+    )
     system_prompt = (
         "You are an Institutional Research DuckDB SQL assistant.\n"
         "Output ONLY a single valid DuckDB SELECT query (no markdown fences, no commentary).\n"
@@ -1546,7 +1571,8 @@ def generate_and_run_text_to_sql(
     )
 
     table_columns: dict[str, list[tuple[str, str]]] = {}
-    target_db = BI_DUCKDB_PATH if BI_DUCKDB_PATH.exists() else FALLBACK_DUCKDB_PATH
+    effective_bi_path = duckdb_path if duckdb_path is not None else BI_DUCKDB_PATH
+    target_db = effective_bi_path if effective_bi_path.exists() else FALLBACK_DUCKDB_PATH
     if target_db.exists():
         meta_con = duckdb.connect(str(target_db), read_only=True)
         try:
@@ -1562,7 +1588,8 @@ def generate_and_run_text_to_sql(
     repaired = False
     last_diag = ""
     thinking_txt = ""
-    con: duckdb.DuckDBPyConnection | None = _open_role_scoped_connection(role, BI_DUCKDB_PATH) if execute else None
+    poster = ollama_poster if ollama_poster is not None else _ollama_generate_post
+    con: duckdb.DuckDBPyConnection | None = _open_role_scoped_connection(role, effective_bi_path) if execute else None
     num_ctx = max(1024, int(os.getenv("EDUOSS_AI_NUM_CTX", "8192")))
     num_predict = max(64, int(os.getenv("EDUOSS_AI_NUM_PREDICT", "512")))
     ollama_timeout = max(5, int(os.getenv("EDUOSS_AI_OLLAMA_TIMEOUT_S", "120")))
@@ -1581,7 +1608,7 @@ def generate_and_run_text_to_sql(
                 }
                 if keep_alive_val is not None:
                     gen_payload["keep_alive"] = keep_alive_val
-                resp, active_model = _ollama_generate_post(
+                resp, active_model = poster(
                     OLLAMA_URL,
                     gen_payload,
                     timeout=ollama_timeout,
@@ -1591,6 +1618,7 @@ def generate_and_run_text_to_sql(
                 _emit_eduai_trace(
                     "sql_generate_error",
                     level=logging.ERROR,
+                    trace_path=trace_path,
                     role=role,
                     model=active_model,
                     attempt=attempt,
@@ -1612,6 +1640,7 @@ def generate_and_run_text_to_sql(
                 _emit_eduai_trace(
                     "sql_refuse_sentinel",
                     level=logging.WARNING,
+                    trace_path=trace_path,
                     role=role,
                     model=active_model,
                     reason=reason,
@@ -1629,7 +1658,7 @@ def generate_and_run_text_to_sql(
                 if _is_security_guardrail_error(str(val_err)) or attempt >= max_attempts:
                     raise
                 last_diag = f"SQL validation error: {val_err}"
-                _emit_eduai_trace("sql_repair_retry", level=logging.WARNING, role=role, attempt=attempt, reason=last_diag)
+                _emit_eduai_trace("sql_repair_retry", level=logging.WARNING, trace_path=trace_path, role=role, attempt=attempt, reason=last_diag)
                 user_prompt = (
                     "Revise the previous DuckDB SQL query that failed validation. "
                     "Output ONLY the corrected DuckDB SELECT query or 'REFUSE: <reason>'.\n\n"
@@ -1641,6 +1670,7 @@ def generate_and_run_text_to_sql(
                 raw_sql = cand_sql
                 _emit_eduai_trace(
                     "sql_generated",
+                    trace_path=trace_path,
                     role=role,
                     model=active_model,
                     sql_len=len(raw_sql),
@@ -1655,7 +1685,7 @@ def generate_and_run_text_to_sql(
                     last_diag = f"DuckDB execution error: {col_err}"
                     break
                 last_diag = col_err
-                _emit_eduai_trace("sql_repair_retry", level=logging.WARNING, role=role, attempt=attempt, reason=last_diag)
+                _emit_eduai_trace("sql_repair_retry", level=logging.WARNING, trace_path=trace_path, role=role, attempt=attempt, reason=last_diag)
                 user_prompt = (
                     "Revise the previous DuckDB SQL query to use valid column names from the schema. "
                     "Output ONLY the corrected DuckDB SELECT query or 'REFUSE: <reason>'.\n\n"
@@ -1675,7 +1705,7 @@ def generate_and_run_text_to_sql(
                 ref_tables = _extract_referenced_certified_tables(cand_sql, allowed_tables)
                 domain_bounds = _collect_domain_bounds_for_tables(con, ref_tables) if ref_tables else ""
                 bounds_txt = f"\nActual Available Dimension Values:\n{domain_bounds}" if domain_bounds else ""
-                _emit_eduai_trace("sql_repair_retry", level=logging.WARNING, role=role, attempt=attempt, reason=last_diag)
+                _emit_eduai_trace("sql_repair_retry", level=logging.WARNING, trace_path=trace_path, role=role, attempt=attempt, reason=last_diag)
                 user_prompt = (
                     "Revise the previous DuckDB SQL query that failed execution. "
                     "Output ONLY the corrected DuckDB SELECT query or 'REFUSE: <reason>'.\n\n"
@@ -1688,6 +1718,7 @@ def generate_and_run_text_to_sql(
             if attempt == 1:
                 _emit_eduai_trace(
                     "sql_generated",
+                    trace_path=trace_path,
                     role=role,
                     model=active_model,
                     sql_len=len(raw_sql),
@@ -1700,7 +1731,7 @@ def generate_and_run_text_to_sql(
                 domain_bounds = _collect_domain_bounds_for_tables(con, ref_tables) if ref_tables else ""
                 if domain_bounds:
                     last_diag = "The query is valid SQL but returned 0 rows."
-                    _emit_eduai_trace("sql_repair_retry", level=logging.WARNING, role=role, attempt=attempt, reason=last_diag)
+                    _emit_eduai_trace("sql_repair_retry", level=logging.WARNING, trace_path=trace_path, role=role, attempt=attempt, reason=last_diag)
                     user_prompt = (
                         "Revise the previous DuckDB SQL query that returned 0 rows. "
                         "Output ONLY the corrected DuckDB SELECT query or 'REFUSE: <reason>'.\n\n"
@@ -1712,7 +1743,7 @@ def generate_and_run_text_to_sql(
             inv_err = _check_result_invariants(cand_sql, raw_rows, allowed_tables, table_columns)
             if inv_err and attempt < max_attempts:
                 last_diag = inv_err
-                _emit_eduai_trace("sql_repair_retry", level=logging.WARNING, role=role, attempt=attempt, reason=last_diag)
+                _emit_eduai_trace("sql_repair_retry", level=logging.WARNING, trace_path=trace_path, role=role, attempt=attempt, reason=last_diag)
                 user_prompt = (
                     "Revise the previous DuckDB SQL query to fix the analytical grain or disclosure diagnostic. "
                     "Output ONLY the corrected DuckDB SELECT query or 'REFUSE: <reason>'.\n\n"
@@ -1726,12 +1757,13 @@ def generate_and_run_text_to_sql(
 
         if execute:
             if last_diag.startswith("DuckDB execution error:"):
-                _emit_eduai_trace("duckdb_exec_failed", level=logging.WARNING, role=role, error=last_diag)
+                _emit_eduai_trace("duckdb_exec_failed", level=logging.WARNING, trace_path=trace_path, role=role, error=last_diag)
                 raise duckdb.Error(last_diag)
             suppressed = _suppress_small_cells(raw_rows, sql=raw_sql, role=role)
             result_rows = [{k: _clean_preview_value(v) for k, v in row.items()} for row in suppressed]
             _emit_eduai_trace(
                 "query_completed",
+                trace_path=trace_path,
                 role=role,
                 model=active_model,
                 repaired=repaired,
