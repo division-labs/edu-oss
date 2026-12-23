@@ -322,16 +322,43 @@ def _default_pg_inspector(env_map: dict[str, str]) -> tuple[list[tuple[str, bool
     Returns:
         Tuple ``(role_privilege_tuples, public_policy_count)``.
     """
-    # Connect directly to SIS PostgreSQL using configured host/port/db credentials.
-    conn = psycopg2.connect(
-        host=env_map.get("SIS_POSTGRES_HOST", "127.0.0.1"),
-        port=int(env_map.get("SIS_POSTGRES_PORT", "5432")),
-        # Read database name, user, and password with local dev fallbacks.
-        dbname=env_map.get("SIS_POSTGRES_DB", "sis_oltp"),
-        user=env_map.get("SIS_POSTGRES_USER", "sis_admin"),
-        password=env_map.get("SIS_POSTGRES_PASSWORD", "change_me_local_oltp"),
-        connect_timeout=3,
-    )
+    from scripts.runtime_env import detect_active_compose_project, run_in_app_network
+
+    try:
+        conn = psycopg2.connect(
+            host=env_map.get("SIS_POSTGRES_HOST", "127.0.0.1"),
+            port=int(env_map.get("SIS_POSTGRES_PORT", "5432")),
+            dbname=env_map.get("SIS_POSTGRES_DB", "sis_oltp"),
+            user=env_map.get("SIS_POSTGRES_USER", "sis_admin"),
+            password=env_map.get("SIS_POSTGRES_PASSWORD", "change_me_local_oltp"),
+            connect_timeout=3,
+        )
+    except psycopg2.OperationalError as exc:
+        proj = detect_active_compose_project()
+        if not proj:
+            raise
+        probe = (
+            "import json, os, psycopg2\n"
+            "c = psycopg2.connect(host=os.getenv('SIS_POSTGRES_HOST','sis-postgres'),"
+            "port=int(os.getenv('SIS_POSTGRES_PORT','5432')),"
+            "dbname=os.getenv('SIS_POSTGRES_DB','sis_oltp'),"
+            "user=os.getenv('SIS_POSTGRES_USER','sis_admin'),"
+            "password=os.getenv('SIS_POSTGRES_PASSWORD','change_me_local_oltp'),connect_timeout=3)\n"
+            "cur = c.cursor()\n"
+            "cur.execute(\"SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname IN "
+            "('role_ir_analyst','ir_analyst_user','dean_eng_user','role_dean_engineering') ORDER BY rolname\")\n"
+            "roles = [[str(r[0]), bool(r[1]), bool(r[2])] for r in cur.fetchall()]\n"
+            "cur.execute(\"SELECT COUNT(*) FROM pg_policies WHERE schemaname = 'public'\")\n"
+            "cnt = int((cur.fetchone() or [0])[0])\n"
+            "c.close()\n"
+            "print(json.dumps({'roles': roles, 'policy_cnt': cnt}))\n"
+        )
+        res = run_in_app_network(proj, ["python", "-c", probe], timeout=15)
+        if res.returncode != 0 or not res.stdout.strip():
+            raise RuntimeError(res.stderr.strip() or "In-network PostgreSQL RLS probe failed") from exc
+        payload = json.loads(res.stdout.strip().splitlines()[-1])
+        return [(str(r[0]), bool(r[1]), bool(r[2])) for r in payload["roles"]], int(payload["policy_cnt"])
+
     try:
         # Inspect analyst/dean roles for `rolsuper`/`rolbypassrls` and count `pg_policies`.
         with conn.cursor() as cur:
@@ -809,13 +836,27 @@ def check_ingress_and_services(
                     )
                 )
 
-    # Probe Caddy reverse-proxy HTTPS health endpoint on configured domain.
-    domain = (env_map.get("EDUOSS_DOMAIN") or "127.0.0.1").strip()
+    from scripts.runtime_env import (
+        detect_active_compose_project,
+        resolve_local_ca_verify,
+        resolve_portal_base_url,
+        run_in_app_network,
+    )
+
+    base_url = resolve_portal_base_url(env_map)
     tls_mode = (env_map.get("EDUOSS_TLS_MODE") or "internal").strip().lower()
-    caddy_code = getter(f"https://{domain}/caddy-healthz", tls_mode != "internal")
-    # Record PASS on HTTP 200 `/caddy-healthz`, else FAIL in production or WARN locally.
+    ca_verify = resolve_local_ca_verify(repo_root, env_map)
+    caddy_verify: bool | str = ca_verify if (http_getter is None and isinstance(ca_verify, str)) else (tls_mode != "internal")
+    if http_getter is None:
+        try:
+            caddy_resp = requests.get(f"{base_url}/caddy-healthz", timeout=3, allow_redirects=False, verify=caddy_verify)
+            caddy_code: int | None = caddy_resp.status_code
+        except requests.RequestException:
+            caddy_code = getter(f"{base_url}/caddy-healthz", False)
+    else:
+        caddy_code = getter(f"{base_url}/caddy-healthz", tls_mode != "internal")
     if caddy_code == 200:
-        results.append(CheckResult("ingress_services", "caddy_ingress", STATUS_PASS, f"Caddy HTTPS healthy at https://{domain}/caddy-healthz"))
+        results.append(CheckResult("ingress_services", "caddy_ingress", STATUS_PASS, f"Caddy HTTPS healthy at {base_url}/caddy-healthz"))
     else:
         st = STATUS_FAIL if eduoss_env == "production" else STATUS_WARN
         # Warn in dev/demo when unified Caddy gateway is not running.
@@ -825,38 +866,59 @@ def check_ingress_and_services(
                 "caddy_ingress",
                 # Report unreachable Caddy gateway with `make prod-up` hint.
                 st,
-                f"Caddy HTTPS not responding at https://{domain}/caddy-healthz (normal in local dev)",
+                f"Caddy HTTPS not responding at {base_url}/caddy-healthz (normal in local dev)",
                 "Run `make prod-up` for unified Caddy + OIDC TLS ingress.",
             )
         )
 
     # Define dev-port health probes across core and optional platform services.
     endpoints = (
-        ("minio", "http://127.0.0.1:9000/minio/health/live", True, True),
-        ("superset", "http://127.0.0.1:8088/health", True, True),
-        # Frappe Helpdesk and Zensical Cookbook endpoints.
-        ("frappe", "http://127.0.0.1:8089/api/method/ping", True, True),
-        ("cookbook", "http://127.0.0.1:3080/", True, False),
-        ("openmetadata", "http://127.0.0.1:8585/api/v1/system/version", True, False),
-        # Dagster, EduAI, Tabularis Web, and MLflow health endpoints.
-        ("dagster", "http://127.0.0.1:3000/", True, True),
-        ("eduai", f"http://127.0.0.1:{env_map.get('IR_AI_PORT', '8502')}/healthz", True, True),
-        ("tabularis", "https://127.0.0.1:8978/healthz", False, False),
-        ("mlflow", "http://127.0.0.1:5000/mlflow/health", True, False),
+        ("minio", "http://127.0.0.1:9000/minio/health/live", "http://minio:9000/minio/health/live", True, True),
+        ("superset", "http://127.0.0.1:8088/health", "http://superset:8088/health", True, True),
+        ("frappe", "http://127.0.0.1:8089/api/method/ping", "http://frappe-frontend:8080/api/method/ping", True, True),
+        ("cookbook", "http://127.0.0.1:3080/", "http://cookbook:8080/", True, False),
+        ("openmetadata", "http://127.0.0.1:8585/api/v1/system/version", "http://openmetadata-server:8585/api/v1/system/version", True, False),
+        ("dagster", "http://127.0.0.1:3000/", "http://127.0.0.1:3000/dagster/server_info", True, True),
+        ("eduai", f"http://127.0.0.1:{env_map.get('IR_AI_PORT', '8502')}/healthz", "http://eduai:8502/healthz", True, True),
+        ("tabularis", "https://127.0.0.1:8978/healthz", "http://tabularis:8080/healthz", False, False),
+        ("mlflow", "http://127.0.0.1:5000/mlflow/health", "http://mlflow:5000/mlflow/health", True, False),
     )
     # In production with healthy Caddy ingress, direct localhost service ports are intentionally closed.
     if eduoss_env == "production" and caddy_code == 200:
         results.append(CheckResult("ingress_services", "live_services", STATUS_PASS, "Production services fronted behind healthy Caddy TLS ingress"))
         return results
 
-    # Probe local service ports and separate required vs optional outages.
+    active_proj = detect_active_compose_project() if http_getter is None else None
+    if active_proj:
+        pub_host = (env_map.get("EDUOSS_DOMAIN") or "localhost").strip() or "localhost"
+        probe_spec = [
+            (name, internal_url, {"Host": pub_host} if name == "tabularis" else {})
+            for name, _local, internal_url, _v, _req in endpoints
+        ]
+        probe_code = (
+            "import json, requests, sys\n"
+            "specs = json.loads(sys.argv[1])\n"
+            "out = {}\n"
+            "for name, url, hdrs in specs:\n"
+            "    try:\n"
+            "        r = requests.get(url, headers=hdrs, timeout=3, allow_redirects=False)\n"
+            "        out[name] = r.status_code\n"
+            "    except Exception:\n"
+            "        out[name] = None\n"
+            "print(json.dumps(out))\n"
+        )
+        in_net = run_in_app_network(active_proj, ["python", "-c", probe_code, json.dumps(probe_spec)], timeout=20)
+        in_net_codes: dict[str, int | None] = (
+            json.loads(in_net.stdout.strip().splitlines()[-1]) if in_net.returncode == 0 and in_net.stdout.strip() else {}
+        )
+    else:
+        in_net_codes = {}
+
     down_required: list[str] = []
     down_optional: list[str] = []
     up_count = 0
-    # Classify each endpoint probe into healthy count vs required/optional outage lists.
-    for name, url, verify_tls, required in endpoints:
-        code = getter(url, verify_tls)
-        # Count HTTP 200/302 as up; otherwise bucket into required vs optional down list.
+    for name, url, _internal_url, verify_tls, required in endpoints:
+        code = in_net_codes.get(name) if active_proj else getter(url, verify_tls)
         if code in (200, 302):
             up_count += 1
         # Track failed required endpoints separately from optional console outages.
@@ -910,6 +972,8 @@ def _default_backup_inspector(env_map: dict[str, str]) -> tuple[bool, bool, date
     from minio import Minio
 
     # Parse MinIO endpoint scheme and construct root client for backup bucket metadata.
+    from scripts.runtime_env import detect_active_compose_project, run_in_app_network
+
     endpoint = env_map.get("MINIO_ENDPOINT", "http://127.0.0.1:9000")
     secure = endpoint.startswith("https://")
     host = endpoint.replace("https://", "").replace("http://", "").rstrip("/")
@@ -922,18 +986,51 @@ def _default_backup_inspector(env_map: dict[str, str]) -> tuple[bool, bool, date
         secret_key=env_map.get("MINIO_ROOT_PASSWORD", "change_me_local_minio"),
         secure=secure,
     )
-    # Return `(False, False, None)` immediately when backup bucket doesn't exist.
-    if not client.bucket_exists(bucket):
-        return False, False, None
-    # Verify versioning is Enabled and scan objects for the newest `last_modified` timestamp.
-    ver = client.get_bucket_versioning(bucket)
-    ver_ok = getattr(ver, "status", None) == "Enabled"
-    latest: datetime | None = None
-    # Scan backup bucket objects to locate newest `last_modified` timestamp.
-    for obj in client.list_objects(bucket, recursive=True):
-        if obj.last_modified and (latest is None or obj.last_modified > latest):
-            latest = obj.last_modified
-    return True, ver_ok, latest
+    try:
+        if not client.bucket_exists(bucket):
+            return False, False, None
+        ver = client.get_bucket_versioning(bucket)
+        ver_ok = getattr(ver, "status", None) == "Enabled"
+        latest: datetime | None = None
+        for obj in client.list_objects(bucket, recursive=True):
+            if obj.last_modified and (latest is None or obj.last_modified > latest):
+                latest = obj.last_modified
+        return True, ver_ok, latest
+    except (OSError, S3Error, Urllib3HTTPError) as exc:
+        proj = detect_active_compose_project()
+        if not proj:
+            raise
+        probe = (
+            "import json, os\n"
+            "from minio import Minio\n"
+            "ep = os.getenv('MINIO_ENDPOINT', 'http://minio:9000')\n"
+            "c = Minio(ep.replace('http://','').replace('https://','').rstrip('/'),"
+            "access_key=os.getenv('MINIO_ROOT_USER','minioadmin'),"
+            "secret_key=os.getenv('MINIO_ROOT_PASSWORD','minioadmin123'),"
+            "secure=ep.startswith('https://'))\n"
+            "b = os.getenv('MINIO_BUCKET_BACKUP','lakehouse-backups')\n"
+            "if not c.bucket_exists(b): print(json.dumps({'exists':False,'ver':False,'latest':None})); raise SystemExit(0)\n"
+            "ver = getattr(c.get_bucket_versioning(b), 'status', None) == 'Enabled'\n"
+            "latest = None\n"
+            "for obj in c.list_objects(b, recursive=True):\n"
+            "    if obj.last_modified and (latest is None or obj.last_modified > latest): latest = obj.last_modified\n"
+            "print(json.dumps({'exists':True,'ver':ver,'latest':latest.isoformat() if latest else None}))\n"
+        )
+        res = run_in_app_network(
+            proj,
+            ["python", "-c", probe],
+            env_vars={
+                "MINIO_ROOT_USER": env_map.get("MINIO_ROOT_USER", "minioadmin"),
+                "MINIO_ROOT_PASSWORD": env_map.get("MINIO_ROOT_PASSWORD", "minioadmin123"),
+                "MINIO_BUCKET_BACKUP": bucket,
+            },
+            timeout=15,
+        )
+        if res.returncode != 0 or not res.stdout.strip():
+            raise RuntimeError(res.stderr.strip() or "In-network MinIO backup probe failed") from exc
+        payload = json.loads(res.stdout.strip().splitlines()[-1])
+        latest_dt = datetime.fromisoformat(payload["latest"]) if payload.get("latest") else None
+        return bool(payload["exists"]), bool(payload["ver"]), latest_dt
 
 
 def check_backup_readiness(

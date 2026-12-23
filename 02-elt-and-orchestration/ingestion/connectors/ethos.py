@@ -901,7 +901,7 @@ def run_ethos_connector(
         page_limit=page_limit,
         configured_resources=configured_resources,
     )
-    from ingestion.connectors.router import resolve_dlt_schema_contract
+    from ingestion.connectors.router import reconcile_pending_dlt_packages, resolve_dlt_schema_contract
 
     # INVARIANT: `max_table_nesting=0` keeps nested EEDM objects (names, credentials,
     # academicPeriod refs) as raw JSON columns on the top-level table so dbt Ethos
@@ -914,6 +914,7 @@ def run_ethos_connector(
         dataset_name="raw_ethos",
     )
     # Apply `schema_contract` to guard against unexpected EEDM payload drift.
+    reconcile_pending_dlt_packages(pipeline, write_disposition="merge")
     load_info = pipeline.run(
         source,
         schema_contract=resolve_dlt_schema_contract(),

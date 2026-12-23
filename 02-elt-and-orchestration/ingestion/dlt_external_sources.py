@@ -54,10 +54,9 @@ def run_external_bronze(seed: int = 42, duckdb_path: Path | None = None) -> None
 
     # Ensure `scripts/` is importable so `resolve_duckdb_path` locates the active DB.
     repo_root = Path(__file__).resolve().parents[2]
-    scripts_dir = str(repo_root / "scripts")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    # Import shared DuckDB path resolver from `scripts/runtime_env.py`.
+    for path_entry in (str(repo_root / "scripts"), str(repo_root / "02-elt-and-orchestration")):
+        if path_entry not in sys.path:
+            sys.path.insert(0, path_entry)
     from runtime_env import resolve_duckdb_path
 
     # Seed PRNG deterministically so CI and local snapshots emit identical rows.
@@ -268,6 +267,8 @@ def run_external_bronze(seed: int = 42, duckdb_path: Path | None = None) -> None
 
     # Materialize all four external sources into DuckDB `raw_external` via Parquet
     # staging; nested Canvas `grades` dicts are automatically flattened by dlt.
+    from ingestion.connectors.router import reconcile_pending_dlt_packages
+
     pipeline = dlt.pipeline(
         # Logical dlt pipeline identifier for external sources state & schema storage.
         pipeline_name="external_sources_to_bronze",
@@ -283,6 +284,7 @@ def run_external_bronze(seed: int = 42, duckdb_path: Path | None = None) -> None
         dataset_name="raw_external",
     )
     # Run all four external resources in a single Parquet load package into `raw_external`.
+    reconcile_pending_dlt_packages(pipeline, write_disposition="replace")
     info = pipeline.run(
         [
             dlt.resource(crm_rows, name="crm_prospects_apps", write_disposition="replace"),

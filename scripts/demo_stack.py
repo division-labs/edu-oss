@@ -602,8 +602,7 @@ def _seed_demo_if_needed(
                 ui=ui,
             )
             if ui is not None:
-                ui.update("Building L1/L2 BI DuckDB snapshot")
-            # Run snapshot builder directly via `runpy.run_path`.
+                ui.update("Building L1/L2 BI DuckDB snapshot & exporting Gold Parquet to MinIO")
             _docker_exec(
                 app_ctr,
                 [
@@ -614,6 +613,25 @@ def _seed_demo_if_needed(
                 ],
                 # Pass DuckDB memory cap into BI snapshot container call.
                 env_vars=elt_env,
+                ui=ui,
+            )
+            _docker_exec(
+                app_ctr,
+                [
+                    "python",
+                    "-c",
+                    "import sys; sys.path.insert(0, '/app/02-elt-and-orchestration'); "
+                    "from dagster import build_asset_context; "
+                    "from orchestration.definitions import gold_marts_to_minio_parquet; "
+                    "gold_marts_to_minio_parquet(build_asset_context())",
+                ],
+                env_vars={
+                    **elt_env,
+                    "MINIO_ENDPOINT": "http://minio:9000",
+                    "MINIO_GOLD_WRITER_ACCESS_KEY": env.get("MINIO_GOLD_WRITER_ACCESS_KEY", ""),
+                    "MINIO_GOLD_WRITER_SECRET_KEY": env.get("MINIO_GOLD_WRITER_SECRET_KEY", ""),
+                },
+                check=False,
                 ui=ui,
             )
         elif not bi_db.exists():
@@ -893,6 +911,31 @@ def _bootstrap_consoles(
         check=False,
         ui=ui,
     )
+
+    mlflow_ctr = _container_name("mlflow")
+    mlflow_status = subprocess.run(
+        ["docker", "inspect", "--format", "{{.State.Health.Status}}", mlflow_ctr],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if fresh_seed and mlflow_status.returncode == 0 and mlflow_status.stdout.strip() == "healthy":
+        if ui is not None:
+            ui.update("Seeding initial MLflow Model Registry run (gateway_dfw_risk_xgboost)")
+        _docker_exec(
+            _container_name("dagster-webserver"),
+            ["python", "/app/04-bi-and-analytics/ml/gateway_dfw_xgboost.py", "--no-write-to-duckdb"],
+            env_vars={
+                "DUCKDB_PATH": "/app/data/bi/university_lakehouse_bi.duckdb",
+                "MLFLOW_TRACKING_URI": "http://mlflow:5000/mlflow",
+                "MLFLOW_S3_ENDPOINT_URL": "http://minio:9000",
+                "MINIO_ENDPOINT": "http://minio:9000",
+                "MINIO_ML_PIPELINE_ACCESS_KEY": env.get("MINIO_ML_PIPELINE_ACCESS_KEY", ""),
+                "MINIO_ML_PIPELINE_SECRET_KEY": env.get("MINIO_ML_PIPELINE_SECRET_KEY", ""),
+            },
+            check=False,
+            ui=ui,
+        )
 
 
 def _provision_tabularis_connections(

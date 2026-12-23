@@ -174,7 +174,7 @@ def test_ir_analyst_non_superuser_rbac_and_aid_isolation() -> None:
 
 def test_pgbouncer_multi_user_rbac_when_available() -> None:
     pgbouncer_port = int(os.getenv("SIS_PGBOUNCER_PORT", "6432"))
-    host = os.getenv("SIS_POSTGRES_HOST", "localhost")
+    host = os.getenv("SIS_PGBOUNCER_HOST", os.getenv("SIS_POSTGRES_HOST", "localhost"))
     dbname = os.getenv("SIS_POSTGRES_DB", "sis_oltp")
     try:
         conn = psycopg2.connect(
@@ -186,7 +186,8 @@ def test_pgbouncer_multi_user_rbac_when_available() -> None:
             connect_timeout=2,
         )
     except psycopg2.OperationalError as exc:
-        if "could not connect" in str(exc).lower() or "connection refused" in str(exc).lower():
+        require_live = os.getenv("EDUOSS_REQUIRE_LIVE_DB", "").strip().lower() in {"1", "true", "yes"}
+        if not require_live and ("could not connect" in str(exc).lower() or "connection refused" in str(exc).lower()):
             pytest.skip(f"PgBouncer not listening on {host}:{pgbouncer_port}")
         raise
 

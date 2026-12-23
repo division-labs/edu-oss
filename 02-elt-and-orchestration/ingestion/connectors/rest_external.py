@@ -260,6 +260,8 @@ def run_canvas_connector(
         submissions_path=os.getenv("CANVAS_SUBMISSIONS_PATH", "").strip() or None,
     )
     # `max_table_nesting=1` flattens nested `grades` structs while avoiding deep child tables.
+    from ingestion.connectors.router import reconcile_pending_dlt_packages
+
     source = rest_api_source(rest_cfg, max_table_nesting=1)
     # Initialize dlt pipeline targeting `raw_external` on DuckDB or Postgres ODS.
     pipeline = dlt.pipeline(
@@ -268,6 +270,7 @@ def run_canvas_connector(
         dataset_name="raw_external",
     )
     # Apply `schema_contract` before loading into DuckDB or Postgres ODS.
+    reconcile_pending_dlt_packages(pipeline, write_disposition="merge")
     load_info = pipeline.run(
         source,
         schema_contract=resolve_dlt_schema_contract(),
@@ -427,6 +430,8 @@ def run_slate_connector(
         data_selector=os.getenv("SLATE_DATA_SELECTOR", "row").strip() or "row",
     )
     # Materialize Slate query rows into `raw_external.crm_prospects_apps`.
+    from ingestion.connectors.router import reconcile_pending_dlt_packages
+
     source = rest_api_source(rest_cfg, max_table_nesting=1)
     # Configure dlt pipeline targeted at `raw_external` on DuckDB or Postgres ODS.
     pipeline = dlt.pipeline(
@@ -435,6 +440,7 @@ def run_slate_connector(
         dataset_name="raw_external",
     )
     # Enforce `schema_contract` during load and report committed package count.
+    reconcile_pending_dlt_packages(pipeline, write_disposition="merge")
     load_info = pipeline.run(
         source,
         schema_contract=resolve_dlt_schema_contract(),
@@ -551,12 +557,15 @@ def run_csv_sis_connector(
         )
 
     # Create dlt pipeline targeting `raw_csv` in DuckDB or Server 1 Postgres ODS.
+    from ingestion.connectors.router import reconcile_pending_dlt_packages
+
     pipeline = dlt.pipeline(
         pipeline_name=f"campus_csv_{config.ingestion_target}",
         destination=_resolve_destination(config),
         # Write all Workday RaaS and Populi CSV feeds into the `raw_csv` dataset.
         dataset_name="raw_csv",
     )
+    reconcile_pending_dlt_packages(pipeline, write_disposition="replace")
 
     loaded_tables: list[str] = []
     # Run Workday Student RaaS JSON endpoints first when `WORKDAY_RAAS_BASE_URL` is set.

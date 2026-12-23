@@ -149,6 +149,21 @@ DEFAULT_STARTERS = [
 ]
 
 
+def is_eduai_enabled_for_role(role: str) -> tuple[bool, str]:
+    """Enforce global and per-role EduAI incident kill switch (HECVAT 4.1.6 AIGN-02 / AIPL-03 / AIPL-04)."""
+    raw_enabled = os.getenv("EDUOSS_EDUAI_ENABLED", "true").strip().lower()
+    if raw_enabled in {"0", "false", "no", "off"}:
+        return False, "EduAI is temporarily disabled by campus administrator (EDUOSS_EDUAI_ENABLED=false)."
+    disabled_roles = {
+        r.strip().lower()
+        for r in os.getenv("EDUOSS_EDUAI_DISABLED_ROLES", "").split(",")
+        if r.strip()
+    }
+    if role.strip().lower() in disabled_roles:
+        return False, f"EduAI is disabled for role '{role}' by campus administrator policy."
+    return True, ""
+
+
 def _canonical_entry_hash(entry_without_sig: dict[str, object]) -> str:
     """Delegate SHA-256 canonical digest computation to ``audit_ledger``.
 
@@ -2538,7 +2553,22 @@ class AssistantHandler(BaseHTTPRequestHandler):
             role: Verified caller RBAC role.
             question: Trimmed natural-language user question.
         """
-        # Reject empty questions immediately with 400 Bad Request.
+        ai_enabled, disabled_msg = is_eduai_enabled_for_role(role)
+        if not ai_enabled:
+            _append_ledger(
+                {
+                    "timestamp_utc": datetime.now(UTC).isoformat(),
+                    "role": role,
+                    "question": question,
+                    "sql": "",
+                    "row_count": 0,
+                    "status": f"disabled: {disabled_msg}",
+                }
+            )
+            out = json.dumps({"error": disabled_msg}).encode("utf-8")
+            self._send_bytes(out, "application/json", HTTPStatus.SERVICE_UNAVAILABLE)
+            return
+
         if not question:
             out = json.dumps({"error": "Question cannot be empty."}).encode("utf-8")
             self._send_bytes(out, "application/json", HTTPStatus.BAD_REQUEST)

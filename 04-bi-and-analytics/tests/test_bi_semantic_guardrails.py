@@ -705,7 +705,10 @@ def test_prod_compose_volume_backup_and_restore_drill_dry_run(tmp_path: Path) ->
     assert env["AWS_S3_BUCKET_LOOKUP"] == "path"
     assert "lakehouse-backups" in env["AWS_S3_BUCKET_NAME"]
     assert "GPG_PASSPHRASE" in env
-    assert all(str(v).endswith(":ro") for v in backup_svc["volumes"])
+    backup_vols = [str(v) for v in backup_svc["volumes"]]
+    assert "backup_scratch:/tmp" in backup_vols
+    non_scratch = [v for v in backup_vols if v != "backup_scratch:/tmp"]
+    assert non_scratch and all(":/backup/" in v and v.endswith(":ro") for v in non_scratch)
 
     # 2. Restore drill script passes bash syntax check & emits structured dry-run RPO/RTO report
     drill_script = REPO_ROOT / "scripts/restore_drill.sh"
@@ -3664,6 +3667,164 @@ def test_eduai_generic_schema_linker_autofix_invariants_and_bounded_repair(
     with pytest.raises(ValueError, match="sensitivity guardrail"):
         eng_mod["generate_and_run_text_to_sql"]("Show aid awards", role="dean_eng_user", execute=True)
     assert sec_calls["n"] == 1
+
+
+def test_phase0_systemic_hardening_caddy_parity_killswitch_crypto_and_hecvat(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify #241 Caddyfile parity, EduAI kill switch, crypto_policy ledger, hardening invariants & HECVAT links."""
+    import re
+    import subprocess
+    import sys
+    import threading
+
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    from scripts import check_container_hardening as cch
+    from scripts import runtime_env
+
+    # 1. Mechanical Caddyfile <-> Caddyfile.subdomains upstream parity (including keycloak:8080)
+    c_main = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
+    c_sub = (REPO_ROOT / "deploy/Caddyfile.subdomains").read_text(encoding="utf-8")
+    up_main = set(re.findall(r"reverse_proxy\s+([a-z0-9_-]+:\d+)", c_main))
+    up_sub = set(re.findall(r"reverse_proxy\s+([a-z0-9_-]+:\d+)", c_sub))
+    assert up_main == up_sub and "keycloak:8080" in up_sub
+
+    # 2. Container hardening invariants catch volume-backup missing /var/lock tmpfs and OpenSearch heap > 55%
+    assert cch.audit_compose_hardening(REPO_ROOT) == []
+    bad_doc: dict[str, object] = {
+        "networks": {
+            "eduoss_ingress": {},
+            "eduoss_data_internal": {"internal": True},
+            "eduoss_socket_proxy": {"internal": True},
+        },
+        "services": {
+            "volume-backup": {
+                "security_opt": ["no-new-privileges:true"],
+                "cap_drop": ["ALL"],
+                "read_only": True,
+                "pids_limit": 128,
+                "mem_limit": "512m",
+                "tmpfs": ["/tmp:mode=1777"],
+                "networks": ["eduoss_data_internal", "eduoss_socket_proxy"],
+                "volumes": [f"{v}:/backup/{v}:ro" for v in sorted(cch.REQUIRED_BACKUP_VOLUME_MOUNTS)],
+            },
+            "openmetadata-elasticsearch": {
+                "security_opt": ["no-new-privileges:true"],
+                "cap_drop": ["ALL"],
+                "read_only": True,
+                "pids_limit": 256,
+                "mem_limit": "1536m",
+                "environment": ["OPENSEARCH_JAVA_OPTS=-Xms1g -Xmx1g"],
+                "networks": ["eduoss_data_internal"],
+            },
+        },
+    }
+    bad_viols = cch._audit_compose_doc(bad_doc, label="synthetic")
+    assert any("missing writable /var/lock tmpfs" in v for v in bad_viols)
+    assert any("exceeds 55% of mem_limit" in v for v in bad_viols)
+
+    # 3. Zero-trust project detector & portal base URL resolver in runtime_env
+    proj = runtime_env.detect_active_compose_project(
+        cmd_runner=lambda _cmd: subprocess.CompletedProcess(
+            ["docker", "ps"], 0, stdout="eduoss_demo-caddy-1\neduoss_demo-dagster-webserver-1\n", stderr=""
+        )
+    )
+    assert proj == "eduoss_demo"
+    assert runtime_env.resolve_portal_base_url({"EDUOSS_DOMAIN": "ir.campus.edu"}) == "https://ir.campus.edu"
+
+    # 4. EduAI global & per-role incident kill switch (HECVAT 4.1.6 AIGN-02 / AIPL-03 / AIPL-04)
+    import importlib.util
+
+    wa_spec = importlib.util.spec_from_file_location("_eduoss_wa_p0", REPO_ROOT / "04-bi-and-analytics/ai_assistant/web_app.py")
+    assert wa_spec and wa_spec.loader
+    wa_mod = importlib.util.module_from_spec(wa_spec)
+    wa_spec.loader.exec_module(wa_mod)
+    monkeypatch.setenv("EDUOSS_EDUAI_ENABLED", "false")
+    ok_all, msg_all = wa_mod.is_eduai_enabled_for_role("provost_user")
+    assert ok_all is False and "EDUOSS_EDUAI_ENABLED=false" in msg_all
+    monkeypatch.setenv("EDUOSS_EDUAI_ENABLED", "true")
+    monkeypatch.setenv("EDUOSS_EDUAI_DISABLED_ROLES", "dean_eng_user")
+    assert wa_mod.is_eduai_enabled_for_role("dean_eng_user")[0] is False
+    assert wa_mod.is_eduai_enabled_for_role("provost_user")[0] is True
+
+    # 5. Audit ledger honors EDUOSS_CRYPTO_PROFILE (pqc_hybrid -> sha384) and verifies mixed chains cleanly
+    al_spec = importlib.util.spec_from_file_location("_eduoss_al_p0", REPO_ROOT / "04-bi-and-analytics/ai_assistant/audit_ledger.py")
+    assert al_spec and al_spec.loader
+    al_mod = importlib.util.module_from_spec(al_spec)
+    al_spec.loader.exec_module(al_mod)
+    audit_p = tmp_path / "ai_query_audit.jsonl"
+    ledger_p = tmp_path / "ai_query_ledger.jsonl"
+    lock = threading.Lock()
+    monkeypatch.setenv("EDUOSS_CRYPTO_PROFILE", "classical_modern")
+    al_mod.append_ledger({"role": "provost_user", "question": "Q1"}, ledger_path=ledger_p, audit_path=audit_p, lock=lock, default_role="provost_user", max_bytes=1024 * 1024, retention_days=30, max_archives=5)
+    monkeypatch.setenv("EDUOSS_CRYPTO_PROFILE", "pqc_hybrid")
+    al_mod.append_ledger({"role": "provost_user", "question": "Q2"}, ledger_path=ledger_p, audit_path=audit_p, lock=lock, default_role="provost_user", max_bytes=1024 * 1024, retention_days=30, max_archives=5)
+    recs = [json.loads(ln) for ln in audit_p.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    assert len(recs[0]["entry_sha256"]) == 64 and len(recs[1]["entry_sha256"]) == 96
+    assert al_mod.verify_audit_chain(audit_p) == (True, 2)
+
+    # 6. MLflow Model Registry name wired & HECVAT copyright guardrail + link-only standards catalog present
+    ml_src = (REPO_ROOT / "04-bi-and-analytics/ml/gateway_dfw_xgboost.py").read_text(encoding="utf-8")
+    assert 'registered_model_name="gateway_dfw_risk_xgboost"' in ml_src
+    phase7_readme = (REPO_ROOT / "07-executive-strategy-and-tco/README.md").read_text(encoding="utf-8")
+    assert "Official External Templates & Standards" in phase7_readme
+    assert "07-executive-strategy-and-tco/*.xlsx" in (REPO_ROOT / ".gitignore").read_text(encoding="utf-8")
+    hecvat_md = (REPO_ROOT / "07-executive-strategy-and-tco/HECVAT-4-RFP-Rubric.md").read_text(encoding="utf-8")
+    assert "One-Line Local-AI Proof" in hecvat_md and "OPEM-01..10" in hecvat_md
+
+    # 7. Dagster dbt assets depend strictly on sis_and_external_bronze and serialize DuckDB writers
+    from dagster import AssetKey
+
+    elt_dir = str(REPO_ROOT / "02-elt-and-orchestration")
+    if elt_dir not in sys.path:
+        sys.path.insert(0, elt_dir)
+    from orchestration import definitions as dag_defs
+
+    assert AssetKey("sis_and_external_bronze") in set(dag_defs.university_analytics_dbt_assets.asset_deps.values().__iter__().__next__()) or any(
+        AssetKey("sis_and_external_bronze") in deps for deps in dag_defs.university_analytics_dbt_assets.asset_deps.values()
+    )
+    assert dag_defs.full_elt_job.executor_def is dag_defs.in_process_executor
+    assert dag_defs.intraday_bi_refresh_job.executor_def is dag_defs.in_process_executor
+
+    # 8. Auditable dlt pending-package recovery: logs & drops replace; logs & fails loud on incremental merge
+    from ingestion.connectors.router import reconcile_pending_dlt_packages
+
+    class _FakePendingPipeline:
+        pipeline_name = "campus_test_pipe"
+        dataset_name = "raw_test"
+        has_pending_data = True
+
+        def __init__(self) -> None:
+            self.dropped = False
+
+        def list_extracted_load_packages(self) -> list[str]:
+            return ["1700000001.1"]
+
+        def list_normalized_load_packages(self) -> list[str]:
+            return ["1700000001.2"]
+
+        def drop_pending_packages(self) -> None:
+            self.dropped = True
+
+    rec_audit = tmp_path / "elt_recovery_audit.jsonl"
+    p_rep = _FakePendingPipeline()
+    rec = reconcile_pending_dlt_packages(p_rep, write_disposition="replace", audit_path=rec_audit)
+    assert rec is not None and rec["action"] == "dropped_orphaned_replace_packages" and p_rep.dropped is True
+
+    p_inc = _FakePendingPipeline()
+    monkeypatch.setenv("EDUOSS_DLT_DROP_PENDING_INCREMENTAL", "false")
+    with pytest.raises(RuntimeError, match="Pending incremental dlt load package"):
+        reconcile_pending_dlt_packages(p_inc, write_disposition="merge", audit_path=rec_audit)
+    assert p_inc.dropped is False
+    audit_lines = [json.loads(ln) for ln in rec_audit.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    assert [r["action"] for r in audit_lines] == [
+        "dropped_orphaned_replace_packages",
+        "blocked_pending_incremental_packages",
+    ]
+
+
 
 
 

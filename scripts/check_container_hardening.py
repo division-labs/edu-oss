@@ -203,6 +203,42 @@ def _audit_compose_doc(
             for req_vol in sorted(REQUIRED_BACKUP_VOLUME_MOUNTS):
                 if f"{req_vol}:/backup/" not in vol_joined:
                     violations.append(f"[{label}] volume-backup: missing stateful volume mount {req_vol}")
+            tmpfs_joined = "\n".join(str(t) for t in (svc.get("tmpfs") or []))
+            if "/var/lock" not in tmpfs_joined:
+                violations.append(f"[{label}] volume-backup: missing writable /var/lock tmpfs required under read_only: true")
+            if "/tmp" in tmpfs_joined or "backup_scratch:/tmp" not in vol_joined:
+                violations.append(
+                    f"[{label}] volume-backup: /tmp must use disk-backed volume backup_scratch:/tmp (not RAM tmpfs) to prevent OOM on large backups"
+                )
+            cap_add = {str(x) for x in (svc.get("cap_add") or [])}
+            if "DAC_READ_SEARCH" not in cap_add:
+                violations.append(
+                    f"[{label}] volume-backup: missing least-privilege DAC_READ_SEARCH capability needed to archive 0700 DB volumes mounted :ro"
+                )
+
+        if svc_name == "docker-socket-proxy":
+            proxy_env = svc.get("environment") or {}
+            info_val = str(proxy_env.get("INFO", "")) if isinstance(proxy_env, dict) else ""
+            if info_val != "1":
+                violations.append(
+                    f"[{label}] docker-socket-proxy: INFO must be '1' (read-only) so offen/docker-volume-backup isSwarm() check does not 403"
+                )
+
+        if svc_name == "openmetadata-elasticsearch":
+            mem_raw = str(svc.get("mem_limit") or "").strip().lower()
+            env_list = svc.get("environment") or []
+            env_joined = "\n".join(
+                f"{k}={v}" for k, v in env_list.items()
+            ) if isinstance(env_list, dict) else "\n".join(str(x) for x in env_list)
+            m_mem = re.match(r"^(\d+)([mg])$", mem_raw)
+            m_xmx = re.search(r"-Xmx(\d+)([mg])", env_joined, re.IGNORECASE)
+            if m_mem and m_xmx:
+                mem_mb = int(m_mem.group(1)) * (1024 if m_mem.group(2) == "g" else 1)
+                xmx_mb = int(m_xmx.group(1)) * (1024 if m_xmx.group(2).lower() == "g" else 1)
+                if xmx_mb > int(mem_mb * 0.55):
+                    violations.append(
+                        f"[{label}] openmetadata-elasticsearch: JVM -Xmx{xmx_mb}m exceeds 55% of mem_limit {mem_mb}m (OOM risk)"
+                    )
 
         # Ensure non-MinIO services never receive or reference `MINIO_ROOT_*` credentials.
         env = svc.get("environment") or {}

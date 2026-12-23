@@ -309,9 +309,27 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Generate quarterly FERPA, pgaudit, and Sandbox compliance audit.")
     parser.add_argument("--out-dir", default=str(DEFAULT_OUT_DIR), help="Output directory for JSON/MD audit artifacts")
     parser.add_argument("--stale-days", type=int, default=90, help="Age threshold in days for stale Superset Sandboxes")
+    parser.add_argument("--local", action="store_true", help="Force local host execution without delegating into Compose network")
     args = parser.parse_args()
 
     # Generate JSON + Markdown compliance artifacts and print JSON report to stdout.
+    if not args.local and not Path("/.dockerenv").exists():
+        sys.path.insert(0, str(REPO_ROOT))
+        from scripts.runtime_env import detect_active_compose_project, run_in_app_network
+
+        proj = detect_active_compose_project()
+        if proj:
+            in_net = run_in_app_network(
+                proj,
+                ["python", "scripts/compliance_audit_report.py", "--stale-days", str(args.stale_days)],
+                timeout=60,
+            )
+            if in_net.stdout:
+                print(in_net.stdout, end="")
+            if in_net.stderr:
+                print(in_net.stderr, file=sys.stderr, end="")
+            return in_net.returncode
+
     json_path, md_path, report = generate_compliance_report(
         out_dir=Path(args.out_dir),
         # Forward integer stale-day threshold from parsed CLI arguments.
