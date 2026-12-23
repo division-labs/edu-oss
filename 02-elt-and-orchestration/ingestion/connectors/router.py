@@ -20,6 +20,7 @@ import sys
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, Protocol, cast
 
@@ -38,6 +39,73 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
 from structured_log import get_logger, log_event
+
+ELT_RECOVERY_AUDIT_PATH = REPO_ROOT / "data" / "audit" / "elt_recovery_audit.jsonl"
+_RECOVERY_LOGGER = get_logger("eduoss.elt.recovery")
+
+
+def reconcile_pending_dlt_packages(
+    pipeline: Any,
+    *,
+    write_disposition: Literal["replace", "merge", "append"] = "replace",
+    audit_path: Path = ELT_RECOVERY_AUDIT_PATH,
+) -> dict[str, object] | None:
+    """Audit and reconcile orphaned pending dlt load packages after an interrupted/OOM run.
+
+    Full-snapshot ``replace`` pipelines record an immutable audit entry in
+    ``data/audit/elt_recovery_audit.jsonl`` before dropping stale partial packages.
+    Incremental ``merge`` / ``append`` pipelines fail loudly (unless explicitly overridden
+    via ``EDUOSS_DLT_DROP_PENDING_INCREMENTAL=true``) so no watermarked delta is silently lost.
+    """
+    has_pending = bool(getattr(pipeline, "has_pending_data", False))
+    extracted = list(pipeline.list_extracted_load_packages()) if hasattr(pipeline, "list_extracted_load_packages") else []
+    normalized = list(pipeline.list_normalized_load_packages()) if hasattr(pipeline, "list_normalized_load_packages") else []
+    if not has_pending and not extracted and not normalized:
+        return None
+
+    pipeline_name = str(getattr(pipeline, "pipeline_name", "unknown"))
+    dataset_name = str(getattr(pipeline, "dataset_name", "unknown"))
+    allow_inc_drop = os.getenv("EDUOSS_DLT_DROP_PENDING_INCREMENTAL", "false").strip().lower() in {"1", "true", "yes"}
+    should_drop = write_disposition == "replace" or allow_inc_drop
+    action = (
+        "dropped_orphaned_replace_packages"
+        if write_disposition == "replace"
+        else ("dropped_orphaned_incremental_override" if allow_inc_drop else "blocked_pending_incremental_packages")
+    )
+    record: dict[str, object] = {
+        "timestamp_utc": datetime.now(UTC).isoformat(),
+        "pipeline_name": pipeline_name,
+        "dataset_name": dataset_name,
+        "write_disposition": write_disposition,
+        "extracted_load_ids": [str(x) for x in extracted],
+        "normalized_load_ids": [str(x) for x in normalized],
+        "action": action,
+    }
+    try:
+        audit_path.parent.mkdir(parents=True, exist_ok=True)
+        with audit_path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, sort_keys=True) + "\n")
+    except OSError as exc:
+        _RECOVERY_LOGGER.warning("Unable to write ELT recovery audit record to %s: %s", audit_path, exc)
+
+    log_event(
+        _RECOVERY_LOGGER,
+        logging.WARNING,
+        "Orphaned pending dlt load package(s) detected",
+        pipeline=pipeline_name,
+        write_disposition=write_disposition,
+        extracted_count=len(extracted),
+        normalized_count=len(normalized),
+        action=action,
+    )
+    if should_drop:
+        pipeline.drop_pending_packages()
+        return record
+    raise RuntimeError(
+        f"Pending incremental dlt load package(s) detected on {pipeline_name} "
+        f"(extracted={extracted}, normalized={normalized}). Inspect and replay before overwriting, "
+        "or set EDUOSS_DLT_DROP_PENDING_INCREMENTAL=true after operator sign-off."
+    )
 
 CONN_LOGGER = get_logger("eduoss.connectors")
 

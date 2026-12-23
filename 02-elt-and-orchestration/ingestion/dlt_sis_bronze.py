@@ -255,6 +255,8 @@ def run_sis_bronze(duckdb_path: Path | None = None) -> None:
     target_duckdb.parent.mkdir(parents=True, exist_ok=True)
     mem_limit = os.getenv("EDUOSS_DUCKDB_MEM_LIMIT", "1500MB")
 
+    from ingestion.connectors.router import reconcile_pending_dlt_packages
+
     pipeline = dlt.pipeline(
         pipeline_name="sis_oltp_to_bronze",
         destination=dlt.destinations.duckdb(
@@ -265,6 +267,7 @@ def run_sis_bronze(duckdb_path: Path | None = None) -> None:
         ),
         dataset_name="raw_sis",
     )
+    reconcile_pending_dlt_packages(pipeline, write_disposition="replace")
 
     ref_tables = [t for t in SIS_TABLES if t.startswith(("ref_", "xw_"))]
     data_tables = [t for t in SIS_TABLES if t not in ref_tables]

@@ -53,6 +53,11 @@ logs/
 06-federal-reporting-accreditation-plan/state_slds/output/
 *.txt.log
 
+# Downloaded third-party copyrighted procurement/compliance templates (link-only in repo)
+07-executive-strategy-and-tco/templates/*.xlsx
+07-executive-strategy-and-tco/templates/*.docx
+07-executive-strategy-and-tco/templates/*.pdf
+
 # OS & editor files
 .DS_Store
 Thumbs.db

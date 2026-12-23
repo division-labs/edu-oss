@@ -178,12 +178,15 @@ def run_canvas_connector(
         enrollments_path=os.getenv("CANVAS_ENROLLMENTS_PATH", "").strip() or None,
         submissions_path=os.getenv("CANVAS_SUBMISSIONS_PATH", "").strip() or None,
     )
+    from ingestion.connectors.router import reconcile_pending_dlt_packages
+
     source = rest_api_source(rest_cfg, max_table_nesting=1)
     pipeline = dlt.pipeline(
         pipeline_name=f"campus_canvas_{config.ingestion_target}",
         destination=_resolve_destination(config),
         dataset_name="raw_external",
     )
+    reconcile_pending_dlt_packages(pipeline, write_disposition="merge")
     load_info = pipeline.run(
         source,
         schema_contract=resolve_dlt_schema_contract(),
@@ -291,12 +294,15 @@ def run_slate_connector(
         token=_get_secret("SLATE_API_TOKEN", ""),
         data_selector=os.getenv("SLATE_DATA_SELECTOR", "row").strip() or "row",
     )
+    from ingestion.connectors.router import reconcile_pending_dlt_packages
+
     source = rest_api_source(rest_cfg, max_table_nesting=1)
     pipeline = dlt.pipeline(
         pipeline_name=f"campus_slate_{config.ingestion_target}",
         destination=_resolve_destination(config),
         dataset_name="raw_external",
     )
+    reconcile_pending_dlt_packages(pipeline, write_disposition="merge")
     load_info = pipeline.run(
         source,
         schema_contract=resolve_dlt_schema_contract(),
@@ -368,11 +374,14 @@ def run_csv_sis_connector(
             "(Populi/Workday CSV folder) or WORKDAY_RAAS_BASE_URL."
         )
 
+    from ingestion.connectors.router import reconcile_pending_dlt_packages
+
     pipeline = dlt.pipeline(
         pipeline_name=f"campus_csv_{config.ingestion_target}",
         destination=_resolve_destination(config),
         dataset_name="raw_csv",
     )
+    reconcile_pending_dlt_packages(pipeline, write_disposition="replace")
 
     loaded_tables: list[str] = []
     if resolved_raas:

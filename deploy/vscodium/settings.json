@@ -17,5 +17,8 @@
     "university_analytics/dbt_packages": true,
     "university_analytics/.user.yml": true
   },
+  "extensions.autoCheckUpdates": false,
+  "extensions.autoUpdate": false,
+  "update.mode": "none",
   "telemetry.telemetryLevel": "off"
 }

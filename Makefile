@@ -20,7 +20,7 @@ ifneq ($(strip $(EDUOSS_PULL_POLICY)),)
 export EDUOSS_PULL_POLICY
 endif
 
-.PHONY: help bootstrap quickstart quickstart-full demo-up demo-pull demo-down demo-reset start start-core prod-up validate-env doctor check-hardening break-glass transition-email transition-standup export-ca compliance-audit restore-drill backup-worm-init deploy-upgrade rollback restore-live stop down reset eduai dagster phase1-up phase1-down minio-init init-campus purge-synthetic bronze-contract-check seed-ci seed-full dbt-build reconcile lint test smoke-test live-e2e vscode-setup pdf clean
+.PHONY: help bootstrap quickstart quickstart-full demo-up demo-pull demo-down demo-reset start start-core prod-up validate-env doctor check-hardening break-glass transition-email transition-standup export-ca compliance-audit restore-drill backup-worm-init deploy-upgrade rollback restore-live stop down reset eduai dagster phase1-up phase1-down minio-init init-campus purge-synthetic bronze-contract-check seed-ci seed-full dbt-build reconcile lint test test-rls-live verify-seams smoke-test live-e2e vscode-setup pdf clean
 
 help: ## Show available edu-oss starter commands
 	@awk 'BEGIN {FS = ":.*##"; printf "\n\033[1medu-oss — Higher-Education Data & Analytics Stack Commands\033[0m\n\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2} END {print ""} END {print "  Options: V=1 (or VERBOSE=1) for raw logs; PULL=1 to force-pull GHCR images.\n"}' $(MAKEFILE_LIST)
@@ -154,6 +154,12 @@ lint: ## Lint Python (ruff + pyright) and SQL (sqlfluff)
 
 test: ## Run RLS isolation and State SLDS edit-check tests
 	$(VENV_BIN)/pytest -n auto
+
+test-rls-live: ## Run all 7 PostgreSQL + PgBouncer RLS tests in-network (0 skipped) against active zero-trust stack
+	$(VENV_BIN)/python scripts/verify_live_seams.py --only seam_6_postgres_pgbouncer_rls_live
+
+verify-seams: ## Run pinned 10-seam live cross-service integration suite against active stack
+	$(VENV_BIN)/python scripts/verify_live_seams.py
 
 smoke-test: ## Health-check live local consoles (:8088, :8502, :8089, :3080, :3000, :8585, :9000) & EduAI RLS
 	@$(VENV_BIN)/python scripts/eduoss_cli.py smoke-test

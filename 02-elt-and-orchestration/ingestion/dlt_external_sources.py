@@ -200,6 +200,8 @@ def run_external_bronze(seed: int = 42, duckdb_path: Path | None = None) -> None
             "major_cip_1": rng.choice(["11.0701", "51.3801", "52.0301", "26.0101"]) if graduated else None,
         })
 
+    from ingestion.connectors.router import reconcile_pending_dlt_packages
+
     pipeline = dlt.pipeline(
         pipeline_name="external_sources_to_bronze",
         destination=dlt.destinations.duckdb(
@@ -210,6 +212,7 @@ def run_external_bronze(seed: int = 42, duckdb_path: Path | None = None) -> None
         ),
         dataset_name="raw_external",
     )
+    reconcile_pending_dlt_packages(pipeline, write_disposition="replace")
     info = pipeline.run(
         [
             dlt.resource(crm_rows, name="crm_prospects_apps", write_disposition="replace"),

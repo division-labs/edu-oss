@@ -600,6 +600,7 @@ def run_gateway_dfw_pipeline(
             mlflow_xgboost.log_model(
                 booster,
                 artifact_path="model",
+                registered_model_name="gateway_dfw_risk_xgboost",
                 signature=sig,
                 input_example=sample_df.iloc[:3],
                 model_format="ubj",
