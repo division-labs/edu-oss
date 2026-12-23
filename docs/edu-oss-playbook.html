@@ -704,9 +704,9 @@
     <pre><span class="tok-dir">edu-oss/</span>
 ├── <span class="tok-file">README.md</span>, <span class="tok-file">CHANGELOG.md</span>, <span class="tok-file">Makefile</span>, <span class="tok-file">pyproject.toml</span>, <span class="tok-file">uv.lock</span> <span class="tok-cmt"># Cross-platform CLI &amp; locked Python 3.12</span>
 ├── <span class="tok-file">LICENSE</span>, <span class="tok-file">NOTICE</span> &amp; <span class="tok-file">THIRD_PARTY_NOTICES.md</span>        <span class="tok-cmt"># Apache-2.0, copyleft &amp; SBOM docs</span>
-├── <span class="tok-dir">deploy/</span> &amp; <span class="tok-dir">scripts/</span>                                <span class="tok-cmt"># Unified Compose, Caddy/Dex OIDC, cross-platform CLIs</span>
+├── <span class="tok-dir">deploy/</span> &amp; <span class="tok-dir">scripts/</span>                                <span class="tok-cmt"># Compose, OpenTofu/Ansible/Helm IaC, Caddy/OIDC, CLIs</span>
 ├── <span class="tok-dir">workspace/</span>                                        <span class="tok-cmt"># Shared L2-isolated VSCodium/Dagster/Tabularis disk</span>
-├── <span class="tok-dir">docs/</span>                                             <span class="tok-cmt"># QUICKSTART, WALKTHROUGH, MIGRATION, Playbook</span>
+├── <span class="tok-dir">docs/</span>                                             <span class="tok-cmt"># QUICKSTART, WALKTHROUGH, Cutover/IT/QA Runbooks, Playbook</span>
 ├── <span class="tok-dir">01-oltp-olap-and-dba/</span>                             <span class="tok-cmt"># Postgres 16 + PgBouncer, 3NF/CDC &amp; ODS, RLS, ADR-001</span>
 ├── <span class="tok-dir">02-elt-and-orchestration/</span>                         <span class="tok-cmt"># dlt 5-ERP router, Bronze gate, dbt, Dagster, Calendar</span>
 ├── <span class="tok-dir">03-data-governance/</span>                               <span class="tok-cmt"># OpenMetadata 1.5.10, table/ML lineage, Glossary, FERPA</span>
@@ -824,7 +824,7 @@
 <span class="tok-cmt"># 3. Production Perimeter, Shadow Reconciliation &amp; Audits (EDUOSS_ENV=production)</span>
 <span class="tok-fn">make validate-env</span> &amp;&amp; <span class="tok-fn">make prod-up</span>             <span class="tok-cmt"># Enforces strong secrets, Campus OIDC &amp; Caddy TLS</span>
 <span class="tok-fn">make reconcile</span> &amp;&amp; <span class="tok-fn">make doctor</span>                 <span class="tok-cmt"># dbt-audit-helper shadow check &amp; stack health gate</span>
-<span class="tok-fn">make validate-diamond</span> &amp;&amp; <span class="tok-fn">make it-signoff-packet</span> <span class="tok-cmt"># Diamond E2E, Red-Team &amp; CISO/HECVAT 4.1.6 packet</span></pre>
+<span class="tok-fn">make validate-diamond</span> &amp;&amp; <span class="tok-fn">make security-redteam</span> <span class="tok-cmt"># Diamond E2E, Red-Team &amp; make it-signoff-packet</span></pre>
   </div>
   <p style="margin-bottom: 9px;">
     Rather than prescribing a greenfield software build, <code>edu-oss</code> structures its technical and governance
