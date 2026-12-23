@@ -13,6 +13,7 @@ import duckdb
 import requests
 from dagster import (
     AssetExecutionContext,
+    AssetKey,
     AssetSelection,
     DefaultScheduleStatus,
     DefaultSensorStatus,
@@ -24,10 +25,11 @@ from dagster import (
     SkipReason,
     asset,
     define_asset_job,
+    in_process_executor,
     run_failure_sensor,
     sensor,
 )
-from dagster_dbt import DbtCliResource, DbtProject, dbt_assets
+from dagster_dbt import DagsterDbtTranslator, DagsterDbtTranslatorSettings, DbtCliResource, DbtProject, dbt_assets
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -66,7 +68,21 @@ def sis_and_external_bronze(context: AssetExecutionContext) -> str:
     return result.as_asset_value()
 
 
-@dbt_assets(manifest=dbt_project.manifest_path)
+class _EduOssDbtTranslator(DagsterDbtTranslator):
+    """Map every dbt Bronze source across all ERPs onto `sis_and_external_bronze` so dbt never races dlt."""
+
+    def get_asset_key(self, dbt_resource_props: dict[str, object]) -> AssetKey:
+        if dbt_resource_props.get("resource_type") == "source":
+            return AssetKey("sis_and_external_bronze")
+        return super().get_asset_key(dbt_resource_props)
+
+
+@dbt_assets(
+    manifest=dbt_project.manifest_path,
+    dagster_dbt_translator=_EduOssDbtTranslator(
+        settings=DagsterDbtTranslatorSettings(enable_duplicate_source_asset_keys=True)
+    ),
+)
 def university_analytics_dbt_assets(
     context: AssetExecutionContext, dbt: DbtCliResource
 ) -> Iterator[object]:
@@ -272,6 +288,7 @@ def quarterly_compliance_audit_report(context: AssetExecutionContext) -> str:
 full_elt_job = define_asset_job(
     name="eduoss_daily_elt_job",
     selection=AssetSelection.all() - AssetSelection.assets(quarterly_compliance_audit_report),
+    executor_def=in_process_executor,
     tags={"dagster/max_concurrent_runs": "1"},
 )
 
@@ -283,6 +300,7 @@ intraday_bi_refresh_job = define_asset_job(
         ml_gateway_dfw_scoring,
         bi_duckdb_snapshot,
     ),
+    executor_def=in_process_executor,
     tags={"dagster/max_concurrent_runs": "1"},
 )
 

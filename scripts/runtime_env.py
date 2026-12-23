@@ -297,3 +297,53 @@ def docker_exec(
     if ui is not None:
         return ui.run(full, input_text=payload, check=check)
     return subprocess.run(full, input=payload, text=True, check=check)
+
+
+def detect_active_compose_project(
+    preferred: tuple[str, ...] = ("eduoss_demo", "eduoss_prod", "eduoss"),
+    cmd_runner: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None,
+) -> str | None:
+    """Detect a running zero-trust Compose project (with an active dagster-webserver helper container)."""
+    runner = cmd_runner or (lambda cmd: subprocess.run(cmd, capture_output=True, text=True, check=False))
+    if cmd_runner is None and shutil.which("docker") is None:
+        return None
+    res = runner(["docker", "ps", "--format", "{{.Names}}"])
+    if res.returncode != 0:
+        return None
+    running = {ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()}
+    for proj in preferred:
+        if f"{proj}-dagster-webserver-1" in running:
+            return proj
+    for name in sorted(running):
+        if name.endswith("-dagster-webserver-1"):
+            return name.removesuffix("-dagster-webserver-1")
+    return None
+
+
+def run_in_app_network(
+    project: str,
+    cmd: list[str],
+    *,
+    stdin_text: str | None = None,
+    env_vars: dict[str, str] | None = None,
+    timeout: int = 45,
+) -> subprocess.CompletedProcess[str]:
+    """Run a command inside the active zero-trust `eduoss_data_internal` network via dagster-webserver."""
+    full = ["docker", "exec"]
+    for key, val in (env_vars or {}).items():
+        full.extend(["-e", f"{key}={val}"])
+    if stdin_text is not None:
+        full.append("-i")
+    full.extend([f"{project}-dagster-webserver-1", *cmd])
+    return subprocess.run(full, input=stdin_text, capture_output=True, text=True, check=False, timeout=timeout)
+
+
+def resolve_portal_base_url(env_map: dict[str, str] | None = None) -> str:
+    """Resolve canonical HTTPS portal base URL (matching Caddy default_sni / SAN)."""
+    src = env_map if env_map is not None else os.environ
+    explicit = str(src.get("EDUOSS_BASE_URL", "")).strip().rstrip("/")
+    if explicit:
+        return explicit
+    domain = str(src.get("EDUOSS_DOMAIN", "")).strip() or "localhost"
+    return f"https://{domain}"
+

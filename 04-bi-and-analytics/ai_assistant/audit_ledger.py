@@ -34,10 +34,28 @@ def _anchor_path(audit_path: Path) -> Path:
     return audit_path.with_name(f"{audit_path.stem}.anchor.json")
 
 
-def canonical_entry_hash(entry_without_sig: dict[str, object]) -> str:
-    """Compute canonical SHA-256 hex digest over sorted compact JSON fields."""
-    payload = json.dumps(entry_without_sig, sort_keys=True, separators=(",", ":")).encode("utf-8")
+def _resolve_audit_hash_alg() -> str:
+    """Resolve active audit hash algorithm via centralized `scripts/crypto_policy.py` (default: sha256)."""
+    profile = os.getenv("EDUOSS_CRYPTO_PROFILE", "classical_modern").strip().lower() or "classical_modern"
+    try:
+        from crypto_policy import resolve_crypto_policy  # type: ignore[import-not-found]
+
+        return str(resolve_crypto_policy(profile).audit_hash_algorithm)
+    except (ImportError, ValueError):
+        return "sha384" if profile in {"pqc_hybrid", "pqc_strict"} else "sha256"
+
+
+def _digest_bytes(payload: bytes, alg: str | None = None) -> str:
+    chosen = alg or _resolve_audit_hash_alg()
+    if chosen == "sha384":
+        return hashlib.sha384(payload).hexdigest()
     return hashlib.sha256(payload).hexdigest()
+
+
+def canonical_entry_hash(entry_without_sig: dict[str, object], alg: str | None = None) -> str:
+    """Compute canonical cryptographic hex digest over sorted compact JSON fields."""
+    payload = json.dumps(entry_without_sig, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return _digest_bytes(payload, alg=alg)
 
 
 def last_audit_hash(audit_path: Path) -> str:
@@ -167,9 +185,11 @@ def verify_audit_chain(audit_path: Path) -> tuple[bool, int]:
             chain_started = True
             if rec.get("prev_sha256") != expected_prev:
                 return False, count
-            if sig != canonical_entry_hash(rec):
+            sig_str = str(sig or "")
+            sig_alg = "sha384" if len(sig_str) == 96 else "sha256"
+            if sig_str != canonical_entry_hash(rec, alg=sig_alg):
                 return False, count
-            expected_prev = str(sig)
+            expected_prev = sig_str
             count += 1
     return True, count
 

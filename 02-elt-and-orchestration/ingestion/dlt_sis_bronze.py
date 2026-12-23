@@ -245,15 +245,17 @@ def run_sis_bronze(duckdb_path: Path | None = None) -> None:
 
     _ensure_staging_dirs()
     repo_root = Path(__file__).resolve().parents[2]
-    scripts_dir = str(repo_root / "scripts")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
+    for path_entry in (str(repo_root / "scripts"), str(repo_root / "02-elt-and-orchestration")):
+        if path_entry not in sys.path:
+            sys.path.insert(0, path_entry)
     from runtime_env import resolve_duckdb_path
     from runtime_secrets import get_pg_connect_kwargs
 
     target_duckdb = duckdb_path if duckdb_path is not None else resolve_duckdb_path(repo_root)
     target_duckdb.parent.mkdir(parents=True, exist_ok=True)
     mem_limit = os.getenv("EDUOSS_DUCKDB_MEM_LIMIT", "1500MB")
+
+    from ingestion.connectors.router import reconcile_pending_dlt_packages
 
     pipeline = dlt.pipeline(
         pipeline_name="sis_oltp_to_bronze",
@@ -265,6 +267,7 @@ def run_sis_bronze(duckdb_path: Path | None = None) -> None:
         ),
         dataset_name="raw_sis",
     )
+    reconcile_pending_dlt_packages(pipeline, write_disposition="replace")
 
     ref_tables = [t for t in SIS_TABLES if t.startswith(("ref_", "xw_"))]
     data_tables = [t for t in SIS_TABLES if t not in ref_tables]

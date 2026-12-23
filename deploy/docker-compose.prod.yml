@@ -76,6 +76,8 @@ x-elt-env: &elt_env
   MINIO_GOLD_WRITER_SECRET_KEY: ${MINIO_GOLD_WRITER_SECRET_KEY:-}
   MINIO_ML_PIPELINE_ACCESS_KEY: ${MINIO_ML_PIPELINE_ACCESS_KEY:-}
   MINIO_ML_PIPELINE_SECRET_KEY: ${MINIO_ML_PIPELINE_SECRET_KEY:-}
+  MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+  AWS_EC2_METADATA_DISABLED: "true"
 
 x-frappe-image: &frappe_image
   image: ghcr.io/frappe/helpdesk@sha256:1f2c2f4e2dad3f9e83f3ab699332a393ff50db5642616644e27c84107cd98975
@@ -248,7 +250,7 @@ services:
     environment:
       - discovery.type=single-node
       - DISABLE_SECURITY_PLUGIN=true
-      - OPENSEARCH_JAVA_OPTS=-Xms1g -Xmx1g
+      - OPENSEARCH_JAVA_OPTS=-Xms640m -Xmx640m
     volumes:
       - om_search_data:/usr/share/opensearch/data
       - om_search_config:/usr/share/opensearch/config
@@ -657,6 +659,7 @@ services:
     depends_on:
       frappe-create-site:
         condition: service_completed_successfully
+    entrypoint: []
     command: ["node", "/home/frappe/frappe-bench/apps/frappe/socketio.js"]
     volumes:
       - frappe_sites:/home/frappe/frappe-bench/sites
@@ -679,6 +682,7 @@ services:
     depends_on:
       frappe-create-site:
         condition: service_completed_successfully
+    entrypoint: []
     command: ["bench", "worker", "--queue", "short,default"]
     environment:
       FRAPPE_REDIS_CACHE: redis://frappe-redis-cache:6379
@@ -704,6 +708,7 @@ services:
     depends_on:
       frappe-create-site:
         condition: service_completed_successfully
+    entrypoint: []
     command: ["bench", "schedule"]
     volumes:
       - frappe_sites:/home/frappe/frappe-bench/sites
@@ -1189,6 +1194,7 @@ services:
     # socket-label exemptions (e.g. security_opt: [label=disable]) to read /var/run/docker.sock.
     environment:
       CONTAINERS: "1"
+      INFO: "1"
       POST: "1"
       EXEC: ${BACKUP_EXEC_HOOKS:-0}
       IMAGES: "0"
@@ -1205,11 +1211,14 @@ services:
     image: offen/docker-volume-backup@sha256:9b611d0a0f87add85a05ad7e13110f6d64363da8515da7103fc564a77d079c3f
     restart: unless-stopped
     logging: *default_logging
+    cap_add:
+      - DAC_READ_SEARCH
     pids_limit: 128
     cpus: 0.5
     mem_limit: 512m
     tmpfs:
-      - /tmp:mode=1777
+      - /var/lock:mode=1777
+      - /run:mode=1777
     depends_on:
       minio:
         condition: service_started
@@ -1238,6 +1247,7 @@ services:
       AWS_ACCESS_KEY_ID: ${MINIO_BACKUP_WRITER_ACCESS_KEY:-}
       AWS_SECRET_ACCESS_KEY: ${MINIO_BACKUP_WRITER_SECRET_KEY:-}
     volumes:
+      - backup_scratch:/tmp
       - sis_postgres_data:/backup/sis_postgres_data:ro
       - superset_db_data:/backup/superset_db_data:ro
       - frappe_mariadb_data:/backup/frappe_mariadb_data:ro
@@ -1532,6 +1542,7 @@ volumes:
   tabularis_analyst_data:
   vscodium_data:
   vscodium_scratch:
+  backup_scratch:
 
 networks:
   eduoss_ingress:

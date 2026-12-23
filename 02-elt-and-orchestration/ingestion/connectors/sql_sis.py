@@ -1581,11 +1581,14 @@ def run_sql_sis_connector(
         else:
             destination = make_duckdb_destination(config.duckdb_path)
 
+        from ingestion.connectors.router import reconcile_pending_dlt_packages
+
         pipeline = dlt.pipeline(
             pipeline_name=f"campus_sql_{erp}_{config.ingestion_target}",
             destination=destination,
             dataset_name=dataset,
         )
+        reconcile_pending_dlt_packages(pipeline, write_disposition="merge")
         schema_contract = resolve_dlt_schema_contract()
         # Keep sequential extraction (max_parallel_items=1, workers=1) by default to protect source ERPs
         pipeline.extract(

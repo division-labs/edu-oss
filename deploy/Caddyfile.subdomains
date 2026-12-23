@@ -64,6 +64,11 @@
 		reverse_proxy dex:5556
 	}
 
+	# Optional local MFA IdP (--profile idp-mfa)
+	handle /kc/* {
+		reverse_proxy keycloak:8080
+	}
+
 	handle /oauth2/* {
 		reverse_proxy oauth2-proxy:4180 {
 			header_up X-Real-IP {remote_host}
