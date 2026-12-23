@@ -3202,6 +3202,25 @@ def test_cross_platform_windows_support_and_vscodium_mlflow_hardening(
     assert "zensical.exe" in site_src
 
 
+def test_caddy_routes_superset_and_openmetadata_apis_by_path_not_referer() -> None:
+    """Superset and OpenMetadata share /api/v1, so routing must not depend on which page issued the request."""
+    import re
+
+    caddy = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
+    assert "header Referer" not in caddy and "header_regexp Referer" not in caddy
+    match = re.search(r"@superset_api \{\s+path_regexp (\S+)\s+not path (\S+)", caddy)
+    assert match is not None
+    api_re, om_exception = re.compile(match.group(1)), match.group(2).rstrip("*")
+
+    def _is_superset(path: str) -> bool:
+        return bool(api_re.search(path)) and not path.startswith(om_exception)
+
+    for path in ("/api/v1/dataset/", "/api/v1/database/1/schemas/", "/api/v1/chart/data", "/api/v1/dashboard/1", "/api/v1/tag/"):
+        assert _is_superset(path), path
+    for path in ("/api/v1/databases", "/api/v1/charts/name/x", "/api/v1/dashboards", "/api/v1/dashboard/datamodels", "/api/v1/tags", "/api/v1/users"):
+        assert not _is_superset(path), path
+
+
 def test_eduai_ollama_generate_disables_thinking_with_400_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     """Verify _ollama_generate_post sends think=False and falls back cleanly on HTTP 400."""
     import runpy
