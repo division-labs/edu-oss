@@ -43,7 +43,8 @@ LABEL org.opencontainers.image.title="eduoss-cookbook" \
 COPY --from=0 /src/data/cookbook/site /usr/share/nginx/html
 COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md /usr/share/licenses/edu-oss/
 USER root
-RUN chown -R 10001:101 /usr/share/nginx/html && chmod -R a+rX,ug+w /usr/share/nginx/html && chmod -R a+rX /usr/share/licenses/edu-oss
+RUN rm -f /docker-entrypoint.d/10-listen-on-ipv6-by-default.sh \
+    && chown -R 10001:101 /usr/share/nginx/html && chmod -R a+rX,ug+w /usr/share/nginx/html && chmod -R a+rX /usr/share/licenses/edu-oss
 
 USER 101:101
 
