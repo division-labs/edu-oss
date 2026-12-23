@@ -8,13 +8,17 @@ import json
 import os
 import platform
 import shutil
+import socket
+import ssl
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TypedDict
+from urllib.parse import urlparse
 
 import duckdb
 import psycopg2
@@ -76,6 +80,7 @@ class DoctorReport(TypedDict):
     timestamp_utc: str
     eduoss_env: str
     source_mode: str
+    alert_mode: str
     summary: dict[str, int | bool]
     checks: list[CheckDict]
 
@@ -970,6 +975,301 @@ def check_oidc_and_mfa(
     return results
 
 
+def _default_tls_inspector(base_url: str) -> tuple[float | None, str]:
+    """Inspect leaf TLS certificate remaining validity days for an HTTPS portal origin."""
+    parsed = urlparse(base_url)
+    if parsed.scheme.lower() != "https" or not parsed.hostname:
+        return None, "non-https origin"
+    host = parsed.hostname
+    port = parsed.port or 443
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    try:
+        with socket.create_connection((host, port), timeout=3) as raw_sock:
+            with ctx.wrap_socket(raw_sock, server_hostname=host) as tls_sock:
+                cert_der = tls_sock.getpeercert(binary_form=True)
+                if not cert_der:
+                    return None, "no peer certificate"
+                from cryptography import x509
+
+                cert = x509.load_der_x509_certificate(cert_der)
+                not_after = cert.not_valid_after_utc
+                days = (not_after - datetime.now(UTC)).total_seconds() / 86400.0
+                return days, cert.subject.rfc4514_string()
+    except (OSError, ssl.SSLError, ValueError) as exc:
+        return None, str(exc)
+
+
+def _default_jwks_inspector(issuer: str, verify_tls: bool) -> tuple[bool, int, str]:
+    """Fetch OIDC discovery -> jwks_uri and confirm at least one signing key is published."""
+    import warnings
+
+    disc_url = f"{issuer.rstrip('/')}/.well-known/openid-configuration"
+    try:
+        with warnings.catch_warnings():
+            if not verify_tls:
+                warnings.simplefilter("ignore")
+            disc = requests.get(disc_url, timeout=3, verify=verify_tls)
+            if not disc.ok:
+                return False, 0, f"discovery HTTP {disc.status_code}"
+            jwks_uri = str((disc.json() or {}).get("jwks_uri") or "").strip()
+            if not jwks_uri:
+                return False, 0, "jwks_uri missing from discovery document"
+            jwks = requests.get(jwks_uri, timeout=3, verify=verify_tls)
+            if not jwks.ok:
+                return False, 0, f"jwks HTTP {jwks.status_code}"
+            keys = (jwks.json() or {}).get("keys") or []
+            return len(keys) > 0, len(keys), jwks_uri
+    except (requests.RequestException, ValueError) as exc:
+        return False, 0, str(exc)
+
+
+def check_tls_and_jwks_expiry(
+    env_map: dict[str, str],
+    *,
+    http_getter: Callable[[str, bool], int | None] | None = None,
+    tls_inspector: Callable[[str], tuple[float | None, str]] | None = None,
+    jwks_inspector: Callable[[str, bool], tuple[bool, int, str]] | None = None,
+) -> list[CheckResult]:
+    """Check HTTPS leaf TLS certificate expiry and OIDC JWKS signing-key availability."""
+    from scripts.runtime_env import resolve_portal_base_url
+
+    results: list[CheckResult] = []
+    eduoss_env = (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev"
+    sec_profile = (
+        env_map.get("EDUOSS_SECURITY_PROFILE") or ("standup" if eduoss_env == "production" else "demo")
+    ).strip().lower()
+    tls_mode = (env_map.get("EDUOSS_TLS_MODE") or "internal").strip().lower()
+    base_url = resolve_portal_base_url(env_map)
+
+    if tls_inspector is not None or http_getter is None:
+        inspector = tls_inspector or _default_tls_inspector
+        days_left, info = inspector(base_url)
+        if days_left is None:
+            if sec_profile == "standup" or eduoss_env == "production":
+                results.append(
+                    CheckResult(
+                        "identity_sso",
+                        "tls_cert_expiry",
+                        STATUS_FAIL,
+                        f"Unable to verify TLS certificate at {base_url}: {info}",
+                        "Ensure Caddy HTTPS ingress is healthy and serving a valid certificate.",
+                    )
+                )
+            else:
+                results.append(
+                    CheckResult(
+                        "identity_sso",
+                        "tls_cert_expiry",
+                        STATUS_PASS,
+                        f"TLS expiry probe skipped in {eduoss_env} ({info})",
+                    )
+                )
+        elif tls_mode == "internal" and days_left > (1.0 / 24.0):
+            # Caddy internal PKI intentionally issues short-lived (~12h) auto-renewed leaf certificates.
+            results.append(
+                CheckResult(
+                    "identity_sso",
+                    "tls_cert_expiry",
+                    STATUS_PASS,
+                    f"Caddy internal PKI leaf valid for {days_left * 24.0:.1f}h (auto-renewed)",
+                )
+            )
+        elif days_left <= 3.0:
+            results.append(
+                CheckResult(
+                    "identity_sso",
+                    "tls_cert_expiry",
+                    STATUS_FAIL,
+                    f"TLS certificate expires in {days_left:.1f}d ({info})",
+                    "Renew or rotate Caddy TLS certificate immediately.",
+                )
+            )
+        elif days_left <= 14.0:
+            results.append(
+                CheckResult(
+                    "identity_sso",
+                    "tls_cert_expiry",
+                    STATUS_WARN,
+                    f"TLS certificate expires in {days_left:.1f}d ({info})",
+                    "Verify ACME/internal CA auto-renewal before expiration.",
+                )
+            )
+        else:
+            results.append(
+                CheckResult(
+                    "identity_sso",
+                    "tls_cert_expiry",
+                    STATUS_PASS,
+                    f"TLS certificate valid for {days_left:.1f}d ({info})",
+                )
+            )
+
+    issuer = (env_map.get("OIDC_ISSUER_URL") or "").strip().rstrip("/")
+    if issuer and (jwks_inspector is not None or http_getter is None):
+        j_inspector = jwks_inspector or _default_jwks_inspector
+        ok_jwks, key_cnt, detail = j_inspector(issuer, tls_mode != "internal")
+        if ok_jwks and key_cnt > 0:
+            results.append(
+                CheckResult(
+                    "identity_sso",
+                    "oidc_jwks",
+                    STATUS_PASS,
+                    f"OIDC JWKS healthy ({key_cnt} signing key(s) at {detail})",
+                )
+            )
+        else:
+            st = STATUS_FAIL if sec_profile == "standup" else STATUS_WARN
+            results.append(
+                CheckResult(
+                    "identity_sso",
+                    "oidc_jwks",
+                    st,
+                    f"OIDC JWKS check failed ({detail})",
+                    "Verify OIDC IdP / Dex JWKS endpoint reachability and key rotation state.",
+                )
+            )
+    return results
+
+
+def check_wal_and_disk_saturation(
+    repo_root: Path,
+    env_map: dict[str, str],
+    *,
+    disk_usage_fn: Callable[[Path], tuple[int, int, int]] | None = None,
+) -> list[CheckResult]:
+    """Check filesystem saturation percentage and PostgreSQL WAL PITR archive readiness."""
+    results: list[CheckResult] = []
+    eduoss_env = (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev"
+    sec_profile = (
+        env_map.get("EDUOSS_SECURITY_PROFILE") or ("standup" if eduoss_env == "production" else "demo")
+    ).strip().lower()
+    if disk_usage_fn is not None:
+        total_b, used_b, _free_b = disk_usage_fn(repo_root)
+    else:
+        usage = shutil.disk_usage(repo_root)
+        total_b, used_b = usage.total, usage.used
+    used_pct = (100.0 * used_b / total_b) if total_b > 0 else 0.0
+    if used_pct >= 95.0:
+        results.append(
+            CheckResult(
+                "host_env",
+                "disk_saturation",
+                STATUS_FAIL,
+                f"Disk saturation critical ({used_pct:.1f}% used)",
+                "Free disk space or expand volume before WAL/DuckDB writes stall.",
+            )
+        )
+    elif used_pct >= 85.0:
+        results.append(
+            CheckResult(
+                "host_env",
+                "disk_saturation",
+                STATUS_WARN,
+                f"Disk saturation elevated ({used_pct:.1f}% used)",
+                "Prune stale container images or expand backing volume.",
+            )
+        )
+    else:
+        results.append(
+            CheckResult(
+                "host_env",
+                "disk_saturation",
+                STATUS_PASS,
+                f"Disk saturation healthy ({used_pct:.1f}% used)",
+            )
+        )
+
+    wal_dir = Path(env_map.get("EDUOSS_WAL_ARCHIVE_DIR") or (repo_root / "data" / "pitr" / "wal"))
+    pitr_required = (env_map.get("EDUOSS_ENABLE_PITR") or "").strip().lower() in {"1", "true", "yes"}
+    if wal_dir.is_dir():
+        wal_files = [p for p in wal_dir.iterdir() if p.is_file()]
+        if wal_files:
+            newest_mtime = max(p.stat().st_mtime for p in wal_files)
+            age_h = max(0.0, (datetime.now(UTC).timestamp() - newest_mtime) / 3600.0)
+            st = STATUS_PASS if age_h <= 26.0 else (STATUS_FAIL if sec_profile == "standup" else STATUS_WARN)
+            results.append(
+                CheckResult(
+                    "backups",
+                    "wal_archive",
+                    st,
+                    f"WAL archive present ({len(wal_files)} segment(s), latest {age_h:.1f}h old)",
+                    "Verify PostgreSQL archive_command / WAL shipping." if st != STATUS_PASS else "",
+                )
+            )
+        else:
+            st = STATUS_FAIL if (pitr_required and sec_profile == "standup") else STATUS_PASS
+            results.append(
+                CheckResult(
+                    "backups",
+                    "wal_archive",
+                    st,
+                    "WAL archive directory exists with 0 archived segments",
+                    "Enable PostgreSQL archive_mode and verify WAL shipping." if st != STATUS_PASS else "",
+                )
+            )
+    elif pitr_required and (sec_profile == "standup" or eduoss_env == "production"):
+        results.append(
+            CheckResult(
+                "backups",
+                "wal_archive",
+                STATUS_FAIL,
+                f"EDUOSS_ENABLE_PITR=true but WAL archive directory missing ({wal_dir})",
+                "Initialize PITR WAL archival via `make backup-worm-init`.",
+            )
+        )
+    else:
+        results.append(
+            CheckResult(
+                "backups",
+                "wal_archive",
+                STATUS_PASS,
+                "WAL PITR archive check optional in current profile",
+            )
+        )
+    return results
+
+
+def emit_doctor_alert(
+    report: DoctorReport,
+    env_map: dict[str, str],
+    *,
+    alert_log_path: Path | None = None,
+    http_poster: Callable[[str, dict[str, object]], int] | None = None,
+) -> dict[str, object]:
+    """Record a doctor failure event and deliver webhook alerts unless ALERT_MODE=shadow."""
+    alert_mode = (env_map.get("ALERT_MODE") or "live").strip().lower() or "live"
+    log_path = alert_log_path or (REPO_ROOT / "data" / "audit" / "doctor_alerts.jsonl")
+    failed = [c for c in report["checks"] if c["status"] == STATUS_FAIL]
+    event: dict[str, object] = {
+        "timestamp_utc": report["timestamp_utc"],
+        "eduoss_env": report["eduoss_env"],
+        "alert_mode": alert_mode,
+        "fail_count": len(failed),
+        "failed_checks": [f"{c['category']}.{c['name']}" for c in failed],
+        "delivered": False,
+    }
+    target_url = (
+        env_map.get("DOCTOR_NOTIFICATION_URL") or env_map.get("BACKUP_NOTIFICATION_URLS") or ""
+    ).strip()
+    if failed and alert_mode != "shadow" and target_url.startswith(("http://", "https://")):
+        poster = http_poster or (
+            lambda url, payload: requests.post(url, json=payload, timeout=5).status_code
+        )
+        try:
+            code = poster(target_url, event)
+            event["delivered"] = 200 <= code < 300
+            event["http_status"] = code
+        except requests.RequestException as exc:
+            event["delivery_error"] = str(exc)
+
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(event) + "\n")
+    return event
+
+
 def run_doctor(
     repo_root: Path = REPO_ROOT,
     env_override: dict[str, str] | None = None,
@@ -978,12 +1278,23 @@ def run_doctor(
     bronze_validator: Callable[[], object] | None = None,
     http_getter: Callable[[str, bool], int | None] | None = None,
     backup_inspector: Callable[[dict[str, str]], tuple[bool, bool, datetime | None]] | None = None,
+    tls_inspector: Callable[[str], tuple[float | None, str]] | None = None,
+    jwks_inspector: Callable[[str, bool], tuple[bool, int, str]] | None = None,
+    disk_usage_fn: Callable[[Path], tuple[int, int, int]] | None = None,
 ) -> DoctorReport:
     """Execute all read-only diagnostic checks and return structured summary."""
     env_map = _load_merged_env(repo_root, env_override)
+    alert_mode = (env_map.get("ALERT_MODE") or "live").strip().lower() or "live"
     checks = [
         *check_host_and_env(repo_root, env_map, cmd_runner=cmd_runner),
+        *check_wal_and_disk_saturation(repo_root, env_map, disk_usage_fn=disk_usage_fn),
         *check_oidc_and_mfa(env_map, http_getter=http_getter),
+        *check_tls_and_jwks_expiry(
+            env_map,
+            http_getter=http_getter,
+            tls_inspector=tls_inspector,
+            jwks_inspector=jwks_inspector,
+        ),
         *check_data_and_ferpa(repo_root, env_map, pg_inspector=pg_inspector, bronze_validator=bronze_validator),
         *check_ingress_and_services(repo_root, env_map, http_getter=http_getter),
         *check_backup_readiness(env_map, backup_inspector=backup_inspector),
@@ -1005,13 +1316,17 @@ def run_doctor(
         "timestamp_utc": datetime.now(UTC).isoformat(),
         "eduoss_env": (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev",
         "source_mode": (env_map.get("SOURCE_MODE") or "synthetic").strip().lower() or "synthetic",
+        "alert_mode": alert_mode,
         "summary": {"pass": pass_n, "warn": warn_n, "fail": fail_n, "passed": fail_n == 0},
         "checks": check_dicts,
     }
 
 
 def _print_human(report: DoctorReport) -> None:
-    print(f"edu-oss doctor (EDUOSS_ENV={report['eduoss_env']}, SOURCE_MODE={report['source_mode']})")
+    print(
+        f"edu-oss doctor (EDUOSS_ENV={report['eduoss_env']}, "
+        f"SOURCE_MODE={report['source_mode']}, ALERT_MODE={report['alert_mode']})"
+    )
     for chk in report["checks"]:
         line = f"  [{chk['status']}] {chk['category']}.{chk['name']}: {chk['detail']}"
         print(line)
@@ -1021,11 +1336,62 @@ def _print_human(report: DoctorReport) -> None:
     print(f"Summary: PASS={s['pass']} WARN={s['warn']} FAIL={s['fail']}")
 
 
+def run_doctor_watch(
+    *,
+    interval_s: float = 30.0,
+    iterations: int = 0,
+    as_json: bool = False,
+    notify: bool = False,
+    runner_fn: Callable[[], DoctorReport] = run_doctor,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> int:
+    """Run doctor continuously (or for N bounded soak iterations) for live stability monitoring."""
+    cycle = 0
+    any_failed = False
+    env_map = _load_merged_env(REPO_ROOT, None)
+    try:
+        while True:
+            cycle += 1
+            report = runner_fn()
+            if as_json:
+                print(json.dumps(report))
+            else:
+                print(f"--- doctor --watch cycle {cycle} ({report['timestamp_utc']}) ---")
+                _print_human(report)
+            if not bool(report["summary"]["passed"]):
+                any_failed = True
+                if notify:
+                    emit_doctor_alert(report, env_map)
+            if iterations > 0 and cycle >= iterations:
+                break
+            sleep_fn(max(0.1, interval_s))
+    except KeyboardInterrupt:
+        pass
+    return 1 if any_failed else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Read-only EduOSS operator preflight and health diagnostic.")
     parser.add_argument("--json", action="store_true", help="Emit JSON report")
+    parser.add_argument("--watch", action="store_true", help="Continuously poll health checks for soak testing")
+    parser.add_argument("--interval", type=float, default=30.0, help="Seconds between --watch cycles (default: 30)")
+    parser.add_argument("--iterations", type=int, default=0, help="Stop after N --watch cycles (0 = infinite)")
+    parser.add_argument(
+        "--notify",
+        action="store_true",
+        help="Emit failure alert events (honors ALERT_MODE=shadow without external paging)",
+    )
     args = parser.parse_args(argv)
+    if args.watch:
+        return run_doctor_watch(
+            interval_s=args.interval,
+            iterations=args.iterations,
+            as_json=args.json,
+            notify=args.notify,
+        )
     report = run_doctor()
+    if args.notify and not bool(report["summary"]["passed"]):
+        emit_doctor_alert(report, _load_merged_env(REPO_ROOT, None))
     if args.json:
         print(json.dumps(report, indent=2))
     else:

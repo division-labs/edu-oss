@@ -170,8 +170,14 @@ def generate_compliance_report(
     audit_path: Path = AUDIT_PATH,
     bi_duckdb_path: Path = BI_DUCKDB_PATH,
     stale_days: int = 90,
+    verification_ledger_path: Path | None = None,
 ) -> tuple[Path, Path, dict[str, object]]:
-    r"""Build and write quarterly FERPA, pgaudit, Sandbox, and EduAI compliance artifacts."""
+    r"""Build and write quarterly FERPA, pgaudit, Sandbox, EduAI, and Standards Verification artifacts."""
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    from scripts.verification_ledger import DEFAULT_VERIFICATION_LEDGER, summarize_verification_ledger
+
+    v_ledger = verification_ledger_path or DEFAULT_VERIFICATION_LEDGER
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     report = {
         "generated_at_utc": stamp,
@@ -180,6 +186,7 @@ def generate_compliance_report(
         "bi_sensitivity_perimeter": inspect_bi_perimeter(bi_duckdb_path=bi_duckdb_path),
         "superset_stale_sandboxes": inspect_stale_superset_sandboxes(stale_days=stale_days),
         "eduai_audit_summary": inspect_eduai_audit(audit_path=audit_path),
+        "standards_verification_ledger": summarize_verification_ledger(v_ledger),
     }
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -191,6 +198,7 @@ def generate_compliance_report(
     bi = report["bi_sensitivity_perimeter"]
     sb = report["superset_stale_sandboxes"]
     ai = report["eduai_audit_summary"]
+    vl = report["standards_verification_ledger"]
     md_lines = [
         f"# Quarterly FERPA & Security Compliance Audit ({stamp})",
         "",
@@ -204,6 +212,7 @@ def generate_compliance_report(
         f"| BI DuckDB `L1`/`L2` Perimeter | `{bi['status']}` | Exported tables: `{bi['table_count']}` · Violations: `{len(bi['violations'])}` |",
         f"| Superset 90-Day Stale Sandboxes | `{sb['status']}` | Total `[Sandbox]`: `{sb['sandbox_count']}` · Stale (> {stale_days}d): `{len(sb['stale_sandboxes'])}` |",
         f"| EduAI Audit Chain & PII Blocks | `{ai['status']}` | Chain valid: `{ai['chain_valid']}` · Total: `{ai['total_entries']}` · Blocked: `{ai['blocked_total']}` |",
+        f"| Standards Verification Ledger | `{vl['status']}` | Chain valid: `{vl['chain_valid']}` · Tracked: `{vl['standards_tracked']}` · `{vl['counts_by_status']}` |",
         "",
         "## Blocked EduAI Sensitivity / RBAC Breakdown",
         "",

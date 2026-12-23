@@ -72,6 +72,21 @@
       "clause": "college_code = 'ENG'"
     }
   ],
+  "native_filters": [
+    {"id": "NATIVE_FILTER-TERM", "column": "term_code", "dataset": "main_semantic.sem_enrollment_kpis", "tabs": ["tab_enrollment_census"], "notes": "Excludes fixed latest-census headline KPI cards"},
+    {"id": "NATIVE_FILTER-CAMPUS", "column": "student_campus_code", "dataset": "main_semantic.sem_enrollment_kpis", "tabs": ["tab_enrollment_census", "tab_net_tuition_aid"]},
+    {"id": "NATIVE_FILTER-COHORT-TERM", "column": "cohort_term_code", "dataset": "main_gold.mart_ipeds_retention", "tabs": ["tab_retention_equity"]},
+    {"id": "NATIVE_FILTER-ENTRY-COLLEGE", "column": "entry_college_code", "dataset": "main_gold.mart_ipeds_retention", "tabs": ["tab_retention_equity"]},
+    {"id": "NATIVE_FILTER-DFW-TERM", "column": "term_code", "dataset": "main_gold.mart_course_bottlenecks", "tabs": ["tab_course_bottlenecks"]},
+    {"id": "NATIVE_FILTER-CLASS-CAMPUS", "column": "class_campus_code", "dataset": "main_gold.mart_course_bottlenecks", "tabs": ["tab_course_bottlenecks"]},
+    {"id": "NATIVE_FILTER-DFW-COLLEGE", "column": "college_code", "dataset": "main_gold.mart_course_bottlenecks", "tabs": ["tab_course_bottlenecks"]},
+    {"id": "NATIVE_FILTER-DFW-SUBJECT", "column": "subject_code", "dataset": "main_gold.mart_course_bottlenecks", "tabs": ["tab_course_bottlenecks"]},
+    {"id": "NATIVE_FILTER-ACADEMIC-YEAR", "column": "academic_year", "dataset": "main_gold.mart_net_tuition_aid", "tabs": ["tab_net_tuition_aid"]},
+    {"id": "NATIVE_FILTER-CDS-TERM", "column": "reporting_term_code", "dataset": "main_gold.mart_cds_enrollment_admissions", "tabs": ["tab_admissions_graduation"]},
+    {"id": "NATIVE_FILTER-GRAD-COHORT-TERM", "column": "cohort_term_code", "dataset": "main_gold.mart_ipeds_fall_enrollment_gr", "tabs": ["tab_admissions_graduation"]},
+    {"id": "NATIVE_FILTER-PLANNING-TERM", "column": "term_code", "dataset": "main_gold.fct_institutional_planning_events", "tabs": ["tab_where_are_we_now"]},
+    {"id": "NATIVE_FILTER-EVENT-CATEGORY", "column": "event_category", "dataset": "main_gold.fct_institutional_planning_events", "tabs": ["tab_where_are_we_now"]}
+  ],
   "tabs": [
     {
       "id": "tab_enrollment_census",

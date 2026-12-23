@@ -41,6 +41,18 @@
 
 ---
 
+## Semantic Layer, Role-Playing Dimensions & Superset Filter Scoping
+
+In Higher Ed institutional research (AIR / IPEDS / NACUBO / CEDS) and Kimball dimensional modeling, **role-playing dimensions** must keep distinct, role-qualified column names across dbt Gold/Semantic models, OpenMetadata governance (`03-data-governance/glossary/column_governance_catalog.yaml`), and EduAI Text-to-SQL:
+
+- **Campus roles:** `student_campus_code` (student home/degree-granting campus driving headcount and net tuition) vs. `class_campus_code` (instructional delivery campus driving SCH workload and course DFW) vs. `campus_code` (institutional planning/event location).
+- **Temporal / cohort grains:** `term_code` (active enrollment, section, or calendar term) vs. `cohort_term_code` (longitudinal FTFT entry cohort for 1-year retention and 6-year IPEDS GR) vs. `retention_term_code` (Fall-to-Fall measurement term) vs. `reporting_term_code` (CDS Fall reporting filing) vs. `academic_year` (annual NACUBO financial aid and net tuition cycle).
+- **College roles:** `entry_college_code` (cohort-entry college for longitudinal retention) vs. `college_code` (course-offering college for section DFW).
+
+Because Apache Superset native filters and cross-filters match across datasets strictly by literal column name, **`bootstrap_superset.py` does not flatten these domain columns**. Instead, the Certified dashboard scopes each native filter (`scope.rootPath`, `scope.excluded`, `chartsInScope`, `tabsInScope`) and cross-filter (`chart_configuration`) strictly to the tabs and charts whose datasets share that exact column and grain, and excludes fixed latest-census headline KPI cards from historical `Term Code` filters so users never encounter silent `rejected_filters` mismatches or empty KPI cards.
+
+---
+
 ## Reference Resources & Stakeholder Alignment
 
 - **Resources:** Apache Superset Security/RBAC/RLS/Redis Docs; EDUCAUSE (2024) *Horizon Action Plan: Unified Data Models & Top 10 IT Issues*.
