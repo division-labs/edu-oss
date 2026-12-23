@@ -147,7 +147,7 @@ class BrokerConfig:
         )
         # Resolve default VSCodium and Tabularis image coordinates from registry + release tag.
         registry = os.getenv("EDUOSS_IMAGE_REGISTRY", "ghcr.io/division-labs").strip().rstrip("/")
-        tag = os.getenv("EDUOSS_IMAGE_TAG", "0.5.0").strip() or "0.5.0"
+        tag = os.getenv("EDUOSS_IMAGE_TAG", "0.5.0-rc.4").strip() or "0.5.0-rc.4"
         default_vsc_img = f"{registry}/eduoss-vscodium:{tag}"
         default_tab_img = f"{registry}/eduoss-tabularis:{tag}"
 
@@ -1021,9 +1021,9 @@ def resolve_runtime_topology(cfg: BrokerConfig, docker: DockerSocketProxyClient)
     if ":" in self_image and not os.getenv("EDUOSS_IMAGE_TAG", "").strip():
         _, running_tag = self_image.rsplit(":", 1)
         # Keep sibling VSCodium and Tabularis image tags synchronized with the running broker.
-        if ":" in vsc_img and vsc_img.endswith(":0.4.0") and running_tag:
+        if ":" in vsc_img and vsc_img.endswith((":0.4.0", ":0.5.0", ":0.5.0-rc.4")) and running_tag:
             vsc_img = vsc_img.rsplit(":", 1)[0] + f":{running_tag}"
-        if ":" in tab_img and tab_img.endswith(":0.4.0") and running_tag:
+        if ":" in tab_img and tab_img.endswith((":0.4.0", ":0.5.0", ":0.5.0-rc.4")) and running_tag:
             tab_img = tab_img.rsplit(":", 1)[0] + f":{running_tag}"
 
     # Rebuild immutable BrokerConfig with introspected network, mounts, and image tags.

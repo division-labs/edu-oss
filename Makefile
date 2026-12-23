@@ -103,7 +103,7 @@ restore-drill: ## Execute non-destructive backup restore drill into temp volumes
 backup-worm-init: ## Enable MinIO Object Lock WORM retention & off-site S3 replication
 	$(VENV_BIN)/python scripts/backup_rollback.py worm-init
 
-UPGRADE_TAG ?= 0.5.0
+UPGRADE_TAG ?= 0.5.0-rc.4
 deploy-upgrade: ## Checkpoint all volumes/digests and run atomic upgrade with auto-rollback on failure
 	$(VENV_BIN)/python scripts/backup_rollback.py deploy-upgrade --target-tag "$(UPGRADE_TAG)"
 
@@ -192,7 +192,7 @@ security-audit: ## Run static container hardening, pip-audit dependency scan, an
 	@if command -v uv >/dev/null 2>&1; then uv run --with pip-audit pip-audit --desc on --ignore-vuln CVE-2026-137940; else $(VENV_BIN)/python -m pip_audit --desc on --ignore-vuln CVE-2026-137940; fi
 	@if command -v trivy >/dev/null 2>&1; then trivy config --severity CRITICAL,HIGH --exit-code 1 deploy; else echo "NOTE: trivy CLI not installed locally (enforced in GitHub Actions security-scan job)."; fi
 
-IMAGE_TAG ?= 0.5.0
+IMAGE_TAG ?= 0.5.0-rc.4
 verify-supply-chain: ## Verify signed GHCR OCI image provenance (cosign) and SPDX SBOM artifacts
 	@if command -v cosign >/dev/null 2>&1; then \
 		for img in eduoss-app eduoss-superset eduoss-vscodium; do \
