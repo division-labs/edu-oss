@@ -10,7 +10,7 @@
 #     TAILSCALE_AUTHKEY=tskey-auth-...     # Required when EDUOSS_INGRESS_MODE=tailscale
 #     EDUOSS_GPU_MODE=false                # true enables --profile gpu + gemma4:26b (auto-detects host GPU first)
 #     EDUOSS_CPU_OLLAMA_MODEL=hf.co/unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q2_K_XL  # 2-bit Gemma 4 26B MoE CPU fallback via ollama pull
-#     EDUOSS_IMAGE_TAG=0.4.0               # GHCR multi-arch release tag
+#     EDUOSS_IMAGE_TAG=0.5.0-rc.4          # GHCR multi-arch release tag
 #     EDUOSS_SEED_SCALE=full               # ci | full
 
 package_update: true
@@ -42,7 +42,7 @@ write_files:
       EDUOSS_GPU_MODE=false
       EDUOSS_CPU_OLLAMA_MODEL=hf.co/unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q2_K_XL
       EDUOSS_IMAGE_REGISTRY=ghcr.io/division-labs
-      EDUOSS_IMAGE_TAG=0.4.0
+      EDUOSS_IMAGE_TAG=0.5.0-rc.4
       EDUOSS_SEED_SCALE=full
       EDUOSS_PROVISION_CONFIG=
 
@@ -69,7 +69,7 @@ write_files:
       EDUOSS_GPU_MODE="${EDUOSS_GPU_MODE:-false}"
       EDUOSS_CPU_OLLAMA_MODEL="${EDUOSS_CPU_OLLAMA_MODEL:-hf.co/unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q2_K_XL}"
       EDUOSS_IMAGE_REGISTRY="${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}"
-      EDUOSS_IMAGE_TAG="${EDUOSS_IMAGE_TAG:-0.4.0}"
+      EDUOSS_IMAGE_TAG="${EDUOSS_IMAGE_TAG:-0.5.0-rc.4}"
       EDUOSS_SEED_SCALE="${EDUOSS_SEED_SCALE:-full}"
 
       systemctl enable --now docker

@@ -2,7 +2,7 @@
 
 All notable changes to **edu-oss** are documented in this file.
 
-## [0.5.0-rc.4] — Unreleased (Release Candidate; Official `v0.5.0` GA Held Pending Full System Certification)
+## [0.5.0-rc.4] — 2026-12-23 (Release Candidate; Official `v0.5.0` GA Held Pending Full System Certification)
 
 ### Added & Changed — `M0.5.1`–`M0.5.3` Enterprise Security, Multi-User Workspaces, Dual IaC, Validation Ledger & IT Sign-Off
 - **Multi-User Workspace Broker, Multi-Admin OIDC & AI Load Throttling (`#143`):** Built dual-port `workspace-broker` (`VSCodium` private `0700` homes + shared `02770` office spaces + per-user `Tabularis` isolation) behind native Caddy `forward_auth` + dynamic `reverse_proxy`, shared RFC 9110 `scripts/http_security.py`, dynamic `OIDC_ROLE_MAPPING_JSON` / `OM_ADMIN_PRINCIPALS` across all apps, prefix-scoped office MinIO IAM policies, `AiRuntimeConfig` `single_residency`, and 5-layer EduAI DRR fair-share throttling / `429 Retry-After` / `503` breaker / cancellation (`0` open CodeQL alerts).
