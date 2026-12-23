@@ -705,7 +705,10 @@ def test_prod_compose_volume_backup_and_restore_drill_dry_run(tmp_path: Path) ->
     assert env["AWS_S3_BUCKET_LOOKUP"] == "path"
     assert "lakehouse-backups" in env["AWS_S3_BUCKET_NAME"]
     assert "GPG_PASSPHRASE" in env
-    assert all(str(v).endswith(":ro") for v in backup_svc["volumes"])
+    backup_vols = [str(v) for v in backup_svc["volumes"]]
+    assert "backup_scratch:/tmp" in backup_vols
+    non_scratch = [v for v in backup_vols if v != "backup_scratch:/tmp"]
+    assert non_scratch and all(":/backup/" in v and v.endswith(":ro") for v in non_scratch)
 
     # 2. Restore drill script passes bash syntax check & emits structured dry-run RPO/RTO report
     drill_script = REPO_ROOT / "scripts/restore_drill.sh"
@@ -3762,11 +3765,12 @@ def test_phase0_systemic_hardening_caddy_parity_killswitch_crypto_and_hecvat(
     assert len(recs[0]["entry_sha256"]) == 64 and len(recs[1]["entry_sha256"]) == 96
     assert al_mod.verify_audit_chain(audit_p) == (True, 2)
 
-    # 6. MLflow Model Registry name wired & HECVAT copyright guardrail + link-only template catalog present
+    # 6. MLflow Model Registry name wired & HECVAT copyright guardrail + link-only standards catalog present
     ml_src = (REPO_ROOT / "04-bi-and-analytics/ml/gateway_dfw_xgboost.py").read_text(encoding="utf-8")
     assert 'registered_model_name="gateway_dfw_risk_xgboost"' in ml_src
-    assert (REPO_ROOT / "07-executive-strategy-and-tco/templates/README.md").is_file()
-    assert "07-executive-strategy-and-tco/templates/*.xlsx" in (REPO_ROOT / ".gitignore").read_text(encoding="utf-8")
+    phase7_readme = (REPO_ROOT / "07-executive-strategy-and-tco/README.md").read_text(encoding="utf-8")
+    assert "Official External Templates & Standards" in phase7_readme
+    assert "07-executive-strategy-and-tco/*.xlsx" in (REPO_ROOT / ".gitignore").read_text(encoding="utf-8")
     hecvat_md = (REPO_ROOT / "07-executive-strategy-and-tco/HECVAT-4-RFP-Rubric.md").read_text(encoding="utf-8")
     assert "One-Line Local-AI Proof" in hecvat_md and "OPEM-01..10" in hecvat_md
 

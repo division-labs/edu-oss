@@ -54,9 +54,8 @@ logs/
 *.txt.log
 
 # Downloaded third-party copyrighted procurement/compliance templates (link-only in repo)
-07-executive-strategy-and-tco/templates/*.xlsx
-07-executive-strategy-and-tco/templates/*.docx
-07-executive-strategy-and-tco/templates/*.pdf
+07-executive-strategy-and-tco/*.xlsx
+07-executive-strategy-and-tco/*.docx
 
 # OS & editor files
 .DS_Store
