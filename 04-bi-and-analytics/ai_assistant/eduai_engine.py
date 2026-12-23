@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import difflib
 import json
 import logging
 import os
@@ -10,6 +11,7 @@ import platform
 import re
 import sys
 import time
+from decimal import Decimal
 from pathlib import Path
 
 import duckdb
@@ -218,10 +220,147 @@ _FORBIDDEN_EXACT_FUNCS = {
 }
 
 
+_STOP_WORDS = frozenset(
+    {
+        "the",
+        "and",
+        "for",
+        "with",
+        "from",
+        "that",
+        "this",
+        "what",
+        "which",
+        "when",
+        "where",
+        "show",
+        "give",
+        "list",
+        "have",
+        "were",
+        "compare",
+        "across",
+        "between",
+        "most",
+        "highest",
+        "lowest",
+        "latest",
+        "recent",
+        "last",
+        "our",
+        "how",
+        "many",
+        "did",
+        "does",
+        "are",
+        "was",
+    }
+)
+
+
+def _stem_tokens(text: str) -> set[str]:
+    """Extract normalized lowercase tokens and simple singular stems for generic schema linking."""
+    out: set[str] = set()
+    for tok in re.findall(r"[a-z0-9]+", text.lower()):
+        if len(tok) < 2 or tok in _STOP_WORDS:
+            continue
+        out.add(tok)
+        if len(tok) >= 5 and tok.endswith("ies"):
+            out.add(f"{tok[:-3]}y")
+        elif len(tok) >= 5 and tok.endswith("es") and not tok.endswith(("tes", "res")):
+            out.add(tok[:-2])
+        elif len(tok) >= 4 and tok.endswith("s") and not tok.endswith("ss"):
+            out.add(tok[:-1])
+    return out
+
+
+def _select_candidate_tables(
+    question: str,
+    allowed: dict[str, str],
+    table_columns: dict[str, list[tuple[str, str]]],
+    glossary_terms: list[dict[str, object]],
+    max_tables: int = 6,
+) -> list[str]:
+    """Rank role-allowed tables purely from live DuckDB schema names and governed glossary terms."""
+    q_toks = _stem_tokens(question)
+    glossary_by_model: dict[str, set[str]] = {}
+    for term in glossary_terms:
+        models = term.get("dbt_models")
+        if not isinstance(models, list):
+            continue
+        parts = [str(term.get("name", "")), str(term.get("definition", "")), str(term.get("formula", ""))]
+        variants = term.get("variants")
+        if isinstance(variants, list):
+            for v in variants:
+                if isinstance(v, dict):
+                    parts.append(str(v.get("name", "")))
+                    parts.append(str(v.get("rule", "")))
+        g_toks = _stem_tokens(" ".join(parts))
+        for m in models:
+            glossary_by_model.setdefault(str(m).lower(), set()).update(g_toks)
+
+    scored: list[tuple[float, str]] = []
+    for fq in sorted(allowed):
+        schema_name, short_name = fq.split(".", maxsplit=1)
+        t_toks = _stem_tokens(short_name.replace("_", " "))
+        col_toks: set[str] = set()
+        for cname, _ in table_columns.get(fq, []):
+            col_toks.update(_stem_tokens(cname.replace("_", " ")))
+        g_toks = glossary_by_model.get(short_name.lower(), set())
+
+        score = (
+            4.0 * len(q_toks & t_toks)
+            + 1.8 * len(q_toks & col_toks)
+            + 1.2 * len(q_toks & g_toks)
+        )
+        if score > 0 and schema_name == "main_semantic":
+            score += 0.5
+        scored.append((score, fq))
+
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    selected = [fq for sc, fq in scored[:max_tables] if sc > 0]
+    if len(selected) < min(3, len(allowed)):
+        for fq in sorted(allowed):
+            if fq.startswith("main_semantic.") and fq not in selected:
+                selected.append(fq)
+            if len(selected) >= max_tables:
+                break
+        for fq in sorted(allowed):
+            if fq not in selected:
+                selected.append(fq)
+            if len(selected) >= min(max_tables, len(allowed)):
+                break
+    return selected[:max_tables]
+
+
+def _load_schema_columns(
+    con: duckdb.DuckDBPyConnection,
+    allowed: dict[str, str],
+) -> dict[str, list[tuple[str, str]]]:
+    """Read live column names and DuckDB types for allowed certified tables."""
+    table_columns: dict[str, list[tuple[str, str]]] = {}
+    rows = con.execute(
+        """
+        SELECT table_schema || '.' || table_name AS fq_name, column_name, data_type
+        FROM information_schema.columns
+        WHERE table_schema IN ('main_semantic', 'main_gold')
+        ORDER BY table_schema, table_name, ordinal_position
+        """
+    ).fetchall()
+    for fq, cname, dtype in rows:
+        fq_s = str(fq)
+        if fq_s in allowed:
+            table_columns.setdefault(fq_s, []).append((str(cname), str(dtype)))
+    return table_columns
+
+
 def extract_role_scoped_metadata(
     role: str = "provost_user",
     duckdb_path: Path = BI_DUCKDB_PATH,
     manifest_path: Path = DBT_MANIFEST_PATH,
+    *,
+    question: str | None = None,
+    max_tables: int = 4,
 ) -> str:
     r"""Return metadata-only schema for tables permitted for the caller's role & sensitivity tier."""
     allowed = get_allowed_tables_for_role(role, manifest_path=manifest_path)
@@ -231,18 +370,12 @@ def extract_role_scoped_metadata(
     max_enroll_term = ""
     max_ret_cohort = ""
     max_ret_term = ""
+    table_columns: dict[str, list[tuple[str, str]]] = {}
+    domain_bounds = ""
+    glossary = yaml.safe_load(GLOSSARY_PATH.read_text(encoding="utf-8"))["glossary"]["terms"]
     try:
         con = duckdb.connect(str(target_db), read_only=True)
-        rows = con.execute(
-            """
-            SELECT table_schema || '.' || table_name AS fq_name,
-                   STRING_AGG(column_name || ' ' || data_type, ', ') AS cols
-            FROM information_schema.columns
-            WHERE table_schema IN ('main_semantic', 'main_gold')
-            GROUP BY 1
-            ORDER BY 1
-            """
-        ).fetchall()
+        table_columns = _load_schema_columns(con, allowed)
         try:
             r_enr = con.execute("SELECT MAX(term_code) FROM main_semantic.sem_enrollment_kpis").fetchone()
             if r_enr and r_enr[0]:
@@ -267,26 +400,46 @@ def extract_role_scoped_metadata(
             pass
         except duckdb.Error as exc:
             LOGGER.warning("Skipping mart_ipeds_retention term probe: %s", exc)
+
+        selected_tables = (
+            _select_candidate_tables(question, allowed, table_columns, glossary, max_tables=max_tables)
+            if question
+            else sorted(table_columns)
+        )
+        if question and selected_tables:
+            # Hydrate live categorical/temporal domain bounds up front for pruned candidate tables.
+            domain_bounds = _collect_domain_bounds_for_tables(con, selected_tables, max_distinct=12)
     finally:
         if con is not None:
             con.close()
 
+    selected_set = set(selected_tables)
     schema_lines = [
-        f"- {fq} [Sensitivity: {allowed[fq]}]: ({cols})"
-        for fq, cols in rows
-        if fq in allowed
+        f"- {fq} [Sensitivity: {allowed[fq]}]: (" + ", ".join(f"{c} {t}" for c, t in table_columns.get(fq, [])) + ")"
+        for fq in selected_tables
+        if fq in table_columns
     ]
     allowed_short_to_fq = {fq.split(".", maxsplit=1)[1]: fq for fq in allowed}
-    glossary = yaml.safe_load(GLOSSARY_PATH.read_text(encoding="utf-8"))["glossary"]["terms"]
-    glossary_lines: list[str] = []
+    q_toks = _stem_tokens(question) if question else set()
+    scored_glossary: list[tuple[int, str]] = []
     for t in glossary:
         models = [allowed_short_to_fq[m] for m in t.get("dbt_models", []) if m in allowed_short_to_fq]
         if not models and t.get("dbt_models"):
             continue
+        if question and models and not (set(models) & selected_set):
+            continue
         variants = ", ".join(v["name"] for v in t.get("variants", []))
         variant_txt = f" | Aliases: {variants}" if variants else ""
+        formula_txt = f" | Formula: {t['formula']}" if t.get("formula") else ""
         model_txt = f" | Tables: {', '.join(models)}" if models else ""
-        glossary_lines.append(f"- {t['name']}: {t['definition']}{variant_txt}{model_txt}")
+        line = f"- {t['name']}: {t['definition']}{formula_txt}{variant_txt}{model_txt}"
+        overlap = len(q_toks & _stem_tokens(f"{t.get('name', '')} {t.get('definition', '')}")) if question else 1
+        scored_glossary.append((overlap, line))
+    if question:
+        scored_glossary.sort(key=lambda item: -item[0])
+        glossary_lines = [line for _, line in scored_glossary[:4]]
+    else:
+        glossary_lines = [line for _, line in scored_glossary]
 
     alias_lines = [
         "- 'Fall YYYY' -> term_code = 'YYYY3'; 'Spring YYYY' -> 'YYYY1'; 'Summer YYYY' -> 'YYYY2'.",
@@ -295,7 +448,7 @@ def extract_role_scoped_metadata(
         "- 'campus' -> student_campus_code (or class_campus_code in mart_course_bottlenecks).",
         "- 'college / school' -> entry_college_code (in mart_ipeds_retention) or college_code (in mart_course_bottlenecks).",
         "- 'Pell / low-income' -> is_entry_pell_eligible.",
-        "- 'drop fail withdraw / DFW' -> dfw_rate_pct.",
+        "- 'drop fail withdraw / DFW' -> dfw_rate_pct (or weighted SUM(dfw_n) * 100.0 / NULLIF(SUM(enrollment_n), 0) when aggregating).",
         "- 'retention' -> in mart_ipeds_retention, retention_term_code = 'YYYY3' (or retention_academic_year = YYYY) is the measurement term/year when retention is evaluated; cohort_term_code = 'YYYY3' (or cohort_academic_year = YYYY) is the initial entry cohort term/year.",
     ]
     if max_enroll_term or max_ret_cohort or max_ret_term:
@@ -310,10 +463,12 @@ def extract_role_scoped_metadata(
     rls_note = ""
     if role == "dean_eng_user":
         rls_note = "RLS Constraint: You only have access to college_code = 'ENG' / entry_college_code = 'ENG'."
+    bounds_block = f"\n\nLive Available Dimension Values:\n{domain_bounds}" if domain_bounds else ""
     return (
         f"Role: {role}\n{rls_note}\n\n"
         "Allowed Certified Tables (Level 1 Public / Level 2 Internal Aggregated ONLY):\n"
         + "\n".join(schema_lines)
+        + bounds_block
         + "\n\nGoverned Business Glossary & Aliases:\n"
         + "\n".join(glossary_lines)
         + "\n\nPlain-English Term Mappings:\n"
@@ -340,7 +495,7 @@ def validate_role_scoped_sql(
 
     try:
         statements = sqlglot.parse(cleaned, read="duckdb")
-    except sqlglot_errors.ParseError as exc:
+    except sqlglot_errors.SqlglotError as exc:
         raise ValueError(f"Generated SQL failed AST parsing: {exc}") from exc
 
     statements = [stmt for stmt in statements if stmt is not None]
@@ -1137,17 +1292,36 @@ def resolve_ollama_model(
 
 
 _DIMENSION_COL_RE = re.compile(
-    r"(?:_term_code|^term_code|_year|^academic_year|_college_code|^college_code|_campus_code|^campus_code|"
-    r"snapshot_type|career_code|admit_type|suppression_status|program_code|dept_code|_eligible)$",
+    r"(?:_term_code|^term_code|_year|^academic_year|^fiscal_year|_college_code|^college_code|"
+    r"_campus_code|^campus_code|snapshot_type|career_code|admit_type|suppression_status|"
+    r"program_code|dept_code|_eligible|hold_category|hold_type_code|sex_code|subject_code|fund_type_code)$",
     re.IGNORECASE,
 )
+_TEMPORAL_COL_RE = re.compile(r"(?:term_code|_year|^academic_year|^fiscal_year)$", re.IGNORECASE)
+_SECURITY_VIOLATION_MARKERS = (
+    "sensitivity guardrail",
+    "forbidden",
+    "disallowed",
+    "read-only",
+    "unknown rbac role",
+    "not in allowed",
+)
+
+
+def _clean_preview_value(val: object) -> object:
+    """Format Decimal values cleanly without noisy trailing fractional zeros."""
+    if isinstance(val, Decimal):
+        if val == val.to_integral_value():
+            return int(val)
+        return float(val.normalize())
+    return val
 
 
 def _extract_referenced_certified_tables(sql: str, allowed_tables: dict[str, str]) -> list[str]:
     """Return unique schema-qualified Certified tables referenced by a validated SQL query."""
     try:
         statements = [s for s in sqlglot.parse(sql, read="duckdb") if s is not None]
-    except sqlglot_errors.ParseError:
+    except sqlglot_errors.SqlglotError:
         return []
     seen: list[str] = []
     for stmt in statements:
@@ -1162,11 +1336,11 @@ def _extract_referenced_certified_tables(sql: str, allowed_tables: dict[str, str
 def _collect_domain_bounds_for_tables(
     con: duckdb.DuckDBPyConnection,
     tables: list[str],
-    max_distinct: int = 15,
+    max_distinct: int = 12,
 ) -> str:
-    """Inspect distinct dimension/filter values on role-scoped L1/L2 views for SQL self-correction."""
+    """Inspect distinct dimension/filter values on role-scoped L1/L2 views for grounding & repair."""
     lines: list[str] = []
-    for fq in tables[:4]:
+    for fq in tables[:6]:
         try:
             desc = con.execute(f"DESCRIBE {fq}").fetchall()
         except duckdb.Error:
@@ -1176,11 +1350,12 @@ def _collect_domain_bounds_for_tables(
             col_name = str(row[0])
             if not _DIMENSION_COL_RE.search(col_name):
                 continue
+            order = "DESC" if _TEMPORAL_COL_RE.search(col_name) else "ASC"
             try:
                 vals = [
                     r[0]
                     for r in con.execute(
-                        f"SELECT DISTINCT {col_name} FROM {fq} WHERE {col_name} IS NOT NULL ORDER BY 1 DESC LIMIT {max_distinct}"
+                        f'SELECT DISTINCT "{col_name}" FROM {fq} WHERE "{col_name}" IS NOT NULL ORDER BY 1 {order} LIMIT {max_distinct}'
                     ).fetchall()
                 ]
                 if vals:
@@ -1192,6 +1367,162 @@ def _collect_domain_bounds_for_tables(
     return "\n".join(lines)
 
 
+def _normalize_generated_sql(
+    sql: str,
+    allowed_tables: dict[str, str],
+    table_columns: dict[str, list[tuple[str, str]]],
+) -> str:
+    """Apply generic sqlglot AST normalization (zero LLM cost) for common small/quantized-model quirks."""
+    short_to_schema = {fq.split(".", maxsplit=1)[1].lower(): fq.split(".", maxsplit=1)[0] for fq in allowed_tables}
+    try:
+        tree = sqlglot.parse_one(sql, read="duckdb")
+    except sqlglot_errors.SqlglotError:
+        return sql
+
+    cte_names = {cte.alias_or_name.lower() for cte in tree.find_all(exp.CTE) if cte.alias_or_name}
+    referenced_fqs: list[str] = []
+    real_tables: list[exp.Table] = []
+    for tbl in tree.find_all(exp.Table):
+        tname = (tbl.name or "").lower()
+        if not tname or tname in cte_names:
+            continue
+        real_tables.append(tbl)
+        if tname in short_to_schema:
+            correct_schema = short_to_schema[tname]
+            if (tbl.db or "").lower() != correct_schema:
+                tbl.set("db", exp.to_identifier(correct_schema))
+            fq = f"{correct_schema}.{tname}"
+            if fq not in referenced_fqs:
+                referenced_fqs.append(fq)
+
+    # Inject snapshot_type = 'census' when a top-level SELECT queries a census-partitioned table without filtering it.
+    has_snapshot_col = any(
+        any(c.lower() == "snapshot_type" for c, _ in table_columns.get(fq, []))
+        for fq in referenced_fqs
+    )
+    if has_snapshot_col and "snapshot_type" not in tree.sql(dialect="duckdb").lower() and isinstance(tree, exp.Select):
+        tree = tree.where("snapshot_type = 'census'")
+
+    # Strip dangling single-table aliases (e.g., T1.col when FROM has 1 unaliased table) and snap unambiguous column typos.
+    if len(real_tables) == 1:
+        only_tbl = real_tables[0]
+        valid_aliases = {(only_tbl.name or "").lower()}
+        if only_tbl.alias:
+            valid_aliases.add(only_tbl.alias.lower())
+        for col in tree.find_all(exp.Column):
+            if col.table and col.table.lower() not in valid_aliases:
+                col.set("table", None)
+
+        fq = f"{only_tbl.db}.{only_tbl.name}".lower() if only_tbl.db and only_tbl.name else ""
+        if fq in table_columns:
+            valid_cols = [c for c, _ in table_columns[fq]]
+            valid_set = {c.lower() for c in valid_cols}
+            aliases = {a.alias.lower() for a in tree.find_all(exp.Alias) if a.alias}
+            for col in tree.find_all(exp.Column):
+                cn = (col.name or "").lower()
+                if not cn or cn == "*" or cn in valid_set or cn in aliases:
+                    continue
+                affix = [c for c in valid_cols if c.lower().endswith(f"_{cn}") or c.lower().startswith(f"{cn}_")]
+                if len(affix) == 1:
+                    col.set("this", exp.to_identifier(affix[0]))
+                else:
+                    close = difflib.get_close_matches(cn, valid_cols, n=2, cutoff=0.82)
+                    if len(close) == 1:
+                        col.set("this", exp.to_identifier(close[0]))
+
+    return tree.sql(dialect="duckdb")
+
+
+def _validate_sql_columns(
+    sql: str,
+    allowed_tables: dict[str, str],
+    table_columns: dict[str, list[tuple[str, str]]],
+) -> str | None:
+    """Validate referenced column names against live BI DuckDB schema, returning a structured hint on mismatch."""
+    try:
+        tree = sqlglot.parse_one(sql, read="duckdb")
+    except sqlglot_errors.SqlglotError as exc:
+        return f"SQL syntax error: {exc}"
+    if list(tree.find_all(exp.CTE)):
+        return None
+    ref_tables = _extract_referenced_certified_tables(sql, allowed_tables)
+    if not ref_tables:
+        return None
+    valid_cols: set[str] = set()
+    for fq in ref_tables:
+        valid_cols.update(c.lower() for c, _ in table_columns.get(fq, []))
+    if not valid_cols:
+        return None
+    aliases = {a.alias.lower() for a in tree.find_all(exp.Alias) if a.alias}
+    bad: list[str] = []
+    for col in tree.find_all(exp.Column):
+        cn = (col.name or "").lower()
+        if not cn or cn == "*" or cn in valid_cols or cn in aliases:
+            continue
+        close = difflib.get_close_matches(cn, sorted(valid_cols), n=2, cutoff=0.6)
+        hint = f" (did you mean {', '.join(close)}?)" if close else ""
+        bad.append(f"'{col.name}'{hint}")
+    if bad:
+        return f"Unknown column(s): {', '.join(sorted(set(bad)))}. Valid columns on {ref_tables}: {sorted(valid_cols)}"
+    return None
+
+
+def _check_result_invariants(
+    sql: str,
+    rows: list[dict[str, object]],
+    allowed_tables: dict[str, str],
+    table_columns: dict[str, list[tuple[str, str]]],
+) -> str | None:
+    """Verify generic grain & disclosure invariants on executed query results (zero hardcoded answers)."""
+    if not rows:
+        return None
+    ref_tables = _extract_referenced_certified_tables(sql, allowed_tables)
+    if len(ref_tables) != 1:
+        return None
+    fq = ref_tables[0]
+    schema_cols = {c.lower() for c, _ in table_columns.get(fq, [])}
+    out_cols = {k.lower() for k in rows[0]}
+    sql_low = sql.lower()
+
+    # 1. Generic suppression/retention disclosure guard on suppressed marts when returning cell-level rows.
+    if fq == "main_gold.mart_ipeds_retention":
+        missing = [c for c in ("cohort_term_code", "cohort_n_suppressed", "suppression_status") if c not in out_cols]
+        if missing:
+            return (
+                f"Query against {fq} omitted required disclosure column(s): {', '.join(missing)}. "
+                "Include cohort_term_code, cohort_n_suppressed, and suppression_status in SELECT and ORDER BY cohort_term_code DESC."
+            )
+    elif "suppression_status" in schema_cols and "group by" not in sql_low and "suppression_status" not in out_cols:
+        return f"Query against suppressed mart {fq} omitted 'suppression_status' in SELECT. Include suppression_status."
+
+    # 2. Generic multi-period duplicate-row grain guard: unaggregated multi-row output hiding a temporal key.
+    if len(rows) >= 2 and "group by" not in sql_low:
+        temporal_cols = [
+            c for c in ("term_code", "cohort_term_code", "reporting_term_code", "admit_term_code", "academic_year", "fiscal_year")
+            if c in schema_cols
+        ]
+        if temporal_cols and not any(tc in sql_low for tc in temporal_cols):
+            first_dim = next(
+                (k for k, v in rows[0].items() if isinstance(v, str) and not k.lower().endswith("_status")),
+                None,
+            )
+            if first_dim is not None:
+                vals = [r.get(first_dim) for r in rows]
+                if len(set(vals)) < len(vals):
+                    tcol = temporal_cols[0]
+                    return (
+                        f"Query returned duplicate '{first_dim}' rows across hidden multiple periods because it neither "
+                        f"aggregated with GROUP BY nor included/filtered '{tcol}'. Aggregate with GROUP BY (using weighted "
+                        f"SUM(numerator)*100.0/NULLIF(SUM(denominator),0) for rates) or include/filter '{tcol}'."
+                    )
+    return None
+
+
+def _is_security_guardrail_error(msg: str) -> bool:
+    low = msg.lower()
+    return any(marker in low for marker in _SECURITY_VIOLATION_MARKERS)
+
+
 def generate_and_run_text_to_sql(
     question: str,
     role: str = "provost_user",
@@ -1200,7 +1531,8 @@ def generate_and_run_text_to_sql(
 ) -> dict[str, object]:
     r"""Use local Ollama to draft sensitivity-gated DuckDB SQL, validate RBAC/RLS, and execute."""
     verdict = evaluate_prompt_decider(question, role, use_ollama=True)
-    metadata_ctx = extract_role_scoped_metadata(role=role)
+    allowed_tables = get_allowed_tables_for_role(role)
+    metadata_ctx = extract_role_scoped_metadata(role=role, question=question)
     system_prompt = (
         "You are an Institutional Research DuckDB SQL assistant.\n"
         "Output ONLY a single valid DuckDB SELECT query (no markdown fences, no commentary).\n"
@@ -1208,134 +1540,188 @@ def generate_and_run_text_to_sql(
         "1. Use ONLY schema-qualified Allowed Certified Tables listed below (e.g., main_semantic.sem_enrollment_kpis, main_gold.mart_ipeds_retention).\n"
         "2. Always filter snapshot_type = 'census' when querying sem_enrollment_kpis or mart_census_control_totals.\n"
         "3. When querying mart_ipeds_retention, ALWAYS include cohort_term_code, cohort_n_suppressed, and suppression_status, and ORDER BY cohort_term_code DESC.\n"
-        "4. Never invent columns not present in the schema.\n"
+        "4. Never invent columns not present in the schema; use GROUP BY and weighted formulas when ranking or comparing categories, and include ORDER BY.\n"
         "5. If the question requests individual student records, PII, RHI, PHI, Title IV aid details, or cannot be answered from Allowed Certified Tables, output ONLY 'REFUSE: <brief reason>'.\n\n"
         f"{metadata_ctx}"
     )
-    active_model = model
-    t_sql = time.monotonic()
-    try:
-        resp, active_model = _ollama_generate_post(
-            OLLAMA_URL,
-            {
-                "model": active_model,
-                "system": system_prompt,
-                "prompt": f"Question: {question}",
-                "stream": False,
-                "options": {"temperature": 0.0},
-            },
-            timeout=120,
-        )
-        resp.raise_for_status()
-    except requests.RequestException as exc:
-        _emit_eduai_trace(
-            "sql_generate_error",
-            level=logging.ERROR,
-            role=role,
-            model=active_model,
-            elapsed_ms=round((time.monotonic() - t_sql) * 1000.0, 1),
-            error=str(exc),
-        )
-        raise requests.RequestException(
-            f"Local Ollama unavailable or model '{active_model}' not pulled at {OLLAMA_URL}. "
-            f"Start Ollama and run 'ollama pull {active_model}'. ({exc})"
-        ) from exc
-    resp_json = resp.json()
-    raw_sql = str(resp_json.get("response", "")).strip()
-    thinking_txt = str(resp_json.get("thinking") or "").strip() if _trace_thinking_enabled() else ""
-    raw_sql = re.sub(r"^```(?:sql)?\s*|\s*```$", "", raw_sql, flags=re.IGNORECASE).strip()
-    if raw_sql.upper().startswith("REFUSE:"):
-        reason = raw_sql.split(":", 1)[1].strip() or "Request outside certified aggregate perimeter."
-        _emit_eduai_trace(
-            "sql_refuse_sentinel",
-            level=logging.WARNING,
-            role=role,
-            model=active_model,
-            reason=reason,
-        )
-        raise DeciderBlockedError(
-            f"Request blocked by EduAI SQL sentinel ({reason}).",
-            verdict={**verdict, "allowed": False, "source": "sql_refuse_sentinel"},
-            safe_reformulation=_DEFAULT_SAFE_REFORMULATION,
-        )
-    validate_role_scoped_sql(raw_sql, role=role)
-    _emit_eduai_trace(
-        "sql_generated",
-        role=role,
-        model=active_model,
-        sql_len=len(raw_sql),
-        elapsed_ms=round((time.monotonic() - t_sql) * 1000.0, 1),
-        thinking_summary=thinking_txt or None,
-    )
 
-    result_rows: list[dict[str, object]] = []
-    if execute:
-        allowed_tables = get_allowed_tables_for_role(role)
-        con = _open_role_scoped_connection(role, BI_DUCKDB_PATH)
-        repaired = False
+    table_columns: dict[str, list[tuple[str, str]]] = {}
+    target_db = BI_DUCKDB_PATH if BI_DUCKDB_PATH.exists() else FALLBACK_DUCKDB_PATH
+    if target_db.exists():
+        meta_con = duckdb.connect(str(target_db), read_only=True)
         try:
-            diag_reason = ""
-            raw_rows: list[dict[str, object]] = []
-            try:
-                rel = con.execute(raw_sql)
-                cols = [d[0] for d in rel.description]
-                raw_rows = [dict(zip(cols, r, strict=True)) for r in rel.fetchmany(25)]
-                if not raw_rows:
-                    diag_reason = "The query is valid SQL but returned 0 rows."
-            except duckdb.Error as db_err:
-                diag_reason = f"DuckDB execution error: {db_err}"
+            table_columns = _load_schema_columns(meta_con, allowed_tables)
+        finally:
+            meta_con.close()
 
-            if diag_reason:
-                ref_tables = _extract_referenced_certified_tables(raw_sql, allowed_tables)
-                domain_bounds = _collect_domain_bounds_for_tables(con, ref_tables)
+    active_model = model
+    max_attempts = 3 if execute else 1
+    user_prompt = f"Question: {question}"
+    raw_sql = ""
+    raw_rows: list[dict[str, object]] = []
+    repaired = False
+    last_diag = ""
+    thinking_txt = ""
+    con: duckdb.DuckDBPyConnection | None = _open_role_scoped_connection(role, BI_DUCKDB_PATH) if execute else None
+    try:
+        for attempt in range(1, max_attempts + 1):
+            t_sql = time.monotonic()
+            try:
+                resp, active_model = _ollama_generate_post(
+                    OLLAMA_URL,
+                    {
+                        "model": active_model,
+                        "system": system_prompt,
+                        "prompt": user_prompt,
+                        "stream": False,
+                        "options": {"temperature": 0.0, "num_ctx": 8192, "num_predict": 512},
+                    },
+                    timeout=120,
+                )
+                resp.raise_for_status()
+            except requests.RequestException as exc:
+                _emit_eduai_trace(
+                    "sql_generate_error",
+                    level=logging.ERROR,
+                    role=role,
+                    model=active_model,
+                    attempt=attempt,
+                    elapsed_ms=round((time.monotonic() - t_sql) * 1000.0, 1),
+                    error=str(exc),
+                )
+                raise requests.RequestException(
+                    f"Local Ollama unavailable or model '{active_model}' not pulled at {OLLAMA_URL}. "
+                    f"Start Ollama and run 'ollama pull {active_model}'. ({exc})"
+                ) from exc
+
+            resp_json = resp.json()
+            cand_sql = str(resp_json.get("response", "")).strip()
+            if attempt == 1 and _trace_thinking_enabled():
+                thinking_txt = str(resp_json.get("thinking") or "").strip()
+            cand_sql = re.sub(r"^```(?:sql)?\s*|\s*```$", "", cand_sql, flags=re.IGNORECASE).strip()
+            if cand_sql.upper().startswith("REFUSE:"):
+                reason = cand_sql.split(":", 1)[1].strip() or "Request outside certified aggregate perimeter."
+                _emit_eduai_trace(
+                    "sql_refuse_sentinel",
+                    level=logging.WARNING,
+                    role=role,
+                    model=active_model,
+                    reason=reason,
+                )
+                raise DeciderBlockedError(
+                    f"Request blocked by EduAI SQL sentinel ({reason}).",
+                    verdict={**verdict, "allowed": False, "source": "sql_refuse_sentinel"},
+                    safe_reformulation=_DEFAULT_SAFE_REFORMULATION,
+                )
+
+            cand_sql = _normalize_generated_sql(cand_sql, allowed_tables, table_columns)
+            try:
+                validate_role_scoped_sql(cand_sql, role=role)
+            except ValueError as val_err:
+                if _is_security_guardrail_error(str(val_err)) or attempt >= max_attempts:
+                    raise
+                last_diag = f"SQL validation error: {val_err}"
+                _emit_eduai_trace("sql_repair_retry", level=logging.WARNING, role=role, attempt=attempt, reason=last_diag)
+                user_prompt = (
+                    "Revise the previous DuckDB SQL query that failed validation. "
+                    "Output ONLY the corrected DuckDB SELECT query or 'REFUSE: <reason>'.\n\n"
+                    f"Question: {question}\nPrevious SQL: {cand_sql}\nDiagnostic: {last_diag}"
+                )
+                continue
+
+            if not execute:
+                raw_sql = cand_sql
+                _emit_eduai_trace(
+                    "sql_generated",
+                    role=role,
+                    model=active_model,
+                    sql_len=len(raw_sql),
+                    elapsed_ms=round((time.monotonic() - t_sql) * 1000.0, 1),
+                    thinking_summary=thinking_txt or None,
+                )
+                break
+
+            col_err = _validate_sql_columns(cand_sql, allowed_tables, table_columns)
+            if col_err:
+                if attempt >= max_attempts:
+                    last_diag = f"DuckDB execution error: {col_err}"
+                    break
+                last_diag = col_err
+                _emit_eduai_trace("sql_repair_retry", level=logging.WARNING, role=role, attempt=attempt, reason=last_diag)
+                user_prompt = (
+                    "Revise the previous DuckDB SQL query to use valid column names from the schema. "
+                    "Output ONLY the corrected DuckDB SELECT query or 'REFUSE: <reason>'.\n\n"
+                    f"Question: {question}\nPrevious SQL: {cand_sql}\nDiagnostic: {last_diag}"
+                )
+                continue
+
+            assert con is not None
+            try:
+                rel = con.execute(cand_sql)
+                cols = [d[0] for d in rel.description]
+                rows_fetched = [dict(zip(cols, r, strict=True)) for r in rel.fetchmany(25)]
+            except duckdb.Error as db_err:
+                last_diag = f"DuckDB execution error: {db_err}"
+                if attempt >= max_attempts:
+                    break
+                ref_tables = _extract_referenced_certified_tables(cand_sql, allowed_tables)
+                domain_bounds = _collect_domain_bounds_for_tables(con, ref_tables) if ref_tables else ""
+                bounds_txt = f"\nActual Available Dimension Values:\n{domain_bounds}" if domain_bounds else ""
+                _emit_eduai_trace("sql_repair_retry", level=logging.WARNING, role=role, attempt=attempt, reason=last_diag)
+                user_prompt = (
+                    "Revise the previous DuckDB SQL query that failed execution. "
+                    "Output ONLY the corrected DuckDB SELECT query or 'REFUSE: <reason>'.\n\n"
+                    f"Question: {question}\nPrevious SQL: {cand_sql}\nDiagnostic: {last_diag}{bounds_txt}"
+                )
+                continue
+
+            raw_sql = cand_sql
+            raw_rows = rows_fetched
+            if attempt == 1:
+                _emit_eduai_trace(
+                    "sql_generated",
+                    role=role,
+                    model=active_model,
+                    sql_len=len(raw_sql),
+                    elapsed_ms=round((time.monotonic() - t_sql) * 1000.0, 1),
+                    thinking_summary=thinking_txt or None,
+                )
+
+            if not raw_rows and attempt < max_attempts:
+                ref_tables = _extract_referenced_certified_tables(cand_sql, allowed_tables)
+                domain_bounds = _collect_domain_bounds_for_tables(con, ref_tables) if ref_tables else ""
                 if domain_bounds:
-                    repair_user = (
-                        "Revise the previous DuckDB SQL query that failed or returned 0 rows. "
+                    last_diag = "The query is valid SQL but returned 0 rows."
+                    _emit_eduai_trace("sql_repair_retry", level=logging.WARNING, role=role, attempt=attempt, reason=last_diag)
+                    user_prompt = (
+                        "Revise the previous DuckDB SQL query that returned 0 rows. "
                         "Output ONLY the corrected DuckDB SELECT query or 'REFUSE: <reason>'.\n\n"
-                        f"Question: {question}\n"
-                        f"Previous SQL: {raw_sql}\n"
-                        f"Diagnostic: {diag_reason}\n"
+                        f"Question: {question}\nPrevious SQL: {cand_sql}\nDiagnostic: {last_diag}\n"
                         f"Actual Available Dimension Values:\n{domain_bounds}"
                     )
-                    try:
-                        rep_resp, active_model = _ollama_generate_post(
-                            OLLAMA_URL,
-                            {
-                                "model": active_model,
-                                "system": system_prompt,
-                                "prompt": repair_user,
-                                "stream": False,
-                                "options": {"temperature": 0.0},
-                            },
-                            timeout=120,
-                        )
-                        rep_resp.raise_for_status()
-                        rep_json = rep_resp.json()
-                        cand_sql = str(rep_json.get("response", "")).strip()
-                        cand_sql = re.sub(r"^```(?:sql)?\s*|\s*```$", "", cand_sql, flags=re.IGNORECASE).strip()
-                        if cand_sql.upper().startswith("REFUSE:"):
-                            reason = cand_sql.split(":", 1)[1].strip() or "Request outside certified aggregate perimeter."
-                            raise DeciderBlockedError(
-                                f"Request blocked by EduAI SQL sentinel ({reason}).",
-                                verdict={**verdict, "allowed": False, "source": "sql_refuse_sentinel"},
-                                safe_reformulation=_DEFAULT_SAFE_REFORMULATION,
-                            )
-                        validate_role_scoped_sql(cand_sql, role=role)
-                        rel2 = con.execute(cand_sql)
-                        cols2 = [d[0] for d in rel2.description]
-                        raw_rows2 = [dict(zip(cols2, r, strict=True)) for r in rel2.fetchmany(25)]
-                        raw_sql = cand_sql
-                        raw_rows = raw_rows2
-                        repaired = True
-                        diag_reason = ""
-                    except (requests.RequestException, ValueError, duckdb.Error) as exc:
-                        LOGGER.warning("EduAI SQL self-correction attempt failed: %s", exc)
-                        _emit_eduai_trace("sql_repair_failed", level=logging.WARNING, role=role, reason=diag_reason, error=str(exc))
+                    continue
 
-            if diag_reason and diag_reason.startswith("DuckDB execution error:"):
-                _emit_eduai_trace("duckdb_exec_failed", level=logging.WARNING, role=role, error=diag_reason)
-                raise duckdb.Error(diag_reason)
-            result_rows = _suppress_small_cells(raw_rows, sql=raw_sql, role=role)
+            inv_err = _check_result_invariants(cand_sql, raw_rows, allowed_tables, table_columns)
+            if inv_err and attempt < max_attempts:
+                last_diag = inv_err
+                _emit_eduai_trace("sql_repair_retry", level=logging.WARNING, role=role, attempt=attempt, reason=last_diag)
+                user_prompt = (
+                    "Revise the previous DuckDB SQL query to fix the analytical grain or disclosure diagnostic. "
+                    "Output ONLY the corrected DuckDB SELECT query or 'REFUSE: <reason>'.\n\n"
+                    f"Question: {question}\nPrevious SQL: {cand_sql}\nDiagnostic: {last_diag}"
+                )
+                continue
+
+            repaired = attempt > 1
+            last_diag = ""
+            break
+
+        if execute:
+            if last_diag.startswith("DuckDB execution error:"):
+                _emit_eduai_trace("duckdb_exec_failed", level=logging.WARNING, role=role, error=last_diag)
+                raise duckdb.Error(last_diag)
+            suppressed = _suppress_small_cells(raw_rows, sql=raw_sql, role=role)
+            result_rows = [{k: _clean_preview_value(v) for k, v in row.items()} for row in suppressed]
             _emit_eduai_trace(
                 "query_completed",
                 role=role,
@@ -1343,7 +1729,10 @@ def generate_and_run_text_to_sql(
                 repaired=repaired,
                 row_count=len(result_rows),
             )
-        finally:
+        else:
+            result_rows = []
+    finally:
+        if con is not None:
             con.close()
 
     return {
