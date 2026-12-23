@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import socket
 import stat
+import sys
 import threading
 import time
 from http import HTTPStatus
@@ -14,6 +15,10 @@ from typing import Any
 
 import pytest
 import requests
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.provision_minio_iam import build_office_iam_policy
 from scripts.provision_schema import (
@@ -34,8 +39,6 @@ from scripts.workspace_broker import (
     resolve_runtime_topology,
     validate_allowed_image,
 )
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 class _FakeDockerProxy:

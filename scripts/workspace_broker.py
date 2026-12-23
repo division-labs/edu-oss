@@ -54,6 +54,26 @@ WorkspaceKind = Literal["ide", "tabularis"]
 
 _SLUG_SAFE_RE = re.compile(r"[^a-z0-9]+")
 _HTTP_HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")
+_ALLOWED_RESPONSE_HEADER_NAMES: dict[str, str] = {
+    "accept-ranges": "Accept-Ranges",
+    "cache-control": "Cache-Control",
+    "content-disposition": "Content-Disposition",
+    "content-encoding": "Content-Encoding",
+    "content-security-policy": "Content-Security-Policy",
+    "content-type": "Content-Type",
+    "etag": "ETag",
+    "expires": "Expires",
+    "last-modified": "Last-Modified",
+    "location": "Location",
+    "pragma": "Pragma",
+    "referrer-policy": "Referrer-Policy",
+    "set-cookie": "Set-Cookie",
+    "vary": "Vary",
+    "www-authenticate": "WWW-Authenticate",
+    "x-content-type-options": "X-Content-Type-Options",
+    "x-frame-options": "X-Frame-Options",
+    "x-request-id": "X-Request-ID",
+}
 _HOP_BY_HOP_HEADERS = frozenset(
     {
         "connection",
@@ -1060,10 +1080,7 @@ def _sanitize_header_pair(name: str, value: str) -> tuple[str, str] | None:
     clean_name = name.strip()
     if not _HTTP_HEADER_NAME_RE.fullmatch(clean_name):
         return None
-    if "\r" in value or "\n" in value or "\x00" in value:
-        clean_val = value.replace("\r", "").replace("\n", "").replace("\x00", "")
-    else:
-        clean_val = value
+    clean_val = value.replace("\r", "").replace("\n", "").replace("\x00", "")
     return clean_name, clean_val
 
 
@@ -1152,16 +1169,16 @@ class WorkspaceBrokerHandler(BaseHTTPRequestHandler):
             conn.request(method, path, body=body, headers=fwd_headers)
             resp = conn.getresponse()
             resp_body = resp.read()
-            safe_reason = str(resp.reason or "").replace("\r", "").replace("\n", "")
+            safe_reason = str(resp.reason or "").replace("\r", "").replace("\n", "").replace("\x00", "")
             self.send_response(resp.status, safe_reason)
             for k, v in resp.getheaders():
-                pair = _sanitize_header_pair(k, v)
-                if pair is None:
+                canonical_name = _ALLOWED_RESPONSE_HEADER_NAMES.get(k.strip().lower())
+                if canonical_name is None:
                     continue
-                hk, hv = pair
-                if hk.lower() in _HOP_BY_HOP_HEADERS or hk.lower() == "content-length":
+                if "\r" in v or "\n" in v or "\x00" in v:
                     continue
-                self.send_header(hk, hv)
+                safe_val = v.replace("\r", "").replace("\n", "").replace("\x00", "")
+                self.send_header(canonical_name, safe_val)
             self.send_header("Content-Length", str(len(resp_body)))
             self.end_headers()
             if method != "HEAD":
