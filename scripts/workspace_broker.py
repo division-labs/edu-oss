@@ -30,7 +30,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import quote, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 import requests
 
@@ -45,6 +45,13 @@ from scripts.console_provisioners import (  # noqa: E402
     build_tabularis_connection_specs,
     sync_tabularis_instance,
 )
+from scripts.http_security import (  # noqa: E402
+    ALLOWED_PROXY_RESPONSE_HEADERS,
+    parse_connection_hop_headers,
+    sanitize_header_pair,
+    sanitize_header_value,
+    sanitize_request_target,
+)
 from scripts.provision_schema import OfficeWorkspaceSpec, UserQuotaConfig  # noqa: E402
 from scripts.structured_log import get_logger, log_event  # noqa: E402
 
@@ -53,39 +60,7 @@ LOGGER = get_logger("eduoss.workspace_broker")
 WorkspaceKind = Literal["ide", "tabularis"]
 
 _SLUG_SAFE_RE = re.compile(r"[^a-z0-9]+")
-_HTTP_HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")
-_ALLOWED_RESPONSE_HEADER_NAMES: dict[str, str] = {
-    "accept-ranges": "Accept-Ranges",
-    "cache-control": "Cache-Control",
-    "content-disposition": "Content-Disposition",
-    "content-encoding": "Content-Encoding",
-    "content-security-policy": "Content-Security-Policy",
-    "content-type": "Content-Type",
-    "etag": "ETag",
-    "expires": "Expires",
-    "last-modified": "Last-Modified",
-    "location": "Location",
-    "pragma": "Pragma",
-    "referrer-policy": "Referrer-Policy",
-    "set-cookie": "Set-Cookie",
-    "vary": "Vary",
-    "www-authenticate": "WWW-Authenticate",
-    "x-content-type-options": "X-Content-Type-Options",
-    "x-frame-options": "X-Frame-Options",
-    "x-request-id": "X-Request-ID",
-}
-_HOP_BY_HOP_HEADERS = frozenset(
-    {
-        "connection",
-        "keep-alive",
-        "proxy-authenticate",
-        "proxy-authorization",
-        "te",
-        "trailers",
-        "transfer-encoding",
-        "upgrade",
-    }
-)
+_MAX_PROXY_BODY_BYTES = 50 * 1024 * 1024
 _DEFAULT_ADMIN_GROUPS = frozenset({"eduoss-admin"})
 _DEFAULT_IDE_GROUPS = frozenset({"eduoss-admin", "eduoss-ir-analyst"})
 _VSCODIUM_UID = 1000
@@ -139,6 +114,7 @@ class BrokerConfig:
     tabularis_provisioning_token: str = ""
     analyst_allow_high_risk: bool = False
     office_minio_creds: tuple[tuple[str, str, str], ...] = ()
+    workspace_container_port: int = 8080
     container_ready_timeout_s: float = 45.0
     reap_interval_s: float = 60.0
 
@@ -242,6 +218,7 @@ class BrokerConfig:
                 os.getenv("TABULARIS_ANALYST_ALLOW_HIGH_RISK", "false").strip().lower() in {"1", "true", "yes"}
             ),
             office_minio_creds=tuple(office_creds),
+            workspace_container_port=int(os.getenv("EDUOSS_WORKSPACE_CONTAINER_PORT", "8080")),
         )
 
 
@@ -682,6 +659,23 @@ class DockerSocketProxyClient:
             return
         resp.raise_for_status()
 
+    def get_container_network_bytes(self, name: str) -> int | None:
+        """Return total rx+tx network bytes for a running container, or `None` if unavailable."""
+        try:
+            resp = self._session.get(
+                f"{self.base_url}/containers/{quote(name, safe='')}/stats",
+                params={"stream": "false"},
+                timeout=3.0,
+            )
+            if resp.status_code != 200:
+                return None
+            networks = resp.json().get("networks") or {}
+            if not isinstance(networks, dict):
+                return None
+            return sum(int(v.get("rx_bytes", 0)) + int(v.get("tx_bytes", 0)) for v in networks.values() if isinstance(v, dict))
+        except (requests.RequestException, ValueError, TypeError):
+            return None
+
 
 def resolve_runtime_topology(cfg: BrokerConfig, docker: DockerSocketProxyClient) -> BrokerConfig:
     """Introspect this broker container's live Docker Mounts and internal network from Docker Engine."""
@@ -757,6 +751,7 @@ def resolve_runtime_topology(cfg: BrokerConfig, docker: DockerSocketProxyClient)
         tabularis_provisioning_token=cfg.tabularis_provisioning_token,
         analyst_allow_high_risk=cfg.analyst_allow_high_risk,
         office_minio_creds=cfg.office_minio_creds,
+        workspace_container_port=cfg.workspace_container_port,
         container_ready_timeout_s=cfg.container_ready_timeout_s,
         reap_interval_s=cfg.reap_interval_s,
     )
@@ -775,6 +770,7 @@ class WorkspaceSession:
     last_active_mono: float
     upstream_host: str
     upstream_port: int = 8080
+    last_net_bytes: int | None = None
 
 
 class WorkspaceManager:
@@ -981,9 +977,9 @@ class WorkspaceManager:
                 log_event(LOGGER, logging.INFO, "Resumed stopped workspace container", kind=kind, uid=uid, container=container_name)
 
             try:
-                ready = bool(self._readiness_probe(container_name, 8080, self.cfg.container_ready_timeout_s, kind))
+                ready = bool(self._readiness_probe(container_name, self.cfg.workspace_container_port, self.cfg.container_ready_timeout_s, kind))
             except TypeError:
-                ready = bool(self._readiness_probe(container_name, 8080, self.cfg.container_ready_timeout_s))
+                ready = bool(self._readiness_probe(container_name, self.cfg.workspace_container_port, self.cfg.container_ready_timeout_s))
             if not ready:
                 raise RuntimeError(f"Workspace container {container_name} failed readiness check within timeout.")
 
@@ -999,7 +995,7 @@ class WorkspaceManager:
                 office_ids=office_ids,
                 last_active_mono=now,
                 upstream_host=container_name,
-                upstream_port=8080,
+                upstream_port=self.cfg.workspace_container_port,
             )
             with self._lock:
                 self._sessions[sess_key] = session
@@ -1022,6 +1018,22 @@ class WorkspaceManager:
         """Stop and remove workspaces idle past `quotas.idle_timeout_minutes` while preserving disk state."""
         now = time.monotonic() if now_mono is None else now_mono
         idle_limit_s = float(self.cfg.quotas.idle_timeout_minutes) * 60.0
+        with self._lock:
+            sessions_snapshot = list(self._sessions.values())
+
+        # Refresh activity when Caddy-proxied long-lived WebSocket containers show live network I/O
+        net_fetcher = getattr(self.docker, "get_container_network_bytes", None)
+        if callable(net_fetcher):
+            for sess in sessions_snapshot:
+                cur_bytes = net_fetcher(sess.container_name)
+                if isinstance(cur_bytes, int):
+                    with self._lock:
+                        live = self._sessions.get(sess.key)
+                        if live is not None:
+                            if live.last_net_bytes is not None and cur_bytes > live.last_net_bytes:
+                                live.last_active_mono = now
+                            live.last_net_bytes = cur_bytes
+
         candidates: list[WorkspaceSession] = []
         with self._lock:
             for sess in self._sessions.values():
@@ -1075,22 +1087,8 @@ def _tunnel_bidirectional_sockets(client_sock: socket.socket, upstream_sock: soc
         sel.close()
 
 
-def _sanitize_header_pair(name: str, value: str) -> tuple[str, str] | None:
-    """Validate an HTTP header name/value against CR/LF/NUL injection (HTTP response splitting defense)."""
-    clean_name = name.strip()
-    if not _HTTP_HEADER_NAME_RE.fullmatch(clean_name):
-        return None
-    clean_val = value.replace("\r", "").replace("\n", "").replace("\x00", "")
-    return clean_name, clean_val
-
-
-def _sanitize_request_target(method: str, target: str) -> tuple[str, str]:
-    """Reject CR/LF/control characters in proxied HTTP method and request target."""
-    if not re.fullmatch(r"[A-Z]+", method.strip()):
-        raise ValueError("Invalid HTTP method.")
-    if any(ch in target for ch in ("\r", "\n", "\x00")):
-        raise ValueError("Invalid control character in request target.")
-    return method.strip(), target
+_sanitize_header_pair = sanitize_header_pair
+_sanitize_request_target = sanitize_request_target
 
 
 class WorkspaceBrokerHandler(BaseHTTPRequestHandler):
@@ -1124,12 +1122,12 @@ class WorkspaceBrokerHandler(BaseHTTPRequestHandler):
         return self.headers.get("Upgrade", "").strip().lower() == "websocket"
 
     def _proxy_websocket(self, session: WorkspaceSession) -> None:
-        method, path = _sanitize_request_target(self.command, self.path)
+        method, path = sanitize_request_target(self.command, self.path)
         upstream = socket.create_connection((session.upstream_host, session.upstream_port), timeout=10.0)
         try:
             req_lines = [f"{method} {path} HTTP/1.1"]
             for k, v in self.headers.items():
-                pair = _sanitize_header_pair(k, v)
+                pair = sanitize_header_pair(k, v)
                 if pair is None:
                     continue
                 hk, hv = pair
@@ -1147,17 +1145,31 @@ class WorkspaceBrokerHandler(BaseHTTPRequestHandler):
             self.manager.touch_workspace(session.key)
 
     def _proxy_http(self, session: WorkspaceSession) -> None:
-        method, path = _sanitize_request_target(self.command, self.path)
-        content_len = int(self.headers.get("Content-Length", "0") or "0")
+        try:
+            method, path = sanitize_request_target(self.command, self.path)
+        except ValueError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        raw_cl = self.headers.get("Content-Length", "0") or "0"
+        try:
+            content_len = int(raw_cl)
+        except ValueError:
+            self._send_json({"error": "Invalid Content-Length header."}, HTTPStatus.BAD_REQUEST)
+            return
+        if content_len < 0 or content_len > _MAX_PROXY_BODY_BYTES:
+            self._send_json({"error": "Request entity too large."}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+            return
         body = self.rfile.read(content_len) if content_len > 0 else None
+
+        req_hop_headers = parse_connection_hop_headers(list(self.headers.items()))
         fwd_headers: dict[str, str] = {}
         for k, v in self.headers.items():
-            pair = _sanitize_header_pair(k, v)
+            pair = sanitize_header_pair(k, v)
             if pair is None:
                 continue
             hk, hv = pair
             kl = hk.lower()
-            if kl in _HOP_BY_HOP_HEADERS:
+            if kl in req_hop_headers:
                 continue
             # Tabularis checks Host/Origin strictly against TABULARIS_PUBLIC_URL; preserve them as forwarded by Caddy.
             if kl == "host" and self.workspace_kind != "tabularis":
@@ -1169,10 +1181,15 @@ class WorkspaceBrokerHandler(BaseHTTPRequestHandler):
             conn.request(method, path, body=body, headers=fwd_headers)
             resp = conn.getresponse()
             resp_body = resp.read()
-            safe_reason = str(resp.reason or "").replace("\r", "").replace("\n", "").replace("\x00", "")
+            resp_headers = resp.getheaders()
+            resp_hop_headers = parse_connection_hop_headers(resp_headers)
+            safe_reason = sanitize_header_value(str(resp.reason or ""))
             self.send_response(resp.status, safe_reason)
-            for k, v in resp.getheaders():
-                canonical_name = _ALLOWED_RESPONSE_HEADER_NAMES.get(k.strip().lower())
+            for k, v in resp_headers:
+                kl = k.strip().lower()
+                if kl in resp_hop_headers or kl == "content-length":
+                    continue
+                canonical_name = ALLOWED_PROXY_RESPONSE_HEADERS.get(kl)
                 if canonical_name is None:
                     continue
                 if "\r" in v or "\n" in v or "\x00" in v:
@@ -1188,7 +1205,8 @@ class WorkspaceBrokerHandler(BaseHTTPRequestHandler):
             self.manager.touch_workspace(session.key)
 
     def _dispatch(self) -> None:
-        if self.path == "/healthz":
+        clean_path = self.path.split("?", 1)[0]
+        if clean_path == "/healthz":
             self._send_json(
                 {
                     "status": "ok",
@@ -1203,7 +1221,36 @@ class WorkspaceBrokerHandler(BaseHTTPRequestHandler):
             return
         email, groups = auth
 
-        if self.path == "/api/workspaces/me":
+        if clean_path == "/api/workspaces/resolve":
+            qs = parse_qs(urlparse(self.path).query)
+            req_kind = (qs.get("kind") or [self.workspace_kind])[0].strip().lower()
+            target_kind: WorkspaceKind = "tabularis" if req_kind == "tabularis" else "ide"
+            try:
+                session = self.manager.ensure_workspace(email=email, groups=groups, kind=target_kind)
+            except PermissionError as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.FORBIDDEN)
+                return
+            except OverflowError as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.INSUFFICIENT_STORAGE)
+                return
+            except (RuntimeError, ValueError, requests.RequestException) as exc:
+                log_event(LOGGER, logging.ERROR, "Workspace resolve failed", kind=target_kind, email=email, error=str(exc))
+                self._send_json({"error": f"Workspace unavailable: {exc}"}, HTTPStatus.BAD_GATEWAY)
+                return
+
+            upstream_addr = sanitize_header_value(f"{session.upstream_host}:{session.upstream_port}")
+            body = json.dumps({"upstream": upstream_addr, "kind": target_kind, "uid": session.uid}).encode("utf-8")
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Eduoss-Workspace-Upstream", upstream_addr)
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+            return
+
+        if clean_path == "/api/workspaces/me":
             allowed, offices = is_user_authorized_for_ide(email, groups, self.manager.cfg)
             if not allowed:
                 self._send_json({"error": "Forbidden: Admin, IR Analyst, or authorized Office group required."}, HTTPStatus.FORBIDDEN)
@@ -1279,7 +1326,7 @@ def main() -> int:
     cfg = resolve_runtime_topology(raw_cfg, docker)
     manager = WorkspaceManager(cfg, docker_client=docker)
 
-    host = os.getenv("WORKSPACE_BROKER_HOST", "0.0.0.0")
+    host = os.getenv("WORKSPACE_BROKER_HOST", "127.0.0.1")
     ide_port = int(os.getenv("WORKSPACE_BROKER_PORT", "8090"))
     tab_port = int(os.getenv("WORKSPACE_BROKER_TABULARIS_PORT", "8091"))
     ide_server = create_broker_server(host, ide_port, manager, workspace_kind="ide")

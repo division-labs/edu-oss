@@ -482,6 +482,8 @@ def provision_to_env_overrides(
         "EDUOSS_ALLOW_CPU_FALLBACK": "true" if cfg.runtime.allow_cpu_fallback else "false",
         "EDUOSS_ROUTING_MODE": cfg.network.routing_mode,
         "TABULARIS_TRUSTED_PROXIES": ",".join(cfg.network.trusted_proxies),
+        "EDUOSS_MULTIUSER_ENABLED": "true" if is_multiuser else "false",
+        "EDUOSS_WORKSPACE_BROKER_UPSTREAM": "workspace-broker:8090",
         "EDUOSS_IDE_UPSTREAM": "workspace-broker:8090" if is_multiuser else "vscodium:8080",
         "EDUOSS_DBA_ADMIN_UPSTREAM": "workspace-broker:8091" if is_multiuser else "tabularis:8080",
         "EDUOSS_DBA_ANALYST_UPSTREAM": "workspace-broker:8091" if is_multiuser else "tabularis-analyst:8080",

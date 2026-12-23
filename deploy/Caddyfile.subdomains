@@ -27,6 +27,7 @@
 	request_header -X-Tabularis-User
 	request_header -X-Tabularis-Tenant
 	request_header -X-Tabularis-Proxy-Secret
+	request_header -X-Eduoss-Workspace-Upstream
 }
 
 (eduoss_forward_auth) {
@@ -190,22 +191,54 @@ dba.{$EDUOSS_DOMAIN:eduoss.local} {
 		import eduoss_forward_auth
 		@eduoss_is_admin_sub expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^admin@eduoss\\.local$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_ADMIN_GROUP_REGEX:(?i)(^|[ ,])eduoss-admin([ ,]|$)}")`
 		handle @eduoss_is_admin_sub {
-			reverse_proxy {$EDUOSS_DBA_ADMIN_UPSTREAM:tabularis:8080} {
-				header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
-				header_up X-Auth-Request-Groups {http.request.header.X-Auth-Request-Groups}
-				header_up X-Tabularis-User {http.request.header.X-Auth-Request-Email}
-				header_up X-Tabularis-Tenant {http.request.header.X-Auth-Request-Groups}
-				header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:}
+			@dba_admin_sub_multi expression `"{$EDUOSS_MULTIUSER_ENABLED:false}" == "true"`
+			handle @dba_admin_sub_multi {
+				forward_auth {$EDUOSS_WORKSPACE_BROKER_UPSTREAM:workspace-broker:8090} {
+					uri /api/workspaces/resolve?kind=tabularis
+					copy_headers X-Eduoss-Workspace-Upstream
+				}
+				reverse_proxy {http.request.header.X-Eduoss-Workspace-Upstream} {
+					header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+					header_up X-Auth-Request-Groups {http.request.header.X-Auth-Request-Groups}
+					header_up X-Tabularis-User {http.request.header.X-Auth-Request-Email}
+					header_up X-Tabularis-Tenant {http.request.header.X-Auth-Request-Groups}
+					header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:}
+				}
+			}
+			handle {
+				reverse_proxy tabularis:8080 {
+					header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+					header_up X-Auth-Request-Groups {http.request.header.X-Auth-Request-Groups}
+					header_up X-Tabularis-User {http.request.header.X-Auth-Request-Email}
+					header_up X-Tabularis-Tenant {http.request.header.X-Auth-Request-Groups}
+					header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:}
+				}
 			}
 		}
 		@eduoss_is_analyst_sub expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^ir_analyst@eduoss\\.local$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_ANALYST_GROUP_REGEX:(?i)(^|[ ,])eduoss-ir-analyst([ ,]|$)}")`
 		handle @eduoss_is_analyst_sub {
-			reverse_proxy {$EDUOSS_DBA_ANALYST_UPSTREAM:tabularis-analyst:8080} {
-				header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
-				header_up X-Auth-Request-Groups {http.request.header.X-Auth-Request-Groups}
-				header_up X-Tabularis-User {http.request.header.X-Auth-Request-Email}
-				header_up X-Tabularis-Tenant {http.request.header.X-Auth-Request-Groups}
-				header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:}
+			@dba_analyst_sub_multi expression `"{$EDUOSS_MULTIUSER_ENABLED:false}" == "true"`
+			handle @dba_analyst_sub_multi {
+				forward_auth {$EDUOSS_WORKSPACE_BROKER_UPSTREAM:workspace-broker:8090} {
+					uri /api/workspaces/resolve?kind=tabularis
+					copy_headers X-Eduoss-Workspace-Upstream
+				}
+				reverse_proxy {http.request.header.X-Eduoss-Workspace-Upstream} {
+					header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+					header_up X-Auth-Request-Groups {http.request.header.X-Auth-Request-Groups}
+					header_up X-Tabularis-User {http.request.header.X-Auth-Request-Email}
+					header_up X-Tabularis-Tenant {http.request.header.X-Auth-Request-Groups}
+					header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:}
+				}
+			}
+			handle {
+				reverse_proxy tabularis-analyst:8080 {
+					header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+					header_up X-Auth-Request-Groups {http.request.header.X-Auth-Request-Groups}
+					header_up X-Tabularis-User {http.request.header.X-Auth-Request-Email}
+					header_up X-Tabularis-Tenant {http.request.header.X-Auth-Request-Groups}
+					header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:}
+				}
 			}
 		}
 		respond "Forbidden: Admin or IR Analyst role required" 403
@@ -220,11 +253,20 @@ ide.{$EDUOSS_DOMAIN:eduoss.local} {
 		@eduoss_ide_sub expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_IDE_GROUP_REGEX:(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)}")`
 		handle @eduoss_ide_sub {
 			rewrite * /ide{uri}
-			reverse_proxy {$EDUOSS_IDE_UPSTREAM:vscodium:8080} {
-				header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
-				header_up X-Auth-Request-User {http.request.header.X-Auth-Request-User}
-				header_up X-Auth-Request-Groups {http.request.header.X-Auth-Request-Groups}
-				header_down Cache-Control "no-cache"
+			@ide_sub_multi expression `"{$EDUOSS_MULTIUSER_ENABLED:false}" == "true"`
+			handle @ide_sub_multi {
+				forward_auth {$EDUOSS_WORKSPACE_BROKER_UPSTREAM:workspace-broker:8090} {
+					uri /api/workspaces/resolve?kind=ide
+					copy_headers X-Eduoss-Workspace-Upstream
+				}
+				reverse_proxy {http.request.header.X-Eduoss-Workspace-Upstream} {
+					header_down Cache-Control "no-cache"
+				}
+			}
+			handle {
+				reverse_proxy vscodium:8080 {
+					header_down Cache-Control "no-cache"
+				}
 			}
 		}
 		respond "Forbidden: Admin or IR Analyst role required" 403

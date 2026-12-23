@@ -379,14 +379,33 @@ def test_workspace_broker_dual_http_and_websocket_proxy_roundtrip(tmp_path: Path
             == 403
         )
 
-        # Authenticated /api/workspaces/me and Tabularis HTTP proxy (preserves Host & tenant headers)
+        # Authenticated /api/workspaces/me, /api/workspaces/resolve (Caddy forward_auth), and Tabularis HTTP proxy
         me_resp = requests.get(
             f"{ide_base}/api/workspaces/me",
             headers={"X-Auth-Request-Email": "alice@univ.edu", "X-Auth-Request-Groups": "ir-analysts"},
             timeout=3,
         )
         assert me_resp.status_code == 200
-        assert me_resp.json()["tabularis_container"] == f"eduoss-tabularis-{derive_user_slug('alice@univ.edu')}"
+        alice_uid = derive_user_slug("alice@univ.edu")
+        assert me_resp.json()["tabularis_container"] == f"eduoss-tabularis-{alice_uid}"
+
+        res_ide = requests.get(
+            f"{ide_base}/api/workspaces/resolve?kind=ide",
+            headers={"X-Auth-Request-Email": "alice@univ.edu", "X-Auth-Request-Groups": "ir-analysts"},
+            timeout=3,
+        )
+        assert res_ide.status_code == 200
+        assert res_ide.headers["X-Eduoss-Workspace-Upstream"] == f"127.0.0.1:{up_port}"
+        assert res_ide.json()["uid"] == alice_uid
+
+        res_tab = requests.get(
+            f"{ide_base}/api/workspaces/resolve?kind=tabularis",
+            headers={"X-Auth-Request-Email": "alice@univ.edu", "X-Auth-Request-Groups": "ir-analysts"},
+            timeout=3,
+        )
+        assert res_tab.status_code == 200
+        assert res_tab.headers["X-Eduoss-Workspace-Upstream"] == f"127.0.0.1:{up_port}"
+        assert res_tab.json()["kind"] == "tabularis"
 
         tab_resp = requests.get(
             f"{tab_base}/api/v1/session",
@@ -497,13 +516,13 @@ def test_eduai_per_user_history_and_job_queue_isolation_and_caddy_headers(tmp_pa
     finally:
         jq.shutdown()
 
-    # Verify both Caddyfiles route /ide/* and /dba/* via upstream vars and forward Tabularis headers,
-    # and enforce dynamic group regexes on governance/ops/ide routes for multi-admin & multi-user campus deployments
+    # Verify both Caddyfiles route multiuser /ide/* and /dba/* via Caddy forward_auth + dynamic reverse_proxy,
+    # strip X-Eduoss-Workspace-Upstream at edge, and enforce dynamic group regexes
     for cname in ("deploy/Caddyfile", "deploy/Caddyfile.subdomains"):
         ctext = (REPO_ROOT / cname).read_text(encoding="utf-8")
-        assert "{$EDUOSS_IDE_UPSTREAM:vscodium:8080}" in ctext
-        assert "{$EDUOSS_DBA_ADMIN_UPSTREAM:tabularis:8080}" in ctext
-        assert "{$EDUOSS_DBA_ANALYST_UPSTREAM:tabularis-analyst:8080}" in ctext
+        assert "request_header -X-Eduoss-Workspace-Upstream" in ctext
+        assert "forward_auth {$EDUOSS_WORKSPACE_BROKER_UPSTREAM:workspace-broker:8090}" in ctext
+        assert "reverse_proxy {http.request.header.X-Eduoss-Workspace-Upstream}" in ctext
         assert "{$EDUOSS_OPS_GROUP_REGEX:" in ctext
         assert "{$EDUOSS_GOV_GROUP_REGEX:" in ctext
         assert "header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}" in ctext
@@ -538,9 +557,14 @@ def test_eduai_per_user_history_and_job_queue_isolation_and_caddy_headers(tmp_pa
 def test_http_response_splitting_defense_and_ai_load_throttling_drr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import sys
 
-    # 1. Header CR/LF/NUL sanitization prevents HTTP response splitting in Workspace Broker
+    # 1. Shared RFC 9110 header, X-Request-ID, and dynamic Connection hop-by-hop sanitization
+    from scripts.http_security import parse_connection_hop_headers, sanitize_request_id
+
     assert _sanitize_header_pair("X-Test", "ok\r\nSet-Cookie: evil=1") == ("X-Test", "okSet-Cookie: evil=1")
     assert _sanitize_header_pair("Bad Header Name", "val") is None
+    assert parse_connection_hop_headers({"Connection": "keep-alive, X-Custom-Hop"}) >= {"keep-alive", "x-custom-hop"}
+    assert sanitize_request_id("req-abc_123") == "req-abc_123"
+    assert "\r" not in sanitize_request_id("bad\r\nSet-Cookie: evil=1")
     with pytest.raises(ValueError, match="control character"):
         _sanitize_request_target("GET", "/ide/\r\nInjected: 1")
 

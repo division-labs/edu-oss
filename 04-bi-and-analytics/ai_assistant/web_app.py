@@ -57,6 +57,7 @@ COOKBOOK_EDIT_ROLES = frozenset({"admin", "ir_analyst_user"})
 _SCRIPTS_DIR = str(Path(__file__).resolve().parents[2] / "scripts")
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
+from http_security import sanitize_header_pair, sanitize_header_value, sanitize_request_id
 from runtime_secrets import get_secret
 from structured_log import bound_request_id, get_logger, get_request_id, log_event, set_request_id
 
@@ -1678,7 +1679,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
     r"""HTTP handler for the interactive Self-Service IR Assistant Chat UI."""
 
     def _bind_request_id(self) -> str:
-        req_id = (self.headers.get("X-Request-ID") or "").strip() or uuid.uuid4().hex
+        req_id = sanitize_request_id(self.headers.get("X-Request-ID"))
         set_request_id(req_id)
         return req_id
 
@@ -1690,14 +1691,16 @@ class AssistantHandler(BaseHTTPRequestHandler):
         extra_headers: dict[str, str] | None = None,
     ) -> None:
         self.send_response(status)
-        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Type", sanitize_header_value(content_type))
         self.send_header("Content-Length", str(len(body)))
         req_id = get_request_id()
         if req_id:
-            self.send_header("X-Request-ID", req_id)
+            self.send_header("X-Request-ID", sanitize_header_value(req_id))
         if extra_headers:
             for k, v in extra_headers.items():
-                self.send_header(k, v)
+                pair = sanitize_header_pair(k, v)
+                if pair is not None:
+                    self.send_header(pair[0], pair[1])
         self.end_headers()
         self.wfile.write(body)
 
@@ -1798,9 +1801,9 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 pass
             self.send_response(HTTPStatus.FOUND)
             for sc in set_cookies:
-                self.send_header("Set-Cookie", sc)
+                self.send_header("Set-Cookie", sanitize_header_value(sc))
             safe_location = "/login" if not set_cookies else (
-                "/helpdesk" if ("\r" in target_rd or "\n" in target_rd) else target_rd
+                "/helpdesk" if ("\r" in target_rd or "\n" in target_rd) else sanitize_header_value(target_rd)
             )
             self.send_header("Location", safe_location)
             self.end_headers()
