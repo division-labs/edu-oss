@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-ProfileName = Literal["demo-auth", "idp-mfa", "mail-demo", "admin", "ide", "ml", "gpu", "decider"]
+ProfileName = Literal["demo-auth", "idp-mfa", "mail-demo", "admin", "ide", "multiuser", "ml", "gpu", "decider"]
 SecurityProfile = Literal["demo", "standup"]
 SystemRole = Literal["sis_erp", "lms", "crm", "aid", "clearinghouse", "finance_gl", "advancement"]
 AuthMode = Literal["none", "env_secret", "docker_secret_file", "oauth2_client_credentials", "sftp_key"]
@@ -105,6 +105,7 @@ class IdentityConfig(BaseModel):
     session_expire_hours: int = Field(default=8, ge=1, le=72)
     cookie_refresh_minutes: int = Field(default=15, ge=1, le=120)
     backend_logout_url: str = ""
+    admin_principals: list[str] = Field(default_factory=lambda: ["admin"])
     role_mappings: dict[Literal["admin", "ir_analyst", "provost", "dean_eng"], list[str]] = Field(
         default_factory=lambda: {
             "admin": ["eduoss-admin"],
@@ -211,6 +212,53 @@ class ObservabilityConfig(BaseModel):
         return _validate_secret_ref(val)
 
 
+class OfficeWorkspaceSpec(BaseModel):
+    """Role-scoped shared office workspace configuration for multi-user deployments."""
+
+    office_id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{1,31}$")
+    display_name: str = Field(default="", max_length=120)
+    oidc_groups: list[str] = Field(min_length=1)
+    shared_quota_gb: float = Field(default=25.0, ge=1.0, le=2048.0)
+    minio_prefix: str = Field(default="")
+    pgbouncer_role: str = Field(default="", pattern=r"^$|^[a-z][a-z0-9_]{1,62}$")
+
+    @field_validator("oidc_groups")
+    @classmethod
+    def _validate_oidc_groups(cls, val: list[str]) -> list[str]:
+        cleaned = [g.strip() for g in val if g.strip()]
+        if not cleaned:
+            raise ValueError("offices[].oidc_groups must contain at least one non-empty group name.")
+        return cleaned
+
+    @field_validator("minio_prefix")
+    @classmethod
+    def _validate_minio_prefix(cls, val: str) -> str:
+        cleaned = val.strip().lstrip("/")
+        if ".." in cleaned or "\\" in cleaned:
+            raise ValueError(f"Unsafe minio_prefix {val!r}: path traversal is forbidden.")
+        return cleaned
+
+    @model_validator(mode="after")
+    def _apply_defaults(self) -> OfficeWorkspaceSpec:
+        if not self.display_name.strip():
+            self.display_name = self.office_id.replace("-", " ").replace("_", " ").title()
+        if not self.minio_prefix:
+            self.minio_prefix = f"offices/{self.office_id}/"
+        elif not self.minio_prefix.endswith("/"):
+            self.minio_prefix = f"{self.minio_prefix}/"
+        return self
+
+
+class UserQuotaConfig(BaseModel):
+    """Per-user cgroups v2, storage, and idle reaping ceilings for spawned IDE containers."""
+
+    max_cpu: float = Field(default=2.0, ge=0.25, le=64.0)
+    max_memory_gb: float = Field(default=2.0, ge=0.5, le=128.0)
+    pids_limit: int = Field(default=256, ge=32, le=4096)
+    private_storage_gb: float = Field(default=10.0, ge=1.0, le=1024.0)
+    idle_timeout_minutes: int = Field(default=45, ge=5, le=1440)
+
+
 class EduossProvisionConfig(BaseModel):
     """Top-level declarative provisioning manifest (`eduoss.provision.json`)."""
 
@@ -234,6 +282,8 @@ class EduossProvisionConfig(BaseModel):
     observability: ObservabilityConfig = Field(default_factory=ObservabilityConfig)
     campuses: list[CampusEntry] = Field(default_factory=list)
     systems: list[SystemConnectorSpec] = Field(default_factory=list)
+    offices: list[OfficeWorkspaceSpec] = Field(default_factory=list)
+    user_quotas: UserQuotaConfig = Field(default_factory=UserQuotaConfig)
 
     model_config = {"populate_by_name": True}
 
@@ -258,6 +308,9 @@ class EduossProvisionConfig(BaseModel):
         sys_ids = [s.system_id for s in self.systems]
         if len(sys_ids) != len(set(sys_ids)):
             raise ValueError("systems[].system_id values must be unique.")
+        office_ids = [o.office_id for o in self.offices]
+        if len(office_ids) != len(set(office_ids)):
+            raise ValueError("offices[].office_id values must be unique.")
         if self.source_mode == "campus":
             if not self.campuses:
                 raise ValueError("source_mode='campus' requires at least one entry in campuses[].")
@@ -326,6 +379,31 @@ def provision_to_env_overrides(
     principal_domain = next((d for d in allowed_domains if d != "*"), cfg.domain)
     mail_from_addr = cfg.email.mail_from.strip() or cfg.email.intake_address
 
+    admin_groups = [g.strip() for g in cfg.identity.role_mappings.get("admin", ["eduoss-admin"]) if g.strip()]
+    analyst_groups = [g.strip() for g in cfg.identity.role_mappings.get("ir_analyst", ["eduoss-ir-analyst"]) if g.strip()]
+    provost_groups = [g.strip() for g in cfg.identity.role_mappings.get("provost", ["eduoss-provost"]) if g.strip()]
+    office_groups = [g.strip() for off in cfg.offices for g in off.oidc_groups if g.strip()]
+    ide_groups = list(dict.fromkeys([*admin_groups, *analyst_groups, *office_groups]))
+    ops_groups = list(dict.fromkeys([*admin_groups, *analyst_groups]))
+    gov_groups = list(dict.fromkeys([*admin_groups, *analyst_groups, *provost_groups, *office_groups]))
+    ide_group_regex = "(?i)(^|[ ,])(" + "|".join(re.escape(g) for g in ide_groups) + ")([ ,]|$)" if ide_groups else "(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)"
+    ops_group_regex = "(?i)(^|[ ,])(" + "|".join(re.escape(g) for g in ops_groups) + ")([ ,]|$)" if ops_groups else "(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)"
+    gov_group_regex = "(?i)(^|[ ,])(" + "|".join(re.escape(g) for g in gov_groups) + ")([ ,]|$)" if gov_groups else "(?i)(^|[ ,])eduoss-(admin|ir-analyst|provost)([ ,]|$)"
+    analyst_or_office_groups = list(dict.fromkeys([*analyst_groups, *office_groups]))
+    analyst_group_regex = (
+        "(?i)(^|[ ,])(" + "|".join(re.escape(g) for g in analyst_or_office_groups) + ")([ ,]|$)"
+        if analyst_or_office_groups
+        else "(?i)(^|[ ,])eduoss-ir-analyst([ ,]|$)"
+    )
+    admin_group_regex = (
+        "(?i)(^|[ ,])(" + "|".join(re.escape(g) for g in admin_groups) + ")([ ,]|$)"
+        if admin_groups
+        else "(?i)(^|[ ,])eduoss-admin([ ,]|$)"
+    )
+    is_multiuser = "multiuser" in profiles
+    om_admins = [p.strip() for p in cfg.identity.admin_principals if p.strip()] or ["admin"]
+    om_admins_str = "[" + ",".join(om_admins) + "]"
+
     env_map: dict[str, str] = {
         "EDUOSS_ENV": cfg.mode,
         "EDUOSS_SECURITY_PROFILE": effective_sec,
@@ -378,6 +456,25 @@ def provision_to_env_overrides(
         "EDUOSS_ALLOW_CPU_FALLBACK": "true" if cfg.runtime.allow_cpu_fallback else "false",
         "EDUOSS_ROUTING_MODE": cfg.network.routing_mode,
         "TABULARIS_TRUSTED_PROXIES": ",".join(cfg.network.trusted_proxies),
+        "EDUOSS_IDE_UPSTREAM": "workspace-broker:8090" if is_multiuser else "vscodium:8080",
+        "EDUOSS_DBA_ADMIN_UPSTREAM": "workspace-broker:8091" if is_multiuser else "tabularis:8080",
+        "EDUOSS_DBA_ANALYST_UPSTREAM": "workspace-broker:8091" if is_multiuser else "tabularis-analyst:8080",
+        "EDUOSS_ADMIN_GROUPS": ",".join(g.lower() for g in admin_groups),
+        "EDUOSS_IDE_GROUPS": ",".join(g.lower() for g in ide_groups),
+        "EDUOSS_IDE_GROUP_REGEX": ide_group_regex,
+        "EDUOSS_OPS_GROUP_REGEX": ops_group_regex,
+        "EDUOSS_GOV_GROUP_REGEX": gov_group_regex,
+        "EDUOSS_ADMIN_GROUP_REGEX": admin_group_regex,
+        "EDUOSS_ANALYST_GROUP_REGEX": analyst_group_regex,
+        "OIDC_ROLE_MAPPING_JSON": json.dumps(cfg.identity.role_mappings, separators=(",", ":")),
+        "OM_ADMIN_PRINCIPALS": om_admins_str,
+        "OM_USE_ROLES_FROM_PROVIDER": "true" if effective_sec == "standup" else "false",
+        "EDUOSS_OFFICES_JSON": json.dumps([o.model_dump() for o in cfg.offices], separators=(",", ":")),
+        "EDUOSS_USER_MAX_CPU": str(cfg.user_quotas.max_cpu),
+        "EDUOSS_USER_MAX_MEMORY_GB": str(cfg.user_quotas.max_memory_gb),
+        "EDUOSS_USER_PIDS_LIMIT": str(cfg.user_quotas.pids_limit),
+        "EDUOSS_USER_PRIVATE_STORAGE_GB": str(cfg.user_quotas.private_storage_gb),
+        "EDUOSS_USER_IDLE_TIMEOUT_MINUTES": str(cfg.user_quotas.idle_timeout_minutes),
         "BACKUP_CRON_EXPRESSION": cfg.backup.cron_expression,
         "BACKUP_RETENTION_DAYS": str(cfg.backup.retention_days),
         "MINIO_ENDPOINT": cfg.backup.s3_endpoint,

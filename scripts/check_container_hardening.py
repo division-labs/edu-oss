@@ -41,6 +41,8 @@ REQUIRED_BACKUP_VOLUME_MOUNTS = frozenset(
         "tabularis_data",
         "tabularis_analyst_data",
         "vscodium_scratch",
+        "workspace_users",
+        "workspace_offices",
         "dagster_home",
     }
 )
@@ -59,6 +61,7 @@ SERVICES_FORBIDDEN_MINIO_ROOT = frozenset(
         "eduai",
         "mlflow",
         "vscodium",
+        "workspace-broker",
         "volume-backup",
         "superset",
         "tabularis",
@@ -181,6 +184,20 @@ def _audit_compose_doc(
                 violations.append(
                     f"[{label}] docker-socket-proxy: INFO must be '1' (read-only) so offen/docker-volume-backup isSwarm() check does not 403"
                 )
+
+        if svc_name == "workspace-broker":
+            broker_env = svc.get("environment") or {}
+            docker_host = str(broker_env.get("DOCKER_HOST", "")) if isinstance(broker_env, dict) else ""
+            if docker_host != "tcp://docker-socket-proxy:2375":
+                violations.append(
+                    f"[{label}] workspace-broker: DOCKER_HOST must target tcp://docker-socket-proxy:2375 (never raw docker.sock)"
+                )
+            if "eduoss_socket_proxy" not in svc_nets:
+                violations.append(f"[{label}] workspace-broker: missing eduoss_socket_proxy network")
+            if "../data/bi:/app/data/bi:ro" not in vols:
+                violations.append(f"[{label}] workspace-broker: missing :ro BI snapshot mount ../data/bi:/app/data/bi:ro")
+            if "workspace_users:/var/lib/eduoss/users:rw" not in vols or "workspace_offices:/var/lib/eduoss/offices:rw" not in vols:
+                violations.append(f"[{label}] workspace-broker: missing workspace_users/workspace_offices volume mounts")
 
         if svc_name == "openmetadata-elasticsearch":
             mem_raw = str(svc.get("mem_limit") or "").strip().lower()

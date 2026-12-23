@@ -170,6 +170,22 @@ if EDUOSS_ENV == "demo" and EDUOSS_SECURITY_PROFILE != "standup":
             ).strip().lower()
             target_username = DEMO_PROXY_USER_MAP.get(ident)
             if not target_username:
+                groups_hdr = request.headers.get("X-Auth-Request-Groups", "").strip().lower()
+                for grp in [g.strip() for g in groups_hdr.replace(" ", ",").split(",") if g.strip()]:
+                    mapped_roles = _load_role_mapping().get(grp)
+                    if mapped_roles == ["Admin"]:
+                        target_username = "admin"
+                        break
+                    if mapped_roles and "EduOSS_IR_Analyst" in mapped_roles:
+                        target_username = "ir_analyst"
+                        break
+                    if mapped_roles and "EduOSS_Provost" in mapped_roles:
+                        target_username = "provost_user"
+                        break
+                    if mapped_roles and "EduOSS_Dean_ENG" in mapped_roles:
+                        target_username = "dean_eng_user"
+                        break
+            if not target_username:
                 return
             if getattr(current_user, "is_authenticated", False) and getattr(current_user, "username", None) == target_username:
                 return

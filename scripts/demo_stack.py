@@ -36,6 +36,7 @@ from scripts.provision_schema import (
 )
 from scripts.runtime_env import (
     ALL_PROD_PROFILES,
+    cleanup_managed_user_workspaces,
     compose_cmd,
     detect_nvidia_gpu_and_runtime,
     parse_env_file,
@@ -1354,6 +1355,7 @@ def demo_down(repo_root: Path = REPO_ROOT, remove_volumes: bool = False, rotate_
         ) as ui,
         ui.step(label, done_label=done),
     ):
+        cleanup_managed_user_workspaces(remove=True)
         ui.run(cmd, cwd=repo_root, check=False)
         if remove_volumes:
             _clean_demo_data_artifacts(repo_root)
