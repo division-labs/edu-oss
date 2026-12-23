@@ -37,9 +37,9 @@ def run_external_bronze(seed: int = 42, duckdb_path: Path | None = None) -> None
             Path(val).mkdir(parents=True, exist_ok=True)
 
     repo_root = Path(__file__).resolve().parents[2]
-    scripts_dir = str(repo_root / "scripts")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
+    for path_entry in (str(repo_root / "scripts"), str(repo_root / "02-elt-and-orchestration")):
+        if path_entry not in sys.path:
+            sys.path.insert(0, path_entry)
     from runtime_env import resolve_duckdb_path
 
     rng = random.Random(seed)
