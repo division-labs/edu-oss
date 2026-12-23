@@ -168,7 +168,7 @@ jobs:
           cache-dependency-glob: uv.lock
 
       - name: Install core & dev dependencies
-        run: uv sync --frozen --extra phase1 --extra dev
+        run: uv sync --frozen --extra phase1 --extra phase2 --extra dev
 
       - name: Verify cross-platform CLI, non-localhost provision schema, IaC & validation suites
         run: |
