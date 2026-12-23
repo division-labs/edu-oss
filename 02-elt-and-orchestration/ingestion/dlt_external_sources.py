@@ -57,6 +57,7 @@ def run_external_bronze(seed: int = 42, duckdb_path: Path | None = None) -> None
     for path_entry in (str(repo_root / "scripts"), str(repo_root / "02-elt-and-orchestration")):
         if path_entry not in sys.path:
             sys.path.insert(0, path_entry)
+    # Import shared lakehouse path resolver once repo paths are on `sys.path`.
     from runtime_env import resolve_duckdb_path
 
     # Seed PRNG deterministically so CI and local snapshots emit identical rows.

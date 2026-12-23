@@ -76,12 +76,14 @@ def get_pg_connect_kwargs(port: int | None = None) -> PgConnectKwargs:
     password = get_secret("SIS_POSTGRES_PASSWORD", default_pw)
     if eduoss_env == "production" and not password:
         raise RuntimeError("EDUOSS_ENV=production requires SIS_POSTGRES_PASSWORD or SIS_POSTGRES_PASSWORD_FILE.")
+    # Assemble connection parameters honoring caller port overrides and environment defaults.
     kwargs: PgConnectKwargs = {
         "host": os.getenv("SIS_POSTGRES_HOST", "127.0.0.1"),
-        # Resolve port, database, user, secret-file password, and TLS mode.
+        # Resolve port, database, and user coordinates for the OLTP Postgres instance.
         "port": port or int(os.getenv("SIS_POSTGRES_PORT", "5432")),
         "dbname": os.getenv("SIS_POSTGRES_DB", "sis_oltp"),
         "user": os.getenv("SIS_POSTGRES_USER", "sis_admin"),
+        # Bind secret-resolved password and environment-appropriate TLS enforcement mode.
         "password": password,
         "sslmode": os.getenv("SIS_POSTGRES_SSLMODE", default_ssl),
     }

@@ -124,6 +124,7 @@ def get_logger(
     # Apply requested log severity and disable root propagation.
     logger.setLevel(getattr(logging, chosen_lvl, logging.INFO))
     logger.propagate = False
+    # Select human-readable text format or default structured JSON-lines formatter.
     formatter: logging.Formatter = (
         logging.Formatter("%(asctime)s %(levelname)s [%(name)s] %(message)s")
         if chosen_fmt == "text"
@@ -137,6 +138,7 @@ def get_logger(
     # Attach optional RotatingFileHandler once per resolved file path.
     if log_file is not None:
         resolved = log_file.resolve()
+        # Check existing handlers by canonical path to make repeated get_logger calls idempotent.
         has_file = any(
             isinstance(h, logging.handlers.RotatingFileHandler) and Path(h.baseFilename).resolve() == resolved
             for h in logger.handlers
@@ -144,8 +146,10 @@ def get_logger(
         # Create parent directory and register JSONL RotatingFileHandler if missing.
         if not has_file:
             resolved.parent.mkdir(parents=True, exist_ok=True)
+            # Configure size-capped UTF-8 log rotation to bound disk growth.
             fh = logging.handlers.RotatingFileHandler(
                 resolved,
+                # Enforce per-file size ceiling and fixed archive rollover count.
                 maxBytes=max_bytes,
                 backupCount=backup_count,
                 encoding="utf-8",
@@ -179,6 +183,7 @@ def append_compact_trace(
         **({"request_id": get_request_id()} if get_request_id() else {}),
         **record,
     }
+    # Truncate verbose reasoning summaries so compact trace entries remain bounded in size.
     raw_think = payload.get("thinking_summary")
     if isinstance(raw_think, str) and len(raw_think) > max_thinking_chars:
         payload["thinking_summary"] = raw_think[: max(0, max_thinking_chars - 3)] + "..."

@@ -1703,13 +1703,16 @@ def run_sql_sis_connector(
                     write_disposition=disposition,
                     primary_key=pk_cols,
                 )
+                # Fall back to keyless `sql_table` extraction when vendor table has no PK metadata.
                 if pk_cols
                 else sql_table(
                     credentials=engine,
                     table=actual_table,
+                    # Bind vendor schema, watermark cursor, and server-side fetch chunk size.
                     schema=schema,
                     incremental=incremental,
                     chunk_size=chunk_size,
+                    # Preserve column projection and write disposition without merge keys.
                     included_columns=inc_cols,
                     write_disposition=disposition,
                 )
@@ -1867,6 +1870,7 @@ def reconcile_soft_deletes_pk_diff(
                         for pk_val in missing:
                             cur.execute(upd, (new_load_id, *pk_val))
                     else:
+                        # Build tombstone SQL without `_dlt_load_id` when table lacks load metadata.
                         upd = sql.SQL(
                             "UPDATE {}.{} SET _ods_is_deleted = TRUE, _ods_deleted_at = NOW() WHERE {}"
                         ).format(sql.Identifier(ods_schema), sql.Identifier(ods_tbl), where_clause)
@@ -1910,6 +1914,7 @@ def _ensure_postgres_ods_load_id_indexes(ods_schema: str, tables: Sequence[str])
                     """,
                     (ods_schema, tbl),
                 )
+                # Create the index only when dlt populated `_dlt_load_id` on this ODS table.
                 if cur.fetchone():
                     # PostgreSQL caps identifier length at 63 bytes; truncate index name safely.
                     idx_name = f"ix_{tbl}_dlt_load_id"[:63]
@@ -1922,6 +1927,7 @@ def _ensure_postgres_ods_load_id_indexes(ods_schema: str, tables: Sequence[str])
                             sql.Identifier(tbl),
                         )
                     )
+        # Commit all newly created `_dlt_load_id` B-tree indexes atomically.
         pg_conn.commit()
     except psycopg2.Error as exc:
         logger.warning("Rolling back ODS _dlt_load_id indexing after error (%s).", exc)

@@ -154,12 +154,14 @@ class SharedFrappeClient:
         action = "update" if existing.status_code == 200 else "create"
         # Dispatch PUT on 200 OK or POST for new DocType records.
         if existing.status_code == 200:
+            # Update existing Frappe record in place via resource PUT endpoint.
             resp = self.session.put(
                 f"{self.base_url}/api/resource/{doctype}/{name}",
                 json=json_payload,
                 timeout=min(self.timeout, 15),
             )
         else:
+            # Create new Frappe record when initial GET returned 404/non-200.
             resp = self.session.post(
                 f"{self.base_url}/api/resource/{doctype}",
                 json=json_payload,

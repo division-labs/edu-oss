@@ -255,6 +255,7 @@ def build_column_governance_rows(
             or str(cat_entry.get("description") or "").strip()
             or f"Governed column {cname} on {schema}.{table}."
         )
+        # Serialize pipe-delimited glossary term references when present in catalog metadata.
         raw_g_terms = cat_entry.get("glossary_terms")
         g_terms = "|".join(str(g) for g in raw_g_terms) if isinstance(raw_g_terms, list) else ""
         # Store normalized governance row keyed by `(schema, table, column)` to let manifest enrich schema.yml.
@@ -349,6 +350,7 @@ def build_column_governance_rows(
                     str(cmeta.get("description") or ""),
                 )
 
+    # Emit deterministically sorted governance rows keyed by `(schema, table, column)`.
     return [records[k] for k in sorted(records)]
 
 
@@ -426,6 +428,7 @@ def compute_analysis_max_classification(
     # Compute numeric high-water-mark across all matched columns (`max_s`, `max_f`).
     max_s = max(int(str(r["sensitivity_rank"])) for r in matched)
     max_f = max(int(str(r["ferpa_rank"])) for r in matched)
+    # Assemble worst-case classification payload for downstream AI/export gating.
     return {
         "matched_columns": len(matched),
         "max_sensitivity_rank": max_s,

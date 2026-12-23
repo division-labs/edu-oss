@@ -231,6 +231,7 @@ def export_all_reporting_packages(
             sed_path = out_dir / "nsf_sed_doctoral_roster_RESTRICTED.csv"
             # Write restricted CSV and append its SHA-256 digest to manifest artifacts.
             _write_csv(sed_path, sed_cols, sed_rows)
+            # Register restricted SED package metadata alongside aggregate federal exports.
             artifacts.append(
                 {
                     "platform": "NSF_SED_Unit_Record",

@@ -309,6 +309,7 @@ def sync_tabularis_instance(
         desired = specs_by_name.get(cname)
         raw_cur = conn.get("params")
         cur_params: dict[str, Any] = raw_cur if isinstance(raw_cur, dict) else {}
+        # Extract desired params safely and detect any drift in the read_only access mode.
         raw_des = desired.get("params") if isinstance(desired, dict) else None
         des_params: dict[str, Any] = raw_des if isinstance(raw_des, dict) else {}
         ro_mismatch = desired is not None and bool(cur_params.get("read_only", False)) != bool(des_params.get("read_only", False))
@@ -358,26 +359,49 @@ def build_tabularis_connection_specs(
     analyst_pw: str = "test_analyst_pw",
     capabilities: TabularisCapabilities | None = None,
 ) -> list[dict[str, Any]]:
-    """Build declarative Tabularis connection specs for Admin or IR-Analyst instances."""
+    """Build declarative Tabularis connection specs for Admin or IR-Analyst instances.
+
+    Args:
+        role: Target Tabularis persona (``"admin"`` or ``"analyst"``).
+        pg_db: Target SIS OLTP PostgreSQL database name.
+        pg_user: DBA PostgreSQL username for direct admin connections.
+        pg_pw: DBA PostgreSQL password for direct admin connections.
+        analyst_user: Least-privilege IR analyst PostgreSQL role routed through PgBouncer.
+        analyst_pw: Password for ``analyst_user``.
+        capabilities: Optional capability policy overriding role defaults.
+
+    Returns:
+        Ordered list of Tabularis RPC connection specification dictionaries.
+
+    Raises:
+        ValueError: If an ``analyst`` role requests direct OLTP write privileges.
+    """
+    # Derive role-scoped default capabilities and reject any analyst policy granting OLTP writes.
     caps = capabilities or TabularisCapabilities(allow_oltp_write=(role == "admin"))
     if role == "analyst" and caps.allow_oltp_write:
         raise ValueError("Analyst Tabularis specs must never enable direct OLTP write privileges.")
 
+    # Route IR analyst queries through PgBouncer under RLS with read-only enforced by default.
     pg_analyst_spec: dict[str, Any] = {
         "name": "EduOSS OLTP — IR Analyst (PgBouncer)",
         "params": {
+            # Connect over the internal PgBouncer transaction pooler rather than direct Postgres.
             "driver": "postgresql",
             "host": "sis-pgbouncer",
+            # Target pooled PgBouncer port and configured SIS OLTP database name.
             "port": 5432,
             "database": pg_db,
             "username": analyst_user,
+            # Supply scoped analyst credentials and enforce read_only unless sandbox create is enabled.
             "password": analyst_pw,
             "read_only": not caps.allow_oltp_sandbox_create,
         },
     }
+    # Attach the DuckDB Gold/Semantic BI catalog pointing at the ephemeral mirrored snapshot.
     duckdb_bi_spec: dict[str, Any] = {
         "name": "EduOSS Gold/Semantic BI (DuckDB)",
         "params": {
+            # Point Tabularis's DuckDB driver at the writable mirror of the read-only BI snapshot.
             "driver": "duckdb",
             "database": "/data/db/university_lakehouse_bi.duckdb",
             # tabularis-duckdb-plugin v0.4.0 rejects protected read_only queries (409);
@@ -385,22 +409,27 @@ def build_tabularis_connection_specs(
             "read_only": False,
         },
     }
+    # Include a direct read-write Postgres admin connection strictly for authorized admin roles.
     specs: list[dict[str, Any]] = []
     if role == "admin" and caps.allow_oltp_write:
+        # Gate direct sis-postgres access on both admin role and explicit OLTP write capability.
         specs.append(
             {
                 "name": "EduOSS OLTP — DBA Admin (Postgres Direct)",
                 "params": {
+                    # Connect directly to sis-postgres bypassing PgBouncer for DBA maintenance.
                     "driver": "postgresql",
                     "host": "sis-postgres",
                     "port": 5432,
                     "database": pg_db,
+                    # Bind DBA credentials with read_only disabled for schema/DDL administration.
                     "username": pg_user,
                     "password": pg_pw,
                     "read_only": False,
                 },
             }
         )
+    # Always expose the PgBouncer analyst spec, and append BI DuckDB when exports/admin are allowed.
     specs.append(pg_analyst_spec)
     if caps.allow_bi_parquet_export or role == "admin":
         specs.append(duckdb_bi_spec)
@@ -417,14 +446,16 @@ def provision_tabularis_from_env() -> None:
     base_url = os.getenv("TABULARIS_PUBLIC_URL", "https://localhost")
     proxy_secret = _resolve_secret("TABULARIS_WEB_PROXY_SECRET", "change_me_tabularis_proxy_secret_32chars")
 
-    # Build declarative Admin (full DBM) and Analyst (PgBouncer RLS + ephemeral BI DuckDB) specs.
+    # Build declarative Admin (full DBM) specs with direct OLTP write and BI Parquet export enabled.
     adm_specs = build_tabularis_connection_specs(
         "admin",
         pg_db=pg_db,
         pg_user=pg_user,
+        # Forward DBA password and explicit full-privilege admin capability policy.
         pg_pw=pg_pw,
         capabilities=TabularisCapabilities(allow_oltp_write=True, allow_bi_parquet_export=True),
     )
+    # Build least-privilege Analyst specs (PgBouncer RLS + ephemeral BI DuckDB, zero OLTP write).
     analyst_specs = build_tabularis_connection_specs(
         "analyst",
         pg_db=pg_db,

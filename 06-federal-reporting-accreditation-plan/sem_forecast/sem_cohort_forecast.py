@@ -60,6 +60,7 @@ def load_baseline_anchors(duckdb_path: Path = DUCKDB_PATH) -> dict[str, float]:
         ntr_row = con.execute(
             "SELECT COALESCE(SUM(gross_tuition_fees), 0), "
             "COALESCE(SUM(unfunded_institutional_discount), 0), "
+            # Pull latest academic year net tuition metrics for SEM baseline projection.
             "COALESCE(SUM(endowed_aid_offset), 0) "
             "FROM main_gold.mart_net_tuition_aid "
             "WHERE academic_year = (SELECT MAX(academic_year) FROM main_gold.mart_net_tuition_aid)"

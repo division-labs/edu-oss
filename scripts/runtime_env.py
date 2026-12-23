@@ -385,6 +385,7 @@ def resolve_local_ca_verify(
         return explicit
     # Probe demo TLS directory, repo TLS cert directory, and `~/.eduoss/demo-tls/root.crt`.
     demo_dir = str(src.get("EDUOSS_DEMO_TLS_DIR", "")).strip()
+    # Order candidate root CA locations from most specific (demo override) to user-home fallback.
     candidates = [
         *( [Path(demo_dir) / "root.crt"] if demo_dir else [] ),
         repo_root / "deploy" / "tls" / "certs" / "ca.crt",
@@ -476,17 +477,29 @@ def detect_active_compose_project(
     preferred: tuple[str, ...] = ("eduoss_demo", "eduoss_prod", "eduoss"),
     cmd_runner: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None,
 ) -> str | None:
-    """Detect a running zero-trust Compose project (with an active dagster-webserver helper container)."""
+    """Detect a running zero-trust Compose project (with an active dagster-webserver helper container).
+
+    Args:
+        preferred: Ordered Compose project prefixes checked first when multiple stacks run.
+        cmd_runner: Optional subprocess runner callback for unit tests.
+
+    Returns:
+        Detected Compose project name, or ``None`` if Docker is unavailable or no stack is active.
+    """
+    # Query running Docker container names unless Docker CLI is absent on this host.
     runner = cmd_runner or (lambda cmd: subprocess.run(cmd, capture_output=True, text=True, check=False))
     if cmd_runner is None and shutil.which("docker") is None:
         return None
     res = runner(["docker", "ps", "--format", "{{.Names}}"])
+    # Abort when Docker daemon inspection fails.
     if res.returncode != 0:
         return None
     running = {ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()}
+    # Match preferred project names first so demo/prod stacks take deterministic priority.
     for proj in preferred:
         if f"{proj}-dagster-webserver-1" in running:
             return proj
+    # Fall back to any running container matching the `<project>-dagster-webserver-1` convention.
     for name in sorted(running):
         if name.endswith("-dagster-webserver-1"):
             return name.removesuffix("-dagster-webserver-1")
@@ -501,29 +514,55 @@ def run_in_app_network(
     env_vars: dict[str, str] | None = None,
     timeout: int = 45,
 ) -> subprocess.CompletedProcess[str]:
-    """Run a command inside the active zero-trust `eduoss_data_internal` network via dagster-webserver."""
+    """Run a command inside the active zero-trust ``eduoss_data_internal`` network via dagster-webserver.
+
+    Args:
+        project: Active Compose project prefix owning ``<project>-dagster-webserver-1``.
+        cmd: Command argv list to execute inside the container.
+        stdin_text: Optional UTF-8 text piped to container stdin.
+        env_vars: Optional container-scoped environment variables (``-e``).
+        timeout: Maximum execution time in seconds before raising ``TimeoutExpired``.
+
+    Returns:
+        Completed subprocess result capturing stdout, stderr, and exit code.
+    """
+    # Build `docker exec` invocation with optional env vars and interactive stdin piping.
     full = ["docker", "exec"]
     for key, val in (env_vars or {}).items():
         full.extend(["-e", f"{key}={val}"])
+    # Keep container stdin open only when piping payload text into the target command.
     if stdin_text is not None:
         full.append("-i")
+    # Target the project's dagster-webserver container attached to eduoss_data_internal.
     full.extend([f"{project}-dagster-webserver-1", *cmd])
     return subprocess.run(full, input=stdin_text, capture_output=True, text=True, check=False, timeout=timeout)
 
 
 def cleanup_managed_user_workspaces(remove: bool = True) -> list[str]:
-    """Stop (and optionally remove) dynamically brokered `eduoss.component=user-workspace` containers."""
+    """Stop (and optionally remove) dynamically brokered ``eduoss.component=user-workspace`` containers.
+
+    Args:
+        remove: When ``True``, force-remove containers (``docker rm -f``); else stop in place.
+
+    Returns:
+        List of container IDs discovered and stopped/removed.
+    """
+    # Return early on hosts without Docker CLI installed.
     if not shutil.which("docker"):
         return []
+    # Enumerate all brokered user-workspace container IDs by their managed Docker label.
     listed = subprocess.run(
         ["docker", "ps", "-aq", "--filter", "label=eduoss.component=user-workspace"],
+        # Capture container IDs non-fatally so teardown continues even if Docker is stopped.
         capture_output=True,
         text=True,
         check=False,
     )
+    # Short-circuit when no managed workspace containers exist on the Docker daemon.
     cids = [ln.strip() for ln in (listed.stdout or "").splitlines() if ln.strip()]
     if not cids:
         return []
+    # Either force-remove containers during teardown or stop them gracefully during pause.
     if remove:
         subprocess.run(["docker", "rm", "-f", *cids], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
     else:
@@ -532,11 +571,20 @@ def cleanup_managed_user_workspaces(remove: bool = True) -> list[str]:
 
 
 def resolve_portal_base_url(env_map: dict[str, str] | None = None) -> str:
-    """Resolve canonical HTTPS portal base URL (matching Caddy default_sni / SAN)."""
+    """Resolve canonical HTTPS portal base URL (matching Caddy ``default_sni`` / SAN).
+
+    Args:
+        env_map: Optional environment mapping overriding ``os.environ``.
+
+    Returns:
+        Canonical base URL without a trailing slash (e.g. ``"https://localhost"``).
+    """
+    # Honor explicit EDUOSS_BASE_URL override before constructing from EDUOSS_DOMAIN.
     src = env_map if env_map is not None else os.environ
     explicit = str(src.get("EDUOSS_BASE_URL", "")).strip().rstrip("/")
     if explicit:
         return explicit
+    # Fall back to HTTPS over EDUOSS_DOMAIN (defaulting to localhost).
     domain = str(src.get("EDUOSS_DOMAIN", "")).strip() or "localhost"
     return f"https://{domain}"
 
@@ -548,22 +596,48 @@ def load_merged_env(
     include_os_environ: bool = True,
     env_override: dict[str, str] | None = None,
 ) -> dict[str, str]:
-    """Merge repository env files, process environment, and explicit overrides deterministically."""
+    """Merge repository env files, process environment, and explicit overrides deterministically.
+
+    Args:
+        repo_root: Repository root directory containing relative env files.
+        filenames: Ordered env filenames loaded from lowest to highest precedence.
+        include_os_environ: Whether to layer live ``os.environ`` above parsed env files.
+        env_override: Optional highest-precedence dictionary layered last.
+
+    Returns:
+        Merged string-to-string environment mapping.
+    """
+    # Layer env files in caller-specified order from base defaults upward.
     merged: dict[str, str] = {}
     for fname in filenames:
         merged.update(parse_env_file(repo_root / fname))
+    # Overlay live process environment variables above parsed repository env files.
     if include_os_environ:
         merged.update({k: v for k, v in os.environ.items() if v is not None})
+    # Apply explicit caller overrides last so programmatic test/runtime inputs win.
     if env_override is not None:
         merged.update(env_override)
     return merged
 
 
 def load_python_module(module_name: str, path: Path) -> Any:
-    """Load an arbitrary repository Python file cleanly via importlib without mutating sys.path."""
+    """Load an arbitrary repository Python file cleanly via ``importlib`` without mutating ``sys.path``.
+
+    Args:
+        module_name: Synthetic module name registered in the loaded module object.
+        path: Filesystem path to the Python source file to execute.
+
+    Returns:
+        Executed Python module object.
+
+    Raises:
+        RuntimeError: If ``importlib`` cannot create a module spec or loader for ``path``.
+    """
+    # Build a file-backed module spec and fail fast if the target path cannot be loaded.
     spec = importlib.util.spec_from_file_location(module_name, path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"Unable to load Python module spec from {path}")
+    # Instantiate and execute the module in isolation without touching sys.path.
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod

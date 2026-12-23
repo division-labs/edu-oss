@@ -185,6 +185,7 @@ def _browser_api_json(
     Returns:
         Tuple ``(http_status_code, parsed_json_dict)``.
     """
+    # Execute fetch() inside the browser page so same-origin session cookies and TLS trust apply.
     result = page.evaluate(
         """async ({ method, url, payload }) => {
             const opts = { method, credentials: "same-origin", headers: {} };
@@ -199,6 +200,7 @@ def _browser_api_json(
         }""",
         {"method": method, "url": url, "payload": payload},
     )
+    # Normalize the JS bridge result into a strict (status_code, dict) tuple.
     return int(result["status"]), dict(result.get("data") or {})
 
 
@@ -584,6 +586,7 @@ def verify_portal_playwright(
                         "ide_notebook": ide_notebook_result,
                     }
                 )
+                # Dispose of the isolated role context before starting the next persona check.
                 ctx.close()
         finally:
             browser.close()

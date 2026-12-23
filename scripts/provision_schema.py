@@ -314,6 +314,18 @@ class OfficeWorkspaceSpec(BaseModel):
     @field_validator("oidc_groups")
     @classmethod
     def _validate_oidc_groups(cls, val: list[str]) -> list[str]:
+        """Strip blank entries and require at least one OIDC group per office workspace.
+
+        Args:
+            val: Raw OIDC group claim names configured for the office.
+
+        Returns:
+            Cleaned non-empty list of OIDC group names.
+
+        Raises:
+            ValueError: If no non-empty group names remain after stripping whitespace.
+        """
+        # Drop whitespace-only entries so empty strings cannot authorize office access.
         cleaned = [g.strip() for g in val if g.strip()]
         if not cleaned:
             raise ValueError("offices[].oidc_groups must contain at least one non-empty group name.")
@@ -322,6 +334,18 @@ class OfficeWorkspaceSpec(BaseModel):
     @field_validator("minio_prefix")
     @classmethod
     def _validate_minio_prefix(cls, val: str) -> str:
+        """Sanitize an office MinIO object prefix and reject path traversal sequences.
+
+        Args:
+            val: Raw S3/MinIO key prefix configured for the office workspace.
+
+        Returns:
+            Normalized key prefix with leading slashes removed.
+
+        Raises:
+            ValueError: If the prefix contains ``".."`` or backslash characters.
+        """
+        # Strip leading slashes and reject parent-directory or Windows-separator traversal.
         cleaned = val.strip().lstrip("/")
         if ".." in cleaned or "\\" in cleaned:
             raise ValueError(f"Unsafe minio_prefix {val!r}: path traversal is forbidden.")
@@ -329,12 +353,20 @@ class OfficeWorkspaceSpec(BaseModel):
 
     @model_validator(mode="after")
     def _apply_defaults(self) -> OfficeWorkspaceSpec:
+        """Populate default office display name and trailing-slash MinIO prefix after validation.
+
+        Returns:
+            The normalized ``OfficeWorkspaceSpec`` instance.
+        """
+        # Derive a human-readable title from `office_id` when display_name is omitted.
         if not self.display_name.strip():
             self.display_name = self.office_id.replace("-", " ").replace("_", " ").title()
+        # Default to `offices/<office_id>/` and enforce a trailing slash for IAM ARN isolation.
         if not self.minio_prefix:
             self.minio_prefix = f"offices/{self.office_id}/"
         elif not self.minio_prefix.endswith("/"):
             self.minio_prefix = f"{self.minio_prefix}/"
+        # Return normalized office workspace specification with canonical display name and prefix.
         return self
 
 
@@ -396,36 +428,56 @@ class EduossProvisionConfig(BaseModel):
 
     @model_validator(mode="after")
     def _validate_topology(self) -> EduossProvisionConfig:
+        """Enforce cross-field security profile, uniqueness, AI memory, and campus SIS invariants.
+
+        Returns:
+            The validated ``EduossProvisionConfig`` instance.
+
+        Raises:
+            ValueError: If production/standup security gates, identifier uniqueness, AI RAM
+                requirements, or campus SIS prerequisites are violated.
+        """
+        # Production mode always requires the hardened standup security profile.
         effective_sec = self.security_profile or ("standup" if self.mode == "production" else "demo")
         if self.mode == "production" and effective_sec != "standup":
             raise ValueError("mode='production' requires security_profile='standup'.")
+        # Forbid embedded Dex demo-auth profile under production or standup postures.
         if (self.mode == "production" or effective_sec == "standup") and "demo-auth" in self.runtime.profiles:
             raise ValueError("mode='production' / security_profile='standup' forbids 'demo-auth' in runtime.profiles.")
+        # Forbid wildcard OIDC email domain allow-lists under standup security enforcement.
         if effective_sec == "standup" and "*" in [d.strip() for d in self.identity.allowed_email_domains]:
             raise ValueError("security_profile='standup' forbids wildcard '*' in identity.allowed_email_domains.")
+        # Forbid local Mailpit catch-all relay in production or standup deployments.
         if (self.mode == "production" or effective_sec == "standup") and (
             self.email.mode == "mailpit_demo" or "mail-demo" in self.runtime.profiles
         ):
             raise ValueError("security_profile='standup' / mode='production' forbids mailpit_demo / mail-demo profile.")
+        # Enforce unique campus codes across all declared institutional campuses.
         codes = [c.campus_code for c in self.campuses]
         if len(codes) != len(set(codes)):
             raise ValueError("campuses[].campus_code values must be unique.")
+        # Permit at most one primary main campus designation in the topology.
         if sum(1 for c in self.campuses if c.is_main_campus) > 1:
             raise ValueError("At most one campus may set is_main_campus=true.")
+        # Enforce unique system connector identifiers across all configured systems.
         sys_ids = [s.system_id for s in self.systems]
         if len(sys_ids) != len(set(sys_ids)):
             raise ValueError("systems[].system_id values must be unique.")
+        # Enforce unique office workspace identifiers to prevent volume and IAM prefix collisions.
         office_ids = [o.office_id for o in self.offices]
         if len(office_ids) != len(set(office_ids)):
             raise ValueError("offices[].office_id values must be unique.")
+        # Verify VM RAM satisfies pinned-warm multi-model Ollama residency headroom.
         if self.runtime.ai.residency_policy == "pinned_warm" and self.runtime.memory_gb < self.runtime.ai.min_ram_for_pinned_gb:
             raise ValueError(
                 f"runtime.ai.residency_policy='pinned_warm' requires runtime.memory_gb >= {self.runtime.ai.min_ram_for_pinned_gb} "
                 f"(got {self.runtime.memory_gb} GB)."
             )
+        # Campus source mode requires at least one registered campus and enabled SIS ERP connector.
         if self.source_mode == "campus":
             if not self.campuses:
                 raise ValueError("source_mode='campus' requires at least one entry in campuses[].")
+            # Confirm at least one enabled sis_erp connector drives campus ingestion.
             active_sis = [s for s in self.systems if s.enabled and s.system_role == "sis_erp"]
             if not active_sis:
                 raise ValueError("source_mode='campus' requires at least one enabled system with system_role='sis_erp'.")
@@ -476,28 +528,42 @@ def provision_to_env_overrides(
     cfg: EduossProvisionConfig,
     detected_mem_gib: float | None = None,
 ) -> dict[str, str]:
-    """Translate a validated `EduossProvisionConfig` into `.env` / Compose environment variables."""
+    """Translate a validated ``EduossProvisionConfig`` into ``.env`` / Compose environment variables.
+
+    Args:
+        cfg: Validated top-level EduOSS provisioning configuration manifest.
+        detected_mem_gib: Optional host RAM in GiB used to auto-gate optional Compose profiles.
+
+    Returns:
+        Dictionary of deterministic environment key-value overrides for Docker Compose and services.
+    """
+    # Auto-enable the mail-demo profile when mailpit_demo mode is selected.
     base_profiles = list(cfg.runtime.profiles)
     if cfg.email.mode == "mailpit_demo" and "mail-demo" not in base_profiles:
         base_profiles.append("mail-demo")
+    # Resolve final ordered Compose profiles accounting for host memory thresholds.
     profiles = resolve_profiles(
         base_profiles,
         detected_mem_gib=detected_mem_gib,
         configured_mem_gb=cfg.runtime.memory_gb,
     )
+    # Locate the primary enabled SIS ERP connector and deduplicate blackout windows across systems.
     active_sis = next((s for s in cfg.systems if s.enabled and s.system_role == "sis_erp"), None)
     all_blackouts: list[str] = []
     for sys_spec in cfg.systems:
         if sys_spec.enabled:
+            # Collect unique peak blackout cron/window strings across all active connectors.
             for bw in sys_spec.blackout_windows:
                 if bw and bw not in all_blackouts:
                     all_blackouts.append(bw)
 
+    # Resolve cryptographic policy defaults lazily to avoid circular module imports.
     from scripts.crypto_policy import resolve_crypto_policy
 
     effective_sec = cfg.security_profile or ("standup" if cfg.mode == "production" else "demo")
     mfa_req = cfg.identity.mfa_required or (effective_sec == "standup")
     crypto_pol = resolve_crypto_policy(cfg.security.crypto_profile)
+    # Derive backup cipher backend, canonical portal URL, and subdomain routing flag.
     backup_cipher = cfg.security.backup_cipher_backend or crypto_pol.backup_cipher_backend
     base_url = f"https://{cfg.domain}"
     sub_mode = cfg.network.routing_mode == "subdomain" and cfg.domain not in {"localhost", "127.0.0.1"}
@@ -505,196 +571,249 @@ def provision_to_env_overrides(
     def _svc_url(path_suffix: str, sub: str) -> str:
         return f"https://{sub}.{cfg.domain}" if sub_mode else f"{base_url}{path_suffix}"
 
+    # Extract principal email domain and outbound mail sender address from identity/email config.
     allowed_domains = [d.strip() for d in cfg.identity.allowed_email_domains if d.strip()]
     principal_domain = next((d for d in allowed_domains if d != "*"), cfg.domain)
     mail_from_addr = cfg.email.mail_from.strip() or cfg.email.intake_address
 
+    # Flatten role-to-OIDC group mappings and per-office groups for reverse-proxy RBAC regexes.
     admin_groups = [g.strip() for g in cfg.identity.role_mappings.get("admin", ["eduoss-admin"]) if g.strip()]
     analyst_groups = [g.strip() for g in cfg.identity.role_mappings.get("ir_analyst", ["eduoss-ir-analyst"]) if g.strip()]
     provost_groups = [g.strip() for g in cfg.identity.role_mappings.get("provost", ["eduoss-provost"]) if g.strip()]
     office_groups = [g.strip() for off in cfg.offices for g in off.oidc_groups if g.strip()]
+    # Compose deduplicated group lists for IDE workspaces, ops consoles, and governance portals.
     ide_groups = list(dict.fromkeys([*admin_groups, *analyst_groups, *office_groups]))
     ops_groups = list(dict.fromkeys([*admin_groups, *analyst_groups]))
     gov_groups = list(dict.fromkeys([*admin_groups, *analyst_groups, *provost_groups, *office_groups]))
+    # Compile case-insensitive Caddy header-match regexes guarding IDE, ops, and governance routes.
     ide_group_regex = "(?i)(^|[ ,])(" + "|".join(re.escape(g) for g in ide_groups) + ")([ ,]|$)" if ide_groups else "(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)"
     ops_group_regex = "(?i)(^|[ ,])(" + "|".join(re.escape(g) for g in ops_groups) + ")([ ,]|$)" if ops_groups else "(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)"
     gov_group_regex = "(?i)(^|[ ,])(" + "|".join(re.escape(g) for g in gov_groups) + ")([ ,]|$)" if gov_groups else "(?i)(^|[ ,])eduoss-(admin|ir-analyst|provost)([ ,]|$)"
+    # Compile analyst/office and admin-only route matcher regexes for Tabularis access boundaries.
     analyst_or_office_groups = list(dict.fromkeys([*analyst_groups, *office_groups]))
+    # Build case-insensitive regex matching either IR analysts or authorized office members.
     analyst_group_regex = (
         "(?i)(^|[ ,])(" + "|".join(re.escape(g) for g in analyst_or_office_groups) + ")([ ,]|$)"
         if analyst_or_office_groups
         else "(?i)(^|[ ,])eduoss-ir-analyst([ ,]|$)"
     )
+    # Compile admin-exclusive matcher guarding direct DBA and platform administration routes.
     admin_group_regex = (
         "(?i)(^|[ ,])(" + "|".join(re.escape(g) for g in admin_groups) + ")([ ,]|$)"
         if admin_groups
         else "(?i)(^|[ ,])eduoss-admin([ ,]|$)"
     )
+    # Resolve multi-user workspace toggle and OpenMetadata YAML-bracketed admin principal list.
     is_multiuser = "multiuser" in profiles
     om_admins = [p.strip() for p in cfg.identity.admin_principals if p.strip()] or ["admin"]
     om_admins_str = "[" + ",".join(om_admins) + "]"
 
+    # Assemble deterministic environment map covering security, crypto, ingress, AI, backup, and email.
     env_map: dict[str, str] = {
+        # Environment mode, security profile, MFA posture, and cryptographic policy baseline.
         "EDUOSS_ENV": cfg.mode,
         "EDUOSS_SECURITY_PROFILE": effective_sec,
         "EDUOSS_REQUIRE_MFA": "true" if mfa_req else "false",
         "EDUOSS_CRYPTO_PROFILE": crypto_pol.profile,
+        # TLS floor, elliptic curves, backup encryption backend, and audit digest algorithm.
         "EDUOSS_TLS_MIN_PROTOCOL": crypto_pol.min_tls_protocol,
         "EDUOSS_TLS_CURVES": " ".join(crypto_pol.tls_curves),
         "EDUOSS_BACKUP_CIPHER_BACKEND": backup_cipher,
         "EDUOSS_AUDIT_HASH_ALG": crypto_pol.audit_hash_algorithm,
+        # OIDC JWS signing preference, internal TLS toggle, and file-secret enforcement.
         "OM_PREFERRED_JWS": crypto_pol.oidc_jws_algs[0],
         "EDUOSS_INTERNAL_TLS": "true" if cfg.security.internal_tls_enabled else "false",
         "EDUOSS_REQUIRE_FILE_SECRETS": "true" if cfg.security.require_file_secrets else "false",
+        # Source ERP mode, vendor adapter, ingestion target, and ingestion tier.
         "SOURCE_MODE": cfg.source_mode,
         "SOURCE_ERP": active_sis.vendor.lower() if (cfg.source_mode == "campus" and active_sis) else "",
         "INGESTION_TARGET": active_sis.ingestion_target if active_sis else "lakehouse",
         "INGESTION_TIER": str(active_sis.ingestion_tier if active_sis else 3),
+        # Institutional academic calendar, fiscal year anchor, and public DNS/TLS domain settings.
         "EDUOSS_CALENDAR_SYSTEM": cfg.calendar_system,
         "EDUOSS_FISCAL_YEAR_START_MONTH": str(cfg.fiscal_year_start_month),
         "EDUOSS_DOMAIN": cfg.domain,
         "EDUOSS_SITE_ADDRESS": f"{cfg.domain}:443" if cfg.ingress_mode == "tailscale" else cfg.domain,
+        # Caddy TLS/ACME ingress configuration and canonical HTTPS base URL.
         "EDUOSS_TLS_MODE": cfg.tls_mode,
         "EDUOSS_INGRESS_MODE": cfg.ingress_mode,
         "EDUOSS_ACME_EMAIL": cfg.acme_email,
         "EDUOSS_BASE_URL": base_url,
+        # Public service URLs for Cookbook, Superset, Frappe Helpdesk, and OpenMetadata.
         "COOKBOOK_PUBLIC_URL": _svc_url("/cookbook", "cookbook"),
         "SUPERSET_PUBLIC_URL": _svc_url("/superset", "superset"),
         "FRAPPE_PUBLIC_URL": _svc_url("/helpdesk", "helpdesk"),
         "OPENMETADATA_PUBLIC_URL": _svc_url("/governance", "governance"),
+        # Public service URLs for Dagster, EduAI, MLflow, and Tabularis Web.
         "DAGSTER_PUBLIC_URL": _svc_url("/dagster", "dagster"),
         "EDUAI_PUBLIC_URL": _svc_url("/eduai", "eduai"),
         "MLFLOW_PUBLIC_URL": _svc_url("/mlflow", "mlflow"),
         "TABULARIS_PUBLIC_URL": f"https://dba.{cfg.domain}" if sub_mode else base_url,
+        # CORS origins and OpenMetadata OIDC callback/domain identity settings.
         "TABULARIS_ALLOWED_ORIGINS": f"https://dba.{cfg.domain},{base_url}" if sub_mode else base_url,
         "OM_OIDC_CALLBACK_URL": f"{_svc_url('/governance', 'governance')}/callback",
         "OM_PRINCIPAL_DOMAIN": principal_domain,
+        # Route oauth2-proxy callback to dedicated auth subdomain when subdomain routing is active.
         "OAUTH2_PROXY_REDIRECT_URL": (
             f"https://auth.{cfg.domain}/oauth2/callback" if sub_mode else f"{base_url}/oauth2/callback"
         ),
+        # oauth2-proxy cookie/whitelist scoping and local-CA TLS verification setting.
         "OAUTH2_PROXY_COOKIE_DOMAINS": f".{cfg.domain}" if sub_mode else "",
         "OAUTH2_PROXY_WHITELIST_DOMAINS": f".{cfg.domain}" if sub_mode else "",
         "OAUTH2_PROXY_SSL_INSECURE_SKIP_VERIFY": "true" if cfg.ingress_mode == "caddy_internal" else "false",
+        # Container pull policy, resolved Compose profiles, and VM CPU/RAM budgets.
         "EDUOSS_PULL_POLICY": cfg.runtime.pull_policy,
         "COMPOSE_PROFILES": ",".join(profiles),
         "EDUOSS_VM_CPU": str(cfg.runtime.cpu),
         "EDUOSS_VM_MEMORY_GB": str(cfg.runtime.memory_gb),
+        # Compute worker concurrency and local Ollama host/model inference configuration.
         "EDUOSS_DUCKDB_THREADS": str(cfg.runtime.duckdb_threads),
         "EDUOSS_DLT_WORKERS": str(cfg.runtime.dlt_workers),
         "OLLAMA_HOST": cfg.runtime.ollama_host,
         "OLLAMA_MODEL": cfg.runtime.ollama_model,
+        # CPU fallback, ingress routing mode, trusted proxies, and multi-user broker toggle.
         "EDUOSS_ALLOW_CPU_FALLBACK": "true" if cfg.runtime.allow_cpu_fallback else "false",
         "EDUOSS_ROUTING_MODE": cfg.network.routing_mode,
         "TABULARIS_TRUSTED_PROXIES": ",".join(cfg.network.trusted_proxies),
         "EDUOSS_MULTIUSER_ENABLED": "true" if is_multiuser else "false",
+        # Upstream targets switching between static single-user containers and workspace-broker.
         "EDUOSS_WORKSPACE_BROKER_UPSTREAM": "workspace-broker:8090",
         "EDUOSS_IDE_UPSTREAM": "workspace-broker:8090" if is_multiuser else "vscodium:8080",
         "EDUOSS_DBA_ADMIN_UPSTREAM": "workspace-broker:8091" if is_multiuser else "tabularis:8080",
         "EDUOSS_DBA_ANALYST_UPSTREAM": "workspace-broker:8091" if is_multiuser else "tabularis-analyst:8080",
+        # Lowercased group lists and compiled Caddy route-guard regexes for RBAC enforcement.
         "EDUOSS_ADMIN_GROUPS": ",".join(g.lower() for g in admin_groups),
         "EDUOSS_IDE_GROUPS": ",".join(g.lower() for g in ide_groups),
         "EDUOSS_IDE_GROUP_REGEX": ide_group_regex,
         "EDUOSS_OPS_GROUP_REGEX": ops_group_regex,
+        # Remaining governance, admin, and analyst route regexes plus OIDC role mapping JSON.
         "EDUOSS_GOV_GROUP_REGEX": gov_group_regex,
         "EDUOSS_ADMIN_GROUP_REGEX": admin_group_regex,
         "EDUOSS_ANALYST_GROUP_REGEX": analyst_group_regex,
         "OIDC_ROLE_MAPPING_JSON": json.dumps(cfg.identity.role_mappings, separators=(",", ":")),
+        # OpenMetadata admin/role-sync settings, serialized office specs, and per-user CPU quota.
         "OM_ADMIN_PRINCIPALS": om_admins_str,
         "OM_USE_ROLES_FROM_PROVIDER": "true" if effective_sec == "standup" else "false",
         "EDUOSS_OFFICES_JSON": json.dumps([o.model_dump() for o in cfg.offices], separators=(",", ":")),
         "EDUOSS_USER_MAX_CPU": str(cfg.user_quotas.max_cpu),
+        # Remaining per-user memory, PID, storage, and idle timeout workspace ceilings.
         "EDUOSS_USER_MAX_MEMORY_GB": str(cfg.user_quotas.max_memory_gb),
         "EDUOSS_USER_PIDS_LIMIT": str(cfg.user_quotas.pids_limit),
         "EDUOSS_USER_PRIVATE_STORAGE_GB": str(cfg.user_quotas.private_storage_gb),
         "EDUOSS_USER_IDLE_TIMEOUT_MINUTES": str(cfg.user_quotas.idle_timeout_minutes),
+        # IaC topology, optional sandboxed runtimeClass, and AI residency policy settings.
         "EDUOSS_TOPOLOGY_MODE": cfg.iac.topology_mode,
         "EDUOSS_WORKSPACE_RUNTIME_CLASS": cfg.iac.workspace_runtime_class,
         "EDUOSS_AI_RESIDENCY_POLICY": cfg.runtime.ai.residency_policy,
+        # Enforce single-model residency on constrained hosts or multi-model warm slots otherwise.
         "OLLAMA_MAX_LOADED_MODELS": str(
             1 if cfg.runtime.ai.residency_policy == "single_residency" else max(2, cfg.runtime.ai.max_loaded_models)
         ),
+        # Match Ollama parallel slots and keep-alive timeout to the chosen residency policy.
         "OLLAMA_NUM_PARALLEL": str(
             1 if cfg.runtime.ai.residency_policy == "single_residency" else max(2, cfg.runtime.ai.num_parallel)
         ),
         "OLLAMA_KEEP_ALIVE": "0" if cfg.runtime.ai.residency_policy == "single_residency" else cfg.runtime.ai.keep_alive,
+        # Per-user EduAI concurrency, rate limiting, daily budget, and prompt length guardrails.
         "EDUOSS_AI_USER_MAX_CONCURRENT": str(cfg.runtime.ai.max_concurrent_per_user),
         "EDUOSS_AI_USER_RPM": str(cfg.runtime.ai.rpm_per_user),
         "EDUOSS_AI_USER_DAILY_BUDGET": str(cfg.runtime.ai.daily_budget_per_user),
         "EDUOSS_AI_MAX_PROMPT_CHARS": str(cfg.runtime.ai.max_prompt_chars),
+        # Token/context bounds and Ollama/DuckDB/queue circuit-breaker timeouts for EduAI.
         "EDUOSS_AI_COOLDOWN_SECONDS": str(cfg.runtime.ai.cooldown_seconds),
         "EDUOSS_AI_NUM_PREDICT": str(cfg.runtime.ai.num_predict),
         "EDUOSS_AI_NUM_CTX": str(cfg.runtime.ai.num_ctx),
         "EDUOSS_AI_OLLAMA_TIMEOUT_S": str(cfg.runtime.ai.ollama_timeout_s),
+        # Remaining EduAI timeout bounds plus automated backup cron and retention settings.
         "EDUOSS_AI_DUCKDB_TIMEOUT_S": str(cfg.runtime.ai.duckdb_timeout_s),
         "EDUOSS_AI_QUEUE_WAIT_MAX_SECONDS": str(cfg.runtime.ai.queue_wait_circuit_breaker_s),
         "BACKUP_CRON_EXPRESSION": cfg.backup.cron_expression,
         "BACKUP_RETENTION_DAYS": str(cfg.backup.retention_days),
+        # S3/MinIO endpoint, region, IAM role toggle, and server-side encryption mode.
         "MINIO_ENDPOINT": cfg.backup.s3_endpoint,
         "EDUOSS_S3_ENDPOINT": cfg.backup.s3_endpoint,
         "EDUOSS_S3_REGION": cfg.backup.s3_region,
         "EDUOSS_S3_USE_IAM_ROLE": "true" if cfg.backup.s3_use_iam_role else "false",
+        # Lakehouse medallion and backup bucket identifiers in object storage.
         "MINIO_SSE_MODE": cfg.backup.sse_mode,
         "MINIO_BUCKET_BRONZE": cfg.backup.bucket_bronze,
         "MINIO_BUCKET_SILVER": cfg.backup.bucket_silver,
         "MINIO_BUCKET_GOLD": cfg.backup.bucket_gold,
+        # Backup, ML feature/model buckets, and structured observability defaults.
         "MINIO_BUCKET_BACKUP": cfg.backup.bucket_backup,
         "MINIO_BUCKET_ML_FEATURES": cfg.backup.bucket_ml_features,
         "MINIO_BUCKET_ML_MODELS": cfg.backup.bucket_ml_models,
         "EDUOSS_LOG_FORMAT": cfg.observability.log_format,
+        # Log verbosity, OTLP telemetry exporter, OpenMetadata strict sync, and email mode.
         "EDUOSS_LOG_LEVEL": cfg.observability.log_level,
         "OTEL_EXPORTER_OTLP_ENDPOINT": cfg.observability.otlp_endpoint,
         "OM_STRICT_SYNC": "true" if cfg.observability.openmetadata_strict_sync else "false",
         "EDUOSS_EMAIL_MODE": cfg.email.mode,
+        # Helpdesk intake mailbox, auth mechanism, connected app, and IMAP host settings.
         "EMAIL_INTAKE_ADDRESS": cfg.email.intake_address,
         "EMAIL_AUTH_METHOD": cfg.email.auth_method,
         "EMAIL_CONNECTED_APP": cfg.email.connected_app,
         "EMAIL_IMAP_HOST": cfg.email.imap_host,
+        # IMAP transport flags and Helpdesk outbound SMTP host/port settings.
         "EMAIL_IMAP_PORT": str(cfg.email.imap_port),
         "EMAIL_USE_IMAP": "true" if cfg.email.use_imap else "false",
         "EMAIL_IMAP_SSL": "true" if cfg.email.imap_use_ssl else "false",
         "EMAIL_SMTP_HOST": cfg.email.smtp_host,
+        # Outbound SMTP relay settings used by Frappe and alert notifications.
         "EMAIL_SMTP_PORT": str(cfg.email.smtp_port),
         "EMAIL_SMTP_STARTTLS": "true" if cfg.email.smtp_use_starttls else "false",
         "SMTP_HOST": "" if cfg.email.mode == "disabled" else cfg.email.smtp_host,
         "SMTP_PORT": str(cfg.email.smtp_port),
+        # Sender identity, STARTTLS flag, and shadow vs. live alerting mode.
         "SMTP_USER": cfg.email.smtp_user or cfg.email.intake_address,
         "MAIL_FROM": mail_from_addr,
         "SMTP_USE_STARTTLS": "true" if cfg.email.smtp_use_starttls else "false",
         "ALERT_MODE": "live" if effective_sec == "standup" and cfg.mode == "production" else "shadow",
     }
+    # Populate OIDC issuer and discovery URLs when an external IdP is configured.
     if cfg.identity.issuer_url:
         issuer_clean = cfg.identity.issuer_url.rstrip("/")
         env_map["OIDC_ISSUER_URL"] = issuer_clean
         env_map["OM_OIDC_DISCOVERY_URI"] = f"{issuer_clean}/.well-known/openid-configuration"
+    # Populate OIDC client ID, group claim, role mapping JSON, and allowed domains.
     if cfg.identity.client_id:
         env_map["OIDC_CLIENT_ID"] = cfg.identity.client_id
     env_map["OIDC_GROUP_CLAIM"] = cfg.identity.group_claim
     env_map["OIDC_ROLE_MAPPING_JSON"] = json.dumps(cfg.identity.role_mappings)
+    # Apply session cookie lifetime settings and allowed email domain filter.
     env_map["OIDC_ALLOWED_DOMAINS"] = ",".join(cfg.identity.allowed_email_domains)
     env_map["OAUTH2_PROXY_COOKIE_REFRESH"] = f"{cfg.identity.cookie_refresh_minutes}m"
     env_map["OAUTH2_PROXY_COOKIE_EXPIRE"] = f"{cfg.identity.session_expire_hours}h"
+    # Forward optional OIDC Authentication Context Class Reference (ACR) values for IdP MFA.
     if cfg.identity.acr_values:
         env_map["OAUTH2_PROXY_ACR_VALUES"] = cfg.identity.acr_values
+    # Propagate IdP back-channel/RP-initiated logout URL when configured.
     if cfg.identity.backend_logout_url:
         env_map["OAUTH2_PROXY_BACKEND_LOGOUT_URL"] = cfg.identity.backend_logout_url
+    # Enforce confidential OIDC authentication and disable high-risk analyst SQL under standup.
     if effective_sec == "standup":
         env_map["OM_AUTH_PROVIDER"] = "customOidc"
         env_map["OM_AUTH_CLIENT_TYPE"] = "confidential"
         env_map["TABULARIS_ANALYST_ALLOW_HIGH_RISK"] = "false"
+    # Propagate custom institutional CA bundle path when configured.
     if cfg.network.custom_ca_bundle_path:
         env_map["REQUESTS_CA_BUNDLE"] = cfg.network.custom_ca_bundle_path
+    # Propagate outbound institutional HTTP/HTTPS proxy settings when configured.
     if cfg.network.http_proxy:
         env_map["HTTP_PROXY"] = cfg.network.http_proxy
     if cfg.network.https_proxy:
         env_map["HTTPS_PROXY"] = cfg.network.https_proxy
+    # Propagate NO_PROXY bypasses, remote Ollama upstream, DuckDB memory cap, and blackout windows.
     if cfg.network.no_proxy:
         env_map["NO_PROXY"] = cfg.network.no_proxy
     if cfg.runtime.ollama_upstream.strip():
         env_map["EDUOSS_OLLAMA_UPSTREAM"] = cfg.runtime.ollama_upstream.strip()
+    # Apply optional DuckDB memory limit and aggregated peak-traffic ingestion blackout windows.
     if cfg.runtime.duckdb_memory_limit:
         env_map["EDUOSS_DUCKDB_MEM_LIMIT"] = cfg.runtime.duckdb_memory_limit
     if all_blackouts:
         env_map["EDUOSS_PEAK_BLACKOUT_WINDOWS"] = ",".join(all_blackouts)
+    # Return fully materialized environment dictionary for `.env` / Compose injection.
     return env_map
 
 

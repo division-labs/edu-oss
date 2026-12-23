@@ -94,6 +94,7 @@ def _is_safe_section_md_path(sec: str, path: str) -> bool:
     return (
         len(parts) >= 2
         and parts[0] == sec
+        # Block relative dot-segments and require Markdown extension for safety.
         and ".." not in parts
         and "." not in parts
         and path.endswith(".md")

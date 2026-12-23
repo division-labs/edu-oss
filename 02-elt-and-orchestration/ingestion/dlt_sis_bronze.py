@@ -346,9 +346,11 @@ def run_sis_bronze(duckdb_path: Path | None = None) -> None:
     # Ensure staging/temp directories exist before importing runtime helpers.
     _ensure_staging_dirs()
     repo_root = Path(__file__).resolve().parents[2]
+    # Add shared repo scripts and Phase 2 ingestion root to `sys.path` if absent.
     for path_entry in (str(repo_root / "scripts"), str(repo_root / "02-elt-and-orchestration")):
         if path_entry not in sys.path:
             sys.path.insert(0, path_entry)
+    # Load DuckDB path and Postgres ODS secret helpers after updating `sys.path`.
     from runtime_env import resolve_duckdb_path
     from runtime_secrets import get_pg_connect_kwargs
 

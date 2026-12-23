@@ -77,6 +77,7 @@ def map_dbt_test_to_openmetadata(
     if t_name == "accepted_values" and col_name and "columnValuesToBeInSet" in available_defs:
         raw_vals = kwargs.get("values") if isinstance(kwargs, dict) else None
         vals = [str(v) for v in raw_vals] if isinstance(raw_vals, list) else []
+        # Serialize accepted enum values as JSON for OpenMetadata columnValuesToBeInSet.
         return (
             "columnValuesToBeInSet",
             f"<#E::table::{table_fqn}::columns::{col_name}>",
@@ -146,11 +147,13 @@ def load_dbt_test_results(
         """
         # Cache ensured testSuite FQNs per table to avoid redundant PUTs.
         if table_fqn not in ensured_suites:
+            # Upsert executable testSuite linked directly to the OpenMetadata table FQN.
             ts_resp = put_fn(
                 headers,
                 "/dataQuality/testSuites/executable",
                 {"name": f"{table_fqn}.testSuite", "executableEntityReference": table_fqn},
             )
+            # Store canonical testSuite FQN returned by OpenMetadata for subsequent testCases.
             ensured_suites[table_fqn] = str(ts_resp["fullyQualifiedName"])
         return ensured_suites[table_fqn]
 
@@ -180,10 +183,12 @@ def load_dbt_test_results(
 
         # Upsert testCase definition and publish pass/fail testCaseResult.
         def_name, entity_link, param_values = map_dbt_test_to_openmetadata(uid, node, table_fqn, available_defs)
+        # Assemble OpenMetadata testCase metadata and parameter bindings for this dbt test.
         tc_payload: dict[str, Any] = {
             "name": test_name,
             "displayName": test_name,
             "description": f"dbt test ({uid})",
+            # Bind testCase to its OpenMetadata table/column entityLink and executable testSuite.
             "entityLink": entity_link,
             "testSuite": suite_fqn,
             "testDefinition": def_fqns.get(def_name, def_name),
@@ -198,6 +203,7 @@ def load_dbt_test_results(
             headers,
             tc_fqn,
             {
+                # Record run epoch, mapped OpenMetadata pass/fail status, and dbt timing summary.
                 "timestamp": now_ms,
                 "testCaseStatus": status_str,
                 "result": f"dbt status={res.get('status')}, execution_time={res.get('execution_time', 0):.3f}s",
@@ -207,9 +213,11 @@ def load_dbt_test_results(
 
     # Register institutional minimum-row Data Audit checks on certified Gold/Semantic marts.
     if "tableRowCountToBeBetween" in available_defs:
+        # Enforce non-empty row-count minimums on flagship executive KPI, census, and governance tables.
         for sch, tbl, min_rows in (
             ("main_semantic", "sem_enrollment_kpis", 1),
             ("main_gold", "mart_census_control_totals", 1),
+            # Require at least 100 cataloged columns in the governance metadata dimension.
             ("main_gold", "dim_column_governance", 100),
         ):
             # Resolve FQN and executable suite for this certified Gold/Semantic table.
@@ -221,10 +229,12 @@ def load_dbt_test_results(
                 headers,
                 "/dataQuality/testCases",
                 {
+                    # Identify row-count audit case and link it to the target Gold/Semantic table.
                     "name": audit_name,
                     "displayName": f"Audit: {tbl} populated (>= {min_rows} rows)",
                     "description": "Institutional Data Audit verifying non-empty certified Gold/Semantic output.",
                     "entityLink": f"<#E::table::{t_fqn}>",
+                    # Bind tableRowCountToBeBetween definition with lower-bound minValue threshold.
                     "testSuite": s_fqn,
                     "testDefinition": def_fqns["tableRowCountToBeBetween"],
                     "parameterValues": [{"name": "minValue", "value": str(min_rows)}],
@@ -236,8 +246,10 @@ def load_dbt_test_results(
                 str(tc_resp["fullyQualifiedName"]),
                 {"timestamp": now_ms, "testCaseStatus": "Success", "result": f"Verified row count >= {min_rows}"},
             )
+            # Increment total synced DQ result count for operator telemetry.
             synced += 1
 
+    # Emit operator summary count of synced dbt tests and institutional audit cases.
     print(f"Synced {synced} dbt & Data Audit test results across {len(ensured_suites)} tables into OpenMetadata Data Quality.")
 
 
@@ -261,10 +273,12 @@ def load_storage_containers(
         headers,
         "/services/storageServices",
         {
+            # Define MinIO S3 storage service identity and metadata description.
             "name": "eduoss_minio",
             "displayName": "edu-oss MinIO Object Store",
             "serviceType": "S3",
             "description": "S3-compatible object storage hosting Bronze, Silver, versioned Gold Parquet, and ML buckets.",
+            # Assign IR_Director ownership within the Institutional_Reporting domain.
             "owners": [owners["IR_Director"]],
             "domain": "Institutional_Reporting",
         },
@@ -273,10 +287,12 @@ def load_storage_containers(
     bucket_specs = [
         ("lakehouse-bronze", "Bronze Landing Parquet Bucket", "L4_Restricted", "T4_FERPA_Record", "IR_Director"),
         ("lakehouse-silver", "Silver Conformed Parquet Bucket", "L3_Confidential", "T4_FERPA_Record", "IR_Director"),
+        # Curated Gold Parquet and L2-isolated ML feature/model buckets.
         ("lakehouse-gold", "Versioned Gold Zstd Parquet Bucket", "L2_Internal", "T2_Deidentified_Suppressed", "IR_Director"),
         ("lakehouse-ml-features", "De-identified L2 ML Feature Store Bucket", "L2_Internal", "T2_Deidentified_Suppressed", "IR_Director"),
         ("lakehouse-ml-models", "XGBoost Model Artifacts & Cards Bucket", "L2_Internal", "T1_Non_FERPA", "IR_Director"),
     ]
+    # Collect registered bucket container UUIDs so child Parquet exports can reference parent buckets.
     bucket_ids: dict[str, str] = {}
     for b_name, b_disp, sens, ferpa, owner_key in bucket_specs:
         # Upsert bucket container entity and record its UUID.
@@ -284,13 +300,16 @@ def load_storage_containers(
             headers,
             "/containers",
             {
+                # Register bucket identity, S3 prefix URI, and Parquet storage format.
                 "name": b_name,
                 "displayName": b_disp,
                 "service": "eduoss_minio",
                 "prefix": f"s3://{b_name}/",
+                # Attach file format, steward owner, and governance domain metadata.
                 "fileFormats": ["parquet"],
                 "owners": [owners[owner_key]],
                 "domain": "Institutional_Reporting",
+                # Tag bucket with dual-axis Sensitivity and FERPA classification labels.
                 "tags": [
                     {"tagFQN": f"Sensitivity.{sens}", "source": "Classification"},
                     {"tagFQN": f"FERPA.{ferpa}", "source": "Classification"},
@@ -298,14 +317,17 @@ def load_storage_containers(
                 "description": f"MinIO bucket s3://{b_name}/ ({sens} / {ferpa}).",
             },
         )
+        # Cache bucket UUID by logical name for downstream Gold Parquet container parenting.
         bucket_ids[b_name] = str(res["id"])
 
     # Register certified Gold Parquet export containers and link table->container lineage.
     gold_id = bucket_ids["lakehouse-gold"]
+    # Enumerate flagship Gold marts exported to `s3://lakehouse-gold/marts/*.parquet`.
     for mart in (
         "dim_academic_calendar",
         "mart_census_control_totals",
         "mart_ipeds_retention",
+        # Include gateway bottleneck and net tuition aid Parquet exports.
         "mart_course_bottlenecks",
         "mart_net_tuition_aid",
     ):
@@ -314,14 +336,17 @@ def load_storage_containers(
             headers,
             "/containers",
             {
+                # Identify child container and bind it under the `lakehouse-gold` parent bucket.
                 "name": f"marts_{mart}_parquet",
                 "displayName": f"marts/{mart}.parquet",
                 "service": "eduoss_minio",
                 "parent": {"id": gold_id, "type": "container"},
+                # Specify exact S3 Parquet object path and format metadata.
                 "prefix": f"s3://lakehouse-gold/marts/{mart}.parquet",
                 "fullPath": f"s3://lakehouse-gold/marts/{mart}.parquet",
                 "fileFormats": ["parquet"],
                 "owners": [owners["IR_Director"]],
+                # Tag exported Gold Parquet artifact as L2_Internal under Institutional_Reporting.
                 "domain": "Institutional_Reporting",
                 "tags": [{"tagFQN": "Sensitivity.L2_Internal", "source": "Classification"}],
                 "description": f"Zstd Parquet export of main_gold.{mart} written by Dagster gold_marts_to_minio_parquet.",
@@ -330,11 +355,13 @@ def load_storage_containers(
         # Emit table->container lineage edge when source table UUID is known.
         src_id = model_ids_by_name.get(mart)
         if src_id:
+            # Link source DuckDB Gold table entity to its exported MinIO Parquet container.
             put_fn(
                 headers,
                 "/lineage",
                 {
                     "edge": {
+                        # Emit directed table->container lineage edge in OpenMetadata.
                         "fromEntity": {"id": src_id, "type": "table"},
                         "toEntity": {"id": str(child["id"]), "type": "container"},
                     }
@@ -358,14 +385,17 @@ def load_governance_kpis_and_alerts(
     # Define 1-year KPI target window for description and ownership coverage.
     start_ms = int(time.time() * 1000)
     end_ms = start_ms + (365 * 86400 * 1000)
+    # Declare institutional 100% description and ownership governance KPI targets.
     kpis = [
         (
+            # Track description coverage across every cataloged table and column.
             "eduoss_description_coverage_100pct",
             "100% Data Asset Description Coverage",
             "percentage_of_data_asset_with_description_kpi",
             "Institutional target requiring descriptions across all governed tables and columns.",
         ),
         (
+            # Track canonical Domain Steward ownership across all governed assets.
             "eduoss_ownership_coverage_100pct",
             "100% Domain Steward Ownership Coverage",
             "percentage_of_data_asset_with_owner_kpi",
@@ -378,13 +408,16 @@ def load_governance_kpis_and_alerts(
             headers,
             "/kpi",
             {
+                # Register KPI identifier, display label, and steward ownership.
                 "name": k_name,
                 "displayName": k_disp,
                 "description": k_desc,
                 "owners": [owners["IR_Director"]],
+                # Bind OpenMetadata Data Insights chart and 365-day measurement horizon.
                 "dataInsightChart": chart_fqn,
                 "startDate": start_ms,
                 "endDate": end_ms,
+                # Set 100% percentage compliance target under Institutional_Reporting.
                 "targetValue": 100.0,
                 "metricType": "PERCENTAGE",
                 "domain": "Institutional_Reporting",
@@ -400,17 +433,21 @@ def load_governance_kpis_and_alerts(
                 headers,
                 "/events/subscriptions",
                 {
+                    # Define real-time Data Quality failure notification subscription metadata.
                     "name": "eduoss_dq_failure_alert",
                     "displayName": "EduOSS Data Quality Failure Alert",
                     "description": "Triggers alert notifications when an OpenMetadata/dbt test case fails.",
                     "alertType": "Notification",
+                    # Trigger on testCase entity updates and dispatch to external webhook endpoint.
                     "trigger": {"triggerType": "RealTime", "eventTypes": ["entityUpdated"]},
                     "resources": ["testCase"],
                     "destinations": [{"category": "External", "type": "Webhook", "config": {"endpoint": webhook_url}}],
+                    # Activate subscription immediately once external webhook destination is configured.
                     "enabled": True,
                 },
             )
         except requests.RequestException:
+            # Degrade gracefully if optional webhook notification API is unavailable.
             pass
 
 
@@ -435,14 +472,17 @@ def load_ml_models(
     # Resolve public and internal MLflow tracking endpoints and register `eduoss_mlflow` service.
     mlflow_public = os.getenv("MLFLOW_PUBLIC_URL", "https://localhost/mlflow").rstrip("/")
     mlflow_internal = os.getenv("MLFLOW_TRACKING_URI", "http://mlflow:5000").rstrip("/")
+    # Upsert the OpenMetadata MLflow service pointing at the internal tracking/registry URI.
     put_fn(
         headers,
         "/services/mlmodelServices",
         {
+            # Register MLflow service metadata and steward ownership.
             "name": "eduoss_mlflow",
             "displayName": "edu-oss MLflow Registry",
             "description": "Experiment tracking & S3 model registry (--profile ml) backed by Postgres and MinIO lakehouse-ml-models.",
             "serviceType": "Mlflow",
+            # Bind Institutional_Reporting domain and internal tracking/registry connection URIs.
             "owners": [owners["IR_Director"]],
             "domain": "Institutional_Reporting",
             "connection": {"config": {"type": "Mlflow", "trackingUri": mlflow_internal, "registryUri": mlflow_internal}},
@@ -457,18 +497,21 @@ def load_ml_models(
     # Declare strictly L2-isolated feature sources on the XGBoost model entity.
     features: list[dict[str, object]] = [
         {
+            # Feature 1: Aggregate primary-component census enrollment from mart_course_bottlenecks.
             "name": "enrollment_n",
             "dataType": "numerical",
             "description": "Primary-component census registration count (L2 aggregate).",
             **({"featureSources": [{"name": "enrollment_n", "dataType": "integer", "dataSource": {"id": bottlenecks_id, "type": "table"}}]} if bottlenecks_id else {}),
         },
         {
+            # Feature 2: Instructional student credit hours attributed by teaching campus.
             "name": "sch_by_class_campus",
             "dataType": "numerical",
             "description": "Instructional student credit hours attributed to class_campus_code.",
             **({"featureSources": [{"name": "sch_by_class_campus", "dataType": "number", "dataSource": {"id": bottlenecks_id, "type": "table"}}]} if bottlenecks_id else {}),
         },
         {
+            # Feature 3: De-identified college Pell cohort share used for fairness auditing.
             "name": "college_pell_share_pct",
             "dataType": "numerical",
             "description": "De-identified college Pell-eligible cohort share (%) used for feature context and fairness audit.",
@@ -481,25 +524,32 @@ def load_ml_models(
         headers,
         "/mlmodels",
         {
+            # Register XGBoost model name, display label, and L2-isolation summary.
             "name": "gateway_dfw_risk_xgboost",
             "displayName": "Gateway & Developmental Course DFW Risk (XGBoost)",
+            # Document L2 isolation, Platt calibration, TreeSHAP, and Pell fairness controls.
             "description": (
                 "Strictly L2-isolated XGBoost QuantileDMatrix + Platt-calibrated classifier predicting "
                 "high-DFW bottleneck risk (>=20% DFW) with TreeSHAP explainability and Pell fairness auditing."
             ),
+            # Record model algorithm, binary prediction target, and declared L2 feature lineage.
             "algorithm": "XGBoost",
             "target": "high_dfw_risk",
             "mlFeatures": features,
+            # Document training hyperparameters and post-hoc Platt probability calibration.
             "mlHyperParameters": [
                 {"name": "tree_method", "value": "hist"},
                 {"name": "max_depth", "value": "4"},
+                # Learning rate and logistic calibration layer for well-calibrated risk scores.
                 {"name": "learning_rate", "value": "0.08"},
                 {"name": "calibration", "value": "Platt_Logistic"},
             ],
+            # Bind artifact bucket, MLflow service, governance domain, and academic owner.
             "mlStore": {"storage": "s3://lakehouse-ml-models/gateway_dfw/"},
             "service": "eduoss_mlflow",
             "domain": "Institutional_Reporting",
             "owners": [owners["Provost_Academic_Affairs"]],
+            # Apply L2_Internal and T2_Deidentified_Suppressed tags plus public MLflow UI link.
             "tags": [
                 {"tagFQN": "Sensitivity.L2_Internal", "source": "Classification"},
                 {"tagFQN": "FERPA.T2_Deidentified_Suppressed", "source": "Classification"},
@@ -580,11 +630,13 @@ def compute_duckdb_table_profile(
                 # Compute null/distinct counts and round proportions for `columnProfile`.
                 n_null = int(agg_row[1 + 2 * idx] or 0)
                 n_dist = int(agg_row[2 + 2 * idx] or 0)
+                # Append OpenMetadata-formatted columnProfile record guarding division by zero.
                 col_profiles.append(
                     {
                         "name": cname,
                         "timestamp": now_ms,
                         "valuesCount": row_count,
+                        # Compute null and distinct ratios rounded to 4 decimal places.
                         "nullCount": n_null,
                         "nullProportion": round(n_null / row_count, 4) if row_count else 0.0,
                         "distinctCount": n_dist,
@@ -608,23 +660,28 @@ def compute_duckdb_table_profile(
                 f'SELECT SUM(CASE WHEN "{qc}" IS NULL THEN 1 ELSE 0 END), '
                 f'COUNT(DISTINCT "{qc}") FROM "{q_schema}"."{q_table}";'
             ).fetchone()
+            # Skip column gracefully if DuckDB returned no aggregate tuple.
             if res is None:
                 continue
             # Build columnProfile entry from individual column aggregates.
             n_null = int(res[0] or 0)
             n_dist = int(res[1] or 0)
+            # Append per-column profile entry matching OpenMetadata's columnProfile schema.
             fallback_profiles.append(
                 {
                     "name": cname,
                     "timestamp": now_ms,
                     "valuesCount": row_count,
+                    # Compute null and distinct proportions safely when table has zero rows.
                     "nullCount": n_null,
                     "nullProportion": round(n_null / row_count, 4) if row_count else 0.0,
+                    # Record distinct cardinality count and proportion for this column.
                     "distinctCount": n_dist,
                     "distinctProportion": round(n_dist / row_count, 4) if row_count else 0.0,
                 }
             )
         except duckdb.Error:
+            # Ignore isolated column type errors so remaining columns still get profiled.
             continue
     # Return total row count alongside successfully profiled columns.
     return row_count, fallback_profiles
@@ -704,6 +761,7 @@ def sync_profiles_sample_data_and_usage(
                 f"/tables/{tid}/tableProfile",
                 {
                     "tableProfile": {"timestamp": now_ms, "columnCount": len(col_names), "rowCount": row_count},
+                    # Attach per-column null/distinct distribution profiles when computed.
                     "columnProfile": col_profiles,
                 },
             )
@@ -722,6 +780,7 @@ def sync_profiles_sample_data_and_usage(
                         s_cols = [d[0] for d in (rel.description or ())]
                         sample_rows = [[_json_safe(v) for v in r] for r in rel.fetchall()]
                     except duckdb.Error:
+                        # Skip sample upload for this table if DuckDB preview fails.
                         s_cols = []
                 # Limit Postgres sample exports to public reference/crosswalk tables (`ref_*`, `xw_*`).
                 elif tname.startswith(("ref_", "xw_")):
@@ -745,9 +804,11 @@ def sync_profiles_sample_data_and_usage(
             # Record synthetic usage counts on L1/L2 Gold and Semantic marts for Data Insights.
             if schema in {"main_gold", "main_semantic"} and sensitivity in {"L1_Public", "L2_Internal"}:
                 usage_count = 120 if schema == "main_semantic" else 65
+                # Post daily table query count into OpenMetadata's usage summary endpoint.
                 OM_SESSION.post(
                     f"{OM_BASE}/usage/table/{tid}",
                     headers=headers,
+                    # Submit today's UTC date and weighted usage count with a 10s timeout.
                     json={"date": today_str, "count": usage_count},
                     timeout=10,
                 )

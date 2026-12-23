@@ -91,10 +91,12 @@ def issue_break_glass_session(
     # Optionally persist public token metadata (hash + expiry) with owner-only permissions.
     if token_out_path is not None:
         token_out_path.parent.mkdir(parents=True, exist_ok=True)
+        # Serialize only the hash, expiry, and operator so the plaintext token is never written to disk.
         payload = (
             json.dumps(
                 {
                     "token_sha256": token_sha256,
+                    # Persist expiry and operator alongside the digest for verification scripts.
                     "expires_at_utc": expires_utc.isoformat(),
                     "operator": operator,
                 },

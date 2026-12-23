@@ -97,17 +97,21 @@ def om_login(om_base: str | None = None) -> dict[str, str]:
     candidates = [
         e
         for e in (
+            # Prioritize explicit `OM_ADMIN_EMAIL`, then default OpenMetadata admin principal.
             explicit_email,
             "admin@open-metadata.org",
+            # Include custom principal domain and local deployment fallbacks.
             f"admin@{principal_domain}" if principal_domain else "",
             "admin@localhost",
             "admin@eduoss.local",
         )
+        # Filter out blank env overrides before probing `/users/login`.
         if e
     ]
     # Probe each candidate email until OpenMetadata issues an accessToken.
     last_resp: requests.Response | None = None
     for email in dict.fromkeys(candidates):
+        # Post base64-encoded credentials per OpenMetadata basic login contract.
         resp = OM_SESSION.post(
             f"{base}/users/login",
             json={"email": email, "password": pw_b64},
@@ -186,6 +190,7 @@ def om_put(
             f"{resp.status_code} Error for PUT {base}{path}: {resp.text[:500]}",
             response=resp,
         )
+    # Return empty dict for 204/empty-body PUT acknowledgements.
     return resp.json() if resp.text.strip() else {}
 
 
@@ -209,15 +214,18 @@ def put_test_case_result(
     # Submit testCaseResult payload for `tc_fqn`.
     base = om_base or OM_BASE
     json_payload: dict[str, Any] = dict(payload)
+    # Issue idempotent PUT to attach the latest DQ result timestamp on the test case.
     resp = OM_SESSION.put(
         f"{base}/dataQuality/testCases/{tc_fqn}/testCaseResult",
         headers=headers,
+        # Send JSON result payload with bounded timeout so DQ sync cannot stall.
         json=json_payload,
         timeout=15,
     )
     # Ignore 409 timestamp collisions on idempotent re-runs.
     if resp.status_code == 409:
         return
+    # Raise contextual HTTP errors for non-conflict failures (e.g., 400/403/500).
     if not resp.ok:
         raise requests.HTTPError(
             f"{resp.status_code} Error for PUT testCaseResult ({tc_fqn}): {resp.text[:500]}",

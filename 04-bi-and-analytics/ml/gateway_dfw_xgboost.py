@@ -451,6 +451,7 @@ def _split_grouped_temporal_train_cal_test(
         if (
             cand_train.shape[0] >= 4
             and cand_hold.shape[0] >= 2
+            # Verify both train and temporal holdout preserve binary DFW class balance.
             and np.unique(y_vec[cand_train]).shape[0] >= 2
             and np.unique(y_vec[cand_hold]).shape[0] >= 2
         ):
@@ -475,9 +476,11 @@ def _split_grouped_temporal_train_cal_test(
         tr_split, ho_split = train_test_split(
             idx_all,
             test_size=0.30,
+            # Keep deterministic seed for reproducible fallback train/holdout splits.
             random_state=42,
             stratify=stratify_arg,
         )
+        # Cast returned index lists to contiguous `int64` arrays for NumPy indexing.
         idx_train = np.asarray(tr_split, dtype=np.int64)
         idx_holdout = np.asarray(ho_split, dtype=np.int64)
 
@@ -489,6 +492,7 @@ def _split_grouped_temporal_train_cal_test(
         cal_rel, test_rel = train_test_split(
             np.arange(idx_holdout.shape[0], dtype=np.int64),
             test_size=0.50,
+            # Keep deterministic seed and stratified split for Platt calibration stability.
             random_state=42,
             stratify=hold_strat,
         )
@@ -577,6 +581,7 @@ def run_gateway_dfw_pipeline(
         "seed": 42,
     }
 
+    # Train calibrated XGBoost booster when both positive and negative DFW classes exist.
     if has_two_classes:
         idx_train, idx_cal, idx_val = _split_grouped_temporal_train_cal_test(feature_table, y_vec)
         x_train, x_cal = x_mat[idx_train], x_mat[idx_cal]
@@ -590,9 +595,11 @@ def run_gateway_dfw_pipeline(
             xgb_params,
             dtrain,
             num_boost_round=60,
+            # Evaluate on calibration holdout silently to track tree convergence.
             evals=[(dcal, "cal")],
             verbose_eval=False,
         )
+        # Extract uncalibrated log-odds margins on the calibration split for Platt scaling.
         raw_cal_margins = np.asarray(
             booster.predict(xgb.DMatrix(x_cal, feature_names=list(FEATURE_COLUMNS)), output_margin=True),
             dtype=np.float64,
@@ -602,6 +609,7 @@ def run_gateway_dfw_pipeline(
             booster.predict(xgb.DMatrix(x_mat, feature_names=list(FEATURE_COLUMNS)), output_margin=True),
             dtype=np.float64,
         )
+        # Fit Platt logistic calibrator only when calibration margins have non-zero variance.
         if np.unique(y_cal).shape[0] >= 2 and float(np.std(raw_cal_margins)) > 1e-9:
             calibrator = LogisticRegression(random_state=42)
             calibrator.fit(raw_cal_margins.reshape(-1, 1), y_cal)
@@ -809,6 +817,7 @@ def run_gateway_dfw_pipeline(
             mlflow_xgboost.log_model(
                 booster,
                 artifact_path="model",
+                # Register under canonical gateway DFW model name with inferred I/O signature.
                 registered_model_name="gateway_dfw_risk_xgboost",
                 signature=sig,
                 # Provide 3-row input example so MLflow UI displays expected feature schema.

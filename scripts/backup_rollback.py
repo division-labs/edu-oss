@@ -369,6 +369,7 @@ def configure_backup_worm_and_replication(
                         data.close()
                         data.release_conn()
 
+    # Return completed WORM and cross-region replication audit summary.
     return {
         "dry_run": False,
         "bucket": target_bucket,
@@ -477,6 +478,7 @@ def run_hot_pitr_snapshot(
             "passed": True,
         }
 
+    # Start monotonic latency timer and create destination directory for live PITR artifacts.
     t0 = time.monotonic()
     runner = None  # unused local placeholder removed; keep existing cmd_runner behavior
     del runner
@@ -491,6 +493,7 @@ def run_hot_pitr_snapshot(
     pg_db = os.getenv("SIS_POSTGRES_DB", "sis_oltp")
     # Pass PGPASSWORD via child env (`-e PGPASSWORD`), never in CLI argv.
     pg_cmd = ["docker", "exec", "-e", "PGPASSWORD", f"{project_name}-sis-postgres-1", "psql", "-U", pg_user, "-d", pg_db, "-tAc", "SELECT pg_current_wal_lsn();"]
+    # Execute WAL LSN probe via injected test runner or live Docker subprocess.
     pg_res = (
         cmd_runner(pg_cmd)
         if cmd_runner is not None
@@ -511,6 +514,7 @@ def run_hot_pitr_snapshot(
         if cmd_runner is not None
         else subprocess.run(maria_cmd, env={**os.environ, "MYSQL_PWD": maria_pw}, capture_output=True, text=True, timeout=60, check=False)
     )
+    # Validate non-empty SQL dump output before persisting to the PITR folder.
     maria_ok = maria_res.returncode == 0 and bool(maria_res.stdout)
     dump_path = dest / "frappe_mariadb.sql"
     # Remove any stale SQL dump if MariaDB dump failed.
@@ -522,13 +526,16 @@ def run_hot_pitr_snapshot(
     # Copy all DuckDB warehouse/BI files into the timestamped PITR folder.
     copied_dbs: list[str] = []
     data_dir = repo_root / "data"
+    # Scan both root warehouse and BI snapshot subdirectories for `.duckdb` files.
     for search_dir in (data_dir, data_dir / "bi"):
         if not search_dir.is_dir():
             continue
+        # Mirror each DuckDB file while preserving its relative path under `data/`.
         for db in sorted(search_dir.glob("*.duckdb")):
             rel = db.relative_to(data_dir).as_posix()
             dst = dest / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
+            # Preserve mtime metadata via copy2 and register relative path in manifest.
             shutil.copy2(db, dst)
             copied_dbs.append(rel)
 
@@ -539,23 +546,28 @@ def run_hot_pitr_snapshot(
         "timestamp_utc": datetime.now(UTC).isoformat(),
         "pg_wal_lsn": pg_lsn,
         "pg_wal_ok": pg_ok,
+        # Record MariaDB dump outcome, copied DuckDB paths, headroom check, and pass bit.
         "mariadb_dumped": maria_ok,
         "duckdb_files": copied_dbs,
         "disk_headroom": headroom,
         "passed": passed,
     }
-    # Write PITR manifest JSON and return completed snapshot metadata.
+    # Write PITR manifest JSON to disk before emitting the structured completion log.
     (dest / "pitr_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    # Emit structured PITR telemetry capturing WAL/dump outcomes and wall-clock latency.
     log_event(
         BACKUP_LOGGER,
         logging.INFO if passed else logging.ERROR,
         "Hot PITR snapshot finished",
+        # Attach per-engine status booleans and snapshot duration in milliseconds.
         pg_wal_ok=pg_ok,
         mariadb_dumped=maria_ok,
         duckdb_count=len(copied_dbs),
+        # Finalize pass verdict and elapsed wall-clock latency metric.
         passed=passed,
         elapsed_ms=round((time.monotonic() - t0) * 1000.0, 1),
     )
+    # Return live PITR snapshot directory alongside full manifest fields.
     return {"dry_run": False, "pitr_dir": str(dest), **manifest}
 
 
@@ -625,9 +637,11 @@ def capture_upgrade_checkpoint(
     for search_dir in (data_dir, data_dir / "bi"):
         if not search_dir.is_dir():
             continue
+        # Mirror each discovered DuckDB file into the checkpoint directory preserving relative layout.
         for db in sorted(search_dir.glob("*.duckdb")):
             rel = db.relative_to(data_dir).as_posix()
             dst = ckpt_dir / rel
+            # Create intermediate directories and preserve file timestamps for rollback fidelity.
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(db, dst)
             snaps.append(rel)
@@ -747,6 +761,7 @@ def check_safe_upgrade_window(repo_root: Path = REPO_ROOT) -> dict[str, object]:
             "SELECT COUNT(*) FROM information_schema.tables "
             "WHERE table_schema = 'main_semantic' AND table_name = 'sem_data_refresh_calendar'"
         ).fetchone()
+        # Return unchecked advisory when the semantic calendar table has not been built yet.
         if not has_cal or has_cal[0] == 0:
             return {"checked": False, "is_break_window": None, "active_statutory_filings": [], "advisory": "Refresh calendar not present."}
         # Fetch current date's break-window and statutory filing flags.
@@ -754,6 +769,7 @@ def check_safe_upgrade_window(repo_root: Path = REPO_ROOT) -> dict[str, object]:
             "SELECT is_campus_break_or_closure, has_statutory_filing_window, statutory_filing_windows "
             "FROM main_semantic.sem_data_refresh_calendar WHERE calendar_date = CURRENT_DATE LIMIT 1"
         ).fetchone()
+        # Default to standard operational day when today has no special calendar row.
         if not row:
             return {"checked": True, "is_break_window": False, "active_statutory_filings": [], "advisory": "Standard operational day."}
         # Split pipe-delimited statutory filing names and choose advisory message.
@@ -838,10 +854,12 @@ def deploy_upgrade(
 
     # Automatically roll back DuckDB snapshots & tag metadata if post-upgrade checks fail.
     if not healthy:
+        # Emit structured ERROR event before invoking checkpoint restoration.
         log_event(
             BACKUP_LOGGER,
             logging.ERROR,
             "Post-upgrade healthcheck failed; initiating automatic rollback",
+            # Correlate rollback trigger with the pre-upgrade checkpoint and target tag.
             checkpoint_id=ckpt["checkpoint_id"],
             target_tag=target_tag,
         )
@@ -851,7 +869,7 @@ def deploy_upgrade(
             checkpoint_id=str(ckpt["checkpoint_id"]),
             dry_run=False,
         )
-        # Return clean upgrade completion summary.
+        # Return failed upgrade summary including the completed rollback payload.
         return {
             "dry_run": False,
             "checkpoint_id": ckpt["checkpoint_id"],
@@ -863,18 +881,22 @@ def deploy_upgrade(
             "passed": False,
         }
 
+    # Log successful post-upgrade verification once health checks pass cleanly.
     log_event(
         BACKUP_LOGGER,
         logging.INFO,
         "Atomic upgrade completed healthy",
+        # Attach checkpoint ID and promoted release tag to structured audit logs.
         checkpoint_id=ckpt["checkpoint_id"],
         target_tag=target_tag,
     )
 
+    # Return clean upgrade completion summary confirming no rollback was triggered.
     return {
         "dry_run": False,
         "checkpoint_id": ckpt["checkpoint_id"],
         "target_tag": target_tag,
+        # Mark upgrade healthy with automatic rollback disarmed.
         "upgrade_healthy": True,
         "auto_rolled_back": False,
         "passed": True,

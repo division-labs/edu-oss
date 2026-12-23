@@ -76,34 +76,54 @@ def map_oidc_groups_to_frappe_roles(
     groups: list[str] | tuple[str, ...],
     group_role_map: dict[str, list[str]] | None = None,
 ) -> list[str]:
-    """Resolve OIDC groups into deduplicated Frappe Helpdesk roles (defaulting to Customer)."""
+    """Resolve OIDC groups into deduplicated Frappe Helpdesk roles (defaulting to Customer).
+
+    Args:
+        groups: Sequence of OIDC group claim strings asserted by the campus IdP.
+        group_role_map: Optional explicit mapping of lowercase group names to
+            Frappe role lists; when ``None``, merges ``OIDC_ROLE_MAPPING_JSON``
+            overrides on top of ``DEFAULT_FRAPPE_GROUP_ROLE_MAP``.
+
+    Returns:
+        Deduplicated ordered list of Frappe Helpdesk role names (at minimum
+        ``["Customer"]``).
+    """
+    # Normalize baseline group-to-role map keys to lowercase for case-insensitive matching.
     mapping = {k.strip().lower(): list(v) for k, v in (group_role_map or DEFAULT_FRAPPE_GROUP_ROLE_MAP).items()}
     if group_role_map is None:
         raw_json = os.getenv("OIDC_ROLE_MAPPING_JSON", "").strip()
         if raw_json:
             try:
+                # Parse campus-supplied `OIDC_ROLE_MAPPING_JSON` overriding default Dex groups.
                 parsed = json.loads(raw_json)
                 if isinstance(parsed, dict):
                     role_key_to_frappe = {
+                        # Map canonical EduOSS personas to their least-privilege Frappe Helpdesk roles.
                         "admin": ["System Manager", "Agent Manager", "Agent"],
                         "ir_analyst": ["Agent Manager", "Agent"],
                         "provost": ["Customer"],
                         "dean_eng": ["Customer"],
                     }
+                    # Bind each configured IdP group name to its resolved Frappe role list.
                     for rkey, grp_list in parsed.items():
                         fr_roles = role_key_to_frappe.get(str(rkey).strip().lower())
                         if fr_roles and isinstance(grp_list, list):
                             for grp in grp_list:
+                                # Ignore blank group entries in malformed env overrides.
                                 cleaned = str(grp).strip().lower()
                                 if cleaned:
                                     mapping[cleaned] = list(fr_roles)
             except json.JSONDecodeError:
+                # Ignore invalid JSON overrides and fall back to default group mapping.
                 pass
+    # Collect deduplicated Frappe roles in claim order across all asserted IdP groups.
     resolved: list[str] = []
     for grp in groups:
         for role in mapping.get(str(grp).strip().lower(), []):
+            # Preserve first-seen role ordering while suppressing duplicate grants.
             if role not in resolved:
                 resolved.append(role)
+    # Fail closed to least-privilege Customer when no group matches a configured role.
     return resolved or ["Customer"]
 
 
@@ -222,6 +242,7 @@ def apply_frappe_oidc() -> None:
         group_claim=group_claim,
     )
 
+    # Authenticate against Frappe API and upsert the `eduoss_oidc` Social Login Key.
     client = SharedFrappeClient(frappe_url)
     client.upsert_resource("Social Login Key", "eduoss_oidc", payload)
     # Ensure `admin@eduoss.local` System Manager exists in demo mode for OIDC mapping.

@@ -913,12 +913,14 @@ def run_ethos_connector(
         destination=_resolve_destination(config),
         dataset_name="raw_ethos",
     )
-    # Apply `schema_contract` to guard against unexpected EEDM payload drift.
+    # Flush any orphaned load packages before executing the new merge batch.
     reconcile_pending_dlt_packages(pipeline, write_disposition="merge")
+    # Apply `schema_contract` to guard against unexpected EEDM payload drift.
     load_info = pipeline.run(
         source,
         schema_contract=resolve_dlt_schema_contract(),
     )
+    # Record loaded EEDM table names for downstream ODS sync and Dagster lineage.
     loaded_tables = [s.table_name for s in active_specs]
     # Return summary dictionary consumed by `router.py` and Dagster asset metadata.
     return {

@@ -49,41 +49,53 @@ def render_extra_css() -> str:
     btn_q = FLAT_PILL_BUTTONS["quiet"]
     # Build token substitution dictionary mapping placeholders to shared design tokens.
     replacements = {
+        # Typography font stacks shared across Cookbook, Superset, and EduAI.
         "__FONT_SANS__": FONT_SANS,
         "__FONT_DISPLAY__": FONT_DISPLAY,
         "__FONT_MONO__": FONT_MONO,
+        # Core light-mode canvas and surface elevation colors.
         "__BG__": BRAND_PALETTE["bg"],
         "__SURFACE__": BRAND_PALETTE["surface"],
         "__SURFACE_SUBTLE__": BRAND_PALETTE["surface_subtle"],
+        # Primary ink, body copy, and muted metadata typography colors.
         "__INK__": BRAND_PALETTE["ink"],
         "__TEXT__": BRAND_PALETTE["text"],
         "__MUTED__": BRAND_PALETTE["muted"],
+        # Hairline divider border and WCAG-compliant interactive accent color.
         "__BORDER__": BRAND_PALETTE["border"],
         "__ACCENT__": BRAND_PALETTE["accent"],
+        # Medium-priority Kanban pill background, border, and foreground tokens.
         "__PMED_BG__": p_med.bg,
         "__PMED_BORDER__": p_med.border,
         "__PMED_FG__": p_med.fg,
+        # Low-priority Kanban pill tokens.
         "__PLOW_BG__": p_low.bg,
         "__PLOW_BORDER__": p_low.border,
         "__PLOW_FG__": p_low.fg,
+        # High-priority Kanban pill tokens.
         "__PHIGH_BG__": p_high.bg,
         "__PHIGH_BORDER__": p_high.border,
         "__PHIGH_FG__": p_high.fg,
+        # Urgent-priority Kanban pill tokens.
         "__PURG_BG__": p_urg.bg,
         "__PURG_BORDER__": p_urg.border,
         "__PURG_FG__": p_urg.fg,
+        # Neutral status pill tokens and shared input field radius.
         "__PNEU_BG__": p_neu.bg,
         "__PNEU_BORDER__": p_neu.border,
         "__PNEU_FG__": p_neu.fg,
         "__FIELD_RADIUS__": FIELD_RADIUS,
+        # Primary CTA flat-pill button colors (default, hover, border, label).
         "__BTN_PRI_BG__": btn_pri.bg,
         "__BTN_PRI_HOVER__": btn_pri.hover_bg,
         "__BTN_PRI_BORDER__": btn_pri.border,
         "__BTN_PRI_FG__": btn_pri.fg,
+        # Standard secondary flat-pill button colors.
         "__BTN_STD_BG__": btn_std.bg,
         "__BTN_STD_HOVER__": btn_std.hover_bg,
         "__BTN_STD_BORDER__": btn_std.border,
         "__BTN_STD_FG__": btn_std.fg,
+        # Quiet ghost flat-pill button colors.
         "__BTN_Q_BG__": btn_q.bg,
         "__BTN_Q_HOVER__": btn_q.hover_bg,
         "__BTN_Q_BORDER__": btn_q.border,
@@ -160,6 +172,7 @@ def render_zensical_toml(
         "__COOKBOOK_URL__": cookbook_url,
         "__NAV_COOKBOOK_EXTRA__": "\n".join(custom_nav_lines["cookbook"]),
         "__NAV_GOV_EXTRA__": "\n".join(custom_nav_lines["governance"]),
+        # Inject runbooks, guides, and custom top-level navigation entries.
         "__NAV_RUN_EXTRA__": "\n".join(custom_nav_lines["runbooks"]),
         "__NAV_GUIDE_EXTRA__": "\n".join(custom_nav_lines["guides"]),
         "__NAV_CUSTOM_TABS__": "\n".join(custom_tab_nav_blocks),

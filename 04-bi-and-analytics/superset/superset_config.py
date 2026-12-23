@@ -220,12 +220,14 @@ if EDUOSS_ENV == "demo" and EDUOSS_SECURITY_PROFILE != "standup":
         Args:
             app: Flask application instance created by Apache Superset.
         """
+        # Import Flask and Flask-Login lazily inside Superset's app-factory callback.
         from flask import request
 
         flask_login_mod = importlib.import_module("flask_login")
         current_user = flask_login_mod.current_user
         login_user = flask_login_mod.login_user
 
+        # Register per-request hook so demo proxy personas auto-authenticate into FAB.
         @app.before_request
         def _auto_login_demo_proxy_user() -> None:
             """Auto-login the mapped Superset demo user from ``oauth2-proxy`` headers."""
@@ -241,22 +243,28 @@ if EDUOSS_ENV == "demo" and EDUOSS_SECURITY_PROFILE != "standup":
             ).strip().lower()
             # Resolve Superset local username from demo persona map; ignore unmapped traffic.
             target_username = DEMO_PROXY_USER_MAP.get(ident)
+            # Fall back to OIDC group-header mapping when email is not in `DEMO_PROXY_USER_MAP`.
             if not target_username:
                 groups_hdr = request.headers.get("X-Auth-Request-Groups", "").strip().lower()
                 for grp in [g.strip() for g in groups_hdr.replace(" ", ",").split(",") if g.strip()]:
                     mapped_roles = _load_role_mapping().get(grp)
+                    # Check highest-privilege Admin group first.
                     if mapped_roles == ["Admin"]:
                         target_username = "admin"
                         break
+                    # Map IR analyst group to the Superset IR persona account.
                     if mapped_roles and "EduOSS_IR_Analyst" in mapped_roles:
                         target_username = "ir_analyst"
                         break
+                    # Map Provost group to the campus-wide executive persona account.
                     if mapped_roles and "EduOSS_Provost" in mapped_roles:
                         target_username = "provost_user"
                         break
+                    # Map Engineering Dean group to the college-RLS-scoped persona account.
                     if mapped_roles and "EduOSS_Dean_ENG" in mapped_roles:
                         target_username = "dean_eng_user"
                         break
+            # Ignore unmapped proxy traffic rather than implicitly granting access.
             if not target_username:
                 return
             # Avoid redundant DB lookups if Flask-Login already holds the matching user.

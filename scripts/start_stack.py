@@ -208,6 +208,7 @@ def start_compose_phase(phase: str, repo_root: Path = REPO_ROOT, env: dict[str, 
                 env=env,
                 check=True,
             )
+            # Pause briefly for MariaDB/Redis readiness before resuming Frappe app containers.
             time.sleep(3)
             subprocess.run(
                 [
@@ -389,6 +390,7 @@ def ensure_openmetadata_search_index(env_map: dict[str, str], om_url: str = "htt
             if int(chk.get("hits", {}).get("total", {}).get("value", 0) or 0) > 0:
                 return True
     except (requests.RequestException, ValueError, KeyError):
+        # Degrade gracefully when OpenMetadata API is temporarily unreachable or returns malformed JSON.
         return False
     # Return False when OpenSearch table indexing did not finish within 45s.
     return False
@@ -476,22 +478,24 @@ def ensure_superset_bootstrapped(
         stderr=subprocess.DEVNULL,
         check=False,
     )
-    # Run pip install as root inside Superset container for missing `duckdb-engine`.
+    # Initialize default Superset roles and permissions before loading BI dashboards.
     subprocess.run(
         ["docker", "exec", "eduoss-superset", "superset", "init"],
+        # Suppress verbose FAB initialization logs while failing fast on non-zero exit.
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=True,
     )
-    # Install pinned DuckDB + SQLAlchemy dialect if missing inside custom/upstream container.
+    # Install pinned DuckDB + SQLAlchemy dialect as root if missing inside the Superset image.
     if drv.returncode != 0:
-        # Execute idempotent dashboard, dataset, and RLS persona provisioning script.
         subprocess.run(
             ["docker", "exec", "-u", "0", "eduoss-superset", "pip", "install", "--no-cache-dir", "duckdb==1.5.6", "duckdb-engine==0.17.0"],
+            # Suppress pip progress logs and abort bootstrap if dialect installation fails.
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=True,
         )
+    # Execute idempotent dashboard, dataset, and RLS persona provisioning script.
     subprocess.run(
         [str(venv_executable("python", repo_root)), "04-bi-and-analytics/superset/bootstrap_superset.py"],
         # Run from repository root so relative data/dashboard paths resolve cleanly.
@@ -525,6 +529,7 @@ def ensure_tabularis_provisioned(
         "admin",
         pg_db=pg_db,
         pg_user=pg_admin_user,
+        # Grant admin spec both direct OLTP write access and BI Parquet export capability.
         pg_pw=pg_admin_pw,
         capabilities=TabularisCapabilities(allow_oltp_write=True, allow_bi_parquet_export=True),
     )
@@ -539,6 +544,7 @@ def ensure_tabularis_provisioned(
         sess.verify = False
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
+            # Submit Tabularis form login to acquire session cookie and CSRF protection token.
             login = sess.post(
                 f"{base}/api/v1/auth/login",
                 # Post Tabularis web password and Origin header required by CSRF middleware.
@@ -791,10 +797,12 @@ def start_stack(mode: str = "full", repo_root: Path = REPO_ROOT) -> None:
             "eduoss-tabularis",
             "/usr/local/bin/eduoss-sync-duckdb.sh",
         ],
+        # Ignore non-fatal sync failures if the BI snapshot has not yet been materialized.
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
     )
+    # Import warnings locally to suppress self-signed TLS noise during the Tabularis health probe.
     import warnings
 
     deadline = time.time() + 60
@@ -805,6 +813,7 @@ def start_stack(mode: str = "full", repo_root: Path = REPO_ROOT) -> None:
             # Suppress self-signed HTTPS probe warnings scoped strictly to this check.
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
+                # Exit polling loop as soon as Tabularis HTTPS health endpoint responds 200.
                 if requests.get("https://127.0.0.1:8978/healthz", verify=False, timeout=3).status_code == 200:
                     break
         except requests.RequestException:

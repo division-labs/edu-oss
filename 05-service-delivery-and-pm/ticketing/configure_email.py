@@ -96,6 +96,7 @@ def assess_inbound_email_ferpa_risk(
     # Build steward inspection notice banner only when one or more risk signals fired.
     banner = (
         "[FERPA / GLBA INTAKE NOTICE] Potential restricted student/aid data or bulk attachment detected "
+        # Include matched trigger reasons so stewards know what to inspect and redact.
         f"({', '.join(reasons)}). Domain Steward must inspect and redact before triage."
         if flagged
         else ""
@@ -229,49 +230,73 @@ def build_email_account_payload(
 
 
 def resolve_email_settings(env_map: dict[str, str] | None = None) -> EmailSettings:
-    """Resolve Frappe Email-to-Ticket configuration from environment/files."""
+    """Resolve Frappe Email-to-Ticket configuration from environment/files.
+
+    Args:
+        env_map: Optional environment mapping overriding ``os.environ``.
+
+    Returns:
+        Validated ``EmailSettings`` dictionary with IMAP/SMTP hosts, ports,
+        TLS flags, and resolved credentials.
+
+    Raises:
+        ValueError: If ``EDUOSS_EMAIL_MODE`` is not one of ``disabled``,
+            ``mailpit_demo``, or ``campus_relay``.
+    """
+    # Normalize operating mode and reject unrecognized relay profiles early.
     src = dict(os.environ) if env_map is None else env_map
     mode = src.get("EDUOSS_EMAIL_MODE", "mailpit_demo").strip().lower() or "mailpit_demo"
     if mode not in {"disabled", "mailpit_demo", "campus_relay"}:
         raise ValueError(f"Unsupported EDUOSS_EMAIL_MODE={mode!r}; expected disabled|mailpit_demo|campus_relay.")
 
+    # Use local Mailpit container defaults for offline demos vs hardened TLS for campus relays.
     if mode == "mailpit_demo":
         intake = src.get("EMAIL_INTAKE_ADDRESS", "ir-helpdesk@eduoss.local").strip() or "ir-helpdesk@eduoss.local"
         domain = intake.split("@", 1)[1] if "@" in intake else "eduoss.local"
+        # Resolve Mailpit IMAP settings (disabled by default in container demo mode).
         imap_host = src.get("EMAIL_IMAP_HOST", "mailpit").strip() or "mailpit"
         imap_port = int(src.get("EMAIL_IMAP_PORT", "1110") or "1110")
         use_imap = src.get("EMAIL_USE_IMAP", "false").strip().lower() in {"1", "true", "yes"}
         imap_ssl = src.get("EMAIL_IMAP_SSL", "false").strip().lower() in {"1", "true", "yes"}
+        # Resolve Mailpit SMTP sink host/port without STARTTLS requirement.
         smtp_host = src.get("EMAIL_SMTP_HOST", "mailpit").strip() or "mailpit"
         smtp_port = int(src.get("EMAIL_SMTP_PORT", "1025") or "1025")
         smtp_tls = src.get("EMAIL_SMTP_STARTTLS", "false").strip().lower() in {"1", "true", "yes"}
+        # Load non-sensitive demo passwords via secret helper.
         imap_pw = _resolve_secret("EMAIL_IMAP_PASSWORD", "demo_mailpit_pw")
         smtp_pw = _resolve_secret("EMAIL_SMTP_PASSWORD", "demo_mailpit_pw")
     else:
+        # Derive institutional domain and default encrypted IMAPS/STARTTLS ports.
         intake = src.get("EMAIL_INTAKE_ADDRESS", "ir-helpdesk@university.edu").strip() or "ir-helpdesk@university.edu"
         domain = intake.split("@", 1)[1] if "@" in intake else "university.edu"
         imap_host = src.get("EMAIL_IMAP_HOST", f"imap.{domain}").strip()
         imap_port = int(src.get("EMAIL_IMAP_PORT", "993") or "993")
+        # Default campus relays to encrypted IMAP + SSL and STARTTLS SMTP submission.
         use_imap = src.get("EMAIL_USE_IMAP", "true").strip().lower() in {"1", "true", "yes"}
         imap_ssl = src.get("EMAIL_IMAP_SSL", "true").strip().lower() in {"1", "true", "yes"}
         smtp_host = src.get("EMAIL_SMTP_HOST", f"smtp.{domain}").strip()
         smtp_port = int(src.get("EMAIL_SMTP_PORT", "587") or "587")
+        # Require STARTTLS by default and read campus relay secrets without fallback literals.
         smtp_tls = src.get("EMAIL_SMTP_STARTTLS", "true").strip().lower() in {"1", "true", "yes"}
         imap_pw = _resolve_secret("EMAIL_IMAP_PASSWORD", "")
         smtp_pw = _resolve_secret("EMAIL_SMTP_PASSWORD", "")
 
+    # Return unified `EmailSettings` payload consumed by Frappe Domain/Account builders.
     return {
         "mode": mode,
         "intake_address": intake,
         "domain_name": domain,
+        # Capture auth method (`Basic` vs `OAuth`) and optional Frappe Connected App name.
         "auth_method": src.get("EMAIL_AUTH_METHOD", "Basic").strip() or "Basic",
         "connected_app": src.get("EMAIL_CONNECTED_APP", "").strip(),
         "imap_host": imap_host,
         "imap_port": imap_port,
+        # Include inbound IMAP toggle, SSL flag, and resolved credential.
         "use_imap": use_imap,
         "imap_use_ssl": imap_ssl,
         "imap_password": imap_pw,
         "smtp_host": smtp_host,
+        # Include outbound SMTP port, STARTTLS enforcement flag, and secret.
         "smtp_port": smtp_port,
         "smtp_use_starttls": smtp_tls,
         "smtp_password": smtp_pw,
@@ -301,9 +326,11 @@ def apply_frappe_email_config(
         domain_name=cfg["domain_name"],
         imap_host=cfg["imap_host"],
         imap_port=cfg["imap_port"],
+        # Pass inbound IMAP protocol and TLS flags into Frappe Email Domain.
         use_imap=cfg["use_imap"],
         imap_use_ssl=cfg["imap_use_ssl"],
         smtp_host=cfg["smtp_host"],
+        # Pass outbound SMTP relay port and STARTTLS enforcement setting.
         smtp_port=cfg["smtp_port"],
         smtp_use_starttls=cfg["smtp_use_starttls"],
     )
@@ -312,14 +339,17 @@ def apply_frappe_email_config(
         intake_address=cfg["intake_address"],
         domain_name=cfg["domain_name"],
         imap_host=cfg["imap_host"],
+        # Bind IMAP listener port, polling toggle, SSL flag, and mailbox secret.
         imap_port=cfg["imap_port"],
         use_imap=cfg["use_imap"],
         imap_use_ssl=cfg["imap_use_ssl"],
         imap_password=cfg["imap_password"],
+        # Bind outbound SMTP relay host, port, STARTTLS toggle, and credential.
         smtp_host=cfg["smtp_host"],
         smtp_port=cfg["smtp_port"],
         smtp_use_starttls=cfg["smtp_use_starttls"],
         smtp_password=cfg["smtp_password"],
+        # Attach authentication scheme (`Basic` vs `OAuth`) and optional Connected App.
         auth_method=cfg["auth_method"],
         connected_app=cfg["connected_app"],
     )

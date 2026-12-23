@@ -955,11 +955,13 @@ def main() -> None:
             # Credit bounds, grading mode, gateway/gen-ed/developmental flags & audit columns.
             "credit_hours_min", "credit_hours_max", "default_grade_mode_code", "course_status_code",
             "is_gateway_course", "is_gen_ed", "gen_ed_domain_code", "is_developmental",
+            # Repeatability flag and source-system audit metadata for catalog governance.
             "is_repeatable_for_credit", "source_system_code", "source_user_id",
             "created_at", "created_by", "updated_at", "updated_by",
         ],
         cat_rows,
     )
+    # Release catalog buffer before streaming section schedules.
     cat_rows.clear()
     # Flush class section schedules (`sis_class_sections`).
     copy_rows(
@@ -1417,6 +1419,7 @@ def main() -> None:
             # Unpack career, admit type, adult/COVID-HS/vet indicators, and home state.
             career_code, admit_type, is_adult, is_covid_hs, is_vet, _home_state,
         ) = person_traits[pid]
+        # Resolve matriculation term metadata and enrollment regime parameters for this cohort.
         entry_term = terms[entry_idx][0]
         entry_dt = terms[entry_idx][9]
         reg_p = regime_params(entry_term)

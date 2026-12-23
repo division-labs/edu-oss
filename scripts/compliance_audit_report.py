@@ -235,83 +235,124 @@ def generate_compliance_report(
     stale_days: int = 90,
     verification_ledger_path: Path | None = None,
 ) -> tuple[Path, Path, dict[str, object]]:
-    r"""Build and write quarterly FERPA, pgaudit, Sandbox, EduAI, and Standards Verification artifacts."""
+    r"""Build and write quarterly FERPA, pgaudit, Sandbox, EduAI, and Standards Verification artifacts.
+
+    Args:
+        out_dir: Destination directory for timestamped JSON and Markdown audit reports.
+        audit_path: Path to the hash-chained EduAI query audit JSONL ledger.
+        bi_duckdb_path: Path to the BI DuckDB snapshot inspected for L1/L2 perimeter compliance.
+        stale_days: Age threshold in days for flagging unarchived Superset sandbox charts.
+        verification_ledger_path: Optional override path for the standards verification ledger.
+
+    Returns:
+        Tuple ``(json_path, md_path, report)`` containing written report paths and structured data.
+    """
+    # Ensure repository root is importable before loading the verification ledger helper.
     if str(REPO_ROOT) not in sys.path:
         sys.path.insert(0, str(REPO_ROOT))
     from scripts.verification_ledger import DEFAULT_VERIFICATION_LEDGER, summarize_verification_ledger
 
+    # Resolve verification ledger location and UTC timestamp for paired output filenames.
     v_ledger = verification_ledger_path or DEFAULT_VERIFICATION_LEDGER
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    # Collect live control-domain evidence across Postgres, BI DuckDB, Superset, EduAI, and standards.
     report = {
         "generated_at_utc": stamp,
         "charter_reference": "03-data-governance/Data-Governance-Charter-and-FERPA-Policy.md",
         "postgres_roles_and_pgaudit": inspect_postgres_roles_and_pgaudit(),
+        # Inspect BI DuckDB sensitivity perimeter and stale sandbox retention.
         "bi_sensitivity_perimeter": inspect_bi_perimeter(bi_duckdb_path=bi_duckdb_path),
         "superset_stale_sandboxes": inspect_stale_superset_sandboxes(stale_days=stale_days),
         "eduai_audit_summary": inspect_eduai_audit(audit_path=audit_path),
         "standards_verification_ledger": summarize_verification_ledger(v_ledger),
     }
 
+    # Persist machine-readable JSON audit report before rendering the Markdown executive summary.
     out_dir.mkdir(parents=True, exist_ok=True)
     json_path = out_dir / f"compliance_audit_{stamp}.json"
     md_path = out_dir / f"compliance_audit_{stamp}.md"
     json_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
+    # Bind per-domain summary sections for concise table interpolation below.
     pg = report["postgres_roles_and_pgaudit"]
     bi = report["bi_sensitivity_perimeter"]
     sb = report["superset_stale_sandboxes"]
+    # Bind EduAI audit chain and standards verification ledger summary blocks.
     ai = report["eduai_audit_summary"]
     vl = report["standards_verification_ledger"]
+    # Assemble executive Markdown compliance matrix for CISO, IR Director, and General Counsel.
     md_lines = [
         f"# Quarterly FERPA & Security Compliance Audit ({stamp})",
         "",
+        # Identify charter governance audience for quarterly compliance sign-off.
         "Prepared for **CISO_Security**, **IR_Director**, and **General Counsel** per the Data Governance Charter.",
         "",
+        # Render control-domain summary table header.
         "## Summary Matrix",
         "",
         "| Control Domain | Status | Key Metric |",
         "| :--- | :--- | :--- |",
+        # Render per-domain compliance metrics for Postgres, BI DuckDB, Superset, EduAI, and ledger.
         f"| PostgreSQL `pg_roles` & `pgaudit` | `{pg['status']}` | Privileged/BYPASSRLS roles: `{len(pg['privileged_roles'])}` · `pgaudit`: `{pg['pgaudit_installed']}` |",
         f"| BI DuckDB `L1`/`L2` Perimeter | `{bi['status']}` | Exported tables: `{bi['table_count']}` · Violations: `{len(bi['violations'])}` |",
         f"| Superset 90-Day Stale Sandboxes | `{sb['status']}` | Total `[Sandbox]`: `{sb['sandbox_count']}` · Stale (> {stale_days}d): `{len(sb['stale_sandboxes'])}` |",
+        # Render EduAI audit chain and standards verification ledger status rows.
         f"| EduAI Audit Chain & PII Blocks | `{ai['status']}` | Chain valid: `{ai['chain_valid']}` · Total: `{ai['total_entries']}` · Blocked: `{ai['blocked_total']}` |",
         f"| Standards Verification Ledger | `{vl['status']}` | Chain valid: `{vl['chain_valid']}` · Tracked: `{vl['standards_tracked']}` · `{vl['counts_by_status']}` |",
         "",
+        # Append per-role blocked EduAI query breakdown as formatted JSON.
         "## Blocked EduAI Sensitivity / RBAC Breakdown",
         "",
         f"```json\n{json.dumps(ai['blocked_by_role'], indent=2)}\n```",
         "",
     ]
+    # Write Markdown report to disk and return both artifact paths plus structured payload.
     md_path.write_text("\n".join(md_lines), encoding="utf-8")
     return json_path, md_path, report
 
 
 def build_cryptographic_bom(env_map: dict[str, str] | None = None) -> dict[str, Any]:
-    """Build a Post-Quantum Cryptography (PQC) Cryptographic Bill of Materials (CBOM)."""
+    """Build a Post-Quantum Cryptography (PQC) Cryptographic Bill of Materials (CBOM).
+
+    Args:
+        env_map: Optional environment mapping overriding ``os.environ`` when resolving
+            ``EDUOSS_CRYPTO_PROFILE``.
+
+    Returns:
+        Structured CBOM dictionary documenting TLS, database auth, backup cipher, OIDC JWS,
+        and audit hash-chain algorithms.
+    """
+    # Ensure repository root is on sys.path before loading the shared crypto policy resolver.
     if str(REPO_ROOT) not in sys.path:
         sys.path.insert(0, str(REPO_ROOT))
     from scripts.crypto_policy import resolve_crypto_policy
 
+    # Resolve effective cryptographic profile (defaulting to classical_modern).
     src = env_map if env_map is not None else dict(os.environ)
     profile = (src.get("EDUOSS_CRYPTO_PROFILE") or "classical_modern").strip().lower() or "classical_modern"
     pol = resolve_crypto_policy(profile)
+    # Assemble layer-by-layer CBOM aligned with NIST SP 800-52, FIPS 203/204, and CNSA 2.0.
     return {
         "crypto_profile": pol.profile,
         "standards_alignment": ["NIST SP 800-52 Rev 2", "NIST FIPS 203 (ML-KEM)", "NIST FIPS 204 (ML-DSA)", "NSA CNSA 2.0"],
+        # Document TLS ingress protocol floor, curves, and hybrid ML-KEM readiness.
         "tls_ingress": {
             "min_protocol": pol.min_tls_protocol,
             "key_exchange_curves": list(pol.tls_curves),
             "pqc_hybrid_ready": "X25519MLKEM768" in pol.tls_curves,
         },
+        # Document PostgreSQL/PgBouncer SCRAM authentication and internal TLS overlay.
         "database_auth": {
             "postgres_pgbouncer": "SCRAM-SHA-256",
             "internal_tls_overlay": "deploy/docker-compose.internal-tls.yml",
         },
+        # Document active backup encryption backend and WORM object-lock posture.
         "backup_encryption": {
             "active_backend": pol.backup_cipher_backend,
             "supported_backends": ["gpg", "age", "kms"],
             "object_lock_worm": "MinIO Object Lock / S3 Compliance Mode",
         },
+        # Document OIDC token signing algorithms and tamper-evident audit hash chains.
         "oidc_jws_algorithms": list(pol.oidc_jws_algs),
         "audit_hash_chain": {
             "algorithm": pol.audit_hash_algorithm,
@@ -327,54 +368,79 @@ def generate_access_review_report(
     pg_inspector: Callable[[], dict[str, object]] | None = None,
     glossary_path: Path | None = None,
 ) -> tuple[Path, Path, dict[str, Any]]:
-    """Generate quarterly access recertification diff of IdP groups vs. OpenMetadata Domain Owners and pg_roles."""
+    """Generate quarterly access recertification diff of IdP groups vs. OpenMetadata Domain Owners and pg_roles.
+
+    Args:
+        out_dir: Destination directory for timestamped JSON and Markdown recertification reports.
+        env_map: Optional environment mapping overriding ``os.environ``.
+        pg_inspector: Optional callback replacing live PostgreSQL ``pg_roles`` inspection in tests.
+        glossary_path: Optional path to the canonical higher-ed business glossary YAML file.
+
+    Returns:
+        Tuple ``(json_path, md_path, report)`` with written report paths and structured findings.
+    """
+    # Import YAML parser lazily so lightweight CLI probes avoid unnecessary startup cost.
     import yaml
 
     src = env_map if env_map is not None else dict(os.environ)
     g_path = glossary_path or (REPO_ROOT / "03-data-governance" / "glossary" / "higher_ed_business_glossary.yaml")
     domain_owners: list[str] = []
+    # Extract sorted canonical domain_owner teams declared in the business glossary.
     if g_path.is_file():
         g_doc = yaml.safe_load(g_path.read_text(encoding="utf-8")) or {}
         owners_set = {
             str(t.get("domain_owner")).strip()
+            # Filter glossary terms containing non-empty domain_owner declarations.
             for t in (g_doc.get("glossary", {}) or {}).get("terms", [])
             if isinstance(t, dict) and t.get("domain_owner")
         }
         domain_owners = sorted(owners_set)
 
+    # Seed default Dex/campus OIDC role-to-group mappings before applying env overrides.
     default_idp_map: dict[str, list[str]] = {
         "admin": ["eduoss-admin"],
         "provost": ["eduoss-provost"],
+        # Map analyst and college-scoped dean personas to their baseline IdP groups.
         "ir_analyst": ["eduoss-ir-analyst"],
         "dean_eng": ["eduoss-dean-eng"],
     }
+    # Merge campus-supplied OIDC_ROLE_MAPPING_JSON overrides when valid JSON is present.
     raw_map = (src.get("OIDC_ROLE_MAPPING_JSON") or "").strip()
     if raw_map:
         try:
             parsed = json.loads(raw_map)
+            # Normalize each role key and strip empty group names from the override map.
             if isinstance(parsed, dict):
                 for rk, grps in parsed.items():
                     if isinstance(grps, list):
+                        # Filter blank group entries so empty strings cannot mask unmapped roles.
                         default_idp_map[str(rk).strip().lower()] = [str(g).strip() for g in grps if str(g).strip()]
         except json.JSONDecodeError:
+            # Ignore malformed override JSON and fall back to baseline role mappings.
             pass
 
+    # Query PostgreSQL role privileges and flag non-admin SUPERUSER/BYPASSRLS drift.
     pg_info: dict[str, Any] = pg_inspector() if pg_inspector is not None else inspect_postgres_roles_and_pgaudit()
 
     raw_priv = pg_info.get("privileged_roles")
     priv_roles: list[Any] = raw_priv if isinstance(raw_priv, list) else []
+    # Exclude expected DBA accounts (`sis_admin`, `postgres`) from privilege-drift alerts.
     non_admin_priv = [
         r for r in priv_roles
         if isinstance(r, dict) and str(r.get("role", "")) not in {"sis_admin", "postgres"}
     ]
+    # Flag any canonical EduOSS role left with an empty IdP group mapping.
     unmapped_roles = [rk for rk, grps in default_idp_map.items() if not grps]
 
+    # Assemble structured access recertification payload with overall attention status.
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     report: dict[str, object] = {
         "generated_at_utc": stamp,
         "idp_role_mapping": default_idp_map,
+        # Attach canonical glossary owners, live Postgres role posture, and drift findings.
         "openmetadata_domain_owners": domain_owners,
         "postgres_roles_and_pgaudit": pg_info,
+        # Summarize privilege drift and unmapped IdP role findings for reviewer triage.
         "findings": {
             "non_admin_privileged_pg_roles": non_admin_priv,
             "unmapped_idp_roles": unmapped_roles,
@@ -382,33 +448,41 @@ def generate_access_review_report(
         },
     }
 
+    # Write JSON access review artifact before rendering the reviewer-facing Markdown report.
     out_dir.mkdir(parents=True, exist_ok=True)
     json_path = out_dir / f"access_review_{stamp}.json"
     md_path = out_dir / f"access_review_{stamp}.md"
     json_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
+    # Build Markdown recertification tables comparing IdP mappings, domain owners, and pg_roles.
     md_lines = [
         f"# Quarterly Access Recertification Report ({stamp})",
         "",
+        # Explain recertification scope linking IdP groups, OpenMetadata owners, and pg_roles.
         "Compares institutional OIDC IdP group mappings, OpenMetadata canonical Domain Owner teams, and PostgreSQL `pg_roles` privilege posture.",
         "",
+        # Render OIDC role-to-group mapping table.
         "## OIDC IdP Role Group Mappings",
         "",
         "| EduOSS Role | Mapped IdP Groups |",
         "| :--- | :--- |",
+        # List each role alongside its backtick-formatted IdP group names.
         *[f"| `{rk}` | {', '.join(f'`{g}`' for g in grps) or '_unmapped_'} |" for rk, grps in sorted(default_idp_map.items())],
         "",
         "## OpenMetadata Canonical Domain Owners",
         "",
+        # List canonical OpenMetadata domain owners and PostgreSQL privilege drift metrics.
         *[f"- `{owner}`" for owner in domain_owners],
         "",
         "## PostgreSQL Privilege & Drift Findings",
         "",
+        # Summarize Postgres probe status, unexpected privileged roles, and unmapped IdP roles.
         f"- PostgreSQL probe status: `{pg_info.get('status')}` (`pgaudit`: `{pg_info.get('pgaudit_installed')}`)",
         f"- Non-admin `SUPERUSER` / `BYPASSRLS` roles detected: `{len(non_admin_priv)}`",
         f"- Unmapped IdP roles: `{len(unmapped_roles)}`",
         "",
     ]
+    # Persist Markdown access review report and return paths + structured payload.
     md_path.write_text("\n".join(md_lines), encoding="utf-8")
     return json_path, md_path, report
 
@@ -422,158 +496,215 @@ def generate_it_signoff_packet(
     env_map: dict[str, str] | None = None,
     pg_inspector: Callable[[], dict[str, object]] | None = None,
 ) -> tuple[Path, Path, dict[str, Any]]:
-    """Generate Central IT & CISO Sign-Off Bundle (HECVAT 4.1.6, NIST 800-53/190/AI RMF, CIS, VPAT, FERPA, GLBA & PQC CBOM)."""
+    """Generate Central IT & CISO Sign-Off Bundle (HECVAT 4.1.6, NIST 800-53/190/AI RMF, CIS, VPAT, FERPA, GLBA & PQC CBOM).
+
+    Args:
+        out_dir: Destination directory for timestamped JSON and Markdown sign-off packets.
+        audit_path: Path to the hash-chained EduAI query audit JSONL ledger.
+        bi_duckdb_path: Path to the BI DuckDB snapshot inspected for L1/L2 perimeter compliance.
+        verification_ledger_path: Optional override path for the standards verification ledger.
+        env_map: Optional environment mapping overriding ``os.environ`` for CBOM generation.
+        pg_inspector: Optional callback replacing live PostgreSQL ``pg_roles`` inspection in tests.
+
+    Returns:
+        Tuple ``(json_path, md_path, packet)`` with written packet paths and structured evidence.
+    """
+    # Ensure repository root is importable before loading hardening and verification helpers.
     if str(REPO_ROOT) not in sys.path:
         sys.path.insert(0, str(REPO_ROOT))
     from scripts.check_container_hardening import audit_compose_hardening
     from scripts.verification_ledger import DEFAULT_VERIFICATION_LEDGER, summarize_verification_ledger
 
+    # Resolve environment inputs, ledger location, and UTC report timestamp.
     src = env_map if env_map is not None else dict(os.environ)
     v_ledger = verification_ledger_path or DEFAULT_VERIFICATION_LEDGER
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
 
+    # Gather live Postgres, BI DuckDB, EduAI audit, and verification ledger evidence.
     pg_info: dict[str, Any] = pg_inspector() if pg_inspector is not None else inspect_postgres_roles_and_pgaudit()
     bi_info: dict[str, Any] = inspect_bi_perimeter(bi_duckdb_path=bi_duckdb_path)
     ai_info: dict[str, Any] = inspect_eduai_audit(audit_path=audit_path)
+    # Summarize verification ledger, container hardening violations, and cryptographic BOM.
     vl_info: dict[str, Any] = summarize_verification_ledger(v_ledger)
     hardening_issues = audit_compose_hardening(REPO_ROOT)
     cbom = build_cryptographic_bom(src)
 
+    # Map major higher-ed and federal compliance frameworks to concrete repository proof artifacts.
     crosswalk = [
         {
+            # Operational and appliance RBAC / observability controls under HECVAT OPEM.
             "framework": "HECVAT 4.1.6 (OPEM-01..10)",
             "scope": "On-prem/virtual appliance RBAC, zero vendor remote access, health/metrics",
             "proof": "deploy/docker-compose.prod.yml, scripts/doctor.py, /metrics",
         },
         {
+            # Local-only AI governance, kill-switch, and ML fairness controls.
             "framework": "HECVAT 4.1.6 (AIQU/AIGN/AIPL/AISC/AIML/AILM & DPAI) + NIST AI RMF 1.0",
             "scope": "100% local Ollama inference, zero egress, metadata-only prompts, kill switch, TreeSHAP Pell fairness",
             "proof": "04-bi-and-analytics/ai_assistant/eduai_engine.py, web_app.py (EDUOSS_EDUAI_ENABLED), ml/gateway_dfw_xgboost.py",
         },
         {
+            # Authentication, secret management, and WORM backup controls under NIST SP 800-53.
             "framework": "HECVAT 4.1.6 (AAAI/DATA) + NIST SP 800-53 Rev 5",
             "scope": "OIDC SSO, MFA enforcement, Redis revocation, _FILE/Vault/KMS secrets, encrypted WORM backups & restore drill",
             "proof": "deploy/Caddyfile, scripts/validate_env.py, scripts/runtime_secrets.py, scripts/backup_rollback.py, scripts/restore_drill.sh",
         },
         {
+            # Container, host CIS, Kubernetes PSS-Restricted, and supply-chain scanning controls.
             "framework": "HECVAT 4.1.6 (APPL/VULN) + NIST SP 800-190 + CIS Docker/Linux",
             "scope": "read_only rootfs, cap_drop: ALL, internal: true data network, Ansible CIS, PSS-Restricted Helm, Trivy/CodeQL",
             "proof": "scripts/check_container_hardening.py, deploy/iac/ansible-cis/, deploy/helm/eduoss/, .github/workflows/dbt_ci.yml",
         },
         {
+            # Accessibility and colorblind-safe visualization compliance under VPAT / WCAG 2.1 AA.
             "framework": "HECVAT 4.1.6 (ITAC-01..18) + VPAT 2.5Rev / WCAG 2.1 AA",
             "scope": "Okabe-Ito colorblind-safe charts, direct data labels, accessible WCAG summary tables",
             "proof": "04-bi-and-analytics/superset/superset_config.py, bootstrap_superset.py, Campus-Data-Literacy-Guide.md",
         },
         {
+            # Higher-ed student privacy and financial safeguards under FERPA and GLBA.
             "framework": "FERPA (34 CFR Part 99) & GLBA Safeguards Rule (16 CFR Part 314)",
             "scope": "Dual-axis L1-L4 x T1-T4 classification, PostgreSQL NOBYPASSRLS, n < 10 suppression, hash-chained audit ledgers",
             "proof": "03-data-governance/Data-Governance-Charter-and-FERPA-Policy.md, 01-oltp-olap-and-dba/sql/rls_policies.sql, audit_ledger.py",
         },
     ]
 
+    # Assemble structured sign-off packet combining local-AI proof, crosswalk, CBOM, and live probes.
     packet: dict[str, object] = {
         "generated_at_utc": stamp,
         "local_ai_proof_callout": (
+            # Summarize architectural proof that EduAI runs strictly on-prem without student row egress.
             "Every EduAI model runs 100% locally on the campus host via Ollama on an internal: true Docker network "
             "(zero outbound internet egress) using metadata-only schema/glossary prompts for certified aggregate tables — "
             "never individual-level student records or raw query rows."
         ),
+        # Attach compliance crosswalk table and PQC cryptographic bill of materials.
         "framework_crosswalk": crosswalk,
         "cryptographic_bom": cbom,
+        # Embed live runtime verification snapshots across hardening, Postgres, BI, EduAI, and ledger.
         "live_controls": {
             "container_hardening_violations": len(hardening_issues),
             "postgres_roles_and_pgaudit": pg_info,
             "bi_sensitivity_perimeter": bi_info,
+            # Include EduAI audit chain summary and standards verification ledger metrics.
             "eduai_audit_summary": ai_info,
             "standards_verification_ledger": vl_info,
         },
         "certification_ledger_reference": "docs/CERTIFIED-PLATFORMS.md",
     }
 
+    # Write machine-readable JSON sign-off bundle before generating the Markdown packet.
     out_dir.mkdir(parents=True, exist_ok=True)
     json_path = out_dir / f"it_signoff_packet_{stamp}.json"
     md_path = out_dir / f"it_signoff_packet_{stamp}.md"
     json_path.write_text(json.dumps(packet, indent=2) + "\n", encoding="utf-8")
 
+    # Build Central IT & CISO Markdown sign-off evidence packet across 4 structured sections.
     md_lines = [
         f"# Central IT & CISO Sign-Off Evidence Packet ({stamp})",
         "",
+        # Highlight local-AI zero-egress proof callout for InfoSec reviewers.
         "> **One-Line Local-AI Proof for Campus InfoSec (HECVAT 4.1.6 `AI` & `DPAI`):** "
         f"{packet['local_ai_proof_callout']} "
         "(Proof: `deploy/docker-compose.prod.yml` `eduoss_data_internal: internal: true`, `04-bi-and-analytics/ai_assistant/eduai_engine.py`, `EDUOSS_EDUAI_ENABLED` kill switch.)",
         "",
+        # Section 1: Regulatory and security framework crosswalk table.
         "## 1. Regulatory & Security Framework Crosswalk",
         "",
         "| Framework / Family | Scope | Proof Artifacts |",
         "| :--- | :--- | :--- |",
+        # Expand each framework crosswalk row into Markdown table syntax.
         *[f"| {row['framework']} | {row['scope']} | `{row['proof']}` |" for row in crosswalk],
         "",
         "## 2. Live Control & Verification Ledger Evidence",
         "",
+        # Section 2: Live runtime control and ledger verification summary table.
         "| Control Domain | Status | Observed Evidence |",
         "| :--- | :--- | :--- |",
         f"| CIS/NIST Container Hardening | `{'ok' if not hardening_issues else 'violation'}` | Violations: `{len(hardening_issues)}` |",
         f"| PostgreSQL `pg_roles` & `pgaudit` | `{pg_info['status']}` | Privileged/BYPASSRLS roles: `{len(pg_info.get('privileged_roles', []))}` · `pgaudit`: `{pg_info.get('pgaudit_installed')}` |",
+        # Render BI perimeter, EduAI hash chain, and standards verification ledger rows.
         f"| BI DuckDB `L1`/`L2` Perimeter | `{bi_info['status']}` | Exported tables: `{bi_info['table_count']}` · Violations: `{len(bi_info['violations'])}` |",
         f"| EduAI Audit Hash Chain | `{ai_info['status']}` | Chain valid: `{ai_info['chain_valid']}` · Entries: `{ai_info['total_entries']}` · Blocked: `{ai_info['blocked_total']}` |",
         f"| Standards Verification Ledger | `{vl_info['status']}` | Chain valid: `{vl_info['chain_valid']}` · Tracked: `{vl_info['standards_tracked']}` · `{vl_info['counts_by_status']}` |",
         "",
+        # Section 3: Post-Quantum Cryptography Bill of Materials (CBOM) table.
         "## 3. Post-Quantum Cryptography (PQC) Cryptographic Bill of Materials (CBOM)",
         "",
         "| Layer | Active Configuration | NIST / CNSA 2.0 Readiness |",
         "| :--- | :--- | :--- |",
+        # Render active crypto profile, TLS ingress, and database auth posture rows.
         f"| Active Crypto Profile | `{cbom['crypto_profile']}` | Switchable via `EDUOSS_CRYPTO_PROFILE` (`classical_modern` → `pqc_hybrid` → `pqc_strict`) |",
         f"| TLS Ingress | `{cbom['tls_ingress']['min_protocol']}` · curves `{', '.join(cbom['tls_ingress']['key_exchange_curves'])}` | `X25519MLKEM768` ready: `{cbom['tls_ingress']['pqc_hybrid_ready']}` |",
         f"| Database Auth | `{cbom['database_auth']['postgres_pgbouncer']}` | Internal TLS via `{cbom['database_auth']['internal_tls_overlay']}` |",
+        # Render backup encryption, OIDC JWS signing, and audit hash-chain rows.
         f"| Backup Encryption | `{cbom['backup_encryption']['active_backend']}` | Backends: `{', '.join(cbom['backup_encryption']['supported_backends'])}` + MinIO Object Lock WORM |",
         f"| OIDC JWS Signing | `{', '.join(cbom['oidc_jws_algorithms'])}` | Supports `ML-DSA-65` under `pqc_strict` |",
         f"| Audit Hash Chains | `{cbom['audit_hash_chain']['algorithm']}` | Upgrades cleanly to `sha384` under `pqc_hybrid`/`pqc_strict` |",
         "",
+        # Section 4: Link to the platform and standards certification matrix.
         "## 4. Platform & Standards Certification Status",
         "",
         "See `docs/CERTIFIED-PLATFORMS.md` for live host platform, browser, remote topology, and Tier 1–3 certification status (**Provisional → Certified**).",
         "",
     ]
+    # Persist Markdown sign-off packet and return artifact paths plus structured dictionary.
     md_path.write_text("\n".join(md_lines), encoding="utf-8")
     return json_path, md_path, packet
 
 
 def main() -> int:
+    """CLI entry point for generating compliance, Central IT sign-off, or access review bundles.
+
+    Returns:
+        Subprocess or local execution exit code (``0`` on success).
+    """
+    # Parse report bundle mode, output directory, stale-sandbox window, and local-exec toggle.
     parser = argparse.ArgumentParser(description="Generate FERPA compliance, Central IT sign-off, or quarterly access review artifacts.")
     parser.add_argument("--mode", choices=("compliance", "signoff", "access-review"), default="compliance", help="Report bundle mode")
     parser.add_argument("--out-dir", default=str(DEFAULT_OUT_DIR), help="Output directory for JSON/MD audit artifacts")
+    # Register stale sandbox age threshold and host-only execution override.
     parser.add_argument("--stale-days", type=int, default=90, help="Age threshold in days for stale Superset Sandboxes")
     parser.add_argument("--local", action="store_true", help="Force local host execution without delegating into Compose network")
     args = parser.parse_args()
 
+    # Delegate into the active Compose internal network when run on the host so Postgres/Superset probes resolve.
     if not args.local and not Path("/.dockerenv").exists():
         sys.path.insert(0, str(REPO_ROOT))
         from scripts.runtime_env import detect_active_compose_project, run_in_app_network
 
+        # Detect running Compose project and forward CLI flags inside the app container.
         proj = detect_active_compose_project()
         if proj:
+            # Execute report generation inside the internal Docker network with a 60s ceiling.
             in_net = run_in_app_network(
                 proj,
                 ["python", "scripts/compliance_audit_report.py", "--mode", args.mode, "--stale-days", str(args.stale_days)],
                 timeout=60,
             )
+            # Relay container stdout/stderr verbatim and propagate its exit status.
             if in_net.stdout:
                 print(in_net.stdout, end="")
             if in_net.stderr:
                 print(in_net.stderr, file=sys.stderr, end="")
+            # Preserve exact container exit code for CI and Makefile callers.
             return in_net.returncode
 
+    # Dispatch locally to the requested audit/sign-off generator and print JSON summary.
     out_dir = Path(args.out_dir)
+    # Route CLI mode to Central IT sign-off, access review, or default compliance audit.
     if args.mode == "signoff":
         json_path, md_path, report = generate_it_signoff_packet(out_dir=out_dir)
         print(f"Generated Central IT & CISO sign-off packet: {md_path} & {json_path}")
     elif args.mode == "access-review":
+        # Generate quarterly IdP group vs. domain owner and pg_roles access review bundle.
         json_path, md_path, report = generate_access_review_report(out_dir=out_dir)
         print(f"Generated quarterly access review report: {md_path} & {json_path}")
     else:
+        # Default to quarterly FERPA and security compliance audit report generation.
         json_path, md_path, report = generate_compliance_report(out_dir=out_dir, stale_days=args.stale_days)
         print(f"Generated compliance audit: {md_path} & {json_path}")
+    # Print formatted JSON report to stdout for CI log capture and return success.
     print(json.dumps(report, indent=2))
     return 0
 

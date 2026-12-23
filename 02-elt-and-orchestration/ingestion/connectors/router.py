@@ -56,51 +56,75 @@ def reconcile_pending_dlt_packages(
     ``data/audit/elt_recovery_audit.jsonl`` before dropping stale partial packages.
     Incremental ``merge`` / ``append`` pipelines fail loudly (unless explicitly overridden
     via ``EDUOSS_DLT_DROP_PENDING_INCREMENTAL=true``) so no watermarked delta is silently lost.
+
+    Args:
+        pipeline: Active ``dlt.Pipeline`` instance to inspect for pending load packages.
+        write_disposition: Pipeline write disposition (``"replace"``, ``"merge"``, or ``"append"``).
+        audit_path: JSONL file path where ELT recovery audit entries are appended.
+
+    Returns:
+        Audit record dictionary if orphaned packages were dropped, or ``None`` if none existed.
+
+    Raises:
+        RuntimeError: When pending incremental packages exist and override is disabled.
     """
+    # Inspect dlt staging directories for any extracted or normalized pending packages.
     has_pending = bool(getattr(pipeline, "has_pending_data", False))
     extracted = list(pipeline.list_extracted_load_packages()) if hasattr(pipeline, "list_extracted_load_packages") else []
     normalized = list(pipeline.list_normalized_load_packages()) if hasattr(pipeline, "list_normalized_load_packages") else []
+    # Return early when no pending staging artifacts exist from a prior crash.
     if not has_pending and not extracted and not normalized:
         return None
 
+    # Resolve pipeline identity and check whether operator override permits dropping incremental deltas.
     pipeline_name = str(getattr(pipeline, "pipeline_name", "unknown"))
     dataset_name = str(getattr(pipeline, "dataset_name", "unknown"))
     allow_inc_drop = os.getenv("EDUOSS_DLT_DROP_PENDING_INCREMENTAL", "false").strip().lower() in {"1", "true", "yes"}
     should_drop = write_disposition == "replace" or allow_inc_drop
+    # Classify the reconciliation decision for immutable audit logging.
     action = (
         "dropped_orphaned_replace_packages"
         if write_disposition == "replace"
         else ("dropped_orphaned_incremental_override" if allow_inc_drop else "blocked_pending_incremental_packages")
     )
+    # Build an immutable JSONL audit record capturing load IDs and disposition policy.
     record: dict[str, object] = {
         "timestamp_utc": datetime.now(UTC).isoformat(),
         "pipeline_name": pipeline_name,
         "dataset_name": dataset_name,
+        # Capture write disposition, orphaned package IDs, and remediation action.
         "write_disposition": write_disposition,
         "extracted_load_ids": [str(x) for x in extracted],
         "normalized_load_ids": [str(x) for x in normalized],
         "action": action,
     }
     try:
+        # Persist recovery audit record before mutating dlt pending state.
         audit_path.parent.mkdir(parents=True, exist_ok=True)
         with audit_path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(record, sort_keys=True) + "\n")
     except OSError as exc:
+        # Warn without aborting recovery when the local audit log is read-only.
         _RECOVERY_LOGGER.warning("Unable to write ELT recovery audit record to %s: %s", audit_path, exc)
 
+    # Emit structured warning telemetry so operators and Dagster runs see the recovery event.
     log_event(
         _RECOVERY_LOGGER,
         logging.WARNING,
         "Orphaned pending dlt load package(s) detected",
+        # Include pipeline metadata and package counts in structured log fields.
         pipeline=pipeline_name,
         write_disposition=write_disposition,
         extracted_count=len(extracted),
         normalized_count=len(normalized),
+        # Attach policy outcome (`dropped_*` vs `blocked_*`) for alerting rules.
         action=action,
     )
+    # Drop orphaned packages when permitted; otherwise halt to protect watermarked deltas.
     if should_drop:
         pipeline.drop_pending_packages()
         return record
+    # Fail loudly on incremental pipelines unless operator override was explicitly enabled.
     raise RuntimeError(
         f"Pending incremental dlt load package(s) detected on {pipeline_name} "
         f"(extracted={extracted}, normalized={normalized}). Inspect and replay before overwriting, "
@@ -328,6 +352,7 @@ class ConnectorConfig(BaseModel):
                 "SOURCE_MODE=synthetic must use SOURCE_ERP='synthetic' "
                 f"(got {self.source_erp!r}). Set SOURCE_MODE=campus to use a campus ERP."
             )
+        # Return validated config after both cross-field invariants pass.
         return self
 
     @property
@@ -390,6 +415,7 @@ def load_connector_config(env: Mapping[str, str] | None = None) -> ConnectorConf
         # Parse tier integer and validate it belongs to `{1, 2, 3}`.
         tier_val = int(tier_raw)
     except ValueError as exc:
+        # Re-raise with actionable bounds when `INGESTION_TIER` is non-numeric.
         raise ValueError(
             f"Invalid INGESTION_TIER={tier_raw!r}; expected integer 1, 2, or 3."
         ) from exc
@@ -405,6 +431,7 @@ def load_connector_config(env: Mapping[str, str] | None = None) -> ConnectorConf
     return ConnectorConfig(
         source_mode=cast("SourceMode", mode_raw),
         source_erp=cast("SourceErp", erp_raw),
+        # Bind validated destination target, onboarding tier, and resolved DuckDB path.
         ingestion_target=cast("IngestionTarget", target_raw),
         ingestion_tier=cast("IngestionTier", tier_val),
         duckdb_path=duckdb_path,
@@ -578,6 +605,7 @@ def _get_duckdb_dlt_load_watermark(duckdb_path: Path, ods_schema: str, table_nam
         ).fetchone()
         return str(row[0]) if row and row[0] is not None else None
     except duckdb.Error:
+        # Missing table or column on initial load signals a full replace mirror.
         return None
     finally:
         con.close()
@@ -664,8 +692,9 @@ def _get_pg_table_columns(conn: psycopg2.extensions.connection, ods_schema: str,
     Returns:
         Set of lowercase column names (empty if cursor mocks omit ``fetchall``).
     """
+    # Query `information_schema.columns` so dynamic column alignment matches ODS schema.
     with conn.cursor() as cur:
-        cur.execute(
+        cur.execute(  # Parameterize schema/table filter against Postgres catalog view.
             """
             SELECT column_name
             FROM information_schema.columns
@@ -673,6 +702,7 @@ def _get_pg_table_columns(conn: psycopg2.extensions.connection, ods_schema: str,
             """,
             (ods_schema, table_name),
         )
+        # Normalize column identifiers to lowercase for case-insensitive matching.
         return {str(row[0]).lower() for row in cur.fetchall()}
 
 
@@ -902,10 +932,12 @@ def route_bronze_ingestion(
     # Campus mode: look up registered extractor (`banner`, `peoplesoft`, `jenzabar`, `ethos`, `csv`).
     connector_fn = get_campus_connector(cfg.source_erp)
     t_conn = time.monotonic()
+    # Record structured connector start telemetry before invoking ERP extraction.
     log_event(
         CONN_LOGGER,
         logging.INFO,
         "Campus Bronze connector started",
+        # Tag log entry with ERP key, destination target, and onboarding tier.
         erp=cfg.source_erp,
         target=cfg.ingestion_target,
         tier=cfg.ingestion_tier,
@@ -920,13 +952,16 @@ def route_bronze_ingestion(
     raw_details = dict(connector_fn(cfg))
     raw_tables = raw_details.get("tables")
     tables_loaded = tuple(str(t) for t in raw_tables) if isinstance(raw_tables, (list, tuple)) else ()
+    # Emit structured completion metrics including table count, status, and duration.
     log_event(
         CONN_LOGGER,
         logging.INFO,
         "Campus Bronze connector finished",
+        # Include routing dimensions so operational alerts group by ERP and tier.
         erp=cfg.source_erp,
         target=cfg.ingestion_target,
         tier=cfg.ingestion_tier,
+        # Attach loaded table count, final status, and monotonic elapsed milliseconds.
         table_count=len(tables_loaded),
         status=str(raw_details.get("status", "ok")),
         elapsed_ms=round((time.monotonic() - t_conn) * 1000.0, 1),

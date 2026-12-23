@@ -533,6 +533,7 @@ def load_domains_and_data_products(
                 "name": name,
                 "displayName": disp,
                 "domain": domain_fqns[dom],
+                # Attach institutional description and steward owner reference.
                 "description": desc,
                 "owners": [owners[owner_key]],
             },
@@ -946,6 +947,7 @@ def load_postgres_and_dbt(
             ]
             # Resolve AACRAO/FERPA retention duration and human-readable RLS policy summary.
             ret_iso, ret_label = resolve_retention_period(tname)
+            # Annotate PostgreSQL RLS enforcement on confidential/restricted OLTP tables.
             rls_desc = (
                 "PostgreSQL Row-Level Security (role_dean_engineering / role_finaid_analyst)"
                 if pg_meta[3] in {"L3_Confidential", "L4_Restricted"}
@@ -1253,6 +1255,7 @@ def load_postgres_and_dbt(
 
         # Enrich every dbt column with descriptions, classification tags, glossary links, and NOT_NULL.
         model_not_null = not_null_by_model.get(uid, set())
+        # Map each raw column descriptor through catalog descriptions and tag filters.
         cols = [
             enrich_column(
                 c,
@@ -1265,6 +1268,7 @@ def load_postgres_and_dbt(
                 table_sensitivity=sensitivity_level,
                 glossary_tag_map=glossary_tag_map,
             )
+            # Preserve column order across all enriched dbt columns.
             for c in cols
         ]
 
@@ -1299,6 +1303,7 @@ def load_postgres_and_dbt(
             "name": node["name"],
             "tableType": "View" if node.get("config", {}).get("materialized") == "view" else "Regular",
             "databaseSchema": f"eduoss_university_analytics.university_lakehouse.{schema_name}",
+            # Attach enriched columns, governance tags, steward owner, and domain FQN.
             "columns": cols,
             "tags": tags,
             "owners": [owners[owner_key]],
@@ -1631,6 +1636,7 @@ def load_superset_dashboards(
                 "provider": "db",
                 "refresh": True,
             },
+            # Use a short timeout so standalone governance sync degrades cleanly if Superset is down.
             timeout=5,
         )
         if s_login.ok:
@@ -1688,10 +1694,12 @@ def load_superset_dashboards(
             "service": "eduoss_superset",
             "charts": chart_fqns,
             "owners": [owners["IR_Director"]],
+            # Assign Institutional_Reporting domain and Superset public dashboard URL.
             "domain": "Institutional_Reporting",
             "sourceUrl": SUPERSET_DASHBOARD_PUBLIC_URL,
         },
     )
+    # Extract dashboard UUID for downstream `table -> dashboard` lineage edges.
     dash_id = str(dash["id"])
 
     dash_edges = 0
@@ -1820,6 +1828,7 @@ def load_dagster_pipelines(
             ],
         ),
         (
+            # Quarterly CISO compliance job verifying FERPA RLS and EduAI hash-chain audit integrity.
             "eduoss_quarterly_compliance_job",
             "Quarterly FERPA, RLS & EduAI Audit Report Job",
             "0 6 1 1,4,7,10 *",
@@ -2195,9 +2204,11 @@ def sync_profiles_sample_data_and_usage(
         table_registry: List of registered table descriptors emitted by
             ``load_postgres_and_dbt``.
     """
+    # Delegate profile, sample-data, and query-usage sync to the shared profiler module.
     _impl_sync_profiles_sample_data_and_usage(
         headers,
         table_registry,
+        # Pass both full lakehouse and BI-scoped DuckDB snapshots plus shared PUT helper.
         duckdb_path=DUCKDB_PATH,
         bi_duckdb_path=BI_DUCKDB_PATH,
         put_fn=om_put,

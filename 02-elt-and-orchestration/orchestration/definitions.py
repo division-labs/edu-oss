@@ -428,6 +428,7 @@ def quarterly_compliance_audit_report(context: AssetExecutionContext) -> str:
                 client.fput_object(bucket, f"compliance/audits/{fpath.name}", str(fpath))
     except (S3Error, OSError, ConnectionError, TimeoutError, ValueError, RuntimeError) as exc:
         context.log.warning(f"MinIO archival of compliance audit skipped ({exc}).")
+    # Return concise asset status token summarizing audited EduAI ledger volume.
     return f"audit_generated:{report['eduai_audit_summary']['total_entries']}"
 
 

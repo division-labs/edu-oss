@@ -104,7 +104,9 @@ def build_demo_env(
     sec_profile = (
         merged.get("EDUOSS_SECURITY_PROFILE") or ("standup" if eduoss_env == "production" else "demo")
     ).strip() or "demo"
+    # Gate deterministic local placeholder secrets strictly to non-production/non-standup runs.
     is_dev_or_demo = eduoss_env != "production" and sec_profile != "standup"
+    # Resolve OIDC client secret with a demo-only placeholder when outside production/standup.
     oidc_secret = (
         merged.get("OIDC_CLIENT_SECRET")
         or ("change_me_oidc_client_secret" if is_dev_or_demo else "")
@@ -197,21 +199,26 @@ def build_demo_env(
             or ("change_me_tabularis_provisioning_token_32chars" if is_dev_or_demo else "")
         ).strip(),
     }
+    # Populate local development/demo fallback passwords only when outside production/standup modes.
     if is_dev_or_demo:
         defaults.update(
             {
+                # Core Postgres OLTP, MinIO root, and Superset metadata/app credentials.
                 "SIS_POSTGRES_PASSWORD": (merged.get("SIS_POSTGRES_PASSWORD") or "change_me_local_oltp").strip(),
                 "MINIO_ROOT_PASSWORD": (merged.get("MINIO_ROOT_PASSWORD") or "change_me_local_minio").strip(),
                 "SUPERSET_DB_PASSWORD": (merged.get("SUPERSET_DB_PASSWORD") or "change_me_superset_db").strip(),
                 "SUPERSET_SECRET_KEY": (merged.get("SUPERSET_SECRET_KEY") or "change_me_superset_secret_key").strip(),
+                # Superset admin, Frappe Helpdesk DB/admin, and OpenMetadata DB credentials.
                 "SUPERSET_PASSWORD": (merged.get("SUPERSET_PASSWORD") or "admin").strip(),
                 "FRAPPE_DB_ROOT_PASSWORD": (merged.get("FRAPPE_DB_ROOT_PASSWORD") or "admin").strip(),
                 "FRAPPE_PASSWORD": (merged.get("FRAPPE_PASSWORD") or "admin").strip(),
                 "OM_DB_PASSWORD": (merged.get("OM_DB_PASSWORD") or "openmetadata_local_pw").strip(),
+                # MLflow DB, Tabularis session, backup GPG, and Keycloak admin fallback credentials.
                 "MLFLOW_DB_PASSWORD": (merged.get("MLFLOW_DB_PASSWORD") or "change_me_mlflow_db").strip(),
                 "TABULARIS_SECRET_KEY": (merged.get("TABULARIS_SECRET_KEY") or "change_me_tabularis_secret_key_16").strip(),
                 "BACKUP_GPG_PASSPHRASE": (merged.get("BACKUP_GPG_PASSPHRASE") or "change_me_backup_gpg_passphrase").strip(),
                 "KEYCLOAK_ADMIN_PASSWORD": (merged.get("KEYCLOAK_ADMIN_PASSWORD") or "change_me_keycloak_admin").strip(),
+                # Valid 32-byte base64 AES cookie secret for local oauth2-proxy sessions.
                 "OAUTH2_PROXY_COOKIE_SECRET": (
                     merged.get("OAUTH2_PROXY_COOKIE_SECRET") or "Y2hhbmdlX21lXzMyX2J5dGVfY29va2llX3NlY3JldCE="
                 ).strip(),
@@ -263,9 +270,11 @@ def _compose_cmd(
     Returns:
         Command argv list beginning with ``["docker", "compose", ...]``.
     """
+    # Delegate to the shared Compose command builder targeting `deploy/docker-compose.prod.yml`.
     return compose_cmd(
         repo_root,
         PROD_COMPOSE_FILE,
+        # Forward active profiles, Compose project namespace, and optional TLS overlays.
         profiles=profiles,
         project=project,
         extra_compose_files=extra_compose_files,
@@ -562,21 +571,25 @@ def _seed_demo_if_needed(
                     env_vars=pg_env,
                     ui=ui,
                 )
+                # Seed synthetic non-privileged RLS test roles exclusively outside production/standup.
                 dev_users_sql = repo_root / "01-oltp-olap-and-dba/sql/rls_dev_test_users.sql"
+                # Guard test-user SQL execution against both production env and standup profile.
                 if (
                     dev_users_sql.is_file()
                     and env.get("EDUOSS_ENV", "demo").strip().lower() != "production"
+                    # Also block synthetic test roles whenever the hardened standup profile is active.
                     and env.get("EDUOSS_SECURITY_PROFILE", "demo").strip().lower() != "standup"
                 ):
-                    # Apply PgBouncer NOBYPASSRLS analyst/dean roles.
+                    # Apply PgBouncer NOBYPASSRLS analyst/dean roles for local RLS verification.
                     _docker_exec(
                         pg_ctr,
                         ["psql", "-v", "ON_ERROR_STOP=1", "-U", pg_user, "-d", pg_db],
+                        # Stream `rls_dev_test_users.sql` into Postgres with PGPASSWORD in env.
                         stdin_path=dev_users_sql,
                         env_vars=pg_env,
                         ui=ui,
                     )
-                # Run `dbt deps` only when `dbt_packages/dbt_utils` is missing, then `dbt build`.
+                # Apply least-privilege analyst RBAC roles onto the SIS OLTP database.
                 _docker_exec(
                     pg_ctr,
                     ["psql", "-v", "ON_ERROR_STOP=1", "-U", pg_user, "-d", pg_db],
@@ -585,16 +598,17 @@ def _seed_demo_if_needed(
                     env_vars=pg_env,
                     ui=ui,
                 )
-            # Compile/build Silver, Gold, and Semantic dbt models in DuckDB.
+            # Clear stale dlt staging files and execute Bronze SIS + external source pipelines.
             if ui is not None:
                 ui.update("Running dlt Bronze ingestion")
+            # Remove prior staging directories so interrupted normalize batches never block retries.
             _clean_dlt_staging_dirs(repo_root)
             _docker_exec(app_ctr, ["python", "02-elt-and-orchestration/ingestion/dlt_sis_bronze.py"], env_vars=elt_env, ui=ui)
             _docker_exec(app_ctr, ["python", "02-elt-and-orchestration/ingestion/dlt_external_sources.py"], env_vars=elt_env, ui=ui)
             # Materialize isolated L1/L2 BI DuckDB snapshot for Superset and EduAI.
             if ui is not None:
                 ui.update("Running dbt build across Silver/Gold/Semantic layers")
-            # Invoke `build_bi_duckdb_snapshot()` inside container to filter L1/L2 models only.
+            # Invoke `dbt deps` only when packages are absent, then build Silver/Gold/Semantic models.
             _docker_exec(
                 app_ctr,
                 ["bash", "-lc", "cd /app/02-elt-and-orchestration/university_analytics && (test -d dbt_packages/dbt_utils || dbt deps) && dbt build"],
@@ -602,8 +616,10 @@ def _seed_demo_if_needed(
                 env_vars=elt_env,
                 ui=ui,
             )
+            # Update progress banner before materializing the L1/L2 BI snapshot and Gold Parquet export.
             if ui is not None:
                 ui.update("Building L1/L2 BI DuckDB snapshot & exporting Gold Parquet to MinIO")
+            # Build read-only L1/L2 BI DuckDB snapshot inside the Dagster runtime container.
             _docker_exec(
                 app_ctr,
                 [
@@ -616,28 +632,35 @@ def _seed_demo_if_needed(
                 env_vars=elt_env,
                 ui=ui,
             )
+            # Export curated Gold marts as Parquet datasets to MinIO using scoped Gold writer keys.
             _docker_exec(
                 app_ctr,
                 [
                     "python",
                     "-c",
+                    # Execute Dagster Gold-to-MinIO Parquet export asset inline via asset context.
                     "import sys; sys.path.insert(0, '/app/02-elt-and-orchestration'); "
                     "from dagster import build_asset_context; "
                     "from orchestration.definitions import gold_marts_to_minio_parquet; "
                     "gold_marts_to_minio_parquet(build_asset_context())",
                 ],
+                # Pass internal MinIO endpoint and scoped Gold writer credentials non-fatally.
                 env_vars={
                     **elt_env,
                     "MINIO_ENDPOINT": "http://minio:9000",
+                    # Supply scoped Gold writer IAM keypair rather than MinIO root credentials.
                     "MINIO_GOLD_WRITER_ACCESS_KEY": env.get("MINIO_GOLD_WRITER_ACCESS_KEY", ""),
                     "MINIO_GOLD_WRITER_SECRET_KEY": env.get("MINIO_GOLD_WRITER_SECRET_KEY", ""),
                 },
+                # Keep Parquet export non-fatal so transient MinIO startup delays do not abort seeding.
                 check=False,
                 ui=ui,
             )
         elif not bi_db.exists():
+            # Rebuild missing L1/L2 BI DuckDB snapshot without re-seeding Postgres SIS tables.
             if ui is None:
                 print("==> [3/5] Building L1/L2 BI DuckDB snapshot...")
+            # Invoke snapshot generator inside Dagster container with bounded DuckDB memory.
             _docker_exec(
                 app_ctr,
                 [
@@ -650,6 +673,7 @@ def _seed_demo_if_needed(
                 ui=ui,
             )
         elif ui is None:
+            # Confirm existing warehouse and BI snapshot were reused with no re-seed needed.
             print("==> [3/5] Existing synthetic SIS and BI DuckDB detected; skipping re-seed.")
 
     # Wrap seeding/snapshot execution in dynamic step label under `StepProgress`.
@@ -671,6 +695,7 @@ def _seed_demo_if_needed(
             _run_seed_or_snapshot()
     else:
         _run_seed_or_snapshot()
+    # Signal callers whether a full initial lakehouse seed occurred on this boot.
     return fresh_seed
 
 
@@ -913,27 +938,34 @@ def _bootstrap_consoles(
         ui=ui,
     )
 
+    # Inspect optional MLflow container health before attempting initial model registry seeding.
     mlflow_ctr = _container_name("mlflow")
     mlflow_status = subprocess.run(
         ["docker", "inspect", "--format", "{{.State.Health.Status}}", mlflow_ctr],
+        # Capture status non-fatally because the ML profile is optional on low-RAM hosts.
         capture_output=True,
         text=True,
         check=False,
     )
+    # Seed initial gateway DFW XGBoost run in MLflow only on fresh seeds when MLflow is healthy.
     if fresh_seed and mlflow_status.returncode == 0 and mlflow_status.stdout.strip() == "healthy":
         if ui is not None:
             ui.update("Seeding initial MLflow Model Registry run (gateway_dfw_risk_xgboost)")
+        # Execute MLflow model registration inside Dagster without mutating the BI DuckDB snapshot.
         _docker_exec(
             _container_name("dagster-webserver"),
             ["python", "/app/04-bi-and-analytics/ml/gateway_dfw_xgboost.py", "--no-write-to-duckdb"],
             env_vars={
+                # Point MLflow tracking and S3 artifact storage at internal service endpoints.
                 "DUCKDB_PATH": "/app/data/bi/university_lakehouse_bi.duckdb",
                 "MLFLOW_TRACKING_URI": "http://mlflow:5000/mlflow",
                 "MLFLOW_S3_ENDPOINT_URL": "http://minio:9000",
+                # Authenticate artifact uploads with scoped ML pipeline MinIO IAM keys.
                 "MINIO_ENDPOINT": "http://minio:9000",
                 "MINIO_ML_PIPELINE_ACCESS_KEY": env.get("MINIO_ML_PIPELINE_ACCESS_KEY", ""),
                 "MINIO_ML_PIPELINE_SECRET_KEY": env.get("MINIO_ML_PIPELINE_SECRET_KEY", ""),
             },
+            # Run MLflow seeding best-effort so optional ML issues never block portal startup.
             check=False,
             ui=ui,
         )
@@ -1406,6 +1438,7 @@ def ensure_demo_local_ca(
         "\tca local {\n"
         "\t\troot {\n"
         "\t\t\tformat pem_file\n"
+        # Reference mounted persistent Root CA certificate and private key inside Caddy.
         "\t\t\tcert /etc/caddy/demo-ca/root.crt\n"
         "\t\t\tkey /etc/caddy/demo-ca/root.key\n"
         "\t\t}\n"
@@ -1413,6 +1446,7 @@ def ensure_demo_local_ca(
         "}\n",
         encoding="utf-8",
     )
+    # Mark Caddy PKI snippet world-readable on POSIX so non-root Caddy workers can load it.
     if os.name != "nt":
         os.chmod(caddy_snip, 0o644)
     return {"dir": target, "cert": cert_path, "key": key_path, "caddy": caddy_snip}
@@ -1758,6 +1792,7 @@ def demo_up(
     )
     # Scale dbt threads to 4 on >=10 GiB Docker VMs or 2 on smaller laptops.
     env.setdefault("EDUOSS_DBT_THREADS", "4" if (mem_gib is None or mem_gib >= 10.0) else "2")
+    # Pre-create host bind-mount directories so Docker creates them owned by the current user.
     (repo_root / "data" / "bi").mkdir(parents=True, exist_ok=True)
     (repo_root / "data" / "audit").mkdir(parents=True, exist_ok=True)
     (repo_root / "data" / "exports" / "ml").mkdir(parents=True, exist_ok=True)
@@ -1913,6 +1948,7 @@ def _clean_dlt_staging_dirs(repo_root: Path) -> None:
     data_dir = repo_root / "data"
     for rel in (".dlt-staging", ".tmp"):
         target = data_dir / rel
+        # Ignore transient permission errors if Docker already removed part of the scratch tree.
         if target.exists():
             shutil.rmtree(target, ignore_errors=True)
 
@@ -1940,28 +1976,43 @@ def _clean_demo_data_artifacts(repo_root: Path) -> None:
 
 
 def demo_down(repo_root: Path = REPO_ROOT, remove_volumes: bool = False, rotate_ca: bool = False) -> None:
-    """Stop/remove the unified turnkey Portal stack (`eduoss_demo`)."""
+    """Stop/remove the unified turnkey Portal stack (``eduoss_demo``).
+
+    Args:
+        repo_root: Repository root directory containing ``deploy/docker-compose.prod.yml``.
+        remove_volumes: When ``True``, pass ``-v`` to wipe named volumes and host demo artifacts.
+        rotate_ca: When ``True`` with ``remove_volumes``, remove local demo Root CA files and
+            purge stale macOS login-keychain trust entries.
+    """
+    # Build Compose down command spanning all production profiles so optional containers stop cleanly.
     cmd = [*_compose_cmd(repo_root, profiles=ALL_PROD_PROFILES), "down"]
     if remove_volumes:
         cmd.append("-v")
+    # Pick progress banner and step labels matching stop vs. destructive volume reset.
     title = "edu-oss Turnkey Portal Reset" if remove_volumes else "edu-oss Turnkey Portal Stop"
     label = "Stopping containers & wiping demo volumes" if remove_volumes else "Stopping turnkey Portal containers"
     done = "Demo containers & volumes wiped" if remove_volumes else "Turnkey Portal containers stopped"
+    # Execute teardown under a single-step progress banner logging Compose output to disk.
     with (
         StepProgress(
             title,
             total_steps=1,
+            # Stream teardown logs to the shared setup log file for post-mortem inspection.
             log_path=repo_root / "logs" / "eduoss-setup.log",
         ) as ui,
+        # Wrap container removal and optional artifact cleanup inside one UI step.
         ui.step(label, done_label=done),
     ):
+        # Remove dynamically spawned user-workspace containers before tearing down Compose networks.
         cleanup_managed_user_workspaces(remove=True)
         ui.run(cmd, cwd=repo_root, check=False)
         if remove_volumes:
             _clean_demo_data_artifacts(repo_root)
+        # Rotate persistent demo local CA only when both full reset and rotate_ca are requested.
         if remove_volumes and rotate_ca:
             _cleanup_stale_macos_demo_ca_certs(keep_cert=None)
             tls_dir = Path(os.getenv("EDUOSS_DEMO_TLS_DIR") or DEFAULT_DEMO_TLS_DIR).expanduser()
+            # Unlink Root CA cert, private key, and Caddy PKI snippet so next boot mints fresh keys.
             for fname in ("root.crt", "root.key", "demo-pki.caddy"):
                 fpath = tls_dir / fname
                 if fpath.is_file():

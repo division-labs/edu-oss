@@ -201,6 +201,7 @@ def build_canvas_rest_config(
                     "graded_at": {"data_type": "text"},
                     "grader_id": {"data_type": "bigint"},
                 },
+                # Bind incremental Canvas submissions endpoint definition for dlt rest_api.
                 "endpoint": cast("Endpoint", sub_endpoint),
             },
         ],
@@ -354,6 +355,7 @@ def build_slate_rest_config(
         if endpoint_params:
             endpoint_cfg["params"] = endpoint_params
 
+    # Assemble dlt `rest_api` source spec for incremental Slate CRM prospect ingestion.
     return {
         "client": cast("ClientConfig", client_cfg),
         "resources": [

@@ -218,12 +218,15 @@ def cmd_smoke_test() -> int:
     for url in endpoints:
         # Catch socket/connection errors as HTTP 000 so smoke test reports clean failures.
         try:
+            # Verify HTTPS endpoints against the local CA bundle without following login redirects.
             resp = requests.get(
                 url,
                 verify=verify_tls if url.startswith("https://") else True,
+                # Disable redirects so OIDC login redirects surface as HTTP 302 within a bounded timeout.
                 allow_redirects=False,
                 timeout=5,
             )
+            # Capture the raw HTTP status code from the non-redirected probe response.
             code = resp.status_code
         except requests.RequestException:
             code = 0

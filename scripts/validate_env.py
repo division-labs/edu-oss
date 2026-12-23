@@ -152,84 +152,114 @@ class EduossRuntimeConfig(BaseModel):
 
     @model_validator(mode="after")
     def validate_production_constraints(self) -> EduossRuntimeConfig:
+        """Enforce cross-field campus isolation, AI memory, secret strength, and OIDC invariants.
+
+        Returns:
+            The validated ``EduossRuntimeConfig`` instance.
+
+        Raises:
+            ValueError: If source/ERP pairing, data markers, memory ceilings, secrets, or OIDC
+                settings violate production or standup security constraints.
+        """
+        # Enforce strict pairing between SOURCE_MODE and SOURCE_ERP so campus/synthetic never mix.
         if self.source_mode == "campus" and self.source_erp == "synthetic":
             raise ValueError(
                 "SOURCE_MODE=campus requires SOURCE_ERP in {banner, ethos, peoplesoft, jenzabar, csv}."
             )
+        # Reject non-synthetic ERP adapters when operating in synthetic data mode.
         if self.source_mode == "synthetic" and self.source_erp != "synthetic":
             raise ValueError(
                 f"SOURCE_MODE=synthetic does not permit SOURCE_ERP={self.source_erp!r}."
             )
+        # Refuse synthetic operations whenever the campus data-protection sentinel marker exists.
         if self.campus_marker_exists and self.source_mode == "synthetic":
             raise ValueError(
                 "Campus data marker (.campus_initialized) detected; SOURCE_MODE=synthetic is blocked to protect campus records."
             )
+        # Block campus loads in production/sandbox while leftover synthetic demo data remains on disk.
         if self.eduoss_env in {"production", "sandbox"} and self.source_mode == "campus" and self.synthetic_marker_exists:
             raise ValueError(
                 f"Synthetic data marker (.synthetic_initialized) detected under EDUOSS_ENV={self.eduoss_env} + "
                 "SOURCE_MODE=campus. Run 'make purge-synthetic' before loading campus data."
             )
+        # Ensure pinned-warm multi-model AI residency is backed by sufficient VM RAM to avoid OOM.
         if self.ai_residency_policy == "pinned_warm" and self.vm_memory_gb < self.ai_min_ram_for_pinned_gb:
             raise ValueError(
                 f"EDUOSS_AI_RESIDENCY_POLICY='pinned_warm' requires EDUOSS_VM_MEMORY_GB >= {self.ai_min_ram_for_pinned_gb} "
                 f"(got {self.vm_memory_gb} GB)."
             )
+        # Skip strict standup/production secret and IdP gates in local dev/demo profiles.
         if self.eduoss_env != "production" and self.security_profile != "standup":
             return self
         if self.eduoss_env == "production" and self.security_profile != "standup":
             raise ValueError("EDUOSS_ENV=production requires EDUOSS_SECURITY_PROFILE=standup.")
 
+        # Block embedded Dex demo OIDC issuers in production/standup deployments.
         issuer_lower = self.oidc_issuer_url.strip().rstrip("/").lower()
+        # Reject demo-auth flags as well as embedded Dex issuer paths or container hostnames.
         if self.demo_auth_enabled or issuer_lower.endswith("/dex") or "://dex:" in issuer_lower:
             raise ValueError(
                 "EDUOSS_ENV=production / standup forbids --profile demo-auth or embedded Dex local OIDC issuers; "
                 "configure your campus OIDC_ISSUER_URL (Entra ID, Okta, Shibboleth) instead."
             )
+        # Block local Mailpit catch-all relay in production/standup deployments.
         if self.mail_demo_enabled or self.email_mode == "mailpit_demo":
             raise ValueError(
                 "EDUOSS_ENV=production / standup forbids --profile mail-demo or EDUOSS_EMAIL_MODE=mailpit_demo; "
                 "configure EDUOSS_EMAIL_MODE=campus_relay or disabled."
             )
 
+        # Collect all mandatory service secrets to reject placeholders, defaults, and short passwords.
         secret_fields = {
             "SIS_POSTGRES_PASSWORD": self.sis_postgres_password,
             "MINIO_ROOT_PASSWORD": self.minio_root_password,
             "SUPERSET_SECRET_KEY": self.superset_secret_key,
+            # Include Superset admin/DB, Frappe, and OpenMetadata database credentials.
             "SUPERSET_PASSWORD": self.superset_password,
             "SUPERSET_DB_PASSWORD": self.superset_db_password,
             "FRAPPE_PASSWORD": self.frappe_password,
             "OM_DB_PASSWORD": self.om_db_password,
+            # Include Tabularis proxy/session keys and encrypted backup passphrase.
             "TABULARIS_WEB_PROXY_SECRET": self.tabularis_web_proxy_secret,
             "TABULARIS_SECRET_KEY": self.tabularis_secret_key,
             "BACKUP_GPG_PASSPHRASE": self.backup_gpg_passphrase,
+            # Include OIDC client secret and oauth2-proxy AES session cookie secret.
             "OIDC_CLIENT_SECRET": self.oidc_client_secret,
             "OAUTH2_PROXY_COOKIE_SECRET": self.oauth2_proxy_cookie_secret,
         }
+        # Validate MLflow database password whenever the ML profile or secret is enabled.
         if self.ml_profile_enabled or self.mlflow_db_password:
             secret_fields["MLFLOW_DB_PASSWORD"] = self.mlflow_db_password
+        # Reject any placeholder, known default, or insufficiently long production secret.
         weak = [k for k, v in secret_fields.items() if _is_weak_or_placeholder(v)]
         if weak:
             raise ValueError(
                 f"EDUOSS_ENV=production rejected placeholder, default, or <12-char secrets: {', '.join(weak)}"
             )
+        # Validate oauth2-proxy AES cookie secret byte length (16, 24, or 32 decoded bytes).
         if not _is_valid_cookie_secret(self.oauth2_proxy_cookie_secret):
             raise ValueError(
                 "OAUTH2_PROXY_COOKIE_SECRET must decode to 16, 24, or 32 bytes for oauth2-proxy AES cipher."
             )
+        # Require HTTPS OIDC issuer URL in production/standup so IdP discovery is TLS-protected.
         if not self.oidc_issuer_url.startswith("https://"):
             raise ValueError("EDUOSS_ENV=production requires OIDC_ISSUER_URL starting with 'https://'.")
+        # Require a non-empty OIDC client identifier paired with the campus issuer.
         if not self.oidc_client_id.strip():
             raise ValueError("EDUOSS_ENV=production requires a non-empty OIDC_CLIENT_ID.")
         if self.security_profile == "standup" and self.eduoss_env == "production" and self.om_auth_provider == "basic":
             # Allow explicit override only when OIDC is not used for OpenMetadata, otherwise warn/enforce via OIDC_ALLOWED_DOMAINS
             pass
+        # Optionally forbid wildcard OIDC email domain allowances under strict standup enforcement.
         if self.oidc_allowed_domains.strip() == "*" and self.security_profile == "standup" and os.getenv("EDUOSS_STRICT_STANDUP_DOMAINS", "").strip().lower() in {"1", "true", "yes"}:
             raise ValueError("EDUOSS_SECURITY_PROFILE=standup forbids wildcard OIDC_ALLOWED_DOMAINS='*'.")
+        # Enforce Docker/K8s mounted *_FILE secrets when inline plaintext secrets are prohibited.
         if self.require_file_secrets and self.inline_secret_keys:
             raise ValueError(
                 "EDUOSS_REQUIRE_FILE_SECRETS=true forbids inline plaintext secrets without *_FILE: "
                 + ", ".join(sorted(self.inline_secret_keys))
             )
+        # Return validated configuration after all production and standup invariants pass.
         return self
 
 
@@ -237,86 +267,121 @@ def validate_environment(
     env: dict[str, str] | None = None,
     data_dir: Path | None = None,
 ) -> EduossRuntimeConfig:
-    """Validate the provided (or os.environ) dictionary against EduossRuntimeConfig."""
+    """Validate the provided (or ``os.environ``) dictionary against ``EduossRuntimeConfig``.
+
+    Args:
+        env: Optional environment variable mapping; defaults to ``os.environ``.
+        data_dir: Optional data directory override for detecting ``.campus_initialized`` and
+            ``.synthetic_initialized`` markers.
+
+    Returns:
+        Validated ``EduossRuntimeConfig`` model instance.
+
+    Raises:
+        ValidationError: If environment variables fail type parsing or security constraints.
+    """
+    # Resolve source mapping and detect campus/synthetic data-protection markers on disk.
     src = dict(os.environ) if env is None else env
     resolved_data = data_dir if data_dir is not None else Path(src.get("EDUOSS_DATA_DIR", str(REPO_ROOT / "data")))
     campus_marker = (resolved_data / ".campus_initialized").exists()
     synthetic_marker = (resolved_data / ".synthetic_initialized").exists()
+    # Normalize source mode, ERP adapter, ingestion target, and default ingestion tier.
     source_mode = src.get("SOURCE_MODE", "synthetic").strip().lower() or "synthetic"
     default_erp = "synthetic" if source_mode == "synthetic" else "banner"
     source_erp = src.get("SOURCE_ERP", "").strip().lower() or default_erp
     ingestion_target = src.get("INGESTION_TARGET", "lakehouse").strip().lower() or "lakehouse"
+    # Parse INGESTION_TIER as an integer, raising a structured Pydantic ValidationError on failure.
     default_tier = "3" if source_mode == "synthetic" else "1"
     tier_raw = src.get("INGESTION_TIER", "").strip() or default_tier
     try:
+        # Coerce the raw string tier into an integer before constructing the Pydantic model.
         tier_val = int(tier_raw)
     except ValueError as exc:
+        # Surface non-numeric INGESTION_TIER values as a typed Pydantic field validation error.
         raise ValidationError.from_exception_data(
             "EduossRuntimeConfig",
             [{"type": "int_parsing", "loc": ("ingestion_tier",), "input": tier_raw}],
         ) from exc
+    # Parse active Docker Compose profiles from comma-delimited COMPOSE_PROFILES.
     compose_profiles = {
         p.strip().lower()
         for p in src.get("COMPOSE_PROFILES", "").split(",")
         if p.strip()
     }
+    # Derive demo-auth toggle, environment mode, and default security profile.
     demo_auth_flag = src.get("EDUOSS_DEMO_AUTH", "").strip().lower() in {"1", "true", "yes"}
     env_mode = src.get("EDUOSS_ENV", "dev").strip().lower() or "dev"
     sec_profile = src.get("EDUOSS_SECURITY_PROFILE", "standup" if env_mode == "production" else "demo").strip().lower()
+    # Default MFA enforcement on for standup profiles unless explicitly overridden.
     raw_mfa = src.get("EDUOSS_REQUIRE_MFA", "").strip().lower()
     mfa_req = raw_mfa in {"1", "true", "yes"} if raw_mfa else (sec_profile == "standup")
     req_file_secrets = src.get("EDUOSS_REQUIRE_FILE_SECRETS", "").strip().lower() in {"1", "true", "yes"}
+    # Track secret keys supplied inline so EDUOSS_REQUIRE_FILE_SECRETS can reject plaintext env vars.
     tracked_secret_keys = (
         "SIS_POSTGRES_PASSWORD",
         "MINIO_ROOT_PASSWORD",
+        # Include Superset app secret and admin login password.
         "SUPERSET_SECRET_KEY",
         "SUPERSET_PASSWORD",
+        # Continue tracking Superset DB, Frappe, OpenMetadata, and Tabularis secret keys.
         "SUPERSET_DB_PASSWORD",
         "FRAPPE_PASSWORD",
         "OM_DB_PASSWORD",
         "TABULARIS_WEB_PROXY_SECRET",
+        # Track remaining Tabularis, backup GPG, OIDC client, and oauth2-proxy cookie keys.
         "TABULARIS_SECRET_KEY",
         "BACKUP_GPG_PASSPHRASE",
         "OIDC_CLIENT_SECRET",
         "OAUTH2_PROXY_COOKIE_SECRET",
     )
+    # Record which tracked secret keys were supplied directly via inline environment variables.
     inline_keys = tuple(k for k in tracked_secret_keys if src.get(k, "").strip())
+    # Construct and validate the typed runtime configuration model from resolved inputs.
     return EduossRuntimeConfig(
         eduoss_env=env_mode,
         security_profile=sec_profile,
         crypto_profile=src.get("EDUOSS_CRYPTO_PROFILE", "classical_modern").strip().lower() or "classical_modern",
+        # Pass file-secret policy, MFA enforcement, and OIDC/OpenMetadata auth settings.
         require_file_secrets=req_file_secrets,
         inline_secret_keys=inline_keys,
         mfa_required=mfa_req,
         oidc_allowed_domains=src.get("OIDC_ALLOWED_DOMAINS", "*").strip() or "*",
+        # Bind OpenMetadata auth provider and source/ingestion topology settings.
         om_auth_provider=src.get("OM_AUTH_PROVIDER", "basic").strip().lower() or "basic",
         source_mode=source_mode,
         source_erp=source_erp,
         ingestion_target=ingestion_target,
+        # Attach ingestion tier, on-disk sentinel markers, and demo auth/mail profile flags.
         ingestion_tier=tier_val,
         campus_marker_exists=campus_marker,
         synthetic_marker_exists=synthetic_marker,
         demo_auth_enabled=("demo-auth" in compose_profiles) or demo_auth_flag,
+        # Bind email relay mode and AI residency / VM memory sizing parameters.
         mail_demo_enabled=("mail-demo" in compose_profiles),
         email_mode=src.get("EDUOSS_EMAIL_MODE", "disabled").strip().lower() or "disabled",
         ai_residency_policy=src.get("EDUOSS_AI_RESIDENCY_POLICY", "single_residency").strip().lower() or "single_residency",
         vm_memory_gb=float(src.get("EDUOSS_VM_MEMORY_GB", "12.0") or "12.0"),
+        # Bind pinned-warm RAM floor, ML profile flag, and core DB/MinIO/Superset secrets.
         ai_min_ram_for_pinned_gb=float(src.get("EDUOSS_AI_MIN_RAM_FOR_PINNED_GB", "48.0") or "48.0"),
         ml_profile_enabled="ml" in compose_profiles,
         sis_postgres_password=resolve_secret(src, "SIS_POSTGRES_PASSWORD", "change_me_local_oltp"),
         minio_root_password=resolve_secret(src, "MINIO_ROOT_PASSWORD", "change_me_local_minio"),
+        # Resolve Superset, Frappe, and OpenMetadata service credentials via *_FILE or env.
         superset_secret_key=resolve_secret(src, "SUPERSET_SECRET_KEY", "change_me_superset_secret_key"),
         superset_password=resolve_secret(src, "SUPERSET_PASSWORD", "admin"),
         superset_db_password=resolve_secret(src, "SUPERSET_DB_PASSWORD", "change_me_superset_db"),
         frappe_password=resolve_secret(src, "FRAPPE_PASSWORD", "admin"),
+        # Resolve OpenMetadata, Tabularis, and backup GPG passphrase secrets.
         om_db_password=resolve_secret(src, "OM_DB_PASSWORD", "openmetadata_local_pw"),
         tabularis_web_proxy_secret=resolve_secret(src, "TABULARIS_WEB_PROXY_SECRET", "change_me_tabularis_proxy_secret_32chars"),
         tabularis_secret_key=resolve_secret(src, "TABULARIS_SECRET_KEY", "change_me_tabularis_secret_key_16"),
         backup_gpg_passphrase=resolve_secret(src, "BACKUP_GPG_PASSPHRASE", "change_me_backup_gpg_passphrase"),
+        # Resolve optional MLflow password and OIDC / oauth2-proxy federation secrets.
         mlflow_db_password=resolve_secret(src, "MLFLOW_DB_PASSWORD", ""),
         oidc_issuer_url=src.get("OIDC_ISSUER_URL", "").strip(),
         oidc_client_id=src.get("OIDC_CLIENT_ID", "").strip(),
         oidc_client_secret=resolve_secret(src, "OIDC_CLIENT_SECRET", ""),
+        # Resolve AES cookie encryption secret for oauth2-proxy session cookies.
         oauth2_proxy_cookie_secret=resolve_secret(src, "OAUTH2_PROXY_COOKIE_SECRET", ""),
     )
 

@@ -156,6 +156,7 @@ class FrappeClient(SharedFrappeClient):
         # Insert new `HD Team` document when not found.
         self.session.post(
             f"{self.base_url}/api/resource/HD Team",
+            # Submit team display name and agent roster with a 15s HTTP timeout.
             json={"team_name": team_name, "users": users},
             timeout=15,
         ).raise_for_status()
@@ -223,11 +224,13 @@ class FrappeClient(SharedFrappeClient):
                     json={
                         "priority": priority,
                         "agent_group": agent_group,
+                        # Update workflow status column and ticket category without recreating the ticket.
                         "status": status,
                         "ticket_type": ticket_type,
                     },
                     timeout=15,
                 ).raise_for_status()
+                # Return preserved Frappe ticket ID after in-place update succeeds.
                 return tname
             # Delete stale ticket when seeded description/requester changed across releases.
             self.session.delete(f"{self.base_url}/api/resource/HD Ticket/{tname}", timeout=15).raise_for_status()
@@ -551,6 +554,7 @@ class FrappeClient(SharedFrappeClient):
         if unspec.ok and not unspec.json().get("data", {}).get("disabled"):
             self.session.put(
                 f"{self.base_url}/api/resource/HD Ticket Type/Unspecified",
+                # Soft-disable Frappe's stock Unspecified type instead of deleting referenced rows.
                 json={"disabled": 1},
                 timeout=15,
             )
@@ -659,7 +663,6 @@ class FrappeClient(SharedFrappeClient):
             )
             # Disable deprecated status once no tickets remain on it.
             if sr.ok and sr.json().get("data"):
-                # Configure 4-tier SLA response/resolution targets and Mon-Fri 8am-5pm workdays.
                 self.session.put(
                     # Disable legacy status in place without breaking historical links.
                     f"{self.base_url}/api/resource/HD Ticket Status/{old_status}",
@@ -667,6 +670,7 @@ class FrappeClient(SharedFrappeClient):
                     timeout=15,
                 )
 
+        # Configure 4-tier Standard SLA response/resolution targets and Mon-Fri 08:00-17:00 workdays.
         self.session.put(
             f"{self.base_url}/api/resource/HD Service Level Agreement/Standard",
             json={
@@ -697,6 +701,7 @@ class FrappeClient(SharedFrappeClient):
             "Campus Human-Subjects Survey",
             "Strategic Project Proposal",
         ]
+        # Upsert each IR ticket type idempotently via exact-name lookup.
         for ttype in ticket_types:
             r = self.session.get(
                 f"{self.base_url}/api/resource/HD Ticket Type",
@@ -1074,6 +1079,7 @@ class FrappeClient(SharedFrappeClient):
         if not is_production_env():
             self.session.put(
                 f"{self.base_url}/api/resource/System Settings/System Settings",
+                # Relax Frappe password complexity only for non-production local demo credentials.
                 json={"enable_password_policy": 0},
                 timeout=15,
             ).raise_for_status()
@@ -1281,6 +1287,7 @@ class FrappeClient(SharedFrappeClient):
             ".form-tabs-list { top: 60px !important; } "
             ".kanban .kanban-column:not(.add-new-column) { height: calc(100vh - 95px) !important; max-height: calc(100vh - 95px) !important; } "
         )
+        # Preserve extra vertical offset for Kanban columns when the Desk top navbar is visible.
         with_navbar_css = (
             ".kanban .kanban-column:not(.add-new-column) { height: calc(100vh - 148px) !important; max-height: calc(100vh - 148px) !important; } "
         )
@@ -1431,13 +1438,15 @@ class FrappeClient(SharedFrappeClient):
             "  }\n"
             "})();\n"
         )
-        # Bind list-view `add_fields` and refresh hook plus form-view navbar fix.
+        # Bind list-view `add_fields` and refresh hook for Kanban card metadata and scroll fade.
         list_script = (
             "frappe.listview_settings['HD Ticket'] = frappe.listview_settings['HD Ticket'] || {};\n"
             "frappe.listview_settings['HD Ticket'].add_fields = ['priority', 'agent_group', 'ticket_type', 'raised_by'];\n"
             "frappe.listview_settings['HD Ticket'].refresh = function() { if (window.__eduossSyncKanbanScroll) setTimeout(window.__eduossSyncKanbanScroll, 120); };\n"
+            # Append shared style/scroll-observer IIFE after listview hook declarations.
             + script_injector
         )
+        # Re-run the header/navbar layout injector on single-ticket Form view refreshes.
         form_script = "frappe.ui.form.on('HD Ticket', { refresh() { " + script_injector.replace("\n", " ") + " } });\n" + script_injector
 
         # Upsert both `List` and `Form` Client Scripts on `HD Ticket`.
@@ -1488,6 +1497,7 @@ def _fetch_superset_saved_query_urls() -> dict[str, str]:
             params={"q": "(page_size:50)"},
             timeout=5,
         )
+        # Return empty lookup when Superset rejects or fails the Saved Query listing.
         if not r.ok:
             return {}
         # Map each Saved Query label to its public `/sqllab/?savedQueryId=<id>` URL.
@@ -1595,24 +1605,25 @@ def main() -> None:
         "Official IR dashboards use 10th-day frozen census snapshots (snapshot_type='census', snapshot_version=1), "
         f"whereas live SIS screens reflect real-time adds/drops. See Data Cookbook FAQ: {COOKBOOK_PUBLIC_URL}/guides/faq-census-vs-live-data/",
     )
-    # Cooldown, dual-control restatement, Title IV boundary, and CIP crosswalk Saved Replies.
-    # Seed canonical Helpdesk Saved Replies for IRB, FERPA, Census, and Crosswalk triage.
+    # Seed canonical Helpdesk Saved Replies for FERPA small-cell suppression and survey governance.
     client.ensure_saved_reply(
         "FERPA Small-Cell (n under 10) Suppression",
         "Per institutional FERPA policy, cells with 1-9 students (and complementary cells preventing back-calculation) "
         f"are masked as Suppressed (n < 10) in Gold marts and Superset exports. Policy: {COOKBOOK_PUBLIC_URL}/governance/data-classification-and-ferpa/",
     )
+    # Seed Saved Reply explaining IRB protocol and 30-day contact cooldown prerequisites for campus surveys.
     client.ensure_saved_reply(
         "Campus Survey IRB and Cooldown Gate",
         "Campus/human-subjects surveys require an approved IRB protocol and pass a 30-day contact cooldown check in "
         "fct_survey_frame (excluding has_ferpa_directory_opt_out = true) before sample release.",
     )
-    # Add Saved Reply templates for Dual-Control Census Restatement and Title IV boundary.
+    # Seed Saved Reply template explaining dual-control versioned census snapshot restatements.
     client.ensure_saved_reply(
         "Dual-Control Census Snapshot Restatement",
         "Formal changes to an official census partition require incrementing snapshot_version under dual-control approval "
         f"(Domain Steward + IR Director). Runbook: {COOKBOOK_PUBLIC_URL}/architecture/snapshot-and-restatement/",
     )
+    # Seed Saved Reply explaining Title IV / GLBA L4_Restricted data boundaries for BI and EduAI.
     client.ensure_saved_reply(
         "Title IV and GLBA Restricted Data Boundary",
         "Student-level financial aid, SAI, and SSN attributes are L4_Restricted and blocked from Superset BI and EduAI. "
@@ -1763,6 +1774,7 @@ def main() -> None:
                 "Extracted L4_Restricted student list securely via role_finaid_analyst on PgBouncer; excluded from BI & EduAI.",
                 "Delivered encrypted R2T4 roster to Financial Aid Director for 45-day Title IV return deadline.",
             ),
+            # Quarantine triage ticket for unmapped program/CIP crosswalk rows.
             (
                 q_prog["subject"],
                 (
@@ -1780,6 +1792,7 @@ def main() -> None:
                 "Added CERT-DSCI-AI (CIP 11.0104, IPEDS award level 2) to seed_program_plan_crosswalk.csv and verified assert_100pct_program_plan_crosswalk_coverage passes.",
                 "Crosswalk merged and dbt build clean (0 quarantined rows).",
             ),
+            # Deflected FAQ ticket reconciling frozen 10th-day census headcount vs. live Banner.
             (
                 "[P3_Standard] Why does Fall 2025 Engineering Headcount differ from Live Banner?",
                 (
@@ -1798,6 +1811,7 @@ def main() -> None:
                 "Verified all 18 records were late-adds processed after the 10th-day census freeze (`counts_in_census = false`).",
                 "Replied with 'Census vs Live Banner Delta' Saved Reply and Data Cookbook FAQ link; Dean confirmed reconciliation.",
             ),
+            # Campus human-subjects survey intake verifying IRB approval and FERPA opt-outs.
             (
                 "[P3_Standard] Campus Survey Request: NSSE Spring Administration (IRB-2026-0412)",
                 (
@@ -1817,6 +1831,7 @@ def main() -> None:
                 "Validated IRB-2026-0412 approval and confirmed 312 opt-out students (`has_ferpa_directory_opt_out = true`) are excluded in fct_survey_frame.",
                 "Awaiting IRB Chair confirmation of final spring invitation window.",
             ),
+            # Superset BI RBAC/RLS provisioning ticket for Engineering Dean college-scoped access.
             (
                 "[P3_Standard] Enable Engineering Dean RLS Role in Superset BI",
                 (
@@ -1835,6 +1850,7 @@ def main() -> None:
                 "Provisioned EduOSS_Dean_ENG role + RLS_Dean_ENG_Retention / RLS_Dean_ENG_Bottlenecks in bootstrap_superset.py.",
                 "Verified live API returns only ENG rows for dean_eng_user and blocks mart_net_tuition_aid.",
             ),
+            # High-priority gateway course DFW investigation linking SQL Lab and glossary definitions.
             (
                 "[P2_Urgent] Gateway Calculus & Chemistry DFW Spike Investigation (Fall 2025)",
                 (
@@ -1854,6 +1870,7 @@ def main() -> None:
                 "Audited `effective_final_grade = COALESCE(amended_grade, final_grade)` and excluded zero-credit paired labs.",
                 "Published Tab 3 Gateway Bottleneck brief; Provost Academic Affairs confirmed tutoring allocation.",
             ),
+            # EduAI self-service verification ticket certifying Board-packet Pell retention numbers.
             (
                 "[P3_Standard] EduAI Verification: Fall-to-Fall Retention Equity Gap by Pell Status",
                 (
@@ -1873,6 +1890,7 @@ def main() -> None:
                 "Verified EduAI SQL correctly applied `cohort_n_suppressed` and primary + complementary `n < 10` masking.",
                 "Certified against `mart_ipeds_retention` (snapshot_version=1); cleared for Board packet.",
             ),
+            # Finance & Provost review separating endowed scholarships from unfunded tuition discounting.
             (
                 "[P3_Standard] Curriculum Proposal: Separate Endowed Aid from Unfunded Tuition Discount",
                 (
@@ -1891,11 +1909,13 @@ def main() -> None:
                 "Confirmed `mart_net_tuition_aid` separates `UNRESTRICTED_OP` from `RESTRICTED_ENDOW` using 14-char FDM fund codes.",
                 "Reconciled AY 2025 NTR totals with CFO Budget team; Tab 4 certified.",
             ),
+            # Strategic P4 project proposal tracking Technolutions Slate CRM lakehouse integration.
             (
                 "[P4_Strategic] New Integration: Technolutions Slate CRM to Cloud Lakehouse Migration",
                 (
                     "12-week Scrumban roadmap approved (4 Epics, 16 stories, WIP Limit: 2/analyst). "
                     "HECVAT 4 & GLBA review scheduled with CISO in Weeks 1-2.\n\n"
+                    # Link Frappe PM views, Superset admissions funnel, and OpenMetadata CRM lineage.
                     f"- Frappe PM Dashboard: {FRAPPE_PUBLIC_ORIGIN}/app/dashboard-view/EduOSS%20PM%20Dashboard\n"
                     f"- Frappe Triage Kanban: {FRAPPE_PUBLIC_ORIGIN}/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board\n"
                     f"- Superset CDS Funnel Tab: {sup_dash_url}\n"
@@ -1911,6 +1931,7 @@ def main() -> None:
                 "HECVAT 4 vendor rubric shared with CISO; Bronze contract mapping scoped under v2.0.0 Milestone M2.3.",
                 "",
             ),
+            # Strategic P4 statutory automation ticket covering State SLDS edit checks and NSC exchange.
             (
                 "[P4_Strategic] State SLDS 10-Rule Edit Check & NSC StudentTracker Automation",
                 (

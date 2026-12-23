@@ -60,6 +60,8 @@ class CheckResult:
 
 
 class CheckDict(TypedDict):
+    """JSON-serializable dictionary representation of a single ``CheckResult``."""
+
     category: str
     name: str
     status: str
@@ -68,6 +70,8 @@ class CheckDict(TypedDict):
 
 
 class DoctorSummary(TypedDict):
+    """Aggregate pass/warn/fail counts for a completed doctor diagnostic run."""
+
     pass_count: int
     warn_count: int
     fail_count: int
@@ -75,6 +79,8 @@ class DoctorSummary(TypedDict):
 
 
 class DoctorReport(TypedDict):
+    """Structured top-level JSON report emitted by ``run_doctor``."""
+
     timestamp_utc: str
     eduoss_env: str
     source_mode: str
@@ -84,6 +90,16 @@ class DoctorReport(TypedDict):
 
 
 def _load_merged_env(repo_root: Path, env_override: dict[str, str] | None = None) -> dict[str, str]:
+    """Load and merge ``.env`` variables with process environment and test overrides.
+
+    Args:
+        repo_root: Repository root directory containing the ``.env`` file.
+        env_override: Optional explicit variable overrides applied last.
+
+    Returns:
+        Merged environment variable mapping for read-only diagnostic checks.
+    """
+    # Delegate dotenv parsing and precedence rules to the shared runtime helper.
     from scripts.runtime_env import load_merged_env
 
     return load_merged_env(repo_root, filenames=(".env",), env_override=env_override)
@@ -141,6 +157,7 @@ def _detect_ram_gib() -> float | None:
                     # Parse KiB integer and convert to GiB (`1024**2` KiB per GiB).
                     kb = int(line.split()[1])
                     return kb / (1024**2)
+    # Degrade gracefully when host memory telemetry is unreadable or unsupported.
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
     return None
@@ -288,11 +305,13 @@ def check_host_and_env(
             CheckResult(
                 "host_env",
                 "env_preflight",
+                # Record environment schema violations as FAIL before startup.
                 STATUS_FAIL,
                 f"Environment validation failed: {exc.errors()[0].get('msg', exc)}",
                 "Fix .env variables and verify with `make validate-env`.",
             )
         )
+    # Return all host prerequisite and environment validation results.
     return results
 
 
@@ -305,21 +324,26 @@ def _default_pg_inspector(env_map: dict[str, str]) -> tuple[list[tuple[str, bool
     Returns:
         Tuple ``(role_privilege_tuples, public_policy_count)``.
     """
+    # Import Compose network helpers lazily so unit tests without Docker remain decoupled.
     from scripts.runtime_env import detect_active_compose_project, run_in_app_network
 
+    # First attempt a direct TCP connection against the configured Postgres host/port.
     try:
         conn = psycopg2.connect(
             host=env_map.get("SIS_POSTGRES_HOST", "127.0.0.1"),
             port=int(env_map.get("SIS_POSTGRES_PORT", "5432")),
             dbname=env_map.get("SIS_POSTGRES_DB", "sis_oltp"),
+            # Authenticate with admin role to read `pg_roles` and `pg_policies`.
             user=env_map.get("SIS_POSTGRES_USER", "sis_admin"),
             password=env_map.get("SIS_POSTGRES_PASSWORD", "change_me_local_oltp"),
             connect_timeout=3,
         )
     except psycopg2.OperationalError as exc:
+        # In zero-trust production Compose, Postgres is internal-only; retry inside the app network.
         proj = detect_active_compose_project()
         if not proj:
             raise
+        # Run a self-contained read-only psycopg2 probe inside the active Compose network.
         probe = (
             "import json, os, psycopg2\n"
             "c = psycopg2.connect(host=os.getenv('SIS_POSTGRES_HOST','sis-postgres'),"
@@ -336,9 +360,11 @@ def _default_pg_inspector(env_map: dict[str, str]) -> tuple[list[tuple[str, bool
             "c.close()\n"
             "print(json.dumps({'roles': roles, 'policy_cnt': cnt}))\n"
         )
+        # Execute the ephemeral in-network probe container with a strict 15s timeout.
         res = run_in_app_network(proj, ["python", "-c", probe], timeout=15)
         if res.returncode != 0 or not res.stdout.strip():
             raise RuntimeError(res.stderr.strip() or "In-network PostgreSQL RLS probe failed") from exc
+        # Parse the last JSON stdout line to ignore any container startup noise.
         payload = json.loads(res.stdout.strip().splitlines()[-1])
         return [(str(r[0]), bool(r[1]), bool(r[2])) for r in payload["roles"]], int(payload["policy_cnt"])
 
@@ -453,6 +479,7 @@ def check_data_and_ferpa(
                 ).fetchall()
             ]
         finally:
+            # Close read-only DuckDB handle promptly to release file locks.
             con.close()
 
         # Check static restricted model names and disallowed schema prefixes first.
@@ -466,7 +493,7 @@ def check_data_and_ferpa(
             # Load `bootstrap_superset.py` dynamically by file path to inspect BI allowlist.
             bs_path = repo_root / "04-bi-and-analytics" / "superset" / "bootstrap_superset.py"
             if bs_path.is_file():
-                # Query BI_DUCKDB_AND_SUPERSET SLA latency and compare against BI file mtime.
+                # Execute allowlist check inside a guarded block so import faults degrade cleanly.
                 try:
                     import importlib.util
 
@@ -481,21 +508,23 @@ def check_data_and_ferpa(
                     allowed = {f"{s}.{n}" for s, n in bs_mod.get_bi_eligible_models()}
                     bad = [t for t in tables if t not in allowed]
                 except (ImportError, OSError, RuntimeError, ValueError, SyntaxError) as exc:
-                    # Report exact leaked L3/L4 or non-certified object names for immediate remediation.
+                    # Report allowlist loader failure rather than silently trusting BI table contents.
                     results.append(
                         CheckResult(
                             "data_ferpa",
                             "bi_duckdb_isolation",
+                            # Escalate allowlist import failure to FAIL in sandbox/production.
                             STATUS_FAIL if eduoss_env in {"production", "sandbox"} else STATUS_WARN,
                             f"Failed to verify BI allowlist via bootstrap_superset.py: {exc}",
                             "Ensure 04-bi-and-analytics/superset/bootstrap_superset.py imports cleanly.",
                         )
                     )
+                    # Clear table lists so we do not emit a duplicate PASS result below.
                     bad = []
                     tables = []
         # Record FAIL if any disallowed table leaked into BI DuckDB, else PASS.
         if bad:
-            # Confirm zero L3/L4 leaks across all inspected BI DuckDB tables.
+            # Report exact leaked L3/L4 or non-certified object names for immediate remediation.
             results.append(
                 CheckResult(
                     "data_ferpa",
@@ -507,7 +536,7 @@ def check_data_and_ferpa(
                 )
             )
         elif tables or not (repo_root / "04-bi-and-analytics" / "superset" / "bootstrap_superset.py").is_file():
-            # Confirm BI snapshot mtime satisfies SLA threshold.
+            # Confirm zero L3/L4 leaks across all inspected BI DuckDB tables.
             results.append(
                 CheckResult(
                     "data_ferpa",
@@ -518,13 +547,12 @@ def check_data_and_ferpa(
                 )
             )
 
-        # Data Refresh Calendar SLA freshness check (#151)
+        # Verify BI snapshot freshness against the Data Refresh Calendar SLA table.
         if "main_semantic.sem_data_refresh_calendar" in tables:
             # Ensure SLA DuckDB connection closes cleanly even on query errors.
             try:
                 # Read BI_DUCKDB_AND_SUPERSET SLA latency window from semantic calendar.
                 con_sla = duckdb.connect(str(bi_db), read_only=True)
-                # Invoke Bronze contract gate and fail if any required source table/column drifted.
                 try:
                     # Fetch configured SLA max latency hours for the BI DuckDB snapshot.
                     sla_row = con_sla.execute(
@@ -532,13 +560,14 @@ def check_data_and_ferpa(
                         "WHERE data_element_id = 'BI_DUCKDB_AND_SUPERSET' LIMIT 1"
                     ).fetchone()
                 finally:
+                    # Release read-only DuckDB connection immediately after scalar query.
                     con_sla.close()
                 # Compare BI DuckDB file mtime age against configured SLA hours (default 26h).
                 max_sla_h = float(sla_row[0]) if sla_row and sla_row[0] else 26.0
                 age_h = max(0.0, (datetime.now(UTC).timestamp() - bi_db.stat().st_mtime) / 3600.0)
                 # Record PASS if snapshot age is within calendar SLA, else WARN/FAIL.
                 if age_h <= max_sla_h:
-                    # Emit FAIL in production or WARN elsewhere when snapshot exceeds SLA age.
+                    # Confirm BI snapshot mtime satisfies the semantic calendar SLA threshold.
                     results.append(
                         CheckResult(
                             "data_ferpa",
@@ -549,7 +578,7 @@ def check_data_and_ferpa(
                         )
                     )
                 else:
-                    # Surface Bronze schema contract violations as FAIL.
+                    # Emit FAIL in production or WARN elsewhere when snapshot exceeds SLA age.
                     results.append(
                         CheckResult(
                             "data_ferpa",
@@ -562,11 +591,12 @@ def check_data_and_ferpa(
                         )
                     )
             except (OSError, duckdb.Error) as exc:
-                # Treat missing/unreadable DuckDB or contract exceptions as FAIL in campus mode.
+                # Surface unreadable BI DuckDB or missing calendar rows without crashing doctor.
                 results.append(
                     CheckResult(
                         "data_ferpa",
                         "data_refresh_sla",
+                        # Escalate SLA read failure to FAIL only in production.
                         STATUS_FAIL if eduoss_env == "production" else STATUS_WARN,
                         f"Unable to read BI snapshot SLA freshness: {exc}",
                         "Verify BI DuckDB readability and re-run `bi_duckdb_snapshot`.",
@@ -667,6 +697,7 @@ def check_data_and_ferpa(
     except (OSError, RuntimeError, ValueError, psycopg2.Error) as exc:
         # Degrade to WARN in dev/demo when Postgres isn't started; FAIL in sandbox/prod.
         st = STATUS_FAIL if eduoss_env in {"production", "sandbox"} else STATUS_WARN
+        # Record PostgreSQL connection failure under `data_ferpa` so RLS gaps are visible.
         results.append(
             CheckResult(
                 "data_ferpa",
@@ -681,6 +712,7 @@ def check_data_and_ferpa(
     # Verify EduAI JSONL cryptographic audit hash chain when ledger exists on disk.
     audit_log = data_dir / "audit" / "ai_query_audit.jsonl"
     if audit_log.is_file():
+        # Guard dynamic module loading so audit-chain verification errors report WARN.
         try:
             import importlib.util
 
@@ -698,6 +730,7 @@ def check_data_and_ferpa(
                 if ok_chain:
                     results.append(CheckResult("data_ferpa", "eduai_audit_chain", STATUS_PASS, f"Verified SHA-256 audit chain ({total_entries} entries)"))
                 else:
+                    # Emit FAIL immediately when hash-chain verification detects tampering.
                     results.append(
                         CheckResult(
                             "data_ferpa",
@@ -712,6 +745,7 @@ def check_data_and_ferpa(
             # Surface unable-to-verify error as WARN rather than crashing doctor.
             results.append(CheckResult("data_ferpa", "eduai_audit_chain", STATUS_WARN, f"Unable to verify audit chain: {exc}"))
     else:
+        # Report PASS when no EduAI queries have written an audit ledger yet.
         results.append(CheckResult("data_ferpa", "eduai_audit_chain", STATUS_PASS, "No EduAI audit ledger entries yet"))
 
     # Return accumulated FERPA, BI isolation, RLS, and audit-chain check results.
@@ -819,25 +853,31 @@ def check_ingress_and_services(
                     )
                 )
 
+    # Import Compose network and TLS helpers lazily to support standalone unit tests.
     from scripts.runtime_env import (
         detect_active_compose_project,
+        # Resolve local Caddy internal CA bundle and public portal URL helpers.
         resolve_local_ca_verify,
         resolve_portal_base_url,
         run_in_app_network,
     )
 
+    # Resolve public portal URL and CA bundle for Caddy HTTPS health probing.
     base_url = resolve_portal_base_url(env_map)
     tls_mode = (env_map.get("EDUOSS_TLS_MODE") or "internal").strip().lower()
     ca_verify = resolve_local_ca_verify(repo_root, env_map)
     caddy_verify: bool | str = ca_verify if (http_getter is None and isinstance(ca_verify, str)) else (tls_mode != "internal")
+    # Prefer direct requests with local Caddy CA verification, falling back to unverified probe.
     if http_getter is None:
         try:
             caddy_resp = requests.get(f"{base_url}/caddy-healthz", timeout=3, allow_redirects=False, verify=caddy_verify)
             caddy_code: int | None = caddy_resp.status_code
         except requests.RequestException:
+            # Retry without strict TLS check to distinguish internal PKI mismatch from outage.
             caddy_code = getter(f"{base_url}/caddy-healthz", False)
     else:
         caddy_code = getter(f"{base_url}/caddy-healthz", tls_mode != "internal")
+    # Record Caddy gateway health; absence is FAIL in production and WARN in local dev.
     if caddy_code == 200:
         results.append(CheckResult("ingress_services", "caddy_ingress", STATUS_PASS, f"Caddy HTTPS healthy at {base_url}/caddy-healthz"))
     else:
@@ -854,14 +894,16 @@ def check_ingress_and_services(
             )
         )
 
-    # Define dev-port health probes across core and optional platform services.
+    # Define dev-port and in-network health probes across core and optional platform services.
     endpoints = (
         ("minio", "http://127.0.0.1:9000/minio/health/live", "http://minio:9000/minio/health/live", True, True),
         ("superset", "http://127.0.0.1:8088/health", "http://superset:8088/health", True, True),
         ("frappe", "http://127.0.0.1:8089/api/method/ping", "http://frappe-frontend:8080/api/method/ping", True, True),
+        # Optional governance and documentation consoles (non-fatal if stopped locally).
         ("cookbook", "http://127.0.0.1:3080/", "http://cookbook:8080/", True, False),
         ("openmetadata", "http://127.0.0.1:8585/api/v1/system/version", "http://openmetadata-server:8585/api/v1/system/version", True, False),
         ("dagster", "http://127.0.0.1:3000/", "http://127.0.0.1:3000/dagster/server_info", True, True),
+        # AI assistant, DBA console, and MLflow model registry probes.
         ("eduai", f"http://127.0.0.1:{env_map.get('IR_AI_PORT', '8502')}/healthz", "http://eduai:8502/healthz", True, True),
         ("tabularis", "https://127.0.0.1:8978/healthz", "http://tabularis:8080/healthz", False, False),
         ("mlflow", "http://127.0.0.1:5000/mlflow/health", "http://mlflow:5000/mlflow/health", True, False),
@@ -871,13 +913,16 @@ def check_ingress_and_services(
         results.append(CheckResult("ingress_services", "live_services", STATUS_PASS, "Production services fronted behind healthy Caddy TLS ingress"))
         return results
 
+    # When a Compose stack is active, probe internal service DNS names from the app network.
     active_proj = detect_active_compose_project() if http_getter is None else None
     if active_proj:
         pub_host = (env_map.get("EDUOSS_DOMAIN") or "localhost").strip() or "localhost"
+        # Preserve expected Host header for Tabularis strict origin validation.
         probe_spec = [
             (name, internal_url, {"Host": pub_host} if name == "tabularis" else {})
             for name, _local, internal_url, _v, _req in endpoints
         ]
+        # Build a single-shot in-network HTTP prober to avoid spawning one container per service.
         probe_code = (
             "import json, requests, sys\n"
             "specs = json.loads(sys.argv[1])\n"
@@ -890,17 +935,21 @@ def check_ingress_and_services(
             "        out[name] = None\n"
             "print(json.dumps(out))\n"
         )
+        # Execute the batched probe inside the active Compose network and parse status map.
         in_net = run_in_app_network(active_proj, ["python", "-c", probe_code, json.dumps(probe_spec)], timeout=20)
         in_net_codes: dict[str, int | None] = (
             json.loads(in_net.stdout.strip().splitlines()[-1]) if in_net.returncode == 0 and in_net.stdout.strip() else {}
         )
     else:
+        # Fall back to direct localhost probes when no Compose project is detected.
         in_net_codes = {}
 
+    # Tally healthy vs unreachable endpoints, separating required services from optional consoles.
     down_required: list[str] = []
     down_optional: list[str] = []
     up_count = 0
     for name, url, _internal_url, verify_tls, required in endpoints:
+        # Accept HTTP 200 or 302 (auth/login redirect) as proof that the service is serving traffic.
         code = in_net_codes.get(name) if active_proj else getter(url, verify_tls)
         if code in (200, 302):
             up_count += 1
@@ -957,6 +1006,7 @@ def _default_backup_inspector(env_map: dict[str, str]) -> tuple[bool, bool, date
     # Parse MinIO endpoint scheme and construct root client for backup bucket metadata.
     from scripts.runtime_env import detect_active_compose_project, run_in_app_network
 
+    # Normalize MinIO endpoint URL into host:port and TLS boolean for the Minio SDK.
     endpoint = env_map.get("MINIO_ENDPOINT", "http://127.0.0.1:9000")
     secure = endpoint.startswith("https://")
     host = endpoint.replace("https://", "").replace("http://", "").rstrip("/")
@@ -969,20 +1019,25 @@ def _default_backup_inspector(env_map: dict[str, str]) -> tuple[bool, bool, date
         secret_key=env_map.get("MINIO_ROOT_PASSWORD", "change_me_local_minio"),
         secure=secure,
     )
+    # Query bucket existence, versioning status, and newest object mtime directly first.
     try:
         if not client.bucket_exists(bucket):
             return False, False, None
         ver = client.get_bucket_versioning(bucket)
         ver_ok = getattr(ver, "status", None) == "Enabled"
+        # Walk all archive objects to find the most recent backup timestamp for RPO checks.
         latest: datetime | None = None
         for obj in client.list_objects(bucket, recursive=True):
             if obj.last_modified and (latest is None or obj.last_modified > latest):
                 latest = obj.last_modified
+        # Return direct MinIO probe results when host-side access succeeds.
         return True, ver_ok, latest
     except (OSError, S3Error, Urllib3HTTPError) as exc:
+        # Retry inside the Compose network when MinIO is isolated from localhost ports.
         proj = detect_active_compose_project()
         if not proj:
             raise
+        # Run a read-only MinIO probe script inside the active Compose project network.
         probe = (
             "import json, os\n"
             "from minio import Minio\n"
@@ -999,18 +1054,23 @@ def _default_backup_inspector(env_map: dict[str, str]) -> tuple[bool, bool, date
             "    if obj.last_modified and (latest is None or obj.last_modified > latest): latest = obj.last_modified\n"
             "print(json.dumps({'exists':True,'ver':ver,'latest':latest.isoformat() if latest else None}))\n"
         )
+        # Forward MinIO root credentials and bucket name explicitly to the ephemeral container.
         res = run_in_app_network(
             proj,
             ["python", "-c", probe],
+            # Inject MinIO root credentials and backup bucket name into the ephemeral probe.
             env_vars={
                 "MINIO_ROOT_USER": env_map.get("MINIO_ROOT_USER", "minioadmin"),
+                # Keep fallback aligned with default local Compose credentials.
                 "MINIO_ROOT_PASSWORD": env_map.get("MINIO_ROOT_PASSWORD", "minioadmin123"),
                 "MINIO_BUCKET_BACKUP": bucket,
             },
             timeout=15,
         )
+        # Fail with container stderr when the in-network MinIO probe does not return JSON.
         if res.returncode != 0 or not res.stdout.strip():
             raise RuntimeError(res.stderr.strip() or "In-network MinIO backup probe failed") from exc
+        # Parse final JSON stdout line into `(exists, versioning_enabled, latest_datetime)`.
         payload = json.loads(res.stdout.strip().splitlines()[-1])
         latest_dt = datetime.fromisoformat(payload["latest"]) if payload.get("latest") else None
         return bool(payload["exists"]), bool(payload["ver"]), latest_dt
@@ -1216,60 +1276,93 @@ def check_oidc_and_mfa(
 
 
 def _default_tls_inspector(base_url: str, env_map: dict[str, str] | None = None) -> tuple[float | None, str]:
-    """Inspect leaf TLS certificate remaining validity days using verified TLS >= 1.2."""
+    """Inspect leaf TLS certificate remaining validity days using verified TLS >= 1.2.
+
+    Args:
+        base_url: HTTPS origin URL whose leaf certificate will be inspected.
+        env_map: Optional merged environment mapping for local CA and crypto policy resolution.
+
+    Returns:
+        Tuple ``(remaining_days, subject_or_error)``, where ``remaining_days`` is ``None`` on error.
+    """
+    # Load crypto policy and local CA path lazily to keep module import overhead minimal.
     from scripts.crypto_policy import resolve_crypto_policy
     from scripts.runtime_env import resolve_local_ca_verify
 
+    # Reject non-HTTPS origins immediately rather than opening a cleartext socket.
     parsed = urlparse(base_url)
     if parsed.scheme.lower() != "https" or not parsed.hostname:
         return None, "non-https origin"
+    # Extract target SNI hostname and default HTTPS port 443.
     host = parsed.hostname
     port = parsed.port or 443
+    # Build a verified SSLContext pinned to the local Caddy CA when present.
     ca_verify = resolve_local_ca_verify(REPO_ROOT, env_map or {})
     cafile = ca_verify if isinstance(ca_verify, str) else None
     ctx = ssl.create_default_context(cafile=cafile)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    # Enforce TLS 1.3 floor when required by the active cryptographic policy profile.
     crypto_profile = (env_map or {}).get("EDUOSS_CRYPTO_PROFILE", "classical_modern").strip() or "classical_modern"
     try:
         if resolve_crypto_policy(crypto_profile).min_tls_protocol == "tls1.3":
             ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+    # Keep TLS 1.2 floor if an unrecognized crypto profile string is configured.
     except ValueError:
         pass
+    # Perform TLS handshake and compute leaf certificate remaining lifetime in fractional days.
     try:
         with socket.create_connection((host, port), timeout=3) as raw_sock:
             with ctx.wrap_socket(raw_sock, server_hostname=host) as tls_sock:
                 cert = tls_sock.getpeercert()
+                # Require a verified peer certificate containing an X.509 `notAfter` field.
                 if not cert or "notAfter" not in cert:
                     return None, "no verified peer certificate"
+                # Convert X.509 `notAfter` timestamp into remaining days relative to UTC now.
                 not_after_ts = ssl.cert_time_to_seconds(str(cert["notAfter"]))
                 days = (not_after_ts - datetime.now(UTC).timestamp()) / 86400.0
                 subj_parts = [f"{k}={v}" for rdn in cert.get("subject", ()) for k, v in rdn if isinstance(rdn, tuple)]
                 return days, ", ".join(subj_parts) or host
+    # Return handshake/verification errors as a diagnostic string instead of raising.
     except (OSError, ssl.SSLError, ValueError) as exc:
         return None, str(exc)
 
 
 def _default_jwks_inspector(issuer: str, verify_tls: bool) -> tuple[bool, int, str]:
-    """Fetch OIDC discovery -> jwks_uri and confirm at least one signing key is published."""
+    """Fetch OIDC discovery -> jwks_uri and confirm at least one signing key is published.
+
+    Args:
+        issuer: OIDC issuer base URL.
+        verify_tls: Enforce TLS certificate verification when ``True``.
+
+    Returns:
+        Tuple ``(is_healthy, key_count, jwks_uri_or_error)``.
+    """
     import warnings
 
+    # Query standard OIDC discovery metadata to locate the authoritative JWKS endpoint.
     disc_url = f"{issuer.rstrip('/')}/.well-known/openid-configuration"
     try:
         with warnings.catch_warnings():
+            # Suppress urllib3 self-signed warnings only when internal PKI disables verification.
             if not verify_tls:
                 warnings.simplefilter("ignore")
+            # Fetch OIDC discovery document and require an HTTP 2xx response.
             disc = requests.get(disc_url, timeout=3, verify=verify_tls)
             if not disc.ok:
                 return False, 0, f"discovery HTTP {disc.status_code}"
+            # Extract `jwks_uri` and fail if the IdP omits key publication metadata.
             jwks_uri = str((disc.json() or {}).get("jwks_uri") or "").strip()
             if not jwks_uri:
                 return False, 0, "jwks_uri missing from discovery document"
+            # Fetch JWKS JSON and verify at least one active signing key is advertised.
             jwks = requests.get(jwks_uri, timeout=3, verify=verify_tls)
             if not jwks.ok:
                 return False, 0, f"jwks HTTP {jwks.status_code}"
+            # Count published JWK entries so empty key sets are flagged immediately.
             keys = (jwks.json() or {}).get("keys") or []
             return len(keys) > 0, len(keys), jwks_uri
     except (requests.RequestException, ValueError) as exc:
+        # Surface network or malformed JSON errors to the caller cleanly.
         return False, 0, str(exc)
 
 
@@ -1280,39 +1373,60 @@ def check_tls_and_jwks_expiry(
     tls_inspector: Callable[[str], tuple[float | None, str]] | None = None,
     jwks_inspector: Callable[[str, bool], tuple[bool, int, str]] | None = None,
 ) -> list[CheckResult]:
-    """Check HTTPS leaf TLS certificate expiry and OIDC JWKS signing-key availability."""
+    """Check HTTPS leaf TLS certificate expiry and OIDC JWKS signing-key availability.
+
+    Args:
+        env_map: Merged environment variable mapping.
+        http_getter: Optional HTTP probe callback; when provided without explicit inspectors,
+            live network TLS/JWKS probes are skipped to keep mocked unit tests offline.
+        tls_inspector: Optional callback returning ``(days_remaining, detail)`` for a base URL.
+        jwks_inspector: Optional callback returning ``(ok, key_count, detail)`` for an issuer.
+
+    Returns:
+        List of ``CheckResult`` entries under category ``"identity_sso"``.
+    """
     from scripts.runtime_env import resolve_portal_base_url
 
+    # Resolve deployment environment, security profile, TLS mode, and portal base URL.
     results: list[CheckResult] = []
     eduoss_env = (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev"
+    # Default to `standup` profile in production and `demo` locally unless explicitly set.
     sec_profile = (
         env_map.get("EDUOSS_SECURITY_PROFILE") or ("standup" if eduoss_env == "production" else "demo")
     ).strip().lower()
+    # Read TLS termination mode (`internal` vs public ACME) and public portal origin.
     tls_mode = (env_map.get("EDUOSS_TLS_MODE") or "internal").strip().lower()
     base_url = resolve_portal_base_url(env_map)
 
+    # Probe leaf TLS certificate validity unless skipped by an offline mocked HTTP test run.
     if tls_inspector is not None or http_getter is None:
+        # Prefer caller-injected TLS inspector during unit tests; otherwise perform live handshake.
         days_left, info = (
             tls_inspector(base_url)
             if tls_inspector is not None
             else _default_tls_inspector(base_url, env_map)
         )
+        # Missing TLS certificates fail in standup/production but are skipped cleanly in dev.
         if days_left is None:
             if sec_profile == "standup" or eduoss_env == "production":
+                # Emit FAIL when production/standup ingress does not present a valid leaf cert.
                 results.append(
                     CheckResult(
                         "identity_sso",
                         "tls_cert_expiry",
+                        # Missing or untrusted cert blocks zero-trust standup readiness.
                         STATUS_FAIL,
                         f"Unable to verify TLS certificate at {base_url}: {info}",
                         "Ensure Caddy HTTPS ingress is healthy and serving a valid certificate.",
                     )
                 )
             else:
+                # Local dev stacks may run without Caddy TLS; record PASS with skip reason.
                 results.append(
                     CheckResult(
                         "identity_sso",
                         "tls_cert_expiry",
+                        # Skip missing local HTTPS cert cleanly in non-standup dev/demo runs.
                         STATUS_PASS,
                         f"TLS expiry probe skipped in {eduoss_env} ({info})",
                     )
@@ -1323,64 +1437,80 @@ def check_tls_and_jwks_expiry(
                 CheckResult(
                     "identity_sso",
                     "tls_cert_expiry",
+                    # Treat internal CA leaf certs with >1h remaining as healthy auto-renewed certs.
                     STATUS_PASS,
                     f"Caddy internal PKI leaf valid for {days_left * 24.0:.1f}h (auto-renewed)",
                 )
             )
         elif days_left <= 3.0:
+            # Fail critically when fewer than 3 days remain before TLS certificate expiration.
             results.append(
                 CheckResult(
                     "identity_sso",
                     "tls_cert_expiry",
+                    # Immediate rotation required within the 72-hour critical window.
                     STATUS_FAIL,
                     f"TLS certificate expires in {days_left:.1f}d ({info})",
                     "Renew or rotate Caddy TLS certificate immediately.",
                 )
             )
         elif days_left <= 14.0:
+            # Warn at <= 14 days remaining so operators verify ACME or CA renewal well ahead of outage.
             results.append(
                 CheckResult(
                     "identity_sso",
                     "tls_cert_expiry",
+                    # Surface proactive 14-day certificate renewal warning before expiration.
                     STATUS_WARN,
                     f"TLS certificate expires in {days_left:.1f}d ({info})",
                     "Verify ACME/internal CA auto-renewal before expiration.",
                 )
             )
         else:
+            # Record PASS when public/ACME certificate has > 14 days of validity left.
             results.append(
                 CheckResult(
                     "identity_sso",
                     "tls_cert_expiry",
+                    # Certificate exceeds the 14-day warning window with valid chain.
                     STATUS_PASS,
                     f"TLS certificate valid for {days_left:.1f}d ({info})",
                 )
             )
 
+    # Probe OIDC JWKS endpoint whenever an issuer is configured and network/mock inspector is active.
     issuer = (env_map.get("OIDC_ISSUER_URL") or "").strip().rstrip("/")
     if issuer and (jwks_inspector is not None or http_getter is None):
+        # Invoke custom test inspector or live OIDC discovery -> JWKS HTTP probe.
         j_inspector = jwks_inspector or _default_jwks_inspector
         ok_jwks, key_cnt, detail = j_inspector(issuer, tls_mode != "internal")
+        # Require at least one published signing key so oauth2-proxy can verify ID tokens.
         if ok_jwks and key_cnt > 0:
+            # Emit PASS result when the IdP publishes at least one active JWK signing key.
             results.append(
                 CheckResult(
                     "identity_sso",
                     "oidc_jwks",
+                    # Record active signing key count and resolved JWKS URI.
                     STATUS_PASS,
                     f"OIDC JWKS healthy ({key_cnt} signing key(s) at {detail})",
                 )
             )
         else:
+            # Escalate unreachable or empty JWKS to FAIL under the standup security profile.
             st = STATUS_FAIL if sec_profile == "standup" else STATUS_WARN
+            # Record JWKS availability error with IdP reachability remediation hint.
             results.append(
                 CheckResult(
                     "identity_sso",
                     "oidc_jwks",
+                    # Surface exact JWKS probe failure detail and IdP verification hint.
                     st,
                     f"OIDC JWKS check failed ({detail})",
                     "Verify OIDC IdP / Dex JWKS endpoint reachability and key rotation state.",
                 )
             )
+    # Return all TLS expiry and OIDC JWKS signing-key checks.
     return results
 
 
@@ -1390,95 +1520,126 @@ def check_wal_and_disk_saturation(
     *,
     disk_usage_fn: Callable[[Path], tuple[int, int, int]] | None = None,
 ) -> list[CheckResult]:
-    """Check filesystem saturation percentage and PostgreSQL WAL PITR archive readiness."""
+    """Check filesystem saturation percentage and PostgreSQL WAL PITR archive readiness.
+
+    Args:
+        repo_root: Repository root directory used for filesystem usage and default WAL path.
+        env_map: Merged environment variable mapping.
+        disk_usage_fn: Optional callback returning ``(total_bytes, used_bytes, free_bytes)``.
+
+    Returns:
+        List of ``CheckResult`` entries under ``"host_env"`` and ``"backups"``.
+    """
+    # Resolve environment mode and security profile for threshold severity mapping.
     results: list[CheckResult] = []
     eduoss_env = (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev"
+    # Derive security profile (`standup` in production, `demo` locally unless overridden).
     sec_profile = (
         env_map.get("EDUOSS_SECURITY_PROFILE") or ("standup" if eduoss_env == "production" else "demo")
     ).strip().lower()
+    # Measure filesystem utilization via injected test callback or `shutil.disk_usage`.
     if disk_usage_fn is not None:
         total_b, used_b, _free_b = disk_usage_fn(repo_root)
     else:
         usage = shutil.disk_usage(repo_root)
         total_b, used_b = usage.total, usage.used
+    # Guard against zero-byte synthetic totals and evaluate 95% FAIL / 85% WARN saturation bands.
     used_pct = (100.0 * used_b / total_b) if total_b > 0 else 0.0
     if used_pct >= 95.0:
+        # Emit critical saturation failure once volume usage reaches or exceeds 95%.
         results.append(
             CheckResult(
                 "host_env",
                 "disk_saturation",
+                # Critical saturation risks PostgreSQL WAL and DuckDB write stalls.
                 STATUS_FAIL,
                 f"Disk saturation critical ({used_pct:.1f}% used)",
                 "Free disk space or expand volume before WAL/DuckDB writes stall.",
             )
         )
     elif used_pct >= 85.0:
+        # Warn above 85% so operators prune container images or resize volumes proactively.
         results.append(
             CheckResult(
                 "host_env",
                 "disk_saturation",
+                # Report elevated utilization with cleanup remediation hint.
                 STATUS_WARN,
                 f"Disk saturation elevated ({used_pct:.1f}% used)",
                 "Prune stale container images or expand backing volume.",
             )
         )
     else:
+        # Record healthy filesystem utilization below 85%.
         results.append(
             CheckResult(
                 "host_env",
                 "disk_saturation",
+                # Utilization remains safely under the 85% warning watermark.
                 STATUS_PASS,
                 f"Disk saturation healthy ({used_pct:.1f}% used)",
             )
         )
 
+    # Audit PostgreSQL WAL archive directory for point-in-time recovery (PITR) readiness.
     wal_dir = Path(env_map.get("EDUOSS_WAL_ARCHIVE_DIR") or (repo_root / "data" / "pitr" / "wal"))
     pitr_required = (env_map.get("EDUOSS_ENABLE_PITR") or "").strip().lower() in {"1", "true", "yes"}
     if wal_dir.is_dir():
         wal_files = [p for p in wal_dir.iterdir() if p.is_file()]
+        # When WAL segments exist, verify the newest segment is within the 26-hour daily RPO window.
         if wal_files:
             newest_mtime = max(p.stat().st_mtime for p in wal_files)
             age_h = max(0.0, (datetime.now(UTC).timestamp() - newest_mtime) / 3600.0)
             st = STATUS_PASS if age_h <= 26.0 else (STATUS_FAIL if sec_profile == "standup" else STATUS_WARN)
+            # Report WAL segment count and age of the most recently archived segment.
             results.append(
                 CheckResult(
                     "backups",
                     "wal_archive",
+                    # Escalate stale WAL shipping to FAIL only under the standup profile.
                     st,
                     f"WAL archive present ({len(wal_files)} segment(s), latest {age_h:.1f}h old)",
                     "Verify PostgreSQL archive_command / WAL shipping." if st != STATUS_PASS else "",
                 )
             )
         else:
+            # Empty WAL directory fails only when PITR is explicitly enabled in standup mode.
             st = STATUS_FAIL if (pitr_required and sec_profile == "standup") else STATUS_PASS
+            # Emit WAL segment absence check with archive_mode hint when non-passing.
             results.append(
                 CheckResult(
                     "backups",
                     "wal_archive",
+                    # Guide operator to enable PostgreSQL `archive_mode` when segments are missing.
                     st,
                     "WAL archive directory exists with 0 archived segments",
                     "Enable PostgreSQL archive_mode and verify WAL shipping." if st != STATUS_PASS else "",
                 )
             )
     elif pitr_required and (sec_profile == "standup" or eduoss_env == "production"):
+        # Fail when PITR is required in production/standup but the WAL directory was never initialized.
         results.append(
             CheckResult(
                 "backups",
                 "wal_archive",
+                # Direct operator to `make backup-worm-init` to initialize PITR archival.
                 STATUS_FAIL,
                 f"EDUOSS_ENABLE_PITR=true but WAL archive directory missing ({wal_dir})",
                 "Initialize PITR WAL archival via `make backup-worm-init`.",
             )
         )
     else:
+        # PITR WAL archival is optional in local dev/demo stacks without `EDUOSS_ENABLE_PITR=true`.
         results.append(
             CheckResult(
                 "backups",
                 "wal_archive",
+                # Pass cleanly when PITR archival is not mandated by the active profile.
                 STATUS_PASS,
                 "WAL PITR archive check optional in current profile",
             )
         )
+    # Return filesystem saturation and WAL archival diagnostic results.
     return results
 
 
@@ -1489,32 +1650,50 @@ def emit_doctor_alert(
     alert_log_path: Path | None = None,
     http_poster: Callable[[str, dict[str, object]], int] | None = None,
 ) -> dict[str, object]:
-    """Record a doctor failure event and deliver webhook alerts unless ALERT_MODE=shadow."""
+    """Record a doctor failure event and deliver webhook alerts unless ALERT_MODE=shadow.
+
+    Args:
+        report: Completed ``DoctorReport`` produced by ``run_doctor``.
+        env_map: Merged environment variable mapping containing alert mode and webhook URLs.
+        alert_log_path: Optional override path for the append-only JSONL alert audit log.
+        http_poster: Optional HTTP POST callback returning an HTTP status code for tests.
+
+    Returns:
+        Structured alert event dictionary persisted to the JSONL audit log.
+    """
+    # Resolve alert delivery mode (`shadow` records locally without external webhook paging).
     alert_mode = (env_map.get("ALERT_MODE") or "live").strip().lower() or "live"
     log_path = alert_log_path or (REPO_ROOT / "data" / "audit" / "doctor_alerts.jsonl")
     failed = [c for c in report["checks"] if c["status"] == STATUS_FAIL]
+    # Assemble structured failure payload for both local audit logging and webhook delivery.
     event: dict[str, object] = {
         "timestamp_utc": report["timestamp_utc"],
         "eduoss_env": report["eduoss_env"],
         "alert_mode": alert_mode,
+        # Capture exact failing `<category>.<name>` identifiers for alert triage.
         "fail_count": len(failed),
         "failed_checks": [f"{c['category']}.{c['name']}" for c in failed],
         "delivered": False,
     }
+    # Select notification webhook URL, preferring doctor-specific config over backup fallback.
     target_url = (
         env_map.get("DOCTOR_NOTIFICATION_URL") or env_map.get("BACKUP_NOTIFICATION_URLS") or ""
     ).strip()
+    # Dispatch HTTP webhook only when failures exist, mode is live, and URL uses HTTP(S).
     if failed and alert_mode != "shadow" and target_url.startswith(("http://", "https://")):
         poster = http_poster or (
             lambda url, payload: requests.post(url, json=payload, timeout=5).status_code
         )
+        # Capture HTTP status or network error inside the audit event rather than raising.
         try:
             code = poster(target_url, event)
             event["delivered"] = 200 <= code < 300
             event["http_status"] = code
+        # Record transport failure inside the event ledger rather than aborting doctor.
         except requests.RequestException as exc:
             event["delivery_error"] = str(exc)
 
+    # Append the event to the local JSONL audit ledger regardless of webhook delivery outcome.
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(event) + "\n")
@@ -1533,40 +1712,66 @@ def run_doctor(
     jwks_inspector: Callable[[str, bool], tuple[bool, int, str]] | None = None,
     disk_usage_fn: Callable[[Path], tuple[int, int, int]] | None = None,
 ) -> DoctorReport:
-    """Execute all read-only diagnostic checks and return structured summary."""
+    """Execute all read-only diagnostic checks and return a structured summary report.
+
+    Args:
+        repo_root: Repository root directory.
+        env_override: Optional environment variable overrides for deterministic testing.
+        cmd_runner: Optional subprocess runner callback for host Docker/Compose checks.
+        pg_inspector: Optional PostgreSQL role and RLS policy inspector callback.
+        bronze_validator: Optional Bronze schema contract validator callback.
+        http_getter: Optional HTTP GET probe callback for ingress and OIDC checks.
+        backup_inspector: Optional MinIO backup bucket/versioning/recency callback.
+        tls_inspector: Optional HTTPS leaf certificate expiry inspector callback.
+        jwks_inspector: Optional OIDC JWKS signing-key availability callback.
+        disk_usage_fn: Optional filesystem usage callback returning ``(total, used, free)``.
+
+    Returns:
+        Completed ``DoctorReport`` containing timestamp, environment metadata, summary counts,
+        and per-check diagnostic results.
+    """
+    # Load merged environment configuration and execute all diagnostic categories in order.
     env_map = _load_merged_env(repo_root, env_override)
     alert_mode = (env_map.get("ALERT_MODE") or "live").strip().lower() or "live"
     checks = [
         *check_host_and_env(repo_root, env_map, cmd_runner=cmd_runner),
+        # Evaluate filesystem saturation and PITR WAL archival alongside host prerequisites.
         *check_wal_and_disk_saturation(repo_root, env_map, disk_usage_fn=disk_usage_fn),
         *check_oidc_and_mfa(env_map, http_getter=http_getter),
         *check_tls_and_jwks_expiry(
             env_map,
+            # Pass optional mock probes through so offline tests stay hermetic.
             http_getter=http_getter,
             tls_inspector=tls_inspector,
             jwks_inspector=jwks_inspector,
         ),
+        # Run FERPA/BI isolation, ingress hardening, and MinIO backup RPO diagnostics.
         *check_data_and_ferpa(repo_root, env_map, pg_inspector=pg_inspector, bronze_validator=bronze_validator),
         *check_ingress_and_services(repo_root, env_map, http_getter=http_getter),
         *check_backup_readiness(env_map, backup_inspector=backup_inspector),
     ]
+    # Tally PASS/WARN/FAIL outcomes; any FAIL marks the overall report as not passed.
     pass_n = sum(1 for c in checks if c.status == STATUS_PASS)
     warn_n = sum(1 for c in checks if c.status == STATUS_WARN)
     fail_n = sum(1 for c in checks if c.status == STATUS_FAIL)
+    # Serialize frozen CheckResult dataclasses into JSON-compatible dictionaries.
     check_dicts: list[CheckDict] = [
         {
             "category": c.category,
             "name": c.name,
             "status": c.status,
+            # Include remediation guidance alongside status detail for operator output.
             "detail": c.detail,
             "remediation": c.remediation,
         }
         for c in checks
     ]
+    # Assemble final UTC-timestamped diagnostic report dictionary.
     return {
         "timestamp_utc": datetime.now(UTC).isoformat(),
         "eduoss_env": (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev",
         "source_mode": (env_map.get("SOURCE_MODE") or "synthetic").strip().lower() or "synthetic",
+        # Preserve active alert mode so downstream automation knows whether paging is shadowed.
         "alert_mode": alert_mode,
         "summary": {"pass": pass_n, "warn": warn_n, "fail": fail_n, "passed": fail_n == 0},
         "checks": check_dicts,
@@ -1574,15 +1779,24 @@ def run_doctor(
 
 
 def _print_human(report: DoctorReport) -> None:
+    """Render a ``DoctorReport`` in human-readable CLI format to stdout.
+
+    Args:
+        report: Completed ``DoctorReport`` dictionary to format and print.
+    """
+    # Print header banner summarizing active environment, source mode, and alert posture.
     print(
         f"edu-oss doctor (EDUOSS_ENV={report['eduoss_env']}, "
         f"SOURCE_MODE={report['source_mode']}, ALERT_MODE={report['alert_mode']})"
     )
+    # Emit one line per check and indent remediation instructions for non-PASS entries.
     for chk in report["checks"]:
         line = f"  [{chk['status']}] {chk['category']}.{chk['name']}: {chk['detail']}"
         print(line)
+        # Print operator remediation guidance only for WARN or FAIL checks.
         if chk["remediation"] and chk["status"] != STATUS_PASS:
             print(f"         -> {chk['remediation']}")
+    # Print aggregate PASS/WARN/FAIL totals as the final status line.
     s = report["summary"]
     print(f"Summary: PASS={s['pass']} WARN={s['warn']} FAIL={s['fail']}")
 
@@ -1596,53 +1810,87 @@ def run_doctor_watch(
     runner_fn: Callable[[], DoctorReport] = run_doctor,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> int:
-    """Run doctor continuously (or for N bounded soak iterations) for live stability monitoring."""
+    """Run doctor continuously (or for N bounded soak iterations) for live stability monitoring.
+
+    Args:
+        interval_s: Seconds to sleep between polling cycles (clamped to ``>= 0.1``).
+        iterations: Maximum cycles to execute; ``0`` runs indefinitely until ``KeyboardInterrupt``.
+        as_json: Emit one compact JSON report per line when ``True`` instead of human output.
+        notify: Emit alert events via ``emit_doctor_alert`` on failing cycles when ``True``.
+        runner_fn: Diagnostic execution callback (defaults to ``run_doctor``).
+        sleep_fn: Sleep callback injected for deterministic tests (defaults to ``time.sleep``).
+
+    Returns:
+        Exit code ``0`` if every executed cycle passed, or ``1`` if any cycle failed.
+    """
+    # Track cycle index and cumulative failure state across soak iterations.
     cycle = 0
     any_failed = False
     env_map = _load_merged_env(REPO_ROOT, None)
     try:
         while True:
+            # Execute one diagnostic pass and print in JSON or human-readable format.
             cycle += 1
             report = runner_fn()
             if as_json:
                 print(json.dumps(report))
             else:
+                # Print cycle divider with UTC timestamp before human-formatted check lines.
                 print(f"--- doctor --watch cycle {cycle} ({report['timestamp_utc']}) ---")
                 _print_human(report)
+            # Record failure latch and optionally dispatch alert log/webhook notification.
             if not bool(report["summary"]["passed"]):
                 any_failed = True
                 if notify:
                     emit_doctor_alert(report, env_map)
+            # Stop cleanly once the requested bounded iteration count is reached.
             if iterations > 0 and cycle >= iterations:
                 break
             sleep_fn(max(0.1, interval_s))
     except KeyboardInterrupt:
+        # Exit cleanly on Ctrl+C while preserving the cumulative failure exit code.
         pass
     return 1 if any_failed else 0
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Parse CLI arguments and execute single-shot or continuous ``make doctor`` diagnostics.
+
+    Args:
+        argv: Optional CLI argument list; defaults to ``sys.argv[1:]`` when ``None``.
+
+    Returns:
+        Process exit code (``0`` on pass, ``1`` if any check failed).
+    """
+    # Register read-only CLI flags for JSON output, soak polling, and failure notifications.
     parser = argparse.ArgumentParser(description="Read-only EduOSS operator preflight and health diagnostic.")
     parser.add_argument("--json", action="store_true", help="Emit JSON report")
     parser.add_argument("--watch", action="store_true", help="Continuously poll health checks for soak testing")
     parser.add_argument("--interval", type=float, default=30.0, help="Seconds between --watch cycles (default: 30)")
+    # Allow bounded soak runs (`--iterations N`) and optional shadow/live webhook alerts.
     parser.add_argument("--iterations", type=int, default=0, help="Stop after N --watch cycles (0 = infinite)")
+    # Enable failure alert logging and webhook delivery (suppressed externally under shadow mode).
     parser.add_argument(
         "--notify",
         action="store_true",
         help="Emit failure alert events (honors ALERT_MODE=shadow without external paging)",
     )
+    # Parse CLI flags before choosing between watch mode and single-shot execution.
     args = parser.parse_args(argv)
+    # Delegate to continuous soak loop when `--watch` is requested.
     if args.watch:
         return run_doctor_watch(
             interval_s=args.interval,
             iterations=args.iterations,
+            # Pass JSON formatting and notification switches into the watch loop.
             as_json=args.json,
             notify=args.notify,
         )
+    # Run single-shot diagnostic sweep and optionally emit a failure alert event.
     report = run_doctor()
     if args.notify and not bool(report["summary"]["passed"]):
         emit_doctor_alert(report, _load_merged_env(REPO_ROOT, None))
+    # Print formatted output and return non-zero exit status on any FAIL check.
     if args.json:
         print(json.dumps(report, indent=2))
     else:

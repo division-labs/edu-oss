@@ -97,15 +97,19 @@ def generate_nsc_request_file(
     """
     # Validate and sanitize NSC header parameters and optional row cap.
     EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+    # Enforce 5-digit cohort term code format required by NSC StudentTracker H1 headers.
     resolved_term = _validate_nsc_field(
         cohort_term_code or os.getenv("NSC_COHORT_TERM_CODE") or _resolve_default_cohort_term(duckdb_path),
         name="cohort_term_code",
+        # Reject non-5-digit term codes before formatting the fixed-width NSC header.
         max_len=6,
         pattern=re.compile(r"\d{5}"),
     )
+    # Zero-pad 6-to-8-digit institutional OPEID to the 8-byte NSC header field width.
     resolved_opeid = _validate_nsc_field(
         opeid or os.getenv("INSTITUTION_OPEID", "00999900"),
         name="opeid",
+        # Enforce numeric OPEID bounds prior to 8-character zero padding.
         max_len=8,
         pattern=re.compile(r"\d{6,8}"),
     ).zfill(8)
@@ -115,6 +119,7 @@ def generate_nsc_request_file(
         name="institution_name",
         max_len=60,
     )
+    # Allow explicit caller limit or `NSC_LIMIT` env var to cap smoke-test cohort size.
     raw_nsc_limit = os.getenv("NSC_LIMIT")
     row_limit = limit if limit is not None else (int(raw_nsc_limit) if raw_nsc_limit else None)
 

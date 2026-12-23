@@ -129,15 +129,24 @@ def stop_host_processes() -> None:
 
 
 def stop_compose_stacks(action: str = "stop", remove_volumes: bool = False) -> None:
-    """Run docker compose stop/down across all edu-oss Compose stacks (prod, demo, and phase profiles)."""
+    """Run docker compose stop/down across all edu-oss Compose stacks (prod, demo, and phase profiles).
+
+    Args:
+        action: Docker Compose lifecycle subcommand (``"stop"`` or ``"down"``).
+        remove_volumes: When ``True`` with ``action="down"``, pass ``-v`` to remove named volumes.
+    """
+    # Clean up dynamically spawned per-user Jupyter/workspace containers before tearing down stacks.
     cleanup_managed_user_workspaces(remove=(action == "down"))
     for rel_file, profiles, project_name in COMPOSE_STACKS:
+        # Skip optional phase or demo Compose manifests that are not present in this checkout.
         compose_path = REPO_ROOT / rel_file
         if not compose_path.exists():
             continue
+        # Build the compose command with matching profiles and project name for clean teardown.
         cmd = compose_cmd(REPO_ROOT, rel_file, profiles=profiles, project=project_name)
         cmd.append(action)
         if action == "down" and remove_volumes:
+            # Append volume removal flag only during destructive reset runs.
             cmd.append("-v")
         subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 

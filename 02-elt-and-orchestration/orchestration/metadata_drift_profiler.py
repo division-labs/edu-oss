@@ -187,7 +187,7 @@ def profile_gold_and_semantic_drift(
 
             q_time = _quote_ident(time_col)
             # 2. Row-count & numeric mean drift vs. trailing periods via Modified Z-Score
-            period_counts = con.execute(
+            period_counts = con.execute(  # Group non-null rows chronologically by temporal key.
                 f"SELECT CAST({q_time} AS VARCHAR) AS p, COUNT(*) "
                 f"FROM {q_table} WHERE {q_time} IS NOT NULL "
                 f"GROUP BY 1 ORDER BY 1"
@@ -225,10 +225,11 @@ def profile_gold_and_semantic_drift(
                     continue
                 # Quote numeric column name and compute per-period finite averages.
                 q_col = _quote_ident(cname)
-                series = con.execute(
+                series = con.execute(  # Aggregate finite numeric means per period for MAD baseline.
                     f"SELECT CAST({q_time} AS VARCHAR) AS p, AVG(CAST({q_col} AS DOUBLE)) "
                     f"FROM {q_table} "
                     f"WHERE {q_time} IS NOT NULL AND {q_col} IS NOT NULL "
+                    # Guard against NaN/Inf values that would corrupt period means.
                     f"  AND isfinite(CAST({q_col} AS DOUBLE)) "
                     f"GROUP BY 1 ORDER BY 1"
                 ).fetchall()

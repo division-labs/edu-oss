@@ -153,10 +153,12 @@ def verify_mfa_claims(
     # Grant access only when at least one `acr` or `amr` token matches the MFA policy.
     if any(c in valid_acr for c in acr_candidates) or any(m in valid_amr for m in amr_candidates):
         return True, "mfa_verified"
+    # Log structured MFA rejection without exposing raw claim tokens in audit logs.
     log_event(
         AUTH_LOGGER,
         logging.WARNING,
         "MFA claim verification rejected session",
+        # Record only claim cardinalities for troubleshooting IdP claim mapping.
         acr_count=len(acr_candidates),
         amr_count=len(amr_candidates),
     )

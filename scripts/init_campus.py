@@ -596,6 +596,7 @@ def purge_synthetic_data(
     for search_dir in (data_dir, data_dir / "bi"):
         if not search_dir.is_dir():
             continue
+        # Match DuckDB database/WAL artifacts and the synthetic bootstrap marker in each data dir.
         for pattern in ("university_lakehouse*.duckdb*", ".synthetic_initialized"):
             for fpath in sorted(search_dir.glob(pattern)):
                 # Record filename and unlink unless running in dry-run mode.

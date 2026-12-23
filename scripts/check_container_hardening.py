@@ -206,52 +206,66 @@ def _audit_compose_doc(
             for req_vol in sorted(REQUIRED_BACKUP_VOLUME_MOUNTS):
                 if f"{req_vol}:/backup/" not in vol_joined:
                     violations.append(f"[{label}] volume-backup: missing stateful volume mount {req_vol}")
+            # Require a writable /var/lock tmpfs because volume-backup runs with a read-only rootfs.
             tmpfs_joined = "\n".join(str(t) for t in (svc.get("tmpfs") or []))
             if "/var/lock" not in tmpfs_joined:
                 violations.append(f"[{label}] volume-backup: missing writable /var/lock tmpfs required under read_only: true")
+            # Enforce disk-backed scratch storage for /tmp to avoid RAM exhaustion on large archives.
             if "/tmp" in tmpfs_joined or "backup_scratch:/tmp" not in vol_joined:
                 violations.append(
                     f"[{label}] volume-backup: /tmp must use disk-backed volume backup_scratch:/tmp (not RAM tmpfs) to prevent OOM on large backups"
                 )
+            # Require DAC_READ_SEARCH so the unprivileged backup worker can read 0700 DB dirs mounted :ro.
             cap_add = {str(x) for x in (svc.get("cap_add") or [])}
             if "DAC_READ_SEARCH" not in cap_add:
                 violations.append(
                     f"[{label}] volume-backup: missing least-privilege DAC_READ_SEARCH capability needed to archive 0700 DB volumes mounted :ro"
                 )
 
+        # Ensure docker-socket-proxy exposes read-only INFO so backup swarm detection succeeds.
         if svc_name == "docker-socket-proxy":
             proxy_env = svc.get("environment") or {}
             info_val = str(proxy_env.get("INFO", "")) if isinstance(proxy_env, dict) else ""
+            # Flag missing INFO=1 because backup clients probe /info before creating snapshots.
             if info_val != "1":
                 violations.append(
                     f"[{label}] docker-socket-proxy: INFO must be '1' (read-only) so offen/docker-volume-backup isSwarm() check does not 403"
                 )
 
+        # Verify workspace-broker talks only through docker-socket-proxy with expected mounts.
         if svc_name == "workspace-broker":
             broker_env = svc.get("environment") or {}
             docker_host = str(broker_env.get("DOCKER_HOST", "")) if isinstance(broker_env, dict) else ""
+            # Enforce TCP proxy routing so workspace-broker never holds a raw host docker.sock mount.
             if docker_host != "tcp://docker-socket-proxy:2375":
                 violations.append(
                     f"[{label}] workspace-broker: DOCKER_HOST must target tcp://docker-socket-proxy:2375 (never raw docker.sock)"
                 )
+            # Confirm broker joins the socket-proxy network and mounts the read-only BI snapshot.
             if "eduoss_socket_proxy" not in svc_nets:
                 violations.append(f"[{label}] workspace-broker: missing eduoss_socket_proxy network")
             if "../data/bi:/app/data/bi:ro" not in vols:
                 violations.append(f"[{label}] workspace-broker: missing :ro BI snapshot mount ../data/bi:/app/data/bi:ro")
+            # Confirm persistent user and office workspace volumes are mounted read-write.
             if "workspace_users:/var/lib/eduoss/users:rw" not in vols or "workspace_offices:/var/lib/eduoss/offices:rw" not in vols:
                 violations.append(f"[{label}] workspace-broker: missing workspace_users/workspace_offices volume mounts")
 
+        # Guard Elasticsearch JVM heap against exceeding 55% of container mem_limit (cgroup OOM risk).
         if svc_name == "openmetadata-elasticsearch":
             mem_raw = str(svc.get("mem_limit") or "").strip().lower()
             env_list = svc.get("environment") or []
+            # Normalize dict or list environment declarations to scan JVM heap flags uniformly.
             env_joined = "\n".join(
                 f"{k}={v}" for k, v in env_list.items()
             ) if isinstance(env_list, dict) else "\n".join(str(x) for x in env_list)
+            # Parse numeric MiB/GiB container memory cap and JVM -Xmx ceiling.
             m_mem = re.match(r"^(\d+)([mg])$", mem_raw)
             m_xmx = re.search(r"-Xmx(\d+)([mg])", env_joined, re.IGNORECASE)
+            # Convert both limits to MiB and flag heaps that leave insufficient off-heap headroom.
             if m_mem and m_xmx:
                 mem_mb = int(m_mem.group(1)) * (1024 if m_mem.group(2) == "g" else 1)
                 xmx_mb = int(m_xmx.group(1)) * (1024 if m_xmx.group(2).lower() == "g" else 1)
+                # Leave at least 45% of container RAM for Lucene page cache and off-heap buffers.
                 if xmx_mb > int(mem_mb * 0.55):
                     violations.append(
                         f"[{label}] openmetadata-elasticsearch: JVM -Xmx{xmx_mb}m exceeds 55% of mem_limit {mem_mb}m (OOM risk)"
@@ -298,10 +312,12 @@ def audit_compose_hardening(repo_root: Path = REPO_ROOT) -> list[str]:
         # Merge overlay into deep copy of `base_doc` and audit merged topology.
         ov_doc = yaml.safe_load(ov_path.read_text(encoding="utf-8")) or {}
         merged = _merge_compose_docs(base_doc, ov_doc)
+        # Only the dedicated egress overlay is permitted to attach Dagster to an external network.
         violations.extend(
             _audit_compose_doc(
                 merged,
                 label=f"prod+{ov_path.name}",
+                # Relax Dagster egress check exclusively when auditing docker-compose.egress.yml.
                 allow_dagster_egress=(ov_path.name == "docker-compose.egress.yml"),
             )
         )
