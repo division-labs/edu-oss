@@ -1,0 +1,93 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: {{ .Values.namespace }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns-egress
+  namespace: {{ .Values.namespace }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-caddy-ingress-to-internal
+  namespace: {{ .Values.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      eduoss.tier: ingress
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 443
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              eduoss.tier: app
+    - to:
+        - podSelector:
+            matchLabels:
+              eduoss.tier: workspace
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-internal-app-data
+  namespace: {{ .Values.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      eduoss.tier: app
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              eduoss.tier: ingress
+        - podSelector:
+            matchLabels:
+              eduoss.tier: app
+        - podSelector:
+            matchLabels:
+              eduoss.tier: workspace
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              eduoss.tier: app
+        - podSelector:
+            matchLabels:
+              eduoss.tier: storage
+        - podSelector:
+            matchLabels:
+              eduoss.tier: gpu

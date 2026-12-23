@@ -280,6 +280,23 @@ class UserQuotaConfig(BaseModel):
     idle_timeout_minutes: int = Field(default=45, ge=5, le=1440)
 
 
+class IacTopologyConfig(BaseModel):
+    """Enterprise IaC topology, 4-pool node placement, storage classes, and CIS OS-hardening flags."""
+
+    topology_mode: Literal["single_node", "pooled_cluster"] = "single_node"
+    workspace_runtime_class: Literal["", "kata", "gvisor"] = ""
+    storage_class_rwo: str = Field(default="local-path", min_length=1)
+    storage_class_rwx: str = Field(default="longhorn", min_length=1)
+    secret_store_name: str = Field(default="eduoss-vault-store", min_length=1)
+    secret_store_kind: Literal["ClusterSecretStore", "SecretStore"] = "ClusterSecretStore"
+    enable_luks: bool = True
+    enable_nftables: bool = True
+    enable_auditd: bool = True
+    enable_systemd_creds: bool = True
+    k8s_namespace: str = Field(default="eduoss", pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
+    external_secret_api_version: Literal["external-secrets.io/v1", "external-secrets.io/v1beta1"] = "external-secrets.io/v1"
+
+
 class EduossProvisionConfig(BaseModel):
     """Top-level declarative provisioning manifest (`eduoss.provision.json`)."""
 
@@ -305,6 +322,7 @@ class EduossProvisionConfig(BaseModel):
     systems: list[SystemConnectorSpec] = Field(default_factory=list)
     offices: list[OfficeWorkspaceSpec] = Field(default_factory=list)
     user_quotas: UserQuotaConfig = Field(default_factory=UserQuotaConfig)
+    iac: IacTopologyConfig = Field(default_factory=IacTopologyConfig)
 
     model_config = {"populate_by_name": True}
 
@@ -503,6 +521,8 @@ def provision_to_env_overrides(
         "EDUOSS_USER_PIDS_LIMIT": str(cfg.user_quotas.pids_limit),
         "EDUOSS_USER_PRIVATE_STORAGE_GB": str(cfg.user_quotas.private_storage_gb),
         "EDUOSS_USER_IDLE_TIMEOUT_MINUTES": str(cfg.user_quotas.idle_timeout_minutes),
+        "EDUOSS_TOPOLOGY_MODE": cfg.iac.topology_mode,
+        "EDUOSS_WORKSPACE_RUNTIME_CLASS": cfg.iac.workspace_runtime_class,
         "EDUOSS_AI_RESIDENCY_POLICY": cfg.runtime.ai.residency_policy,
         "OLLAMA_MAX_LOADED_MODELS": str(
             1 if cfg.runtime.ai.residency_policy == "single_residency" else max(2, cfg.runtime.ai.max_loaded_models)

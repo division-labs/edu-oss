@@ -115,3 +115,39 @@ jobs:
           scan-ref: deploy
           severity: CRITICAL,HIGH
           exit-code: "1"
+
+  iac-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python 3.12 via uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          python-version: "3.12"
+          cache-dependency-glob: uv.lock
+
+      - name: Verify IaC generator parity (--check)
+        run: |
+          uv sync --frozen --extra phase1 --extra dev
+          uv run python scripts/render_provision_iac.py --check
+
+      - name: Set up OpenTofu and validate HCL
+        uses: opentofu/setup-opentofu@v1
+      - name: Validate OpenTofu configuration
+        working-directory: deploy/iac/opentofu
+        run: |
+          tofu init -backend=false
+          tofu validate
+
+      - name: Set up Helm and validate k3s chart
+        uses: azure/setup-helm@v4
+      - name: Lint and dry-run render Helm chart
+        run: |
+          helm lint deploy/helm/eduoss
+          helm template eduoss deploy/helm/eduoss > /dev/null
+
+      - name: Validate Ansible CIS playbook syntax
+        run: |
+          uv run --with ansible-core --with ansible-lint ansible-playbook --syntax-check -i deploy/iac/ansible-cis/inventory.ini deploy/iac/ansible-cis/playbook.yml
+          uv run --with ansible-core --with ansible-lint ansible-lint deploy/iac/ansible-cis/playbook.yml

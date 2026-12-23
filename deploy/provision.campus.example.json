@@ -149,5 +149,18 @@
     "pids_limit": 256,
     "private_storage_gb": 10.0,
     "idle_timeout_minutes": 45
+  },
+  "iac": {
+    "topology_mode": "pooled_cluster",
+    "workspace_runtime_class": "kata",
+    "storage_class_rwo": "local-path",
+    "storage_class_rwx": "longhorn",
+    "secret_store_name": "eduoss-vault-store",
+    "secret_store_kind": "ClusterSecretStore",
+    "enable_luks": true,
+    "enable_nftables": true,
+    "enable_auditd": true,
+    "enable_systemd_creds": true,
+    "k8s_namespace": "eduoss"
   }
 }
