@@ -169,7 +169,7 @@ def collect_runtime_fingerprint(
             digests[cname_s] = digest_by_img.get(cimg_s, cimg_s)
 
     return {
-        "image_tag": src_env.get("EDUOSS_IMAGE_TAG", "0.4.0").strip() or "0.4.0",
+        "image_tag": src_env.get("EDUOSS_IMAGE_TAG", "0.5.0-rc.4").strip() or "0.5.0-rc.4",
         "project": project_name,
         "service_digests": digests,
         "schema_versions": {
@@ -417,7 +417,7 @@ def capture_upgrade_checkpoint(
     fp = (
         collect_runtime_fingerprint(repo_root=repo_root, project_name=project_name, cmd_runner=cmd_runner)
         if should_fp
-        else {"image_tag": os.getenv("EDUOSS_IMAGE_TAG", "0.4.0"), "project": project_name, "service_digests": {}}
+        else {"image_tag": os.getenv("EDUOSS_IMAGE_TAG", "0.5.0-rc.4"), "project": project_name, "service_digests": {}}
     )
     ckpt_payload: dict[str, object] = {
         "checkpoint_id": ckpt_id,
