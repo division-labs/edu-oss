@@ -30,6 +30,26 @@ def _validate_secret_ref(val: str) -> str:
     return cleaned
 
 
+class AiRuntimeConfig(BaseModel):
+    """Conservative single-residency AI defaults, scale-up gates, and 5-layer load throttling config."""
+
+    residency_policy: Literal["single_residency", "pinned_warm"] = "single_residency"
+    max_loaded_models: int = Field(default=1, ge=1, le=8)
+    num_parallel: int = Field(default=1, ge=1, le=16)
+    keep_alive: str = "0"
+    min_ram_for_pinned_gb: float = Field(default=48.0, ge=16.0, le=1024.0)
+    max_concurrent_per_user: int = Field(default=2, ge=1, le=16)
+    rpm_per_user: int = Field(default=12, ge=1, le=600)
+    daily_budget_per_user: int = Field(default=200, ge=1, le=10000)
+    max_prompt_chars: int = Field(default=2000, ge=64, le=32000)
+    cooldown_seconds: float = Field(default=0.0, ge=0.0, le=60.0)
+    num_predict: int = Field(default=512, ge=64, le=8192)
+    num_ctx: int = Field(default=8192, ge=1024, le=131072)
+    ollama_timeout_s: int = Field(default=120, ge=5, le=600)
+    duckdb_timeout_s: int = Field(default=15, ge=1, le=120)
+    queue_wait_circuit_breaker_s: int = Field(default=180, ge=10, le=3600)
+
+
 class RuntimeSizingConfig(BaseModel):
     r"""Hardware & runtime sizing parameters for Docker VM, dlt/DuckDB, and Ollama."""
 
@@ -45,6 +65,7 @@ class RuntimeSizingConfig(BaseModel):
     ollama_upstream: str = ""
     ollama_model: str = "gemma4:26b"
     allow_cpu_fallback: bool = True
+    ai: AiRuntimeConfig = Field(default_factory=AiRuntimeConfig)
 
     @field_validator("duckdb_memory_limit")
     @classmethod
@@ -311,6 +332,11 @@ class EduossProvisionConfig(BaseModel):
         office_ids = [o.office_id for o in self.offices]
         if len(office_ids) != len(set(office_ids)):
             raise ValueError("offices[].office_id values must be unique.")
+        if self.runtime.ai.residency_policy == "pinned_warm" and self.runtime.memory_gb < self.runtime.ai.min_ram_for_pinned_gb:
+            raise ValueError(
+                f"runtime.ai.residency_policy='pinned_warm' requires runtime.memory_gb >= {self.runtime.ai.min_ram_for_pinned_gb} "
+                f"(got {self.runtime.memory_gb} GB)."
+            )
         if self.source_mode == "campus":
             if not self.campuses:
                 raise ValueError("source_mode='campus' requires at least one entry in campuses[].")
@@ -456,6 +482,8 @@ def provision_to_env_overrides(
         "EDUOSS_ALLOW_CPU_FALLBACK": "true" if cfg.runtime.allow_cpu_fallback else "false",
         "EDUOSS_ROUTING_MODE": cfg.network.routing_mode,
         "TABULARIS_TRUSTED_PROXIES": ",".join(cfg.network.trusted_proxies),
+        "EDUOSS_MULTIUSER_ENABLED": "true" if is_multiuser else "false",
+        "EDUOSS_WORKSPACE_BROKER_UPSTREAM": "workspace-broker:8090",
         "EDUOSS_IDE_UPSTREAM": "workspace-broker:8090" if is_multiuser else "vscodium:8080",
         "EDUOSS_DBA_ADMIN_UPSTREAM": "workspace-broker:8091" if is_multiuser else "tabularis:8080",
         "EDUOSS_DBA_ANALYST_UPSTREAM": "workspace-broker:8091" if is_multiuser else "tabularis-analyst:8080",
@@ -475,6 +503,24 @@ def provision_to_env_overrides(
         "EDUOSS_USER_PIDS_LIMIT": str(cfg.user_quotas.pids_limit),
         "EDUOSS_USER_PRIVATE_STORAGE_GB": str(cfg.user_quotas.private_storage_gb),
         "EDUOSS_USER_IDLE_TIMEOUT_MINUTES": str(cfg.user_quotas.idle_timeout_minutes),
+        "EDUOSS_AI_RESIDENCY_POLICY": cfg.runtime.ai.residency_policy,
+        "OLLAMA_MAX_LOADED_MODELS": str(
+            1 if cfg.runtime.ai.residency_policy == "single_residency" else max(2, cfg.runtime.ai.max_loaded_models)
+        ),
+        "OLLAMA_NUM_PARALLEL": str(
+            1 if cfg.runtime.ai.residency_policy == "single_residency" else max(2, cfg.runtime.ai.num_parallel)
+        ),
+        "OLLAMA_KEEP_ALIVE": "0" if cfg.runtime.ai.residency_policy == "single_residency" else cfg.runtime.ai.keep_alive,
+        "EDUOSS_AI_USER_MAX_CONCURRENT": str(cfg.runtime.ai.max_concurrent_per_user),
+        "EDUOSS_AI_USER_RPM": str(cfg.runtime.ai.rpm_per_user),
+        "EDUOSS_AI_USER_DAILY_BUDGET": str(cfg.runtime.ai.daily_budget_per_user),
+        "EDUOSS_AI_MAX_PROMPT_CHARS": str(cfg.runtime.ai.max_prompt_chars),
+        "EDUOSS_AI_COOLDOWN_SECONDS": str(cfg.runtime.ai.cooldown_seconds),
+        "EDUOSS_AI_NUM_PREDICT": str(cfg.runtime.ai.num_predict),
+        "EDUOSS_AI_NUM_CTX": str(cfg.runtime.ai.num_ctx),
+        "EDUOSS_AI_OLLAMA_TIMEOUT_S": str(cfg.runtime.ai.ollama_timeout_s),
+        "EDUOSS_AI_DUCKDB_TIMEOUT_S": str(cfg.runtime.ai.duckdb_timeout_s),
+        "EDUOSS_AI_QUEUE_WAIT_MAX_SECONDS": str(cfg.runtime.ai.queue_wait_circuit_breaker_s),
         "BACKUP_CRON_EXPRESSION": cfg.backup.cron_expression,
         "BACKUP_RETENTION_DAYS": str(cfg.backup.retention_days),
         "MINIO_ENDPOINT": cfg.backup.s3_endpoint,

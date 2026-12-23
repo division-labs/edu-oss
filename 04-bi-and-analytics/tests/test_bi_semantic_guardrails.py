@@ -1410,8 +1410,8 @@ def test_tabularis_web_sql_portal_security_and_caddy_route() -> None:
     assert "whodb" not in caddy
     assert "handle /mlflow*" in caddy
     assert "handle_path /dba/*" in caddy
-    assert "reverse_proxy {$EDUOSS_DBA_ADMIN_UPSTREAM:tabularis:8080}" in caddy
-    assert "reverse_proxy {$EDUOSS_DBA_ANALYST_UPSTREAM:tabularis-analyst:8080}" in caddy
+    assert "reverse_proxy tabularis:8080" in caddy
+    assert "reverse_proxy tabularis-analyst:8080" in caddy
     assert "X-Tabularis-Proxy-Secret" in caddy
 
 
@@ -1660,8 +1660,8 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
     assert "redir * /eduai/ 308" in main_caddy
     assert "default_sni {$EDUOSS_DOMAIN:127.0.0.1}" in main_caddy
     assert "handle @superset_routes" in main_caddy
-    assert "reverse_proxy {$EDUOSS_DBA_ADMIN_UPSTREAM:tabularis:8080}" in main_caddy
-    assert "reverse_proxy {$EDUOSS_DBA_ANALYST_UPSTREAM:tabularis-analyst:8080}" in main_caddy
+    assert "reverse_proxy tabularis:8080" in main_caddy
+    assert "reverse_proxy tabularis-analyst:8080" in main_caddy
     assert "header_up X-Tabularis-User {http.request.header.X-Auth-Request-Email}" in main_caddy
     assert "header_up X-Tabularis-Tenant {http.request.header.X-Auth-Request-Groups}" in main_caddy
     assert "header_up X-Tabularis-User ir_analyst@eduoss.local" not in main_caddy

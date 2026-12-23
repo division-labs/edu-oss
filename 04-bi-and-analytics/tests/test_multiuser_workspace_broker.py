@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import socket
 import stat
+import sys
 import threading
 import time
 from http import HTTPStatus
@@ -14,6 +15,10 @@ from typing import Any
 
 import pytest
 import requests
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.provision_minio_iam import build_office_iam_policy
 from scripts.provision_schema import (
@@ -27,13 +32,13 @@ from scripts.workspace_broker import (
     DockerSocketProxyClient,
     MountSource,
     WorkspaceManager,
+    _sanitize_header_pair,
+    _sanitize_request_target,
     create_broker_server,
     derive_user_slug,
     resolve_runtime_topology,
     validate_allowed_image,
 )
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 class _FakeDockerProxy:
@@ -374,14 +379,33 @@ def test_workspace_broker_dual_http_and_websocket_proxy_roundtrip(tmp_path: Path
             == 403
         )
 
-        # Authenticated /api/workspaces/me and Tabularis HTTP proxy (preserves Host & tenant headers)
+        # Authenticated /api/workspaces/me, /api/workspaces/resolve (Caddy forward_auth), and Tabularis HTTP proxy
         me_resp = requests.get(
             f"{ide_base}/api/workspaces/me",
             headers={"X-Auth-Request-Email": "alice@univ.edu", "X-Auth-Request-Groups": "ir-analysts"},
             timeout=3,
         )
         assert me_resp.status_code == 200
-        assert me_resp.json()["tabularis_container"] == f"eduoss-tabularis-{derive_user_slug('alice@univ.edu')}"
+        alice_uid = derive_user_slug("alice@univ.edu")
+        assert me_resp.json()["tabularis_container"] == f"eduoss-tabularis-{alice_uid}"
+
+        res_ide = requests.get(
+            f"{ide_base}/api/workspaces/resolve?kind=ide",
+            headers={"X-Auth-Request-Email": "alice@univ.edu", "X-Auth-Request-Groups": "ir-analysts"},
+            timeout=3,
+        )
+        assert res_ide.status_code == 200
+        assert res_ide.headers["X-Eduoss-Workspace-Upstream"] == f"127.0.0.1:{up_port}"
+        assert res_ide.json()["uid"] == alice_uid
+
+        res_tab = requests.get(
+            f"{ide_base}/api/workspaces/resolve?kind=tabularis",
+            headers={"X-Auth-Request-Email": "alice@univ.edu", "X-Auth-Request-Groups": "ir-analysts"},
+            timeout=3,
+        )
+        assert res_tab.status_code == 200
+        assert res_tab.headers["X-Eduoss-Workspace-Upstream"] == f"127.0.0.1:{up_port}"
+        assert res_tab.json()["kind"] == "tabularis"
 
         tab_resp = requests.get(
             f"{tab_base}/api/v1/session",
@@ -492,13 +516,13 @@ def test_eduai_per_user_history_and_job_queue_isolation_and_caddy_headers(tmp_pa
     finally:
         jq.shutdown()
 
-    # Verify both Caddyfiles route /ide/* and /dba/* via upstream vars and forward Tabularis headers,
-    # and enforce dynamic group regexes on governance/ops/ide routes for multi-admin & multi-user campus deployments
+    # Verify both Caddyfiles route multiuser /ide/* and /dba/* via Caddy forward_auth + dynamic reverse_proxy,
+    # strip X-Eduoss-Workspace-Upstream at edge, and enforce dynamic group regexes
     for cname in ("deploy/Caddyfile", "deploy/Caddyfile.subdomains"):
         ctext = (REPO_ROOT / cname).read_text(encoding="utf-8")
-        assert "{$EDUOSS_IDE_UPSTREAM:vscodium:8080}" in ctext
-        assert "{$EDUOSS_DBA_ADMIN_UPSTREAM:tabularis:8080}" in ctext
-        assert "{$EDUOSS_DBA_ANALYST_UPSTREAM:tabularis-analyst:8080}" in ctext
+        assert "request_header -X-Eduoss-Workspace-Upstream" in ctext
+        assert "forward_auth {$EDUOSS_WORKSPACE_BROKER_UPSTREAM:workspace-broker:8090}" in ctext
+        assert "reverse_proxy {http.request.header.X-Eduoss-Workspace-Upstream}" in ctext
         assert "{$EDUOSS_OPS_GROUP_REGEX:" in ctext
         assert "{$EDUOSS_GOV_GROUP_REGEX:" in ctext
         assert "header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}" in ctext
@@ -528,4 +552,116 @@ def test_eduai_per_user_history_and_job_queue_isolation_and_caddy_headers(tmp_pa
     sup_mod = importlib.util.module_from_spec(sup_spec)
     sup_spec.loader.exec_module(sup_mod)
     assert sup_mod._load_role_mapping()["IR-Platform-Admins"] == ["Admin"]
+
+
+def test_http_response_splitting_defense_and_ai_load_throttling_drr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    # 1. Shared RFC 9110 header, X-Request-ID, and dynamic Connection hop-by-hop sanitization
+    from scripts.http_security import parse_connection_hop_headers, sanitize_request_id
+
+    assert _sanitize_header_pair("X-Test", "ok\r\nSet-Cookie: evil=1") == ("X-Test", "okSet-Cookie: evil=1")
+    assert _sanitize_header_pair("Bad Header Name", "val") is None
+    assert parse_connection_hop_headers({"Connection": "keep-alive, X-Custom-Hop"}) >= {"keep-alive", "x-custom-hop"}
+    assert sanitize_request_id("req-abc_123") == "req-abc_123"
+    assert "\r" not in sanitize_request_id("bad\r\nSet-Cookie: evil=1")
+    with pytest.raises(ValueError, match="control character"):
+        _sanitize_request_target("GET", "/ide/\r\nInjected: 1")
+
+    # 2. AiRuntimeConfig single_residency default & pinned_warm RAM gate + Caddy 64KB cap
+    default_cfg = EduossProvisionConfig.model_validate({"mode": "demo"})
+    default_env = provision_to_env_overrides(default_cfg)
+    assert default_env["EDUOSS_AI_RESIDENCY_POLICY"] == "single_residency"
+    assert default_env["OLLAMA_MAX_LOADED_MODELS"] == "1"
+    assert default_env["OLLAMA_NUM_PARALLEL"] == "1"
+    assert default_env["OLLAMA_KEEP_ALIVE"] == "0"
+
+    with pytest.raises(ValueError, match="pinned_warm"):
+        EduossProvisionConfig.model_validate(
+            {"runtime": {"memory_gb": 16.0, "ai": {"residency_policy": "pinned_warm", "min_ram_for_pinned_gb": 48.0}}}
+        )
+    warm_cfg = EduossProvisionConfig.model_validate(
+        {"runtime": {"memory_gb": 64.0, "ai": {"residency_policy": "pinned_warm", "max_loaded_models": 2, "num_parallel": 4, "keep_alive": "15m"}}}
+    )
+    warm_env = provision_to_env_overrides(warm_cfg)
+    assert warm_env["OLLAMA_MAX_LOADED_MODELS"] == "2" and warm_env["OLLAMA_NUM_PARALLEL"] == "4"
+
+    for cname in ("deploy/Caddyfile", "deploy/Caddyfile.subdomains"):
+        assert "max_size 64KB" in (REPO_ROOT / cname).read_text(encoding="utf-8")
+
+    # 3. EduAIJobQueue DRR fairness, deduplication, swap-aware Decider batch, throttling, cancellation, and 503 breaker
+    ai_dir = str(REPO_ROOT / "04-bi-and-analytics" / "ai_assistant")
+    if ai_dir not in sys.path:
+        sys.path.insert(0, ai_dir)
+    import web_app
+
+    ledger = tmp_path / "ui_ledger.jsonl"
+    audit = tmp_path / "audit.jsonl"
+    gate = threading.Event()
+    order: list[str] = []
+    decider_calls: list[str] = []
+
+    def _gated_runner(q: str, r: str) -> dict[str, object]:
+        if q == "hold":
+            gate.wait(timeout=3.0)
+        order.append(q)
+        return {"sql": "SELECT 1", "row_count": 1, "rows": [[1]], "columns": ["x"], "question": q, "role": r}
+
+    monkeypatch.setenv("EDUOSS_AI_RESIDENCY_POLICY", "single_residency")
+    jq = web_app.EduAIJobQueue(
+        max_queue=16,
+        max_workers=1,
+        runner=_gated_runner,
+        ledger_path=ledger,
+        audit_path=audit,
+        max_concurrent_per_user=4,
+        rpm_per_user=5,
+        daily_budget_per_user=10,
+        decider_batch_runner=lambda q, _r: (decider_calls.append(q), {"allowed": True})[1],
+    )
+    try:
+        # Hold worker on first job so we can test DRR interleaving, dedup, and cancellation deterministically
+        ok0, j0 = jq.enqueue(role="ir_analyst_user", question="hold", user_email="holder@univ.edu")
+        assert ok0
+        time.sleep(0.05)
+
+        ok1, ja1 = jq.enqueue(role="ir_analyst_user", question="alice-1", user_email="alice@univ.edu")
+        ok2, ja2 = jq.enqueue(role="ir_analyst_user", question="alice-2", user_email="alice@univ.edu")
+        ok3, jb1 = jq.enqueue(role="ir_analyst_user", question="bob-1", user_email="bob@univ.edu")
+        ok_dup, j_dup = jq.enqueue(role="ir_analyst_user", question="  ALICE-1 ", user_email="alice@univ.edu")
+        assert ok1 and ok2 and ok3 and ok_dup
+        assert j_dup["job_id"] == ja1["job_id"] and j_dup["deduplicated"] is True
+
+        # Cancel alice-2 before release; Bob should run immediately after alice-1
+        st_c, body_c = jq.cancel_job(str(ja2["job_id"]), caller_role="ir_analyst_user", caller_email="alice@univ.edu")
+        assert st_c == HTTPStatus.OK and body_c["status"] == "cancelled"
+
+        gate.set()
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline and len(order) < 3:
+            time.sleep(0.05)
+        assert order == ["hold", "alice-1", "bob-1"]
+        assert "alice-1" in decider_calls and "bob-1" in decider_calls
+
+        # Enforce concurrent & RPM limits with HTTP 429
+        rpm_q = web_app.EduAIJobQueue(
+            max_queue=10,
+            max_workers=1,
+            runner=lambda q, r: {"sql": "SELECT 1", "row_count": 1},
+            ledger_path=ledger,
+            audit_path=audit,
+            max_concurrent_per_user=10,
+            rpm_per_user=2,
+            daily_budget_per_user=10,
+        )
+        try:
+            assert rpm_q.enqueue(role="provost_user", question="q1", user_email="p@univ.edu")[0]
+            assert rpm_q.enqueue(role="provost_user", question="q2", user_email="p@univ.edu")[0]
+            ok_r, rej_r = rpm_q.enqueue(role="provost_user", question="q3", user_email="p@univ.edu")
+            assert not ok_r and rej_r["http_status"] == 429
+        finally:
+            rpm_q.shutdown()
+    finally:
+        gate.set()
+        jq.shutdown()
 

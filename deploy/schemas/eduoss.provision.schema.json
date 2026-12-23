@@ -1,5 +1,117 @@
 {
   "$defs": {
+    "AiRuntimeConfig": {
+      "description": "Conservative single-residency AI defaults, scale-up gates, and 5-layer load throttling config.",
+      "properties": {
+        "residency_policy": {
+          "default": "single_residency",
+          "enum": [
+            "single_residency",
+            "pinned_warm"
+          ],
+          "title": "Residency Policy",
+          "type": "string"
+        },
+        "max_loaded_models": {
+          "default": 1,
+          "maximum": 8,
+          "minimum": 1,
+          "title": "Max Loaded Models",
+          "type": "integer"
+        },
+        "num_parallel": {
+          "default": 1,
+          "maximum": 16,
+          "minimum": 1,
+          "title": "Num Parallel",
+          "type": "integer"
+        },
+        "keep_alive": {
+          "default": "0",
+          "title": "Keep Alive",
+          "type": "string"
+        },
+        "min_ram_for_pinned_gb": {
+          "default": 48.0,
+          "maximum": 1024.0,
+          "minimum": 16.0,
+          "title": "Min Ram For Pinned Gb",
+          "type": "number"
+        },
+        "max_concurrent_per_user": {
+          "default": 2,
+          "maximum": 16,
+          "minimum": 1,
+          "title": "Max Concurrent Per User",
+          "type": "integer"
+        },
+        "rpm_per_user": {
+          "default": 12,
+          "maximum": 600,
+          "minimum": 1,
+          "title": "Rpm Per User",
+          "type": "integer"
+        },
+        "daily_budget_per_user": {
+          "default": 200,
+          "maximum": 10000,
+          "minimum": 1,
+          "title": "Daily Budget Per User",
+          "type": "integer"
+        },
+        "max_prompt_chars": {
+          "default": 2000,
+          "maximum": 32000,
+          "minimum": 64,
+          "title": "Max Prompt Chars",
+          "type": "integer"
+        },
+        "cooldown_seconds": {
+          "default": 0.0,
+          "maximum": 60.0,
+          "minimum": 0.0,
+          "title": "Cooldown Seconds",
+          "type": "number"
+        },
+        "num_predict": {
+          "default": 512,
+          "maximum": 8192,
+          "minimum": 64,
+          "title": "Num Predict",
+          "type": "integer"
+        },
+        "num_ctx": {
+          "default": 8192,
+          "maximum": 131072,
+          "minimum": 1024,
+          "title": "Num Ctx",
+          "type": "integer"
+        },
+        "ollama_timeout_s": {
+          "default": 120,
+          "maximum": 600,
+          "minimum": 5,
+          "title": "Ollama Timeout S",
+          "type": "integer"
+        },
+        "duckdb_timeout_s": {
+          "default": 15,
+          "maximum": 120,
+          "minimum": 1,
+          "title": "Duckdb Timeout S",
+          "type": "integer"
+        },
+        "queue_wait_circuit_breaker_s": {
+          "default": 180,
+          "maximum": 3600,
+          "minimum": 10,
+          "title": "Queue Wait Circuit Breaker S",
+          "type": "integer"
+        }
+      },
+      "title": "AiRuntimeConfig",
+      "type": "object"
+    },
     "BackupStorageConfig": {
       "description": "Object storage, backup cadence, cloud S3/IRSA, and asymmetric/KMS encryption settings.",
       "properties": {
@@ -559,6 +671,9 @@
           "default": true,
           "title": "Allow Cpu Fallback",
           "type": "boolean"
+        },
+        "ai": {
+          "$ref": "#/$defs/AiRuntimeConfig"
         }
       },
       "title": "RuntimeSizingConfig",
