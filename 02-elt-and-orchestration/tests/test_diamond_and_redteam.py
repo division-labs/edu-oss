@@ -80,7 +80,7 @@ def test_diamond_plan_memory_parser_and_cli_dry_run() -> None:
     assert verify_diamond_e2e.resolve_validation_mode("auto", {"EDUOSS_ENV": "demo"}) == "demo"
 
     remote_plan = verify_diamond_e2e.build_diamond_plan(
-        base_url="https://analytics.university.edu",
+        base_url="https://data.university.edu",
         mode="standup",
         max_memory_gib=12.0,
     )
@@ -89,7 +89,7 @@ def test_diamond_plan_memory_parser_and_cli_dry_run() -> None:
     assert remote_plan["mode"] == "standup"
 
     proc = subprocess.run(
-        [sys.executable, str(REPO_ROOT / "scripts" / "verify_diamond_e2e.py"), "--dry-run", "--base-url", "https://analytics.university.edu", "--mode", "standup"],
+        [sys.executable, str(REPO_ROOT / "scripts" / "verify_diamond_e2e.py"), "--dry-run", "--base-url", "https://data.university.edu", "--mode", "standup"],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
@@ -97,13 +97,13 @@ def test_diamond_plan_memory_parser_and_cli_dry_run() -> None:
     )
     assert proc.returncode == 0, proc.stderr
     parsed = json.loads(proc.stdout)
-    assert parsed["base_url"] == "https://analytics.university.edu"
+    assert parsed["base_url"] == "https://data.university.edu"
     assert "superset_tabs_filters_and_dean_rls" in parsed["checks"]
 
 
 def test_redteam_cli_dry_run_and_offline_adversarial_probes() -> None:
     proc = subprocess.run(
-        [sys.executable, str(REPO_ROOT / "scripts" / "security_redteam.py"), "--dry-run", "--base-url", "https://analytics.university.edu", "--mode", "standup"],
+        [sys.executable, str(REPO_ROOT / "scripts" / "security_redteam.py"), "--dry-run", "--base-url", "https://data.university.edu", "--mode", "standup"],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
@@ -116,7 +116,7 @@ def test_redteam_cli_dry_run_and_offline_adversarial_probes() -> None:
 
     # Offline role-escalation & workspace traversal probe must pass on all OSes without Docker
     ok_role, detail_role = security_redteam._probe_role_escalation_and_workspace_traversal(
-        "https://analytics.university.edu",
+        "https://data.university.edu",
         "standup",
         {},
         None,
@@ -125,7 +125,7 @@ def test_redteam_cli_dry_run_and_offline_adversarial_probes() -> None:
 
     # Static container hardening probe passes offline when no Docker project is passed
     ok_posture, detail_posture = security_redteam._probe_container_posture_ro_tamper_and_egress_isolation(
-        "https://analytics.university.edu",
+        "https://data.university.edu",
         "standup",
         {},
         None,

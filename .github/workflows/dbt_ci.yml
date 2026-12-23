@@ -174,6 +174,6 @@ jobs:
         run: |
           uv run --no-sync python scripts/render_provision_iac.py --check
           uv run --no-sync python scripts/setup_center_node.py --platform auto --dry-run
-          uv run --no-sync python scripts/verify_diamond_e2e.py --dry-run --base-url https://analytics.university.edu --mode standup
-          uv run --no-sync python scripts/security_redteam.py --dry-run --base-url https://analytics.university.edu --mode standup
+          uv run --no-sync python scripts/verify_diamond_e2e.py --dry-run --base-url https://data.university.edu --mode standup
+          uv run --no-sync python scripts/security_redteam.py --dry-run --base-url https://data.university.edu --mode standup
           uv run --no-sync pytest -q 02-elt-and-orchestration/tests/test_provision_schema.py 02-elt-and-orchestration/tests/test_provision_iac.py 02-elt-and-orchestration/tests/test_diamond_and_redteam.py

@@ -209,7 +209,7 @@ def test_doctor_watch_alert_mode_shadow_tls_jwks_and_disk_saturation(tmp_path: P
 
     ext_fail = doctor.check_tls_and_jwks_expiry(
         {"EDUOSS_ENV": "production", "EDUOSS_SECURITY_PROFILE": "standup", "EDUOSS_TLS_MODE": "acme", "OIDC_ISSUER_URL": "https://idp.university.edu"},
-        tls_inspector=lambda _u: (2.0, "CN=analytics.university.edu"),
+        tls_inspector=lambda _u: (2.0, "CN=data.university.edu"),
         jwks_inspector=lambda _i, _v: (True, 2, "https://idp.university.edu/keys"),
     )
     by_name = {c.name: c for c in ext_fail}
@@ -218,7 +218,7 @@ def test_doctor_watch_alert_mode_shadow_tls_jwks_and_disk_saturation(tmp_path: P
 
     ext_warn = doctor.check_tls_and_jwks_expiry(
         {"EDUOSS_ENV": "production", "EDUOSS_SECURITY_PROFILE": "standup", "EDUOSS_TLS_MODE": "acme"},
-        tls_inspector=lambda _u: (10.0, "CN=analytics.university.edu"),
+        tls_inspector=lambda _u: (10.0, "CN=data.university.edu"),
     )
     assert ext_warn[0].status == doctor.STATUS_WARN
 

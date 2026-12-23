@@ -177,7 +177,7 @@ def _probe_role_escalation_and_workspace_traversal(
             {
                 "mode": "production",
                 "security_profile": "standup",
-                "domain": "analytics.university.edu",
+                "domain": "data.university.edu",
                 "identity": {"issuer_url": "https://idp.university.edu", "allowed_domains": ["university.edu"], "require_mfa": True},
                 "email": {"mode": "mailpit_demo", "intake_address": "ir-helpdesk@university.edu"},
             }
