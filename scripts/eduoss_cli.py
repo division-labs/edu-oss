@@ -17,7 +17,6 @@ if str(REPO_ROOT) not in sys.path:
 from scripts.console_ui import StepProgress
 from scripts.runtime_env import detect_nvidia_gpu_and_runtime, resolve_local_ca_verify, venv_bin_dir, venv_executable
 from scripts.runtime_env import load_env_defaults as _load_env_file
-from scripts.runtime_secrets import get_secret
 
 __all__ = ["cmd_bootstrap", "cmd_prod_up", "ensure_internal_tls_certs", "main", "venv_bin_dir", "venv_executable"]
 
@@ -96,6 +95,7 @@ def cmd_minio_init(repo_root: Path = REPO_ROOT) -> int:
     from minio.versioningconfig import VersioningConfig
 
     # Load `.env` and construct MinIO root client from endpoint + secret helpers.
+    from scripts.runtime_secrets import get_secret
     _load_env_file(repo_root / ".env")
     endpoint = os.getenv("MINIO_ENDPOINT", "http://localhost:9000")
     secure = endpoint.startswith("https://")
