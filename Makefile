@@ -20,7 +20,7 @@ ifneq ($(strip $(EDUOSS_PULL_POLICY)),)
 export EDUOSS_PULL_POLICY
 endif
 
-.PHONY: help bootstrap quickstart quickstart-full demo-up demo-pull demo-down demo-reset start start-core prod-up validate-env doctor check-hardening break-glass transition-email transition-standup export-ca compliance-audit restore-drill backup-worm-init deploy-upgrade rollback restore-live stop down reset eduai dagster phase1-up phase1-down minio-init init-campus purge-synthetic bronze-contract-check seed-ci seed-full dbt-build reconcile lint test test-rls-live verify-seams smoke-test live-e2e vscode-setup pdf clean
+.PHONY: help bootstrap quickstart quickstart-full demo-up demo-pull demo-down demo-reset start start-core prod-up validate-env doctor check-hardening render-iac verify-iac break-glass transition-email transition-standup export-ca compliance-audit restore-drill backup-worm-init deploy-upgrade rollback restore-live stop down reset eduai dagster phase1-up phase1-down minio-init init-campus purge-synthetic bronze-contract-check seed-ci seed-full dbt-build reconcile lint test test-rls-live verify-seams smoke-test live-e2e vscode-setup pdf clean
 
 help: ## Show available edu-oss starter commands
 	@awk 'BEGIN {FS = ":.*##"; printf "\n\033[1medu-oss — Higher-Education Data & Analytics Stack Commands\033[0m\n\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2} END {print ""} END {print "  Options: V=1 (or VERBOSE=1) for raw logs; PULL=1 to force-pull GHCR images.\n"}' $(MAKEFILE_LIST)
@@ -63,6 +63,12 @@ doctor: ## Read-only operator preflight & FERPA/ingress/backup health diagnostic
 
 check-hardening: ## Audit CIS/NIST container hardening, internal network split, and zero credential broadcast
 	$(VENV_BIN)/python scripts/check_container_hardening.py
+
+render-iac: ## Render OpenTofu, Ansible CIS, cloud-init-cis, and k3s/Helm artifacts from PROVISION_CONFIG
+	$(VENV_BIN)/python scripts/render_provision_iac.py $(if $(PROVISION_CONFIG),--config $(PROVISION_CONFIG),)
+
+verify-iac: ## Verify committed OpenTofu, Ansible CIS, cloud-init-cis, and Helm artifacts match provision schema
+	$(VENV_BIN)/python scripts/render_provision_iac.py --check $(if $(PROVISION_CONFIG),--config $(PROVISION_CONFIG),)
 
 BREAK_GLASS_REASON ?=
 break-glass: ## Issue an audited local break-glass emergency token during IdP outages (pass BREAK_GLASS_REASON="...")

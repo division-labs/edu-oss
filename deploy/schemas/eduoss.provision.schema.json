@@ -346,6 +346,94 @@
       "title": "EmailConfig",
       "type": "object"
     },
+    "IacTopologyConfig": {
+      "description": "Enterprise IaC topology, 4-pool node placement, storage classes, and CIS OS-hardening flags.",
+      "properties": {
+        "topology_mode": {
+          "default": "single_node",
+          "enum": [
+            "single_node",
+            "pooled_cluster"
+          ],
+          "title": "Topology Mode",
+          "type": "string"
+        },
+        "workspace_runtime_class": {
+          "default": "",
+          "enum": [
+            "",
+            "kata",
+            "gvisor"
+          ],
+          "title": "Workspace Runtime Class",
+          "type": "string"
+        },
+        "storage_class_rwo": {
+          "default": "local-path",
+          "minLength": 1,
+          "title": "Storage Class Rwo",
+          "type": "string"
+        },
+        "storage_class_rwx": {
+          "default": "longhorn",
+          "minLength": 1,
+          "title": "Storage Class Rwx",
+          "type": "string"
+        },
+        "secret_store_name": {
+          "default": "eduoss-vault-store",
+          "minLength": 1,
+          "title": "Secret Store Name",
+          "type": "string"
+        },
+        "secret_store_kind": {
+          "default": "ClusterSecretStore",
+          "enum": [
+            "ClusterSecretStore",
+            "SecretStore"
+          ],
+          "title": "Secret Store Kind",
+          "type": "string"
+        },
+        "enable_luks": {
+          "default": true,
+          "title": "Enable Luks",
+          "type": "boolean"
+        },
+        "enable_nftables": {
+          "default": true,
+          "title": "Enable Nftables",
+          "type": "boolean"
+        },
+        "enable_auditd": {
+          "default": true,
+          "title": "Enable Auditd",
+          "type": "boolean"
+        },
+        "enable_systemd_creds": {
+          "default": true,
+          "title": "Enable Systemd Creds",
+          "type": "boolean"
+        },
+        "k8s_namespace": {
+          "default": "eduoss",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "K8S Namespace",
+          "type": "string"
+        },
+        "external_secret_api_version": {
+          "default": "external-secrets.io/v1",
+          "enum": [
+            "external-secrets.io/v1",
+            "external-secrets.io/v1beta1"
+          ],
+          "title": "External Secret Api Version",
+          "type": "string"
+        }
+      },
+      "title": "IacTopologyConfig",
+      "type": "object"
+    },
     "IdentityConfig": {
       "description": "OIDC / SSO identity provider, MFA enforcement, session store, and RBAC group mapping.",
       "properties": {
@@ -1003,6 +1091,9 @@
     },
     "user_quotas": {
       "$ref": "#/$defs/UserQuotaConfig"
+    },
+    "iac": {
+      "$ref": "#/$defs/IacTopologyConfig"
     }
   },
   "title": "EduossProvisionConfig",

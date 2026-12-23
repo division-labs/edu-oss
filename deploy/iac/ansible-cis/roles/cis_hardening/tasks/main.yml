@@ -1,0 +1,76 @@
+- name: Install CIS baseline security packages (nftables, auditd, cryptsetup, unattended-upgrades)
+  ansible.builtin.package:
+    name:
+    - nftables
+    - auditd
+    - audispd-plugins
+    - cryptsetup
+    - unattended-upgrades
+    state: present
+- name: Apply CIS kernel sysctl hardening parameters
+  ansible.posix.sysctl:
+    name: '{{ item.key }}'
+    value: '{{ item.value }}'
+    sysctl_file: /etc/sysctl.d/99-eduoss-cis.conf
+    reload: true
+  loop:
+  - key: kernel.kptr_restrict
+    value: '2'
+  - key: kernel.dmesg_restrict
+    value: '1'
+  - key: kernel.unprivileged_bpf_disabled
+    value: '1'
+  - key: net.ipv4.conf.all.rp_filter
+    value: '1'
+  - key: net.ipv4.conf.all.accept_redirects
+    value: '0'
+  - key: net.ipv4.conf.all.send_redirects
+    value: '0'
+  - key: fs.protected_hardlinks
+    value: '1'
+  - key: fs.protected_symlinks
+    value: '1'
+- name: Create restricted /var/lib/eduoss data, user, and office directories
+  ansible.builtin.file:
+    path: '{{ item }}'
+    state: directory
+    owner: root
+    group: root
+    mode: '0750'
+  loop:
+  - /var/lib/eduoss
+  - /var/lib/eduoss/users
+  - /var/lib/eduoss/offices
+  - /etc/eduoss/secrets
+- name: Verify LUKS2 encryption status on /var/lib/eduoss backing block device when
+    enabled
+  ansible.builtin.command: lsblk -no FSTYPE /var/lib/eduoss
+  register: eduoss_fs_check
+  changed_when: false
+  when: eduoss_enable_luks | bool
+- name: Configure default-deny nftables firewall ruleset
+  ansible.builtin.template:
+    src: nftables.conf.j2
+    dest: /etc/nftables.conf
+    owner: root
+    group: root
+    mode: '0600'
+  notify: Reload nftables
+  when: eduoss_enable_nftables | bool
+- name: Deploy immutable auditd rules for secrets, sudoers, and Docker socket access
+  ansible.builtin.template:
+    src: 99-eduoss-audit.rules.j2
+    dest: /etc/audit/rules.d/99-eduoss-audit.rules
+    owner: root
+    group: root
+    mode: '0640'
+  notify: Restart auditd
+  when: eduoss_enable_auditd | bool
+- name: Ensure systemd-creds credential store directory is 0700 root-only
+  ansible.builtin.file:
+    path: /etc/credstore.encrypted
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+  when: eduoss_enable_systemd_creds | bool

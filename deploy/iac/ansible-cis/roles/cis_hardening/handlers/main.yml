@@ -1,0 +1,8 @@
+- name: Reload nftables
+  ansible.builtin.service:
+    name: nftables
+    state: reloaded
+    enabled: true
+- name: Restart auditd
+  ansible.builtin.command: augenrules --load
+  changed_when: true

@@ -1,0 +1,5 @@
+-w /etc/eduoss/secrets -p wa -k eduoss_secrets
+-w /etc/credstore.encrypted -p wa -k eduoss_systemd_creds
+-w /var/run/docker.sock -p rwxa -k eduoss_docker_socket
+-w /etc/sudoers -p wa -k eduoss_priv_esc
+-e 2
