@@ -1066,6 +1066,67 @@ def test_bi_duckdb_snapshot_excludes_restricted_models(tmp_path: Path) -> None:
     assert "main_gold.fct_survey_responses" not in actual
 
 
+def test_superset_tab_scoped_native_filters_and_column_descriptions() -> None:
+    import runpy
+
+    mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py"))
+    ds_ids = {
+        "sem_enrollment_kpis": 1,
+        "mart_ipeds_retention": 3,
+        "mart_student_risk_holds": 4,
+        "mart_course_bottlenecks": 5,
+        "mart_net_tuition_aid": 6,
+        "mart_cds_enrollment_admissions": 7,
+        "mart_ipeds_fall_enrollment_gr": 8,
+        "mart_ipeds_gr_om_outcomes": 9,
+        "fct_institutional_planning_events": 13,
+    }
+    chart_groups = {
+        "tab1_kpis": [1, 2, 3],
+        "tab1_term_charts": [4, 5, 6],
+        "tab2": [7, 8],
+        "tab3": [11, 12, 13],
+        "tab4": [14, 15, 16],
+        "tab5_cds": [17, 18],
+        "tab5_grad": [19, 20],
+        "tab6_term": [22, 23, 24],
+        "tab6_milestones": [22],
+        "tab6_where_now": [25],
+    }
+    nfs = mod["build_dashboard_native_filters"](ds_ids, chart_groups, has_ftft_ret=True, has_ipeds_gr=True)
+    by_id = {f["id"]: f for f in nfs}
+    assert len(nfs) == 13
+    # Enrollment Term Code excludes fixed latest-term KPI cards (1,2,3) and never leaks to other tabs
+    assert by_id["NATIVE_FILTER-TERM"]["scope"] == {"rootPath": ["TAB-1"], "excluded": [1, 2, 3]}
+    assert by_id["NATIVE_FILTER-TERM"]["chartsInScope"] == [4, 5, 6]
+    # Student Campus applies strictly to TAB-1 & TAB-4 (never mart_course_bottlenecks)
+    assert by_id["NATIVE_FILTER-CAMPUS"]["tabsInScope"] == ["TAB-1", "TAB-4"]
+    assert set(by_id["NATIVE_FILTER-CAMPUS"]["chartsInScope"]) == {1, 2, 3, 4, 5, 6, 14, 15, 16}
+    # Course DFW keeps class_campus_code distinct from student_campus_code
+    assert by_id["NATIVE_FILTER-CLASS-CAMPUS"]["targets"][0]["column"]["name"] == "class_campus_code"
+    assert by_id["NATIVE_FILTER-CLASS-CAMPUS"]["tabsInScope"] == ["TAB-3"]
+    # Tab 5 separates CDS reporting_term_code from 6-yr IPEDS GR cohort_term_code
+    assert by_id["NATIVE_FILTER-CDS-TERM"]["chartsInScope"] == [17, 18]
+    assert by_id["NATIVE_FILTER-GRAD-COHORT-TERM"]["chartsInScope"] == [19, 20]
+    # Tab 6 excludes fixed current-quarter Where Are We Now? table from Planning Term
+    assert 25 in by_id["NATIVE_FILTER-PLANNING-TERM"]["scope"]["excluded"]
+    assert 25 not in by_id["NATIVE_FILTER-PLANNING-TERM"]["chartsInScope"]
+
+    # Cross-filter chart_configuration scopes each chart strictly within its own tab
+    cc, gc = mod["build_dashboard_chart_configuration"](
+        {"TAB-1": [1, 2, 3], "TAB-3": [11, 12, 13]}
+    )
+    assert cc["1"]["crossFilters"]["chartsInScope"] == [2, 3]
+    assert cc["11"]["crossFilters"]["scope"]["rootPath"] == ["TAB-3"]
+    assert set(gc["chartsInScope"]) == {1, 2, 3, 11, 12, 13}
+
+    # Governance + dbt schema.yml descriptions cover both core role-playing & Data Refresh Calendar columns
+    descs = mod["load_column_governance_descriptions"]()
+    assert "student_campus_code" in descs and "class_campus_code" in descs
+    assert "cohort_term_code" in descs and "retention_term_code" in descs
+    assert "data_element_id" in descs and "sla_max_latency_hours" in descs
+
+
 def test_bootstrap_scripts_skip_demo_data_in_production(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import runpy
     from types import SimpleNamespace
@@ -1478,7 +1539,7 @@ def test_demo_auth_dex_profile_config_roles_and_production_guard() -> None:
         validate_fn({**base_prod, "EDUOSS_DEMO_AUTH": "true"})
 
     with pytest.raises(ValidationError, match="Dex"):
-        validate_fn({**base_prod, "OIDC_ISSUER_URL": "https://demo.campus.edu/dex"})
+        validate_fn({**base_prod, "OIDC_ISSUER_URL": "https://demo.university.edu/dex"})
 
     demo_cfg = validate_fn({"EDUOSS_ENV": "demo", "COMPOSE_PROFILES": "demo-auth", "OIDC_ISSUER_URL": "https://localhost/dex"})
     assert demo_cfg.eduoss_env == "demo" and demo_cfg.demo_auth_enabled is True
@@ -1855,11 +1916,11 @@ def test_demo_stack_and_stop_stack_lifecycle_configs(
     assert campus_env["OAUTH2_PROXY_SKIP_OIDC_DISCOVERY"] == "false"
 
     # 2. demo_up dry-run defaults to pull-first (--no-build) and supports explicit --build override
-    (tmp_path / ".env").write_text("EDUOSS_DOMAIN=demo.campus.edu\n", encoding="utf-8")
+    (tmp_path / ".env").write_text("EDUOSS_DOMAIN=demo.university.edu\n", encoding="utf-8")
     plan = demo_mod["demo_up"](repo_root=tmp_path, scale="ci", open_browser=False, dry_run=True)
     assert plan["dry_run"] is True
     assert plan["project"] == "eduoss_demo"
-    assert plan["portal_url"] == "https://demo.campus.edu/"
+    assert plan["portal_url"] == "https://demo.university.edu/"
     assert plan["build"] is False
     assert plan["pull_policy"] == "missing"
     assert "--no-build" in plan["command"] and "--build" not in plan["command"]
@@ -3732,7 +3793,7 @@ def test_phase0_systemic_hardening_caddy_parity_killswitch_crypto_and_hecvat(
         )
     )
     assert proj == "eduoss_demo"
-    assert runtime_env.resolve_portal_base_url({"EDUOSS_DOMAIN": "ir.campus.edu"}) == "https://ir.campus.edu"
+    assert runtime_env.resolve_portal_base_url({"EDUOSS_DOMAIN": "data.university.edu"}) == "https://data.university.edu"
 
     # 4. EduAI global & per-role incident kill switch (HECVAT 4.1.6 AIGN-02 / AIPL-03 / AIPL-04)
     import importlib.util

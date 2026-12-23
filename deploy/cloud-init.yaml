@@ -4,9 +4,9 @@
 # Usage:
 #   Pass directly as VM user-data (AWS/Azure/GCP/Hetzner/DigitalOcean/KVM).
 #   Optional overrides in /etc/eduoss-vm.env before running /opt/eduoss/bin/bootstrap-vm.sh:
-#     EDUOSS_DOMAIN=demo.campus.edu        # Public DNS name (or omit for Tailscale/self-signed)
+#     EDUOSS_DOMAIN=demo.university.edu    # Public DNS name (or omit for Tailscale/self-signed)
 #     EDUOSS_INGRESS_MODE=caddy_acme       # caddy_acme | caddy_internal | tailscale
-#     EDUOSS_ACME_EMAIL=ir-ops@campus.edu
+#     EDUOSS_ACME_EMAIL=ir-ops@university.edu
 #     TAILSCALE_AUTHKEY=tskey-auth-...     # Required when EDUOSS_INGRESS_MODE=tailscale
 #     EDUOSS_GPU_MODE=false                # true enables --profile gpu + gemma4:26b (auto-detects host GPU first)
 #     EDUOSS_CPU_OLLAMA_MODEL=hf.co/unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q2_K_XL  # 2-bit Gemma 4 26B MoE CPU fallback via ollama pull

@@ -21,12 +21,12 @@ Deploy a turnkey, zero-trust **`edu-oss` Remote Demo & Pilot Box** on any Ubuntu
 
 ### Option A: Public HTTPS via Caddy ACME (Custom Domain)
 
-1. Point an `A` / `AAAA` DNS record (for example `demo.campus.edu`, and optionally wildcard `*.demo.campus.edu` if using [`deploy/Caddyfile.subdomains`](../deploy/Caddyfile.subdomains)) to your VM's public IP.
+1. Point an `A` / `AAAA` DNS record (for example `demo.university.edu`, and optionally wildcard `*.demo.university.edu` if using [`deploy/Caddyfile.subdomains`](../deploy/Caddyfile.subdomains)) to your VM's public IP.
 2. Provide [`deploy/cloud-init.yaml`](../deploy/cloud-init.yaml) as VM **user-data** on launch (or write `/etc/eduoss-vm.env` first):
    ```bash
-   EDUOSS_DOMAIN=demo.campus.edu
+   EDUOSS_DOMAIN=demo.university.edu
    EDUOSS_INGRESS_MODE=caddy_acme
-   EDUOSS_ACME_EMAIL=ir-ops@campus.edu
+   EDUOSS_ACME_EMAIL=ir-ops@university.edu
    ```
 3. Cloud-init configures `ufw` (`22`, `80`, `443` only), generates random `.env` secrets (`0600`), pulls `ghcr.io/division-labs/*:${EDUOSS_IMAGE_TAG}`, starts `deploy/docker-compose.prod.yml --profile demo-auth`, seeds the university dataset, and runs `make doctor`.
 

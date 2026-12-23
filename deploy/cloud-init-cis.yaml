@@ -50,8 +50,8 @@ write_files:
 - path: /etc/eduoss/provision-meta.json
   permissions: '0600'
   owner: root:root
-  content: "{\n  \"domain\": \"ir-sandbox.university.edu\",\n  \"topology_mode\":\
-    \ \"pooled_cluster\",\n  \"ingress_mode\": \"caddy_acme\",\n  \"security_profile\"\
+  content: "{\n  \"domain\": \"data-sandbox.university.edu\",\n  \"topology_mode\"\
+    : \"pooled_cluster\",\n  \"ingress_mode\": \"caddy_acme\",\n  \"security_profile\"\
     : \"demo\"\n}\n"
 runcmd:
 - - sysctl

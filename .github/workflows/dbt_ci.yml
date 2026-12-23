@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   lint-and-test:
     runs-on: ubuntu-latest
@@ -151,3 +155,29 @@ jobs:
         run: |
           uv run --with ansible-core --with ansible-lint ansible-playbook --syntax-check -i deploy/iac/ansible-cis/inventory.ini deploy/iac/ansible-cis/playbook.yml
           uv run --with ansible-core --with ansible-lint ansible-lint deploy/iac/ansible-cis/playbook.yml
+
+  cross-platform-cli-matrix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python 3.12 via uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          python-version: "3.12"
+          cache-dependency-glob: uv.lock
+
+      - name: Install core & dev dependencies
+        run: uv sync --frozen --extra phase1 --extra dev
+
+      - name: Verify cross-platform CLI, non-localhost provision schema, IaC & validation suites
+        run: |
+          uv run --no-sync python scripts/render_provision_iac.py --check
+          uv run --no-sync python scripts/setup_center_node.py --platform auto --dry-run
+          uv run --no-sync python scripts/verify_diamond_e2e.py --dry-run --base-url https://data.university.edu --mode standup
+          uv run --no-sync python scripts/security_redteam.py --dry-run --base-url https://data.university.edu --mode standup
+          uv run --no-sync pytest -q 02-elt-and-orchestration/tests/test_provision_schema.py 02-elt-and-orchestration/tests/test_provision_iac.py 02-elt-and-orchestration/tests/test_diamond_and_redteam.py

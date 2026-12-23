@@ -52,6 +52,9 @@ BI_DUCKDB = REPO_ROOT / "data" / "bi" / "university_lakehouse_bi.duckdb"
 DBT_ANALYTICS_DIR = REPO_ROOT / "02-elt-and-orchestration" / "university_analytics"
 DBT_MANIFEST = DBT_ANALYTICS_DIR / "target" / "manifest.json"
 DASHBOARD_SPEC_PATH = Path(__file__).resolve().parent / "institutional_analytics_dashboard.json"
+COLUMN_GOVERNANCE_CATALOG_PATH = (
+    REPO_ROOT / "03-data-governance" / "glossary" / "column_governance_catalog.yaml"
+)
 BI_ALLOWED_SENSITIVITY = frozenset({"L1_Public", "L2_Internal"})
 BI_SCHEMAS = ("main_gold", "main_semantic")
 
@@ -59,6 +62,35 @@ BI_SCHEMAS = ("main_gold", "main_semantic")
 def load_dashboard_spec(spec_path: Path = DASHBOARD_SPEC_PATH) -> dict[str, object]:
     """Load the declarative Certified Dashboard, RBAC, and RLS specification."""
     return dict(json.loads(spec_path.read_text(encoding="utf-8")))
+
+
+def load_column_governance_descriptions(
+    catalog_path: Path = COLUMN_GOVERNANCE_CATALOG_PATH,
+    analytics_dir: Path = DBT_ANALYTICS_DIR,
+) -> dict[str, str]:
+    """Load canonical column descriptions from dbt schema.yml + governance catalog for Superset UI tooltips."""
+    out: dict[str, str] = {}
+    models_dir = analytics_dir / "models"
+    if models_dir.is_dir():
+        for schema_yml in sorted(models_dir.rglob("schema.yml")):
+            doc = yaml.safe_load(schema_yml.read_text(encoding="utf-8")) or {}
+            for model in doc.get("models", []) or []:
+                for col in model.get("columns", []) or []:
+                    if isinstance(col, dict):
+                        cname = str(col.get("name") or "").strip().lower()
+                        cdesc = str(col.get("description") or "").strip()
+                        if cname and cdesc and cname not in out:
+                            out[cname] = cdesc
+    if catalog_path.is_file():
+        doc = yaml.safe_load(catalog_path.read_text(encoding="utf-8")) or {}
+        cols = doc.get("columns") or {}
+        if isinstance(cols, dict):
+            for name, meta in cols.items():
+                if isinstance(meta, dict):
+                    desc = str(meta.get("description") or "").strip()
+                    if desc:
+                        out[str(name).strip().lower()] = desc
+    return out
 
 
 def get_bi_eligible_models(
@@ -214,6 +246,61 @@ class SupersetClient:
         )
         create_resp.raise_for_status()
         return int(create_resp.json()["id"])
+
+    def sync_dataset_column_descriptions(
+        self,
+        dataset_id: int,
+        descriptions: dict[str, str],
+    ) -> int:
+        """Populate Superset dataset column descriptions from the governance catalog idempotently."""
+        if not descriptions:
+            return 0
+        detail_resp = self.session.get(
+            f"{self.base_url}/api/v1/dataset/{dataset_id}",
+            timeout=30,
+        )
+        detail_resp.raise_for_status()
+        raw_cols = (detail_resp.json().get("result") or {}).get("columns") or []
+        if not raw_cols:
+            return 0
+
+        allowed_fields = (
+            "id",
+            "column_name",
+            "type",
+            "advanced_data_type",
+            "verbose_name",
+            "description",
+            "expression",
+            "extra",
+            "filterable",
+            "groupby",
+            "is_active",
+            "is_dttm",
+            "python_date_format",
+            "uuid",
+        )
+        updated_cols: list[dict[str, Any]] = []
+        changed = 0
+        for col in raw_cols:
+            if not isinstance(col, dict) or not col.get("column_name"):
+                continue
+            item: dict[str, Any] = {k: col[k] for k in allowed_fields if k in col and col[k] is not None}
+            cname = str(col["column_name"])
+            gov_desc = descriptions.get(cname.lower())
+            if gov_desc and str(col.get("description") or "").strip() != gov_desc:
+                item["description"] = gov_desc
+                changed += 1
+            updated_cols.append(item)
+
+        if changed > 0:
+            put_resp = self.session.put(
+                f"{self.base_url}/api/v1/dataset/{dataset_id}",
+                json={"columns": updated_cols},
+                timeout=30,
+            )
+            put_resp.raise_for_status()
+        return changed
 
     def ensure_chart(
         self,
@@ -378,6 +465,238 @@ def _census_filter() -> list[dict[str, object]]:
     ]
 
 
+def _make_native_filter(
+    *,
+    filter_id: str,
+    name: str,
+    dataset_id: int,
+    column_name: str,
+    root_path: list[str],
+    charts_in_scope: list[int],
+    tabs_in_scope: list[str],
+    excluded: list[int] | None = None,
+) -> dict[str, object]:
+    """Construct an Apache Superset 4.x tab-scoped native select filter."""
+    return {
+        "id": filter_id,
+        "name": name,
+        "filterType": "filter_select",
+        "type": "NATIVE_FILTER",
+        "targets": [{"datasetId": dataset_id, "column": {"name": column_name}}],
+        "defaultDataMask": {"extraFormData": {}, "filterState": {}, "ownState": {}},
+        "controlValues": {"enableEmptyFilter": False, "multiSelect": True},
+        "scope": {"rootPath": root_path, "excluded": list(excluded or [])},
+        "chartsInScope": list(charts_in_scope),
+        "tabsInScope": list(tabs_in_scope),
+    }
+
+
+def build_dashboard_native_filters(
+    datasets: dict[str, int],
+    chart_groups: dict[str, list[int]],
+    *,
+    has_ftft_ret: bool = True,
+    has_ipeds_gr: bool = True,
+) -> list[dict[str, object]]:
+    """Build grain-accurate, tab-scoped Superset native filters preserving Higher Ed role-playing columns."""
+    t1_kpis = chart_groups["tab1_kpis"]
+    t1_term_charts = chart_groups["tab1_term_charts"]
+    t1_all = [*t1_kpis, *t1_term_charts]
+    t2_charts = chart_groups["tab2"]
+    t3_charts = chart_groups["tab3"]
+    t4_charts = chart_groups["tab4"]
+    t5_cds = chart_groups["tab5_cds"]
+    t5_grad = chart_groups["tab5_grad"]
+    t6_term = chart_groups["tab6_term"]
+    t6_milestones = chart_groups["tab6_milestones"]
+    t6_where_now = chart_groups["tab6_where_now"]
+
+    filters: list[dict[str, object]] = [
+        _make_native_filter(
+            filter_id="NATIVE_FILTER-TERM",
+            name="Term Code (Enrollment)",
+            dataset_id=datasets["sem_enrollment_kpis"],
+            column_name="term_code",
+            root_path=["TAB-1"],
+            excluded=t1_kpis,
+            charts_in_scope=t1_term_charts,
+            tabs_in_scope=["TAB-1"],
+        ),
+        _make_native_filter(
+            filter_id="NATIVE_FILTER-CAMPUS",
+            name="Student Campus",
+            dataset_id=datasets["sem_enrollment_kpis"],
+            column_name="student_campus_code",
+            root_path=["TAB-1", "TAB-4"],
+            charts_in_scope=[*t1_all, *t4_charts],
+            tabs_in_scope=["TAB-1", "TAB-4"],
+        ),
+    ]
+
+    if has_ftft_ret:
+        filters.extend(
+            [
+                _make_native_filter(
+                    filter_id="NATIVE_FILTER-COHORT-TERM",
+                    name="Entry Cohort Term",
+                    dataset_id=datasets["mart_ipeds_retention"],
+                    column_name="cohort_term_code",
+                    root_path=["TAB-2"],
+                    charts_in_scope=t2_charts,
+                    tabs_in_scope=["TAB-2"],
+                ),
+                _make_native_filter(
+                    filter_id="NATIVE_FILTER-ENTRY-COLLEGE",
+                    name="Entry College",
+                    dataset_id=datasets["mart_ipeds_retention"],
+                    column_name="entry_college_code",
+                    root_path=["TAB-2"],
+                    charts_in_scope=t2_charts,
+                    tabs_in_scope=["TAB-2"],
+                ),
+            ]
+        )
+    else:
+        filters.extend(
+            [
+                _make_native_filter(
+                    filter_id="NATIVE_FILTER-PERSISTENCE-TERM",
+                    name="Persistence Term",
+                    dataset_id=datasets["mart_student_risk_holds"],
+                    column_name="term_code",
+                    root_path=["TAB-2"],
+                    charts_in_scope=t2_charts,
+                    tabs_in_scope=["TAB-2"],
+                ),
+                _make_native_filter(
+                    filter_id="NATIVE_FILTER-PERSISTENCE-COLLEGE",
+                    name="College",
+                    dataset_id=datasets["mart_student_risk_holds"],
+                    column_name="college_code",
+                    root_path=["TAB-2"],
+                    charts_in_scope=t2_charts,
+                    tabs_in_scope=["TAB-2"],
+                ),
+            ]
+        )
+
+    grad_ds_key = "mart_ipeds_fall_enrollment_gr" if has_ipeds_gr else "mart_ipeds_gr_om_outcomes"
+    filters.extend(
+        [
+            _make_native_filter(
+                filter_id="NATIVE_FILTER-DFW-TERM",
+                name="Course Term",
+                dataset_id=datasets["mart_course_bottlenecks"],
+                column_name="term_code",
+                root_path=["TAB-3"],
+                charts_in_scope=t3_charts,
+                tabs_in_scope=["TAB-3"],
+            ),
+            _make_native_filter(
+                filter_id="NATIVE_FILTER-CLASS-CAMPUS",
+                name="Delivery Campus",
+                dataset_id=datasets["mart_course_bottlenecks"],
+                column_name="class_campus_code",
+                root_path=["TAB-3"],
+                charts_in_scope=t3_charts,
+                tabs_in_scope=["TAB-3"],
+            ),
+            _make_native_filter(
+                filter_id="NATIVE_FILTER-DFW-COLLEGE",
+                name="College (Course)",
+                dataset_id=datasets["mart_course_bottlenecks"],
+                column_name="college_code",
+                root_path=["TAB-3"],
+                charts_in_scope=t3_charts,
+                tabs_in_scope=["TAB-3"],
+            ),
+            _make_native_filter(
+                filter_id="NATIVE_FILTER-DFW-SUBJECT",
+                name="Subject",
+                dataset_id=datasets["mart_course_bottlenecks"],
+                column_name="subject_code",
+                root_path=["TAB-3"],
+                charts_in_scope=t3_charts,
+                tabs_in_scope=["TAB-3"],
+            ),
+            _make_native_filter(
+                filter_id="NATIVE_FILTER-ACADEMIC-YEAR",
+                name="Academic Year",
+                dataset_id=datasets["mart_net_tuition_aid"],
+                column_name="academic_year",
+                root_path=["TAB-4"],
+                charts_in_scope=t4_charts,
+                tabs_in_scope=["TAB-4"],
+            ),
+            _make_native_filter(
+                filter_id="NATIVE_FILTER-CDS-TERM",
+                name="CDS Reporting Term",
+                dataset_id=datasets["mart_cds_enrollment_admissions"],
+                column_name="reporting_term_code",
+                root_path=["TAB-5"],
+                excluded=t5_grad,
+                charts_in_scope=t5_cds,
+                tabs_in_scope=["TAB-5"],
+            ),
+            _make_native_filter(
+                filter_id="NATIVE_FILTER-GRAD-COHORT-TERM",
+                name="Grad Cohort Term",
+                dataset_id=datasets[grad_ds_key],
+                column_name="cohort_term_code",
+                root_path=["TAB-5"],
+                excluded=t5_cds,
+                charts_in_scope=t5_grad,
+                tabs_in_scope=["TAB-5"],
+            ),
+            _make_native_filter(
+                filter_id="NATIVE_FILTER-PLANNING-TERM",
+                name="Planning Term",
+                dataset_id=datasets["fct_institutional_planning_events"],
+                column_name="term_code",
+                root_path=["TAB-6"],
+                excluded=t6_where_now,
+                charts_in_scope=t6_term,
+                tabs_in_scope=["TAB-6"],
+            ),
+            _make_native_filter(
+                filter_id="NATIVE_FILTER-EVENT-CATEGORY",
+                name="Event Category",
+                dataset_id=datasets["fct_institutional_planning_events"],
+                column_name="event_category",
+                root_path=["TAB-6"],
+                excluded=[cid for cid in [*t6_term, *t6_where_now] if cid not in t6_milestones],
+                charts_in_scope=t6_milestones,
+                tabs_in_scope=["TAB-6"],
+            ),
+        ]
+    )
+    return filters
+
+
+def build_dashboard_chart_configuration(
+    tab_chart_groups: dict[str, list[int]],
+) -> tuple[dict[str, object], dict[str, object]]:
+    """Build per-tab Superset cross-filter configuration so interactive clicks stay within compatible grains."""
+    all_ids: list[int] = []
+    chart_config: dict[str, object] = {}
+    for tab_id, cids in tab_chart_groups.items():
+        all_ids.extend(cids)
+        for cid in cids:
+            peers = [other for other in cids if other != cid]
+            chart_config[str(cid)] = {
+                "id": cid,
+                "crossFilters": {
+                    "scope": {"rootPath": [tab_id], "excluded": [cid]},
+                    "chartsInScope": peers,
+                },
+            }
+    global_config: dict[str, object] = {
+        "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
+        "chartsInScope": all_ids,
+    }
+    return chart_config, global_config
+
+
 def main() -> None:
     build_bi_duckdb_snapshot()
     client = SupersetClient(SUPERSET_URL, SUPERSET_USER, SUPERSET_PASSWORD)
@@ -406,6 +725,10 @@ def main() -> None:
         "dim_data_refresh_calendar": client.ensure_dataset(db_id, "main_gold", "dim_data_refresh_calendar"),
         "sem_data_refresh_calendar": client.ensure_dataset(db_id, "main_semantic", "sem_data_refresh_calendar"),
     }
+
+    col_descriptions = load_column_governance_descriptions()
+    for ds_id in datasets.values():
+        client.sync_dataset_column_descriptions(ds_id, col_descriptions)
 
     census_eq = _census_filter()
     latest_term_filter = [
@@ -1448,9 +1771,40 @@ def main() -> None:
         f"CHART-{tbl_where_now}": _chart_node(tbl_where_now, 6, 48, ["ROOT_ID", "GRID_ID", "TABS-MAIN", "TAB-6", "ROW-T6-BOT"]),
     }
 
+    chart_groups: dict[str, list[int]] = {
+        "tab1_kpis": [kpi_headcount, kpi_sch, kpi_net_tuition],
+        "tab1_term_charts": [bar_headcount, bar_sch, tbl_census],
+        "tab2": [t2_bar, t2_tbl],
+        "tab3": [bar_dfw, bar_dfw_modality, tbl_dfw],
+        "tab4": [bar_tuition, donut_tuition_campus, line_discount_rate],
+        "tab5_cds": [bar_cds_funnel, line_admit_yield],
+        "tab5_grad": list(t5_bot_charts),
+        "tab6_term": [bar_planning_milestones, bar_survey_conflicts, bar_refresh_sla],
+        "tab6_milestones": [bar_planning_milestones],
+        "tab6_where_now": [tbl_where_now],
+    }
+    native_filters = build_dashboard_native_filters(
+        datasets,
+        chart_groups,
+        has_ftft_ret=has_ftft_ret,
+        has_ipeds_gr=has_ipeds_gr,
+    )
+    chart_config, global_chart_config = build_dashboard_chart_configuration(
+        {
+            "TAB-1": [kpi_headcount, kpi_sch, kpi_net_tuition, bar_headcount, bar_sch, tbl_census],
+            "TAB-2": [t2_bar, t2_tbl],
+            "TAB-3": [bar_dfw, bar_dfw_modality, tbl_dfw],
+            "TAB-4": [bar_tuition, donut_tuition_campus, line_discount_rate],
+            "TAB-5": [bar_cds_funnel, line_admit_yield, *t5_bot_charts],
+            "TAB-6": [bar_planning_milestones, bar_survey_conflicts, bar_refresh_sla, tbl_where_now],
+        }
+    )
+
     json_metadata: dict[str, object] = {
         "cross_filters_enabled": True,
         "color_scheme": "okabeIto",
+        "chart_configuration": chart_config,
+        "global_chart_configuration": global_chart_config,
         "label_colors": {
             "CAMP_01": "#0072B2",
             "CAMP_02": "#E69F00",
@@ -1476,30 +1830,7 @@ def main() -> None:
             "Developmental": "#CC79A7",
             "Standard Course": "#0072B2",
         },
-        "native_filter_configuration": [
-            {
-                "id": "NATIVE_FILTER-TERM",
-                "name": "Term Code",
-                "filterType": "filter_select",
-                "type": "NATIVE_FILTER",
-                "targets": [{"datasetId": datasets["sem_enrollment_kpis"], "column": {"name": "term_code"}}],
-                "defaultDataMask": {"extraFormData": {}, "filterState": {}, "ownState": {}},
-                "controlValues": {"enableEmptyFilter": False, "multiSelect": True},
-                "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
-                "chartsInScope": all_chart_ids,
-            },
-            {
-                "id": "NATIVE_FILTER-CAMPUS",
-                "name": "Student Campus",
-                "filterType": "filter_select",
-                "type": "NATIVE_FILTER",
-                "targets": [{"datasetId": datasets["sem_enrollment_kpis"], "column": {"name": "student_campus_code"}}],
-                "defaultDataMask": {"extraFormData": {}, "filterState": {}, "ownState": {}},
-                "controlValues": {"enableEmptyFilter": False, "multiSelect": True},
-                "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
-                "chartsInScope": all_chart_ids,
-            },
-        ],
+        "native_filter_configuration": native_filters,
     }
 
     dashboard_css = """

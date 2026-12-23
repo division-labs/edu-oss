@@ -5,7 +5,7 @@
   "source_mode": "campus",
   "calendar_system": "SEMESTER",
   "fiscal_year_start_month": 7,
-  "domain": "ir-sandbox.university.edu",
+  "domain": "data-sandbox.university.edu",
   "tls_mode": "ir-ops@university.edu",
   "ingress_mode": "caddy_acme",
   "acme_email": "ir-ops@university.edu",

@@ -20,7 +20,7 @@ ifneq ($(strip $(EDUOSS_PULL_POLICY)),)
 export EDUOSS_PULL_POLICY
 endif
 
-.PHONY: help bootstrap quickstart quickstart-full demo-up demo-pull demo-down demo-reset start start-core prod-up validate-env doctor check-hardening render-iac verify-iac break-glass transition-email transition-standup export-ca compliance-audit restore-drill backup-worm-init deploy-upgrade rollback restore-live stop down reset eduai dagster phase1-up phase1-down minio-init init-campus purge-synthetic bronze-contract-check seed-ci seed-full dbt-build reconcile lint test test-rls-live verify-seams smoke-test live-e2e vscode-setup pdf clean
+.PHONY: help bootstrap quickstart quickstart-full demo-up demo-pull demo-down demo-reset start start-core prod-up validate-env doctor doctor-watch check-hardening render-iac verify-iac break-glass transition-email transition-standup export-ca compliance-audit restore-drill backup-worm-init deploy-upgrade rollback restore-live stop down reset eduai dagster phase1-up phase1-down minio-init init-campus purge-synthetic bronze-contract-check seed-ci seed-full dbt-build reconcile lint test test-rls-live verify-seams validate-diamond security-redteam security-audit verify-supply-chain smoke-test live-e2e vscode-setup pdf clean
 
 help: ## Show available edu-oss starter commands
 	@awk 'BEGIN {FS = ":.*##"; printf "\n\033[1medu-oss — Higher-Education Data & Analytics Stack Commands\033[0m\n\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2} END {print ""} END {print "  Options: V=1 (or VERBOSE=1) for raw logs; PULL=1 to force-pull GHCR images.\n"}' $(MAKEFILE_LIST)
@@ -60,6 +60,11 @@ validate-env: ## Validate .env secrets and OIDC preflight via pydantic
 
 doctor: ## Read-only operator preflight & FERPA/ingress/backup health diagnostic
 	$(VENV_BIN)/python scripts/doctor.py
+
+DOCTOR_INTERVAL ?= 30
+DOCTOR_ITERATIONS ?= 0
+doctor-watch: ## Continuously poll make doctor for soak testing (respects ALERT_MODE=shadow)
+	$(VENV_BIN)/python scripts/doctor.py --watch --interval $(DOCTOR_INTERVAL) --iterations $(DOCTOR_ITERATIONS) --notify
 
 check-hardening: ## Audit CIS/NIST container hardening, internal network split, and zero credential broadcast
 	$(VENV_BIN)/python scripts/check_container_hardening.py
@@ -166,6 +171,31 @@ test-rls-live: ## Run all 7 PostgreSQL + PgBouncer RLS tests in-network (0 skipp
 
 verify-seams: ## Run pinned 10-seam live cross-service integration suite against active stack
 	$(VENV_BIN)/python scripts/verify_live_seams.py
+
+BASE_URL ?=
+DIAMOND_MODE ?= auto
+validate-diamond: ## Run Diamond Service-Delivery Contract Suite and log hash-chained attestations
+	$(VENV_BIN)/python scripts/verify_diamond_e2e.py --mode $(DIAMOND_MODE) $(if $(BASE_URL),--base-url "$(BASE_URL)",)
+
+security-redteam: ## Run Adversarial Security Red-Team Suite and log hash-chained attestations
+	$(VENV_BIN)/python scripts/security_redteam.py --mode $(DIAMOND_MODE) $(if $(BASE_URL),--base-url "$(BASE_URL)",)
+
+security-audit: ## Run static container hardening, pip-audit dependency scan, and Trivy IaC/config scan
+	$(VENV_BIN)/python scripts/check_container_hardening.py
+	$(VENV_BIN)/python scripts/render_provision_iac.py --check
+	@if command -v uv >/dev/null 2>&1; then uv run --with pip-audit pip-audit --desc on --ignore-vuln CVE-2026-137940; else $(VENV_BIN)/python -m pip_audit --desc on --ignore-vuln CVE-2026-137940; fi
+	@if command -v trivy >/dev/null 2>&1; then trivy config --severity CRITICAL,HIGH --exit-code 1 deploy; else echo "NOTE: trivy CLI not installed locally (enforced in GitHub Actions security-scan job)."; fi
+
+IMAGE_TAG ?= 0.5.0
+verify-supply-chain: ## Verify signed GHCR OCI image provenance (cosign) and SPDX SBOM artifacts
+	@if command -v cosign >/dev/null 2>&1; then \
+		for img in eduoss-app eduoss-superset eduoss-vscodium; do \
+			cosign verify --certificate-identity-regexp="https://github.com/division-labs/edu-oss/.*" --certificate-oidc-issuer="https://token.actions.githubusercontent.com" "ghcr.io/division-labs/$${img}:$(IMAGE_TAG)"; \
+		done; \
+	else \
+		echo "NOTE: cosign CLI not installed locally (Tier 3 release gate)."; \
+	fi
+	@if command -v syft >/dev/null 2>&1; then syft dir:. -o spdx-json=data/exports/eduoss-sbom.spdx.json; fi
 
 smoke-test: ## Health-check live local consoles (:8088, :8502, :8089, :3080, :3000, :8585, :9000) & EduAI RLS
 	@$(VENV_BIN)/python scripts/eduoss_cli.py smoke-test
