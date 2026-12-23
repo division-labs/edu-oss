@@ -569,12 +569,12 @@
   }
 
   .glossary-flow table {
-    font-size: 6.85pt;
-    line-height: 1.16;
+    font-size: 7.45pt;
+    line-height: 1.26;
   }
 
   .glossary-flow td {
-    padding: 0.8px 7px;
+    padding: 2.3px 9px;
   }
 
   .refs ol {
@@ -612,7 +612,7 @@
       <aside class="hero-specs">
         <div class="spec-row">
           <span class="spec-key">Scope</span>
-          <span class="spec-val">Reference Architecture (v0.4.0)</span>
+          <span class="spec-val">Reference Architecture (v0.5.0-rc.4)</span>
         </div>
         <div class="spec-row">
           <span class="spec-key">Profile</span>
@@ -824,7 +824,7 @@
 <span class="tok-cmt"># 3. Production Perimeter, Shadow Reconciliation &amp; Audits (EDUOSS_ENV=production)</span>
 <span class="tok-fn">make validate-env</span> &amp;&amp; <span class="tok-fn">make prod-up</span>             <span class="tok-cmt"># Enforces strong secrets, Campus OIDC &amp; Caddy TLS</span>
 <span class="tok-fn">make reconcile</span> &amp;&amp; <span class="tok-fn">make doctor</span>                 <span class="tok-cmt"># dbt-audit-helper shadow check &amp; stack health gate</span>
-<span class="tok-fn">make compliance-audit</span> &amp;&amp; <span class="tok-fn">make restore-drill</span>   <span class="tok-cmt"># FERPA/pgaudit evidence &amp; non-destructive RPO/RTO</span></pre>
+<span class="tok-fn">make validate-diamond</span> &amp;&amp; <span class="tok-fn">make it-signoff-packet</span> <span class="tok-cmt"># Diamond E2E, Red-Team &amp; CISO/HECVAT 4.1.6 packet</span></pre>
   </div>
   <p style="margin-bottom: 9px;">
     Rather than prescribing a greenfield software build, <code>edu-oss</code> structures its technical and governance
@@ -1472,15 +1472,15 @@
     <table>
       <thead>
         <tr>
-          <th style="width:19%;">Term</th>
-          <th style="width:81%;">Definition</th>
+          <th style="width:21%;">Term</th>
+          <th style="width:79%;">Definition</th>
         </tr>
       </thead>
       <tbody>
         <tr><td><code>3NF</code></td><td>Third Normal Form — Relational database design standard minimizing redundancy and update anomalies in transactional SIS/ERP systems.</td></tr>
         <tr><td><code>ACID</code></td><td>Atomicity, Consistency, Isolation, Durability — Database transaction guarantees ensuring reliable concurrent writes and consistent lakehouse snapshots.</td></tr>
         <tr><td><code>ACTS</code></td><td>Admissions and Consumer Transparency Supplement — Federal NCES/IPEDS supplement collecting disaggregated multi-year admissions, aid, and completion data via a local aggregator and DCS submission.</td></tr>
-        <tr><td><code>ADA / WCAG</code></td><td>ADA Title II &amp; WCAG 2.1 AA — Federal digital accessibility target guiding colorblind-safe BI palettes, direct data labels, and accessible summary-table fallbacks.</td></tr>
+        <tr><td><code>ADA Title II</code></td><td>Americans with Disabilities Act Title II — Federal civil-rights mandate requiring public universities to ensure digital analytics and web services are accessible.</td></tr>
         <tr><td><code>ADR</code></td><td>Architecture Decision Record — Short, version-controlled document capturing a major technical choice, its trade-offs, and its institutional rationale.</td></tr>
         <tr><td><code>AIR</code></td><td>Association for Institutional Research — Primary professional association for higher-education IR and data analytics leaders.</td></tr>
         <tr><td><code>Caddy</code></td><td>Open-source HTTPS web gateway and automatic TLS reverse proxy routing every console behind one zero-trust login perimeter.</td></tr>
@@ -1498,12 +1498,13 @@
         <tr><td><code>DuckDB</code></td><td>Fast embedded columnar analytical database engine querying Parquet files and Gold marts directly without a separate warehouse cluster.</td></tr>
         <tr><td><code>EduAI</code></td><td>Plain-English local AI assistant (<code>/eduai/</code>, via Ollama) that writes read-only SQL on certified <code>L1</code>/<code>L2</code> tables, enforces role/FERPA limits, and logs every query.</td></tr>
         <tr><td><code>ELT</code></td><td>Extract, Load, Transform — Modern pipeline pattern landing raw data into object storage/lakehouses before transforming it with SQL (dbt Core).</td></tr>
-        <tr><td><code>ERP / SIS</code></td><td>Enterprise Resource Planning / Student Information System — Core transactional campus systems (e.g., Ellucian Banner/Colleague, PeopleSoft, Jenzabar, Workday Student).</td></tr>
+        <tr><td><code>ERP</code></td><td>Enterprise Resource Planning — Institutional administrative backbone managing finance, general ledger, payroll, HR, and procurement (e.g., Banner, Workday, PeopleSoft).</td></tr>
         <tr><td><code>FERPA</code></td><td>Family Educational Rights and Privacy Act — Federal law protecting the privacy of student education records and governing legitimate educational interest.</td></tr>
         <tr><td><code>FinOps</code></td><td>Cloud financial management practice combining engineering and finance controls (auto-suspend, query timeouts, partition pruning) to govern compute and storage spend.</td></tr>
         <tr><td><code>FOIA</code></td><td>Freedom of Information Act / State Sunshine Laws — Statutory public-records mandates requiring public universities to disclose non-exempt records while redacting FERPA-protected PII.</td></tr>
         <tr><td><code>Frappe Helpdesk</code></td><td>Self-hosted open-source campus service desk (<code>/helpdesk</code>) managing data-request intake, 4-tier SLAs, Knowledge Base articles, and the EduOSS Kanban board.</td></tr>
-        <tr><td><code>FTE / FTFT</code></td><td>Full-Time Equivalent (standardized credit-load metric) and First-Time, Full-Time (core IPEDS incoming freshman retention/graduation cohort).</td></tr>
+        <tr><td><code>FTE</code></td><td>Full-Time Equivalent — Standardized enrollment and workload metric converting part-time headcount or credit hours into full-time student or faculty equivalents.</td></tr>
+        <tr><td><code>FTFT</code></td><td>First-Time, Full-Time — Core IPEDS entering degree-seeking undergraduate cohort used to measure Fall-to-Fall retention and 4-/6-year graduation rates.</td></tr>
         <tr><td><code>GHCR</code></td><td>GitHub Container Registry — OCI registry distributing pre-built, pull-first multi-architecture (<code>linux/amd64</code> + <code>linux/arm64</code>) <code>eduoss-*</code> container images.</td></tr>
         <tr><td><code>GLBA</code></td><td>Gramm-Leach-Bliley Act — Federal financial privacy law whose Safeguards Rule governs university protection of student financial aid records.</td></tr>
         <tr><td><code>HECVAT 4</code></td><td>Higher Education Community Vendor Assessment Toolkit — EDUCAUSE standardized security, privacy, accessibility, and AI/ML risk assessment for vetting campus vendors.</td></tr>
@@ -1516,30 +1517,36 @@
         <tr><td><code>MinIO</code></td><td>Self-hosted S3-compatible object storage holding versioned Bronze/Silver/Gold Parquet files, ML artifacts, and encrypted backups.</td></tr>
         <tr><td><code>MLflow</code></td><td>Open-source machine-learning tracker and model registry (<code>--profile ml</code>) that versions predictive models, accuracy/fairness metrics, and lineage.</td></tr>
         <tr><td><code>NACE</code></td><td>National Association of Colleges and Employers — Standards body governing First-Destination graduate career outcomes surveys.</td></tr>
-        <tr><td><code>NCAA APR / GSR</code></td><td>Academic Progress Rate &amp; Graduation Success Rate — Mandatory athletic academic-eligibility and graduation metrics for Division I and II institutions.</td></tr>
+        <tr><td><code>NCAA APR</code></td><td>Academic Progress Rate — Term-by-term NCAA Division I metric tracking student-athlete academic eligibility and retention by team.</td></tr>
+        <tr><td><code>NCAA GSR</code></td><td>Graduation Success Rate — NCAA 6-year cohort graduation metric accounting for incoming and outgoing transfers in good academic standing.</td></tr>
         <tr><td><code>NCES</code></td><td>National Center for Education Statistics — Federal statistical agency within the U.S. Department of Education overseeing IPEDS and ACTS.</td></tr>
         <tr><td><code>NSC</code></td><td>National Student Clearinghouse — National nonprofit repository used for monthly enrollment/degree verification and StudentTracker transfer/outcome analytics.</td></tr>
         <tr><td><code>NSSE</code></td><td>National Survey of Student Engagement — National survey measuring undergraduate engagement, high-impact practices, and campus environment.</td></tr>
         <tr><td><code>NTR</code></td><td>Net Tuition Revenue — Gross tuition and fee revenue minus institutional grant and scholarship aid (tuition discounting).</td></tr>
         <tr><td><code>OIDC</code></td><td>OpenID Connect — Identity layer atop OAuth 2.0 used by Dex (<code>--profile demo-auth</code>), campus IdPs, and <code>oauth2-proxy</code> for zero-trust SSO.</td></tr>
-        <tr><td><code>OLAP / OLTP</code></td><td>Online Analytical Processing (columnar, read-heavy aggregations) vs. Online Transaction Processing (row-oriented, high-concurrency writes).</td></tr>
+        <tr><td><code>OLAP</code></td><td>Online Analytical Processing — Columnar, read-heavy query workloads (DuckDB / Parquet) optimized for institutional aggregations and historical trends.</td></tr>
+        <tr><td><code>OLTP</code></td><td>Online Transaction Processing — Row-oriented, high-concurrency transactional workloads (PostgreSQL / SIS) optimized for live registration and billing writes.</td></tr>
         <tr><td><code>Ollama</code></td><td>Local open-weight AI model runner keeping prompts, schemas, and EduAI Text-to-SQL processing entirely on campus hardware.</td></tr>
         <tr><td><code>OpenMetadata</code></td><td>Open-source campus data catalog (<code>/governance/</code>) showing where tables come from (lineage), who owns them, Business Glossary definitions, and FERPA tags.</td></tr>
         <tr><td><code>PBF</code></td><td>Performance-Based Funding — State higher-education funding formulas tying public appropriations to completions, Pell/STEM bonuses, and credit-hour momentum.</td></tr>
         <tr><td><code>PgBouncer</code></td><td>Lightweight PostgreSQL connection manager that pools database logins so heavy reporting or campus bursts do not slow down live registration.</td></tr>
+        <tr><td><code>PHI</code></td><td>Protected Health Information — HIPAA-regulated health and clinical accommodation records strictly classified as <code>L4_Restricted</code> and excluded from BI/AI.</td></tr>
         <tr><td><code>PIDM</code></td><td>Personal Identification Master — Surrogate internal integer key uniquely identifying a person across tables in Banner-style SIS schemas.</td></tr>
-        <tr><td><code>PII / RHI / PHI</code></td><td>Personally Identifiable, Race/Ethnicity, and Protected Health Information — Regulated attributes blocked from self-service BI and EduAI prompts.</td></tr>
-        <tr><td><code>PITR / WORM</code></td><td>Point-in-Time Recovery (PostgreSQL WAL + MariaDB/DuckDB snapshots) &amp; Write-Once-Read-Many immutable MinIO backup object lock retention.</td></tr>
+        <tr><td><code>PII</code></td><td>Personally Identifiable Information — Direct or indirect identifiers (SSN, legal name, DOB, contact info) governed under FERPA and blocked from self-service BI/EduAI.</td></tr>
+        <tr><td><code>PITR</code></td><td>Point-in-Time Recovery — Continuous PostgreSQL WAL archiving plus MariaDB/DuckDB snapshots enabling database recovery to an exact timestamp.</td></tr>
         <tr><td><code>PostgreSQL</code></td><td>Open-source relational database powering Server 1 live SIS/OLTP workloads, row-level security (RLS), and the optional campus ODS mirror.</td></tr>
         <tr><td><code>R2T4</code></td><td>Return of Title IV Funds (<code>34 CFR &sect; 668.22</code>) — Federal statutory withdrawal rule requiring earned-aid proration prior to the 60% point of the term.</td></tr>
         <tr><td><code>RACI</code></td><td>Responsible, Accountable, Consulted, Informed — Governance matrix clarifying decision rights between IR/Analytics, Central IT, and Data Stewards.</td></tr>
-        <tr><td><code>RBAC / RLS</code></td><td>Role-Based Access Control &amp; Row-Level Security — Database and BI controls restricting users to authorized tables and college/department rows.</td></tr>
+        <tr><td><code>RBAC</code></td><td>Role-Based Access Control — Permission model mapping institutional IdP groups and database roles to authorized applications, schemas, and tables.</td></tr>
+        <tr><td><code>RHI</code></td><td>Restricted Health / Research Human-Subjects Information — IRB-governed human-subjects survey and clinical research records isolated at <code>L4_Restricted</code>.</td></tr>
+        <tr><td><code>RLS</code></td><td>Row-Level Security — Database and BI predicates (e.g., <code>college_code = 'ENG'</code>) restricting queries to authorized college or departmental rows.</td></tr>
         <tr><td><code>SAI</code></td><td>Student Aid Index — Federal need-analysis metric (replacing EFC) used to determine Pell Grant and institutional financial aid eligibility.</td></tr>
         <tr><td><code>SBOM</code></td><td>Software Bill of Materials — Machine-readable SPDX inventory embedded in OCI attestations and workflow artifacts alongside <code>THIRD_PARTY_NOTICES.md</code>.</td></tr>
         <tr><td><code>SCD Type 2</code></td><td>Slowly Changing Dimension Type 2 — Data warehousing pattern preserving full historical versions of changing attributes (e.g., student majors) with effective dates.</td></tr>
         <tr><td><code>SEM</code></td><td>Strategic Enrollment Management — Integrated institutional planning aligning admissions, financial aid, retention, and multi-year tuition revenue forecasting.</td></tr>
         <tr><td><code>Semantic Layer</code></td><td>Governed <code>main_semantic</code> dbt views + glossary contracts enforcing <code>snapshot_type = 'census'</code> and campus parity across Superset and EduAI.</td></tr>
-        <tr><td><code>SLA / WIP</code></td><td>Service Level Agreement (committed response/resolution times) and Work-In-Progress limits (Kanban constraint preventing analyst overload).</td></tr>
+        <tr><td><code>SIS</code></td><td>Student Information System — Core transactional student records platform managing admissions, registration, grading, advising, and degree conferral.</td></tr>
+        <tr><td><code>SLA</code></td><td>Service Level Agreement — Committed response and resolution time targets by ticket priority tier in Frappe Helpdesk.</td></tr>
         <tr><td><code>SLDS</code></td><td>State Longitudinal Data System — State-level education and workforce warehouse requiring term-by-term student, course, and faculty unit-record submissions.</td></tr>
         <tr><td><code>STEEP</code></td><td>Social, Technological, Economic, Environmental &amp; Political — Environmental-scanning taxonomy tracking demographic, fiscal, and regulatory shifts (SCUP, 2024).</td></tr>
         <tr><td><code>Superset</code></td><td>Apache Superset — Open-source BI dashboard platform (<code>/superset/</code>) serving certified multi-tab campus dashboards with role-based RLS and small-cell masking.</td></tr>
@@ -1548,6 +1555,9 @@
         <tr><td><code>TreeSHAP</code></td><td>Exact tree-ensemble Shapley value explainer quantifying feature contributions for calibrated <code>XGBoost</code> gateway DFW risk predictions.</td></tr>
         <tr><td><code>VSCodium</code></td><td>Open-source browser code editor (<code>--profile ide</code>, <code>/ide/</code>) for Python notebooks, dbt models, and ML work, isolated strictly to <code>L1</code>/<code>L2</code> data.</td></tr>
         <tr><td><code>WAL</code></td><td>Write-Ahead Log — PostgreSQL transaction log enabling crash recovery and low-overhead logical Change Data Capture (CDC).</td></tr>
+        <tr><td><code>WCAG 2.1 AA</code></td><td>Web Content Accessibility Guidelines 2.1 Level AA — International technical standard governing colorblind-safe palettes, labels, contrast, and summary tables.</td></tr>
+        <tr><td><code>WIP</code></td><td>Work-In-Progress Limit — Kanban column ceiling preventing analyst multitasking overload and exposing review bottlenecks on the triage board.</td></tr>
+        <tr><td><code>WORM</code></td><td>Write-Once-Read-Many — Immutable MinIO Object Lock / S3 retention preventing ransomware or accidental deletion of encrypted backup archives.</td></tr>
         <tr><td><code>Zensical</code></td><td>Documentation site builder powering the editable 5-tab <strong>EduOSS Cookbook</strong> (<code>/cookbook/</code>) for shared SQL recipes, SOPs, and the Data Catalog.</td></tr>
       </tbody>
     </table>

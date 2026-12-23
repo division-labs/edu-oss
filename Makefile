@@ -20,7 +20,7 @@ ifneq ($(strip $(EDUOSS_PULL_POLICY)),)
 export EDUOSS_PULL_POLICY
 endif
 
-.PHONY: help bootstrap quickstart quickstart-full demo-up demo-pull demo-down demo-reset start start-core prod-up validate-env doctor doctor-watch check-hardening render-iac verify-iac break-glass transition-email transition-standup export-ca compliance-audit restore-drill backup-worm-init deploy-upgrade rollback restore-live stop down reset eduai dagster phase1-up phase1-down minio-init init-campus purge-synthetic bronze-contract-check seed-ci seed-full dbt-build reconcile lint test test-rls-live verify-seams validate-diamond security-redteam security-audit verify-supply-chain smoke-test vscode-setup pdf clean
+.PHONY: help bootstrap quickstart quickstart-full demo-up demo-pull demo-down demo-reset start start-core prod-up validate-env doctor doctor-watch check-hardening render-iac verify-iac break-glass transition-email transition-standup export-ca compliance-audit it-signoff-packet access-review-report restore-drill backup-worm-init deploy-upgrade rollback restore-live stop down reset eduai dagster phase1-up phase1-down minio-init init-campus purge-synthetic bronze-contract-check seed-ci seed-full dbt-build reconcile lint test test-rls-live verify-seams validate-diamond security-redteam security-audit verify-supply-chain smoke-test vscode-setup pdf clean
 
 help: ## Show available edu-oss starter commands
 	@awk 'BEGIN {FS = ":.*##"; printf "\n\033[1medu-oss — Higher-Education Data & Analytics Stack Commands\033[0m\n\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2} END {print ""} END {print "  Options: V=1 (or VERBOSE=1) for raw logs; PULL=1 to force-pull GHCR images.\n"}' $(MAKEFILE_LIST)
@@ -88,8 +88,14 @@ transition-standup: ## Promote domain, TLS, OIDC & platform email across demo ->
 export-ca: ## Export Caddy internal Root CA certificate for MacBook Pro / Windows / Linux LAN testing
 	$(VENV_BIN)/python scripts/transition_standup.py export-ca
 
-compliance-audit: ## Generate quarterly FERPA, pg_roles/pgaudit, Sandbox & EduAI compliance report
+compliance-audit: ## Generate quarterly FERPA, pg_roles/pgaudit, Sandbox, EduAI & Verification Ledger report
 	$(VENV_BIN)/python scripts/compliance_audit_report.py
+
+it-signoff-packet: ## Generate Central IT & CISO Sign-Off Bundle (HECVAT 4.1.6, NIST, CIS, VPAT, FERPA, GLBA & PQC CBOM)
+	$(VENV_BIN)/python scripts/compliance_audit_report.py --mode signoff
+
+access-review-report: ## Generate quarterly IdP group vs. OpenMetadata Domain Owners & pg_roles recertification diff
+	$(VENV_BIN)/python scripts/compliance_audit_report.py --mode access-review
 
 restore-drill: ## Execute non-destructive backup restore drill into temp volumes & log RPO/RTO
 	./scripts/restore_drill.sh
