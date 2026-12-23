@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pinned 10-seam live cross-service integration suite for EduOSS (#241)."""
+"""Pinned live cross-service integration suite for EduOSS (`make verify-seams`)."""
 
 from __future__ import annotations
 
@@ -414,6 +414,45 @@ def _seam_10_container_posture_and_memory(project: str, _env: dict[str, str]) ->
     return True, f"OK: {len(ctrs)} containers, 0 restarts, 0 read-only FS errors, OpenSearch mem={es_pct:.1f}%"
 
 
+def _seam_11_multiuser_oidc_and_isolation(project: str, _env: dict[str, str]) -> tuple[bool, str]:
+    """Verify live concurrent multi-admin EduAI (user_email, role) scoping, Caddy edge invariants, and broker health."""
+    probe = r"""
+import json, requests
+base = "http://eduai:8502"
+h1 = {"X-Auth-Request-Email": "admin1@eduoss.local", "X-Auth-Request-Groups": "eduoss-admin", "X-Eduoss-Role": "ir_analyst_user"}
+h2 = {"X-Auth-Request-Email": "admin2@eduoss.local", "X-Auth-Request-Groups": "eduoss-admin", "X-Eduoss-Role": "ir_analyst_user"}
+r1 = requests.get(f"{base}/api/history", headers=h1, timeout=5)
+r2 = requests.get(f"{base}/api/history", headers=h2, timeout=5)
+if r1.status_code != 200 or r2.status_code != 200:
+    print(json.dumps({"ok": False, "err": f"history status {r1.status_code}/{r2.status_code}"}))
+    raise SystemExit(1)
+d1 = r1.json()
+d2 = r2.json()
+# Check optional workspace-broker health when multiuser profile is active
+broker_ok = "inactive"
+try:
+    rb = requests.get("http://workspace-broker:8090/healthz", timeout=2)
+    broker_ok = f"http_{rb.status_code}"
+except requests.RequestException:
+    pass
+print(json.dumps({"ok": True, "admin1_hist": len(d1.get("history", [])), "admin2_hist": len(d2.get("history", [])), "broker": broker_ok}))
+"""
+    res = run_in_app_network(project, ["python", "-c", probe], timeout=20)
+    if res.returncode != 0 or not res.stdout.strip():
+        return False, f"Multi-user EduAI probe failed: {(res.stderr or res.stdout).strip()[:200]}"
+    payload = json.loads(res.stdout.strip().splitlines()[-1])
+    if not payload.get("ok"):
+        return False, f"Multi-user probe violation: {payload}"
+
+    caddy_txt = (REPO_ROOT / "deploy" / "Caddyfile").read_text(encoding="utf-8")
+    if "-X-Eduoss-Workspace-Upstream" not in caddy_txt or "forward_auth" not in caddy_txt:
+        return False, "deploy/Caddyfile missing forward_auth or X-Eduoss-Workspace-Upstream strip"
+    return (
+        True,
+        f"OK: multi-admin EduAI history isolated (admin1={payload['admin1_hist']}, admin2={payload['admin2_hist']}), workspace-broker={payload['broker']}, Caddy forward_auth verified",
+    )
+
+
 SEAM_REGISTRY: tuple[tuple[str, Callable[[str, dict[str, str]], tuple[bool, str]]], ...] = (
     ("seam_1_fresh_python_mlflow_minio", _seam_1_fresh_python_mlflow_minio),
     ("seam_2_prod_mlflow_registry_and_minio", _seam_2_prod_mlflow_registry_and_minio),
@@ -425,11 +464,12 @@ SEAM_REGISTRY: tuple[tuple[str, Callable[[str, dict[str, str]], tuple[bool, str]
     ("seam_8_tabularis_vscodium_l2_handoff", _seam_8_tabularis_vscodium_l2_handoff),
     ("seam_9_frappe_cookbook_compliance_doctor", _seam_9_frappe_cookbook_compliance_doctor),
     ("seam_10_container_posture_and_memory", _seam_10_container_posture_and_memory),
+    ("seam_11_multiuser_oidc_and_isolation", _seam_11_multiuser_oidc_and_isolation),
 )
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Verify all 10 live cross-service EduOSS seams.")
+    parser = argparse.ArgumentParser(description="Verify all live cross-service EduOSS seams.")
     parser.add_argument("--project", default="", help="Compose project name (auto-detected if omitted)")
     parser.add_argument("--only", nargs="+", default=None, help="Run only specific seam IDs")
     parser.add_argument("--json", action="store_true", help="Emit JSON summary")

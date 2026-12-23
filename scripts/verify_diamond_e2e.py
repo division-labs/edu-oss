@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import socket
 import subprocess
@@ -35,7 +34,7 @@ if str(REPO_ROOT) not in sys.path:
 from scripts.provision_schema import EduossProvisionConfig
 from scripts.runtime_env import (
     detect_active_compose_project,
-    parse_env_file,
+    load_merged_env,
     resolve_local_ca_verify,
     resolve_portal_base_url,
     run_in_app_network,
@@ -69,11 +68,7 @@ class DiamondCheckResult:
 
 
 def _load_merged_env() -> dict[str, str]:
-    merged: dict[str, str] = {}
-    for fname in (".env", ".env.demo"):
-        merged.update(parse_env_file(REPO_ROOT / fname))
-    merged.update({k: v for k, v in os.environ.items() if v is not None})
-    return merged
+    return load_merged_env(REPO_ROOT, filenames=(".env", ".env.demo"))
 
 
 def resolve_validation_mode(requested: ValidationMode, env_map: dict[str, str]) -> Literal["demo", "standup"]:

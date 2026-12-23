@@ -1,7 +1,13 @@
 .git
 .venv
 .env
+.env.demo
 .env.*.local
+deploy/secrets
+deploy/tls/certs
+.terraform
+*.tfstate
+*.tfstate.*
 .pytest_cache
 .ruff_cache
 .mypy_cache
@@ -14,9 +20,9 @@ __pycache__
 **/target
 **/dbt_packages
 **/logs
-data/*.duckdb
-data/*.duckdb.wal
-data/exports
+data/
 logs
 docs/screenshots
+07-executive-strategy-and-tco/*.xlsx
+07-executive-strategy-and-tco/*.docx
 edu-oss-playbook.pdf

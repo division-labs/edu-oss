@@ -1,12 +1,14 @@
-# `edu-oss` `v0.2.0` Campus Cutover & Migration Runbook
+# `edu-oss` Campus Cutover & Parallel-Run Reconciliation Runbook
 
 > **Audience:** Institutional Research Directors, Analytics Engineers, Central IT / DBAs, and Domain Stewards  
-> **Companion Documents:** [`README.md`](../README.md) · [`ROADMAP.md`](../ROADMAP.md) · [`docs/QUICKSTART.md`](./QUICKSTART.md) · [`docs/WALKTHROUGH.md`](./WALKTHROUGH.md) · [`01-oltp-olap-and-dba/ADR-001-Dual-Server-Lakehouse.md`](../01-oltp-olap-and-dba/ADR-001-Dual-Server-Lakehouse.md)
+> **Companion Documents:** [`README.md`](../README.md) · [`ROADMAP.md`](../ROADMAP.md) · [`docs/QUICKSTART.md`](./QUICKSTART.md) · [`docs/WALKTHROUGH.md`](./WALKTHROUGH.md) · [`docs/CERTIFIED-PLATFORMS.md`](./CERTIFIED-PLATFORMS.md) · [`01-oltp-olap-and-dba/ADR-001-Dual-Server-Lakehouse.md`](../01-oltp-olap-and-dba/ADR-001-Dual-Server-Lakehouse.md)
 
-This runbook is the step-by-step **campus production cutover guide** for **`v0.2.0` — the Production & Campus Migration Package**:
+This runbook is the step-by-step **campus production cutover guide** for transitioning **`edu-oss`** from synthetic evaluation (`demo`) to live campus analytics (`sandbox` → `standup`/`production`):
 
-1. **Primary Cutover Path (Synthetic Evaluation → Live Campus Production):** Cleanly purge synthetic playground records (`make purge-synthetic`), onboard institutional ERP/API/SFTP sources across Progressive Tiers 1–3 (`make init-campus`), validate a **2–4 week parallel shadow run** against legacy reports via `dbt-labs/audit_helper` (`make reconcile`), secure Domain Steward glossary sign-off, promote certified dashboards (`Sandbox` → `Department Verified` → `Institutionally Certified`), verify encrypted backups (`make restore-drill`), and decommission legacy reports.
-2. **Optional Appendix ([Appendix A](#appendix-a-optional-upgrading-an-existing-v010-pilot-stack)):** For the small number of teams running an existing `v0.1.0` separate-network pilot stack who want to carry forward prior Docker volumes, `.dagster/` state, and DuckDB files into `deploy/docker-compose.prod.yml` via `scripts/migrate_v0.1_to_v0.2.sh`.
+1. Cleanly purge synthetic playground records (`make purge-synthetic`) and promote domain/TLS/OIDC/email configuration via `make transition-standup`.
+2. Onboard institutional ERP/API/SFTP sources across Progressive Tiers 1–3 (`make init-campus`).
+3. Validate a **2–4 week parallel shadow run** against legacy reports via `dbt-labs/audit_helper` (`make reconcile`).
+4. Secure Domain Steward glossary sign-off, promote certified dashboards (`Sandbox` → `Department Verified` → `Institutionally Certified`), verify encrypted backups and atomic upgrade/rollback (`make restore-drill`, `make deploy-upgrade`), run the diamond & red-team gates (`make validate-diamond`, `make security-redteam`), and decommission legacy reports.
 
 ---
 
@@ -164,16 +166,17 @@ To promote a validated query or chart:
 
 ```bash
 make restore-drill          # Non-destructive restore from MinIO lakehouse-backups into temp volumes + RPO/RTO log
-make compliance-audit       # Quarterly FERPA, pg_roles/pgaudit, stale Sandbox & EduAI audit report
-make live-e2e STAGE=m0.2.5  # Live end-to-end EduAI guardrail + Superset + Frappe verification
+make compliance-audit       # Quarterly FERPA, pg_roles/pgaudit, stale Sandbox, EduAI & Verification Ledger report
+make validate-diamond DIAMOND_MODE=standup BASE_URL=https://data.university.edu
+make security-redteam DIAMOND_MODE=standup BASE_URL=https://data.university.edu
 make doctor                 # Final green preflight check
 ```
 
 ### Step 2: Decommission Legacy Reports
 
-Once the 2–4 week parallel run has zero unexplained variances, Domain Stewards have signed off, and `make restore-drill` + `make doctor` pass:
+Once the 2–4 week parallel run has zero unexplained variances, Domain Stewards have signed off, and `make restore-drill`, `make validate-diamond`, `make security-redteam`, and `make doctor` pass:
 
-1. **Freeze & Archive Legacy Outputs:** Export a final read-only legacy ODS snapshot archive (preserving historical audit provenance) and mark legacy BI workbooks/scheduled emails as `Archived — Superseded by EduOSS v0.2.0`.
+1. **Freeze & Archive Legacy Outputs:** Export a final read-only legacy ODS snapshot archive (preserving historical audit provenance) and mark legacy BI workbooks/scheduled emails as `Archived — Superseded by EduOSS`.
 2. **Redirect Campus Consumers:** Update portal bookmarks and announcement links to the Caddy HTTPS endpoints:
    - Certified BI Dashboards: `https://<host>/superset/dashboard/eduoss-executive-command-center/`
    - IR Data Cookbook & Glossary SOPs: `https://<host>/cookbook/`
@@ -184,28 +187,13 @@ Once the 2–4 week parallel run has zero unexplained variances, Domain Stewards
 
 ---
 
-## 7. Rollback Procedure (Campus Cutover)
+## 7. Rollback & Atomic Upgrade Procedure
 
 Because `edu-oss` operates strictly as a read-only downstream analytical platform (Server 2) during the shadow run, campus ERP/ODS operations remain untouched. If a variance surfaces during parallel testing, pause legacy report retirement and log the delta on `EduOSS Triage Board` without impacting transactional registration or billing.
 
----
-
-## Appendix A (Optional): Upgrading an Existing `v0.1.0` Pilot Stack
-
-> *Most campuses will begin directly on `v0.2.0` using Sections 1–7 above. Use this appendix only if you already operate a `v0.1.0` separate-network Compose pilot and want to preserve existing Frappe tickets, OpenMetadata lineage, `.dagster/` run history, or Superset saved queries.*
-
-[`scripts/migrate_v0.1_to_v0.2.sh`](../scripts/migrate_v0.1_to_v0.2.sh) copies `v0.1.0` phase-scoped Docker volumes (`01-oltp-olap-and-dba_*`, `openmetadata_*`, `superset_*`, `ticketing_*`), `.dagster/`, and `data/*.duckdb` non-destructively (`:ro` source mounts, skipping any non-empty target volume) into `deploy/docker-compose.prod.yml` (`deploy_*` volumes) and backs up DuckDB files to `data/backups/pre_v0.2_migration_<UTC>/`:
+For container image or configuration upgrades on an active host, use the atomic checkpoint & auto-rollback CLI ([`scripts/backup_rollback.py`](../scripts/backup_rollback.py)):
 
 ```bash
-# 1. Preview the migration plan without modifying volumes or files
-./scripts/migrate_v0.1_to_v0.2.sh --dry-run
-
-# 2. Execute the non-destructive migration (pass --source-prefix-* if non-default)
-./scripts/migrate_v0.1_to_v0.2.sh
-
-# 3. Verify post-migration health and continuity
-make doctor
-make compliance-audit
+make deploy-upgrade UPGRADE_TAG=<target-tag>   # Checkpoints volumes/DuckDB and rolls back automatically on failure
+make rollback CHECKPOINT=<checkpoint-id>       # Restores prior images, volumes, and DuckDB snapshots
 ```
-
-**Rollback (Track A):** Stop `deploy/docker-compose.prod.yml` (`docker compose -f deploy/docker-compose.prod.yml down`), restore DuckDB files from `data/backups/pre_v0.2_migration_<UTC>/` if needed, and resume the original untouched `v0.1.0` volumes via `make start`.

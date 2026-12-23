@@ -20,7 +20,7 @@ ifneq ($(strip $(EDUOSS_PULL_POLICY)),)
 export EDUOSS_PULL_POLICY
 endif
 
-.PHONY: help bootstrap quickstart quickstart-full demo-up demo-pull demo-down demo-reset start start-core prod-up validate-env doctor doctor-watch check-hardening render-iac verify-iac break-glass transition-email transition-standup export-ca compliance-audit restore-drill backup-worm-init deploy-upgrade rollback restore-live stop down reset eduai dagster phase1-up phase1-down minio-init init-campus purge-synthetic bronze-contract-check seed-ci seed-full dbt-build reconcile lint test test-rls-live verify-seams validate-diamond security-redteam security-audit verify-supply-chain smoke-test live-e2e vscode-setup pdf clean
+.PHONY: help bootstrap quickstart quickstart-full demo-up demo-pull demo-down demo-reset start start-core prod-up validate-env doctor doctor-watch check-hardening render-iac verify-iac break-glass transition-email transition-standup export-ca compliance-audit restore-drill backup-worm-init deploy-upgrade rollback restore-live stop down reset eduai dagster phase1-up phase1-down minio-init init-campus purge-synthetic bronze-contract-check seed-ci seed-full dbt-build reconcile lint test test-rls-live verify-seams validate-diamond security-redteam security-audit verify-supply-chain smoke-test vscode-setup pdf clean
 
 help: ## Show available edu-oss starter commands
 	@awk 'BEGIN {FS = ":.*##"; printf "\n\033[1medu-oss — Higher-Education Data & Analytics Stack Commands\033[0m\n\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2} END {print ""} END {print "  Options: V=1 (or VERBOSE=1) for raw logs; PULL=1 to force-pull GHCR images.\n"}' $(MAKEFILE_LIST)
@@ -199,10 +199,6 @@ verify-supply-chain: ## Verify signed GHCR OCI image provenance (cosign) and SPD
 
 smoke-test: ## Health-check live local consoles (:8088, :8502, :8089, :3080, :3000, :8585, :9000) & EduAI RLS
 	@$(VENV_BIN)/python scripts/eduoss_cli.py smoke-test
-
-STAGE ?= baseline
-live-e2e: ## Run live E2E stage verification & artifact injection (STAGE=baseline|m0.2.1..m0.2.5|m0.3.0)
-	$(VENV_BIN)/python scripts/verify_stage_e2e.py --stage $(STAGE)
 
 vscode-setup: ## Pre-install VS Code extensions (dbt, SQLFluff, Ruff, Python) and local ~/.pgpass
 	$(VENV_BIN)/python scripts/setup_vscode_workbench.py

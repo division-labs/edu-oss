@@ -228,6 +228,7 @@ def _append_ledger(
     *,
     ledger_path: Path | None = None,
     audit_path: Path | None = None,
+    max_bytes: int | None = None,
 ) -> None:
     _audit_ledger.append_ledger(
         entry,
@@ -235,7 +236,7 @@ def _append_ledger(
         audit_path=audit_path or AUDIT_PATH,
         lock=LEDGER_LOCK,
         default_role=DEFAULT_ROLE,
-        max_bytes=AUDIT_MAX_BYTES,
+        max_bytes=max_bytes if max_bytes is not None else AUDIT_MAX_BYTES,
         retention_days=AUDIT_RETENTION_DAYS,
         max_archives=AUDIT_MAX_ARCHIVES,
     )
