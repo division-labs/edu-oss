@@ -372,7 +372,7 @@ def _upload_bytes_to_minio(bucket: str, object_name: str, payload: bytes, conten
             sys.path.insert(0, str(scripts_dir))
             from runtime_secrets import get_minio_client
 
-            client = get_minio_client("gold-writer")
+            client = get_minio_client("ml-pipeline-rw")
         else:
             # Standalone VSCodium fallback reads ML/gold MinIO keys directly from env.
             from minio import Minio

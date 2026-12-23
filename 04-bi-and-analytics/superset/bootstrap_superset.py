@@ -1986,9 +1986,9 @@ def main() -> None:
             "color_scheme": "okabeIto",
             "y_axis_format": ",d",
             "xAxisForceCategorical": True,
-            "x_axis_title": "Data Domain",
-            # Reserve horizontal axis label padding and top-aligned SLA hours header.
-            "x_axis_title_margin": 60,
+            "x_axis_title": "",
+            # Omit redundant horizontal axis title so long domain labels never overlap.
+            "x_axis_title_margin": 0,
             "y_axis_title": "SLA Latency (hrs)",
             "y_axis_title_position": "Top",
             "y_axis_title_margin": 24,

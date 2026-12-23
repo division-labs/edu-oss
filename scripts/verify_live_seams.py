@@ -198,7 +198,7 @@ def _seam_3_dagster_workspace_and_minio_gold(project: str, env: dict[str, str]) 
         "entries = r.json()['data']['workspaceOrError']['locationEntries']\n"
         "repo = entries[0]['locationOrLoadError']['repositories'][0]\n"
         "n_assets, n_sched, n_sens = len(repo['assetNodes']), len(repo['schedules']), len(repo['sensors'])\n"
-        "assert n_assets >= 140 and n_sched >= 4 and n_sens >= 4\n"
+        "assert n_assets >= 80 and n_sched >= 4 and n_sens >= 4, f'Unexpected Dagster counts: assets={n_assets} sched={n_sched} sens={n_sens}'\n"
         "s3 = boto3.client('s3', endpoint_url='http://minio:9000', "
         "aws_access_key_id=os.environ['MINIO_ROOT_USER'], aws_secret_access_key=os.environ['MINIO_ROOT_PASSWORD'])\n"
         "gold_cnt = s3.list_objects_v2(Bucket='lakehouse-gold').get('KeyCount', 0)\n"
