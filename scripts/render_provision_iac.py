@@ -25,6 +25,17 @@ from scripts.provision_schema import (  # noqa: E402
 DEFAULT_PROVISION_PATH = REPO_ROOT / "deploy" / "provision.campus.example.json"
 
 
+class _AnsibleYamlDumper(yaml.SafeDumper):
+    """YAML dumper emitting explicit document start and ansible-lint-compliant indented sequences."""
+
+    def increase_indent(self, flow: bool = False, indentless: bool = False) -> Any:
+        return super().increase_indent(flow=flow, indentless=False)
+
+
+def _dump_ansible_yaml(data: object) -> str:
+    return yaml.dump(data, Dumper=_AnsibleYamlDumper, sort_keys=False, explicit_start=True, default_flow_style=False)
+
+
 def _build_node_pools(cfg: EduossProvisionConfig) -> dict[str, dict[str, Any]]:
     """Return the 4 trust-tier infrastructure pools (or single-node collapse)."""
     gpu_enabled = "gpu" in cfg.runtime.profiles
@@ -307,7 +318,7 @@ def _render_ansible_cis_files(cfg: EduossProvisionConfig, pools: dict[str, dict[
         {
             "name": "Verify LUKS2 encryption status on /var/lib/eduoss backing block device when enabled",
             "ansible.builtin.command": "lsblk -no FSTYPE /var/lib/eduoss",
-            "register": "eduoss_fs_check",
+            "register": "cis_hardening_fs_check",
             "changed_when": False,
             "when": "eduoss_enable_luks | bool",
         },
@@ -400,9 +411,9 @@ table inet eduoss_filter {
 
     return {
         "deploy/iac/ansible-cis/inventory.ini": "\n".join(inv_lines),
-        "deploy/iac/ansible-cis/playbook.yml": yaml.safe_dump([playbook_yml], sort_keys=False),
-        "deploy/iac/ansible-cis/roles/cis_hardening/tasks/main.yml": yaml.safe_dump(tasks, sort_keys=False),
-        "deploy/iac/ansible-cis/roles/cis_hardening/handlers/main.yml": yaml.safe_dump(handlers, sort_keys=False),
+        "deploy/iac/ansible-cis/playbook.yml": _dump_ansible_yaml([playbook_yml]),
+        "deploy/iac/ansible-cis/roles/cis_hardening/tasks/main.yml": _dump_ansible_yaml(tasks),
+        "deploy/iac/ansible-cis/roles/cis_hardening/handlers/main.yml": _dump_ansible_yaml(handlers),
         "deploy/iac/ansible-cis/roles/cis_hardening/templates/nftables.conf.j2": nft_j2,
         "deploy/iac/ansible-cis/roles/cis_hardening/templates/99-eduoss-audit.rules.j2": audit_j2,
     }

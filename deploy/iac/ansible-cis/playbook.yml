@@ -1,3 +1,4 @@
+---
 - name: Harden EduOSS Linux Center Node and Pooled Cluster Nodes (CIS Level 1)
   hosts: eduoss_all
   become: true
@@ -12,4 +13,4 @@
     eduoss_workspace_runtime_class: kata
     eduoss_data_mount: /var/lib/eduoss
   roles:
-  - cis_hardening
+    - cis_hardening

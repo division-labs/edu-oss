@@ -1,11 +1,12 @@
+---
 - name: Install CIS baseline security packages (nftables, auditd, cryptsetup, unattended-upgrades)
   ansible.builtin.package:
     name:
-    - nftables
-    - auditd
-    - audispd-plugins
-    - cryptsetup
-    - unattended-upgrades
+      - nftables
+      - auditd
+      - audispd-plugins
+      - cryptsetup
+      - unattended-upgrades
     state: present
 - name: Write CIS kernel sysctl hardening drop-in
   ansible.builtin.copy:
@@ -39,14 +40,14 @@
     group: root
     mode: '0750'
   loop:
-  - /var/lib/eduoss
-  - /var/lib/eduoss/users
-  - /var/lib/eduoss/offices
-  - /etc/eduoss/secrets
+    - /var/lib/eduoss
+    - /var/lib/eduoss/users
+    - /var/lib/eduoss/offices
+    - /etc/eduoss/secrets
 - name: Verify LUKS2 encryption status on /var/lib/eduoss backing block device when
     enabled
   ansible.builtin.command: lsblk -no FSTYPE /var/lib/eduoss
-  register: eduoss_fs_check
+  register: cis_hardening_fs_check
   changed_when: false
   when: eduoss_enable_luks | bool
 - name: Configure default-deny nftables firewall ruleset
