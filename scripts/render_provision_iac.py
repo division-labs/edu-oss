@@ -274,23 +274,24 @@ def _render_ansible_cis_files(cfg: EduossProvisionConfig, pools: dict[str, dict[
             },
         },
         {
-            "name": "Apply CIS kernel sysctl hardening parameters",
-            "ansible.posix.sysctl": {
-                "name": "{{ item.key }}",
-                "value": "{{ item.value }}",
-                "sysctl_file": "/etc/sysctl.d/99-eduoss-cis.conf",
-                "reload": True,
+            "name": "Write CIS kernel sysctl hardening drop-in",
+            "ansible.builtin.copy": {
+                "dest": "/etc/sysctl.d/99-eduoss-cis.conf",
+                "owner": "root",
+                "group": "root",
+                "mode": "0644",
+                "content": (
+                    "kernel.kptr_restrict = 2\n"
+                    "kernel.dmesg_restrict = 1\n"
+                    "kernel.unprivileged_bpf_disabled = 1\n"
+                    "net.ipv4.conf.all.rp_filter = 1\n"
+                    "net.ipv4.conf.all.accept_redirects = 0\n"
+                    "net.ipv4.conf.all.send_redirects = 0\n"
+                    "fs.protected_hardlinks = 1\n"
+                    "fs.protected_symlinks = 1\n"
+                ),
             },
-            "loop": [
-                {"key": "kernel.kptr_restrict", "value": "2"},
-                {"key": "kernel.dmesg_restrict", "value": "1"},
-                {"key": "kernel.unprivileged_bpf_disabled", "value": "1"},
-                {"key": "net.ipv4.conf.all.rp_filter", "value": "1"},
-                {"key": "net.ipv4.conf.all.accept_redirects", "value": "0"},
-                {"key": "net.ipv4.conf.all.send_redirects", "value": "0"},
-                {"key": "fs.protected_hardlinks", "value": "1"},
-                {"key": "fs.protected_symlinks", "value": "1"},
-            ],
+            "notify": "Reload sysctl",
         },
         {
             "name": "Create restricted /var/lib/eduoss data, user, and office directories",
@@ -349,13 +350,18 @@ def _render_ansible_cis_files(cfg: EduossProvisionConfig, pools: dict[str, dict[
 
     handlers = [
         {
+            "name": "Reload sysctl",
+            "ansible.builtin.command": "sysctl --system",
+            "changed_when": False,
+        },
+        {
             "name": "Reload nftables",
             "ansible.builtin.service": {"name": "nftables", "state": "reloaded", "enabled": True},
         },
         {
             "name": "Restart auditd",
             "ansible.builtin.command": "augenrules --load",
-            "changed_when": True,
+            "changed_when": False,
         },
     ]
 

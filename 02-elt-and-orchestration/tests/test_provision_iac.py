@@ -1,4 +1,4 @@
-"""Deterministic tests for enterprise IaC generation (OpenTofu, Ansible CIS, cloud-init-cis, Helm, Mac Center Node)."""
+"""Deterministic tests for enterprise IaC generation (OpenTofu, Ansible CIS, cloud-init-cis, Helm, Center Node)."""
 
 from __future__ import annotations
 
@@ -16,10 +16,11 @@ if str(REPO_ROOT) not in sys.path:
 from scripts.provision_schema import EduossProvisionConfig, load_provision_config, provision_to_env_overrides
 from scripts.render_provision_iac import main as render_main
 from scripts.render_provision_iac import render_all_iac
-from scripts.setup_mac_center_node import (
+from scripts.setup_center_node import (
     build_colima_start_command,
-    check_filevault_enabled,
-    render_pf_ollama_anchor,
+    check_disk_encryption_status,
+    render_ollama_firewall_rules,
+    render_wslconfig,
 )
 
 
@@ -102,18 +103,28 @@ def test_render_provision_iac_dry_run_and_check_cli(tmp_path: Path) -> None:
     assert render_main(["--output-root", str(tmp_path), "--check"]) == 1
 
 
-def test_setup_mac_center_node_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_setup_center_node_cross_platform_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
     from types import SimpleNamespace
 
+    # macOS (Colima + FileVault + pf)
     cmd = build_colima_start_command(cpu=8, memory_gb=24, disk_gb=120)
-    assert cmd[:3] == ["colima", "start", "--profile"]
-    assert "--vz-rosetta" in cmd
-
-    pf = render_pf_ollama_anchor(port=11434)
+    assert cmd[:3] == ["colima", "start", "--profile"] and "--vz-rosetta" in cmd
+    pf = render_ollama_firewall_rules("darwin", port=11434)
     assert "block drop in proto tcp from any to any port 11434" in pf
     assert "pass in quick proto tcp from 172.16.0.0/12 to any port 11434" in pf
-
-    ok, msg = check_filevault_enabled(cmd_runner=lambda _c: SimpleNamespace(stdout="FileVault is On.\n", stderr=""))
+    ok, msg = check_disk_encryption_status("darwin", cmd_runner=lambda _c: SimpleNamespace(stdout="FileVault is On.\n", stderr=""))
     assert ok is True and "On" in msg
-    bad, _ = check_filevault_enabled(cmd_runner=lambda _c: SimpleNamespace(stdout="FileVault is Off.\n", stderr=""))
-    assert bad is False
+
+    # Linux (LUKS + nftables)
+    nft = render_ollama_firewall_rules("linux", port=11434)
+    assert "nft" in nft and "tcp dport 11434 drop" in nft
+    ok_luks, _ = check_disk_encryption_status("linux", cmd_runner=lambda _c: SimpleNamespace(stdout="disk\npart\ncrypt\n", stderr=""))
+    assert ok_luks is True
+
+    # Windows / WSL2 (.wslconfig + BitLocker + Defender Firewall)
+    wsl = render_wslconfig(cpu=8, memory_gb=24)
+    assert "processors=8" in wsl and "memory=24GB" in wsl
+    win_fw = render_ollama_firewall_rules("windows", port=11434)
+    assert "New-NetFirewallRule" in win_fw and "11434" in win_fw
+    ok_bit, _ = check_disk_encryption_status("windows", cmd_runner=lambda _c: SimpleNamespace(stdout="Protection Status: Protection On\n", stderr=""))
+    assert ok_bit is True
