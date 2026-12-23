@@ -3173,6 +3173,10 @@ def test_cross_platform_windows_support_and_vscodium_mlflow_hardening(
     assert env_no_ml["EDUOSS_ML_ENABLED"] == "false"
 
     # 4. Windows paths & no-crash guards in cross-platform CLI helpers
+    for mod_rel in ("scripts/eduoss_cli.py", "scripts/console_ui.py", "scripts/runtime_env.py", "scripts/runtime_secrets.py"):
+        src_mod = (REPO_ROOT / mod_rel).read_text(encoding="utf-8")
+        assert "from typing import TYPE_CHECKING, NotRequired" not in src_mod
+        assert "from typing import Self" not in src_mod or "if TYPE_CHECKING:" in src_mod
     cli_mod = runpy.run_path(str(REPO_ROOT / "scripts/eduoss_cli.py"))
     bg_mod = runpy.run_path(str(REPO_ROOT / "scripts/break_glass.py"))
     with monkeypatch.context() as mp:
