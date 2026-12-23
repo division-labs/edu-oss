@@ -1,5 +1,5 @@
 namespace: eduoss
-domain: ir-sandbox.university.edu
+domain: data-sandbox.university.edu
 topologyMode: pooled_cluster
 image:
   registry: ghcr.io/division-labs

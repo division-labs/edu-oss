@@ -179,8 +179,8 @@ def resolve_email_settings(env_map: dict[str, str] | None = None) -> EmailSettin
         imap_pw = _resolve_secret("EMAIL_IMAP_PASSWORD", "demo_mailpit_pw")
         smtp_pw = _resolve_secret("EMAIL_SMTP_PASSWORD", "demo_mailpit_pw")
     else:
-        intake = src.get("EMAIL_INTAKE_ADDRESS", "ir-helpdesk@campus.edu").strip() or "ir-helpdesk@campus.edu"
-        domain = intake.split("@", 1)[1] if "@" in intake else "campus.edu"
+        intake = src.get("EMAIL_INTAKE_ADDRESS", "ir-helpdesk@university.edu").strip() or "ir-helpdesk@university.edu"
+        domain = intake.split("@", 1)[1] if "@" in intake else "university.edu"
         imap_host = src.get("EMAIL_IMAP_HOST", f"imap.{domain}").strip()
         imap_port = int(src.get("EMAIL_IMAP_PORT", "993") or "993")
         use_imap = src.get("EMAIL_USE_IMAP", "true").strip().lower() in {"1", "true", "yes"}

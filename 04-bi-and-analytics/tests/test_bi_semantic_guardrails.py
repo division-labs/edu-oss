@@ -1539,7 +1539,7 @@ def test_demo_auth_dex_profile_config_roles_and_production_guard() -> None:
         validate_fn({**base_prod, "EDUOSS_DEMO_AUTH": "true"})
 
     with pytest.raises(ValidationError, match="Dex"):
-        validate_fn({**base_prod, "OIDC_ISSUER_URL": "https://demo.campus.edu/dex"})
+        validate_fn({**base_prod, "OIDC_ISSUER_URL": "https://demo.university.edu/dex"})
 
     demo_cfg = validate_fn({"EDUOSS_ENV": "demo", "COMPOSE_PROFILES": "demo-auth", "OIDC_ISSUER_URL": "https://localhost/dex"})
     assert demo_cfg.eduoss_env == "demo" and demo_cfg.demo_auth_enabled is True
@@ -1916,11 +1916,11 @@ def test_demo_stack_and_stop_stack_lifecycle_configs(
     assert campus_env["OAUTH2_PROXY_SKIP_OIDC_DISCOVERY"] == "false"
 
     # 2. demo_up dry-run defaults to pull-first (--no-build) and supports explicit --build override
-    (tmp_path / ".env").write_text("EDUOSS_DOMAIN=demo.campus.edu\n", encoding="utf-8")
+    (tmp_path / ".env").write_text("EDUOSS_DOMAIN=demo.university.edu\n", encoding="utf-8")
     plan = demo_mod["demo_up"](repo_root=tmp_path, scale="ci", open_browser=False, dry_run=True)
     assert plan["dry_run"] is True
     assert plan["project"] == "eduoss_demo"
-    assert plan["portal_url"] == "https://demo.campus.edu/"
+    assert plan["portal_url"] == "https://demo.university.edu/"
     assert plan["build"] is False
     assert plan["pull_policy"] == "missing"
     assert "--no-build" in plan["command"] and "--build" not in plan["command"]
@@ -3793,7 +3793,7 @@ def test_phase0_systemic_hardening_caddy_parity_killswitch_crypto_and_hecvat(
         )
     )
     assert proj == "eduoss_demo"
-    assert runtime_env.resolve_portal_base_url({"EDUOSS_DOMAIN": "ir.campus.edu"}) == "https://ir.campus.edu"
+    assert runtime_env.resolve_portal_base_url({"EDUOSS_DOMAIN": "data.university.edu"}) == "https://data.university.edu"
 
     # 4. EduAI global & per-role incident kill switch (HECVAT 4.1.6 AIGN-02 / AIPL-03 / AIPL-04)
     import importlib.util

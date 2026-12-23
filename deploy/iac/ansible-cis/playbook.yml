@@ -3,7 +3,7 @@
   hosts: eduoss_all
   become: true
   vars:
-    eduoss_domain: ir-sandbox.university.edu
+    eduoss_domain: data-sandbox.university.edu
     eduoss_ingress_mode: caddy_acme
     eduoss_topology_mode: pooled_cluster
     eduoss_enable_luks: true

@@ -182,8 +182,8 @@ def test_audit_drift_profiler_quoting_nan_and_sync_partial_http(tmp_path: Path, 
     import pytest as _pytest
 
     with _pytest.raises(ValueError, match="plaintext HTTP"):
-        om_mod["_validate_om_base_url"]("http://om.campus.edu:8585")
-    assert om_mod["_validate_om_base_url"]("https://om.campus.edu:8585") == "https://om.campus.edu:8585/api/v1"
+        om_mod["_validate_om_base_url"]("http://om.university.edu:8585")
+    assert om_mod["_validate_om_base_url"]("https://om.university.edu:8585") == "https://om.university.edu:8585/api/v1"
 
     sync_mod = runpy.run_path(str(REPO_ROOT / "03-data-governance/scripts/sync_column_governance.py"))
 
@@ -196,7 +196,7 @@ def test_audit_drift_profiler_quoting_nan_and_sync_partial_http(tmp_path: Path, 
 
     monkeypatch.setattr(sync_mod["requests"], "get", lambda *_a, **_kw: _ErrResp())
     with _pytest.raises(requests.HTTPError, match="503"):
-        sync_mod["_collect_live_openmetadata_tags"]("https://om.campus.edu/api/v1", {})
+        sync_mod["_collect_live_openmetadata_tags"]("https://om.university.edu/api/v1", {})
 
 
 def test_doctor_watch_alert_mode_shadow_tls_jwks_and_disk_saturation(tmp_path: Path) -> None:
