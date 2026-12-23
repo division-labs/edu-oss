@@ -282,6 +282,7 @@ def test_unified_storage_ml_profile_and_caddy_isolation() -> None:
         "superset": "ro",
         "eduai": "ro",
         "vscodium": "ro",
+        "workspace-broker": "ro",
         "tabularis": "ro",
         "tabularis-analyst": "ro",
     }

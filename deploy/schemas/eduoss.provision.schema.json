@@ -298,6 +298,13 @@
           "title": "Backend Logout Url",
           "type": "string"
         },
+        "admin_principals": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Admin Principals",
+          "type": "array"
+        },
         "role_mappings": {
           "additionalProperties": {
             "items": {
@@ -405,6 +412,54 @@
       "title": "ObservabilityConfig",
       "type": "object"
     },
+    "OfficeWorkspaceSpec": {
+      "description": "Role-scoped shared office workspace configuration for multi-user deployments.",
+      "properties": {
+        "office_id": {
+          "pattern": "^[a-z0-9][a-z0-9_-]{1,31}$",
+          "title": "Office Id",
+          "type": "string"
+        },
+        "display_name": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Display Name",
+          "type": "string"
+        },
+        "oidc_groups": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Oidc Groups",
+          "type": "array"
+        },
+        "shared_quota_gb": {
+          "default": 25.0,
+          "maximum": 2048.0,
+          "minimum": 1.0,
+          "title": "Shared Quota Gb",
+          "type": "number"
+        },
+        "minio_prefix": {
+          "default": "",
+          "title": "Minio Prefix",
+          "type": "string"
+        },
+        "pgbouncer_role": {
+          "default": "",
+          "pattern": "^$|^[a-z][a-z0-9_]{1,62}$",
+          "title": "Pgbouncer Role",
+          "type": "string"
+        }
+      },
+      "required": [
+        "office_id",
+        "oidc_groups"
+      ],
+      "title": "OfficeWorkspaceSpec",
+      "type": "object"
+    },
     "RuntimeSizingConfig": {
       "description": "Hardware & runtime sizing parameters for Docker VM, dlt/DuckDB, and Ollama.",
       "properties": {
@@ -465,6 +520,7 @@
               "mail-demo",
               "admin",
               "ide",
+              "multiuser",
               "ml",
               "gpu",
               "decider"
@@ -644,6 +700,48 @@
       ],
       "title": "SystemConnectorSpec",
       "type": "object"
+    },
+    "UserQuotaConfig": {
+      "description": "Per-user cgroups v2, storage, and idle reaping ceilings for spawned IDE containers.",
+      "properties": {
+        "max_cpu": {
+          "default": 2.0,
+          "maximum": 64.0,
+          "minimum": 0.25,
+          "title": "Max Cpu",
+          "type": "number"
+        },
+        "max_memory_gb": {
+          "default": 2.0,
+          "maximum": 128.0,
+          "minimum": 0.5,
+          "title": "Max Memory Gb",
+          "type": "number"
+        },
+        "pids_limit": {
+          "default": 256,
+          "maximum": 4096,
+          "minimum": 32,
+          "title": "Pids Limit",
+          "type": "integer"
+        },
+        "private_storage_gb": {
+          "default": 10.0,
+          "maximum": 1024.0,
+          "minimum": 1.0,
+          "title": "Private Storage Gb",
+          "type": "number"
+        },
+        "idle_timeout_minutes": {
+          "default": 45,
+          "maximum": 1440,
+          "minimum": 5,
+          "title": "Idle Timeout Minutes",
+          "type": "integer"
+        }
+      },
+      "title": "UserQuotaConfig",
+      "type": "object"
     }
   },
   "description": "Top-level declarative provisioning manifest (`eduoss.provision.json`).",
@@ -780,6 +878,16 @@
       },
       "title": "Systems",
       "type": "array"
+    },
+    "offices": {
+      "items": {
+        "$ref": "#/$defs/OfficeWorkspaceSpec"
+      },
+      "title": "Offices",
+      "type": "array"
+    },
+    "user_quotas": {
+      "$ref": "#/$defs/UserQuotaConfig"
     }
   },
   "title": "EduossProvisionConfig",

@@ -1,0 +1,531 @@
+"""Tests for Multi-user Workspace Broker, office/home isolation, and per-user EduAI/Tabularis."""
+
+from __future__ import annotations
+
+import json
+import socket
+import stat
+import threading
+import time
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+import pytest
+import requests
+
+from scripts.provision_minio_iam import build_office_iam_policy
+from scripts.provision_schema import (
+    EduossProvisionConfig,
+    OfficeWorkspaceSpec,
+    UserQuotaConfig,
+    provision_to_env_overrides,
+)
+from scripts.workspace_broker import (
+    BrokerConfig,
+    DockerSocketProxyClient,
+    MountSource,
+    WorkspaceManager,
+    create_broker_server,
+    derive_user_slug,
+    resolve_runtime_topology,
+    validate_allowed_image,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+class _FakeDockerProxy:
+    """In-memory mock of DockerSocketProxyClient for deterministic multi-user lifecycle tests."""
+
+    def __init__(self, self_inspect: dict[str, Any] | None = None) -> None:
+        self.containers: dict[str, dict[str, Any]] = {}
+        self.specs: dict[str, dict[str, Any]] = {}
+        self.stopped: list[str] = []
+        self.removed: list[str] = []
+        self.self_inspect = self_inspect
+
+    def inspect_container(self, name: str) -> dict[str, Any] | None:
+        if name == socket.gethostname() and self.self_inspect is not None:
+            return self.self_inspect
+        return self.containers.get(name)
+
+    def create_container(self, name: str, spec: dict[str, Any]) -> str:
+        self.specs[name] = spec
+        self.containers[name] = {
+            "Id": f"cid-{name}",
+            "State": {"Running": False},
+            "Config": {"Labels": dict(spec.get("Labels") or {})},
+        }
+        return f"cid-{name}"
+
+    def start_container(self, name: str) -> None:
+        self.containers[name]["State"]["Running"] = True
+
+    def stop_container(self, name: str, timeout_s: int = 10) -> None:
+        self.stopped.append(name)
+        if name in self.containers:
+            self.containers[name]["State"]["Running"] = False
+
+    def remove_container(self, name: str, force: bool = True) -> None:
+        self.removed.append(name)
+        self.containers.pop(name, None)
+
+
+def _sample_broker_cfg(tmp_path: Path) -> BrokerConfig:
+    return BrokerConfig(
+        docker_host="tcp://docker-socket-proxy:2375",
+        vscodium_image="ghcr.io/division-labs/eduoss-vscodium:0.5.0",
+        tabularis_image="ghcr.io/division-labs/eduoss-tabularis:0.5.0",
+        internal_network="eduoss_demo_eduoss_data_internal",
+        users_root=tmp_path / "users",
+        offices_root=tmp_path / "offices",
+        bi_data_root=tmp_path / "bi_data",
+        users_mount=MountSource(mount_type="volume", source="eduoss_demo_workspace_users"),
+        offices_mount=MountSource(mount_type="volume", source="eduoss_demo_workspace_offices"),
+        bi_data_mount=MountSource(mount_type="bind", source="/host/project/data/bi"),
+        offices=(
+            OfficeWorkspaceSpec(
+                office_id="institutional-research",
+                display_name="Institutional Research",
+                oidc_groups=["ir-analysts"],
+                shared_quota_gb=50.0,
+                minio_prefix="offices/institutional-research/",
+                pgbouncer_role="role_ir_analyst",
+            ),
+            OfficeWorkspaceSpec(
+                office_id="engineering-dean",
+                display_name="College of Engineering",
+                oidc_groups=["eng-deans"],
+                shared_quota_gb=25.0,
+                minio_prefix="offices/engineering-dean/",
+                pgbouncer_role="role_dean_engineering",
+            ),
+        ),
+        quotas=UserQuotaConfig(
+            max_cpu=1.5,
+            max_memory_gb=2.0,
+            pids_limit=192,
+            private_storage_gb=15.0,
+            idle_timeout_minutes=30,
+        ),
+        tabularis_proxy_secret="test-proxy-secret-at-least-32-bytes-long",
+        office_minio_creds=(("institutional-research", "office-ir-ak", "office-ir-sk"),),
+    )
+
+
+def test_provision_schema_offices_quotas_and_multiuser_upstreams() -> None:
+    cfg = EduossProvisionConfig.model_validate(
+        {
+            "mode": "sandbox",
+            "runtime": {"profiles": ["admin", "ide", "multiuser"]},
+            "offices": [
+                {
+                    "office_id": "ir-office",
+                    "oidc_groups": ["IR-Analysts"],
+                    "shared_quota_gb": 40.0,
+                    "pgbouncer_role": "role_ir_analyst",
+                }
+            ],
+            "user_quotas": {
+                "max_cpu": 2.0,
+                "max_memory_gb": 4.0,
+                "pids_limit": 256,
+                "private_storage_gb": 20.0,
+                "idle_timeout_minutes": 60,
+            },
+        }
+    )
+    env = provision_to_env_overrides(cfg)
+    assert env["EDUOSS_IDE_UPSTREAM"] == "workspace-broker:8090"
+    assert env["EDUOSS_DBA_ADMIN_UPSTREAM"] == "workspace-broker:8091"
+    assert env["EDUOSS_DBA_ANALYST_UPSTREAM"] == "workspace-broker:8091"
+    assert "ir\\-analysts" in env["EDUOSS_IDE_GROUP_REGEX"].lower()
+    assert env["EDUOSS_USER_MAX_CPU"] == "2.0"
+    assert env["EDUOSS_USER_MAX_MEMORY_GB"] == "4.0"
+    assert env["EDUOSS_USER_IDLE_TIMEOUT_MINUTES"] == "60"
+    parsed = json.loads(env["EDUOSS_OFFICES_JSON"])
+    assert len(parsed) == 1 and parsed[0]["minio_prefix"] == "offices/ir-office/"
+
+    # Single-user profile keeps routing directly to vscodium:8080 and shared tabularis
+    single_cfg = EduossProvisionConfig.model_validate({"mode": "demo", "runtime": {"profiles": ["demo-auth", "ide"]}})
+    single_env = provision_to_env_overrides(single_cfg)
+    assert single_env["EDUOSS_IDE_UPSTREAM"] == "vscodium:8080"
+    assert single_env["EDUOSS_DBA_ADMIN_UPSTREAM"] == "tabularis:8080"
+    assert single_env["EDUOSS_DBA_ANALYST_UPSTREAM"] == "tabularis-analyst:8080"
+
+    # Reject duplicate office_id and unsafe minio_prefix traversal
+    with pytest.raises(ValueError, match="unique"):
+        EduossProvisionConfig.model_validate(
+            {
+                "offices": [
+                    {"office_id": "dup-office", "oidc_groups": ["g1"]},
+                    {"office_id": "dup-office", "oidc_groups": ["g2"]},
+                ]
+            }
+        )
+    with pytest.raises(ValueError, match="traversal"):
+        OfficeWorkspaceSpec(office_id="bad", oidc_groups=["g1"], minio_prefix="../secrets/")
+
+
+def test_runtime_mount_introspection_and_office_minio_policy(tmp_path: Path) -> None:
+    cfg = _sample_broker_cfg(tmp_path)
+    fake_self = {
+        "Mounts": [
+            {"Type": "volume", "Name": "custom_proj_workspace_users", "Destination": str(cfg.users_root)},
+            {"Type": "volume", "Name": "custom_proj_workspace_offices", "Destination": str(cfg.offices_root)},
+            {"Type": "bind", "Source": "/Users/test/EduOSS/data/bi", "Destination": str(cfg.bi_data_root)},
+        ],
+        "NetworkSettings": {"Networks": {"custom_proj_eduoss_data_internal": {}, "custom_proj_eduoss_socket_proxy": {}}},
+    }
+    resolved = resolve_runtime_topology(cfg, _FakeDockerProxy(self_inspect=fake_self))  # type: ignore[arg-type]
+    assert resolved.users_mount == MountSource("volume", "custom_proj_workspace_users")
+    assert resolved.offices_mount == MountSource("volume", "custom_proj_workspace_offices")
+    assert resolved.bi_data_mount == MountSource("bind", "/Users/test/EduOSS/data/bi")
+    assert resolved.internal_network == "custom_proj_eduoss_data_internal"
+
+    policy = build_office_iam_policy("institutional-research", "offices/institutional-research/")
+    stmt_dump = json.dumps(policy)
+    assert "offices/institutional-research/*" in stmt_dump
+    assert "arn:aws:s3:::lakehouse-gold/*" in stmt_dump
+
+
+def test_two_analysts_isolated_ide_tabularis_office_rbac_quotas_and_idle_reap(tmp_path: Path) -> None:
+    cfg = _sample_broker_cfg(tmp_path)
+    docker = _FakeDockerProxy()
+    provisioned_calls: list[tuple[str, str, bool, tuple[str, ...]]] = []
+    mgr = WorkspaceManager(
+        cfg,
+        docker_client=docker,  # type: ignore[arg-type]
+        readiness_probe=lambda _h, _p, _t, _k=None: True,
+        tabularis_provisioner=lambda cname, em, adm, offs: provisioned_calls.append(
+            (cname, em, adm, tuple(o.office_id for o in offs))
+        ),
+    )
+
+    with pytest.raises(ValueError, match="Blocked disallowed workspace image"):
+        validate_allowed_image("alpine:latest", cfg.vscodium_image, "eduoss-vscodium")
+    with pytest.raises(ValueError, match="Direct /var/run/docker.sock"):
+        DockerSocketProxyClient("unix:///var/run/docker.sock")
+
+    # Spawn isolated IDE and Tabularis containers for two concurrent analysts
+    t0 = 1000.0
+    alice_ide = mgr.ensure_workspace(email="Alice@University.edu", groups=("ir-analysts",), kind="ide", now_mono=t0)
+    bob_ide = mgr.ensure_workspace(email="Bob@University.edu", groups=("ir-analysts", "eng-deans"), kind="ide", now_mono=t0)
+    alice_tab = mgr.ensure_workspace(email="Alice@University.edu", groups=("ir-analysts",), kind="tabularis", now_mono=t0)
+    bob_tab = mgr.ensure_workspace(email="Bob@University.edu", groups=("ir-analysts", "eng-deans"), kind="tabularis", now_mono=t0)
+
+    assert alice_ide.uid != bob_ide.uid
+    assert alice_ide.container_name != bob_ide.container_name
+    assert alice_tab.container_name != bob_tab.container_name
+    assert len(provisioned_calls) == 2
+    assert alice_ide.office_ids == ("institutional-research",)
+    assert bob_ide.office_ids == ("institutional-research", "engineering-dean")
+
+    # Verify 0700 isolated IDE & Tabularis subtrees and 02770 shared office dir on disk
+    alice_ide_dir = cfg.users_root / alice_ide.uid / "ide"
+    bob_ide_dir = cfg.users_root / bob_ide.uid / "ide"
+    alice_tab_dir = cfg.users_root / alice_tab.uid / "tabularis"
+    assert stat.S_IMODE(alice_ide_dir.stat().st_mode) == 0o700
+    assert stat.S_IMODE(alice_tab_dir.stat().st_mode) == 0o700
+    assert stat.S_IMODE((cfg.offices_root / "institutional-research").stat().st_mode) == 0o2770
+    (alice_ide_dir / "projects" / "alice_secret.py").write_text("x = 1\n", encoding="utf-8")
+    assert not (bob_ide_dir / "projects" / "alice_secret.py").exists()
+
+    # Verify native VolumeOptions.Subpath mounts, CIS hardening, office MinIO key, and non-admin Tabularis lock
+    alice_ide_spec = docker.specs[alice_ide.container_name]
+    bob_ide_spec = docker.specs[bob_ide.container_name]
+    alice_tab_spec = docker.specs[alice_tab.container_name]
+
+    hc = alice_ide_spec["HostConfig"]
+    assert alice_ide_spec["User"] == "1000:1000"
+    assert hc["Privileged"] is False and hc["ReadonlyRootfs"] is True
+    assert hc["CapDrop"] == ["ALL"] and hc["CapAdd"] == []
+    assert "no-new-privileges:true" in hc["SecurityOpt"]
+    assert hc["NanoCpus"] == 1_500_000_000 and hc["Memory"] == 2 * 1024**3 and hc["PidsLimit"] == 192
+
+    alice_mounts = {m["Target"]: m for m in hc["Mounts"]}
+    bob_mounts = {m["Target"]: m for m in bob_ide_spec["HostConfig"]["Mounts"]}
+    assert alice_mounts["/app/data/bi"] == {"Type": "bind", "Source": "/host/project/data/bi", "Target": "/app/data/bi", "ReadOnly": True}
+    assert alice_mounts["/home/eduoss/workspace/projects"]["VolumeOptions"]["Subpath"] == f"{alice_ide.uid}/ide/projects"
+    assert "/home/eduoss/workspace/offices/institutional-research" in alice_mounts
+    assert "/home/eduoss/workspace/offices/engineering-dean" not in alice_mounts
+    assert "/home/eduoss/workspace/offices/engineering-dean" in bob_mounts
+    assert "AWS_ACCESS_KEY_ID=office-ir-ak" in alice_ide_spec["Env"]
+    assert not any("MINIO_ROOT_" in e for e in alice_ide_spec["Env"])
+
+    tab_mounts = {m["Target"]: m for m in alice_tab_spec["HostConfig"]["Mounts"]}
+    assert alice_tab_spec["User"] == "10001:10001"
+    assert tab_mounts["/data"]["VolumeOptions"]["Subpath"] == f"{alice_tab.uid}/tabularis/data"
+    assert tab_mounts["/ro-data"] == {"Type": "bind", "Source": "/host/project/data/bi", "Target": "/ro-data", "ReadOnly": True}
+    assert "TABULARIS_ALLOW_HIGH_RISK=false" in alice_tab_spec["Env"]
+    assert "--connection-mode" in alice_tab_spec["Cmd"] and "managed-only" in alice_tab_spec["Cmd"]
+    assert any(e.startswith("TABULARIS_PROVISIONING_TOKEN=") for e in alice_tab_spec["Env"])
+
+    # Admin Tabularis containers enable high-risk admin tools & standalone connections;
+    # analyst_allow_high_risk=True isolates per-user L2 DuckDB without exposing DBA Postgres credentials
+    admin_tab = mgr.ensure_workspace(email="Admin1@University.edu", groups=("eduoss-admin",), kind="tabularis", now_mono=t0)
+    admin_tab_spec = docker.specs[admin_tab.container_name]
+    assert "TABULARIS_ALLOW_HIGH_RISK=true" in admin_tab_spec["Env"]
+    assert "--connection-mode" not in admin_tab_spec["Cmd"]
+
+    demo_cfg = BrokerConfig(**{**cfg.__dict__, "analyst_allow_high_risk": True})
+    demo_mgr = WorkspaceManager(demo_cfg, docker_client=docker, readiness_probe=lambda *_a: True, tabularis_provisioner=lambda *_a: None)  # type: ignore[arg-type]
+    demo_tab = demo_mgr.ensure_workspace(email="AnalystDemo@University.edu", groups=("ir-analysts",), kind="tabularis", now_mono=t0)
+    demo_tab_spec = docker.specs[demo_tab.container_name]
+    assert "TABULARIS_ALLOW_HIGH_RISK=true" in demo_tab_spec["Env"]
+    assert "--connection-mode" not in demo_tab_spec["Cmd"]
+
+    # Unauthorized user is rejected fail-closed
+    with pytest.raises(PermissionError, match="Forbidden"):
+        mgr.ensure_workspace(email="guest@external.org", groups=("public-visitor",), kind="ide", now_mono=t0)
+
+    # Storage quota check fails closed when private dir exceeds limit
+    tight_cfg = BrokerConfig(**{**cfg.__dict__, "quotas": UserQuotaConfig(private_storage_gb=1.0)})
+    tight_mgr = WorkspaceManager(tight_cfg, docker_client=docker, readiness_probe=lambda *_a: True)  # type: ignore[arg-type]
+    big_file = alice_ide_dir / "projects" / "huge.bin"
+    with big_file.open("wb") as fh:
+        fh.seek(1024**3 + 1024)
+        fh.write(b"\0")
+    with pytest.raises(OverflowError, match="quota exceeded"):
+        tight_mgr.ensure_workspace(email="Alice@University.edu", groups=("ir-analysts",), kind="ide", now_mono=t0)
+    big_file.unlink()
+
+    # Idle reaper removes Alice's idle containers while keeping active Bob & preserving Alice's files
+    mgr.touch_workspace(bob_ide.key, now_mono=t0 + 1700.0)
+    mgr.touch_workspace(bob_tab.key, now_mono=t0 + 1700.0)
+    reaped = mgr.reap_idle_workspaces(now_mono=t0 + 1850.0)
+    assert set(reaped) == {alice_ide.container_name, alice_tab.container_name, admin_tab.container_name}
+    assert (alice_ide_dir / "projects" / "alice_secret.py").is_file()
+
+
+def test_workspace_broker_dual_http_and_websocket_proxy_roundtrip(tmp_path: Path) -> None:
+    cfg = _sample_broker_cfg(tmp_path)
+    docker = _FakeDockerProxy()
+
+    class _UpstreamHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+        def do_GET(self) -> None:
+            if self.headers.get("Upgrade", "").lower() == "websocket":
+                self.connection.sendall(
+                    b"HTTP/1.1 101 Switching Protocols\r\n"
+                    b"Upgrade: websocket\r\n"
+                    b"Connection: Upgrade\r\n\r\n"
+                )
+                msg = self.connection.recv(1024)
+                if msg:
+                    self.connection.sendall(b"echo:" + msg)
+                return
+            payload = json.dumps(
+                {
+                    "path": self.path,
+                    "host": self.headers.get("Host", ""),
+                    "user": self.headers.get("X-Tabularis-User", ""),
+                    "tenant": self.headers.get("X-Tabularis-Tenant", ""),
+                }
+            ).encode("utf-8")
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    upstream_srv = ThreadingHTTPServer(("127.0.0.1", 0), _UpstreamHandler)
+    up_port = upstream_srv.server_address[1]
+    threading.Thread(target=upstream_srv.serve_forever, daemon=True).start()
+
+    class _LocalManager(WorkspaceManager):
+        def ensure_workspace(self, *, email: str, groups: tuple[str, ...], kind: Any = "ide", now_mono: float | None = None):
+            sess = super().ensure_workspace(email=email, groups=groups, kind=kind, now_mono=now_mono)
+            sess.upstream_host = "127.0.0.1"
+            sess.upstream_port = up_port
+            return sess
+
+    mgr = _LocalManager(
+        cfg,
+        docker_client=docker,  # type: ignore[arg-type]
+        readiness_probe=lambda *_a: True,
+        tabularis_provisioner=lambda *_a: None,
+    )
+    ide_srv = create_broker_server("127.0.0.1", 0, mgr, workspace_kind="ide")
+    tab_srv = create_broker_server("127.0.0.1", 0, mgr, workspace_kind="tabularis")
+    ide_port = ide_srv.server_address[1]
+    tab_port = tab_srv.server_address[1]
+    threading.Thread(target=ide_srv.serve_forever, daemon=True).start()
+    threading.Thread(target=tab_srv.serve_forever, daemon=True).start()
+
+    try:
+        ide_base = f"http://127.0.0.1:{ide_port}"
+        tab_base = f"http://127.0.0.1:{tab_port}"
+        assert requests.get(f"{ide_base}/healthz", timeout=3).status_code == 200
+        assert requests.get(f"{tab_base}/healthz", timeout=3).status_code == 200
+        assert requests.get(f"{ide_base}/ide/", timeout=3).status_code == 401
+        assert (
+            requests.get(
+                f"{ide_base}/ide/",
+                headers={"X-Auth-Request-Email": "visitor@univ.edu", "X-Auth-Request-Groups": "students"},
+                timeout=3,
+            ).status_code
+            == 403
+        )
+
+        # Authenticated /api/workspaces/me and Tabularis HTTP proxy (preserves Host & tenant headers)
+        me_resp = requests.get(
+            f"{ide_base}/api/workspaces/me",
+            headers={"X-Auth-Request-Email": "alice@univ.edu", "X-Auth-Request-Groups": "ir-analysts"},
+            timeout=3,
+        )
+        assert me_resp.status_code == 200
+        assert me_resp.json()["tabularis_container"] == f"eduoss-tabularis-{derive_user_slug('alice@univ.edu')}"
+
+        tab_resp = requests.get(
+            f"{tab_base}/api/v1/session",
+            headers={
+                "Host": "localhost",
+                "X-Auth-Request-Email": "alice@univ.edu",
+                "X-Auth-Request-Groups": "ir-analysts",
+                "X-Tabularis-User": "alice@univ.edu",
+                "X-Tabularis-Tenant": "ir-analysts",
+            },
+            timeout=3,
+        )
+        assert tab_resp.status_code == 200
+        assert tab_resp.json() == {
+            "path": "/api/v1/session",
+            "host": "localhost",
+            "user": "alice@univ.edu",
+            "tenant": "ir-analysts",
+        }
+
+        # Live WebSocket upgrade bidirectional tunnel through IDE broker
+        with socket.create_connection(("127.0.0.1", ide_port), timeout=5) as sock:
+            sock.sendall(
+                b"GET /ide/ws HTTP/1.1\r\n"
+                b"Host: localhost\r\n"
+                b"Upgrade: websocket\r\n"
+                b"Connection: Upgrade\r\n"
+                b"X-Auth-Request-Email: alice@univ.edu\r\n"
+                b"X-Auth-Request-Groups: ir-analysts\r\n\r\n"
+            )
+            handshake = sock.recv(1024)
+            assert b"101 Switching Protocols" in handshake
+            sock.sendall(b"ping-notebook-kernel")
+            reply = sock.recv(1024)
+            assert reply == b"echo:ping-notebook-kernel"
+    finally:
+        ide_srv.shutdown()
+        ide_srv.server_close()
+        tab_srv.shutdown()
+        tab_srv.server_close()
+        upstream_srv.shutdown()
+        upstream_srv.server_close()
+
+
+def test_eduai_per_user_history_and_job_queue_isolation_and_caddy_headers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    ai_dir = str(REPO_ROOT / "04-bi-and-analytics" / "ai_assistant")
+    if ai_dir not in sys.path:
+        sys.path.insert(0, ai_dir)
+    import audit_ledger
+    import web_app
+
+    ledger = tmp_path / "ui_ledger.jsonl"
+    audit = tmp_path / "audit.jsonl"
+    lock = threading.Lock()
+
+    # Two analysts sharing the exact same RBAC role ("ir_analyst_user") have isolated histories
+    audit_ledger.append_ledger(
+        {"timestamp_utc": "2026-01-01T00:00:00+00:00", "role": "ir_analyst_user", "user_email": "bob@univ.edu", "question": "Bob Q1", "sql": "SELECT 1", "row_count": 1, "status": "ok"},
+        ledger_path=ledger,
+        audit_path=audit,
+        lock=lock,
+        default_role="provost_user",
+        max_bytes=10_000_000,
+        retention_days=30,
+        max_archives=5,
+    )
+    for idx in range(25):
+        audit_ledger.append_ledger(
+            {"timestamp_utc": f"2026-01-01T00:00:{idx:02d}+00:00", "role": "ir_analyst_user", "user_email": "alice@univ.edu", "question": f"Alice Q{idx}", "sql": "SELECT 1", "row_count": 1, "status": "ok"},
+            ledger_path=ledger,
+            audit_path=audit,
+            lock=lock,
+            default_role="provost_user",
+            max_bytes=10_000_000,
+            retention_days=30,
+            max_archives=5,
+        )
+
+    alice_hist = web_app._read_ledger(limit=20, role="ir_analyst_user", user_email="alice@univ.edu", ledger_path=ledger)
+    bob_hist = web_app._read_ledger(limit=20, role="ir_analyst_user", user_email="bob@univ.edu", ledger_path=ledger)
+    assert len(alice_hist) == 20 and all(e["user_email"] == "alice@univ.edu" for e in alice_hist)
+    assert len(bob_hist) == 1 and bob_hist[0]["question"] == "Bob Q1"
+
+    # Job queue enforces (user_email, role) ownership even when two users share the same role
+    jq = web_app.EduAIJobQueue(
+        max_queue=4,
+        max_workers=1,
+        runner=lambda q, r: {"sql": "SELECT 1", "row_count": 1, "rows": [[1]], "columns": ["x"], "question": q, "role": r},
+        ledger_path=ledger,
+        audit_path=audit,
+    )
+    try:
+        ok, enq = jq.enqueue(role="ir_analyst_user", question="Alice live job", user_email="alice@univ.edu")
+        assert ok
+        jid = str(enq["job_id"])
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            st, body = jq.get_job(jid, caller_role="ir_analyst_user", caller_email="alice@univ.edu")
+            if st == HTTPStatus.OK and body["status"] == "completed":
+                break
+            time.sleep(0.05)
+        st_alice, body_alice = jq.get_job(jid, caller_role="ir_analyst_user", caller_email="alice@univ.edu")
+        st_bob, _body_bob = jq.get_job(jid, caller_role="ir_analyst_user", caller_email="bob@univ.edu")
+        assert st_alice == HTTPStatus.OK and body_alice["status"] == "completed"
+        assert st_bob == HTTPStatus.FORBIDDEN
+    finally:
+        jq.shutdown()
+
+    # Verify both Caddyfiles route /ide/* and /dba/* via upstream vars and forward Tabularis headers,
+    # and enforce dynamic group regexes on governance/ops/ide routes for multi-admin & multi-user campus deployments
+    for cname in ("deploy/Caddyfile", "deploy/Caddyfile.subdomains"):
+        ctext = (REPO_ROOT / cname).read_text(encoding="utf-8")
+        assert "{$EDUOSS_IDE_UPSTREAM:vscodium:8080}" in ctext
+        assert "{$EDUOSS_DBA_ADMIN_UPSTREAM:tabularis:8080}" in ctext
+        assert "{$EDUOSS_DBA_ANALYST_UPSTREAM:tabularis-analyst:8080}" in ctext
+        assert "{$EDUOSS_OPS_GROUP_REGEX:" in ctext
+        assert "{$EDUOSS_GOV_GROUP_REGEX:" in ctext
+        assert "header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}" in ctext
+        assert "header_up X-Tabularis-Tenant {http.request.header.X-Auth-Request-Groups}" in ctext
+
+    # Verify custom campus OIDC groups map across EduAI, Superset, and Frappe for multi-admin/multi-user logins
+    monkeypatch.setenv("OIDC_ROLE_MAPPING_JSON", json.dumps({"admin": ["IR-Platform-Admins"], "ir_analyst": ["IR-Analysts"]}))
+    assert web_app._load_oidc_group_role_map()["ir-platform-admins"] == "admin"
+    assert web_app._load_oidc_group_role_map()["ir-analysts"] == "ir_analyst_user"
+
+    import importlib.util
+
+    frappe_spec = importlib.util.spec_from_file_location(
+        "configure_oidc_mod",
+        REPO_ROOT / "05-service-delivery-and-pm" / "ticketing" / "configure_oidc.py",
+    )
+    assert frappe_spec is not None and frappe_spec.loader is not None
+    frappe_mod = importlib.util.module_from_spec(frappe_spec)
+    frappe_spec.loader.exec_module(frappe_mod)
+    assert frappe_mod.map_oidc_groups_to_frappe_roles(["IR-Platform-Admins"]) == ["System Manager", "Agent Manager", "Agent"]
+
+    sup_spec = importlib.util.spec_from_file_location(
+        "superset_cfg_mod",
+        REPO_ROOT / "04-bi-and-analytics" / "superset" / "superset_config.py",
+    )
+    assert sup_spec is not None and sup_spec.loader is not None
+    sup_mod = importlib.util.module_from_spec(sup_spec)
+    sup_spec.loader.exec_module(sup_mod)
+    assert sup_mod._load_role_mapping()["IR-Platform-Admins"] == ["Admin"]
+

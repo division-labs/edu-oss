@@ -194,10 +194,16 @@ def verify_audit_chain(audit_path: Path) -> tuple[bool, int]:
     return True, count
 
 
-def read_ledger(ledger_path: Path, limit: int = 20, role: str | None = None) -> list[dict[str, object]]:
-    r"""Read recent UI ledger entries optionally filtered by role."""
+def read_ledger(
+    ledger_path: Path,
+    limit: int = 20,
+    role: str | None = None,
+    user_email: str | None = None,
+) -> list[dict[str, object]]:
+    r"""Read recent UI ledger entries optionally filtered by `(user_email, role)`."""
     if not ledger_path.exists():
         return []
+    norm_email = user_email.strip().lower() if user_email else ""
     lines = [ln for ln in ledger_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
     entries: list[dict[str, object]] = []
     for ln in lines:
@@ -205,8 +211,13 @@ def read_ledger(ledger_path: Path, limit: int = 20, role: str | None = None) -> 
             item = dict(json.loads(ln))
         except json.JSONDecodeError:
             continue
-        if role is None or item.get("role") == role:
-            entries.append(item)
+        if role is not None and item.get("role") != role:
+            continue
+        if norm_email:
+            item_email = str(item.get("user_email") or "").strip().lower()
+            if item_email != norm_email:
+                continue
+        entries.append(item)
     return list(reversed(entries[-limit:]))
 
 
@@ -221,8 +232,9 @@ def append_ledger(
     retention_days: int,
     max_archives: int,
 ) -> None:
-    r"""Append an audited query entry to the hash-chained audit file and per-role UI ledger."""
+    r"""Append an audited query entry to the hash-chained audit file and per-(user, role) UI ledger."""
     role = str(entry.get("role", default_role))
+    user_email = str(entry.get("user_email") or "").strip().lower()
     with _audit_file_lock(audit_path, lock):
         ledger_path.parent.mkdir(parents=True, exist_ok=True)
         audit_path.parent.mkdir(parents=True, exist_ok=True)
@@ -236,8 +248,16 @@ def append_ledger(
         audit_rec["entry_sha256"] = canonical_entry_hash(audit_rec)
         with audit_path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(audit_rec) + "\n")
-        all_entries = read_ledger(ledger_path, limit=200, role=None)
-        same_role = [e for e in all_entries if e.get("role") == role][:19]
-        other_roles = [e for e in all_entries if e.get("role") != role]
-        trimmed = [*list(reversed(other_roles + same_role)), entry]
+        all_entries = read_ledger(ledger_path, limit=500, role=None)
+        same_bucket = [
+            e
+            for e in all_entries
+            if e.get("role") == role and str(e.get("user_email") or "").strip().lower() == user_email
+        ][:19]
+        other_buckets = [
+            e
+            for e in all_entries
+            if not (e.get("role") == role and str(e.get("user_email") or "").strip().lower() == user_email)
+        ]
+        trimmed = [*list(reversed(other_buckets + same_bucket)), entry]
         ledger_path.write_text("\n".join(json.dumps(e) for e in trimmed) + "\n", encoding="utf-8")

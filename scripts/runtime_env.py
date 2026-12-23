@@ -22,6 +22,7 @@ ALL_PROD_PROFILES: tuple[str, ...] = (
     "mail-demo",
     "admin",
     "ide",
+    "multiuser",
     "ml",
     "gpu",
     "decider",
@@ -336,6 +337,26 @@ def run_in_app_network(
         full.append("-i")
     full.extend([f"{project}-dagster-webserver-1", *cmd])
     return subprocess.run(full, input=stdin_text, capture_output=True, text=True, check=False, timeout=timeout)
+
+
+def cleanup_managed_user_workspaces(remove: bool = True) -> list[str]:
+    """Stop (and optionally remove) dynamically brokered `eduoss.component=user-workspace` containers."""
+    if not shutil.which("docker"):
+        return []
+    listed = subprocess.run(
+        ["docker", "ps", "-aq", "--filter", "label=eduoss.component=user-workspace"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    cids = [ln.strip() for ln in (listed.stdout or "").splitlines() if ln.strip()]
+    if not cids:
+        return []
+    if remove:
+        subprocess.run(["docker", "rm", "-f", *cids], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    else:
+        subprocess.run(["docker", "stop", *cids], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    return cids
 
 
 def resolve_portal_base_url(env_map: dict[str, str] | None = None) -> str:

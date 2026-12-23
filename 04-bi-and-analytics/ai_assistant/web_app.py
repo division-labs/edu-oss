@@ -102,6 +102,48 @@ OIDC_GROUP_ROLE_MAP: dict[str, str] = {
     "eduoss-ir-analyst": "ir_analyst_user",
     "eduoss-dean-eng": "dean_eng_user",
 }
+
+
+def _load_oidc_group_role_map() -> dict[str, str]:
+    """Build dynamic OIDC group -> EduAI role lookup honoring OIDC_ROLE_MAPPING_JSON and offices."""
+    merged = dict(OIDC_GROUP_ROLE_MAP)
+    role_key_to_eduai = {
+        "admin": "admin",
+        "provost": "provost_user",
+        "ir_analyst": "ir_analyst_user",
+        "dean_eng": "dean_eng_user",
+    }
+    raw_map = os.getenv("OIDC_ROLE_MAPPING_JSON", "").strip()
+    if raw_map:
+        try:
+            parsed = json.loads(raw_map)
+            if isinstance(parsed, dict):
+                for rkey, grps in parsed.items():
+                    target = role_key_to_eduai.get(str(rkey).strip().lower())
+                    if target and isinstance(grps, list):
+                        for grp in grps:
+                            cleaned = str(grp).strip().lower()
+                            if cleaned:
+                                merged[cleaned] = target
+        except json.JSONDecodeError:
+            pass
+    raw_offices = os.getenv("EDUOSS_OFFICES_JSON", "").strip()
+    if raw_offices:
+        try:
+            offices = json.loads(raw_offices)
+            if isinstance(offices, list):
+                for off in offices:
+                    if not isinstance(off, dict):
+                        continue
+                    pg_role = str(off.get("pgbouncer_role") or "").strip().lower()
+                    target = "dean_eng_user" if "dean" in pg_role else "ir_analyst_user"
+                    for grp in off.get("oidc_groups") or []:
+                        cleaned = str(grp).strip().lower()
+                        if cleaned and cleaned not in merged:
+                            merged[cleaned] = target
+        except json.JSONDecodeError:
+            pass
+    return merged
 OIDC_IDENTITY_ROLE_MAP: dict[str, str] = {
     "provost_user": "provost_user",
     "provost_user@eduoss.local": "provost_user",
@@ -161,15 +203,30 @@ def verify_audit_chain(audit_path: Path = AUDIT_PATH) -> tuple[bool, int]:
     return _audit_ledger.verify_audit_chain(audit_path)
 
 
-def _read_ledger(limit: int = 20, role: str | None = None) -> list[dict[str, object]]:
-    return _audit_ledger.read_ledger(LEDGER_PATH, limit=limit, role=role)
+def _read_ledger(
+    limit: int = 20,
+    role: str | None = None,
+    user_email: str | None = None,
+    ledger_path: Path | None = None,
+) -> list[dict[str, object]]:
+    return _audit_ledger.read_ledger(
+        ledger_path or LEDGER_PATH,
+        limit=limit,
+        role=role,
+        user_email=user_email,
+    )
 
 
-def _append_ledger(entry: dict[str, object]) -> None:
+def _append_ledger(
+    entry: dict[str, object],
+    *,
+    ledger_path: Path | None = None,
+    audit_path: Path | None = None,
+) -> None:
     _audit_ledger.append_ledger(
         entry,
-        ledger_path=LEDGER_PATH,
-        audit_path=AUDIT_PATH,
+        ledger_path=ledger_path or LEDGER_PATH,
+        audit_path=audit_path or AUDIT_PATH,
         lock=LEDGER_LOCK,
         default_role=DEFAULT_ROLE,
         max_bytes=AUDIT_MAX_BYTES,
@@ -818,11 +875,15 @@ class EduAIJobQueue:
         max_workers: int = AI_MAX_WORKERS,
         ttl_seconds: int = AI_JOB_TTL_SECONDS,
         runner: Callable[[str, str], dict[str, object]] | None = None,
+        ledger_path: Path | None = None,
+        audit_path: Path | None = None,
     ) -> None:
         self.max_queue = max(1, max_queue)
         self.max_workers = max(1, max_workers)
         self.ttl_seconds = max(1, ttl_seconds)
         self._runner = runner or _default_ai_runner
+        self._ledger_path = ledger_path
+        self._audit_path = audit_path
         self._queue: queue.Queue[str] = queue.Queue(maxsize=self.max_queue)
         self._jobs: dict[str, dict[str, object]] = {}
         self._pending_ids: list[str] = []
@@ -843,9 +904,10 @@ class EduAIJobQueue:
         for jid in expired:
             self._jobs.pop(jid, None)
 
-    def enqueue(self, role: str, question: str) -> tuple[bool, dict[str, object]]:
+    def enqueue(self, role: str, question: str, user_email: str = "") -> tuple[bool, dict[str, object]]:
         job_id = uuid.uuid4().hex
         now_mono = time.monotonic()
+        norm_email = user_email.strip().lower()
         with self._lock:
             self._evict_expired_locked(now_mono)
             try:
@@ -861,6 +923,7 @@ class EduAIJobQueue:
                 "job_id": job_id,
                 "request_id": get_request_id(),
                 "role": role,
+                "user_email": norm_email,
                 "question": question,
                 "status": "queued",
                 "stage": "Queued",
@@ -877,8 +940,9 @@ class EduAIJobQueue:
             }
             return True, {"job_id": job_id, "status": "queued", "position": pos}
 
-    def get_job(self, job_id: str, caller_role: str) -> tuple[int, dict[str, object]]:
+    def get_job(self, job_id: str, caller_role: str, caller_email: str = "") -> tuple[int, dict[str, object]]:
         now_mono = time.monotonic()
+        norm_caller = caller_email.strip().lower()
         with self._lock:
             self._evict_expired_locked(now_mono)
             rec = self._jobs.get(job_id)
@@ -886,6 +950,9 @@ class EduAIJobQueue:
                 return HTTPStatus.NOT_FOUND, {"error": "Job not found or expired."}
             if rec["role"] != caller_role:
                 return HTTPStatus.FORBIDDEN, {"error": "Forbidden: job belongs to a different role."}
+            owner_email = str(rec.get("user_email") or "").strip().lower()
+            if (owner_email or norm_caller) and owner_email != norm_caller:
+                return HTTPStatus.FORBIDDEN, {"error": "Forbidden: job belongs to a different user."}
             pos = (
                 self._pending_ids.index(job_id) + 1
                 if job_id in self._pending_ids and rec["status"] == "queued"
@@ -927,6 +994,7 @@ class EduAIJobQueue:
                     rec["stage"] = "Generating SQL & querying DuckDB"
                     rec["started_at_mono"] = time.monotonic()
                     role = str(rec["role"])
+                    user_email = str(rec.get("user_email") or "")
                     question = str(rec["question"])
                     req_id = str(rec.get("request_id") or "")
 
@@ -937,12 +1005,15 @@ class EduAIJobQueue:
                         {
                             "timestamp_utc": datetime.now(UTC).isoformat(),
                             "role": role,
+                            "user_email": user_email,
                             "question": question,
                             "sql": res.get("sql", ""),
                             "row_count": res.get("row_count", 0),
                             "decider": res.get("decider"),
                             "status": "ok",
-                        }
+                        },
+                        ledger_path=self._ledger_path,
+                        audit_path=self._audit_path,
                     )
                     with self._lock:
                         if job_id in self._jobs:
@@ -967,13 +1038,16 @@ class EduAIJobQueue:
                         {
                             "timestamp_utc": datetime.now(UTC).isoformat(),
                             "role": role,
+                            "user_email": user_email,
                             "question": question,
                             "sql": "",
                             "row_count": 0,
                             "decider": verdict,
                             "safe_reformulation": safe_ref,
                             "status": f"blocked: {exc}",
-                        }
+                        },
+                        ledger_path=self._ledger_path,
+                        audit_path=self._audit_path,
                     )
                     with self._lock:
                         if job_id in self._jobs:
@@ -1383,9 +1457,10 @@ class AssistantHandler(BaseHTTPRequestHandler):
         # Role is enforced server-side from verified IdP/proxy assertions or server config, never user-selectable.
         groups_hdr = self.headers.get("X-Auth-Request-Groups", "").strip()
         if groups_hdr:
-            for grp in [g.strip().lower() for g in groups_hdr.split(",") if g.strip()]:
-                if grp in OIDC_GROUP_ROLE_MAP:
-                    return OIDC_GROUP_ROLE_MAP[grp]
+            group_map = _load_oidc_group_role_map()
+            for grp in [g.strip().lower() for g in re.split(r"[\s,]+", groups_hdr) if g.strip()]:
+                if grp in group_map:
+                    return group_map[grp]
         for hdr_name in ("X-Auth-Request-Preferred-Username", "X-Auth-Request-Email"):
             ident = self.headers.get(hdr_name, "").strip().lower()
             if ident and ident in OIDC_IDENTITY_ROLE_MAP:
@@ -1401,6 +1476,13 @@ class AssistantHandler(BaseHTTPRequestHandler):
         active_env = os.getenv("EDUOSS_ENV", EDUOSS_ENV).strip().lower() or "dev"
         sec_prof = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if active_env == "production" else EDUOSS_SECURITY_PROFILE).strip().lower()
         return active_env == "production" or sec_prof == "standup"
+
+    def _resolve_user_email(self) -> str:
+        for hdr_name in ("X-Auth-Request-Email", "X-Auth-Request-Preferred-Username", "X-Auth-Request-User"):
+            ident = self.headers.get(hdr_name, "").strip().lower()
+            if ident:
+                return ident
+        return ""
 
     def do_GET(self) -> None:
         self._bind_request_id()
@@ -1545,7 +1627,8 @@ class AssistantHandler(BaseHTTPRequestHandler):
             self._send_bytes(portal_html.encode("utf-8"), "text/html; charset=utf-8")
             return
         if clean_path == "/api/history":
-            payload = {"entries": _read_ledger(20, role=role), "starters": _top_starters(role=role)}
+            user_email = self._resolve_user_email()
+            payload = {"entries": _read_ledger(20, role=role, user_email=user_email or None), "starters": _top_starters(role=role)}
             self._send_bytes(json.dumps(payload).encode("utf-8"), "application/json")
             return
         if clean_path == "/api/calendar":
@@ -1598,7 +1681,8 @@ class AssistantHandler(BaseHTTPRequestHandler):
             return
         if clean_path.startswith("/api/jobs/"):
             job_id = clean_path.split("/api/jobs/", 1)[1].strip("/")
-            status, job_payload = get_job_queue().get_job(job_id, caller_role=role)
+            user_email = self._resolve_user_email()
+            status, job_payload = get_job_queue().get_job(job_id, caller_role=role, caller_email=user_email)
             self._send_bytes(json.dumps(job_payload, default=str).encode("utf-8"), "application/json", status)
             return
         rendered = (
@@ -1864,12 +1948,14 @@ class AssistantHandler(BaseHTTPRequestHandler):
             self._send_bytes(out, "application/json", HTTPStatus.BAD_GATEWAY)
 
     def _handle_eduai_query(self, role: str, question: str) -> None:
+        user_email = self._resolve_user_email()
         ai_enabled, disabled_msg = is_eduai_enabled_for_role(role)
         if not ai_enabled:
             _append_ledger(
                 {
                     "timestamp_utc": datetime.now(UTC).isoformat(),
                     "role": role,
+                    "user_email": user_email,
                     "question": question,
                     "sql": "",
                     "row_count": 0,
@@ -1896,6 +1982,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 {
                     "timestamp_utc": datetime.now(UTC).isoformat(),
                     "role": role,
+                    "user_email": user_email,
                     "question": question,
                     "sql": "",
                     "row_count": 0,
@@ -1914,7 +2001,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
             self._send_bytes(out, "application/json", HTTPStatus.BAD_REQUEST)
             return
 
-        accepted, queue_payload = get_job_queue().enqueue(role=role, question=question)
+        accepted, queue_payload = get_job_queue().enqueue(role=role, question=question, user_email=user_email)
         if not accepted:
             out = json.dumps(queue_payload).encode("utf-8")
             self._send_bytes(

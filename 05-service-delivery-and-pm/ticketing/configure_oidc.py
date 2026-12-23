@@ -52,7 +52,28 @@ def map_oidc_groups_to_frappe_roles(
     group_role_map: dict[str, list[str]] | None = None,
 ) -> list[str]:
     """Resolve OIDC groups into deduplicated Frappe Helpdesk roles (defaulting to Customer)."""
-    mapping = {k.strip().lower(): v for k, v in (group_role_map or DEFAULT_FRAPPE_GROUP_ROLE_MAP).items()}
+    mapping = {k.strip().lower(): list(v) for k, v in (group_role_map or DEFAULT_FRAPPE_GROUP_ROLE_MAP).items()}
+    if group_role_map is None:
+        raw_json = os.getenv("OIDC_ROLE_MAPPING_JSON", "").strip()
+        if raw_json:
+            try:
+                parsed = json.loads(raw_json)
+                if isinstance(parsed, dict):
+                    role_key_to_frappe = {
+                        "admin": ["System Manager", "Agent Manager", "Agent"],
+                        "ir_analyst": ["Agent Manager", "Agent"],
+                        "provost": ["Customer"],
+                        "dean_eng": ["Customer"],
+                    }
+                    for rkey, grp_list in parsed.items():
+                        fr_roles = role_key_to_frappe.get(str(rkey).strip().lower())
+                        if fr_roles and isinstance(grp_list, list):
+                            for grp in grp_list:
+                                cleaned = str(grp).strip().lower()
+                                if cleaned:
+                                    mapping[cleaned] = list(fr_roles)
+            except json.JSONDecodeError:
+                pass
     resolved: list[str] = []
     for grp in groups:
         for role in mapping.get(str(grp).strip().lower(), []):

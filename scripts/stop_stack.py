@@ -16,7 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.runtime_env import ALL_PROD_PROFILES, compose_cmd
+from scripts.runtime_env import ALL_PROD_PROFILES, cleanup_managed_user_workspaces, compose_cmd
 
 PID_FILES = (REPO_ROOT / "logs" / "dagster.pid", REPO_ROOT / "logs" / "eduai.pid")
 PROD_PROFILES = ALL_PROD_PROFILES
@@ -105,6 +105,7 @@ def stop_host_processes() -> None:
 
 def stop_compose_stacks(action: str = "stop", remove_volumes: bool = False) -> None:
     """Run docker compose stop/down across all edu-oss Compose stacks (prod, demo, and phase profiles)."""
+    cleanup_managed_user_workspaces(remove=(action == "down"))
     for rel_file, profiles, project_name in COMPOSE_STACKS:
         compose_path = REPO_ROOT / rel_file
         if not compose_path.exists():
