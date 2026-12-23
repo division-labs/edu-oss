@@ -2,6 +2,14 @@
 
 All notable changes to **edu-oss** are documented in this file.
 
+## [0.5.0-rc.4] — Unreleased (Release Candidate; Official `v0.5.0` GA Held Pending Full System Certification)
+
+### Added & Changed — `M0.5.1`–`M0.5.3` Enterprise Security, Multi-User Workspaces, Dual IaC, Validation Ledger & IT Sign-Off
+- **Multi-User Workspace Broker, Multi-Admin OIDC & AI Load Throttling (`#143`):** Built dual-port `workspace-broker` (`VSCodium` private `0700` homes + shared `02770` office spaces + per-user `Tabularis` isolation) behind native Caddy `forward_auth` + dynamic `reverse_proxy`, shared RFC 9110 `scripts/http_security.py`, dynamic `OIDC_ROLE_MAPPING_JSON` / `OM_ADMIN_PRINCIPALS` across all apps, prefix-scoped office MinIO IAM policies, `AiRuntimeConfig` `single_residency`, and 5-layer EduAI DRR fair-share throttling / `429 Retry-After` / `503` breaker / cancellation (`0` open CodeQL alerts).
+- **Dual Enterprise IaC & Cross-Platform Center Node Helper (`#144`):** Extended `scripts/provision_schema.py` with `IacTopologyConfig` (`single_node` | `pooled_cluster`, 4 trust-tier pools, optional `kata`/`gvisor`), built `scripts/render_provision_iac.py` (`make render-iac` / `make verify-iac`) generating OpenTofu, pure `ansible.builtin` CIS Level 1 playbook, `deploy/cloud-init-cis.yaml`, and PSS-`Restricted` k3s/Helm chart validated in CI (`iac-lint`), plus cross-platform `scripts/setup_center_node.py` (Linux/macOS/Windows).
+- **Diamond E2E Suite, Adversarial Red-Team, Hash-Chained Verification Ledger & Tab-Scoped Superset Filters (`#145`):** Added `doctor --watch` + `ALERT_MODE=shadow` + verified TLS >= 1.2 / JWKS / WAL-disk checks, `make validate-diamond` (`scripts/verify_diamond_e2e.py`), `make security-redteam` (`scripts/security_redteam.py`), tamper-evident SHA-256/SHA-384 `data/audit/verification_ledger.jsonl` (`scripts/verification_ledger.py`), consolidated Standards Verification Matrix in `docs/CERTIFIED-PLATFORMS.md`, tab-scoped Superset native filters (`0` rejected across all filter-chart pairs) + governed column tooltips, and cross-platform `ubuntu-latest` + `windows-latest` CI matrix.
+- **Central IT & CISO Sign-Off Packet, Access Recertification & Runbooks (`#146`):** Added `make it-signoff-packet` (Local-AI Proof Callout, HECVAT 4.1.6 / NIST SP 800-53 / 800-190 / AI RMF / CIS / VPAT / FERPA / GLBA crosswalk, PQC CBOM, and verification ledger evidence) and `make access-review-report`, authored `docs/HUMAN-VALIDATION-RUNBOOK.md` and `docs/ENTERPRISE-IT-PROVISIONING.md`, modernized `docs/CAMPUS-CUTOVER-RUNBOOK.md`, added `deploy/README.md`, `docs/README.md`, and `scripts/README.md`, and removed obsolete pre-v0.4 migration scripts.
+
 ## [0.4.0] — 2026-12-19
 
 ### Added & Changed — `M0.4.0` Governance, Calendar, ML Workbench, Editable Cookbook, EduAI Decider & OCI SBOMs
