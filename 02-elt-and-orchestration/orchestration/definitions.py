@@ -87,6 +87,15 @@ class _EduOssDbtTranslator(DagsterDbtTranslator):
     """Map every dbt Bronze source across all ERPs onto `sis_and_external_bronze` so dbt never races dlt."""
 
     def get_asset_key(self, dbt_resource_props: dict[str, object]) -> AssetKey:
+        """Return the Dagster ``AssetKey`` for a dbt node, collapsing Bronze sources.
+
+        Args:
+            dbt_resource_props: Parsed dbt manifest properties dictionary for one node.
+
+        Returns:
+            ``AssetKey("sis_and_external_bronze")`` for every dbt ``source`` node so
+            upstream lineage remains ERP-agnostic, or the default translator key.
+        """
         if dbt_resource_props.get("resource_type") == "source":
             return AssetKey("sis_and_external_bronze")
         return super().get_asset_key(dbt_resource_props)

@@ -178,6 +178,14 @@ def evaluate_model(model: str, *, use_decider: bool = False) -> dict[str, object
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI entry point for running the EduAI generic Text-to-SQL model benchmark.
+
+    Args:
+        argv: Optional CLI argument list; defaults to ``sys.argv[1:]``.
+
+    Returns:
+        Zero exit status after printing human-readable or JSON benchmark results.
+    """
     parser = argparse.ArgumentParser(description="Benchmark EduAI generic Text-to-SQL harness across Ollama models.")
     parser.add_argument(
         "--models",

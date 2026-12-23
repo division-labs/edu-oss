@@ -1973,6 +1973,15 @@ def _check_result_invariants(
 
 
 def _is_security_guardrail_error(msg: str) -> bool:
+    """Return ``True`` when an SQL validation failure stems from a hard security guardrail.
+
+    Args:
+        msg: Error message emitted by ``validate_role_scoped_sql``.
+
+    Returns:
+        ``True`` if the failure indicates a blocked sensitivity/RBAC/PII violation
+        that must abort immediately without LLM repair retries.
+    """
     low = msg.lower()
     return any(marker in low for marker in _SECURITY_VIOLATION_MARKERS)
 

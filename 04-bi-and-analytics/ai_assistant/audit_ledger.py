@@ -65,6 +65,16 @@ def _resolve_audit_hash_alg() -> str:
 
 
 def _digest_bytes(payload: bytes, alg: str | None = None) -> str:
+    """Compute a lowercase hex cryptographic digest using the configured crypto policy.
+
+    Args:
+        payload: Canonical UTF-8 bytes to hash.
+        alg: Optional explicit digest name (``"sha256"`` or ``"sha384"``); defaults to
+            ``_resolve_audit_hash_alg()``.
+
+    Returns:
+        Hex-encoded digest string (64 chars for SHA-256, 96 chars for SHA-384).
+    """
     chosen = alg or _resolve_audit_hash_alg()
     if chosen == "sha384":
         return hashlib.sha384(payload).hexdigest()

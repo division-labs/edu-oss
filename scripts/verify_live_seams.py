@@ -31,6 +31,11 @@ class SeamResult:
 
 
 def _load_env() -> dict[str, str]:
+    """Load merged ``.env`` / ``.env.demo`` defaults through ``build_demo_env``.
+
+    Returns:
+        Complete environment dictionary used to authenticate live seam probes.
+    """
     merged: dict[str, str] = {}
     for name in (".env", ".env.demo"):
         merged.update(parse_env_file(REPO_ROOT / name))
@@ -429,6 +434,15 @@ SEAM_REGISTRY: tuple[tuple[str, Callable[[str, dict[str, str]], tuple[bool, str]
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI entry point that executes all registered live cross-service seam checks.
+
+    Args:
+        argv: Optional CLI argument list; defaults to ``sys.argv[1:]``.
+
+    Returns:
+        ``0`` when every selected seam passes, ``1`` on any seam failure, or ``2``
+        when no active Compose stack is detected.
+    """
     parser = argparse.ArgumentParser(description="Verify all 10 live cross-service EduOSS seams.")
     parser.add_argument("--project", default="", help="Compose project name (auto-detected if omitted)")
     parser.add_argument("--only", nargs="+", default=None, help="Run only specific seam IDs")
