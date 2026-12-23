@@ -27,7 +27,7 @@ This ledger tracks which host platforms, container runtimes, remote access topol
 
 ### 4. Standards, Diamond Service-Delivery, Red-Team & Supply-Chain Checklist
 Standards attestations follow a strict 4-state model (`PASS`, `FAIL`, `PROVISIONAL`, `WAIVED`) across three verification tiers and are recorded automatically in the tamper-evident hash-chained runtime ledger (`data/audit/verification_ledger.jsonl`, ingested by `make compliance-audit`):
-- [ ] **Tier 1 (Deterministic PR CI — `ubuntu`, `macos`, `windows`):** CLI/schema/non-`localhost` matrix, IaC parity (`tofu validate`, `helm lint`, `ansible-lint`), Trivy config scan, `pip-audit`, PostgreSQL RLS + dbt + pytest
+- [ ] **Tier 1 (Deterministic PR CI — `ubuntu-latest`, `windows-latest` + local macOS `arm64`):** CLI/schema/non-`localhost` matrix, IaC parity (`tofu validate`, `helm lint`, `ansible-lint`), Trivy config scan, `pip-audit`, PostgreSQL RLS + dbt + pytest
 - [ ] **Tier 2 (Live Single-Host Center Node — `demo`):** `make doctor`, `make verify-seams`, `make validate-diamond`, `make security-redteam` (edge header spoofing, SQL/prompt injection, AI DDoS/DRR/`>64KB` cap, `:ro` tamper, internal network egress block), and container RSS within the Colima VM memory ceiling
 - [ ] **Tier 3 (Operator Pre-Cutover & Release Gate — `standup` / Remote / Signed Release):** `make validate-diamond --mode standup --base-url https://<center-node>`, `make security-redteam --mode standup --base-url https://<center-node>`, external campus OIDC IdP MFA + IMAP/SMTP relay (`DKIM`/`DMARC`), external host `:11434` Ollama firewall block, off-site S3 replication + live restore-drill, and `cosign` / SPDX SBOM supply-chain verification (`make verify-supply-chain`)
 
@@ -75,7 +75,7 @@ Standards attestations follow a strict 4-state model (`PASS`, `FAIL`, `PROVISION
 
 | Standard Domain | Tier | Status | Verification Command & Evidence |
 | :--- | :--- | :--- | :--- |
-| **Cross-Platform CLI, Schema & IaC Parity** | `tier1_ci` | **Certified** | GitHub Actions 3-OS matrix (`ubuntu-latest`, `macos-latest`, `windows-latest`), `make verify-iac`, `tofu validate`, `helm lint`, `ansible-lint`, `make lint`, `make test` |
+| **Cross-Platform CLI, Schema & IaC Parity** | `tier1_ci` | **Certified** | GitHub Actions cross-platform matrix (`ubuntu-latest`, `windows-latest`) + native macOS `arm64`, `make verify-iac`, `tofu validate`, `helm lint`, `ansible-lint`, `make lint`, `make test` |
 | **Static Security, CodeQL & Hardening** | `tier1_ci` | **Certified** | `make check-hardening`, `make security-audit` (Trivy config + `pip-audit`; upstream `pillow` `CVE-2026-137940` tracked as explicit `WAIVED` exception in `#223`), GitHub CodeQL (`0` open alerts) |
 | **Diamond Service-Delivery (`demo` Live Stack)** | `tier2_live_local` | **Certified** | `make validate-diamond` (`FAIL=0`): Caddy HTTPS + OIDC/JWKS + WS routes, Superset tab-scoped native filters (`0` rejected) + Dean CSV block, `make verify-seams` live seams, backup readiness & VM memory ceiling (`<= 12 GiB`) |
 | **Adversarial Red-Team (`demo` Live Stack)** | `tier2_live_local` | **Certified** | `make security-redteam` (`FAIL=0`): Caddy edge header-spoofing/CRLF/open-redirect blocks, role boundaries, workspace traversal neutralization, DuckDB SQL/prompt-injection/FERPA small-cell masking, AI `>64KB` cap + `429`/DRR/cancel, `:ro` tamper block & internal-network egress block |
