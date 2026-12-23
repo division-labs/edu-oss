@@ -98,6 +98,9 @@ class EduossRuntimeConfig(BaseModel):
     mail_demo_enabled: bool = False
     email_mode: str = Field(default="disabled", pattern="^(disabled|mailpit_demo|campus_relay)$")
     ml_profile_enabled: bool = False
+    ai_residency_policy: str = Field(default="single_residency", pattern="^(single_residency|pinned_warm)$")
+    vm_memory_gb: float = 12.0
+    ai_min_ram_for_pinned_gb: float = 48.0
     sis_postgres_password: str = ""
     minio_root_password: str = ""
     superset_secret_key: str = ""
@@ -132,6 +135,11 @@ class EduossRuntimeConfig(BaseModel):
             raise ValueError(
                 f"Synthetic data marker (.synthetic_initialized) detected under EDUOSS_ENV={self.eduoss_env} + "
                 "SOURCE_MODE=campus. Run 'make purge-synthetic' before loading campus data."
+            )
+        if self.ai_residency_policy == "pinned_warm" and self.vm_memory_gb < self.ai_min_ram_for_pinned_gb:
+            raise ValueError(
+                f"EDUOSS_AI_RESIDENCY_POLICY='pinned_warm' requires EDUOSS_VM_MEMORY_GB >= {self.ai_min_ram_for_pinned_gb} "
+                f"(got {self.vm_memory_gb} GB)."
             )
         if self.eduoss_env != "production" and self.security_profile != "standup":
             return self
@@ -258,6 +266,9 @@ def validate_environment(
         demo_auth_enabled=("demo-auth" in compose_profiles) or demo_auth_flag,
         mail_demo_enabled=("mail-demo" in compose_profiles),
         email_mode=src.get("EDUOSS_EMAIL_MODE", "disabled").strip().lower() or "disabled",
+        ai_residency_policy=src.get("EDUOSS_AI_RESIDENCY_POLICY", "single_residency").strip().lower() or "single_residency",
+        vm_memory_gb=float(src.get("EDUOSS_VM_MEMORY_GB", "12.0") or "12.0"),
+        ai_min_ram_for_pinned_gb=float(src.get("EDUOSS_AI_MIN_RAM_FOR_PINNED_GB", "48.0") or "48.0"),
         ml_profile_enabled="ml" in compose_profiles,
         sis_postgres_password=resolve_secret(src, "SIS_POSTGRES_PASSWORD", "change_me_local_oltp"),
         minio_root_password=resolve_secret(src, "MINIO_ROOT_PASSWORD", "change_me_local_minio"),

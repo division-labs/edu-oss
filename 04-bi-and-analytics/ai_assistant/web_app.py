@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import queue
 import re
 import runpy
 import shutil
@@ -14,7 +13,7 @@ import sys
 import threading
 import time
 import uuid
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
@@ -96,6 +95,12 @@ DEFAULT_MFA_ACR_VALUES = frozenset(
 AI_QUEUE_MAX = max(1, int(os.getenv("EDUOSS_AI_QUEUE_MAX", "25")))
 AI_MAX_WORKERS = max(1, int(os.getenv("EDUOSS_AI_MAX_WORKERS", "1")))
 AI_JOB_TTL_SECONDS = max(1, int(os.getenv("EDUOSS_AI_JOB_TTL_SECONDS", "900")))
+AI_USER_MAX_CONCURRENT = max(1, int(os.getenv("EDUOSS_AI_USER_MAX_CONCURRENT", "2")))
+AI_USER_RPM = max(1, int(os.getenv("EDUOSS_AI_USER_RPM", "12")))
+AI_USER_DAILY_BUDGET = max(1, int(os.getenv("EDUOSS_AI_USER_DAILY_BUDGET", "200")))
+AI_MAX_PROMPT_CHARS = max(64, int(os.getenv("EDUOSS_AI_MAX_PROMPT_CHARS", "2000")))
+AI_QUEUE_WAIT_MAX_SECONDS = max(5.0, float(os.getenv("EDUOSS_AI_QUEUE_WAIT_MAX_SECONDS", "180")))
+AI_COOLDOWN_SECONDS = max(0.0, float(os.getenv("EDUOSS_AI_COOLDOWN_SECONDS", "0.0")))
 OIDC_GROUP_ROLE_MAP: dict[str, str] = {
     "eduoss-admin": "admin",
     "eduoss-provost": "provost_user",
@@ -866,8 +871,18 @@ def _default_ai_runner(question: str, role: str) -> dict[str, object]:
     return dict(mod["generate_and_run_text_to_sql"](question, role=role))
 
 
+class _DRRQueueMetricsAdapter:
+    """Expose `.qsize()` compatibility for `/healthz` and `/metrics` gauges."""
+
+    def __init__(self, pending_fn: Callable[[], int]) -> None:
+        self._pending_fn = pending_fn
+
+    def qsize(self) -> int:
+        return self._pending_fn()
+
+
 class EduAIJobQueue:
-    """In-process bounded FIFO worker queue preventing Ollama VRAM thrash (Issue #61)."""
+    """Fair-share DRR worker queue with per-user DDoS throttling, dedup, cancellation, and swap-aware batching."""
 
     def __init__(
         self,
@@ -877,23 +892,68 @@ class EduAIJobQueue:
         runner: Callable[[str, str], dict[str, object]] | None = None,
         ledger_path: Path | None = None,
         audit_path: Path | None = None,
+        max_concurrent_per_user: int | None = None,
+        rpm_per_user: int | None = None,
+        daily_budget_per_user: int | None = None,
+        queue_wait_max_seconds: float | None = None,
+        cooldown_seconds: float | None = None,
+        decider_batch_runner: Callable[[str, str], dict[str, object]] | None = None,
     ) -> None:
         self.max_queue = max(1, max_queue)
         self.max_workers = max(1, max_workers)
         self.ttl_seconds = max(1, ttl_seconds)
+        self.max_concurrent_per_user = max(
+            1,
+            max_concurrent_per_user if max_concurrent_per_user is not None else int(os.getenv("EDUOSS_AI_USER_MAX_CONCURRENT", str(AI_USER_MAX_CONCURRENT))),
+        )
+        self.rpm_per_user = max(
+            1,
+            rpm_per_user if rpm_per_user is not None else int(os.getenv("EDUOSS_AI_USER_RPM", str(AI_USER_RPM))),
+        )
+        self.daily_budget_per_user = max(
+            1,
+            daily_budget_per_user if daily_budget_per_user is not None else int(os.getenv("EDUOSS_AI_USER_DAILY_BUDGET", str(AI_USER_DAILY_BUDGET))),
+        )
+        self.queue_wait_max_seconds = max(
+            1.0,
+            queue_wait_max_seconds if queue_wait_max_seconds is not None else float(os.getenv("EDUOSS_AI_QUEUE_WAIT_MAX_SECONDS", str(AI_QUEUE_WAIT_MAX_SECONDS))),
+        )
+        self.cooldown_seconds = max(
+            0.0,
+            cooldown_seconds if cooldown_seconds is not None else float(os.getenv("EDUOSS_AI_COOLDOWN_SECONDS", str(AI_COOLDOWN_SECONDS))),
+        )
         self._runner = runner or _default_ai_runner
+        self._decider_batch_runner = decider_batch_runner
         self._ledger_path = ledger_path
         self._audit_path = audit_path
-        self._queue: queue.Queue[str] = queue.Queue(maxsize=self.max_queue)
         self._jobs: dict[str, dict[str, object]] = {}
         self._pending_ids: list[str] = []
+        self._buckets: dict[str, deque[str]] = {}
+        self._bucket_order: deque[str] = deque()
+        self._user_req_times: dict[str, deque[float]] = {}
+        self._user_daily_counts: dict[tuple[str, str], int] = {}
         self._lock = threading.Lock()
+        self._cond = threading.Condition(self._lock)
         self._stop_event = threading.Event()
+        self._queue = _DRRQueueMetricsAdapter(self.pending_depth)
         self._workers: list[threading.Thread] = []
         for idx in range(self.max_workers):
             t = threading.Thread(target=self._worker_loop, name=f"eduai-worker-{idx}", daemon=True)
             t.start()
             self._workers.append(t)
+
+    def pending_depth(self) -> int:
+        with self._lock:
+            return len(self._pending_ids)
+
+    @staticmethod
+    def _owner_key(role: str, user_email: str) -> str:
+        norm = user_email.strip().lower()
+        return f"{norm}|{role}" if norm else f"|{role}"
+
+    @staticmethod
+    def _norm_question(question: str) -> str:
+        return re.sub(r"\s+", " ", question.strip().lower())
 
     def _evict_expired_locked(self, now_ts: float) -> None:
         expired: list[str] = []
@@ -904,26 +964,105 @@ class EduAIJobQueue:
         for jid in expired:
             self._jobs.pop(jid, None)
 
+    def _pop_next_drr_job_locked(self) -> str | None:
+        while self._bucket_order:
+            owner = self._bucket_order[0]
+            q = self._buckets.get(owner)
+            if not q:
+                self._bucket_order.popleft()
+                self._buckets.pop(owner, None)
+                continue
+            job_id = q.popleft()
+            if q:
+                self._bucket_order.rotate(-1)
+            else:
+                self._bucket_order.popleft()
+                self._buckets.pop(owner, None)
+            if job_id in self._pending_ids:
+                self._pending_ids.remove(job_id)
+            return job_id
+        return None
+
     def enqueue(self, role: str, question: str, user_email: str = "") -> tuple[bool, dict[str, object]]:
-        job_id = uuid.uuid4().hex
         now_mono = time.monotonic()
         norm_email = user_email.strip().lower()
-        with self._lock:
+        owner = self._owner_key(role, norm_email)
+        norm_q = self._norm_question(question)
+        day_key = datetime.now(UTC).strftime("%Y-%m-%d")
+
+        with self._cond:
             self._evict_expired_locked(now_mono)
-            try:
-                self._queue.put_nowait(job_id)
-            except queue.Full:
+
+            # In-flight identical-question deduplication per (user_email, role)
+            for jid, rec in self._jobs.items():
+                if (
+                    rec.get("owner_key") == owner
+                    and rec.get("norm_question") == norm_q
+                    and rec.get("status") in {"queued", "running"}
+                ):
+                    pos = (self._pending_ids.index(jid) + 1) if jid in self._pending_ids else 0
+                    return True, {
+                        "job_id": jid,
+                        "status": rec["status"],
+                        "position": pos,
+                        "deduplicated": True,
+                    }
+
+            if len(self._pending_ids) >= self.max_queue:
                 return False, {
                     "error": "EduAI request queue is full; please retry shortly.",
                     "retry_after": 5,
+                    "http_status": int(HTTPStatus.TOO_MANY_REQUESTS),
                 }
+
+            active_for_user = sum(
+                1
+                for rec in self._jobs.values()
+                if rec.get("owner_key") == owner and rec.get("status") in {"queued", "running"}
+            )
+            if active_for_user >= self.max_concurrent_per_user:
+                return False, {
+                    "error": f"Per-user concurrent AI job limit ({self.max_concurrent_per_user}) reached.",
+                    "retry_after": 3,
+                    "http_status": int(HTTPStatus.TOO_MANY_REQUESTS),
+                }
+
+            req_hist = self._user_req_times.setdefault(owner, deque())
+            while req_hist and (now_mono - req_hist[0]) >= 60.0:
+                req_hist.popleft()
+            if len(req_hist) >= self.rpm_per_user:
+                retry_after = max(1, int(60.0 - (now_mono - req_hist[0])) + 1)
+                return False, {
+                    "error": f"Per-user AI rate limit ({self.rpm_per_user} req/min) exceeded.",
+                    "retry_after": retry_after,
+                    "http_status": int(HTTPStatus.TOO_MANY_REQUESTS),
+                }
+
+            budget_used = self._user_daily_counts.get((owner, day_key), 0)
+            if budget_used >= self.daily_budget_per_user:
+                return False, {
+                    "error": f"Per-user daily AI query budget ({self.daily_budget_per_user}) exhausted.",
+                    "retry_after": 60,
+                    "http_status": int(HTTPStatus.TOO_MANY_REQUESTS),
+                }
+
+            req_hist.append(now_mono)
+            self._user_daily_counts[(owner, day_key)] = budget_used + 1
+
+            job_id = uuid.uuid4().hex
             self._pending_ids.append(job_id)
+            if owner not in self._buckets:
+                self._buckets[owner] = deque()
+                self._bucket_order.append(owner)
+            self._buckets[owner].append(job_id)
             pos = len(self._pending_ids)
             self._jobs[job_id] = {
                 "job_id": job_id,
                 "request_id": get_request_id(),
                 "role": role,
                 "user_email": norm_email,
+                "owner_key": owner,
+                "norm_question": norm_q,
                 "question": question,
                 "status": "queued",
                 "stage": "Queued",
@@ -936,8 +1075,11 @@ class EduAIJobQueue:
                 "error": None,
                 "safe_reformulation": "",
                 "decider": None,
+                "prechecked": False,
+                "cancelled": False,
                 "http_status": None,
             }
+            self._cond.notify()
             return True, {"job_id": job_id, "status": "queued", "position": pos}
 
     def get_job(self, job_id: str, caller_role: str, caller_email: str = "") -> tuple[int, dict[str, object]]:
@@ -977,92 +1119,198 @@ class EduAIJobQueue:
                 "elapsed_ms": elapsed_ms,
             }
 
-    def _worker_loop(self) -> None:
-        while not (self._stop_event.is_set() and self._queue.empty()):
-            try:
-                job_id = self._queue.get(timeout=0.1)
-            except queue.Empty:
-                continue
-            try:
-                with self._lock:
-                    rec = self._jobs.get(job_id)
-                    if rec is None:
-                        continue
-                    if job_id in self._pending_ids:
-                        self._pending_ids.remove(job_id)
-                    rec["status"] = "running"
-                    rec["stage"] = "Generating SQL & querying DuckDB"
-                    rec["started_at_mono"] = time.monotonic()
-                    role = str(rec["role"])
-                    user_email = str(rec.get("user_email") or "")
-                    question = str(rec["question"])
-                    req_id = str(rec.get("request_id") or "")
+    def cancel_job(self, job_id: str, caller_role: str, caller_email: str = "") -> tuple[int, dict[str, object]]:
+        now_mono = time.monotonic()
+        norm_caller = caller_email.strip().lower()
+        with self._cond:
+            rec = self._jobs.get(job_id)
+            if rec is None:
+                return HTTPStatus.NOT_FOUND, {"error": "Job not found or expired."}
+            if rec["role"] != caller_role:
+                return HTTPStatus.FORBIDDEN, {"error": "Forbidden: job belongs to a different role."}
+            owner_email = str(rec.get("user_email") or "").strip().lower()
+            if (owner_email or norm_caller) and owner_email != norm_caller:
+                return HTTPStatus.FORBIDDEN, {"error": "Forbidden: job belongs to a different user."}
+            if rec["status"] in {"completed", "failed", "cancelled"}:
+                return HTTPStatus.OK, {"job_id": job_id, "status": rec["status"]}
+            rec["cancelled"] = True
+            if rec["status"] == "queued":
+                owner = str(rec.get("owner_key") or "")
+                q = self._buckets.get(owner)
+                if q and job_id in q:
+                    q.remove(job_id)
+                if job_id in self._pending_ids:
+                    self._pending_ids.remove(job_id)
+                rec["status"] = "cancelled"
+                rec["stage"] = "Cancelled"
+                rec["error"] = "Cancelled by user."
+                rec["http_status"] = int(HTTPStatus.OK)
+                rec["finished_at_mono"] = now_mono
+            return HTTPStatus.OK, {"job_id": job_id, "status": rec["status"]}
 
-                try:
-                    with bound_request_id(req_id):
-                        res = self._runner(question, role)
-                    _append_ledger(
-                        {
-                            "timestamp_utc": datetime.now(UTC).isoformat(),
-                            "role": role,
-                            "user_email": user_email,
-                            "question": question,
-                            "sql": res.get("sql", ""),
-                            "row_count": res.get("row_count", 0),
-                            "decider": res.get("decider"),
-                            "status": "ok",
-                        },
-                        ledger_path=self._ledger_path,
-                        audit_path=self._audit_path,
-                    )
+    def _run_swap_aware_decider_batch(self) -> None:
+        """Under single_residency, run queued Decider checks together while the Decider model is warm."""
+        if self._decider_batch_runner is None:
+            return
+        if os.getenv("EDUOSS_AI_RESIDENCY_POLICY", "single_residency").strip().lower() != "single_residency":
+            return
+        with self._lock:
+            batch = [
+                (jid, str(self._jobs[jid]["question"]), str(self._jobs[jid]["role"]), str(self._jobs[jid].get("user_email") or ""))
+                for jid in list(self._pending_ids)
+                if jid in self._jobs and not self._jobs[jid].get("prechecked") and not self._jobs[jid].get("cancelled")
+            ]
+        for jid, q_txt, r_txt, u_email in batch:
+            try:
+                verdict = self._decider_batch_runner(q_txt, r_txt)
+                with self._lock:
+                    if jid in self._jobs:
+                        self._jobs[jid]["prechecked"] = True
+                        self._jobs[jid]["decider"] = verdict
+            except ValueError as exc:
+                verdict = getattr(exc, "verdict", None)
+                safe_ref = str(getattr(exc, "safe_reformulation", "") or "")
+                _append_ledger(
+                    {
+                        "timestamp_utc": datetime.now(UTC).isoformat(),
+                        "role": r_txt,
+                        "user_email": u_email,
+                        "question": q_txt,
+                        "sql": "",
+                        "row_count": 0,
+                        "decider": verdict,
+                        "safe_reformulation": safe_ref,
+                        "status": f"blocked: {exc}",
+                    },
+                    ledger_path=self._ledger_path,
+                    audit_path=self._audit_path,
+                )
+                with self._lock:
+                    if jid in self._jobs:
+                        if jid in self._pending_ids:
+                            self._pending_ids.remove(jid)
+                        owner = str(self._jobs[jid].get("owner_key") or "")
+                        q = self._buckets.get(owner)
+                        if q and jid in q:
+                            q.remove(jid)
+                        self._jobs[jid]["status"] = "failed"
+                        self._jobs[jid]["stage"] = "Blocked"
+                        self._jobs[jid]["error"] = str(exc)
+                        self._jobs[jid]["safe_reformulation"] = safe_ref
+                        self._jobs[jid]["decider"] = verdict
+                        self._jobs[jid]["http_status"] = int(HTTPStatus.BAD_REQUEST)
+                        self._jobs[jid]["finished_at_mono"] = time.monotonic()
+
+    def _worker_loop(self) -> None:
+        while True:
+            self._run_swap_aware_decider_batch()
+            with self._cond:
+                while not self._pending_ids and not self._stop_event.is_set():
+                    self._cond.wait(timeout=0.1)
+                if self._stop_event.is_set() and not self._pending_ids:
+                    return
+                job_id = self._pop_next_drr_job_locked()
+                if job_id is None:
+                    continue
+                rec = self._jobs.get(job_id)
+                if rec is None or rec.get("cancelled") or rec.get("status") != "queued":
+                    continue
+                created_raw = rec.get("created_at_mono")
+                created_mono = float(created_raw) if isinstance(created_raw, (int, float)) else time.monotonic()
+                wait_elapsed = time.monotonic() - created_mono
+                if wait_elapsed > self.queue_wait_max_seconds:
+                    rec["status"] = "failed"
+                    rec["stage"] = "QueueTimeout"
+                    rec["error"] = "Service busy: queued request exceeded max wait circuit breaker."
+                    rec["http_status"] = int(HTTPStatus.SERVICE_UNAVAILABLE)
+                    rec["finished_at_mono"] = time.monotonic()
+                    continue
+                rec["status"] = "running"
+                rec["stage"] = "Generating SQL & querying DuckDB"
+                rec["started_at_mono"] = time.monotonic()
+                role = str(rec["role"])
+                user_email = str(rec.get("user_email") or "")
+                question = str(rec["question"])
+                req_id = str(rec.get("request_id") or "")
+
+            try:
+                with bound_request_id(req_id):
+                    res = self._runner(question, role)
+                with self._lock:
+                    was_cancelled = bool(self._jobs.get(job_id, {}).get("cancelled"))
+                if was_cancelled:
                     with self._lock:
                         if job_id in self._jobs:
-                            self._jobs[job_id]["status"] = "completed"
-                            self._jobs[job_id]["stage"] = "Completed"
-                            self._jobs[job_id]["result"] = res
-                            self._jobs[job_id]["decider"] = res.get("decider")
+                            self._jobs[job_id]["status"] = "cancelled"
+                            self._jobs[job_id]["stage"] = "Cancelled"
+                            self._jobs[job_id]["error"] = "Cancelled by user."
                             self._jobs[job_id]["http_status"] = int(HTTPStatus.OK)
                             self._jobs[job_id]["finished_at_mono"] = time.monotonic()
-                except requests.RequestException as exc:
-                    with self._lock:
-                        if job_id in self._jobs:
-                            self._jobs[job_id]["status"] = "failed"
-                            self._jobs[job_id]["stage"] = "Failed"
-                            self._jobs[job_id]["error"] = str(exc)
-                            self._jobs[job_id]["http_status"] = int(HTTPStatus.BAD_GATEWAY)
-                            self._jobs[job_id]["finished_at_mono"] = time.monotonic()
-                except (ValueError, duckdb.Error) as exc:
-                    verdict = getattr(exc, "verdict", None)
-                    safe_ref = str(getattr(exc, "safe_reformulation", "") or "")
-                    _append_ledger(
-                        {
-                            "timestamp_utc": datetime.now(UTC).isoformat(),
-                            "role": role,
-                            "user_email": user_email,
-                            "question": question,
-                            "sql": "",
-                            "row_count": 0,
-                            "decider": verdict,
-                            "safe_reformulation": safe_ref,
-                            "status": f"blocked: {exc}",
-                        },
-                        ledger_path=self._ledger_path,
-                        audit_path=self._audit_path,
-                    )
-                    with self._lock:
-                        if job_id in self._jobs:
-                            self._jobs[job_id]["status"] = "failed"
-                            self._jobs[job_id]["stage"] = "Blocked"
-                            self._jobs[job_id]["error"] = str(exc)
-                            self._jobs[job_id]["safe_reformulation"] = safe_ref
-                            self._jobs[job_id]["decider"] = verdict
-                            self._jobs[job_id]["http_status"] = int(HTTPStatus.BAD_REQUEST)
-                            self._jobs[job_id]["finished_at_mono"] = time.monotonic()
-            finally:
-                self._queue.task_done()
+                    continue
+                _append_ledger(
+                    {
+                        "timestamp_utc": datetime.now(UTC).isoformat(),
+                        "role": role,
+                        "user_email": user_email,
+                        "question": question,
+                        "sql": res.get("sql", ""),
+                        "row_count": res.get("row_count", 0),
+                        "decider": res.get("decider"),
+                        "status": "ok",
+                    },
+                    ledger_path=self._ledger_path,
+                    audit_path=self._audit_path,
+                )
+                with self._lock:
+                    if job_id in self._jobs:
+                        self._jobs[job_id]["status"] = "completed"
+                        self._jobs[job_id]["stage"] = "Completed"
+                        self._jobs[job_id]["result"] = res
+                        self._jobs[job_id]["decider"] = res.get("decider")
+                        self._jobs[job_id]["http_status"] = int(HTTPStatus.OK)
+                        self._jobs[job_id]["finished_at_mono"] = time.monotonic()
+            except requests.RequestException as exc:
+                with self._lock:
+                    if job_id in self._jobs:
+                        self._jobs[job_id]["status"] = "failed"
+                        self._jobs[job_id]["stage"] = "Failed"
+                        self._jobs[job_id]["error"] = str(exc)
+                        self._jobs[job_id]["http_status"] = int(HTTPStatus.BAD_GATEWAY)
+                        self._jobs[job_id]["finished_at_mono"] = time.monotonic()
+            except (ValueError, duckdb.Error) as exc:
+                verdict = getattr(exc, "verdict", None)
+                safe_ref = str(getattr(exc, "safe_reformulation", "") or "")
+                _append_ledger(
+                    {
+                        "timestamp_utc": datetime.now(UTC).isoformat(),
+                        "role": role,
+                        "user_email": user_email,
+                        "question": question,
+                        "sql": "",
+                        "row_count": 0,
+                        "decider": verdict,
+                        "safe_reformulation": safe_ref,
+                        "status": f"blocked: {exc}",
+                    },
+                    ledger_path=self._ledger_path,
+                    audit_path=self._audit_path,
+                )
+                with self._lock:
+                    if job_id in self._jobs:
+                        self._jobs[job_id]["status"] = "failed"
+                        self._jobs[job_id]["stage"] = "Blocked"
+                        self._jobs[job_id]["error"] = str(exc)
+                        self._jobs[job_id]["safe_reformulation"] = safe_ref
+                        self._jobs[job_id]["decider"] = verdict
+                        self._jobs[job_id]["http_status"] = int(HTTPStatus.BAD_REQUEST)
+                        self._jobs[job_id]["finished_at_mono"] = time.monotonic()
+            if self.cooldown_seconds > 0.0 and not self._stop_event.is_set():
+                time.sleep(self.cooldown_seconds)
 
     def shutdown(self, timeout: float = 10.0) -> None:
         self._stop_event.set()
+        with self._cond:
+            self._cond.notify_all()
         deadline = time.monotonic() + timeout
         for t in self._workers:
             remaining = max(0.05, deadline - time.monotonic())
@@ -1971,6 +2219,12 @@ class AssistantHandler(BaseHTTPRequestHandler):
             self._send_bytes(out, "application/json", HTTPStatus.BAD_REQUEST)
             return
 
+        max_chars = max(64, int(os.getenv("EDUOSS_AI_MAX_PROMPT_CHARS", str(AI_MAX_PROMPT_CHARS))))
+        if len(question) > max_chars:
+            out = json.dumps({"error": f"Question exceeds maximum allowed length ({max_chars} characters)."}).encode("utf-8")
+            self._send_bytes(out, "application/json", HTTPStatus.BAD_REQUEST)
+            return
+
         # Fast synchronous sensitivity/RBAC pre-flight rejects adversarial probes before queueing.
         mod = runpy.run_path(str(AI_MOD_PATH))
         try:
@@ -2003,11 +2257,13 @@ class AssistantHandler(BaseHTTPRequestHandler):
 
         accepted, queue_payload = get_job_queue().enqueue(role=role, question=question, user_email=user_email)
         if not accepted:
+            raw_status = queue_payload.get("http_status")
+            rej_status = raw_status if isinstance(raw_status, int) else int(HTTPStatus.TOO_MANY_REQUESTS)
             out = json.dumps(queue_payload).encode("utf-8")
             self._send_bytes(
                 out,
                 "application/json",
-                HTTPStatus.TOO_MANY_REQUESTS,
+                rej_status,
                 extra_headers={"Retry-After": str(queue_payload.get("retry_after", 5))},
             )
             return
@@ -2016,6 +2272,25 @@ class AssistantHandler(BaseHTTPRequestHandler):
             "application/json",
             HTTPStatus.ACCEPTED,
         )
+
+    def do_DELETE(self) -> None:
+        self._bind_request_id()
+        mfa_ok, mfa_reason = verify_mfa_claims(self.headers)
+        if not mfa_ok:
+            self._send_bytes(json.dumps({"error": mfa_reason}).encode("utf-8"), "application/json", HTTPStatus.FORBIDDEN)
+            return
+        role = self._resolve_role()
+        if not role:
+            self._send_bytes(b'{"error":"Missing verified OIDC identity or group assertion."}', "application/json", HTTPStatus.FORBIDDEN)
+            return
+        clean_path = self.path.split("?", 1)[0]
+        if clean_path.startswith("/api/jobs/"):
+            job_id = clean_path.split("/api/jobs/", 1)[1].strip("/")
+            user_email = self._resolve_user_email()
+            status, payload = get_job_queue().cancel_job(job_id, caller_role=role, caller_email=user_email)
+            self._send_bytes(json.dumps(payload).encode("utf-8"), "application/json", status)
+            return
+        self._send_bytes(b'{"error":"Not found."}', "application/json", HTTPStatus.NOT_FOUND)
 
     def do_POST(self) -> None:
         self._bind_request_id()

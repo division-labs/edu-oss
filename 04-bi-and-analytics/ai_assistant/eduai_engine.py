@@ -1563,20 +1563,28 @@ def generate_and_run_text_to_sql(
     last_diag = ""
     thinking_txt = ""
     con: duckdb.DuckDBPyConnection | None = _open_role_scoped_connection(role, BI_DUCKDB_PATH) if execute else None
+    num_ctx = max(1024, int(os.getenv("EDUOSS_AI_NUM_CTX", "8192")))
+    num_predict = max(64, int(os.getenv("EDUOSS_AI_NUM_PREDICT", "512")))
+    ollama_timeout = max(5, int(os.getenv("EDUOSS_AI_OLLAMA_TIMEOUT_S", "120")))
+    residency_policy = os.getenv("EDUOSS_AI_RESIDENCY_POLICY", "single_residency").strip().lower() or "single_residency"
+    keep_alive_val: str | int | None = 0 if residency_policy == "single_residency" else os.getenv("OLLAMA_KEEP_ALIVE", "").strip() or None
     try:
         for attempt in range(1, max_attempts + 1):
             t_sql = time.monotonic()
             try:
+                gen_payload: dict[str, object] = {
+                    "model": active_model,
+                    "system": system_prompt,
+                    "prompt": user_prompt,
+                    "stream": False,
+                    "options": {"temperature": 0.0, "num_ctx": num_ctx, "num_predict": num_predict},
+                }
+                if keep_alive_val is not None:
+                    gen_payload["keep_alive"] = keep_alive_val
                 resp, active_model = _ollama_generate_post(
                     OLLAMA_URL,
-                    {
-                        "model": active_model,
-                        "system": system_prompt,
-                        "prompt": user_prompt,
-                        "stream": False,
-                        "options": {"temperature": 0.0, "num_ctx": 8192, "num_predict": 512},
-                    },
-                    timeout=120,
+                    gen_payload,
+                    timeout=ollama_timeout,
                 )
                 resp.raise_for_status()
             except requests.RequestException as exc:

@@ -87,6 +87,9 @@
 		redir * /eduai/ 308
 	}
 	handle_path /eduai/* {
+		request_body {
+			max_size 64KB
+		}
 		request_header -Authorization
 		forward_auth oauth2-proxy:4180 {
 			uri /oauth2/auth

@@ -53,6 +53,7 @@ LOGGER = get_logger("eduoss.workspace_broker")
 WorkspaceKind = Literal["ide", "tabularis"]
 
 _SLUG_SAFE_RE = re.compile(r"[^a-z0-9]+")
+_HTTP_HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")
 _HOP_BY_HOP_HEADERS = frozenset(
     {
         "connection",
@@ -1054,6 +1055,27 @@ def _tunnel_bidirectional_sockets(client_sock: socket.socket, upstream_sock: soc
         sel.close()
 
 
+def _sanitize_header_pair(name: str, value: str) -> tuple[str, str] | None:
+    """Validate an HTTP header name/value against CR/LF/NUL injection (HTTP response splitting defense)."""
+    clean_name = name.strip()
+    if not _HTTP_HEADER_NAME_RE.fullmatch(clean_name):
+        return None
+    if "\r" in value or "\n" in value or "\x00" in value:
+        clean_val = value.replace("\r", "").replace("\n", "").replace("\x00", "")
+    else:
+        clean_val = value
+    return clean_name, clean_val
+
+
+def _sanitize_request_target(method: str, target: str) -> tuple[str, str]:
+    """Reject CR/LF/control characters in proxied HTTP method and request target."""
+    if not re.fullmatch(r"[A-Z]+", method.strip()):
+        raise ValueError("Invalid HTTP method.")
+    if any(ch in target for ch in ("\r", "\n", "\x00")):
+        raise ValueError("Invalid control character in request target.")
+    return method.strip(), target
+
+
 class WorkspaceBrokerHandler(BaseHTTPRequestHandler):
     """Authenticated HTTP + WebSocket reverse proxy handler for per-user VSCodium (`ide`) or Tabularis (`tabularis`)."""
 
@@ -1085,14 +1107,19 @@ class WorkspaceBrokerHandler(BaseHTTPRequestHandler):
         return self.headers.get("Upgrade", "").strip().lower() == "websocket"
 
     def _proxy_websocket(self, session: WorkspaceSession) -> None:
+        method, path = _sanitize_request_target(self.command, self.path)
         upstream = socket.create_connection((session.upstream_host, session.upstream_port), timeout=10.0)
         try:
-            req_lines = [f"{self.command} {self.path} HTTP/1.1"]
+            req_lines = [f"{method} {path} HTTP/1.1"]
             for k, v in self.headers.items():
-                if k.lower() == "host" and self.workspace_kind != "tabularis":
+                pair = _sanitize_header_pair(k, v)
+                if pair is None:
+                    continue
+                hk, hv = pair
+                if hk.lower() == "host" and self.workspace_kind != "tabularis":
                     req_lines.append(f"Host: {session.upstream_host}:{session.upstream_port}")
                 else:
-                    req_lines.append(f"{k}: {v}")
+                    req_lines.append(f"{hk}: {hv}")
             raw_req = ("\r\n".join(req_lines) + "\r\n\r\n").encode("latin-1")
             upstream.sendall(raw_req)
             upstream.settimeout(None)
@@ -1103,31 +1130,41 @@ class WorkspaceBrokerHandler(BaseHTTPRequestHandler):
             self.manager.touch_workspace(session.key)
 
     def _proxy_http(self, session: WorkspaceSession) -> None:
+        method, path = _sanitize_request_target(self.command, self.path)
         content_len = int(self.headers.get("Content-Length", "0") or "0")
         body = self.rfile.read(content_len) if content_len > 0 else None
         fwd_headers: dict[str, str] = {}
         for k, v in self.headers.items():
-            kl = k.lower()
+            pair = _sanitize_header_pair(k, v)
+            if pair is None:
+                continue
+            hk, hv = pair
+            kl = hk.lower()
             if kl in _HOP_BY_HOP_HEADERS:
                 continue
             # Tabularis checks Host/Origin strictly against TABULARIS_PUBLIC_URL; preserve them as forwarded by Caddy.
             if kl == "host" and self.workspace_kind != "tabularis":
                 continue
-            fwd_headers[k] = v
+            fwd_headers[hk] = hv
 
         conn = http.client.HTTPConnection(session.upstream_host, session.upstream_port, timeout=30.0)
         try:
-            conn.request(self.command, self.path, body=body, headers=fwd_headers)
+            conn.request(method, path, body=body, headers=fwd_headers)
             resp = conn.getresponse()
             resp_body = resp.read()
-            self.send_response(resp.status, resp.reason)
+            safe_reason = str(resp.reason or "").replace("\r", "").replace("\n", "")
+            self.send_response(resp.status, safe_reason)
             for k, v in resp.getheaders():
-                if k.lower() in _HOP_BY_HOP_HEADERS or k.lower() == "content-length":
+                pair = _sanitize_header_pair(k, v)
+                if pair is None:
                     continue
-                self.send_header(k, v)
+                hk, hv = pair
+                if hk.lower() in _HOP_BY_HOP_HEADERS or hk.lower() == "content-length":
+                    continue
+                self.send_header(hk, hv)
             self.send_header("Content-Length", str(len(resp_body)))
             self.end_headers()
-            if self.command != "HEAD":
+            if method != "HEAD":
                 self.wfile.write(resp_body)
         finally:
             conn.close()

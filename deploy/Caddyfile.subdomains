@@ -111,6 +111,9 @@ eduai.{$EDUOSS_DOMAIN:eduoss.local} {
 		protocols {$EDUOSS_TLS_MIN_PROTOCOL:tls1.2} tls1.3
 	}
 	import eduoss_edge_strip
+	request_body {
+		max_size 64KB
+	}
 	request_header -Authorization
 	import eduoss_forward_auth
 	reverse_proxy eduai:8502 {
