@@ -31,7 +31,6 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.check_container_hardening import audit_compose_hardening
-from scripts.demo_stack import build_demo_env
 from scripts.http_security import sanitize_header_pair, sanitize_header_value
 from scripts.provision_schema import AiRuntimeConfig, EduossProvisionConfig
 from scripts.runtime_env import (
@@ -72,7 +71,7 @@ def _load_merged_env() -> dict[str, str]:
     for fname in (".env", ".env.demo"):
         merged.update(parse_env_file(REPO_ROOT / fname))
     merged.update({k: v for k, v in os.environ.items() if v is not None})
-    return build_demo_env(merged)
+    return merged
 
 
 def _load_module(name: str, path: Path) -> Any:

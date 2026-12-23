@@ -32,7 +32,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.demo_stack import build_demo_env
 from scripts.provision_schema import EduossProvisionConfig
 from scripts.runtime_env import (
     detect_active_compose_project,
@@ -74,7 +73,7 @@ def _load_merged_env() -> dict[str, str]:
     for fname in (".env", ".env.demo"):
         merged.update(parse_env_file(REPO_ROOT / fname))
     merged.update({k: v for k, v in os.environ.items() if v is not None})
-    return build_demo_env(merged)
+    return merged
 
 
 def resolve_validation_mode(requested: ValidationMode, env_map: dict[str, str]) -> Literal["demo", "standup"]:

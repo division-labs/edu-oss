@@ -975,28 +975,36 @@ def check_oidc_and_mfa(
     return results
 
 
-def _default_tls_inspector(base_url: str) -> tuple[float | None, str]:
-    """Inspect leaf TLS certificate remaining validity days for an HTTPS portal origin."""
+def _default_tls_inspector(base_url: str, env_map: dict[str, str] | None = None) -> tuple[float | None, str]:
+    """Inspect leaf TLS certificate remaining validity days using verified TLS >= 1.2."""
+    from scripts.crypto_policy import resolve_crypto_policy
+    from scripts.runtime_env import resolve_local_ca_verify
+
     parsed = urlparse(base_url)
     if parsed.scheme.lower() != "https" or not parsed.hostname:
         return None, "non-https origin"
     host = parsed.hostname
     port = parsed.port or 443
-    ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
+    ca_verify = resolve_local_ca_verify(REPO_ROOT, env_map or {})
+    cafile = ca_verify if isinstance(ca_verify, str) else None
+    ctx = ssl.create_default_context(cafile=cafile)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    crypto_profile = (env_map or {}).get("EDUOSS_CRYPTO_PROFILE", "classical_modern").strip() or "classical_modern"
+    try:
+        if resolve_crypto_policy(crypto_profile).min_tls_protocol == "tls1.3":
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+    except ValueError:
+        pass
     try:
         with socket.create_connection((host, port), timeout=3) as raw_sock:
             with ctx.wrap_socket(raw_sock, server_hostname=host) as tls_sock:
-                cert_der = tls_sock.getpeercert(binary_form=True)
-                if not cert_der:
-                    return None, "no peer certificate"
-                from cryptography import x509
-
-                cert = x509.load_der_x509_certificate(cert_der)
-                not_after = cert.not_valid_after_utc
-                days = (not_after - datetime.now(UTC)).total_seconds() / 86400.0
-                return days, cert.subject.rfc4514_string()
+                cert = tls_sock.getpeercert()
+                if not cert or "notAfter" not in cert:
+                    return None, "no verified peer certificate"
+                not_after_ts = ssl.cert_time_to_seconds(str(cert["notAfter"]))
+                days = (not_after_ts - datetime.now(UTC).timestamp()) / 86400.0
+                subj_parts = [f"{k}={v}" for rdn in cert.get("subject", ()) for k, v in rdn if isinstance(rdn, tuple)]
+                return days, ", ".join(subj_parts) or host
     except (OSError, ssl.SSLError, ValueError) as exc:
         return None, str(exc)
 
@@ -1044,8 +1052,11 @@ def check_tls_and_jwks_expiry(
     base_url = resolve_portal_base_url(env_map)
 
     if tls_inspector is not None or http_getter is None:
-        inspector = tls_inspector or _default_tls_inspector
-        days_left, info = inspector(base_url)
+        days_left, info = (
+            tls_inspector(base_url)
+            if tls_inspector is not None
+            else _default_tls_inspector(base_url, env_map)
+        )
         if days_left is None:
             if sec_profile == "standup" or eduoss_env == "production":
                 results.append(
