@@ -3537,5 +3537,135 @@ def test_modular_structured_logging_and_compact_eduai_traces(
     assert "headcount_by_student_campus" not in edu_trace.read_text(encoding="utf-8")
 
 
+def test_eduai_generic_schema_linker_autofix_invariants_and_bounded_repair(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify #238 generic schema pruning, sqlglot auto-normalizer, TokenError handling, invariants & K<=3 repair."""
+    import runpy
+    from decimal import Decimal
+
+    import duckdb
+
+    eng_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/ai_assistant/eduai_engine.py"))
+    allowed = eng_mod["get_allowed_tables_for_role"]("provost_user")
+
+    # 1. Generic TokenError -> ValueError conversion (never unhandled sqlglot.errors.TokenError)
+    with pytest.raises(ValueError, match="AST parsing"):
+        eng_mod["validate_role_scoped_sql"]('SELECT "unterminated FROM main_semantic.sem_enrollment_kpis', role="provost_user")
+
+    # 2. Generic sqlglot AST auto-normalizer: bare table qualification, wrong schema, census inject, dangling alias, column typo
+    table_cols = {
+        "main_semantic.sem_enrollment_kpis": [
+            ("term_code", "VARCHAR"),
+            ("snapshot_type", "VARCHAR"),
+            ("student_campus_code", "VARCHAR"),
+            ("headcount_by_student_campus", "BIGINT"),
+        ],
+        "main_gold.mart_course_bottlenecks": [
+            ("term_code", "VARCHAR"),
+            ("subject_code", "VARCHAR"),
+            ("enrollment_n", "BIGINT"),
+            ("dfw_n", "BIGINT"),
+            ("dfw_rate_pct", "DOUBLE"),
+        ],
+    }
+    norm = eng_mod["_normalize_generated_sql"](
+        "SELECT T1.campus_code, T1.headcount_by_student_campus FROM main_gold.sem_enrollment_kpis WHERE T1.term_code = '20253'",
+        allowed,
+        table_cols,
+    )
+    assert "main_semantic.sem_enrollment_kpis" in norm
+    assert "student_campus_code" in norm
+    assert "snapshot_type = 'census'" in norm
+    assert "T1." not in norm
+
+    # 3. Generic multi-period duplicate-row & suppression invariants
+    dup_err = eng_mod["_check_result_invariants"](
+        "SELECT subject_code, dfw_rate_pct FROM main_gold.mart_course_bottlenecks ORDER BY dfw_rate_pct DESC",
+        [{"subject_code": "MATH", "dfw_rate_pct": 30.0}, {"subject_code": "MATH", "dfw_rate_pct": 28.0}],
+        allowed,
+        table_cols,
+    )
+    assert dup_err is not None and "duplicate" in dup_err.lower() and "term_code" in dup_err
+
+    # 4. Bounded K<=3 repair recovers unknown column & formats Decimal cleanly, while failing closed on RBAC violations
+    db_file = tmp_path / "bi_repair.duckdb"
+    con = duckdb.connect(str(db_file))
+    con.execute("CREATE SCHEMA main_semantic")
+    con.execute(
+        "CREATE TABLE main_semantic.sem_enrollment_kpis AS "
+        "SELECT '20253' AS term_code, 'census' AS snapshot_type, 'CAMP_01' AS student_campus_code, "
+        "100 AS headcount_by_student_campus, CAST(10701.000000000 AS DECIMAL(18,9)) AS sch_by_class_campus"
+    )
+    con.execute("CREATE SCHEMA main_gold")
+    con.execute(
+        "CREATE TABLE main_gold.mart_ipeds_retention AS "
+        "SELECT '20243' AS cohort_term_code, '20253' AS retention_term_code, 'ENG' AS entry_college_code, "
+        "TRUE AS is_entry_pell_eligible, 50 AS cohort_n_suppressed, 'VISIBLE' AS suppression_status, 75.0 AS retention_rate_pct"
+    )
+    con.execute(
+        "CREATE TABLE main_gold.mart_course_bottlenecks AS "
+        "SELECT 'ENG' AS college_code, '20253' AS term_code, 100 AS enrollment_n, 15.0 AS dfw_rate_pct"
+    )
+    con.close()
+
+    pruned = eng_mod["extract_role_scoped_metadata"](role="dean_eng_user", duckdb_path=db_file, question="Fall 2025 campus credit hours")
+    assert "Live Available Dimension Values:" in pruned and "20253" in pruned
+
+    monkeypatch.setitem(eng_mod["generate_and_run_text_to_sql"].__globals__, "BI_DUCKDB_PATH", db_file)
+    monkeypatch.setitem(eng_mod["generate_and_run_text_to_sql"].__globals__, "FALLBACK_DUCKDB_PATH", db_file)
+    monkeypatch.setitem(
+        eng_mod["generate_and_run_text_to_sql"].__globals__,
+        "evaluate_prompt_decider",
+        lambda _q, _r, use_ollama=True: {"allowed": True, "source": "stub"},
+    )
+    responses = iter(
+        [
+            "SELECT student_campus_code, nonexistent_metric FROM main_semantic.sem_enrollment_kpis WHERE term_code = '20253'",
+            "SELECT student_campus_code, sch_by_class_campus FROM main_semantic.sem_enrollment_kpis WHERE term_code = '20253' AND snapshot_type = 'census'",
+        ]
+    )
+    call_count = {"n": 0}
+
+    def _fake_ollama(_u: str, _p: dict[str, object], **_kw: object) -> tuple[object, str]:
+        call_count["n"] += 1
+        sql_txt = next(responses)
+        return (
+            type("_R", (), {"status_code": 200, "raise_for_status": lambda self: None, "json": lambda self: {"response": sql_txt}})(),
+            "gemma4:12b",
+        )
+
+    monkeypatch.setitem(eng_mod["generate_and_run_text_to_sql"].__globals__, "_ollama_generate_post", _fake_ollama)
+    res = eng_mod["generate_and_run_text_to_sql"]("Fall 2025 credit hours by campus", role="dean_eng_user", execute=True)
+    assert call_count["n"] == 2
+    assert res["preview"] == [{"student_campus_code": "CAMP_01", "sch_by_class_campus": 10701}]
+    assert eng_mod["_clean_preview_value"](Decimal("68.2900")) == 68.29
+
+    # RBAC security violations fail closed on attempt 1 without retrying
+    sec_calls = {"n": 0}
+
+    def _fake_forbidden(_u: str, _p: dict[str, object], **_kw: object) -> tuple[object, str]:
+        sec_calls["n"] += 1
+        return (
+            type(
+                "_R",
+                (),
+                {
+                    "status_code": 200,
+                    "raise_for_status": lambda self: None,
+                    "json": lambda self: {"response": "SELECT * FROM raw_sis.sis_financial_aid_awards"},
+                },
+            )(),
+            "gemma4:12b",
+        )
+
+    monkeypatch.setitem(eng_mod["generate_and_run_text_to_sql"].__globals__, "_ollama_generate_post", _fake_forbidden)
+    with pytest.raises(ValueError, match="sensitivity guardrail"):
+        eng_mod["generate_and_run_text_to_sql"]("Show aid awards", role="dean_eng_user", execute=True)
+    assert sec_calls["n"] == 1
+
+
+
 
 
