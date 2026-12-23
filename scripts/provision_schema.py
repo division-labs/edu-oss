@@ -19,10 +19,20 @@ _SECRET_REF_RE = re.compile(r"^[A-Z][A-Z0-9_]{2,}$|^/run/secrets/[A-Za-z0-9._-]+
 
 
 def _validate_secret_ref(val: str) -> str:
+    """Validate that a secret reference is an env var name or ``/run/secrets/<name>`` path.
+
+    Args:
+        val: Raw secret reference string from configuration.
+
+    Returns:
+        Validated trimmed secret reference string (or empty string if blank).
+    """
+    # Reject plaintext passwords or DSNs by matching strictly against allowed ref patterns.
     cleaned = val.strip()
     if not cleaned:
         return ""
     if not _SECRET_REF_RE.fullmatch(cleaned):
+        # Surface clear remediation explaining acceptable env-var vs Docker secret-file forms.
         raise ValueError(
             f"secret_ref {val!r} must be an uppercase env var name (e.g. 'BANNER_DB_PASSWORD') "
             "or '/run/secrets/<name>' path, never a plaintext credential or DSN."
@@ -70,9 +80,19 @@ class RuntimeSizingConfig(BaseModel):
     @field_validator("duckdb_memory_limit")
     @classmethod
     def _validate_mem_limit(cls, val: str | None) -> str | None:
+        """Normalize and validate DuckDB memory limit strings such as ``1200MB`` or ``2GB``.
+
+        Args:
+            val: Optional DuckDB memory limit string.
+
+        Returns:
+            Uppercased memory limit string or ``None``.
+        """
+        # Allow unset limit and normalize suffix case (`mb` -> `MB`) before regex check.
         if val is None:
             return None
         cleaned = val.strip().upper()
+        # Reject unrecognized size suffixes before passing limit to DuckDB `SET memory_limit`.
         if not re.fullmatch(r"\d+(MB|GB|MIB|GIB)", cleaned):
             raise ValueError(f"Invalid duckdb_memory_limit {val!r}; expected e.g. '1200MB' or '2GB'.")
         return cleaned
@@ -109,6 +129,14 @@ class SystemConnectorSpec(BaseModel):
     @field_validator("secret_ref")
     @classmethod
     def _reject_plaintext_secrets(cls, val: str) -> str:
+        """Validate that connector ``secret_ref`` is an env/secret key name, not plaintext.
+
+        Args:
+            val: Candidate secret reference string.
+
+        Returns:
+            Validated secret reference name.
+        """
         return _validate_secret_ref(val)
 
 
@@ -139,6 +167,14 @@ class IdentityConfig(BaseModel):
     @field_validator("client_secret_ref", "cookie_secret_ref")
     @classmethod
     def _validate_refs(cls, val: str) -> str:
+        """Validate OIDC client/cookie secret reference names.
+
+        Args:
+            val: Candidate secret reference string.
+
+        Returns:
+            Validated secret reference name.
+        """
         return _validate_secret_ref(val)
 
 
@@ -162,6 +198,14 @@ class BackupStorageConfig(BaseModel):
     @field_validator("gpg_passphrase_secret_ref")
     @classmethod
     def _validate_gpg_ref(cls, val: str) -> str:
+        """Validate backup GPG passphrase secret reference name.
+
+        Args:
+            val: Candidate secret reference string.
+
+        Returns:
+            Validated secret reference name.
+        """
         return _validate_secret_ref(val)
 
 
@@ -177,6 +221,14 @@ class SecurityCryptoConfig(BaseModel):
     @field_validator("kms_key_id_secret_ref")
     @classmethod
     def _validate_kms_ref(cls, val: str) -> str:
+        """Validate KMS key ID secret reference name.
+
+        Args:
+            val: Candidate secret reference string.
+
+        Returns:
+            Validated secret reference name.
+        """
         return _validate_secret_ref(val)
 
 
@@ -202,6 +254,14 @@ class EmailConfig(BaseModel):
     @field_validator("imap_password_secret_ref", "smtp_password_secret_ref")
     @classmethod
     def _validate_email_refs(cls, val: str) -> str:
+        """Validate email IMAP/SMTP secret reference names.
+
+        Args:
+            val: Candidate secret reference string.
+
+        Returns:
+            Validated secret reference name.
+        """
         return _validate_secret_ref(val)
 
 
@@ -230,6 +290,14 @@ class ObservabilityConfig(BaseModel):
     @field_validator("alert_webhook_secret_ref")
     @classmethod
     def _validate_webhook_ref(cls, val: str) -> str:
+        """Validate alerting webhook secret reference name.
+
+        Args:
+            val: Candidate secret reference string.
+
+        Returns:
+            Validated secret reference name.
+        """
         return _validate_secret_ref(val)
 
 
@@ -365,7 +433,14 @@ class EduossProvisionConfig(BaseModel):
 
 
 def load_provision_config(path: Path) -> EduossProvisionConfig:
-    """Load and Pydantic-validate an `eduoss.provision.json` file."""
+    """Load and Pydantic-validate an ``eduoss.provision.json`` file.
+
+    Args:
+        path: Path to the declarative ``eduoss.provision.json`` manifest.
+
+    Returns:
+        Validated ``EduossProvisionConfig`` model instance.
+    """
     raw = json.loads(path.read_text(encoding="utf-8"))
     return EduossProvisionConfig.model_validate(raw)
 
@@ -375,11 +450,22 @@ def resolve_profiles(
     detected_mem_gib: float | None = None,
     configured_mem_gb: float | None = None,
 ) -> tuple[ProfileName, ...]:
-    """Resolve effective Compose profiles, auto-enabling `ml` on >=10 GiB hosts when not excluded."""
+    """Resolve effective Compose profiles, auto-enabling ``ml`` on >=10 GiB hosts when not excluded.
+
+    Args:
+        base_profiles: Requested Compose profile names from configuration.
+        detected_mem_gib: Dynamically probed Docker VM RAM in GiB, if available.
+        configured_mem_gb: Fallback configured RAM limit from ``RuntimeSizingConfig``.
+
+    Returns:
+        Ordered, deduplicated tuple of active Compose profile names.
+    """
+    # Deduplicate requested profiles while preserving declaration order.
     ordered: list[ProfileName] = []
     for p in base_profiles:
         if p not in ordered:
             ordered.append(p)
+    # Auto-enable `ml` (MLflow) when effective host RAM is at least 10 GiB.
     effective_mem = detected_mem_gib if detected_mem_gib is not None else configured_mem_gb
     if effective_mem is not None and effective_mem >= 10.0 and "ml" not in ordered:
         ordered.append("ml")
@@ -616,67 +702,109 @@ def check_secret_refs_present(
     cfg: EduossProvisionConfig,
     env_map: dict[str, str] | None = None,
 ) -> list[str]:
-    r"""Return missing `secret_ref` identifiers without reading or returning any secret values."""
+    r"""Return missing ``secret_ref`` identifiers without reading or returning any secret values.
+
+    Args:
+        cfg: Validated provisioning manifest.
+        env_map: Optional environment mapping overriding ``os.environ``.
+
+    Returns:
+        Deduplicated list of missing env var or ``/run/secrets/<name>`` references.
+    """
+    # Gather all identity, backup, observability, and enabled system secret references.
     source_env = dict(os.environ) if env_map is None else env_map
     refs: list[str] = [
         cfg.identity.client_secret_ref,
         cfg.identity.cookie_secret_ref,
+        # Include backup encryption passphrase and alert webhook secret references.
         cfg.backup.gpg_passphrase_secret_ref,
         cfg.observability.alert_webhook_secret_ref,
     ]
+    # Append enabled upstream system secret_ref entries when auth_mode != 'none'.
     for sys_spec in cfg.systems:
         if sys_spec.enabled and sys_spec.auth_mode != "none" and sys_spec.secret_ref:
             refs.append(sys_spec.secret_ref)
 
+    # Check presence of each secret file or non-empty environment variable without reading values.
     missing: list[str] = []
     for ref in refs:
         if not ref:
             continue
+        # Verify Docker `/run/secrets/` file existence or non-empty env var presence.
         if ref.startswith("/run/secrets/"):
             if not Path(ref).is_file() and ref not in missing:
                 missing.append(ref)
         elif not source_env.get(ref, "").strip() and ref not in missing:
+            # Record missing env var secret_ref once.
             missing.append(ref)
     return missing
 
 
 def export_json_schema(out_path: Path) -> Path:
-    r"""Export JSON Schema Draft 2020-12 for `EduossProvisionConfig`."""
+    r"""Export JSON Schema Draft 2020-12 for ``EduossProvisionConfig``.
+
+    Args:
+        out_path: Destination JSON schema file path.
+
+    Returns:
+        Path to the written schema file.
+    """
+    # Generate Pydantic JSON schema, stamp Draft 2020-12 URI, and write formatted JSON.
     schema = EduossProvisionConfig.model_json_schema()
     schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
+    # Ensure parent directory exists and write pretty-printed schema JSON.
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(schema, indent=2) + "\n", encoding="utf-8")
     return out_path
 
 
 def write_campuses_seed(campuses: list[CampusEntry], seeds_dir: Path) -> Path:
-    """Write declarative `campuses[]` entries to `seed_campuses.csv`."""
+    """Write declarative ``campuses[]`` entries to ``seed_campuses.csv``.
+
+    Args:
+        campuses: Non-empty list of validated ``CampusEntry`` models.
+        seeds_dir: Directory containing dbt seed CSVs.
+
+    Returns:
+        Path to the written ``seed_campuses.csv`` file.
+
+    Raises:
+        ValueError: If ``campuses`` is empty.
+    """
+    # Reject empty campus lists to avoid clobbering dbt seed tables with zero rows.
     if not campuses:
         raise ValueError("Cannot write seed_campuses.csv with an empty campuses list.")
     csv_path = seeds_dir / "seed_campuses.csv"
+    # Ordered header columns matching dbt `seed_campuses.csv` schema.
     fieldnames = [
         "campus_code",
         "campus_name",
+        # Institutional code and federal IPEDS / Title IV OPEID columns.
         "institution_code",
         "ipeds_unitid",
         "opeid",
         "state_campus_code",
+        # Boolean campus classification flags serialized as lowercase `"true"` / `"false"`.
         "is_main_campus",
         "is_online_campus",
         "is_active",
     ]
+    # Write header and serialized campus rows to `seed_campuses.csv`.
     with csv_path.open("w", encoding="utf-8", newline="") as fh:
         writer = csv.DictWriter(fh, fieldnames=fieldnames)
         writer.writeheader()
         for entry in campuses:
+            # Map boolean fields to lowercase string literals expected by dbt seeds.
             writer.writerow(
                 {
                     "campus_code": entry.campus_code,
                     "campus_name": entry.campus_name,
                     "institution_code": entry.institution_code,
+                    # Federal IPEDS UNITID, OPEID, and state-assigned campus code.
                     "ipeds_unitid": entry.ipeds_unitid,
                     "opeid": entry.opeid,
                     "state_campus_code": entry.state_campus_code,
+                    # Lowercase string booleans for `is_main_campus`, `is_online_campus`, `is_active`.
                     "is_main_campus": "true" if entry.is_main_campus else "false",
                     "is_online_campus": "true" if entry.is_online_campus else "false",
                     "is_active": "true" if entry.is_active else "false",

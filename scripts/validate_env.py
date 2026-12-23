@@ -30,20 +30,41 @@ PLACEHOLDER_SECRETS = frozenset(
 
 
 def resolve_secret(env: dict[str, str], key: str, default: str = "") -> str:
-    """Resolve KEY from `<KEY>_FILE` if configured (fail-closed), else `<KEY>`."""
+    """Resolve ``KEY`` from ``<KEY>_FILE`` if mounted, else ``<KEY>``.
+
+    Args:
+        env: Environment variable mapping.
+        key: Base secret variable name.
+        default: Fallback string when neither file nor variable is set.
+
+    Returns:
+        Trimmed secret string.
+    """
+    # Prefer mounted Docker secret file over inline environment variable when present.
     file_path = env.get(f"{key}_FILE", "").strip()
     if file_path:
+        # Verify secret file path exists before reading its contents.
         p = Path(file_path)
         if not p.is_file():
             raise ValueError(f"{key}_FILE points to missing or unreadable file: {file_path}")
+        # Read secret text and fail closed if the mounted secret file is empty.
         secret_val = p.read_text(encoding="utf-8").strip()
         if not secret_val:
             raise ValueError(f"{key}_FILE is empty: {file_path}")
         return secret_val
+    # Fall back to trimmed inline environment variable when `<KEY>_FILE` is unset.
     return env.get(key, default).strip()
 
 
 def _is_weak_or_placeholder(val: str) -> bool:
+    """Return ``True`` when ``val`` is empty, a known placeholder, or shorter than 12 chars.
+
+    Args:
+        val: Candidate secret string.
+
+    Returns:
+        ``True`` if weak or placeholder, else ``False``.
+    """
     low = val.strip().lower()
     if not low or low in PLACEHOLDER_SECRETS or low.startswith("change_me"):
         return True
@@ -51,21 +72,33 @@ def _is_weak_or_placeholder(val: str) -> bool:
 
 
 def _is_valid_cookie_secret(val: str) -> bool:
-    """Validate oauth2-proxy cookie secret decodes to 16, 24, or 32 bytes (or raw 16/24/32 bytes)."""
+    """Validate oauth2-proxy cookie secret decodes to 16, 24, or 32 bytes (or raw 16/24/32 bytes).
+
+    Args:
+        val: Raw or base64-encoded cookie secret value.
+
+    Returns:
+        ``True`` if byte length is valid for oauth2-proxy AES encryption.
+    """
     import base64
 
+    # Accept raw 16/24/32-byte UTF-8 secrets immediately.
     raw = val.strip()
     if not raw:
         return False
+    # Check raw UTF-8 byte length before trying base64 decoders.
     if len(raw.encode("utf-8")) in {16, 24, 32}:
         return True
+    # Otherwise test URL-safe and standard base64 decoding for 16/24/32-byte lengths.
     for decoder in (base64.urlsafe_b64decode, base64.b64decode):
         try:
             padded = raw + "=" * ((4 - len(raw) % 4) % 4)
             decoded = decoder(padded.encode("ascii"))
+            # Confirm decoded AES key length matches 128, 192, or 256 bits.
             if len(decoded) in {16, 24, 32}:
                 return True
         except (ValueError, UnicodeEncodeError):
+            # Ignore invalid base64 padding/alphabet and fall back to next decoder.
             continue
     return False
 
@@ -289,15 +322,23 @@ def validate_environment(
 
 
 def main() -> int:
+    """CLI entry point for validating ``.env`` secrets and OIDC preflight constraints.
+
+    Returns:
+        ``0`` when validation succeeds, ``1`` on validation failure.
+    """
+    # Parse `--quiet` flag and load `.env` variables before running Pydantic validation.
     parser = argparse.ArgumentParser(description="Validate edu-oss environment secrets and OIDC preflight.")
     parser.add_argument("--quiet", action="store_true", help="Suppress OK status output")
     args = parser.parse_args()
     load_dotenv()
+    # Run `validate_environment()` and print actionable failure diagnostics to stderr.
     try:
         cfg = validate_environment()
     except (ValidationError, ValueError, OSError) as exc:
         print(f"[env-preflight] FAILED: {exc}", file=sys.stderr)
         return 1
+    # Print short OK status summary unless `--quiet` was specified.
     if not args.quiet:
         print(f"[env-preflight] OK (EDUOSS_ENV={cfg.eduoss_env})")
     return 0

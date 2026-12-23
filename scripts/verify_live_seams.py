@@ -31,6 +31,11 @@ class SeamResult:
 
 
 def _load_env() -> dict[str, str]:
+    """Load merged ``.env`` / ``.env.demo`` defaults through ``build_demo_env``.
+
+    Returns:
+        Complete environment dictionary used to authenticate live seam probes.
+    """
     merged: dict[str, str] = {}
     for name in (".env", ".env.demo"):
         merged.update(parse_env_file(REPO_ROOT / name))

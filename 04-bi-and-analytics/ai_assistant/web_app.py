@@ -39,8 +39,22 @@ import sso_auth as _sso_auth
 
 
 def _origin_for_prefixed_url(url: str, path_prefix: str) -> str:
-    """Strip a single-host path prefix (e.g. /helpdesk, /superset) to obtain the root origin."""
+    """Strip a single-host reverse-proxy path prefix to recover the root browser origin.
+
+    Args:
+        url: Configured public URL (e.g., ``https://localhost/superset`` or
+            ``https://superset.eduoss.local``).
+        path_prefix: Expected single-host Caddy path mount (e.g., ``"/superset"``).
+
+    Returns:
+        Scheme-and-authority origin (``https://host``) when ``url`` ends with
+        ``path_prefix``; otherwise ``url`` with trailing slashes stripped.
+    """
+    # Parse URL components via stdlib `urllib.parse.urlparse` so host/port and
+    # path comparisons work consistently across HTTP and HTTPS public endpoints.
     parsed = urlparse(url)
+    # In single-host path-routing mode (`https://host/superset`), browser links
+    # to `/superset/sqllab` need the bare origin; in subdomain mode keep full URL.
     if parsed.path.rstrip("/") == path_prefix and parsed.scheme and parsed.netloc:
         return f"{parsed.scheme}://{parsed.netloc}"
     return url.rstrip("/")
@@ -187,16 +201,44 @@ def is_eduai_enabled_for_role(role: str) -> tuple[bool, str]:
 
 
 def _canonical_entry_hash(entry_without_sig: dict[str, object]) -> str:
+    """Delegate SHA-256 canonical digest computation to ``audit_ledger``.
+
+    Args:
+        entry_without_sig: Ledger payload excluding signature fields.
+
+    Returns:
+        Hex-encoded SHA-256 hash string for tamper-evident chaining.
+    """
+    # Thin compatibility wrapper preserving unit-test imports from `web_app`.
     return _audit_ledger.canonical_entry_hash(entry_without_sig)
 
 
 def _last_audit_hash(audit_path: Path) -> str:
+    """Return the trailing ``entry_hash`` from an existing audit JSONL log.
+
+    Args:
+        audit_path: Active SHA-256 chained audit log path.
+
+    Returns:
+        Last recorded hex digest, or genesis zero hash if the file is empty/absent.
+    """
     return _audit_ledger.last_audit_hash(audit_path)
 
 
 def _rotate_audit_if_needed(audit_path: Path, max_bytes: int | None = None) -> str:
+    """Rotate ``audit_path`` when its byte size reaches ``max_bytes`` and return prev hash.
+
+    Args:
+        audit_path: Active audit log file path.
+        max_bytes: Optional rotation threshold override (defaults to ``AUDIT_MAX_BYTES``).
+
+    Returns:
+        Chain-continuation hash linking the new segment to the rotated archive.
+    """
+    # Respect explicit test overrides before falling back to module env constant.
     limit = AUDIT_MAX_BYTES if max_bytes is None else max_bytes
     return _audit_ledger.rotate_audit_if_needed(
+        # Pass audit path, resolved byte cap, retention window, and archive count limit.
         audit_path,
         max_bytes=limit,
         retention_days=AUDIT_RETENTION_DAYS,
@@ -205,7 +247,14 @@ def _rotate_audit_if_needed(audit_path: Path, max_bytes: int | None = None) -> s
 
 
 def verify_audit_chain(audit_path: Path = AUDIT_PATH) -> tuple[bool, int]:
-    """Verify SHA-256 hash chaining across rotated archives and the active audit log."""
+    """Verify SHA-256 hash chaining across rotated archives and the active audit log.
+
+    Args:
+        audit_path: Path to the active audit JSONL file.
+
+    Returns:
+        Tuple of ``(chain_is_valid, verified_entry_count)``.
+    """
     return _audit_ledger.verify_audit_chain(audit_path)
 
 
@@ -243,12 +292,27 @@ def _append_ledger(
 
 
 def _top_starters(role: str | None = None) -> list[str]:
+    """Select up to four dynamic starter questions for the EduAI welcome grid.
+
+    Args:
+        role: Active caller role used to filter historical successful questions.
+
+    Returns:
+        Four unique starter prompts combining popular recent ``ok`` queries with
+        curated ``DEFAULT_STARTERS`` fallbacks.
+    """
     entries = _read_ledger(limit=20, role=role)
+    # Count only successful (`status == "ok"`) questions so blocked/adversarial
+    # probes never surface as recommended starter buttons in the UI.
     counts = Counter(str(e["question"]) for e in entries if e.get("status") == "ok" and e.get("question"))
     top = [q for q, _ in counts.most_common(4)]
+    # Pad with curated campus starter questions (including one negative FERPA test
+    # prompt) until all four 2x2 grid cards are populated without duplicates.
     for fallback in DEFAULT_STARTERS:
+        # Stop once four distinct starter questions are collected.
         if len(top) >= 4:
             break
+        # Avoid recommending duplicate starter prompts already pulled from history.
         if fallback not in top:
             top.append(fallback)
     return top[:4]
@@ -785,44 +849,82 @@ HTML_PAGE = """<!doctype html>
 
 
 def _create_superset_sandbox_query(role: str, question: str, sql: str) -> str | None:
-    r"""Create a Sandbox Saved Query in Superset SQL Lab so IR can visualize and adjust the SQL."""
+    """Create a Sandbox Saved Query in Superset SQL Lab for steward review.
+
+    Loads ``bootstrap_superset.py`` via ``runpy.run_path`` (avoiding circular
+    package imports), authenticates against Superset's REST API, ensures the
+    DuckDB BI database connection exists, and upserts a ``[Sandbox]`` saved query.
+
+    Args:
+        role: Authenticated RBAC role submitting the draft for verification.
+        question: Natural-language prompt that generated the SQL.
+        sql: Sensitivity-validated DuckDB SQL statement.
+
+    Returns:
+        Deep-link URL to Superset SQL Lab (``?savedQueryId=<id>``), or ``None``
+        if Superset is unreachable or returns a payload error.
+    """
     try:
+        # Execute `bootstrap_superset.py` in an isolated namespace to reuse
+        # `SupersetClient` (CSRF + JWT cookie login) without package coupling.
         sup_mod = runpy.run_path(str(SUPERSET_MOD_PATH))
+        # Authenticate `SupersetClient` with service credentials from secret/env.
         client = sup_mod["SupersetClient"](
             SUPERSET_URL,
             os.getenv("SUPERSET_USER", "admin"),
             get_secret("SUPERSET_PASSWORD", "admin"),
         )
+        # Register or fetch the read-only DuckDB mount path inside the Superset
+        # container (`/app/data/university_lakehouse_bi.duckdb`).
         db_id = client.ensure_database(
             "eduoss_duckdb_bi",
             "duckdb:////app/data/bi/university_lakehouse_bi.duckdb",
         )
+        # Pick the default SQL Lab schema selector based on the tables referenced.
         schema = "main_gold" if "main_gold." in sql.lower() else "main_semantic"
         label = f"[Sandbox] {(question or 'EduAI Query')[:55]}"
+        # Upsert the Saved Query so stewards open the exact SQL with context links.
         sq_id = client.ensure_saved_query(
+            # Pass title, registered DuckDB id, default schema, and validated SQL text.
             label=label,
             db_id=db_id,
             schema=schema,
             sql=sql,
+            # Embed original question + cross-service deep links inside Superset description.
             description=(
                 f"AI Sandbox draft for role '{role}'. Question: {question} | "
                 f"OpenMetadata: {OPENMETADATA_URL}/ | Frappe Helpdesk: {FRAPPE_URL}/helpdesk"
             ),
         )
+        # Return the browser-facing origin URL (without internal Docker hostname).
         return f"{SUPERSET_PUBLIC_ORIGIN}/sqllab/?savedQueryId={sq_id}"
     except (requests.RequestException, KeyError, ValueError):
+        # Never block Frappe ticket creation if Superset SQL Lab is temporarily offline.
         return None
 
 
 def _resolve_steward_for_sql(sql: str) -> tuple[str, str]:
-    r"""Map generated SQL to the owning Domain Steward & Frappe queue per OpenMetadata governance."""
+    """Route generated SQL to its owning Domain Steward and Frappe Helpdesk queue.
+
+    Args:
+        sql: Generated DuckDB SQL query text.
+
+    Returns:
+        Tuple of ``(steward_name, frappe_agent_group)`` aligned with OpenMetadata
+        domain ownership.
+    """
+    # Normalize SQL text once so table-name routing is case-insensitive.
     s = sql.lower()
+    # Route curriculum/DFW bottleneck queries to Provost Academic Affairs.
     if "mart_course_bottlenecks" in s:
         return "Provost_Academic_Affairs", "ir-steward-curriculum"
+    # Route census, enrollment KPI, and calendar queries to the University Registrar.
     if "mart_census_control_totals" in s or "sem_enrollment_kpis" in s or "dim_academic_calendar" in s:
         return "University_Registrar", "ir-steward-registrar"
+    # Route net tuition/aid queries to CFO Budget & Finance.
     if "mart_net_tuition_aid" in s:
         return "CFO_Budget", "ir-core-analytics"
+    # Default remaining semantic/gold drafts to the IR Director core analytics queue.
     return "IR_Director", "ir-core-analytics"
 
 
@@ -835,40 +937,81 @@ FRAPPE_ROLE_EMAILS: dict[str, str] = {
 
 
 def _submit_to_frappe(role: str, question: str, sql: str, superset_url: str | None = None) -> tuple[str, str]:
+    """Create a Frappe Helpdesk ``HD Ticket`` for Domain Steward certification.
+
+    Args:
+        role: Authenticated EduAI role raising the verification request.
+        question: Original natural-language question.
+        sql: Validated SQL draft to attach to the ticket description.
+        superset_url: Optional deep link to the saved Superset SQL Lab draft.
+
+    Returns:
+        Tuple of ``(ticket_id, steward_name)``.
+
+    Raises:
+        requests.RequestException: If Frappe login or ticket creation fails.
+    """
     steward, queue = _resolve_steward_for_sql(sql)
+    # Persist Frappe session cookies (`sid`) across `/api/method/login` and the
+    # subsequent `/api/resource/HD Ticket` POST using `requests.Session()`.
     sess = requests.Session()
+    # Authenticate service user via Frappe login endpoint before creating ticket.
     sess.post(
         f"{FRAPPE_URL}/api/method/login",
+        # Submit form-encoded Frappe user/password credentials to populate `sid` cookie.
         data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": get_secret("FRAPPE_PASSWORD", "admin")},
         timeout=10,
     ).raise_for_status()
+    # Embed direct links to the Superset SQL Lab draft, Certified Dashboard, and
+    # OpenMetadata catalog so stewards can verify lineage without manual searching.
     sup_line = f"\n\nSuperset SQL Lab Draft:\n{superset_url}" if superset_url else ""
     links = (
+        # Link stewards directly to Superset dashboard and OpenMetadata catalog.
         f"\nSuperset Certified Dashboard:\n{SUPERSET_PUBLIC_ORIGIN}/superset/dashboard/eduoss-executive-command-center/\n"
         f"OpenMetadata Governance Catalog:\n{OPENMETADATA_URL}/"
     )
     q_snip = (question or "Sandbox Query")[:48]
+    # Map EduAI role to a seeded Frappe Contact/User email so `raised_by` passes
+    # Frappe's DocType Link/Email validation.
     raised_by = FRAPPE_ROLE_EMAILS.get(role, f"{role}@eduoss.local")
+    # POST the new `HD Ticket` resource via Frappe's REST API, routing it to
+    # the domain steward's agent group with the full SQL and deep links.
     res = sess.post(
         f"{FRAPPE_URL}/api/resource/HD Ticket",
+        # Include sanitized subject snippet, steward routing, and SLA priority.
         json={
+            # Prefix subject with `[P3_Standard]` SLA tier and target Domain Steward.
             "subject": f"[P3_Standard] AI Sandbox Verification ({steward}): {q_snip}",
             "description": (
                 f"Owning Domain Steward: {steward}\nQuestion:\n{question}\n\n"
                 f"Generated SQL (Sandbox):\n{sql}{sup_line}{links}"
             ),
+            # Default escalation priority and ticket type align with ITSM SLA matrix.
             "priority": "Medium",
             "agent_group": queue,
             "ticket_type": "Ad-Hoc Data Request",
+            # Associate ticket requester with seeded Frappe persona email.
             "raised_by": raised_by,
         },
         timeout=10,
     )
+    # Raise `HTTPError` on 4xx/5xx so caller turns Frappe failures into HTTP 502.
     res.raise_for_status()
     return str(res.json()["data"]["name"]), steward
 
 
 def _default_ai_runner(question: str, role: str) -> dict[str, object]:
+    """Execute ``eduai_engine.generate_and_run_text_to_sql`` via isolated ``runpy``.
+
+    Args:
+        question: Natural-language analytics question.
+        role: Verified RBAC role scoping views, prompts, and DuckDB grants.
+
+    Returns:
+        Result dictionary containing ``sql``, ``preview``, ``row_count``,
+        ``model``, ``role``, and ``decider`` metadata.
+    """
+    # Run `eduai_engine.py` via `runpy` so edits or test monkeypatches pick up cleanly.
     mod = runpy.run_path(str(AI_MOD_PATH))
     return dict(mod["generate_and_run_text_to_sql"](question, role=role))
 
@@ -958,9 +1101,17 @@ class EduAIJobQueue:
         return re.sub(r"\s+", " ", question.strip().lower())
 
     def _evict_expired_locked(self, now_ts: float) -> None:
+        """Delete finished job records older than ``ttl_seconds`` (caller holds ``_lock``).
+
+        Args:
+            now_ts: Current monotonic timestamp from ``time.monotonic()``.
+        """
+        # Collect expired keys first because Python forbids mutating a dict while
+        # iterating over `.items()`.
         expired: list[str] = []
         for jid, rec in self._jobs.items():
             finished_at = rec.get("finished_at_mono")
+            # Compare monotonic clocks so NTP wall-clock jumps never prematurely evict jobs.
             if isinstance(finished_at, (int, float)) and (now_ts - float(finished_at)) > self.ttl_seconds:
                 expired.append(jid)
         for jid in expired:
@@ -1324,7 +1475,14 @@ _JOB_QUEUE_LOCK = threading.Lock()
 
 
 def get_job_queue() -> EduAIJobQueue:
+    """Lazily initialize and return the process-wide ``EduAIJobQueue`` singleton.
+
+    Returns:
+        Initialized ``EduAIJobQueue`` instance shared by all HTTP handler threads.
+    """
     global _JOB_QUEUE
+    # Double-checked lock pattern avoids creating duplicate worker thread pools under
+    # concurrent startup requests.
     with _JOB_QUEUE_LOCK:
         if _JOB_QUEUE is None:
             _JOB_QUEUE = EduAIJobQueue()
@@ -1336,66 +1494,107 @@ def get_institutional_calendar_context(
     quarter_label: str | None = None,
     duckdb_path: Path | None = None,
 ) -> dict[str, object]:
-    r"""Return 'Where Are We Now?' planning calendar state and overlapping events for a date or quarter."""
+    """Return 'Where Are We Now?' planning calendar state and overlapping events.
+
+    Queries the Lakehouse ``sem_institutional_calendar``,
+    ``fct_institutional_planning_events``, ``fct_survey_calendar_conflicts``, and
+    ``sem_data_refresh_calendar`` tables in read-only DuckDB when available, and
+    gracefully falls back to ``survey_calendar_guard.py`` deterministic holiday
+    and survey-cooldown rules before the first dbt run.
+
+    Args:
+        target_date: Optional ISO date string (``YYYY-MM-DD``) to inspect.
+        quarter_label: Optional calendar quarter string (``YYYY-QN``) when
+            ``target_date`` is omitted.
+        duckdb_path: Optional DuckDB file override (defaults to ``BI_DUCKDB_PATH``).
+
+    Returns:
+        Dictionary containing term/fiscal/calendar coordinates, active events,
+        quarter events, upcoming events, survey cooldowns, and downtime alerts.
+    """
     from datetime import date as _date
     from zoneinfo import ZoneInfo
 
     tz_name = os.getenv("EDUOSS_TIMEZONE", "America/New_York").strip() or "America/New_York"
     resolved_dt = datetime.now(ZoneInfo(tz_name)).date()
+    # Validate ISO date format strictly before calling `date.fromisoformat` to
+    # reject partial/malformed query-string inputs cleanly.
     if target_date and re.fullmatch(r"\d{4}-\d{2}-\d{2}", target_date.strip()):
+        # Ignore invalid calendar dates (e.g., Feb 30) and keep `date.today()`.
         try:
             resolved_dt = _date.fromisoformat(target_date.strip())
         except ValueError:
             pass
     elif quarter_label and re.fullmatch(r"\d{4}-Q[1-4]", quarter_label.strip().upper()):
+        # Anchor a quarter selection to the midpoint month of that calendar quarter.
         q_yr_s, q_num_s = quarter_label.strip().upper().split("-Q", 1)
         q_month = (int(q_num_s) - 1) * 3 + 1
         resolved_dt = _date(int(q_yr_s), q_month, 15)
 
+    # Compute calendar quarter (1–4) and fiscal year/quarter coordinates.
     cal_q = (resolved_dt.month - 1) // 3 + 1
     cal_q_label = f"{resolved_dt.year}-Q{cal_q}"
+    # Higher-ed fiscal year runs July 1 -> June 30, so July+ rolls into FY+1.
     fy_num = resolved_dt.year + 1 if resolved_dt.month >= 7 else resolved_dt.year
+    # Format 2-digit FY label, fiscal quarter (`FY26-Q1`), and leap-year indicator.
     fy_label = f"FY{str(fy_num)[-2:]}"
     fy_q = ((resolved_dt.month - 7 + 12) % 12) // 3 + 1
     fy_q_label = f"{fy_label}-Q{fy_q}"
     is_leap = (resolved_dt.year % 4 == 0 and resolved_dt.year % 100 != 0) or (resolved_dt.year % 400 == 0)
 
+    # Pre-populate deterministic baseline fields so the Portal calendar widget works
+    # even before dbt materializes DuckDB models.
     summary: dict[str, object] = {
         "calendar_date": resolved_dt.isoformat(),
         "calendar_quarter_label": cal_q_label,
         "fiscal_year": fy_num,
+        # Include both short FY label (`FY26`) and planning cycle code (`IP-FY26`).
         "fiscal_year_label": fy_label,
         "fiscal_quarter_label": fy_q_label,
         "planning_cycle_code": f"IP-{fy_label}",
+        # Term and phase defaults represent out-of-term planned horizon until DuckDB overrides.
         "term_code": None,
         "term_phase_code": "PLANNED_HORIZON",
         "days_from_census": None,
+        # Default day flags assume non-break, non-instructional until DuckDB/guard overrides.
         "is_leap_year": is_leap,
         "is_campus_break_or_closure": False,
         "is_instructional_day": False,
+        # Empty event/alert arrays ensure Portal JS never dereferences undefined keys.
         "active_planning_event_count": 0,
         "active_events": [],
         "quarter_events": [],
         "upcoming_events": [],
+        # Empty alert/cooldown lists also signal clean baseline when DB is unbuilt.
         "cooldown_instruments": [],
         "conflict_alerts": [],
         "planned_downtime_alerts": [],
         "source": "seed_fallback",
     }
 
+    # Prefer DuckDB semantic/gold tables when BI snapshot exists; else use deterministic fallback.
     db_candidate = duckdb_path or BI_DUCKDB_PATH
     if db_candidate.is_file():
+        # Open DuckDB with `read_only=True` so portal reads never contend for write
+        # locks with Superset or dbt/Dagster pipeline runs.
         con = duckdb.connect(str(db_candidate), read_only=True)
         try:
+            # Probe `information_schema.tables` before querying so partial builds
+            # degrade gracefully instead of raising `CatalogException`.
             has_cal = con.execute(
                 "SELECT COUNT(*) FROM information_schema.tables "
                 "WHERE table_schema = 'main_semantic' AND table_name = 'sem_institutional_calendar'"
             ).fetchone()
+            # Probe Gold planning events table independently in case only semantic/gold subset exists.
             has_ev = con.execute(
                 "SELECT COUNT(*) FROM information_schema.tables "
                 "WHERE table_schema = 'main_gold' AND table_name = 'fct_institutional_planning_events'"
             ).fetchone()
+            # When the semantic calendar view exists, overwrite seed-fallback fields
+            # with authoritative term, census-day delta, and cooldown columns.
             if has_cal and has_cal[0] > 0:
+                # Bind `resolved_dt` as a parameterized ISO string cast to DATE
+                # inside DuckDB to avoid string interpolation in SQL.
                 row = con.execute(
                     """
                     SELECT term_code, term_phase_code, days_from_census, calendar_quarter_label,
@@ -1406,24 +1605,35 @@ def get_institutional_calendar_context(
                     WHERE calendar_date = CAST(? AS DATE)
                     LIMIT 1
                     """,
+                    # Pass ISO date parameter safely via DuckDB `?` binding.
                     [resolved_dt.isoformat()],
                 ).fetchone()
+                # Map positional tuple columns back into typed JSON-ready keys.
                 if row:
+                    # Term code, phase code, census distance, calendar quarter, and fiscal year.
                     summary["term_code"] = row[0]
                     summary["term_phase_code"] = row[1]
                     summary["days_from_census"] = row[2]
+                    # Copy calendar quarter label and integer fiscal year.
                     summary["calendar_quarter_label"] = row[3]
                     summary["fiscal_year"] = int(row[4])
+                    # Copy fiscal/planning labels and calendar flags into summary dict.
                     summary["fiscal_year_label"] = row[5]
                     summary["fiscal_quarter_label"] = row[6]
                     summary["planning_cycle_code"] = row[7]
+                    # Copy leap-year, campus-break, and instructional-day boolean flags.
                     summary["is_leap_year"] = bool(row[8])
                     summary["is_campus_break_or_closure"] = bool(row[9])
                     summary["is_instructional_day"] = bool(row[10])
+                    # Cooldown instruments are stored as a pipe-delimited string in the mart.
                     summary["cooldown_instruments"] = [x.strip() for x in str(row[11] or "").split("|") if x.strip()]
                     summary["active_planning_event_count"] = int(row[12] or 0)
                     summary["source"] = "lakehouse_duckdb"
+            # Populate active, full-quarter, and upcoming event lists when the Gold
+            # planning-events fact table is materialized.
             if has_ev and has_ev[0] > 0:
+                # Cast DATE columns to VARCHAR in DuckDB so `json.dumps` receives
+                # deterministic ISO strings without driver-specific date objects.
                 active_rows = con.execute(
                     """
                     SELECT DISTINCT event_id, event_category, event_name, event_owner,
@@ -1433,23 +1643,32 @@ def get_institutional_calendar_context(
                     WHERE CAST(? AS DATE) BETWEEN start_date AND end_date
                     ORDER BY event_category, start_date, event_name
                     """,
+                    # Bind `resolved_dt` ISO string for `BETWEEN start_date AND end_date`.
                     [resolved_dt.isoformat()],
                 ).fetchall()
+                # Convert raw DuckDB tuples to explicit dicts expected by Portal JS.
                 summary["active_events"] = [
                     {
+                        # Event ID, category pill, display title, and steward owner.
                         "event_id": r[0],
                         "event_category": r[1],
                         "event_name": r[2],
                         "event_owner": r[3],
+                        # Keep stringified start/end dates and optional survey cooldown date.
                         "start_date": r[4],
                         "end_date": r[5],
                         "instrument_code": r[6],
                         "cooldown_end_date": r[7],
                     }
+                    # Materialize each active-window tuple into a JSON dict.
                     for r in active_rows
                 ]
+                # Compute inclusive calendar quarter boundaries `[q_start, q_end]`
+                # using first-day-of-next-quarter minus one day (handles leap Feb cleanly).
                 q_start = _date(resolved_dt.year, (cal_q - 1) * 3 + 1, 1)
                 q_end = _date(resolved_dt.year + (1 if cal_q == 4 else 0), 1 if cal_q == 4 else cal_q * 3 + 1, 1) - timedelta(days=1)
+                # Interval overlap predicate (`start <= q_end AND end >= q_start`)
+                # captures multi-week events that start before or end after the quarter.
                 q_rows = con.execute(
                     """
                     SELECT DISTINCT event_id, event_category, event_name, event_owner,
@@ -1459,21 +1678,27 @@ def get_institutional_calendar_context(
                     WHERE start_date <= CAST(? AS DATE) AND end_date >= CAST(? AS DATE)
                     ORDER BY start_date, event_category, event_name
                     """,
+                    # Bind inclusive `[q_end, q_start]` boundaries for overlap query.
                     [q_end.isoformat(), q_start.isoformat()],
                 ).fetchall()
+                # Project each quarter-overlapping event row into JSON dict fields.
                 summary["quarter_events"] = [
                     {
+                        # Event ID, category pill, display title, and steward owner.
                         "event_id": r[0],
                         "event_category": r[1],
                         "event_name": r[2],
                         "event_owner": r[3],
+                        # Keep stringified start/end dates and survey cooldown metadata.
                         "start_date": r[4],
                         "end_date": r[5],
                         "instrument_code": r[6],
                         "cooldown_end_date": r[7],
                     }
+                    # Materialize each quarter-overlapping row into a JSON dict.
                     for r in q_rows
                 ]
+                # Fetch the next 6 upcoming events strictly after `resolved_dt`.
                 up_rows = con.execute(
                     """
                     SELECT DISTINCT event_id, event_category, event_name, event_owner,
@@ -1484,26 +1709,34 @@ def get_institutional_calendar_context(
                     ORDER BY start_date, event_category, event_name
                     LIMIT 6
                     """,
+                    # Bind `resolved_dt` ISO string as strict lower bound on `start_date`.
                     [resolved_dt.isoformat()],
                 ).fetchall()
+                # Project up to 6 upcoming events into JSON-serializable dicts.
                 summary["upcoming_events"] = [
                     {
+                        # Event ID, category pill, display title, and steward owner.
                         "event_id": r[0],
                         "event_category": r[1],
                         "event_name": r[2],
                         "event_owner": r[3],
+                        # Keep ISO string dates and optional survey cooldown window end.
                         "start_date": r[4],
                         "end_date": r[5],
                         "instrument_code": r[6],
                         "cooldown_end_date": r[7],
                     }
+                    # Materialize each upcoming event tuple into a JSON dict.
                     for r in up_rows
                 ]
+                # Guard optional conflict mart query behind `information_schema` check.
                 has_conf = con.execute(
                     "SELECT COUNT(*) FROM information_schema.tables "
                     "WHERE table_schema = 'main_gold' AND table_name = 'fct_survey_calendar_conflicts'"
                 ).fetchone()
                 if has_conf and has_conf[0] > 0:
+                    # Surface up to 3 survey blackout/overlap conflicts within the next
+                    # 60 days using DuckDB `INTERVAL '60 days'` date arithmetic.
                     conf_rows = con.execute(
                         """
                         SELECT instrument_code, event_name, CAST(start_date AS VARCHAR), conflict_details
@@ -1514,15 +1747,19 @@ def get_institutional_calendar_context(
                         ORDER BY start_date
                         LIMIT 3
                         """,
+                        # Bind `resolved_dt` twice for overlap + 60-day lookahead bounds.
                         [resolved_dt.isoformat(), resolved_dt.isoformat()],
                     ).fetchall()
+                    # Map conflict tuples into structured JSON alert objects for Portal banner.
                     summary["conflict_alerts"] = [
                         {
+                            # Instrument slug, conflicting event name, start date, and details.
                             "instrument_code": r[0],
                             "event_name": r[1],
                             "start_date": r[2],
                             "conflict_details": r[3],
                         }
+                        # Convert each conflict tuple into a JSON alert object.
                         for r in conf_rows
                     ]
                 # Surface ONLY non-routine planned downtime exceptions (never repeating daily jobs)
@@ -1531,6 +1768,7 @@ def get_institutional_calendar_context(
                     "WHERE table_schema = 'main_semantic' AND table_name = 'sem_data_refresh_calendar'"
                 ).fetchone()
                 if has_ref and has_ref[0] > 0:
+                    # Query the 7-day lookahead window for scheduled maintenance shutdowns.
                     dt_rows = con.execute(
                         """
                         SELECT data_element_id, CAST(calendar_date AS VARCHAR),
@@ -1543,47 +1781,65 @@ def get_institutional_calendar_context(
                         ORDER BY calendar_date, scheduled_time_local
                         LIMIT 2
                         """,
+                        # Bind `resolved_dt` twice for the 7-day maintenance lookahead.
                         [resolved_dt.isoformat(), resolved_dt.isoformat()],
                     ).fetchall()
+                    # Format planned maintenance notices with local time and visible RBAC roles.
                     summary["planned_downtime_alerts"] = [
                         {
                             "data_element_id": r[0],
                             "calendar_date": r[1],
                             "scheduled_time_local": r[2],
+                            # Cast downtime duration to integer minutes for Portal alert banner.
                             "expected_downtime_minutes": int(r[3] or 0),
                             "visible_roles": r[4],
                         }
                         for r in dt_rows
                     ]
+                # Return immediately once DuckDB satisfies all calendar projections.
                 return summary
         finally:
+            # Always release DuckDB file handle so dbt/Dagster can reacquire write lock.
             con.close()
 
+    # Fallback path when DuckDB is absent or unbuilt: compute events directly from
+    # the deterministic calendar guard rules in `05-service-delivery-and-pm/ticketing/`.
     if SURVEY_GUARD_PATH.is_file():
+        # Execute `survey_calendar_guard.py` via `runpy` to load canonical holidays,
+        # census dates, and survey cooldown rules across `[year - 1, year + 1]`.
         guard_mod = runpy.run_path(str(SURVEY_GUARD_PATH))
         all_ev = guard_mod["load_planning_events_fallback"](min_year=resolved_dt.year - 1, max_year=resolved_dt.year + 1)
+        # Derive inclusive ISO `[q_start, q_end]` boundaries for quarter event filtering.
         q_start = _date(resolved_dt.year, (cal_q - 1) * 3 + 1, 1).isoformat()
         q_end = (_date(resolved_dt.year + (1 if cal_q == 4 else 0), 1 if cal_q == 4 else cal_q * 3 + 1, 1) - timedelta(days=1)).isoformat()
         dt_s = resolved_dt.isoformat()
+        # Accumulate active events, quarter-overlapping events, and active cooldowns in one pass.
         active_list: list[dict[str, object]] = []
         quarter_list: list[dict[str, object]] = []
         cooldown_list: list[str] = []
+        # Classify each planning event into active, quarter-overlapping, and cooldown lists.
         for ev in all_ev:
             s_s, e_s = str(ev["start_date"]), str(ev["end_date"])
+            # ISO `YYYY-MM-DD` strings sort lexicographically, enabling exact range checks.
             if s_s <= dt_s <= e_s:
                 active_list.append(ev)
                 if ev.get("event_category") == "BREAK_CLOSURE":
                     summary["is_campus_break_or_closure"] = True
+            # Track survey instruments currently inside their post-survey fatigue cooldown window.
             if ev.get("cooldown_end_date") and e_s < dt_s <= str(ev["cooldown_end_date"]) and ev.get("instrument_code"):
                 cooldown_list.append(str(ev["instrument_code"]))
+            # Collect any event overlapping the current calendar quarter `[q_start, q_end]`.
             if s_s <= q_end and e_s >= q_start:
                 quarter_list.append(ev)
         summary["active_events"] = active_list
+        # Sort quarter and upcoming slices chronologically with deterministic name tie-breaking.
         summary["quarter_events"] = sorted(quarter_list, key=lambda x: (str(x["start_date"]), str(x["event_name"])))
+        # Limit upcoming lookahead preview to the next 6 events strictly after `dt_s`.
         summary["upcoming_events"] = sorted(
             [ev for ev in all_ev if str(ev["start_date"]) > dt_s],
             key=lambda x: (str(x["start_date"]), str(x["event_name"])),
         )[:6]
+        # Deduplicate cooldown instrument codes and populate final event count.
         summary["cooldown_instruments"] = sorted(set(cooldown_list))
         summary["active_planning_event_count"] = len(active_list)
     return summary
@@ -1593,7 +1849,14 @@ _MLFLOW_HEALTH_CACHE: tuple[float, bool] = (0.0, False)
 
 
 def _is_mlflow_enabled() -> bool:
+    """Check cached MLflow availability via ``portal_ui`` and synchronize module cache.
+
+    Returns:
+        ``True`` if MLflow tracking is reachable, else ``False``.
+    """
     global _MLFLOW_HEALTH_CACHE
+    # Synchronize module-level cache so tests patching `web_app._MLFLOW_HEALTH_CACHE`
+    # see the same TTL state inside `portal_ui._is_mlflow_enabled()`.
     _portal_ui._MLFLOW_HEALTH_CACHE = _MLFLOW_HEALTH_CACHE
     res = _portal_ui._is_mlflow_enabled()
     _MLFLOW_HEALTH_CACHE = _portal_ui._MLFLOW_HEALTH_CACHE
@@ -1606,20 +1869,42 @@ def render_portal_html(
     domain: str | None = None,
     subdomain_mode: bool = False,
 ) -> str:
-    """Render the lightweight EduOSS Platform Landing Portal (`/` behind Caddy)."""
+    """Render the lightweight EduOSS Platform Landing Portal (`/` behind Caddy).
+
+    Args:
+        role: Authenticated RBAC role controlling visible service tiles.
+        eduoss_env: Optional runtime environment override (``dev``, ``demo``, ``production``).
+        domain: Optional host domain used in subdomain URL generation.
+        subdomain_mode: Whether Caddy is routing via subdomains instead of paths.
+
+    Returns:
+        Rendered HTML document string for the Portal landing page.
+    """
+    # Delegate full HTML rendering to `portal_ui`, injecting live calendar state and MLflow flag.
     return _portal_ui.render_portal_html(
+        # Forward caller role, optional env/domain overrides, and subdomain routing flag.
         role=role,
         eduoss_env=eduoss_env,
         domain=domain,
         subdomain_mode=subdomain_mode,
+        # Pass module-level env/profile defaults so unit tests can patch `web_app` globals.
         default_env=EDUOSS_ENV,
         default_security_profile=EDUOSS_SECURITY_PROFILE,
+        # Inject live DuckDB/seed calendar provider and MLflow probe boolean.
         calendar_provider=get_institutional_calendar_context,
         ml_enabled_override=_is_mlflow_enabled(),
     )
 
 
 def _decode_jwt_claims_unverified(token: str) -> dict[str, object]:
+    """Decode JWT payload claims without signature verification (delegates to ``sso_auth``).
+
+    Args:
+        token: Base64url-encoded JWT string injected by trusted edge proxy.
+
+    Returns:
+        Decoded JSON claims dictionary (empty dict on malformed input).
+    """
     return _sso_auth.decode_jwt_claims_unverified(token)
 
 
@@ -1630,11 +1915,23 @@ def verify_mfa_claims(
     allowed_acr: set[str] | frozenset[str] | None = None,
     allowed_amr: set[str] | frozenset[str] | None = None,
 ) -> tuple[bool, str]:
-    """Enforce explicit `acr`/`amr` MFA claim checks on verified proxy headers/JWTs when MFA is required."""
+    """Enforce explicit ``acr``/``amr`` MFA claim checks on verified proxy headers/JWTs.
+
+    Args:
+        headers: HTTP request headers mapping containing edge-verified OIDC assertions.
+        require_mfa: Optional boolean override for MFA enforcement.
+        allowed_acr: Optional whitelist of accepted Authentication Context Class Refs.
+        allowed_amr: Optional whitelist of accepted Authentication Methods Refs.
+
+    Returns:
+        Tuple ``(allowed, reason_if_denied)``.
+    """
+    # Delegate OIDC `acr`/`amr` claim inspection to `sso_auth` using active env defaults.
     return _sso_auth.verify_mfa_claims(
         headers,
         default_env=EDUOSS_ENV,
         default_security_profile=EDUOSS_SECURITY_PROFILE,
+        # Forward optional test overrides for MFA flag and accepted ACR/AMR sets.
         require_mfa=require_mfa,
         allowed_acr=allowed_acr,
         allowed_amr=allowed_amr,
@@ -1642,33 +1939,51 @@ def verify_mfa_claims(
 
 
 def render_prometheus_metrics() -> str:
-    r"""Render lightweight read-only Prometheus gauges for queue depth, BI readiness & audit health (#141)."""
+    """Render read-only Prometheus gauges for queue depth, BI readiness, and audit health.
+
+    Emits standard Prometheus text exposition format (``# HELP``, ``# TYPE``,
+    gauge sample lines) without requiring external ``prometheus_client`` runtime state.
+
+    Returns:
+        Newline-terminated Prometheus exposition payload string.
+    """
     q = get_job_queue()
     bi_ready = 1 if BI_DUCKDB_PATH.is_file() else 0
+    # Hold `LEDGER_LOCK` while verifying the SHA-256 chain so concurrent writes
+    # cannot trigger a false-positive mid-append audit failure.
     with LEDGER_LOCK:
         ok_chain, chain_entries = verify_audit_chain(AUDIT_PATH)
+    # Default to -1.0 when no backup heartbeat JSON exists (alerts distinguish missing vs stale).
     backup_age_hours = -1.0
     backup_dir = Path(__file__).resolve().parents[2] / "data" / "audit" / "backup_heartbeats"
     if backup_dir.is_dir():
         stamps = sorted(backup_dir.glob("*.json"))
+        # Read newest backup timestamp file mtime if at least one heartbeat exists.
         if stamps:
+            # Measure age from the newest heartbeat file's mtime in fractional hours.
             backup_age_hours = round(max(0.0, (time.time() - stamps[-1].stat().st_mtime) / 3600.0), 3)
+    # Format metrics in Prometheus v0.0.4 text exposition format (`# HELP`, `# TYPE`, value).
     lines = [
         "# HELP eduoss_ai_queue_depth Current queued EduAI Text-to-SQL requests",
         "# TYPE eduoss_ai_queue_depth gauge",
         f"eduoss_ai_queue_depth {q._queue.qsize()}",
+        # Report static queue cap alongside current depth for utilization ratio queries.
         "# HELP eduoss_ai_queue_capacity Configured maximum EduAI FIFO queue size",
         "# TYPE eduoss_ai_queue_capacity gauge",
         f"eduoss_ai_queue_capacity {q.max_queue}",
+        # Report BI DuckDB availability (1=ready, 0=missing) for readiness alerts.
         "# HELP eduoss_bi_db_ready Whether L1/L2 BI DuckDB snapshot exists on disk (1=ready, 0=missing)",
         "# TYPE eduoss_bi_db_ready gauge",
         f"eduoss_bi_db_ready {bi_ready}",
+        # Report 1 when the entire SHA-256 audit log chain validates without tampering.
         "# HELP eduoss_audit_chain_valid Whether EduAI SHA-256 audit log chain verifies cleanly (1=valid, 0=invalid)",
         "# TYPE eduoss_audit_chain_valid gauge",
         f"eduoss_audit_chain_valid {1 if ok_chain else 0}",
+        # Surface audit chain entry count and latest backup heartbeat age for SLO monitoring.
         "# HELP eduoss_audit_chain_entries Total entries verified in EduAI SHA-256 audit ledger",
         "# TYPE eduoss_audit_chain_entries gauge",
         f"eduoss_audit_chain_entries {chain_entries}",
+        # Emit latest backup heartbeat age (-1 when no backup heartbeat has run yet).
         "# HELP eduoss_backup_latest_age_hours Latest recorded backup heartbeat age in hours (-1 if unavailable)",
         "# TYPE eduoss_backup_latest_age_hours gauge",
         f"eduoss_backup_latest_age_hours {backup_age_hours}",
@@ -1725,6 +2040,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
         return DEFAULT_ROLE
 
     def _is_standup_mode(self) -> bool:
+        """Return ``True`` when running in ``production`` or ``standup`` security profile."""
         active_env = os.getenv("EDUOSS_ENV", EDUOSS_ENV).strip().lower() or "dev"
         sec_prof = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if active_env == "production" else EDUOSS_SECURITY_PROFILE).strip().lower()
         return active_env == "production" or sec_prof == "standup"
@@ -1944,25 +2260,43 @@ class AssistantHandler(BaseHTTPRequestHandler):
         self._send_bytes(rendered.encode("utf-8"), "text/html; charset=utf-8")
 
     def _parse_json_post_payload(self) -> dict[str, object] | None:
+        """Read, bound-check, and parse a JSON object POST request body.
+
+        Returns:
+            Parsed JSON object dict, or ``None`` after sending a ``400 Bad Request`` response.
+        """
+        # Parse and validate Content-Length header against 2 MiB payload cap.
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             self._send_bytes(b'{"error":"Invalid Content-Length header."}', "application/json", HTTPStatus.BAD_REQUEST)
             return None
+        # Reject negative or oversized (>2 MiB) request bodies.
         if length < 0 or length > 2 * 1024 * 1024:
             self._send_bytes(b'{"error":"Request payload out of bounds."}', "application/json", HTTPStatus.BAD_REQUEST)
             return None
+        # Decode UTF-8 JSON body and enforce object root type.
         try:
             payload = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
         except (UnicodeDecodeError, json.JSONDecodeError):
             self._send_bytes(b'{"error":"Malformed JSON request body."}', "application/json", HTTPStatus.BAD_REQUEST)
             return None
+        # Reject non-dict JSON payloads (arrays, primitives) cleanly.
         if not isinstance(payload, dict):
             self._send_bytes(b'{"error":"JSON request body must be an object."}', "application/json", HTTPStatus.BAD_REQUEST)
             return None
         return payload
 
     def _require_cookbook_editor(self, role: str, message: str) -> bool:
+        """Verify caller holds Cookbook edit RBAC privileges, else respond ``403``.
+
+        Args:
+            role: Verified caller role string.
+            message: Human-readable 403 error message on denial.
+
+        Returns:
+            ``True`` when ``role`` is in ``COOKBOOK_EDIT_ROLES``, else ``False``.
+        """
         if role in COOKBOOK_EDIT_ROLES:
             return True
         self._send_bytes(json.dumps({"error": message}).encode("utf-8"), "application/json", HTTPStatus.FORBIDDEN)
@@ -1970,21 +2304,40 @@ class AssistantHandler(BaseHTTPRequestHandler):
 
     @staticmethod
     def _resolve_cookbook_target(rel_path: str) -> Path | None:
+        """Resolve ``rel_path`` inside ``COOKBOOK_SOURCE_DIR``, rejecting path traversal.
+
+        Args:
+            rel_path: Relative Cookbook Markdown/folder path from POST payload.
+
+        Returns:
+            Resolved ``Path`` strictly beneath ``COOKBOOK_SOURCE_DIR``, or ``None``.
+        """
+        # Reject empty strings or paths escaping `COOKBOOK_SOURCE_DIR`.
         if not rel_path:
             return None
         root_resolved = COOKBOOK_SOURCE_DIR.resolve()
+        # Normalize target path and assert containment beneath `COOKBOOK_SOURCE_DIR`.
         target = (COOKBOOK_SOURCE_DIR / rel_path).resolve()
         if not target.is_relative_to(root_resolved) or target == root_resolved:
             return None
         return target
 
     def _handle_cookbook_create_tab(self, role: str, payload: dict[str, object]) -> None:
+        """Create a custom Cookbook navigation tab and starter Markdown index page.
+
+        Args:
+            role: Verified caller RBAC role.
+            payload: Parsed JSON POST body containing ``title``.
+        """
+        # Enforce Cookbook editor RBAC and normalize requested tab title.
         if not self._require_cookbook_editor(role, "Cookbook tab creation requires Admin or IR Analyst role."):
             return
         title = re.sub(r"\s+", " ", str(payload.get("title", "")).strip())
+        # Load Cookbook builder limits for max title length and tab slot cap.
         build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
         max_len = int(build_mod["MAX_TAB_TITLE_LEN"])
         max_tabs = int(build_mod["MAX_TAB_SLOTS"])
+        # Validate non-empty title length against Cookbook tab constraints.
         if not title or len(title) > max_len:
             self._send_bytes(
                 json.dumps({"error": f"Tab title must be 1-{max_len} characters."}).encode("utf-8"),
@@ -1992,14 +2345,18 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 HTTPStatus.BAD_REQUEST,
             )
             return
+        # Derive URL-safe tab slug and verify path containment under `COOKBOOK_SOURCE_DIR`.
         slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "custom-tab"
         rel_path = f"{slug}/index.md"
         target = self._resolve_cookbook_target(rel_path)
+        # Reject escaping paths before locking `_custom_tabs.json`.
         if target is None:
             self._send_bytes(b'{"error":"Invalid cookbook tab path."}', "application/json", HTTPStatus.BAD_REQUEST)
             return
+        # Serialize tab manifest mutation and Zensical site rebuild under `COOKBOOK_EDIT_LOCK`.
         with COOKBOOK_EDIT_LOCK:
             tabs_summary = build_mod["get_cookbook_tab_summary"]()
+            # Reject tab creation once `MAX_TAB_SLOTS` top-bar slots are full.
             if int(tabs_summary["tab_count"]) >= max_tabs:
                 self._send_bytes(
                     json.dumps({"error": f"Maximum of {max_tabs} Cookbook tab slots reached."}).encode("utf-8"),
@@ -2007,15 +2364,19 @@ class AssistantHandler(BaseHTTPRequestHandler):
                     HTTPStatus.BAD_REQUEST,
                 )
                 return
+            # Load `_custom_tabs.json` and reject duplicate built-in or custom slugs.
             tabs_file = COOKBOOK_SOURCE_DIR / "_custom_tabs.json"
             existing_raw = json.loads(tabs_file.read_text(encoding="utf-8")) if tabs_file.is_file() else []
             tab_list = [x for x in (existing_raw if isinstance(existing_raw, list) else []) if isinstance(x, dict)]
+            # Prevent slug collision against built-in sections or existing custom tabs.
             if slug in build_mod["ALLOWED_CUSTOM_SECTIONS"] or any(x.get("slug") == slug for x in tab_list):
                 self._send_bytes(b'{"error":"A Cookbook tab with that name already exists."}', "application/json", HTTPStatus.BAD_REQUEST)
                 return
+            # Append new custom tab entry, scaffold `index.md`, and rebuild static site.
             tab_list.append({"slug": slug, "title": title, "path": rel_path})
             tabs_file.parent.mkdir(parents=True, exist_ok=True)
             tabs_file.write_text(json.dumps(tab_list, indent=2) + "\n", encoding="utf-8")
+            # Create starter Markdown `index.md` for new custom tab if absent.
             if not target.exists():
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(
@@ -2023,6 +2384,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
                     encoding="utf-8",
                 )
             build_mod["main"]()
+        # Log creation event and return new tab URL to browser editor.
         log_event(LOGGER, logging.INFO, "Cookbook tab created", slug=slug, path=rel_path, role=role)
         self._send_bytes(
             json.dumps({"status": "created", "slug": slug, "path": rel_path, "url": f"/cookbook/{slug}/"}).encode("utf-8"),
@@ -2030,29 +2392,43 @@ class AssistantHandler(BaseHTTPRequestHandler):
         )
 
     def _handle_cookbook_create_page(self, role: str, payload: dict[str, object]) -> None:
+        """Create a custom Cookbook Markdown page inside an allowed section.
+
+        Args:
+            role: Verified caller RBAC role.
+            payload: Parsed JSON POST body containing ``section`` and ``title``.
+        """
+        # Enforce Cookbook editor RBAC and validate target section + page title.
         if not self._require_cookbook_editor(role, "Cookbook page creation requires Admin or IR Analyst role."):
             return
         sec = str(payload.get("section", "")).strip().lower()
         title = re.sub(r"\s+", " ", str(payload.get("title", "")).strip())
+        # Resolve permitted Cookbook section slugs before validating section input.
         build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
         allowed_sections = build_mod["get_allowed_sections"]()
+        # Reject unknown sections or blank titles before computing file path.
         if sec not in allowed_sections or not title:
             self._send_bytes(b'{"error":"Invalid section or empty title."}', "application/json", HTTPStatus.BAD_REQUEST)
             return
+        # Derive safe Markdown path under `COOKBOOK_SOURCE_DIR` and verify containment.
         slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "custom-page"
         rel_path = f"{sec}/{slug}.md"
         target = self._resolve_cookbook_target(rel_path)
+        # Reject path traversal outside `COOKBOOK_SOURCE_DIR`.
         if target is None:
             self._send_bytes(b'{"error":"Invalid cookbook path."}', "application/json", HTTPStatus.BAD_REQUEST)
             return
+        # Update `_custom_pages.json`, scaffold Markdown if missing, and rebuild site under lock.
         with COOKBOOK_EDIT_LOCK:
             manifest_file = COOKBOOK_SOURCE_DIR / "_custom_pages.json"
             existing_raw = json.loads(manifest_file.read_text(encoding="utf-8")) if manifest_file.is_file() else []
             custom_list = [x for x in (existing_raw if isinstance(existing_raw, list) else []) if isinstance(x, dict)]
+            # Append page entry to `_custom_pages.json` only if not already registered.
             if not any(x.get("path") == rel_path for x in custom_list):
                 custom_list.append({"section": sec, "path": rel_path, "title": title})
                 manifest_file.parent.mkdir(parents=True, exist_ok=True)
                 manifest_file.write_text(json.dumps(custom_list, indent=2) + "\n", encoding="utf-8")
+            # Write starter Markdown template on first creation and rebuild Cookbook.
             if not target.exists():
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(
@@ -2060,17 +2436,27 @@ class AssistantHandler(BaseHTTPRequestHandler):
                     encoding="utf-8",
                 )
             build_mod["main"]()
+        # Log creation event and return relative page path.
         log_event(LOGGER, logging.INFO, "Cookbook page created", path=rel_path, role=role)
         self._send_bytes(json.dumps({"status": "created", "path": rel_path}).encode("utf-8"), "application/json")
 
     def _handle_cookbook_delete_page(self, role: str, payload: dict[str, object]) -> None:
+        """Delete a user-created custom Cookbook page and rebuild the static site.
+
+        Args:
+            role: Verified caller RBAC role.
+            payload: Parsed JSON POST body containing ``path``.
+        """
+        # Enforce Cookbook editor RBAC and verify containment of target Markdown path.
         if not self._require_cookbook_editor(role, "Cookbook page deletion requires Admin or IR Analyst role."):
             return
         rel_path = str(payload.get("path", "")).strip()
         target = self._resolve_cookbook_target(rel_path)
+        # Reject invalid or traversing Cookbook page paths.
         if target is None:
             self._send_bytes(b'{"error":"Invalid cookbook page path."}', "application/json", HTTPStatus.BAD_REQUEST)
             return
+        # Load built-in section redirect targets for post-delete browser navigation.
         build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
         section_home_urls = {
             "cookbook": "/cookbook/cookbook/",
@@ -2078,111 +2464,167 @@ class AssistantHandler(BaseHTTPRequestHandler):
             "runbooks": "/cookbook/architecture/dual-server-lakehouse/",
             "guides": "/cookbook/guides/campus-data-literacy/",
         }
+        # Remove matching entry from `_custom_pages.json`, unlink file, and rebuild under lock.
         with COOKBOOK_EDIT_LOCK:
             manifest_file = COOKBOOK_SOURCE_DIR / "_custom_pages.json"
             existing_raw = json.loads(manifest_file.read_text(encoding="utf-8")) if manifest_file.is_file() else []
             custom_list = [x for x in (existing_raw if isinstance(existing_raw, list) else []) if isinstance(x, dict)]
+            # Refuse deleting built-in Cookbook pages not tracked in `_custom_pages.json`.
             matched = [x for x in custom_list if x.get("path") == rel_path]
             if not matched:
                 self._send_bytes(b'{"error":"Only custom Cookbook pages can be deleted."}', "application/json", HTTPStatus.BAD_REQUEST)
                 return
+            # Persist remaining custom pages, delete target file, and trigger rebuild.
             sec = str(matched[0].get("section", "")).strip()
             remaining = [x for x in custom_list if x.get("path") != rel_path]
             manifest_file.write_text(json.dumps(remaining, indent=2) + "\n", encoding="utf-8")
+            # Unlink Markdown source file if still present on disk before rebuilding.
             if target.is_file():
                 target.unlink()
             build_mod["main"]()
+        # Return parent section URL so the UI redirects away from the deleted page.
         redirect_url = section_home_urls.get(sec, f"/cookbook/{sec}/" if sec else "/cookbook/")
         log_event(LOGGER, logging.INFO, "Cookbook page deleted", path=rel_path, role=role)
         self._send_bytes(json.dumps({"status": "deleted", "path": rel_path, "redirect_url": redirect_url}).encode("utf-8"), "application/json")
 
     def _handle_cookbook_delete_tab(self, role: str, payload: dict[str, object]) -> None:
+        """Delete a user-created custom Cookbook tab, its child pages, and rebuild the site.
+
+        Args:
+            role: Verified caller RBAC role.
+            payload: Parsed JSON POST body containing ``slug``.
+        """
+        # Enforce Cookbook editor RBAC and reject attempts to delete built-in tabs.
         if not self._require_cookbook_editor(role, "Cookbook tab deletion requires Admin or IR Analyst role."):
             return
         slug = str(payload.get("slug", "")).strip()
+        # Reject empty or built-in Cookbook tab slugs.
         build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
         if not slug or slug in build_mod["ALLOWED_CUSTOM_SECTIONS"]:
             self._send_bytes(b'{"error":"Built-in Cookbook tabs cannot be deleted."}', "application/json", HTTPStatus.BAD_REQUEST)
             return
+        # Resolve tab directory inside `COOKBOOK_SOURCE_DIR`.
         target_dir = self._resolve_cookbook_target(slug)
         if target_dir is None:
             self._send_bytes(b'{"error":"Invalid cookbook tab slug."}', "application/json", HTTPStatus.BAD_REQUEST)
             return
+        # Prune tab + child custom pages from manifests, delete directory, and rebuild under lock.
         with COOKBOOK_EDIT_LOCK:
             tabs_file = COOKBOOK_SOURCE_DIR / "_custom_tabs.json"
             existing_raw = json.loads(tabs_file.read_text(encoding="utf-8")) if tabs_file.is_file() else []
             tab_list = [x for x in (existing_raw if isinstance(existing_raw, list) else []) if isinstance(x, dict)]
+            # Verify requested custom tab slug exists before mutating manifests.
             if not any(x.get("slug") == slug for x in tab_list):
                 self._send_bytes(b'{"error":"Custom Cookbook tab not found."}', "application/json", HTTPStatus.NOT_FOUND)
                 return
+            # Persist pruned custom-tabs manifest excluding `slug`.
             tabs_file.write_text(
                 json.dumps([x for x in tab_list if x.get("slug") != slug], indent=2) + "\n",
                 encoding="utf-8",
             )
+            # Cascade-remove any custom pages belonging to the deleted tab section.
             manifest_file = COOKBOOK_SOURCE_DIR / "_custom_pages.json"
             if manifest_file.is_file():
                 pages_raw = json.loads(manifest_file.read_text(encoding="utf-8"))
+                # Filter out custom pages whose `section` equals deleted `slug`.
                 if isinstance(pages_raw, list):
                     kept = [x for x in pages_raw if isinstance(x, dict) and x.get("section") != slug]
                     manifest_file.write_text(json.dumps(kept, indent=2) + "\n", encoding="utf-8")
+            # Remove tab source folder if present and rebuild static Cookbook HTML.
             if target_dir.is_dir():
                 shutil.rmtree(target_dir)
             build_mod["main"]()
+        # Log tab deletion and return root Cookbook redirect target.
         log_event(LOGGER, logging.INFO, "Cookbook tab deleted", slug=slug, role=role)
         self._send_bytes(json.dumps({"status": "deleted", "slug": slug, "redirect_url": "/cookbook/"}).encode("utf-8"), "application/json")
 
     def _handle_cookbook_reset(self, role: str, payload: dict[str, object]) -> None:
+        """Regenerate a generated Cookbook Markdown page from live governance/calendar metadata.
+
+        Args:
+            role: Verified caller RBAC role.
+            payload: Parsed JSON POST body containing ``path``.
+        """
+        # Enforce Cookbook editor RBAC and verify `rel_path` is a generated Cookbook page.
         if not self._require_cookbook_editor(role, "Cookbook reset requires Admin or IR Analyst role."):
             return
         rel_path = str(payload.get("path", "")).strip()
         build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
+        # Load set of deterministic auto-generated Cookbook page paths.
         generated_pages = set(build_mod.get("GENERATED_COOKBOOK_PAGES", ()))
+        # Reject manual pages that have no deterministic generator backing.
         if rel_path not in generated_pages:
             self._send_bytes(b'{"error":"Only generated pages support reset."}', "application/json", HTTPStatus.BAD_REQUEST)
             return
+        # Resolve generated page target safely inside `COOKBOOK_SOURCE_DIR`.
         target = self._resolve_cookbook_target(rel_path)
         if target is None:
             self._send_bytes(b'{"error":"Invalid cookbook path."}', "application/json", HTTPStatus.BAD_REQUEST)
             return
+        # Unlink local overrides, re-run generator + site build, and return fresh Markdown.
         with COOKBOOK_EDIT_LOCK:
             if target.is_file():
                 target.unlink()
+            # Rebuild static site and read freshly hydrated Markdown content.
             build_mod["main"]()
             refreshed = target.read_text(encoding="utf-8") if target.is_file() else ""
         self._send_bytes(json.dumps({"status": "reset", "path": rel_path, "content": refreshed}).encode("utf-8"), "application/json")
 
     def _handle_cookbook_save(self, role: str, payload: dict[str, object]) -> None:
+        """Persist edited Markdown for an editable Cookbook page and rebuild the static site.
+
+        Args:
+            role: Verified caller RBAC role.
+            payload: Parsed JSON POST body containing ``path`` and ``content``.
+        """
+        # Enforce Cookbook editor RBAC and verify string Markdown payload.
         if not self._require_cookbook_editor(role, "Cookbook editing requires Admin or IR Analyst role."):
             return
         rel_path = str(payload.get("path", "")).strip()
         new_content = payload.get("content")
+        # Reject missing or non-string Markdown content payloads.
         if not isinstance(new_content, str):
             self._send_bytes(b'{"error":"content must be a string."}', "application/json", HTTPStatus.BAD_REQUEST)
             return
+        # Verify requested page is editable and resolves inside `COOKBOOK_SOURCE_DIR`.
         build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
         editable = set(build_mod["get_editable_cookbook_pages"]())
+        # Reject generated or non-editable Cookbook pages cleanly with HTTP 400.
         if rel_path not in editable:
             self._send_bytes(b'{"error":"Page is generated or not editable."}', "application/json", HTTPStatus.BAD_REQUEST)
             return
+        # Resolve destination Markdown path safely inside `COOKBOOK_SOURCE_DIR`.
         target = self._resolve_cookbook_target(rel_path)
         if target is None:
             self._send_bytes(b'{"error":"Invalid cookbook path."}', "application/json", HTTPStatus.BAD_REQUEST)
             return
+        # Write updated Markdown source and trigger Zensical static site rebuild under lock.
         with COOKBOOK_EDIT_LOCK:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(new_content, encoding="utf-8")
             build_mod["main"]()
+        # Log publish event and acknowledge save to browser editor.
         log_event(LOGGER, logging.INFO, "Cookbook page published", path=rel_path, role=role)
         self._send_bytes(json.dumps({"status": "published", "path": rel_path}).encode("utf-8"), "application/json")
 
     def _handle_api_escalate(self, role: str, payload: dict[str, object], question: str) -> None:
+        """Validate draft SQL, open a Superset SQL Lab saved query, and file a Frappe ticket.
+
+        Args:
+            role: Verified caller RBAC role.
+            payload: Parsed JSON POST body containing ``sql``.
+            question: Original natural-language question accompanying the draft SQL.
+        """
+        # Validate SQL against role/FERPA perimeter before escalating to Superset and Frappe.
         sql = str(payload.get("sql", ""))
         mod = runpy.run_path(str(AI_MOD_PATH))
         try:
+            # Verify SQL passes role/FERPA AST rules, then create Superset query + Frappe ticket.
             mod["validate_role_scoped_sql"](sql, role=role)
             superset_url = _create_superset_sandbox_query(role, question, sql)
             ticket_id, steward = _submit_to_frappe(role, question, sql, superset_url=superset_url)
             ticket_url = f"{FRAPPE_PUBLIC_ORIGIN}/helpdesk/tickets/{ticket_id}"
+            # Serialize ticket + Superset sandbox links for the EduAI escalation card.
             out = json.dumps(
                 {
                     "ticket_id": ticket_id,
@@ -2193,6 +2635,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
             ).encode("utf-8")
             self._send_bytes(out, "application/json")
         except ValueError as exc:
+            # Return HTTP 400 when SQL validation rejects the escalation draft.
             out = json.dumps({"error": str(exc)}).encode("utf-8")
             self._send_bytes(out, "application/json", HTTPStatus.BAD_REQUEST)
         except requests.RequestException as exc:
@@ -2297,10 +2740,14 @@ class AssistantHandler(BaseHTTPRequestHandler):
         self._send_bytes(b'{"error":"Not found."}', "application/json", HTTPStatus.NOT_FOUND)
 
     def do_POST(self) -> None:
+        """Handle Cookbook CMS mutations, Frappe/Superset escalation, and async EduAI queries."""
         self._bind_request_id()
+        # Enforce acr/amr MFA claims on all interactive endpoints when EDUOSS_REQUIRE_MFA=true.
         mfa_ok, mfa_reason = verify_mfa_claims(self.headers)
         if not mfa_ok:
+            # Deny un-MFA'd POST mutations with 403 Forbidden before parsing payload.
             self._send_bytes(
+                # Serialize error JSON explaining missing MFA `acr`/`amr` claim.
                 json.dumps({"error": mfa_reason}).encode("utf-8"),
                 "application/json",
                 HTTPStatus.FORBIDDEN,
@@ -2309,16 +2756,21 @@ class AssistantHandler(BaseHTTPRequestHandler):
         payload = self._parse_json_post_payload()
         if payload is None:
             return
+        # Resolve verified RBAC role; fail closed (403) when unauthenticated in standup mode.
         role = self._resolve_role()
         if not role:
+            # Block unauthorized POST mutations when verified OIDC headers are missing.
             self._send_bytes(
+                # Deny missing verified OIDC identity/group headers with 403 Forbidden.
                 b'{"error":"Missing verified OIDC identity or group assertion."}',
                 "application/json",
                 HTTPStatus.FORBIDDEN,
             )
             return
+        # Extract and trim user question (used by `/api/ask` and `/api/escalate`).
         question = str(payload.get("question", "")).strip()
 
+        # Dispatch Cookbook CMS mutation routes or EduAI escalation/query handlers.
         cookbook_routes = {
             "/cookbook-api/create-tab": self._handle_cookbook_create_tab,
             "/cookbook-api/create": self._handle_cookbook_create_page,
@@ -2328,33 +2780,49 @@ class AssistantHandler(BaseHTTPRequestHandler):
             "/cookbook-api/save": self._handle_cookbook_save,
         }
         handler = cookbook_routes.get(self.path)
+        # Invoke matched Cookbook CMS endpoint when route is registered.
         if handler is not None:
             handler(role, payload)
             return
+        # POST Route 7: Submit a validated EduAI draft to Superset SQL Lab + Frappe Helpdesk.
         if self.path == "/api/escalate":
             self._handle_api_escalate(role, payload, question)
             return
+        # Fallback POST route executes EduAI pre-flight and async queue dispatch.
         self._handle_eduai_query(role, question)
 
 
 def main() -> None:
+    """Start the multi-threaded EduAI HTTP server and drain workers cleanly on SIGINT/SIGTERM."""
     host = os.getenv("IR_AI_HOST", "127.0.0.1")
     port = int(os.getenv("IR_AI_PORT", "8502"))
     job_queue = get_job_queue()
+    # `ThreadingHTTPServer` spawns a handler thread per request so static UI/health/job
+    # polls never block while the single FIFO AI worker queries Ollama.
     server = ThreadingHTTPServer((host, port), AssistantHandler)
     stop_event = threading.Event()
 
     def _request_shutdown(_signum: int, _frame: object) -> None:
+        """Signal the main thread to stop serving on SIGINT/SIGTERM.
+
+        Args:
+            _signum: POSIX signal number received by the handler.
+            _frame: Interrupted stack frame object (unused).
+        """
         stop_event.set()
 
     signal.signal(signal.SIGINT, _request_shutdown)
     signal.signal(signal.SIGTERM, _request_shutdown)
 
+    # Run `server.serve_forever()` in a daemon thread because `server.shutdown()`
+    # must be invoked from a different thread than the `serve_forever()` loop.
     server_thread = threading.Thread(target=server.serve_forever, daemon=True)
     server_thread.start()
     log_event(LOGGER, logging.INFO, "EduAI HTTP server started", host=host, port=port, env=EDUOSS_ENV)
+    # Block main thread until SIGINT/SIGTERM triggers `stop_event.set()`.
     stop_event.wait()
     log_event(LOGGER, logging.INFO, "EduAI HTTP server shutting down", host=host, port=port)
+    # Stop accepting new HTTP connections, close socket, then drain active AI workers.
     server.shutdown()
     server.server_close()
     job_queue.shutdown()

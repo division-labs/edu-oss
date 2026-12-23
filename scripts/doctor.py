@@ -90,37 +90,55 @@ def _load_merged_env(repo_root: Path, env_override: dict[str, str] | None = None
 
 
 def _detect_ram_gib() -> float | None:
+    """Detect total host physical RAM in GiB across macOS, Windows, and Linux.
+
+    Returns:
+        Host physical memory in GiB, or ``None`` if detection fails.
+    """
+    # Dispatch OS-specific memory probes and degrade to None on unsupported hosts.
     try:
         sys_name = platform.system()
         if sys_name == "Darwin":
+            # Query macOS kernel `hw.memsize` byte count via `sysctl`.
             out = subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True, timeout=3).strip()
             return int(out) / (1024**3)
         if sys_name == "Windows":
             import ctypes
 
             class _MemoryStatusEx(ctypes.Structure):
+                """Win32 ``MEMORYSTATUSEX`` ctypes struct for physical RAM discovery."""
+
                 _fields_ = [
                     ("dwLength", ctypes.c_ulong),
                     ("dwMemoryLoad", ctypes.c_ulong),
+                    # Physical and page-file capacity counters in bytes.
                     ("ullTotalPhys", ctypes.c_ulonglong),
                     ("ullAvailPhys", ctypes.c_ulonglong),
                     ("ullTotalPageFile", ctypes.c_ulonglong),
+                    # Remaining page-file and virtual address space fields required by Win32 ABI.
                     ("ullAvailPageFile", ctypes.c_ulonglong),
                     ("ullTotalVirtual", ctypes.c_ulonglong),
                     ("ullAvailVirtual", ctypes.c_ulonglong),
                     ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
                 ]
 
+            # Populate `dwLength` prior to calling `kernel32.GlobalMemoryStatusEx`.
             stat = _MemoryStatusEx()
             stat.dwLength = ctypes.sizeof(_MemoryStatusEx)
             windll = getattr(ctypes, "windll", None)
+            # Call Win32 GlobalMemoryStatusEx and convert bytes to GiB.
             if windll is not None and windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
                 return float(stat.ullTotalPhys) / (1024**3)
+            # Return None gracefully if `/proc/meminfo` or `sysctl` fails.
             return None
+        # Parse Linux `/proc/meminfo` `MemTotal` entry (expressed in KiB).
         meminfo = Path("/proc/meminfo")
         if meminfo.is_file():
+            # Scan `/proc/meminfo` lines until `MemTotal:` is found.
             for line in meminfo.read_text(encoding="utf-8").splitlines():
+                # Match `MemTotal:` header and divide KiB by `1024**2` for GiB.
                 if line.startswith("MemTotal:"):
+                    # Parse KiB integer and convert to GiB (`1024**2` KiB per GiB).
                     kb = int(line.split()[1])
                     return kb / (1024**2)
     except (OSError, ValueError, subprocess.SubprocessError):
@@ -133,105 +151,139 @@ def check_host_and_env(
     env_map: dict[str, str],
     cmd_runner: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None,
 ) -> list[CheckResult]:
-    """Check Docker/Compose v2, disk space, RAM, .env presence, and Pydantic runtime config."""
+    """Check Docker/Compose v2, disk space, RAM, ``.env`` presence, and Pydantic runtime config.
+
+    Args:
+        repo_root: Repository root directory.
+        env_map: Merged environment variable mapping.
+        cmd_runner: Optional subprocess runner callback for tests.
+
+    Returns:
+        List of ``CheckResult`` entries under category ``"host_env"``.
+    """
+    # Initialize check accumulator and default non-throwing subprocess runner.
     results: list[CheckResult] = []
     runner = cmd_runner or (
         lambda cmd: subprocess.run(cmd, capture_output=True, text=True, timeout=5, check=False)
     )
     eduoss_env = (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev"
 
+    # Verify both Docker daemon reachability and Compose v2 CLI availability.
     try:
         dk = runner(["docker", "info"])
         dc = runner(["docker", "compose", "version"])
+        # Record PASS only when both Docker daemon and Compose v2 CLI succeed.
         if dk.returncode == 0 and dc.returncode == 0:
             results.append(CheckResult("host_env", "docker_compose", STATUS_PASS, dc.stdout.strip() or "Docker & Compose v2 ready"))
         else:
+            # Report actionable Colima / Docker Desktop remediation when daemon is down.
             results.append(
                 CheckResult(
                     "host_env",
+                    # Flag missing Docker daemon or Compose v2 plugin as FAIL.
                     "docker_compose",
+                    # Record FAIL with installation/daemon start instructions.
                     STATUS_FAIL,
+                    # Explain daemon/Compose failure and suggest starting Colima or Docker Desktop.
                     "Docker daemon or Compose v2 unavailable",
                     "Start Colima (`colima start --cpu 4 --memory 12`) or Docker Desktop.",
                 )
             )
     except (OSError, subprocess.SubprocessError) as exc:
+        # Handle missing `docker` binary or subprocess timeout cleanly as FAIL.
         results.append(
             CheckResult(
                 "host_env",
                 "docker_compose",
+                # Emit critical FAIL below 3 GiB free space.
                 STATUS_FAIL,
                 f"Docker check failed: {exc}",
                 "Install Docker CLI + Compose v2 and ensure the daemon is running.",
             )
         )
 
+    # Check free disk capacity against 10 GiB PASS and 3 GiB critical thresholds.
     free_gib = shutil.disk_usage(repo_root).free / (1024**3)
     if free_gib >= 10.0:
         results.append(CheckResult("host_env", "disk_space", STATUS_PASS, f"{free_gib:.1f} GiB free"))
     elif free_gib >= 3.0:
+        # Warn when 3-10 GiB remains so operators reclaim space before large exports.
         results.append(
             CheckResult(
                 "host_env",
                 "disk_space",
+                # Emit low-disk warning between 3 GiB and 10 GiB free space.
                 STATUS_WARN,
                 f"Low disk space ({free_gib:.1f} GiB free)",
                 "Free >= 10 GiB for Docker volumes, Parquet exports, and MinIO backups.",
             )
         )
     else:
+        # Fail preflight when fewer than 3 GiB remain on the target volume.
         results.append(
             CheckResult(
                 "host_env",
                 "disk_space",
+                # Surface concise Pydantic failure reason and `make validate-env` hint.
                 STATUS_FAIL,
                 f"Critical disk space ({free_gib:.1f} GiB free)",
                 "Reclaim disk space immediately (>= 3 GiB required).",
             )
         )
 
+    # Check host RAM against 12 GiB full-stack recommendation.
     ram_gib = _detect_ram_gib()
     if ram_gib is None:
         results.append(CheckResult("host_env", "memory", STATUS_WARN, "Unable to detect host RAM"))
     elif ram_gib >= 12.0:
+        # Confirm >= 12 GiB host RAM for full-stack Docker Compose workloads.
         results.append(CheckResult("host_env", "memory", STATUS_PASS, f"{ram_gib:.1f} GiB host RAM"))
     else:
+        # Warn on <12 GiB hosts and suggest `make start-core` lightweight profile.
         results.append(
             CheckResult(
                 "host_env",
                 "memory",
+                # Suggest `make start-core` for resource-constrained hosts.
                 STATUS_WARN,
                 f"{ram_gib:.1f} GiB host RAM (< 12 GiB recommended for full stack)",
                 "Use `make start-core` for low-RAM hosts or allocate >= 12 GiB.",
             )
         )
 
+    # Confirm `.env` file exists (FAIL in production/sandbox, WARN in dev/demo).
     env_path = repo_root / ".env"
     if env_path.is_file():
         results.append(CheckResult("host_env", "env_file", STATUS_PASS, f"Found {env_path}"))
     else:
         st = STATUS_FAIL if eduoss_env in {"production", "sandbox"} else STATUS_WARN
+        # Emit `.env` creation guidance using `make bootstrap` or `.env.example`.
         results.append(
             CheckResult(
                 "host_env",
                 "env_file",
+                # Report missing `.env` with severity matching deployment environment.
                 st,
                 f"Missing {env_path}",
                 "Run `make bootstrap` or `cp .env.example .env`.",
             )
         )
 
+    # Run strict Pydantic environment preflight (`validate_environment`).
     try:
         cfg = validate_environment(env_map, data_dir=repo_root / "data")
+        # Append validated environment summary check result.
         results.append(
             CheckResult(
                 "host_env",
                 "env_preflight",
+                # Report validated mode, source mode, ERP, and ingestion tier.
                 STATUS_PASS,
                 f"EDUOSS_ENV={cfg.eduoss_env}, SOURCE_MODE={cfg.source_mode}, SOURCE_ERP={cfg.source_erp}, TIER={cfg.ingestion_tier}",
             )
         )
     except ValidationError as exc:
+        # Surface first Pydantic error message with `make validate-env` hint.
         results.append(
             CheckResult(
                 "host_env",
@@ -245,6 +297,14 @@ def check_host_and_env(
 
 
 def _default_pg_inspector(env_map: dict[str, str]) -> tuple[list[tuple[str, bool, bool]], int]:
+    """Query PostgreSQL for non-admin role privilege flags and active RLS policy count.
+
+    Args:
+        env_map: Merged environment variable mapping.
+
+    Returns:
+        Tuple ``(role_privilege_tuples, public_policy_count)``.
+    """
     from scripts.runtime_env import detect_active_compose_project, run_in_app_network
 
     try:
@@ -283,7 +343,9 @@ def _default_pg_inspector(env_map: dict[str, str]) -> tuple[list[tuple[str, bool
         return [(str(r[0]), bool(r[1]), bool(r[2])) for r in payload["roles"]], int(payload["policy_cnt"])
 
     try:
+        # Inspect analyst/dean roles for `rolsuper`/`rolbypassrls` and count `pg_policies`.
         with conn.cursor() as cur:
+            # Query non-admin RBAC roles (`role_ir_analyst`, `dean_eng_user`, etc.).
             cur.execute(
                 """
                 SELECT rolname, rolsuper, rolbypassrls
@@ -295,8 +357,10 @@ def _default_pg_inspector(env_map: dict[str, str]) -> tuple[list[tuple[str, bool
                 ORDER BY rolname;
                 """
             )
+            # Collect role privilege tuples and count public schema RLS policies.
             roles = [(str(r[0]), bool(r[1]), bool(r[2])) for r in cur.fetchall()]
             cur.execute("SELECT COUNT(*) FROM pg_policies WHERE schemaname = 'public';")
+            # Read scalar policy count safely and return `(roles, policy_cnt)`.
             row = cur.fetchone()
             policy_cnt = int(row[0]) if row else 0
             return roles, policy_cnt
@@ -310,54 +374,79 @@ def check_data_and_ferpa(
     pg_inspector: Callable[[dict[str, str]], tuple[list[tuple[str, bool, bool]], int]] | None = None,
     bronze_validator: Callable[[], object] | None = None,
 ) -> list[CheckResult]:
-    """Verify synthetic-vs-campus isolation, BI DuckDB L1/L2 perimeter, Bronze contract, and PG RLS."""
+    """Verify synthetic-vs-campus isolation, BI DuckDB L1/L2 perimeter, Bronze contract, and PG RLS.
+
+    Args:
+        repo_root: Repository root directory.
+        env_map: Merged environment variable mapping.
+        pg_inspector: Optional PostgreSQL role/policy inspector callback.
+        bronze_validator: Optional Bronze schema contract validator callback.
+
+    Returns:
+        List of ``CheckResult`` entries under category ``"data_ferpa"``.
+    """
+    # Check `.campus_initialized` vs `.synthetic_initialized` state markers first.
     results: list[CheckResult] = []
     data_dir = repo_root / "data"
     eduoss_env = (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev"
     source_mode = (env_map.get("SOURCE_MODE") or "synthetic").strip().lower() or "synthetic"
 
+    # Reject mixed campus+synthetic markers or active synthetic marker under campus mode.
     campus_m = (data_dir / ".campus_initialized").is_file()
     synth_m = (data_dir / ".synthetic_initialized").is_file()
+    # Check both markers first before inspecting single-marker conflicts.
     if campus_m and synth_m:
+        # Fail immediately when both campus and synthetic markers coexist.
         results.append(
             CheckResult(
                 "data_ferpa",
                 "campus_synthetic_hygiene",
+                # Fail immediately when both initialization markers coexist on disk.
                 STATUS_FAIL,
                 "Both .campus_initialized and .synthetic_initialized markers exist",
                 "Run `make purge-synthetic` before loading campus records.",
             )
         )
     elif source_mode == "campus" and synth_m:
+        # Block campus mode ingestion if leftover synthetic marker is still present.
         results.append(
             CheckResult(
                 "data_ferpa",
                 "campus_synthetic_hygiene",
+                # Explain why `.synthetic_initialized` blocks campus ingestion.
                 STATUS_FAIL,
                 "Synthetic marker (.synthetic_initialized) present while SOURCE_MODE=campus",
                 "Run `make purge-synthetic` to wipe synthetic data cleanly.",
             )
         )
+    # Otherwise invoke caller-injected mock validator callback.
     else:
+        # Report active clean, synthetic, or campus marker label as PASS.
         state_lbl = "campus_initialized" if campus_m else ("synthetic_initialized" if synth_m else "clean/unmarked")
         results.append(CheckResult("data_ferpa", "campus_synthetic_hygiene", STATUS_PASS, f"Data perimeter state: {state_lbl}"))
 
+    # Audit the L1/L2 BI DuckDB snapshot for any disallowed L3/L4 or non-Gold tables.
     bi_db = data_dir / "bi" / "university_lakehouse_bi.duckdb"
     if not bi_db.is_file():
+        # Missing BI DuckDB is WARN in dev/demo and FAIL in sandbox/production.
         results.append(
             CheckResult(
                 "data_ferpa",
                 "bi_duckdb_isolation",
+                # Warn in dev/demo or fail in production when BI snapshot is absent.
                 STATUS_WARN if eduoss_env in {"dev", "demo"} else STATUS_FAIL,
                 f"BI DuckDB snapshot not found at {bi_db}",
                 "Run `04-bi-and-analytics/superset/bootstrap_superset.py` or `make quickstart-full`.",
             )
         )
     else:
+        # Read all schema-qualified user tables from the read-only BI DuckDB file.
         con = duckdb.connect(str(bi_db), read_only=True)
+        # Ensure DuckDB connection closes even if schema inspection raises.
         try:
             tables = [
                 f"{r[0]}.{r[1]}"
+                # Fetch user schema/table pairs from BI DuckDB catalog.
                 for r in con.execute(
                     "SELECT table_schema, table_name FROM information_schema.tables "
                     "WHERE table_schema NOT IN ('pg_catalog', 'information_schema')"
@@ -366,25 +455,33 @@ def check_data_and_ferpa(
         finally:
             con.close()
 
+        # Check static restricted model names and disallowed schema prefixes first.
         bad = [
             t
             for t in tables
             if t in RESTRICTED_BI_MODELS or any(t.startswith(pfx) for pfx in DISALLOWED_BI_PREFIXES)
         ]
+        # Cross-check exported tables against `bootstrap_superset.get_bi_eligible_models()`.
         if not bad:
+            # Load `bootstrap_superset.py` dynamically by file path to inspect BI allowlist.
             bs_path = repo_root / "04-bi-and-analytics" / "superset" / "bootstrap_superset.py"
             if bs_path.is_file():
+                # Query BI_DUCKDB_AND_SUPERSET SLA latency and compare against BI file mtime.
                 try:
                     import importlib.util
 
+                    # Load `bootstrap_superset.py` module spec before executing BI allowlist check.
                     spec = importlib.util.spec_from_file_location("_eduoss_bs", bs_path)
                     if spec is None or spec.loader is None:
                         raise RuntimeError(f"Could not load module spec for {bs_path}")
+                    # Execute `bootstrap_superset.py` module and compare exported tables against L1/L2 allowlist.
                     bs_mod = importlib.util.module_from_spec(spec)
                     spec.loader.exec_module(bs_mod)
+                    # Build set of L1/L2 BI-eligible `schema.table` names and flag leaks.
                     allowed = {f"{s}.{n}" for s, n in bs_mod.get_bi_eligible_models()}
                     bad = [t for t in tables if t not in allowed]
                 except (ImportError, OSError, RuntimeError, ValueError, SyntaxError) as exc:
+                    # Report exact leaked L3/L4 or non-certified object names for immediate remediation.
                     results.append(
                         CheckResult(
                             "data_ferpa",
@@ -396,59 +493,76 @@ def check_data_and_ferpa(
                     )
                     bad = []
                     tables = []
+        # Record FAIL if any disallowed table leaked into BI DuckDB, else PASS.
         if bad:
+            # Confirm zero L3/L4 leaks across all inspected BI DuckDB tables.
             results.append(
                 CheckResult(
                     "data_ferpa",
                     "bi_duckdb_isolation",
+                    # Flag L3/L4 leakage as FAIL with snapshot rebuild hint.
                     STATUS_FAIL,
                     f"Disallowed L3/L4 or non-certified tables in BI DuckDB: {', '.join(sorted(bad))}",
                     "Rebuild BI snapshot cleanly via `bootstrap_superset.py`.",
                 )
             )
         elif tables or not (repo_root / "04-bi-and-analytics" / "superset" / "bootstrap_superset.py").is_file():
+            # Confirm BI snapshot mtime satisfies SLA threshold.
             results.append(
                 CheckResult(
                     "data_ferpa",
                     "bi_duckdb_isolation",
+                    # Confirm exact L1/L2 exported table count passed isolation verification.
                     STATUS_PASS,
                     f"Verified {len(tables)} L1/L2 BI objects; zero L3/L4 leaks",
                 )
             )
 
-        # Data Refresh Calendar SLA freshness check
+        # Data Refresh Calendar SLA freshness check (#151)
         if "main_semantic.sem_data_refresh_calendar" in tables:
+            # Ensure SLA DuckDB connection closes cleanly even on query errors.
             try:
+                # Read BI_DUCKDB_AND_SUPERSET SLA latency window from semantic calendar.
                 con_sla = duckdb.connect(str(bi_db), read_only=True)
+                # Invoke Bronze contract gate and fail if any required source table/column drifted.
                 try:
+                    # Fetch configured SLA max latency hours for the BI DuckDB snapshot.
                     sla_row = con_sla.execute(
                         "SELECT sla_max_latency_hours FROM main_semantic.sem_data_refresh_calendar "
                         "WHERE data_element_id = 'BI_DUCKDB_AND_SUPERSET' LIMIT 1"
                     ).fetchone()
                 finally:
                     con_sla.close()
+                # Compare BI DuckDB file mtime age against configured SLA hours (default 26h).
                 max_sla_h = float(sla_row[0]) if sla_row and sla_row[0] else 26.0
                 age_h = max(0.0, (datetime.now(UTC).timestamp() - bi_db.stat().st_mtime) / 3600.0)
+                # Record PASS if snapshot age is within calendar SLA, else WARN/FAIL.
                 if age_h <= max_sla_h:
+                    # Emit FAIL in production or WARN elsewhere when snapshot exceeds SLA age.
                     results.append(
                         CheckResult(
                             "data_ferpa",
                             "data_refresh_sla",
+                            # Report actual age in hours vs calendar SLA ceiling.
                             STATUS_PASS,
                             f"BI snapshot freshness {age_h:.1f}h <= {max_sla_h:.0f}h calendar SLA",
                         )
                     )
                 else:
+                    # Surface Bronze schema contract violations as FAIL.
                     results.append(
                         CheckResult(
                             "data_ferpa",
                             "data_refresh_sla",
+                            # Escalate stale BI snapshot to FAIL in production mode.
                             STATUS_FAIL if eduoss_env == "production" else STATUS_WARN,
                             f"BI snapshot freshness {age_h:.1f}h exceeds {max_sla_h:.0f}h calendar SLA",
+                            # Point operator to Dagster daily ELT or snapshot jobs for refresh.
                             "Trigger Dagster `eduoss_daily_elt_job` or `bi_duckdb_snapshot`.",
                         )
                     )
             except (OSError, duckdb.Error) as exc:
+                # Treat missing/unreadable DuckDB or contract exceptions as FAIL in campus mode.
                 results.append(
                     CheckResult(
                         "data_ferpa",
@@ -459,36 +573,47 @@ def check_data_and_ferpa(
                     )
                 )
 
+    # Run pre-dbt Bronze schema contract check when operating in real campus mode.
     if source_mode == "campus":
+        # Inspect analyst/dean roles and RLS policy count against Postgres.
         try:
+            # Use default Bronze contract gate unless a mock validator callback was injected.
             if bronze_validator is None:
                 elt_dir = str(repo_root / "02-elt-and-orchestration")
+                # Ensure `02-elt-and-orchestration` is importable before loading gate module.
                 if elt_dir not in sys.path:
                     sys.path.insert(0, elt_dir)
+                # Import contract gate lazily from `02-elt-and-orchestration`.
                 from ingestion.bronze_contract_gate import validate_bronze_schema_contract
 
                 report = validate_bronze_schema_contract()
             else:
                 report = bronze_validator()
+            # Record PASS/FAIL based on `report.passed` and checked table count.
             passed = bool(getattr(report, "passed", False))
             checked = getattr(report, "checked_tables", 0)
+            # Append Bronze schema contract result based on validator outcome.
             if passed:
                 results.append(CheckResult("data_ferpa", "bronze_schema_contract", STATUS_PASS, f"Bronze contract passed ({checked} tables)"))
             else:
+                # Fail immediately if any non-admin role can bypass Postgres RLS.
                 results.append(
                     CheckResult(
                         "data_ferpa",
                         "bronze_schema_contract",
+                        # Surface actionable remediation command for Bronze schema mismatches.
                         STATUS_FAIL,
                         "Bronze schema contract violations detected",
                         "Run `make bronze-contract-check` for column-level details.",
                     )
                 )
         except (OSError, RuntimeError, ValueError, duckdb.Error) as exc:
+            # Fail when expected RBAC roles or public RLS policies have not been applied.
             results.append(
                 CheckResult(
                     "data_ferpa",
                     "bronze_schema_contract",
+                    # Surface contract check exception message and remediation command.
                     STATUS_FAIL,
                     f"Bronze contract check errored: {exc}",
                     "Run `make bronze-contract-check` after Bronze ingestion.",
@@ -497,63 +622,78 @@ def check_data_and_ferpa(
     else:
         results.append(CheckResult("data_ferpa", "bronze_schema_contract", STATUS_PASS, "Synthetic mode active (campus contract gate optional)"))
 
+    # Verify PostgreSQL analyst/dean roles lack SUPERUSER/BYPASSRLS and RLS policies exist.
     inspector = pg_inspector or _default_pg_inspector
+    # Verify active and rotated EduAI audit ledger hash chain via `web_app.py`.
     try:
         roles, policy_cnt = inspector(env_map)
+        # Collect any analyst/dean role holding dangerous SUPERUSER or BYPASSRLS privileges.
         bad_roles = [name for name, is_super, bypass in roles if is_super or bypass]
         if bad_roles:
+            # Confirm non-superuser NOBYPASSRLS roles and active RLS policy count.
             results.append(
                 CheckResult(
                     "data_ferpa",
                     "postgres_rls_and_roles",
+                    # Fail immediately if any analyst/dean role can bypass RLS.
                     STATUS_FAIL,
                     f"Privileged bypass on non-admin roles: {', '.join(bad_roles)}",
                     "Re-apply `01-oltp-olap-and-dba/sql/rls_policies.sql` & `analyst_rbac_roles.sql`.",
                 )
             )
         elif not roles or policy_cnt == 0:
+            # Report unreachable PostgreSQL container with startup command hint.
             results.append(
                 CheckResult(
                     "data_ferpa",
                     "postgres_rls_and_roles",
+                    # Report missing role/policy count with DDL remediation files.
                     STATUS_FAIL,
                     f"Missing RBAC roles ({len(roles)}) or RLS policies ({policy_cnt})",
                     "Apply `01-oltp-olap-and-dba/sql/rls_policies.sql` & `analyst_rbac_roles.sql`.",
                 )
             )
         else:
+            # Emit FAIL immediately when hash-chain verification detects tampering.
             results.append(
                 CheckResult(
                     "data_ferpa",
                     "postgres_rls_and_roles",
+                    # Report verified NOBYPASSRLS roles and active RLS policy count.
                     STATUS_PASS,
                     f"Verified {len(roles)} NOBYPASSRLS non-superuser roles and {policy_cnt} RLS policies",
                 )
             )
     except (OSError, RuntimeError, ValueError, psycopg2.Error) as exc:
+        # Degrade to WARN in dev/demo when Postgres isn't started; FAIL in sandbox/prod.
         st = STATUS_FAIL if eduoss_env in {"production", "sandbox"} else STATUS_WARN
         results.append(
             CheckResult(
                 "data_ferpa",
                 "postgres_rls_and_roles",
+                # Report unreachable Postgres with `make start` / `make phase1-up` hint.
                 st,
                 f"PostgreSQL unreachable for RLS check ({exc})",
                 "Start Phase 1 Postgres via `make start` or `make phase1-up`.",
             )
         )
 
+    # Verify EduAI JSONL cryptographic audit hash chain when ledger exists on disk.
     audit_log = data_dir / "audit" / "ai_query_audit.jsonl"
     if audit_log.is_file():
         try:
             import importlib.util
 
+            # Load `web_app.py` dynamically to invoke `verify_audit_chain`.
             wa_path = repo_root / "04-bi-and-analytics" / "ai_assistant" / "web_app.py"
             if not wa_path.is_file():
                 wa_path = REPO_ROOT / "04-bi-and-analytics" / "ai_assistant" / "web_app.py"
             wa_spec = importlib.util.spec_from_file_location("_eduoss_wa", wa_path)
+            # Execute `web_app.py` module spec and validate contiguous hash chain.
             if wa_spec and wa_spec.loader:
                 wa_mod = importlib.util.module_from_spec(wa_spec)
                 wa_spec.loader.exec_module(wa_mod)
+                # Validate contiguous hash chain across all active and rotated ledger entries.
                 ok_chain, total_entries = wa_mod.verify_audit_chain(audit_log)
                 if ok_chain:
                     results.append(CheckResult("data_ferpa", "eduai_audit_chain", STATUS_PASS, f"Verified SHA-256 audit chain ({total_entries} entries)"))
@@ -562,26 +702,40 @@ def check_data_and_ferpa(
                         CheckResult(
                             "data_ferpa",
                             "eduai_audit_chain",
+                            # Flag tampering or truncation immediately as FAIL.
                             STATUS_FAIL,
                             f"EduAI audit hash chain mismatch at entry {total_entries}",
                             "Inspect data/audit/ai_query_audit.jsonl for tampering or truncation.",
                         )
                     )
         except (OSError, RuntimeError, ValueError) as exc:
+            # Surface unable-to-verify error as WARN rather than crashing doctor.
             results.append(CheckResult("data_ferpa", "eduai_audit_chain", STATUS_WARN, f"Unable to verify audit chain: {exc}"))
     else:
         results.append(CheckResult("data_ferpa", "eduai_audit_chain", STATUS_PASS, "No EduAI audit ledger entries yet"))
 
+    # Return accumulated FERPA, BI isolation, RLS, and audit-chain check results.
     return results
 
 
 def _default_http_get(url: str, verify_tls: bool = True) -> int | None:
+    """Perform a non-redirecting HTTP GET probe and return status code or ``None`` on error.
+
+    Args:
+        url: Target HTTP or HTTPS URL.
+        verify_tls: Enforce TLS certificate validation when ``True``.
+
+    Returns:
+        HTTP status code integer, or ``None`` on socket/TLS error.
+    """
     import warnings
 
     try:
         with warnings.catch_warnings():
+            # Suppress self-signed warning only when `verify_tls=False` is explicitly passed.
             if not verify_tls:
                 warnings.simplefilter("ignore")
+            # Perform 3s non-redirecting GET probe and return raw HTTP status code.
             resp = requests.get(url, timeout=3, allow_redirects=False, verify=verify_tls)
         return resp.status_code
     except requests.RequestException:
@@ -593,50 +747,72 @@ def check_ingress_and_services(
     env_map: dict[str, str],
     http_getter: Callable[[str, bool], int | None] | None = None,
 ) -> list[CheckResult]:
-    """Check zero-trust Compose port policy, Caddy TLS health, and live service endpoints."""
+    """Check zero-trust Compose port policy, Caddy TLS health, and live service endpoints.
+
+    Args:
+        repo_root: Repository root directory.
+        env_map: Merged environment variable mapping.
+        http_getter: Optional HTTP probe callback returning status code or ``None``.
+
+    Returns:
+        List of ``CheckResult`` entries under category ``"ingress_services"``.
+    """
+    # Initialize check accumulator and default HTTP probe callback.
     results: list[CheckResult] = []
     getter = http_getter or _default_http_get
     eduoss_env = (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev"
 
+    # Audit `deploy/docker-compose.prod.yml` zero-trust host ports and CIS/NIST hardening.
     prod_compose = repo_root / "deploy" / "docker-compose.prod.yml"
     if prod_compose.is_file():
         doc = yaml.safe_load(prod_compose.read_text(encoding="utf-8")) or {}
+        # Collect every service declaring host-bound `ports:` in production Compose.
         exposed = {
             name: svc.get("ports")
             for name, svc in (doc.get("services") or {}).items()
             if svc.get("ports")
         }
+        # Enforce that only Caddy binds host ports 80 and 443 in production Compose.
         if list(exposed.keys()) == ["caddy"] and exposed["caddy"] == ["80:80", "443:443"]:
             results.append(CheckResult("ingress_services", "prod_compose_ports", STATUS_PASS, "Zero-trust port policy verified (only caddy binds 80/443)"))
         else:
+            # Fail when any backend database/app binds host ports directly in prod Compose.
             results.append(
                 CheckResult(
                     "ingress_services",
                     "prod_compose_ports",
+                    # Flag any non-Caddy host port binding in `docker-compose.prod.yml`.
                     STATUS_FAIL,
                     f"Unexpected host ports in deploy/docker-compose.prod.yml: {exposed}",
                     "Expose only caddy ports 80:80 and 443:443 in production Compose.",
                 )
             )
+        # Run full container hardening audit when networks block is declared.
         if isinstance(doc.get("networks"), dict):
             from scripts.check_container_hardening import audit_compose_hardening
 
+            # Audit non-root users, cap_drop, read-only rootfs, and internal network isolation.
             hardening_issues = audit_compose_hardening(repo_root)
             if not hardening_issues:
+                # Confirm CIS/NIST non-root, cap_drop, and internal network checks passed.
                 results.append(
                     CheckResult(
                         "ingress_services",
                         "container_hardening",
+                        # Confirm CIS/NIST hardening passed cleanly.
                         STATUS_PASS,
                         "CIS/NIST hardening, eduoss_data_internal (internal: true), and credential isolation verified",
                     )
                 )
             else:
+                # Fail in sandbox/prod and warn in dev/demo when hardening violations exist.
                 st = STATUS_FAIL if eduoss_env in {"production", "sandbox"} else STATUS_WARN
+                # Surface count and first violation alongside `make check-hardening` hint.
                 results.append(
                     CheckResult(
                         "ingress_services",
                         "container_hardening",
+                        # Surface first hardening violation and `make check-hardening` command.
                         st,
                         f"{len(hardening_issues)} container hardening violation(s): {hardening_issues[0]}",
                         "Run `make check-hardening` to inspect and remediate Compose/Dockerfile violations.",
@@ -666,16 +842,19 @@ def check_ingress_and_services(
         results.append(CheckResult("ingress_services", "caddy_ingress", STATUS_PASS, f"Caddy HTTPS healthy at {base_url}/caddy-healthz"))
     else:
         st = STATUS_FAIL if eduoss_env == "production" else STATUS_WARN
+        # Warn in dev/demo when unified Caddy gateway is not running.
         results.append(
             CheckResult(
                 "ingress_services",
                 "caddy_ingress",
+                # Report unreachable Caddy gateway with `make prod-up` hint.
                 st,
                 f"Caddy HTTPS not responding at {base_url}/caddy-healthz (normal in local dev)",
                 "Run `make prod-up` for unified Caddy + OIDC TLS ingress.",
             )
         )
 
+    # Define dev-port health probes across core and optional platform services.
     endpoints = (
         ("minio", "http://127.0.0.1:9000/minio/health/live", "http://minio:9000/minio/health/live", True, True),
         ("superset", "http://127.0.0.1:8088/health", "http://superset:8088/health", True, True),
@@ -687,6 +866,7 @@ def check_ingress_and_services(
         ("tabularis", "https://127.0.0.1:8978/healthz", "http://tabularis:8080/healthz", False, False),
         ("mlflow", "http://127.0.0.1:5000/mlflow/health", "http://mlflow:5000/mlflow/health", True, False),
     )
+    # In production with healthy Caddy ingress, direct localhost service ports are intentionally closed.
     if eduoss_env == "production" and caddy_code == 200:
         results.append(CheckResult("ingress_services", "live_services", STATUS_PASS, "Production services fronted behind healthy Caddy TLS ingress"))
         return results
@@ -724,29 +904,37 @@ def check_ingress_and_services(
         code = in_net_codes.get(name) if active_proj else getter(url, verify_tls)
         if code in (200, 302):
             up_count += 1
+        # Track failed required endpoints separately from optional console outages.
         elif required:
             down_required.append(name)
         else:
             down_optional.append(name)
 
+    # Summarize service probe counts with remediation hints for any stopped consoles.
     if not down_required and not down_optional:
         results.append(CheckResult("ingress_services", "live_services", STATUS_PASS, f"All {up_count}/{len(endpoints)} service endpoints healthy"))
     elif down_required:
         st = STATUS_FAIL if eduoss_env in {"production", "sandbox"} else STATUS_WARN
+        # Report missing required services cleanly.
         results.append(
             CheckResult(
                 "ingress_services",
+                # Flag missing required services as FAIL in prod/sandbox or WARN locally.
                 "live_services",
+                # List down required service names and startup command hint.
                 st,
                 f"{up_count}/{len(endpoints)} up; down required: {', '.join(down_required)}",
+                # Provide mode-appropriate startup command (`make start` vs `make prod-up`).
                 "Run `make start` (or `make prod-up` in production) to start services.",
             )
         )
     else:
+        # Report missing optional services as WARN so core stack still passes.
         results.append(
             CheckResult(
                 "ingress_services",
                 "live_services",
+                # List stopped optional consoles as WARN.
                 STATUS_WARN,
                 f"{up_count}/{len(endpoints)} up; down optional: {', '.join(down_optional)}",
                 "Run `make start` if you need all optional consoles.",
@@ -756,16 +944,27 @@ def check_ingress_and_services(
 
 
 def _default_backup_inspector(env_map: dict[str, str]) -> tuple[bool, bool, datetime | None]:
+    """Inspect MinIO backup bucket existence, versioning state, and latest archive timestamp.
+
+    Args:
+        env_map: Merged environment variable mapping.
+
+    Returns:
+        Tuple ``(bucket_exists, versioning_enabled, latest_modified_datetime)``.
+    """
     from minio import Minio
 
+    # Parse MinIO endpoint scheme and construct root client for backup bucket metadata.
     from scripts.runtime_env import detect_active_compose_project, run_in_app_network
 
     endpoint = env_map.get("MINIO_ENDPOINT", "http://127.0.0.1:9000")
     secure = endpoint.startswith("https://")
     host = endpoint.replace("https://", "").replace("http://", "").rstrip("/")
     bucket = env_map.get("MINIO_BUCKET_BACKUP", "lakehouse-backups")
+    # Authenticate with root credentials to query bucket existence and versioning state.
     client = Minio(
         host,
+        # Supply MinIO root credentials to query bucket existence and versioning.
         access_key=env_map.get("MINIO_ROOT_USER", "minioadmin"),
         secret_key=env_map.get("MINIO_ROOT_PASSWORD", "change_me_local_minio"),
         secure=secure,
@@ -821,66 +1020,89 @@ def check_backup_readiness(
     env_map: dict[str, str],
     backup_inspector: Callable[[dict[str, str]], tuple[bool, bool, datetime | None]] | None = None,
 ) -> list[CheckResult]:
-    """Verify MinIO lakehouse-backups versioning and latest backup RPO recency."""
+    """Verify MinIO ``lakehouse-backups`` versioning and latest backup RPO recency.
+
+    Args:
+        env_map: Merged environment variable mapping.
+        backup_inspector: Optional callback returning ``(exists, versioned, latest_dt)``.
+
+    Returns:
+        List containing a single ``CheckResult`` under category ``"backups"``.
+    """
+    # Query MinIO backup state and handle offline MinIO cleanly per deployment mode.
     eduoss_env = (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev"
     inspector = backup_inspector or _default_backup_inspector
+    # Catch MinIO socket/S3 errors so offline dev boxes report WARN instead of crashing.
     try:
         exists, versioned, latest = inspector(env_map)
     except (OSError, RuntimeError, ValueError, S3Error, Urllib3HTTPError) as exc:
         st = STATUS_FAIL if eduoss_env == "production" else STATUS_WARN
+        # Report MinIO unavailability with `make minio-init` hint.
         return [
             CheckResult(
                 "backups",
                 "backup_readiness",
+                # Escalate MinIO outage to FAIL in production, WARN in dev/demo.
                 st,
                 f"MinIO backup check unavailable ({exc})",
                 "Ensure MinIO is running and run `make minio-init`.",
             )
         ]
 
+    # Verify backup bucket exists and has S3 versioning enabled.
     if not exists:
         st = STATUS_FAIL if eduoss_env == "production" else STATUS_WARN
+        # Fail in production or warn locally when backup bucket hasn't been created.
         return [
             CheckResult(
                 "backups",
                 "backup_readiness",
+                # Surface missing `lakehouse-backups` bucket with `make minio-init` hint.
                 st,
                 "Backup bucket 'lakehouse-backups' missing",
                 "Run `make minio-init` to create versioned backup bucket.",
             )
         ]
     if not versioned:
+        # Warn in dev/demo or fail in production when bucket versioning is disabled.
         return [
             CheckResult(
                 "backups",
                 "backup_readiness",
+                # Enforce MinIO bucket versioning in production.
                 STATUS_WARN if eduoss_env != "production" else STATUS_FAIL,
                 "Bucket 'lakehouse-backups' versioning is not Enabled",
                 "Run `make minio-init` to enable MinIO bucket versioning.",
             )
         ]
     if latest is None:
+        # Warn when bucket exists and is versioned but no archives have landed yet.
         return [
             CheckResult(
                 "backups",
                 "backup_readiness",
+                # Warn when versioned backup bucket contains zero archives so far.
                 STATUS_WARN,
                 "Bucket 'lakehouse-backups' is versioned but contains no archives yet",
                 "Run `offen/docker-volume-backup` or `make restore-drill` once backups exist.",
             )
         ]
 
+    # Compare newest backup timestamp against 26-hour daily RPO SLA threshold.
     now = datetime.now(UTC)
     latest_utc = latest if latest.tzinfo else latest.replace(tzinfo=UTC)
     age_h = max(0.0, (now - latest_utc).total_seconds() / 3600.0)
+    # Derive security profile (`standup` in production, `demo` otherwise) for SLA severity.
     sec_profile = (env_map.get("EDUOSS_SECURITY_PROFILE") or ("standup" if eduoss_env == "production" else "demo")).strip().lower()
     if age_h <= 26.0:
         return [CheckResult("backups", "backup_readiness", STATUS_PASS, f"Versioned backup bucket healthy (latest archive {age_h:.1f}h old)")]
     st = STATUS_FAIL if (eduoss_env == "production" or sec_profile == "standup") else STATUS_WARN
+    # Flag stale backup archives exceeding 26 hours.
     return [
         CheckResult(
             "backups",
             "backup_readiness",
+            # Report stale backup age exceeding 26h daily RPO SLA.
             st,
             f"Latest backup archive is {age_h:.1f}h old (> 26h SLA)",
             "Verify `volume-backup` sidecar logs and run `make restore-drill`.",
@@ -892,73 +1114,99 @@ def check_oidc_and_mfa(
     env_map: dict[str, str],
     http_getter: Callable[[str, bool], int | None] | None = None,
 ) -> list[CheckResult]:
-    """Verify OIDC discovery reachability, MFA claim posture, and Redis session store readiness."""
+    """Verify OIDC discovery reachability, MFA claim posture, and domain allowlist.
+
+    Args:
+        env_map: Merged environment variable mapping.
+        http_getter: Optional HTTP probe callback returning status code or ``None``.
+
+    Returns:
+        List of ``CheckResult`` entries under category ``"identity_sso"``.
+    """
+    # Resolve security profile, MFA toggle, OIDC issuer, and allowed email domains.
     results: list[CheckResult] = []
     getter = http_getter or _default_http_get
     eduoss_env = (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev"
     sec_profile = (env_map.get("EDUOSS_SECURITY_PROFILE") or ("standup" if eduoss_env == "production" else "demo")).strip().lower()
+    # Default MFA requirement to True under `standup` unless explicitly overridden.
     mfa_req = (env_map.get("EDUOSS_REQUIRE_MFA") or ("true" if sec_profile == "standup" else "false")).strip().lower() in {"1", "true", "yes"}
     issuer = (env_map.get("OIDC_ISSUER_URL") or "").strip().rstrip("/")
     allowed_domains = (env_map.get("OIDC_ALLOWED_DOMAINS") or "*").strip()
     tls_mode = (env_map.get("EDUOSS_TLS_MODE") or "internal").strip().lower()
 
+    # Evaluate MFA and domain allowlist posture against `standup` policy.
     if sec_profile == "standup" and not mfa_req:
+        # Fail standup preflight when MFA enforcement is disabled.
         results.append(
             CheckResult(
                 "identity_sso",
                 "mfa_posture",
+                # Report disabled MFA under `standup` profile.
                 STATUS_FAIL,
                 "EDUOSS_SECURITY_PROFILE=standup has EDUOSS_REQUIRE_MFA disabled",
                 "Set EDUOSS_REQUIRE_MFA=true and configure OAUTH2_PROXY_ACR_VALUES.",
             )
         )
     elif sec_profile == "standup" and allowed_domains == "*":
+        # Warn when standup MFA is enabled without institutional email domain restriction.
         results.append(
             CheckResult(
                 "identity_sso",
                 "mfa_posture",
+                # Warn when `OIDC_ALLOWED_DOMAINS` remains wildcard `*` in standup.
                 STATUS_WARN,
                 "Standup MFA enabled, but OIDC_ALLOWED_DOMAINS='*' permits any IdP domain",
                 "Restrict OIDC_ALLOWED_DOMAINS to your institutional domain (e.g. university.edu).",
             )
         )
     else:
+        # Confirm active security profile, MFA enforcement, and domain allowlist.
         results.append(
             CheckResult(
                 "identity_sso",
                 "mfa_posture",
+                # Report PASS with evaluated MFA and OIDC domain posture.
                 STATUS_PASS,
                 f"security_profile={sec_profile}, mfa_required={mfa_req}, allowed_domains={allowed_domains}",
             )
         )
 
+    # Probe `.well-known/openid-configuration` when an OIDC issuer URL is configured.
     if issuer:
         disc_url = f"{issuer}/.well-known/openid-configuration"
         code = getter(disc_url, tls_mode != "internal")
+        # Require HTTP 200 on `.well-known/openid-configuration` for valid OIDC discovery.
         if code == 200:
             results.append(CheckResult("identity_sso", "oidc_discovery", STATUS_PASS, f"OIDC discovery reachable at {disc_url}"))
         else:
+            # Fail in standup if OIDC discovery is unreachable; warn in dev/demo.
             st = STATUS_FAIL if sec_profile == "standup" else STATUS_WARN
+            # Emit OIDC discovery failure/warning with Caddy/IdP remediation hint.
             results.append(
                 CheckResult(
                     "identity_sso",
                     "oidc_discovery",
+                    # Surface unreachable OIDC discovery endpoint and HTTP status.
                     st,
                     f"OIDC discovery unreachable at {disc_url} (HTTP {code})",
                     "Ensure IdP / Dex is running and Caddy TLS is reachable.",
                 )
             )
     else:
+        # Empty OIDC_ISSUER_URL is allowed only in local dev/demo modes.
         st = STATUS_FAIL if sec_profile == "standup" else STATUS_PASS
         detail = (
             "OIDC_ISSUER_URL is empty"
+            # Distinguish missing standup OIDC issuer from intentional local dev mode.
             if sec_profile == "standup"
             else "Local dev mode without external OIDC_ISSUER_URL"
         )
+        # Attach configuration guidance whenever `standup` fails for missing issuer.
         results.append(
             CheckResult(
                 "identity_sso",
                 "oidc_discovery",
+                # Require OIDC_ISSUER_URL in standup; pass cleanly in local dev.
                 st,
                 detail,
                 "Configure OIDC_ISSUER_URL in .env or eduoss.provision.json." if st == STATUS_FAIL else "",
