@@ -313,6 +313,21 @@ def _verify_vscodium_notebook(page: Page, base_url: str) -> dict[str, object]:
     return {"cells": cell_count, "outputs": outputs, "kernel_ok": kernel_ok}
 
 
+def _verify_superset_chart_builder(page: Page, base_url: str) -> int:
+    """Open Superset's chart builder through the ingress and return the number of datasets it can list."""
+    page.goto(f"{base_url}/chart/add", wait_until="networkidle")
+    with page.expect_response(lambda r: "/api/v1/dataset/" in r.url) as resp_info:
+        page.locator(".ant-select-selector").first.click()
+    resp = resp_info.value
+    dataset_count = int(resp.json().get("count") or 0) if resp.ok else 0
+    if dataset_count <= 0:
+        raise AssertionError(f"Superset chart builder lists no datasets (HTTP {resp.status} from {resp.url})")
+    page.goto(f"{base_url}/explore/?viz_type=table&datasource=1__table", wait_until="domcontentloaded")
+    if page.locator("[data-bootstrap]").count() == 0:
+        raise AssertionError("Superset /explore chart builder URL was not routed to Superset")
+    return dataset_count
+
+
 def _is_ignored_e2e_response(status: int, url: str, blocked_prefixes: list[str]) -> bool:
     """Ignore expected RBAC blocks and harmless upstream optional probes during E2E asset checks.
 
@@ -480,6 +495,9 @@ def verify_portal_playwright(
                             page.wait_for_load_state("networkidle")
                     allowed_checks.append({"url": url, "status": status})
 
+                # Confirm Superset chart builder lists role-scoped datasets through the ingress.
+                superset_dataset_count = _verify_superset_chart_builder(page, str(plan["base_url"]))
+
                 # Visit every role-blocked URL and assert strict HTTP 401/403 enforcement.
                 blocked_checks: list[dict[str, object]] = []
                 for url in item["blocked_urls"]:
@@ -578,6 +596,7 @@ def verify_portal_playwright(
                         "allowed_count": len(allowed_checks),
                         # Record blocked route count, JS page errors, and unexpected 4xx/5xx assets.
                         "blocked_count": len(blocked_checks),
+                        "superset_dataset_count": superset_dataset_count,
                         "page_errors": page_errors,
                         "failed_assets": failed_assets,
                         # Record EduAI PII block status, Decider checks, and notebook execution output.

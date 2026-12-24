@@ -74,14 +74,15 @@ def _load_role_mapping() -> dict[str, list[str]]:
         Dictionary mapping IdP group names (e.g., ``"eduoss-provost"``) to
         Superset role lists.
     """
-    # Default group-to-role map matching EduOSS Keycloak/OIDC personas.
+    # Keep built-in Gamma out of eduoss-dean-eng so `superset init` cannot re-grant `can_csv`;
+    # EduOSS_Provost / EduOSS_IR_Analyst can similarly drop Alpha when centralized role toggles land.
     default_map = {
         # Map Keycloak/Okta group slugs to Superset Built-in + EduOSS RLS roles.
         "eduoss-admin": ["Admin"],
         "eduoss-provost": ["Alpha", "EduOSS_Provost"],
         # Map IR analysts to Alpha and Engineering Dean to Gamma + college RLS.
         "eduoss-ir-analyst": ["Alpha", "EduOSS_IR_Analyst"],
-        "eduoss-dean-eng": ["Gamma", "EduOSS_Dean_ENG"],
+        "eduoss-dean-eng": ["EduOSS_Dean_ENG"],
     }
     raw_json = os.getenv("OIDC_ROLE_MAPPING_JSON", "").strip()
     # Skip JSON parsing when no campus-specific OIDC role override is configured.
@@ -109,7 +110,7 @@ def _load_role_mapping() -> dict[str, list[str]]:
             "admin": ["Admin"],
             "provost": ["Alpha", "EduOSS_Provost"],
             "ir_analyst": ["Alpha", "EduOSS_IR_Analyst"],
-            "dean_eng": ["Gamma", "EduOSS_Dean_ENG"],
+            "dean_eng": ["EduOSS_Dean_ENG"],
         # Lookup normalized `role_key` in the canonical role map.
         }.get(str(role_key).strip().lower())
         # Bind each non-empty IdP group string to its resolved Superset role list.

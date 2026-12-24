@@ -444,7 +444,7 @@ def test_superset_config_gates_oidc_on_production(monkeypatch: pytest.MonkeyPatc
     prod_cfg = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/superset_config.py"))
     assert prod_cfg["AUTH_TYPE"] == 4
     assert prod_cfg["OAUTH_PROVIDERS"][0]["remote_app"]["client_id"] == "eduoss-superset"
-    assert prod_cfg["AUTH_ROLES_MAPPING"]["eduoss-dean-eng"] == ["Gamma", "EduOSS_Dean_ENG"]
+    assert prod_cfg["AUTH_ROLES_MAPPING"]["eduoss-dean-eng"] == ["EduOSS_Dean_ENG"]
     assert prod_cfg["AUTH_ROLES_MAPPING"]["eduoss-provost"] == ["Alpha", "EduOSS_Provost"]
     assert prod_cfg["AUTH_ROLES_MAPPING"]["eduoss-ir-analyst"] == ["Alpha", "EduOSS_IR_Analyst"]
     assert "_build_oidc_security_manager" in prod_cfg
@@ -1136,6 +1136,7 @@ def test_bootstrap_scripts_skip_demo_data_in_production(tmp_path: Path, monkeypa
     assert summary["rls_rules"] == 2
     assert summary["users"] == 0
     assert not any("security/users" in u for u in sup_posts)
+    assert not any("roles/2/permissions" in u for u in sup_posts)
 
     # 2. OpenMetadata load_persona_users skips demo users in production
     om_mod = runpy.run_path(str(REPO_ROOT / "03-data-governance/scripts/load_openmetadata_governance.py"))
@@ -2094,6 +2095,7 @@ def test_zensical_cookbook_editable_api_rbac_and_typography(
     js_txt = (docs_dir / "javascripts/cookbook-editor.js").read_text(encoding="utf-8")
 
     assert '"content.action.edit"' in toml_txt and '"content.action.view"' in toml_txt
+    assert "repo_url" not in toml_txt and "repo_name" not in toml_txt and "edit_uri" not in toml_txt
     assert "[project.theme.font]" not in toml_txt
     assert "html {\n  font-size: 16px !important;" in css_txt
     assert "font-weight: 650" not in css_txt
@@ -3200,6 +3202,25 @@ def test_cross_platform_windows_support_and_vscodium_mlflow_hardening(
     assert "%-d" not in portal_src
     site_src = (REPO_ROOT / "05-service-delivery-and-pm/ticketing/cookbook_builder/site.py").read_text(encoding="utf-8")
     assert "zensical.exe" in site_src
+
+
+def test_caddy_routes_superset_and_openmetadata_apis_by_path_not_referer() -> None:
+    """Superset and OpenMetadata share /api/v1, so routing must not depend on which page issued the request."""
+    import re
+
+    caddy = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
+    assert "header Referer" not in caddy and "header_regexp Referer" not in caddy
+    match = re.search(r"@superset_api \{\s+path_regexp (\S+)\s+not path (\S+)", caddy)
+    assert match is not None
+    api_re, om_exception = re.compile(match.group(1)), match.group(2).rstrip("*")
+
+    def _is_superset(path: str) -> bool:
+        return bool(api_re.search(path)) and not path.startswith(om_exception)
+
+    for path in ("/api/v1/dataset/", "/api/v1/database/1/schemas/", "/api/v1/chart/data", "/api/v1/dashboard/1", "/api/v1/tag/"):
+        assert _is_superset(path), path
+    for path in ("/api/v1/databases", "/api/v1/charts/name/x", "/api/v1/dashboards", "/api/v1/dashboard/datamodels", "/api/v1/tags", "/api/v1/users"):
+        assert not _is_superset(path), path
 
 
 def test_eduai_ollama_generate_disables_thinking_with_400_fallback(monkeypatch: pytest.MonkeyPatch) -> None:

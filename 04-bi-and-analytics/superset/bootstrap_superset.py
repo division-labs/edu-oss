@@ -2761,27 +2761,9 @@ def ensure_rls_personas(
     if "mart_student_risk_holds" in datasets:
         dean_allowed_ids.add(str(datasets["mart_student_risk_holds"]))
 
-    # Resolve built-in Alpha & Gamma permission sets and strip CSV export from Gamma.
+    # Clone upstream Alpha/Gamma templates into EduOSS_* roles rather than mutating built-ins (superset init resets them).
     alpha_perms = _role_perm_ids(roles_by_name["Alpha"]) if "Alpha" in roles_by_name else []
     gamma_perms = _role_perm_ids(roles_by_name["Gamma"]) if "Gamma" in roles_by_name else []
-    # Identify FAB `can_csv` / `can_export_csv` permission IDs for removal.
-    csv_perm_ids = {
-        int(p["id"])
-        # Match FAB `can_csv` and `can_export_csv` permission names across view menus.
-        for p in all_perms
-        if (p.get("permission") or {}).get("name") in {"can_csv", "can_export_csv"}
-    }
-    if "Gamma" in roles_by_name and csv_perm_ids and any(pid in csv_perm_ids for pid in gamma_perms):
-        # Strip CSV export rights from Gamma so lower-privilege users cannot bulk export.
-        gamma_no_csv = [pid for pid in gamma_perms if pid not in csv_perm_ids]
-        client.session.post(
-            # Persist updated Gamma permissions excluding CSV download rights.
-            f"{client.base_url}/api/v1/security/roles/{roles_by_name['Gamma']}/permissions",
-            # Submit filtered Gamma permission IDs excluding CSV download rights.
-            json={"permission_view_menu_ids": gamma_no_csv},
-            # Use 15s HTTP timeout on dashboard role binding update.
-            timeout=15,
-        ).raise_for_status()
 
     # Upsert the three EduOSS persona roles and attach computed permission IDs.
     role_specs = {

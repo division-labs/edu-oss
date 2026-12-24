@@ -8,6 +8,21 @@
 	import /etc/caddy/demo-ca/*.caddy
 }
 
+(eduoss_superset_proxy) {
+	forward_auth oauth2-proxy:4180 {
+		uri /oauth2/auth
+		copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
+		@error status 401
+		handle_response @error {
+			redir * /oauth2/start?rd={http.request.uri}
+		}
+	}
+	reverse_proxy superset:8088 {
+		header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+		header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
+	}
+}
+
 (eduoss_om_proxy) {
 	route {
 		forward_auth oauth2-proxy:4180 {
@@ -179,201 +194,28 @@
 	handle /superset/ {
 		redir * /superset/welcome/ 302
 	}
-	@superset_explore_slice {
-		path /explore /explore/
-		query slice_id=*
-	}
-	@superset_explore_fd {
-		path /explore /explore/
-		query form_data_key=*
-	}
-	@superset_explore_dash {
-		path /explore /explore/
-		query dashboard_page_id=*
-	}
-	@superset_api_explore {
-		path /api/v1/explore*
-	}
+	# Superset and OpenMetadata share this origin, so route by path only (never by Referer): their /api/v1 resource
+	# names are disjoint except /api/v1/dashboard/datamodels, which belongs to OpenMetadata.
 	@superset_routes {
-		path /superset/* /dashboard/list* /dashboard/new* /chart/list* /chart/add* /tablemodelview/* /savedqueryview/* /sqllab* /static/* /databaseconnectorview/* /csstemplatemodelview/* /annotationlayermodelview/* /rowlevelsecurityfiltersmodelview/* /users/* /roles/* /superset_api/*
+		path /superset/* /dashboard/list* /dashboard/new* /dashboard/export_dashboards_form* /chart/list* /chart/add* /dataset/* /datasource/* /databaseview/* /tablemodelview/* /savedqueryview/* /sqllab* /alert/* /report/* /annotationlayer/* /csstemplatemodelview/* /rowlevelsecurity/* /tagview/* /logmodelview/* /userinfoeditview/* /resetmypassword/* /resetpassword/* /dynamic-plugins/* /embedded/* /lang/* /kv/* /static/* /users/list* /users/add* /users/show/* /users/edit/* /users/delete/* /users/action/* /users/api/* /users/userinfo* /roles/*
 	}
-	handle @superset_explore_slice {
-		forward_auth oauth2-proxy:4180 {
-			uri /oauth2/auth
-			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
-			@error status 401
-			handle_response @error {
-				redir * /oauth2/start?rd={http.request.uri}
-			}
-		}
-		reverse_proxy superset:8088 {
-			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
-			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
-		}
+	@superset_api {
+		path_regexp ^/api/v1/(advanced_data_type|annotation_layer|assets|async_event|available_domains|cachekey|chart|css_template|dashboard|database|dataset|datasource|embedded_dashboard|explore|form_data|log|me|menu|query|report|rowlevelsecurity|saved_query|security|sqllab|tag|time_range|user)(/|$)
+		not path /api/v1/dashboard/datamodels*
 	}
-	handle @superset_explore_fd {
-		forward_auth oauth2-proxy:4180 {
-			uri /oauth2/auth
-			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
-			@error status 401
-			handle_response @error {
-				redir * /oauth2/start?rd={http.request.uri}
-			}
-		}
-		reverse_proxy superset:8088 {
-			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
-			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
-		}
-	}
-	handle @superset_explore_dash {
-		forward_auth oauth2-proxy:4180 {
-			uri /oauth2/auth
-			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
-			@error status 401
-			handle_response @error {
-				redir * /oauth2/start?rd={http.request.uri}
-			}
-		}
-		reverse_proxy superset:8088 {
-			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
-			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
-		}
-	}
-	handle @superset_api_explore {
-		forward_auth oauth2-proxy:4180 {
-			uri /oauth2/auth
-			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
-			@error status 401
-			handle_response @error {
-				redir * /oauth2/start?rd={http.request.uri}
-			}
-		}
-		reverse_proxy superset:8088 {
-			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
-			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
-		}
+	# Both apps own /explore; only Superset's chart builder uses these query keys.
+	@superset_explore {
+		path /explore /explore/
+		vars_regexp {http.request.uri.query} (^|&)(slice_id|form_data_key|dashboard_page_id|datasource|datasource_id|viz_type|permalink_key)=
 	}
 	handle @superset_routes {
-		forward_auth oauth2-proxy:4180 {
-			uri /oauth2/auth
-			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
-			@error status 401
-			handle_response @error {
-				redir * /oauth2/start?rd={http.request.uri}
-			}
-		}
-		reverse_proxy superset:8088 {
-			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
-			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
-		}
+		import eduoss_superset_proxy
 	}
-	@superset_api_ref {
-		path /api/v1/* /explore*
-		header Referer */superset*
+	handle @superset_api {
+		import eduoss_superset_proxy
 	}
-	@superset_api_dash {
-		path /api/v1/* /explore*
-		header Referer */dashboard/list*
-	}
-	@superset_api_chart {
-		path /api/v1/* /explore*
-		header Referer */chart/list*
-	}
-	@superset_api_tbl {
-		path /api/v1/* /explore*
-		header Referer */tablemodelview*
-	}
-	@superset_api_sqllab {
-		path /api/v1/* /explore*
-		header Referer */sqllab*
-	}
-	@superset_api_sq {
-		path /api/v1/* /explore*
-		header Referer */savedqueryview*
-	}
-	handle @superset_api_ref {
-		forward_auth oauth2-proxy:4180 {
-			uri /oauth2/auth
-			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
-			@error status 401
-			handle_response @error {
-				redir * /oauth2/start?rd={http.request.uri}
-			}
-		}
-		reverse_proxy superset:8088 {
-			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
-			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
-		}
-	}
-	handle @superset_api_dash {
-		forward_auth oauth2-proxy:4180 {
-			uri /oauth2/auth
-			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
-			@error status 401
-			handle_response @error {
-				redir * /oauth2/start?rd={http.request.uri}
-			}
-		}
-		reverse_proxy superset:8088 {
-			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
-			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
-		}
-	}
-	handle @superset_api_chart {
-		forward_auth oauth2-proxy:4180 {
-			uri /oauth2/auth
-			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
-			@error status 401
-			handle_response @error {
-				redir * /oauth2/start?rd={http.request.uri}
-			}
-		}
-		reverse_proxy superset:8088 {
-			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
-			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
-		}
-	}
-	handle @superset_api_tbl {
-		forward_auth oauth2-proxy:4180 {
-			uri /oauth2/auth
-			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
-			@error status 401
-			handle_response @error {
-				redir * /oauth2/start?rd={http.request.uri}
-			}
-		}
-		reverse_proxy superset:8088 {
-			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
-			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
-		}
-	}
-	handle @superset_api_sqllab {
-		forward_auth oauth2-proxy:4180 {
-			uri /oauth2/auth
-			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
-			@error status 401
-			handle_response @error {
-				redir * /oauth2/start?rd={http.request.uri}
-			}
-		}
-		reverse_proxy superset:8088 {
-			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
-			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
-		}
-	}
-	handle @superset_api_sq {
-		forward_auth oauth2-proxy:4180 {
-			uri /oauth2/auth
-			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
-			@error status 401
-			handle_response @error {
-				redir * /oauth2/start?rd={http.request.uri}
-			}
-		}
-		reverse_proxy superset:8088 {
-			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
-			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
-		}
+	handle @superset_explore {
+		import eduoss_superset_proxy
 	}
 
 	# Frappe Helpdesk & Desk (internal :8080, serves /helpdesk, /desk, /app, /login, /assets/*, /files/*, /private/*, /api/*)
@@ -596,24 +438,6 @@
 			respond "Forbidden: Governance access requires Provost, IR Analyst, or Admin role" 403
 		}
 	}
-	@superset_api_explore_ref {
-		path /api/v1/*
-		header_regexp Referer .*/explore/\?(slice_id|form_data_key|dashboard_page_id)=.*
-	}
-	handle @superset_api_explore_ref {
-		forward_auth oauth2-proxy:4180 {
-			uri /oauth2/auth
-			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
-			@error status 401
-			handle_response @error {
-				redir * /oauth2/start?rd={http.request.uri}
-			}
-		}
-		reverse_proxy superset:8088 {
-			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
-			header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
-		}
-	}
 	@om_api_and_assets {
 		path /openmetadata.* /favicons/* /favicon.png* /api/v1/* /api/v2/* /manifest.json /locales/* /images/* /fonts/* /doc-images/* /en-US/* /fr-FR/*
 	}
@@ -627,7 +451,7 @@
 		import eduoss_om_proxy
 	}
 	@om_native_routes {
-		path /signin* /my-data* /glossary* /domain* /table/* /database* /schema/* /bots* /settings* /service/* /tags* /data-marketplace* /incidents* /explore /explore/* /data-quality* /observability* /insights* /lineage* /persona* /teams* /classifications* /metrics* /storedProcedures* /apiCollection* /container* /pipeline* /topic* /mlmodel* /dashboard/eduoss_* /chart/eduoss_*
+		path /signin* /users/* /my-data* /glossary* /domain* /table/* /database* /schema/* /bots* /settings* /service/* /tags* /data-marketplace* /incidents* /explore /explore/* /data-quality* /observability* /insights* /lineage* /persona* /teams* /classifications* /metrics* /storedProcedures* /apiCollection* /container* /pipeline* /topic* /mlmodel* /dashboard/eduoss_* /chart/eduoss_*
 	}
 	handle @om_native_routes {
 		route {

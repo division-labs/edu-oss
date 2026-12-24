@@ -540,6 +540,8 @@ def render_portal_html(
     p_neu = KANBAN_STATUS_PILLS["neutral"]
 
     # Interpolate dynamic portal tokens, console cards, and calendar state into HTML.
+    # Future portal extension point: Admin-gated settings gear in `.controls` for visual role/RBAC/provision config
+    # (paired with dropping built-in Alpha from OIDC Provost/Analyst mappings in superset_config.py so roles stay toggleable).
     return f"""<!doctype html>
 <html lang="en">
 <head>
