@@ -2094,6 +2094,7 @@ def test_zensical_cookbook_editable_api_rbac_and_typography(
     js_txt = (docs_dir / "javascripts/cookbook-editor.js").read_text(encoding="utf-8")
 
     assert '"content.action.edit"' in toml_txt and '"content.action.view"' in toml_txt
+    assert "repo_url" not in toml_txt and "repo_name" not in toml_txt and "edit_uri" not in toml_txt
     assert "[project.theme.font]" not in toml_txt
     assert "html {\n  font-size: 16px !important;" in css_txt
     assert "font-weight: 650" not in css_txt
