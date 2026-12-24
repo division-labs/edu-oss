@@ -1129,6 +1129,7 @@ sequenceDiagram
                 content = git_src.read_text(encoding="utf-8")
                 # Rewrite default unified Portal URLs to active `*_PUBLIC_URL` overrides when customized.
                 for default_url, active_url in (
+                    # Normalize Cookbook and Superset dashboard routes first (longest prefix first).
                     ("https://localhost/cookbook", COOKBOOK_URL),
                     ("https://localhost/superset/dashboard/eduoss-executive-command-center/", SUPERSET_DASHBOARD_URL),
                     ("https://localhost/superset", SUPERSET_URL),
@@ -1137,6 +1138,7 @@ sequenceDiagram
                     ("https://localhost/governance", OPENMETADATA_URL),
                     ("https://localhost/dagster", DAGSTER_URL),
                     ("https://localhost/eduai", EDUAI_URL),
+                    # Normalize MinIO Console URL for custom subdomain deployments.
                     ("https://localhost/minio", MINIO_CONSOLE_URL),
                 ):
                     content = content.replace(default_url, active_url)
