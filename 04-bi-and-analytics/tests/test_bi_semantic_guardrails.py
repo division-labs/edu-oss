@@ -3331,7 +3331,31 @@ def test_cookbook_edit_lock_office_desk_binding_and_glossary_cards(
     assert "saveReloadPositionAndReload" in js_tmpl and "consumeReloadPosition" in js_tmpl and "scrollerScrollTop" in js_tmpl
     assert "applySubtleDates" in js_tmpl and "data-section-key" in js_tmpl and "max_table_cols" in js_tmpl
     assert "createSectionSearchController" in js_tmpl and "edu-search-hit" in js_tmpl
-    assert ".eduoss-top-btn" in css_tmpl and ".edu-lock-pill" in css_tmpl and ".edu-dates-line" in css_tmpl and "mark.edu-search-hit" in css_tmpl and "white-space: nowrap;" in css_tmpl
+    assert "mountCycleRunControl" in js_tmpl and "/cookbook-api/cycle-run" in js_tmpl and 'Search this page...' in js_tmpl
+    assert ".eduoss-top-btn" in css_tmpl and ".edu-lock-pill" in css_tmpl and ".edu-dates-line" in css_tmpl and "mark.edu-search-hit" in css_tmpl and ".edu-cycle-btn" in css_tmpl and "white-space: nowrap;" in css_tmpl
+
+    # #266: Checklist extraction & idempotent per-cycle SOP -> Kanban execution runs pinned to template SHA-256
+    sop_md = (REPO_ROOT / "docs/cookbook/runbooks/sop-01-ipeds-fall-enrollment.md").read_text(encoding="utf-8")
+    sop_items = web._cookbook_audit_store.extract_markdown_checklist_items(sop_md)
+    assert len(sop_items) == 6 and sop_items[0]["checked"] is False
+    run_rec = store.record_cycle_run(
+        "runbooks/sop-01-ipeds-fall-enrollment.md",
+        "IP-FY27",
+        template_revision=2,
+        template_sha256="abc123def456",
+        checklist_count=len(sop_items),
+        frappe_ticket_id="42",
+        frappe_ticket_url="https://localhost/helpdesk/tickets/42",
+        actor_email="ir_analyst@eduoss.local",
+        actor_role="ir_analyst_user",
+    )
+    assert run_rec["frappe_ticket_id"] == "42"
+    existing_run = store.get_cycle_run("runbooks/sop-01-ipeds-fall-enrollment.md", "ip-fy27")
+    assert existing_run is not None and existing_run["frappe_ticket_id"] == "42"
+    lock_with_runs = store.get_lock_status("runbooks/sop-01-ipeds-fall-enrollment.md", "ir_analyst@eduoss.local")
+    assert isinstance(lock_with_runs["cycle_runs"], list) and len(lock_with_runs["cycle_runs"]) == 1
+    chain_ok2, ev_count2 = store.verify_chain()
+    assert chain_ok2 is True and ev_count2 == 3
 
     # Screen-fit invariant: every Cookbook Markdown table <= MAX_TABLE_COLS (6) and SQL lines <= 84 chars
     max_cols = int(build_mod["MAX_TABLE_COLS"])

@@ -1873,6 +1873,121 @@
     }
   }
 
+  function mountCycleRunControl(metaRow, article, mdPath) {
+    if (!metaRow || !article || !mdPath || !canEdit) return null;
+    if (!article.querySelector("ul.task-list li.task-list-item")) return null;
+    var existing = metaRow.querySelector(".edu-cycle-wrap");
+    if (existing) return existing;
+
+    var wrap = document.createElement("span");
+    wrap.className = "edu-cycle-wrap";
+
+    var activeLink = document.createElement("a");
+    activeLink.className = "edu-cycle-link";
+    activeLink.target = "_blank";
+    activeLink.rel = "noopener noreferrer";
+    activeLink.style.display = "none";
+
+    var startBtn = document.createElement("button");
+    startBtn.type = "button";
+    startBtn.className = "edu-cycle-btn";
+    startBtn.textContent = "Start Cycle";
+    startBtn.title = "Instantiate this pre-approved checklist as a tracked Frappe/Kanban cycle ticket";
+
+    function renderRuns(runs) {
+      if (!Array.isArray(runs) || !runs.length) {
+        activeLink.style.display = "none";
+        startBtn.textContent = "Start Cycle";
+        return;
+      }
+      var latest = runs[0];
+      activeLink.href = latest.frappe_ticket_url || "/kanban/";
+      activeLink.textContent = "Cycle: " + (latest.cycle_label || "Active") + " · #" + (latest.frappe_ticket_id || "") + " ↗";
+      activeLink.title = "Open active Frappe/Kanban cycle ticket (template rev " + (latest.template_revision || 0) + ")";
+      activeLink.style.display = "inline-flex";
+      startBtn.textContent = "+ Cycle";
+    }
+
+    startBtn.onclick = function () {
+      if (wrap.querySelector(".edu-cycle-form")) return;
+      startBtn.style.display = "none";
+      var form = document.createElement("span");
+      form.className = "edu-cycle-form";
+      var inp = document.createElement("input");
+      inp.type = "text";
+      inp.className = "edu-cycle-input";
+      inp.maxLength = 48;
+      inp.placeholder = "Cycle (e.g. IP-FY27)";
+      inp.setAttribute("aria-label", "Cycle label");
+      form.appendChild(inp);
+      wrap.appendChild(form);
+      inp.focus();
+
+      fetch("/cookbook-api/cycle-runs?path=" + encodeURIComponent(mdPath), { credentials: "same-origin" })
+        .then(function (r) { return r.ok ? r.json() : {}; })
+        .then(function (info) {
+          if (info && info.default_cycle && !inp.value) {
+            inp.value = info.default_cycle;
+            inp.select();
+          }
+          if (info && Array.isArray(info.runs)) renderRuns(info.runs);
+        })
+        .catch(function () {});
+
+      function closeForm() {
+        form.remove();
+        startBtn.style.display = "";
+      }
+
+      inp.addEventListener("keydown", function (ev) {
+        if (ev.key === "Escape") {
+          ev.preventDefault();
+          closeForm();
+          return;
+        }
+        if (ev.key !== "Enter") return;
+        ev.preventDefault();
+        var lbl = inp.value.trim();
+        if (!lbl) return;
+        inp.disabled = true;
+        fetch("/cookbook-api/cycle-run", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: mdPath, cycle_label: lbl })
+        })
+          .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || "Failed"); return j; }); })
+          .then(function (res) {
+            renderRuns([{
+              cycle_label: res.cycle_label,
+              frappe_ticket_id: res.ticket_id,
+              frappe_ticket_url: res.ticket_url,
+              template_revision: res.template_revision
+            }]);
+            closeForm();
+          })
+          .catch(function (err) {
+            inp.disabled = false;
+            inp.title = err.message;
+            inp.style.borderColor = "#dc2626";
+            inp.focus();
+          });
+      });
+
+      inp.addEventListener("blur", function () {
+        if (!inp.disabled) closeForm();
+      });
+    };
+
+    wrap.appendChild(activeLink);
+    wrap.appendChild(startBtn);
+    wrap._renderRuns = renderRuns;
+    var datesNode = metaRow.querySelector(".edu-page-dates");
+    if (datesNode) metaRow.insertBefore(wrap, datesNode);
+    else metaRow.appendChild(wrap);
+    return wrap;
+  }
+
   function applySubtleDates(el, meta) {
     if (!el || !meta) return;
     var createdTxt = formatShortDate(meta.created_at_utc);
@@ -1965,6 +2080,7 @@
       }
       headRow.appendChild(acts);
     }
+    var cycleWrap = mountCycleRunControl(pageMetaRow, article, mdPath);
 
     if (createdHead && headRow && mdPath) {
       var wasLockedByOther = false;
@@ -1989,6 +2105,10 @@
             }
             wasLockedByOther = blocked;
             if (st && st.page_meta && pageDatesEl) applySubtleDates(pageDatesEl, st.page_meta);
+            if (st && Array.isArray(st.cycle_runs)) {
+              var cw = headRow.querySelector(".edu-cycle-wrap") || cycleWrap;
+              if (cw && typeof cw._renderRuns === "function") cw._renderRuns(st.cycle_runs);
+            }
             if (st && st.sections && typeof st.sections === "object") {
               Object.keys(st.sections).forEach(function (secKey) {
                 var cEl = article.querySelector('.edu-rcard[data-section-key="' + secKey.replace(/"/g, '\\"') + '"]');
@@ -2085,7 +2205,7 @@
     searchInp.type = "search";
     searchInp.className = "edu-field";
     searchInp.style.width = "260px";
-    searchInp.placeholder = mdPath.indexOf("cookbook/") === 0 ? "Search recipes on this page..." : "Search sections on this page...";
+    searchInp.placeholder = "Search this page...";
     var chipsWrap = document.createElement("div");
     chipsWrap.className = "edu-filter-chips";
     filterBar.appendChild(searchInp);
