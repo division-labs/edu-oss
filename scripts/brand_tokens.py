@@ -14,19 +14,21 @@ class PillToken:
     fg: str
 
 
+# Core monochrome + brand-blue surfaces shared across Portal, EduAI, Kanban, and Cookbook.
 BRAND_PALETTE: dict[str, str] = {
-    "bg": "#fafafa",
-    "surface": "#ffffff",
-    "surface_subtle": "#f8fafc",
-    "border": "rgba(15, 23, 42, 0.08)",
-    "border_strong": "rgba(15, 23, 42, 0.14)",
-    "ink": "#111827",
-    "text": "#1f2937",
-    "muted": "#6b7280",
-    "accent": "#2563eb",
-    "ok": "#059669",
+    "bg": "#fafafa",  # Subtle off-white page canvas reducing visual harshness.
+    "surface": "#ffffff",  # Primary elevated card surface.
+    "surface_subtle": "#f8fafc",  # Secondary panel and code-pill background.
+    "border": "rgba(15, 23, 42, 0.08)",  # Default hairline card border.
+    "border_strong": "rgba(15, 23, 42, 0.14)",  # Interactive control border (buttons, checkboxes).
+    "ink": "#111827",  # Primary high-contrast heading text.
+    "text": "#1f2937",  # Body copy foreground color.
+    "muted": "#6b7280",  # Secondary metadata, timestamps, and subtitles.
+    "accent": "#2563eb",  # Primary institutional brand blue.
+    "ok": "#059669",  # Health / pass indicator green.
 }
 
+# Semantic pill tokens mapped to SLA priorities, sensitivity tags (L1-L4), and task states.
 KANBAN_STATUS_PILLS: dict[str, PillToken] = {
     "urgent": PillToken(bg="#fef2f2", border="#fecaca", fg="#b91c1c"),
     "high": PillToken(bg="#fffbeb", border="#fde68a", fg="#b45309"),

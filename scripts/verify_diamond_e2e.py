@@ -64,6 +64,7 @@ class DiamondCheckResult:
 
     @property
     def passed(self) -> bool:
+        """Return True when the contract outcome is PASS, PROVISIONAL, or explicitly WAIVED."""
         return self.status in {"PASS", "PROVISIONAL", "WAIVED"}
 
 

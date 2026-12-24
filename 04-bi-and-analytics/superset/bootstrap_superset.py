@@ -74,6 +74,16 @@ _SSN_HASH_COLS = frozenset({"ssn_hash"})
 
 
 def _env_flag(key: str, default: bool) -> bool:
+    """Parse a boolean environment flag with explicit fallback default.
+
+    Args:
+        key: Environment variable name.
+        default: Boolean returned when ``key`` is unset or blank.
+
+    Returns:
+        Resolved boolean flag.
+    """
+    # Normalize whitespace and casing before matching truthy tokens.
     raw = os.getenv(key, "").strip().lower()
     if not raw:
         return default
@@ -81,17 +91,28 @@ def _env_flag(key: str, default: bool) -> bool:
 
 
 def resolve_analyst_access_policy(env_overrides: dict[str, bool] | None = None) -> dict[str, bool]:
-    """Resolve declarative IR Analyst unit-record data perimeter flags (Portal Settings UI ready)."""
+    """Resolve declarative IR Analyst unit-record data perimeter flags (Portal Settings UI ready).
+
+    Args:
+        env_overrides: Optional explicit boolean policy overrides (used by tests or future Settings UI).
+
+    Returns:
+        Dictionary of normalized boolean policy flags governing ``eduoss_duckdb_analyst``.
+    """
+    # Read declarative Option B IR Analyst flags from environment variables with safe L1-L3 defaults.
     policy: dict[str, bool] = {
         "enable_superset_analyst_db": _env_flag("EDUOSS_ANALYST_ENABLE_SUPERSET_DB", True),
         "include_snapshots_schema": _env_flag("EDUOSS_ANALYST_INCLUDE_SNAPSHOTS", True),
         "include_silver_schema": _env_flag("EDUOSS_ANALYST_INCLUDE_SILVER", True),
+        # Working IR identifier visibility toggles (plaintext SSN remains unconditionally forbidden).
         "allow_student_names_and_contact": _env_flag("EDUOSS_ANALYST_ALLOW_NAMES_CONTACT", True),
         "allow_birth_date": _env_flag("EDUOSS_ANALYST_ALLOW_DOB", True),
         "allow_ssn_hash_join_key": _env_flag("EDUOSS_ANALYST_ALLOW_SSN_HASH", True),
+        # Restrict L4_Restricted tables off by default while keeping CSV export policy-driven.
         "allow_l4_restricted_tables": _env_flag("EDUOSS_ANALYST_ALLOW_L4", False),
         "allow_analyst_csv_export": _env_flag("EDUOSS_ANALYST_ALLOW_CSV", True),
     }
+    # Apply explicit caller overrides on top of environment defaults when supplied.
     if env_overrides:
         policy.update(env_overrides)
     return policy
@@ -294,40 +315,61 @@ def get_analyst_eligible_models(
     analytics_dir: Path = DBT_ANALYTICS_DIR,
     allow_l4: bool = False,
 ) -> dict[str, set[str]]:
-    """Resolve policy-eligible unit-record Silver & Snapshot models for the IR Analyst DuckDB snapshot."""
+    """Resolve policy-eligible unit-record Silver & Snapshot models for the IR Analyst DuckDB snapshot.
+
+    Args:
+        manifest_path: Path to dbt's compiled ``manifest.json`` contract.
+        analytics_dir: Fallback dbt project root when ``manifest.json`` is unavailable.
+        allow_l4: Whether to admit ``L4_Restricted`` models (default ``False``).
+
+    Returns:
+        Dictionary mapping ``"main_snapshots"`` and ``"main_silver"`` to eligible table names.
+    """
+    # Expand the default L1-L3 perimeter to L4_Restricted only when explicitly authorized by policy.
     allowed_sens = (
         ANALYST_ALLOWED_SENSITIVITY | {"L4_Restricted"}
         if allow_l4
         else ANALYST_ALLOWED_SENSITIVITY
     )
+    # Initialize separate allowlists for frozen snapshots vs. overnight operational Silver models.
     eligible: dict[str, set[str]] = {"main_snapshots": set(), "main_silver": set()}
 
+    # Prefer compiled dbt `manifest.json` as the single source of truth for schema & sensitivity tags.
     if manifest_path.exists():
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        # Scan every dbt model and snapshot node in the compiled manifest.
         for node in manifest.get("nodes", {}).values():
             rtype = node.get("resource_type")
             if rtype not in {"model", "snapshot"}:
                 continue
+            # Extract physical schema, alias/name, and declared `meta.sensitivity_level`.
             schema = str(node.get("schema") or "")
             name = str(node.get("alias") or node.get("name") or "")
             sens = str(node.get("meta", {}).get("sensitivity_level") or node.get("config", {}).get("meta", {}).get("sensitivity_level") or "")
+            # Route SCD2 snapshots into `main_snapshots`, excluding L4 aid snapshots unless allowed.
             if rtype == "snapshot" or schema in {"snapshots", "main_snapshots"}:
                 if name == "snp_financial_aid_snapshots" and not allow_l4:
                     continue
+                # Admit snapshot when untagged or within the permitted sensitivity set.
                 if not sens or sens in allowed_sens:
                     eligible["main_snapshots"].add(name)
+            # Route staging & intermediate Silver models into `main_silver` when within sensitivity bounds.
             elif schema in {"main_silver", "main_silver_staging"} and sens in allowed_sens:
                 eligible["main_silver"].add(name)
     else:
+        # Fallback: parse staging/intermediate `schema.yml` files when `manifest.json` has not been built.
         for yml_rel in ("models/staging/schema.yml", "models/intermediate/schema.yml"):
             yp = analytics_dir / yml_rel
             if not yp.is_file():
                 continue
+            # Collect models whose declared YAML sensitivity tag falls within `allowed_sens`.
             doc = yaml.safe_load(yp.read_text(encoding="utf-8")) or {}
             for model in doc.get("models", []):
+                # Compare each model's YAML sensitivity metadata against `allowed_sens`.
                 sens = str((model.get("meta") or {}).get("sensitivity_level") or "")
                 if sens in allowed_sens:
                     eligible["main_silver"].add(str(model["name"]))
+        # Include the core L3 student-term snapshot (and L4 aid snapshot only if explicitly allowed).
         eligible["main_snapshots"].add("snp_student_term_snapshots")
         if allow_l4:
             eligible["main_snapshots"].add("snp_financial_aid_snapshots")
@@ -336,12 +378,22 @@ def get_analyst_eligible_models(
 
 
 def _analyst_excluded_columns(policy: dict[str, bool]) -> set[str]:
-    """Compute column names excluded from Analyst unit-record tables under the active policy."""
+    """Compute column names excluded from Analyst unit-record tables under the active policy.
+
+    Args:
+        policy: Resolved ``AnalystAccessPolicy`` boolean dictionary.
+
+    Returns:
+        Lowercase set of column names to strip during DuckDB snapshot projection.
+    """
+    # Plaintext SSN columns are unconditionally excluded regardless of policy toggles.
     excluded = set(_FORBIDDEN_PLAINTEXT_SSN_COLS)
     if not policy.get("allow_student_names_and_contact", True):
         excluded.update(_NAME_CONTACT_COLS)
+    # Apply optional DOB exclusion when toggled off.
     if not policy.get("allow_birth_date", True):
         excluded.update(_DOB_COLS)
+    # Apply optional salted `ssn_hash` join-key exclusion when toggled off.
     if not policy.get("allow_ssn_hash_join_key", True):
         excluded.update(_SSN_HASH_COLS)
     return excluded
@@ -353,21 +405,35 @@ def build_analyst_duckdb_snapshot(
     manifest_path: Path = DBT_MANIFEST,
     policy: dict[str, bool] | None = None,
 ) -> list[str]:
-    """Export policy-scoped L1-L3 Silver & Snapshot unit-record tables into a read-only v1.4.0 DuckDB file."""
+    """Export policy-scoped L1-L3 Silver & Snapshot unit-record tables into a read-only v1.4.0 DuckDB file.
+
+    Args:
+        src_duckdb: Source Medallion DuckDB lakehouse file.
+        analyst_duckdb: Destination path for the read-only Analyst DuckDB snapshot.
+        manifest_path: Path to dbt's compiled ``manifest.json`` contract.
+        policy: Optional explicit ``AnalystAccessPolicy`` boolean overrides.
+
+    Returns:
+        Sorted list of ``"<schema>.<table>"`` identifiers exported into ``analyst_duckdb``.
+    """
+    # Resolve active policy flags and short-circuit cleanly if Analyst DB is disabled or source missing.
     pol = resolve_analyst_access_policy(policy)
     if not pol.get("enable_superset_analyst_db", True) or not src_duckdb.exists():
         return []
 
+    # Resolve eligible Silver/Snapshot tables and columns to strip before staging a temp DuckDB file.
     eligible = get_analyst_eligible_models(
         manifest_path=manifest_path,
         allow_l4=bool(pol.get("allow_l4_restricted_tables", False)),
     )
     excluded_cols = _analyst_excluded_columns(pol)
+    # Stage into a sibling `.tmp` file so readers never observe a half-written DuckDB snapshot.
     analyst_duckdb.parent.mkdir(parents=True, exist_ok=True)
     tmp_duckdb = analyst_duckdb.with_name(f"{analyst_duckdb.name}.tmp")
     if tmp_duckdb.exists():
         tmp_duckdb.unlink()
 
+    # Open an in-memory coordinator attaching `src` read-only and `anl` at v1.4.0 storage compatibility.
     exported: list[str] = []
     conn = duckdb.connect(":memory:")
     try:
@@ -375,21 +441,34 @@ def build_analyst_duckdb_snapshot(
         conn.execute(f"ATTACH '{tmp_duckdb}' AS anl (STORAGE_VERSION 'v1.4.0')")
 
         def _copy_filtered_table(src_schema: str, dst_schema: str, tbl: str) -> None:
+            """Copy ``src_schema.tbl`` into ``anl.dst_schema.tbl`` excluding policy-blocked columns.
+
+            Args:
+                src_schema: Source schema name inside the attached ``src`` DuckDB lakehouse.
+                dst_schema: Target schema name inside ``anl`` (``main_snapshots`` or ``main_silver``).
+                tbl: Table or view name to project and copy.
+            """
+            # Query source catalog column metadata in ordinal order.
             cols_rows = conn.execute(
                 "SELECT column_name FROM information_schema.columns "
                 "WHERE table_catalog = 'src' AND table_schema = ? AND table_name = ? "
                 "ORDER BY ordinal_position",
+                # Bind schema and table identifiers safely via positional parameters.
                 [src_schema, tbl],
             ).fetchall()
+            # Filter out policy-excluded columns (plaintext SSNs are always stripped).
             kept_cols = [
                 f'"{c[0]}"'
                 for c in cols_rows
                 if str(c[0]).strip().lower() not in excluded_cols
             ]
+            # Skip empty projections defensively so invalid SQL is never executed.
             if not kept_cols:
                 return
+            # Create destination schema on demand and materialize the projected table.
             conn.execute(f"CREATE SCHEMA IF NOT EXISTS anl.{dst_schema}")
             col_sql = ", ".join(kept_cols)
+            # Materialize filtered table inside the temporary v1.4.0 Analyst DuckDB file.
             conn.execute(
                 f'CREATE OR REPLACE TABLE anl.{dst_schema}."{tbl}" '
                 f'AS SELECT {col_sql} FROM src.{src_schema}."{tbl}"'
@@ -399,24 +478,29 @@ def build_analyst_duckdb_snapshot(
         # 1. Frozen Milestone Unit-Record Snapshots (census / midterm / eot)
         if pol.get("include_snapshots_schema", True):
             for snap_schema in ("snapshots", "main_snapshots"):
+                # Discover physical SCD2 snapshot tables inside each candidate source schema.
                 snap_tables = conn.execute(
                     "SELECT table_name FROM information_schema.tables "
                     "WHERE table_catalog = 'src' AND table_schema = ? ORDER BY table_name",
+                    # Bind candidate snapshot schema name safely.
                     [snap_schema],
                 ).fetchall()
+                # Copy only snapshots authorized by `eligible["main_snapshots"]`.
                 for (tbl_name,) in snap_tables:
                     t_str = str(tbl_name)
                     if t_str in eligible["main_snapshots"]:
                         _copy_filtered_table(snap_schema, "main_snapshots", t_str)
 
-            # Copy dim_academic_calendar into main_snapshots so Analysts can filter milestone slices cleanly
+            # Check whether `dim_academic_calendar` exists in Gold so milestone dates can join cleanly.
             has_cal = conn.execute(
                 "SELECT COUNT(*) FROM information_schema.tables "
                 "WHERE table_catalog = 'src' AND table_schema = 'main_gold' AND table_name = 'dim_academic_calendar'"
             ).fetchone()
+            # Copy `dim_academic_calendar` into `main_snapshots` when present.
             if has_cal and has_cal[0] > 0:
                 _copy_filtered_table("main_gold", "main_snapshots", "dim_academic_calendar")
 
+            # Materialize `v_student_term_milestones` aggregating daily calendar dates to 1 row/term (zero fan-out).
             if "main_snapshots.snp_student_term_snapshots" in exported and "main_snapshots.dim_academic_calendar" in exported:
                 conn.execute(
                     """
@@ -447,23 +531,29 @@ def build_analyst_duckdb_snapshot(
                         ON s.term_code = c.term_code
                     """
                 )
+                # Record the convenience milestone view in the exported asset summary.
                 exported.append("main_snapshots.v_student_term_milestones")
 
         # 2. Overnight Current-State Operational Silver Unit Records (03:30 AM ET + Add/Drop deltas)
         if pol.get("include_silver_schema", True):
             for silver_src_schema in ("main_silver", "main_silver_staging"):
+                # Enumerate both intermediate (`main_silver`) and staging (`main_silver_staging`) tables/views.
                 silver_tables = conn.execute(
                     "SELECT table_name FROM information_schema.tables "
                     "WHERE table_catalog = 'src' AND table_schema = ? ORDER BY table_name",
+                    # Bind candidate Silver source schema name safely.
                     [silver_src_schema],
                 ).fetchall()
+                # Copy only policy-eligible Silver models into `anl.main_silver`.
                 for (tbl_name,) in silver_tables:
                     t_str = str(tbl_name)
                     if t_str in eligible["main_silver"]:
                         _copy_filtered_table(silver_src_schema, "main_silver", t_str)
     finally:
+        # Always close DuckDB handles before atomic rename so Windows/macOS file locks release cleanly.
         conn.close()
 
+    # Atomically swap the completed temp file into place so Superset never sees a partial snapshot.
     os.replace(tmp_duckdb, analyst_duckdb)
     return exported
 
@@ -544,6 +634,7 @@ class SupersetClient:
                 "allow_dml": False,
                 "allow_ctas": False,
                 "allow_cvas": False,
+                # Pass DuckDB read_only engine parameter via Superset's JSON `extra` field.
                 "extra": json.dumps({"engine_params": {"connect_args": {"read_only": True}}}),
             },
             timeout=30,
@@ -569,14 +660,17 @@ class SupersetClient:
             # Allow up to 30s for Superset to reflect DuckDB column metadata.
             timeout=30,
         )
-        # Return existing dataset primary key if `(schema, table_name)` matches.
+        # Return existing dataset primary key if `(database_id, schema, table_name)` matches.
         r.raise_for_status()
         for item in r.json().get("result", []):
             item_db = item.get("database")
+            # Match database ID explicitly so identically named tables across BI & Analyst DBs never collide.
             item_db_id = int(item_db["id"]) if isinstance(item_db, dict) and item_db.get("id") is not None else None
+            # Return primary key when table name, schema, and database ID all match.
             if (
                 item.get("table_name") == table_name
                 and item.get("schema") == schema
+                # Guard against identical table names across `eduoss_duckdb_bi` vs `eduoss_duckdb_analyst`.
                 and (item_db_id is None or item_db_id == database_id)
             ):
                 return int(item["id"])
@@ -1253,30 +1347,38 @@ def build_dashboard_chart_configuration(
 
 
 def main() -> None:
+    """Build DuckDB BI & Analyst snapshots and idempotently provision Superset roles, RLS, charts, and dashboards."""
+    # Refresh both the L1/L2 BI snapshot and the policy-governed L1-L3 Analyst snapshot before API calls.
     exported_bi_tables = set(build_bi_duckdb_snapshot())
     analyst_policy = resolve_analyst_access_policy()
     exported_analyst_tables = set(build_analyst_duckdb_snapshot(policy=analyst_policy))
+    # Authenticate to Superset and register the primary certified BI DuckDB connection.
     client = SupersetClient(SUPERSET_URL, SUPERSET_USER, SUPERSET_PASSWORD)
     db_id = client.ensure_database(
         # Bind Superset to the container-mounted BI DuckDB snapshot path.
         "eduoss_duckdb_bi",
         "duckdb:////app/data/bi/university_lakehouse_bi.duckdb",
     )
+    # Register read-only `eduoss_duckdb_analyst` and starter unit-record datasets when enabled by policy.
     analyst_db_id: int | None = None
     analyst_dataset_ids: list[int] = []
     if analyst_policy.get("enable_superset_analyst_db", True) and exported_analyst_tables:
+        # Bind Superset's read-only Analyst connection to `/app/data/analyst/university_lakehouse_analyst.duckdb`.
         analyst_db_id = client.ensure_database(
             "eduoss_duckdb_analyst",
             "duckdb:////app/data/analyst/university_lakehouse_analyst.duckdb",
         )
+        # Register curated milestone snapshot & Silver starter datasets for Analyst SQL Lab exploration.
         for sch, tbl in (
             ("main_snapshots", "v_student_term_milestones"),
             ("main_snapshots", "snp_student_term_snapshots"),
             ("main_silver", "int_student_term_cohort"),
+            # Conformed identity and core SIS staging datasets for operational IR joins.
             ("main_silver", "int_student_identity_resolved"),
             ("main_silver", "stg_sis__students"),
             ("main_silver", "stg_sis__enrollments"),
         ):
+            # Register each starter dataset only when exported under the active Analyst policy.
             if f"{sch}.{tbl}" in exported_analyst_tables:
                 analyst_dataset_ids.append(client.ensure_dataset(analyst_db_id, sch, tbl))
 
@@ -1305,6 +1407,7 @@ def main() -> None:
         "dim_data_refresh_calendar": client.ensure_dataset(db_id, "main_gold", "dim_data_refresh_calendar"),
         "sem_data_refresh_calendar": client.ensure_dataset(db_id, "main_semantic", "sem_data_refresh_calendar"),
     }
+    # Register optional ML gateway risk mart on BI DuckDB when exported by the ML pipeline.
     if "main_gold.mart_ml_gateway_dfw_risk" in exported_bi_tables:
         datasets["mart_ml_gateway_dfw_risk"] = client.ensure_dataset(db_id, "main_gold", "mart_ml_gateway_dfw_risk")
 
@@ -2900,18 +3003,31 @@ def filter_provost_role_permissions(
     alpha_perm_ids: list[int],
     bi_db_name: str = "eduoss_duckdb_bi",
 ) -> list[int]:
-    """Scope EduOSS_Provost strictly to L1/L2 BI database (strip all_database_access / all_datasource_access)."""
+    """Scope EduOSS_Provost strictly to L1/L2 BI database (strip all_database_access / all_datasource_access).
+
+    Args:
+        all_perms: Full Superset ``permission_view_menu`` catalog entries.
+        alpha_perm_ids: Permission IDs cloned from built-in ``Alpha``.
+        bi_db_name: Allowed certified BI Superset database name.
+
+    Returns:
+        Sorted deduplicated Superset permission IDs for ``EduOSS_Provost``.
+    """
+    # Strip wildcard database/datasource access so Provost cannot query `eduoss_duckdb_analyst`.
     wildcard_perm_ids = {
         int(p["id"])
         for p in all_perms
         if (p.get("permission") or {}).get("name") in {"all_database_access", "all_datasource_access"}
     }
+    # Grant explicit `database_access` strictly to the certified `eduoss_duckdb_bi` connection.
     bi_db_perm_ids = [
         int(p["id"])
         for p in all_perms
         if (p.get("permission") or {}).get("name") == "database_access"
+        # Match Superset's `[eduoss_duckdb_bi].(id:N)` view-menu prefix.
         and str((p.get("view_menu") or {}).get("name", "")).startswith(f"[{bi_db_name}].")
     ]
+    # Remove wildcard permissions from cloned Alpha grants and merge explicit BI DB access.
     base_alpha = [pid for pid in alpha_perm_ids if pid not in wildcard_perm_ids]
     return sorted(set(base_alpha + bi_db_perm_ids))
 
@@ -2923,21 +3039,37 @@ def filter_analyst_role_permissions(
     allowed_db_names: tuple[str, ...] = ("eduoss_duckdb_bi", "eduoss_duckdb_analyst"),
     allow_csv: bool = True,
 ) -> list[int]:
-    """Grant EduOSS_IR_Analyst explicit read-only SQL Lab & Virtual Dataset access on allowed DBs only."""
+    """Grant EduOSS_IR_Analyst explicit read-only SQL Lab & Virtual Dataset access on allowed DBs only.
+
+    Args:
+        all_perms: Full Superset ``permission_view_menu`` catalog entries.
+        alpha_perm_ids: Permission IDs cloned from built-in ``Alpha``.
+        sql_lab_perm_ids: Permission IDs cloned from built-in ``sql_lab``.
+        allowed_db_names: Explicit tuple of permitted Superset database names.
+        allow_csv: Whether Analysts retain CSV export permissions under policy.
+
+    Returns:
+        Sorted deduplicated Superset permission IDs for ``EduOSS_IR_Analyst``.
+    """
+    # Strip global wildcard database/datasource grants so Superset enforces explicit per-DB boundaries.
     disallowed = {"all_database_access", "all_datasource_access"}
     if not allow_csv:
         disallowed.update({"can_csv", "can_export_csv"})
+    # Resolve numeric IDs for every disallowed permission name.
     blocked_ids = {
         int(p["id"])
         for p in all_perms
         if (p.get("permission") or {}).get("name") in disallowed
     }
+    # Grant explicit `database_access` strictly for each database listed in `allowed_db_names`.
     db_perm_ids = [
         int(p["id"])
         for p in all_perms
         if (p.get("permission") or {}).get("name") == "database_access"
+        # Match Superset's `[<database_name>].(id:N)` view-menu prefix.
         and any(str((p.get("view_menu") or {}).get("name", "")).startswith(f"[{dbn}].") for dbn in allowed_db_names)
     ]
+    # Combine filtered Alpha + SQL Lab capabilities with explicit database grants.
     base = [pid for pid in (alpha_perm_ids + sql_lab_perm_ids) if pid not in blocked_ids]
     return sorted(set(base + db_perm_ids))
 
@@ -3049,7 +3181,9 @@ def ensure_rls_personas(
     alpha_perms = _role_perm_ids(roles_by_name["Alpha"]) if "Alpha" in roles_by_name else []
     gamma_perms = _role_perm_ids(roles_by_name["Gamma"]) if "Gamma" in roles_by_name else []
     sql_lab_perms = _role_perm_ids(roles_by_name["sql_lab"]) if "sql_lab" in roles_by_name else []
+    # Determine whether `eduoss_duckdb_analyst` is enabled in the active IR Analyst policy.
     analyst_pol = resolve_analyst_access_policy()
+    # Select explicit Superset database tuple permitted for `EduOSS_IR_Analyst`.
     analyst_dbs: tuple[str, ...] = (
         ("eduoss_duckdb_bi", "eduoss_duckdb_analyst")
         if analyst_pol.get("enable_superset_analyst_db", True)
@@ -3058,14 +3192,18 @@ def ensure_rls_personas(
 
     # Upsert the three EduOSS persona roles and attach computed permission IDs.
     role_specs = {
+        # Provost receives L1/L2 BI database access only (no wildcard DB access).
         "EduOSS_Provost": filter_provost_role_permissions(all_perms, alpha_perms, bi_db_name="eduoss_duckdb_bi"),
+        # IR Analyst receives SQL Lab + Virtual Dataset rights over explicitly permitted DBs.
         "EduOSS_IR_Analyst": filter_analyst_role_permissions(
             all_perms,
             alpha_perms,
             sql_lab_perms,
+            # Pass explicit database allowlist and policy-controlled CSV export flag.
             allowed_db_names=analyst_dbs,
             allow_csv=bool(analyst_pol.get("allow_analyst_csv_export", True)),
         ),
+        # Engineering Dean receives college-scoped RLS datasets with CSV export stripped.
         "EduOSS_Dean_ENG": filter_dean_role_permissions(all_perms, gamma_perms, dean_allowed_ids),
     }
     for r_name, perm_ids in role_specs.items():

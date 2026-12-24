@@ -148,18 +148,23 @@ def build_cookbook_site(
     subprocess.run([str(zensical_bin), "build"], cwd=cookbook_dir, check=True)
     if not (stage_dir / "index.html").is_file():
         raise RuntimeError(f"Cookbook build succeeded without producing {stage_dir / 'index.html'}")
+    # Post-process generated HTML once at build time to brand TOC labels and prevent
+    # Zensical's core tab observer from binding to tabs we promote into `.edu-rcard` cards.
     for html_file in stage_dir.rglob("*.html"):
         raw_html = html_file.read_text(encoding="utf-8")
         updated = raw_html
+        # Replace hardcoded "On this page" TOC title statically so it never flashes pre-JS.
         if "On this page" in updated:
             updated = updated.replace('aria-label="On this page"', 'aria-label="Topics"').replace(
                 '<span class="md-nav__icon md-icon"></span>\n      On this page',
                 '<span class="md-nav__icon md-icon"></span>\n      Topics',
             )
+        # Rename `tabbed-set`/`data-tabs` so `cookbook-editor.js` owns card conversion cleanly.
         if 'class="tabbed-set' in updated:
             updated = updated.replace('class="tabbed-set', 'class="edu-tabbed-set').replace(' data-tabs="', ' data-edu-tabs="')
         if updated != raw_html:
             html_file.write_text(updated, encoding="utf-8")
+    # Ensure target parent exists before staging the atomic swap into `site_dir`.
     site_dir.parent.mkdir(parents=True, exist_ok=True)
     # Atomic swap via sibling backup so a copy/move failure never leaves nginx without a live site.
     # Note: site_dir may itself be a Docker volume mount point, so swap contents safely if rename fails.

@@ -1565,6 +1565,7 @@ class WorkspaceBrokerHandler(BaseHTTPRequestHandler):
     workspace_kind: WorkspaceKind = "ide"
 
     def log_message(self, format: str, *args: object) -> None:  # noqa: A002 — stdlib BaseHTTPRequestHandler signature
+        """Route stdlib HTTP request access logs through the structured broker debug logger."""
         LOGGER.debug(format, *args)
 
     def _send_json(self, payload: dict[str, object], status: int = HTTPStatus.OK) -> None:

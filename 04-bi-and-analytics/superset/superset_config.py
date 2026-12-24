@@ -68,6 +68,11 @@ OIDC_GROUP_CLAIM = os.getenv("OIDC_GROUP_CLAIM", "groups").strip() or "groups"
 
 
 def _load_role_mapping() -> dict[str, list[str]]:
+    """Build OIDC group-to-Superset-role mapping using custom EduOSS roles without built-in Alpha/Gamma.
+
+    Returns:
+        Mapping of IdP group slugs to ordered Superset role name lists.
+    """
     # Keep built-in Alpha/Gamma out of custom EduOSS_* role mappings so `superset init` cannot
     # re-grant `all_database_access` (to Provost) or `can_csv` (to Deans) and every role stays
     # independently configurable via a future Portal Settings dialog.
@@ -78,6 +83,7 @@ def _load_role_mapping() -> dict[str, list[str]]:
         "eduoss-ir-analyst": ["EduOSS_IR_Analyst"],
         "eduoss-dean-eng": ["EduOSS_Dean_ENG"],
     }
+    # Read optional campus JSON override from `OIDC_ROLE_MAPPING_JSON`.
     raw_json = os.getenv("OIDC_ROLE_MAPPING_JSON", "").strip()
     # Skip JSON parsing when no campus-specific OIDC role override is configured.
     if not raw_json:

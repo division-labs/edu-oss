@@ -29,6 +29,7 @@ class _AnsibleYamlDumper(yaml.SafeDumper):
     """YAML dumper emitting explicit document start and ansible-lint-compliant indented sequences."""
 
     def increase_indent(self, flow: bool = False, indentless: bool = False) -> Any:
+        """Force indented YAML list items inside generated Ansible playbooks for ansible-lint parity."""
         return super().increase_indent(flow=flow, indentless=False)
 
 

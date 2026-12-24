@@ -722,28 +722,37 @@ class FrappeClient(SharedFrappeClient):
 
     def ensure_survey_custom_fields(self) -> None:
         """Seed structured Campus Human-Subjects Survey intake fields on HD Ticket."""
+        # Conditionally show IRB and survey window fields only when ticket_type matches human-subjects surveys.
         cond = "eval:doc.ticket_type=='Campus Human-Subjects Survey'"
         specs = [
+            # Instrument code and IRB approval identifier fields.
             ("HD Ticket-custom_instrument_code", "custom_instrument_code", "Survey Instrument Code", "Data", "ticket_type"),
             ("HD Ticket-custom_irb_approval_number", "custom_irb_approval_number", "IRB Approval Number", "Data", "custom_instrument_code"),
+            # Proposed launch start and end dates evaluated by Dagster's cooldown sensor.
             ("HD Ticket-custom_proposed_start_date", "custom_proposed_start_date", "Proposed Start Date", "Date", "custom_irb_approval_number"),
             ("HD Ticket-custom_proposed_end_date", "custom_proposed_end_date", "Proposed End Date", "Date", "custom_proposed_start_date"),
         ]
+        # Upsert each Custom Field idempotently so repeated seeds update labels/conditions cleanly.
         for cf_name, fieldname, label, fieldtype, insert_after in specs:
             payload = {
+                # Bind Custom Field to `HD Ticket` with field name and visible label.
                 "dt": "HD Ticket",
                 "fieldname": fieldname,
                 "label": label,
+                # Set field type, layout anchor, and conditional visibility formula.
                 "fieldtype": fieldtype,
                 "insert_after": insert_after,
                 "depends_on": cond,
             }
+            # Query Frappe Custom Field registry to decide between PUT (update) and POST (create).
             r = self.session.get(
                 f"{self.base_url}/api/resource/Custom Field",
                 params={"filters": f'[["name","=","{cf_name}"]]'},
                 timeout=15,
             )
+            # Fail fast on unexpected Frappe REST errors before mutating metadata.
             r.raise_for_status()
+            # Apply idempotent upsert against Frappe's DocType Custom Field API.
             if r.json().get("data"):
                 self.session.put(f"{self.base_url}/api/resource/Custom Field/{cf_name}", json=payload, timeout=15).raise_for_status()
             else:

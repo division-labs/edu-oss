@@ -21,6 +21,10 @@ class CryptoPolicy:
     audit_hash_algorithm: Literal["sha256", "sha384"]
 
 
+# Centralized cryptographic posture presets supporting seamless PQC drop-in upgrades:
+# - `classical_modern`: Broad enterprise compatibility (TLS 1.2+, GPG, SHA-256) with hybrid curve preference.
+# - `pqc_hybrid`: Enforces TLS 1.3 + FIPS 203 `X25519MLKEM768` hybrid key exchange, `age` backups, and SHA-384.
+# - `pqc_strict`: Restricts TLS curves to ML-KEM hybrid and prioritizes FIPS 204 `ML-DSA-65` JWS signatures.
 _POLICIES: dict[CryptoProfile, CryptoPolicy] = {
     "classical_modern": CryptoPolicy(
         profile="classical_modern",

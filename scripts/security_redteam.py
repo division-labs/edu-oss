@@ -62,6 +62,7 @@ class RedTeamResult:
 
     @property
     def passed(self) -> bool:
+        """Return True when the adversarial probe outcome is PASS, PROVISIONAL, or WAIVED."""
         return self.status in {"PASS", "PROVISIONAL", "WAIVED"}
 
 

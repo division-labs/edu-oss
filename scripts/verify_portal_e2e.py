@@ -314,14 +314,25 @@ def _verify_vscodium_notebook(page: Page, base_url: str) -> dict[str, object]:
 
 
 def _verify_superset_chart_builder(page: Page, base_url: str) -> int:
-    """Open Superset's chart builder through the ingress and return the number of datasets it can list."""
+    """Open Superset's chart builder through the ingress and return the number of datasets it can list.
+
+    Args:
+        page: Authenticated Playwright browser page.
+        base_url: Base ingress origin (for example ``https://localhost``).
+
+    Returns:
+        Positive count of Superset datasets returned by ``/api/v1/dataset/``.
+    """
+    # Navigate to Superset's Create Chart wizard and trigger the dataset selector dropdown.
     page.goto(f"{base_url}/chart/add", wait_until="networkidle")
     with page.expect_response(lambda r: "/api/v1/dataset/" in r.url) as resp_info:
         page.locator(".ant-select-selector").first.click()
+    # Assert Superset (not OpenMetadata) answered `/api/v1/dataset/` with non-empty datasets.
     resp = resp_info.value
     dataset_count = int(resp.json().get("count") or 0) if resp.ok else 0
     if dataset_count <= 0:
         raise AssertionError(f"Superset chart builder lists no datasets (HTTP {resp.status} from {resp.url})")
+    # Verify `/explore/` with chart query parameters routes directly to Superset's Explore SPA.
     page.goto(f"{base_url}/explore/?viz_type=table&datasource=1__table", wait_until="domcontentloaded")
     if page.locator("[data-bootstrap]").count() == 0:
         raise AssertionError("Superset /explore chart builder URL was not routed to Superset")

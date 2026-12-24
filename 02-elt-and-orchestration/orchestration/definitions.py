@@ -273,6 +273,7 @@ def bi_duckdb_snapshot(context: AssetExecutionContext) -> str:
     mod = runpy.run_path(str(script))
     mod["build_bi_duckdb_snapshot"]()
     context.log.info("Refreshed data/bi/university_lakehouse_bi.duckdb for Superset.")
+    # Also rebuild the read-only IR Analyst DuckDB snapshot (main_snapshots + main_silver) when present.
     if "build_analyst_duckdb_snapshot" in mod:
         analyst_exported = mod["build_analyst_duckdb_snapshot"]()
         context.log.info(
@@ -1109,24 +1110,40 @@ def evaluate_intake_governance(
     existing_comments_by_ticket: dict[str, list[str]] | None = None,
     duckdb_path: Path | None = None,
 ) -> list[dict[str, str]]:
-    """Evaluate open Frappe HD Tickets for FERPA/GLBA intake risks and 30-day survey cooldown collisions."""
+    """Evaluate open Frappe HD Tickets for FERPA/GLBA intake risks and 30-day survey cooldown collisions.
+
+    Args:
+        tickets: Open ``HD Ticket`` dictionaries fetched from Frappe Desk.
+        attachments_by_ticket: Optional mapping of ticket ID -> attached filenames.
+        existing_comments_by_ticket: Optional mapping of ticket ID -> prior comment strings for idempotency.
+        duckdb_path: Optional override path to the DuckDB lakehouse containing survey calendars.
+
+    Returns:
+        List of comment payloads ready to POST to Frappe ``/api/resource/Comment``.
+    """
+    # Dynamically load ticketing FERPA risk and survey-calendar helpers without path coupling.
     email_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing" / "configure_email.py"))
     survey_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing" / "survey_calendar_guard.py"))
     assess_ferpa = email_mod["assess_inbound_email_ferpa_risk"]
     check_survey = survey_mod["check_survey_window_conflicts"]
 
+    # Normalize optional lookup maps and target DuckDB path before iterating open tickets.
     att_map = attachments_by_ticket or {}
     cmt_map = existing_comments_by_ticket or {}
     db_path = duckdb_path or _duckdb_path()
     comments_to_post: list[dict[str, str]] = []
 
+    # Screen each open ticket for FERPA/GLBA risk and Campus Survey cooldown conflicts.
     for ticket in tickets:
+        # Skip unnamed tickets so Frappe API calls never target an empty resource key.
         tname = str(ticket.get("name") or "").strip()
         if not tname:
             continue
+        # Skip already-resolved or closed tickets to avoid noisy retroactive comments.
         status = str(ticket.get("status") or "").strip()
         if status in {"Resolved", "Closed"}:
             continue
+        # Concatenate existing comments once per ticket to guarantee idempotent notice posting.
         subj = str(ticket.get("subject") or "")
         desc = str(ticket.get("description") or "")
         prior_blob = "\n".join(cmt_map.get(tname, []))
@@ -1134,9 +1151,11 @@ def evaluate_intake_governance(
         # 1. Inbound email / ticket FERPA & bulk-attachment screening
         if "[FERPA / GLBA INTAKE NOTICE]" not in prior_blob:
             risk = assess_ferpa(subj, desc, att_map.get(tname, ()))
+            # Emit a stewardship notice comment whenever PII keywords or risky bulk attachments appear.
             if bool(risk.get("flagged")) and str(risk.get("warning_banner") or ""):
                 comments_to_post.append(
                     {
+                        # Target the flagged ticket with the standardized FERPA/GLBA warning banner.
                         "ticket_name": tname,
                         "comment_type": "Comment",
                         "content": str(risk["warning_banner"]),
@@ -1147,35 +1166,46 @@ def evaluate_intake_governance(
         ttype = str(ticket.get("ticket_type") or "").strip()
         s_date = str(ticket.get("custom_proposed_start_date") or "").strip()
         e_date = str(ticket.get("custom_proposed_end_date") or "").strip()
+        # Run cooldown collision checks only for human-subjects surveys with populated date bounds.
         if (
             ttype == "Campus Human-Subjects Survey"
             and s_date
             and e_date
+            # Skip tickets that already received a cooldown/calendar notice comment.
             and "[SURVEY COOLDOWN / CALENDAR NOTICE]" not in prior_blob
         ):
+            # Resolve optional survey instrument code defaulting to generic `CAMPUS_SURVEY`.
             inst_code = str(ticket.get("custom_instrument_code") or "CAMPUS_SURVEY").strip() or "CAMPUS_SURVEY"
+            # Catch inverted or malformed date windows and surface actionable guidance on the ticket.
             try:
                 res = check_survey(inst_code, s_date, e_date, duckdb_path=db_path)
             except ValueError as exc:
+                # Notify requester/steward when proposed survey window dates fail validation.
                 comments_to_post.append(
                     {
+                        # Post invalid-date guidance directly onto the Frappe ticket thread.
                         "ticket_name": tname,
                         "comment_type": "Comment",
                         "content": f"[SURVEY COOLDOWN / CALENDAR NOTICE] Invalid proposed survey window ({s_date}..{e_date}): {exc}",
                     }
                 )
                 continue
+            # Format any overlapping institutional survey or 30-day cooldown violations as a bulleted comment.
             conflicts = res.get("conflicts") or []
             if conflicts and isinstance(conflicts, list):
+                # Render one concise bullet per overlapping calendar blackout or cooldown window.
                 summary_lines = [
                     f"- {c.get('conflict_type')}: {c.get('event_name')} ({c.get('window')})"
                     for c in conflicts
                     if isinstance(c, dict)
                 ]
+                # Queue a single consolidated cooldown notice for Frappe Desk posting.
                 comments_to_post.append(
                     {
+                        # Attach bulleted conflict list to the open survey ticket.
                         "ticket_name": tname,
                         "comment_type": "Comment",
+                        # Include instrument code, requested dates, and conflict bullets.
                         "content": (
                             f"[SURVEY COOLDOWN / CALENDAR NOTICE] Proposed {inst_code} window ({s_date} .. {e_date}) "
                             f"has {len(summary_lines)} calendar/cooldown conflict(s):\n" + "\n".join(summary_lines)
@@ -1183,86 +1213,116 @@ def evaluate_intake_governance(
                     }
                 )
 
+    # Return all queued FERPA and survey-cooldown comments for posting.
     return comments_to_post
 
 
 @sensor(minimum_interval_seconds=300)
 def frappe_intake_governance_sensor(context: SensorEvaluationContext) -> SkipReason:
-    """Screen open Frappe HD Tickets for FERPA intake risk and 30-day survey cooldown conflicts."""
+    """Screen open Frappe HD Tickets for FERPA intake risk and 30-day survey cooldown conflicts.
+
+    Args:
+        context: Dagster sensor evaluation context.
+
+    Returns:
+        ``SkipReason`` summarizing how many governance notice comments were posted.
+    """
+    # Authenticate with Frappe Desk REST API and fetch active unresolved tickets for screening.
     frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
     sess = requests.Session()
     try:
+        # Establish authenticated Frappe session via configured admin credentials.
         sess.post(
             f"{frappe_url}/api/method/login",
+            # Read Frappe administrator credentials from env/secrets with safe local defaults.
             data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": get_secret("FRAPPE_PASSWORD", "admin")},
             timeout=5,
         ).raise_for_status()
+        # Fetch unresolved HD Tickets including structured Campus Human-Subjects Survey custom fields.
         res = sess.get(
             f"{frappe_url}/api/resource/HD Ticket",
             params={
+                # Select standard intake fields plus custom IRB/survey window dates.
                 "fields": (
                     '["name","subject","description","status","ticket_type",'
                     '"custom_instrument_code","custom_proposed_start_date","custom_proposed_end_date"]'
                 ),
+                # Exclude closed/resolved tickets and bound page size cleanly.
                 "filters": '[["status","not in",["Resolved","Closed"]]]',
                 "limit_page_length": 200,
             },
             timeout=10,
         )
+        # Validate response status and normalize JSON payload into ticket dictionaries.
         res.raise_for_status()
         tickets = [dict(t) for t in res.json().get("data", []) if isinstance(t, dict)]
     except requests.RequestException as exc:
         return SkipReason(f"Frappe unreachable for intake governance screening ({exc}).")
 
+    # Exit early when no open tickets need FERPA or survey cooldown screening.
     if not tickets:
         return SkipReason("No open HD Tickets requiring intake governance screening.")
 
+    # Gather attached filenames and prior comments per open ticket for idempotent evaluation.
     attachments_by_ticket: dict[str, list[str]] = {}
     comments_by_ticket: dict[str, list[str]] = {}
     for t in tickets:
+        # Skip malformed ticket rows missing a primary `name` key.
         tname = str(t.get("name") or "")
         if not tname:
             continue
+        # Query Frappe File & Comment doctypes per ticket, skipping transient network hiccups gracefully.
         try:
             f_res = sess.get(
                 f"{frappe_url}/api/resource/File",
                 params={"fields": '["file_name"]', "filters": f'[["attached_to_doctype","=","HD Ticket"],["attached_to_name","=","{tname}"]]'},
                 timeout=8,
             )
+            # Collect attached filenames for bulk-CSV/spreadsheet FERPA risk screening.
             if f_res.ok:
                 attachments_by_ticket[tname] = [str(r.get("file_name") or "") for r in f_res.json().get("data", []) if r.get("file_name")]
+            # Fetch existing comments so notices are never posted twice on the same ticket.
             c_res = sess.get(
                 f"{frappe_url}/api/resource/Comment",
                 params={"fields": '["content"]', "filters": f'[["reference_doctype","=","HD Ticket"],["reference_name","=","{tname}"]]'},
                 timeout=8,
             )
+            # Store existing comment bodies keyed by ticket name.
             if c_res.ok:
                 comments_by_ticket[tname] = [str(r.get("content") or "") for r in c_res.json().get("data", []) if r.get("content")]
         except requests.RequestException:
             continue
 
+    # Run pure-Python intake governance evaluator across collected tickets, attachments, and comments.
     to_post = evaluate_intake_governance(
         tickets,
         attachments_by_ticket=attachments_by_ticket,
+        # Supply prior comments and DuckDB lakehouse path for idempotency & cooldown lookup.
         existing_comments_by_ticket=comments_by_ticket,
         duckdb_path=_duckdb_path(),
     )
     if not to_post:
         return SkipReason("All open HD Tickets cleared FERPA & survey cooldown intake screening.")
 
+    # Post each generated governance notice comment back to its Frappe HD Ticket.
     posted = 0
     for item in to_post:
         try:
+            # Submit structured Frappe Comment referencing the target `HD Ticket`.
             sess.post(
                 f"{frappe_url}/api/resource/Comment",
+                # Target `HD Ticket` comment endpoint with ticket name and notice text.
                 json={
                     "comment_type": "Comment",
                     "reference_doctype": "HD Ticket",
+                    # Bind comment to ticket ID and notice content.
                     "reference_name": item["ticket_name"],
                     "content": item["content"],
                 },
+                # Abort slow Frappe comment writes after 10 seconds.
                 timeout=10,
             ).raise_for_status()
+            # Track successfully posted governance notices for the sensor audit summary.
             posted += 1
         except requests.RequestException:
             continue

@@ -1795,6 +1795,7 @@ def demo_up(
     # Pre-create host bind-mount directories so Docker creates them owned by the current user.
     (repo_root / "data" / "bi").mkdir(parents=True, exist_ok=True)
     (repo_root / "data" / "analyst").mkdir(parents=True, exist_ok=True)
+    # Audit ledger & shared L2 ML export / SQL handoff mount points.
     (repo_root / "data" / "audit").mkdir(parents=True, exist_ok=True)
     (repo_root / "data" / "exports" / "ml").mkdir(parents=True, exist_ok=True)
     (repo_root / "workspace" / "sql").mkdir(parents=True, exist_ok=True)

@@ -75,21 +75,33 @@ COOKBOOK_LOCK_TTL_S = float(os.getenv("EDUOSS_COOKBOOK_LOCK_TTL_S", "60"))
 
 
 def _cookbook_office_id_for_path(rel_path: str) -> str:
-    """Resolve optional `owner_office` desk identifier from `_custom_tabs.json` for `rel_path`."""
+    """Resolve optional `owner_office` desk identifier from `_custom_tabs.json` for `rel_path`.
+
+    Args:
+        rel_path: Relative Markdown path inside ``COOKBOOK_SOURCE_DIR``.
+
+    Returns:
+        Normalized lowercase office identifier, or empty string when unbound.
+    """
+    # Extract the top-level Cookbook tab slug from `rel_path`.
     section = rel_path.strip("/").split("/", 1)[0]
     if not section:
         return ""
+    # Load optional custom-tab manifest binding custom desks to institutional offices.
     tabs_file = COOKBOOK_SOURCE_DIR / "_custom_tabs.json"
     if not tabs_file.is_file():
         return ""
+    # Parse custom-tab JSON defensively so malformed manifests fail closed to unbound.
     try:
         tabs = json.loads(tabs_file.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return ""
+    # Match the tab slug and return its normalized `owner_office` string if present.
     if isinstance(tabs, list):
         for item in tabs:
             if isinstance(item, dict) and str(item.get("slug") or "").strip() == section:
                 return str(item.get("owner_office") or "").strip().lower()
+    # Fall back to empty string when no custom tab binds an office.
     return ""
 
 
@@ -101,10 +113,23 @@ def _cookbook_lock_status(
     include_actor: bool = True,
     source_file: Path | None = None,
 ) -> dict[str, object]:
-    """Return active per-page Cookbook edit lock state, revision, and subtle timestamps."""
+    """Return active per-page Cookbook edit lock state, revision, and subtle timestamps.
+
+    Args:
+        rel_path: Relative Markdown path inside ``COOKBOOK_SOURCE_DIR``.
+        actor: Caller email or role identifier for ``is_mine`` comparison.
+        now: Optional epoch seconds override for deterministic unit tests.
+        include_actor: Whether to expose active lock holder email (editors only).
+        source_file: Optional source Markdown file for baseline ``mtime`` fallback.
+
+    Returns:
+        Lock, revision, page/section metadata, and recent cycle-run payload.
+    """
+    # Delegate directly to the persistent SQLite WAL `DocumentAuditStore`.
     return COOKBOOK_STORE.get_lock_status(
         rel_path,
         actor,
+        # Forward optional test clock, actor visibility flag, and source file fallback.
         now_epoch=now,
         include_actor=include_actor,
         source_file=source_file,
@@ -112,22 +137,35 @@ def _cookbook_lock_status(
 
 
 def _cookbook_desk_groups_for_path(rel_path: str) -> set[str]:
-    """Resolve optional office-desk OIDC groups from `_custom_tabs.json` + `EDUOSS_OFFICES_JSON` for `rel_path`."""
+    """Resolve optional office-desk OIDC groups from `_custom_tabs.json` + `EDUOSS_OFFICES_JSON` for `rel_path`.
+
+    Args:
+        rel_path: Relative Markdown path inside ``COOKBOOK_SOURCE_DIR``.
+
+    Returns:
+        Set of lowercase OIDC group slugs authorized for the owning office desk.
+    """
+    # Look up the optional `owner_office` slug for this page's tab first.
     owner_office = _cookbook_office_id_for_path(rel_path)
     if not owner_office:
         return set()
+    # Read declarative `OfficeWorkspaceSpec` definitions injected via `EDUOSS_OFFICES_JSON`.
     raw_offices = os.getenv("EDUOSS_OFFICES_JSON", "").strip()
     if not raw_offices:
         return set()
+    # Parse office definitions JSON defensively so invalid env config returns empty set.
     try:
         offices = json.loads(raw_offices)
     except json.JSONDecodeError:
         return set()
+    # Collect every configured OIDC group belonging to the matching institutional office.
     groups: set[str] = set()
     if isinstance(offices, list):
         for off in offices:
+            # Extract non-empty group slugs whenever an office spec matches `owner_office`.
             if isinstance(off, dict) and str(off.get("office_id") or "").strip().lower() == owner_office:
                 groups.update(str(g).strip().lower() for g in (off.get("oidc_groups") or []) if str(g).strip())
+    # Return normalized lowercase OIDC group allowlist for the resolved office.
     return groups
 
 
@@ -1136,62 +1174,94 @@ def _submit_cookbook_cycle_to_frappe(
     actor_email: str,
     role: str,
 ) -> tuple[str, str]:
-    """Instantiate a tracked Frappe HD Ticket / EduOSS Kanban card from a Cookbook SOP checklist."""
+    """Instantiate a tracked Frappe HD Ticket / EduOSS Kanban card from a Cookbook SOP checklist.
+
+    Args:
+        page_path: Relative Markdown path of the Cookbook SOP/Onboarding template.
+        page_title: Human-readable H1 title of the template page.
+        cycle_label: Institutional planning cycle identifier (for example ``IP-FY27``).
+        items: Extracted checklist step dictionaries with ``section``, ``checked``, and ``text``.
+        template_sha256: SHA-256 digest pinning the exact template revision.
+        template_revision: Monotonic SQLite page revision number.
+        actor_email: Verified OIDC staff email starting the cycle run.
+        role: Verified caller RBAC role.
+
+    Returns:
+        Tuple of ``(frappe_ticket_id, public_ticket_url)``.
+    """
+    # Authenticate to Frappe Helpdesk using service credentials before creating the cycle card.
     sess = requests.Session()
     sess.post(
         f"{FRAPPE_URL}/api/method/login",
+        # Pass service administrator credentials with bounded timeout.
         data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": get_secret("FRAPPE_PASSWORD", "admin")},
         timeout=10,
     ).raise_for_status()
 
+    # Route statutory SOPs and survey checklists to their owning Frappe steward queue & priority.
     lower_path = page_path.lower()
     if "survey" in lower_path:
         queue = "ir-survey-irb"
+    # Route statutory IPEDS/SLDS runs to the registrar steward team, otherwise core IR.
     elif "ipeds" in lower_path or "slds" in lower_path:
         queue = "ir-steward-registrar"
     else:
         queue = "ir-core-analytics"
+    # Elevate statutory `sop-*` runbooks to High priority automatically.
     priority = "High" if lower_path.startswith("runbooks/sop-") else "Medium"
 
+    # Compute the public Cookbook URL matching Zensical's directory-URL scheme.
     slug = page_path[:-3] if page_path.endswith(".md") else page_path
     if slug == "index":
         cookbook_url = f"{COOKBOOK_PUBLIC_URL}/"
+    # Strip trailing `/index` segments to match clean directory URLs.
     elif slug.endswith("/index"):
         cookbook_url = f"{COOKBOOK_PUBLIC_URL}/{slug[:-len('index')]}"
     else:
         cookbook_url = f"{COOKBOOK_PUBLIC_URL}/{slug}/"
 
+    # Assemble structured ticket header pinning template SHA-256 provenance and Kanban links.
     lines = [
         f"Cookbook SOP Template: {page_title} ({page_path})",
         f"Cycle: {cycle_label}",
+        # Pin exact template revision number and truncated SHA-256 digest for audit traceability.
         f"Template Provenance: revision={template_revision}, sha256={template_sha256[:12]}",
         f"Cookbook Link: {cookbook_url}",
         f"EduOSS Kanban: {FRAPPE_PUBLIC_ORIGIN}/kanban/",
+        # Separate provenance header from the numbered checklist section below.
         "",
         "Pre-Approved Checklist Items:",
     ]
+    # Group numbered checklist items under their enclosing Cookbook H2 section headers.
     current_sec = ""
     for idx, item in enumerate(items, 1):
         sec = str(item.get("section") or "").strip()
+        # Emit a `[Section]` header whenever the enclosing H2 section changes.
         if sec and sec != current_sec:
             lines.append(f"\n[{sec}]")
             current_sec = sec
+        # Format each task step as a numbered Markdown checkbox line.
         mark = "[x]" if item.get("checked") else "[ ]"
         lines.append(f"{idx}. {mark} {item.get('text', '')}")
 
+    # Create the `HD Ticket` under `Strategic Project Proposal` so it lands directly on EduOSS Kanban.
     raised_by = actor_email or FRAPPE_ROLE_EMAILS.get(role, f"{role}@eduoss.local")
     res = sess.post(
         f"{FRAPPE_URL}/api/resource/HD Ticket",
         json={
+            # Prefix subject with `[Cycle: ...]` capped at Frappe's 140-char title limit.
             "subject": f"[Cycle: {cycle_label}] {page_title}"[:140],
             "description": "\n".join(lines),
             "priority": priority,
+            # Assign owning steward queue and Kanban-eligible project ticket type.
             "agent_group": queue,
             "ticket_type": "Strategic Project Proposal",
             "raised_by": raised_by,
         },
+        # Bound Frappe REST write latency to 10 seconds.
         timeout=10,
     )
+    # Extract the newly assigned Frappe ticket number and return its public Helpdesk URL.
     res.raise_for_status()
     ticket_id = str(res.json()["data"]["name"])
     return ticket_id, f"{FRAPPE_PUBLIC_ORIGIN}/helpdesk/tickets/{ticket_id}"
@@ -1220,6 +1290,7 @@ class _DRRQueueMetricsAdapter:
         self._pending_fn = pending_fn
 
     def qsize(self) -> int:
+        """Return current pending EduAI job count via the injected backlog callback."""
         return self._pending_fn()
 
 
@@ -1312,6 +1383,7 @@ class EduAIJobQueue:
             self._workers.append(t)
 
     def pending_depth(self) -> int:
+        """Return thread-safe count of queued EduAI requests awaiting worker dispatch."""
         with self._lock:
             return len(self._pending_ids)
 
@@ -2669,65 +2741,82 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 "application/json",
             )
             return
-        # Fetch raw Markdown source for an editable Cookbook page (Admin/IR Analyst only).
+        # Return per-page edit lock state, subtle page/section dates, and active cycle runs.
         if clean_path == "/cookbook-api/lock":
             from urllib.parse import parse_qs
             from urllib.parse import urlparse as _urlparse
 
+            # Resolve target page path and caller email for lock ownership checks.
             qs = parse_qs(_urlparse(self.path).query)
             rel_path = (qs.get("path") or [""])[0].strip()
             actor = self._resolve_user_email() or role
             source_file = self._resolve_cookbook_target(rel_path) if rel_path else None
+            # Mask lock-holder email for read-only viewers while exposing full status to editors.
             status_obj = _cookbook_lock_status(
                 rel_path,
                 actor,
+                # Restrict lock-holder identity strictly to Cookbook editor roles.
                 include_actor=(role in COOKBOOK_EDIT_ROLES),
                 source_file=source_file,
             )
+            # Return serialized lock & metadata payload to the Cookbook banner.
             self._send_bytes(json.dumps(status_obj).encode("utf-8"), "application/json")
             return
+        # Return verified hash-chained Cookbook edit & cycle-run audit events (Admin/IR Analyst only).
         if clean_path == "/cookbook-api/audit":
             from urllib.parse import parse_qs
             from urllib.parse import urlparse as _urlparse
 
+            # Enforce editor RBAC before disclosing audit trail rows.
             if role not in COOKBOOK_EDIT_ROLES:
                 self._send_bytes(b'{"error":"Cookbook audit log requires Admin or IR Analyst role."}', "application/json", HTTPStatus.FORBIDDEN)
                 return
+            # Parse optional resource/office filters and bounded result limit from query string.
             qs = parse_qs(_urlparse(self.path).query)
             rel_path = (qs.get("path") or [""])[0].strip() or None
             office_id = (qs.get("office") or [""])[0].strip().lower() or None
+            # Coerce optional `?limit=` parameter safely, defaulting to 50 recent rows.
             try:
                 limit = int((qs.get("limit") or ["50"])[0])
             except ValueError:
                 limit = 50
+            # Query recent audit events and verify full SHA-256/SHA-384 chain integrity live.
             events = COOKBOOK_STORE.list_audit_events(rel_path, office_id=office_id, limit=limit)
             chain_ok, total_events = COOKBOOK_STORE.verify_chain()
+            # Return verified audit records alongside live chain-integrity summary.
             self._send_bytes(
                 json.dumps({"events": events, "chain_valid": chain_ok, "total_events": total_events}).encode("utf-8"),
                 "application/json",
             )
             return
+        # Return recent Cookbook SOP cycle runs and default active planning cycle label.
         if clean_path == "/cookbook-api/cycle-runs":
             from urllib.parse import parse_qs
             from urllib.parse import urlparse as _urlparse
 
+            # Resolve optional page filter and compute default planning cycle from calendar context.
             qs = parse_qs(_urlparse(self.path).query)
             rel_path = (qs.get("path") or [""])[0].strip() or None
             cal = get_institutional_calendar_context()
             default_cycle = str(cal.get("planning_cycle_code") or cal.get("fiscal_year_label") or datetime.now(UTC).strftime("%Y"))
+            # Query stored cycle runs and return them alongside the EduOSS Kanban shortcut URL.
             runs = COOKBOOK_STORE.list_cycle_runs(rel_path, limit=20)
             self._send_bytes(
                 json.dumps(
                     {
+                        # Include target page path, active planning cycle default, and Kanban URL.
                         "path": rel_path or "",
                         "default_cycle": default_cycle,
                         "kanban_url": f"{FRAPPE_PUBLIC_ORIGIN}/kanban/",
+                        # Attach recent per-cycle Frappe/Kanban execution records.
                         "runs": runs,
                     }
                 ).encode("utf-8"),
+                # Respond with JSON content type for Cookbook header pill hydration.
                 "application/json",
             )
             return
+        # Fetch raw Markdown source for an editable Cookbook page (Admin/IR Analyst only).
         if clean_path == "/cookbook-api/page":
             from urllib.parse import parse_qs
             from urllib.parse import urlparse as _urlparse
@@ -2739,16 +2828,19 @@ class AssistantHandler(BaseHTTPRequestHandler):
             # Parse requested relative Markdown path from query string.
             qs = parse_qs(_urlparse(self.path).query)
             rel_path = (qs.get("path") or [""])[0].strip()
-            # Verify requested page is on the editable allowlist before resolving filesystem path.
+            # Reject page load with HTTP 423 Locked when another editor holds an active edit lease.
             actor = self._resolve_user_email() or role
             lock_st = _cookbook_lock_status(rel_path, actor)
             if lock_st["locked"] and not lock_st["is_mine"]:
+                # Return HTTP 423 with lock holder details so the UI can show read-only countdown.
                 self._send_bytes(
                     json.dumps({**lock_st, "error": f"Page is currently locked by {lock_st['holder']}."}).encode("utf-8"),
                     "application/json",
+                    # Signal write contention via HTTP 423 Locked.
                     HTTPStatus.LOCKED,
                 )
                 return
+            # Verify requested page is on the editable allowlist before resolving filesystem path.
             build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
             editable = set(build_mod["get_editable_cookbook_pages"]())
             # Reject generated or non-editable pages with HTTP 400.
@@ -2905,42 +2997,54 @@ class AssistantHandler(BaseHTTPRequestHandler):
             if slug in build_mod["ALLOWED_CUSTOM_SECTIONS"] or any(x.get("slug") == slug for x in tab_list):
                 self._send_bytes(b'{"error":"A Cookbook tab with that name already exists."}', "application/json", HTTPStatus.BAD_REQUEST)
                 return
-            # Append new custom tab entry, scaffold `index.md`, and rebuild static site.
+            # Append new custom tab entry (with optional `owner_office` desk binding), scaffold `index.md`, and rebuild.
             owner_office = str(payload.get("owner_office", "")).strip().lower()
             tab_entry: dict[str, str] = {"slug": slug, "title": title, "path": rel_path}
             if owner_office:
                 tab_entry["owner_office"] = owner_office
+            # Persist updated custom-tab manifest to disk.
             tab_list.append(tab_entry)
             tabs_file.parent.mkdir(parents=True, exist_ok=True)
             tabs_file.write_text(json.dumps(tab_list, indent=2) + "\n", encoding="utf-8")
+            # Scaffold initial tab landing Markdown if absent before triggering Zensical build.
             initial_md = f"# {title}\n\n## Overview\n\nAdd certified recipes, governance rules, or runbooks for **{title}** here.\n"
             if not target.exists():
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(initial_md, encoding="utf-8")
+            # Rebuild static Cookbook bundle so the new navigation tab is published immediately.
             build_mod["main"]()
+            # Record both tab creation and initial index-page creation inside the hash-chained audit DB.
             actor = self._resolve_user_email() or role
             COOKBOOK_STORE.record_mutation(
+                # Identify custom tab resource and creation verb.
                 "tab",
                 slug,
                 "create_tab",
+                # Record actor identity, optional office desk, and display title.
                 actor,
                 role,
                 office_id=owner_office,
+                # Capture tab title and human-readable audit summary.
                 title=title,
                 summary=f"Created Cookbook tab '{title}'",
             )
+            # Record the newly created tab landing page so timestamps and section hashes initialize immediately.
             COOKBOOK_STORE.record_mutation(
                 "page",
                 rel_path,
                 "create",
+                # Bind page entry to its parent tab slug and optional owning office desk.
                 actor,
                 role,
                 parent_key=slug,
                 office_id=owner_office,
+                # Store initial title and Markdown content for per-section SHA-256 tracking.
                 title=title,
                 content=target.read_text(encoding="utf-8"),
+                # Annotate creation event with tab index path.
                 summary=f"Created tab index page '{rel_path}'",
             )
+        # Emit structured audit log and return the newly created tab URL.
         log_event(LOGGER, logging.INFO, "Cookbook tab created", slug=slug, path=rel_path, role=role)
         self._send_bytes(
             json.dumps({"status": "created", "slug": slug, "path": rel_path, "url": f"/cookbook/{slug}/"}).encode("utf-8"),
@@ -2994,19 +3098,23 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 )
             # Rebuild static Cookbook bundle so the new page appears in navigation.
             build_mod["main"]()
+            # Persist page creation metadata and initial section hashes into `cookbook_audit.db`.
             actor = self._resolve_user_email() or role
             COOKBOOK_STORE.record_mutation(
                 "page",
                 rel_path,
+                # Record creation event with actor, role, and parent section slug.
                 "create",
                 actor,
                 role,
                 parent_key=sec,
+                # Resolve owning office desk and attach initial Markdown bytes for SHA-256 provenance.
                 office_id=_cookbook_office_id_for_path(rel_path),
                 title=title,
                 content=target.read_text(encoding="utf-8"),
                 summary=f"Created page '{title}' in '{sec}'",
             )
+        # Emit structured log and return newly created relative page path.
         log_event(LOGGER, logging.INFO, "Cookbook page created", path=rel_path, role=role)
         self._send_bytes(json.dumps({"status": "created", "path": rel_path}).encode("utf-8"), "application/json")
 
@@ -3053,17 +3161,21 @@ class AssistantHandler(BaseHTTPRequestHandler):
             if target.is_file():
                 target.unlink()
             build_mod["main"]()
+            # Record page deletion inside the hash-chained SQLite audit trail.
             actor = self._resolve_user_email() or role
             COOKBOOK_STORE.record_mutation(
                 "page",
                 rel_path,
+                # Record deletion actor and RBAC role.
                 "delete",
                 actor,
                 role,
+                # Tag deletion with section slug and optional owning office desk.
                 parent_key=sec,
                 office_id=_cookbook_office_id_for_path(rel_path),
                 summary=f"Deleted custom page '{rel_path}'",
             )
+        # Compute safe post-delete redirect URL inside the enclosing section and respond.
         redirect_url = section_home_urls.get(sec, f"/cookbook/{sec}/" if sec else "/cookbook/")
         log_event(LOGGER, logging.INFO, "Cookbook page deleted", path=rel_path, role=role)
         self._send_bytes(json.dumps({"status": "deleted", "path": rel_path, "redirect_url": redirect_url}).encode("utf-8"), "application/json")
@@ -3115,15 +3227,18 @@ class AssistantHandler(BaseHTTPRequestHandler):
             if target_dir.is_dir():
                 shutil.rmtree(target_dir)
             build_mod["main"]()
+            # Record custom tab deletion in `cookbook_audit.db` (cascading child page metadata).
             actor = self._resolve_user_email() or role
             COOKBOOK_STORE.record_mutation(
                 "tab",
                 slug,
+                # Persist deletion action, actor email, role, and human-readable summary.
                 "delete_tab",
                 actor,
                 role,
                 summary=f"Deleted custom tab '{slug}'",
             )
+        # Emit structured deletion log and redirect client back to Cookbook home.
         log_event(LOGGER, logging.INFO, "Cookbook tab deleted", slug=slug, role=role)
         self._send_bytes(json.dumps({"status": "deleted", "slug": slug, "redirect_url": "/cookbook/"}).encode("utf-8"), "application/json")
 
@@ -3157,29 +3272,43 @@ class AssistantHandler(BaseHTTPRequestHandler):
             # Rebuild static site and read freshly hydrated Markdown content.
             build_mod["main"]()
             refreshed = target.read_text(encoding="utf-8") if target.is_file() else ""
+            # Audit the generated-page reset and resync per-section hashes in SQLite.
             actor = self._resolve_user_email() or role
             COOKBOOK_STORE.record_mutation(
                 "page",
                 rel_path,
+                # Log reset actor and RBAC role against the target page.
                 "reset",
                 actor,
                 role,
+                # Associate reset with parent section, optional office desk, and refreshed Markdown digest.
                 parent_key=rel_path.split("/", 1)[0] if "/" in rel_path else "",
                 office_id=_cookbook_office_id_for_path(rel_path),
                 content=refreshed,
                 summary=f"Reset generated page '{rel_path}'",
             )
+        # Return regenerated Markdown body so the editor refreshes in place.
         self._send_bytes(json.dumps({"status": "reset", "path": rel_path, "content": refreshed}).encode("utf-8"), "application/json")
 
     def _handle_cookbook_lock(self, role: str, payload: dict[str, object]) -> None:
+        """Acquire or renew an exclusive per-page Cookbook edit lock.
+
+        Args:
+            role: Verified caller RBAC role.
+            payload: Parsed JSON POST body containing ``path``.
+        """
+        # Enforce editor RBAC and require a non-empty relative Markdown page path.
         if not self._require_cookbook_editor(role, "Cookbook editing requires Admin or IR Analyst role."):
             return
+        # Extract and validate target page path from JSON payload.
         rel_path = str(payload.get("path", "")).strip()
         if not rel_path:
             self._send_bytes(b'{"error":"path is required."}', "application/json", HTTPStatus.BAD_REQUEST)
             return
+        # Acquire or extend the caller's lease, returning HTTP 423 Locked on conflict.
         actor = self._resolve_user_email() or role
         ok, lock_info = _acquire_cookbook_lock(rel_path, actor)
+        # Serialize lease metadata with HTTP 200 (acquired) or HTTP 423 (contended).
         self._send_bytes(
             json.dumps(lock_info).encode("utf-8"),
             "application/json",
@@ -3187,8 +3316,16 @@ class AssistantHandler(BaseHTTPRequestHandler):
         )
 
     def _handle_cookbook_unlock(self, role: str, payload: dict[str, object]) -> None:
+        """Release an active per-page Cookbook edit lock owned by the caller.
+
+        Args:
+            role: Verified caller RBAC role.
+            payload: Parsed JSON POST body containing ``path`` and optional ``force`` (Admin only).
+        """
+        # Enforce editor RBAC and allow Admin callers to force-unlock stale leases.
         if not self._require_cookbook_editor(role, "Cookbook editing requires Admin or IR Analyst role."):
             return
+        # Resolve target page path and release matching lock row in SQLite.
         rel_path = str(payload.get("path", "")).strip()
         actor = self._resolve_user_email() or role
         res = _release_cookbook_lock(rel_path, actor, force=(role == "admin" and bool(payload.get("force"))))
@@ -3210,33 +3347,42 @@ class AssistantHandler(BaseHTTPRequestHandler):
         if not isinstance(new_content, str):
             self._send_bytes(b'{"error":"content must be a string."}', "application/json", HTTPStatus.BAD_REQUEST)
             return
-        # Verify requested page is editable and resolves inside `COOKBOOK_SOURCE_DIR`.
+        # Enforce exclusive edit-lock ownership before validating or writing Markdown.
         actor = self._resolve_user_email() or role
         lock_st = _cookbook_lock_status(rel_path, actor)
         if lock_st["locked"] and not lock_st["is_mine"]:
+            # Reject concurrent overwrite attempts with HTTP 423 Locked.
             self._send_bytes(
                 json.dumps({**lock_st, "error": f"Page is currently locked by {lock_st['holder']}."}).encode("utf-8"),
                 "application/json",
+                # Return HTTP 423 Locked so client UI displays active lock holder details.
                 HTTPStatus.LOCKED,
             )
             return
+        # Enforce the `MAX_TABLE_COLS` (6-column) screen-fit cap on non-fenced Markdown tables.
         build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
         max_table_cols = int(build_mod.get("MAX_TABLE_COLS", 6))
         in_fence = False
+        # Scan Markdown line by line while tracking fenced code blocks.
         for md_line in new_content.splitlines():
             s_line = md_line.strip()
+            # Skip table-like pipe syntax appearing inside fenced code blocks.
             if s_line.startswith(("```", "~~~")):
                 in_fence = not in_fence
                 continue
+            # Reject non-separator Markdown table rows exceeding `max_table_cols`.
             if not in_fence and s_line.startswith("|") and s_line.endswith("|") and "---" not in s_line:
                 col_count = len(s_line.strip("|").split("|"))
                 if col_count > max_table_cols:
+                    # Return HTTP 400 explaining the 6-column table cap before mutating disk.
                     self._send_bytes(
                         json.dumps({"error": f"Cookbook tables are limited to {max_table_cols} columns so content fits cleanly on screen."}).encode("utf-8"),
                         "application/json",
+                        # Reject oversized Markdown table payload cleanly with HTTP 400.
                         HTTPStatus.BAD_REQUEST,
                     )
                     return
+        # Verify requested page is on the editable allowlist before resolving destination path.
         editable = set(build_mod["get_editable_cookbook_pages"]())
         # Reject generated or non-editable Cookbook pages cleanly with HTTP 400.
         if rel_path not in editable:
@@ -3252,113 +3398,154 @@ class AssistantHandler(BaseHTTPRequestHandler):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(new_content, encoding="utf-8")
             build_mod["main"]()
+            # Record hash-chained edit provenance, diff per-section dates, and release the caller's lock.
             COOKBOOK_STORE.record_mutation(
                 "page",
                 rel_path,
+                # Record edit event with actor email and RBAC role.
                 "edit",
                 actor,
                 role,
+                # Associate edit with parent section, optional office desk, and full content digest.
                 parent_key=rel_path.split("/", 1)[0] if "/" in rel_path else "",
                 office_id=_cookbook_office_id_for_path(rel_path),
                 content=new_content,
+                # Release caller's active edit lock atomically upon publish.
                 summary=f"Published edits to '{rel_path}'",
                 release_actor_lock=True,
             )
+        # Emit structured publish audit log and respond with published status JSON.
         log_event(LOGGER, logging.INFO, "Cookbook page published", path=rel_path, role=role)
         self._send_bytes(json.dumps({"status": "published", "path": rel_path}).encode("utf-8"), "application/json")
 
     def _handle_cookbook_cycle_run(self, role: str, payload: dict[str, object]) -> None:
+        """Instantiate an idempotent Frappe/Kanban cycle run ticket from a Cookbook checklist page.
+
+        Args:
+            role: Verified caller RBAC role.
+            payload: Parsed JSON POST body containing ``path`` and optional ``cycle_label``.
+        """
+        # Enforce Admin/IR Analyst RBAC, extract checklist steps, and guarantee idempotent per-cycle runs.
         if not self._require_cookbook_editor(role, "Starting a Cookbook cycle run requires Admin or IR Analyst role."):
             return
+        # Resolve target Cookbook Markdown file safely inside `COOKBOOK_SOURCE_DIR`.
         rel_path = str(payload.get("path", "")).strip()
         target = self._resolve_cookbook_target(rel_path)
+        # Return HTTP 404 when the requested Markdown source page does not exist.
         if target is None or not target.is_file():
             self._send_bytes(b'{"error":"Cookbook page not found."}', "application/json", HTTPStatus.NOT_FOUND)
             return
+        # Parse non-fenced Markdown task-list items and reject pages without a checklist.
         raw_md = target.read_text(encoding="utf-8")
         items = _cookbook_audit_store.extract_markdown_checklist_items(raw_md)
         if not items:
+            # Refuse cycle instantiation on non-checklist Cookbook pages.
             self._send_bytes(
                 b'{"error":"This Cookbook page does not contain a task checklist to instantiate."}',
                 "application/json",
+                # Return HTTP 400 Bad Request when no Markdown task items exist.
                 HTTPStatus.BAD_REQUEST,
             )
             return
+        # Default `cycle_label` to the active institutional planning cycle when omitted.
         cal = get_institutional_calendar_context()
         default_cycle = str(cal.get("planning_cycle_code") or cal.get("fiscal_year_label") or datetime.now(UTC).strftime("%Y"))
+        # Normalize whitespace and bound `cycle_label` length to 48 chars.
         cycle_label = re.sub(r"\s+", " ", str(payload.get("cycle_label") or default_cycle).strip())[:48]
         if not cycle_label:
             self._send_bytes(b'{"error":"cycle_label is required."}', "application/json", HTTPStatus.BAD_REQUEST)
             return
 
+        # Return the existing cycle ticket idempotently when `(rel_path, cycle_label)` already ran.
         existing = COOKBOOK_STORE.get_cycle_run(rel_path, cycle_label)
         if existing is not None:
+            # Surface existing ticket metadata with `already_exists=True` to avoid duplicate Kanban cards.
             self._send_bytes(
                 json.dumps(
                     {
+                        # Indicate idempotent hit on an already-started planning cycle run.
                         "status": "existing",
                         "already_exists": True,
                         "cycle_label": existing["cycle_label"],
+                        # Include Frappe Helpdesk ticket link and EduOSS Kanban shortcut.
                         "ticket_id": existing["frappe_ticket_id"],
                         "ticket_url": existing["frappe_ticket_url"],
                         "kanban_url": f"{FRAPPE_PUBLIC_ORIGIN}/kanban/",
+                        # Include pinned template checklist count, revision, and SHA-256 digest.
                         "checklist_count": existing["checklist_count"],
                         "template_revision": existing["template_revision"],
                         "template_sha256": existing["template_sha256"],
                     }
                 ).encode("utf-8"),
+                # Respond with JSON payload so the Cookbook pill links directly to the existing ticket.
                 "application/json",
             )
             return
 
+        # Extract H1 title, current SQLite revision, and exact Markdown SHA-256 for accreditation provenance.
         h1_match = re.search(r"^#\s+(.+?)\s*$", raw_md, re.MULTILINE)
         page_title = h1_match.group(1).strip() if h1_match else rel_path
         page_meta, _ = COOKBOOK_STORE.get_resource_bundle(rel_path, include_actor=False, source_file=target)
+        # Resolve integer revision and full SHA-256 digest of the active Markdown template.
         rev = int(str(page_meta.get("revision", 0))) if page_meta is not None else 0
         tpl_sha = _cookbook_audit_store._sha256_text(raw_md)
+        # Create the live Frappe `HD Ticket` pre-loaded with all extracted checklist steps.
         actor = self._resolve_user_email() or role
         try:
+            # Submit structured cycle run ticket to Frappe Helpdesk / EduOSS Kanban.
             ticket_id, ticket_url = _submit_cookbook_cycle_to_frappe(
                 rel_path,
                 page_title,
                 cycle_label,
+                # Pass extracted checklist steps and pinned template revision/SHA-256 provenance.
                 items,
                 template_sha256=tpl_sha,
                 template_revision=rev,
+                # Attribute ticket creation to verified OIDC email and RBAC role.
                 actor_email=actor,
                 role=role,
             )
         except requests.RequestException as exc:
+            # Surface Frappe Desk outages cleanly as HTTP 502 Bad Gateway.
             self._send_bytes(json.dumps({"error": str(exc)}).encode("utf-8"), "application/json", HTTPStatus.BAD_GATEWAY)
             return
 
+        # Persist the cycle run and hash-chained `start_cycle_run` audit event atomically in SQLite.
         rec = COOKBOOK_STORE.record_cycle_run(
             rel_path,
             cycle_label,
+            # Pin template revision, SHA-256 digest, and checklist item count.
             template_revision=rev,
             template_sha256=tpl_sha,
             checklist_count=len(items),
+            # Store newly created Frappe ticket ID/URL plus initiating staff identity.
             frappe_ticket_id=ticket_id,
             frappe_ticket_url=ticket_url,
             actor_email=actor,
+            # Tag run with caller role and optional owning office desk.
             actor_role=role,
             office_id=_cookbook_office_id_for_path(rel_path),
         )
+        # Emit structured log entry and return the created cycle ticket link + provenance payload.
         log_event(LOGGER, logging.INFO, "Cookbook cycle run started", path=rel_path, cycle=cycle_label, ticket_id=ticket_id, role=role)
         self._send_bytes(
             json.dumps(
                 {
+                    # Indicate newly created Frappe/Kanban execution ticket.
                     "status": "created",
                     "already_exists": False,
                     "cycle_label": rec["cycle_label"],
+                    # Return live Frappe Helpdesk ticket link and Kanban board URL.
                     "ticket_id": ticket_id,
                     "ticket_url": ticket_url,
                     "kanban_url": f"{FRAPPE_PUBLIC_ORIGIN}/kanban/",
+                    # Return checklist count and immutable template provenance fields.
                     "checklist_count": len(items),
                     "template_revision": rev,
                     "template_sha256": tpl_sha,
                 }
             ).encode("utf-8"),
+            # Deliver JSON response for immediate Cookbook header pill update.
             "application/json",
         )
 
@@ -3563,15 +3750,18 @@ class AssistantHandler(BaseHTTPRequestHandler):
 
         # Dispatch Cookbook CMS mutation routes or EduAI escalation/query handlers.
         cookbook_routes = {
+            # Concurrency edit-lock acquisition/release endpoints.
             "/cookbook-api/lock": self._handle_cookbook_lock,
             "/cookbook-api/unlock": self._handle_cookbook_unlock,
+            # Custom tab and page creation/deletion endpoints.
             "/cookbook-api/create-tab": self._handle_cookbook_create_tab,
             "/cookbook-api/create": self._handle_cookbook_create_page,
             "/cookbook-api/delete-page": self._handle_cookbook_delete_page,
-            # Map tab deletion, generated-page reset, and Markdown publish handlers.
+            # Map tab deletion, generated-page reset, Markdown publish, and cycle-run handlers.
             "/cookbook-api/delete-tab": self._handle_cookbook_delete_tab,
             "/cookbook-api/reset": self._handle_cookbook_reset,
             "/cookbook-api/save": self._handle_cookbook_save,
+            # Instantiate idempotent per-cycle Frappe/Kanban run from SOP checklist pages.
             "/cookbook-api/cycle-run": self._handle_cookbook_cycle_run,
         }
         handler = cookbook_routes.get(self.path)

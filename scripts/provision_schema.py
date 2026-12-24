@@ -786,12 +786,15 @@ def provision_to_env_overrides(
         "MAIL_FROM": mail_from_addr,
         "SMTP_USE_STARTTLS": "true" if cfg.email.smtp_use_starttls else "false",
         "ALERT_MODE": "live" if effective_sec == "standup" and cfg.mode == "production" else "shadow",
+        # Emit Option B read-only IR Analyst DuckDB policy flags (plaintext SSN always forbidden).
         "EDUOSS_ANALYST_ENABLE_SUPERSET_DB": "true" if cfg.analyst_access.enable_superset_analyst_db else "false",
         "EDUOSS_ANALYST_INCLUDE_SNAPSHOTS": "true" if cfg.analyst_access.include_snapshots_schema else "false",
         "EDUOSS_ANALYST_INCLUDE_SILVER": "true" if cfg.analyst_access.include_silver_schema else "false",
+        # Granular column-visibility and L4/CSV governance toggles for `eduoss_duckdb_analyst`.
         "EDUOSS_ANALYST_ALLOW_NAMES_CONTACT": "true" if cfg.analyst_access.allow_student_names_and_contact else "false",
         "EDUOSS_ANALYST_ALLOW_DOB": "true" if cfg.analyst_access.allow_birth_date else "false",
         "EDUOSS_ANALYST_ALLOW_SSN_HASH": "true" if cfg.analyst_access.allow_ssn_hash_join_key else "false",
+        # Toggle L4 Restricted aid tables and Superset SQL Lab CSV export separately.
         "EDUOSS_ANALYST_ALLOW_L4": "true" if cfg.analyst_access.allow_l4_restricted_tables else "false",
         "EDUOSS_ANALYST_ALLOW_CSV": "true" if cfg.analyst_access.allow_analyst_csv_export else "false",
     }
