@@ -503,53 +503,152 @@
         tableTools.className = "edu-edit-table-tools";
         var activeTable = null;
         var activeRow = null;
-        [["+ Row", function () {
-          if (!activeTable) return;
-          var tbody = activeTable.querySelector("tbody") || activeTable;
-          var cols = (activeTable.querySelector("tr") || { cells: [] }).cells.length || 2;
-          var tr = document.createElement("tr");
-          for (var c = 0; c < cols; c++) {
-            var td = document.createElement("td");
-            td.textContent = "Value";
-            tr.appendChild(td);
-          }
-          tbody.appendChild(tr);
-          preview.dispatchEvent(new Event("input"));
-        }], ["+ Col", function () {
-          if (!activeTable) return;
-          var maxCols = (tabSummary && tabSummary.max_table_cols) || 6;
-          var curCols = activeTable.querySelector("tr") ? activeTable.querySelector("tr").children.length : 0;
-          if (curCols >= maxCols) return;
-          Array.prototype.forEach.call(activeTable.querySelectorAll("tr"), function (tr) {
-            var isHead = tr.parentNode && tr.parentNode.tagName.toLowerCase() === "thead";
-            var cell = document.createElement(isHead ? "th" : "td");
-            cell.textContent = isHead ? "Column" : "Value";
-            tr.appendChild(cell);
-          });
-          preview.dispatchEvent(new Event("input"));
-          updateActiveTools();
-        }], ["− Col", function () {
-          if (!activeTable) return;
-          var curCols = activeTable.querySelector("tr") ? activeTable.querySelector("tr").children.length : 0;
-          if (curCols <= 1) return;
-          Array.prototype.forEach.call(activeTable.querySelectorAll("tr"), function (tr) {
-            if (tr.lastElementChild) tr.lastElementChild.remove();
-          });
-          preview.dispatchEvent(new Event("input"));
-          updateActiveTools();
-        }], ["− Row", function () {
-          if (activeRow && activeRow.parentNode && activeRow.parentNode.tagName.toLowerCase() === "tbody") {
-            activeRow.remove();
+        var activeCell = null;
+        var ROW_ICON_SVG =
+          '<svg class="edu-stepper-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">' +
+          '<rect x="2" y="2.2" width="12" height="11.6" rx="1.6"/>' +
+          '<rect x="2.6" y="6.2" width="10.8" height="3.6" fill="currentColor" fill-opacity="0.22" stroke="none"/>' +
+          '<line x1="2" y1="6.1" x2="14" y2="6.1"/><line x1="2" y1="9.9" x2="14" y2="9.9"/>' +
+          "</svg>";
+        var COL_ICON_SVG =
+          '<svg class="edu-stepper-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">' +
+          '<rect x="2" y="2.2" width="12" height="11.6" rx="1.6"/>' +
+          '<rect x="6.2" y="2.8" width="3.6" height="10.4" fill="currentColor" fill-opacity="0.22" stroke="none"/>' +
+          '<line x1="6.1" y1="2.2" x2="6.1" y2="13.8"/><line x1="9.9" y1="2.2" x2="9.9" y2="13.8"/>' +
+          "</svg>";
+
+        function focusTableCell(cell) {
+          if (!cell) return;
+          try {
+            var r = document.createRange();
+            r.selectNodeContents(cell);
+            r.collapse(true);
+            var s = window.getSelection();
+            if (s) {
+              s.removeAllRanges();
+              s.addRange(r);
+            }
+          } catch (_e) {}
+        }
+
+        function buildTableStepper(label, iconSvg, onMinus, minusAction, onPlus, plusAction) {
+          var grp = document.createElement("div");
+          grp.className = "edu-table-stepper";
+          grp.setAttribute("role", "group");
+          grp.setAttribute("aria-label", label);
+
+          var minBtn = document.createElement("button");
+          minBtn.type = "button";
+          minBtn.className = "edu-stepper-btn";
+          minBtn.dataset.tableAction = minusAction;
+          minBtn.textContent = "−";
+          minBtn.title = "Remove " + label.toLowerCase();
+          minBtn.setAttribute("aria-label", "Remove " + label.toLowerCase());
+          minBtn.onmousedown = function (ev) { ev.preventDefault(); };
+          minBtn.onclick = onMinus;
+
+          var ico = document.createElement("span");
+          ico.className = "edu-stepper-glyph";
+          ico.title = label;
+          ico.innerHTML = iconSvg;
+
+          var plsBtn = document.createElement("button");
+          plsBtn.type = "button";
+          plsBtn.className = "edu-stepper-btn";
+          plsBtn.dataset.tableAction = plusAction;
+          plsBtn.textContent = "+";
+          plsBtn.title = "Add " + label.toLowerCase();
+          plsBtn.setAttribute("aria-label", "Add " + label.toLowerCase());
+          plsBtn.onmousedown = function (ev) { ev.preventDefault(); };
+          plsBtn.onclick = onPlus;
+
+          grp.appendChild(minBtn);
+          grp.appendChild(ico);
+          grp.appendChild(plsBtn);
+          return grp;
+        }
+
+        tableTools.appendChild(buildTableStepper(
+          "Row",
+          ROW_ICON_SVG,
+          function () {
+            if (!activeTable) return;
+            var tbody = activeTable.querySelector("tbody") || activeTable;
+            var bodyRows = Array.prototype.slice.call(tbody.querySelectorAll("tr"));
+            if (bodyRows.length <= 1) return;
+            var targetRow = activeRow && activeRow.parentNode === tbody ? activeRow : bodyRows[bodyRows.length - 1];
+            if (!targetRow) return;
+            var colIdx = activeCell ? activeCell.cellIndex : 0;
+            var nextRow = targetRow.nextElementSibling || targetRow.previousElementSibling;
+            targetRow.remove();
+            if (nextRow && nextRow.cells && nextRow.cells.length) {
+              focusTableCell(nextRow.cells[Math.min(colIdx, nextRow.cells.length - 1)]);
+            }
             preview.dispatchEvent(new Event("input"));
-          }
-        }]].forEach(function (pair) {
-          var tb = document.createElement("button");
-          tb.type = "button";
-          tb.className = "edu-tool-btn wide";
-          tb.textContent = pair[0];
-          tb.onclick = pair[1];
-          tableTools.appendChild(tb);
-        });
+            updateActiveTools();
+          },
+          "row-del",
+          function () {
+            if (!activeTable) return;
+            var tbody = activeTable.querySelector("tbody") || activeTable;
+            var cols = (activeTable.querySelector("tr") || { cells: [] }).cells.length || 2;
+            var tr = document.createElement("tr");
+            for (var c = 0; c < cols; c++) {
+              var td = document.createElement("td");
+              td.textContent = "Value";
+              tr.appendChild(td);
+            }
+            if (activeRow && activeRow.parentNode === tbody) {
+              tbody.insertBefore(tr, activeRow.nextSibling);
+            } else {
+              tbody.insertBefore(tr, tbody.firstChild);
+            }
+            focusTableCell(tr.cells[activeCell ? Math.min(activeCell.cellIndex, tr.cells.length - 1) : 0]);
+            preview.dispatchEvent(new Event("input"));
+            updateActiveTools();
+          },
+          "row-add"
+        ));
+
+        tableTools.appendChild(buildTableStepper(
+          "Column",
+          COL_ICON_SVG,
+          function () {
+            if (!activeTable) return;
+            var curCols = activeTable.querySelector("tr") ? activeTable.querySelector("tr").children.length : 0;
+            if (curCols <= 1) return;
+            var colIdx = activeCell && activeCell.cellIndex >= 0 ? activeCell.cellIndex : curCols - 1;
+            Array.prototype.forEach.call(activeTable.querySelectorAll("tr"), function (tr) {
+              var targetCell = tr.children[colIdx] || tr.lastElementChild;
+              if (targetCell) targetCell.remove();
+            });
+            if (activeRow && activeRow.cells && activeRow.cells.length) {
+              focusTableCell(activeRow.cells[Math.min(colIdx, activeRow.cells.length - 1)]);
+            }
+            preview.dispatchEvent(new Event("input"));
+            updateActiveTools();
+          },
+          "col-del",
+          function () {
+            if (!activeTable) return;
+            var maxCols = (tabSummary && tabSummary.max_table_cols) || 6;
+            var curCols = activeTable.querySelector("tr") ? activeTable.querySelector("tr").children.length : 0;
+            if (curCols >= maxCols) return;
+            var insertIdx = activeCell && activeCell.cellIndex >= 0 ? activeCell.cellIndex + 1 : curCols;
+            Array.prototype.forEach.call(activeTable.querySelectorAll("tr"), function (tr) {
+              var isHead = tr.parentNode && tr.parentNode.tagName.toLowerCase() === "thead";
+              var cell = document.createElement(isHead ? "th" : "td");
+              cell.textContent = isHead ? "Column" : "Value";
+              tr.insertBefore(cell, tr.children[insertIdx] || null);
+            });
+            if (activeRow && activeRow.cells && activeRow.cells[insertIdx]) {
+              focusTableCell(activeRow.cells[insertIdx]);
+            }
+            preview.dispatchEvent(new Event("input"));
+            updateActiveTools();
+          },
+          "col-add"
+        ));
 
         var hintEl = document.createElement("span");
         hintEl.className = "edu-edit-hint";
@@ -628,16 +727,22 @@
             var anchorEl = sel && sel.anchorNode ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement) : null;
             activeTable = anchorEl && preview.contains(anchorEl) ? anchorEl.closest("table") : null;
             activeRow = anchorEl && preview.contains(anchorEl) ? anchorEl.closest("tr") : null;
+            activeCell = anchorEl && preview.contains(anchorEl) ? anchorEl.closest("td, th") : null;
             tableTools.classList.toggle("open", Boolean(activeTable));
             if (activeTable) {
               var maxCols = (tabSummary && tabSummary.max_table_cols) || 6;
               var curCols = activeTable.querySelector("tr") ? activeTable.querySelector("tr").children.length : 0;
+              var tbodyEl = activeTable.querySelector("tbody") || activeTable;
+              var bodyRowCount = tbodyEl.querySelectorAll("tr").length;
               Array.prototype.forEach.call(tableTools.querySelectorAll("button"), function (b) {
-                if (b.textContent === "+ Col") {
+                var act = b.dataset.tableAction || "";
+                if (act === "col-add") {
                   b.disabled = curCols >= maxCols;
                   b.title = curCols >= maxCols ? ("Max " + maxCols + " columns so tables fit cleanly on screen") : "Add column";
-                } else if (b.textContent === "− Col") {
+                } else if (act === "col-del") {
                   b.disabled = curCols <= 1;
+                } else if (act === "row-del") {
+                  b.disabled = bodyRowCount <= 1;
                 }
               });
             }

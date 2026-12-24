@@ -17,7 +17,7 @@ flowchart TD
 
 | Dagster Sensor / Profiler | Trigger Condition | Frappe Queue & Priority | First Action |
 | :--- | :--- | :--- | :--- |
-| `elt_failure_alert_sensor` | Any asset failure in `eduoss_daily_elt_job` | `ir-core-analytics` (`P1_Critical`) | Inspect Dagster run logs (`:3000`) & Postgres/MinIO health |
+| `elt_failure_alert_sensor` | Any asset failure in `eduoss_daily_elt_job` | `ir-core-analytics` (`P1_Critical`) | Inspect Dagster run logs (`/dagster/`) & Postgres/MinIO health |
 | `frappe_quarantine_triage_sensor` (`UNMAPPED_PROGRAM_CODE`) | `COUNT(*) > 0` in `main_quarantine.quarantine_unmapped_programs` | `ir-steward-registrar` (`P3_Standard`) | Add missing `(program_code, plan_code, subplan_code)` to `seed_program_plan_crosswalk.csv` |
 | `frappe_quarantine_triage_sensor` (`UNMAPPED_FUND_CODE`) | `COUNT(*) > 0` in `main_quarantine.quarantine_orphan_aid` | `ir-steward-finaid` (`P3_Standard`) | Reconcile disbursed aid vs. withdrawn/unregistered `term_code` in SIS (check R2T4 exposure) |
 | `metadata_drift_profiler.py` | Modified Z-Score `|z| > 3.5` across historical periods | Logged to `data/exports/data_drift_profile.json` | Compare latest term row count / numeric mean against trailing median |
@@ -42,7 +42,7 @@ flowchart TD
 
 ## 3. Resolution Loop
 
-1. Open the auto-created ticket in **Frappe Helpdesk** (`http://127.0.0.1:8089/helpdesk`).
+1. Open the auto-created ticket in **Frappe Helpdesk** ([`/helpdesk`](https://localhost/helpdesk)).
 2. Inspect the quarantined rows in `data/university_lakehouse.duckdb` (`L3`/`L4` restricted — never exposed in Superset or EduAI).
 3. Submit a PR updating `seed_program_plan_crosswalk.csv` or coordinate with Financial Aid / Registrar to correct the source SIS record.
 4. Run `make dbt-build` and verify `assert_100pct_program_plan_crosswalk_coverage` and `assert_no_orphan_aid` pass before resolving the ticket.

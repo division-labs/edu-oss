@@ -1,6 +1,6 @@
 # Superset BI & Role-Level Security (RLS) Guide
 
-Apache Superset ([`http://127.0.0.1:8088/superset/dashboard/eduoss-executive-command-center/`](http://127.0.0.1:8088/superset/dashboard/eduoss-executive-command-center/)) serves the **Institutionally Certified** tier of our 3-Tier BI Certification Ladder (`Sandbox` → `Department Verified` → `Institutionally Certified`).
+Apache Superset ([`/superset/`](https://localhost/superset/dashboard/eduoss-executive-command-center/)) serves the **Institutionally Certified** tier of our 3-Tier BI Certification Ladder (`Sandbox` → `Department Verified` → `Institutionally Certified`).
 
 ## 1. Dashboard Architecture (`edu-oss Institutional Analytics (Certified)`)
 

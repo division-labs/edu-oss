@@ -115,25 +115,34 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 24px;
+  padding: 7px 20px;
   background: #ffffff;
   border-bottom: 1px solid rgba(15, 23, 42, 0.06);
   flex-shrink: 0;
+  flex-wrap: nowrap;
 }
 
 .edu-edit-tools-row {
   display: flex;
   align-items: center;
-  gap: 2px;
-  flex-wrap: wrap;
+  gap: 1px;
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.edu-edit-tools-row::-webkit-scrollbar {
+  display: none;
 }
 
 .edu-tool-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
   border-radius: 7px;
   padding: 0;
   font-size: 11.5px;
@@ -142,17 +151,33 @@
   border: 1px solid transparent;
   background: transparent;
   color: #4b5563;
-  transition: background 120ms ease, color 120ms ease;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease, opacity 120ms ease;
 }
 
 .edu-tool-btn.wide {
   width: auto;
-  padding: 0 9px;
+  height: 25px;
+  padding: 0 8px;
+  font-size: 11px;
+  white-space: nowrap;
+  border-color: rgba(15, 23, 42, 0.1);
+  background: #f8fafc;
+  color: #334155;
+}
+
+.edu-tool-btn.wide:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
 }
 
 .edu-tool-btn:hover {
   background: #f3f4f6;
   color: #111827;
+}
+
+.edu-tool-btn.wide:hover:not(:disabled) {
+  background: #f1f5f9;
+  border-color: rgba(15, 23, 42, 0.18);
 }
 
 .edu-tool-btn.active {
@@ -172,14 +197,20 @@
 .edu-tool-sep {
   width: 1px;
   height: 14px;
+  flex-shrink: 0;
   background: rgba(15, 23, 42, 0.09);
-  margin: 0 5px;
+  margin: 0 3px;
 }
 
 .edu-edit-hint {
   font-size: 11px;
   color: #9ca3af;
   white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.edu-edit-table-tools.open + .edu-edit-hint {
+  display: none;
 }
 
 .edu-edit-segmented {
@@ -688,12 +719,71 @@
 .edu-edit-table-tools {
   display: none;
   align-items: center;
-  gap: 3px;
+  gap: 6px;
   margin-left: auto;
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding-left: 8px;
+  border-left: 1px solid rgba(15, 23, 42, 0.08);
 }
 
 .edu-edit-table-tools.open {
   display: inline-flex;
+}
+
+.edu-table-stepper {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: #f8fafc;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.edu-stepper-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: #475569;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+
+.edu-stepper-btn:hover:not(:disabled) {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.edu-stepper-btn:disabled {
+  opacity: 0.32;
+  cursor: not-allowed;
+}
+
+.edu-stepper-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  height: 100%;
+  color: #334155;
+  border-left: 1px solid rgba(15, 23, 42, 0.06);
+  border-right: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+.edu-stepper-icon {
+  width: 14px;
+  height: 14px;
+  display: block;
 }
 
 .edu-edit-slash-menu {
