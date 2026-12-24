@@ -59,12 +59,13 @@ OIDC_GROUP_CLAIM = os.getenv("OIDC_GROUP_CLAIM", "groups").strip() or "groups"
 
 
 def _load_role_mapping() -> dict[str, list[str]]:
-    # Keep built-in Gamma out of eduoss-dean-eng so `superset init` cannot re-grant `can_csv`;
-    # EduOSS_Provost / EduOSS_IR_Analyst can similarly drop Alpha when centralized role toggles land.
+    # Keep built-in Alpha/Gamma out of custom EduOSS_* role mappings so `superset init` cannot
+    # re-grant `all_database_access` (to Provost) or `can_csv` (to Deans) and every role stays
+    # independently configurable via a future Portal Settings dialog.
     default_map = {
         "eduoss-admin": ["Admin"],
-        "eduoss-provost": ["Alpha", "EduOSS_Provost"],
-        "eduoss-ir-analyst": ["Alpha", "EduOSS_IR_Analyst"],
+        "eduoss-provost": ["EduOSS_Provost"],
+        "eduoss-ir-analyst": ["EduOSS_IR_Analyst"],
         "eduoss-dean-eng": ["EduOSS_Dean_ENG"],
     }
     raw_json = os.getenv("OIDC_ROLE_MAPPING_JSON", "").strip()
@@ -84,8 +85,8 @@ def _load_role_mapping() -> dict[str, list[str]]:
             continue
         target_roles = {
             "admin": ["Admin"],
-            "provost": ["Alpha", "EduOSS_Provost"],
-            "ir_analyst": ["Alpha", "EduOSS_IR_Analyst"],
+            "provost": ["EduOSS_Provost"],
+            "ir_analyst": ["EduOSS_IR_Analyst"],
             "dean_eng": ["EduOSS_Dean_ENG"],
         }.get(str(role_key).strip().lower())
         if target_roles:

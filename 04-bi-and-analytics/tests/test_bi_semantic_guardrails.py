@@ -445,8 +445,8 @@ def test_superset_config_gates_oidc_on_production(monkeypatch: pytest.MonkeyPatc
     assert prod_cfg["AUTH_TYPE"] == 4
     assert prod_cfg["OAUTH_PROVIDERS"][0]["remote_app"]["client_id"] == "eduoss-superset"
     assert prod_cfg["AUTH_ROLES_MAPPING"]["eduoss-dean-eng"] == ["EduOSS_Dean_ENG"]
-    assert prod_cfg["AUTH_ROLES_MAPPING"]["eduoss-provost"] == ["Alpha", "EduOSS_Provost"]
-    assert prod_cfg["AUTH_ROLES_MAPPING"]["eduoss-ir-analyst"] == ["Alpha", "EduOSS_IR_Analyst"]
+    assert prod_cfg["AUTH_ROLES_MAPPING"]["eduoss-provost"] == ["EduOSS_Provost"]
+    assert prod_cfg["AUTH_ROLES_MAPPING"]["eduoss-ir-analyst"] == ["EduOSS_IR_Analyst"]
     assert "_build_oidc_security_manager" in prod_cfg
     assert prod_cfg["RATELIMIT_STORAGE_URI"] == "redis://superset-redis:6379/2"
     assert "SQLALCHEMY_DATABASE_URI" not in prod_cfg
@@ -3239,6 +3239,117 @@ def test_caddy_routes_superset_and_openmetadata_apis_by_path_not_referer() -> No
         assert _is_superset(path), path
     for path in ("/api/v1/databases", "/api/v1/charts/name/x", "/api/v1/dashboards", "/api/v1/dashboard/datamodels", "/api/v1/tags", "/api/v1/users"):
         assert not _is_superset(path), path
+
+
+def test_option_b_analyst_access_policy_snapshot_and_superset_role_isolation(tmp_path: Path) -> None:
+    """Verify #260: AnalystAccessPolicy, snapshot vs. overnight Silver separation, plaintext SSN block & RBAC isolation."""
+    import runpy
+
+    import duckdb
+
+    ps_mod = runpy.run_path(str(REPO_ROOT / "scripts/provision_schema.py"))
+    cfg = ps_mod["EduossProvisionConfig"]()
+    assert cfg.analyst_access.enable_superset_analyst_db is True
+    assert cfg.analyst_access.allow_student_names_and_contact is True
+    assert cfg.analyst_access.allow_birth_date is True
+    assert cfg.analyst_access.allow_ssn_hash_join_key is True
+    assert cfg.analyst_access.allow_l4_restricted_tables is False
+    env_out = ps_mod["provision_to_env_overrides"](cfg)
+    assert env_out["EDUOSS_ANALYST_ENABLE_SUPERSET_DB"] == "true"
+    assert env_out["EDUOSS_ANALYST_ALLOW_L4"] == "false"
+
+    bs_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py"))
+    src_db = tmp_path / "src.duckdb"
+    anl_db = tmp_path / "analyst.duckdb"
+    manifest_p = tmp_path / "manifest.json"
+    manifest_p.write_text(
+        json.dumps(
+            {
+                "nodes": {
+                    "model.u.stg_sis__students": {
+                        "resource_type": "model",
+                        "schema": "main_silver",
+                        "name": "stg_sis__students",
+                        "meta": {"sensitivity_level": "L3_Confidential"},
+                    },
+                    "model.u.stg_sis__financial_aid": {
+                        "resource_type": "model",
+                        "schema": "main_silver",
+                        "name": "stg_sis__financial_aid",
+                        "meta": {"sensitivity_level": "L4_Restricted"},
+                    },
+                    "snapshot.u.snp_student_term_snapshots": {
+                        "resource_type": "snapshot",
+                        "schema": "snapshots",
+                        "name": "snp_student_term_snapshots",
+                        "meta": {"sensitivity_level": "L3_Confidential"},
+                    },
+                    "snapshot.u.snp_financial_aid_snapshots": {
+                        "resource_type": "snapshot",
+                        "schema": "snapshots",
+                        "name": "snp_financial_aid_snapshots",
+                        "meta": {"sensitivity_level": "L4_Restricted"},
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    con = duckdb.connect(str(src_db))
+    con.execute("CREATE SCHEMA main_silver; CREATE SCHEMA snapshots; CREATE SCHEMA main_gold;")
+    con.execute(
+        "CREATE TABLE main_silver.stg_sis__students "
+        "(person_id INT, university_id VARCHAR, ssn VARCHAR, ssn_hash VARCHAR, legal_first_name VARCHAR, birth_date DATE)"
+    )
+    con.execute("INSERT INTO main_silver.stg_sis__students VALUES (1, 'U1001', '123-45-6789', 'hash_abc', 'Ada', DATE '2004-05-01')")
+    con.execute("CREATE TABLE main_silver.stg_sis__financial_aid (person_id INT, sai INT)")
+    con.execute("INSERT INTO main_silver.stg_sis__financial_aid VALUES (1, 1500)")
+    con.execute(
+        "CREATE TABLE snapshots.snp_student_term_snapshots "
+        "(person_id INT, term_code VARCHAR, career_code VARCHAR, is_frozen BOOLEAN, dbt_valid_to TIMESTAMP)"
+    )
+    con.execute("INSERT INTO snapshots.snp_student_term_snapshots VALUES (1, '20253', 'UG', TRUE, NULL)")
+    con.execute("CREATE TABLE snapshots.snp_financial_aid_snapshots (person_id INT, sai INT)")
+    con.execute(
+        "CREATE TABLE main_gold.dim_academic_calendar "
+        "(term_code VARCHAR, career_code VARCHAR, academic_year VARCHAR, calendar_date DATE, is_census_day BOOLEAN, is_midterm_day BOOLEAN, is_eot_day BOOLEAN)"
+    )
+    con.execute("INSERT INTO main_gold.dim_academic_calendar VALUES ('20253', 'UG', '2025-26', DATE '2025-09-08', TRUE, FALSE, FALSE)")
+    con.close()
+
+    exported = bs_mod["build_analyst_duckdb_snapshot"](
+        src_duckdb=src_db,
+        analyst_duckdb=anl_db,
+        manifest_path=manifest_p,
+    )
+    assert "main_silver.stg_sis__students" in exported
+    assert "main_snapshots.snp_student_term_snapshots" in exported
+    assert "main_snapshots.v_student_term_milestones" in exported
+    assert "main_silver.stg_sis__financial_aid" not in exported
+    assert "main_snapshots.snp_financial_aid_snapshots" not in exported
+
+    con_r = duckdb.connect(str(anl_db), read_only=True)
+    cols = {r[0] for r in con_r.execute("SELECT column_name FROM information_schema.columns WHERE table_schema='main_silver' AND table_name='stg_sis__students'").fetchall()}
+    assert "ssn" not in cols
+    assert {"person_id", "university_id", "ssn_hash", "legal_first_name", "birth_date"} <= cols
+    ms_rows = con_r.execute("SELECT snapshot_type FROM main_snapshots.v_student_term_milestones").fetchall()
+    assert ms_rows == [("census",)]
+    con_r.close()
+
+    # Superset RBAC helpers: Provost locked strictly to eduoss_duckdb_bi; Analyst gets both DBs + sql_lab
+    perms = [
+        {"id": 1, "permission": {"name": "all_database_access"}, "view_menu": {"name": "all_database_access"}},
+        {"id": 2, "permission": {"name": "all_datasource_access"}, "view_menu": {"name": "all_datasource_access"}},
+        {"id": 3, "permission": {"name": "can_read"}, "view_menu": {"name": "Dashboard"}},
+        {"id": 4, "permission": {"name": "database_access"}, "view_menu": {"name": "[eduoss_duckdb_bi].(id:1)"}},
+        {"id": 5, "permission": {"name": "database_access"}, "view_menu": {"name": "[eduoss_duckdb_analyst].(id:2)"}},
+        {"id": 6, "permission": {"name": "can_sqllab"}, "view_menu": {"name": "Superset"}},
+        {"id": 7, "permission": {"name": "can_csv"}, "view_menu": {"name": "Superset"}},
+    ]
+    prov = bs_mod["filter_provost_role_permissions"](perms, [1, 2, 3, 7])
+    assert 4 in prov and 5 not in prov and 1 not in prov and 2 not in prov
+    anl = bs_mod["filter_analyst_role_permissions"](perms, [1, 2, 3, 7], [6])
+    assert {3, 4, 5, 6, 7}.issubset(set(anl)) and 1 not in anl and 2 not in anl
 
 
 def test_cross_app_flows_escalation_public_urls_mail_demo_and_intake_sensor(tmp_path: Path) -> None:

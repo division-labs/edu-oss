@@ -245,6 +245,7 @@ def test_unified_storage_ml_profile_and_caddy_isolation() -> None:
     # Enforce storage-isolation allowlists across ALL services in deploy/docker-compose.prod.yml
     full_data_mount_services: set[str] = set()
     bi_dir_services: dict[str, str] = {}
+    analyst_dir_services: dict[str, str] = {}
     audit_dir_services: dict[str, str] = {}
     unscoped_exports_services: set[str] = set()
     l2_ml_exports_services: set[str] = set()
@@ -262,6 +263,8 @@ def test_unified_storage_ml_profile_and_caddy_isolation() -> None:
                     assert mode == "ro", f"{svc_name} must mount ../data read-only"
             elif src == "../data/bi":
                 bi_dir_services[svc_name] = mode
+            elif src == "../data/analyst":
+                analyst_dir_services[svc_name] = mode
             elif src == "../data/audit":
                 audit_dir_services[svc_name] = mode
             elif src == "../data/exports":
@@ -286,6 +289,7 @@ def test_unified_storage_ml_profile_and_caddy_isolation() -> None:
         "tabularis": "ro",
         "tabularis-analyst": "ro",
     }
+    assert analyst_dir_services == {"superset": "ro"}
     assert audit_dir_services == {"eduai": "rw"}
     assert unscoped_exports_services == set()
     assert l2_ml_exports_services == {"vscodium", "tabularis", "tabularis-analyst"}

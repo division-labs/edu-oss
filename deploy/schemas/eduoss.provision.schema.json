@@ -112,6 +112,60 @@
       "title": "AiRuntimeConfig",
       "type": "object"
     },
+    "AnalystAccessPolicy": {
+      "description": "Declarative IR Analyst unit-record data perimeter (Portal Settings UI & Senior Analyst tier ready).",
+      "properties": {
+        "enable_superset_analyst_db": {
+          "default": true,
+          "title": "Enable Superset Analyst Db",
+          "type": "boolean"
+        },
+        "include_snapshots_schema": {
+          "default": true,
+          "title": "Include Snapshots Schema",
+          "type": "boolean"
+        },
+        "include_silver_schema": {
+          "default": true,
+          "title": "Include Silver Schema",
+          "type": "boolean"
+        },
+        "allow_student_names_and_contact": {
+          "default": true,
+          "title": "Allow Student Names And Contact",
+          "type": "boolean"
+        },
+        "allow_birth_date": {
+          "default": true,
+          "title": "Allow Birth Date",
+          "type": "boolean"
+        },
+        "allow_ssn_hash_join_key": {
+          "default": true,
+          "title": "Allow Ssn Hash Join Key",
+          "type": "boolean"
+        },
+        "allow_l4_restricted_tables": {
+          "default": false,
+          "title": "Allow L4 Restricted Tables",
+          "type": "boolean"
+        },
+        "allow_analyst_csv_export": {
+          "default": true,
+          "title": "Allow Analyst Csv Export",
+          "type": "boolean"
+        },
+        "senior_analyst_groups": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Senior Analyst Groups",
+          "type": "array"
+        }
+      },
+      "title": "AnalystAccessPolicy",
+      "type": "object"
+    },
     "BackupStorageConfig": {
       "description": "Object storage, backup cadence, cloud S3/IRSA, and asymmetric/KMS encryption settings.",
       "properties": {
@@ -1091,6 +1145,9 @@
     },
     "user_quotas": {
       "$ref": "#/$defs/UserQuotaConfig"
+    },
+    "analyst_access": {
+      "$ref": "#/$defs/AnalystAccessPolicy"
     },
     "iac": {
       "$ref": "#/$defs/IacTopologyConfig"
