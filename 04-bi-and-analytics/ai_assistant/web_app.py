@@ -2482,10 +2482,12 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 # Include internal MinIO Console URL for Admin `/sso/minio` cookie bridge.
                 minio_console_url=MINIO_CONSOLE_URL,
             ),
+            # Pass normalized request path and verified OIDC caller role.
             clean_path,
             role,
         ):
             return
+        # Render unified role-scoped EduOSS Platform Portal landing page.
         if clean_path in {"/portal", "/portal/"}:
             portal_mode = self.headers.get("X-Eduoss-Portal-Mode", "").strip().lower()
             portal_domain = self.headers.get("X-Eduoss-Domain", "").strip() or None

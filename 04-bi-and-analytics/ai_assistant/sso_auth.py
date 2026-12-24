@@ -253,6 +253,7 @@ def _allow_demo_bridge(handler: _SsoRequestHandler, ctx: SsoBridgeContext) -> bo
         # Return HTTP 404 JSON instructing operators to use native OIDC login.
         handler._send_bytes(
             b'{"error":"Demo SSO password bridge is disabled in standup/production; use native OIDC login."}',
+            # Respond with JSON 404 so demo bridges remain unreachable in production.
             "application/json",
             HTTPStatus.NOT_FOUND,
         )
@@ -311,6 +312,7 @@ def _bridge_frappe(handler: _SsoRequestHandler, ctx: SsoBridgeContext, role: str
     # Parse and allowlist-validate requested post-login redirect target (`?rd=`).
     qs = parse_qs(urlparse(handler.path).query)
     raw_rd = (qs.get("rd") or ["/helpdesk"])[0]
+    # Permit only local Helpdesk, Desk, Kanban, and EduOSS Hub paths.
     target_rd = _sanitize_relative_redirect(
         raw_rd,
         allow_pattern=r"/(?:helpdesk|app|kanban|eduoss-hub)(?:/[A-Za-z0-9._~/% -]*)?",
@@ -342,6 +344,7 @@ def _bridge_frappe(handler: _SsoRequestHandler, ctx: SsoBridgeContext, role: str
                 for c in fr_sess.cookies:
                     set_cookies.append(f"{c.name}={c.value}; Path=/; SameSite=Lax")
                 break
+        # Try next credential pair cleanly on transient Frappe network errors.
         except requests.RequestException:
             continue
     # Fall back to Frappe's native `/login` page only if no backend session cookie was issued.
@@ -360,6 +363,7 @@ def _bridge_openmetadata(handler: _SsoRequestHandler, ctx: SsoBridgeContext, rol
     # Enforce dev/demo-only bridge guard and governance RBAC (Dean excluded).
     if not _allow_demo_bridge(handler, ctx):
         return
+    # Reject Engineering Dean and unauthorized callers with HTTP 403.
     if role not in {"admin", "ir_analyst_user", "provost_user"}:
         handler.send_response(HTTPStatus.FORBIDDEN)
         handler.end_headers()
@@ -375,6 +379,7 @@ def _bridge_openmetadata(handler: _SsoRequestHandler, ctx: SsoBridgeContext, rol
         # Try canonical seeded admin principals in order until one succeeds.
         om_res = None
         for om_email in ("admin@open-metadata.org", "admin@localhost", "admin@eduoss.local"):
+            # Post base64-encoded credentials to OpenMetadata's basic-auth login API.
             cand = requests.post(
                 f"{ctx.openmetadata_url}/api/v1/users/login",
                 json={"email": om_email, "password": pw_b64},
@@ -429,6 +434,7 @@ def _bridge_minio(handler: _SsoRequestHandler, ctx: SsoBridgeContext, role: str)
         # Reject non-admin callers with HTTP 403 Forbidden.
         handler._send_bytes(
             b'{"error":"MinIO Console access requires Admin role."}',
+            # Respond with JSON 403 for non-admin personas.
             "application/json",
             HTTPStatus.FORBIDDEN,
         )
@@ -436,6 +442,7 @@ def _bridge_minio(handler: _SsoRequestHandler, ctx: SsoBridgeContext, role: str)
     # Sanitize optional post-login redirect path strictly under `/minio`.
     qs = parse_qs(urlparse(handler.path).query)
     raw_rd = (qs.get("rd") or ["/minio/"])[0]
+    # Validate redirect stays strictly within `/minio/*` to prevent open redirects.
     target_rd = _sanitize_relative_redirect(
         raw_rd,
         allow_pattern=r"/minio(?:/[A-Za-z0-9._~/% -]*)?",
@@ -446,6 +453,7 @@ def _bridge_minio(handler: _SsoRequestHandler, ctx: SsoBridgeContext, role: str)
         get_secret("MINIO_CONSOLE_ACCESS_KEY", "")
         or get_secret("MINIO_ACCESS_KEY", "minioadmin")
     )
+    # Resolve matching secret key via scoped console env or local demo default.
     secret_key = (
         get_secret("MINIO_CONSOLE_SECRET_KEY", "")
         or get_secret("MINIO_SECRET_KEY", "change_me_local_minio")
@@ -464,6 +472,7 @@ def _bridge_minio(handler: _SsoRequestHandler, ctx: SsoBridgeContext, role: str)
         if m_res.ok and m_sess.cookies:
             for c in m_sess.cookies:
                 set_cookies.append(f"{c.name}={c.value}; Path=/; HttpOnly; SameSite=Lax")
+    # Fall through to `/minio/` login view cleanly if MinIO is momentarily unreachable.
     except requests.RequestException:
         pass
     # Redirect admin browser straight into `/minio/` carrying the active token cookie.
