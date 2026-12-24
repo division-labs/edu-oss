@@ -1,56 +1,100 @@
 # 3-Year Institutional Data & Analytics Modernization Memo
 
-> **To:** President, Provost, Chief Financial Officer, Chief Information Officer  
-> **From:** Director of Institutional Research / Executive Director of Data & Analytics  
-> **Usage:** Reference proposal template — assign campus owners, funding gates, and target dates before adoption
+- **To:** President, Provost, Chief Financial Officer, Chief Information Officer
+- **From:** Executive Director of Institutional Research, Data & Analytics
+- **Status:** Reference Decision Memo (Phase 7 — Assign Campus Owners, Budget Gates & Target Dates Before Adoption)
+- **Standards Alignment:** SCUP Integrated Planning, EDUCAUSE/NACUBO Data Governance, OMB Circular A-94 (2023), GASB 96 (SBITAs), FERPA (34 CFR Part 99), GLBA Safeguards, ADA Title II / WCAG 2.1 AA
 
-## 1. Executive Summary
+---
 
-Legacy institutional reporting suffers from two chronic bottlenecks: direct queries against transactional Student Information System (SIS) replicas during registration/census windows and unstandardized departmental spreadsheets that produce conflicting headcounts. The **edu-oss** modernization program replaces this fragile pattern with an isolated, dual-server open-source lakehouse (`PostgreSQL 16 + PgBouncer` OLTP on Server 1; `MinIO + DuckDB + dbt Core` OLAP on Server 2), delivering a verified **30.8x analytical query speedup** and **15.9x Zstd Parquet compression** at near-zero software licensing cost.
+## 1. Executive Summary & Institutional Case
 
-## 2. Three-Year Phased Roadmap
+Campus decision-making is slowed by two structural bottlenecks: analytical queries hitting live transactional SIS replicas during registration/census windows, and shadow spreadsheets yielding conflicting headcounts across units. **edu-oss** replaces this pattern with an isolated dual-server open-source lakehouse (`PostgreSQL 16 + PgBouncer` OLTP on Server 1; `MinIO + DuckDB + dbt Core` OLAP on Server 2), delivering a verified **30.8x analytical query speedup** and **15.9x Zstd Parquet compression** while retaining full open-table exit portability.
 
-- **Year 1 — Foundation & Workload Isolation:** Dual-server OLTP/OLAP, automated dbt census snapshots (`snapshot_type = 'census'`, `snapshot_version`), Dagster `03:30 AM` overnight orchestration + `@run_failure_sensor` alerting, governed OpenMetadata Business Glossary, and PostgreSQL/Superset FERPA RLS (`provost_user` vs. `dean_eng_user`).
-- **Year 2 — Self-Service BI & Compliance Automation:** 5-tab Certified `edu-oss Institutional Analytics (Certified)` dashboard in Apache Superset (Okabe-Ito WCAG 2.1 AA) + local **EduAI** assistant, Frappe Helpdesk 4-Tier SLA intake & Knowledge Base deflection, and automated IPEDS EF/GR (including DCS key-value upload), NCES ACTS, State SLDS 10-rule edit checks, and Common Data Set B/C pipelines.
-- **Year 3 — Strategic Analytics & AI Enablement:** 5-year SEM cohort-survival & Net Tuition Revenue (`UNRESTRICTED_OP` vs. `RESTRICTED_ENDOW`) modeling, continuous Evidence-as-Code Accreditation Repository, and metadata-only local AI (Ollama) Text-to-SQL strictly over certified Gold/Semantic views.
+Under OMB Circular A-94 (`3.0%` real discount rate), the platform avoids **`$1,282,000` (`50.4%`)** in 5-year undiscounted hard spend (**`$1,176,956` Present Value**; `26.2%–55.7%` across stress-tested scenarios), stays **cash-flow positive from Year 1**, avoids multi-year **GASB 96 SBITA** balance-sheet liability, and reclaims an estimated **1.2 FTE/year** (non-additive) from manual statutory reconciliation to sustain a slim **6-FTE** office without shadow IT (`5-Year-TCO-Model.md`, `Org-Chart-and-Central-IT-RACI.md`).
 
-## 3. Risks, Dependencies & Executive Decisions Requested
+## 2. Three-Year Integrated Roadmap (Priority → Budget → Governance)
 
-1. **Snapshot Restatement Dual-Control Policy:** Approve mandatory `P2` dual-control sign-off (IR Director + Registrar/CFO) for any `snapshot_version > 1` restatement after 10th-day census freeze.
-2. **Central IT Infrastructure Allocation:** Provision two isolated Linux VMs (or Kubernetes/Docker hosts) inside the campus VPC (`4 vCPU / 12–16 GiB RAM` for OLAP/BI/Governance) and campus IdP (SAML 2.0/OIDC) integration.
-3. **HECVAT 4 & GLBA Procurement Gate:** Adopt the 15-point HECVAT 4 rubric as mandatory for all future SaaS/CRM integrations (e.g., Slate CRM migration).
+- **Year 1 — Foundation, Workload Isolation & Top-Down Governance:** Stand up dual-server OLTP/OLAP separation, 10th-day frozen census snapshots (`snapshot_type = 'census'`, `snapshot_version`), Dagster overnight orchestration with failure alerts, OpenMetadata Business Glossary & dual-axis (`L1–L4 × T1–T4`) FERPA tagging, PostgreSQL/Superset RLS, and Central IT vs. IR RACI boundaries.
+- **Year 2 — Accessible Self-Service BI, Intake SLAs & Statutory Automation:** Certify the `EduOSS Executive Command Center` in Apache Superset (WCAG 2.1 AA / Okabe-Ito palettes, `n < 10` suppression), deploy zero-egress local **EduAI**, launch Frappe Helpdesk 4-tier SLAs + Data Cookbook KB deflection, and automate IPEDS (EF/GR/DCS), NCES ACTS, State SLDS, and Common Data Set pipelines.
+- **Year 3 — Integrated Planning, Accreditation & Continuous Assurance:** Operationalize 5-year SEM cohort-survival and Net Tuition Revenue (`UNRESTRICTED_OP` vs. `RESTRICTED_ENDOW`) planning, Evidence-as-Code accreditation matrices linked to institutional learning/budget cycles, and scheduled `make compliance-audit` + quarterly privilege recertification.
 
+## 3. Executive Decisions & Stage-Gate Authorizations Requested
+
+| Decision / Gate | Accountable Owner(s) | Action Requested |
+| :--- | :--- | :--- |
+| **1. FY1 Infrastructure & IdP Perimeter** | CIO, CFO | Authorize campus VPC VMs (`8 vCPU / 32 GiB RAM` total), one-time `$5k` local AI node, `$3k/yr` WORM DR storage, and Campus IdP (OIDC/SAML + MFA) cutover. |
+| **2. Dual-Control Census Restatement Policy** | Provost, IR Director, Registrar | Mandate `P2` dual-control sign-off (`IR Director + Registrar/CFO`) for any `snapshot_version > 1` restatement after 10th-day census freeze. |
+| **3. Data Governance & HECVAT 4 Gate** | Executive Data Committee, CISO, GC | Ratify the FERPA/GLBA Charter and require HECVAT 4.1.6 + VPAT 2.5Rev / WCAG 2.1 AA scoring for all new vendor integrations (e.g., CRM). |
+| **4. Slim 6-FTE Role & Upskilling Charter** | Executive Director (IR), CFO | Adopt the 6-FTE operating model (ED/AD-led governance; BI split across Analysts & Engineers) with `$5k/yr` recurring industry-standard training. |
 
 ---
 
 # 5-Year Total Cost of Ownership (TCO): AI-Assisted OSS vs. Enterprise SaaS
 
-- **Status:** Reference Template (Phase 7 Baseline — Customize with Institution Vendor Quotes, Implementation Estimates & Dates)
+- **Status:** Reference Template (Phase 7 Baseline — Customize with Institution Vendor Quotes, Discount Rate, Fringe Rate & Budget Dates)
+- **Methodology & Standards Alignment:** [OMB Circular A-94 (2023)](https://www.whitehouse.gov/omb/information-for-agencies/circulars/) (constant-dollar cash flows, discounted Present Value of Costs, mandatory sensitivity analysis, sunk-cost exclusion), **GASB Statement No. 96** (SBITA accounting treatment; FASB ASC 350-40 for private institutions), **NACUBO FARM / TBM** (full-cost towers & CapEx/OpEx separation), and **Forrester TEI** (risk-adjusted contingency & strict separation of hard budget avoidance from soft capacity reclaim).
 
 ---
 
-## 1. Illustrative Cost Assumptions (Regional/R2 Baseline)
+## 1. Standards & Baseline Model Parameters (Regional/R2 Profile)
 
-- **Fully Loaded FTE Cost:** `$125,000 / year` (salary + ~32% benefits; `1.5 FTE` dedicated platform/analytics engineering support for OSS vs. `1.0 FTE` vendor-managed admin for SaaS)
-- **Institution Profile:** ~18,000 Fall headcount regional/R2 public university (6 colleges, 45 departments, 85 majors; 120,000+ historical person records across 8 years)
-- **Compute / Compose-Profile Sizing:** Dual-server on-prem/VPC VMs (`$12,000 / year` for `8 vCPU / 32 GiB RAM` total across `--profile core`, `--profile bi`, `--profile itsm`)
-- **Scope Note:** Replace enterprise SaaS list-price ranges and internal FTE rates with institution-specific procurement quotes and DR/migration budgets prior to Board submission (see `ROADMAP.md` `M2.4` / `M2.5`).
+- **Institution Profile:** ~18,000 Fall headcount regional/R2 public university (6 colleges, 45 departments, 85 majors; 120,000+ historical person records across 8 years) operating the slim **6-FTE** IR & Analytics org structure (`Org-Chart-and-Central-IT-RACI.md`).
+- **Dollar Basis & Discount Rate (OMB Circular A-94):** Constant FY2026 dollars (real basis) over a 5-year lifecycle (`t = 1..5`), discounted at **`r = 3.0%` real** (`PVC = sum(CF_t / (1 + r)^t)`). Replace with your institution's current OMB A-94 real rate or capital hurdle rate.
+- **Fully Loaded FTE Rates:** Market-competitive regional/R2 bands (base salary + `~32%` higher-ed fringe benefits): **`$140,000 / year`** (`~$106.1k` blended base) for internal Data & Analytics Engineering (`1.5 FTE`) so HR can recruit and retain industry-grade dbt/Dagster/platform talent, and **`$125,000 / year`** (`~$94.7k` base) for SaaS platform administration (`1.0 FTE`) and Central IT shared infra/security ops (`0.15 FTE` OSS vs. `0.05 FTE` SaaS). Both options share the same 6-FTE IR office.
+- **Sunk Costs Excluded:** Existing transactional SIS/ERP licensing and baseline campus networking are excluded from both columns.
+- **GASB 96 (SBITA) Accounting Note:** Multi-year commercial SaaS subscriptions (`$1,800,000` across DW, ELT, orchestration, catalog, BI, ITSM, and AI) generally require balance-sheet capitalization as a **right-to-use subscription asset + SBITA liability** under GASB Statement No. 96 (adding annual amortization schedules and audit workpapers). Self-hosted open-source software on university VMs avoids multi-year SBITA liability recognition.
+- **Compute & Local AI Hardware:** Dual-server on-prem/VPC VMs (`$12,000 / yr` for `8 vCPU / 32 GiB RAM`), off-site S3/Object-Lock WORM DR storage (`$3,000 / yr`), and a one-time Year-1 CapEx campus GPU / Apple Silicon node (`$5,000`) for local Ollama (`gemma4:26b`, `$0` per-token fees, zero third-party FERPA AI DPA/BAA spend).
 
-## 2. Five-Year Stack Comparison
+## 2. Five-Year Hard Cost Comparison (TBM Full-Cost Towers, Constant FY2026$)
 
-| Cost Category | Enterprise SaaS Stack (5-Yr) | Low-Cost AI-Assisted OSS Stack (5-Yr) | Delta / Savings |
+| TBM Cost Tower | Enterprise SaaS (5-Yr) | EduOSS + Local AI (5-Yr) | 5-Yr Delta |
 | :--- | :---: | :---: | :---: |
-| Cloud Data Warehouse / Lakehouse Compute & Storage | `$325,000` (Snowflake/Databricks) | `$60,000` (On-Prem/VPC VMs + MinIO/DuckDB) | **`-$265,000`** |
+| Compute & Storage Infrastructure | `$325,000` (Cloud DW) | `$60,000` (On-Prem/VPC VMs) | **`-$265,000`** |
+| Off-Site WORM DR & Backup Storage | `$15,000` (`$3k/yr`) | `$15,000` (`$3k/yr` Object Lock) | `$0` |
 | Ingestion / CDC Connectors | `$180,000` (Fivetran) | `$0` (OSS `dlt` / Debezium) | **`-$180,000`** |
-| Transformation & Orchestration | `$240,000` (dbt Cloud + Astronomer) | `$0` (OSS dbt Core + Dagster) | **`-$240,000`** |
-| Data Catalog & Governance | `$450,000` (Collibra / Alation) | `$0` (OSS OpenMetadata + OpenSearch) | **`-$450,000`** |
-| BI & Visualization Licensing | `$350,000` (Tableau / Power BI) | `$0` (OSS Apache Superset + Redis) | **`-$350,000`** |
-| ITSM / Knowledge Base / PM | `$210,000` (ServiceNow / Jira) | `$0` (OSS Frappe Helpdesk / Zensical / GitHub) | **`-$210,000`** |
-| AI Coding & Ops Assistants | `$45,000` (Enterprise AI seats) | `$5,000` (Local Ollama; e.g., `gemma4:26b`) | **`-$40,000`** |
-| Implementation & Internal FTE Support | `$680,000` (`1.0 FTE` + `$55k` SI) | `$937,500` (`1.5 FTE` internal @ `$125k/yr`) | `+$257,500` |
-| **5-Year Total Cost of Ownership** | **`$2,480,000`** | **`$1,002,500`** | **`-$1,477,500 (59.6% Savings)`** |
+| Transformation & Orchestration | `$240,000` (dbt Cloud / Astro) | `$0` (OSS dbt Core + Dagster) | **`-$240,000`** |
+| Data Catalog & Governance | `$450,000` (Collibra / Alation) | `$0` (OSS OpenMetadata) | **`-$450,000`** |
+| BI & Visualization Licensing | `$350,000` (Tableau / Power BI) | `$0` (OSS Apache Superset) | **`-$350,000`** |
+| ITSM / Knowledge Base / PM | `$210,000` (ServiceNow / Jira) | `$0` (OSS Frappe / Zensical) | **`-$210,000`** |
+| AI Hardware / Assistants | `$45,000` (Enterprise AI seats) | `$5,000` (Y1 CapEx GPU Node) | **`-$40,000`** |
+| Internal Platform Labor (incl. 32% fringe) | `$625,000` (`1.0 FTE @ $125k`) | `$1,050,000` (`1.5 FTE @ $140k`) | `+$425,000` |
+| Central IT Shared Infra & Security Ops | `$31,250` (`0.05 FTE/yr`) | `$93,750` (`0.15 FTE/yr`) | `+$62,500` |
+| Implementation (SI) & Staff Upskilling | `$70,000` (`$55k` SI + `$3k/yr`) | `$25,000` (`$5k/yr` training) | **`-$45,000`** |
+| Risk Contingency (`10%` of OSS Non-Labor) | `$0` *(see High-Growth case)* | `$10,500` (`10%` of `$105k`) | `+$10,500` |
+| **5-Year Undiscounted Hard TCO** | **`$2,541,250`** | **`$1,259,250`** | **`-$1,282,000 (50.4% Savings)`** |
+| **OMB A-94 Present Value of Costs (`r = 3.0%`)** | **`$2,330,657`** | **`$1,153,701`** | **`-$1,176,956 (50.5% PV Savings)`** |
 
-## 3. Sensitivity & Lock-In Analysis
+## 3. Year 1–5 Cash-Flow Schedule & Break-Even (CapEx vs. Recurring OpEx)
 
-- **Open-Table Exit Portability:** All Gold marts and historical snapshots live in open **Zstd Parquet / DuckDB** inside S3-compatible MinIO (`lakehouse-gold`). Migrating to Snowflake, BigQuery, or Databricks in Year 4 requires zero proprietary extraction fees.
-- **Staffing Leverage:** Automated IPEDS/ACTS/SLDS pipelines (`make dbt-build` + `state_slds_export.py`), Evidence-as-Code (`render_accreditation_matrix.py`), and Frappe Helpdesk KB deflection reclaim an estimated **1.2 FTE/year** (`~$150,000/yr`) of manual compliance reconciliation capacity.
+Year 1 separates one-time outlays (`$55,000` SaaS SI vs. `$5,000` local GPU CapEx + `$500` CapEx contingency) from recurring E&G operating costs (`$497,250/yr` SaaS vs. `$250,750/yr` EduOSS). EduOSS is **cash-flow positive from Year 1** (immediate break-even).
+
+| Fiscal Year | Enterprise SaaS | EduOSS + Local AI | Annual Hard Savings | Cumulative Savings |
+| :--- | :---: | :---: | :---: | :---: |
+| Year 1 (incl. Y1 CapEx / SI) | `$552,250` | `$256,250` | **`$296,000`** | **`$296,000`** |
+| Year 2 (Steady-State OpEx) | `$497,250` | `$250,750` | **`$246,500`** | **`$542,500`** |
+| Year 3 (Steady-State OpEx) | `$497,250` | `$250,750` | **`$246,500`** | **`$789,000`** |
+| Year 4 (Steady-State OpEx) | `$497,250` | `$250,750` | **`$246,500`** | **`$1,035,500`** |
+| Year 5 (Steady-State OpEx) | `$497,250` | `$250,750` | **`$246,500`** | **`$1,282,000`** |
+| **5-Year Total (Undiscounted)** | **`$2,541,250`** | **`$1,259,250`** | **`$1,282,000`** | **`50.4%`** |
+| **OMB A-94 Present Value (`3.0%`)** | **`$2,330,657`** | **`$1,153,701`** | **`$1,176,956`** | **`50.5%`** |
+
+## 4. Sensitivity & Risk-Adjusted Scenarios (OMB A-94 / Forrester TEI)
+
+- **Conservative Stress Test:** Assumes a **20% higher-ed EDU discount** across all SaaS software/DW licenses (`-$360,000` over 5 yrs) **and** `+0.5 FTE` extra internal OSS engineering overhead (`2.0 FTE` at `$140k/yr` instead of `1.5 FTE`, `+$350,000` over 5 yrs).
+- **Base Case (R2 Regional):** Table above (constant FY2026$, slim 6-FTE shop, `10%` OSS non-labor risk contingency).
+- **High-Growth / Campus-Wide Viewer Expansion:** Models **6%/yr SaaS renewal escalators** across Years 2–5 plus `$18,000/yr` incremental BI viewer seats across 45 chairs, deans, and advisors in Years 2–5 (Apache Superset marginal viewer cost = `$0`).
+
+| Scenario | 5-Yr SaaS | 5-Yr EduOSS | 5-Yr Hard Savings | OMB A-94 PVC Savings (`3%`) |
+| :--- | :---: | :---: | :---: | :---: |
+| Conservative Stress Test | `$2,181,250` | `$1,609,250` | **`$572,000 (26.2%)`** | **`$526,638 (26.3%)`** |
+| **Base Case (R2 Regional)** | **`$2,541,250`** | **`$1,259,250`** | **`$1,282,000 (50.4%)`** | **`$1,176,956 (50.5%)`** |
+| High-Growth / Viewer Expansion | `$2,842,604` | `$1,259,250` | **`$1,583,354 (55.7%)`** | **`$1,445,603 (55.6%)`** |
+
+## 5. Non-Additive Value: Capacity Reinvestment & Exit Portability
+
+*(Per Forrester TEI & university budget hygiene, soft capacity gains below are reported separately and are **not** added to the hard budget savings above.)*
+
+- **Reinvested Staff Capacity (Supports the Slim 6-FTE Org Model):** Automated IPEDS/ACTS/SLDS pipelines (`make dbt-build` + `state_slds_export.py`), Evidence-as-Code (`render_accreditation_matrix.py`), and Frappe Helpdesk / Zensical Cookbook KB deflection reclaim an estimated **1.2 FTE/year** (`~$150,000/yr` equivalent capacity) of manual compliance reconciliation — enabling a slim **6-FTE** team to deliver executive BI storytelling and SEM modeling without hiring standalone BI Developer or Governance Specialist FTEs.
+- **Open-Table Exit Portability (Residual Value):** All Gold marts and historical snapshots live in open **Zstd Parquet / DuckDB** inside S3-compatible MinIO (`lakehouse-gold`). Migrating to Snowflake, BigQuery, or Databricks in Year 4 requires `$0` proprietary extraction fees.
+- **Institution Customization Note:** Replace illustrative SaaS quotes, internal FTE fringe rates, and the `3.0%` OMB A-94 discount rate with campus-specific Procurement & Budget Office figures prior to Board Finance Committee submission (see `ROADMAP.md` `M2.4` / `M2.5`).
