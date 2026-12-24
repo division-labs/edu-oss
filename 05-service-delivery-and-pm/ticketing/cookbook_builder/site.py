@@ -72,7 +72,7 @@ def compute_cookbook_build_hash(
         # Include static CSS/JS/TOML template files beneath `cookbook_builder/templates/`.
         tmpl_dir = builder_dir / "templates"
         if tmpl_dir.is_dir():
-            extra_inputs.extend(sorted(p for p in tmpl_dir.iterdir() if p.is_file()))
+            extra_inputs.extend(sorted(p for p in tmpl_dir.rglob("*") if p.is_file()))
 
     # Stream each existing dependency file's repo-relative path and raw bytes into SHA-256.
     for fp in extra_inputs:

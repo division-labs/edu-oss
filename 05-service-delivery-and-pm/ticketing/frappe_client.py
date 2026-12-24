@@ -84,6 +84,7 @@ class SharedFrappeClient:
         password: str | None = None,
         *,
         timeout: int = 30,
+        session: requests.Session | None = None,
     ) -> None:
         """Initialize an authenticated Frappe session against ``base_url``.
 
@@ -99,9 +100,7 @@ class SharedFrappeClient:
         usr = username or os.getenv("FRAPPE_USER", "Administrator")
         # Resolve Frappe password from secret store or dev/demo fallback.
         pwd = password if password is not None else resolve_frappe_secret("FRAPPE_PASSWORD", "admin")
-        # Open persistent requests session and authenticate via `/api/method/login`.
-        self.session = requests.Session()
-        # Post login form credentials against Frappe `/api/method/login`.
+        self.session = session if session is not None else requests.Session()
         resp = self.session.post(
             f"{self.base_url}/api/method/login",
             data={"usr": usr, "pwd": pwd},
@@ -116,7 +115,7 @@ class SharedFrappeClient:
         doctype: str,
         name: str | None = None,
         *,
-        params: Mapping[str, str] | None = None,
+        params: Mapping[str, str | int] | None = None,
     ) -> requests.Response:
         """Fetch a Frappe resource document or list without raising on 404.
 
@@ -131,6 +130,16 @@ class SharedFrappeClient:
         # Build single-document or collection resource URL and execute GET.
         path = f"{self.base_url}/api/resource/{doctype}" if name is None else f"{self.base_url}/api/resource/{doctype}/{name}"
         return self.session.get(path, params=params, timeout=min(self.timeout, 15))
+
+    def post_resource(self, doctype: str, payload: Mapping[str, Any]) -> requests.Response:
+        """Create a Frappe resource document and raise on non-2xx responses."""
+        resp = self.session.post(
+            f"{self.base_url}/api/resource/{doctype}",
+            json=dict(payload),
+            timeout=min(self.timeout, 15),
+        )
+        resp.raise_for_status()
+        return resp
 
     def upsert_resource(
         self,
@@ -172,23 +181,78 @@ class SharedFrappeClient:
         log_event(FRAPPE_LOGGER, logging.INFO, "Frappe resource upserted", doctype=doctype, name=name, action=action)
         return resp
 
-    def list_resource(self, doctype: str, *, filters: list[list[str]], fields: list[str] | None = None) -> list[dict[str, Any]]:
-        """Query Frappe resource records using JSON filters.
-
-        Args:
-            doctype: Target Frappe DocType name.
-            filters: Frappe filter triplet list (e.g. ``[["field", "=", "val"]]``).
-            fields: Optional list of field names to select.
-
-        Returns:
-            List of matching resource record dictionaries.
-        """
-        # Serialize Frappe filter/field JSON query parameters and issue GET.
-        params: dict[str, str] = {"filters": json.dumps(filters)}
+    def list_resource(
+        self,
+        doctype: str,
+        *,
+        filters: list[list[Any]] | None = None,
+        fields: list[str] | None = None,
+        limit_page_length: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Query Frappe resource records using optional JSON filters, fields, and page limits."""
+        params: dict[str, str | int] = {}
+        if filters is not None:
+            params["filters"] = json.dumps(filters)
         if fields is not None:
             params["fields"] = json.dumps(fields)
-        resp = self.get_resource(doctype, params=params)
-        # Validate response status and unwrap dict entries from `data`.
+        if limit_page_length is not None:
+            params["limit_page_length"] = int(limit_page_length)
+        resp = self.get_resource(doctype, params=params or None)
         resp.raise_for_status()
         data = resp.json().get("data", [])
         return [dict(item) for item in data if isinstance(item, dict)]
+
+    def create_ticket(
+        self,
+        subject: str,
+        description: str,
+        *,
+        priority: str = "Medium",
+        agent_group: str = "",
+        ticket_type: str = "Ad-Hoc Data Request",
+        raised_by: str = "",
+        extra: Mapping[str, Any] | None = None,
+    ) -> str:
+        """Create an `HD Ticket` in Frappe Helpdesk and return its assigned ticket identifier."""
+        payload: dict[str, Any] = {
+            "subject": subject[:140],
+            "description": description,
+            "priority": priority,
+            "ticket_type": ticket_type,
+        }
+        if agent_group:
+            payload["agent_group"] = agent_group
+        if raised_by:
+            payload["raised_by"] = raised_by
+        if extra:
+            payload.update(extra)
+        resp = self.post_resource("HD Ticket", payload)
+        ticket_id = str(resp.json()["data"]["name"])
+        log_event(
+            FRAPPE_LOGGER,
+            logging.INFO,
+            "Frappe HD Ticket created",
+            ticket_id=ticket_id,
+            agent_group=agent_group,
+            priority=priority,
+        )
+        return ticket_id
+
+    def add_comment(
+        self,
+        doctype: str,
+        name: str,
+        content: str,
+        *,
+        comment_type: str = "Comment",
+    ) -> requests.Response:
+        """Attach a Frappe `Comment` document to `(doctype, name)`."""
+        return self.post_resource(
+            "Comment",
+            {
+                "comment_type": comment_type,
+                "reference_doctype": doctype,
+                "reference_name": name,
+                "content": content,
+            },
+        )

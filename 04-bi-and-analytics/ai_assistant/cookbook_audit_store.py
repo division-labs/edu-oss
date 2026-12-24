@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import hashlib
-import re
 import sqlite3
+import sys
 import threading
 import time
 from datetime import UTC, datetime
@@ -12,61 +12,24 @@ from pathlib import Path
 
 import audit_ledger as _audit_ledger
 
-# Regex patterns for Markdown structure parsing (headings, explicit anchors, code fences, task lists).
-_HEADING_RE = re.compile(r"^##\s+(.+?)\s*$")
-_ANCHOR_SUFFIX_RE = re.compile(r"\s*\{#([a-zA-Z0-9_-]+)\}\s*$")
-_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
-_CHECKLIST_RE = re.compile(r"^\s*[-*]\s+\[([ xX])\]\s+(.+?)\s*$")
+_TICKETING_DIR = str(Path(__file__).resolve().parents[2] / "05-service-delivery-and-pm" / "ticketing")
+if _TICKETING_DIR not in sys.path:
+    sys.path.insert(0, _TICKETING_DIR)
 
+from cookbook_builder.markdown_utils import (
+    extract_markdown_checklist_items,
+    parse_markdown_sections,
+)
+from cookbook_builder.markdown_utils import (
+    slugify_heading as _slugify_heading,
+)
 
-def extract_markdown_checklist_items(markdown_text: str) -> list[dict[str, object]]:
-    """Extract non-fenced Markdown task-list items (`- [ ]` / `- [x]`) with owning section titles.
-
-    Args:
-        markdown_text: Raw Markdown source text for a Cookbook SOP or onboarding page.
-
-    Returns:
-        Ordered list of ``{"section": str, "checked": bool, "text": str}`` dictionaries.
-    """
-    # Track active code-fence delimiters so example checklists inside ``` blocks are ignored.
-    in_fence = False
-    fence_char = ""
-    current_section = "Checklist"
-    items: list[dict[str, object]] = []
-    # Scan every Markdown line sequentially, skipping fenced code examples.
-    for line in markdown_text.splitlines():
-        fm = _FENCE_RE.match(line)
-        if fm:
-            marker = fm.group(1)[0]
-            # Toggle fence state only when matching opening/closing delimiter characters.
-            if not in_fence:
-                in_fence = True
-                fence_char = marker
-            # Exit fenced mode when the closing delimiter matches the opening fence character.
-            elif marker == fence_char:
-                in_fence = False
-                fence_char = ""
-            # Skip delimiter lines themselves.
-            continue
-        if in_fence:
-            continue
-        # Record the nearest enclosing H2 heading so Frappe cycle tickets group steps cleanly.
-        hm = _HEADING_RE.match(line)
-        if hm:
-            current_section = _ANCHOR_SUFFIX_RE.sub("", hm.group(1).strip()).strip() or "Checklist"
-            continue
-        # Match GitHub-flavored task-list syntax (`- [ ]` or `- [x]`).
-        cm = _CHECKLIST_RE.match(line)
-        if cm:
-            items.append(
-                {
-                    # Capture enclosing section, checked boolean, and trimmed task label.
-                    "section": current_section,
-                    "checked": cm.group(1).lower() == "x",
-                    "text": cm.group(2).strip(),
-                }
-            )
-    return items
+__all__ = [
+    "DocumentAuditStore",
+    "_slugify_heading",
+    "extract_markdown_checklist_items",
+    "parse_markdown_sections",
+]
 
 
 def _utc_now_iso(now_utc: datetime | None = None) -> str:
@@ -94,99 +57,6 @@ def _sha256_text(text: str) -> str:
     """
     # Compute canonical UTF-8 SHA-256 content digest used for change detection and provenance.
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def _slugify_heading(title: str) -> str:
-    """Convert a Markdown heading into a lowercase URL-safe section slug.
-
-    Args:
-        title: Heading text stripped of leading ``##`` markers.
-
-    Returns:
-        Hyphenated lowercase slug defaulting to ``"section"`` when empty.
-    """
-    # Mirror Zensical/JS section-key slugification so backend and frontend keys always align.
-    return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "section"
-
-
-def parse_markdown_sections(markdown_text: str) -> list[tuple[str, str, str]]:
-    """Extract `(section_key, title, normalized_body)` tuples for top-level `##` headings.
-
-    Args:
-        markdown_text: Raw Markdown document content.
-
-    Returns:
-        Ordered list of ``(unique_section_key, clean_title, normalized_markdown_body)`` tuples.
-    """
-    # Split Markdown source into lines and initialize fence/section state accumulators.
-    lines = markdown_text.splitlines()
-    # Ignore `##` lines inside fenced SQL, shell, or Mermaid code blocks.
-    in_fence = False
-    fence_char = ""
-    sections: list[tuple[str, str, list[str]]] = []
-    # Track current H2 section key, clean title, and accumulated Markdown lines.
-    current_key = ""
-    current_title = ""
-    current_buf: list[str] = []
-
-    for line in lines:
-        # Detect opening/closing fenced code block delimiters before checking headings.
-        fm = _FENCE_RE.match(line)
-        if fm:
-            marker = fm.group(1)[0]
-            # Enter fenced state on opening delimiter.
-            if not in_fence:
-                in_fence = True
-                fence_char = marker
-            # Close active fence only when the closing marker matches the opener.
-            elif marker == fence_char:
-                in_fence = False
-                fence_char = ""
-            # Preserve code-fence lines inside the current section body.
-            if current_key:
-                current_buf.append(line)
-            continue
-
-        # Detect top-level `##` section boundaries outside fenced code blocks.
-        if not in_fence:
-            hm = _HEADING_RE.match(line)
-            if hm:
-                # Flush the previous section before starting the new H2 card.
-                if current_key:
-                    sections.append((current_key, current_title, current_buf))
-                raw_title = hm.group(1).strip()
-                # Prefer explicit `{#slug}` anchors (e.g., Glossary terms) over generated slugs.
-                am = _ANCHOR_SUFFIX_RE.search(raw_title)
-                if am:
-                    current_key = am.group(1).strip()
-                    current_title = _ANCHOR_SUFFIX_RE.sub("", raw_title).strip()
-                # Derive slug from heading text when no explicit `{#anchor}` is present.
-                else:
-                    current_title = raw_title
-                    current_key = _slugify_heading(raw_title)
-                # Start new section buffer seeded with its heading line.
-                current_buf = [line]
-                continue
-
-        # Append body lines to the currently open H2 section.
-        if current_key:
-            current_buf.append(line)
-
-    # Flush the trailing section at EOF.
-    if current_key:
-        sections.append((current_key, current_title, current_buf))
-
-    # Disambiguate duplicate heading slugs with deterministic numeric suffixes (`slug-2`, etc.).
-    seen: dict[str, int] = {}
-    out: list[tuple[str, str, str]] = []
-    for key, title, buf in sections:
-        # Increment occurrence counter per slug to guarantee unique keys across the page.
-        count = seen.get(key, 0) + 1
-        seen[key] = count
-        unique_key = key if count == 1 else f"{key}-{count}"
-        # Emit trimmed normalized Markdown body for SHA-256 diffing.
-        out.append((unique_key, title, "\n".join(buf).strip()))
-    return out
 
 
 class DocumentAuditStore:

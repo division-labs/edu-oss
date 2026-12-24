@@ -8,6 +8,7 @@ import sys
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import duckdb
 import requests
@@ -42,10 +43,19 @@ REPO_ROOT = ELT_ROOT.parent
 _SCRIPTS_DIR = str(REPO_ROOT / "scripts")
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
+_TICKETING_DIR = str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing")
+if _TICKETING_DIR not in sys.path:
+    sys.path.insert(0, _TICKETING_DIR)
+from frappe_client import SharedFrappeClient
 from runtime_secrets import get_secret
 
 DBT_PROJECT_DIR = ELT_ROOT / "university_analytics"
 dbt_project = DbtProject(project_dir=DBT_PROJECT_DIR)
+
+
+def _open_frappe_client(base_url: str, *, timeout: int = 10) -> SharedFrappeClient:
+    """Create an authenticated `SharedFrappeClient` bound to `base_url`."""
+    return SharedFrappeClient(base_url, timeout=timeout)
 
 
 def _duckdb_path() -> Path:
@@ -597,33 +607,16 @@ def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
     # File a `P1_Critical` / `Urgent` incident ticket in Frappe Helpdesk.
     frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
     try:
-        sess = requests.Session()
-        # Authenticate Frappe `Session` cookie jar before creating the `HD Ticket`.
-        sess.post(
-            f"{frappe_url}/api/method/login",
-            # Post form-encoded credentials (`usr`, `pwd`) to obtain `sid` cookie.
-            data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": get_secret("FRAPPE_PASSWORD", "admin")},
-            timeout=5,
-        ).raise_for_status()
-        # Submit P1 incident ticket to Frappe Helpdesk with truncated run ID.
-        sess.post(
-            f"{frappe_url}/api/resource/HD Ticket",
-            # Embed full Dagster exception trace and route to IR analytics queue.
-            json={
-                # Include P1 prefix, job name, and truncated run ID in ticket subject.
-                "subject": f"[P1_Critical] Dagster Failure: {alert['job_name']} ({alert['run_id'][:8]})",
-                "description": alert["error"],
-                "priority": "Urgent",
-                # Route pipeline failures directly to the core IR analytics agent queue.
-                "agent_group": "ir-core-analytics",
-                "ticket_type": "Dashboard Access or Bug",
-                # Attribute automated ticket creation to the Dagster alert sender.
-                "raised_by": "dagster-alerts@eduoss.local",
-            },
-            # Cap ticket POST request at 10s so Frappe outages do not stall Dagster sensors.
-            timeout=10,
-        ).raise_for_status()
-    except requests.RequestException as exc:
+        client = _open_frappe_client(frappe_url, timeout=10)
+        client.create_ticket(
+            subject=f"[P1_Critical] Dagster Failure: {alert['job_name']} ({alert['run_id'][:8]})",
+            description=str(alert["error"]),
+            priority="Urgent",
+            agent_group="ir-core-analytics",
+            ticket_type="Dashboard Access or Bug",
+            raised_by="dagster-alerts@eduoss.local",
+        )
+    except (requests.RequestException, ValueError) as exc:
         context.log.warning(f"Frappe failure ticket skipped ({exc}).")
 
 
@@ -1043,35 +1036,15 @@ def frappe_quarantine_triage_sensor(context: SensorEvaluationContext) -> SkipRea
     """
     duckdb_path = _duckdb_path()
     frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
-    sess = requests.Session()
     open_subjects: set[str] = set()
-    # Track auth status separately so Frappe downtime never drops queued tickets.
-    frappe_authed = False
+    client: Any = None
     try:
-        # Frappe REST API uses cookie-based session auth set by `/api/method/login`.
-        sess.post(
-            # Authenticate with Frappe service credentials and validate HTTP 200.
-            f"{frappe_url}/api/method/login",
-            data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": get_secret("FRAPPE_PASSWORD", "admin")},
-            timeout=5,
-        ).raise_for_status()
-        # Mark Frappe session authenticated so downstream POSTs can run safely.
-        frappe_authed = True
-        # Fetch up to 500 existing tickets so open anomaly subjects are deduplicated.
-        res = sess.get(
-            # Request only `subject` and `status` fields to keep payload tiny.
-            f"{frappe_url}/api/resource/HD Ticket",
-            params={"fields": '["subject","status"]', "limit_page_length": 500},
-            timeout=10,
-        )
-        if res.ok:
-            # Populate deduplication set from unresolved/open Frappe Helpdesk tickets.
-            for item in res.json().get("data", []):
-                # Only treat unresolved/non-closed tickets as active duplicates.
-                if str(item.get("status", "")) not in {"Resolved", "Closed"} and item.get("subject"):
-                    open_subjects.add(str(item["subject"]))
-    except requests.RequestException:
-        frappe_authed = False
+        client = _open_frappe_client(frappe_url, timeout=10)
+        for item in client.list_resource("HD Ticket", fields=["subject", "status"], limit_page_length=500):
+            if str(item.get("status", "")) not in {"Resolved", "Closed"} and item.get("subject"):
+                open_subjects.add(str(item["subject"]))
+    except (requests.RequestException, ValueError):
+        client = None
 
     # Compute incremental quarantine tickets relative to persisted Dagster cursor.
     next_cursor, tickets_to_create, reason = evaluate_quarantine_triage(
@@ -1084,16 +1057,14 @@ def frappe_quarantine_triage_sensor(context: SensorEvaluationContext) -> SkipRea
         # Advance cursor when counts dropped back to zero or were already tracked.
         context.update_cursor(next_cursor)
         return SkipReason(reason)
-    if not frappe_authed:
-        # INVARIANT: Do NOT advance cursor if Frappe was offline so the next sensor
-        # evaluation retries filing the pending quarantine tickets.
+    if client is None:
         return SkipReason(f"Pending quarantine tickets ({len(tickets_to_create)}); Frappe unreachable.")
 
     # POST each pending quarantine ticket before advancing the persisted cursor.
     try:
         # Create each new `HD Ticket` via authenticated Frappe REST session.
         for payload in tickets_to_create:
-            sess.post(f"{frappe_url}/api/resource/HD Ticket", json=payload, timeout=10).raise_for_status()
+            client.post_resource("HD Ticket", payload)
     except requests.RequestException as exc:
         # Preserve cursor on HTTP error so the next sensor tick retries creation.
         return SkipReason(f"Quarantine ticket creation failed ({exc}).")
@@ -1229,34 +1200,24 @@ def frappe_intake_governance_sensor(context: SensorEvaluationContext) -> SkipRea
     """
     # Authenticate with Frappe Desk REST API and fetch active unresolved tickets for screening.
     frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
-    sess = requests.Session()
     try:
-        # Establish authenticated Frappe session via configured admin credentials.
-        sess.post(
-            f"{frappe_url}/api/method/login",
-            # Read Frappe administrator credentials from env/secrets with safe local defaults.
-            data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": get_secret("FRAPPE_PASSWORD", "admin")},
-            timeout=5,
-        ).raise_for_status()
-        # Fetch unresolved HD Tickets including structured Campus Human-Subjects Survey custom fields.
-        res = sess.get(
-            f"{frappe_url}/api/resource/HD Ticket",
-            params={
-                # Select standard intake fields plus custom IRB/survey window dates.
-                "fields": (
-                    '["name","subject","description","status","ticket_type",'
-                    '"custom_instrument_code","custom_proposed_start_date","custom_proposed_end_date"]'
-                ),
-                # Exclude closed/resolved tickets and bound page size cleanly.
-                "filters": '[["status","not in",["Resolved","Closed"]]]',
-                "limit_page_length": 200,
-            },
-            timeout=10,
+        client = _open_frappe_client(frappe_url, timeout=10)
+        tickets = client.list_resource(
+            "HD Ticket",
+            fields=[
+                "name",
+                "subject",
+                "description",
+                "status",
+                "ticket_type",
+                "custom_instrument_code",
+                "custom_proposed_start_date",
+                "custom_proposed_end_date",
+            ],
+            filters=[["status", "not in", ["Resolved", "Closed"]]],
+            limit_page_length=200,
         )
-        # Validate response status and normalize JSON payload into ticket dictionaries.
-        res.raise_for_status()
-        tickets = [dict(t) for t in res.json().get("data", []) if isinstance(t, dict)]
-    except requests.RequestException as exc:
+    except (requests.RequestException, ValueError) as exc:
         return SkipReason(f"Frappe unreachable for intake governance screening ({exc}).")
 
     # Exit early when no open tickets need FERPA or survey cooldown screening.
@@ -1273,23 +1234,18 @@ def frappe_intake_governance_sensor(context: SensorEvaluationContext) -> SkipRea
             continue
         # Query Frappe File & Comment doctypes per ticket, skipping transient network hiccups gracefully.
         try:
-            f_res = sess.get(
-                f"{frappe_url}/api/resource/File",
-                params={"fields": '["file_name"]', "filters": f'[["attached_to_doctype","=","HD Ticket"],["attached_to_name","=","{tname}"]]'},
-                timeout=8,
+            files = client.list_resource(
+                "File",
+                fields=["file_name"],
+                filters=[["attached_to_doctype", "=", "HD Ticket"], ["attached_to_name", "=", tname]],
             )
-            # Collect attached filenames for bulk-CSV/spreadsheet FERPA risk screening.
-            if f_res.ok:
-                attachments_by_ticket[tname] = [str(r.get("file_name") or "") for r in f_res.json().get("data", []) if r.get("file_name")]
-            # Fetch existing comments so notices are never posted twice on the same ticket.
-            c_res = sess.get(
-                f"{frappe_url}/api/resource/Comment",
-                params={"fields": '["content"]', "filters": f'[["reference_doctype","=","HD Ticket"],["reference_name","=","{tname}"]]'},
-                timeout=8,
+            attachments_by_ticket[tname] = [str(r.get("file_name") or "") for r in files if r.get("file_name")]
+            comments = client.list_resource(
+                "Comment",
+                fields=["content"],
+                filters=[["reference_doctype", "=", "HD Ticket"], ["reference_name", "=", tname]],
             )
-            # Store existing comment bodies keyed by ticket name.
-            if c_res.ok:
-                comments_by_ticket[tname] = [str(r.get("content") or "") for r in c_res.json().get("data", []) if r.get("content")]
+            comments_by_ticket[tname] = [str(r.get("content") or "") for r in comments if r.get("content")]
         except requests.RequestException:
             continue
 
@@ -1308,21 +1264,7 @@ def frappe_intake_governance_sensor(context: SensorEvaluationContext) -> SkipRea
     posted = 0
     for item in to_post:
         try:
-            # Submit structured Frappe Comment referencing the target `HD Ticket`.
-            sess.post(
-                f"{frappe_url}/api/resource/Comment",
-                # Target `HD Ticket` comment endpoint with ticket name and notice text.
-                json={
-                    "comment_type": "Comment",
-                    "reference_doctype": "HD Ticket",
-                    # Bind comment to ticket ID and notice content.
-                    "reference_name": item["ticket_name"],
-                    "content": item["content"],
-                },
-                # Abort slow Frappe comment writes after 10 seconds.
-                timeout=10,
-            ).raise_for_status()
-            # Track successfully posted governance notices for the sensor audit summary.
+            client.add_comment("HD Ticket", item["ticket_name"], item["content"])
             posted += 1
         except requests.RequestException:
             continue

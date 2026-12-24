@@ -735,7 +735,7 @@ class FrappeClient(SharedFrappeClient):
         # Upsert each Custom Field idempotently so repeated seeds update labels/conditions cleanly.
         for cf_name, fieldname, label, fieldtype, insert_after in specs:
             payload = {
-                # Bind Custom Field to `HD Ticket` with field name and visible label.
+                "name": cf_name,
                 "dt": "HD Ticket",
                 "fieldname": fieldname,
                 "label": label,
@@ -744,19 +744,7 @@ class FrappeClient(SharedFrappeClient):
                 "insert_after": insert_after,
                 "depends_on": cond,
             }
-            # Query Frappe Custom Field registry to decide between PUT (update) and POST (create).
-            r = self.session.get(
-                f"{self.base_url}/api/resource/Custom Field",
-                params={"filters": f'[["name","=","{cf_name}"]]'},
-                timeout=15,
-            )
-            # Fail fast on unexpected Frappe REST errors before mutating metadata.
-            r.raise_for_status()
-            # Apply idempotent upsert against Frappe's DocType Custom Field API.
-            if r.json().get("data"):
-                self.session.put(f"{self.base_url}/api/resource/Custom Field/{cf_name}", json=payload, timeout=15).raise_for_status()
-            else:
-                self.session.post(f"{self.base_url}/api/resource/Custom Field", json={"name": cf_name, **payload}, timeout=15).raise_for_status()
+            self.upsert_resource("Custom Field", cf_name, payload)
 
     def ensure_saved_reply(self, title: str, message: str) -> None:
         """Create or update an ``HD Saved Reply`` macro template by title.

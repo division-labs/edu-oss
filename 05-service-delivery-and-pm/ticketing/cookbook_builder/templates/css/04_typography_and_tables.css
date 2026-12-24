@@ -1,0 +1,90 @@
+/* Unified macOS typography scale (aligned with Portal 16px root), cards & tables */
+.md-tabs__link,
+.md-nav__link {
+  font-size: 13.5px;
+  letter-spacing: -0.008em;
+}
+
+.md-typeset {
+  font-size: 14px;
+  line-height: 1.62;
+  max-width: 79ch;
+}
+
+.md-typeset h1 {
+  font-size: 27px;
+  letter-spacing: -0.025em;
+  font-weight: 700;
+}
+
+.md-typeset h2 {
+  font-size: 18.5px;
+  letter-spacing: -0.018em;
+  font-weight: 600;
+  margin-top: 1.5em;
+  margin-bottom: 0.65em;
+}
+
+.md-typeset h3 {
+  font-size: 15.5px;
+  letter-spacing: -0.012em;
+  font-weight: 600;
+}
+
+[data-md-color-scheme="default"] .md-typeset .grid.cards > ul > li,
+[data-md-color-scheme="default"] .md-typeset .grid.cards > ol > li {
+  background: #ffffff;
+  border-radius: 14px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  padding: 18px 20px;
+  transition: border-color 160ms ease;
+}
+
+.md-typeset .grid.cards > ul > li > p:first-child,
+.md-typeset .grid.cards > ol > li > p:first-child {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.md-typeset .grid.cards > ul > li > p:not(:first-child),
+.md-typeset .grid.cards > ol > li > p:not(:first-child) {
+  font-size: 13.25px;
+  line-height: 1.5;
+  color: #6b7280;
+}
+
+[data-md-color-scheme="default"] .md-typeset .grid.cards > ul > li:hover,
+[data-md-color-scheme="default"] .md-typeset .grid.cards > ol > li:hover {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.16);
+}
+
+.md-typeset .grid.cards .lg.middle {
+  color: #2563eb;
+}
+
+[data-md-color-scheme="slate"] .md-typeset .grid.cards .lg.middle {
+  color: #60a5fa;
+}
+
+[data-md-color-scheme="default"] .md-typeset table:not([class]) {
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 12px;
+  font-size: 13px;
+}
+
+[data-md-color-scheme="default"] .md-typeset table:not([class]) th {
+  background: #fafafa;
+  color: #111827;
+  font-weight: 600;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+[data-md-color-scheme="default"] .md-typeset code:not(pre code) {
+  background: rgba(15, 23, 42, 0.05);
+  color: #111827;
+  border-radius: 6px;
+}
+
