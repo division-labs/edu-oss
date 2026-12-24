@@ -11,6 +11,7 @@ from collections.abc import Callable, Sequence
 import requests
 
 from scripts.brand_tokens import BRAND_PALETTE, FLAT_PILL_BUTTONS, FONT_SANS, KANBAN_STATUS_PILLS
+from sso_auth import PLATFORM_LIGHT_THEME_STORAGE_DEFAULTS, render_local_storage_js
 
 _MLFLOW_HEALTH_CACHE: tuple[float, bool] = (0.0, False)
 
@@ -1224,15 +1225,7 @@ def render_portal_html(
   </div>
   <script>
   try {{
-    if (!window.localStorage.getItem("dagster-theme")) {{
-      window.localStorage.setItem("dagster-theme", '"Light"');
-    }}
-    if (window.localStorage.getItem("_mlflow_dark_mode_toggle_enabled") === null) {{
-      window.localStorage.setItem("_mlflow_dark_mode_toggle_enabled", "false");
-    }}
-    if (!window.localStorage.getItem("databricks-dark-mode-pref")) {{
-      window.localStorage.setItem("databricks-dark-mode-pref", "light");
-    }}
+    {render_local_storage_js(default_items=PLATFORM_LIGHT_THEME_STORAGE_DEFAULTS)}
   }} catch (_e) {{}}
   (function () {{
     var panel = document.getElementById("edu-calendar-panel");

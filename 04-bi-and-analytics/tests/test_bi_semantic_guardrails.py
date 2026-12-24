@@ -1623,6 +1623,7 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
     assert "dagster-theme" in ml_auto_analyst
     assert "_mlflow_dark_mode_toggle_enabled" in ml_auto_analyst
     assert "databricks-dark-mode-pref" in ml_auto_analyst
+    assert '"dark-mode"' in ml_auto_analyst and '"off"' in ml_auto_analyst
     monkeypatch.delenv("EDUOSS_ML_ENABLED", raising=False)
 
     prod_html = web_app.render_portal_html(role="provost_user", eduoss_env="production")
@@ -4312,6 +4313,9 @@ def test_unified_sso_bridges_frappe_fallback_and_minio_admin_gate(monkeypatch: p
         ) -> None:
             self.status = int(status)
             self.body = body
+            if extra_headers:
+                for k, v in extra_headers.items():
+                    self.headers_out.append((k, v))
 
         def send_response(self, code: int, message: str | None = None) -> None:
             self.status = int(code)
@@ -4356,12 +4360,15 @@ def test_unified_sso_bridges_frappe_fallback_and_minio_admin_gate(monkeypatch: p
     assert ("Location", "/eduoss-hub/") in h_hub.headers_out
     assert any(k == "Set-Cookie" and "sid=abc123" in v for k, v in h_hub.headers_out)
 
-    # 2. MinIO bridge forwards token cookie for Admin, blocks Analyst with 403, and fails closed (404) in standup/prod
+    # 2. MinIO bridge forwards token cookie & seeds Light mode for Admin, blocks Analyst (403), fails closed (404)
     h_minio_ok = _FakeHandler("/sso/minio")
     assert sso_auth.handle_sso_bridge(h_minio_ok, ctx, "/sso/minio", "admin") is True
-    assert h_minio_ok.status == 302
-    assert ("Location", "/minio/") in h_minio_ok.headers_out
+    assert h_minio_ok.status == 200
+    minio_html = h_minio_ok.body.decode("utf-8")
+    assert 'window.localStorage.setItem("dark-mode", "off")' in minio_html
+    assert 'window.location.replace("/minio/")' in minio_html
     assert any(k == "Set-Cookie" and "token=minio-tok-xyz" in v and "HttpOnly" in v for k, v in h_minio_ok.headers_out)
+    assert ("Cache-Control", "no-store") in h_minio_ok.headers_out
 
     h_minio_forbid = _FakeHandler("/sso/minio")
     assert sso_auth.handle_sso_bridge(h_minio_forbid, ctx, "/sso/minio", "ir_analyst_user") is True
@@ -4370,6 +4377,59 @@ def test_unified_sso_bridges_frappe_fallback_and_minio_admin_gate(monkeypatch: p
     h_standup = _FakeHandler("/sso/minio", standup=True)
     assert sso_auth.handle_sso_bridge(h_standup, ctx, "/sso/minio", "admin") is True
     assert h_standup.status == 404
+
+    # 3. check_frappe_seeded requires team, Kanban board, AND EduOSS Hub Workspace (not just HD Team)
+    import scripts.console_provisioners as cp
+
+    class _ProbeSess:
+        def __init__(self, missing: set[str]) -> None:
+            self._missing = missing
+
+        def post(self, url: str, data: dict[str, str] | None = None, timeout: int = 10) -> _FakeResp:
+            return _FakeResp(True)
+
+        def get(self, url: str, timeout: int = 10) -> _FakeResp:
+            return _FakeResp(not any(m in url for m in self._missing))
+
+    monkeypatch.setattr("requests.Session", lambda: _ProbeSess({"Workspace/EduOSS Hub"}))
+    assert cp.check_frappe_seeded() is False
+    monkeypatch.setattr("requests.Session", lambda: _ProbeSess(set()))
+    assert cp.check_frappe_seeded() is True
+
+    # 4. Shared service_clients login_superset + login_openmetadata fallback
+    import scripts.service_clients as sc
+
+    class _JsonResp:
+        def __init__(self, ok: bool, payload: dict[str, object]) -> None:
+            self.ok = ok
+            self._payload = payload
+
+        def raise_for_status(self) -> None:
+            if not self.ok:
+                raise RuntimeError("http error")
+
+        def json(self) -> dict[str, object]:
+            return self._payload
+
+    class _SvcSess:
+        def __init__(self) -> None:
+            self.om_emails: list[str] = []
+
+        def post(self, url: str, json: dict[str, object] | None = None, timeout: int = 10) -> _JsonResp:
+            if "/api/v1/security/login" in url:
+                return _JsonResp(True, {"access_token": "sup-jwt-1"})
+            assert json is not None
+            em = str(json["email"])
+            self.om_emails.append(em)
+            if em == "admin@eduoss.local":
+                return _JsonResp(True, {"accessToken": "om-jwt-1", "refreshToken": "om-ref-1"})
+            return _JsonResp(False, {})
+
+    svc_sess = _SvcSess()
+    assert sc.login_superset("http://superset:8088", "admin", "pw", session=svc_sess) == "sup-jwt-1"  # type: ignore[arg-type]
+    om_tok = sc.login_openmetadata("http://openmetadata-server:8585", "pw", session=svc_sess)  # type: ignore[arg-type]
+    assert om_tok["accessToken"] == "om-jwt-1"
+    assert svc_sess.om_emails == ["admin@open-metadata.org", "admin@localhost", "admin@eduoss.local"]
 
 
 

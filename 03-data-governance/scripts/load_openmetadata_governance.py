@@ -1625,23 +1625,20 @@ def load_superset_dashboards(
     sup_chart_urls: dict[str, str] = {}
     # Query live Superset REST API (best-effort) to resolve exact `/explore/?slice_id=` URLs.
     try:
-        # Open an isolated requests Session and authenticate against Superset's JWT login endpoint.
+        from service_clients import login_superset
+
+        # Authenticate against Superset using the shared service client helper.
         ss = requests.Session()
-        s_login = ss.post(
-            f"{sup_base}/api/v1/security/login",
-            json={
-                # Supply Superset admin credentials and DB provider flag.
-                "username": os.getenv("SUPERSET_USER", "admin"),
-                "password": get_secret("SUPERSET_PASSWORD", "admin"),
-                "provider": "db",
-                "refresh": True,
-            },
-            # Use a short timeout so standalone governance sync degrades cleanly if Superset is down.
+        s_tok = login_superset(
+            sup_base,
+            os.getenv("SUPERSET_USER", "admin"),
+            # Read Superset password through the secret helper with local fallback.
+            get_secret("SUPERSET_PASSWORD", "admin"),
+            session=ss,
             timeout=5,
         )
-        if s_login.ok:
-            # Fetch up to 100 slice IDs using Rison `q=(page_size:100)` pagination syntax.
-            s_tok = s_login.json()["access_token"]
+        # Fetch up to 100 charts when a valid Superset JWT token was obtained.
+        if s_tok:
             sc_resp = ss.get(
                 f"{sup_base}/api/v1/chart/",
                 # Attach Bearer access_token and Rison page_size parameter.

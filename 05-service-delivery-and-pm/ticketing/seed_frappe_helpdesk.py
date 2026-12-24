@@ -29,6 +29,7 @@ _SCRIPTS_DIR = str(_REPO_ROOT / "scripts")
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 from runtime_secrets import get_secret
+from service_clients import login_superset
 
 FRAPPE_URL = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
 FRAPPE_USER = os.getenv("FRAPPE_USER", "Administrator")
@@ -827,20 +828,10 @@ class FrappeClient(SharedFrappeClient):
                 "stats_time_interval": "Daily",
             },
         ]
+        # Clear currency on Count Number Cards and upsert each KPI widget idempotently.
         for card in cards:
-            # Upsert each Frappe `Number Card` by name.
-            r = self.session.get(
-                f"{self.base_url}/api/resource/Number Card",
-                # Match existing Number Card record by exact name.
-                params={"filters": f'[["name","=","{card["name"]}"]]'},
-                timeout=15,
-            )
-            r.raise_for_status()
-            # Update existing Number Card via PUT, else insert via POST.
-            if r.json().get("data"):
-                self.session.put(f"{self.base_url}/api/resource/Number Card/{card['name']}", json=card, timeout=15).raise_for_status()
-            else:
-                self.session.post(f"{self.base_url}/api/resource/Number Card", json=card, timeout=15).raise_for_status()
+            card["currency"] = ""
+            self.upsert_resource("Number Card", str(card["name"]), card)
 
         # Define four Okabe-Ito-colored Group-By `Dashboard Chart` widgets.
         charts = [
@@ -850,16 +841,9 @@ class FrappeClient(SharedFrappeClient):
             ("Ticket Status Pipeline", "status", "Bar", "#E69F00"),
             ("Priority Distribution", "priority", "Pie", "#D55E00"),
         ]
+        # Build each Count chart payload with blank currency so Frappe renders ticket counts.
         for cname, group_field, ctype, color in charts:
-            # Query existing `Dashboard Chart` by chart name.
-            r = self.session.get(
-                f"{self.base_url}/api/resource/Dashboard Chart",
-                # Filter `Dashboard Chart` by `chart_name`.
-                params={"filters": f'[["chart_name","=","{cname}"]]'},
-                timeout=15,
-            )
-            r.raise_for_status()
-            # Assemble Group-By Count chart restricted to Helpdesk Agent/System roles.
+            # Configure Group-By chart metadata anchored on the `HD Ticket` DocType.
             chart_payload = {
                 "chart_name": cname,
                 "chart_type": "Group By",
@@ -869,28 +853,16 @@ class FrappeClient(SharedFrappeClient):
                 "group_by_based_on": group_field,
                 "type": ctype,
                 "color": color,
-                # Omit default filter expression; restrict chart visibility to Helpdesk roles.
+                # Explicitly clear `currency` to suppress Frappe USD formatting on Pie/tooltip counts.
+                "currency": "",
                 "filters_json": "[]",
                 "is_public": 0,
+                # Restrict chart visibility to Desk operational roles (`Agent`, `System Manager`).
                 "roles": [{"role": "Agent"}, {"role": "Agent Manager"}, {"role": "System Manager"}],
                 "timeseries": 0,
             }
-            # Upsert `Dashboard Chart` in place via PUT or POST.
-            if r.json().get("data"):
-                self.session.put(
-                    f"{self.base_url}/api/resource/Dashboard Chart/{cname}",
-                    # Send complete updated chart JSON payload.
-                    json=chart_payload,
-                    timeout=15,
-                ).raise_for_status()
-            else:
-                # Insert new `Dashboard Chart` on initial bootstrap.
-                self.session.post(
-                    f"{self.base_url}/api/resource/Dashboard Chart",
-                    # Create new `Dashboard Chart` when absent.
-                    json=chart_payload,
-                    timeout=15,
-                ).raise_for_status()
+            # Upsert Dashboard Chart idempotently via inherited `SharedFrappeClient`.
+            self.upsert_resource("Dashboard Chart", cname, chart_payload)
 
         # Build Editor.js block layout for the `EduOSS Hub` Desk Workspace.
         ws_name = "EduOSS Hub"
@@ -900,7 +872,7 @@ class FrappeClient(SharedFrappeClient):
             '{"id":"sc1","type":"shortcut","data":{"shortcut_name":"Superset Analytics","col":4}},'
             '{"id":"sc2","type":"shortcut","data":{"shortcut_name":"EduAI Query Assistant","col":4}},'
             '{"id":"sc3","type":"shortcut","data":{"shortcut_name":"Dagster Orchestration","col":4}},'
-            '{"id":"sc4","type":"shortcut","data":{"shortcut_name":"Triage Kanban Board","col":4}},'
+            '{"id":"sc4","type":"shortcut","data":{"shortcut_name":"EduOSS Kanban","col":4}},'
             '{"id":"sc5","type":"shortcut","data":{"shortcut_name":"OpenMetadata Governance","col":4}},'
             '{"id":"sc6","type":"shortcut","data":{"shortcut_name":"Zensical Data Cookbook","col":4}},'
             '{"id":"nc1","type":"number_card","data":{"number_card_name":"Open IR Work Items","col":4}},'
@@ -965,19 +937,7 @@ class FrappeClient(SharedFrappeClient):
                 {"chart_name": "Priority Distribution", "label": "Priority Distribution"},
             ],
         }
-        # Upsert `Workspace/EduOSS Hub` via PUT if existing, else POST.
-        r = self.session.get(
-            f"{self.base_url}/api/resource/Workspace",
-            # Filter Desk Workspaces by exact `EduOSS Hub` name.
-            params={"filters": f'[["name","=","{ws_name}"]]'},
-            timeout=15,
-        )
-        r.raise_for_status()
-        # Update existing Workspace or create it on first run.
-        if r.json().get("data"):
-            self.session.put(f"{self.base_url}/api/resource/Workspace/{ws_name}", json=ws_payload, timeout=15).raise_for_status()
-        else:
-            self.session.post(f"{self.base_url}/api/resource/Workspace", json=ws_payload, timeout=15).raise_for_status()
+        self.upsert_resource("Workspace", ws_name, ws_payload)
 
         # Upsert standalone `Dashboard/EduOSS PM Dashboard` linking the same cards/charts.
         dash_name = "EduOSS PM Dashboard"
@@ -1003,19 +963,15 @@ class FrappeClient(SharedFrappeClient):
                 {"chart": "Priority Distribution", "width": "Half"},
             ],
         }
-        # Query existing `Dashboard` record by name before PUT/POST.
-        dr = self.session.get(
-            f"{self.base_url}/api/resource/Dashboard",
-            # Filter Helpdesk `Dashboard` resource by exact name.
-            params={"filters": f'[["dashboard_name","=","{dash_name}"]]'},
-            timeout=15,
-        )
-        dr.raise_for_status()
-        # Update existing PM Dashboard or insert on initial bootstrap.
-        if dr.json().get("data"):
-            self.session.put(f"{self.base_url}/api/resource/Dashboard/{dash_name}", json=dash_payload, timeout=15).raise_for_status()
-        else:
-            self.session.post(f"{self.base_url}/api/resource/Dashboard", json=dash_payload, timeout=15).raise_for_status()
+        self.upsert_resource("Dashboard", dash_name, dash_payload)
+        self.clear_desk_cache()
+
+    def clear_desk_cache(self) -> None:
+        """Invalidate Frappe Desk bootinfo/workspace sidebar cache after seeding Workspaces."""
+        try:
+            self.session.post(f"{self.base_url}/api/method/frappe.sessions.clear", timeout=15)
+        except requests.RequestException:
+            pass
 
     def ensure_system_settings_and_light_theme(self) -> None:
         """Complete Frappe setup wizard (setting desktop:home_page=workspace) and enforce Light theme."""
@@ -1258,19 +1214,8 @@ class FrappeClient(SharedFrappeClient):
                 "property_type": "Check",
                 "value": "1",
             }
-            # Query existing Property Setter before PUT/POST.
-            pr = self.session.get(
-                # Filter `Property Setter` doctype by synthesized record name.
-                f"{self.base_url}/api/resource/Property Setter",
-                params={"filters": f'[["name","=","{ps_name}"]]'},
-                timeout=15,
-            )
-            pr.raise_for_status()
-            # Upsert Property Setter in place via PUT or POST.
-            if pr.json().get("data"):
-                self.session.put(f"{self.base_url}/api/resource/Property Setter/{ps_name}", json=ps_payload, timeout=15).raise_for_status()
-            else:
-                self.session.post(f"{self.base_url}/api/resource/Property Setter", json=ps_payload, timeout=15).raise_for_status()
+            # Upsert each Property Setter idempotently via `SharedFrappeClient`.
+            self.upsert_resource("Property Setter", ps_name, ps_payload)
 
         # Configure 5-column Kanban board tracking `HD Ticket.status` with uniform Gray headers.
         board_name = "EduOSS Kanban"
@@ -1291,20 +1236,7 @@ class FrappeClient(SharedFrappeClient):
                 {"column_name": "Closed", "indicator": "Gray"},
             ],
         }
-        # Fetch existing Kanban Board by name and upsert via PUT or POST.
-        r = self.session.get(
-            f"{self.base_url}/api/resource/Kanban Board",
-            # Match `Kanban Board` record by exact board title.
-            params={"filters": f'[["kanban_board_name","=","{board_name}"]]'},
-            timeout=15,
-        )
-        r.raise_for_status()
-        # Update existing Kanban Board columns/fields in place or create on first seed.
-        if r.json().get("data"):
-            self.session.put(f"{self.base_url}/api/resource/Kanban Board/{board_name}", json=board_payload, timeout=15).raise_for_status()
-        else:
-            self.session.post(f"{self.base_url}/api/resource/Kanban Board", json=board_payload, timeout=15).raise_for_status()
-        # Inject shared Client Script CSS/JS for Kanban layout, counts, and pastel pills.
+        self.upsert_resource("Kanban Board", board_name, board_payload)
         self._ensure_kanban_layout_script()
 
     def _ensure_kanban_layout_script(self) -> None:
@@ -1483,20 +1415,9 @@ class FrappeClient(SharedFrappeClient):
             ("EduOSS Kanban Layout Fix", "List", list_script),
             ("EduOSS Form Header Fix", "Form", form_script),
         ):
-            # Look up Client Script by name before PUT or POST.
-            r = self.session.get(
-                f"{self.base_url}/api/resource/Client Script",
-                # Match Client Script record by exact `cs_name`.
-                params={"filters": f'[["name","=","{cs_name}"]]'},
-                timeout=15,
-            )
-            r.raise_for_status()
-            # Enable Client Script for `HD Ticket` in target Desk view (`List`/`Form`).
-            payload = {"dt": "HD Ticket", "view": view_type, "enabled": 1, "script": body}
-            if r.json().get("data"):
-                self.session.put(f"{self.base_url}/api/resource/Client Script/{cs_name}", json=payload, timeout=15).raise_for_status()
-            else:
-                self.session.post(f"{self.base_url}/api/resource/Client Script", json={"name": cs_name, **payload}, timeout=15).raise_for_status()
+            # Upsert named Client Script payload onto `HD Ticket`.
+            payload = {"name": cs_name, "dt": "HD Ticket", "view": view_type, "enabled": 1, "script": body}
+            self.upsert_resource("Client Script", cs_name, payload)
 
 
 def _fetch_superset_saved_query_urls() -> dict[str, str]:
@@ -1508,17 +1429,10 @@ def _fetch_superset_saved_query_urls() -> dict[str, str]:
     try:
         # Log in to Superset API with short 5s timeout (best-effort during seeding).
         sess = requests.Session()
-        login = sess.post(
-            f"{SUPERSET_URL}/api/v1/security/login",
-            # Authenticate using Superset DB provider with 5s timeout.
-            json={"username": SUPERSET_USER, "password": SUPERSET_PASSWORD, "provider": "db", "refresh": True},
-            # Wait at most 5s so Superset outage never blocks Frappe seeding.
-            timeout=5,
-        )
-        if not login.ok:
+        tok = login_superset(SUPERSET_URL, SUPERSET_USER, SUPERSET_PASSWORD, session=sess, timeout=5)
+        # Return empty lookup when Superset is unavailable or rejects login.
+        if not tok:
             return {}
-        # Fetch up to 50 Saved Queries using the returned JWT access token.
-        tok = login.json()["access_token"]
         r = sess.get(
             f"{SUPERSET_URL}/api/v1/saved_query/",
             # Supply Bearer JWT header and page size 50.
@@ -1571,6 +1485,9 @@ def main() -> None:
 
     # Configure 5 workflow statuses, 4-tier SLAs, and 5 Ticket Types.
     client.configure_sla_and_types()
+    client.ensure_survey_custom_fields()
+    client.ensure_kanban_board()
+    client.ensure_pm_dashboard()
 
     # Publish core campus KB deflection articles under the `General` category.
     cat_name = client.ensure_article_category("General")
@@ -1992,10 +1909,7 @@ def main() -> None:
             if reply_txt:
                 client.ensure_ticket_reply(tid, subj, reply_txt, sender="ir_analyst@eduoss.local")
 
-    # Configure Kanban Board, Client Scripts, PM Dashboard, and strip stock defaults.
-    client.ensure_survey_custom_fields()
-    client.ensure_kanban_board()
-    client.ensure_pm_dashboard()
+    # Remove upstream Frappe SaaS boilerplate records after demo seeding completes.
     client.cleanup_upstream_defaults()
 
     # Print structured summary of seeded Frappe Helpdesk resources.

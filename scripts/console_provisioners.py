@@ -163,8 +163,7 @@ def check_openmetadata_ready() -> bool:
     """
     import requests
 
-    # OpenMetadata v1 login endpoint expects base64-encoded password string.
-    pw = base64.b64encode(b"admin").decode("ascii")
+    pw = base64.b64encode(_resolve_secret("OPENMETADATA_ADMIN_PASSWORD", "admin").encode("utf-8")).decode("ascii")
     tok = ""
     try:
         # Try default OpenMetadata seed admin emails across bootstrap profiles.
@@ -209,11 +208,18 @@ def check_openmetadata_ready() -> bool:
         return False
 
 
+REQUIRED_FRAPPE_SEED_RESOURCES: tuple[str, ...] = (
+    "HD Team/ir-core-analytics",
+    "Kanban Board/EduOSS Kanban",
+    "Workspace/EduOSS Hub",
+)
+
+
 def check_frappe_seeded() -> bool:
-    """Return ``True`` when Frappe Helpdesk has the core IR analytics team seeded.
+    """Return True when Frappe Helpdesk has core team, Kanban board, and EduOSS Hub Workspace seeded.
 
     Returns:
-        ``True`` if Frappe login succeeds and ``HD Team/ir-core-analytics`` exists.
+        ``True`` when login succeeds and all required Frappe seed resources exist.
     """
     import requests
 
@@ -232,12 +238,16 @@ def check_frappe_seeded() -> bool:
         # Fail fast if Frappe login returns non-2xx.
         if not login.ok:
             return False
-        team = sess.get(
-            # Check for presence of the core `ir-core-analytics` HD Team queue.
-            "http://frappe-frontend:8080/api/resource/HD Team/ir-core-analytics",
-            timeout=_PROBE_TIMEOUT_S,
-        )
-        return bool(team.ok)
+        # Verify core team, Kanban board, and EduOSS Hub Workspace are all present.
+        for resource in REQUIRED_FRAPPE_SEED_RESOURCES:
+            probe = sess.get(
+                f"http://frappe-frontend:8080/api/resource/{resource}",
+                timeout=_PROBE_TIMEOUT_S,
+            )
+            # Trigger full seeding whenever any required Frappe workspace/board is missing.
+            if not probe.ok:
+                return False
+        return True
     except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
         # Log transient Frappe startup errors to stderr and return False.
         print(f"check_frappe_seeded probe incomplete: {exc}", file=sys.stderr)

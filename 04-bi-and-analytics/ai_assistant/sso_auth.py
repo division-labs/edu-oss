@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from http import HTTPStatus
 from pathlib import Path
@@ -23,6 +24,7 @@ if _SCRIPTS_DIR not in sys.path:
 
 from http_security import sanitize_header_value
 from runtime_secrets import get_secret
+from service_clients import login_openmetadata
 from structured_log import get_logger, log_event
 
 AUTH_LOGGER = get_logger("eduoss.auth")
@@ -281,6 +283,46 @@ def _sanitize_relative_redirect(raw_rd: str, *, allow_pattern: str, default: str
     return default
 
 
+MINIO_LIGHT_THEME_DEFAULT: tuple[str, str] = ("dark-mode", "off")
+
+PLATFORM_LIGHT_THEME_STORAGE_DEFAULTS: tuple[tuple[str, str], ...] = (
+    ("dagster-theme", '"Light"'),
+    ("_mlflow_dark_mode_toggle_enabled", "false"),
+    ("databricks-dark-mode-pref", "light"),
+    MINIO_LIGHT_THEME_DEFAULT,
+)
+
+
+def render_local_storage_js(
+    *,
+    set_items: Sequence[tuple[str, str]] = (),
+    default_items: Sequence[tuple[str, str]] = (),
+) -> str:
+    """Render safe ``window.localStorage`` assignments (unconditional or default-if-unset).
+
+    Args:
+        set_items: Key/value pairs written unconditionally into ``localStorage``.
+        default_items: Key/value pairs written only when currently absent (``null``).
+
+    Returns:
+        Newline-joined JavaScript assignment statements safe for inline ``<script>`` blocks.
+    """
+    # Accumulate JSON-escaped localStorage assignment statements.
+    lines: list[str] = []
+    for key, val in set_items:
+        lines.append(f"window.localStorage.setItem({json.dumps(key)}, {json.dumps(val)});")
+    # Emit guarded defaults so explicit user theme toggles remain respected.
+    for key, val in default_items:
+        k_js = json.dumps(key)
+        # Only set default theme value when the browser key is currently absent (`null`).
+        lines.append(
+            f"if (window.localStorage.getItem({k_js}) === null) {{"
+            f" window.localStorage.setItem({k_js}, {json.dumps(val)}); }}"
+        )
+    # Join statements with consistent indentation for both Portal and SSO bridge HTML.
+    return "\n    ".join(lines)
+
+
 def _send_cookie_redirect(handler: _SsoRequestHandler, set_cookies: list[str], location: str) -> None:
     """Send an HTTP 302 redirect carrying sanitized ``Set-Cookie`` headers.
 
@@ -296,6 +338,43 @@ def _send_cookie_redirect(handler: _SsoRequestHandler, set_cookies: list[str], l
     # Emit sanitized target `Location` header and close header block.
     handler.send_header("Location", sanitize_header_value(location))
     handler.end_headers()
+
+
+def _send_localstorage_bridge(
+    handler: _SsoRequestHandler,
+    *,
+    location: str,
+    set_items: Sequence[tuple[str, str]] = (),
+    default_items: Sequence[tuple[str, str]] = (),
+    set_cookies: Sequence[str] = (),
+) -> None:
+    """Send a no-store HTML bridge that hydrates ``localStorage``, attaches cookies, and redirects.
+
+    Args:
+        handler: Active HTTP request handler.
+        location: Validated target relative URL for ``window.location.replace``.
+        set_items: Unconditional ``localStorage`` entries to write before redirect.
+        default_items: Default-if-unset ``localStorage`` entries to seed before redirect.
+        set_cookies: Optional sanitized ``Set-Cookie`` headers to attach to the bridge response.
+    """
+    # Render inline JS localStorage writes followed by immediate client-side navigation.
+    storage_js = render_local_storage_js(set_items=set_items, default_items=default_items)
+    bridge_html = (
+        "<!doctype html><html><head><meta charset='utf-8'></head><body>"
+        f"<script>try{{{storage_js}}}catch(_e){{}}"
+        f"window.location.replace({json.dumps(location)});</script>"
+        "</body></html>"
+    )
+    # Prevent proxy/browser caching of bridge credentials and attach any backend cookie.
+    extra_headers: dict[str, str] = {"Cache-Control": "no-store"}
+    if set_cookies:
+        extra_headers["Set-Cookie"] = sanitize_header_value(set_cookies[0])
+    # Emit the HTML bridge document with no-store and optional Set-Cookie headers.
+    handler._send_bytes(
+        bridge_html.encode("utf-8"),
+        "text/html; charset=utf-8",
+        extra_headers=extra_headers,
+    )
 
 
 def _bridge_frappe(handler: _SsoRequestHandler, ctx: SsoBridgeContext, role: str) -> None:
@@ -372,28 +451,15 @@ def _bridge_openmetadata(handler: _SsoRequestHandler, ctx: SsoBridgeContext, rol
     if role != "admin":
         _send_cookie_redirect(handler, [], "/signin")
         return
-    # Base64-encode OpenMetadata basic-auth password per OpenMetadata `/api/v1/users/login` spec.
+    # Resolve OpenMetadata admin password and authenticate via shared service client helper.
     om_pw = get_secret("OM_ADMIN_PASSWORD", "") or get_secret("OPENMETADATA_ADMIN_PASSWORD", "admin")
-    pw_b64 = base64.b64encode(om_pw.encode("utf-8")).decode()
     try:
-        # Try canonical seeded admin principals in order until one succeeds.
-        om_res = None
-        for om_email in ("admin@open-metadata.org", "admin@localhost", "admin@eduoss.local"):
-            # Post base64-encoded credentials to OpenMetadata's basic-auth login API.
-            cand = requests.post(
-                f"{ctx.openmetadata_url}/api/v1/users/login",
-                json={"email": om_email, "password": pw_b64},
-                timeout=10,
-            )
-            # Keep last response and stop immediately on HTTP 2xx login.
-            om_res = cand
-            if cand.ok:
-                break
-        # Validate response status and extract JWT access/refresh tokens.
-        assert om_res is not None
-        om_res.raise_for_status()
-        tokens = om_res.json()
-        # Package token payload into OpenMetadata's Zustand `om-session` schema.
+        tokens = login_openmetadata(ctx.openmetadata_url, om_pw, timeout=10)
+        # Fall back to OpenMetadata's sign-in view if no admin email matched.
+        if not tokens:
+            _send_cookie_redirect(handler, [], "/signin")
+            return
+        # Serialize JWT + refresh token into OpenMetadata's `om-session` localStorage schema.
         state_json = json.dumps(
             {
                 "state": {
@@ -404,30 +470,27 @@ def _bridge_openmetadata(handler: _SsoRequestHandler, ctx: SsoBridgeContext, rol
                 "version": 0,
             }
         )
-        # Emit minimal HTML shim that hydrates `localStorage['om-session']` and redirects to `/my-data`.
-        bridge_html = (
-            "<!doctype html><html><head><meta charset='utf-8'></head><body>"
-            "<script>try{localStorage.setItem('om-session',"
-            + json.dumps(state_json)
-            # Redirect immediately to OpenMetadata's landing page after persisting session.
-            + ");}catch(e){}window.location.replace('/my-data');</script>"
-            "</body></html>"
+        # Emit HTML bridge that populates `om-session` and navigates straight to `/my-data`.
+        _send_localstorage_bridge(
+            handler,
+            location="/my-data",
+            # Write OpenMetadata Zustand session payload unconditionally for admin SSO.
+            set_items=(("om-session", state_json),),
         )
-        handler._send_bytes(bridge_html.encode("utf-8"), "text/html; charset=utf-8")
     except requests.RequestException:
         # Fall back cleanly to `/signin` when OpenMetadata is restarting or unreachable.
         _send_cookie_redirect(handler, [], "/signin")
 
 
 def _bridge_minio(handler: _SsoRequestHandler, ctx: SsoBridgeContext, role: str) -> None:
-    """Authenticate verified portal admin to MinIO Console and redirect with ``token`` cookie.
+    """Authenticate verified portal admin to MinIO Console, default Light mode, and redirect.
 
     Args:
         handler: Active HTTP request handler.
         ctx: Runtime SSO bridge configuration.
         role: Verified caller RBAC role from edge OIDC headers.
     """
-    # Enforce dev/demo-only guard and strict Admin-only RBAC for MinIO Console SSO.
+    # Enforce dev/demo-only bridge guard and Admin-only RBAC for object storage.
     if not _allow_demo_bridge(handler, ctx):
         return
     if role != "admin":
@@ -475,8 +538,14 @@ def _bridge_minio(handler: _SsoRequestHandler, ctx: SsoBridgeContext, role: str)
     # Fall through to `/minio/` login view cleanly if MinIO is momentarily unreachable.
     except requests.RequestException:
         pass
-    # Redirect admin browser straight into `/minio/` carrying the active token cookie.
-    _send_cookie_redirect(handler, set_cookies, target_rd)
+    # Emit no-store HTML bridge with HttpOnly token cookie and default Light theme.
+    _send_localstorage_bridge(
+        handler,
+        location=target_rd,
+        # Seed MinIO Console light mode (`dark-mode=off`) if unset in browser storage.
+        default_items=(MINIO_LIGHT_THEME_DEFAULT,),
+        set_cookies=set_cookies,
+    )
 
 
 def handle_sso_bridge(

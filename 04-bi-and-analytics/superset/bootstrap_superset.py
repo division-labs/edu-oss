@@ -21,6 +21,7 @@ _SCRIPTS_DIR = str(_REPO_ROOT / "scripts")
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
+from service_clients import login_superset
 from structured_log import get_logger, log_event
 
 SUP_LOGGER = get_logger("eduoss.superset")
@@ -569,26 +570,20 @@ class SupersetClient:
             username: Admin username for ``provider="db"`` login.
             password: Admin password.
         """
+        # Store base URL and create reusable HTTP session for Superset API calls.
         self.base_url = base_url
         self.session = requests.Session()
-        # Authenticate via Superset DB login endpoint to obtain short-lived JWT access token.
-        resp = self.session.post(
-            # Send admin credentials under `provider="db"` with refresh enabled.
-            f"{self.base_url}/api/v1/security/login",
-            # Supply Superset username, password, DB provider, and refresh flag.
-            json={
-                # DB provider login returns `access_token` plus session cookies.
-                "username": username,
-                "password": password,
-                "provider": "db",
-                # Request refresh token alongside short-lived JWT.
-                "refresh": True,
-            },
+        # Authenticate via shared Superset login helper and raise on credential failures.
+        token = login_superset(
+            self.base_url,
+            username,
+            password,
+            # Bind login cookies onto `self.session` for subsequent CSRF validation.
+            session=self.session,
             timeout=30,
+            raise_for_status=True,
         )
-        # Raise immediately on invalid credentials and bind Bearer JWT header.
-        resp.raise_for_status()
-        token = resp.json()["access_token"]
+        # Attach returned JWT Bearer token to all subsequent session requests.
         self.session.headers.update({"Authorization": f"Bearer {token}"})
         # Superset requires both Bearer auth AND X-CSRFToken tied to session cookies.
         csrf_resp = self.session.get(
