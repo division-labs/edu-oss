@@ -45,6 +45,8 @@ block-beta
 
 ### Complete Service, Port, Credential & Persona Matrix
 
+![edu-oss Platform Portal](screenshots/portal-home.png)
+
 | Service / Tool | URL / Port | Default Credentials / Auth | What You Do Here |
 | :--- | :--- | :--- | :--- |
 | **EduOSS Platform Portal (`make demo-up`)** | `https://localhost/` | Clickable **Demo presets** (`provost_user` / `provost`, `dean_eng_user` / `deaneng`, `ir_analyst` / `analyst`, `admin` / `admin`) | Unified SSO entry point across EduAI, Superset, Frappe Desk & Kanban, OpenMetadata, Cookbook, Dagster, Tabularis, VSCodium & MLflow |
@@ -377,7 +379,11 @@ docker compose -f 05-service-delivery-and-pm/ticketing/docker-compose.itsm.yml -
 
 ![Frappe Helpdesk Portal](screenshots/frappe-helpdesk.png)
 
-   Browse **SLA Alerts**, click **Knowledge Base** for campus requester deflection guides, and open any ticket to insert a Saved Reply (`Census vs Live Banner Delta`, `FERPA Small-Cell (n under 10) Suppression`, `Campus Survey IRB and Cooldown Gate`). Use **Zensical (`:3080`)** for internal IR & analytics engineering SQL recipes, Medallion catalogs, and SOPs.
+   Browse **SLA Alerts**, click **Knowledge Base** for campus requester deflection guides, and open any ticket to insert a Saved Reply (`Census vs Live Banner Delta`, `FERPA Small-Cell (n under 10) Suppression`, `Campus Survey IRB and Cooldown Gate`). Use **EduOSS Cookbook (`/cookbook/`)** for internal IR & analytics engineering SQL recipes, Medallion catalogs, Business Glossary, self-hosted Mermaid diagrams, and live audited SOP editing:
+
+![EduOSS Cookbook Business Glossary](screenshots/cookbook-home.png)
+
+![EduOSS Cookbook Overnight ELT & Mermaid Architecture](screenshots/cookbook-architecture.png)
 
 2. **`EduOSS Hub` Workspace (`http://127.0.0.1:8089/app/eduoss-hub`, restricted to `Agent` / `Agent Manager` / `System Manager`):**
 
@@ -387,7 +393,7 @@ docker compose -f 05-service-delivery-and-pm/ticketing/docker-compose.itsm.yml -
 
 3. **`EduOSS Kanban` (`/kanban/` → `http://127.0.0.1:8089/app/hd-ticket/view/kanban/EduOSS%20Kanban`):**
 
-![Frappe EduOSS Triage Board Kanban](screenshots/frappe-kanban-board.png)
+![Frappe EduOSS Kanban](screenshots/frappe-kanban-board.png)
 
    Drag tickets across `Open` → `In Progress` → `On Hold` → `QA` → `Closed` for quarantine alerts (`frappe_webhook_router.py`), AI sandbox escalations, and statutory filings alongside the 12-week Scrumban plan (`WIP Limit: 2/analyst`, 4 Epics, 16 stories) in [`slate_crm_migration_roadmap.md`](../05-service-delivery-and-pm/roadmap/slate_crm_migration_roadmap.md).
 
@@ -454,8 +460,15 @@ Review the executive & procurement deliverables in [`07-executive-strategy-and-t
 ### 10.1 Web SQL Portal (`Tabularis Web`) + VS Code Engineering Workbench
 
 - **Role-Isolated Web SQL & DBM Portal (Tabularis Web — `:8978` / `/dba/` `--profile admin`):** Analysts and DBAs use **Tabularis Web** (`deploy/tabularis.Dockerfile`, Apache-2.0) for SQL Notebooks (with charts), Visual `EXPLAIN` plan graphs, Visual Query Builder, DDL generation, and inline grid editing across PostgreSQL (`sis-postgres` direct for `Admin`, `sis-pgbouncer` `NOBYPASSRLS` for `Analyst`) and `L1`/`L2` `university_lakehouse_bi.duckdb`.
+
+![Tabularis Web DBM Portal](screenshots/tabularis-dba.png)
+
 - **Zero-Download Tabularis → VSCodium `L2` Parquet Handoff:** Both Tabularis (`BI DuckDB` connection, `/exports/ml`) and VSCodium (`/home/eduoss/workspace/exports` and `/app/data/exports/ml`) share the `L2`-only `data/exports/ml/` folder (plus `workspace/sql/` for reusable `.sql` scripts — `:ro` on `tabularis-analyst`, `:rw` on Admin `tabularis` and VSCodium) while keeping `L3`/`L4` statutory exports and `ai_query_audit.jsonl` strictly unmounted. Run `COPY (SELECT ...) TO '/exports/ml/cohort.parquet' (FORMAT PARQUET, COMPRESSION ZSTD);` inside Tabularis DuckDB (see [`workspace/sql/01_gateway_bottlenecks_to_parquet.sql`](../workspace/sql/01_gateway_bottlenecks_to_parquet.sql)) and read `/home/eduoss/workspace/exports/cohort.parquet` immediately in VSCodium via DuckDB or PyArrow with zero local downloads.
-- **Engineering Workbench (`VSCodium Open-Remote-SSH`, `Remote - SSH`, Campus VDI & `--profile ide`):** Analytics engineers authoring dbt models, SQLFluff-linted SQL, and Python pipelines can open the repository locally, via **VSCodium `Open-Remote-SSH`** / **VS Code `Remote - SSH`**, or in browser **VSCodium Web (`--profile ide`)** at `https://<host>/ide/`, and run **`make vscode-setup`** to install [`.vscode/extensions.json`](../.vscode/extensions.json) (`bastienboutonnet.vscode-dbt`, `sqlfluff.vscode-sqlfluff` configured with `"sqlfluff.linter.run": "onSave"`, `Ruff`, `Python`) and local `~/.pgpass` (`0600`):
+- **Engineering Workbench (`VSCodium Open-Remote-SSH`, `Remote - SSH`, Campus VDI & `--profile ide`) & MLflow Tracking (`/mlflow/`):** Analytics engineers authoring dbt models, SQLFluff-linted SQL, and Python pipelines can open the repository locally, via **VSCodium `Open-Remote-SSH`** / **VS Code `Remote - SSH`**, or in browser **VSCodium Web (`--profile ide`)** at `https://<host>/ide/`, and inspect calibrated `XGBoost` gateway DFW runs & `TreeSHAP` model cards in **MLflow (`/mlflow/`)**:
+
+![VSCodium ML and dbt Engineering Workbench](screenshots/vscodium-ide.png)
+
+![MLflow Gateway DFW Experiment Tracking](screenshots/mlflow-tracking.png)
 - **5 Governed SQL Snippets ([`.vscode/eduoss.code-snippets`](../.vscode/eduoss.code-snippets)):** Type `ir-census-hc`, `ir-ftft-retention`, `ir-dfw-bottlenecks`, `ir-net-tuition`, or `ir-census-control` in any `.sql` file.
 - **6 Built-in Tasks ([`.vscode/tasks.json`](../.vscode/tasks.json)):** Run `edu-oss: dbt build`, `Refresh Superset BI Snapshot & Dashboard`, `Sync OpenMetadata Governance`, `Run Phase 6 SLDS + SEM + Accreditation`, `Start EduAI (:8502)`, or `Run All Lint & Pytest Guardrails` from **Terminal → Run Task**.
 

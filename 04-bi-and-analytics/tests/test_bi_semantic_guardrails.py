@@ -1553,43 +1553,54 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
         "/superset/",
         "/sso/frappe",
         "/sso/frappe?rd=/kanban/",
+        "/sso/frappe?rd=/eduoss-hub/",
         "/sso/openmetadata",
         "/cookbook/",
         "/dagster/",
         "/dba/",
         "/ide/?folder=/home/eduoss/workspace",
         "/mlflow/",
+        "/minio/",
     }
+    analyst_paths = all_paths - {"/minio/"}
     assert all_paths.issubset(admin_hrefs)
-    assert all_paths.issubset(analyst_hrefs)
+    assert analyst_paths.issubset(analyst_hrefs)
+    assert "/minio/" not in analyst_hrefs
+    assert analyst_html.count('aria-disabled="true"') == 1
     assert "/sql/" not in admin_hrefs and "WhoDB" not in admin_html
     assert {"/eduai/", "/superset/", "/sso/frappe", "/sso/openmetadata", "/cookbook/"}.issubset(provost_hrefs)
     assert provost_hrefs.isdisjoint(
         {
             "/sso/frappe?rd=/kanban/",
+            "/sso/frappe?rd=/eduoss-hub/",
             "/kanban/",
+            "/eduoss-hub/",
             "/dagster/",
             "/dba/",
             "/ide/?folder=/home/eduoss/workspace",
             "/mlflow/",
+            "/minio/",
         }
     )
     assert {"/eduai/", "/superset/", "/sso/frappe", "/cookbook/"}.issubset(dean_hrefs)
-    assert dean_html.count('aria-disabled="true"') == 6
+    assert dean_html.count('aria-disabled="true"') == 8
     assert dean_hrefs.isdisjoint(
         {
             "/sso/frappe?rd=/kanban/",
+            "/sso/frappe?rd=/eduoss-hub/",
             "/kanban/",
+            "/eduoss-hub/",
             "/sso/openmetadata",
             "/governance/",
             "/dagster/",
             "/dba/",
             "/ide/?folder=/home/eduoss/workspace",
             "/mlflow/",
+            "/minio/",
         }
     )
     assert 'aria-disabled="true"' not in admin_html
-    assert provost_html.count('aria-disabled="true"') == 5
+    assert provost_html.count('aria-disabled="true"') == 7
     assert "/oauth2/sign_out" in dean_html
     assert "Role-Scoped Evaluation Accounts" not in dean_html
 

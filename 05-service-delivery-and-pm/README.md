@@ -14,8 +14,18 @@
 ├── ticketing/
 │   ├── docker-compose.itsm.yml                # Frappe Helpdesk + Zensical Cookbook nginx (--profile itsm)
 │   ├── intake_schemas.yaml                    # Frappe Helpdesk structured intake & SLA schemas
+│   ├── frappe_client.py                       # Shared fail-closed Frappe REST client (tickets, comments, upserts)
 │   ├── frappe_webhook_router.py               # Dagster quarantine & restatement ticket router
+│   ├── configure_email.py                     # Frappe inbound/outbound SMTP & FERPA intake risk screening
+│   ├── configure_oidc.py                      # Frappe Social Login Key / OIDC SSO provisioning
+│   ├── survey_calendar_guard.py               # 30-day Campus Human-Subjects Survey cooldown & blackout guard
 │   ├── build_cookbook.py                      # Builds Zensical (:3080) Data Cookbook from kb-sops/ & glossary
+│   ├── cookbook_builder/                      # Modular Cookbook site builder package
+│   │   ├── assets.py                          # Assembles brand-token CSS & JS editor partials
+│   │   ├── manifests.py                       # Editable/generated page allowlists, custom tabs & slot limits
+│   │   ├── markdown_utils.py                  # Shared fence-aware section, checklist, table-cap & Mermaid helpers
+│   │   ├── site.py                            # Input fingerprinting (recursive templates/) & atomic Zensical build
+│   │   └── templates/                         # Ordered CSS (css/) & JS (js/) partials + zensical.toml.tmpl
 │   └── seed_frappe_helpdesk.py                # Provisions teams, users, SLAs, KB links, Kanban & PM Dashboard
 ├── kb-sops/
 │   ├── SOP-01-IPEDS-Fall-Enrollment.md        # Annual IPEDS Fall Enrollment runbook

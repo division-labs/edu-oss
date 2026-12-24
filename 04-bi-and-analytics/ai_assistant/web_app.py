@@ -2478,8 +2478,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
             active_env = os.getenv("EDUOSS_ENV", EDUOSS_ENV).strip().lower() or "dev"
             qs = parse_qs(urlparse(self.path).query)
             raw_rd = (qs.get("rd") or ["/helpdesk"])[0].replace("\r", "").replace("\n", "")
-            # Reject scheme-relative or external redirect targets; allow only local Helpdesk/App paths.
-            safe_match = re.fullmatch(r"/(?:helpdesk|app|kanban)(?:/[A-Za-z0-9._~/% -]*)?", raw_rd)
+            safe_match = re.fullmatch(r"/(?:helpdesk|app|kanban|eduoss-hub)(?:/[A-Za-z0-9._~/% -]*)?", raw_rd)
             target_rd = safe_match.group(0).replace(" ", "%20") if (safe_match and not raw_rd.startswith("//")) else "/helpdesk"
             # Disable password-based demo SSO bridge entirely in standup/production profiles.
             if self._is_standup_mode() or active_env not in {"demo", "dev"}:

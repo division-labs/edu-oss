@@ -239,6 +239,26 @@
 			respond "Forbidden: Kanban board access requires IR Analyst or Admin role" 403
 		}
 	}
+	@hub_routes {
+		path /eduoss-hub /eduoss-hub/
+	}
+	handle @hub_routes {
+		route {
+			forward_auth oauth2-proxy:4180 {
+				uri /oauth2/auth
+				copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups
+				@error status 401
+				handle_response @error {
+					redir * /oauth2/start?rd={http.request.uri}
+				}
+			}
+			@eduoss_hub_allowed expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_OPS_GROUP_REGEX:(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)}")`
+			handle @eduoss_hub_allowed {
+				redir * /app/eduoss-hub 302
+			}
+			respond "Forbidden: EduOSS Hub access requires IR Analyst or Admin role" 403
+		}
+	}
 	@frappe_paths {
 		path /helpdesk /helpdesk/* /desk /desk/* /app /app/* /login /login/* /assets/* /files/* /private/* /printview* /website_script.js /api/method/* /api/resource/* /api/v2/method/* /api/v2/document/* /api/v2/doctype/* /socket.io/*
 	}
@@ -431,6 +451,28 @@
 				reverse_proxy mlflow:5000
 			}
 			respond "Forbidden: Admin or IR Analyst role required" 403
+		}
+	}
+
+	# MinIO Object Storage Console (internal :9001) — Admin only
+	handle /minio {
+		redir * /minio/ 308
+	}
+	handle_path /minio/* {
+		route {
+			forward_auth oauth2-proxy:4180 {
+				uri /oauth2/auth
+				copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups
+				@error status 401
+				handle_response @error {
+					redir * /oauth2/start?rd={http.request.uri}
+				}
+			}
+			@eduoss_minio_admin expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^admin@eduoss\\.local$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_ADMIN_GROUP_REGEX:(?i)(^|[ ,])eduoss-admin([ ,]|$)}")`
+			handle @eduoss_minio_admin {
+				reverse_proxy minio:9001
+			}
+			respond "Forbidden: Admin role required" 403
 		}
 	}
 

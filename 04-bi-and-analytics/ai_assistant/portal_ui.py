@@ -119,7 +119,7 @@ def render_portal_html(
         # ITSM Helpdesk & Kanban board icons.
         "helpdesk": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v3a2 2 0 0 0 0 4v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a2 2 0 0 0 0-4V7z"/><path d="M9 10h6"/><path d="M9 14h4"/></svg>',
         "kanban": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/><path d="M15 4v16"/></svg>',
-        # Governance catalog and Zensical Cookbook documentation icons.
+        "hub": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',
         "gov": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>',
         "docs": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>',
         # Data engineering & ML workbench icons (Dagster, Tabularis, VSCodium, MLflow).
@@ -127,6 +127,7 @@ def render_portal_html(
         "dba": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01"/><path d="M7 17h.01"/></svg>',
         "ide": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
         "ml": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>',
+        "storage": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>',
     }
 
     # Define primary featured consoles (EduAI & Superset) available to all four roles.
@@ -167,9 +168,21 @@ def render_portal_html(
             {"admin", "ir_analyst_user"},
             None,
         ),
-        # OpenMetadata Governance & Zensical Cookbook workspace cards.
+        (
+            "EduOSS Hub",
+            "Analyst workspace, KPI cards & steward shortcuts",
+            svc_href(
+                "/sso/frappe?rd=/eduoss-hub/" if use_demo_sso else "/eduoss-hub/",
+                "helpdesk",
+                "/eduoss-hub/",
+            ),
+            "ITSM · Hub",
+            "hub",
+            {"admin", "ir_analyst_user"},
+            None,
+        ),
         ("OpenMetadata", "Catalog, Business Glossary, lineage & FERPA tags", svc_href("/sso/openmetadata" if use_demo_sso else "/governance/", "governance"), "Governance", "gov", {"admin", "provost_user", "ir_analyst_user"}, None),
-        ("EduOSS Cookbook", "5-tab SQL recipes, data catalog, SOPs & live editor", svc_href("/cookbook/", "cookbook"), "Docs · SOPs", "docs", {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"}, None),
+        ("EduOSS Cookbook", "SQL recipes, data catalog, SOPs & live editor", svc_href("/cookbook/", "cookbook"), "Docs · SOPs", "docs", {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"}, None),
     ]
     # Define engineering/ML consoles gated to `admin` and `ir_analyst_user`.
     engineering_consoles = [
@@ -203,6 +216,15 @@ def render_portal_html(
             # Clear allowed_roles when MLflow is disabled so UI renders a disabled card.
             "ml",
             {"admin", "ir_analyst_user"} if ml_enabled else set(),
+            None,
+        ),
+        (
+            "MinIO Console",
+            "Versioned Bronze/Gold Parquet & WORM backups",
+            svc_href("/minio/", "storage"),
+            "S3 · Admin",
+            "storage",
+            {"admin"},
             None,
         ),
     ]
