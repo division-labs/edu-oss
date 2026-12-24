@@ -80,12 +80,14 @@ def render_editor_js(
     # Serialize editable page list and tab budget JSON for client-side injection.
     extra_editable_json = json.dumps(sorted(editable_set))
     tab_summary_json = json.dumps(tab_summary)
-    # Assemble ordered JS partials and substitute JSON manifests cleanly.
-    return (
+    # Assemble ordered JS partials, substitute manifests, and wrap in an outer IIFE.
+    body = (
         _load_partials(JS_PARTIALS)
         .replace("__EDITABLE_PAGES__", extra_editable_json)
         .replace("__TAB_SUMMARY__", tab_summary_json)
     )
+    # Return standalone browser-ready IIFE bundle (`cookbook-editor.js`).
+    return f"(function () {{\n{body}}})();\n"
 
 
 def render_zensical_toml(

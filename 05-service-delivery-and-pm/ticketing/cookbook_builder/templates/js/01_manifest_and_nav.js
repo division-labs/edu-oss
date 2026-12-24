@@ -1,4 +1,3 @@
-(function () {
   var canEdit = false;
   var tabSummary = __TAB_SUMMARY__;
   var editablePages = new Set(__EDITABLE_PAGES__);

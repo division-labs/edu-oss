@@ -4270,10 +4270,13 @@ def test_modular_core_consolidation_and_mermaid_guard(tmp_path: Path) -> None:
     second = cookbook_api.load_cached_module(mod_file)
     assert first is second and first["VALUE"] == 1
 
-    # 5. Composable partials render cleanly without unresolved placeholders
+    # 5. Composable partials render cleanly without unresolved placeholders and pass JS syntax validation
     assert len(CSS_PARTIALS) == 5 and len(JS_PARTIALS) == 5
     assert "__BG__" not in render_extra_css()
-    assert "__EDITABLE_PAGES__" not in render_editor_js({"index.md"}, {"tabs": []})
+    rendered_editor_js = render_editor_js({"index.md"}, {"tabs": []})
+    assert "__EDITABLE_PAGES__" not in rendered_editor_js
+    assert rendered_editor_js.startswith("(function () {\n") and rendered_editor_js.rstrip().endswith("})();")
+    assert ".replace(/&amp;/g" not in rendered_editor_js and "&(?:amp|bull);" in rendered_editor_js
 
 
 def test_unified_sso_bridges_frappe_fallback_and_minio_admin_gate(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -716,4 +716,3 @@
   } else {
     document.addEventListener("DOMContentLoaded", refreshSession);
   }
-})();
