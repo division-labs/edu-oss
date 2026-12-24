@@ -150,6 +150,7 @@ LOGGER = get_logger("eduoss.eduai")
 FRAPPE_URL = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
 FRAPPE_PUBLIC_URL = os.getenv("FRAPPE_PUBLIC_URL", FRAPPE_URL).rstrip("/")
 FRAPPE_PUBLIC_ORIGIN = _origin_for_prefixed_url(FRAPPE_PUBLIC_URL, "/helpdesk")
+COOKBOOK_PUBLIC_URL = os.getenv("COOKBOOK_PUBLIC_URL", f"{FRAPPE_PUBLIC_ORIGIN}/cookbook").rstrip("/")
 SUPERSET_URL = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
 SUPERSET_PUBLIC_URL = os.getenv("SUPERSET_PUBLIC_URL", SUPERSET_URL).rstrip("/")
 SUPERSET_PUBLIC_ORIGIN = _origin_for_prefixed_url(SUPERSET_PUBLIC_URL, "/superset")
@@ -1122,6 +1123,78 @@ def _submit_to_frappe(role: str, question: str, sql: str, superset_url: str | No
     # Raise `HTTPError` on 4xx/5xx so caller turns Frappe failures into HTTP 502.
     res.raise_for_status()
     return str(res.json()["data"]["name"]), steward
+
+
+def _submit_cookbook_cycle_to_frappe(
+    page_path: str,
+    page_title: str,
+    cycle_label: str,
+    items: list[dict[str, object]],
+    *,
+    template_sha256: str,
+    template_revision: int,
+    actor_email: str,
+    role: str,
+) -> tuple[str, str]:
+    """Instantiate a tracked Frappe HD Ticket / EduOSS Kanban card from a Cookbook SOP checklist."""
+    sess = requests.Session()
+    sess.post(
+        f"{FRAPPE_URL}/api/method/login",
+        data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": get_secret("FRAPPE_PASSWORD", "admin")},
+        timeout=10,
+    ).raise_for_status()
+
+    lower_path = page_path.lower()
+    if "survey" in lower_path:
+        queue = "ir-survey-irb"
+    elif "ipeds" in lower_path or "slds" in lower_path:
+        queue = "ir-steward-registrar"
+    else:
+        queue = "ir-core-analytics"
+    priority = "High" if lower_path.startswith("runbooks/sop-") else "Medium"
+
+    slug = page_path[:-3] if page_path.endswith(".md") else page_path
+    if slug == "index":
+        cookbook_url = f"{COOKBOOK_PUBLIC_URL}/"
+    elif slug.endswith("/index"):
+        cookbook_url = f"{COOKBOOK_PUBLIC_URL}/{slug[:-len('index')]}"
+    else:
+        cookbook_url = f"{COOKBOOK_PUBLIC_URL}/{slug}/"
+
+    lines = [
+        f"Cookbook SOP Template: {page_title} ({page_path})",
+        f"Cycle: {cycle_label}",
+        f"Template Provenance: revision={template_revision}, sha256={template_sha256[:12]}",
+        f"Cookbook Link: {cookbook_url}",
+        f"EduOSS Kanban: {FRAPPE_PUBLIC_ORIGIN}/kanban/",
+        "",
+        "Pre-Approved Checklist Items:",
+    ]
+    current_sec = ""
+    for idx, item in enumerate(items, 1):
+        sec = str(item.get("section") or "").strip()
+        if sec and sec != current_sec:
+            lines.append(f"\n[{sec}]")
+            current_sec = sec
+        mark = "[x]" if item.get("checked") else "[ ]"
+        lines.append(f"{idx}. {mark} {item.get('text', '')}")
+
+    raised_by = actor_email or FRAPPE_ROLE_EMAILS.get(role, f"{role}@eduoss.local")
+    res = sess.post(
+        f"{FRAPPE_URL}/api/resource/HD Ticket",
+        json={
+            "subject": f"[Cycle: {cycle_label}] {page_title}"[:140],
+            "description": "\n".join(lines),
+            "priority": priority,
+            "agent_group": queue,
+            "ticket_type": "Strategic Project Proposal",
+            "raised_by": raised_by,
+        },
+        timeout=10,
+    )
+    res.raise_for_status()
+    ticket_id = str(res.json()["data"]["name"])
+    return ticket_id, f"{FRAPPE_PUBLIC_ORIGIN}/helpdesk/tickets/{ticket_id}"
 
 
 def _default_ai_runner(question: str, role: str) -> dict[str, object]:
@@ -2634,6 +2707,27 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 "application/json",
             )
             return
+        if clean_path == "/cookbook-api/cycle-runs":
+            from urllib.parse import parse_qs
+            from urllib.parse import urlparse as _urlparse
+
+            qs = parse_qs(_urlparse(self.path).query)
+            rel_path = (qs.get("path") or [""])[0].strip() or None
+            cal = get_institutional_calendar_context()
+            default_cycle = str(cal.get("planning_cycle_code") or cal.get("fiscal_year_label") or datetime.now(UTC).strftime("%Y"))
+            runs = COOKBOOK_STORE.list_cycle_runs(rel_path, limit=20)
+            self._send_bytes(
+                json.dumps(
+                    {
+                        "path": rel_path or "",
+                        "default_cycle": default_cycle,
+                        "kanban_url": f"{FRAPPE_PUBLIC_ORIGIN}/kanban/",
+                        "runs": runs,
+                    }
+                ).encode("utf-8"),
+                "application/json",
+            )
+            return
         if clean_path == "/cookbook-api/page":
             from urllib.parse import parse_qs
             from urllib.parse import urlparse as _urlparse
@@ -3173,6 +3267,101 @@ class AssistantHandler(BaseHTTPRequestHandler):
         log_event(LOGGER, logging.INFO, "Cookbook page published", path=rel_path, role=role)
         self._send_bytes(json.dumps({"status": "published", "path": rel_path}).encode("utf-8"), "application/json")
 
+    def _handle_cookbook_cycle_run(self, role: str, payload: dict[str, object]) -> None:
+        if not self._require_cookbook_editor(role, "Starting a Cookbook cycle run requires Admin or IR Analyst role."):
+            return
+        rel_path = str(payload.get("path", "")).strip()
+        target = self._resolve_cookbook_target(rel_path)
+        if target is None or not target.is_file():
+            self._send_bytes(b'{"error":"Cookbook page not found."}', "application/json", HTTPStatus.NOT_FOUND)
+            return
+        raw_md = target.read_text(encoding="utf-8")
+        items = _cookbook_audit_store.extract_markdown_checklist_items(raw_md)
+        if not items:
+            self._send_bytes(
+                b'{"error":"This Cookbook page does not contain a task checklist to instantiate."}',
+                "application/json",
+                HTTPStatus.BAD_REQUEST,
+            )
+            return
+        cal = get_institutional_calendar_context()
+        default_cycle = str(cal.get("planning_cycle_code") or cal.get("fiscal_year_label") or datetime.now(UTC).strftime("%Y"))
+        cycle_label = re.sub(r"\s+", " ", str(payload.get("cycle_label") or default_cycle).strip())[:48]
+        if not cycle_label:
+            self._send_bytes(b'{"error":"cycle_label is required."}', "application/json", HTTPStatus.BAD_REQUEST)
+            return
+
+        existing = COOKBOOK_STORE.get_cycle_run(rel_path, cycle_label)
+        if existing is not None:
+            self._send_bytes(
+                json.dumps(
+                    {
+                        "status": "existing",
+                        "already_exists": True,
+                        "cycle_label": existing["cycle_label"],
+                        "ticket_id": existing["frappe_ticket_id"],
+                        "ticket_url": existing["frappe_ticket_url"],
+                        "kanban_url": f"{FRAPPE_PUBLIC_ORIGIN}/kanban/",
+                        "checklist_count": existing["checklist_count"],
+                        "template_revision": existing["template_revision"],
+                        "template_sha256": existing["template_sha256"],
+                    }
+                ).encode("utf-8"),
+                "application/json",
+            )
+            return
+
+        h1_match = re.search(r"^#\s+(.+?)\s*$", raw_md, re.MULTILINE)
+        page_title = h1_match.group(1).strip() if h1_match else rel_path
+        page_meta, _ = COOKBOOK_STORE.get_resource_bundle(rel_path, include_actor=False, source_file=target)
+        rev = int(str(page_meta.get("revision", 0))) if page_meta is not None else 0
+        tpl_sha = _cookbook_audit_store._sha256_text(raw_md)
+        actor = self._resolve_user_email() or role
+        try:
+            ticket_id, ticket_url = _submit_cookbook_cycle_to_frappe(
+                rel_path,
+                page_title,
+                cycle_label,
+                items,
+                template_sha256=tpl_sha,
+                template_revision=rev,
+                actor_email=actor,
+                role=role,
+            )
+        except requests.RequestException as exc:
+            self._send_bytes(json.dumps({"error": str(exc)}).encode("utf-8"), "application/json", HTTPStatus.BAD_GATEWAY)
+            return
+
+        rec = COOKBOOK_STORE.record_cycle_run(
+            rel_path,
+            cycle_label,
+            template_revision=rev,
+            template_sha256=tpl_sha,
+            checklist_count=len(items),
+            frappe_ticket_id=ticket_id,
+            frappe_ticket_url=ticket_url,
+            actor_email=actor,
+            actor_role=role,
+            office_id=_cookbook_office_id_for_path(rel_path),
+        )
+        log_event(LOGGER, logging.INFO, "Cookbook cycle run started", path=rel_path, cycle=cycle_label, ticket_id=ticket_id, role=role)
+        self._send_bytes(
+            json.dumps(
+                {
+                    "status": "created",
+                    "already_exists": False,
+                    "cycle_label": rec["cycle_label"],
+                    "ticket_id": ticket_id,
+                    "ticket_url": ticket_url,
+                    "kanban_url": f"{FRAPPE_PUBLIC_ORIGIN}/kanban/",
+                    "checklist_count": len(items),
+                    "template_revision": rev,
+                    "template_sha256": tpl_sha,
+                }
+            ).encode("utf-8"),
+            "application/json",
+        )
+
     def _handle_api_escalate(self, role: str, payload: dict[str, object], question: str) -> None:
         """Validate draft SQL, open a Superset SQL Lab saved query, and file a Frappe ticket.
 
@@ -3383,6 +3572,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
             "/cookbook-api/delete-tab": self._handle_cookbook_delete_tab,
             "/cookbook-api/reset": self._handle_cookbook_reset,
             "/cookbook-api/save": self._handle_cookbook_save,
+            "/cookbook-api/cycle-run": self._handle_cookbook_cycle_run,
         }
         handler = cookbook_routes.get(self.path)
         # Invoke matched Cookbook CMS endpoint when route is registered.

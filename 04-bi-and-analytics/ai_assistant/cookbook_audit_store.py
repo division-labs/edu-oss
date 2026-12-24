@@ -15,6 +15,42 @@ import audit_ledger as _audit_ledger
 _HEADING_RE = re.compile(r"^##\s+(.+?)\s*$")
 _ANCHOR_SUFFIX_RE = re.compile(r"\s*\{#([a-zA-Z0-9_-]+)\}\s*$")
 _FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
+_CHECKLIST_RE = re.compile(r"^\s*[-*]\s+\[([ xX])\]\s+(.+?)\s*$")
+
+
+def extract_markdown_checklist_items(markdown_text: str) -> list[dict[str, object]]:
+    """Extract non-fenced Markdown task-list items (`- [ ]` / `- [x]`) with owning section titles."""
+    in_fence = False
+    fence_char = ""
+    current_section = "Checklist"
+    items: list[dict[str, object]] = []
+    for line in markdown_text.splitlines():
+        fm = _FENCE_RE.match(line)
+        if fm:
+            marker = fm.group(1)[0]
+            if not in_fence:
+                in_fence = True
+                fence_char = marker
+            elif marker == fence_char:
+                in_fence = False
+                fence_char = ""
+            continue
+        if in_fence:
+            continue
+        hm = _HEADING_RE.match(line)
+        if hm:
+            current_section = _ANCHOR_SUFFIX_RE.sub("", hm.group(1).strip()).strip() or "Checklist"
+            continue
+        cm = _CHECKLIST_RE.match(line)
+        if cm:
+            items.append(
+                {
+                    "section": current_section,
+                    "checked": cm.group(1).lower() == "x",
+                    "text": cm.group(2).strip(),
+                }
+            )
+    return items
 
 
 def _utc_now_iso(now_utc: datetime | None = None) -> str:
@@ -154,6 +190,23 @@ class DocumentAuditStore:
             );
             CREATE INDEX IF NOT EXISTS idx_audit_events_resource
                 ON audit_events (resource_key, id DESC);
+
+            CREATE TABLE IF NOT EXISTS cycle_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                page_path TEXT NOT NULL,
+                cycle_label TEXT NOT NULL,
+                office_id TEXT NOT NULL DEFAULT '',
+                template_revision INTEGER NOT NULL DEFAULT 0,
+                template_sha256 TEXT NOT NULL DEFAULT '',
+                checklist_count INTEGER NOT NULL DEFAULT 0,
+                frappe_ticket_id TEXT NOT NULL,
+                frappe_ticket_url TEXT NOT NULL,
+                started_by TEXT NOT NULL,
+                started_at_utc TEXT NOT NULL,
+                UNIQUE(page_path, cycle_label)
+            );
+            CREATE INDEX IF NOT EXISTS idx_cycle_runs_page
+                ON cycle_runs (page_path, id DESC);
             """
         )
 
@@ -258,6 +311,7 @@ class DocumentAuditStore:
             include_actor=True,
             source_file=source_file,
         )
+        cycle_runs = self.list_cycle_runs(resource_key, limit=3)
         if row is None:
             return {
                 "path": resource_key,
@@ -268,6 +322,7 @@ class DocumentAuditStore:
                 "revision": revision,
                 "page_meta": page_meta,
                 "sections": sections,
+                "cycle_runs": cycle_runs,
             }
         holder = str(row["holder_email"])
         exp = float(row["expires_at_epoch"])
@@ -280,6 +335,7 @@ class DocumentAuditStore:
             "revision": revision,
             "page_meta": page_meta,
             "sections": sections,
+            "cycle_runs": cycle_runs,
         }
 
     def acquire_lock(
@@ -687,3 +743,147 @@ class DocumentAuditStore:
             expected_prev = ev_sig
             count += 1
         return True, count
+
+    def get_cycle_run(self, page_path: str, cycle_label: str) -> dict[str, object] | None:
+        """Return an existing cycle run for `(page_path, cycle_label)` if present."""
+        with self._lock:
+            con = self._connect()
+            try:
+                row = con.execute(
+                    "SELECT * FROM cycle_runs WHERE page_path = ? AND lower(cycle_label) = lower(?)",
+                    (page_path, cycle_label.strip()),
+                ).fetchone()
+            finally:
+                con.close()
+        return dict(row) if row is not None else None
+
+    def list_cycle_runs(self, page_path: str | None = None, *, limit: int = 10) -> list[dict[str, object]]:
+        """List recent Cookbook SOP/Onboarding cycle runs optionally scoped to `page_path`."""
+        lim = max(1, min(limit, 100))
+        with self._lock:
+            con = self._connect()
+            try:
+                if page_path:
+                    rows = con.execute(
+                        "SELECT * FROM cycle_runs WHERE page_path = ? ORDER BY id DESC LIMIT ?",
+                        (page_path, lim),
+                    ).fetchall()
+                else:
+                    rows = con.execute(
+                        "SELECT * FROM cycle_runs ORDER BY id DESC LIMIT ?",
+                        (lim,),
+                    ).fetchall()
+            finally:
+                con.close()
+        return [dict(r) for r in rows]
+
+    def record_cycle_run(
+        self,
+        page_path: str,
+        cycle_label: str,
+        *,
+        template_revision: int,
+        template_sha256: str,
+        checklist_count: int,
+        frappe_ticket_id: str,
+        frappe_ticket_url: str,
+        actor_email: str,
+        actor_role: str,
+        office_id: str = "",
+        now_utc: datetime | None = None,
+    ) -> dict[str, object]:
+        """Record an audited per-cycle Kanban execution run pinned to the Cookbook template SHA-256."""
+        now_iso = _utc_now_iso(now_utc)
+        norm_actor = (actor_email or actor_role or "editor").strip().lower()
+        clean_cycle = cycle_label.strip()
+        resource_key = f"{page_path}@{clean_cycle}"
+        summary = (
+            f"Started cycle run '{clean_cycle}' for '{page_path}' "
+            f"(rev={template_revision}, items={checklist_count}, ticket={frappe_ticket_id})"
+        )
+        with self._lock:
+            con = self._connect()
+            try:
+                con.execute("BEGIN IMMEDIATE")
+                con.execute(
+                    """
+                    INSERT INTO cycle_runs (
+                        page_path, cycle_label, office_id, template_revision, template_sha256,
+                        checklist_count, frappe_ticket_id, frappe_ticket_url, started_by, started_at_utc
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(page_path, cycle_label) DO UPDATE SET
+                        frappe_ticket_id = excluded.frappe_ticket_id,
+                        frappe_ticket_url = excluded.frappe_ticket_url
+                    """,
+                    (
+                        page_path,
+                        clean_cycle,
+                        office_id,
+                        template_revision,
+                        template_sha256,
+                        checklist_count,
+                        frappe_ticket_id,
+                        frappe_ticket_url,
+                        norm_actor,
+                        now_iso,
+                    ),
+                )
+                last_ev = con.execute("SELECT event_sha256 FROM audit_events ORDER BY id DESC LIMIT 1").fetchone()
+                prev_ev_hash = str(last_ev["event_sha256"]) if last_ev is not None else "GENESIS"
+                event_payload: dict[str, object] = {
+                    "action": "start_cycle_run",
+                    "actor_email": norm_actor,
+                    "actor_role": actor_role,
+                    "byte_length": checklist_count,
+                    "content_sha256": template_sha256,
+                    "created_at_utc": now_iso,
+                    "office_id": office_id,
+                    "prev_content_sha256": "",
+                    "prev_event_sha256": prev_ev_hash,
+                    "resource_key": resource_key,
+                    "resource_type": "cycle_run",
+                    "summary": summary,
+                }
+                ev_hash = _audit_ledger.canonical_entry_hash(event_payload)
+                con.execute(
+                    """
+                    INSERT INTO audit_events (
+                        resource_type, resource_key, office_id, action, actor_email, actor_role,
+                        created_at_utc, prev_content_sha256, content_sha256, byte_length, summary,
+                        prev_event_sha256, event_sha256
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        "cycle_run",
+                        resource_key,
+                        office_id,
+                        "start_cycle_run",
+                        norm_actor,
+                        actor_role,
+                        now_iso,
+                        "",
+                        template_sha256,
+                        checklist_count,
+                        summary,
+                        prev_ev_hash,
+                        ev_hash,
+                    ),
+                )
+                con.execute("COMMIT")
+            except Exception:
+                con.execute("ROLLBACK")
+                raise
+            finally:
+                con.close()
+        return {
+            "page_path": page_path,
+            "cycle_label": clean_cycle,
+            "template_revision": template_revision,
+            "template_sha256": template_sha256,
+            "checklist_count": checklist_count,
+            "frappe_ticket_id": frappe_ticket_id,
+            "frappe_ticket_url": frappe_ticket_url,
+            "started_by": norm_actor,
+            "started_at_utc": now_iso,
+            "event_sha256": ev_hash,
+        }
