@@ -85,5 +85,5 @@ flowchart LR
 | **EduAI (Local Chat)** | Sensitivity-gated local Ollama Text-to-SQL + Superset & Frappe verification | Server-enforced RBAC (`IR_AI_ROLE` / `X-Eduoss-Role`) | [`http://127.0.0.1:8502/`](http://127.0.0.1:8502/) |
 | **Dagster OSS** | Asset orchestration, `03:30 AM` ET overnight ELT, calendar & MAD drift sensors | Local UI (no login in dev) | [`http://127.0.0.1:3000/`](http://127.0.0.1:3000/) |
 | **OpenMetadata Catalog** | Column lineage, Domain Stewards, Business Glossary & synced dbt Data Quality | `admin@open-metadata.org` / `admin` | [`http://localhost:8585/`](http://localhost:8585/) |
-| **Frappe Helpdesk & `EduOSS Hub`** | 4-Tier SLA Service Desk, `EduOSS Triage Board` Kanban & PM Dashboard | `Administrator` / `admin` · `ir_analyst@eduoss.local` / `analyst` | [`http://127.0.0.1:8089/helpdesk`](http://127.0.0.1:8089/helpdesk) |
+| **Frappe Helpdesk & `EduOSS Hub`** | 4-Tier SLA Service Desk, `EduOSS Kanban` (`/kanban/`) & PM Dashboard | `Administrator` / `admin` · `ir_analyst@eduoss.local` / `analyst` | [`http://127.0.0.1:8089/helpdesk`](http://127.0.0.1:8089/helpdesk) |
 | **MinIO S3 Console** | Versioned Bronze/Silver/Gold Zstd Parquet & statutory compliance archives | `minioadmin` / `change_me_local_minio` | [`http://127.0.0.1:9001/`](http://127.0.0.1:9001/) |

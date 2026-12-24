@@ -1549,7 +1549,7 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
         "/eduai/",
         "/superset/",
         "/sso/frappe",
-        "/sso/frappe?rd=/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board",
+        "/sso/frappe?rd=/kanban/",
         "/sso/openmetadata",
         "/cookbook/",
         "/dagster/",
@@ -1563,7 +1563,8 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
     assert {"/eduai/", "/superset/", "/sso/frappe", "/sso/openmetadata", "/cookbook/"}.issubset(provost_hrefs)
     assert provost_hrefs.isdisjoint(
         {
-            "/sso/frappe?rd=/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board",
+            "/sso/frappe?rd=/kanban/",
+            "/kanban/",
             "/dagster/",
             "/dba/",
             "/ide/?folder=/home/eduoss/workspace",
@@ -1574,7 +1575,8 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
     assert dean_html.count('aria-disabled="true"') == 6
     assert dean_hrefs.isdisjoint(
         {
-            "/sso/frappe?rd=/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board",
+            "/sso/frappe?rd=/kanban/",
+            "/kanban/",
             "/sso/openmetadata",
             "/governance/",
             "/dagster/",
@@ -1608,7 +1610,8 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.delenv("EDUOSS_ML_ENABLED", raising=False)
 
     prod_html = web_app.render_portal_html(role="provost_user", eduoss_env="production")
-    assert "/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board" not in prod_html
+    assert "/kanban/" not in prod_html
+    assert "Triage%20Board" not in prod_html and "Triage%20Board" not in admin_html
     assert "/helpdesk" in prod_html and "/governance/" in prod_html
     assert "Role-Scoped Evaluation Accounts" not in prod_html
     assert "provost_user@eduoss.local" not in prod_html
@@ -2117,6 +2120,14 @@ def test_zensical_cookbook_editable_api_rbac_and_typography(
     assert "splitMarkdownTableRow" in js_txt
     assert "renderMarkdownPreview" in js_txt
     assert "htmlToMarkdown" in js_txt
+    assert 'document.body.classList.remove("edu-page-enhanced")' in js_txt
+    ntr_md = (REPO_ROOT / "docs/cookbook/cookbook/dfw-and-net-tuition-sql.md").read_text(encoding="utf-8")
+    assert '!!! info "Role Scope Policy' in ntr_md and "`admin`" in ntr_md and "Restricted Access Boundary" not in ntr_md
+    bs_src = (REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py").read_text(encoding="utf-8")
+    assert '"Share of Gross Tuition (%)"' not in bs_src
+    for cname in ("deploy/Caddyfile", "deploy/Caddyfile.subdomains"):
+        ctxt = (REPO_ROOT / cname).read_text(encoding="utf-8")
+        assert "/kanban/" in ctxt and "EduOSS%20Kanban" in ctxt and "Triage%20Board" not in ctxt
     assert 'contentEditable = "true"' in js_txt
     assert "edu-edit-toolbar" in js_txt
     assert "edu-edit-tab-block" in js_txt

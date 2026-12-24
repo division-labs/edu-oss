@@ -44,8 +44,8 @@
 
 ## 2. Net Tuition Revenue (NTR) & Tuition Discounting
 
-!!! danger "Restricted Access Boundary"
-    `main_gold.mart_net_tuition_aid` is classified **`L2_Internal`** and authorized for **`EduOSS_Provost`** and **`ir_analyst_user`**. It is intentionally hidden from College Dean RLS roles (`EduOSS_Dean_ENG` / `dean_eng_user`) in both Superset and EduAI.
+!!! info "Role Scope Policy (`L2_Internal` — Finance)"
+    `main_gold.mart_net_tuition_aid` is classified **`L2_Internal`** and authorized for **`admin`**, **`EduOSS_Provost`**, and **`EduOSS_IR_Analyst`** (`ir_analyst_user`). College Dean RLS roles (`EduOSS_Dean_ENG` / `dean_eng_user`) are intentionally excluded in both Superset and EduAI.
 
 === "Net Tuition & Unfunded Discount Rate"
 
