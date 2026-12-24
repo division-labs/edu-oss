@@ -69,7 +69,7 @@ class RuntimeSizingConfig(BaseModel):
     duckdb_threads: int = Field(default=2, ge=1, le=32)
     dlt_workers: int = Field(default=1, ge=1, le=8)
     seed_scale: Literal["ci", "full"] = "full"
-    profiles: list[ProfileName] = Field(default_factory=lambda: ["demo-auth", "admin", "ide"])
+    profiles: list[ProfileName] = Field(default_factory=lambda: ["demo-auth", "admin", "ide", "mail-demo"])
     pull_policy: Literal["missing", "always", "never"] = "missing"
     ollama_host: str = "http://host.docker.internal:11434"
     ollama_upstream: str = ""
@@ -397,6 +397,22 @@ class IacTopologyConfig(BaseModel):
     external_secret_api_version: Literal["external-secrets.io/v1", "external-secrets.io/v1beta1"] = "external-secrets.io/v1"
 
 
+class AnalystAccessPolicy(BaseModel):
+    """Declarative IR Analyst unit-record data perimeter (Portal Settings UI & Senior Analyst tier ready)."""
+
+    enable_superset_analyst_db: bool = True
+    include_snapshots_schema: bool = True
+    include_silver_schema: bool = True
+    allow_student_names_and_contact: bool = True
+    allow_birth_date: bool = True
+    allow_ssn_hash_join_key: bool = True
+    # Standard IR Analyst excludes L4_Restricted (Title IV FinAid, charges/payments, holds, salary, IRB);
+    # future configurable Senior Analyst / FinAid Analyst role overrides can enable audited L4 access.
+    allow_l4_restricted_tables: bool = False
+    allow_analyst_csv_export: bool = True
+    senior_analyst_groups: list[str] = Field(default_factory=list)
+
+
 class EduossProvisionConfig(BaseModel):
     """Top-level declarative provisioning manifest (`eduoss.provision.json`)."""
 
@@ -422,6 +438,7 @@ class EduossProvisionConfig(BaseModel):
     systems: list[SystemConnectorSpec] = Field(default_factory=list)
     offices: list[OfficeWorkspaceSpec] = Field(default_factory=list)
     user_quotas: UserQuotaConfig = Field(default_factory=UserQuotaConfig)
+    analyst_access: AnalystAccessPolicy = Field(default_factory=AnalystAccessPolicy)
     iac: IacTopologyConfig = Field(default_factory=IacTopologyConfig)
 
     model_config = {"populate_by_name": True}
@@ -769,6 +786,14 @@ def provision_to_env_overrides(
         "MAIL_FROM": mail_from_addr,
         "SMTP_USE_STARTTLS": "true" if cfg.email.smtp_use_starttls else "false",
         "ALERT_MODE": "live" if effective_sec == "standup" and cfg.mode == "production" else "shadow",
+        "EDUOSS_ANALYST_ENABLE_SUPERSET_DB": "true" if cfg.analyst_access.enable_superset_analyst_db else "false",
+        "EDUOSS_ANALYST_INCLUDE_SNAPSHOTS": "true" if cfg.analyst_access.include_snapshots_schema else "false",
+        "EDUOSS_ANALYST_INCLUDE_SILVER": "true" if cfg.analyst_access.include_silver_schema else "false",
+        "EDUOSS_ANALYST_ALLOW_NAMES_CONTACT": "true" if cfg.analyst_access.allow_student_names_and_contact else "false",
+        "EDUOSS_ANALYST_ALLOW_DOB": "true" if cfg.analyst_access.allow_birth_date else "false",
+        "EDUOSS_ANALYST_ALLOW_SSN_HASH": "true" if cfg.analyst_access.allow_ssn_hash_join_key else "false",
+        "EDUOSS_ANALYST_ALLOW_L4": "true" if cfg.analyst_access.allow_l4_restricted_tables else "false",
+        "EDUOSS_ANALYST_ALLOW_CSV": "true" if cfg.analyst_access.allow_analyst_csv_export else "false",
     }
     # Populate OIDC issuer and discovery URLs when an external IdP is configured.
     if cfg.identity.issuer_url:

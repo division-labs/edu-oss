@@ -16,7 +16,10 @@
         student_campus_code,
         headcount_by_student_campus,
         ROUND(sch_by_class_campus, 0) AS instructional_sch,
-        ROUND(sch_by_class_campus / NULLIF(headcount_by_student_campus, 0), 2) AS avg_sch_per_student
+        ROUND(
+            sch_by_class_campus / NULLIF(headcount_by_student_campus, 0),
+            2
+        ) AS avg_sch_per_student
     FROM main_semantic.sem_enrollment_kpis
     WHERE term_code = '20253'
       AND snapshot_type = 'census'
@@ -48,7 +51,10 @@
         unduplicated_headcount,
         ROUND(total_attempted_credits, 1) AS total_sch,
         pell_career_records,
-        ROUND(100.0 * pell_career_records / NULLIF(unduplicated_headcount, 0), 1) AS pell_pct
+        ROUND(
+            100.0 * pell_career_records / NULLIF(unduplicated_headcount, 0),
+            1
+        ) AS pell_pct
     FROM main_gold.mart_census_control_totals
     WHERE term_code = '20253'
       AND snapshot_type = 'census'

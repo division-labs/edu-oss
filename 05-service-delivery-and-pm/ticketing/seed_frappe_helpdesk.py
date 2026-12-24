@@ -488,6 +488,7 @@ class FrappeClient(SharedFrappeClient):
         # Remove legacy lowercase `edu-oss ...` Desk objects superseded by Title-Case `EduOSS ...`.
         for old_doctype, old_name in (
             ("Kanban Board", "edu-oss Triage Board"),
+            ("Kanban Board", "EduOSS Triage Board"),
             ("Workspace", "edu-oss Hub"),
             # Legacy PM Dashboard & Kanban Script names replaced in v0.5.0.
             ("Dashboard", "edu-oss PM Dashboard"),
@@ -719,6 +720,35 @@ class FrappeClient(SharedFrappeClient):
                     timeout=15,
                 ).raise_for_status()
 
+    def ensure_survey_custom_fields(self) -> None:
+        """Seed structured Campus Human-Subjects Survey intake fields on HD Ticket."""
+        cond = "eval:doc.ticket_type=='Campus Human-Subjects Survey'"
+        specs = [
+            ("HD Ticket-custom_instrument_code", "custom_instrument_code", "Survey Instrument Code", "Data", "ticket_type"),
+            ("HD Ticket-custom_irb_approval_number", "custom_irb_approval_number", "IRB Approval Number", "Data", "custom_instrument_code"),
+            ("HD Ticket-custom_proposed_start_date", "custom_proposed_start_date", "Proposed Start Date", "Date", "custom_irb_approval_number"),
+            ("HD Ticket-custom_proposed_end_date", "custom_proposed_end_date", "Proposed End Date", "Date", "custom_proposed_start_date"),
+        ]
+        for cf_name, fieldname, label, fieldtype, insert_after in specs:
+            payload = {
+                "dt": "HD Ticket",
+                "fieldname": fieldname,
+                "label": label,
+                "fieldtype": fieldtype,
+                "insert_after": insert_after,
+                "depends_on": cond,
+            }
+            r = self.session.get(
+                f"{self.base_url}/api/resource/Custom Field",
+                params={"filters": f'[["name","=","{cf_name}"]]'},
+                timeout=15,
+            )
+            r.raise_for_status()
+            if r.json().get("data"):
+                self.session.put(f"{self.base_url}/api/resource/Custom Field/{cf_name}", json=payload, timeout=15).raise_for_status()
+            else:
+                self.session.post(f"{self.base_url}/api/resource/Custom Field", json={"name": cf_name, **payload}, timeout=15).raise_for_status()
+
     def ensure_saved_reply(self, title: str, message: str) -> None:
         """Create or update an ``HD Saved Reply`` macro template by title.
 
@@ -917,7 +947,7 @@ class FrappeClient(SharedFrappeClient):
                 {"label": "EduAI Query Assistant", "type": "URL", "url": f"{EDUAI_PUBLIC_URL}/"},
                 {"label": "Dagster Orchestration", "type": "URL", "url": f"{DAGSTER_PUBLIC_URL}/"},
                 # Deep link to `EduOSS Triage Board` Kanban and governance consoles.
-                {"label": "Triage Kanban Board", "type": "URL", "url": f"{FRAPPE_PUBLIC_ORIGIN}/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board"},
+                {"label": "EduOSS Kanban", "type": "URL", "url": f"{FRAPPE_PUBLIC_ORIGIN}/kanban/"},
                 {"label": "OpenMetadata Governance", "type": "URL", "url": om_shortcut_url},
                 {"label": "Zensical Data Cookbook", "type": "URL", "url": f"{COOKBOOK_PUBLIC_URL}/"},
             ],
@@ -1244,7 +1274,7 @@ class FrappeClient(SharedFrappeClient):
                 self.session.post(f"{self.base_url}/api/resource/Property Setter", json=ps_payload, timeout=15).raise_for_status()
 
         # Configure 5-column Kanban board tracking `HD Ticket.status` with uniform Gray headers.
-        board_name = "EduOSS Triage Board"
+        board_name = "EduOSS Kanban"
         board_payload = {
             "kanban_board_name": board_name,
             "reference_doctype": "HD Ticket",
@@ -1917,7 +1947,7 @@ def main() -> None:
                     "HECVAT 4 & GLBA review scheduled with CISO in Weeks 1-2.\n\n"
                     # Link Frappe PM views, Superset admissions funnel, and OpenMetadata CRM lineage.
                     f"- Frappe PM Dashboard: {FRAPPE_PUBLIC_ORIGIN}/app/dashboard-view/EduOSS%20PM%20Dashboard\n"
-                    f"- Frappe Triage Kanban: {FRAPPE_PUBLIC_ORIGIN}/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board\n"
+                    f"- EduOSS Kanban: {FRAPPE_PUBLIC_ORIGIN}/kanban/\n"
                     f"- Superset CDS Funnel Tab: {sup_dash_url}\n"
                     f"- OpenMetadata (slate_crm_api): {OPENMETADATA_PUBLIC_URL}/"
                 ),
@@ -1964,6 +1994,7 @@ def main() -> None:
                 client.ensure_ticket_reply(tid, subj, reply_txt, sender="ir_analyst@eduoss.local")
 
     # Configure Kanban Board, Client Scripts, PM Dashboard, and strip stock defaults.
+    client.ensure_survey_custom_fields()
     client.ensure_kanban_board()
     client.ensure_pm_dashboard()
     client.cleanup_upstream_defaults()

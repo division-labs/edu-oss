@@ -55,7 +55,7 @@ block-beta
 | **OpenMetadata** | `http://127.0.0.1:8585` (or `/governance/`) | `admin@open-metadata.org` / `admin` (`ir_analyst`, `provost_user`, `dean_eng_user`) | Trace column lineage, Steward teams, Higher-Ed Business Glossary, 4-level Sensitivity, dbt DQ tests & APIs |
 | **Apache Superset** | `http://127.0.0.1:8088` (or `/superset/`) | `admin` / `admin` (`provost_user`/`provost`, `dean_eng_user`/`deaneng`, `ir_analyst`/`analyst`) | Explore multi-tab `edu-oss Institutional Analytics (Certified)`, run SQL Lab queries & test RLS |
 | **EduAI (Local Chat)** | `http://127.0.0.1:8502` (or `/eduai/`) | Portal OIDC (`X-Auth-Request-*` in standup/prod; `IR_AI_ROLE` in local dev) | Ask campus questions via Ollama, verify `n < 10` & sensitivity blocks, escalate to Frappe + Superset |
-| **Frappe Helpdesk & Desk** | `http://127.0.0.1:8089/helpdesk` (or `/helpdesk` & `/app/*`) | `Administrator` / `admin` (`ir_analyst@eduoss.local` / `analyst`, `provost_user`, `dean_eng_user`) | Triage 4-Tier SLAs, read HTML KB SOPs, use `EduOSS Hub`, `EduOSS Triage Board` & `EduOSS PM Dashboard` |
+| **Frappe Helpdesk & Desk** | `http://127.0.0.1:8089/helpdesk` (or `/helpdesk`, `/kanban/` & `/app/*`) | `Administrator` / `admin` (`ir_analyst@eduoss.local` / `analyst`, `provost_user`, `dean_eng_user`) | Triage 4-Tier SLAs, read HTML KB SOPs, use `EduOSS Hub`, `EduOSS Kanban` & `EduOSS PM Dashboard` |
 | **Zensical Cookbook, Tabularis, VSCodium & MLflow** | `/cookbook/`, `/dba/`, `/ide/`, `/mlflow/` | Portal SSO (`Admin` / `Analyst` for DBM/IDE/MLflow) | Edit & publish SQL Cookbook SOPs, run web SQL/EXPLAIN, author dbt/XGBoost+`ipywidgets` notebooks in VSCodium, or inspect MLflow runs |
 
 ---
@@ -385,7 +385,7 @@ docker compose -f 05-service-delivery-and-pm/ticketing/docker-compose.itsm.yml -
 
    Central analyst launchpad linking directly to **Superset Analytics**, **EduAI Query Assistant**, **Dagster Orchestration**, **Triage Kanban Board**, **OpenMetadata Governance**, and **Zensical Data Cookbook**, plus live number cards and charts.
 
-3. **`EduOSS Triage Board` Kanban (`http://127.0.0.1:8089/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board`):**
+3. **`EduOSS Kanban` (`/kanban/` → `http://127.0.0.1:8089/app/hd-ticket/view/kanban/EduOSS%20Kanban`):**
 
 ![Frappe EduOSS Triage Board Kanban](screenshots/frappe-kanban-board.png)
 

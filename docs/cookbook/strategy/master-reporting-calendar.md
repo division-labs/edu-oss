@@ -1,8 +1,10 @@
 # Master 12-Month Institutional Reporting & Integrated Planning Calendar
 
-- **Owner:** Director of Institutional Research
-- **Grounding:** Aligns statutory deadlines, institution-wide survey coordination, and budget/legislative decision points with integrated planning principles (*"Alignment Up, Down, and Sideways"* & *"Informed by Internal and External Factors"*; SCUP, 2024).
-- **Status:** Complete (Phase 6)
+> **Owner:** Director of Institutional Research  
+> **Grounding:** Aligns statutory deadlines, institution-wide survey coordination, and budget/legislative decision points with integrated planning principles (*"Alignment Up, Down, and Sideways"* & *"Informed by Internal and External Factors"*; SCUP, 2024).  
+> **Cadence:** Annual institutional planning & statutory reporting cycle
+
+## 12-Month Statutory & Planning Schedule
 
 | Month | Federal (IPEDS / ACTS) | State (SLDS / PBF) | Consortia & Compliance (CDS / NSC / CUPA-HR / NCAA) | Campus Surveys / IRB / Accreditation | Budget, Legislative & Board Decision Windows |
 | :--- | :--- | :--- | :--- | :--- | :--- |

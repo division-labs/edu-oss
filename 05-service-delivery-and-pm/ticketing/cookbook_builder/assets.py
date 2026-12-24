@@ -63,6 +63,7 @@ def render_extra_css() -> str:
         "__MUTED__": BRAND_PALETTE["muted"],
         # Hairline divider border and WCAG-compliant interactive accent color.
         "__BORDER__": BRAND_PALETTE["border"],
+        "__BORDER_STRONG__": BRAND_PALETTE["border_strong"],
         "__ACCENT__": BRAND_PALETTE["accent"],
         # Medium-priority Kanban pill background, border, and foreground tokens.
         "__PMED_BG__": p_med.bg,

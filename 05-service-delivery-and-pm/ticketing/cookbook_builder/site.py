@@ -148,6 +148,16 @@ def build_cookbook_site(
     subprocess.run([str(zensical_bin), "build"], cwd=cookbook_dir, check=True)
     if not (stage_dir / "index.html").is_file():
         raise RuntimeError(f"Cookbook build succeeded without producing {stage_dir / 'index.html'}")
+    for html_file in stage_dir.rglob("*.html"):
+        raw_html = html_file.read_text(encoding="utf-8")
+        if "On this page" in raw_html:
+            html_file.write_text(
+                raw_html.replace('aria-label="On this page"', 'aria-label="Topics"').replace(
+                    '<span class="md-nav__icon md-icon"></span>\n      On this page',
+                    '<span class="md-nav__icon md-icon"></span>\n      Topics',
+                ),
+                encoding="utf-8",
+            )
     site_dir.parent.mkdir(parents=True, exist_ok=True)
     # Atomic swap via sibling backup so a copy/move failure never leaves nginx without a live site.
     # Note: site_dir may itself be a Docker volume mount point, so swap contents safely if rename fails.

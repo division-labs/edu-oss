@@ -26,6 +26,7 @@ from cookbook_builder.manifests import (
     GENERATED_COOKBOOK_PAGES,
     MAX_TAB_SLOTS,
     MAX_TAB_TITLE_LEN,
+    MAX_TABLE_COLS,
 )
 from cookbook_builder.manifests import (
     get_allowed_sections as _get_allowed_sections,
@@ -55,6 +56,7 @@ __all__ = [
     "GENERATED_COOKBOOK_PAGES",
     "MAX_TAB_SLOTS",
     "MAX_TAB_TITLE_LEN",
+    "MAX_TABLE_COLS",
     "SITE_DIR",
     "compute_cookbook_build_hash",
     "get_allowed_sections",
@@ -139,7 +141,8 @@ def _render_business_glossary_markdown() -> str:
         f"> **Governing Body:** {glossary['domain_committee']}  ",
         f"> **Stewardship Standard:** {glossary['stewardship_standard']}  ",
         # Cross-link glossary verification test and live OpenMetadata UI.
-        f"> **Catalog Sync:** Verified continuously via `test_glossary_semantic_parity.py` and published to [OpenMetadata]({OPENMETADATA_URL}/).",
+        f"> **Catalog Sync:** Verified continuously via `test_glossary_semantic_parity.py` and published to [OpenMetadata]({OPENMETADATA_URL}/).  ",
+        "> **Role Access Perimeter:** Certified `L1_Public` / `L2_Internal` aggregates are served via `eduoss_duckdb_bi` (Superset for `Admin`, `EduOSS_Provost`, `EduOSS_IR_Analyst`, and `ENG`-RLS `EduOSS_Dean_ENG`; plus metadata-only EduAI). Conformed `L1`–`L3` unit-record snapshots (`main_snapshots`) and overnight Silver tables (`main_silver`) are served read-only via `eduoss_duckdb_analyst` strictly to `Admin` and `EduOSS_IR_Analyst` (plaintext SSN forbidden; `L4_Restricted` excluded by default).",
         "",
         '!!! tip "Why Named Variants Matter"',
         "    Different campus audiences legitimately need different grains of the same concept (for example, *Unduplicated Institutional Headcount* vs. *College Primary-Plan Headcount* vs. *Duplicated Multi-Major Headcount*). Rather than letting units invent silent spreadsheets, `edu-oss` names and governs every official variant.",
@@ -161,11 +164,9 @@ def _render_business_glossary_markdown() -> str:
         )
     # Append detailed definition blocks and institutional metric variants per term.
     lines.append("")
-    lines.append("## Canonical Definitions & Disambiguation Variants")
-    lines.append("")
     for term in glossary["terms"]:
         # Emit `{#id}` anchor heading so quick-reference table links resolve cleanly.
-        lines.append(f"### {term['name']} {{#{term['id']}}}")
+        lines.append(f"## {term['name']} {{#{term['id']}}}")
         lines.append("")
         # Render ownership, snapshot, and classification metadata bullet.
         lines.append(
@@ -220,6 +221,8 @@ def _render_medallion_catalog_markdown() -> str:
             "Only models marked **`L1_Public`** or **`L2_Internal`** are exported to the BI DuckDB snapshot (`university_lakehouse_bi.duckdb`) for **Apache Superset** and **EduAI**."
         ),
         # Mermaid flowchart illustrating Server 1 OLTP -> Bronze/Silver -> Gold/Semantic -> BI/EduAI.
+        "",
+        "## Medallion Architecture Overview",
         "",
         "```mermaid",
         "flowchart LR",
@@ -458,7 +461,7 @@ flowchart LR
 | **EduAI (Local Chat)** | Sensitivity-gated local Ollama Text-to-SQL + Superset & Frappe verification | Server-enforced RBAC (`IR_AI_ROLE` / `X-Eduoss-Role`) | [`{EDUAI_URL}/`]({EDUAI_URL}/) |
 | **Dagster OSS** | Asset orchestration, `03:30 AM` ET overnight ELT, calendar & MAD drift sensors | Local UI (no login in dev) | [`{DAGSTER_URL}/`]({DAGSTER_URL}/) |
 | **OpenMetadata Catalog** | Column lineage, Domain Stewards, Business Glossary & synced dbt Data Quality | `admin@open-metadata.org` / `admin` | [`{OPENMETADATA_URL}/`]({OPENMETADATA_URL}/) |
-| **Frappe Helpdesk & `EduOSS Hub`** | 4-Tier SLA Service Desk, `EduOSS Triage Board` Kanban & PM Dashboard | `Administrator` / `admin` · `ir_analyst@eduoss.local` / `analyst` | [`{FRAPPE_URL}/helpdesk`]({FRAPPE_URL}/helpdesk) |
+| **Frappe Helpdesk & `EduOSS Hub`** | 4-Tier SLA Service Desk, `EduOSS Kanban` (`/kanban/`) & PM Dashboard | `Administrator` / `admin` · `ir_analyst@eduoss.local` / `analyst` | [`{FRAPPE_URL}/helpdesk`]({FRAPPE_URL}/helpdesk) |
 | **MinIO S3 Console** | Versioned Bronze/Silver/Gold Zstd Parquet & statutory compliance archives | `minioadmin` / `change_me_local_minio` | [`{MINIO_CONSOLE_URL}/`]({MINIO_CONSOLE_URL}/) |
 """
 
@@ -1129,6 +1132,12 @@ sequenceDiagram
 
     # Emit theme CSS, interactive Pop-Up Sheet Editor JS, and `zensical.toml` config.
     (DOCS_DIR / "stylesheets" / "extra.css").write_text(render_extra_css(), encoding="utf-8")
+    mermaid_dest = DOCS_DIR / "javascripts" / "mermaid.min.js"
+    mermaid_src = Path(os.getenv("EDUOSS_MERMAID_JS", "/usr/local/share/eduoss/mermaid.min.js"))
+    if mermaid_src.is_file():
+        mermaid_dest.write_bytes(mermaid_src.read_bytes())
+    else:
+        mermaid_dest.write_text("/* Self-hosted mermaid.min.js bundled in eduoss-app image */\n", encoding="utf-8")
     (DOCS_DIR / "javascripts" / "cookbook-editor.js").write_text(
         # Embed editable page whitelist and active tab budget into editor JS.
         render_editor_js(editable_set, get_cookbook_tab_summary()),

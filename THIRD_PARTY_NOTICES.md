@@ -26,7 +26,7 @@ This repository and its container images package and orchestrate third-party ope
 | `mlflow` | LF AI & Data / MLflow | Apache-2.0 |
 | `boto3`, `minio` | AWS / MinIO | Apache-2.0 |
 | `psycopg2-binary` | psycopg | **LGPL-3.0-or-later** (with OpenSSL exception) |
-| `faker`, `markdown-it-py` | Community | MIT |
+| `faker`, `markdown-it-py`, `mermaid` | Community / Mermaid.js | MIT |
 | `python-dotenv`, `jupyterlab`, `ipykernel` | Community / Project Jupyter | BSD-3-Clause |
 | `libgomp1`, `libpq5`, `curl` | Debian OS packages | GPL-3.0-with-GCC-exception / PostgreSQL / curl (MIT-like) |
 

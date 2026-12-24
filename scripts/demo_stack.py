@@ -58,7 +58,7 @@ from scripts.transition_standup import export_caddy_root_ca
 _PROVISIONERS_PATH = REPO_ROOT / "scripts" / "console_provisioners.py"
 
 DEMO_PROJECT = "eduoss_demo"
-DEMO_PROFILES = ("demo-auth", "admin", "ide")
+DEMO_PROFILES = ("demo-auth", "admin", "ide", "mail-demo")
 PROD_COMPOSE_FILE = "deploy/docker-compose.prod.yml"
 DEFAULT_DEMO_TLS_DIR = Path.home() / ".eduoss" / "demo-tls"
 _DEMO_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1"})
@@ -1794,6 +1794,7 @@ def demo_up(
     env.setdefault("EDUOSS_DBT_THREADS", "4" if (mem_gib is None or mem_gib >= 10.0) else "2")
     # Pre-create host bind-mount directories so Docker creates them owned by the current user.
     (repo_root / "data" / "bi").mkdir(parents=True, exist_ok=True)
+    (repo_root / "data" / "analyst").mkdir(parents=True, exist_ok=True)
     (repo_root / "data" / "audit").mkdir(parents=True, exist_ok=True)
     (repo_root / "data" / "exports" / "ml").mkdir(parents=True, exist_ok=True)
     (repo_root / "workspace" / "sql").mkdir(parents=True, exist_ok=True)
@@ -1971,7 +1972,7 @@ def _clean_demo_data_artifacts(repo_root: Path) -> None:
     # Remove synthetic marker and exported report bundles while keeping `data/cookbook`.
     for rel in (".synthetic_initialized",):
         (data_dir / rel).unlink(missing_ok=True)
-    for rel_dir in ("bi", "audit", "exports"):
+    for rel_dir in ("bi", "analyst", "audit", "exports"):
         shutil.rmtree(data_dir / rel_dir, ignore_errors=True)
 
 

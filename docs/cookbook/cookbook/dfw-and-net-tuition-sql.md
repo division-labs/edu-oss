@@ -16,7 +16,10 @@
         is_developmental,
         SUM(enrollment_n) AS total_enrolled,
         SUM(dfw_n) AS total_dfw,
-        ROUND(100.0 * SUM(dfw_n) / NULLIF(SUM(enrollment_n), 0), 2) AS weighted_dfw_pct
+        ROUND(
+            100.0 * SUM(dfw_n) / NULLIF(SUM(enrollment_n), 0),
+            2
+        ) AS weighted_dfw_pct
     FROM main_gold.mart_course_bottlenecks
     WHERE term_code = '20253'
       AND (is_gateway_course OR is_developmental)
@@ -44,8 +47,8 @@
 
 ## 2. Net Tuition Revenue (NTR) & Tuition Discounting
 
-!!! danger "Restricted Access Boundary"
-    `main_gold.mart_net_tuition_aid` is classified **`L2_Internal`** and authorized for **`EduOSS_Provost`** and **`ir_analyst_user`**. It is intentionally hidden from College Dean RLS roles (`EduOSS_Dean_ENG` / `dean_eng_user`) in both Superset and EduAI.
+!!! info "Role Scope Policy (`L2_Internal` — Finance)"
+    `main_gold.mart_net_tuition_aid` is classified **`L2_Internal`** and authorized for **`admin`**, **`EduOSS_Provost`**, and **`EduOSS_IR_Analyst`** (`ir_analyst_user`). College Dean RLS roles (`EduOSS_Dean_ENG` / `dean_eng_user`) are intentionally excluded in both Superset and EduAI.
 
 === "Net Tuition & Unfunded Discount Rate"
 
@@ -57,7 +60,11 @@
         ROUND(SUM(unfunded_institutional_discount), 0) AS unfunded_discount,
         ROUND(SUM(endowed_aid_offset), 0) AS endowed_aid,
         ROUND(SUM(net_tuition_revenue), 0) AS net_tuition_revenue,
-        ROUND(100.0 * SUM(unfunded_institutional_discount) / NULLIF(SUM(gross_tuition_fees), 0), 2) AS discount_rate_pct
+        ROUND(
+            100.0 * SUM(unfunded_institutional_discount)
+            / NULLIF(SUM(gross_tuition_fees), 0),
+            2
+        ) AS discount_rate_pct
     FROM main_gold.mart_net_tuition_aid
     GROUP BY academic_year
     ORDER BY academic_year DESC;

@@ -445,8 +445,8 @@ def test_superset_config_gates_oidc_on_production(monkeypatch: pytest.MonkeyPatc
     assert prod_cfg["AUTH_TYPE"] == 4
     assert prod_cfg["OAUTH_PROVIDERS"][0]["remote_app"]["client_id"] == "eduoss-superset"
     assert prod_cfg["AUTH_ROLES_MAPPING"]["eduoss-dean-eng"] == ["EduOSS_Dean_ENG"]
-    assert prod_cfg["AUTH_ROLES_MAPPING"]["eduoss-provost"] == ["Alpha", "EduOSS_Provost"]
-    assert prod_cfg["AUTH_ROLES_MAPPING"]["eduoss-ir-analyst"] == ["Alpha", "EduOSS_IR_Analyst"]
+    assert prod_cfg["AUTH_ROLES_MAPPING"]["eduoss-provost"] == ["EduOSS_Provost"]
+    assert prod_cfg["AUTH_ROLES_MAPPING"]["eduoss-ir-analyst"] == ["EduOSS_IR_Analyst"]
     assert "_build_oidc_security_manager" in prod_cfg
     assert prod_cfg["RATELIMIT_STORAGE_URI"] == "redis://superset-redis:6379/2"
     assert "SQLALCHEMY_DATABASE_URI" not in prod_cfg
@@ -1177,6 +1177,9 @@ def test_bootstrap_scripts_skip_demo_data_in_production(tmp_path: Path, monkeypa
         def ensure_saved_reply(self, title: str, msg: str) -> None:
             calls.append(f"reply:{title}")
 
+        def ensure_survey_custom_fields(self) -> None:
+            calls.append("survey_custom_fields")
+
         def ensure_kanban_board(self) -> None:
             calls.append("kanban")
 
@@ -1549,7 +1552,7 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
         "/eduai/",
         "/superset/",
         "/sso/frappe",
-        "/sso/frappe?rd=/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board",
+        "/sso/frappe?rd=/kanban/",
         "/sso/openmetadata",
         "/cookbook/",
         "/dagster/",
@@ -1563,7 +1566,8 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
     assert {"/eduai/", "/superset/", "/sso/frappe", "/sso/openmetadata", "/cookbook/"}.issubset(provost_hrefs)
     assert provost_hrefs.isdisjoint(
         {
-            "/sso/frappe?rd=/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board",
+            "/sso/frappe?rd=/kanban/",
+            "/kanban/",
             "/dagster/",
             "/dba/",
             "/ide/?folder=/home/eduoss/workspace",
@@ -1574,7 +1578,8 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
     assert dean_html.count('aria-disabled="true"') == 6
     assert dean_hrefs.isdisjoint(
         {
-            "/sso/frappe?rd=/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board",
+            "/sso/frappe?rd=/kanban/",
+            "/kanban/",
             "/sso/openmetadata",
             "/governance/",
             "/dagster/",
@@ -1608,7 +1613,8 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.delenv("EDUOSS_ML_ENABLED", raising=False)
 
     prod_html = web_app.render_portal_html(role="provost_user", eduoss_env="production")
-    assert "/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board" not in prod_html
+    assert "/kanban/" not in prod_html
+    assert "Triage%20Board" not in prod_html and "Triage%20Board" not in admin_html
     assert "/helpdesk" in prod_html and "/governance/" in prod_html
     assert "Role-Scoped Evaluation Accounts" not in prod_html
     assert "provost_user@eduoss.local" not in prod_html
@@ -1847,7 +1853,7 @@ def test_demo_stack_and_stop_stack_lifecycle_configs(
     monkeypatch.delenv("COMPOSE_PROFILES", raising=False)
     env = demo_mod["build_demo_env"]({"SIS_POSTGRES_PASSWORD": "local_pw"})
     assert env["EDUOSS_ENV"] == "demo"
-    assert env["COMPOSE_PROFILES"] == "demo-auth,admin,ide"
+    assert env["COMPOSE_PROFILES"] == "demo-auth,admin,ide,mail-demo"
     assert env["OIDC_ISSUER_URL"] == "https://localhost/dex"
     assert env["OAUTH2_PROXY_SKIP_OIDC_DISCOVERY"] == "true"
     assert env["OAUTH2_PROXY_REDEEM_URL"] == "http://dex:5556/dex/token"
@@ -2117,6 +2123,18 @@ def test_zensical_cookbook_editable_api_rbac_and_typography(
     assert "splitMarkdownTableRow" in js_txt
     assert "renderMarkdownPreview" in js_txt
     assert "htmlToMarkdown" in js_txt
+    assert "extractBalancedMasthead" in js_txt and "serializeCardGridNode" in js_txt
+    assert "Card Grid Block (edit in Split/Markdown)" not in js_txt
+    assert ".edu-edit-preview :not(pre) > code" in css_txt
+    assert ".edu-edit-card-grid" in css_txt and ".edu-edit-masthead-box" in css_txt
+    assert 'document.body.classList.remove("edu-page-enhanced")' in js_txt
+    ntr_md = (REPO_ROOT / "docs/cookbook/cookbook/dfw-and-net-tuition-sql.md").read_text(encoding="utf-8")
+    assert '!!! info "Role Scope Policy' in ntr_md and "`admin`" in ntr_md and "Restricted Access Boundary" not in ntr_md
+    bs_src = (REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py").read_text(encoding="utf-8")
+    assert '"Share of Gross Tuition (%)"' not in bs_src
+    for cname in ("deploy/Caddyfile", "deploy/Caddyfile.subdomains"):
+        ctxt = (REPO_ROOT / cname).read_text(encoding="utf-8")
+        assert "/kanban/" in ctxt and "EduOSS%20Kanban" in ctxt and "Triage%20Board" not in ctxt
     assert 'contentEditable = "true"' in js_txt
     assert "edu-edit-toolbar" in js_txt
     assert "edu-edit-tab-block" in js_txt
@@ -2143,6 +2161,7 @@ def test_zensical_cookbook_editable_api_rbac_and_typography(
     (src_copy / "index.md").write_text("# Original\n", encoding="utf-8")
     (src_copy / "governance/business-glossary-and-metrics.md").write_text("# Glossary\n", encoding="utf-8")
     monkeypatch.setattr(web_app, "COOKBOOK_SOURCE_DIR", src_copy)
+    monkeypatch.setattr(web_app, "COOKBOOK_STORE", web_app._cookbook_audit_store.DocumentAuditStore(tmp_path / "cb_audit.db"))
     monkeypatch.setenv("COOKBOOK_SOURCE_DIR", str(src_copy))
     monkeypatch.setenv("COOKBOOK_WORK_DIR", str(tmp_path / "work_cookbook"))
 
@@ -3221,6 +3240,291 @@ def test_caddy_routes_superset_and_openmetadata_apis_by_path_not_referer() -> No
         assert _is_superset(path), path
     for path in ("/api/v1/databases", "/api/v1/charts/name/x", "/api/v1/dashboards", "/api/v1/dashboard/datamodels", "/api/v1/tags", "/api/v1/users"):
         assert not _is_superset(path), path
+
+
+def test_cookbook_edit_lock_office_desk_binding_and_glossary_cards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify #261: SQLite WAL audit & lock store, per-section dates, office-desk lookup, per-term Glossary & Back-to-Top."""
+    import runpy
+    from datetime import UTC, datetime
+
+    web = _load_web_app()
+    audit_db = tmp_path / "cookbook_audit.db"
+    store = web._cookbook_audit_store.DocumentAuditStore(audit_db)
+    monkeypatch.setattr(web, "COOKBOOK_STORE", store)
+
+    ok1, st1 = web._acquire_cookbook_lock("cookbook/dfw-and-net-tuition-sql.md", "alice@eduoss.local", now=100.0)
+    assert ok1 is True and st1["is_mine"] is True and st1["holder"] == "alice@eduoss.local"
+
+    # Second editor blocked on the SAME page, but CAN simultaneously edit a DIFFERENT page
+    ok2, st2 = web._acquire_cookbook_lock("cookbook/dfw-and-net-tuition-sql.md", "bob@eduoss.local", now=110.0)
+    assert ok2 is False and st2["locked"] is True and st2["holder"] == "alice@eduoss.local"
+    ok_other, st_other = web._acquire_cookbook_lock("governance/business-glossary-and-metrics.md", "bob@eduoss.local", now=111.0)
+    assert ok_other is True and st_other["holder"] == "bob@eduoss.local"
+    web._release_cookbook_lock("governance/business-glossary-and-metrics.md", "bob@eduoss.local")
+
+    # Status shows locked for Bob, mine for Alice, and masks actor for read-only viewers
+    bob_view = web._cookbook_lock_status("cookbook/dfw-and-net-tuition-sql.md", "bob@eduoss.local", now=115.0)
+    assert bob_view["locked"] is True and bob_view["is_mine"] is False and isinstance(bob_view["revision"], int)
+    viewer_view = web._cookbook_lock_status(
+        "cookbook/dfw-and-net-tuition-sql.md", "provost@eduoss.local", now=115.0, include_actor=False
+    )
+    assert viewer_view["locked"] is True and viewer_view["holder"] == "" and viewer_view["is_mine"] is False
+
+    # Releasing allows Bob to acquire immediately
+    rel = web._release_cookbook_lock("cookbook/dfw-and-net-tuition-sql.md", "alice@eduoss.local")
+    assert rel["released"] is True
+    ok3, st3 = web._acquire_cookbook_lock("cookbook/dfw-and-net-tuition-sql.md", "bob@eduoss.local", now=120.0)
+    assert ok3 is True and st3["holder"] == "bob@eduoss.local"
+
+    # Expired lease clears automatically
+    exp_view = web._cookbook_lock_status("cookbook/dfw-and-net-tuition-sql.md", "alice@eduoss.local", now=300.0)
+    assert exp_view["locked"] is False
+    store.clear_locks()
+
+    # Unified SQLite WAL audit trail + per-section create/modify timestamps (unchanged card stays untouched)
+    t1 = datetime(2026, 12, 24, 10, 0, 0, tzinfo=UTC)
+    t2 = datetime(2026, 12, 25, 14, 30, 0, tzinfo=UTC)
+    md_v1 = "# Glossary\n\n## FTFT Cohort {#ftft_cohort}\n\nInitial definition.\n\n## Net Tuition {#ntr}\n\nUnchanged body.\n"
+    md_v2 = "# Glossary\n\n## FTFT Cohort {#ftft_cohort}\n\nUpdated census definition.\n\n## Net Tuition {#ntr}\n\nUnchanged body.\n"
+    store.record_mutation(
+        "page", "governance/glossary.md", "create", "alice@eduoss.local", "admin",
+        parent_key="governance", office_id="ir", title="Glossary", content=md_v1, now_utc=t1,
+    )
+    store.record_mutation(
+        "page", "governance/glossary.md", "edit", "bob@eduoss.local", "ir_analyst_user",
+        parent_key="governance", office_id="ir", title="Glossary", content=md_v2, now_utc=t2,
+    )
+    p_meta, sec_map = store.get_resource_bundle("governance/glossary.md", include_actor=True)
+    assert p_meta is not None and p_meta["created_at_utc"] == t1.isoformat(timespec="seconds")
+    assert p_meta["updated_at_utc"] == t2.isoformat(timespec="seconds") and p_meta["edit_count"] == 1
+    assert sec_map["ftft_cohort"]["created_at_utc"] == t1.isoformat(timespec="seconds")
+    assert sec_map["ftft_cohort"]["updated_at_utc"] == t2.isoformat(timespec="seconds")
+    assert sec_map["ntr"]["created_at_utc"] == t1.isoformat(timespec="seconds")
+    assert sec_map["ntr"]["updated_at_utc"] == ""
+    chain_ok, ev_count = store.verify_chain()
+    assert chain_ok is True and ev_count == 2
+
+    # Reusable OfficeWorkspaceSpec <-> _custom_tabs.json owner_office desk binding
+    monkeypatch.setattr(web, "COOKBOOK_SOURCE_DIR", tmp_path)
+    (tmp_path / "_custom_tabs.json").write_text(
+        json.dumps([{"slug": "registrar", "title": "Registrar Desk", "path": "registrar/index.md", "owner_office": "registrar"}]),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(
+        "EDUOSS_OFFICES_JSON",
+        json.dumps([{"office_id": "registrar", "oidc_groups": ["eduoss-registrar-staff"]}]),
+    )
+    assert web._cookbook_desk_groups_for_path("registrar/index.md") == {"eduoss-registrar-staff"}
+
+    # Glossary renders per-term ## headings (no mega-card wrapper) + JS includes lock polling, subtle dates & Back-to-Top
+    build_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm/ticketing/build_cookbook.py"))
+    gloss_md = build_mod["_render_business_glossary_markdown"]()
+    assert "## Canonical Definitions & Disambiguation Variants" not in gloss_md
+    assert "## FTFT Cohort {#ftft_cohort}" in gloss_md
+    assert "eduoss_duckdb_analyst" in gloss_md
+
+    js_tmpl = (REPO_ROOT / "05-service-delivery-and-pm/ticketing/cookbook_builder/templates/cookbook-editor.js.tmpl").read_text(encoding="utf-8")
+    css_tmpl = (REPO_ROOT / "05-service-delivery-and-pm/ticketing/cookbook_builder/templates/extra.css.tmpl").read_text(encoding="utf-8")
+    assert "/cookbook-api/lock" in js_tmpl and "/cookbook-api/unlock" in js_tmpl and "jumpToAnchorId" in js_tmpl
+    assert "saveReloadPositionAndReload" in js_tmpl and "consumeReloadPosition" in js_tmpl and "scrollerScrollTop" in js_tmpl
+    assert "applySubtleDates" in js_tmpl and "data-section-key" in js_tmpl and "max_table_cols" in js_tmpl
+    assert ".eduoss-top-btn" in css_tmpl and ".edu-lock-pill" in css_tmpl and ".edu-dates-line" in css_tmpl and "white-space: nowrap;" in css_tmpl
+
+    # Screen-fit invariant: every Cookbook Markdown table <= MAX_TABLE_COLS (6) and SQL lines <= 84 chars
+    max_cols = int(build_mod["MAX_TABLE_COLS"])
+    assert max_cols == 6
+    for md_file in sorted((REPO_ROOT / "docs/cookbook").rglob("*.md")):
+        in_sql = False
+        in_fence = False
+        for line in md_file.read_text(encoding="utf-8").splitlines():
+            s_ln = line.strip()
+            if s_ln.startswith("```sql"):
+                in_sql = True
+                in_fence = True
+                continue
+            if s_ln.startswith(("```", "~~~")):
+                in_sql = False
+                in_fence = not in_fence
+                continue
+            if in_sql:
+                assert len(line) <= 84, f"SQL line > 84 chars in {md_file}: {line}"
+            elif not in_fence and s_ln.startswith("|") and s_ln.endswith("|") and "---" not in s_ln:
+                assert len(s_ln.strip("|").split("|")) <= max_cols, f"Table > {max_cols} cols in {md_file}: {line}"
+
+
+def test_option_b_analyst_access_policy_snapshot_and_superset_role_isolation(tmp_path: Path) -> None:
+    """Verify #260: AnalystAccessPolicy, snapshot vs. overnight Silver separation, plaintext SSN block & RBAC isolation."""
+    import runpy
+
+    import duckdb
+
+    ps_mod = runpy.run_path(str(REPO_ROOT / "scripts/provision_schema.py"))
+    cfg = ps_mod["EduossProvisionConfig"]()
+    assert cfg.analyst_access.enable_superset_analyst_db is True
+    assert cfg.analyst_access.allow_student_names_and_contact is True
+    assert cfg.analyst_access.allow_birth_date is True
+    assert cfg.analyst_access.allow_ssn_hash_join_key is True
+    assert cfg.analyst_access.allow_l4_restricted_tables is False
+    env_out = ps_mod["provision_to_env_overrides"](cfg)
+    assert env_out["EDUOSS_ANALYST_ENABLE_SUPERSET_DB"] == "true"
+    assert env_out["EDUOSS_ANALYST_ALLOW_L4"] == "false"
+
+    bs_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py"))
+    src_db = tmp_path / "src.duckdb"
+    anl_db = tmp_path / "analyst.duckdb"
+    manifest_p = tmp_path / "manifest.json"
+    manifest_p.write_text(
+        json.dumps(
+            {
+                "nodes": {
+                    "model.u.stg_sis__students": {
+                        "resource_type": "model",
+                        "schema": "main_silver",
+                        "name": "stg_sis__students",
+                        "meta": {"sensitivity_level": "L3_Confidential"},
+                    },
+                    "model.u.stg_sis__financial_aid": {
+                        "resource_type": "model",
+                        "schema": "main_silver",
+                        "name": "stg_sis__financial_aid",
+                        "meta": {"sensitivity_level": "L4_Restricted"},
+                    },
+                    "snapshot.u.snp_student_term_snapshots": {
+                        "resource_type": "snapshot",
+                        "schema": "snapshots",
+                        "name": "snp_student_term_snapshots",
+                        "meta": {"sensitivity_level": "L3_Confidential"},
+                    },
+                    "snapshot.u.snp_financial_aid_snapshots": {
+                        "resource_type": "snapshot",
+                        "schema": "snapshots",
+                        "name": "snp_financial_aid_snapshots",
+                        "meta": {"sensitivity_level": "L4_Restricted"},
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    con = duckdb.connect(str(src_db))
+    con.execute("CREATE SCHEMA main_silver; CREATE SCHEMA snapshots; CREATE SCHEMA main_gold;")
+    con.execute(
+        "CREATE TABLE main_silver.stg_sis__students "
+        "(person_id INT, university_id VARCHAR, ssn VARCHAR, ssn_hash VARCHAR, legal_first_name VARCHAR, birth_date DATE)"
+    )
+    con.execute("INSERT INTO main_silver.stg_sis__students VALUES (1, 'U1001', '123-45-6789', 'hash_abc', 'Ada', DATE '2004-05-01')")
+    con.execute("CREATE TABLE main_silver.stg_sis__financial_aid (person_id INT, sai INT)")
+    con.execute("INSERT INTO main_silver.stg_sis__financial_aid VALUES (1, 1500)")
+    con.execute(
+        "CREATE TABLE snapshots.snp_student_term_snapshots "
+        "(person_id INT, term_code VARCHAR, career_code VARCHAR, is_frozen BOOLEAN, dbt_valid_to TIMESTAMP)"
+    )
+    con.execute("INSERT INTO snapshots.snp_student_term_snapshots VALUES (1, '20253', 'UG', TRUE, NULL)")
+    con.execute("CREATE TABLE snapshots.snp_financial_aid_snapshots (person_id INT, sai INT)")
+    con.execute(
+        "CREATE TABLE main_gold.dim_academic_calendar "
+        "(term_code VARCHAR, career_code VARCHAR, academic_year VARCHAR, calendar_date DATE, is_census_day BOOLEAN, is_midterm_day BOOLEAN, is_eot_day BOOLEAN)"
+    )
+    con.execute("INSERT INTO main_gold.dim_academic_calendar VALUES ('20253', 'UG', '2025-26', DATE '2025-09-08', TRUE, FALSE, FALSE)")
+    con.close()
+
+    exported = bs_mod["build_analyst_duckdb_snapshot"](
+        src_duckdb=src_db,
+        analyst_duckdb=anl_db,
+        manifest_path=manifest_p,
+    )
+    assert "main_silver.stg_sis__students" in exported
+    assert "main_snapshots.snp_student_term_snapshots" in exported
+    assert "main_snapshots.v_student_term_milestones" in exported
+    assert "main_silver.stg_sis__financial_aid" not in exported
+    assert "main_snapshots.snp_financial_aid_snapshots" not in exported
+
+    con_r = duckdb.connect(str(anl_db), read_only=True)
+    cols = {r[0] for r in con_r.execute("SELECT column_name FROM information_schema.columns WHERE table_schema='main_silver' AND table_name='stg_sis__students'").fetchall()}
+    assert "ssn" not in cols
+    assert {"person_id", "university_id", "ssn_hash", "legal_first_name", "birth_date"} <= cols
+    ms_rows = con_r.execute("SELECT snapshot_type FROM main_snapshots.v_student_term_milestones").fetchall()
+    assert ms_rows == [("census",)]
+    con_r.close()
+
+    # Superset RBAC helpers: Provost locked strictly to eduoss_duckdb_bi; Analyst gets both DBs + sql_lab
+    perms = [
+        {"id": 1, "permission": {"name": "all_database_access"}, "view_menu": {"name": "all_database_access"}},
+        {"id": 2, "permission": {"name": "all_datasource_access"}, "view_menu": {"name": "all_datasource_access"}},
+        {"id": 3, "permission": {"name": "can_read"}, "view_menu": {"name": "Dashboard"}},
+        {"id": 4, "permission": {"name": "database_access"}, "view_menu": {"name": "[eduoss_duckdb_bi].(id:1)"}},
+        {"id": 5, "permission": {"name": "database_access"}, "view_menu": {"name": "[eduoss_duckdb_analyst].(id:2)"}},
+        {"id": 6, "permission": {"name": "can_sqllab"}, "view_menu": {"name": "Superset"}},
+        {"id": 7, "permission": {"name": "can_csv"}, "view_menu": {"name": "Superset"}},
+    ]
+    prov = bs_mod["filter_provost_role_permissions"](perms, [1, 2, 3, 7])
+    assert 4 in prov and 5 not in prov and 1 not in prov and 2 not in prov
+    anl = bs_mod["filter_analyst_role_permissions"](perms, [1, 2, 3, 7], [6])
+    assert {3, 4, 5, 6, 7}.issubset(set(anl)) and 1 not in anl and 2 not in anl
+
+
+def test_cross_app_flows_escalation_public_urls_mail_demo_and_intake_sensor(tmp_path: Path) -> None:
+    """Verify #259: EduAI escalation public URLs, ML dataset registration, mail-demo default & Frappe intake sensor."""
+    import runpy
+
+    web_src = (REPO_ROOT / "04-bi-and-analytics/ai_assistant/web_app.py").read_text(encoding="utf-8")
+    assert "OPENMETADATA_PUBLIC_URL" in web_src
+    assert "OpenMetadata: {OPENMETADATA_PUBLIC_URL}/ | Frappe Helpdesk: {FRAPPE_PUBLIC_URL}" in web_src
+    assert "OpenMetadata Governance Catalog:\\n{OPENMETADATA_PUBLIC_URL}/" in web_src
+
+    bs_src = (REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py").read_text(encoding="utf-8")
+    assert 'if "main_gold.mart_ml_gateway_dfw_risk" in exported_bi_tables:' in bs_src
+
+    demo_mod = runpy.run_path(str(REPO_ROOT / "scripts/demo_stack.py"))
+    assert "mail-demo" in demo_mod["DEMO_PROFILES"]
+
+    seed_src = (REPO_ROOT / "05-service-delivery-and-pm/ticketing/seed_frappe_helpdesk.py").read_text(encoding="utf-8")
+    for field in (
+        "custom_instrument_code",
+        "custom_irb_approval_number",
+        "custom_proposed_start_date",
+        "custom_proposed_end_date",
+    ):
+        assert field in seed_src
+
+    def_mod = runpy.run_path(str(REPO_ROOT / "02-elt-and-orchestration/orchestration/definitions.py"))
+    eval_fn = def_mod["evaluate_intake_governance"]
+    tickets = [
+        {
+            "name": "HD-1001",
+            "subject": "Student transcript export",
+            "description": "Please send GPA roster attached as roster.csv",
+            "status": "Open",
+            "ticket_type": "Ad-Hoc Data Request",
+        },
+        {
+            "name": "HD-1002",
+            "subject": "Spring Campus Climate Survey",
+            "description": "Requesting survey distribution",
+            "status": "Open",
+            "ticket_type": "Campus Human-Subjects Survey",
+            "custom_instrument_code": "CAMPUS_CLIMATE",
+            "custom_proposed_start_date": "2026-03-01",
+            "custom_proposed_end_date": "2026-03-20",
+        },
+    ]
+    out = eval_fn(
+        tickets,
+        attachments_by_ticket={"HD-1001": ["roster.csv"]},
+        existing_comments_by_ticket={},
+        duckdb_path=tmp_path / "missing.duckdb",
+    )
+    assert any(c["ticket_name"] == "HD-1001" and "[FERPA / GLBA INTAKE NOTICE]" in c["content"] for c in out)
+    # Idempotent: once notice already exists, no duplicate comment is emitted
+    out_dedup = eval_fn(
+        tickets[:1],
+        attachments_by_ticket={"HD-1001": ["roster.csv"]},
+        existing_comments_by_ticket={"HD-1001": ["[FERPA / GLBA INTAKE NOTICE] already posted"]},
+        duckdb_path=tmp_path / "missing.duckdb",
+    )
+    assert out_dedup == []
 
 
 def test_eduai_ollama_generate_disables_thinking_with_400_fallback(monkeypatch: pytest.MonkeyPatch) -> None:

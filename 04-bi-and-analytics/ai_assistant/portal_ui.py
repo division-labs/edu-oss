@@ -157,12 +157,9 @@ def render_portal_html(
             # Deep-link straight into the Frappe `EduOSS Triage Board` Kanban view.
             svc_href(
                 # Route via demo SSO bridge or direct OIDC path based on runtime profile.
-                "/sso/frappe?rd=/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board"
-                if use_demo_sso
-                else "/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board",
-                # Target `helpdesk` subdomain and Kanban view path.
+                "/sso/frappe?rd=/kanban/" if use_demo_sso else "/kanban/",
                 "helpdesk",
-                "/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board",
+                "/kanban/",
             ),
             # Pill label, Kanban icon key, and restricted engineering/IR roles.
             "ITSM · Kanban",

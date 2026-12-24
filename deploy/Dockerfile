@@ -28,6 +28,9 @@ RUN uv export --frozen --no-dev --extra phase1 --extra phase2 --extra phase5 --e
     && uv pip install --no-cache --no-deps -e . \
     && uv pip install --no-cache python-dotenv==1.2.4 markdown-it-py==4.4.0 \
     && rm -f /tmp/requirements.txt \
+    && mkdir -p /usr/local/share/eduoss \
+    && curl -fsSL https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js -o /usr/local/share/eduoss/mermaid.min.js \
+    && echo "a43bc1afd446f9c4cc66ac5dd45d02e8d65e26fc5344ec0ef787f88d6ddb6f9e  /usr/local/share/eduoss/mermaid.min.js" | sha256sum -c - \
     && python -c "import dagster_webserver, pathlib; p = pathlib.Path(dagster_webserver.__file__).parent / 'webapp' / 'build' / 'index.html'; s = p.read_text(encoding='utf-8'); tag = '<script nonce=\"NONCE-PLACEHOLDER\">try{if(!window.localStorage.getItem(\"dagster-theme\"))window.localStorage.setItem(\"dagster-theme\",\'\"Light\"\');}catch(e){}</script>'; p.write_text(s.replace('</head>', tag + '</head>', 1) if p.is_file() and 'dagster-theme' not in s else s, encoding='utf-8')"
 
 COPY . .
