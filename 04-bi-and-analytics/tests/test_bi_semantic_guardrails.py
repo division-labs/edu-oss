@@ -1560,12 +1560,12 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
         "/dba/",
         "/ide/?folder=/home/eduoss/workspace",
         "/mlflow/",
-        "/minio/",
+        "/sso/minio",
     }
-    analyst_paths = all_paths - {"/minio/"}
+    analyst_paths = all_paths - {"/sso/minio"}
     assert all_paths.issubset(admin_hrefs)
     assert analyst_paths.issubset(analyst_hrefs)
-    assert "/minio/" not in analyst_hrefs
+    assert "/sso/minio" not in analyst_hrefs and "/minio/" not in analyst_hrefs
     assert analyst_html.count('aria-disabled="true"') == 1
     assert "/sql/" not in admin_hrefs and "WhoDB" not in admin_html
     assert {"/eduai/", "/superset/", "/sso/frappe", "/sso/openmetadata", "/cookbook/"}.issubset(provost_hrefs)
@@ -1579,6 +1579,7 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
             "/dba/",
             "/ide/?folder=/home/eduoss/workspace",
             "/mlflow/",
+            "/sso/minio",
             "/minio/",
         }
     )
@@ -1596,6 +1597,7 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
             "/dba/",
             "/ide/?folder=/home/eduoss/workspace",
             "/mlflow/",
+            "/sso/minio",
             "/minio/",
         }
     )
@@ -4271,6 +4273,104 @@ def test_modular_core_consolidation_and_mermaid_guard(tmp_path: Path) -> None:
     assert len(CSS_PARTIALS) == 5 and len(JS_PARTIALS) == 5
     assert "__BG__" not in render_extra_css()
     assert "__EDITABLE_PAGES__" not in render_editor_js({"index.md"}, {"tabs": []})
+
+
+def test_unified_sso_bridges_frappe_fallback_and_minio_admin_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify sso_auth.handle_sso_bridge Frappe Administrator fallback, MinIO Admin-only cookie, and prod fail-closed."""
+    import sys
+
+    sys.path.insert(0, str(REPO_ROOT / "04-bi-and-analytics" / "ai_assistant"))
+    import sso_auth
+
+    class _FakeCookie:
+        def __init__(self, name: str, value: str) -> None:
+            self.name = name
+            self.value = value
+
+    class _FakeResp:
+        def __init__(self, ok: bool) -> None:
+            self.ok = ok
+
+    class _FakeHandler:
+        def __init__(self, path: str, *, standup: bool = False) -> None:
+            self.path = path
+            self._standup = standup
+            self.status: int | None = None
+            self.headers_out: list[tuple[str, str]] = []
+            self.body: bytes = b""
+
+        def _is_standup_mode(self) -> bool:
+            return self._standup
+
+        def _send_bytes(
+            self,
+            body: bytes,
+            content_type: str,
+            status: int = 200,
+            *,
+            extra_headers: dict[str, str] | None = None,
+        ) -> None:
+            self.status = int(status)
+            self.body = body
+
+        def send_response(self, code: int, message: str | None = None) -> None:
+            self.status = int(code)
+
+        def send_header(self, keyword: str, value: str) -> None:
+            self.headers_out.append((keyword, value))
+
+        def end_headers(self) -> None:
+            return None
+
+    # 1. Frappe admin bridge falls back from admin@eduoss.local (401) -> Administrator (200) & preserves /eduoss-hub/
+    frappe_attempts: list[str] = []
+
+    class _FrappeSession:
+        def __init__(self) -> None:
+            self.cookies: list[_FakeCookie] = []
+
+        def post(self, url: str, data: dict[str, str] | None = None, json: dict[str, str] | None = None, timeout: int = 10) -> _FakeResp:
+            if data is not None:
+                usr = data["usr"]
+                frappe_attempts.append(usr)
+                if usr == "Administrator":
+                    self.cookies = [_FakeCookie("sid", "abc123")]
+                    return _FakeResp(True)
+                return _FakeResp(False)
+            self.cookies = [_FakeCookie("token", "minio-tok-xyz")]
+            return _FakeResp(True)
+
+    monkeypatch.setenv("EDUOSS_ENV", "demo")
+    monkeypatch.setattr(sso_auth.requests, "Session", _FrappeSession)
+    ctx = sso_auth.SsoBridgeContext(
+        eduoss_env="demo",
+        frappe_url="http://frappe-frontend:8080",
+        openmetadata_url="http://openmetadata-server:8585",
+        minio_console_url="http://minio:9001",
+    )
+
+    h_hub = _FakeHandler("/sso/frappe?rd=/eduoss-hub/")
+    assert sso_auth.handle_sso_bridge(h_hub, ctx, "/sso/frappe", "admin") is True
+    assert frappe_attempts == ["admin@eduoss.local", "Administrator"]
+    assert h_hub.status == 302
+    assert ("Location", "/eduoss-hub/") in h_hub.headers_out
+    assert any(k == "Set-Cookie" and "sid=abc123" in v for k, v in h_hub.headers_out)
+
+    # 2. MinIO bridge forwards token cookie for Admin, blocks Analyst with 403, and fails closed (404) in standup/prod
+    h_minio_ok = _FakeHandler("/sso/minio")
+    assert sso_auth.handle_sso_bridge(h_minio_ok, ctx, "/sso/minio", "admin") is True
+    assert h_minio_ok.status == 302
+    assert ("Location", "/minio/") in h_minio_ok.headers_out
+    assert any(k == "Set-Cookie" and "token=minio-tok-xyz" in v and "HttpOnly" in v for k, v in h_minio_ok.headers_out)
+
+    h_minio_forbid = _FakeHandler("/sso/minio")
+    assert sso_auth.handle_sso_bridge(h_minio_forbid, ctx, "/sso/minio", "ir_analyst_user") is True
+    assert h_minio_forbid.status == 403
+
+    h_standup = _FakeHandler("/sso/minio", standup=True)
+    assert sso_auth.handle_sso_bridge(h_standup, ctx, "/sso/minio", "admin") is True
+    assert h_standup.status == 404
+
 
 
 

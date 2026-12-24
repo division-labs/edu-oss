@@ -1,4 +1,4 @@
-"""Edge-verified OIDC JWT claim decoding and MFA `acr`/`amr` enforcement."""
+"""Edge-verified OIDC JWT claim decoding, MFA enforcement, and demo/dev SSO bridges."""
 
 from __future__ import annotations
 
@@ -8,13 +8,21 @@ import logging
 import os
 import re
 import sys
+from dataclasses import dataclass
+from http import HTTPStatus
 from pathlib import Path
+from typing import Protocol
+from urllib.parse import parse_qs, urlparse
+
+import requests
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SCRIPTS_DIR = str(_REPO_ROOT / "scripts")
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
+from http_security import sanitize_header_value
+from runtime_secrets import get_secret
 from structured_log import get_logger, log_event
 
 AUTH_LOGGER = get_logger("eduoss.auth")
@@ -163,3 +171,212 @@ def verify_mfa_claims(
         amr_count=len(amr_candidates),
     )
     return False, "Missing required MFA acr/amr claim in OIDC session."
+
+
+class _SsoRequestHandler(Protocol):
+    path: str
+
+    def _is_standup_mode(self) -> bool: ...
+
+    def _send_bytes(
+        self,
+        body: bytes,
+        content_type: str,
+        status: int = HTTPStatus.OK,
+        *,
+        extra_headers: dict[str, str] | None = None,
+    ) -> None: ...
+
+    def send_response(self, code: int, message: str | None = None) -> None: ...
+
+    def send_header(self, keyword: str, value: str) -> None: ...
+
+    def end_headers(self) -> None: ...
+
+
+@dataclass(frozen=True)
+class SsoBridgeContext:
+    """Explicit runtime configuration for demo/dev SSO bridge routes."""
+
+    eduoss_env: str
+    frappe_url: str
+    openmetadata_url: str
+    minio_console_url: str
+
+
+def _allow_demo_bridge(handler: _SsoRequestHandler, ctx: SsoBridgeContext) -> bool:
+    """Fail closed in standup or production; demo password bridges are dev/demo only."""
+    active_env = os.getenv("EDUOSS_ENV", ctx.eduoss_env).strip().lower() or "dev"
+    if handler._is_standup_mode() or active_env not in {"demo", "dev"}:
+        handler._send_bytes(
+            b'{"error":"Demo SSO password bridge is disabled in standup/production; use native OIDC login."}',
+            "application/json",
+            HTTPStatus.NOT_FOUND,
+        )
+        return False
+    return True
+
+
+def _sanitize_relative_redirect(raw_rd: str, *, allow_pattern: str, default: str) -> str:
+    """Validate a relative redirect query target against `allow_pattern` (blocks open redirects)."""
+    cleaned = raw_rd.replace("\r", "").replace("\n", "")
+    match = re.fullmatch(allow_pattern, cleaned)
+    if match and not cleaned.startswith("//"):
+        return match.group(0).replace(" ", "%20")
+    return default
+
+
+def _send_cookie_redirect(handler: _SsoRequestHandler, set_cookies: list[str], location: str) -> None:
+    """Send an HTTP 302 redirect carrying sanitized `Set-Cookie` headers."""
+    handler.send_response(HTTPStatus.FOUND)
+    for sc in set_cookies:
+        handler.send_header("Set-Cookie", sanitize_header_value(sc))
+    handler.send_header("Location", sanitize_header_value(location))
+    handler.end_headers()
+
+
+def _bridge_frappe(handler: _SsoRequestHandler, ctx: SsoBridgeContext, role: str) -> None:
+    """Authenticate verified portal role to Frappe Helpdesk/Desk and redirect with session cookies."""
+    if not _allow_demo_bridge(handler, ctx):
+        return
+    qs = parse_qs(urlparse(handler.path).query)
+    raw_rd = (qs.get("rd") or ["/helpdesk"])[0]
+    target_rd = _sanitize_relative_redirect(
+        raw_rd,
+        allow_pattern=r"/(?:helpdesk|app|kanban|eduoss-hub)(?:/[A-Za-z0-9._~/% -]*)?",
+        default="/helpdesk",
+    )
+    admin_pw = get_secret("FRAPPE_PASSWORD", "admin")
+    candidate_creds: dict[str, tuple[tuple[str, str], ...]] = {
+        "admin": (("admin@eduoss.local", admin_pw), ("Administrator", admin_pw)),
+        "ir_analyst_user": (("ir_analyst@eduoss.local", get_secret("FRAPPE_DEMO_PASSWORD", "analyst")),),
+        "provost_user": (("provost_user@eduoss.local", get_secret("FRAPPE_PROVOST_PASSWORD", "provost")),),
+        "dean_eng_user": (("dean_eng_user@eduoss.local", get_secret("FRAPPE_DEAN_PASSWORD", "deaneng")),),
+    }
+    creds_chain = candidate_creds.get(role, candidate_creds["provost_user"])
+    set_cookies: list[str] = []
+    for usr, pwd in creds_chain:
+        try:
+            fr_sess = requests.Session()
+            fr_res = fr_sess.post(
+                f"{ctx.frappe_url}/api/method/login",
+                data={"usr": usr, "pwd": pwd},
+                timeout=10,
+            )
+            if fr_res.ok and fr_sess.cookies:
+                for c in fr_sess.cookies:
+                    set_cookies.append(f"{c.name}={c.value}; Path=/; SameSite=Lax")
+                break
+        except requests.RequestException:
+            continue
+    safe_location = "/login" if not set_cookies else target_rd
+    _send_cookie_redirect(handler, set_cookies, safe_location)
+
+
+def _bridge_openmetadata(handler: _SsoRequestHandler, ctx: SsoBridgeContext, role: str) -> None:
+    """Authenticate verified portal admin to OpenMetadata and hydrate `om-session` localStorage."""
+    if not _allow_demo_bridge(handler, ctx):
+        return
+    if role not in {"admin", "ir_analyst_user", "provost_user"}:
+        handler.send_response(HTTPStatus.FORBIDDEN)
+        handler.end_headers()
+        return
+    if role != "admin":
+        _send_cookie_redirect(handler, [], "/signin")
+        return
+    om_pw = get_secret("OM_ADMIN_PASSWORD", "") or get_secret("OPENMETADATA_ADMIN_PASSWORD", "admin")
+    pw_b64 = base64.b64encode(om_pw.encode("utf-8")).decode()
+    try:
+        om_res = None
+        for om_email in ("admin@open-metadata.org", "admin@localhost", "admin@eduoss.local"):
+            cand = requests.post(
+                f"{ctx.openmetadata_url}/api/v1/users/login",
+                json={"email": om_email, "password": pw_b64},
+                timeout=10,
+            )
+            om_res = cand
+            if cand.ok:
+                break
+        assert om_res is not None
+        om_res.raise_for_status()
+        tokens = om_res.json()
+        state_json = json.dumps(
+            {
+                "state": {
+                    "oidcIdToken": str(tokens.get("accessToken", "")),
+                    "refreshTokenKey": str(tokens.get("refreshToken", "")),
+                },
+                "version": 0,
+            }
+        )
+        bridge_html = (
+            "<!doctype html><html><head><meta charset='utf-8'></head><body>"
+            "<script>try{localStorage.setItem('om-session',"
+            + json.dumps(state_json)
+            + ");}catch(e){}window.location.replace('/my-data');</script>"
+            "</body></html>"
+        )
+        handler._send_bytes(bridge_html.encode("utf-8"), "text/html; charset=utf-8")
+    except requests.RequestException:
+        _send_cookie_redirect(handler, [], "/signin")
+
+
+def _bridge_minio(handler: _SsoRequestHandler, ctx: SsoBridgeContext, role: str) -> None:
+    """Authenticate verified portal admin to MinIO Console and redirect with `token` cookie."""
+    if not _allow_demo_bridge(handler, ctx):
+        return
+    if role != "admin":
+        handler._send_bytes(
+            b'{"error":"MinIO Console access requires Admin role."}',
+            "application/json",
+            HTTPStatus.FORBIDDEN,
+        )
+        return
+    qs = parse_qs(urlparse(handler.path).query)
+    raw_rd = (qs.get("rd") or ["/minio/"])[0]
+    target_rd = _sanitize_relative_redirect(
+        raw_rd,
+        allow_pattern=r"/minio(?:/[A-Za-z0-9._~/% -]*)?",
+        default="/minio/",
+    )
+    access_key = (
+        get_secret("MINIO_CONSOLE_ACCESS_KEY", "")
+        or get_secret("MINIO_ACCESS_KEY", "minioadmin")
+    )
+    secret_key = (
+        get_secret("MINIO_CONSOLE_SECRET_KEY", "")
+        or get_secret("MINIO_SECRET_KEY", "change_me_local_minio")
+    )
+    set_cookies: list[str] = []
+    try:
+        m_sess = requests.Session()
+        m_res = m_sess.post(
+            f"{ctx.minio_console_url}/api/v1/login",
+            json={"accessKey": access_key, "secretKey": secret_key},
+            timeout=10,
+        )
+        if m_res.ok and m_sess.cookies:
+            for c in m_sess.cookies:
+                set_cookies.append(f"{c.name}={c.value}; Path=/; HttpOnly; SameSite=Lax")
+    except requests.RequestException:
+        pass
+    _send_cookie_redirect(handler, set_cookies, target_rd)
+
+
+def handle_sso_bridge(
+    handler: _SsoRequestHandler,
+    ctx: SsoBridgeContext,
+    clean_path: str,
+    role: str,
+) -> bool:
+    """Dispatch `/sso/{frappe,openmetadata,minio}` demo SSO bridges; return `True` if handled."""
+    if clean_path in {"/sso/frappe", "/sso/frappe/"}:
+        _bridge_frappe(handler, ctx, role)
+        return True
+    if clean_path in {"/sso/openmetadata", "/sso/openmetadata/"}:
+        _bridge_openmetadata(handler, ctx, role)
+        return True
+    if clean_path in {"/sso/minio", "/sso/minio/"}:
+        _bridge_minio(handler, ctx, role)
+        return True
+    return False

@@ -186,6 +186,28 @@
 			respond "Forbidden: Governance access requires Provost, IR Analyst, or Admin role" 403
 		}
 	}
+	handle /sso/minio* {
+		route {
+			forward_auth oauth2-proxy:4180 {
+				uri /oauth2/auth
+				copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
+				@error status 401
+				handle_response @error {
+					redir * /oauth2/start?rd={http.request.uri}
+				}
+			}
+			@eduoss_minio_sso expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^admin@eduoss\\.local$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_ADMIN_GROUP_REGEX:(?i)(^|[ ,])eduoss-admin([ ,]|$)}")`
+			handle @eduoss_minio_sso {
+				reverse_proxy eduai:8502 {
+					header_up -X-Eduoss-Role
+					header_up X-Auth-Request-Groups {http.request.header.X-Auth-Request-Groups}
+					header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+					header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
+				}
+			}
+			respond "Forbidden: Admin role required" 403
+		}
+	}
 
 	# Apache Superset (internal :8088) — forward_auth + native root & /superset/* paths (no prefix stripping)
 	handle /superset {

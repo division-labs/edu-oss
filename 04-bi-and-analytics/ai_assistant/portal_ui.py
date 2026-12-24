@@ -228,8 +228,7 @@ def render_portal_html(
             # Admin-only MinIO S3 console for versioned Bronze/Gold Parquet & WORM backups.
             "MinIO Console",
             "Versioned Bronze/Gold Parquet & WORM backups",
-            svc_href("/minio/", "storage"),
-            # Restrict S3 console strictly to `admin` role.
+            svc_href("/sso/minio" if use_demo_sso else "/minio/", "storage"),
             "S3 · Admin",
             "storage",
             {"admin"},

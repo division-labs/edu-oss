@@ -157,6 +157,7 @@ SUPERSET_PUBLIC_URL = os.getenv("SUPERSET_PUBLIC_URL", SUPERSET_URL).rstrip("/")
 SUPERSET_PUBLIC_ORIGIN = _origin_for_prefixed_url(SUPERSET_PUBLIC_URL, "/superset")
 OPENMETADATA_URL = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").rstrip("/")
 OPENMETADATA_PUBLIC_URL = os.getenv("OPENMETADATA_PUBLIC_URL", OPENMETADATA_URL).rstrip("/")
+MINIO_CONSOLE_URL = os.getenv("MINIO_CONSOLE_URL", "http://minio:9001").rstrip("/")
 LEDGER_PATH = Path(__file__).resolve().parents[2] / "data" / "audit" / "ai_query_ledger.jsonl"
 AUDIT_PATH = Path(__file__).resolve().parents[2] / "data" / "audit" / "ai_query_audit.jsonl"
 AUDIT_MAX_BYTES = int(os.getenv("EDUOSS_AUDIT_MAX_BYTES", str(5 * 1024 * 1024)))
@@ -2470,137 +2471,18 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 HTTPStatus.FORBIDDEN,
             )
             return
-        # Handle demo/dev Frappe Helpdesk SSO cookie bridge with open-redirect protection.
-        if clean_path in {"/sso/frappe", "/sso/frappe/"}:
-            from urllib.parse import parse_qs, urlparse
-
-            # Sanitize requested redirect path against an allowlist of local Frappe routes.
-            active_env = os.getenv("EDUOSS_ENV", EDUOSS_ENV).strip().lower() or "dev"
-            qs = parse_qs(urlparse(self.path).query)
-            raw_rd = (qs.get("rd") or ["/helpdesk"])[0].replace("\r", "").replace("\n", "")
-            # Allow strictly relative Frappe paths (`helpdesk`, `app`, `kanban`, `eduoss-hub`).
-            safe_match = re.fullmatch(r"/(?:helpdesk|app|kanban|eduoss-hub)(?:/[A-Za-z0-9._~/% -]*)?", raw_rd)
-            target_rd = safe_match.group(0).replace(" ", "%20") if (safe_match and not raw_rd.startswith("//")) else "/helpdesk"
-            # Disable password-based demo SSO bridge entirely in standup/production profiles.
-            if self._is_standup_mode() or active_env not in {"demo", "dev"}:
-                # Return HTTP 404 in standup/production so demo bridges are unreachable.
-                self._send_bytes(
-                    b'{"error":"Demo SSO password bridge is disabled in standup/production; use native OIDC login."}',
-                    "application/json",
-                    # Hide demo Frappe bridge with 404 Not Found.
-                    HTTPStatus.NOT_FOUND,
-                )
-                return
-            # Map EduOSS demo RBAC personas to seeded Frappe Helpdesk credentials.
-            fr_creds = {
-                "admin": ("admin@eduoss.local", os.getenv("FRAPPE_PASSWORD", "admin")),
-                "ir_analyst_user": ("ir_analyst@eduoss.local", os.getenv("FRAPPE_DEMO_PASSWORD", "analyst")),
-                # Fall back to provost/dean demo credentials for leadership personas.
-                "provost_user": ("provost_user@eduoss.local", os.getenv("FRAPPE_PROVOST_PASSWORD", "provost")),
-                "dean_eng_user": ("dean_eng_user@eduoss.local", os.getenv("FRAPPE_DEAN_PASSWORD", "deaneng")),
-            }
-            usr, pwd = fr_creds.get(role, fr_creds["provost_user"])
-            # Exchange demo credentials with Frappe login endpoint and capture session cookies.
-            set_cookies: list[str] = []
-            try:
-                fr_sess = requests.Session()
-                fr_res = fr_sess.post(f"{FRAPPE_URL}/api/method/login", data={"usr": usr, "pwd": pwd}, timeout=10)
-                # Copy Frappe session cookies with `SameSite=Lax` for browser redirect.
-                if fr_res.ok:
-                    for c in fr_sess.cookies:
-                        set_cookies.append(f"{c.name}={c.value}; Path=/; SameSite=Lax")
-            except requests.RequestException:
-                # Fall back to redirecting the browser to Frappe's login screen on outage.
-                pass
-            # Forward acquired session cookies and redirect to sanitized Helpdesk target.
-            self.send_response(HTTPStatus.FOUND)
-            for sc in set_cookies:
-                self.send_header("Set-Cookie", sanitize_header_value(sc))
-            # Redirect to `/login` if cookie acquisition failed, else to sanitized local path.
-            safe_location = "/login" if not set_cookies else (
-                "/helpdesk" if ("\r" in target_rd or "\n" in target_rd) else sanitize_header_value(target_rd)
-            )
-            # Emit Location header and close redirect response.
-            self.send_header("Location", safe_location)
-            self.end_headers()
+        if clean_path.startswith("/sso/") and _sso_auth.handle_sso_bridge(
+            self,
+            _sso_auth.SsoBridgeContext(
+                eduoss_env=EDUOSS_ENV,
+                frappe_url=FRAPPE_URL,
+                openmetadata_url=OPENMETADATA_URL,
+                minio_console_url=MINIO_CONSOLE_URL,
+            ),
+            clean_path,
+            role,
+        ):
             return
-        # Handle demo/dev OpenMetadata admin token bridge (strictly disabled in standup/prod).
-        if clean_path in {"/sso/openmetadata", "/sso/openmetadata/"}:
-            import base64
-
-            # Disable password-based OpenMetadata demo bridge in standup/production.
-            active_env = os.getenv("EDUOSS_ENV", EDUOSS_ENV).strip().lower() or "dev"
-            if self._is_standup_mode() or active_env not in {"demo", "dev"}:
-                # Return 404 JSON instructing operators to use native OIDC login.
-                self._send_bytes(
-                    b'{"error":"Demo SSO password bridge is disabled in standup/production; use native OIDC login."}',
-                    "application/json",
-                    # Hide demo OpenMetadata bridge with 404 Not Found.
-                    HTTPStatus.NOT_FOUND,
-                )
-                return
-            # Restrict catalog entry to authorized governance roles; only admin auto-signs in.
-            if role not in {"admin", "ir_analyst_user", "provost_user"}:
-                self.send_response(HTTPStatus.FORBIDDEN)
-                self.end_headers()
-                return
-            # Send non-admin personas to OpenMetadata's native sign-in page.
-            if role != "admin":
-                self.send_response(HTTPStatus.FOUND)
-                self.send_header("Location", "/signin")
-                # Finalize redirect without issuing admin tokens.
-                self.end_headers()
-                return
-            # Base64-encode OpenMetadata admin password as required by its v1 login API.
-            om_pw = get_secret("OM_ADMIN_PASSWORD", "") or get_secret("OPENMETADATA_ADMIN_PASSWORD", "admin")
-            pw_b64 = base64.b64encode(om_pw.encode("utf-8")).decode()
-            try:
-                # Probe candidate default admin emails across OpenMetadata versions.
-                om_res = None
-                for om_email in ("admin@open-metadata.org", "admin@localhost", "admin@eduoss.local"):
-                    # Submit base64-encoded password against OpenMetadata v1 login endpoint.
-                    cand = requests.post(
-                        f"{OPENMETADATA_URL}/api/v1/users/login",
-                        json={"email": om_email, "password": pw_b64},
-                        timeout=10,
-                    )
-                    # Stop probing once a valid login response is obtained.
-                    om_res = cand
-                    if cand.ok:
-                        break
-                assert om_res is not None
-                # Raise on non-2xx login failure and serialize session tokens for browser storage.
-                om_res.raise_for_status()
-                tokens = om_res.json()
-                state_json = json.dumps(
-                    {
-                        "state": {
-                            # Store JWT access and refresh tokens in OpenMetadata's expected schema.
-                            "oidcIdToken": str(tokens.get("accessToken", "")),
-                            "refreshTokenKey": str(tokens.get("refreshToken", "")),
-                        },
-                        "version": 0,
-                    }
-                )
-                # Render minimal HTML trampoline that hydrates `localStorage` and redirects.
-                bridge_html = (
-                    "<!doctype html><html><head><meta charset='utf-8'></head><body>"
-                    "<script>try{localStorage.setItem('om-session',"
-                    # JSON-encode session state safely before injecting into inline script.
-                    + json.dumps(state_json)
-                    + ");}catch(e){}window.location.replace('/my-data');</script>"
-                    "</body></html>"
-                )
-                # Deliver HTML bridge page to complete demo login.
-                self._send_bytes(bridge_html.encode("utf-8"), "text/html; charset=utf-8")
-                return
-            except requests.RequestException:
-                # Redirect gracefully to OpenMetadata sign-in when backend is unreachable.
-                self.send_response(HTTPStatus.FOUND)
-                self.send_header("Location", "/signin")
-                self.end_headers()
-                return
-        # Render the unified EduOSS Portal landing page tailored to caller role and routing mode.
         if clean_path in {"/portal", "/portal/"}:
             portal_mode = self.headers.get("X-Eduoss-Portal-Mode", "").strip().lower()
             portal_domain = self.headers.get("X-Eduoss-Domain", "").strip() or None

@@ -18,7 +18,7 @@
 │   ├── cookbook_audit_store.py            # SQLite WAL locks, per-section dates, audit & SOP cycle runs
 │   ├── eduai_engine.py                    # Sensitivity-gated local Ollama Text-to-SQL engine
 │   ├── portal_ui.py                       # Unified Platform Portal (/) & Where Are We Now calendar renderer
-│   ├── sso_auth.py                        # Verified OIDC/MFA header parsing & role resolution helpers
+│   ├── sso_auth.py                        # Verified OIDC/MFA claims & demo SSO bridges (/sso/frappe, /sso/openmetadata, /sso/minio)
 │   └── web_app.py                         # HTTP router for Portal (/), EduAI (/eduai/) & Cookbook API (/cookbook-api/*)
 ├── ml/
 │   └── gateway_dfw_xgboost.py             # Calibrated XGBoost + TreeSHAP + Pell fairness + MLflow pipeline
