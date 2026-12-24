@@ -136,7 +136,7 @@ flowchart TB
 
     subgraph OPS["5 · Zero-Trust Ingress, ITSM & Executive Governance"]
         direction LR
-        CADDY["Zero-Trust Ingress & Portal<br/>Caddy + oauth2-proxy + Dex<br/>Portal (/) · VSCodium (/ide/)"]:::sec ~~~ ITSM["Frappe Helpdesk & Hub<br/>4-Tier SLAs, KB & Kanban<br/>make doctor · restore-drill"]:::ops ~~~ EXEC["Executive Strategy<br/>5-Yr TCO & HECVAT 4 Rubric<br/>8-FTE Org & Central IT RACI"]:::ops
+        CADDY["Zero-Trust Ingress & Portal<br/>Caddy + oauth2-proxy + Dex<br/>Portal (/) · VSCodium (/ide/)"]:::sec ~~~ ITSM["Frappe Helpdesk & Hub<br/>4-Tier SLAs, KB & Kanban<br/>make doctor · restore-drill"]:::ops ~~~ EXEC["Executive Strategy<br/>5-Yr TCO & HECVAT 4 Rubric<br/>6-FTE Org & Central IT RACI"]:::ops
     end
 
     SRC --> ING --> LAKE --> OUT --> OPS
@@ -173,7 +173,7 @@ Maintained as a public GitHub repository under `division-labs` (leveraging GitHu
 | 4 | [`04-bi-and-analytics/`](./04-bi-and-analytics/README.md) | Superset + Redis (`edu-oss Institutional Analytics (Certified)`), `L1`/`L2`-filtered `university_lakehouse_bi.duckdb`, policy-governed read-only `university_lakehouse_analyst.duckdb` (`AnalystAccessPolicy`), EduAI (`/eduai/`, FIFO queue, `sqlglot` AST, dynamic `manifest.json` parity), `--profile ml` MLflow + `XGBoost` `QuantileDMatrix` + `TreeSHAP` + Pell fairness, `n < 10` suppression, WCAG AA & RLS tests |
 | 5 | [`05-service-delivery-and-pm/`](./05-service-delivery-and-pm/README.md) | Frappe Ticket Desk (`/helpdesk`) 4-Tier SLAs, survey cooldown sensors & campus KB, Zensical Editable Data Cookbook (`/cookbook/`, SQLite WAL edit locks/audit/blame, self-hosted Mermaid SVGs, reusable on-page search, per-cycle SOP → Kanban ticket handoff & Visual/Split/Markdown Editor), `EduOSS Hub`, `EduOSS Kanban` (`/kanban/`), `EduOSS PM Dashboard` & Slate Roadmap |
 | 6 | [`06-federal-reporting-accreditation-plan/`](./06-federal-reporting-accreditation-plan/README.md) | Full IPEDS survey suite (`IC`, `ADM`, `C`, `E12`, `EF`, `GR`/`GR200`/`OM`, `SFA`, `HR`, `F`, quarterly finance, DCS batch), ACTS, CGS/GRE, NSF SED, U.S. News, CUPA-HR, Delaware, SAM, FTE/ACT-SAT/Bursar NTR/R2T4/Faculty/Space/Housing/Advancement/NACE marts, State SLDS `.psv` + 10-rule edit check, CDS B–I, `export_reporting_packages.py` & 5-Yr SEM/STEEP |
-| 7 | [`07-executive-strategy-and-tco/`](./07-executive-strategy-and-tco/README.md) | 3-Year Modernization Memo, 5-Year TCO Model (OSS+AI vs. SaaS), 15-Point HECVAT 4 RFP Rubric, 8-FTE Org Chart & Central IT RACI |
+| 7 | [`07-executive-strategy-and-tco/`](./07-executive-strategy-and-tco/README.md) | 3-Year Modernization Memo, 5-Year TCO Model (OSS+AI vs. SaaS), 15-Point HECVAT 4 RFP Rubric, 6-FTE Org Chart & Central IT RACI |
 
 Supporting documentation, production deployment & operations tooling:
 - [`Makefile`](./Makefile) & [`scripts/`](./scripts/) — Cross-platform CLI (`make demo-up`, `make quickstart`, `make quickstart-full`, `make start`, `make prod-up`, `make init-campus`, `make purge-synthetic`, `make doctor`, `make check-hardening`, `make bronze-contract-check`, `make dbt-build`, `make reconcile`, `make compliance-audit`, `make it-signoff-packet`, `make access-review-report`, `make restore-drill`, `make verify-seams`, `make validate-diamond`, `make security-redteam`, `make vscode-setup`, `make lint`, `make test`, `make pdf`, plus Windows-native [`scripts/eduoss_cli.py`](./scripts/eduoss_cli.py) and [`scripts/render_pdf.py`](./scripts/render_pdf.py)).

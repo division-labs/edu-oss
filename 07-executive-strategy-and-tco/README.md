@@ -2,7 +2,7 @@
 
 - **Timeline:** Weeks 27–28
 - **Phase Milestone:** `phase-7-executive-capstone`
-- **Architectural & Operational Rationale:** Good technical architecture still has to earn institutional buy-in at the executive table. Pairing an honest 5-year TCO comparison (low-cost open-source + local AI vs. commercial SaaS) with a 3-year modernization roadmap, a 15-point HECVAT 4 procurement rubric, and a realistic 8-FTE org chart with Central IT RACI boundaries gives Presidents, CFOs, and CIOs everything they need to move forward confidently without creating shadow IT.
+- **Architectural & Operational Rationale:** Good technical architecture still has to earn institutional buy-in at the executive table. Pairing an honest 5-year TCO comparison (low-cost open-source + local AI vs. commercial SaaS) with a 3-year modernization roadmap, a 15-point HECVAT 4 procurement rubric, and a realistic 6-FTE slim-team org chart with Central IT RACI boundaries gives Presidents, CFOs, and CIOs everything they need to move forward confidently without creating shadow IT.
 
 ---
 
@@ -14,7 +14,7 @@
 ├── 3-Year-Modernization-Memo.md       # Executive memo for President, Provost, CFO & CIO
 ├── 5-Year-TCO-Model.md                # OSS+AI vs. Commercial SaaS 5-year cost comparison
 ├── HECVAT-4-RFP-Rubric.md             # 15-Point HECVAT 4 security, FERPA, and AI vendor rubric
-└── Org-Chart-and-Central-IT-RACI.md   # 8-FTE IR/Analytics Org Chart & Central IT RACI matrix
+└── Org-Chart-and-Central-IT-RACI.md   # 6-FTE IR/Analytics Org Chart & Central IT RACI matrix
 ```
 
 ---
@@ -24,7 +24,7 @@
 - [x] **3-Year Modernization Memo (`3-Year-Modernization-Memo.md`):** Reference roadmap template for transitioning from legacy SIS reporting replicas to an isolated dual-server lakehouse, governed metrics, automated compliance, and Strategic + Integrated Planning analytics.
 - [x] **5-Year TCO Model (`5-Year-TCO-Model.md`):** Reference financial comparison template pairing an illustrative AI-assisted Open-Source Stack (`$1.00M` 5-yr baseline) against Enterprise SaaS equivalents (`$2.48M` 5-yr baseline) across licensing, Compose-profile sizing, open-table exit portability, and estimated manual reconciliation savings.
 - [x] **HECVAT 4 RFP Rubric (`HECVAT-4-RFP-Rubric.md`):** Weighted 100-point evaluation rubric template aligned with EDUCAUSE HECVAT 4 (2025) covering FERPA & GLBA Safeguards Rule, ADA Title II / WCAG 2.1 AA, open-format exit portability, and AI zero-training governance.
-- [x] **8-FTE Org Chart & Central IT RACI (`Org-Chart-and-Central-IT-RACI.md`):** Reference organizational structure and single-Accountable RACI boundaries across IR, Analytics Engineering, Domain Stewards, Central IT, and General Counsel / ISO.
+- [x] **6-FTE Org Chart & Central IT RACI (`Org-Chart-and-Central-IT-RACI.md`):** Reference slim-team organizational structure (ED/AD-led governance from the top; BI development split between IR Analysts and Data Engineers by strength) and single-Accountable RACI boundaries across IR, Analytics Engineering, Domain Stewards, Central IT, and General Counsel / ISO.
 
 ---
 
