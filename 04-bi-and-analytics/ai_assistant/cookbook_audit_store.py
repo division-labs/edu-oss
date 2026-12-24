@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import hashlib
-import re
 import sqlite3
+import sys
 import threading
 import time
 from datetime import UTC, datetime
@@ -12,45 +12,24 @@ from pathlib import Path
 
 import audit_ledger as _audit_ledger
 
-_HEADING_RE = re.compile(r"^##\s+(.+?)\s*$")
-_ANCHOR_SUFFIX_RE = re.compile(r"\s*\{#([a-zA-Z0-9_-]+)\}\s*$")
-_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
-_CHECKLIST_RE = re.compile(r"^\s*[-*]\s+\[([ xX])\]\s+(.+?)\s*$")
+_TICKETING_DIR = str(Path(__file__).resolve().parents[2] / "05-service-delivery-and-pm" / "ticketing")
+if _TICKETING_DIR not in sys.path:
+    sys.path.insert(0, _TICKETING_DIR)
 
+from cookbook_builder.markdown_utils import (
+    extract_markdown_checklist_items,
+    parse_markdown_sections,
+)
+from cookbook_builder.markdown_utils import (
+    slugify_heading as _slugify_heading,
+)
 
-def extract_markdown_checklist_items(markdown_text: str) -> list[dict[str, object]]:
-    """Extract non-fenced Markdown task-list items (`- [ ]` / `- [x]`) with owning section titles."""
-    in_fence = False
-    fence_char = ""
-    current_section = "Checklist"
-    items: list[dict[str, object]] = []
-    for line in markdown_text.splitlines():
-        fm = _FENCE_RE.match(line)
-        if fm:
-            marker = fm.group(1)[0]
-            if not in_fence:
-                in_fence = True
-                fence_char = marker
-            elif marker == fence_char:
-                in_fence = False
-                fence_char = ""
-            continue
-        if in_fence:
-            continue
-        hm = _HEADING_RE.match(line)
-        if hm:
-            current_section = _ANCHOR_SUFFIX_RE.sub("", hm.group(1).strip()).strip() or "Checklist"
-            continue
-        cm = _CHECKLIST_RE.match(line)
-        if cm:
-            items.append(
-                {
-                    "section": current_section,
-                    "checked": cm.group(1).lower() == "x",
-                    "text": cm.group(2).strip(),
-                }
-            )
-    return items
+__all__ = [
+    "DocumentAuditStore",
+    "_slugify_heading",
+    "extract_markdown_checklist_items",
+    "parse_markdown_sections",
+]
 
 
 def _utc_now_iso(now_utc: datetime | None = None) -> str:
@@ -60,66 +39,6 @@ def _utc_now_iso(now_utc: datetime | None = None) -> str:
 
 def _sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def _slugify_heading(title: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "section"
-
-
-def parse_markdown_sections(markdown_text: str) -> list[tuple[str, str, str]]:
-    """Extract `(section_key, title, normalized_body)` tuples for top-level `##` headings."""
-    lines = markdown_text.splitlines()
-    in_fence = False
-    fence_char = ""
-    sections: list[tuple[str, str, list[str]]] = []
-    current_key = ""
-    current_title = ""
-    current_buf: list[str] = []
-
-    for line in lines:
-        fm = _FENCE_RE.match(line)
-        if fm:
-            marker = fm.group(1)[0]
-            if not in_fence:
-                in_fence = True
-                fence_char = marker
-            elif marker == fence_char:
-                in_fence = False
-                fence_char = ""
-            if current_key:
-                current_buf.append(line)
-            continue
-
-        if not in_fence:
-            hm = _HEADING_RE.match(line)
-            if hm:
-                if current_key:
-                    sections.append((current_key, current_title, current_buf))
-                raw_title = hm.group(1).strip()
-                am = _ANCHOR_SUFFIX_RE.search(raw_title)
-                if am:
-                    current_key = am.group(1).strip()
-                    current_title = _ANCHOR_SUFFIX_RE.sub("", raw_title).strip()
-                else:
-                    current_title = raw_title
-                    current_key = _slugify_heading(raw_title)
-                current_buf = [line]
-                continue
-
-        if current_key:
-            current_buf.append(line)
-
-    if current_key:
-        sections.append((current_key, current_title, current_buf))
-
-    seen: dict[str, int] = {}
-    out: list[tuple[str, str, str]] = []
-    for key, title, buf in sections:
-        count = seen.get(key, 0) + 1
-        seen[key] = count
-        unique_key = key if count == 1 else f"{key}-{count}"
-        out.append((unique_key, title, "\n".join(buf).strip()))
-    return out
 
 
 class DocumentAuditStore:

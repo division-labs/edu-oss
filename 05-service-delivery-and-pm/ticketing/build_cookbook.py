@@ -383,12 +383,12 @@ flowchart LR
 
 | Platform | Purpose | Local Credentials & Access | Endpoint |
 | :--- | :--- | :--- | :--- |
-| **Apache Superset (Certified BI)** | 6-Tab Executive Analytics, Automated RLS (`EduOSS_Provost`, `EduOSS_Dean_ENG`), SQL Lab | `admin` / `admin` · `provost_user`/`provost`, `dean_eng_user`/`deaneng` | [`{SUPERSET_URL}/superset/dashboard/eduoss-executive-command-center/`]({SUPERSET_URL}/superset/dashboard/eduoss-executive-command-center/) |
-| **EduAI (Local Chat)** | Sensitivity-gated local Ollama Text-to-SQL + Superset & Frappe verification | Server-enforced RBAC (`IR_AI_ROLE` / `X-Eduoss-Role`) | [`{EDUAI_URL}/`]({EDUAI_URL}/) |
-| **Dagster OSS** | Asset orchestration, `03:30 AM` ET overnight ELT, calendar & MAD drift sensors | Local UI (no login in dev) | [`{DAGSTER_URL}/`]({DAGSTER_URL}/) |
-| **OpenMetadata Catalog** | Column lineage, Domain Stewards, Business Glossary & synced dbt Data Quality | `admin@open-metadata.org` / `admin` | [`{OPENMETADATA_URL}/`]({OPENMETADATA_URL}/) |
-| **Frappe Helpdesk & `EduOSS Hub`** | 4-Tier SLA Service Desk, `EduOSS Kanban` (`/kanban/`) & PM Dashboard | `Administrator` / `admin` · `ir_analyst@eduoss.local` / `analyst` | [`{FRAPPE_URL}/helpdesk`]({FRAPPE_URL}/helpdesk) |
-| **MinIO S3 Console** | Versioned Bronze/Silver/Gold Zstd Parquet & statutory compliance archives | `minioadmin` / `change_me_local_minio` | [`{MINIO_CONSOLE_URL}/`]({MINIO_CONSOLE_URL}/) |
+| **Apache Superset (Certified BI)** | 6-Tab Executive Analytics, Automated RLS (`EduOSS_Provost`, `EduOSS_Dean_ENG`), SQL Lab | `admin` / `admin` · `provost_user`/`provost`, `dean_eng_user`/`deaneng` | [`localhost:8088/superset`]({SUPERSET_URL}/superset/dashboard/eduoss-executive-command-center/) |
+| **EduAI (Local Chat)** | Sensitivity-gated local Ollama Text-to-SQL + Superset & Frappe verification | Server-enforced RBAC (`IR_AI_ROLE` / `X-Eduoss-Role`) | [`localhost:8502`]({EDUAI_URL}/) |
+| **Dagster OSS** | Asset orchestration, `03:30 AM` ET overnight ELT, calendar & MAD drift sensors | Local UI (no login in dev) | [`localhost:3000`]({DAGSTER_URL}/) |
+| **OpenMetadata Catalog** | Column lineage, Domain Stewards, Business Glossary & synced dbt Data Quality | `admin@open-metadata.org` / `admin` | [`localhost:8585`]({OPENMETADATA_URL}/) |
+| **Frappe Helpdesk & `EduOSS Hub`** | 4-Tier SLA Service Desk, `EduOSS Kanban` (`/kanban/`) & PM Dashboard | `Administrator` / `admin` · `ir_analyst@eduoss.local` / `analyst` | [`localhost:8089/helpdesk`]({FRAPPE_URL}/helpdesk) |
+| **MinIO S3 Console** | Versioned Bronze/Silver/Gold Zstd Parquet & statutory compliance archives | `minioadmin` / `change_me_local_minio` | [`localhost:9001`]({MINIO_CONSOLE_URL}/) |
 """
 
     snapshot_md = f"""# Term Snapshot & Dual-Control Restatement Policy
@@ -469,11 +469,11 @@ Dagster OSS (`http://127.0.0.1:3000`) orchestrates the entire Bronze → Silver 
 
 ```mermaid
 flowchart LR
-    G1["1. bronze_ingestion<br/>sis_and_external_bronze"] --> G2["2. default (dbt Core)<br/>staging → silver → snapshots → gold → semantic"]
-    G2 --> G3["3. gold_distribution<br/>gold_marts_to_minio_parquet"]
-    G3 --> G4["4. bi_serving<br/>bi_duckdb_snapshot + Superset Cache Warm"]
-    G4 --> G5["5. data_governance<br/>openmetadata_governance_sync"]
-    G4 --> G6["6. statutory_reporting<br/>phase6_statutory_and_sem_exports"]
+    G1["Step 1: bronze_ingestion<br/>sis_and_external_bronze"] --> G2["Step 2: default (dbt Core)<br/>staging → silver → snapshots → gold → semantic"]
+    G2 --> G3["Step 3: gold_distribution<br/>gold_marts_to_minio_parquet"]
+    G3 --> G4["Step 4: bi_serving<br/>bi_duckdb_snapshot + Superset Cache Warm"]
+    G4 --> G5["Step 5: data_governance<br/>openmetadata_governance_sync"]
+    G4 --> G6["Step 6: statutory_reporting<br/>phase6_statutory_and_sem_exports"]
 ```
 
 ## 2. Dynamic Sensors & Zero-Threshold Drift Profiling

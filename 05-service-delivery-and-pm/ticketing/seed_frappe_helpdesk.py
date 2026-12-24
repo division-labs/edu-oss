@@ -520,6 +520,7 @@ class FrappeClient(SharedFrappeClient):
         ]
         for cf_name, fieldname, label, fieldtype, insert_after in specs:
             payload = {
+                "name": cf_name,
                 "dt": "HD Ticket",
                 "fieldname": fieldname,
                 "label": label,
@@ -527,16 +528,7 @@ class FrappeClient(SharedFrappeClient):
                 "insert_after": insert_after,
                 "depends_on": cond,
             }
-            r = self.session.get(
-                f"{self.base_url}/api/resource/Custom Field",
-                params={"filters": f'[["name","=","{cf_name}"]]'},
-                timeout=15,
-            )
-            r.raise_for_status()
-            if r.json().get("data"):
-                self.session.put(f"{self.base_url}/api/resource/Custom Field/{cf_name}", json=payload, timeout=15).raise_for_status()
-            else:
-                self.session.post(f"{self.base_url}/api/resource/Custom Field", json={"name": cf_name, **payload}, timeout=15).raise_for_status()
+            self.upsert_resource("Custom Field", cf_name, payload)
 
     def ensure_saved_reply(self, title: str, message: str) -> None:
         r = self.session.get(

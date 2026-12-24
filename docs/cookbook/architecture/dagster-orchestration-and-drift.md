@@ -6,11 +6,11 @@ Dagster OSS (`http://127.0.0.1:3000`) orchestrates the entire Bronze → Silver 
 
 ```mermaid
 flowchart LR
-    G1["1. bronze_ingestion<br/>sis_and_external_bronze"] --> G2["2. default (dbt Core)<br/>staging → silver → snapshots → gold → semantic"]
-    G2 --> G3["3. gold_distribution<br/>gold_marts_to_minio_parquet"]
-    G3 --> G4["4. bi_serving<br/>bi_duckdb_snapshot + Superset Cache Warm"]
-    G4 --> G5["5. data_governance<br/>openmetadata_governance_sync"]
-    G4 --> G6["6. statutory_reporting<br/>phase6_statutory_and_sem_exports"]
+    G1["Step 1: bronze_ingestion<br/>sis_and_external_bronze"] --> G2["Step 2: default (dbt Core)<br/>staging → silver → snapshots → gold → semantic"]
+    G2 --> G3["Step 3: gold_distribution<br/>gold_marts_to_minio_parquet"]
+    G3 --> G4["Step 4: bi_serving<br/>bi_duckdb_snapshot + Superset Cache Warm"]
+    G4 --> G5["Step 5: data_governance<br/>openmetadata_governance_sync"]
+    G4 --> G6["Step 6: statutory_reporting<br/>phase6_statutory_and_sem_exports"]
 ```
 
 ## 2. Dynamic Sensors & Zero-Threshold Drift Profiling

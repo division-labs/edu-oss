@@ -3325,8 +3325,11 @@ def test_cookbook_edit_lock_office_desk_binding_and_glossary_cards(
     assert "## FTFT Cohort {#ftft_cohort}" in gloss_md
     assert "eduoss_duckdb_analyst" in gloss_md
 
-    js_tmpl = (REPO_ROOT / "05-service-delivery-and-pm/ticketing/cookbook_builder/templates/cookbook-editor.js.tmpl").read_text(encoding="utf-8")
-    css_tmpl = (REPO_ROOT / "05-service-delivery-and-pm/ticketing/cookbook_builder/templates/extra.css.tmpl").read_text(encoding="utf-8")
+    sys.path.insert(0, str(REPO_ROOT / "05-service-delivery-and-pm/ticketing"))
+    from cookbook_builder.assets import render_editor_js, render_extra_css
+
+    js_tmpl = render_editor_js(set(), {})
+    css_tmpl = render_extra_css()
     assert "/cookbook-api/lock" in js_tmpl and "/cookbook-api/unlock" in js_tmpl and "jumpToAnchorId" in js_tmpl
     assert "saveReloadPositionAndReload" in js_tmpl and "consumeReloadPosition" in js_tmpl and "scrollerScrollTop" in js_tmpl
     assert "applySubtleDates" in js_tmpl and "data-section-key" in js_tmpl and "max_table_cols" in js_tmpl
@@ -4182,6 +4185,82 @@ def test_phase0_systemic_hardening_caddy_parity_killswitch_crypto_and_hecvat(
         "dropped_orphaned_replace_packages",
         "blocked_pending_incremental_packages",
     ]
+
+
+def test_modular_core_consolidation_and_mermaid_guard(tmp_path: Path) -> None:
+    """Verify #272 modular boundaries: SharedFrappeClient, brand_tokens, markdown_utils, cookbook_api & partials."""
+    import sys
+
+    sys.path.insert(0, str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing"))
+    sys.path.insert(0, str(REPO_ROOT / "04-bi-and-analytics" / "ai_assistant"))
+    import cookbook_api
+    from cookbook_builder.assets import CSS_PARTIALS, JS_PARTIALS, render_editor_js, render_extra_css
+    from cookbook_builder.markdown_utils import (
+        find_mermaid_ordered_list_labels,
+        find_oversized_table_rows,
+    )
+    from frappe_client import SharedFrappeClient
+    from scripts.brand_tokens import brand_css_replacements, render_brand_css_vars
+
+    # 1. SharedFrappeClient create_ticket / add_comment / list_resource
+    calls: list[tuple[str, str, dict[str, object]]] = []
+
+    class _FakeResp:
+        def __init__(self, payload: dict[str, object], status_code: int = 200) -> None:
+            self._payload = payload
+            self.status_code = status_code
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, object]:
+            return self._payload
+
+    class _FakeSession:
+        def post(self, url: str, **kwargs: object) -> _FakeResp:
+            calls.append(("POST", url, dict(kwargs)))
+            if url.endswith("/api/resource/HD Ticket"):
+                return _FakeResp({"data": {"name": "99"}})
+            return _FakeResp({"data": {"name": "ok"}})
+
+        def get(self, url: str, **kwargs: object) -> _FakeResp:
+            calls.append(("GET", url, dict(kwargs)))
+            return _FakeResp({"data": [{"name": "99", "status": "Open"}]})
+
+    fc = SharedFrappeClient("http://127.0.0.1:8089", username="Administrator", password="pw", session=_FakeSession())  # type: ignore[arg-type]
+    tid = fc.create_ticket("Test subject", "Body", priority="High", agent_group="ir-core-analytics", raised_by="a@eduoss.local")
+    assert tid == "99"
+    fc.add_comment("HD Ticket", "99", "Notice text")
+    rows = fc.list_resource("HD Ticket", fields=["name", "status"], limit_page_length=50)
+    assert rows == [{"name": "99", "status": "Open"}]
+    assert any(m == "POST" and u.endswith("/api/resource/Comment") for m, u, _ in calls)
+
+    # 2. Canonical brand_tokens emitters
+    repl = brand_css_replacements()
+    assert repl["__BG__"] == "#fafafa" and repl["__ACCENT__"] == "#2563eb"
+    css_vars = render_brand_css_vars()
+    assert "--edu-bg: #fafafa;" in css_vars and "--edu-pill-low-fg: #15803d;" in css_vars
+
+    # 3. Fence-aware markdown_utils + zero Mermaid v11 ordered-list labels across all Cookbook docs
+    sample_md = "| a | b | c | d | e | f | g |\n```\n| 1 | 2 | 3 | 4 | 5 | 6 | 7 |\n```\n```mermaid\nflowchart LR\n  A[\"1. Bad\"] --> B[\"Step 2: Good\"]\n```\n"
+    assert find_oversized_table_rows(sample_md, max_cols=6) == [(1, 7)]
+    assert len(find_mermaid_ordered_list_labels(sample_md)) == 1
+    for md_file in sorted((REPO_ROOT / "docs" / "cookbook").rglob("*.md")):
+        bad = find_mermaid_ordered_list_labels(md_file.read_text(encoding="utf-8"))
+        assert not bad, f"{md_file.name} has Mermaid v11 ordered-list label(s): {bad}"
+
+    # 4. Cached module loader caches identical mtime and reloads when file changes
+    mod_file = tmp_path / "sample_mod.py"
+    mod_file.write_text("VALUE = 1\n", encoding="utf-8")
+    first = cookbook_api.load_cached_module(mod_file)
+    second = cookbook_api.load_cached_module(mod_file)
+    assert first is second and first["VALUE"] == 1
+
+    # 5. Composable partials render cleanly without unresolved placeholders
+    assert len(CSS_PARTIALS) == 5 and len(JS_PARTIALS) == 5
+    assert "__BG__" not in render_extra_css()
+    assert "__EDITABLE_PAGES__" not in render_editor_js({"index.md"}, {"tabs": []})
+
 
 
 

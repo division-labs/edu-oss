@@ -8,6 +8,7 @@ import sys
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import duckdb
 import requests
@@ -42,10 +43,19 @@ REPO_ROOT = ELT_ROOT.parent
 _SCRIPTS_DIR = str(REPO_ROOT / "scripts")
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
+_TICKETING_DIR = str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing")
+if _TICKETING_DIR not in sys.path:
+    sys.path.insert(0, _TICKETING_DIR)
+from frappe_client import SharedFrappeClient
 from runtime_secrets import get_secret
 
 DBT_PROJECT_DIR = ELT_ROOT / "university_analytics"
 dbt_project = DbtProject(project_dir=DBT_PROJECT_DIR)
+
+
+def _open_frappe_client(base_url: str, *, timeout: int = 10) -> SharedFrappeClient:
+    """Create an authenticated `SharedFrappeClient` bound to `base_url`."""
+    return SharedFrappeClient(base_url, timeout=timeout)
 
 
 def _duckdb_path() -> Path:
@@ -417,25 +427,16 @@ def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
 
     frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
     try:
-        sess = requests.Session()
-        sess.post(
-            f"{frappe_url}/api/method/login",
-            data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": get_secret("FRAPPE_PASSWORD", "admin")},
-            timeout=5,
-        ).raise_for_status()
-        sess.post(
-            f"{frappe_url}/api/resource/HD Ticket",
-            json={
-                "subject": f"[P1_Critical] Dagster Failure: {alert['job_name']} ({alert['run_id'][:8]})",
-                "description": alert["error"],
-                "priority": "Urgent",
-                "agent_group": "ir-core-analytics",
-                "ticket_type": "Dashboard Access or Bug",
-                "raised_by": "dagster-alerts@eduoss.local",
-            },
-            timeout=10,
-        ).raise_for_status()
-    except requests.RequestException as exc:
+        client = _open_frappe_client(frappe_url, timeout=10)
+        client.create_ticket(
+            subject=f"[P1_Critical] Dagster Failure: {alert['job_name']} ({alert['run_id'][:8]})",
+            description=str(alert["error"]),
+            priority="Urgent",
+            agent_group="ir-core-analytics",
+            ticket_type="Dashboard Access or Bug",
+            raised_by="dagster-alerts@eduoss.local",
+        )
+    except (requests.RequestException, ValueError) as exc:
         context.log.warning(f"Frappe failure ticket skipped ({exc}).")
 
 
@@ -712,27 +713,15 @@ def frappe_quarantine_triage_sensor(context: SensorEvaluationContext) -> SkipRea
     """Idempotently open Frappe Helpdesk steward tickets if dbt quarantine_* tables contain new rows."""
     duckdb_path = _duckdb_path()
     frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
-    sess = requests.Session()
     open_subjects: set[str] = set()
-    frappe_authed = False
+    client: Any = None
     try:
-        sess.post(
-            f"{frappe_url}/api/method/login",
-            data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": get_secret("FRAPPE_PASSWORD", "admin")},
-            timeout=5,
-        ).raise_for_status()
-        frappe_authed = True
-        res = sess.get(
-            f"{frappe_url}/api/resource/HD Ticket",
-            params={"fields": '["subject","status"]', "limit_page_length": 500},
-            timeout=10,
-        )
-        if res.ok:
-            for item in res.json().get("data", []):
-                if str(item.get("status", "")) not in {"Resolved", "Closed"} and item.get("subject"):
-                    open_subjects.add(str(item["subject"]))
-    except requests.RequestException:
-        frappe_authed = False
+        client = _open_frappe_client(frappe_url, timeout=10)
+        for item in client.list_resource("HD Ticket", fields=["subject", "status"], limit_page_length=500):
+            if str(item.get("status", "")) not in {"Resolved", "Closed"} and item.get("subject"):
+                open_subjects.add(str(item["subject"]))
+    except (requests.RequestException, ValueError):
+        client = None
 
     next_cursor, tickets_to_create, reason = evaluate_quarantine_triage(
         duckdb_path=duckdb_path,
@@ -742,12 +731,12 @@ def frappe_quarantine_triage_sensor(context: SensorEvaluationContext) -> SkipRea
     if not tickets_to_create:
         context.update_cursor(next_cursor)
         return SkipReason(reason)
-    if not frappe_authed:
+    if client is None:
         return SkipReason(f"Pending quarantine tickets ({len(tickets_to_create)}); Frappe unreachable.")
 
     try:
         for payload in tickets_to_create:
-            sess.post(f"{frappe_url}/api/resource/HD Ticket", json=payload, timeout=10).raise_for_status()
+            client.post_resource("HD Ticket", payload)
     except requests.RequestException as exc:
         return SkipReason(f"Quarantine ticket creation failed ({exc}).")
     context.update_cursor(next_cursor)
@@ -842,28 +831,24 @@ def evaluate_intake_governance(
 def frappe_intake_governance_sensor(context: SensorEvaluationContext) -> SkipReason:
     """Screen open Frappe HD Tickets for FERPA intake risk and 30-day survey cooldown conflicts."""
     frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
-    sess = requests.Session()
     try:
-        sess.post(
-            f"{frappe_url}/api/method/login",
-            data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": get_secret("FRAPPE_PASSWORD", "admin")},
-            timeout=5,
-        ).raise_for_status()
-        res = sess.get(
-            f"{frappe_url}/api/resource/HD Ticket",
-            params={
-                "fields": (
-                    '["name","subject","description","status","ticket_type",'
-                    '"custom_instrument_code","custom_proposed_start_date","custom_proposed_end_date"]'
-                ),
-                "filters": '[["status","not in",["Resolved","Closed"]]]',
-                "limit_page_length": 200,
-            },
-            timeout=10,
+        client = _open_frappe_client(frappe_url, timeout=10)
+        tickets = client.list_resource(
+            "HD Ticket",
+            fields=[
+                "name",
+                "subject",
+                "description",
+                "status",
+                "ticket_type",
+                "custom_instrument_code",
+                "custom_proposed_start_date",
+                "custom_proposed_end_date",
+            ],
+            filters=[["status", "not in", ["Resolved", "Closed"]]],
+            limit_page_length=200,
         )
-        res.raise_for_status()
-        tickets = [dict(t) for t in res.json().get("data", []) if isinstance(t, dict)]
-    except requests.RequestException as exc:
+    except (requests.RequestException, ValueError) as exc:
         return SkipReason(f"Frappe unreachable for intake governance screening ({exc}).")
 
     if not tickets:
@@ -876,20 +861,18 @@ def frappe_intake_governance_sensor(context: SensorEvaluationContext) -> SkipRea
         if not tname:
             continue
         try:
-            f_res = sess.get(
-                f"{frappe_url}/api/resource/File",
-                params={"fields": '["file_name"]', "filters": f'[["attached_to_doctype","=","HD Ticket"],["attached_to_name","=","{tname}"]]'},
-                timeout=8,
+            files = client.list_resource(
+                "File",
+                fields=["file_name"],
+                filters=[["attached_to_doctype", "=", "HD Ticket"], ["attached_to_name", "=", tname]],
             )
-            if f_res.ok:
-                attachments_by_ticket[tname] = [str(r.get("file_name") or "") for r in f_res.json().get("data", []) if r.get("file_name")]
-            c_res = sess.get(
-                f"{frappe_url}/api/resource/Comment",
-                params={"fields": '["content"]', "filters": f'[["reference_doctype","=","HD Ticket"],["reference_name","=","{tname}"]]'},
-                timeout=8,
+            attachments_by_ticket[tname] = [str(r.get("file_name") or "") for r in files if r.get("file_name")]
+            comments = client.list_resource(
+                "Comment",
+                fields=["content"],
+                filters=[["reference_doctype", "=", "HD Ticket"], ["reference_name", "=", tname]],
             )
-            if c_res.ok:
-                comments_by_ticket[tname] = [str(r.get("content") or "") for r in c_res.json().get("data", []) if r.get("content")]
+            comments_by_ticket[tname] = [str(r.get("content") or "") for r in comments if r.get("content")]
         except requests.RequestException:
             continue
 
@@ -905,16 +888,7 @@ def frappe_intake_governance_sensor(context: SensorEvaluationContext) -> SkipRea
     posted = 0
     for item in to_post:
         try:
-            sess.post(
-                f"{frappe_url}/api/resource/Comment",
-                json={
-                    "comment_type": "Comment",
-                    "reference_doctype": "HD Ticket",
-                    "reference_name": item["ticket_name"],
-                    "content": item["content"],
-                },
-                timeout=10,
-            ).raise_for_status()
+            client.add_comment("HD Ticket", item["ticket_name"], item["content"])
             posted += 1
         except requests.RequestException:
             continue
