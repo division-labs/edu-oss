@@ -1,8 +1,6 @@
 # 8-FTE IR & Analytics Org Chart and Central IT RACI
 
-- **Status:** Complete (Phase 7)
-
----
+Reference institutional staffing model and Central IT vs. IR/Analytics RACI ownership boundaries.
 
 ## 1. Proposed 8-FTE Organizational Structure
 

@@ -1,12 +1,8 @@
 # ADR-001: Dual-Server OLTP / OLAP Lakehouse Architecture
 
-- **Status:** Accepted
-- **Date:** 2026-12-13
-- **Phase / Week:** Phase 1 (Weeks 1–5)
-- **Authors:** `edu-oss` Architecture & Institutional Research Engineering
-- **Stakeholders:** CIO, Provost, CFO, Registrar, Information Security Officer
-
----
+> **Status:** Accepted  
+> **Authors:** `edu-oss` Architecture & Institutional Research Engineering  
+> **Stakeholders:** CIO, Provost, CFO, Registrar, Information Security Officer
 
 ## 1. Context & Problem Statement
 

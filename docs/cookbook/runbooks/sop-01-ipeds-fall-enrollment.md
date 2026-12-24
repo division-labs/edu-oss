@@ -1,10 +1,8 @@
 # SOP-01: IPEDS Fall Enrollment Annual Runbook
 
-- **Owner:** Director of Institutional Research
-- **Cadence:** Annual (Census Freeze → NCES Spring Collection Upload)
-- **Status:** Complete (Phase 5)
-
----
+> **Owner:** Director of Institutional Research  
+> **Cadence:** Annual (Census Freeze → NCES Spring Collection Upload)  
+> **Authority:** NCES IPEDS Fall Enrollment & Graduation Rate Statutory Reporting
 
 ## Pre-Submission Checklist
 

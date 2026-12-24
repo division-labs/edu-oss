@@ -1,9 +1,8 @@
 # Campus Data Literacy Guide (1-Page Reference)
 
-> **Audience:** Deans, Department Chairs, Advisors, Faculty, and Campus Analysts
-> **Status:** Complete (Phase 4)
-
----
+> **Audience:** Deans, Department Chairs, Advisors, Faculty, and Campus Analysts  
+> **Owner:** Institutional Research & Data Governance  
+> **Scope:** Dashboard certification tiers, overnight refresh timing, and small-cell rules
 
 ## 1. Dashboard Certification Badges
 

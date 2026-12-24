@@ -1,6 +1,6 @@
 # Certified SQL & Analytics Cookbook
 
-All SQL recipes in this section run **directly against the Certified BI DuckDB snapshot** (`data/university_lakehouse_bi.duckdb` / Superset connection `eduoss_duckdb_bi`) or via **EduAI** (`http://127.0.0.1:8502/`). Every table here is **`L1_Public`** or **`L2_Internal`**, already excludes `L3`/`L4` student PII, and enforces `n < 10` FERPA small-cell masking.
+All SQL recipes in this section run **directly against the Certified BI DuckDB snapshot** (`data/bi/university_lakehouse_bi.duckdb` / Superset connection `eduoss_duckdb_bi`) or via **EduAI** (`/eduai/`). Every table here is **`L1_Public`** or **`L2_Internal`**, excludes `L3`/`L4` student PII, and enforces `n < 10` FERPA small-cell masking. For read-only IR Analyst unit-record work (`eduoss_duckdb_analyst`: `main_snapshots` frozen milestones + `main_silver` overnight Silver), see [Superset BI & RLS](superset-bi-and-rls.md); for zero-download Tabularis → Zstd Parquet (`/exports/ml`) → VSCodium handoffs, see [Engineer Onboarding](../onboarding/new-analytics-engineer.md).
 
 ## Term Codes, Campuses & Colleges Reference
 

@@ -1,6 +1,10 @@
 # SQL Cookbook: Enrollment, SCH & Census Control Totals
 
-!!! warning "Campus Attribution Rule: Student Campus vs. Class Campus"
+Certified DuckDB SQL recipes for institutional headcount, Student Credit Hours (SCH), and 10th-day census control totals in `main_semantic.sem_enrollment_kpis`.
+
+## Campus Attribution Rule: Student Campus vs. Class Campus
+
+!!! warning "Student Campus vs. Class Campus"
     In `main_semantic.sem_enrollment_kpis`:
 
     - `headcount_by_student_campus` attributes each student to their **home/primary student campus** (`student_campus_code`), summing cleanly to unduplicated institutional headcount.

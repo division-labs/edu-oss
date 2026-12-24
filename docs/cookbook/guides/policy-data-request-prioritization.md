@@ -1,9 +1,8 @@
 # Policy: Campus Data Request Prioritization & Turnaround SLAs
 
-- **Audience:** Faculty, Deans, Administrative Units, Grant Principal Investigators
-- **Status:** Complete (Phase 5)
-
----
+> **Audience:** Faculty, Deans, Administrative Units, Grant Principal Investigators  
+> **Owner:** Director of Institutional Research  
+> **Scope:** 4-tier Frappe intake triage SLAs and FERPA approval requirements
 
 ## 1. Self-Service First (Certified Dashboards)
 

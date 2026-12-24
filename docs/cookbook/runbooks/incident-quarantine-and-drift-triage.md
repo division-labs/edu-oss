@@ -2,6 +2,8 @@
 
 `edu-oss` eliminates silent data drops by routing upstream anomalies into dedicated Silver quarantine views (`main_quarantine.*`) and monitoring Gold trends dynamically in Dagster.
 
+## Triage & Escalation Flow
+
 ```mermaid
 flowchart TD
     D["Dagster Nightly ELT / Sensors"] -->|Asset Failure| P1["Frappe Ticket [P1_Critical]<br/>Queue: ir-core-analytics"]

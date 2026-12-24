@@ -1,9 +1,8 @@
 # FAQ: Why Doesn't This Dashboard Match Banner / Live SIS Today?
 
-- **Audience:** Campus Leadership, Deans, Advisors, Budget Officers
-- **Status:** Complete (Phase 5)
-
----
+> **Audience:** Campus Leadership, Deans, Advisors, Budget Officers  
+> **Owner:** Institutional Research & University Registrar  
+> **Scope:** Census freezes vs. live transactional SIS screens
 
 ## Short Answer
 

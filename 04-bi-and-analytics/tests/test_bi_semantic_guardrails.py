@@ -2161,6 +2161,7 @@ def test_zensical_cookbook_editable_api_rbac_and_typography(
     (src_copy / "index.md").write_text("# Original\n", encoding="utf-8")
     (src_copy / "governance/business-glossary-and-metrics.md").write_text("# Glossary\n", encoding="utf-8")
     monkeypatch.setattr(web_app, "COOKBOOK_SOURCE_DIR", src_copy)
+    monkeypatch.setattr(web_app, "COOKBOOK_STORE", web_app._cookbook_audit_store.DocumentAuditStore(tmp_path / "cb_audit.db"))
     monkeypatch.setenv("COOKBOOK_SOURCE_DIR", str(src_copy))
     monkeypatch.setenv("COOKBOOK_WORK_DIR", str(tmp_path / "work_cookbook"))
 
@@ -3239,6 +3240,97 @@ def test_caddy_routes_superset_and_openmetadata_apis_by_path_not_referer() -> No
         assert _is_superset(path), path
     for path in ("/api/v1/databases", "/api/v1/charts/name/x", "/api/v1/dashboards", "/api/v1/dashboard/datamodels", "/api/v1/tags", "/api/v1/users"):
         assert not _is_superset(path), path
+
+
+def test_cookbook_edit_lock_office_desk_binding_and_glossary_cards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify #261: SQLite WAL audit & lock store, per-section dates, office-desk lookup, per-term Glossary & Back-to-Top."""
+    import runpy
+    from datetime import UTC, datetime
+
+    web = _load_web_app()
+    audit_db = tmp_path / "cookbook_audit.db"
+    store = web._cookbook_audit_store.DocumentAuditStore(audit_db)
+    monkeypatch.setattr(web, "COOKBOOK_STORE", store)
+
+    ok1, st1 = web._acquire_cookbook_lock("cookbook/dfw-and-net-tuition-sql.md", "alice@eduoss.local", now=100.0)
+    assert ok1 is True and st1["is_mine"] is True and st1["holder"] == "alice@eduoss.local"
+
+    # Second editor blocked on the SAME page, but CAN simultaneously edit a DIFFERENT page
+    ok2, st2 = web._acquire_cookbook_lock("cookbook/dfw-and-net-tuition-sql.md", "bob@eduoss.local", now=110.0)
+    assert ok2 is False and st2["locked"] is True and st2["holder"] == "alice@eduoss.local"
+    ok_other, st_other = web._acquire_cookbook_lock("governance/business-glossary-and-metrics.md", "bob@eduoss.local", now=111.0)
+    assert ok_other is True and st_other["holder"] == "bob@eduoss.local"
+    web._release_cookbook_lock("governance/business-glossary-and-metrics.md", "bob@eduoss.local")
+
+    # Status shows locked for Bob, mine for Alice, and masks actor for read-only viewers
+    bob_view = web._cookbook_lock_status("cookbook/dfw-and-net-tuition-sql.md", "bob@eduoss.local", now=115.0)
+    assert bob_view["locked"] is True and bob_view["is_mine"] is False and isinstance(bob_view["revision"], int)
+    viewer_view = web._cookbook_lock_status(
+        "cookbook/dfw-and-net-tuition-sql.md", "provost@eduoss.local", now=115.0, include_actor=False
+    )
+    assert viewer_view["locked"] is True and viewer_view["holder"] == "" and viewer_view["is_mine"] is False
+
+    # Releasing allows Bob to acquire immediately
+    rel = web._release_cookbook_lock("cookbook/dfw-and-net-tuition-sql.md", "alice@eduoss.local")
+    assert rel["released"] is True
+    ok3, st3 = web._acquire_cookbook_lock("cookbook/dfw-and-net-tuition-sql.md", "bob@eduoss.local", now=120.0)
+    assert ok3 is True and st3["holder"] == "bob@eduoss.local"
+
+    # Expired lease clears automatically
+    exp_view = web._cookbook_lock_status("cookbook/dfw-and-net-tuition-sql.md", "alice@eduoss.local", now=300.0)
+    assert exp_view["locked"] is False
+    store.clear_locks()
+
+    # Unified SQLite WAL audit trail + per-section create/modify timestamps (unchanged card stays untouched)
+    t1 = datetime(2026, 12, 24, 10, 0, 0, tzinfo=UTC)
+    t2 = datetime(2026, 12, 25, 14, 30, 0, tzinfo=UTC)
+    md_v1 = "# Glossary\n\n## FTFT Cohort {#ftft_cohort}\n\nInitial definition.\n\n## Net Tuition {#ntr}\n\nUnchanged body.\n"
+    md_v2 = "# Glossary\n\n## FTFT Cohort {#ftft_cohort}\n\nUpdated census definition.\n\n## Net Tuition {#ntr}\n\nUnchanged body.\n"
+    store.record_mutation(
+        "page", "governance/glossary.md", "create", "alice@eduoss.local", "admin",
+        parent_key="governance", office_id="ir", title="Glossary", content=md_v1, now_utc=t1,
+    )
+    store.record_mutation(
+        "page", "governance/glossary.md", "edit", "bob@eduoss.local", "ir_analyst_user",
+        parent_key="governance", office_id="ir", title="Glossary", content=md_v2, now_utc=t2,
+    )
+    p_meta, sec_map = store.get_resource_bundle("governance/glossary.md", include_actor=True)
+    assert p_meta is not None and p_meta["created_at_utc"] == t1.isoformat(timespec="seconds")
+    assert p_meta["updated_at_utc"] == t2.isoformat(timespec="seconds") and p_meta["edit_count"] == 1
+    assert sec_map["ftft_cohort"]["created_at_utc"] == t1.isoformat(timespec="seconds")
+    assert sec_map["ftft_cohort"]["updated_at_utc"] == t2.isoformat(timespec="seconds")
+    assert sec_map["ntr"]["created_at_utc"] == t1.isoformat(timespec="seconds")
+    assert sec_map["ntr"]["updated_at_utc"] == ""
+    chain_ok, ev_count = store.verify_chain()
+    assert chain_ok is True and ev_count == 2
+
+    # Reusable OfficeWorkspaceSpec <-> _custom_tabs.json owner_office desk binding
+    monkeypatch.setattr(web, "COOKBOOK_SOURCE_DIR", tmp_path)
+    (tmp_path / "_custom_tabs.json").write_text(
+        json.dumps([{"slug": "registrar", "title": "Registrar Desk", "path": "registrar/index.md", "owner_office": "registrar"}]),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(
+        "EDUOSS_OFFICES_JSON",
+        json.dumps([{"office_id": "registrar", "oidc_groups": ["eduoss-registrar-staff"]}]),
+    )
+    assert web._cookbook_desk_groups_for_path("registrar/index.md") == {"eduoss-registrar-staff"}
+
+    # Glossary renders per-term ## headings (no mega-card wrapper) + JS includes lock polling, subtle dates & Back-to-Top
+    build_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm/ticketing/build_cookbook.py"))
+    gloss_md = build_mod["_render_business_glossary_markdown"]()
+    assert "## Canonical Definitions & Disambiguation Variants" not in gloss_md
+    assert "## FTFT Cohort {#ftft_cohort}" in gloss_md
+    assert "eduoss_duckdb_analyst" in gloss_md
+
+    js_tmpl = (REPO_ROOT / "05-service-delivery-and-pm/ticketing/cookbook_builder/templates/cookbook-editor.js.tmpl").read_text(encoding="utf-8")
+    css_tmpl = (REPO_ROOT / "05-service-delivery-and-pm/ticketing/cookbook_builder/templates/extra.css.tmpl").read_text(encoding="utf-8")
+    assert "/cookbook-api/lock" in js_tmpl and "/cookbook-api/unlock" in js_tmpl and "jumpToAnchorId" in js_tmpl
+    assert "saveReloadPositionAndReload" in js_tmpl and "consumeReloadPosition" in js_tmpl and "scrollerScrollTop" in js_tmpl
+    assert "applySubtleDates" in js_tmpl and "data-section-key" in js_tmpl
+    assert ".eduoss-top-btn" in css_tmpl and ".edu-lock-pill" in css_tmpl and ".edu-dates-line" in css_tmpl and "white-space: nowrap;" in css_tmpl
 
 
 def test_option_b_analyst_access_policy_snapshot_and_superset_role_isolation(tmp_path: Path) -> None:

@@ -34,6 +34,7 @@ for _p in (str(REPO_ROOT), _AI_DIR):
         sys.path.insert(0, _p)
 
 import audit_ledger as _audit_ledger
+import cookbook_audit_store as _cookbook_audit_store
 import portal_ui as _portal_ui
 import sso_auth as _sso_auth
 
@@ -52,8 +53,78 @@ COOKBOOK_MOD_PATH = Path(__file__).resolve().parents[2] / "05-service-delivery-a
 SURVEY_GUARD_PATH = Path(__file__).resolve().parents[2] / "05-service-delivery-and-pm" / "ticketing" / "survey_calendar_guard.py"
 BI_DUCKDB_PATH = Path(os.getenv("DUCKDB_PATH", str(Path(__file__).resolve().parents[2] / "data" / "bi" / "university_lakehouse_bi.duckdb")))
 COOKBOOK_SOURCE_DIR = Path(__file__).resolve().parents[2] / "docs" / "cookbook"
+COOKBOOK_AUDIT_DB = Path(os.getenv("COOKBOOK_AUDIT_DB", str(REPO_ROOT / "data" / "audit" / "cookbook_audit.db")))
+COOKBOOK_STORE = _cookbook_audit_store.DocumentAuditStore(COOKBOOK_AUDIT_DB)
 COOKBOOK_EDIT_LOCK = threading.Lock()
 COOKBOOK_EDIT_ROLES = frozenset({"admin", "ir_analyst_user"})
+COOKBOOK_LOCK_TTL_S = float(os.getenv("EDUOSS_COOKBOOK_LOCK_TTL_S", "60"))
+
+
+def _cookbook_office_id_for_path(rel_path: str) -> str:
+    """Resolve optional `owner_office` desk identifier from `_custom_tabs.json` for `rel_path`."""
+    section = rel_path.strip("/").split("/", 1)[0]
+    if not section:
+        return ""
+    tabs_file = COOKBOOK_SOURCE_DIR / "_custom_tabs.json"
+    if not tabs_file.is_file():
+        return ""
+    try:
+        tabs = json.loads(tabs_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return ""
+    if isinstance(tabs, list):
+        for item in tabs:
+            if isinstance(item, dict) and str(item.get("slug") or "").strip() == section:
+                return str(item.get("owner_office") or "").strip().lower()
+    return ""
+
+
+def _cookbook_lock_status(
+    rel_path: str,
+    actor: str,
+    *,
+    now: float | None = None,
+    include_actor: bool = True,
+    source_file: Path | None = None,
+) -> dict[str, object]:
+    """Return active per-page Cookbook edit lock state, revision, and subtle timestamps."""
+    return COOKBOOK_STORE.get_lock_status(
+        rel_path,
+        actor,
+        now_epoch=now,
+        include_actor=include_actor,
+        source_file=source_file,
+    )
+
+
+def _cookbook_desk_groups_for_path(rel_path: str) -> set[str]:
+    """Resolve optional office-desk OIDC groups from `_custom_tabs.json` + `EDUOSS_OFFICES_JSON` for `rel_path`."""
+    owner_office = _cookbook_office_id_for_path(rel_path)
+    if not owner_office:
+        return set()
+    raw_offices = os.getenv("EDUOSS_OFFICES_JSON", "").strip()
+    if not raw_offices:
+        return set()
+    try:
+        offices = json.loads(raw_offices)
+    except json.JSONDecodeError:
+        return set()
+    groups: set[str] = set()
+    if isinstance(offices, list):
+        for off in offices:
+            if isinstance(off, dict) and str(off.get("office_id") or "").strip().lower() == owner_office:
+                groups.update(str(g).strip().lower() for g in (off.get("oidc_groups") or []) if str(g).strip())
+    return groups
+
+
+def _acquire_cookbook_lock(rel_path: str, actor: str, *, now: float | None = None) -> tuple[bool, dict[str, object]]:
+    """Acquire or renew a self-expiring Cookbook edit lock for `rel_path`."""
+    return COOKBOOK_STORE.acquire_lock(rel_path, actor, ttl_s=COOKBOOK_LOCK_TTL_S, now_epoch=now)
+
+
+def _release_cookbook_lock(rel_path: str, actor: str, *, force: bool = False) -> dict[str, object]:
+    """Release an active Cookbook edit lock held by `actor` (or any holder when `force=True`)."""
+    return COOKBOOK_STORE.release_lock(rel_path, actor, force=force)
 _SCRIPTS_DIR = str(Path(__file__).resolve().parents[2] / "scripts")
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
@@ -1902,6 +1973,43 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 "application/json",
             )
             return
+        if clean_path == "/cookbook-api/lock":
+            from urllib.parse import parse_qs
+            from urllib.parse import urlparse as _urlparse
+
+            qs = parse_qs(_urlparse(self.path).query)
+            rel_path = (qs.get("path") or [""])[0].strip()
+            actor = self._resolve_user_email() or role
+            source_file = self._resolve_cookbook_target(rel_path) if rel_path else None
+            status_obj = _cookbook_lock_status(
+                rel_path,
+                actor,
+                include_actor=(role in COOKBOOK_EDIT_ROLES),
+                source_file=source_file,
+            )
+            self._send_bytes(json.dumps(status_obj).encode("utf-8"), "application/json")
+            return
+        if clean_path == "/cookbook-api/audit":
+            from urllib.parse import parse_qs
+            from urllib.parse import urlparse as _urlparse
+
+            if role not in COOKBOOK_EDIT_ROLES:
+                self._send_bytes(b'{"error":"Cookbook audit log requires Admin or IR Analyst role."}', "application/json", HTTPStatus.FORBIDDEN)
+                return
+            qs = parse_qs(_urlparse(self.path).query)
+            rel_path = (qs.get("path") or [""])[0].strip() or None
+            office_id = (qs.get("office") or [""])[0].strip().lower() or None
+            try:
+                limit = int((qs.get("limit") or ["50"])[0])
+            except ValueError:
+                limit = 50
+            events = COOKBOOK_STORE.list_audit_events(rel_path, office_id=office_id, limit=limit)
+            chain_ok, total_events = COOKBOOK_STORE.verify_chain()
+            self._send_bytes(
+                json.dumps({"events": events, "chain_valid": chain_ok, "total_events": total_events}).encode("utf-8"),
+                "application/json",
+            )
+            return
         if clean_path == "/cookbook-api/page":
             from urllib.parse import parse_qs
             from urllib.parse import urlparse as _urlparse
@@ -1911,6 +2019,15 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 return
             qs = parse_qs(_urlparse(self.path).query)
             rel_path = (qs.get("path") or [""])[0].strip()
+            actor = self._resolve_user_email() or role
+            lock_st = _cookbook_lock_status(rel_path, actor)
+            if lock_st["locked"] and not lock_st["is_mine"]:
+                self._send_bytes(
+                    json.dumps({**lock_st, "error": f"Page is currently locked by {lock_st['holder']}."}).encode("utf-8"),
+                    "application/json",
+                    HTTPStatus.LOCKED,
+                )
+                return
             build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
             editable = set(build_mod["get_editable_cookbook_pages"]())
             if rel_path not in editable:
@@ -2014,16 +2131,41 @@ class AssistantHandler(BaseHTTPRequestHandler):
             if slug in build_mod["ALLOWED_CUSTOM_SECTIONS"] or any(x.get("slug") == slug for x in tab_list):
                 self._send_bytes(b'{"error":"A Cookbook tab with that name already exists."}', "application/json", HTTPStatus.BAD_REQUEST)
                 return
-            tab_list.append({"slug": slug, "title": title, "path": rel_path})
+            owner_office = str(payload.get("owner_office", "")).strip().lower()
+            tab_entry: dict[str, str] = {"slug": slug, "title": title, "path": rel_path}
+            if owner_office:
+                tab_entry["owner_office"] = owner_office
+            tab_list.append(tab_entry)
             tabs_file.parent.mkdir(parents=True, exist_ok=True)
             tabs_file.write_text(json.dumps(tab_list, indent=2) + "\n", encoding="utf-8")
+            initial_md = f"# {title}\n\n## Overview\n\nAdd certified recipes, governance rules, or runbooks for **{title}** here.\n"
             if not target.exists():
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(
-                    f"# {title}\n\n## Overview\n\nAdd certified recipes, governance rules, or runbooks for **{title}** here.\n",
-                    encoding="utf-8",
-                )
+                target.write_text(initial_md, encoding="utf-8")
             build_mod["main"]()
+            actor = self._resolve_user_email() or role
+            COOKBOOK_STORE.record_mutation(
+                "tab",
+                slug,
+                "create_tab",
+                actor,
+                role,
+                office_id=owner_office,
+                title=title,
+                summary=f"Created Cookbook tab '{title}'",
+            )
+            COOKBOOK_STORE.record_mutation(
+                "page",
+                rel_path,
+                "create",
+                actor,
+                role,
+                parent_key=slug,
+                office_id=owner_office,
+                title=title,
+                content=target.read_text(encoding="utf-8"),
+                summary=f"Created tab index page '{rel_path}'",
+            )
         log_event(LOGGER, logging.INFO, "Cookbook tab created", slug=slug, path=rel_path, role=role)
         self._send_bytes(
             json.dumps({"status": "created", "slug": slug, "path": rel_path, "url": f"/cookbook/{slug}/"}).encode("utf-8"),
@@ -2061,6 +2203,19 @@ class AssistantHandler(BaseHTTPRequestHandler):
                     encoding="utf-8",
                 )
             build_mod["main"]()
+            actor = self._resolve_user_email() or role
+            COOKBOOK_STORE.record_mutation(
+                "page",
+                rel_path,
+                "create",
+                actor,
+                role,
+                parent_key=sec,
+                office_id=_cookbook_office_id_for_path(rel_path),
+                title=title,
+                content=target.read_text(encoding="utf-8"),
+                summary=f"Created page '{title}' in '{sec}'",
+            )
         log_event(LOGGER, logging.INFO, "Cookbook page created", path=rel_path, role=role)
         self._send_bytes(json.dumps({"status": "created", "path": rel_path}).encode("utf-8"), "application/json")
 
@@ -2093,6 +2248,17 @@ class AssistantHandler(BaseHTTPRequestHandler):
             if target.is_file():
                 target.unlink()
             build_mod["main"]()
+            actor = self._resolve_user_email() or role
+            COOKBOOK_STORE.record_mutation(
+                "page",
+                rel_path,
+                "delete",
+                actor,
+                role,
+                parent_key=sec,
+                office_id=_cookbook_office_id_for_path(rel_path),
+                summary=f"Deleted custom page '{rel_path}'",
+            )
         redirect_url = section_home_urls.get(sec, f"/cookbook/{sec}/" if sec else "/cookbook/")
         log_event(LOGGER, logging.INFO, "Cookbook page deleted", path=rel_path, role=role)
         self._send_bytes(json.dumps({"status": "deleted", "path": rel_path, "redirect_url": redirect_url}).encode("utf-8"), "application/json")
@@ -2129,6 +2295,15 @@ class AssistantHandler(BaseHTTPRequestHandler):
             if target_dir.is_dir():
                 shutil.rmtree(target_dir)
             build_mod["main"]()
+            actor = self._resolve_user_email() or role
+            COOKBOOK_STORE.record_mutation(
+                "tab",
+                slug,
+                "delete_tab",
+                actor,
+                role,
+                summary=f"Deleted custom tab '{slug}'",
+            )
         log_event(LOGGER, logging.INFO, "Cookbook tab deleted", slug=slug, role=role)
         self._send_bytes(json.dumps({"status": "deleted", "slug": slug, "redirect_url": "/cookbook/"}).encode("utf-8"), "application/json")
 
@@ -2150,7 +2325,42 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 target.unlink()
             build_mod["main"]()
             refreshed = target.read_text(encoding="utf-8") if target.is_file() else ""
+            actor = self._resolve_user_email() or role
+            COOKBOOK_STORE.record_mutation(
+                "page",
+                rel_path,
+                "reset",
+                actor,
+                role,
+                parent_key=rel_path.split("/", 1)[0] if "/" in rel_path else "",
+                office_id=_cookbook_office_id_for_path(rel_path),
+                content=refreshed,
+                summary=f"Reset generated page '{rel_path}'",
+            )
         self._send_bytes(json.dumps({"status": "reset", "path": rel_path, "content": refreshed}).encode("utf-8"), "application/json")
+
+    def _handle_cookbook_lock(self, role: str, payload: dict[str, object]) -> None:
+        if not self._require_cookbook_editor(role, "Cookbook editing requires Admin or IR Analyst role."):
+            return
+        rel_path = str(payload.get("path", "")).strip()
+        if not rel_path:
+            self._send_bytes(b'{"error":"path is required."}', "application/json", HTTPStatus.BAD_REQUEST)
+            return
+        actor = self._resolve_user_email() or role
+        ok, lock_info = _acquire_cookbook_lock(rel_path, actor)
+        self._send_bytes(
+            json.dumps(lock_info).encode("utf-8"),
+            "application/json",
+            HTTPStatus.OK if ok else HTTPStatus.LOCKED,
+        )
+
+    def _handle_cookbook_unlock(self, role: str, payload: dict[str, object]) -> None:
+        if not self._require_cookbook_editor(role, "Cookbook editing requires Admin or IR Analyst role."):
+            return
+        rel_path = str(payload.get("path", "")).strip()
+        actor = self._resolve_user_email() or role
+        res = _release_cookbook_lock(rel_path, actor, force=(role == "admin" and bool(payload.get("force"))))
+        self._send_bytes(json.dumps(res).encode("utf-8"), "application/json")
 
     def _handle_cookbook_save(self, role: str, payload: dict[str, object]) -> None:
         if not self._require_cookbook_editor(role, "Cookbook editing requires Admin or IR Analyst role."):
@@ -2159,6 +2369,15 @@ class AssistantHandler(BaseHTTPRequestHandler):
         new_content = payload.get("content")
         if not isinstance(new_content, str):
             self._send_bytes(b'{"error":"content must be a string."}', "application/json", HTTPStatus.BAD_REQUEST)
+            return
+        actor = self._resolve_user_email() or role
+        lock_st = _cookbook_lock_status(rel_path, actor)
+        if lock_st["locked"] and not lock_st["is_mine"]:
+            self._send_bytes(
+                json.dumps({**lock_st, "error": f"Page is currently locked by {lock_st['holder']}."}).encode("utf-8"),
+                "application/json",
+                HTTPStatus.LOCKED,
+            )
             return
         build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
         editable = set(build_mod["get_editable_cookbook_pages"]())
@@ -2173,6 +2392,18 @@ class AssistantHandler(BaseHTTPRequestHandler):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(new_content, encoding="utf-8")
             build_mod["main"]()
+            COOKBOOK_STORE.record_mutation(
+                "page",
+                rel_path,
+                "edit",
+                actor,
+                role,
+                parent_key=rel_path.split("/", 1)[0] if "/" in rel_path else "",
+                office_id=_cookbook_office_id_for_path(rel_path),
+                content=new_content,
+                summary=f"Published edits to '{rel_path}'",
+                release_actor_lock=True,
+            )
         log_event(LOGGER, logging.INFO, "Cookbook page published", path=rel_path, role=role)
         self._send_bytes(json.dumps({"status": "published", "path": rel_path}).encode("utf-8"), "application/json")
 
@@ -2321,6 +2552,8 @@ class AssistantHandler(BaseHTTPRequestHandler):
         question = str(payload.get("question", "")).strip()
 
         cookbook_routes = {
+            "/cookbook-api/lock": self._handle_cookbook_lock,
+            "/cookbook-api/unlock": self._handle_cookbook_unlock,
             "/cookbook-api/create-tab": self._handle_cookbook_create_tab,
             "/cookbook-api/create": self._handle_cookbook_create_page,
             "/cookbook-api/delete-page": self._handle_cookbook_delete_page,
