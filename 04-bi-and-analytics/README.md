@@ -13,8 +13,13 @@
 ├── README.md                              # This guide & deliverable checklist
 ├── Campus-Data-Literacy-Guide.md          # Guide on refresh cadence, census, RLS & suppression
 ├── ai_assistant/
+│   ├── audit_ledger.py                    # Hash-chained SHA-256/SHA-384 audit ledger with flock & checkpoints
+│   ├── cookbook_api.py                    # Modular Cookbook CMS HTTP handlers & cached module loader
+│   ├── cookbook_audit_store.py            # SQLite WAL locks, per-section dates, audit & SOP cycle runs
 │   ├── eduai_engine.py                    # Sensitivity-gated local Ollama Text-to-SQL engine
-│   └── web_app.py                         # Portal (/), EduAI (/eduai/) & Cookbook API (/cookbook-api/*)
+│   ├── portal_ui.py                       # Unified Platform Portal (/) & Where Are We Now calendar renderer
+│   ├── sso_auth.py                        # Verified OIDC/MFA header parsing & role resolution helpers
+│   └── web_app.py                         # HTTP router for Portal (/), EduAI (/eduai/) & Cookbook API (/cookbook-api/*)
 ├── ml/
 │   └── gateway_dfw_xgboost.py             # Calibrated XGBoost + TreeSHAP + Pell fairness + MLflow pipeline
 ├── superset/
