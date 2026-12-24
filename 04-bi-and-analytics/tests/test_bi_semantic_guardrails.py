@@ -4276,7 +4276,7 @@ def test_modular_core_consolidation_and_mermaid_guard(tmp_path: Path) -> None:
     assert len(CSS_PARTIALS) == 5 and len(JS_PARTIALS) == 5
     assert "__BG__" not in render_extra_css()
     extra_css_txt = render_extra_css()
-    assert "white-space: nowrap;" in extra_css_txt and ".edu-edit-table-tools.open + .edu-edit-hint" in extra_css_txt
+    assert ".edu-table-stepper" in extra_css_txt and ".edu-edit-table-tools.open + .edu-edit-hint" in extra_css_txt
     rendered_editor_js = render_editor_js({"index.md"}, {"tabs": []})
     assert "__EDITABLE_PAGES__" not in rendered_editor_js
     assert rendered_editor_js.startswith("(function () {\n") and rendered_editor_js.rstrip().endswith("})();")

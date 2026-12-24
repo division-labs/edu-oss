@@ -719,7 +719,7 @@
 .edu-edit-table-tools {
   display: none;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   margin-left: auto;
   flex-shrink: 0;
   white-space: nowrap;
@@ -729,6 +729,61 @@
 
 .edu-edit-table-tools.open {
   display: inline-flex;
+}
+
+.edu-table-stepper {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: #f8fafc;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.edu-stepper-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: #475569;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+
+.edu-stepper-btn:hover:not(:disabled) {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.edu-stepper-btn:disabled {
+  opacity: 0.32;
+  cursor: not-allowed;
+}
+
+.edu-stepper-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  height: 100%;
+  color: #334155;
+  border-left: 1px solid rgba(15, 23, 42, 0.06);
+  border-right: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+.edu-stepper-icon {
+  width: 14px;
+  height: 14px;
+  display: block;
 }
 
 .edu-edit-slash-menu {
