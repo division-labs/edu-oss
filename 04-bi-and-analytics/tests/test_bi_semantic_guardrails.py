@@ -444,7 +444,7 @@ def test_superset_config_gates_oidc_on_production(monkeypatch: pytest.MonkeyPatc
     prod_cfg = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/superset_config.py"))
     assert prod_cfg["AUTH_TYPE"] == 4
     assert prod_cfg["OAUTH_PROVIDERS"][0]["remote_app"]["client_id"] == "eduoss-superset"
-    assert prod_cfg["AUTH_ROLES_MAPPING"]["eduoss-dean-eng"] == ["Gamma", "EduOSS_Dean_ENG"]
+    assert prod_cfg["AUTH_ROLES_MAPPING"]["eduoss-dean-eng"] == ["EduOSS_Dean_ENG"]
     assert prod_cfg["AUTH_ROLES_MAPPING"]["eduoss-provost"] == ["Alpha", "EduOSS_Provost"]
     assert prod_cfg["AUTH_ROLES_MAPPING"]["eduoss-ir-analyst"] == ["Alpha", "EduOSS_IR_Analyst"]
     assert "_build_oidc_security_manager" in prod_cfg
@@ -1136,6 +1136,7 @@ def test_bootstrap_scripts_skip_demo_data_in_production(tmp_path: Path, monkeypa
     assert summary["rls_rules"] == 2
     assert summary["users"] == 0
     assert not any("security/users" in u for u in sup_posts)
+    assert not any("roles/2/permissions" in u for u in sup_posts)
 
     # 2. OpenMetadata load_persona_users skips demo users in production
     om_mod = runpy.run_path(str(REPO_ROOT / "03-data-governance/scripts/load_openmetadata_governance.py"))

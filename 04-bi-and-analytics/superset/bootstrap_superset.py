@@ -2059,20 +2059,9 @@ def ensure_rls_personas(
     if "mart_student_risk_holds" in datasets:
         dean_allowed_ids.add(str(datasets["mart_student_risk_holds"]))
 
+    # Clone upstream Alpha/Gamma templates into EduOSS_* roles rather than mutating built-ins (superset init resets them).
     alpha_perms = _role_perm_ids(roles_by_name["Alpha"]) if "Alpha" in roles_by_name else []
     gamma_perms = _role_perm_ids(roles_by_name["Gamma"]) if "Gamma" in roles_by_name else []
-    csv_perm_ids = {
-        int(p["id"])
-        for p in all_perms
-        if (p.get("permission") or {}).get("name") in {"can_csv", "can_export_csv"}
-    }
-    if "Gamma" in roles_by_name and csv_perm_ids and any(pid in csv_perm_ids for pid in gamma_perms):
-        gamma_no_csv = [pid for pid in gamma_perms if pid not in csv_perm_ids]
-        client.session.post(
-            f"{client.base_url}/api/v1/security/roles/{roles_by_name['Gamma']}/permissions",
-            json={"permission_view_menu_ids": gamma_no_csv},
-            timeout=15,
-        ).raise_for_status()
 
     role_specs = {
         "EduOSS_Provost": alpha_perms,
