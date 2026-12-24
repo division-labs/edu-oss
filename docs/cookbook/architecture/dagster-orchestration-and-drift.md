@@ -1,6 +1,6 @@
 # Overnight ELT, Dagster Sensors & MAD Drift Profiling
 
-Dagster OSS (`http://127.0.0.1:3000`) orchestrates the entire Bronze → Silver → Gold → BI → Governance → Statutory pipeline in `02-elt-and-orchestration/orchestration/definitions.py`.
+Dagster OSS ([`/dagster/`](https://localhost/dagster/)) orchestrates the entire Bronze → Silver → Gold → BI → Governance → Statutory pipeline in `02-elt-and-orchestration/orchestration/definitions.py`.
 
 ## 1. Asset Groups & Daily `03:30 AM` ET Execution Order
 

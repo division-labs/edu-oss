@@ -2,7 +2,7 @@
 
 > **Governing Body:** Executive Data Committee (Provost, CFO, CIO, General Counsel)  
 > **Stewardship Standard:** Canonical Domain Steward teams act as OpenMetadata owners; IR Data Stewards act as operational reviewers.  
-> **Catalog Sync:** Verified continuously via `test_glossary_semantic_parity.py` and published to [OpenMetadata](http://localhost:8585/).  
+> **Catalog Sync:** Verified continuously via `test_glossary_semantic_parity.py` and published to [OpenMetadata](https://localhost/governance/).  
 > **Role Access Perimeter:** Certified `L1_Public` / `L2_Internal` aggregates are served via `eduoss_duckdb_bi` (Superset for `Admin`, `EduOSS_Provost`, `EduOSS_IR_Analyst`, and `ENG`-RLS `EduOSS_Dean_ENG`; plus metadata-only EduAI). Conformed `L1`–`L3` unit-record snapshots (`main_snapshots`) and overnight Silver tables (`main_silver`) are served read-only via `eduoss_duckdb_analyst` strictly to `Admin` and `EduOSS_IR_Analyst` (plaintext SSN forbidden; `L4_Restricted` excluded by default).
 
 !!! tip "Why Named Variants Matter"

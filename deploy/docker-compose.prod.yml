@@ -785,6 +785,7 @@ services:
         OPENMETADATA_PUBLIC_URL: ${OPENMETADATA_PUBLIC_URL:-https://localhost/governance}
         DAGSTER_PUBLIC_URL: ${DAGSTER_PUBLIC_URL:-https://localhost/dagster}
         EDUAI_PUBLIC_URL: ${EDUAI_PUBLIC_URL:-https://localhost/eduai}
+        MINIO_CONSOLE_URL: ${MINIO_CONSOLE_URL:-https://localhost/minio}
     image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-cookbook:${EDUOSS_IMAGE_TAG:-0.5.0-rc.4}
     pull_policy: ${EDUOSS_PULL_POLICY:-missing}
     restart: unless-stopped

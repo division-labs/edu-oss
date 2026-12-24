@@ -1,6 +1,6 @@
 # Medallion Data Catalog & Sensitivity Matrix
 
-This catalog is generated directly from dbt `schema.yml` contracts and synchronized to **OpenMetadata** (`:8585`). Only models marked **`L1_Public`** or **`L2_Internal`** are exported to the BI DuckDB snapshot (`university_lakehouse_bi.duckdb`) for **Apache Superset** and **EduAI**.
+This catalog is generated directly from dbt `schema.yml` contracts and synchronized to **OpenMetadata** (`/governance/`). Only models marked **`L1_Public`** or **`L2_Internal`** are exported to the BI DuckDB snapshot (`university_lakehouse_bi.duckdb`) for **Apache Superset** and **EduAI**.
 
 ## Medallion Architecture Overview
 
@@ -11,7 +11,7 @@ flowchart LR
     SI -->|Unmapped Codes / Orphan Aid| QA["Quarantine Views<br/>main_quarantine.*<br/>(P2/P3 Frappe Alerts)"]
     SI --> GO["Gold Marts & Semantic<br/>L1_Public / L2_Internal<br/>(n < 10 Suppressed)"]
     SI -->|Student-Level ACTS & Survey Frame| GS["Gold Restricted<br/>L4_Restricted<br/>(Never Exported to BI)"]
-    GO -->|BI DuckDB Snapshot| BI["Superset (:8088) & EduAI (:8502)"]
+    GO -->|BI DuckDB Snapshot| BI["Superset & EduAI"]
 ```
 
 ## Bronze Staging (Raw Sources)
