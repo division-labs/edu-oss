@@ -69,6 +69,7 @@ SUPERSET_URL = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
 SUPERSET_PUBLIC_URL = os.getenv("SUPERSET_PUBLIC_URL", SUPERSET_URL).rstrip("/")
 SUPERSET_PUBLIC_ORIGIN = _origin_for_prefixed_url(SUPERSET_PUBLIC_URL, "/superset")
 OPENMETADATA_URL = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").rstrip("/")
+OPENMETADATA_PUBLIC_URL = os.getenv("OPENMETADATA_PUBLIC_URL", OPENMETADATA_URL).rstrip("/")
 LEDGER_PATH = Path(__file__).resolve().parents[2] / "data" / "audit" / "ai_query_ledger.jsonl"
 AUDIT_PATH = Path(__file__).resolve().parents[2] / "data" / "audit" / "ai_query_audit.jsonl"
 AUDIT_MAX_BYTES = int(os.getenv("EDUOSS_AUDIT_MAX_BYTES", str(5 * 1024 * 1024)))
@@ -806,7 +807,7 @@ def _create_superset_sandbox_query(role: str, question: str, sql: str) -> str | 
             sql=sql,
             description=(
                 f"AI Sandbox draft for role '{role}'. Question: {question} | "
-                f"OpenMetadata: {OPENMETADATA_URL}/ | Frappe Helpdesk: {FRAPPE_URL}/helpdesk"
+                f"OpenMetadata: {OPENMETADATA_PUBLIC_URL}/ | Frappe Helpdesk: {FRAPPE_PUBLIC_URL}"
             ),
         )
         return f"{SUPERSET_PUBLIC_ORIGIN}/sqllab/?savedQueryId={sq_id}"
@@ -845,7 +846,7 @@ def _submit_to_frappe(role: str, question: str, sql: str, superset_url: str | No
     sup_line = f"\n\nSuperset SQL Lab Draft:\n{superset_url}" if superset_url else ""
     links = (
         f"\nSuperset Certified Dashboard:\n{SUPERSET_PUBLIC_ORIGIN}/superset/dashboard/eduoss-executive-command-center/\n"
-        f"OpenMetadata Governance Catalog:\n{OPENMETADATA_URL}/"
+        f"OpenMetadata Governance Catalog:\n{OPENMETADATA_PUBLIC_URL}/"
     )
     q_snip = (question or "Sandbox Query")[:48]
     raised_by = FRAPPE_ROLE_EMAILS.get(role, f"{role}@eduoss.local")

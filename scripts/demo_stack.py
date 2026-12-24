@@ -58,7 +58,7 @@ from scripts.transition_standup import export_caddy_root_ca
 _PROVISIONERS_PATH = REPO_ROOT / "scripts" / "console_provisioners.py"
 
 DEMO_PROJECT = "eduoss_demo"
-DEMO_PROFILES = ("demo-auth", "admin", "ide")
+DEMO_PROFILES = ("demo-auth", "admin", "ide", "mail-demo")
 PROD_COMPOSE_FILE = "deploy/docker-compose.prod.yml"
 DEFAULT_DEMO_TLS_DIR = Path.home() / ".eduoss" / "demo-tls"
 _DEMO_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1"})

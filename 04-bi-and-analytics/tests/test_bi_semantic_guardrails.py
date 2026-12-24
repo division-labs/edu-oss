@@ -1177,6 +1177,9 @@ def test_bootstrap_scripts_skip_demo_data_in_production(tmp_path: Path, monkeypa
         def ensure_saved_reply(self, title: str, msg: str) -> None:
             calls.append(f"reply:{title}")
 
+        def ensure_survey_custom_fields(self) -> None:
+            calls.append("survey_custom_fields")
+
         def ensure_kanban_board(self) -> None:
             calls.append("kanban")
 
@@ -1850,7 +1853,7 @@ def test_demo_stack_and_stop_stack_lifecycle_configs(
     monkeypatch.delenv("COMPOSE_PROFILES", raising=False)
     env = demo_mod["build_demo_env"]({"SIS_POSTGRES_PASSWORD": "local_pw"})
     assert env["EDUOSS_ENV"] == "demo"
-    assert env["COMPOSE_PROFILES"] == "demo-auth,admin,ide"
+    assert env["COMPOSE_PROFILES"] == "demo-auth,admin,ide,mail-demo"
     assert env["OIDC_ISSUER_URL"] == "https://localhost/dex"
     assert env["OAUTH2_PROXY_SKIP_OIDC_DISCOVERY"] == "true"
     assert env["OAUTH2_PROXY_REDEEM_URL"] == "http://dex:5556/dex/token"
@@ -3236,6 +3239,68 @@ def test_caddy_routes_superset_and_openmetadata_apis_by_path_not_referer() -> No
         assert _is_superset(path), path
     for path in ("/api/v1/databases", "/api/v1/charts/name/x", "/api/v1/dashboards", "/api/v1/dashboard/datamodels", "/api/v1/tags", "/api/v1/users"):
         assert not _is_superset(path), path
+
+
+def test_cross_app_flows_escalation_public_urls_mail_demo_and_intake_sensor(tmp_path: Path) -> None:
+    """Verify #259: EduAI escalation public URLs, ML dataset registration, mail-demo default & Frappe intake sensor."""
+    import runpy
+
+    web_src = (REPO_ROOT / "04-bi-and-analytics/ai_assistant/web_app.py").read_text(encoding="utf-8")
+    assert "OPENMETADATA_PUBLIC_URL" in web_src
+    assert "OpenMetadata: {OPENMETADATA_PUBLIC_URL}/ | Frappe Helpdesk: {FRAPPE_PUBLIC_URL}" in web_src
+    assert "OpenMetadata Governance Catalog:\\n{OPENMETADATA_PUBLIC_URL}/" in web_src
+
+    bs_src = (REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py").read_text(encoding="utf-8")
+    assert 'if "main_gold.mart_ml_gateway_dfw_risk" in exported_bi_tables:' in bs_src
+
+    demo_mod = runpy.run_path(str(REPO_ROOT / "scripts/demo_stack.py"))
+    assert "mail-demo" in demo_mod["DEMO_PROFILES"]
+
+    seed_src = (REPO_ROOT / "05-service-delivery-and-pm/ticketing/seed_frappe_helpdesk.py").read_text(encoding="utf-8")
+    for field in (
+        "custom_instrument_code",
+        "custom_irb_approval_number",
+        "custom_proposed_start_date",
+        "custom_proposed_end_date",
+    ):
+        assert field in seed_src
+
+    def_mod = runpy.run_path(str(REPO_ROOT / "02-elt-and-orchestration/orchestration/definitions.py"))
+    eval_fn = def_mod["evaluate_intake_governance"]
+    tickets = [
+        {
+            "name": "HD-1001",
+            "subject": "Student transcript export",
+            "description": "Please send GPA roster attached as roster.csv",
+            "status": "Open",
+            "ticket_type": "Ad-Hoc Data Request",
+        },
+        {
+            "name": "HD-1002",
+            "subject": "Spring Campus Climate Survey",
+            "description": "Requesting survey distribution",
+            "status": "Open",
+            "ticket_type": "Campus Human-Subjects Survey",
+            "custom_instrument_code": "CAMPUS_CLIMATE",
+            "custom_proposed_start_date": "2026-03-01",
+            "custom_proposed_end_date": "2026-03-20",
+        },
+    ]
+    out = eval_fn(
+        tickets,
+        attachments_by_ticket={"HD-1001": ["roster.csv"]},
+        existing_comments_by_ticket={},
+        duckdb_path=tmp_path / "missing.duckdb",
+    )
+    assert any(c["ticket_name"] == "HD-1001" and "[FERPA / GLBA INTAKE NOTICE]" in c["content"] for c in out)
+    # Idempotent: once notice already exists, no duplicate comment is emitted
+    out_dedup = eval_fn(
+        tickets[:1],
+        attachments_by_ticket={"HD-1001": ["roster.csv"]},
+        existing_comments_by_ticket={"HD-1001": ["[FERPA / GLBA INTAKE NOTICE] already posted"]},
+        duckdb_path=tmp_path / "missing.duckdb",
+    )
+    assert out_dedup == []
 
 
 def test_eduai_ollama_generate_disables_thinking_with_400_fallback(monkeypatch: pytest.MonkeyPatch) -> None:

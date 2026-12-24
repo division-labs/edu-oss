@@ -698,7 +698,7 @@ def build_dashboard_chart_configuration(
 
 
 def main() -> None:
-    build_bi_duckdb_snapshot()
+    exported_bi_tables = set(build_bi_duckdb_snapshot())
     client = SupersetClient(SUPERSET_URL, SUPERSET_USER, SUPERSET_PASSWORD)
     db_id = client.ensure_database(
         "eduoss_duckdb_bi",
@@ -725,6 +725,8 @@ def main() -> None:
         "dim_data_refresh_calendar": client.ensure_dataset(db_id, "main_gold", "dim_data_refresh_calendar"),
         "sem_data_refresh_calendar": client.ensure_dataset(db_id, "main_semantic", "sem_data_refresh_calendar"),
     }
+    if "main_gold.mart_ml_gateway_dfw_risk" in exported_bi_tables:
+        datasets["mart_ml_gateway_dfw_risk"] = client.ensure_dataset(db_id, "main_gold", "mart_ml_gateway_dfw_risk")
 
     col_descriptions = load_column_governance_descriptions()
     for ds_id in datasets.values():
