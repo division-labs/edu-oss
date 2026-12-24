@@ -118,7 +118,7 @@ def check_openmetadata_ready() -> bool:
     """Return True when OpenMetadata has >= 50 cataloged tables and >= 50 indexed search hits."""
     import requests
 
-    pw = base64.b64encode(b"admin").decode("ascii")
+    pw = base64.b64encode(_resolve_secret("OPENMETADATA_ADMIN_PASSWORD", "admin").encode("utf-8")).decode("ascii")
     tok = ""
     try:
         for email in ("admin@open-metadata.org", "admin@localhost", "admin@eduoss.local"):
@@ -152,8 +152,15 @@ def check_openmetadata_ready() -> bool:
         return False
 
 
+REQUIRED_FRAPPE_SEED_RESOURCES: tuple[str, ...] = (
+    "HD Team/ir-core-analytics",
+    "Kanban Board/EduOSS Kanban",
+    "Workspace/EduOSS Hub",
+)
+
+
 def check_frappe_seeded() -> bool:
-    """Return True when Frappe Helpdesk has the core IR analytics team seeded."""
+    """Return True when Frappe Helpdesk has core team, Kanban board, and EduOSS Hub Workspace seeded."""
     import requests
 
     sess = requests.Session()
@@ -168,11 +175,14 @@ def check_frappe_seeded() -> bool:
         )
         if not login.ok:
             return False
-        team = sess.get(
-            "http://frappe-frontend:8080/api/resource/HD Team/ir-core-analytics",
-            timeout=_PROBE_TIMEOUT_S,
-        )
-        return bool(team.ok)
+        for resource in REQUIRED_FRAPPE_SEED_RESOURCES:
+            probe = sess.get(
+                f"http://frappe-frontend:8080/api/resource/{resource}",
+                timeout=_PROBE_TIMEOUT_S,
+            )
+            if not probe.ok:
+                return False
+        return True
     except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
         print(f"check_frappe_seeded probe incomplete: {exc}", file=sys.stderr)
         return False
