@@ -11,7 +11,7 @@
 
 Campus decision-making is slowed by two structural bottlenecks: analytical queries hitting live transactional SIS replicas during registration/census windows, and shadow spreadsheets yielding conflicting headcounts across units. **edu-oss** replaces this pattern with an isolated dual-server open-source lakehouse (`PostgreSQL 16 + PgBouncer` OLTP on Server 1; `MinIO + DuckDB + dbt Core` OLAP on Server 2), delivering a verified **30.8x analytical query speedup** and **15.9x Zstd Parquet compression** while retaining full open-table exit portability.
 
-Under OMB Circular A-94 (`3.0%` real discount rate), the platform avoids **`$1,282,000` (`50.4%`)** in 5-year undiscounted hard spend (**`$1,176,956` Present Value**; `26.2%–55.7%` across stress-tested scenarios), stays **cash-flow positive from Year 1**, avoids multi-year **GASB 96 SBITA** balance-sheet liability, and reclaims an estimated **1.2 FTE/year** (non-additive) from manual statutory reconciliation to sustain a slim **6-FTE** office without shadow IT (`5-Year-TCO-Model.md`, `Org-Chart-and-Central-IT-RACI.md`).
+Under OMB Circular A-94 (`3.0%` real discount rate), the platform avoids **`$1,279,800` (`50.4%`)** in 5-year undiscounted hard spend (**`$1,174,820` Present Value**; `26.1%–55.6%` across stress-tested scenarios), stays **cash-flow positive from Year 1**, avoids multi-year **GASB 96 SBITA** balance-sheet liability, and reclaims an estimated **1.2 FTE/year** (non-additive) from manual statutory reconciliation to sustain a slim **6-FTE** office without shadow IT (`5-Year-TCO-Model.md`, `Org-Chart-and-Central-IT-RACI.md`).
 
 ## 2. Three-Year Integrated Roadmap (Priority → Budget → Governance)
 
@@ -23,7 +23,7 @@ Under OMB Circular A-94 (`3.0%` real discount rate), the platform avoids **`$1,2
 
 | Decision / Gate | Accountable Owner(s) | Action Requested |
 | :--- | :--- | :--- |
-| **1. FY1 Infrastructure & IdP Perimeter** | CIO, CFO | Authorize campus VPC VMs (`8 vCPU / 32 GiB RAM` total), one-time `$5k` local AI node, `$3k/yr` WORM DR storage, and Campus IdP (OIDC/SAML + MFA) cutover. |
+| **1. FY1 Infrastructure & IdP Perimeter** | CIO, CFO | Authorize campus VPC VMs (`16 vCPU / 64 GiB RAM` across Server 1 & 2, or Center Node), one-time `$7k` `>=256GB` local AI node, `$3k/yr` WORM DR storage, and Campus IdP (OIDC/SAML + MFA) cutover. |
 | **2. Dual-Control Census Restatement Policy** | Provost, IR Director, Registrar | Mandate `P2` dual-control sign-off (`IR Director + Registrar/CFO`) for any `snapshot_version > 1` restatement after 10th-day census freeze. |
 | **3. Data Governance & HECVAT 4 Gate** | Executive Data Committee, CISO, GC | Ratify the FERPA/GLBA Charter and require HECVAT 4.1.6 + VPAT 2.5Rev / WCAG 2.1 AA scoring for all new vendor integrations (e.g., CRM). |
 | **4. Slim 6-FTE Role & Upskilling Charter** | Executive Director (IR), CFO | Adopt the 6-FTE operating model (ED/AD-led governance; BI split across Analysts & Engineers) with `$5k/yr` recurring industry-standard training. |
@@ -44,7 +44,7 @@ Under OMB Circular A-94 (`3.0%` real discount rate), the platform avoids **`$1,2
 - **Fully Loaded FTE Rates:** Market-competitive regional/R2 bands (base salary + `~32%` higher-ed fringe benefits): **`$140,000 / year`** (`~$106.1k` blended base) for internal Data & Analytics Engineering (`1.5 FTE`) so HR can recruit and retain industry-grade dbt/Dagster/platform talent, and **`$125,000 / year`** (`~$94.7k` base) for SaaS platform administration (`1.0 FTE`) and Central IT shared infra/security ops (`0.15 FTE` OSS vs. `0.05 FTE` SaaS). Both options share the same 6-FTE IR office.
 - **Sunk Costs Excluded:** Existing transactional SIS/ERP licensing and baseline campus networking are excluded from both columns.
 - **GASB 96 (SBITA) Accounting Note:** Multi-year commercial SaaS subscriptions (`$1,800,000` across DW, ELT, orchestration, catalog, BI, ITSM, and AI) generally require balance-sheet capitalization as a **right-to-use subscription asset + SBITA liability** under GASB Statement No. 96 (adding annual amortization schedules and audit workpapers). Self-hosted open-source software on university VMs avoids multi-year SBITA liability recognition.
-- **Compute & Local AI Hardware:** Dual-server on-prem/VPC VMs (`$12,000 / yr` for `8 vCPU / 32 GiB RAM`), off-site S3/Object-Lock WORM DR storage (`$3,000 / yr`), and a one-time Year-1 CapEx campus GPU / Apple Silicon node (`$5,000`) for local Ollama (`gemma4:26b`, `$0` per-token fees, zero third-party FERPA AI DPA/BAA spend).
+- **Compute & Local AI Hardware:** Dual-server on-prem/VPC VMs (`$12,000 / yr` for `16 vCPU / 64 GiB RAM` total — `2 × 8 vCPU / 32 GiB` across Server 1 & Server 2 + block storage, sized for the full containerized stack + per-user analyst containers accessed over HTTPS), off-site S3/Object-Lock WORM DR storage (`$3,000 / yr`), and a one-time Year-1 CapEx Ultra-class local AI node (`$7,000`, `>= 256 GB` unified memory/VRAM) for high-throughput concurrent campus-wide Ollama inference and larger multi-agent models (`$0` per-token fees, zero third-party FERPA AI DPA/BAA spend).
 
 ## 2. Five-Year Hard Cost Comparison (TBM Full-Cost Towers, Constant FY2026$)
 
@@ -57,27 +57,27 @@ Under OMB Circular A-94 (`3.0%` real discount rate), the platform avoids **`$1,2
 | Data Catalog & Governance | `$450,000` (Collibra / Alation) | `$0` (OSS OpenMetadata) | **`-$450,000`** |
 | BI & Visualization Licensing | `$350,000` (Tableau / Power BI) | `$0` (OSS Apache Superset) | **`-$350,000`** |
 | ITSM / Knowledge Base / PM | `$210,000` (ServiceNow / Jira) | `$0` (OSS Frappe / Zensical) | **`-$210,000`** |
-| AI Hardware / Assistants | `$45,000` (Enterprise AI seats) | `$5,000` (Y1 CapEx GPU Node) | **`-$40,000`** |
+| AI Hardware / Assistants | `$45,000` (Enterprise AI seats) | `$7,000` (Y1 CapEx `>=256GB` AI Node) | **`-$38,000`** |
 | Internal Platform Labor (incl. 32% fringe) | `$625,000` (`1.0 FTE @ $125k`) | `$1,050,000` (`1.5 FTE @ $140k`) | `+$425,000` |
 | Central IT Shared Infra & Security Ops | `$31,250` (`0.05 FTE/yr`) | `$93,750` (`0.15 FTE/yr`) | `+$62,500` |
 | Implementation (SI) & Staff Upskilling | `$70,000` (`$55k` SI + `$3k/yr`) | `$25,000` (`$5k/yr` training) | **`-$45,000`** |
-| Risk Contingency (`10%` of OSS Non-Labor) | `$0` *(see High-Growth case)* | `$10,500` (`10%` of `$105k`) | `+$10,500` |
-| **5-Year Undiscounted Hard TCO** | **`$2,541,250`** | **`$1,259,250`** | **`-$1,282,000 (50.4% Savings)`** |
-| **OMB A-94 Present Value of Costs (`r = 3.0%`)** | **`$2,330,657`** | **`$1,153,701`** | **`-$1,176,956 (50.5% PV Savings)`** |
+| Risk Contingency (`10%` of OSS Non-Labor) | `$0` *(see High-Growth case)* | `$10,700` (`10%` of `$107k`) | `+$10,700` |
+| **5-Year Undiscounted Hard TCO** | **`$2,541,250`** | **`$1,261,450`** | **`-$1,279,800 (50.4% Savings)`** |
+| **OMB A-94 Present Value of Costs (`r = 3.0%`)** | **`$2,330,657`** | **`$1,155,837`** | **`-$1,174,820 (50.4% PV Savings)`** |
 
 ## 3. Year 1–5 Cash-Flow Schedule & Break-Even (CapEx vs. Recurring OpEx)
 
-Year 1 separates one-time outlays (`$55,000` SaaS SI vs. `$5,000` local GPU CapEx + `$500` CapEx contingency) from recurring E&G operating costs (`$497,250/yr` SaaS vs. `$250,750/yr` EduOSS). EduOSS is **cash-flow positive from Year 1** (immediate break-even).
+Year 1 separates one-time outlays (`$55,000` SaaS SI vs. `$7,000` local AI CapEx + `$700` CapEx contingency) from recurring E&G operating costs (`$497,250/yr` SaaS vs. `$250,750/yr` EduOSS). EduOSS is **cash-flow positive from Year 1** (immediate break-even).
 
 | Fiscal Year | Enterprise SaaS | EduOSS + Local AI | Annual Hard Savings | Cumulative Savings |
 | :--- | :---: | :---: | :---: | :---: |
-| Year 1 (incl. Y1 CapEx / SI) | `$552,250` | `$256,250` | **`$296,000`** | **`$296,000`** |
-| Year 2 (Steady-State OpEx) | `$497,250` | `$250,750` | **`$246,500`** | **`$542,500`** |
-| Year 3 (Steady-State OpEx) | `$497,250` | `$250,750` | **`$246,500`** | **`$789,000`** |
-| Year 4 (Steady-State OpEx) | `$497,250` | `$250,750` | **`$246,500`** | **`$1,035,500`** |
-| Year 5 (Steady-State OpEx) | `$497,250` | `$250,750` | **`$246,500`** | **`$1,282,000`** |
-| **5-Year Total (Undiscounted)** | **`$2,541,250`** | **`$1,259,250`** | **`$1,282,000`** | **`50.4%`** |
-| **OMB A-94 Present Value (`3.0%`)** | **`$2,330,657`** | **`$1,153,701`** | **`$1,176,956`** | **`50.5%`** |
+| Year 1 (incl. Y1 CapEx / SI) | `$552,250` | `$258,450` | **`$293,800`** | **`$293,800`** |
+| Year 2 (Steady-State OpEx) | `$497,250` | `$250,750` | **`$246,500`** | **`$540,300`** |
+| Year 3 (Steady-State OpEx) | `$497,250` | `$250,750` | **`$246,500`** | **`$786,800`** |
+| Year 4 (Steady-State OpEx) | `$497,250` | `$250,750` | **`$246,500`** | **`$1,033,300`** |
+| Year 5 (Steady-State OpEx) | `$497,250` | `$250,750` | **`$246,500`** | **`$1,279,800`** |
+| **5-Year Total (Undiscounted)** | **`$2,541,250`** | **`$1,261,450`** | **`$1,279,800`** | **`50.4%`** |
+| **OMB A-94 Present Value (`3.0%`)** | **`$2,330,657`** | **`$1,155,837`** | **`$1,174,820`** | **`50.4%`** |
 
 ## 4. Sensitivity & Risk-Adjusted Scenarios (OMB A-94 / Forrester TEI)
 
@@ -87,9 +87,9 @@ Year 1 separates one-time outlays (`$55,000` SaaS SI vs. `$5,000` local GPU CapE
 
 | Scenario | 5-Yr SaaS | 5-Yr EduOSS | 5-Yr Hard Savings | OMB A-94 PVC Savings (`3%`) |
 | :--- | :---: | :---: | :---: | :---: |
-| Conservative Stress Test | `$2,181,250` | `$1,609,250` | **`$572,000 (26.2%)`** | **`$526,638 (26.3%)`** |
-| **Base Case (R2 Regional)** | **`$2,541,250`** | **`$1,259,250`** | **`$1,282,000 (50.4%)`** | **`$1,176,956 (50.5%)`** |
-| High-Growth / Viewer Expansion | `$2,842,604` | `$1,259,250` | **`$1,583,354 (55.7%)`** | **`$1,445,603 (55.6%)`** |
+| Conservative Stress Test | `$2,181,250` | `$1,611,450` | **`$569,800 (26.1%)`** | **`$524,502 (26.2%)`** |
+| **Base Case (R2 Regional)** | **`$2,541,250`** | **`$1,261,450`** | **`$1,279,800 (50.4%)`** | **`$1,174,820 (50.4%)`** |
+| High-Growth / Viewer Expansion | `$2,842,604` | `$1,261,450` | **`$1,581,154 (55.6%)`** | **`$1,443,467 (55.5%)`** |
 
 ## 5. Non-Additive Value: Capacity Reinvestment & Exit Portability
 

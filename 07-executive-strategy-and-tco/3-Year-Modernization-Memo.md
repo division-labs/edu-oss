@@ -11,7 +11,7 @@
 
 Campus decision-making is slowed by two structural bottlenecks: analytical queries hitting live transactional SIS replicas during registration/census windows, and shadow spreadsheets yielding conflicting headcounts across units. **edu-oss** replaces this pattern with an isolated dual-server open-source lakehouse (`PostgreSQL 16 + PgBouncer` OLTP on Server 1; `MinIO + DuckDB + dbt Core` OLAP on Server 2), delivering a verified **30.8x analytical query speedup** and **15.9x Zstd Parquet compression** while retaining full open-table exit portability.
 
-Under OMB Circular A-94 (`3.0%` real discount rate), the platform avoids **`$1,282,000` (`50.4%`)** in 5-year undiscounted hard spend (**`$1,176,956` Present Value**; `26.2%–55.7%` across stress-tested scenarios), stays **cash-flow positive from Year 1**, avoids multi-year **GASB 96 SBITA** balance-sheet liability, and reclaims an estimated **1.2 FTE/year** (non-additive) from manual statutory reconciliation to sustain a slim **6-FTE** office without shadow IT (`5-Year-TCO-Model.md`, `Org-Chart-and-Central-IT-RACI.md`).
+Under OMB Circular A-94 (`3.0%` real discount rate), the platform avoids **`$1,279,800` (`50.4%`)** in 5-year undiscounted hard spend (**`$1,174,820` Present Value**; `26.1%–55.6%` across stress-tested scenarios), stays **cash-flow positive from Year 1**, avoids multi-year **GASB 96 SBITA** balance-sheet liability, and reclaims an estimated **1.2 FTE/year** (non-additive) from manual statutory reconciliation to sustain a slim **6-FTE** office without shadow IT (`5-Year-TCO-Model.md`, `Org-Chart-and-Central-IT-RACI.md`).
 
 ## 2. Three-Year Integrated Roadmap (Priority → Budget → Governance)
 
@@ -23,7 +23,7 @@ Under OMB Circular A-94 (`3.0%` real discount rate), the platform avoids **`$1,2
 
 | Decision / Gate | Accountable Owner(s) | Action Requested |
 | :--- | :--- | :--- |
-| **1. FY1 Infrastructure & IdP Perimeter** | CIO, CFO | Authorize campus VPC VMs (`8 vCPU / 32 GiB RAM` total), one-time `$5k` local AI node, `$3k/yr` WORM DR storage, and Campus IdP (OIDC/SAML + MFA) cutover. |
+| **1. FY1 Infrastructure & IdP Perimeter** | CIO, CFO | Authorize campus VPC VMs (`16 vCPU / 64 GiB RAM` across Server 1 & 2, or Center Node), one-time `$7k` `>=256GB` local AI node, `$3k/yr` WORM DR storage, and Campus IdP (OIDC/SAML + MFA) cutover. |
 | **2. Dual-Control Census Restatement Policy** | Provost, IR Director, Registrar | Mandate `P2` dual-control sign-off (`IR Director + Registrar/CFO`) for any `snapshot_version > 1` restatement after 10th-day census freeze. |
 | **3. Data Governance & HECVAT 4 Gate** | Executive Data Committee, CISO, GC | Ratify the FERPA/GLBA Charter and require HECVAT 4.1.6 + VPAT 2.5Rev / WCAG 2.1 AA scoring for all new vendor integrations (e.g., CRM). |
 | **4. Slim 6-FTE Role & Upskilling Charter** | Executive Director (IR), CFO | Adopt the 6-FTE operating model (ED/AD-led governance; BI split across Analysts & Engineers) with `$5k/yr` recurring industry-standard training. |
