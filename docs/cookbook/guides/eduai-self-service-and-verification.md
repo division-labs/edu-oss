@@ -1,17 +1,17 @@
 # EduAI Self-Service & Steward Verification
 
-**EduAI** ([`http://127.0.0.1:8502/`](http://127.0.0.1:8502/)) provides conversational plain-English querying over **Certified Gold & Semantic views** using a 100% local Ollama LLM (`gemma4:26b` by default — zero external cloud API calls).
+**EduAI** ([`/eduai/`](https://localhost/eduai/)) provides conversational plain-English querying over **Certified Gold & Semantic views** using a 100% local Ollama LLM (`gemma4:26b` by default — zero external cloud API calls).
 
 ## 1. Escalation & Verification Architecture
 
 ```mermaid
 sequenceDiagram
-    actor User as Campus Dean / Provost
-    participant UI as EduAI (:8502)
+    participant User as Campus Dean / Provost
+    participant UI as EduAI
     participant LLM as Local Ollama (Metadata-Only)
     participant DB as :memory: DuckDB RLS Sandbox
-    participant SUP as Superset SQL Lab (:8088)
-    participant FR as Frappe Helpdesk (:8089)
+    participant SUP as Superset SQL Lab
+    participant FR as Frappe Helpdesk
 
     User->>UI: Ask plain-English campus question
     UI->>LLM: Send ONLY L1/L2 schema & glossary metadata

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import sys
 from http.client import HTTPMessage
 from pathlib import Path
@@ -4278,6 +4279,12 @@ def test_modular_core_consolidation_and_mermaid_guard(tmp_path: Path) -> None:
     assert rendered_editor_js.startswith("(function () {\n") and rendered_editor_js.rstrip().endswith("})();")
     assert ".replace(/&amp;/g" not in rendered_editor_js and "&(?:amp|bull);" in rendered_editor_js
     assert "'[id=\"'" not in rendered_editor_js and 'data-section-key="' not in rendered_editor_js
+
+    # 6. Cookbook docs and builder use unified Portal URLs (zero 127.0.0.1:<port> / localhost:<port>) and no Mermaid stick figures
+    for md_file in sorted((REPO_ROOT / "docs" / "cookbook").rglob("*.md")):
+        md_txt = md_file.read_text(encoding="utf-8")
+        assert not re.search(r"https?://(?:127\.0\.0\.1|localhost):\d+", md_txt), f"Raw loopback port URL in {md_file}"
+        assert not re.search(r"^\s*actor\s+", md_txt, re.MULTILINE), f"Mermaid stick-figure actor in {md_file}"
 
 
 def test_unified_sso_bridges_frappe_fallback_and_minio_admin_gate(monkeypatch: pytest.MonkeyPatch) -> None:

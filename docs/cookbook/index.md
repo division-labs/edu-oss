@@ -68,10 +68,10 @@
 flowchart LR
     S1["Server 1 (OLTP)<br/>Postgres 16 + PgBouncer"] --> DLT["dlt Bronze<br/>SIS · Slate · Canvas · NSC"]
     DLT --> DBT["dbt Core + DuckDB<br/>Silver · Snapshots · Gold"]
-    DBT --> OM["OpenMetadata (:8585)<br/>Lineage & Glossary"]
-    DBT --> BI["Superset (:8088) & EduAI (:8502)<br/>L1/L2 Only + RLS"]
+    DBT --> OM["OpenMetadata<br/>Lineage & Glossary"]
+    DBT --> BI["Superset & EduAI<br/>L1/L2 Only + RLS"]
     DBT --> STAT["Phase 6 Exports<br/>IPEDS · SLDS · NSC · SEM"]
-    DBT -.->|Quarantine / Drift| FR["Frappe Helpdesk (:8089)<br/>4-Tier SLA Triage"]
+    DBT -.->|Quarantine / Drift| FR["Frappe Helpdesk<br/>4-Tier SLA Triage"]
 ```
 
 !!! info "Automated 03:30 AM ET Pipeline Refresh"
@@ -81,9 +81,9 @@ flowchart LR
 
 | Platform | Purpose | Local Credentials & Access | Endpoint |
 | :--- | :--- | :--- | :--- |
-| **Apache Superset (Certified BI)** | 6-Tab Executive Analytics, Automated RLS (`EduOSS_Provost`, `EduOSS_Dean_ENG`), SQL Lab | `admin` / `admin` · `provost_user`/`provost`, `dean_eng_user`/`deaneng` | [`localhost:8088/superset`](http://127.0.0.1:8088/superset/dashboard/eduoss-executive-command-center/) |
-| **EduAI (Local Chat)** | Sensitivity-gated local Ollama Text-to-SQL + Superset & Frappe verification | Server-enforced RBAC (`IR_AI_ROLE` / `X-Eduoss-Role`) | [`localhost:8502`](http://127.0.0.1:8502/) |
-| **Dagster OSS** | Asset orchestration, `03:30 AM` ET overnight ELT, calendar & MAD drift sensors | Local UI (no login in dev) | [`localhost:3000`](http://127.0.0.1:3000/) |
-| **OpenMetadata Catalog** | Column lineage, Domain Stewards, Business Glossary & synced dbt Data Quality | `admin@open-metadata.org` / `admin` | [`localhost:8585`](http://localhost:8585/) |
-| **Frappe Helpdesk & `EduOSS Hub`** | 4-Tier SLA Service Desk, `EduOSS Kanban` (`/kanban/`) & PM Dashboard | `Administrator` / `admin` · `ir_analyst@eduoss.local` / `analyst` | [`localhost:8089/helpdesk`](http://127.0.0.1:8089/helpdesk) |
-| **MinIO S3 Console** | Versioned Bronze/Silver/Gold Zstd Parquet & statutory compliance archives | `minioadmin` / `change_me_local_minio` | [`localhost:9001`](http://127.0.0.1:9001/) |
+| **Apache Superset (Certified BI)** | 6-Tab Executive Analytics, Automated RLS (`EduOSS_Provost`, `EduOSS_Dean_ENG`), SQL Lab | `admin` / `admin` · `provost_user`/`provost`, `dean_eng_user`/`deaneng` | [`/superset/`](https://localhost/superset/dashboard/eduoss-executive-command-center/) |
+| **EduAI (Local Chat)** | Sensitivity-gated local Ollama Text-to-SQL + Superset & Frappe verification | Server-enforced RBAC (`IR_AI_ROLE` / `X-Eduoss-Role`) | [`/eduai/`](https://localhost/eduai/) |
+| **Dagster OSS** | Asset orchestration, `03:30 AM` ET overnight ELT, calendar & MAD drift sensors | Local UI (no login in dev) | [`/dagster/`](https://localhost/dagster/) |
+| **OpenMetadata Catalog** | Column lineage, Domain Stewards, Business Glossary & synced dbt Data Quality | `admin@open-metadata.org` / `admin` | [`/governance/`](https://localhost/governance/) |
+| **Frappe Helpdesk & `EduOSS Hub`** | 4-Tier SLA Service Desk, `EduOSS Kanban` (`/kanban/`) & PM Dashboard | `Administrator` / `admin` · `ir_analyst@eduoss.local` / `analyst` | [`/helpdesk`](https://localhost/helpdesk) |
+| **MinIO S3 Console** | Versioned Bronze/Silver/Gold Zstd Parquet & statutory compliance archives | `minioadmin` / `change_me_local_minio` | [`/minio/`](https://localhost/minio/) |

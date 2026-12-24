@@ -98,13 +98,19 @@ def load_custom_pages() -> list[dict[str, str]]:
 def get_editable_cookbook_pages() -> set[str]:
     """Return all editable relative Markdown paths (all built-in + custom tabs + custom pages)."""
     return _get_editable_cookbook_pages(CUSTOM_TABS_MANIFEST, CUSTOM_PAGES_MANIFEST)
-COOKBOOK_URL = os.getenv("COOKBOOK_PUBLIC_URL", os.getenv("COOKBOOK_URL", "http://127.0.0.1:3080")).rstrip("/")
-SUPERSET_URL = os.getenv("SUPERSET_PUBLIC_URL", os.getenv("SUPERSET_URL", "http://127.0.0.1:8088")).rstrip("/")
-FRAPPE_URL = os.getenv("FRAPPE_PUBLIC_URL", os.getenv("FRAPPE_URL", "http://127.0.0.1:8089")).rstrip("/")
-OPENMETADATA_URL = os.getenv("OPENMETADATA_PUBLIC_URL", os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585")).rstrip("/")
-DAGSTER_URL = os.getenv("DAGSTER_PUBLIC_URL", os.getenv("DAGSTER_URL", "http://127.0.0.1:3000")).rstrip("/")
-EDUAI_URL = os.getenv("EDUAI_PUBLIC_URL", f"http://127.0.0.1:{os.getenv('IR_AI_PORT', '8502')}").rstrip("/")
-MINIO_CONSOLE_URL = os.getenv("MINIO_CONSOLE_URL", "http://127.0.0.1:9001").rstrip("/")
+COOKBOOK_URL = os.getenv("COOKBOOK_PUBLIC_URL", os.getenv("COOKBOOK_URL", "https://localhost/cookbook")).rstrip("/")
+SUPERSET_URL = os.getenv("SUPERSET_PUBLIC_URL", os.getenv("SUPERSET_URL", "https://localhost/superset")).rstrip("/")
+FRAPPE_URL = os.getenv("FRAPPE_PUBLIC_URL", os.getenv("FRAPPE_URL", "https://localhost/helpdesk")).rstrip("/")
+OPENMETADATA_URL = os.getenv("OPENMETADATA_PUBLIC_URL", os.getenv("OPENMETADATA_HOST", "https://localhost/governance")).rstrip("/")
+DAGSTER_URL = os.getenv("DAGSTER_PUBLIC_URL", os.getenv("DAGSTER_URL", "https://localhost/dagster")).rstrip("/")
+EDUAI_URL = os.getenv("EDUAI_PUBLIC_URL", "https://localhost/eduai").rstrip("/")
+MINIO_CONSOLE_URL = os.getenv("MINIO_CONSOLE_URL", "https://localhost/minio").rstrip("/")
+SUPERSET_DASHBOARD_URL = (
+    f"{SUPERSET_URL[:-len('/superset')]}/superset/dashboard/eduoss-executive-command-center/"
+    if SUPERSET_URL.endswith("/superset")
+    else f"{SUPERSET_URL}/superset/dashboard/eduoss-executive-command-center/"
+)
+FRAPPE_HELPDESK_URL = FRAPPE_URL if FRAPPE_URL.endswith("/helpdesk") else f"{FRAPPE_URL}/helpdesk"
 
 
 def _load_bi_snapshot_summary() -> dict[str, object]:
@@ -181,7 +187,7 @@ def _render_medallion_catalog_markdown() -> str:
         "# Medallion Data Catalog & Sensitivity Matrix",
         "",
         (
-            "This catalog is generated directly from dbt `schema.yml` contracts and synchronized to **OpenMetadata** (`:8585`). "
+            "This catalog is generated directly from dbt `schema.yml` contracts and synchronized to **OpenMetadata** (`/governance/`). "
             "Only models marked **`L1_Public`** or **`L2_Internal`** are exported to the BI DuckDB snapshot (`university_lakehouse_bi.duckdb`) for **Apache Superset** and **EduAI**."
         ),
         "",
@@ -194,7 +200,7 @@ def _render_medallion_catalog_markdown() -> str:
         '    SI -->|Unmapped Codes / Orphan Aid| QA["Quarantine Views<br/>main_quarantine.*<br/>(P2/P3 Frappe Alerts)"]',
         '    SI --> GO["Gold Marts & Semantic<br/>L1_Public / L2_Internal<br/>(n < 10 Suppressed)"]',
         '    SI -->|Student-Level ACTS & Survey Frame| GS["Gold Restricted<br/>L4_Restricted<br/>(Never Exported to BI)"]',
-        '    GO -->|BI DuckDB Snapshot| BI["Superset (:8088) & EduAI (:8502)"]',
+        '    GO -->|BI DuckDB Snapshot| BI["Superset & EduAI"]',
         "```",
         "",
     ]
@@ -370,10 +376,10 @@ def _write_pages() -> int:
 flowchart LR
     S1["Server 1 (OLTP)<br/>Postgres 16 + PgBouncer"] --> DLT["dlt Bronze<br/>SIS · Slate · Canvas · NSC"]
     DLT --> DBT["dbt Core + DuckDB<br/>Silver · Snapshots · Gold"]
-    DBT --> OM["OpenMetadata (:8585)<br/>Lineage & Glossary"]
-    DBT --> BI["Superset (:8088) & EduAI (:8502)<br/>L1/L2 Only + RLS"]
+    DBT --> OM["OpenMetadata<br/>Lineage & Glossary"]
+    DBT --> BI["Superset & EduAI<br/>L1/L2 Only + RLS"]
     DBT --> STAT["Phase 6 Exports<br/>IPEDS · SLDS · NSC · SEM"]
-    DBT -.->|Quarantine / Drift| FR["Frappe Helpdesk (:8089)<br/>4-Tier SLA Triage"]
+    DBT -.->|Quarantine / Drift| FR["Frappe Helpdesk<br/>4-Tier SLA Triage"]
 ```
 
 !!! info "Automated 03:30 AM ET Pipeline Refresh"
@@ -383,12 +389,12 @@ flowchart LR
 
 | Platform | Purpose | Local Credentials & Access | Endpoint |
 | :--- | :--- | :--- | :--- |
-| **Apache Superset (Certified BI)** | 6-Tab Executive Analytics, Automated RLS (`EduOSS_Provost`, `EduOSS_Dean_ENG`), SQL Lab | `admin` / `admin` · `provost_user`/`provost`, `dean_eng_user`/`deaneng` | [`localhost:8088/superset`]({SUPERSET_URL}/superset/dashboard/eduoss-executive-command-center/) |
-| **EduAI (Local Chat)** | Sensitivity-gated local Ollama Text-to-SQL + Superset & Frappe verification | Server-enforced RBAC (`IR_AI_ROLE` / `X-Eduoss-Role`) | [`localhost:8502`]({EDUAI_URL}/) |
-| **Dagster OSS** | Asset orchestration, `03:30 AM` ET overnight ELT, calendar & MAD drift sensors | Local UI (no login in dev) | [`localhost:3000`]({DAGSTER_URL}/) |
-| **OpenMetadata Catalog** | Column lineage, Domain Stewards, Business Glossary & synced dbt Data Quality | `admin@open-metadata.org` / `admin` | [`localhost:8585`]({OPENMETADATA_URL}/) |
-| **Frappe Helpdesk & `EduOSS Hub`** | 4-Tier SLA Service Desk, `EduOSS Kanban` (`/kanban/`) & PM Dashboard | `Administrator` / `admin` · `ir_analyst@eduoss.local` / `analyst` | [`localhost:8089/helpdesk`]({FRAPPE_URL}/helpdesk) |
-| **MinIO S3 Console** | Versioned Bronze/Silver/Gold Zstd Parquet & statutory compliance archives | `minioadmin` / `change_me_local_minio` | [`localhost:9001`]({MINIO_CONSOLE_URL}/) |
+| **Apache Superset (Certified BI)** | 6-Tab Executive Analytics, Automated RLS (`EduOSS_Provost`, `EduOSS_Dean_ENG`), SQL Lab | `admin` / `admin` · `provost_user`/`provost`, `dean_eng_user`/`deaneng` | [`/superset/`]({SUPERSET_DASHBOARD_URL}) |
+| **EduAI (Local Chat)** | Sensitivity-gated local Ollama Text-to-SQL + Superset & Frappe verification | Server-enforced RBAC (`IR_AI_ROLE` / `X-Eduoss-Role`) | [`/eduai/`]({EDUAI_URL}/) |
+| **Dagster OSS** | Asset orchestration, `03:30 AM` ET overnight ELT, calendar & MAD drift sensors | Local UI (no login in dev) | [`/dagster/`]({DAGSTER_URL}/) |
+| **OpenMetadata Catalog** | Column lineage, Domain Stewards, Business Glossary & synced dbt Data Quality | `admin@open-metadata.org` / `admin` | [`/governance/`]({OPENMETADATA_URL}/) |
+| **Frappe Helpdesk & `EduOSS Hub`** | 4-Tier SLA Service Desk, `EduOSS Kanban` (`/kanban/`) & PM Dashboard | `Administrator` / `admin` · `ir_analyst@eduoss.local` / `analyst` | [`/helpdesk`]({FRAPPE_HELPDESK_URL}) |
+| **MinIO S3 Console** | Versioned Bronze/Silver/Gold Zstd Parquet & statutory compliance archives | `minioadmin` / `change_me_local_minio` | [`/minio/`]({MINIO_CONSOLE_URL}/) |
 """
 
     snapshot_md = f"""# Term Snapshot & Dual-Control Restatement Policy
@@ -463,7 +469,7 @@ stateDiagram-v2
 
     dagster_md = """# Overnight ELT, Dagster Sensors & MAD Drift Profiling
 
-Dagster OSS (`http://127.0.0.1:3000`) orchestrates the entire Bronze → Silver → Gold → BI → Governance → Statutory pipeline in `02-elt-and-orchestration/orchestration/definitions.py`.
+Dagster OSS ([`__DAGSTER_URL__/`](__DAGSTER_URL__/)) orchestrates the entire Bronze → Silver → Gold → BI → Governance → Statutory pipeline in `02-elt-and-orchestration/orchestration/definitions.py`.
 
 ## 1. Asset Groups & Daily `03:30 AM` ET Execution Order
 
@@ -490,7 +496,7 @@ flowchart LR
     Instead of fragile hardcoded row-count bounds, the profiler inspects DuckDB `information_schema` dynamically across historical periods and computes the Modified Z-Score:
     $$M_i = \\frac{0.6745 \\cdot (x_i - \\tilde{x})}{\\text{MAD}}$$
     Any metric or row count with $|M_i| > 3.5$ or an `ALL_NULL_COLUMN` is logged to `data/exports/data_drift_profile.json`, archived to MinIO, and routed to Frappe Helpdesk.
-"""
+""".replace("__DAGSTER_URL__", DAGSTER_URL)
 
     cookbook_index_md = f"""# Certified SQL & Analytics Cookbook
 
@@ -768,7 +774,7 @@ To comply with 34 CFR § 99.31 and institutional FERPA small-cell policy, `mart_
 
     superset_rls_md = f"""# Superset BI & Role-Level Security (RLS) Guide
 
-Apache Superset ([`{SUPERSET_URL}/superset/dashboard/eduoss-executive-command-center/`]({SUPERSET_URL}/superset/dashboard/eduoss-executive-command-center/)) serves the **Institutionally Certified** tier of our 3-Tier BI Certification Ladder (`Sandbox` → `Department Verified` → `Institutionally Certified`).
+Apache Superset ([`{SUPERSET_DASHBOARD_URL}`]({SUPERSET_DASHBOARD_URL})) serves the **Institutionally Certified** tier of our 3-Tier BI Certification Ladder (`Sandbox` → `Department Verified` → `Institutionally Certified`).
 
 ## 1. Dashboard Architecture (`edu-oss Institutional Analytics (Certified)`)
 
@@ -861,7 +867,7 @@ flowchart TD
 
 | Dagster Sensor / Profiler | Trigger Condition | Frappe Queue & Priority | First Action |
 | :--- | :--- | :--- | :--- |
-| `elt_failure_alert_sensor` | Any asset failure in `eduoss_daily_elt_job` | `ir-core-analytics` (`P1_Critical`) | Inspect Dagster run logs (`:3000`) & Postgres/MinIO health |
+| `elt_failure_alert_sensor` | Any asset failure in `eduoss_daily_elt_job` | `ir-core-analytics` (`P1_Critical`) | Inspect Dagster run logs (`/dagster/`) & Postgres/MinIO health |
 | `frappe_quarantine_triage_sensor` (`UNMAPPED_PROGRAM_CODE`) | `COUNT(*) > 0` in `main_quarantine.quarantine_unmapped_programs` | `ir-steward-registrar` (`P3_Standard`) | Add missing `(program_code, plan_code, subplan_code)` to `seed_program_plan_crosswalk.csv` |
 | `frappe_quarantine_triage_sensor` (`UNMAPPED_FUND_CODE`) | `COUNT(*) > 0` in `main_quarantine.quarantine_orphan_aid` | `ir-steward-finaid` (`P3_Standard`) | Reconcile disbursed aid vs. withdrawn/unregistered `term_code` in SIS (check R2T4 exposure) |
 | `metadata_drift_profiler.py` | Modified Z-Score `|z| > 3.5` across historical periods | Logged to `data/exports/data_drift_profile.json` | Compare latest term row count / numeric mean against trailing median |
@@ -886,7 +892,7 @@ flowchart TD
 
 ## 3. Resolution Loop
 
-1. Open the auto-created ticket in **Frappe Helpdesk** (`http://127.0.0.1:8089/helpdesk`).
+1. Open the auto-created ticket in **Frappe Helpdesk** ([`{FRAPPE_HELPDESK_URL}`]({FRAPPE_HELPDESK_URL})).
 2. Inspect the quarantined rows in `data/university_lakehouse.duckdb` (`L3`/`L4` restricted — never exposed in Superset or EduAI).
 3. Submit a PR updating `seed_program_plan_crosswalk.csv` or coordinate with Financial Aid / Registrar to correct the source SIS record.
 4. Run `make dbt-build` and verify `assert_100pct_program_plan_crosswalk_coverage` and `assert_no_orphan_aid` pass before resolving the ticket.
@@ -916,12 +922,12 @@ flowchart TD
 
 ```mermaid
 sequenceDiagram
-    actor User as Campus Dean / Provost
-    participant UI as EduAI (:8502)
+    participant User as Campus Dean / Provost
+    participant UI as EduAI
     participant LLM as Local Ollama (Metadata-Only)
     participant DB as :memory: DuckDB RLS Sandbox
-    participant SUP as Superset SQL Lab (:8088)
-    participant FR as Frappe Helpdesk (:8089)
+    participant SUP as Superset SQL Lab
+    participant FR as Frappe Helpdesk
 
     User->>UI: Ask plain-English campus question
     UI->>LLM: Send ONLY L1/L2 schema & glossary metadata
@@ -1015,6 +1021,17 @@ sequenceDiagram
             git_src = COOKBOOK_SOURCE_DIR / rel
             if git_src.is_file():
                 content = git_src.read_text(encoding="utf-8")
+                for default_url, active_url in (
+                    ("https://localhost/cookbook", COOKBOOK_URL),
+                    ("https://localhost/superset/dashboard/eduoss-executive-command-center/", SUPERSET_DASHBOARD_URL),
+                    ("https://localhost/superset", SUPERSET_URL),
+                    ("https://localhost/helpdesk", FRAPPE_HELPDESK_URL),
+                    ("https://localhost/governance", OPENMETADATA_URL),
+                    ("https://localhost/dagster", DAGSTER_URL),
+                    ("https://localhost/eduai", EDUAI_URL),
+                    ("https://localhost/minio", MINIO_CONSOLE_URL),
+                ):
+                    content = content.replace(default_url, active_url)
             else:
                 git_src.parent.mkdir(parents=True, exist_ok=True)
                 git_src.write_text(default_content, encoding="utf-8")
