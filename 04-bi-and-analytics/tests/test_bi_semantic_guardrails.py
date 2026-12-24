@@ -4206,6 +4206,7 @@ def test_modular_core_consolidation_and_mermaid_guard(tmp_path: Path) -> None:
     """Verify #272 modular boundaries: SharedFrappeClient, brand_tokens, markdown_utils, cookbook_api & partials."""
     import sys
 
+    sys.path.insert(0, str(REPO_ROOT))
     sys.path.insert(0, str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing"))
     sys.path.insert(0, str(REPO_ROOT / "04-bi-and-analytics" / "ai_assistant"))
     import cookbook_api
@@ -4274,6 +4275,8 @@ def test_modular_core_consolidation_and_mermaid_guard(tmp_path: Path) -> None:
     # 5. Composable partials render cleanly without unresolved placeholders and pass JS syntax validation
     assert len(CSS_PARTIALS) == 5 and len(JS_PARTIALS) == 5
     assert "__BG__" not in render_extra_css()
+    extra_css_txt = render_extra_css()
+    assert "white-space: nowrap;" in extra_css_txt and ".edu-edit-table-tools.open + .edu-edit-hint" in extra_css_txt
     rendered_editor_js = render_editor_js({"index.md"}, {"tabs": []})
     assert "__EDITABLE_PAGES__" not in rendered_editor_js
     assert rendered_editor_js.startswith("(function () {\n") and rendered_editor_js.rstrip().endswith("})();")
