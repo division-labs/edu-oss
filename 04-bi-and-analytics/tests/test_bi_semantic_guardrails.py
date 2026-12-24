@@ -2120,6 +2120,10 @@ def test_zensical_cookbook_editable_api_rbac_and_typography(
     assert "splitMarkdownTableRow" in js_txt
     assert "renderMarkdownPreview" in js_txt
     assert "htmlToMarkdown" in js_txt
+    assert "extractBalancedMasthead" in js_txt and "serializeCardGridNode" in js_txt
+    assert "Card Grid Block (edit in Split/Markdown)" not in js_txt
+    assert ".edu-edit-preview :not(pre) > code" in css_txt
+    assert ".edu-edit-card-grid" in css_txt and ".edu-edit-masthead-box" in css_txt
     assert 'document.body.classList.remove("edu-page-enhanced")' in js_txt
     ntr_md = (REPO_ROOT / "docs/cookbook/cookbook/dfw-and-net-tuition-sql.md").read_text(encoding="utf-8")
     assert '!!! info "Role Scope Policy' in ntr_md and "`admin`" in ntr_md and "Restricted Access Boundary" not in ntr_md

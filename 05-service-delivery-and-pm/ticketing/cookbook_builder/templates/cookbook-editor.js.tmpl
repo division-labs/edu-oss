@@ -208,6 +208,165 @@
     );
   }
 
+  function parseGridCardsMd(rawBlock) {
+    var innerLines = String(rawBlock || "").split(/\r?\n/);
+    if (innerLines.length && /^<div class="grid cards"/.test(innerLines[0].trim())) innerLines.shift();
+    if (innerLines.length && innerLines[innerLines.length - 1].trim() === "</div>") innerLines.pop();
+    var chunks = [];
+    var cur = null;
+    for (var i = 0; i < innerLines.length; i++) {
+      var l = innerLines[i];
+      if (/^-\s+/.test(l)) {
+        if (cur) chunks.push(cur);
+        cur = [l];
+      } else if (cur) {
+        cur.push(l);
+      }
+    }
+    if (cur) chunks.push(cur);
+    return chunks.map(function (lines) {
+      var head = lines[0].replace(/^-\s+/, "").trim();
+      var icon = "";
+      var title = head;
+      var hm = head.match(/^(:[a-z0-9_-]+:(?:\{[^}]*\})?)\s+\*\*(.+)\*\*$/i);
+      if (hm) {
+        icon = hm[1].trim();
+        title = hm[2].trim();
+      } else {
+        var tm = head.match(/^\*\*(.+)\*\*$/);
+        if (tm) title = tm[1].trim();
+      }
+      var rest = lines.slice(1).map(function (x) { return x.replace(/^    /, ""); });
+      var paras = [];
+      var buf = [];
+      for (var j = 0; j < rest.length; j++) {
+        var rl = rest[j].trim();
+        if (rl === "---") continue;
+        if (!rl) {
+          if (buf.length) { paras.push(buf.join(" ")); buf = []; }
+        } else {
+          buf.push(rl);
+        }
+      }
+      if (buf.length) paras.push(buf.join(" "));
+      var body = "";
+      var links = "";
+      if (paras.length >= 2) {
+        links = paras[paras.length - 1];
+        body = paras.slice(0, -1).join("\n\n");
+      } else if (paras.length === 1) {
+        body = paras[0];
+      }
+      return { icon: icon, title: title, body: body, links: links };
+    });
+  }
+
+  function buildSingleCardItemHtml(card) {
+    return (
+      '<div class="edu-edit-grid-card-item">' +
+      '<div class="edu-edit-grid-card-head" contenteditable="false">' +
+      '<input class="edu-edit-card-title" type="text" value="' + escHtml(card.title || "") + '" placeholder="Card title" aria-label="Card title">' +
+      '<button type="button" class="edu-edit-card-remove" title="Remove card" aria-label="Remove card">&times;</button>' +
+      "</div>" +
+      '<div class="edu-edit-card-body-wrap" contenteditable="false">' +
+      '<label class="edu-edit-card-lbl">Description</label>' +
+      '<textarea class="edu-edit-card-body" rows="3" placeholder="Card description (Markdown supported)...">' + escHtml(card.body || "") + "</textarea>" +
+      '<label class="edu-edit-card-lbl">Footer Links</label>' +
+      '<input class="edu-edit-card-links" type="text" value="' + escHtml(card.links || "") + '" placeholder="[Link Label](path/to/page.md) · [Second](other.md)">' +
+      '<label class="edu-edit-card-lbl">Icon Token</label>' +
+      '<input class="edu-edit-card-icon" type="text" value="' + escHtml(card.icon || ":lucide-file-text:{ .lg .middle }") + '" placeholder=":lucide-icon:{ .lg .middle }" aria-label="Card icon">' +
+      "</div></div>"
+    );
+  }
+
+  function buildCardGridBlockHtml(rawBlock) {
+    var cards = parseGridCardsMd(rawBlock);
+    if (!cards.length) cards = [{ icon: ":lucide-file-text:{ .lg .middle }", title: "New Card", body: "Describe this area.", links: "" }];
+    return (
+      '<div class="edu-edit-card-grid" contenteditable="false">' +
+      '<div class="edu-edit-card-grid-bar">' +
+      '<span class="edu-edit-card-grid-pill">Card Grid</span>' +
+      '<span class="edu-edit-card-grid-hint">Edit cards inline · syncs live with Split &amp; Markdown</span>' +
+      '<button type="button" class="edu-edit-card-add">+ Add Card</button>' +
+      "</div>" +
+      '<div class="edu-edit-card-grid-items">' +
+      cards.map(buildSingleCardItemHtml).join("") +
+      "</div></div>"
+    );
+  }
+
+  function serializeCardGridNode(node) {
+    var items = node.querySelectorAll(".edu-edit-grid-card-item");
+    var out = ['<div class="grid cards" markdown>'];
+    Array.prototype.forEach.call(items, function (item) {
+      var icon = ((item.querySelector(".edu-edit-card-icon") || {}).value || "").trim();
+      var title = ((item.querySelector(".edu-edit-card-title") || {}).value || "").trim() || "Untitled Card";
+      var body = ((item.querySelector(".edu-edit-card-body") || {}).value || "").trim();
+      var links = ((item.querySelector(".edu-edit-card-links") || {}).value || "").trim();
+      var headerLine = "-   " + (icon ? icon + " " : "") + "**" + title + "**";
+      out.push("");
+      out.push(headerLine);
+      out.push("");
+      out.push("    ---");
+      if (body) {
+        out.push("");
+        body.split(/\r?\n/).forEach(function (bl) {
+          out.push(bl.trim() ? "    " + bl.trim() : "");
+        });
+      }
+      if (links) {
+        out.push("");
+        out.push("    " + links);
+      }
+    });
+    out.push("");
+    out.push("</div>");
+    return out.join("\n");
+  }
+
+  function extractBalancedMasthead(raw) {
+    var m = String(raw || "").match(/^<div class="edu-masthead"[^>]*>/);
+    if (!m) return { prefix: "", bodyText: raw, masthead: null };
+    var idx = m[0].length;
+    var depth = 1;
+    var re = /<\/?div\b[^>]*>/gi;
+    re.lastIndex = idx;
+    var tok;
+    while ((tok = re.exec(raw)) !== null) {
+      if (tok[0].slice(0, 2).toLowerCase() === "</") depth--;
+      else depth++;
+      if (depth === 0) {
+        var endPos = re.lastIndex;
+        while (endPos < raw.length && (raw[endPos] === "\n" || raw[endPos] === "\r" || raw[endPos] === " ")) endPos++;
+        var full = raw.slice(0, endPos);
+        var kickerM = full.match(/<div class="edu-masthead-kicker">([\s\S]*?)<\/div>/i);
+        var h1M = full.match(/<h1>([\s\S]*?)<\/h1>/i);
+        var subM = full.match(/<p class="edu-masthead-sub">([\s\S]*?)<\/p>/i);
+        return {
+          prefix: full,
+          bodyText: raw.slice(endPos),
+          masthead: {
+            kicker: kickerM ? kickerM[1].replace(/&amp;/g, "&").replace(/&bull;/g, "•").trim() : "",
+            title: h1M ? h1M[1].trim() : "",
+            sub: subM ? subM[1].trim() : ""
+          }
+        };
+      }
+    }
+    return { prefix: "", bodyText: raw, masthead: null };
+  }
+
+  function serializeMastheadBlock(kicker, title, sub) {
+    var kEsc = escHtml(kicker || "").replace(/•/g, "&bull;");
+    return (
+      '<div class="edu-masthead" markdown>\n' +
+      '<div class="edu-masthead-kicker">' + kEsc + '</div>\n' +
+      '<h1>' + escHtml(title || "") + '</h1>\n' +
+      '<p class="edu-masthead-sub">' + escHtml(sub || "") + '</p>\n' +
+      '</div>\n\n'
+    );
+  }
+
   function renderMarkdownPreview(md) {
     var lines = String(md || "").split(/\r?\n/);
     var html = [];
@@ -239,7 +398,7 @@
         rawGridBuf.push(ln);
         if (ln.trim() === "</div>") {
           inRawGrid = false;
-          html.push('<div class="edu-edit-raw-card" contenteditable="false" data-raw-md="' + escHtml(rawGridBuf.join("\n")) + '">Card Grid Block (edit in Split/Markdown)</div>');
+          html.push(buildCardGridBlockHtml(rawGridBuf.join("\n")));
         }
         continue;
       }
@@ -382,7 +541,9 @@
         return;
       }
       if (node.nodeType !== 1) return;
-      if (node.dataset && node.dataset.rawMd) {
+      if (node.classList && node.classList.contains("edu-edit-card-grid")) {
+        blocks.push(serializeCardGridNode(node));
+      } else if (node.dataset && node.dataset.rawMd) {
         blocks.push(node.dataset.rawMd);
         return;
       }
@@ -478,11 +639,9 @@
         var raw = data.content || "";
         var prefix = "";
         var bodyText = raw;
-        var mastMatch = raw.match(/^(<div class="edu-masthead"[\s\S]*?<\/div>\s*\n*)/);
-        if (mastMatch) {
-          prefix = mastMatch[1];
-          bodyText = raw.slice(prefix.length);
-        }
+        var mastInfo = extractBalancedMasthead(raw);
+        prefix = mastInfo.prefix;
+        bodyText = mastInfo.bodyText;
 
         var backdrop = document.createElement("div");
         backdrop.className = "edu-edit-modal-backdrop";
@@ -728,6 +887,21 @@
             var blk = tgt.closest(".edu-edit-callout, .edu-edit-details-block, .edu-edit-tab-block");
             if (blk) {
               blk.remove();
+              preview.dispatchEvent(new Event("input"));
+            }
+          } else if (tgt && tgt.classList && tgt.classList.contains("edu-edit-card-add")) {
+            var grid = tgt.closest(".edu-edit-card-grid");
+            var wrap = grid && grid.querySelector(".edu-edit-card-grid-items");
+            if (wrap) {
+              var tmp = document.createElement("div");
+              tmp.innerHTML = buildSingleCardItemHtml({ icon: ":lucide-file-text:{ .lg .middle }", title: "New Practice Area", body: "Describe this area.", links: "" });
+              wrap.appendChild(tmp.firstElementChild);
+              preview.dispatchEvent(new Event("input"));
+            }
+          } else if (tgt && tgt.classList && tgt.classList.contains("edu-edit-card-remove")) {
+            var cardEl = tgt.closest(".edu-edit-grid-card-item");
+            if (cardEl) {
+              cardEl.remove();
               preview.dispatchEvent(new Event("input"));
             }
           }
@@ -1022,7 +1196,32 @@
         document.addEventListener("selectionchange", updateActiveTools);
 
         body.appendChild(ta);
-        body.appendChild(preview);
+        if (mastInfo.masthead) {
+          var visualCol = document.createElement("div");
+          visualCol.className = "edu-edit-visual-col";
+          var mastBar = document.createElement("div");
+          mastBar.className = "edu-edit-masthead-box";
+          mastBar.innerHTML =
+            '<div class="edu-edit-card-grid-bar"><span class="edu-edit-card-grid-pill">Page Masthead</span><span class="edu-edit-card-grid-hint">Header banner rendered at top of page</span></div>' +
+            '<div class="edu-edit-masthead-fields">' +
+            '<label class="edu-edit-card-lbl">Kicker</label><input class="edu-edit-mh-kicker" type="text" value="' + escHtml(mastInfo.masthead.kicker) + '">' +
+            '<label class="edu-edit-card-lbl">Page Title (H1)</label><input class="edu-edit-mh-title" type="text" value="' + escHtml(mastInfo.masthead.title) + '">' +
+            '<label class="edu-edit-card-lbl">Subtitle</label><textarea class="edu-edit-mh-sub" rows="2">' + escHtml(mastInfo.masthead.sub) + '</textarea>' +
+            "</div>";
+          mastBar.addEventListener("input", function () {
+            prefix = serializeMastheadBlock(
+              mastBar.querySelector(".edu-edit-mh-kicker").value,
+              mastBar.querySelector(".edu-edit-mh-title").value,
+              mastBar.querySelector(".edu-edit-mh-sub").value
+            );
+            markDirty();
+          });
+          visualCol.appendChild(mastBar);
+          visualCol.appendChild(preview);
+          body.appendChild(visualCol);
+        } else {
+          body.appendChild(preview);
+        }
 
         function doSave() {
           if (!isDirty) return;
@@ -1111,7 +1310,9 @@
         if (openWithNewSection) {
           insertNewSectionBlock();
         } else {
-          preview.focus();
+          preview.focus({ preventScroll: true });
+          var vcol = modal.querySelector(".edu-edit-visual-col");
+          if (vcol) vcol.scrollTop = 0;
         }
       })
       .catch(function (err) {
