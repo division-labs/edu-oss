@@ -39,11 +39,24 @@ def _load_template(filename: str) -> str:
 
 
 def _load_partials(partials: tuple[str, ...]) -> str:
+    """Concatenate ordered static template partials under ``TEMPLATES_DIR``.
+
+    Args:
+        partials: Relative filenames inside ``TEMPLATES_DIR`` in deterministic load order.
+
+    Returns:
+        Concatenated UTF-8 template source string.
+    """
     return "".join(_load_template(rel) for rel in partials)
 
 
 def render_extra_css() -> str:
-    """Render unified macOS monochrome + pastel `extra.css` aligned with Portal, EduAI & Kanban."""
+    """Render unified macOS monochrome + pastel ``extra.css`` aligned with Portal, EduAI & Kanban.
+
+    Returns:
+        Rendered CSS stylesheet string with canonical brand tokens substituted.
+    """
+    # Load ordered CSS partials and substitute canonical `brand_tokens.py` values.
     text = _load_partials(CSS_PARTIALS)
     for token, val in brand_css_replacements().items():
         text = text.replace(token, val)
@@ -67,6 +80,7 @@ def render_editor_js(
     # Serialize editable page list and tab budget JSON for client-side injection.
     extra_editable_json = json.dumps(sorted(editable_set))
     tab_summary_json = json.dumps(tab_summary)
+    # Assemble ordered JS partials and substitute JSON manifests cleanly.
     return (
         _load_partials(JS_PARTIALS)
         .replace("__EDITABLE_PAGES__", extra_editable_json)

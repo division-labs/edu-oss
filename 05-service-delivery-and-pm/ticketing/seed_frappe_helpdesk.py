@@ -735,6 +735,7 @@ class FrappeClient(SharedFrappeClient):
         # Upsert each Custom Field idempotently so repeated seeds update labels/conditions cleanly.
         for cf_name, fieldname, label, fieldtype, insert_after in specs:
             payload = {
+                # Bind primary Custom Field key, target DocType, field name, and label.
                 "name": cf_name,
                 "dt": "HD Ticket",
                 "fieldname": fieldname,
@@ -744,6 +745,7 @@ class FrappeClient(SharedFrappeClient):
                 "insert_after": insert_after,
                 "depends_on": cond,
             }
+            # Delegate idempotent GET-then-PUT/POST upsert to `SharedFrappeClient`.
             self.upsert_resource("Custom Field", cf_name, payload)
 
     def ensure_saved_reply(self, title: str, message: str) -> None:

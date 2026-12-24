@@ -116,7 +116,15 @@ def _cookbook_lock_status(
 
 
 def _cookbook_desk_groups_for_path(rel_path: str) -> set[str]:
-    """Resolve optional office-desk OIDC groups from `_custom_tabs.json` + `EDUOSS_OFFICES_JSON` for `rel_path`."""
+    """Resolve optional office-desk OIDC groups from ``_custom_tabs.json`` + ``EDUOSS_OFFICES_JSON`` for ``rel_path``.
+
+    Args:
+        rel_path: Relative Markdown path inside ``COOKBOOK_SOURCE_DIR``.
+
+    Returns:
+        Set of lowercase OIDC group slugs authorized for the owning office desk.
+    """
+    # Delegate office-desk group resolution to `cookbook_api.desk_groups_for_path`.
     return _cookbook_api.desk_groups_for_path(
         COOKBOOK_SOURCE_DIR,
         rel_path,
@@ -1081,15 +1089,19 @@ def _submit_to_frappe(role: str, question: str, sql: str, superset_url: str | No
     # Map EduAI role to a seeded Frappe Contact/User email so `raised_by` passes
     # Frappe's DocType Link/Email validation.
     raised_by = FRAPPE_ROLE_EMAILS.get(role, f"{role}@eduoss.local")
+    # Create verification ticket via `SharedFrappeClient.create_ticket`.
     ticket_id = client.create_ticket(
         subject=f"[P3_Standard] AI Sandbox Verification ({steward}): {q_snip}",
+        # Include owning steward, original question, generated SQL, and governance links.
         description=(
             f"Owning Domain Steward: {steward}\nQuestion:\n{question}\n\n"
             f"Generated SQL (Sandbox):\n{sql}{sup_line}{links}"
         ),
+        # Assign standard verification priority, steward queue, and caller email.
         priority="Medium",
         agent_group=queue,
         ticket_type="Ad-Hoc Data Request",
+        # Bind requester email and return created ticket ID + steward name.
         raised_by=raised_by,
     )
     return ticket_id, steward
@@ -1106,16 +1118,34 @@ def _submit_cookbook_cycle_to_frappe(
     actor_email: str,
     role: str,
 ) -> tuple[str, str]:
-    """Instantiate a tracked Frappe HD Ticket / EduOSS Kanban card from a Cookbook SOP checklist."""
+    """Instantiate a tracked Frappe HD Ticket / EduOSS Kanban card from a Cookbook SOP checklist.
+
+    Args:
+        page_path: Relative Markdown path of the Cookbook SOP template.
+        page_title: Human-readable H1 title of the template page.
+        cycle_label: Institutional planning cycle identifier.
+        items: Extracted checklist step dictionaries.
+        template_sha256: Exact SHA-256 digest of the SOP template Markdown.
+        template_revision: Monotonic SQLite page revision number.
+        actor_email: Verified OIDC staff email starting the cycle run.
+        role: Verified caller RBAC role.
+
+    Returns:
+        Tuple of ``(frappe_ticket_id, public_ticket_url)``.
+    """
+    # Delegate SOP cycle ticket creation to `cookbook_api.submit_cookbook_cycle_to_frappe`.
     return _cookbook_api.submit_cookbook_cycle_to_frappe(
+        # Identify target SOP template path, display title, planning cycle, and checklist steps.
         page_path,
         page_title,
         cycle_label,
         items,
+        # Forward exact template provenance and verified actor metadata.
         template_sha256=template_sha256,
         template_revision=template_revision,
         actor_email=actor_email,
         role=role,
+        # Forward active Frappe/Cookbook origin bindings and role-email map.
         frappe_url=FRAPPE_URL,
         frappe_public_origin=FRAPPE_PUBLIC_ORIGIN,
         cookbook_public_url=COOKBOOK_PUBLIC_URL,
@@ -1124,18 +1154,26 @@ def _submit_cookbook_cycle_to_frappe(
 
 
 def _cookbook_ctx() -> _cookbook_api.CookbookContext:
-    """Build explicit `CookbookContext` reflecting current module bindings (including test monkeypatches)."""
+    """Build explicit ``CookbookContext`` reflecting current module bindings (including test monkeypatches).
+
+    Returns:
+        Populated ``CookbookContext`` dependency container for Cookbook CMS routes.
+    """
+    # Bind current module-level globals so unit test monkeypatches flow transparently.
     return _cookbook_api.CookbookContext(
         source_dir=COOKBOOK_SOURCE_DIR,
         store=COOKBOOK_STORE,
         edit_lock=COOKBOOK_EDIT_LOCK,
+        # Pass RBAC editor role allowlist, lock TTL, and Cookbook builder path.
         edit_roles=COOKBOOK_EDIT_ROLES,
         lock_ttl_s=COOKBOOK_LOCK_TTL_S,
         mod_path=COOKBOOK_MOD_PATH,
+        # Pass active Frappe/Cookbook endpoints and role-to-email defaults.
         frappe_url=FRAPPE_URL,
         frappe_public_origin=FRAPPE_PUBLIC_ORIGIN,
         cookbook_public_url=COOKBOOK_PUBLIC_URL,
         role_emails=FRAPPE_ROLE_EMAILS,
+        # Pass structured logger, calendar provider, and cycle submission hook.
         logger=LOGGER,
         calendar_provider=get_institutional_calendar_context,
         submit_cycle_fn=_submit_cookbook_cycle_to_frappe,
@@ -2595,6 +2633,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
             cal_payload = get_institutional_calendar_context(target_date=dt_arg, quarter_label=q_arg)
             self._send_bytes(json.dumps(cal_payload, default=str).encode("utf-8"), "application/json")
             return
+        # Delegate all Cookbook CMS GET endpoints to modular `cookbook_api`.
         if clean_path.startswith("/cookbook-api/") and _cookbook_api.handle_cookbook_get(self, _cookbook_ctx(), clean_path, role):
             return
         # Poll status and results for an asynchronous EduAI job owned by this caller.

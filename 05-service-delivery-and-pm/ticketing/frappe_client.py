@@ -101,6 +101,7 @@ class SharedFrappeClient:
         # Resolve Frappe password from secret store or dev/demo fallback.
         pwd = password if password is not None else resolve_frappe_secret("FRAPPE_PASSWORD", "admin")
         self.session = session if session is not None else requests.Session()
+        # Authenticate against Frappe's standard session login endpoint.
         resp = self.session.post(
             f"{self.base_url}/api/method/login",
             data={"usr": usr, "pwd": pwd},
@@ -132,12 +133,22 @@ class SharedFrappeClient:
         return self.session.get(path, params=params, timeout=min(self.timeout, 15))
 
     def post_resource(self, doctype: str, payload: Mapping[str, Any]) -> requests.Response:
-        """Create a Frappe resource document and raise on non-2xx responses."""
+        """Create a Frappe resource document and raise on non-2xx responses.
+
+        Args:
+            doctype: Target Frappe DocType name (e.g. ``"HD Ticket"`` or ``"Comment"``).
+            payload: JSON-serializable field mapping for the new document.
+
+        Returns:
+            Successful ``requests.Response`` returned by Frappe's REST endpoint.
+        """
+        # Submit document payload via REST POST with bounded timeout.
         resp = self.session.post(
             f"{self.base_url}/api/resource/{doctype}",
             json=dict(payload),
             timeout=min(self.timeout, 15),
         )
+        # Raise immediately on 4xx/5xx API failures before returning response.
         resp.raise_for_status()
         return resp
 
@@ -189,14 +200,28 @@ class SharedFrappeClient:
         fields: list[str] | None = None,
         limit_page_length: int | None = None,
     ) -> list[dict[str, Any]]:
-        """Query Frappe resource records using optional JSON filters, fields, and page limits."""
+        """Query Frappe resource records using optional JSON filters, fields, and page limits.
+
+        Args:
+            doctype: Target Frappe DocType name.
+            filters: Optional Frappe filter clauses serialized as JSON.
+            fields: Optional list of DocType column names to project.
+            limit_page_length: Optional maximum row count requested per call.
+
+        Returns:
+            List of normalized resource record dictionaries.
+        """
+        # Build optional JSON query parameters for filters, field projection, and page size.
         params: dict[str, str | int] = {}
         if filters is not None:
             params["filters"] = json.dumps(filters)
+        # Serialize requested column projection when supplied.
         if fields is not None:
             params["fields"] = json.dumps(fields)
+        # Apply optional `limit_page_length` cap when supplied by caller.
         if limit_page_length is not None:
             params["limit_page_length"] = int(limit_page_length)
+        # Fetch collection via `get_resource` and normalize dict records safely.
         resp = self.get_resource(doctype, params=params or None)
         resp.raise_for_status()
         data = resp.json().get("data", [])
@@ -213,25 +238,45 @@ class SharedFrappeClient:
         raised_by: str = "",
         extra: Mapping[str, Any] | None = None,
     ) -> str:
-        """Create an `HD Ticket` in Frappe Helpdesk and return its assigned ticket identifier."""
+        """Create an ``HD Ticket`` in Frappe Helpdesk and return its assigned ticket identifier.
+
+        Args:
+            subject: Ticket title (automatically truncated to Frappe's 140-char limit).
+            description: Detailed ticket description body.
+            priority: Priority label (e.g. ``"Urgent"``, ``"High"``, ``"Medium"``).
+            agent_group: Optional Frappe steward team / queue slug.
+            ticket_type: Frappe ``HD Ticket Type`` category.
+            raised_by: Optional requester email address.
+            extra: Optional extra custom field mappings merged into the payload.
+
+        Returns:
+            Assigned Frappe ``HD Ticket`` document name string.
+        """
+        # Assemble core `HD Ticket` fields enforcing Frappe's 140-char subject limit.
         payload: dict[str, Any] = {
             "subject": subject[:140],
             "description": description,
+            # Set ticket severity and DocType category.
             "priority": priority,
             "ticket_type": ticket_type,
         }
+        # Attach optional steward queue, requester email, and custom field overrides.
         if agent_group:
             payload["agent_group"] = agent_group
         if raised_by:
             payload["raised_by"] = raised_by
+        # Merge optional custom fields (such as survey IRB metadata) into ticket payload.
         if extra:
             payload.update(extra)
+        # Submit ticket via shared `post_resource` and extract assigned document name.
         resp = self.post_resource("HD Ticket", payload)
         ticket_id = str(resp.json()["data"]["name"])
+        # Emit structured audit log recording ticket ID, owning queue, and priority.
         log_event(
             FRAPPE_LOGGER,
             logging.INFO,
             "Frappe HD Ticket created",
+            # Bind ticket identifiers for SIEM/JSONL log correlation.
             ticket_id=ticket_id,
             agent_group=agent_group,
             priority=priority,
@@ -246,10 +291,22 @@ class SharedFrappeClient:
         *,
         comment_type: str = "Comment",
     ) -> requests.Response:
-        """Attach a Frappe `Comment` document to `(doctype, name)`."""
+        """Attach a Frappe ``Comment`` document to ``(doctype, name)``.
+
+        Args:
+            doctype: Target reference DocType (e.g. ``"HD Ticket"``).
+            name: Target document primary key.
+            content: Comment text body to attach.
+            comment_type: Frappe comment classification (defaults to ``"Comment"``).
+
+        Returns:
+            Successful ``requests.Response`` from Frappe's ``Comment`` REST endpoint.
+        """
+        # Post comment referencing `(doctype, name)` via shared `post_resource`.
         return self.post_resource(
             "Comment",
             {
+                # Bind comment classification, target reference, and body content.
                 "comment_type": comment_type,
                 "reference_doctype": doctype,
                 "reference_name": name,

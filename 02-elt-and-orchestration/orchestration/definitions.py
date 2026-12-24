@@ -607,15 +607,18 @@ def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
     # File a `P1_Critical` / `Urgent` incident ticket in Frappe Helpdesk.
     frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
     try:
+        # Open authenticated `SharedFrappeClient` and file P1 Dagster failure ticket.
         client = _open_frappe_client(frappe_url, timeout=10)
         client.create_ticket(
             subject=f"[P1_Critical] Dagster Failure: {alert['job_name']} ({alert['run_id'][:8]})",
             description=str(alert["error"]),
+            # Assign Urgent severity, core analytics queue, and automated alert sender.
             priority="Urgent",
             agent_group="ir-core-analytics",
             ticket_type="Dashboard Access or Bug",
             raised_by="dagster-alerts@eduoss.local",
         )
+    # Warn rather than crashing the failure sensor when Frappe is unreachable.
     except (requests.RequestException, ValueError) as exc:
         context.log.warning(f"Frappe failure ticket skipped ({exc}).")
 
@@ -1034,13 +1037,16 @@ def frappe_quarantine_triage_sensor(context: SensorEvaluationContext) -> SkipRea
         the tick was a no-op (this sensor creates Frappe tickets directly rather
         than launching a Dagster job).
     """
+    # Resolve lakehouse path, Frappe base URL, and currently open ticket subjects.
     duckdb_path = _duckdb_path()
     frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
     open_subjects: set[str] = set()
     client: Any = None
+    # Query open `HD Ticket` subjects via `SharedFrappeClient` to avoid duplicate alerts.
     try:
         client = _open_frappe_client(frappe_url, timeout=10)
         for item in client.list_resource("HD Ticket", fields=["subject", "status"], limit_page_length=500):
+            # Track only active (unresolved/open) ticket subjects for idempotency.
             if str(item.get("status", "")) not in {"Resolved", "Closed"} and item.get("subject"):
                 open_subjects.add(str(item["subject"]))
     except (requests.RequestException, ValueError):
@@ -1201,19 +1207,23 @@ def frappe_intake_governance_sensor(context: SensorEvaluationContext) -> SkipRea
     # Authenticate with Frappe Desk REST API and fetch active unresolved tickets for screening.
     frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
     try:
+        # Open authenticated `SharedFrappeClient` and list open tickets with survey custom fields.
         client = _open_frappe_client(frappe_url, timeout=10)
         tickets = client.list_resource(
             "HD Ticket",
             fields=[
+                # Project standard intake metadata alongside Campus Survey custom fields.
                 "name",
                 "subject",
                 "description",
                 "status",
+                # Include ticket category and custom IRB/cooldown window date fields.
                 "ticket_type",
                 "custom_instrument_code",
                 "custom_proposed_start_date",
                 "custom_proposed_end_date",
             ],
+            # Exclude closed/resolved tickets and bound page size cleanly.
             filters=[["status", "not in", ["Resolved", "Closed"]]],
             limit_page_length=200,
         )
@@ -1239,12 +1249,15 @@ def frappe_intake_governance_sensor(context: SensorEvaluationContext) -> SkipRea
                 fields=["file_name"],
                 filters=[["attached_to_doctype", "=", "HD Ticket"], ["attached_to_name", "=", tname]],
             )
+            # Extract non-empty attached filenames for bulk-CSV FERPA screening.
             attachments_by_ticket[tname] = [str(r.get("file_name") or "") for r in files if r.get("file_name")]
+            # Fetch existing ticket comments so governance notices post idempotently once.
             comments = client.list_resource(
                 "Comment",
                 fields=["content"],
                 filters=[["reference_doctype", "=", "HD Ticket"], ["reference_name", "=", tname]],
             )
+            # Store existing comment bodies keyed by ticket ID.
             comments_by_ticket[tname] = [str(r.get("content") or "") for r in comments if r.get("content")]
         except requests.RequestException:
             continue
@@ -1257,6 +1270,7 @@ def frappe_intake_governance_sensor(context: SensorEvaluationContext) -> SkipRea
         existing_comments_by_ticket=comments_by_ticket,
         duckdb_path=_duckdb_path(),
     )
+    # Exit early when all open tickets pass FERPA & survey cooldown checks.
     if not to_post:
         return SkipReason("All open HD Tickets cleared FERPA & survey cooldown intake screening.")
 
@@ -1264,10 +1278,12 @@ def frappe_intake_governance_sensor(context: SensorEvaluationContext) -> SkipRea
     posted = 0
     for item in to_post:
         try:
+            # Attach comment via shared `SharedFrappeClient.add_comment` and count successes.
             client.add_comment("HD Ticket", item["ticket_name"], item["content"])
             posted += 1
         except requests.RequestException:
             continue
+    # Return Dagster sensor summary indicating total governance comments posted.
     return SkipReason(f"Posted {posted} Frappe intake governance notice comment(s).")
 
 
