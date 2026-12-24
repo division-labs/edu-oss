@@ -122,6 +122,7 @@ SUPERSET_PUBLIC_URL = os.getenv("SUPERSET_PUBLIC_URL", SUPERSET_URL).rstrip("/")
 SUPERSET_PUBLIC_ORIGIN = _origin_for_prefixed_url(SUPERSET_PUBLIC_URL, "/superset")
 OPENMETADATA_URL = os.getenv("OPENMETADATA_HOST", "http://127.0.0.1:8585").rstrip("/")
 OPENMETADATA_PUBLIC_URL = os.getenv("OPENMETADATA_PUBLIC_URL", OPENMETADATA_URL).rstrip("/")
+MINIO_CONSOLE_URL = os.getenv("MINIO_CONSOLE_URL", "http://minio:9001").rstrip("/")
 LEDGER_PATH = Path(__file__).resolve().parents[2] / "data" / "audit" / "ai_query_ledger.jsonl"
 AUDIT_PATH = Path(__file__).resolve().parents[2] / "data" / "audit" / "ai_query_audit.jsonl"
 AUDIT_MAX_BYTES = int(os.getenv("EDUOSS_AUDIT_MAX_BYTES", str(5 * 1024 * 1024)))
@@ -1859,105 +1860,18 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 HTTPStatus.FORBIDDEN,
             )
             return
-        if clean_path in {"/sso/frappe", "/sso/frappe/"}:
-            from urllib.parse import parse_qs, urlparse
-
-            active_env = os.getenv("EDUOSS_ENV", EDUOSS_ENV).strip().lower() or "dev"
-            qs = parse_qs(urlparse(self.path).query)
-            raw_rd = (qs.get("rd") or ["/helpdesk"])[0].replace("\r", "").replace("\n", "")
-            safe_match = re.fullmatch(r"/(?:helpdesk|app|kanban|eduoss-hub)(?:/[A-Za-z0-9._~/% -]*)?", raw_rd)
-            target_rd = safe_match.group(0).replace(" ", "%20") if (safe_match and not raw_rd.startswith("//")) else "/helpdesk"
-            if self._is_standup_mode() or active_env not in {"demo", "dev"}:
-                self._send_bytes(
-                    b'{"error":"Demo SSO password bridge is disabled in standup/production; use native OIDC login."}',
-                    "application/json",
-                    HTTPStatus.NOT_FOUND,
-                )
-                return
-            fr_creds = {
-                "admin": ("admin@eduoss.local", os.getenv("FRAPPE_PASSWORD", "admin")),
-                "ir_analyst_user": ("ir_analyst@eduoss.local", os.getenv("FRAPPE_DEMO_PASSWORD", "analyst")),
-                "provost_user": ("provost_user@eduoss.local", os.getenv("FRAPPE_PROVOST_PASSWORD", "provost")),
-                "dean_eng_user": ("dean_eng_user@eduoss.local", os.getenv("FRAPPE_DEAN_PASSWORD", "deaneng")),
-            }
-            usr, pwd = fr_creds.get(role, fr_creds["provost_user"])
-            set_cookies: list[str] = []
-            try:
-                fr_sess = requests.Session()
-                fr_res = fr_sess.post(f"{FRAPPE_URL}/api/method/login", data={"usr": usr, "pwd": pwd}, timeout=10)
-                if fr_res.ok:
-                    for c in fr_sess.cookies:
-                        set_cookies.append(f"{c.name}={c.value}; Path=/; SameSite=Lax")
-            except requests.RequestException:
-                pass
-            self.send_response(HTTPStatus.FOUND)
-            for sc in set_cookies:
-                self.send_header("Set-Cookie", sanitize_header_value(sc))
-            safe_location = "/login" if not set_cookies else (
-                "/helpdesk" if ("\r" in target_rd or "\n" in target_rd) else sanitize_header_value(target_rd)
-            )
-            self.send_header("Location", safe_location)
-            self.end_headers()
+        if clean_path.startswith("/sso/") and _sso_auth.handle_sso_bridge(
+            self,
+            _sso_auth.SsoBridgeContext(
+                eduoss_env=EDUOSS_ENV,
+                frappe_url=FRAPPE_URL,
+                openmetadata_url=OPENMETADATA_URL,
+                minio_console_url=MINIO_CONSOLE_URL,
+            ),
+            clean_path,
+            role,
+        ):
             return
-        if clean_path in {"/sso/openmetadata", "/sso/openmetadata/"}:
-            import base64
-
-            active_env = os.getenv("EDUOSS_ENV", EDUOSS_ENV).strip().lower() or "dev"
-            if self._is_standup_mode() or active_env not in {"demo", "dev"}:
-                self._send_bytes(
-                    b'{"error":"Demo SSO password bridge is disabled in standup/production; use native OIDC login."}',
-                    "application/json",
-                    HTTPStatus.NOT_FOUND,
-                )
-                return
-            if role not in {"admin", "ir_analyst_user", "provost_user"}:
-                self.send_response(HTTPStatus.FORBIDDEN)
-                self.end_headers()
-                return
-            if role != "admin":
-                self.send_response(HTTPStatus.FOUND)
-                self.send_header("Location", "/signin")
-                self.end_headers()
-                return
-            om_pw = get_secret("OM_ADMIN_PASSWORD", "") or get_secret("OPENMETADATA_ADMIN_PASSWORD", "admin")
-            pw_b64 = base64.b64encode(om_pw.encode("utf-8")).decode()
-            try:
-                om_res = None
-                for om_email in ("admin@open-metadata.org", "admin@localhost", "admin@eduoss.local"):
-                    cand = requests.post(
-                        f"{OPENMETADATA_URL}/api/v1/users/login",
-                        json={"email": om_email, "password": pw_b64},
-                        timeout=10,
-                    )
-                    om_res = cand
-                    if cand.ok:
-                        break
-                assert om_res is not None
-                om_res.raise_for_status()
-                tokens = om_res.json()
-                state_json = json.dumps(
-                    {
-                        "state": {
-                            "oidcIdToken": str(tokens.get("accessToken", "")),
-                            "refreshTokenKey": str(tokens.get("refreshToken", "")),
-                        },
-                        "version": 0,
-                    }
-                )
-                bridge_html = (
-                    "<!doctype html><html><head><meta charset='utf-8'></head><body>"
-                    "<script>try{localStorage.setItem('om-session',"
-                    + json.dumps(state_json)
-                    + ");}catch(e){}window.location.replace('/my-data');</script>"
-                    "</body></html>"
-                )
-                self._send_bytes(bridge_html.encode("utf-8"), "text/html; charset=utf-8")
-                return
-            except requests.RequestException:
-                self.send_response(HTTPStatus.FOUND)
-                self.send_header("Location", "/signin")
-                self.end_headers()
-                return
         if clean_path in {"/portal", "/portal/"}:
             portal_mode = self.headers.get("X-Eduoss-Portal-Mode", "").strip().lower()
             portal_domain = self.headers.get("X-Eduoss-Domain", "").strip() or None
