@@ -296,7 +296,13 @@
           prefix: full,
           bodyText: raw.slice(endPos),
           masthead: {
-            kicker: kickerM ? kickerM[1].replace(/&amp;/g, "&").replace(/&bull;/g, "•").trim() : "",
+            kicker: kickerM
+              ? kickerM[1]
+                  .replace(/&(?:amp|bull);/g, function (ent) {
+                    return ent === "&bull;" ? "•" : "&";
+                  })
+                  .trim()
+              : "",
             title: h1M ? h1M[1].trim() : "",
             sub: subM ? subM[1].trim() : ""
           }
