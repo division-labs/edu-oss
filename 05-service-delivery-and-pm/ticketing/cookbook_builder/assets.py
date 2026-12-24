@@ -43,6 +43,7 @@ def render_extra_css() -> str:
         "__TEXT__": BRAND_PALETTE["text"],
         "__MUTED__": BRAND_PALETTE["muted"],
         "__BORDER__": BRAND_PALETTE["border"],
+        "__BORDER_STRONG__": BRAND_PALETTE["border_strong"],
         "__ACCENT__": BRAND_PALETTE["accent"],
         "__PMED_BG__": p_med.bg,
         "__PMED_BORDER__": p_med.border,

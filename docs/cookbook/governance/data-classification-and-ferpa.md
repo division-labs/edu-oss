@@ -1,14 +1,16 @@
 # Cross-Silo Data Governance Charter & FERPA Policy
 
-- **Document Owner:** Director of Institutional Research / Executive Director of Data & Analytics
-- **Executive Sponsors:** Provost, CFO, CIO, General Counsel
-- **Status:** Complete (Phase 3)
-
----
+> **Document Owner:** Director of Institutional Research / Executive Director of Data & Analytics  
+> **Executive Sponsors:** Provost, CFO, CIO, General Counsel  
+> **Scope:** Institutional dual-axis sensitivity (`L1`–`L4`) and FERPA (`T1`–`T4`) governance standard
 
 ## 1. Purpose & Institutional Mandate
 
-_Establish unified institutional definitions, dual-axis privacy/sensitivity controls, and shared data stewardship across loosely coupled university units (Registrar, Bursar, Financial Aid, Admissions, Academic Deans, and Central IT)._
+This charter establishes unified institutional metric definitions, orthogonal sensitivity (`L1`–`L4`) and statutory FERPA (`T1`–`T4`) controls, and enforceable data stewardship across loosely coupled university units (Registrar, Bursar, Financial Aid, Admissions, Academic Deans, Institutional Research, and Central IT).
+
+- **Single Source of Truth:** Eliminates conflicting spreadsheet definitions by binding every certified dashboard, SQL recipe, and statutory filing to a single governed dbt semantic model and OpenMetadata Business Glossary entry.
+- **Privacy by Architecture:** Enforces minimum-necessary access and FERPA small-cell masking (`n < 10`) in code and database permissions rather than relying on manual analyst disclaimers.
+- **Auditability & Accountability:** Assigns named Domain Owners (`owners`) and IR Data Stewards (`reviewers`) to every dataset, crosswalk, and restatement decision.
 
 ## 2. Governance Structure, Ownership & Decision Rights
 
@@ -27,9 +29,11 @@ Grounded in higher-education data stewardship standards (UT Austin IRUSP, Penn S
 
 ## 3. Disputed Metric Escalation Path
 
-1. Domain Steward review via Business Glossary issue
-2. Cross-Silo Working Group reconciliation (5 business days)
-3. Executive Data Committee binding determination
+When two campus units report conflicting totals or challenge a canonical definition, disputes follow a time-boxed three-stage governance resolution path:
+
+1. **Domain Steward Review (≤ 2 Business Days):** Open a Frappe Helpdesk governance ticket referencing the exact OpenMetadata Business Glossary term, dbt model, and `term_code` / `snapshot_type` filter. The owning Domain Steward and IR Reviewer verify whether a documented Named Variant already covers the use case.
+2. **Cross-Silo Working Group Reconciliation (≤ 5 Business Days):** If the conflict spans multiple functional domains (e.g., Registrar census rules vs. CFO Net Tuition discounting), affected stewards convene to reconcile SQL logic, crosswalk mappings, or glossary disambiguation language.
+3. **Executive Data Committee Binding Determination:** Unresolved policy or statutory methodology conflicts escalate to the Provost, CFO, CIO, and General Counsel for a binding institutional standard, recorded via Git PR and synchronized to OpenMetadata.
 
 ## 4. Dual-Axis Classification: Operational Data Sensitivity vs. Statutory FERPA Status
 
@@ -40,7 +44,7 @@ Consistent with **U.S. Department of Education SPPO / NCES PTAC (2012, 2015)**, 
 | Level | OpenMetadata `Sensitivity` Tag | Scope & Covered Higher-Ed Assets | BI Self-Service & Local AI (`EduAI`) Controls |
 | :---: | :--- | :--- | :--- |
 | **Level 4** | `L4_Restricted` | High-risk statutory PII/PHI/RHI & financial-aid secrets: SSNs/hashes, GLBA/Title IV financial aid & SAI (`sis_financial_aid_*`, `quarantine_orphan_aid`, `snp_financial_aid_snapshots`), HIPAA PHI, and IRB human-subjects RHI / student-level statutory extracts (`mart_acts_cohort_extract`, `fct_survey_frame`, `fct_survey_responses`) | **Strictly blocked** from BI self-service and EduAI; isolated via `REVOKE ALL` / `role_finaid_analyst` and schema segregation |
-| **Level 3** | `L3_Confidential` | Individual-level non-public operational & student records without Level 4 secrets (`sis_student_*`, `raw_external.*`, all Silver `main_silver*` / `snp_student_term_snapshots` / `quarantine_unmapped_programs`), plus any directory record with `has_ferpa_directory_opt_out = true` | Legitimate educational interest / role auth + PostgreSQL RLS required; **blocked** from self-service BI (`university_lakehouse_bi.duckdb`) and EduAI |
+| **Level 3** | `L3_Confidential` | Individual-level non-public operational & student records without Level 4 secrets (`sis_student_*`, `raw_external.*`, all Silver `main_silver*` / `snp_student_term_snapshots` / `quarantine_unmapped_programs`), plus any directory record with `has_ferpa_directory_opt_out = true` | Legitimate educational interest / role auth required: read-only access for `Admin` & `EduOSS_IR_Analyst` via `eduoss_duckdb_analyst` (`main_snapshots` + `main_silver`, governed by `AnalystAccessPolicy`; plaintext SSN forbidden) and Tabularis PgBouncer (`role_ir_analyst`, `NOBYPASSRLS`); **strictly blocked** from `university_lakehouse_bi.duckdb`, `EduOSS_Provost`, `EduOSS_Dean_ENG`, and `EduAI` |
 | **Level 2** | `L2_Internal` | Campus-internal aggregated or departmental operational datasets, including internal financial/budget strategy (`mart_net_tuition_aid`), faculty HR (`sis_faculty_appointments`), and `n < 10`-suppressed Gold marts (`mart_ipeds_retention`, `mart_ipeds_fall_enrollment_gr`, `mart_course_bottlenecks`) | Campus auth + Superset RLS (`provost_user` vs. `dean_eng_user`); EduAI receives **metadata-only** schema + `:memory:` DuckDB RLS |
 | **Level 1** | `L1_Public` | Approved public institutional aggregates (`sem_enrollment_kpis`, `mart_census_control_totals`, `mart_cds_enrollment_admissions`, `mart_ipeds_ef_key_value_upload`), public calendars (`dim_academic_calendar`), and reference schedules (`ref_*`/`xw_*`) | Open internally & eligible for public/external reporting; EduAI metadata-only (`snapshot_type = 'census'`) |
 

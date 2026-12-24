@@ -1,10 +1,8 @@
 # 3-Year Institutional Data & Analytics Modernization Memo
 
-- **To:** President, Provost, Chief Financial Officer, Chief Information Officer
-- **From:** Director of Institutional Research / Executive Director of Data & Analytics
-- **Status:** Reference Proposal Template (Phase 7 — Assign Campus Owners, Funding Gates & Target Dates Before Adoption)
-
----
+> **To:** President, Provost, Chief Financial Officer, Chief Information Officer  
+> **From:** Director of Institutional Research / Executive Director of Data & Analytics  
+> **Usage:** Reference proposal template — assign campus owners, funding gates, and target dates before adoption
 
 ## 1. Executive Summary
 

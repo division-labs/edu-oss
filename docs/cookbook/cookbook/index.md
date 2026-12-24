@@ -1,6 +1,6 @@
 # Certified SQL & Analytics Cookbook
 
-All SQL recipes in this section run **directly against the Certified BI DuckDB snapshot** (`data/university_lakehouse_bi.duckdb` / Superset connection `eduoss_duckdb_bi`) or via **EduAI** (`http://127.0.0.1:8502/`). Every table here is **`L1_Public`** or **`L2_Internal`**, already excludes `L3`/`L4` student PII, and enforces `n < 10` FERPA small-cell masking.
+Test. All SQL recipes in this section run **directly against the Certified BI DuckDB snapshot** (`data/bi/university_lakehouse_bi.duckdb` / Superset connection `eduoss_duckdb_bi`) or via **EduAI** (`/eduai/`). Every table here is **`L1_Public`** or **`L2_Internal`**, excludes `L3`/`L4` student PII, and enforces `n < 10` FERPA small-cell masking. For read-only IR Analyst unit-record work (`eduoss_duckdb_analyst`: `main_snapshots` frozen milestones + `main_silver` overnight Silver), see [Superset BI & RLS](superset-bi-and-rls.md); for zero-download Tabularis → Zstd Parquet (`/exports/ml`) → VSCodium handoffs, see [Engineer Onboarding](../onboarding/new-analytics-engineer.md).
 
 ## Term Codes, Campuses & Colleges Reference
 
@@ -46,3 +46,5 @@ All SQL recipes in this section run **directly against the Certified BI DuckDB s
     [Open Superset BI Guide](superset-bi-and-rls.md)
 
 </div>
+
+Card GridEdit cards inline · syncs live with Split & Markdown+ Add Card×DescriptionUnduplicated headcount by student campus, instructional SCH by class campus, and CDS C1 admissions funnel.Footer LinksIcon Token×DescriptionFTFT retention by college & Pell status, 150% 6-year graduation, and reading `suppression_status`.Footer LinksIcon Token×DescriptionCourse-level DFW bottlenecks (`MATH`, `CHEM`, `ENGL`) and Net Tuition Revenue (`UNRESTRICTED_OP` vs `RESTRICTED_ENDOW`).Footer LinksIcon Token×DescriptionExplore the 6-tab Executive Dashboard, 6 SQL Lab Saved Queries, and Dean RLS boundaries.Footer LinksIcon Token

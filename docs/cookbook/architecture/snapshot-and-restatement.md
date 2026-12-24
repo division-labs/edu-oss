@@ -30,6 +30,14 @@ stateDiagram-v2
 | Late retroactive drop after 10th-day census | Reflected in `'eot'` or live SIS; **excluded** from frozen `'census'` partition | Remains `1` | None (see [FAQ: Census vs. Live Banner](../guides/faq-census-vs-live-data.md)) |
 | Material upstream ETL defect discovered in an official statutory filing | Increment `snapshot_version` (`is_restated = true`, `restatement_reason`) | `1 → 2` | **Dual Control:** Domain Steward + IR Director via `P2_Urgent` Frappe ticket & Git PR |
 
+## 2.1 Choosing Between Frozen Snapshots, Overnight Silver, and Live PgBouncer
+
+| Analytical Need | Recommended Database & Schema | Cadence & Mutability | Authorized Roles |
+| :--- | :--- | :--- | :--- |
+| **Statutory, Board & Historical Cohort Reporting** (IPEDS, SLDS, multi-year retention) | `eduoss_duckdb_analyst` → `main_snapshots.v_student_term_milestones` (unit records) or `eduoss_duckdb_bi` → `main_gold` / `main_semantic` (`snapshot_type = 'census'`) | Frozen at `census` / `midterm` / `eot` milestones; restated only under dual control | Unit records: `Admin`, `EduOSS_IR_Analyst` · Aggregates: All roles (with Dean RLS) |
+| **Day-to-Day Operational Analytics** (admissions funnel pacing, active add/drop, LMS early alerts, post-EOT grade appeals) | `eduoss_duckdb_analyst` → `main_silver.*` (`stg_sis__*`, `int_*`, `stg_crm__prospects_apps`, `stg_lms__activity`) | Refreshed nightly at `03:30 AM` ET (+ intra-day Add/Drop & Census deltas) | `Admin`, `EduOSS_IR_Analyst` (read-only) |
+| **Real-Time Same-Day SIS Lookup** (Registrar/Advising operational checks prior to overnight refresh) | **Tabularis** (`/dba/`) → `sis-pgbouncer` (`ir_analyst_user`, `role_ir_analyst`) | Live OLTP / ODS (`SELECT`-only, `NOBYPASSRLS`, `30s` timeout, `pgaudit` logged) | `Admin`, `IR Analyst` |
+
 ## 3. Audit SQL Recipes
 
 === "Verify Official Census Filing Status"
@@ -52,7 +60,7 @@ stateDiagram-v2
 === "Inspect Post-EOT Amended Grades (Full Lakehouse)"
 
     ```sql
-    -- Run against full lakehouse DuckDB (university_lakehouse.duckdb), not BI snapshot
+    -- Run against full lakehouse DuckDB (university_lakehouse.duckdb)
     SELECT
         term_code,
         subject_code,

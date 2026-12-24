@@ -2,6 +2,8 @@
 
 This catalog is generated directly from dbt `schema.yml` contracts and synchronized to **OpenMetadata** (`:8585`). Only models marked **`L1_Public`** or **`L2_Internal`** are exported to the BI DuckDB snapshot (`university_lakehouse_bi.duckdb`) for **Apache Superset** and **EduAI**.
 
+## Medallion Architecture Overview
+
 ```mermaid
 flowchart LR
     S1["Server 1 OLTP<br/>PostgreSQL 16 + PgBouncer<br/>(L4_Restricted PII/Aid)"] -->|dlt CDC / Extract| BR["Bronze & Staging<br/>MinIO Parquet + DuckDB<br/>(L3/L4 Raw)"]

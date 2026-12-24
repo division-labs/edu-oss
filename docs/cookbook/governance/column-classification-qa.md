@@ -6,9 +6,15 @@ Every table and column governed in OpenMetadata and dbt is synchronized into **`
 
 ```sql
 WITH referenced_columns AS (
-    SELECT 'main_semantic' AS table_schema, 'sem_enrollment_kpis' AS table_name, 'headcount_by_student_campus' AS column_name
+    SELECT
+        'main_semantic' AS table_schema,
+        'sem_enrollment_kpis' AS table_name,
+        'headcount_by_student_campus' AS column_name
     UNION ALL
-    SELECT 'main_gold', 'mart_ipeds_retention', 'cohort_n_suppressed'
+    SELECT
+        'main_gold',
+        'mart_ipeds_retention',
+        'cohort_n_suppressed'
 )
 SELECT
     COUNT(*) AS matched_columns,

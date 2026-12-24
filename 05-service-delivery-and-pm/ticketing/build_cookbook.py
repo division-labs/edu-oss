@@ -26,6 +26,7 @@ from cookbook_builder.manifests import (
     GENERATED_COOKBOOK_PAGES,
     MAX_TAB_SLOTS,
     MAX_TAB_TITLE_LEN,
+    MAX_TABLE_COLS,
 )
 from cookbook_builder.manifests import (
     get_allowed_sections as _get_allowed_sections,
@@ -55,6 +56,7 @@ __all__ = [
     "GENERATED_COOKBOOK_PAGES",
     "MAX_TAB_SLOTS",
     "MAX_TAB_TITLE_LEN",
+    "MAX_TABLE_COLS",
     "SITE_DIR",
     "compute_cookbook_build_hash",
     "get_allowed_sections",
@@ -125,7 +127,8 @@ def _render_business_glossary_markdown() -> str:
         "",
         f"> **Governing Body:** {glossary['domain_committee']}  ",
         f"> **Stewardship Standard:** {glossary['stewardship_standard']}  ",
-        f"> **Catalog Sync:** Verified continuously via `test_glossary_semantic_parity.py` and published to [OpenMetadata]({OPENMETADATA_URL}/).",
+        f"> **Catalog Sync:** Verified continuously via `test_glossary_semantic_parity.py` and published to [OpenMetadata]({OPENMETADATA_URL}/).  ",
+        "> **Role Access Perimeter:** Certified `L1_Public` / `L2_Internal` aggregates are served via `eduoss_duckdb_bi` (Superset for `Admin`, `EduOSS_Provost`, `EduOSS_IR_Analyst`, and `ENG`-RLS `EduOSS_Dean_ENG`; plus metadata-only EduAI). Conformed `L1`–`L3` unit-record snapshots (`main_snapshots`) and overnight Silver tables (`main_silver`) are served read-only via `eduoss_duckdb_analyst` strictly to `Admin` and `EduOSS_IR_Analyst` (plaintext SSN forbidden; `L4_Restricted` excluded by default).",
         "",
         '!!! tip "Why Named Variants Matter"',
         "    Different campus audiences legitimately need different grains of the same concept (for example, *Unduplicated Institutional Headcount* vs. *College Primary-Plan Headcount* vs. *Duplicated Multi-Major Headcount*). Rather than letting units invent silent spreadsheets, `edu-oss` names and governs every official variant.",
@@ -142,10 +145,8 @@ def _render_business_glossary_markdown() -> str:
             f"`{term['sensitivity_level']}` | `{term['ferpa_tier']}` | {models} |"
         )
     lines.append("")
-    lines.append("## Canonical Definitions & Disambiguation Variants")
-    lines.append("")
     for term in glossary["terms"]:
-        lines.append(f"### {term['name']} {{#{term['id']}}}")
+        lines.append(f"## {term['name']} {{#{term['id']}}}")
         lines.append("")
         lines.append(
             f"- **Owner:** `{term['domain_owner']}` · **Snapshot Rule:** `{term['snapshot_rule']}` · "
@@ -183,6 +184,8 @@ def _render_medallion_catalog_markdown() -> str:
             "This catalog is generated directly from dbt `schema.yml` contracts and synchronized to **OpenMetadata** (`:8585`). "
             "Only models marked **`L1_Public`** or **`L2_Internal`** are exported to the BI DuckDB snapshot (`university_lakehouse_bi.duckdb`) for **Apache Superset** and **EduAI**."
         ),
+        "",
+        "## Medallion Architecture Overview",
         "",
         "```mermaid",
         "flowchart LR",
@@ -1023,6 +1026,12 @@ sequenceDiagram
         target.write_text(content, encoding="utf-8")
 
     (DOCS_DIR / "stylesheets" / "extra.css").write_text(render_extra_css(), encoding="utf-8")
+    mermaid_dest = DOCS_DIR / "javascripts" / "mermaid.min.js"
+    mermaid_src = Path(os.getenv("EDUOSS_MERMAID_JS", "/usr/local/share/eduoss/mermaid.min.js"))
+    if mermaid_src.is_file():
+        mermaid_dest.write_bytes(mermaid_src.read_bytes())
+    else:
+        mermaid_dest.write_text("/* Self-hosted mermaid.min.js bundled in eduoss-app image */\n", encoding="utf-8")
     (DOCS_DIR / "javascripts" / "cookbook-editor.js").write_text(
         render_editor_js(editable_set, get_cookbook_tab_summary()),
         encoding="utf-8",
