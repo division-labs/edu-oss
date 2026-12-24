@@ -96,8 +96,11 @@
               if (cw && typeof cw._renderRuns === "function") cw._renderRuns(st.cycle_runs);
             }
             if (st && st.sections && typeof st.sections === "object") {
+              var sectionCards = Array.prototype.slice.call(article.querySelectorAll(".edu-rcard[data-section-key]"));
               Object.keys(st.sections).forEach(function (secKey) {
-                var cEl = article.querySelector('.edu-rcard[data-section-key="' + secKey.replace(/"/g, '\\"') + '"]');
+                var cEl = sectionCards.find(function (el) {
+                  return el.getAttribute("data-section-key") === secKey;
+                });
                 if (!cEl) return;
                 var dEl = cEl.querySelector(".edu-card-dates");
                 if (!dEl) {
@@ -454,7 +457,9 @@
       var clean = String(slug || "").replace(/^#/, "").trim();
       if (!clean) return false;
       if (searchCtrl.isActive()) searchCtrl.clear();
-      var targetEl = stage.querySelector('[id="' + clean.replace(/"/g, '\\"') + '"]');
+      var targetEl = Array.prototype.find.call(stage.querySelectorAll("[id]"), function (el) {
+        return el.id === clean;
+      }) || null;
       if (!targetEl) return false;
       var cardEl = targetEl.classList.contains("edu-rcard") ? targetEl : targetEl.closest(".edu-rcard");
       if (!cardEl) return false;
