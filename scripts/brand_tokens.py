@@ -56,3 +56,99 @@ FIELD_RADIUS = "8px"
 FONT_SANS = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif'
 FONT_DISPLAY = '-apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", sans-serif'
 FONT_MONO = '"SF Mono", "Menlo", ui-monospace, monospace'
+
+
+def brand_css_replacements() -> dict[str, str]:
+    """Return canonical `__TOKEN__` -> CSS value map shared by static CSS template renderers."""
+    p_med = KANBAN_STATUS_PILLS["medium"]
+    p_low = KANBAN_STATUS_PILLS["low"]
+    p_high = KANBAN_STATUS_PILLS["high"]
+    p_urg = KANBAN_STATUS_PILLS["urgent"]
+    p_neu = KANBAN_STATUS_PILLS["neutral"]
+    btn_pri = FLAT_PILL_BUTTONS["primary"]
+    btn_std = FLAT_PILL_BUTTONS["standard"]
+    btn_q = FLAT_PILL_BUTTONS["quiet"]
+    return {
+        "__FONT_SANS__": FONT_SANS,
+        "__FONT_DISPLAY__": FONT_DISPLAY,
+        "__FONT_MONO__": FONT_MONO,
+        "__BG__": BRAND_PALETTE["bg"],
+        "__SURFACE__": BRAND_PALETTE["surface"],
+        "__SURFACE_SUBTLE__": BRAND_PALETTE["surface_subtle"],
+        "__INK__": BRAND_PALETTE["ink"],
+        "__TEXT__": BRAND_PALETTE["text"],
+        "__MUTED__": BRAND_PALETTE["muted"],
+        "__BORDER__": BRAND_PALETTE["border"],
+        "__BORDER_STRONG__": BRAND_PALETTE["border_strong"],
+        "__ACCENT__": BRAND_PALETTE["accent"],
+        "__PMED_BG__": p_med.bg,
+        "__PMED_BORDER__": p_med.border,
+        "__PMED_FG__": p_med.fg,
+        "__PLOW_BG__": p_low.bg,
+        "__PLOW_BORDER__": p_low.border,
+        "__PLOW_FG__": p_low.fg,
+        "__PHIGH_BG__": p_high.bg,
+        "__PHIGH_BORDER__": p_high.border,
+        "__PHIGH_FG__": p_high.fg,
+        "__PURG_BG__": p_urg.bg,
+        "__PURG_BORDER__": p_urg.border,
+        "__PURG_FG__": p_urg.fg,
+        "__PNEU_BG__": p_neu.bg,
+        "__PNEU_BORDER__": p_neu.border,
+        "__PNEU_FG__": p_neu.fg,
+        "__FIELD_RADIUS__": FIELD_RADIUS,
+        "__BTN_PRI_BG__": btn_pri.bg,
+        "__BTN_PRI_HOVER__": btn_pri.hover_bg,
+        "__BTN_PRI_BORDER__": btn_pri.border,
+        "__BTN_PRI_FG__": btn_pri.fg,
+        "__BTN_STD_BG__": btn_std.bg,
+        "__BTN_STD_HOVER__": btn_std.hover_bg,
+        "__BTN_STD_BORDER__": btn_std.border,
+        "__BTN_STD_FG__": btn_std.fg,
+        "__BTN_Q_BG__": btn_q.bg,
+        "__BTN_Q_HOVER__": btn_q.hover_bg,
+        "__BTN_Q_BORDER__": btn_q.border,
+        "__BTN_Q_FG__": btn_q.fg,
+    }
+
+
+def render_brand_css_vars(*, indent: str = "  ") -> str:
+    """Render canonical `--edu-*` CSS custom property declarations for any EduOSS UI surface."""
+    p_med = KANBAN_STATUS_PILLS["medium"]
+    p_low = KANBAN_STATUS_PILLS["low"]
+    p_high = KANBAN_STATUS_PILLS["high"]
+    p_urg = KANBAN_STATUS_PILLS["urgent"]
+    p_neu = KANBAN_STATUS_PILLS["neutral"]
+    lines = [
+        f"--edu-bg: {BRAND_PALETTE['bg']};",
+        f"--edu-surface: {BRAND_PALETTE['surface']};",
+        f"--edu-surface-subtle: {BRAND_PALETTE['surface_subtle']};",
+        f"--edu-border: {BRAND_PALETTE['border']};",
+        f"--edu-border-strong: {BRAND_PALETTE['border_strong']};",
+        f"--edu-ink: {BRAND_PALETTE['ink']};",
+        f"--edu-text: {BRAND_PALETTE['text']};",
+        f"--edu-muted: {BRAND_PALETTE['muted']};",
+        f"--edu-accent: {BRAND_PALETTE['accent']};",
+        f"--edu-ok: {BRAND_PALETTE['ok']};",
+        f"--edu-field-radius: {FIELD_RADIUS};",
+        f"--edu-font-sans: {FONT_SANS};",
+        f"--edu-font-display: {FONT_DISPLAY};",
+        f"--edu-font-mono: {FONT_MONO};",
+        f"--edu-pill-med-bg: {p_med.bg};",
+        f"--edu-pill-med-border: {p_med.border};",
+        f"--edu-pill-med-fg: {p_med.fg};",
+        f"--edu-pill-low-bg: {p_low.bg};",
+        f"--edu-pill-low-border: {p_low.border};",
+        f"--edu-pill-low-fg: {p_low.fg};",
+        f"--edu-pill-high-bg: {p_high.bg};",
+        f"--edu-pill-high-border: {p_high.border};",
+        f"--edu-pill-high-fg: {p_high.fg};",
+        f"--edu-pill-urg-bg: {p_urg.bg};",
+        f"--edu-pill-urg-border: {p_urg.border};",
+        f"--edu-pill-urg-fg: {p_urg.fg};",
+        f"--edu-pill-neu-bg: {p_neu.bg};",
+        f"--edu-pill-neu-border: {p_neu.border};",
+        f"--edu-pill-neu-fg: {p_neu.fg};",
+    ]
+    return "\n".join(f"{indent}{line}" for line in lines)
+

@@ -7,7 +7,6 @@ import logging
 import os
 import re
 import runpy
-import shutil
 import signal
 import sys
 import threading
@@ -34,9 +33,15 @@ for _p in (str(REPO_ROOT), _AI_DIR):
         sys.path.insert(0, _p)
 
 import audit_ledger as _audit_ledger
+import cookbook_api as _cookbook_api
 import cookbook_audit_store as _cookbook_audit_store
 import portal_ui as _portal_ui
 import sso_auth as _sso_auth
+
+_TICKETING_DIR = str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing")
+if _TICKETING_DIR not in sys.path:
+    sys.path.insert(0, _TICKETING_DIR)
+from frappe_client import SharedFrappeClient
 
 
 def _origin_for_prefixed_url(url: str, path_prefix: str) -> str:
@@ -62,21 +67,7 @@ COOKBOOK_LOCK_TTL_S = float(os.getenv("EDUOSS_COOKBOOK_LOCK_TTL_S", "60"))
 
 def _cookbook_office_id_for_path(rel_path: str) -> str:
     """Resolve optional `owner_office` desk identifier from `_custom_tabs.json` for `rel_path`."""
-    section = rel_path.strip("/").split("/", 1)[0]
-    if not section:
-        return ""
-    tabs_file = COOKBOOK_SOURCE_DIR / "_custom_tabs.json"
-    if not tabs_file.is_file():
-        return ""
-    try:
-        tabs = json.loads(tabs_file.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return ""
-    if isinstance(tabs, list):
-        for item in tabs:
-            if isinstance(item, dict) and str(item.get("slug") or "").strip() == section:
-                return str(item.get("owner_office") or "").strip().lower()
-    return ""
+    return _cookbook_api.office_id_for_path(COOKBOOK_SOURCE_DIR, rel_path)
 
 
 def _cookbook_lock_status(
@@ -99,22 +90,11 @@ def _cookbook_lock_status(
 
 def _cookbook_desk_groups_for_path(rel_path: str) -> set[str]:
     """Resolve optional office-desk OIDC groups from `_custom_tabs.json` + `EDUOSS_OFFICES_JSON` for `rel_path`."""
-    owner_office = _cookbook_office_id_for_path(rel_path)
-    if not owner_office:
-        return set()
-    raw_offices = os.getenv("EDUOSS_OFFICES_JSON", "").strip()
-    if not raw_offices:
-        return set()
-    try:
-        offices = json.loads(raw_offices)
-    except json.JSONDecodeError:
-        return set()
-    groups: set[str] = set()
-    if isinstance(offices, list):
-        for off in offices:
-            if isinstance(off, dict) and str(off.get("office_id") or "").strip().lower() == owner_office:
-                groups.update(str(g).strip().lower() for g in (off.get("oidc_groups") or []) if str(g).strip())
-    return groups
+    return _cookbook_api.desk_groups_for_path(
+        COOKBOOK_SOURCE_DIR,
+        rel_path,
+        offices_json=os.getenv("EDUOSS_OFFICES_JSON", ""),
+    )
 
 
 def _acquire_cookbook_lock(rel_path: str, actor: str, *, now: float | None = None) -> tuple[bool, dict[str, object]]:
@@ -909,12 +889,7 @@ FRAPPE_ROLE_EMAILS: dict[str, str] = {
 
 def _submit_to_frappe(role: str, question: str, sql: str, superset_url: str | None = None) -> tuple[str, str]:
     steward, queue = _resolve_steward_for_sql(sql)
-    sess = requests.Session()
-    sess.post(
-        f"{FRAPPE_URL}/api/method/login",
-        data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": get_secret("FRAPPE_PASSWORD", "admin")},
-        timeout=10,
-    ).raise_for_status()
+    client = SharedFrappeClient(FRAPPE_URL, timeout=10)
     sup_line = f"\n\nSuperset SQL Lab Draft:\n{superset_url}" if superset_url else ""
     links = (
         f"\nSuperset Certified Dashboard:\n{SUPERSET_PUBLIC_ORIGIN}/superset/dashboard/eduoss-executive-command-center/\n"
@@ -922,23 +897,18 @@ def _submit_to_frappe(role: str, question: str, sql: str, superset_url: str | No
     )
     q_snip = (question or "Sandbox Query")[:48]
     raised_by = FRAPPE_ROLE_EMAILS.get(role, f"{role}@eduoss.local")
-    res = sess.post(
-        f"{FRAPPE_URL}/api/resource/HD Ticket",
-        json={
-            "subject": f"[P3_Standard] AI Sandbox Verification ({steward}): {q_snip}",
-            "description": (
-                f"Owning Domain Steward: {steward}\nQuestion:\n{question}\n\n"
-                f"Generated SQL (Sandbox):\n{sql}{sup_line}{links}"
-            ),
-            "priority": "Medium",
-            "agent_group": queue,
-            "ticket_type": "Ad-Hoc Data Request",
-            "raised_by": raised_by,
-        },
-        timeout=10,
+    ticket_id = client.create_ticket(
+        subject=f"[P3_Standard] AI Sandbox Verification ({steward}): {q_snip}",
+        description=(
+            f"Owning Domain Steward: {steward}\nQuestion:\n{question}\n\n"
+            f"Generated SQL (Sandbox):\n{sql}{sup_line}{links}"
+        ),
+        priority="Medium",
+        agent_group=queue,
+        ticket_type="Ad-Hoc Data Request",
+        raised_by=raised_by,
     )
-    res.raise_for_status()
-    return str(res.json()["data"]["name"]), steward
+    return ticket_id, steward
 
 
 def _submit_cookbook_cycle_to_frappe(
@@ -953,68 +923,43 @@ def _submit_cookbook_cycle_to_frappe(
     role: str,
 ) -> tuple[str, str]:
     """Instantiate a tracked Frappe HD Ticket / EduOSS Kanban card from a Cookbook SOP checklist."""
-    sess = requests.Session()
-    sess.post(
-        f"{FRAPPE_URL}/api/method/login",
-        data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": get_secret("FRAPPE_PASSWORD", "admin")},
-        timeout=10,
-    ).raise_for_status()
-
-    lower_path = page_path.lower()
-    if "survey" in lower_path:
-        queue = "ir-survey-irb"
-    elif "ipeds" in lower_path or "slds" in lower_path:
-        queue = "ir-steward-registrar"
-    else:
-        queue = "ir-core-analytics"
-    priority = "High" if lower_path.startswith("runbooks/sop-") else "Medium"
-
-    slug = page_path[:-3] if page_path.endswith(".md") else page_path
-    if slug == "index":
-        cookbook_url = f"{COOKBOOK_PUBLIC_URL}/"
-    elif slug.endswith("/index"):
-        cookbook_url = f"{COOKBOOK_PUBLIC_URL}/{slug[:-len('index')]}"
-    else:
-        cookbook_url = f"{COOKBOOK_PUBLIC_URL}/{slug}/"
-
-    lines = [
-        f"Cookbook SOP Template: {page_title} ({page_path})",
-        f"Cycle: {cycle_label}",
-        f"Template Provenance: revision={template_revision}, sha256={template_sha256[:12]}",
-        f"Cookbook Link: {cookbook_url}",
-        f"EduOSS Kanban: {FRAPPE_PUBLIC_ORIGIN}/kanban/",
-        "",
-        "Pre-Approved Checklist Items:",
-    ]
-    current_sec = ""
-    for idx, item in enumerate(items, 1):
-        sec = str(item.get("section") or "").strip()
-        if sec and sec != current_sec:
-            lines.append(f"\n[{sec}]")
-            current_sec = sec
-        mark = "[x]" if item.get("checked") else "[ ]"
-        lines.append(f"{idx}. {mark} {item.get('text', '')}")
-
-    raised_by = actor_email or FRAPPE_ROLE_EMAILS.get(role, f"{role}@eduoss.local")
-    res = sess.post(
-        f"{FRAPPE_URL}/api/resource/HD Ticket",
-        json={
-            "subject": f"[Cycle: {cycle_label}] {page_title}"[:140],
-            "description": "\n".join(lines),
-            "priority": priority,
-            "agent_group": queue,
-            "ticket_type": "Strategic Project Proposal",
-            "raised_by": raised_by,
-        },
-        timeout=10,
+    return _cookbook_api.submit_cookbook_cycle_to_frappe(
+        page_path,
+        page_title,
+        cycle_label,
+        items,
+        template_sha256=template_sha256,
+        template_revision=template_revision,
+        actor_email=actor_email,
+        role=role,
+        frappe_url=FRAPPE_URL,
+        frappe_public_origin=FRAPPE_PUBLIC_ORIGIN,
+        cookbook_public_url=COOKBOOK_PUBLIC_URL,
+        role_emails=FRAPPE_ROLE_EMAILS,
     )
-    res.raise_for_status()
-    ticket_id = str(res.json()["data"]["name"])
-    return ticket_id, f"{FRAPPE_PUBLIC_ORIGIN}/helpdesk/tickets/{ticket_id}"
+
+
+def _cookbook_ctx() -> _cookbook_api.CookbookContext:
+    """Build explicit `CookbookContext` reflecting current module bindings (including test monkeypatches)."""
+    return _cookbook_api.CookbookContext(
+        source_dir=COOKBOOK_SOURCE_DIR,
+        store=COOKBOOK_STORE,
+        edit_lock=COOKBOOK_EDIT_LOCK,
+        edit_roles=COOKBOOK_EDIT_ROLES,
+        lock_ttl_s=COOKBOOK_LOCK_TTL_S,
+        mod_path=COOKBOOK_MOD_PATH,
+        frappe_url=FRAPPE_URL,
+        frappe_public_origin=FRAPPE_PUBLIC_ORIGIN,
+        cookbook_public_url=COOKBOOK_PUBLIC_URL,
+        role_emails=FRAPPE_ROLE_EMAILS,
+        logger=LOGGER,
+        calendar_provider=get_institutional_calendar_context,
+        submit_cycle_fn=_submit_cookbook_cycle_to_frappe,
+    )
 
 
 def _default_ai_runner(question: str, role: str) -> dict[str, object]:
-    mod = runpy.run_path(str(AI_MOD_PATH))
+    mod = _cookbook_api.load_cached_module(AI_MOD_PATH)
     return dict(mod["generate_and_run_text_to_sql"](question, role=role))
 
 
@@ -2038,110 +1983,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
             cal_payload = get_institutional_calendar_context(target_date=dt_arg, quarter_label=q_arg)
             self._send_bytes(json.dumps(cal_payload, default=str).encode("utf-8"), "application/json")
             return
-        if clean_path == "/cookbook-api/session":
-            build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
-            tabs_info = build_mod["get_cookbook_tab_summary"]()
-            self._send_bytes(
-                json.dumps({"role": role, "can_edit": role in COOKBOOK_EDIT_ROLES, **tabs_info}).encode("utf-8"),
-                "application/json",
-            )
-            return
-        if clean_path == "/cookbook-api/lock":
-            from urllib.parse import parse_qs
-            from urllib.parse import urlparse as _urlparse
-
-            qs = parse_qs(_urlparse(self.path).query)
-            rel_path = (qs.get("path") or [""])[0].strip()
-            actor = self._resolve_user_email() or role
-            source_file = self._resolve_cookbook_target(rel_path) if rel_path else None
-            status_obj = _cookbook_lock_status(
-                rel_path,
-                actor,
-                include_actor=(role in COOKBOOK_EDIT_ROLES),
-                source_file=source_file,
-            )
-            self._send_bytes(json.dumps(status_obj).encode("utf-8"), "application/json")
-            return
-        if clean_path == "/cookbook-api/audit":
-            from urllib.parse import parse_qs
-            from urllib.parse import urlparse as _urlparse
-
-            if role not in COOKBOOK_EDIT_ROLES:
-                self._send_bytes(b'{"error":"Cookbook audit log requires Admin or IR Analyst role."}', "application/json", HTTPStatus.FORBIDDEN)
-                return
-            qs = parse_qs(_urlparse(self.path).query)
-            rel_path = (qs.get("path") or [""])[0].strip() or None
-            office_id = (qs.get("office") or [""])[0].strip().lower() or None
-            try:
-                limit = int((qs.get("limit") or ["50"])[0])
-            except ValueError:
-                limit = 50
-            events = COOKBOOK_STORE.list_audit_events(rel_path, office_id=office_id, limit=limit)
-            chain_ok, total_events = COOKBOOK_STORE.verify_chain()
-            self._send_bytes(
-                json.dumps({"events": events, "chain_valid": chain_ok, "total_events": total_events}).encode("utf-8"),
-                "application/json",
-            )
-            return
-        if clean_path == "/cookbook-api/cycle-runs":
-            from urllib.parse import parse_qs
-            from urllib.parse import urlparse as _urlparse
-
-            qs = parse_qs(_urlparse(self.path).query)
-            rel_path = (qs.get("path") or [""])[0].strip() or None
-            cal = get_institutional_calendar_context()
-            default_cycle = str(cal.get("planning_cycle_code") or cal.get("fiscal_year_label") or datetime.now(UTC).strftime("%Y"))
-            runs = COOKBOOK_STORE.list_cycle_runs(rel_path, limit=20)
-            self._send_bytes(
-                json.dumps(
-                    {
-                        "path": rel_path or "",
-                        "default_cycle": default_cycle,
-                        "kanban_url": f"{FRAPPE_PUBLIC_ORIGIN}/kanban/",
-                        "runs": runs,
-                    }
-                ).encode("utf-8"),
-                "application/json",
-            )
-            return
-        if clean_path == "/cookbook-api/page":
-            from urllib.parse import parse_qs
-            from urllib.parse import urlparse as _urlparse
-
-            if role not in COOKBOOK_EDIT_ROLES:
-                self._send_bytes(b'{"error":"Cookbook editing requires Admin or IR Analyst role."}', "application/json", HTTPStatus.FORBIDDEN)
-                return
-            qs = parse_qs(_urlparse(self.path).query)
-            rel_path = (qs.get("path") or [""])[0].strip()
-            actor = self._resolve_user_email() or role
-            lock_st = _cookbook_lock_status(rel_path, actor)
-            if lock_st["locked"] and not lock_st["is_mine"]:
-                self._send_bytes(
-                    json.dumps({**lock_st, "error": f"Page is currently locked by {lock_st['holder']}."}).encode("utf-8"),
-                    "application/json",
-                    HTTPStatus.LOCKED,
-                )
-                return
-            build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
-            editable = set(build_mod["get_editable_cookbook_pages"]())
-            if rel_path not in editable:
-                self._send_bytes(b'{"error":"Page is generated or not editable."}', "application/json", HTTPStatus.BAD_REQUEST)
-                return
-            target = (COOKBOOK_SOURCE_DIR / rel_path).resolve()
-            if not str(target).startswith(str(COOKBOOK_SOURCE_DIR.resolve())) or not target.is_file():
-                self._send_bytes(b'{"error":"Cookbook source page not found."}', "application/json", HTTPStatus.NOT_FOUND)
-                return
-            generated_pages = set(build_mod.get("GENERATED_COOKBOOK_PAGES", ()))
-            self._send_bytes(
-                json.dumps(
-                    {
-                        "path": rel_path,
-                        "content": target.read_text(encoding="utf-8"),
-                        "is_generated": rel_path in generated_pages,
-                    }
-                ).encode("utf-8"),
-                "application/json",
-            )
+        if clean_path.startswith("/cookbook-api/") and _cookbook_api.handle_cookbook_get(self, _cookbook_ctx(), clean_path, role):
             return
         if clean_path.startswith("/api/jobs/"):
             job_id = clean_path.split("/api/jobs/", 1)[1].strip("/")
@@ -2174,447 +2016,13 @@ class AssistantHandler(BaseHTTPRequestHandler):
             return None
         return payload
 
-    def _require_cookbook_editor(self, role: str, message: str) -> bool:
-        if role in COOKBOOK_EDIT_ROLES:
-            return True
-        self._send_bytes(json.dumps({"error": message}).encode("utf-8"), "application/json", HTTPStatus.FORBIDDEN)
-        return False
-
     @staticmethod
     def _resolve_cookbook_target(rel_path: str) -> Path | None:
-        if not rel_path:
-            return None
-        root_resolved = COOKBOOK_SOURCE_DIR.resolve()
-        target = (COOKBOOK_SOURCE_DIR / rel_path).resolve()
-        if not target.is_relative_to(root_resolved) or target == root_resolved:
-            return None
-        return target
-
-    def _handle_cookbook_create_tab(self, role: str, payload: dict[str, object]) -> None:
-        if not self._require_cookbook_editor(role, "Cookbook tab creation requires Admin or IR Analyst role."):
-            return
-        title = re.sub(r"\s+", " ", str(payload.get("title", "")).strip())
-        build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
-        max_len = int(build_mod["MAX_TAB_TITLE_LEN"])
-        max_tabs = int(build_mod["MAX_TAB_SLOTS"])
-        if not title or len(title) > max_len:
-            self._send_bytes(
-                json.dumps({"error": f"Tab title must be 1-{max_len} characters."}).encode("utf-8"),
-                "application/json",
-                HTTPStatus.BAD_REQUEST,
-            )
-            return
-        slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "custom-tab"
-        rel_path = f"{slug}/index.md"
-        target = self._resolve_cookbook_target(rel_path)
-        if target is None:
-            self._send_bytes(b'{"error":"Invalid cookbook tab path."}', "application/json", HTTPStatus.BAD_REQUEST)
-            return
-        with COOKBOOK_EDIT_LOCK:
-            tabs_summary = build_mod["get_cookbook_tab_summary"]()
-            if int(tabs_summary["tab_count"]) >= max_tabs:
-                self._send_bytes(
-                    json.dumps({"error": f"Maximum of {max_tabs} Cookbook tab slots reached."}).encode("utf-8"),
-                    "application/json",
-                    HTTPStatus.BAD_REQUEST,
-                )
-                return
-            tabs_file = COOKBOOK_SOURCE_DIR / "_custom_tabs.json"
-            existing_raw = json.loads(tabs_file.read_text(encoding="utf-8")) if tabs_file.is_file() else []
-            tab_list = [x for x in (existing_raw if isinstance(existing_raw, list) else []) if isinstance(x, dict)]
-            if slug in build_mod["ALLOWED_CUSTOM_SECTIONS"] or any(x.get("slug") == slug for x in tab_list):
-                self._send_bytes(b'{"error":"A Cookbook tab with that name already exists."}', "application/json", HTTPStatus.BAD_REQUEST)
-                return
-            owner_office = str(payload.get("owner_office", "")).strip().lower()
-            tab_entry: dict[str, str] = {"slug": slug, "title": title, "path": rel_path}
-            if owner_office:
-                tab_entry["owner_office"] = owner_office
-            tab_list.append(tab_entry)
-            tabs_file.parent.mkdir(parents=True, exist_ok=True)
-            tabs_file.write_text(json.dumps(tab_list, indent=2) + "\n", encoding="utf-8")
-            initial_md = f"# {title}\n\n## Overview\n\nAdd certified recipes, governance rules, or runbooks for **{title}** here.\n"
-            if not target.exists():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(initial_md, encoding="utf-8")
-            build_mod["main"]()
-            actor = self._resolve_user_email() or role
-            COOKBOOK_STORE.record_mutation(
-                "tab",
-                slug,
-                "create_tab",
-                actor,
-                role,
-                office_id=owner_office,
-                title=title,
-                summary=f"Created Cookbook tab '{title}'",
-            )
-            COOKBOOK_STORE.record_mutation(
-                "page",
-                rel_path,
-                "create",
-                actor,
-                role,
-                parent_key=slug,
-                office_id=owner_office,
-                title=title,
-                content=target.read_text(encoding="utf-8"),
-                summary=f"Created tab index page '{rel_path}'",
-            )
-        log_event(LOGGER, logging.INFO, "Cookbook tab created", slug=slug, path=rel_path, role=role)
-        self._send_bytes(
-            json.dumps({"status": "created", "slug": slug, "path": rel_path, "url": f"/cookbook/{slug}/"}).encode("utf-8"),
-            "application/json",
-        )
-
-    def _handle_cookbook_create_page(self, role: str, payload: dict[str, object]) -> None:
-        if not self._require_cookbook_editor(role, "Cookbook page creation requires Admin or IR Analyst role."):
-            return
-        sec = str(payload.get("section", "")).strip().lower()
-        title = re.sub(r"\s+", " ", str(payload.get("title", "")).strip())
-        build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
-        allowed_sections = build_mod["get_allowed_sections"]()
-        if sec not in allowed_sections or not title:
-            self._send_bytes(b'{"error":"Invalid section or empty title."}', "application/json", HTTPStatus.BAD_REQUEST)
-            return
-        slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "custom-page"
-        rel_path = f"{sec}/{slug}.md"
-        target = self._resolve_cookbook_target(rel_path)
-        if target is None:
-            self._send_bytes(b'{"error":"Invalid cookbook path."}', "application/json", HTTPStatus.BAD_REQUEST)
-            return
-        with COOKBOOK_EDIT_LOCK:
-            manifest_file = COOKBOOK_SOURCE_DIR / "_custom_pages.json"
-            existing_raw = json.loads(manifest_file.read_text(encoding="utf-8")) if manifest_file.is_file() else []
-            custom_list = [x for x in (existing_raw if isinstance(existing_raw, list) else []) if isinstance(x, dict)]
-            if not any(x.get("path") == rel_path for x in custom_list):
-                custom_list.append({"section": sec, "path": rel_path, "title": title})
-                manifest_file.parent.mkdir(parents=True, exist_ok=True)
-                manifest_file.write_text(json.dumps(custom_list, indent=2) + "\n", encoding="utf-8")
-            if not target.exists():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(
-                    f"# {title}\n\n## Overview\n\nAdd your institutional documentation or SQL recipes here.\n",
-                    encoding="utf-8",
-                )
-            build_mod["main"]()
-            actor = self._resolve_user_email() or role
-            COOKBOOK_STORE.record_mutation(
-                "page",
-                rel_path,
-                "create",
-                actor,
-                role,
-                parent_key=sec,
-                office_id=_cookbook_office_id_for_path(rel_path),
-                title=title,
-                content=target.read_text(encoding="utf-8"),
-                summary=f"Created page '{title}' in '{sec}'",
-            )
-        log_event(LOGGER, logging.INFO, "Cookbook page created", path=rel_path, role=role)
-        self._send_bytes(json.dumps({"status": "created", "path": rel_path}).encode("utf-8"), "application/json")
-
-    def _handle_cookbook_delete_page(self, role: str, payload: dict[str, object]) -> None:
-        if not self._require_cookbook_editor(role, "Cookbook page deletion requires Admin or IR Analyst role."):
-            return
-        rel_path = str(payload.get("path", "")).strip()
-        target = self._resolve_cookbook_target(rel_path)
-        if target is None:
-            self._send_bytes(b'{"error":"Invalid cookbook page path."}', "application/json", HTTPStatus.BAD_REQUEST)
-            return
-        build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
-        section_home_urls = {
-            "cookbook": "/cookbook/cookbook/",
-            "governance": "/cookbook/governance/business-glossary-and-metrics/",
-            "runbooks": "/cookbook/architecture/dual-server-lakehouse/",
-            "guides": "/cookbook/guides/campus-data-literacy/",
-        }
-        with COOKBOOK_EDIT_LOCK:
-            manifest_file = COOKBOOK_SOURCE_DIR / "_custom_pages.json"
-            existing_raw = json.loads(manifest_file.read_text(encoding="utf-8")) if manifest_file.is_file() else []
-            custom_list = [x for x in (existing_raw if isinstance(existing_raw, list) else []) if isinstance(x, dict)]
-            matched = [x for x in custom_list if x.get("path") == rel_path]
-            if not matched:
-                self._send_bytes(b'{"error":"Only custom Cookbook pages can be deleted."}', "application/json", HTTPStatus.BAD_REQUEST)
-                return
-            sec = str(matched[0].get("section", "")).strip()
-            remaining = [x for x in custom_list if x.get("path") != rel_path]
-            manifest_file.write_text(json.dumps(remaining, indent=2) + "\n", encoding="utf-8")
-            if target.is_file():
-                target.unlink()
-            build_mod["main"]()
-            actor = self._resolve_user_email() or role
-            COOKBOOK_STORE.record_mutation(
-                "page",
-                rel_path,
-                "delete",
-                actor,
-                role,
-                parent_key=sec,
-                office_id=_cookbook_office_id_for_path(rel_path),
-                summary=f"Deleted custom page '{rel_path}'",
-            )
-        redirect_url = section_home_urls.get(sec, f"/cookbook/{sec}/" if sec else "/cookbook/")
-        log_event(LOGGER, logging.INFO, "Cookbook page deleted", path=rel_path, role=role)
-        self._send_bytes(json.dumps({"status": "deleted", "path": rel_path, "redirect_url": redirect_url}).encode("utf-8"), "application/json")
-
-    def _handle_cookbook_delete_tab(self, role: str, payload: dict[str, object]) -> None:
-        if not self._require_cookbook_editor(role, "Cookbook tab deletion requires Admin or IR Analyst role."):
-            return
-        slug = str(payload.get("slug", "")).strip()
-        build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
-        if not slug or slug in build_mod["ALLOWED_CUSTOM_SECTIONS"]:
-            self._send_bytes(b'{"error":"Built-in Cookbook tabs cannot be deleted."}', "application/json", HTTPStatus.BAD_REQUEST)
-            return
-        target_dir = self._resolve_cookbook_target(slug)
-        if target_dir is None:
-            self._send_bytes(b'{"error":"Invalid cookbook tab slug."}', "application/json", HTTPStatus.BAD_REQUEST)
-            return
-        with COOKBOOK_EDIT_LOCK:
-            tabs_file = COOKBOOK_SOURCE_DIR / "_custom_tabs.json"
-            existing_raw = json.loads(tabs_file.read_text(encoding="utf-8")) if tabs_file.is_file() else []
-            tab_list = [x for x in (existing_raw if isinstance(existing_raw, list) else []) if isinstance(x, dict)]
-            if not any(x.get("slug") == slug for x in tab_list):
-                self._send_bytes(b'{"error":"Custom Cookbook tab not found."}', "application/json", HTTPStatus.NOT_FOUND)
-                return
-            tabs_file.write_text(
-                json.dumps([x for x in tab_list if x.get("slug") != slug], indent=2) + "\n",
-                encoding="utf-8",
-            )
-            manifest_file = COOKBOOK_SOURCE_DIR / "_custom_pages.json"
-            if manifest_file.is_file():
-                pages_raw = json.loads(manifest_file.read_text(encoding="utf-8"))
-                if isinstance(pages_raw, list):
-                    kept = [x for x in pages_raw if isinstance(x, dict) and x.get("section") != slug]
-                    manifest_file.write_text(json.dumps(kept, indent=2) + "\n", encoding="utf-8")
-            if target_dir.is_dir():
-                shutil.rmtree(target_dir)
-            build_mod["main"]()
-            actor = self._resolve_user_email() or role
-            COOKBOOK_STORE.record_mutation(
-                "tab",
-                slug,
-                "delete_tab",
-                actor,
-                role,
-                summary=f"Deleted custom tab '{slug}'",
-            )
-        log_event(LOGGER, logging.INFO, "Cookbook tab deleted", slug=slug, role=role)
-        self._send_bytes(json.dumps({"status": "deleted", "slug": slug, "redirect_url": "/cookbook/"}).encode("utf-8"), "application/json")
-
-    def _handle_cookbook_reset(self, role: str, payload: dict[str, object]) -> None:
-        if not self._require_cookbook_editor(role, "Cookbook reset requires Admin or IR Analyst role."):
-            return
-        rel_path = str(payload.get("path", "")).strip()
-        build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
-        generated_pages = set(build_mod.get("GENERATED_COOKBOOK_PAGES", ()))
-        if rel_path not in generated_pages:
-            self._send_bytes(b'{"error":"Only generated pages support reset."}', "application/json", HTTPStatus.BAD_REQUEST)
-            return
-        target = self._resolve_cookbook_target(rel_path)
-        if target is None:
-            self._send_bytes(b'{"error":"Invalid cookbook path."}', "application/json", HTTPStatus.BAD_REQUEST)
-            return
-        with COOKBOOK_EDIT_LOCK:
-            if target.is_file():
-                target.unlink()
-            build_mod["main"]()
-            refreshed = target.read_text(encoding="utf-8") if target.is_file() else ""
-            actor = self._resolve_user_email() or role
-            COOKBOOK_STORE.record_mutation(
-                "page",
-                rel_path,
-                "reset",
-                actor,
-                role,
-                parent_key=rel_path.split("/", 1)[0] if "/" in rel_path else "",
-                office_id=_cookbook_office_id_for_path(rel_path),
-                content=refreshed,
-                summary=f"Reset generated page '{rel_path}'",
-            )
-        self._send_bytes(json.dumps({"status": "reset", "path": rel_path, "content": refreshed}).encode("utf-8"), "application/json")
-
-    def _handle_cookbook_lock(self, role: str, payload: dict[str, object]) -> None:
-        if not self._require_cookbook_editor(role, "Cookbook editing requires Admin or IR Analyst role."):
-            return
-        rel_path = str(payload.get("path", "")).strip()
-        if not rel_path:
-            self._send_bytes(b'{"error":"path is required."}', "application/json", HTTPStatus.BAD_REQUEST)
-            return
-        actor = self._resolve_user_email() or role
-        ok, lock_info = _acquire_cookbook_lock(rel_path, actor)
-        self._send_bytes(
-            json.dumps(lock_info).encode("utf-8"),
-            "application/json",
-            HTTPStatus.OK if ok else HTTPStatus.LOCKED,
-        )
-
-    def _handle_cookbook_unlock(self, role: str, payload: dict[str, object]) -> None:
-        if not self._require_cookbook_editor(role, "Cookbook editing requires Admin or IR Analyst role."):
-            return
-        rel_path = str(payload.get("path", "")).strip()
-        actor = self._resolve_user_email() or role
-        res = _release_cookbook_lock(rel_path, actor, force=(role == "admin" and bool(payload.get("force"))))
-        self._send_bytes(json.dumps(res).encode("utf-8"), "application/json")
-
-    def _handle_cookbook_save(self, role: str, payload: dict[str, object]) -> None:
-        if not self._require_cookbook_editor(role, "Cookbook editing requires Admin or IR Analyst role."):
-            return
-        rel_path = str(payload.get("path", "")).strip()
-        new_content = payload.get("content")
-        if not isinstance(new_content, str):
-            self._send_bytes(b'{"error":"content must be a string."}', "application/json", HTTPStatus.BAD_REQUEST)
-            return
-        actor = self._resolve_user_email() or role
-        lock_st = _cookbook_lock_status(rel_path, actor)
-        if lock_st["locked"] and not lock_st["is_mine"]:
-            self._send_bytes(
-                json.dumps({**lock_st, "error": f"Page is currently locked by {lock_st['holder']}."}).encode("utf-8"),
-                "application/json",
-                HTTPStatus.LOCKED,
-            )
-            return
-        build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
-        max_table_cols = int(build_mod.get("MAX_TABLE_COLS", 6))
-        in_fence = False
-        for md_line in new_content.splitlines():
-            s_line = md_line.strip()
-            if s_line.startswith(("```", "~~~")):
-                in_fence = not in_fence
-                continue
-            if not in_fence and s_line.startswith("|") and s_line.endswith("|") and "---" not in s_line:
-                col_count = len(s_line.strip("|").split("|"))
-                if col_count > max_table_cols:
-                    self._send_bytes(
-                        json.dumps({"error": f"Cookbook tables are limited to {max_table_cols} columns so content fits cleanly on screen."}).encode("utf-8"),
-                        "application/json",
-                        HTTPStatus.BAD_REQUEST,
-                    )
-                    return
-        editable = set(build_mod["get_editable_cookbook_pages"]())
-        if rel_path not in editable:
-            self._send_bytes(b'{"error":"Page is generated or not editable."}', "application/json", HTTPStatus.BAD_REQUEST)
-            return
-        target = self._resolve_cookbook_target(rel_path)
-        if target is None:
-            self._send_bytes(b'{"error":"Invalid cookbook path."}', "application/json", HTTPStatus.BAD_REQUEST)
-            return
-        with COOKBOOK_EDIT_LOCK:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(new_content, encoding="utf-8")
-            build_mod["main"]()
-            COOKBOOK_STORE.record_mutation(
-                "page",
-                rel_path,
-                "edit",
-                actor,
-                role,
-                parent_key=rel_path.split("/", 1)[0] if "/" in rel_path else "",
-                office_id=_cookbook_office_id_for_path(rel_path),
-                content=new_content,
-                summary=f"Published edits to '{rel_path}'",
-                release_actor_lock=True,
-            )
-        log_event(LOGGER, logging.INFO, "Cookbook page published", path=rel_path, role=role)
-        self._send_bytes(json.dumps({"status": "published", "path": rel_path}).encode("utf-8"), "application/json")
-
-    def _handle_cookbook_cycle_run(self, role: str, payload: dict[str, object]) -> None:
-        if not self._require_cookbook_editor(role, "Starting a Cookbook cycle run requires Admin or IR Analyst role."):
-            return
-        rel_path = str(payload.get("path", "")).strip()
-        target = self._resolve_cookbook_target(rel_path)
-        if target is None or not target.is_file():
-            self._send_bytes(b'{"error":"Cookbook page not found."}', "application/json", HTTPStatus.NOT_FOUND)
-            return
-        raw_md = target.read_text(encoding="utf-8")
-        items = _cookbook_audit_store.extract_markdown_checklist_items(raw_md)
-        if not items:
-            self._send_bytes(
-                b'{"error":"This Cookbook page does not contain a task checklist to instantiate."}',
-                "application/json",
-                HTTPStatus.BAD_REQUEST,
-            )
-            return
-        cal = get_institutional_calendar_context()
-        default_cycle = str(cal.get("planning_cycle_code") or cal.get("fiscal_year_label") or datetime.now(UTC).strftime("%Y"))
-        cycle_label = re.sub(r"\s+", " ", str(payload.get("cycle_label") or default_cycle).strip())[:48]
-        if not cycle_label:
-            self._send_bytes(b'{"error":"cycle_label is required."}', "application/json", HTTPStatus.BAD_REQUEST)
-            return
-
-        existing = COOKBOOK_STORE.get_cycle_run(rel_path, cycle_label)
-        if existing is not None:
-            self._send_bytes(
-                json.dumps(
-                    {
-                        "status": "existing",
-                        "already_exists": True,
-                        "cycle_label": existing["cycle_label"],
-                        "ticket_id": existing["frappe_ticket_id"],
-                        "ticket_url": existing["frappe_ticket_url"],
-                        "kanban_url": f"{FRAPPE_PUBLIC_ORIGIN}/kanban/",
-                        "checklist_count": existing["checklist_count"],
-                        "template_revision": existing["template_revision"],
-                        "template_sha256": existing["template_sha256"],
-                    }
-                ).encode("utf-8"),
-                "application/json",
-            )
-            return
-
-        h1_match = re.search(r"^#\s+(.+?)\s*$", raw_md, re.MULTILINE)
-        page_title = h1_match.group(1).strip() if h1_match else rel_path
-        page_meta, _ = COOKBOOK_STORE.get_resource_bundle(rel_path, include_actor=False, source_file=target)
-        rev = int(str(page_meta.get("revision", 0))) if page_meta is not None else 0
-        tpl_sha = _cookbook_audit_store._sha256_text(raw_md)
-        actor = self._resolve_user_email() or role
-        try:
-            ticket_id, ticket_url = _submit_cookbook_cycle_to_frappe(
-                rel_path,
-                page_title,
-                cycle_label,
-                items,
-                template_sha256=tpl_sha,
-                template_revision=rev,
-                actor_email=actor,
-                role=role,
-            )
-        except requests.RequestException as exc:
-            self._send_bytes(json.dumps({"error": str(exc)}).encode("utf-8"), "application/json", HTTPStatus.BAD_GATEWAY)
-            return
-
-        rec = COOKBOOK_STORE.record_cycle_run(
-            rel_path,
-            cycle_label,
-            template_revision=rev,
-            template_sha256=tpl_sha,
-            checklist_count=len(items),
-            frappe_ticket_id=ticket_id,
-            frappe_ticket_url=ticket_url,
-            actor_email=actor,
-            actor_role=role,
-            office_id=_cookbook_office_id_for_path(rel_path),
-        )
-        log_event(LOGGER, logging.INFO, "Cookbook cycle run started", path=rel_path, cycle=cycle_label, ticket_id=ticket_id, role=role)
-        self._send_bytes(
-            json.dumps(
-                {
-                    "status": "created",
-                    "already_exists": False,
-                    "cycle_label": rec["cycle_label"],
-                    "ticket_id": ticket_id,
-                    "ticket_url": ticket_url,
-                    "kanban_url": f"{FRAPPE_PUBLIC_ORIGIN}/kanban/",
-                    "checklist_count": len(items),
-                    "template_revision": rev,
-                    "template_sha256": tpl_sha,
-                }
-            ).encode("utf-8"),
-            "application/json",
-        )
+        return _cookbook_api.resolve_cookbook_target(COOKBOOK_SOURCE_DIR, rel_path)
 
     def _handle_api_escalate(self, role: str, payload: dict[str, object], question: str) -> None:
         sql = str(payload.get("sql", ""))
-        mod = runpy.run_path(str(AI_MOD_PATH))
+        mod = _cookbook_api.load_cached_module(AI_MOD_PATH)
         try:
             mod["validate_role_scoped_sql"](sql, role=role)
             superset_url = _create_superset_sandbox_query(role, question, sql)
@@ -2667,7 +2075,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
             return
 
         # Fast synchronous sensitivity/RBAC pre-flight rejects adversarial probes before queueing.
-        mod = runpy.run_path(str(AI_MOD_PATH))
+        mod = _cookbook_api.load_cached_module(AI_MOD_PATH)
         try:
             mod["_preflight_question_check"](question, role=role)
         except ValueError as exc:
@@ -2756,20 +2164,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
             return
         question = str(payload.get("question", "")).strip()
 
-        cookbook_routes = {
-            "/cookbook-api/lock": self._handle_cookbook_lock,
-            "/cookbook-api/unlock": self._handle_cookbook_unlock,
-            "/cookbook-api/create-tab": self._handle_cookbook_create_tab,
-            "/cookbook-api/create": self._handle_cookbook_create_page,
-            "/cookbook-api/delete-page": self._handle_cookbook_delete_page,
-            "/cookbook-api/delete-tab": self._handle_cookbook_delete_tab,
-            "/cookbook-api/reset": self._handle_cookbook_reset,
-            "/cookbook-api/save": self._handle_cookbook_save,
-            "/cookbook-api/cycle-run": self._handle_cookbook_cycle_run,
-        }
-        handler = cookbook_routes.get(self.path)
-        if handler is not None:
-            handler(role, payload)
+        if self.path.startswith("/cookbook-api/") and _cookbook_api.handle_cookbook_post(self, _cookbook_ctx(), self.path, role, payload):
             return
         if self.path == "/api/escalate":
             self._handle_api_escalate(role, payload, question)

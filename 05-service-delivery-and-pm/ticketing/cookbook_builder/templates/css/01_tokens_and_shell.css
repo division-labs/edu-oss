@@ -1,0 +1,427 @@
+/* Unified macOS Monochrome + Pastel Theme aligned 1:1 with Portal, EduAI, Cookbook & Kanban */
+html {
+  font-size: 16px !important;
+  font-family: __FONT_SANS__;
+}
+
+:root > *,
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: __INK__;
+  --md-primary-fg-color--light: __TEXT__;
+  --md-primary-fg-color--dark: __INK__;
+  --md-accent-fg-color: __ACCENT__;
+  --md-accent-fg-color--transparent: __PMED_BG__;
+  --md-typeset-a-color: __ACCENT__;
+  --md-default-bg-color: __BG__;
+  --md-code-bg-color: __SURFACE_SUBTLE__;
+  --md-text-font: __FONT_SANS__;
+  --md-code-font: __FONT_MONO__;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-hue: 222;
+  --md-primary-fg-color: __INK__;
+  --md-accent-fg-color: #60a5fa;
+  --md-text-font: __FONT_SANS__;
+  --md-code-font: __FONT_MONO__;
+}
+
+body,
+input,
+textarea,
+button,
+.md-header,
+.md-tabs,
+.md-nav,
+.md-typeset {
+  font-family: __FONT_SANS__;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+code,
+pre,
+kbd,
+.md-typeset code,
+.md-typeset pre > code {
+  font-family: __FONT_MONO__ !important;
+}
+
+/* Flush 1220px unified grid across header, tabs, left rail & content */
+.md-grid,
+.md-header__inner,
+.md-tabs__inner,
+.md-main__inner {
+  max-width: 1220px !important;
+}
+
+.md-header__inner,
+.md-tabs > .md-grid,
+.md-tabs__inner,
+.md-main__inner {
+  padding-left: 28px !important;
+  padding-right: 28px !important;
+}
+
+.md-header__inner {
+  height: 48px !important;
+  min-height: 48px !important;
+}
+
+.md-header__button.md-logo,
+.md-nav__title .md-logo {
+  display: none !important;
+}
+
+.md-header__title,
+.md-header__topic {
+  margin-left: 0 !important;
+  padding-left: 0 !important;
+  font-family: __FONT_DISPLAY__ !important;
+  font-size: 16.5px !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.02em !important;
+  color: __INK__ !important;
+}
+
+.md-search {
+  margin-left: auto !important;
+  padding-right: 0 !important;
+}
+
+.md-search__form {
+  border-radius: __FIELD_RADIUS__ !important;
+}
+
+/* Calm light header without noisy GitHub stars/forks pill */
+.md-header__source,
+a.md-content__button[title*="View"] {
+  display: none !important;
+}
+
+[data-md-color-scheme="default"] .md-header,
+[data-md-color-scheme="default"] .md-tabs {
+  background-color: #ffffff;
+  color: __INK__;
+  border-bottom: 1px solid __BORDER__;
+  box-shadow: none;
+}
+
+[data-md-color-scheme="default"] .md-header__button,
+[data-md-color-scheme="default"] .md-tabs__link {
+  color: __MUTED__;
+  font-weight: 500;
+}
+
+[data-md-color-scheme="default"] .md-tabs__link--active {
+  color: __ACCENT__;
+  font-weight: 600;
+}
+
+[data-md-color-scheme="default"] .md-tabs__link:hover {
+  color: __ACCENT__;
+}
+
+/* Non-scrolling top tab bar with uniform 24px spacing & left-pinned + circle */
+.md-tabs__list {
+  display: flex !important;
+  align-items: center !important;
+  gap: 24px !important;
+  overflow: hidden !important;
+  white-space: nowrap !important;
+  padding-left: 0 !important;
+  padding-right: 24px !important;
+  margin-left: 0 !important;
+}
+
+.md-tabs__item {
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+  height: auto !important;
+}
+
+.md-tabs__link {
+  margin-top: 0 !important;
+  padding: 0.65rem 0.1rem !important;
+}
+
+[data-md-color-scheme="default"] .md-search__input {
+  background-color: #f5f5f7;
+  color: __INK__;
+  border: 1px solid __BORDER__;
+  border-radius: __FIELD_RADIUS__;
+}
+
+[data-md-color-scheme="default"] .md-search__input::placeholder,
+[data-md-color-scheme="default"] .md-search__icon {
+  color: __MUTED__;
+}
+
+/* Shared 24x24 symmetrical circular + button & inline creation field */
+.edu-circle-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: __PNEU_BG__;
+  border: 1px solid __PNEU_BORDER__;
+  color: __PNEU_FG__;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.edu-circle-icon:hover {
+  background: __PMED_BG__;
+  border-color: __PMED_BORDER__;
+  color: __PMED_FG__;
+}
+
+.edu-inline-create {
+  display: inline-flex;
+  align-items: center;
+}
+
+.edu-inline-create-input {
+  width: 176px;
+  height: 26px;
+  border: 1px solid rgba(37, 99, 235, 0.45);
+  border-radius: __FIELD_RADIUS__;
+  padding: 0 9px;
+  font-size: 12.5px;
+  background: #ffffff;
+  color: #111827;
+  outline: none;
+}
+
+.edu-rail-top {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 4px 8px 10px;
+}
+
+.edu-btn-danger {
+  background: #ffffff;
+  border-color: rgba(185, 28, 28, 0.25);
+  color: #b91c1c;
+}
+
+.edu-btn-danger:hover {
+  background: #fef2f2;
+  border-color: rgba(185, 28, 28, 0.42);
+  color: #991b1b;
+}
+
+.md-tabs__item.edu-custom-tab-item {
+  position: relative !important;
+  display: inline-flex !important;
+  align-items: center !important;
+}
+
+.edu-tab-del {
+  position: absolute;
+  left: calc(100% + 4px);
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.edu-tab-del,
+.edu-rail-del {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #9ca3af;
+  cursor: pointer;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 140ms ease, background 140ms ease, color 140ms ease;
+}
+
+.md-tabs__item.edu-custom-tab-item:hover .edu-tab-del,
+.md-tabs__item.edu-custom-tab-item:focus-within .edu-tab-del,
+.edu-rail-item-row:hover .edu-rail-del,
+.edu-rail-item-row:focus-within .edu-rail-del {
+  opacity: 1;
+}
+
+.edu-tab-del:hover,
+.edu-rail-del:hover {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.edu-rail-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.edu-rail-item-row > .md-nav__link {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Uniform top spacing & canvas across all Cookbook pages (zero vertical jitter or white flash on nav) */
+html,
+body {
+  background-color: __BG__;
+}
+
+.md-main__inner {
+  margin-top: 0.7rem !important;
+}
+
+/* Hide redundant TOC right rail & footer on card-enhanced pages so viewport fits cleanly */
+.edu-page-enhanced .md-sidebar--secondary,
+.edu-page-enhanced .md-footer {
+  display: none;
+}
+
+.edu-page-enhanced .md-content__inner {
+  margin-bottom: 0;
+  padding-bottom: 0.4rem;
+}
+
+.edu-page-enhanced .md-typeset {
+  max-width: none;
+}
+
+/* Unified no-drawer responsive navigation below 1220px (keeps desktop tab bar + active rail grammar, zero book icon or slide-out drawer) */
+@media screen and (max-width: 76.1875em) {
+  .md-header__inner > button.md-header__button.md-icon,
+  label.md-header__button[for="__drawer"],
+  .md-overlay,
+  .md-nav--primary > .md-nav__title,
+  .md-sidebar--primary .md-nav--secondary {
+    display: none !important;
+  }
+
+  .md-tabs {
+    display: block !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .md-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .md-sidebar--primary {
+    position: static !important;
+    top: auto !important;
+    left: auto !important;
+    transform: none !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+    width: 13.2rem !important;
+    min-width: 13.2rem !important;
+    height: auto !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    z-index: auto !important;
+    display: block !important;
+    padding: 0.85rem 0.6rem 0 0 !important;
+  }
+
+  .md-sidebar--primary .md-sidebar__scrollwrap,
+  .md-sidebar--primary .md-sidebar__inner,
+  .md-sidebar--primary .md-nav--primary {
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    visibility: visible !important;
+  }
+
+  .md-nav--primary > .md-nav__list > .md-nav__item:not(.md-nav__item--active) {
+    display: none !important;
+  }
+
+  .md-nav--primary > .md-nav__list > .md-nav__item--active > label.md-nav__link {
+    display: none !important;
+  }
+
+  .md-nav--primary .md-nav--nested,
+  .md-nav--primary .md-nav__item--active > .md-nav:not(.md-nav--secondary) {
+    position: static !important;
+    display: block !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    transform: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    pointer-events: auto !important;
+  }
+
+  .md-nav--primary .md-nav__item--active > .md-nav > .md-nav__title {
+    display: none !important;
+  }
+
+  .md-nav--primary .md-nav__list {
+    padding: 0 !important;
+  }
+
+  .md-nav--primary .md-nav__link {
+    padding: 0.34rem 0.6rem !important;
+    font-size: 0.78rem !important;
+  }
+}
+
+@media screen and (max-width: 54em) {
+  .md-main__inner.md-grid {
+    flex-direction: column !important;
+  }
+
+  .md-sidebar--primary {
+    width: 100% !important;
+    min-width: 0 !important;
+    padding: 0 0 0.5rem 0 !important;
+    border-bottom: 1px solid __BORDER__;
+    margin-bottom: 0.75rem !important;
+  }
+
+  .md-sidebar--primary .md-nav--primary {
+    display: flex !important;
+    align-items: center !important;
+    gap: 0.4rem !important;
+    overflow-x: auto !important;
+    scrollbar-width: none;
+  }
+
+  .md-sidebar--primary .md-nav--primary::-webkit-scrollbar {
+    display: none;
+  }
+
+  .md-sidebar--primary .edu-rail-top {
+    padding: 0 !important;
+    flex-shrink: 0;
+  }
+
+  .md-nav--primary .md-nav__item--active > .md-nav > .md-nav__list {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    gap: 0.25rem !important;
+  }
+
+  .md-nav--primary .md-nav__item--active > .md-nav > .md-nav__list > .md-nav__item {
+    flex-shrink: 0;
+  }
+
+  .md-nav--primary .md-nav__link {
+    white-space: nowrap !important;
+  }
+}
+
+
