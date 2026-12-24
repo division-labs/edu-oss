@@ -749,6 +749,173 @@ def frappe_quarantine_triage_sensor(context: SensorEvaluationContext) -> SkipRea
     return SkipReason(reason)
 
 
+def evaluate_intake_governance(
+    tickets: list[dict[str, object]],
+    *,
+    attachments_by_ticket: dict[str, list[str]] | None = None,
+    existing_comments_by_ticket: dict[str, list[str]] | None = None,
+    duckdb_path: Path | None = None,
+) -> list[dict[str, str]]:
+    """Evaluate open Frappe HD Tickets for FERPA/GLBA intake risks and 30-day survey cooldown collisions."""
+    email_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing" / "configure_email.py"))
+    survey_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing" / "survey_calendar_guard.py"))
+    assess_ferpa = email_mod["assess_inbound_email_ferpa_risk"]
+    check_survey = survey_mod["check_survey_window_conflicts"]
+
+    att_map = attachments_by_ticket or {}
+    cmt_map = existing_comments_by_ticket or {}
+    db_path = duckdb_path or _duckdb_path()
+    comments_to_post: list[dict[str, str]] = []
+
+    for ticket in tickets:
+        tname = str(ticket.get("name") or "").strip()
+        if not tname:
+            continue
+        status = str(ticket.get("status") or "").strip()
+        if status in {"Resolved", "Closed"}:
+            continue
+        subj = str(ticket.get("subject") or "")
+        desc = str(ticket.get("description") or "")
+        prior_blob = "\n".join(cmt_map.get(tname, []))
+
+        # 1. Inbound email / ticket FERPA & bulk-attachment screening
+        if "[FERPA / GLBA INTAKE NOTICE]" not in prior_blob:
+            risk = assess_ferpa(subj, desc, att_map.get(tname, ()))
+            if bool(risk.get("flagged")) and str(risk.get("warning_banner") or ""):
+                comments_to_post.append(
+                    {
+                        "ticket_name": tname,
+                        "comment_type": "Comment",
+                        "content": str(risk["warning_banner"]),
+                    }
+                )
+
+        # 2. Structured Campus Human-Subjects Survey 30-day cooldown & calendar blackout check
+        ttype = str(ticket.get("ticket_type") or "").strip()
+        s_date = str(ticket.get("custom_proposed_start_date") or "").strip()
+        e_date = str(ticket.get("custom_proposed_end_date") or "").strip()
+        if (
+            ttype == "Campus Human-Subjects Survey"
+            and s_date
+            and e_date
+            and "[SURVEY COOLDOWN / CALENDAR NOTICE]" not in prior_blob
+        ):
+            inst_code = str(ticket.get("custom_instrument_code") or "CAMPUS_SURVEY").strip() or "CAMPUS_SURVEY"
+            try:
+                res = check_survey(inst_code, s_date, e_date, duckdb_path=db_path)
+            except ValueError as exc:
+                comments_to_post.append(
+                    {
+                        "ticket_name": tname,
+                        "comment_type": "Comment",
+                        "content": f"[SURVEY COOLDOWN / CALENDAR NOTICE] Invalid proposed survey window ({s_date}..{e_date}): {exc}",
+                    }
+                )
+                continue
+            conflicts = res.get("conflicts") or []
+            if conflicts and isinstance(conflicts, list):
+                summary_lines = [
+                    f"- {c.get('conflict_type')}: {c.get('event_name')} ({c.get('window')})"
+                    for c in conflicts
+                    if isinstance(c, dict)
+                ]
+                comments_to_post.append(
+                    {
+                        "ticket_name": tname,
+                        "comment_type": "Comment",
+                        "content": (
+                            f"[SURVEY COOLDOWN / CALENDAR NOTICE] Proposed {inst_code} window ({s_date} .. {e_date}) "
+                            f"has {len(summary_lines)} calendar/cooldown conflict(s):\n" + "\n".join(summary_lines)
+                        ),
+                    }
+                )
+
+    return comments_to_post
+
+
+@sensor(minimum_interval_seconds=300)
+def frappe_intake_governance_sensor(context: SensorEvaluationContext) -> SkipReason:
+    """Screen open Frappe HD Tickets for FERPA intake risk and 30-day survey cooldown conflicts."""
+    frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+    sess = requests.Session()
+    try:
+        sess.post(
+            f"{frappe_url}/api/method/login",
+            data={"usr": os.getenv("FRAPPE_USER", "Administrator"), "pwd": get_secret("FRAPPE_PASSWORD", "admin")},
+            timeout=5,
+        ).raise_for_status()
+        res = sess.get(
+            f"{frappe_url}/api/resource/HD Ticket",
+            params={
+                "fields": (
+                    '["name","subject","description","status","ticket_type",'
+                    '"custom_instrument_code","custom_proposed_start_date","custom_proposed_end_date"]'
+                ),
+                "filters": '[["status","not in",["Resolved","Closed"]]]',
+                "limit_page_length": 200,
+            },
+            timeout=10,
+        )
+        res.raise_for_status()
+        tickets = [dict(t) for t in res.json().get("data", []) if isinstance(t, dict)]
+    except requests.RequestException as exc:
+        return SkipReason(f"Frappe unreachable for intake governance screening ({exc}).")
+
+    if not tickets:
+        return SkipReason("No open HD Tickets requiring intake governance screening.")
+
+    attachments_by_ticket: dict[str, list[str]] = {}
+    comments_by_ticket: dict[str, list[str]] = {}
+    for t in tickets:
+        tname = str(t.get("name") or "")
+        if not tname:
+            continue
+        try:
+            f_res = sess.get(
+                f"{frappe_url}/api/resource/File",
+                params={"fields": '["file_name"]', "filters": f'[["attached_to_doctype","=","HD Ticket"],["attached_to_name","=","{tname}"]]'},
+                timeout=8,
+            )
+            if f_res.ok:
+                attachments_by_ticket[tname] = [str(r.get("file_name") or "") for r in f_res.json().get("data", []) if r.get("file_name")]
+            c_res = sess.get(
+                f"{frappe_url}/api/resource/Comment",
+                params={"fields": '["content"]', "filters": f'[["reference_doctype","=","HD Ticket"],["reference_name","=","{tname}"]]'},
+                timeout=8,
+            )
+            if c_res.ok:
+                comments_by_ticket[tname] = [str(r.get("content") or "") for r in c_res.json().get("data", []) if r.get("content")]
+        except requests.RequestException:
+            continue
+
+    to_post = evaluate_intake_governance(
+        tickets,
+        attachments_by_ticket=attachments_by_ticket,
+        existing_comments_by_ticket=comments_by_ticket,
+        duckdb_path=_duckdb_path(),
+    )
+    if not to_post:
+        return SkipReason("All open HD Tickets cleared FERPA & survey cooldown intake screening.")
+
+    posted = 0
+    for item in to_post:
+        try:
+            sess.post(
+                f"{frappe_url}/api/resource/Comment",
+                json={
+                    "comment_type": "Comment",
+                    "reference_doctype": "HD Ticket",
+                    "reference_name": item["ticket_name"],
+                    "content": item["content"],
+                },
+                timeout=10,
+            ).raise_for_status()
+            posted += 1
+        except requests.RequestException:
+            continue
+    return SkipReason(f"Posted {posted} Frappe intake governance notice comment(s).")
+
+
 _VENV_DBT = REPO_ROOT / ".venv" / ("Scripts" if os.name == "nt" else "bin") / ("dbt.exe" if os.name == "nt" else "dbt")
 _DBT_EXECUTABLE = str(_VENV_DBT) if _VENV_DBT.exists() else "dbt"
 
@@ -775,6 +942,7 @@ defs = Definitions(
         intraday_census_calendar_sensor,
         elt_failure_alert_sensor,
         frappe_quarantine_triage_sensor,
+        frappe_intake_governance_sensor,
     ],
     resources={"dbt": DbtCliResource(project_dir=os.fspath(DBT_PROJECT_DIR), dbt_executable=_DBT_EXECUTABLE)},
 )

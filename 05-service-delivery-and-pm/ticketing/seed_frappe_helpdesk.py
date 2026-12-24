@@ -509,6 +509,35 @@ class FrappeClient(SharedFrappeClient):
                     timeout=15,
                 ).raise_for_status()
 
+    def ensure_survey_custom_fields(self) -> None:
+        """Seed structured Campus Human-Subjects Survey intake fields on HD Ticket."""
+        cond = "eval:doc.ticket_type=='Campus Human-Subjects Survey'"
+        specs = [
+            ("HD Ticket-custom_instrument_code", "custom_instrument_code", "Survey Instrument Code", "Data", "ticket_type"),
+            ("HD Ticket-custom_irb_approval_number", "custom_irb_approval_number", "IRB Approval Number", "Data", "custom_instrument_code"),
+            ("HD Ticket-custom_proposed_start_date", "custom_proposed_start_date", "Proposed Start Date", "Date", "custom_irb_approval_number"),
+            ("HD Ticket-custom_proposed_end_date", "custom_proposed_end_date", "Proposed End Date", "Date", "custom_proposed_start_date"),
+        ]
+        for cf_name, fieldname, label, fieldtype, insert_after in specs:
+            payload = {
+                "dt": "HD Ticket",
+                "fieldname": fieldname,
+                "label": label,
+                "fieldtype": fieldtype,
+                "insert_after": insert_after,
+                "depends_on": cond,
+            }
+            r = self.session.get(
+                f"{self.base_url}/api/resource/Custom Field",
+                params={"filters": f'[["name","=","{cf_name}"]]'},
+                timeout=15,
+            )
+            r.raise_for_status()
+            if r.json().get("data"):
+                self.session.put(f"{self.base_url}/api/resource/Custom Field/{cf_name}", json=payload, timeout=15).raise_for_status()
+            else:
+                self.session.post(f"{self.base_url}/api/resource/Custom Field", json={"name": cf_name, **payload}, timeout=15).raise_for_status()
+
     def ensure_saved_reply(self, title: str, message: str) -> None:
         r = self.session.get(
             f"{self.base_url}/api/resource/HD Saved Reply",
@@ -1495,6 +1524,7 @@ def main() -> None:
             if reply_txt:
                 client.ensure_ticket_reply(tid, subj, reply_txt, sender="ir_analyst@eduoss.local")
 
+    client.ensure_survey_custom_fields()
     client.ensure_kanban_board()
     client.ensure_pm_dashboard()
     client.cleanup_upstream_defaults()

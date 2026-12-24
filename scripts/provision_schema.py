@@ -59,7 +59,7 @@ class RuntimeSizingConfig(BaseModel):
     duckdb_threads: int = Field(default=2, ge=1, le=32)
     dlt_workers: int = Field(default=1, ge=1, le=8)
     seed_scale: Literal["ci", "full"] = "full"
-    profiles: list[ProfileName] = Field(default_factory=lambda: ["demo-auth", "admin", "ide"])
+    profiles: list[ProfileName] = Field(default_factory=lambda: ["demo-auth", "admin", "ide", "mail-demo"])
     pull_policy: Literal["missing", "always", "never"] = "missing"
     ollama_host: str = "http://host.docker.internal:11434"
     ollama_upstream: str = ""
