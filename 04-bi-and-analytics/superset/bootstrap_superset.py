@@ -21,6 +21,7 @@ _SCRIPTS_DIR = str(_REPO_ROOT / "scripts")
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
+from service_clients import login_superset
 from structured_log import get_logger, log_event
 
 SUP_LOGGER = get_logger("eduoss.superset")
@@ -390,18 +391,14 @@ class SupersetClient:
     def __init__(self, base_url: str, username: str, password: str) -> None:
         self.base_url = base_url
         self.session = requests.Session()
-        resp = self.session.post(
-            f"{self.base_url}/api/v1/security/login",
-            json={
-                "username": username,
-                "password": password,
-                "provider": "db",
-                "refresh": True,
-            },
+        token = login_superset(
+            self.base_url,
+            username,
+            password,
+            session=self.session,
             timeout=30,
+            raise_for_status=True,
         )
-        resp.raise_for_status()
-        token = resp.json()["access_token"]
         self.session.headers.update({"Authorization": f"Bearer {token}"})
         csrf_resp = self.session.get(
             f"{self.base_url}/api/v1/security/csrf_token/",

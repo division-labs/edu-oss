@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from http import HTTPStatus
 from pathlib import Path
@@ -23,6 +24,7 @@ if _SCRIPTS_DIR not in sys.path:
 
 from http_security import sanitize_header_value
 from runtime_secrets import get_secret
+from service_clients import login_openmetadata
 from structured_log import get_logger, log_event
 
 AUTH_LOGGER = get_logger("eduoss.auth")
@@ -177,6 +179,34 @@ def _sanitize_relative_redirect(raw_rd: str, *, allow_pattern: str, default: str
     return default
 
 
+MINIO_LIGHT_THEME_DEFAULT: tuple[str, str] = ("dark-mode", "off")
+
+PLATFORM_LIGHT_THEME_STORAGE_DEFAULTS: tuple[tuple[str, str], ...] = (
+    ("dagster-theme", '"Light"'),
+    ("_mlflow_dark_mode_toggle_enabled", "false"),
+    ("databricks-dark-mode-pref", "light"),
+    MINIO_LIGHT_THEME_DEFAULT,
+)
+
+
+def render_local_storage_js(
+    *,
+    set_items: Sequence[tuple[str, str]] = (),
+    default_items: Sequence[tuple[str, str]] = (),
+) -> str:
+    """Render safe `window.localStorage` assignments (unconditional or default-if-unset)."""
+    lines: list[str] = []
+    for key, val in set_items:
+        lines.append(f"window.localStorage.setItem({json.dumps(key)}, {json.dumps(val)});")
+    for key, val in default_items:
+        k_js = json.dumps(key)
+        lines.append(
+            f"if (window.localStorage.getItem({k_js}) === null) {{"
+            f" window.localStorage.setItem({k_js}, {json.dumps(val)}); }}"
+        )
+    return "\n    ".join(lines)
+
+
 def _send_cookie_redirect(handler: _SsoRequestHandler, set_cookies: list[str], location: str) -> None:
     """Send an HTTP 302 redirect carrying sanitized `Set-Cookie` headers."""
     handler.send_response(HTTPStatus.FOUND)
@@ -184,6 +214,32 @@ def _send_cookie_redirect(handler: _SsoRequestHandler, set_cookies: list[str], l
         handler.send_header("Set-Cookie", sanitize_header_value(sc))
     handler.send_header("Location", sanitize_header_value(location))
     handler.end_headers()
+
+
+def _send_localstorage_bridge(
+    handler: _SsoRequestHandler,
+    *,
+    location: str,
+    set_items: Sequence[tuple[str, str]] = (),
+    default_items: Sequence[tuple[str, str]] = (),
+    set_cookies: Sequence[str] = (),
+) -> None:
+    """Send a no-store HTML bridge that hydrates `localStorage`, attaches cookies, and redirects."""
+    storage_js = render_local_storage_js(set_items=set_items, default_items=default_items)
+    bridge_html = (
+        "<!doctype html><html><head><meta charset='utf-8'></head><body>"
+        f"<script>try{{{storage_js}}}catch(_e){{}}"
+        f"window.location.replace({json.dumps(location)});</script>"
+        "</body></html>"
+    )
+    extra_headers: dict[str, str] = {"Cache-Control": "no-store"}
+    if set_cookies:
+        extra_headers["Set-Cookie"] = sanitize_header_value(set_cookies[0])
+    handler._send_bytes(
+        bridge_html.encode("utf-8"),
+        "text/html; charset=utf-8",
+        extra_headers=extra_headers,
+    )
 
 
 def _bridge_frappe(handler: _SsoRequestHandler, ctx: SsoBridgeContext, role: str) -> None:
@@ -236,21 +292,11 @@ def _bridge_openmetadata(handler: _SsoRequestHandler, ctx: SsoBridgeContext, rol
         _send_cookie_redirect(handler, [], "/signin")
         return
     om_pw = get_secret("OM_ADMIN_PASSWORD", "") or get_secret("OPENMETADATA_ADMIN_PASSWORD", "admin")
-    pw_b64 = base64.b64encode(om_pw.encode("utf-8")).decode()
     try:
-        om_res = None
-        for om_email in ("admin@open-metadata.org", "admin@localhost", "admin@eduoss.local"):
-            cand = requests.post(
-                f"{ctx.openmetadata_url}/api/v1/users/login",
-                json={"email": om_email, "password": pw_b64},
-                timeout=10,
-            )
-            om_res = cand
-            if cand.ok:
-                break
-        assert om_res is not None
-        om_res.raise_for_status()
-        tokens = om_res.json()
+        tokens = login_openmetadata(ctx.openmetadata_url, om_pw, timeout=10)
+        if not tokens:
+            _send_cookie_redirect(handler, [], "/signin")
+            return
         state_json = json.dumps(
             {
                 "state": {
@@ -260,20 +306,17 @@ def _bridge_openmetadata(handler: _SsoRequestHandler, ctx: SsoBridgeContext, rol
                 "version": 0,
             }
         )
-        bridge_html = (
-            "<!doctype html><html><head><meta charset='utf-8'></head><body>"
-            "<script>try{localStorage.setItem('om-session',"
-            + json.dumps(state_json)
-            + ");}catch(e){}window.location.replace('/my-data');</script>"
-            "</body></html>"
+        _send_localstorage_bridge(
+            handler,
+            location="/my-data",
+            set_items=(("om-session", state_json),),
         )
-        handler._send_bytes(bridge_html.encode("utf-8"), "text/html; charset=utf-8")
     except requests.RequestException:
         _send_cookie_redirect(handler, [], "/signin")
 
 
 def _bridge_minio(handler: _SsoRequestHandler, ctx: SsoBridgeContext, role: str) -> None:
-    """Authenticate verified portal admin to MinIO Console and redirect with `token` cookie."""
+    """Authenticate verified portal admin to MinIO Console, default Light mode, and redirect."""
     if not _allow_demo_bridge(handler, ctx):
         return
     if role != "admin":
@@ -311,7 +354,12 @@ def _bridge_minio(handler: _SsoRequestHandler, ctx: SsoBridgeContext, role: str)
                 set_cookies.append(f"{c.name}={c.value}; Path=/; HttpOnly; SameSite=Lax")
     except requests.RequestException:
         pass
-    _send_cookie_redirect(handler, set_cookies, target_rd)
+    _send_localstorage_bridge(
+        handler,
+        location=target_rd,
+        default_items=(MINIO_LIGHT_THEME_DEFAULT,),
+        set_cookies=set_cookies,
+    )
 
 
 def handle_sso_bridge(

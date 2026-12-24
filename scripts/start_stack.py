@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import base64
 import os
 import socket
 import subprocess
@@ -15,10 +14,14 @@ from pathlib import Path
 import requests
 from dotenv import dotenv_values
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
 from scripts.console_provisioners import TabularisCapabilities, build_tabularis_connection_specs
 from scripts.eduoss_cli import venv_executable
+from scripts.service_clients import login_openmetadata, login_superset
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
 LOGS_DIR = REPO_ROOT / "logs"
 DATA_DIR = REPO_ROOT / "data"
 VENV_PYTHON = venv_executable("python", REPO_ROOT)
@@ -229,20 +232,10 @@ def ensure_openmetadata_search_index(env_map: dict[str, str], om_url: str = "htt
         if e
     ]
     password = env_map.get("OPENMETADATA_ADMIN_PASSWORD", "admin")
-    pw_b64 = base64.b64encode(password.encode("utf-8")).decode("ascii")
     try:
         sess = requests.Session()
-        login = None
-        for email in dict.fromkeys(candidates):
-            cand = sess.post(f"{om_url}/api/v1/users/login", json={"email": email, "password": pw_b64}, timeout=10)
-            login = cand
-            if cand.ok:
-                break
-        if login is None:
-            return False
-        if not login.ok:
-            return False
-        tok = login.json().get("accessToken")
+        tokens = login_openmetadata(om_url, password, emails=candidates, session=sess, timeout=10)
+        tok = str(tokens.get("accessToken") or "")
         if not tok:
             return False
         hdrs = {"Authorization": f"Bearer {tok}"}
@@ -279,12 +272,7 @@ def ensure_superset_bootstrapped(
     password = env_map.get("SUPERSET_PASSWORD", "admin")
     login_ok = False
     try:
-        resp = requests.post(
-            f"{superset_url}/api/v1/security/login",
-            json={"username": user, "password": password, "provider": "db", "refresh": True},
-            timeout=10,
-        )
-        login_ok = resp.ok and bool(resp.json().get("access_token"))
+        login_ok = bool(login_superset(superset_url, user, password, timeout=10))
     except (requests.RequestException, ValueError):
         login_ok = False
 

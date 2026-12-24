@@ -1187,19 +1187,17 @@ def load_superset_dashboards(
     sup_base = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
     sup_chart_urls: dict[str, str] = {}
     try:
+        from service_clients import login_superset
+
         ss = requests.Session()
-        s_login = ss.post(
-            f"{sup_base}/api/v1/security/login",
-            json={
-                "username": os.getenv("SUPERSET_USER", "admin"),
-                "password": get_secret("SUPERSET_PASSWORD", "admin"),
-                "provider": "db",
-                "refresh": True,
-            },
+        s_tok = login_superset(
+            sup_base,
+            os.getenv("SUPERSET_USER", "admin"),
+            get_secret("SUPERSET_PASSWORD", "admin"),
+            session=ss,
             timeout=5,
         )
-        if s_login.ok:
-            s_tok = s_login.json()["access_token"]
+        if s_tok:
             sc_resp = ss.get(
                 f"{sup_base}/api/v1/chart/",
                 headers={"Authorization": f"Bearer {s_tok}"},
