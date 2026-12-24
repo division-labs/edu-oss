@@ -1634,6 +1634,234 @@
     }
   }
 
+  function createSectionSearchController(opts) {
+    var inputEl = opts.inputEl;
+    var countChipEl = opts.countChipEl;
+    var scrollerEl = opts.scrollerEl;
+    var items = opts.items || [];
+    var onUpdate = opts.onUpdate || function () {};
+    var onExpand = opts.onExpand || function () {};
+    var preSearchOpen = null;
+    var emptyEl = document.createElement("div");
+    emptyEl.className = "edu-search-empty";
+    emptyEl.style.display = "none";
+    scrollerEl.appendChild(emptyEl);
+
+    function tokenize(raw) {
+      return String(raw || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+    }
+
+    function escapeRegex(s) {
+      return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }
+
+    function clearHighlights(root) {
+      Array.prototype.slice.call(root.querySelectorAll("mark.edu-search-hit")).forEach(function (mk) {
+        var parent = mk.parentNode;
+        if (!parent) return;
+        parent.replaceChild(document.createTextNode(mk.textContent || ""), mk);
+        parent.normalize();
+      });
+    }
+
+    function highlightElement(root, regex) {
+      if (!regex) return;
+      var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+        acceptNode: function (node) {
+          if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+          var p = node.parentElement;
+          if (!p) return NodeFilter.FILTER_REJECT;
+          if (p.closest("svg, script, style, .edu-rcard-actions, .edu-dates-line, .edu-mermaid-wrap")) {
+            return NodeFilter.FILTER_REJECT;
+          }
+          return NodeFilter.FILTER_ACCEPT;
+        }
+      });
+      var textNodes = [];
+      var curNode;
+      while ((curNode = walker.nextNode())) textNodes.push(curNode);
+      textNodes.forEach(function (tn) {
+        var val = tn.nodeValue || "";
+        regex.lastIndex = 0;
+        if (!regex.test(val)) return;
+        regex.lastIndex = 0;
+        var frag = document.createDocumentFragment();
+        var lastIdx = 0;
+        var m;
+        while ((m = regex.exec(val)) !== null) {
+          if (m.index > lastIdx) frag.appendChild(document.createTextNode(val.slice(lastIdx, m.index)));
+          var mk = document.createElement("mark");
+          mk.className = "edu-search-hit";
+          mk.textContent = m[0];
+          frag.appendChild(mk);
+          lastIdx = m.index + m[0].length;
+          if (m[0].length === 0) break;
+        }
+        if (lastIdx < val.length) frag.appendChild(document.createTextNode(val.slice(lastIdx)));
+        if (tn.parentNode) tn.parentNode.replaceChild(frag, tn);
+      });
+    }
+
+    function scoreItem(item, phrase, tokens) {
+      for (var i = 0; i < tokens.length; i++) {
+        if (item.text.indexOf(tokens[i]) === -1) return 0;
+      }
+      var score = 1;
+      var allInTitle = true;
+      for (var j = 0; j < tokens.length; j++) {
+        if (item.titleLower.indexOf(tokens[j]) !== -1) score += 14;
+        else allInTitle = false;
+      }
+      if (item.titleLower.indexOf(phrase) !== -1) score += 100;
+      else if (allInTitle) score += 45;
+      if (item.text.indexOf(phrase) !== -1) score += 15;
+      if (item.isIndex) score = Math.max(1, score - 25);
+      return score;
+    }
+
+    function restoreOrder() {
+      items.slice().sort(function (a, b) { return a.index - b.index; }).forEach(function (c) {
+        scrollerEl.insertBefore(c.el, emptyEl);
+      });
+    }
+
+    function filterTableRows(item, tokens) {
+      var tables = item.bodyEl ? item.bodyEl.querySelectorAll("table") : [];
+      if (!tables.length) return;
+      var titleAllMatch = tokens.every(function (t) { return item.titleLower.indexOf(t) !== -1; });
+      var perTable = [];
+      var totalMatched = 0;
+      Array.prototype.forEach.call(tables, function (tbl) {
+        var wrap = tbl.closest(".md-typeset__scrollwrap") || tbl;
+        var rows = tbl.querySelectorAll("tbody tr");
+        var matchedRows = 0;
+        Array.prototype.forEach.call(rows, function (tr) {
+          if (!tokens.length || titleAllMatch) {
+            tr.style.display = "";
+            matchedRows++;
+            return;
+          }
+          var rt = (tr.textContent || "").toLowerCase();
+          var hit = tokens.every(function (t) { return rt.indexOf(t) !== -1; });
+          tr.style.display = hit ? "" : "none";
+          if (hit) matchedRows++;
+        });
+        totalMatched += matchedRows;
+        perTable.push({ wrap: wrap, rows: rows, matched: matchedRows });
+      });
+      perTable.forEach(function (info) {
+        if (!tokens.length || titleAllMatch) {
+          info.wrap.style.display = "";
+        } else if (totalMatched === 0) {
+          info.wrap.style.display = "";
+          Array.prototype.forEach.call(info.rows, function (tr) { tr.style.display = ""; });
+        } else {
+          info.wrap.style.display = info.matched > 0 ? "" : "none";
+        }
+      });
+    }
+
+    function apply(rawQuery) {
+      var phrase = String(rawQuery || "").trim().toLowerCase();
+      var tokens = tokenize(phrase);
+      clearHighlights(scrollerEl);
+
+      if (!tokens.length) {
+        restoreOrder();
+        items.forEach(function (c, i) {
+          c.el.style.display = "";
+          filterTableRows(c, []);
+          var shouldOpen = preSearchOpen ? Boolean(preSearchOpen[i]) : (i === 0);
+          c.el.classList.toggle("is-collapsed", !shouldOpen);
+          c.btn.textContent = shouldOpen ? "Collapse" : "Expand";
+        });
+        preSearchOpen = null;
+        emptyEl.style.display = "none";
+        if (countChipEl) {
+          countChipEl.textContent = "All (" + items.length + ")";
+          countChipEl.title = "";
+          countChipEl.classList.add("active");
+        }
+        onUpdate();
+        return;
+      }
+
+      if (!preSearchOpen) {
+        preSearchOpen = items.map(function (c) { return !c.el.classList.contains("is-collapsed"); });
+      }
+
+      var scored = [];
+      items.forEach(function (c) {
+        var sc = scoreItem(c, phrase, tokens);
+        if (sc > 0) scored.push({ item: c, score: sc });
+        else {
+          c.el.style.display = "none";
+          filterTableRows(c, []);
+        }
+      });
+
+      scored.sort(function (a, b) {
+        return b.score !== a.score ? (b.score - a.score) : (a.item.index - b.item.index);
+      });
+
+      var autoExpand = scored.length <= 4;
+      var hlRegex = new RegExp("(" + tokens.slice().sort(function (a, b) { return b.length - a.length; }).map(escapeRegex).join("|") + ")", "gi");
+
+      scored.forEach(function (entry) {
+        var c = entry.item;
+        scrollerEl.insertBefore(c.el, emptyEl);
+        c.el.style.display = "";
+        filterTableRows(c, tokens);
+        c.el.classList.toggle("is-collapsed", !autoExpand);
+        c.btn.textContent = autoExpand ? "Collapse" : "Expand";
+        if (autoExpand) onExpand(c.el);
+        highlightElement(c.el, hlRegex);
+      });
+
+      if (scored.length === 0) {
+        emptyEl.textContent = 'No sections match "' + String(rawQuery || "").trim() + '". Press Esc or click the count pill to reset.';
+        emptyEl.style.display = "";
+      } else {
+        emptyEl.style.display = "none";
+      }
+
+      if (countChipEl) {
+        countChipEl.textContent = scored.length + " of " + items.length;
+        countChipEl.title = "Click to clear search";
+        countChipEl.classList.toggle("active", scored.length > 0);
+      }
+      scrollerEl.scrollTop = 0;
+      onUpdate();
+    }
+
+    function clear() {
+      if (inputEl) inputEl.value = "";
+      apply("");
+    }
+
+    if (countChipEl) {
+      countChipEl.onclick = function () {
+        if (inputEl && inputEl.value.trim()) clear();
+      };
+    }
+
+    if (inputEl) {
+      var debounceTimer = null;
+      inputEl.addEventListener("input", function () {
+        if (debounceTimer) window.clearTimeout(debounceTimer);
+        debounceTimer = window.setTimeout(function () { apply(inputEl.value); }, 60);
+      });
+      inputEl.addEventListener("keydown", function (ev) {
+        if (ev.key === "Escape" && inputEl.value) {
+          ev.preventDefault();
+          clear();
+        }
+      });
+    }
+
+    return { apply: apply, clear: clear, isActive: function () { return Boolean(inputEl && inputEl.value.trim()); } };
+  }
+
   function formatShortDate(isoStr) {
     if (!isoStr) return "";
     try {
@@ -1812,7 +2040,7 @@
       document.body.classList.add("edu-page-enhanced");
       return;
     }
-    Array.prototype.slice.call(article.querySelectorAll(".tabbed-set")).forEach(function (tset) {
+    Array.prototype.slice.call(article.querySelectorAll(".edu-tabbed-set, .tabbed-set")).forEach(function (tset) {
       var labels = Array.prototype.slice.call(tset.querySelectorAll(":scope > .tabbed-labels > label"));
       var blocks = Array.prototype.slice.call(tset.querySelectorAll(":scope > .tabbed-content > .tabbed-block"));
       if (labels.length >= 2 && labels.length === blocks.length) {
@@ -2059,7 +2287,17 @@
       card.appendChild(top);
       card.appendChild(cardBody);
       scroller.appendChild(card);
-      cards.push({ el: card, title: cTitle.textContent, text: (cTitle.textContent + " " + cardBody.textContent).toLowerCase(), btn: togBtn });
+      var titleLower = cTitle.textContent.toLowerCase();
+      cards.push({
+        el: card,
+        index: idx,
+        title: cTitle.textContent,
+        titleLower: titleLower,
+        isIndex: titleLower.indexOf("quick reference") !== -1,
+        text: (titleLower + " " + cardBody.textContent.toLowerCase()),
+        btn: togBtn,
+        bodyEl: cardBody
+      });
     }
 
     var allChip = document.createElement("button");
@@ -2081,12 +2319,23 @@
       allExpanded = !allExpanded;
       expAllBtn.textContent = allExpanded ? "Collapse All" : "Expand All";
       cards.forEach(function (c) {
+        if (c.el.style.display === "none") return;
         c.el.classList.toggle("is-collapsed", !allExpanded);
         c.btn.textContent = allExpanded ? "Collapse" : "Expand";
+        if (allExpanded) renderMermaidDiagrams(c.el);
       });
       syncFade();
     };
     chipsWrap.appendChild(expAllBtn);
+
+    var searchCtrl = createSectionSearchController({
+      inputEl: searchInp,
+      countChipEl: allChip,
+      scrollerEl: scroller,
+      items: cards,
+      onExpand: function (el) { renderMermaidDiagrams(el); },
+      onUpdate: function () { if (typeof syncFade === "function") syncFade(); }
+    });
 
     var lastJumpedCard = null;
     function collapseCardObj(cObj) {
@@ -2098,16 +2347,13 @@
     function jumpToAnchorId(slug) {
       var clean = String(slug || "").replace(/^#/, "").trim();
       if (!clean) return false;
+      if (searchCtrl.isActive()) searchCtrl.clear();
       var targetEl = stage.querySelector('[id="' + clean.replace(/"/g, '\\"') + '"]');
       if (!targetEl) return false;
       var cardEl = targetEl.classList.contains("edu-rcard") ? targetEl : targetEl.closest(".edu-rcard");
       if (!cardEl) return false;
       var cardObj = cards.find(function (c) { return c.el === cardEl; }) || null;
       if (lastJumpedCard && lastJumpedCard !== cardObj) collapseCardObj(lastJumpedCard);
-      if (searchInp.value) {
-        searchInp.value = "";
-        cards.forEach(function (c) { c.el.style.display = ""; });
-      }
       cardEl.style.display = "";
       cardEl.classList.remove("is-collapsed");
       cardEl.setAttribute("data-edu-jumped", "1");
@@ -2115,6 +2361,7 @@
         cardObj.btn.textContent = "Collapse";
         lastJumpedCard = cardObj;
       }
+      renderMermaidDiagrams(cardEl);
       syncFade();
       topBtn.classList.remove("is-visible");
       var targetOffset = cardEl.offsetTop - scroller.offsetTop - 8;
@@ -2227,10 +2474,7 @@
       if (savedPos) {
         if (savedPos.searchQuery) {
           searchInp.value = savedPos.searchQuery;
-          var sq = savedPos.searchQuery.trim().toLowerCase();
-          cards.forEach(function (c) {
-            c.el.style.display = (!sq || c.text.indexOf(sq) !== -1) ? "" : "none";
-          });
+          searchCtrl.apply(savedPos.searchQuery);
         }
         if (savedPos.hasCards && Array.isArray(savedPos.openKeys)) {
           var openSet = new Set(savedPos.openKeys);
@@ -2256,19 +2500,6 @@
         if (window.location.hash) jumpToAnchorId(window.location.hash);
       }
     }, 80);
-
-    searchInp.addEventListener("input", function () {
-      var q = searchInp.value.trim().toLowerCase();
-      cards.forEach(function (c) {
-        var match = !q || c.text.indexOf(q) !== -1;
-        c.el.style.display = match ? "" : "none";
-        if (q && match) {
-          c.el.classList.remove("is-collapsed");
-          c.btn.textContent = "Collapse";
-        }
-      });
-      syncFade();
-    });
   }
 
   var mermaidInitialized = false;
