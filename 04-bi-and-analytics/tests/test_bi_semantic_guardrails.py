@@ -4277,6 +4277,7 @@ def test_modular_core_consolidation_and_mermaid_guard(tmp_path: Path) -> None:
     assert "__EDITABLE_PAGES__" not in rendered_editor_js
     assert rendered_editor_js.startswith("(function () {\n") and rendered_editor_js.rstrip().endswith("})();")
     assert ".replace(/&amp;/g" not in rendered_editor_js and "&(?:amp|bull);" in rendered_editor_js
+    assert '.replace(/"/g' not in rendered_editor_js
 
 
 def test_unified_sso_bridges_frappe_fallback_and_minio_admin_gate(monkeypatch: pytest.MonkeyPatch) -> None:
