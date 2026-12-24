@@ -153,7 +153,7 @@ def render_portal_html(
         (
             "MinIO Console",
             "Versioned Bronze/Gold Parquet & WORM backups",
-            svc_href("/minio/", "storage"),
+            svc_href("/sso/minio" if use_demo_sso else "/minio/", "storage"),
             "S3 · Admin",
             "storage",
             {"admin"},
