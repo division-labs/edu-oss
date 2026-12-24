@@ -1209,6 +1209,7 @@ def demo_up(
     )
     env.setdefault("EDUOSS_DBT_THREADS", "4" if (mem_gib is None or mem_gib >= 10.0) else "2")
     (repo_root / "data" / "bi").mkdir(parents=True, exist_ok=True)
+    (repo_root / "data" / "analyst").mkdir(parents=True, exist_ok=True)
     (repo_root / "data" / "audit").mkdir(parents=True, exist_ok=True)
     (repo_root / "data" / "exports" / "ml").mkdir(parents=True, exist_ok=True)
     (repo_root / "workspace" / "sql").mkdir(parents=True, exist_ok=True)
@@ -1335,7 +1336,7 @@ def _clean_demo_data_artifacts(repo_root: Path) -> None:
             fp.unlink(missing_ok=True)
     for rel in (".synthetic_initialized",):
         (data_dir / rel).unlink(missing_ok=True)
-    for rel_dir in ("bi", "audit", "exports"):
+    for rel_dir in ("bi", "analyst", "audit", "exports"):
         shutil.rmtree(data_dir / rel_dir, ignore_errors=True)
 
 

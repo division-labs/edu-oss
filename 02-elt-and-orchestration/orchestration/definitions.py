@@ -179,6 +179,11 @@ def bi_duckdb_snapshot(context: AssetExecutionContext) -> str:
     mod = runpy.run_path(str(script))
     mod["build_bi_duckdb_snapshot"]()
     context.log.info("Refreshed data/bi/university_lakehouse_bi.duckdb for Superset.")
+    if "build_analyst_duckdb_snapshot" in mod:
+        analyst_exported = mod["build_analyst_duckdb_snapshot"]()
+        context.log.info(
+            f"Refreshed data/analyst/university_lakehouse_analyst.duckdb ({len(analyst_exported)} unit-record tables)."
+        )
 
     superset_url = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
     try:

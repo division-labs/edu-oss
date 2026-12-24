@@ -48,6 +48,14 @@ x-service-urls: &service_urls
   OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma4:26b}
   EDUOSS_EDUAI_DECIDER_HOST: ${EDUOSS_EDUAI_DECIDER_HOST:-}
   EDUOSS_EDUAI_DECIDER_MODEL: ${EDUOSS_EDUAI_DECIDER_MODEL:-pplx-decider-flash}
+  EDUOSS_ANALYST_ENABLE_SUPERSET_DB: ${EDUOSS_ANALYST_ENABLE_SUPERSET_DB:-true}
+  EDUOSS_ANALYST_INCLUDE_SNAPSHOTS: ${EDUOSS_ANALYST_INCLUDE_SNAPSHOTS:-true}
+  EDUOSS_ANALYST_INCLUDE_SILVER: ${EDUOSS_ANALYST_INCLUDE_SILVER:-true}
+  EDUOSS_ANALYST_ALLOW_NAMES_CONTACT: ${EDUOSS_ANALYST_ALLOW_NAMES_CONTACT:-true}
+  EDUOSS_ANALYST_ALLOW_DOB: ${EDUOSS_ANALYST_ALLOW_DOB:-true}
+  EDUOSS_ANALYST_ALLOW_SSN_HASH: ${EDUOSS_ANALYST_ALLOW_SSN_HASH:-true}
+  EDUOSS_ANALYST_ALLOW_L4: ${EDUOSS_ANALYST_ALLOW_L4:-false}
+  EDUOSS_ANALYST_ALLOW_CSV: ${EDUOSS_ANALYST_ALLOW_CSV:-true}
   IR_AI_ROLE: ${IR_AI_ROLE:-provost_user}
   ALERT_MODE: ${ALERT_MODE:-live}
   SMTP_HOST: ${SMTP_HOST:-}
@@ -446,6 +454,7 @@ services:
     volumes:
       - ../04-bi-and-analytics/superset/superset_config.py:/app/pythonpath/superset_config.py:ro
       - ../data/bi:/app/data/bi:ro
+      - ../data/analyst:/app/data/analyst:ro
       - superset_home:/app/superset_home
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8088/health >/dev/null || exit 1"]
