@@ -1,6 +1,6 @@
 # 12-Week Scrumban Roadmap: Slate Admissions CRM to Cloud Lakehouse Migration
 
-- **Board Platform:** Frappe Helpdesk (`EduOSS Triage Board`) / GitHub Projects (`division-labs/edu-oss`)
+- **Board Platform:** Frappe Helpdesk (`EduOSS Kanban`) / GitHub Projects (`division-labs/edu-oss`)
 - **Methodology:** Scrumban (2-week planning cadences + continuous pull-based flow)
 - **Kanban Columns:** `Open` → `In Progress [WIP Limit: 2/analyst]` → `On Hold` → `QA` → `Closed`
 

@@ -15,8 +15,12 @@
 ├── openmetadata/
 │   └── docker-compose.yml                     # Local OpenMetadata deployment (--profile governance)
 ├── scripts/
-│   └── load_openmetadata_governance.py        # Syncs Stewards, Glossary, Lineage, DQ, APIs & Users
+│   ├── load_openmetadata_governance.py        # Syncs Stewards, Glossary, Lineage, DQ, APIs & Users
+│   ├── om_http_client.py                      # Reusable OpenMetadata REST client & auth helper
+│   ├── om_profiler_and_dq.py                  # OpenMetadata test definitions, DQ suites & MAD drift sync
+│   └── sync_column_governance.py              # Syncs column-level classification & dbt governance metadata
 ├── glossary/
+│   ├── column_governance_catalog.yaml         # Governed column-level descriptions & classification catalog
 │   ├── higher_ed_business_glossary.yaml       # Governed institutional definitions + variants & owners
 │   └── ferpa_classification_tags.yaml         # Orthogonal L1-L4 Sensitivity & T1-T4 FERPA taxonomy
 └── tests/

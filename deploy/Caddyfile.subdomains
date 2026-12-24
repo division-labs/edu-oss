@@ -153,6 +153,19 @@ helpdesk.{$EDUOSS_DOMAIN:eduoss.local} {
 			respond "Forbidden: Kanban board access requires IR Analyst or Admin role" 403
 		}
 	}
+	@hub_sub {
+		path /eduoss-hub /eduoss-hub/
+	}
+	handle @hub_sub {
+		route {
+			import eduoss_forward_auth_no_authz
+			@eduoss_hub_sub expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_OPS_GROUP_REGEX:(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)}")`
+			handle @eduoss_hub_sub {
+				redir * /app/eduoss-hub 302
+			}
+			respond "Forbidden: EduOSS Hub access requires IR Analyst or Admin role" 403
+		}
+	}
 	handle {
 		import eduoss_forward_auth
 		reverse_proxy frappe-frontend:8080
@@ -313,6 +326,19 @@ mlflow.{$EDUOSS_DOMAIN:eduoss.local} {
 			reverse_proxy mlflow:5000
 		}
 		respond "Forbidden: Admin or IR Analyst role required" 403
+	}
+}
+
+storage.{$EDUOSS_DOMAIN:eduoss.local} {
+	tls {$EDUOSS_TLS_MODE:internal}
+	import eduoss_edge_strip
+	route {
+		import eduoss_forward_auth
+		@eduoss_minio_sub expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^admin@eduoss\\.local$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_ADMIN_GROUP_REGEX:(?i)(^|[ ,])eduoss-admin([ ,]|$)}")`
+		handle @eduoss_minio_sub {
+			reverse_proxy minio:9001
+		}
+		respond "Forbidden: Admin role required" 403
 	}
 }
 
