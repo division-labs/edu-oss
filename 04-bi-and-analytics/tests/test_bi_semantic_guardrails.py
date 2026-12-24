@@ -3330,7 +3330,8 @@ def test_cookbook_edit_lock_office_desk_binding_and_glossary_cards(
     assert "/cookbook-api/lock" in js_tmpl and "/cookbook-api/unlock" in js_tmpl and "jumpToAnchorId" in js_tmpl
     assert "saveReloadPositionAndReload" in js_tmpl and "consumeReloadPosition" in js_tmpl and "scrollerScrollTop" in js_tmpl
     assert "applySubtleDates" in js_tmpl and "data-section-key" in js_tmpl and "max_table_cols" in js_tmpl
-    assert ".eduoss-top-btn" in css_tmpl and ".edu-lock-pill" in css_tmpl and ".edu-dates-line" in css_tmpl and "white-space: nowrap;" in css_tmpl
+    assert "createSectionSearchController" in js_tmpl and "edu-search-hit" in js_tmpl
+    assert ".eduoss-top-btn" in css_tmpl and ".edu-lock-pill" in css_tmpl and ".edu-dates-line" in css_tmpl and "mark.edu-search-hit" in css_tmpl and "white-space: nowrap;" in css_tmpl
 
     # Screen-fit invariant: every Cookbook Markdown table <= MAX_TABLE_COLS (6) and SQL lines <= 84 chars
     max_cols = int(build_mod["MAX_TABLE_COLS"])
