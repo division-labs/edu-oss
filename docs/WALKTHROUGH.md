@@ -451,7 +451,7 @@ Review the executive & procurement deliverables in [`07-executive-strategy-and-t
 - [`3-Year-Modernization-Memo.md`](../07-executive-strategy-and-tco/3-Year-Modernization-Memo.md) — 3-year institutional roadmap from ERP replicas to dual-server lakehouse & governed BI.
 - [`5-Year-TCO-Model.md`](../07-executive-strategy-and-tco/5-Year-TCO-Model.md) — 5-year financial comparison (`$1.00M` OSS + local AI vs. `$2.48M` commercial SaaS = **`59.6%` savings** + `1.2 FTE/yr` reclaimed).
 - [`HECVAT-4-RFP-Rubric.md`](../07-executive-strategy-and-tco/HECVAT-4-RFP-Rubric.md) — 15-point procurement scoring rubric (FERPA, GLBA, ADA Title II / WCAG 2.1 AA, open exit portability, AI zero-training).
-- [`Org-Chart-and-Central-IT-RACI.md`](../07-executive-strategy-and-tco/Org-Chart-and-Central-IT-RACI.md) — 8-FTE structure + Central IT RACI preventing shadow IT.
+- [`Org-Chart-and-Central-IT-RACI.md`](../07-executive-strategy-and-tco/Org-Chart-and-Central-IT-RACI.md) — 6-FTE slim-team structure (ED/AD-led governance; BI split across Analysts & Data Engineers) + Central IT RACI preventing shadow IT.
 
 ---
 
