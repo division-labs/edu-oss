@@ -2471,12 +2471,15 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 HTTPStatus.FORBIDDEN,
             )
             return
+        # Delegate demo/dev Frappe, OpenMetadata, and MinIO SSO bridges to `sso_auth`.
         if clean_path.startswith("/sso/") and _sso_auth.handle_sso_bridge(
             self,
+            # Pass active env and internal service URLs explicitly via `SsoBridgeContext`.
             _sso_auth.SsoBridgeContext(
                 eduoss_env=EDUOSS_ENV,
                 frappe_url=FRAPPE_URL,
                 openmetadata_url=OPENMETADATA_URL,
+                # Include internal MinIO Console URL for Admin `/sso/minio` cookie bridge.
                 minio_console_url=MINIO_CONSOLE_URL,
             ),
             clean_path,
