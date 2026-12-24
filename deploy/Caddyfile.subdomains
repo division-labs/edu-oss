@@ -140,8 +140,23 @@ superset.{$EDUOSS_DOMAIN:eduoss.local} {
 helpdesk.{$EDUOSS_DOMAIN:eduoss.local} {
 	tls {$EDUOSS_TLS_MODE:internal}
 	import eduoss_edge_strip
-	import eduoss_forward_auth
-	reverse_proxy frappe-frontend:8080
+	@kanban_sub {
+		path /kanban /kanban/
+	}
+	handle @kanban_sub {
+		route {
+			import eduoss_forward_auth_no_authz
+			@eduoss_kanban_sub expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_OPS_GROUP_REGEX:(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)}")`
+			handle @eduoss_kanban_sub {
+				redir * /app/hd-ticket/view/kanban/EduOSS%20Kanban 302
+			}
+			respond "Forbidden: Kanban board access requires IR Analyst or Admin role" 403
+		}
+	}
+	handle {
+		import eduoss_forward_auth
+		reverse_proxy frappe-frontend:8080
+	}
 }
 
 governance.{$EDUOSS_DOMAIN:eduoss.local} {

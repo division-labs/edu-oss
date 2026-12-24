@@ -334,6 +334,7 @@ class FrappeClient(SharedFrappeClient):
 
         for old_doctype, old_name in (
             ("Kanban Board", "edu-oss Triage Board"),
+            ("Kanban Board", "EduOSS Triage Board"),
             ("Workspace", "edu-oss Hub"),
             ("Dashboard", "edu-oss PM Dashboard"),
             ("Client Script", "edu-oss Kanban Layout Fix"),
@@ -655,7 +656,7 @@ class FrappeClient(SharedFrappeClient):
                 {"label": "Superset Analytics", "type": "URL", "url": f"{SUPERSET_PUBLIC_ORIGIN}/superset/dashboard/eduoss-executive-command-center/"},
                 {"label": "EduAI Query Assistant", "type": "URL", "url": f"{EDUAI_PUBLIC_URL}/"},
                 {"label": "Dagster Orchestration", "type": "URL", "url": f"{DAGSTER_PUBLIC_URL}/"},
-                {"label": "Triage Kanban Board", "type": "URL", "url": f"{FRAPPE_PUBLIC_ORIGIN}/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board"},
+                {"label": "EduOSS Kanban", "type": "URL", "url": f"{FRAPPE_PUBLIC_ORIGIN}/kanban/"},
                 {"label": "OpenMetadata Governance", "type": "URL", "url": om_shortcut_url},
                 {"label": "Zensical Data Cookbook", "type": "URL", "url": f"{COOKBOOK_PUBLIC_URL}/"},
             ],
@@ -900,7 +901,7 @@ class FrappeClient(SharedFrappeClient):
             else:
                 self.session.post(f"{self.base_url}/api/resource/Property Setter", json=ps_payload, timeout=15).raise_for_status()
 
-        board_name = "EduOSS Triage Board"
+        board_name = "EduOSS Kanban"
         board_payload = {
             "kanban_board_name": board_name,
             "reference_doctype": "HD Ticket",
@@ -1456,7 +1457,7 @@ def main() -> None:
                     "12-week Scrumban roadmap approved (4 Epics, 16 stories, WIP Limit: 2/analyst). "
                     "HECVAT 4 & GLBA review scheduled with CISO in Weeks 1-2.\n\n"
                     f"- Frappe PM Dashboard: {FRAPPE_PUBLIC_ORIGIN}/app/dashboard-view/EduOSS%20PM%20Dashboard\n"
-                    f"- Frappe Triage Kanban: {FRAPPE_PUBLIC_ORIGIN}/app/hd-ticket/view/kanban/EduOSS%20Triage%20Board\n"
+                    f"- EduOSS Kanban: {FRAPPE_PUBLIC_ORIGIN}/kanban/\n"
                     f"- Superset CDS Funnel Tab: {sup_dash_url}\n"
                     f"- OpenMetadata (slate_crm_api): {OPENMETADATA_PUBLIC_URL}/"
                 ),

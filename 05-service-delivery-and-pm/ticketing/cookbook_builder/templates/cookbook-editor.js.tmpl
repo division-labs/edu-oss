@@ -1316,7 +1316,14 @@
       }
     }
 
-    if (!mdPath || mdPath === "index.md" || article.querySelector(".edu-cards-stage")) return;
+    if (!mdPath || mdPath === "index.md") {
+      document.body.classList.remove("edu-page-enhanced");
+      return;
+    }
+    if (article.querySelector(".edu-cards-stage")) {
+      document.body.classList.add("edu-page-enhanced");
+      return;
+    }
     Array.prototype.slice.call(article.querySelectorAll(".tabbed-set")).forEach(function (tset) {
       var labels = Array.prototype.slice.call(tset.querySelectorAll(":scope > .tabbed-labels > label"));
       var blocks = Array.prototype.slice.call(tset.querySelectorAll(":scope > .tabbed-content > .tabbed-block"));
@@ -1332,7 +1339,10 @@
       }
     });
     var h2s = Array.prototype.slice.call(article.children).filter(function (el) { return el.tagName === "H2"; });
-    if (h2s.length < 2) return;
+    if (h2s.length < 2) {
+      document.body.classList.remove("edu-page-enhanced");
+      return;
+    }
     if (h2s.length >= 3 && (h2s[0].textContent || "").trim().toLowerCase().indexOf("recipes") !== -1) {
       var nextEl = h2s[0].nextElementSibling;
       if (nextEl && nextEl.tagName === "H2") {

@@ -218,7 +218,27 @@
 		import eduoss_superset_proxy
 	}
 
-	# Frappe Helpdesk & Desk (internal :8080, serves /helpdesk, /desk, /app, /login, /assets/*, /files/*, /private/*, /api/*)
+	# Frappe Helpdesk & Desk (internal :8080, serves /helpdesk, /kanban/, /desk, /app, /login, /assets/*, /files/*, /private/*, /api/*)
+	@kanban_routes {
+		path /kanban /kanban/
+	}
+	handle @kanban_routes {
+		route {
+			forward_auth oauth2-proxy:4180 {
+				uri /oauth2/auth
+				copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups
+				@error status 401
+				handle_response @error {
+					redir * /oauth2/start?rd={http.request.uri}
+				}
+			}
+			@eduoss_kanban_allowed expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_OPS_GROUP_REGEX:(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)}")`
+			handle @eduoss_kanban_allowed {
+				redir * /app/hd-ticket/view/kanban/EduOSS%20Kanban 302
+			}
+			respond "Forbidden: Kanban board access requires IR Analyst or Admin role" 403
+		}
+	}
 	@frappe_paths {
 		path /helpdesk /helpdesk/* /desk /desk/* /app /app/* /login /login/* /assets/* /files/* /private/* /printview* /website_script.js /api/method/* /api/resource/* /api/v2/method/* /api/v2/document/* /api/v2/doctype/* /socket.io/*
 	}
