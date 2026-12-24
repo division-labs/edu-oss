@@ -60,7 +60,7 @@ stateDiagram-v2
 === "Inspect Post-EOT Amended Grades (Full Lakehouse)"
 
     ```sql
-    -- Run against full lakehouse DuckDB (university_lakehouse.duckdb), not BI snapshot
+    -- Run against full lakehouse DuckDB (university_lakehouse.duckdb)
     SELECT
         term_code,
         subject_code,

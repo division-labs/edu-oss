@@ -3329,8 +3329,29 @@ def test_cookbook_edit_lock_office_desk_binding_and_glossary_cards(
     css_tmpl = (REPO_ROOT / "05-service-delivery-and-pm/ticketing/cookbook_builder/templates/extra.css.tmpl").read_text(encoding="utf-8")
     assert "/cookbook-api/lock" in js_tmpl and "/cookbook-api/unlock" in js_tmpl and "jumpToAnchorId" in js_tmpl
     assert "saveReloadPositionAndReload" in js_tmpl and "consumeReloadPosition" in js_tmpl and "scrollerScrollTop" in js_tmpl
-    assert "applySubtleDates" in js_tmpl and "data-section-key" in js_tmpl
+    assert "applySubtleDates" in js_tmpl and "data-section-key" in js_tmpl and "max_table_cols" in js_tmpl
     assert ".eduoss-top-btn" in css_tmpl and ".edu-lock-pill" in css_tmpl and ".edu-dates-line" in css_tmpl and "white-space: nowrap;" in css_tmpl
+
+    # Screen-fit invariant: every Cookbook Markdown table <= MAX_TABLE_COLS (6) and SQL lines <= 84 chars
+    max_cols = int(build_mod["MAX_TABLE_COLS"])
+    assert max_cols == 6
+    for md_file in sorted((REPO_ROOT / "docs/cookbook").rglob("*.md")):
+        in_sql = False
+        in_fence = False
+        for line in md_file.read_text(encoding="utf-8").splitlines():
+            s_ln = line.strip()
+            if s_ln.startswith("```sql"):
+                in_sql = True
+                in_fence = True
+                continue
+            if s_ln.startswith(("```", "~~~")):
+                in_sql = False
+                in_fence = not in_fence
+                continue
+            if in_sql:
+                assert len(line) <= 84, f"SQL line > 84 chars in {md_file}: {line}"
+            elif not in_fence and s_ln.startswith("|") and s_ln.endswith("|") and "---" not in s_ln:
+                assert len(s_ln.strip("|").split("|")) <= max_cols, f"Table > {max_cols} cols in {md_file}: {line}"
 
 
 def test_option_b_analyst_access_policy_snapshot_and_superset_role_isolation(tmp_path: Path) -> None:

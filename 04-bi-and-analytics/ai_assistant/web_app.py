@@ -2380,6 +2380,22 @@ class AssistantHandler(BaseHTTPRequestHandler):
             )
             return
         build_mod = runpy.run_path(str(COOKBOOK_MOD_PATH))
+        max_table_cols = int(build_mod.get("MAX_TABLE_COLS", 6))
+        in_fence = False
+        for md_line in new_content.splitlines():
+            s_line = md_line.strip()
+            if s_line.startswith(("```", "~~~")):
+                in_fence = not in_fence
+                continue
+            if not in_fence and s_line.startswith("|") and s_line.endswith("|") and "---" not in s_line:
+                col_count = len(s_line.strip("|").split("|"))
+                if col_count > max_table_cols:
+                    self._send_bytes(
+                        json.dumps({"error": f"Cookbook tables are limited to {max_table_cols} columns so content fits cleanly on screen."}).encode("utf-8"),
+                        "application/json",
+                        HTTPStatus.BAD_REQUEST,
+                    )
+                    return
         editable = set(build_mod["get_editable_cookbook_pages"]())
         if rel_path not in editable:
             self._send_bytes(b'{"error":"Page is generated or not editable."}', "application/json", HTTPStatus.BAD_REQUEST)

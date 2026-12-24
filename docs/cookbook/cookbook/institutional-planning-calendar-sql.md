@@ -75,7 +75,10 @@
         c.fiscal_year,
         c.fiscal_year_label,
         f.campus_code,
-        ROUND(SUM(CASE WHEN f.is_revenue THEN f.total_amount_usd ELSE 0 END), 2) AS total_revenue_usd
+        ROUND(
+            SUM(CASE WHEN f.is_revenue THEN f.total_amount_usd ELSE 0 END),
+            2
+        ) AS total_revenue_usd
     FROM main_gold.mart_ipeds_finance_summary AS f
     INNER JOIN (
         SELECT DISTINCT fiscal_year, fiscal_year_label

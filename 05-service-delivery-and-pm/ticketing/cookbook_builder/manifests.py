@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 
 MAX_TAB_SLOTS = 8
 MAX_TAB_TITLE_LEN = 22
+MAX_TABLE_COLS = 6
 
 GENERATED_COOKBOOK_PAGES: tuple[str, ...] = (
     "governance/business-glossary-and-metrics.md",
@@ -149,6 +150,7 @@ def get_cookbook_tab_summary(
         "tab_count": len(all_tabs),
         "max_tabs": MAX_TAB_SLOTS,
         "max_tab_title_len": MAX_TAB_TITLE_LEN,
+        "max_table_cols": MAX_TABLE_COLS,
         "tabs": all_tabs,
         "custom_tabs": [ct["slug"] for ct in custom_tabs_raw],
         "custom_pages": [cp["path"] for cp in load_custom_pages(custom_pages_manifest, custom_tabs_manifest)],

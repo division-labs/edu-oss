@@ -270,14 +270,20 @@ a.md-content__button[title*="View"] {
   min-width: 0;
 }
 
+/* Uniform top spacing & canvas across all Cookbook pages (zero vertical jitter or white flash on nav) */
+html,
+body {
+  background-color: __BG__;
+}
+
+.md-main__inner {
+  margin-top: 0.7rem !important;
+}
+
 /* Hide redundant TOC right rail & footer on card-enhanced pages so viewport fits cleanly */
 .edu-page-enhanced .md-sidebar--secondary,
 .edu-page-enhanced .md-footer {
   display: none;
-}
-
-.edu-page-enhanced .md-main__inner {
-  margin-top: 0.7rem;
 }
 
 .edu-page-enhanced .md-content__inner {
@@ -363,7 +369,7 @@ a.md-content__button[title*="View"] {
 }
 
 .edu-page-enhanced .edu-page-head-row {
-  padding-right: 22px;
+  padding-right: 10px;
 }
 
 .edu-page-head-row h1 {
@@ -391,25 +397,37 @@ a.md-content__button[title*="View"] {
 .edu-brief-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 1px 8px;
+  gap: 5px;
+  padding: 2px 9px;
   border-radius: 999px;
-  border: 1px solid __BORDER__;
-  background: transparent;
-  color: __MUTED__;
+  border: 1px solid __PMED_BORDER__;
+  background: __PMED_BG__;
+  color: __PMED_FG__;
   font-family: __FONT_SANS__;
   font-size: 11px;
-  font-weight: 500;
-  line-height: 1.5;
+  font-weight: 600;
+  line-height: 1.45;
   cursor: pointer;
   transition: color 140ms ease, border-color 140ms ease, background 140ms ease;
 }
 
-.edu-brief-toggle:hover,
-.edu-brief-toggle[aria-expanded="true"] {
+.edu-brief-toggle:hover {
+  border-color: __ACCENT__;
   color: __ACCENT__;
-  border-color: __PMED_BORDER__;
-  background: __PMED_BG__;
+}
+
+.edu-brief-toggle[aria-expanded="true"] {
+  background: __ACCENT__;
+  border-color: __ACCENT__;
+  color: #ffffff;
+}
+
+.edu-brief-chev {
+  transition: transform 160ms ease;
+}
+
+.edu-brief-toggle[aria-expanded="true"] .edu-brief-chev {
+  transform: rotate(-180deg);
 }
 
 .edu-leadin-drawer {
@@ -477,20 +495,111 @@ a.md-content__button[title*="View"] {
   margin: 0.45rem 0;
   overflow-x: auto;
   max-width: 100%;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 12px;
+  background: #ffffff;
 }
 
 .edu-rcard-body .md-typeset__table {
   display: block;
   width: 100%;
   padding: 0;
+  margin: 0;
 }
 
-.edu-rcard-body table {
-  font-size: 12.5px;
+.edu-rcard-body table:not([class]) {
+  display: table !important;
+  width: 100%;
+  max-width: none !important;
+  overflow: visible !important;
+  border: none !important;
+  border-radius: 0 !important;
+  border-collapse: collapse;
+  margin: 0 !important;
+  font-size: 12px;
+}
+
+.edu-rcard-body table:not([class]) th,
+.edu-rcard-body table:not([class]) td {
+  padding: 0.5em 0.52em !important;
+  vertical-align: top;
+  white-space: normal;
 }
 
 .edu-rcard-body table :not(pre) > code {
-  font-size: 11px;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.edu-mermaid-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 12px 8px;
+  margin: 0.5rem 0;
+  border-radius: 10px;
+  background: #fafafa;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  overflow-x: auto;
+}
+
+.edu-mermaid-wrap svg {
+  max-width: 100%;
+  height: auto;
+}
+
+/* Task-list checkboxes reusing canonical brand_tokens.py neutral + low/complete tokens */
+.md-typeset .task-list-control .task-list-indicator::before {
+  width: 14px;
+  height: 14px;
+  top: 0.28em;
+  left: -1.45em;
+  border-radius: 4px;
+  border: 1px solid __BORDER_STRONG__;
+  background-color: __PNEU_BG__ !important;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 9px 9px;
+  -webkit-mask-image: none !important;
+  mask-image: none !important;
+}
+
+.md-typeset .task-list-control [type="checkbox"]:checked + .task-list-indicator::before {
+  background-color: __PLOW_BG__ !important;
+  border-color: __PLOW_BORDER__ !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2315803d' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.2 6.3 4.8 8.9 9.8 3.3'/%3E%3C/svg%3E");
+}
+
+.edu-edit-preview .edu-task-list input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  border: 1px solid __BORDER_STRONG__;
+  background-color: __PNEU_BG__;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 9px 9px;
+  vertical-align: -2px;
+  margin-right: 6px;
+  cursor: pointer;
+}
+
+.edu-edit-preview .edu-task-list input[type="checkbox"]:checked {
+  background-color: __PLOW_BG__;
+  border-color: __PLOW_BORDER__;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2315803d' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.2 6.3 4.8 8.9 9.8 3.3'/%3E%3C/svg%3E");
+}
+
+[data-md-color-scheme="slate"] .md-typeset .task-list-control .task-list-indicator::before {
+  background-color: #1e293b !important;
+  border-color: #475569;
+}
+
+[data-md-color-scheme="slate"] .md-typeset .task-list-control [type="checkbox"]:checked + .task-list-indicator::before {
+  background-color: rgba(21, 128, 61, 0.22) !important;
+  border-color: rgba(134, 239, 172, 0.45) !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2386efac' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.2 6.3 4.8 8.9 9.8 3.3'/%3E%3C/svg%3E");
 }
 
 .edu-page-actions {
@@ -692,6 +801,12 @@ a.md-content__button[title*="View"] {
   pointer-events: none;
 }
 
+/* Hide Cookbook-only dark-mode toggle until unified Portal Settings dark mode ships */
+form[data-md-component="palette"],
+.md-header__option[data-md-component="palette"] {
+  display: none !important;
+}
+
 .md-typeset table :not(pre) > code {
   white-space: nowrap;
 }
@@ -741,6 +856,10 @@ a.md-content__button[title*="View"] {
   font-size: 13px;
   color: __MUTED__;
   line-height: 1.5;
+}
+
+.edu-rcard:not(.is-collapsed) .edu-rcard-summary {
+  display: none;
 }
 
 .edu-rcard-actions {
@@ -910,7 +1029,7 @@ a.md-content__button[title*="View"] {
 .md-typeset {
   font-size: 14px;
   line-height: 1.62;
-  max-width: 72ch;
+  max-width: 79ch;
 }
 
 .md-typeset h1 {
@@ -1803,6 +1922,75 @@ a.md-content__button[title*="View"] {
   background: #1e293b;
   border-color: #334155;
   color: #e2e8f0;
+}
+
+.edu-edit-callout,
+.edu-edit-details-block,
+.edu-edit-tab-block,
+.edu-edit-brief-block {
+  border-radius: 10px;
+}
+
+.edu-edit-brief-block {
+  margin: 0 0 18px;
+  border: 1px solid __PMED_BORDER__;
+  background: rgba(239, 246, 255, 0.36);
+  overflow: hidden;
+}
+
+.edu-edit-brief-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid __PMED_BORDER__;
+  background: __PMED_BG__;
+  user-select: none;
+}
+
+.edu-edit-brief-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: __ACCENT__;
+  color: #ffffff;
+}
+
+.edu-edit-brief-hint {
+  font-size: 11.5px;
+  color: __PMED_FG__;
+  flex: 1;
+}
+
+.edu-edit-brief-body {
+  padding: 10px 14px;
+}
+
+.edu-edit-brief-body p {
+  margin: 0 0 5px;
+  font-size: 13px;
+  line-height: 1.48;
+}
+
+.edu-edit-brief-body p:last-child {
+  margin-bottom: 0;
+}
+
+[data-md-color-scheme="slate"] .edu-edit-brief-block {
+  background: rgba(37, 99, 235, 0.12);
+  border-color: rgba(96, 165, 250, 0.35);
+}
+
+[data-md-color-scheme="slate"] .edu-edit-brief-head {
+  background: rgba(37, 99, 235, 0.2);
+  border-bottom-color: rgba(96, 165, 250, 0.3);
+}
+
+[data-md-color-scheme="slate"] .edu-edit-brief-hint {
+  color: #bfdbfe;
 }
 
 [data-md-color-scheme="slate"] .edu-edit-callout {

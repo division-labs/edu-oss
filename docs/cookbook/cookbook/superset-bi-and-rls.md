@@ -14,12 +14,12 @@ Apache Superset ([`http://127.0.0.1:8088/superset/dashboard/eduoss-executive-com
 
 ## 2. Provisioned Roles, Credentials & Automated RLS Rules
 
-| Persona User | Password | Superset Role | Superset Databases | `mart_ipeds_retention` | `mart_course_bottlenecks` | `mart_net_tuition_aid` |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `admin` | `admin` | `Admin` | `eduoss_duckdb_bi`, `eduoss_duckdb_analyst` | Unrestricted | Unrestricted | Allowed |
-| `ir_analyst` | `analyst` | `EduOSS_IR_Analyst` | `eduoss_duckdb_bi`, `eduoss_duckdb_analyst` (RO) | Unrestricted | Unrestricted | Allowed |
-| `provost_user` | `provost` | `EduOSS_Provost` | `eduoss_duckdb_bi` (`L1`/`L2` only) | Unrestricted | Unrestricted | Allowed |
-| `dean_eng_user` | `deaneng` | `EduOSS_Dean_ENG` | `eduoss_duckdb_bi` (`4` ENG datasets) | `entry_college_code = 'ENG'` | `college_code = 'ENG'` | **Hidden / Denied** |
+| Persona (Demo Password) | Superset Role | Superset Databases | `mart_ipeds_retention` | `mart_course_bottlenecks` | `mart_net_tuition_aid` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `admin` (`admin`) | `Admin` | `eduoss_duckdb_bi`, `eduoss_duckdb_analyst` | Unrestricted | Unrestricted | Allowed |
+| `ir_analyst` (`analyst`) | `EduOSS_IR_Analyst` | `eduoss_duckdb_bi`, `eduoss_duckdb_analyst` (RO) | Unrestricted | Unrestricted | Allowed |
+| `provost_user` (`provost`) | `EduOSS_Provost` | `eduoss_duckdb_bi` (`L1`/`L2` only) | Unrestricted | Unrestricted | Allowed |
+| `dean_eng_user` (`deaneng`) | `EduOSS_Dean_ENG` | `eduoss_duckdb_bi` (`4` ENG datasets) | `entry_college_code = 'ENG'` | `college_code = 'ENG'` | **Hidden / Denied** |
 
 ## 3. IR Analyst Self-Service Unit-Record Datasets & Leadership Promotion Workflow
 

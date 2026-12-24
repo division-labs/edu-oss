@@ -6,7 +6,11 @@
 
 ## 1. Context & Problem Statement
 
-Running IPEDS, multi-year retention, and BI queries directly against transactional Student Information System (SIS) replicas creates lock contention during course registration while driving high commercial warehouse licensing costs.
+Running IPEDS statutory extracts, multi-year cohort retention models, and executive BI dashboards directly against transactional Student Information System (SIS) replicas creates three recurring operational risks for higher-education institutions:
+
+- **Registration & Grading Lock Contention:** Heavy analytical scans compete for I/O and memory with live student registration, add/drop, and final grade posting on the transactional OLTP server.
+- **Commercial Warehouse Cost Escalation:** Managed cloud data warehouses introduce unpredictable consumption billing and egress fees that strain institutional IT and IR operating budgets.
+- **Fragmented Spreadsheet Reporting:** Without an isolated, version-controlled analytical lakehouse, campus offices export ad-hoc CSVs from live SIS screens, producing irreconcilable headcount and tuition totals across leadership briefings.
 
 ## 2. Considered Options
 

@@ -36,12 +36,16 @@ When preparing custom `L2_Internal` feature tables or analytical extracts for Py
             subject_code,
             course_number,
             SUM(enrollment_n) AS enrolled_n,
-            ROUND(100.0 * SUM(dfw_n) / NULLIF(SUM(enrollment_n), 0), 2) AS dfw_rate_pct
+            ROUND(
+                100.0 * SUM(dfw_n) / NULLIF(SUM(enrollment_n), 0),
+                2
+            ) AS dfw_rate_pct
         FROM main_gold.mart_course_bottlenecks
         WHERE is_gateway_course = TRUE
         GROUP BY 1, 2, 3, 4
         HAVING SUM(enrollment_n) >= 10
-    ) TO '/exports/ml/gateway_bottlenecks_l2.parquet' (FORMAT PARQUET, COMPRESSION ZSTD);
+    ) TO '/exports/ml/gateway_bottlenecks_l2.parquet'
+      (FORMAT PARQUET, COMPRESSION ZSTD);
     ```
 
 2. **Analyze & Model in VSCodium (`/ide/`):** Open `/home/eduoss/workspace/exports/gateway_bottlenecks_l2.parquet` directly in a Jupyter notebook (`eduoss-venv` kernel) using `duckdb.sql(...)` or `pyarrow.parquet.read_table(...)`—zero browser download, zero `L3`/`L4` lakehouse mount in VSCodium.

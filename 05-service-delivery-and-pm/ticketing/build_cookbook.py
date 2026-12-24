@@ -26,6 +26,7 @@ from cookbook_builder.manifests import (
     GENERATED_COOKBOOK_PAGES,
     MAX_TAB_SLOTS,
     MAX_TAB_TITLE_LEN,
+    MAX_TABLE_COLS,
 )
 from cookbook_builder.manifests import (
     get_allowed_sections as _get_allowed_sections,
@@ -55,6 +56,7 @@ __all__ = [
     "GENERATED_COOKBOOK_PAGES",
     "MAX_TAB_SLOTS",
     "MAX_TAB_TITLE_LEN",
+    "MAX_TABLE_COLS",
     "SITE_DIR",
     "compute_cookbook_build_hash",
     "get_allowed_sections",
@@ -1024,6 +1026,12 @@ sequenceDiagram
         target.write_text(content, encoding="utf-8")
 
     (DOCS_DIR / "stylesheets" / "extra.css").write_text(render_extra_css(), encoding="utf-8")
+    mermaid_dest = DOCS_DIR / "javascripts" / "mermaid.min.js"
+    mermaid_src = Path(os.getenv("EDUOSS_MERMAID_JS", "/usr/local/share/eduoss/mermaid.min.js"))
+    if mermaid_src.is_file():
+        mermaid_dest.write_bytes(mermaid_src.read_bytes())
+    else:
+        mermaid_dest.write_text("/* Self-hosted mermaid.min.js bundled in eduoss-app image */\n", encoding="utf-8")
     (DOCS_DIR / "javascripts" / "cookbook-editor.js").write_text(
         render_editor_js(editable_set, get_cookbook_tab_summary()),
         encoding="utf-8",

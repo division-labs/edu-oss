@@ -6,7 +6,11 @@
 
 ## 1. Purpose & Institutional Mandate
 
-_Establish unified institutional definitions, dual-axis privacy/sensitivity controls, and shared data stewardship across loosely coupled university units (Registrar, Bursar, Financial Aid, Admissions, Academic Deans, and Central IT)._
+This charter establishes unified institutional metric definitions, orthogonal sensitivity (`L1`–`L4`) and statutory FERPA (`T1`–`T4`) controls, and enforceable data stewardship across loosely coupled university units (Registrar, Bursar, Financial Aid, Admissions, Academic Deans, Institutional Research, and Central IT).
+
+- **Single Source of Truth:** Eliminates conflicting spreadsheet definitions by binding every certified dashboard, SQL recipe, and statutory filing to a single governed dbt semantic model and OpenMetadata Business Glossary entry.
+- **Privacy by Architecture:** Enforces minimum-necessary access and FERPA small-cell masking (`n < 10`) in code and database permissions rather than relying on manual analyst disclaimers.
+- **Auditability & Accountability:** Assigns named Domain Owners (`owners`) and IR Data Stewards (`reviewers`) to every dataset, crosswalk, and restatement decision.
 
 ## 2. Governance Structure, Ownership & Decision Rights
 
@@ -25,9 +29,11 @@ Grounded in higher-education data stewardship standards (UT Austin IRUSP, Penn S
 
 ## 3. Disputed Metric Escalation Path
 
-1. Domain Steward review via Business Glossary issue
-2. Cross-Silo Working Group reconciliation (5 business days)
-3. Executive Data Committee binding determination
+When two campus units report conflicting totals or challenge a canonical definition, disputes follow a time-boxed three-stage governance resolution path:
+
+1. **Domain Steward Review (≤ 2 Business Days):** Open a Frappe Helpdesk governance ticket referencing the exact OpenMetadata Business Glossary term, dbt model, and `term_code` / `snapshot_type` filter. The owning Domain Steward and IR Reviewer verify whether a documented Named Variant already covers the use case.
+2. **Cross-Silo Working Group Reconciliation (≤ 5 Business Days):** If the conflict spans multiple functional domains (e.g., Registrar census rules vs. CFO Net Tuition discounting), affected stewards convene to reconcile SQL logic, crosswalk mappings, or glossary disambiguation language.
+3. **Executive Data Committee Binding Determination:** Unresolved policy or statutory methodology conflicts escalate to the Provost, CFO, CIO, and General Counsel for a binding institutional standard, recorded via Git PR and synchronized to OpenMetadata.
 
 ## 4. Dual-Axis Classification: Operational Data Sensitivity vs. Statutory FERPA Status
 

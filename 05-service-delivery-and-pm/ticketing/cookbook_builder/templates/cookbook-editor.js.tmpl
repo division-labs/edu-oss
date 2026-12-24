@@ -198,6 +198,18 @@
     );
   }
 
+  function buildBriefBlockHtml(innerHtml) {
+    return (
+      '<div class="edu-edit-brief-block" data-edu-brief="1">' +
+      '<div class="edu-edit-brief-head" contenteditable="false">' +
+      '<span class="edu-edit-brief-pill">Brief</span>' +
+      '<span class="edu-edit-brief-hint">Collapsible header brief shown under the page title</span>' +
+      '<button type="button" class="edu-edit-block-remove" title="Remove page brief" aria-label="Remove page brief">&times;</button>' +
+      "</div>" +
+      '<div class="edu-edit-brief-body">' + (innerHtml || "<p><strong>Owner:</strong> Institutional Research</p>") + "</div></div>"
+    );
+  }
+
   function buildTabBlockHtml(tabTitle, innerHtml) {
     return (
       '<div class="edu-edit-tab-block" data-tab-title="' + escHtml(tabTitle) + '">' +
@@ -509,7 +521,22 @@
         html.push(buildTabBlockHtml(tabTitle, tabInner));
         continue;
       }
-      if (/^>\s+/.test(ln)) { html.push("<blockquote>" + inlineMd(ln.replace(/^>\s+/, "")) + "</blockquote>"); continue; }
+      if (/^>\s*/.test(ln)) {
+        var qLines = [];
+        while (i < lines.length && /^>\s*/.test(lines[i])) {
+          var qText = lines[i].replace(/^>\s?/, "").replace(/\s+$/, "");
+          if (qText) qLines.push(qText);
+          i++;
+        }
+        i--;
+        var isLeadingBrief = html.length === 1 && /^<h1\b/i.test(html[0]);
+        if (isLeadingBrief) {
+          html.push(buildBriefBlockHtml(qLines.map(function (ql) { return "<p>" + inlineMd(ql) + "</p>"; }).join("")));
+        } else {
+          html.push("<blockquote>" + qLines.map(inlineMd).join("<br>") + "</blockquote>");
+        }
+        continue;
+      }
       if (!ln.trim()) continue;
       html.push("<p>" + inlineMd(ln) + "</p>");
     }
@@ -592,6 +619,15 @@
           if (tds.length) rows.push("| " + tds.join(" | ") + " |");
         });
         if (rows.length) blocks.push(rows.join("\n"));
+      } else if (node.classList && node.classList.contains("edu-edit-brief-block")) {
+        var briefBodyEl = node.querySelector(".edu-edit-brief-body") || node;
+        var briefMd = htmlToMarkdown(briefBodyEl).trim();
+        var briefLines = briefMd.split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
+        if (briefLines.length) {
+          blocks.push(briefLines.map(function (l, idx) {
+            return "> " + l + (idx < briefLines.length - 1 ? "  " : "");
+          }).join("\n"));
+        }
       } else if (node.classList && node.classList.contains("edu-edit-callout")) {
         var admHead = node.getAttribute("data-admonition-head") || 'info "Note"';
         var admBodyEl = node.querySelector(".edu-edit-callout-body") || node;
@@ -933,7 +969,7 @@
         preview.addEventListener("click", function (ev) {
           var tgt = ev.target;
           if (tgt && tgt.classList && tgt.classList.contains("edu-edit-block-remove")) {
-            var blk = tgt.closest(".edu-edit-callout, .edu-edit-details-block, .edu-edit-tab-block");
+            var blk = tgt.closest(".edu-edit-callout, .edu-edit-details-block, .edu-edit-tab-block, .edu-edit-brief-block");
             if (blk) {
               blk.remove();
               preview.dispatchEvent(new Event("input"));
@@ -1150,6 +1186,9 @@
           preview.dispatchEvent(new Event("input"));
         }], ["+ Col", function () {
           if (!activeTable) return;
+          var maxCols = (tabSummary && tabSummary.max_table_cols) || 6;
+          var curCols = activeTable.querySelector("tr") ? activeTable.querySelector("tr").children.length : 0;
+          if (curCols >= maxCols) return;
           Array.prototype.forEach.call(activeTable.querySelectorAll("tr"), function (tr) {
             var isHead = tr.parentNode && tr.parentNode.tagName.toLowerCase() === "thead";
             var cell = document.createElement(isHead ? "th" : "td");
@@ -1157,6 +1196,16 @@
             tr.appendChild(cell);
           });
           preview.dispatchEvent(new Event("input"));
+          updateActiveTools();
+        }], ["− Col", function () {
+          if (!activeTable) return;
+          var curCols = activeTable.querySelector("tr") ? activeTable.querySelector("tr").children.length : 0;
+          if (curCols <= 1) return;
+          Array.prototype.forEach.call(activeTable.querySelectorAll("tr"), function (tr) {
+            if (tr.lastElementChild) tr.lastElementChild.remove();
+          });
+          preview.dispatchEvent(new Event("input"));
+          updateActiveTools();
         }], ["− Row", function () {
           if (activeRow && activeRow.parentNode && activeRow.parentNode.tagName.toLowerCase() === "tbody") {
             activeRow.remove();
@@ -1181,6 +1230,15 @@
         var slashMenu = document.createElement("div");
         slashMenu.className = "edu-edit-slash-menu";
         [
+          ["Page Brief", "> brief", function () {
+            var h1El = preview.querySelector("h1");
+            if (preview.querySelector(".edu-edit-brief-block")) return;
+            var tmp = document.createElement("div");
+            tmp.innerHTML = buildBriefBlockHtml("<p><strong>Owner:</strong> Institutional Research</p><p><strong>Audience:</strong> Campus Analysts &amp; Leadership</p><p><strong>Scope:</strong> Summarize governance scope here</p>");
+            var blk = tmp.firstElementChild;
+            if (h1El && h1El.parentNode) h1El.parentNode.insertBefore(blk, h1El.nextSibling);
+            else preview.insertBefore(blk, preview.firstChild);
+          }],
           ["SQL Recipe", "## + sql", function () { insertNewSectionBlock(); }],
           ["Table", "| col |", function () { document.execCommand("insertHTML", false, "<table><thead><tr><th>Column</th><th>Rule</th></tr></thead><tbody><tr><td>term_code</td><td>Description</td></tr></tbody></table><p></p>"); }],
           ["Code Block", "```sql", function () { document.execCommand("insertHTML", false, buildCodeBlockHtml("sql", "SELECT 1;") + "<p></p>"); }],
@@ -1240,6 +1298,18 @@
             activeTable = anchorEl && preview.contains(anchorEl) ? anchorEl.closest("table") : null;
             activeRow = anchorEl && preview.contains(anchorEl) ? anchorEl.closest("tr") : null;
             tableTools.classList.toggle("open", Boolean(activeTable));
+            if (activeTable) {
+              var maxCols = (tabSummary && tabSummary.max_table_cols) || 6;
+              var curCols = activeTable.querySelector("tr") ? activeTable.querySelector("tr").children.length : 0;
+              Array.prototype.forEach.call(tableTools.querySelectorAll("button"), function (b) {
+                if (b.textContent === "+ Col") {
+                  b.disabled = curCols >= maxCols;
+                  b.title = curCols >= maxCols ? ("Max " + maxCols + " columns so tables fit cleanly on screen") : "Add column";
+                } else if (b.textContent === "− Col") {
+                  b.disabled = curCols <= 1;
+                }
+              });
+            }
           } catch (_e) {}
         }
         document.addEventListener("selectionchange", updateActiveTools);
@@ -1606,123 +1676,128 @@
     var article = document.querySelector(".md-content__inner.md-typeset");
     if (!article) return;
     var h1 = article.querySelector("h1");
-    var pageMetaRow = null;
-    if (h1 && !article.querySelector(".edu-page-head-row")) {
-      var headRow = document.createElement("div");
+    var headRow = article.querySelector(".edu-page-head-row");
+    var pageMetaRow = headRow ? headRow.querySelector(".edu-page-meta-row") : null;
+    var pageDatesEl = headRow ? headRow.querySelector(".edu-page-dates") : null;
+    var createdHead = false;
+    if (h1 && !headRow) {
+      createdHead = true;
+      headRow = document.createElement("div");
       headRow.className = "edu-page-head-row";
       var leftBox = document.createElement("div");
       h1.parentNode.insertBefore(headRow, h1);
       leftBox.appendChild(h1);
       pageMetaRow = document.createElement("div");
       pageMetaRow.className = "edu-page-meta-row";
-      var pageDatesEl = document.createElement("div");
+      pageDatesEl = document.createElement("div");
       pageDatesEl.className = "edu-dates-line edu-page-dates";
       pageDatesEl.style.display = "none";
       pageMetaRow.appendChild(pageDatesEl);
       leftBox.appendChild(pageMetaRow);
       headRow.appendChild(leftBox);
-      var lockPill = null;
-      var edBtn = null;
-      var addBtn = null;
-      if (canEdit && mdPath) {
-        var acts = document.createElement("div");
-        acts.className = "edu-page-actions";
-        lockPill = document.createElement("span");
-        lockPill.className = "edu-lock-pill";
-        lockPill.style.display = "none";
-        edBtn = document.createElement("button");
-        edBtn.type = "button";
-        edBtn.className = "edu-btn";
-        edBtn.textContent = "Edit Page";
-        edBtn.onclick = function () { openEditor(mdPath, false); };
-        addBtn = document.createElement("button");
-        addBtn.type = "button";
-        addBtn.className = "edu-btn edu-btn-primary";
-        addBtn.textContent = "+ Add Recipe";
-        addBtn.onclick = function () { openEditor(mdPath, true); };
-        acts.appendChild(lockPill);
-        acts.appendChild(edBtn);
-        acts.appendChild(addBtn);
+    }
+    if (headRow && canEdit && mdPath && !headRow.querySelector(".edu-page-actions")) {
+      var acts = document.createElement("div");
+      acts.className = "edu-page-actions";
+      var lockPillEl = document.createElement("span");
+      lockPillEl.className = "edu-lock-pill";
+      lockPillEl.style.display = "none";
+      var edBtnEl = document.createElement("button");
+      edBtnEl.type = "button";
+      edBtnEl.className = "edu-btn edu-edit-page-btn";
+      edBtnEl.textContent = "Edit Page";
+      edBtnEl.onclick = function () { openEditor(mdPath, false); };
+      var addBtnEl = document.createElement("button");
+      addBtnEl.type = "button";
+      addBtnEl.className = "edu-btn edu-btn-primary edu-add-recipe-btn";
+      addBtnEl.textContent = "+ Add Recipe";
+      addBtnEl.onclick = function () { openEditor(mdPath, true); };
+      acts.appendChild(lockPillEl);
+      acts.appendChild(edBtnEl);
+      acts.appendChild(addBtnEl);
 
-        var cPages = customPagePathSet();
-        var cTabs = customTabSlugSet();
-        var tabSlug = mdPath.endsWith("/index.md") ? mdPath.slice(0, -"/index.md".length) : "";
-        if (cPages.has(mdPath)) {
-          var delPageBtn = document.createElement("button");
-          delPageBtn.type = "button";
-          delPageBtn.className = "edu-btn edu-btn-danger";
-          delPageBtn.textContent = "Delete Page";
-          delPageBtn.onclick = function () { deleteCustomPage(mdPath, (h1.textContent || "").trim()); };
-          acts.appendChild(delPageBtn);
-        } else if (tabSlug && cTabs.has(tabSlug)) {
-          var delTabBtn = document.createElement("button");
-          delTabBtn.type = "button";
-          delTabBtn.className = "edu-btn edu-btn-danger";
-          delTabBtn.textContent = "Delete Tab";
-          delTabBtn.onclick = function () { deleteCustomTab(tabSlug, (h1.textContent || "").trim()); };
-          acts.appendChild(delTabBtn);
-        }
-        headRow.appendChild(acts);
+      var cPages = customPagePathSet();
+      var cTabs = customTabSlugSet();
+      var tabSlug = mdPath.endsWith("/index.md") ? mdPath.slice(0, -"/index.md".length) : "";
+      var h1Txt = ((headRow.querySelector("h1") || {}).textContent || "").trim();
+      if (cPages.has(mdPath)) {
+        var delPageBtn = document.createElement("button");
+        delPageBtn.type = "button";
+        delPageBtn.className = "edu-btn edu-btn-danger";
+        delPageBtn.textContent = "Delete Page";
+        delPageBtn.onclick = function () { deleteCustomPage(mdPath, h1Txt); };
+        acts.appendChild(delPageBtn);
+      } else if (tabSlug && cTabs.has(tabSlug)) {
+        var delTabBtn = document.createElement("button");
+        delTabBtn.type = "button";
+        delTabBtn.className = "edu-btn edu-btn-danger";
+        delTabBtn.textContent = "Delete Tab";
+        delTabBtn.onclick = function () { deleteCustomTab(tabSlug, h1Txt); };
+        acts.appendChild(delTabBtn);
       }
+      headRow.appendChild(acts);
+    }
 
-      if (mdPath) {
-        var wasLockedByOther = false;
-        var baselineRev = null;
-        function pollPageLock() {
-          if (!document.body.contains(headRow)) {
-            if (activeLockPollTimer) { window.clearInterval(activeLockPollTimer); activeLockPollTimer = null; }
-            return;
-          }
-          if (document.querySelector(".edu-edit-modal-backdrop")) return;
-          fetch("/cookbook-api/lock?path=" + encodeURIComponent(mdPath), { credentials: "same-origin" })
-            .then(function (r) { return r.ok ? r.json() : { locked: false }; })
-            .then(function (st) {
-              var blocked = Boolean(st && st.locked && !st.is_mine);
-              var rev = st && typeof st.revision === "number" ? st.revision : 0;
-              if (baselineRev === null) baselineRev = rev;
-              if ((wasLockedByOther && !blocked) || rev > baselineRev) {
-                wasLockedByOther = false;
-                baselineRev = rev;
-                saveReloadPositionAndReload();
-                return;
-              }
-              wasLockedByOther = blocked;
-              if (st && st.page_meta) applySubtleDates(pageDatesEl, st.page_meta);
-              if (st && st.sections && typeof st.sections === "object") {
-                Object.keys(st.sections).forEach(function (secKey) {
-                  var cEl = article.querySelector('.edu-rcard[data-section-key="' + secKey.replace(/"/g, '\\"') + '"]');
-                  if (!cEl) return;
-                  var dEl = cEl.querySelector(".edu-card-dates");
-                  if (!dEl) {
-                    var infoBox = cEl.querySelector(".edu-rcard-top > div");
-                    if (infoBox) {
-                      dEl = document.createElement("div");
-                      dEl.className = "edu-dates-line edu-card-dates";
-                      infoBox.appendChild(dEl);
-                    }
+    if (createdHead && headRow && mdPath) {
+      var wasLockedByOther = false;
+      var baselineRev = null;
+      function pollPageLock() {
+        if (!document.body.contains(headRow)) {
+          if (activeLockPollTimer) { window.clearInterval(activeLockPollTimer); activeLockPollTimer = null; }
+          return;
+        }
+        if (document.querySelector(".edu-edit-modal-backdrop")) return;
+        fetch("/cookbook-api/lock?path=" + encodeURIComponent(mdPath), { credentials: "same-origin" })
+          .then(function (r) { return r.ok ? r.json() : { locked: false }; })
+          .then(function (st) {
+            var blocked = Boolean(st && st.locked && !st.is_mine);
+            var rev = st && typeof st.revision === "number" ? st.revision : 0;
+            if (baselineRev === null) baselineRev = rev;
+            if ((wasLockedByOther && !blocked) || rev > baselineRev) {
+              wasLockedByOther = false;
+              baselineRev = rev;
+              saveReloadPositionAndReload();
+              return;
+            }
+            wasLockedByOther = blocked;
+            if (st && st.page_meta && pageDatesEl) applySubtleDates(pageDatesEl, st.page_meta);
+            if (st && st.sections && typeof st.sections === "object") {
+              Object.keys(st.sections).forEach(function (secKey) {
+                var cEl = article.querySelector('.edu-rcard[data-section-key="' + secKey.replace(/"/g, '\\"') + '"]');
+                if (!cEl) return;
+                var dEl = cEl.querySelector(".edu-card-dates");
+                if (!dEl) {
+                  var infoBox = cEl.querySelector(".edu-rcard-top > div");
+                  if (infoBox) {
+                    dEl = document.createElement("div");
+                    dEl.className = "edu-dates-line edu-card-dates";
+                    infoBox.appendChild(dEl);
                   }
-                  if (dEl) applySubtleDates(dEl, st.sections[secKey]);
-                });
-              }
-              if (edBtn && addBtn && lockPill) {
-                edBtn.disabled = blocked;
-                addBtn.disabled = blocked;
-                edBtn.classList.toggle("is-locked", blocked);
-                addBtn.classList.toggle("is-locked", blocked);
-                if (blocked) {
-                  lockPill.innerHTML = '<span class="edu-lock-dot" aria-hidden="true"></span>Editing: ' + escHtml(st.holder || "another user");
-                  lockPill.style.display = "inline-flex";
-                } else {
-                  lockPill.style.display = "none";
                 }
+                if (dEl) applySubtleDates(dEl, st.sections[secKey]);
+              });
+            }
+            var edBtn = headRow.querySelector(".edu-edit-page-btn");
+            var addBtn = headRow.querySelector(".edu-add-recipe-btn");
+            var lockPill = headRow.querySelector(".edu-lock-pill");
+            if (edBtn && addBtn && lockPill) {
+              edBtn.disabled = blocked;
+              addBtn.disabled = blocked;
+              edBtn.classList.toggle("is-locked", blocked);
+              addBtn.classList.toggle("is-locked", blocked);
+              if (blocked) {
+                lockPill.innerHTML = '<span class="edu-lock-dot" aria-hidden="true"></span>Editing: ' + escHtml(st.holder || "another user");
+                lockPill.style.display = "inline-flex";
+              } else {
+                lockPill.style.display = "none";
               }
-            })
-            .catch(function () {});
-        }
-        if (activeLockPollTimer) window.clearInterval(activeLockPollTimer);
-        pollPageLock();
-        activeLockPollTimer = window.setInterval(pollPageLock, 5000);
+            }
+          })
+          .catch(function () {});
       }
+      if (activeLockPollTimer) window.clearInterval(activeLockPollTimer);
+      pollPageLock();
+      activeLockPollTimer = window.setInterval(pollPageLock, 5000);
     }
 
     if (!mdPath || mdPath === "index.md") {
@@ -1760,12 +1835,19 @@
       }
       return;
     }
-    if (h2s.length >= 3 && (h2s[0].textContent || "").trim().toLowerCase().indexOf("recipes") !== -1) {
-      var nextEl = h2s[0].nextElementSibling;
-      if (nextEl && nextEl.tagName === "H2") {
-        h2s[0].remove();
-        h2s.shift();
+    // Strip empty wrapper H2 headings (e.g., heading sitting directly above === tab-promoted H2s)
+    h2s = h2s.filter(function (h2) {
+      var sib = h2.nextSibling;
+      while (sib && sib.nodeType === 3 && !sib.nodeValue.trim()) sib = sib.nextSibling;
+      if (sib && sib.nodeType === 1 && sib.tagName === "H2") {
+        h2.remove();
+        return false;
       }
+      return true;
+    });
+    if (h2s.length < 2) {
+      document.body.classList.remove("edu-page-enhanced");
+      return;
     }
 
     document.body.classList.add("edu-page-enhanced");
@@ -1827,11 +1909,10 @@
         briefBtn.type = "button";
         briefBtn.className = "edu-brief-toggle";
         briefBtn.setAttribute("aria-expanded", "false");
-        briefBtn.textContent = "Page brief ▾";
+        briefBtn.innerHTML = '<span>Brief</span><svg class="edu-brief-chev" viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5L6 8l3.5-3.5"/></svg>';
         briefBtn.onclick = function () {
           var collapsed = drawer.classList.toggle("is-collapsed");
           briefBtn.setAttribute("aria-expanded", collapsed ? "false" : "true");
-          briefBtn.textContent = collapsed ? "Page brief ▾" : "Hide brief ▴";
           if (typeof syncFade === "function") syncFade();
         };
         metaRowTarget.insertBefore(briefBtn, metaRowTarget.firstChild);
@@ -1860,25 +1941,67 @@
       cTitle.textContent = (h2.textContent || "").replace(/¶$/, "").trim();
       var secKey = card.id || cTitle.textContent.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "section";
       card.setAttribute("data-section-key", secKey);
-      var firstP = collected.find(function (n) { return n.nodeType === 1 && n.tagName === "P"; });
-      var cSum = document.createElement("div");
-      cSum.className = "edu-rcard-summary";
-      cSum.textContent = firstP ? (firstP.textContent || "").trim().slice(0, 180) : "";
-      info.appendChild(cTitle);
-      if (cSum.textContent) info.appendChild(cSum);
-
       var cardBody = document.createElement("div");
       cardBody.className = "edu-rcard-body";
       collected.forEach(function (n) { cardBody.appendChild(n); });
       h2.remove();
 
-      var codeEl = cardBody.querySelector("pre code");
+      function clipPreviewWords(raw, maxLen) {
+        var clean = String(raw || "").replace(/\s+/g, " ").trim();
+        if (!clean) return "";
+        if (clean.length <= maxLen) return clean;
+        var cut = clean.slice(0, maxLen).replace(/\s+\S*$/, "").replace(/[,;:\-–—]+$/, "");
+        return (cut || clean.slice(0, maxLen)) + "…";
+      }
+      function buildCardPreview(bodyEl) {
+        var pEl = bodyEl.querySelector("p");
+        if (pEl && (pEl.textContent || "").trim()) {
+          var fullBodyLen = (bodyEl.textContent || "").replace(/\s+/g, " ").trim().length;
+          var cap = Math.min(108, Math.max(54, Math.floor(fullBodyLen * 0.62)));
+          return clipPreviewWords(pEl.textContent, cap);
+        }
+        var tbl = bodyEl.querySelector("table");
+        if (tbl) {
+          var rowCount = tbl.querySelectorAll("tbody tr").length;
+          var hdrs = Array.prototype.slice.call(tbl.querySelectorAll("thead th")).map(function (th) { return (th.textContent || "").trim(); }).filter(Boolean);
+          return clipPreviewWords((rowCount ? rowCount + " rows · " : "Table · ") + hdrs.join(", "), 108);
+        }
+        var listEl = bodyEl.querySelector("ul, ol");
+        if (listEl) {
+          var items = listEl.querySelectorAll(":scope > li");
+          var firstLi = items.length ? (items[0].textContent || "").replace(/\s+/g, " ").trim() : "";
+          return clipPreviewWords(items.length + (items.length === 1 ? " item · " : " items · ") + firstLi, 108);
+        }
+        if (bodyEl.querySelector("pre.mermaid, .edu-mermaid-wrap")) {
+          return "Architecture & flow diagram — expand to view";
+        }
+        var preEl = bodyEl.querySelector("pre code");
+        if (preEl) {
+          var codeSnippet = (preEl.textContent || "").replace(/\s+/g, " ").trim();
+          var prefix = /\bSELECT\b|\bWITH\b|\bCOPY\b/i.test(codeSnippet) ? "SQL recipe · " : "Command · ";
+          return clipPreviewWords(prefix + codeSnippet, 96);
+        }
+        return clipPreviewWords(bodyEl.textContent || "", 96);
+      }
+
+      var cSum = document.createElement("div");
+      cSum.className = "edu-rcard-summary";
+      cSum.textContent = buildCardPreview(cardBody);
+      info.appendChild(cTitle);
+      if (cSum.textContent) info.appendChild(cSum);
+
+      var codeEl = cardBody.querySelector("pre:not(.mermaid) code");
       var sqlText = codeEl ? (codeEl.textContent || "").trim() : "";
       var hasSql = Boolean(sqlText) && (mdPath.indexOf("cookbook/") === 0 || /\bSELECT\b/i.test(sqlText));
       var tblMatch = sqlText.match(/\b(?:FROM|JOIN)\s+([a-z0-9_]+\.[a-z0-9_]+)/i);
-      var isIndexCard = cTitle.textContent.toLowerCase().indexOf("quick reference") !== -1;
       var rawText = (cTitle.textContent + " " + cardBody.textContent);
-      var layerKey = isIndexCard ? "" : (/\bL4_Restricted\b/i.test(rawText) ? "L4_Restricted" : (/\bL3_Confidential\b/i.test(rawText) ? "L3_Confidential" : (/\bL2_Internal\b/i.test(rawText) ? "L2_Internal" : (hasSql ? "L1_Public" : ""))));
+      var explicitSens = cardBody.textContent.match(/\bSensitivity:\s*(L[1-4]_[A-Za-z]+)/i);
+      var layerKey = "";
+      if (explicitSens) {
+        layerKey = explicitSens[1];
+      } else if (hasSql) {
+        layerKey = /\bL4_Restricted\b/i.test(rawText) ? "L4_Restricted" : (/\bL3_Confidential\b/i.test(rawText) ? "L3_Confidential" : (/\bL2_Internal\b/i.test(rawText) ? "L2_Internal" : "L1_Public"));
+      }
       if (layerKey || tblMatch) {
         var metaLine = document.createElement("div");
         metaLine.className = "edu-rcard-meta";
@@ -1925,6 +2048,7 @@
         return function () {
           var collapsed = c.classList.toggle("is-collapsed");
           b.textContent = collapsed ? "Expand" : "Collapse";
+          if (!collapsed) renderMermaidDiagrams(c);
           syncFade();
         };
       })(card, togBtn);
@@ -2147,6 +2271,55 @@
     });
   }
 
+  var mermaidInitialized = false;
+  function renderMermaidDiagrams(scope) {
+    if (typeof window.mermaid === "undefined" || !window.mermaid.run) return;
+    if (!mermaidInitialized) {
+      try {
+        window.mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: "strict",
+          theme: "base",
+          themeVariables: {
+            fontFamily: "Inter, -apple-system, BlinkMacSystemFont, sans-serif",
+            fontSize: "13px",
+            primaryColor: "#eff6ff",
+            primaryTextColor: "#111827",
+            primaryBorderColor: "#bfdbfe",
+            lineColor: "#64748b",
+            secondaryColor: "#f8fafc",
+            tertiaryColor: "#ffffff",
+            edgeLabelBackground: "#ffffff"
+          }
+        });
+        mermaidInitialized = true;
+      } catch (_e) {
+        return;
+      }
+    }
+    var root = scope || document;
+    var nodes = [];
+    Array.prototype.forEach.call(root.querySelectorAll("pre.mermaid"), function (pre) {
+      if (pre.dataset.eduMermaidDone) return;
+      var card = pre.closest(".edu-rcard");
+      if (card && card.classList.contains("is-collapsed")) return;
+      var code = pre.querySelector("code");
+      var src = (code ? code.textContent : pre.textContent || "").trim();
+      if (!src) return;
+      pre.dataset.eduMermaidDone = "1";
+      var box = document.createElement("div");
+      box.className = "edu-mermaid-wrap mermaid";
+      box.textContent = src;
+      pre.replaceWith(box);
+      nodes.push(box);
+    });
+    if (nodes.length) {
+      try {
+        window.mermaid.run({ nodes: nodes });
+      } catch (_e) {}
+    }
+  }
+
   function wireEditButtons() {
     var mdPath = resolveCurrentMarkdownPath();
     var editLinks = document.querySelectorAll('a.md-content__button[title*="Edit"]');
@@ -2162,20 +2335,43 @@
     injectTopTabPlus();
     injectRailPagePlus();
     upgradePageCardsAndHeader(mdPath);
+    renderMermaidDiagrams(document);
   }
 
+  var SESSION_CACHE_KEY = "eduoss_cookbook_session_v1";
+  var sessionFetchedOnce = false;
+  try {
+    var cachedSessRaw = window.sessionStorage.getItem(SESSION_CACHE_KEY);
+    if (cachedSessRaw) {
+      var cachedSess = JSON.parse(cachedSessRaw);
+      if (cachedSess && typeof cachedSess.can_edit === "boolean") {
+        canEdit = cachedSess.can_edit;
+        if (typeof cachedSess.tab_count === "number") tabSummary = cachedSess;
+      }
+    }
+  } catch (_e) {}
+
   function refreshSession() {
+    // Enhance DOM synchronously before Frame 1 using cached session state (zero white flash / zero sidebar jump)
+    wireEditButtons();
+    if (sessionFetchedOnce) return;
+    sessionFetchedOnce = true;
     fetch("/cookbook-api/session", { credentials: "same-origin" })
       .then(function (r) { return r.ok ? r.json() : { can_edit: false }; })
       .then(function (s) {
-        canEdit = Boolean(s && s.can_edit);
+        var nextCanEdit = Boolean(s && s.can_edit);
+        var prevCanEdit = canEdit;
+        var prevTabsJson = JSON.stringify(tabSummary || {});
+        canEdit = nextCanEdit;
         if (s && typeof s.tab_count === "number") tabSummary = s;
-        wireEditButtons();
+        try {
+          window.sessionStorage.setItem(SESSION_CACHE_KEY, JSON.stringify({ can_edit: canEdit, ...(tabSummary || {}) }));
+        } catch (_e) {}
+        if (nextCanEdit !== prevCanEdit || JSON.stringify(tabSummary || {}) !== prevTabsJson) {
+          wireEditButtons();
+        }
       })
-      .catch(function () {
-        canEdit = false;
-        wireEditButtons();
-      });
+      .catch(function () {});
   }
 
   if (typeof document$ !== "undefined" && document$.subscribe) {

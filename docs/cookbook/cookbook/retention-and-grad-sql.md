@@ -30,8 +30,12 @@ To comply with 34 CFR § 99.31 and institutional FERPA small-cell policy, `mart_
         SELECT
             cohort_term_code,
             entry_college_code,
-            MAX(CASE WHEN NOT is_entry_pell_eligible THEN retention_rate_pct END) AS non_pell_ret_pct,
-            MAX(CASE WHEN is_entry_pell_eligible THEN retention_rate_pct END) AS pell_ret_pct
+            MAX(
+                CASE WHEN NOT is_entry_pell_eligible THEN retention_rate_pct END
+            ) AS non_pell_ret_pct,
+            MAX(
+                CASE WHEN is_entry_pell_eligible THEN retention_rate_pct END
+            ) AS pell_ret_pct
         FROM main_gold.mart_ipeds_retention
         WHERE suppression_status = 'VISIBLE'
         GROUP BY 1, 2
