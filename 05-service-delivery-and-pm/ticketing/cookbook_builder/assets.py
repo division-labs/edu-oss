@@ -49,11 +49,12 @@ def render_editor_js(
     """Render the shared Pop-Up Sheet Editor & card-stack fade `cookbook-editor.js`."""
     extra_editable_json = json.dumps(sorted(editable_set))
     tab_summary_json = json.dumps(tab_summary)
-    return (
+    body = (
         _load_partials(JS_PARTIALS)
         .replace("__EDITABLE_PAGES__", extra_editable_json)
         .replace("__TAB_SUMMARY__", tab_summary_json)
     )
+    return f"(function () {{\n{body}}})();\n"
 
 
 def render_zensical_toml(
