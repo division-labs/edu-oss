@@ -631,6 +631,7 @@ def main(argv: list[str] | None = None) -> int:
             "bootstrap",
             "demo-up",
             "demo-pull",
+            # Pause or remove containers across all profiles without deleting volumes.
             "stop",
             "down",
             # Data lakehouse setup, dbt build, reconciliation, and health smoke tests.
@@ -638,10 +639,11 @@ def main(argv: list[str] | None = None) -> int:
             "dbt-build",
             "reconcile",
             "smoke-test",
-            # Cleanup, factory reset, full fresh-clone distclean, contract check, and prod up.
+            # Cleanup, factory reset, and full fresh-clone distclean verbs.
             "clean",
             "reset",
             "distclean",
+            # Pre-dbt Bronze contract gate and production/standup launcher.
             "bronze-contract-check",
             "prod-up",
         ),
