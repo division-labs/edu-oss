@@ -457,4 +457,11 @@ def test_frappe_hub_workspace_grid_and_workspace_manager_roles() -> None:
     assert sum(b["data"]["col"] for b in blocks if b["type"] == "number_card") == 12
     assert [b["data"]["col"] for b in blocks if b["type"] == "chart"] == [6, 6, 6, 6]
 
+    # Page Brief drawer collapses only the leading header blockquote, never standalone admonitions
+    page_rt = (
+        REPO_ROOT / "05-service-delivery-and-pm/ticketing/cookbook_builder/templates/js/05_page_runtime.js"
+    ).read_text(encoding="utf-8")
+    assert 'nextSib.classList.contains("admonition")' not in page_rt
+    assert "drawer.appendChild(firstLead);" in page_rt
+
 

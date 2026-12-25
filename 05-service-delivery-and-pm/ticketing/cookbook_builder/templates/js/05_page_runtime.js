@@ -223,25 +223,20 @@
     h2s[0].parentNode.insertBefore(filterBar, h2s[0]);
     h2s[0].parentNode.insertBefore(stage, h2s[0]);
 
-    // Modular Page Brief: collapse ONLY explicit leading document-header blockquotes (+ adjacent context callout)
+    // Modular Page Brief: collapse ONLY explicit leading document-header blockquotes (never standalone callouts)
     var existingHeadRow = article.querySelector(".edu-page-head-row");
     var metaRowTarget = pageMetaRow || (existingHeadRow && existingHeadRow.querySelector(".edu-page-meta-row"));
     if (existingHeadRow && metaRowTarget && !article.querySelector(".edu-leadin-drawer")) {
       var firstLead = existingHeadRow.nextElementSibling;
       if (firstLead && firstLead !== filterBar && firstLead.tagName === "BLOCKQUOTE") {
-        var leadEls = [firstLead];
         var nextSib = firstLead.nextElementSibling;
-        if (nextSib && nextSib !== filterBar && nextSib.classList && nextSib.classList.contains("admonition")) {
-          leadEls.push(nextSib);
-          nextSib = nextSib.nextElementSibling;
-        }
         if (nextSib && nextSib !== filterBar && nextSib.tagName === "HR") {
           nextSib.remove();
         }
         var drawer = document.createElement("div");
         drawer.className = "edu-leadin-drawer is-collapsed";
-        existingHeadRow.parentNode.insertBefore(drawer, filterBar);
-        leadEls.forEach(function (el) { drawer.appendChild(el); });
+        existingHeadRow.parentNode.insertBefore(drawer, firstLead);
+        drawer.appendChild(firstLead);
         var briefBtn = document.createElement("button");
         briefBtn.type = "button";
         briefBtn.className = "edu-brief-toggle";
