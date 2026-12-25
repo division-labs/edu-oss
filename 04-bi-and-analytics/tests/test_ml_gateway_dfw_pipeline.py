@@ -460,7 +460,21 @@ def test_student_retention_lifecycle_parquet_xgboost_fairlearn_and_pii_guard(tmp
     assert set(report.milestones["eot"].fairlearn_pell_by_group.keys()) == {"Pell", "Non-Pell"}
     assert Path(report.predictions_parquet_path).is_file()
     assert Path(report.model_card_path).is_file()
-    assert (export_dir / "student_retention_eot_confusion_matrix.png").is_file()
+    for png_name in (
+        "student_retention_eot_confusion_matrix.png",
+        "student_retention_eot_calibration_curve.png",
+        "student_retention_eot_precision_recall_gains.png",
+        "student_retention_eot_threshold_tradeoff.png",
+        "student_retention_eot_shap_drivers.png",
+        "student_retention_eot_shap_beeswarm.png",
+        "student_retention_eot_shap_dependence.png",
+        "student_retention_eot_shap_waterfall.png",
+        "student_retention_eot_fairlearn_subgroups.png",
+        "student_retention_lifecycle_progression.png",
+        "student_retention_confusion_matrix_by_stage.png",
+    ):
+        png_path = export_dir / png_name
+        assert png_path.is_file() and png_path.read_bytes().startswith(b"\x89PNG")
     pred_tbl = pq.read_table(report.predictions_parquet_path)
     assert pred_tbl.num_rows == n
     assert "student_key" in pred_tbl.column_names and "legal_first_name" not in pred_tbl.column_names

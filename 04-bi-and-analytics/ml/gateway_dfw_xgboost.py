@@ -51,8 +51,8 @@ from ml.ml_common import (
     assert_no_direct_pii,
     audit_fairlearn_groups,
     compute_expected_calibration_error,
+    generate_explainability_bundle,
     register_model_alias_if_fair,
-    render_shap_drivers_png,
     resolve_mlflow_tracking_uri,
     upload_bytes_to_minio,
 )
@@ -400,7 +400,16 @@ def run_gateway_dfw_pipeline(
         feature_table.column("college_pell_share_pct").to_numpy(zero_copy_only=False),
         dtype=np.float64,
     )
-    dp_diff, eo_diff = compute_pell_fairness_metrics(eval_y, eval_probs, pell_share[idx_val])
+    pell_groups = np.where(
+        pell_share[idx_val] >= float(np.median(pell_share[idx_val])),
+        "High-Pell College",
+        "Lower-Pell College",
+    )
+    dp_diff, eo_diff, pell_by_grp = audit_fairlearn_groups(
+        eval_y,
+        (eval_probs >= 0.5).astype(np.int64),
+        pell_groups,
+    )
     fairness_alert = dp_diff > FAIRNESS_PARITY_ALERT_THRESHOLD
 
     risk_tiers = [
@@ -468,6 +477,28 @@ def run_gateway_dfw_pipeline(
     model_card_bytes = (json.dumps(model_card, indent=2) + "\n").encode("utf-8")
     model_card_path.write_bytes(model_card_bytes)
 
+    exp_val = explainer.expected_value
+    base_val = float(np.asarray(exp_val, dtype=np.float64).reshape(-1)[-1])
+    plot_bundle = generate_explainability_bundle(
+        prefix="gateway_dfw",
+        title_prefix="Gateway Course DFW Risk",
+        out_dir=model_card_path.parent,
+        y_true=eval_y,
+        y_prob=eval_probs,
+        x_eval=x_mat[idx_val],
+        shap_values=shap_matrix[idx_val],
+        base_value=base_val,
+        feature_names=FEATURE_COLUMNS,
+        threshold=0.50,
+        roc_auc=roc_auc,
+        brier_score=brier,
+        ece=ece,
+        labels=("Normal DFW", "High DFW (≥20%)"),
+        subgroup_metrics=pell_by_grp,
+        subgroup_title="Pell Equity Audit",
+        mlflow_active=False,
+    )
+
     tracking_uri = (
         mlflow_tracking_uri if mlflow_tracking_uri is not None else os.getenv("MLFLOW_TRACKING_URI", "")
     ).strip()
@@ -510,9 +541,8 @@ def run_gateway_dfw_pipeline(
                 ],
             )
             mlflow.log_artifact(str(model_card_path), artifact_path="model_card")
-            shap_png = model_card_path.parent / "gateway_dfw_shap_drivers.png"
-            shap_png.write_bytes(render_shap_drivers_png(global_shap_importance, "Gateway DFW Top SHAP Drivers"))
-            mlflow.log_artifact(str(shap_png), artifact_path="plots")
+            for plot_path in plot_bundle.values():
+                mlflow.log_artifact(str(plot_path), artifact_path="plots")
             model_versions = MlflowClient(tracking_uri=resolved_mlflow_uri).search_model_versions(
                 "name='gateway_dfw_risk_xgboost'"
             )

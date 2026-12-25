@@ -60,9 +60,10 @@ from ml.ml_common import (
     assert_no_direct_pii,
     audit_fairlearn_groups,
     compute_expected_calibration_error,
+    generate_explainability_bundle,
     register_model_alias_if_fair,
-    render_confusion_matrix_png,
-    render_shap_drivers_png,
+    render_confusion_matrix_by_stage_png,
+    render_lifecycle_progression_png,
     resolve_mlflow_tracking_uri,
     upload_bytes_to_minio,
 )
@@ -352,7 +353,6 @@ def run_student_retention_lifecycle_pipeline(
     milestone_evals: dict[str, MilestoneEvaluation] = {}
     scored_eot_probs: NDArray[np.float64] | None = None
     scored_eot_shap: list[str] | None = None
-    eot_cm_png: bytes | None = None
     eot_booster: xgb.Booster | None = None
 
     mlflow_active = resolved_mlflow_uri is not None
@@ -389,6 +389,7 @@ def run_student_retention_lifecycle_pipeline(
             except (ValueError, TypeError, RuntimeError):
                 pass
 
+        stage_cm_rows: list[dict[str, int | str]] = []
         for stage, feats in MILESTONE_FEATURES.items():
             feat_list = list(feats)
             x_tr = df.iloc[idx_train][feat_list].to_numpy(dtype=np.float64)
@@ -450,14 +451,22 @@ def run_student_retention_lifecycle_pipeline(
             explainer = shap.TreeExplainer(booster)
             shap_sample_n = min(600, x_te.shape[0])
             sv_test = np.asarray(explainer.shap_values(x_te[:shap_sample_n]), dtype=np.float64)
+            base_val = float(np.asarray(explainer.expected_value, dtype=np.float64).reshape(-1)[-1])
             mean_abs = np.mean(np.abs(sv_test), axis=0)
             top_shap = {
                 feat_list[i]: round(float(mean_abs[i]), 5)
                 for i in np.argsort(mean_abs)[::-1][:5]
             }
 
-            stage_cm_png = render_confusion_matrix_png(y_test, preds_test, f"{stage.upper()} Retention Risk (XGBoost)")
-            stage_shap_png = render_shap_drivers_png(top_shap, f"{stage.upper()} Top SHAP Drivers")
+            stage_cm_rows.append(
+                {
+                    "label": stage,
+                    "tn": int(np.sum((y_test == 0) & (preds_test == 0))),
+                    "fp": int(np.sum((y_test == 0) & (preds_test == 1))),
+                    "tp": int(np.sum((y_test == 1) & (preds_test == 1))),
+                    "fn": int(np.sum((y_test == 1) & (preds_test == 0))),
+                }
+            )
 
             ev = MilestoneEvaluation(
                 milestone=stage,
@@ -491,7 +500,6 @@ def run_student_retention_lifecycle_pipeline(
                     )
                     for row_i in range(sv_all.shape[0])
                 ]
-                eot_cm_png = stage_cm_png
 
             if mlflow_active:
                 mlflow.log_metric(f"auc_{stage}", auc)
@@ -516,19 +524,50 @@ def run_student_retention_lifecycle_pipeline(
                             "first_gen_eo_diff": fg_eo,
                         }
                     )
-                    cm_file = out_dir / f"student_retention_{stage}_confusion_matrix.png"
-                    shap_file = out_dir / f"student_retention_{stage}_shap_drivers.png"
+                    generate_explainability_bundle(
+                        prefix=f"student_retention_{stage}",
+                        title_prefix=f"{stage.upper()} Retention Risk",
+                        out_dir=out_dir,
+                        y_true=y_test,
+                        y_prob=cal_test,
+                        x_eval=x_te[:shap_sample_n],
+                        shap_values=sv_test,
+                        base_value=base_val,
+                        feature_names=feat_list,
+                        threshold=RISK_DECISION_THRESHOLD,
+                        roc_auc=auc,
+                        brier_score=brier,
+                        ece=ece,
+                        subgroup_metrics=camp_by_grp,
+                        subgroup_title="Multi-Campus Equity Audit",
+                        mlflow_active=True,
+                    )
                     fl_file = out_dir / f"student_retention_{stage}_fairlearn.json"
-                    cm_file.write_bytes(stage_cm_png)
-                    shap_file.write_bytes(stage_shap_png)
                     fl_file.write_text(
                         json.dumps({"pell": pell_by_grp, "campus": camp_by_grp}, indent=2),
                         encoding="utf-8",
                     )
-                    mlflow.log_artifact(str(cm_file), artifact_path="plots")
-                    mlflow.log_artifact(str(shap_file), artifact_path="plots")
                     mlflow.log_artifact(str(fl_file), artifact_path="fairlearn")
                 mlflow_logged = True
+            elif stage == "eot":
+                generate_explainability_bundle(
+                    prefix="student_retention_eot",
+                    title_prefix="EOT Retention Risk",
+                    out_dir=out_dir,
+                    y_true=y_test,
+                    y_prob=cal_test,
+                    x_eval=x_te[:shap_sample_n],
+                    shap_values=sv_test,
+                    base_value=base_val,
+                    feature_names=feat_list,
+                    threshold=RISK_DECISION_THRESHOLD,
+                    roc_auc=auc,
+                    brier_score=brier,
+                    ece=ece,
+                    subgroup_metrics=camp_by_grp,
+                    subgroup_title="Multi-Campus Equity Audit",
+                    mlflow_active=False,
+                )
 
         assert scored_eot_probs is not None and scored_eot_shap is not None
         features_pq = out_dir / "student_retention_lifecycle.parquet"
@@ -575,8 +614,29 @@ def run_student_retention_lifecycle_pipeline(
         card_bytes = json.dumps(model_card, indent=2).encode("utf-8")
         card_path.write_bytes(card_bytes)
 
-        if eot_cm_png is not None:
-            (out_dir / "student_retention_eot_confusion_matrix.png").write_bytes(eot_cm_png)
+        prog_png_path = out_dir / "student_retention_lifecycle_progression.png"
+        prog_png_path.write_bytes(
+            render_lifecycle_progression_png(
+                [
+                    {
+                        "milestone": k,
+                        "roc_auc": v.roc_auc,
+                        "pell_dp_diff": v.pell_dp_diff,
+                        "pell_eo_diff": v.pell_eo_diff,
+                    }
+                    for k, v in milestone_evals.items()
+                ],
+                logit_auc,
+                "Student Retention Life-Cycle — Stage Lift & Fairlearn Equity Audit",
+            )
+        )
+        cm_stage_png_path = out_dir / "student_retention_confusion_matrix_by_stage.png"
+        cm_stage_png_path.write_bytes(
+            render_confusion_matrix_by_stage_png(
+                stage_cm_rows,
+                "Confusion Matrix Trajectory Across Semester Milestones",
+            )
+        )
 
         if mlflow_active and resolved_mlflow_uri is not None and eot_booster is not None:
             eot_feats = list(MILESTONE_FEATURES["eot"])
@@ -597,6 +657,8 @@ def run_student_retention_lifecycle_pipeline(
                 ],
             )
             mlflow.log_artifact(str(card_path), artifact_path="model_card")
+            mlflow.log_artifact(str(prog_png_path), artifact_path="plots")
+            mlflow.log_artifact(str(cm_stage_png_path), artifact_path="plots")
             model_versions = MlflowClient(tracking_uri=resolved_mlflow_uri).search_model_versions(
                 "name='student_retention_lifecycle_xgboost'"
             )
