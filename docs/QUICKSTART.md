@@ -83,16 +83,18 @@ Navigate to the folder where you want the repository placed, clone `edu-oss`, an
 mkdir -p ~/projects && cd ~/projects
 git clone https://github.com/division-labs/edu-oss.git && cd edu-oss
 make bootstrap
-make demo-up                           # Or `DEMO_SCALE=ci make demo-up` for fast ~1k-student seeding
+make demo-up
 ```
 
 ```powershell
-# Windows PowerShell (no `make` required — identical command verbs via scripts/eduoss_cli.py)
+# Windows PowerShell (no make required)
 mkdir ~\projects; cd ~\projects
 git clone https://github.com/division-labs/edu-oss.git; cd edu-oss
 python scripts/eduoss_cli.py bootstrap
-python scripts/eduoss_cli.py demo-up   # Or `--scale ci` for fast ~1k-student seeding
+python scripts/eduoss_cli.py demo-up
 ```
+
+*(Pass `DEMO_SCALE=ci make demo-up` or `python scripts/eduoss_cli.py demo-up --scale ci` for a fast ~1k-student seed.)*
 
 | Action | macOS / Linux / WSL 2 | Windows PowerShell (no `make`) |
 | :--- | :--- | :--- |

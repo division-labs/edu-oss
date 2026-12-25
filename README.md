@@ -34,7 +34,7 @@ Launch the full synthetic university and Turnkey Portal (`https://localhost/`) o
 git clone https://github.com/division-labs/edu-oss.git
 cd edu-oss
 make bootstrap
-make demo-up                           # Or `DEMO_SCALE=ci make demo-up` for fast ~1k-student seeding
+make demo-up
 ```
 
 On **Windows PowerShell** (no `make` required — identical command verbs via `scripts/eduoss_cli.py`):
@@ -43,10 +43,10 @@ On **Windows PowerShell** (no `make` required — identical command verbs via `s
 git clone https://github.com/division-labs/edu-oss.git
 cd edu-oss
 python scripts/eduoss_cli.py bootstrap
-python scripts/eduoss_cli.py demo-up   # Or `--scale ci` for fast ~1k-student seeding
+python scripts/eduoss_cli.py demo-up
 ```
 
-`demo-up` pulls pre-built multi-arch GHCR images automatically, seeds synthetic campus data, and opens `https://localhost/` with clickable Demo personas.
+`demo-up` pulls pre-built multi-arch GHCR images automatically, seeds synthetic campus data (pass `DEMO_SCALE=ci` or `--scale ci` for a fast ~1k-student seed), and opens `https://localhost/` with clickable Demo personas.
 
 | Action | macOS / Linux / WSL 2 | Windows PowerShell (no `make`) |
 | :--- | :--- | :--- |
