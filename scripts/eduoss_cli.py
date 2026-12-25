@@ -172,7 +172,7 @@ def clean_runtime_data(repo_root: Path = REPO_ROOT) -> None:
                 fp.unlink(missing_ok=True)
         for rel in (".synthetic_initialized",):
             (data_dir / rel).unlink(missing_ok=True)
-        for rel_dir in ("bi", "analyst", "audit", "exports", ".dlt-staging", ".tmp"):
+        for rel_dir in ("bi", "analyst", "cookbook", "audit", "exports", ".dlt-staging", ".tmp"):
             shutil.rmtree(data_dir / rel_dir, ignore_errors=True)
     for rel in (
         "logs",
@@ -189,6 +189,7 @@ def cmd_clean(repo_root: Path = REPO_ROOT) -> int:
         repo_root / ".pytest_cache",
         repo_root / ".ruff_cache",
         repo_root / ".mypy_cache",
+        repo_root / "data" / "cookbook",
         repo_root / "02-elt-and-orchestration" / "university_analytics" / "target",
         repo_root / "02-elt-and-orchestration" / "university_analytics" / "logs",
     )
