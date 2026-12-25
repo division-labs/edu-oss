@@ -17,6 +17,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
+    fonts-inter \
     git \
     libatomic1 \
     libgomp1 \
@@ -68,6 +69,8 @@ RUN /opt/eduoss-venv/bin/python -m ipykernel install --prefix /opt/eduoss-venv -
       samuelcolvin.jinjahtml \
       sqlfluff.vscode-sqlfluff \
       charliermarsh.ruff \
+      redhat.vscode-yaml \
+      dvirtz.parquet-viewer \
       ms-python.python \
       ms-toolsai.jupyter; do \
       /opt/vscodium/bin/codium-server \

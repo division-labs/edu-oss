@@ -613,10 +613,11 @@ def test_tabularis_capabilities_guard_and_demo_tls_probe_uses_base_url() -> None
 
     adm = build_tabularis_connection_specs("admin", pg_db="sis_oltp", pg_pw="pw")
     ana = build_tabularis_connection_specs("analyst", pg_db="sis_oltp")
-    assert len(adm) == 3 and adm[0]["params"]["host"] == "sis-postgres"
-    assert len(ana) == 2 and all(s["params"].get("host") != "sis-postgres" for s in ana)
+    assert len(adm) == 4 and adm[0]["params"]["host"] == "sis-postgres"
+    assert len(ana) == 3 and all(s["params"].get("host") != "sis-postgres" for s in ana)
     assert ana[0]["params"]["read_only"] is True
     assert ana[1]["params"]["read_only"] is False
+    assert ana[2]["params"]["database"].endswith("university_lakehouse_analyst.duckdb")
 
     with pytest.raises(ValueError, match="never enable direct OLTP write"):
         build_tabularis_connection_specs(

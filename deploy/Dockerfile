@@ -16,6 +16,7 @@ WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
+    fonts-inter \
     libgomp1 \
     libpq5 \
     && rm -rf /var/lib/apt/lists/*

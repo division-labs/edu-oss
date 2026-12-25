@@ -3,7 +3,7 @@ set -eu
 
 mkdir -p "${TABULARIS_DATA_DIR:-/data}/db"
 
-for src in /ro-data/*.duckdb; do
+for src in /ro-data/*.duckdb /ro-analyst/*.duckdb; do
     [ -f "$src" ] || continue
     BI_DB="${TABULARIS_DATA_DIR:-/data}/db/$(basename "$src")"
     BI_TMP="${BI_DB}.tmp"

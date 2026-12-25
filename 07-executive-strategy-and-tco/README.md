@@ -1,6 +1,6 @@
 # Phase 7: Vendor Landscape, HECVAT 4 & Executive Strategy
 
-- **Timeline:** Weeks 27–28
+- **Tick-Tock Cadence:** Term 1 (`Plan & Resource` — Plan Signoff)
 - **Phase Milestone:** `phase-7-executive-capstone`
 - **Architectural & Operational Rationale:** Good technical architecture still has to earn institutional buy-in at the executive table. Pairing an honest 5-year TCO comparison (low-cost open-source + local AI vs. commercial SaaS) with a 3-year modernization roadmap, a 15-point HECVAT 4 procurement rubric, and a realistic 6-FTE slim-team org chart with Central IT RACI boundaries gives Presidents, CFOs, and CIOs everything they need to move forward confidently without creating shadow IT.
 

@@ -1,6 +1,6 @@
 # Phase 4: BI Architecture, Self-Service & AI Enablement
 
-- **Timeline:** Weeks 16–18
+- **Tick-Tock Cadence:** Term 3 (`Tick` — Parallel-Run Signoff & `Tock` — Shadow Signoff)
 - **Phase Milestone:** `phase-4-bi-superset`
 - **Architectural & Operational Rationale:** Unchecked self-service BI leads to "dashboard sprawl" — dozens of departmental workbooks applying slightly different filter logic that obscure institutional trends. A 3-tier certification ladder (`Sandbox` → `Department Verified` → `Institutionally Certified`), SQL-enforced small-cell suppression (`n < 10`), and a clear Data Literacy Guide give deans and faculty trustworthy self-service while ensuring conversational Text-to-SQL runs strictly against certified Gold views.
 
@@ -21,7 +21,9 @@
 │   ├── sso_auth.py                        # Verified OIDC/MFA claims & demo SSO bridges (/sso/frappe, /sso/openmetadata, /sso/minio)
 │   └── web_app.py                         # HTTP router for Portal (/), EduAI (/eduai/) & Cookbook API (/cookbook-api/*)
 ├── ml/
-│   └── gateway_dfw_xgboost.py             # Calibrated XGBoost + TreeSHAP + Pell fairness + MLflow pipeline
+│   ├── ml_common.py                       # Shared PII guard, Fairlearn MetricFrame, ECE, MLflow, MinIO & plot helpers
+│   ├── gateway_dfw_xgboost.py             # Course-level calibrated XGBoost + TreeSHAP + Fairlearn + MLflow pipeline
+│   └── student_retention_lifecycle_xgboost.py # Individual-level life-cycle (adm->cen->mid->eot) XGBoost + Fairlearn + statsmodels pipeline
 ├── superset/
 │   ├── docker-compose.superset.yml        # Superset + Redis cache overlay (--profile bi)
 │   ├── superset_config.py                 # Okabe-Ito palette, Redis cache & DASHBOARD_RBAC

@@ -9,7 +9,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 import duckdb
+import numpy as np
+import pyarrow as pa
 import pyarrow.parquet as pq
+import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -21,6 +24,12 @@ from ml.gateway_dfw_xgboost import (
     FORBIDDEN_PII_COLUMNS,
     extract_l2_feature_table,
     run_gateway_dfw_pipeline,
+)
+from ml.student_retention_lifecycle_xgboost import (
+    MILESTONE_FEATURES,
+    PROTECTED_ATTRIBUTES,
+    assert_no_direct_pii,
+    run_student_retention_lifecycle_pipeline,
 )
 
 
@@ -289,7 +298,12 @@ def test_unified_storage_ml_profile_and_caddy_isolation() -> None:
         "tabularis": "ro",
         "tabularis-analyst": "ro",
     }
-    assert analyst_dir_services == {"superset": "ro"}
+    assert analyst_dir_services == {
+        "superset": "ro",
+        "tabularis": "ro",
+        "tabularis-analyst": "ro",
+    }
+    assert "vscodium" not in analyst_dir_services and "eduai" not in analyst_dir_services
     assert audit_dir_services == {"eduai": "rw"}
     assert unscoped_exports_services == set()
     assert l2_ml_exports_services == {"vscodium", "tabularis", "tabularis-analyst"}
@@ -314,12 +328,17 @@ def test_unified_storage_ml_profile_and_caddy_isolation() -> None:
     vsc_df = (REPO_ROOT / "deploy/vscodium.Dockerfile").read_text(encoding="utf-8")
     assert 'cp /opt/eduoss-vscodium/default-settings.json "$machine_cfg"' in vsc_df
     assert r'printf "{}\\n" > "$user_cfg"' in vsc_df
+    assert "dvirtz.parquet-viewer" in vsc_df
+    assert "redhat.vscode-yaml" in vsc_df
+    assert "mechatroner.rainbow-csv" not in vsc_df
     for tab_svc, sql_mode in (("tabularis", "rw"), ("tabularis-analyst", "ro")):
         tab_vols = "\n".join(services[tab_svc]["volumes"])
         assert "../data/bi:/ro-data:ro" in tab_vols
+        assert "../data/analyst:/ro-analyst:ro" in tab_vols
         assert "../data/exports/ml:/exports/ml:rw" in tab_vols
         assert f"../workspace/sql:/workspace/sql:{sql_mode}" in tab_vols
     assert (REPO_ROOT / "workspace/sql/01_gateway_bottlenecks_to_parquet.sql").is_file()
+    assert (REPO_ROOT / "workspace/sql/02_student_retention_lifecycle_to_parquet.sql").is_file()
 
     caddy = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
     caddy_sub = (REPO_ROOT / "deploy/Caddyfile.subdomains").read_text(encoding="utf-8")
@@ -347,4 +366,117 @@ def test_grouped_temporal_split_prevents_course_and_term_leakage(tmp_path: Path)
     assert set(idx_train).isdisjoint(set(idx_test))
     term_seqs = feat_tbl.column("term_seq_num").to_pylist()
     assert max(term_seqs[i] for i in idx_train) < min(term_seqs[i] for i in [*idx_cal, *idx_test])
+
+
+def test_student_retention_lifecycle_parquet_xgboost_fairlearn_and_pii_guard(tmp_path: Path) -> None:
+    """Verify individual-level Parquet -> XGBoost (adm->cen->mid->eot) -> Fairlearn + statsmodels pipeline."""
+    # 1. Hard PII guard rejects direct student identifiers, protected attributes never enter features,
+    # and pre-college background (hs_gpa, sat_superscore) retires cleanly after the `adm` stage
+    with pytest.raises(ValueError, match="Direct PII"):
+        assert_no_direct_pii(["student_key", "legal_first_name", "hs_gpa"])
+    for feats in MILESTONE_FEATURES.values():
+        assert PROTECTED_ATTRIBUTES.isdisjoint(set(feats))
+    assert {"hs_gpa", "sat_superscore"}.issubset(set(MILESTONE_FEATURES["adm"]))
+    assert "weekly_contact_hours" not in MILESTONE_FEATURES["adm"]
+    assert {"weekly_contact_hours", "in_person_contact_hours"}.issubset(set(MILESTONE_FEATURES["cen"]))
+    for post_adm in ("cen", "mid", "eot"):
+        assert {"hs_gpa", "sat_superscore"}.isdisjoint(set(MILESTONE_FEATURES[post_adm]))
+    assert {"midterm_dfw_n", "midterm_dfw_rate"}.isdisjoint(set(MILESTONE_FEATURES["eot"]))
+
+    # 2. Build a realistic pseudonymized individual-level Parquet extract (mirroring Tabularis COPY TO)
+    rng = np.random.default_rng(7)
+    n = 420
+    years = rng.choice([2019, 2020, 2021, 2022, 2023, 2024], size=n)
+    admit = rng.choice(["FTFT", "TRNS"], size=n, p=[0.7, 0.3])
+    campus = rng.choice(["CAMP_01", "CAMP_02", "CAMP_ONL"], size=n, p=[0.6, 0.2, 0.2])
+    college = rng.choice(["ENG", "ARTS", "BUS", "HLTH"], size=n)
+    residency = rng.choice(["IN", "OUT"], size=n, p=[0.75, 0.25])
+    load = rng.choice(["FT", "PT"], size=n, p=[0.8, 0.2])
+    is_pell = rng.binomial(1, 0.38, size=n)
+    is_fg = rng.binomial(1, 0.34, size=n)
+    hs_gpa = np.clip(rng.normal(3.2, 0.45, size=n), 2.0, 4.0)
+    sat = np.clip(rng.normal(1140, 140, size=n), 820, 1580)
+    housing = rng.binomial(1, 0.55, size=n)
+    # Latent stopout signal grows stronger as midterm and EOT performance arrive
+    base_risk = 0.28 - 0.14 * (hs_gpa - 3.0) - 0.08 * housing + 0.06 * (campus == "CAMP_ONL")
+    attrited = rng.binomial(1, np.clip(base_risk, 0.05, 0.85))
+    mid_dfw = np.clip(rng.poisson(0.3 + 1.4 * attrited), 0, 4)
+    term_gpa = np.clip(3.25 - 1.15 * attrited + rng.normal(0, 0.35, size=n), 0.5, 4.0)
+    eot_dfw = np.clip(mid_dfw + rng.poisson(0.2 + 0.9 * attrited), 0, 4)
+    comp_ratio = np.clip(1.0 - 0.22 * eot_dfw, 0.0, 1.0)
+    weekly_ch = np.clip(12.5 - 4.0 * attrited + rng.normal(0, 2.0, size=n), 0.0, 18.0)
+    in_person_ch = np.where(campus == "CAMP_ONL", 0.0, np.clip(weekly_ch * 0.85, 0.0, 18.0))
+
+    in_pq = tmp_path / "student_retention_lifecycle.parquet"
+    tbl = pa.table(
+        {
+            "student_key": [f"stu_{i:05d}" for i in range(n)],
+            "cohort_year": years.tolist(),
+            "cohort_term_code": [f"{int(y)}3" for y in years],
+            "cohort_admit_type_code": admit.tolist(),
+            "entry_campus_code": campus.tolist(),
+            "entry_college_code": college.tolist(),
+            "residency_code": residency.tolist(),
+            "enrollment_load_code": load.tolist(),
+            "is_first_gen": is_fg.tolist(),
+            "is_pell": is_pell.tolist(),
+            "ipeds_race_ethnicity_code": rng.choice(["WHITE", "HISP", "BLACK", "ASIAN"], size=n).tolist(),
+            "sex_code": rng.choice(["F", "M"], size=n).tolist(),
+            "hs_gpa": hs_gpa.tolist(),
+            "sat_superscore": sat.tolist(),
+            "on_campus_housing": housing.tolist(),
+            "transfer_credits_accepted": np.where(admit == "TRNS", 24.0, 0.0).tolist(),
+            "attempted_credits": np.where(load == "FT", 15.0, 9.0).tolist(),
+            "n_courses": np.where(load == "FT", 4, 3).tolist(),
+            "gateway_n": rng.integers(0, 3, size=n).tolist(),
+            "dev_n": rng.integers(0, 2, size=n).tolist(),
+            "online_course_share": np.where(campus == "CAMP_ONL", 1.0, 0.25).tolist(),
+            "weekly_contact_hours": weekly_ch.tolist(),
+            "in_person_contact_hours": in_person_ch.tolist(),
+            "midterm_dfw_n": mid_dfw.tolist(),
+            "term_gpa": term_gpa.tolist(),
+            "credit_completion_ratio": comp_ratio.tolist(),
+            "eot_dfw_n": eot_dfw.tolist(),
+            "is_sap_early_warning": (term_gpa < 2.0).astype(int).tolist(),
+            "attrited_y2": attrited.tolist(),
+        }
+    )
+    pq.write_table(tbl, in_pq, compression="zstd")
+
+    export_dir = tmp_path / "out_ml"
+    report = run_student_retention_lifecycle_pipeline(
+        parquet_path=in_pq,
+        export_dir=export_dir,
+        use_tomek_links=True,
+        upload_to_minio=False,
+        mlflow_tracking_uri="http://127.0.0.1:59999",
+    )
+
+    assert report.row_count == n
+    assert report.source_kind.startswith("parquet:")
+    assert set(report.milestones.keys()) == {"adm", "cen", "mid", "eot"}
+    assert report.milestones["eot"].roc_auc > report.milestones["adm"].roc_auc
+    assert report.logit_baseline_auc > 0.70 and len(report.logit_top_odds_ratios) >= 1
+    assert set(report.milestones["eot"].fairlearn_pell_by_group.keys()) == {"Pell", "Non-Pell"}
+    assert Path(report.predictions_parquet_path).is_file()
+    assert Path(report.model_card_path).is_file()
+    for png_name in (
+        "student_retention_eot_confusion_matrix.png",
+        "student_retention_eot_calibration_curve.png",
+        "student_retention_eot_precision_recall_gains.png",
+        "student_retention_eot_threshold_tradeoff.png",
+        "student_retention_eot_shap_drivers.png",
+        "student_retention_eot_shap_beeswarm.png",
+        "student_retention_eot_shap_dependence.png",
+        "student_retention_eot_shap_waterfall.png",
+        "student_retention_eot_fairlearn_subgroups.png",
+        "student_retention_lifecycle_progression.png",
+        "student_retention_confusion_matrix_by_stage.png",
+    ):
+        png_path = export_dir / png_name
+        assert png_path.is_file() and png_path.read_bytes().startswith(b"\x89PNG")
+    pred_tbl = pq.read_table(report.predictions_parquet_path)
+    assert pred_tbl.num_rows == n
+    assert "student_key" in pred_tbl.column_names and "legal_first_name" not in pred_tbl.column_names
+
 

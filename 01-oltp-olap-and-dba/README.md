@@ -1,6 +1,6 @@
 # Phase 1: Dual-Server OLTP / OLAP Architecture, Columnar Storage & DBA
 
-- **Timeline:** Weeks 1–5
+- **Tick-Tock Cadence:** Term 2 (`Tick` — Pilot Review & `Tock` — Stand-Up Signoff)
 - **Phase Milestone:** `phase-1-oltp-olap`
 - **Architectural & Operational Rationale:** Running multi-year retention or IPEDS scans directly against a live ERP replica during add/drop week creates lock contention right when students and advisors need sub-second responsiveness. Separating transactional registration writes (OLTP) on Server 1 from columnar Parquet/Iceberg scans and immutable census snapshots (OLAP) on Server 2 gives analysts fast aggregations while database-layer RBAC and Row-Level Security keep student financial and academic records strictly isolated.
 

@@ -177,9 +177,9 @@ def render_portal_html(
             "Analyst workspace, KPI cards & steward shortcuts",
             # Route via demo SSO bridge or direct `/eduoss-hub/` Caddy redirect.
             svc_href(
-                "/sso/frappe?rd=/eduoss-hub/" if use_demo_sso else "/eduoss-hub/",
+                "/sso/frappe?rd=/hub/" if use_demo_sso else "/hub/",
                 "helpdesk",
-                "/eduoss-hub/",
+                "/hub/",
             ),
             # Pill badge, workspace grid icon key, and authorized roles.
             "ITSM · Hub",

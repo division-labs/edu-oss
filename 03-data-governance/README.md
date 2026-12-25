@@ -1,6 +1,6 @@
 # Phase 3: Data Governance, Fragmented Data Systems & Compliance
 
-- **Timeline:** Weeks 11–15
+- **Tick-Tock Cadence:** Term 3 (`Tock` — Shadow Signoff)
 - **Phase Milestone:** `phase-3-governance-openmetadata`
 - **Architectural & Operational Rationale:** Even the cleanest ELT pipeline fails if administrative offices guard separate definitions of institutional truth. When the Registrar, Bursar, and Institutional Research bring different numbers to the same leadership meeting, confidence in every downstream chart erodes. Grounded in higher-education coupling research (*Trinidad et al., 2024*) and integrated planning principles of **horizontal alignment** (*"Alignment Up, Down, and Sideways"*; SCUP, 2024), taking stock of cross-unit data silos and pairing OpenMetadata column-level lineage with shared glossary variants and orthogonal Sensitivity (`L1`–`L4`) and FERPA (`T1`–`T4`) tags turns quiet data silos into transparent, campus-wide agreements.
 
