@@ -630,3 +630,51 @@ def test_tabularis_capabilities_guard_and_demo_tls_probe_uses_base_url() -> None
     assert 'f"{base_url}/caddy-healthz"' in demo_src
     assert 'f"{base_url}/dex/.well-known/openid-configuration"' in demo_src
     assert "https://127.0.0.1/caddy-healthz" not in demo_src
+
+
+def test_makefile_streamlined_grammar_and_distclean_safety(tmp_path: Path) -> None:
+    """Verify streamlined Makefile sections, 6 GHCR images, complete runtime cleanup, and safe distclean dry-run."""
+    from scripts.eduoss_cli import clean_runtime_data, cmd_clean, cmd_distclean
+
+    mk = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    for img in ("eduoss-app", "eduoss-superset", "eduoss-cookbook", "eduoss-mlflow", "eduoss-tabularis", "eduoss-vscodium"):
+        assert img in mk
+    assert "distclean:" in mk and "##@ Turnkey Lifecycle & Cleanup" in mk
+    assert "pinned 10-seam" not in mk
+
+    # Verify clean_runtime_data clears bi, analyst, audit, exports, and nested .dagster while preserving cookbook
+    for rel in (
+        "data/bi/bi.duckdb",
+        "data/analyst/anl.duckdb",
+        "data/cookbook/site/index.html",
+        "data/audit/ai.jsonl",
+        "data/exports/ml/out.parquet",
+        "data/university_lakehouse.duckdb",
+        "02-elt-and-orchestration/.dagster/state",
+        "02-elt-and-orchestration/data/tmp",
+        "logs/app.log",
+    ):
+        fp = tmp_path / rel
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        fp.write_text("x", encoding="utf-8")
+    clean_runtime_data(tmp_path)
+    assert not (tmp_path / "data" / "analyst").exists()
+    assert (tmp_path / "data" / "cookbook" / "site" / "index.html").is_file()
+    assert not (tmp_path / "data" / "university_lakehouse.duckdb").exists()
+    assert not (tmp_path / "02-elt-and-orchestration" / ".dagster").exists()
+
+    # Verify cmd_clean clears __pycache__ outside .venv without removing .venv files
+    (tmp_path / "pkg" / "__pycache__").mkdir(parents=True)
+    (tmp_path / "pkg" / "__pycache__" / "a.pyc").write_bytes(b"1")
+    (tmp_path / ".venv" / "lib" / "__pycache__").mkdir(parents=True)
+    (tmp_path / ".venv" / "lib" / "__pycache__" / "keep.pyc").write_bytes(b"1")
+    assert cmd_clean(tmp_path) == 0
+    assert not (tmp_path / "pkg" / "__pycache__").exists()
+    assert (tmp_path / ".venv" / "lib" / "__pycache__" / "keep.pyc").is_file()
+
+    # Verify cmd_distclean(confirm=False) is a non-destructive dry run
+    keep = tmp_path / "untracked.txt"
+    keep.write_text("keep", encoding="utf-8")
+    assert cmd_distclean(tmp_path, confirm=False) == 0
+    assert keep.is_file()
+

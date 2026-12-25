@@ -14,7 +14,7 @@ This roadmap tracks the evolution of `edu-oss` from its `v0.1.0` single-workstat
 | `v0.2.0` | Production & Campus Migration Package: unified Docker runtime, zero-trust OIDC/TLS ingress, incremental campus SIS/API connectors, automated encrypted backups & restore drills, `make doctor` preflight, and shadow parallel-run reconciliation | Released ([`v0.2.0`](https://github.com/division-labs/edu-oss/releases/tag/v0.2.0)) |
 | `v0.3.0` | Turnkey Portal & Remote Pilot Box: multi-arch GHCR images, embedded Dex demo OIDC (`--profile demo-auth`), unified EduOSS Platform Portal (`/`), 4-role perimeter, dual Tabularis, optional VSCodium IDE, subdomain Caddy option, and `cloud-init.yaml` VM provisioner | Released ([`v0.3.0`](https://github.com/division-labs/edu-oss/releases/tag/v0.3.0)) |
 | `v0.4.0` | Governance, Calendar, ML & Knowledge Base Hardening: `uv.lock` + Arrow zero-copy, declarative JSON provisioning, Playwright E2E, OpenMetadata `1.5.10` showcase + `dim_column_governance`, Editable WYSIWYG Cookbook, 4-mode Integrated Planning Calendar + R2T4/NACUBO finance, `--profile ml` MLflow + `XGBoost`/`TreeSHAP`/Pell fairness in VSCodium, single-screen card Portal, EduAI 3-layer Decider, Superset Tab 3/4/5 charts, and OCI SBOMs + `THIRD_PARTY_NOTICES.md` | Released ([`v0.4.0`](https://github.com/division-labs/edu-oss/releases/tag/v0.4.0)) |
-| `v0.5.0` | Enterprise Security, Multi-Office Workspaces, Backup/Rollback Continuity, Policy-Driven Analyst Access, Audited Cookbook & Diamond Validation (`M0.5.1`–`M0.5.3`): Native OIDC SSO + MFA enforcement & Redis session revocation, `eduoss_data_internal` zero-egress + CIS/NIST container hardening, `_FILE`/Vault/KMS secret parity & `/metrics`, full-volume WORM + WAL PITR + atomic rollback, per-user Workspace Broker + office spaces, OpenTofu/Ansible CIS & `k3s`/Helm IaC, `AnalystAccessPolicy` read-only `eduoss_duckdb_analyst`, SQLite WAL Cookbook locks/audit/self-hosted Mermaid/per-cycle SOP → Kanban execution, `make validate-diamond` + `make security-redteam`, and HECVAT/NIST/FERPA/GLBA IT sign-off packet | `v0.5.0-rc.4` active RC (`#256`, `#246`–`#248` pending for `v0.5.0` GA; `#268` RAG test battery queued) |
+| `v0.5.0` | Enterprise Security, Multi-Office Workspaces, Backup/Rollback Continuity, Policy-Driven Analyst Access, Audited Cookbook & Diamond Validation (`M0.5.1`–`M0.5.3`): Native OIDC SSO + MFA enforcement & Redis session revocation, `eduoss_data_internal` zero-egress + CIS/NIST container hardening, `_FILE`/Vault/KMS secret parity & `/metrics`, full-volume WORM + WAL PITR + atomic rollback, per-user Workspace Broker + office spaces, OpenTofu/Ansible CIS & `k3s`/Helm IaC, `AnalystAccessPolicy` read-only `eduoss_duckdb_analyst`, SQLite WAL Cookbook locks/audit/self-hosted Mermaid/per-cycle SOP → Kanban execution, `make verify SUITE=diamond` + `make security REDTEAM=1`, and HECVAT/NIST/FERPA/GLBA IT sign-off packet | `v0.5.0-rc.4` active RC (`#256`, `#246`–`#248` pending for `v0.5.0` GA; `#268` RAG test battery queued) |
 
 ---
 
@@ -25,7 +25,7 @@ This roadmap tracks the evolution of `edu-oss` from its `v0.1.0` single-workstat
    - Do **not** accumulate `v0.2.0` work in a long-lived feature branch; `v0.1.0` remains immutably pinned at tag `v0.1.0` (with `release/v0.1` branched from `v0.1.0` only if an isolated `v0.1.1` hotfix is ever needed).
    - Tag milestone pre-releases (`v0.2.0-rc.1`..`v0.2.0-rc.5`, `--prerelease`) on `main` without displacing `v0.1.0` as `Latest` until `M0.2.5` completes.
 2. **Non-Breaking Invariants Between Point Releases:**
-   - **Default Playground Preserved:** Keep `EDUOSS_ENV=dev` and `SOURCE_MODE=synthetic` as defaults in `.env.example` so `make quickstart` / `make quickstart-full` remain working on every commit.
+   - **Default Playground Preserved:** Keep `EDUOSS_ENV=dev` and `SOURCE_MODE=synthetic` as defaults in `.env.example` so `make quickstart` / `make quickstart FULL=1` remain working on every commit.
    - **Host-Mode URLs Preserved (`M0.2.1-03`):** Python modules retain `http://127.0.0.1:...` defaults; Docker service DNS names are injected strictly via `deploy/docker-compose.prod.yml` environment overrides.
    - **Phase Compose Ports Preserved (`M0.2.2-03`):** Port removal behind Caddy + `oauth2-proxy` applies solely to `deploy/docker-compose.prod.yml`, leaving `01`–`05` Compose overlays untouched.
    - **Gated Production Enforcement & Drivers (`M0.2.2-04`, `M0.2.3-05`, `M0.2.4-03`):** Secret validation, OIDC auth, and demo-seed skipping activate only when `EDUOSS_ENV=production`; Oracle/MSSQL/SFTP drivers stay isolated in `[project.optional-dependencies] campus`.
@@ -48,14 +48,14 @@ This roadmap tracks the evolution of `edu-oss` from its `v0.1.0` single-workstat
 
 ## Mandatory Per-Stage Live E2E Testing & Injection Gate (`make live-e2e`)
 
-Before tagging any milestone pre-release or cutting a release, run `make verify-seams` ([`scripts/verify_live_seams.py`](./scripts/verify_live_seams.py)), `make validate-diamond`, and `make security-redteam` against the **live running stack** to prove end-to-end integration:
+Before tagging any milestone pre-release or cutting a release, run `make verify` ([`scripts/verify_live_seams.py`](./scripts/verify_live_seams.py)), `make verify SUITE=diamond`, and `make security REDTEAM=1` against the **live running stack** to prove end-to-end integration:
 
 | Stage | Live Data / Pipeline Injection | Live Frappe Ticket Injection | Live Superset Visualization / Query | Live EduAI Validation Submission |
 | :--- | :--- | :--- | :--- | :--- |
 | **`M0.2.1`** | Insert synthetic registration delta in Postgres, trigger containerized Dagster ELT (`:3000`), verify OpenSearch index persists across restart | Trigger synthetic `quarantine_*` / sensor event and verify a new `HD Ticket` lands on `EduOSS Triage Board` | Verify `bi_duckdb_snapshot` updates `university_lakehouse_bi.duckdb` (`:ro`) and refreshes KPI totals | Submit a live `EduAI` query reflecting the delta + verify `make stop` cleanly stops containers & PIDs |
 | **`M0.2.2`** | Confirm `university_lakehouse_bi.duckdb` + `eduai_engine.py` exclude `L3`/`L4` models; confirm `EDUOSS_ENV=production` rejects placeholder secrets | Click **Submit for verification** in EduAI behind Caddy + `oauth2-proxy` and verify steward ticket creation | Open the escalated `[Sandbox]` Saved Query in **Superset SQL Lab** and save/render a chart slice over `L1`/`L2` data | Submit (a) valid `dean_eng_user` query (`sqlglot` AST pass), (b) CTE injection block, and (c) `L4_Restricted` prompt logged in `ai_query_audit.jsonl` |
 | **`M0.2.3`** | Run `SOURCE_MODE=campus` incremental extract + trigger `academic_calendar_milestone_sensor` `RunRequest` into `'census'` & `dbt build` | Inject missing-column drift fixture to trigger Bronze contract gate + steward triage ticket in Frappe | Create/refresh a **new Superset chart** reflecting the incremental batch and sync to OpenMetadata lineage | Query the new incremental cohort in **EduAI** and escalate **Submit for verification** to `University_Registrar` |
-| **`M0.2.4`** | Insert fresh Postgres rows, run `offen/docker-volume-backup` → MinIO `lakehouse-backups`, and execute `scripts/restore_drill.sh` | Create a live Frappe ticket (`DR-TEST`) before backup, restore to temp volumes, and confirm survival; confirm `production` skips demo tickets | Confirm Superset dashboards, charts & 5 SQL Lab queries survive restore via `make smoke-test` | Confirm EduAI `ai_query_audit.jsonl`, `/healthz`, and `Submit for verification` work post-restore |
+| **`M0.2.4`** | Insert fresh Postgres rows, run `offen/docker-volume-backup` → MinIO `lakehouse-backups`, and execute `scripts/restore_drill.sh` | Create a live Frappe ticket (`DR-TEST`) before backup, restore to temp volumes, and confirm survival; confirm `production` skips demo tickets | Confirm Superset dashboards, charts & 5 SQL Lab queries survive restore via `make verify SUITE=smoke` | Confirm EduAI `ai_query_audit.jsonl`, `/healthz`, and `Submit for verification` work post-restore |
 | **`M0.2.5`** | Run `dbt-labs/dbt-audit-helper` (`compare_census_totals`) against legacy ODS vs. Gold (`0` variance) + `scripts/migrate_v0.1_to_v0.2.sh` | Open and resolve a Frappe **Steward Sign-Off** ticket across `Open → In Progress → QA → Closed` on Kanban | Promote a **new certified visualization** (Parallel-Run Reconciliation chart) from `Sandbox` → `Institutionally Certified` | Run final `EduAI` control-total check and submit certification ticket to `IR_Director` |
 
 ---
@@ -239,7 +239,7 @@ GitHub native **Blocked by / Blocking** links are wired directly on the issues b
 
 ### `M0.2.4-02` — Automated Restore Drill & Smoke Verification (`scripts/restore_drill.sh`) *(Completed — [#13](https://github.com/division-labs/edu-oss/issues/13))*
 - **Labels:** `milestone:v0.2`, `area:ops-dr`, `priority:P2`, `enhancement`
-- **Scope:** Script and document a non-destructive restore verification spinning up temporary volumes from the latest MinIO backup archive and running `pg_isready`, `dbt build`, and `make smoke-test`.
+- **Scope:** Script and document a non-destructive restore verification spinning up temporary volumes from the latest MinIO backup archive and running `pg_isready`, `dbt build`, and `make verify SUITE=smoke`.
 - **Acceptance Criteria:**
   - Restore drill succeeds end-to-end and logs verified RPO/RTO metrics.
 
@@ -287,7 +287,7 @@ GitHub native **Blocked by / Blocking** links are wired directly on the issues b
 
 ### `M0.2.5-03` — Scripted `v0.1.0` → `v0.2.0` Volume & DuckDB Upgrade Path (`scripts/migrate_v0.1_to_v0.2.sh`) *(Completed — [#23](https://github.com/division-labs/edu-oss/issues/23))*
 - **Labels:** `milestone:v0.2`, `area:cutover`, `priority:P2`, `enhancement`
-- **Scope:** Provide a non-destructive upgrade script migrating `v0.1.0` separate-network Compose volumes (`sis_postgres_data`, `om_db_data`, `frappe_mariadb_data`), `.dagster/`, and `data/*.duckdb` into the unified `deploy/docker-compose.prod.yml` stack with pre/post `make smoke-test` checks.
+- **Scope:** Provide a non-destructive upgrade script migrating `v0.1.0` separate-network Compose volumes (`sis_postgres_data`, `om_db_data`, `frappe_mariadb_data`), `.dagster/`, and `data/*.duckdb` into the unified `deploy/docker-compose.prod.yml` stack with pre/post `make verify SUITE=smoke` checks.
 - **Acceptance Criteria:**
   - Existing `v0.1.0` pilot deployments upgrade to `v0.2.0` without losing Frappe tickets, OpenMetadata lineage, or Superset saved queries.
 
@@ -305,7 +305,7 @@ GitHub native **Blocked by / Blocking** links are wired directly on the issues b
 
 ### `M0.2.5-07` — Fix `--scale full` dbt Test Failures *(Completed — [#93](https://github.com/division-labs/edu-oss/issues/93))*
 - **Labels:** `milestone:v0.2`, `area:cutover`, `priority:P2`, `bug`
-- **Scope:** Resolve `assert_space_capacity_positive` and `assert_100pct_program_plan_crosswalk_coverage` under `load_synthetic_sis.py --scale full` so `make seed-full && make dbt-build` passes cleanly alongside `--scale ci`.
+- **Scope:** Resolve `assert_space_capacity_positive` and `assert_100pct_program_plan_crosswalk_coverage` under `load_synthetic_sis.py --scale full` so `make seed SCALE=full && make dbt-build` passes cleanly alongside `--scale ci`.
 
 ---
 

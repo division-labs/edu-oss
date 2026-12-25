@@ -16,4 +16,4 @@ Cross-platform Python and shell automation backing the root [`Makefile`](../Make
 ## Shared Plumbing Conventions
 
 - Import environment loading (`load_merged_env`), dynamic module loading (`load_python_module`), CA verification (`resolve_local_ca_verify`), and in-network Docker execution (`run_in_app_network`) from `scripts/runtime_env.py` rather than duplicating helpers.
-- Record automated verification attestations to `data/audit/verification_ledger.jsonl` via `scripts/verification_ledger.py` (SHA-256/SHA-384 hash-chained, ingested automatically by `make compliance-audit`).
+- Record automated verification attestations to `data/audit/verification_ledger.jsonl` via `scripts/verification_ledger.py` (SHA-256/SHA-384 hash-chained, ingested automatically by `make audit`).

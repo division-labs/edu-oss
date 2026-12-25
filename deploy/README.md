@@ -15,7 +15,7 @@ This directory contains the containerized runtime definitions, reverse-proxy pol
 | `Caddyfile` & `Caddyfile.subdomains` | Path-based and wildcard-subdomain Caddy 2.9 TLS, OIDC `forward_auth`, and workspace routing |
 | `*.Dockerfile` & `entrypoint.sh` | Reproducible multi-arch container definitions (`eduoss-app`, `superset`, `cookbook`, `tabularis`, `vscodium`, `mlflow`) |
 | `provision.demo-32gb.json` & `provision.campus.example.json` | Declarative provisioning specs validated against `schemas/eduoss.provision.schema.json` |
-| `iac/opentofu/` | Generated 4-pool (`core`, `storage`, `workspaces`, `gpu`) OpenTofu HCL (`make render-iac`) |
+| `iac/opentofu/` | Generated 4-pool (`core`, `storage`, `workspaces`, `gpu`) OpenTofu HCL (`make iac`) |
 | `iac/ansible-cis/` | Generated CIS Level 1 Linux hardening playbook (`nftables`, `auditd`, `sysctl`, LUKS check) |
 | `helm/eduoss/` | Generated Pod Security Standards (`Restricted`) k3s/Kubernetes Helm chart with `NetworkPolicy` & `ExternalSecret` |
 | `cloud-init.yaml` & `cloud-init-cis.yaml` | Ubuntu 24.04 cloud-init bootstrap profiles (demo VM & CIS-hardened Center Node) |
@@ -27,9 +27,9 @@ This directory contains the containerized runtime definitions, reverse-proxy pol
 ```bash
 make demo-up            # Start turnkey local Portal stack with demo Dex OIDC
 make prod-up            # Start hardened standup/production Compose stack
-make check-hardening    # Audit CIS/NIST container posture & internal network isolation
-make render-iac         # Re-render OpenTofu, Ansible CIS, cloud-init-cis & Helm from provision JSON
-make verify-iac         # Verify committed IaC matches the active provision schema (zero drift)
+make security    # Audit CIS/NIST container posture & internal network isolation
+make iac         # Re-render OpenTofu, Ansible CIS, cloud-init-cis & Helm from provision JSON
+make iac CHECK=1         # Verify committed IaC matches the active provision schema (zero drift)
 ```
 
 For full operator walkthroughs, see [`docs/REMOTE-DEMO-VM.md`](../docs/REMOTE-DEMO-VM.md) and [`docs/CAMPUS-CUTOVER-RUNBOOK.md`](../docs/CAMPUS-CUTOVER-RUNBOOK.md).

@@ -57,9 +57,9 @@ Once cloud-init completes (`/var/log/cloud-init-output.log`), verify the box (or
 ```bash
 cd /opt/eduoss/repo
 make doctor
-make verify-seams
-make validate-diamond
-make security-redteam
+make verify
+make verify SUITE=diamond
+make security REDTEAM=1
 ```
 
 Open `https://<your-domain>/` in a browser. You will be routed through **Caddy → `oauth2-proxy` → embedded Dex OIDC** to the **EduOSS Platform Portal** (`/`), where you can launch any console or sign out and test all 4 evaluation personas:

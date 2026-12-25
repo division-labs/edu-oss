@@ -10,7 +10,7 @@ Thank you for contributing to **edu-oss**!
    git checkout main && git pull origin main
    git checkout -b feat/<issue-number>-<short-slug>
    ```
-   Keep every PR additive and non-breaking so `EDUOSS_ENV=dev` + `SOURCE_MODE=synthetic` (`make quickstart` / `make quickstart-full`) remain working on `main` at all times. Target `main` with `Closes #<issue-number>` in the PR body and squash-merge after CI passes.
+   Keep every PR additive and non-breaking so `EDUOSS_ENV=dev` + `SOURCE_MODE=synthetic` (`make quickstart` / `make quickstart FULL=1`) remain working on `main` at all times. Target `main` with `Closes #<issue-number>` in the PR body and squash-merge after CI passes.
 4. **Release cadence:** `v0.1.0`, `v0.2.0`, `v0.3.0`, and `v0.4.0` remain pinned by release tags (`main` stays green on every commit). Releases and pre-releases (`v0.4.0`, `v0.5.0-rc.1`, etc.) publish multi-arch GHCR images + OCI SBOMs via `.github/workflows/ghcr_images.yml`.
 
 ## 5-Minute Local Verification Checklist (Zero Extra Global Installs)
@@ -23,7 +23,7 @@ Before pushing a documentation, SQL, or Python branch, run the fast local loop:
 make bootstrap    # Creates .venv from uv.lock and copies .env.example -> .env
 make lint         # Runs ruff, pyright, and sqlfluff (including ERP adapter templates)
 make test         # Runs full pytest guardrail suite (RLS, glossary parity, BI, ML, SLDS)
-make verify-iac   # Pure-Python parity check for OpenTofu/Ansible/Helm/cloud-init templates
+make iac CHECK=1   # Pure-Python parity check for OpenTofu/Ansible/Helm/cloud-init templates
 ```
 
 If you are iterating on live containers locally, use:
@@ -31,7 +31,7 @@ If you are iterating on live containers locally, use:
 ```bash
 make demo-up      # Starts the turnkey Portal stack (pulls GHCR images first)
 make doctor       # Read-only host, FERPA, RLS, TLS, and backup preflight diagnostic
-make verify-seams # Runs all live cross-service seams (including multi-user/multi-admin isolation)
+make verify # Runs all live cross-service seams (including multi-user/multi-admin isolation)
 ```
 
 ## Pull Request Checklist
@@ -46,8 +46,8 @@ make test        # pytest guardrails (RLS, glossary parity, BI, ML, SLDS)
 For milestone / release-candidate checkpoints against a running stack, maintainers also run:
 
 ```bash
-make validate-diamond  # Diamond service-delivery contract suite -> verification_ledger.jsonl
-make security-redteam  # Adversarial security red-team probes -> verification_ledger.jsonl
+make verify SUITE=diamond  # Diamond service-delivery contract suite -> verification_ledger.jsonl
+make security REDTEAM=1  # Adversarial security red-team probes -> verification_ledger.jsonl
 ```
 
 ## Governance & Attribution
