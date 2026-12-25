@@ -134,7 +134,7 @@ def _render_business_glossary_markdown() -> str:
         f"> **Governing Body:** {glossary['domain_committee']}  ",
         f"> **Stewardship Standard:** {glossary['stewardship_standard']}  ",
         f"> **Catalog Sync:** Verified continuously via `test_glossary_semantic_parity.py` and published to [OpenMetadata]({OPENMETADATA_URL}/).  ",
-        "> **Role Access Perimeter:** Certified `L1_Public` / `L2_Internal` aggregates are served via `eduoss_duckdb_bi` (Superset for `Admin`, `EduOSS_Provost`, `EduOSS_IR_Analyst`, and `ENG`-RLS `EduOSS_Dean_ENG`; plus metadata-only EduAI). Conformed `L1`–`L3` unit-record snapshots (`main_snapshots`) and overnight Silver tables (`main_silver`) are served read-only via `eduoss_duckdb_analyst` strictly to `Admin` and `EduOSS_IR_Analyst` (plaintext SSN forbidden; `L4_Restricted` excluded by default).",
+        "> **Role Access Perimeter:** Certified `L1_Public` / `L2_Internal` aggregates are served via `eduoss_duckdb_bi` (Superset for `Admin`, `Provost`, `IR Analyst`, and `ENG`-RLS `Dean (ENG)`; plus metadata-only EduAI). Conformed `L1`–`L3` unit-record snapshots (`main_snapshots`) and overnight Silver tables (`main_silver`) are served read-only via `eduoss_duckdb_analyst` strictly to `Admin` and `IR Analyst` (plaintext SSN forbidden; `L4_Restricted` excluded by default).",
         "",
         '!!! tip "Why Named Variants Matter"',
         "    Different campus audiences legitimately need different grains of the same concept (for example, *Unduplicated Institutional Headcount* vs. *College Primary-Plan Headcount* vs. *Duplicated Multi-Major Headcount*). Rather than letting units invent silent spreadsheets, `edu-oss` names and governs every official variant.",
@@ -389,7 +389,7 @@ flowchart LR
 
 | Platform | Purpose | Local Credentials & Access | Endpoint |
 | :--- | :--- | :--- | :--- |
-| **Apache Superset (Certified BI)** | 6-Tab Executive Analytics, Automated RLS (`EduOSS_Provost`, `EduOSS_Dean_ENG`), SQL Lab | `admin` / `admin` · `provost_user`/`provost`, `dean_eng_user`/`deaneng` | [`/superset/`]({SUPERSET_DASHBOARD_URL}) |
+| **Apache Superset (Certified BI)** | 6-Tab Executive Analytics, Automated RLS (`Provost`, `Dean (ENG)`), SQL Lab | `admin` / `admin` · `provost_user`/`provost`, `dean_eng_user`/`deaneng` | [`/superset/`]({SUPERSET_DASHBOARD_URL}) |
 | **EduAI (Local Chat)** | Sensitivity-gated local Ollama Text-to-SQL + Superset & Frappe verification | Server-enforced RBAC (`IR_AI_ROLE` / `X-Eduoss-Role`) | [`/eduai/`]({EDUAI_URL}/) |
 | **Dagster OSS** | Asset orchestration, `03:30 AM` ET overnight ELT, calendar & MAD drift sensors | Local UI (no login in dev) | [`/dagster/`]({DAGSTER_URL}/) |
 | **OpenMetadata Catalog** | Column lineage, Domain Stewards, Business Glossary & synced dbt Data Quality | `admin@open-metadata.org` / `admin` | [`/governance/`]({OPENMETADATA_URL}/) |
@@ -739,7 +739,7 @@ To comply with 34 CFR § 99.31 and institutional FERPA small-cell policy, `mart_
 ## 2. Net Tuition Revenue (NTR) & Tuition Discounting
 
 !!! danger "Restricted Access Boundary"
-    `main_gold.mart_net_tuition_aid` is classified **`L2_Internal`** and authorized for **`EduOSS_Provost`** and **`ir_analyst_user`**. It is intentionally hidden from College Dean RLS roles (`EduOSS_Dean_ENG` / `dean_eng_user`) in both Superset and EduAI.
+    `main_gold.mart_net_tuition_aid` is classified **`L2_Internal`** and authorized for **`Admin`**, **`Provost`**, and **`IR Analyst`**. It is intentionally hidden from College Dean RLS roles (`Dean (ENG)`) in both Superset and EduAI.
 
 === "Net Tuition & Unfunded Discount Rate"
 

@@ -20,7 +20,7 @@
   - **NSC StudentTracker 3.0:** Monthly / post-milestone cohort submission → Monthly 1st at `05:00 AM` + Census/EOT.
 - **Automated Failure Alerting:** If any pipeline step fails, Dagster's `@run_failure_sensor` (`elt_failure_alert_sensor`) writes a structured JSONL alert to `logs/dagster_failure_alerts.jsonl` and posts to `ALERT_WEBHOOK_URL` (Slack/Teams/Frappe Helpdesk).
 - **Official Term Snapshots & Retention Views:** Frozen at key term milestones (`snp_student_term_snapshots` with `snapshot_type = 'census'`, `'midterm'`, or `'eot'`) so retroactive drops or late major changes never alter official historical baselines.
-- **Role-Based Scoping (Superset RLS):** `provost_user` (`EduOSS_Provost`) views all colleges; `dean_eng_user` (`EduOSS_Dean_ENG`) is locked via Row-Level Security to Engineering (`entry_college_code = 'ENG'` / `college_code = 'ENG'`).
+- **Role-Based Scoping (Superset RLS):** `Provost` (`provost_user`) views all colleges; `Dean (ENG)` (`dean_eng_user`) is locked via Row-Level Security to Engineering (`entry_college_code = 'ENG'` / `college_code = 'ENG'`).
 
 ## 3. Reading Equity Gaps, Denominators & Dual-Axis Privacy Controls
 
