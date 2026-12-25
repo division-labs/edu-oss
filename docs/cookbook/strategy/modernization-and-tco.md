@@ -95,12 +95,12 @@ University finance committees separate one-time outlays (capital reserves, state
 
 Most campuses do not start from a blank sheet: an institution may already fund Microsoft 365 A5 / Power BI or ServiceNow through a campus or state-system master agreement that cannot be canceled. Claiming hard savings on those towers overstates net budget relief. Likewise, even at R1 scale, central IR offices rarely exceed 8–10 FTE and often bridge undergraduate/graduate survey and reporting capacity with Graduate Assistants (GAs) while dedicating 3.0 FTE to platform and analytics engineering. The table below compares four realistic higher-ed profiles — including a Brownfield Regional/R2 campus that excludes BI (`$350k`) and ITSM (`$210k`) from hard SaaS avoidance and scales Year-1 SI proportionally (`$38k`) — all generated directly by `07-executive-strategy-and-tco/tco_calculator.py`.
 
-| Institutional Profile | One-Time Y1 (EduOSS) | Recurring E&G Delta | 5-Yr SaaS | 5-Yr EduOSS | 5-Yr Hard Savings | OMB A-94 PVC Savings |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Community College / Small Liberal Arts (~4.5k, 3-FTE IR) | $4,400 | -$79,580/yr | $1,026,250 | $607,750 | $418,500 (40.8%) | $384,453 (40.8%) |
-| Regional / R2 Public University (~18k, 6-FTE IR) | $7,700 | -$246,500/yr | $2,541,250 | $1,261,450 | $1,279,800 (50.4%) | $1,174,820 (50.4%) |
-| Regional / R2 Brownfield (Already Owns Campus BI & ITSM) | $7,700 | -$134,500/yr | $1,964,250 | $1,261,450 | $702,800 (35.8%) | $645,388 (35.8%) |
-| R1 University / Multi-Campus System (~42k, ~8–10 FTE IR incl. GAs) | $15,400 | -$372,600/yr | $4,831,250 | $2,873,650 | $1,957,600 (40.5%) | $1,798,244 (40.6%) |
+| Institutional Profile | Recurring E&G Delta | 5-Yr SaaS | 5-Yr EduOSS | 5-Yr Hard Savings | OMB A-94 PVC Savings |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| Community College / Small Liberal Arts (~4.5k, 3-FTE IR) | -$79,580/yr | $1,026,250 | $607,750 | $418,500 (40.8%) | $384,453 (40.8%) |
+| Regional / R2 Public University (~18k, 6-FTE IR) | -$246,500/yr | $2,541,250 | $1,261,450 | $1,279,800 (50.4%) | $1,174,820 (50.4%) |
+| Regional / R2 Brownfield (Already Owns Campus BI & ITSM) | -$134,500/yr | $1,964,250 | $1,261,450 | $702,800 (35.8%) | $645,388 (35.8%) |
+| R1 University / Multi-Campus System (~42k, ~8–10 FTE IR incl. GAs) | -$372,600/yr | $4,831,250 | $2,873,650 | $1,957,600 (40.5%) | $1,798,244 (40.6%) |
 
 ### Running Custom Campus Scenarios (`tco_calculator.py`)
 
