@@ -36,44 +36,51 @@ COPY (
           AND RIGHT(e.cohort_term_code, 1) = '3'
           AND e.cohort_admit_type_code IN ('FTFT', 'TRNS')
           AND CAST(LEFT(e.cohort_term_code, 4) AS INTEGER) <= (
-              SELECT MAX(CAST(LEFT(term_code, 4) AS INTEGER)) - 1
-              FROM main_silver.int_student_term_cohort
-              WHERE RIGHT(term_code, 1) = '3'
+              SELECT MAX(CAST(LEFT(stc.term_code, 4) AS INTEGER)) - 1
+              FROM main_silver.int_student_term_cohort AS stc
+              WHERE RIGHT(stc.term_code, 1) = '3'
           )
     ),
+
     next_fall AS (
         SELECT DISTINCT person_id, career_id, term_code
         FROM main_silver.int_student_term_cohort
         WHERE counts_in_census = TRUE
     ),
+
     prior_ed AS (
         SELECT person_id, MAX(normalized_gpa_4pt) AS hs_gpa
         FROM main_silver.stg_sis__prior_education
-        GROUP BY 1
+        GROUP BY person_id
     ),
+
     tests AS (
         SELECT person_id, MAX(best_concorded_sat_superscore) AS sat_superscore
         FROM main_silver.int_student_test_superscores
-        GROUP BY 1
+        GROUP BY person_id
     ),
+
     housing AS (
         SELECT person_id, career_id, term_code, 1 AS on_campus_housing
         FROM main_silver.stg_housing__assignments
-        GROUP BY 1, 2, 3
+        GROUP BY person_id, career_id, term_code
     ),
+
     xfer AS (
         SELECT person_id, career_id, COALESCE(SUM(credits_accepted), 0.0) AS transfer_credits_accepted
         FROM main_silver.stg_sis__transfer_credits
-        GROUP BY 1, 2
+        GROUP BY person_id, career_id
     ),
+
     sec_contact AS (
         SELECT
             term_code,
             crn,
             SUM(COALESCE(weekly_contact_hours, 0.0)) AS section_weekly_contact_hours
         FROM main_silver.stg_space__section_meetings
-        GROUP BY 1, 2
+        GROUP BY term_code, crn
     ),
+
     enr AS (
         SELECT
             r.person_id,
@@ -106,8 +113,9 @@ COPY (
         LEFT JOIN sec_contact AS sc
             ON r.term_code = sc.term_code
             AND r.crn = sc.crn
-        GROUP BY 1, 2, 3
+        GROUP BY r.person_id, r.career_id, r.term_code
     )
+
     SELECT
         sha256(CAST(e.person_id AS VARCHAR) || ':' || CAST(e.career_id AS VARCHAR)) AS student_key,
         e.cohort_year,
