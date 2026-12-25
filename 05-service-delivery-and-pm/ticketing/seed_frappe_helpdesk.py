@@ -875,9 +875,11 @@ class FrappeClient(SharedFrappeClient):
             '{"id":"sc4","type":"shortcut","data":{"shortcut_name":"EduOSS Kanban","col":4}},'
             '{"id":"sc5","type":"shortcut","data":{"shortcut_name":"OpenMetadata Governance","col":4}},'
             '{"id":"sc6","type":"shortcut","data":{"shortcut_name":"Zensical Data Cookbook","col":4}},'
+            '{"id":"hdr2","type":"header","data":{"text":"<span class=\\"h5\\">Live Operations KPIs</span>","col":12}},'
             '{"id":"nc1","type":"number_card","data":{"number_card_name":"Open IR Work Items","col":4}},'
             '{"id":"nc2","type":"number_card","data":{"number_card_name":"P1 & P2 Urgent Items","col":4}},'
             '{"id":"nc3","type":"number_card","data":{"number_card_name":"Resolved IR Items","col":4}},'
+            '{"id":"hdr3","type":"header","data":{"text":"<span class=\\"h5\\">Workload &amp; Intake Analytics</span>","col":12}},'
             '{"id":"ch1","type":"chart","data":{"chart_name":"Workload by Domain Steward Team","col":6}},'
             '{"id":"ch2","type":"chart","data":{"chart_name":"Work Mix by Intake Type","col":6}},'
             '{"id":"ch3","type":"chart","data":{"chart_name":"Ticket Status Pipeline","col":6}},'
@@ -1085,7 +1087,7 @@ class FrappeClient(SharedFrappeClient):
                 # Agent + Agent Manager grants Desk Kanban and ticket triage access.
                 "user_type": "System User",
                 "new_password": os.getenv("FRAPPE_DEMO_PASSWORD", "analyst"),
-                "roles": [{"role": "Agent"}, {"role": "Agent Manager"}],
+                "roles": [{"role": "Agent"}, {"role": "Agent Manager"}, {"role": "Workspace Manager"}],
             },
             {
                 # Platform Admin Desk persona (`System Manager`).
@@ -1095,7 +1097,7 @@ class FrappeClient(SharedFrappeClient):
                 # System Manager grants full Frappe Desk + Workspace configuration rights.
                 "user_type": "System User",
                 "new_password": os.getenv("FRAPPE_PASSWORD", "admin"),
-                "roles": [{"role": "Agent"}, {"role": "Agent Manager"}, {"role": "System Manager"}],
+                "roles": [{"role": "Agent"}, {"role": "Agent Manager"}, {"role": "System Manager"}, {"role": "Workspace Manager"}],
             },
             {
                 # Provost requester portal persona (`HD Customer`).

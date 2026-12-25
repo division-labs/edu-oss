@@ -437,3 +437,24 @@ def test_audit_cookbook_traversal_xss_atomic_swap_and_cooldown_boundaries(
     )
     assert day31["is_approved"] is True
 
+
+def test_frappe_hub_workspace_grid_and_workspace_manager_roles() -> None:
+    """Verify EduOSS Hub separates shortcuts/KPIs/charts with col=12 headers and grants Workspace Manager."""
+    import json
+
+    src = (REPO_ROOT / "05-service-delivery-and-pm/ticketing/seed_frappe_helpdesk.py").read_text(encoding="utf-8")
+    assert '{"role": "Workspace Manager"}' in src
+    start = src.index('ws_content = (')
+    end = src.index('portal_shortcut_url =', start)
+    ns: dict[str, str] = {}
+    exec(src[start:end], {}, ns)
+    blocks = json.loads(ns["ws_content"])
+    types = [b["type"] for b in blocks]
+    first_nc = types.index("number_card")
+    first_ch = types.index("chart")
+    assert blocks[first_nc - 1]["type"] == "header" and blocks[first_nc - 1]["data"]["col"] == 12
+    assert blocks[first_ch - 1]["type"] == "header" and blocks[first_ch - 1]["data"]["col"] == 12
+    assert sum(b["data"]["col"] for b in blocks if b["type"] == "number_card") == 12
+    assert [b["data"]["col"] for b in blocks if b["type"] == "chart"] == [6, 6, 6, 6]
+
+
