@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Adversarial Security Red-Team Suite (`make security-redteam`).
+"""Adversarial Security Red-Team Suite (`make security REDTEAM=1`).
 
 Exercises header spoofing, CRLF/open-redirect, cross-role/cross-user traversal,
 DuckDB/EduAI SQL & prompt-injection bypasses, edge body caps & AI DDoS/DRR

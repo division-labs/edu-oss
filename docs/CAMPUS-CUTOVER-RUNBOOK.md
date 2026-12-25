@@ -8,7 +8,7 @@ This runbook is the step-by-step **campus production cutover guide** for transit
 1. Cleanly purge synthetic playground records (`make purge-synthetic`) and promote domain/TLS/OIDC/email configuration via `make transition-standup`.
 2. Onboard institutional ERP/API/SFTP sources across Progressive Tiers 1–3 (`make init-campus`).
 3. Validate a **2–4 week parallel shadow run** against legacy reports via `dbt-labs/audit_helper` (`make reconcile`).
-4. Secure Domain Steward glossary sign-off, promote certified dashboards (`Sandbox` → `Department Verified` → `Institutionally Certified`), verify encrypted backups and atomic upgrade/rollback (`make restore-drill`, `make deploy-upgrade`), run the diamond & red-team gates (`make validate-diamond`, `make security-redteam`), and decommission legacy reports.
+4. Secure Domain Steward glossary sign-off, promote certified dashboards (`Sandbox` → `Department Verified` → `Institutionally Certified`), verify encrypted backups and atomic upgrade/rollback (`make restore-drill`, `make deploy-upgrade`), run the diamond & red-team gates (`make verify SUITE=diamond`, `make security REDTEAM=1`), and decommission legacy reports.
 
 ---
 
@@ -149,7 +149,7 @@ Follow the 3-Tier BI Certification Ladder ([`04-bi-and-analytics/Campus-Data-Lit
 
 | Certification Tier | Criteria & Required Controls |
 | :--- | :--- |
-| **`Sandbox`** | Exploratory Superset SQL Lab saved queries (`[Sandbox]` prefix) or **EduAI** Sandbox drafts (`:8502`). Not approved for external or executive decisions; subject to 90-day stale sandbox cleanup (`make compliance-audit`). |
+| **`Sandbox`** | Exploratory Superset SQL Lab saved queries (`[Sandbox]` prefix) or **EduAI** Sandbox drafts (`:8502`). Not approved for external or executive decisions; subject to 90-day stale sandbox cleanup (`make audit`). |
 | **`Department Verified`** | Reviewed by a unit analyst for operational workflows; draws from `L1`/`L2` `university_lakehouse_bi.duckdb` (`snapshot_type = 'census'`) and includes explicit cohort `n` denominators. |
 | **`Institutionally Certified`** | Sourced exclusively from certified Gold/Semantic IR marts, reconciled with the Business Glossary (`make reconcile` = 0 variance), enforces `n < 10` primary + complementary FERPA suppression (`macros/ferpa_suppression.sql`), passes Superset RLS (`provost_user` vs. `dean_eng_user`), meets WCAG 2.1 AA / Okabe-Ito colorblind-safe standards with accessible summary tables, carries Domain Steward sign-off, and displays the `Institutionally Certified` badge in Superset & OpenMetadata. |
 
@@ -166,15 +166,15 @@ To promote a validated query or chart:
 
 ```bash
 make restore-drill          # Non-destructive restore from MinIO lakehouse-backups into temp volumes + RPO/RTO log
-make compliance-audit       # Quarterly FERPA, pg_roles/pgaudit, stale Sandbox, EduAI & Verification Ledger report
-make validate-diamond DIAMOND_MODE=standup BASE_URL=https://data.university.edu
-make security-redteam DIAMOND_MODE=standup BASE_URL=https://data.university.edu
+make audit       # Quarterly FERPA, pg_roles/pgaudit, stale Sandbox, EduAI & Verification Ledger report
+make verify SUITE=diamond DIAMOND_MODE=standup BASE_URL=https://data.university.edu
+make security REDTEAM=1 DIAMOND_MODE=standup BASE_URL=https://data.university.edu
 make doctor                 # Final green preflight check
 ```
 
 ### Step 2: Decommission Legacy Reports
 
-Once the 2–4 week parallel run has zero unexplained variances, Domain Stewards have signed off, and `make restore-drill`, `make validate-diamond`, `make security-redteam`, and `make doctor` pass:
+Once the 2–4 week parallel run has zero unexplained variances, Domain Stewards have signed off, and `make restore-drill`, `make verify SUITE=diamond`, `make security REDTEAM=1`, and `make doctor` pass:
 
 1. **Freeze & Archive Legacy Outputs:** Export a final read-only legacy ODS snapshot archive (preserving historical audit provenance) and mark legacy BI workbooks/scheduled emails as `Archived — Superseded by EduOSS`.
 2. **Redirect Campus Consumers:** Update portal bookmarks and announcement links to the Caddy HTTPS endpoints:

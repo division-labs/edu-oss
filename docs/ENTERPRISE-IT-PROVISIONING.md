@@ -16,8 +16,8 @@ All campus runtime parameters live in a single schema-validated JSON manifest (`
   - `pooled_cluster` — Four trust-tier node pools (`core`, `storage`, `workspaces`, `gpu`) with optional `kata` or `gvisor` `RuntimeClass` isolation for multi-user workspaces.
 - **Render & Verify Zero Drift:**
   ```bash
-  make render-iac PROVISION_CONFIG=deploy/provision.campus.example.json
-  make verify-iac PROVISION_CONFIG=deploy/provision.campus.example.json
+  make iac PROVISION_CONFIG=deploy/provision.campus.example.json
+  make iac CHECK=1 PROVISION_CONFIG=deploy/provision.campus.example.json
   ```
   Generates and validates:
   - **OpenTofu HCL (`deploy/iac/opentofu/`):** 4-pool topology variables, network segmentation, and outputs (`tofu validate`).
@@ -82,10 +82,10 @@ Before switching `EDUOSS_SECURITY_PROFILE=standup`:
 ## 5. Generating Central IT & CISO Sign-Off Evidence
 
 ```bash
-make it-signoff-packet      # HECVAT 4.1.6, NIST 800-53/190/AI RMF, CIS, VPAT, FERPA, GLBA, Local-AI Proof & PQC CBOM
-make access-review-report   # Quarterly IdP groups vs. OpenMetadata Domain Owners & pg_roles recertification diff
-make compliance-audit       # Quarterly FERPA, pgaudit, stale Sandbox, EduAI & Verification Ledger report
-make doctor-watch           # Continuous soak monitoring honoring ALERT_MODE=shadow
+make audit MODE=signoff      # HECVAT 4.1.6, NIST 800-53/190/AI RMF, CIS, VPAT, FERPA, GLBA, Local-AI Proof & PQC CBOM
+make audit MODE=access-review   # Quarterly IdP groups vs. OpenMetadata Domain Owners & pg_roles recertification diff
+make audit       # Quarterly FERPA, pgaudit, stale Sandbox, EduAI & Verification Ledger report
+make doctor WATCH=1           # Continuous soak monitoring honoring ALERT_MODE=shadow
 ```
 
 All generated JSON and Markdown bundles land in `data/exports/` and ingest the tamper-evident hash chain from `data/audit/verification_ledger.jsonl` and `data/audit/ai_query_audit.jsonl`.

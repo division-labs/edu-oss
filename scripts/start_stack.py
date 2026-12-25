@@ -72,24 +72,24 @@ def check_initialized(mode: str, repo_root: Path = REPO_ROOT) -> None:
 
     env_path = repo_root / ".env"
     if not env_path.exists():
-        raise RuntimeError("Missing .env. Run 'make quickstart-full' (or 'make bootstrap') first.")
+        raise RuntimeError("Missing .env. Run 'make quickstart FULL=1' (or 'make bootstrap') first.")
 
     if mode == "prod":
         return
 
     venv_py = venv_executable("python", repo_root)
     if not venv_py.exists():
-        raise RuntimeError("Missing Python .venv. Run 'make quickstart-full' first.")
+        raise RuntimeError("Missing Python .venv. Run 'make quickstart FULL=1' first.")
 
     lakehouse_db = repo_root / "data" / "university_lakehouse.duckdb"
     if not lakehouse_db.exists():
-        hint = "make quickstart-full" if mode == "full" else "make quickstart"
+        hint = "make quickstart FULL=1" if mode == "full" else "make quickstart"
         raise RuntimeError(f"Lakehouse DuckDB not initialized ({lakehouse_db}). Run '{hint}' first.")
 
     if mode == "full":
         bi_db = repo_root / "data" / "bi" / "university_lakehouse_bi.duckdb"
         if not bi_db.exists():
-            raise RuntimeError(f"BI DuckDB snapshot not initialized ({bi_db}). Run 'make quickstart-full' first.")
+            raise RuntimeError(f"BI DuckDB snapshot not initialized ({bi_db}). Run 'make quickstart FULL=1' first.")
 
 
 def _containers_exist(compose_path: Path, profile: str, services: tuple[str, ...]) -> bool:

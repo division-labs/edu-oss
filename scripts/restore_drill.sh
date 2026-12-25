@@ -241,7 +241,7 @@ fi
 # 3. Optional live stack smoke check
 SMOKE_PASSED="null"
 if [[ "$WITH_LIVE_SMOKE" -eq 1 ]]; then
-  if make smoke-test >/dev/null 2>&1; then
+  if make verify SUITE=smoke >/dev/null 2>&1; then
     SMOKE_PASSED="true"
   else
     SMOKE_PASSED="false"

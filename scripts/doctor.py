@@ -202,7 +202,7 @@ def check_host_and_env(
                 "memory",
                 STATUS_WARN,
                 f"{ram_gib:.1f} GiB host RAM (< 12 GiB recommended for full stack)",
-                "Use `make start-core` for low-RAM hosts or allocate >= 12 GiB.",
+                "Use `make start CORE=1` for low-RAM hosts or allocate >= 12 GiB.",
             )
         )
 
@@ -350,7 +350,7 @@ def check_data_and_ferpa(
                 "bi_duckdb_isolation",
                 STATUS_WARN if eduoss_env in {"dev", "demo"} else STATUS_FAIL,
                 f"BI DuckDB snapshot not found at {bi_db}",
-                "Run `04-bi-and-analytics/superset/bootstrap_superset.py` or `make quickstart-full`.",
+                "Run `04-bi-and-analytics/superset/bootstrap_superset.py` or `make quickstart FULL=1`.",
             )
         )
     else:
@@ -538,7 +538,7 @@ def check_data_and_ferpa(
                 "postgres_rls_and_roles",
                 st,
                 f"PostgreSQL unreachable for RLS check ({exc})",
-                "Start Phase 1 Postgres via `make start` or `make phase1-up`.",
+                "Start Phase 1 Postgres via `make start` or `make phase1`.",
             )
         )
 
@@ -639,7 +639,7 @@ def check_ingress_and_services(
                         "container_hardening",
                         st,
                         f"{len(hardening_issues)} container hardening violation(s): {hardening_issues[0]}",
-                        "Run `make check-hardening` to inspect and remediate Compose/Dockerfile violations.",
+                        "Run `make security` to inspect and remediate Compose/Dockerfile violations.",
                     )
                 )
 

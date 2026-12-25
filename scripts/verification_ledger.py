@@ -2,8 +2,8 @@
 """Hash-chained Standards & Verification Attestation Ledger (`data/audit/verification_ledger.jsonl`).
 
 Reuses the canonical SHA-256/SHA-384 hash-chaining primitives from
-`04-bi-and-analytics/ai_assistant/audit_ledger.py` so `make validate-diamond`,
-`make security-redteam`, `make doctor`, and `make compliance-audit` share one
+`04-bi-and-analytics/ai_assistant/audit_ledger.py` so `make verify SUITE=diamond`,
+`make security REDTEAM=1`, `make doctor`, and `make audit` share one
 tamper-evident attestation ledger aligned with NIST SP 800-53 CA-7, SLSA, and HECVAT 4.
 """
 

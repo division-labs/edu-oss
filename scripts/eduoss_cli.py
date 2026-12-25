@@ -163,25 +163,8 @@ def cmd_smoke_test() -> int:
     return 0
 
 
-def cmd_clean(repo_root: Path = REPO_ROOT) -> int:
-    targets = (
-        repo_root / ".pytest_cache",
-        repo_root / ".ruff_cache",
-        repo_root / ".mypy_cache",
-        repo_root / "02-elt-and-orchestration" / "university_analytics" / "target",
-        repo_root / "02-elt-and-orchestration" / "university_analytics" / "logs",
-    )
-    for target in targets:
-        if target.exists():
-            shutil.rmtree(target, ignore_errors=True)
-    return 0
-
-
-def cmd_reset(repo_root: Path = REPO_ROOT) -> int:
-    from scripts.stop_stack import stop_compose_stacks, stop_host_processes
-
-    stop_host_processes()
-    stop_compose_stacks(action="down", remove_volumes=True)
+def clean_runtime_data(repo_root: Path = REPO_ROOT) -> None:
+    """Remove all local runtime DuckDB snapshots, exports, staging folders, and logs."""
     data_dir = repo_root / "data"
     if data_dir.is_dir():
         for pattern in ("*.duckdb", "*.duckdb.wal"):
@@ -189,11 +172,77 @@ def cmd_reset(repo_root: Path = REPO_ROOT) -> int:
                 fp.unlink(missing_ok=True)
         for rel in (".synthetic_initialized",):
             (data_dir / rel).unlink(missing_ok=True)
-        for rel_dir in ("bi", "audit", "exports", ".dlt-staging", ".tmp"):
+        for rel_dir in ("bi", "analyst", "cookbook", "audit", "exports", ".dlt-staging", ".tmp"):
             shutil.rmtree(data_dir / rel_dir, ignore_errors=True)
-    for rel in ("logs", ".dagster"):
+    for rel in (
+        "logs",
+        ".dagster",
+        "02-elt-and-orchestration/.dagster",
+        "02-elt-and-orchestration/data",
+    ):
         shutil.rmtree(repo_root / rel, ignore_errors=True)
-    print("Factory reset complete (volumes, DuckDB snapshots, exports, and logs cleared).")
+
+
+def cmd_clean(repo_root: Path = REPO_ROOT) -> int:
+    """Remove local Python, linter, test, and dbt caches without touching data or .env."""
+    targets = (
+        repo_root / ".pytest_cache",
+        repo_root / ".ruff_cache",
+        repo_root / ".mypy_cache",
+        repo_root / "data" / "cookbook",
+        repo_root / "02-elt-and-orchestration" / "university_analytics" / "target",
+        repo_root / "02-elt-and-orchestration" / "university_analytics" / "logs",
+    )
+    for target in targets:
+        if target.exists():
+            shutil.rmtree(target, ignore_errors=True)
+    user_yml = repo_root / "02-elt-and-orchestration" / "university_analytics" / ".user.yml"
+    user_yml.unlink(missing_ok=True)
+    for pycache in repo_root.rglob("__pycache__"):
+        if ".venv" in pycache.parts or ".git" in pycache.parts:
+            continue
+        shutil.rmtree(pycache, ignore_errors=True)
+    print("Local caches cleared (.pytest_cache, .ruff_cache, dbt target/logs, __pycache__).")
+    return 0
+
+
+def cmd_reset(repo_root: Path = REPO_ROOT, *, rotate_ca: bool = False) -> int:
+    """Factory reset: stop stacks, remove Compose volumes, clear local data/ and logs/ (keeps .venv & .env)."""
+    from scripts.stop_stack import stop_compose_stacks, stop_host_processes
+
+    stop_host_processes()
+    stop_compose_stacks(action="down", remove_volumes=True)
+    clean_runtime_data(repo_root)
+    if rotate_ca:
+        from scripts.demo_stack import DEFAULT_DEMO_TLS_DIR, _cleanup_stale_macos_demo_ca_certs
+
+        _cleanup_stale_macos_demo_ca_certs(keep_cert=None)
+        tls_dir = Path(os.getenv("EDUOSS_DEMO_TLS_DIR") or DEFAULT_DEMO_TLS_DIR).expanduser()
+        for fname in ("root.crt", "root.key", "demo-pki.caddy"):
+            (tls_dir / fname).unlink(missing_ok=True)
+    print("Factory reset complete (containers, volumes, DuckDB snapshots, exports, and logs cleared).")
+    return 0
+
+
+def cmd_distclean(repo_root: Path = REPO_ROOT, *, confirm: bool = False) -> int:
+    """Restore repository to an exact fresh git-clone state (reset + git clean -fdx; guarded by --confirm)."""
+    if not confirm:
+        preview = subprocess.run(
+            ["git", "clean", "-fdxn"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        print("DRY RUN — `make distclean CONFIRM=1` will stop containers, wipe Docker volumes, and delete:")
+        out = preview.stdout.strip()
+        print(out if out else "  (no untracked or ignored files found)")
+        print("\nRe-run with `make distclean CONFIRM=1` (or `python scripts/eduoss_cli.py distclean --confirm`) to proceed.")
+        return 0
+
+    cmd_reset(repo_root, rotate_ca=True)
+    subprocess.run(["git", "clean", "-fdx"], cwd=repo_root, check=True)
+    print("Distclean complete: repository restored to exact fresh git-clone state.")
     return 0
 
 
@@ -319,21 +368,72 @@ def cmd_prod_up(repo_root: Path = REPO_ROOT) -> int:
     return 0
 
 
+def cmd_demo_up(repo_root: Path = REPO_ROOT, *, scale: str = "full", pull: bool = False, build: bool = False) -> int:
+    """Launch the turnkey Portal stack via the unified CLI using the project .venv Python."""
+    py_venv = venv_executable("python", repo_root)
+    cmd = [str(py_venv), "scripts/demo_stack.py", "up", "--scale", scale]
+    if pull:
+        cmd.extend(["--pull-policy", "always"])
+    if build:
+        cmd.append("--build")
+    return subprocess.run(cmd, cwd=repo_root, check=False).returncode
+
+
+def cmd_demo_pull(repo_root: Path = REPO_ROOT) -> int:
+    """Force-pull latest prebuilt multi-arch GHCR and upstream images via the unified CLI."""
+    py_venv = venv_executable("python", repo_root)
+    return subprocess.run([str(py_venv), "scripts/demo_stack.py", "pull"], cwd=repo_root, check=False).returncode
+
+
+def cmd_stop(repo_root: Path = REPO_ROOT, *, remove_containers: bool = False) -> int:
+    """Pause or tear down all Compose stacks and local host processes (preserving volumes)."""
+    from scripts.stop_stack import stop_compose_stacks, stop_host_processes
+
+    stop_host_processes()
+    stop_compose_stacks(action="down" if remove_containers else "stop", remove_volumes=False)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Cross-platform edu-oss task runner.")
     parser.add_argument(
         "command",
-        choices=("bootstrap", "minio-init", "dbt-build", "reconcile", "smoke-test", "clean", "reset", "bronze-contract-check", "prod-up"),
+        choices=(
+            "bootstrap",
+            "demo-up",
+            "demo-pull",
+            "stop",
+            "down",
+            "minio-init",
+            "dbt-build",
+            "reconcile",
+            "smoke-test",
+            "clean",
+            "reset",
+            "distclean",
+            "bronze-contract-check",
+            "prod-up",
+        ),
     )
+    parser.add_argument("--scale", choices=("ci", "full"), default="full", help="Synthetic SIS seed scale for demo-up")
+    parser.add_argument("--pull", action="store_true", help="Force-pull latest GHCR images during demo-up")
+    parser.add_argument("--build", action="store_true", help="Rebuild local Docker images during demo-up")
+    parser.add_argument("--confirm", action="store_true", help="Confirm destructive distclean execution")
+    parser.add_argument("--rotate-ca", action="store_true", help="Also rotate local demo Root CA during reset")
     args = parser.parse_args(argv)
     dispatch = {
         "bootstrap": lambda: cmd_bootstrap(REPO_ROOT),
+        "demo-up": lambda: cmd_demo_up(REPO_ROOT, scale=args.scale, pull=bool(args.pull), build=bool(args.build)),
+        "demo-pull": lambda: cmd_demo_pull(REPO_ROOT),
+        "stop": lambda: cmd_stop(REPO_ROOT, remove_containers=False),
+        "down": lambda: cmd_stop(REPO_ROOT, remove_containers=True),
         "minio-init": lambda: cmd_minio_init(REPO_ROOT),
         "dbt-build": lambda: cmd_dbt_build(REPO_ROOT),
         "reconcile": lambda: cmd_reconcile(REPO_ROOT),
         "smoke-test": cmd_smoke_test,
         "clean": lambda: cmd_clean(REPO_ROOT),
-        "reset": lambda: cmd_reset(REPO_ROOT),
+        "reset": lambda: cmd_reset(REPO_ROOT, rotate_ca=bool(args.rotate_ca)),
+        "distclean": lambda: cmd_distclean(REPO_ROOT, confirm=bool(args.confirm)),
         "bronze-contract-check": lambda: cmd_bronze_contract_check(REPO_ROOT),
         "prod-up": lambda: cmd_prod_up(REPO_ROOT),
     }
