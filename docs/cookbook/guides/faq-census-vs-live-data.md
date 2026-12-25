@@ -54,7 +54,7 @@ To comply with **FERPA (34 CFR § 99.31)** and institutional privacy policy, cer
 Access is governed by **Role-Level Security (RLS)** and our orthogonal **Sensitivity (`L1`–`L4`) × FERPA (`T1`–`T4`)** framework:
 
 - **College Deans (`EduOSS_Dean_*`):** Automatically scoped to their assigned college (`college_code = 'ENG'`, etc.) across certified `L1`/`L2` views and excluded from institutional finance/tuition tables (`mart_net_tuition_aid`).
-- **Executive Leadership (`EduOSS_Provost`):** Accesses all certified `L1_Public` and `L2_Internal` aggregates across colleges (including Net Tuition Revenue), with student-level `L3`/`L4` tables isolated.
+- **Executive Leadership (`Provost`):** Accesses all certified `L1_Public` and `L2_Internal` aggregates across colleges (including Net Tuition Revenue), with student-level `L3`/`L4` tables isolated.
 - **Title IV Financial Aid & Regulated PII (`L4_Restricted`):** Excluded from BI and EduAI by default to uphold GLBA Safeguards and FERPA minimum-necessary access. See [Sensitivity & FERPA Policy](../governance/data-classification-and-ferpa.md).
 
 ## What if a grade appeal, late drop, or ETL defect changes a frozen term?
