@@ -2144,7 +2144,7 @@ def test_zensical_cookbook_editable_api_rbac_and_typography(
     assert ".edu-edit-card-grid" in css_txt and ".edu-edit-masthead-box" in css_txt
     assert 'document.body.classList.remove("edu-page-enhanced")' in js_txt
     ntr_md = (REPO_ROOT / "docs/cookbook/cookbook/dfw-and-net-tuition-sql.md").read_text(encoding="utf-8")
-    assert '!!! info "Role Scope Policy' in ntr_md and "`admin`" in ntr_md and "Restricted Access Boundary" not in ntr_md
+    assert '!!! info "Role Scope Policy' in ntr_md and "`Admin`" in ntr_md and "`IR Analyst`" in ntr_md and "Restricted Access Boundary" not in ntr_md
     bs_src = (REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py").read_text(encoding="utf-8")
     assert '"Share of Gross Tuition (%)"' not in bs_src
     for cname in ("deploy/Caddyfile", "deploy/Caddyfile.subdomains"):
