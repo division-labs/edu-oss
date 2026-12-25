@@ -939,14 +939,14 @@ def format_comparison(results: list[ScenarioResult], output_format: OutputFormat
 
     if output_format == "markdown":
         lines = [
-            "| Institutional Profile | Recurring E&G Delta | 5-Yr SaaS | 5-Yr EduOSS | 5-Yr Hard Savings | OMB A-94 PVC Savings |",
+            "| Institutional Profile | Y1 One-Time (SaaS / OSS) | Recurring E&G Delta | 5-Yr TCO (SaaS / OSS) | 5-Yr Hard Savings | OMB A-94 PVC Savings |",
             "| :--- | :---: | :---: | :---: | :---: | :---: |",
         ]
         for r in results:
             lines.append(
-                f"| {r.config.label} | "
+                f"| {r.config.label} | {_usd(r.saas_one_time_year1)} / {_usd(r.oss_one_time_year1_net)} | "
                 f"{_signed_usd(r.oss_recurring_annual - r.saas_recurring_annual_yr1)}/yr | "
-                f"{_usd(r.saas_total)} | {_usd(r.oss_total)} | "
+                f"{_usd(r.saas_total)} / {_usd(r.oss_total)} | "
                 f"{_usd(r.hard_savings)} ({r.hard_savings_pct:.1f}%) | "
                 f"{_usd(r.pvc_savings)} ({r.pvc_savings_pct:.1f}%) |"
             )
