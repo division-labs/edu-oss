@@ -9,7 +9,6 @@ demographic parity fairness auditing, and dual MLflow / MinIO model-card logging
 
 from __future__ import annotations
 
-import io
 import json
 import logging
 import math
@@ -21,34 +20,44 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import duckdb
+import mlflow
+import mlflow.xgboost as mlflow_xgboost
 import numpy as np
+import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
-import requests
-
-with warnings.catch_warnings():
-    warnings.filterwarnings("ignore", message=".*IProgress not found.*")
-    import shap
-
 import sklearn
 import xgboost as xgb
+from mlflow import MlflowClient
+from mlflow.models import infer_signature
 from numpy.typing import NDArray
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import brier_score_loss, roc_auc_score
 from sklearn.model_selection import GroupShuffleSplit, train_test_split
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_EXPORT_DIR = (
-    Path(os.getenv("EDUOSS_ML_EXPORT_DIR", "").strip())
-    if os.getenv("EDUOSS_ML_EXPORT_DIR", "").strip()
-    else (
-        Path("/app/data/exports/ml")
-        if (Path("/app/data/exports/ml").is_dir() or Path("/app/data/exports").is_dir())
-        else REPO_ROOT / "data" / "exports" / "ml"
-    )
+with warnings.catch_warnings():
+    warnings.filterwarnings("ignore", message=".*IProgress not found.*")
+    import shap
+
+_ML_PARENT = Path(__file__).resolve().parents[1]
+if str(_ML_PARENT) not in sys.path:
+    sys.path.insert(0, str(_ML_PARENT))
+
+from ml.ml_common import (
+    DEFAULT_EXPORT_DIR,
+    FAIRNESS_PARITY_ALERT_THRESHOLD,
+    FORBIDDEN_PII_COLUMNS as FORBIDDEN_PII_COLUMNS,
+    REPO_ROOT,
+    assert_no_direct_pii,
+    audit_fairlearn_groups,
+    compute_expected_calibration_error,
+    register_model_alias_if_fair,
+    render_shap_drivers_png,
+    resolve_mlflow_tracking_uri,
+    upload_bytes_to_minio,
 )
+
 HIGH_DFW_THRESHOLD_PCT = 20.0
-FAIRNESS_PARITY_ALERT_THRESHOLD = 0.15
 
 FEATURE_COLUMNS: tuple[str, ...] = (
     "enrollment_n",
@@ -59,19 +68,6 @@ FEATURE_COLUMNS: tuple[str, ...] = (
     "college_pell_share_pct",
     "college_retention_rate_pct",
     "term_seq_num",
-)
-
-FORBIDDEN_PII_COLUMNS: frozenset[str] = frozenset(
-    {
-        "person_id",
-        "canonical_person_id",
-        "ssn_hash",
-        "email",
-        "first_name",
-        "last_name",
-        "dob",
-        "birth_date",
-    }
 )
 
 
@@ -168,40 +164,10 @@ def extract_l2_feature_table(duckdb_path: Path) -> pa.Table:
     finally:
         con.close()
 
-    leaked = FORBIDDEN_PII_COLUMNS.intersection({name.lower() for name in arrow_table.column_names})
-    if leaked:
-        raise ValueError(f"L2 isolation violation: forbidden PII columns detected in ML features: {sorted(leaked)}")
+    assert_no_direct_pii(arrow_table.column_names)
     if arrow_table.num_rows == 0:
         raise ValueError("main_gold.mart_course_bottlenecks returned 0 rows; cannot train ML model.")
     return arrow_table
-
-
-def compute_expected_calibration_error(
-    y_true: NDArray[np.int64],
-    y_prob: NDArray[np.float64],
-    n_bins: int = 10,
-) -> float:
-    """Compute binned Expected Calibration Error (ECE) on calibrated probabilities."""
-    assert y_true.shape[0] == y_prob.shape[0], "y_true and y_prob length mismatch"
-    if y_true.shape[0] == 0:
-        return 0.0
-    bins = np.linspace(0.0, 1.0, n_bins + 1)
-    ece = 0.0
-    n = float(y_true.shape[0])
-    for idx in range(n_bins):
-        low = float(bins[idx])
-        high = float(bins[idx + 1])
-        if idx == n_bins - 1:
-            mask = (y_prob >= low) & (y_prob <= high)
-        else:
-            mask = (y_prob >= low) & (y_prob < high)
-        count = int(np.sum(mask))
-        if count == 0:
-            continue
-        acc = float(np.mean(y_true[mask]))
-        conf = float(np.mean(y_prob[mask]))
-        ece += (count / n) * abs(acc - conf)
-    return round(float(ece), 6)
 
 
 def compute_pell_fairness_metrics(
@@ -209,27 +175,12 @@ def compute_pell_fairness_metrics(
     y_prob: NDArray[np.float64],
     college_pell_share: NDArray[np.float64],
 ) -> tuple[float, float]:
-    """Compute Demographic Parity Difference and Equalized Opportunity Difference across Pell-share groups."""
+    """Compute Fairlearn Demographic Parity and Equal Opportunity across Pell-share cohorts."""
     assert y_true.shape == y_prob.shape == college_pell_share.shape
     median_pell = float(np.median(college_pell_share))
-    high_pell = college_pell_share >= median_pell
-    low_pell = ~high_pell
-    if int(np.sum(high_pell)) == 0 or int(np.sum(low_pell)) == 0:
-        return 0.0, 0.0
-
-    pred_pos = y_prob >= 0.5
-    rate_high = float(np.mean(pred_pos[high_pell]))
-    rate_low = float(np.mean(pred_pos[low_pell]))
-    dp_diff = round(abs(rate_high - rate_low), 6)
-
-    pos_high = high_pell & (y_true == 1)
-    pos_low = low_pell & (y_true == 1)
-    if int(np.sum(pos_high)) > 0 and int(np.sum(pos_low)) > 0:
-        tpr_high = float(np.mean(pred_pos[pos_high]))
-        tpr_low = float(np.mean(pred_pos[pos_low]))
-        eo_diff = round(abs(tpr_high - tpr_low), 6)
-    else:
-        eo_diff = 0.0
+    groups = np.where(college_pell_share >= median_pell, "high_pell", "low_pell").astype(object)
+    y_pred = (y_prob >= 0.5).astype(np.int64)
+    dp_diff, eo_diff, _ = audit_fairlearn_groups(y_true, y_pred, groups)
     return dp_diff, eo_diff
 
 
@@ -246,63 +197,15 @@ def _build_feature_matrix(feature_table: pa.Table) -> tuple[NDArray[np.float64],
 
 
 def _resolve_mlflow_tracking_uri(tracking_uri: str) -> str | None:
-    """Return a reachable MLflow tracking URI (handling root or `/mlflow` static-prefix)."""
-    base = tracking_uri.strip().rstrip("/")
-    if not base:
-        return None
-    candidates = [base] if base.endswith("/mlflow") else [base, f"{base}/mlflow"]
-    for cand in candidates:
-        try:
-            resp = requests.get(f"{cand}/health", timeout=2)
-            if resp.ok:
-                return cand
-        except requests.RequestException:
-            continue
-    return None
+    return resolve_mlflow_tracking_uri(tracking_uri)
 
 
 def _mlflow_reachable(tracking_uri: str) -> bool:
-    return _resolve_mlflow_tracking_uri(tracking_uri) is not None
+    return resolve_mlflow_tracking_uri(tracking_uri) is not None
 
 
 def _upload_bytes_to_minio(bucket: str, object_name: str, payload: bytes, content_type: str) -> bool:
-    from minio.error import S3Error
-
-    logger = logging.getLogger(__name__)
-    try:
-        scripts_dir = REPO_ROOT / "scripts"
-        if (scripts_dir / "runtime_secrets.py").is_file():
-            sys.path.insert(0, str(scripts_dir))
-            from runtime_secrets import get_minio_client
-
-            client = get_minio_client("ml-pipeline-rw")
-        else:
-            from minio import Minio
-
-            endpoint = os.getenv("MINIO_ENDPOINT", "http://127.0.0.1:9000")
-            secure = endpoint.startswith("https://")
-            host = endpoint.replace("https://", "").replace("http://", "").rstrip("/")
-            access_key = (
-                os.getenv("MINIO_ML_PIPELINE_ACCESS_KEY")
-                or os.getenv("MINIO_GOLD_WRITER_ACCESS_KEY")
-                or os.getenv("AWS_ACCESS_KEY_ID")
-                or os.getenv("MINIO_ROOT_USER", "minioadmin")
-            )
-            secret_key = (
-                os.getenv("MINIO_ML_PIPELINE_SECRET_KEY")
-                or os.getenv("MINIO_GOLD_WRITER_SECRET_KEY")
-                or os.getenv("AWS_SECRET_ACCESS_KEY")
-                or os.getenv("MINIO_ROOT_PASSWORD", "change_me_local_minio")
-            )
-            client = Minio(host, access_key=access_key, secret_key=secret_key, secure=secure)
-        if not client.bucket_exists(bucket):
-            client.make_bucket(bucket)
-        buf = io.BytesIO(payload)
-        client.put_object(bucket, object_name, buf, length=len(payload), content_type=content_type)
-        return True
-    except (S3Error, OSError, ConnectionError, TimeoutError, ValueError, RuntimeError) as exc:
-        logger.warning("MinIO upload skipped for s3://%s/%s (%s).", bucket, object_name, exc)
-        return False
+    return upload_bytes_to_minio(bucket, object_name, payload, content_type)
 
 
 def _split_grouped_temporal_train_cal_test(
@@ -571,11 +474,6 @@ def run_gateway_dfw_pipeline(
     resolved_mlflow_uri = _resolve_mlflow_tracking_uri(tracking_uri)
     mlflow_logged = False
     if resolved_mlflow_uri is not None:
-        import mlflow
-        import mlflow.xgboost as mlflow_xgboost
-        import pandas as pd
-        from mlflow.models import infer_signature
-
         mlflow.set_tracking_uri(resolved_mlflow_uri)
         mlflow.set_experiment("eduoss-gateway-dfw-risk")
         logging.getLogger("mlflow.utils.environment").setLevel(logging.ERROR)
@@ -612,6 +510,20 @@ def run_gateway_dfw_pipeline(
                 ],
             )
             mlflow.log_artifact(str(model_card_path), artifact_path="model_card")
+            shap_png = model_card_path.parent / "gateway_dfw_shap_drivers.png"
+            shap_png.write_bytes(render_shap_drivers_png(global_shap_importance, "Gateway DFW Top SHAP Drivers"))
+            mlflow.log_artifact(str(shap_png), artifact_path="plots")
+            model_versions = MlflowClient(tracking_uri=resolved_mlflow_uri).search_model_versions(
+                "name='gateway_dfw_risk_xgboost'"
+            )
+            if model_versions:
+                latest_mv = max(model_versions, key=lambda mv: int(mv.version))
+                register_model_alias_if_fair(
+                    resolved_mlflow_uri,
+                    "gateway_dfw_risk_xgboost",
+                    str(latest_mv.version),
+                    fairness_alert=fairness_alert,
+                )
         mlflow_logged = True
 
     minio_logged = False

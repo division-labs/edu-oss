@@ -1,6 +1,6 @@
 # Phase 2: CDC / ELT Ingestion, Analytics Engineering (dbt) & Orchestration
 
-- **Timeline:** Weeks 6–10
+- **Tick-Tock Cadence:** Term 2 (`Tock` — Stand-Up Signoff) → Term 3 (`Tick` — Parallel-Run Signoff)
 - **Phase Milestone:** `phase-2-elt-dbt-dagster`
 - **Architectural & Operational Rationale:** Many campus reporting workflows still rely on fragile overnight stored procedures or manual CSV extracts that silently break whenever an upstream system adds a field or changes a code. Replacing them with version-controlled, tested, term-partitioned pipelines — and using local AI assistants via Ollama (model-agnostic; defaulting to `gemma4:26b`) to draft boilerplate schema tests, SQL linting rules, and REST normalizers — lets a small IR team ship with confidence and focus on interpretation rather than pipeline firefighting.
 

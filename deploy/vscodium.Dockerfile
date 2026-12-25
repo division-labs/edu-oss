@@ -68,6 +68,8 @@ RUN /opt/eduoss-venv/bin/python -m ipykernel install --prefix /opt/eduoss-venv -
       samuelcolvin.jinjahtml \
       sqlfluff.vscode-sqlfluff \
       charliermarsh.ruff \
+      redhat.vscode-yaml \
+      dvirtz.parquet-viewer \
       ms-python.python \
       ms-toolsai.jupyter; do \
       /opt/vscodium/bin/codium-server \

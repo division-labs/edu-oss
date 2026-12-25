@@ -295,6 +295,7 @@ def _seam_8_tabularis_vscodium_l2_handoff(project: str, env: dict[str, str]) -> 
             return False, f"L3/L4 isolation breach in {ctr}"
 
     sql_recipe = (REPO_ROOT / "workspace" / "sql" / "01_gateway_bottlenecks_to_parquet.sql").read_text(encoding="utf-8")
+    ret_sql_recipe = (REPO_ROOT / "workspace" / "sql" / "02_student_retention_lifecycle_to_parquet.sql").read_text(encoding="utf-8")
     probe = (
         "import os, requests\n"
         "s = requests.Session()\n"
@@ -304,9 +305,12 @@ def _seam_8_tabularis_vscodium_l2_handoff(project: str, env: dict[str, str]) -> 
         "csrf = s.get('http://tabularis-analyst:8080/api/v1/session', timeout=10).json()['csrfToken']\n"
         "hdrs = {'x-tabularis-csrf': csrf, 'Cookie': '; '.join(f'{c.name}={c.value}' for c in s.cookies)}\n"
         "conns = s.post('http://tabularis-analyst:8080/api/v1/rpc/get_connections_with_groups', headers=hdrs, timeout=10).json()['data']['connections']\n"
-        "duck_id = [c['id'] for c in conns if 'DuckDB' in c['name']][0]\n"
+        "duck_id = [c['id'] for c in conns if 'Gold/Semantic BI (DuckDB)' in c['name']][0]\n"
         "r1 = s.post('http://tabularis-analyst:8080/api/v1/rpc/execute_query', headers=hdrs, json={'connectionId': duck_id, 'query': os.environ['SQL_RECIPE']}, timeout=30)\n"
         "assert r1.status_code == 200 and r1.json()['data']['affected_rows'] == 384\n"
+        "anl_id = [c['id'] for c in conns if 'Analyst Silver/Snapshots (DuckDB)' in c['name']][0]\n"
+        "r_ret = s.post('http://tabularis-analyst:8080/api/v1/rpc/execute_query', headers=hdrs, json={'connectionId': anl_id, 'query': os.environ['RET_SQL_RECIPE']}, timeout=45)\n"
+        "assert r_ret.status_code == 200 and r_ret.json()['data']['affected_rows'] > 1000\n"
         "r2 = s.post('http://tabularis-analyst:8080/api/v1/rpc/execute_query', headers=hdrs, json={'connectionId': duck_id, 'query': \"COPY (SELECT 1) TO '/workspace/sql/_blocked.parquet' (FORMAT PARQUET);\"}, timeout=15)\n"
         "assert r2.status_code >= 400\n"
     )
@@ -316,8 +320,9 @@ def _seam_8_tabularis_vscodium_l2_handoff(project: str, env: dict[str, str]) -> 
         env_vars={
             "TABULARIS_WEB_PROXY_SECRET": env["TABULARIS_WEB_PROXY_SECRET"],
             "SQL_RECIPE": sql_recipe,
+            "RET_SQL_RECIPE": ret_sql_recipe,
         },
-        timeout=45,
+        timeout=75,
     )
     if res.returncode != 0:
         return False, (res.stderr.strip().splitlines() or ["Tabularis probe failed"])[-1]
@@ -329,14 +334,21 @@ def _seam_8_tabularis_vscodium_l2_handoff(project: str, env: dict[str, str]) -> 
             f"{project}-vscodium-1",
             "/opt/eduoss-venv/bin/python",
             "-c",
-            "from pathlib import Path; import pyarrow.parquet as pq; "
+            "import sys; from pathlib import Path; import pyarrow.parquet as pq; "
             "p = Path('/home/eduoss/workspace/exports/gateway_bottlenecks_handoff.parquet'); "
-            "n = pq.read_table(p).num_rows; p.unlink(); assert n == 384; print(f'OK: 384 rows handed off & L3/L4 isolated')",
+            "n = pq.read_table(p).num_rows; p.unlink(); assert n == 384; "
+            "rp = Path('/home/eduoss/workspace/exports/student_retention_lifecycle.parquet'); "
+            "rn = pq.read_table(rp).num_rows; assert rn > 1000; "
+            "sys.path.insert(0, '/home/eduoss/workspace'); "
+            "from ml.student_retention_lifecycle_xgboost import run_student_retention_lifecycle_pipeline; "
+            "rep = run_student_retention_lifecycle_pipeline(parquet_path=rp, export_dir=Path('/tmp/seam8_ret'), upload_to_minio=False); "
+            "assert rep.milestones['eot'].roc_auc > rep.milestones['adm'].roc_auc; "
+            "print(f'OK: 384 BI + {rn} student-level rows handed off, EOT AUC={rep.milestones[\"eot\"].roc_auc} > ADM AUC={rep.milestones[\"adm\"].roc_auc}')",
         ],
         capture_output=True,
         text=True,
         check=False,
-        timeout=20,
+        timeout=90,
     )
     out = (vsc.stdout.strip().splitlines() or [""])[-1]
     return vsc.returncode == 0, out if vsc.returncode == 0 else (vsc.stderr.strip().splitlines() or [out])[-1]

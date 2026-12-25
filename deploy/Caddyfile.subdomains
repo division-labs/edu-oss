@@ -154,7 +154,7 @@ helpdesk.{$EDUOSS_DOMAIN:eduoss.local} {
 		}
 	}
 	@hub_sub {
-		path /eduoss-hub /eduoss-hub/
+		path /hub /hub/
 	}
 	handle @hub_sub {
 		route {
