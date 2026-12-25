@@ -1,0 +1,4 @@
+[sqlfluff]
+dialect = duckdb
+max_line_length = 120
+exclude_rules = LT05,AM04,CP01,CP02,CP03,ST06,RF04,AL01,AL02,LT02,LT09

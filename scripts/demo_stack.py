@@ -378,6 +378,7 @@ def _seed_demo_if_needed(
         person_count, lakehouse_complete = _provision_minio_and_check_state()
 
     bi_db = repo_root / "data" / "bi" / "university_lakehouse_bi.duckdb"
+    analyst_db = repo_root / "data" / "analyst" / "university_lakehouse_analyst.duckdb"
     fresh_seed = person_count == 0 or not lakehouse_complete
 
     def _run_seed_or_snapshot() -> None:
@@ -431,13 +432,14 @@ def _seed_demo_if_needed(
                 ui=ui,
             )
             if ui is not None:
-                ui.update("Building L1/L2 BI DuckDB snapshot & exporting Gold Parquet to MinIO")
+                ui.update("Building L1/L2 BI & Analyst DuckDB snapshots + exporting Gold Parquet to MinIO")
             _docker_exec(
                 app_ctr,
                 [
                     "python",
                     "-c",
-                    "import runpy; runpy.run_path('/app/04-bi-and-analytics/superset/bootstrap_superset.py')['build_bi_duckdb_snapshot']()",
+                    "import runpy; ns = runpy.run_path('/app/04-bi-and-analytics/superset/bootstrap_superset.py'); "
+                    "ns['build_bi_duckdb_snapshot'](); ns['build_analyst_duckdb_snapshot']()",
                 ],
                 env_vars=elt_env,
                 ui=ui,
@@ -461,15 +463,16 @@ def _seed_demo_if_needed(
                 check=False,
                 ui=ui,
             )
-        elif not bi_db.exists():
+        elif not bi_db.exists() or not analyst_db.exists():
             if ui is None:
-                print("==> [3/5] Building L1/L2 BI DuckDB snapshot...")
+                print("==> [3/5] Building L1/L2 BI & Analyst DuckDB snapshots...")
             _docker_exec(
                 app_ctr,
                 [
                     "python",
                     "-c",
-                    "import runpy; runpy.run_path('/app/04-bi-and-analytics/superset/bootstrap_superset.py')['build_bi_duckdb_snapshot']()",
+                    "import runpy; ns = runpy.run_path('/app/04-bi-and-analytics/superset/bootstrap_superset.py'); "
+                    "ns['build_bi_duckdb_snapshot'](); ns['build_analyst_duckdb_snapshot']()",
                 ],
                 env_vars=elt_env,
                 ui=ui,

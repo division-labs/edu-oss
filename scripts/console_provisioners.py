@@ -303,6 +303,14 @@ def build_tabularis_connection_specs(
             "read_only": False,
         },
     }
+    duckdb_analyst_spec: dict[str, Any] = {
+        "name": "EduOSS Analyst Silver/Snapshots (DuckDB)",
+        "params": {
+            "driver": "duckdb",
+            "database": "/data/db/university_lakehouse_analyst.duckdb",
+            "read_only": False,
+        },
+    }
     specs: list[dict[str, Any]] = []
     if role == "admin" and caps.allow_oltp_write:
         specs.append(
@@ -322,6 +330,8 @@ def build_tabularis_connection_specs(
     specs.append(pg_analyst_spec)
     if caps.allow_bi_parquet_export or role == "admin":
         specs.append(duckdb_bi_spec)
+        if os.getenv("EDUOSS_ANALYST_ENABLE_SUPERSET_DB", "true").strip().lower() not in {"0", "false", "no"}:
+            specs.append(duckdb_analyst_spec)
     return specs
 
 

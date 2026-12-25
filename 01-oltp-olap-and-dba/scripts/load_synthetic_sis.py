@@ -1245,14 +1245,15 @@ def main() -> None:
 
         # Bursar hold risk raises stopout likelihood even for academically eligible students
         has_bursar_hold_risk = is_pell_base and (rng.random() < 0.14)
-        housing_lift = -0.045 if lives_on_campus else 0.0
+        housing_lift = -0.055 if lives_on_campus else 0.0
         hold_penalty = 0.14 if has_bursar_hold_risk else 0.0
         stopout_p = clamp(
-            0.18 - (base_ability - 3.0) * 0.08 + (0.06 if is_pell_base else 0.0) + reg_p["attrit_boost"] + housing_lift + hold_penalty,
+            0.18 - (base_ability - 3.0) * 0.10 + (0.06 if is_pell_base else 0.0) + reg_p["attrit_boost"] + housing_lift + hold_penalty,
             0.03,
-            0.42,
+            0.45,
         )
-        max_len = 4 if graduated else (2 if rng.random() < stopout_p else rng.randint(2, len(terms) - entry_idx))
+        will_stopout_y1 = (not graduated) and (rng.random() < stopout_p)
+        max_len = 4 if graduated else (2 if will_stopout_y1 else rng.randint(3, max(3, len(terms) - entry_idx)))
         active_end = min(len(terms), entry_idx + max_len)
         cur_prog = prog
         lead_advisor = rng.choice(fac_ids)
@@ -1262,17 +1263,20 @@ def main() -> None:
             t_reg_p = regime_params(tcode)
             census_dt = start_dt + timedelta(days=14)
             fy = acad_yr + 1  # Fall YYYY3 & Spring (YYYY+1)1 sit in FY(YYYY+1)
-            is_wdrl = (t_i > entry_idx) and (rng.random() < t_reg_p["wdrl_p"])
+            is_wdrl = (t_i > entry_idx) and (rng.random() < (t_reg_p["wdrl_p"] * (2.2 if will_stopout_y1 else 0.8)))
             enr_status = "WDRL" if is_wdrl else "ENRL"
             res_w = [35, 35, 20, 10] if campus == "CAMP_ONL" else [68, 18, 8, 6]
             residency = None if rng.random() < 0.015 else rng.choices(["IN", "OUT", "REC", "INT"], weights=res_w)[0]
             is_pell = (career_code == "UG") and (is_pell_base or (aid_yr >= 2024 and rng.random() < 0.12))
-            term_gpa = round(clamp(base_ability - (0.35 if is_wdrl else 0.08) + rng.gauss(0, 0.28), 0.5, 4.0), 3)
+            # Reflect realistic contemporaneous academic struggle ahead of Y1 stopout (except pure bursar-hold stopouts)
+            stopout_gpa_drag = -0.68 if (will_stopout_y1 and not has_bursar_hold_risk) else (-0.12 if will_stopout_y1 else 0.0)
+            term_gpa = round(clamp(base_ability + stopout_gpa_drag - (0.35 if is_wdrl else 0.08) + rng.gauss(0, 0.28), 0.5, 4.0), 3)
 
-            pt_p = 0.85 if admit_type == "DUAL" else (0.58 if is_adult else 0.16)
+            pt_p = 0.85 if admit_type == "DUAL" else (0.58 if is_adult else (0.28 if will_stopout_y1 else 0.14))
             enr_load = "PT" if rng.random() < pt_p else "FT"
             att_cr = 6.0 if admit_type == "DUAL" else (9.0 if enr_load == "PT" else 15.0)
             term_st_type = "CONT" if t_i > entry_idx else ("FTFT" if admit_type == "GRAD" else admit_type)
+            earned_drop = 6.0 if is_wdrl else (4.5 if (term_gpa < 2.0 or (will_stopout_y1 and term_gpa < 2.6)) else (3.0 if term_gpa < 2.3 else 0.0))
             str_rows.append((
                 pid, cid, tcode, campus, term_st_type,
                 enr_status,
@@ -1281,7 +1285,7 @@ def main() -> None:
                 rng.choice(["VOL", "FIN", "MED"]) if is_wdrl else None,
                 census_dt + timedelta(days=15) if is_wdrl else None,
                 residency, "PROB" if term_gpa < 2.0 else "GOOD", enr_load,
-                att_cr, max(0.0, att_cr - (6.0 if is_wdrl else (3.0 if term_gpa < 2.0 else 0.0))),
+                att_cr, max(0.0, att_cr - earned_drop),
                 term_gpa, round(clamp((base_ability + term_gpa) / 2.0, 1.0, 4.0), 3),
                 is_pell, lead_advisor,
                 True, datetime.combine(census_dt, datetime.min.time(), tzinfo=UTC), "census_job",
@@ -1364,7 +1368,21 @@ def main() -> None:
                     ))
 
             n_courses = 2 if admit_type == "DUAL" else (3 if enr_load == "PT" else 4)
-            chosen_secs = rng.sample(sec_keys[tcode], k=min(n_courses, len(sec_keys[tcode])))
+            avail_secs = sec_keys[tcode]
+            k_pick = min(n_courses, len(avail_secs))
+            # Students who later stop out tend to carry fewer in-person weekly contact hours (more ONLN/HYBR load)
+            if will_stopout_y1 and len(avail_secs) > k_pick:
+                onln_pool = [s for s in avail_secs if s[3] != "INPR"]
+                inpr_pool = [s for s in avail_secs if s[3] == "INPR"]
+                n_onln = min(len(onln_pool), max(1, k_pick - 1))
+                chosen_secs = rng.sample(onln_pool, k=n_onln) + rng.sample(inpr_pool, k=min(len(inpr_pool), k_pick - n_onln))
+            elif (not will_stopout_y1) and campus != "CAMP_ONL" and len(avail_secs) > k_pick:
+                inpr_pool = [s for s in avail_secs if s[3] == "INPR"]
+                other_pool = [s for s in avail_secs if s[3] != "INPR"]
+                n_inpr = min(len(inpr_pool), max(1, k_pick - 1))
+                chosen_secs = rng.sample(inpr_pool, k=n_inpr) + rng.sample(other_pool, k=min(len(other_pool), k_pick - n_inpr))
+            else:
+                chosen_secs = rng.sample(avail_secs, k=k_pick)
             is_covid_period = tcode in ("20203", "20211", "20213")
             has_online_course = any(m == "ONLN" for _, _, _, m, _ in chosen_secs)
             for r_i, (crn, cr_hrs, base_dfw, _sec_method, sec_is_adj) in enumerate(chosen_secs):
@@ -1372,7 +1390,8 @@ def main() -> None:
                 cohort_dfw_shift = 0.05 if (is_covid_hs and t_i == entry_idx) else 0.0
                 period_dfw_shift = -0.04 if is_covid_period else 0.0
                 adj_dfw_shift = 0.035 if (sec_is_adj and cr_hrs >= 3) else 0.0
-                dfw_p = clamp(base_dfw + cohort_dfw_shift + period_dfw_shift + adj_dfw_shift + (0.07 if is_pell else 0.0) - (base_ability - 3.0) * 0.12, 0.03, 0.45)
+                stopout_dfw_shift = 0.16 if (will_stopout_y1 and not has_bursar_hold_risk) else 0.0
+                dfw_p = clamp(base_dfw + cohort_dfw_shift + period_dfw_shift + adj_dfw_shift + stopout_dfw_shift + (0.07 if is_pell else 0.0) - (base_ability - 3.0) * 0.12, 0.03, 0.60)
                 if reg_st != "RE":
                     f_grade = None
                 elif rng.random() < dfw_p:
@@ -1381,12 +1400,22 @@ def main() -> None:
                     g_weights = [34, 20, 18, 16, 6, 6] if is_covid_period else [24, 16, 18, 22, 10, 10]
                     f_grade = rng.choices(["A", "A-", "B+", "B", "C+", "C"], weights=g_weights)[0]
 
+                # Correlate midterm progress grade with final outcome / impending stopout (realistic early-alert signal)
+                if f_grade in ("D", "F") or reg_st == "WD":
+                    mid_grade = rng.choices(["D", "F", "C", "B"], weights=[44, 26, 22, 8])[0]
+                elif will_stopout_y1 and not has_bursar_hold_risk:
+                    mid_grade = rng.choices(["D", "C", "B", "A"], weights=[34, 36, 22, 8])[0]
+                elif f_grade in ("A", "A-"):
+                    mid_grade = rng.choices(["A", "B", "C", "D"], weights=[62, 28, 8, 2])[0]
+                else:
+                    mid_grade = rng.choices(["A", "B", "C", "D"], weights=[18, 44, 28, 10])[0]
+
                 is_amend = (f_grade in ("D", "F", "C")) and (rng.random() < 0.04)
                 enr_ts = datetime.combine(start_dt - timedelta(days=20), datetime.min.time(), tzinfo=UTC)
                 reg_rows.append((
                     pid, cid, tcode, crn, reg_st, census_dt if reg_st == "RE" else start_dt + timedelta(days=3),
                     cr_hrs, "PF" if (r_i == 2 and rng.random() < t_reg_p["pf_p"]) else "GR",
-                    rng.choice(["A", "B", "C", "D"]), f_grade, start_dt + timedelta(days=108),
+                    mid_grade, f_grade, start_dt + timedelta(days=108),
                     "B" if is_amend else None,
                     datetime.combine(start_dt + timedelta(days=120), datetime.min.time(), tzinfo=UTC) if is_amend else None,
                     "instructor_01" if is_amend else None,

@@ -80,7 +80,7 @@ Sign in at `https://localhost/` (accept Caddy's local self-signed TLS certificat
 | `/superset/` | Apache Superset | All roles | `edu-oss Institutional Analytics (Certified)` (`Admin`: Admin; `Analyst`: BI + RO `eduoss_duckdb_analyst`; `Provost`/`Dean`: BI RLS) |
 | `/helpdesk` | Frappe Helpdesk | All roles | `Admin`/`Analyst`/`Provost`/`Dean`: 4-Tier SLA data request intake & Knowledge Base |
 | `/kanban/` | EduOSS Kanban | `Admin`, `Analyst` | Scrumban WIP limits, steward queues, escalation triage & Cookbook SOP cycle runs |
-| `/eduoss-hub/` | EduOSS Hub | `Admin`, `Analyst` | Frappe analyst launchpad with live KPI cards, steward charts & cross-console shortcuts |
+| `/hub/` | EduOSS Hub | `Admin`, `Analyst` | Frappe analyst launchpad with live KPI cards, steward charts & cross-console shortcuts |
 | `/governance/` | OpenMetadata | `Admin`, `Analyst`, `Provost` | Column lineage, Higher-Ed Business Glossary, Domain Stewards & `L1`–`L4` × `T1`–`T4` tags |
 | `/cookbook/` | EduOSS Cookbook | All roles | Multi-user audited SQL recipes, self-hosted Mermaid diagrams, Business Glossary, Medallion Data Catalog & SOP cycle templates |
 | `/dagster/` | Dagster OSS | `Admin`, `Analyst` | Term-partitioned Medallion assets, `03:30 AM` overnight schedule, calendar & quarantine sensors |

@@ -8,6 +8,7 @@
   "ruff.importStrategy": "useBundled",
   "ruff.path": ["/opt/eduoss-venv/bin/ruff"],
   "sqlfluff.executablePath": "/opt/eduoss-venv/bin/sqlfluff",
+  "sqlfluff.dialect": "duckdb",
   "sqlfluff.linter.run": "onSave",
   "files.exclude": {
     "**/__pycache__": true,

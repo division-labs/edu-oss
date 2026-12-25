@@ -1,6 +1,6 @@
 # Phase 5: Service Delivery (ITSM), Knowledge Bases & Agile PM
 
-- **Timeline:** Weeks 19–22
+- **Tick-Tock Cadence:** Term 2 (`Tock` — Stand-Up Signoff) → Term 4 (`Assess` — Operations & SLA Signoff)
 - **Phase Milestone:** `phase-5-itsm-and-pm`
 - **Architectural & Operational Rationale:** Even the strongest data warehouse stalls when an IR team's weekly capacity is consumed by unscheduled ad-hoc data pulls. Clear SLA tiers, structured intake forms, a searchable Zensical knowledge base addressing recurring questions upfront (such as why certified census figures differ from live Banner screens), and Kanban WIP limits protect both statutory deadlines and analyst focus.
 

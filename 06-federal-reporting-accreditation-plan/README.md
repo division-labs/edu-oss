@@ -1,6 +1,6 @@
 # Phase 6: Institutional Reporting, Accreditation & Integrated Planning
 
-- **Timeline:** Weeks 23–26
+- **Tick-Tock Cadence:** Term 3 (`Tick` — Parallel-Run Signoff) → Term 5 (`Adjust` — Filings & Planning Baselines)
 - **Phase Milestone:** `phase-6-reporting-and-sem`
 - **Architectural & Operational Rationale:** Unlike corporate BI teams, Institutional Research and campus analytics groups carry direct statutory and financial accountability — covering IPEDS, the two-stage ACTS workflow, term-by-term State SLDS flat files, Common Data Set submissions, accreditation evidence, and multi-year forecasting. At the same time, the President's Office and Board of Trustees track overarching **Strategic Plan** goals (spanning enrollment, affordability, equity, workforce outcomes, and fiscal sustainability — whether accreditation-driven or not). Pairing **Strategic Planning** KPIs with **Integrated Planning** (Hinton, 2022; SCUP, 2024) as the operational connective tissue aligns data silos, campus-wide survey calendars, internal budget cycles, legislative calendars, and external STEEP environmental scanning into a cyclical "Plan → Resource → Do → Assess → Adjust" rhythm.
 

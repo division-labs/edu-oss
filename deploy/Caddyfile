@@ -262,7 +262,7 @@
 		}
 	}
 	@hub_routes {
-		path /eduoss-hub /eduoss-hub/
+		path /hub /hub/
 	}
 	handle @hub_routes {
 		route {

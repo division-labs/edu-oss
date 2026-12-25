@@ -385,7 +385,7 @@ docker compose -f 05-service-delivery-and-pm/ticketing/docker-compose.itsm.yml -
 
 ![EduOSS Cookbook Overnight ELT & Mermaid Architecture](screenshots/cookbook-architecture.png)
 
-2. **`EduOSS Hub` Workspace (`http://127.0.0.1:8089/app/eduoss-hub`, restricted to `Agent` / `Agent Manager` / `System Manager`):**
+2. **`EduOSS Hub` Workspace (`/hub/` → `/app/eduoss-hub`, restricted to `Agent` / `Agent Manager` / `System Manager`):**
 
 ![Frappe EduOSS Hub Workspace](screenshots/frappe-eduoss-hub.png)
 

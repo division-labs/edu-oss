@@ -1323,6 +1323,7 @@ services:
       TABULARIS_DISABLE_PLUGIN_AUTO_INSTALL: "true"
     volumes:
       - ../data/bi:/ro-data:ro
+      - ../data/analyst:/ro-analyst:ro
       - ../data/exports/ml:/exports/ml:rw
       - ../workspace/sql:/workspace/sql:rw
       - tabularis_data:/data
@@ -1364,6 +1365,7 @@ services:
       TABULARIS_DISABLE_PLUGIN_AUTO_INSTALL: "true"
     volumes:
       - ../data/bi:/ro-data:ro
+      - ../data/analyst:/ro-analyst:ro
       - ../data/exports/ml:/exports/ml:rw
       - ../workspace/sql:/workspace/sql:ro
       - tabularis_analyst_data:/data

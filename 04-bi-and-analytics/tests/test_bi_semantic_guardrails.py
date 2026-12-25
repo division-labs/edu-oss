@@ -1554,7 +1554,7 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
         "/superset/",
         "/sso/frappe",
         "/sso/frappe?rd=/kanban/",
-        "/sso/frappe?rd=/eduoss-hub/",
+        "/sso/frappe?rd=/hub/",
         "/sso/openmetadata",
         "/cookbook/",
         "/dagster/",
@@ -1573,9 +1573,9 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
     assert provost_hrefs.isdisjoint(
         {
             "/sso/frappe?rd=/kanban/",
-            "/sso/frappe?rd=/eduoss-hub/",
+            "/sso/frappe?rd=/hub/",
             "/kanban/",
-            "/eduoss-hub/",
+            "/hub/",
             "/dagster/",
             "/dba/",
             "/ide/?folder=/home/eduoss/workspace",
@@ -1589,9 +1589,9 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
     assert dean_hrefs.isdisjoint(
         {
             "/sso/frappe?rd=/kanban/",
-            "/sso/frappe?rd=/eduoss-hub/",
+            "/sso/frappe?rd=/hub/",
             "/kanban/",
-            "/eduoss-hub/",
+            "/hub/",
             "/sso/openmetadata",
             "/governance/",
             "/dagster/",
@@ -4340,7 +4340,7 @@ def test_unified_sso_bridges_frappe_fallback_and_minio_admin_gate(monkeypatch: p
         def end_headers(self) -> None:
             return None
 
-    # 1. Frappe admin bridge falls back from admin@eduoss.local (401) -> Administrator (200) & preserves /eduoss-hub/
+    # 1. Frappe admin bridge falls back from admin@eduoss.local (401) -> Administrator (200) & preserves /hub/
     frappe_attempts: list[str] = []
 
     class _FrappeSession:
@@ -4367,11 +4367,11 @@ def test_unified_sso_bridges_frappe_fallback_and_minio_admin_gate(monkeypatch: p
         minio_console_url="http://minio:9001",
     )
 
-    h_hub = _FakeHandler("/sso/frappe?rd=/eduoss-hub/")
+    h_hub = _FakeHandler("/sso/frappe?rd=/hub/")
     assert sso_auth.handle_sso_bridge(h_hub, ctx, "/sso/frappe", "admin") is True
     assert frappe_attempts == ["admin@eduoss.local", "Administrator"]
     assert h_hub.status == 302
-    assert ("Location", "/eduoss-hub/") in h_hub.headers_out
+    assert ("Location", "/hub/") in h_hub.headers_out
     assert any(k == "Set-Cookie" and "sid=abc123" in v for k, v in h_hub.headers_out)
 
     # 2. MinIO bridge forwards token cookie & seeds Light mode for Admin, blocks Analyst (403), fails closed (404)

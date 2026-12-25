@@ -15,7 +15,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends unzip \
         aarch64|arm64) P_ARCH="linux-arm64" ;; \
         *) echo "Unsupported architecture: $arch" >&2; exit 1 ;; \
     esac \
-    && mkdir -p /opt/tabularis-plugins/postgresql /opt/tabularis-plugins/duckdb /ro-data /exports/ml /workspace/sql \
+    && mkdir -p /opt/tabularis-plugins/postgresql /opt/tabularis-plugins/duckdb /ro-data /ro-analyst /exports/ml /workspace/sql \
     && curl -fsSL "https://github.com/TabularisDB/tabularis-postgresql-plugin/releases/download/v1.0.0-rc.17/postgresql-plugin-${P_ARCH}.zip" -o /tmp/pg.zip \
     && unzip -q /tmp/pg.zip -d /opt/tabularis-plugins/postgresql \
     && chmod +x /opt/tabularis-plugins/postgresql/postgresql-plugin \

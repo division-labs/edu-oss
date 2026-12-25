@@ -114,9 +114,9 @@ def render_portal_html(
             "EduOSS Hub",
             "Analyst workspace, KPI cards & steward shortcuts",
             svc_href(
-                "/sso/frappe?rd=/eduoss-hub/" if use_demo_sso else "/eduoss-hub/",
+                "/sso/frappe?rd=/hub/" if use_demo_sso else "/hub/",
                 "helpdesk",
-                "/eduoss-hub/",
+                "/hub/",
             ),
             "ITSM · Hub",
             "hub",
