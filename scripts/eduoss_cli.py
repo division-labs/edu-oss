@@ -273,6 +273,7 @@ def clean_runtime_data(repo_root: Path = REPO_ROOT) -> None:
     for rel in (
         "logs",
         ".dagster",
+        # Also remove nested ELT Dagster and scratch data directories.
         "02-elt-and-orchestration/.dagster",
         "02-elt-and-orchestration/data",
     ):
@@ -306,6 +307,7 @@ def cmd_clean(repo_root: Path = REPO_ROOT) -> int:
     user_yml = repo_root / "02-elt-and-orchestration" / "university_analytics" / ".user.yml"
     user_yml.unlink(missing_ok=True)
     for pycache in repo_root.rglob("__pycache__"):
+        # Skip virtual environment and Git internals while pruning repository bytecode caches.
         if ".venv" in pycache.parts or ".git" in pycache.parts:
             continue
         shutil.rmtree(pycache, ignore_errors=True)
@@ -357,6 +359,7 @@ def cmd_distclean(repo_root: Path = REPO_ROOT, *, confirm: bool = False) -> int:
     if not confirm:
         preview = subprocess.run(
             ["git", "clean", "-fdxn"],
+            # Run git clean dry-run from repository root and capture stdout safely.
             cwd=repo_root,
             capture_output=True,
             # Capture UTF-8 preview output without failing if no untracked paths exist.
@@ -624,15 +627,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "command",
         choices=(
+            # Turnkey Portal and environment bootstrap/teardown verbs.
             "bootstrap",
             "demo-up",
             "demo-pull",
             "stop",
             "down",
+            # Data lakehouse setup, dbt build, reconciliation, and health smoke tests.
             "minio-init",
             "dbt-build",
             "reconcile",
             "smoke-test",
+            # Cleanup, factory reset, full fresh-clone distclean, contract check, and prod up.
             "clean",
             "reset",
             "distclean",
@@ -665,6 +671,7 @@ def main(argv: list[str] | None = None) -> int:
         "clean": lambda: cmd_clean(REPO_ROOT),
         "reset": lambda: cmd_reset(REPO_ROOT, rotate_ca=bool(args.rotate_ca)),
         "distclean": lambda: cmd_distclean(REPO_ROOT, confirm=bool(args.confirm)),
+        # Pre-dbt Bronze schema contract validation and standup/production launch.
         "bronze-contract-check": lambda: cmd_bronze_contract_check(REPO_ROOT),
         "prod-up": lambda: cmd_prod_up(REPO_ROOT),
     }
