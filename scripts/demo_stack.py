@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-command turnkey Portal + Dex OIDC demo stack launcher (`make demo-up`, `make demo-down`)."""
+"""One-command turnkey Portal + Dex OIDC demo stack launcher (`make demo-up`, `make down`)."""
 
 from __future__ import annotations
 
@@ -1902,7 +1902,7 @@ def demo_up(
     print("                    admin@eduoss.local / admin (Admin / DBA)")
     # Print spin-down, image refresh, and factory-reset Makefile shortcuts.
     print("   Spin Down      : make stop   (pause, keep state) | make down (remove containers, keep volumes)")
-    print("   Refresh Images : make demo-pull  |  Factory Reset: make demo-reset")
+    print("   Refresh Images : make demo-pull  |  Factory Reset: make reset")
 
     # Open browser automatically unless `--no-open` was passed.
     if open_browser:
@@ -1965,20 +1965,11 @@ def _clean_demo_data_artifacts(repo_root: Path) -> None:
     Args:
         repo_root: Repository root directory containing ``data/``.
     """
-    # Return early if `data/` directory does not exist yet.
-    data_dir = repo_root / "data"
-    if not data_dir.is_dir():
-        return
-    # Clear `dlt` staging directories, DuckDB/WAL files, synthetic marker, and exports.
+    # Delegate full runtime cleanup to the shared CLI helper after clearing dlt staging dirs.
+    from scripts.eduoss_cli import clean_runtime_data
+
     _clean_dlt_staging_dirs(repo_root)
-    for pattern in ("*.duckdb", "*.duckdb.wal"):
-        for fp in data_dir.glob(pattern):
-            fp.unlink(missing_ok=True)
-    # Remove synthetic marker and exported report bundles while keeping `data/cookbook`.
-    for rel in (".synthetic_initialized",):
-        (data_dir / rel).unlink(missing_ok=True)
-    for rel_dir in ("bi", "analyst", "audit", "exports"):
-        shutil.rmtree(data_dir / rel_dir, ignore_errors=True)
+    clean_runtime_data(repo_root)
 
 
 def demo_down(repo_root: Path = REPO_ROOT, remove_volumes: bool = False, rotate_ca: bool = False) -> None:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Diamond Service-Delivery Contract Suite (`make validate-diamond`).
+"""Diamond Service-Delivery Contract Suite (`make verify SUITE=diamond`).
 
 Validates remote or local EduOSS stacks across ingress/OIDC/WebSockets,
 Superset 6-tab native filter & Dean RBAC posture, live cross-service seams,

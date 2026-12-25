@@ -38,14 +38,12 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 
 ### Windows (Native PowerShell or WSL 2 Ubuntu)
 
-**Option 1 — Native Windows PowerShell (Docker Desktop + [`uv`](https://docs.astral.sh/uv/)):**
+**Option 1 — Native Windows PowerShell (Docker Desktop + Python 3.12 + [`uv`](https://docs.astral.sh/uv/), no `make` required):**
 ```powershell
-# Ensure Git preserves LF line endings for container scripts (already enforced by .gitattributes)
-uv run python scripts/eduoss_cli.py bootstrap
-.venv\Scripts\python.exe scripts/demo_stack.py up
-# Stop / pause later:
-.venv\Scripts\python.exe scripts/stop_stack.py stop
+# Install uv (fast Python 3.12 toolchain) alongside Docker Desktop & Git for Windows
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
 ```
+*(Git preserves LF line endings for container scripts automatically via `.gitattributes`.)*
 
 **Option 2 — Windows WSL 2 Ubuntu (full `make` parity):**
 ```powershell
@@ -63,7 +61,7 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 *(Tip: Clone the repository inside the WSL 2 filesystem, e.g. `~/projects/EduOSS`, for fast Docker volume I/O, and open it in VS Code via the **Remote - WSL** extension.)*
 
 ### Local AI (Configured by Default for EduAI; Optional for Core Pipeline)
-`make demo-up` and `make quickstart-full` launch **EduAI** (`/eduai/` or `:8502`) by default, preconfigured via `OLLAMA_HOST` and `OLLAMA_MODEL` (default `gemma4:26b` — a 26B-A4B MoE model resolving to 16 GB MLX `nvfp4` on Apple Silicon and `Q4_K_M` on Linux/Windows, fitting cleanly on 32 GB machines alongside Docker/Colima; remote CPU VMs default to `hf.co/unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q2_K_XL`) in `.env`. Install [Ollama](https://ollama.com) and pull weights to enable live Text-to-SQL:
+`make demo-up` and `make quickstart FULL=1` launch **EduAI** (`/eduai/` or `:8502`) by default, preconfigured via `OLLAMA_HOST` and `OLLAMA_MODEL` (default `gemma4:26b` — a 26B-A4B MoE model resolving to 16 GB MLX `nvfp4` on Apple Silicon and `Q4_K_M` on Linux/Windows, fitting cleanly on 32 GB machines alongside Docker/Colima; remote CPU VMs default to `hf.co/unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q2_K_XL`) in `.env`. Install [Ollama](https://ollama.com) and pull weights to enable live Text-to-SQL:
 ```bash
 ollama pull gemma4:26b
 ```
@@ -76,25 +74,43 @@ docker --version && docker compose version && uv --version
 
 ---
 
-## Option 0: Turnkey Portal Stack (Caddy HTTPS + Dex OIDC + Tabularis)
+## Launch the Turnkey Portal (`https://localhost/`)
 
-Navigate to the folder where you want the repository placed (or create one first), clone `edu-oss`, and launch the unified `deploy/docker-compose.prod.yml` stack with embedded Dex OIDC (`--profile demo-auth`) and Tabularis Web (`--profile admin`) at `https://localhost/`:
+Navigate to the folder where you want the repository placed, clone `edu-oss`, and launch the unified `deploy/docker-compose.prod.yml` stack with embedded Dex OIDC (`--profile demo-auth`), Tabularis (`/dba/`), VSCodium (`/ide/`), and MLflow (`/mlflow/`) at **`https://localhost/`**:
 
 ```bash
-mkdir -p ~/projects && cd ~/projects   # Or any folder where you want the clone placed
+# macOS / Linux / WSL 2
+mkdir -p ~/projects && cd ~/projects
 git clone https://github.com/division-labs/edu-oss.git && cd edu-oss
 make bootstrap
-make demo-up                           # Or `DEMO_SCALE=ci make demo-up` for fast ~1k-student seeding
-
-# Spin everything down when finished
-make stop                              # Pause containers (keeps state)
-make down                              # Remove containers/networks across all stacks (keeps volumes)
-make demo-reset                        # Wipe demo volumes for a clean re-seed
+make demo-up
 ```
+
+```powershell
+# Windows PowerShell (no make required)
+mkdir ~\projects; cd ~\projects
+git clone https://github.com/division-labs/edu-oss.git; cd edu-oss
+python scripts/eduoss_cli.py bootstrap
+python scripts/eduoss_cli.py demo-up
+```
+
+*(Pass `DEMO_SCALE=ci make demo-up` or `python scripts/eduoss_cli.py demo-up --scale ci` for a fast ~1k-student seed.)*
+
+| Action | macOS / Linux / WSL 2 | Windows PowerShell (no `make`) |
+| :--- | :--- | :--- |
+| Bootstrap `.venv` & `.env` | `make bootstrap` | `python scripts/eduoss_cli.py bootstrap` |
+| Launch Turnkey Portal (`https://localhost/`) | `make demo-up` | `python scripts/eduoss_cli.py demo-up` |
+| Pull latest GHCR images | `make demo-pull` | `python scripts/eduoss_cli.py demo-pull` |
+| Pause (keep data & volumes) | `make stop` | `python scripts/eduoss_cli.py stop` |
+| Remove containers (keep volumes & `data/`) | `make down` | `python scripts/eduoss_cli.py down` |
+| Factory reset (wipe containers, volumes & `data/`) | `make reset` | `python scripts/eduoss_cli.py reset` |
+| Restore exact fresh `git clone` | `make distclean CONFIRM=1` | `python scripts/eduoss_cli.py distclean --confirm` |
 
 ---
 
-## Option A: Fast Core Quickstart (~60 seconds)
+## Optional Host-Mode Dev Stacks (Direct Ports)
+
+### Fast Core Pipeline (~60 seconds, No BI/ITSM Containers)
 
 Starts **PostgreSQL 16 + PgBouncer**, **MinIO**, seeds the `--scale ci` university dataset, runs **`dlt`** Bronze ingestion, builds the unified **`dbt` Core** Medallion warehouse and data quality tests, generates Phase 6 State SLDS/SEM/Accreditation outputs, and runs `ruff` + `sqlfluff` + `pytest`:
 
@@ -103,16 +119,14 @@ make bootstrap
 make quickstart
 ```
 
----
+### Full Host-Mode 7-Phase Stack (`FULL=1`)
 
-## Option B: Full 7-Phase Platform Quickstart
-
-Brings up everything in Option A (with `--scale full` synthetic university scale) **plus** **OpenMetadata (`:8585`)**, **Apache Superset (`:8088`)**, **Frappe Helpdesk (`:8089`)**, **Zensical Cookbook (`:3080`)**, **Dagster (`:3000`)**, and **EduAI (`:8502`)**, pre-seeded with dashboards, automated RBAC/RLS roles, governed SQL queries, Steward owners, persona users, tickets, and KB articles:
+Brings up everything in Core **plus** direct-port **OpenMetadata (`:8585`)**, **Apache Superset (`:8088`)**, **Frappe Helpdesk (`:8089`)**, **Zensical Cookbook (`:3080`)**, **Dagster (`:3000`)**, and **EduAI (`:8502`)**:
 
 ```bash
 make bootstrap
-make quickstart-full
-make smoke-test
+make quickstart FULL=1
+make verify SUITE=smoke
 ```
 
 ---
@@ -140,19 +154,17 @@ make smoke-test
 | :--- | :--- |
 | `make help` | List all available `edu-oss` starter targets |
 | `make bootstrap` | Copy `.env.example` → `.env`, create Python 3.12 `.venv` via `uv`, and install dependencies |
-| `make demo-up` / `demo-down` / `demo-reset` | One-command turnkey Portal stack (`https://localhost/` + Dex OIDC + Tabularis), teardown, or volume wipe |
-| `make quickstart` / `quickstart-full` | One-command core stack or full 7-phase platform launch |
-| `make start` / `make start-core` | Fast-resume an already-initialized stack after `make stop` / `make down` (no re-seeding) |
-| `make smoke-test` | Health-check all live consoles and verify EduAI role-scoped RLS |
-| `make verify-seams` | Run all live cross-service integration seams (including Postgres RLS & multi-user isolation) |
-| `make validate-diamond` | Run Diamond Service-Delivery Contract Suite and log hash-chained attestations |
-| `make security-redteam` | Run Adversarial Security Red-Team Suite and log hash-chained attestations |
-| `make phase1-up` / `phase1-down` | Start or stop Phase 1 containers (`sis-postgres`, `sis-pgbouncer`, `minio`) |
+| `make demo-up` / `make down` / `make reset` | One-command turnkey Portal stack (`https://localhost/` + Dex OIDC + Tabularis), teardown, or factory volume wipe |
+| `make quickstart` / `FULL=1` | One-command host-mode core stack or full 7-phase platform launch |
+| `make start` / `CORE=1` | Fast-resume an already-initialized stack after `make stop` / `make down` (no re-seeding) |
+| `make verify` / `SUITE=diamond\|smoke\|all` | Run live cross-service integration seams, Diamond E2E contracts, or console smoke tests |
+| `make security` / `REDTEAM=1` | Run container hardening, IaC parity, `pip-audit`, Trivy, GHCR supply-chain, or live Red-Team checks |
+| `make phase1` / `ACTION=down` | Start or stop Phase 1 containers (`sis-postgres`, `sis-pgbouncer`, `minio`) |
 | `make stop` | Gracefully stop Dagster (`:3000`) & EduAI (`:8502`) and pause all Compose stacks (keeps volumes) |
 | `make down` | Stop Dagster & EduAI and tear down all Compose containers/networks (keeps named volumes) |
-| `make reset` | Factory reset: `make down -v` and clear local `data/*.duckdb`, `data/exports/`, `logs/`, `.dagster/` |
+| `make reset` / `make distclean CONFIRM=1` | Factory reset (volumes, `data/`, `logs/`) or full fresh-clone restore (`reset` + `git clean -fdx`) |
 | `make minio-init` | Idempotently create `lakehouse-bronze`, `lakehouse-silver`, and `lakehouse-gold` (versioned) |
-| `make seed-ci` / `seed-full` | Load deterministic `--scale ci` (~1k) or `--scale full` (120k+ persons) SIS data |
+| `make seed` / `SCALE=ci\|full` | Load deterministic `--scale ci` (~1k) or `--scale full` (120k+ persons) SIS data |
 | `make dbt-build` | Run unified `university_analytics` models, snapshots, and data quality tests |
 | `make eduai` / `make dagster` | Launch **EduAI** (`:8502`) or **Dagster UI** (`:3000`) standalone |
 | `make lint` / `make test` | Run `ruff check .` + `pyright` + `sqlfluff lint` and `pytest` suites |
@@ -161,7 +173,7 @@ make smoke-test
 | `make restore-drill` | Run non-destructive encrypted backup restore drill into temp volumes & log RPO/RTO |
 
 - **`docker compose` not found on macOS:** Ensure `~/.docker/config.json` includes `"/opt/homebrew/lib/docker/cli-plugins"` under `cliPluginsExtraDirs`.
-- **Host PostgreSQL already running on port `5432` (e.g., Postgres.app / Homebrew PostgreSQL):** `quickstart.sh` automatically detects the conflict and sets `SIS_POSTGRES_PORT=5433` (or the next free port) in `.env`. For manual `make phase1-up` runs, set `SIS_POSTGRES_PORT=5433` in `.env` before starting containers.
+- **Host PostgreSQL already running on port `5432` (e.g., Postgres.app / Homebrew PostgreSQL):** `quickstart.sh` automatically detects the conflict and sets `SIS_POSTGRES_PORT=5433` (or the next free port) in `.env`. For manual `make phase1` runs, set `SIS_POSTGRES_PORT=5433` in `.env` before starting containers.
 - **OpenMetadata / Superset out of memory on macOS:** Run `colima stop && colima start --cpu 4 --memory 12`.
 - **First-boot Frappe Helpdesk timing on Apple Silicon:** `ghcr.io/frappe/helpdesk:main` runs under amd64 emulation; initial site & DocType installation takes ~3–5 minutes on first launch (subsequent starts are fast).
 - **MinIO image pulls:** `01-oltp-olap-and-dba/docker-compose.yml` uses `cgr.dev/chainguard/minio:latest` (no Docker Hub login required).
@@ -193,7 +205,7 @@ All persistent state lives in named Docker volumes (`sis_postgres_data`, `minio_
   # Optional on macOS to reclaim Docker VM RAM:
   colima stop
   ```
-- **Resume the next day in ~60s without re-seeding (`make start-core` for Phase 1 + Dagster + EduAI only):**
+- **Resume the next day in ~60s without re-seeding (`make start CORE=1` for Phase 1 + Dagster + EduAI only):**
   ```bash
   make start
   ```

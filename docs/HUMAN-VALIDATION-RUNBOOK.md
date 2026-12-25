@@ -3,7 +3,7 @@
 > **Audience:** IR Directors, Campus IT Evaluators, InfoSec Reviewers, and QA Operators  
 > **Companion Documents:** [`docs/CERTIFIED-PLATFORMS.md`](./CERTIFIED-PLATFORMS.md) · [`docs/ENTERPRISE-IT-PROVISIONING.md`](./ENTERPRISE-IT-PROVISIONING.md) · [`docs/CAMPUS-CUTOVER-RUNBOOK.md`](./CAMPUS-CUTOVER-RUNBOOK.md)
 
-This runbook provides the hands-on human acceptance checklist complementing `make validate-diamond`, `make security-redteam`, and `make verify-seams`. It is designed for logging in from a remote **MacBook Pro** or **Windows laptop** to any target **Center Node** (Linux server, Mac Mini, or Windows PC) over LAN Wi-Fi, Tailscale, or public HTTPS (`demo.university.edu` → `data-sandbox.university.edu` → `data.university.edu`).
+This runbook provides the hands-on human acceptance checklist complementing `make verify SUITE=diamond`, `make security REDTEAM=1`, and `make verify`. It is designed for logging in from a remote **MacBook Pro** or **Windows laptop** to any target **Center Node** (Linux server, Mac Mini, or Windows PC) over LAN Wi-Fi, Tailscale, or public HTTPS (`demo.university.edu` → `data-sandbox.university.edu` → `data.university.edu`).
 
 ---
 
@@ -29,8 +29,8 @@ Run the non-destructive automated suites from the remote client (or Center Node)
 
 ```bash
 make doctor
-make validate-diamond BASE_URL=https://<center-node-host> DIAMOND_MODE=<demo|standup>
-make security-redteam BASE_URL=https://<center-node-host> DIAMOND_MODE=<demo|standup>
+make verify SUITE=diamond BASE_URL=https://<center-node-host> DIAMOND_MODE=<demo|standup>
+make security REDTEAM=1 BASE_URL=https://<center-node-host> DIAMOND_MODE=<demo|standup>
 ```
 
 Verify that on non-loopback Center Node hosts, external port `:11434` (Ollama) is **unreachable** from the remote laptop while EduAI continues answering queries in-network.
@@ -64,5 +64,5 @@ Before promoting a campus environment to production (`data.university.edu`):
    - Verify `make transition-standup --dry-run` reports clean SPF/DKIM/DMARC & OIDC redirect URI checklists for `demo.university.edu` → `data-sandbox.university.edu` → `data.university.edu`.
    - Confirm `ALERT_MODE=shadow` suppresses external paging during staging and `ALERT_MODE=live` routes production alerts and Frappe Email-to-Ticket cleanly through the campus IMAP/SMTP relay.
 4. **Evidence & Ledger Promotion:**
-   - Run `make it-signoff-packet` and `make access-review-report` to generate the CISO/Central IT evidence bundle.
+   - Run `make audit MODE=signoff` and `make audit MODE=access-review` to generate the CISO/Central IT evidence bundle.
    - Promote verified rows from **Provisional** to **Certified** in [`docs/CERTIFIED-PLATFORMS.md`](./CERTIFIED-PLATFORMS.md).

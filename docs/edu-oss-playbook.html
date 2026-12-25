@@ -824,7 +824,7 @@
 <span class="tok-cmt"># 3. Production Perimeter, Shadow Reconciliation &amp; Audits (EDUOSS_ENV=production)</span>
 <span class="tok-fn">make validate-env</span> &amp;&amp; <span class="tok-fn">make prod-up</span>             <span class="tok-cmt"># Enforces strong secrets, Campus OIDC &amp; Caddy TLS</span>
 <span class="tok-fn">make reconcile</span> &amp;&amp; <span class="tok-fn">make doctor</span>                 <span class="tok-cmt"># dbt-audit-helper shadow check &amp; stack health gate</span>
-<span class="tok-fn">make validate-diamond</span> &amp;&amp; <span class="tok-fn">make security-redteam</span> <span class="tok-cmt"># Diamond E2E, Red-Team &amp; make it-signoff-packet</span></pre>
+<span class="tok-fn">make verify SUITE=diamond</span> &amp;&amp; <span class="tok-fn">make security REDTEAM=1</span> <span class="tok-cmt"># Diamond E2E, Red-Team &amp; make audit MODE=signoff</span></pre>
   </div>
   <p style="margin-bottom: 9px;">
     Rather than prescribing a greenfield software build, <code>edu-oss</code> structures its technical and governance
@@ -882,7 +882,7 @@
           <td><strong>Term 4</strong><br/><span style="color:#64748b;">Assess</span></td>
           <td><strong>Assessment Signoff:</strong> Operations, SLAs, Compliance &amp; ML Fairness</td>
           <td>IR Director, Provost, CIO, Campus Ops</td>
-          <td>Evaluate Term 3 telemetry (start/improve/continue/stop): <code>make compliance-audit</code>, Frappe SLA &amp; WIP bottlenecks, Cookbook deflection, ML calibration/Pell fairness</td>
+          <td>Evaluate Term 3 telemetry (start/improve/continue/stop): <code>make audit</code>, Frappe SLA &amp; WIP bottlenecks, Cookbook deflection, ML calibration/Pell fairness</td>
         </tr>
         <tr>
           <td><strong>Term 5</strong><br/><span style="color:#64748b;">Adjust</span></td>
@@ -1215,7 +1215,7 @@
         <li><code>models/marts/</code> &amp; <code>models/semantic/</code>: Materializes certified Gold marts across Enrollment, Retention, Bottlenecks, Bursar-reconciled NTR, FTE Reconciliation, Faculty Workload / IPEDS HR, Quarterly Finance, Space, Housing, Transfer Mobility, Holds, CAE VSE, NACE Outcomes, Survey Frame/Responses, Gateway DFW ML risk (<code>mart_ml_gateway_dfw_risk</code>), and CDS/IPEDS statutory views with enforced contracts and semantic guardrails (<code>snapshot_type = 'census'</code>, <code>headcount_by_student_campus</code> vs. <code>sch_by_class_campus</code>).</li>
       </ul>
     </li>
-    <li><strong>Dagster OSS, Cross-Stack Sensors &amp; <code>division-labs</code> CI:</strong> Orchestrates <code>dlt</code>, dbt, and ML scoring (<code>ml_gateway_dfw_scoring</code>) as Software-Defined Assets with overnight batch runs (<code>daily_overnight_elt_schedule</code> at <code>03:30 AM</code>), optional Add-Drop/Census-week intra-day delta refreshes (<code>intraday_census_tier1_delta_schedule</code>), <code>academic_calendar_milestone_sensor</code> yielding idempotent <code>RunRequest</code>s on Registrar-governed census/midterm/R2T4/EOT/statutory dates, quarterly FERPA/<code>pgaudit</code> compliance reporting (<code>make compliance-audit</code>), and Frappe Helpdesk failure/quarantine triage sensors. GitHub Actions CI enforces <code>ruff</code>, <code>pyright</code>, <code>sqlfluff</code> (including adapter templates), <code>dbt build</code>, <code>pytest</code>, <code>pip-audit</code>, CodeQL, and Trivy scans on every PR.</li>
+    <li><strong>Dagster OSS, Cross-Stack Sensors &amp; <code>division-labs</code> CI:</strong> Orchestrates <code>dlt</code>, dbt, and ML scoring (<code>ml_gateway_dfw_scoring</code>) as Software-Defined Assets with overnight batch runs (<code>daily_overnight_elt_schedule</code> at <code>03:30 AM</code>), optional Add-Drop/Census-week intra-day delta refreshes (<code>intraday_census_tier1_delta_schedule</code>), <code>academic_calendar_milestone_sensor</code> yielding idempotent <code>RunRequest</code>s on Registrar-governed census/midterm/R2T4/EOT/statutory dates, quarterly FERPA/<code>pgaudit</code> compliance reporting (<code>make audit</code>), and Frappe Helpdesk failure/quarantine triage sensors. GitHub Actions CI enforces <code>ruff</code>, <code>pyright</code>, <code>sqlfluff</code> (including adapter templates), <code>dbt build</code>, <code>pytest</code>, <code>pip-audit</code>, CodeQL, and Trivy scans on every PR.</li>
     <li><strong>Automated Data Quality, Singular Tests &amp; Shadow Reconciliation:</strong> YAML schema tests, Gold model contracts, <code>meta:</code> FERPA tags, <code>dbt-labs/audit_helper</code> (<code>make reconcile</code>) comparing legacy ODS vs. Gold row- and column-by-column during Term 3 (Tick) until zero unexplained variance is achieved, plus singular SQL reconciliation tests in <code>tests/</code>:</li>
   </ol>
 
@@ -1373,7 +1373,7 @@
     Cookbook for the Stand-Up Signoff equips campus units with structured intake, survey cooldowns, and Steward
     Sign-Off routing before Term 3 (Tock) Shadow Signoff begins. Then in Term 4 (Assessment Signoff), IR leadership evaluates
     full-term ticket telemetry, Kanban WIP bottlenecks, KB deflection, and compliance logs
-    (<code>make compliance-audit</code>) to decide what to start, improve, continue, or stop (DeGrandis, 2022; Fournier,
+    (<code>make audit</code>) to decide what to start, improve, continue, or stop (DeGrandis, 2022; Fournier,
     2017; SCUP, 2024).
   </p>
 

@@ -276,9 +276,9 @@ write_files:
         # 7. Seed synthetic dataset if lakehouse DuckDB does not exist yet
         if [[ ! -f "$EDUOSS_DIR/data/university_lakehouse.duckdb" ]]; then
           if [[ "$EDUOSS_SEED_SCALE" == "ci" ]]; then
-            make seed-ci
+            make seed SCALE=ci
           else
-            make seed-full
+            make seed SCALE=full
           fi
           .venv/bin/python 02-elt-and-orchestration/ingestion/dlt_sis_bronze.py
           .venv/bin/python 02-elt-and-orchestration/ingestion/dlt_external_sources.py

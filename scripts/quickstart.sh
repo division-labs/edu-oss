@@ -139,7 +139,7 @@ if [[ "$NEW_PG_PORT" != "${SIS_POSTGRES_PORT:-5432}" ]]; then
 fi
 
 echo "==> [2/6] Starting Server 1 (PostgreSQL 16 + PgBouncer) & MinIO..."
-make phase1-up
+make phase1
 pg_ready=0
 for _ in $(seq 1 30); do
   if docker exec eduoss-sis-postgres pg_isready -U "${SIS_POSTGRES_USER:-sis_admin}" -d "${SIS_POSTGRES_DB:-sis_oltp}" >/dev/null 2>&1; then
@@ -248,7 +248,7 @@ echo "==> [6/6] Running lint, test verification & soft VS Code workbench setup..
 make lint
 make test
 if [[ "$MODE" == "full" ]]; then
-  make smoke-test
+  make verify SUITE=smoke
 fi
 .venv/bin/python scripts/setup_vscode_workbench.py --soft >/dev/null || true
 

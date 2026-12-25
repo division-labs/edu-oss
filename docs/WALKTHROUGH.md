@@ -2,7 +2,7 @@
 
 This guide takes you from a **clean workstation** through **every layer, database, pipeline, orchestration schedule, governance catalog, BI dashboard, local AI workflow, service-desk board, statutory export, and executive artifact** in **`edu-oss`**. Every service, port, credential, role, SQL query, and UI workflow is organized in pipeline order from **Server 1 (OLTP)** → **Server 2 (Lakehouse & ELT)** → **Dagster** → **OpenMetadata** → **Superset & EduAI** → **Frappe Helpdesk** → **Statutory Reporting, SEM & Executive Strategy**.
 
-> **Want a one-command setup first?** Run `make bootstrap && make demo-up` to launch the **Turnkey Platform Portal (`https://localhost/`)** behind Caddy HTTPS + Dex OIDC, or run `make quickstart` / `make quickstart-full` per [`docs/QUICKSTART.md`](./QUICKSTART.md), then jump straight to **[Stage 3](#stage-3--orchestration-schedules-sensors--drift-profiling-dagster-oss-3000)** to walk through every live UI.
+> **Want a one-command setup first?** Run `make bootstrap && make demo-up` to launch the **Turnkey Platform Portal (`https://localhost/`)** behind Caddy HTTPS + Dex OIDC, or run `make quickstart` / `make quickstart FULL=1` per [`docs/QUICKSTART.md`](./QUICKSTART.md), then jump straight to **[Stage 3](#stage-3--orchestration-schedules-sensors--drift-profiling-dagster-oss-3000)** to walk through every live UI.
 
 ---
 
@@ -125,7 +125,7 @@ Allocate **at least 4 vCPU and 12 GiB RAM** when running the full 7-phase stack 
 ### 1.1 Start Server 1 & Initialize Versioned MinIO Buckets
 
 ```bash
-make phase1-up      # Starts eduoss-sis-postgres (:5432), eduoss-sis-pgbouncer (:6432), eduoss-minio (:9000/:9001)
+make phase1      # Starts eduoss-sis-postgres (:5432), eduoss-sis-pgbouncer (:6432), eduoss-minio (:9000/:9001)
 make minio-init     # Creates lakehouse-bronze, lakehouse-silver, and lakehouse-gold (S3 versioning enabled on Gold)
 ```
 
@@ -332,7 +332,7 @@ Open **Dashboards → `edu-oss Institutional Analytics (Certified)`** (`/superse
 
 ## Stage 6 — Local Natural-Language Analytics (`EduAI`, `:8502`)
 
-Launch **EduAI** standalone anytime with `make eduai` (or via `make quickstart-full`) and open `http://127.0.0.1:8502`:
+Launch **EduAI** standalone anytime with `make eduai` (or via `make quickstart FULL=1`) and open `http://127.0.0.1:8502`:
 
 ![EduAI Local Assistant](screenshots/eduai-assistant.png)
 
@@ -481,7 +481,7 @@ Review the executive & procurement deliverables in [`07-executive-strategy-and-t
   ```bash
   make lint         # ruff check . + sqlfluff lint
   make test         # pytest across Phases 1, 3, 4, 5 & 6
-  make smoke-test   # Health-check live consoles + EduAI role-scoped RLS
+  make verify SUITE=smoke   # Health-check live consoles + EduAI role-scoped RLS
   make pdf          # Re-render edu-oss-playbook.pdf from docs/edu-oss-playbook.html
   ```
 
@@ -493,7 +493,7 @@ Review the executive & procurement deliverables in [`07-executive-strategy-and-t
   # Optional on macOS to reclaim VM memory:
   colima stop
   ```
-- **Fast resume without re-seeding (resumes paused/preserved Compose stacks + PID-tracked Dagster & EduAI; use `make start-core` for Phase 1 only):**
+- **Fast resume without re-seeding (resumes paused/preserved Compose stacks + PID-tracked Dagster & EduAI; use `make start CORE=1` for Phase 1 only):**
   ```bash
   make start
   ```
@@ -501,7 +501,7 @@ Review the executive & procurement deliverables in [`07-executive-strategy-and-t
   ```bash
   make down
   ```
-- **Factory reset (deletes named volumes, DuckDB snapshots, exports, and logs for a clean `make quickstart-full`):**
+- **Factory reset (deletes named volumes, DuckDB snapshots, exports, and logs for a clean `make quickstart FULL=1`):**
   ```bash
   make reset
   ```

@@ -28,7 +28,7 @@ This playbook establishes three foundational shifts so lean campus data and IR t
 
 ## Quickstart
 
-Launch the full synthetic university and Turnkey Portal (`https://localhost/`) in four commands:
+Launch the full synthetic university and Turnkey Portal (`https://localhost/`) on **macOS, Linux, or WSL 2**:
 
 ```bash
 git clone https://github.com/division-labs/edu-oss.git
@@ -37,9 +37,26 @@ make bootstrap
 make demo-up
 ```
 
-`make demo-up` pulls pre-built multi-arch GHCR images automatically, seeds synthetic campus data, and opens `https://localhost/` with clickable Demo personas. On Windows PowerShell without `make`, run `python scripts/eduoss_cli.py bootstrap` followed by `.venv\Scripts\python.exe scripts/demo_stack.py up`.
+On **Windows PowerShell** (no `make` required — identical command verbs via `scripts/eduoss_cli.py`):
 
-**Day-to-day demo controls:** `make stop` (pause, keep data) · `make down` (remove containers, keep data) · `make demo-pull` (pull latest images) · `make demo-reset` (wipe demo volumes for a fresh seed).
+```powershell
+git clone https://github.com/division-labs/edu-oss.git
+cd edu-oss
+python scripts/eduoss_cli.py bootstrap
+python scripts/eduoss_cli.py demo-up
+```
+
+`demo-up` pulls pre-built multi-arch GHCR images automatically, seeds synthetic campus data (pass `DEMO_SCALE=ci` or `--scale ci` for a fast ~1k-student seed), and opens `https://localhost/` with clickable Demo personas.
+
+| Action | macOS / Linux / WSL 2 | Windows PowerShell (no `make`) |
+| :--- | :--- | :--- |
+| Bootstrap `.venv` & `.env` | `make bootstrap` | `python scripts/eduoss_cli.py bootstrap` |
+| Launch Turnkey Portal (`https://localhost/`) | `make demo-up` | `python scripts/eduoss_cli.py demo-up` |
+| Pull latest GHCR images | `make demo-pull` | `python scripts/eduoss_cli.py demo-pull` |
+| Pause (keep data & volumes) | `make stop` | `python scripts/eduoss_cli.py stop` |
+| Remove containers (keep volumes & `data/`) | `make down` | `python scripts/eduoss_cli.py down` |
+| Factory reset (wipe containers, volumes & `data/`) | `make reset` | `python scripts/eduoss_cli.py reset` |
+| Restore exact fresh `git clone` | `make distclean CONFIRM=1` | `python scripts/eduoss_cli.py distclean --confirm` |
 
 <details>
 <summary><strong>Promote to Campus Sandbox / Production &amp; Advanced Flags</strong></summary>
@@ -176,7 +193,7 @@ Maintained as a public GitHub repository under `division-labs` (leveraging GitHu
 | 7 | [`07-executive-strategy-and-tco/`](./07-executive-strategy-and-tco/README.md) | 3-Year Modernization Memo, 5-Year TCO Model (OSS+AI vs. SaaS), 15-Point HECVAT 4 RFP Rubric, 6-FTE Org Chart & Central IT RACI |
 
 Supporting documentation, production deployment & operations tooling:
-- [`Makefile`](./Makefile) & [`scripts/`](./scripts/) — Cross-platform CLI (`make demo-up`, `make quickstart`, `make quickstart-full`, `make start`, `make prod-up`, `make init-campus`, `make purge-synthetic`, `make doctor`, `make check-hardening`, `make bronze-contract-check`, `make dbt-build`, `make reconcile`, `make compliance-audit`, `make it-signoff-packet`, `make access-review-report`, `make restore-drill`, `make verify-seams`, `make validate-diamond`, `make security-redteam`, `make vscode-setup`, `make lint`, `make test`, `make pdf`, plus Windows-native [`scripts/eduoss_cli.py`](./scripts/eduoss_cli.py) and [`scripts/render_pdf.py`](./scripts/render_pdf.py)).
+- [`Makefile`](./Makefile) & [`scripts/`](./scripts/) — Cross-platform CLI (`make demo-up`, `make quickstart`, `make quickstart FULL=1`, `make start`, `make prod-up`, `make init-campus`, `make purge-synthetic`, `make doctor`, `make security`, `make bronze-contract-check`, `make dbt-build`, `make reconcile`, `make audit`, `make audit MODE=signoff`, `make audit MODE=access-review`, `make restore-drill`, `make verify`, `make verify SUITE=diamond`, `make security REDTEAM=1`, `make vscode-setup`, `make lint`, `make test`, `make pdf`, plus Windows-native [`scripts/eduoss_cli.py`](./scripts/eduoss_cli.py) and [`scripts/render_pdf.py`](./scripts/render_pdf.py)).
 - [`deploy/`](./deploy/) & [`workspace/`](./workspace/) — Unified zero-trust runtime (`docker-compose.prod.yml`, `Caddyfile`, `Caddyfile.subdomains`, `oauth2-proxy`, `--profile demo-auth` Dex OIDC, `cloud-init.yaml`, `provision.*.json`, `Dockerfile`, `superset.Dockerfile`, `cookbook.Dockerfile`, `tabularis.Dockerfile`, `vscodium.Dockerfile`, `mlflow.Dockerfile`, scoped MinIO IAM, PgBouncer SCRAM/TLS, `offen/docker-volume-backup`) plus shared `L2`-isolated notebooks & models in `workspace/`.
 - [`docs/REMOTE-DEMO-VM.md`](./docs/REMOTE-DEMO-VM.md), [`docs/CAMPUS-CUTOVER-RUNBOOK.md`](./docs/CAMPUS-CUTOVER-RUNBOOK.md), [`docs/ENTERPRISE-IT-PROVISIONING.md`](./docs/ENTERPRISE-IT-PROVISIONING.md), & [`docs/HUMAN-VALIDATION-RUNBOOK.md`](./docs/HUMAN-VALIDATION-RUNBOOK.md) — Turnkey remote Ubuntu VM demo/pilot box guide, campus stand-up & reconciliation runbook, enterprise IT/IaC provisioning guide, and remote human QA runbook.
 - [`pyproject.toml`](./pyproject.toml), [`uv.lock`](./uv.lock) & [`.sqlfluff`](./.sqlfluff) — Reproducible `uv` lockfile across phased Python extras (`phase1`, `phase2`, `phase5`, `phase6`, `ml`, `campus`, `dev`), Ruff/Pyright/pytest config, and SQLFluff linting targeting DuckDB + dbt Core.

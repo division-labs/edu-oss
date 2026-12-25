@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pinned live cross-service integration suite for EduOSS (`make verify-seams`)."""
+"""Pinned live cross-service integration suite for EduOSS (`make verify`)."""
 
 from __future__ import annotations
 
