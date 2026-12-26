@@ -29,7 +29,7 @@ endif
         init-campus purge-synthetic transition-standup transition-email export-ca doctor validate-env break-glass \
         seed dbt-build reconcile bronze-contract-check audit iac \
         backup-worm-init restore-drill deploy-upgrade rollback restore-live \
-        lint test verify security pdf vscode-setup
+        lint test verify verify-remote security pdf vscode-setup
 
 help: ## Show grouped edu-oss commands
 	@awk 'BEGIN {FS = ":.*##"; printf "\n\033[1medu-oss — Higher-Education Data & Analytics Stack Commands\033[0m\n"} \
@@ -39,15 +39,17 @@ help: ## Show grouped edu-oss commands
 
 ##@ Turnkey Lifecycle & Cleanup
 
-bootstrap: ## Create Python 3.12 .venv (via uv) and copy .env.example -> .env
-	@$(PYTHON) scripts/eduoss_cli.py bootstrap
+REMOTE_QA ?= 0
+bootstrap: ## Create Python 3.12 .venv via uv & copy .env.example -> .env (REMOTE_QA=1 for thin remote client)
+	@$(PYTHON) scripts/eduoss_cli.py bootstrap $(if $(filter 1 true yes,$(REMOTE_QA)),--remote-qa,)
 
 DEMO_SCALE ?= full
 PROVISION_CONFIG ?=
 BUILD ?=
 DEV ?=
-demo-up: ## Launch turnkey Portal stack (DEMO_SCALE=full|ci, PULL=1, BUILD=1, DEV=1, PROVISION_CONFIG=..., V=1)
-	@$(VENV_PY) scripts/demo_stack.py up --scale $(DEMO_SCALE) $(if $(PROVISION_CONFIG),--config $(PROVISION_CONFIG),) $(if $(filter 1 true yes,$(BUILD)),--build,) $(if $(filter 1 true yes,$(DEV)),--dev,) $(if $(filter 1 true yes,$(PULL)),--pull-policy always,)
+HOST ?=
+demo-up: ## Launch turnkey Portal stack (HOST=..., DEMO_SCALE=full|ci, PULL=1, BUILD=1, DEV=1, V=1)
+	@$(VENV_PY) scripts/demo_stack.py up --scale $(DEMO_SCALE) $(if $(HOST),--host $(HOST),) $(if $(PROVISION_CONFIG),--config $(PROVISION_CONFIG),) $(if $(filter 1 true yes,$(BUILD)),--build,) $(if $(filter 1 true yes,$(DEV)),--dev,) $(if $(filter 1 true yes,$(PULL)),--pull-policy always,)
 
 demo-pull: ## Pull latest prebuilt multi-arch GHCR & upstream container images
 	@$(VENV_PY) scripts/demo_stack.py pull $(if $(PROVISION_CONFIG),--config $(PROVISION_CONFIG),)
@@ -175,6 +177,12 @@ else ifeq ($(SUITE),all)
 else
 	$(error Unknown SUITE='$(SUITE)'; expected seams, diamond, or all)
 endif
+
+BROWSER ?=
+CA_CERT ?=
+verify-remote: ## Run strict-TLS remote certification suite (BASE_URL=https://..., DIAMOND_MODE=demo|standup, BROWSER=...)
+	@test -n "$(BASE_URL)" || { echo "BASE_URL is required (e.g. make verify-remote BASE_URL=https://mac-mini.local)"; exit 1; }
+	$(VENV_PY) scripts/verify_remote.py --base-url "$(BASE_URL)" --mode $(DIAMOND_MODE) $(if $(BROWSER),--browser "$(BROWSER)",) $(if $(CA_CERT),--ca-cert "$(CA_CERT)",)
 
 REDTEAM ?= 0
 IMAGE_TAG ?= 0.5.0-rc.4

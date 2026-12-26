@@ -11,6 +11,8 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
 from dotenv import dotenv_values
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -90,9 +92,18 @@ def export_caddy_root_ca(
         check=False,
     )
     exported = res.returncode == 0 and dest.is_file()
+    sha256_fp = ""
+    if exported:
+        try:
+            cert = x509.load_pem_x509_certificate(dest.read_bytes())
+            raw_hex = cert.fingerprint(hashes.SHA256()).hex().upper()
+            sha256_fp = ":".join(raw_hex[i : i + 2] for i in range(0, len(raw_hex), 2))
+        except ValueError:
+            sha256_fp = ""
     return {
         "exported": exported,
         "ca_cert_path": str(dest),
+        "sha256_fingerprint": sha256_fp,
         "trust_commands": {
             "macos": f"sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain {dest}",
             "windows_admin_cmd": f"certutil -addstore -f ROOT {dest}",

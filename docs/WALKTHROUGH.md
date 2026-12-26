@@ -47,17 +47,16 @@ block-beta
 
 ![edu-oss Platform Portal](screenshots/portal-home.png)
 
-| Service / Tool | URL / Port | Default Credentials / Auth | What You Do Here |
+| Service / Tool | Portal Path / Internal Endpoint | Default Credentials / Auth | What You Do Here |
 | :--- | :--- | :--- | :--- |
 | **EduOSS Platform Portal (`make demo-up`)** | `https://localhost/` | Clickable **Demo presets** (`provost_user` / `provost`, `dean_eng_user` / `deaneng`, `ir_analyst` / `analyst`, `admin` / `admin`) | Unified SSO entry point across EduAI, Superset, Frappe Desk & Kanban, OpenMetadata, Cookbook, Dagster, Tabularis, VSCodium & MLflow |
-| **PostgreSQL 16 (Direct)** | `127.0.0.1:5432` | `sis_admin` / `change_me_local_oltp` | Inspect 3NF tables, `*_vw` views, CDC ledgers, `wal_level=logical` & RLS policies |
-| **PgBouncer (Pooled)** | `127.0.0.1:6432` | `sis_admin` / `change_me_local_oltp` | Transaction-pooled OLTP connections for registration bursts & SQL clients |
-| **MinIO S3 API / Console** | `:9000` / `http://127.0.0.1:9001` | `minioadmin` / `change_me_local_minio` | Browse Zstd Parquet partitions (`lakehouse-bronze`) & versioned Gold marts (`lakehouse-gold`) |
-| **Dagster OSS** | `http://127.0.0.1:3000` (or `/dagster/`) | Local UI (`Admin` / `Analyst` via Portal) | Materialize Medallion assets across groups; inspect `03:30 AM` ET schedule, sensors & MAD drift |
-| **OpenMetadata** | `http://127.0.0.1:8585` (or `/governance/`) | `admin@open-metadata.org` / `admin` (`ir_analyst`, `provost_user`, `dean_eng_user`) | Trace column lineage, Steward teams, Higher-Ed Business Glossary, 4-level Sensitivity, dbt DQ tests & APIs |
-| **Apache Superset** | `http://127.0.0.1:8088` (or `/superset/`) | `admin` / `admin` (`provost_user`/`provost`, `dean_eng_user`/`deaneng`, `ir_analyst`/`analyst`) | Explore multi-tab `edu-oss Institutional Analytics (Certified)`, run SQL Lab queries & test RLS |
-| **EduAI (Local Chat)** | `http://127.0.0.1:8502` (or `/eduai/`) | Portal OIDC (`X-Auth-Request-*` in standup/prod; `IR_AI_ROLE` in local dev) | Ask campus questions via Ollama, verify `n < 10` & sensitivity blocks, escalate to Frappe + Superset |
-| **Frappe Helpdesk & Desk** | `http://127.0.0.1:8089/helpdesk` (or `/helpdesk`, `/kanban/` & `/app/*`) | `Administrator` / `admin` (`ir_analyst@eduoss.local` / `analyst`, `provost_user`, `dean_eng_user`) | Triage 4-Tier SLAs, read HTML KB SOPs, use `EduOSS Hub`, `EduOSS Kanban` & `EduOSS PM Dashboard` |
+| **PostgreSQL 16 & PgBouncer** | `sis-postgres:5432` / `sis-pgbouncer:6432` (via `/dba/`) | `sis_admin` / `ir_analyst_user` (internal network only) | Inspect 3NF tables, `*_vw` views, CDC ledgers, `wal_level=logical` & RLS policies |
+| **MinIO S3 Console** | `https://localhost/minio/` | Portal SSO (`Admin` only) | Browse Zstd Parquet partitions (`lakehouse-bronze`) & versioned Gold marts (`lakehouse-gold`) |
+| **Dagster OSS** | `https://localhost/dagster/` | Portal SSO (`Admin` / `Analyst`) | Materialize Medallion assets across groups; inspect `03:30 AM` ET schedule, sensors & MAD drift |
+| **OpenMetadata** | `https://localhost/governance/` | Portal SSO (`Provost`, `Analyst`, `Admin`) | Trace column lineage, Steward teams, Higher-Ed Business Glossary, 4-level Sensitivity, dbt DQ tests & APIs |
+| **Apache Superset** | `https://localhost/superset/` | Portal SSO (`Provost`, `Dean`, `Analyst`, `Admin`) | Explore multi-tab `edu-oss Institutional Analytics (Certified)`, run SQL Lab queries & test RLS |
+| **EduAI (Local Chat)** | `https://localhost/eduai/` | Portal OIDC (`X-Auth-Request-*`) | Ask campus questions via Ollama, verify `n < 10` & sensitivity blocks, escalate to Frappe + Superset |
+| **Frappe Helpdesk & Customer Portal** | `https://localhost/helpdesk`, `/help`, `/kanban/`, `/hub/` | Portal SSO (`Customers` → `/help`, `Agents` → `/helpdesk` & `/kanban/`) | Triage 4-Tier SLAs, KB deflection, `EduOSS Hub`, `EduOSS Kanban` (v2) & `EduOSS PM Dashboard` |
 | **Zensical Cookbook, Tabularis, VSCodium & MLflow** | `/cookbook/`, `/dba/`, `/ide/`, `/mlflow/` | Portal SSO (`Admin` / `Analyst` for DBM/IDE/MLflow) | Edit & publish SQL Cookbook SOPs, run web SQL/EXPLAIN, author dbt/XGBoost+`ipywidgets` notebooks in VSCodium, or inspect MLflow runs |
 
 ---
@@ -166,7 +165,7 @@ Exports term-partitioned Zstd Parquet to MinIO (`lakehouse-bronze/sis/`), logs `
 
 ## Stage 2 — Server 2: MinIO Object Store, `dlt` Bronze & Unified `dbt` Core
 
-### 2.1 Browse MinIO Object Storage (`http://127.0.0.1:9001`)
+### 2.1 Browse MinIO Object Storage (`https://localhost/minio/`)
 
 ![MinIO Gold Bucket](screenshots/minio-console.png)
 
@@ -203,7 +202,7 @@ Sign in (`minioadmin` / `change_me_local_minio`):
 
 ## Stage 3 — Orchestration, Schedules, Sensors & Drift Profiling (`Dagster OSS`, `:3000`)
 
-Start the Dagster webserver (`http://127.0.0.1:3000`):
+Open Dagster OSS behind Portal SSO (`https://localhost/dagster/`):
 ```bash
 # Access Dagster OSS behind Portal SSO at https://localhost/dagster/ (started by make demo-up)
 ```
@@ -240,11 +239,9 @@ Open **Automation** to inspect or toggle:
 
 ```bash
 docker compose -f deploy/docker-compose.prod.yml --profile bootstrap run --rm --no-deps bootstrap seed-openmetadata
-# Wait until http://127.0.0.1:8585/api/v1/system/version responds (openmetadata-migrate runs automatically before server startup):
-./.venv/bin/python 03-data-governance/scripts/load_openmetadata_governance.py
 ```
 
-### 4.2 Step-by-Step Exploration in OpenMetadata (`http://127.0.0.1:8585`)
+### 4.2 Step-by-Step Exploration in OpenMetadata (`https://localhost/governance/`)
 
 ![OpenMetadata Dashboard Lineage](screenshots/openmetadata-ui.png)
 
@@ -351,12 +348,12 @@ Implemented in [`eduai_engine.py`](../04-bi-and-analytics/ai_assistant/eduai_eng
    - The **RECENT QUERIES** sidebar and top-4 starter cards read a **role-scoped 20-entry rolling ledger** (`data/exports/ai_query_ledger.jsonl`, protected by `threading.Lock`), while every `ok` and `blocked` attempt is permanently appended to `data/exports/ai_query_audit.jsonl`.
 5. **One-Click Frappe + Superset Escalation (`Submit for verification`):**
    Click **Submit for verification** under any Sandbox answer to:
-   - Create a `[Sandbox]` Saved Query in **Superset SQL Lab** (`http://127.0.0.1:8088/sqllab/?savedQueryId=...`).
-   - File a `P3_Standard` `HD Ticket` in **Frappe Helpdesk** (`:8089`) routed to the owning OpenMetadata Domain Steward queue (`University_Registrar`, `Provost_Academic_Affairs`, `CFO_Budget`, or `IR_Director`) with OpenMetadata and Superset cross-links, returning **Open Ticket #<id> ↗** and **Open in Superset SQL Lab ↗** buttons.
+   - Create a `[Sandbox]` Saved Query in **Superset SQL Lab** (`https://localhost/sqllab/?savedQueryId=...`).
+   - File a `P3_Standard` `HD Ticket` in **Frappe Helpdesk** (`/helpdesk/tickets/<id>` for Agents, `/help/my-tickets/<id>` for Customers) routed to the owning OpenMetadata Domain Steward queue (`University_Registrar`, `Provost_Academic_Affairs`, `CFO_Budget`, or `IR_Director`) with OpenMetadata and Superset cross-links, returning **Open Ticket #<id> ↗** and **Open in Superset SQL Lab ↗** buttons.
 
 ---
 
-## Stage 7 — Service Delivery, Knowledge Base & Agile PM (`Frappe Helpdesk :8089` + `Zensical :3080`)
+## Stage 7 — Service Delivery, Knowledge Base & Agile PM (`Frappe Helpdesk` + `Zensical Cookbook`)
 
 ### 7.1 Deploy & Seed Frappe Helpdesk and the Zensical Data Cookbook
 
@@ -364,7 +361,7 @@ Implemented in [`eduai_engine.py`](../04-bi-and-analytics/ai_assistant/eduai_eng
 ./.venv/bin/python 05-service-delivery-and-pm/ticketing/build_cookbook.py
 docker compose -f deploy/docker-compose.prod.yml --profile bootstrap run --rm --no-deps bootstrap seed-frappe
 ```
-`build_cookbook.py` builds the **Zensical Data Cookbook** (`http://127.0.0.1:3080`) for IR analysts and analytics engineers from `kb-sops/`, dbt schemas, governance policies, and `higher_ed_business_glossary.yaml`, while `seed_frappe_helpdesk.py` runs `setup_complete`, strips upstream SaaS defaults, applies the Kanban layout fix, enforces Light theme, and provisions:
+`build_cookbook.py` builds the **Zensical Data Cookbook** (`https://localhost/cookbook/`) for IR analysts and analytics engineers from `kb-sops/`, dbt schemas, governance policies, and `higher_ed_business_glossary.yaml`, while `seed_frappe_helpdesk.py` runs `setup_complete`, strips upstream SaaS defaults, applies Kanban v2 layout polish, enforces Light theme, and provisions:
 - **Domain Steward Teams:** `ir-core-analytics`, `ir-steward-registrar`, `ir-steward-finaid`, `ir-steward-curriculum`
 - **Persona Accounts:** `admin@eduoss.local` (`System Manager` + `Agent`), `ir_analyst@eduoss.local` (`System User` with `Agent` + `Agent Manager`; password `analyst`), and `provost_user@eduoss.local` (`provost`), `dean_eng_user@eduoss.local` (`deaneng`) (`Website User` with `HD Customer` requester-only access)
 - **4-Tier SLAs & Intake Ticket Types:** `P1_Critical` (≤1h / ≤4h), `P2_Urgent` (≤4h / 1–2d), `P3_Standard` (≤1d / 5–7d), `P4_Strategic` (Scheduled / Quarterly) across `Ad-Hoc Data Request`, `Dashboard Access or Bug`, `External Institutional Survey`, `Campus Human-Subjects Survey`, and `Strategic Project Proposal` ([`intake_schemas.yaml`](../05-service-delivery-and-pm/ticketing/intake_schemas.yaml))
@@ -372,7 +369,7 @@ docker compose -f deploy/docker-compose.prod.yml --profile bootstrap run --rm --
 
 ### 7.2 Step-by-Step Tour of Frappe Views & Zensical Cookbook
 
-1. **Helpdesk Portal (`http://127.0.0.1:8089/helpdesk`) & Zensical IR Cookbook (`http://127.0.0.1:3080`):**
+1. **Helpdesk Desk (`https://localhost/helpdesk`), Customer Portal (`https://localhost/help`), & Zensical IR Cookbook (`https://localhost/cookbook/`):**
 
 ![Frappe Helpdesk Portal](screenshots/frappe-helpdesk.png)
 
@@ -388,7 +385,7 @@ docker compose -f deploy/docker-compose.prod.yml --profile bootstrap run --rm --
 
    Central analyst launchpad linking directly to **Superset Analytics**, **EduAI Query Assistant**, **Dagster Orchestration**, **Triage Kanban Board**, **OpenMetadata Governance**, and **Zensical Data Cookbook**, plus live number cards and charts.
 
-3. **`EduOSS Kanban` (`/kanban/` → `http://127.0.0.1:8089/app/hd-ticket/view/kanban/EduOSS%20Kanban`):**
+3. **`EduOSS Kanban` (`https://localhost/kanban/` → `/desk/helpdesk/hd-ticket/view/kanban/EduOSS%20Kanban`):**
 
 ![Frappe EduOSS Kanban](screenshots/frappe-kanban-board.png)
 
@@ -402,7 +399,7 @@ docker compose -f deploy/docker-compose.prod.yml --profile bootstrap run --rm --
    - `DUAL_CONTROL_SNAPSHOT_RESTATEMENT` → `P2` (`IR_Director`, dual-control required)
    - `CAMPUS_SURVEY_COOLDOWN_VIOLATION` → `P3` (`IR_Director`)
 
-4. **`EduOSS PM Dashboard` (`http://127.0.0.1:8089/app/dashboard-view/EduOSS%20PM%20Dashboard`):**
+4. **`EduOSS PM Dashboard` (`https://localhost/app/dashboard-view/EduOSS%20PM%20Dashboard`):**
 
 ![Frappe EduOSS PM Dashboard](screenshots/frappe-pm-dashboard.png)
 

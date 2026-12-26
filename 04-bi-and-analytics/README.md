@@ -25,7 +25,7 @@
 │   ├── gateway_dfw_xgboost.py             # Course-level calibrated XGBoost + TreeSHAP + Fairlearn + MLflow pipeline
 │   └── student_retention_lifecycle_xgboost.py # Individual-level life-cycle (adm->cen->mid->eot) XGBoost + Fairlearn + statsmodels pipeline
 ├── superset/
-│   ├── docker-compose.superset.yml        # Superset + Redis cache overlay (--profile bi)
+│   ├── superset_config.py                 # Redis cache, DASHBOARD_RBAC, OIDC role sync & custom EduOSS_* roles
 │   ├── superset_config.py                 # Okabe-Ito palette, Redis cache & DASHBOARD_RBAC
 │   ├── bootstrap_superset.py              # Provisions Certified dashboard, RBAC/RLS & SQL Lab from JSON spec
 │   └── institutional_analytics_dashboard.json # Single-source-of-truth Certified dashboard, RBAC & RLS spec
@@ -37,7 +37,7 @@
 
 ## Deliverables Checklist
 
-- [x] **Deploy Apache Superset + Redis (`superset/`):** Configured `superset/docker-compose.superset.yml` (`--profile bi`, Redis 7 + Apache Superset 4.1.1) and `superset/superset_config.py` (Redis cache, `PUBLIC_ROLE_LIKE = None`, `DASHBOARD_RBAC = True`, `FAB_ADD_SECURITY_API = True`) connecting exclusively to Server 2 `main_semantic` / `main_gold` datasets (strictly filtered to `L1_Public` and `L2_Internal` in `university_lakehouse_bi.duckdb`).
+- [x] **Deploy Apache Superset + Redis (`superset/`):** Configured in `deploy/docker-compose.prod.yml` (`deploy/superset.Dockerfile`, Redis 7 + Apache Superset behind `/superset/`, provisioned via ephemeral `eduoss-bootstrap seed-superset`) and `superset/superset_config.py` (Redis cache, `PUBLIC_ROLE_LIKE = None`, `DASHBOARD_RBAC = True`, `FAB_ADD_SECURITY_API = True`) connecting exclusively to Server 2 `main_semantic` / `main_gold` datasets (strictly filtered to `L1_Public` and `L2_Internal` in `university_lakehouse_bi.duckdb`).
 - [x] **Multi-Tab Certified Analytics (`superset/bootstrap_superset.py` & `institutional_analytics_dashboard.json`):** Provisioned **`edu-oss Institutional Analytics (Certified)`** across *Enrollment & Census*, *Retention & Equity Gaps*, *Course Bottlenecks & DFW*, *Net Tuition & Aid*, *Admissions & 6-Yr Grad*, and *Planning & Refresh* with Okabe-Ito colorblind-safe palette, `snapshot_type = 'census'` watermark, `headcount_by_student_campus` vs. `sch_by_class_campus`, native Term/Campus filters, and `suppression_status` / `cohort_n_suppressed` fields.
 - [x] **Governed ML Pipeline (`ml/gateway_dfw_xgboost.py`):** Trains calibrated `XGBoost` `QuantileDMatrix` gateway DFW risk models over `L2` features with `TreeSHAP` model cards, Pell demographic-parity fairness auditing, S3 MinIO archival, and MLflow experiment tracking (`--profile ml`, `--static-prefix /mlflow`).
 - [x] **EduAI Local Assistant (`ai_assistant/`):** Built sensitivity-gated local Ollama assistant (`:8502`) enforcing role-scoped RBAC/RLS (`provost_user`, `ir_analyst_user`, `dean_eng_user`), post-execution `n < 10` suppression, thread-safe role-scoped history + append-only audit log, and guardrail-validated Frappe Helpdesk + Superset SQL Lab escalation.

@@ -927,6 +927,7 @@ def _resolve_demo_context(
     duckdb_memory_limit: str | None = None,
     ollama_model: str | None = None,
     pull_policy: str | None = None,
+    host: str | None = None,
 ) -> tuple[dict[str, str], tuple[str, ...], str, Path | None, float | None]:
     """Load `.env` + provision manifest + hardware-aware profiles without side effects."""
     file_env = _load_env_file(repo_root)
@@ -961,6 +962,14 @@ def _resolve_demo_context(
         merged_profiles = tuple(dict.fromkeys([*resolved_profiles, *raw_profiles]))
     else:
         merged_profiles = tuple(dict.fromkeys(raw_profiles))
+    host_clean = (host or "").strip()
+    if host_clean:
+        provision_env = {
+            **provision_env,
+            "EDUOSS_DOMAIN": host_clean,
+            "EDUOSS_SITE_ADDRESS": host_clean,
+            "EDUOSS_BASE_URL": f"https://{host_clean}",
+        }
     env = build_demo_env(file_env, extra_profiles=merged_profiles, config_overrides=provision_env)
     if ollama_model:
         env["OLLAMA_MODEL"] = ollama_model.strip()
@@ -1253,6 +1262,7 @@ def demo_up(
     ollama_model: str | None = None,
     pull_policy: str | None = None,
     dev_mount: bool = False,
+    host: str | None = None,
 ) -> dict[str, object]:
     r"""Bring up the unified turnkey Portal stack (Caddy + Dex OIDC + all consoles + Tabularis)."""
     if not dry_run and not _load_env_file(repo_root):
@@ -1267,6 +1277,7 @@ def demo_up(
         duckdb_memory_limit=duckdb_memory_limit,
         ollama_model=ollama_model,
         pull_policy=pull_policy,
+        host=host,
     )
     extra_compose = (
         *_gpu_overlay_files(repo_root, active_profiles, dry_run=dry_run),
@@ -1376,12 +1387,24 @@ def demo_up(
                 raise RuntimeError(f"Timed out waiting for {base_url}/caddy-healthz and /dex OIDC discovery.")
 
     portal_url = f"{base_url}/"
+    domain = (env.get("EDUOSS_DOMAIN") or "localhost").strip().lower()
+    is_remote_host = domain not in _DEMO_LOOPBACK_HOSTS
+    remote_ca_info: dict[str, object] = {}
+    if is_remote_host and (env.get("EDUOSS_TLS_MODE") or "internal").strip().lower() == "internal":
+        remote_ca_info = export_caddy_root_ca(repo_root, project_name=DEMO_PROJECT)
     ca_hint = _macos_ca_trust_hint(repo_root, env)
     print()
     print("✅ edu-oss Turnkey Portal is LIVE!")
     print(f"   Landing Portal : {portal_url}")
     if ca_hint:
         print(f"   Safari TLS Tip : {ca_hint}")
+    if is_remote_host:
+        if remote_ca_info.get("exported"):
+            print(f"   Remote Root CA : {remote_ca_info.get('ca_cert_path')}")
+            if remote_ca_info.get("sha256_fingerprint"):
+                print(f"   CA SHA-256     : {remote_ca_info.get('sha256_fingerprint')}")
+        print("   Ollama Guard   : Lock down :11434 via `.venv/bin/python scripts/setup_center_node.py --platform auto --dry-run`")
+        print(f"   Remote Verify  : make verify-remote BASE_URL={base_url}")
     print("   Demo Personas  : provost_user@eduoss.local / provost (Provost)")
     print("                    dean_eng_user@eduoss.local / deaneng (Dean)")
     print("                    ir_analyst@eduoss.local / analyst (Analyst)")
@@ -1487,6 +1510,11 @@ def main() -> int:
         action="store_true",
         help="Overlay deploy/docker-compose.dev.yml (:ro local seeding script mounts into bootstrap container)",
     )
+    parser.add_argument(
+        "--host",
+        default=None,
+        help="Bind EDUOSS_DOMAIN / EDUOSS_BASE_URL for remote testing (e.g. mac-mini.local or demo.university.edu)",
+    )
     parser.add_argument("--dry-run", action="store_true", help="Return resolved configuration without mutating containers")
     parser.add_argument(
         "--rotate-ca",
@@ -1509,6 +1537,7 @@ def main() -> int:
             ollama_model=args.ollama_model,
             pull_policy=args.pull_policy,
             dev_mount=dev_flag,
+            host=args.host,
         )
     elif args.action == "pull":
         demo_pull(config_path=args.config, extra_profiles=extra)
