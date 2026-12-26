@@ -13,8 +13,11 @@
 ├── README.md                          # This guide & deliverable checklist
 ├── 3-Year-Modernization-Memo.md       # Executive memo for President, Provost, CFO & CIO
 ├── 5-Year-TCO-Model.md                # OSS+AI vs. Commercial SaaS 5-year cost comparison
+├── tco_calculator.py                  # Standalone higher-ed TCO scenario calculator (CLI + JSON)
 ├── HECVAT-4-RFP-Rubric.md             # 15-Point HECVAT 4 security, FERPA, and AI vendor rubric
-└── Org-Chart-and-Central-IT-RACI.md   # 6-FTE IR/Analytics Org Chart & Central IT RACI matrix
+├── Org-Chart-and-Central-IT-RACI.md   # 6-FTE IR/Analytics Mermaid Org Chart & Central IT RACI
+└── tests/
+    └── test_tco_calculator.py         # Unit tests for TCO scenarios & OMB A-94 discounting
 ```
 
 ---
@@ -22,9 +25,9 @@
 ## Deliverables Checklist
 
 - [x] **3-Year Modernization Memo (`3-Year-Modernization-Memo.md`):** Reference roadmap template for transitioning from legacy SIS reporting replicas to an isolated dual-server lakehouse, governed metrics, automated compliance, and Strategic + Integrated Planning analytics.
-- [x] **5-Year TCO Model (`5-Year-TCO-Model.md`):** OMB Circular A-94 (2023), GASB 96 (SBITA), TBM, and Forrester TEI-aligned financial comparison template pairing an illustrative AI-assisted Open-Source Stack (`$1.26M` 5-yr undiscounted / `$1.16M` PVC at `3%`, pricing engineering at `$140k` loaded and a `$7k` `>=256GB` local AI node) against Enterprise SaaS equivalents (`$2.54M` 5-yr / `$2.33M` PVC — `50.4%` hard savings, `26.1%–55.6%` sensitivity band) across full-cost towers, Year 1–5 cash flows, open-table exit portability, and non-additive compliance capacity reclaim.
+- [x] **5-Year TCO Model & Scenario Calculator (`5-Year-TCO-Model.md`, `tco_calculator.py`):** OMB Circular A-94 (2023), GASB 96 (SBITA) / FASB ASC 350-40, TBM, and Forrester TEI-aligned financial comparison template and standalone CLI calculator with four institutional presets (`small-college`, `regional-r2`, `brownfield-campus`, `r1-system`), already-owned campus contract exclusions, color-of-money (One-Time vs. Recurring E&G) reporting, open-table exit portability, and non-additive compliance capacity reclaim.
 - [x] **HECVAT 4 RFP Rubric (`HECVAT-4-RFP-Rubric.md`):** Weighted 100-point evaluation rubric template aligned with EDUCAUSE HECVAT 4 (2025) covering FERPA & GLBA Safeguards Rule, ADA Title II / WCAG 2.1 AA, open-format exit portability, and AI zero-training governance.
-- [x] **6-FTE Org Chart & Central IT RACI (`Org-Chart-and-Central-IT-RACI.md`):** Reference slim-team organizational structure (ED/AD-led governance from the top; BI development split between IR Analysts and Data Engineers by strength) and single-Accountable RACI boundaries across IR, Analytics Engineering, Domain Stewards, Central IT, and General Counsel / ISO.
+- [x] **6-FTE Org Chart & Central IT RACI (`Org-Chart-and-Central-IT-RACI.md`):** Reference slim-team organizational structure (Mermaid org chart; ED/AD-led governance from the top; BI development split between IR Analysts and Data Engineers by strength) and single-Accountable RACI boundaries across IR, Analytics Engineering, Domain Stewards, Central IT, and General Counsel / ISO.
 
 ---
 

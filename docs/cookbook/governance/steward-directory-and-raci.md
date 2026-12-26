@@ -4,22 +4,26 @@ Reference institutional staffing model and Central IT vs. IR/Analytics RACI owne
 
 ## 1. Proposed 6-FTE Organizational Structure
 
-```text
-Executive Director of Institutional Research, Data & Analytics (1 FTE)
-│   (Institutional Strategy, Data Governance Council Chair, FERPA/GLBA Policy & DUA Authority)
-├── Associate Director, Institutional Research & Governance (1 FTE)
-│   │   (Federal & State Reporting — IPEDS/ACTS/SLDS/CDS; Business Glossary, FERPA Tagging, Cookbook & Stewardship Governance)
-│   ├── Senior IR Analyst (1 FTE) — Accreditation, Surveys, Program Review, Executive BI Storytelling & Superset Dashboards
-│   └── IR Research Analyst (1 FTE) — Ad-hoc Triage, NSC, Consortia, Assisting with Self-Service BI Authoring & Campus Enablement
-└── Data & Analytics Engineering (2 FTE)
-    ├── Lead Analytics Engineer (1 FTE) — dbt Core, Semantic Layer & BI Data Modeling (Superset Datasets, RLS, Small-Cell SQL), Dagster, CI/CD
-    └── Data Platform & Integration Engineer (1 FTE) — dlt/CDC, Postgres/MinIO, OpenMetadata Automation, Superset Platform & Performance
+```mermaid
+flowchart TD
+    ED["Executive Director, IR, Data & Analytics (1 FTE)<br/>Strategy · Governance Council Chair · FERPA/GLBA & DUA Authority"]
+    AD["Associate Director, IR & Governance (1 FTE)<br/>IPEDS/ACTS/SLDS/CDS · Glossary · FERPA Tagging · Cookbook"]
+    LAE["Lead Analytics Engineer (1 FTE)<br/>dbt Core · Semantic Layer · Superset Datasets/RLS · Dagster · CI/CD"]
+    SRA["Senior IR Analyst (1 FTE)<br/>Accreditation · Surveys · Program Review · Executive BI Storytelling"]
+    IRA["IR Research Analyst (1 FTE)<br/>Ad-hoc Triage · NSC · Consortia · Self-Service BI Enablement"]
+    DPE["Data Platform & Integration Engineer (1 FTE)<br/>dlt/CDC · Postgres/MinIO · OpenMetadata · Superset Platform"]
+
+    ED --> AD
+    ED --> LAE
+    AD --> SRA
+    AD --> IRA
+    LAE --> DPE
 ```
 
 ### Slim-Team Operating Principles
 
-- **Governance from the Top (ED & AD):** Data governance is anchored in leadership rather than siloed in a standalone specialist FTE. The **Executive Director** chairs the Data Governance Council and holds institutional FERPA/GLBA policy and DUA sign-off authority, while the **Associate Director** leads day-to-day operational governance (Business Glossary, FERPA classification, Zensical Data Cookbook, and intake/SLA stewardship) directly alongside statutory reporting.
-- **BI Development Split by Strength (Analysts + Data Engineers):** Rather than isolating BI behind a dedicated BI developer FTE, **Data & Analytics Engineers** own the governed semantic layer, Superset datasets, RLS predicates, small-cell SQL, and platform performance, while **IR Analysts** own visual storytelling, executive dashboard design, KPI framing, and campus self-service enablement.
+- **Governance from the Top (ED & AD):** Data governance is anchored in leadership rather than siloed in a standalone specialist FTE. The Executive Director chairs the Data Governance Council and holds institutional FERPA/GLBA policy and DUA sign-off authority, while the Associate Director leads day-to-day operational governance (Business Glossary, FERPA classification, Data Cookbook, and intake/SLA stewardship) directly alongside statutory reporting.
+- **BI Development Split by Strength (Analysts + Data Engineers):** Rather than isolating BI behind a dedicated BI developer FTE, Data & Analytics Engineers own the governed semantic layer, Superset datasets, RLS predicates, small-cell SQL, and platform performance, while IR Analysts own visual storytelling, executive dashboard design, KPI framing, and campus self-service enablement.
 
 ---
 
@@ -27,17 +31,17 @@ Executive Director of Institutional Research, Data & Analytics (1 FTE)
 
 | Capability / Decision | IR & Analytics | Central IT | Registrar / Functional Stewards | General Counsel / ISO |
 | :--- | :---: | :---: | :---: | :---: |
-| Transactional SIS/ERP Upgrades & Backups | C | **R / A** | C | I |
-| Network, IdP/SSO & Cloud IAM Perimeter | C | **R / A** | I | C |
-| Lakehouse ELT, dbt Models & Census Snapshots | **R / A** | C | C | I |
-| Official Metric Definitions & Business Glossary | **R** | I | **A** | C |
-| Federal/State Statutory Submissions (IPEDS/ACTS/SLDS) | **R / A** | I | C | C |
-| FERPA/GLBA Security Policy & DUA Sign-Off | C | C | C | **R / A** |
-| PostgreSQL RLS / `pgaudit` Custody & Quarterly Privilege Reviews | C | **R / A** | I | **A** |
-| Optional Postgres ODS Infrastructure (Host, TLS, Backups, ERP Read-Replica Grants) | C | **R / A** | I | C |
-| Optional Postgres ODS Official Data Schemas (`raw_<erp>`, `ods_audit`, `ods_conformed`, `dlt` Sync) | **R / A** | C | C | I |
-| Formal Census Snapshot Restatement (`snapshot_version > 1`) | **R** | I | **A** (Dual Control) | I |
-| Certified Executive BI Dashboards & Superset RLS | **R / A** | I | C | I |
+| Transactional SIS/ERP Upgrades & Backups | C | R / A | C | I |
+| Network, IdP/SSO & Cloud IAM Perimeter | C | R / A | I | C |
+| Lakehouse ELT, dbt Models & Census Snapshots | R / A | C | C | I |
+| Official Metric Definitions & Business Glossary | R | I | A | C |
+| Federal/State Statutory Submissions (IPEDS/ACTS/SLDS) | R / A | I | C | C |
+| FERPA/GLBA Security Policy & DUA Sign-Off | C | C | C | R / A |
+| PostgreSQL RLS / `pgaudit` Custody & Quarterly Privilege Reviews | C | R / A | I | A |
+| Optional Postgres ODS Infrastructure (Host, TLS, Backups, ERP Read-Replica Grants) | C | R / A | I | C |
+| Optional Postgres ODS Official Data Schemas (`raw_<erp>`, `ods_audit`, `ods_conformed`, `dlt` Sync) | R / A | C | C | I |
+| Formal Census Snapshot Restatement (`snapshot_version > 1`) | R | I | A (Dual Control) | I |
+| Certified Executive BI Dashboards & Superset RLS | R / A | I | C | I |
 
 ### OpenMetadata Ownership & Stewardship Mapping (UT Austin IRUSP / U-M SPG 601.12 / EDUCAUSE)
 
