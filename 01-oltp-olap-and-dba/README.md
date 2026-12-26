@@ -16,7 +16,7 @@
 
 ## Simulated Institution Profile (Real-World Sizing Anchor)
 
-All synthetic volumes across Phases 1–7 anchor to a realistic **~18,000 Fall headcount regional/R2 public university** (6 colleges, 45 academic departments, 85 undergraduate/graduate majors, ~3,800–4,200 new students/year across 16 academic terms / 8 years = **120,593 historical person records, 12,000 course sections, and 603,181 registration rows**).
+All synthetic volumes across Phases 1–7 anchor to a realistic **18,000-student Fall headcount regional/R2 public university** (6 colleges, 45 academic departments, 85 undergraduate/graduate majors, 3,800–4,200 new students/year across 16 academic terms / 8 years = **120,593 historical person records, 12,000 course sections, and 603,181 registration rows**).
 
 ---
 
