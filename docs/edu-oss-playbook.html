@@ -767,19 +767,19 @@
         <tr>
           <td><strong>ITSM &amp; Ticketing</strong></td>
           <td>TeamDynamix, ServiceNow, Jira Service Management</td>
-          <td>Frappe Helpdesk (<code>EduOSS Hub</code>, <code>EduOSS Kanban</code>)</td>
+          <td>Frappe Helpdesk (EduOSS Hub, EduOSS Kanban)</td>
           <td>Auto-classify incoming campus tickets, draft saved replies, flag FERPA risks</td>
         </tr>
         <tr>
           <td><strong>Knowledge Base &amp; PM</strong></td>
           <td>Confluence, SharePoint, Jira Software, Smartsheet</td>
-          <td>EduOSS Cookbook (<code>/cookbook/</code>), <code>EduOSS PM Dashboard</code></td>
+          <td>EduOSS Cookbook (Zensical), EduOSS PM Dashboard</td>
           <td>Convert SQL/dbt changes into updated IPEDS SOPs and summarize sprint bottlenecks</td>
         </tr>
         <tr>
           <td><strong>Ingress, Portal &amp; IDE</strong></td>
           <td>Okta / Entra WAF, Veeam / Commvault, VDI</td>
-          <td>Caddy (HTTPS gateway) + <code>oauth2-proxy</code> / Dex (SSO), Portal (<code>/</code>), VSCodium (browser IDE), backups</td>
+          <td>Caddy (HTTPS gateway) + <code>oauth2-proxy</code> / Dex (SSO), Platform Portal, VSCodium (browser IDE), backups</td>
           <td>Generate OIDC/TLS hardening checks, compliance audit reports &amp; stand-up runbooks</td>
         </tr>
       </tbody>
@@ -1425,8 +1425,8 @@
   <h3>Pilot, Shadow &amp; Assessment Reference Implementation: Campus Data Service Desk &amp; Editable Cookbook</h3>
   <ol>
     <li><strong>Ticketing, Intake Triage &amp; Cooldown Guards (Frappe Helpdesk, Self-Hosted):</strong> Operates inside the campus perimeter (dual Agent/Requester portals, email-to-ticket, native SLAs, auto-assignment, and built-in KB deflection) across five Ticket Types: (a) &ldquo;Ad-Hoc Data Request&rdquo; (Business Question, Audience, External Release Flag, FERPA Steward Approval, Hard Deadline), (b) &ldquo;Dashboard Access or Bug&rdquo;, (c) &ldquo;External Institutional Survey&rdquo;, (d) &ldquo;Campus Human-Subjects Survey&rdquo; (IRB + automated 30-day survey cooldown guards), and (e) &ldquo;Strategic Project Proposal&rdquo;.</li>
-    <li><strong>EduOSS Cookbook &amp; SOPs</strong> (<code>docs/cookbook/</code> &rarr; Zensical + Frappe KB): Publishes SOPs, Business Glossary cards, and Medallion specs at <code>/cookbook/</code> with collapsible cards, reusable multi-token on-page search, self-hosted Mermaid SVGs, a Visual/Split/Markdown Pop-Up Sheet Editor, SQLite WAL edit locks &amp; hash-chained audit/blame (<code>cookbook_audit.db</code>), and idempotent per-cycle SOP &rarr; <code>EduOSS Kanban</code> ticket execution.</li>
-    <li><strong>Scrumban &amp; Delivery Board (<code>EduOSS Kanban</code> at <code>/kanban/</code>, <code>EduOSS PM Dashboard</code> &amp; GitHub Projects):</strong> Runs a 5-stage Kanban board (<code>Open</code> &rarr; <code>In Progress [WIP Limit: 2/analyst]</code> &rarr; <code>On Hold</code> &rarr; <code>QA</code> &rarr; <code>Closed</code>) in Frappe Helpdesk alongside multi-epic migration tracking (such as the 4-epic Slate Admissions CRM Migration roadmap).</li>
+    <li><strong>EduOSS Cookbook &amp; SOPs</strong> (<code>docs/cookbook/</code> &rarr; Zensical + Frappe KB): Publishes SOPs, Business Glossary cards, and Medallion specs at <code>/cookbook/</code> with collapsible cards, reusable multi-token on-page search, self-hosted Mermaid SVGs, a Visual/Split/Markdown Pop-Up Sheet Editor, SQLite WAL edit locks &amp; hash-chained audit/blame (<code>cookbook_audit.db</code>), and idempotent per-cycle SOP &rarr; EduOSS Kanban ticket execution.</li>
+    <li><strong>Scrumban &amp; Delivery Board (EduOSS Kanban at <code>/kanban/</code>, EduOSS PM Dashboard &amp; GitHub Projects):</strong> Runs a 5-stage Kanban board (<code>Open</code> &rarr; <code>In Progress [WIP Limit: 2/analyst]</code> &rarr; <code>On Hold</code> &rarr; <code>QA</code> &rarr; <code>Closed</code>) in Frappe Helpdesk alongside multi-epic migration tracking (such as the 4-epic Slate Admissions CRM Migration roadmap).</li>
   </ol>
 
   <!-- SECTION 11: STATUTORY REPORTING, ACCREDITATION & INTEGRATED PLANNING -->
