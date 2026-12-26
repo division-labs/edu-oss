@@ -15,7 +15,7 @@
 
 ## Automated Frappe Intake & Calendar Cooldown Guard
 
-Every **Campus Human-Subjects Survey** submitted through **Frappe Helpdesk** (`/helpdesk`) captures four structured governance fields on `HD Ticket`:
+Every **Campus Human-Subjects Survey** submitted through **Frappe Helpdesk** (`/helpdesk/`) captures four structured governance fields on `HD Ticket`:
 
 - **Request Category (`custom_request_category`):** Distinguishes `Campus Human-Subjects Survey` from standard data requests.
 - **IRB Protocol ID (`custom_irb_protocol_id`):** Required format `IRB-YYYY-NNNN` before any student contact frame can be pulled.

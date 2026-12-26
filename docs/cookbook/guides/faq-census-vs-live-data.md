@@ -72,4 +72,4 @@ Before submitting a ticket, confirm three quick items on the dashboard:
 2. Confirm the active **`term_code`**, **`snapshot_type`** (`census` vs. `eot`), and **campus / college filter** match the report you are comparing against.
 3. Verify the metric definition in the [Business Glossary](../governance/business-glossary-and-metrics.md).
 
-If numbers still diverge, click **Submit for verification** in **EduAI** (`/eduai/`) or open a ticket in **Frappe Helpdesk** (`/helpdesk`) with the dashboard tab name, active filters, and the comparison source—our IR Steward team will trace lineage and reconcile it.
+If numbers still diverge, click **Submit for verification** in **EduAI** (`/eduai/`) or open a ticket in **Frappe Helpdesk** (`/helpdesk/`) with the dashboard tab name, active filters, and the comparison source—our IR Steward team will trace lineage and reconcile it.

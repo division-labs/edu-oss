@@ -180,7 +180,7 @@ Once the 2–4 week parallel run has zero unexplained variances, Domain Stewards
 2. **Redirect Campus Consumers:** Update portal bookmarks and announcement links to the Caddy HTTPS endpoints:
    - Certified BI Dashboards: `https://<host>/superset/dashboard/eduoss-executive-command-center/`
    - IR Data Cookbook & Glossary SOPs: `https://<host>/cookbook/`
-   - Service Desk & Data Requests: `https://<host>/helpdesk`
+   - Service Desk & Data Requests: `https://<host>/helpdesk/`
    - Governed Self-Service AI: `https://<host>/eduai/`
    - Analyst / DBA Web SQL: `https://<host>/dba/` (Tabularis Web, `--profile admin`)
 3. **Revoke Legacy Ad-Hoc Replica Access:** Disable direct legacy reporting replica logins for ad-hoc BI tools so all campus analytics traffic runs through `edu-oss` Server 2 + PgBouncer RBAC (`role_ir_analyst`, `NOBYPASSRLS`).

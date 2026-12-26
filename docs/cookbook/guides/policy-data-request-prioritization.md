@@ -6,7 +6,7 @@
 
 ## 1. Self-Service First (Certified Dashboards & EduAI)
 
-Before submitting an ad-hoc request in **Frappe Helpdesk** (`/helpdesk`), check three self-service resources first:
+Before submitting an ad-hoc request in **Frappe Helpdesk** (`/helpdesk/`), check three self-service resources first:
 
 1. **Apache Superset (`/superset/`):** Institutionally Certified dashboards covering Enrollment, Retention, Gateway DFW, Net Tuition, Admissions, and Graduation.
 2. **EduAI (`/eduai/`):** Plain-English querying over certified `L1_Public` / `L2_Internal` semantic views with one-click **Submit for verification** escalation.
