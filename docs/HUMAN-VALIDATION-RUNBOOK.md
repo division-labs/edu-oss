@@ -94,7 +94,7 @@ Test in a clean browser profile (or Private Window when switching personas) at `
 | Provost (`provost_user@eduoss.local`) | Portal, EduAI, Superset, Helpdesk, OpenMetadata, Cookbook | Dagster (`/dagster/`), Tabularis (`/dba/`), VSCodium (`/ide/`) | Confirm all 6 Superset tabs render, tab-scoped filters work, and EduAI answers Fall census headcount while refusing student SSN prompts. |
 | Dean of Engineering (`dean_eng_user@eduoss.local`) | Portal, EduAI, Superset (ENG RLS), Helpdesk, Cookbook | OpenMetadata (`/governance/`), Dagster, Tabularis, VSCodium, Net Tuition NTR | Confirm Superset Tab 2/3 shows `ENG` rows only, CSV export is disabled, and EduAI blocks `mart_net_tuition_aid` queries. |
 | IR Analyst (`ir_analyst@eduoss.local`) | Full analytics stack (Portal, EduAI, Superset, Helpdesk, OpenMetadata, Cookbook, Dagster, Tabularis, VSCodium, MLflow) | L3/L4 tables remain excluded from BI DuckDB & EduAI | Confirm Cookbook WYSIWYG edit/save works, Frappe Kanban board opens, Tabularis queries L2 BI DuckDB, and VSCodium executes `01_gateway_dfw_xgboost_workbench.ipynb` on `eduoss-venv` with MLflow logging. |
-| Admin (`admin@eduoss.local`) | Full platform & operational admin | None | Confirm OpenMetadata lineage/glossary/profiler views, Dagster assets/schedules/sensors, and WebSockets (`/ide/`, `/helpdesk`, `/dagster/`) load cleanly. |
+| Admin (`admin@eduoss.local`) | Full platform & operational admin | None | Confirm OpenMetadata lineage/glossary/profiler views, Dagster assets/schedules/sensors, and WebSockets (`/ide/`, `/helpdesk/`, `/dagster/`) load cleanly. |
 
 ---
 

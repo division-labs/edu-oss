@@ -56,7 +56,7 @@ block-beta
 | **OpenMetadata** | `https://localhost/governance/` | Portal SSO (`Provost`, `Analyst`, `Admin`) | Trace column lineage, Steward teams, Higher-Ed Business Glossary, 4-level Sensitivity, dbt DQ tests & APIs |
 | **Apache Superset** | `https://localhost/superset/` | Portal SSO (`Provost`, `Dean`, `Analyst`, `Admin`) | Explore multi-tab `edu-oss Institutional Analytics (Certified)`, run SQL Lab queries & test RLS |
 | **EduAI (Local Chat)** | `https://localhost/eduai/` | Portal OIDC (`X-Auth-Request-*`) | Ask campus questions via Ollama, verify `n < 10` & sensitivity blocks, escalate to Frappe + Superset |
-| **Frappe Helpdesk & Customer Portal** | `https://localhost/helpdesk`, `/help`, `/kanban/`, `/hub/` | Portal SSO (`Customers` → `/help`, `Agents` → `/helpdesk` & `/kanban/`) | Triage 4-Tier SLAs, KB deflection, `EduOSS Hub`, `EduOSS Kanban` (v2) & `EduOSS PM Dashboard` |
+| **Frappe Helpdesk & Customer Portal** | `https://localhost/helpdesk/`, `/help/`, `/kanban/`, `/hub/` | Portal SSO (`Customers` → `/help/`, `Agents` → `/helpdesk/` & `/kanban/`) | Triage 4-Tier SLAs, KB deflection, `EduOSS Hub`, `EduOSS Kanban` (v2) & `EduOSS PM Dashboard` |
 | **Zensical Cookbook, Tabularis, VSCodium & MLflow** | `/cookbook/`, `/dba/`, `/ide/`, `/mlflow/` | Portal SSO (`Admin` / `Analyst` for DBM/IDE/MLflow) | Edit & publish SQL Cookbook SOPs, run web SQL/EXPLAIN, author dbt/XGBoost+`ipywidgets` notebooks in VSCodium, or inspect MLflow runs |
 
 ---
@@ -369,7 +369,7 @@ docker compose -f deploy/docker-compose.prod.yml --profile bootstrap run --rm --
 
 ### 7.2 Step-by-Step Tour of Frappe Views & Zensical Cookbook
 
-1. **Helpdesk Desk (`https://localhost/helpdesk`), Customer Portal (`https://localhost/help`), & Zensical IR Cookbook (`https://localhost/cookbook/`):**
+1. **Helpdesk Desk (`https://localhost/helpdesk/`), Customer Portal (`https://localhost/help/`), & Zensical IR Cookbook (`https://localhost/cookbook/`):**
 
 ![Frappe Helpdesk Portal](screenshots/frappe-helpdesk.png)
 

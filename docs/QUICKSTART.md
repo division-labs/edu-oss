@@ -117,7 +117,7 @@ All services run behind Caddy HTTPS (`https://localhost/`) + Dex OIDC SSO on the
 | Turnkey Landing Portal | `https://localhost/` | Clickable Demo presets (`provost_user` / `provost`, `dean_eng_user` / `deaneng`, `ir_analyst` / `analyst`, `admin` / `admin`) |
 | EduAI (Local Chat) | `https://localhost/eduai/` | OIDC SSO (server-enforced RBAC) |
 | Apache Superset | `https://localhost/superset/` | OIDC SSO (`provost_user`, `dean_eng_user`, `ir_analyst`, `admin`) |
-| Frappe Helpdesk & Portal | `https://localhost/helpdesk` & `/help` | OIDC SSO (`/sso/frappe` in demo; Customers route to `/help`, Agents to `/helpdesk` & `/kanban/`) |
+| Frappe Helpdesk & Portal | `https://localhost/helpdesk/` & `/help/` | OIDC SSO (`/sso/frappe` in demo; Customers route to `/help/`, Agents to `/helpdesk/` & `/kanban/`) |
 | OpenMetadata | `https://localhost/governance/` | OIDC SSO (`provost_user`, `ir_analyst`, `admin`) |
 | Zensical Data Cookbook | `https://localhost/cookbook/` | OIDC SSO (`Admin`/`Analyst` inline WYSIWYG editing) |
 | Dagster OSS | `https://localhost/dagster/` | OIDC SSO (`ir_analyst`, `admin`) |
