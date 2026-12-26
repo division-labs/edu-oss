@@ -55,7 +55,7 @@ Standards attestations follow a strict 4-state model (`PASS`, `FAIL`, `PROVISION
 
 ### Remote Connections
 
-> Provisionally empty until cross-machine remote tests are confirmed.
+> Provisionally empty until cross-machine remote tests are confirmed. Follow the step-by-step macOS, Windows, and Linux remote testing procedure in [`docs/HUMAN-VALIDATION-RUNBOOK.md`](./HUMAN-VALIDATION-RUNBOOK.md).
 
 | Client Device | Target Host | Transport & Ingress | Status | Notes |
 | :--- | :--- | :--- | :--- | :--- |
