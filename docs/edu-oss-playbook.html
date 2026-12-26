@@ -658,9 +658,9 @@
     <p>
       Traditional campus reporting shops frequently execute heavy IPEDS and BI queries directly against live Student
       Information System (SIS) replicas, degrading registration performance while incurring steep vendor fees. This
-      blueprint establishes a practical dual-server architecture that isolates row-oriented OLTP writes from columnar
-      OLAP scans and immutable census snapshots, letting lean campus data and IR teams spend less time reconciling
-      conflicting spreadsheets and more time advancing strategic enrollment and student-success analytics.
+      blueprint establishes a practical dual-server architecture downstream of your ERP, isolating a decoupled
+      relational ODS mirror from columnar OLAP scans and immutable census snapshots so lean campus teams spend less
+      time reconciling spreadsheets and more time advancing strategic analytics.
     </p>
   </div>
 
@@ -791,7 +791,7 @@
   <!-- SECTION 3: TURNKEY PORTAL & ZERO-TRUST PERIMETER -->
   <h2><span class="sec-num">03</span> Turnkey Portal, Zero-Trust Ingress &amp; 4-Role Perimeter</h2>
   <p style="margin-bottom: 8px;">
-    All operator consoles sit behind a single Caddy HTTPS gateway (<code>deploy/Caddyfile</code> or wildcard-subdomain
+    Rather than exposing each tool above on separate ports, all operator consoles sit behind a single Caddy HTTPS gateway (<code>deploy/Caddyfile</code> or wildcard-subdomain
     <code>deploy/Caddyfile.subdomains</code>) paired with <code>oauth2-proxy</code> for OIDC login verification. In
     <code>demo</code> mode, embedded Dex (a built-in demo login provider via <code>--profile demo-auth</code>) ships with clickable evaluation personas; in
     <code>sandbox</code> and <code>production</code>, <code>validate_env.py</code> enforces campus IdP OIDC
@@ -913,7 +913,7 @@
   <h3>Plan Signoff Artifacts &amp; Stakeholder Alignment</h3>
   <ol>
     <li><strong>3-Year Modernization Memo</strong> (<code>3-Year-Modernization-Memo.md</code>): Phased transition from legacy ERP reporting replicas to an isolated dual-server lakehouse, governed metrics, automated statutory compliance, and strategic SEM/AI enablement, including dual-control snapshot restatement policy.</li>
-    <li><strong>5-Year TCO Model</strong> (<code>5-Year-TCO-Model.md</code>): OMB Circular A-94, GASB 96 (SBITA), and TBM-aligned comparison of the zero-license OSS + local Ollama stack against commercial SaaS across licensing, WORM DR, CapEx/OpEx cash flows, Central IT ops, training, and 3-scenario sensitivity.</li>
+    <li><strong>5-Year TCO Model</strong> (<code>5-Year-TCO-Model.md</code>): OMB Circular A-94, GASB 96 (SBITA), and TBM-aligned comparison of the zero-license OSS + local Ollama stack against commercial SaaS and on-prem reporting ODS baselines across licensing, WORM DR, CapEx/OpEx cash flows, Central IT ops, training, and 3-scenario sensitivity.</li>
     <li><strong>15-Point HECVAT 4 RFP Rubric</strong> (<code>HECVAT-4-RFP-Rubric.md</code>): Procurement scoring matrix aligned with EDUCAUSE HECVAT 4 covering FERPA/GLBA, encryption/IAM, SOC 2, AI training opt-out &amp; zero data retention, open Parquet/SQL exit portability, and WCAG 2.1 AA accessibility.</li>
     <li><strong>6-FTE Org Chart &amp; Central IT RACI</strong> (<code>Org-Chart-and-Central-IT-RACI.md</code>): Slim 6-FTE structure (ED/AD-led governance from the top; BI split across IR Analysts &amp; Data Engineers by strength) clarifying decision rights with Central IT, Registrar, CISO, and General Counsel without shadow IT.</li>
   </ol>
@@ -958,11 +958,11 @@
     <h2><span class="sec-num">06</span> Dual-Server OLTP/OLAP Architecture, RBAC/RLS &amp; DR</h2>
   </div>
   <p>
-    <strong>Why This Matters on Campus:</strong> Running multi-year retention or IPEDS scans directly against a live
-    ERP replica during add/drop registration creates lock contention precisely when students and advisors require
-    sub-second responsiveness. Separating transactional writes (OLTP) on Server 1 from columnar Parquet/Iceberg scans
-    and immutable census snapshots (OLAP) on Server 2 preserves registration stability while database-layer RBAC and
-    Row-Level Security enforce FERPA boundaries across colleges and financial aid records.
+    <strong>Why This Matters on Campus:</strong> With Term 1 funding and Central IT RACI boundaries approved, Term 2
+    establishes workload isolation downstream of the campus ERP. Landing read-only extracts into a decoupled
+    relational ODS mirror (Server 1) while running columnar Parquet/Iceberg scans and immutable census snapshots on
+    Server 2 protects add/drop registration performance while database-layer RBAC and Row-Level Security enforce FERPA
+    boundaries across colleges and financial aid records.
   </p>
 
   <h3>Core Technical &amp; Architectural Competencies</h3>
@@ -1148,8 +1148,8 @@
       </ul>
     </li>
     <li><strong>RBAC, Row-Level Security &amp; Encrypted DR</strong> (<code>sql/rls_policies.sql</code>, <code>sql/analyst_rbac_roles.sql</code>, <code>tests/test_rls_isolation.py</code> &amp; <code>scripts/restore_drill.sh</code>): Enforces roles <code>role_ir_admin</code>, non-superuser <code>role_ir_analyst</code> (<code>NOBYPASSRLS</code> + curated <code>ir_analyst</code> schema), <code>role_dean_engineering</code>, and <code>role_finaid_analyst</code> behind PgBouncer <code>AUTH_QUERY</code>, restricting deans to <code>college_code = 'ENG'</code> and revoking <code>sis_financial_aid_awards</code> from non-aid roles (proven via <code>pytest</code>). Automated <code>offen/docker-volume-backup</code> archives stateful volumes with GPG encryption to MinIO (<code>lakehouse-backups</code>), validated via non-destructive <code>make restore-drill</code> RPO/RTO checks.</li>
-    <li><strong>Optional Postgres ODS Mirror</strong> (<code>sql/init_postgres_ods.sql</code>): When campuses enable <code>INGESTION_TARGET=postgres_ods</code> for vendor-outage continuity and PgBouncer RLS lookups, <code>central_it_dba</code> administers host, TLS, backups, <code>pgaudit</code>, and ERP standby connectivity while <code>role_ir_ods_owner</code> governs <code>raw_&lt;erp&gt;</code>, server-side <code>ods_audit.change_history</code> triggers (hardened with <code>SET search_path = ods_audit, pg_temp</code>), and <code>ods_conformed</code> views (<code>role_ods_reader</code>, <code>NOBYPASSRLS</code>).</li>
-    <li><strong>ADR-001</strong> (<code>ADR-001-Dual-Server-Lakehouse.md</code>): Architecture Decision Record comparing the OSS Dual-Server Lakehouse against an on-prem Banner ODS and managed Snowflake, including a production FinOps &amp; operational readiness checklist.</li>
+    <li><strong>Default Postgres ODS Mirror</strong> (<code>sql/init_postgres_ods.sql</code>): Under <code>INGESTION_TARGET=postgres_ods</code> (with <code>lakehouse</code> available as a lean opt-out), Server 1 provides vendor-outage continuity and PgBouncer RLS lookups: <code>central_it_dba</code> administers host, TLS, backups, <code>pgaudit</code>, and ERP standby connectivity while <code>role_ir_ods_owner</code> governs <code>raw_&lt;erp&gt;</code>, server-side <code>ods_audit.change_history</code> triggers (hardened with <code>SET search_path = ods_audit, pg_temp</code>), and <code>ods_conformed</code> views (<code>role_ods_reader</code>, <code>NOBYPASSRLS</code>).</li>
+    <li><strong>ADR-001</strong> (<code>ADR-001-Dual-Server-Lakehouse.md</code>): Architecture Decision Record comparing the OSS Dual-Server Lakehouse against a licensed on-prem reporting ODS and managed cloud warehouse, including a production FinOps &amp; operational readiness checklist.</li>
   </ol>
 
   <!-- SECTION 7: CDC / ELT & INTEGRATED CALENDAR -->
@@ -1255,7 +1255,7 @@
 
   <h3>Shadow Signoff Reference Implementation: OpenMetadata Ownership, Glossary &amp; Dual-Axis Classification</h3>
   <ol>
-    <li><strong>OpenMetadata 1.5.10, Ownership &amp; ML Lineage</strong> (<code>/governance/</code>): Runs behind Caddy SSO (<code>/sso/openmetadata</code>) and ingests Server 1 Postgres OLTP, Bronze <code>raw_external</code> feeds, dbt artifacts (<code>manifest.json</code>, <code>catalog.json</code>, <code>run_results.json</code>), Superset charts/dashboards, governed queries, external APIs, and MLflow model lineage (<code>eduoss_mlflow</code>, linking <code>mart_course_bottlenecks</code> &harr; <code>gateway_dfw_risk_xgboost</code> &harr; <code>mart_ml_gateway_dfw_risk</code>). Following UT Austin IRUSP and OpenMetadata&rsquo;s native ownership model:
+    <li><strong>OpenMetadata 1.5.10, Ownership &amp; ML Lineage</strong> (<code>/governance/</code>): Runs behind Caddy SSO (<code>/sso/openmetadata</code>) and ingests Server 1 Postgres ODS/SIS schemas, Bronze <code>raw_external</code> feeds, dbt artifacts (<code>manifest.json</code>, <code>catalog.json</code>, <code>run_results.json</code>), Superset charts/dashboards, governed queries, external APIs, and MLflow model lineage (<code>eduoss_mlflow</code>, linking <code>mart_course_bottlenecks</code> &harr; <code>gateway_dfw_risk_xgboost</code> &harr; <code>mart_ml_gateway_dfw_risk</code>). Following UT Austin IRUSP and OpenMetadata&rsquo;s native ownership model:
       <ul>
         <li><strong>Data Owners</strong> (<code>owners</code> = Domain Steward Teams): <code>University_Registrar</code>, <code>Financial_Aid_Director</code>, <code>IR_Director</code>, <code>Provost_Academic_Affairs</code>, <code>CFO_Budget</code>, and <code>CISO_Security</code> own all domains, data products, services, databases, schemas, tables, ML models, glossary terms, queries, charts, dashboards, and APIs.</li>
         <li><strong>Operational Stewards</strong> (<code>reviewers</code> = User): <code>ir_analyst</code> (<code>DataSteward</code> role) reviews Business Glossary definitions, CI parity gates, and dbt Data Quality checks alongside functional owners.</li>
@@ -1344,11 +1344,12 @@
     <h2><span class="sec-num">09</span> Certified BI, Local EduAI &amp; Governed Machine Learning</h2>
   </div>
   <p>
-    <strong>Why This Matters on Campus:</strong> Unchecked self-service BI leads to &ldquo;dashboard sprawl,&rdquo; with dozens
-    of departmental workbooks applying slightly different filter logic that obscures institutional trends. Establishing
-    a 3-tier certification ladder (<code>Sandbox</code> &rarr; <code>Department Verified</code> &rarr; <code>Institutionally
-    Certified</code>), SQL-enforced small-cell suppression, and governed local AI/ML confines self-service exploration
-    and predictive scoring strictly to certified <code>L1</code>/<code>L2</code> Gold boundaries (EDUCAUSE, 2024).
+    <strong>Why This Matters on Campus:</strong> Building on the <code>L1</code>–<code>L4</code> boundaries governed in
+    OpenMetadata, self-service BI still drifts into &ldquo;dashboard sprawl&rdquo; unless workbooks share certified
+    filters and suppression rules. Establishing a 3-tier certification ladder (<code>Sandbox</code> &rarr;
+    <code>Department Verified</code> &rarr; <code>Institutionally Certified</code>), SQL-enforced small-cell
+    suppression, and governed local AI/ML confines exploration and predictive scoring strictly to certified
+    <code>L1</code>/<code>L2</code> Gold boundaries (EDUCAUSE, 2024).
   </p>
 
   <h3>Shadow &amp; Assessment Reference Implementation: Certified BI, Local EduAI &amp; <code>--profile ml</code></h3>
@@ -1437,12 +1438,12 @@
     <h2><span class="sec-num">11</span> Institutional Reporting, Accreditation &amp; Integrated Planning</h2>
   </div>
   <p>
-    <strong>Why This Matters on Campus:</strong> Institutional Research carries direct statutory and financial
-    accountability across IPEDS, ACTS, State SLDS unit-records, Common Data Set filings, and accreditation evidence.
-    Instead of letting strategic plans sit disconnected from daily operations, Integrated Planning connects internal
-    units (&ldquo;up, down, and sideways&rdquo;), ties assessment to resource allocation and budget cycles, and pairs
-    governance with external STEEP environmental scanning (Hinton, 2022; SCUP, 2024) to keep institutional decisions
-    aligned with legislative calendars and shifting federal/state mandates.
+    <strong>Why This Matters on Campus:</strong> With certified snapshots and steward intake workflows operating
+    cleanly, Institutional Research can automate statutory accountability across IPEDS, ACTS, State SLDS unit-records,
+    Common Data Set filings, and accreditation evidence. Instead of letting strategic plans sit disconnected from daily
+    operations, Integrated Planning connects internal units (&ldquo;up, down, and sideways&rdquo;), ties assessment to
+    resource allocation and budget cycles, and pairs governance with external STEEP environmental scanning (Hinton,
+    2022; SCUP, 2024) to keep institutional decisions aligned with legislative calendars and shifting mandates.
   </p>
 
   <h3 style="margin: 7px 0 3px 0;">Core Higher-Ed Reporting &amp; Integrated Planning Competencies</h3>
@@ -1528,11 +1529,11 @@
         <tr><td><code>NTR</code></td><td>Net Tuition Revenue — Gross tuition and fee revenue minus institutional grant and scholarship aid (tuition discounting).</td></tr>
         <tr><td><code>OIDC</code></td><td>OpenID Connect — Identity layer atop OAuth 2.0 used by Dex (<code>--profile demo-auth</code>), campus IdPs, and <code>oauth2-proxy</code> for zero-trust SSO.</td></tr>
         <tr><td><code>OLAP</code></td><td>Online Analytical Processing — Columnar, read-heavy query workloads (DuckDB / Parquet) optimized for institutional aggregations and historical trends.</td></tr>
-        <tr><td><code>OLTP</code></td><td>Online Transaction Processing — Row-oriented, high-concurrency transactional workloads (PostgreSQL / SIS) optimized for live registration and billing writes.</td></tr>
+        <tr><td><code>OLTP</code></td><td>Online Transaction Processing — Row-oriented, high-concurrency transactional workloads (e.g., campus ERP/SIS) optimized for live registration and billing writes.</td></tr>
         <tr><td><code>Ollama</code></td><td>Local open-weight AI model runner keeping prompts, schemas, and EduAI Text-to-SQL processing entirely on campus hardware.</td></tr>
         <tr><td><code>OpenMetadata</code></td><td>Open-source campus data catalog (<code>/governance/</code>) showing where tables come from (lineage), who owns them, Business Glossary definitions, and FERPA tags.</td></tr>
         <tr><td><code>PBF</code></td><td>Performance-Based Funding — State higher-education funding formulas tying public appropriations to completions, Pell/STEM bonuses, and credit-hour momentum.</td></tr>
-        <tr><td><code>PgBouncer</code></td><td>Lightweight PostgreSQL connection manager that pools database logins so heavy reporting or campus bursts do not slow down live registration.</td></tr>
+        <tr><td><code>PgBouncer</code></td><td>Lightweight PostgreSQL connection pooler keeping concurrent analyst and pipeline sessions responsive without exhausting database connections.</td></tr>
         <tr><td><code>PHI</code></td><td>Protected Health Information — HIPAA-regulated health and clinical accommodation records strictly classified as <code>L4_Restricted</code> and excluded from BI/AI.</td></tr>
         <tr><td><code>PIDM</code></td><td>Personal Identification Master — Surrogate internal integer key uniquely identifying a person across tables in Banner-style SIS schemas.</td></tr>
         <tr><td><code>PII</code></td><td>Personally Identifiable Information — Direct or indirect identifiers (SSN, legal name, DOB, contact info) governed under FERPA and blocked from self-service BI/EduAI.</td></tr>
