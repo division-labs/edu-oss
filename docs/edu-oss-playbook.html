@@ -286,46 +286,6 @@
     margin-bottom: 0;
   }
 
-  /* 3-Column Operating Pillars */
-  .grid-3 {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 11px;
-    margin: 10px 0 12px 0;
-    break-inside: avoid;
-  }
-
-  .card {
-    background: #ffffff;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 11px 12px;
-  }
-
-  .card-kicker {
-    font-family: "SF Mono", "Menlo", monospace;
-    font-size: 7.2pt;
-    font-weight: 700;
-    color: var(--accent);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    margin-bottom: 4px;
-  }
-
-  .card-title {
-    font-size: 9.2pt;
-    font-weight: 700;
-    color: var(--ink);
-    margin-bottom: 5px;
-  }
-
-  .card p {
-    font-size: 8.3pt;
-    line-height: 1.50;
-    color: var(--ink-muted);
-    margin: 0;
-  }
-
   /* Inline Code (Soft pill without heavy border or forced nowrap) */
   code {
     font-family: "SF Mono", "SFNSMono", "Menlo", "Monaco", monospace;
@@ -605,7 +565,7 @@
         <h1 class="doc-title">edu-oss</h1>
         <div class="hero-accent-dash"></div>
         <p class="doc-subtitle">
-          An Open-Source Playbook for Higher-Education Data Engineering, Dual-Server OLTP/OLAP,
+          An Open-Source Playbook for Higher-Education Data Engineering, Dual-Server ODS/OLAP,
           Cross-Silo Governance, Statutory Reporting, and Strategic Analytics.
         </p>
       </div>
@@ -648,39 +608,63 @@
     (Fournier, 2017; DeGrandis, 2022). Built as an analytics, governance, and reporting layer downstream of
     your existing campus ERP/SIS, it pairs a low-cost open-source data stack with local AI-assisted engineering
     via Ollama (keeping prompts on campus and defaulting to <code>gemma4:26b</code>) so lean campus teams can
-    unify technical architecture and cross-unit governance without commercial analytics SaaS lock-in. It is
-    scoped for single-institution or unified multi-campus reporting, rather than as a transactional ERP, student-facing
-    portal, or research HPC cluster.
+    unify technical architecture and cross-unit governance without commercial analytics SaaS lock-in.
   </p>
 
   <div class="callout">
     <div class="callout-title">Core Architectural Thesis: Isolate Workloads, Automate Compliance &amp; Elevate Campus Analytics</div>
     <p>
-      Traditional campus reporting shops frequently execute heavy IPEDS and BI queries directly against live Student
-      Information System (SIS) replicas, degrading registration performance while incurring steep vendor fees. This
-      blueprint establishes a practical dual-server architecture downstream of your ERP, isolating a decoupled
-      relational ODS mirror from columnar OLAP scans and immutable census snapshots so lean campus teams spend less
-      time reconciling spreadsheets and more time advancing strategic analytics.
+      Many campuses either run heavy IPEDS and BI queries against the live Student Information System (SIS), which can
+      slow registration, or pay license fees for a separate reporting database. This blueprint uses two servers
+      downstream of the ERP: one holds the reporting copy, and the other runs analytics on fixed census snapshots.
+      Shared definitions, named data stewards, and FERPA controls keep numbers consistent across offices, so lean teams
+      spend less time reconciling spreadsheets and more time on strategic analytics.
     </p>
   </div>
 
-  <h3>Core Platform Pillars</h3>
-  <div class="grid-3">
-    <div class="card">
-      <div class="card-kicker">Pillar 01</div>
-      <div class="card-title">Workload Isolation</div>
-      <p>Isolate live ERP workloads via a decoupled relational ODS mirror (Server 1) and columnar analytics with census snapshots (Server 2) so reporting never degrades registration.</p>
-    </div>
-    <div class="card">
-      <div class="card-kicker">Pillar 02</div>
-      <div class="card-title">Cross-Silo Governance</div>
-      <p>Align admissions, registrar, financial aid, and IR around shared glossary definitions, Domain Steward ownership, and enforced FERPA privacy boundaries.</p>
-    </div>
-    <div class="card">
-      <div class="card-kicker">Pillar 03</div>
-      <div class="card-title">Zero-License Operations</div>
-      <p>Deliver certified BI, service-desk workflows, statutory filings, and metadata-only local AI on portable open-source containers without commercial SaaS lock-in.</p>
-    </div>
+  <h3>Where EduOSS Fits</h3>
+  <p>
+    EduOSS gives every office the same numbers to work from, without replacing the ERP or paying for another reporting
+    stack. It picks up where the ERP leaves off and works for one campus or a unified multi-campus system.
+    Campuses can start with one layer and keep the tools they already use, such as Power BI or ServiceNow.
+  </p>
+  <div class="table-wrap">
+    <table style="font-size: 7.9pt; line-height: 1.32;">
+      <thead>
+        <tr>
+          <th style="width:20%;">Layer</th>
+          <th style="width:32%;">What Campuses Often Run</th>
+          <th style="width:28%;">With EduOSS</th>
+          <th style="width:20%;">Typical Owner</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Systems of Record</strong></td>
+          <td>Banner, Colleague, PeopleSoft, Workday Student, or Jenzabar, plus Canvas, Slate, and PowerFAIDS</td>
+          <td>No change (read-only access)</td>
+          <td>Central IT and functional offices</td>
+        </tr>
+        <tr>
+          <td><strong>Reporting Copy (ODS)</strong></td>
+          <td>SQL Server or Oracle reporting database</td>
+          <td>PostgreSQL by default or other reporting database</td>
+          <td>Hosted by Central IT, managed by IR</td>
+        </tr>
+        <tr>
+          <td><strong>Data Warehouse</strong></td>
+          <td>Snowflake, Databricks, or Fabric</td>
+          <td>DuckDB, MinIO, dbt, and Dagster</td>
+          <td>IR or data team</td>
+        </tr>
+        <tr>
+          <td><strong>Reporting, Governance &amp; Service Desk</strong></td>
+          <td>Tableau or Power BI, Collibra, ServiceNow</td>
+          <td>Superset, OpenMetadata, Frappe Helpdesk, and optional local AI</td>
+          <td>IR with data stewards</td>
+        </tr>
+      </tbody>
+    </table>
   </div>
 
   <!-- SECTION 2 -->
@@ -1158,7 +1142,8 @@
     <h2><span class="sec-num">07</span> CDC / ELT Ingestion, dbt Core, Integrated Calendar &amp; Orchestration</h2>
   </div>
   <p>
-    <strong>Why This Matters on Campus:</strong> Many IR teams still depend on undocumented stored procedures or manual
+    <strong>Why This Matters on Campus:</strong> With Server 1 and its access controls in place, the next step is
+    feeding it reliably. Many IR teams still depend on undocumented stored procedures or manual
     CSV extracts that break silently whenever an upstream system alters a column or code table. Replacing them with
     version-controlled, tested, term-partitioned pipelines, and using local AI assistants via Ollama (model-agnostic; defaulting to <code>gemma4:26b</code>)
     to scaffold schema tests, SQL linting rules, and REST normalizers, lets a lean team operate reliably rather
