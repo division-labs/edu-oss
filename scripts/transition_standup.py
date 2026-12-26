@@ -121,11 +121,13 @@ def export_caddy_root_ca(
     exported = False
     for container_cert in (
         "/data/caddy/pki/authorities/local/root.crt",
+        # Local `demo-tls` overlay mounts persistent demo Root CA here.
         "/etc/caddy/demo-ca/root.crt",
     ):
         # Run `docker cp` without raising so missing paths fall through cleanly.
         res = subprocess.run(
             ["docker", "cp", f"{ctr}:{container_cert}", str(dest)],
+            # Capture output cleanly without failing when Caddy is stopped.
             capture_output=True,
             text=True,
             check=False,
@@ -134,6 +136,7 @@ def export_caddy_root_ca(
         if res.returncode == 0 and dest.is_file():
             exported = True
             break
+    # Initialize empty fingerprint when no CA certificate could be exported.
     sha256_fp = ""
     if exported:
         try:
