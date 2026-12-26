@@ -489,6 +489,8 @@ def test_frappe_v16_portal_deflection_visibility_and_kanban_v2_invariants() -> N
     assert ".eduoss-scroll-btn" in seed_src
     assert 'data-scroll-bottom="1"' in seed_src or 'data-scroll-bottom=\\"1\\"' in seed_src
     assert ".kanban .kanban-cards" not in seed_src
+    # Zero-state Frappe DB requires creating HD Ticket Types before linking default_ticket_type in HD Settings
+    assert seed_src.index('api/resource/HD Ticket Type') < seed_src.index('"default_ticket_type": "Ad-Hoc Data Request"')
 
 
 

@@ -500,17 +500,6 @@ class FrappeClient(SharedFrappeClient):
             timeout=15,
         ).raise_for_status()
 
-        self.session.put(
-            f"{self.base_url}/api/resource/HD Settings/HD Settings",
-            json={
-                "default_priority": "Medium",
-                "default_ticket_type": "Ad-Hoc Data Request",
-                "default_ticket_status": "Open",
-                "ticket_reopen_status": "Open",
-            },
-            timeout=15,
-        ).raise_for_status()
-
         ticket_types = [
             "Ad-Hoc Data Request",
             "Dashboard Access or Bug",
@@ -531,6 +520,17 @@ class FrappeClient(SharedFrappeClient):
                     json={"name": ttype},
                     timeout=15,
                 ).raise_for_status()
+
+        self.session.put(
+            f"{self.base_url}/api/resource/HD Settings/HD Settings",
+            json={
+                "default_priority": "Medium",
+                "default_ticket_type": "Ad-Hoc Data Request",
+                "default_ticket_status": "Open",
+                "ticket_reopen_status": "Open",
+            },
+            timeout=15,
+        ).raise_for_status()
 
     def ensure_survey_custom_fields(self) -> None:
         """Seed all 5 intake-schema Custom Fields, HD Ticket defaults, Default template & New Ticket UX script."""
