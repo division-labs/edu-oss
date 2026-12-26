@@ -539,7 +539,8 @@ def _evaluate_core(config: ScenarioConfig) -> tuple[
     cum = 0.0
     break_even_year: int | None = None
     # Walk annual cash flows to compute running cumulative hard savings
-    for idx, (s_cf, o_cf) in enumerate(zip(saas_cash_flows, oss_cash_flows, strict=True), start=1):
+    for idx, s_cf in enumerate(saas_cash_flows, start=1):
+        o_cf = oss_cash_flows[idx - 1]
         diff = s_cf - o_cf
         cum += diff
         # Record first year cumulative savings turn non-negative
