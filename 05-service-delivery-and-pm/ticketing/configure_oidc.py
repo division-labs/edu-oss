@@ -35,8 +35,8 @@ def _resolve_secret(key: str, default: str = "") -> str:
 DEFAULT_FRAPPE_GROUP_ROLE_MAP: dict[str, list[str]] = {
     "eduoss-admin": ["System Manager", "Agent Manager", "Agent"],
     "eduoss-ir-analyst": ["Agent Manager", "Agent"],
-    "eduoss-provost": ["Customer"],
-    "eduoss-dean-eng": ["Customer"],
+    "eduoss-provost": ["HD Customer"],
+    "eduoss-dean-eng": ["HD Customer"],
 }
 
 
@@ -101,8 +101,8 @@ def map_oidc_groups_to_frappe_roles(
                         # Map canonical EduOSS personas to their least-privilege Frappe Helpdesk roles.
                         "admin": ["System Manager", "Agent Manager", "Agent"],
                         "ir_analyst": ["Agent Manager", "Agent"],
-                        "provost": ["Customer"],
-                        "dean_eng": ["Customer"],
+                        "provost": ["HD Customer"],
+                        "dean_eng": ["HD Customer"],
                     }
                     # Bind each configured IdP group name to its resolved Frappe role list.
                     for rkey, grp_list in parsed.items():
@@ -123,8 +123,8 @@ def map_oidc_groups_to_frappe_roles(
             # Preserve first-seen role ordering while suppressing duplicate grants.
             if role not in resolved:
                 resolved.append(role)
-    # Fail closed to least-privilege Customer when no group matches a configured role.
-    return resolved or ["Customer"]
+    # Fail closed to least-privilege HD Customer when no group matches a configured role.
+    return resolved or ["HD Customer"]
 
 
 def build_frappe_oidc_payload(

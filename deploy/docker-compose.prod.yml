@@ -88,7 +88,7 @@ x-elt-env: &elt_env
   AWS_EC2_METADATA_DISABLED: "true"
 
 x-frappe-image: &frappe_image
-  image: ghcr.io/frappe/helpdesk@sha256:1f2c2f4e2dad3f9e83f3ab699332a393ff50db5642616644e27c84107cd98975
+  image: ghcr.io/frappe/helpdesk@sha256:73c99c57b0c9d82624b9153b4cfa4ef322b78ff66f01ef86de20f8292327ad26
 
 services:
   sis-postgres:
@@ -506,7 +506,7 @@ services:
 
   frappe-redis-cache:
     <<: *hardened_security
-    image: redis:7-alpine
+    image: redis:8-alpine
     restart: unless-stopped
     logging: *default_logging
     cap_add:
@@ -516,7 +516,7 @@ services:
       - SETUID
     pids_limit: 64
     cpus: 0.5
-    mem_limit: 192m
+    mem_limit: 256m
     tmpfs:
       - /tmp:mode=1777
       - /data:mode=1777
@@ -642,6 +642,7 @@ services:
       DB_PORT: "3306"
       MYSQL_ROOT_PASSWORD: ${FRAPPE_DB_ROOT_PASSWORD:-}
       MARIADB_ROOT_PASSWORD: ${FRAPPE_DB_ROOT_PASSWORD:-}
+      NLTK_DATA: /home/frappe/frappe-bench/sites/nltk_data
     volumes:
       - frappe_sites:/home/frappe/frappe-bench/sites
       - frappe_logs:/home/frappe/frappe-bench/logs
@@ -697,6 +698,7 @@ services:
     environment:
       FRAPPE_REDIS_CACHE: redis://frappe-redis-cache:6379
       FRAPPE_REDIS_QUEUE: redis://frappe-redis-queue:6379
+      NLTK_DATA: /home/frappe/frappe-bench/sites/nltk_data
     volumes:
       - frappe_sites:/home/frappe/frappe-bench/sites
       - frappe_logs:/home/frappe/frappe-bench/logs
@@ -756,6 +758,7 @@ services:
       BACKEND: frappe-backend:8000
       FRAPPE_SITE_NAME_HEADER: frontend
       SOCKETIO: frappe-websocket:9000
+      TRUST_UPSTREAM_FORWARDED_PROTO: "on"
       UPSTREAM_REAL_IP_ADDRESS: 127.0.0.1
       UPSTREAM_REAL_IP_HEADER: X-Forwarded-For
       UPSTREAM_REAL_IP_RECURSIVE: "off"
@@ -804,6 +807,65 @@ services:
       interval: 15s
       timeout: 5s
       retries: 5
+    networks:
+      - eduoss_data_internal
+
+  # Ephemeral control-plane provisioner & seeder (`docker compose --profile bootstrap run --rm bootstrap <cmd>`).
+  # Keeps runtime services (dagster-webserver, eduai) decoupled from admin provisioning credentials & seeding code.
+  bootstrap:
+    <<: *hardened_security
+    profiles: ["bootstrap"]
+    build:
+      context: ..
+      dockerfile: deploy/bootstrap.Dockerfile
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-bootstrap:${EDUOSS_IMAGE_TAG:-0.5.0-rc.4}
+    pull_policy: ${EDUOSS_PULL_POLICY:-missing}
+    restart: "no"
+    logging: *default_logging
+    pids_limit: 128
+    cpus: 1.0
+    mem_limit: 768m
+    tmpfs:
+      - /tmp:mode=1777
+      - /app/logs:mode=1777
+      - /home/eduoss/.cache:mode=1777
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      <<: *service_urls
+      EDUOSS_SECURITY_PROFILE: ${EDUOSS_SECURITY_PROFILE:-demo}
+      EDUOSS_BLUEPRINT_DIR: ${EDUOSS_BLUEPRINT_DIR:-/app/campus-overrides}
+      SIS_POSTGRES_HOST: sis-postgres
+      SIS_POSTGRES_PORT: "5432"
+      SIS_POSTGRES_DB: ${SIS_POSTGRES_DB:-sis_oltp}
+      SIS_POSTGRES_USER: ${SIS_POSTGRES_USER:-sis_admin}
+      SIS_POSTGRES_PASSWORD: ${SIS_POSTGRES_PASSWORD:-}
+      SIS_POSTGRES_PASSWORD_FILE: ${SIS_POSTGRES_PASSWORD_FILE:-}
+      SIS_POSTGRES_SSLMODE: ${SIS_POSTGRES_SSLMODE:-prefer}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-}
+      SUPERSET_USER: ${SUPERSET_USER:-admin}
+      SUPERSET_PASSWORD: ${SUPERSET_PASSWORD:-}
+      SUPERSET_PASSWORD_FILE: ${SUPERSET_PASSWORD_FILE:-}
+      OPENMETADATA_ADMIN_PASSWORD: ${OPENMETADATA_ADMIN_PASSWORD:-}
+      OM_BOT_JWT_TOKEN: ${OM_BOT_JWT_TOKEN:-}
+      OM_BOT_JWT_TOKEN_FILE: ${OM_BOT_JWT_TOKEN_FILE:-}
+      FRAPPE_USER: ${FRAPPE_USER:-Administrator}
+      FRAPPE_PASSWORD: ${FRAPPE_PASSWORD:-}
+      FRAPPE_PASSWORD_FILE: ${FRAPPE_PASSWORD_FILE:-}
+      OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_CLIENT_SECRET_FILE: ${OIDC_CLIENT_SECRET_FILE:-}
+      OIDC_ROLE_MAPPING_JSON: ${OIDC_ROLE_MAPPING_JSON:-}
+      EDUOSS_EMAIL_MODE: ${EDUOSS_EMAIL_MODE:-}
+      EMAIL_INTAKE_ADDRESS: ${EMAIL_INTAKE_ADDRESS:-}
+      TABULARIS_PUBLIC_URL: ${TABULARIS_PUBLIC_URL:-https://localhost}
+      TABULARIS_WEB_PROXY_SECRET: ${TABULARIS_WEB_PROXY_SECRET:-}
+    volumes:
+      - ../data:/app/data:rw
+      - dbt_target:/app/02-elt-and-orchestration/university_analytics/target:ro
     networks:
       - eduoss_data_internal
 

@@ -264,7 +264,7 @@ def check_host_and_env(
                 # Suggest `make start-core` for resource-constrained hosts.
                 STATUS_WARN,
                 f"{ram_gib:.1f} GiB host RAM (< 12 GiB recommended for full stack)",
-                "Use `make start CORE=1` for low-RAM hosts or allocate >= 12 GiB.",
+                "Allocate >= 12 GiB Docker RAM or lower EDUOSS_DUCKDB_MEM_LIMIT for constrained hosts.",
             )
         )
 
@@ -462,7 +462,7 @@ def check_data_and_ferpa(
                 # Warn in dev/demo or fail in production when BI snapshot is absent.
                 STATUS_WARN if eduoss_env in {"dev", "demo"} else STATUS_FAIL,
                 f"BI DuckDB snapshot not found at {bi_db}",
-                "Run `04-bi-and-analytics/superset/bootstrap_superset.py` or `make quickstart FULL=1`.",
+                "Run `make demo-up` (or `bootstrap build-snapshots`) to generate the L1/L2 BI snapshot.",
             )
         )
     else:
@@ -705,7 +705,7 @@ def check_data_and_ferpa(
                 # Report unreachable Postgres with `make start` / `make phase1-up` hint.
                 st,
                 f"PostgreSQL unreachable for RLS check ({exc})",
-                "Start Phase 1 Postgres via `make start` or `make phase1`.",
+                "Start the stack via `make demo-up` (or `make prod-up` in production).",
             )
         )
 
@@ -973,8 +973,8 @@ def check_ingress_and_services(
                 # List down required service names and startup command hint.
                 st,
                 f"{up_count}/{len(endpoints)} up; down required: {', '.join(down_required)}",
-                # Provide mode-appropriate startup command (`make start` vs `make prod-up`).
-                "Run `make start` (or `make prod-up` in production) to start services.",
+                # Provide mode-appropriate startup command (`make demo-up` vs `make prod-up`).
+                "Run `make demo-up` (or `make prod-up` in production) to start services.",
             )
         )
     else:
@@ -986,7 +986,7 @@ def check_ingress_and_services(
                 # List stopped optional consoles as WARN.
                 STATUS_WARN,
                 f"{up_count}/{len(endpoints)} up; down optional: {', '.join(down_optional)}",
-                "Run `make start` if you need all optional consoles.",
+                "Run `make demo-up` (or enable optional profiles) if you need all consoles.",
             )
         )
     return results
@@ -1105,7 +1105,7 @@ def check_backup_readiness(
                 # Escalate MinIO outage to FAIL in production, WARN in dev/demo.
                 st,
                 f"MinIO backup check unavailable ({exc})",
-                "Ensure MinIO is running and run `make minio-init`.",
+                "Ensure MinIO is running and run `docker compose --profile bootstrap run --rm bootstrap ensure-minio`.",
             )
         ]
 
@@ -1120,7 +1120,7 @@ def check_backup_readiness(
                 # Surface missing `lakehouse-backups` bucket with `make minio-init` hint.
                 st,
                 "Backup bucket 'lakehouse-backups' missing",
-                "Run `make minio-init` to create versioned backup bucket.",
+                "Run `make demo-up` or `bootstrap ensure-minio` to create the versioned backup bucket.",
             )
         ]
     if not versioned:
@@ -1132,7 +1132,7 @@ def check_backup_readiness(
                 # Enforce MinIO bucket versioning in production.
                 STATUS_WARN if eduoss_env != "production" else STATUS_FAIL,
                 "Bucket 'lakehouse-backups' versioning is not Enabled",
-                "Run `make minio-init` to enable MinIO bucket versioning.",
+                "Run `bootstrap ensure-minio` to enable MinIO bucket versioning.",
             )
         ]
     if latest is None:

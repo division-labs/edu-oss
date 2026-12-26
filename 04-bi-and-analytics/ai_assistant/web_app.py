@@ -2586,7 +2586,9 @@ class AssistantHandler(BaseHTTPRequestHandler):
             mod["validate_role_scoped_sql"](sql, role=role)
             superset_url = _create_superset_sandbox_query(role, question, sql)
             ticket_id, steward = _submit_to_frappe(role, question, sql, superset_url=superset_url)
-            ticket_url = f"{FRAPPE_PUBLIC_ORIGIN}/helpdesk/tickets/{ticket_id}"
+            # Route Agents to the Helpdesk Desk ticket view and Customers to the v16 /help/my-tickets view.
+            ticket_prefix = "/helpdesk/tickets" if role in {"admin", "ir_analyst_user"} else "/help/my-tickets"
+            ticket_url = f"{FRAPPE_PUBLIC_ORIGIN}{ticket_prefix}/{ticket_id}"
             # Serialize ticket + Superset sandbox links for the EduAI escalation card.
             out = json.dumps(
                 {

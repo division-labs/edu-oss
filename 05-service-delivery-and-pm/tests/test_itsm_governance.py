@@ -465,3 +465,30 @@ def test_frappe_hub_workspace_grid_and_workspace_manager_roles() -> None:
     assert "drawer.appendChild(firstLead);" in page_rt
 
 
+def test_frappe_v16_portal_deflection_visibility_and_kanban_v2_invariants() -> None:
+    """Pin Frappe Helpdesk v16.4.0 /help routing, RediSearch, KB visibility, and Kanban v2 5-column fit + fade."""
+    import yaml
+
+    compose = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
+    services = compose["services"]
+    assert services["frappe-redis-cache"]["image"] == "redis:8-alpine"
+    assert services["frappe-frontend"]["environment"]["TRUST_UPSTREAM_FORWARDED_PROTO"] == "on"
+
+    caddy = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
+    assert "path /help /help/* /helpdesk /helpdesk/*" in caddy
+
+    sso_src = (REPO_ROOT / "04-bi-and-analytics/ai_assistant/sso_auth.py").read_text(encoding="utf-8")
+    assert r"/(?:help|helpdesk|app|kanban|hub)" in sso_src
+
+    seed_src = (REPO_ROOT / "05-service-delivery-and-pm/ticketing/seed_frappe_helpdesk.py").read_text(encoding="utf-8")
+    assert '"visibility": visibility' in seed_src
+    assert '"parent_article_category"' in seed_src
+    assert 'visibility="Customers"' in seed_src
+    assert ".kn-board .kn-column" in seed_src
+    assert "min-width: 175px" in seed_src
+    assert ".eduoss-scroll-btn" in seed_src
+    assert 'data-scroll-bottom="1"' in seed_src or 'data-scroll-bottom=\\"1\\"' in seed_src
+    assert ".kanban .kanban-cards" not in seed_src
+
+
+

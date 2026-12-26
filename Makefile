@@ -16,7 +16,7 @@ V ?= 0
 VERBOSE ?= 0
 PULL ?= 0
 EDUOSS_PULL_POLICY ?=
-GHCR_IMAGES := eduoss-app eduoss-superset eduoss-cookbook eduoss-mlflow eduoss-tabularis eduoss-vscodium
+GHCR_IMAGES := eduoss-app eduoss-bootstrap eduoss-superset eduoss-cookbook eduoss-mlflow eduoss-tabularis eduoss-vscodium
 
 ifneq ($(filter 1 true yes,$(V) $(VERBOSE)),)
 export EDUOSS_VERBOSE := 1
@@ -29,8 +29,7 @@ endif
         init-campus purge-synthetic transition-standup transition-email export-ca doctor validate-env break-glass \
         seed dbt-build reconcile bronze-contract-check audit iac \
         backup-worm-init restore-drill deploy-upgrade rollback restore-live \
-        lint test verify security pdf vscode-setup \
-        quickstart start phase1 minio-init eduai dagster
+        lint test verify security pdf vscode-setup
 
 help: ## Show grouped edu-oss commands
 	@awk 'BEGIN {FS = ":.*##"; printf "\n\033[1medu-oss — Higher-Education Data & Analytics Stack Commands\033[0m\n"} \
@@ -46,8 +45,9 @@ bootstrap: ## Create Python 3.12 .venv (via uv) and copy .env.example -> .env
 DEMO_SCALE ?= full
 PROVISION_CONFIG ?=
 BUILD ?=
-demo-up: ## Launch turnkey Portal stack (DEMO_SCALE=full|ci, PULL=1, BUILD=1, PROVISION_CONFIG=..., V=1)
-	@$(VENV_PY) scripts/demo_stack.py up --scale $(DEMO_SCALE) $(if $(PROVISION_CONFIG),--config $(PROVISION_CONFIG),) $(if $(filter 1 true yes,$(BUILD)),--build,) $(if $(filter 1 true yes,$(PULL)),--pull-policy always,)
+DEV ?=
+demo-up: ## Launch turnkey Portal stack (DEMO_SCALE=full|ci, PULL=1, BUILD=1, DEV=1, PROVISION_CONFIG=..., V=1)
+	@$(VENV_PY) scripts/demo_stack.py up --scale $(DEMO_SCALE) $(if $(PROVISION_CONFIG),--config $(PROVISION_CONFIG),) $(if $(filter 1 true yes,$(BUILD)),--build,) $(if $(filter 1 true yes,$(DEV)),--dev,) $(if $(filter 1 true yes,$(PULL)),--pull-policy always,)
 
 demo-pull: ## Pull latest prebuilt multi-arch GHCR & upstream container images
 	@$(VENV_PY) scripts/demo_stack.py pull $(if $(PROVISION_CONFIG),--config $(PROVISION_CONFIG),)
@@ -164,19 +164,16 @@ endif
 SUITE ?= seams
 BASE_URL ?=
 DIAMOND_MODE ?= auto
-verify: ## Run live cross-service verification (SUITE=seams|diamond|smoke|all, default seams)
+verify: ## Run live cross-service verification (SUITE=seams|diamond|all, default seams)
 ifeq ($(SUITE),seams)
 	$(VENV_PY) scripts/verify_live_seams.py
 else ifeq ($(SUITE),diamond)
 	$(VENV_PY) scripts/verify_diamond_e2e.py --mode $(DIAMOND_MODE) $(if $(BASE_URL),--base-url "$(BASE_URL)",)
-else ifeq ($(SUITE),smoke)
-	@$(VENV_PY) scripts/eduoss_cli.py smoke-test
 else ifeq ($(SUITE),all)
 	$(VENV_PY) scripts/verify_live_seams.py
 	$(VENV_PY) scripts/verify_diamond_e2e.py --mode $(DIAMOND_MODE) $(if $(BASE_URL),--base-url "$(BASE_URL)",)
-	@$(VENV_PY) scripts/eduoss_cli.py smoke-test
 else
-	$(error Unknown SUITE='$(SUITE)'; expected seams, diamond, smoke, or all)
+	$(error Unknown SUITE='$(SUITE)'; expected seams, diamond, or all)
 endif
 
 REDTEAM ?= 0
@@ -203,32 +200,3 @@ pdf: ## Render edu-oss-playbook.pdf from docs/edu-oss-playbook.html via headless
 
 vscode-setup: ## Pre-install VS Code extensions (dbt, SQLFluff, Ruff, Python) and local ~/.pgpass
 	$(VENV_PY) scripts/setup_vscode_workbench.py
-
-##@ Local Host-Mode Dev (Optional)
-
-FULL ?= 0
-quickstart: ## Host-mode core stack (FULL=1 adds OpenMetadata, Superset, Frappe, Dagster & EduAI)
-	./scripts/quickstart.sh $(if $(filter 1 true yes,$(FULL)),--full,)
-
-CORE ?= 0
-start: ## Fast-resume initialized host-mode stack after stop/down (CORE=1 for Phase 1 + Dagster + EduAI)
-	$(VENV_PY) scripts/start_stack.py $(if $(filter 1 true yes,$(CORE)),--core,)
-
-ACTION ?= up
-phase1: ## Start or stop Phase 1 containers only (ACTION=up|down, default up)
-ifeq ($(ACTION),up)
-	docker compose -f 01-oltp-olap-and-dba/docker-compose.yml --profile phase1 up -d
-else ifeq ($(ACTION),down)
-	docker compose -f 01-oltp-olap-and-dba/docker-compose.yml --profile phase1 down
-else
-	$(error Unknown ACTION='$(ACTION)'; expected up or down)
-endif
-
-minio-init: ## Create versioned MinIO lakehouse & L2 ML buckets
-	$(VENV_PY) scripts/eduoss_cli.py minio-init
-
-eduai: ## Start standalone EduAI sensitivity-gated chat UI on http://127.0.0.1:8502
-	$(VENV_PY) 04-bi-and-analytics/ai_assistant/web_app.py
-
-dagster: ## Start standalone Dagster UI on http://127.0.0.1:3000
-	$(VENV_PY) -c "import os, subprocess; from pathlib import Path; r=Path.cwd(); d=r/'.dagster'; d.mkdir(exist_ok=True); env={**os.environ, 'DAGSTER_HOME': str(d), 'DUCKDB_PATH': str(r/'data/university_lakehouse.duckdb'), 'PYTHONPATH': str(r/'02-elt-and-orchestration')}; subprocess.run([str(r/'$(VENV_BIN)'/('dagster.exe' if os.name=='nt' else 'dagster')), 'dev', '-f', 'orchestration/definitions.py', '-h', '127.0.0.1', '-p', '3000'], cwd=r/'02-elt-and-orchestration', env=env, check=True)"

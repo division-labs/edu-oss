@@ -339,6 +339,101 @@ def _verify_superset_chart_builder(page: Page, base_url: str) -> int:
     return dataset_count
 
 
+def _verify_frappe_ticket_creation(page: Page, base_url: str, role_id: str) -> str:
+    """Verify Helpdesk UI ticket creation (KB deflection, conditional intake fields, submit & Kanban v2).
+
+    Args:
+        page: Authenticated Playwright page for the active persona.
+        base_url: Portal HTTPS origin (e.g., ``https://localhost``).
+        role_id: Active persona key (``"provost"`` Customer or ``"admin"`` Agent).
+
+    Returns:
+        Created ``HD Ticket`` ID string for post-run cleanup.
+    """
+    # Route Customers to v16 /help/my-tickets/new and Agents to /helpdesk/tickets/new.
+    is_customer = role_id == "provost"
+    target_path = "/help/my-tickets/new" if is_customer else "/helpdesk/tickets/new"
+    page.goto(f"{base_url}{target_path}", wait_until="networkidle")
+    page.wait_for_timeout(800)
+
+    # Locate the shared Subject input and exercise role-appropriate intake behavior.
+    subj_input = page.locator('input[placeholder="A short description"]').first
+    if is_customer:
+        # Type a campus census term and assert RediSearch KB deflection returns related articles.
+        subj_input.type("Census", delay=20)
+        page.wait_for_timeout(1000)
+        if "Related articles:" not in page.inner_text("body"):
+            raise AssertionError("Expected Customer Portal RediSearch KB deflection hits for 'Census'.")
+
+        # Switch Ticket Type to Campus Human-Subjects Survey and verify conditional fields appear.
+        page.locator("div.space-y-1\\.5:has-text('Ticket Type') button, div.space-y-1\\.5:has-text('Ticket Type') input").first.click()
+        page.wait_for_timeout(400)
+        page.locator("[role='option']:has-text('Campus Human-Subjects Survey')").first.click()
+        page.wait_for_timeout(400)
+        # Confirm conditional IRB/instrument fields render and accept input on the Default template.
+        body_srv = page.inner_text("body")
+        if "Survey Instrument Code" not in body_srv or "IRB Approval Number" not in body_srv:
+            raise AssertionError("Expected conditional Survey intake fields on HD Ticket Template Default.")
+        # Populate Survey Instrument Code and IRB Approval Number to verify field bindings.
+        page.locator("div.space-y-1\\.5:has-text('Survey Instrument Code') input").first.fill("E2E-SURVEY-2026")
+        page.locator("div.space-y-1\\.5:has-text('IRB Approval Number') input").first.fill("IRB-2026-0001")
+    else:
+        # Enter an Agent-side smoke subject without Customer deflection lookup.
+        subj_input.type("E2E Agent Ticket Smoke", delay=15)
+
+    # Fill the ProseMirror description editor and submit via the v16 Create ticket action.
+    page.locator(".ProseMirror").first.click()
+    page.keyboard.type("Automated E2E verification of Helpdesk UI ticket creation.")
+    page.wait_for_timeout(300)
+    page.locator("button:has-text('Create ticket')").first.click()
+    # Wait for navigation to the newly persisted ticket route and parse its ID.
+    expected_prefix = "/help/my-tickets/" if is_customer else "/helpdesk/tickets/"
+    page.wait_for_url(lambda u: expected_prefix in u and not u.endswith("/new"), timeout=15000)
+    # Parse trailing ticket ID segment and fail if form stayed on `/new`.
+    ticket_id = page.url.rstrip("/").split("/")[-1]
+    if not ticket_id or ticket_id == "new":
+        raise AssertionError(f"Expected created ticket ID in URL, got {page.url}")
+
+    # For Agents, verify /kanban/ renders the new card and passes 1280px 5-column fit + fade checks.
+    if not is_customer:
+        page.set_viewport_size({"width": 1280, "height": 800})
+        page.goto(f"{base_url}/kanban/", wait_until="networkidle")
+        page.wait_for_timeout(1200)
+        # Confirm the newly created ticket card appears immediately on the Kanban board.
+        if "E2E Agent Ticket Smoke" not in page.inner_text("body"):
+            raise AssertionError(f"Created ticket {ticket_id} did not appear on /kanban/.")
+        # Measure Kanban v2 board dimensions, columns, and scroll-overlay badges in the live DOM.
+        kanban_metrics = page.evaluate(
+            """() => {
+              const board = document.querySelector('.kn-board');
+              const cols = Array.from(document.querySelectorAll('.kn-board .kn-column'));
+              return {
+                hasBoard: !!board,
+                scrollWidth: board ? board.scrollWidth : 0,
+                clientWidth: board ? board.clientWidth : 0,
+                colNames: cols.map((c) => c.dataset.col || ''),
+                scrollBtnCount: cols.filter((c) => !!c.querySelector('.eduoss-scroll-btn')).length,
+                closedScrollBottom: document.querySelector('.kn-column[data-col="Closed"]')?.dataset.scrollBottom || '',
+              };
+            }"""
+        )
+        # Assert native v16 Kanban v2 DOM and exact 5-column higher-ed workflow names.
+        if not kanban_metrics["hasBoard"]:
+            raise AssertionError("Expected Frappe v16 Kanban v2 (.kn-board) on /kanban/.")
+        if kanban_metrics["colNames"] != ["Open", "In Progress", "On Hold", "QA", "Closed"]:
+            raise AssertionError(f"Unexpected Kanban columns: {kanban_metrics['colNames']}")
+        # Pin zero horizontal overflow at 1280px and confirm fade + chevron overlay on all 5 columns.
+        if kanban_metrics["scrollWidth"] > kanban_metrics["clientWidth"] + 1:
+            raise AssertionError(
+                f"Kanban board overflowed horizontally at 1280px "
+                f"(scrollWidth={kanban_metrics['scrollWidth']} > clientWidth={kanban_metrics['clientWidth']})."
+            )
+        # Require all 5 column chevron overlays and active bottom fade on the overflowing Closed column.
+        if kanban_metrics["scrollBtnCount"] != 5 or kanban_metrics["closedScrollBottom"] != "1":
+            raise AssertionError(f"Expected Kanban fade + chevron overlay on all columns: {kanban_metrics}")
+    return ticket_id
+
+
 def _is_ignored_e2e_response(status: int, url: str, blocked_prefixes: list[str]) -> bool:
     """Ignore expected RBAC blocks and harmless upstream optional probes during E2E asset checks.
 
@@ -353,6 +448,7 @@ def _is_ignored_e2e_response(status: int, url: str, blocked_prefixes: list[str])
     # Ignore intentional 401/403 responses on RBAC-blocked prefixes and Socket.IO polling probes.
     if any(bp in url for bp in blocked_prefixes):
         return True
+    # Engine.IO long-poll can return HTTP 400 ("Session ID unknown") when navigating between Frappe SPA & Desk
     if status == 400 and "/socket.io/" in url:
         return True
     # Ignore missing favicons across upstream web consoles.
@@ -425,6 +521,7 @@ def verify_portal_playwright(
     personas_by_id = {p.role_id: p for p in DEFAULT_PERSONAS}
     # Accumulate per-role verification outcomes across browser run.
     results: list[dict[str, object]] = []
+    probe_ticket_ids: list[str] = []
 
     # Iterate through each role in a fresh isolated BrowserContext (zero cookie leakage).
     with sync_playwright() as pw:
@@ -508,6 +605,14 @@ def verify_portal_playwright(
 
                 # Confirm Superset chart builder lists role-scoped datasets through the ingress.
                 superset_dataset_count = _verify_superset_chart_builder(page, str(plan["base_url"]))
+
+                # Verify Helpdesk ticket creation, KB deflection, and Kanban v2 for provost & admin.
+                frappe_ticket_id = ""
+                if role_id in {"provost", "admin"}:
+                    frappe_ticket_id = _verify_frappe_ticket_creation(page, str(plan["base_url"]), role_id)
+                    # Track created probe ticket IDs so the admin pass deletes them cleanly.
+                    if frappe_ticket_id:
+                        probe_ticket_ids.append(frappe_ticket_id)
 
                 # Visit every role-blocked URL and assert strict HTTP 401/403 enforcement.
                 blocked_checks: list[dict[str, object]] = []
@@ -593,6 +698,32 @@ def verify_portal_playwright(
                             # Record observed terminal status code for this paraphrase case.
                             decider_paraphrase_statuses[case_id] = got_status
                 finally:
+                    # Delete E2E probe tickets under the admin Frappe session using a live CSRF token.
+                    if role_id == "admin" and probe_ticket_ids:
+                        api_page.goto(f"{plan['base_url']}/kanban/", wait_until="networkidle")
+                        csrf = str(api_page.evaluate("() => (window.frappe && window.frappe.csrf_token) || ''"))
+                        # Issue authenticated DELETE requests for each created probe ticket and assert HTTP 200/202/404.
+                        for pid in list(probe_ticket_ids):
+                            # Run fetch() inside the authenticated Frappe Desk page so cookies & CSRF match.
+                            del_status = int(
+                                api_page.evaluate(
+                                    """async ([url, token]) => {
+                                      const res = await fetch(url, {
+                                        method: 'DELETE',
+                                        credentials: 'include',
+                                        headers: token ? { 'X-Frappe-CSRF-Token': token } : {},
+                                      });
+                                      return res.status;
+                                    }""",
+                                    # Pass ticket REST DELETE URL and Frappe CSRF header token.
+                                    [f"{plan['base_url']}/api/resource/HD Ticket/{pid}", csrf],
+                                )
+                            )
+                            # Fail fast if cleanup was rejected so probe tickets never pollute Kanban.
+                            if del_status not in (200, 202, 404):
+                                raise AssertionError(f"Failed to delete E2E probe ticket {pid} (HTTP {del_status})")
+                        probe_ticket_ids.clear()
+                    # Always close the auxiliary API probe tab before collecting role results.
                     api_page.close()
 
                 # Execute gateway DFW notebook inside VSCodium `/ide/` when requested under admin role.
@@ -608,6 +739,8 @@ def verify_portal_playwright(
                         # Record blocked route count, JS page errors, and unexpected 4xx/5xx assets.
                         "blocked_count": len(blocked_checks),
                         "superset_dataset_count": superset_dataset_count,
+                        # Track the created Frappe E2E ticket ID and browser error lists.
+                        "frappe_ticket_id": frappe_ticket_id,
                         "page_errors": page_errors,
                         "failed_assets": failed_assets,
                         # Record EduAI PII block status, Decider checks, and notebook execution output.

@@ -1,0 +1,18 @@
+# Optional local development overlay for zero-rebuild seeding & bootstrap iteration.
+# Bind-mounts control-plane provisioning scripts read-only into the ephemeral `bootstrap`
+# container while keeping deploy/docker-compose.prod.yml immutable for production & GHCR releases.
+# Usage: make demo-up DEV=1
+#   or:  docker compose -f deploy/docker-compose.prod.yml -f deploy/docker-compose.dev.yml --profile bootstrap run --rm bootstrap seed-frappe
+services:
+  bootstrap:
+    volumes:
+      - ../data:/app/data:rw
+      - dbt_target:/app/02-elt-and-orchestration/university_analytics/target:ro
+      - ../scripts:/app/scripts:ro
+      - ../01-oltp-olap-and-dba:/app/01-oltp-olap-and-dba:ro
+      - ../02-elt-and-orchestration/university_analytics/models:/app/02-elt-and-orchestration/university_analytics/models:ro
+      - ../02-elt-and-orchestration/university_analytics/seeds:/app/02-elt-and-orchestration/university_analytics/seeds:ro
+      - ../03-data-governance:/app/03-data-governance:ro
+      - ../04-bi-and-analytics/superset:/app/04-bi-and-analytics/superset:ro
+      - ../04-bi-and-analytics/Campus-Data-Literacy-Guide.md:/app/04-bi-and-analytics/Campus-Data-Literacy-Guide.md:ro
+      - ../05-service-delivery-and-pm:/app/05-service-delivery-and-pm:ro

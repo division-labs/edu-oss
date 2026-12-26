@@ -80,56 +80,6 @@ def cmd_bootstrap(repo_root: Path = REPO_ROOT) -> int:
     return 0
 
 
-def cmd_minio_init(repo_root: Path = REPO_ROOT) -> int:
-    """Create all EduOSS lakehouse/backup/ML MinIO buckets and enable Gold/Backup versioning.
-
-    Args:
-        repo_root: Repository root directory.
-
-    Returns:
-        Exit status code ``0``.
-    """
-    # Import MinIO SDK lazily so non-MinIO subcommands stay lightweight.
-    from minio import Minio
-    from minio.commonconfig import ENABLED
-    from minio.versioningconfig import VersioningConfig
-
-    # Load `.env` and construct MinIO root client from endpoint + secret helpers.
-    from scripts.runtime_secrets import get_secret
-    _load_env_file(repo_root / ".env")
-    endpoint = os.getenv("MINIO_ENDPOINT", "http://localhost:9000")
-    secure = endpoint.startswith("https://")
-    # Strip scheme and trailing slash before constructing `Minio(host, ...)`.
-    host = endpoint.replace("https://", "").replace("http://", "").rstrip("/")
-    client = Minio(
-        host,
-        # Resolve root access and secret keys via `<KEY>_FILE` or env vars.
-        access_key=get_secret("MINIO_ROOT_USER", "minioadmin"),
-        secret_key=get_secret("MINIO_ROOT_PASSWORD", "change_me_local_minio"),
-        secure=secure,
-    )
-    # Enumerate Bronze, Silver, Gold, Backup, ML feature, and ML model buckets.
-    buckets = [
-        os.getenv("MINIO_BUCKET_BRONZE", "lakehouse-bronze"),
-        os.getenv("MINIO_BUCKET_SILVER", "lakehouse-silver"),
-        # Gold and immutable backup buckets (versioning enabled below).
-        os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold"),
-        os.getenv("MINIO_BUCKET_BACKUP", "lakehouse-backups"),
-        # ML feature store and MLflow model artifact buckets.
-        os.getenv("MINIO_BUCKET_ML_FEATURES", "lakehouse-ml-features"),
-        os.getenv("MINIO_BUCKET_ML_MODELS", "lakehouse-ml-models"),
-    ]
-    # Idempotently create missing buckets and enable versioning on Gold/Backup/ML buckets.
-    for bucket in buckets:
-        if not client.bucket_exists(bucket):
-            client.make_bucket(bucket)
-    # Enable S3 object versioning for Gold, Backup, and ML buckets (skipping Bronze/Silver).
-    for bucket in buckets[2:]:
-        client.set_bucket_versioning(bucket, VersioningConfig(ENABLED))
-    print(f"Initialized MinIO buckets: {', '.join(buckets)}")
-    return 0
-
-
 def cmd_dbt_build(repo_root: Path = REPO_ROOT) -> int:
     """Run ``dbt deps``, ``dbt build``, and ``dbt docs generate`` against the DuckDB lakehouse.
 
@@ -185,70 +135,6 @@ def _resolve_local_ca_verify(repo_root: Path = REPO_ROOT) -> bool | str:
         CA bundle path string when present, else ``True`` for system trust.
     """
     return resolve_local_ca_verify(repo_root)
-
-
-def cmd_smoke_test() -> int:
-    """Probe local service health endpoints and verify role-scoped EduAI ``/api/history``.
-
-    Returns:
-        ``0`` when all endpoints respond HTTP 200/302 and EduAI returns starter queries, else ``1``.
-
-    Raises:
-        TypeError: If EduAI ``/api/history`` returns an unexpected payload shape.
-    """
-    # Disable insecure-cert warnings when probing local Tabularis HTTPS endpoint.
-    import requests
-
-    verify_tls = _resolve_local_ca_verify()
-    ai_port = os.getenv("IR_AI_PORT", "8502")
-    # List all local console health/landing URLs expected in `make start` dev topology.
-    endpoints = (
-        "http://127.0.0.1:9000/minio/health/live",
-        "https://127.0.0.1:8978/healthz",
-        # Dagster, OpenMetadata, Superset, Frappe, Zensical Cookbook, and EduAI endpoints.
-        "http://127.0.0.1:3000/",
-        "http://127.0.0.1:8585/",
-        "http://127.0.0.1:8088/health",
-        "http://127.0.0.1:8089/api/method/ping",
-        # Static Cookbook server and EduAI history probe.
-        "http://127.0.0.1:3080/",
-        f"http://127.0.0.1:{ai_port}/api/history",
-    )
-    # Probe each endpoint sequentially and abort with exit code 1 on any non-200/302 status.
-    for url in endpoints:
-        # Catch socket/connection errors as HTTP 000 so smoke test reports clean failures.
-        try:
-            # Verify HTTPS endpoints against the local CA bundle without following login redirects.
-            resp = requests.get(
-                url,
-                verify=verify_tls if url.startswith("https://") else True,
-                # Disable redirects so OIDC login redirects surface as HTTP 302 within a bounded timeout.
-                allow_redirects=False,
-                timeout=5,
-            )
-            # Capture the raw HTTP status code from the non-redirected probe response.
-            code = resp.status_code
-        except requests.RequestException:
-            code = 0
-        # Print aligned status line and fail fast if any endpoint is down.
-        print(f"  {url:<48} -> HTTP {code:03d}")
-        if code not in (200, 302):
-            return 1
-
-    # Verify EduAI role header propagation returns valid role-scoped starter prompts.
-    rls = requests.get(
-        f"http://127.0.0.1:{ai_port}/api/history",
-        headers={"X-Eduoss-Role": "dean_eng_user"},
-        timeout=5,
-    )
-    # Validate JSON structure returned for `dean_eng_user` starter queries.
-    rls.raise_for_status()
-    payload = rls.json()
-    # Confirm `starters` list is present in JSON payload before returning success.
-    if not isinstance(payload.get("starters"), list):
-        raise TypeError("Unexpected EduAI /api/history response payload.")
-    print("  EduAI role-scoped /api/history check            -> OK")
-    return 0
 
 
 def clean_runtime_data(repo_root: Path = REPO_ROOT) -> None:
@@ -326,10 +212,9 @@ def cmd_reset(repo_root: Path = REPO_ROOT, *, rotate_ca: bool = False) -> int:
     Returns:
         Exit status code ``0``.
     """
-    # Stop host processes, remove all Compose volumes, and clear local runtime data/logs.
-    from scripts.stop_stack import stop_compose_stacks, stop_host_processes
+    # Remove all Compose containers/volumes and clear local runtime data/logs.
+    from scripts.stop_stack import stop_compose_stacks
 
-    stop_host_processes()
     stop_compose_stacks(action="down", remove_volumes=True)
     clean_runtime_data(repo_root)
     # Optionally rotate the local demo Root CA keypair and macOS keychain entries.
@@ -595,7 +480,7 @@ def cmd_demo_pull(repo_root: Path = REPO_ROOT) -> int:
 
 
 def cmd_stop(repo_root: Path = REPO_ROOT, *, remove_containers: bool = False) -> int:
-    """Pause or tear down all Compose stacks and local host processes (preserving volumes).
+    """Pause or tear down unified Compose stacks (preserving volumes).
 
     Args:
         repo_root: Repository root directory.
@@ -604,10 +489,9 @@ def cmd_stop(repo_root: Path = REPO_ROOT, *, remove_containers: bool = False) ->
     Returns:
         Exit status code ``0``.
     """
-    # Stop local Dagster/EduAI processes and stop or remove Compose containers across all profiles.
-    from scripts.stop_stack import stop_compose_stacks, stop_host_processes
+    # Stop or remove unified Compose containers across all profiles without wiping volumes.
+    from scripts.stop_stack import stop_compose_stacks
 
-    stop_host_processes()
     stop_compose_stacks(action="down" if remove_containers else "stop", remove_volumes=False)
     return 0
 
@@ -634,11 +518,9 @@ def main(argv: list[str] | None = None) -> int:
             # Pause or remove containers across all profiles without deleting volumes.
             "stop",
             "down",
-            # Data lakehouse setup, dbt build, reconciliation, and health smoke tests.
-            "minio-init",
+            # Unified dbt Core build and shadow-reconciliation subcommands.
             "dbt-build",
             "reconcile",
-            "smoke-test",
             # Cleanup, factory reset, and full fresh-clone distclean verbs.
             "clean",
             "reset",
@@ -664,12 +546,10 @@ def main(argv: list[str] | None = None) -> int:
         "demo-pull": lambda: cmd_demo_pull(REPO_ROOT),
         "stop": lambda: cmd_stop(REPO_ROOT, remove_containers=False),
         "down": lambda: cmd_stop(REPO_ROOT, remove_containers=True),
-        # MinIO bucket provisioning, dbt build, shadow reconciliation, and smoke checks.
-        "minio-init": lambda: cmd_minio_init(REPO_ROOT),
+        # dbt Core Medallion build and shadow-reconciliation verbs.
         "dbt-build": lambda: cmd_dbt_build(REPO_ROOT),
         "reconcile": lambda: cmd_reconcile(REPO_ROOT),
-        "smoke-test": cmd_smoke_test,
-        # Cleanup, factory reset, full fresh-clone distclean, Bronze contract gate, and prod launch.
+        # Cache cleanup, factory reset, and guarded fresh-clone distclean verbs.
         "clean": lambda: cmd_clean(REPO_ROOT),
         "reset": lambda: cmd_reset(REPO_ROOT, rotate_ca=bool(args.rotate_ca)),
         "distclean": lambda: cmd_distclean(REPO_ROOT, confirm=bool(args.confirm)),

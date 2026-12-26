@@ -636,11 +636,19 @@ def test_tabularis_capabilities_guard_and_demo_tls_probe_uses_base_url() -> None
 
 
 def test_makefile_streamlined_grammar_and_distclean_safety(tmp_path: Path) -> None:
-    """Verify streamlined Makefile sections, 6 GHCR images, complete runtime cleanup, and safe distclean dry-run."""
+    """Verify streamlined Makefile sections, 7 GHCR images, complete runtime cleanup, and safe distclean dry-run."""
     from scripts.eduoss_cli import clean_runtime_data, cmd_clean, cmd_distclean
 
     mk = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
-    for img in ("eduoss-app", "eduoss-superset", "eduoss-cookbook", "eduoss-mlflow", "eduoss-tabularis", "eduoss-vscodium"):
+    for img in (
+        "eduoss-app",
+        "eduoss-bootstrap",
+        "eduoss-superset",
+        "eduoss-cookbook",
+        "eduoss-mlflow",
+        "eduoss-tabularis",
+        "eduoss-vscodium",
+    ):
         assert img in mk
     assert "distclean:" in mk and "##@ Turnkey Lifecycle & Cleanup" in mk
     assert "pinned 10-seam" not in mk
@@ -683,4 +691,49 @@ def test_makefile_streamlined_grammar_and_distclean_safety(tmp_path: Path) -> No
     keep.write_text("keep", encoding="utf-8")
     assert cmd_distclean(tmp_path, confirm=False) == 0
     assert keep.is_file()
+
+
+def test_bootstrap_rollover_layers_and_dev_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify 3-layer production rollover gating, EDUOSS_BLUEPRINT_DIR overrides, and ephemeral bootstrap dev mount."""
+    from scripts.console_provisioners import resolve_blueprint_path, should_skip_synthetic_sis
+
+    monkeypatch.delenv("EDUOSS_ENV", raising=False)
+    monkeypatch.delenv("EDUOSS_SECURITY_PROFILE", raising=False)
+    monkeypatch.delenv("SOURCE_MODE", raising=False)
+    assert should_skip_synthetic_sis(tmp_path) is False
+
+    monkeypatch.setenv("EDUOSS_ENV", "production")
+    assert should_skip_synthetic_sis(tmp_path) is True
+
+    monkeypatch.setenv("EDUOSS_ENV", "demo")
+    monkeypatch.setenv("EDUOSS_SECURITY_PROFILE", "standup")
+    assert should_skip_synthetic_sis(tmp_path) is True
+
+    monkeypatch.setenv("EDUOSS_SECURITY_PROFILE", "demo")
+    monkeypatch.setenv("SOURCE_MODE", "campus")
+    assert should_skip_synthetic_sis(tmp_path) is True
+
+    monkeypatch.setenv("SOURCE_MODE", "synthetic")
+    (tmp_path / "data").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "data" / ".campus_initialized").write_text("ok", encoding="utf-8")
+    assert should_skip_synthetic_sis(tmp_path) is True
+
+    override_dir = tmp_path / "campus-overrides"
+    override_file = override_dir / "03-data-governance" / "glossary" / "higher_ed_business_glossary.yaml"
+    override_file.parent.mkdir(parents=True, exist_ok=True)
+    override_file.write_text("terms: []\n", encoding="utf-8")
+    monkeypatch.setenv("EDUOSS_BLUEPRINT_DIR", str(override_dir))
+    assert resolve_blueprint_path("03-data-governance/glossary/higher_ed_business_glossary.yaml", tmp_path) == override_file.resolve()
+    assert resolve_blueprint_path("03-data-governance/glossary/missing.yaml", tmp_path) == (
+        tmp_path / "03-data-governance/glossary/missing.yaml"
+    )
+    # Path traversal outside EDUOSS_BLUEPRINT_DIR falls back to repo root
+    assert resolve_blueprint_path("../outside.yaml", tmp_path) == tmp_path / "../outside.yaml"
+
+    demo_mod = runpy.run_path(str(REPO_ROOT / "scripts" / "demo_stack.py"))
+    assert demo_mod["_bootstrap_compose_files"](REPO_ROOT, dev_mount=False) == ()
+    assert demo_mod["_bootstrap_compose_files"](REPO_ROOT, dev_mount=True) == ("deploy/docker-compose.dev.yml",)
+
 

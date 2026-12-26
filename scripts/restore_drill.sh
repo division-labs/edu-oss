@@ -238,10 +238,10 @@ EOF
   DBT_PASSED=1
 fi
 
-# 3. Optional live stack smoke check
+# 3. Optional live stack verification check
 SMOKE_PASSED="null"
 if [[ "$WITH_LIVE_SMOKE" -eq 1 ]]; then
-  if make verify SUITE=smoke >/dev/null 2>&1; then
+  if make verify SUITE=seams >/dev/null 2>&1; then
     SMOKE_PASSED="true"
   else
     SMOKE_PASSED="false"

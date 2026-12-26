@@ -28,6 +28,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SCRIPTS_DIR = str(_REPO_ROOT / "scripts")
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
+from console_provisioners import resolve_blueprint_path
 from runtime_secrets import get_secret
 from service_clients import login_superset
 
@@ -102,7 +103,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.brand_tokens import BRAND_PALETTE, FONT_DISPLAY, FONT_SANS, KANBAN_STATUS_PILLS
+from scripts.brand_tokens import BRAND_PALETTE, FONT_SANS, KANBAN_STATUS_PILLS
 
 SLA_TO_PRIORITY = {
     "P1_Critical": "Urgent",
@@ -358,16 +359,23 @@ class FrappeClient(SharedFrappeClient):
             timeout=15,
         ).raise_for_status()
 
-    def ensure_article_category(self, category_name: str) -> str:
-        """Return existing ``HD Article Category`` ID or create a new one.
+    def ensure_article_category(
+        self,
+        category_name: str,
+        *,
+        parent_article_category: str | None = None,
+        is_group: int = 0,
+    ) -> str:
+        """Create or update an ``HD Article Category`` (including optional subcategory hierarchy).
 
         Args:
-            category_name: Knowledge Base category display name.
+            category_name: Human-readable Knowledge Base category title.
+            parent_article_category: Optional parent ``HD Article Category`` name for subcategories.
+            is_group: ``1`` when this category serves as a parent container for subcategories.
 
         Returns:
-            Frappe ``HD Article Category`` document name/ID.
+            Frappe document name of the created or existing ``HD Article Category``.
         """
-        # Check whether the requested KB category already exists in Frappe.
         r = self.session.get(
             f"{self.base_url}/api/resource/HD Article Category",
             # Filter category resource by exact `category_name`.
@@ -375,32 +383,51 @@ class FrappeClient(SharedFrappeClient):
             timeout=15,
         )
         r.raise_for_status()
-        # Return existing category document ID when already present.
+        # Update existing category hierarchy/group flags in place or create a new category.
         existing = r.json().get("data", [])
+        payload: dict[str, Any] = {"category_name": category_name, "is_group": is_group}
+        # Attach optional parent category when building v16 KB subcategory trees.
+        if parent_article_category:
+            payload["parent_article_category"] = parent_article_category
         if existing:
-            return str(existing[0]["name"])
-        # Create missing KB category and return its assigned document name.
+            cat_id = str(existing[0]["name"])
+            # Keep existing category synced with desired parent/group attributes.
+            self.session.put(
+                f"{self.base_url}/api/resource/HD Article Category/{cat_id}",
+                # Submit updated category payload with 15s HTTP timeout.
+                json=payload,
+                timeout=15,
+            ).raise_for_status()
+            return cat_id
+        # Insert a new HD Article Category record when none exists for `category_name`.
         res = self.session.post(
             f"{self.base_url}/api/resource/HD Article Category",
-            # Send minimal category payload with 15s timeout.
-            json={"category_name": category_name},
+            # Submit initial category definition and return its assigned document name.
+            json=payload,
             timeout=15,
         )
         res.raise_for_status()
         return str(res.json()["data"]["name"])
 
-    def ensure_article(self, title: str, markdown_text: str, category: str) -> str:
-        """Render Markdown to HTML and upsert a published ``HD Article`` in Frappe KB.
+    def ensure_article(
+        self,
+        title: str,
+        markdown_text: str,
+        category: str,
+        *,
+        visibility: str = "Customers",
+    ) -> str:
+        """Render Markdown to HTML and upsert a Published ``HD Article`` with explicit v16 visibility.
 
         Args:
-            title: Knowledge Base article title.
-            markdown_text: Source Markdown content rendered via ``MarkdownIt``.
-            category: Parent ``HD Article Category`` document name.
+            title: Exact KB article title.
+            markdown_text: Source Markdown body converted to HTML via ``MD_RENDERER``.
+            category: Owning ``HD Article Category`` document name.
+            visibility: Frappe v16 visibility scope (``"Public"``, ``"Customers"``, or ``"Private"``).
 
         Returns:
-            Frappe ``HD Article`` document name/ID string.
+            Frappe document name of the created or updated ``HD Article``.
         """
-        # Convert CommonMark + GFM tables into clean HTML for Frappe's rich-text KB viewer.
         html_content = MD_RENDERER.render(markdown_text)
         # Look up existing `HD Article` by exact title.
         r = self.session.get(
@@ -410,33 +437,55 @@ class FrappeClient(SharedFrappeClient):
             timeout=15,
         )
         r.raise_for_status()
-        # Update existing KB article HTML in place, else create a newly published article.
+        # Build published article payload carrying explicit v16 visibility scope.
         existing = r.json().get("data", [])
+        payload = {
+            "content": html_content,
+            "category": category,
+            # Keep seeded articles Published with scoped Customer/Private visibility.
+            "status": "Published",
+            "visibility": visibility,
+        }
         if existing:
             art_name = str(existing[0]["name"])
-            # Overwrite HTML body, category, and ensure `Published` visibility.
+            # Overwrite HTML body, category, and v16 visibility on existing article.
             self.session.put(
                 f"{self.base_url}/api/resource/HD Article/{art_name}",
-                # Sync HTML body, category, and Published flag.
-                json={"content": html_content, "category": category, "status": "Published"},
+                # Send updated HTML and visibility fields with 15s timeout.
+                json=payload,
                 timeout=15,
             ).raise_for_status()
+            # Return preserved Frappe article document ID.
             return art_name
         # Insert new `Published` KB article when title does not exist yet.
         res = self.session.post(
             f"{self.base_url}/api/resource/HD Article",
-            json={
-                # Article title, rendered HTML body, category link, and Published status.
-                "title": title,
-                "content": html_content,
-                "category": category,
-                # Publish immediately so portal requesters can view deflection guides.
-                "status": "Published",
-            },
+            # Merge article title into shared payload for initial POST creation.
+            json={"title": title, **payload},
             timeout=15,
         )
         res.raise_for_status()
         return str(res.json()["data"]["name"])
+
+    def rebuild_kb_search_index(self) -> None:
+        """Build RediSearch KB index and pre-warm both Gunicorn workers for instant Customer Portal deflection."""
+        # Trigger RediSearch FT.CREATE/indexing on frappe-redis-cache and warm TextBlob workers.
+        try:
+            idx_resp = self.session.post(f"{self.base_url}/api/method/helpdesk.search.build_index", timeout=30)
+            # Log non-fatal warning when RediSearch index build returns non-2xx.
+            if not idx_resp.ok:
+                print(f"Warning: helpdesk.search.build_index returned {idx_resp.status_code}: {idx_resp.text[:200]}")
+            else:
+                # Hit article.search twice so both Gunicorn workers import TextBlob before user load.
+                for _ in range(2):
+                    self.session.post(
+                        f"{self.base_url}/api/method/helpdesk.api.article.search",
+                        # Run a representative census deflection query with 30s cold-load budget.
+                        json={"query": "census"},
+                        timeout=30,
+                    )
+        except requests.RequestException as exc:
+            print(f"Warning: helpdesk.search.build_index skipped: {exc}")
 
     def cleanup_upstream_defaults(self) -> None:
         """Remove upstream Frappe Helpdesk SaaS boilerplate items not part of edu-oss."""
@@ -466,14 +515,7 @@ class FrappeClient(SharedFrappeClient):
             for row in comm_resp.json().get("data", []):
                 self.session.delete(f"{self.base_url}/api/resource/Communication/{row['name']}", timeout=15)
 
-        # Delete stock Frappe Intro article and retired SOP articles moved to Cookbook.
-        for art_title in (
-            "Introduction",
-            "SOP-01: IPEDS Fall Enrollment Runbook",
-            # Retired onboarding guide now hosted exclusively in Zensical Cookbook.
-            "Onboarding: New Analytics Engineer (30-60-90 Days)",
-        ):
-            # Look up deprecated Saved Reply title.
+        for art_title in ("Introduction",):
             r = self.session.get(
                 # Query articles still linked to this category ID.
                 f"{self.base_url}/api/resource/HD Article",
@@ -486,41 +528,6 @@ class FrappeClient(SharedFrappeClient):
                 for row in r.json().get("data", []):
                     self.session.delete(f"{self.base_url}/api/resource/HD Article/{row['name']}", timeout=15)
 
-        # Remove legacy lowercase `edu-oss ...` Desk objects superseded by Title-Case `EduOSS ...`.
-        for old_doctype, old_name in (
-            ("Kanban Board", "edu-oss Triage Board"),
-            ("Kanban Board", "EduOSS Triage Board"),
-            ("Workspace", "edu-oss Hub"),
-            # Legacy PM Dashboard & Kanban Script names replaced in v0.5.0.
-            ("Dashboard", "edu-oss PM Dashboard"),
-            ("Client Script", "edu-oss Kanban Layout Fix"),
-        ):
-            # Look up superseded Desk record before issuing DELETE.
-            r_old = self.session.get(
-                f"{self.base_url}/api/resource/{old_doctype}",
-                # Query exact legacy doctype name before issuing DELETE.
-                params={"filters": f'[["name","=","{old_name}"]]'},
-                timeout=15,
-            )
-            # Delete superseded object only if it exists in MariaDB.
-            if r_old.ok and r_old.json().get("data"):
-                self.session.delete(f"{self.base_url}/api/resource/{old_doctype}/{old_name}", timeout=15)
-
-        # Remove older ampersand-named Saved Reply superseded by `... and Cooldown Gate`.
-        for sr_title in ("Campus Survey IRB & Cooldown Gate",):
-            # Look up upstream SaaS team names unused in campus IR workflows.
-            r = self.session.get(
-                f"{self.base_url}/api/resource/HD Saved Reply",
-                # Filter Saved Reply records by legacy ampersand title.
-                params={"filters": f'[["name","=","{sr_title}"]]'},
-                timeout=15,
-            )
-            # Delete matching deprecated Saved Reply if found.
-            if r.ok:
-                for row in r.json().get("data", []):
-                    self.session.delete(f"{self.base_url}/api/resource/HD Saved Reply/{row['name']}", timeout=15)
-
-        # Remove stock Frappe SaaS teams ("Billing", "Product Experts").
         for team_name in ("Billing", "Product Experts"):
             # Query upstream default ticket type name.
             r = self.session.get(
@@ -694,7 +701,21 @@ class FrappeClient(SharedFrappeClient):
             timeout=15,
         ).raise_for_status()
 
-        # Ensure the 5 IR-specific `HD Ticket Type` categories exist.
+        # Set HD Settings defaults so new tickets inherit Open/Medium/Ad-Hoc Data Request.
+        self.session.put(
+            f"{self.base_url}/api/resource/HD Settings/HD Settings",
+            json={
+                "default_priority": "Medium",
+                # Align default ticket type and status with higher-ed IR intake schemas.
+                "default_ticket_type": "Ad-Hoc Data Request",
+                "default_ticket_status": "Open",
+                # Reopened tickets return to Open rather than legacy Replied status.
+                "ticket_reopen_status": "Open",
+            },
+            timeout=15,
+        ).raise_for_status()
+
+        # Register the 5 canonical IR intake ticket types matching intake_schemas.yaml.
         ticket_types = [
             "Ad-Hoc Data Request",
             "Dashboard Access or Bug",
@@ -722,23 +743,179 @@ class FrappeClient(SharedFrappeClient):
                 ).raise_for_status()
 
     def ensure_survey_custom_fields(self) -> None:
-        """Seed structured Campus Human-Subjects Survey intake fields on HD Ticket."""
-        # Conditionally show IRB and survey window fields only when ticket_type matches human-subjects surveys.
-        cond = "eval:doc.ticket_type=='Campus Human-Subjects Survey'"
-        specs = [
-            # Instrument code and IRB approval identifier fields.
-            ("HD Ticket-custom_instrument_code", "custom_instrument_code", "Survey Instrument Code", "Data", "ticket_type"),
-            ("HD Ticket-custom_irb_approval_number", "custom_irb_approval_number", "IRB Approval Number", "Data", "custom_instrument_code"),
-            # Proposed launch start and end dates evaluated by Dagster's cooldown sensor.
-            ("HD Ticket-custom_proposed_start_date", "custom_proposed_start_date", "Proposed Start Date", "Date", "custom_irb_approval_number"),
-            ("HD Ticket-custom_proposed_end_date", "custom_proposed_end_date", "Proposed End Date", "Date", "custom_proposed_start_date"),
+        """Seed all 5 intake-schema Custom Fields, HD Ticket defaults, and Default ticket template."""
+        # Build Frappe `depends_on` formulas scoping each intake schema to its Ticket Type.
+        cond_adhoc = "eval:doc.ticket_type=='Ad-Hoc Data Request'"
+        cond_bug = "eval:doc.ticket_type=='Dashboard Access or Bug'"
+        cond_ext_srv = "eval:doc.ticket_type=='External Institutional Survey'"
+        # Separate IRB campus human-subjects surveys from strategic project proposals.
+        cond_campus_srv = "eval:doc.ticket_type=='Campus Human-Subjects Survey'"
+        cond_proj = "eval:doc.ticket_type=='Strategic Project Proposal'"
+
+        # Declare all 14 conditional HD Ticket custom fields chained in form display order.
+        specs: list[tuple[str, str, str, str, str, str, str]] = [
+            # 1. Ad-Hoc Data Request: audience tier, public-release flag, and requested deadline.
+            (
+                "HD Ticket-custom_target_audience",
+                "custom_target_audience",
+                "Target Audience",
+                # Dropdown selecting internal vs. executive vs. public release scope.
+                "Select",
+                "ticket_type",
+                cond_adhoc,
+                "Internal Department\nDean / Provost\nBoard / Executive\nExternal Public",
+            ),
+            # Flag requests destined for external publication requiring FERPA n < 10 suppression.
+            (
+                "HD Ticket-custom_external_public_release",
+                "custom_external_public_release",
+                "External Public Release (FERPA n < 10)",
+                # Boolean checkbox anchored directly after Target Audience.
+                "Check",
+                "custom_target_audience",
+                cond_adhoc,
+                "",
+            ),
+            # Capture hard governance or Board packet deadlines for SLA prioritization.
+            (
+                "HD Ticket-custom_hard_deadline",
+                "custom_hard_deadline",
+                "Requested Deadline",
+                # Date picker anchored after the FERPA public-release checkbox.
+                "Date",
+                "custom_external_public_release",
+                cond_adhoc,
+                "",
+            ),
+            # 2. Dashboard Access or Bug: target BI/AI/Cookbook surface and requested role tier.
+            (
+                "HD Ticket-custom_dashboard_or_app",
+                "custom_dashboard_or_app",
+                "Dashboard or App Area",
+                # Free-text identifier for the Superset dashboard, EduAI view, or Cookbook page.
+                "Data",
+                "custom_hard_deadline",
+                cond_bug,
+                "",
+            ),
+            # Capture requested RBAC/RLS persona tier for Superset or Helpdesk access requests.
+            (
+                "HD Ticket-custom_requested_role",
+                "custom_requested_role",
+                "Requested Access Role",
+                # Select options aligned with EduOSS OIDC role tiers.
+                "Select",
+                "custom_dashboard_or_app",
+                cond_bug,
+                "Provost\nDean (ENG)\nIR Analyst\nAdmin",
+            ),
+            # 3. External Institutional Survey: statutory instrument selector and census snapshot version.
+            (
+                "HD Ticket-custom_external_survey_instrument",
+                "custom_external_survey_instrument",
+                "Statutory / External Survey",
+                # Select federal, CDS, ranking, or regional accreditation instrument.
+                "Select",
+                "custom_requested_role",
+                cond_ext_srv,
+                "IPEDS_EF\nIPEDS_GR\nCommon_Data_Set\nUS_News\nAccreditation_HLC_SACSCOC",
+            ),
+            # Pin canonical census snapshot_version for reproducible statutory filings.
+            (
+                "HD Ticket-custom_snapshot_version",
+                "custom_snapshot_version",
+                "Target Census Snapshot Version",
+                # Free-text snapshot version anchor (e.g., 1 or restated version).
+                "Data",
+                "custom_external_survey_instrument",
+                cond_ext_srv,
+                "",
+            ),
+            # 4. Campus Human-Subjects Survey: instrument code, IRB approval, and contact window.
+            (
+                "HD Ticket-custom_instrument_code",
+                "custom_instrument_code",
+                "Survey Instrument Code",
+                # Matches ref_survey_instruments code used by 30-day cooldown guard.
+                "Data",
+                "custom_snapshot_version",
+                cond_campus_srv,
+                "",
+            ),
+            # Require IRB approval tracking identifier for human-subjects campus surveys.
+            (
+                "HD Ticket-custom_irb_approval_number",
+                "custom_irb_approval_number",
+                "IRB Approval Number",
+                # Free-text IRB protocol identifier screened by Dagster intake sensor.
+                "Data",
+                "custom_instrument_code",
+                cond_campus_srv,
+                "",
+            ),
+            # Record proposed start date for 30-day survey fatigue cooldown conflict checks.
+            (
+                "HD Ticket-custom_proposed_start_date",
+                "custom_proposed_start_date",
+                "Proposed Start Date",
+                # Date picker evaluated against academic calendar break/freeze windows.
+                "Date",
+                "custom_irb_approval_number",
+                cond_campus_srv,
+                "",
+            ),
+            # Record proposed survey administration close date.
+            (
+                "HD Ticket-custom_proposed_end_date",
+                "custom_proposed_end_date",
+                "Proposed End Date",
+                # Date picker paired with start date for cooldown window calculation.
+                "Date",
+                "custom_proposed_start_date",
+                cond_campus_srv,
+                "",
+            ),
+            # 5. Strategic Project Proposal: executive sponsor, source scope, and HECVAT 4 review.
+            (
+                "HD Ticket-custom_executive_sponsor",
+                "custom_executive_sponsor",
+                "Executive Sponsor",
+                # Cabinet-level sponsor endorsing multi-sprint strategic engineering work.
+                "Data",
+                "custom_proposed_end_date",
+                cond_proj,
+                "",
+            ),
+            # Capture upstream vendor/ERP/CRM system or major scope description.
+            (
+                "HD Ticket-custom_proposed_source_system",
+                "custom_proposed_source_system",
+                "Proposed Source System / Scope",
+                # Free-text source system identifier (e.g., Slate CRM or Workday).
+                "Data",
+                "custom_executive_sponsor",
+                cond_proj,
+                "",
+            ),
+            # Track whether CISO HECVAT 4 / GLBA vendor security review has been initiated.
+            (
+                "HD Ticket-custom_hecvat_review_initiated",
+                "custom_hecvat_review_initiated",
+                "HECVAT 4 / GLBA Review Initiated",
+                # Boolean checkbox gating vendor integration kickoff.
+                "Check",
+                "custom_proposed_source_system",
+                cond_proj,
+                "",
+            ),
         ]
-        # Upsert each Custom Field idempotently so repeated seeds update labels/conditions cleanly.
-        for cf_name, fieldname, label, fieldtype, insert_after in specs:
-            payload = {
-                # Bind primary Custom Field key, target DocType, field name, and label.
+        # Upsert each conditional Custom Field onto the HD Ticket DocType.
+        for cf_name, fieldname, label, fieldtype, insert_after, cond, options in specs:
+            # Build Custom Field document payload anchored to HD Ticket.
+            payload: dict[str, Any] = {
                 "name": cf_name,
                 "dt": "HD Ticket",
+                # Bind machine fieldname and human-readable label for portal/desk UI.
                 "fieldname": fieldname,
                 "label": label,
                 # Set field type, layout anchor, and conditional visibility formula.
@@ -746,8 +923,186 @@ class FrappeClient(SharedFrappeClient):
                 "insert_after": insert_after,
                 "depends_on": cond,
             }
-            # Delegate idempotent GET-then-PUT/POST upsert to `SharedFrappeClient`.
+            # Attach newline-delimited Select options when declared for the field.
+            if options:
+                payload["options"] = options
             self.upsert_resource("Custom Field", cf_name, payload)
+
+        # Configure HD Ticket Property Setters so Frappe v16 TicketFields propagates defaults natively.
+        for field_name, default_val in (
+            ("status", "Open"),
+            ("priority", "Medium"),
+            # Default Ticket Type to Ad-Hoc Data Request so its conditional fields appear immediately.
+            ("ticket_type", "Ad-Hoc Data Request"),
+        ):
+            ps_name = f"HD Ticket-{field_name}-default"
+            # Upsert DocField default Property Setter for status, priority, and ticket_type.
+            self.upsert_resource(
+                "Property Setter",
+                ps_name,
+                {
+                    "doctype_or_field": "DocField",
+                    # Bind Property Setter to HD Ticket field default property.
+                    "doc_type": "HD Ticket",
+                    "field_name": field_name,
+                    "property": "default",
+                    # Store literal default string value for new ticket initialization.
+                    "property_type": "Text",
+                    "value": default_val,
+                },
+            )
+
+        # Author the Default HD Ticket Template exposing core + conditional fields to portal/desk forms.
+        template_payload = {
+            "name": "Default",
+            "template_name": "Default",
+            # Provide concise intake instructions directly above the form fields.
+            "about": "Select a Ticket Type, enter a short Subject, and provide a detailed explanation (required to create a ticket).",
+            "fields": [
+                # Core intake fields: Ticket Type, Priority, and Agent-only Domain Steward Team.
+                {
+                    "fieldname": "ticket_type",
+                    "visible_to": "Everyone",
+                    # Allow updating intake type during triage and set placeholder hint.
+                    "editable_after_creation": 1,
+                    "required": 0,
+                    "placeholder": "Ad-Hoc Data Request",
+                },
+                # Priority field visible to both requesters and Helpdesk Agents.
+                {
+                    "fieldname": "priority",
+                    "visible_to": "Everyone",
+                    # Allow agents/requesters to view and refine SLA priority.
+                    "editable_after_creation": 1,
+                    "required": 0,
+                    "placeholder": "Medium",
+                },
+                # Domain Steward team selector restricted to Helpdesk Agents.
+                {
+                    "fieldname": "agent_group",
+                    "visible_to": "Agents",
+                    # Keep Domain Steward team assignment visible only to Helpdesk Agents.
+                    "editable_after_creation": 1,
+                    "required": 0,
+                    "placeholder": "Assign Domain Steward team",
+                },
+                # Schema 1: Ad-Hoc Data Request target audience dropdown.
+                {
+                    "fieldname": "custom_target_audience",
+                    "visible_to": "Everyone",
+                    "editable_after_creation": 1,
+                    "required": 0,
+                },
+                # Schema 1: FERPA n < 10 external public release checkbox.
+                {
+                    "fieldname": "custom_external_public_release",
+                    "visible_to": "Everyone",
+                    "editable_after_creation": 1,
+                    "required": 0,
+                },
+                # Schema 1: Requested hard deadline date picker.
+                {
+                    "fieldname": "custom_hard_deadline",
+                    "visible_to": "Everyone",
+                    "editable_after_creation": 1,
+                    "required": 0,
+                },
+                # Schema 2: Dashboard Access or Bug target BI/AI/Cookbook surface field.
+                {
+                    "fieldname": "custom_dashboard_or_app",
+                    "visible_to": "Everyone",
+                    # Provide example BI/AI/Cookbook surface names in placeholder.
+                    "editable_after_creation": 1,
+                    "required": 0,
+                    "placeholder": "e.g., Superset Exec Command Center / EduAI / Cookbook",
+                },
+                # Schema 2: Requested EduOSS access role tier dropdown.
+                {
+                    "fieldname": "custom_requested_role",
+                    "visible_to": "Everyone",
+                    # Allow editing requested access role after ticket triage.
+                    "editable_after_creation": 1,
+                    "required": 0,
+                },
+                # Schema 3: External Institutional Survey statutory instrument dropdown.
+                {
+                    "fieldname": "custom_external_survey_instrument",
+                    "visible_to": "Everyone",
+                    # Allow refining statutory survey classification during steward review.
+                    "editable_after_creation": 1,
+                    "required": 0,
+                },
+                # Schema 3: Target frozen census snapshot version field.
+                {
+                    "fieldname": "custom_snapshot_version",
+                    "visible_to": "Everyone",
+                    # Show canonical snapshot version example placeholder.
+                    "editable_after_creation": 1,
+                    "required": 0,
+                    "placeholder": "e.g., 1",
+                },
+                # Schema 4: Campus Human-Subjects Survey instrument code field.
+                {
+                    "fieldname": "custom_instrument_code",
+                    "visible_to": "Everyone",
+                    # Provide NSSE/campus instrument code format placeholder.
+                    "editable_after_creation": 1,
+                    "required": 0,
+                    "placeholder": "e.g., NSSE-2026 or CAMPUS-BELONGING",
+                },
+                # Schema 4: IRB protocol approval tracking number field.
+                {
+                    "fieldname": "custom_irb_approval_number",
+                    "visible_to": "Everyone",
+                    # Provide IRB approval format placeholder.
+                    "editable_after_creation": 1,
+                    "required": 0,
+                    "placeholder": "e.g., IRB-2026-0142",
+                },
+                # Schema 4: Proposed survey launch date for 30-day cooldown guard.
+                {
+                    "fieldname": "custom_proposed_start_date",
+                    "visible_to": "Everyone",
+                    "editable_after_creation": 1,
+                    "required": 0,
+                },
+                # Schema 4: Proposed survey end date for cooldown window checks.
+                {
+                    "fieldname": "custom_proposed_end_date",
+                    "visible_to": "Everyone",
+                    "editable_after_creation": 1,
+                    "required": 0,
+                },
+                # Schema 5: Strategic Project Proposal executive sponsor field.
+                {
+                    "fieldname": "custom_executive_sponsor",
+                    "visible_to": "Everyone",
+                    # Provide cabinet-level sponsor placeholder.
+                    "editable_after_creation": 1,
+                    "required": 0,
+                    "placeholder": "e.g., Provost / VP Enrollment",
+                },
+                # Schema 5: Proposed source ERP/CRM system or integration scope field.
+                {
+                    "fieldname": "custom_proposed_source_system",
+                    "visible_to": "Everyone",
+                    # Provide source integration example placeholder.
+                    "editable_after_creation": 1,
+                    "required": 0,
+                    "placeholder": "e.g., Technolutions Slate CRM",
+                },
+                # Schema 5: CISO HECVAT 4 / GLBA security review initiation checkbox.
+                {
+                    "fieldname": "custom_hecvat_review_initiated",
+                    "visible_to": "Everyone",
+                    # Track HECVAT 4 / GLBA status updates across project triage.
+                    "editable_after_creation": 1,
+                    "required": 0,
+                },
+            ],
+        }
+        # Persist the Default HD Ticket Template so both Customer and Agent forms render it.
+        self.upsert_resource("HD Ticket Template", "Default", template_payload)
 
     def ensure_saved_reply(self, title: str, message: str) -> None:
         """Create or update an ``HD Saved Reply`` macro template by title.
@@ -906,6 +1261,8 @@ class FrappeClient(SharedFrappeClient):
             "title": ws_name,
             # Display `EduOSS Hub` in Desk sidebar as a public workspace.
             "label": ws_name,
+            "module": "Helpdesk",
+            "type": "Workspace",
             "public": 1,
             # Place `EduOSS Hub` near top of Desk sidebar with Agent/System roles.
             "sequence_id": 2.0,
@@ -1242,114 +1599,64 @@ class FrappeClient(SharedFrappeClient):
         self._ensure_kanban_layout_script()
 
     def _ensure_kanban_layout_script(self) -> None:
-        """Fix Desk navbar-height offset, locked Kanban columns, scroll fades, counts, text wrap, and pill tags."""
-        # Adjust `--navbar-height` dynamically when Desk header.navbar is suppressed.
-        no_navbar_css = (
-            ":root { --navbar-height: 0px !important; } "
-            ".page-head { top: 0px !important; } "
-            ".form-tabs-list { top: 60px !important; } "
-            ".kanban .kanban-column:not(.add-new-column) { height: calc(100vh - 95px) !important; max-height: calc(100vh - 95px) !important; } "
-        )
-        # Preserve extra vertical offset for Kanban columns when the Desk top navbar is visible.
-        with_navbar_css = (
-            ".kanban .kanban-column:not(.add-new-column) { height: calc(100vh - 148px) !important; max-height: calc(100vh - 148px) !important; } "
-        )
-        # Bind shared pastel status pill tokens from `scripts/brand_tokens.py`.
+        """Apply Frappe v16 Kanban v2 styling: 5-column fit, priority pills, and scroll fade + arrow overlay."""
         p_urg = KANBAN_STATUS_PILLS["urgent"]
         p_high = KANBAN_STATUS_PILLS["high"]
-        # Medium, Low, and Neutral pill color tuples.
+        # Medium and Low pill color tuples from shared EduOSS brand tokens.
         p_med = KANBAN_STATUS_PILLS["medium"]
         p_low = KANBAN_STATUS_PILLS["low"]
-        p_neu = KANBAN_STATUS_PILLS["neutral"]
-        # Compose shared Kanban column, scroll-mask, and priority-pill CSS rules.
-        shared_kanban_css = (
-            f".kanban {{ padding-top: 10px !important; gap: 12px !important; overflow-x: auto; font-family: {FONT_SANS} !important; -webkit-font-smoothing: antialiased; }} "
-            f".kanban .kanban-column:not(.add-new-column) {{ position: relative !important; display: flex !important; flex-direction: column !important; flex: 1 1 0 !important; min-width: 190px !important; max-width: none !important; margin-right: 0 !important; padding: 11px 10px 8px !important; background: {BRAND_PALETTE['bg']} !important; border: 1px solid {BRAND_PALETTE['border']} !important; border-radius: 14px !important; }} "
-            ".kanban .kanban-column.add-new-column, .kanban .kanban-column-header .kanban-actions { display: none !important; } "
-            ".kanban .kanban-column-header, .kanban .add-card { flex-shrink: 0 !important; } "
-            f".kanban .kanban-column-title {{ font-weight: 600 !important; letter-spacing: -0.01em !important; color: {BRAND_PALETTE['ink']} !important; }} "
-            f".kanban .add-card {{ height: 30px !important; min-height: 30px !important; margin-bottom: 8px !important; border-radius: 10px !important; background: rgba(255, 255, 255, 0.78) !important; border: 1px solid {BRAND_PALETTE['border']} !important; color: {BRAND_PALETTE['muted']} !important; font-size: 12px !important; transition: background 0.15s ease, border-color 0.15s ease; }} "
-            f".kanban .add-card:hover {{ background: {BRAND_PALETTE['surface']} !important; border-color: {BRAND_PALETTE['border_strong']} !important; color: {BRAND_PALETTE['ink']} !important; }} "
-            ".kanban .kanban-column-title .eduoss-col-count { display: inline-flex; align-items: center; justify-content: center; margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.92); border: 1px solid rgba(15, 23, 42, 0.08); color: #4b5563; font-size: 11px; font-weight: 600; line-height: 1.45; } "
-            ".kanban .kanban-cards { flex: 1 1 auto !important; height: auto !important; max-height: none !important; min-height: 0 !important; overflow-y: auto !important; margin-top: 0 !important; margin-bottom: 0 !important; padding-top: 6px !important; padding-bottom: 34px !important; scrollbar-width: none !important; } "
-            ".kanban .kanban-cards::-webkit-scrollbar { display: none !important; } "
-            ".kanban .kanban-column[data-scroll-top=\"0\"][data-scroll-bottom=\"1\"] .kanban-cards { -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 94px), rgba(0, 0, 0, 0.72) calc(100% - 76px), rgba(0, 0, 0, 0.36) calc(100% - 58px), rgba(0, 0, 0, 0.1) calc(100% - 45px), transparent calc(100% - 37px)); mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 94px), rgba(0, 0, 0, 0.72) calc(100% - 76px), rgba(0, 0, 0, 0.36) calc(100% - 58px), rgba(0, 0, 0, 0.1) calc(100% - 45px), transparent calc(100% - 37px)); } "
-            ".kanban .kanban-column[data-scroll-top=\"1\"][data-scroll-bottom=\"0\"] .kanban-cards { -webkit-mask-image: linear-gradient(to bottom, transparent 0%, transparent 6px, rgba(0, 0, 0, 0.28) 18px, rgba(0, 0, 0, 0.72) 32px, #000 46px, #000 100%); mask-image: linear-gradient(to bottom, transparent 0%, transparent 6px, rgba(0, 0, 0, 0.28) 18px, rgba(0, 0, 0, 0.72) 32px, #000 46px, #000 100%); } "
-            ".kanban .kanban-column[data-scroll-top=\"1\"][data-scroll-bottom=\"1\"] .kanban-cards { -webkit-mask-image: linear-gradient(to bottom, transparent 0%, transparent 6px, rgba(0, 0, 0, 0.28) 18px, rgba(0, 0, 0, 0.72) 32px, #000 46px, #000 calc(100% - 94px), rgba(0, 0, 0, 0.72) calc(100% - 76px), rgba(0, 0, 0, 0.36) calc(100% - 58px), rgba(0, 0, 0, 0.1) calc(100% - 45px), transparent calc(100% - 37px)); mask-image: linear-gradient(to bottom, transparent 0%, transparent 6px, rgba(0, 0, 0, 0.28) 18px, rgba(0, 0, 0, 0.72) 32px, #000 46px, #000 calc(100% - 94px), rgba(0, 0, 0, 0.72) calc(100% - 76px), rgba(0, 0, 0, 0.36) calc(100% - 58px), rgba(0, 0, 0, 0.1) calc(100% - 45px), transparent calc(100% - 37px)); } "
+        # Compose Kanban v2 CSS for 5-column 1280px fit, scroll fades, chevron button, and priority pills.
+        kanban_v2_css = (
+            f".kn-board {{ gap: 8px !important; font-family: {FONT_SANS} !important; -webkit-font-smoothing: antialiased; }} "
+            f".kn-board .kn-column {{ position: relative !important; flex: 1 1 0 !important; min-width: 175px !important; max-width: none !important; background: {BRAND_PALETTE['bg']} !important; border: 1px solid {BRAND_PALETTE['border']} !important; border-radius: 12px !important; }} "
+            ".kn-board .kn-column-header { padding-left: 10px !important; padding-right: 4px !important; } "
+            ".kn-board .kn-column-body { padding-left: 8px !important; padding-right: 8px !important; padding-bottom: 34px !important; scrollbar-width: none !important; } "
+            ".kn-board .kn-column-body::-webkit-scrollbar { display: none !important; } "
+            # Apply smooth top/bottom gradient fade masks driven by data-scroll-top/bottom attributes.
+            ".kn-board .kn-column[data-scroll-top=\"0\"][data-scroll-bottom=\"1\"] .kn-column-body { -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 94px), rgba(0, 0, 0, 0.72) calc(100% - 76px), rgba(0, 0, 0, 0.36) calc(100% - 58px), rgba(0, 0, 0, 0.1) calc(100% - 45px), transparent calc(100% - 37px)); mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 94px), rgba(0, 0, 0, 0.72) calc(100% - 76px), rgba(0, 0, 0, 0.36) calc(100% - 58px), rgba(0, 0, 0, 0.1) calc(100% - 45px), transparent calc(100% - 37px)); } "
+            ".kn-board .kn-column[data-scroll-top=\"1\"][data-scroll-bottom=\"0\"] .kn-column-body { -webkit-mask-image: linear-gradient(to bottom, transparent 0%, transparent 6px, rgba(0, 0, 0, 0.28) 18px, rgba(0, 0, 0, 0.72) 32px, #000 46px, #000 100%); mask-image: linear-gradient(to bottom, transparent 0%, transparent 6px, rgba(0, 0, 0, 0.28) 18px, rgba(0, 0, 0, 0.72) 32px, #000 46px, #000 100%); } "
+            ".kn-board .kn-column[data-scroll-top=\"1\"][data-scroll-bottom=\"1\"] .kn-column-body { -webkit-mask-image: linear-gradient(to bottom, transparent 0%, transparent 6px, rgba(0, 0, 0, 0.28) 18px, rgba(0, 0, 0, 0.72) 32px, #000 46px, #000 calc(100% - 94px), rgba(0, 0, 0, 0.72) calc(100% - 76px), rgba(0, 0, 0, 0.36) calc(100% - 58px), rgba(0, 0, 0, 0.1) calc(100% - 45px), transparent calc(100% - 37px)); mask-image: linear-gradient(to bottom, transparent 0%, transparent 6px, rgba(0, 0, 0, 0.28) 18px, rgba(0, 0, 0, 0.72) 32px, #000 46px, #000 calc(100% - 94px), rgba(0, 0, 0, 0.72) calc(100% - 76px), rgba(0, 0, 0, 0.36) calc(100% - 58px), rgba(0, 0, 0, 0.1) calc(100% - 45px), transparent calc(100% - 37px)); } "
             ".eduoss-scroll-btn { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); width: 26px; height: 26px; border-radius: 999px; border: 1px solid rgba(15, 23, 42, 0.12); background: rgba(255, 255, 255, 0.9); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: #4b5563; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08); display: none; align-items: center; justify-content: center; cursor: pointer; z-index: 4; padding: 0; transition: background-color 140ms ease, transform 140ms ease, color 140ms ease; } "
             ".eduoss-scroll-btn:hover { background: #ffffff; color: #111827; transform: translateX(-50%) translateY(1px); } "
-            ".kanban .kanban-column[data-scroll-bottom=\"1\"] .eduoss-scroll-btn { display: inline-flex; } "
-            f".page-head {{ min-height: 48px !important; background: #ffffff !important; border-bottom: 1px solid {BRAND_PALETTE['border']} !important; }} "
-            f".page-head .title-text {{ font-family: {FONT_DISPLAY} !important; font-size: 16.5px !important; font-weight: 600 !important; letter-spacing: -0.02em !important; color: {BRAND_PALETTE['ink']} !important; }} "
-            f".kanban-card {{ overflow: hidden !important; border-radius: 12px !important; border: 1px solid {BRAND_PALETTE['border']} !important; background: {BRAND_PALETTE['surface']} !important; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025) !important; transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease !important; }} "
-            ".kanban-card:not(.add-card):hover { transform: translateY(-1px); border-color: rgba(15, 23, 42, 0.16) !important; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.05) !important; } "
-            ".kanban-card-wrapper, .kanban-card-body, .kanban-title-area { min-width: 0 !important; max-width: 100% !important; } "
-            ".kanban-title-area { height: auto !important; min-height: 22px !important; margin-bottom: 6px !important; } "
-            f".kanban-title-area a, .kanban-title-area a * {{ font-size: 12.2px !important; font-weight: 550 !important; color: {BRAND_PALETTE['ink']} !important; white-space: normal !important; overflow: visible !important; text-overflow: clip !important; overflow-wrap: anywhere !important; word-break: break-word !important; line-height: 1.35 !important; display: block !important; }} "
-            ".kanban-card-doc { display: flex !important; flex-wrap: wrap !important; gap: 4px !important; margin-bottom: 8px !important; } "
-            f".kanban-card-doc .text-truncate {{ display: inline-flex !important; align-items: center !important; gap: 3px !important; width: auto !important; max-width: 100% !important; padding: 1.5px 8px !important; border-radius: 999px !important; background: {p_neu.bg} !important; border: 1px solid {p_neu.border} !important; color: {p_neu.fg} !important; font-size: 10.5px !important; font-weight: 500 !important; line-height: 1.42 !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; }} "
-            ".kanban-card-doc .text-truncate::before { font-size: 10px !important; font-weight: 600 !important; opacity: 0.7 !important; flex-shrink: 0 !important; } "
-            ".kanban-card-doc .text-truncate:has(a[data-doctype=\"HD Ticket Priority\"])::before { content: \"Priority:\"; } "
-            ".kanban-card-doc .text-truncate:has(a[data-doctype=\"HD Team\"])::before { content: \"Team:\"; } "
-            ".kanban-card-doc .text-truncate:has(a[data-doctype=\"HD Ticket Type\"])::before { content: \"Type:\"; } "
-            ".kanban-card-doc .text-truncate:not(:has(a))::before { content: \"From:\"; } "
-            f".kanban-card-doc .text-truncate:has(a[data-value=\"Urgent\"]) {{ background: {p_urg.bg} !important; border-color: {p_urg.border} !important; color: {p_urg.fg} !important; }} "
-            f".kanban-card-doc .text-truncate:has(a[data-value=\"Urgent\"]) a {{ color: {p_urg.fg} !important; font-weight: 600 !important; }} "
-            f".kanban-card-doc .text-truncate:has(a[data-value=\"High\"]) {{ background: {p_high.bg} !important; border-color: {p_high.border} !important; color: {p_high.fg} !important; }} "
-            f".kanban-card-doc .text-truncate:has(a[data-value=\"High\"]) a {{ color: {p_high.fg} !important; font-weight: 600 !important; }} "
-            f".kanban-card-doc .text-truncate:has(a[data-value=\"Medium\"]) {{ background: {p_med.bg} !important; border-color: {p_med.border} !important; color: {p_med.fg} !important; }} "
-            f".kanban-card-doc .text-truncate:has(a[data-value=\"Medium\"]) a {{ color: {p_med.fg} !important; font-weight: 600 !important; }} "
-            f".kanban-card-doc .text-truncate:has(a[data-value=\"Low\"]) {{ background: {p_low.bg} !important; border-color: {p_low.border} !important; color: {p_low.fg} !important; }} "
-            f".kanban-card-doc .text-truncate:has(a[data-value=\"Low\"]) a {{ color: {p_low.fg} !important; font-weight: 600 !important; }} "
-            ".kanban-card-doc .text-truncate span, .kanban-card-doc .text-truncate a { display: inline !important; color: inherit !important; font-size: 10.5px !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; } "
-            ".kanban-card .avatar-group.overlap .avatar { margin-left: 3px !important; }"
+            # Reveal floating chevron button whenever more cards sit below the column viewport.
+            ".kn-board .kn-column[data-scroll-bottom=\"1\"] .eduoss-scroll-btn { display: inline-flex; } "
+            f".kn-board .kn-card {{ padding: 10px !important; border-radius: 10px !important; border-color: {BRAND_PALETTE['border']} !important; transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease !important; }} "
+            ".kn-board .kn-card:hover { transform: translateY(-1px); border-color: rgba(15, 23, 42, 0.18) !important; box-shadow: 0 4px 10px rgba(15, 23, 42, 0.05) !important; } "
+            ".kn-board .kn-card a[data-doctype=\"HD Ticket Priority\"] { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 1.45; text-decoration: none !important; } "
+            # Color-code Urgent, High, Medium, and Low priority badges on Kanban v2 cards.
+            f".kn-board .kn-card a[data-doctype=\"HD Ticket Priority\"][data-value=\"Urgent\"] {{ background: {p_urg.bg}; border: 1px solid {p_urg.border}; color: {p_urg.fg} !important; }} "
+            f".kn-board .kn-card a[data-doctype=\"HD Ticket Priority\"][data-value=\"High\"] {{ background: {p_high.bg}; border: 1px solid {p_high.border}; color: {p_high.fg} !important; }} "
+            f".kn-board .kn-card a[data-doctype=\"HD Ticket Priority\"][data-value=\"Medium\"] {{ background: {p_med.bg}; border: 1px solid {p_med.border}; color: {p_med.fg} !important; }} "
+            f".kn-board .kn-card a[data-doctype=\"HD Ticket Priority\"][data-value=\"Low\"] {{ background: {p_low.bg}; border: 1px solid {p_low.border}; color: {p_low.fg} !important; }}"
         )
-        # JS helper syncing column card counts, scroll-fade masks, and scroll-down buttons.
+        # JS helper syncing Kanban v2 scroll-fade masks and floating scroll-down buttons.
         sync_scroll_js = (
-            "  function ensureKanbanTitle() {\n"
-            "    if (window.location.pathname.indexOf('/kanban/EduOSS') !== -1) {\n"
-            "      document.querySelectorAll('.page-head .title-text').forEach(function(tt) {\n"
-            "        if (tt.textContent !== 'EduOSS Kanban') tt.textContent = 'EduOSS Kanban';\n"
-            "      });\n"
-            "    }\n"
-            "  }\n"
             "  function syncKanbanScroll() {\n"
-            "    ensureKanbanTitle();\n"
-            "    document.querySelectorAll('.kanban .kanban-column:not(.add-new-column)').forEach(function(col) {\n"
-            "      var cards = col.querySelector('.kanban-cards');\n"
-            "      var titleEl = col.querySelector('.kanban-column-title');\n"
-            "      if (!cards) return;\n"
-            "      var realCards = Array.from(cards.querySelectorAll('.kanban-card:not(.add-card)'));\n"
-            "      var countText = String(realCards.length);\n"
-            "      if (titleEl) {\n"
-            "        var badge = titleEl.querySelector('.eduoss-col-count');\n"
-            "        if (!badge) {\n"
-            "          badge = document.createElement('span');\n"
-            "          badge.className = 'eduoss-col-count';\n"
-            "          titleEl.appendChild(badge);\n"
-            "        }\n"
-            "        if (badge.textContent !== countText) badge.textContent = countText;\n"
-            "      }\n"
+            "    document.querySelectorAll('.kn-board .kn-column').forEach(function(col) {\n"
+            "      var body = col.querySelector('.kn-column-body');\n"
+            "      if (!body) return;\n"
             "      var btn = col.querySelector('.eduoss-scroll-btn');\n"
             "      if (!btn) {\n"
             "        btn = document.createElement('button');\n"
             "        btn.type = 'button';\n"
             "        btn.className = 'eduoss-scroll-btn';\n"
             "        btn.title = 'Scroll down';\n"
+            "        btn.setAttribute('aria-label', 'Scroll column down');\n"
             "        btn.innerHTML = '<svg width=\"13\" height=\"13\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m6 9 6 6 6-6\"/></svg>';\n"
-            "        btn.addEventListener('click', function() { cards.scrollBy({ top: 180, behavior: 'smooth' }); });\n"
+            "        btn.addEventListener('click', function() { body.scrollBy({ top: 180, behavior: 'smooth' }); });\n"
             "        col.appendChild(btn);\n"
             "      }\n"
-            "      var cardsRect = cards.getBoundingClientRect();\n"
-            "      var lastCard = realCards[realCards.length - 1];\n"
-            "      var hasMoreBelow = lastCard ? (lastCard.getBoundingClientRect().bottom > cardsRect.bottom - 2) : false;\n"
-            "      var topAttr = cards.scrollTop > 4 ? '1' : '0';\n"
+            "      var cards = body.querySelectorAll('.kn-card');\n"
+            "      var bodyRect = body.getBoundingClientRect();\n"
+            "      var lastCard = cards[cards.length - 1];\n"
+            "      var hasMoreBelow = lastCard ? (lastCard.getBoundingClientRect().bottom > bodyRect.bottom - 2) : false;\n"
+            "      var topAttr = body.scrollTop > 4 ? '1' : '0';\n"
             "      var botAttr = hasMoreBelow ? '1' : '0';\n"
             "      if (col.getAttribute('data-scroll-top') !== topAttr) col.setAttribute('data-scroll-top', topAttr);\n"
             "      if (col.getAttribute('data-scroll-bottom') !== botAttr) col.setAttribute('data-scroll-bottom', botAttr);\n"
-            "      if (!cards.dataset.eduossScrollBound) {\n"
-            "        cards.dataset.eduossScrollBound = '1';\n"
-            "        cards.addEventListener('scroll', syncKanbanScroll, { passive: true });\n"
+            "      if (!body.dataset.eduossScrollBound) {\n"
+            "        body.dataset.eduossScrollBound = '1';\n"
+            "        body.addEventListener('scroll', syncKanbanScroll, { passive: true });\n"
             "      }\n"
             "    });\n"
             "  }\n"
@@ -1357,13 +1664,15 @@ class FrappeClient(SharedFrappeClient):
             "    if (window.__eduossKanbanRaf) return;\n"
             "    window.__eduossKanbanRaf = requestAnimationFrame(function() {\n"
             "      window.__eduossKanbanRaf = 0;\n"
-            "      if (document.querySelector('.kanban .kanban-cards')) syncKanbanScroll();\n"
+            "      if (document.querySelector('.kn-board .kn-column-body')) syncKanbanScroll();\n"
             "    });\n"
             "  }\n"
             "  window.__eduossSyncKanbanScroll = syncKanbanScroll;\n"
         )
-        # Self-executing injector attaches `<style id="eduoss-kanban-fix">` and MutationObserver.
-        script_injector = (
+        # Register List-view Client Script injecting Kanban v2 CSS and scroll-fade synchronization.
+        list_script = (
+            "frappe.listview_settings['HD Ticket'] = frappe.listview_settings['HD Ticket'] || {};\n"
+            "frappe.listview_settings['HD Ticket'].add_fields = ['priority', 'agent_group', 'ticket_type', 'raised_by'];\n"
             "(function() {\n"
             "  let st = document.getElementById('eduoss-kanban-fix');\n"
             "  if (!st) {\n"
@@ -1371,8 +1680,7 @@ class FrappeClient(SharedFrappeClient):
             "    st.id = 'eduoss-kanban-fix';\n"
             "    document.head.appendChild(st);\n"
             "  }\n"
-            "  const hasNavbar = !!document.querySelector('header.navbar');\n"
-            f"  st.textContent = (hasNavbar ? {json.dumps(with_navbar_css)} : {json.dumps(no_navbar_css)}) + {json.dumps(shared_kanban_css)};\n"
+            f"  st.textContent = {json.dumps(kanban_v2_css)};\n"
             + sync_scroll_js
             # Run immediate + delayed sync passes as Frappe mounts Kanban cards async.
             + "  syncKanbanScroll();\n"
@@ -1386,8 +1694,8 @@ class FrappeClient(SharedFrappeClient):
             "    window.__eduossKanbanObserver = new MutationObserver(function(mutations) {\n"
             "      for (var i = 0; i < mutations.length; i++) {\n"
             "        var m = mutations[i];\n"
-            "        if (m.target && m.target.classList && (m.target.classList.contains('eduoss-col-count') || m.target.classList.contains('eduoss-scroll-btn'))) continue;\n"
-            "        if (document.querySelector('.kanban .kanban-cards')) { scheduleKanbanSync(); break; }\n"
+            "        if (m.target && m.target.classList && m.target.classList.contains('eduoss-scroll-btn')) continue;\n"
+            "        if (document.querySelector('.kn-board .kn-column-body')) { scheduleKanbanSync(); break; }\n"
             "      }\n"
             "    });\n"
             "    window.__eduossKanbanObserver.observe(document.body, { childList: true, subtree: true });\n"
@@ -1395,31 +1703,22 @@ class FrappeClient(SharedFrappeClient):
             "  if (window.frappe && frappe.router && frappe.router.on && !window.__eduossKanbanRouterBound) {\n"
             "    window.__eduossKanbanRouterBound = true;\n"
             "    frappe.router.on('change', function() {\n"
-            "      setTimeout(scheduleKanbanSync, 100);\n"
-            "      setTimeout(scheduleKanbanSync, 450);\n"
+            "      setTimeout(scheduleKanbanSync, 150);\n"
+            "      setTimeout(scheduleKanbanSync, 600);\n"
             "    });\n"
             "  }\n"
             "})();\n"
         )
-        # Bind list-view `add_fields` and refresh hook for Kanban card metadata and scroll fade.
-        list_script = (
-            "frappe.listview_settings['HD Ticket'] = frappe.listview_settings['HD Ticket'] || {};\n"
-            "frappe.listview_settings['HD Ticket'].add_fields = ['priority', 'agent_group', 'ticket_type', 'raised_by'];\n"
-            "frappe.listview_settings['HD Ticket'].refresh = function() { if (window.__eduossSyncKanbanScroll) setTimeout(window.__eduossSyncKanbanScroll, 120); };\n"
-            # Append shared style/scroll-observer IIFE after listview hook declarations.
-            + script_injector
-        )
-        # Re-run the header/navbar layout injector on single-ticket Form view refreshes.
-        form_script = "frappe.ui.form.on('HD Ticket', { refresh() { " + script_injector.replace("\n", " ") + " } });\n" + script_injector
-
-        # Upsert both `List` and `Form` Client Scripts on `HD Ticket`.
-        for cs_name, view_type, body in (
-            ("EduOSS Kanban Layout Fix", "List", list_script),
-            ("EduOSS Form Header Fix", "Form", form_script),
-        ):
-            # Upsert named Client Script payload onto `HD Ticket`.
-            payload = {"name": cs_name, "dt": "HD Ticket", "view": view_type, "enabled": 1, "script": body}
-            self.upsert_resource("Client Script", cs_name, payload)
+        # Upsert the single HD Ticket List Client Script for Kanban v2 polish.
+        payload = {
+            "name": "EduOSS Kanban Layout Fix",
+            "dt": "HD Ticket",
+            # Target List view so the script runs across Kanban and List routes.
+            "view": "List",
+            "enabled": 1,
+            "script": list_script,
+        }
+        self.upsert_resource("Client Script", "EduOSS Kanban Layout Fix", payload)
 
 
 def _fetch_superset_saved_query_urls() -> dict[str, str]:
@@ -1458,8 +1757,10 @@ def _fetch_superset_saved_query_urls() -> dict[str, str]:
 
 
 def is_production_env() -> bool:
-    r"""Return True when EDUOSS_ENV=production (skips demo users and synthetic tickets)."""
-    return os.getenv("EDUOSS_ENV", "dev").strip().lower() == "production"
+    r"""Return True when EDUOSS_ENV=production or EDUOSS_SECURITY_PROFILE=standup (skips Layer 3 demo fixtures)."""
+    env_mode = os.getenv("EDUOSS_ENV", "dev").strip().lower()
+    sec_profile = os.getenv("EDUOSS_SECURITY_PROFILE", "demo").strip().lower()
+    return env_mode == "production" or sec_profile == "standup"
 
 
 def main() -> None:
@@ -1493,8 +1794,6 @@ def main() -> None:
 
     # Publish core campus KB deflection articles under the `General` category.
     cat_name = client.ensure_article_category("General")
-    kb_dir = REPO_ROOT / "05-service-delivery-and-pm" / "kb-sops"
-    # Inline Markdown guide explaining EduAI self-service escalation to stewards.
     eduai_requester_md = (
         "# Using EduAI & Submitting Requests for Steward Verification\n\n"
         "Campus leaders and department staff can explore certified enrollment, retention, and course DFW metrics in plain English "
@@ -1509,18 +1808,23 @@ def main() -> None:
         # Ticket 1: P1 PgBouncer pool saturation incident in Open status.
         (
             "FAQ: Why Certified Census Differs from Live Banner",
-            (kb_dir / "FAQ-Census-vs-Live-Data.md").read_text(encoding="utf-8"),
+            resolve_blueprint_path("05-service-delivery-and-pm/kb-sops/FAQ-Census-vs-Live-Data.md", REPO_ROOT).read_text(
+                encoding="utf-8"
+            ),
         ),
         # Ticket 2: P2 Dual-control census control total reconciliation variance.
         (
             "Policy: Data Request Prioritization & 4-Tier SLAs",
-            # Read SLA prioritization policy Markdown from `05-service-delivery-and-pm/kb-sops/`.
-            (kb_dir / "Policy-Data-Request-Prioritization.md").read_text(encoding="utf-8"),
+            resolve_blueprint_path(
+                "05-service-delivery-and-pm/kb-sops/Policy-Data-Request-Prioritization.md", REPO_ROOT
+            ).read_text(encoding="utf-8"),
         ),
         # Ticket 3: P2 External IPEDS Fall Enrollment & CDS sign-off in QA.
         (
             "Guide: Campus Data Literacy & 3-Tier BI Certification",
-            (REPO_ROOT / "04-bi-and-analytics" / "Campus-Data-Literacy-Guide.md").read_text(encoding="utf-8"),
+            resolve_blueprint_path("04-bi-and-analytics/Campus-Data-Literacy-Guide.md", REPO_ROOT).read_text(
+                encoding="utf-8"
+            ),
         ),
         # Ticket 4: Unmapped financial aid fund quarantine alert On Hold.
         (
@@ -1529,12 +1833,14 @@ def main() -> None:
             eduai_requester_md,
         ),
     ]
-    # Upsert all KB articles and build public article URLs for ticket cross-links.
+    # Upsert all KB articles with Customer visibility and build v16 /help/articles URLs.
     kb_ids: dict[str, str] = {}
     for title, raw_md in kb_sources:
-        # Render Markdown to HTML and store article ID keyed by title.
-        kb_ids[title] = client.ensure_article(title, raw_md, cat_name)
-    kb_urls = {title: f"{FRAPPE_PUBLIC_ORIGIN}/helpdesk/kb/articles/{art_id}" for title, art_id in kb_ids.items()}
+        kb_ids[title] = client.ensure_article(title, raw_md, cat_name, visibility="Customers")
+    kb_urls = {title: f"{FRAPPE_PUBLIC_ORIGIN}/help/articles/{art_id}" for title, art_id in kb_ids.items()}
+
+    # Build RediSearch KB index and warm both Gunicorn workers for instant deflection.
+    client.rebuild_kb_search_index()
 
     # Resolve live Superset Saved Query deep-links (best-effort) for ticket bodies.
     sq_urls = _fetch_superset_saved_query_urls()

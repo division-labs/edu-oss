@@ -45,6 +45,15 @@ services:
     volumes:
       - ./tls/certs:/etc/eduoss-tls:ro
 
+  bootstrap:
+    environment:
+      SIS_POSTGRES_SSLMODE: verify-full
+      SIS_POSTGRES_SSLROOTCERT: /etc/eduoss-tls/ca.crt
+    volumes:
+      - ../data:/app/data:rw
+      - dbt_target:/app/02-elt-and-orchestration/university_analytics/target:ro
+      - ./tls/certs:/etc/eduoss-tls:ro
+
   dagster-webserver:
     environment:
       SIS_POSTGRES_SSLMODE: verify-full

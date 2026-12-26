@@ -22,6 +22,7 @@ OVERLAY_FILES = (
     "deploy/docker-compose.internal-tls.yml",
     "deploy/docker-compose.egress.yml",
     "deploy/docker-compose.gpu-nvidia.yml",
+    "deploy/docker-compose.dev.yml",
 )
 HARDCODED_CREDENTIAL_PATTERNS = (
     re.compile(r":-change_me_"),
@@ -221,6 +222,19 @@ def _audit_compose_doc(
                 violations.append(
                     f"[{label}] volume-backup: missing least-privilege DAC_READ_SEARCH capability needed to archive 0700 DB volumes mounted :ro"
                 )
+
+        # Enforce ephemeral bootstrap posture (restart: no, bootstrap profile, :ro dev mounts).
+        if svc_name == "bootstrap":
+            if str(svc.get("restart") or "").lower() not in {"no", "false"}:
+                violations.append(f"[{label}] bootstrap: must be ephemeral (restart: 'no')")
+            # Require explicit bootstrap profile so `docker compose up -d` never leaves it running.
+            profs = [str(p) for p in (svc.get("profiles") or [])]
+            if "bootstrap" not in profs:
+                violations.append(f"[{label}] bootstrap: must declare profiles: ['bootstrap']")
+            # Allow ../data:rw for snapshot generation while requiring script bind mounts to be :ro.
+            for vol in vols:
+                if vol.startswith("../") and not vol.startswith("../data:") and not vol.endswith(":ro"):
+                    violations.append(f"[{label}] bootstrap: host bind mount {vol!r} must be read-only (:ro)")
 
         # Ensure docker-socket-proxy exposes read-only INFO so backup swarm detection succeeds.
         if svc_name == "docker-socket-proxy":

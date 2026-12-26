@@ -3,14 +3,14 @@
 Thank you for contributing to **edu-oss**!
 
 ## Development Setup & Branching Workflow
-1. Follow [`docs/QUICKSTART.md`](./docs/QUICKSTART.md) to install prerequisites and run `make quickstart`.
+1. Follow [`docs/QUICKSTART.md`](./docs/QUICKSTART.md) to install prerequisites and run `make bootstrap && make demo-up`.
 2. Never commit real student PII, PHI, RHI, SSNs, or institutional credentials — use synthetic fixtures (`--scale ci --seed 42`) and `.env.example` placeholders only.
 3. **Use short-lived issue branches off `main` (never a long-lived `v0.2` branch):**
    ```bash
    git checkout main && git pull origin main
    git checkout -b feat/<issue-number>-<short-slug>
    ```
-   Keep every PR additive and non-breaking so `EDUOSS_ENV=dev` + `SOURCE_MODE=synthetic` (`make quickstart` / `make quickstart FULL=1`) remain working on `main` at all times. Target `main` with `Closes #<issue-number>` in the PR body and squash-merge after CI passes.
+   Keep every PR additive and non-breaking so `EDUOSS_ENV=demo` + `SOURCE_MODE=synthetic` (`make demo-up` / `make demo-up DEV=1`) remain working on `main` at all times. Target `main` with `Closes #<issue-number>` in the PR body and squash-merge after CI passes.
 4. **Release cadence:** `v0.1.0`, `v0.2.0`, `v0.3.0`, and `v0.4.0` remain pinned by release tags (`main` stays green on every commit). Releases and pre-releases (`v0.4.0`, `v0.5.0-rc.1`, etc.) publish multi-arch GHCR images + OCI SBOMs via `.github/workflows/ghcr_images.yml`.
 
 ## 5-Minute Local Verification Checklist (Zero Extra Global Installs)

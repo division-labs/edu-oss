@@ -205,7 +205,7 @@ def build_email_account_payload(
         "default_incoming": 1,
         # Poll unread messages (initial backfill 50) and auto-create Frappe Contacts.
         "email_sync_option": "UNSEEN",
-        "initial_sync_count": "50",
+        "initial_sync_count": "100",
         "create_contact": 1,
         "track_email_status": 1,
         # Outbound SMTP relay coordinates and TLS upgrade toggle.

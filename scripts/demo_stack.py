@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import platform
@@ -11,7 +12,9 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.request
 import warnings
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -52,14 +55,13 @@ from scripts.runtime_env import (
 from scripts.runtime_env import (
     wait_for_exited_zero as _wait_for_exited_zero,
 )
-from scripts.stop_stack import stop_compose_stacks, stop_host_processes
+from scripts.stop_stack import stop_compose_stacks
 from scripts.transition_standup import export_caddy_root_ca
-
-_PROVISIONERS_PATH = REPO_ROOT / "scripts" / "console_provisioners.py"
 
 DEMO_PROJECT = "eduoss_demo"
 DEMO_PROFILES = ("demo-auth", "admin", "ide", "mail-demo")
 PROD_COMPOSE_FILE = "deploy/docker-compose.prod.yml"
+DEV_COMPOSE_FILE = "deploy/docker-compose.dev.yml"
 DEFAULT_DEMO_TLS_DIR = Path.home() / ".eduoss" / "demo-tls"
 _DEMO_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1"})
 
@@ -294,36 +296,66 @@ def _container_name(service: str, project: str = DEMO_PROJECT) -> str:
     return f"{project}-{service}-1"
 
 
-def _run_provisioner(
-    container: str,
-    subcommand: str,
+def _bootstrap_compose_files(repo_root: Path, dev_mount: bool = False) -> tuple[str, ...]:
+    """Return optional Compose overlay files for ephemeral bootstrap execution.
+
+    Args:
+        repo_root: Repository root directory.
+        dev_mount: When ``True``, include ``deploy/docker-compose.dev.yml`` for ``:ro`` script mounts.
+
+    Returns:
+        Tuple of relative Compose override paths (empty when immutable prod image mode is active).
+    """
+    # Overlay read-only local script mounts only when explicitly requested via `--dev` / `DEV=1`.
+    if dev_mount and (repo_root / DEV_COMPOSE_FILE).is_file():
+        return (DEV_COMPOSE_FILE,)
+    return ()
+
+
+def _run_bootstrap(
+    repo_root: Path,
+    env: dict[str, str],
+    args: list[str],
     *,
     env_vars: dict[str, str] | None = None,
     check: bool = True,
+    dev_mount: bool = False,
     ui: StepProgress | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Execute ``scripts/console_provisioners.py`` inside a running container via stdin (zero host/image drift).
+    """Execute an ephemeral ``eduoss-bootstrap`` job container on ``eduoss_data_internal`` and auto-remove.
 
     Args:
-        container: Running container name (e.g. ``eduoss_demo-dagster-webserver-1``).
-        subcommand: Subcommand passed to ``console_provisioners.py``.
-        env_vars: Optional environment variables injected into ``docker exec``.
-        check: Raise on non-zero exit when ``True``.
-        ui: Optional ``StepProgress`` progress controller.
+        repo_root: Repository root directory.
+        env: Merged host/Compose environment mapping.
+        args: Subcommand and CLI flags passed to ``console_provisioners.py``.
+        env_vars: Optional scoped environment overrides injected into the ephemeral container.
+        check: Raise ``CalledProcessError`` on non-zero exit when ``True``.
+        dev_mount: Overlay ``deploy/docker-compose.dev.yml`` when ``True``.
+        ui: Optional ``StepProgress`` UI controller.
 
     Returns:
-        Completed subprocess result object.
+        Completed ``subprocess.CompletedProcess`` for the ephemeral container run.
     """
-    # Stream local `console_provisioners.py` source into `python - <subcommand>`.
-    return _docker_exec(
-        container,
-        ["python", "-", subcommand],
-        # Feed local script text over stdin so container images never lag behind repo fixes.
-        stdin_text=_PROVISIONERS_PATH.read_text(encoding="utf-8"),
-        check=check,
-        env_vars=env_vars,
-        ui=ui,
-    )
+    # Build `docker compose --profile bootstrap run --rm --no-deps` command.
+    cmd = [
+        *_compose_cmd(
+            repo_root,
+            profiles=("bootstrap",),
+            # Attach optional `:ro` dev script override when requested.
+            extra_compose_files=_bootstrap_compose_files(repo_root, dev_mount=dev_mount),
+        ),
+        "run",
+        "--rm",
+        "--no-deps",
+    ]
+    # Inject per-command credentials/flags strictly into this short-lived container invocation.
+    for key, val in (env_vars or {}).items():
+        cmd.extend(["-e", f"{key}={val}"])
+    cmd.extend(["bootstrap", *args])
+    # Route command output through StepProgress log file when UI is active.
+    if ui is not None:
+        return ui.run(cmd, cwd=repo_root, env=env, check=check)
+    return subprocess.run(cmd, cwd=repo_root, env=env, text=True, check=check)
 
 
 def _stage_a_services(active_profiles: tuple[str, ...], mem_gib: float | None) -> list[str]:
@@ -415,6 +447,8 @@ def _seed_demo_if_needed(
     env: dict[str, str],
     scale: str,
     ui: StepProgress | None = None,
+    *,
+    dev_mount: bool = False,
 ) -> bool:
     """Provision MinIO IAM, seed synthetic SIS/dlt/dbt if needed, and build BI DuckDB snapshot.
 
@@ -449,6 +483,14 @@ def _seed_demo_if_needed(
         "EDUOSS_DUCKDB_MEM_LIMIT": duckdb_mem_limit,
         "EDUOSS_DBT_THREADS": env.get("EDUOSS_DBT_THREADS", "2"),
     }
+    # Disable Layer 3 synthetic SIS seeding whenever production, standup, or campus mode is active.
+    skip_synthetic = (
+        env.get("EDUOSS_ENV", "demo").strip().lower() == "production"
+        or env.get("EDUOSS_SECURITY_PROFILE", "demo").strip().lower() == "standup"
+        # Respect explicit SOURCE_MODE=campus or persistent .campus_initialized marker.
+        or env.get("SOURCE_MODE", "synthetic").strip().lower() == "campus"
+        or (repo_root / "data" / ".campus_initialized").is_file()
+    )
 
     def _provision_minio_and_check_state() -> tuple[int, bool]:
         """Ensure MinIO buckets/IAM accounts exist and inspect SIS/lakehouse readiness.
@@ -489,15 +531,18 @@ def _seed_demo_if_needed(
             "MINIO_ML_PIPELINE_ACCESS_KEY": env.get("MINIO_ML_PIPELINE_ACCESS_KEY", ""),
             "MINIO_ML_PIPELINE_SECRET_KEY": env.get("MINIO_ML_PIPELINE_SECRET_KEY", ""),
         }
-        # Create MinIO buckets via stdin provisioner and bind scoped IAM policies.
-        _run_provisioner(app_ctr, "ensure-minio", env_vars=minio_admin_env, ui=ui)
-        # Apply scoped MinIO IAM policies for Bronze, Gold, Backup, and ML accounts.
-        _docker_exec(
-            app_ctr,
-            ["python", "scripts/provision_minio_iam.py", "--apply"],
+        # Provision Medallion MinIO buckets and least-privilege IAM accounts via ephemeral bootstrap.
+        _run_bootstrap(repo_root, env, ["ensure-minio"], env_vars=minio_admin_env, dev_mount=dev_mount, ui=ui)
+        # Apply scoped MinIO IAM policies best-effort inside ephemeral bootstrap.
+        _run_bootstrap(
+            repo_root,
+            env,
+            # Execute MinIO IAM policy provisioning script inside bootstrap container.
+            ["provision-minio-iam"],
             env_vars=minio_admin_env,
             # Ignore IAM script errors gracefully when using external S3/IRSA endpoints.
             check=False,
+            dev_mount=dev_mount,
             ui=ui,
         )
 
@@ -531,7 +576,7 @@ def _seed_demo_if_needed(
         lh_complete = False
         # Run container-side lakehouse schema check when DuckDB file already exists on disk.
         if lakehouse_db.exists():
-            chk = _run_provisioner(app_ctr, "check-lakehouse", check=False)
+            chk = _run_bootstrap(repo_root, env, ["check-lakehouse"], check=False, dev_mount=dev_mount)
             lh_complete = chk.returncode == 0
         return p_count, lh_complete
 
@@ -546,7 +591,7 @@ def _seed_demo_if_needed(
     # Trigger fresh synthetic seed + dbt build whenever Postgres or lakehouse tables are incomplete.
     bi_db = repo_root / "data" / "bi" / "university_lakehouse_bi.duckdb"
     analyst_db = repo_root / "data" / "analyst" / "university_lakehouse_analyst.duckdb"
-    fresh_seed = person_count == 0 or not lakehouse_complete
+    fresh_seed = (not skip_synthetic and person_count == 0) or (not skip_synthetic and not lakehouse_complete)
 
     def _run_seed_or_snapshot() -> None:
         """Seed synthetic SIS + RLS/RBAC + dlt + dbt + BI DuckDB, or rebuild BI snapshot only."""
@@ -559,11 +604,18 @@ def _seed_demo_if_needed(
                 )
             # Load synthetic SIS records and apply Postgres RLS + analyst RBAC policies when empty.
             if person_count == 0:
-                # Run dlt Bronze ingestion from Postgres SIS and external mock/CSV sources.
                 if ui is not None:
                     ui.update(f"Loading synthetic SIS (--scale {scale})")
-                _docker_exec(app_ctr, ["python", "01-oltp-olap-and-dba/scripts/load_synthetic_sis.py", "--scale", scale, "--seed", "42"], ui=ui)
-                # Apply PostgreSQL row-level security policies onto SIS tables.
+                # Run deterministic synthetic SIS seeder inside ephemeral bootstrap container.
+                _run_bootstrap(
+                    repo_root,
+                    env,
+                    # Pass requested cohort scale (`ci` or `full`) and deterministic RNG seed.
+                    ["seed-sis", "--scale", scale, "--seed", "42"],
+                    dev_mount=dev_mount,
+                    ui=ui,
+                )
+                # Apply PostgreSQL Row-Level Security policies onto seeded SIS tables.
                 _docker_exec(
                     pg_ctr,
                     ["psql", "-v", "ON_ERROR_STOP=1", "-U", pg_user, "-d", pg_db],
@@ -620,21 +672,9 @@ def _seed_demo_if_needed(
             # Update progress banner before materializing both BI and Analyst DuckDB snapshots.
             if ui is not None:
                 ui.update("Building L1/L2 BI & Analyst DuckDB snapshots + exporting Gold Parquet to MinIO")
-            # Build read-only BI and Analyst DuckDB snapshots before Step 4 boots Superset & Tabularis.
-            _docker_exec(
-                app_ctr,
-                [
-                    "python",
-                    "-c",
-                    # Invoke both BI and Analyst DuckDB snapshot builders inside the Dagster container.
-                    "import runpy; ns = runpy.run_path('/app/04-bi-and-analytics/superset/bootstrap_superset.py'); "
-                    "ns['build_bi_duckdb_snapshot'](); ns['build_analyst_duckdb_snapshot']()",
-                ],
-                # Pass DuckDB memory cap into snapshot builder container call.
-                env_vars=elt_env,
-                ui=ui,
-            )
-            # Export curated Gold marts as Parquet datasets to MinIO using scoped Gold writer keys.
+            # Build read-only L1/L2 BI and Analyst DuckDB snapshots via ephemeral bootstrap.
+            _run_bootstrap(repo_root, env, ["build-snapshots"], env_vars=elt_env, dev_mount=dev_mount, ui=ui)
+            # Export curated Gold marts to MinIO Parquet via the Dagster ELT worker.
             _docker_exec(
                 app_ctr,
                 [
@@ -658,43 +698,42 @@ def _seed_demo_if_needed(
                 check=False,
                 ui=ui,
             )
-        elif not bi_db.exists() or not analyst_db.exists():
-            # Rebuild missing BI or Analyst DuckDB snapshots without re-seeding Postgres SIS tables.
+        # Rebuild missing BI/Analyst snapshots when the master lakehouse already exists.
+        elif lakehouse_complete and (not bi_db.exists() or not analyst_db.exists()):
             if ui is None:
                 print("==> [3/5] Building L1/L2 BI & Analyst DuckDB snapshots...")
-            # Invoke both snapshot generators inside the Dagster container with bounded DuckDB memory.
-            _docker_exec(
-                app_ctr,
-                [
-                    "python",
-                    "-c",
-                    # Execute BI and Analyst snapshot builders from `bootstrap_superset.py`.
-                    "import runpy; ns = runpy.run_path('/app/04-bi-and-analytics/superset/bootstrap_superset.py'); "
-                    "ns['build_bi_duckdb_snapshot'](); ns['build_analyst_duckdb_snapshot']()",
-                ],
-                # Forward DuckDB memory cap and thread count into container snapshot generation.
-                env_vars=elt_env,
-                ui=ui,
-            )
+            # Regenerate read-only BI & Analyst DuckDB snapshots via ephemeral bootstrap.
+            _run_bootstrap(repo_root, env, ["build-snapshots"], env_vars=elt_env, dev_mount=dev_mount, ui=ui)
         elif ui is None:
-            # Confirm existing warehouse and BI snapshot were reused with no re-seed needed.
-            print("==> [3/5] Existing synthetic SIS and BI DuckDB detected; skipping re-seed.")
+            print("==> [3/5] Existing SIS/lakehouse state (or campus/production mode); skipping synthetic seed.")
 
     # Wrap seeding/snapshot execution in dynamic step label under `StepProgress`.
     if ui is not None:
+        # Select active progress label based on fresh seed, snapshot rebuild, or campus skip.
         seed_label = (
             f"Seeding synthetic SIS (--scale {scale}), dlt & dbt build"
             if fresh_seed
-            # Pick appropriate step title depending on whether BI snapshot is being rebuilt or reused.
-            else ("Building BI DuckDB snapshot" if not bi_db.exists() else "Checking existing synthetic SIS & BI DuckDB")
+            # Choose snapshot-only vs. campus/already-seeded message when fresh_seed is False.
+            else (
+                "Building BI DuckDB snapshot"
+                # Distinguish campus/production skip from an already-seeded synthetic demo box.
+                if (lakehouse_complete and not bi_db.exists())
+                else ("Skipping synthetic SIS (campus/production mode)" if skip_synthetic else "Checking existing synthetic SIS & BI DuckDB")
+            )
         )
         # Format done summary matching whether seeding, snapshot build, or skip occurred.
         seed_done = (
             f"Lakehouse seeded & dbt built (--scale {scale})"
             if fresh_seed
-            # Pick completion summary label matching the action performed.
-            else ("BI DuckDB snapshot ready" if not bi_db.exists() else "Existing SIS & BI DuckDB verified")
+            # Choose completed snapshot vs. preserved boundary label when fresh_seed is False.
+            else (
+                "BI DuckDB snapshot ready"
+                # Preserve clean campus/production messaging when synthetic seeding is disabled.
+                if (lakehouse_complete and not bi_db.exists())
+                else ("Campus/production data boundary preserved" if skip_synthetic else "Existing SIS & BI DuckDB verified")
+            )
         )
+        # Run seeding/snapshot closure inside StepProgress spinner context.
         with ui.step(seed_label, done_label=seed_done):
             _run_seed_or_snapshot()
     else:
@@ -703,29 +742,31 @@ def _seed_demo_if_needed(
     return fresh_seed
 
 
-def _bootstrap_superset(env: dict[str, str], ui: StepProgress | None = None) -> None:
-    """Wait for Superset healthcheck and initialize admin, DB, dashboards, and RLS if missing.
+def _bootstrap_superset(
+    repo_root: Path,
+    env: dict[str, str],
+    ui: StepProgress | None = None,
+    *,
+    dev_mount: bool = False,
+) -> None:
+    """Wait for Superset healthcheck and idempotently seed roles, RLS rules, and dashboards.
 
     Args:
+        repo_root: Repository root directory.
         env: Merged Compose environment mapping.
         ui: Optional ``StepProgress`` UI controller.
+        dev_mount: Overlay ``deploy/docker-compose.dev.yml`` when ``True``.
     """
-    # Wait for Superset container health and probe certified dashboard readiness.
-    app_ctr = _container_name("dagster-webserver")
     sup_ctr = _container_name("superset")
     # Wait up to 180s for Superset container healthcheck before probing login API.
     _wait_for_container_healthy(sup_ctr, timeout_s=180)
-    sup_chk = _run_provisioner(
-        app_ctr,
-        "check-superset",
-        # Pass configured Superset admin username/password into readiness probe.
-        env_vars={
-            "SUPERSET_USER": env.get("SUPERSET_USER", "admin"),
-            "SUPERSET_PASSWORD": env.get("SUPERSET_PASSWORD", "admin"),
-        },
-        check=False,
-    )
-    # Run `superset db upgrade`, `create-admin`, `init`, and `bootstrap_superset.py` if unseeded.
+    # Scope admin credentials strictly to the ephemeral bootstrap readiness/seeding runs.
+    sup_env = {
+        "SUPERSET_USER": env.get("SUPERSET_USER", "admin"),
+        "SUPERSET_PASSWORD": env.get("SUPERSET_PASSWORD", "admin"),
+    }
+    # Probe certified dashboard slug first so campus dashboard edits are preserved on restart.
+    sup_chk = _run_bootstrap(repo_root, env, ["check-superset"], env_vars=sup_env, check=False, dev_mount=dev_mount)
     if sup_chk.returncode != 0:
         if ui is not None:
             ui.update("Bootstrapping Superset dashboards & RLS")
@@ -758,22 +799,30 @@ def _bootstrap_superset(env: dict[str, str], ui: StepProgress | None = None) -> 
         )
         # Initialize FAB roles/permissions and provision certified charts + RLS policies.
         _docker_exec(sup_ctr, ["superset", "init"], ui=ui)
-        _docker_exec(app_ctr, ["python", "04-bi-and-analytics/superset/bootstrap_superset.py"], ui=ui)
+        _run_bootstrap(repo_root, env, ["seed-superset"], env_vars=sup_env, dev_mount=dev_mount, ui=ui)
 
 
-def _bootstrap_openmetadata(env: dict[str, str], ui: StepProgress | None = None) -> None:
-    """Wait for OpenMetadata server health and load glossary, tags, and dbt lineage if unpopulated.
+def _bootstrap_openmetadata(
+    repo_root: Path,
+    env: dict[str, str],
+    ui: StepProgress | None = None,
+    *,
+    dev_mount: bool = False,
+) -> None:
+    """Wait for OpenMetadata server healthcheck and load glossary, tags, lineage, and DQ results.
 
     Args:
+        repo_root: Repository root directory.
         env: Merged Compose environment mapping.
         ui: Optional ``StepProgress`` UI controller.
+        dev_mount: Overlay ``deploy/docker-compose.dev.yml`` when ``True``.
     """
-    # Wait for OpenMetadata JVM server healthcheck and probe table/search index counts.
+    # Wait up to 240s for OpenMetadata + OpenSearch readiness before probing table counts.
     app_ctr = _container_name("dagster-webserver")
     om_ctr = _container_name("openmetadata-server")
     _wait_for_container_healthy(om_ctr, timeout_s=240)
-    om_chk = _run_provisioner(app_ctr, "check-openmetadata", check=False)
-    # Ensure `dbt test` `run_results.json` exists, then run OpenMetadata governance loader.
+    # Run ephemeral bootstrap readiness check and seed only when catalog is unpopulated.
+    om_chk = _run_bootstrap(repo_root, env, ["check-openmetadata"], check=False, dev_mount=dev_mount)
     if om_chk.returncode != 0:
         if ui is not None:
             ui.update("Loading OpenMetadata governance & lineage")
@@ -791,68 +840,142 @@ def _bootstrap_openmetadata(env: dict[str, str], ui: StepProgress | None = None)
             check=False,
             ui=ui,
         )
-        _docker_exec(app_ctr, ["python", "03-data-governance/scripts/load_openmetadata_governance.py"], ui=ui)
+        _run_bootstrap(repo_root, env, ["seed-openmetadata"], dev_mount=dev_mount, ui=ui)
 
 
-def _bootstrap_frappe(env: dict[str, str], ui: StepProgress | None = None) -> None:
-    """Wait for Frappe site init/frontend, seed Helpdesk/Kanban if needed, and bind OIDC + Email.
+def _ensure_frappe_nltk_corpora(frappe_ctr: str) -> None:
+    """Populate lightweight NLTK corpora into shared ``frappe_sites`` volume (best-effort when online).
 
     Args:
-        env: Merged Compose environment mapping.
-        ui: Optional ``StepProgress`` UI controller.
+        frappe_ctr: Running Frappe backend container name sharing the ``frappe_sites`` volume.
     """
-    # Wait for one-shot `frappe-create-site` init container and nginx frontend healthcheck.
-    app_ctr = _container_name("dagster-webserver")
-    frappe_init_ctr = _container_name("frappe-create-site")
-    frappe_web_ctr = _container_name("frappe-frontend")
-    # Wait for site init container to exit 0, then wait for frontend nginx health.
-    _wait_for_exited_zero(frappe_init_ctr, timeout_s=420)
-    _wait_for_container_healthy(frappe_web_ctr, timeout_s=180)
-    # Probe whether `HD Team/ir-core-analytics` already exists in Frappe Helpdesk.
-    fr_chk = _run_provisioner(
-        app_ctr,
-        "check-frappe",
-        # Pass Frappe admin credentials to readiness probe.
-        env_vars={
-            "FRAPPE_USER": env.get("FRAPPE_USER", "Administrator"),
-            "FRAPPE_PASSWORD": env.get("FRAPPE_PASSWORD", "admin"),
-        },
+    # Skip download immediately when NLTK corpora are already cached in frappe_sites/nltk_data.
+    chk = subprocess.run(
+        ["docker", "exec", frappe_ctr, "test", "-d", "/home/frappe/frappe-bench/sites/nltk_data/corpora/brown"],
+        # Suppress probe output so quiet setup logs stay clean.
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
         check=False,
     )
-    # Seed Frappe teams, SLAs, personas, and initial demo tickets if missing.
+    # Exit early when corpora are already present on the shared volume.
+    if chk.returncode == 0:
+        return
+    # Download the 3 minimal TextBlob NLTK corpora in-memory and extract into frappe_sites/nltk_data.
+    try:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as out_zip:
+            # Fetch tagger, tokenizer, and Brown corpus zips for RediSearch noun fallback.
+            for subdir, url in (
+                ("taggers", "https://raw.githubusercontent.com/nltk/nltk_data/gh-pages/packages/taggers/averaged_perceptron_tagger_eng.zip"),
+                ("tokenizers", "https://raw.githubusercontent.com/nltk/nltk_data/gh-pages/packages/tokenizers/punkt_tab.zip"),
+                # Include Brown corpus required by TextBlob noun_phrases extraction.
+                ("corpora", "https://raw.githubusercontent.com/nltk/nltk_data/gh-pages/packages/corpora/brown.zip"),
+            ):
+                # Stream each upstream corpus archive into a single combined zip bundle.
+                with urllib.request.urlopen(url, timeout=15) as resp:
+                    raw = resp.read()
+                # Prefix archive members under NLTK's expected taggers/tokenizers/corpora layout.
+                with zipfile.ZipFile(io.BytesIO(raw)) as src:
+                    for info in src.infolist():
+                        out_zip.writestr(f"{subdir}/{info.filename}", src.read(info.filename))
+        # Pipe the combined zip archive into the Frappe container to unpack under nltk_data.
+        subprocess.run(
+            [
+                "docker",
+                "exec",
+                # Stream combined zip payload over stdin into the running Frappe backend container.
+                "-i",
+                frappe_ctr,
+                # Extract streamed zip directly into the shared frappe_sites volume.
+                "python3",
+                "-c",
+                "import io, sys, zipfile; zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())).extractall('/home/frappe/frappe-bench/sites/nltk_data')",
+            ],
+            input=buf.getvalue(),
+            # Keep offline/airgapped deployments non-fatal by swallowing extraction errors.
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    # Ignore network/zip failures gracefully for airgapped environments.
+    except (OSError, ValueError, zipfile.BadZipFile, subprocess.SubprocessError):
+        pass
+
+
+def _bootstrap_frappe(
+    repo_root: Path,
+    env: dict[str, str],
+    ui: StepProgress | None = None,
+    *,
+    dev_mount: bool = False,
+) -> None:
+    """Wait for Frappe site init, seed Helpdesk blueprints, configure OIDC/email, and warm workers.
+
+    Args:
+        repo_root: Repository root directory.
+        env: Merged Compose environment mapping.
+        ui: Optional ``StepProgress`` UI controller.
+        dev_mount: Overlay ``deploy/docker-compose.dev.yml`` when ``True``.
+    """
+    # Resolve Frappe init, web frontend, and backend container names for readiness checks.
+    frappe_init_ctr = _container_name("frappe-create-site")
+    frappe_web_ctr = _container_name("frappe-frontend")
+    frappe_backend_ctr = _container_name("frappe-backend")
+    # Wait for `bench new-site` completion and nginx frontend health before seeding.
+    _wait_for_exited_zero(frappe_init_ctr, timeout_s=420)
+    _wait_for_container_healthy(frappe_web_ctr, timeout_s=180)
+    _ensure_frappe_nltk_corpora(frappe_backend_ctr)
+    # Scope Administrator credentials strictly to ephemeral bootstrap invocations.
+    fr_env = {
+        "FRAPPE_USER": env.get("FRAPPE_USER", "Administrator"),
+        "FRAPPE_PASSWORD": env.get("FRAPPE_PASSWORD", "admin"),
+    }
+    # Check blueprint readiness first so local Helpdesk edits survive restarts.
+    fr_chk = _run_bootstrap(repo_root, env, ["check-frappe"], env_vars=fr_env, check=False, dev_mount=dev_mount)
     if fr_chk.returncode != 0:
         if ui is not None:
             ui.update("Seeding Frappe Helpdesk & Kanban board")
-        _docker_exec(app_ctr, ["python", "05-service-delivery-and-pm/ticketing/seed_frappe_helpdesk.py"], ui=ui)
-    # Configure Social Login Key (`eduoss_oidc`) against Dex or institutional IdP.
-    _docker_exec(
-        app_ctr,
-        ["python", "05-service-delivery-and-pm/ticketing/configure_oidc.py"],
+        # Seed teams, SLAs, intake fields, Kanban v2, KB, and Hub via ephemeral bootstrap.
+        _run_bootstrap(repo_root, env, ["seed-frappe"], env_vars=fr_env, dev_mount=dev_mount, ui=ui)
+    # Upsert EduOSS OIDC Social Login Key inside Frappe via ephemeral bootstrap.
+    _run_bootstrap(
+        repo_root,
+        env,
+        # Execute `configure-frappe-oidc` non-fatally so local dev runs without external IdP.
+        ["configure-frappe-oidc"],
         check=False,
         # Pass deployment mode and OIDC issuer/client credentials for Social Login Key setup.
         env_vars={
+            **fr_env,
             "EDUOSS_ENV": env.get("EDUOSS_ENV", "demo"),
             "OIDC_ISSUER_URL": env.get("OIDC_ISSUER_URL", "https://localhost/dex"),
             # Forward OIDC client ID and secret for Frappe Social Login Key registration.
             "OIDC_CLIENT_ID": env.get("OIDC_CLIENT_ID", "eduoss-portal"),
             "OIDC_CLIENT_SECRET": env.get("OIDC_CLIENT_SECRET", "change_me_oidc_client_secret"),
         },
+        dev_mount=dev_mount,
         ui=ui,
     )
     # Configure Frappe Email-to-Ticket relay when `mail-demo` or `campus_relay` mode is active.
     if "mail-demo" in env.get("COMPOSE_PROFILES", "").split(",") or env.get("EDUOSS_EMAIL_MODE") in {"mailpit_demo", "campus_relay"}:
-        # Run idempotent Email Domain / Account configuration inside Dagster container.
-        _docker_exec(
-            app_ctr,
-            ["python", "05-service-delivery-and-pm/ticketing/configure_email.py"],
+        _run_bootstrap(
+            repo_root,
+            env,
+            # Execute `configure-frappe-email` to bind Mailpit or campus SMTP/IMAP relay.
+            ["configure-frappe-email"],
             check=False,
             # Pass email intake mode and helpdesk inbox address into Frappe email config script.
             env_vars={
+                **fr_env,
                 "EDUOSS_EMAIL_MODE": env.get("EDUOSS_EMAIL_MODE", "mailpit_demo"),
                 "EMAIL_INTAKE_ADDRESS": env.get("EMAIL_INTAKE_ADDRESS", "ir-helpdesk@eduoss.local"),
             },
+            # Forward dev override and progress UI controller into email configuration run.
+            dev_mount=dev_mount,
             ui=ui,
         )
+    # Pre-warm both Gunicorn workers' RediSearch/TextBlob & Default template caches.
+    _run_bootstrap(repo_root, env, ["warm-frappe"], check=False, env_vars=fr_env, dev_mount=dev_mount, ui=ui)
 
 
 def _bootstrap_tabularis(
@@ -860,17 +983,18 @@ def _bootstrap_tabularis(
     env: dict[str, str],
     fresh_seed: bool,
     ui: StepProgress | None = None,
+    *,
+    dev_mount: bool = False,
 ) -> None:
-    """Sync BI DuckDB into both Tabularis instances and provision role-isolated connections.
+    """Sync DuckDB snapshots into Tabularis Admin/Analyst containers and provision RPC connections.
 
     Args:
         repo_root: Repository root directory.
         env: Merged Compose environment mapping.
-        fresh_seed: Recreate Tabularis containers to refresh mounted DuckDB state when ``True``.
+        fresh_seed: Recreate Tabularis containers when lakehouse was freshly seeded.
         ui: Optional ``StepProgress`` UI controller.
+        dev_mount: Overlay ``deploy/docker-compose.dev.yml`` when ``True``.
     """
-    # Recreate Tabularis containers after fresh seed so bind/volume DuckDB snapshots are current.
-    app_ctr = _container_name("dagster-webserver")
     tab_ctr = _container_name("tabularis")
     tab_analyst_ctr = _container_name("tabularis-analyst")
     # Force-recreate Tabularis Admin and Analyst instances only after fresh seeding.
@@ -894,7 +1018,7 @@ def _bootstrap_tabularis(
     _wait_for_container_healthy(tab_analyst_ctr, timeout_s=180)
     # Sync BI DuckDB into analyst-scoped Tabularis container and provision both RPC profiles.
     _docker_exec(tab_analyst_ctr, ["/usr/local/bin/eduoss-sync-duckdb.sh"], check=False, ui=ui)
-    _provision_tabularis_connections(app_ctr, env, ui=ui)
+    _provision_tabularis_connections(repo_root, env, ui=ui, dev_mount=dev_mount)
 
 
 def _bootstrap_consoles(
@@ -902,6 +1026,8 @@ def _bootstrap_consoles(
     env: dict[str, str],
     fresh_seed: bool,
     ui: StepProgress | None = None,
+    *,
+    dev_mount: bool = False,
 ) -> None:
     """Bootstrap Superset, OpenMetadata, Frappe, and Tabularis in parallel, then verify Cookbook.
 
@@ -920,11 +1046,11 @@ def _bootstrap_consoles(
     # Run Superset, OpenMetadata, Frappe, and Tabularis bootstraps concurrently via 4-worker pool.
     with ThreadPoolExecutor(max_workers=4) as pool:
         futures = [
-            pool.submit(_bootstrap_superset, env, ui),
-            pool.submit(_bootstrap_openmetadata, env, ui),
-            # Include Frappe Helpdesk and Tabularis Admin/Analyst bootstrap tasks.
-            pool.submit(_bootstrap_frappe, env, ui),
-            pool.submit(_bootstrap_tabularis, repo_root, env, fresh_seed, ui),
+            # Submit all four console bootstrapper threads with shared dev-mount posture.
+            pool.submit(_bootstrap_superset, repo_root, env, ui, dev_mount=dev_mount),
+            pool.submit(_bootstrap_openmetadata, repo_root, env, ui, dev_mount=dev_mount),
+            pool.submit(_bootstrap_frappe, repo_root, env, ui, dev_mount=dev_mount),
+            pool.submit(_bootstrap_tabularis, repo_root, env, fresh_seed, ui, dev_mount=dev_mount),
         ]
         # Propagate any exception raised inside worker threads immediately.
         for fut in futures:
@@ -951,47 +1077,54 @@ def _bootstrap_consoles(
         text=True,
         check=False,
     )
-    # Seed initial gateway DFW XGBoost run in MLflow only on fresh seeds when MLflow is healthy.
-    if fresh_seed and mlflow_status.returncode == 0 and mlflow_status.stdout.strip() == "healthy":
-        if ui is not None:
-            ui.update("Seeding initial MLflow Model Registry run (gateway_dfw_risk_xgboost)")
-        # Execute MLflow model registration inside Dagster without mutating the BI DuckDB snapshot.
-        _docker_exec(
-            _container_name("dagster-webserver"),
-            ["python", "/app/04-bi-and-analytics/ml/gateway_dfw_xgboost.py", "--no-write-to-duckdb"],
-            env_vars={
-                # Point MLflow tracking and S3 artifact storage at internal service endpoints.
-                "DUCKDB_PATH": "/app/data/bi/university_lakehouse_bi.duckdb",
-                "MLFLOW_TRACKING_URI": "http://mlflow:5000/mlflow",
-                "MLFLOW_S3_ENDPOINT_URL": "http://minio:9000",
-                # Authenticate artifact uploads with scoped ML pipeline MinIO IAM keys.
-                "MINIO_ENDPOINT": "http://minio:9000",
-                "MINIO_ML_PIPELINE_ACCESS_KEY": env.get("MINIO_ML_PIPELINE_ACCESS_KEY", ""),
-                "MINIO_ML_PIPELINE_SECRET_KEY": env.get("MINIO_ML_PIPELINE_SECRET_KEY", ""),
-            },
-            # Run MLflow seeding best-effort so optional ML issues never block portal startup.
-            check=False,
-            ui=ui,
-        )
+    # Idempotently seed gateway_dfw_risk_xgboost whenever MLflow is healthy and unpopulated.
+    if mlflow_status.returncode == 0 and mlflow_status.stdout.strip() == "healthy":
+        ml_chk = _run_bootstrap(repo_root, env, ["check-mlflow"], check=False, dev_mount=dev_mount)
+        if ml_chk.returncode != 0:
+            # Update StepProgress status before running baseline XGBoost MLflow registration.
+            if ui is not None:
+                ui.update("Seeding initial MLflow Model Registry run (gateway_dfw_risk_xgboost)")
+            # Execute XGBoost training + MLflow registration inside the Dagster ELT worker.
+            _docker_exec(
+                _container_name("dagster-webserver"),
+                ["python", "/app/04-bi-and-analytics/ml/gateway_dfw_xgboost.py", "--no-write-to-duckdb"],
+                # Pass read-only BI snapshot path, internal MLflow URI, and scoped ML MinIO keys.
+                env_vars={
+                    "DUCKDB_PATH": "/app/data/bi/university_lakehouse_bi.duckdb",
+                    "MLFLOW_TRACKING_URI": "http://mlflow:5000/mlflow",
+                    # Route S3 artifact uploads to internal MinIO using scoped ML pipeline IAM keys.
+                    "MLFLOW_S3_ENDPOINT_URL": "http://minio:9000",
+                    "MINIO_ENDPOINT": "http://minio:9000",
+                    "MINIO_ML_PIPELINE_ACCESS_KEY": env.get("MINIO_ML_PIPELINE_ACCESS_KEY", ""),
+                    "MINIO_ML_PIPELINE_SECRET_KEY": env.get("MINIO_ML_PIPELINE_SECRET_KEY", ""),
+                },
+                # Keep MLflow baseline seeding best-effort so core consoles remain unblocked.
+                check=False,
+                ui=ui,
+            )
 
 
 def _provision_tabularis_connections(
-    app_ctr: str,
+    repo_root: Path,
     env: dict[str, str],
     ui: StepProgress | None = None,
+    *,
+    dev_mount: bool = False,
 ) -> None:
     """Provision full Tabularis (Admin) and isolated IR-only Tabularis (Analyst).
 
     Args:
-        app_ctr: Running container name used to execute the stdin provisioner.
-        env: Merged environment dictionary with Postgres and Tabularis secrets.
+        repo_root: Repository root directory.
+        env: Merged Compose environment mapping.
         ui: Optional ``StepProgress`` UI controller.
+        dev_mount: Overlay ``deploy/docker-compose.dev.yml`` when ``True``.
     """
-    # Stream `provision-tabularis` command into `dagster-webserver` with required secrets.
-    _run_provisioner(
-        app_ctr,
-        "provision-tabularis",
-        # Pass OLTP Postgres credentials and Tabularis proxy origin + shared secret.
+    # Sync declarative Tabularis connection specs via ephemeral bootstrap container.
+    _run_bootstrap(
+        repo_root,
+        env,
+        ["provision-tabularis"],
+        # Inject SIS Postgres credentials and Tabularis reverse-proxy auth headers.
         env_vars={
             "SIS_POSTGRES_DB": env.get("SIS_POSTGRES_DB", "sis_oltp"),
             # Forward Postgres admin credentials and Tabularis proxy origin/secret.
@@ -1001,7 +1134,9 @@ def _provision_tabularis_connections(
             "TABULARIS_PUBLIC_URL": env.get("TABULARIS_PUBLIC_URL", "https://localhost"),
             "TABULARIS_WEB_PROXY_SECRET": env.get("TABULARIS_WEB_PROXY_SECRET", "change_me_tabularis_proxy_secret_32chars"),
         },
+        # Fail fast if Tabularis provisioning fails so DBA connections are guaranteed ready.
         check=True,
+        dev_mount=dev_mount,
         ui=ui,
     )
 
@@ -1714,6 +1849,7 @@ def demo_up(
     duckdb_memory_limit: str | None = None,
     ollama_model: str | None = None,
     pull_policy: str | None = None,
+    dev_mount: bool = False,
 ) -> dict[str, object]:
     r"""Bring up the unified turnkey Portal stack (Caddy + Dex OIDC + all consoles + Tabularis).
 
@@ -1823,11 +1959,18 @@ def demo_up(
         img_label = "Building custom container images" if build else "Checking & pulling container images"
         img_done = "Custom container images built" if build else "Container images ready"
         with ui.step(img_label, done_label=img_done):
-            _ensure_demo_images(repo_root, env, active_profiles, build=build, ui=ui)
+            # Include the ephemeral bootstrap profile so eduoss-bootstrap is pulled or built too.
+            _ensure_demo_images(
+                repo_root,
+                env,
+                # Deduplicate profile list before inspecting/pulling all required images.
+                tuple(dict.fromkeys([*active_profiles, "bootstrap"])),
+                build=build,
+                ui=ui,
+            )
 
         # Step 2: Stop conflicting dev processes/stacks and bring up Stage A core services.
         with ui.step("Starting core data services (Postgres, MinIO, Dagster)", done_label="Core data services healthy"):
-            stop_host_processes()
             stop_compose_stacks(action="stop")
             # Stage A: Start core data/ELT containers (and slow non-DuckDB DB/init services when RAM >= 10 GiB).
             stage_a_cmd = [*_compose_cmd(repo_root, profiles=active_profiles), "up", "-d", "--no-build"]
@@ -1838,8 +1981,7 @@ def demo_up(
             _wait_for_container_healthy(_container_name("sis-postgres"), timeout_s=120)
             _wait_for_container_healthy(_container_name("dagster-webserver"), timeout_s=180)
 
-        # Steps 3 & 4: Provision MinIO IAM and run synthetic SIS + dlt + dbt + BI snapshot if needed.
-        fresh_seed = _seed_demo_if_needed(repo_root, env, scale=effective_scale, ui=ui)
+        fresh_seed = _seed_demo_if_needed(repo_root, env, scale=effective_scale, ui=ui, dev_mount=dev_mount)
 
         # Step 5: Launch full unified Portal stack including Caddy, Dex, and all web consoles.
         with ui.step("Starting unified Portal stack (Caddy, Dex, Superset, OpenMetadata, Frappe, Tabularis)", done_label="Unified Portal containers started"):
@@ -1857,7 +1999,7 @@ def demo_up(
 
         # Step 6: Bootstrap all consoles concurrently and poll Caddy + Dex OIDC discovery.
         with ui.step("Bootstrapping consoles & verifying HTTPS/OIDC", done_label="Consoles & HTTPS/OIDC ready"):
-            _bootstrap_consoles(repo_root, env, fresh_seed=fresh_seed, ui=ui)
+            _bootstrap_consoles(repo_root, env, fresh_seed=fresh_seed, ui=ui, dev_mount=dev_mount)
             ui.update("Verifying Caddy HTTPS & Dex OIDC discovery")
             # Resolve public URL and local demo CA trust bundle for HTTPS readiness probes.
             base_url = env["EDUOSS_BASE_URL"]
@@ -1941,7 +2083,15 @@ def demo_pull(
         # Wrap image pull in single named progress step.
         ui.step("Pulling latest GHCR & upstream container images", done_label="Latest container images pulled"),
     ):
-        _ensure_demo_images(repo_root, env, active_profiles, build=False, ui=ui)
+        # Pull all active runtime profiles plus the ephemeral eduoss-bootstrap image.
+        _ensure_demo_images(
+            repo_root,
+            env,
+            # Deduplicate active profile names with the bootstrap profile.
+            tuple(dict.fromkeys([*active_profiles, "bootstrap"])),
+            build=False,
+            ui=ui,
+        )
 
 
 def _clean_dlt_staging_dirs(repo_root: Path) -> None:
@@ -2042,9 +2192,9 @@ def main() -> int:
     )
     # Retain `--no-build` flag for backwards compatibility alongside `--dry-run` and `--rotate-ca`.
     parser.add_argument(
-        "--no-build",
+        "--dev",
         action="store_true",
-        help="Skip Docker image rebuild (default; retained for backwards compatibility)",
+        help="Overlay deploy/docker-compose.dev.yml (:ro local seeding script mounts into bootstrap container)",
     )
     # Register `--dry-run` to inspect resolved config without starting Docker containers.
     parser.add_argument("--dry-run", action="store_true", help="Return resolved configuration without mutating containers")
@@ -2060,12 +2210,14 @@ def main() -> int:
     # Split comma-separated `--profiles` and dispatch chosen lifecycle action.
     extra = tuple(p.strip() for p in args.profiles.split(",") if p.strip())
     if args.action == "up":
-        # Bring up turnkey Portal stack honoring CLI scale, build, dry-run, and config flags.
+        # Enable optional `:ro` bootstrap script mounts via `--dev` or `EDUOSS_DEV_MOUNT=1`.
+        dev_flag = bool(args.dev or os.getenv("EDUOSS_DEV_MOUNT", "").strip().lower() in {"1", "true", "yes"})
+        # Launch turnkey demo stack with resolved scale, build, pull, and dev-mount options.
         demo_up(
             scale=args.scale,
             open_browser=not args.no_open,
-            # Build locally only when `--build` is passed without `--no-build`.
-            build=bool(args.build and not args.no_build),
+            build=bool(args.build),
+            # Pass dry-run flag and optional declarative provision manifest path.
             dry_run=args.dry_run,
             config_path=args.config,
             # Forward extra Compose profiles, DuckDB memory cap, Ollama tag, and pull policy.
@@ -2073,6 +2225,8 @@ def main() -> int:
             duckdb_memory_limit=args.memory_limit,
             ollama_model=args.ollama_model,
             pull_policy=args.pull_policy,
+            # Forward dev-mount boolean to control `deploy/docker-compose.dev.yml` overlay.
+            dev_mount=dev_flag,
         )
     # Handle `pull`, `down`, and `reset` subcommands.
     elif args.action == "pull":

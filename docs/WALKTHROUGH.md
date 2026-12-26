@@ -2,7 +2,7 @@
 
 This guide takes you from a **clean workstation** through **every layer, database, pipeline, orchestration schedule, governance catalog, BI dashboard, local AI workflow, service-desk board, statutory export, and executive artifact** in **`edu-oss`**. Every service, port, credential, role, SQL query, and UI workflow is organized in pipeline order from **Server 1 (OLTP)** → **Server 2 (Lakehouse & ELT)** → **Dagster** → **OpenMetadata** → **Superset & EduAI** → **Frappe Helpdesk** → **Statutory Reporting, SEM & Executive Strategy**.
 
-> **Want a one-command setup first?** Run `make bootstrap && make demo-up` to launch the **Turnkey Platform Portal (`https://localhost/`)** behind Caddy HTTPS + Dex OIDC, or run `make quickstart` / `make quickstart FULL=1` per [`docs/QUICKSTART.md`](./QUICKSTART.md), then jump straight to **[Stage 3](#stage-3--orchestration-schedules-sensors--drift-profiling-dagster-oss-3000)** to walk through every live UI.
+> **Want a one-command setup first?** Run `make bootstrap && make demo-up` to launch the **Turnkey Platform Portal (`https://localhost/`)** behind Caddy HTTPS + Dex OIDC per [`docs/QUICKSTART.md`](./QUICKSTART.md), then jump straight to **[Stage 3](#stage-3--orchestration-schedules-sensors--drift-profiling-dagster-oss-3000)** to walk through every live UI.
 
 ---
 
@@ -109,10 +109,10 @@ Allocate **at least 4 vCPU and 12 GiB RAM** when running the full 7-phase stack 
    ```
    `make bootstrap` copies [`.env.example`](../.env.example) → `.env` (if missing), creates a Python 3.12 `.venv` via `uv`, and installs `[phase1,phase2,phase5,phase6,ml,dev]` (`dbt-core`, `dbt-duckdb`, `dagster`, `dlt`, `duckdb`, `psycopg2-binary`, `pyarrow`, `minio`, `faker`, `zensical`, `xgboost`, `mlflow`, `ruff`, `pyright`, `sqlfluff`, `pytest`).
 2. **Inspect `.env` defaults (override before non-local exposure):**
-   - Postgres: `SIS_POSTGRES_HOST=127.0.0.1`, `SIS_POSTGRES_PORT=5432` (auto-adjusted by `quickstart.sh` if `5432` is already in use on the host), `SIS_POSTGRES_DB=sis_oltp`, `SIS_POSTGRES_USER=sis_admin`, `SIS_POSTGRES_PASSWORD=change_me_local_oltp`
-   - MinIO: `MINIO_ENDPOINT=http://127.0.0.1:9000`, `MINIO_BUCKET_BRONZE=lakehouse-bronze`, `MINIO_BUCKET_SILVER=lakehouse-silver`, `MINIO_BUCKET_GOLD=lakehouse-gold`
+   - Postgres: `SIS_POSTGRES_HOST=sis-postgres`, `SIS_POSTGRES_PORT=5432` (internal to `eduoss_data_internal`), `SIS_POSTGRES_DB=sis_oltp`, `SIS_POSTGRES_USER=sis_admin`, `SIS_POSTGRES_PASSWORD=change_me_local_oltp`
+   - MinIO: `MINIO_ENDPOINT=http://minio:9000`, `MINIO_BUCKET_BRONZE=lakehouse-bronze`, `MINIO_BUCKET_SILVER=lakehouse-silver`, `MINIO_BUCKET_GOLD=lakehouse-gold`
    - Local AI: `OLLAMA_HOST=http://127.0.0.1:11434`, `OLLAMA_MODEL=gemma4:26b`, `IR_AI_ROLE=provost_user`, `IR_AI_PORT=8502`
-3. **Pull local Ollama weights (configured by default for EduAI; optional for `make quickstart`):**
+3. **Pull local Ollama weights (configured by default for EduAI; optional for core data & dbt pipelines):**
    ```bash
    ollama pull gemma4:26b
    ```
@@ -125,8 +125,7 @@ Allocate **at least 4 vCPU and 12 GiB RAM** when running the full 7-phase stack 
 ### 1.1 Start Server 1 & Initialize Versioned MinIO Buckets
 
 ```bash
-make phase1      # Starts eduoss-sis-postgres (:5432), eduoss-sis-pgbouncer (:6432), eduoss-minio (:9000/:9001)
-make minio-init     # Creates lakehouse-bronze, lakehouse-silver, and lakehouse-gold (S3 versioning enabled on Gold)
+make demo-up        # Starts the unified zero-trust stack (Postgres, PgBouncer, MinIO, Dagster, Consoles) and runs eduoss-bootstrap
 ```
 
 Verify the loaded 3NF SIS schema ([`01-oltp-olap-and-dba/sql/init_sis_oltp.sql`](../01-oltp-olap-and-dba/sql/init_sis_oltp.sql)):
@@ -206,7 +205,7 @@ Sign in (`minioadmin` / `change_me_local_minio`):
 
 Start the Dagster webserver (`http://127.0.0.1:3000`):
 ```bash
-make dagster
+# Access Dagster OSS behind Portal SSO at https://localhost/dagster/ (started by make demo-up)
 ```
 
 ### 3.1 Inspect Software-Defined Assets (`/asset-groups`)
@@ -240,7 +239,7 @@ Open **Automation** to inspect or toggle:
 ### 4.1 Deploy & Sync Governance Metadata
 
 ```bash
-docker compose -f 03-data-governance/openmetadata/docker-compose.yml --profile governance up -d
+docker compose -f deploy/docker-compose.prod.yml --profile bootstrap run --rm --no-deps bootstrap seed-openmetadata
 # Wait until http://127.0.0.1:8585/api/v1/system/version responds (openmetadata-migrate runs automatically before server startup):
 ./.venv/bin/python 03-data-governance/scripts/load_openmetadata_governance.py
 ```
@@ -277,7 +276,7 @@ Browse the governed institutional definitions synced from [`higher_ed_business_g
 ### 5.1 Deploy Superset & Run `bootstrap_superset.py`
 
 ```bash
-docker compose -f 04-bi-and-analytics/superset/docker-compose.superset.yml --profile bi up -d
+docker compose -f deploy/docker-compose.prod.yml --profile bootstrap run --rm --no-deps bootstrap seed-superset
 docker exec eduoss-superset superset db upgrade
 docker exec eduoss-superset superset fab create-admin --username admin --firstname Admin --lastname User --email admin@eduoss.local --password admin
 docker exec eduoss-superset superset init
@@ -332,7 +331,7 @@ Open **Dashboards → `edu-oss Institutional Analytics (Certified)`** (`/superse
 
 ## Stage 6 — Local Natural-Language Analytics (`EduAI`, `:8502`)
 
-Launch **EduAI** standalone anytime with `make eduai` (or via `make quickstart FULL=1`) and open `http://127.0.0.1:8502`:
+Open **EduAI** behind Portal SSO at `https://localhost/eduai/` (launched by `make demo-up`):
 
 ![EduAI Local Assistant](screenshots/eduai-assistant.png)
 
@@ -363,9 +362,7 @@ Implemented in [`eduai_engine.py`](../04-bi-and-analytics/ai_assistant/eduai_eng
 
 ```bash
 ./.venv/bin/python 05-service-delivery-and-pm/ticketing/build_cookbook.py
-docker compose -f 05-service-delivery-and-pm/ticketing/docker-compose.itsm.yml --profile itsm up -d \
-  frappe-redis-cache frappe-redis-queue frappe-backend frappe-websocket frappe-queue-short frappe-scheduler frappe-frontend cookbook
-./.venv/bin/python 05-service-delivery-and-pm/ticketing/seed_frappe_helpdesk.py
+docker compose -f deploy/docker-compose.prod.yml --profile bootstrap run --rm --no-deps bootstrap seed-frappe
 ```
 `build_cookbook.py` builds the **Zensical Data Cookbook** (`http://127.0.0.1:3080`) for IR analysts and analytics engineers from `kb-sops/`, dbt schemas, governance policies, and `higher_ed_business_glossary.yaml`, while `seed_frappe_helpdesk.py` runs `setup_complete`, strips upstream SaaS defaults, applies the Kanban layout fix, enforces Light theme, and provisions:
 - **Domain Steward Teams:** `ir-core-analytics`, `ir-steward-registrar`, `ir-steward-finaid`, `ir-steward-curriculum`
@@ -481,7 +478,7 @@ Review the executive & procurement deliverables in [`07-executive-strategy-and-t
   ```bash
   make lint         # ruff check . + sqlfluff lint
   make test         # pytest across Phases 1, 3, 4, 5 & 6
-  make verify SUITE=smoke   # Health-check live consoles + EduAI role-scoped RLS
+  make verify SUITE=seams   # Health-check all live internal cross-service seams + RLS
   make pdf          # Re-render edu-oss-playbook.pdf from docs/edu-oss-playbook.html
   ```
 
@@ -493,15 +490,15 @@ Review the executive & procurement deliverables in [`07-executive-strategy-and-t
   # Optional on macOS to reclaim VM memory:
   colima stop
   ```
-- **Fast resume without re-seeding (resumes paused/preserved Compose stacks + PID-tracked Dagster & EduAI; use `make start CORE=1` for Phase 1 only):**
+- **Fast resume without re-seeding (resumes preserved Compose stack & named volumes):**
   ```bash
-  make start
+  make demo-up
   ```
 - **Clean teardown (removes Compose containers and bridge networks while preserving named DB/MinIO volumes):**
   ```bash
   make down
   ```
-- **Factory reset (deletes named volumes, DuckDB snapshots, exports, and logs for a clean `make quickstart FULL=1`):**
+- **Factory reset (deletes named volumes, DuckDB snapshots, exports, and logs for a clean `make demo-up`):**
   ```bash
   make reset
   ```
