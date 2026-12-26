@@ -25,11 +25,11 @@ All synthetic volumes across Phases 1–7 anchor to a realistic **18,000-student
 ```text
 01-oltp-olap-and-dba/
 ├── README.md                          # This guide & deliverable checklist
-├── docker-compose.yml                 # Server 1 (Postgres 16 + PgBouncer) + Server 2 (MinIO)
 ├── ADR-001-Dual-Server-Lakehouse.md   # 2-page ADR + FinOps & operational checklist
 ├── benchmarks.md                      # Workload A (OLTP) & Workload B (OLAP) results
 ├── sql/
-│   ├── init_sis_oltp.sql              # Wide 3NF SIS DDL + CDC ledgers + crosswalks + partitioning
+│   ├── init_sis_oltp.sql              # Wide 3NF demo SIS DDL + CDC ledgers + crosswalks + partitioning
+│   ├── init_postgres_ods.sql          # Campus IR ODS mirror roles, ods_audit triggers & sync watermarks
 │   └── rls_policies.sql               # RBAC roles & college-level RLS policies
 ├── scripts/
 │   ├── load_synthetic_sis.py          # Faker + psycopg2 COPY bulk loader (--scale ci / full)
