@@ -66,6 +66,9 @@ logs/
 07-executive-strategy-and-tco/*.xlsx
 07-executive-strategy-and-tco/*.docx
 
+# Internal working roadmap (not published to public repository)
+docs/INTERNAL-V1-ROADMAP.md
+
 # OS & editor files
 .DS_Store
 Thumbs.db

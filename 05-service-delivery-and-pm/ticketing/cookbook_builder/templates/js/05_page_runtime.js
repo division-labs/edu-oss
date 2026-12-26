@@ -1,3 +1,92 @@
+  var activeTopBtnCleanup = null;
+  function mountGutterTopButton(anchorEl, opts) {
+    if (activeTopBtnCleanup) {
+      activeTopBtnCleanup();
+      activeTopBtnCleanup = null;
+    }
+    Array.prototype.forEach.call(document.querySelectorAll(".eduoss-top-btn"), function (el) { el.remove(); });
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "eduoss-top-btn";
+    btn.title = "Back to top";
+    btn.setAttribute("aria-label", "Back to top");
+    btn.innerHTML = TOP_SCROLL_SVG;
+    document.body.appendChild(btn);
+
+    var scrollerEl = opts && opts.scroller ? opts.scroller : null;
+    var threshold = (opts && typeof opts.threshold === "number") ? opts.threshold : (scrollerEl ? 140 : 180);
+    if (!scrollerEl) btn.classList.add("eduoss-top-btn--bottom");
+
+    function syncPosition() {
+      var ref = anchorEl && document.body.contains(anchorEl) ? anchorEl : document.querySelector(".md-content__inner.md-typeset");
+      if (scrollerEl && document.body.contains(scrollerEl)) {
+        var sr = scrollerEl.getBoundingClientRect();
+        var visTop = Math.max(0, sr.top) + 6;
+        var visBot = Math.min(window.innerHeight, sr.bottom) - 44;
+        if (visBot > visTop + 40) {
+          btn.style.top = Math.round((visTop + visBot) / 2) + "px";
+        }
+        if (!ref || window.innerWidth <= 1180) {
+          btn.style.left = "";
+          btn.style.right = "10px";
+          return;
+        }
+        var rect = ref.getBoundingClientRect();
+        var gutterLeft = Math.round(rect.right + 14);
+        if (gutterLeft + 36 <= window.innerWidth) {
+          btn.style.left = gutterLeft + "px";
+          btn.style.right = "auto";
+        } else {
+          btn.style.left = "";
+          btn.style.right = "12px";
+        }
+        return;
+      }
+      if (ref) {
+        var aRect = ref.getBoundingClientRect();
+        btn.style.left = Math.round(aRect.left + aRect.width / 2) + "px";
+      } else {
+        btn.style.left = "50%";
+      }
+    }
+
+    function syncVisibility() {
+      var y = scrollerEl
+        ? scrollerEl.scrollTop
+        : (window.scrollY || document.documentElement.scrollTop || 0);
+      btn.classList.toggle("is-visible", y > threshold);
+    }
+
+    function onSync() {
+      syncPosition();
+      syncVisibility();
+    }
+
+    btn.onclick = function () {
+      if (opts && typeof opts.onClick === "function") {
+        opts.onClick();
+      } else if (scrollerEl) {
+        scrollerEl.scrollTo({ top: 0, behavior: "smooth" });
+      } else {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    };
+
+    var scrollTarget = scrollerEl || window;
+    scrollTarget.addEventListener("scroll", syncVisibility, { passive: true });
+    if (scrollerEl) window.addEventListener("scroll", syncPosition, { passive: true });
+    window.addEventListener("resize", onSync, { passive: true });
+    onSync();
+
+    activeTopBtnCleanup = function () {
+      scrollTarget.removeEventListener("scroll", syncVisibility);
+      if (scrollerEl) window.removeEventListener("scroll", syncPosition);
+      window.removeEventListener("resize", onSync);
+      btn.remove();
+    };
+    return { el: btn, sync: onSync };
+  }
+
   function upgradePageCardsAndHeader(mdPath) {
     document.querySelectorAll('.md-nav--secondary label.md-nav__title[for="__toc"]').forEach(function (lbl) {
       lbl.textContent = "Topics";
@@ -139,14 +228,23 @@
 
     if (!mdPath || mdPath === "index.md") {
       document.body.classList.remove("edu-page-enhanced");
+      var idxTop = mountGutterTopButton(article, { threshold: 180 });
       var savedIndexPos = consumeReloadPosition();
       if (savedIndexPos && typeof savedIndexPos.windowScrollY === "number") {
-        requestAnimationFrame(function () { window.scrollTo(0, savedIndexPos.windowScrollY); });
+        requestAnimationFrame(function () {
+          window.scrollTo(0, savedIndexPos.windowScrollY);
+          idxTop.sync();
+        });
       }
       return;
     }
-    if (article.querySelector(".edu-cards-stage")) {
+    var existingStage = article.querySelector(".edu-cards-stage");
+    if (existingStage) {
       document.body.classList.add("edu-page-enhanced");
+      var existingScroller = existingStage.querySelector(".edu-cards-scroll");
+      if (existingScroller && !document.querySelector(".eduoss-top-btn")) {
+        mountGutterTopButton(existingStage, { scroller: existingScroller, threshold: 140 });
+      }
       return;
     }
     Array.prototype.slice.call(article.querySelectorAll(".edu-tabbed-set, .tabbed-set")).forEach(function (tset) {
@@ -166,9 +264,13 @@
     var h2s = Array.prototype.slice.call(article.children).filter(function (el) { return el.tagName === "H2"; });
     if (h2s.length < 2) {
       document.body.classList.remove("edu-page-enhanced");
+      var plainTop = mountGutterTopButton(article, { threshold: 180 });
       var savedPlainPos = consumeReloadPosition();
       if (savedPlainPos && typeof savedPlainPos.windowScrollY === "number") {
-        requestAnimationFrame(function () { window.scrollTo(0, savedPlainPos.windowScrollY); });
+        requestAnimationFrame(function () {
+          window.scrollTo(0, savedPlainPos.windowScrollY);
+          plainTop.sync();
+        });
       }
       return;
     }
@@ -184,6 +286,7 @@
     });
     if (h2s.length < 2) {
       document.body.classList.remove("edu-page-enhanced");
+      mountGutterTopButton(article, { threshold: 180 });
       return;
     }
 
@@ -210,15 +313,8 @@
     scrollBtn.title = "Scroll down";
     scrollBtn.innerHTML = SCROLL_SVG;
     scrollBtn.onclick = function () { scroller.scrollBy({ top: 220, behavior: "smooth" }); };
-    var topBtn = document.createElement("button");
-    topBtn.type = "button";
-    topBtn.className = "eduoss-top-btn";
-    topBtn.title = "Back to top";
-    topBtn.setAttribute("aria-label", "Back to top");
-    topBtn.innerHTML = TOP_SCROLL_SVG;
     stage.appendChild(scroller);
     stage.appendChild(scrollBtn);
-    stage.appendChild(topBtn);
 
     h2s[0].parentNode.insertBefore(filterBar, h2s[0]);
     h2s[0].parentNode.insertBefore(stage, h2s[0]);
@@ -469,10 +565,8 @@
       }
       renderMermaidDiagrams(cardEl);
       syncFade();
-      topBtn.classList.remove("is-visible");
       var targetOffset = cardEl.offsetTop - scroller.offsetTop - 8;
       scroller.scrollTo({ top: Math.max(0, targetOffset), behavior: "smooth" });
-      scheduleTopBtnReveal();
       cardEl.classList.remove("is-jump-flash");
       void cardEl.offsetWidth;
       cardEl.classList.add("is-jump-flash");
@@ -480,14 +574,18 @@
       return true;
     }
 
-    topBtn.onclick = function () {
-      if (lastJumpedCard) {
-        collapseCardObj(lastJumpedCard);
-        lastJumpedCard = null;
+    var topCtrl = mountGutterTopButton(stage, {
+      scroller: scroller,
+      threshold: 140,
+      onClick: function () {
+        if (lastJumpedCard) {
+          collapseCardObj(lastJumpedCard);
+          lastJumpedCard = null;
+        }
+        scroller.scrollTo({ top: 0, behavior: "smooth" });
+        syncFade();
       }
-      scroller.scrollTo({ top: 0, behavior: "smooth" });
-      syncFade();
-    };
+    });
 
     stage.addEventListener("click", function (ev) {
       var anchor = ev.target && ev.target.closest ? ev.target.closest("a[href]") : null;
@@ -511,53 +609,6 @@
       }
     }, true);
 
-    var topRevealTimer = null;
-    function revealTopBtnIfScrolled() {
-      if (scroller.scrollTop <= 140) {
-        topBtn.classList.remove("is-visible");
-        return;
-      }
-      var stageRect = stage.getBoundingClientRect();
-      var anchorCard = null;
-      if (lastJumpedCard && !lastJumpedCard.el.classList.contains("is-collapsed")) {
-        var jr = lastJumpedCard.el.getBoundingClientRect();
-        if (jr.bottom > stageRect.top + 36 && jr.top < stageRect.bottom - 36) {
-          anchorCard = lastJumpedCard.el;
-        }
-      }
-      if (!anchorCard) {
-        for (var ci = 0; ci < cards.length; ci++) {
-          var ce = cards[ci].el;
-          if (ce.style.display === "none") continue;
-          var cr = ce.getBoundingClientRect();
-          if (cr.bottom > stageRect.top + 36 && cr.top < stageRect.bottom - 36) {
-            anchorCard = ce;
-            break;
-          }
-        }
-      }
-      if (anchorCard && stageRect.height > 60) {
-        var ar = anchorCard.getBoundingClientRect();
-        var visTop = Math.max(ar.top, stageRect.top);
-        var visBot = Math.min(ar.bottom, stageRect.bottom);
-        var midY = ((visTop + visBot) / 2) - stageRect.top;
-        var clampedY = Math.max(28, Math.min(stageRect.height - 28, midY));
-        topBtn.style.top = Math.round(clampedY) + "px";
-      } else {
-        topBtn.style.top = "50%";
-      }
-      requestAnimationFrame(function () {
-        if (scroller.scrollTop > 140) topBtn.classList.add("is-visible");
-      });
-    }
-
-    function scheduleTopBtnReveal() {
-      topBtn.classList.remove("is-visible");
-      if (topRevealTimer) window.clearTimeout(topRevealTimer);
-      if (scroller.scrollTop <= 140) return;
-      topRevealTimer = window.setTimeout(revealTopBtnIfScrolled, 160);
-    }
-
     function syncFade() {
       var topY = stage.getBoundingClientRect().top;
       if (topY > 0 && window.innerHeight > topY + 220) {
@@ -568,7 +619,7 @@
       var atBot = hasOverflow && (scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 6);
       stage.setAttribute("data-scroll-top", atTop ? "1" : "0");
       stage.setAttribute("data-scroll-bottom", atBot ? "1" : "0");
-      scheduleTopBtnReveal();
+      topCtrl.sync();
     }
     scroller.addEventListener("scroll", syncFade, { passive: true });
     window.addEventListener("resize", syncFade, { passive: true });

@@ -493,4 +493,34 @@ def test_frappe_v16_portal_deflection_visibility_and_kanban_v2_invariants() -> N
     assert seed_src.index('api/resource/HD Ticket Type') < seed_src.index('"default_ticket_type": "Ad-Hoc Data Request"')
 
 
+def test_cookbook_back_to_top_gutter_middle_overlay_unified() -> None:
+    """Pin unified page-middle right-gutter chevron overlay across main and card Cookbook pages."""
+    toml_tmpl = (
+        REPO_ROOT / "05-service-delivery-and-pm/ticketing/cookbook_builder/templates/zensical.toml.tmpl"
+    ).read_text(encoding="utf-8")
+    assert '"navigation.top"' not in toml_tmpl
+
+    cards_css = (
+        REPO_ROOT / "05-service-delivery-and-pm/ticketing/cookbook_builder/templates/css/03_cards_and_search.css"
+    ).read_text(encoding="utf-8")
+    assert ".md-top {" in cards_css and "display: none !important;" in cards_css
+    assert ".md-dialog {" in cards_css and "min-width: 0 !important;" in cards_css
+    assert ".md-dialog__inner {" in cards_css and "text-align: center !important;" in cards_css
+    assert ".eduoss-top-btn {" in cards_css
+    assert "position: fixed;" in cards_css and "top: 50%;" in cards_css
+    assert ".eduoss-top-btn.eduoss-top-btn--bottom {" in cards_css
+    assert "bottom: 18px;" in cards_css
+
+    page_rt = (
+        REPO_ROOT / "05-service-delivery-and-pm/ticketing/cookbook_builder/templates/js/05_page_runtime.js"
+    ).read_text(encoding="utf-8")
+    assert "function mountGutterTopButton(" in page_rt
+    assert 'btn.classList.add("eduoss-top-btn--bottom")' in page_rt
+    assert "mountGutterTopButton(article, { threshold: 180 })" in page_rt
+    assert "mountGutterTopButton(stage, {" in page_rt
+    assert "var sr = scrollerEl.getBoundingClientRect();" in page_rt
+    assert "topBtn.style.top =" not in page_rt
+
+
+
 
