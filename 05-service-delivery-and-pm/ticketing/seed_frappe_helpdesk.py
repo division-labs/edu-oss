@@ -701,21 +701,7 @@ class FrappeClient(SharedFrappeClient):
             timeout=15,
         ).raise_for_status()
 
-        # Set HD Settings defaults so new tickets inherit Open/Medium/Ad-Hoc Data Request.
-        self.session.put(
-            f"{self.base_url}/api/resource/HD Settings/HD Settings",
-            json={
-                "default_priority": "Medium",
-                # Align default ticket type and status with higher-ed IR intake schemas.
-                "default_ticket_type": "Ad-Hoc Data Request",
-                "default_ticket_status": "Open",
-                # Reopened tickets return to Open rather than legacy Replied status.
-                "ticket_reopen_status": "Open",
-            },
-            timeout=15,
-        ).raise_for_status()
-
-        # Register the 5 canonical IR intake ticket types matching intake_schemas.yaml.
+        # Register the 5 canonical IR intake ticket types before linking default_ticket_type in HD Settings.
         ticket_types = [
             "Ad-Hoc Data Request",
             "Dashboard Access or Bug",
@@ -741,6 +727,20 @@ class FrappeClient(SharedFrappeClient):
                     json={"name": ttype},
                     timeout=15,
                 ).raise_for_status()
+
+        # Set HD Settings defaults once all 5 HD Ticket Types exist on zero-state sites.
+        self.session.put(
+            f"{self.base_url}/api/resource/HD Settings/HD Settings",
+            json={
+                "default_priority": "Medium",
+                # Align default ticket type and status with higher-ed IR intake schemas.
+                "default_ticket_type": "Ad-Hoc Data Request",
+                "default_ticket_status": "Open",
+                # Reopened tickets return to Open rather than legacy Replied status.
+                "ticket_reopen_status": "Open",
+            },
+            timeout=15,
+        ).raise_for_status()
 
     def ensure_survey_custom_fields(self) -> None:
         """Seed all 5 intake-schema Custom Fields, HD Ticket defaults, and Default ticket template."""
