@@ -167,7 +167,7 @@ Every enterprise capability in a modern campus data shop has a mature, zero-lice
 
 | Domain | Higher-Ed Enterprise Tools | Open-Source Stack in `edu-oss` | AI Force Multiplier |
 | :--- | :--- | :--- | :--- |
-| OLTP SIS & OLAP Lakehouse | Banner / PeopleSoft (Oracle/SQL Server) + Snowflake, Databricks, Fabric | PostgreSQL 16 + PgBouncer (OLTP / optional `postgres_ods`) + DuckDB / Apache Iceberg / MinIO (OLAP) | Generate synthetic FERPA-safe test data, RLS policies, and index tuning scripts |
+| ODS Mirror & OLAP Lakehouse | SQL Server / Oracle Reporting ODS + Snowflake, Databricks, Fabric (downstream of Banner / PeopleSoft / Colleague / Workday) | PostgreSQL 16 + PgBouncer (default IR ODS mirror; demo SIS) + DuckDB / Apache Iceberg / MinIO (OLAP) | Generate FERPA-safe synthetic datasets, RLS policies, and index tuning scripts |
 | Ingestion & CDC | Fivetran, Informatica IICS, Ellucian Ethos, Workday RaaS | `dlt` (`sql_database`, `rest_api`, `filesystem` + Ethos EEDM), `ods_audit.change_history` triggers & Bronze contract gate | Scaffold REST/SFTP campus connectors (Canvas, Slate, NSC, Ethos) and schema-drift handlers |
 | Transformation & Reconciliation | dbt Cloud, SQLMesh, Matillion, Cube Cloud | dbt Core (CLI), pure-SQL ERP adapters (`models/adapters/<erp>/`), `dbt-audit-helper` (`make reconcile`) & semantic contracts | Auto-generate dbt YAML documentation, adapter SQL, contracts, unit tests, and shadow checks |
 | Orchestration | Astronomer (Airflow), Dagster+, Prefect Cloud | Dagster OSS (`dagster-webserver` + `dagster-daemon`, term partitions, calendar & quarantine sensors) | Draft asset definitions, partition backfills, compaction, and triage runbooks |
