@@ -21,50 +21,58 @@ from scripts.runtime_env import load_env_defaults as _load_env_file
 __all__ = ["cmd_bootstrap", "cmd_prod_up", "ensure_internal_tls_certs", "main", "venv_bin_dir", "venv_executable"]
 
 
-def cmd_bootstrap(repo_root: Path = REPO_ROOT) -> int:
-    """Bootstrap ``.env`` and provision the local Python 3.12 ``.venv`` via ``uv`` or ``pip``.
+def cmd_bootstrap(repo_root: Path = REPO_ROOT, *, remote_qa: bool = False) -> int:
+    """Create ``.venv`` via ``uv`` (or stdlib ``venv``) and seed ``.env`` from ``.env.example``.
 
     Args:
         repo_root: Repository root directory.
+        remote_qa: When ``True``, install only the thin ``remote-qa`` client extra without copying ``.env``.
 
     Returns:
         Exit status code ``0``.
     """
-    # Run bootstrap steps under animated progress UI and capture output to `logs/`.
+    # Select lightweight remote-qa dependencies or full platform/dev extras.
+    extras = ("remote-qa",) if remote_qa else ("phase1", "phase2", "phase5", "phase6", "ml", "dev")
     with StepProgress(
-        "edu-oss Environment Bootstrap",
-        # Render two sequential steps and write full raw stdout/stderr to bootstrap log.
+        # Label progress banner cleanly for remote client vs. full host bootstrap.
+        "edu-oss Remote QA Client Bootstrap" if remote_qa else "edu-oss Environment Bootstrap",
         total_steps=2,
         log_path=repo_root / "logs" / "eduoss-bootstrap.log",
     ) as ui:
-        # Step 1: Seed `.env` from `.env.example` if missing and probe `uv` + `.venv`.
+        # Step 1: Seed `.env` from `.env.example` on host installs and probe `uv` + `.venv`.
         with ui.step("Checking .env & Python toolchain", done_label=".env & toolchain ready"):
             env_file = repo_root / ".env"
             example_file = repo_root / ".env.example"
-            # Copy `.env.example` to `.env` on first run so defaults are populated.
-            if not env_file.is_file() and example_file.is_file():
+            # Skip creating `.env` on thin remote QA laptops that never run local containers.
+            if not remote_qa and not env_file.is_file() and example_file.is_file():
                 shutil.copy2(example_file, env_file)
             # Locate `uv` binary and target `.venv/bin/python` (or Windows `.exe`).
             uv_bin = shutil.which("uv")
             py_venv = venv_executable("python", repo_root)
 
-        # Step 2: Provision `.venv` and install all pinned/editable project extras.
-        with ui.step("Provisioning Python 3.12 .venv & dependencies", done_label=f"Environment ready at {repo_root / '.venv'}"):
+        # Describe the selected extra set before invoking `uv` or `pip`.
+        step_label = (
+            "Provisioning lightweight remote-qa .venv (requests, cryptography, playwright)"
+            if remote_qa
+            else "Provisioning Python 3.12 .venv & dependencies"
+        )
+        # Step 2: Provision `.venv` dependencies from `uv.lock` or editable fallback.
+        with ui.step(step_label, done_label=f"Environment ready at {repo_root / '.venv'}"):
             if uv_bin:
                 # Prefer frozen `uv.lock` sync when lockfile exists; fall back to editable install.
                 if (repo_root / "uv.lock").is_file():
-                    # Sync pinned dependency graph with all phase, ML, and dev extras.
-                    ui.run(
-                        [uv_bin, "sync", "--frozen", "--extra", "phase1", "--extra", "phase2", "--extra", "phase5", "--extra", "phase6", "--extra", "ml", "--extra", "dev"],
-                        cwd=repo_root,
-                    )
+                    extra_flags: list[str] = []
+                    # Expand selected optional extras into `--extra <name>` CLI flags.
+                    for ex in extras:
+                        extra_flags.extend(["--extra", ex])
+                    ui.run([uv_bin, "sync", "--frozen", *extra_flags], cwd=repo_root)
                 else:
                     # Create Python 3.12 venv if missing and install editable extras via `uv pip`.
                     if not py_venv.is_file():
                         ui.run([uv_bin, "venv", ".venv", "--python", "3.12"], cwd=repo_root)
-                    # Install editable package with all phase, ML, and dev extras into `.venv`.
+                    # Install editable package with selected extras into `.venv`.
                     ui.run(
-                        [uv_bin, "pip", "install", "--python", str(py_venv), "-e", ".[phase1,phase2,phase5,phase6,ml,dev]"],
+                        [uv_bin, "pip", "install", "--python", str(py_venv), "-e", f".[{','.join(extras)}]"],
                         cwd=repo_root,
                     )
             else:
@@ -73,8 +81,8 @@ def cmd_bootstrap(repo_root: Path = REPO_ROOT) -> int:
                     ui.run([sys.executable, "-m", "venv", ".venv"], cwd=repo_root)
                 # Install editable package using `.venv` pip when `uv` is unavailable.
                 pip_bin = venv_executable("pip", repo_root)
-                ui.run([str(pip_bin), "install", "-e", ".[phase1,phase2,phase5,phase6,ml,dev]"], cwd=repo_root)
-    # Emit explicit venv path only when verbose streaming is active.
+                ui.run([str(pip_bin), "install", "-e", f".[{','.join(extras)}]"], cwd=repo_root)
+    # Emit summary path in verbose mode and return exit code 0.
     if ui.verbose:
         print(f"Bootstrapped environment in {repo_root / '.venv'}")
     return 0
@@ -442,26 +450,73 @@ def cmd_prod_up(repo_root: Path = REPO_ROOT) -> int:
     return 0
 
 
-def cmd_demo_up(repo_root: Path = REPO_ROOT, *, scale: str = "full", pull: bool = False, build: bool = False) -> int:
+def cmd_demo_up(
+    repo_root: Path = REPO_ROOT,
+    *,
+    scale: str = "full",
+    pull: bool = False,
+    build: bool = False,
+    host: str | None = None,
+) -> int:
     """Launch the turnkey Portal stack via the unified CLI using the project .venv Python.
 
     Args:
         repo_root: Repository root directory.
-        scale: Synthetic seed scale (``"ci"`` or ``"full"``).
-        pull: When ``True``, pass ``--pull-policy always`` to refresh GHCR images.
-        build: When ``True``, pass ``--build`` to rebuild custom images locally.
+        scale: Synthetic SIS cohort scale (``"ci"`` or ``"full"``).
+        pull: Force-pull latest GHCR images when ``True``.
+        build: Rebuild custom Docker images locally when ``True``.
+        host: Optional remote hostname overriding ``EDUOSS_DOMAIN`` and ``EDUOSS_BASE_URL``.
 
     Returns:
-        Subprocess exit code from ``scripts/demo_stack.py``.
+        Subprocess exit code from ``scripts/demo_stack.py up``.
     """
-    # Build demo_stack.py command inside the bootstrapped virtual environment.
+    # Build demo_stack.py up command using the provisioned `.venv` Python interpreter.
     py_venv = venv_executable("python", repo_root)
     cmd = [str(py_venv), "scripts/demo_stack.py", "up", "--scale", scale]
     if pull:
         cmd.extend(["--pull-policy", "always"])
-    # Forward optional local image rebuild flag and return the launcher exit code.
+    # Forward optional local image rebuild and remote host override flags.
     if build:
         cmd.append("--build")
+    # Pass remote hostname override when launching on a LAN or DNS host.
+    if host:
+        cmd.extend(["--host", host])
+    return subprocess.run(cmd, cwd=repo_root, check=False).returncode
+
+
+def cmd_verify_remote(
+    repo_root: Path = REPO_ROOT,
+    *,
+    base_url: str,
+    mode: str = "demo",
+    browser: str = "",
+    ca_cert: str = "",
+    skip_browser: bool = False,
+) -> int:
+    """Run strict-TLS remote certification gates against an already-running EduOSS host.
+
+    Args:
+        repo_root: Repository root directory.
+        base_url: Target remote HTTPS Portal origin.
+        mode: Certification posture (``"demo"`` or ``"standup"``).
+        browser: Optional Playwright browser channel override.
+        ca_cert: Optional path to exported Root CA PEM certificate.
+        skip_browser: Skip Playwright browser E2E when ``True``.
+
+    Returns:
+        Subprocess exit code from ``scripts/verify_remote.py``.
+    """
+    # Invoke verify_remote.py using the `.venv` Python interpreter with strict TLS flags.
+    py_venv = venv_executable("python", repo_root)
+    cmd = [str(py_venv), "scripts/verify_remote.py", "--base-url", base_url, "--mode", mode]
+    # Append optional browser channel and explicit Root CA certificate pinning flags.
+    if browser:
+        cmd.extend(["--browser", browser])
+    if ca_cert:
+        cmd.extend(["--ca-cert", ca_cert])
+    # Forward optional `--skip-browser` flag for headless HTTP/Red-Team-only runs.
+    if skip_browser:
+        cmd.append("--skip-browser")
     return subprocess.run(cmd, cwd=repo_root, check=False).returncode
 
 
@@ -528,21 +583,40 @@ def main(argv: list[str] | None = None) -> int:
             # Pre-dbt Bronze contract gate and production/standup launcher.
             "bronze-contract-check",
             "prod-up",
+            "verify-remote",
         ),
     )
-    # Register optional CLI flags shared by `demo-up`, `reset`, and `distclean`.
+    # Register optional CLI flags shared by `demo-up`, `bootstrap`, and `verify-remote`.
     parser.add_argument("--scale", choices=("ci", "full"), default="full", help="Synthetic SIS seed scale for demo-up")
     parser.add_argument("--pull", action="store_true", help="Force-pull latest GHCR images during demo-up")
     parser.add_argument("--build", action="store_true", help="Rebuild local Docker images during demo-up")
-    # Guard destructive `distclean` and CA-rotation reset options behind explicit flags.
+    # Remote host override for `demo-up` and thin client mode for `bootstrap`.
+    parser.add_argument("--host", default="", help="Remote hostname for demo-up (e.g., mac-mini.local)")
+    parser.add_argument("--remote-qa", action="store_true", help="Install lightweight remote-qa client deps only during bootstrap")
+    # Remote verification target origin, posture mode, and browser/CA overrides.
+    parser.add_argument("--base-url", default="", help="Target HTTPS Portal URL for verify-remote")
+    parser.add_argument("--mode", choices=("demo", "standup"), default="demo", help="Certification posture for verify-remote")
+    parser.add_argument("--browser", default="", help="Browser channel for verify-remote")
+    # Optional explicit CA bundle and browser skip flags for `verify-remote`.
+    parser.add_argument("--ca-cert", default="", help="Optional exported Root CA path for verify-remote")
+    parser.add_argument("--skip-browser", action="store_true", help="Skip Playwright browser checks in verify-remote")
+    # Destructive confirmation and CA-rotation flags for `distclean` and `reset`.
     parser.add_argument("--confirm", action="store_true", help="Confirm destructive distclean execution")
     parser.add_argument("--rotate-ca", action="store_true", help="Also rotate local demo Root CA during reset")
     args = parser.parse_args(argv)
     # Map CLI subcommand names to repository-scoped handler callables.
     dispatch = {
-        "bootstrap": lambda: cmd_bootstrap(REPO_ROOT),
-        # Turnkey Portal launch, GHCR pull, and graceful container pause/teardown verbs.
-        "demo-up": lambda: cmd_demo_up(REPO_ROOT, scale=args.scale, pull=bool(args.pull), build=bool(args.build)),
+        "bootstrap": lambda: cmd_bootstrap(REPO_ROOT, remote_qa=bool(args.remote_qa)),
+        # Launch turnkey Portal with optional scale, pull, build, and remote host binding.
+        "demo-up": lambda: cmd_demo_up(
+            REPO_ROOT,
+            scale=args.scale,
+            pull=bool(args.pull),
+            # Forward local rebuild and remote host override flags into demo_stack.py.
+            build=bool(args.build),
+            host=args.host.strip() or None,
+        ),
+        # Pull prebuilt GHCR images and stop/remove containers preserving volumes.
         "demo-pull": lambda: cmd_demo_pull(REPO_ROOT),
         "stop": lambda: cmd_stop(REPO_ROOT, remove_containers=False),
         "down": lambda: cmd_stop(REPO_ROOT, remove_containers=True),
@@ -556,6 +630,16 @@ def main(argv: list[str] | None = None) -> int:
         # Pre-dbt Bronze schema contract validation and standup/production launch.
         "bronze-contract-check": lambda: cmd_bronze_contract_check(REPO_ROOT),
         "prod-up": lambda: cmd_prod_up(REPO_ROOT),
+        # One-command strict-TLS remote certification suite.
+        "verify-remote": lambda: cmd_verify_remote(
+            REPO_ROOT,
+            base_url=args.base_url,
+            mode=args.mode,
+            # Forward browser channel, optional CA cert path, and skip-browser flag.
+            browser=args.browser,
+            ca_cert=args.ca_cert,
+            skip_browser=bool(args.skip_browser),
+        ),
     }
     return dispatch[args.command]()
 

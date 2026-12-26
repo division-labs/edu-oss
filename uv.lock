@@ -1697,11 +1697,17 @@ phase6 = [
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "pandas" },
 ]
+remote-qa = [
+    { name = "cryptography" },
+    { name = "playwright" },
+    { name = "requests" },
+]
 
 [package.metadata]
 requires-dist = [
     { name = "boto3", marker = "extra == 'ml'", specifier = ">=1.35" },
     { name = "cryptography", marker = "extra == 'phase1'", specifier = ">=43.0" },
+    { name = "cryptography", marker = "extra == 'remote-qa'", specifier = ">=43.0" },
     { name = "dagster", marker = "extra == 'phase2'", specifier = ">=1.8" },
     { name = "dagster-dbt", marker = "extra == 'phase2'", specifier = ">=0.24" },
     { name = "dagster-webserver", marker = "extra == 'phase2'", specifier = ">=1.8" },
@@ -1723,6 +1729,7 @@ requires-dist = [
     { name = "paramiko", marker = "extra == 'campus'", specifier = ">=3.4" },
     { name = "playwright", marker = "extra == 'dev'", specifier = ">=1.49" },
     { name = "playwright", marker = "extra == 'e2e'", specifier = ">=1.49" },
+    { name = "playwright", marker = "extra == 'remote-qa'", specifier = ">=1.49" },
     { name = "psycopg2-binary", marker = "extra == 'phase1'", specifier = ">=2.9" },
     { name = "pyarrow", marker = "extra == 'phase1'", specifier = ">=23.0.1" },
     { name = "pymssql", marker = "extra == 'campus'", specifier = ">=2.2" },
@@ -1730,6 +1737,7 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
     { name = "pytest", marker = "extra == 'phase1'", specifier = ">=8.0" },
     { name = "pytest-xdist", marker = "extra == 'dev'", specifier = ">=3.6" },
+    { name = "requests", marker = "extra == 'remote-qa'", specifier = ">=2.32" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6" },
     { name = "scikit-learn", marker = "extra == 'ml'", specifier = ">=1.5" },
     { name = "seaborn", marker = "extra == 'ml'", specifier = ">=0.13" },
@@ -1740,7 +1748,7 @@ requires-dist = [
     { name = "xgboost", marker = "extra == 'ml'", specifier = ">=2.1" },
     { name = "zensical", marker = "extra == 'phase5'", specifier = ">=0.1.7" },
 ]
-provides-extras = ["phase1", "phase2", "phase6", "phase5", "ml", "dev", "campus", "e2e"]
+provides-extras = ["phase1", "phase2", "phase6", "phase5", "ml", "dev", "campus", "e2e", "remote-qa"]
 
 [[package]]
 name = "execnet"

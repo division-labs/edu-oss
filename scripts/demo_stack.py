@@ -1338,6 +1338,7 @@ def _resolve_demo_context(
     duckdb_memory_limit: str | None = None,
     ollama_model: str | None = None,
     pull_policy: str | None = None,
+    host: str | None = None,
 ) -> tuple[dict[str, str], tuple[str, ...], str, Path | None, float | None]:
     """Load ``.env`` + provision manifest + hardware-aware profiles without side effects.
 
@@ -1396,7 +1397,17 @@ def _resolve_demo_context(
     else:
         # Preserve exact manifest + CLI profile order when `--config` was supplied.
         merged_profiles = tuple(dict.fromkeys(raw_profiles))
-    # Build complete merged Compose environment and apply explicit CLI model/pull overrides.
+    # Apply optional `--host` remote binding so LAN/DNS testers do not have to edit `.env`.
+    host_clean = (host or "").strip()
+    if host_clean:
+        provision_env = {
+            **provision_env,
+            # Bind Caddy site address, OIDC redirect origin, and public base URL to `host_clean`.
+            "EDUOSS_DOMAIN": host_clean,
+            "EDUOSS_SITE_ADDRESS": host_clean,
+            "EDUOSS_BASE_URL": f"https://{host_clean}",
+        }
+    # Merge `.env`, host env, and provision overrides into final Compose environment.
     env = build_demo_env(file_env, extra_profiles=merged_profiles, config_overrides=provision_env)
     if ollama_model:
         env["OLLAMA_MODEL"] = ollama_model.strip()
@@ -1850,6 +1861,7 @@ def demo_up(
     ollama_model: str | None = None,
     pull_policy: str | None = None,
     dev_mount: bool = False,
+    host: str | None = None,
 ) -> dict[str, object]:
     r"""Bring up the unified turnkey Portal stack (Caddy + Dex OIDC + all consoles + Tabularis).
 
@@ -1887,6 +1899,7 @@ def demo_up(
         duckdb_memory_limit=duckdb_memory_limit,
         ollama_model=ollama_model,
         pull_policy=pull_policy,
+        host=host,
     )
     # Collect GPU and loopback demo-TLS Compose overlay filenames.
     extra_compose = (
@@ -2029,6 +2042,13 @@ def demo_up(
 
     # Print live Portal URL, optional macOS CA trust tip, and demo persona credentials.
     portal_url = f"{base_url}/"
+    domain = (env.get("EDUOSS_DOMAIN") or "localhost").strip().lower()
+    is_remote_host = domain not in _DEMO_LOOPBACK_HOSTS
+    # Export Caddy's internal Root CA and SHA-256 fingerprint automatically for remote LAN hosts.
+    remote_ca_info: dict[str, object] = {}
+    if is_remote_host and (env.get("EDUOSS_TLS_MODE") or "internal").strip().lower() == "internal":
+        remote_ca_info = export_caddy_root_ca(repo_root, project_name=DEMO_PROJECT)
+    # Check macOS trust hint and print launch banner.
     ca_hint = _macos_ca_trust_hint(repo_root, env)
     print()
     # Display landing URL and optional Safari CA trust command.
@@ -2037,6 +2057,17 @@ def demo_up(
     print(f"   Landing Portal : {portal_url}")
     if ca_hint:
         print(f"   Safari TLS Tip : {ca_hint}")
+    # Print remote Root CA path, SHA-256 fingerprint, Ollama firewall reminder, and verify command.
+    if is_remote_host:
+        if remote_ca_info.get("exported"):
+            print(f"   Remote Root CA : {remote_ca_info.get('ca_cert_path')}")
+            # Surface SHA-256 fingerprint so remote clients can verify CA authenticity out-of-band.
+            if remote_ca_info.get("sha256_fingerprint"):
+                print(f"   CA SHA-256     : {remote_ca_info.get('sha256_fingerprint')}")
+        # Print host Ollama lockdown and remote one-command certification shortcuts.
+        print("   Ollama Guard   : Lock down :11434 via `.venv/bin/python scripts/setup_center_node.py --platform auto --dry-run`")
+        print(f"   Remote Verify  : make verify-remote BASE_URL={base_url}")
+    # Display clickable demo persona logins.
     print("   Demo Personas  : provost_user@eduoss.local / provost (Provost)")
     # Display Dean, Analyst, Admin credentials and lifecycle Makefile shortcuts.
     print("                    dean_eng_user@eduoss.local / deaneng (Dean)")
@@ -2190,13 +2221,19 @@ def main() -> int:
         action="store_true",
         help="Force rebuilding custom Docker images locally instead of pulling prebuilt GHCR images",
     )
-    # Retain `--no-build` flag for backwards compatibility alongside `--dry-run` and `--rotate-ca`.
+    # Register optional `:ro` bootstrap dev mount and remote host binding flags.
     parser.add_argument(
         "--dev",
         action="store_true",
         help="Overlay deploy/docker-compose.dev.yml (:ro local seeding script mounts into bootstrap container)",
     )
-    # Register `--dry-run` to inspect resolved config without starting Docker containers.
+    # Allow binding EDUOSS_DOMAIN / EDUOSS_BASE_URL for remote testing from CLI.
+    parser.add_argument(
+        "--host",
+        default=None,
+        help="Bind EDUOSS_DOMAIN / EDUOSS_BASE_URL for remote testing (e.g. mac-mini.local or demo.university.edu)",
+    )
+    # Support non-mutating `--dry-run` preview alongside CA rotation during reset.
     parser.add_argument("--dry-run", action="store_true", help="Return resolved configuration without mutating containers")
     # Add `--rotate-ca` option to delete `~/.eduoss/demo-tls` CA during `reset`.
     parser.add_argument(
@@ -2227,6 +2264,7 @@ def main() -> int:
             pull_policy=args.pull_policy,
             # Forward dev-mount boolean to control `deploy/docker-compose.dev.yml` overlay.
             dev_mount=dev_flag,
+            host=args.host,
         )
     # Handle `pull`, `down`, and `reset` subcommands.
     elif args.action == "pull":
