@@ -449,7 +449,7 @@ Run and inspect every Phase 6 regulatory pipeline in [`06-federal-reporting-accr
 
 Review the executive & procurement deliverables in [`07-executive-strategy-and-tco/`](../07-executive-strategy-and-tco/):
 - [`3-Year-Modernization-Memo.md`](../07-executive-strategy-and-tco/3-Year-Modernization-Memo.md) — 3-year institutional roadmap from ERP replicas to dual-server lakehouse & governed BI.
-- [`5-Year-TCO-Model.md`](../07-executive-strategy-and-tco/5-Year-TCO-Model.md) — OMB A-94 / GASB 96 / TBM 5-year financial comparison (`$1.26M` OSS + local AI vs. `$2.54M` commercial SaaS = **`50.4%` hard savings** / `26.1%–55.6%` sensitivity band + non-additive `1.2 FTE/yr` reclaimed).
+- [`5-Year-TCO-Model.md`](../07-executive-strategy-and-tco/5-Year-TCO-Model.md) & [`tco_calculator.py`](../07-executive-strategy-and-tco/tco_calculator.py) — OMB A-94 / GASB 96 / TBM 5-year financial comparison (`$1.26M` OSS + local AI vs. `$2.54M` commercial SaaS = 50.4% hard savings / 26.1%–54.0% constant-dollar sensitivity band + standalone scenario calculator and non-additive 1.2 FTE/yr reclaimed).
 - [`HECVAT-4-RFP-Rubric.md`](../07-executive-strategy-and-tco/HECVAT-4-RFP-Rubric.md) — 15-point procurement scoring rubric (FERPA, GLBA, ADA Title II / WCAG 2.1 AA, open exit portability, AI zero-training).
 - [`Org-Chart-and-Central-IT-RACI.md`](../07-executive-strategy-and-tco/Org-Chart-and-Central-IT-RACI.md) — 6-FTE slim-team structure (ED/AD-led governance; BI split across Analysts & Data Engineers) + Central IT RACI preventing shadow IT.
 
