@@ -67,11 +67,8 @@ jobs:
       - name: Validate Docker Compose manifests
         run: |
           test -f .env || cp .env.example .env
-          docker compose -f deploy/docker-compose.prod.yml --profile ml --profile gpu config --quiet
-          docker compose -f 01-oltp-olap-and-dba/docker-compose.yml --profile phase1 config --quiet
-          docker compose -f 03-data-governance/openmetadata/docker-compose.yml --profile governance config --quiet
-          docker compose -f 04-bi-and-analytics/superset/docker-compose.superset.yml --profile bi config --quiet
-          docker compose -f 05-service-delivery-and-pm/ticketing/docker-compose.itsm.yml --profile itsm config --quiet
+          docker compose -f deploy/docker-compose.prod.yml --profile ml --profile gpu --profile bootstrap config --quiet
+          docker compose -f deploy/docker-compose.prod.yml -f deploy/docker-compose.dev.yml --profile bootstrap config --quiet
 
       - name: Install dbt packages (dbt-labs/audit_helper)
         run: |

@@ -59,40 +59,6 @@ def cmd_bootstrap(repo_root: Path = REPO_ROOT) -> int:
     return 0
 
 
-def cmd_minio_init(repo_root: Path = REPO_ROOT) -> int:
-    from minio import Minio
-    from minio.commonconfig import ENABLED
-    from minio.versioningconfig import VersioningConfig
-
-    from scripts.runtime_secrets import get_secret
-
-    _load_env_file(repo_root / ".env")
-    endpoint = os.getenv("MINIO_ENDPOINT", "http://localhost:9000")
-    secure = endpoint.startswith("https://")
-    host = endpoint.replace("https://", "").replace("http://", "").rstrip("/")
-    client = Minio(
-        host,
-        access_key=get_secret("MINIO_ROOT_USER", "minioadmin"),
-        secret_key=get_secret("MINIO_ROOT_PASSWORD", "change_me_local_minio"),
-        secure=secure,
-    )
-    buckets = [
-        os.getenv("MINIO_BUCKET_BRONZE", "lakehouse-bronze"),
-        os.getenv("MINIO_BUCKET_SILVER", "lakehouse-silver"),
-        os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold"),
-        os.getenv("MINIO_BUCKET_BACKUP", "lakehouse-backups"),
-        os.getenv("MINIO_BUCKET_ML_FEATURES", "lakehouse-ml-features"),
-        os.getenv("MINIO_BUCKET_ML_MODELS", "lakehouse-ml-models"),
-    ]
-    for bucket in buckets:
-        if not client.bucket_exists(bucket):
-            client.make_bucket(bucket)
-    for bucket in buckets[2:]:
-        client.set_bucket_versioning(bucket, VersioningConfig(ENABLED))
-    print(f"Initialized MinIO buckets: {', '.join(buckets)}")
-    return 0
-
-
 def cmd_dbt_build(repo_root: Path = REPO_ROOT) -> int:
     dbt_dir = repo_root / "02-elt-and-orchestration" / "university_analytics"
     dbt_bin = venv_executable("dbt", repo_root)
@@ -118,49 +84,6 @@ def cmd_reconcile(repo_root: Path = REPO_ROOT) -> int:
 
 def _resolve_local_ca_verify(repo_root: Path = REPO_ROOT) -> bool | str:
     return resolve_local_ca_verify(repo_root)
-
-
-def cmd_smoke_test() -> int:
-    import requests
-
-    verify_tls = _resolve_local_ca_verify()
-    ai_port = os.getenv("IR_AI_PORT", "8502")
-    endpoints = (
-        "http://127.0.0.1:9000/minio/health/live",
-        "https://127.0.0.1:8978/healthz",
-        "http://127.0.0.1:3000/",
-        "http://127.0.0.1:8585/",
-        "http://127.0.0.1:8088/health",
-        "http://127.0.0.1:8089/api/method/ping",
-        "http://127.0.0.1:3080/",
-        f"http://127.0.0.1:{ai_port}/api/history",
-    )
-    for url in endpoints:
-        try:
-            resp = requests.get(
-                url,
-                verify=verify_tls if url.startswith("https://") else True,
-                allow_redirects=False,
-                timeout=5,
-            )
-            code = resp.status_code
-        except requests.RequestException:
-            code = 0
-        print(f"  {url:<48} -> HTTP {code:03d}")
-        if code not in (200, 302):
-            return 1
-
-    rls = requests.get(
-        f"http://127.0.0.1:{ai_port}/api/history",
-        headers={"X-Eduoss-Role": "dean_eng_user"},
-        timeout=5,
-    )
-    rls.raise_for_status()
-    payload = rls.json()
-    if not isinstance(payload.get("starters"), list):
-        raise TypeError("Unexpected EduAI /api/history response payload.")
-    print("  EduAI role-scoped /api/history check            -> OK")
-    return 0
 
 
 def clean_runtime_data(repo_root: Path = REPO_ROOT) -> None:
@@ -208,9 +131,8 @@ def cmd_clean(repo_root: Path = REPO_ROOT) -> int:
 
 def cmd_reset(repo_root: Path = REPO_ROOT, *, rotate_ca: bool = False) -> int:
     """Factory reset: stop stacks, remove Compose volumes, clear local data/ and logs/ (keeps .venv & .env)."""
-    from scripts.stop_stack import stop_compose_stacks, stop_host_processes
+    from scripts.stop_stack import stop_compose_stacks
 
-    stop_host_processes()
     stop_compose_stacks(action="down", remove_volumes=True)
     clean_runtime_data(repo_root)
     if rotate_ca:
@@ -386,10 +308,9 @@ def cmd_demo_pull(repo_root: Path = REPO_ROOT) -> int:
 
 
 def cmd_stop(repo_root: Path = REPO_ROOT, *, remove_containers: bool = False) -> int:
-    """Pause or tear down all Compose stacks and local host processes (preserving volumes)."""
-    from scripts.stop_stack import stop_compose_stacks, stop_host_processes
+    """Pause or tear down unified Compose stacks (preserving volumes)."""
+    from scripts.stop_stack import stop_compose_stacks
 
-    stop_host_processes()
     stop_compose_stacks(action="down" if remove_containers else "stop", remove_volumes=False)
     return 0
 
@@ -404,10 +325,8 @@ def main(argv: list[str] | None = None) -> int:
             "demo-pull",
             "stop",
             "down",
-            "minio-init",
             "dbt-build",
             "reconcile",
-            "smoke-test",
             "clean",
             "reset",
             "distclean",
@@ -427,10 +346,8 @@ def main(argv: list[str] | None = None) -> int:
         "demo-pull": lambda: cmd_demo_pull(REPO_ROOT),
         "stop": lambda: cmd_stop(REPO_ROOT, remove_containers=False),
         "down": lambda: cmd_stop(REPO_ROOT, remove_containers=True),
-        "minio-init": lambda: cmd_minio_init(REPO_ROOT),
         "dbt-build": lambda: cmd_dbt_build(REPO_ROOT),
         "reconcile": lambda: cmd_reconcile(REPO_ROOT),
-        "smoke-test": cmd_smoke_test,
         "clean": lambda: cmd_clean(REPO_ROOT),
         "reset": lambda: cmd_reset(REPO_ROOT, rotate_ca=bool(args.rotate_ca)),
         "distclean": lambda: cmd_distclean(REPO_ROOT, confirm=bool(args.confirm)),

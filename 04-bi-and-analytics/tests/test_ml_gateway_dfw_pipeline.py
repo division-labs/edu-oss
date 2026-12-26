@@ -268,7 +268,7 @@ def test_unified_storage_ml_profile_and_caddy_isolation() -> None:
             assert "university_lakehouse.duckdb" not in src, f"{svc_name} must not mount L3/L4 lakehouse directly"
             if src == "../data":
                 full_data_mount_services.add(svc_name)
-                if svc_name not in {"dagster-webserver", "dagster-daemon"}:
+                if svc_name not in {"dagster-webserver", "dagster-daemon", "bootstrap"}:
                     assert mode == "ro", f"{svc_name} must mount ../data read-only"
             elif src == "../data/bi":
                 bi_dir_services[svc_name] = mode
@@ -286,10 +286,13 @@ def test_unified_storage_ml_profile_and_caddy_isolation() -> None:
                 sql_workspace_services[svc_name] = mode
 
     assert full_data_mount_services == {
+        "bootstrap",
         "dagster-webserver",
         "dagster-daemon",
         "volume-backup",
     }
+    assert str(services["bootstrap"].get("restart") or "").lower() == "no"
+    assert services["bootstrap"].get("profiles") == ["bootstrap"]
     assert bi_dir_services == {
         "superset": "ro",
         "eduai": "ro",

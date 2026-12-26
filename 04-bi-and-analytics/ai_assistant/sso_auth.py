@@ -250,7 +250,7 @@ def _bridge_frappe(handler: _SsoRequestHandler, ctx: SsoBridgeContext, role: str
     raw_rd = (qs.get("rd") or ["/helpdesk"])[0]
     target_rd = _sanitize_relative_redirect(
         raw_rd,
-        allow_pattern=r"/(?:helpdesk|app|kanban|hub)(?:/[A-Za-z0-9._~/% -]*)?",
+        allow_pattern=r"/(?:help|helpdesk|app|kanban|hub)(?:/[A-Za-z0-9._~/% -]*)?",
         default="/helpdesk",
     )
     admin_pw = get_secret("FRAPPE_PASSWORD", "admin")

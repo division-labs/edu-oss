@@ -1941,7 +1941,8 @@ class AssistantHandler(BaseHTTPRequestHandler):
             mod["validate_role_scoped_sql"](sql, role=role)
             superset_url = _create_superset_sandbox_query(role, question, sql)
             ticket_id, steward = _submit_to_frappe(role, question, sql, superset_url=superset_url)
-            ticket_url = f"{FRAPPE_PUBLIC_ORIGIN}/helpdesk/tickets/{ticket_id}"
+            ticket_prefix = "/helpdesk/tickets" if role in {"admin", "ir_analyst_user"} else "/help/my-tickets"
+            ticket_url = f"{FRAPPE_PUBLIC_ORIGIN}{ticket_prefix}/{ticket_id}"
             out = json.dumps(
                 {
                     "ticket_id": ticket_id,

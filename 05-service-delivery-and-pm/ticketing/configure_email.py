@@ -139,7 +139,7 @@ def build_email_account_payload(
         "append_to": "HD Ticket",
         "default_incoming": 1,
         "email_sync_option": "UNSEEN",
-        "initial_sync_count": "50",
+        "initial_sync_count": "100",
         "create_contact": 1,
         "track_email_status": 1,
         "enable_outgoing": 1,

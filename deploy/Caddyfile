@@ -240,7 +240,7 @@
 		import eduoss_superset_proxy
 	}
 
-	# Frappe Helpdesk & Desk (internal :8080, serves /helpdesk, /kanban/, /desk, /app, /login, /assets/*, /files/*, /private/*, /api/*)
+	# Frappe Helpdesk & Desk (internal :8080, serves /help, /helpdesk, /kanban/, /desk, /app, /login, /assets/*, /files/*, /private/*, /api/*)
 	@kanban_routes {
 		path /kanban /kanban/
 	}
@@ -282,7 +282,7 @@
 		}
 	}
 	@frappe_paths {
-		path /helpdesk /helpdesk/* /desk /desk/* /app /app/* /login /login/* /assets/* /files/* /private/* /printview* /website_script.js /api/method/* /api/resource/* /api/v2/method/* /api/v2/document/* /api/v2/doctype/* /socket.io/*
+		path /help /help/* /helpdesk /helpdesk/* /desk /desk/* /app /app/* /login /login/* /assets/* /files/* /private/* /printview* /website_script.js /api/method/* /api/resource/* /api/v2/method/* /api/v2/document/* /api/v2/doctype/* /socket.io/*
 	}
 	handle @frappe_paths {
 		forward_auth oauth2-proxy:4180 {
