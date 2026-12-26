@@ -645,10 +645,12 @@
   <p>
     <code>edu-oss</code> (<code>division-labs/edu-oss</code>) bridges foundational database systems
     research with the practical realities of leading a campus data, BI, or Institutional Research organization
-    (Fournier, 2017; DeGrandis, 2022). Built as an analytics, governance, and reporting layer that complements
+    (Fournier, 2017; DeGrandis, 2022). Built as an analytics, governance, and reporting layer downstream of
     your existing campus ERP/SIS, it pairs a low-cost open-source data stack with local AI-assisted engineering
     via Ollama (keeping prompts on campus and defaulting to <code>gemma4:26b</code>) so lean campus teams can
-    unify technical architecture and cross-unit governance without six-figure commercial analytics SaaS lock-in.
+    unify technical architecture and cross-unit governance without commercial analytics SaaS lock-in. It is
+    scoped for single-institution or unified multi-campus reporting, rather than as a transactional ERP, student-facing
+    portal, or research HPC cluster.
   </p>
 
   <div class="callout">
@@ -667,7 +669,7 @@
     <div class="card">
       <div class="card-kicker">Pillar 01</div>
       <div class="card-title">Workload Isolation</div>
-      <p>Separate row-oriented registration writes (Server 1) from columnar analytics and census snapshots (Server 2) so reporting never degrades ERP performance.</p>
+      <p>Isolate live ERP workloads via a decoupled relational ODS mirror (Server 1) and columnar analytics with census snapshots (Server 2) so reporting never degrades registration.</p>
     </div>
     <div class="card">
       <div class="card-kicker">Pillar 02</div>
