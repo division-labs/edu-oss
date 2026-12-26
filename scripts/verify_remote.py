@@ -160,7 +160,7 @@ def run_remote_verification(
 
     try:
         steps.append(check_remote_https_health(normalized_url, ca_cert=ca_cert))
-    except requests.RequestException as exc:
+    except (requests.RequestException, OSError) as exc:
         steps.append(
             {
                 "check": "strict_https_healthz",
