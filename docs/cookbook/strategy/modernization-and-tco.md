@@ -41,8 +41,8 @@ Under OMB Circular A-94 (3.0% real discount rate), the platform avoids `$1,279,8
 
 - **Institution Profile:** ~18,000 Fall headcount regional/R2 public university (6 colleges, 45 departments, 85 majors; 120,000+ historical person records across 8 years) operating the slim 6-FTE IR & Analytics org structure ([Stewards & RACI](../governance/steward-directory-and-raci.md)).
 - **Dollar Basis & Discount Rate (OMB Circular A-94):** Constant FY2026 dollars (real basis) over a 5-year lifecycle (`t = 1..5`), discounted at `r = 3.0%` real (`PVC = sum(CF_t / (1 + r)^t)`). Replace with your institution's current OMB A-94 real rate or capital hurdle rate.
-- **Fully Loaded FTE Rates:** Market-competitive regional/R2 bands (base salary plus ~32% higher-ed fringe benefits): `$140,000/yr` (~`$106.1k` blended base) for internal Data & Analytics Engineering (`1.5 FTE`) to support recruiting and retaining dbt/Dagster/platform talent, and `$125,000/yr` (~`$94.7k` base) for SaaS platform administration (`1.0 FTE`) and Central IT shared infra/security ops (`0.15 FTE` OSS vs. `0.05 FTE` SaaS). Both options share the same 6-FTE IR office.
-- **Sunk Costs Excluded:** Existing transactional SIS/ERP licensing and baseline campus networking are excluded from both columns.
+- **Fully Loaded FTE Rates:** Market-competitive regional/R2 bands (base salary plus 32% higher-ed fringe benefits): `$140,000/yr` (approx. `$106.1k` blended base) for internal Data & Analytics Engineering (`1.5 FTE`) to support recruiting and retaining dbt/Dagster/platform talent, and `$125,000/yr` (approx. `$94.7k` base) for SaaS platform administration (`1.0 FTE`) and Central IT shared infra/security ops (`0.15 FTE` OSS vs. `0.05 FTE` SaaS). Both options share the same 6-FTE IR office.
+- **Sunk Costs Excluded:** `edu-oss` is an analytics, governance, and reporting layer that complements your existing campus ERP/SIS (Banner, Colleague, PeopleSoft, Workday, or Jenzabar). Existing transactional ERP/SIS licensing and baseline campus networking remain unchanged and are excluded from both columns.
 - **GASB 96 (SBITA) Accounting Note:** Multi-year commercial SaaS subscriptions (`$1,800,000` across DW, ELT, orchestration, catalog, BI, ITSM, and AI) generally require balance-sheet capitalization as a right-to-use subscription asset and SBITA liability under GASB Statement No. 96 (adding annual amortization schedules and audit workpapers). Private institutions follow FASB ASC 350-40. Self-hosted open-source software on university VMs avoids multi-year SBITA liability recognition.
 - **Compute & Local AI Hardware:** Dual-server on-prem/VPC VMs (`$12,000/yr` for `16 vCPU / 64 GiB RAM` total — `2 × 8 vCPU / 32 GiB` across Server 1 & Server 2 plus block storage, sized for the full containerized stack and per-user analyst containers over HTTPS), off-site S3/Object-Lock WORM DR storage (`$3,000/yr`), and a one-time Year-1 CapEx local AI node (`$7,000`, `>= 256 GB` unified memory/VRAM) for concurrent campus-wide Ollama inference (`$0` per-token fees and zero third-party FERPA/GLBA AI DPA legal delays).
 
@@ -97,10 +97,10 @@ Most campuses do not start from a blank sheet: an institution may already fund M
 
 | Institutional Profile | Y1 One-Time (SaaS / OSS) | Recurring E&G Delta | 5-Yr TCO (SaaS / OSS) | 5-Yr Hard Savings | OMB A-94 PVC Savings |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| Community College / Small Liberal Arts (~4.5k, 3-FTE IR) | $25,000 / $4,400 | -$79,580/yr | $1,026,250 / $607,750 | $418,500 (40.8%) | $384,453 (40.8%) |
-| Regional / R2 Public University (~18k, 6-FTE IR) | $55,000 / $7,700 | -$246,500/yr | $2,541,250 / $1,261,450 | $1,279,800 (50.4%) | $1,174,820 (50.4%) |
+| Community College / Small Liberal Arts (4.5k, 3-FTE IR) | $25,000 / $4,400 | -$79,580/yr | $1,026,250 / $607,750 | $418,500 (40.8%) | $384,453 (40.8%) |
+| Regional / R2 Public University (18k, 6-FTE IR) | $55,000 / $7,700 | -$246,500/yr | $2,541,250 / $1,261,450 | $1,279,800 (50.4%) | $1,174,820 (50.4%) |
 | Regional / R2 Brownfield (Already Owns Campus BI & ITSM) | $38,000 / $7,700 | -$134,500/yr | $1,964,250 / $1,261,450 | $702,800 (35.8%) | $645,388 (35.8%) |
-| R1 University / Multi-Campus System (~42k, ~8–10 FTE IR incl. GAs) | $110,000 / $15,400 | -$372,600/yr | $4,831,250 / $2,873,650 | $1,957,600 (40.5%) | $1,798,244 (40.6%) |
+| R1 University / Multi-Campus System (42k, 8–10 FTE IR incl. GAs) | $110,000 / $15,400 | -$372,600/yr | $4,831,250 / $2,873,650 | $1,957,600 (40.5%) | $1,798,244 (40.6%) |
 
 ### Running Custom Campus Scenarios (`tco_calculator.py`)
 

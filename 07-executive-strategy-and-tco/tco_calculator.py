@@ -321,7 +321,7 @@ PRESETS: dict[str, ScenarioConfig] = {
     ),
     "r1-system": ScenarioConfig(
         profile_name="r1-system",
-        label="R1 University / Multi-Campus System (~42k Headcount, ~8-10 FTE IR incl. GAs)",
+        label="R1 University / Multi-Campus System (42k Headcount, 8-10 FTE IR incl. GAs)",
         institution_type="public",
         fall_headcount=42_000,
         ir_team_fte=9.0,
