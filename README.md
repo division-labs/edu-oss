@@ -4,7 +4,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB.svg)](./pyproject.toml)
 
-> **An Open-Source Playbook & Reference Implementation for Higher-Education Data Engineering, Dual-Server ODS/OLAP, Cross-Silo Governance, Statutory Reporting, and Strategic Analytics** — companion to the [*edu-oss Playbook*](./edu-oss-playbook.pdf).
+> **An Open-Source Playbook & Reference Implementation for Higher-Education Data Engineering, Dual-Server ODS/OLAP, Cross-Silo Governance, Statutory Reporting, and Strategic Analytics.** Companion to the [*edu-oss Playbook*](./edu-oss-playbook.pdf).
 
 https://github.com/user-attachments/assets/de67bf6e-25e7-469f-b342-b5ff55b38ef7
 
@@ -16,16 +16,16 @@ This repository bridges foundational database systems research with the practica
 
 ## Where EduOSS Fits
 
-EduOSS gives every office the same numbers to work from, without replacing the ERP or licensing another reporting stack. It serves one campus or a unified multi-campus system; student portals and research computing are out of scope.
+EduOSS gives every office the same numbers to work from, without replacing the ERP or paying for another reporting stack. It picks up where the ERP leaves off and works for one campus or a unified multi-campus system.
 
 | Layer | What Campuses Often Run | With EduOSS | Typical Owner |
 | :--- | :--- | :--- | :--- |
-| Systems of record | Banner, Colleague, PeopleSoft, Workday Student, or Jenzabar, plus Canvas, Slate, and PowerFAIDS | No change; read-only access | Central IT and functional offices |
-| Reporting copy (ODS) | SQL Server or Oracle reporting database | PostgreSQL by default; production can skip it | Central IT hosts; IR manages the data |
+| Systems of record | Banner, Colleague, PeopleSoft, Workday Student, or Jenzabar, plus Canvas, Slate, and PowerFAIDS | No change (read-only access) | Central IT and functional offices |
+| Reporting copy (ODS) | SQL Server or Oracle reporting database | PostgreSQL by default or other reporting database | Hosted by Central IT, managed by IR |
 | Data warehouse | Snowflake, Databricks, or Fabric | DuckDB, MinIO, dbt, and Dagster | IR or data team |
 | Reporting, governance, and service desk | Tableau or Power BI, Collibra, ServiceNow | Superset, OpenMetadata, Frappe Helpdesk, and optional local AI | IR with data stewards |
 
-Campuses can adopt these layers one at a time and keep tools they already use, such as Power BI or ServiceNow. The [cutover runbook](./docs/CAMPUS-CUTOVER-RUNBOOK.md) covers starting points, and the [5-Year TCO Model](./07-executive-strategy-and-tco/5-Year-TCO-Model.md) compares costs.
+Campuses can start with one layer and keep the tools they already use, such as Power BI or ServiceNow. The [cutover runbook](./docs/CAMPUS-CUTOVER-RUNBOOK.md) covers common starting points, and the [5-Year TCO Model](./07-executive-strategy-and-tco/5-Year-TCO-Model.md) compares the costs.
 
 ---
 
