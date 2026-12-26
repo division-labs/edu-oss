@@ -66,6 +66,17 @@ def test_brownfield_excludes_already_owned_campus_bi_and_itsm() -> None:
     assert brownfield.hard_savings > 0
 
 
+def test_onprem_ods_baseline_computes_conservative_positive_savings() -> None:
+    base = tco.evaluate_scenario(tco.PRESETS["regional-r2"])
+    onprem = tco.evaluate_scenario(tco.PRESETS["onprem-ods"])
+
+    assert math.isclose(onprem.oss_total, base.oss_total, abs_tol=1e-6)
+    assert math.isclose(onprem.saas_total, 1_727_500.0, abs_tol=1e-6)
+    assert math.isclose(onprem.hard_savings, 466_050.0, abs_tol=1e-6)
+    assert onprem.hard_savings < base.hard_savings
+    assert onprem.break_even_year == 1
+
+
 def test_fringe_rate_private_accounting_and_grant_offset() -> None:
     cfg = replace(
         tco.PRESETS["small-college"],

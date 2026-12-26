@@ -55,7 +55,17 @@ make purge-synthetic
 - Clears synthetic `data/*.duckdb`, MinIO synthetic objects, and demo Frappe Helpdesk tickets while preserving Domain Steward teams, SLAs, ticket types, KB articles, Kanban/PM workflows, Superset dashboards, and OpenMetadata governance tags.
 - Removes `data/.synthetic_initialized` and stamps `data/.campus_initialized` (after which `validate_env.py` blocks `SOURCE_MODE=synthetic` to protect live campus records).
 
-### Step 2: Progressive Tier 1 → Tier 3 Campus Onboarding
+### Step 2: Choose Your Campus Topology & Progressive Tier 1 → Tier 3 Onboarding
+
+`edu-oss` sits **downstream** of your campus System of Record (never replacing your ERP). Choose the ingestion path that matches your starting environment:
+
+| Campus Starting Topology | Upstream Source (`SOURCE_ERP` / `CAMPUS_SQL_DIALECT`) | Recommended `INGESTION_TARGET` | Why It Fits |
+| :--- | :--- | :--- | :--- |
+| **Direct ERP Reporting Standby** *(PeopleSoft Oracle/MSSQL, Banner Oracle, Jenzabar MSSQL)* | Read-only ERP standby (`oracle` or `mssql`) | `postgres_ods` *(recommended default)* | Keeps bundled ERP database strictly inside transactional licensing (avoiding Oracle ASFU reporting audits), blends Canvas/Slate/NSC safely, and adds `ods_audit.change_history` + RLS |
+| **Existing On-Prem Reporting ODS** *(Shadow-First Migration off SQL Server / Oracle ODS)* | Existing campus ODS tables/views (`mssql` or `oracle`) | `lakehouse` *(or `postgres_ods` if retiring legacy ODS)* | Lowest-friction Day-1 shadow validation (`make reconcile` to `0` variance) before switching direct extracts to the ERP standby |
+| **SaaS-Only ERP** *(Workday Student RaaS, Ethos-only Colleague, Populi CSV)* | REST API / SFTP extracts (`ethos` or `csv`) | `postgres_ods` *(or `lakehouse` for minimal RAM)* | Provides an IR-owned longitudinal relational mirror and point-in-time census history |
+
+> **Historical Census Backfill Note:** For Day-1 IPEDS 6-Year Graduation (`GR`), multi-year retention trends, and SEM forecasts, plan to preserve and load 6–10 years of prior frozen census tables alongside live overnight deltas so historical cohorts remain continuous during cutover.
 
 Run the interactive or non-interactive onboarding wizard ([`scripts/init_campus.py`](../scripts/init_campus.py)) to configure `.env` and validate institutional crosswalks:
 
