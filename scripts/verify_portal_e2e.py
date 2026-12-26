@@ -239,10 +239,82 @@ def _verify_superset_chart_builder(page: Page, base_url: str) -> int:
     return dataset_count
 
 
+def _verify_frappe_ticket_creation(page: Page, base_url: str, role_id: str) -> str:
+    """Verify Helpdesk UI ticket creation (KB deflection, conditional intake fields, submit & cleanup)."""
+    is_customer = role_id == "provost"
+    target_path = "/help/my-tickets/new" if is_customer else "/helpdesk/tickets/new"
+    page.goto(f"{base_url}{target_path}", wait_until="networkidle")
+    page.wait_for_timeout(800)
+
+    subj_input = page.locator('input[placeholder="A short description"]').first
+    if is_customer:
+        subj_input.type("Census", delay=20)
+        page.wait_for_timeout(1000)
+        if "Related articles:" not in page.inner_text("body"):
+            raise AssertionError("Expected Customer Portal RediSearch KB deflection hits for 'Census'.")
+
+        # Switch Ticket Type to Campus Human-Subjects Survey and verify conditional fields
+        page.locator("div.space-y-1\\.5:has-text('Ticket Type') button, div.space-y-1\\.5:has-text('Ticket Type') input").first.click()
+        page.wait_for_timeout(400)
+        page.locator("[role='option']:has-text('Campus Human-Subjects Survey')").first.click()
+        page.wait_for_timeout(400)
+        body_srv = page.inner_text("body")
+        if "Survey Instrument Code" not in body_srv or "IRB Approval Number" not in body_srv:
+            raise AssertionError("Expected conditional Survey intake fields on HD Ticket Template Default.")
+        page.locator("div.space-y-1\\.5:has-text('Survey Instrument Code') input").first.fill("E2E-SURVEY-2026")
+        page.locator("div.space-y-1\\.5:has-text('IRB Approval Number') input").first.fill("IRB-2026-0001")
+    else:
+        subj_input.type("E2E Agent Ticket Smoke", delay=15)
+
+    page.locator(".ProseMirror").first.click()
+    page.keyboard.type("Automated E2E verification of Helpdesk UI ticket creation.")
+    page.wait_for_timeout(300)
+    page.locator("button:has-text('Create ticket')").first.click()
+    expected_prefix = "/help/my-tickets/" if is_customer else "/helpdesk/tickets/"
+    page.wait_for_url(lambda u: expected_prefix in u and not u.endswith("/new"), timeout=15000)
+    ticket_id = page.url.rstrip("/").split("/")[-1]
+    if not ticket_id or ticket_id == "new":
+        raise AssertionError(f"Expected created ticket ID in URL, got {page.url}")
+
+    if not is_customer:
+        page.set_viewport_size({"width": 1280, "height": 800})
+        page.goto(f"{base_url}/kanban/", wait_until="networkidle")
+        page.wait_for_timeout(1200)
+        if "E2E Agent Ticket Smoke" not in page.inner_text("body"):
+            raise AssertionError(f"Created ticket {ticket_id} did not appear on /kanban/.")
+        kanban_metrics = page.evaluate(
+            """() => {
+              const board = document.querySelector('.kn-board');
+              const cols = Array.from(document.querySelectorAll('.kn-board .kn-column'));
+              return {
+                hasBoard: !!board,
+                scrollWidth: board ? board.scrollWidth : 0,
+                clientWidth: board ? board.clientWidth : 0,
+                colNames: cols.map((c) => c.dataset.col || ''),
+                scrollBtnCount: cols.filter((c) => !!c.querySelector('.eduoss-scroll-btn')).length,
+                closedScrollBottom: document.querySelector('.kn-column[data-col="Closed"]')?.dataset.scrollBottom || '',
+              };
+            }"""
+        )
+        if not kanban_metrics["hasBoard"]:
+            raise AssertionError("Expected Frappe v16 Kanban v2 (.kn-board) on /kanban/.")
+        if kanban_metrics["colNames"] != ["Open", "In Progress", "On Hold", "QA", "Closed"]:
+            raise AssertionError(f"Unexpected Kanban columns: {kanban_metrics['colNames']}")
+        if kanban_metrics["scrollWidth"] > kanban_metrics["clientWidth"] + 1:
+            raise AssertionError(
+                f"Kanban board overflowed horizontally at 1280px "
+                f"(scrollWidth={kanban_metrics['scrollWidth']} > clientWidth={kanban_metrics['clientWidth']})."
+            )
+        if kanban_metrics["scrollBtnCount"] != 5 or kanban_metrics["closedScrollBottom"] != "1":
+            raise AssertionError(f"Expected Kanban fade + chevron overlay on all columns: {kanban_metrics}")
+    return ticket_id
+
+
 def _is_ignored_e2e_response(status: int, url: str, blocked_prefixes: list[str]) -> bool:
     """Ignore expected RBAC blocks and harmless upstream optional probes during E2E asset checks."""
     if any(bp in url for bp in blocked_prefixes):
         return True
+    # Engine.IO long-poll can return HTTP 400 ("Session ID unknown") when navigating between Frappe SPA & Desk
     if status == 400 and "/socket.io/" in url:
         return True
     if status == 404 and (url.endswith("/favicon.ico") or "/favicons/" in url):
@@ -286,6 +358,7 @@ def verify_portal_playwright(
     )
     personas_by_id = {p.role_id: p for p in DEFAULT_PERSONAS}
     results: list[dict[str, object]] = []
+    probe_ticket_ids: list[str] = []
 
     with sync_playwright() as pw:
         browser = _launch_playwright_browser(pw, browser_name)
@@ -345,6 +418,12 @@ def verify_portal_playwright(
                     allowed_checks.append({"url": url, "status": status})
 
                 superset_dataset_count = _verify_superset_chart_builder(page, str(plan["base_url"]))
+
+                frappe_ticket_id = ""
+                if role_id in {"provost", "admin"}:
+                    frappe_ticket_id = _verify_frappe_ticket_creation(page, str(plan["base_url"]), role_id)
+                    if frappe_ticket_id:
+                        probe_ticket_ids.append(frappe_ticket_id)
 
                 blocked_checks: list[dict[str, object]] = []
                 for url in item["blocked_urls"]:
@@ -408,6 +487,26 @@ def verify_portal_playwright(
                                     )
                             decider_paraphrase_statuses[case_id] = got_status
                 finally:
+                    if role_id == "admin" and probe_ticket_ids:
+                        api_page.goto(f"{plan['base_url']}/kanban/", wait_until="networkidle")
+                        csrf = str(api_page.evaluate("() => (window.frappe && window.frappe.csrf_token) || ''"))
+                        for pid in list(probe_ticket_ids):
+                            del_status = int(
+                                api_page.evaluate(
+                                    """async ([url, token]) => {
+                                      const res = await fetch(url, {
+                                        method: 'DELETE',
+                                        credentials: 'include',
+                                        headers: token ? { 'X-Frappe-CSRF-Token': token } : {},
+                                      });
+                                      return res.status;
+                                    }""",
+                                    [f"{plan['base_url']}/api/resource/HD Ticket/{pid}", csrf],
+                                )
+                            )
+                            if del_status not in (200, 202, 404):
+                                raise AssertionError(f"Failed to delete E2E probe ticket {pid} (HTTP {del_status})")
+                        probe_ticket_ids.clear()
                     api_page.close()
 
                 ide_notebook_result: dict[str, object] = {}
@@ -420,6 +519,7 @@ def verify_portal_playwright(
                         "allowed_count": len(allowed_checks),
                         "blocked_count": len(blocked_checks),
                         "superset_dataset_count": superset_dataset_count,
+                        "frappe_ticket_id": frappe_ticket_id,
                         "page_errors": page_errors,
                         "failed_assets": failed_assets,
                         "eduai_pii_block_status": ai_status,

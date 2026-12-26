@@ -12,8 +12,9 @@ This directory contains the containerized runtime definitions, reverse-proxy pol
 | `docker-compose.demo-tls.yml` | Local development/demo CA trust overlay (`~/.eduoss/demo-tls/root.crt`) |
 | `docker-compose.gpu-nvidia.yml` | Optional NVIDIA GPU passthrough overlay (`--profile gpu`) |
 | `docker-compose.egress.yml` | Optional controlled egress overlay for campus upstream connectors |
+| `docker-compose.dev.yml` | Optional local development overlay bind-mounting seeding scripts `:ro` into ephemeral `bootstrap` |
 | `Caddyfile` & `Caddyfile.subdomains` | Path-based and wildcard-subdomain Caddy 2.9 TLS, OIDC `forward_auth`, and workspace routing |
-| `*.Dockerfile` & `entrypoint.sh` | Reproducible multi-arch container definitions (`eduoss-app`, `superset`, `cookbook`, `tabularis`, `vscodium`, `mlflow`) |
+| `*.Dockerfile` & `entrypoint.sh` | Reproducible multi-arch container definitions (`eduoss-app`, `eduoss-bootstrap`, `superset`, `cookbook`, `tabularis`, `vscodium`, `mlflow`) |
 | `provision.demo-32gb.json` & `provision.campus.example.json` | Declarative provisioning specs validated against `schemas/eduoss.provision.schema.json` |
 | `iac/opentofu/` | Generated 4-pool (`core`, `storage`, `workspaces`, `gpu`) OpenTofu HCL (`make iac`) |
 | `iac/ansible-cis/` | Generated CIS Level 1 Linux hardening playbook (`nftables`, `auditd`, `sysctl`, LUKS check) |

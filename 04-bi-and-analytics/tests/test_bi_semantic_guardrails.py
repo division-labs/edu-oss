@@ -507,6 +507,7 @@ def test_ghcr_multiarch_workflow_and_prod_image_tag_parity() -> None:
     images = {entry["image"]: entry["dockerfile"] for entry in matrix}
     assert images == {
         "eduoss-app": "deploy/Dockerfile",
+        "eduoss-bootstrap": "deploy/bootstrap.Dockerfile",
         "eduoss-superset": "deploy/superset.Dockerfile",
         "eduoss-cookbook": "deploy/cookbook.Dockerfile",
         "eduoss-tabularis": "deploy/tabularis.Dockerfile",
@@ -544,6 +545,7 @@ def test_ghcr_multiarch_workflow_and_prod_image_tag_parity() -> None:
     compose = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
     services = compose["services"]
     expected_image_svcs = {
+        "bootstrap": "eduoss-bootstrap",
         "superset": "eduoss-superset",
         "cookbook": "eduoss-cookbook",
         "dagster-webserver": "eduoss-app",
@@ -580,7 +582,7 @@ def test_frappe_oidc_payload_builder() -> None:
     assert "groups" in str(payload["auth_url_data"])
     assert '"response_type": "code"' in str(payload["auth_url_data"])
     assert mod["map_oidc_groups_to_frappe_roles"](["eduoss-ir-analyst"]) == ["Agent Manager", "Agent"]
-    assert mod["map_oidc_groups_to_frappe_roles"](["eduoss-provost"]) == ["Customer"]
+    assert mod["map_oidc_groups_to_frappe_roles"](["eduoss-provost"]) == ["HD Customer"]
 
     dex_payload = mod["build_frappe_oidc_payload"](
         "https://localhost/dex",
@@ -710,166 +712,21 @@ def test_prod_compose_volume_backup_and_restore_drill_dry_run(tmp_path: Path) ->
     assert report["passed"] is True
 
 
-def test_start_stack_preflight_compose_resume_and_pid_tracking(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import runpy
-    from types import SimpleNamespace
-
-    mod = runpy.run_path(str(REPO_ROOT / "scripts/start_stack.py"))
-
-    # 1. Fails fast when stack is not initialized yet
-    monkeypatch.setattr(
-        mod["subprocess"],
-        "run",
-        lambda *a, **kw: SimpleNamespace(returncode=0, stdout=""),
-    )
-    with pytest.raises(RuntimeError, match="Missing .env"):
-        mod["check_initialized"]("full", repo_root=tmp_path)
-
-    (tmp_path / ".env").write_text("SIS_POSTGRES_PORT=5432\n", encoding="utf-8")
-    (tmp_path / ".venv" / "bin").mkdir(parents=True)
-    (tmp_path / ".venv" / "bin" / "python").write_text("", encoding="utf-8")
-    (tmp_path / "data").mkdir()
-    (tmp_path / "data" / "university_lakehouse.duckdb").write_text("", encoding="utf-8")
-    with pytest.raises(RuntimeError, match="BI DuckDB snapshot"):
-        mod["check_initialized"]("full", repo_root=tmp_path)
-    mod["check_initialized"]("core", repo_root=tmp_path)
-
-    # 2. Uses `start` when containers exist vs. `up -d` when containers were removed (`make down`)
-    calls: list[list[str]] = []
-
-    def fake_run(cmd: list[str], **kwargs: object) -> SimpleNamespace:
-        calls.append(cmd)
-        if "ps" in cmd:
-            return SimpleNamespace(returncode=0, stdout="sis-postgres\nsis-pgbouncer\nminio\ntabularis\ntabularis-tls\n")
-        return SimpleNamespace(returncode=0, stdout="")
-
-    monkeypatch.setattr(mod["subprocess"], "run", fake_run)
-    mod["start_compose_phase"]("phase1", repo_root=REPO_ROOT)
-    assert any("start" in c and "sis-postgres" in c for c in calls)
-
-    calls.clear()
-    monkeypatch.setattr(
-        mod["subprocess"],
-        "run",
-        lambda cmd, **kw: (calls.append(cmd), SimpleNamespace(returncode=0, stdout=""))[1],
-    )
-    mod["start_compose_phase"]("phase1", repo_root=REPO_ROOT)
-    assert any("up" in c and "-d" in c and "sis-postgres" in c for c in calls)
-
-    # 3. Host launcher writes PID files and skips already-listening services
-    monkeypatch.setitem(mod["start_host_services"].__globals__, "_is_http_up", lambda url: False)
-    monkeypatch.setitem(mod["start_host_services"].__globals__, "wait_for_http", lambda *a, **kw: None)
-    pids = iter([41001, 41002])
-    monkeypatch.setattr(
-        mod["subprocess"],
-        "Popen",
-        lambda *a, **kw: SimpleNamespace(pid=next(pids)),
-    )
-    mod["start_host_services"]({}, repo_root=tmp_path)
-    assert (tmp_path / "logs" / "dagster.pid").read_text(encoding="utf-8").strip() == "41001"
-    assert (tmp_path / "logs" / "eduai.pid").read_text(encoding="utf-8").strip() == "41002"
-
-
-def test_openmetadata_compose_persists_opensearch_and_reindexes(monkeypatch: pytest.MonkeyPatch) -> None:
-    import runpy
-
+def test_prod_compose_persists_opensearch_and_superset_volumes() -> None:
     import yaml
 
-    for compose_rel in (
-        "03-data-governance/openmetadata/docker-compose.yml",
-        "deploy/docker-compose.prod.yml",
-    ):
-        doc = yaml.safe_load((REPO_ROOT / compose_rel).read_text(encoding="utf-8"))
-        vols = doc["services"]["openmetadata-elasticsearch"].get("volumes", [])
-        assert any("/usr/share/opensearch/data" in str(v) for v in vols), (
-            f"{compose_rel} must persist /usr/share/opensearch/data"
-        )
-        assert "om_search_data" in doc.get("volumes", {})
-
-    mod = runpy.run_path(str(REPO_ROOT / "scripts/start_stack.py"))
-    search_hits = iter([0, 71])
-    triggered: list[str] = []
-
-    class FakeResp:
-        def __init__(self, payload: dict[str, object], ok: bool = True) -> None:
-            self._payload = payload
-            self.ok = ok
-
-        def raise_for_status(self) -> None:
-            return None
-
-        def json(self) -> dict[str, object]:
-            return self._payload
-
-    class FakeSession:
-        def post(self, url: str, **kwargs: object) -> FakeResp:
-            if "login" in url:
-                return FakeResp({"accessToken": "tok"})
-            triggered.append(url)
-            return FakeResp({"status": "triggered"})
-
-        def get(self, url: str, **kwargs: object) -> FakeResp:
-            if "tables" in url:
-                return FakeResp({"paging": {"total": 71}})
-            return FakeResp({"hits": {"total": {"value": next(search_hits)}}})
-
-    monkeypatch.setattr(mod["requests"], "Session", FakeSession)
-    monkeypatch.setattr(mod["time"], "sleep", lambda _s: None)
-    assert mod["ensure_openmetadata_search_index"]({}) is True
-    assert any("SearchIndexingApplication" in u for u in triggered)
-
-
-def test_superset_compose_persists_home_and_bootstraps_when_missing(monkeypatch: pytest.MonkeyPatch) -> None:
-    import runpy
-    from types import SimpleNamespace
-
-    import yaml
-
-    for compose_rel in (
-        "04-bi-and-analytics/superset/docker-compose.superset.yml",
-        "deploy/docker-compose.prod.yml",
-    ):
-        doc = yaml.safe_load((REPO_ROOT / compose_rel).read_text(encoding="utf-8"))
-        vols = doc["services"]["superset"].get("volumes", [])
-        assert any("/app/superset_home" in str(v) for v in vols), (
-            f"{compose_rel} must persist /app/superset_home"
-        )
-        assert "superset_home" in doc.get("volumes", {})
-
-    mod = runpy.run_path(str(REPO_ROOT / "scripts/start_stack.py"))
-
-    # Skips bootstrap when login succeeds and duckdb_engine is installed
-    monkeypatch.setattr(
-        mod["requests"],
-        "post",
-        lambda *a, **kw: SimpleNamespace(ok=True, json=lambda: {"access_token": "jwt"}),
+    doc = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
+    om_vols = doc["services"]["openmetadata-elasticsearch"].get("volumes", [])
+    assert any("/usr/share/opensearch/data" in str(v) for v in om_vols), (
+        "deploy/docker-compose.prod.yml must persist /usr/share/opensearch/data"
     )
-    monkeypatch.setattr(
-        mod["subprocess"],
-        "run",
-        lambda *a, **kw: SimpleNamespace(returncode=0),
+    assert "om_search_data" in doc.get("volumes", {})
+
+    sup_vols = doc["services"]["superset"].get("volumes", [])
+    assert any("/app/superset_home" in str(v) for v in sup_vols), (
+        "deploy/docker-compose.prod.yml must persist /app/superset_home"
     )
-    assert mod["ensure_superset_bootstrapped"]({}) is False
-
-    # Bootstraps when login fails
-    cmds: list[list[str]] = []
-    monkeypatch.setattr(
-        mod["requests"],
-        "post",
-        lambda *a, **kw: SimpleNamespace(ok=False, json=dict),
-    )
-
-    def fake_run(cmd: list[str], **kw: object) -> SimpleNamespace:
-        cmds.append(cmd)
-        if "duckdb_engine" in " ".join(cmd):
-            return SimpleNamespace(returncode=1)
-        return SimpleNamespace(returncode=0)
-
-    monkeypatch.setattr(mod["subprocess"], "run", fake_run)
-    assert mod["ensure_superset_bootstrapped"]({}, repo_root=REPO_ROOT) is True
-    assert any("bootstrap_superset.py" in " ".join(c) for c in cmds)
+    assert "superset_home" in doc.get("volumes", {})
 
 
 def test_eduai_resolves_installed_gemma_model_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1167,9 +1024,12 @@ def test_bootstrap_scripts_skip_demo_data_in_production(tmp_path: Path, monkeypa
         def ensure_article_category(self, name: str) -> str:
             return name
 
-        def ensure_article(self, title: str, md: str, cat: str) -> str:
-            calls.append(f"article:{title}")
+        def ensure_article(self, title: str, md: str, cat: str, *, visibility: str = "Customers") -> str:
+            calls.append(f"article:{title}:{visibility}")
             return "1"
+
+        def rebuild_kb_search_index(self) -> None:
+            calls.append("rebuild_kb_search_index")
 
         def ensure_ticket(self, *args: object, **kwargs: object) -> str:
             calls.append("ensure_ticket")
@@ -1393,10 +1253,6 @@ def test_tabularis_web_sql_portal_security_and_caddy_route() -> None:
     assert "whodb" not in prod_compose["services"]
     assert "whodb_data" not in prod_compose.get("volumes", {})
 
-    dev_compose = yaml.safe_load((REPO_ROOT / "01-oltp-olap-and-dba/docker-compose.yml").read_text(encoding="utf-8"))
-    assert "whodb" not in dev_compose["services"]
-    assert "whodb_data" not in dev_compose.get("volumes", {})
-
     # Admin gets full Tabularis DBM (tabularis); Analyst gets managed-only limited Tabularis (tabularis-analyst)
     tab_prod = prod_compose["services"]["tabularis"]
     assert tab_prod["profiles"] == ["admin"]
@@ -1428,9 +1284,6 @@ def test_tabularis_web_sql_portal_security_and_caddy_route() -> None:
     assert "/ro-data/*.duckdb" in tab_sync
     assert "main_gold" not in tab_sync
     assert "main_semantic" not in tab_sync
-
-    tab_dev_tls = dev_compose["services"]["tabularis-tls"]
-    assert tab_dev_tls["ports"] == ["8978:8978"]
 
     caddy = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
     assert "whodb" not in caddy
@@ -3610,14 +3463,6 @@ def test_caddy_healthchecks_avoid_ssl_client_zombie_leak() -> None:
     assert "nc -z 127.0.0.1 443" in caddy_hc
     assert "http://127.0.0.1:2019/config/" in caddy_hc
 
-    dev = yaml.safe_load((REPO_ROOT / "01-oltp-olap-and-dba/docker-compose.yml").read_text(encoding="utf-8"))
-    tab_tls = dev["services"]["tabularis-tls"]
-    assert tab_tls.get("init") is True
-    tab_hc = " ".join(str(x) for x in tab_tls["healthcheck"]["test"])
-    assert "https://" not in tab_hc
-    assert "nc -z 127.0.0.1 8978" in tab_hc
-    assert "http://127.0.0.1:2019/config/" in tab_hc
-
 
 def test_retention_measurement_term_and_eduai_bounded_sql_repair(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -3750,9 +3595,9 @@ def test_audit_secrets_compose_rls_and_break_glass(
     with pytest.raises(FileNotFoundError):
         userlist_mod["main"]()
 
-    itsm_doc = yaml.safe_load((REPO_ROOT / "05-service-delivery-and-pm/ticketing/docker-compose.itsm.yml").read_text(encoding="utf-8"))
-    assert "admin" not in str(itsm_doc["services"]["frappe-mariadb"]["environment"])
-    assert itsm_doc["services"]["frappe-frontend"]["ports"] == ["127.0.0.1:8089:8080"]
+    prod_doc = yaml.safe_load((REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8"))
+    assert "admin" not in str(prod_doc["services"]["frappe-mariadb"]["environment"])
+    assert not prod_doc["services"]["frappe-frontend"].get("ports")
 
     bg_mod = runpy.run_path(str(REPO_ROOT / "scripts/break_glass.py"))
     audit_log = tmp_path / "bg_audit.jsonl"

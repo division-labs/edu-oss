@@ -18,7 +18,7 @@ This runbook is the step-by-step **campus production cutover guide** for transit
 
 | `EDUOSS_ENV` | Intended Use | Ingress & Auth Behavior | Demo Data & Secrets Rules |
 | :--- | :--- | :--- | :--- |
-| **`dev`** | Local workstation playground (`make quickstart` / `quickstart-full`) | Direct localhost ports (`:8088`, `:8502`, `:8089`, `:3080`, `:8978`) | Placeholder `.env.example` secrets allowed; demo personas & synthetic tickets seeded |
+| **`dev`** | Local contributor workstation (`make demo-up DEV=1`) | `deploy/docker-compose.prod.yml` + `deploy/docker-compose.dev.yml` (`:ro` bootstrap mount) behind Caddy TLS (`:443`) | Placeholder `.env.example` secrets allowed; demo personas & synthetic tickets seeded |
 | **`demo`** | Remote evaluation VM with synthetic university data | `deploy/docker-compose.prod.yml` behind Caddy TLS (`:443`) | Allows demo personas/tickets; blocks mixing if `.campus_initialized` is present |
 | **`sandbox`** | Campus pilot staging connected to real ERP/API extracts (`SOURCE_MODE=campus`) | `deploy/docker-compose.prod.yml` behind Caddy + `oauth2-proxy` | Blocks `SOURCE_MODE=campus` until `make purge-synthetic` clears `.synthetic_initialized` |
 | **`production`** | Live institutional analytics & statutory reporting (`SOURCE_MODE=campus`) | Zero-trust Caddy (`:443` only) + `oauth2-proxy` + native OIDC (`https://`) | Rejects weak/placeholder/`<12`-char secrets (`validate_env.py`); skips demo users & synthetic tickets |

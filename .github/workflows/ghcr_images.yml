@@ -32,6 +32,8 @@ jobs:
         include:
           - image: eduoss-app
             dockerfile: deploy/Dockerfile
+          - image: eduoss-bootstrap
+            dockerfile: deploy/bootstrap.Dockerfile
           - image: eduoss-superset
             dockerfile: deploy/superset.Dockerfile
           - image: eduoss-cookbook

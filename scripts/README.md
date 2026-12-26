@@ -6,7 +6,7 @@ Cross-platform Python and shell automation backing the root [`Makefile`](../Make
 
 | Category | Scripts | Primary `make` Targets |
 | :--- | :--- | :--- |
-| **Lifecycle & Runtime** | `eduoss_cli.py`, `demo_stack.py`, `start_stack.py`, `stop_stack.py`, `quickstart.sh`, `runtime_env.py`, `runtime_secrets.py`, `service_clients.py`, `console_ui.py`, `console_provisioners.py`, `brand_tokens.py`, `structured_log.py` | `bootstrap`, `demo-up`, `demo-down`, `demo-reset`, `start`, `stop`, `down`, `prod-up`, `quickstart` |
+| **Lifecycle & Runtime** | `eduoss_cli.py`, `demo_stack.py`, `stop_stack.py`, `runtime_env.py`, `runtime_secrets.py`, `service_clients.py`, `console_ui.py`, `console_provisioners.py`, `brand_tokens.py`, `structured_log.py` | `bootstrap`, `demo-up`, `demo-pull`, `stop`, `down`, `reset`, `prod-up` |
 | **Campus Onboarding & Cutover** | `init_campus.py`, `transition_standup.py`, `provision_schema.py`, `provision_minio_iam.py`, `validate_env.py`, `setup_vscode_workbench.py` | `init-campus`, `purge-synthetic`, `transition-standup`, `export-ca`, `validate-env`, `vscode-setup` |
 | **IaC & Multi-User Workspaces** | `render_provision_iac.py`, `setup_center_node.py`, `workspace_broker.py`, `http_security.py` | `render-iac`, `verify-iac` |
 | **Security, Crypto & DR** | `check_container_hardening.py`, `crypto_policy.py`, `break_glass.py`, `backup_rollback.py`, `restore_drill.sh`, `compliance_audit_report.py` | `check-hardening`, `break-glass`, `backup-worm-init`, `deploy-upgrade`, `rollback`, `restore-drill`, `compliance-audit` |

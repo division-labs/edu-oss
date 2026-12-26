@@ -28,6 +28,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SCRIPTS_DIR = str(_REPO_ROOT / "scripts")
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
+from console_provisioners import resolve_blueprint_path
 from runtime_secrets import get_secret
 from service_clients import login_superset
 
@@ -85,7 +86,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.brand_tokens import BRAND_PALETTE, FONT_DISPLAY, FONT_SANS, KANBAN_STATUS_PILLS
+from scripts.brand_tokens import BRAND_PALETTE, FONT_SANS, KANBAN_STATUS_PILLS
 
 SLA_TO_PRIORITY = {
     "P1_Critical": "Urgent",
@@ -250,7 +251,13 @@ class FrappeClient(SharedFrappeClient):
             timeout=15,
         ).raise_for_status()
 
-    def ensure_article_category(self, category_name: str) -> str:
+    def ensure_article_category(
+        self,
+        category_name: str,
+        *,
+        parent_article_category: str | None = None,
+        is_group: int = 0,
+    ) -> str:
         r = self.session.get(
             f"{self.base_url}/api/resource/HD Article Category",
             params={"filters": f'[["category_name","=","{category_name}"]]'},
@@ -258,17 +265,33 @@ class FrappeClient(SharedFrappeClient):
         )
         r.raise_for_status()
         existing = r.json().get("data", [])
+        payload: dict[str, Any] = {"category_name": category_name, "is_group": is_group}
+        if parent_article_category:
+            payload["parent_article_category"] = parent_article_category
         if existing:
-            return str(existing[0]["name"])
+            cat_id = str(existing[0]["name"])
+            self.session.put(
+                f"{self.base_url}/api/resource/HD Article Category/{cat_id}",
+                json=payload,
+                timeout=15,
+            ).raise_for_status()
+            return cat_id
         res = self.session.post(
             f"{self.base_url}/api/resource/HD Article Category",
-            json={"category_name": category_name},
+            json=payload,
             timeout=15,
         )
         res.raise_for_status()
         return str(res.json()["data"]["name"])
 
-    def ensure_article(self, title: str, markdown_text: str, category: str) -> str:
+    def ensure_article(
+        self,
+        title: str,
+        markdown_text: str,
+        category: str,
+        *,
+        visibility: str = "Customers",
+    ) -> str:
         html_content = MD_RENDERER.render(markdown_text)
         r = self.session.get(
             f"{self.base_url}/api/resource/HD Article",
@@ -277,26 +300,43 @@ class FrappeClient(SharedFrappeClient):
         )
         r.raise_for_status()
         existing = r.json().get("data", [])
+        payload = {
+            "content": html_content,
+            "category": category,
+            "status": "Published",
+            "visibility": visibility,
+        }
         if existing:
             art_name = str(existing[0]["name"])
             self.session.put(
                 f"{self.base_url}/api/resource/HD Article/{art_name}",
-                json={"content": html_content, "category": category, "status": "Published"},
+                json=payload,
                 timeout=15,
             ).raise_for_status()
             return art_name
         res = self.session.post(
             f"{self.base_url}/api/resource/HD Article",
-            json={
-                "title": title,
-                "content": html_content,
-                "category": category,
-                "status": "Published",
-            },
+            json={"title": title, **payload},
             timeout=15,
         )
         res.raise_for_status()
         return str(res.json()["data"]["name"])
+
+    def rebuild_kb_search_index(self) -> None:
+        """Build RediSearch KB index and pre-warm both Gunicorn workers for instant Customer Portal deflection."""
+        try:
+            idx_resp = self.session.post(f"{self.base_url}/api/method/helpdesk.search.build_index", timeout=30)
+            if not idx_resp.ok:
+                print(f"Warning: helpdesk.search.build_index returned {idx_resp.status_code}: {idx_resp.text[:200]}")
+            else:
+                for _ in range(2):
+                    self.session.post(
+                        f"{self.base_url}/api/method/helpdesk.api.article.search",
+                        json={"query": "census"},
+                        timeout=30,
+                    )
+        except requests.RequestException as exc:
+            print(f"Warning: helpdesk.search.build_index skipped: {exc}")
 
     def cleanup_upstream_defaults(self) -> None:
         """Remove upstream Frappe Helpdesk SaaS boilerplate items not part of edu-oss."""
@@ -319,11 +359,7 @@ class FrappeClient(SharedFrappeClient):
             for row in comm_resp.json().get("data", []):
                 self.session.delete(f"{self.base_url}/api/resource/Communication/{row['name']}", timeout=15)
 
-        for art_title in (
-            "Introduction",
-            "SOP-01: IPEDS Fall Enrollment Runbook",
-            "Onboarding: New Analytics Engineer (30-60-90 Days)",
-        ):
+        for art_title in ("Introduction",):
             r = self.session.get(
                 f"{self.base_url}/api/resource/HD Article",
                 params={"filters": f'[["title","=","{art_title}"]]'},
@@ -332,31 +368,6 @@ class FrappeClient(SharedFrappeClient):
             if r.ok:
                 for row in r.json().get("data", []):
                     self.session.delete(f"{self.base_url}/api/resource/HD Article/{row['name']}", timeout=15)
-
-        for old_doctype, old_name in (
-            ("Kanban Board", "edu-oss Triage Board"),
-            ("Kanban Board", "EduOSS Triage Board"),
-            ("Workspace", "edu-oss Hub"),
-            ("Dashboard", "edu-oss PM Dashboard"),
-            ("Client Script", "edu-oss Kanban Layout Fix"),
-        ):
-            r_old = self.session.get(
-                f"{self.base_url}/api/resource/{old_doctype}",
-                params={"filters": f'[["name","=","{old_name}"]]'},
-                timeout=15,
-            )
-            if r_old.ok and r_old.json().get("data"):
-                self.session.delete(f"{self.base_url}/api/resource/{old_doctype}/{old_name}", timeout=15)
-
-        for sr_title in ("Campus Survey IRB & Cooldown Gate",):
-            r = self.session.get(
-                f"{self.base_url}/api/resource/HD Saved Reply",
-                params={"filters": f'[["name","=","{sr_title}"]]'},
-                timeout=15,
-            )
-            if r.ok:
-                for row in r.json().get("data", []):
-                    self.session.delete(f"{self.base_url}/api/resource/HD Saved Reply/{row['name']}", timeout=15)
 
         for team_name in ("Billing", "Product Experts"):
             r = self.session.get(
@@ -489,6 +500,17 @@ class FrappeClient(SharedFrappeClient):
             timeout=15,
         ).raise_for_status()
 
+        self.session.put(
+            f"{self.base_url}/api/resource/HD Settings/HD Settings",
+            json={
+                "default_priority": "Medium",
+                "default_ticket_type": "Ad-Hoc Data Request",
+                "default_ticket_status": "Open",
+                "ticket_reopen_status": "Open",
+            },
+            timeout=15,
+        ).raise_for_status()
+
         ticket_types = [
             "Ad-Hoc Data Request",
             "Dashboard Access or Bug",
@@ -511,16 +533,148 @@ class FrappeClient(SharedFrappeClient):
                 ).raise_for_status()
 
     def ensure_survey_custom_fields(self) -> None:
-        """Seed structured Campus Human-Subjects Survey intake fields on HD Ticket."""
-        cond = "eval:doc.ticket_type=='Campus Human-Subjects Survey'"
-        specs = [
-            ("HD Ticket-custom_instrument_code", "custom_instrument_code", "Survey Instrument Code", "Data", "ticket_type"),
-            ("HD Ticket-custom_irb_approval_number", "custom_irb_approval_number", "IRB Approval Number", "Data", "custom_instrument_code"),
-            ("HD Ticket-custom_proposed_start_date", "custom_proposed_start_date", "Proposed Start Date", "Date", "custom_irb_approval_number"),
-            ("HD Ticket-custom_proposed_end_date", "custom_proposed_end_date", "Proposed End Date", "Date", "custom_proposed_start_date"),
+        """Seed all 5 intake-schema Custom Fields, HD Ticket defaults, Default template & New Ticket UX script."""
+        cond_adhoc = "eval:doc.ticket_type=='Ad-Hoc Data Request'"
+        cond_bug = "eval:doc.ticket_type=='Dashboard Access or Bug'"
+        cond_ext_srv = "eval:doc.ticket_type=='External Institutional Survey'"
+        cond_campus_srv = "eval:doc.ticket_type=='Campus Human-Subjects Survey'"
+        cond_proj = "eval:doc.ticket_type=='Strategic Project Proposal'"
+
+        specs: list[tuple[str, str, str, str, str, str, str]] = [
+            # 1. Ad-Hoc Data Request
+            (
+                "HD Ticket-custom_target_audience",
+                "custom_target_audience",
+                "Target Audience",
+                "Select",
+                "ticket_type",
+                cond_adhoc,
+                "Internal Department\nDean / Provost\nBoard / Executive\nExternal Public",
+            ),
+            (
+                "HD Ticket-custom_external_public_release",
+                "custom_external_public_release",
+                "External Public Release (FERPA n < 10)",
+                "Check",
+                "custom_target_audience",
+                cond_adhoc,
+                "",
+            ),
+            (
+                "HD Ticket-custom_hard_deadline",
+                "custom_hard_deadline",
+                "Requested Deadline",
+                "Date",
+                "custom_external_public_release",
+                cond_adhoc,
+                "",
+            ),
+            # 2. Dashboard Access or Bug
+            (
+                "HD Ticket-custom_dashboard_or_app",
+                "custom_dashboard_or_app",
+                "Dashboard or App Area",
+                "Data",
+                "custom_hard_deadline",
+                cond_bug,
+                "",
+            ),
+            (
+                "HD Ticket-custom_requested_role",
+                "custom_requested_role",
+                "Requested Access Role",
+                "Select",
+                "custom_dashboard_or_app",
+                cond_bug,
+                "Provost\nDean (ENG)\nIR Analyst\nAdmin",
+            ),
+            # 3. External Institutional Survey
+            (
+                "HD Ticket-custom_external_survey_instrument",
+                "custom_external_survey_instrument",
+                "Statutory / External Survey",
+                "Select",
+                "custom_requested_role",
+                cond_ext_srv,
+                "IPEDS_EF\nIPEDS_GR\nCommon_Data_Set\nUS_News\nAccreditation_HLC_SACSCOC",
+            ),
+            (
+                "HD Ticket-custom_snapshot_version",
+                "custom_snapshot_version",
+                "Target Census Snapshot Version",
+                "Data",
+                "custom_external_survey_instrument",
+                cond_ext_srv,
+                "",
+            ),
+            # 4. Campus Human-Subjects Survey
+            (
+                "HD Ticket-custom_instrument_code",
+                "custom_instrument_code",
+                "Survey Instrument Code",
+                "Data",
+                "custom_snapshot_version",
+                cond_campus_srv,
+                "",
+            ),
+            (
+                "HD Ticket-custom_irb_approval_number",
+                "custom_irb_approval_number",
+                "IRB Approval Number",
+                "Data",
+                "custom_instrument_code",
+                cond_campus_srv,
+                "",
+            ),
+            (
+                "HD Ticket-custom_proposed_start_date",
+                "custom_proposed_start_date",
+                "Proposed Start Date",
+                "Date",
+                "custom_irb_approval_number",
+                cond_campus_srv,
+                "",
+            ),
+            (
+                "HD Ticket-custom_proposed_end_date",
+                "custom_proposed_end_date",
+                "Proposed End Date",
+                "Date",
+                "custom_proposed_start_date",
+                cond_campus_srv,
+                "",
+            ),
+            # 5. Strategic Project Proposal
+            (
+                "HD Ticket-custom_executive_sponsor",
+                "custom_executive_sponsor",
+                "Executive Sponsor",
+                "Data",
+                "custom_proposed_end_date",
+                cond_proj,
+                "",
+            ),
+            (
+                "HD Ticket-custom_proposed_source_system",
+                "custom_proposed_source_system",
+                "Proposed Source System / Scope",
+                "Data",
+                "custom_executive_sponsor",
+                cond_proj,
+                "",
+            ),
+            (
+                "HD Ticket-custom_hecvat_review_initiated",
+                "custom_hecvat_review_initiated",
+                "HECVAT 4 / GLBA Review Initiated",
+                "Check",
+                "custom_proposed_source_system",
+                cond_proj,
+                "",
+            ),
         ]
-        for cf_name, fieldname, label, fieldtype, insert_after in specs:
-            payload = {
+        for cf_name, fieldname, label, fieldtype, insert_after, cond, options in specs:
+            payload: dict[str, Any] = {
                 "name": cf_name,
                 "dt": "HD Ticket",
                 "fieldname": fieldname,
@@ -529,7 +683,148 @@ class FrappeClient(SharedFrappeClient):
                 "insert_after": insert_after,
                 "depends_on": cond,
             }
+            if options:
+                payload["options"] = options
             self.upsert_resource("Custom Field", cf_name, payload)
+
+        for field_name, default_val in (
+            ("status", "Open"),
+            ("priority", "Medium"),
+            ("ticket_type", "Ad-Hoc Data Request"),
+        ):
+            ps_name = f"HD Ticket-{field_name}-default"
+            self.upsert_resource(
+                "Property Setter",
+                ps_name,
+                {
+                    "doctype_or_field": "DocField",
+                    "doc_type": "HD Ticket",
+                    "field_name": field_name,
+                    "property": "default",
+                    "property_type": "Text",
+                    "value": default_val,
+                },
+            )
+
+        template_payload = {
+            "name": "Default",
+            "template_name": "Default",
+            "about": "Select a Ticket Type, enter a short Subject, and provide a detailed explanation (required to create a ticket).",
+            "fields": [
+                {
+                    "fieldname": "ticket_type",
+                    "visible_to": "Everyone",
+                    "editable_after_creation": 1,
+                    "required": 0,
+                    "placeholder": "Ad-Hoc Data Request",
+                },
+                {
+                    "fieldname": "priority",
+                    "visible_to": "Everyone",
+                    "editable_after_creation": 1,
+                    "required": 0,
+                    "placeholder": "Medium",
+                },
+                {
+                    "fieldname": "agent_group",
+                    "visible_to": "Agents",
+                    "editable_after_creation": 1,
+                    "required": 0,
+                    "placeholder": "Assign Domain Steward team",
+                },
+                {
+                    "fieldname": "custom_target_audience",
+                    "visible_to": "Everyone",
+                    "editable_after_creation": 1,
+                    "required": 0,
+                },
+                {
+                    "fieldname": "custom_external_public_release",
+                    "visible_to": "Everyone",
+                    "editable_after_creation": 1,
+                    "required": 0,
+                },
+                {
+                    "fieldname": "custom_hard_deadline",
+                    "visible_to": "Everyone",
+                    "editable_after_creation": 1,
+                    "required": 0,
+                },
+                {
+                    "fieldname": "custom_dashboard_or_app",
+                    "visible_to": "Everyone",
+                    "editable_after_creation": 1,
+                    "required": 0,
+                    "placeholder": "e.g., Superset Exec Command Center / EduAI / Cookbook",
+                },
+                {
+                    "fieldname": "custom_requested_role",
+                    "visible_to": "Everyone",
+                    "editable_after_creation": 1,
+                    "required": 0,
+                },
+                {
+                    "fieldname": "custom_external_survey_instrument",
+                    "visible_to": "Everyone",
+                    "editable_after_creation": 1,
+                    "required": 0,
+                },
+                {
+                    "fieldname": "custom_snapshot_version",
+                    "visible_to": "Everyone",
+                    "editable_after_creation": 1,
+                    "required": 0,
+                    "placeholder": "e.g., 1",
+                },
+                {
+                    "fieldname": "custom_instrument_code",
+                    "visible_to": "Everyone",
+                    "editable_after_creation": 1,
+                    "required": 0,
+                    "placeholder": "e.g., NSSE-2026 or CAMPUS-BELONGING",
+                },
+                {
+                    "fieldname": "custom_irb_approval_number",
+                    "visible_to": "Everyone",
+                    "editable_after_creation": 1,
+                    "required": 0,
+                    "placeholder": "e.g., IRB-2026-0142",
+                },
+                {
+                    "fieldname": "custom_proposed_start_date",
+                    "visible_to": "Everyone",
+                    "editable_after_creation": 1,
+                    "required": 0,
+                },
+                {
+                    "fieldname": "custom_proposed_end_date",
+                    "visible_to": "Everyone",
+                    "editable_after_creation": 1,
+                    "required": 0,
+                },
+                {
+                    "fieldname": "custom_executive_sponsor",
+                    "visible_to": "Everyone",
+                    "editable_after_creation": 1,
+                    "required": 0,
+                    "placeholder": "e.g., Provost / VP Enrollment",
+                },
+                {
+                    "fieldname": "custom_proposed_source_system",
+                    "visible_to": "Everyone",
+                    "editable_after_creation": 1,
+                    "required": 0,
+                    "placeholder": "e.g., Technolutions Slate CRM",
+                },
+                {
+                    "fieldname": "custom_hecvat_review_initiated",
+                    "visible_to": "Everyone",
+                    "editable_after_creation": 1,
+                    "required": 0,
+                },
+            ],
+        }
+        self.upsert_resource("HD Ticket Template", "Default", template_payload)
 
     def ensure_saved_reply(self, title: str, message: str) -> None:
         r = self.session.get(
@@ -646,6 +941,8 @@ class FrappeClient(SharedFrappeClient):
             "name": ws_name,
             "title": ws_name,
             "label": ws_name,
+            "module": "Helpdesk",
+            "type": "Workspace",
             "public": 1,
             "sequence_id": 2.0,
             "roles": [{"role": "Agent"}, {"role": "Agent Manager"}, {"role": "System Manager"}],
@@ -901,108 +1198,58 @@ class FrappeClient(SharedFrappeClient):
         self._ensure_kanban_layout_script()
 
     def _ensure_kanban_layout_script(self) -> None:
-        """Fix Desk navbar-height offset, locked Kanban columns, scroll fades, counts, text wrap, and pill tags."""
-        no_navbar_css = (
-            ":root { --navbar-height: 0px !important; } "
-            ".page-head { top: 0px !important; } "
-            ".form-tabs-list { top: 60px !important; } "
-            ".kanban .kanban-column:not(.add-new-column) { height: calc(100vh - 95px) !important; max-height: calc(100vh - 95px) !important; } "
-        )
-        with_navbar_css = (
-            ".kanban .kanban-column:not(.add-new-column) { height: calc(100vh - 148px) !important; max-height: calc(100vh - 148px) !important; } "
-        )
+        """Apply Frappe v16 Kanban v2 styling: 5-column fit, priority pills, and scroll fade + arrow overlay."""
         p_urg = KANBAN_STATUS_PILLS["urgent"]
         p_high = KANBAN_STATUS_PILLS["high"]
         p_med = KANBAN_STATUS_PILLS["medium"]
         p_low = KANBAN_STATUS_PILLS["low"]
-        p_neu = KANBAN_STATUS_PILLS["neutral"]
-        shared_kanban_css = (
-            f".kanban {{ padding-top: 10px !important; gap: 12px !important; overflow-x: auto; font-family: {FONT_SANS} !important; -webkit-font-smoothing: antialiased; }} "
-            f".kanban .kanban-column:not(.add-new-column) {{ position: relative !important; display: flex !important; flex-direction: column !important; flex: 1 1 0 !important; min-width: 190px !important; max-width: none !important; margin-right: 0 !important; padding: 11px 10px 8px !important; background: {BRAND_PALETTE['bg']} !important; border: 1px solid {BRAND_PALETTE['border']} !important; border-radius: 14px !important; }} "
-            ".kanban .kanban-column.add-new-column, .kanban .kanban-column-header .kanban-actions { display: none !important; } "
-            ".kanban .kanban-column-header, .kanban .add-card { flex-shrink: 0 !important; } "
-            f".kanban .kanban-column-title {{ font-weight: 600 !important; letter-spacing: -0.01em !important; color: {BRAND_PALETTE['ink']} !important; }} "
-            f".kanban .add-card {{ height: 30px !important; min-height: 30px !important; margin-bottom: 8px !important; border-radius: 10px !important; background: rgba(255, 255, 255, 0.78) !important; border: 1px solid {BRAND_PALETTE['border']} !important; color: {BRAND_PALETTE['muted']} !important; font-size: 12px !important; transition: background 0.15s ease, border-color 0.15s ease; }} "
-            f".kanban .add-card:hover {{ background: {BRAND_PALETTE['surface']} !important; border-color: {BRAND_PALETTE['border_strong']} !important; color: {BRAND_PALETTE['ink']} !important; }} "
-            ".kanban .kanban-column-title .eduoss-col-count { display: inline-flex; align-items: center; justify-content: center; margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.92); border: 1px solid rgba(15, 23, 42, 0.08); color: #4b5563; font-size: 11px; font-weight: 600; line-height: 1.45; } "
-            ".kanban .kanban-cards { flex: 1 1 auto !important; height: auto !important; max-height: none !important; min-height: 0 !important; overflow-y: auto !important; margin-top: 0 !important; margin-bottom: 0 !important; padding-top: 6px !important; padding-bottom: 34px !important; scrollbar-width: none !important; } "
-            ".kanban .kanban-cards::-webkit-scrollbar { display: none !important; } "
-            ".kanban .kanban-column[data-scroll-top=\"0\"][data-scroll-bottom=\"1\"] .kanban-cards { -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 94px), rgba(0, 0, 0, 0.72) calc(100% - 76px), rgba(0, 0, 0, 0.36) calc(100% - 58px), rgba(0, 0, 0, 0.1) calc(100% - 45px), transparent calc(100% - 37px)); mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 94px), rgba(0, 0, 0, 0.72) calc(100% - 76px), rgba(0, 0, 0, 0.36) calc(100% - 58px), rgba(0, 0, 0, 0.1) calc(100% - 45px), transparent calc(100% - 37px)); } "
-            ".kanban .kanban-column[data-scroll-top=\"1\"][data-scroll-bottom=\"0\"] .kanban-cards { -webkit-mask-image: linear-gradient(to bottom, transparent 0%, transparent 6px, rgba(0, 0, 0, 0.28) 18px, rgba(0, 0, 0, 0.72) 32px, #000 46px, #000 100%); mask-image: linear-gradient(to bottom, transparent 0%, transparent 6px, rgba(0, 0, 0, 0.28) 18px, rgba(0, 0, 0, 0.72) 32px, #000 46px, #000 100%); } "
-            ".kanban .kanban-column[data-scroll-top=\"1\"][data-scroll-bottom=\"1\"] .kanban-cards { -webkit-mask-image: linear-gradient(to bottom, transparent 0%, transparent 6px, rgba(0, 0, 0, 0.28) 18px, rgba(0, 0, 0, 0.72) 32px, #000 46px, #000 calc(100% - 94px), rgba(0, 0, 0, 0.72) calc(100% - 76px), rgba(0, 0, 0, 0.36) calc(100% - 58px), rgba(0, 0, 0, 0.1) calc(100% - 45px), transparent calc(100% - 37px)); mask-image: linear-gradient(to bottom, transparent 0%, transparent 6px, rgba(0, 0, 0, 0.28) 18px, rgba(0, 0, 0, 0.72) 32px, #000 46px, #000 calc(100% - 94px), rgba(0, 0, 0, 0.72) calc(100% - 76px), rgba(0, 0, 0, 0.36) calc(100% - 58px), rgba(0, 0, 0, 0.1) calc(100% - 45px), transparent calc(100% - 37px)); } "
+        kanban_v2_css = (
+            f".kn-board {{ gap: 8px !important; font-family: {FONT_SANS} !important; -webkit-font-smoothing: antialiased; }} "
+            f".kn-board .kn-column {{ position: relative !important; flex: 1 1 0 !important; min-width: 175px !important; max-width: none !important; background: {BRAND_PALETTE['bg']} !important; border: 1px solid {BRAND_PALETTE['border']} !important; border-radius: 12px !important; }} "
+            ".kn-board .kn-column-header { padding-left: 10px !important; padding-right: 4px !important; } "
+            ".kn-board .kn-column-body { padding-left: 8px !important; padding-right: 8px !important; padding-bottom: 34px !important; scrollbar-width: none !important; } "
+            ".kn-board .kn-column-body::-webkit-scrollbar { display: none !important; } "
+            ".kn-board .kn-column[data-scroll-top=\"0\"][data-scroll-bottom=\"1\"] .kn-column-body { -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 94px), rgba(0, 0, 0, 0.72) calc(100% - 76px), rgba(0, 0, 0, 0.36) calc(100% - 58px), rgba(0, 0, 0, 0.1) calc(100% - 45px), transparent calc(100% - 37px)); mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 94px), rgba(0, 0, 0, 0.72) calc(100% - 76px), rgba(0, 0, 0, 0.36) calc(100% - 58px), rgba(0, 0, 0, 0.1) calc(100% - 45px), transparent calc(100% - 37px)); } "
+            ".kn-board .kn-column[data-scroll-top=\"1\"][data-scroll-bottom=\"0\"] .kn-column-body { -webkit-mask-image: linear-gradient(to bottom, transparent 0%, transparent 6px, rgba(0, 0, 0, 0.28) 18px, rgba(0, 0, 0, 0.72) 32px, #000 46px, #000 100%); mask-image: linear-gradient(to bottom, transparent 0%, transparent 6px, rgba(0, 0, 0, 0.28) 18px, rgba(0, 0, 0, 0.72) 32px, #000 46px, #000 100%); } "
+            ".kn-board .kn-column[data-scroll-top=\"1\"][data-scroll-bottom=\"1\"] .kn-column-body { -webkit-mask-image: linear-gradient(to bottom, transparent 0%, transparent 6px, rgba(0, 0, 0, 0.28) 18px, rgba(0, 0, 0, 0.72) 32px, #000 46px, #000 calc(100% - 94px), rgba(0, 0, 0, 0.72) calc(100% - 76px), rgba(0, 0, 0, 0.36) calc(100% - 58px), rgba(0, 0, 0, 0.1) calc(100% - 45px), transparent calc(100% - 37px)); mask-image: linear-gradient(to bottom, transparent 0%, transparent 6px, rgba(0, 0, 0, 0.28) 18px, rgba(0, 0, 0, 0.72) 32px, #000 46px, #000 calc(100% - 94px), rgba(0, 0, 0, 0.72) calc(100% - 76px), rgba(0, 0, 0, 0.36) calc(100% - 58px), rgba(0, 0, 0, 0.1) calc(100% - 45px), transparent calc(100% - 37px)); } "
             ".eduoss-scroll-btn { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); width: 26px; height: 26px; border-radius: 999px; border: 1px solid rgba(15, 23, 42, 0.12); background: rgba(255, 255, 255, 0.9); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: #4b5563; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08); display: none; align-items: center; justify-content: center; cursor: pointer; z-index: 4; padding: 0; transition: background-color 140ms ease, transform 140ms ease, color 140ms ease; } "
             ".eduoss-scroll-btn:hover { background: #ffffff; color: #111827; transform: translateX(-50%) translateY(1px); } "
-            ".kanban .kanban-column[data-scroll-bottom=\"1\"] .eduoss-scroll-btn { display: inline-flex; } "
-            f".page-head {{ min-height: 48px !important; background: #ffffff !important; border-bottom: 1px solid {BRAND_PALETTE['border']} !important; }} "
-            f".page-head .title-text {{ font-family: {FONT_DISPLAY} !important; font-size: 16.5px !important; font-weight: 600 !important; letter-spacing: -0.02em !important; color: {BRAND_PALETTE['ink']} !important; }} "
-            f".kanban-card {{ overflow: hidden !important; border-radius: 12px !important; border: 1px solid {BRAND_PALETTE['border']} !important; background: {BRAND_PALETTE['surface']} !important; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025) !important; transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease !important; }} "
-            ".kanban-card:not(.add-card):hover { transform: translateY(-1px); border-color: rgba(15, 23, 42, 0.16) !important; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.05) !important; } "
-            ".kanban-card-wrapper, .kanban-card-body, .kanban-title-area { min-width: 0 !important; max-width: 100% !important; } "
-            ".kanban-title-area { height: auto !important; min-height: 22px !important; margin-bottom: 6px !important; } "
-            f".kanban-title-area a, .kanban-title-area a * {{ font-size: 12.2px !important; font-weight: 550 !important; color: {BRAND_PALETTE['ink']} !important; white-space: normal !important; overflow: visible !important; text-overflow: clip !important; overflow-wrap: anywhere !important; word-break: break-word !important; line-height: 1.35 !important; display: block !important; }} "
-            ".kanban-card-doc { display: flex !important; flex-wrap: wrap !important; gap: 4px !important; margin-bottom: 8px !important; } "
-            f".kanban-card-doc .text-truncate {{ display: inline-flex !important; align-items: center !important; gap: 3px !important; width: auto !important; max-width: 100% !important; padding: 1.5px 8px !important; border-radius: 999px !important; background: {p_neu.bg} !important; border: 1px solid {p_neu.border} !important; color: {p_neu.fg} !important; font-size: 10.5px !important; font-weight: 500 !important; line-height: 1.42 !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; }} "
-            ".kanban-card-doc .text-truncate::before { font-size: 10px !important; font-weight: 600 !important; opacity: 0.7 !important; flex-shrink: 0 !important; } "
-            ".kanban-card-doc .text-truncate:has(a[data-doctype=\"HD Ticket Priority\"])::before { content: \"Priority:\"; } "
-            ".kanban-card-doc .text-truncate:has(a[data-doctype=\"HD Team\"])::before { content: \"Team:\"; } "
-            ".kanban-card-doc .text-truncate:has(a[data-doctype=\"HD Ticket Type\"])::before { content: \"Type:\"; } "
-            ".kanban-card-doc .text-truncate:not(:has(a))::before { content: \"From:\"; } "
-            f".kanban-card-doc .text-truncate:has(a[data-value=\"Urgent\"]) {{ background: {p_urg.bg} !important; border-color: {p_urg.border} !important; color: {p_urg.fg} !important; }} "
-            f".kanban-card-doc .text-truncate:has(a[data-value=\"Urgent\"]) a {{ color: {p_urg.fg} !important; font-weight: 600 !important; }} "
-            f".kanban-card-doc .text-truncate:has(a[data-value=\"High\"]) {{ background: {p_high.bg} !important; border-color: {p_high.border} !important; color: {p_high.fg} !important; }} "
-            f".kanban-card-doc .text-truncate:has(a[data-value=\"High\"]) a {{ color: {p_high.fg} !important; font-weight: 600 !important; }} "
-            f".kanban-card-doc .text-truncate:has(a[data-value=\"Medium\"]) {{ background: {p_med.bg} !important; border-color: {p_med.border} !important; color: {p_med.fg} !important; }} "
-            f".kanban-card-doc .text-truncate:has(a[data-value=\"Medium\"]) a {{ color: {p_med.fg} !important; font-weight: 600 !important; }} "
-            f".kanban-card-doc .text-truncate:has(a[data-value=\"Low\"]) {{ background: {p_low.bg} !important; border-color: {p_low.border} !important; color: {p_low.fg} !important; }} "
-            f".kanban-card-doc .text-truncate:has(a[data-value=\"Low\"]) a {{ color: {p_low.fg} !important; font-weight: 600 !important; }} "
-            ".kanban-card-doc .text-truncate span, .kanban-card-doc .text-truncate a { display: inline !important; color: inherit !important; font-size: 10.5px !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; } "
-            ".kanban-card .avatar-group.overlap .avatar { margin-left: 3px !important; }"
+            ".kn-board .kn-column[data-scroll-bottom=\"1\"] .eduoss-scroll-btn { display: inline-flex; } "
+            f".kn-board .kn-card {{ padding: 10px !important; border-radius: 10px !important; border-color: {BRAND_PALETTE['border']} !important; transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease !important; }} "
+            ".kn-board .kn-card:hover { transform: translateY(-1px); border-color: rgba(15, 23, 42, 0.18) !important; box-shadow: 0 4px 10px rgba(15, 23, 42, 0.05) !important; } "
+            ".kn-board .kn-card a[data-doctype=\"HD Ticket Priority\"] { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 1.45; text-decoration: none !important; } "
+            f".kn-board .kn-card a[data-doctype=\"HD Ticket Priority\"][data-value=\"Urgent\"] {{ background: {p_urg.bg}; border: 1px solid {p_urg.border}; color: {p_urg.fg} !important; }} "
+            f".kn-board .kn-card a[data-doctype=\"HD Ticket Priority\"][data-value=\"High\"] {{ background: {p_high.bg}; border: 1px solid {p_high.border}; color: {p_high.fg} !important; }} "
+            f".kn-board .kn-card a[data-doctype=\"HD Ticket Priority\"][data-value=\"Medium\"] {{ background: {p_med.bg}; border: 1px solid {p_med.border}; color: {p_med.fg} !important; }} "
+            f".kn-board .kn-card a[data-doctype=\"HD Ticket Priority\"][data-value=\"Low\"] {{ background: {p_low.bg}; border: 1px solid {p_low.border}; color: {p_low.fg} !important; }}"
         )
         sync_scroll_js = (
-            "  function ensureKanbanTitle() {\n"
-            "    if (window.location.pathname.indexOf('/kanban/EduOSS') !== -1) {\n"
-            "      document.querySelectorAll('.page-head .title-text').forEach(function(tt) {\n"
-            "        if (tt.textContent !== 'EduOSS Kanban') tt.textContent = 'EduOSS Kanban';\n"
-            "      });\n"
-            "    }\n"
-            "  }\n"
             "  function syncKanbanScroll() {\n"
-            "    ensureKanbanTitle();\n"
-            "    document.querySelectorAll('.kanban .kanban-column:not(.add-new-column)').forEach(function(col) {\n"
-            "      var cards = col.querySelector('.kanban-cards');\n"
-            "      var titleEl = col.querySelector('.kanban-column-title');\n"
-            "      if (!cards) return;\n"
-            "      var realCards = Array.from(cards.querySelectorAll('.kanban-card:not(.add-card)'));\n"
-            "      var countText = String(realCards.length);\n"
-            "      if (titleEl) {\n"
-            "        var badge = titleEl.querySelector('.eduoss-col-count');\n"
-            "        if (!badge) {\n"
-            "          badge = document.createElement('span');\n"
-            "          badge.className = 'eduoss-col-count';\n"
-            "          titleEl.appendChild(badge);\n"
-            "        }\n"
-            "        if (badge.textContent !== countText) badge.textContent = countText;\n"
-            "      }\n"
+            "    document.querySelectorAll('.kn-board .kn-column').forEach(function(col) {\n"
+            "      var body = col.querySelector('.kn-column-body');\n"
+            "      if (!body) return;\n"
             "      var btn = col.querySelector('.eduoss-scroll-btn');\n"
             "      if (!btn) {\n"
             "        btn = document.createElement('button');\n"
             "        btn.type = 'button';\n"
             "        btn.className = 'eduoss-scroll-btn';\n"
             "        btn.title = 'Scroll down';\n"
+            "        btn.setAttribute('aria-label', 'Scroll column down');\n"
             "        btn.innerHTML = '<svg width=\"13\" height=\"13\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m6 9 6 6 6-6\"/></svg>';\n"
-            "        btn.addEventListener('click', function() { cards.scrollBy({ top: 180, behavior: 'smooth' }); });\n"
+            "        btn.addEventListener('click', function() { body.scrollBy({ top: 180, behavior: 'smooth' }); });\n"
             "        col.appendChild(btn);\n"
             "      }\n"
-            "      var cardsRect = cards.getBoundingClientRect();\n"
-            "      var lastCard = realCards[realCards.length - 1];\n"
-            "      var hasMoreBelow = lastCard ? (lastCard.getBoundingClientRect().bottom > cardsRect.bottom - 2) : false;\n"
-            "      var topAttr = cards.scrollTop > 4 ? '1' : '0';\n"
+            "      var cards = body.querySelectorAll('.kn-card');\n"
+            "      var bodyRect = body.getBoundingClientRect();\n"
+            "      var lastCard = cards[cards.length - 1];\n"
+            "      var hasMoreBelow = lastCard ? (lastCard.getBoundingClientRect().bottom > bodyRect.bottom - 2) : false;\n"
+            "      var topAttr = body.scrollTop > 4 ? '1' : '0';\n"
             "      var botAttr = hasMoreBelow ? '1' : '0';\n"
             "      if (col.getAttribute('data-scroll-top') !== topAttr) col.setAttribute('data-scroll-top', topAttr);\n"
             "      if (col.getAttribute('data-scroll-bottom') !== botAttr) col.setAttribute('data-scroll-bottom', botAttr);\n"
-            "      if (!cards.dataset.eduossScrollBound) {\n"
-            "        cards.dataset.eduossScrollBound = '1';\n"
-            "        cards.addEventListener('scroll', syncKanbanScroll, { passive: true });\n"
+            "      if (!body.dataset.eduossScrollBound) {\n"
+            "        body.dataset.eduossScrollBound = '1';\n"
+            "        body.addEventListener('scroll', syncKanbanScroll, { passive: true });\n"
             "      }\n"
             "    });\n"
             "  }\n"
@@ -1010,12 +1257,14 @@ class FrappeClient(SharedFrappeClient):
             "    if (window.__eduossKanbanRaf) return;\n"
             "    window.__eduossKanbanRaf = requestAnimationFrame(function() {\n"
             "      window.__eduossKanbanRaf = 0;\n"
-            "      if (document.querySelector('.kanban .kanban-cards')) syncKanbanScroll();\n"
+            "      if (document.querySelector('.kn-board .kn-column-body')) syncKanbanScroll();\n"
             "    });\n"
             "  }\n"
             "  window.__eduossSyncKanbanScroll = syncKanbanScroll;\n"
         )
-        script_injector = (
+        list_script = (
+            "frappe.listview_settings['HD Ticket'] = frappe.listview_settings['HD Ticket'] || {};\n"
+            "frappe.listview_settings['HD Ticket'].add_fields = ['priority', 'agent_group', 'ticket_type', 'raised_by'];\n"
             "(function() {\n"
             "  let st = document.getElementById('eduoss-kanban-fix');\n"
             "  if (!st) {\n"
@@ -1023,8 +1272,7 @@ class FrappeClient(SharedFrappeClient):
             "    st.id = 'eduoss-kanban-fix';\n"
             "    document.head.appendChild(st);\n"
             "  }\n"
-            "  const hasNavbar = !!document.querySelector('header.navbar');\n"
-            f"  st.textContent = (hasNavbar ? {json.dumps(with_navbar_css)} : {json.dumps(no_navbar_css)}) + {json.dumps(shared_kanban_css)};\n"
+            f"  st.textContent = {json.dumps(kanban_v2_css)};\n"
             + sync_scroll_js
             + "  syncKanbanScroll();\n"
             "  setTimeout(syncKanbanScroll, 250);\n"
@@ -1037,8 +1285,8 @@ class FrappeClient(SharedFrappeClient):
             "    window.__eduossKanbanObserver = new MutationObserver(function(mutations) {\n"
             "      for (var i = 0; i < mutations.length; i++) {\n"
             "        var m = mutations[i];\n"
-            "        if (m.target && m.target.classList && (m.target.classList.contains('eduoss-col-count') || m.target.classList.contains('eduoss-scroll-btn'))) continue;\n"
-            "        if (document.querySelector('.kanban .kanban-cards')) { scheduleKanbanSync(); break; }\n"
+            "        if (m.target && m.target.classList && m.target.classList.contains('eduoss-scroll-btn')) continue;\n"
+            "        if (document.querySelector('.kn-board .kn-column-body')) { scheduleKanbanSync(); break; }\n"
             "      }\n"
             "    });\n"
             "    window.__eduossKanbanObserver.observe(document.body, { childList: true, subtree: true });\n"
@@ -1046,26 +1294,20 @@ class FrappeClient(SharedFrappeClient):
             "  if (window.frappe && frappe.router && frappe.router.on && !window.__eduossKanbanRouterBound) {\n"
             "    window.__eduossKanbanRouterBound = true;\n"
             "    frappe.router.on('change', function() {\n"
-            "      setTimeout(scheduleKanbanSync, 100);\n"
-            "      setTimeout(scheduleKanbanSync, 450);\n"
+            "      setTimeout(scheduleKanbanSync, 150);\n"
+            "      setTimeout(scheduleKanbanSync, 600);\n"
             "    });\n"
             "  }\n"
             "})();\n"
         )
-        list_script = (
-            "frappe.listview_settings['HD Ticket'] = frappe.listview_settings['HD Ticket'] || {};\n"
-            "frappe.listview_settings['HD Ticket'].add_fields = ['priority', 'agent_group', 'ticket_type', 'raised_by'];\n"
-            "frappe.listview_settings['HD Ticket'].refresh = function() { if (window.__eduossSyncKanbanScroll) setTimeout(window.__eduossSyncKanbanScroll, 120); };\n"
-            + script_injector
-        )
-        form_script = "frappe.ui.form.on('HD Ticket', { refresh() { " + script_injector.replace("\n", " ") + " } });\n" + script_injector
-
-        for cs_name, view_type, body in (
-            ("EduOSS Kanban Layout Fix", "List", list_script),
-            ("EduOSS Form Header Fix", "Form", form_script),
-        ):
-            payload = {"name": cs_name, "dt": "HD Ticket", "view": view_type, "enabled": 1, "script": body}
-            self.upsert_resource("Client Script", cs_name, payload)
+        payload = {
+            "name": "EduOSS Kanban Layout Fix",
+            "dt": "HD Ticket",
+            "view": "List",
+            "enabled": 1,
+            "script": list_script,
+        }
+        self.upsert_resource("Client Script", "EduOSS Kanban Layout Fix", payload)
 
 
 def _fetch_superset_saved_query_urls() -> dict[str, str]:
@@ -1093,8 +1335,10 @@ def _fetch_superset_saved_query_urls() -> dict[str, str]:
 
 
 def is_production_env() -> bool:
-    r"""Return True when EDUOSS_ENV=production (skips demo users and synthetic tickets)."""
-    return os.getenv("EDUOSS_ENV", "dev").strip().lower() == "production"
+    r"""Return True when EDUOSS_ENV=production or EDUOSS_SECURITY_PROFILE=standup (skips Layer 3 demo fixtures)."""
+    env_mode = os.getenv("EDUOSS_ENV", "dev").strip().lower()
+    sec_profile = os.getenv("EDUOSS_SECURITY_PROFILE", "demo").strip().lower()
+    return env_mode == "production" or sec_profile == "standup"
 
 
 def main() -> None:
@@ -1120,7 +1364,6 @@ def main() -> None:
     client.ensure_pm_dashboard()
 
     cat_name = client.ensure_article_category("General")
-    kb_dir = REPO_ROOT / "05-service-delivery-and-pm" / "kb-sops"
     eduai_requester_md = (
         "# Using EduAI & Submitting Requests for Steward Verification\n\n"
         "Campus leaders and department staff can explore certified enrollment, retention, and course DFW metrics in plain English "
@@ -1133,15 +1376,21 @@ def main() -> None:
     kb_sources: list[tuple[str, str]] = [
         (
             "FAQ: Why Certified Census Differs from Live Banner",
-            (kb_dir / "FAQ-Census-vs-Live-Data.md").read_text(encoding="utf-8"),
+            resolve_blueprint_path("05-service-delivery-and-pm/kb-sops/FAQ-Census-vs-Live-Data.md", REPO_ROOT).read_text(
+                encoding="utf-8"
+            ),
         ),
         (
             "Policy: Data Request Prioritization & 4-Tier SLAs",
-            (kb_dir / "Policy-Data-Request-Prioritization.md").read_text(encoding="utf-8"),
+            resolve_blueprint_path(
+                "05-service-delivery-and-pm/kb-sops/Policy-Data-Request-Prioritization.md", REPO_ROOT
+            ).read_text(encoding="utf-8"),
         ),
         (
             "Guide: Campus Data Literacy & 3-Tier BI Certification",
-            (REPO_ROOT / "04-bi-and-analytics" / "Campus-Data-Literacy-Guide.md").read_text(encoding="utf-8"),
+            resolve_blueprint_path("04-bi-and-analytics/Campus-Data-Literacy-Guide.md", REPO_ROOT).read_text(
+                encoding="utf-8"
+            ),
         ),
         (
             "Guide: Using EduAI & Submitting Requests for Verification",
@@ -1150,8 +1399,10 @@ def main() -> None:
     ]
     kb_ids: dict[str, str] = {}
     for title, raw_md in kb_sources:
-        kb_ids[title] = client.ensure_article(title, raw_md, cat_name)
-    kb_urls = {title: f"{FRAPPE_PUBLIC_ORIGIN}/helpdesk/kb/articles/{art_id}" for title, art_id in kb_ids.items()}
+        kb_ids[title] = client.ensure_article(title, raw_md, cat_name, visibility="Customers")
+    kb_urls = {title: f"{FRAPPE_PUBLIC_ORIGIN}/help/articles/{art_id}" for title, art_id in kb_ids.items()}
+
+    client.rebuild_kb_search_index()
 
     sq_urls = _fetch_superset_saved_query_urls()
     sup_dash_url = f"{SUPERSET_PUBLIC_ORIGIN}/superset/dashboard/eduoss-executive-command-center/"

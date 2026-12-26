@@ -1,15 +1,26 @@
-"""Typed in-container health probes and console provisioning helpers (executed via stdin or direct import)."""
+"""Typed control-plane bootstrapper, health probes, and console provisioning runner (`eduoss-bootstrap`)."""
 
 from __future__ import annotations
 
 import argparse
 import base64
 import os
+import runpy
+import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse
+
+import duckdb
+import requests
+from minio import Minio
+from minio.commonconfig import ENABLED
+from minio.versioningconfig import VersioningConfig
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 MINIO_REQUIRED_BUCKETS: tuple[str, ...] = (
     "lakehouse-bronze",
@@ -35,6 +46,34 @@ LAKEHOUSE_REQUIRED_TABLES: frozenset[tuple[str, str]] = frozenset(
 )
 
 
+def is_production_env() -> bool:
+    """Return True when EDUOSS_ENV=production or EDUOSS_SECURITY_PROFILE=standup (Layer 3 demo fixtures off)."""
+    env_mode = os.getenv("EDUOSS_ENV", "demo").strip().lower()
+    sec_profile = os.getenv("EDUOSS_SECURITY_PROFILE", "demo").strip().lower()
+    return env_mode == "production" or sec_profile == "standup"
+
+
+def should_skip_synthetic_sis(repo_root: Path = REPO_ROOT) -> bool:
+    """Return True when synthetic SIS data must be skipped (production, standup, campus mode, or initialized marker)."""
+    source_mode = os.getenv("SOURCE_MODE", "synthetic").strip().lower()
+    marker = repo_root / "data" / ".campus_initialized"
+    return is_production_env() or source_mode == "campus" or marker.is_file()
+
+
+def resolve_blueprint_path(relative_path: str, repo_root: Path = REPO_ROOT) -> Path:
+    """Resolve a Layer 1/2 blueprint asset, preferring an optional EDUOSS_BLUEPRINT_DIR override if present."""
+    override_root = os.getenv("EDUOSS_BLUEPRINT_DIR", "").strip()
+    if override_root:
+        candidate = (Path(override_root) / relative_path).resolve()
+        try:
+            candidate.relative_to(Path(override_root).resolve())
+        except ValueError:
+            candidate = Path()
+        if candidate.is_file():
+            return candidate
+    return repo_root / relative_path
+
+
 def _resolve_secret(key: str, default: str = "") -> str:
     fp = os.getenv(f"{key}_FILE", "").strip()
     if fp and Path(fp).is_file():
@@ -45,10 +84,6 @@ def _resolve_secret(key: str, default: str = "") -> str:
 
 def ensure_minio_buckets() -> None:
     """Create all Medallion/ML MinIO buckets and enable versioning on Gold/ML/Backup buckets."""
-    from minio import Minio
-    from minio.commonconfig import ENABLED
-    from minio.versioningconfig import VersioningConfig
-
     endpoint = os.getenv("MINIO_ENDPOINT", "http://minio:9000").replace("https://", "").replace("http://", "").rstrip("/")
     secure = os.getenv("MINIO_ENDPOINT", "").startswith("https://")
     client = Minio(
@@ -66,8 +101,6 @@ def ensure_minio_buckets() -> None:
 
 def check_lakehouse_complete(duckdb_path: str = "/app/data/university_lakehouse.duckdb") -> bool:
     """Return True when the lakehouse DuckDB file contains all expected Bronze/Gold/Semantic tables."""
-    import duckdb
-
     if not Path(duckdb_path).is_file():
         return False
     con = duckdb.connect(duckdb_path, read_only=True)
@@ -86,8 +119,6 @@ _PROBE_TIMEOUT_S = 30
 
 def check_superset_ready() -> bool:
     """Return True when Superset login succeeds and the certified dashboard exists."""
-    import requests
-
     try:
         resp = requests.post(
             "http://superset:8088/api/v1/security/login",
@@ -116,8 +147,6 @@ def check_superset_ready() -> bool:
 
 def check_openmetadata_ready() -> bool:
     """Return True when OpenMetadata has >= 50 cataloged tables and >= 50 indexed search hits."""
-    import requests
-
     pw = base64.b64encode(_resolve_secret("OPENMETADATA_ADMIN_PASSWORD", "admin").encode("utf-8")).decode("ascii")
     tok = ""
     try:
@@ -154,15 +183,13 @@ def check_openmetadata_ready() -> bool:
 
 REQUIRED_FRAPPE_SEED_RESOURCES: tuple[str, ...] = (
     "HD Team/ir-core-analytics",
+    "HD Ticket Template/Default",
     "Kanban Board/EduOSS Kanban",
     "Workspace/EduOSS Hub",
 )
 
-
 def check_frappe_seeded() -> bool:
-    """Return True when Frappe Helpdesk has core team, Kanban board, and EduOSS Hub Workspace seeded."""
-    import requests
-
+    """Return True when Frappe Helpdesk has core team, Default template, Kanban board, and EduOSS Hub seeded."""
     sess = requests.Session()
     try:
         login = sess.post(
@@ -188,6 +215,19 @@ def check_frappe_seeded() -> bool:
         return False
 
 
+def check_mlflow_ready(model_name: str = "gateway_dfw_risk_xgboost") -> bool:
+    """Return True when MLflow Model Registry contains the baseline registered model."""
+    try:
+        resp = requests.get(
+            "http://mlflow:5000/mlflow/api/2.0/mlflow/registered-models/get",
+            params={"name": model_name},
+            timeout=_PROBE_TIMEOUT_S,
+        )
+        return bool(resp.ok and resp.json().get("registered_model", {}).get("name") == model_name)
+    except (requests.RequestException, ValueError, KeyError, TypeError):
+        return False
+
+
 def sync_tabularis_instance(
     base: str,
     user_email: str,
@@ -198,8 +238,6 @@ def sync_tabularis_instance(
     session_factory: Any | None = None,
 ) -> None:
     """Sync managed Tabularis DB connections and enforce default light theme on an instance."""
-    import requests
-
     host_hdr = urlparse(base_url).netloc or "localhost"
     sess = session_factory() if session_factory is not None else requests.Session()
     sess.headers.update(
@@ -371,31 +409,130 @@ def provision_tabularis_from_env() -> None:
     )
 
 
+def _run_repo_script(relative_path: str, extra_args: list[str] | None = None) -> None:
+    """Execute a repository provisioning script cleanly under the active Python interpreter."""
+    script_path = REPO_ROOT / relative_path
+    cmd = [sys.executable, str(script_path), *(extra_args or [])]
+    subprocess.run(cmd, cwd=REPO_ROOT, check=True)
+
+
+def run_seed_sis(scale: str = "full", seed: int = 42) -> None:
+    """Load synthetic SIS fixtures unless production/standup/campus mode disables Layer 3 demo data."""
+    if should_skip_synthetic_sis():
+        print("Skipping synthetic SIS seeding (production/standup/campus mode active).")
+        return
+    _run_repo_script(
+        "01-oltp-olap-and-dba/scripts/load_synthetic_sis.py",
+        ["--scale", scale, "--seed", str(seed)],
+    )
+
+
+def run_build_snapshots() -> None:
+    """Build read-only L1/L2 BI and Analyst DuckDB snapshots from the unified lakehouse."""
+    ns = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics" / "superset" / "bootstrap_superset.py"))
+    ns["build_bi_duckdb_snapshot"]()
+    ns["build_analyst_duckdb_snapshot"]()
+
+
+def warm_frappe_workers() -> None:
+    """Pre-warm both Frappe Gunicorn workers' TextBlob/RediSearch and HD Ticket Template caches."""
+    base_url = os.getenv("FRAPPE_URL", "http://frappe-frontend:8080").rstrip("/")
+    sess = requests.Session()
+    try:
+        login = sess.post(
+            f"{base_url}/api/method/login",
+            data={
+                "usr": os.getenv("FRAPPE_USER", "Administrator"),
+                "pwd": _resolve_secret("FRAPPE_PASSWORD", "admin"),
+            },
+            timeout=10,
+        )
+        if not login.ok:
+            return
+
+        def _warm_one(_: int) -> None:
+            try:
+                sess.post(f"{base_url}/api/method/helpdesk.api.article.search", json={"query": "census"}, timeout=20)
+                sess.post(
+                    f"{base_url}/api/method/helpdesk.helpdesk.doctype.hd_ticket_template.api.get_one",
+                    json={"name": "Default"},
+                    timeout=15,
+                )
+            except requests.RequestException:
+                pass
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(_warm_one, range(2)))
+    except requests.RequestException:
+        pass
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Run typed EduOSS container provisioning probes.")
+    parser = argparse.ArgumentParser(description="Run typed EduOSS control-plane bootstrap & probe commands.")
     parser.add_argument(
         "command",
         choices=(
             "ensure-minio",
+            "provision-minio-iam",
             "check-lakehouse",
+            "seed-sis",
+            "build-snapshots",
             "check-superset",
+            "seed-superset",
             "check-openmetadata",
+            "seed-openmetadata",
             "check-frappe",
+            "seed-frappe",
+            "configure-frappe-oidc",
+            "configure-frappe-email",
+            "warm-frappe",
+            "check-mlflow",
             "provision-tabularis",
         ),
     )
+    parser.add_argument("--scale", choices=("ci", "full"), default="full", help="Synthetic SIS scale for seed-sis")
+    parser.add_argument("--seed", type=int, default=42, help="Deterministic RNG seed for seed-sis")
     args = parser.parse_args(argv)
     if args.command == "ensure-minio":
         ensure_minio_buckets()
         return 0
+    if args.command == "provision-minio-iam":
+        _run_repo_script("scripts/provision_minio_iam.py", ["--apply"])
+        return 0
     if args.command == "check-lakehouse":
         return 0 if check_lakehouse_complete() else 1
+    if args.command == "seed-sis":
+        run_seed_sis(scale=args.scale, seed=args.seed)
+        return 0
+    if args.command == "build-snapshots":
+        run_build_snapshots()
+        return 0
     if args.command == "check-superset":
         return 0 if check_superset_ready() else 1
+    if args.command == "seed-superset":
+        _run_repo_script("04-bi-and-analytics/superset/bootstrap_superset.py")
+        return 0
     if args.command == "check-openmetadata":
         return 0 if check_openmetadata_ready() else 1
+    if args.command == "seed-openmetadata":
+        _run_repo_script("03-data-governance/scripts/load_openmetadata_governance.py")
+        return 0
     if args.command == "check-frappe":
         return 0 if check_frappe_seeded() else 1
+    if args.command == "seed-frappe":
+        _run_repo_script("05-service-delivery-and-pm/ticketing/seed_frappe_helpdesk.py")
+        return 0
+    if args.command == "configure-frappe-oidc":
+        _run_repo_script("05-service-delivery-and-pm/ticketing/configure_oidc.py")
+        return 0
+    if args.command == "configure-frappe-email":
+        _run_repo_script("05-service-delivery-and-pm/ticketing/configure_email.py")
+        return 0
+    if args.command == "warm-frappe":
+        warm_frappe_workers()
+        return 0
+    if args.command == "check-mlflow":
+        return 0 if check_mlflow_ready() else 1
     if args.command == "provision-tabularis":
         provision_tabularis_from_env()
         return 0

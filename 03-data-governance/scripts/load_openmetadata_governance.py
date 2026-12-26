@@ -25,6 +25,7 @@ _SCRIPTS_DIR = str(REPO_ROOT / "scripts")
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
+from console_provisioners import resolve_blueprint_path
 from om_http_client import (
     OM_BASE,
     OM_SESSION as _OM_SESSION,
@@ -69,7 +70,7 @@ SUPERSET_DASHBOARD_PUBLIC_URL = (
     if SUPERSET_PUBLIC_URL.endswith("/superset")
     else f"{SUPERSET_PUBLIC_URL}/superset/dashboard/eduoss-executive-command-center/"
 )
-COLUMN_CATALOG_PATH = REPO_ROOT / "03-data-governance" / "glossary" / "column_governance_catalog.yaml"
+COLUMN_CATALOG_PATH = resolve_blueprint_path("03-data-governance/glossary/column_governance_catalog.yaml", REPO_ROOT)
 DUCKDB_PATH = REPO_ROOT / "data" / "university_lakehouse.duckdb"
 BI_DUCKDB_PATH = REPO_ROOT / "data" / "bi" / "university_lakehouse_bi.duckdb"
 
@@ -223,7 +224,11 @@ def _put_test_case_result(headers: dict[str, str], tc_fqn: str, payload: dict[st
 
 
 def load_ferpa_tags(headers: dict[str, str]) -> None:
-    ferpa = yaml.safe_load((REPO_ROOT / "03-data-governance/glossary/ferpa_classification_tags.yaml").read_text(encoding="utf-8"))
+    ferpa = yaml.safe_load(
+        resolve_blueprint_path("03-data-governance/glossary/ferpa_classification_tags.yaml", REPO_ROOT).read_text(
+            encoding="utf-8"
+        )
+    )
     # OpenMetadata 1.5.10 TestCaseRepository rejects column-level testCaseResult when both table and column
     # carry tags from a server-side mutuallyExclusive classification; single-tag exclusivity is enforced in Python.
     om_put(
@@ -392,7 +397,11 @@ def load_glossary(
     owners: dict[str, dict[str, str]],
     reviewers: list[dict[str, str]],
 ) -> dict[str, list[str]]:
-    glossary = yaml.safe_load((REPO_ROOT / "03-data-governance/glossary/higher_ed_business_glossary.yaml").read_text(encoding="utf-8"))
+    glossary = yaml.safe_load(
+        resolve_blueprint_path("03-data-governance/glossary/higher_ed_business_glossary.yaml", REPO_ROOT).read_text(
+            encoding="utf-8"
+        )
+    )
     g_name = glossary["glossary"]["name"]
     om_put(
         headers,
@@ -1121,7 +1130,11 @@ def load_postgres_and_dbt(
         )
 
     glossary_terms_count = len(
-        yaml.safe_load((REPO_ROOT / "03-data-governance/glossary/higher_ed_business_glossary.yaml").read_text(encoding="utf-8"))[
+        yaml.safe_load(
+            resolve_blueprint_path("03-data-governance/glossary/higher_ed_business_glossary.yaml", REPO_ROOT).read_text(
+                encoding="utf-8"
+            )
+        )[
             "glossary"
         ]["terms"]
     )
@@ -1549,35 +1562,6 @@ def load_persona_users(headers: dict[str, str], owners: dict[str, dict[str, str]
     return user_refs
 
 
-DEPRECATED_TAG_FQNS = (
-    "FERPA.Tier-1-Restricted-FERPA",
-    "FERPA.Tier-2-Internal-Campus",
-    "FERPA.Tier-3-Public-Directory",
-    "FERPA.T1_Non_FERPA_Deidentified",
-    "FERPA.T2_Directory_Info",
-    "FERPA.T3_Legitimate_Ed_Interest",
-    "FERPA.T4_Consent_Required",
-    "FERPA.T4_Education_Record",
-    "Sensitivity.Restricted_PII_PHI_RHI",
-    "Sensitivity.Confidential_FERPA",
-    "Sensitivity.Internal_Campus_Aggregated",
-    "Sensitivity.Public_Directory",
-)
-
-
-def cleanup_deprecated_tags(headers: dict[str, str]) -> None:
-    """Remove legacy blended tag names after entities have been migrated to L1-L4 / T1-T4."""
-    for fqn in DEPRECATED_TAG_FQNS:
-        resp = requests.delete(
-            f"{OM_BASE}/tags/name/{fqn}",
-            headers=headers,
-            params={"recursive": "true", "hardDelete": "true"},
-            timeout=15,
-        )
-        if resp.status_code not in (200, 204, 404):
-            resp.raise_for_status()
-
-
 def reindex_search(headers: dict[str, str]) -> None:
     patch_hdr = {**headers, "Content-Type": "application/json-patch+json"}
     requests.patch(
@@ -1625,7 +1609,6 @@ def main() -> None:
     load_governance_kpis_and_alerts(hdrs, owners)
     load_api_services(hdrs, owners, ext_fqns)
     load_ml_models(hdrs, owners, models)
-    cleanup_deprecated_tags(hdrs)
     reindex_search(hdrs)
 
     # Refresh downstream dim_column_governance seed from live OpenMetadata tags

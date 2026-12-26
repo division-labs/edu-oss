@@ -21,6 +21,7 @@ _SCRIPTS_DIR = str(_REPO_ROOT / "scripts")
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
+from console_provisioners import resolve_blueprint_path
 from service_clients import login_superset
 from structured_log import get_logger, log_event
 
@@ -53,9 +54,11 @@ BI_DUCKDB = REPO_ROOT / "data" / "bi" / "university_lakehouse_bi.duckdb"
 ANALYST_DUCKDB = REPO_ROOT / "data" / "analyst" / "university_lakehouse_analyst.duckdb"
 DBT_ANALYTICS_DIR = REPO_ROOT / "02-elt-and-orchestration" / "university_analytics"
 DBT_MANIFEST = DBT_ANALYTICS_DIR / "target" / "manifest.json"
-DASHBOARD_SPEC_PATH = Path(__file__).resolve().parent / "institutional_analytics_dashboard.json"
-COLUMN_GOVERNANCE_CATALOG_PATH = (
-    REPO_ROOT / "03-data-governance" / "glossary" / "column_governance_catalog.yaml"
+DASHBOARD_SPEC_PATH = resolve_blueprint_path(
+    "04-bi-and-analytics/superset/institutional_analytics_dashboard.json", REPO_ROOT
+)
+COLUMN_GOVERNANCE_CATALOG_PATH = resolve_blueprint_path(
+    "03-data-governance/glossary/column_governance_catalog.yaml", REPO_ROOT
 )
 BI_ALLOWED_SENSITIVITY = frozenset({"L1_Public", "L2_Internal"})
 BI_SCHEMAS = ("main_gold", "main_semantic")

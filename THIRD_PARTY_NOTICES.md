@@ -33,6 +33,14 @@ This repository and its container images package and orchestrate third-party ope
 | `fonts-inter` | Rasmus Andersson (Debian) | OFL-1.1 |
 | `libgomp1`, `libpq5`, `curl` | Debian OS packages | GPL-3.0-with-GCC-exception / PostgreSQL / curl (MIT-like) |
 
+### `eduoss-bootstrap` (`deploy/bootstrap.Dockerfile`)
+*Ephemeral Control-Plane Provisioner & Console Blueprint Seeder (`restart: "no"`)*
+
+| Component | Upstream Project | License (SPDX) |
+| :--- | :--- | :--- |
+| `python:3.12-slim` + `[phase1]` (`duckdb`, `psycopg2-binary`, `minio`, `faker`, `pyarrow`, `cryptography`) | See `eduoss-app` above | Same as `eduoss-app` |
+| `requests`, `PyYAML`, `python-dotenv`, `markdown-it-py` | PSF / PyYAML / Python-Dotenv / ExecutableBooks | Apache-2.0 / MIT / BSD-3-Clause |
+
 ### `eduoss-superset` (`deploy/superset.Dockerfile`)
 *Institutional BI & Dashboards*
 
@@ -104,7 +112,8 @@ These images are pulled directly from their upstream registries during `make dem
 | `minio` | `cgr.dev/chainguard/minio` (and `minio/minio` in Helm) | AGPL-3.0-only (MinIO Server; Python SDK is Apache-2.0) |
 | `openmetadata-server`, `openmetadata-migrate`, `openmetadata-mysql` | `docker.io/openmetadata/server:1.5.10`, `openmetadata/db:1.5.10` | Apache-2.0 |
 | `openmetadata-elasticsearch` | `docker.io/opensearchproject/opensearch:2.15.0` | Apache-2.0 |
-| `superset-redis`, `om-redis`, `frappe-redis-*` | `redis:7-alpine` | BSD-3-Clause / RSALv2 / SSPLv1 (upstream Redis 7; `valkey/valkey:8-alpine` BSD-3-Clause is a drop-in OSI alternative) |
+| `superset-redis`, `om-redis`, `frappe-redis-queue` | `redis:7-alpine` | BSD-3-Clause / RSALv2 / SSPLv1 (upstream Redis 7; `valkey/valkey:8-alpine` BSD-3-Clause is a drop-in OSI alternative) |
+| `frappe-redis-cache` | `redis:8-alpine` (with RediSearch module) | AGPL-3.0-or-later / RSALv2 / SSPLv1 (upstream Redis 8) |
 | `frappe-mariadb` | `mariadb:11.8` | GPL-2.0-only |
 | `frappe-*` | `ghcr.io/frappe/helpdesk` | AGPL-3.0-only (Frappe Framework GPL-3.0) |
 | `dex` | `ghcr.io/dexidp/dex` | Apache-2.0 |

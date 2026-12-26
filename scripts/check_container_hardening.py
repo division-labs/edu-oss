@@ -22,6 +22,7 @@ OVERLAY_FILES = (
     "deploy/docker-compose.internal-tls.yml",
     "deploy/docker-compose.egress.yml",
     "deploy/docker-compose.gpu-nvidia.yml",
+    "deploy/docker-compose.dev.yml",
 )
 HARDCODED_CREDENTIAL_PATTERNS = (
     re.compile(r":-change_me_"),
@@ -176,6 +177,16 @@ def _audit_compose_doc(
                 violations.append(
                     f"[{label}] volume-backup: missing least-privilege DAC_READ_SEARCH capability needed to archive 0700 DB volumes mounted :ro"
                 )
+
+        if svc_name == "bootstrap":
+            if str(svc.get("restart") or "").lower() not in {"no", "false"}:
+                violations.append(f"[{label}] bootstrap: must be ephemeral (restart: 'no')")
+            profs = [str(p) for p in (svc.get("profiles") or [])]
+            if "bootstrap" not in profs:
+                violations.append(f"[{label}] bootstrap: must declare profiles: ['bootstrap']")
+            for vol in vols:
+                if vol.startswith("../") and not vol.startswith("../data:") and not vol.endswith(":ro"):
+                    violations.append(f"[{label}] bootstrap: host bind mount {vol!r} must be read-only (:ro)")
 
         if svc_name == "docker-socket-proxy":
             proxy_env = svc.get("environment") or {}

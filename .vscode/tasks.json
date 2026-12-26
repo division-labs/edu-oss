@@ -30,10 +30,9 @@
       "problemMatcher": []
     },
     {
-      "label": "edu-oss: Start EduAI (:8502)",
+      "label": "edu-oss: Launch Turnkey Portal (Dev Mount)",
       "type": "shell",
-      "command": "make eduai",
-      "isBackground": true,
+      "command": "make demo-up DEV=1",
       "problemMatcher": []
     },
     {
