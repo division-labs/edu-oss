@@ -733,7 +733,7 @@
         <tr>
           <td><strong>ODS Mirror &amp; OLAP Lakehouse</strong></td>
           <td>SQL Server / Oracle Reporting ODS + Snowflake, Databricks, Fabric</td>
-          <td>PostgreSQL 16 + PgBouncer (IR ODS mirror; demo SIS) + DuckDB &amp; MinIO (OLAP)</td>
+          <td>PostgreSQL 16 + PgBouncer (IR ODS mirror) + DuckDB &amp; MinIO (OLAP)</td>
           <td>Generate FERPA-safe synthetic datasets, RLS policies, and index tuning scripts</td>
         </tr>
         <tr>
@@ -1537,7 +1537,7 @@
         <tr><td><code>PIDM</code></td><td>Personal Identification Master — Surrogate internal integer key uniquely identifying a person across tables in Banner-style SIS schemas.</td></tr>
         <tr><td><code>PII</code></td><td>Personally Identifiable Information — Direct or indirect identifiers (SSN, legal name, DOB, contact info) governed under FERPA and blocked from self-service BI/EduAI.</td></tr>
         <tr><td><code>PITR</code></td><td>Point-in-Time Recovery — Continuous PostgreSQL WAL archiving plus MariaDB/DuckDB snapshots enabling database recovery to an exact timestamp.</td></tr>
-        <tr><td><code>PostgreSQL</code></td><td>Open-source relational database hosting the default IR ODS mirror (<code>postgres_ods</code>) with row-level security (RLS); simulates an SIS in demo mode only and never replaces your campus ERP.</td></tr>
+        <tr><td><code>PostgreSQL</code></td><td>Open-source relational database hosting the default IR ODS mirror (<code>postgres_ods</code>) with row-level security (RLS) downstream of your campus ERP.</td></tr>
         <tr><td><code>R2T4</code></td><td>Return of Title IV Funds (<code>34 CFR &sect; 668.22</code>) — Federal statutory withdrawal rule requiring earned-aid proration prior to the 60% point of the term.</td></tr>
         <tr><td><code>RACI</code></td><td>Responsible, Accountable, Consulted, Informed — Governance matrix clarifying decision rights between IR/Analytics, Central IT, and Data Stewards.</td></tr>
         <tr><td><code>RBAC</code></td><td>Role-Based Access Control — Permission model mapping institutional IdP groups and database roles to authorized applications, schemas, and tables.</td></tr>
