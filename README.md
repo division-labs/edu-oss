@@ -4,19 +4,34 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB.svg)](./pyproject.toml)
 
-> **An Open-Source Playbook & Reference Implementation for Higher-Education Data Engineering, Dual-Server OLTP/OLAP, Cross-Silo Governance, Statutory Reporting, and Strategic Analytics** — companion to the [*edu-oss Playbook*](./edu-oss-playbook.pdf).
+> **An Open-Source Playbook & Reference Implementation for Higher-Education Data Engineering, Dual-Server ODS/OLAP, Cross-Silo Governance, Statutory Reporting, and Strategic Analytics** — companion to the [*edu-oss Playbook*](./edu-oss-playbook.pdf).
 
 https://github.com/user-attachments/assets/de67bf6e-25e7-469f-b342-b5ff55b38ef7
 
 Anyone preparing for a pre-census enrollment briefing recognizes a recurring higher-education paradox: Admissions, the Registrar, Financial Aid, and Institutional Research can each arrive at the same leadership table with different numbers despite running capable local operations. As Karl Weick (1976) observed, universities function as *"loosely coupled systems"* in which academic and administrative units preserve local responsiveness at the cost of tight institution-wide coordination. Building on that framework, Trinidad et al. (2024) show how data-capable campus offices become *"effective subunits in ineffective systems,"* tightly coupled to their own internal workflows while remaining loosely coupled to shared institutional definitions.
 
-This repository bridges foundational database systems research with the practical realities of leading a campus data, BI, or Institutional Research organization (Fournier, 2017; DeGrandis, 2022). Designed as an open-source analytics, governance, and reporting layer downstream of your existing campus ERP/SIS (Banner, Colleague, PeopleSoft, Workday Student, or Jenzabar), it pairs a low-cost open-source data stack (Docker/Colima, PostgreSQL 16 + PgBouncer, MinIO, DuckDB, dbt Core, Dagster OSS, OpenMetadata, Apache Superset, Frappe Helpdesk, and EduAI) with local AI-assisted engineering via Ollama (any local model; defaulting to `gemma4:26b`) so lean campus teams can unify technical architecture and cross-unit governance without commercial analytics SaaS lock-in. It is scoped for single-institution or unified multi-campus institutional analytics and reporting, rather than as a transactional ERP, student-facing portal, or research HPC platform.
+This repository bridges foundational database systems research with the practical realities of leading a campus data, BI, or Institutional Research organization (Fournier, 2017; DeGrandis, 2022). Designed as an open-source analytics, governance, and reporting layer downstream of your existing campus ERP/SIS (Banner, Colleague, PeopleSoft, Workday Student, or Jenzabar), it pairs a low-cost open-source data stack (Docker/Colima, PostgreSQL 16 + PgBouncer, MinIO, DuckDB, dbt Core, Dagster OSS, OpenMetadata, Apache Superset, Frappe Helpdesk, and EduAI) with local AI-assisted engineering via Ollama (any local model; defaulting to `gemma4:26b`) so lean campus teams can unify technical architecture and cross-unit governance without commercial analytics SaaS lock-in.
+
+---
+
+## Where EduOSS Fits
+
+EduOSS gives every office the same numbers to work from, without replacing the ERP or licensing another reporting stack. It serves one campus or a unified multi-campus system; student portals and research computing are out of scope.
+
+| Layer | What Campuses Often Run | With EduOSS | Typical Owner |
+| :--- | :--- | :--- | :--- |
+| Systems of record | Banner, Colleague, PeopleSoft, Workday Student, or Jenzabar, plus Canvas, Slate, and PowerFAIDS | No change; read-only access | Central IT and functional offices |
+| Reporting copy (ODS) | SQL Server or Oracle reporting database | PostgreSQL by default; production can skip it | Central IT hosts; IR manages the data |
+| Data warehouse | Snowflake, Databricks, or Fabric | DuckDB, MinIO, dbt, and Dagster | IR or data team |
+| Reporting, governance, and service desk | Tableau or Power BI, Collibra, ServiceNow | Superset, OpenMetadata, Frappe Helpdesk, and optional local AI | IR with data stewards |
+
+Campuses can adopt these layers one at a time and keep tools they already use, such as Power BI or ServiceNow. The [cutover runbook](./docs/CAMPUS-CUTOVER-RUNBOOK.md) covers starting points, and the [5-Year TCO Model](./07-executive-strategy-and-tco/5-Year-TCO-Model.md) compares costs.
 
 ---
 
 ## Core Architectural Thesis: Isolate Workloads, Automate Compliance & Elevate Campus Analytics
 
-Traditional campus reporting shops frequently execute heavy IPEDS, accreditation, and BI queries directly against live Student Information System (SIS) replicas, degrading registration performance precisely when students and advisors need sub-second responsiveness while incurring steep vendor licensing fees.
+Many campuses either run heavy IPEDS, accreditation, and BI queries against the live Student Information System (SIS), which can slow registration when students and advisors need it most, or pay license fees for a separate reporting database.
 
 This playbook establishes three foundational shifts so lean campus data and IR teams spend less time reconciling conflicting spreadsheets and more time advancing strategic enrollment and student-success analytics:
 
@@ -120,7 +135,7 @@ Sign in at `https://localhost/` (accept Caddy's local self-signed TLS certificat
 
 ## Platform Architecture
 
-Each layer separates operational extraction (Server 1) from columnar analytics and governed delivery (Server 2):
+The diagram follows data from campus sources to governed reports. Server 1 holds the reporting copy, and Server 2 runs the analytics:
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': {'clusterBkg': '#f8fafc', 'clusterBorder': '#cbd5e1', 'lineColor': '#64748b', 'fontSize': '12px'}}}%%
@@ -163,11 +178,11 @@ flowchart TB
 
 ## Enterprise vs. Open-Source + AI Force Multiplier Matrix
 
-Every enterprise capability in a modern campus data shop has a mature, zero-license open-source counterpart, and local AI (`Ollama`) narrows the staffing gap for lean IR teams:
+This table breaks the same layers down by tool, with the open-source counterpart for each and where local AI (`Ollama`) can help a lean IR team:
 
 | Domain | Higher-Ed Enterprise Tools | Open-Source Stack in `edu-oss` | AI Force Multiplier |
 | :--- | :--- | :--- | :--- |
-| ODS Mirror & OLAP Lakehouse | SQL Server / Oracle Reporting ODS + Snowflake, Databricks, Fabric (downstream of Banner / PeopleSoft / Colleague / Workday) | PostgreSQL 16 + PgBouncer (IR ODS mirror) + DuckDB / Apache Iceberg / MinIO (OLAP) | Generate FERPA-safe synthetic datasets, RLS policies, and index tuning scripts |
+| ODS Mirror & OLAP Lakehouse | SQL Server / Oracle Reporting ODS + Snowflake, Databricks, Fabric | PostgreSQL 16 + PgBouncer (IR ODS mirror) + DuckDB / Apache Iceberg / MinIO (OLAP) | Generate FERPA-safe synthetic datasets, RLS policies, and index tuning scripts |
 | Ingestion & CDC | Fivetran, Informatica IICS, Ellucian Ethos, Workday RaaS | `dlt` (`sql_database`, `rest_api`, `filesystem` + Ethos EEDM), `ods_audit.change_history` triggers & Bronze contract gate | Scaffold REST/SFTP campus connectors (Canvas, Slate, NSC, Ethos) and schema-drift handlers |
 | Transformation & Reconciliation | dbt Cloud, SQLMesh, Matillion, Cube Cloud | dbt Core (CLI), pure-SQL ERP adapters (`models/adapters/<erp>/`), `dbt-audit-helper` (`make reconcile`) & semantic contracts | Auto-generate dbt YAML documentation, adapter SQL, contracts, unit tests, and shadow checks |
 | Orchestration | Astronomer (Airflow), Dagster+, Prefect Cloud | Dagster OSS (`dagster-webserver` + `dagster-daemon`, term partitions, calendar & quarantine sensors) | Draft asset definitions, partition backfills, compaction, and triage runbooks |
@@ -205,11 +220,7 @@ Supporting documentation, production deployment & operations tooling:
 
 ## Institutional Adoption & Operating Rhythm
 
-Rather than prescribing a greenfield software build, the [*EduOSS Playbook*](./edu-oss-playbook.pdf) organizes production stand-up around a five-term integrated planning cycle (`Term 1 (Plan Signoff)` → `Term 2 (Tick: Pilot Review)` → `Term 2 (Tock: Stand-Up Signoff)` → `Term 3 (Tick: Parallel-Run Signoff)` → `Term 3 (Tock: Shadow Signoff)` → `Term 4 (Assessment Signoff)` → `Term 5 (Adjustment Plan)`), anchored in three core platform pillars:
-
-- **Workload Isolation:** Isolate ERP workloads behind an ODS mirror (Server 1) and columnar analytics with census snapshots (Server 2) so reporting never degrades registration.
-- **Cross-Silo Governance:** Align admissions, registrar, financial aid, and IR around shared glossary definitions, Domain Steward ownership, and enforced FERPA privacy boundaries.
-- **Zero-License Operations:** Deliver certified BI, service-desk workflows, statutory filings, and metadata-only local AI via Ollama (defaulting to `gemma4:26b`) on portable open-source containers without commercial SaaS lock-in.
+Rather than prescribing a greenfield software build, the [*EduOSS Playbook*](./edu-oss-playbook.pdf) organizes production stand-up around a five-term integrated planning cycle (`Term 1 (Plan Signoff)` → `Term 2 (Tick: Pilot Review)` → `Term 2 (Tock: Stand-Up Signoff)` → `Term 3 (Tick: Parallel-Run Signoff)` → `Term 3 (Tock: Shadow Signoff)` → `Term 4 (Assessment Signoff)` → `Term 5 (Adjustment Plan)`). Each signoff gives campus leaders a clear point to review results before the next step.
 
 ---
 
