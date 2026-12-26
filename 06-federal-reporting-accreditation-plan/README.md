@@ -22,7 +22,7 @@
 06-federal-reporting-accreditation-plan/
 ├── README.md                              # This guide & deliverable checklist
 ├── Master-Reporting-Calendar.md           # 12-Month Federal/State/Consortia/Board calendar
-├── Accreditation-Evidence-Matrix.md       # 10 regional accreditation standards -> Gold tables & owners
+├── Accreditation-Evidence-Matrix.md       # Question-driven regional accreditation matrix -> Gold tables & gap register
 ├── Strategic-Plan-KPI-Scorecard.md        # 5-Year KPI scorecard (Baseline / Target / Stretch)
 ├── dbt_marts/
 │   ├── README.md                          # Links to unified university_analytics marts (federal/ & cds/)
