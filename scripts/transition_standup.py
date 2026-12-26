@@ -81,17 +81,24 @@ def export_caddy_root_ca(
     project_name: str = "eduoss_demo",
     out_path: Path | None = None,
 ) -> dict[str, object]:
-    """Export Caddy's internal Root CA cert with macOS/Windows/Linux client trust commands."""
+    """Export Caddy's active internal/demo Root CA cert with client trust commands."""
     dest = out_path or (repo_root / "data" / "exports" / "eduoss-caddy-root-ca.crt")
     dest.parent.mkdir(parents=True, exist_ok=True)
     ctr = f"{project_name}-caddy-1"
-    res = subprocess.run(
-        ["docker", "cp", f"{ctr}:/data/caddy/pki/authorities/local/root.crt", str(dest)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    exported = res.returncode == 0 and dest.is_file()
+    exported = False
+    for container_cert in (
+        "/data/caddy/pki/authorities/local/root.crt",
+        "/etc/caddy/demo-ca/root.crt",
+    ):
+        res = subprocess.run(
+            ["docker", "cp", f"{ctr}:{container_cert}", str(dest)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode == 0 and dest.is_file():
+            exported = True
+            break
     sha256_fp = ""
     if exported:
         try:
