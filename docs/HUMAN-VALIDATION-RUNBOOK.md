@@ -18,12 +18,15 @@ Run these steps on the machine hosting the EduOSS stack (for example, a Mac Mini
    | macOS / Linux | `git clone https://github.com/division-labs/edu-oss.git ~/EduOSS && cd ~/EduOSS` then `make bootstrap && make demo-pull` |
    | Windows 11 (PowerShell) | `git clone https://github.com/division-labs/edu-oss.git $HOME\EduOSS; Set-Location $HOME\EduOSS` then `python scripts/eduoss_cli.py bootstrap; python scripts/eduoss_cli.py demo-pull` |
 
-2. **Set the remote hostname in `.env`:**
-   ```dotenv
-   # Use mDNS (.local), LAN IP, Tailscale MagicDNS (*.ts.net), or public DNS
-   EDUOSS_DOMAIN=mac-mini.local
+2. **Launch directly with `HOST=<hostname>` (or set `EDUOSS_DOMAIN` in `.env`):**
+   ```bash
+   # macOS / Linux (automatically sets EDUOSS_DOMAIN, exports Root CA + SHA-256 fingerprint, and prints client verify command)
+   make reset && make demo-up HOST=mac-mini.local && make doctor
+
+   # Windows 11 (PowerShell)
+   python scripts/eduoss_cli.py reset; python scripts/eduoss_cli.py demo-up --host win-node.local; .venv\Scripts\python.exe scripts/doctor.py
    ```
-   *(Skip editing `EDUOSS_DOMAIN` for single-machine `localhost` testing.)*
+   *(Skip `HOST=...` for single-machine `localhost` testing. Use mDNS `.local`, LAN IP, Tailscale MagicDNS `*.ts.net`, or public DNS.)*
 
 3. **Preview and apply host Ollama firewall lockdown (`:11434`):**
    Keep port `11434` reachable only from loopback and local container bridges so remote LAN clients cannot query Ollama directly while EduAI continues working in-network:
@@ -33,23 +36,8 @@ Run these steps on the machine hosting the EduOSS stack (for example, a Mac Mini
    ```
    *(Windows PowerShell: `.venv\Scripts\python.exe scripts/setup_center_node.py --platform windows --dry-run`)*
 
-4. **Start clean and verify host health:**
-
-   | Host OS | Commands |
-   | :--- | :--- |
-   | macOS / Linux | `make reset && make demo-up && make doctor` |
-   | Windows 11 (PowerShell) | `python scripts/eduoss_cli.py reset; python scripts/eduoss_cli.py demo-up; .venv\Scripts\python.exe scripts/doctor.py` |
-
-5. **Export the host Root CA (internal LAN / `.local` deployments only):**
-   Skip this step when using public ACME (`caddy_acme`) or Tailscale HTTPS.
-   ```bash
-   # macOS / Linux
-   make export-ca
-
-   # Windows PowerShell
-   .venv\Scripts\python.exe scripts/transition_standup.py export-ca
-   ```
-   This writes the host Root CA certificate to `data/exports/eduoss-caddy-root-ca.crt`. Copy that single file to each remote test client (via `scp`, AirDrop, or file share).
+4. **Copy the exported Root CA & verify its SHA-256 fingerprint (internal LAN / `.local` deployments only):**
+   Skip this step when using public ACME (`caddy_acme`) or Tailscale HTTPS. `make demo-up HOST=...` automatically exports `data/exports/eduoss-caddy-root-ca.crt` and prints its `CA SHA-256` fingerprint (or re-run `make export-ca` / `.venv\Scripts\python.exe scripts/transition_standup.py export-ca`). Copy that single file to each remote test client (via `scp`, AirDrop, or file share) and verify the SHA-256 fingerprint matches before trusting.
 
 ---
 
@@ -80,32 +68,20 @@ Run these steps on the remote client laptop (for example, a MacBook Pro, Windows
 
 ## 3. Automated Remote Certification Suite
 
-Run the non-destructive suites from the remote client checkout (results append to the hash-chained ledger at `data/audit/verification_ledger.jsonl`):
+On a remote test laptop, install only the lightweight `remote-qa` client dependencies (`requests`, `cryptography`, `playwright` — no dbt, DuckDB, or DB drivers required):
 
-| Platform | Commands |
-| :--- | :--- |
-| macOS / Linux | `make verify SUITE=diamond BASE_URL=https://<center-node-host> DIAMOND_MODE=demo` then `make security REDTEAM=1 BASE_URL=https://<center-node-host> DIAMOND_MODE=demo` |
-| Windows 11 (PowerShell) | `.venv\Scripts\python.exe scripts/validate_diamond.py --base-url https://<center-node-host> --mode demo` then `.venv\Scripts\python.exe scripts/security_redteam.py --base-url https://<center-node-host> --mode demo` |
+| Platform | Thin Client Install | One-Command Remote Certification |
+| :--- | :--- | :--- |
+| macOS / Linux | `make bootstrap REMOTE_QA=1` | `make verify-remote BASE_URL=https://<center-node-host> BROWSER=<webkit\|chrome\|msedge\|firefox>` |
+| Windows 11 (PowerShell) | `python scripts/eduoss_cli.py bootstrap --remote-qa` | `python scripts/eduoss_cli.py verify-remote --base-url https://<center-node-host> --browser msedge` |
 
-Run strict-TLS browser E2E per target browser (`webkit`, `chrome`, `msedge`, or `firefox`):
+`verify-remote` runs every non-destructive certification gate in order with strict TLS enforced:
+1. Strict HTTPS `/caddy-healthz` check + remote `:11434` Ollama firewall-block verification
+2. `scripts/verify_diamond_e2e.py --mode demo --base-url https://<center-node-host>`
+3. `scripts/security_redteam.py --mode demo --base-url https://<center-node-host>`
+4. `scripts/verify_portal_e2e.py --base-url https://<center-node-host> --strict-tls`
 
-```bash
-# macOS / Linux
-.venv/bin/python scripts/verify_portal_e2e.py \
-  --base-url https://<center-node-host> \
-  --browser <webkit|chrome|msedge|firefox> \
-  --strict-tls \
-  --include-mlflow --include-ide --include-ide-notebook
-
-# Windows PowerShell
-.venv\Scripts\python.exe scripts/verify_portal_e2e.py `
-  --base-url https://<center-node-host> `
-  --browser <chrome|msedge|firefox> `
-  --strict-tls `
-  --include-mlflow --include-ide --include-ide-notebook
-```
-
-*(For pre-production campus standup validation, substitute `DIAMOND_MODE=standup` / `--mode standup`.)*
+*(Optional flags: pass `--ca-cert ./eduoss-caddy-root-ca.crt` for explicit CA pinning, `--include-mlflow --include-ide --include-ide-notebook` for full ML/IDE browser checks, or `DIAMOND_MODE=standup` / `--mode standup` for pre-production campus standup validation.)*
 
 ---
 

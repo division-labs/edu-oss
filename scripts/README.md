@@ -6,11 +6,11 @@ Cross-platform Python and shell automation backing the root [`Makefile`](../Make
 
 | Category | Scripts | Primary `make` Targets |
 | :--- | :--- | :--- |
-| **Lifecycle & Runtime** | `eduoss_cli.py`, `demo_stack.py`, `stop_stack.py`, `runtime_env.py`, `runtime_secrets.py`, `service_clients.py`, `console_ui.py`, `console_provisioners.py`, `brand_tokens.py`, `structured_log.py` | `bootstrap`, `demo-up`, `demo-pull`, `stop`, `down`, `reset`, `prod-up` |
+| **Lifecycle & Runtime** | `eduoss_cli.py`, `demo_stack.py`, `stop_stack.py`, `runtime_env.py`, `runtime_secrets.py`, `service_clients.py`, `console_ui.py`, `console_provisioners.py`, `brand_tokens.py`, `structured_log.py` | `bootstrap` (`REMOTE_QA=1`), `demo-up` (`HOST=...`, `DEV=1`), `demo-pull`, `stop`, `down`, `reset`, `prod-up` |
 | **Campus Onboarding & Cutover** | `init_campus.py`, `transition_standup.py`, `provision_schema.py`, `provision_minio_iam.py`, `validate_env.py`, `setup_vscode_workbench.py` | `init-campus`, `purge-synthetic`, `transition-standup`, `export-ca`, `validate-env`, `vscode-setup` |
-| **IaC & Multi-User Workspaces** | `render_provision_iac.py`, `setup_center_node.py`, `workspace_broker.py`, `http_security.py` | `render-iac`, `verify-iac` |
-| **Security, Crypto & DR** | `check_container_hardening.py`, `crypto_policy.py`, `break_glass.py`, `backup_rollback.py`, `restore_drill.sh`, `compliance_audit_report.py` | `check-hardening`, `break-glass`, `backup-worm-init`, `deploy-upgrade`, `rollback`, `restore-drill`, `compliance-audit` |
-| **Diagnostics, Validation & Red-Team** | `doctor.py`, `verify_live_seams.py`, `verify_diamond_e2e.py`, `security_redteam.py`, `verify_portal_e2e.py`, `eval_eduai_benchmark.py`, `verification_ledger.py` | `doctor`, `doctor-watch`, `verify-seams`, `validate-diamond`, `security-redteam`, `security-audit` |
+| **IaC & Multi-User Workspaces** | `render_provision_iac.py`, `setup_center_node.py`, `workspace_broker.py`, `http_security.py` | `iac` (`CHECK=1`) |
+| **Security, Crypto & DR** | `check_container_hardening.py`, `crypto_policy.py`, `break_glass.py`, `backup_rollback.py`, `restore_drill.sh`, `compliance_audit_report.py` | `security` (`REDTEAM=1`), `break-glass`, `backup-worm-init`, `deploy-upgrade`, `rollback`, `restore-drill`, `audit` |
+| **Diagnostics, Validation & Red-Team** | `doctor.py`, `verify_live_seams.py`, `verify_diamond_e2e.py`, `verify_remote.py`, `security_redteam.py`, `verify_portal_e2e.py`, `eval_eduai_benchmark.py`, `verification_ledger.py` | `doctor` (`WATCH=1`), `verify` (`SUITE=seams\|diamond\|all`), `verify-remote` (`BASE_URL=...`), `security` (`REDTEAM=1`) |
 | **Documentation Rendering** | `render_pdf.py` | `pdf` |
 
 ## Shared Plumbing Conventions

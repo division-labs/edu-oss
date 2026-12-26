@@ -737,3 +737,76 @@ def test_bootstrap_rollover_layers_and_dev_override(
     assert demo_mod["_bootstrap_compose_files"](REPO_ROOT, dev_mount=True) == ("deploy/docker-compose.dev.yml",)
 
 
+def test_remote_testing_cli_host_binding_ca_fingerprint_and_ollama_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify --host remote binding, CA SHA-256 fingerprint, thin remote-qa bootstrap, and verify_remote gates."""
+    from datetime import UTC, datetime, timedelta
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    from scripts import transition_standup as ts
+    from scripts import verify_remote as vr
+
+    # 1. verify_remote rejects plaintext http:// and normalizes https:// origins
+    with pytest.raises(ValueError, match="https://"):
+        vr.validate_remote_base_url("http://mac-mini.local")
+    assert vr.validate_remote_base_url("https://mac-mini.local/") == "https://mac-mini.local"
+
+    # 2. Ollama external port check skips loopback, passes when remote :11434 is blocked, fails when reachable
+    assert vr.check_remote_ollama_blocked("https://localhost")["passed"] is True
+
+    import requests
+
+    def _conn_refused(*_a: object, **_kw: object) -> object:
+        raise requests.ConnectionError("refused")
+
+    monkeypatch.setattr(vr.requests, "get", _conn_refused)
+    assert vr.check_remote_ollama_blocked("https://mac-mini.local")["passed"] is True
+
+    class _ExposedResp:
+        status_code = 200
+
+    monkeypatch.setattr(vr.requests, "get", lambda *_a, **_kw: _ExposedResp())
+    exposed = vr.check_remote_ollama_blocked("https://mac-mini.local")
+    assert exposed["passed"] is False and "SECURITY FAIL" in str(exposed["detail"])
+
+    # 3. Remote command suite enforces --strict-tls on browser E2E
+    cmds = dict(vr.build_remote_suite_commands(python_bin="py", base_url="https://mac-mini.local", mode="standup", browser="msedge"))
+    assert "--strict-tls" in cmds["portal_browser_e2e"]
+    assert "scripts/verify_diamond_e2e.py" in cmds["diamond_e2e"]
+    assert "scripts/security_redteam.py" in cmds["security_redteam"]
+
+    # 4. export_caddy_root_ca computes colon-separated SHA-256 fingerprint for out-of-band client verification
+    key = ec.generate_private_key(ec.SECP256R1())
+    subj = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "EduOSS Test Root CA")])
+    now = datetime.now(UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subj)
+        .issuer_name(subj)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=1))
+        .not_valid_after(now + timedelta(days=1))
+        .sign(key, hashes.SHA256())
+    )
+    out_crt = tmp_path / "root.crt"
+    out_crt.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    monkeypatch.setattr(ts.subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess([], 0, "", ""))
+    exported = ts.export_caddy_root_ca(repo_root=tmp_path, out_path=out_crt)
+    assert exported["exported"] is True
+    fp = str(exported["sha256_fingerprint"])
+    assert len(fp.split(":")) == 32
+
+    # 5. demo_up --host binds EDUOSS_DOMAIN and portal_url cleanly in dry-run
+    demo_mod = runpy.run_path(str(REPO_ROOT / "scripts" / "demo_stack.py"))
+    (tmp_path / ".env").write_text("EDUOSS_DOMAIN=localhost\n", encoding="utf-8")
+    plan = demo_mod["demo_up"](repo_root=tmp_path, host="mac-mini.local", open_browser=False, dry_run=True)
+    assert plan["portal_url"] == "https://mac-mini.local/"
+
+
+

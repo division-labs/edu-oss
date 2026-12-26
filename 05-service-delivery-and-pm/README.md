@@ -12,14 +12,13 @@
 05-service-delivery-and-pm/
 ├── README.md                                  # This guide, 4-Tier SLA Matrix & deliverable checklist
 ├── ticketing/
-│   ├── docker-compose.itsm.yml                # Frappe Helpdesk + Zensical Cookbook nginx (--profile itsm)
 │   ├── intake_schemas.yaml                    # Frappe Helpdesk structured intake & SLA schemas
 │   ├── frappe_client.py                       # Shared fail-closed Frappe REST client (tickets, comments, upserts)
 │   ├── frappe_webhook_router.py               # Dagster quarantine & restatement ticket router
 │   ├── configure_email.py                     # Frappe inbound/outbound SMTP & FERPA intake risk screening
 │   ├── configure_oidc.py                      # Frappe Social Login Key / OIDC SSO provisioning
 │   ├── survey_calendar_guard.py               # 30-day Campus Human-Subjects Survey cooldown & blackout guard
-│   ├── build_cookbook.py                      # Builds Zensical (:3080) Data Cookbook from kb-sops/ & glossary
+│   ├── build_cookbook.py                      # Builds Zensical Data Cookbook (/cookbook/) from kb-sops/ & glossary
 │   ├── cookbook_builder/                      # Modular Cookbook site builder package
 │   │   ├── assets.py                          # Assembles brand-token CSS & JS editor partials
 │   │   ├── manifests.py                       # Editable/generated page allowlists, custom tabs & slot limits
@@ -51,8 +50,8 @@
 
 ## Deliverables Checklist
 
-- [x] **Ticketing, Intake Triage & Zensical Cookbook Synergy (`ticketing/`):** Declarative YAML/JSON schemas (`ticketing/intake_schemas.yaml`), `--profile itsm` Compose overlay (`ticketing/docker-compose.itsm.yml` for **Frappe Helpdesk** + lightweight `nginx:alpine` **Zensical Cookbook**), `build_cookbook.py` 5-tab Data Cookbook generator (with collapsible cards, inline `+` tab/page creation, backtick-safe table parsing, and a shared Pop-Up Sheet Editor), `seed_frappe_helpdesk.py` (with `EduOSS Hub` shortcuts, Kanban layout polish, onboarding completion, and Zensical Cookbook deflection links), and Dagster `quarantine_*` webhook router (`ticketing/frappe_webhook_router.py`) covering structured intake forms, 4-Tier SLA timers, Domain Steward auto-assignment, Dual-Track Survey Governance, and `P2` dual-control snapshot restatement routing.
-- [x] **Team & Campus Knowledge Base (`kb-sops/`):** Authored production-ready Markdown SOPs committed in Git, built into the **Zensical Data Cookbook (`:3080`)** and cross-linked from Frappe Helpdesk KB deflection articles:
+- [x] **Ticketing, Intake Triage & Zensical Cookbook Synergy (`ticketing/`):** Declarative YAML/JSON schemas (`ticketing/intake_schemas.yaml`), unified `deploy/docker-compose.prod.yml` **Frappe Helpdesk `v16.4.0`** (`redis:8-alpine` RediSearch, `/help` Customer Portal + `/helpdesk` Agent Desk + `/kanban/` Kanban v2) + **Zensical Cookbook** (`/cookbook/`), `build_cookbook.py` Data Cookbook generator (with collapsible cards, inline `+` tab/page creation, backtick-safe table parsing, and a shared Pop-Up Sheet Editor), `seed_frappe_helpdesk.py` (executed via ephemeral `eduoss-bootstrap seed-frappe` with `EduOSS Hub` shortcuts, Kanban v2 layout polish, onboarding completion, and Zensical Cookbook deflection links), and Dagster `quarantine_*` webhook router (`ticketing/frappe_webhook_router.py`) covering structured intake forms, 4-Tier SLA timers, Domain Steward auto-assignment, Dual-Track Survey Governance, and `P2` dual-control snapshot restatement routing.
+- [x] **Team & Campus Knowledge Base (`kb-sops/`):** Authored production-ready Markdown SOPs committed in Git, built into the **Zensical Data Cookbook (`/cookbook/`)** and cross-linked from Frappe Helpdesk KB deflection articles:
   - [`kb-sops/SOP-01-IPEDS-Fall-Enrollment.md`](./kb-sops/SOP-01-IPEDS-Fall-Enrollment.md)
   - [`kb-sops/Policy-Data-Request-Prioritization.md`](./kb-sops/Policy-Data-Request-Prioritization.md)
   - [`kb-sops/Onboarding-New-Analytics-Engineer.md`](./kb-sops/Onboarding-New-Analytics-Engineer.md)
