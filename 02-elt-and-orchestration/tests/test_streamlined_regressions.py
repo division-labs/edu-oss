@@ -796,11 +796,35 @@ def test_remote_testing_cli_host_binding_ca_fingerprint_and_ollama_guard(
     )
     out_crt = tmp_path / "root.crt"
     out_crt.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-    monkeypatch.setattr(ts.subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess([], 0, "", ""))
+    seen_srcs: list[str] = []
+
+    def _fake_docker_cp(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
+        seen_srcs.append(cmd[2])
+        # Simulate local demo-tls mount where /data/caddy/pki/.../root.crt is absent and /etc/caddy/demo-ca/root.crt exists
+        if cmd[2].endswith("/etc/caddy/demo-ca/root.crt"):
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return subprocess.CompletedProcess(cmd, 1, "", "No such file")
+
+    monkeypatch.setattr(ts.subprocess, "run", _fake_docker_cp)
     exported = ts.export_caddy_root_ca(repo_root=tmp_path, out_path=out_crt)
     assert exported["exported"] is True
+    assert len(seen_srcs) == 2 and seen_srcs[1].endswith("/etc/caddy/demo-ca/root.crt")
     fp = str(exported["sha256_fingerprint"])
     assert len(fp.split(":")) == 32
+
+    # 4b. run_remote_verification records structured failure when --ca-cert path does not exist (no uncaught OSError)
+    def _missing_ca_bundle(*_a: object, **_kw: object) -> object:
+        raise OSError("Could not find a suitable TLS CA certificate bundle")
+
+    monkeypatch.setattr(vr.requests, "get", _missing_ca_bundle)
+    missing_ca = vr.run_remote_verification(
+        base_url="https://localhost",
+        ca_cert=str(tmp_path / "does-not-exist.crt"),
+        skip_browser=True,
+    )
+    assert missing_ca["passed"] is False
+    assert missing_ca["steps"][0]["check"] == "strict_https_healthz"
+    assert missing_ca["steps"][0]["passed"] is False
 
     # 5. demo_up --host binds EDUOSS_DOMAIN and portal_url cleanly in dry-run
     demo_mod = runpy.run_path(str(REPO_ROOT / "scripts" / "demo_stack.py"))

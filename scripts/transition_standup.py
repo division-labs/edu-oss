@@ -103,7 +103,7 @@ def export_caddy_root_ca(
     project_name: str = "eduoss_demo",
     out_path: Path | None = None,
 ) -> dict[str, object]:
-    """Export Caddy's internal Root CA cert with macOS/Windows/Linux client trust commands.
+    """Export Caddy's active internal/demo Root CA cert with client trust commands.
 
     Args:
         repo_root: Repository root directory.
@@ -111,22 +111,29 @@ def export_caddy_root_ca(
         out_path: Optional destination file path for the exported PEM certificate.
 
     Returns:
-        Dictionary with ``exported`` boolean, ``ca_cert_path``, and OS trust commands.
+        Dictionary with ``exported`` boolean, ``ca_cert_path``, ``sha256_fingerprint``, and OS trust commands.
     """
-    # Copy Caddy's internal local Root CA certificate out of the running gateway container.
+    # Copy Caddy's active internal or local demo Root CA certificate out of the gateway container.
     dest = out_path or (repo_root / "data" / "exports" / "eduoss-caddy-root-ca.crt")
     dest.parent.mkdir(parents=True, exist_ok=True)
     ctr = f"{project_name}-caddy-1"
-    # Run `docker cp` without raising so missing containers report `exported: False`.
-    res = subprocess.run(
-        ["docker", "cp", f"{ctr}:/data/caddy/pki/authorities/local/root.crt", str(dest)],
-        # Capture container copy diagnostics without raising when Caddy is stopped.
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    # Compute colon-separated SHA-256 fingerprint for out-of-band client trust verification.
-    exported = res.returncode == 0 and dest.is_file()
+    # Check native remote/standup PKI path first, then fall back to local demo-tls CA mount.
+    exported = False
+    for container_cert in (
+        "/data/caddy/pki/authorities/local/root.crt",
+        "/etc/caddy/demo-ca/root.crt",
+    ):
+        # Run `docker cp` without raising so missing paths fall through cleanly.
+        res = subprocess.run(
+            ["docker", "cp", f"{ctr}:{container_cert}", str(dest)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        # Stop at the first container path that exports a valid certificate file.
+        if res.returncode == 0 and dest.is_file():
+            exported = True
+            break
     sha256_fp = ""
     if exported:
         try:

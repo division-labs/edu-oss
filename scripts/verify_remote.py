@@ -243,8 +243,8 @@ def run_remote_verification(
     # Step 1: Verify strict TLS HTTPS reachability at `/caddy-healthz`.
     try:
         steps.append(check_remote_https_health(normalized_url, ca_cert=ca_cert))
-    except requests.RequestException as exc:
-        # Record strict-TLS failure clearly so downstream gates halt immediately.
+    except (requests.RequestException, OSError) as exc:
+        # Record strict-TLS or missing-CA failure clearly so downstream gates halt immediately.
         steps.append(
             {
                 "check": "strict_https_healthz",

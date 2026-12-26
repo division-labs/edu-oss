@@ -521,7 +521,7 @@ msg["Subject"] = subject
 msg.set_content("Automated Diamond Email-to-Ticket synthetic probe.")
 with smtplib.SMTP("mailpit", 1025, timeout=5) as smtp:
     smtp.send_message(msg)
-r = requests.get("http://mailpit:8025/api/v1/messages", timeout=5)
+r = requests.get("http://mailpit:8025/mail/api/v1/messages", timeout=5)
 r.raise_for_status()
 msgs = r.json().get("messages") or []
 found = any(m.get("Subject") == subject for m in msgs)
