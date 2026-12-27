@@ -18,7 +18,6 @@ from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
 
 import duckdb
 import requests
@@ -42,15 +41,7 @@ _TICKETING_DIR = str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing")
 if _TICKETING_DIR not in sys.path:
     sys.path.insert(0, _TICKETING_DIR)
 from frappe_client import SharedFrappeClient
-
-
-def _origin_for_prefixed_url(url: str, path_prefix: str) -> str:
-    """Strip a single-host path prefix (e.g. /helpdesk, /superset) to obtain the root origin."""
-    parsed = urlparse(url)
-    if parsed.path.rstrip("/") == path_prefix and parsed.scheme and parsed.netloc:
-        return f"{parsed.scheme}://{parsed.netloc}"
-    return url.rstrip("/")
-
+from scripts.runtime_env import origin_for_prefixed_url as _origin_for_prefixed_url
 
 AI_MOD_PATH = Path(__file__).resolve().parent / "eduai_engine.py"
 SUPERSET_MOD_PATH = Path(__file__).resolve().parents[1] / "superset" / "bootstrap_superset.py"

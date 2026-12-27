@@ -9,7 +9,6 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 import duckdb
 import requests
@@ -22,21 +21,16 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
 from console_provisioners import resolve_blueprint_path
+from runtime_env import (
+    is_production_env as is_production_env,
+    origin_for_prefixed_url as _origin_for_prefixed_url,
+)
 from service_clients import login_superset
 from structured_log import get_logger, log_event
 
 SUP_LOGGER = get_logger("eduoss.superset")
 
 load_dotenv()
-
-
-def _origin_for_prefixed_url(url: str, path_prefix: str) -> str:
-    """Strip a single-host path prefix (e.g. /superset, /helpdesk) to obtain the root origin."""
-    parsed = urlparse(url)
-    if parsed.path.rstrip("/") == path_prefix and parsed.scheme and parsed.netloc:
-        return f"{parsed.scheme}://{parsed.netloc}"
-    return url.rstrip("/")
-
 
 SUPERSET_URL = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
 SUPERSET_PUBLIC_URL = os.getenv("SUPERSET_PUBLIC_URL", SUPERSET_URL).rstrip("/")
@@ -2228,13 +2222,6 @@ def main() -> None:
         f"charts={len(all_chart_ids)}, saved_queries={len(saved_queries)}, "
         f"dashboard_id={dash_id}, rls={rls_summary}"
     )
-
-
-def is_production_env() -> bool:
-    """Return True when EDUOSS_ENV=production or EDUOSS_SECURITY_PROFILE=standup (skips local demo accounts)."""
-    env_mode = os.getenv("EDUOSS_ENV", "demo").strip().lower()
-    sec_profile = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if env_mode == "production" else "demo").strip().lower()
-    return env_mode == "production" or sec_profile == "standup"
 
 
 def filter_provost_role_permissions(

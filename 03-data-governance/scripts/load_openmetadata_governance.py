@@ -46,6 +46,7 @@ from om_profiler_and_dq import (
     map_dbt_test_to_openmetadata as map_dbt_test_to_openmetadata,
     sync_profiles_sample_data_and_usage as _impl_sync_profiles_sample_data_and_usage,
 )
+from runtime_env import is_production_env as is_production_env
 from runtime_secrets import get_pg_connect_kwargs, get_secret
 
 __all__ = [
@@ -1525,11 +1526,7 @@ def load_ml_models(
     return _impl_load_ml_models(headers, owners, model_ids_by_name, put_fn=om_put)
 
 
-def is_production_env() -> bool:
-    """Return True when EDUOSS_ENV=production or EDUOSS_SECURITY_PROFILE=standup."""
-    env_mode = os.getenv("EDUOSS_ENV", "demo").strip().lower()
-    sec_profile = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if env_mode == "production" else "demo").strip().lower()
-    return env_mode == "production" or sec_profile == "standup"
+
 
 
 def load_persona_users(headers: dict[str, str], owners: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:

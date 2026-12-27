@@ -3265,4 +3265,100 @@ columns:
     description: UTC timestamp when the ML model scored the Gold prediction row.
     glossary_terms:
     - higher_ed_business_glossary.dfw_rate
+  data_element_id:
+    description: Canonical data element or planned maintenance window identifier.
+    glossary_terms:
+    - higher_ed_business_glossary.data_refresh_and_downtime_calendar
+  window_kind:
+    description: Schedule window type ('DATA_REFRESH' or 'PLANNED_SHUTDOWN').
+    glossary_terms:
+    - higher_ed_business_glossary.data_refresh_and_downtime_calendar
+  data_domain:
+    description: OpenMetadata data domain owning the scheduled data element.
+    glossary_terms:
+    - higher_ed_business_glossary.data_refresh_and_downtime_calendar
+  source_system:
+    description: Upstream source system or operational service feeding the refresh element.
+    glossary_terms:
+    - higher_ed_business_glossary.data_refresh_and_downtime_calendar
+  target_schema:
+    description: Target DuckDB or lakehouse schema populated by the scheduled refresh.
+    glossary_terms:
+    - higher_ed_business_glossary.data_refresh_and_downtime_calendar
+  target_asset_name:
+    description: Target dbt model or Dagster asset name materialized by the refresh.
+    glossary_terms:
+    - higher_ed_business_glossary.data_refresh_and_downtime_calendar
+  medallion_layer:
+    description: Medallion or operational layer (Bronze, Silver, Gold, Semantic, Ops).
+    glossary_terms:
+    - higher_ed_business_glossary.data_refresh_and_downtime_calendar
+  owner_steward:
+    description: Owning Domain Steward team accountable for the refresh schedule.
+    glossary_terms:
+    - higher_ed_business_glossary.data_refresh_and_downtime_calendar
+  visible_roles:
+    description: Comma-separated Portal and console visibility scope for the schedule entry.
+    glossary_terms:
+    - higher_ed_business_glossary.data_refresh_and_downtime_calendar
+  dagster_job_name:
+    description: Associated Dagster job, sensor, or operational command name.
+    glossary_terms:
+    - higher_ed_business_glossary.data_refresh_and_downtime_calendar
+  refresh_cadence:
+    description: Execution cadence (DAILY, DAILY_WINDOWED, MONTHLY, QUARTERLY, TERM_CENSUS, TERM_EOT, MAINTENANCE).
+    glossary_terms:
+    - higher_ed_business_glossary.data_refresh_and_downtime_calendar
+  day_of_month_or_rule:
+    description: Calendar activation rule governing when the refresh or maintenance window triggers.
+    glossary_terms:
+    - higher_ed_business_glossary.data_refresh_and_downtime_calendar
+  scheduled_time_local:
+    description: Local scheduled start time in HH:MM format under timezone_name.
+    glossary_terms:
+    - higher_ed_business_glossary.data_refresh_and_downtime_calendar
+  expected_ready_time_local:
+    description: Expected completion or ready time in HH:MM format under timezone_name.
+    glossary_terms:
+    - higher_ed_business_glossary.data_refresh_and_downtime_calendar
+  expected_downtime_minutes:
+    description: Expected quiesce or downtime duration in minutes (0 for online refreshes).
+    glossary_terms:
+    - higher_ed_business_glossary.data_refresh_and_downtime_calendar
+  timezone_name:
+    description: Authoritative IANA timezone identifier (EDUOSS_TIMEZONE) for schedule timestamps.
+    glossary_terms:
+    - higher_ed_business_glossary.data_refresh_and_downtime_calendar
+  sla_max_latency_hours:
+    description: Maximum acceptable data freshness latency in hours before an SLA warning triggers.
+    glossary_terms:
+    - higher_ed_business_glossary.data_refresh_and_downtime_calendar
+  peak_blackout_windows:
+    description: ERP peak registration blackout windows deferred during daytime runs.
+    glossary_terms:
+    - higher_ed_business_glossary.data_refresh_and_downtime_calendar
+  holiday_deferral_policy:
+    description: Campus break and holiday closure handling policy for the refresh element.
+    glossary_terms:
+    - higher_ed_business_glossary.data_refresh_and_downtime_calendar
+  is_planned_shutdown:
+    description: True when window_kind equals 'PLANNED_SHUTDOWN'.
+    glossary_terms:
+    - higher_ed_business_glossary.data_refresh_and_downtime_calendar
+  survey_conflict_count:
+    description: Count of survey calendar or cooldown conflicts overlapping the term.
+    glossary_terms:
+    - higher_ed_business_glossary.data_refresh_and_downtime_calendar
+  is_scheduled_refresh_day:
+    description: True when the data element is scheduled to refresh on calendar_date.
+    glossary_terms:
+    - higher_ed_business_glossary.data_refresh_and_downtime_calendar
+  is_planned_shutdown_day:
+    description: True when a planned shutdown or quiesce window applies on calendar_date.
+    glossary_terms:
+    - higher_ed_business_glossary.data_refresh_and_downtime_calendar
+  refresh_window_status:
+    description: Resolved daily refresh status (PLANNED_SHUTDOWN, CENSUS_PRIORITY_LOCK, EOT_LOCK, BREAK_DEFERRED, SURVEY_WINDOW_ACTIVE, SCHEDULED, OFF_CYCLE).
+    glossary_terms:
+    - higher_ed_business_glossary.data_refresh_and_downtime_calendar
 

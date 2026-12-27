@@ -14,11 +14,10 @@ from __future__ import annotations
 
 import os
 import re
-import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
-from urllib.parse import parse_qsl, quote_plus, urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 import dlt
 from dlt.sources.filesystem import filesystem, read_csv
@@ -27,40 +26,13 @@ from dlt.sources.rest_api.typing import ClientConfig, Endpoint, RESTAPIConfig
 
 from ingestion.connectors.router import (
     ConnectorConfig,
-    make_duckdb_destination,
+    get_connector_secret as _get_secret,
     register_campus_connector,
+    resolve_dlt_destination as _resolve_destination,
     resolve_dlt_schema_contract,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-
-
-def _get_secret(key: str, default: str = "") -> str:
-    scripts_dir = str(REPO_ROOT / "scripts")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    from runtime_secrets import get_secret
-
-    return get_secret(key, default)
-
-
-def _resolve_destination(config: ConnectorConfig) -> Any:
-    if config.ingestion_target == "postgres_ods":
-        scripts_dir = str(REPO_ROOT / "scripts")
-        if scripts_dir not in sys.path:
-            sys.path.insert(0, scripts_dir)
-        from runtime_secrets import get_pg_connect_kwargs, get_secret
-
-        kw = get_pg_connect_kwargs()
-        host = os.getenv("ODS_POSTGRES_HOST", "").strip() or str(kw["host"])
-        port = int(os.getenv("ODS_POSTGRES_PORT", "").strip() or str(kw["port"]))
-        db = os.getenv("ODS_POSTGRES_DB", "").strip() or str(kw["dbname"])
-        user = quote_plus(os.getenv("ODS_POSTGRES_USER", "").strip() or str(kw["user"]))
-        pw = quote_plus(get_secret("ODS_POSTGRES_PASSWORD", "") or str(kw["password"]))
-        sslmode = str(kw.get("sslmode", "prefer"))
-        return dlt.destinations.postgres(f"postgresql://{user}:{pw}@{host}:{port}/{db}?sslmode={sslmode}")
-
-    return make_duckdb_destination(config.duckdb_path)
 
 
 def _snake_case_dict(row: Mapping[str, object]) -> dict[str, object]:
