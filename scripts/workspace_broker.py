@@ -40,20 +40,21 @@ if str(REPO_ROOT) not in sys.path:
 if str(REPO_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
-from scripts.console_provisioners import (  # noqa: E402
+from scripts.console_provisioners import (
     TabularisCapabilities,
     build_tabularis_connection_specs,
     sync_tabularis_instance,
 )
-from scripts.http_security import (  # noqa: E402
+from scripts.http_security import (
     ALLOWED_PROXY_RESPONSE_HEADERS,
     parse_connection_hop_headers,
     sanitize_header_pair,
     sanitize_header_value,
     sanitize_request_target,
 )
-from scripts.provision_schema import OfficeWorkspaceSpec, UserQuotaConfig  # noqa: E402
-from scripts.structured_log import get_logger, log_event  # noqa: E402
+from scripts.provision_schema import OfficeWorkspaceSpec, UserQuotaConfig
+from scripts.runtime_secrets import get_secret
+from scripts.structured_log import get_logger, log_event
 
 LOGGER = get_logger("eduoss.workspace_broker")
 
@@ -199,17 +200,17 @@ class BrokerConfig:
             postgres_host=os.getenv("SIS_POSTGRES_HOST", "sis-postgres").strip(),
             postgres_db=os.getenv("SIS_POSTGRES_DB", "sis_oltp").strip(),
             postgres_user=os.getenv("SIS_POSTGRES_USER", "sis_admin").strip(),
-            postgres_password=os.getenv("SIS_POSTGRES_PASSWORD", "").strip(),
+            postgres_password=get_secret("SIS_POSTGRES_PASSWORD", "").strip(),
             analyst_db_user=os.getenv("SIS_ANALYST_USER", "ir_analyst_user").strip(),
-            analyst_db_password=os.getenv("SIS_ANALYST_PASSWORD", "test_analyst_pw").strip(),
+            analyst_db_password=get_secret("SIS_ANALYST_PASSWORD", "test_analyst_pw").strip(),
             tabularis_public_url=os.getenv("TABULARIS_PUBLIC_URL", "https://localhost").strip(),
             tabularis_allowed_origins=os.getenv("TABULARIS_ALLOWED_ORIGINS", "https://localhost").strip(),
             tabularis_trusted_proxies=os.getenv(
                 "TABULARIS_TRUSTED_PROXIES",
                 "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1/32",
             ).strip(),
-            tabularis_proxy_secret=os.getenv("TABULARIS_WEB_PROXY_SECRET", "").strip(),
-            tabularis_secret_key=os.getenv("TABULARIS_SECRET_KEY", "").strip(),
+            tabularis_proxy_secret=get_secret("TABULARIS_WEB_PROXY_SECRET", "").strip(),
+            tabularis_secret_key=get_secret("TABULARIS_SECRET_KEY", "").strip(),
             tabularis_provisioning_token=(
                 os.getenv("TABULARIS_PROVISIONING_TOKEN", "").strip()
                 or secrets.token_urlsafe(32)

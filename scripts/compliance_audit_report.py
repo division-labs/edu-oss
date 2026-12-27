@@ -90,21 +90,20 @@ def inspect_bi_perimeter(bi_duckdb_path: Path = BI_DUCKDB_PATH) -> dict[str, obj
 
 def inspect_stale_superset_sandboxes(stale_days: int = 90) -> dict[str, object]:
     """Identify Superset SQL Lab [Sandbox] queries untouched for more than `stale_days`."""
+    from scripts.runtime_secrets import get_secret
+    from scripts.service_clients import login_superset
+
     superset_url = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
     try:
         sess = requests.Session()
-        login = sess.post(
-            f"{superset_url}/api/v1/security/login",
-            json={
-                "username": os.getenv("SUPERSET_USER", "admin"),
-                "password": os.getenv("SUPERSET_PASSWORD", "admin"),
-                "provider": "db",
-                "refresh": True,
-            },
+        token = login_superset(
+            superset_url,
+            os.getenv("SUPERSET_USER", "admin"),
+            get_secret("SUPERSET_PASSWORD", "admin"),
+            session=sess,
             timeout=5,
+            raise_for_status=True,
         )
-        login.raise_for_status()
-        token = login.json()["access_token"]
         res = sess.get(
             f"{superset_url}/api/v1/saved_query/?q=(page_size:200)",
             headers={"Authorization": f"Bearer {token}"},
@@ -267,19 +266,11 @@ def generate_access_review_report(
     glossary_path: Path | None = None,
 ) -> tuple[Path, Path, dict[str, Any]]:
     """Generate quarterly access recertification diff of IdP groups vs. OpenMetadata Domain Owners and pg_roles."""
-    import yaml
+    from scripts.governance_manifest import load_governance_manifest
 
     src = env_map if env_map is not None else dict(os.environ)
-    g_path = glossary_path or (REPO_ROOT / "03-data-governance" / "glossary" / "higher_ed_business_glossary.yaml")
-    domain_owners: list[str] = []
-    if g_path.is_file():
-        g_doc = yaml.safe_load(g_path.read_text(encoding="utf-8")) or {}
-        owners_set = {
-            str(t.get("domain_owner")).strip()
-            for t in (g_doc.get("glossary", {}) or {}).get("terms", [])
-            if isinstance(t, dict) and t.get("domain_owner")
-        }
-        domain_owners = sorted(owners_set)
+    gov = load_governance_manifest(repo_root=REPO_ROOT, glossary_path=glossary_path, prefer_manifest=False)
+    domain_owners = sorted({t.domain_owner.strip() for t in gov.glossary_terms if t.domain_owner})
 
     default_idp_map: dict[str, list[str]] = {
         "admin": ["eduoss-admin"],

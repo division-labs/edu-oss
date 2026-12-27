@@ -372,17 +372,17 @@ def check_data_and_ferpa(
             if t in RESTRICTED_BI_MODELS or any(t.startswith(pfx) for pfx in DISALLOWED_BI_PREFIXES)
         ]
         if not bad:
-            bs_path = repo_root / "04-bi-and-analytics" / "superset" / "bootstrap_superset.py"
-            if bs_path.is_file():
+            snap_path = repo_root / "04-bi-and-analytics" / "superset" / "duckdb_snapshots.py"
+            if snap_path.is_file():
                 try:
                     import importlib.util
 
-                    spec = importlib.util.spec_from_file_location("_eduoss_bs", bs_path)
+                    spec = importlib.util.spec_from_file_location("_eduoss_sup_snap", snap_path)
                     if spec is None or spec.loader is None:
-                        raise RuntimeError(f"Could not load module spec for {bs_path}")
-                    bs_mod = importlib.util.module_from_spec(spec)
-                    spec.loader.exec_module(bs_mod)
-                    allowed = {f"{s}.{n}" for s, n in bs_mod.get_bi_eligible_models()}
+                        raise RuntimeError(f"Could not load module spec for {snap_path}")
+                    snap_mod = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(snap_mod)
+                    allowed = {f"{s}.{n}" for s, n in snap_mod.get_bi_eligible_models()}
                     bad = [t for t in tables if t not in allowed]
                 except (ImportError, OSError, RuntimeError, ValueError, SyntaxError) as exc:
                     results.append(
@@ -390,8 +390,8 @@ def check_data_and_ferpa(
                             "data_ferpa",
                             "bi_duckdb_isolation",
                             STATUS_FAIL if eduoss_env in {"production", "sandbox"} else STATUS_WARN,
-                            f"Failed to verify BI allowlist via bootstrap_superset.py: {exc}",
-                            "Ensure 04-bi-and-analytics/superset/bootstrap_superset.py imports cleanly.",
+                            f"Failed to verify BI allowlist via duckdb_snapshots.py: {exc}",
+                            "Ensure 04-bi-and-analytics/superset/duckdb_snapshots.py imports cleanly.",
                         )
                     )
                     bad = []
@@ -403,10 +403,10 @@ def check_data_and_ferpa(
                     "bi_duckdb_isolation",
                     STATUS_FAIL,
                     f"Disallowed L3/L4 or non-certified tables in BI DuckDB: {', '.join(sorted(bad))}",
-                    "Rebuild BI snapshot cleanly via `bootstrap_superset.py`.",
+                    "Rebuild BI snapshot cleanly via `bootstrap_superset.py --snapshot-only`.",
                 )
             )
-        elif tables or not (repo_root / "04-bi-and-analytics" / "superset" / "bootstrap_superset.py").is_file():
+        elif tables or not (repo_root / "04-bi-and-analytics" / "superset" / "duckdb_snapshots.py").is_file():
             results.append(
                 CheckResult(
                     "data_ferpa",

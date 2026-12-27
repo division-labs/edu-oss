@@ -255,6 +255,20 @@ def wait_for_exited_zero(container: str, timeout_s: int = 420) -> None:
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
+def resolve_blueprint_path(relative_path: str, repo_root: Path) -> Path:
+    """Resolve a Layer 1/2 blueprint asset, preferring an optional EDUOSS_BLUEPRINT_DIR override if present."""
+    override_root = os.getenv("EDUOSS_BLUEPRINT_DIR", "").strip()
+    if override_root:
+        candidate = (Path(override_root) / relative_path).resolve()
+        try:
+            candidate.relative_to(Path(override_root).resolve())
+        except ValueError:
+            candidate = Path()
+        if candidate.is_file():
+            return candidate
+    return repo_root / relative_path
+
+
 def resolve_local_ca_verify(
     repo_root: Path,
     env_map: dict[str, str] | None = None,

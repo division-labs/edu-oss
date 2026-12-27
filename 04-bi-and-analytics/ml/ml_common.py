@@ -57,6 +57,49 @@ plt.rcParams.update(
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+try:
+    from scripts.governance_manifest import (
+        BASELINE_DIRECT_PII_COLUMNS as _BASELINE_DIRECT_PII,
+    )
+    from scripts.governance_manifest import (
+        load_governance_manifest as _load_governance_manifest,
+    )
+    from scripts.runtime_secrets import get_secret as _get_secret
+except ImportError:
+    _BASELINE_DIRECT_PII = frozenset(
+        {
+            "person_id",
+            "canonical_person_id",
+            "university_id",
+            "constituent_id",
+            "ssn",
+            "plaintext_ssn",
+            "social_security_number",
+            "raw_ssn",
+            "ssn_hash",
+            "email",
+            "email_address",
+            "first_name",
+            "last_name",
+            "legal_first_name",
+            "legal_last_name",
+            "preferred_name",
+            "dob",
+            "birth_date",
+        }
+    )
+    _load_governance_manifest = None
+
+    def _get_secret(key: str, default: str = "") -> str:
+        fp = os.getenv(f"{key}_FILE", "").strip()
+        if fp and Path(fp).is_file():
+            return Path(fp).read_text(encoding="utf-8").strip()
+        return os.getenv(key, default).strip()
+
+
 DEFAULT_EXPORT_DIR = (
     Path(os.getenv("EDUOSS_ML_EXPORT_DIR", "").strip())
     if os.getenv("EDUOSS_ML_EXPORT_DIR", "").strip()
@@ -68,26 +111,22 @@ DEFAULT_EXPORT_DIR = (
 )
 FAIRNESS_PARITY_ALERT_THRESHOLD = 0.15
 
-FORBIDDEN_PII_COLUMNS: frozenset[str] = frozenset(
-    {
-        "person_id",
-        "canonical_person_id",
-        "university_id",
-        "ssn_hash",
-        "email",
-        "first_name",
-        "last_name",
-        "legal_first_name",
-        "legal_last_name",
-        "dob",
-        "birth_date",
-    }
-)
+FORBIDDEN_PII_COLUMNS: frozenset[str] = _BASELINE_DIRECT_PII
 
 
-def assert_no_direct_pii(columns: Sequence[str]) -> None:
-    """Enforce zero direct student PII columns before ML training or Parquet export."""
-    leaked = FORBIDDEN_PII_COLUMNS.intersection({c.strip().lower() for c in columns})
+def assert_no_direct_pii(columns: Sequence[str], *, repo_root: Path = REPO_ROOT) -> None:
+    """Enforce zero direct student PII columns before ML training or Parquet export.
+
+    Preserves pseudonymous surrogate join keys (`student_key`, `person_key`) and
+    governed geospatial quasi-identifiers (`home_county_fips`, `home_postal_prefix`).
+    """
+    direct_pii = FORBIDDEN_PII_COLUMNS
+    if _load_governance_manifest is not None:
+        direct_pii = direct_pii | _load_governance_manifest(
+            repo_root=repo_root,
+            prefer_manifest=False,
+        ).direct_pii_columns
+    leaked = direct_pii.intersection({c.strip().lower() for c in columns})
     if leaked:
         raise ValueError(f"Direct PII columns forbidden in ML feature table: {sorted(leaked)}")
 
@@ -180,10 +219,10 @@ def upload_bytes_to_minio(bucket: str, object_name: str, payload: bytes, content
                 or os.getenv("MINIO_ROOT_USER", "minioadmin")
             )
             secret_key = (
-                os.getenv("MINIO_ML_PIPELINE_SECRET_KEY")
-                or os.getenv("MINIO_GOLD_WRITER_SECRET_KEY")
-                or os.getenv("AWS_SECRET_ACCESS_KEY")
-                or os.getenv("MINIO_ROOT_PASSWORD", "change_me_local_minio")
+                _get_secret("MINIO_ML_PIPELINE_SECRET_KEY", "")
+                or _get_secret("MINIO_GOLD_WRITER_SECRET_KEY", "")
+                or _get_secret("AWS_SECRET_ACCESS_KEY", "")
+                or _get_secret("MINIO_ROOT_PASSWORD", "change_me_local_minio")
             )
             client = Minio(host, access_key=access_key, secret_key=secret_key, secure=secure)
         if not client.bucket_exists(bucket):

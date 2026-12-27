@@ -94,6 +94,7 @@ extraPaths = [
   "scripts",
   "02-elt-and-orchestration",
   "03-data-governance/scripts",
+  "04-bi-and-analytics",
   "05-service-delivery-and-pm/ticketing",
 ]
 include = [

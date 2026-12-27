@@ -51,9 +51,10 @@ def test_dashboard_uses_only_semantic_and_gold_datasets() -> None:
         for chart in tab["charts"]:
             assert "source" not in chart, f"Invalid raw source reference in chart: {chart}"
 
-    boot_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py"))
-    assert boot_mod["load_dashboard_spec"]() == dash
-    eligible = boot_mod["get_bi_eligible_models"]()
+    snap_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/duckdb_snapshots.py"))
+    spec_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/dashboard_specs.py"))
+    assert spec_mod["load_dashboard_spec"]() == dash
+    eligible = snap_mod["get_bi_eligible_models"]()
     assert ("main_gold", "mart_acts_cohort_extract") not in eligible
     assert ("main_gold", "fct_survey_frame") not in eligible
     assert ("main_gold", "fct_survey_responses") not in eligible
@@ -456,15 +457,15 @@ def test_superset_config_gates_oidc_on_production(monkeypatch: pytest.MonkeyPatc
     assert prod_cfg["RATELIMIT_STORAGE_URI"] == "redis://superset-redis:6379/2"
     assert "SQLALCHEMY_DATABASE_URI" not in prod_cfg
 
-    # bootstrap_superset strips can_csv / can_export_csv from EduOSS_Dean_ENG
-    bs_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py"))
+    # superset.rbac strips can_csv / can_export_csv from EduOSS_Dean_ENG
+    rbac_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/rbac.py"))
     sample_perms = [
         {"id": 1, "permission": {"name": "can_read"}, "view_menu": {"name": "Dashboard"}},
         {"id": 2, "permission": {"name": "can_csv"}, "view_menu": {"name": "Superset"}},
         {"id": 3, "permission": {"name": "can_export_csv"}, "view_menu": {"name": "Superset"}},
         {"id": 4, "permission": {"name": "datasource_access"}, "view_menu": {"name": "[eduoss_duckdb_bi].[mart_ipeds_retention](id:10)"}},
     ]
-    dean_perms = bs_mod["filter_dean_role_permissions"](sample_perms, [1, 2, 3], {"10"})
+    dean_perms = rbac_mod["filter_dean_role_permissions"](sample_perms, [1, 2, 3], {"10"})
     assert dean_perms == [1, 4]
 
     monkeypatch.setenv("SUPERSET_SQLALCHEMY_DATABASE_URI", "postgresql+psycopg2://superset:pw@superset-db:5432/superset")
@@ -848,7 +849,7 @@ def test_bi_duckdb_snapshot_excludes_restricted_models(tmp_path: Path) -> None:
 
     import duckdb
 
-    mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py"))
+    mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/duckdb_snapshots.py"))
     src_db = tmp_path / "src.duckdb"
     bi_db = tmp_path / "bi.duckdb"
 
@@ -891,7 +892,8 @@ def test_bi_duckdb_snapshot_excludes_restricted_models(tmp_path: Path) -> None:
 def test_superset_tab_scoped_native_filters_and_column_descriptions() -> None:
     import runpy
 
-    mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py"))
+    mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/dashboard_specs.py"))
+    snap_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/duckdb_snapshots.py"))
     ds_ids = {
         "sem_enrollment_kpis": 1,
         "mart_ipeds_retention": 3,
@@ -943,7 +945,7 @@ def test_superset_tab_scoped_native_filters_and_column_descriptions() -> None:
     assert set(gc["chartsInScope"]) == {1, 2, 3, 11, 12, 13}
 
     # Governance + dbt schema.yml descriptions cover both core role-playing & Data Refresh Calendar columns
-    descs = mod["load_column_governance_descriptions"]()
+    descs = snap_mod["load_column_governance_descriptions"]()
     assert "student_campus_code" in descs and "class_campus_code" in descs
     assert "cohort_term_code" in descs and "retention_term_code" in descs
     assert "data_element_id" in descs and "sla_max_latency_hours" in descs
@@ -955,8 +957,8 @@ def test_bootstrap_scripts_skip_demo_data_in_production(tmp_path: Path, monkeypa
 
     monkeypatch.setenv("EDUOSS_ENV", "production")
 
-    # 1. Superset bootstrap keeps EduOSS_* roles & RLS rules but skips hardcoded demo users
-    sup_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py"))
+    # 1. Superset RBAC keeps EduOSS_* roles & RLS rules but skips hardcoded demo users
+    sup_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/rbac.py"))
     sup_posts: list[str] = []
 
     class FakeSupClient:
@@ -1566,7 +1568,7 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
     assert "header_up X-Tabularis-Tenant {http.request.header.X-Auth-Request-Groups}" in main_caddy
     assert "header_up X-Tabularis-User ir_analyst@eduoss.local" not in main_caddy
     assert "*localhost/superset*" not in main_caddy
-    assert "@eduoss_dagster_allowed" in main_caddy and "@eduoss_gov_prefix" in main_caddy
+    assert "import require_ops dagster" in main_caddy and "import require_governance gov_prefix" in main_caddy
 
     # 6. /sso/frappe sanitizes CRLF and external redirect targets before Location header
     class SsoFrappeReq(web_app.AssistantHandler):
@@ -2005,7 +2007,7 @@ def test_zensical_cookbook_editable_api_rbac_and_typography(
     assert 'document.body.classList.remove("edu-page-enhanced")' in js_txt
     ntr_md = (REPO_ROOT / "docs/cookbook/cookbook/dfw-and-net-tuition-sql.md").read_text(encoding="utf-8")
     assert '!!! info "Role Scope Policy' in ntr_md and "`Admin`" in ntr_md and "`IR Analyst`" in ntr_md and "Restricted Access Boundary" not in ntr_md
-    bs_src = (REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py").read_text(encoding="utf-8")
+    bs_src = (REPO_ROOT / "04-bi-and-analytics/superset/dashboard_specs.py").read_text(encoding="utf-8")
     assert '"Share of Gross Tuition (%)"' not in bs_src
     for cname in ("deploy/Caddyfile", "deploy/Caddyfile.subdomains"):
         ctxt = (REPO_ROOT / cname).read_text(encoding="utf-8")
@@ -2158,8 +2160,9 @@ def test_institutional_planning_calendar_portal_api_and_superset_tab() -> None:
     assert captured[0][1]["is_leap_year"] is True
     assert captured[0][1]["calendar_quarter_label"] == "2028-Q1"
 
-    sup_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py"))
-    eligible = sup_mod["get_bi_eligible_models"]()
+    snap_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/duckdb_snapshots.py"))
+    spec_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/dashboard_specs.py"))
+    eligible = snap_mod["get_bi_eligible_models"]()
     for tbl in (
         ("main_gold", "dim_institutional_calendar"),
         ("main_gold", "fct_institutional_planning_events"),
@@ -2167,7 +2170,7 @@ def test_institutional_planning_calendar_portal_api_and_superset_tab() -> None:
         ("main_semantic", "sem_institutional_calendar"),
     ):
         assert tbl in eligible, f"{tbl} missing from BI eligible models"
-    dash_spec = sup_mod["load_dashboard_spec"]()
+    dash_spec = spec_mod["load_dashboard_spec"]()
     tabs = dash_spec["tabs"]
     assert isinstance(tabs, list) and any(isinstance(t, dict) and t.get("id") == "tab_where_are_we_now" for t in tabs)
     assert (REPO_ROOT / "docs/cookbook/cookbook/institutional-planning-calendar-sql.md").is_file()
@@ -2373,7 +2376,7 @@ def test_superset_tab345_modality_discount_yield_and_race_charts() -> None:
         c["title"] for c in tabs_by_id["tab_admissions_graduation"]["charts"]
     }
 
-    boot_src = (REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py").read_text(encoding="utf-8")
+    boot_src = (REPO_ROOT / "04-bi-and-analytics/superset/dashboard_specs.py").read_text(encoding="utf-8")
     om_src = (REPO_ROOT / "03-data-governance/scripts/load_openmetadata_governance.py").read_text(encoding="utf-8")
     for title in (
         "Campus & Modality DFW Comparison",
@@ -2381,7 +2384,7 @@ def test_superset_tab345_modality_discount_yield_and_race_charts() -> None:
         "CDS Admit Rate (%) & Yield Rate (%) Trend",
         "IPEDS 150% 6-Year Graduation Rate by Race/Ethnicity",
     ):
-        assert title in boot_src, f"{title} missing from bootstrap_superset.py"
+        assert title in boot_src, f"{title} missing from dashboard_specs.py"
         assert title in om_src, f"{title} missing from load_openmetadata_governance.py chart_specs"
 
     gr_sql = (
@@ -3022,7 +3025,7 @@ def test_m051_07_data_refresh_calendar_and_unified_timing(
     assert can_res["status"] == "deferred" and can_res["reason"] == "peak_blackout_window"
 
     # 4. BI eligibility, Superset Tab 6, Cookbook recipe & Portal exception-only behavior
-    sup_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py"))
+    sup_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/duckdb_snapshots.py"))
     eligible = sup_mod["get_bi_eligible_models"]()
     for tbl in (
         ("main_gold", "fct_data_refresh_schedule"),
@@ -3274,7 +3277,8 @@ def test_option_b_analyst_access_policy_snapshot_and_superset_role_isolation(tmp
     assert env_out["EDUOSS_ANALYST_ENABLE_SUPERSET_DB"] == "true"
     assert env_out["EDUOSS_ANALYST_ALLOW_L4"] == "false"
 
-    bs_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py"))
+    bs_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/duckdb_snapshots.py"))
+    rbac_mod = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/rbac.py"))
     src_db = tmp_path / "src.duckdb"
     anl_db = tmp_path / "analyst.duckdb"
     manifest_p = tmp_path / "manifest.json"
@@ -3362,9 +3366,9 @@ def test_option_b_analyst_access_policy_snapshot_and_superset_role_isolation(tmp
         {"id": 6, "permission": {"name": "can_sqllab"}, "view_menu": {"name": "Superset"}},
         {"id": 7, "permission": {"name": "can_csv"}, "view_menu": {"name": "Superset"}},
     ]
-    prov = bs_mod["filter_provost_role_permissions"](perms, [1, 2, 3, 7])
+    prov = rbac_mod["filter_provost_role_permissions"](perms, [1, 2, 3, 7])
     assert 4 in prov and 5 not in prov and 1 not in prov and 2 not in prov
-    anl = bs_mod["filter_analyst_role_permissions"](perms, [1, 2, 3, 7], [6])
+    anl = rbac_mod["filter_analyst_role_permissions"](perms, [1, 2, 3, 7], [6])
     assert {3, 4, 5, 6, 7}.issubset(set(anl)) and 1 not in anl and 2 not in anl
 
 
@@ -3377,7 +3381,7 @@ def test_cross_app_flows_escalation_public_urls_mail_demo_and_intake_sensor(tmp_
     assert "OpenMetadata: {OPENMETADATA_PUBLIC_URL}/ | Frappe Helpdesk: {FRAPPE_PUBLIC_URL}" in web_src
     assert "OpenMetadata Governance Catalog:\\n{OPENMETADATA_PUBLIC_URL}/" in web_src
 
-    bs_src = (REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py").read_text(encoding="utf-8")
+    bs_src = (REPO_ROOT / "04-bi-and-analytics/superset/dashboard_specs.py").read_text(encoding="utf-8")
     assert 'if "main_gold.mart_ml_gateway_dfw_risk" in exported_bi_tables:' in bs_src
 
     demo_mod = runpy.run_path(str(REPO_ROOT / "scripts/demo_stack.py"))
