@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import platform
 import shutil
 import subprocess
@@ -13,7 +14,7 @@ from typing import Any, Literal
 
 TargetPlatform = Literal["auto", "darwin", "linux", "windows"]
 PF_ANCHOR_PATH = Path("/etc/pf.anchors/com.eduoss.ollama")
-DEFAULT_DOCKER_BRIDGE_CIDRS: tuple[str, ...] = ("127.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+DEFAULT_DOCKER_BRIDGE_CIDRS: tuple[str, ...] = ("127.0.0.0/8", "172.16.0.0/12")
 
 
 def detect_target_platform(requested: TargetPlatform = "auto") -> Literal["darwin", "linux", "windows"]:
@@ -128,6 +129,19 @@ def render_wslconfig(*, cpu: int = 8, memory_gb: int = 24) -> str:
     )
 
 
+def is_running_as_root() -> bool:
+    """Return True when executing with effective UID 0 on Unix hosts."""
+    geteuid = getattr(os, "geteuid", None)
+    return geteuid is not None and int(geteuid()) == 0
+
+
+def is_colima_running(cmd_runner: Any = None) -> bool:
+    """Return True when Colima reports a running VM."""
+    runner = cmd_runner or (lambda cmd: subprocess.run(cmd, capture_output=True, text=True, check=False))
+    res = runner(["colima", "status"])
+    return int(getattr(res, "returncode", 1)) == 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Prepare or inspect any target Center Node host (Linux, macOS, or Windows/WSL2)."""
     parser = argparse.ArgumentParser(description="Prepare any target Center Node host (Linux, macOS, Windows/WSL2).")
@@ -136,6 +150,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--memory", type=int, default=24, help="Container VM RAM GiB (Colima / WSL2)")
     parser.add_argument("--disk", type=int, default=120, help="Colima VM disk GiB (macOS)")
     parser.add_argument("--ollama-port", type=int, default=11434, help="Host Ollama port to restrict (default: 11434)")
+    parser.add_argument("--firewall-only", action="store_true", help="Emit firewall rules without starting container VMs")
     parser.add_argument("--dry-run", action="store_true", help="Print planned host configuration without mutating system")
     args = parser.parse_args(argv)
 
@@ -157,11 +172,18 @@ def main(argv: list[str] | None = None) -> int:
 
     if not enc_ok:
         print(f"WARNING: Host disk encryption check failed/unverified ({enc_msg}).", file=sys.stderr)
-    if target_os == "darwin":
-        if not shutil.which("colima"):
+    if target_os == "darwin" and not args.firewall_only:
+        if is_running_as_root():
+            print(
+                "Skipping `colima start` while running as root (Lima disallows root); "
+                "start Colima as your normal user or pass --firewall-only.",
+                file=sys.stderr,
+            )
+        elif not shutil.which("colima"):
             print("Colima not found on PATH; install via `brew install colima`.", file=sys.stderr)
             return 1
-        subprocess.run(build_colima_start_command(cpu=args.cpu, memory_gb=args.memory, disk_gb=args.disk), check=True)
+        elif not is_colima_running():
+            subprocess.run(build_colima_start_command(cpu=args.cpu, memory_gb=args.memory, disk_gb=args.disk), check=True)
     print(fw_rules, end="")
     return 0
 

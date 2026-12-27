@@ -252,6 +252,9 @@ def wait_for_exited_zero(container: str, timeout_s: int = 420) -> None:
     raise RuntimeError(f"Timed out waiting for init container {container}.{container_logs_tail(container)}")
 
 
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
 def resolve_local_ca_verify(
     repo_root: Path,
     env_map: dict[str, str] | None = None,
@@ -259,14 +262,29 @@ def resolve_local_ca_verify(
     """Return configured local CA bundle path for HTTPS probes, or True for system trust."""
     src = env_map if env_map is not None else os.environ
     explicit = str(src.get("EDUOSS_CA_CERT", "")).strip()
-    if explicit and Path(explicit).is_file():
-        return explicit
+    if explicit:
+        explicit_path = Path(explicit).expanduser()
+        if explicit_path.is_file():
+            return str(explicit_path)
+
+    raw_domain = str(src.get("EDUOSS_DOMAIN", "")).strip().lower()
+    if not raw_domain:
+        base_url = str(src.get("EDUOSS_BASE_URL", "")).strip()
+        raw_domain = (urlparse(base_url).hostname or "").strip().lower() if base_url else "localhost"
+    is_loopback = raw_domain in _LOOPBACK_HOSTS
+
     demo_dir = str(src.get("EDUOSS_DEMO_TLS_DIR", "")).strip()
-    candidates = [
-        *( [Path(demo_dir) / "root.crt"] if demo_dir else [] ),
-        repo_root / "deploy" / "tls" / "certs" / "ca.crt",
-        Path.home() / ".eduoss" / "demo-tls" / "root.crt",
-    ]
+    exported_ca = repo_root / "data" / "exports" / "eduoss-caddy-root-ca.crt"
+    byo_ca = repo_root / "deploy" / "tls" / "certs" / "ca.crt"
+    if is_loopback:
+        candidates = [
+            *([Path(demo_dir).expanduser() / "root.crt"] if demo_dir else []),
+            byo_ca,
+            Path.home() / ".eduoss" / "demo-tls" / "root.crt",
+            exported_ca,
+        ]
+    else:
+        candidates = [byo_ca, exported_ca]
     for cand in candidates:
         if cand.is_file():
             return str(cand)

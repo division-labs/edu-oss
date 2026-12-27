@@ -39,7 +39,7 @@ Standards attestations follow a strict 4-state model (`PASS`, `FAIL`, `PROVISION
 
 | Platform | Hardware / OS | Container Runtime & Arch | Status | Scope Verified | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Mac Mini** | Apple Silicon · macOS | Colima + Docker CLI (`linux/arm64`) | **Provisional** | — | Re-verify `v0.5.0-rc.1` clean-machine gate |
+| **Mac Mini** | Apple Silicon · macOS | Colima + Docker CLI (`linux/arm64`) | **Certified** | Full `--scale full` clean-slate boot over LAN mDNS (`HOST=<center-node>.local`), `make doctor` (`FAIL=0`), host Ollama loopback isolation (`127.0.0.1:11434`), strict-TLS remote ingress | Tested with Colima (`linux/arm64`) as a remote Center Node serving a separate MacBook Pro client |
 | **MacBook Pro** | Apple Silicon · macOS | Colima / Docker Desktop (`linux/arm64`) | **Certified** | Full `--scale full` clean-slate boot, `make doctor`, 4-role E2E + live `gemma4:26b` Decider/SQL, strict-TLS Safari/WebKit & Edge, Caddy `0`-zombie health | Tested with Colima (`linux/arm64`) + host Ollama `gemma4:26b` MLX Metal GPU; `frappe/helpdesk` runs via Rosetta `linux/amd64` |
 | **Windows 11 Workstation** | x86_64 · Windows 11 | Docker Desktop + Native Windows (`uv`) / WSL 2 (`linux/amd64`) | **Provisional** | — | Awaiting live Windows host verification |
 | **Linux Server / Remote VM** | x86_64 / ARM64 · Ubuntu 24.04 | Docker Engine + Compose plugin | **Provisional** | — | Awaiting live standalone Linux VM run |
@@ -55,11 +55,11 @@ Standards attestations follow a strict 4-state model (`PASS`, `FAIL`, `PROVISION
 
 ### Remote Connections
 
-> Provisionally empty until cross-machine remote tests are confirmed. Follow the step-by-step macOS, Windows, and Linux remote testing procedure in [`docs/HUMAN-VALIDATION-RUNBOOK.md`](./HUMAN-VALIDATION-RUNBOOK.md).
+> Follow the step-by-step macOS, Windows, and Linux remote testing procedure in [`docs/HUMAN-VALIDATION-RUNBOOK.md`](./HUMAN-VALIDATION-RUNBOOK.md).
 
 | Client Device | Target Host | Transport & Ingress | Status | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| **MacBook Pro** | Mac Mini | LAN / Tailscale · Caddy HTTPS (`EDUOSS_DOMAIN`) | **Provisional** | Pending live cross-machine test |
+| **MacBook Pro** | Mac Mini | LAN mDNS · Caddy HTTPS (`EDUOSS_DOMAIN`) | **Certified** | Passed `make verify-remote` (strict TLS `/caddy-healthz`, `:11434` Ollama port block, remote Diamond E2E, full Security Red-Team, 4-role Edge browser E2E) plus live visual spot check in Edge |
 | **Windows Laptop** | Mac Mini | LAN / Tailscale · Caddy HTTPS (`EDUOSS_DOMAIN`) | **Provisional** | Pending live cross-machine test |
 | **Remote Browser** | Ubuntu Demo VM (`cloud-init.yaml`) | HTTPS (`nip.io` / custom DNS · Caddy ACME) | **Provisional** | Pending live VM test |
 
@@ -67,6 +67,8 @@ Standards attestations follow a strict 4-state model (`PASS`, `FAIL`, `PROVISION
 
 | Target | Gate Checklist | Passed Checks & Evidence |
 | :--- | :--- | :--- |
+| **Mac Mini** (`linux/arm64` Colima) | Checklist 1 (Host) | `make reset && make demo-up HOST=<center-node>.local` (`--scale full`), `make doctor` (`FAIL=0`), exported internal Root CA (`make export-ca`), host Ollama bound strictly to `127.0.0.1:11434` |
+| **MacBook Pro -> Mac Mini** (LAN mDNS) | Checklist 2 (Remote) | `make verify-remote BASE_URL=https://<center-node>.local BROWSER=msedge` (`PASSED`: strict HTTPS `/caddy-healthz`, `:11434` unreachable, remote Diamond E2E, full Security Red-Team, 4-role strict-TLS Edge browser E2E) plus live Edge spot check |
 | **MacBook Pro** (`linux/arm64` Colima) | Checklist 1 (Host) | `make bootstrap`; `make reset && make demo-up` (`--scale full`, `dbt build` `PASS=178 WARN=0 ERROR=0`); `make doctor` (`FAIL=0`); `verify_portal_e2e.py --include-mlflow --include-ide --include-decider` (`passed: true`, 4 roles); local Ollama `gemma4:26b` (`nvfp4` Metal GPU MLX) Text-to-SQL & Decider; `caddy` (`0` zombies, `healthy`) |
 | **Safari** (`WebKit 27.2`, macOS) | Checklist 3 (Browser) | `verify_portal_e2e.py --browser webkit --strict-tls --include-mlflow --include-ide --include-ide-notebook` (`passed: true`, 4 roles, `page_errors=[]`, `failed_assets=[]`, `ide_notebook` 3 cells / `eduoss-venv` / executed); interactive Superset tabs, OpenMetadata, Cookbook, Dagster, Tabularis, MLflow, `/sso/frappe`, and Private Window sign-off |
 | **Microsoft Edge** (macOS) | Checklist 3 (Browser) | `verify_portal_e2e.py --browser msedge --strict-tls --include-mlflow --include-ide --include-ide-notebook` (`passed: true`, 4 roles, `page_errors=[]`, `failed_assets=[]`, `ide_notebook` 3 cells / `eduoss-venv` / executed); interactive Superset tabs, OpenMetadata, Cookbook, Dagster, Tabularis, MLflow, `/sso/frappe` |
@@ -80,6 +82,6 @@ Standards attestations follow a strict 4-state model (`PASS`, `FAIL`, `PROVISION
 | **Diamond Service-Delivery (`demo` Live Stack)** | `tier2_live_local` | **Certified** | `make verify SUITE=diamond` (`FAIL=0`): Caddy HTTPS + OIDC/JWKS + WS routes, Superset tab-scoped native filters (`0` rejected) + Dean CSV block, `make verify` live seams, backup readiness & VM memory ceiling (`<= 12 GiB`) |
 | **Adversarial Red-Team (`demo` Live Stack)** | `tier2_live_local` | **Certified** | `make security REDTEAM=1` (`FAIL=0`): Caddy edge header-spoofing/CRLF/open-redirect blocks, role boundaries, workspace traversal neutralization, DuckDB SQL/prompt-injection/FERPA small-cell masking, AI `>64KB` cap + `429`/DRR/cancel, `:ro` tamper block & internal-network egress block |
 | **Hash-Chained Verification Ledger** | `tier2_live_local` | **Certified** | `data/audit/verification_ledger.jsonl` (`chain_valid: true`) automatically ingested by `make audit` |
-| **Remote 2-Machine & External Ollama Firewall** | `tier3_operator_cutover` | **Provisional** | `make verify SUITE=diamond --base-url https://<center-node>` — pending physical 2-machine LAN/Tailscale run |
+| **Remote 2-Machine & External Ollama Firewall** | `tier3_operator_cutover` | **Certified** | `make verify-remote BASE_URL=https://<center-node>.local BROWSER=msedge` passed from MacBook Pro to Mac Mini over LAN mDNS with strict TLS and external `:11434` blocked (Windows laptop & Ubuntu VM still pending) |
 | **Campus `standup` External OIDC MFA & Email Relay** | `tier3_operator_cutover` | **Provisional** | `make verify SUITE=diamond --mode standup` & `make security REDTEAM=1 --mode standup` — pending live institutional IdP & IMAP/SMTP cutover |
 | **Off-Site S3 Replication & Signed GHCR Supply Chain (`cosign`/SBOM)** | `tier3_operator_cutover` | **Provisional** | `make security` & live `make restore-drill` — executed at `v0.5.0` release tag & campus cutover |

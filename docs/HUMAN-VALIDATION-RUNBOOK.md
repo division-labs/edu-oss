@@ -49,7 +49,7 @@ Run these steps on the remote client laptop (for example, a MacBook Pro, Windows
 
    | Client OS | Trust Command |
    | :--- | :--- |
-   | macOS | `security add-trusted-cert -d -r trustRoot -k ~/Library/Keychains/login.keychain-db eduoss-caddy-root-ca.crt` |
+   | macOS | `sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain eduoss-caddy-root-ca.crt` |
    | Windows 11 (Admin PowerShell) | `Import-Certificate -FilePath .\eduoss-caddy-root-ca.crt -CertStoreLocation Cert:\LocalMachine\Root` |
    | Ubuntu / Debian Linux | `sudo cp eduoss-caddy-root-ca.crt /usr/local/share/ca-certificates/eduoss-root.crt && sudo update-ca-certificates` |
 
@@ -68,7 +68,7 @@ Run these steps on the remote client laptop (for example, a MacBook Pro, Windows
 
 ## 3. Automated Remote Certification Suite
 
-On a remote test laptop, install only the lightweight `remote-qa` client dependencies (`requests`, `cryptography`, `playwright` — no dbt, DuckDB, or DB drivers required):
+On a remote test laptop, install only the lightweight `remote-qa` client dependencies (no dbt, ML libraries, or campus DB drivers required):
 
 | Platform | Thin Client Install | One-Command Remote Certification |
 | :--- | :--- | :--- |
