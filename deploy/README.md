@@ -33,4 +33,4 @@ make iac         # Re-render OpenTofu, Ansible CIS, cloud-init-cis & Helm from p
 make iac CHECK=1         # Verify committed IaC matches the active provision schema (zero drift)
 ```
 
-For full operator walkthroughs, see [`docs/REMOTE-DEMO-VM.md`](../docs/REMOTE-DEMO-VM.md) and [`docs/CAMPUS-CUTOVER-RUNBOOK.md`](../docs/CAMPUS-CUTOVER-RUNBOOK.md).
+For full operator walkthroughs, see [`docs/IT-PROVISIONING.md`](../docs/IT-PROVISIONING.md) and [`docs/CAMPUS-CUTOVER-RUNBOOK.md`](../docs/CAMPUS-CUTOVER-RUNBOOK.md).
