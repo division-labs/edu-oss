@@ -8,7 +8,6 @@ import runpy
 import sys
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 from markdown_it import MarkdownIt
@@ -29,6 +28,10 @@ _SCRIPTS_DIR = str(_REPO_ROOT / "scripts")
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 from console_provisioners import resolve_blueprint_path
+from runtime_env import (
+    is_production_env as is_production_env,
+    origin_for_prefixed_url as _origin_for_prefixed_url,
+)
 from runtime_secrets import get_secret
 from service_clients import login_superset
 
@@ -69,15 +72,6 @@ DAGSTER_PUBLIC_URL = _PUBLIC_URLS["dagster"]
 OPENMETADATA_PUBLIC_URL = _PUBLIC_URLS["openmetadata"]
 COOKBOOK_PUBLIC_URL = _PUBLIC_URLS["cookbook"]
 EDUAI_PUBLIC_URL = _PUBLIC_URLS["eduai"]
-
-
-def _origin_for_prefixed_url(url: str, path_prefix: str) -> str:
-    """Strip a single-host path prefix (e.g. /helpdesk, /superset) to obtain the root origin."""
-    parsed = urlparse(url)
-    if parsed.path.rstrip("/") == path_prefix and parsed.scheme and parsed.netloc:
-        return f"{parsed.scheme}://{parsed.netloc}"
-    return url.rstrip("/")
-
 
 FRAPPE_PUBLIC_ORIGIN = _origin_for_prefixed_url(FRAPPE_PUBLIC_URL, "/helpdesk")
 SUPERSET_PUBLIC_ORIGIN = _origin_for_prefixed_url(SUPERSET_PUBLIC_URL, "/superset")
@@ -1332,13 +1326,6 @@ def _fetch_superset_saved_query_urls() -> dict[str, str]:
         }
     except requests.RequestException:
         return {}
-
-
-def is_production_env() -> bool:
-    r"""Return True when EDUOSS_ENV=production or EDUOSS_SECURITY_PROFILE=standup (skips Layer 3 demo fixtures)."""
-    env_mode = os.getenv("EDUOSS_ENV", "demo").strip().lower()
-    sec_profile = os.getenv("EDUOSS_SECURITY_PROFILE", "demo").strip().lower()
-    return env_mode == "production" or sec_profile == "standup"
 
 
 def main() -> None:

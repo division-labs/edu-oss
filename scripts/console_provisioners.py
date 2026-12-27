@@ -21,6 +21,11 @@ from minio.commonconfig import ENABLED
 from minio.versioningconfig import VersioningConfig
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.runtime_env import is_production_env as is_production_env
+from scripts.runtime_secrets import get_secret as _resolve_secret
 
 MINIO_REQUIRED_BUCKETS: tuple[str, ...] = (
     "lakehouse-bronze",
@@ -46,13 +51,6 @@ LAKEHOUSE_REQUIRED_TABLES: frozenset[tuple[str, str]] = frozenset(
 )
 
 
-def is_production_env() -> bool:
-    """Return True when EDUOSS_ENV=production or EDUOSS_SECURITY_PROFILE=standup (Layer 3 demo fixtures off)."""
-    env_mode = os.getenv("EDUOSS_ENV", "demo").strip().lower()
-    sec_profile = os.getenv("EDUOSS_SECURITY_PROFILE", "demo").strip().lower()
-    return env_mode == "production" or sec_profile == "standup"
-
-
 def should_skip_synthetic_sis(repo_root: Path = REPO_ROOT) -> bool:
     """Return True when synthetic SIS data must be skipped (production, standup, campus mode, or initialized marker)."""
     source_mode = os.getenv("SOURCE_MODE", "synthetic").strip().lower()
@@ -72,14 +70,6 @@ def resolve_blueprint_path(relative_path: str, repo_root: Path = REPO_ROOT) -> P
         if candidate.is_file():
             return candidate
     return repo_root / relative_path
-
-
-def _resolve_secret(key: str, default: str = "") -> str:
-    fp = os.getenv(f"{key}_FILE", "").strip()
-    if fp and Path(fp).is_file():
-        return Path(fp).read_text(encoding="utf-8").strip()
-    val = os.getenv(key, "").strip()
-    return val if val else default
 
 
 def ensure_minio_buckets() -> None:

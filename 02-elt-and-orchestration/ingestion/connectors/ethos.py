@@ -16,11 +16,9 @@ References:
 from __future__ import annotations
 
 import os
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
-from urllib.parse import quote_plus
 
 import dlt
 import requests
@@ -644,33 +642,15 @@ def get_ethos_resource_specs(
 
 
 def _get_secret(key: str, default: str = "") -> str:
-    scripts_dir = str(REPO_ROOT / "scripts")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    from runtime_secrets import get_secret
+    from ingestion.connectors.router import get_connector_secret
 
-    return get_secret(key, default)
+    return get_connector_secret(key, default)
 
 
 def _resolve_destination(config: ConnectorConfig) -> Any:
-    if config.ingestion_target == "postgres_ods":
-        scripts_dir = str(REPO_ROOT / "scripts")
-        if scripts_dir not in sys.path:
-            sys.path.insert(0, scripts_dir)
-        from runtime_secrets import get_pg_connect_kwargs, get_secret
+    from ingestion.connectors.router import resolve_dlt_destination
 
-        kw = get_pg_connect_kwargs()
-        host = os.getenv("ODS_POSTGRES_HOST", "").strip() or str(kw["host"])
-        port = int(os.getenv("ODS_POSTGRES_PORT", "").strip() or str(kw["port"]))
-        db = os.getenv("ODS_POSTGRES_DB", "").strip() or str(kw["dbname"])
-        user = quote_plus(os.getenv("ODS_POSTGRES_USER", "").strip() or str(kw["user"]))
-        pw = quote_plus(get_secret("ODS_POSTGRES_PASSWORD", "") or str(kw["password"]))
-        sslmode = str(kw.get("sslmode", "prefer"))
-        return dlt.destinations.postgres(f"postgresql://{user}:{pw}@{host}:{port}/{db}?sslmode={sslmode}")
-
-    from ingestion.connectors.router import make_duckdb_destination
-
-    return make_duckdb_destination(config.duckdb_path)
+    return resolve_dlt_destination(config)
 
 
 def exchange_ethos_api_key(base_url: str, api_key: str, timeout: int = 15) -> str:

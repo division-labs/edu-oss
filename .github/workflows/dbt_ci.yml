@@ -82,10 +82,11 @@ jobs:
           uv run sqlfluff lint 02-elt-and-orchestration/university_analytics/models
           uv run sqlfluff lint --templater jinja 02-elt-and-orchestration/university_analytics/models/adapters
 
-      - name: Run dbt build & audit_helper shadow reconciliation
+      - name: Run dbt build, docs catalog & audit_helper shadow reconciliation
         run: |
           cd 02-elt-and-orchestration/university_analytics
           uv run dbt build
+          uv run dbt docs generate
           uv run dbt run-operation compare_census_totals
 
       - name: Run full pytest suite (RLS isolation + Phases 3-6 guardrails)
