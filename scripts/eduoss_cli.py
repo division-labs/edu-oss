@@ -52,7 +52,7 @@ def cmd_bootstrap(repo_root: Path = REPO_ROOT, *, remote_qa: bool = False) -> in
 
         # Describe the selected extra set before invoking `uv` or `pip`.
         step_label = (
-            "Provisioning lightweight remote-qa .venv (requests, cryptography, playwright)"
+            "Provisioning lightweight remote-qa .venv (remote certification client deps)"
             if remote_qa
             else "Provisioning Python 3.12 .venv & dependencies"
         )

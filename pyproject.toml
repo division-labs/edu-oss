@@ -66,6 +66,12 @@ remote-qa = [
   "requests>=2.32",
   "cryptography>=43.0",
   "playwright>=1.49",
+  "pydantic>=2.9",
+  "pyyaml>=6.0",
+  "python-dotenv>=1.0",
+  "sqlglot>=25.0",
+  "duckdb>=1.1",
+  "minio>=7.2",
 ]
 
 [tool.setuptools]

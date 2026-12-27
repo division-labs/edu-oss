@@ -2014,8 +2014,16 @@ def demo_up(
         with ui.step("Bootstrapping consoles & verifying HTTPS/OIDC", done_label="Consoles & HTTPS/OIDC ready"):
             _bootstrap_consoles(repo_root, env, fresh_seed=fresh_seed, ui=ui, dev_mount=dev_mount)
             ui.update("Verifying Caddy HTTPS & Dex OIDC discovery")
-            # Resolve public URL and local demo CA trust bundle for HTTPS readiness probes.
+            # Resolve public URL, classify loopback vs remote host, and export remote Root CA before probing.
             base_url = env["EDUOSS_BASE_URL"]
+            domain = (env.get("EDUOSS_DOMAIN") or "localhost").strip().lower()
+            is_remote_host = domain not in _DEMO_LOOPBACK_HOSTS
+            tls_mode = (env.get("EDUOSS_TLS_MODE") or "internal").strip().lower()
+            # Export Caddy's internal Root CA ahead of the strict-TLS readiness loop for non-loopback hosts.
+            remote_ca_info: dict[str, object] = {}
+            if is_remote_host and tls_mode == "internal":
+                remote_ca_info = export_caddy_root_ca(repo_root, project_name=DEMO_PROJECT)
+            # Pick the matching local/exported CA bundle for HTTPS verification.
             ca_verify = resolve_local_ca_verify(repo_root, env)
             probe_verify: bool | str = ca_verify if isinstance(ca_verify, str) else False
             # Poll local Caddy HTTPS healthz and Dex `.well-known/openid-configuration` up to 60s.
@@ -2023,6 +2031,11 @@ def demo_up(
             while time.monotonic() < deadline:
                 # Ignore transient TLS/connection errors while Caddy and Dex finalize startup.
                 try:
+                    # Retry remote Caddy Root CA export inside the probe window if Caddy just finished PKI init.
+                    if is_remote_host and tls_mode == "internal" and not remote_ca_info.get("exported"):
+                        remote_ca_info = export_caddy_root_ca(repo_root, project_name=DEMO_PROJECT)
+                        ca_verify = resolve_local_ca_verify(repo_root, env)
+                        probe_verify = ca_verify if isinstance(ca_verify, str) else False
                     # Suppress self-signed HTTPS warnings only when probing without local CA cert.
                     with warnings.catch_warnings():
                         if probe_verify is False:
@@ -2042,11 +2055,8 @@ def demo_up(
 
     # Print live Portal URL, optional macOS CA trust tip, and demo persona credentials.
     portal_url = f"{base_url}/"
-    domain = (env.get("EDUOSS_DOMAIN") or "localhost").strip().lower()
-    is_remote_host = domain not in _DEMO_LOOPBACK_HOSTS
-    # Export Caddy's internal Root CA and SHA-256 fingerprint automatically for remote LAN hosts.
-    remote_ca_info: dict[str, object] = {}
-    if is_remote_host and (env.get("EDUOSS_TLS_MODE") or "internal").strip().lower() == "internal":
+    # Ensure Caddy's internal Root CA is exported for remote hosts if not already captured during probing.
+    if is_remote_host and tls_mode == "internal" and not remote_ca_info.get("exported"):
         remote_ca_info = export_caddy_root_ca(repo_root, project_name=DEMO_PROJECT)
     # Check macOS trust hint and print launch banner.
     ca_hint = _macos_ca_trust_hint(repo_root, env)

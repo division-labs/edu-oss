@@ -835,6 +835,33 @@ def test_remote_testing_cli_host_binding_ca_fingerprint_and_ollama_guard(
     monkeypatch.setenv("EDUOSS_ENV", "demo")
     assert vr.resolve_remote_mode("standup") == "standup"
 
+    # 4d. verify_remote expands ~ in --ca-cert and resolve_local_ca_verify never uses loopback demo CA for remote hosts
+    from scripts.runtime_env import resolve_local_ca_verify
+
+    expanded = vr.normalize_ca_cert_path("~/Downloads/eduoss-caddy-root-ca.crt")
+    assert expanded is not None and not expanded.startswith("~") and expanded.endswith("eduoss-caddy-root-ca.crt")
+
+    fake_home = tmp_path / "home"
+    loopback_ca = fake_home / ".eduoss" / "demo-tls" / "root.crt"
+    loopback_ca.parent.mkdir(parents=True)
+    loopback_ca.write_text("loopback-ca", encoding="utf-8")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_home))
+
+    assert resolve_local_ca_verify(tmp_path, {"EDUOSS_DOMAIN": "localhost"}) == str(loopback_ca)
+    assert resolve_local_ca_verify(tmp_path, {"EDUOSS_DOMAIN": "demo.university.edu"}) is True
+    remote_exported = tmp_path / "data" / "exports" / "eduoss-caddy-root-ca.crt"
+    remote_exported.parent.mkdir(parents=True)
+    remote_exported.write_text("remote-ca", encoding="utf-8")
+    assert resolve_local_ca_verify(tmp_path, {"EDUOSS_DOMAIN": "demo.university.edu"}) == str(remote_exported)
+
+    # 4e. pyproject.toml remote-qa extra includes all transitive deps required by verify-remote suites
+    import tomllib
+
+    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    remote_qa_deps = " ".join(pyproject["project"]["optional-dependencies"]["remote-qa"]).lower()
+    for pkg in ("requests", "cryptography", "playwright", "pydantic", "pyyaml", "python-dotenv", "sqlglot", "duckdb", "minio"):
+        assert pkg in remote_qa_deps
+
     # 5. demo_up --host binds EDUOSS_DOMAIN and portal_url cleanly in dry-run
     demo_mod = runpy.run_path(str(REPO_ROOT / "scripts" / "demo_stack.py"))
     (tmp_path / ".env").write_text("EDUOSS_DOMAIN=localhost\n", encoding="utf-8")

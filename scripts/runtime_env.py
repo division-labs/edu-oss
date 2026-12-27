@@ -395,6 +395,9 @@ def wait_for_exited_zero(container: str, timeout_s: int = 420) -> None:
     raise RuntimeError(f"Timed out waiting for init container {container}.{container_logs_tail(container)}")
 
 
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
 def resolve_local_ca_verify(
     repo_root: Path,
     env_map: dict[str, str] | None = None,
@@ -411,16 +414,36 @@ def resolve_local_ca_verify(
     # Check explicit `EDUOSS_CA_CERT` override before probing demo/standup CA locations.
     src = env_map if env_map is not None else os.environ
     explicit = str(src.get("EDUOSS_CA_CERT", "")).strip()
-    if explicit and Path(explicit).is_file():
-        return explicit
-    # Probe demo TLS directory, repo TLS cert directory, and `~/.eduoss/demo-tls/root.crt`.
+    if explicit:
+        # Expand user-home shortcuts (`~`) so CLI flags like `CA_CERT=~/Downloads/...` resolve cleanly.
+        explicit_path = Path(explicit).expanduser()
+        if explicit_path.is_file():
+            return str(explicit_path)
+
+    # Determine whether the configured origin is loopback before considering local demo-tls CAs.
+    raw_domain = str(src.get("EDUOSS_DOMAIN", "")).strip().lower()
+    if not raw_domain:
+        # Fall back to extracting the hostname from EDUOSS_BASE_URL when EDUOSS_DOMAIN is unset.
+        base_url = str(src.get("EDUOSS_BASE_URL", "")).strip()
+        raw_domain = (urlparse(base_url).hostname or "").strip().lower() if base_url else "localhost"
+    is_loopback = raw_domain in _LOOPBACK_HOSTS
+
+    # Probe demo TLS directory (loopback only), BYO campus CA, and exported Caddy internal Root CA.
     demo_dir = str(src.get("EDUOSS_DEMO_TLS_DIR", "")).strip()
-    # Order candidate root CA locations from most specific (demo override) to user-home fallback.
-    candidates = [
-        *( [Path(demo_dir) / "root.crt"] if demo_dir else [] ),
-        repo_root / "deploy" / "tls" / "certs" / "ca.crt",
-        Path.home() / ".eduoss" / "demo-tls" / "root.crt",
-    ]
+    exported_ca = repo_root / "data" / "exports" / "eduoss-caddy-root-ca.crt"
+    byo_ca = repo_root / "deploy" / "tls" / "certs" / "ca.crt"
+    if is_loopback:
+        # Order candidate root CA locations from most specific (demo override) to user-home fallback.
+        candidates = [
+            *([Path(demo_dir).expanduser() / "root.crt"] if demo_dir else []),
+            byo_ca,
+            # Prefer user-home demo-tls root CA before any exported Caddy internal CA on loopback.
+            Path.home() / ".eduoss" / "demo-tls" / "root.crt",
+            exported_ca,
+        ]
+    else:
+        # Non-loopback hosts never mount `~/.eduoss/demo-tls/root.crt`; probe BYO and exported remote CAs only.
+        candidates = [byo_ca, exported_ca]
     # Return first existing CA certificate path, else fall back to system trust (`True`).
     for cand in candidates:
         if cand.is_file():
