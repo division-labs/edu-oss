@@ -175,14 +175,28 @@ def resolve_ollama_topology(
 
 
 def is_production_env() -> bool:
-    """Return True when EDUOSS_ENV=production or EDUOSS_SECURITY_PROFILE=standup."""
+    """Return ``True`` when ``EDUOSS_ENV=production`` or ``EDUOSS_SECURITY_PROFILE=standup``.
+
+    Returns:
+        Boolean indicating whether standup or production hardening is active.
+    """
+    # Resolve active runtime tier and security profile to gate demo fixtures.
     env_mode = os.getenv("EDUOSS_ENV", "demo").strip().lower()
     sec_profile = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if env_mode == "production" else "demo").strip().lower()
     return env_mode == "production" or sec_profile == "standup"
 
 
 def origin_for_prefixed_url(url: str, path_prefix: str) -> str:
-    """Strip a single-host path prefix (e.g. /helpdesk, /superset) to obtain the root origin."""
+    """Strip a single-host path prefix (e.g. ``/helpdesk``, ``/superset``) to obtain the root origin.
+
+    Args:
+        url: Configured public URL possibly ending in ``path_prefix``.
+        path_prefix: Expected single-host reverse-proxy mount path to strip.
+
+    Returns:
+        Normalized origin URL without trailing slash or ``path_prefix``.
+    """
+    # Parse scheme and host so single-host path routes resolve cleanly to origin.
     parsed = urlparse(url)
     if parsed.path.rstrip("/") == path_prefix and parsed.scheme and parsed.netloc:
         return f"{parsed.scheme}://{parsed.netloc}"

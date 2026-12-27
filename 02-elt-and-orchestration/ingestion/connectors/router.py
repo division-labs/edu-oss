@@ -164,32 +164,54 @@ def make_duckdb_destination(duckdb_path: Path) -> Any:
 
 
 def get_connector_secret(key: str, default: str = "") -> str:
-    """Resolve a campus connector secret via fail-closed `*_FILE` or environment variable."""
+    """Resolve a campus connector secret via fail-closed ``*_FILE`` or environment variable.
+
+    Args:
+        key: Base environment variable or Docker secret key name.
+        default: Fallback string returned when neither file nor env var is set.
+
+    Returns:
+        Resolved secret string value.
+    """
+    # Ensure `scripts/` is on `sys.path` when connectors run outside repo root.
     scripts_dir = str(REPO_ROOT / "scripts")
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
+    # Delegate fail-closed `<KEY>_FILE` vs env lookup to shared `runtime_secrets`.
     from runtime_secrets import get_secret
 
     return get_secret(key, default)
 
 
 def resolve_dlt_destination(config: ConnectorConfig) -> Any:
-    """Return a configured dlt Postgres ODS or DuckDB destination matching `config.ingestion_target`."""
+    """Return a configured ``dlt`` Postgres ODS or DuckDB destination matching ``config.ingestion_target``.
+
+    Args:
+        config: Active ``ConnectorConfig`` specifying target mode and DuckDB path.
+
+    Returns:
+        Configured ``dlt.destinations.postgres`` or ``dlt.destinations.duckdb`` object.
+    """
     if config.ingestion_target == "postgres_ods":
+        # Add `scripts/` so shared `runtime_secrets` resolves ODS/SIS credentials.
         scripts_dir = str(REPO_ROOT / "scripts")
         if scripts_dir not in sys.path:
             sys.path.insert(0, scripts_dir)
         from runtime_secrets import get_pg_connect_kwargs, get_secret
 
+        # Allow dedicated `ODS_POSTGRES_*` overrides while inheriting SIS defaults.
         kw = get_pg_connect_kwargs()
         host = os.getenv("ODS_POSTGRES_HOST", "").strip() or str(kw["host"])
         port = int(os.getenv("ODS_POSTGRES_PORT", "").strip() or str(kw["port"]))
         db = os.getenv("ODS_POSTGRES_DB", "").strip() or str(kw["dbname"])
+        # URL-encode credentials so special characters never corrupt the Postgres DSN.
         user = quote_plus(os.getenv("ODS_POSTGRES_USER", "").strip() or str(kw["user"]))
         pw = quote_plus(get_secret("ODS_POSTGRES_PASSWORD", "") or str(kw["password"]))
+        # Preserve configured TLS `sslmode` when constructing the dlt Postgres URI.
         sslmode = str(kw.get("sslmode", "prefer"))
         return dlt.destinations.postgres(f"postgresql://{user}:{pw}@{host}:{port}/{db}?sslmode={sslmode}")
 
+    # Default lakehouse target lands directly in Server 2 DuckDB.
     return make_duckdb_destination(config.duckdb_path)
 
 SOURCE_MODES = ("synthetic", "campus")
