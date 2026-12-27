@@ -226,7 +226,7 @@ def run_remote_verification(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run strict-TLS cross-platform remote certification against an EduOSS host.")
-    parser.add_argument("--base-url", required=True, help="Target HTTPS Portal origin (e.g., https://mac-mini.local)")
+    parser.add_argument("--base-url", required=True, help="Target HTTPS Portal origin (e.g., https://demo.university.edu)")
     parser.add_argument("--mode", choices=("auto", "demo", "standup"), default="auto", help="Certification posture (default: auto)")
     parser.add_argument("--browser", default="", help="Playwright browser channel (msedge, chrome, webkit, firefox, chromium)")
     parser.add_argument("--ca-cert", default="", help="Optional path to exported eduoss-caddy-root-ca.crt for strict TLS")

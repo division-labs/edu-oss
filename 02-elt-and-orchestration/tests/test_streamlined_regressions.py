@@ -753,8 +753,8 @@ def test_remote_testing_cli_host_binding_ca_fingerprint_and_ollama_guard(
 
     # 1. verify_remote rejects plaintext http:// and normalizes https:// origins
     with pytest.raises(ValueError, match="https://"):
-        vr.validate_remote_base_url("http://mac-mini.local")
-    assert vr.validate_remote_base_url("https://mac-mini.local/") == "https://mac-mini.local"
+        vr.validate_remote_base_url("http://demo.university.edu")
+    assert vr.validate_remote_base_url("https://demo.university.edu/") == "https://demo.university.edu"
 
     # 2. Ollama external port check skips loopback, passes when remote :11434 is blocked, fails when reachable
     assert vr.check_remote_ollama_blocked("https://localhost")["passed"] is True
@@ -765,17 +765,17 @@ def test_remote_testing_cli_host_binding_ca_fingerprint_and_ollama_guard(
         raise requests.ConnectionError("refused")
 
     monkeypatch.setattr(vr.requests, "get", _conn_refused)
-    assert vr.check_remote_ollama_blocked("https://mac-mini.local")["passed"] is True
+    assert vr.check_remote_ollama_blocked("https://demo.university.edu")["passed"] is True
 
     class _ExposedResp:
         status_code = 200
 
     monkeypatch.setattr(vr.requests, "get", lambda *_a, **_kw: _ExposedResp())
-    exposed = vr.check_remote_ollama_blocked("https://mac-mini.local")
+    exposed = vr.check_remote_ollama_blocked("https://demo.university.edu")
     assert exposed["passed"] is False and "SECURITY FAIL" in str(exposed["detail"])
 
     # 3. Remote command suite enforces --strict-tls on browser E2E
-    cmds = dict(vr.build_remote_suite_commands(python_bin="py", base_url="https://mac-mini.local", mode="standup", browser="msedge"))
+    cmds = dict(vr.build_remote_suite_commands(python_bin="py", base_url="https://demo.university.edu", mode="standup", browser="msedge"))
     assert "--strict-tls" in cmds["portal_browser_e2e"]
     assert "scripts/verify_diamond_e2e.py" in cmds["diamond_e2e"]
     assert "scripts/security_redteam.py" in cmds["security_redteam"]
@@ -838,8 +838,8 @@ def test_remote_testing_cli_host_binding_ca_fingerprint_and_ollama_guard(
     # 5. demo_up --host binds EDUOSS_DOMAIN and portal_url cleanly in dry-run
     demo_mod = runpy.run_path(str(REPO_ROOT / "scripts" / "demo_stack.py"))
     (tmp_path / ".env").write_text("EDUOSS_DOMAIN=localhost\n", encoding="utf-8")
-    plan = demo_mod["demo_up"](repo_root=tmp_path, host="mac-mini.local", open_browser=False, dry_run=True)
-    assert plan["portal_url"] == "https://mac-mini.local/"
+    plan = demo_mod["demo_up"](repo_root=tmp_path, host="demo.university.edu", open_browser=False, dry_run=True)
+    assert plan["portal_url"] == "https://demo.university.edu/"
 
 
 

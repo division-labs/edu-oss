@@ -107,7 +107,7 @@ def test_diamond_plan_memory_parser_and_cli_dry_run() -> None:
         verify_diamond_e2e._check_live_seams_contract,
         verify_diamond_e2e._check_backup_restore_and_memory_budget,
     ):
-        st_remote, tier_remote, _ = fn("https://mac-mini.local", "demo", {}, None, 12.0, 11434)
+        st_remote, tier_remote, _ = fn("https://demo.university.edu", "demo", {}, None, 12.0, 11434)
         assert st_remote == "PROVISIONAL"
         assert tier_remote == "tier3_operator_cutover"
         st_local, _, _ = fn("https://localhost", "demo", {}, None, 12.0, 11434)

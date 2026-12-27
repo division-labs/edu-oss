@@ -374,7 +374,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--scale", choices=("ci", "full"), default="full", help="Synthetic SIS seed scale for demo-up")
     parser.add_argument("--pull", action="store_true", help="Force-pull latest GHCR images during demo-up")
     parser.add_argument("--build", action="store_true", help="Rebuild local Docker images during demo-up")
-    parser.add_argument("--host", default="", help="Remote hostname for demo-up (e.g., mac-mini.local)")
+    parser.add_argument("--host", default="", help="Remote hostname for demo-up (e.g., demo.university.edu)")
     parser.add_argument("--remote-qa", action="store_true", help="Install lightweight remote-qa client deps only during bootstrap")
     parser.add_argument("--base-url", default="", help="Target HTTPS Portal URL for verify-remote")
     parser.add_argument("--mode", choices=("auto", "demo", "standup"), default="auto", help="Certification posture for verify-remote")
