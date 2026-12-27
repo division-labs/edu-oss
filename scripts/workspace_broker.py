@@ -135,7 +135,7 @@ class BrokerConfig:
             idle_timeout_minutes=int(os.getenv("EDUOSS_USER_IDLE_TIMEOUT_MINUTES", "45")),
         )
         registry = os.getenv("EDUOSS_IMAGE_REGISTRY", "ghcr.io/division-labs").strip().rstrip("/")
-        tag = os.getenv("EDUOSS_IMAGE_TAG", "0.5.0-rc.4").strip() or "0.5.0-rc.4"
+        tag = os.getenv("EDUOSS_IMAGE_TAG", "0.5.0").strip() or "0.5.0"
         default_vsc_img = f"{registry}/eduoss-vscodium:{tag}"
         default_tab_img = f"{registry}/eduoss-tabularis:{tag}"
 
