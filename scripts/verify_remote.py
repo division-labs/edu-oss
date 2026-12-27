@@ -73,9 +73,18 @@ def default_browser_for_platform(system_name: str | None = None) -> str:
     return "chromium"
 
 
+def normalize_ca_cert_path(ca_cert: str | None) -> str | None:
+    """Expand user home shortcuts (`~`) on an optional CA certificate bundle path."""
+    cleaned = (ca_cert or "").strip()
+    if not cleaned:
+        return None
+    return str(Path(cleaned).expanduser())
+
+
 def check_remote_https_health(base_url: str, *, ca_cert: str | None = None, timeout: int = 10) -> RemoteStepResult:
     """Verify strict TLS HTTPS reachability at `/caddy-healthz`."""
-    verify: bool | str = ca_cert if ca_cert else True
+    resolved_ca = normalize_ca_cert_path(ca_cert)
+    verify: bool | str = resolved_ca if resolved_ca else True
     resp = requests.get(f"{base_url}/caddy-healthz", verify=verify, timeout=timeout)
     passed = resp.status_code == 200
     return {
@@ -172,10 +181,11 @@ def run_remote_verification(
     normalized_url = validate_remote_base_url(base_url)
     effective_mode = resolve_remote_mode(mode)
     selected_browser = (browser or "").strip() or default_browser_for_platform()
+    resolved_ca = normalize_ca_cert_path(ca_cert)
     steps: list[RemoteStepResult] = []
 
     try:
-        steps.append(check_remote_https_health(normalized_url, ca_cert=ca_cert))
+        steps.append(check_remote_https_health(normalized_url, ca_cert=resolved_ca))
     except (requests.RequestException, OSError) as exc:
         steps.append(
             {
@@ -189,9 +199,9 @@ def run_remote_verification(
 
     if all(bool(s.get("passed")) for s in steps):
         env_extra: dict[str, str] = {}
-        if ca_cert:
-            env_extra["EDUOSS_CA_CERT"] = ca_cert
-            env_extra["REQUESTS_CA_BUNDLE"] = ca_cert
+        if resolved_ca:
+            env_extra["EDUOSS_CA_CERT"] = resolved_ca
+            env_extra["REQUESTS_CA_BUNDLE"] = resolved_ca
         run_env = {**os.environ, **env_extra}
         cmds = build_remote_suite_commands(
             python_bin=sys.executable,

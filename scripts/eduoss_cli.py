@@ -37,7 +37,7 @@ def cmd_bootstrap(repo_root: Path = REPO_ROOT, *, remote_qa: bool = False) -> in
             py_venv = venv_executable("python", repo_root)
 
         step_label = (
-            "Provisioning lightweight remote-qa .venv (requests, cryptography, playwright)"
+            "Provisioning lightweight remote-qa .venv (remote certification client deps)"
             if remote_qa
             else "Provisioning Python 3.12 .venv & dependencies"
         )

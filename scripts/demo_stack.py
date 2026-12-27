@@ -1368,11 +1368,21 @@ def demo_up(
             _bootstrap_consoles(repo_root, env, fresh_seed=fresh_seed, ui=ui, dev_mount=dev_mount)
             ui.update("Verifying Caddy HTTPS & Dex OIDC discovery")
             base_url = env["EDUOSS_BASE_URL"]
+            domain = (env.get("EDUOSS_DOMAIN") or "localhost").strip().lower()
+            is_remote_host = domain not in _DEMO_LOOPBACK_HOSTS
+            tls_mode = (env.get("EDUOSS_TLS_MODE") or "internal").strip().lower()
+            remote_ca_info: dict[str, object] = {}
+            if is_remote_host and tls_mode == "internal":
+                remote_ca_info = export_caddy_root_ca(repo_root, project_name=DEMO_PROJECT)
             ca_verify = resolve_local_ca_verify(repo_root, env)
             probe_verify: bool | str = ca_verify if isinstance(ca_verify, str) else False
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline:
                 try:
+                    if is_remote_host and tls_mode == "internal" and not remote_ca_info.get("exported"):
+                        remote_ca_info = export_caddy_root_ca(repo_root, project_name=DEMO_PROJECT)
+                        ca_verify = resolve_local_ca_verify(repo_root, env)
+                        probe_verify = ca_verify if isinstance(ca_verify, str) else False
                     with warnings.catch_warnings():
                         if probe_verify is False:
                             warnings.simplefilter("ignore")
@@ -1387,10 +1397,7 @@ def demo_up(
                 raise RuntimeError(f"Timed out waiting for {base_url}/caddy-healthz and /dex OIDC discovery.")
 
     portal_url = f"{base_url}/"
-    domain = (env.get("EDUOSS_DOMAIN") or "localhost").strip().lower()
-    is_remote_host = domain not in _DEMO_LOOPBACK_HOSTS
-    remote_ca_info: dict[str, object] = {}
-    if is_remote_host and (env.get("EDUOSS_TLS_MODE") or "internal").strip().lower() == "internal":
+    if is_remote_host and tls_mode == "internal" and not remote_ca_info.get("exported"):
         remote_ca_info = export_caddy_root_ca(repo_root, project_name=DEMO_PROJECT)
     ca_hint = _macos_ca_trust_hint(repo_root, env)
     print()

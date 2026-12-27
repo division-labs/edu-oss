@@ -1699,8 +1699,14 @@ phase6 = [
 ]
 remote-qa = [
     { name = "cryptography" },
+    { name = "duckdb" },
+    { name = "minio" },
     { name = "playwright" },
+    { name = "pydantic" },
+    { name = "python-dotenv" },
+    { name = "pyyaml" },
     { name = "requests" },
+    { name = "sqlglot" },
 ]
 
 [package.metadata]
@@ -1715,6 +1721,7 @@ requires-dist = [
     { name = "dbt-duckdb", marker = "extra == 'phase2'", specifier = ">=1.8" },
     { name = "dlt", extras = ["duckdb", "filesystem", "postgres"], marker = "extra == 'phase2'", specifier = ">=1.0" },
     { name = "duckdb", marker = "extra == 'phase1'", specifier = ">=1.1" },
+    { name = "duckdb", marker = "extra == 'remote-qa'", specifier = ">=1.1" },
     { name = "fairlearn", marker = "extra == 'ml'", specifier = ">=0.12" },
     { name = "faker", marker = "extra == 'phase1'", specifier = ">=25.0" },
     { name = "imbalanced-learn", marker = "extra == 'ml'", specifier = ">=0.13" },
@@ -1722,6 +1729,7 @@ requires-dist = [
     { name = "ipywidgets", marker = "extra == 'ml'", specifier = ">=8.1" },
     { name = "jupyterlab", marker = "extra == 'ml'", specifier = ">=4.2" },
     { name = "minio", marker = "extra == 'phase1'", specifier = ">=7.2" },
+    { name = "minio", marker = "extra == 'remote-qa'", specifier = ">=7.2" },
     { name = "mlflow", marker = "extra == 'ml'", specifier = ">=3.18.0" },
     { name = "numpy", marker = "extra == 'phase6'", specifier = ">=1.26" },
     { name = "oracledb", marker = "extra == 'campus'", specifier = ">=2.0" },
@@ -1732,11 +1740,14 @@ requires-dist = [
     { name = "playwright", marker = "extra == 'remote-qa'", specifier = ">=1.49" },
     { name = "psycopg2-binary", marker = "extra == 'phase1'", specifier = ">=2.9" },
     { name = "pyarrow", marker = "extra == 'phase1'", specifier = ">=23.0.1" },
+    { name = "pydantic", marker = "extra == 'remote-qa'", specifier = ">=2.9" },
     { name = "pymssql", marker = "extra == 'campus'", specifier = ">=2.2" },
     { name = "pyright", marker = "extra == 'dev'", specifier = ">=1.1.390" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
     { name = "pytest", marker = "extra == 'phase1'", specifier = ">=8.0" },
     { name = "pytest-xdist", marker = "extra == 'dev'", specifier = ">=3.6" },
+    { name = "python-dotenv", marker = "extra == 'remote-qa'", specifier = ">=1.0" },
+    { name = "pyyaml", marker = "extra == 'remote-qa'", specifier = ">=6.0" },
     { name = "requests", marker = "extra == 'remote-qa'", specifier = ">=2.32" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6" },
     { name = "scikit-learn", marker = "extra == 'ml'", specifier = ">=1.5" },
@@ -1744,6 +1755,7 @@ requires-dist = [
     { name = "shap", marker = "extra == 'ml'", specifier = ">=0.46" },
     { name = "sqlfluff", marker = "extra == 'dev'", specifier = ">=3.1" },
     { name = "sqlfluff-templater-dbt", marker = "extra == 'dev'", specifier = ">=3.1" },
+    { name = "sqlglot", marker = "extra == 'remote-qa'", specifier = ">=25.0" },
     { name = "statsmodels", marker = "extra == 'ml'", specifier = ">=0.14" },
     { name = "xgboost", marker = "extra == 'ml'", specifier = ">=2.1" },
     { name = "zensical", marker = "extra == 'phase5'", specifier = ">=0.1.7" },

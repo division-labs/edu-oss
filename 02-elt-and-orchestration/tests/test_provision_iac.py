@@ -112,8 +112,22 @@ def test_setup_center_node_cross_platform_helpers(monkeypatch: pytest.MonkeyPatc
     pf = render_ollama_firewall_rules("darwin", port=11434)
     assert "block drop in proto tcp from any to any port 11434" in pf
     assert "pass in quick proto tcp from 172.16.0.0/12 to any port 11434" in pf
+    assert "192.168.0.0/16" not in pf
     ok, msg = check_disk_encryption_status("darwin", cmd_runner=lambda _c: SimpleNamespace(stdout="FileVault is On.\n", stderr=""))
     assert ok is True and "On" in msg
+
+    # macOS root/firewall-only guard never launches Colima under sudo
+    from scripts import setup_center_node as scn
+
+    colima_calls: list[list[str]] = []
+    monkeypatch.setattr(scn, "check_disk_encryption_status", lambda *_a, **_kw: (True, "FileVault is On."))
+    monkeypatch.setattr(scn, "is_running_as_root", lambda: True)
+    monkeypatch.setattr(scn.subprocess, "run", lambda c, **_kw: colima_calls.append(c))
+    assert scn.main(["--platform", "darwin"]) == 0
+    assert colima_calls == []
+    monkeypatch.setattr(scn, "is_running_as_root", lambda: False)
+    assert scn.main(["--platform", "darwin", "--firewall-only"]) == 0
+    assert colima_calls == []
 
     # Linux (LUKS + nftables)
     nft = render_ollama_firewall_rules("linux", port=11434)
