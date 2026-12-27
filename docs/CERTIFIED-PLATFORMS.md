@@ -33,7 +33,7 @@ Standards attestations follow a strict 4-state model (`PASS`, `FAIL`, `PROVISION
 
 ---
 
-## Release `v0.5.0-rc.x` (Current Pre-Release Candidates)
+## Release `v0.5.0` (Current GA Release)
 
 ### Local Host Platforms
 
