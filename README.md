@@ -12,6 +12,8 @@ Anyone preparing for a pre-census enrollment briefing recognizes a recurring hig
 
 This repository bridges foundational database systems research with the practical realities of leading a campus data, BI, or Institutional Research organization (Fournier, 2017; DeGrandis, 2022). Designed as an open-source analytics, governance, and reporting layer downstream of your existing campus ERP/SIS (Banner, Colleague, PeopleSoft, Workday Student, or Jenzabar), it pairs a low-cost open-source data stack (Docker/Colima, PostgreSQL 16 + PgBouncer, MinIO, DuckDB, dbt Core, Dagster OSS, OpenMetadata, Apache Superset, Frappe Helpdesk, and EduAI) with local AI-assisted engineering via Ollama (any local model; defaulting to `gemma4:26b`) so lean campus teams can unify technical architecture and cross-unit governance without commercial analytics SaaS lock-in.
 
+`edu-oss` is a community project built by and for higher-education Institutional Research, analytics, data engineering, and campus IT professionals. We aim to maintain a general, adaptable framework and starter templates across common campus use cases, and we welcome practitioner feedback in [GitHub Discussions](https://github.com/division-labs/edu-oss/discussions), [issues](https://github.com/division-labs/edu-oss/issues), and [`CONTRIBUTING.md`](./CONTRIBUTING.md) so the shared foundation serves institutions well.
+
 ---
 
 ## Where EduOSS Fits
@@ -26,8 +28,6 @@ EduOSS gives every office the same numbers to work from, without replacing the E
 | Reporting, governance, and service desk | Tableau or Power BI, Collibra, ServiceNow | Superset, OpenMetadata, Frappe Helpdesk, and optional local AI | IR with data stewards |
 
 Campuses can start with one layer and keep the tools they already use, such as Power BI or ServiceNow. The [cutover runbook](./docs/CAMPUS-CUTOVER-RUNBOOK.md) covers common starting points, and the [5-Year TCO Model](./07-executive-strategy-and-tco/5-Year-TCO-Model.md) compares the costs.
-
-`edu-oss` is a community project built by and for higher-education Institutional Research, analytics, data engineering, and campus IT professionals. We aim to maintain a general, adaptable framework and starter templates across common campus use cases, and we welcome practitioner feedback in [GitHub Discussions](https://github.com/division-labs/edu-oss/discussions), [issues](https://github.com/division-labs/edu-oss/issues), and [`CONTRIBUTING.md`](./CONTRIBUTING.md) so the shared foundation serves institutions well.
 
 ---
 
