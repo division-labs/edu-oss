@@ -318,7 +318,7 @@ class EduossProvisionConfig(BaseModel):
 
     schema_ref: str | None = Field(default=None, alias="$schema")
     schema_version: Literal["1.0"] = "1.0"
-    mode: Literal["dev", "demo", "sandbox", "production"] = "demo"
+    mode: Literal["demo", "sandbox", "production"] = "demo"
     security_profile: SecurityProfile | None = None
     source_mode: Literal["synthetic", "campus"] = "synthetic"
     calendar_system: Literal["SEMESTER", "QUARTER", "TRIMESTER"] = "SEMESTER"
@@ -345,6 +345,11 @@ class EduossProvisionConfig(BaseModel):
 
     @model_validator(mode="after")
     def _validate_topology(self) -> EduossProvisionConfig:
+        if self.mode == "demo" and self.source_mode == "campus":
+            raise ValueError(
+                "mode='demo' is reserved for source_mode='synthetic'. "
+                "Use mode='sandbox' or 'production' for source_mode='campus'."
+            )
         effective_sec = self.security_profile or ("standup" if self.mode == "production" else "demo")
         if self.mode == "production" and effective_sec != "standup":
             raise ValueError("mode='production' requires security_profile='standup'.")

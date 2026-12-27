@@ -1336,7 +1336,7 @@ def _fetch_superset_saved_query_urls() -> dict[str, str]:
 
 def is_production_env() -> bool:
     r"""Return True when EDUOSS_ENV=production or EDUOSS_SECURITY_PROFILE=standup (skips Layer 3 demo fixtures)."""
-    env_mode = os.getenv("EDUOSS_ENV", "dev").strip().lower()
+    env_mode = os.getenv("EDUOSS_ENV", "demo").strip().lower()
     sec_profile = os.getenv("EDUOSS_SECURITY_PROFILE", "demo").strip().lower()
     return env_mode == "production" or sec_profile == "standup"
 

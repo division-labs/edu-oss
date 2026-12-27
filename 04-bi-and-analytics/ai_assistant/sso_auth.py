@@ -62,14 +62,14 @@ def decode_jwt_claims_unverified(token: str) -> dict[str, object]:
 def verify_mfa_claims(
     headers: object,
     *,
-    default_env: str = "dev",
+    default_env: str = "demo",
     default_security_profile: str = "demo",
     require_mfa: bool | None = None,
     allowed_acr: set[str] | frozenset[str] | None = None,
     allowed_amr: set[str] | frozenset[str] | None = None,
 ) -> tuple[bool, str]:
     r"""Enforce explicit `acr`/`amr` MFA claim checks on verified proxy headers/JWTs when MFA is required."""
-    env_mode = os.getenv("EDUOSS_ENV", default_env).strip().lower() or "dev"
+    env_mode = os.getenv("EDUOSS_ENV", default_env).strip().lower() or "demo"
     sec_prof = os.getenv(
         "EDUOSS_SECURITY_PROFILE",
         "standup" if env_mode == "production" else default_security_profile,
@@ -158,9 +158,9 @@ class SsoBridgeContext:
 
 
 def _allow_demo_bridge(handler: _SsoRequestHandler, ctx: SsoBridgeContext) -> bool:
-    """Fail closed in standup or production; demo password bridges are dev/demo only."""
-    active_env = os.getenv("EDUOSS_ENV", ctx.eduoss_env).strip().lower() or "dev"
-    if handler._is_standup_mode() or active_env not in {"demo", "dev"}:
+    """Fail closed in sandbox, standup, or production; demo password bridges are demo only."""
+    active_env = os.getenv("EDUOSS_ENV", ctx.eduoss_env).strip().lower() or "demo"
+    if handler._is_standup_mode() or active_env != "demo":
         handler._send_bytes(
             b'{"error":"Demo SSO password bridge is disabled in standup/production; use native OIDC login."}',
             "application/json",

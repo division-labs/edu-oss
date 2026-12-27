@@ -389,9 +389,13 @@ def test_validate_env_allows_dev_and_blocks_prod_placeholders(tmp_path: Path) ->
     mod = runpy.run_path(str(REPO_ROOT / "scripts/validate_env.py"))
     validate_fn = mod["validate_environment"]
 
-    # Dev mode permits .env.example defaults
-    dev_cfg = validate_fn({"EDUOSS_ENV": "dev"})
-    assert dev_cfg.eduoss_env == "dev"
+    # Demo mode permits .env.example defaults
+    demo_default_cfg = validate_fn({"EDUOSS_ENV": "demo"})
+    assert demo_default_cfg.eduoss_env == "demo"
+
+    # Legacy dev mode is rejected in favor of demo / sandbox / production
+    with pytest.raises(ValidationError):
+        validate_fn({"EDUOSS_ENV": "dev"})
 
     # Production mode rejects placeholder/weak secrets
     with pytest.raises(ValidationError, match="placeholder"):
@@ -425,10 +429,10 @@ def test_validate_env_allows_dev_and_blocks_prod_placeholders(tmp_path: Path) ->
 def test_superset_config_gates_oidc_on_production(monkeypatch: pytest.MonkeyPatch) -> None:
     import runpy
 
-    monkeypatch.setenv("EDUOSS_ENV", "dev")
-    dev_cfg = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/superset_config.py"))
-    assert "OAUTH_PROVIDERS" not in dev_cfg
-    assert "FLASK_APP_MUTATOR" not in dev_cfg
+    monkeypatch.setenv("EDUOSS_ENV", "sandbox")
+    sandbox_cfg = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/superset_config.py"))
+    assert "OAUTH_PROVIDERS" not in sandbox_cfg
+    assert "FLASK_APP_MUTATOR" not in sandbox_cfg
 
     monkeypatch.setenv("EDUOSS_ENV", "demo")
     demo_cfg = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics/superset/superset_config.py"))

@@ -133,9 +133,9 @@ def build_frappe_oidc_payload(
 
 
 def apply_frappe_oidc() -> None:
-    env_mode = os.getenv("EDUOSS_ENV", "dev").strip().lower()
+    env_mode = os.getenv("EDUOSS_ENV", "demo").strip().lower()
     if env_mode not in {"production", "demo", "sandbox"}:
-        print("Skipping Frappe OIDC registration (EDUOSS_ENV not in {production, sandbox, demo}).")
+        print("Skipping Frappe OIDC registration (EDUOSS_ENV not in {demo, sandbox, production}).")
         return
 
     frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")

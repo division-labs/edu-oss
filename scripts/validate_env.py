@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pydantic environment validator for edu-oss dev vs. production preflight checks (Issue #7)."""
+"""Pydantic environment validator for edu-oss demo, sandbox, and production preflight checks (Issue #7)."""
 
 from __future__ import annotations
 
@@ -71,13 +71,13 @@ def _is_valid_cookie_secret(val: str) -> bool:
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-VALID_EDUOSS_ENVS = ("dev", "demo", "sandbox", "production")
+VALID_EDUOSS_ENVS = ("demo", "sandbox", "production")
 
 
 class EduossRuntimeConfig(BaseModel):
     """Typed runtime configuration validating environment modes, non-mixing, and OIDC readiness."""
 
-    eduoss_env: str = Field(default="dev", pattern="^(dev|demo|sandbox|production)$")
+    eduoss_env: str = Field(default="demo", pattern="^(demo|sandbox|production)$")
     security_profile: str = Field(default="demo", pattern="^(demo|standup)$")
     crypto_profile: str = Field(default="classical_modern", pattern="^(classical_modern|pqc_hybrid|pqc_strict)$")
     require_file_secrets: bool = False
@@ -119,6 +119,11 @@ class EduossRuntimeConfig(BaseModel):
 
     @model_validator(mode="after")
     def validate_production_constraints(self) -> EduossRuntimeConfig:
+        if self.eduoss_env == "demo" and self.source_mode == "campus":
+            raise ValueError(
+                "EDUOSS_ENV=demo is reserved for SOURCE_MODE=synthetic. "
+                "Use EDUOSS_ENV=sandbox or production for SOURCE_MODE=campus."
+            )
         if self.source_mode == "campus" and self.source_erp == "synthetic":
             raise ValueError(
                 "SOURCE_MODE=campus requires SOURCE_ERP in {banner, ethos, peoplesoft, jenzabar, csv}."
@@ -228,7 +233,7 @@ def validate_environment(
         if p.strip()
     }
     demo_auth_flag = src.get("EDUOSS_DEMO_AUTH", "").strip().lower() in {"1", "true", "yes"}
-    env_mode = src.get("EDUOSS_ENV", "dev").strip().lower() or "dev"
+    env_mode = src.get("EDUOSS_ENV", "demo").strip().lower() or "demo"
     sec_profile = src.get("EDUOSS_SECURITY_PROFILE", "standup" if env_mode == "production" else "demo").strip().lower()
     raw_mfa = src.get("EDUOSS_REQUIRE_MFA", "").strip().lower()
     mfa_req = raw_mfa in {"1", "true", "yes"} if raw_mfa else (sec_profile == "standup")

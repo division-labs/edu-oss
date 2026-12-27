@@ -48,15 +48,15 @@ def render_portal_html(
     domain: str | None = None,
     subdomain_mode: bool = False,
     *,
-    default_env: str = "dev",
+    default_env: str = "demo",
     default_security_profile: str = "demo",
     calendar_provider: Callable[[], dict[str, object]] | None = None,
     ml_enabled_override: bool | None = None,
 ) -> str:
     r"""Render the lightweight EduOSS Platform Landing Portal (`/` behind Caddy)."""
-    active_env = (eduoss_env or os.getenv("EDUOSS_ENV", default_env)).strip().lower() or "dev"
+    active_env = (eduoss_env or os.getenv("EDUOSS_ENV", default_env)).strip().lower() or "demo"
     sec_prof = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if active_env == "production" else default_security_profile).strip().lower()
-    use_demo_sso = active_env in {"demo", "dev"} and sec_prof != "standup"
+    use_demo_sso = active_env == "demo" and sec_prof != "standup"
     raw_domain = (domain or os.getenv("EDUOSS_DOMAIN", "localhost")).strip() or "localhost"
     base_domain = raw_domain if re.fullmatch(r"[A-Za-z0-9.-]{1,253}", raw_domain) else "localhost"
 

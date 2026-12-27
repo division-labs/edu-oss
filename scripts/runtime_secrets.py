@@ -51,7 +51,7 @@ def get_secret(key: str, default: str = "") -> str:
 
 def get_pg_connect_kwargs(port: int | None = None) -> PgConnectKwargs:
     """Return psycopg2 connection kwargs honoring Docker _FILE secrets and production TLS."""
-    eduoss_env = os.getenv("EDUOSS_ENV", "dev").strip().lower()
+    eduoss_env = os.getenv("EDUOSS_ENV", "demo").strip().lower()
     default_ssl = "require" if eduoss_env == "production" else "prefer"
     default_pw = "" if eduoss_env == "production" else "change_me_local_oltp"
     password = get_secret("SIS_POSTGRES_PASSWORD", default_pw)
@@ -85,7 +85,7 @@ def get_minio_credentials(account_role: str = "admin") -> tuple[str, str]:
     if ak and sk:
         return ak, sk
 
-    eduoss_env = os.getenv("EDUOSS_ENV", "dev").strip().lower()
+    eduoss_env = os.getenv("EDUOSS_ENV", "demo").strip().lower()
     if eduoss_env == "production":
         if account_role != "admin":
             raise RuntimeError(

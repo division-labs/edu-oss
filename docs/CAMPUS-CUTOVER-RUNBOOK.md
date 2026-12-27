@@ -16,12 +16,13 @@ This runbook is the step-by-step **campus production cutover guide** for transit
 
 `edu-oss` enforces strict separation between synthetic evaluation data and live campus records via `EDUOSS_ENV`, `SOURCE_MODE`, and data-directory markers (`data/.synthetic_initialized` and `data/.campus_initialized`):
 
-| `EDUOSS_ENV` | Intended Use | Ingress & Auth Behavior | Demo Data & Secrets Rules |
+| `EDUOSS_ENV` | Intended Use | Ingress & Auth Behavior | Data & Secrets Rules |
 | :--- | :--- | :--- | :--- |
-| **`dev`** | Local contributor workstation (`make demo-up DEV=1`) | `deploy/docker-compose.prod.yml` + `deploy/docker-compose.dev.yml` (`:ro` bootstrap mount) behind Caddy TLS (`:443`) | Placeholder `.env.example` secrets allowed; demo personas & synthetic tickets seeded |
-| **`demo`** | Remote evaluation VM with synthetic university data | `deploy/docker-compose.prod.yml` behind Caddy TLS (`:443`) | Allows demo personas/tickets; blocks mixing if `.campus_initialized` is present |
-| **`sandbox`** | Campus pilot staging connected to real ERP/API extracts (`SOURCE_MODE=campus`) | `deploy/docker-compose.prod.yml` behind Caddy + `oauth2-proxy` | Blocks `SOURCE_MODE=campus` until `make purge-synthetic` clears `.synthetic_initialized` |
-| **`production`** | Live institutional analytics & statutory reporting (`SOURCE_MODE=campus`) | Zero-trust Caddy (`:443` only) + `oauth2-proxy` + native OIDC (`https://`) | Rejects weak/placeholder/`<12`-char secrets (`validate_env.py`); skips demo users & synthetic tickets |
+| **`demo`** | Synthetic university demo (local workstation or remote evaluation VM via `make demo-up`) | `deploy/docker-compose.prod.yml` behind Caddy TLS (`:443`) + embedded Dex demo personas | Placeholder `.env.example` secrets and synthetic personas/tickets allowed. Blocked if `.campus_initialized` is present. |
+| **`sandbox`** | Campus dev / migration sandbox connected to real or masked campus extracts (`SOURCE_MODE=campus`) | `deploy/docker-compose.prod.yml` behind Caddy + `oauth2-proxy` | Blocks `SOURCE_MODE=campus` until `make purge-synthetic` clears `.synthetic_initialized`. Demo SSO password bridges disabled. |
+| **`production`** | Live institutional analytics and statutory reporting (`SOURCE_MODE=campus`) | Zero-trust Caddy (`:443` only) + `oauth2-proxy` + native campus OIDC (`https://`) | Rejects weak, placeholder, or `<12`-char secrets (`validate_env.py`). Skips demo users and synthetic tickets. |
+
+*(Contributor note: `make demo-up DEV=1` overlays [`deploy/docker-compose.dev.yml`](../deploy/docker-compose.dev.yml) to mount local repository scripts read-only into `bootstrap` without rebuilding images. It is a contributor mount flag rather than an `EDUOSS_ENV` tier.)*
 
 Before touching any database or source configuration, verify `.env` (or Docker `_FILE` secrets) and run the read-only diagnostic:
 
@@ -39,7 +40,7 @@ Ensure `EDUOSS_ENV=production` configures:
 
 ## 2. Clean Campus Cutover (`make purge-synthetic` → `make init-campus`)
 
-When promoting a `dev` or `demo` host to real institutional data (`EDUOSS_ENV=sandbox` or `production`, `SOURCE_MODE=campus`), never mix synthetic Faker students with campus PII.
+When promoting a `demo` host to real institutional data (`EDUOSS_ENV=sandbox` or `production`, `SOURCE_MODE=campus`), never mix synthetic Faker students with campus PII.
 
 ### Step 1: Purge Synthetic Records Non-Destructively
 

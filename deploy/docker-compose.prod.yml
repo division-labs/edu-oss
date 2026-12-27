@@ -13,7 +13,7 @@ x-hardened: &hardened_security
 
 # Non-secret topology & public URLs only (zero credentials broadcast to app/AI containers)
 x-service-urls: &service_urls
-  EDUOSS_ENV: ${EDUOSS_ENV:-dev}
+  EDUOSS_ENV: ${EDUOSS_ENV:-demo}
   SOURCE_MODE: ${SOURCE_MODE:-synthetic}
   SOURCE_ERP: ${SOURCE_ERP:-}
   INGESTION_TARGET: ${INGESTION_TARGET:-lakehouse}
@@ -431,7 +431,7 @@ services:
       superset-redis:
         condition: service_healthy
     environment:
-      EDUOSS_ENV: ${EDUOSS_ENV:-dev}
+      EDUOSS_ENV: ${EDUOSS_ENV:-demo}
       EDUOSS_SECURITY_PROFILE: ${EDUOSS_SECURITY_PROFILE:-demo}
       SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY:-}
       SUPERSET_CONFIG_PATH: /app/pythonpath/superset_config.py

@@ -28,7 +28,7 @@ def _make_clean_bi_duckdb(path: Path) -> None:
 
 
 def test_doctor_passes_cleanly_and_makes_zero_mutations(tmp_path: Path) -> None:
-    (tmp_path / ".env").write_text("EDUOSS_ENV=dev\nSOURCE_MODE=synthetic\n", encoding="utf-8")
+    (tmp_path / ".env").write_text("EDUOSS_ENV=demo\nSOURCE_MODE=synthetic\n", encoding="utf-8")
     (tmp_path / "data" / "bi").mkdir(parents=True)
     bi_db = tmp_path / "data" / "bi" / "university_lakehouse_bi.duckdb"
     _make_clean_bi_duckdb(bi_db)
@@ -44,7 +44,7 @@ def test_doctor_passes_cleanly_and_makes_zero_mutations(tmp_path: Path) -> None:
 
     report = doctor.run_doctor(
         repo_root=tmp_path,
-        env_override={"EDUOSS_ENV": "dev", "SOURCE_MODE": "synthetic"},
+        env_override={"EDUOSS_ENV": "demo", "SOURCE_MODE": "synthetic"},
         cmd_runner=lambda cmd: subprocess.CompletedProcess(cmd, 0, stdout="Docker Compose version v2.29.0\n", stderr=""),
         pg_inspector=lambda _e: ([("ir_analyst_user", False, False), ("dean_eng_user", False, False)], 4),
         http_getter=lambda _u, _v: 200,
@@ -67,7 +67,7 @@ def test_doctor_passes_cleanly_and_makes_zero_mutations(tmp_path: Path) -> None:
     )
     tampered_report = doctor.run_doctor(
         repo_root=tmp_path,
-        env_override={"EDUOSS_ENV": "dev", "SOURCE_MODE": "synthetic"},
+        env_override={"EDUOSS_ENV": "demo", "SOURCE_MODE": "synthetic"},
         cmd_runner=lambda cmd: subprocess.CompletedProcess(cmd, 0, stdout="Docker Compose version v2.29.0\n", stderr=""),
         pg_inspector=lambda _e: ([("ir_analyst_user", False, False)], 4),
         http_getter=lambda _u, _v: 200,
@@ -265,7 +265,7 @@ def test_doctor_watch_alert_mode_shadow_tls_jwks_and_disk_saturation(tmp_path: P
         cycles.append(1)
         return {
             "timestamp_utc": datetime.now(UTC).isoformat(),
-            "eduoss_env": "dev",
+            "eduoss_env": "demo",
             "source_mode": "synthetic",
             "alert_mode": "shadow",
             "summary": {"pass": 1, "warn": 0, "fail": 0, "passed": True},
