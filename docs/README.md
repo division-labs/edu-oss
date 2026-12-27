@@ -7,13 +7,11 @@ Documentation in **`edu-oss`** follows the **Diátaxis** structure (getting star
 | Document | Audience | Purpose |
 | :--- | :--- | :--- |
 | [`QUICKSTART.md`](./QUICKSTART.md) | Developers & Evaluators | Prerequisites, cross-platform setup, and `make` / Python CLI command reference |
-| [`WALKTHROUGH.md`](./WALKTHROUGH.md) | IR Teams & Stakeholders | End-to-end visual walkthrough across Portal, Superset, EduAI, OpenMetadata, Dagster, Frappe, and VSCodium |
-| [`REMOTE-DEMO-VM.md`](./REMOTE-DEMO-VM.md) | Campus IT & Evaluators | Turnkey Ubuntu 24.04 cloud/on-prem demo VM setup (`cloud-init.yaml`, Caddy ACME, Tailscale) |
+| [`WALKTHROUGH.md`](./WALKTHROUGH.md) | IR Teams & Stakeholders | End-to-end pipeline workflow walkthrough across Portal, Postgres/MinIO/dbt, Dagster, OpenMetadata, Superset, EduAI, Frappe, Cookbook, Tabularis, VSCodium, and MLflow |
 | [`CAMPUS-CUTOVER-RUNBOOK.md`](./CAMPUS-CUTOVER-RUNBOOK.md) | IR Directors, DBAs & Stewards | Synthetic purge, Tier 1–3 campus onboarding, 2–4 week `dbt-audit-helper` parallel shadow run, Steward sign-off, and rollback |
-| [`ENTERPRISE-IT-PROVISIONING.md`](./ENTERPRISE-IT-PROVISIONING.md) | Central IT, InfoSec & Cloud/k3s Admins | Declarative JSON provisioning, 4-pool OpenTofu/Ansible CIS/Helm IaC, cross-platform Center Node setup, 3-tier transition, PQC CBOM, and IT sign-off packet |
+| [`IT-PROVISIONING.md`](./IT-PROVISIONING.md) | Central IT, InfoSec & Cloud/k3s Admins | Remote Ubuntu 24.04 demo/pilot VM (`cloud-init.yaml`, ACME, Tailscale), declarative JSON provisioning, 4-pool OpenTofu/Ansible CIS/Helm IaC, cross-platform Center Node setup, 3-tier transition, PQC CBOM, and IT sign-off packet |
 | [`HUMAN-VALIDATION-RUNBOOK.md`](./HUMAN-VALIDATION-RUNBOOK.md) | QA Operators & Evaluators | Step-by-step remote laptop → Center Node hands-on QA checklist across `demo`, `standup`, and multi-user isolation |
 | [`CERTIFIED-PLATFORMS.md`](./CERTIFIED-PLATFORMS.md) | Central IT, CISO & Maintainers | Consolidated **Provisional → Certified** ledger for host platforms, browsers, remote connections, and verification standards |
-| [`REFERENCES.md`](./REFERENCES.md) | Researchers & Architects | Canonical Higher Ed IR, IPEDS, FERPA, NIST, CIS, and open-source architectural citations |
 | [`ADR-TEMPLATE.md`](./ADR-TEMPLATE.md) | Contributors | Standard Architecture Decision Record template (see `01-oltp-olap-and-dba/ADR-001-Dual-Server-Lakehouse.md`) |
 | [`edu-oss-playbook.html`](./edu-oss-playbook.html) | Executives & IT Leadership | Print-ready HTML/CSS source for [`edu-oss-playbook.pdf`](../edu-oss-playbook.pdf) (`make pdf`) |
 
