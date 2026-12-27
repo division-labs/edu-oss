@@ -77,7 +77,7 @@ def decode_jwt_claims_unverified(token: str) -> dict[str, object]:
 def verify_mfa_claims(
     headers: object,
     *,
-    default_env: str = "dev",
+    default_env: str = "demo",
     default_security_profile: str = "demo",
     require_mfa: bool | None = None,
     allowed_acr: set[str] | frozenset[str] | None = None,
@@ -102,7 +102,7 @@ def verify_mfa_claims(
         Tuple ``(is_allowed, reason_string)``.
     """
     # Resolve active runtime environment and security profile (`demo` vs `standup`).
-    env_mode = os.getenv("EDUOSS_ENV", default_env).strip().lower() or "dev"
+    env_mode = os.getenv("EDUOSS_ENV", default_env).strip().lower() or "demo"
     sec_prof = os.getenv(
         "EDUOSS_SECURITY_PROFILE",
         # Production environment implicitly promotes default security profile to `standup`.
@@ -240,18 +240,18 @@ class SsoBridgeContext:
 
 
 def _allow_demo_bridge(handler: _SsoRequestHandler, ctx: SsoBridgeContext) -> bool:
-    """Fail closed in standup or production; demo password bridges are dev/demo only.
+    """Fail closed in sandbox, standup, or production; demo password bridges are demo only.
 
     Args:
         handler: Active HTTP request handler.
         ctx: Runtime SSO bridge configuration.
 
     Returns:
-        ``True`` when demo/dev SSO bridges are permitted, otherwise ``False`` (HTTP 404 sent).
+        ``True`` when demo SSO bridges are permitted, otherwise ``False`` (HTTP 404 sent).
     """
-    # Resolve active environment and reject password bridges in standup/production profiles.
-    active_env = os.getenv("EDUOSS_ENV", ctx.eduoss_env).strip().lower() or "dev"
-    if handler._is_standup_mode() or active_env not in {"demo", "dev"}:
+    # Resolve active environment and reject password bridges outside demo mode.
+    active_env = os.getenv("EDUOSS_ENV", ctx.eduoss_env).strip().lower() or "demo"
+    if handler._is_standup_mode() or active_env != "demo":
         # Return HTTP 404 JSON instructing operators to use native OIDC login.
         handler._send_bytes(
             b'{"error":"Demo SSO password bridge is disabled in standup/production; use native OIDC login."}',

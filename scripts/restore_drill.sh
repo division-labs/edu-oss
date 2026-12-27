@@ -157,7 +157,7 @@ else
     fi
     PASSPHRASE="$(cat "$BACKUP_GPG_PASSPHRASE_FILE")"
     [[ -n "$PASSPHRASE" ]] || { echo "ERROR: BACKUP_GPG_PASSPHRASE_FILE is empty: ${BACKUP_GPG_PASSPHRASE_FILE}" >&2; exit 1; }
-  elif [[ "${EDUOSS_ENV:-dev}" == "production" ]]; then
+  elif [[ "${EDUOSS_ENV:-demo}" == "production" ]]; then
     PASSPHRASE="${BACKUP_GPG_PASSPHRASE:?BACKUP_GPG_PASSPHRASE or BACKUP_GPG_PASSPHRASE_FILE required in production}"
   else
     PASSPHRASE="${BACKUP_GPG_PASSPHRASE:-change_me_backup_gpg_passphrase}"

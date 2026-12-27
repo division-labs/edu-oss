@@ -166,7 +166,7 @@ AUDIT_MAX_ARCHIVES = int(os.getenv("EDUOSS_AUDIT_MAX_ARCHIVES", "20"))
 LEDGER_LOCK = threading.Lock()
 ALLOWED_ROLES = {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"}
 DEFAULT_ROLE = os.getenv("IR_AI_ROLE", "provost_user")
-EDUOSS_ENV = os.getenv("EDUOSS_ENV", "dev").strip().lower() or "dev"
+EDUOSS_ENV = os.getenv("EDUOSS_ENV", "demo").strip().lower() or "demo"
 EDUOSS_SECURITY_PROFILE = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if EDUOSS_ENV == "production" else "demo").strip().lower()
 EDUOSS_REQUIRE_MFA = os.getenv("EDUOSS_REQUIRE_MFA", "true" if (EDUOSS_ENV == "production" or EDUOSS_SECURITY_PROFILE == "standup") else "false").strip().lower() in {"1", "true", "yes"}
 DEFAULT_MFA_AMR_VALUES = frozenset({"mfa", "otp", "totp", "hwk", "swk", "webauthn", "fido", "sms", "kba"})
@@ -2407,7 +2407,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
 
     def _is_standup_mode(self) -> bool:
         """Return ``True`` when running in ``production`` or ``standup`` security profile."""
-        active_env = os.getenv("EDUOSS_ENV", EDUOSS_ENV).strip().lower() or "dev"
+        active_env = os.getenv("EDUOSS_ENV", EDUOSS_ENV).strip().lower() or "demo"
         sec_prof = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if active_env == "production" else EDUOSS_SECURITY_PROFILE).strip().lower()
         return active_env == "production" or sec_prof == "standup"
 

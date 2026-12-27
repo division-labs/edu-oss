@@ -217,9 +217,9 @@ def build_frappe_oidc_payload(
 def apply_frappe_oidc() -> None:
     """Register or update the ``EduOSS OIDC`` ``Social Login Key`` in Frappe Helpdesk."""
     # Activate OIDC login only in demo, sandbox, or production environments.
-    env_mode = os.getenv("EDUOSS_ENV", "dev").strip().lower()
+    env_mode = os.getenv("EDUOSS_ENV", "demo").strip().lower()
     if env_mode not in {"production", "demo", "sandbox"}:
-        print("Skipping Frappe OIDC registration (EDUOSS_ENV not in {production, sandbox, demo}).")
+        print("Skipping Frappe OIDC registration (EDUOSS_ENV not in {demo, sandbox, production}).")
         return
 
     # Resolve Frappe URL, OIDC issuer, client credentials, and split-horizon Dex override.

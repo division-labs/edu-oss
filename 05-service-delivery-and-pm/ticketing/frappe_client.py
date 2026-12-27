@@ -29,7 +29,7 @@ def resolve_frappe_secret(key: str, default: str = "", *, require_in_prod: bool 
 
     Args:
         key: Base environment variable name (also probes ``<key>_FILE``).
-        default: Fallback value permitted only in dev/demo mode.
+        default: Fallback value permitted only outside production/standup mode.
         require_in_prod: Force an error when empty even outside production/standup.
 
     Returns:
@@ -39,7 +39,7 @@ def resolve_frappe_secret(key: str, default: str = "", *, require_in_prod: bool 
         ValueError: When required in production/standup or ``require_in_prod`` and empty.
     """
     # Detect production/standup profile so demo defaults cannot leak into production.
-    eduoss_env = os.getenv("EDUOSS_ENV", "dev").strip().lower()
+    eduoss_env = os.getenv("EDUOSS_ENV", "demo").strip().lower()
     sec_profile = os.getenv("EDUOSS_SECURITY_PROFILE", "demo").strip().lower()
     is_prod = eduoss_env == "production" or sec_profile == "standup"
     # Resolve secret via `runtime_secrets.get_secret` with fail-closed prod default.

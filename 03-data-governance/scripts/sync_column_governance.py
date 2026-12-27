@@ -485,7 +485,7 @@ def main(argv: list[str] | None = None) -> int:
             overlay = _collect_live_openmetadata_tags(om_base, hdrs)
         except (ImportError, requests.RequestException, TimeoutError, ValueError, RuntimeError) as exc:
             # Fail hard under `--strict` or production; otherwise degrade to static catalog.
-            is_prod = os.getenv("EDUOSS_ENV", "dev").strip().lower() == "production"
+            is_prod = os.getenv("EDUOSS_ENV", "demo").strip().lower() == "production"
             if args.strict or is_prod:
                 print(f"[sync_column_governance] ERROR: OpenMetadata live sync failed: {exc}", file=sys.stderr)
                 return 1

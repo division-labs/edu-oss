@@ -140,7 +140,7 @@ def harden_openmetadata_standup_admin(headers: dict[str, str], om_base: str | No
     """
     # Skip removal outside OIDC standup/production mode.
     base = om_base or OM_BASE
-    env_mode = os.getenv("EDUOSS_ENV", "dev").strip().lower()
+    env_mode = os.getenv("EDUOSS_ENV", "demo").strip().lower()
     sec_profile = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if env_mode == "production" else "demo").strip().lower()
     auth_provider = os.getenv("OM_AUTH_PROVIDER", "basic").strip().lower()
     # Return early when still running in basic-auth or non-standup mode.

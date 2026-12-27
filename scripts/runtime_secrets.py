@@ -70,8 +70,8 @@ def get_pg_connect_kwargs(port: int | None = None) -> PgConnectKwargs:
     Returns:
         Typed ``PgConnectKwargs`` dictionary ready for ``psycopg2.connect(**kwargs)``.
     """
-    # Require TLS (`sslmode=require`) by default in production; allow `prefer` in dev.
-    eduoss_env = os.getenv("EDUOSS_ENV", "dev").strip().lower()
+    # Require TLS (`sslmode=require`) by default in production; allow `prefer` in demo/sandbox.
+    eduoss_env = os.getenv("EDUOSS_ENV", "demo").strip().lower()
     default_ssl = "require" if eduoss_env == "production" else "prefer"
     default_pw = "" if eduoss_env == "production" else "change_me_local_oltp"
     # Resolve SIS DB password via `_FILE` secret or env, failing closed in production.
@@ -122,8 +122,8 @@ def get_minio_credentials(account_role: str = "admin") -> tuple[str, str]:
     if ak and sk:
         return ak, sk
 
-    # Block root fallback for pipeline roles in production; allow dev convenience fallback.
-    eduoss_env = os.getenv("EDUOSS_ENV", "dev").strip().lower()
+    # Block root fallback for pipeline roles in production; allow demo/sandbox convenience fallback.
+    eduoss_env = os.getenv("EDUOSS_ENV", "demo").strip().lower()
     if eduoss_env == "production":
         if account_role != "admin":
             # Refuse root MinIO credential fallback for pipeline roles in production.

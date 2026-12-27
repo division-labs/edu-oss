@@ -183,7 +183,7 @@ def check_host_and_env(
     runner = cmd_runner or (
         lambda cmd: subprocess.run(cmd, capture_output=True, text=True, timeout=5, check=False)
     )
-    eduoss_env = (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev"
+    eduoss_env = (env_map.get("EDUOSS_ENV") or "demo").strip().lower() or "demo"
 
     # Verify both Docker daemon reachability and Compose v2 CLI availability.
     try:
@@ -414,7 +414,7 @@ def check_data_and_ferpa(
     # Check `.campus_initialized` vs `.synthetic_initialized` state markers first.
     results: list[CheckResult] = []
     data_dir = repo_root / "data"
-    eduoss_env = (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev"
+    eduoss_env = (env_map.get("EDUOSS_ENV") or "demo").strip().lower() or "demo"
     source_mode = (env_map.get("SOURCE_MODE") or "synthetic").strip().lower() or "synthetic"
 
     # Reject mixed campus+synthetic markers or active synthetic marker under campus mode.
@@ -459,8 +459,8 @@ def check_data_and_ferpa(
             CheckResult(
                 "data_ferpa",
                 "bi_duckdb_isolation",
-                # Warn in dev/demo or fail in production when BI snapshot is absent.
-                STATUS_WARN if eduoss_env in {"dev", "demo"} else STATUS_FAIL,
+                # Warn in demo or fail in sandbox/production when BI snapshot is absent.
+                STATUS_WARN if eduoss_env == "demo" else STATUS_FAIL,
                 f"BI DuckDB snapshot not found at {bi_db}",
                 "Run `make demo-up` (or `bootstrap build-snapshots`) to generate the L1/L2 BI snapshot.",
             )
@@ -794,7 +794,7 @@ def check_ingress_and_services(
     # Initialize check accumulator and default HTTP probe callback.
     results: list[CheckResult] = []
     getter = http_getter or _default_http_get
-    eduoss_env = (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev"
+    eduoss_env = (env_map.get("EDUOSS_ENV") or "demo").strip().lower() or "demo"
 
     # Audit `deploy/docker-compose.prod.yml` zero-trust host ports and CIS/NIST hardening.
     prod_compose = repo_root / "deploy" / "docker-compose.prod.yml"
@@ -889,8 +889,8 @@ def check_ingress_and_services(
                 "caddy_ingress",
                 # Report unreachable Caddy gateway with `make prod-up` hint.
                 st,
-                f"Caddy HTTPS not responding at {base_url}/caddy-healthz (normal in local dev)",
-                "Run `make prod-up` for unified Caddy + OIDC TLS ingress.",
+                f"Caddy HTTPS not responding at {base_url}/caddy-healthz (normal when Caddy is stopped)",
+                "Run `make demo-up` (or `make prod-up` in production) for unified Caddy + OIDC TLS ingress.",
             )
         )
 
@@ -1090,7 +1090,7 @@ def check_backup_readiness(
         List containing a single ``CheckResult`` under category ``"backups"``.
     """
     # Query MinIO backup state and handle offline MinIO cleanly per deployment mode.
-    eduoss_env = (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev"
+    eduoss_env = (env_map.get("EDUOSS_ENV") or "demo").strip().lower() or "demo"
     inspector = backup_inspector or _default_backup_inspector
     # Catch MinIO socket/S3 errors so offline dev boxes report WARN instead of crashing.
     try:
@@ -1186,7 +1186,7 @@ def check_oidc_and_mfa(
     # Resolve security profile, MFA toggle, OIDC issuer, and allowed email domains.
     results: list[CheckResult] = []
     getter = http_getter or _default_http_get
-    eduoss_env = (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev"
+    eduoss_env = (env_map.get("EDUOSS_ENV") or "demo").strip().lower() or "demo"
     sec_profile = (env_map.get("EDUOSS_SECURITY_PROFILE") or ("standup" if eduoss_env == "production" else "demo")).strip().lower()
     # Default MFA requirement to True under `standup` unless explicitly overridden.
     mfa_req = (env_map.get("EDUOSS_REQUIRE_MFA") or ("true" if sec_profile == "standup" else "false")).strip().lower() in {"1", "true", "yes"}
@@ -1259,7 +1259,7 @@ def check_oidc_and_mfa(
             "OIDC_ISSUER_URL is empty"
             # Distinguish missing standup OIDC issuer from intentional local dev mode.
             if sec_profile == "standup"
-            else "Local dev mode without external OIDC_ISSUER_URL"
+            else "Non-standup mode without external OIDC_ISSUER_URL"
         )
         # Attach configuration guidance whenever `standup` fails for missing issuer.
         results.append(
@@ -1389,7 +1389,7 @@ def check_tls_and_jwks_expiry(
 
     # Resolve deployment environment, security profile, TLS mode, and portal base URL.
     results: list[CheckResult] = []
-    eduoss_env = (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev"
+    eduoss_env = (env_map.get("EDUOSS_ENV") or "demo").strip().lower() or "demo"
     # Default to `standup` profile in production and `demo` locally unless explicitly set.
     sec_profile = (
         env_map.get("EDUOSS_SECURITY_PROFILE") or ("standup" if eduoss_env == "production" else "demo")
@@ -1532,7 +1532,7 @@ def check_wal_and_disk_saturation(
     """
     # Resolve environment mode and security profile for threshold severity mapping.
     results: list[CheckResult] = []
-    eduoss_env = (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev"
+    eduoss_env = (env_map.get("EDUOSS_ENV") or "demo").strip().lower() or "demo"
     # Derive security profile (`standup` in production, `demo` locally unless overridden).
     sec_profile = (
         env_map.get("EDUOSS_SECURITY_PROFILE") or ("standup" if eduoss_env == "production" else "demo")
@@ -1769,7 +1769,7 @@ def run_doctor(
     # Assemble final UTC-timestamped diagnostic report dictionary.
     return {
         "timestamp_utc": datetime.now(UTC).isoformat(),
-        "eduoss_env": (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev",
+        "eduoss_env": (env_map.get("EDUOSS_ENV") or "demo").strip().lower() or "demo",
         "source_mode": (env_map.get("SOURCE_MODE") or "synthetic").strip().lower() or "synthetic",
         # Preserve active alert mode so downstream automation knows whether paging is shadowed.
         "alert_mode": alert_mode,

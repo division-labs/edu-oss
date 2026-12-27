@@ -68,7 +68,7 @@ def main() -> int:
     """
     # Prefer mounted Docker secret file over fallback env password when present.
     user = os.getenv("SIS_POSTGRES_USER", "sis_admin")
-    eduoss_env = os.getenv("EDUOSS_ENV", "dev").strip().lower()
+    eduoss_env = os.getenv("EDUOSS_ENV", "demo").strip().lower()
     pw_file = os.getenv("SIS_POSTGRES_PASSWORD_FILE", "").strip()
     # Fail closed if *_FILE points to a missing or empty secret file.
     if pw_file:

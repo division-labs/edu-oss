@@ -829,7 +829,7 @@ _NON_COUNT_COL_RE = re.compile(
 
 def _is_enforced_ferpa_environment() -> bool:
     """Return True when running in production or standup security profile."""
-    eduoss_env = os.getenv("EDUOSS_ENV", "dev").strip().lower()
+    eduoss_env = os.getenv("EDUOSS_ENV", "demo").strip().lower()
     sec_profile = os.getenv("EDUOSS_SECURITY_PROFILE", "demo").strip().lower()
     return eduoss_env == "production" or sec_profile == "standup"
 

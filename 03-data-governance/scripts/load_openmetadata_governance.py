@@ -2086,7 +2086,7 @@ def is_production_env() -> bool:
     Returns:
         Boolean indicating whether standup/production hardening is active.
     """
-    env_mode = os.getenv("EDUOSS_ENV", "dev").strip().lower()
+    env_mode = os.getenv("EDUOSS_ENV", "demo").strip().lower()
     sec_profile = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if env_mode == "production" else "demo").strip().lower()
     return env_mode == "production" or sec_profile == "standup"
 

@@ -64,7 +64,7 @@ def render_portal_html(
     domain: str | None = None,
     subdomain_mode: bool = False,
     *,
-    default_env: str = "dev",
+    default_env: str = "demo",
     default_security_profile: str = "demo",
     calendar_provider: Callable[[], dict[str, object]] | None = None,
     ml_enabled_override: bool | None = None,
@@ -73,7 +73,7 @@ def render_portal_html(
 
     Args:
         role: Active RBAC persona gating visible console links & badges.
-        eduoss_env: Optional runtime environment override (``dev``, ``demo``, ``production``).
+        eduoss_env: Optional runtime environment override (``demo``, ``sandbox``, ``production``).
         domain: Optional base platform domain for subdomain routing.
         subdomain_mode: When ``True``, links resolve to ``https://<sub>.<domain>/``
             instead of path prefixes (``/eduai/``, ``/superset/``).
@@ -87,9 +87,9 @@ def render_portal_html(
         Complete rendered HTML document string for the Platform Portal.
     """
     # Resolve active runtime environment and security profile to gate demo SSO shortcuts.
-    active_env = (eduoss_env or os.getenv("EDUOSS_ENV", default_env)).strip().lower() or "dev"
+    active_env = (eduoss_env or os.getenv("EDUOSS_ENV", default_env)).strip().lower() or "demo"
     sec_prof = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if active_env == "production" else default_security_profile).strip().lower()
-    use_demo_sso = active_env in {"demo", "dev"} and sec_prof != "standup"
+    use_demo_sso = active_env == "demo" and sec_prof != "standup"
     # Validate domain token strictly to avoid injecting unsafe characters into hrefs.
     raw_domain = (domain or os.getenv("EDUOSS_DOMAIN", "localhost")).strip() or "localhost"
     base_domain = raw_domain if re.fullmatch(r"[A-Za-z0-9.-]{1,253}", raw_domain) else "localhost"
