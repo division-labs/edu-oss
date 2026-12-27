@@ -93,21 +93,24 @@ University finance committees separate one-time outlays (capital reserves, state
 
 ## 5. Institutional Size Presets & Already-Owned Campus Tools (Brownfield)
 
-Most campuses do not start from a blank sheet: an institution may already fund Microsoft 365 A5 / Power BI or ServiceNow through a campus or state-system master agreement that cannot be canceled. Claiming hard savings on those towers overstates net budget relief. Likewise, even at R1 scale, central IR offices rarely exceed 8–10 FTE and often bridge undergraduate/graduate survey and reporting capacity with Graduate Assistants (GAs) while dedicating 3.0 FTE to platform and analytics engineering. The table below compares four realistic higher-ed profiles — including a Brownfield Regional/R2 campus that excludes BI (`$350k`) and ITSM (`$210k`) from hard SaaS avoidance and scales Year-1 SI proportionally (`$38k`) — all generated directly by `07-executive-strategy-and-tco/tco_calculator.py`.
+Most campuses do not start from a blank sheet: an institution may already fund Microsoft 365 A5 / Power BI or ServiceNow through a campus or state-system master agreement that cannot be canceled. Claiming hard savings on those towers overstates net budget relief. Likewise, even at R1 scale, central IR offices rarely exceed 8–10 FTE and often bridge undergraduate/graduate survey and reporting capacity with Graduate Assistants (GAs) while dedicating 3.0 FTE to platform and analytics engineering. The table below compares five realistic higher-ed profiles, including a Brownfield Regional/R2 campus excluding already-owned BI (`$350k`) and ITSM (`$210k`) and an **On-Prem Reporting ODS** campus comparing against a licensed SQL Server / Oracle reporting ODS and legacy BI stack, all generated directly by `07-executive-strategy-and-tco/tco_calculator.py`.
 
 | Institutional Profile | Y1 One-Time (SaaS / OSS) | Recurring E&G Delta | 5-Yr TCO (SaaS / OSS) | 5-Yr Hard Savings | OMB A-94 PVC Savings |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | Community College / Small Liberal Arts (4.5k, 3-FTE IR) | $25,000 / $4,400 | -$79,580/yr | $1,026,250 / $607,750 | $418,500 (40.8%) | $384,453 (40.8%) |
 | Regional / R2 Public University (18k, 6-FTE IR) | $55,000 / $7,700 | -$246,500/yr | $2,541,250 / $1,261,450 | $1,279,800 (50.4%) | $1,174,820 (50.4%) |
 | Regional / R2 Brownfield (Already Owns Campus BI & ITSM) | $38,000 / $7,700 | -$134,500/yr | $1,964,250 / $1,261,450 | $702,800 (35.8%) | $645,388 (35.8%) |
+| Regional / R2 On-Prem Reporting ODS (Licensed SQL Server / Oracle ODS + Legacy BI) | $20,000 / $7,700 | -$90,750/yr | $1,727,500 / $1,412,450 | $315,050 (18.2%) | $280,948 (17.7%) |
 | R1 University / Multi-Campus System (42k, 8–10 FTE IR incl. GAs) | $110,000 / $15,400 | -$372,600/yr | $4,831,250 / $2,873,650 | $1,957,600 (40.5%) | $1,798,244 (40.6%) |
+
+*(Note: Because the On-Prem Reporting ODS profile migrates off an incumbent warehouse rather than evaluating a greenfield purchase, its 5-year EduOSS figure includes 2 terms of Tick-Tock parallel-run overlap conservatively priced on a 2-semester/yr basis: `+$151,000` in Year 1, reaching break-even in Year 2.)*
 
 ### Running Custom Campus Scenarios (`tco_calculator.py`)
 
-`07-executive-strategy-and-tco/tco_calculator.py` has zero external dependencies (Python 3.11+ stdlib) and models custom team sizes, state fringe/pension rates, public (GASB 96) vs. private (FASB ASC 350-40) accounting, already-owned SaaS contracts, EDU discounts, real above-CPI SaaS/labor escalators, campus viewer counts, and Year-1 grant offsets.
+`07-executive-strategy-and-tco/tco_calculator.py` has zero external dependencies (Python 3.11+ stdlib) and models custom team sizes, state fringe/pension rates, public (GASB 96) vs. private (FASB ASC 350-40) accounting, already-owned SaaS contracts, Tick-Tock parallel-run overlap terms, EDU discounts, real above-CPI SaaS/labor escalators, campus viewer counts, and Year-1 grant offsets.
 
 ```bash
-# Compare all four built-in institutional presets
+# Compare all five built-in institutional presets (including onprem-ods with 2-term Tick-Tock overlap)
 python3 07-executive-strategy-and-tco/tco_calculator.py --compare-all
 
 # Regional/R2 campus with 42% state fringe, already-owned Power BI & ServiceNow, and 20% EDU discount
