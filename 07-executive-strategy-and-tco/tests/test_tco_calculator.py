@@ -70,11 +70,30 @@ def test_onprem_ods_baseline_computes_conservative_positive_savings() -> None:
     base = tco.evaluate_scenario(tco.PRESETS["regional-r2"])
     onprem = tco.evaluate_scenario(tco.PRESETS["onprem-ods"])
 
-    assert math.isclose(onprem.oss_total, base.oss_total, abs_tol=1e-6)
+    # Includes 2-term Tick-Tock parallel overlap at 2 semesters/yr (1.0 full year = +$151,000 in Year 1)
+    assert math.isclose(onprem.oss_total, base.oss_total + 151_000.0, abs_tol=1e-6)
     assert math.isclose(onprem.saas_total, 1_727_500.0, abs_tol=1e-6)
-    assert math.isclose(onprem.hard_savings, 466_050.0, abs_tol=1e-6)
+    assert math.isclose(onprem.hard_savings, 315_050.0, abs_tol=1e-6)
+    assert round(onprem.pvc_savings) == 280_948
     assert onprem.hard_savings < base.hard_savings
-    assert onprem.break_even_year == 1
+    assert onprem.break_even_year == 2
+    assert any(row.key == "parallel_run_overlap" and math.isclose(row.oss_total, 151_000.0, abs_tol=1e-6) for row in onprem.towers)
+
+
+def test_parallel_run_overlap_prorates_across_terms_and_multiyear_spill() -> None:
+    # 3 overlap terms at 2 semesters/yr = 1.5 years (1.0 yr in Y1 + 0.5 yr in Y2)
+    cfg = replace(tco.PRESETS["onprem-ods"], parallel_run_terms=3, terms_per_year=2)
+    res = tco.evaluate_scenario(cfg)
+    overlap_row = next(r for r in res.towers if r.key == "parallel_run_overlap")
+    assert math.isclose(overlap_row.oss_total, 151_000.0 * 1.5, abs_tol=1e-6)
+    # Year 2 cash flow absorbs the remaining 0.5 yr ($75,500) of incumbent overlap
+    assert math.isclose(res.cash_flows[1].oss_cost, 250_750.0 + 75_500.0, abs_tol=1e-6)
+
+    # 2 overlap terms at 3 terms/yr (quarters or summer-inclusive) = 2/3 yr overlap
+    cfg_3t = replace(tco.PRESETS["onprem-ods"], parallel_run_terms=2, terms_per_year=3)
+    res_3t = tco.evaluate_scenario(cfg_3t)
+    overlap_3t = next(r for r in res_3t.towers if r.key == "parallel_run_overlap")
+    assert math.isclose(overlap_3t.oss_total, 151_000.0 * (2.0 / 3.0), abs_tol=1e-6)
 
 
 def test_fringe_rate_private_accounting_and_grant_offset() -> None:

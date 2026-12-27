@@ -68,8 +68,10 @@ Most campuses do not start from a blank sheet: an institution may already fund M
 | Community College / Small Liberal Arts (4.5k, 3-FTE IR) | $25,000 / $4,400 | -$79,580/yr | $1,026,250 / $607,750 | $418,500 (40.8%) | $384,453 (40.8%) |
 | Regional / R2 Public University (18k, 6-FTE IR) | $55,000 / $7,700 | -$246,500/yr | $2,541,250 / $1,261,450 | $1,279,800 (50.4%) | $1,174,820 (50.4%) |
 | Regional / R2 Brownfield (Already Owns Campus BI & ITSM) | $38,000 / $7,700 | -$134,500/yr | $1,964,250 / $1,261,450 | $702,800 (35.8%) | $645,388 (35.8%) |
-| Regional / R2 On-Prem Reporting ODS (Licensed SQL Server / Oracle ODS + Legacy BI) | $20,000 / $7,700 | -$90,750/yr | $1,727,500 / $1,261,450 | $466,050 (27.0%) | $427,550 (27.0%) |
+| Regional / R2 On-Prem Reporting ODS (Licensed SQL Server / Oracle ODS + Legacy BI) | $20,000 / $7,700 | -$90,750/yr | $1,727,500 / $1,412,450 | $315,050 (18.2%) | $280,948 (17.7%) |
 | R1 University / Multi-Campus System (42k, 8–10 FTE IR incl. GAs) | $110,000 / $15,400 | -$372,600/yr | $4,831,250 / $2,873,650 | $1,957,600 (40.5%) | $1,798,244 (40.6%) |
+
+*(Note: Because the On-Prem Reporting ODS profile migrates off an incumbent warehouse rather than evaluating a greenfield purchase, its 5-year EduOSS figure includes 2 terms of Tick-Tock parallel-run overlap conservatively priced on a 2-semester/yr basis: `+$151,000` in Year 1, reaching break-even in Year 2.)*
 
 ### Running Custom Campus Scenarios (`tco_calculator.py`)
 
@@ -79,8 +81,11 @@ Most campuses do not start from a blank sheet: an institution may already fund M
 # Compare all five built-in institutional presets (including onprem-ods)
 python3 07-executive-strategy-and-tco/tco_calculator.py --compare-all
 
-# Inspect the On-Prem Reporting ODS baseline (licensed SQL Server / Oracle ODS + Legacy BI)
+# Inspect the On-Prem Reporting ODS baseline (includes 2-term Tick-Tock parallel overlap at 2 semesters/yr)
 python3 07-executive-strategy-and-tco/tco_calculator.py --profile onprem-ods
+
+# Model a 3-term quarter or summer-inclusive calendar with 2 terms of parallel-run overlap
+python3 07-executive-strategy-and-tco/tco_calculator.py --profile onprem-ods --parallel-run-terms 2 --terms-per-year 3
 
 # Regional/R2 campus with 42% state fringe, already-owned Power BI & ServiceNow, and 20% EDU discount
 python3 07-executive-strategy-and-tco/tco_calculator.py \
@@ -109,12 +114,12 @@ Not every university is choosing between `edu-oss` and a `$2.5M` greenfield Snow
 
 | Typical Institutional Baseline | Where Hard Budget Impact Shows Up | Primary Operational & Governance Value | Recommended Cutover Path |
 | :--- | :--- | :--- | :--- |
-| **1. Direct ERP / Vendor ODS + Local Files** *(Banner ODS, `PS Query`, Jenzabar SQL + SAS/Excel freezes)* | Low current tool spend; Year-1 investment is primarily modest VM/AI hardware (`~$19k`) + internal engineering capacity | Replaces fragile local census files with immutable snapshots, automated IPEDS/SLDS checks, RLS self-service BI, and catalog lineage | Tap ERP read-only standby into `postgres_ods` (default) + backfill historical census tables |
-| **2. On-Prem Relational Warehouse / ODS** *(e.g., SQL Server Enterprise with Columnstore Indexes or Oracle reporting clone + SSIS/Power BI/Tableau)* | Eliminates or avoids future SQL Server Enterprise / Oracle reporting-core renewals & Windows ETL upkeep; smaller Year-1 cash delta if BI is already covered under Microsoft A5 | Adds automated dbt tests/CI, physical `L1`/`L2` FERPA file isolation (Parquet/DuckDB), OpenMetadata lineage, SLA ticketing, and local FERPA-safe EduAI; avoids Oracle ASFU non-ERP blending audits | Shadow-first: tap existing ODS views + backfill historical census snapshots; prove `0` variance via `make reconcile` before retiring legacy ETL |
-| **3. Commercial Cloud Modern Data Stack** *(Snowflake / Databricks / Fabric + Fivetran + dbt Cloud + Collibra + Tableau + ServiceNow)* | Direct 5-year hard TCO avoidance (`$703k`–`$1.96M`, `35.8%`–`54.0%`, OMB A-94 PV positive in Year 1) and zero GASB 96 SBITA liability | Full feature parity on portable open-format Parquet/DuckDB with `$0` marginal viewer seat cost and zero proprietary egress lock-in | Progressive Tier 1–3 shadow parallel run via `dbt-audit-helper` (`make reconcile`) |
-| **4. SaaS-Only ERP** *(Workday Student, Ethos-only Colleague, Populi — no direct SQL DB)* | Avoids third-party iPaaS/connector SaaS (`Fivetran`/`Informatica`) and commercial cloud DW consumption charges | Gives IR its own longitudinal relational ODS copy (`postgres_ods`) + immutable census snapshots for multi-year IPEDS `GR`/retention | Scheduled `dlt` REST/RaaS/SFTP extracts into `postgres_ods` (or `lakehouse` for minimal RAM) |
+| **1. Direct ERP / Vendor ODS + Local Files** *(Banner ODS, `PS Query`, Jenzabar SQL + SAS/Excel freezes)* | Low current tool spend. Year-1 investment is primarily modest VM/AI hardware (`~$19k`) plus internal engineering capacity | Replaces fragile local census files with immutable snapshots, automated IPEDS/SLDS checks, RLS self-service BI, and catalog lineage | Tap ERP read-only standby into `postgres_ods` (default) and load historical census backfill at `Term 2 (Tock)` |
+| **2. On-Prem Relational Warehouse / ODS** *(e.g., SQL Server Enterprise with Columnstore Indexes or Oracle reporting clone + SSIS/Power BI/Tableau)* | Eliminates or avoids future SQL Server Enterprise / Oracle reporting-core renewals and Windows ETL upkeep. Smaller Year-1 cash delta if BI is already covered under Microsoft A5 | Adds automated dbt tests/CI, physical `L1`/`L2` FERPA file isolation (Parquet/DuckDB), OpenMetadata lineage, SLA ticketing, and local FERPA-safe EduAI. Avoids Oracle ASFU non-ERP blending audits | Shadow-first: tap existing ODS views and load historical census backfill at `Term 2 (Tock)`, then reconcile to `0` variance across `Term 3` before retiring legacy ETL in `Term 4` |
+| **3. Commercial Cloud Modern Data Stack** *(Snowflake / Databricks / Fabric + Fivetran + dbt Cloud + Collibra + Tableau + ServiceNow)* | Direct 5-year hard TCO avoidance (`$703k`–`$1.96M`, `35.8%`–`54.0%`, OMB A-94 PV positive in Year 1) and zero GASB 96 SBITA liability | Full feature parity on portable open-format Parquet/DuckDB with `$0` marginal viewer seat cost and zero proprietary egress lock-in | Progressive Tier 1–3 stand-up (`Term 2 Tock`) and full-term `dbt-audit-helper` parallel shadow run (`Term 3`) |
+| **4. SaaS-Only ERP** *(Workday Student, Ethos-only Colleague, Populi, no direct SQL DB)* | Avoids third-party iPaaS/connector SaaS (`Fivetran`/`Informatica`) and commercial cloud DW consumption charges | Gives IR its own longitudinal relational ODS copy (`postgres_ods`) and immutable census snapshots for multi-year IPEDS `GR`/retention | Scheduled `dlt` REST/RaaS/SFTP extracts into `postgres_ods` (or `lakehouse` for minimal RAM) |
 
-*(Tip: During Year 1 of a shadow migration off an incumbent SQL Server or Oracle ODS, keep the legacy warehouse running in parallel until `make reconcile` verifies `0` variance across a live Census freeze; model any temporary overlap or contractor backfill with `--oss-y1-contractor` in `tco_calculator.py`.)*
+*(Tick-Tock Backfill & Parallel-Run Window: Under the 5-term integrated planning cycle, Term 1 covers authorization, Term 2 (Tock: Stand-Up Signoff) completes ERP custody and historical census backfill, and Term 3 (Tick/Tock) runs the full-term parallel shadow reconciliation from Census through EOT before legacy retirement in Term 4. The `onprem-ods` preset conservatively prices those 2 overlap terms on a 2-semester/yr basis (`1.0` full year = `+$151,000` in Year 1, breaking even in Year 2). Override `--parallel-run-terms`, `--terms-per-year`, or `--oss-y1-contractor` in `tco_calculator.py` to match your calendar and contractor backfill plan.)*
 
 ## 7. Non-Additive Value: Capacity Reinvestment & Exit Portability
 
