@@ -147,7 +147,7 @@ class BrokerConfig:
         )
         # Resolve default VSCodium and Tabularis image coordinates from registry + release tag.
         registry = os.getenv("EDUOSS_IMAGE_REGISTRY", "ghcr.io/division-labs").strip().rstrip("/")
-        tag = os.getenv("EDUOSS_IMAGE_TAG", "0.5.0-rc.4").strip() or "0.5.0-rc.4"
+        tag = os.getenv("EDUOSS_IMAGE_TAG", "0.5.0").strip() or "0.5.0"
         default_vsc_img = f"{registry}/eduoss-vscodium:{tag}"
         default_tab_img = f"{registry}/eduoss-tabularis:{tag}"
 
