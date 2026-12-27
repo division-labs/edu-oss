@@ -1,6 +1,6 @@
 # EduAI Self-Service & Steward Verification
 
-**EduAI** ([`/eduai/`](https://localhost/eduai/)) provides conversational plain-English querying over **Certified Gold & Semantic views** using a 100% local Ollama LLM (`gemma4:26b` by default — zero external cloud API calls).
+**EduAI** ([`/eduai/`](https://localhost/eduai/)) provides conversational plain-English querying over **Certified Gold & Semantic views** for institutional leadership and IR/data office staff using a 100% local Ollama LLM (`gemma4:26b` by default, with zero external cloud API calls).
 
 ## 1. Escalation & Verification Architecture
 
@@ -41,3 +41,16 @@ sequenceDiagram
 
 - **Small-Cell Masking:** Any count cell between `1` and `9` returned by ad-hoc SQL is masked post-execution as `Suppressed (n < 10)`.
 - **Dual Audit Trails:** Recent queries in the UI come from a role-scoped 20-entry ledger (`ai_query_ledger.jsonl`), while every allowed and blocked query is permanently appended to `data/exports/ai_query_audit.jsonl`.
+
+## 4. Model-Pinned AI Prompt Recipes (A/B Tested)
+
+Different local Ollama models respond better to specific term framing, metric qualifiers, and prompt templates. Verified prompt recipes evaluated via `scripts/eval_eduai_benchmark.py` (and tracked in the MLflow Prompt Registry) live here so leadership and IR analysts get consistent SQL output for the active model.
+
+| Use Case | Target Model | Prompt Pattern & Guardrail Anchor | Verification Focus |
+| :--- | :--- | :--- | :--- |
+| Campus census headcount vs. SCH | `gemma4:26b` | Specify term (`Fall 2025`), split `headcount by student campus` from `SCH by class campus`, and request `census` snapshot | `sem_enrollment_kpis` with `snapshot_type = 'census'` |
+| FTFT retention equity gap | `gemma4:26b` | Name cohort term (`20243`), college, and `Pell status` so role-playing cohort vs. retention terms stay distinct | `mart_ipeds_retention` with `cohort_n_suppressed` |
+| Gateway course DFW triage | `gemma4:26b` | Ask for `gateway or developmental` courses by `subject` and `class campus` | `mart_course_bottlenecks` with `effective_final_grade` |
+| Net tuition & discount rate | `gemma4:26b` | Separate `unfunded institutional discount` from `endowed aid offset` by `academic year` | `mart_net_tuition_aid` (excluded for Dean RLS) |
+
+*(As new prompt templates and Ollama models are A/B tested with `scripts/eval_eduai_benchmark.py` and promoted in MLflow `@production`, update this recipe table so EduAI's Cookbook index stays aligned with the active model.)*
