@@ -88,7 +88,7 @@ make dbt-build
 make reconcile
 ```
 
-**Campus Production & Remote VM (`EDUOSS_ENV=production` / [`deploy/cloud-init.yaml`](./deploy/cloud-init.yaml))** — run behind your campus IdP (Entra ID, Okta, Shibboleth) or provision an Ubuntu 24.04 pilot VM ([`docs/REMOTE-DEMO-VM.md`](./docs/REMOTE-DEMO-VM.md)):
+**Campus Production & Remote VM (`EDUOSS_ENV=production` / [`deploy/cloud-init.yaml`](./deploy/cloud-init.yaml))** — run behind your campus IdP (Entra ID, Okta, Shibboleth) or provision an Ubuntu 24.04 pilot VM ([`docs/IT-PROVISIONING.md`](./docs/IT-PROVISIONING.md)):
 
 ```bash
 make validate-env
@@ -210,11 +210,11 @@ Maintained as a public GitHub repository under `division-labs` (leveraging GitHu
 Supporting documentation, production deployment & operations tooling:
 - [`Makefile`](./Makefile) & [`scripts/`](./scripts/) — Cross-platform CLI (`make demo-up`, `make demo-up DEV=1`, `make demo-up HOST=...`, `make demo-pull`, `make prod-up`, `make stop`, `make down`, `make reset`, `make init-campus`, `make purge-synthetic`, `make doctor`, `make security`, `make bronze-contract-check`, `make dbt-build`, `make reconcile`, `make audit`, `make audit MODE=signoff`, `make audit MODE=access-review`, `make restore-drill`, `make verify`, `make verify SUITE=diamond`, `make verify-remote BASE_URL=...`, `make security REDTEAM=1`, `make vscode-setup`, `make lint`, `make test`, `make pdf`, plus Windows-native [`scripts/eduoss_cli.py`](./scripts/eduoss_cli.py) and [`scripts/render_pdf.py`](./scripts/render_pdf.py)).
 - [`deploy/`](./deploy/) & [`workspace/`](./workspace/) — Unified zero-trust runtime (`docker-compose.prod.yml`, `docker-compose.dev.yml`, `Caddyfile`, `Caddyfile.subdomains`, `oauth2-proxy`, `--profile demo-auth` Dex OIDC, `cloud-init.yaml`, `provision.*.json`, `Dockerfile`, `bootstrap.Dockerfile`, `superset.Dockerfile`, `cookbook.Dockerfile`, `tabularis.Dockerfile`, `vscodium.Dockerfile`, `mlflow.Dockerfile`, scoped MinIO IAM, PgBouncer SCRAM/TLS, `offen/docker-volume-backup`) plus shared `L2`-isolated notebooks & models in `workspace/`.
-- [`docs/REMOTE-DEMO-VM.md`](./docs/REMOTE-DEMO-VM.md), [`docs/CAMPUS-CUTOVER-RUNBOOK.md`](./docs/CAMPUS-CUTOVER-RUNBOOK.md), [`docs/ENTERPRISE-IT-PROVISIONING.md`](./docs/ENTERPRISE-IT-PROVISIONING.md), & [`docs/HUMAN-VALIDATION-RUNBOOK.md`](./docs/HUMAN-VALIDATION-RUNBOOK.md) — Turnkey remote Ubuntu VM demo/pilot box guide, campus stand-up & reconciliation runbook, enterprise IT/IaC provisioning guide, and remote human QA runbook.
+- [`docs/CAMPUS-CUTOVER-RUNBOOK.md`](./docs/CAMPUS-CUTOVER-RUNBOOK.md), [`docs/IT-PROVISIONING.md`](./docs/IT-PROVISIONING.md), & [`docs/HUMAN-VALIDATION-RUNBOOK.md`](./docs/HUMAN-VALIDATION-RUNBOOK.md) — Campus stand-up & reconciliation runbook, remote demo VM & IT/IaC provisioning guide, and remote human QA runbook.
 - [`pyproject.toml`](./pyproject.toml), [`uv.lock`](./uv.lock) & [`.sqlfluff`](./.sqlfluff) — Reproducible `uv` lockfile across phased Python extras (`phase1`, `phase2`, `phase5`, `phase6`, `ml`, `campus`, `remote-qa`, `dev`), Ruff/Pyright/pytest config, and SQLFluff linting targeting DuckDB + dbt Core.
 - [`docs/QUICKSTART.md`](./docs/QUICKSTART.md) & [`docs/WALKTHROUGH.md`](./docs/WALKTHROUGH.md) — Cross-platform prerequisites, `make` / Python CLI reference, Tabularis/VSCodium setup, and end-to-end operator walkthrough.
 - [`docs/edu-oss-playbook.html`](./docs/edu-oss-playbook.html) — Print-ready HTML/CSS source for the [*EduOSS Playbook* (`edu-oss-playbook.pdf`)](./edu-oss-playbook.pdf) (renderable via `make pdf`).
-- [`docs/ADR-TEMPLATE.md`](./docs/ADR-TEMPLATE.md), [`deploy/Caddyfile`](./deploy/Caddyfile), [`docs/CERTIFIED-PLATFORMS.md`](./docs/CERTIFIED-PLATFORMS.md), [`docs/REFERENCES.md`](./docs/REFERENCES.md), [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md), [`ROADMAP.md`](./ROADMAP.md), & [`CHANGELOG.md`](./CHANGELOG.md) — ADR template, zero-trust reverse-proxy config, platform/standards verification ledger, canonical literature, third-party OSS notices, roadmap, and release notes.
+- [`docs/ADR-TEMPLATE.md`](./docs/ADR-TEMPLATE.md), [`deploy/Caddyfile`](./deploy/Caddyfile), [`docs/CERTIFIED-PLATFORMS.md`](./docs/CERTIFIED-PLATFORMS.md), [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md), [`ROADMAP.md`](./ROADMAP.md), & [`CHANGELOG.md`](./CHANGELOG.md) — ADR template, zero-trust reverse-proxy config, platform/standards verification ledger, third-party OSS notices, roadmap, and release notes.
 
 ---
 

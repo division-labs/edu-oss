@@ -1,7 +1,7 @@
 # Human Validation & Remote QA Runbook
 
 - **Audience:** IR Directors, Campus IT Evaluators, InfoSec Reviewers, QA Operators
-- **Related Guides:** [`docs/CERTIFIED-PLATFORMS.md`](./CERTIFIED-PLATFORMS.md) · [`docs/REMOTE-DEMO-VM.md`](./REMOTE-DEMO-VM.md) · [`docs/CAMPUS-CUTOVER-RUNBOOK.md`](./CAMPUS-CUTOVER-RUNBOOK.md)
+- **Related Guides:** [`docs/CERTIFIED-PLATFORMS.md`](./CERTIFIED-PLATFORMS.md) · [`docs/IT-PROVISIONING.md`](./IT-PROVISIONING.md) · [`docs/CAMPUS-CUTOVER-RUNBOOK.md`](./CAMPUS-CUTOVER-RUNBOOK.md)
 
 This runbook is the single step-by-step procedure for local and cross-machine testing across **macOS**, **Windows 11**, and **Ubuntu 24.04 Linux** (LAN Wi-Fi, Tailscale, or public HTTPS) — covering host setup, Root CA trust, external Ollama firewall verification, automated certification checks, and hands-on 4-persona QA.
 

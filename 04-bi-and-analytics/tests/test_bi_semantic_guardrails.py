@@ -1646,7 +1646,10 @@ def test_cloud_init_remote_vm_spec_and_bootstrap_script(
         "make doctor",
     ):
         assert expected in boot_script
-    assert (REPO_ROOT / "docs/REMOTE-DEMO-VM.md").is_file()
+    assert (REPO_ROOT / "docs/IT-PROVISIONING.md").is_file()
+    caddy_cfg = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
+    for sqllab_route in ("/tabstateview*", "/tableschemaview*", "/savedqueryviewapi*"):
+        assert sqllab_route in caddy_cfg, f"Superset SQL Lab route {sqllab_route} missing from deploy/Caddyfile"
 
     # Validate GPU topology resolution: Apple Silicon MLX, host/container NVIDIA, and 2-bit CPU fallback
     rt_mod = runpy.run_path(str(REPO_ROOT / "scripts/runtime_env.py"))
