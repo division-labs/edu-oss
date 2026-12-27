@@ -16,7 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.provision_schema import (  # noqa: E402
+from scripts.provision_schema import (
     EduossProvisionConfig,
     load_provision_config,
     provision_to_env_overrides,

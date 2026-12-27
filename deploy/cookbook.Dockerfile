@@ -16,6 +16,8 @@ COPY 06-federal-reporting-accreditation-plan/ 06-federal-reporting-accreditation
 COPY 07-executive-strategy-and-tco/ 07-executive-strategy-and-tco/
 COPY docs/cookbook/ docs/cookbook/
 COPY scripts/brand_tokens.py scripts/brand_tokens.py
+COPY scripts/governance_manifest.py scripts/governance_manifest.py
+COPY scripts/runtime_env.py scripts/runtime_env.py
 
 ARG COOKBOOK_PUBLIC_URL=https://localhost/cookbook
 ARG SUPERSET_PUBLIC_URL=https://localhost/superset

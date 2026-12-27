@@ -185,21 +185,24 @@ def ml_gateway_dfw_scoring(context: AssetExecutionContext) -> str:
 )
 def bi_duckdb_snapshot(context: AssetExecutionContext) -> str:
     """Refresh read-only v1.4.0 DuckDB BI snapshot and warm Superset Redis cache."""
-    script = REPO_ROOT / "04-bi-and-analytics" / "superset" / "bootstrap_superset.py"
-    mod = runpy.run_path(str(script))
-    mod["build_bi_duckdb_snapshot"]()
+    bi_root = str(REPO_ROOT / "04-bi-and-analytics")
+    if bi_root not in sys.path:
+        sys.path.insert(0, bi_root)
+    from superset.client import SupersetClient
+    from superset.duckdb_snapshots import build_analyst_duckdb_snapshot, build_bi_duckdb_snapshot
+
+    build_bi_duckdb_snapshot()
     context.log.info("Refreshed data/bi/university_lakehouse_bi.duckdb for Superset.")
-    if "build_analyst_duckdb_snapshot" in mod:
-        analyst_exported = mod["build_analyst_duckdb_snapshot"]()
-        context.log.info(
-            f"Refreshed data/analyst/university_lakehouse_analyst.duckdb ({len(analyst_exported)} unit-record tables)."
-        )
+    analyst_exported = build_analyst_duckdb_snapshot()
+    context.log.info(
+        f"Refreshed data/analyst/university_lakehouse_analyst.duckdb ({len(analyst_exported)} unit-record tables)."
+    )
 
     superset_url = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
     try:
         health = requests.get(f"{superset_url}/health", timeout=3)
         if health.ok:
-            client = mod["SupersetClient"](
+            client = SupersetClient(
                 superset_url,
                 os.getenv("SUPERSET_USER", "admin"),
                 get_secret("SUPERSET_PASSWORD", "admin"),
@@ -267,8 +270,9 @@ def phase6_statutory_and_sem_exports(context: AssetExecutionContext) -> str:
         client.fput_object(bucket, f"compliance/{fpath.name}", str(fpath))
         context.log.info(f"Archived {fpath.name} -> s3://{bucket}/compliance/{fpath.name}")
 
-    drift_mod = runpy.run_path(str(REPO_ROOT / "02-elt-and-orchestration" / "orchestration" / "metadata_drift_profiler.py"))
-    drift_path = drift_mod["main"]()
+    from orchestration.metadata_drift_profiler import main as run_metadata_drift_profiler
+
+    drift_path = run_metadata_drift_profiler()
     client.fput_object(bucket, f"compliance/{drift_path.name}", str(drift_path))
     context.log.info(f"Archived {drift_path.name} -> s3://{bucket}/compliance/{drift_path.name}")
     return "phase6_archived"
@@ -279,13 +283,10 @@ def phase6_statutory_and_sem_exports(context: AssetExecutionContext) -> str:
 )
 def quarterly_compliance_audit_report(context: AssetExecutionContext) -> str:
     """Generate quarterly FERPA, pg_roles/pgaudit, Sandbox, and EduAI compliance artifacts."""
-    import sys
+    from scripts.compliance_audit_report import generate_compliance_report
+    from scripts.runtime_secrets import get_minio_client
 
-    sys.path.insert(0, str(REPO_ROOT / "scripts"))
-    from runtime_secrets import get_minio_client
-
-    audit_mod = runpy.run_path(str(REPO_ROOT / "scripts" / "compliance_audit_report.py"))
-    json_path, md_path, report = audit_mod["generate_compliance_report"]()
+    json_path, md_path, report = generate_compliance_report()
     context.log.info(f"Generated compliance audit artifacts: {md_path.name}, {json_path.name}")
     try:
         from minio.error import S3Error
@@ -297,7 +298,9 @@ def quarterly_compliance_audit_report(context: AssetExecutionContext) -> str:
                 client.fput_object(bucket, f"compliance/audits/{fpath.name}", str(fpath))
     except (S3Error, OSError, ConnectionError, TimeoutError, ValueError, RuntimeError) as exc:
         context.log.warning(f"MinIO archival of compliance audit skipped ({exc}).")
-    return f"audit_generated:{report['eduai_audit_summary']['total_entries']}"
+    eduai_summary = report.get("eduai_audit_summary")
+    total_entries = eduai_summary.get("total_entries", 0) if isinstance(eduai_summary, dict) else 0
+    return f"audit_generated:{total_entries}"
 
 
 full_elt_job = define_asset_job(
@@ -395,8 +398,7 @@ def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
         smtp_port = int(os.getenv("SMTP_PORT", os.getenv("EMAIL_SMTP_PORT", "1025")) or "1025")
         use_tls = os.getenv("SMTP_USE_STARTTLS", os.getenv("EMAIL_SMTP_STARTTLS", "false")).strip().lower() in {"1", "true", "yes"}
         smtp_user = os.getenv("SMTP_USER", "").strip()
-        smtp_pw_file = os.getenv("EMAIL_SMTP_PASSWORD_FILE", "").strip()
-        smtp_pw = Path(smtp_pw_file).read_text(encoding="utf-8").strip() if (smtp_pw_file and Path(smtp_pw_file).is_file()) else os.getenv("EMAIL_SMTP_PASSWORD", "")
+        smtp_pw = get_secret("EMAIL_SMTP_PASSWORD", "")
         msg = EmailMessage()
         msg["Subject"] = f"[edu-oss ALERT] Dagster job {alert['job_name']} failed ({str(alert['run_id'])[:8]})"
         msg["From"] = os.getenv("MAIL_FROM", mail_to)

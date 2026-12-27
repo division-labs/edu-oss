@@ -1,4 +1,4 @@
-# Optional Wildcard-Subdomain Zero-Trust Ingress for edu-oss (Issue #96 / M0.3.0-03)
+# Optional Wildcard-Subdomain Zero-Trust Ingress for edu-oss (Issue #96 / M0.3.0-03; Snippet Consolidation #290)
 # Pair with OAUTH2_PROXY_COOKIE_DOMAINS=.${EDUOSS_DOMAIN} and
 # OAUTH2_PROXY_WHITELIST_DOMAINS=.${EDUOSS_DOMAIN} in .env for shared SSO across subdomains.
 
@@ -52,6 +52,35 @@
 	}
 }
 
+# Reusable RBAC guard snippets (parameterized with {args[0]} for Caddy 2.9 site-scoped matcher uniqueness)
+(require_admin) {
+	@deny_admin_{args[0]} expression `!({http.request.header.X-Auth-Request-Email}.matches("(?i)^admin@eduoss\\.local$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_ADMIN_GROUP_REGEX:(?i)(^|[ ,])eduoss-admin([ ,]|$)}"))`
+	respond @deny_admin_{args[0]} "Forbidden: Admin role required" 403
+}
+
+(require_ops) {
+	@deny_ops_{args[0]} expression `!({http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_OPS_GROUP_REGEX:(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)}"))`
+	respond @deny_ops_{args[0]} "Forbidden: Admin or IR Analyst role required" 403
+}
+
+(require_ide) {
+	@deny_ide_{args[0]} expression `!({http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_IDE_GROUP_REGEX:(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)}"))`
+	respond @deny_ide_{args[0]} "Forbidden: Admin or IR Analyst role required" 403
+}
+
+(require_governance) {
+	@deny_gov_{args[0]} expression `!({http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local|provost_user@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_GOV_GROUP_REGEX:(?i)(^|[ ,])eduoss-(admin|ir-analyst|provost)([ ,]|$)}"))`
+	respond @deny_gov_{args[0]} "Forbidden: Governance access requires Provost, IR Analyst, or Admin role" 403
+}
+
+(eduoss_tabularis_headers) {
+	header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+	header_up X-Auth-Request-Groups {http.request.header.X-Auth-Request-Groups}
+	header_up X-Tabularis-User {http.request.header.X-Auth-Request-Email}
+	header_up X-Tabularis-Tenant {http.request.header.X-Auth-Request-Groups}
+	header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:}
+}
+
 # Root Landing Portal & OIDC auth endpoints
 {$EDUOSS_DOMAIN:eduoss.local} {
 	tls {$EDUOSS_TLS_MODE:internal}
@@ -80,13 +109,10 @@
 	handle /metrics {
 		route {
 			import eduoss_forward_auth
-			@eduoss_metrics_sub expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_OPS_GROUP_REGEX:(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)}")`
-			handle @eduoss_metrics_sub {
-				reverse_proxy eduai:8502 {
-					header_up X-Request-ID {http.request.uuid}
-				}
+			import require_ops metrics_sub
+			reverse_proxy eduai:8502 {
+				header_up X-Request-ID {http.request.uuid}
 			}
-			respond "Forbidden: Admin or IR Analyst role required" 403
 		}
 	}
 
@@ -146,11 +172,8 @@ helpdesk.{$EDUOSS_DOMAIN:eduoss.local} {
 	handle @kanban_sub {
 		route {
 			import eduoss_forward_auth_no_authz
-			@eduoss_kanban_sub expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_OPS_GROUP_REGEX:(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)}")`
-			handle @eduoss_kanban_sub {
-				redir * /app/hd-ticket/view/kanban/EduOSS%20Kanban 302
-			}
-			respond "Forbidden: Kanban board access requires IR Analyst or Admin role" 403
+			import require_ops kanban_sub
+			redir * /app/hd-ticket/view/kanban/EduOSS%20Kanban 302
 		}
 	}
 	@hub_sub {
@@ -159,11 +182,8 @@ helpdesk.{$EDUOSS_DOMAIN:eduoss.local} {
 	handle @hub_sub {
 		route {
 			import eduoss_forward_auth_no_authz
-			@eduoss_hub_sub expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_OPS_GROUP_REGEX:(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)}")`
-			handle @eduoss_hub_sub {
-				redir * /app/eduoss-hub 302
-			}
-			respond "Forbidden: EduOSS Hub access requires IR Analyst or Admin role" 403
+			import require_ops hub_sub
+			redir * /app/eduoss-hub 302
 		}
 	}
 	handle {
@@ -177,11 +197,8 @@ governance.{$EDUOSS_DOMAIN:eduoss.local} {
 	import eduoss_edge_strip
 	route {
 		import eduoss_forward_auth_no_authz
-		@eduoss_gov_sub expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local|provost_user@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_GOV_GROUP_REGEX:(?i)(^|[ ,])eduoss-(admin|ir-analyst|provost)([ ,]|$)}")`
-		handle @eduoss_gov_sub {
-			reverse_proxy openmetadata-server:8585
-		}
-		respond "Forbidden: Governance access requires Provost, IR Analyst, or Admin role" 403
+		import require_governance gov_sub
+		reverse_proxy openmetadata-server:8585
 	}
 }
 
@@ -204,11 +221,8 @@ dagster.{$EDUOSS_DOMAIN:eduoss.local} {
 	import eduoss_edge_strip
 	route {
 		import eduoss_forward_auth
-		@eduoss_dagster_sub expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_OPS_GROUP_REGEX:(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)}")`
-		handle @eduoss_dagster_sub {
-			reverse_proxy dagster-webserver:3000
-		}
-		respond "Forbidden: Admin or IR Analyst role required" 403
+		import require_ops dagster_sub
+		reverse_proxy dagster-webserver:3000
 	}
 }
 
@@ -226,20 +240,12 @@ dba.{$EDUOSS_DOMAIN:eduoss.local} {
 					copy_headers X-Eduoss-Workspace-Upstream
 				}
 				reverse_proxy {http.request.header.X-Eduoss-Workspace-Upstream} {
-					header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
-					header_up X-Auth-Request-Groups {http.request.header.X-Auth-Request-Groups}
-					header_up X-Tabularis-User {http.request.header.X-Auth-Request-Email}
-					header_up X-Tabularis-Tenant {http.request.header.X-Auth-Request-Groups}
-					header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:}
+					import eduoss_tabularis_headers
 				}
 			}
 			handle {
 				reverse_proxy tabularis:8080 {
-					header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
-					header_up X-Auth-Request-Groups {http.request.header.X-Auth-Request-Groups}
-					header_up X-Tabularis-User {http.request.header.X-Auth-Request-Email}
-					header_up X-Tabularis-Tenant {http.request.header.X-Auth-Request-Groups}
-					header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:}
+					import eduoss_tabularis_headers
 				}
 			}
 		}
@@ -252,20 +258,12 @@ dba.{$EDUOSS_DOMAIN:eduoss.local} {
 					copy_headers X-Eduoss-Workspace-Upstream
 				}
 				reverse_proxy {http.request.header.X-Eduoss-Workspace-Upstream} {
-					header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
-					header_up X-Auth-Request-Groups {http.request.header.X-Auth-Request-Groups}
-					header_up X-Tabularis-User {http.request.header.X-Auth-Request-Email}
-					header_up X-Tabularis-Tenant {http.request.header.X-Auth-Request-Groups}
-					header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:}
+					import eduoss_tabularis_headers
 				}
 			}
 			handle {
 				reverse_proxy tabularis-analyst:8080 {
-					header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
-					header_up X-Auth-Request-Groups {http.request.header.X-Auth-Request-Groups}
-					header_up X-Tabularis-User {http.request.header.X-Auth-Request-Email}
-					header_up X-Tabularis-Tenant {http.request.header.X-Auth-Request-Groups}
-					header_up X-Tabularis-Proxy-Secret {$TABULARIS_WEB_PROXY_SECRET:}
+					import eduoss_tabularis_headers
 				}
 			}
 		}
@@ -278,26 +276,23 @@ ide.{$EDUOSS_DOMAIN:eduoss.local} {
 	import eduoss_edge_strip
 	route {
 		import eduoss_forward_auth
-		@eduoss_ide_sub expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_IDE_GROUP_REGEX:(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)}")`
-		handle @eduoss_ide_sub {
-			rewrite * /ide{uri}
-			@ide_sub_multi expression `"{$EDUOSS_MULTIUSER_ENABLED:false}" == "true"`
-			handle @ide_sub_multi {
-				forward_auth {$EDUOSS_WORKSPACE_BROKER_UPSTREAM:workspace-broker:8090} {
-					uri /api/workspaces/resolve?kind=ide
-					copy_headers X-Eduoss-Workspace-Upstream
-				}
-				reverse_proxy {http.request.header.X-Eduoss-Workspace-Upstream} {
-					header_down Cache-Control "no-cache"
-				}
+		import require_ide ide_sub
+		rewrite * /ide{uri}
+		@ide_sub_multi expression `"{$EDUOSS_MULTIUSER_ENABLED:false}" == "true"`
+		handle @ide_sub_multi {
+			forward_auth {$EDUOSS_WORKSPACE_BROKER_UPSTREAM:workspace-broker:8090} {
+				uri /api/workspaces/resolve?kind=ide
+				copy_headers X-Eduoss-Workspace-Upstream
 			}
-			handle {
-				reverse_proxy vscodium:8080 {
-					header_down Cache-Control "no-cache"
-				}
+			reverse_proxy {http.request.header.X-Eduoss-Workspace-Upstream} {
+				header_down Cache-Control "no-cache"
 			}
 		}
-		respond "Forbidden: Admin or IR Analyst role required" 403
+		handle {
+			reverse_proxy vscodium:8080 {
+				header_down Cache-Control "no-cache"
+			}
+		}
 	}
 }
 
@@ -306,11 +301,8 @@ mail.{$EDUOSS_DOMAIN:eduoss.local} {
 	import eduoss_edge_strip
 	route {
 		import eduoss_forward_auth
-		@eduoss_mail_sub expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_OPS_GROUP_REGEX:(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)}")`
-		handle @eduoss_mail_sub {
-			reverse_proxy mailpit:8025
-		}
-		respond "Forbidden: Admin or IR Analyst role required" 403
+		import require_ops mail_sub
+		reverse_proxy mailpit:8025
 	}
 }
 
@@ -319,13 +311,10 @@ mlflow.{$EDUOSS_DOMAIN:eduoss.local} {
 	import eduoss_edge_strip
 	route {
 		import eduoss_forward_auth
-		@eduoss_mlflow_sub expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_OPS_GROUP_REGEX:(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)}")`
-		handle @eduoss_mlflow_sub {
-			@mlflow_root path /
-			redir @mlflow_root /mlflow/ 308
-			reverse_proxy mlflow:5000
-		}
-		respond "Forbidden: Admin or IR Analyst role required" 403
+		import require_ops mlflow_sub
+		@mlflow_root path /
+		redir @mlflow_root /mlflow/ 308
+		reverse_proxy mlflow:5000
 	}
 }
 
@@ -334,11 +323,8 @@ storage.{$EDUOSS_DOMAIN:eduoss.local} {
 	import eduoss_edge_strip
 	route {
 		import eduoss_forward_auth
-		@eduoss_minio_sub expression `{http.request.header.X-Auth-Request-Email}.matches("(?i)^admin@eduoss\\.local$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_ADMIN_GROUP_REGEX:(?i)(^|[ ,])eduoss-admin([ ,]|$)}")`
-		handle @eduoss_minio_sub {
-			reverse_proxy minio:9001
-		}
-		respond "Forbidden: Admin role required" 403
+		import require_admin minio_sub
+		reverse_proxy minio:9001
 	}
 }
 

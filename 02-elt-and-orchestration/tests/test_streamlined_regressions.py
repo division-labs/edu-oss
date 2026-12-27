@@ -697,7 +697,8 @@ def test_bootstrap_rollover_layers_and_dev_override(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Verify 3-layer production rollover gating, EDUOSS_BLUEPRINT_DIR overrides, and ephemeral bootstrap dev mount."""
-    from scripts.console_provisioners import resolve_blueprint_path, should_skip_synthetic_sis
+    from scripts.console_provisioners import should_skip_synthetic_sis
+    from scripts.runtime_env import resolve_blueprint_path
 
     monkeypatch.delenv("EDUOSS_ENV", raising=False)
     monkeypatch.delenv("EDUOSS_SECURITY_PROFILE", raising=False)
@@ -867,6 +868,76 @@ def test_remote_testing_cli_host_binding_ca_fingerprint_and_ollama_guard(
     (tmp_path / ".env").write_text("EDUOSS_DOMAIN=localhost\n", encoding="utf-8")
     plan = demo_mod["demo_up"](repo_root=tmp_path, host="demo.university.edu", open_browser=False, dry_run=True)
     assert plan["portal_url"] == "https://demo.university.edu/"
+
+
+def test_m290_governance_manifest_superset_decomposition_and_caddy_snippets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify #290 single governance manifest loader, Superset package split, and Caddy RBAC snippet consolidation."""
+    import importlib
+
+    from scripts.governance_manifest import load_governance_manifest
+
+    # 1. Governance manifest unifies schema.yml, glossary, column catalog, blueprint overrides & 3-tier PII separation
+    gov = load_governance_manifest(repo_root=REPO_ROOT, prefer_manifest=False)
+    assert gov.manifest_loaded is False
+    assert "main_semantic.sem_enrollment_kpis" in gov.get_bi_eligible_models()
+    assert "main_gold.mart_acts_cohort_extract" not in gov.get_bi_eligible_models()
+    allowed_ai, restricted_ai = gov.get_ai_sensitivity_catalog()
+    assert "main_semantic.sem_enrollment_kpis" in allowed_ai
+    assert "mart_acts_cohort_extract" in restricted_ai
+    assert "student_campus_code" in gov.column_descriptions
+    assert len(gov.glossary_terms) >= 15 and gov.glossary_tag_map
+
+    # Direct PII blocked from exiting models while pseudonymous join keys & geospatial quasi-identifiers stay allowed
+    assert {"legal_first_name", "ssn_hash", "university_id", "birth_date"} <= gov.direct_pii_columns
+    assert "student_key" not in gov.direct_pii_columns and "person_key" not in gov.direct_pii_columns
+    assert "home_county_fips" in gov.quasi_identifier_columns and "home_county_fips" not in gov.direct_pii_columns
+
+    # Blueprint override via EDUOSS_BLUEPRINT_DIR flows through load_governance_manifest()
+    bp = tmp_path / "bp"
+    custom_cat = bp / "03-data-governance" / "glossary" / "column_governance_catalog.yaml"
+    custom_cat.parent.mkdir(parents=True)
+    custom_cat.write_text(
+        "version: '1.0'\ncolumns:\n  custom_direct_id:\n    description: Custom PII\n    regimes:\n      - pii\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("EDUOSS_BLUEPRINT_DIR", str(bp))
+    gov_override = load_governance_manifest(repo_root=REPO_ROOT, prefer_manifest=False)
+    assert "custom_direct_id" in gov_override.direct_pii_columns
+    monkeypatch.delenv("EDUOSS_BLUEPRINT_DIR", raising=False)
+
+    # 2. Superset package decomposition: thin CLI + clean submodules
+    bi_root = str(REPO_ROOT / "04-bi-and-analytics")
+    if bi_root not in sys.path:
+        sys.path.insert(0, bi_root)
+    boot_lines = (REPO_ROOT / "04-bi-and-analytics/superset/bootstrap_superset.py").read_text(encoding="utf-8").splitlines()
+    assert len(boot_lines) < 120 and any("--snapshot-only" in ln for ln in boot_lines)
+    for mod_name in ("superset.duckdb_snapshots", "superset.client", "superset.dashboard_specs", "superset.rbac"):
+        importlib.import_module(mod_name)
+    specs_mod = importlib.import_module("superset.dashboard_specs")
+    for fn_name in (
+        "register_certified_datasets",
+        "build_tab1_enrollment_charts",
+        "build_tab2_retention_charts",
+        "build_tab3_bottlenecks_charts",
+        "build_tab4_net_tuition_charts",
+        "build_tab5_admissions_grad_charts",
+        "build_tab6_planning_refresh_charts",
+        "build_dashboard_position_json",
+        "provision_certified_dashboard",
+    ):
+        assert hasattr(specs_mod, fn_name), f"Missing {fn_name} in superset.dashboard_specs"
+
+    # 3. Caddy RBAC snippets are single-source in both Caddyfiles (zero duplicated inline regexes per file)
+    for cname in ("deploy/Caddyfile", "deploy/Caddyfile.subdomains"):
+        ctxt = (REPO_ROOT / cname).read_text(encoding="utf-8")
+        for snippet in ("(eduoss_edge_strip)", "(require_admin)", "(require_ops)", "(require_ide)", "(require_governance)", "(eduoss_tabularis_headers)"):
+            assert snippet in ctxt, f"{snippet} missing from {cname}"
+        assert ctxt.count("EDUOSS_OPS_GROUP_REGEX") == 1, f"Duplicate EDUOSS_OPS_GROUP_REGEX in {cname}"
+        assert ctxt.count("EDUOSS_GOV_GROUP_REGEX") == 1, f"Duplicate EDUOSS_GOV_GROUP_REGEX in {cname}"
+        assert ctxt.count("EDUOSS_IDE_GROUP_REGEX") == 1, f"Duplicate EDUOSS_IDE_GROUP_REGEX in {cname}"
+
 
 
 

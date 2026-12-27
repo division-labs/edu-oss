@@ -126,13 +126,13 @@ def test_doctor_cli_json_against_live_workspace() -> None:
 
 
 def test_doctor_fails_when_bootstrap_superset_allowlist_cannot_load(tmp_path: Path) -> None:
-    """Verify #220 doctor never reports PASS on bi_duckdb_isolation when bootstrap_superset.py breaks."""
+    """Verify #220 doctor never reports PASS on bi_duckdb_isolation when duckdb_snapshots.py breaks."""
     (tmp_path / ".env").write_text("EDUOSS_ENV=production\nSOURCE_MODE=campus\nSOURCE_ERP=banner\n", encoding="utf-8")
     (tmp_path / "data" / "bi").mkdir(parents=True)
     _make_clean_bi_duckdb(tmp_path / "data" / "bi" / "university_lakehouse_bi.duckdb")
     bs_dir = tmp_path / "04-bi-and-analytics" / "superset"
     bs_dir.mkdir(parents=True)
-    (bs_dir / "bootstrap_superset.py").write_text("def broken(:\n", encoding="utf-8")
+    (bs_dir / "duckdb_snapshots.py").write_text("def broken(:\n", encoding="utf-8")
 
     report = doctor.run_doctor(
         repo_root=tmp_path,

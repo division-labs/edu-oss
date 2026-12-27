@@ -8,7 +8,6 @@ import shutil
 import sys
 from pathlib import Path
 
-import yaml
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -122,17 +121,16 @@ def _load_bi_snapshot_summary() -> dict[str, object]:
     }
 
 
+from scripts.governance_manifest import load_governance_manifest
+
+
 def _render_business_glossary_markdown() -> str:
-    glossary = yaml.safe_load(
-        (REPO_ROOT / "03-data-governance" / "glossary" / "higher_ed_business_glossary.yaml").read_text(
-            encoding="utf-8"
-        )
-    )["glossary"]
+    gov = load_governance_manifest(repo_root=REPO_ROOT, prefer_manifest=False)
     lines = [
         "# Business Glossary & Official Metric Variants",
         "",
-        f"> **Governing Body:** {glossary['domain_committee']}  ",
-        f"> **Stewardship Standard:** {glossary['stewardship_standard']}  ",
+        f"> **Governing Body:** {gov.glossary_domain_committee}  ",
+        f"> **Stewardship Standard:** {gov.glossary_stewardship_standard}  ",
         f"> **Catalog Sync:** Verified continuously via `test_glossary_semantic_parity.py` and published to [OpenMetadata]({OPENMETADATA_URL}/).  ",
         "> **Role Access Perimeter:** Certified `L1_Public` / `L2_Internal` aggregates are served via `eduoss_duckdb_bi` (Superset for `Admin`, `Provost`, `IR Analyst`, and `ENG`-RLS `Dean (ENG)`; plus metadata-only EduAI). Conformed `L1`–`L3` unit-record snapshots (`main_snapshots`) and overnight Silver tables (`main_silver`) are served read-only via `eduoss_duckdb_analyst` strictly to `Admin` and `IR Analyst` (plaintext SSN forbidden; `L4_Restricted` excluded by default).",
         "",
@@ -144,44 +142,35 @@ def _render_business_glossary_markdown() -> str:
         "| Term | Domain Owner | Snapshot | Sensitivity | FERPA | dbt Models |",
         "| :--- | :--- | :--- | :--- | :--- | :--- |",
     ]
-    for term in glossary["terms"]:
-        models = ", ".join(f"`{m}`" for m in term.get("dbt_models", []))
+    for term in gov.glossary_terms:
+        models = ", ".join(f"`{m}`" for m in term.dbt_models)
         lines.append(
-            f"| [{term['name']}](#{term['id']}) | `{term['domain_owner']}` | `{term['snapshot_rule']}` | "
-            f"`{term['sensitivity_level']}` | `{term['ferpa_tier']}` | {models} |"
+            f"| [{term.name}](#{term.id}) | `{term.domain_owner}` | `{term.snapshot_rule}` | "
+            f"`{term.sensitivity_level}` | `{term.ferpa_tier}` | {models} |"
         )
     lines.append("")
-    for term in glossary["terms"]:
-        lines.append(f"## {term['name']} {{#{term['id']}}}")
+    for term in gov.glossary_terms:
+        lines.append(f"## {term.name} {{#{term.id}}}")
         lines.append("")
         lines.append(
-            f"- **Owner:** `{term['domain_owner']}` · **Snapshot Rule:** `{term['snapshot_rule']}` · "
-            f"**Classification:** `{term['sensitivity_level']}` × `{term['ferpa_tier']}`"
+            f"- **Owner:** `{term.domain_owner}` · **Snapshot Rule:** `{term.snapshot_rule}` · "
+            f"**Classification:** `{term.sensitivity_level}` × `{term.ferpa_tier}`"
         )
-        lines.append(f"- **Definition:** {term['definition']}")
-        if term.get("formula"):
-            lines.append(f"- **Formula:** `{term['formula']}`")
-        if term.get("dbt_models"):
-            lines.append("- **Certified Models:** " + ", ".join(f"`{m}`" for m in term["dbt_models"]))
-        if term.get("variants"):
+        lines.append(f"- **Definition:** {term.definition}")
+        if term.formula:
+            lines.append(f"- **Formula:** `{term.formula}`")
+        if term.dbt_models:
+            lines.append("- **Certified Models:** " + ", ".join(f"`{m}`" for m in term.dbt_models))
+        if term.variants:
             lines.append("- **Named Institutional Variants:**")
-            for v in term["variants"]:
+            for v in term.variants:
                 lines.append(f"  - **{v['name']}:** `{v['rule']}`")
         lines.append("")
     return "\n".join(lines)
 
 
 def _render_medallion_catalog_markdown() -> str:
-    models_root = REPO_ROOT / "02-elt-and-orchestration" / "university_analytics" / "models"
-    schema_files = [
-        ("Bronze Staging (Raw Sources)", models_root / "staging" / "schema.yml"),
-        ("Silver Intermediate & Conformed", models_root / "intermediate" / "schema.yml"),
-        ("Quarantine Exception Views", models_root / "quarantine" / "schema.yml"),
-        ("Gold Marts — Institutional Research", models_root / "marts" / "ir" / "schema.yml"),
-        ("Gold Marts — Federal & State Statutory", models_root / "marts" / "federal" / "schema.yml"),
-        ("Gold Marts — Common Data Set (CDS)", models_root / "marts" / "cds" / "schema.yml"),
-        ("Semantic Layer (Certified BI & EduAI)", models_root / "semantic" / "schema.yml"),
-    ]
+    gov = load_governance_manifest(repo_root=REPO_ROOT, prefer_manifest=False)
 
     lines = [
         "# Medallion Data Catalog & Sensitivity Matrix",
@@ -205,53 +194,30 @@ def _render_medallion_catalog_markdown() -> str:
         "",
     ]
 
-    for section_title, yml_path in schema_files:
-        if not yml_path.exists():
-            continue
-        data = yaml.safe_load(yml_path.read_text(encoding="utf-8")) or {}
-        entries = list(data.get("models", []))
-        for src in data.get("sources", []):
-            src_name = src.get("name", "source")
-            for tbl in src.get("tables", []):
-                entries.append(
-                    {
-                        "name": f"{src_name}.{tbl['name']}",
-                        "description": tbl.get("description", ""),
-                        "meta": tbl.get("meta", {}),
-                        "columns": tbl.get("columns", []),
-                    }
-                )
-        if not entries:
-            continue
-
+    for section_title, entries in gov.models_by_layer():
         lines.append(f"## {section_title}")
         lines.append("")
         lines.append("| Model / Table | Sensitivity | FERPA Tier | BI / EduAI | Domain Owner | Description |")
         lines.append("| :--- | :--- | :--- | :--- | :--- | :--- |")
         for m in entries:
-            meta = m.get("meta", {}) or {}
-            sens = str(meta.get("sensitivity_level", "L3_Confidential"))
-            ferpa = str(meta.get("ferpa_tier", "T4_FERPA_Record"))
-            owner = str(meta.get("domain_owner", "IR_Director"))
-            bi_ok = "Allowed" if sens in {"L1_Public", "L2_Internal"} else "Blocked"
-            desc = str(m.get("description", "")).replace("\n", " ").strip()
+            bi_ok = "Allowed" if m.sensitivity_level in {"L1_Public", "L2_Internal"} else "Blocked"
+            desc = m.description.replace("\n", " ").strip()
             if len(desc) > 120:
                 desc = desc[:117] + "..."
-            lines.append(f"| `{m['name']}` | `{sens}` | `{ferpa}` | **{bi_ok}** | `{owner}` | {desc} |")
+            lines.append(
+                f"| `{m.name}` | `{m.sensitivity_level}` | `{m.ferpa_tier}` | **{bi_ok}** | `{m.domain_owner}` | {desc} |"
+            )
         lines.append("")
 
         for m in entries:
-            cols = m.get("columns", []) or []
-            meta = m.get("meta", {}) or {}
-            sens = str(meta.get("sensitivity_level", "L3_Confidential"))
-            if sens in {"L1_Public", "L2_Internal"} and cols:
-                lines.append(f'??? info "Column Dictionary: `{m["name"]}` ({len(cols)} columns)"')
+            if m.sensitivity_level in {"L1_Public", "L2_Internal"} and m.columns:
+                lines.append(f'??? info "Column Dictionary: `{m.name}` ({len(m.columns)} columns)"')
                 lines.append("")
                 lines.append("    | Column | Description |")
                 lines.append("    | :--- | :--- |")
-                for c in cols:
-                    cdesc = str(c.get("description", "")).replace("\n", " ").strip() or "Governed metric/dimension attribute."
-                    lines.append(f"    | `{c['name']}` | {cdesc} |")
+                for c in m.columns.values():
+                    cdesc = c.description.replace("\n", " ").strip() or "Governed metric/dimension attribute."
+                    lines.append(f"    | `{c.name}` | {cdesc} |")
                 lines.append("")
 
     return "\n".join(lines)

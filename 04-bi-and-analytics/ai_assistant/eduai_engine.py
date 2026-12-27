@@ -11,7 +11,7 @@ import platform
 import re
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from decimal import Decimal
 from pathlib import Path
 from typing import Protocol
@@ -19,7 +19,6 @@ from typing import Protocol
 import duckdb
 import requests
 import sqlglot
-import yaml
 from dotenv import load_dotenv
 from sqlglot import errors as sqlglot_errors
 from sqlglot import exp
@@ -27,10 +26,11 @@ from sqlglot import exp
 load_dotenv()
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-_SCRIPTS_DIR = str(REPO_ROOT / "scripts")
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
+for _p in (str(REPO_ROOT), str(REPO_ROOT / "scripts")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
+from scripts.governance_manifest import GlossaryTermSpec, load_governance_manifest
 from structured_log import append_compact_trace, get_logger, log_event
 
 LOGGER = get_logger("eduoss.eduai.engine")
@@ -92,48 +92,16 @@ def load_sensitivity_catalog(
     manifest_path: Path = DBT_MANIFEST_PATH,
     analytics_dir: Path = DBT_ANALYTICS_DIR,
 ) -> tuple[dict[str, str], set[str]]:
-    r"""Load model sensitivity tiers dynamically from dbt manifest.json (with schema.yml fallback)."""
-    allowed_models: dict[str, str] = {}
-    restricted_models: set[str] = set()
-
-    if manifest_path.exists():
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        for node in manifest.get("nodes", {}).values():
-            if node.get("resource_type") != "model":
-                continue
-            schema = str(node.get("schema") or "")
-            if schema not in AI_ALLOWED_SCHEMAS:
-                continue
-            meta = node.get("meta") or node.get("config", {}).get("meta", {})
-            sensitivity = str(meta.get("sensitivity_level") or "")
-            tbl_name = str(node.get("alias") or node["name"])
-            fq_name = f"{schema}.{tbl_name}".lower()
-            if sensitivity in AI_ALLOWED_SENSITIVITY:
-                allowed_models[fq_name] = sensitivity
-            else:
-                restricted_models.add(tbl_name.lower())
-    else:
-        schema_files = (
-            ("main_gold", analytics_dir / "models" / "marts" / "ir" / "schema.yml"),
-            ("main_gold", analytics_dir / "models" / "marts" / "federal" / "schema.yml"),
-            ("main_gold", analytics_dir / "models" / "marts" / "cds" / "schema.yml"),
-            ("main_semantic", analytics_dir / "models" / "semantic" / "schema.yml"),
-        )
-        for schema_name, yml_path in schema_files:
-            if not yml_path.exists():
-                continue
-            doc = yaml.safe_load(yml_path.read_text(encoding="utf-8")) or {}
-            for model in doc.get("models", []):
-                meta = model.get("meta", {})
-                sensitivity = str(meta.get("sensitivity_level") or "")
-                tbl_name = str(model["name"])
-                fq_name = f"{schema_name}.{tbl_name}".lower()
-                if sensitivity in AI_ALLOWED_SENSITIVITY:
-                    allowed_models[fq_name] = sensitivity
-                else:
-                    restricted_models.add(tbl_name.lower())
-
-    return allowed_models, restricted_models
+    r"""Load model sensitivity tiers dynamically from the unified governance manifest."""
+    gov = load_governance_manifest(
+        repo_root=REPO_ROOT,
+        manifest_path=manifest_path,
+        analytics_dir=analytics_dir,
+    )
+    return gov.get_ai_sensitivity_catalog(
+        allowed_schemas=AI_ALLOWED_SCHEMAS,
+        allowed_sensitivities=AI_ALLOWED_SENSITIVITY,
+    )
 
 
 def get_allowed_tables_for_role(
@@ -286,26 +254,22 @@ def _select_candidate_tables(
     question: str,
     allowed: dict[str, str],
     table_columns: dict[str, list[tuple[str, str]]],
-    glossary_terms: list[dict[str, object]],
+    glossary_terms: Sequence[GlossaryTermSpec],
     max_tables: int = 6,
 ) -> list[str]:
     """Rank role-allowed tables purely from live DuckDB schema names and governed glossary terms."""
     q_toks = _stem_tokens(question)
     glossary_by_model: dict[str, set[str]] = {}
     for term in glossary_terms:
-        models = term.get("dbt_models")
-        if not isinstance(models, list):
+        if not term.dbt_models:
             continue
-        parts = [str(term.get("name", "")), str(term.get("definition", "")), str(term.get("formula", ""))]
-        variants = term.get("variants")
-        if isinstance(variants, list):
-            for v in variants:
-                if isinstance(v, dict):
-                    parts.append(str(v.get("name", "")))
-                    parts.append(str(v.get("rule", "")))
+        parts = [term.name, term.definition, term.formula]
+        for v in term.variants:
+            parts.append(str(v.get("name", "")))
+            parts.append(str(v.get("rule", "")))
         g_toks = _stem_tokens(" ".join(parts))
-        for m in models:
-            glossary_by_model.setdefault(str(m).lower(), set()).update(g_toks)
+        for m in term.dbt_models:
+            glossary_by_model.setdefault(m.lower(), set()).update(g_toks)
 
     scored: list[tuple[float, str]] = []
     for fq in sorted(allowed):
@@ -380,7 +344,8 @@ def extract_role_scoped_metadata(
     max_ret_term = ""
     table_columns: dict[str, list[tuple[str, str]]] = {}
     domain_bounds = ""
-    glossary = yaml.safe_load(GLOSSARY_PATH.read_text(encoding="utf-8"))["glossary"]["terms"]
+    gov = load_governance_manifest(repo_root=REPO_ROOT, glossary_path=GLOSSARY_PATH, prefer_manifest=False)
+    glossary = gov.glossary_terms
     try:
         con = duckdb.connect(str(target_db), read_only=True)
         table_columns = _load_schema_columns(con, allowed)
@@ -431,17 +396,17 @@ def extract_role_scoped_metadata(
     q_toks = _stem_tokens(question) if question else set()
     scored_glossary: list[tuple[int, str]] = []
     for t in glossary:
-        models = [allowed_short_to_fq[m] for m in t.get("dbt_models", []) if m in allowed_short_to_fq]
-        if not models and t.get("dbt_models"):
+        models = [allowed_short_to_fq[m] for m in t.dbt_models if m in allowed_short_to_fq]
+        if not models and t.dbt_models:
             continue
         if question and models and not (set(models) & selected_set):
             continue
-        variants = ", ".join(v["name"] for v in t.get("variants", []))
+        variants = ", ".join(v["name"] for v in t.variants)
         variant_txt = f" | Aliases: {variants}" if variants else ""
-        formula_txt = f" | Formula: {t['formula']}" if t.get("formula") else ""
+        formula_txt = f" | Formula: {t.formula}" if t.formula else ""
         model_txt = f" | Tables: {', '.join(models)}" if models else ""
-        line = f"- {t['name']}: {t['definition']}{formula_txt}{variant_txt}{model_txt}"
-        overlap = len(q_toks & _stem_tokens(f"{t.get('name', '')} {t.get('definition', '')}")) if question else 1
+        line = f"- {t.name}: {t.definition}{formula_txt}{variant_txt}{model_txt}"
+        overlap = len(q_toks & _stem_tokens(f"{t.name} {t.definition}")) if question else 1
         scored_glossary.append((overlap, line))
     if question:
         scored_glossary.sort(key=lambda item: -item[0])
