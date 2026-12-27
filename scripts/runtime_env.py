@@ -12,6 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.error import URLError
+from urllib.parse import urlparse
 from urllib.request import urlopen
 
 if TYPE_CHECKING:
@@ -171,6 +172,21 @@ def resolve_ollama_topology(
         "is_apple_silicon": is_apple_silicon,
         "accel_mode": accel_mode,
     }
+
+
+def is_production_env() -> bool:
+    """Return True when EDUOSS_ENV=production or EDUOSS_SECURITY_PROFILE=standup."""
+    env_mode = os.getenv("EDUOSS_ENV", "demo").strip().lower()
+    sec_profile = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if env_mode == "production" else "demo").strip().lower()
+    return env_mode == "production" or sec_profile == "standup"
+
+
+def origin_for_prefixed_url(url: str, path_prefix: str) -> str:
+    """Strip a single-host path prefix (e.g. /helpdesk, /superset) to obtain the root origin."""
+    parsed = urlparse(url)
+    if parsed.path.rstrip("/") == path_prefix and parsed.scheme and parsed.netloc:
+        return f"{parsed.scheme}://{parsed.netloc}"
+    return url.rstrip("/")
 
 
 def resolve_duckdb_path(

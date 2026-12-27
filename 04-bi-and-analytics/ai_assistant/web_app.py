@@ -18,7 +18,6 @@ from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
 
 import duckdb
 import requests
@@ -42,29 +41,7 @@ _TICKETING_DIR = str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing")
 if _TICKETING_DIR not in sys.path:
     sys.path.insert(0, _TICKETING_DIR)
 from frappe_client import SharedFrappeClient
-
-
-def _origin_for_prefixed_url(url: str, path_prefix: str) -> str:
-    """Strip a single-host reverse-proxy path prefix to recover the root browser origin.
-
-    Args:
-        url: Configured public URL (e.g., ``https://localhost/superset`` or
-            ``https://superset.eduoss.local``).
-        path_prefix: Expected single-host Caddy path mount (e.g., ``"/superset"``).
-
-    Returns:
-        Scheme-and-authority origin (``https://host``) when ``url`` ends with
-        ``path_prefix``; otherwise ``url`` with trailing slashes stripped.
-    """
-    # Parse URL components via stdlib `urllib.parse.urlparse` so host/port and
-    # path comparisons work consistently across HTTP and HTTPS public endpoints.
-    parsed = urlparse(url)
-    # In single-host path-routing mode (`https://host/superset`), browser links
-    # to `/superset/sqllab` need the bare origin; in subdomain mode keep full URL.
-    if parsed.path.rstrip("/") == path_prefix and parsed.scheme and parsed.netloc:
-        return f"{parsed.scheme}://{parsed.netloc}"
-    return url.rstrip("/")
-
+from scripts.runtime_env import origin_for_prefixed_url as _origin_for_prefixed_url
 
 AI_MOD_PATH = Path(__file__).resolve().parent / "eduai_engine.py"
 SUPERSET_MOD_PATH = Path(__file__).resolve().parents[1] / "superset" / "bootstrap_superset.py"

@@ -18,7 +18,6 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote_plus
 
 import dlt
 from dlt.common.configuration.specs.sftp_credentials import SFTPCredentials
@@ -26,7 +25,7 @@ from dlt.sources.filesystem import filesystem, read_csv
 
 from ingestion.connectors.router import (
     ConnectorConfig,
-    make_duckdb_destination,
+    resolve_dlt_destination as _resolve_destination,
     resolve_dlt_schema_contract,
 )
 
@@ -72,40 +71,6 @@ _POWERFAIDS_HEADER_ALIASES: dict[str, str] = {
     "offer_date": "offer_date",
     "disbursement_date": "disbursement_date",
 }
-
-
-def _resolve_destination(config: ConnectorConfig) -> Any:
-    """Resolve the ``dlt`` destination adapter (Server 1 Postgres ODS or Server 2 DuckDB).
-
-    Args:
-        config: Active ``ConnectorConfig`` specifying ``ingestion_target`` and
-            ``duckdb_path``.
-
-    Returns:
-        Configured ``dlt.destinations.postgres`` or ``dlt.destinations.duckdb``
-        destination object.
-    """
-    if config.ingestion_target == "postgres_ods":
-        # Add `scripts/` to `sys.path` so shared `runtime_secrets` is importable.
-        scripts_dir = str(REPO_ROOT / "scripts")
-        if scripts_dir not in sys.path:
-            sys.path.insert(0, scripts_dir)
-        from runtime_secrets import get_pg_connect_kwargs, get_secret
-
-        # Inherit SIS Postgres kwargs and allow dedicated `ODS_POSTGRES_*` overrides.
-        kw = get_pg_connect_kwargs()
-        host = os.getenv("ODS_POSTGRES_HOST", "").strip() or str(kw["host"])
-        port = int(os.getenv("ODS_POSTGRES_PORT", "").strip() or str(kw["port"]))
-        db = os.getenv("ODS_POSTGRES_DB", "").strip() or str(kw["dbname"])
-        # URL-encode user/password so special characters (!, @, /) never break URI parsing.
-        user = quote_plus(os.getenv("ODS_POSTGRES_USER", "").strip() or str(kw["user"]))
-        pw = quote_plus(get_secret("ODS_POSTGRES_PASSWORD", "") or str(kw["password"]))
-        # Preserve configured TLS `sslmode` when constructing the dlt Postgres URI.
-        sslmode = str(kw.get("sslmode", "prefer"))
-        return dlt.destinations.postgres(f"postgresql://{user}:{pw}@{host}:{port}/{db}?sslmode={sslmode}")
-
-    # Default target lands in Server 2 DuckDB (`raw_external.*`).
-    return make_duckdb_destination(config.duckdb_path)
 
 
 def _normalize_row(row: Mapping[str, object], aliases: Mapping[str, str]) -> dict[str, object]:

@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, Protocol, cast
+from urllib.parse import quote_plus
 
 import dlt
 import duckdb
@@ -160,6 +161,36 @@ def make_duckdb_destination(duckdb_path: Path) -> Any:
             global_config={"memory_limit": mem_limit, "threads": threads},
         )
     )
+
+
+def get_connector_secret(key: str, default: str = "") -> str:
+    """Resolve a campus connector secret via fail-closed `*_FILE` or environment variable."""
+    scripts_dir = str(REPO_ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from runtime_secrets import get_secret
+
+    return get_secret(key, default)
+
+
+def resolve_dlt_destination(config: ConnectorConfig) -> Any:
+    """Return a configured dlt Postgres ODS or DuckDB destination matching `config.ingestion_target`."""
+    if config.ingestion_target == "postgres_ods":
+        scripts_dir = str(REPO_ROOT / "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        from runtime_secrets import get_pg_connect_kwargs, get_secret
+
+        kw = get_pg_connect_kwargs()
+        host = os.getenv("ODS_POSTGRES_HOST", "").strip() or str(kw["host"])
+        port = int(os.getenv("ODS_POSTGRES_PORT", "").strip() or str(kw["port"]))
+        db = os.getenv("ODS_POSTGRES_DB", "").strip() or str(kw["dbname"])
+        user = quote_plus(os.getenv("ODS_POSTGRES_USER", "").strip() or str(kw["user"]))
+        pw = quote_plus(get_secret("ODS_POSTGRES_PASSWORD", "") or str(kw["password"]))
+        sslmode = str(kw.get("sslmode", "prefer"))
+        return dlt.destinations.postgres(f"postgresql://{user}:{pw}@{host}:{port}/{db}?sslmode={sslmode}")
+
+    return make_duckdb_destination(config.duckdb_path)
 
 SOURCE_MODES = ("synthetic", "campus")
 CAMPUS_ERPS = ("banner", "ethos", "peoplesoft", "jenzabar", "csv")
