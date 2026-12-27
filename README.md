@@ -230,7 +230,7 @@ Every campus room looks at a data platform through a different lens. Whether you
 
 | Campus Stakeholder Group | Primary Institutional Priority | Reference Artifacts & Evidence |
 | :--- | :--- | :--- |
-| Provost, Deans & Faculty | Trustworthy enrollment/equity metrics, accreditation readiness, strategic plan progress, predictable turnaround times | Phase 4 `edu-oss Institutional Analytics (Certified)` & EduAI (small-cell suppression & RLS), Phase 3 Business Glossary, Phase 6 Accreditation Evidence Matrix & Strategic Plan Scorecard |
+| Provost, Deans & Faculty | Trustworthy enrollment/equity metrics, accreditation readiness, strategic plan progress, predictable turnaround times | Phase 4 `edu-oss Institutional Analytics (Certified)` for campus-wide viewing and EduAI for leadership and IR assists (small-cell suppression & RLS), Phase 3 Business Glossary, Phase 6 Accreditation Evidence Matrix & Strategic Plan Scorecard |
 | CIO & Central IT | ERP stability, cloud security, HECVAT 4 compliance, clear RACI boundaries without shadow IT | Phase 1 Dual-Server OLTP/OLAP benchmarks & RLS tests, Phase 3 OpenMetadata lineage, Phase 7 HECVAT 4 RFP Rubric & Central IT RACI |
 | CFO & Enrollment VP | Multi-year budget predictability, SEM enrollment/tuition forecasting, avoiding SaaS lock-in, lean staffing ROI | Phase 6 SEM Cohort-Survival Forecast, Phase 7 5-Year TCO Model (low-cost OSS + local AI savings) & 3-Year Modernization Memo |
 | IR & Technical Staff | Protection from chaotic ad-hoc requests, automated IPEDS/ACTS/State reporting workflows, modern tooling | Phase 2 dbt + Dagster CI pipeline, Phase 5 Frappe Helpdesk (`EduOSS Kanban` WIP limits), Phase 6 IPEDS/ACTS & State SLDS edit-check pipelines, Master Reporting Calendar & Git-backed SOPs |
