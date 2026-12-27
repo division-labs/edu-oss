@@ -8,7 +8,6 @@ import shutil
 import sys
 from pathlib import Path
 
-import yaml
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -126,27 +125,23 @@ def _load_bi_snapshot_summary() -> dict[str, object]:
     }
 
 
+from scripts.governance_manifest import load_governance_manifest
+
+
 def _render_business_glossary_markdown() -> str:
-    """Render ``governance/business-glossary-and-metrics.md`` from glossary YAML.
+    """Render the institutional Business Glossary page from the unified governance manifest.
 
     Returns:
-        Rendered Markdown document containing quick-reference matrix and metric
-        disambiguation variants.
+        Complete Markdown document containing the quick-reference matrix and term entries.
     """
-    # Load authoritative higher-ed business glossary YAML from `03-data-governance/`.
-    glossary = yaml.safe_load(
-        (REPO_ROOT / "03-data-governance" / "glossary" / "higher_ed_business_glossary.yaml").read_text(
-            encoding="utf-8"
-        )
-    )["glossary"]
-    # Build page header, governance callout, and quick-reference Markdown table header.
+    # Load canonical glossary metadata and terms directly from the YAML governance manifest.
+    gov = load_governance_manifest(repo_root=REPO_ROOT, prefer_manifest=False)
     lines = [
         "# Business Glossary & Official Metric Variants",
         "",
-        # Render committee governance header and link to OpenMetadata catalog.
-        f"> **Governing Body:** {glossary['domain_committee']}  ",
-        f"> **Stewardship Standard:** {glossary['stewardship_standard']}  ",
-        # Cross-link glossary verification test and live OpenMetadata UI.
+        # Render governing committee, stewardship standard, and OpenMetadata sync callouts.
+        f"> **Governing Body:** {gov.glossary_domain_committee}  ",
+        f"> **Stewardship Standard:** {gov.glossary_stewardship_standard}  ",
         f"> **Catalog Sync:** Verified continuously via `test_glossary_semantic_parity.py` and published to [OpenMetadata]({OPENMETADATA_URL}/).  ",
         # Document dual BI vs. Analyst DuckDB access perimeters inside the governance brief.
         "> **Role Access Perimeter:** Certified `L1_Public` / `L2_Internal` aggregates are served via `eduoss_duckdb_bi` (Superset for `Admin`, `Provost`, `IR Analyst`, and `ENG`-RLS `Dean (ENG)`; plus metadata-only EduAI). Conformed `L1`–`L3` unit-record snapshots (`main_snapshots`) and overnight Silver tables (`main_silver`) are served read-only via `eduoss_duckdb_analyst` strictly to `Admin` and `IR Analyst` (plaintext SSN forbidden; `L4_Restricted` excluded by default).",
@@ -163,61 +158,48 @@ def _render_business_glossary_markdown() -> str:
         "| :--- | :--- | :--- | :--- | :--- | :--- |",
     ]
     # Populate one summary table row per governed term linking to its anchor section below.
-    for term in glossary["terms"]:
-        # Format certified dbt model names as inline code badges.
-        models = ", ".join(f"`{m}`" for m in term.get("dbt_models", []))
+    for term in gov.glossary_terms:
+        models = ", ".join(f"`{m}`" for m in term.dbt_models)
+        # Emit anchor link, steward owner, snapshot rule, classification, and certified models.
         lines.append(
-            f"| [{term['name']}](#{term['id']}) | `{term['domain_owner']}` | `{term['snapshot_rule']}` | "
-            f"`{term['sensitivity_level']}` | `{term['ferpa_tier']}` | {models} |"
+            f"| [{term.name}](#{term.id}) | `{term.domain_owner}` | `{term.snapshot_rule}` | "
+            f"`{term.sensitivity_level}` | `{term.ferpa_tier}` | {models} |"
         )
     # Append detailed definition blocks and institutional metric variants per term.
     lines.append("")
-    for term in glossary["terms"]:
-        # Emit `{#id}` anchor heading so quick-reference table links resolve cleanly.
-        lines.append(f"## {term['name']} {{#{term['id']}}}")
+    for term in gov.glossary_terms:
+        lines.append(f"## {term.name} {{#{term.id}}}")
         lines.append("")
         # Render ownership, snapshot, and classification metadata bullet.
         lines.append(
-            f"- **Owner:** `{term['domain_owner']}` · **Snapshot Rule:** `{term['snapshot_rule']}` · "
-            f"**Classification:** `{term['sensitivity_level']}` × `{term['ferpa_tier']}`"
+            f"- **Owner:** `{term.domain_owner}` · **Snapshot Rule:** `{term.snapshot_rule}` · "
+            f"**Classification:** `{term.sensitivity_level}` × `{term.ferpa_tier}`"
         )
-        # Render prose definition plus optional SQL formula, certified models, and variants.
-        lines.append(f"- **Definition:** {term['definition']}")
-        # Include optional SQL formula and certified dbt model list when defined.
-        if term.get("formula"):
-            lines.append(f"- **Formula:** `{term['formula']}`")
-        if term.get("dbt_models"):
-            lines.append("- **Certified Models:** " + ", ".join(f"`{m}`" for m in term["dbt_models"]))
-        # List named institutional variants (e.g., primary-plan vs unduplicated headcount).
-        if term.get("variants"):
+        # Render prose definition plus optional SQL formula and certified backing dbt models.
+        lines.append(f"- **Definition:** {term.definition}")
+        if term.formula:
+            lines.append(f"- **Formula:** `{term.formula}`")
+        # List certified dbt models backing the term when declared in the glossary.
+        if term.dbt_models:
+            lines.append("- **Certified Models:** " + ", ".join(f"`{m}`" for m in term.dbt_models))
+        # Render named institutional metric variants and their disambiguating grain rules.
+        if term.variants:
             lines.append("- **Named Institutional Variants:**")
-            # Emit one bullet per variant rule under the canonical term.
-            for v in term["variants"]:
+            for v in term.variants:
                 lines.append(f"  - **{v['name']}:** `{v['rule']}`")
+        # Separate consecutive glossary term blocks with a trailing blank line.
         lines.append("")
     return "\n".join(lines)
 
 
 def _render_medallion_catalog_markdown() -> str:
-    """Render ``architecture/medallion-data-catalog.md`` from dbt ``schema.yml`` files.
+    """Render the Medallion Data Catalog and Sensitivity Matrix Markdown page.
 
     Returns:
-        Rendered Markdown catalog listing every Bronze/Silver/Gold/Semantic model's
-        sensitivity tier, FERPA tier, BI eligibility, and L1/L2 column dictionaries.
+        Complete Markdown document with lineage diagram, layer tables, and BI dictionaries.
     """
-    # Enumerate dbt Medallion schema.yml files in Bronze -> Silver -> Gold -> Semantic order.
-    models_root = REPO_ROOT / "02-elt-and-orchestration" / "university_analytics" / "models"
-    schema_files = [
-        ("Bronze Staging (Raw Sources)", models_root / "staging" / "schema.yml"),
-        ("Silver Intermediate & Conformed", models_root / "intermediate" / "schema.yml"),
-        # Quarantine, IR, federal, CDS, and semantic schema contracts.
-        ("Quarantine Exception Views", models_root / "quarantine" / "schema.yml"),
-        ("Gold Marts — Institutional Research", models_root / "marts" / "ir" / "schema.yml"),
-        ("Gold Marts — Federal & State Statutory", models_root / "marts" / "federal" / "schema.yml"),
-        # Common Data Set marts and certified semantic BI views.
-        ("Gold Marts — Common Data Set (CDS)", models_root / "marts" / "cds" / "schema.yml"),
-        ("Semantic Layer (Certified BI & EduAI)", models_root / "semantic" / "schema.yml"),
-    ]
+    # Load governed Medallion models and column specs from dbt schema contracts.
+    gov = load_governance_manifest(repo_root=REPO_ROOT, prefer_manifest=False)
 
     # Build top-level architecture overview and Mermaid Medallion lineage diagram.
     lines = [
@@ -248,72 +230,42 @@ def _render_medallion_catalog_markdown() -> str:
         "",
     ]
 
-    for section_title, yml_path in schema_files:
-        # Skip missing optional schema files and parse dbt `models` + `sources`.
-        if not yml_path.exists():
-            continue
-        data = yaml.safe_load(yml_path.read_text(encoding="utf-8")) or {}
-        entries = list(data.get("models", []))
-        # Flatten `sources[*].tables[*]` into uniform entry dicts alongside `models`.
-        for src in data.get("sources", []):
-            src_name = src.get("name", "source")
-            for tbl in src.get("tables", []):
-                # Append each source table with its description, meta tags, and columns.
-                entries.append(
-                    {
-                        # Qualify raw table name as `<source>.<table>` for catalog display.
-                        "name": f"{src_name}.{tbl['name']}",
-                        "description": tbl.get("description", ""),
-                        # Preserve dbt `meta` tags and column dictionary definitions.
-                        "meta": tbl.get("meta", {}),
-                        "columns": tbl.get("columns", []),
-                    }
-                )
-        if not entries:
-            continue
-
-        # Emit section heading and sensitivity/FERPA matrix table header.
+    # Emit one sensitivity matrix section per Medallion layer in architectural order.
+    for section_title, entries in gov.models_by_layer():
         lines.append(f"## {section_title}")
         lines.append("")
         # Markdown table headers for sensitivity, FERPA, BI status, owner, and summary.
         lines.append("| Model / Table | Sensitivity | FERPA Tier | BI / EduAI | Domain Owner | Description |")
         lines.append("| :--- | :--- | :--- | :--- | :--- | :--- |")
+        # Populate one catalog row per model with BI export status and truncated description.
         for m in entries:
-            # Extract sensitivity/FERPA metadata (defaulting conservative to L3/T4).
-            meta = m.get("meta", {}) or {}
-            sens = str(meta.get("sensitivity_level", "L3_Confidential"))
-            ferpa = str(meta.get("ferpa_tier", "T4_FERPA_Record"))
-            owner = str(meta.get("domain_owner", "IR_Director"))
-            # Mark BI/EduAI exposure Allowed strictly for L1_Public and L2_Internal.
-            bi_ok = "Allowed" if sens in {"L1_Public", "L2_Internal"} else "Blocked"
-            # Collapse newlines and truncate long descriptions to 120 chars for table layout.
-            desc = str(m.get("description", "")).replace("\n", " ").strip()
+            # Derive BI export status from L1/L2 sensitivity and normalize summary text.
+            bi_ok = "Allowed" if m.sensitivity_level in {"L1_Public", "L2_Internal"} else "Blocked"
+            desc = m.description.replace("\n", " ").strip()
             if len(desc) > 120:
                 desc = desc[:117] + "..."
-            # Emit one Markdown catalog row and a trailing blank line.
-            lines.append(f"| `{m['name']}` | `{sens}` | `{ferpa}` | **{bi_ok}** | `{owner}` | {desc} |")
+            # Append formatted Markdown row for this governed model.
+            lines.append(
+                f"| `{m.name}` | `{m.sensitivity_level}` | `{m.ferpa_tier}` | **{bi_ok}** | `{m.domain_owner}` | {desc} |"
+            )
         lines.append("")
 
         # Emit collapsible column dictionaries ONLY for BI-eligible L1/L2 models.
         for m in entries:
             # Inspect model sensitivity tier before exposing column names in Cookbook.
-            cols = m.get("columns", []) or []
-            meta = m.get("meta", {}) or {}
-            sens = str(meta.get("sensitivity_level", "L3_Confidential"))
-            if sens in {"L1_Public", "L2_Internal"} and cols:
-                # Render PyMdownx `??? info` collapsible block with column descriptions.
-                lines.append(f'??? info "Column Dictionary: `{m["name"]}` ({len(cols)} columns)"')
+            if m.sensitivity_level in {"L1_Public", "L2_Internal"} and m.columns:
+                lines.append(f'??? info "Column Dictionary: `{m.name}` ({len(m.columns)} columns)"')
                 lines.append("")
                 # Emit indented 2-column table header for column name & description.
                 lines.append("    | Column | Description |")
                 lines.append("    | :--- | :--- |")
                 # Emit one indented Markdown table row per documented column.
-                for c in cols:
-                    # Fall back to generic attribute note when column lacks a description.
-                    cdesc = str(c.get("description", "")).replace("\n", " ").strip() or "Governed metric/dimension attribute."
-                    lines.append(f"    | `{c['name']}` | {cdesc} |")
+                for c in m.columns.values():
+                    cdesc = c.description.replace("\n", " ").strip() or "Governed metric/dimension attribute."
+                    lines.append(f"    | `{c.name}` | {cdesc} |")
                 lines.append("")
 
+    # Join all rendered catalog lines into the final Markdown document.
     return "\n".join(lines)
 
 

@@ -24,9 +24,13 @@
 │   ├── gateway_dfw_xgboost.py             # Course-level calibrated XGBoost + TreeSHAP + Fairlearn + MLflow pipeline
 │   └── student_retention_lifecycle_xgboost.py # Individual-level life-cycle (adm->cen->mid->eot) XGBoost + Fairlearn + statsmodels pipeline
 ├── superset/
-│   ├── superset_config.py                 # Redis cache, DASHBOARD_RBAC, OIDC role sync & custom EduOSS_* roles
-│   ├── superset_config.py                 # Okabe-Ito palette, Redis cache & DASHBOARD_RBAC
-│   ├── bootstrap_superset.py              # Provisions Certified dashboard, RBAC/RLS & SQL Lab from JSON spec
+│   ├── __init__.py                        # Superset provisioning package marker
+│   ├── superset_config.py                 # Okabe-Ito palette, Redis cache, DASHBOARD_RBAC & OIDC role sync
+│   ├── duckdb_snapshots.py                # Read-only L1/L2 BI & L1-L3 Analyst DuckDB snapshot builders
+│   ├── client.py                          # Authenticated Superset v1 REST API CRUD client
+│   ├── dashboard_specs.py                 # Per-tab Certified dashboard chart builders, layout, native filters & SQL Lab queries
+│   ├── rbac.py                            # EduOSS_* role permission filters, RLS policies & dev persona seeding
+│   ├── bootstrap_superset.py              # Thin CLI entrypoint (--snapshot-only or full provisioning)
 │   └── institutional_analytics_dashboard.json # Single-source-of-truth Certified dashboard, RBAC & RLS spec
 └── tests/
     └── test_bi_semantic_guardrails.py     # BI, FERPA suppression & EduAI guardrail tests

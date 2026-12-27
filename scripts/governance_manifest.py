@@ -1,0 +1,759 @@
+"""Single canonical governance contract loader across dbt, OpenMetadata, Superset, EduAI, Cookbook, and ML (#290).
+
+Centralizes parsing of:
+  - dbt `models/**/schema.yml` contracts and compiled `target/manifest.json`
+  - `03-data-governance/glossary/higher_ed_business_glossary.yaml`
+  - `03-data-governance/glossary/column_governance_catalog.yaml`
+
+Respects `EDUOSS_BLUEPRINT_DIR` overrides via `scripts.runtime_env.resolve_blueprint_path`
+and stays lightweight (stdlib + PyYAML only; zero DB or HTTP runtime dependencies).
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Collection
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from scripts.runtime_env import resolve_blueprint_path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_DBT_ANALYTICS_DIR = REPO_ROOT / "02-elt-and-orchestration" / "university_analytics"
+DEFAULT_GLOSSARY_REL = "03-data-governance/glossary/higher_ed_business_glossary.yaml"
+DEFAULT_COLUMN_CATALOG_REL = "03-data-governance/glossary/column_governance_catalog.yaml"
+
+SENSITIVITY_RANK: dict[str, int] = {
+    "L1_Public": 1,
+    "L2_Internal": 2,
+    "L3_Confidential": 3,
+    "L4_Restricted": 4,
+}
+FERPA_RANK: dict[str, int] = {
+    "T1_Non_FERPA": 1,
+    "T2_Deidentified_Suppressed": 2,
+    "T3_Directory_Info": 3,
+    "T4_FERPA_Record": 4,
+}
+RANK_TO_SENSITIVITY: dict[int, str] = {v: k for k, v in SENSITIVITY_RANK.items()}
+RANK_TO_FERPA: dict[int, str] = {v: k for k, v in FERPA_RANK.items()}
+
+BI_ALLOWED_SENSITIVITY: frozenset[str] = frozenset({"L1_Public", "L2_Internal"})
+BI_SCHEMAS: frozenset[str] = frozenset({"main_gold", "main_semantic"})
+ANALYST_ALLOWED_SENSITIVITY: frozenset[str] = frozenset({"L1_Public", "L2_Internal", "L3_Confidential"})
+
+# Direct person identifiers blocked from ML feature vectors and unguarded exports.
+# Pseudonymous surrogate keys (`student_key`, `person_key`) remain permitted for individual-level modeling.
+BASELINE_DIRECT_PII_COLUMNS: frozenset[str] = frozenset(
+    {
+        "person_id",
+        "canonical_person_id",
+        "university_id",
+        "constituent_id",
+        "ssn",
+        "plaintext_ssn",
+        "social_security_number",
+        "raw_ssn",
+        "ssn_hash",
+        "email",
+        "email_address",
+        "first_name",
+        "last_name",
+        "legal_first_name",
+        "legal_last_name",
+        "preferred_name",
+        "dob",
+        "birth_date",
+    }
+)
+
+# Quasi-identifiers governed under `regimes: [pii]` in the catalog but permitted for server-side
+# analytical or geospatial joins (for example, county-level ACS/RUCA/SVI enrichment).
+QUASI_IDENTIFIER_COLUMNS: frozenset[str] = frozenset(
+    {
+        "home_county_fips",
+        "home_postal_prefix",
+        "salary_9mo_equated",
+        "salary_base_annual",
+    }
+)
+
+# Ordered (default_schema, default_sensitivity, cookbook_layer_title, relative_schema_yml) tuples.
+DEFAULT_SCHEMA_SPECS: tuple[tuple[str, str, str, str], ...] = (
+    ("main_silver_staging", "L3_Confidential", "Bronze Staging (Raw Sources)", "models/staging/schema.yml"),
+    ("main_silver", "L3_Confidential", "Silver Conformed", "models/silver/schema.yml"),
+    ("main_silver", "L3_Confidential", "Silver Intermediate & Conformed", "models/intermediate/schema.yml"),
+    ("main_quarantine", "L3_Confidential", "Quarantine Exception Views", "models/quarantine/schema.yml"),
+    ("main_gold", "L2_Internal", "Gold Marts — Institutional Research", "models/marts/ir/schema.yml"),
+    ("main_gold", "L2_Internal", "Gold Marts — Federal & State Statutory", "models/marts/federal/schema.yml"),
+    ("main_gold", "L2_Internal", "Gold Marts — Common Data Set (CDS)", "models/marts/cds/schema.yml"),
+    ("main_semantic", "L1_Public", "Semantic Layer (Certified BI & EduAI)", "models/semantic/schema.yml"),
+)
+
+
+@dataclass(frozen=True)
+class ColumnSpec:
+    """Governed metadata for a single model column."""
+
+    name: str
+    description: str
+    data_type: str
+    sensitivity_level: str
+    ferpa_tier: str
+    privacy_regimes: tuple[str, ...]
+    tags: tuple[str, ...]
+    glossary_terms: tuple[str, ...]
+    domain_owner: str
+
+
+@dataclass(frozen=True)
+class ModelGovernanceSpec:
+    """Governed metadata for a dbt model, snapshot, or documented source table."""
+
+    schema: str
+    name: str
+    fq_name: str
+    resource_type: str
+    layer_title: str
+    description: str
+    sensitivity_level: str
+    ferpa_tier: str
+    domain_owner: str
+    glossary_terms: tuple[str, ...]
+    columns: dict[str, ColumnSpec]
+
+
+@dataclass(frozen=True)
+class GlossaryTermSpec:
+    """Canonical business glossary term definition."""
+
+    id: str
+    name: str
+    domain_owner: str
+    ferpa_tier: str
+    sensitivity_level: str
+    snapshot_rule: str
+    definition: str
+    formula: str
+    dbt_models: tuple[str, ...]
+    related_terms: tuple[str, ...]
+    variants: tuple[dict[str, str], ...]
+    references: tuple[dict[str, str], ...]
+    raw: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class GovernanceManifest:
+    """Immutable unified governance contract loaded from dbt, glossary, and column catalog."""
+
+    models: dict[str, ModelGovernanceSpec]
+    sources: dict[str, ModelGovernanceSpec]
+    glossary_name: str
+    glossary_domain_committee: str
+    glossary_stewardship_standard: str
+    glossary_terms: tuple[GlossaryTermSpec, ...]
+    glossary_tag_map: dict[str, tuple[str, str]]
+    column_catalog: dict[str, dict[str, Any]]
+    column_descriptions: dict[str, str]
+    direct_pii_columns: frozenset[str]
+    quasi_identifier_columns: frozenset[str]
+    manifest_loaded: bool
+
+    def filter_models(
+        self,
+        *,
+        schemas: Collection[str] | None = None,
+        sensitivities: Collection[str] | None = None,
+        resource_types: Collection[str] = frozenset({"model"}),
+    ) -> dict[str, ModelGovernanceSpec]:
+        """Filter governed models by schema, sensitivity level, and dbt resource type.
+
+        Args:
+            schemas: Optional collection of allowed dbt schema names.
+            sensitivities: Optional collection of permitted sensitivity tier strings.
+            resource_types: Collection of dbt resource types to retain.
+
+        Returns:
+            Dictionary mapping lowercase ``schema.table`` keys to matching specs.
+        """
+        # Accumulate governed models matching all caller-specified predicate filters.
+        out: dict[str, ModelGovernanceSpec] = {}
+        for fq, spec in self.models.items():
+            # Restrict to requested dbt resource types (for example model vs. snapshot).
+            if spec.resource_type not in resource_types:
+                continue
+            # Apply optional schema allowlist before inspecting sensitivity tiers.
+            if schemas is not None and spec.schema not in schemas:
+                continue
+            # Apply optional sensitivity allowlist before retaining the model spec.
+            if sensitivities is not None and spec.sensitivity_level not in sensitivities:
+                continue
+            out[fq] = spec
+        return out
+
+    def get_bi_eligible_models(self) -> set[str]:
+        """Return ``schema.table`` names eligible for the Certified BI DuckDB snapshot.
+
+        Returns:
+            Set of lowercase ``schema.table`` identifiers marked ``L1_Public`` or
+            ``L2_Internal`` in BI serving schemas.
+        """
+        # Delegate BI allowlist selection to filter_models using canonical BI constants.
+        return set(
+            # Restrict to certified BI schemas and L1/L2 sensitivity tiers for Superset/EduAI.
+            self.filter_models(
+                schemas=BI_SCHEMAS,
+                sensitivities=BI_ALLOWED_SENSITIVITY,
+                # Restrict BI snapshot exports strictly to dbt models (never raw sources).
+                resource_types=frozenset({"model"}),
+            ).keys()
+        )
+
+    def get_ai_sensitivity_catalog(
+        self,
+        *,
+        allowed_schemas: Collection[str] = BI_SCHEMAS,
+        allowed_sensitivities: Collection[str] = BI_ALLOWED_SENSITIVITY,
+    ) -> tuple[dict[str, str], set[str]]:
+        """Return ``(allowed_models, restricted_model_names)`` for EduAI SQL validation.
+
+        Args:
+            allowed_schemas: Collection of schemas visible to the AI assistant.
+            allowed_sensitivities: Sensitivity levels permitted in AI SQL prompts.
+
+        Returns:
+            Tuple of ``(allowed_table_to_sensitivity, denied_short_table_names)``.
+        """
+        # Partition BI-schema models into AI-permitted views and denied higher-tier names.
+        allowed: dict[str, str] = {}
+        restricted: set[str] = set()
+        for fq, spec in self.models.items():
+            # Ignore snapshots and non-BI schemas outside EduAI's serving perimeter.
+            if spec.resource_type != "model" or spec.schema not in allowed_schemas:
+                continue
+            # Admit L1/L2 models and record higher-sensitivity short names for fail-closed checks.
+            if spec.sensitivity_level in allowed_sensitivities:
+                allowed[fq] = spec.sensitivity_level
+            else:
+                restricted.add(spec.name.lower())
+        return allowed, restricted
+
+    def get_analyst_eligible_models(
+        self,
+        *,
+        include_silver: bool = True,
+        include_snapshots: bool = True,
+        include_l4_restricted: bool = False,
+    ) -> dict[str, tuple[str, str]]:
+        """Return ``{schema.table: (schema, sensitivity_level)}`` for Analyst DuckDB.
+
+        Args:
+            include_silver: Whether ``main_silver`` conformed tables are included.
+            include_snapshots: Whether ``main_snapshots`` SCD2 tables are included.
+            include_l4_restricted: Whether ``L4_Restricted`` models are opted in.
+
+        Returns:
+            Mapping from lowercase ``schema.table`` to ``(schema, sensitivity_level)``.
+        """
+        # Build effective sensitivity set with L4_Restricted excluded by default.
+        allowed_sens = set(ANALYST_ALLOWED_SENSITIVITY)
+        if include_l4_restricted:
+            allowed_sens.add("L4_Restricted")
+        # Build effective schema set starting from certified BI schemas plus analyst layers.
+        allowed_schemas = set(BI_SCHEMAS)
+        if include_silver:
+            allowed_schemas.add("main_silver")
+        # Include frozen SCD2 snapshot schema when enabled by analyst policy.
+        if include_snapshots:
+            allowed_schemas.add("main_snapshots")
+
+        # Collect models and snapshots whose schema and sensitivity pass the analyst policy.
+        eligible: dict[str, tuple[str, str]] = {}
+        for fq, spec in self.models.items():
+            # Include both dbt models and SCD2 snapshots while skipping sources/tests.
+            if spec.resource_type not in {"model", "snapshot"}:
+                continue
+            # Enforce schema boundary and sensitivity tier allowlist per table.
+            if spec.schema not in allowed_schemas:
+                continue
+            # Record eligible schema and sensitivity pair for Analyst DuckDB export.
+            if spec.sensitivity_level in allowed_sens:
+                eligible[fq] = (spec.schema, spec.sensitivity_level)
+        return eligible
+
+    def models_by_layer(self) -> list[tuple[str, list[ModelGovernanceSpec]]]:
+        """Return governed models and documented sources grouped by Medallion layer.
+
+        Returns:
+            Ordered list of ``(layer_title, specs)`` pairs matching
+            ``DEFAULT_SCHEMA_SPECS`` order.
+        """
+        # Bucket models and sources by their declared Medallion catalog layer heading.
+        grouped: dict[str, list[ModelGovernanceSpec]] = {}
+        for spec in (*self.models.values(), *self.sources.values()):
+            # Skip unlayered nodes lacking a Cookbook Medallion section heading.
+            if not spec.layer_title:
+                continue
+            grouped.setdefault(spec.layer_title, []).append(spec)
+        # Emit non-empty layer groups in canonical architectural order without duplicates.
+        ordered: list[tuple[str, list[ModelGovernanceSpec]]] = []
+        seen: set[str] = set()
+        for _, _, title, _ in DEFAULT_SCHEMA_SPECS:
+            # Skip duplicate titles when multiple schema files share one catalog heading.
+            if title in seen:
+                continue
+            seen.add(title)
+            # Append populated layer sections while omitting layers without contracts.
+            items = grouped.get(title, [])
+            if items:
+                ordered.append((title, items))
+        return ordered
+
+
+def _default_ferpa_for_sensitivity(sensitivity: str, *, manifest_default: bool = False) -> str:
+    """Derive a conservative default FERPA tier when omitted from a model contract.
+
+    Args:
+        sensitivity: Model sensitivity level string (for example ``L1_Public``).
+        manifest_default: Whether to use ``T2_Deidentified_Suppressed`` defaults for
+            compiled manifest overlays.
+
+    Returns:
+        Canonical FERPA tier string defaulting fail-closed to ``T4_FERPA_Record``.
+    """
+    # Map public L1 aggregates to T1/T2 depending on manifest vs. YAML contract mode.
+    if sensitivity == "L1_Public":
+        return "T2_Deidentified_Suppressed" if manifest_default else "T1_Non_FERPA"
+    # Treat L2 internal aggregates in compiled manifests as de-identified suppressed.
+    if manifest_default and sensitivity == "L2_Internal":
+        return "T2_Deidentified_Suppressed"
+    return "T4_FERPA_Record"
+
+
+def _default_sensitivity_for_schema(schema: str) -> str:
+    """Infer a conservative default sensitivity tier from a dbt schema name.
+
+    Args:
+        schema: Target dbt schema name (for example ``main_semantic`` or ``main_silver``).
+
+    Returns:
+        Default sensitivity tier string for models lacking explicit meta tags.
+    """
+    # Semantic KPI views default to L1_Public while silver/quarantine default to L3.
+    if schema == "main_semantic":
+        return "L1_Public"
+    # Treat Silver conformed and Quarantine schemas as L3_Confidential by default.
+    if "silver" in schema or "quarantine" in schema:
+        return "L3_Confidential"
+    return "L2_Internal"
+
+
+def _load_column_catalog(catalog_path: Path) -> dict[str, dict[str, Any]]:
+    """Load the centralized column governance YAML catalog keyed by lowercase column name.
+
+    Args:
+        catalog_path: Path to ``column_governance_catalog.yml``.
+
+    Returns:
+        Mapping of lowercase column names to catalog attribute dictionaries.
+    """
+    # Return an empty mapping cleanly if the optional catalog file is absent.
+    if not catalog_path.is_file():
+        return {}
+    # Parse YAML and validate the top-level columns mapping before normalizing keys.
+    raw = yaml.safe_load(catalog_path.read_text(encoding="utf-8")) or {}
+    cols = raw.get("columns") or {}
+    if not isinstance(cols, dict):
+        return {}
+    # Normalize valid column catalog entries to lowercase keys.
+    return {str(k).lower(): dict(v) for k, v in cols.items() if isinstance(v, dict)}
+
+
+def _load_glossary(glossary_path: Path) -> tuple[str, str, str, tuple[GlossaryTermSpec, ...], dict[str, tuple[str, str]]]:
+    """Parse the institutional Business Glossary YAML into typed term specifications.
+
+    Args:
+        glossary_path: Path to ``business_glossary.yml``.
+
+    Returns:
+        Tuple of ``(glossary_name, domain_committee, stewardship_standard, terms,
+        tag_map)``.
+    """
+    # Fall back to empty defaults when no glossary file is present in minimal fixtures.
+    if not glossary_path.is_file():
+        return "higher_ed_business_glossary", "", "", (), {}
+    # Extract glossary header metadata and initialize term and FQN tag accumulators.
+    doc = yaml.safe_load(glossary_path.read_text(encoding="utf-8")) or {}
+    glossary = doc.get("glossary") or {}
+    g_name = str(glossary.get("name") or "higher_ed_business_glossary")
+    committee = str(glossary.get("domain_committee") or "")
+    # Read stewardship standard text and prepare normalized term list and lookup map.
+    standard = str(glossary.get("stewardship_standard") or "")
+    terms: list[GlossaryTermSpec] = []
+    tag_map: dict[str, tuple[str, str]] = {}
+    for raw_t in glossary.get("terms") or []:
+        # Skip malformed YAML entries lacking a required canonical term identifier.
+        if not isinstance(raw_t, dict) or not raw_t.get("id"):
+            continue
+        tid = str(raw_t["id"])
+        ferpa = str(raw_t.get("ferpa_tier") or "")
+        # Record glossary-FQN classification tuple for downstream tag parity verification.
+        sens = str(raw_t.get("sensitivity_level") or "")
+        tag_map[f"{g_name}.{tid}"] = (ferpa, sens)
+        terms.append(
+            GlossaryTermSpec(
+                # Populate core term identity, owner, and compliance classification fields.
+                id=tid,
+                name=str(raw_t.get("name") or tid),
+                domain_owner=str(raw_t.get("domain_owner") or "IR_Director"),
+                ferpa_tier=ferpa,
+                # Store sensitivity tier, snapshot rule, prose definition, and formula.
+                sensitivity_level=sens,
+                snapshot_rule=str(raw_t.get("snapshot_rule") or ""),
+                definition=str(raw_t.get("definition") or ""),
+                formula=str(raw_t.get("formula") or ""),
+                # Capture linked dbt models and related glossary term references.
+                dbt_models=tuple(str(m) for m in (raw_t.get("dbt_models") or [])),
+                related_terms=tuple(str(r) for r in (raw_t.get("related_terms") or [])),
+                # Normalize named metric variants with disambiguating grain rules.
+                variants=tuple(
+                    {"name": str(v.get("name") or ""), "rule": str(v.get("rule") or "")}
+                    for v in (raw_t.get("variants") or [])
+                    if isinstance(v, dict)
+                ),
+                # Capture external standards citations with name and endpoint URL.
+                references=tuple(
+                    {"name": str(r.get("name") or ""), "endpoint": str(r.get("endpoint") or "")}
+                    for r in (raw_t.get("references") or [])
+                    if isinstance(r, dict)
+                ),
+                # Preserve the original raw YAML mapping for downstream inspection.
+                raw=dict(raw_t),
+            )
+        )
+    # Return immutable tuple of glossary terms alongside the FQN tag lookup table.
+    return g_name, committee, standard, tuple(terms), tag_map
+
+
+def _build_column_spec(
+    col_name: str,
+    *,
+    explicit_desc: str,
+    data_type: str,
+    table_sens: str,
+    table_ferpa: str,
+    owner: str,
+    col_catalog: dict[str, dict[str, Any]],
+) -> ColumnSpec:
+    """Build a normalized ``ColumnSpec`` by merging table defaults with catalog rules.
+
+    Args:
+        col_name: Raw column name from a dbt model or source contract.
+        explicit_desc: Column description authored directly on the dbt node.
+        data_type: Declared SQL data type string.
+        table_sens: Parent table sensitivity tier.
+        table_ferpa: Parent table FERPA tier.
+        owner: Parent table Domain Owner identifier.
+        col_catalog: Parsed centralized column governance catalog.
+
+    Returns:
+        Normalized ``ColumnSpec`` with monotonically escalated column classifications.
+    """
+    # Normalize column name and look up centralized privacy regimes and tags.
+    cname = col_name.lower()
+    cat_entry = col_catalog.get(cname) or {}
+    raw_tags = cat_entry.get("tags")
+    tags = tuple(str(t) for t in raw_tags) if isinstance(raw_tags, list) else ()
+    # Extract normalized privacy regime names and linked business glossary terms.
+    raw_regimes = cat_entry.get("regimes")
+    regimes = tuple(str(r).strip().lower() for r in raw_regimes) if isinstance(raw_regimes, list) else ()
+    raw_g_terms = cat_entry.get("glossary_terms")
+    g_terms = tuple(str(g) for g in raw_g_terms) if isinstance(raw_g_terms, list) else ()
+
+    # Allow catalog tags to escalate sensitivity monotonically on L3/L4 tables.
+    eff_sens = table_sens
+    if table_sens in {"L3_Confidential", "L4_Restricted"}:
+        for tag in tags:
+            # Promote sensitivity only when a Sensitivity.<tier> tag exceeds current rank.
+            if tag.startswith("Sensitivity.") and SENSITIVITY_RANK.get(tag.split(".", 1)[1], 0) > SENSITIVITY_RANK.get(eff_sens, 0):
+                eff_sens = tag.split(".", 1)[1]
+
+    # Allow catalog tags to escalate FERPA tier monotonically on T3/T4 tables.
+    eff_ferpa = table_ferpa
+    if table_ferpa in {"T3_Directory_Info", "T4_FERPA_Record"}:
+        for tag in tags:
+            # Promote FERPA tier only when a FERPA.<tier> tag exceeds current rank.
+            if tag.startswith("FERPA.") and FERPA_RANK.get(tag.split(".", 1)[1], 0) > FERPA_RANK.get(eff_ferpa, 0):
+                eff_ferpa = tag.split(".", 1)[1]
+
+    # Prefer explicit dbt column descriptions over fallback catalog descriptions.
+    desc = explicit_desc.strip() or str(cat_entry.get("description") or "").strip()
+    return ColumnSpec(
+        # Assemble immutable column governance record with resolved classification tiers.
+        name=cname,
+        description=desc,
+        data_type=data_type or "VARCHAR",
+        sensitivity_level=eff_sens,
+        # Attach effective FERPA tier, privacy regimes, and classification tags.
+        ferpa_tier=eff_ferpa,
+        privacy_regimes=regimes,
+        tags=tags,
+        # Bind linked glossary term slugs and responsible Domain Owner.
+        glossary_terms=g_terms,
+        domain_owner=owner,
+    )
+
+
+def load_governance_manifest(
+    repo_root: Path = REPO_ROOT,
+    *,
+    manifest_path: Path | None = None,
+    analytics_dir: Path | None = None,
+    catalog_path: Path | None = None,
+    glossary_path: Path | None = None,
+    prefer_manifest: bool = True,
+) -> GovernanceManifest:
+    """Load the canonical governance manifest across dbt contracts, glossary, and catalog.
+
+    Args:
+        repo_root: Repository root used to resolve default governance artifact paths.
+        manifest_path: Optional override path to compiled dbt ``manifest.json``.
+        analytics_dir: Optional override path to the dbt ``university_analytics`` root.
+        catalog_path: Optional override path to ``column_governance_catalog.yml``.
+        glossary_path: Optional override path to ``business_glossary.yml``.
+        prefer_manifest: Whether to overlay compiled ``manifest.json`` when present.
+
+    Returns:
+        Unified ``GovernanceManifest`` combining dbt contracts, glossary terms, and
+        column privacy metadata.
+    """
+    # Resolve default dbt project and compiled manifest paths.
+    eff_analytics = analytics_dir if analytics_dir is not None else repo_root / "02-elt-and-orchestration" / "university_analytics"
+    eff_manifest = manifest_path if manifest_path is not None else eff_analytics / "target" / "manifest.json"
+    # Resolve blueprint-overridable column governance catalog YAML path.
+    eff_catalog = (
+        catalog_path
+        if catalog_path is not None
+        else resolve_blueprint_path(DEFAULT_COLUMN_CATALOG_REL, repo_root)
+    )
+    # Resolve blueprint-overridable Business Glossary YAML path.
+    eff_glossary = (
+        glossary_path
+        if glossary_path is not None
+        else resolve_blueprint_path(DEFAULT_GLOSSARY_REL, repo_root)
+    )
+
+    # Load column catalog and glossary YAML definitions before scanning dbt contracts.
+    col_catalog = _load_column_catalog(eff_catalog)
+    g_name, committee, standard, g_terms, g_tag_map = _load_glossary(eff_glossary)
+
+    # Initialize accumulators for governed models, documented sources, and layer titles.
+    models: dict[str, ModelGovernanceSpec] = {}
+    sources: dict[str, ModelGovernanceSpec] = {}
+    layer_by_model: dict[str, str] = {}
+
+    # 1. Read dbt schema.yml contracts first so all models/sources exist even before dbt compile
+    for default_schema, default_sens, layer_title, rel_yml in DEFAULT_SCHEMA_SPECS:
+        yml_path = eff_analytics / rel_yml
+        if not yml_path.is_file():
+            continue
+        # Parse each schema.yml document and extract declared dbt models.
+        doc = yaml.safe_load(yml_path.read_text(encoding="utf-8")) or {}
+        for mod in doc.get("models") or []:
+            if not isinstance(mod, dict) or not mod.get("name"):
+                continue
+            # Resolve model-level sensitivity, FERPA tier, owner, and glossary bindings.
+            mname = str(mod["name"])
+            meta = mod.get("meta") or {}
+            sens = str(meta.get("sensitivity_level") or default_sens)
+            ferpa = str(meta.get("ferpa_tier") or _default_ferpa_for_sensitivity(sens))
+            # Index the model's Medallion layer title and normalize its column specs.
+            owner = str(meta.get("domain_owner") or "IR_Director")
+            m_terms = tuple(str(t) for t in (meta.get("glossary_terms") or []))
+            fq = f"{default_schema}.{mname}".lower()
+            layer_by_model[mname.lower()] = layer_title
+            # Build column governance specs for every column documented on this model.
+            cols: dict[str, ColumnSpec] = {}
+            for col in mod.get("columns") or []:
+                if not isinstance(col, dict) or not col.get("name"):
+                    continue
+                # Merge dbt column metadata with centralized column catalog privacy regimes.
+                cspec = _build_column_spec(
+                    str(col["name"]),
+                    explicit_desc=str(col.get("description") or ""),
+                    data_type=str(col.get("data_type") or "VARCHAR"),
+                    # Pass parent table classifications and catalog for monotonic escalation.
+                    table_sens=sens,
+                    table_ferpa=ferpa,
+                    owner=owner,
+                    col_catalog=col_catalog,
+                )
+                # Store normalized column spec keyed by lowercase column name.
+                cols[cspec.name] = cspec
+            # Register normalized model governance spec keyed by lowercase schema.table.
+            models[fq] = ModelGovernanceSpec(
+                schema=default_schema,
+                name=mname,
+                fq_name=fq,
+                # Record dbt resource type, catalog layer heading, and prose description.
+                resource_type="model",
+                layer_title=layer_title,
+                description=str(mod.get("description") or ""),
+                sensitivity_level=sens,
+                # Attach FERPA tier, domain steward, glossary terms, and column map.
+                ferpa_tier=ferpa,
+                domain_owner=owner,
+                glossary_terms=m_terms,
+                columns=cols,
+            )
+
+        # Parse documented dbt source tables from the same schema.yml contract.
+        for src in doc.get("sources") or []:
+            # Ignore malformed source blocks before iterating over declared tables.
+            if not isinstance(src, dict):
+                continue
+            src_name = str(src.get("name") or "source")
+            for tbl in src.get("tables") or []:
+                # Skip malformed source table entries lacking a table name.
+                if not isinstance(tbl, dict) or not tbl.get("name"):
+                    continue
+                tname = f"{src_name}.{tbl['name']}"
+                meta = tbl.get("meta") or {}
+                # Resolve source table sensitivity, FERPA tier, and steward defaults.
+                sens = str(meta.get("sensitivity_level") or default_sens)
+                ferpa = str(meta.get("ferpa_tier") or _default_ferpa_for_sensitivity(sens))
+                owner = str(meta.get("domain_owner") or "IR_Director")
+                fq = tname.lower()
+                # Build governed column specs for documented raw source table columns.
+                cols = {}
+                for col in tbl.get("columns") or []:
+                    if not isinstance(col, dict) or not col.get("name"):
+                        continue
+                    # Combine source column description with centralized catalog privacy tags.
+                    cspec = _build_column_spec(
+                        str(col["name"]),
+                        explicit_desc=str(col.get("description") or ""),
+                        data_type=str(col.get("data_type") or "VARCHAR"),
+                        # Propagate source table sensitivity and FERPA tier into column spec.
+                        table_sens=sens,
+                        table_ferpa=ferpa,
+                        owner=owner,
+                        col_catalog=col_catalog,
+                    )
+                    # Store normalized source column spec keyed by lowercase column name.
+                    cols[cspec.name] = cspec
+                # Store normalized source table spec for Medallion catalog rendering.
+                sources[fq] = ModelGovernanceSpec(
+                    schema=src_name,
+                    name=tname,
+                    fq_name=fq,
+                    # Record source resource type, catalog layer heading, and description.
+                    resource_type="source",
+                    layer_title=layer_title,
+                    description=str(tbl.get("description") or ""),
+                    sensitivity_level=sens,
+                    # Attach FERPA tier, steward owner, empty glossary list, and column map.
+                    ferpa_tier=ferpa,
+                    domain_owner=owner,
+                    glossary_terms=(),
+                    columns=cols,
+                )
+
+    # 2. Overlay compiled dbt manifest.json when available (authoritative schema/alias/meta/columns)
+    manifest_loaded = False
+    if prefer_manifest and eff_manifest.is_file():
+        manifest_loaded = True
+        manifest = json.loads(eff_manifest.read_text(encoding="utf-8"))
+        # Inspect compiled dbt model and snapshot nodes for authoritative schemas and aliases.
+        for node in (manifest.get("nodes") or {}).values():
+            res_type = str(node.get("resource_type") or "")
+            if res_type not in {"model", "snapshot"}:
+                continue
+            # Resolve physical schema and alias, then look up any prior YAML contract entry.
+            schema = str(node.get("schema") or "main")
+            tname = str(node.get("alias") or node["name"])
+            fq = f"{schema}.{tname}".lower()
+            existing = models.get(fq)
+            # Extract node-level meta tags with fallback to YAML contract and schema defaults.
+            meta = node.get("meta") or (node.get("config") or {}).get("meta") or {}
+            sens = str(
+                meta.get("sensitivity_level")
+                or (existing.sensitivity_level if existing else _default_sensitivity_for_schema(schema))
+            )
+            # Derive effective FERPA tier using compiled manifest defaults when unspecified.
+            ferpa = str(
+                meta.get("ferpa_tier")
+                or (existing.ferpa_tier if existing else _default_ferpa_for_sensitivity(sens, manifest_default=True))
+            )
+            # Inherit domain owner, glossary terms, and column specs from YAML before overlay.
+            owner = str(meta.get("domain_owner") or (existing.domain_owner if existing else "IR_Director"))
+            m_terms = tuple(str(t) for t in (meta.get("glossary_terms") or (existing.glossary_terms if existing else ())))
+            merged_cols = dict(existing.columns) if existing else {}
+            for cname, cmeta in (node.get("columns") or {}).items():
+                # Skip non-mapping column metadata entries from custom dbt plugins.
+                if not isinstance(cmeta, dict):
+                    continue
+                cspec = _build_column_spec(
+                    str(cname),
+                    # Pass compiled column description, SQL type, and effective table tiers.
+                    explicit_desc=str(cmeta.get("description") or ""),
+                    data_type=str(cmeta.get("data_type") or "VARCHAR"),
+                    table_sens=sens,
+                    table_ferpa=ferpa,
+                    # Bind steward owner and column catalog for unified privacy flag lookup.
+                    owner=owner,
+                    col_catalog=col_catalog,
+                )
+                merged_cols[cspec.name] = cspec
+            # Upsert authoritative compiled model/snapshot spec into the manifest index.
+            models[fq] = ModelGovernanceSpec(
+                schema=schema,
+                name=tname,
+                fq_name=fq,
+                # Preserve resource type, Medallion layer title, description, and sensitivity.
+                resource_type=res_type,
+                layer_title=layer_by_model.get(tname.lower(), existing.layer_title if existing else ""),
+                description=str(node.get("description") or (existing.description if existing else "")),
+                sensitivity_level=sens,
+                # Store final FERPA tier, domain steward, glossary links, and merged columns.
+                ferpa_tier=ferpa,
+                domain_owner=owner,
+                glossary_terms=m_terms,
+                columns=merged_cols,
+            )
+
+    # 3. Build flat column descriptions & direct PII blocklist (excluding analytical quasi-identifiers)
+    col_descriptions: dict[str, str] = {}
+    catalog_direct_pii: set[str] = set()
+    for cname, entry in col_catalog.items():
+        # Collect non-empty column descriptions for Superset dataset tooltip hydration.
+        desc = str(entry.get("description") or "").strip()
+        if desc:
+            col_descriptions[cname] = desc
+        # Add catalog PII columns to the direct-PII denylist unless explicitly quasi-identifiers.
+        raw_regimes = entry.get("regimes")
+        regimes = {str(r).strip().lower() for r in raw_regimes} if isinstance(raw_regimes, list) else set()
+        if "pii" in regimes and cname not in QUASI_IDENTIFIER_COLUMNS:
+            catalog_direct_pii.add(cname)
+
+    # Assemble immutable GovernanceManifest snapshot returned to all downstream consumers.
+    return GovernanceManifest(
+        models=models,
+        sources=sources,
+        glossary_name=g_name,
+        # Attach glossary committee metadata, parsed terms, and FQN classification map.
+        glossary_domain_committee=committee,
+        glossary_stewardship_standard=standard,
+        glossary_terms=g_terms,
+        glossary_tag_map=g_tag_map,
+        # Attach column catalog, Superset descriptions, and PII denylist sets.
+        column_catalog=col_catalog,
+        column_descriptions=col_descriptions,
+        direct_pii_columns=BASELINE_DIRECT_PII_COLUMNS | frozenset(catalog_direct_pii),
+        # Preserve quasi-identifiers list and compiled manifest load status flag.
+        quasi_identifier_columns=QUASI_IDENTIFIER_COLUMNS,
+        manifest_loaded=manifest_loaded,
+    )

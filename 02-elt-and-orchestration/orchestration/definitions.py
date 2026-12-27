@@ -265,30 +265,30 @@ def ml_gateway_dfw_scoring(context: AssetExecutionContext) -> str:
     deps=[university_analytics_dbt_assets, ml_gateway_dfw_scoring],
 )
 def bi_duckdb_snapshot(context: AssetExecutionContext) -> str:
-    """Refresh read-only DuckDB BI snapshot and warm Superset Redis cache.
-
-    Executes ``bootstrap_superset.build_bi_duckdb_snapshot()`` to copy strictly
-    ``L1_Public``/``L2_Internal`` Gold and Semantic models into
-    ``data/university_lakehouse_bi.duckdb`` (DuckDB v1.4.0 storage format), then
-    pre-queries every chart via Superset's REST API so Redis cache is warm.
+    """Refresh read-only DuckDB BI and Analyst snapshots and warm Superset Redis cache.
 
     Args:
-        context: Dagster execution context for logging.
+        context: Dagster asset execution context providing structured logging.
 
     Returns:
-        Status marker ``"bi_snapshot_refreshed"``.
+        Summary status string reflecting whether Superset cache warm-up ran.
     """
-    script = REPO_ROOT / "04-bi-and-analytics" / "superset" / "bootstrap_superset.py"
-    # runpy avoids import-path coupling when Dagster runs from 02-elt-and-orchestration/.
-    mod = runpy.run_path(str(script))
-    mod["build_bi_duckdb_snapshot"]()
+    # Add Phase 4 root to sys.path so Superset client and snapshot helpers import cleanly.
+    bi_root = str(REPO_ROOT / "04-bi-and-analytics")
+    if bi_root not in sys.path:
+        sys.path.insert(0, bi_root)
+    # Import Superset snapshot builders and REST client lazily inside the Dagster asset.
+    from superset.client import SupersetClient
+    from superset.duckdb_snapshots import build_analyst_duckdb_snapshot, build_bi_duckdb_snapshot
+
+    # Rebuild the L1/L2 BI snapshot for Superset and EduAI before refreshing Analyst storage.
+    build_bi_duckdb_snapshot()
     context.log.info("Refreshed data/bi/university_lakehouse_bi.duckdb for Superset.")
-    # Also rebuild the read-only IR Analyst DuckDB snapshot (main_snapshots + main_silver) when present.
-    if "build_analyst_duckdb_snapshot" in mod:
-        analyst_exported = mod["build_analyst_duckdb_snapshot"]()
-        context.log.info(
-            f"Refreshed data/analyst/university_lakehouse_analyst.duckdb ({len(analyst_exported)} unit-record tables)."
-        )
+    # Rebuild the restricted L1-L3 Analyst snapshot and log exported unit-record table count.
+    analyst_exported = build_analyst_duckdb_snapshot()
+    context.log.info(
+        f"Refreshed data/analyst/university_lakehouse_analyst.duckdb ({len(analyst_exported)} unit-record tables)."
+    )
 
     # Probe Superset health and pre-warm chart data endpoints into Redis cache.
     superset_url = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
@@ -296,8 +296,7 @@ def bi_duckdb_snapshot(context: AssetExecutionContext) -> str:
         health = requests.get(f"{superset_url}/health", timeout=3)
         if health.ok:
             # SupersetClient handles JWT login + CSRF token handshake automatically.
-            client = mod["SupersetClient"](
-                # Authenticate against Superset API with admin service credentials.
+            client = SupersetClient(
                 superset_url,
                 os.getenv("SUPERSET_USER", "admin"),
                 get_secret("SUPERSET_PASSWORD", "admin"),
@@ -402,9 +401,10 @@ def phase6_statutory_and_sem_exports(context: AssetExecutionContext) -> str:
         context.log.info(f"Archived {fpath.name} -> s3://{bucket}/compliance/{fpath.name}")
 
     # Run metadata-driven MAD drift profiler and archive `data_drift_profile.json`.
-    drift_mod = runpy.run_path(str(REPO_ROOT / "02-elt-and-orchestration" / "orchestration" / "metadata_drift_profiler.py"))
-    drift_path = drift_mod["main"]()
-    # Archive drift JSON report alongside compliance artifacts in MinIO.
+    from orchestration.metadata_drift_profiler import main as run_metadata_drift_profiler
+
+    # Execute drift profiler and archive resulting JSON report to the Gold compliance prefix.
+    drift_path = run_metadata_drift_profiler()
     client.fput_object(bucket, f"compliance/{drift_path.name}", str(drift_path))
     context.log.info(f"Archived {drift_path.name} -> s3://{bucket}/compliance/{drift_path.name}")
     return "phase6_archived"
@@ -417,19 +417,17 @@ def quarterly_compliance_audit_report(context: AssetExecutionContext) -> str:
     """Generate quarterly FERPA, pg_roles/pgaudit, Sandbox, and EduAI compliance artifacts.
 
     Args:
-        context: Dagster execution context.
+        context: Dagster asset execution context providing structured logging.
 
     Returns:
-        Summary string ``"audit_generated:<total_entries>"``.
+        Summary string embedding the count of audited EduAI ledger entries.
     """
-    import sys
+    # Import compliance audit generator and MinIO client lazily to isolate asset load time.
+    from scripts.compliance_audit_report import generate_compliance_report
+    from scripts.runtime_secrets import get_minio_client
 
-    sys.path.insert(0, str(REPO_ROOT / "scripts"))
-    from runtime_secrets import get_minio_client
-
-    # Build quarterly FERPA + RBAC + EduAI SHA-256 audit evidence packet.
-    audit_mod = runpy.run_path(str(REPO_ROOT / "scripts" / "compliance_audit_report.py"))
-    json_path, md_path, report = audit_mod["generate_compliance_report"]()
+    # Generate JSON and Markdown compliance evidence locally before optional S3 archival.
+    json_path, md_path, report = generate_compliance_report()
     context.log.info(f"Generated compliance audit artifacts: {md_path.name}, {json_path.name}")
     # Archive audit JSON/Markdown to `lakehouse-gold` when MinIO is running.
     try:
@@ -445,7 +443,9 @@ def quarterly_compliance_audit_report(context: AssetExecutionContext) -> str:
     except (S3Error, OSError, ConnectionError, TimeoutError, ValueError, RuntimeError) as exc:
         context.log.warning(f"MinIO archival of compliance audit skipped ({exc}).")
     # Return concise asset status token summarizing audited EduAI ledger volume.
-    return f"audit_generated:{report['eduai_audit_summary']['total_entries']}"
+    eduai_summary = report.get("eduai_audit_summary")
+    total_entries = eduai_summary.get("total_entries", 0) if isinstance(eduai_summary, dict) else 0
+    return f"audit_generated:{total_entries}"
 
 
 # Serialize DuckDB-writing jobs (`max_concurrent_runs: "1"`) because DuckDB
@@ -562,10 +562,8 @@ def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
         smtp_port = int(os.getenv("SMTP_PORT", os.getenv("EMAIL_SMTP_PORT", "1025")) or "1025")
         use_tls = os.getenv("SMTP_USE_STARTTLS", os.getenv("EMAIL_SMTP_STARTTLS", "false")).strip().lower() in {"1", "true", "yes"}
         smtp_user = os.getenv("SMTP_USER", "").strip()
-        smtp_pw_file = os.getenv("EMAIL_SMTP_PASSWORD_FILE", "").strip()
-        # Prefer Docker/systemd secret file over plaintext env var when present.
-        smtp_pw = Path(smtp_pw_file).read_text(encoding="utf-8").strip() if (smtp_pw_file and Path(smtp_pw_file).is_file()) else os.getenv("EMAIL_SMTP_PASSWORD", "")
-        # Build RFC-5322 email via stdlib `EmailMessage`.
+        smtp_pw = get_secret("EMAIL_SMTP_PASSWORD", "")
+        # Construct alert message and stamp subject with failing job name and short run ID.
         msg = EmailMessage()
         msg["Subject"] = f"[edu-oss ALERT] Dagster job {alert['job_name']} failed ({str(alert['run_id'])[:8]})"
         # Populate sender and recipient headers before setting plain-text body.

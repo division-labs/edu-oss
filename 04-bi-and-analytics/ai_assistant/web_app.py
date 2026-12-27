@@ -26,8 +26,9 @@ from dotenv import load_dotenv
 load_dotenv()
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+_BI_ROOT = str(Path(__file__).resolve().parents[1])
 _AI_DIR = str(Path(__file__).resolve().parent)
-for _p in (str(REPO_ROOT), _AI_DIR):
+for _p in (str(REPO_ROOT), _BI_ROOT, _AI_DIR):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
@@ -44,7 +45,6 @@ from frappe_client import SharedFrappeClient
 from scripts.runtime_env import origin_for_prefixed_url as _origin_for_prefixed_url
 
 AI_MOD_PATH = Path(__file__).resolve().parent / "eduai_engine.py"
-SUPERSET_MOD_PATH = Path(__file__).resolve().parents[1] / "superset" / "bootstrap_superset.py"
 COOKBOOK_MOD_PATH = Path(__file__).resolve().parents[2] / "05-service-delivery-and-pm" / "ticketing" / "build_cookbook.py"
 SURVEY_GUARD_PATH = Path(__file__).resolve().parents[2] / "05-service-delivery-and-pm" / "ticketing" / "survey_calendar_guard.py"
 BI_DUCKDB_PATH = Path(os.getenv("DUCKDB_PATH", str(Path(__file__).resolve().parents[2] / "data" / "bi" / "university_lakehouse_bi.duckdb")))
@@ -969,11 +969,11 @@ def _create_superset_sandbox_query(role: str, question: str, sql: str) -> str | 
         if Superset is unreachable or returns a payload error.
     """
     try:
-        # Execute `bootstrap_superset.py` in an isolated namespace to reuse
-        # `SupersetClient` (CSRF + JWT cookie login) without package coupling.
-        sup_mod = runpy.run_path(str(SUPERSET_MOD_PATH))
-        # Authenticate `SupersetClient` with service credentials from secret/env.
-        client = sup_mod["SupersetClient"](
+        # Import SupersetClient directly to reuse CSRF + JWT cookie auth.
+        from superset.client import SupersetClient
+
+        # Authenticate against Superset using runtime admin credentials.
+        client = SupersetClient(
             SUPERSET_URL,
             os.getenv("SUPERSET_USER", "admin"),
             get_secret("SUPERSET_PASSWORD", "admin"),

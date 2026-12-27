@@ -398,6 +398,35 @@ def wait_for_exited_zero(container: str, timeout_s: int = 420) -> None:
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
+def resolve_blueprint_path(relative_path: str, repo_root: Path) -> Path:
+    """Resolve a Layer 1/2 blueprint asset, preferring an optional override directory.
+
+    Checks ``EDUOSS_BLUEPRINT_DIR`` first while guarding against directory traversal
+    outside the configured override root, then falls back to ``repo_root``.
+
+    Args:
+        relative_path: Blueprint-relative file path to locate.
+        repo_root: Default repository root used when no override file exists.
+
+    Returns:
+        Resolved ``Path`` pointing to the override file if present, otherwise under
+        ``repo_root``.
+    """
+    # Check for an operator-supplied blueprint overlay directory before using repo defaults.
+    override_root = os.getenv("EDUOSS_BLUEPRINT_DIR", "").strip()
+    if override_root:
+        # Resolve the candidate and reject path traversal escaping the override root.
+        candidate = (Path(override_root) / relative_path).resolve()
+        try:
+            candidate.relative_to(Path(override_root).resolve())
+        except ValueError:
+            candidate = Path()
+        # Use the override file only when it exists on disk inside the approved root.
+        if candidate.is_file():
+            return candidate
+    return repo_root / relative_path
+
+
 def resolve_local_ca_verify(
     repo_root: Path,
     env_map: dict[str, str] | None = None,

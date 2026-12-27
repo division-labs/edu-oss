@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import base64
 import os
-import runpy
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -56,31 +55,6 @@ def should_skip_synthetic_sis(repo_root: Path = REPO_ROOT) -> bool:
     source_mode = os.getenv("SOURCE_MODE", "synthetic").strip().lower()
     marker = repo_root / "data" / ".campus_initialized"
     return is_production_env() or source_mode == "campus" or marker.is_file()
-
-
-def resolve_blueprint_path(relative_path: str, repo_root: Path = REPO_ROOT) -> Path:
-    """Resolve a Layer 1/2 blueprint asset, preferring an optional EDUOSS_BLUEPRINT_DIR override if present.
-
-    Args:
-        relative_path: Repo-relative asset path (e.g., glossary YAML or KB Markdown).
-        repo_root: Repository root fallback directory.
-
-    Returns:
-        Resolved override file path if present inside ``EDUOSS_BLUEPRINT_DIR``, else ``repo_root / relative_path``.
-    """
-    # Check optional campus/community override directory first while blocking path traversal.
-    override_root = os.getenv("EDUOSS_BLUEPRINT_DIR", "").strip()
-    if override_root:
-        candidate = (Path(override_root) / relative_path).resolve()
-        # Reject resolved candidates that escape the configured override root.
-        try:
-            candidate.relative_to(Path(override_root).resolve())
-        except ValueError:
-            candidate = Path()
-        # Return the override only when a concrete file exists at that relative path.
-        if candidate.is_file():
-            return candidate
-    return repo_root / relative_path
 
 
 def ensure_minio_buckets() -> None:
@@ -567,9 +541,16 @@ def run_seed_sis(scale: str = "full", seed: int = 42) -> None:
 
 def run_build_snapshots() -> None:
     """Build read-only L1/L2 BI and Analyst DuckDB snapshots from the unified lakehouse."""
-    ns = runpy.run_path(str(REPO_ROOT / "04-bi-and-analytics" / "superset" / "bootstrap_superset.py"))
-    ns["build_bi_duckdb_snapshot"]()
-    ns["build_analyst_duckdb_snapshot"]()
+    # Ensure the Phase 4 package root is importable for the Superset snapshot builders.
+    bi_root = str(REPO_ROOT / "04-bi-and-analytics")
+    if bi_root not in sys.path:
+        sys.path.insert(0, bi_root)
+    # Import snapshot builders lazily so console startup stays lightweight.
+    from superset.duckdb_snapshots import build_analyst_duckdb_snapshot, build_bi_duckdb_snapshot
+
+    # Rebuild both the Superset BI snapshot and the restricted IR Analyst snapshot.
+    build_bi_duckdb_snapshot()
+    build_analyst_duckdb_snapshot()
 
 
 def warm_frappe_workers() -> None:

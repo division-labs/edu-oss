@@ -5,45 +5,33 @@ from __future__ import annotations
 
 import argparse
 import csv
-import json
 import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
 import requests
-import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.governance_manifest import (
+    DEFAULT_SCHEMA_SPECS,
+    FERPA_RANK,
+    RANK_TO_FERPA,
+    RANK_TO_SENSITIVITY,
+    SENSITIVITY_RANK,
+    load_governance_manifest,
+)
+
 CATALOG_PATH = REPO_ROOT / "03-data-governance" / "glossary" / "column_governance_catalog.yaml"
 DBT_ROOT = REPO_ROOT / "02-elt-and-orchestration" / "university_analytics"
 MANIFEST_PATH = DBT_ROOT / "target" / "manifest.json"
 SEED_OUT_PATH = DBT_ROOT / "seeds" / "seed_column_governance.csv"
 
-SENSITIVITY_RANK: dict[str, int] = {
-    "L1_Public": 1,
-    "L2_Internal": 2,
-    "L3_Confidential": 3,
-    "L4_Restricted": 4,
-}
-FERPA_RANK: dict[str, int] = {
-    "T1_Non_FERPA": 1,
-    "T2_Deidentified_Suppressed": 2,
-    "T3_Directory_Info": 3,
-    "T4_FERPA_Record": 4,
-}
-RANK_TO_SENSITIVITY = {v: k for k, v in SENSITIVITY_RANK.items()}
-RANK_TO_FERPA = {v: k for k, v in FERPA_RANK.items()}
-
-SCHEMA_FILE_DEFAULTS: tuple[tuple[str, str, Path], ...] = (
-    ("main_silver_staging", "L3_Confidential", DBT_ROOT / "models" / "staging" / "schema.yml"),
-    ("main_silver", "L3_Confidential", DBT_ROOT / "models" / "silver" / "schema.yml"),
-    ("main_silver", "L3_Confidential", DBT_ROOT / "models" / "intermediate" / "schema.yml"),
-    ("main_quarantine", "L3_Confidential", DBT_ROOT / "models" / "quarantine" / "schema.yml"),
-    ("main_gold", "L2_Internal", DBT_ROOT / "models" / "marts" / "ir" / "schema.yml"),
-    ("main_gold", "L2_Internal", DBT_ROOT / "models" / "marts" / "federal" / "schema.yml"),
-    ("main_gold", "L2_Internal", DBT_ROOT / "models" / "marts" / "cds" / "schema.yml"),
-    ("main_semantic", "L1_Public", DBT_ROOT / "models" / "semantic" / "schema.yml"),
+SCHEMA_FILE_DEFAULTS: tuple[tuple[str, str, Path], ...] = tuple(
+    (schema, default_sens, DBT_ROOT / rel_yml) for schema, default_sens, _, rel_yml in DEFAULT_SCHEMA_SPECS
 )
 
 SEED_FIELDNAMES = [
@@ -162,193 +150,95 @@ def build_column_governance_rows(
 ) -> list[dict[str, object]]:
     """Build deterministic downstream column governance classification records.
 
-    Merges ``column_governance_catalog.yaml``, dbt ``schema.yml`` files, compiled
-    ``target/manifest.json`` nodes, and optional live OpenMetadata API tags into
-    one sorted CSV dataset backing ``dim_column_governance``.
-
-    INVARIANT: Certified ``L1_Public`` and ``L2_Internal`` models always clear
-    row-level PII/RHI/PHI/TitleIV flags because only aggregate/de-identified
-    metrics may leave ``L3``/``L4`` layers.
+    Merges the unified governance manifest with an optional live OpenMetadata overlay
+    to compute effective sensitivity levels, FERPA tiers, and privacy regime flags.
 
     Args:
-        catalog_path: Path to ``column_governance_catalog.yaml``.
-        manifest_path: Path to compiled dbt ``target/manifest.json``.
-        om_overlay: Optional ``{(schema, table, col): metadata}`` dictionary
-            fetched from a live OpenMetadata server.
+        catalog_path: Path to the column governance YAML catalog.
+        manifest_path: Path to the compiled dbt ``manifest.json`` artifact.
+        om_overlay: Optional live OpenMetadata metadata keyed by
+            ``(schema, table, column)``.
 
     Returns:
-        Sorted list of row dicts matching ``SEED_FIELDNAMES``.
+        Deterministically sorted list of column governance seed dictionaries.
     """
-    # Load curated column classification YAML and prepare deduplicated `(schema, table, col)` map.
-    col_catalog: dict[str, dict[str, object]] = (
-        # Read `columns` mapping from `column_governance_catalog.yaml` if present.
-        yaml.safe_load(catalog_path.read_text(encoding="utf-8")).get("columns", {})
-        if catalog_path.is_file()
-        else {}
+    # Load unified model and column metadata from the compiled dbt manifest and catalog.
+    gov = load_governance_manifest(
+        repo_root=REPO_ROOT,
+        manifest_path=manifest_path,
+        # Bind dbt project root and column catalog path for unified resolution.
+        analytics_dir=DBT_ROOT,
+        catalog_path=catalog_path,
     )
     # Default empty live overlay and prepare ordered record accumulator.
     overlay = om_overlay or {}
     records: dict[tuple[str, str, str], dict[str, object]] = {}
 
-    def _add_row(
-        schema: str,
-        table: str,
-        col_name: str,
-        data_type: str,
-        table_sens: str,
-        table_ferpa: str,
-        owner: str,
-        explicit_desc: str,
-    ) -> None:
-        """Merge catalog, live OpenMetadata, and dbt metadata for one column row.
+    # Walk each governed model and merge static catalog specs with live OpenMetadata tags.
+    for mspec in gov.models.values():
+        schema = mspec.schema
+        table = mspec.name
+        for cname, cspec in mspec.columns.items():
+            # Combine catalog tags and live OpenMetadata tags while preserving order.
+            live = overlay.get((schema, table, cname))
+            raw_live_tags = live.get("tags") if live else None
+            live_tags = [str(t) for t in raw_live_tags] if isinstance(raw_live_tags, list) else []
+            merged_tags = list(dict.fromkeys([*cspec.tags, *live_tags]))
 
-        Args:
-            schema: Target schema name.
-            table: Target table/model name.
-            col_name: Column name.
-            data_type: SQL/OpenMetadata column data type.
-            table_sens: Table-level sensitivity classification.
-            table_ferpa: Table-level FERPA tier.
-            owner: Owning Domain Steward name.
-            explicit_desc: Description defined in dbt ``schema.yml`` or ``manifest.json``.
-        """
-        # Normalize column name and look up static catalog tags/regimes.
-        cname = col_name.lower()
-        cat_entry = col_catalog.get(cname, {})
-        raw_cat_tags = cat_entry.get("tags")
-        cat_tags = [str(t) for t in raw_cat_tags] if isinstance(raw_cat_tags, list) else []
-        # Extract static privacy regimes and live OpenMetadata column overlay.
-        raw_regimes = cat_entry.get("regimes")
-        cat_regimes = [str(r) for r in raw_regimes] if isinstance(raw_regimes, list) else []
-        live = overlay.get((schema, table, cname))
-        raw_live_tags = live.get("tags") if live else None
-        # Merge catalog tags with live OpenMetadata tags while preserving order.
-        live_tags = [str(t) for t in raw_live_tags] if isinstance(raw_live_tags, list) else []
-        merged_tags = list(dict.fromkeys([*cat_tags, *live_tags]))
+            # Escalate sensitivity monotonically on L3/L4 models if live tags raise the tier.
+            eff_sens = cspec.sensitivity_level
+            if mspec.sensitivity_level in {"L3_Confidential", "L4_Restricted"}:
+                for t in merged_tags:
+                    # Promote column sensitivity only when a live Sensitivity tag ranks higher.
+                    if t.startswith("Sensitivity.") and SENSITIVITY_RANK.get(t.split(".", 1)[1], 0) > SENSITIVITY_RANK.get(eff_sens, 0):
+                        eff_sens = t.split(".", 1)[1]
+            # Escalate FERPA tier monotonically on T3/T4 models when live tags are stricter.
+            eff_ferpa = cspec.ferpa_tier
+            if mspec.ferpa_tier in {"T3_Directory_Info", "T4_FERPA_Record"}:
+                for t in merged_tags:
+                    # Promote column FERPA tier only when a live FERPA tag ranks higher.
+                    if t.startswith("FERPA.") and FERPA_RANK.get(t.split(".", 1)[1], 0) > FERPA_RANK.get(eff_ferpa, 0):
+                        eff_ferpa = t.split(".", 1)[1]
 
-        # Column classification respects table perimeter while flagging any higher column tag on L3/L4 tables
-        eff_sens = table_sens
-        if table_sens in {"L3_Confidential", "L4_Restricted"}:
-            # Escalate operational sensitivity if any column tag exceeds the table baseline.
-            for t in merged_tags:
-                if t.startswith("Sensitivity.") and SENSITIVITY_RANK.get(t.split(".", 1)[1], 0) > SENSITIVITY_RANK.get(eff_sens, 0):
-                    eff_sens = t.split(".", 1)[1]
-        eff_ferpa = table_ferpa
-        # Escalate FERPA tier on T3/T4 tables when a column carries a stricter FERPA tag.
-        if table_ferpa in {"T3_Directory_Info", "T4_FERPA_Record"}:
-            # Promote FERPA tier if column-level tag ranks higher than table default.
-            for t in merged_tags:
-                if t.startswith("FERPA.") and FERPA_RANK.get(t.split(".", 1)[1], 0) > FERPA_RANK.get(eff_ferpa, 0):
-                    eff_ferpa = t.split(".", 1)[1]
+            # Derive regime booleans, clearing row-level flags on certified L1/L2 BI models.
+            flags = _extract_privacy_flags(list(cspec.privacy_regimes), eff_ferpa, eff_sens, cname)
+            if eff_sens in {"L1_Public", "L2_Internal"}:
+                # Certified L1/L2 BI models never expose row-level PII/RHI/PHI/TitleIV
+                flags = {k: False for k in flags}
 
-        # Derive statutory PII/RHI/PHI/TitleIV/FERPA booleans from effective regimes & tier.
-        flags = _extract_privacy_flags(cat_regimes, eff_ferpa, eff_sens, cname)
-        if eff_sens in {"L1_Public", "L2_Internal"}:
-            # Certified L1/L2 BI models never expose row-level PII/RHI/PHI/TitleIV
-            flags = {k: False for k in flags}
-
-        # Prefer live OpenMetadata description -> dbt schema description -> catalog fallback.
-        desc = (
-            # Pick first non-empty description across live OM, dbt YAML, and static catalog.
-            (str(live.get("description") or "").strip() if live else "")
-            or explicit_desc.strip()
-            or str(cat_entry.get("description") or "").strip()
-            or f"Governed column {cname} on {schema}.{table}."
-        )
-        # Serialize pipe-delimited glossary term references when present in catalog metadata.
-        raw_g_terms = cat_entry.get("glossary_terms")
-        g_terms = "|".join(str(g) for g in raw_g_terms) if isinstance(raw_g_terms, list) else ""
-        # Store normalized governance row keyed by `(schema, table, column)` to let manifest enrich schema.yml.
-        records[(schema, table, cname)] = {
-            # Identify column uniquely by `(table_schema, table_name, column_name)` and SQL type.
-            "table_schema": schema,
-            "table_name": table,
-            "column_name": cname,
-            "data_type": (str(live.get("data_type") or "") if live else "") or data_type or "VARCHAR",
-            # Record effective sensitivity & FERPA strings plus numeric ranks for SQL max() gates.
-            "sensitivity_level": eff_sens,
-            "sensitivity_rank": SENSITIVITY_RANK.get(eff_sens, 3),
-            "ferpa_tier": eff_ferpa,
-            "ferpa_rank": FERPA_RANK.get(eff_ferpa, 4),
-            # Serialize boolean flags as lowercase `"true"`/`"false"` strings for dbt seed CSV.
-            "is_pii": "true" if flags["is_pii"] else "false",
-            "is_rhi": "true" if flags["is_rhi"] else "false",
-            # Serialize PHI, FERPA education record, and Title IV financial aid flags.
-            "is_phi": "true" if flags["is_phi"] else "false",
-            "is_ferpa_record": "true" if flags["is_ferpa_record"] else "false",
-            "is_title_iv": "true" if flags["is_title_iv"] else "false",
-            # Flatten newlines inside descriptions so CSV stays single-line per record.
-            "glossary_terms": g_terms,
-            "domain_owner": owner,
-            # Collapse embedded newlines in description and record authoritative metadata source.
-            "description": desc.replace("\n", " "),
-            "source_authority": "openmetadata_api" if live else "governance_catalog",
-        }
-
-    # 1. Read schema.yml files first so all models exist even before dbt compile
-    for default_schema, default_sens, yml_path in SCHEMA_FILE_DEFAULTS:
-        if not yml_path.is_file():
-            continue
-        doc = yaml.safe_load(yml_path.read_text(encoding="utf-8")) or {}
-        # Iterate over each declared model entry in the layer `schema.yml`.
-        for mod in doc.get("models", []) or []:
-            mname = str(mod["name"])
-            meta = mod.get("meta") or {}
-            # Extract dbt `meta:` sensitivity/FERPA/owner or fall back to layer defaults.
-            sens = str(meta.get("sensitivity_level") or default_sens)
-            ferpa = str(meta.get("ferpa_tier") or ("T1_Non_FERPA" if sens == "L1_Public" else "T4_FERPA_Record"))
-            owner = str(meta.get("domain_owner") or "IR_Director")
-            for col in mod.get("columns", []) or []:
-                # Register each documented column into `records` before manifest enrichment.
-                _add_row(
-                    # Target layer default schema, model name, column name, and SQL type.
-                    default_schema,
-                    mname,
-                    str(col["name"]),
-                    str(col.get("data_type") or "VARCHAR"),
-                    # Supply resolved table-level sensitivity, FERPA tier, and owner.
-                    sens,
-                    ferpa,
-                    # Supply resolved owner and compiled dbt column description.
-                    owner,
-                    str(col.get("description") or ""),
-                )
-
-    # 2. Enrich from compiled dbt manifest.json when available
-    if manifest_path.is_file():
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        for node in manifest.get("nodes", {}).values():
-            # Process only dbt models and snapshots (ignore tests/seeds/macros).
-            if node.get("resource_type") not in {"model", "snapshot"}:
-                continue
-            # Use compiled schema/alias/meta from dbt's manifest to capture any overrides.
-            schema = str(node.get("schema") or "main")
-            tname = str(node.get("alias") or node["name"])
-            meta = node.get("meta") or node.get("config", {}).get("meta", {}) or {}
-            # Infer sensitivity/FERPA defaults by schema layer when dbt node meta omits them.
-            sens = str(
-                # Honor explicit dbt `meta.sensitivity_level`, otherwise infer from Medallion schema.
-                meta.get("sensitivity_level")
-                or ("L1_Public" if schema == "main_semantic" else ("L3_Confidential" if "silver" in schema or "quarantine" in schema else "L2_Internal"))
+            # Prefer live steward descriptions over catalog defaults and fallback prose.
+            desc = (
+                (str(live.get("description") or "").strip() if live else "")
+                or cspec.description
+                or f"Governed column {cname} on {schema}.{table}."
             )
-            # Infer FERPA tier from resolved sensitivity when `meta.ferpa_tier` is absent.
-            ferpa = str(meta.get("ferpa_tier") or ("T2_Deidentified_Suppressed" if sens in {"L1_Public", "L2_Internal"} else "T4_FERPA_Record"))
-            owner = str(meta.get("domain_owner") or "IR_Director")
-            # Emit governance rows for all columns compiled on the dbt model/snapshot node.
-            for cname, cmeta in (node.get("columns") or {}).items():
-                # Merge compiled dbt column definition on top of static `schema.yml` entry.
-                _add_row(
-                    # Target compiled schema, model/alias name, column name, and SQL type.
-                    schema,
-                    tname,
-                    str(cname),
-                    str(cmeta.get("data_type") or "VARCHAR"),
-                    # Pass node-level defaults plus compiled column description.
-                    sens,
-                    ferpa,
-                    owner,
-                    str(cmeta.get("description") or ""),
-                )
+            # Join linked business glossary terms into a pipe-delimited seed string.
+            g_terms = "|".join(cspec.glossary_terms)
+            # Emit normalized seed row with identity, classification ranks, and regime flags.
+            records[(schema, table, cname)] = {
+                # Bind table schema, table name, column name, and effective SQL data type.
+                "table_schema": schema,
+                "table_name": table,
+                "column_name": cname,
+                "data_type": (str(live.get("data_type") or "") if live else "") or cspec.data_type or "VARCHAR",
+                # Record effective sensitivity and FERPA tier strings with numeric sort ranks.
+                "sensitivity_level": eff_sens,
+                "sensitivity_rank": SENSITIVITY_RANK.get(eff_sens, 3),
+                "ferpa_tier": eff_ferpa,
+                "ferpa_rank": FERPA_RANK.get(eff_ferpa, 4),
+                # Serialize privacy regime booleans as lowercase strings for dbt CSV seed loading.
+                "is_pii": "true" if flags["is_pii"] else "false",
+                "is_rhi": "true" if flags["is_rhi"] else "false",
+                "is_phi": "true" if flags["is_phi"] else "false",
+                "is_ferpa_record": "true" if flags["is_ferpa_record"] else "false",
+                # Attach Title IV flag, glossary references, owner, and single-line description.
+                "is_title_iv": "true" if flags["is_title_iv"] else "false",
+                "glossary_terms": g_terms,
+                "domain_owner": cspec.domain_owner,
+                "description": desc.replace("\n", " "),
+                # Record whether metadata came from live OpenMetadata or the static catalog.
+                "source_authority": "openmetadata_api" if live else "governance_catalog",
+            }
 
     # Emit deterministically sorted governance rows keyed by `(schema, table, column)`.
     return [records[k] for k in sorted(records)]

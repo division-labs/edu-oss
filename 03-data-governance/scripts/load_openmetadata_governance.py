@@ -8,7 +8,6 @@ import os
 import sys
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 import psycopg2
 import requests
@@ -19,13 +18,12 @@ load_dotenv()
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _GOV_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
-if _GOV_SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _GOV_SCRIPTS_DIR)
-_SCRIPTS_DIR = str(REPO_ROOT / "scripts")
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
+for _p in (str(REPO_ROOT), _GOV_SCRIPTS_DIR, str(REPO_ROOT / "scripts")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
-from console_provisioners import resolve_blueprint_path
+from scripts.governance_manifest import load_governance_manifest
+from scripts.runtime_env import origin_for_prefixed_url, resolve_blueprint_path
 from om_http_client import (
     OM_BASE,
     OM_SESSION as _OM_SESSION,
@@ -62,10 +60,7 @@ __all__ = [
 
 SUPERSET_PUBLIC_URL = os.getenv("SUPERSET_PUBLIC_URL", os.getenv("SUPERSET_URL", "http://127.0.0.1:8088")).rstrip("/")
 COOKBOOK_PUBLIC_URL = os.getenv("COOKBOOK_PUBLIC_URL", "http://127.0.0.1:3080").rstrip("/")
-_sup_parsed = urlparse(SUPERSET_PUBLIC_URL)
-SUPERSET_PUBLIC_ORIGIN = (
-    f"{_sup_parsed.scheme}://{_sup_parsed.netloc}" if _sup_parsed.scheme and _sup_parsed.netloc else SUPERSET_PUBLIC_URL
-)
+SUPERSET_PUBLIC_ORIGIN = origin_for_prefixed_url(SUPERSET_PUBLIC_URL, "/superset")
 SUPERSET_DASHBOARD_PUBLIC_URL = (
     f"{SUPERSET_PUBLIC_URL}/dashboard/eduoss-executive-command-center/"
     if SUPERSET_PUBLIC_URL.endswith("/superset")
@@ -77,38 +72,15 @@ BI_DUCKDB_PATH = REPO_ROOT / "data" / "bi" / "university_lakehouse_bi.duckdb"
 
 
 def load_column_catalog() -> dict[str, dict[str, object]]:
-    """Load canonical column descriptions, glossary terms, and classification tags.
-
-    Returns:
-        Lowercase column-name map of catalog metadata from
-        ``column_governance_catalog.yaml``.
-    """
-    if not COLUMN_CATALOG_PATH.exists():
-        return {}
-    raw = yaml.safe_load(COLUMN_CATALOG_PATH.read_text(encoding="utf-8")) or {}
-    return {str(k).lower(): dict(v) for k, v in (raw.get("columns") or {}).items()}
+    """Load canonical column descriptions, glossary terms, and classification tags."""
+    gov = load_governance_manifest(repo_root=REPO_ROOT, catalog_path=COLUMN_CATALOG_PATH, prefer_manifest=False)
+    return {k: dict(v) for k, v in gov.column_catalog.items()}
 
 
 def load_glossary_tag_map() -> dict[str, tuple[str, str]]:
-    """Return ``{glossary_term_fqn: (ferpa_tier, sensitivity_level)}`` from glossary YAML.
-
-    Returns:
-        Mapping of qualified glossary term FQNs to their declared
-        ``(ferpa_tier, sensitivity_level)`` governance tags.
-    """
-    gpath = REPO_ROOT / "03-data-governance" / "glossary" / "higher_ed_business_glossary.yaml"
-    if not gpath.exists():
-        return {}
-    # Parse YAML glossary file safely (`yaml.safe_load`) and read root glossary name.
-    doc = yaml.safe_load(gpath.read_text(encoding="utf-8")) or {}
-    glossary = doc.get("glossary") or {}
-    g_name = str(glossary.get("name") or "higher_ed_business_glossary")
-    # Index each glossary term FQN so `enrich_column` enforces tag compatibility.
-    return {
-        f"{g_name}.{t['id']}": (str(t.get("ferpa_tier") or ""), str(t.get("sensitivity_level") or ""))
-        for t in (glossary.get("terms") or [])
-        if isinstance(t, dict) and t.get("id")
-    }
+    """Return {glossary_term_fqn: (ferpa_tier, sensitivity_level)} from the unified governance manifest."""
+    gov = load_governance_manifest(repo_root=REPO_ROOT, prefer_manifest=False)
+    return dict(gov.glossary_tag_map)
 
 
 def resolve_retention_period(table_name: str, schema_name: str = "") -> tuple[str, str]:
@@ -583,24 +555,20 @@ def load_glossary(
     owners: dict[str, dict[str, str]],
     reviewers: list[dict[str, str]],
 ) -> dict[str, list[str]]:
-    """Upsert the Higher-Ed Business Glossary and terms (2-pass for ``relatedTerms``).
+    """Sync the institutional Business Glossary and terms into OpenMetadata.
 
     Args:
-        headers: Authenticated OpenMetadata API headers.
-        owners: Steward team reference mapping.
-        reviewers: Optional list of user references assigned as glossary reviewers.
+        headers: Authenticated OpenMetadata API request headers.
+        owners: Mapping of steward owner keys to OpenMetadata team references.
+        reviewers: Default list of OpenMetadata reviewer references for glossary terms.
 
     Returns:
-        Mapping ``{dbt_model_name: [glossary_term_fqn, ...]}`` linking terms to
-        dbt models.
+        Mapping from dbt model names to lists of linked OpenMetadata glossary term FQNs.
     """
-    glossary = yaml.safe_load(
-        resolve_blueprint_path("03-data-governance/glossary/higher_ed_business_glossary.yaml", REPO_ROOT).read_text(
-            encoding="utf-8"
-        )
-    )
-    g_name = glossary["glossary"]["name"]
-    # Create or update the root Higher-Ed glossary container owned by IR Director.
+    # Load unified governance glossary definitions and resolve root glossary slug.
+    gov = load_governance_manifest(repo_root=REPO_ROOT, prefer_manifest=False)
+    g_name = gov.glossary_name
+    # Upsert the root glossary container before publishing individual terms.
     om_put(
         headers,
         "/glossaries",
@@ -616,29 +584,28 @@ def load_glossary(
     )
     # Track term-to-model links for table tagging and buffer payloads for two-pass upsert.
     model_to_terms: dict[str, list[str]] = {}
-    terms_list = glossary["glossary"]["terms"]
     term_payloads: list[tuple[dict[str, object], list[str]]] = []
     # Pass 1: upsert every GlossaryTerm without `relatedTerms` so forward references exist.
-    for term in terms_list:
-        # Extract institutional alias/variant strings as OpenMetadata glossary synonyms.
-        synonyms = [v["name"] for v in term.get("variants", [])]
-        owner_key = resolve_owner_key(str(term.get("domain_owner", "IR_Director")))
-        # Attach mandatory FERPA tier tag and optional operational Sensitivity tag.
-        tags = [{"tagFQN": f"FERPA.{term['ferpa_tier']}", "source": "Classification"}]
-        if term.get("sensitivity_level"):
-            tags.append({"tagFQN": f"Sensitivity.{term['sensitivity_level']}", "source": "Classification"})
-        # Filter external statutory/standard reference URLs with valid `name` & `endpoint`.
+    for term in gov.glossary_terms:
+        # Derive synonyms, steward owner key, and base FERPA classification tag.
+        synonyms = [v["name"] for v in term.variants]
+        owner_key = resolve_owner_key(term.domain_owner)
+        tags = [{"tagFQN": f"FERPA.{term.ferpa_tier}", "source": "Classification"}]
+        # Append optional Sensitivity classification tag when declared on the term.
+        if term.sensitivity_level:
+            tags.append({"tagFQN": f"Sensitivity.{term.sensitivity_level}", "source": "Classification"})
+        # Keep only external citations that carry both a display name and endpoint URL.
         refs = [
-            {"name": str(r["name"]), "endpoint": str(r["endpoint"])}
-            for r in (term.get("references") or [])
-            if isinstance(r, dict) and r.get("name") and r.get("endpoint")
+            {"name": r["name"], "endpoint": r["endpoint"]}
+            for r in term.references
+            if r.get("name") and r.get("endpoint")
         ]
         # Include Zensical Cookbook anchor link inside term description for quick navigation.
         base_payload: dict[str, object] = {
+            # Bind glossary namespace, canonical slug, display title, and variant synonyms.
             "glossary": g_name,
-            "name": term["id"],
-            "displayName": term["name"],
-            # Surface campus synonyms (`variants`) for OpenMetadata full-text search.
+            "name": term.id,
+            "displayName": term.name,
             "synonyms": synonyms,
             # Assign Domain Steward owner, reviewers, tags, and external citations.
             "owners": [owners[owner_key]],
@@ -647,19 +614,19 @@ def load_glossary(
             "references": refs,
             # Append owner, snapshot rule, and direct Zensical Cookbook deep link.
             "description": (
-                f"{term['definition']} "
-                f"(Owner: {owner_key} | Snapshot: {term['snapshot_rule']} | "
-                f"FERPA: {term['ferpa_tier']} | Sensitivity: {term.get('sensitivity_level', 'L2_Internal')} | "
-                f"Zensical Data Cookbook: {COOKBOOK_PUBLIC_URL}/governance/business-glossary-and-metrics/#{term['id']})"
+                f"{term.definition} "
+                f"(Owner: {owner_key} | Snapshot: {term.snapshot_rule} | "
+                f"FERPA: {term.ferpa_tier} | Sensitivity: {term.sensitivity_level or 'L2_Internal'} | "
+                f"Zensical Data Cookbook: {COOKBOOK_PUBLIC_URL}/governance/business-glossary-and-metrics/#{term.id})"
             ),
         }
         # Upsert GlossaryTerm entity and queue its `related_terms` for Pass 2 linking.
         om_put(headers, "/glossaryTerms", base_payload)
-        related_fqns = [f"{g_name}.{rt}" for rt in (term.get("related_terms") or [])]
+        related_fqns = [f"{g_name}.{rt}" for rt in term.related_terms]
         term_payloads.append((base_payload, related_fqns))
         # Index which dbt models implement each glossary term for Pass-2 model tagging.
-        for m in term.get("dbt_models", []):
-            model_to_terms.setdefault(m, []).append(f"{g_name}.{term['id']}")
+        for m in term.dbt_models:
+            model_to_terms.setdefault(m, []).append(f"{g_name}.{term.id}")
 
     # Pass 2: link relatedTerms once every GlossaryTerm entity exists in OpenMetadata
     for base_payload, related_fqns in term_payloads:
@@ -1546,19 +1513,9 @@ def load_postgres_and_dbt(
             },
         )
 
-    # Count total glossary terms from YAML for final sync summary stdout line.
-    glossary_terms_count = len(
-        yaml.safe_load(
-            # Prefer campus blueprint override when EDUOSS_BLUEPRINT_DIR supplies a custom glossary.
-            resolve_blueprint_path("03-data-governance/glossary/higher_ed_business_glossary.yaml", REPO_ROOT).read_text(
-                encoding="utf-8"
-            )
-        # Extract the term list under the root glossary key.
-        )[
-            "glossary"
-        ]["terms"]
-    )
-    # Log full summary of cataloged Postgres/Bronze/dbt/lineage/glossary entities.
+    # Count total glossary terms from the governance manifest for final sync summary stdout.
+    glossary_terms_count = len(load_governance_manifest(repo_root=REPO_ROOT, prefer_manifest=False).glossary_terms)
+    # Emit ingestion summary across Postgres, external raw, dbt lineage, and governance tags.
     print(
         f"Loaded into OpenMetadata: {len(pg_fqns)} Postgres tables/views, "
         f"{len(ext_fqns)} raw_external tables, "

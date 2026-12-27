@@ -488,24 +488,23 @@ def check_data_and_ferpa(
             for t in tables
             if t in RESTRICTED_BI_MODELS or any(t.startswith(pfx) for pfx in DISALLOWED_BI_PREFIXES)
         ]
-        # Cross-check exported tables against `bootstrap_superset.get_bi_eligible_models()`.
+        # Cross-check exported tables against `duckdb_snapshots.get_bi_eligible_models()`.
         if not bad:
-            # Load `bootstrap_superset.py` dynamically by file path to inspect BI allowlist.
-            bs_path = repo_root / "04-bi-and-analytics" / "superset" / "bootstrap_superset.py"
-            if bs_path.is_file():
-                # Execute allowlist check inside a guarded block so import faults degrade cleanly.
+            # Load `duckdb_snapshots.py` dynamically by file path to inspect the BI allowlist.
+            snap_path = repo_root / "04-bi-and-analytics" / "superset" / "duckdb_snapshots.py"
+            if snap_path.is_file():
                 try:
+                    # Resolve module spec directly from disk to avoid sys.path side effects.
                     import importlib.util
 
-                    # Load `bootstrap_superset.py` module spec before executing BI allowlist check.
-                    spec = importlib.util.spec_from_file_location("_eduoss_bs", bs_path)
+                    spec = importlib.util.spec_from_file_location("_eduoss_sup_snap", snap_path)
                     if spec is None or spec.loader is None:
-                        raise RuntimeError(f"Could not load module spec for {bs_path}")
-                    # Execute `bootstrap_superset.py` module and compare exported tables against L1/L2 allowlist.
-                    bs_mod = importlib.util.module_from_spec(spec)
-                    spec.loader.exec_module(bs_mod)
-                    # Build set of L1/L2 BI-eligible `schema.table` names and flag leaks.
-                    allowed = {f"{s}.{n}" for s, n in bs_mod.get_bi_eligible_models()}
+                        raise RuntimeError(f"Could not load module spec for {snap_path}")
+                    # Execute module in isolation and diff BI snapshot tables against the allowlist.
+                    snap_mod = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(snap_mod)
+                    allowed = {f"{s}.{n}" for s, n in snap_mod.get_bi_eligible_models()}
+                    # Collect any exported BI table missing from the certified L1/L2 allowlist.
                     bad = [t for t in tables if t not in allowed]
                 except (ImportError, OSError, RuntimeError, ValueError, SyntaxError) as exc:
                     # Report allowlist loader failure rather than silently trusting BI table contents.
@@ -515,8 +514,8 @@ def check_data_and_ferpa(
                             "bi_duckdb_isolation",
                             # Escalate allowlist import failure to FAIL in sandbox/production.
                             STATUS_FAIL if eduoss_env in {"production", "sandbox"} else STATUS_WARN,
-                            f"Failed to verify BI allowlist via bootstrap_superset.py: {exc}",
-                            "Ensure 04-bi-and-analytics/superset/bootstrap_superset.py imports cleanly.",
+                            f"Failed to verify BI allowlist via duckdb_snapshots.py: {exc}",
+                            "Ensure 04-bi-and-analytics/superset/duckdb_snapshots.py imports cleanly.",
                         )
                     )
                     # Clear table lists so we do not emit a duplicate PASS result below.
@@ -532,11 +531,11 @@ def check_data_and_ferpa(
                     # Flag L3/L4 leakage as FAIL with snapshot rebuild hint.
                     STATUS_FAIL,
                     f"Disallowed L3/L4 or non-certified tables in BI DuckDB: {', '.join(sorted(bad))}",
-                    "Rebuild BI snapshot cleanly via `bootstrap_superset.py`.",
+                    "Rebuild BI snapshot cleanly via `bootstrap_superset.py --snapshot-only`.",
                 )
             )
-        elif tables or not (repo_root / "04-bi-and-analytics" / "superset" / "bootstrap_superset.py").is_file():
-            # Confirm zero L3/L4 leaks across all inspected BI DuckDB tables.
+        elif tables or not (repo_root / "04-bi-and-analytics" / "superset" / "duckdb_snapshots.py").is_file():
+            # Record PASS once all exported BI objects match the certified L1/L2 allowlist.
             results.append(
                 CheckResult(
                     "data_ferpa",

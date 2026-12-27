@@ -11,7 +11,7 @@ import platform
 import re
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from decimal import Decimal
 from pathlib import Path
 from typing import Protocol
@@ -19,7 +19,6 @@ from typing import Protocol
 import duckdb
 import requests
 import sqlglot
-import yaml
 from dotenv import load_dotenv
 from sqlglot import errors as sqlglot_errors
 from sqlglot import exp
@@ -27,10 +26,11 @@ from sqlglot import exp
 load_dotenv()
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-_SCRIPTS_DIR = str(REPO_ROOT / "scripts")
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
+for _p in (str(REPO_ROOT), str(REPO_ROOT / "scripts")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
+from scripts.governance_manifest import GlossaryTermSpec, load_governance_manifest
 from structured_log import append_compact_trace, get_logger, log_event
 
 LOGGER = get_logger("eduoss.eduai.engine")
@@ -102,72 +102,27 @@ def load_sensitivity_catalog(
     manifest_path: Path = DBT_MANIFEST_PATH,
     analytics_dir: Path = DBT_ANALYTICS_DIR,
 ) -> tuple[dict[str, str], set[str]]:
-    r"""Load model sensitivity tiers dynamically from ``manifest.json`` (with ``schema.yml`` fallback).
+    r"""Load model sensitivity tiers dynamically from the unified governance manifest.
 
     Args:
-        manifest_path: Path to compiled dbt ``target/manifest.json``.
-        analytics_dir: Root dbt project directory used for YAML fallback when
-            ``manifest.json`` has not been compiled yet.
+        manifest_path: Path to the compiled dbt ``manifest.json`` artifact.
+        analytics_dir: Path to the dbt project directory used as YAML fallback.
 
     Returns:
-        Tuple ``(allowed_models, restricted_models)`` where ``allowed_models``
-        maps ``"schema.table"`` -> sensitivity tier for ``L1_Public``/``L2_Internal``
-        models and ``restricted_models`` contains lowercase ``L3``/``L4`` names.
+        Tuple of ``(allowed_table_map, denied_table_set)`` scoped to AI-safe schemas
+        and sensitivity levels.
     """
-    allowed_models: dict[str, str] = {}
-    restricted_models: set[str] = set()
-
-    # Prefer compiled dbt `manifest.json` when available for authoritative model metadata.
-    if manifest_path.exists():
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        for node in manifest.get("nodes", {}).values():
-            # Skip tests, seeds, macros, and non-Gold/Semantic schemas.
-            if node.get("resource_type") != "model":
-                continue
-            # Filter strictly to `main_gold` and `main_semantic` reporting models.
-            schema = str(node.get("schema") or "")
-            if schema not in AI_ALLOWED_SCHEMAS:
-                continue
-            # Extract `meta.sensitivity_level` from node root or config block.
-            meta = node.get("meta") or node.get("config", {}).get("meta", {})
-            sensitivity = str(meta.get("sensitivity_level") or "")
-            # Prefer dbt `alias` over logical filename when resolving DuckDB table name.
-            tbl_name = str(node.get("alias") or node["name"])
-            fq_name = f"{schema}.{tbl_name}".lower()
-            # Partition models into AI-queryable (`L1`/`L2`) vs restricted (`L3`/`L4`).
-            if sensitivity in AI_ALLOWED_SENSITIVITY:
-                allowed_models[fq_name] = sensitivity
-            else:
-                restricted_models.add(tbl_name.lower())
-    else:
-        # Fall back to source `schema.yml` files before dbt has produced `manifest.json`.
-        schema_files = (
-            # Group IR, federal, CDS Gold marts plus semantic layer YAML definitions.
-            ("main_gold", analytics_dir / "models" / "marts" / "ir" / "schema.yml"),
-            ("main_gold", analytics_dir / "models" / "marts" / "federal" / "schema.yml"),
-            ("main_gold", analytics_dir / "models" / "marts" / "cds" / "schema.yml"),
-            # Semantic views live under `main_semantic` schema.
-            ("main_semantic", analytics_dir / "models" / "semantic" / "schema.yml"),
-        )
-        for schema_name, yml_path in schema_files:
-            # Skip optional YAML files absent in stripped deployments.
-            if not yml_path.exists():
-                continue
-            # Parse YAML model metadata and classify sensitivity tier identically.
-            doc = yaml.safe_load(yml_path.read_text(encoding="utf-8")) or {}
-            for model in doc.get("models", []):
-                meta = model.get("meta", {})
-                sensitivity = str(meta.get("sensitivity_level") or "")
-                # Use explicit model name qualified by its target schema.
-                tbl_name = str(model["name"])
-                fq_name = f"{schema_name}.{tbl_name}".lower()
-                # Register L1/L2 models as AI-permitted; track all others as restricted.
-                if sensitivity in AI_ALLOWED_SENSITIVITY:
-                    allowed_models[fq_name] = sensitivity
-                else:
-                    restricted_models.add(tbl_name.lower())
-
-    return allowed_models, restricted_models
+    # Load unified governance metadata from dbt manifest or source YAML contracts.
+    gov = load_governance_manifest(
+        repo_root=REPO_ROOT,
+        manifest_path=manifest_path,
+        analytics_dir=analytics_dir,
+    )
+    # Partition governed tables into AI-permitted L1/L2 views and denied L3/L4 objects.
+    return gov.get_ai_sensitivity_catalog(
+        allowed_schemas=AI_ALLOWED_SCHEMAS,
+        allowed_sensitivities=AI_ALLOWED_SENSITIVITY,
+    )
 
 
 def get_allowed_tables_for_role(
@@ -344,7 +299,7 @@ def _select_candidate_tables(
     question: str,
     allowed: dict[str, str],
     table_columns: dict[str, list[tuple[str, str]]],
-    glossary_terms: list[dict[str, object]],
+    glossary_terms: Sequence[GlossaryTermSpec],
     max_tables: int = 6,
 ) -> list[str]:
     """Rank role-allowed tables purely from live DuckDB schema names and governed glossary terms.
@@ -364,22 +319,17 @@ def _select_candidate_tables(
     glossary_by_model: dict[str, set[str]] = {}
     for term in glossary_terms:
         # Skip glossary terms that do not declare backing dbt models.
-        models = term.get("dbt_models")
-        if not isinstance(models, list):
+        if not term.dbt_models:
             continue
-        # Concatenate term name, definition, formula, and any variant aliases/rules.
-        parts = [str(term.get("name", "")), str(term.get("definition", "")), str(term.get("formula", ""))]
-        variants = term.get("variants")
-        if isinstance(variants, list):
-            for v in variants:
-                # Extract variant names and business rules when present as dicts.
-                if isinstance(v, dict):
-                    parts.append(str(v.get("name", "")))
-                    parts.append(str(v.get("rule", "")))
-        # Associate stemmed glossary tokens with every dbt model implementing this term.
+        # Combine canonical name, definition, formula, and variant phrasing into search text.
+        parts = [term.name, term.definition, term.formula]
+        for v in term.variants:
+            parts.append(str(v.get("name", "")))
+            parts.append(str(v.get("rule", "")))
+        # Stem glossary tokens and attach them to every backing dbt model name.
         g_toks = _stem_tokens(" ".join(parts))
-        for m in models:
-            glossary_by_model.setdefault(str(m).lower(), set()).update(g_toks)
+        for m in term.dbt_models:
+            glossary_by_model.setdefault(m.lower(), set()).update(g_toks)
 
     # Score every role-authorized table by lexical overlap across name, columns, and glossary.
     scored: list[tuple[float, str]] = []
@@ -488,7 +438,9 @@ def extract_role_scoped_metadata(
     # Load live DuckDB column schemas and high-watermarks for candidate table pruning.
     table_columns: dict[str, list[tuple[str, str]]] = {}
     domain_bounds = ""
-    glossary = yaml.safe_load(GLOSSARY_PATH.read_text(encoding="utf-8"))["glossary"]["terms"]
+    # Resolve governed Business Glossary terms from the unified governance manifest.
+    gov = load_governance_manifest(repo_root=REPO_ROOT, glossary_path=GLOSSARY_PATH, prefer_manifest=False)
+    glossary = gov.glossary_terms
     try:
         con = duckdb.connect(str(target_db), read_only=True)
         # Query column schemas only (never data rows) from DuckDB catalog.
@@ -555,22 +507,22 @@ def extract_role_scoped_metadata(
     # Score and filter Business Glossary terms strictly to authorized selected models.
     q_toks = _stem_tokens(question) if question else set()
     scored_glossary: list[tuple[int, str]] = []
+    # Map each glossary term to its role-authorized fully qualified tables.
     for t in glossary:
-        models = [allowed_short_to_fq[m] for m in t.get("dbt_models", []) if m in allowed_short_to_fq]
-        # Skip glossary terms whose backing dbt models are restricted from this role.
-        if not models and t.get("dbt_models"):
+        models = [allowed_short_to_fq[m] for m in t.dbt_models if m in allowed_short_to_fq]
+        if not models and t.dbt_models:
             continue
         # When pruning for a question, drop glossary terms unrelated to the selected tables.
         if question and models and not (set(models) & selected_set):
             continue
         # Format glossary aliases, formula, and authorized backing tables into one prompt line.
-        variants = ", ".join(v["name"] for v in t.get("variants", []))
+        variants = ", ".join(v["name"] for v in t.variants)
         variant_txt = f" | Aliases: {variants}" if variants else ""
-        formula_txt = f" | Formula: {t['formula']}" if t.get("formula") else ""
+        formula_txt = f" | Formula: {t.formula}" if t.formula else ""
         model_txt = f" | Tables: {', '.join(models)}" if models else ""
         # Rank glossary entries by lexical overlap with the user's question tokens.
-        line = f"- {t['name']}: {t['definition']}{formula_txt}{variant_txt}{model_txt}"
-        overlap = len(q_toks & _stem_tokens(f"{t.get('name', '')} {t.get('definition', '')}")) if question else 1
+        line = f"- {t.name}: {t.definition}{formula_txt}{variant_txt}{model_txt}"
+        overlap = len(q_toks & _stem_tokens(f"{t.name} {t.definition}")) if question else 1
         scored_glossary.append((overlap, line))
     # Keep top 4 most relevant glossary terms for focused question prompts; keep all otherwise.
     if question:

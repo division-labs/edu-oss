@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import runpy
 import sys
 from pathlib import Path
 from typing import Any
@@ -27,10 +26,10 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SCRIPTS_DIR = str(_REPO_ROOT / "scripts")
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
-from console_provisioners import resolve_blueprint_path
 from runtime_env import (
     is_production_env as is_production_env,
     origin_for_prefixed_url as _origin_for_prefixed_url,
+    resolve_blueprint_path,
 )
 from runtime_secrets import get_secret
 from service_clients import login_superset
@@ -1439,7 +1438,7 @@ class FrappeClient(SharedFrappeClient):
                 "last_name": "Admin",
                 # System Manager grants full Frappe Desk + Workspace configuration rights.
                 "user_type": "System User",
-                "new_password": os.getenv("FRAPPE_PASSWORD", "admin"),
+                "new_password": get_secret("FRAPPE_PASSWORD", "admin"),
                 "roles": [{"role": "Agent"}, {"role": "Agent Manager"}, {"role": "System Manager"}, {"role": "Workspace Manager"}],
             },
             {
@@ -1873,8 +1872,7 @@ def main() -> None:
     created_tickets: list[str] = []
     if not is_prod:
         # Load `frappe_webhook_router.py` via `runpy` to generate canonical quarantine subjects.
-        router_mod = runpy.run_path(str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing" / "frappe_webhook_router.py"))
-        route_alert = router_mod["route_quarantine_alert"]
+        from frappe_webhook_router import route_quarantine_alert as route_alert
 
         # Route 4 representative quarantine/R2T4 anomalies through the production webhook router.
         q_census = route_alert(

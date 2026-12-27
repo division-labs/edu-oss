@@ -114,34 +114,34 @@ def inspect_bi_perimeter(bi_duckdb_path: Path = BI_DUCKDB_PATH) -> dict[str, obj
 
 
 def inspect_stale_superset_sandboxes(stale_days: int = 90) -> dict[str, object]:
-    """Identify Superset SQL Lab ``[Sandbox]`` queries untouched for more than ``stale_days``.
+    """Identify Superset SQL Lab [Sandbox] queries untouched for more than ``stale_days``.
 
     Args:
-        stale_days: Maximum inactivity window in days before flagging a sandbox query.
+        stale_days: Age threshold in days after which an unverified sandbox query is
+            flagged as stale for steward cleanup.
 
     Returns:
-        Dictionary containing ``status``, ``sandbox_count``, and ``stale_sandboxes``.
+        Dictionary containing status, total sandbox count, and stale sandbox summaries.
     """
-    # Authenticate with Superset REST API to list saved SQL Lab queries.
+    # Import secret loader and Superset auth helper lazily to keep CLI startup fast.
+    from scripts.runtime_secrets import get_secret
+    from scripts.service_clients import login_superset
+
+    # Resolve target Superset base URL and authenticate with admin credentials.
     superset_url = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
     try:
         sess = requests.Session()
-        # Request short-lived JWT access token via Superset DB auth provider.
-        login = sess.post(
-            f"{superset_url}/api/v1/security/login",
-            json={
-                # Read Superset admin credentials from environment variables.
-                "username": os.getenv("SUPERSET_USER", "admin"),
-                "password": os.getenv("SUPERSET_PASSWORD", "admin"),
-                # Authenticate against local Superset DB user store with token refresh enabled.
-                "provider": "db",
-                "refresh": True,
-            },
+        # Acquire Bearer JWT using shared Superset REST login helper.
+        token = login_superset(
+            superset_url,
+            os.getenv("SUPERSET_USER", "admin"),
+            get_secret("SUPERSET_PASSWORD", "admin"),
+            # Reuse the HTTP session and enforce a tight timeout for audit probes.
+            session=sess,
             timeout=5,
+            raise_for_status=True,
         )
         # Fetch up to 200 saved queries using the authenticated Bearer token.
-        login.raise_for_status()
-        token = login.json()["access_token"]
         res = sess.get(
             f"{superset_url}/api/v1/saved_query/?q=(page_size:200)",
             # Attach Bearer JWT header for Superset API authorization.
@@ -368,33 +368,24 @@ def generate_access_review_report(
     pg_inspector: Callable[[], dict[str, object]] | None = None,
     glossary_path: Path | None = None,
 ) -> tuple[Path, Path, dict[str, Any]]:
-    """Generate quarterly access recertification diff of IdP groups vs. OpenMetadata Domain Owners and pg_roles.
+    """Generate quarterly access recertification diff of IdP groups, Domain Owners, and pg_roles.
 
     Args:
-        out_dir: Destination directory for timestamped JSON and Markdown recertification reports.
+        out_dir: Directory where JSON and Markdown access review artifacts are written.
         env_map: Optional environment mapping overriding ``os.environ``.
-        pg_inspector: Optional callback replacing live PostgreSQL ``pg_roles`` inspection in tests.
-        glossary_path: Optional path to the canonical higher-ed business glossary YAML file.
+        pg_inspector: Optional callable returning live PostgreSQL role posture metadata.
+        glossary_path: Optional override path for the business glossary YAML file.
 
     Returns:
-        Tuple ``(json_path, md_path, report)`` with written report paths and structured findings.
+        Tuple of ``(json_path, markdown_path, report_payload)``.
     """
-    # Import YAML parser lazily so lightweight CLI probes avoid unnecessary startup cost.
-    import yaml
+    # Load unified governance manifest lazily to inspect governed Domain Owners.
+    from scripts.governance_manifest import load_governance_manifest
 
+    # Resolve environment overrides and collect unique glossary domain stewards.
     src = env_map if env_map is not None else dict(os.environ)
-    g_path = glossary_path or (REPO_ROOT / "03-data-governance" / "glossary" / "higher_ed_business_glossary.yaml")
-    domain_owners: list[str] = []
-    # Extract sorted canonical domain_owner teams declared in the business glossary.
-    if g_path.is_file():
-        g_doc = yaml.safe_load(g_path.read_text(encoding="utf-8")) or {}
-        owners_set = {
-            str(t.get("domain_owner")).strip()
-            # Filter glossary terms containing non-empty domain_owner declarations.
-            for t in (g_doc.get("glossary", {}) or {}).get("terms", [])
-            if isinstance(t, dict) and t.get("domain_owner")
-        }
-        domain_owners = sorted(owners_set)
+    gov = load_governance_manifest(repo_root=REPO_ROOT, glossary_path=glossary_path, prefer_manifest=False)
+    domain_owners = sorted({t.domain_owner.strip() for t in gov.glossary_terms if t.domain_owner})
 
     # Seed default Dex/campus OIDC role-to-group mappings before applying env overrides.
     default_idp_map: dict[str, list[str]] = {
