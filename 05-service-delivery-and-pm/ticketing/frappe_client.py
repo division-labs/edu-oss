@@ -26,7 +26,7 @@ FRAPPE_LOGGER = get_logger("eduoss.frappe")
 
 def resolve_frappe_secret(key: str, default: str = "", *, require_in_prod: bool = False) -> str:
     """Resolve a Frappe secret via fail-closed `*_FILE` / env, refusing demo defaults in production."""
-    eduoss_env = os.getenv("EDUOSS_ENV", "dev").strip().lower()
+    eduoss_env = os.getenv("EDUOSS_ENV", "demo").strip().lower()
     sec_profile = os.getenv("EDUOSS_SECURITY_PROFILE", "demo").strip().lower()
     is_prod = eduoss_env == "production" or sec_profile == "standup"
     val = get_secret(key, "" if is_prod else default)

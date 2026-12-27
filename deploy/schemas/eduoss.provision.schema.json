@@ -1024,7 +1024,6 @@
     "mode": {
       "default": "demo",
       "enum": [
-        "dev",
         "demo",
         "sandbox",
         "production"

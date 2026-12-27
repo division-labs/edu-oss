@@ -138,7 +138,7 @@ def check_host_and_env(
     runner = cmd_runner or (
         lambda cmd: subprocess.run(cmd, capture_output=True, text=True, timeout=5, check=False)
     )
-    eduoss_env = (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev"
+    eduoss_env = (env_map.get("EDUOSS_ENV") or "demo").strip().lower() or "demo"
 
     try:
         dk = runner(["docker", "info"])
@@ -313,7 +313,7 @@ def check_data_and_ferpa(
     """Verify synthetic-vs-campus isolation, BI DuckDB L1/L2 perimeter, Bronze contract, and PG RLS."""
     results: list[CheckResult] = []
     data_dir = repo_root / "data"
-    eduoss_env = (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev"
+    eduoss_env = (env_map.get("EDUOSS_ENV") or "demo").strip().lower() or "demo"
     source_mode = (env_map.get("SOURCE_MODE") or "synthetic").strip().lower() or "synthetic"
 
     campus_m = (data_dir / ".campus_initialized").is_file()
@@ -348,7 +348,7 @@ def check_data_and_ferpa(
             CheckResult(
                 "data_ferpa",
                 "bi_duckdb_isolation",
-                STATUS_WARN if eduoss_env in {"dev", "demo"} else STATUS_FAIL,
+                STATUS_WARN if eduoss_env == "demo" else STATUS_FAIL,
                 f"BI DuckDB snapshot not found at {bi_db}",
                 "Run `make demo-up` (or `bootstrap build-snapshots`) to generate the L1/L2 BI snapshot.",
             )
@@ -596,7 +596,7 @@ def check_ingress_and_services(
     """Check zero-trust Compose port policy, Caddy TLS health, and live service endpoints."""
     results: list[CheckResult] = []
     getter = http_getter or _default_http_get
-    eduoss_env = (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev"
+    eduoss_env = (env_map.get("EDUOSS_ENV") or "demo").strip().lower() or "demo"
 
     prod_compose = repo_root / "deploy" / "docker-compose.prod.yml"
     if prod_compose.is_file():
@@ -671,8 +671,8 @@ def check_ingress_and_services(
                 "ingress_services",
                 "caddy_ingress",
                 st,
-                f"Caddy HTTPS not responding at {base_url}/caddy-healthz (normal in local dev)",
-                "Run `make prod-up` for unified Caddy + OIDC TLS ingress.",
+                f"Caddy HTTPS not responding at {base_url}/caddy-healthz (normal when Caddy is stopped)",
+                "Run `make demo-up` (or `make prod-up` in production) for unified Caddy + OIDC TLS ingress.",
             )
         )
 
@@ -822,7 +822,7 @@ def check_backup_readiness(
     backup_inspector: Callable[[dict[str, str]], tuple[bool, bool, datetime | None]] | None = None,
 ) -> list[CheckResult]:
     """Verify MinIO lakehouse-backups versioning and latest backup RPO recency."""
-    eduoss_env = (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev"
+    eduoss_env = (env_map.get("EDUOSS_ENV") or "demo").strip().lower() or "demo"
     inspector = backup_inspector or _default_backup_inspector
     try:
         exists, versioned, latest = inspector(env_map)
@@ -895,7 +895,7 @@ def check_oidc_and_mfa(
     """Verify OIDC discovery reachability, MFA claim posture, and Redis session store readiness."""
     results: list[CheckResult] = []
     getter = http_getter or _default_http_get
-    eduoss_env = (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev"
+    eduoss_env = (env_map.get("EDUOSS_ENV") or "demo").strip().lower() or "demo"
     sec_profile = (env_map.get("EDUOSS_SECURITY_PROFILE") or ("standup" if eduoss_env == "production" else "demo")).strip().lower()
     mfa_req = (env_map.get("EDUOSS_REQUIRE_MFA") or ("true" if sec_profile == "standup" else "false")).strip().lower() in {"1", "true", "yes"}
     issuer = (env_map.get("OIDC_ISSUER_URL") or "").strip().rstrip("/")
@@ -953,7 +953,7 @@ def check_oidc_and_mfa(
         detail = (
             "OIDC_ISSUER_URL is empty"
             if sec_profile == "standup"
-            else "Local dev mode without external OIDC_ISSUER_URL"
+            else "Non-standup mode without external OIDC_ISSUER_URL"
         )
         results.append(
             CheckResult(
@@ -1036,7 +1036,7 @@ def check_tls_and_jwks_expiry(
     from scripts.runtime_env import resolve_portal_base_url
 
     results: list[CheckResult] = []
-    eduoss_env = (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev"
+    eduoss_env = (env_map.get("EDUOSS_ENV") or "demo").strip().lower() or "demo"
     sec_profile = (
         env_map.get("EDUOSS_SECURITY_PROFILE") or ("standup" if eduoss_env == "production" else "demo")
     ).strip().lower()
@@ -1144,7 +1144,7 @@ def check_wal_and_disk_saturation(
 ) -> list[CheckResult]:
     """Check filesystem saturation percentage and PostgreSQL WAL PITR archive readiness."""
     results: list[CheckResult] = []
-    eduoss_env = (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev"
+    eduoss_env = (env_map.get("EDUOSS_ENV") or "demo").strip().lower() or "demo"
     sec_profile = (
         env_map.get("EDUOSS_SECURITY_PROFILE") or ("standup" if eduoss_env == "production" else "demo")
     ).strip().lower()
@@ -1317,7 +1317,7 @@ def run_doctor(
     ]
     return {
         "timestamp_utc": datetime.now(UTC).isoformat(),
-        "eduoss_env": (env_map.get("EDUOSS_ENV") or "dev").strip().lower() or "dev",
+        "eduoss_env": (env_map.get("EDUOSS_ENV") or "demo").strip().lower() or "demo",
         "source_mode": (env_map.get("SOURCE_MODE") or "synthetic").strip().lower() or "synthetic",
         "alert_mode": alert_mode,
         "summary": {"pass": pass_n, "warn": warn_n, "fail": fail_n, "passed": fail_n == 0},

@@ -222,18 +222,19 @@ def test_dagster_sis_and_external_bronze_uses_router(monkeypatch: pytest.MonkeyP
     assert out == "bronze_loaded:campus:ethos:lakehouse:tier2"
 
 
-def test_validate_env_checks_source_routing() -> None:
+def test_validate_env_checks_source_routing(tmp_path: Path) -> None:
     mod = runpy.run_path(str(REPO_ROOT / "scripts/validate_env.py"))
     validate_fn = mod["validate_environment"]
 
     cfg = validate_fn(
         {
-            "EDUOSS_ENV": "dev",
+            "EDUOSS_ENV": "sandbox",
             "SOURCE_MODE": "campus",
             "SOURCE_ERP": "ethos",
             "INGESTION_TARGET": "postgres_ods",
             "INGESTION_TIER": "2",
-        }
+        },
+        data_dir=tmp_path,
     )
     assert cfg.source_mode == "campus"
     assert cfg.source_erp == "ethos"
@@ -241,9 +242,9 @@ def test_validate_env_checks_source_routing() -> None:
     assert cfg.ingestion_tier == 2
 
     with pytest.raises(ValidationError):
-        validate_fn({"SOURCE_MODE": "campus", "SOURCE_ERP": "synthetic"})
+        validate_fn({"SOURCE_MODE": "campus", "SOURCE_ERP": "synthetic"}, data_dir=tmp_path)
     with pytest.raises(ValidationError):
-        validate_fn({"INGESTION_TIER": "invalid"})
+        validate_fn({"INGESTION_TIER": "invalid"}, data_dir=tmp_path)
 
 
 def test_tier_scoped_dbt_cli_args_and_dlt_schema_contract() -> None:
@@ -294,7 +295,7 @@ def test_init_campus_onboarding_and_seed_validation(tmp_path: Path) -> None:
     assert "246810" in (seeds_copy / "seed_campuses.csv").read_text(encoding="utf-8")
 
     env_file = tmp_path / ".env"
-    env_file.write_text("EDUOSS_ENV=dev\nSOURCE_MODE=synthetic\n", encoding="utf-8")
+    env_file.write_text("EDUOSS_ENV=demo\nSOURCE_MODE=synthetic\n", encoding="utf-8")
     mod["write_campus_env_settings"](env_file, "ethos", "postgres_ods", 2)
     env_txt = env_file.read_text(encoding="utf-8")
     assert "SOURCE_MODE=campus" in env_txt
@@ -414,12 +415,19 @@ def test_eduoss_env_modes_and_synthetic_campus_non_mixing(tmp_path: Path) -> Non
     data_dir = tmp_path / "data"
     data_dir.mkdir()
 
-    for mode in ("dev", "demo", "sandbox"):
+    for mode in ("demo", "sandbox"):
         cfg = validate_fn({"EDUOSS_ENV": mode}, data_dir=data_dir)
         assert cfg.eduoss_env == mode
 
-    with pytest.raises(ValidationError):
-        validate_fn({"EDUOSS_ENV": "staging"}, data_dir=data_dir)
+    for bad_mode in ("dev", "staging"):
+        with pytest.raises(ValidationError):
+            validate_fn({"EDUOSS_ENV": bad_mode}, data_dir=data_dir)
+
+    with pytest.raises(ValidationError, match="reserved for SOURCE_MODE=synthetic"):
+        validate_fn(
+            {"EDUOSS_ENV": "demo", "SOURCE_MODE": "campus", "SOURCE_ERP": "banner"},
+            data_dir=data_dir,
+        )
 
     prod_base = {
         "EDUOSS_ENV": "production",
@@ -456,7 +464,7 @@ def test_eduoss_env_modes_and_synthetic_campus_non_mixing(tmp_path: Path) -> Non
     (data_dir / ".synthetic_initialized").unlink()
     (data_dir / ".campus_initialized").write_text('{"source_mode":"campus"}\n', encoding="utf-8")
     with pytest.raises(ValidationError, match="Campus data marker"):
-        validate_fn({"EDUOSS_ENV": "dev", "SOURCE_MODE": "synthetic"}, data_dir=data_dir)
+        validate_fn({"EDUOSS_ENV": "demo", "SOURCE_MODE": "synthetic"}, data_dir=data_dir)
 
     sis_mod = runpy.run_path(str(REPO_ROOT / "01-oltp-olap-and-dba" / "scripts" / "load_synthetic_sis.py"))
     with pytest.raises(RuntimeError, match="campus data marker"):

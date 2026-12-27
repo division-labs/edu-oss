@@ -328,7 +328,7 @@ def run_hot_pitr_snapshot(
     runner = None  # unused local placeholder removed; keep existing cmd_runner behavior
     del runner
     dest.mkdir(parents=True, exist_ok=True)
-    eduoss_env = os.getenv("EDUOSS_ENV", "dev").strip().lower()
+    eduoss_env = os.getenv("EDUOSS_ENV", "demo").strip().lower()
     pg_user = os.getenv("SIS_POSTGRES_USER", "sis_admin")
     pg_pw = get_secret("SIS_POSTGRES_PASSWORD", "" if eduoss_env == "production" else "change_me_local_oltp")
     if eduoss_env == "production" and not pg_pw:

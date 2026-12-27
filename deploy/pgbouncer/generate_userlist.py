@@ -38,7 +38,7 @@ def render_userlist(users: dict[str, str]) -> str:
 
 def main() -> int:
     user = os.getenv("SIS_POSTGRES_USER", "sis_admin")
-    eduoss_env = os.getenv("EDUOSS_ENV", "dev").strip().lower()
+    eduoss_env = os.getenv("EDUOSS_ENV", "demo").strip().lower()
     pw_file = os.getenv("SIS_POSTGRES_PASSWORD_FILE", "").strip()
     if pw_file:
         p = Path(pw_file)
