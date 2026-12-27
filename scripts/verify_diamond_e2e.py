@@ -196,8 +196,14 @@ def _check_ingress_oidc_and_remote_ws(
     return "PASS", tier, f"Caddy 200, OIDC discovery/JWKS valid, WS routes={route_statuses}, {ollama_note}"
 
 
+def _is_remote_target(base_url: str) -> bool:
+    """Return True when `base_url` targets a non-loopback remote Center Node."""
+    host = (urlparse(base_url.rstrip("/")).hostname or "localhost").strip().lower()
+    return host not in {"localhost", "127.0.0.1", "::1"}
+
+
 def _check_superset_tabs_filters_and_dean_rls(
-    _base_url: str,
+    base_url: str,
     _mode: Literal["demo", "standup"],
     env_map: dict[str, str],
     project: str | None,
@@ -205,6 +211,12 @@ def _check_superset_tabs_filters_and_dean_rls(
     _ollama_port: int,
 ) -> tuple[AttestationStatus, AttestationTier, str]:
     if not project:
+        if _is_remote_target(base_url):
+            return (
+                "PROVISIONAL",
+                "tier3_operator_cutover",
+                "Remote client has no local Compose stack; run `make verify SUITE=diamond` on the Center Node for internal Superset probes",
+            )
         return "FAIL", "tier2_live_local", "No active Docker Compose stack detected for live Superset verification"
     probe = r"""
 import json, os, requests, time
@@ -298,7 +310,7 @@ print(json.dumps({"ok": ok, "tabs": len(tabs), "filters": len(nfs), "checked_pai
 
 
 def _check_live_seams_contract(
-    _base_url: str,
+    base_url: str,
     _mode: Literal["demo", "standup"],
     _env_map: dict[str, str],
     project: str | None,
@@ -306,6 +318,12 @@ def _check_live_seams_contract(
     _ollama_port: int,
 ) -> tuple[AttestationStatus, AttestationTier, str]:
     if not project:
+        if _is_remote_target(base_url):
+            return (
+                "PROVISIONAL",
+                "tier3_operator_cutover",
+                "Remote client has no local Compose stack; run `make verify` on the Center Node for host-internal live seams",
+            )
         return "FAIL", "tier2_live_local", "No active Docker Compose stack detected for live seams contract"
     from scripts import verify_live_seams
 
@@ -408,13 +426,20 @@ print(json.dumps({"found": found, "total": len(msgs)}))
 
 
 def _check_backup_restore_and_memory_budget(
-    _base_url: str,
+    base_url: str,
     _mode: Literal["demo", "standup"],
     env_map: dict[str, str],
     project: str | None,
     max_memory_gib: float,
     _ollama_port: int,
 ) -> tuple[AttestationStatus, AttestationTier, str]:
+    if not project and _is_remote_target(base_url):
+        return (
+            "PROVISIONAL",
+            "tier3_operator_cutover",
+            "Remote client has no local Compose stack; run `make verify SUITE=diamond` on the Center Node for backup & memory budget checks",
+        )
+
     from scripts.doctor import check_backup_readiness
 
     b_checks = check_backup_readiness(env_map)

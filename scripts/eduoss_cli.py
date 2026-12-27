@@ -377,7 +377,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--host", default="", help="Remote hostname for demo-up (e.g., mac-mini.local)")
     parser.add_argument("--remote-qa", action="store_true", help="Install lightweight remote-qa client deps only during bootstrap")
     parser.add_argument("--base-url", default="", help="Target HTTPS Portal URL for verify-remote")
-    parser.add_argument("--mode", choices=("demo", "standup"), default="demo", help="Certification posture for verify-remote")
+    parser.add_argument("--mode", choices=("auto", "demo", "standup"), default="auto", help="Certification posture for verify-remote")
     parser.add_argument("--browser", default="", help="Browser channel for verify-remote")
     parser.add_argument("--ca-cert", default="", help="Optional exported Root CA path for verify-remote")
     parser.add_argument("--skip-browser", action="store_true", help="Skip Playwright browser checks in verify-remote")

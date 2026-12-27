@@ -826,6 +826,15 @@ def test_remote_testing_cli_host_binding_ca_fingerprint_and_ollama_guard(
     assert missing_ca["steps"][0]["check"] == "strict_https_healthz"
     assert missing_ca["steps"][0]["passed"] is False
 
+    # 4c. verify_remote accepts --mode auto (default Makefile DIAMOND_MODE) and resolves demo vs standup
+    monkeypatch.setenv("EDUOSS_ENV", "demo")
+    monkeypatch.delenv("EDUOSS_SECURITY_PROFILE", raising=False)
+    assert vr.resolve_remote_mode("auto") == "demo"
+    monkeypatch.setenv("EDUOSS_ENV", "production")
+    assert vr.resolve_remote_mode("auto") == "standup"
+    monkeypatch.setenv("EDUOSS_ENV", "demo")
+    assert vr.resolve_remote_mode("standup") == "standup"
+
     # 5. demo_up --host binds EDUOSS_DOMAIN and portal_url cleanly in dry-run
     demo_mod = runpy.run_path(str(REPO_ROOT / "scripts" / "demo_stack.py"))
     (tmp_path / ".env").write_text("EDUOSS_DOMAIN=localhost\n", encoding="utf-8")
