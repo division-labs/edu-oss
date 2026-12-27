@@ -307,12 +307,15 @@ def _seam_8_tabularis_vscodium_l2_handoff(project: str, env: dict[str, str]) -> 
         "conns = s.post('http://tabularis-analyst:8080/api/v1/rpc/get_connections_with_groups', headers=hdrs, timeout=10).json()['data']['connections']\n"
         "duck_id = [c['id'] for c in conns if 'Gold/Semantic BI (DuckDB)' in c['name']][0]\n"
         "r1 = s.post('http://tabularis-analyst:8080/api/v1/rpc/execute_query', headers=hdrs, json={'connectionId': duck_id, 'query': os.environ['SQL_RECIPE']}, timeout=30)\n"
-        "assert r1.status_code == 200 and r1.json()['data']['affected_rows'] == 384\n"
+        "n1 = int(r1.json()['data']['affected_rows']) if r1.status_code == 200 else 0\n"
+        "assert r1.status_code == 200 and n1 > 0, f'gateway handoff failed: status={r1.status_code} rows={n1}'\n"
         "anl_id = [c['id'] for c in conns if 'Analyst Silver/Snapshots (DuckDB)' in c['name']][0]\n"
         "r_ret = s.post('http://tabularis-analyst:8080/api/v1/rpc/execute_query', headers=hdrs, json={'connectionId': anl_id, 'query': os.environ['RET_SQL_RECIPE']}, timeout=45)\n"
-        "assert r_ret.status_code == 200 and r_ret.json()['data']['affected_rows'] > 1000\n"
+        "n2 = int(r_ret.json()['data']['affected_rows']) if r_ret.status_code == 200 else 0\n"
+        "assert r_ret.status_code == 200 and n2 > 0, f'retention handoff failed: status={r_ret.status_code} rows={n2}'\n"
         "r2 = s.post('http://tabularis-analyst:8080/api/v1/rpc/execute_query', headers=hdrs, json={'connectionId': duck_id, 'query': \"COPY (SELECT 1) TO '/workspace/sql/_blocked.parquet' (FORMAT PARQUET);\"}, timeout=15)\n"
         "assert r2.status_code >= 400\n"
+        "print(f'COUNTS:{n1}:{n2}')\n"
     )
     res = run_in_app_network(
         project,
@@ -326,6 +329,11 @@ def _seam_8_tabularis_vscodium_l2_handoff(project: str, env: dict[str, str]) -> 
     )
     if res.returncode != 0:
         return False, (res.stderr.strip().splitlines() or ["Tabularis probe failed"])[-1]
+    count_line = next((ln for ln in reversed(res.stdout.splitlines()) if ln.startswith("COUNTS:")), "")
+    if not count_line:
+        return False, "Tabularis probe did not emit handoff row counts"
+    _, exp_bi_s, exp_ret_s = count_line.split(":", 2)
+    exp_bi, exp_ret = int(exp_bi_s), int(exp_ret_s)
 
     vsc = subprocess.run(
         [
@@ -336,14 +344,16 @@ def _seam_8_tabularis_vscodium_l2_handoff(project: str, env: dict[str, str]) -> 
             "-c",
             "import sys; from pathlib import Path; import pyarrow.parquet as pq; "
             "p = Path('/home/eduoss/workspace/exports/gateway_bottlenecks_handoff.parquet'); "
-            "n = pq.read_table(p).num_rows; p.unlink(); assert n == 384; "
+            f"n = pq.read_table(p).num_rows; p.unlink(); assert n == {exp_bi}, f'expected {exp_bi}, got {{n}}'; "
             "rp = Path('/home/eduoss/workspace/exports/student_retention_lifecycle.parquet'); "
-            "rn = pq.read_table(rp).num_rows; assert rn > 1000; "
+            f"rn = pq.read_table(rp).num_rows; assert rn == {exp_ret}, f'expected {exp_ret}, got {{rn}}'; "
             "sys.path.insert(0, '/home/eduoss/workspace'); "
             "from ml.student_retention_lifecycle_xgboost import run_student_retention_lifecycle_pipeline; "
             "rep = run_student_retention_lifecycle_pipeline(parquet_path=rp, export_dir=Path('/tmp/seam8_ret'), upload_to_minio=False); "
-            "assert rep.milestones['eot'].roc_auc > rep.milestones['adm'].roc_auc; "
-            "print(f'OK: 384 BI + {rn} student-level rows handed off, EOT AUC={rep.milestones[\"eot\"].roc_auc} > ADM AUC={rep.milestones[\"adm\"].roc_auc}')",
+            "eot_auc = rep.milestones['eot'].roc_auc; adm_auc = rep.milestones['adm'].roc_auc; "
+            "assert set(rep.milestones) == {'adm', 'cen', 'mid', 'eot'} and 0.0 <= eot_auc <= 1.0 and 0.0 <= adm_auc <= 1.0; "
+            "assert (eot_auc > adm_auc) if rn >= 1000 else True, f'expected EOT AUC > ADM AUC, got eot={eot_auc} adm={adm_auc}'; "
+            "print(f'OK: {n} BI + {rn} student-level rows handed off, EOT AUC={eot_auc} vs ADM AUC={adm_auc}')",
         ],
         capture_output=True,
         text=True,

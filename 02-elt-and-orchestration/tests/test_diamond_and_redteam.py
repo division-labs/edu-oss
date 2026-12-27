@@ -100,6 +100,19 @@ def test_diamond_plan_memory_parser_and_cli_dry_run() -> None:
     assert parsed["base_url"] == "https://data.university.edu"
     assert "superset_tabs_filters_and_dean_rls" in parsed["checks"]
 
+    # Remote client (non-loopback, no local Compose stack) returns PROVISIONAL on host-internal checks,
+    # whereas loopback with no local Compose stack stays fail-closed (FAIL).
+    for fn in (
+        verify_diamond_e2e._check_superset_tabs_filters_and_dean_rls,
+        verify_diamond_e2e._check_live_seams_contract,
+        verify_diamond_e2e._check_backup_restore_and_memory_budget,
+    ):
+        st_remote, tier_remote, _ = fn("https://demo.university.edu", "demo", {}, None, 12.0, 11434)
+        assert st_remote == "PROVISIONAL"
+        assert tier_remote == "tier3_operator_cutover"
+        st_local, _, _ = fn("https://localhost", "demo", {}, None, 12.0, 11434)
+        assert st_local == "FAIL"
+
 
 def test_redteam_cli_dry_run_and_offline_adversarial_probes() -> None:
     proc = subprocess.run(

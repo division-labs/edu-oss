@@ -249,9 +249,10 @@ def _verify_frappe_ticket_creation(page: Page, base_url: str, role_id: str) -> s
     subj_input = page.locator('input[placeholder="A short description"]').first
     if is_customer:
         subj_input.type("Census", delay=20)
-        page.wait_for_timeout(1000)
-        if "Related articles:" not in page.inner_text("body"):
-            raise AssertionError("Expected Customer Portal RediSearch KB deflection hits for 'Census'.")
+        try:
+            page.get_by_text("Related articles:").first.wait_for(state="visible", timeout=10000)
+        except Exception as exc:
+            raise AssertionError("Expected Customer Portal RediSearch KB deflection hits for 'Census'.") from exc
 
         # Switch Ticket Type to Campus Human-Subjects Survey and verify conditional fields
         page.locator("div.space-y-1\\.5:has-text('Ticket Type') button, div.space-y-1\\.5:has-text('Ticket Type') input").first.click()
