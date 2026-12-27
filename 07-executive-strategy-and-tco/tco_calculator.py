@@ -100,6 +100,12 @@ class ScenarioConfig:
     oss_contingency_rate: float = 0.10
     oss_one_time_grant_offset: float = 0.0
 
+    # Planned 5-term Tick-Tock parallel shadow-run & historical backfill overlap
+    # (0 for greenfield SaaS comparisons; 2 for Term 2 Tock backfill + Term 3 full-term parallel run on incumbent ODS)
+    parallel_run_terms: int = 0
+    # Conservative default of 2 major semesters/yr (2 terms = 1.0 full year of incumbent software/infra overlap)
+    terms_per_year: int = 2
+
     # Optional enrollment trajectory (e.g., -0.03 for -3%/yr decline -> Year 1 vs. Year N $/student)
     annual_enrollment_change: float = 0.0
 
@@ -130,6 +136,10 @@ class ScenarioConfig:
             raise ValueError(f"institution_type must be 'public' or 'private', got {self.institution_type!r}")
         if self.horizon_years < 1 or self.horizon_years > 15:
             raise ValueError(f"horizon_years must be between 1 and 15, got {self.horizon_years}")
+        if self.parallel_run_terms < 0 or self.parallel_run_terms > 12:
+            raise ValueError(f"parallel_run_terms must be between 0 and 12, got {self.parallel_run_terms}")
+        if self.terms_per_year < 1 or self.terms_per_year > 4:
+            raise ValueError(f"terms_per_year must be between 1 and 4, got {self.terms_per_year}")
         if not (0.0 <= self.real_discount_rate <= 0.25):
             raise ValueError(f"real_discount_rate must be in [0.0, 0.25], got {self.real_discount_rate}")
         if not (0.0 <= self.fringe_rate <= 0.75):
@@ -337,6 +347,8 @@ PRESETS: dict[str, ScenarioConfig] = {
         saas_training_annual=3_000.0,
         saas_admin_fte=1.25,
         central_it_saas_fte=0.25,
+        parallel_run_terms=2,
+        terms_per_year=2,
         high_growth_extra_viewers=30,
     ),
     "r1-system": ScenarioConfig(
@@ -453,6 +465,8 @@ def _evaluate_core(config: ScenarioConfig) -> tuple[
     it_saas_total = 0.0
     it_oss_total = 0.0
     sbita_total = 0.0
+    overlap_years = config.parallel_run_terms / config.terms_per_year
+    overlap_total = 0.0
 
     for yr in range(1, years + 1):
         esc_mult = (1.0 + config.saas_annual_escalator) ** (yr - 1)
@@ -491,8 +505,12 @@ def _evaluate_core(config: ScenarioConfig) -> tuple[
             saas_recurring_end = yr_saas_recurring
             oss_recurring_end = yr_oss_recurring
 
+        yr_overlap_frac = max(0.0, min(1.0, overlap_years - (yr - 1)))
+        yr_overlap_cost = (yr_saas_software + dr_saas) * yr_overlap_frac
+        overlap_total += yr_overlap_cost
+
         yr_saas_total = yr_saas_recurring + (config.saas_si_year1 if yr == 1 else 0.0)
-        yr_oss_total = yr_oss_recurring + (oss_one_time_net if yr == 1 else 0.0)
+        yr_oss_total = yr_oss_recurring + (oss_one_time_net if yr == 1 else 0.0) + yr_overlap_cost
 
         saas_cash_flows.append(yr_saas_total)
         oss_cash_flows.append(yr_oss_total)
@@ -577,6 +595,21 @@ def _evaluate_core(config: ScenarioConfig) -> tuple[
             note="",
         )
     )
+
+    if overlap_total > 0.0:
+        tower_rows.append(
+            TowerRow(
+                key="parallel_run_overlap",
+                label="Tick-Tock Parallel-Run & Backfill Overlap",
+                saas_total=0.0,
+                oss_total=overlap_total,
+                delta=overlap_total,
+                note=(
+                    f"{config.parallel_run_terms} term(s) at {config.terms_per_year}/yr "
+                    f"({overlap_years:.2g} yr incumbent dual-run)"
+                ),
+            )
+        )
 
     contingency_oss = oss_capex_contingency + oss_recurring_contingency * years
     tower_rows.append(
@@ -1072,6 +1105,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--contingency-rate", type=float, help="OSS non-labor risk contingency rate (e.g., 0.10 to 0.20)")
     parser.add_argument("--ai-hardware", type=float, help="Year-1 CapEx for local AI hardware (0 to disable)")
     parser.add_argument("--one-time-grant", type=float, help="Year-1 capital reserve / Title III / modernization grant offset")
+    parser.add_argument("--parallel-run-terms", type=int, help="Planned Tick-Tock parallel shadow-run & backfill overlap terms (e.g., 2 for Term 2 Tock + Term 3)")
+    parser.add_argument("--terms-per-year", type=int, help="Major academic terms per fiscal year for overlap proration (conservative default: 2 semesters/yr)")
     parser.add_argument("--enrollment-change", type=float, help="Annual headcount change rate (e.g., -0.03 for -3%%/yr decline) to track $/student")
     return parser
 
@@ -1141,6 +1176,10 @@ def main(argv: list[str] | None = None) -> int:
         overrides["oss_ai_hardware_year1"] = args.ai_hardware
     if args.one_time_grant is not None:
         overrides["oss_one_time_grant_offset"] = args.one_time_grant
+    if args.parallel_run_terms is not None:
+        overrides["parallel_run_terms"] = args.parallel_run_terms
+    if args.terms_per_year is not None:
+        overrides["terms_per_year"] = args.terms_per_year
     if args.enrollment_change is not None:
         overrides["annual_enrollment_change"] = args.enrollment_change
 
