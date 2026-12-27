@@ -591,11 +591,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pull", action="store_true", help="Force-pull latest GHCR images during demo-up")
     parser.add_argument("--build", action="store_true", help="Rebuild local Docker images during demo-up")
     # Remote host override for `demo-up` and thin client mode for `bootstrap`.
-    parser.add_argument("--host", default="", help="Remote hostname for demo-up (e.g., mac-mini.local)")
+    parser.add_argument("--host", default="", help="Remote hostname for demo-up (e.g., demo.university.edu)")
     parser.add_argument("--remote-qa", action="store_true", help="Install lightweight remote-qa client deps only during bootstrap")
     # Remote verification target origin, posture mode, and browser/CA overrides.
     parser.add_argument("--base-url", default="", help="Target HTTPS Portal URL for verify-remote")
-    parser.add_argument("--mode", choices=("demo", "standup"), default="demo", help="Certification posture for verify-remote")
+    parser.add_argument("--mode", choices=("auto", "demo", "standup"), default="auto", help="Certification posture for verify-remote")
     parser.add_argument("--browser", default="", help="Browser channel for verify-remote")
     # Optional explicit CA bundle and browser skip flags for `verify-remote`.
     parser.add_argument("--ca-cert", default="", help="Optional exported Root CA path for verify-remote")

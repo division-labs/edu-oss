@@ -36,7 +36,31 @@ class RemoteVerificationSummary(TypedDict):
     steps: list[RemoteStepResult]
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.runtime_env import is_production_env
+
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def resolve_remote_mode(mode: str = "auto") -> str:
+    """Resolve ``auto`` into ``standup`` (production/standup env) or ``demo``.
+
+    Args:
+        mode: Requested posture (``auto``, ``demo``, or ``standup``).
+
+    Returns:
+        Normalized posture string (``demo`` or ``standup``).
+    """
+    # Normalize caller input and preserve explicit demo/standup overrides.
+    cleaned = mode.strip().lower()
+    if cleaned in {"demo", "standup"}:
+        return cleaned
+    # Map `auto` based on active EDUOSS_ENV / EDUOSS_SECURITY_PROFILE posture.
+    if cleaned == "auto":
+        return "standup" if is_production_env() else "demo"
+    raise ValueError(f"Invalid verify-remote mode {mode!r}; expected auto, demo, or standup.")
 
 
 def validate_remote_base_url(raw_url: str) -> str:
@@ -210,7 +234,7 @@ def build_remote_suite_commands(
 def run_remote_verification(
     *,
     base_url: str,
-    mode: str = "demo",
+    mode: str = "auto",
     browser: str | None = None,
     ca_cert: str | None = None,
     include_mlflow: bool = False,
@@ -237,6 +261,7 @@ def run_remote_verification(
     """
     # Validate HTTPS origin and resolve platform-default browser channel.
     normalized_url = validate_remote_base_url(base_url)
+    effective_mode = resolve_remote_mode(mode)
     selected_browser = (browser or "").strip() or default_browser_for_platform()
     steps: list[RemoteStepResult] = []
 
@@ -268,7 +293,7 @@ def run_remote_verification(
         cmds = build_remote_suite_commands(
             python_bin=sys.executable,
             base_url=normalized_url,
-            mode=mode,
+            mode=effective_mode,
             # Pass selected browser and optional MLflow/IDE E2E flags.
             browser=selected_browser,
             include_mlflow=include_mlflow,
@@ -295,7 +320,7 @@ def run_remote_verification(
     # Return aggregate pass/fail summary across all executed remote gates.
     return {
         "base_url": normalized_url,
-        "mode": mode,
+        "mode": effective_mode,
         # Include resolved browser channel, overall pass flag, and per-step results.
         "browser": selected_browser,
         "passed": all(bool(s.get("passed")) for s in steps),
@@ -314,8 +339,8 @@ def main(argv: list[str] | None = None) -> int:
     """
     # Parse target HTTPS URL, certification mode, browser channel, and optional flags.
     parser = argparse.ArgumentParser(description="Run strict-TLS cross-platform remote certification against an EduOSS host.")
-    parser.add_argument("--base-url", required=True, help="Target HTTPS Portal origin (e.g., https://mac-mini.local)")
-    parser.add_argument("--mode", choices=("demo", "standup"), default="demo", help="Certification posture (default: demo)")
+    parser.add_argument("--base-url", required=True, help="Target HTTPS Portal origin (e.g., https://demo.university.edu)")
+    parser.add_argument("--mode", choices=("auto", "demo", "standup"), default="auto", help="Certification posture (default: auto)")
     # Optional browser channel and explicit Root CA bundle override flags.
     parser.add_argument("--browser", default="", help="Playwright browser channel (msedge, chrome, webkit, firefox, chromium)")
     parser.add_argument("--ca-cert", default="", help="Optional path to exported eduoss-caddy-root-ca.crt for strict TLS")

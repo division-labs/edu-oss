@@ -270,8 +270,14 @@ def _check_ingress_oidc_and_remote_ws(
     return "PASS", tier, f"Caddy 200, OIDC discovery/JWKS valid, WS routes={route_statuses}, {ollama_note}"
 
 
+def _is_remote_target(base_url: str) -> bool:
+    """Return True when `base_url` targets a non-loopback remote Center Node."""
+    host = (urlparse(base_url.rstrip("/")).hostname or "localhost").strip().lower()
+    return host not in {"localhost", "127.0.0.1", "::1"}
+
+
 def _check_superset_tabs_filters_and_dean_rls(
-    _base_url: str,
+    base_url: str,
     _mode: Literal["demo", "standup"],
     env_map: dict[str, str],
     project: str | None,
@@ -293,6 +299,14 @@ def _check_superset_tabs_filters_and_dean_rls(
     """
     # Require an active local Docker Compose project to query the internal Superset API.
     if not project:
+        if _is_remote_target(base_url):
+            # Remote clients cannot reach the Center Node Docker daemon; mark PROVISIONAL.
+            return (
+                "PROVISIONAL",
+                "tier3_operator_cutover",
+                "Remote client has no local Compose stack; run `make verify SUITE=diamond` on the Center Node for internal Superset probes",
+            )
+        # Fail closed when running locally on loopback with Docker stopped.
         return "FAIL", "tier2_live_local", "No active Docker Compose stack detected for live Superset verification"
     # Build an in-network probe script checking tabs, native filter scoping, and Dean RBAC.
     probe = r"""
@@ -392,7 +406,7 @@ print(json.dumps({"ok": ok, "tabs": len(tabs), "filters": len(nfs), "checked_pai
 
 
 def _check_live_seams_contract(
-    _base_url: str,
+    base_url: str,
     _mode: Literal["demo", "standup"],
     _env_map: dict[str, str],
     project: str | None,
@@ -414,6 +428,14 @@ def _check_live_seams_contract(
     """
     # Abort early if no active Docker Compose project is available for seam probes.
     if not project:
+        if _is_remote_target(base_url):
+            # Remote clients cannot execute host-local Docker seams; mark PROVISIONAL.
+            return (
+                "PROVISIONAL",
+                "tier3_operator_cutover",
+                "Remote client has no local Compose stack; run `make verify` on the Center Node for host-internal live seams",
+            )
+        # Fail closed when running locally on loopback with Docker stopped.
         return "FAIL", "tier2_live_local", "No active Docker Compose stack detected for live seams contract"
     from scripts import verify_live_seams
 
@@ -547,7 +569,7 @@ print(json.dumps({"found": found, "total": len(msgs)}))
 
 
 def _check_backup_restore_and_memory_budget(
-    _base_url: str,
+    base_url: str,
     _mode: Literal["demo", "standup"],
     env_map: dict[str, str],
     project: str | None,
@@ -557,7 +579,7 @@ def _check_backup_restore_and_memory_budget(
     """Verify backup readiness, restore-drill dry-run, and aggregate container RSS budget.
 
     Args:
-        _base_url: Unused portal base URL.
+        base_url: Target portal base URL used to detect remote clients.
         _mode: Unused validation mode.
         env_map: Merged environment variables for backup readiness inspection.
         project: Active Docker Compose project name.
@@ -567,6 +589,15 @@ def _check_backup_restore_and_memory_budget(
     Returns:
         Tuple of ``(status, tier, detail)`` attestation fields.
     """
+    # Remote client laptops without a local Compose stack report PROVISIONAL for host checks.
+    if not project and _is_remote_target(base_url):
+        # Defer backup and container memory checks to the Center Node host.
+        return (
+            "PROVISIONAL",
+            "tier3_operator_cutover",
+            "Remote client has no local Compose stack; run `make verify SUITE=diamond` on the Center Node for backup & memory budget checks",
+        )
+
     # Validate backup prerequisites using doctor's canonical backup readiness check.
     from scripts.doctor import check_backup_readiness
 

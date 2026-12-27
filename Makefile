@@ -180,8 +180,8 @@ endif
 
 BROWSER ?=
 CA_CERT ?=
-verify-remote: ## Run strict-TLS remote certification suite (BASE_URL=https://..., DIAMOND_MODE=demo|standup, BROWSER=...)
-	@test -n "$(BASE_URL)" || { echo "BASE_URL is required (e.g. make verify-remote BASE_URL=https://mac-mini.local)"; exit 1; }
+verify-remote: ## Run strict-TLS remote certification suite (BASE_URL=https://..., DIAMOND_MODE=auto|demo|standup, BROWSER=...)
+	@test -n "$(BASE_URL)" || { echo "BASE_URL is required (e.g. make verify-remote BASE_URL=https://demo.university.edu)"; exit 1; }
 	$(VENV_PY) scripts/verify_remote.py --base-url "$(BASE_URL)" --mode $(DIAMOND_MODE) $(if $(BROWSER),--browser "$(BROWSER)",) $(if $(CA_CERT),--ca-cert "$(CA_CERT)",)
 
 REDTEAM ?= 0
