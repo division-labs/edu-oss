@@ -9,6 +9,7 @@
 
 ## Verification & Quality Gates
 
+- [ ] Target issue body and all harmonization/UX comments reviewed before implementation (`gh issue view <num> --comments`)
 - [ ] SQL linted (`sqlfluff`)
 - [ ] dbt models and schema/singular tests pass (`dbt build`)
 - [ ] FERPA / RLS / small-cell suppression rules verified where applicable
