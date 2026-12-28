@@ -12,7 +12,7 @@ on:
         default: "v0.6.0-rc.1"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
