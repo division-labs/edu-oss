@@ -146,6 +146,7 @@ def check_remote_https_health(base_url: str, *, ca_cert: str | None = None, time
     return {
         "check": "strict_https_healthz",
         "passed": passed,
+        # Capture raw HTTP status code and human-readable target summary.
         "status_code": resp.status_code,
         "detail": f"GET {base_url}/caddy-healthz -> HTTP {resp.status_code}",
     }
@@ -164,6 +165,7 @@ def check_remote_ollama_blocked(base_url: str, *, timeout: int = 3) -> RemoteSte
     # Skip external firewall checks when targeting loopback development hosts.
     host = (urlparse(base_url).hostname or "").strip().lower()
     if host in _LOOPBACK_HOSTS:
+        # Return an immediate pass for local development targets.
         return {
             "check": "ollama_port_blocked",
             "passed": True,
@@ -176,6 +178,7 @@ def check_remote_ollama_blocked(base_url: str, *, timeout: int = 3) -> RemoteSte
         return {
             "check": "ollama_port_blocked",
             "passed": False,
+            # Include HTTP status and remediation pointer for host lockdown.
             "status_code": resp.status_code,
             "detail": (
                 f"SECURITY FAIL: Ollama responded on http://{host}:11434/api/tags (HTTP {resp.status_code}). "
@@ -184,6 +187,7 @@ def check_remote_ollama_blocked(base_url: str, *, timeout: int = 3) -> RemoteSte
         }
     # Treat connection refusal or timeout as expected perimeter isolation.
     except requests.RequestException:
+        # Return pass telemetry confirming :11434 could not be reached remotely.
         return {
             "check": "ollama_port_blocked",
             "passed": True,
@@ -223,6 +227,7 @@ def build_remote_suite_commands(
             "diamond_e2e",
             [python_bin, "scripts/verify_diamond_e2e.py", "--mode", mode, "--base-url", base_url],
         ),
+        # Schedule adversarial RBAC, SSRF, and SQL-injection red-team checks next.
         (
             "security_redteam",
             [python_bin, "scripts/security_redteam.py", "--mode", mode, "--base-url", base_url],
@@ -230,21 +235,23 @@ def build_remote_suite_commands(
     ]
     # Append strict-TLS Playwright Portal E2E unless explicitly skipped.
     if not skip_browser:
-        # Assemble base Playwright invocation with strict TLS enabled.
+        # Assemble base Playwright invocation with target origin and browser channel.
         e2e_cmd = [
             python_bin,
             "scripts/verify_portal_e2e.py",
             "--base-url",
             base_url,
+            # Pass selected Playwright channel and enforce strict TLS validation.
             "--browser",
             browser,
             "--strict-tls",
         ]
-        # Attach optional profile-gated browser verification flags.
+        # Attach optional MLflow and IDE browser verification flags.
         if include_mlflow:
             e2e_cmd.append("--include-mlflow")
         if include_ide:
             e2e_cmd.append("--include-ide")
+        # Append notebook execution flag and register the browser E2E step.
         if include_ide_notebook:
             e2e_cmd.append("--include-ide-notebook")
         cmds.append(("portal_browser_e2e", e2e_cmd))
@@ -283,9 +290,10 @@ def run_remote_verification(
     Returns:
         Aggregated `RemoteVerificationSummary` with per-step outcomes and pass flag.
     """
-    # Normalize target origin, mode, browser channel, and CA bundle path.
+    # Normalize target origin and certification posture mode.
     normalized_url = validate_remote_base_url(base_url)
     effective_mode = resolve_remote_mode(mode)
+    # Resolve browser channel, custom CA path, and results accumulator.
     selected_browser = (browser or "").strip() or default_browser_for_platform()
     resolved_ca = normalize_ca_cert_path(ca_cert)
     steps: list[RemoteStepResult] = []
@@ -294,12 +302,14 @@ def run_remote_verification(
         python_bin=sys.executable,
         base_url=normalized_url,
         mode=effective_mode,
+        # Forward browser channel and optional profile flags to the command builder.
         browser=selected_browser,
         include_mlflow=include_mlflow,
         include_ide=include_ide,
         include_ide_notebook=include_ide_notebook,
         skip_browser=skip_browser,
     )
+    # Compute total certification steps (2 direct probes plus child suites).
     total_steps = 2 + len(cmds)
 
     def _record(step: RemoteStepResult) -> None:
@@ -312,12 +322,14 @@ def run_remote_verification(
     if on_step_start is not None:
         on_step_start(1, total_steps, "strict_https_healthz")
     t0 = time.monotonic()
+    # Run the health check and attach elapsed wall-clock seconds.
     try:
         res_health = check_remote_https_health(normalized_url, ca_cert=resolved_ca)
         res_health["elapsed_s"] = round(time.monotonic() - t0, 2)
         _record(res_health)
     # Record connection/TLS errors cleanly instead of crashing the runner.
     except (requests.RequestException, OSError) as exc:
+        # Capture failure details with elapsed time for reporting.
         _record(
             {
                 "check": "strict_https_healthz",
@@ -331,6 +343,7 @@ def run_remote_verification(
     if on_step_start is not None:
         on_step_start(2, total_steps, "ollama_port_blocked")
     t1 = time.monotonic()
+    # Execute negative port check and record elapsed timing.
     res_ollama = check_remote_ollama_blocked(normalized_url)
     res_ollama["elapsed_s"] = round(time.monotonic() - t1, 2)
     _record(res_ollama)
@@ -342,12 +355,14 @@ def run_remote_verification(
         if resolved_ca:
             env_extra["EDUOSS_CA_CERT"] = resolved_ca
             env_extra["REQUESTS_CA_BUNDLE"] = resolved_ca
+        # Merge CA overrides onto the current process environment.
         run_env = {**os.environ, **env_extra}
         # Run each certification command sequentially and capture concise tail output.
         for idx, (name, cmd) in enumerate(cmds, start=3):
             if on_step_start is not None:
                 on_step_start(idx, total_steps, name)
             ts = time.monotonic()
+            # Execute child suite and extract up to 3 trailing lines of diagnostic output.
             res = subprocess.run(cmd, cwd=repo_root, env=run_env, capture_output=True, text=True, check=False)
             tail = ((res.stdout or "") + "\n" + (res.stderr or "")).strip().splitlines()[-3:]
             # Record exit status, elapsed duration, and trailing diagnostic lines.
@@ -355,6 +370,7 @@ def run_remote_verification(
                 {
                     "check": name,
                     "passed": res.returncode == 0,
+                    # Store child exit code, wall-clock duration, and condensed tail.
                     "returncode": res.returncode,
                     "elapsed_s": round(time.monotonic() - ts, 2),
                     "detail": " | ".join(tail) if tail else f"exit={res.returncode}",
@@ -365,6 +381,7 @@ def run_remote_verification(
     return {
         "base_url": normalized_url,
         "mode": effective_mode,
+        # Include selected browser, overall pass state, and all step rows.
         "browser": selected_browser,
         "passed": all(bool(s.get("passed")) for s in steps),
         "steps": steps,
@@ -387,15 +404,16 @@ def main(argv: list[str] | None = None) -> int:
     Returns:
         Process exit code (`0` on full pass, `1` on any failed check).
     """
-    # Configure CLI flags for remote target, posture, browser, and CA trust bundle.
+    # Configure CLI flags for remote target, posture, and browser channel.
     parser = argparse.ArgumentParser(description="Run strict-TLS cross-platform remote certification against an EduOSS host.")
     parser.add_argument("--base-url", required=True, help="Target HTTPS Portal origin (e.g., https://demo.university.edu)")
     parser.add_argument("--mode", choices=("auto", "demo", "standup"), default="auto", help="Certification posture (default: auto)")
     parser.add_argument("--browser", default="", help="Playwright browser channel (msedge, chrome, webkit, firefox, chromium)")
-    # Register optional CA bundle, profile toggles, and JSON output flag.
+    # Register optional CA bundle and MLflow/IDE browser toggles.
     parser.add_argument("--ca-cert", default="", help="Optional path to exported eduoss-caddy-root-ca.crt for strict TLS")
     parser.add_argument("--include-mlflow", action="store_true", help="Include MLflow checks in browser E2E")
     parser.add_argument("--include-ide", action="store_true", help="Include VSCodium IDE checks in browser E2E")
+    # Register notebook execution, browser skip, and JSON output flags.
     parser.add_argument("--include-ide-notebook", action="store_true", help="Execute VSCodium notebook in browser E2E")
     parser.add_argument("--skip-browser", action="store_true", help="Skip Playwright browser E2E (run HTTP/Red-Team gates only)")
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON output")
@@ -406,7 +424,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  [{idx}/{total}] Running {name}{_step_hint(name)}...", flush=True)
 
     def _on_done(step: RemoteStepResult) -> None:
-        """Print a flushed pass/fail summary line with elapsed timing after each step."""
+        """Print a flushed pass/fail summary line with elapsed timing after each step.
+
+        Args:
+            step: Completed `RemoteStepResult` entry to render.
+        """
         tag = "PASS" if step.get("passed") else "FAIL"
         elapsed = step.get("elapsed_s")
         timing = f" ({elapsed:.1f}s)" if isinstance(elapsed, (int, float)) else ""
@@ -416,6 +438,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.json:
         target = validate_remote_base_url(args.base_url)
         eff_mode = resolve_remote_mode(args.mode)
+        # Resolve effective browser channel and print flushed header line.
         sel_browser = (args.browser or "").strip() or default_browser_for_platform()
         print(f"==> Remote verification against {target} (mode={eff_mode}, browser={sel_browser})", flush=True)
 
@@ -424,10 +447,12 @@ def main(argv: list[str] | None = None) -> int:
         base_url=args.base_url,
         mode=args.mode,
         browser=args.browser or None,
+        # Forward optional CA cert path and profile-gated browser flags.
         ca_cert=args.ca_cert.strip() or None,
         include_mlflow=bool(args.include_mlflow),
         include_ide=bool(args.include_ide),
         include_ide_notebook=bool(args.include_ide_notebook),
+        # Attach live progress callbacks unless machine-readable JSON was requested.
         skip_browser=bool(args.skip_browser),
         on_step_start=None if args.json else _on_start,
         on_step_done=None if args.json else _on_done,
