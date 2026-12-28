@@ -145,21 +145,11 @@ def gold_marts_to_minio_parquet(context: AssetExecutionContext) -> str:
     if not client.bucket_exists(bucket):
         client.make_bucket(bucket)
 
-    marts = [
-        "dim_academic_calendar",
-        "mart_census_control_totals",
-        "mart_ipeds_retention",
-        "mart_course_bottlenecks",
-        "mart_net_tuition_aid",
-    ]
     exported = 0
     con = duckdb.connect(str(duckdb_path), read_only=True)
     try:
-        for mart in marts:
-            if mart.lower() not in available_gold:
-                context.log.info(f"Skipping main_gold.{mart} (not materialized for active tier).")
-                continue
-            table = con.sql(f"SELECT * FROM main_gold.{mart}").to_arrow_table()
+        for mart in sorted(available_gold):
+            table = con.sql(f'SELECT * FROM main_gold."{mart}"').to_arrow_table()
             buf = io.BytesIO()
             pq.write_table(table, buf, compression="zstd")
             data = buf.getvalue()
@@ -223,6 +213,19 @@ def bi_duckdb_snapshot(context: AssetExecutionContext) -> str:
     context.log.info(
         f"Refreshed data/analyst/university_lakehouse_analyst.duckdb ({len(analyst_exported)} unit-record tables)."
     )
+
+    stamp_path = REPO_ROOT / "data" / "bi" / ".snapshot_refreshed_at"
+    stamp_path.write_text(datetime.now(UTC).isoformat() + "\n", encoding="utf-8")
+
+    sync_hook = os.getenv("EDUOSS_TABULARIS_SYNC_SCRIPT", "").strip()
+    if sync_hook and Path(sync_hook).is_file():
+        import subprocess
+
+        try:
+            subprocess.run([sync_hook], check=True, timeout=30)
+            context.log.info(f"Synced Tabularis DuckDB mirrors via {sync_hook}.")
+        except (OSError, subprocess.SubprocessError) as exc:
+            context.log.warning(f"Tabularis mirror sync hook skipped ({exc}).")
 
     superset_url = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
     try:
@@ -342,7 +345,7 @@ full_elt_job = define_asset_job(
     name="eduoss_daily_elt_job",
     selection=AssetSelection.all() - AssetSelection.assets(quarterly_compliance_audit_report),
     executor_def=in_process_executor,
-    tags={"dagster/max_concurrent_runs": "1"},
+    tags={"dagster/max_concurrent_runs": "1", "duckdb_writer": "1"},
 )
 
 intraday_bi_refresh_job = define_asset_job(
@@ -354,7 +357,7 @@ intraday_bi_refresh_job = define_asset_job(
         bi_duckdb_snapshot,
     ),
     executor_def=in_process_executor,
-    tags={"dagster/max_concurrent_runs": "1"},
+    tags={"dagster/max_concurrent_runs": "1", "duckdb_writer": "1"},
 )
 
 quarterly_compliance_job = define_asset_job(
