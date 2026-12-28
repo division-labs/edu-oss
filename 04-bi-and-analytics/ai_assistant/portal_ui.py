@@ -10,7 +10,13 @@ from collections.abc import Callable, Sequence
 
 import requests
 
-from scripts.brand_tokens import BRAND_PALETTE, FLAT_PILL_BUTTONS, FONT_SANS, KANBAN_STATUS_PILLS
+from scripts.brand_tokens import (
+    BRAND_PALETTE,
+    FLAT_PILL_BUTTONS,
+    FONT_SANS,
+    KANBAN_STATUS_PILLS,
+    render_corner_trigger_css,
+)
 from sso_auth import PLATFORM_LIGHT_THEME_STORAGE_DEFAULTS, render_local_storage_js
 
 _MLFLOW_HEALTH_CACHE: tuple[float, bool] = (0.0, False)
@@ -18,41 +24,25 @@ _MLFLOW_HEALTH_CACHE: tuple[float, bool] = (0.0, False)
 
 
 def _is_mlflow_enabled() -> bool:
-    """Return whether MLflow link/status should appear on the Platform Portal.
-
-    Supports explicit boolean overrides via ``EDUOSS_ML_ENABLED`` or ``"auto"``
-    probing with a 15-second in-memory TTL cache against ``MLFLOW_TRACKING_URI``.
-
-    Returns:
-        ``True`` when MLflow is explicitly enabled or reachable in ``auto`` mode.
-    """
-    # Check explicit boolean disable/enable flags before falling back to `auto` probing.
     raw = os.getenv("EDUOSS_ML_ENABLED", "").strip().lower()
     if raw in {"0", "false", "no"}:
         return False
-    # Explicitly enabled (`1`/`true`/`yes`) skips live health checks.
     if raw in {"1", "true", "yes"}:
         return True
     if raw == "auto":
-        # Reuse 15s cached probe result so portal page loads stay non-blocking.
         global _MLFLOW_HEALTH_CACHE
         now = time.monotonic()
         cached_at, cached_val = _MLFLOW_HEALTH_CACHE
-        # Return cached boolean while inside the 15-second TTL window.
         if now - cached_at < 15.0:
             return cached_val
-        # Normalize `/mlflow/health` URL regardless of whether URI ends with `/mlflow`.
         tracking_uri = os.getenv("MLFLOW_TRACKING_URI", "http://mlflow:5000/mlflow").strip().rstrip("/")
         health_url = f"{tracking_uri}/health" if tracking_uri.endswith("/mlflow") else f"{tracking_uri}/mlflow/health"
         ok = False
         try:
-            # Fast 600ms HTTP health check prevents portal stalls if `--profile ml` is off.
             resp = requests.get(health_url, timeout=0.6)
             ok = resp.status_code == 200
-        # Treat timeouts and DNS/connection errors as MLflow disabled.
         except requests.RequestException:
             ok = False
-        # Cache probe timestamp and boolean status for subsequent portal requests.
         _MLFLOW_HEALTH_CACHE = (now, ok)
         return ok
     return True
@@ -68,191 +58,147 @@ def render_portal_html(
     default_security_profile: str = "demo",
     calendar_provider: Callable[[], dict[str, object]] | None = None,
     ml_enabled_override: bool | None = None,
+    console_levels: dict[str, str] | None = None,
 ) -> str:
-    r"""Render the lightweight EduOSS Platform Landing Portal (``/`` behind Caddy).
-
-    Args:
-        role: Active RBAC persona gating visible console links & badges.
-        eduoss_env: Optional runtime environment override (``demo``, ``sandbox``, ``production``).
-        domain: Optional base platform domain for subdomain routing.
-        subdomain_mode: When ``True``, links resolve to ``https://<sub>.<domain>/``
-            instead of path prefixes (``/eduai/``, ``/superset/``).
-        default_env: Fallback ``EDUOSS_ENV`` when env var is unset.
-        default_security_profile: Fallback ``EDUOSS_SECURITY_PROFILE``.
-        calendar_provider: Optional callable returning active/upcoming institutional
-            calendar summary dicts.
-        ml_enabled_override: Optional boolean override for MLflow card availability.
-
-    Returns:
-        Complete rendered HTML document string for the Platform Portal.
-    """
-    # Resolve active runtime environment and security profile to gate demo SSO shortcuts.
+    r"""Render the lightweight EduOSS Platform Landing Portal (`/` behind Caddy)."""
     active_env = (eduoss_env or os.getenv("EDUOSS_ENV", default_env)).strip().lower() or "demo"
     sec_prof = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if active_env == "production" else default_security_profile).strip().lower()
     use_demo_sso = active_env == "demo" and sec_prof != "standup"
-    # Validate domain token strictly to avoid injecting unsafe characters into hrefs.
     raw_domain = (domain or os.getenv("EDUOSS_DOMAIN", "localhost")).strip() or "localhost"
     base_domain = raw_domain if re.fullmatch(r"[A-Za-z0-9.-]{1,253}", raw_domain) else "localhost"
 
     ml_enabled = _is_mlflow_enabled() if ml_enabled_override is None else ml_enabled_override
 
     def svc_href(subpath: str, subdomain: str, subdomain_path: str = "/") -> str:
-        """Build path-routed or subdomain-routed URL depending on portal mode.
-
-        Args:
-            subpath: Caddy reverse-proxy path prefix (e.g., ``"/eduai/"``).
-            subdomain: DNS subdomain prefix when subdomain routing is active.
-            subdomain_path: Relative path appended under ``https://<sub>.<domain>``.
-
-        Returns:
-            Resolved relative or HTTPS URL string for the console link.
-        """
         if subdomain_mode and base_domain not in {"localhost", "127.0.0.1"}:
             suffix = subdomain_path if subdomain_path.startswith("/") else f"/{subdomain_path}"
             return f"https://{subdomain}.{base_domain}{suffix}"
         return subpath
 
-    # Inline minimal Lucide-style SVG icons so the portal loads with zero external CDNs.
     icons: dict[str, str] = {
-        # Featured EduAI & Superset BI icons.
         "ai": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"/><path d="M5 18l.9 2.1L8 21l-2.1.9L5 24l-.9-2.1L2 21l2.1-.9L5 18z"/></svg>',
         "bi": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><rect x="7" y="10" width="3" height="7" rx="1"/><rect x="12" y="6" width="3" height="11" rx="1"/><rect x="17" y="13" width="3" height="4" rx="1"/></svg>',
-        # ITSM Helpdesk & Kanban board icons.
         "helpdesk": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v3a2 2 0 0 0 0 4v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a2 2 0 0 0 0-4V7z"/><path d="M9 10h6"/><path d="M9 14h4"/></svg>',
         "kanban": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/><path d="M15 4v16"/></svg>',
-        # Analyst workspace grid, governance shield, and Cookbook documentation icons.
         "hub": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',
         "gov": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>',
         "docs": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>',
-        # Data engineering & ML workbench icons (Dagster, Tabularis, VSCodium, MLflow, MinIO).
         "elt": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M8.5 7.5L11 15"/><path d="M15.5 7.5L13 15"/></svg>',
         "dba": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01"/><path d="M7 17h.01"/></svg>',
         "ide": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
-        # MLflow tracking cube and MinIO object storage cylinder icons.
         "ml": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>',
         "storage": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>',
     }
 
-    # Define primary featured consoles (EduAI & Superset) available to all four roles.
     featured_consoles = [
-        # EduAI Text-to-SQL assistant card (governed L1/L2 + sqlglot AST).
         ("EduAI", "Ask campus data questions in plain English — local Text-to-SQL gated by L1/L2 governance & sqlglot AST.", svc_href("/eduai/", "eduai"), "AI · L1/L2", "Ollama · L1/L2 AST", "ai", {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"}, None),
-        # Apache Superset executive BI dashboard card.
         ("Apache Superset", "Institutionally Certified multi-tab executive dashboards with college-scoped RLS & FERPA n < 10 suppression.", svc_href("/superset/", "superset"), "BI · Certified", "6 Tabs · College RLS", "bi", {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"}, None),
     ]
-    # Define workspace/governance consoles with demo SSO bridge vs standup OIDC paths.
     workspace_consoles = [
         (
-            # Frappe Helpdesk 4-tier SLA portal & Knowledge Base.
             "Frappe Helpdesk",
             "4-Tier SLAs, data requests & Knowledge Base",
-            # Use `/sso/frappe` token bridge in demo/dev; direct `/helpdesk` under OIDC standup.
             svc_href("/sso/frappe" if use_demo_sso else "/helpdesk", "helpdesk", "/helpdesk"),
             "ITSM · Desk",
-            # Icon key, authorized roles, and optional secondary action.
             "helpdesk",
             {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"},
             None,
         ),
         (
-            # EduOSS Triage Kanban board scoped to admin and IR analysts.
             "EduOSS Kanban",
             "Scrumban WIP limits, steward queues & triage",
-            # Deep-link straight into the Frappe `EduOSS Triage Board` Kanban view.
             svc_href(
-                # Route via demo SSO bridge or direct OIDC path based on runtime profile.
                 "/sso/frappe?rd=/kanban/" if use_demo_sso else "/kanban/",
                 "helpdesk",
                 "/kanban/",
             ),
-            # Pill label, Kanban icon key, and restricted engineering/IR roles.
             "ITSM · Kanban",
             "kanban",
             {"admin", "ir_analyst_user"},
             None,
         ),
         (
-            # EduOSS Hub Frappe analyst workspace scoped to Admin and IR Analysts.
             "EduOSS Hub",
             "Analyst workspace, KPI cards & steward shortcuts",
-            # Route via demo SSO bridge or direct `/eduoss-hub/` Caddy redirect.
             svc_href(
                 "/sso/frappe?rd=/hub/" if use_demo_sso else "/hub/",
                 "helpdesk",
                 "/hub/",
             ),
-            # Pill badge, workspace grid icon key, and authorized roles.
             "ITSM · Hub",
             "hub",
             {"admin", "ir_analyst_user"},
             None,
         ),
-        # OpenMetadata governance catalog and EduOSS Cookbook SOP portal cards.
         ("OpenMetadata", "Catalog, Business Glossary, lineage & FERPA tags", svc_href("/sso/openmetadata" if use_demo_sso else "/governance/", "governance"), "Governance", "gov", {"admin", "provost_user", "ir_analyst_user"}, None),
         ("EduOSS Cookbook", "SQL recipes, data catalog, SOPs & live editor", svc_href("/cookbook/", "cookbook"), "Docs · SOPs", "docs", {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"}, None),
     ]
-    # Define engineering/ML consoles gated to `admin` and `ir_analyst_user`.
     engineering_consoles = [
-        # Dagster ELT pipeline orchestration console.
         ("Dagster OSS", "Medallion ELT pipelines & calendar sensors", svc_href("/dagster/", "dagster"), "ELT · Ops", "elt", {"admin", "ir_analyst_user"}, None),
         (
             "Tabularis",
-            # Distinguish admin write/DBA studio from analyst read-only BI access.
             "Postgres Direct, PgBouncer & DuckDB BI"
             if role == "admin"
             else "Read-only PgBouncer & DuckDB BI studio",
-            # Route to `/dba/` Tabularis web studio with role-appropriate tag.
             svc_href("/dba/", "dba"),
             "DBM · Admin" if role == "admin" else "DBM · Read-Only",
-            # Allow both `admin` and `ir_analyst_user` to open Tabularis studio.
             "dba",
             {"admin", "ir_analyst_user"},
             None,
         ),
-        # VSCodium IDE and optional `--profile ml` MLflow tracking server.
         ("VSCodium", "Python 3.12 ML, Jupyter, dbt & SQLFluff IDE", svc_href("/ide/?folder=/home/eduoss/workspace", "ide"), "IDE · ML/dbt", "ide", {"admin", "ir_analyst_user"}, None),
         (
             "MLflow",
-            # Surface `--profile ml` memory requirement when MLflow is disabled.
             "XGBoost tracking, SHAP cards & S3 models"
             if ml_enabled
             else "Requires Docker VM >= 10 GiB (--profile ml)",
-            # Link to `/mlflow/` path or `mlflow.<domain>` subdomain.
             svc_href("/mlflow/", "mlflow"),
             "ML · Registry",
-            # Clear allowed_roles when MLflow is disabled so UI renders a disabled card.
             "ml",
             {"admin", "ir_analyst_user"} if ml_enabled else set(),
             None,
         ),
         (
-            # Admin-only MinIO S3 console for versioned Bronze/Gold Parquet & WORM backups.
-            # Admin-only MinIO S3 console for versioned Bronze/Gold Parquet & WORM backups.
             "MinIO Console",
             "Versioned Bronze/Gold Parquet & WORM backups",
-            # Use `/sso/minio` cookie bridge in demo/dev; direct `/minio/` under standup OIDC.
             svc_href("/sso/minio" if use_demo_sso else "/minio/", "storage"),
             "S3 · Admin",
-            # Restrict S3 console strictly to `admin` role.
             "storage",
             {"admin"},
             None,
         ),
     ]
 
-    def _render_hero_cards() -> str:
-        """Render the top 2-column hero cards (EduAI & Superset) with role gating.
+    _icon_to_console: dict[str, str] = {
+        "ai": "eduai",
+        "bi": "superset",
+        "helpdesk": "helpdesk",
+        "kanban": "kanban",
+        "hub": "hub",
+        "gov": "governance",
+        "docs": "cookbook",
+        "elt": "dagster",
+        "dba": "tabularis",
+        "ide": "vscodium",
+        "ml": "mlflow",
+        "storage": "minio",
+    }
 
-        Returns:
-            Concatenated HTML markup for the two featured hero console cards.
-        """
+    def _console_allowed(icon_key: str, allowed_roles: set[str]) -> bool:
+        if icon_key == "ml" and not ml_enabled:
+            return False
+        if console_levels is not None:
+            cname = _icon_to_console.get(icon_key, "")
+            if cname and cname in console_levels:
+                return console_levels[cname] != "none"
+        return role in allowed_roles
+
+    def _render_hero_cards() -> str:
         out: list[str] = []
         for idx, (title, desc, href, tag, meta_note, icon_key, allowed_roles, _) in enumerate(featured_consoles):
             svg = icons.get(icon_key, "")
             tone = "hero-ai" if idx == 0 else "hero-bi"
-            # Render clickable anchor for permitted roles, else disabled card stub.
-            if role in allowed_roles:
-                # Escape all dynamic card attributes before embedding in anchor HTML.
+            if _console_allowed(icon_key, allowed_roles):
                 out.append(
                     f"""<a class="card-hero {tone}" href="{html.escape(href)}" target="_blank" rel="noopener noreferrer">
           <div class="hero-top">
@@ -270,7 +216,6 @@ def render_portal_html(
         </a>"""
                 )
             else:
-                # Render non-interactive restricted card when role lacks permission.
                 out.append(
                     f"""<div class="card-hero {tone} card-disabled" aria-disabled="true">
           <div class="hero-top">
@@ -289,27 +234,15 @@ def render_portal_html(
         return "\n".join(out)
 
     def _render_list_rows(console_list: Sequence[tuple[str, str, str, str, str, set[str], tuple[str, str] | None]]) -> str:
-        """Render compact bento list rows for Workspace and Engineering modules.
-
-        Args:
-            console_list: Sequence of console descriptor tuples ``(title, desc,
-                href, tag, icon_key, allowed_roles, sub_action)``.
-
-        Returns:
-            Concatenated HTML markup for all rows in the bento card.
-        """
         out: list[str] = []
         for title, desc, href, tag, icon_key, allowed_roles, sub_action in console_list:
             svg = icons.get(icon_key, "")
-            # Render active link + optional secondary pill when caller's role is allowed.
-            if role in allowed_roles:
-                # Build optional secondary pill link if supplied in tuple slot 6.
+            if _console_allowed(icon_key, allowed_roles):
                 sub_html = (
                     f'<a class="row-pill-link" href="{html.escape(sub_action[1])}" target="_blank" rel="noopener noreferrer">{html.escape(sub_action[0])}</a>'
                     if sub_action
                     else ""
                 )
-                # Emit interactive `.app-row` anchor with icon, description, and badge.
                 out.append(
                     f"""<div class="app-row">
           <a class="app-row-main" href="{html.escape(href)}" target="_blank" rel="noopener noreferrer">
@@ -326,13 +259,11 @@ def render_portal_html(
         </div>"""
                 )
             else:
-                # Display required profile/role badge on disabled console rows.
                 req_label = (
                     "Profile: ml"
                     if not allowed_roles
                     else ("Admin / Analyst" if "provost_user" not in allowed_roles else "Provost+")
                 )
-                # Render disabled `.app-row` showing required role/profile tooltip.
                 out.append(
                     f"""<div class="app-row card-disabled" aria-disabled="true" title="{html.escape(req_label)}">
           <div class="app-row-main">
@@ -349,229 +280,168 @@ def render_portal_html(
                 )
         return "\n".join(out)
 
-    # Render HTML fragments for hero cards, bento modules, and planning calendar strip.
     hero_cards_html = _render_hero_cards()
     workspace_cards_html = _render_list_rows(workspace_consoles)
     engineering_cards_html = _render_list_rows(engineering_consoles)
-    # Fetch calendar payload if `calendar_provider` callback was supplied by caller.
     cal_ctx = calendar_provider() if calendar_provider is not None else {}
-    # Route `/eduai/api/calendar` fetch URL matching path vs subdomain mode.
     cal_api_href = svc_href("/eduai/api/calendar", "eduai") if not (subdomain_mode and base_domain not in {"localhost", "127.0.0.1"}) else f"https://eduai.{base_domain}/api/calendar"
     cal_active_raw = cal_ctx.get("active_events", [])
     cal_active: list[dict[str, object]] = cal_active_raw if isinstance(cal_active_raw, list) else []
-    # Extract upcoming planning events list safely with type guard.
     cal_upcoming_raw = cal_ctx.get("upcoming_events", [])
     cal_upcoming: list[dict[str, object]] = cal_upcoming_raw if isinstance(cal_upcoming_raw, list) else []
-    # Fall back to future-dated `quarter_events` when `upcoming_events` is omitted.
     if not cal_upcoming:
         cal_quarter_raw = cal_ctx.get("quarter_events", [])
         cal_dt_s = str(cal_ctx.get("calendar_date", ""))
-        # Filter quarter events starting strictly after the active reference date.
         cal_upcoming = [
             ev
             for ev in (cal_quarter_raw if isinstance(cal_quarter_raw, list) else [])
             if str(ev.get("start_date", "")) > cal_dt_s
         ]
-    # Extract survey cooldowns and conflict alerts for the status badge.
     cooldown_raw = cal_ctx.get("cooldown_instruments", [])
     cooldown_items: list[str] = [str(x) for x in cooldown_raw] if isinstance(cooldown_raw, list) else []
     conflict_raw = cal_ctx.get("conflict_alerts", [])
     conflict_items: list[dict[str, object]] = conflict_raw if isinstance(conflict_raw, list) else []
 
-    # Parse active reference date in configured campus timezone when calendar_date is omitted.
     from datetime import date as _date
     from datetime import datetime as _dt
     from zoneinfo import ZoneInfo
 
-    # Resolve campus timezone and parse reference ISO date.
     tz_name = os.getenv("EDUOSS_TIMEZONE", "America/New_York").strip() or "America/New_York"
     fallback_today = _dt.now(ZoneInfo(tz_name)).date().isoformat()
     ref_dt = _date.fromisoformat(str(cal_ctx.get("calendar_date", fallback_today)))
 
     def _fmt_short_range(start_s: str, end_s: str) -> str:
-        """Format ISO start/end dates into compact ``Mon D–D`` range labels.
-
-        Args:
-            start_s: ISO-8601 start date string.
-            end_s: ISO-8601 end date string.
-
-        Returns:
-            Compact display range string (e.g., ``"Oct 15"`` or ``"Oct 15–18"``).
-        """
         try:
-            # Parse ISO start/end strings and collapse identical or same-month dates.
             sd = _date.fromisoformat(start_s)
             ed = _date.fromisoformat(end_s)
-            # Collapse single-day milestones to `Mon D`.
             if sd == ed:
                 return f"{sd.strftime('%b')} {sd.day}"
             if sd.month == ed.month and sd.year == ed.year:
                 return f"{sd.strftime('%b')} {sd.day}–{ed.day}"
-            # Cross-month range formats both month abbreviations.
             return f"{sd.strftime('%b')} {sd.day} – {ed.strftime('%b')} {ed.day}"
         except ValueError:
             return f"{start_s} .. {end_s}"
 
     def _rel_badge(start_s: str, end_s: str, is_active: bool) -> tuple[str, bool]:
-        """Return ``(badge_text, is_imminent_highlight)`` relative to ``ref_dt``.
-
-        Args:
-            start_s: ISO-8601 event start date.
-            end_s: ISO-8601 event end date.
-            is_active: Whether the event is currently active on ``ref_dt``.
-
-        Returns:
-            Tuple ``(badge_text, highlight_soon)``.
-        """
         try:
-            # Parse ISO boundary dates to compute remaining or lead days vs `ref_dt`.
             sd = _date.fromisoformat(start_s)
             ed = _date.fromisoformat(end_s)
-            # Active events show remaining days until end_date; upcoming show days until start.
             if is_active:
                 rem = (ed - ref_dt).days
-                # Highlight active windows ending today or within 3 days.
                 if rem == 0:
                     return ("Ends today", True)
-                # Highlight active windows ending within 3 calendar days.
                 if rem <= 3:
                     return (f"{rem}d left", True)
                 return ("Active", False)
-            # Highlight events starting tomorrow or within the next 7 days.
             diff = (sd - ref_dt).days
             if diff == 1:
                 return ("Tomorrow", True)
-            # Highlight upcoming deadlines within the 7-day lookahead window.
             if diff <= 7:
                 return (f"In {diff}d", True)
             return (f"In {diff}d", False)
-        # Gracefully omit countdown badges on non-ISO or malformed dates.
         except ValueError:
             return ("", False)
 
-    # Human-readable short labels for institutional calendar categories.
     cat_labels: dict[str, str] = {
-        # Strategy, campus breaks, statutory filings, budget, academic, and IRB surveys.
         "STRATEGY_ACCRED": "Strategy",
         "BREAK_CLOSURE": "Break",
         "STATUTORY_FILING": "Filing",
         "BUDGET_BOARD": "Budget",
-        # Standard academic term milestones and institutional survey windows.
         "ACADEMIC": "Academic",
         "SURVEY_IRB": "Survey",
     }
 
     def _render_cal_chips(events_list: list[dict[str, object]], empty_msg: str, *, is_active: bool) -> str:
-        """Render up to 3 compact milestone rows for Active or Upcoming panes.
-
-        Args:
-            events_list: Ordered list of calendar event dictionaries.
-            empty_msg: Placeholder label when ``events_list`` is empty.
-            is_active: Controls whether badges count down to ``end_date`` or ``start_date``.
-
-        Returns:
-            HTML string containing formatted calendar rows or empty placeholder.
-        """
         if not events_list:
             return f'<span class="cal-empty">{html.escape(empty_msg)}</span>'
         items: list[str] = []
         for ev in events_list[:3]:
-            # Map raw category to pill tag and compute date range + countdown badge.
             raw_cat = str(ev.get("event_category", "PLANNING"))
             cat = cat_labels.get(raw_cat, raw_cat.replace("_", " ").title())
             nm = str(ev.get("event_name", ""))
-            # Extract ISO boundaries and format compact range + countdown badge.
             st_s = str(ev.get("start_date", ""))
             en_s = str(ev.get("end_date", ""))
             rng = _fmt_short_range(st_s, en_s)
             rel_txt, is_soon = _rel_badge(st_s, en_s, is_active=is_active)
-            # Apply urgent/amber/neutral CSS classes based on proximity & filing category.
             if is_soon:
                 rel_cls = "cal-rel cal-rel-high"
                 dot_cls = "cal-dot cal-dot-high"
-            # Emphasize statutory filings with amber dot even when > 7 days away.
             elif raw_cat == "STATUTORY_FILING":
                 rel_cls = "cal-rel cal-rel-med"
                 dot_cls = "cal-dot cal-dot-med"
-            # Default neutral badge/dot styling for routine planning events.
             else:
                 rel_cls = "cal-rel"
                 dot_cls = "cal-dot"
-            # Emit escaped HTML row with category dot, title, range, and relative badge.
             items.append(
-                # Category dot + escaped category label.
                 f'<div class="cal-item"><span class="cal-tag"><span class="{dot_cls}" aria-hidden="true"></span>{html.escape(cat)}</span>'
                 f'<span class="cal-name" title="{html.escape(nm)}">{html.escape(nm)}</span>'
                 f'<span class="cal-meta"><span class="cal-dates">{html.escape(rng)}</span>'
-                # Append optional countdown pill (`In 3d`, `Ends today`) when computed.
                 + (f'<span class="{rel_cls}">{html.escape(rel_txt)}</span>' if rel_txt else "")
                 + "</span></div>"
             )
         return "".join(items)
 
-    # Render Active and Upcoming calendar columns plus header status pills.
     active_cal_html = _render_cal_chips(cal_active, "No active milestones", is_active=True)
     quarter_cal_html = _render_cal_chips(cal_upcoming, "No upcoming milestones", is_active=False)
 
-    # Assemble top-right calendar alert pills (conflicts, maintenance, breaks, cooldowns).
     alert_pills: list[str] = []
     alert_level = "high"
-    # Promote header alert badge to urgent red when survey conflicts exist.
     if conflict_items:
         alert_pills.append(f"{len(conflict_items)} Survey Conflict{'s' if len(conflict_items) > 1 else ''}")
         alert_level = "urgent"
-    # Read scheduled maintenance notices for optional role-filtered banner pills.
     dt_alerts_raw = cal_ctx.get("planned_downtime_alerts", [])
     dt_alerts: list[dict[str, object]] = dt_alerts_raw if isinstance(dt_alerts_raw, list) else []
-    # Surface planned maintenance alerts only to roles listed in `visible_roles`.
     for dt_ev in dt_alerts:
         vis = {r.strip() for r in str(dt_ev.get("visible_roles", "admin")).split(",") if r.strip()}
-        # Show at most one maintenance pill if caller's role is included.
         if "all" in vis or role in vis:
             alert_pills.append(f"Planned Maintenance {dt_ev.get('calendar_date', '')}")
             break
-    # Append campus break / closure and active 30-day survey cooldown pills.
     if cal_ctx.get("is_campus_break_or_closure"):
         alert_pills.append("Campus Break / Closure")
     if cooldown_items:
         alert_pills.append(f"30d Cooldown: {', '.join(cooldown_items)}")
-    # Add short-horizon break/statutory filing alerts within 3d / 14d respectively.
     for ev in cal_upcoming[:4]:
         try:
-            # Measure calendar days until upcoming break or statutory filing start.
             days_until = (_date.fromisoformat(str(ev.get("start_date", ""))) - ref_dt).days
         except ValueError:
             days_until = 999
         cat = str(ev.get("event_category", ""))
-        # Warn 1–3 days before breaks or 1–14 days before statutory filings.
         if cat == "BREAK_CLOSURE" and 0 < days_until <= 3:
             alert_pills.append(f"Break in {days_until}d")
             break
-        # Highlight statutory filings opening or due within 14 days.
         if cat == "STATUTORY_FILING" and 0 < days_until <= 14:
             alert_pills.append(f"Statutory filing in {days_until}d")
             break
 
-    # Select urgent vs warning badge styling and bind shared design-token CSS vars.
     issue_cls = "badge-urgent" if alert_level == "urgent" else "badge-warn"
     issue_badge_html = (
-        # Render up to 2 highest-priority alert pills, or a green "On track" badge.
         f'<span class="badge {issue_cls}" id="edu-cal-issue">{html.escape(" · ".join(alert_pills[:2]))}</span>'
         if alert_pills
         else '<span class="badge badge-ok" id="edu-cal-issue">On track</span>'
     )
-    # Resolve active term badge and Kanban severity pill tokens for inline CSS.
     term_badge = str(cal_ctx.get("term_code") or "Planned Horizon")
     p_urg = KANBAN_STATUS_PILLS["urgent"]
     p_high = KANBAN_STATUS_PILLS["high"]
-    # Medium, low, and neutral pill tokens shared across CSS status badges.
     p_med = KANBAN_STATUS_PILLS["medium"]
     p_low = KANBAN_STATUS_PILLS["low"]
     p_neu = KANBAN_STATUS_PILLS["neutral"]
 
-    # Interpolate dynamic portal tokens, console cards, and calendar state into HTML.
-    # Future portal extension point: Admin-gated settings gear in `.controls` for visual role/RBAC/provision config
-    # (paired with dropping built-in Alpha from OIDC Provost/Analyst mappings in superset_config.py so roles stay toggleable).
+    has_settings_access = (
+        console_levels.get("settings", "none") != "none"
+        if console_levels is not None
+        else role == "admin"
+    )
+    settings_corner_html = (
+        f"""  <a class="edu-corner-trigger edu-corner-right" href="{html.escape(svc_href('/settings/', 'settings'))}" data-tip="Settings" aria-label="Settings">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="3"/>
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+    </svg>
+  </a>"""
+        if has_settings_access
+        else ""
+    )
+
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -1146,6 +1016,7 @@ def render_portal_html(
       color: {p_high.fg};
     }}
     .cal-empty {{ font-size: 0.78rem; color: var(--muted); padding: 0.35rem 0; }}
+    {render_corner_trigger_css()}
   </style>
 </head>
 <body>
@@ -1223,6 +1094,7 @@ def render_portal_html(
       </div>
     </section>
   </div>
+{settings_corner_html}
   <script>
   try {{
     {render_local_storage_js(default_items=PLATFORM_LIGHT_THEME_STORAGE_DEFAULTS)}

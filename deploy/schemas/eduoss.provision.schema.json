@@ -305,6 +305,232 @@
       "title": "CampusEntry",
       "type": "object"
     },
+    "ConsoleAccessMatrix": {
+      "description": "Axis 1: Per-console access levels across the EduOSS platform.",
+      "properties": {
+        "eduai": {
+          "default": "none",
+          "enum": [
+            "none",
+            "read",
+            "write_trigger",
+            "admin"
+          ],
+          "title": "Eduai",
+          "type": "string"
+        },
+        "superset": {
+          "default": "none",
+          "enum": [
+            "none",
+            "read",
+            "write_trigger",
+            "admin"
+          ],
+          "title": "Superset",
+          "type": "string"
+        },
+        "helpdesk": {
+          "default": "none",
+          "enum": [
+            "none",
+            "read",
+            "write_trigger",
+            "admin"
+          ],
+          "title": "Helpdesk",
+          "type": "string"
+        },
+        "kanban": {
+          "default": "none",
+          "enum": [
+            "none",
+            "read",
+            "write_trigger",
+            "admin"
+          ],
+          "title": "Kanban",
+          "type": "string"
+        },
+        "hub": {
+          "default": "none",
+          "enum": [
+            "none",
+            "read",
+            "write_trigger",
+            "admin"
+          ],
+          "title": "Hub",
+          "type": "string"
+        },
+        "governance": {
+          "default": "none",
+          "enum": [
+            "none",
+            "read",
+            "write_trigger",
+            "admin"
+          ],
+          "title": "Governance",
+          "type": "string"
+        },
+        "cookbook": {
+          "default": "none",
+          "enum": [
+            "none",
+            "read",
+            "write_trigger",
+            "admin"
+          ],
+          "title": "Cookbook",
+          "type": "string"
+        },
+        "dagster": {
+          "default": "none",
+          "enum": [
+            "none",
+            "read",
+            "write_trigger",
+            "admin"
+          ],
+          "title": "Dagster",
+          "type": "string"
+        },
+        "tabularis": {
+          "default": "none",
+          "enum": [
+            "none",
+            "read",
+            "write_trigger",
+            "admin"
+          ],
+          "title": "Tabularis",
+          "type": "string"
+        },
+        "vscodium": {
+          "default": "none",
+          "enum": [
+            "none",
+            "read",
+            "write_trigger",
+            "admin"
+          ],
+          "title": "Vscodium",
+          "type": "string"
+        },
+        "mlflow": {
+          "default": "none",
+          "enum": [
+            "none",
+            "read",
+            "write_trigger",
+            "admin"
+          ],
+          "title": "Mlflow",
+          "type": "string"
+        },
+        "minio": {
+          "default": "none",
+          "enum": [
+            "none",
+            "read",
+            "write_trigger",
+            "admin"
+          ],
+          "title": "Minio",
+          "type": "string"
+        },
+        "settings": {
+          "default": "none",
+          "enum": [
+            "none",
+            "read",
+            "write_trigger",
+            "admin"
+          ],
+          "title": "Settings",
+          "type": "string"
+        }
+      },
+      "title": "ConsoleAccessMatrix",
+      "type": "object"
+    },
+    "DataPerimeterMatrix": {
+      "description": "Axis 2: Read-only sensitivity ceiling, practical FERPA record/masking gates, modular domains, and RLS.",
+      "properties": {
+        "sensitivity_ceiling": {
+          "default": "L2_Internal",
+          "maxLength": 64,
+          "minLength": 2,
+          "title": "Sensitivity Ceiling",
+          "type": "string"
+        },
+        "allow_ferpa_student_records": {
+          "default": false,
+          "title": "Allow Ferpa Student Records",
+          "type": "boolean"
+        },
+        "data_domains": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Data Domains",
+          "type": "array"
+        },
+        "rls_scope": {
+          "default": "all",
+          "maxLength": 96,
+          "minLength": 1,
+          "title": "Rls Scope",
+          "type": "string"
+        },
+        "allowed_duckdb_schemas": {
+          "items": {
+            "enum": [
+              "gold",
+              "semantic",
+              "snapshots",
+              "silver",
+              "quarantine"
+            ],
+            "type": "string"
+          },
+          "title": "Allowed Duckdb Schemas",
+          "type": "array"
+        },
+        "ferpa_small_cell_suppressed": {
+          "default": true,
+          "title": "Ferpa Small Cell Suppressed",
+          "type": "boolean"
+        },
+        "identity_columns": {
+          "default": "surrogate_keys_only",
+          "enum": [
+            "surrogate_keys_only",
+            "names_and_campus_id_ro"
+          ],
+          "title": "Identity Columns",
+          "type": "string"
+        },
+        "allow_pii_working_keys": {
+          "default": false,
+          "title": "Allow Pii Working Keys",
+          "type": "boolean"
+        },
+        "allow_bulk_export": {
+          "default": "none",
+          "enum": [
+            "none",
+            "aggregate_l2",
+            "unit_record_l3"
+          ],
+          "title": "Allow Bulk Export",
+          "type": "string"
+        }
+      },
+      "title": "DataPerimeterMatrix",
+      "type": "object"
+    },
     "EmailConfig": {
       "description": "Inbound/outbound Email-to-Ticket configuration for Frappe Helpdesk & platform relay (#148).",
       "properties": {
@@ -714,6 +940,223 @@
       "title": "OfficeWorkspaceSpec",
       "type": "object"
     },
+    "PermissionMatrix": {
+      "description": "Four orthogonal composable permission axes defining any custom or template platform role.",
+      "properties": {
+        "consoles": {
+          "$ref": "#/$defs/ConsoleAccessMatrix"
+        },
+        "data_perimeter": {
+          "$ref": "#/$defs/DataPerimeterMatrix"
+        },
+        "workflows": {
+          "$ref": "#/$defs/WorkflowGatesMatrix"
+        },
+        "workspaces": {
+          "$ref": "#/$defs/WorkspaceProfileMatrix"
+        }
+      },
+      "title": "PermissionMatrix",
+      "type": "object"
+    },
+    "PrincipalAssignment": {
+      "description": "Many-to-many assignment binding a user email or campus IdP group to a platform role.",
+      "properties": {
+        "principal_type": {
+          "enum": [
+            "user",
+            "group"
+          ],
+          "title": "Principal Type",
+          "type": "string"
+        },
+        "principal_id": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Principal Id",
+          "type": "string"
+        },
+        "role_id": {
+          "pattern": "^[a-z][a-z0-9_-]{1,48}$",
+          "title": "Role Id",
+          "type": "string"
+        },
+        "scope_override": {
+          "default": "",
+          "title": "Scope Override",
+          "type": "string"
+        },
+        "status": {
+          "default": "active",
+          "enum": [
+            "active",
+            "paused",
+            "revoked"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "effective_from": {
+          "default": "",
+          "title": "Effective From",
+          "type": "string"
+        },
+        "expires_at": {
+          "default": "",
+          "title": "Expires At",
+          "type": "string"
+        },
+        "reason": {
+          "default": "",
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "principal_type",
+        "principal_id",
+        "role_id"
+      ],
+      "title": "PrincipalAssignment",
+      "type": "object"
+    },
+    "PrincipalOverride": {
+      "description": "Global per-user Pause/Revoke kill-switch overriding all direct and IdP group grants.",
+      "properties": {
+        "principal_id": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Principal Id",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "paused",
+            "revoked"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "paused_until": {
+          "default": "",
+          "title": "Paused Until",
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 320,
+          "minLength": 3,
+          "title": "Reason",
+          "type": "string"
+        },
+        "updated_by": {
+          "default": "",
+          "title": "Updated By",
+          "type": "string"
+        },
+        "updated_at_utc": {
+          "default": "",
+          "title": "Updated At Utc",
+          "type": "string"
+        }
+      },
+      "required": [
+        "principal_id",
+        "status",
+        "reason"
+      ],
+      "title": "PrincipalOverride",
+      "type": "object"
+    },
+    "RbacPolicyConfig": {
+      "description": "Declarative composable RBAC configuration supporting arbitrary campus roles and modular data domains.",
+      "properties": {
+        "shop_preset": {
+          "default": "regional_6_fte",
+          "enum": [
+            "small_college_2_3_fte",
+            "regional_6_fte",
+            "system_10_15_fte"
+          ],
+          "title": "Shop Preset",
+          "type": "string"
+        },
+        "allow_ui_l4_grant": {
+          "default": true,
+          "title": "Allow Ui L4 Grant",
+          "type": "boolean"
+        },
+        "gitops_locked": {
+          "default": false,
+          "title": "Gitops Locked",
+          "type": "boolean"
+        },
+        "available_domains": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Available Domains",
+          "type": "array"
+        },
+        "roles": {
+          "items": {
+            "$ref": "#/$defs/RoleDefinition"
+          },
+          "title": "Roles",
+          "type": "array"
+        },
+        "assignments": {
+          "items": {
+            "$ref": "#/$defs/PrincipalAssignment"
+          },
+          "title": "Assignments",
+          "type": "array"
+        },
+        "overrides": {
+          "items": {
+            "$ref": "#/$defs/PrincipalOverride"
+          },
+          "title": "Overrides",
+          "type": "array"
+        }
+      },
+      "title": "RbacPolicyConfig",
+      "type": "object"
+    },
+    "RoleDefinition": {
+      "description": "Canonical platform role definition (single display name translated invisibly to downstream apps).",
+      "properties": {
+        "role_id": {
+          "pattern": "^[a-z][a-z0-9_-]{1,48}$",
+          "title": "Role Id",
+          "type": "string"
+        },
+        "display_name": {
+          "maxLength": 64,
+          "minLength": 2,
+          "title": "Display Name",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "is_system": {
+          "default": false,
+          "title": "Is System",
+          "type": "boolean"
+        },
+        "permissions": {
+          "$ref": "#/$defs/PermissionMatrix"
+        }
+      },
+      "required": [
+        "role_id",
+        "display_name"
+      ],
+      "title": "RoleDefinition",
+      "type": "object"
+    },
     "RuntimeSizingConfig": {
       "description": "Hardware & runtime sizing parameters for Docker VM, dlt/DuckDB, and Ollama.",
       "properties": {
@@ -1017,6 +1460,117 @@
       },
       "title": "UserQuotaConfig",
       "type": "object"
+    },
+    "WorkflowGatesMatrix": {
+      "description": "Axis 3: Statutory/governance workflow authorities and scoped office desks/queues.",
+      "properties": {
+        "statutory_trigger": {
+          "default": false,
+          "title": "Statutory Trigger",
+          "type": "boolean"
+        },
+        "statutory_download": {
+          "default": false,
+          "title": "Statutory Download",
+          "type": "boolean"
+        },
+        "statutory_approve": {
+          "default": false,
+          "title": "Statutory Approve",
+          "type": "boolean"
+        },
+        "restatement_dual_approve": {
+          "default": false,
+          "title": "Restatement Dual Approve",
+          "type": "boolean"
+        },
+        "quarantine_resolve": {
+          "default": false,
+          "title": "Quarantine Resolve",
+          "type": "boolean"
+        },
+        "ml_promote": {
+          "default": false,
+          "title": "Ml Promote",
+          "type": "boolean"
+        },
+        "dbt_deploy": {
+          "default": false,
+          "title": "Dbt Deploy",
+          "type": "boolean"
+        },
+        "cookbook_publish": {
+          "default": false,
+          "title": "Cookbook Publish",
+          "type": "boolean"
+        },
+        "cookbook_offices": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Cookbook Offices",
+          "type": "array"
+        },
+        "helpdesk_queues": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Helpdesk Queues",
+          "type": "array"
+        }
+      },
+      "title": "WorkflowGatesMatrix",
+      "type": "object"
+    },
+    "WorkspaceProfileMatrix": {
+      "description": "Axis 4: Compute, database studio, S3 IAM, and EduAI quota profiles.",
+      "properties": {
+        "tabularis_tier": {
+          "default": "none",
+          "enum": [
+            "none",
+            "bi_ro",
+            "analyst_ro",
+            "admin_rw"
+          ],
+          "title": "Tabularis Tier",
+          "type": "string"
+        },
+        "vscodium_profile": {
+          "default": "none",
+          "enum": [
+            "none",
+            "analyst_notebooks",
+            "engineer_full"
+          ],
+          "title": "Vscodium Profile",
+          "type": "string"
+        },
+        "minio_policy": {
+          "default": "none",
+          "enum": [
+            "none",
+            "statutory_download",
+            "ml_rw",
+            "admin"
+          ],
+          "title": "Minio Policy",
+          "type": "string"
+        },
+        "eduai_quota_tier": {
+          "default": "standard",
+          "enum": [
+            "none",
+            "standard",
+            "analyst",
+            "unlimited"
+          ],
+          "title": "Eduai Quota Tier",
+          "type": "string"
+        }
+      },
+      "title": "WorkspaceProfileMatrix",
+      "type": "object"
     }
   },
   "description": "Top-level declarative provisioning manifest (`eduoss.provision.json`).",
@@ -1165,6 +1719,9 @@
     },
     "analyst_access": {
       "$ref": "#/$defs/AnalystAccessPolicy"
+    },
+    "rbac": {
+      "$ref": "#/$defs/RbacPolicyConfig"
     },
     "iac": {
       "$ref": "#/$defs/IacTopologyConfig"

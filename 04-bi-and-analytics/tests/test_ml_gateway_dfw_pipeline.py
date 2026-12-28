@@ -307,7 +307,7 @@ def test_unified_storage_ml_profile_and_caddy_isolation() -> None:
         "tabularis-analyst": "ro",
     }
     assert "vscodium" not in analyst_dir_services and "eduai" not in analyst_dir_services
-    assert audit_dir_services == {"eduai": "rw"}
+    assert audit_dir_services == {"eduai": "rw", "authz-pdp": "rw"}
     assert unscoped_exports_services == set()
     assert l2_ml_exports_services == {"vscodium", "tabularis", "tabularis-analyst"}
     assert full_workspace_services == {

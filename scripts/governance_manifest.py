@@ -25,6 +25,162 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DBT_ANALYTICS_DIR = REPO_ROOT / "02-elt-and-orchestration" / "university_analytics"
 DEFAULT_GLOSSARY_REL = "03-data-governance/glossary/higher_ed_business_glossary.yaml"
 DEFAULT_COLUMN_CATALOG_REL = "03-data-governance/glossary/column_governance_catalog.yaml"
+DEFAULT_TAXONOMY_REL = "03-data-governance/glossary/ferpa_classification_tags.yaml"
+
+
+@dataclass(frozen=True)
+class ClassificationTier:
+    """Single ordinal tier along a campus-configurable classification axis (Sensitivity or Privacy/FERPA)."""
+
+    tag: str
+    level: int
+    short_label: str
+    description: str = ""
+    legal_basis: str = ""
+    ai_allowed: str | bool = False
+    bi_self_service_allowed: str | bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "tag": self.tag,
+            "level": self.level,
+            "short_label": self.short_label,
+            "description": self.description,
+            "legal_basis": self.legal_basis,
+            "ai_allowed": self.ai_allowed,
+            "bi_self_service_allowed": self.bi_self_service_allowed,
+        }
+
+
+@dataclass(frozen=True)
+class ClassificationTaxonomy:
+    """Dynamic N x M dual-axis classification contract loaded from `ferpa_classification_tags.yaml`."""
+
+    name: str
+    sensitivity_axis_label: str
+    privacy_axis_label: str
+    sensitivity_levels: tuple[ClassificationTier, ...]
+    privacy_tiers: tuple[ClassificationTier, ...]
+
+    @property
+    def sensitivity_rank(self) -> dict[str, int]:
+        return {t.tag: t.level for t in self.sensitivity_levels}
+
+    @property
+    def privacy_rank(self) -> dict[str, int]:
+        return {t.tag: t.level for t in self.privacy_tiers}
+
+    @property
+    def lowest_sensitivity_tag(self) -> str:
+        return self.sensitivity_levels[0].tag if self.sensitivity_levels else "L1_Public"
+
+    @property
+    def highest_sensitivity_tag(self) -> str:
+        return self.sensitivity_levels[-1].tag if self.sensitivity_levels else "L4_Restricted"
+
+    @property
+    def lowest_privacy_tag(self) -> str:
+        return self.privacy_tiers[0].tag if self.privacy_tiers else "T1_Non_FERPA"
+
+    @property
+    def highest_privacy_tag(self) -> str:
+        return self.privacy_tiers[-1].tag if self.privacy_tiers else "T4_FERPA_Record"
+
+    def rank_sensitivity(self, tag: str) -> int:
+        return self.sensitivity_rank.get(tag, 0)
+
+    def rank_privacy(self, tag: str) -> int:
+        return self.privacy_rank.get(tag, 0)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "sensitivity_axis_label": self.sensitivity_axis_label,
+            "privacy_axis_label": self.privacy_axis_label,
+            "sensitivity_levels": [t.to_dict() for t in self.sensitivity_levels],
+            "privacy_tiers": [t.to_dict() for t in self.privacy_tiers],
+        }
+
+
+def _short_tier_label(tag: str) -> str:
+    return tag.split("_", 1)[0] if "_" in tag else tag[:8]
+
+
+def _default_classification_taxonomy() -> ClassificationTaxonomy:
+    return ClassificationTaxonomy(
+        name="ferpa_classification_tags",
+        sensitivity_axis_label="Sensitivity",
+        privacy_axis_label="FERPA",
+        sensitivity_levels=(
+            ClassificationTier("L1_Public", 1, "L1", "Public institutional aggregates and reference tables.", ai_allowed="metadata_only_rls", bi_self_service_allowed=True),
+            ClassificationTier("L2_Internal", 2, "L2", "Campus-internal operational and suppressed Gold marts.", ai_allowed="metadata_only_rls", bi_self_service_allowed="rls_scoped"),
+            ClassificationTier("L3_Confidential", 3, "L3", "Individual-level non-public operational and student records."),
+            ClassificationTier("L4_Restricted", 4, "L4", "High-risk statutory PII/GLBA/Title IV/HR/IRB restricted records."),
+        ),
+        privacy_tiers=(
+            ClassificationTier("T1_Non_FERPA", 1, "T1", "Non-student institutional reference, finance, and HR records.", legal_basis="Outside 34 CFR Part 99"),
+            ClassificationTier("T2_Deidentified_Suppressed", 2, "T2", "De-identified aggregates with n < 10 small-cell suppression.", legal_basis="34 CFR § 99.31(b)(1)"),
+            ClassificationTier("T3_Directory_Info", 3, "T3", "Directory-eligible student attributes (opt-out excluded).", legal_basis="34 CFR § 99.37"),
+            ClassificationTier("T4_FERPA_Record", 4, "T4", "Protected non-directory student education records.", legal_basis="34 CFR § 99.3, § 99.30 & § 99.31"),
+        ),
+    )
+
+
+def load_classification_taxonomy(
+    *,
+    repo_root: Path = REPO_ROOT,
+    taxonomy_path: Path | None = None,
+) -> ClassificationTaxonomy:
+    """Load the active N x M classification taxonomy from YAML (honoring `$EDUOSS_BLUEPRINT_DIR` overrides)."""
+    resolved = taxonomy_path or resolve_blueprint_path(DEFAULT_TAXONOMY_REL, repo_root)
+    if not resolved.is_file():
+        return _default_classification_taxonomy()
+    try:
+        raw = yaml.safe_load(resolved.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return _default_classification_taxonomy()
+    tax = raw.get("taxonomy") if isinstance(raw, dict) else None
+    if not isinstance(tax, dict):
+        return _default_classification_taxonomy()
+
+    def _parse_axis(entries: object) -> tuple[ClassificationTier, ...]:
+        if not isinstance(entries, list):
+            return ()
+        parsed: list[ClassificationTier] = []
+        for idx, item in enumerate(entries, start=1):
+            if not isinstance(item, dict):
+                continue
+            tag = str(item.get("tag") or "").strip()
+            if not tag:
+                continue
+            lvl_raw = item.get("level", idx)
+            lvl = int(lvl_raw) if isinstance(lvl_raw, int) else idx
+            short_lbl = str(item.get("short_label") or "").strip() or _short_tier_label(tag)
+            parsed.append(
+                ClassificationTier(
+                    tag=tag,
+                    level=lvl,
+                    short_label=short_lbl,
+                    description=str(item.get("description") or "").strip(),
+                    legal_basis=str(item.get("legal_basis") or "").strip(),
+                    ai_allowed=item.get("ai_allowed", False),
+                    bi_self_service_allowed=item.get("bi_self_service_allowed", False),
+                )
+            )
+        parsed.sort(key=lambda t: (t.level, t.tag))
+        return tuple(parsed)
+
+    sens = _parse_axis(tax.get("sensitivity_levels"))
+    priv = _parse_axis(tax.get("privacy_tiers") or tax.get("tiers"))
+    defaults = _default_classification_taxonomy()
+    return ClassificationTaxonomy(
+        name=str(tax.get("name") or defaults.name).strip() or defaults.name,
+        sensitivity_axis_label=str(tax.get("sensitivity_axis_label") or "Sensitivity").strip() or "Sensitivity",
+        privacy_axis_label=str(tax.get("privacy_axis_label") or "FERPA").strip() or "FERPA",
+        sensitivity_levels=sens or defaults.sensitivity_levels,
+        privacy_tiers=priv or defaults.privacy_tiers,
+    )
+
 
 SENSITIVITY_RANK: dict[str, int] = {
     "L1_Public": 1,
