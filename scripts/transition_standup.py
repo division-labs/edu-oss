@@ -248,8 +248,7 @@ def transition_standup(
         write_campus_env_settings(
             resolved_env_path,
             source_erp=env_overrides.get("SOURCE_ERP") or "banner",
-            # Pass ingestion target/tier and full provision-derived env override map.
-            ingestion_target=env_overrides.get("INGESTION_TARGET", "lakehouse"),
+            ingestion_target=env_overrides.get("INGESTION_TARGET", "postgres_ods"),
             ingestion_tier=int(env_overrides.get("INGESTION_TIER", "1") or "1"),
             extra_updates=env_overrides,
         )

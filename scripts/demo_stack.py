@@ -45,6 +45,7 @@ from scripts.runtime_env import (
     parse_env_file,
     resolve_local_ca_verify,
     resolve_ollama_topology,
+    uses_local_postgres_ods,
 )
 from scripts.runtime_env import (
     docker_exec as _docker_exec,
@@ -59,7 +60,7 @@ from scripts.stop_stack import stop_compose_stacks
 from scripts.transition_standup import export_caddy_root_ca
 
 DEMO_PROJECT = "eduoss_demo"
-DEMO_PROFILES = ("demo-auth", "admin", "ide", "mail-demo")
+DEMO_PROFILES = ("ods", "demo-auth", "admin", "ide", "mail-demo")
 PROD_COMPOSE_FILE = "deploy/docker-compose.prod.yml"
 DEV_COMPOSE_FILE = "deploy/docker-compose.dev.yml"
 DEFAULT_DEMO_TLS_DIR = Path.home() / ".eduoss" / "demo-tls"
@@ -116,10 +117,15 @@ def build_demo_env(
     # Resolve synthetic vs campus source routing and OIDC issuer URL (Dex vs external IdP).
     source_mode = (merged.get("SOURCE_MODE") or "synthetic").strip() or "synthetic"
     source_erp = merged["SOURCE_ERP"].strip() if "SOURCE_ERP" in merged else ""
-    # Resolve target warehouse/ODS and progressive tier (`3` default for synthetic demo).
-    ingestion_target = (merged.get("INGESTION_TARGET") or "lakehouse").strip() or "lakehouse"
+    ingestion_target = (merged.get("INGESTION_TARGET") or "postgres_ods").strip() or "postgres_ods"
     ingestion_tier = (merged.get("INGESTION_TIER") or "3").strip() or "3"
-    # Detect embedded Dex issuer URL to configure offline oauth2-proxy token/JWKS endpoints.
+    local_ods_needed = uses_local_postgres_ods(
+        {**merged, "SOURCE_MODE": source_mode, "INGESTION_TARGET": ingestion_target}
+    )
+    if local_ods_needed and "ods" not in profiles:
+        profiles.insert(0, "ods")
+    elif not local_ods_needed and "ods" in profiles:
+        profiles = [p for p in profiles if p != "ods"]
     oidc_issuer_url = (merged.get("OIDC_ISSUER_URL") or f"{base_url}/dex").strip()
     is_dex_issuer = oidc_issuer_url.rstrip("/").endswith("/dex") or "://dex:" in oidc_issuer_url
 
@@ -358,19 +364,14 @@ def _run_bootstrap(
     return subprocess.run(cmd, cwd=repo_root, env=env, text=True, check=check)
 
 
-def _stage_a_services(active_profiles: tuple[str, ...], mem_gib: float | None) -> list[str]:
-    """Return Stage A services; on >=10 GiB VMs pre-start slow non-DuckDB DB/init services concurrently.
-
-    Args:
-        active_profiles: Enabled Compose profile tuple.
-        mem_gib: Detected Docker VM RAM in GiB (or ``None`` if unknown).
-
-    Returns:
-        List of Compose service names to start in Stage A.
-    """
-    # Always start core Postgres, MinIO, and Dagster first in Stage A.
-    services = ["sis-postgres", "minio", "dagster-webserver"]
-    # On >=10 GiB hosts, overlap slow DB/JVM/Frappe-init boot concurrently with seed/dbt build.
+def _stage_a_services(
+    active_profiles: tuple[str, ...],
+    mem_gib: float | None,
+    *,
+    include_local_ods: bool = True,
+) -> list[str]:
+    """Return Stage A services; on >=10 GiB VMs pre-start slow non-DuckDB DB/init services concurrently."""
+    services = ["sis-postgres", "minio", "dagster-webserver"] if include_local_ods else ["minio", "dagster-webserver"]
     if mem_gib is None or mem_gib >= 10.0:
         services.extend(
             [
@@ -546,32 +547,29 @@ def _seed_demo_if_needed(
             ui=ui,
         )
 
-        # Count seeded `sis_person_identity` rows to detect whether OLTP SIS is already populated.
-        cnt_res = subprocess.run(
-            [
-                "docker",
-                "exec",
-                # Pass PGPASSWORD strictly to `docker exec` environment for `psql` probe.
-                "-e",
-                f"PGPASSWORD={pg_pw}",
-                pg_ctr,
-                "psql",
-                # Run tuple-only unaligned count query against `sis_person_identity`.
-                "-U",
-                pg_user,
-                "-d",
-                pg_db,
-                # Suppress headers/padding (`-tAc`) and query person identity row count.
-                "-tAc",
-                "SELECT COUNT(*) FROM sis_person_identity;",
-            ],
-            # Capture psql count stdout/stderr without raising if DB is uninitialized.
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        # Check whether DuckDB warehouse exists and contains all required Bronze/Gold/Semantic tables.
-        p_count = int(cnt_res.stdout.strip() or "0") if cnt_res.returncode == 0 else 0
+        if skip_synthetic or not uses_local_postgres_ods(env):
+            p_count = 0
+        else:
+            cnt_res = subprocess.run(
+                [
+                    "docker",
+                    "exec",
+                    "-e",
+                    f"PGPASSWORD={pg_pw}",
+                    pg_ctr,
+                    "psql",
+                    "-U",
+                    pg_user,
+                    "-d",
+                    pg_db,
+                    "-tAc",
+                    "SELECT COUNT(*) FROM sis_person_identity;",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            p_count = int(cnt_res.stdout.strip() or "0") if cnt_res.returncode == 0 else 0
         lakehouse_db = repo_root / "data" / "university_lakehouse.duckdb"
         lh_complete = False
         # Run container-side lakehouse schema check when DuckDB file already exists on disk.
@@ -1384,8 +1382,7 @@ def _resolve_demo_context(
     base_profiles = DEMO_PROFILES if (resolved_cfg_path is None or prov_mode == "demo") else ()
     raw_profiles = [*base_profiles, *provision_profiles, *extra_profiles]
     if resolved_cfg_path is None:
-        # Auto-enable `ml` on >=10 GiB Docker VMs when no manifest restricts profile list.
-        known_set = frozenset({"demo-auth", "idp-mfa", "admin", "ide", "ml", "gpu", "decider", "mail-demo"})
+        known_set = frozenset({"ods", "demo-auth", "idp-mfa", "admin", "ide", "ml", "gpu", "decider", "mail-demo"})
         known_profiles: list[ProfileName] = []
         # Filter recognized `ProfileName` values before passing to `resolve_profiles`.
         for p in raw_profiles:
@@ -1982,16 +1979,16 @@ def demo_up(
                 ui=ui,
             )
 
-        # Step 2: Stop conflicting dev processes/stacks and bring up Stage A core services.
-        with ui.step("Starting core data services (Postgres, MinIO, Dagster)", done_label="Core data services healthy"):
+        with ui.step("Starting core data services (MinIO, Dagster, optional Postgres ODS)", done_label="Core data services healthy"):
             stop_compose_stacks(action="stop")
             # Stage A: Start core data/ELT containers (and slow non-DuckDB DB/init services when RAM >= 10 GiB).
+            include_local_ods = "ods" in active_profiles
             stage_a_cmd = [*_compose_cmd(repo_root, profiles=active_profiles), "up", "-d", "--no-build"]
-            stage_a_cmd.extend(_stage_a_services(active_profiles, mem_gib))
+            stage_a_cmd.extend(_stage_a_services(active_profiles, mem_gib, include_local_ods=include_local_ods))
             ui.run(stage_a_cmd, cwd=repo_root, env=env)
-            # Wait for Postgres and Dagster webserver healthchecks before seeding.
-            ui.update("Waiting for Postgres & Dagster healthchecks")
-            _wait_for_container_healthy(_container_name("sis-postgres"), timeout_s=120)
+            ui.update("Waiting for core data service healthchecks")
+            if include_local_ods:
+                _wait_for_container_healthy(_container_name("sis-postgres"), timeout_s=120)
             _wait_for_container_healthy(_container_name("dagster-webserver"), timeout_s=180)
 
         fresh_seed = _seed_demo_if_needed(repo_root, env, scale=effective_scale, ui=ui, dev_mount=dev_mount)

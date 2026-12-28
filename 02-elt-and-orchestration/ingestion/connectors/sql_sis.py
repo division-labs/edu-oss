@@ -35,8 +35,10 @@ from sqlalchemy.pool import NullPool
 
 from ingestion.connectors.router import (
     ConnectorConfig,
-    make_duckdb_destination,
+    get_ods_pg_connect_kwargs,
+    reconcile_pending_dlt_packages,
     register_campus_connector,
+    resolve_dlt_destination,
     resolve_dlt_schema_contract,
 )
 
@@ -1559,29 +1561,6 @@ def _resolve_case_insensitive_columns(
     return [by_upper[col.upper()] for col in requested if col.upper() in by_upper]
 
 
-def _resolve_postgres_ods_dlt_credentials() -> str:
-    """Build a ``postgresql://`` DSN for ``dlt.destinations.postgres`` pointing at ODS.
-
-    Returns:
-        SQLAlchemy/dlt PostgreSQL connection URI with ``sslmode`` preserved.
-    """
-    scripts_dir = str(REPO_ROOT / "scripts")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    from runtime_secrets import get_pg_connect_kwargs, get_secret
-
-    # Inherit base SIS Postgres connection kwargs and layer `ODS_POSTGRES_*` overrides.
-    kw = get_pg_connect_kwargs()
-    host = os.getenv("ODS_POSTGRES_HOST", "").strip() or str(kw["host"])
-    port = int(os.getenv("ODS_POSTGRES_PORT", "").strip() or str(kw["port"]))
-    db = os.getenv("ODS_POSTGRES_DB", "").strip() or str(kw["dbname"])
-    # URL-encode user and password before assembling URI string.
-    user = quote_plus(os.getenv("ODS_POSTGRES_USER", "").strip() or str(kw["user"]))
-    pw = quote_plus(get_secret("ODS_POSTGRES_PASSWORD", "") or str(kw["password"]))
-    sslmode = str(kw.get("sslmode", "prefer"))
-    return f"postgresql://{user}:{pw}@{host}:{port}/{db}?sslmode={sslmode}"
-
-
 def run_sql_sis_connector(
     config: ConnectorConfig,
     connection_uri: str | None = None,
@@ -1728,14 +1707,7 @@ def run_sql_sis_connector(
             )
 
         dataset = config.raw_schema
-        # Route extracted data to Server 1 Postgres ODS or directly to Server 2 DuckDB.
-        if config.ingestion_target == "postgres_ods":
-            destination = dlt.destinations.postgres(_resolve_postgres_ods_dlt_credentials())
-        else:
-            destination = make_duckdb_destination(config.duckdb_path)
-
-        # Initialize dlt pipeline with explicit ERP + destination namespace.
-        from ingestion.connectors.router import reconcile_pending_dlt_packages
+        destination = resolve_dlt_destination(config)
 
         pipeline = dlt.pipeline(
             pipeline_name=f"campus_sql_{erp}_{config.ingestion_target}",
@@ -1938,34 +1910,7 @@ def _ensure_postgres_ods_load_id_indexes(ods_schema: str, tables: Sequence[str])
 
 
 def _resolve_postgres_ods_psycopg_kwargs() -> dict[str, Any]:
-    """Build ``psycopg2.connect`` kwargs for Postgres ODS with ``ODS_POSTGRES_*`` overrides.
-
-    Returns:
-        Dictionary suitable for ``psycopg2.connect(**kwargs)``.
-    """
-    scripts_dir = str(REPO_ROOT / "scripts")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    from runtime_secrets import get_pg_connect_kwargs, get_secret
-
-    # Inherit base PostgreSQL kwargs and override `host` when `ODS_POSTGRES_HOST` is set.
-    kw: dict[str, Any] = dict(get_pg_connect_kwargs())
-    if os.getenv("ODS_POSTGRES_HOST", "").strip():
-        kw["host"] = os.getenv("ODS_POSTGRES_HOST", "").strip()
-    # Allow overriding ODS TCP port independently from SIS OLTP.
-    if os.getenv("ODS_POSTGRES_PORT", "").strip():
-        kw["port"] = int(os.getenv("ODS_POSTGRES_PORT", "").strip())
-    # Allow overriding target database name independently from SIS OLTP.
-    if os.getenv("ODS_POSTGRES_DB", "").strip():
-        kw["dbname"] = os.getenv("ODS_POSTGRES_DB", "").strip()
-    # Override user and password from `_FILE` secret or env var when configured.
-    if os.getenv("ODS_POSTGRES_USER", "").strip():
-        kw["user"] = os.getenv("ODS_POSTGRES_USER", "").strip()
-    # Resolve optional ODS password override from Docker secret `_FILE` or env var.
-    ods_pw = get_secret("ODS_POSTGRES_PASSWORD", "")
-    if ods_pw:
-        kw["password"] = ods_pw
-    return kw
+    return get_ods_pg_connect_kwargs()
 
 
 def register_sql_sis_connectors() -> None:

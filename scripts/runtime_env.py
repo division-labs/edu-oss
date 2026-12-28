@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import platform
 import shutil
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.error import URLError
@@ -19,6 +20,7 @@ if TYPE_CHECKING:
     from scripts.console_ui import StepProgress
 
 ALL_PROD_PROFILES: tuple[str, ...] = (
+    "ods",
     "demo-auth",
     "idp-mfa",
     "mail-demo",
@@ -29,6 +31,74 @@ ALL_PROD_PROFILES: tuple[str, ...] = (
     "gpu",
     "decider",
 )
+
+_LOCAL_ODS_HOSTS = frozenset({"", "sis-postgres", "sis-pgbouncer", "localhost", "127.0.0.1", "::1"})
+
+
+def resolve_ods_topology(env_map: Mapping[str, str] | None = None) -> dict[str, object]:
+    """Resolve relational ODS topology (`local_postgres_ods`, `external_postgres_ods`, or `lakehouse_only`).
+
+    Supports every campus starting point cleanly:
+      - Managed local PostgreSQL ODS (default `INGESTION_TARGET=postgres_ods` or `SOURCE_MODE=synthetic`).
+      - External Central-IT-hosted PostgreSQL ODS (`ODS_POSTGRES_HOST` set to an external host).
+      - Lean lakehouse-only or existing SQL Server / Oracle reporting ODS (`INGESTION_TARGET=lakehouse`
+        with zero per-source `postgres_ods` targets).
+    """
+    src = os.environ if env_map is None else env_map
+    source_mode = (src.get("SOURCE_MODE") or "synthetic").strip().lower() or "synthetic"
+    default_target = (src.get("INGESTION_TARGET") or "postgres_ods").strip().lower() or "postgres_ods"
+    ods_host = (src.get("ODS_POSTGRES_HOST") or "").strip()
+    is_external_ods = bool(ods_host and ods_host.lower() not in _LOCAL_ODS_HOSTS)
+
+    source_targets: dict[str, str] = {}
+    raw_targets = (src.get("EDUOSS_SOURCE_TARGETS_JSON") or "").strip()
+    if raw_targets:
+        try:
+            parsed = json.loads(raw_targets)
+            if isinstance(parsed, dict):
+                source_targets = {
+                    str(k).strip().lower(): str(v).strip().lower()
+                    for k, v in parsed.items()
+                    if str(k).strip() and str(v).strip()
+                }
+        except ValueError:
+            source_targets = {}
+    for key, val in src.items():
+        if key.endswith("_INGESTION_TARGET") and key != "INGESTION_TARGET" and str(val).strip():
+            prefix = key.removesuffix("_INGESTION_TARGET").strip().lower()
+            if prefix:
+                source_targets[prefix] = str(val).strip().lower()
+
+    any_postgres_target = default_target == "postgres_ods" or any(
+        t == "postgres_ods" for t in source_targets.values()
+    )
+
+    if source_mode == "synthetic":
+        mode = "local_postgres_ods"
+        uses_local = True
+    elif not any_postgres_target:
+        mode = "lakehouse_only"
+        uses_local = False
+    elif is_external_ods:
+        mode = "external_postgres_ods"
+        uses_local = False
+    else:
+        mode = "local_postgres_ods"
+        uses_local = True
+
+    return {
+        "mode": mode,
+        "uses_local_postgres": uses_local,
+        "is_external_postgres": is_external_ods and any_postgres_target and source_mode == "campus",
+        "ods_host": ods_host or ("sis-postgres" if uses_local else ""),
+        "default_target": default_target,
+        "source_targets": source_targets,
+    }
+
+
+def uses_local_postgres_ods(env_map: Mapping[str, str] | None = None) -> bool:
+    """Return True when the local Compose `sis-postgres` and `sis-pgbouncer` services are required."""
+    return bool(resolve_ods_topology(env_map)["uses_local_postgres"])
 
 DEFAULT_GEMMA_GPU_MODEL = "gemma4:26b"
 DEFAULT_GEMMA_MLX_MODEL = "gemma4:26b-mlx"

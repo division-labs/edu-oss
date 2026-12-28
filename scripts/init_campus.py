@@ -680,7 +680,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # Initialize defaults from CLI flags before merging optional `eduoss.provision.json`.
     erp = args.erp or "banner"
-    target = args.target or "lakehouse"
+    target = args.target or "postgres_ods"
     tier = args.tier if args.tier is not None else 1
     # Fall back to placeholder IPEDS UNITID `100001` unless overridden by CLI/config.
     unitid = args.unitid or "100001"
@@ -718,6 +718,8 @@ def main(argv: list[str] | None = None) -> int:
         systems_summary = [s.model_dump() for s in prov_cfg.systems]
         # Forward selected runtime, OIDC, backup, and logging overrides into `.env`.
         for key in (
+            "EDUOSS_SOURCE_TARGETS_JSON",
+            "COMPOSE_PROFILES",
             "EDUOSS_PEAK_BLACKOUT_WINDOWS",
             "EDUOSS_DUCKDB_MEM_LIMIT",
             # DuckDB/dlt worker concurrency and OIDC issuer/client settings.
@@ -734,8 +736,7 @@ def main(argv: list[str] | None = None) -> int:
             "EDUOSS_LOG_LEVEL",
             "OM_STRICT_SYNC",
         ):
-            # Copy each present provisioning override into `.env` update map.
-            if key in prov_env:
+            if key in prov_env and prov_env[key]:
                 extra_env_updates[key] = prov_env[key]
         # Preview campus onboarding plan and secret-ref preflight on `--dry-run`.
         if args.dry_run:

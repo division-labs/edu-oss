@@ -15,7 +15,13 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.console_ui import StepProgress
-from scripts.runtime_env import detect_nvidia_gpu_and_runtime, resolve_local_ca_verify, venv_bin_dir, venv_executable
+from scripts.runtime_env import (
+    detect_nvidia_gpu_and_runtime,
+    resolve_local_ca_verify,
+    uses_local_postgres_ods,
+    venv_bin_dir,
+    venv_executable,
+)
 from scripts.runtime_env import load_env_defaults as _load_env_file
 
 __all__ = ["cmd_bootstrap", "cmd_prod_up", "ensure_internal_tls_certs", "main", "venv_bin_dir", "venv_executable"]
@@ -174,6 +180,7 @@ def cmd_reconcile(
     *,
     legacy_schema: str = "",
     legacy_db: str = "",
+    legacy_sql_uri: str = "",
     offramp: str = "",
     marts: str = "",
     strict: bool = False,
@@ -187,6 +194,7 @@ def cmd_reconcile(
             legacy_db=Path(legacy_db).expanduser() if legacy_db.strip() else (
                 Path(os.getenv("LEGACY_DB", "")).expanduser() if os.getenv("LEGACY_DB", "").strip() else None
             ),
+            legacy_sql_uri=legacy_sql_uri or os.getenv("LEGACY_SQL_URI", ""),
             offramp_dir=Path(offramp).expanduser() if offramp.strip() else (
                 Path(os.getenv("OFFRAMP", "")).expanduser() if os.getenv("OFFRAMP", "").strip() else None
             ),
@@ -541,6 +549,8 @@ def cmd_prod_up(repo_root: Path = REPO_ROOT) -> int:
                 compose_cmd.extend(["-f", "deploy/docker-compose.internal-tls.yml"])
             # Attach NVIDIA GPU Compose overlay only when `gpu` profile and runtime are present.
             profiles_cfg = {p.strip() for p in os.getenv("COMPOSE_PROFILES", "").split(",") if p.strip()}
+            if uses_local_postgres_ods(os.environ) and "ods" not in profiles_cfg:
+                compose_cmd.extend(["--profile", "ods"])
             if "gpu" in profiles_cfg:
                 _, has_nvidia_rt = detect_nvidia_gpu_and_runtime()
                 # Append NVIDIA GPU Compose overlay only when container runtime is installed.
@@ -714,7 +724,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-wait", action="store_true", help="Return immediately after dispatching dbt-build to Compose Dagster")
     parser.add_argument("--legacy-schema", default="", help="Legacy baseline schema for reconcile")
     parser.add_argument("--legacy-db", default="", help="External legacy DuckDB file for reconcile")
-    parser.add_argument("--offramp", default="", help="Directory of baseline Parquet files for reconcile")
+    parser.add_argument("--legacy-sql-uri", default="", help="Read-only SQLAlchemy URI for non-Postgres reporting DB baseline")
+    parser.add_argument("--offramp", default="", help="Directory of baseline Parquet/CSV files for reconcile")
     parser.add_argument("--marts", default="", help="Comma-separated mart filter for reconcile")
     parser.add_argument("--strict", action="store_true", help="Exit non-zero if reconcile variances or errors occur")
     args = parser.parse_args(argv)
@@ -740,6 +751,7 @@ def main(argv: list[str] | None = None) -> int:
             REPO_ROOT,
             legacy_schema=args.legacy_schema,
             legacy_db=args.legacy_db,
+            legacy_sql_uri=args.legacy_sql_uri,
             offramp=args.offramp,
             marts=args.marts,
             strict=bool(args.strict),

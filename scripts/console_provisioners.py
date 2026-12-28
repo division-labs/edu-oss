@@ -24,6 +24,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.runtime_env import is_production_env as is_production_env
+from scripts.runtime_env import resolve_ods_topology
 from scripts.runtime_secrets import get_secret as _resolve_secret
 
 MINIO_REQUIRED_BUCKETS: tuple[str, ...] = (
@@ -378,6 +379,11 @@ def build_tabularis_connection_specs(
     analyst_user: str = "ir_analyst_user",
     analyst_pw: str = "test_analyst_pw",
     capabilities: TabularisCapabilities | None = None,
+    include_postgres: bool = True,
+    include_pgbouncer: bool = True,
+    pg_host: str = "sis-postgres",
+    pg_port: int = 5432,
+    pgbouncer_host: str = "sis-pgbouncer",
 ) -> list[dict[str, Any]]:
     """Build declarative Tabularis connection specs for Admin or IR-Analyst instances.
 
@@ -407,8 +413,7 @@ def build_tabularis_connection_specs(
         "params": {
             # Connect over the internal PgBouncer transaction pooler rather than direct Postgres.
             "driver": "postgresql",
-            "host": "sis-pgbouncer",
-            # Target pooled PgBouncer port and configured SIS OLTP database name.
+            "host": pgbouncer_host,
             "port": 5432,
             "database": pg_db,
             "username": analyst_user,
@@ -441,16 +446,15 @@ def build_tabularis_connection_specs(
     }
     # Include a direct read-write Postgres admin connection strictly for authorized admin roles.
     specs: list[dict[str, Any]] = []
-    if role == "admin" and caps.allow_oltp_write:
-        # Gate direct sis-postgres access on both admin role and explicit OLTP write capability.
+    if include_postgres and role == "admin" and caps.allow_oltp_write:
         specs.append(
             {
                 "name": "EduOSS OLTP — DBA Admin (Postgres Direct)",
                 "params": {
                     # Connect directly to sis-postgres bypassing PgBouncer for DBA maintenance.
                     "driver": "postgresql",
-                    "host": "sis-postgres",
-                    "port": 5432,
+                    "host": pg_host,
+                    "port": pg_port,
                     "database": pg_db,
                     # Bind DBA credentials with read_only disabled for schema/DDL administration.
                     "username": pg_user,
@@ -459,8 +463,8 @@ def build_tabularis_connection_specs(
                 },
             }
         )
-    # Always expose the PgBouncer analyst spec, and append BI/Analyst DuckDB when exports/admin are allowed.
-    specs.append(pg_analyst_spec)
+    if include_postgres and include_pgbouncer:
+        specs.append(pg_analyst_spec)
     if caps.allow_bi_parquet_export or role == "admin":
         specs.append(duckdb_bi_spec)
         # Attach the Analyst Silver/Snapshots DuckDB connection unless explicitly disabled via env.
@@ -471,11 +475,15 @@ def build_tabularis_connection_specs(
 
 def provision_tabularis_from_env() -> None:
     """Provision both Admin and IR-Analyst Tabularis instances from environment variables."""
-    # Read OLTP Postgres credentials and Tabularis proxy secret from env / `_FILE`.
-    pg_db = os.getenv("SIS_POSTGRES_DB", "sis_oltp")
-    pg_user = os.getenv("SIS_POSTGRES_USER", "sis_admin")
-    pg_pw = _resolve_secret("SIS_POSTGRES_PASSWORD", "change_me_local_oltp")
-    # Resolve public origin URL and shared reverse-proxy authentication secret.
+    ods_topo = resolve_ods_topology(os.environ)
+    uses_local = bool(ods_topo["uses_local_postgres"])
+    is_ext_pg = bool(ods_topo["is_external_postgres"])
+    include_pg = uses_local or is_ext_pg
+    pg_host = str(ods_topo["ods_host"] or "sis-postgres")
+    pg_port = int(os.getenv("ODS_POSTGRES_PORT", "").strip() or os.getenv("SIS_POSTGRES_PORT", "5432") or "5432")
+    pg_db = os.getenv("ODS_POSTGRES_DB", "").strip() or os.getenv("SIS_POSTGRES_DB", "sis_oltp")
+    pg_user = os.getenv("ODS_POSTGRES_USER", "").strip() or os.getenv("SIS_POSTGRES_USER", "sis_admin")
+    pg_pw = _resolve_secret("ODS_POSTGRES_PASSWORD", "") or _resolve_secret("SIS_POSTGRES_PASSWORD", "change_me_local_oltp")
     base_url = os.getenv("TABULARIS_PUBLIC_URL", "https://localhost")
     proxy_secret = _resolve_secret("TABULARIS_WEB_PROXY_SECRET", "change_me_tabularis_proxy_secret_32chars")
 
@@ -487,12 +495,18 @@ def provision_tabularis_from_env() -> None:
         # Forward DBA password and explicit full-privilege admin capability policy.
         pg_pw=pg_pw,
         capabilities=TabularisCapabilities(allow_oltp_write=True, allow_bi_parquet_export=True),
+        include_postgres=include_pg,
+        include_pgbouncer=uses_local,
+        pg_host=pg_host,
+        pg_port=pg_port,
     )
     # Build least-privilege Analyst specs (PgBouncer RLS + ephemeral BI DuckDB, zero OLTP write).
     analyst_specs = build_tabularis_connection_specs(
         "analyst",
         pg_db=pg_db,
         capabilities=TabularisCapabilities(allow_oltp_write=False, allow_bi_parquet_export=True),
+        include_postgres=uses_local,
+        include_pgbouncer=uses_local,
     )
     # Sync Admin Tabularis first, then Analyst Tabularis.
     sync_tabularis_instance(
