@@ -3,10 +3,11 @@
 Follow `abstract · modular · consistent · adaptable` across every change.
 
 ## Pre-Implementation Self-Check (Run Before Coding)
-1. **Variation Points:** Identify what can grow or vary (table counts, academic calendars, ERP schemas, UNITIDs, DB backends) and hide it behind dynamic discovery or declarative contracts rather than hardcoded lists or counts.
-2. **Deep Modules First:** Before adding a parser, config loader, or helper, check whether an existing canonical module should own it instead.
-3. **Workflow-First Tests:** Test real end-to-end operator and user workflows in domain-scoped test modules, asserting behavioral invariants rather than internal counts or isolated mocks.
-4. **Small Verified Slices:** Ship one cohesive vertical slice per short-lived branch and PR off `main`, keeping `make lint`, `make test`, `make iac CHECK=1`, and `dbt build` green before merge.
+1. **Read Full Context First:** Read the target GitHub issue body AND all comments (`gh issue view <num> --comments`) before coding so prior harmonization and UX notes are never missed.
+2. **Variation Points:** Identify what can grow or vary (table counts, academic calendars, ERP schemas, UNITIDs, DB backends) and hide it behind dynamic discovery or declarative contracts rather than hardcoded lists or counts.
+3. **Deep Modules First:** Before adding a parser, config loader, or helper, check whether an existing canonical module should own it instead.
+4. **Workflow-First Tests:** Test real end-to-end operator and user workflows in domain-scoped test modules, asserting behavioral invariants rather than internal counts or isolated mocks.
+5. **Small Verified Slices:** Ship one cohesive vertical slice per short-lived branch and PR off `main`, keeping `make lint`, `make test`, `make iac CHECK=1`, and `dbt build` green before merge.
 
 ## Shared Single Sources of Truth
 - Secrets and PG/MinIO clients: `scripts/runtime_secrets.py` (`get_secret`, never raw `*_PASSWORD` env fallbacks).
