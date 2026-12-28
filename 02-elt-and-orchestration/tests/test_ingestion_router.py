@@ -42,7 +42,7 @@ def test_load_connector_config_defaults_and_validation(tmp_path: Path) -> None:
     cfg = load_connector_config({"DUCKDB_PATH": str(tmp_path / "lake.duckdb")})
     assert cfg.source_mode == "synthetic"
     assert cfg.source_erp == "synthetic"
-    assert cfg.ingestion_target == "lakehouse"
+    assert cfg.ingestion_target == "postgres_ods"
     assert cfg.ingestion_tier == 3
     assert cfg.raw_schema == "raw_sis"
     assert cfg.dbt_raw_sis_schema == "raw_sis"
@@ -98,7 +98,7 @@ def test_route_bronze_ingestion_preserves_synthetic_mode(monkeypatch: pytest.Mon
     assert calls == ["sis", "ext:42"]
     assert res.raw_schema == "raw_sis"
     assert res.ods_synced is False
-    assert res.as_asset_value() == "bronze_loaded:synthetic:synthetic:lakehouse:tier3"
+    assert res.as_asset_value() == "bronze_loaded:synthetic:synthetic:postgres_ods:tier3"
 
 
 @pytest.mark.parametrize("erp", CAMPUS_ERPS)

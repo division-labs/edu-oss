@@ -35,8 +35,10 @@ from sqlalchemy.pool import NullPool
 
 from ingestion.connectors.router import (
     ConnectorConfig,
-    make_duckdb_destination,
+    get_ods_pg_connect_kwargs,
+    reconcile_pending_dlt_packages,
     register_campus_connector,
+    resolve_dlt_destination,
     resolve_dlt_schema_contract,
 )
 
@@ -1467,22 +1469,6 @@ def _resolve_case_insensitive_columns(
     return [by_upper[col.upper()] for col in requested if col.upper() in by_upper]
 
 
-def _resolve_postgres_ods_dlt_credentials() -> str:
-    scripts_dir = str(REPO_ROOT / "scripts")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    from runtime_secrets import get_pg_connect_kwargs, get_secret
-
-    kw = get_pg_connect_kwargs()
-    host = os.getenv("ODS_POSTGRES_HOST", "").strip() or str(kw["host"])
-    port = int(os.getenv("ODS_POSTGRES_PORT", "").strip() or str(kw["port"]))
-    db = os.getenv("ODS_POSTGRES_DB", "").strip() or str(kw["dbname"])
-    user = quote_plus(os.getenv("ODS_POSTGRES_USER", "").strip() or str(kw["user"]))
-    pw = quote_plus(get_secret("ODS_POSTGRES_PASSWORD", "") or str(kw["password"]))
-    sslmode = str(kw.get("sslmode", "prefer"))
-    return f"postgresql://{user}:{pw}@{host}:{port}/{db}?sslmode={sslmode}"
-
-
 def run_sql_sis_connector(
     config: ConnectorConfig,
     connection_uri: str | None = None,
@@ -1576,12 +1562,7 @@ def run_sql_sis_connector(
             )
 
         dataset = config.raw_schema
-        if config.ingestion_target == "postgres_ods":
-            destination = dlt.destinations.postgres(_resolve_postgres_ods_dlt_credentials())
-        else:
-            destination = make_duckdb_destination(config.duckdb_path)
-
-        from ingestion.connectors.router import reconcile_pending_dlt_packages
+        destination = resolve_dlt_destination(config)
 
         pipeline = dlt.pipeline(
             pipeline_name=f"campus_sql_{erp}_{config.ingestion_target}",
@@ -1727,24 +1708,7 @@ def _ensure_postgres_ods_load_id_indexes(ods_schema: str, tables: Sequence[str])
 
 
 def _resolve_postgres_ods_psycopg_kwargs() -> dict[str, Any]:
-    scripts_dir = str(REPO_ROOT / "scripts")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    from runtime_secrets import get_pg_connect_kwargs, get_secret
-
-    kw: dict[str, Any] = dict(get_pg_connect_kwargs())
-    if os.getenv("ODS_POSTGRES_HOST", "").strip():
-        kw["host"] = os.getenv("ODS_POSTGRES_HOST", "").strip()
-    if os.getenv("ODS_POSTGRES_PORT", "").strip():
-        kw["port"] = int(os.getenv("ODS_POSTGRES_PORT", "").strip())
-    if os.getenv("ODS_POSTGRES_DB", "").strip():
-        kw["dbname"] = os.getenv("ODS_POSTGRES_DB", "").strip()
-    if os.getenv("ODS_POSTGRES_USER", "").strip():
-        kw["user"] = os.getenv("ODS_POSTGRES_USER", "").strip()
-    ods_pw = get_secret("ODS_POSTGRES_PASSWORD", "")
-    if ods_pw:
-        kw["password"] = ods_pw
-    return kw
+    return get_ods_pg_connect_kwargs()
 
 
 def register_sql_sis_connectors() -> None:

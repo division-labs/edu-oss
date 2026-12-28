@@ -14,9 +14,10 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 import duckdb
+import pyarrow as pa
 import yaml
 from pydantic import BaseModel, Field
 
@@ -139,9 +140,10 @@ class CrossCheckResult:
 
 @dataclass(frozen=True)
 class TransportParityResult:
-    """Result of PostgreSQL ODS to DuckDB transport parity verification."""
+    """Result of upstream ODS / reporting-database to DuckDB transport parity verification."""
 
-    status: Literal["PASS", "FAIL", "skipped_lakehouse_mode"]
+    status: Literal["PASS", "FAIL", "skipped_lakehouse_mode", "skipped_synthetic_mode"]
+    backend: str = "none"
     checked_tables: int = 0
     mismatches: tuple[str, ...] = field(default_factory=tuple)
     detail: str = ""
@@ -331,17 +333,23 @@ def _build_quantized_select(
     rel_sql: str,
     columns: list[tuple[str, str]],
     spec: MartReconciliationSpec,
+    target_dtypes: dict[str, str] | None = None,
 ) -> str:
     """Build a quantized, UTC-normalized SELECT projection matching contract tolerances."""
     tol_lower = {k.lower(): v for k, v in spec.tolerances.items()}
+    tgt_types = target_dtypes or {}
     exprs: list[str] = []
     for col_name, dtype in columns:
         q_col = _quote_ident(col_name)
-        tol = tol_lower.get(col_name.lower())
+        col_l = col_name.lower()
+        tol = tol_lower.get(col_l)
+        eff_tgt_type = tgt_types.get(col_l, dtype).upper()
         if tol and tol.quantize_digits is not None:
             exprs.append(f"ROUND(CAST({q_col} AS DOUBLE), {int(tol.quantize_digits)}) AS {q_col}")
-        elif _is_timestamp_dtype(dtype):
+        elif _is_timestamp_dtype(dtype) or _is_timestamp_dtype(eff_tgt_type):
             exprs.append(f"TIMEZONE('UTC', CAST({q_col} AS TIMESTAMPTZ)) AS {q_col}")
+        elif eff_tgt_type == "BOOLEAN" and dtype.upper() != "BOOLEAN":
+            exprs.append(f"CAST({q_col} AS BOOLEAN) AS {q_col}")
         else:
             exprs.append(q_col)
     return f"SELECT {', '.join(exprs)} FROM {rel_sql}"
@@ -370,6 +378,164 @@ def _values_within_tolerance(
         return a_val == b_val
 
 
+class BaselineSourceAdapter(Protocol):
+    """Pluggable baseline source interface for shadow mart reconciliation."""
+
+    mode: str
+    description: str
+
+    def resolve_relation(
+        self,
+        con: duckdb.DuckDBPyConnection,
+        mart_name: str,
+        spec: MartReconciliationSpec,
+    ) -> tuple[str | None, list[tuple[str, str]], str | None]:
+        """Return `(relation_sql, [(col_name, dtype), ...], label)` or `(None, [], None)` if absent."""
+        ...
+
+    def close(self) -> None: ...
+
+
+class DuckDbSchemaBaselineAdapter:
+    """Resolve legacy baseline relations from an existing schema inside an attached DuckDB catalog."""
+
+    def __init__(self, catalog: str, schema: str | None, *, mode: str = "legacy_schema") -> None:
+        self.mode = mode
+        self._catalog = catalog
+        self._schema = schema
+        self.description = f"{catalog}.{schema}" if schema else catalog
+
+    def resolve_relation(
+        self,
+        con: duckdb.DuckDBPyConnection,
+        mart_name: str,
+        spec: MartReconciliationSpec,
+    ) -> tuple[str | None, list[tuple[str, str]], str | None]:
+        candidates = [self._schema] if self._schema else [spec.schema_name, "main"]
+        for cand_schema in candidates:
+            cols = _get_columns(con, self._catalog, cand_schema, mart_name)
+            if cols:
+                rel = f"{_quote_ident(self._catalog)}.{_quote_ident(cand_schema)}.{_quote_ident(mart_name)}"
+                return rel, cols, f"{self._catalog}.{cand_schema}.{mart_name}"
+        return None, [], None
+
+    def close(self) -> None:
+        return None
+
+
+class FileOfframpBaselineAdapter:
+    """Resolve legacy baseline relations from an off-ramp directory of Parquet or CSV files."""
+
+    mode = "offramp"
+
+    def __init__(self, offramp_dir: Path) -> None:
+        self._dir = offramp_dir
+        self.description = str(offramp_dir)
+
+    def resolve_relation(
+        self,
+        con: duckdb.DuckDBPyConnection,
+        mart_name: str,
+        spec: MartReconciliationSpec,
+    ) -> tuple[str | None, list[tuple[str, str]], str | None]:
+        _ = spec
+        for cand_path, reader_fn in (
+            (self._dir / f"{mart_name}.parquet", lambda p: f"read_parquet({_quote_lit(str(p))})"),
+            (self._dir / "marts" / f"{mart_name}.parquet", lambda p: f"read_parquet({_quote_lit(str(p))})"),
+            (self._dir / f"{mart_name}.csv", lambda p: f"read_csv_auto({_quote_lit(str(p))})"),
+        ):
+            if cand_path.is_file():
+                rel = reader_fn(cand_path)
+                desc_rows = con.execute(f"DESCRIBE SELECT * FROM {rel}").fetchall()
+                cols = [(str(r[0]), str(r[1])) for r in desc_rows]
+                return rel, cols, str(cand_path)
+        return None, [], None
+
+    def close(self) -> None:
+        return None
+
+
+class SqlAlchemyBaselineAdapter:
+    """Resolve legacy baseline relations read-only from SQL Server, Oracle, Postgres, or SQLite via SQLAlchemy."""
+
+    mode = "legacy_sql_uri"
+
+    def __init__(self, sql_uri: str, schema: str | None = None) -> None:
+        import sqlalchemy as sa
+        from sqlalchemy.pool import NullPool
+
+        self._uri = sql_uri
+        self._schema = schema or None
+        self.description = f"{sql_uri.split('://', 1)[0]}://{self._schema or 'default'}"
+        if sql_uri.startswith("sqlite:"):
+            self._engine = sa.create_engine(
+                sql_uri, poolclass=NullPool, connect_args={"check_same_thread": False}
+            )
+        else:
+            self._engine = sa.create_engine(sql_uri, pool_size=2, max_overflow=2)
+        self._inspector = sa.inspect(self._engine)
+        self._registered_views: list[str] = []
+        self._con_ref: duckdb.DuckDBPyConnection | None = None
+
+    def _find_table_in_schema(self, mart_name: str, schema: str | None) -> str | None:
+        names = [
+            *self._inspector.get_table_names(schema=schema),
+            *self._inspector.get_view_names(schema=schema),
+        ]
+        by_lower = {n.lower(): n for n in names}
+        return by_lower.get(mart_name.lower())
+
+    def resolve_relation(
+        self,
+        con: duckdb.DuckDBPyConnection,
+        mart_name: str,
+        spec: MartReconciliationSpec,
+    ) -> tuple[str | None, list[tuple[str, str]], str | None]:
+        import sqlalchemy as sa
+        from sqlalchemy.exc import SQLAlchemyError
+
+        candidates: list[str | None] = [self._schema] if self._schema else [spec.schema_name, None]
+        found_schema: str | None = None
+        actual_name: str | None = None
+        for cand in candidates:
+            try:
+                hit = self._find_table_in_schema(mart_name, cand)
+            except SQLAlchemyError:
+                continue
+            if hit is not None:
+                found_schema = cand
+                actual_name = hit
+                break
+        if actual_name is None:
+            return None, [], None
+
+        meta = sa.MetaData()
+        tbl = sa.Table(actual_name, meta, schema=found_schema, autoload_with=self._engine)
+        with self._engine.connect() as sconn:
+            result = sconn.execute(sa.select(tbl))
+            col_names = list(result.keys())
+            rows = result.fetchall()
+        data_by_col = {col_names[idx]: [r[idx] for r in rows] for idx in range(len(col_names))}
+        arrow_tbl = pa.table(data_by_col) if col_names else pa.table({})
+        view_name = f"__legacy_sql_{len(self._registered_views)}_{mart_name.lower()}"
+        con.register(view_name, arrow_tbl)
+        self._registered_views.append(view_name)
+        self._con_ref = con
+        desc_rows = con.execute(f"DESCRIBE SELECT * FROM {_quote_ident(view_name)}").fetchall()
+        cols = [(str(r[0]), str(r[1])) for r in desc_rows]
+        label = f"{self.mode}:{found_schema + '.' if found_schema else ''}{actual_name}"
+        return _quote_ident(view_name), cols, label
+
+    def close(self) -> None:
+        if self._con_ref is not None:
+            for vname in self._registered_views:
+                try:
+                    self._con_ref.unregister(vname)
+                except duckdb.Error:
+                    pass
+        self._engine.dispose()
+
+
 def _compare_single_mart(
     con: duckdb.DuckDBPyConnection,
     target_catalog: str,
@@ -377,9 +543,7 @@ def _compare_single_mart(
     spec: MartReconciliationSpec,
     defaults: ReconciliationDefaults,
     *,
-    legacy_catalog: str | None,
-    legacy_schema: str | None,
-    offramp_dir: Path | None,
+    baseline_adapter: BaselineSourceAdapter | None,
 ) -> MartReconciliationResult:
     target_cols = _get_columns(con, target_catalog, spec.schema_name, mart_name)
     if not target_cols:
@@ -397,54 +561,32 @@ def _compare_single_mart(
         )
 
     target_rel = f"{_quote_ident(target_catalog)}.{_quote_ident(spec.schema_name)}.{_quote_ident(mart_name)}"
-    target_row_cnt_row = con.execute(f"SELECT COUNT(*) FROM {target_rel}").fetchone()
-    target_rows = int(target_row_cnt_row[0]) if target_row_cnt_row else 0
+    target_cnt_rows = con.execute(f"SELECT COUNT(*) FROM {target_rel}").fetchall()
+    target_rows = int(target_cnt_rows[0][0]) if target_cnt_rows else 0
 
-    legacy_rel: str | None = None
-    legacy_cols: list[tuple[str, str]] = []
-    baseline_label: str | None = None
+    if baseline_adapter is None:
+        return MartReconciliationResult(
+            mart_name=mart_name,
+            schema_name=spec.schema_name,
+            tier=spec.tier,
+            status="UNVERIFIED_BASELINE",
+            baseline_attached=False,
+            baseline_source=None,
+            legacy_rows=0,
+            target_rows=target_rows,
+            row_delta=0,
+            detail="No legacy baseline attached; self-comparison skipped to prevent false certification.",
+        )
 
-    if offramp_dir is not None:
-        for cand_path, reader_fn in (
-            (offramp_dir / f"{mart_name}.parquet", lambda p: f"read_parquet({_quote_lit(str(p))})"),
-            (offramp_dir / "marts" / f"{mart_name}.parquet", lambda p: f"read_parquet({_quote_lit(str(p))})"),
-            (offramp_dir / f"{mart_name}.csv", lambda p: f"read_csv_auto({_quote_lit(str(p))})"),
-        ):
-            if cand_path.is_file():
-                legacy_rel = reader_fn(cand_path)
-                desc_rows = con.execute(f"DESCRIBE SELECT * FROM {legacy_rel}").fetchall()
-                legacy_cols = [(str(r[0]), str(r[1])) for r in desc_rows]
-                baseline_label = str(cand_path)
-                break
-    elif legacy_catalog is not None:
-        for cand_schema in ([legacy_schema] if legacy_schema else [spec.schema_name, "main"]):
-            legacy_cols = _get_columns(con, legacy_catalog, cand_schema, mart_name)
-            if legacy_cols:
-                legacy_rel = f"{_quote_ident(legacy_catalog)}.{_quote_ident(cand_schema)}.{_quote_ident(mart_name)}"
-                baseline_label = f"{legacy_catalog}.{cand_schema}.{mart_name}"
-                break
-
+    legacy_rel, legacy_cols, baseline_label = baseline_adapter.resolve_relation(con, mart_name, spec)
     if legacy_rel is None:
-        if legacy_catalog is None and legacy_schema is None and offramp_dir is None:
-            return MartReconciliationResult(
-                mart_name=mart_name,
-                schema_name=spec.schema_name,
-                tier=spec.tier,
-                status="UNVERIFIED_BASELINE",
-                baseline_attached=False,
-                baseline_source=None,
-                legacy_rows=0,
-                target_rows=target_rows,
-                row_delta=0,
-                detail="No legacy baseline attached; self-comparison skipped to prevent false certification.",
-            )
         return MartReconciliationResult(
             mart_name=mart_name,
             schema_name=spec.schema_name,
             tier=spec.tier,
             status="FAIL",
             baseline_attached=True,
-            baseline_source=legacy_schema or str(offramp_dir),
+            baseline_source=baseline_adapter.description,
             legacy_rows=0,
             target_rows=target_rows,
             row_delta=target_rows,
@@ -498,8 +640,9 @@ def _compare_single_mart(
         )
 
     leg_shared_cols = [(leg_map[k][0], leg_map[k][1]) for k in shared_keys]
-    q_leg = _build_quantized_select(legacy_rel, leg_shared_cols, spec)
-    q_tgt = _build_quantized_select(target_rel, shared_cols, spec)
+    target_dtype_map = {col.lower(): dt for col, dt in shared_cols}
+    q_leg = _build_quantized_select(legacy_rel, leg_shared_cols, spec, target_dtypes=target_dtype_map)
+    q_tgt = _build_quantized_select(target_rel, shared_cols, spec, target_dtypes=target_dtype_map)
 
     if not pk_cols:
         extra_tgt_row = con.execute(f"SELECT COUNT(*) FROM (({q_tgt}) EXCEPT ({q_leg}))").fetchone()
@@ -682,98 +825,254 @@ def _run_cross_checks(
     return tuple(results)
 
 
+class TransportParityBackend(Protocol):
+    """Pluggable Bronze upstream-to-DuckDB transport parity verifier."""
+
+    name: str
+
+    def check(self, con: duckdb.DuckDBPyConnection, cfg: ConnectorConfig) -> TransportParityResult: ...
+
+
+class SkippedTransportParityBackend:
+    """No-op transport parity backend for synthetic demos or non-SQL lakehouse feeds."""
+
+    def __init__(
+        self,
+        *,
+        status: Literal["skipped_lakehouse_mode", "skipped_synthetic_mode"],
+        detail: str,
+    ) -> None:
+        self.name = status
+        self._status: Literal["skipped_lakehouse_mode", "skipped_synthetic_mode"] = status
+        self._detail = detail
+
+    def check(self, con: duckdb.DuckDBPyConnection, cfg: ConnectorConfig) -> TransportParityResult:
+        _ = con, cfg
+        return TransportParityResult(status=self._status, backend=self.name, detail=self._detail)
+
+
+class PostgresOdsParityBackend:
+    """Verify PostgreSQL ODS (local or external) row counts and `_dlt_load_id` watermarks against DuckDB."""
+
+    name = "postgres_ods"
+
+    def check(self, con: duckdb.DuckDBPyConnection, cfg: ConnectorConfig) -> TransportParityResult:
+        import psycopg2
+        from psycopg2 import sql as pg_sql
+        from ingestion.connectors.router import _get_ods_pg_connect_kwargs
+
+        explicit_schema = os.getenv("ODS_POSTGRES_SCHEMA", "").strip()
+        candidate_schemas = [explicit_schema] if explicit_schema else ["ods", cfg.raw_schema]
+        ods_schema = candidate_schemas[0]
+        table_names: list[str] = []
+        for cand in candidate_schemas:
+            rows = con.execute(
+                """
+                SELECT table_name
+                FROM information_schema.tables
+                WHERE LOWER(table_schema) = LOWER(?)
+                  AND table_name NOT LIKE '_dlt_%'
+                ORDER BY table_name
+                """,
+                [cand],
+            ).fetchall()
+            if rows:
+                ods_schema = cand
+                table_names = [str(r[0]) for r in rows]
+                break
+
+        if not table_names:
+            return TransportParityResult(
+                status="FAIL",
+                backend=self.name,
+                checked_tables=0,
+                mismatches=("No DuckDB ODS tables found for postgres_ods transport parity.",),
+                detail=f"Expected mirrored tables in DuckDB schema(s): {candidate_schemas}.",
+            )
+
+        current_db = str(con.execute("SELECT current_database()").fetchone()[0])  # type: ignore[index]
+        mismatches: list[str] = []
+        pg_kwargs = _get_ods_pg_connect_kwargs()
+        pg_con = psycopg2.connect(**pg_kwargs)
+        try:
+            with pg_con.cursor() as pg_cur:
+                for tbl in table_names:
+                    duck_cnt_row = con.execute(
+                        f"SELECT COUNT(*) FROM {_quote_ident(ods_schema)}.{_quote_ident(tbl)}"
+                    ).fetchone()
+                    duck_cnt = int(duck_cnt_row[0]) if duck_cnt_row else 0
+                    pg_cur.execute(
+                        pg_sql.SQL("SELECT COUNT(*) FROM {}.{}").format(
+                            pg_sql.Identifier(ods_schema),
+                            pg_sql.Identifier(tbl),
+                        )
+                    )
+                    pg_row = pg_cur.fetchone()
+                    pg_cnt = int(pg_row[0]) if pg_row else 0
+                    if duck_cnt != pg_cnt:
+                        mismatches.append(f"{ods_schema}.{tbl}: pg_rows={pg_cnt} != duckdb_rows={duck_cnt}")
+                        continue
+
+                    duck_cols = {c.lower() for c, _ in _get_columns(con, current_db, ods_schema, tbl)}
+                    if "_ods_source_load_id" in duck_cols:
+                        duck_wm_row = con.execute(
+                            f'SELECT MAX("_ods_source_load_id") FROM {_quote_ident(ods_schema)}.{_quote_ident(tbl)}'
+                        ).fetchone()
+                        duck_wm = str(duck_wm_row[0]) if duck_wm_row and duck_wm_row[0] is not None else ""
+                        pg_cur.execute(
+                            "SELECT 1 FROM information_schema.columns "
+                            "WHERE LOWER(table_schema) = LOWER(%s) AND LOWER(table_name) = LOWER(%s) "
+                            "AND LOWER(column_name) = '_dlt_load_id'",
+                            (ods_schema, tbl),
+                        )
+                        if pg_cur.fetchone() is not None:
+                            pg_cur.execute(
+                                pg_sql.SQL('SELECT MAX("_dlt_load_id") FROM {}.{}').format(
+                                    pg_sql.Identifier(ods_schema),
+                                    pg_sql.Identifier(tbl),
+                                )
+                            )
+                            pg_wm_row = pg_cur.fetchone()
+                            pg_wm = str(pg_wm_row[0]) if pg_wm_row and pg_wm_row[0] is not None else ""
+                            if pg_wm != duck_wm:
+                                mismatches.append(
+                                    f"{ods_schema}.{tbl}: pg_watermark={pg_wm!r} != duckdb_watermark={duck_wm!r}"
+                                )
+        finally:
+            pg_con.close()
+
+        return TransportParityResult(
+            status="PASS" if not mismatches else "FAIL",
+            backend=self.name,
+            checked_tables=len(table_names),
+            mismatches=tuple(mismatches),
+            detail="All PostgreSQL ODS tables match DuckDB mirror counts and watermarks."
+            if not mismatches
+            else "ODS row-count or watermark mismatch detected.",
+        )
+
+
+class SqlReportingOdsParityBackend:
+    """Verify non-Postgres SQL reporting ODS (SQL Server, Oracle, SQLite, etc.) row counts against DuckDB Bronze."""
+
+    name = "sql_reporting_ods"
+
+    def __init__(self, source_uri: str, source_schema: str | None = None) -> None:
+        self._uri = source_uri
+        self._schema = source_schema or None
+
+    def check(self, con: duckdb.DuckDBPyConnection, cfg: ConnectorConfig) -> TransportParityResult:
+        import sqlalchemy as sa
+        from sqlalchemy.pool import NullPool
+
+        duck_schema = cfg.raw_schema
+        rows = con.execute(
+            """
+            SELECT table_name
+            FROM information_schema.tables
+            WHERE LOWER(table_schema) = LOWER(?)
+              AND table_name NOT LIKE '_dlt_%'
+            ORDER BY table_name
+            """,
+            [duck_schema],
+        ).fetchall()
+        table_names = [str(r[0]) for r in rows]
+        if not table_names:
+            return TransportParityResult(
+                status="FAIL",
+                backend=self.name,
+                checked_tables=0,
+                mismatches=(f"No DuckDB Bronze tables found in {duck_schema} for SQL reporting ODS parity.",),
+                detail=f"Expected extracted tables in DuckDB schema '{duck_schema}'.",
+            )
+
+        if self._uri.startswith("sqlite:"):
+            engine = sa.create_engine(
+                self._uri, poolclass=NullPool, connect_args={"check_same_thread": False}
+            )
+        else:
+            engine = sa.create_engine(self._uri, pool_size=2, max_overflow=2)
+
+        mismatches: list[str] = []
+        try:
+            insp = sa.inspect(engine)
+            upstream_by_lower = {
+                n.lower(): n
+                for n in [*insp.get_table_names(schema=self._schema), *insp.get_view_names(schema=self._schema)]
+            }
+            meta = sa.MetaData()
+            with engine.connect() as sconn:
+                for tbl in table_names:
+                    duck_cnt_row = con.execute(
+                        f"SELECT COUNT(*) FROM {_quote_ident(duck_schema)}.{_quote_ident(tbl)}"
+                    ).fetchone()
+                    duck_cnt = int(duck_cnt_row[0]) if duck_cnt_row else 0
+                    actual_up = upstream_by_lower.get(tbl.lower())
+                    if actual_up is None:
+                        mismatches.append(f"{duck_schema}.{tbl}: missing upstream table in reporting ODS")
+                        continue
+                    sa_tbl = sa.Table(actual_up, meta, schema=self._schema, autoload_with=engine)
+                    up_cnt = int(sconn.execute(sa.select(sa.func.count()).select_from(sa_tbl)).scalar_one())
+                    if duck_cnt != up_cnt:
+                        mismatches.append(
+                            f"{duck_schema}.{tbl}: upstream_rows={up_cnt} != duckdb_rows={duck_cnt}"
+                        )
+        finally:
+            engine.dispose()
+
+        return TransportParityResult(
+            status="PASS" if not mismatches else "FAIL",
+            backend=self.name,
+            checked_tables=len(table_names),
+            mismatches=tuple(mismatches),
+            detail="All SQL reporting ODS tables match DuckDB Bronze row counts."
+            if not mismatches
+            else "SQL reporting ODS row-count mismatch detected.",
+        )
+
+
+def select_transport_parity_backend(
+    cfg: ConnectorConfig,
+    *,
+    source_sql_uri: str = "",
+) -> TransportParityBackend:
+    """Select the appropriate transport parity backend from ConnectorConfig and environment."""
+    if cfg.source_mode == "synthetic":
+        return SkippedTransportParityBackend(
+            status="skipped_synthetic_mode",
+            detail="SOURCE_MODE=synthetic; campus ODS transport parity check skipped cleanly.",
+        )
+
+    sis_target = cfg.target_for_source(cfg.source_erp)
+    if sis_target == "postgres_ods":
+        return PostgresOdsParityBackend()
+
+    resolved_sql_uri = source_sql_uri.strip() or os.getenv("CAMPUS_SQL_URI", "").strip()
+    if not resolved_sql_uri and cfg.source_erp in {"banner", "peoplesoft", "jenzabar"} and os.getenv("CAMPUS_SQL_HOST", "").strip():
+        from ingestion.connectors.sql_sis import build_sql_erp_connection_uri
+
+        resolved_sql_uri = build_sql_erp_connection_uri(cfg.source_erp)  # type: ignore[arg-type]
+
+    if resolved_sql_uri and cfg.source_erp in {"banner", "peoplesoft", "jenzabar"}:
+        return SqlReportingOdsParityBackend(
+            source_uri=resolved_sql_uri,
+            source_schema=os.getenv("CAMPUS_SQL_SCHEMA", "").strip() or None,
+        )
+
+    return SkippedTransportParityBackend(
+        status="skipped_lakehouse_mode",
+        detail=f"INGESTION_TARGET={sis_target}; no SQL reporting ODS URI configured, transport parity skipped cleanly.",
+    )
+
+
 def _check_transport_parity(
     con: duckdb.DuckDBPyConnection,
     cfg: ConnectorConfig,
+    *,
+    source_sql_uri: str = "",
 ) -> TransportParityResult:
-    if cfg.ingestion_target != "postgres_ods":
-        return TransportParityResult(
-            status="skipped_lakehouse_mode",
-            detail=f"INGESTION_TARGET={cfg.ingestion_target}; PostgreSQL ODS parity check skipped cleanly.",
-        )
-
-    import psycopg2
-    from psycopg2 import sql as pg_sql
-    from ingestion.connectors.router import _get_ods_pg_connect_kwargs
-
-    ods_schema = os.getenv("ODS_POSTGRES_SCHEMA", "ods").strip() or "ods"
-    duck_ods_tables = con.execute(
-        """
-        SELECT table_name
-        FROM information_schema.tables
-        WHERE LOWER(table_schema) = LOWER(?)
-          AND table_name NOT LIKE '_dlt_%'
-        ORDER BY table_name
-        """,
-        [ods_schema],
-    ).fetchall()
-    table_names = [str(r[0]) for r in duck_ods_tables]
-    if not table_names:
-        return TransportParityResult(
-            status="FAIL",
-            checked_tables=0,
-            mismatches=("No DuckDB ODS tables found for postgres_ods transport parity.",),
-            detail="Expected mirrored tables in DuckDB ODS schema.",
-        )
-
-    mismatches: list[str] = []
-    pg_kwargs = _get_ods_pg_connect_kwargs()
-    pg_con = psycopg2.connect(**pg_kwargs)
-    try:
-        with pg_con.cursor() as pg_cur:
-            for tbl in table_names:
-                duck_cnt_row = con.execute(
-                    f"SELECT COUNT(*) FROM {_quote_ident(ods_schema)}.{_quote_ident(tbl)}"
-                ).fetchone()
-                duck_cnt = int(duck_cnt_row[0]) if duck_cnt_row else 0
-                pg_cur.execute(
-                    pg_sql.SQL("SELECT COUNT(*) FROM {}.{}").format(
-                        pg_sql.Identifier(ods_schema),
-                        pg_sql.Identifier(tbl),
-                    )
-                )
-                pg_row = pg_cur.fetchone()
-                pg_cnt = int(pg_row[0]) if pg_row else 0
-                if duck_cnt != pg_cnt:
-                    mismatches.append(f"{ods_schema}.{tbl}: pg_rows={pg_cnt} != duckdb_rows={duck_cnt}")
-                    continue
-
-                duck_cols = {c.lower() for c, _ in _get_columns(con, "memory" if False else str(con.execute("SELECT current_database()").fetchone()[0]), ods_schema, tbl)}  # type: ignore[index]
-                if "_ods_source_load_id" in duck_cols:
-                    duck_wm_row = con.execute(
-                        f'SELECT MAX("_ods_source_load_id") FROM {_quote_ident(ods_schema)}.{_quote_ident(tbl)}'
-                    ).fetchone()
-                    duck_wm = str(duck_wm_row[0]) if duck_wm_row and duck_wm_row[0] is not None else ""
-                    pg_cur.execute(
-                        "SELECT 1 FROM information_schema.columns "
-                        "WHERE LOWER(table_schema) = LOWER(%s) AND LOWER(table_name) = LOWER(%s) "
-                        "AND LOWER(column_name) = '_dlt_load_id'",
-                        (ods_schema, tbl),
-                    )
-                    if pg_cur.fetchone() is not None:
-                        pg_cur.execute(
-                            pg_sql.SQL('SELECT MAX("_dlt_load_id") FROM {}.{}').format(
-                                pg_sql.Identifier(ods_schema),
-                                pg_sql.Identifier(tbl),
-                            )
-                        )
-                        pg_wm_row = pg_cur.fetchone()
-                        pg_wm = str(pg_wm_row[0]) if pg_wm_row and pg_wm_row[0] is not None else ""
-                        if pg_wm != duck_wm:
-                            mismatches.append(
-                                f"{ods_schema}.{tbl}: pg_watermark={pg_wm!r} != duckdb_watermark={duck_wm!r}"
-                            )
-    finally:
-        pg_con.close()
-
-    return TransportParityResult(
-        status="PASS" if not mismatches else "FAIL",
-        checked_tables=len(table_names),
-        mismatches=tuple(mismatches),
-        detail="All PostgreSQL ODS tables match DuckDB mirror counts and watermarks."
-        if not mismatches
-        else "ODS row-count or watermark mismatch detected.",
-    )
+    backend = select_transport_parity_backend(cfg, source_sql_uri=source_sql_uri)
+    return backend.check(con, cfg)
 
 
 def _render_markdown_report(report: ReconciliationReport) -> str:
@@ -828,7 +1127,9 @@ def run_reconciliation(
     duckdb_path: Path | None = None,
     legacy_schema: str = "",
     legacy_db: Path | None = None,
+    legacy_sql_uri: str = "",
     offramp_dir: Path | None = None,
+    source_sql_uri: str = "",
     marts: tuple[str, ...] = (),
     strict: bool = False,
     require_baseline: bool = False,
@@ -844,74 +1145,75 @@ def run_reconciliation(
 
     leg_schema = legacy_schema.strip()
     leg_db = legacy_db if (legacy_db is not None and str(legacy_db).strip()) else None
+    leg_sql = legacy_sql_uri.strip()
     offramp = offramp_dir if (offramp_dir is not None and str(offramp_dir).strip()) else None
     if offramp is not None and offramp.is_file() and offramp.suffix.lower() == ".duckdb":
         leg_db = offramp
         offramp = None
-    baseline_attached = bool(leg_schema or leg_db is not None or offramp is not None)
-    if offramp is not None:
-        baseline_mode = "offramp"
-    elif leg_db is not None:
-        baseline_mode = "legacy_db"
-    elif leg_schema:
-        baseline_mode = "legacy_schema"
-    else:
-        baseline_mode = "none"
 
     with _open_duckdb_readonly_safe(db_path) as con:
         target_catalog = str(con.execute("SELECT current_database()").fetchone()[0])  # type: ignore[index]
-        legacy_catalog: str | None = None
-        resolved_legacy_schema: str | None = leg_schema or None
-
-        if leg_db is not None:
+        baseline_adapter: BaselineSourceAdapter | None = None
+        if offramp is not None:
+            baseline_adapter = FileOfframpBaselineAdapter(offramp)
+        elif leg_sql:
+            baseline_adapter = SqlAlchemyBaselineAdapter(leg_sql, schema=leg_schema or None)
+        elif leg_db is not None:
             if not leg_db.exists():
                 raise FileNotFoundError(f"LEGACY_DB not found: {leg_db}")
             con.execute(f"ATTACH {_quote_lit(str(leg_db))} AS legacy_baseline (READ_ONLY)")
-            legacy_catalog = "legacy_baseline"
-        elif leg_schema:
-            legacy_catalog = target_catalog
-
-        gold_rows = con.execute(
-            "SELECT LOWER(table_schema), LOWER(table_name) FROM information_schema.tables "
-            "WHERE LOWER(table_catalog) = LOWER(?) AND LOWER(table_schema) IN ('main_gold', 'main_semantic') "
-            "ORDER BY 1, 2",
-            [target_catalog],
-        ).fetchall()
-        discovered_schemas: dict[str, str] = {str(r[1]): str(r[0]) for r in gold_rows}
-        available_gold = set(discovered_schemas)
-        gov = load_governance_manifest(repo_root=REPO_ROOT)
-
-        mart_specs: dict[str, MartReconciliationSpec] = dict(specs.marts)
-        for tbl_name, schema_name in discovered_schemas.items():
-            if tbl_name not in {k.lower() for k in mart_specs}:
-                gov_spec = gov.models.get(f"{schema_name}.{tbl_name}".lower())
-                mart_specs[tbl_name] = MartReconciliationSpec(
-                    schema_name=schema_name,
-                    tier=3,
-                    primary_key=list(gov_spec.primary_key) if gov_spec else [],
-                    exclude_columns=list(specs.defaults.exclude_columns),
-                )
-
-        mart_filter = {m.strip().lower() for m in marts if m.strip()}
-        mart_results: list[MartReconciliationResult] = []
-        for mart_name, spec in mart_specs.items():
-            if mart_filter and mart_name.lower() not in mart_filter:
-                continue
-            mart_results.append(
-                _compare_single_mart(
-                    con,
-                    target_catalog,
-                    mart_name,
-                    spec,
-                    specs.defaults,
-                    legacy_catalog=legacy_catalog,
-                    legacy_schema=resolved_legacy_schema,
-                    offramp_dir=offramp,
-                )
+            baseline_adapter = DuckDbSchemaBaselineAdapter(
+                "legacy_baseline", leg_schema or None, mode="legacy_db"
             )
+        elif leg_schema:
+            baseline_adapter = DuckDbSchemaBaselineAdapter(target_catalog, leg_schema, mode="legacy_schema")
 
-        cross_checks = _run_cross_checks(con, specs, available_gold)
-        transport = _check_transport_parity(con, cfg)
+        baseline_attached = baseline_adapter is not None
+        baseline_mode = baseline_adapter.mode if baseline_adapter is not None else "none"
+
+        try:
+            gold_rows = con.execute(
+                "SELECT LOWER(table_schema), LOWER(table_name) FROM information_schema.tables "
+                "WHERE LOWER(table_catalog) = LOWER(?) AND LOWER(table_schema) IN ('main_gold', 'main_semantic') "
+                "ORDER BY 1, 2",
+                [target_catalog],
+            ).fetchall()
+            discovered_schemas: dict[str, str] = {str(r[1]): str(r[0]) for r in gold_rows}
+            available_gold = set(discovered_schemas)
+            gov = load_governance_manifest(repo_root=REPO_ROOT)
+
+            mart_specs: dict[str, MartReconciliationSpec] = dict(specs.marts)
+            for tbl_name, schema_name in discovered_schemas.items():
+                if tbl_name not in {k.lower() for k in mart_specs}:
+                    gov_spec = gov.models.get(f"{schema_name}.{tbl_name}".lower())
+                    mart_specs[tbl_name] = MartReconciliationSpec(
+                        schema_name=schema_name,
+                        tier=3,
+                        primary_key=list(gov_spec.primary_key) if gov_spec else [],
+                        exclude_columns=list(specs.defaults.exclude_columns),
+                    )
+
+            mart_filter = {m.strip().lower() for m in marts if m.strip()}
+            mart_results: list[MartReconciliationResult] = []
+            for mart_name, spec in mart_specs.items():
+                if mart_filter and mart_name.lower() not in mart_filter:
+                    continue
+                mart_results.append(
+                    _compare_single_mart(
+                        con,
+                        target_catalog,
+                        mart_name,
+                        spec,
+                        specs.defaults,
+                        baseline_adapter=baseline_adapter,
+                    )
+                )
+
+            cross_checks = _run_cross_checks(con, specs, available_gold)
+            transport = _check_transport_parity(con, cfg, source_sql_uri=source_sql_uri)
+        finally:
+            if baseline_adapter is not None:
+                baseline_adapter.close()
 
     any_mart_fail = any(mr.status == "FAIL" for mr in mart_results)
     any_cc_fail = any(cc.status == "FAIL" for cc in cross_checks)
@@ -949,9 +1251,10 @@ def run_reconciliation(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run contract-driven edu-oss Gold mart reconciliation.")
     parser.add_argument("--duckdb-path", default="", help="Override DuckDB lakehouse path.")
-    parser.add_argument("--legacy-schema", default=os.getenv("LEGACY_SCHEMA", ""), help="Legacy DuckDB schema name.")
+    parser.add_argument("--legacy-schema", default=os.getenv("LEGACY_SCHEMA", ""), help="Legacy DuckDB or SQL schema name.")
     parser.add_argument("--legacy-db", default=os.getenv("LEGACY_DB", ""), help="External legacy DuckDB file path.")
-    parser.add_argument("--offramp", default=os.getenv("OFFRAMP", ""), help="Directory containing baseline Parquet files.")
+    parser.add_argument("--legacy-sql-uri", default=os.getenv("LEGACY_SQL_URI", ""), help="Read-only SQLAlchemy URI for SQL Server/Oracle/Postgres reporting baseline.")
+    parser.add_argument("--offramp", default=os.getenv("OFFRAMP", ""), help="Directory containing baseline Parquet/CSV files.")
     parser.add_argument("--marts", default=os.getenv("MARTS", ""), help="Optional comma-separated mart filter.")
     parser.add_argument("--strict", action="store_true", help="Exit non-zero on variances or failed checks.")
     parser.add_argument("--require-baseline", action="store_true", help="Fail if no legacy baseline is attached.")
@@ -983,6 +1286,7 @@ def main(argv: list[str] | None = None) -> int:
             duckdb_path=Path(args.duckdb_path).expanduser() if args.duckdb_path.strip() else None,
             legacy_schema=args.legacy_schema,
             legacy_db=Path(args.legacy_db).expanduser() if args.legacy_db.strip() else None,
+            legacy_sql_uri=args.legacy_sql_uri,
             offramp_dir=Path(args.offramp).expanduser() if args.offramp.strip() else None,
             marts=mart_tuple,
             strict=strict_flag,

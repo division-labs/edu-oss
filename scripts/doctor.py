@@ -31,6 +31,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from scripts.runtime_env import resolve_ods_topology
 from scripts.validate_env import validate_environment
 
 STATUS_PASS = "PASS"
@@ -497,50 +498,61 @@ def check_data_and_ferpa(
     else:
         results.append(CheckResult("data_ferpa", "bronze_schema_contract", STATUS_PASS, "Synthetic mode active (campus contract gate optional)"))
 
-    inspector = pg_inspector or _default_pg_inspector
-    try:
-        roles, policy_cnt = inspector(env_map)
-        bad_roles = [name for name, is_super, bypass in roles if is_super or bypass]
-        if bad_roles:
-            results.append(
-                CheckResult(
-                    "data_ferpa",
-                    "postgres_rls_and_roles",
-                    STATUS_FAIL,
-                    f"Privileged bypass on non-admin roles: {', '.join(bad_roles)}",
-                    "Re-apply `01-oltp-olap-and-dba/sql/rls_policies.sql` & `analyst_rbac_roles.sql`.",
-                )
-            )
-        elif not roles or policy_cnt == 0:
-            results.append(
-                CheckResult(
-                    "data_ferpa",
-                    "postgres_rls_and_roles",
-                    STATUS_FAIL,
-                    f"Missing RBAC roles ({len(roles)}) or RLS policies ({policy_cnt})",
-                    "Apply `01-oltp-olap-and-dba/sql/rls_policies.sql` & `analyst_rbac_roles.sql`.",
-                )
-            )
-        else:
-            results.append(
-                CheckResult(
-                    "data_ferpa",
-                    "postgres_rls_and_roles",
-                    STATUS_PASS,
-                    f"Verified {len(roles)} NOBYPASSRLS non-superuser roles and {policy_cnt} RLS policies",
-                )
-            )
-    except (OSError, RuntimeError, ValueError, psycopg2.Error) as exc:
-        st = STATUS_FAIL if eduoss_env in {"production", "sandbox"} else STATUS_WARN
+    ods_topo = resolve_ods_topology(env_map)
+    if not ods_topo["uses_local_postgres"] and pg_inspector is None:
         results.append(
             CheckResult(
                 "data_ferpa",
                 "postgres_rls_and_roles",
-                st,
-                f"PostgreSQL unreachable for RLS check ({exc})",
-                "Start the stack via `make demo-up` (or `make prod-up` in production).",
+                STATUS_PASS,
+                f"Local PostgreSQL ODS skipped cleanly (topology={ods_topo['mode']})",
             )
         )
+    else:
+        inspector = pg_inspector or _default_pg_inspector
+        try:
+            roles, policy_cnt = inspector(env_map)
+            bad_roles = [name for name, is_super, bypass in roles if is_super or bypass]
+            if bad_roles:
+                results.append(
+                    CheckResult(
+                        "data_ferpa",
+                        "postgres_rls_and_roles",
+                        STATUS_FAIL,
+                        f"Privileged bypass on non-admin roles: {', '.join(bad_roles)}",
+                        "Re-apply `01-oltp-olap-and-dba/sql/rls_policies.sql` & `analyst_rbac_roles.sql`.",
+                    )
+                )
+            elif not roles or policy_cnt == 0:
+                results.append(
+                    CheckResult(
+                        "data_ferpa",
+                        "postgres_rls_and_roles",
+                        STATUS_FAIL,
+                        f"Missing RBAC roles ({len(roles)}) or RLS policies ({policy_cnt})",
+                        "Apply `01-oltp-olap-and-dba/sql/rls_policies.sql` & `analyst_rbac_roles.sql`.",
+                    )
+                )
+            else:
+                results.append(
+                    CheckResult(
+                        "data_ferpa",
+                        "postgres_rls_and_roles",
+                        STATUS_PASS,
+                        f"Verified {len(roles)} NOBYPASSRLS non-superuser roles and {policy_cnt} RLS policies",
+                    )
+                )
+        except (OSError, RuntimeError, ValueError, psycopg2.Error) as exc:
+            st = STATUS_FAIL if eduoss_env in {"production", "sandbox"} else STATUS_WARN
+            results.append(
+                CheckResult(
+                    "data_ferpa",
+                    "postgres_rls_and_roles",
+                    st,
+                    f"PostgreSQL unreachable for RLS check ({exc})",
+                    "Start the stack via `make demo-up` (or `make prod-up` in production).",
+                )
+            )
 
     audit_log = data_dir / "audit" / "ai_query_audit.jsonl"
     if audit_log.is_file():

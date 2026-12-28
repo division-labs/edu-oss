@@ -769,6 +769,7 @@
         "profiles": {
           "items": {
             "enum": [
+              "ods",
               "demo-auth",
               "idp-mfa",
               "mail-demo",
@@ -897,7 +898,7 @@
           "type": "string"
         },
         "ingestion_target": {
-          "default": "lakehouse",
+          "default": "postgres_ods",
           "enum": [
             "lakehouse",
             "postgres_ods"

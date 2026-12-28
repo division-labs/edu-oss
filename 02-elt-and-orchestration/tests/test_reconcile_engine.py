@@ -67,8 +67,8 @@ def test_unverified_baseline_when_no_legacy_attached_and_lakehouse_skips_postgre
     _seed_sample_gold(db_path)
     out_dir = tmp_path / "exports"
     cfg = ConnectorConfig(
-        source_mode="synthetic",
-        source_erp="synthetic",
+        source_mode="campus",
+        source_erp="csv",
         ingestion_target="lakehouse",
         ingestion_tier=3,
         duckdb_path=db_path,

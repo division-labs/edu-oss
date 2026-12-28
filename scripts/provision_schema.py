@@ -6,12 +6,19 @@ import csv
 import json
 import os
 import re
+import sys
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-ProfileName = Literal["demo-auth", "idp-mfa", "mail-demo", "admin", "ide", "multiuser", "ml", "gpu", "decider"]
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from scripts.runtime_env import uses_local_postgres_ods
+
+ProfileName = Literal["ods", "demo-auth", "idp-mfa", "mail-demo", "admin", "ide", "multiuser", "ml", "gpu", "decider"]
 SecurityProfile = Literal["demo", "standup"]
 SystemRole = Literal["sis_erp", "lms", "crm", "aid", "clearinghouse", "finance_gl", "advancement"]
 AuthMode = Literal["none", "env_secret", "docker_secret_file", "oauth2_client_credentials", "sftp_key"]
@@ -59,7 +66,7 @@ class RuntimeSizingConfig(BaseModel):
     duckdb_threads: int = Field(default=2, ge=1, le=32)
     dlt_workers: int = Field(default=1, ge=1, le=8)
     seed_scale: Literal["ci", "full"] = "full"
-    profiles: list[ProfileName] = Field(default_factory=lambda: ["demo-auth", "admin", "ide", "mail-demo"])
+    profiles: list[ProfileName] = Field(default_factory=lambda: ["ods", "demo-auth", "admin", "ide", "mail-demo"])
     pull_policy: Literal["missing", "always", "never"] = "missing"
     ollama_host: str = "http://host.docker.internal:11434"
     ollama_upstream: str = ""
@@ -98,7 +105,7 @@ class SystemConnectorSpec(BaseModel):
     system_id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")
     system_role: SystemRole
     vendor: str = Field(min_length=1)
-    ingestion_target: Literal["lakehouse", "postgres_ods"] = "lakehouse"
+    ingestion_target: Literal["lakehouse", "postgres_ods"] = "postgres_ods"
     ingestion_tier: Literal[1, 2, 3] = 3
     host_or_url: str = ""
     auth_mode: AuthMode = "env_secret"
@@ -413,15 +420,33 @@ def provision_to_env_overrides(
     detected_mem_gib: float | None = None,
 ) -> dict[str, str]:
     """Translate a validated `EduossProvisionConfig` into `.env` / Compose environment variables."""
-    base_profiles = list(cfg.runtime.profiles)
+    base_profiles: list[ProfileName] = list(cfg.runtime.profiles)
     if cfg.email.mode == "mailpit_demo" and "mail-demo" not in base_profiles:
         base_profiles.append("mail-demo")
+    active_sis = next((s for s in cfg.systems if s.enabled and s.system_role == "sis_erp"), None)
+    default_target = active_sis.ingestion_target if active_sis else "postgres_ods"
+    source_targets = {
+        s.vendor.strip().lower(): s.ingestion_target
+        for s in cfg.systems
+        if s.enabled and s.vendor.strip()
+    }
+    need_local_ods = uses_local_postgres_ods(
+        {
+            "SOURCE_MODE": cfg.source_mode,
+            "INGESTION_TARGET": default_target,
+            "EDUOSS_SOURCE_TARGETS_JSON": json.dumps(source_targets, sort_keys=True),
+        }
+    )
+    if need_local_ods and "ods" not in base_profiles:
+        base_profiles.insert(0, "ods")
+    elif not need_local_ods and "ods" in base_profiles:
+        base_profiles = [p for p in base_profiles if p != "ods"]
+
     profiles = resolve_profiles(
         base_profiles,
         detected_mem_gib=detected_mem_gib,
         configured_mem_gb=cfg.runtime.memory_gb,
     )
-    active_sis = next((s for s in cfg.systems if s.enabled and s.system_role == "sis_erp"), None)
     all_blackouts: list[str] = []
     for sys_spec in cfg.systems:
         if sys_spec.enabled:
@@ -484,7 +509,8 @@ def provision_to_env_overrides(
         "EDUOSS_REQUIRE_FILE_SECRETS": "true" if cfg.security.require_file_secrets else "false",
         "SOURCE_MODE": cfg.source_mode,
         "SOURCE_ERP": active_sis.vendor.lower() if (cfg.source_mode == "campus" and active_sis) else "",
-        "INGESTION_TARGET": active_sis.ingestion_target if active_sis else "lakehouse",
+        "INGESTION_TARGET": default_target,
+        "EDUOSS_SOURCE_TARGETS_JSON": json.dumps(source_targets, separators=(",", ":"), sort_keys=True) if source_targets else "",
         "INGESTION_TIER": str(active_sis.ingestion_tier if active_sis else 3),
         "EDUOSS_CALENDAR_SYSTEM": cfg.calendar_system,
         "EDUOSS_FISCAL_YEAR_START_MONTH": str(cfg.fiscal_year_start_month),

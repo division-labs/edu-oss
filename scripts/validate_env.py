@@ -11,6 +11,12 @@ from pathlib import Path
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from scripts.runtime_env import uses_local_postgres_ods
+
 PLACEHOLDER_SECRETS = frozenset(
     {
         "",
@@ -90,7 +96,8 @@ class EduossRuntimeConfig(BaseModel):
         default="synthetic",
         pattern="^(synthetic|banner|ethos|peoplesoft|jenzabar|csv)$",
     )
-    ingestion_target: str = Field(default="lakehouse", pattern="^(lakehouse|postgres_ods)$")
+    ingestion_target: str = Field(default="postgres_ods", pattern="^(lakehouse|postgres_ods)$")
+    uses_local_ods: bool = True
     ingestion_tier: int = Field(default=3, ge=1, le=3)
     campus_marker_exists: bool = False
     synthetic_marker_exists: bool = False
@@ -164,7 +171,6 @@ class EduossRuntimeConfig(BaseModel):
             )
 
         secret_fields = {
-            "SIS_POSTGRES_PASSWORD": self.sis_postgres_password,
             "MINIO_ROOT_PASSWORD": self.minio_root_password,
             "SUPERSET_SECRET_KEY": self.superset_secret_key,
             "SUPERSET_PASSWORD": self.superset_password,
@@ -177,6 +183,8 @@ class EduossRuntimeConfig(BaseModel):
             "OIDC_CLIENT_SECRET": self.oidc_client_secret,
             "OAUTH2_PROXY_COOKIE_SECRET": self.oauth2_proxy_cookie_secret,
         }
+        if self.uses_local_ods:
+            secret_fields["SIS_POSTGRES_PASSWORD"] = self.sis_postgres_password
         if self.ml_profile_enabled or self.mlflow_db_password:
             secret_fields["MLFLOW_DB_PASSWORD"] = self.mlflow_db_password
         weak = [k for k, v in secret_fields.items() if _is_weak_or_placeholder(v)]
@@ -217,7 +225,10 @@ def validate_environment(
     source_mode = src.get("SOURCE_MODE", "synthetic").strip().lower() or "synthetic"
     default_erp = "synthetic" if source_mode == "synthetic" else "banner"
     source_erp = src.get("SOURCE_ERP", "").strip().lower() or default_erp
-    ingestion_target = src.get("INGESTION_TARGET", "lakehouse").strip().lower() or "lakehouse"
+    ingestion_target = src.get("INGESTION_TARGET", "postgres_ods").strip().lower() or "postgres_ods"
+    uses_local_ods = uses_local_postgres_ods(
+        {**src, "SOURCE_MODE": source_mode, "INGESTION_TARGET": ingestion_target}
+    )
     default_tier = "3" if source_mode == "synthetic" else "1"
     tier_raw = src.get("INGESTION_TIER", "").strip() or default_tier
     try:
@@ -265,6 +276,7 @@ def validate_environment(
         source_mode=source_mode,
         source_erp=source_erp,
         ingestion_target=ingestion_target,
+        uses_local_ods=uses_local_ods,
         ingestion_tier=tier_val,
         campus_marker_exists=campus_marker,
         synthetic_marker_exists=synthetic_marker,
