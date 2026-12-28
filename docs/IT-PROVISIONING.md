@@ -113,3 +113,5 @@ make doctor WATCH=1           # Continuous soak monitoring honoring ALERT_MODE=s
 ```
 
 All generated JSON and Markdown bundles land in `data/exports/` and ingest the tamper-evident hash chain from `data/audit/verification_ledger.jsonl` and `data/audit/ai_query_audit.jsonl`.
+
+- **EduAI Audit Retention & Prompt Redaction (`EDUOSS_AI_PROMPT_RETENTION`, `EDUOSS_AUDIT_RETENTION_DAYS`):** Set `EDUOSS_AI_PROMPT_RETENTION=redact_blocked` (default) to redact blocked/disabled prompts and strip numeric or PII indicators on disk while keeping `question_sha256` and `question_chars`, or `hash_only` to omit all verbatim prompts on disk and keep sidebar history ephemeral in browser `sessionStorage`. Production and `standup` profiles reject `full` retention, and `EDUOSS_AUDIT_RETENTION_DAYS` (default `365`) governs rotated archive pruning with hash-chain anchor preservation.

@@ -217,13 +217,15 @@ class BackupStorageConfig(BaseModel):
 
 
 class SecurityCryptoConfig(BaseModel):
-    """Crypto-agility, PQC readiness, internal TLS, and KMS envelope configuration (#141)."""
+    """Crypto-agility, PQC readiness, internal TLS, audit retention, and KMS envelope configuration."""
 
     crypto_profile: Literal["classical_modern", "pqc_hybrid", "pqc_strict"] = "classical_modern"
     backup_cipher_backend: Literal["gpg", "age", "kms"] | None = None
     internal_tls_enabled: bool = False
     kms_key_id_secret_ref: str = ""
     require_file_secrets: bool = False
+    ai_prompt_retention: Literal["redact_blocked", "hash_only", "full"] = "redact_blocked"
+    audit_retention_days: int = Field(default=365, ge=1, le=3650)
 
     @field_validator("kms_key_id_secret_ref")
     @classmethod
@@ -676,6 +678,9 @@ def provision_to_env_overrides(
         "OM_PREFERRED_JWS": crypto_pol.oidc_jws_algs[0],
         "EDUOSS_INTERNAL_TLS": "true" if cfg.security.internal_tls_enabled else "false",
         "EDUOSS_REQUIRE_FILE_SECRETS": "true" if cfg.security.require_file_secrets else "false",
+        # EduAI prompt retention mode, audit log retention window, and source ERP configuration.
+        "EDUOSS_AI_PROMPT_RETENTION": cfg.security.ai_prompt_retention,
+        "EDUOSS_AUDIT_RETENTION_DAYS": str(cfg.security.audit_retention_days),
         # Source ERP mode, vendor adapter, and default ingestion target.
         "SOURCE_MODE": cfg.source_mode,
         "SOURCE_ERP": active_sis.vendor.lower() if (cfg.source_mode == "campus" and active_sis) else "",

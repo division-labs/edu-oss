@@ -338,6 +338,19 @@ def verify_audit_chain(audit_path: Path = AUDIT_PATH) -> tuple[bool, int]:
     return _audit_ledger.verify_audit_chain(audit_path)
 
 
+def resolve_prompt_retention_mode() -> _audit_ledger.PromptRetentionMode:
+    """Resolve active ``EDUOSS_AI_PROMPT_RETENTION`` mode honoring standup/production fail-closed defaults.
+
+    Returns:
+        Validated ``PromptRetentionMode`` literal (``"redact_blocked"``, ``"hash_only"``, or ``"full"``).
+    """
+    # Delegate prompt retention resolution to `audit_ledger` with module environment defaults.
+    return _audit_ledger.resolve_prompt_retention_mode(
+        default_env=EDUOSS_ENV,
+        default_security_profile=EDUOSS_SECURITY_PROFILE,
+    )
+
+
 def _read_ledger(
     limit: int = 20,
     role: str | None = None,
@@ -353,8 +366,11 @@ def _read_ledger(
         ledger_path: Optional override path for the UI JSONL ledger file.
 
     Returns:
-        List of matching ledger entry dictionaries ordered newest-first.
+        List of matching ledger entry dictionaries ordered newest-first (empty under ``hash_only``).
     """
+    # Return empty list without touching disk when `hash_only` prompt retention is active.
+    if resolve_prompt_retention_mode() == "hash_only":
+        return []
     # Delegate reading and role/principal filtering to `audit_ledger` with module defaults.
     return _audit_ledger.read_ledger(
         ledger_path or LEDGER_PATH,
@@ -392,6 +408,7 @@ def _append_ledger(
         # Apply configured archive retention age and count caps.
         retention_days=AUDIT_RETENTION_DAYS,
         max_archives=AUDIT_MAX_ARCHIVES,
+        retention_mode=resolve_prompt_retention_mode(),
     )
 
 
@@ -752,12 +769,37 @@ HTML_PAGE = """<!doctype html>
     }
     qInput.addEventListener("input", resizeInput);
 
+    const SESSION_HISTORY_KEY = "eduoss_eduai_recent_queries";
+    let activeRetentionMode = "redact_blocked";
+
+    function readSessionHistory() {
+      try {
+        const raw = window.sessionStorage.getItem(SESSION_HISTORY_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (_err) {
+        return [];
+      }
+    }
+
+    function pushSessionHistory(question) {
+      if (activeRetentionMode !== "hash_only" || !question) return;
+      try {
+        const prev = readSessionHistory().filter(item => item && item.question !== question);
+        const next = [{ question }, ...prev].slice(0, 20);
+        window.sessionStorage.setItem(SESSION_HISTORY_KEY, JSON.stringify(next));
+      } catch (_err) {}
+    }
+
     async function loadLedger() {
       const r = await fetch("api/history");
       if (!r.ok) return;
       const d = await r.json();
+      if (d.retention_mode) activeRetentionMode = d.retention_mode;
+      const entries = activeRetentionMode === "hash_only" ? readSessionHistory() : (d.entries || []);
       historyList.innerHTML = "";
-      (d.entries || []).forEach(item => {
+      entries.forEach(item => {
+        if (!item || !item.question) return;
         const div = document.createElement("div");
         div.className = "hist-item";
         div.title = item.question;
@@ -820,6 +862,7 @@ HTML_PAGE = """<!doctype html>
       scrollBottom();
 
       function renderSuccess(data) {
+        pushSessionHistory(question);
         const rows = data.preview || [];
         let tbl = "<p style='color:var(--muted);margin:0.4rem 0;'>No rows returned.</p>";
         if (rows.length) {
@@ -2480,8 +2523,15 @@ class AssistantHandler(BaseHTTPRequestHandler):
         # Return caller-isolated EduAI query history and dynamic starter prompts.
         if clean_path == "/api/history":
             user_email = self._resolve_user_email()
-            payload = {"entries": _read_ledger(20, role=role, user_email=user_email or None), "starters": _top_starters(role=role)}
-            # Stream JSON history entries and role-scoped starter prompts.
+            # Omit disk ledger history in `hash_only` mode so the browser uses ephemeral sessionStorage.
+            retention_mode = resolve_prompt_retention_mode()
+            payload = {
+                "entries": [] if retention_mode == "hash_only" else _read_ledger(20, role=role, user_email=user_email or None),
+                "starters": DEFAULT_STARTERS[:4] if retention_mode == "hash_only" else _top_starters(role=role),
+                # Expose active retention mode so the UI switches smoothly to sessionStorage.
+                "retention_mode": retention_mode,
+            }
+            # Stream JSON history entries, role-scoped starter prompts, and retention posture.
             self._send_bytes(json.dumps(payload).encode("utf-8"), "application/json")
             return
         # Return institutional academic/survey calendar context for optional date or quarter.
