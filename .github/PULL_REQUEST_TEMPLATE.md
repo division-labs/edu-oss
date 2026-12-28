@@ -13,3 +13,7 @@
 - [ ] dbt models and schema/singular tests pass (`dbt build`)
 - [ ] FERPA / RLS / small-cell suppression rules verified where applicable
 - [ ] Governance metadata or SOPs updated (if definitions or pipelines changed)
+- [ ] Single source of truth used (shared contracts, registries, tokens, and secret/env helpers without duplicated constants)
+- [ ] Database and tier portability preserved (`INGESTION_TARGET=lakehouse` remains Postgres-free and Tier 1/2 builds pass without Tier 3 sources)
+- [ ] Multi-calendar and multi-UNITID neutrality checked (no `%3`, raw `term_seq` offsets, `SEMESTER`-only joins, or single-`UNITID` assumptions)
+- [ ] Official tool and vendor documentation verified for new connector, SQL macro, or export plumbing

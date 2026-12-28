@@ -37,4 +37,4 @@ select
     utm_source,
     source_system_code,
     ingested_at
-from {{ source('raw_external', 'crm_prospects_apps') }}
+from {{ external_source('crm_prospects_apps') }}

@@ -1,0 +1,2775 @@
+version: '1.0'
+description: Canonical Bronze Entity Contract Registry for edu-oss (abstract interface
+  between upstream adapters/extractors and Silver dbt models).
+entities:
+  ref_terms:
+    schema_name: raw_sis
+    tier: 1
+    optional: false
+    category: reference
+    grain: One row per academic term.
+    primary_key:
+    - term_code
+    csv_alias: terms
+    staging_models: []
+    columns:
+    - name: term_code
+      sql_type: varchar
+      nullable: false
+    - name: term_desc
+      sql_type: varchar
+      nullable: false
+    - name: term_season_code
+      sql_type: varchar
+      nullable: false
+    - name: academic_year
+      sql_type: smallint
+      nullable: false
+    - name: academic_year_label
+      sql_type: varchar
+      nullable: false
+    - name: aid_year
+      sql_type: smallint
+      nullable: false
+    - name: aid_year_label
+      sql_type: varchar
+      nullable: false
+    - name: term_seq
+      sql_type: smallint
+      nullable: false
+    - name: major_term_seq
+      sql_type: smallint
+      nullable: true
+    - name: is_summer_term
+      sql_type: boolean
+      nullable: false
+  ref_term_calendar:
+    schema_name: raw_sis
+    tier: 1
+    optional: false
+    category: reference
+    grain: One row per academic term and career calendar milestone dates.
+    primary_key:
+    - term_code
+    - career_code
+    csv_alias: term_calendar
+    staging_models: []
+    columns:
+    - name: term_code
+      sql_type: varchar
+      nullable: false
+    - name: career_code
+      sql_type: varchar
+      nullable: false
+    - name: coverage_start_date
+      sql_type: date
+      nullable: false
+    - name: coverage_end_date
+      sql_type: date
+      nullable: false
+    - name: start_date
+      sql_type: date
+      nullable: false
+    - name: add_drop_deadline
+      sql_type: date
+      nullable: false
+    - name: census_date
+      sql_type: date
+      nullable: false
+    - name: midterm_date
+      sql_type: date
+      nullable: false
+    - name: withdrawal_deadline
+      sql_type: date
+      nullable: false
+    - name: end_date
+      sql_type: date
+      nullable: false
+  ref_enrollment_status_codes:
+    schema_name: raw_sis
+    tier: 1
+    optional: false
+    category: reference
+    grain: One row per term enrollment status code.
+    primary_key:
+    - enrollment_status_code
+    csv_alias: enrollment_status_codes
+    staging_models:
+    - stg_sis__term_records
+    columns:
+    - name: enrollment_status_code
+      sql_type: varchar
+      nullable: false
+    - name: enrollment_status_desc
+      sql_type: varchar
+      nullable: false
+    - name: counts_as_enrolled
+      sql_type: boolean
+      nullable: false
+    - name: counts_in_census
+      sql_type: boolean
+      nullable: false
+    - name: is_term_withdrawal
+      sql_type: boolean
+      nullable: false
+  ref_reg_status_codes:
+    schema_name: raw_sis
+    tier: 1
+    optional: false
+    category: reference
+    grain: One row per course registration status code.
+    primary_key:
+    - reg_status_code
+    csv_alias: reg_status_codes
+    staging_models:
+    - stg_sis__enrollments
+    columns:
+    - name: reg_status_code
+      sql_type: varchar
+      nullable: false
+    - name: reg_status_desc
+      sql_type: varchar
+      nullable: false
+    - name: counts_as_enrolled
+      sql_type: boolean
+      nullable: false
+    - name: counts_in_census
+      sql_type: boolean
+      nullable: false
+    - name: counts_as_withdrawal
+      sql_type: boolean
+      nullable: false
+    - name: is_active_registration
+      sql_type: boolean
+      nullable: false
+  ref_grade_codes:
+    schema_name: raw_sis
+    tier: 1
+    optional: false
+    category: reference
+    grain: One row per grading basis and grade symbol.
+    primary_key:
+    - grade_code
+    csv_alias: grade_codes
+    staging_models:
+    - stg_sis__enrollments
+    columns:
+    - name: grade_code
+      sql_type: varchar
+      nullable: false
+    - name: grade_desc
+      sql_type: varchar
+      nullable: false
+    - name: grade_points
+      sql_type: decimal(4, 2)
+      nullable: true
+    - name: counts_in_gpa
+      sql_type: boolean
+      nullable: false
+    - name: counts_as_earned
+      sql_type: boolean
+      nullable: false
+    - name: counts_as_dfw
+      sql_type: boolean
+      nullable: false
+    - name: is_pass_fail
+      sql_type: boolean
+      nullable: false
+    - name: is_incomplete
+      sql_type: boolean
+      nullable: false
+    - name: is_audit
+      sql_type: boolean
+      nullable: false
+  sis_person_identity:
+    schema_name: raw_sis
+    tier: 1
+    optional: false
+    category: student_core
+    grain: One row per institutional person identity record.
+    primary_key:
+    - person_id
+    csv_alias: students
+    staging_models:
+    - stg_sis__students
+    columns:
+    - name: person_id
+      sql_type: bigint
+      nullable: false
+    - name: university_id
+      sql_type: varchar
+      nullable: false
+    - name: ssn_hash
+      sql_type: varchar
+      nullable: false
+    - name: legal_first_name
+      sql_type: varchar
+      nullable: false
+    - name: legal_last_name
+      sql_type: varchar
+      nullable: false
+    - name: preferred_name
+      sql_type: varchar
+      nullable: true
+    - name: birth_date
+      sql_type: date
+      nullable: false
+    - name: is_hispanic_latino
+      sql_type: boolean
+      nullable: true
+    - name: is_race_aian
+      sql_type: boolean
+      nullable: false
+    - name: is_race_asian
+      sql_type: boolean
+      nullable: false
+    - name: is_race_black
+      sql_type: boolean
+      nullable: false
+    - name: is_race_nhpi
+      sql_type: boolean
+      nullable: false
+    - name: is_race_white
+      sql_type: boolean
+      nullable: false
+    - name: sex_code
+      sql_type: varchar
+      nullable: false
+    - name: citizenship_code
+      sql_type: varchar
+      nullable: false
+    - name: visa_type
+      sql_type: varchar
+      nullable: true
+    - name: is_first_gen
+      sql_type: boolean
+      nullable: false
+    - name: veteran_status_code
+      sql_type: varchar
+      nullable: false
+    - name: has_ferpa_directory_opt_out
+      sql_type: boolean
+      nullable: false
+    - name: high_school_ceeb
+      sql_type: varchar
+      nullable: true
+    - name: hs_gpa
+      sql_type: decimal(4, 3)
+      nullable: true
+    - name: sat_composite
+      sql_type: smallint
+      nullable: true
+    - name: act_composite
+      sql_type: smallint
+      nullable: true
+    - name: home_state_code
+      sql_type: varchar
+      nullable: true
+    - name: home_county_fips
+      sql_type: varchar
+      nullable: true
+    - name: home_postal_prefix
+      sql_type: varchar
+      nullable: true
+    - name: origin_country_code
+      sql_type: varchar
+      nullable: false
+    - name: merged_into_person_id
+      sql_type: bigint
+      nullable: true
+    - name: merged_at
+      sql_type: timestamptz
+      nullable: true
+    - name: merged_by
+      sql_type: varchar
+      nullable: true
+    - name: source_system_code
+      sql_type: varchar
+      nullable: false
+    - name: source_user_id
+      sql_type: varchar
+      nullable: true
+    - name: created_at
+      sql_type: timestamptz
+      nullable: false
+    - name: created_by
+      sql_type: varchar
+      nullable: false
+    - name: updated_at
+      sql_type: timestamptz
+      nullable: false
+    - name: updated_by
+      sql_type: varchar
+      nullable: false
+  sis_student_career:
+    schema_name: raw_sis
+    tier: 1
+    optional: false
+    category: student_core
+    grain: One row per student academic career instance.
+    primary_key:
+    - career_id
+    csv_alias: careers
+    staging_models:
+    - stg_sis__careers
+    columns:
+    - name: career_id
+      sql_type: bigint
+      nullable: false
+    - name: person_id
+      sql_type: bigint
+      nullable: false
+    - name: career_code
+      sql_type: varchar
+      nullable: false
+    - name: career_seq
+      sql_type: smallint
+      nullable: false
+    - name: student_campus_code
+      sql_type: varchar
+      nullable: false
+    - name: admit_term_code
+      sql_type: varchar
+      nullable: false
+    - name: admit_type_code
+      sql_type: varchar
+      nullable: false
+    - name: career_status_code
+      sql_type: varchar
+      nullable: false
+    - name: completed_term_code
+      sql_type: varchar
+      nullable: true
+    - name: cum_gpa
+      sql_type: decimal(4, 3)
+      nullable: true
+    - name: cum_earned_credits
+      sql_type: decimal(6, 2)
+      nullable: false
+    - name: source_system_code
+      sql_type: varchar
+      nullable: false
+    - name: source_user_id
+      sql_type: varchar
+      nullable: true
+    - name: created_at
+      sql_type: timestamptz
+      nullable: false
+    - name: created_by
+      sql_type: varchar
+      nullable: false
+    - name: updated_at
+      sql_type: timestamptz
+      nullable: false
+    - name: updated_by
+      sql_type: varchar
+      nullable: false
+  sis_student_term_record:
+    schema_name: raw_sis
+    tier: 1
+    optional: false
+    category: student_core
+    grain: One row per student career per academic term.
+    primary_key:
+    - person_id
+    - career_id
+    - term_code
+    csv_alias: term_records
+    staging_models:
+    - stg_sis__term_records
+    columns:
+    - name: person_id
+      sql_type: bigint
+      nullable: false
+    - name: career_id
+      sql_type: bigint
+      nullable: false
+    - name: term_code
+      sql_type: varchar
+      nullable: false
+    - name: student_campus_code
+      sql_type: varchar
+      nullable: false
+    - name: student_type_code
+      sql_type: varchar
+      nullable: false
+    - name: enrollment_status_code
+      sql_type: varchar
+      nullable: false
+    - name: term_withdrawn_at
+      sql_type: timestamptz
+      nullable: true
+    - name: term_withdrawn_by
+      sql_type: varchar
+      nullable: true
+    - name: term_withdrawal_reason_code
+      sql_type: varchar
+      nullable: true
+    - name: last_attendance_date
+      sql_type: date
+      nullable: true
+    - name: residency_code
+      sql_type: varchar
+      nullable: true
+    - name: academic_standing_code
+      sql_type: varchar
+      nullable: false
+    - name: enrollment_load_code
+      sql_type: varchar
+      nullable: false
+    - name: attempted_credits
+      sql_type: decimal(5, 2)
+      nullable: false
+    - name: earned_credits
+      sql_type: decimal(5, 2)
+      nullable: false
+    - name: term_gpa
+      sql_type: decimal(4, 3)
+      nullable: true
+    - name: cum_gpa
+      sql_type: decimal(4, 3)
+      nullable: true
+    - name: is_pell_eligible
+      sql_type: boolean
+      nullable: false
+    - name: advisor_id
+      sql_type: bigint
+      nullable: true
+    - name: is_frozen
+      sql_type: boolean
+      nullable: false
+    - name: frozen_at
+      sql_type: timestamptz
+      nullable: true
+    - name: frozen_by
+      sql_type: varchar
+      nullable: true
+    - name: source_system_code
+      sql_type: varchar
+      nullable: false
+    - name: source_user_id
+      sql_type: varchar
+      nullable: true
+    - name: created_at
+      sql_type: timestamptz
+      nullable: false
+    - name: created_by
+      sql_type: varchar
+      nullable: false
+    - name: updated_at
+      sql_type: timestamptz
+      nullable: false
+    - name: updated_by
+      sql_type: varchar
+      nullable: false
+  sis_student_program_plan_stack:
+    schema_name: raw_sis
+    tier: 1
+    optional: false
+    category: student_core
+    grain: One row per effective-dated student program/plan stack record.
+    primary_key:
+    - stack_id
+    csv_alias: program_plan_stack
+    staging_models:
+    - stg_sis__program_plan_stack
+    columns:
+    - name: stack_id
+      sql_type: bigint
+      nullable: false
+    - name: person_id
+      sql_type: bigint
+      nullable: false
+    - name: career_id
+      sql_type: bigint
+      nullable: false
+    - name: term_code
+      sql_type: varchar
+      nullable: false
+    - name: program_seq
+      sql_type: smallint
+      nullable: false
+    - name: plan_seq
+      sql_type: smallint
+      nullable: false
+    - name: effdt
+      sql_type: date
+      nullable: false
+    - name: effseq
+      sql_type: smallint
+      nullable: false
+    - name: program_code
+      sql_type: varchar
+      nullable: false
+    - name: plan_code
+      sql_type: varchar
+      nullable: false
+    - name: subplan_code
+      sql_type: varchar
+      nullable: false
+    - name: program_campus_code
+      sql_type: varchar
+      nullable: false
+    - name: program_status_code
+      sql_type: varchar
+      nullable: false
+    - name: action_code
+      sql_type: varchar
+      nullable: false
+    - name: action_reason_code
+      sql_type: varchar
+      nullable: true
+    - name: is_primary_for_career
+      sql_type: boolean
+      nullable: false
+    - name: is_frozen
+      sql_type: boolean
+      nullable: false
+    - name: frozen_at
+      sql_type: timestamptz
+      nullable: true
+    - name: frozen_by
+      sql_type: varchar
+      nullable: true
+    - name: source_system_code
+      sql_type: varchar
+      nullable: false
+    - name: source_user_id
+      sql_type: varchar
+      nullable: true
+    - name: created_at
+      sql_type: timestamptz
+      nullable: false
+    - name: created_by
+      sql_type: varchar
+      nullable: false
+    - name: updated_at
+      sql_type: timestamptz
+      nullable: false
+    - name: updated_by
+      sql_type: varchar
+      nullable: false
+  sis_course_catalog:
+    schema_name: raw_sis
+    tier: 1
+    optional: false
+    category: curriculum
+    grain: One row per effective-dated catalog course.
+    primary_key:
+    - course_id
+    csv_alias: courses
+    staging_models:
+    - stg_sis__enrollments
+    columns:
+    - name: course_id
+      sql_type: bigint
+      nullable: false
+    - name: subject_code
+      sql_type: varchar
+      nullable: false
+    - name: course_number
+      sql_type: varchar
+      nullable: false
+    - name: effective_from_term
+      sql_type: varchar
+      nullable: false
+    - name: effective_to_term
+      sql_type: varchar
+      nullable: true
+    - name: course_title
+      sql_type: varchar
+      nullable: false
+    - name: college_code
+      sql_type: varchar
+      nullable: false
+    - name: dept_code
+      sql_type: varchar
+      nullable: false
+    - name: course_level_code
+      sql_type: varchar
+      nullable: false
+    - name: cip_code_6
+      sql_type: varchar
+      nullable: false
+    - name: credit_hours_min
+      sql_type: decimal(4, 2)
+      nullable: false
+    - name: credit_hours_max
+      sql_type: decimal(4, 2)
+      nullable: false
+    - name: default_grade_mode_code
+      sql_type: varchar
+      nullable: false
+    - name: course_status_code
+      sql_type: varchar
+      nullable: false
+    - name: is_gateway_course
+      sql_type: boolean
+      nullable: false
+    - name: is_gen_ed
+      sql_type: boolean
+      nullable: false
+    - name: gen_ed_domain_code
+      sql_type: varchar
+      nullable: true
+    - name: is_developmental
+      sql_type: boolean
+      nullable: false
+    - name: is_repeatable_for_credit
+      sql_type: boolean
+      nullable: false
+    - name: source_system_code
+      sql_type: varchar
+      nullable: false
+    - name: source_user_id
+      sql_type: varchar
+      nullable: true
+    - name: created_at
+      sql_type: timestamptz
+      nullable: false
+    - name: created_by
+      sql_type: varchar
+      nullable: false
+    - name: updated_at
+      sql_type: timestamptz
+      nullable: false
+    - name: updated_by
+      sql_type: varchar
+      nullable: false
+  sis_class_sections:
+    schema_name: raw_sis
+    tier: 1
+    optional: false
+    category: curriculum
+    grain: One row per scheduled class section per term.
+    primary_key:
+    - term_code
+    - crn
+    csv_alias: sections
+    staging_models:
+    - stg_sis__enrollments
+    - stg_space__section_meetings
+    columns:
+    - name: term_code
+      sql_type: varchar
+      nullable: false
+    - name: crn
+      sql_type: varchar
+      nullable: false
+    - name: course_id
+      sql_type: bigint
+      nullable: false
+    - name: section_number
+      sql_type: varchar
+      nullable: false
+    - name: class_campus_code
+      sql_type: varchar
+      nullable: false
+    - name: instructional_method_code
+      sql_type: varchar
+      nullable: false
+    - name: component_code
+      sql_type: varchar
+      nullable: false
+    - name: is_primary_component
+      sql_type: boolean
+      nullable: false
+    - name: session_code
+      sql_type: varchar
+      nullable: false
+    - name: session_start_date
+      sql_type: date
+      nullable: false
+    - name: session_census_date
+      sql_type: date
+      nullable: false
+    - name: session_end_date
+      sql_type: date
+      nullable: false
+    - name: combined_section_id
+      sql_type: varchar
+      nullable: true
+    - name: is_combined_primary
+      sql_type: boolean
+      nullable: false
+    - name: class_status_code
+      sql_type: varchar
+      nullable: false
+    - name: cancelled_at
+      sql_type: timestamptz
+      nullable: true
+    - name: cancelled_by
+      sql_type: varchar
+      nullable: true
+    - name: cancel_reason_code
+      sql_type: varchar
+      nullable: true
+    - name: max_enrollment
+      sql_type: integer
+      nullable: false
+    - name: waitlist_capacity
+      sql_type: integer
+      nullable: false
+    - name: instructor_id
+      sql_type: bigint
+      nullable: true
+    - name: source_system_code
+      sql_type: varchar
+      nullable: false
+    - name: source_user_id
+      sql_type: varchar
+      nullable: true
+    - name: created_at
+      sql_type: timestamptz
+      nullable: false
+    - name: created_by
+      sql_type: varchar
+      nullable: false
+    - name: updated_at
+      sql_type: timestamptz
+      nullable: false
+    - name: updated_by
+      sql_type: varchar
+      nullable: false
+  sis_student_registrations:
+    schema_name: raw_sis
+    tier: 1
+    optional: false
+    category: registration
+    grain: One row per student course section registration.
+    primary_key:
+    - person_id
+    - career_id
+    - term_code
+    - crn
+    csv_alias: registrations
+    staging_models:
+    - stg_sis__enrollments
+    columns:
+    - name: person_id
+      sql_type: bigint
+      nullable: false
+    - name: career_id
+      sql_type: bigint
+      nullable: false
+    - name: term_code
+      sql_type: varchar
+      nullable: false
+    - name: crn
+      sql_type: varchar
+      nullable: false
+    - name: reg_status_code
+      sql_type: varchar
+      nullable: false
+    - name: reg_status_date
+      sql_type: date
+      nullable: false
+    - name: credit_hours_billed
+      sql_type: decimal(4, 2)
+      nullable: false
+    - name: grade_mode_code
+      sql_type: varchar
+      nullable: false
+    - name: midterm_grade
+      sql_type: varchar
+      nullable: true
+    - name: final_grade
+      sql_type: varchar
+      nullable: true
+    - name: grade_date
+      sql_type: date
+      nullable: true
+    - name: amended_grade
+      sql_type: varchar
+      nullable: true
+    - name: amended_grade_at
+      sql_type: timestamptz
+      nullable: true
+    - name: amended_grade_by
+      sql_type: varchar
+      nullable: true
+    - name: amended_grade_reason_code
+      sql_type: varchar
+      nullable: true
+    - name: repeat_status_code
+      sql_type: varchar
+      nullable: false
+    - name: enrolled_at
+      sql_type: timestamptz
+      nullable: false
+    - name: dropped_at
+      sql_type: timestamptz
+      nullable: true
+    - name: withdrawn_at
+      sql_type: timestamptz
+      nullable: true
+    - name: last_attendance_date
+      sql_type: date
+      nullable: true
+    - name: is_frozen
+      sql_type: boolean
+      nullable: false
+    - name: frozen_at
+      sql_type: timestamptz
+      nullable: true
+    - name: frozen_by
+      sql_type: varchar
+      nullable: true
+    - name: source_system_code
+      sql_type: varchar
+      nullable: false
+    - name: source_user_id
+      sql_type: varchar
+      nullable: true
+    - name: created_at
+      sql_type: timestamptz
+      nullable: false
+    - name: created_by
+      sql_type: varchar
+      nullable: false
+    - name: updated_at
+      sql_type: timestamptz
+      nullable: false
+    - name: updated_by
+      sql_type: varchar
+      nullable: false
+  sis_degree_completions:
+    schema_name: raw_sis
+    tier: 2
+    optional: true
+    category: student_core
+    grain: One row per awarded degree or certificate.
+    primary_key:
+    - person_id
+    - career_id
+    - award_term_code
+    - degree_seq
+    csv_alias: completions
+    staging_models:
+    - stg_sis__completions
+    columns:
+    - name: person_id
+      sql_type: bigint
+      nullable: false
+    - name: career_id
+      sql_type: bigint
+      nullable: false
+    - name: stack_id
+      sql_type: bigint
+      nullable: true
+    - name: award_term_code
+      sql_type: varchar
+      nullable: false
+    - name: degree_seq
+      sql_type: smallint
+      nullable: false
+    - name: award_campus_code
+      sql_type: varchar
+      nullable: false
+    - name: program_code
+      sql_type: varchar
+      nullable: false
+    - name: plan_code
+      sql_type: varchar
+      nullable: false
+    - name: subplan_code
+      sql_type: varchar
+      nullable: false
+    - name: ipeds_major_num
+      sql_type: smallint
+      nullable: false
+    - name: conferral_date
+      sql_type: date
+      nullable: false
+    - name: honors_code
+      sql_type: varchar
+      nullable: true
+    - name: is_primary_award
+      sql_type: boolean
+      nullable: false
+    - name: source_system_code
+      sql_type: varchar
+      nullable: false
+    - name: source_user_id
+      sql_type: varchar
+      nullable: true
+    - name: created_at
+      sql_type: timestamptz
+      nullable: false
+    - name: created_by
+      sql_type: varchar
+      nullable: false
+    - name: updated_at
+      sql_type: timestamptz
+      nullable: false
+    - name: updated_by
+      sql_type: varchar
+      nullable: false
+  sis_faculty_appointments:
+    schema_name: raw_sis
+    tier: 2
+    optional: true
+    category: hr_faculty
+    grain: One row per faculty term appointment.
+    primary_key:
+    - person_id
+    - term_code
+    csv_alias: faculty_appointments
+    staging_models:
+    - stg_sis__faculty_appointments
+    columns:
+    - name: person_id
+      sql_type: bigint
+      nullable: false
+    - name: term_code
+      sql_type: varchar
+      nullable: false
+    - name: appointment_campus_code
+      sql_type: varchar
+      nullable: false
+    - name: primary_dept_code
+      sql_type: varchar
+      nullable: false
+    - name: primary_college_code
+      sql_type: varchar
+      nullable: false
+    - name: rank_code
+      sql_type: varchar
+      nullable: false
+    - name: tenure_status_code
+      sql_type: varchar
+      nullable: false
+    - name: highest_degree_code
+      sql_type: varchar
+      nullable: false
+    - name: fte_allocation
+      sql_type: decimal(4, 2)
+      nullable: false
+    - name: contract_months
+      sql_type: smallint
+      nullable: false
+    - name: ipeds_hr_category
+      sql_type: varchar
+      nullable: false
+    - name: is_adjunct
+      sql_type: boolean
+      nullable: false
+    - name: secondary_dept_code
+      sql_type: varchar
+      nullable: true
+    - name: secondary_college_code
+      sql_type: varchar
+      nullable: true
+    - name: primary_dept_fte_pct
+      sql_type: decimal(5, 2)
+      nullable: false
+    - name: salary_base_annual
+      sql_type: decimal(10, 2)
+      nullable: true
+    - name: salary_9mo_equated
+      sql_type: decimal(10, 2)
+      nullable: true
+    - name: salary_band
+      sql_type: varchar
+      nullable: false
+    - name: source_system_code
+      sql_type: varchar
+      nullable: false
+    - name: source_user_id
+      sql_type: varchar
+      nullable: true
+    - name: created_at
+      sql_type: timestamptz
+      nullable: false
+    - name: created_by
+      sql_type: varchar
+      nullable: false
+    - name: updated_at
+      sql_type: timestamptz
+      nullable: false
+    - name: updated_by
+      sql_type: varchar
+      nullable: false
+  sis_section_instructors:
+    schema_name: raw_sis
+    tier: 2
+    optional: true
+    category: curriculum
+    grain: One row per instructor assignment on a class section.
+    primary_key:
+    - term_code
+    - crn
+    - person_id
+    csv_alias: section_instructors
+    staging_models:
+    - stg_sis__section_instructors
+    columns:
+    - name: term_code
+      sql_type: varchar
+      nullable: false
+    - name: crn
+      sql_type: varchar
+      nullable: false
+    - name: person_id
+      sql_type: bigint
+      nullable: false
+    - name: instructional_role_code
+      sql_type: varchar
+      nullable: false
+    - name: is_primary_instructor
+      sql_type: boolean
+      nullable: false
+    - name: responsibility_pct
+      sql_type: decimal(5, 2)
+      nullable: false
+    - name: workload_fte
+      sql_type: decimal(4, 2)
+      nullable: false
+    - name: source_system_code
+      sql_type: varchar
+      nullable: false
+    - name: source_user_id
+      sql_type: varchar
+      nullable: true
+    - name: created_at
+      sql_type: timestamptz
+      nullable: false
+    - name: created_by
+      sql_type: varchar
+      nullable: false
+    - name: updated_at
+      sql_type: timestamptz
+      nullable: false
+    - name: updated_by
+      sql_type: varchar
+      nullable: false
+  sis_transfer_credits:
+    schema_name: raw_sis
+    tier: 2
+    optional: true
+    category: student_core
+    grain: One row per accepted transfer/test/prior credit record.
+    primary_key:
+    - transfer_credit_id
+    csv_alias: transfer_credits
+    staging_models:
+    - stg_sis__transfer_credits
+    columns:
+    - name: transfer_credit_id
+      sql_type: bigint
+      nullable: false
+    - name: person_id
+      sql_type: bigint
+      nullable: false
+    - name: career_id
+      sql_type: bigint
+      nullable: false
+    - name: applied_term_code
+      sql_type: varchar
+      nullable: false
+    - name: credit_source_type_code
+      sql_type: varchar
+      nullable: false
+    - name: source_institution_ceeb
+      sql_type: varchar
+      nullable: true
+    - name: source_course_code
+      sql_type: varchar
+      nullable: true
+    - name: equivalent_course_id
+      sql_type: bigint
+      nullable: true
+    - name: credits_attempted
+      sql_type: decimal(5, 2)
+      nullable: false
+    - name: credits_accepted
+      sql_type: decimal(5, 2)
+      nullable: false
+    - name: transfer_grade
+      sql_type: varchar
+      nullable: true
+    - name: is_applied_to_degree
+      sql_type: boolean
+      nullable: false
+    - name: source_system_code
+      sql_type: varchar
+      nullable: false
+    - name: source_user_id
+      sql_type: varchar
+      nullable: true
+    - name: created_at
+      sql_type: timestamptz
+      nullable: false
+    - name: created_by
+      sql_type: varchar
+      nullable: false
+    - name: updated_at
+      sql_type: timestamptz
+      nullable: false
+    - name: updated_by
+      sql_type: varchar
+      nullable: false
+  sis_student_cohorts:
+    schema_name: raw_sis
+    tier: 2
+    optional: true
+    category: student_core
+    grain: One row per cohort assignment per student.
+    primary_key:
+    - person_id
+    - career_id
+    - cohort_code
+    - cohort_term_code
+    csv_alias: student_cohorts
+    staging_models:
+    - stg_sis__student_cohorts
+    columns:
+    - name: person_id
+      sql_type: bigint
+      nullable: false
+    - name: career_id
+      sql_type: bigint
+      nullable: false
+    - name: cohort_code
+      sql_type: varchar
+      nullable: false
+    - name: cohort_term_code
+      sql_type: varchar
+      nullable: false
+    - name: end_term_code
+      sql_type: varchar
+      nullable: true
+    - name: is_active
+      sql_type: boolean
+      nullable: false
+    - name: source_system_code
+      sql_type: varchar
+      nullable: false
+    - name: source_user_id
+      sql_type: varchar
+      nullable: true
+    - name: created_at
+      sql_type: timestamptz
+      nullable: false
+    - name: created_by
+      sql_type: varchar
+      nullable: false
+    - name: updated_at
+      sql_type: timestamptz
+      nullable: false
+    - name: updated_by
+      sql_type: varchar
+      nullable: false
+  sis_student_holds:
+    schema_name: raw_sis
+    tier: 2
+    optional: true
+    category: student_core
+    grain: One row per academic or financial student hold.
+    primary_key:
+    - hold_id
+    csv_alias: student_holds
+    staging_models:
+    - stg_sis__student_holds
+    columns:
+    - name: hold_id
+      sql_type: bigint
+      nullable: false
+    - name: person_id
+      sql_type: bigint
+      nullable: false
+    - name: term_code
+      sql_type: varchar
+      nullable: false
+    - name: hold_type_code
+      sql_type: varchar
+      nullable: false
+    - name: hold_category
+      sql_type: varchar
+      nullable: false
+    - name: blocks_registration
+      sql_type: boolean
+      nullable: false
+    - name: blocks_transcript
+      sql_type: boolean
+      nullable: false
+    - name: amount_owed_usd
+      sql_type: decimal(10, 2)
+      nullable: true
+    - name: placed_at
+      sql_type: timestamptz
+      nullable: false
+    - name: released_at
+      sql_type: timestamptz
+      nullable: true
+    - name: release_reason_code
+      sql_type: varchar
+      nullable: true
+    - name: source_system_code
+      sql_type: varchar
+      nullable: false
+    - name: source_user_id
+      sql_type: varchar
+      nullable: true
+    - name: created_at
+      sql_type: timestamptz
+      nullable: false
+    - name: created_by
+      sql_type: varchar
+      nullable: false
+    - name: updated_at
+      sql_type: timestamptz
+      nullable: false
+    - name: updated_by
+      sql_type: varchar
+      nullable: false
+  sis_advisor_assignments:
+    schema_name: raw_sis
+    tier: 2
+    optional: true
+    category: student_core
+    grain: One row per primary/secondary advisor assignment.
+    primary_key:
+    - person_id
+    - career_id
+    - term_code
+    - advisor_id
+    - advisor_role_code
+    csv_alias: advisor_assignments
+    staging_models:
+    - stg_sis__advisor_assignments
+    columns:
+    - name: person_id
+      sql_type: bigint
+      nullable: false
+    - name: career_id
+      sql_type: bigint
+      nullable: false
+    - name: term_code
+      sql_type: varchar
+      nullable: false
+    - name: advisor_id
+      sql_type: bigint
+      nullable: false
+    - name: advisor_role_code
+      sql_type: varchar
+      nullable: false
+    - name: effective_from_date
+      sql_type: date
+      nullable: false
+    - name: effective_to_date
+      sql_type: date
+      nullable: true
+    - name: is_primary
+      sql_type: boolean
+      nullable: false
+    - name: source_system_code
+      sql_type: varchar
+      nullable: false
+    - name: source_user_id
+      sql_type: varchar
+      nullable: true
+    - name: created_at
+      sql_type: timestamptz
+      nullable: false
+    - name: created_by
+      sql_type: varchar
+      nullable: false
+    - name: updated_at
+      sql_type: timestamptz
+      nullable: false
+    - name: updated_by
+      sql_type: varchar
+      nullable: false
+  ref_aid_fund_codes:
+    schema_name: raw_sis
+    tier: 3
+    optional: true
+    category: reference
+    grain: One row per financial aid fund dictionary entry.
+    primary_key:
+    - fund_code
+    csv_alias: aid_fund_codes
+    staging_models:
+    - stg_sis__financial_aid
+    columns:
+    - name: fund_code
+      sql_type: varchar
+      nullable: false
+    - name: fund_group_code
+      sql_type: varchar
+      nullable: false
+    - name: parent_fund_group_code
+      sql_type: varchar
+      nullable: false
+    - name: gl_fund_type_code
+      sql_type: varchar
+      nullable: false
+    - name: cost_center_code
+      sql_type: varchar
+      nullable: false
+    - name: funding_pool_code
+      sql_type: varchar
+      nullable: false
+    - name: effective_from_term
+      sql_type: varchar
+      nullable: false
+    - name: effective_to_term
+      sql_type: varchar
+      nullable: true
+    - name: fund_title
+      sql_type: varchar
+      nullable: false
+    - name: fund_source_code
+      sql_type: varchar
+      nullable: false
+    - name: fund_type_code
+      sql_type: varchar
+      nullable: false
+    - name: ipeds_aid_category
+      sql_type: varchar
+      nullable: false
+    - name: reporting_sort_order
+      sql_type: integer
+      nullable: false
+    - name: is_title_iv
+      sql_type: boolean
+      nullable: false
+    - name: is_need_based
+      sql_type: boolean
+      nullable: false
+    - name: is_merit_based
+      sql_type: boolean
+      nullable: false
+    - name: is_pell_grant
+      sql_type: boolean
+      nullable: false
+  sis_financial_aid_awards:
+    schema_name: raw_sis
+    tier: 3
+    optional: true
+    category: aid_bursar
+    grain: One row per student financial aid award per fund and aid year.
+    primary_key:
+    - person_id
+    - aid_year
+    - fund_code
+    csv_alias: financial_aid
+    staging_models:
+    - stg_sis__financial_aid
+    columns:
+    - name: person_id
+      sql_type: bigint
+      nullable: false
+    - name: aid_year
+      sql_type: smallint
+      nullable: false
+    - name: fund_code
+      sql_type: varchar
+      nullable: false
+    - name: sai_index
+      sql_type: integer
+      nullable: true
+    - name: cost_of_attendance
+      sql_type: decimal(10, 2)
+      nullable: false
+    - name: offered_amount
+      sql_type: decimal(10, 2)
+      nullable: false
+    - name: accepted_amount
+      sql_type: decimal(10, 2)
+      nullable: false
+    - name: disbursed_amount
+      sql_type: decimal(10, 2)
+      nullable: false
+    - name: cancelled_amount
+      sql_type: decimal(10, 2)
+      nullable: false
+    - name: offer_date
+      sql_type: date
+      nullable: true
+    - name: offered_at
+      sql_type: timestamptz
+      nullable: true
+    - name: offered_by
+      sql_type: varchar
+      nullable: true
+    - name: accepted_at
+      sql_type: timestamptz
+      nullable: true
+    - name: accepted_by
+      sql_type: varchar
+      nullable: true
+    - name: disbursement_date
+      sql_type: date
+      nullable: true
+    - name: disbursed_at
+      sql_type: timestamptz
+      nullable: true
+    - name: disbursed_by
+      sql_type: varchar
+      nullable: true
+    - name: cancelled_at
+      sql_type: timestamptz
+      nullable: true
+    - name: cancelled_by
+      sql_type: varchar
+      nullable: true
+    - name: aid_status_code
+      sql_type: varchar
+      nullable: false
+    - name: aid_adjustment_reason_code
+      sql_type: varchar
+      nullable: true
+    - name: is_frozen
+      sql_type: boolean
+      nullable: false
+    - name: frozen_at
+      sql_type: timestamptz
+      nullable: true
+    - name: frozen_by
+      sql_type: varchar
+      nullable: true
+    - name: source_system_code
+      sql_type: varchar
+      nullable: false
+    - name: source_user_id
+      sql_type: varchar
+      nullable: true
+    - name: created_at
+      sql_type: timestamptz
+      nullable: false
+    - name: created_by
+      sql_type: varchar
+      nullable: false
+    - name: updated_at
+      sql_type: timestamptz
+      nullable: false
+    - name: updated_by
+      sql_type: varchar
+      nullable: false
+  sis_admissions_applications:
+    schema_name: raw_sis
+    tier: 3
+    optional: true
+    category: admissions
+    grain: One row per admissions application.
+    primary_key:
+    - person_id
+    - admit_term_code
+    - app_seq
+    csv_alias: admissions
+    staging_models:
+    - stg_sis__admissions
+    columns:
+    - name: person_id
+      sql_type: bigint
+      nullable: false
+    - name: admit_term_code
+      sql_type: varchar
+      nullable: false
+    - name: app_seq
+      sql_type: smallint
+      nullable: false
+    - name: admit_type_code
+      sql_type: varchar
+      nullable: false
+    - name: intended_campus_code
+      sql_type: varchar
+      nullable: false
+    - name: intended_career_code
+      sql_type: varchar
+      nullable: false
+    - name: intended_program_code
+      sql_type: varchar
+      nullable: false
+    - name: intended_plan_code
+      sql_type: varchar
+      nullable: false
+    - name: decision_code
+      sql_type: varchar
+      nullable: true
+    - name: is_prospect
+      sql_type: boolean
+      nullable: false
+    - name: prospected_at
+      sql_type: timestamptz
+      nullable: true
+    - name: is_applied
+      sql_type: boolean
+      nullable: false
+    - name: applied_at
+      sql_type: timestamptz
+      nullable: false
+    - name: is_complete
+      sql_type: boolean
+      nullable: false
+    - name: completed_at
+      sql_type: timestamptz
+      nullable: true
+    - name: is_admitted
+      sql_type: boolean
+      nullable: false
+    - name: admitted_at
+      sql_type: timestamptz
+      nullable: true
+    - name: is_confirmed
+      sql_type: boolean
+      nullable: false
+    - name: confirmed_at
+      sql_type: timestamptz
+      nullable: true
+    - name: is_registered
+      sql_type: boolean
+      nullable: false
+    - name: registered_at
+      sql_type: timestamptz
+      nullable: true
+    - name: is_matriculated
+      sql_type: boolean
+      nullable: false
+    - name: matriculated_at
+      sql_type: timestamptz
+      nullable: true
+    - name: test_score_quintile
+      sql_type: smallint
+      nullable: true
+    - name: hs_gpa
+      sql_type: decimal(4, 3)
+      nullable: true
+    - name: source_system_code
+      sql_type: varchar
+      nullable: false
+    - name: source_user_id
+      sql_type: varchar
+      nullable: true
+    - name: created_at
+      sql_type: timestamptz
+      nullable: false
+    - name: created_by
+      sql_type: varchar
+      nullable: false
+    - name: updated_at
+      sql_type: timestamptz
+      nullable: false
+    - name: updated_by
+      sql_type: varchar
+      nullable: false
+  sis_student_test_scores:
+    schema_name: raw_sis
+    tier: 3
+    optional: true
+    category: admissions
+    grain: One row per standardized admissions test sitting.
+    primary_key:
+    - test_score_id
+    csv_alias: student_test_scores
+    staging_models:
+    - stg_sis__test_scores
+    columns:
+    - name: test_score_id
+      sql_type: bigint
+      nullable: false
+    - name: person_id
+      sql_type: bigint
+      nullable: false
+    - name: test_type_code
+      sql_type: varchar
+      nullable: false
+    - name: test_scale_version
+      sql_type: varchar
+      nullable: false
+    - name: test_date
+      sql_type: date
+      nullable: false
+    - name: composite_score
+      sql_type: smallint
+      nullable: false
+    - name: subscore_erw
+      sql_type: smallint
+      nullable: true
+    - name: subscore_english
+      sql_type: smallint
+      nullable: true
+    - name: subscore_math
+      sql_type: smallint
+      nullable: true
+    - name: subscore_reading
+      sql_type: smallint
+      nullable: true
+    - name: subscore_science
+      sql_type: smallint
+      nullable: true
+    - name: is_official
+      sql_type: boolean
+      nullable: false
+    - name: is_considered_in_decision
+      sql_type: boolean
+      nullable: false
+    - name: is_superscore_eligible
+      sql_type: boolean
+      nullable: false
+    - name: source_system_code
+      sql_type: varchar
+      nullable: false
+    - name: source_user_id
+      sql_type: varchar
+      nullable: true
+    - name: created_at
+      sql_type: timestamptz
+      nullable: false
+    - name: created_by
+      sql_type: varchar
+      nullable: false
+    - name: updated_at
+      sql_type: timestamptz
+      nullable: false
+    - name: updated_by
+      sql_type: varchar
+      nullable: false
+  sis_student_prior_education:
+    schema_name: raw_sis
+    tier: 3
+    optional: true
+    category: admissions
+    grain: One row per prior high school or transfer institution record.
+    primary_key:
+    - prior_ed_id
+    csv_alias: student_prior_education
+    staging_models:
+    - stg_sis__prior_education
+    columns:
+    - name: prior_ed_id
+      sql_type: bigint
+      nullable: false
+    - name: person_id
+      sql_type: bigint
+      nullable: false
+    - name: institution_ceeb
+      sql_type: varchar
+      nullable: false
+    - name: institution_name
+      sql_type: varchar
+      nullable: false
+    - name: institution_type_code
+      sql_type: varchar
+      nullable: false
+    - name: institution_state_code
+      sql_type: varchar
+      nullable: true
+    - name: graduation_date
+      sql_type: date
+      nullable: true
+    - name: prior_gpa
+      sql_type: decimal(5, 3)
+      nullable: true
+    - name: gpa_scale
+      sql_type: decimal(5, 2)
+      nullable: false
+    - name: is_weighted_gpa
+      sql_type: boolean
+      nullable: false
+    - name: normalized_gpa_4pt
+      sql_type: decimal(4, 3)
+      nullable: true
+    - name: class_rank
+      sql_type: integer
+      nullable: true
+    - name: class_size
+      sql_type: integer
+      nullable: true
+    - name: degree_earned_code
+      sql_type: varchar
+      nullable: true
+    - name: source_system_code
+      sql_type: varchar
+      nullable: false
+    - name: source_user_id
+      sql_type: varchar
+      nullable: true
+    - name: created_at
+      sql_type: timestamptz
+      nullable: false
+    - name: created_by
+      sql_type: varchar
+      nullable: false
+    - name: updated_at
+      sql_type: timestamptz
+      nullable: false
+    - name: updated_by
+      sql_type: varchar
+      nullable: false
+  sis_student_charges:
+    schema_name: raw_sis
+    tier: 3
+    optional: true
+    category: aid_bursar
+    grain: One row per student bursar charge line.
+    primary_key:
+    - charge_id
+    csv_alias: student_charges
+    staging_models:
+    - stg_sis__student_charges
+    columns:
+    - name: charge_id
+      sql_type: bigint
+      nullable: false
+    - name: person_id
+      sql_type: bigint
+      nullable: false
+    - name: career_id
+      sql_type: bigint
+      nullable: false
+    - name: term_code
+      sql_type: varchar
+      nullable: false
+    - name: fiscal_year
+      sql_type: smallint
+      nullable: false
+    - name: charge_code
+      sql_type: varchar
+      nullable: false
+    - name: charge_status_code
+      sql_type: varchar
+      nullable: false
+    - name: charge_date
+      sql_type: date
+      nullable: false
+    - name: gross_amount
+      sql_type: decimal(10, 2)
+      nullable: false
+    - name: waiver_amount
+      sql_type: decimal(10, 2)
+      nullable: false
+    - name: refund_amount
+      sql_type: decimal(10, 2)
+      nullable: false
+    - name: net_billed_amount
+      sql_type: decimal(10, 2)
+      nullable: false
+    - name: is_frozen
+      sql_type: boolean
+      nullable: false
+    - name: source_system_code
+      sql_type: varchar
+      nullable: false
+    - name: source_user_id
+      sql_type: varchar
+      nullable: true
+    - name: created_at
+      sql_type: timestamptz
+      nullable: false
+    - name: created_by
+      sql_type: varchar
+      nullable: false
+    - name: updated_at
+      sql_type: timestamptz
+      nullable: false
+    - name: updated_by
+      sql_type: varchar
+      nullable: false
+  sis_student_payments:
+    schema_name: raw_sis
+    tier: 3
+    optional: true
+    category: aid_bursar
+    grain: One row per student bursar payment or disbursement.
+    primary_key:
+    - payment_id
+    csv_alias: student_payments
+    staging_models:
+    - stg_sis__student_payments
+    columns:
+    - name: payment_id
+      sql_type: bigint
+      nullable: false
+    - name: person_id
+      sql_type: bigint
+      nullable: false
+    - name: term_code
+      sql_type: varchar
+      nullable: false
+    - name: payment_date
+      sql_type: date
+      nullable: false
+    - name: payment_source_code
+      sql_type: varchar
+      nullable: false
+    - name: amount_usd
+      sql_type: decimal(10, 2)
+      nullable: false
+    - name: is_third_party_sponsor
+      sql_type: boolean
+      nullable: false
+    - name: is_bad_debt_writeoff
+      sql_type: boolean
+      nullable: false
+    - name: source_system_code
+      sql_type: varchar
+      nullable: false
+    - name: source_user_id
+      sql_type: varchar
+      nullable: true
+    - name: created_at
+      sql_type: timestamptz
+      nullable: false
+    - name: created_by
+      sql_type: varchar
+      nullable: false
+    - name: updated_at
+      sql_type: timestamptz
+      nullable: false
+    - name: updated_by
+      sql_type: varchar
+      nullable: false
+  gl_finance_transactions:
+    schema_name: raw_sis
+    tier: 3
+    optional: true
+    category: finance_gl
+    grain: One row per general ledger transaction.
+    primary_key:
+    - gl_tx_id
+    csv_alias: gl_finance_transactions
+    staging_models:
+    - stg_finance__gl_transactions
+    columns:
+    - name: gl_tx_id
+      sql_type: bigint
+      nullable: false
+    - name: fiscal_year
+      sql_type: smallint
+      nullable: false
+    - name: term_code
+      sql_type: varchar
+      nullable: true
+    - name: campus_code
+      sql_type: varchar
+      nullable: false
+    - name: fund_type_code
+      sql_type: varchar
+      nullable: false
+    - name: ipeds_functional_class
+      sql_type: varchar
+      nullable: false
+    - name: natural_account_code
+      sql_type: varchar
+      nullable: false
+    - name: amount_usd
+      sql_type: decimal(14, 2)
+      nullable: false
+    - name: posted_date
+      sql_type: date
+      nullable: false
+    - name: source_system_code
+      sql_type: varchar
+      nullable: false
+    - name: source_user_id
+      sql_type: varchar
+      nullable: true
+    - name: created_at
+      sql_type: timestamptz
+      nullable: false
+    - name: created_by
+      sql_type: varchar
+      nullable: false
+    - name: updated_at
+      sql_type: timestamptz
+      nullable: false
+    - name: updated_by
+      sql_type: varchar
+      nullable: false
+  ref_buildings:
+    schema_name: raw_sis
+    tier: 3
+    optional: true
+    category: space
+    grain: One row per campus building.
+    primary_key:
+    - building_code
+    csv_alias: buildings
+    staging_models:
+    - stg_space__section_meetings
+    columns:
+    - name: building_code
+      sql_type: varchar
+      nullable: false
+    - name: campus_code
+      sql_type: varchar
+      nullable: false
+    - name: building_name
+      sql_type: varchar
+      nullable: false
+    - name: year_built
+      sql_type: smallint
+      nullable: false
+    - name: year_renovated
+      sql_type: smallint
+      nullable: true
+    - name: asf_gross_sqft
+      sql_type: integer
+      nullable: false
+    - name: asf_instructional_sqft
+      sql_type: integer
+      nullable: false
+    - name: deferred_maintenance_usd
+      sql_type: decimal(12, 2)
+      nullable: false
+    - name: facility_condition_index
+      sql_type: decimal(4, 3)
+      nullable: false
+  ref_rooms:
+    schema_name: raw_sis
+    tier: 3
+    optional: true
+    category: space
+    grain: One row per instructional room.
+    primary_key:
+    - room_id
+    csv_alias: rooms
+    staging_models:
+    - stg_space__section_meetings
+    columns:
+    - name: room_id
+      sql_type: varchar
+      nullable: false
+    - name: building_code
+      sql_type: varchar
+      nullable: false
+    - name: room_number
+      sql_type: varchar
+      nullable: false
+    - name: room_type_code
+      sql_type: varchar
+      nullable: false
+    - name: seat_capacity
+      sql_type: smallint
+      nullable: false
+    - name: asf_sqft
+      sql_type: integer
+      nullable: false
+    - name: has_hybrid_av
+      sql_type: boolean
+      nullable: false
+    - name: is_general_purpose_classroom
+      sql_type: boolean
+      nullable: false
+  sis_section_meetings:
+    schema_name: raw_sis
+    tier: 3
+    optional: true
+    category: space
+    grain: One row per scheduled meeting pattern for a class section.
+    primary_key:
+    - term_code
+    - crn
+    - meeting_seq
+    csv_alias: section_meetings
+    staging_models:
+    - stg_space__section_meetings
+    columns:
+    - name: term_code
+      sql_type: varchar
+      nullable: false
+    - name: crn
+      sql_type: varchar
+      nullable: false
+    - name: meeting_seq
+      sql_type: smallint
+      nullable: false
+    - name: building_code
+      sql_type: varchar
+      nullable: true
+    - name: room_id
+      sql_type: varchar
+      nullable: true
+    - name: days_pattern
+      sql_type: varchar
+      nullable: false
+    - name: start_time
+      sql_type: time
+      nullable: true
+    - name: end_time
+      sql_type: time
+      nullable: true
+    - name: weekly_contact_hours
+      sql_type: decimal(4, 2)
+      nullable: false
+    - name: is_prime_time
+      sql_type: boolean
+      nullable: false
+    - name: source_system_code
+      sql_type: varchar
+      nullable: false
+    - name: source_user_id
+      sql_type: varchar
+      nullable: true
+    - name: created_at
+      sql_type: timestamptz
+      nullable: false
+    - name: created_by
+      sql_type: varchar
+      nullable: false
+    - name: updated_at
+      sql_type: timestamptz
+      nullable: false
+    - name: updated_by
+      sql_type: varchar
+      nullable: false
+  ref_residence_halls:
+    schema_name: raw_sis
+    tier: 3
+    optional: true
+    category: housing
+    grain: One row per campus residence hall.
+    primary_key:
+    - hall_code
+    csv_alias: residence_halls
+    staging_models:
+    - stg_housing__assignments
+    columns:
+    - name: hall_code
+      sql_type: varchar
+      nullable: false
+    - name: campus_code
+      sql_type: varchar
+      nullable: false
+    - name: hall_name
+      sql_type: varchar
+      nullable: false
+    - name: hall_tier
+      sql_type: varchar
+      nullable: false
+    - name: design_bed_capacity
+      sql_type: integer
+      nullable: false
+    - name: offline_maintenance_beds
+      sql_type: integer
+      nullable: false
+    - name: term_rate_usd
+      sql_type: decimal(8, 2)
+      nullable: false
+    - name: year_built
+      sql_type: smallint
+      nullable: false
+  sis_housing_assignments:
+    schema_name: raw_sis
+    tier: 3
+    optional: true
+    category: housing
+    grain: One row per student housing assignment per term.
+    primary_key:
+    - person_id
+    - career_id
+    - term_code
+    csv_alias: housing_assignments
+    staging_models:
+    - stg_housing__assignments
+    columns:
+    - name: person_id
+      sql_type: bigint
+      nullable: false
+    - name: career_id
+      sql_type: bigint
+      nullable: false
+    - name: term_code
+      sql_type: varchar
+      nullable: false
+    - name: hall_code
+      sql_type: varchar
+      nullable: false
+    - name: room_occupancy_type
+      sql_type: varchar
+      nullable: false
+    - name: housing_status_code
+      sql_type: varchar
+      nullable: false
+    - name: billed_housing_rate
+      sql_type: decimal(8, 2)
+      nullable: false
+    - name: prorated_credit_usd
+      sql_type: decimal(8, 2)
+      nullable: false
+    - name: move_in_date
+      sql_type: date
+      nullable: true
+    - name: move_out_date
+      sql_type: date
+      nullable: true
+    - name: source_system_code
+      sql_type: varchar
+      nullable: false
+    - name: source_user_id
+      sql_type: varchar
+      nullable: true
+    - name: created_at
+      sql_type: timestamptz
+      nullable: false
+    - name: created_by
+      sql_type: varchar
+      nullable: false
+    - name: updated_at
+      sql_type: timestamptz
+      nullable: false
+    - name: updated_by
+      sql_type: varchar
+      nullable: false
+  sis_meal_plan_assignments:
+    schema_name: raw_sis
+    tier: 3
+    optional: true
+    category: housing
+    grain: One row per student meal plan assignment per term.
+    primary_key:
+    - person_id
+    - term_code
+    csv_alias: meal_plan_assignments
+    staging_models:
+    - stg_housing__assignments
+    columns:
+    - name: person_id
+      sql_type: bigint
+      nullable: false
+    - name: term_code
+      sql_type: varchar
+      nullable: false
+    - name: meal_plan_code
+      sql_type: varchar
+      nullable: false
+    - name: billed_meal_rate
+      sql_type: decimal(8, 2)
+      nullable: false
+    - name: plan_status_code
+      sql_type: varchar
+      nullable: false
+    - name: source_system_code
+      sql_type: varchar
+      nullable: false
+    - name: source_user_id
+      sql_type: varchar
+      nullable: true
+    - name: created_at
+      sql_type: timestamptz
+      nullable: false
+    - name: created_by
+      sql_type: varchar
+      nullable: false
+    - name: updated_at
+      sql_type: timestamptz
+      nullable: false
+    - name: updated_by
+      sql_type: varchar
+      nullable: false
+  adv_constituents:
+    schema_name: raw_sis
+    tier: 3
+    optional: true
+    category: advancement
+    grain: One row per advancement constituent profile.
+    primary_key:
+    - constituent_id
+    csv_alias: adv_constituents
+    staging_models:
+    - stg_advancement__giving
+    columns:
+    - name: constituent_id
+      sql_type: bigint
+      nullable: false
+    - name: person_id
+      sql_type: bigint
+      nullable: true
+    - name: constituent_type_code
+      sql_type: varchar
+      nullable: false
+    - name: first_degree_year
+      sql_type: smallint
+      nullable: true
+    - name: primary_college_code
+      sql_type: varchar
+      nullable: true
+    - name: is_living
+      sql_type: boolean
+      nullable: false
+    - name: is_degree_holder
+      sql_type: boolean
+      nullable: false
+    - name: is_solicitable
+      sql_type: boolean
+      nullable: false
+    - name: lifetime_giving_usd
+      sql_type: decimal(12, 2)
+      nullable: false
+    - name: wealth_rating_tier
+      sql_type: varchar
+      nullable: true
+    - name: source_system_code
+      sql_type: varchar
+      nullable: false
+    - name: source_user_id
+      sql_type: varchar
+      nullable: true
+    - name: created_at
+      sql_type: timestamptz
+      nullable: false
+    - name: created_by
+      sql_type: varchar
+      nullable: false
+    - name: updated_at
+      sql_type: timestamptz
+      nullable: false
+    - name: updated_by
+      sql_type: varchar
+      nullable: false
+  adv_gifts_pledges:
+    schema_name: raw_sis
+    tier: 3
+    optional: true
+    category: advancement
+    grain: One row per advancement gift or pledge transaction.
+    primary_key:
+    - gift_id
+    csv_alias: adv_gifts_pledges
+    staging_models:
+    - stg_advancement__giving
+    columns:
+    - name: gift_id
+      sql_type: bigint
+      nullable: false
+    - name: constituent_id
+      sql_type: bigint
+      nullable: false
+    - name: fiscal_year
+      sql_type: smallint
+      nullable: false
+    - name: gift_date
+      sql_type: date
+      nullable: false
+    - name: gift_type_code
+      sql_type: varchar
+      nullable: false
+    - name: designation_purpose
+      sql_type: varchar
+      nullable: false
+    - name: fund_restriction_type
+      sql_type: varchar
+      nullable: false
+    - name: is_hard_credit
+      sql_type: boolean
+      nullable: false
+    - name: pledge_commitment_usd
+      sql_type: decimal(12, 2)
+      nullable: false
+    - name: amount_usd
+      sql_type: decimal(12, 2)
+      nullable: false
+    - name: source_system_code
+      sql_type: varchar
+      nullable: false
+    - name: source_user_id
+      sql_type: varchar
+      nullable: true
+    - name: created_at
+      sql_type: timestamptz
+      nullable: false
+    - name: created_by
+      sql_type: varchar
+      nullable: false
+    - name: updated_at
+      sql_type: timestamptz
+      nullable: false
+    - name: updated_by
+      sql_type: varchar
+      nullable: false
+  adv_alumni_outcomes:
+    schema_name: raw_sis
+    tier: 3
+    optional: true
+    category: advancement
+    grain: One row per post-graduation alumni employment/continuing-ed outcome.
+    primary_key:
+    - person_id
+    - career_id
+    - award_term_code
+    csv_alias: adv_alumni_outcomes
+    staging_models:
+    - stg_outcomes__alumni
+    columns:
+    - name: person_id
+      sql_type: bigint
+      nullable: false
+    - name: career_id
+      sql_type: bigint
+      nullable: false
+    - name: award_term_code
+      sql_type: varchar
+      nullable: false
+    - name: survey_window_months
+      sql_type: smallint
+      nullable: false
+    - name: outcome_status_code
+      sql_type: varchar
+      nullable: false
+    - name: is_in_field_employment
+      sql_type: boolean
+      nullable: true
+    - name: employer_industry_naics
+      sql_type: varchar
+      nullable: true
+    - name: annual_starting_salary_usd
+      sql_type: decimal(10, 2)
+      nullable: true
+    - name: continuing_ed_institution
+      sql_type: varchar
+      nullable: true
+    - name: knowledge_rate_source
+      sql_type: varchar
+      nullable: false
+    - name: source_system_code
+      sql_type: varchar
+      nullable: false
+    - name: source_user_id
+      sql_type: varchar
+      nullable: true
+    - name: created_at
+      sql_type: timestamptz
+      nullable: false
+    - name: created_by
+      sql_type: varchar
+      nullable: false
+    - name: updated_at
+      sql_type: timestamptz
+      nullable: false
+    - name: updated_by
+      sql_type: varchar
+      nullable: false
+  crm_prospects_apps:
+    schema_name: raw_external
+    tier: 3
+    optional: true
+    category: external_crm
+    grain: One row per Slate/Common App prospect or admissions application.
+    primary_key:
+    - guid
+    staging_models:
+    - stg_crm__prospects_apps
+    columns:
+    - name: guid
+      sql_type: varchar
+      nullable: false
+    - name: ref
+      sql_type: varchar
+      nullable: true
+    - name: app_guid
+      sql_type: varchar
+      nullable: true
+    - name: common_app_id
+      sql_type: varchar
+      nullable: true
+    - name: sis_person_id
+      sql_type: bigint
+      nullable: true
+    - name: university_id
+      sql_type: varchar
+      nullable: true
+    - name: first
+      sql_type: varchar
+      nullable: true
+    - name: last
+      sql_type: varchar
+      nullable: true
+    - name: birthdate
+      sql_type: varchar
+      nullable: true
+    - name: sex
+      sql_type: varchar
+      nullable: true
+    - name: citizenship
+      sql_type: varchar
+      nullable: true
+    - name: visa_type
+      sql_type: varchar
+      nullable: true
+    - name: hispanic_latino
+      sql_type: boolean
+      nullable: true
+    - name: race_aian
+      sql_type: boolean
+      nullable: true
+    - name: race_asian
+      sql_type: boolean
+      nullable: true
+    - name: race_black
+      sql_type: boolean
+      nullable: true
+    - name: race_nhpi
+      sql_type: boolean
+      nullable: true
+    - name: race_white
+      sql_type: boolean
+      nullable: true
+    - name: first_generation
+      sql_type: boolean
+      nullable: true
+    - name: entry_term
+      sql_type: varchar
+      nullable: true
+    - name: applicant_type
+      sql_type: varchar
+      nullable: true
+    - name: round
+      sql_type: varchar
+      nullable: true
+    - name: admission_plan
+      sql_type: varchar
+      nullable: true
+    - name: bin
+      sql_type: varchar
+      nullable: true
+    - name: submitted_date
+      sql_type: varchar
+      nullable: true
+    - name: decision
+      sql_type: varchar
+      nullable: true
+    - name: decision_released
+      sql_type: varchar
+      nullable: true
+    - name: intended_program
+      sql_type: varchar
+      nullable: true
+    - name: intended_plan
+      sql_type: varchar
+      nullable: true
+    - name: ceeb_code
+      sql_type: varchar
+      nullable: true
+    - name: hs_gpa
+      sql_type: double
+      nullable: true
+    - name: sat_composite
+      sql_type: bigint
+      nullable: true
+    - name: act_composite
+      sql_type: bigint
+      nullable: true
+    - name: fee_waiver_used
+      sql_type: boolean
+      nullable: true
+    - name: source_name
+      sql_type: varchar
+      nullable: true
+    - name: utm_source
+      sql_type: varchar
+      nullable: true
+    - name: source_system_code
+      sql_type: varchar
+      nullable: true
+    - name: ingested_at
+      sql_type: varchar
+      nullable: true
+  canvas_enrollments:
+    schema_name: raw_external
+    tier: 3
+    optional: true
+    category: external_lms
+    grain: One row per Canvas LMS course section enrollment.
+    primary_key:
+    - id
+    staging_models:
+    - stg_lms__activity
+    columns:
+    - name: id
+      sql_type: bigint
+      nullable: false
+    - name: course_id
+      sql_type: bigint
+      nullable: true
+    - name: sis_course_id
+      sql_type: varchar
+      nullable: true
+    - name: course_section_id
+      sql_type: bigint
+      nullable: true
+    - name: sis_section_id
+      sql_type: varchar
+      nullable: true
+    - name: sis_user_id
+      sql_type: varchar
+      nullable: true
+    - name: user_id
+      sql_type: bigint
+      nullable: true
+    - name: type
+      sql_type: varchar
+      nullable: true
+    - name: role
+      sql_type: varchar
+      nullable: true
+    - name: enrollment_state
+      sql_type: varchar
+      nullable: true
+    - name: created_at
+      sql_type: varchar
+      nullable: true
+    - name: updated_at
+      sql_type: varchar
+      nullable: true
+    - name: last_activity_at
+      sql_type: varchar
+      nullable: true
+    - name: last_attended_at
+      sql_type: varchar
+      nullable: true
+    - name: total_activity_time
+      sql_type: bigint
+      nullable: true
+    - name: grades__current_score
+      sql_type: double
+      nullable: true
+    - name: grades__current_grade
+      sql_type: varchar
+      nullable: true
+    - name: grades__final_score
+      sql_type: double
+      nullable: true
+    - name: grades__final_grade
+      sql_type: varchar
+      nullable: true
+  canvas_submissions:
+    schema_name: raw_external
+    tier: 3
+    optional: true
+    category: external_lms
+    grain: One row per student assignment submission in a Canvas section.
+    primary_key:
+    - assignment_id
+    - sis_user_id
+    - sis_section_id
+    staging_models:
+    - stg_lms__activity
+    columns:
+    - name: assignment_id
+      sql_type: bigint
+      nullable: false
+    - name: user_id
+      sql_type: bigint
+      nullable: true
+    - name: sis_user_id
+      sql_type: varchar
+      nullable: false
+    - name: sis_section_id
+      sql_type: varchar
+      nullable: false
+    - name: attempt
+      sql_type: bigint
+      nullable: true
+    - name: score
+      sql_type: double
+      nullable: true
+    - name: grade
+      sql_type: varchar
+      nullable: true
+    - name: submission_type
+      sql_type: varchar
+      nullable: true
+    - name: submitted_at
+      sql_type: varchar
+      nullable: true
+    - name: graded_at
+      sql_type: varchar
+      nullable: true
+    - name: grader_id
+      sql_type: bigint
+      nullable: true
+    - name: late
+      sql_type: boolean
+      nullable: true
+    - name: missing
+      sql_type: boolean
+      nullable: true
+    - name: late_policy_status
+      sql_type: varchar
+      nullable: true
+    - name: seconds_late
+      sql_type: bigint
+      nullable: true
+    - name: workflow_state
+      sql_type: varchar
+      nullable: true
+  nsc_student_tracker:
+    schema_name: raw_external
+    tier: 3
+    optional: true
+    category: external_clearinghouse
+    grain: One row per NSC StudentTracker 3.0 enrollment/graduation match.
+    primary_key:
+    - your_unique_identifier
+    - college_code_branch
+    - enrollment_begin
+    staging_models:
+    - stg_nsc__outcomes
+    columns:
+    - name: your_unique_identifier
+      sql_type: varchar
+      nullable: false
+    - name: person_id
+      sql_type: bigint
+      nullable: true
+    - name: record_found
+      sql_type: varchar
+      nullable: true
+    - name: college_code_branch
+      sql_type: varchar
+      nullable: false
+    - name: college_name
+      sql_type: varchar
+      nullable: true
+    - name: college_state
+      sql_type: varchar
+      nullable: true
+    - name: two_year_four_year
+      sql_type: varchar
+      nullable: true
+    - name: public_private
+      sql_type: varchar
+      nullable: true
+    - name: enrollment_begin
+      sql_type: varchar
+      nullable: false
+    - name: enrollment_end
+      sql_type: varchar
+      nullable: true
+    - name: enrollment_status
+      sql_type: varchar
+      nullable: true
+    - name: graduated
+      sql_type: varchar
+      nullable: true
+    - name: graduation_date
+      sql_type: varchar
+      nullable: true
+    - name: degree_title
+      sql_type: varchar
+      nullable: true
+    - name: major_cip_1
+      sql_type: varchar
+      nullable: true
+  powerfaids_cod_awards:
+    schema_name: raw_external
+    tier: 3
+    optional: true
+    category: external_aid
+    grain: One row per PowerFAIDS/COD financial aid award.
+    primary_key:
+    - person_id
+    - aid_year
+    - fund_code
+    staging_models: []
+    columns:
+    - name: person_id
+      sql_type: bigint
+      nullable: false
+    - name: university_id
+      sql_type: varchar
+      nullable: true
+    - name: aid_year
+      sql_type: smallint
+      nullable: false
+    - name: fund_code
+      sql_type: varchar
+      nullable: false
+    - name: fund_source_code
+      sql_type: varchar
+      nullable: true
+    - name: fund_type_code
+      sql_type: varchar
+      nullable: true
+    - name: offered_amount
+      sql_type: decimal(10, 2)
+      nullable: true
+    - name: accepted_amount
+      sql_type: decimal(10, 2)
+      nullable: true
+    - name: disbursed_amount
+      sql_type: decimal(10, 2)
+      nullable: true
+    - name: cancelled_amount
+      sql_type: decimal(10, 2)
+      nullable: true
+    - name: aid_status_code
+      sql_type: varchar
+      nullable: true
+    - name: offer_date
+      sql_type: varchar
+      nullable: true
+    - name: disbursement_date
+      sql_type: varchar
+      nullable: true
+  historical_student_term_snapshots:
+    schema_name: raw_historical_census
+    tier: 1
+    optional: true
+    category: legacy_backfill
+    grain: One row per student career per frozen historical census term.
+    primary_key:
+    - person_id
+    - career_id
+    - term_code
+    - snapshot_type
+    - snapshot_version
+    staging_models: []
+    columns:
+    - name: person_id
+      sql_type: bigint
+      nullable: false
+    - name: career_id
+      sql_type: bigint
+      nullable: false
+    - name: term_code
+      sql_type: varchar
+      nullable: false
+    - name: student_campus_code
+      sql_type: varchar
+      nullable: true
+    - name: student_type_code
+      sql_type: varchar
+      nullable: true
+    - name: enrollment_status_code
+      sql_type: varchar
+      nullable: true
+    - name: residency_code
+      sql_type: varchar
+      nullable: true
+    - name: academic_standing_code
+      sql_type: varchar
+      nullable: true
+    - name: enrollment_load_code
+      sql_type: varchar
+      nullable: true
+    - name: attempted_credits
+      sql_type: decimal(6, 2)
+      nullable: true
+    - name: earned_credits
+      sql_type: decimal(6, 2)
+      nullable: true
+    - name: term_gpa
+      sql_type: decimal(4, 3)
+      nullable: true
+    - name: cum_gpa
+      sql_type: decimal(4, 3)
+      nullable: true
+    - name: is_pell_eligible
+      sql_type: boolean
+      nullable: true
+    - name: snapshot_type
+      sql_type: varchar
+      nullable: false
+    - name: snapshot_version
+      sql_type: integer
+      nullable: false
+    - name: snapshot_source
+      sql_type: varchar
+      nullable: false
+    - name: frozen_at
+      sql_type: timestamptz
+      nullable: true

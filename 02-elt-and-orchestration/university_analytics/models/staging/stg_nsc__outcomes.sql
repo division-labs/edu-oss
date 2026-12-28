@@ -14,4 +14,4 @@ select
     major_cip_1 as external_cip_code_6,
     (record_found = 'Y') as is_record_found,
     (graduated = 'Y') as is_external_graduate
-from {{ source('raw_external', 'nsc_student_tracker') }}
+from {{ external_source('nsc_student_tracker') }}
