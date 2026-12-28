@@ -1731,6 +1731,8 @@ def render_portal_html(
     eduoss_env: str | None = None,
     domain: str | None = None,
     subdomain_mode: bool = False,
+    *,
+    console_levels: dict[str, str] | None = None,
 ) -> str:
     """Render the lightweight EduOSS Platform Landing Portal (`/` behind Caddy)."""
     return _portal_ui.render_portal_html(
@@ -1742,6 +1744,7 @@ def render_portal_html(
         default_security_profile=EDUOSS_SECURITY_PROFILE,
         calendar_provider=get_institutional_calendar_context,
         ml_enabled_override=_is_mlflow_enabled(),
+        console_levels=console_levels,
     )
 
 
@@ -1832,22 +1835,27 @@ class AssistantHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _resolve_role(self) -> str:
-        # Role is enforced server-side from verified IdP/proxy assertions or server config, never user-selectable.
+        # Role is enforced server-side from verified IdP/proxy/PDP assertions, never user-selectable.
+        pdp_status = self.headers.get("X-Eduoss-Status", "").strip().lower()
+        if pdp_status in {"paused", "revoked"}:
+            return ""
+        pdp_role = self.headers.get("X-Eduoss-Role", "").strip()
+        if pdp_role and self.headers.get("X-Eduoss-Roles", "").strip():
+            return pdp_role
         groups_hdr = self.headers.get("X-Auth-Request-Groups", "").strip()
         if groups_hdr:
             group_map = _load_oidc_group_role_map()
             for grp in [g.strip().lower() for g in re.split(r"[\s,]+", groups_hdr) if g.strip()]:
                 if grp in group_map:
                     return group_map[grp]
+        if self._is_standup_mode():
+            return ""
         for hdr_name in ("X-Auth-Request-Preferred-Username", "X-Auth-Request-Email"):
             ident = self.headers.get(hdr_name, "").strip().lower()
             if ident and ident in OIDC_IDENTITY_ROLE_MAP:
                 return OIDC_IDENTITY_ROLE_MAP[ident]
-        if self._is_standup_mode():
-            return ""
-        hdr_role = self.headers.get("X-Eduoss-Role", "").strip()
-        if hdr_role in ALLOWED_ROLES:
-            return hdr_role
+        if pdp_role in ALLOWED_ROLES:
+            return pdp_role
         return DEFAULT_ROLE
 
     def _is_standup_mode(self) -> bool:
@@ -1885,6 +1893,13 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 json.dumps({"error": mfa_reason}).encode("utf-8"),
                 "application/json",
                 HTTPStatus.FORBIDDEN,
+            )
+            return
+        if clean_path.startswith("/sso/") and self._is_standup_mode():
+            self._send_bytes(
+                b"Demo SSO bridges are disabled in standup/production mode.\n",
+                "text/plain",
+                HTTPStatus.NOT_FOUND,
             )
             return
         role = self._resolve_role()

@@ -5,6 +5,7 @@ from __future__ import annotations
 import inspect
 import json
 import logging
+import os
 import re
 import runpy
 import shutil
@@ -209,7 +210,54 @@ def submit_cookbook_cycle_to_frappe(
     return ticket_id, f"{frappe_public_origin}/helpdesk/tickets/{ticket_id}"
 
 
-def _require_editor(handler: _CookbookRequestHandler, ctx: CookbookContext, role: str, message: str) -> bool:
+def _is_cookbook_gitops_locked() -> bool:
+    return (
+        os.getenv("EDUOSS_COOKBOOK_MODE", "").strip().lower() == "gitops_locked"
+        or os.getenv("EDUOSS_RBAC_MODE", "").strip().lower() == "gitops_locked"
+    )
+
+
+def _header_cookbook_offices(handler: _CookbookRequestHandler) -> set[str] | None:
+    hdrs = getattr(handler, "headers", None)
+    if hdrs is None:
+        return None
+    raw = str(hdrs.get("X-Eduoss-Cookbook-Offices") or "").strip()
+    if not raw:
+        return None
+    return {tok.strip().lower() for tok in raw.split(",") if tok.strip()}
+
+
+def _require_editor(
+    handler: _CookbookRequestHandler,
+    ctx: CookbookContext,
+    role: str,
+    message: str,
+    *,
+    rel_path: str = "",
+) -> bool:
+    if _is_cookbook_gitops_locked():
+        handler._send_bytes(
+            json.dumps(
+                {"error": "Cookbook editing is disabled in gitops_locked mode; submit changes via Git PR."}
+            ).encode("utf-8"),
+            "application/json",
+            HTTPStatus.FORBIDDEN,
+        )
+        return False
+    offices = _header_cookbook_offices(handler)
+    owner_office = office_id_for_path(ctx.source_dir, rel_path) if rel_path else ""
+    if offices is not None:
+        if "all" in offices or (owner_office and owner_office in offices):
+            return True
+        if owner_office:
+            handler._send_bytes(
+                json.dumps(
+                    {"error": f"Cookbook desk '{owner_office}' is not granted to your active role."}
+                ).encode("utf-8"),
+                "application/json",
+                HTTPStatus.FORBIDDEN,
+            )
+            return False
     if role in ctx.edit_roles:
         return True
     handler._send_bytes(json.dumps({"error": message}).encode("utf-8"), "application/json", HTTPStatus.FORBIDDEN)
@@ -226,8 +274,19 @@ def handle_cookbook_get(
     if clean_path == "/cookbook-api/session":
         build_mod = load_cached_module(ctx.mod_path)
         tabs_info = build_mod["get_cookbook_tab_summary"]()
+        gitops_locked = _is_cookbook_gitops_locked()
+        offices = _header_cookbook_offices(handler)
+        can_edit = (not gitops_locked) and (role in ctx.edit_roles or bool(offices))
         handler._send_bytes(
-            json.dumps({"role": role, "can_edit": role in ctx.edit_roles, **tabs_info}).encode("utf-8"),
+            json.dumps(
+                {
+                    "role": role,
+                    "can_edit": can_edit,
+                    "gitops_locked": gitops_locked,
+                    "cookbook_offices": sorted(offices) if offices is not None else [],
+                    **tabs_info,
+                }
+            ).encode("utf-8"),
             "application/json",
         )
         return True
@@ -609,9 +668,9 @@ def _handle_reset(handler: _CookbookRequestHandler, ctx: CookbookContext, role: 
 
 
 def _handle_lock(handler: _CookbookRequestHandler, ctx: CookbookContext, role: str, payload: dict[str, object]) -> None:
-    if not _require_editor(handler, ctx, role, "Cookbook editing requires Admin or IR Analyst role."):
-        return
     rel_path = str(payload.get("path", "")).strip()
+    if not _require_editor(handler, ctx, role, "Cookbook editing requires Admin or IR Analyst role.", rel_path=rel_path):
+        return
     if not rel_path:
         handler._send_bytes(b'{"error":"path is required."}', "application/json", HTTPStatus.BAD_REQUEST)
         return
@@ -625,18 +684,18 @@ def _handle_lock(handler: _CookbookRequestHandler, ctx: CookbookContext, role: s
 
 
 def _handle_unlock(handler: _CookbookRequestHandler, ctx: CookbookContext, role: str, payload: dict[str, object]) -> None:
-    if not _require_editor(handler, ctx, role, "Cookbook editing requires Admin or IR Analyst role."):
-        return
     rel_path = str(payload.get("path", "")).strip()
+    if not _require_editor(handler, ctx, role, "Cookbook editing requires Admin or IR Analyst role.", rel_path=rel_path):
+        return
     actor = handler._resolve_user_email() or role
     res = ctx.store.release_lock(rel_path, actor, force=(role == "admin" and bool(payload.get("force"))))
     handler._send_bytes(json.dumps(res).encode("utf-8"), "application/json")
 
 
 def _handle_save(handler: _CookbookRequestHandler, ctx: CookbookContext, role: str, payload: dict[str, object]) -> None:
-    if not _require_editor(handler, ctx, role, "Cookbook editing requires Admin or IR Analyst role."):
-        return
     rel_path = str(payload.get("path", "")).strip()
+    if not _require_editor(handler, ctx, role, "Cookbook editing requires Admin or IR Analyst role.", rel_path=rel_path):
+        return
     new_content = payload.get("content")
     if not isinstance(new_content, str):
         handler._send_bytes(b'{"error":"content must be a string."}', "application/json", HTTPStatus.BAD_REQUEST)

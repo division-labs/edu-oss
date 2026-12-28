@@ -18,6 +18,13 @@
 
 (eduoss_edge_strip) {
 	request_header -X-Eduoss-Role
+	request_header -X-Eduoss-Roles
+	request_header -X-Eduoss-Status
+	request_header -X-Eduoss-Max-Tier
+	request_header -X-Eduoss-Ferpa-Records
+	request_header -X-Eduoss-Data-Domains
+	request_header -X-Eduoss-RLS-Scope
+	request_header -X-Eduoss-Cookbook-Offices
 	request_header -X-Auth-Request-User
 	request_header -X-Auth-Request-Email
 	request_header -X-Auth-Request-Groups
@@ -28,6 +35,13 @@
 	request_header -X-Tabularis-Tenant
 	request_header -X-Tabularis-Proxy-Secret
 	request_header -X-Eduoss-Workspace-Upstream
+}
+
+(eduoss_pdp_auth) {
+	forward_auth authz-pdp:8503 {
+		uri /internal/authz?perm={args[0]}
+		copy_headers X-Eduoss-Role X-Eduoss-Roles X-Eduoss-Status X-Eduoss-Max-Tier X-Eduoss-Ferpa-Records X-Eduoss-Data-Domains X-Eduoss-RLS-Scope X-Eduoss-Cookbook-Offices
+	}
 }
 
 (eduoss_forward_auth) {
@@ -52,25 +66,21 @@
 	}
 }
 
-# Reusable RBAC guard snippets (parameterized with {args[0]} for Caddy 2.9 site-scoped matcher uniqueness)
+# Reusable RBAC guard snippets backed by standalone authz-pdp:8503 (Composable RBAC #293)
 (require_admin) {
-	@deny_admin_{args[0]} expression `!({http.request.header.X-Auth-Request-Email}.matches("(?i)^admin@eduoss\\.local$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_ADMIN_GROUP_REGEX:(?i)(^|[ ,])eduoss-admin([ ,]|$)}"))`
-	respond @deny_admin_{args[0]} "Forbidden: Admin role required" 403
+	import eduoss_pdp_auth console:settings:admin
 }
 
 (require_ops) {
-	@deny_ops_{args[0]} expression `!({http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_OPS_GROUP_REGEX:(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)}"))`
-	respond @deny_ops_{args[0]} "Forbidden: Admin or IR Analyst role required" 403
+	import eduoss_pdp_auth console:dagster:read
 }
 
 (require_ide) {
-	@deny_ide_{args[0]} expression `!({http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_IDE_GROUP_REGEX:(?i)(^|[ ,])eduoss-(admin|ir-analyst)([ ,]|$)}"))`
-	respond @deny_ide_{args[0]} "Forbidden: Admin or IR Analyst role required" 403
+	import eduoss_pdp_auth console:vscodium:read
 }
 
 (require_governance) {
-	@deny_gov_{args[0]} expression `!({http.request.header.X-Auth-Request-Email}.matches("(?i)^(admin@eduoss\\.local|ir_analyst@eduoss\\.local|provost_user@eduoss\\.local)$") || {http.request.header.X-Auth-Request-Groups}.matches("{$EDUOSS_GOV_GROUP_REGEX:(?i)(^|[ ,])eduoss-(admin|ir-analyst|provost)([ ,]|$)}"))`
-	respond @deny_gov_{args[0]} "Forbidden: Governance access requires Provost, IR Analyst, or Admin role" 403
+	import eduoss_pdp_auth console:governance:read
 }
 
 (eduoss_tabularis_headers) {
@@ -325,6 +335,20 @@ storage.{$EDUOSS_DOMAIN:eduoss.local} {
 		import eduoss_forward_auth
 		import require_admin minio_sub
 		reverse_proxy minio:9001
+	}
+}
+
+settings.{$EDUOSS_DOMAIN:eduoss.local} {
+	tls {$EDUOSS_TLS_MODE:internal}
+	import eduoss_edge_strip
+	route {
+		import eduoss_forward_auth
+		import eduoss_pdp_auth console:settings:read
+		reverse_proxy authz-pdp:8503 {
+			header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+			header_up X-Auth-Request-Groups {http.request.header.X-Auth-Request-Groups}
+			header_up X-Auth-Request-User {http.request.header.X-Auth-Request-User}
+		}
 	}
 }
 

@@ -152,3 +152,212 @@ def render_brand_css_vars(*, indent: str = "  ") -> str:
     ]
     return "\n".join(f"{indent}{line}" for line in lines)
 
+
+PILL_SCALES: dict[str, dict[str, str]] = {
+    "badge": {
+        "font_size": "0.66rem",
+        "font_weight": "600",
+        "padding": "0.12rem 0.48rem",
+        "line_height": "1.25",
+        "letter_spacing": "0.005em",
+    },
+    "chip": {
+        "font_size": "0.72rem",
+        "font_weight": "500",
+        "height": "26px",
+        "padding": "0 10px",
+    },
+}
+
+ROW_META_GRID_TRACKS = "72px 84px 12px"
+
+SCROLL_STAGE_MASKS: dict[str, str] = {
+    "bottom_only": (
+        "linear-gradient(to bottom, #000 0%, #000 calc(100% - 94px), "
+        "rgba(0, 0, 0, 0.72) calc(100% - 76px), rgba(0, 0, 0, 0.36) calc(100% - 58px), "
+        "rgba(0, 0, 0, 0.1) calc(100% - 45px), transparent calc(100% - 37px))"
+    ),
+    "top_only": (
+        "linear-gradient(to bottom, transparent 0%, transparent 6px, "
+        "rgba(0, 0, 0, 0.28) 18px, rgba(0, 0, 0, 0.72) 32px, #000 46px, #000 100%)"
+    ),
+    "both": (
+        "linear-gradient(to bottom, transparent 0%, transparent 6px, "
+        "rgba(0, 0, 0, 0.28) 18px, rgba(0, 0, 0, 0.72) 32px, #000 46px, "
+        "#000 calc(100% - 94px), rgba(0, 0, 0, 0.72) calc(100% - 76px), "
+        "rgba(0, 0, 0, 0.36) calc(100% - 58px), rgba(0, 0, 0, 0.1) calc(100% - 45px), "
+        "transparent calc(100% - 37px))"
+    ),
+}
+
+
+def render_scroll_stage_css() -> str:
+    """Emit the canonical EduOSS 5-stop scroll-fade overlay stage CSS (shared by Cookbook & /settings/)."""
+    m_bot = SCROLL_STAGE_MASKS["bottom_only"]
+    m_top = SCROLL_STAGE_MASKS["top_only"]
+    m_both = SCROLL_STAGE_MASKS["both"]
+    return f"""
+.edu-cards-stage {{ position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }}
+.edu-cards-scroll {{
+  flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none;
+  padding-top: 4px; padding-bottom: 44px;
+}}
+.edu-cards-scroll::-webkit-scrollbar {{ display: none; }}
+.edu-cards-stage[data-scroll-top="0"][data-scroll-bottom="1"] .edu-cards-scroll {{
+  -webkit-mask-image: {m_bot}; mask-image: {m_bot};
+}}
+.edu-cards-stage[data-scroll-top="1"][data-scroll-bottom="0"] .edu-cards-scroll {{
+  -webkit-mask-image: {m_top}; mask-image: {m_top};
+}}
+.edu-cards-stage[data-scroll-top="1"][data-scroll-bottom="1"] .edu-cards-scroll {{
+  -webkit-mask-image: {m_both}; mask-image: {m_both};
+}}
+.eduoss-scroll-btn {{
+  position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%);
+  width: 26px; height: 26px; border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.1); background: #ffffff; color: #4b5563;
+  display: none; align-items: center; justify-content: center; cursor: pointer; z-index: 4; padding: 0;
+  transition: border-color 0.14s ease, color 0.14s ease;
+}}
+.eduoss-scroll-btn:hover {{ border-color: {BRAND_PALETTE["border_strong"]}; color: {BRAND_PALETTE["ink"]}; }}
+.edu-cards-stage[data-scroll-bottom="1"] .eduoss-scroll-btn {{ display: inline-flex; }}
+""".strip()
+
+
+def render_corner_trigger_css() -> str:
+    """Emit symmetric locked 46x46 dog-ear corner trigger CSS (zero layout shift on hover)."""
+    p_med = KANBAN_STATUS_PILLS["medium"]
+    return f"""
+.edu-corner-trigger {{
+  position: fixed; bottom: 0; z-index: 300;
+  width: 46px; height: 46px; padding: 0; color: {BRAND_PALETTE["muted"]};
+  display: inline-flex; align-items: center; justify-content: center;
+  text-decoration: none; cursor: pointer; font-family: inherit;
+  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+}}
+.edu-corner-trigger svg {{ width: 17px; height: 17px; display: block; }}
+.edu-corner-trigger::after {{
+  content: attr(data-tip); position: absolute; bottom: calc(100% + 7px);
+  padding: 0.24rem 0.54rem; border-radius: 6px; background: {BRAND_PALETTE["ink"]}; color: #ffffff;
+  font-size: 0.69rem; font-weight: 500; white-space: nowrap;
+  opacity: 0; pointer-events: none; transform: translateY(3px);
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}}
+.edu-corner-trigger:hover::after {{ opacity: 1; transform: translateY(0); }}
+.edu-corner-right {{
+  right: 0; border-radius: 14px 0 0 0;
+  background: linear-gradient(315deg, rgba(15,23,42,0.03) 0%, rgba(255,255,255,0.92) 56%);
+  border: 0; border-top: 1px solid {BRAND_PALETTE["border"]}; border-left: 1px solid {BRAND_PALETTE["border"]};
+}}
+.edu-corner-right::after {{ right: 10px; }}
+.edu-corner-right svg {{ transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1); }}
+.edu-corner-right:hover {{
+  color: {BRAND_PALETTE["accent"]};
+  background: linear-gradient(315deg, {p_med.bg} 0%, #ffffff 58%);
+  border-color: {p_med.border};
+}}
+.edu-corner-right:hover svg {{ transform: rotate(14deg); }}
+""".strip()
+
+
+def render_ui_primitives_css() -> str:
+    """Emit harmonized compact pills, zero-jitter buttons, filter bar, and locked row alignment tracks."""
+    badge = PILL_SCALES["badge"]
+    chip = PILL_SCALES["chip"]
+    p_med = KANBAN_STATUS_PILLS["medium"]
+    p_low = KANBAN_STATUS_PILLS["low"]
+    p_high = KANBAN_STATUS_PILLS["high"]
+    p_urg = KANBAN_STATUS_PILLS["urgent"]
+    p_neu = KANBAN_STATUS_PILLS["neutral"]
+    b_pri = FLAT_PILL_BUTTONS["primary"]
+    b_std = FLAT_PILL_BUTTONS["standard"]
+    b_q = FLAT_PILL_BUTTONS["quiet"]
+    return f"""
+.edu-pill {{
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.25rem;
+  padding: {badge["padding"]}; border-radius: 999px;
+  font-size: {badge["font_size"]}; font-weight: {badge["font_weight"]};
+  line-height: {badge["line_height"]}; letter-spacing: {badge["letter_spacing"]};
+  border: 1px solid {p_neu.border}; background: {p_neu.bg}; color: {p_neu.fg}; white-space: nowrap;
+}}
+.edu-pill-blue {{ background: {p_med.bg}; border-color: {p_med.border}; color: {p_med.fg}; }}
+.edu-pill-ok {{ background: {p_low.bg}; border-color: {p_low.border}; color: {p_low.fg}; }}
+.edu-pill-warn {{ background: {p_high.bg}; border-color: {p_high.border}; color: {p_high.fg}; }}
+.edu-pill-urg {{ background: {p_urg.bg}; border-color: {p_urg.border}; color: {p_urg.fg}; }}
+
+.edu-btn {{
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.35rem;
+  height: 30px; padding: 0 0.78rem; border-radius: 999px;
+  font-size: 0.76rem; font-weight: 500; cursor: pointer; font-family: inherit; white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid {b_std.border}; background: {b_std.bg}; color: {b_std.fg};
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}}
+.edu-btn:hover {{ background: {b_std.hover_bg}; }}
+.edu-btn:disabled {{ opacity: 0.5; cursor: not-allowed; }}
+.edu-btn-primary {{ background: {b_pri.bg}; border-color: {b_pri.border}; color: {b_pri.fg}; }}
+.edu-btn-primary:hover {{ background: {b_pri.hover_bg}; border-color: {b_pri.hover_bg}; }}
+.edu-btn-quiet {{ background: {b_q.bg}; border-color: {b_q.border}; color: {b_q.fg}; }}
+.edu-btn-quiet:hover {{ background: {b_q.hover_bg}; color: {p_med.fg}; border-color: {p_med.border}; }}
+.edu-btn-warn {{ background: {p_high.bg}; border-color: {p_high.border}; color: {p_high.fg}; }}
+.edu-btn-danger {{ background: {p_urg.bg}; border-color: {p_urg.border}; color: {p_urg.fg}; }}
+.edu-btn-locked {{ min-width: 102px; }}
+.edu-btn-sm {{ height: 26px; padding: 0 0.62rem; font-size: 0.72rem; }}
+
+.edu-filter-bar {{
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  background: {BRAND_PALETTE["surface"]}; border: 1px solid {BRAND_PALETTE["border"]};
+  border-radius: 12px; padding: 8px 14px; margin-bottom: 12px; flex-shrink: 0;
+}}
+.edu-filter-chips {{ display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }}
+.edu-chip {{
+  display: inline-flex; align-items: center; justify-content: center;
+  height: {chip["height"]}; padding: {chip["padding"]}; border-radius: 999px;
+  font-size: {chip["font_size"]}; font-weight: {chip["font_weight"]}; font-family: inherit;
+  background: {p_neu.bg}; border: 1px solid {p_neu.border}; color: {p_neu.fg};
+  cursor: pointer; transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}}
+.edu-chip:hover, .edu-chip.active {{
+  background: {p_med.bg}; border-color: {p_med.border}; color: {p_med.fg};
+}}
+.edu-bar-sep {{ width: 1px; height: 14px; background: rgba(15, 23, 42, 0.1); margin: 0 2px; }}
+.edu-field {{
+  height: 28px; border: 1px solid {BRAND_PALETTE["border"]}; border-radius: {FIELD_RADIUS};
+  padding: 0 0.6rem; font-size: 0.77rem; background: {BRAND_PALETTE["surface_subtle"]};
+  color: {BRAND_PALETTE["ink"]}; font-family: inherit;
+}}
+.edu-field:focus {{ outline: none; border-color: {p_med.border}; background: {BRAND_PALETTE["surface"]}; }}
+.edu-seg {{
+  display: inline-grid; grid-auto-flow: column; grid-auto-columns: minmax(48px, 1fr);
+  border: 1px solid {BRAND_PALETTE["border"]}; border-radius: 999px; overflow: hidden;
+  background: {BRAND_PALETTE["surface_subtle"]}; padding: 2px; gap: 1px;
+}}
+.edu-seg button {{
+  border: 0; border-radius: 999px; background: transparent; height: 21px; padding: 0 0.42rem;
+  font-size: 0.69rem; font-weight: 500; color: {BRAND_PALETTE["muted"]}; cursor: pointer;
+  font-family: inherit; text-align: center; white-space: nowrap;
+  transition: background 0.12s ease, color 0.12s ease;
+}}
+.edu-seg button.on {{ background: {BRAND_PALETTE["surface"]}; color: {BRAND_PALETTE["ink"]}; box-shadow: 0 1px 2px rgba(15,23,42,0.08); }}
+.edu-row-meta {{
+  display: grid; grid-template-columns: {ROW_META_GRID_TRACKS}; align-items: center; gap: 0.65rem; flex-shrink: 0;
+}}
+.edu-row-meta .edu-pill {{ width: 100%; justify-content: center; }}
+.edu-sub-tabs {{
+  display: inline-flex; align-self: flex-start; gap: 2px; padding: 3px; border-radius: 999px;
+  background: {BRAND_PALETTE["surface_subtle"]}; border: 1px solid {BRAND_PALETTE["border"]};
+  margin-bottom: 1rem; flex-shrink: 0;
+}}
+.edu-sub-tab {{
+  height: 27px; padding: 0 0.82rem; border-radius: 999px; font-size: 0.76rem; font-weight: 500;
+  cursor: pointer; border: 1px solid transparent; background: transparent; color: {BRAND_PALETTE["muted"]};
+  font-family: inherit; font-variant-numeric: tabular-nums;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}}
+.edu-sub-tab:hover {{ color: {BRAND_PALETTE["ink"]}; }}
+.edu-sub-tab.active {{
+  background: {BRAND_PALETTE["surface"]}; border-color: {BRAND_PALETTE["border_strong"]}; color: {BRAND_PALETTE["ink"]};
+}}
+""".strip()
+
+

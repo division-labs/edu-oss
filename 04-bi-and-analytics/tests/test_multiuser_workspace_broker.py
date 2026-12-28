@@ -517,14 +517,14 @@ def test_eduai_per_user_history_and_job_queue_isolation_and_caddy_headers(tmp_pa
         jq.shutdown()
 
     # Verify both Caddyfiles route multiuser /ide/* and /dba/* via Caddy forward_auth + dynamic reverse_proxy,
-    # strip X-Eduoss-Workspace-Upstream at edge, and enforce dynamic group regexes
+    # strip X-Eduoss-Workspace-Upstream at edge, and delegate RBAC checks to authz-pdp:8503 (#293)
     for cname in ("deploy/Caddyfile", "deploy/Caddyfile.subdomains"):
         ctext = (REPO_ROOT / cname).read_text(encoding="utf-8")
         assert "request_header -X-Eduoss-Workspace-Upstream" in ctext
         assert "forward_auth {$EDUOSS_WORKSPACE_BROKER_UPSTREAM:workspace-broker:8090}" in ctext
         assert "reverse_proxy {http.request.header.X-Eduoss-Workspace-Upstream}" in ctext
-        assert "{$EDUOSS_OPS_GROUP_REGEX:" in ctext
-        assert "{$EDUOSS_GOV_GROUP_REGEX:" in ctext
+        assert "forward_auth authz-pdp:8503" in ctext
+        assert "uri /internal/authz?perm={args[0]}" in ctext
         assert "header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}" in ctext
         assert "header_up X-Tabularis-Tenant {http.request.header.X-Auth-Request-Groups}" in ctext
 
