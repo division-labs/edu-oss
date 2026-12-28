@@ -12,8 +12,8 @@ select
     count(s.assignment_id) as sampled_assignments,
     sum(case when s.missing then 1 else 0 end) as missing_assignments,
     sum(case when s.late then 1 else 0 end) as late_assignments
-from {{ source('raw_external', 'canvas_enrollments') }} as e
-left join {{ source('raw_external', 'canvas_submissions') }} as s
+from {{ external_source('canvas_enrollments') }} as e
+left join {{ external_source('canvas_submissions') }} as s
     on
         e.sis_user_id = s.sis_user_id
         and e.sis_section_id = s.sis_section_id

@@ -174,13 +174,44 @@ def cmd_distclean(repo_root: Path = REPO_ROOT, *, confirm: bool = False) -> int:
     return 0
 
 
-def cmd_bronze_contract_check(repo_root: Path = REPO_ROOT) -> int:
+def cmd_bronze_contract_check(
+    repo_root: Path = REPO_ROOT,
+    *,
+    probe: bool = False,
+    scaffold: str = "",
+    out_dir: str = "",
+    erp: str = "",
+) -> int:
+    """Run Bronze contract validation, read-only upstream probing (``PROBE=1``), or adapter scaffolding."""
     elt_dir = str(repo_root / "02-elt-and-orchestration")
     if elt_dir not in sys.path:
         sys.path.insert(0, elt_dir)
-    from ingestion.bronze_contract_gate import validate_bronze_schema_contract
+    from ingestion.bronze_contract_gate import (
+        probe_upstream_sources,
+        scaffold_adapter_files,
+        validate_bronze_schema_contract,
+    )
+    from ingestion.connectors.router import load_connector_config
+
+    if scaffold.strip():
+        target = Path(out_dir).expanduser() if out_dir.strip() else None
+        out_root, written = scaffold_adapter_files(scaffold.strip(), out_dir=target)
+        print(f"Scaffolded {len(written)} adapter/seed file(s) under {out_root}")
+        return 0
+
+    if probe:
+        env_override = dict(os.environ)
+        if erp.strip():
+            env_override["SOURCE_MODE"] = "campus"
+            env_override["SOURCE_ERP"] = erp.strip().lower()
+        cfg = load_connector_config(env_override)
+        report = probe_upstream_sources(cfg)
+        print(report.format_summary())
+        return 0 if report.passed else 1
 
     res = validate_bronze_schema_contract()
+    for w in res.warnings:
+        print(f"WARN: {w}")
     print(f"Bronze contract gate PASSED ({res.checked_tables} tables, {res.checked_columns} columns).")
     return 0
 
@@ -383,6 +414,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--skip-browser", action="store_true", help="Skip Playwright browser checks in verify-remote")
     parser.add_argument("--confirm", action="store_true", help="Confirm destructive distclean execution")
     parser.add_argument("--rotate-ca", action="store_true", help="Also rotate local demo Root CA during reset")
+    parser.add_argument("--probe", action="store_true", help="Run read-only upstream connector contract probe")
+    parser.add_argument("--scaffold", default="", help="Generate starter adapter SQL & crosswalk skeletons for ERP slug")
+    parser.add_argument("--out", default="", help="Output directory for scaffolded adapter files")
+    parser.add_argument("--erp", default="", help="Optional ERP override for bronze-contract-check --probe")
     args = parser.parse_args(argv)
     dispatch = {
         "bootstrap": lambda: cmd_bootstrap(REPO_ROOT, remote_qa=bool(args.remote_qa)),
@@ -401,7 +436,13 @@ def main(argv: list[str] | None = None) -> int:
         "clean": lambda: cmd_clean(REPO_ROOT),
         "reset": lambda: cmd_reset(REPO_ROOT, rotate_ca=bool(args.rotate_ca)),
         "distclean": lambda: cmd_distclean(REPO_ROOT, confirm=bool(args.confirm)),
-        "bronze-contract-check": lambda: cmd_bronze_contract_check(REPO_ROOT),
+        "bronze-contract-check": lambda: cmd_bronze_contract_check(
+            REPO_ROOT,
+            probe=bool(args.probe),
+            scaffold=args.scaffold,
+            out_dir=args.out,
+            erp=args.erp,
+        ),
         "prod-up": lambda: cmd_prod_up(REPO_ROOT),
         "verify-remote": lambda: cmd_verify_remote(
             REPO_ROOT,

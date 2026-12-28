@@ -75,10 +75,11 @@ jobs:
           cd 02-elt-and-orchestration/university_analytics
           uv run dbt deps
 
-      - name: Run Ruff, Pyright & SQLFluff lint
+      - name: Run Ruff, Pyright, Contract Parity & SQLFluff lint
         run: |
           uv run ruff check .
           uv run pyright
+          uv run python 02-elt-and-orchestration/ingestion/contract_registry.py --check
           uv run sqlfluff lint 02-elt-and-orchestration/university_analytics/models
           uv run sqlfluff lint --templater jinja 02-elt-and-orchestration/university_analytics/models/adapters
 
