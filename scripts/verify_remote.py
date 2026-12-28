@@ -9,6 +9,8 @@ import os
 import platform
 import subprocess
 import sys
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import TypedDict
 from urllib.parse import urlparse
@@ -23,6 +25,7 @@ class RemoteStepResult(TypedDict, total=False):
     passed: bool
     status_code: int
     returncode: int
+    elapsed_s: float
     detail: str
 
 
@@ -176,6 +179,8 @@ def run_remote_verification(
     include_ide_notebook: bool = False,
     skip_browser: bool = False,
     repo_root: Path = REPO_ROOT,
+    on_step_start: Callable[[int, int, str], None] | None = None,
+    on_step_done: Callable[[RemoteStepResult], None] | None = None,
 ) -> RemoteVerificationSummary:
     """Run all non-destructive strict-TLS remote certification gates against an EduOSS host."""
     normalized_url = validate_remote_base_url(base_url)
@@ -183,19 +188,46 @@ def run_remote_verification(
     selected_browser = (browser or "").strip() or default_browser_for_platform()
     resolved_ca = normalize_ca_cert_path(ca_cert)
     steps: list[RemoteStepResult] = []
+    cmds = build_remote_suite_commands(
+        python_bin=sys.executable,
+        base_url=normalized_url,
+        mode=effective_mode,
+        browser=selected_browser,
+        include_mlflow=include_mlflow,
+        include_ide=include_ide,
+        include_ide_notebook=include_ide_notebook,
+        skip_browser=skip_browser,
+    )
+    total_steps = 2 + len(cmds)
 
+    def _record(step: RemoteStepResult) -> None:
+        steps.append(step)
+        if on_step_done is not None:
+            on_step_done(step)
+
+    if on_step_start is not None:
+        on_step_start(1, total_steps, "strict_https_healthz")
+    t0 = time.monotonic()
     try:
-        steps.append(check_remote_https_health(normalized_url, ca_cert=resolved_ca))
+        res_health = check_remote_https_health(normalized_url, ca_cert=resolved_ca)
+        res_health["elapsed_s"] = round(time.monotonic() - t0, 2)
+        _record(res_health)
     except (requests.RequestException, OSError) as exc:
-        steps.append(
+        _record(
             {
                 "check": "strict_https_healthz",
                 "passed": False,
+                "elapsed_s": round(time.monotonic() - t0, 2),
                 "detail": f"Strict TLS probe failed at {normalized_url}/caddy-healthz: {exc}",
             }
         )
 
-    steps.append(check_remote_ollama_blocked(normalized_url))
+    if on_step_start is not None:
+        on_step_start(2, total_steps, "ollama_port_blocked")
+    t1 = time.monotonic()
+    res_ollama = check_remote_ollama_blocked(normalized_url)
+    res_ollama["elapsed_s"] = round(time.monotonic() - t1, 2)
+    _record(res_ollama)
 
     if all(bool(s.get("passed")) for s in steps):
         env_extra: dict[str, str] = {}
@@ -203,24 +235,18 @@ def run_remote_verification(
             env_extra["EDUOSS_CA_CERT"] = resolved_ca
             env_extra["REQUESTS_CA_BUNDLE"] = resolved_ca
         run_env = {**os.environ, **env_extra}
-        cmds = build_remote_suite_commands(
-            python_bin=sys.executable,
-            base_url=normalized_url,
-            mode=effective_mode,
-            browser=selected_browser,
-            include_mlflow=include_mlflow,
-            include_ide=include_ide,
-            include_ide_notebook=include_ide_notebook,
-            skip_browser=skip_browser,
-        )
-        for name, cmd in cmds:
+        for idx, (name, cmd) in enumerate(cmds, start=3):
+            if on_step_start is not None:
+                on_step_start(idx, total_steps, name)
+            ts = time.monotonic()
             res = subprocess.run(cmd, cwd=repo_root, env=run_env, capture_output=True, text=True, check=False)
             tail = ((res.stdout or "") + "\n" + (res.stderr or "")).strip().splitlines()[-3:]
-            steps.append(
+            _record(
                 {
                     "check": name,
                     "passed": res.returncode == 0,
                     "returncode": res.returncode,
+                    "elapsed_s": round(time.monotonic() - ts, 2),
                     "detail": " | ".join(tail) if tail else f"exit={res.returncode}",
                 }
             )
@@ -232,6 +258,12 @@ def run_remote_verification(
         "passed": all(bool(s.get("passed")) for s in steps),
         "steps": steps,
     }
+
+
+def _step_hint(check_name: str) -> str:
+    if check_name == "portal_browser_e2e":
+        return " (testing 4 personas across consoles — may take 20-60s)"
+    return ""
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -247,6 +279,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON output")
     args = parser.parse_args(argv)
 
+    def _on_start(idx: int, total: int, name: str) -> None:
+        print(f"  [{idx}/{total}] Running {name}{_step_hint(name)}...", flush=True)
+
+    def _on_done(step: RemoteStepResult) -> None:
+        tag = "PASS" if step.get("passed") else "FAIL"
+        elapsed = step.get("elapsed_s")
+        timing = f" ({elapsed:.1f}s)" if isinstance(elapsed, (int, float)) else ""
+        print(f"[{tag}] {step.get('check')}{timing}: {step.get('detail')}", flush=True)
+
+    if not args.json:
+        target = validate_remote_base_url(args.base_url)
+        eff_mode = resolve_remote_mode(args.mode)
+        sel_browser = (args.browser or "").strip() or default_browser_for_platform()
+        print(f"==> Remote verification against {target} (mode={eff_mode}, browser={sel_browser})", flush=True)
+
     summary = run_remote_verification(
         base_url=args.base_url,
         mode=args.mode,
@@ -256,14 +303,13 @@ def main(argv: list[str] | None = None) -> int:
         include_ide=bool(args.include_ide),
         include_ide_notebook=bool(args.include_ide_notebook),
         skip_browser=bool(args.skip_browser),
+        on_step_start=None if args.json else _on_start,
+        on_step_done=None if args.json else _on_done,
     )
     if args.json:
         print(json.dumps(summary, indent=2))
     else:
-        for step in summary["steps"]:
-            tag = "PASS" if step.get("passed") else "FAIL"
-            print(f"[{tag}] {step.get('check')}: {step.get('detail')}")
-        print(f"Remote Verification ({summary['base_url']}): {'PASSED' if summary['passed'] else 'FAILED'}")
+        print(f"Remote Verification ({summary['base_url']}): {'PASSED' if summary['passed'] else 'FAILED'}", flush=True)
     return 0 if summary["passed"] else 1
 
 

@@ -5,6 +5,10 @@
 {
 	email {$EDUOSS_ACME_EMAIL:admin@eduoss.local}
 	default_sni {$EDUOSS_DOMAIN:127.0.0.1}
+	# Match TCP-only 80/443 Compose port bindings so browsers never stall on unreachable UDP/443 QUIC alt-svc upgrades.
+	servers {
+		protocols h1 h2
+	}
 	import /etc/caddy/demo-ca/*.caddy
 }
 
