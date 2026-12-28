@@ -41,11 +41,18 @@ class ClassificationTier:
     bi_self_service_allowed: str | bool = False
 
     def to_dict(self) -> dict[str, Any]:
+        """Serialize this classification tier into a JSON-ready dictionary.
+
+        Returns:
+            Dictionary containing ordinal tier identity, descriptive metadata, and policy flags.
+        """
         return {
+            # Core ordinal identifier and display labels.
             "tag": self.tag,
             "level": self.level,
             "short_label": self.short_label,
             "description": self.description,
+            # Statutory legal citation and AI/BI self-service policy allowances.
             "legal_basis": self.legal_basis,
             "ai_allowed": self.ai_allowed,
             "bi_self_service_allowed": self.bi_self_service_allowed,
@@ -93,10 +100,17 @@ class ClassificationTaxonomy:
         return self.privacy_rank.get(tag, 0)
 
     def to_dict(self) -> dict[str, Any]:
+        """Serialize the full dual-axis taxonomy into a JSON-ready dictionary.
+
+        Returns:
+            Dictionary containing taxonomy metadata and serialized sensitivity and privacy tier lists.
+        """
         return {
+            # Taxonomy identifier and display labels for both orthogonal axes.
             "name": self.name,
             "sensitivity_axis_label": self.sensitivity_axis_label,
             "privacy_axis_label": self.privacy_axis_label,
+            # Ordered ordinal tier definitions along each axis.
             "sensitivity_levels": [t.to_dict() for t in self.sensitivity_levels],
             "privacy_tiers": [t.to_dict() for t in self.privacy_tiers],
         }
@@ -107,19 +121,29 @@ def _short_tier_label(tag: str) -> str:
 
 
 def _default_classification_taxonomy() -> ClassificationTaxonomy:
+    """Build the fallback 4x4 Sensitivity x FERPA classification taxonomy.
+
+    Returns:
+        Default `ClassificationTaxonomy` used when the YAML blueprint file is absent or unreadable.
+    """
     return ClassificationTaxonomy(
+        # Default taxonomy identifier and axis display labels.
         name="ferpa_classification_tags",
         sensitivity_axis_label="Sensitivity",
         privacy_axis_label="FERPA",
+        # Ordinal institutional sensitivity tiers (L1 public through L4 restricted).
         sensitivity_levels=(
             ClassificationTier("L1_Public", 1, "L1", "Public institutional aggregates and reference tables.", ai_allowed="metadata_only_rls", bi_self_service_allowed=True),
             ClassificationTier("L2_Internal", 2, "L2", "Campus-internal operational and suppressed Gold marts.", ai_allowed="metadata_only_rls", bi_self_service_allowed="rls_scoped"),
+            # Individual-level confidential and statutory restricted tiers (excluded from open BI).
             ClassificationTier("L3_Confidential", 3, "L3", "Individual-level non-public operational and student records."),
             ClassificationTier("L4_Restricted", 4, "L4", "High-risk statutory PII/GLBA/Title IV/HR/IRB restricted records."),
         ),
+        # Orthogonal FERPA privacy tiers (T1 non-FERPA through T4 protected student records).
         privacy_tiers=(
             ClassificationTier("T1_Non_FERPA", 1, "T1", "Non-student institutional reference, finance, and HR records.", legal_basis="Outside 34 CFR Part 99"),
             ClassificationTier("T2_Deidentified_Suppressed", 2, "T2", "De-identified aggregates with n < 10 small-cell suppression.", legal_basis="34 CFR § 99.31(b)(1)"),
+            # Student-level directory info and protected education record tiers.
             ClassificationTier("T3_Directory_Info", 3, "T3", "Directory-eligible student attributes (opt-out excluded).", legal_basis="34 CFR § 99.37"),
             ClassificationTier("T4_FERPA_Record", 4, "T4", "Protected non-directory student education records.", legal_basis="34 CFR § 99.3, § 99.30 & § 99.31"),
         ),
@@ -131,52 +155,82 @@ def load_classification_taxonomy(
     repo_root: Path = REPO_ROOT,
     taxonomy_path: Path | None = None,
 ) -> ClassificationTaxonomy:
-    """Load the active N x M classification taxonomy from YAML (honoring `$EDUOSS_BLUEPRINT_DIR` overrides)."""
+    """Load the active N x M classification taxonomy from YAML (honoring `$EDUOSS_BLUEPRINT_DIR` overrides).
+
+    Args:
+        repo_root: Repository root used to resolve the default taxonomy YAML path.
+        taxonomy_path: Optional explicit path to a classification taxonomy YAML file.
+
+    Returns:
+        Parsed `ClassificationTaxonomy`, falling back to built-in 4x4 defaults on missing/invalid YAML.
+    """
+    # Resolve blueprint-overridable path and fall back to defaults if the file is absent.
     resolved = taxonomy_path or resolve_blueprint_path(DEFAULT_TAXONOMY_REL, repo_root)
     if not resolved.is_file():
         return _default_classification_taxonomy()
+    # Parse YAML safely, degrading gracefully to defaults on I/O or syntax errors.
     try:
         raw = yaml.safe_load(resolved.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError):
         return _default_classification_taxonomy()
+    # Extract the top-level `taxonomy` mapping before parsing individual axes.
     tax = raw.get("taxonomy") if isinstance(raw, dict) else None
     if not isinstance(tax, dict):
         return _default_classification_taxonomy()
 
     def _parse_axis(entries: object) -> tuple[ClassificationTier, ...]:
+        """Parse and sort an ordered list of raw YAML tier dicts along one classification axis.
+
+        Args:
+            entries: Raw YAML value expected to be a list of tier mapping objects.
+
+        Returns:
+            Tuple of `ClassificationTier` instances sorted by `(level, tag)`.
+        """
+        # Guard against missing or non-list axis definitions.
         if not isinstance(entries, list):
             return ()
         parsed: list[ClassificationTier] = []
+        # Iterate with 1-based ordinal fallback index for entries without explicit `level`.
         for idx, item in enumerate(entries, start=1):
             if not isinstance(item, dict):
                 continue
+            # Require a non-empty canonical tag string for every tier entry.
             tag = str(item.get("tag") or "").strip()
             if not tag:
                 continue
+            # Normalize ordinal level and derive a compact pill label if omitted.
             lvl_raw = item.get("level", idx)
             lvl = int(lvl_raw) if isinstance(lvl_raw, int) else idx
             short_lbl = str(item.get("short_label") or "").strip() or _short_tier_label(tag)
+            # Materialize the immutable tier record with identity and descriptive fields.
             parsed.append(
                 ClassificationTier(
                     tag=tag,
                     level=lvl,
+                    # Short pill label and human-readable tier description.
                     short_label=short_lbl,
                     description=str(item.get("description") or "").strip(),
+                    # Regulatory basis and AI/BI eligibility flags.
                     legal_basis=str(item.get("legal_basis") or "").strip(),
                     ai_allowed=item.get("ai_allowed", False),
                     bi_self_service_allowed=item.get("bi_self_service_allowed", False),
                 )
             )
+        # Enforce deterministic ordinal ordering regardless of YAML list order.
         parsed.sort(key=lambda t: (t.level, t.tag))
         return tuple(parsed)
 
+    # Parse both axes (supporting legacy `tiers` alias for `privacy_tiers`) and merge defaults.
     sens = _parse_axis(tax.get("sensitivity_levels"))
     priv = _parse_axis(tax.get("privacy_tiers") or tax.get("tiers"))
     defaults = _default_classification_taxonomy()
     return ClassificationTaxonomy(
+        # Prefer YAML metadata labels while falling back cleanly to default labels.
         name=str(tax.get("name") or defaults.name).strip() or defaults.name,
         sensitivity_axis_label=str(tax.get("sensitivity_axis_label") or "Sensitivity").strip() or "Sensitivity",
         privacy_axis_label=str(tax.get("privacy_axis_label") or "FERPA").strip() or "FERPA",
+        # Fall back per-axis if either tier list was omitted or empty in YAML.
         sensitivity_levels=sens or defaults.sensitivity_levels,
         privacy_tiers=priv or defaults.privacy_tiers,
     )

@@ -465,8 +465,21 @@ class DataPerimeterMatrix(BaseModel):
     @field_validator("sensitivity_ceiling")
     @classmethod
     def _validate_taxonomy_tag(cls, val: str) -> str:
+        """Normalize and validate that `sensitivity_ceiling` is a safe taxonomy tag slug.
+
+        Args:
+            val: Raw sensitivity tier tag string from provisioning or API input.
+
+        Returns:
+            Trimmed sensitivity tag matching `_TAXONOMY_TAG_RE`.
+
+        Raises:
+            ValueError: If `val` does not match the canonical taxonomy tag syntax.
+        """
+        # Strip surrounding whitespace before enforcing the taxonomy tag identifier pattern.
         cleaned = val.strip()
         if not _TAXONOMY_TAG_RE.fullmatch(cleaned):
+            # Reject malformed tag slugs before they propagate into policy persistence.
             raise ValueError(
                 f"Invalid sensitivity tag {val!r}: must match ^[A-Za-z][A-Za-z0-9_-]{{1,63}}$."
             )
@@ -475,16 +488,31 @@ class DataPerimeterMatrix(BaseModel):
     @field_validator("data_domains")
     @classmethod
     def _validate_data_domains(cls, val: list[str]) -> list[str]:
+        """Normalize, validate, and deduplicate authorized data domain slugs.
+
+        Args:
+            val: Raw list of domain slugs (or `'all'`) configured for the role perimeter.
+
+        Returns:
+            Order-preserving deduplicated list of lowercase domain slugs, defaulting to `['all']`.
+
+        Raises:
+            ValueError: If any non-empty token is neither `'all'` nor a valid lowercase slug.
+        """
+        # Accumulate unique normalized domain tokens while preserving declaration order.
         cleaned: list[str] = []
         seen: set[str] = set()
         for raw in val:
             tok = raw.strip().lower()
+            # Skip blank entries and validate each domain token against the slug grammar.
             if not tok:
                 continue
             if not re.fullmatch(r"all|[a-z][a-z0-9_-]{1,48}", tok):
+                # Reject tokens that are neither the `'all'` wildcard nor a lowercase slug.
                 raise ValueError(
                     f"Invalid data domain token {raw!r}: must be 'all' or a lowercase slug."
                 )
+            # Deduplicate validated tokens and fall back to campus-wide `'all'` if empty.
             if tok not in seen:
                 cleaned.append(tok)
                 seen.add(tok)
@@ -535,7 +563,17 @@ class RoleDefinition(BaseModel):
 
     @model_validator(mode="after")
     def _enforce_analyst_l4_readonly(self) -> RoleDefinition:
+        """Prevent non-system analytical roles from receiving read-write Tabularis DBA privileges.
+
+        Returns:
+            Validated `RoleDefinition` instance.
+
+        Raises:
+            ValueError: If a non-system role requests `tabularis_tier='admin_rw'`.
+        """
+        # Only system DBA/Admin roles may hold direct read-write database studio access.
         if not self.is_system and self.permissions.workspaces.tabularis_tier == "admin_rw":
+            # Reject read-write Tabularis elevation on custom or analytical roles.
             raise ValueError(
                 f"Role {self.role_id!r} cannot hold tabularis_tier='admin_rw'; "
                 "analytical roles are strictly read-only on L3/L4 data (only Dagster ELT and Admin DBA write upstream)."
@@ -580,149 +618,203 @@ class RbacPolicyConfig(BaseModel):
 
 
 def default_rbac_starter_templates(preset: ShopPresetName = "regional_6_fte") -> list[RoleDefinition]:
-    """Return lean canonical starter RoleDefinitions; campuses compose specialized roles via the 4-axis matrix."""
+    """Return lean canonical starter RoleDefinitions; campuses compose specialized roles via the 4-axis matrix.
+
+    Args:
+        preset: Institutional staffing preset selecting whether to emit the 3-role small-college
+            set or the full 5-role starter set (including Dean and Auditor templates).
+
+    Returns:
+        Ordered list of canonical starter `RoleDefinition` objects.
+    """
+    # System Admin role with full console administration, L4/FERPA access, and DBA write custody.
     admin_role = RoleDefinition(
         role_id="admin",
         display_name="Admin",
+        # Mark Admin as a protected system role that cannot be deleted or stripped of /settings/.
         description="Platform administration, /settings/ custody, DBA maintenance, and break-glass.",
         is_system=True,
+        # Axis 1: Full admin level across all platform consoles.
         permissions=PermissionMatrix(
             consoles=ConsoleAccessMatrix(
                 eduai="admin", superset="admin", helpdesk="admin", kanban="admin", hub="admin",
+                # Governance, ELT, IDE, ML, object storage, and /settings/ admin access.
                 governance="admin", cookbook="admin", dagster="admin", tabularis="admin",
                 vscodium="admin", mlflow="admin", minio="admin", settings="admin",
             ),
+            # Axis 2: Full L4 + FERPA data perimeter across all schemas and domains.
             data_perimeter=DataPerimeterMatrix(
                 sensitivity_ceiling="L4_Restricted",
                 allow_ferpa_student_records=True,
+                # Campus-wide domain and RLS scope with zero row restriction.
                 data_domains=["all"],
                 rls_scope="all",
+                # Include raw silver/quarantine layers and unit-record export privileges.
                 allowed_duckdb_schemas=["gold", "semantic", "snapshots", "silver", "quarantine"],
                 ferpa_small_cell_suppressed=False,
+                # Permit read-only identity columns, working PII keys, and unit-record export.
                 identity_columns="names_and_campus_id_ro",
                 allow_pii_working_keys=True,
                 allow_bulk_export="unit_record_l3",
             ),
+            # Axis 3: All statutory, dual-control, ML, dbt, and cookbook publishing gates.
             workflows=WorkflowGatesMatrix(
                 statutory_trigger=True, statutory_download=True, statutory_approve=True,
                 restatement_dual_approve=True, quarantine_resolve=True, ml_promote=True,
                 dbt_deploy=True, cookbook_publish=True, cookbook_offices=["all"], helpdesk_queues=["all"],
             ),
+            # Axis 4: Admin DBA studio, full engineering IDE, S3 admin, and unlimited EduAI quota.
             workspaces=WorkspaceProfileMatrix(
                 tabularis_tier="admin_rw", vscodium_profile="engineer_full",
                 minio_policy="admin", eduai_quota_tier="unlimited",
             ),
         ),
     )
+    # Institutional Research Analyst role: L4 read-only unit records plus ELT/BI authoring.
     ir_analyst_role = RoleDefinition(
         role_id="ir_analyst_user",
         display_name="IR Analyst",
+        # Non-system analytical role with L4 read-only access and ELT authoring capabilities.
         description="Read-only unit-record access up to L4 across authorized domains, dbt/Dagster ELT, Tabularis RO, VSCodium, and Cookbook authoring.",
         is_system=False,
+        # Axis 1: Contributor access across analytics consoles; read-only Tabularis; no /settings/.
         permissions=PermissionMatrix(
             consoles=ConsoleAccessMatrix(
                 eduai="write_trigger", superset="write_trigger", helpdesk="write_trigger",
                 kanban="write_trigger", hub="write_trigger", governance="write_trigger",
+                # Authoring in Cookbook/Dagster/VSCodium/MLflow; read-only Tabularis; no /settings/.
                 cookbook="write_trigger", dagster="write_trigger", tabularis="read",
                 vscodium="write_trigger", mlflow="write_trigger", minio="none", settings="none",
             ),
+            # Axis 2: Full L4/FERPA read-only perimeter across all DuckDB layers.
             data_perimeter=DataPerimeterMatrix(
                 sensitivity_ceiling="L4_Restricted",
                 allow_ferpa_student_records=True,
+                # Campus-wide domain and RLS access for institutional research reporting.
                 data_domains=["all"],
                 rls_scope="all",
+                # Unit-record identity columns and working keys allowed for statutory reconciliation.
                 allowed_duckdb_schemas=["gold", "semantic", "snapshots", "silver", "quarantine"],
                 ferpa_small_cell_suppressed=False,
+                # Allow read-only names/campus IDs, working PII keys, and unit-record exports.
                 identity_columns="names_and_campus_id_ro",
                 allow_pii_working_keys=True,
                 allow_bulk_export="unit_record_l3",
             ),
+            # Axis 3: Statutory trigger/download and ELT/ML gates (sign-off reserved for Provost/Admin).
             workflows=WorkflowGatesMatrix(
                 statutory_trigger=True, statutory_download=True, statutory_approve=False,
                 restatement_dual_approve=True, quarantine_resolve=True, ml_promote=True,
+                # dbt deploy, Cookbook publishing across all offices, and IR Helpdesk queue.
                 dbt_deploy=True, cookbook_publish=True, cookbook_offices=["all"],
                 helpdesk_queues=["ir-core-analytics"],
             ),
+            # Axis 4: Read-only analyst Tabularis tier, full IDE, ML bucket RW, and analyst AI quota.
             workspaces=WorkspaceProfileMatrix(
                 tabularis_tier="analyst_ro", vscodium_profile="engineer_full",
                 minio_policy="ml_rw", eduai_quota_tier="analyst",
             ),
         ),
     )
+    # Executive Provost role: campus-wide suppressed L2 BI, EduAI, and statutory approval sign-off.
     provost_role = RoleDefinition(
         role_id="provost_user",
         display_name="Provost",
+        # Non-system executive consumer role with campus-wide aggregate visibility.
         description="Executive campus-wide BI dashboards, EduAI, governance glossary, and Cookbook read access.",
         is_system=False,
+        # Axis 1: Read-only executive consoles plus Helpdesk request submission.
         permissions=PermissionMatrix(
             consoles=ConsoleAccessMatrix(
                 eduai="read", superset="read", helpdesk="write_trigger", kanban="none", hub="none",
+                # Read-only glossary and Cookbook; engineering/storage consoles disabled.
                 governance="read", cookbook="read", dagster="none", tabularis="none",
                 vscodium="none", mlflow="none", minio="none", settings="none",
             ),
+            # Axis 2: Campus-wide L2 aggregates with small-cell suppression and surrogate keys only.
             data_perimeter=DataPerimeterMatrix(
                 sensitivity_ceiling="L2_Internal",
                 data_domains=["all"],
+                # Full campus scope limited to Gold and Semantic DuckDB marts.
                 rls_scope="all",
                 allowed_duckdb_schemas=["gold", "semantic"],
+                # Enforce n < 10 suppression and aggregate-only export policy.
                 ferpa_small_cell_suppressed=True,
                 identity_columns="surrogate_keys_only",
                 allow_pii_working_keys=False,
                 allow_bulk_export="aggregate_l2",
             ),
+            # Axes 3 & 4: Statutory approval sign-off and standard EduAI quota.
             workflows=WorkflowGatesMatrix(statutory_approve=True),
             workspaces=WorkspaceProfileMatrix(eduai_quota_tier="standard"),
         ),
     )
+    # College Dean role: RLS-scoped (college:ENG) suppressed L2 dashboards and EduAI.
     dean_role = RoleDefinition(
         role_id="dean_eng_user",
         display_name="Dean (ENG)",
+        # Non-system college leadership role enforcing automatic `college:ENG` row-level security.
         description="College-scoped BI and EduAI with automatic RLS (college:ENG) and n < 10 FERPA suppression.",
         is_system=False,
+        # Axis 1: Read-only BI, EduAI, and Cookbook plus Helpdesk intake.
         permissions=PermissionMatrix(
             consoles=ConsoleAccessMatrix(
                 eduai="read", superset="read", helpdesk="write_trigger", kanban="none", hub="none",
+                # Read-only Cookbook; governance, ELT, and admin consoles disabled.
                 governance="none", cookbook="read", dagster="none", tabularis="none",
                 vscodium="none", mlflow="none", minio="none", settings="none",
             ),
+            # Axis 2: College-scoped RLS with L2 ceiling and Gold/Semantic schemas only.
             data_perimeter=DataPerimeterMatrix(
                 sensitivity_ceiling="L2_Internal",
                 data_domains=["all"],
+                # Restrict rows to Engineering college and Gold/Semantic layers.
                 rls_scope="college:ENG",
                 allowed_duckdb_schemas=["gold", "semantic"],
+                # Enforce small-cell suppression, surrogate keys, and no bulk exports.
                 ferpa_small_cell_suppressed=True,
                 identity_columns="surrogate_keys_only",
                 allow_pii_working_keys=False,
                 allow_bulk_export="none",
             ),
+            # Axes 3 & 4: No workflow elevation; standard EduAI quota.
             workflows=WorkflowGatesMatrix(),
             workspaces=WorkspaceProfileMatrix(eduai_quota_tier="standard"),
         ),
     )
+    # Small-college shops stop at the 3 core roles (Admin, IR Analyst, Provost).
     if preset == "small_college_2_3_fte":
         return [admin_role, ir_analyst_role, provost_role]
 
+    # Internal Auditor role: read-only governance catalog, compliance dashboards, and audit ledgers.
     auditor_role = RoleDefinition(
         role_id="internal_auditor",
         display_name="Auditor",
+        # Non-system compliance reviewer role limited to L1 public aggregates and catalog views.
         description="Read-only governance catalog, compliance packets, and tamper-evident audit ledgers.",
         is_system=False,
+        # Axis 1: Read-only Superset, Helpdesk, OpenMetadata, and Cookbook (no EduAI/ELT).
         permissions=PermissionMatrix(
             consoles=ConsoleAccessMatrix(
                 eduai="none", superset="read", helpdesk="read", kanban="none", hub="none",
+                # Read-only OpenMetadata and Cookbook; all write/compute consoles disabled.
                 governance="read", cookbook="read", dagster="none", tabularis="none",
                 vscodium="none", mlflow="none", minio="none", settings="none",
             ),
+            # Axis 2: L1 public aggregates only with strict FERPA suppression and zero exports.
             data_perimeter=DataPerimeterMatrix(
                 sensitivity_ceiling="L1_Public",
                 data_domains=["all"],
+                # Campus-wide scope restricted strictly to Gold and Semantic marts.
                 rls_scope="all",
                 allowed_duckdb_schemas=["gold", "semantic"],
+                # Restrict to surrogate keys and disable bulk exports.
                 ferpa_small_cell_suppressed=True,
                 identity_columns="surrogate_keys_only",
                 allow_pii_working_keys=False,
                 allow_bulk_export="none",
             ),
+            # Axes 3 & 4: No workflow gates and zero EduAI compute quota.
             workflows=WorkflowGatesMatrix(),
             workspaces=WorkspaceProfileMatrix(eduai_quota_tier="none"),
         ),
@@ -731,32 +823,49 @@ def default_rbac_starter_templates(preset: ShopPresetName = "regional_6_fte") ->
 
 
 def hydrate_legacy_rbac_from_provision(cfg: EduossProvisionConfig) -> RbacPolicyConfig:
-    """Hydrate composable RbacPolicyConfig automatically from legacy 4-role IdentityConfig if rbac.roles is empty."""
+    """Hydrate composable RbacPolicyConfig automatically from legacy 4-role IdentityConfig if rbac.roles is empty.
+
+    Args:
+        cfg: Parsed top-level `EduossProvisionConfig` manifest.
+
+    Returns:
+        Existing `cfg.rbac` if roles are already defined, or a hydrated `RbacPolicyConfig`
+        combining starter templates with normalized legacy IdP group mappings.
+    """
+    # Return immediately when the manifest already declares explicit composable roles.
     if cfg.rbac.roles:
         return cfg.rbac
+    # Load starter templates for the configured shop preset and map legacy 4-role keys.
     roles = default_rbac_starter_templates(cfg.rbac.shop_preset)
     legacy_key_map: dict[Literal["admin", "ir_analyst", "provost", "dean_eng"], str] = {
         "admin": "admin",
         "provost": "provost_user",
+        # Map IR analyst and college dean legacy keys to starter role IDs.
         "ir_analyst": "ir_analyst_user",
         "dean_eng": "dean_eng_user",
     }
+    # Copy any pre-existing assignments and index them to prevent duplicate group bindings.
     assignments: list[PrincipalAssignment] = list(cfg.rbac.assignments)
     seen: set[tuple[str, str, str]] = {
         (a.principal_type, a.principal_id.lower(), a.role_id) for a in assignments
     }
+    # Translate each legacy IdP group mapping into a canonical PrincipalAssignment.
     for legacy_key, target_role_id in legacy_key_map.items():
         for grp in cfg.identity.role_mappings.get(legacy_key, []):
             cleaned = grp.strip().lower()
             if cleaned and ("group", cleaned, target_role_id) not in seen:
+                # Append unique group->role binding and record it in the deduplication set.
                 assignments.append(
                     PrincipalAssignment(
+                        # Normalize as a group binding referencing the mapped starter role.
                         principal_type="group",
                         principal_id=cleaned,
                         role_id=target_role_id,
                     )
                 )
+                # Mark `(group, cleaned, target_role_id)` as seen to prevent duplicate rows.
                 seen.add(("group", cleaned, target_role_id))
+    # Return a non-mutating copy hydrated with starter roles and merged assignments.
     return cfg.rbac.model_copy(update={"roles": roles, "assignments": assignments})
 
 

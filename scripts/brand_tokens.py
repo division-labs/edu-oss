@@ -229,10 +229,16 @@ SCROLL_STAGE_MASKS: dict[str, str] = {
 
 
 def render_scroll_stage_css() -> str:
-    """Emit the canonical EduOSS 5-stop scroll-fade overlay stage CSS (shared by Cookbook & /settings/)."""
+    """Emit the canonical EduOSS 5-stop scroll-fade overlay stage CSS (shared by Cookbook & /settings/).
+
+    Returns:
+        Minified CSS rule block for `.edu-cards-stage` scroll masks and scroll-to-bottom trigger.
+    """
+    # Resolve the three edge-fade alpha masks (bottom-only, top-only, and dual-edge).
     m_bot = SCROLL_STAGE_MASKS["bottom_only"]
     m_top = SCROLL_STAGE_MASKS["top_only"]
     m_both = SCROLL_STAGE_MASKS["both"]
+    # Emit the scroll stage container, hidden scrollbar rules, mask states, and floating button.
     return f"""
 .edu-cards-stage {{ position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }}
 .edu-cards-scroll {{
@@ -262,7 +268,12 @@ def render_scroll_stage_css() -> str:
 
 
 def render_corner_trigger_css() -> str:
-    """Emit symmetric locked 46x46 dog-ear corner trigger CSS (zero layout shift on hover)."""
+    """Emit symmetric locked 46x46 dog-ear corner trigger CSS (zero layout shift on hover).
+
+    Returns:
+        CSS rule block for fixed bottom-corner triggers and hover tooltip popovers.
+    """
+    # Use the medium accent pill token for the dog-ear hover tint and border highlight.
     p_med = KANBAN_STATUS_PILLS["medium"]
     return f"""
 .edu-corner-trigger {{
@@ -298,17 +309,25 @@ def render_corner_trigger_css() -> str:
 
 
 def render_ui_primitives_css() -> str:
-    """Emit harmonized compact pills, zero-jitter buttons, filter bar, and locked row alignment tracks."""
+    """Emit harmonized compact pills, zero-jitter buttons, filter bar, and locked row alignment tracks.
+
+    Returns:
+        CSS rule block defining shared `.edu-pill`, `.edu-btn`, `.edu-filter-bar`, `.edu-seg`, and tab classes.
+    """
+    # Resolve badge/chip dimension scales and blue/green/amber semantic pill tokens.
     badge = PILL_SCALES["badge"]
     chip = PILL_SCALES["chip"]
     p_med = KANBAN_STATUS_PILLS["medium"]
     p_low = KANBAN_STATUS_PILLS["low"]
+    # Resolve warning, urgent, and neutral semantic pill tokens.
     p_high = KANBAN_STATUS_PILLS["high"]
     p_urg = KANBAN_STATUS_PILLS["urgent"]
     p_neu = KANBAN_STATUS_PILLS["neutral"]
+    # Resolve primary, standard, and quiet flat pill button tokens.
     b_pri = FLAT_PILL_BUTTONS["primary"]
     b_std = FLAT_PILL_BUTTONS["standard"]
     b_q = FLAT_PILL_BUTTONS["quiet"]
+    # Emit unified primitive CSS classes referencing the resolved design tokens.
     return f"""
 .edu-pill {{
   display: inline-flex; align-items: center; justify-content: center; gap: 0.25rem;

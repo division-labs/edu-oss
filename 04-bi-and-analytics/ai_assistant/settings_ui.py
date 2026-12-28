@@ -75,20 +75,30 @@ SETTINGS_SECTIONS: tuple[SettingsSectionSpec, ...] = (
 
 
 def _render_rail_items() -> str:
+    """Render HTML button markup for each declared left-rail settings section.
+
+    Returns:
+        Newline-delimited HTML `<button>` elements for active and planned sections.
+    """
+    # Collect escaped button fragments for every section in the declarative registry.
     items: list[str] = []
     for sec in SETTINGS_SECTIONS:
+        # Active sections render as enabled interactive navigation tabs.
         if sec.status == "active":
             items.append(
                 f'<button class="rail-item active" type="button" data-section="{html.escape(sec.section_id)}">'
                 f"{sec.icon_svg}<span>{html.escape(sec.title)}</span></button>"
             )
         else:
+            # Planned sections render disabled with milestone tooltip context.
             tip = f"Planned ({sec.milestone_hint})" if sec.milestone_hint else "Planned"
+            # Emit a disabled button preserving consistent icon/title layout in the rail.
             items.append(
                 f'<button class="rail-item rail-planned" type="button" data-section="{html.escape(sec.section_id)}" '
                 f'disabled title="{html.escape(tip)}">'
                 f"{sec.icon_svg}<span>{html.escape(sec.title)}</span></button>"
             )
+    # Join items with indentation matching the surrounding `<nav>` template.
     return "\n        ".join(items)
 
 
@@ -102,43 +112,68 @@ def render_settings_html(
     portal_href: str = "/",
     initial_payload: dict[str, Any] | None = None,
 ) -> str:
-    """Render the full-screen Admin `/settings/` control plane with left rail and slide-over drawers."""
+    """Render the full-screen Admin `/settings/` control plane with left rail and slide-over drawers.
+
+    Args:
+        principal_email: Authenticated operator email displayed in the settings header.
+        principal_roles: Effective RBAC role slugs assigned to the current principal.
+        is_admin: Whether the principal holds administrative mutation privileges.
+        gitops_locked: True when GitOps custody mode makes UI mutations read-only.
+        allow_ui_l4_grant: True when UI role grants are permitted up to L4 read-only ceiling.
+        portal_href: Relative or absolute return URL for the EduOSS portal shell.
+        initial_payload: Optional preloaded RBAC/sync state dictionary embedded for first paint.
+
+    Returns:
+        Complete self-contained HTML5 document string for the `/settings/` console.
+    """
+    # Load shared brand color palette and status-pill tokens for CSS variables.
     p = BRAND_PALETTE
     p_med = KANBAN_STATUS_PILLS["medium"]
     p_low = KANBAN_STATUS_PILLS["low"]
+    # Load high-severity and urgent pill palettes for sync drift and L4 warnings.
     p_high = KANBAN_STATUS_PILLS["high"]
     p_urg = KANBAN_STATUS_PILLS["urgent"]
+    # Render reusable UI primitive and scroll-stage stylesheets once per response.
     primitives_css = render_ui_primitives_css()
     scroll_stage_css = render_scroll_stage_css()
+    # Normalize optional initial payload and escape closing tags for safe inline JSON script boot.
     init = initial_payload or {}
     boot_json = json.dumps(
         {
+            # Embed principal identity and active custody/ceiling flags for client-side hydration.
             "principal_email": principal_email,
             "principal_roles": principal_roles,
             "is_admin": is_admin,
+            # Propagate GitOps lock and L4 sensitivity ceiling toggles to client controls.
             "gitops_locked": gitops_locked,
             "allow_ui_l4_grant": allow_ui_l4_grant,
+            # Include portal back-navigation link and initial server-rendered state snapshot.
             "portal_href": portal_href,
             "initial": init,
         }
     ).replace("</", "<\\/")
 
+    # Build left-rail navigation markup and status pill labels for custody and sensitivity ceiling.
     rail_items_html = _render_rail_items()
     custody_label = "GitOps Locked" if gitops_locked else "UI Managed"
     custody_cls = "edu-pill edu-pill-warn" if gitops_locked else "edu-pill"
+    # Derive sensitivity ceiling badge text and semantic pill class from the L4 grant toggle.
     ceiling_label = "L4 RO" if allow_ui_l4_grant else "L3 Max"
     ceiling_cls = "edu-pill edu-pill-ok" if allow_ui_l4_grant else "edu-pill edu-pill-warn"
+    # Summarize downstream service sync status counts from the preloaded state payload.
     sync_raw = init.get("sync")
     sync_rows: list[Any] = sync_raw if isinstance(sync_raw, list) else []
     synced_n = sum(1 for s in sync_rows if isinstance(s, dict) and s.get("status") == "synced")
     total_n = len(sync_rows) or 6
 
+    # Emit an informational read-only banner whenever GitOps lock mode is active.
     gitops_banner = (
         '<div class="notice-banner" role="status">GitOps Lock active (<code>gitops_locked</code>) — UI edits are read-only. Export JSON and submit a Git PR to <code>eduoss.provision.json</code>.</div>'
         if gitops_locked
         else ""
     )
 
+    # Assemble and return the complete standalone HTML document for `/settings/`.
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
