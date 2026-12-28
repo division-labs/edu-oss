@@ -18,7 +18,7 @@ clean-targets:
 vars:
   source_mode: synthetic
   source_erp: synthetic
-  ingestion_target: lakehouse
+  ingestion_target: postgres_ods
   ingestion_tier: 3
   calendar_system: SEMESTER
   fiscal_year_start_month: 7

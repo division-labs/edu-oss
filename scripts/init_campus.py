@@ -483,7 +483,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     erp = args.erp or "banner"
-    target = args.target or "lakehouse"
+    target = args.target or "postgres_ods"
     tier = args.tier if args.tier is not None else 1
     unitid = args.unitid or "100001"
     update_unitid = args.update_unitid
@@ -510,6 +510,8 @@ def main(argv: list[str] | None = None) -> int:
             campuses_summary = [c.model_dump() for c in prov_cfg.campuses]
         systems_summary = [s.model_dump() for s in prov_cfg.systems]
         for key in (
+            "EDUOSS_SOURCE_TARGETS_JSON",
+            "COMPOSE_PROFILES",
             "EDUOSS_PEAK_BLACKOUT_WINDOWS",
             "EDUOSS_DUCKDB_MEM_LIMIT",
             "EDUOSS_DUCKDB_THREADS",
@@ -523,7 +525,7 @@ def main(argv: list[str] | None = None) -> int:
             "EDUOSS_LOG_LEVEL",
             "OM_STRICT_SYNC",
         ):
-            if key in prov_env:
+            if key in prov_env and prov_env[key]:
                 extra_env_updates[key] = prov_env[key]
         if args.dry_run:
             merged_check = {**{k: v for k, v in dotenv_values(args.env_path).items() if k and v is not None}, **os.environ}

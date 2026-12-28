@@ -1734,7 +1734,7 @@ def test_demo_stack_and_stop_stack_lifecycle_configs(
     monkeypatch.delenv("COMPOSE_PROFILES", raising=False)
     env = demo_mod["build_demo_env"]({"SIS_POSTGRES_PASSWORD": "local_pw"})
     assert env["EDUOSS_ENV"] == "demo"
-    assert env["COMPOSE_PROFILES"] == "demo-auth,admin,ide,mail-demo"
+    assert env["COMPOSE_PROFILES"] == "ods,demo-auth,admin,ide,mail-demo"
     assert env["OIDC_ISSUER_URL"] == "https://localhost/dex"
     assert env["OAUTH2_PROXY_SKIP_OIDC_DISCOVERY"] == "true"
     assert env["OAUTH2_PROXY_REDEEM_URL"] == "http://dex:5556/dex/token"

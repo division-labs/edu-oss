@@ -118,11 +118,12 @@ dbt-build: ## Install dbt packages, run unified dbt Core build, and generate cat
 
 LEGACY_SCHEMA ?=
 LEGACY_DB ?=
+LEGACY_SQL_URI ?=
 OFFRAMP ?=
 MARTS ?=
 STRICT ?= 0
-reconcile: ## Run contract-driven shadow reconciliation (LEGACY_SCHEMA=, LEGACY_DB=, OFFRAMP=, MARTS=, STRICT=1)
-	$(VENV_PY) scripts/eduoss_cli.py reconcile $(if $(LEGACY_SCHEMA),--legacy-schema "$(LEGACY_SCHEMA)",) $(if $(LEGACY_DB),--legacy-db "$(LEGACY_DB)",) $(if $(OFFRAMP),--offramp "$(OFFRAMP)",) $(if $(MARTS),--marts "$(MARTS)",) $(if $(filter 1 true yes,$(STRICT)),--strict,)
+reconcile: ## Run contract-driven shadow reconciliation (LEGACY_SCHEMA=, LEGACY_DB=, LEGACY_SQL_URI=, OFFRAMP=, MARTS=, STRICT=1)
+	$(VENV_PY) scripts/eduoss_cli.py reconcile $(if $(LEGACY_SCHEMA),--legacy-schema "$(LEGACY_SCHEMA)",) $(if $(LEGACY_DB),--legacy-db "$(LEGACY_DB)",) $(if $(LEGACY_SQL_URI),--legacy-sql-uri "$(LEGACY_SQL_URI)",) $(if $(OFFRAMP),--offramp "$(OFFRAMP)",) $(if $(MARTS),--marts "$(MARTS)",) $(if $(filter 1 true yes,$(STRICT)),--strict,)
 
 PROBE ?= 0
 SCAFFOLD ?=

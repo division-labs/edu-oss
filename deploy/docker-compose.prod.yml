@@ -16,8 +16,9 @@ x-service-urls: &service_urls
   EDUOSS_ENV: ${EDUOSS_ENV:-demo}
   SOURCE_MODE: ${SOURCE_MODE:-synthetic}
   SOURCE_ERP: ${SOURCE_ERP:-}
-  INGESTION_TARGET: ${INGESTION_TARGET:-lakehouse}
+  INGESTION_TARGET: ${INGESTION_TARGET:-postgres_ods}
   INGESTION_TIER: ${INGESTION_TIER:-3}
+  EDUOSS_SOURCE_TARGETS_JSON: ${EDUOSS_SOURCE_TARGETS_JSON:-}
   DAGSTER_HOME: /app/.dagster
   TZ: ${EDUOSS_TIMEZONE:-America/New_York}
   EDUOSS_TIMEZONE: ${EDUOSS_TIMEZONE:-America/New_York}
@@ -69,13 +70,20 @@ x-elt-env: &elt_env
   <<: *service_urls
   TMPDIR: /var/lib/eduoss/dlt-staging/tmp
   DLT_DATA_DIR: /var/lib/eduoss/dlt-staging
-  SIS_POSTGRES_HOST: sis-postgres
-  SIS_POSTGRES_PORT: "5432"
+  SIS_POSTGRES_HOST: ${SIS_POSTGRES_HOST:-sis-postgres}
+  SIS_POSTGRES_PORT: ${SIS_POSTGRES_PORT:-5432}
   SIS_POSTGRES_DB: ${SIS_POSTGRES_DB:-sis_oltp}
   SIS_POSTGRES_USER: ${SIS_POSTGRES_USER:-sis_admin}
   SIS_POSTGRES_PASSWORD: ${SIS_POSTGRES_PASSWORD:-}
   SIS_POSTGRES_PASSWORD_FILE: ${SIS_POSTGRES_PASSWORD_FILE:-}
   SIS_POSTGRES_SSLMODE: ${SIS_POSTGRES_SSLMODE:-prefer}
+  ODS_POSTGRES_HOST: ${ODS_POSTGRES_HOST:-}
+  ODS_POSTGRES_PORT: ${ODS_POSTGRES_PORT:-}
+  ODS_POSTGRES_DB: ${ODS_POSTGRES_DB:-}
+  ODS_POSTGRES_USER: ${ODS_POSTGRES_USER:-}
+  ODS_POSTGRES_PASSWORD: ${ODS_POSTGRES_PASSWORD:-}
+  ODS_POSTGRES_PASSWORD_FILE: ${ODS_POSTGRES_PASSWORD_FILE:-}
+  ODS_POSTGRES_SCHEMA: ${ODS_POSTGRES_SCHEMA:-}
   MINIO_BRONZE_WRITER_ACCESS_KEY: ${MINIO_BRONZE_WRITER_ACCESS_KEY:-}
   MINIO_BRONZE_WRITER_SECRET_KEY: ${MINIO_BRONZE_WRITER_SECRET_KEY:-}
   MINIO_GOLD_READER_ACCESS_KEY: ${MINIO_GOLD_READER_ACCESS_KEY:-}
@@ -94,6 +102,7 @@ services:
   sis-postgres:
     <<: *hardened_security
     image: postgres:16-alpine
+    profiles: ["ods"]
     restart: unless-stopped
     logging: *default_logging
     cap_add:
@@ -118,6 +127,9 @@ services:
       POSTGRES_USER: ${SIS_POSTGRES_USER:-sis_admin}
       POSTGRES_PASSWORD: ${SIS_POSTGRES_PASSWORD:-}
       POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=scram-sha-256"
+      SOURCE_MODE: ${SOURCE_MODE:-synthetic}
+      EDUOSS_ENV: ${EDUOSS_ENV:-demo}
+      EDUOSS_LOAD_SYNTHETIC_DDL: ${EDUOSS_LOAD_SYNTHETIC_DDL:-auto}
     command:
       - postgres
       - -c
@@ -140,7 +152,8 @@ services:
       - autovacuum_analyze_scale_factor=0.02
     volumes:
       - sis_postgres_data:/var/lib/postgresql/data
-      - ../01-oltp-olap-and-dba/sql/init_sis_oltp.sql:/docker-entrypoint-initdb.d/01_init_sis_oltp.sql:ro
+      - ../deploy/postgres/init-ods-or-demo.sh:/docker-entrypoint-initdb.d/01_eduoss_init.sh:ro
+      - ../01-oltp-olap-and-dba/sql:/opt/eduoss-sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${SIS_POSTGRES_USER:-sis_admin} -d ${SIS_POSTGRES_DB:-sis_oltp}"]
       interval: 5s
@@ -152,6 +165,7 @@ services:
   sis-pgbouncer:
     <<: *hardened_security
     image: edoburu/pgbouncer@sha256:8638aa563607256d3c7440437534195f1066a92b68015d89ae9d6b935b444a6d
+    profiles: ["ods"]
     restart: unless-stopped
     logging: *default_logging
     cap_add:
@@ -892,8 +906,6 @@ services:
       - "docker-volume-backup.stop-during-backup=true"
     command: ["dagster-webserver"]
     depends_on:
-      sis-postgres:
-        condition: service_healthy
       minio:
         condition: service_started
     env_file:
@@ -940,8 +952,6 @@ services:
       - "docker-volume-backup.stop-during-backup=true"
     command: ["dagster-daemon"]
     depends_on:
-      sis-postgres:
-        condition: service_healthy
       minio:
         condition: service_started
     env_file:
@@ -1368,11 +1378,6 @@ services:
     mem_limit: 384m
     tmpfs:
       - /tmp:mode=1777
-    depends_on:
-      sis-postgres:
-        condition: service_healthy
-      sis-pgbouncer:
-        condition: service_healthy
     command: ["web", "--base-path", "/dba/"]
     environment:
       TABULARIS_AUTH: proxy
@@ -1412,9 +1417,6 @@ services:
     mem_limit: 384m
     tmpfs:
       - /tmp:mode=1777
-    depends_on:
-      sis-pgbouncer:
-        condition: service_healthy
     command: ["web", "--base-path", "/dba/"]
     environment:
       TABULARIS_AUTH: proxy
