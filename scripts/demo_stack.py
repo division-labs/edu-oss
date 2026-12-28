@@ -132,15 +132,17 @@ def build_demo_env(
     oidc_issuer_url = (merged.get("OIDC_ISSUER_URL") or f"{base_url}/dex").strip()
     is_dex_issuer = oidc_issuer_url.rstrip("/").endswith("/dex") or "://dex:" in oidc_issuer_url
 
-    # Normalize loopback SIS Postgres host from host-side `.env` to the in-network Docker service name.
+    # Read raw SIS Postgres host from merged environment configuration.
     raw_sis_host = (merged.get("SIS_POSTGRES_HOST") or "").strip()
+    # Map loopback or blank SIS Postgres host to the in-network Docker service name.
     effective_sis_host = (
         "sis-postgres"
         if raw_sis_host.lower() in {"", "127.0.0.1", "localhost", "::1"}
         else raw_sis_host
     )
-    # Apply the same loopback normalization to optional external ODS Postgres host overrides.
+    # Read optional ODS Postgres host override from merged environment configuration.
     raw_ods_host = (merged.get("ODS_POSTGRES_HOST") or "").strip()
+    # Map loopback ODS Postgres host to the in-network Docker service name while preserving remote hosts.
     effective_ods_host = (
         "sis-postgres"
         if raw_ods_host.lower() in {"127.0.0.1", "localhost", "::1"}
