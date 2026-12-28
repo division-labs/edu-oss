@@ -43,7 +43,7 @@ from scripts.validate_env import validate_environment
 from test_sql_sis_connectors import _seed_banner_sqlite
 
 
-def test_postgres_ods_is_default_across_configs_and_runtime() -> None:
+def test_postgres_ods_is_default_across_configs_and_runtime(tmp_path: Path) -> None:
     """Verify default INGESTION_TARGET is postgres_ods across env, dbt, Compose, and provisioning."""
     env_example = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
     assert "INGESTION_TARGET=postgres_ods" in env_example
@@ -67,7 +67,10 @@ def test_postgres_ods_is_default_across_configs_and_runtime() -> None:
     conn_cfg = load_connector_config({"SOURCE_MODE": "campus", "SOURCE_ERP": "banner"})
     assert conn_cfg.ingestion_target == "postgres_ods"
 
-    rt_cfg = validate_environment({"EDUOSS_ENV": "sandbox", "SOURCE_MODE": "campus", "SOURCE_ERP": "banner"})
+    rt_cfg = validate_environment(
+        {"EDUOSS_ENV": "sandbox", "SOURCE_MODE": "campus", "SOURCE_ERP": "banner"},
+        data_dir=tmp_path,
+    )
     assert rt_cfg.ingestion_target == "postgres_ods"
     assert rt_cfg.uses_local_ods is True
 
@@ -135,7 +138,7 @@ def test_ods_topologies_lakehouse_optout_external_postgres_and_per_source_routin
     ext_topo = resolve_ods_topology(ext_env)
     assert ext_topo["mode"] == "external_postgres_ods"
     assert uses_local_postgres_ods(ext_env) is False
-    demo_ext = build_demo_env(ext_env, extra_profiles=("ods", "admin"))
+    demo_ext = build_demo_env({}, extra_profiles=("ods", "admin"), config_overrides=ext_env)
     assert "ods" not in demo_ext["COMPOSE_PROFILES"].split(",")
 
     # 3. Declarative provision config with all-lakehouse systems omits 'ods' profile and emits per-source JSON.
