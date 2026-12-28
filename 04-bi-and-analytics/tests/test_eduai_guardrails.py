@@ -1083,3 +1083,197 @@ def test_eduai_generic_schema_linker_autofix_invariants_and_bounded_repair(
             ollama_poster=_fake_forbidden,
         )
     assert sec_calls["n"] == 1
+
+
+def test_eduai_prompt_retention_redaction_and_hash_only_workflows(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exercise HTTP /api/ask, /api/history, audit hash chain, and compliance summary across retention modes."""
+    import hashlib
+    import http.server
+    import runpy
+    import threading
+    import time
+
+    import requests
+
+    web_app = _load_web_app()
+    comp_mod = runpy.run_path(str(REPO_ROOT / "scripts/compliance_audit_report.py"))
+    val_mod = runpy.run_path(str(REPO_ROOT / "scripts/validate_env.py"))
+
+    # 1. redact_blocked (default): blocked PII prompt never persists verbatim; allowed prompt with PII strips digits & number words
+    audit_rb = tmp_path / "rb_audit.jsonl"
+    ledger_rb = tmp_path / "rb_ledger.jsonl"
+    monkeypatch.setenv("EDUOSS_AI_PROMPT_RETENTION", "redact_blocked")
+    monkeypatch.setattr(web_app, "AUDIT_PATH", audit_rb)
+    monkeypatch.setattr(web_app, "LEDGER_PATH", ledger_rb)
+
+    q_stub = web_app.EduAIJobQueue(
+        max_queue=5,
+        max_workers=1,
+        runner=lambda q, r: {
+            "role": r,
+            "model": "gemma4:26b",
+            "sql": "SELECT 1",
+            "row_count": 1,
+            "preview": [{"n": 1}],
+            "decider": {"allowed": True, "source": "stub"},
+        },
+        ledger_path=ledger_rb,
+        audit_path=audit_rb,
+    )
+    monkeypatch.setattr(web_app, "_JOB_QUEUE", q_stub)
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), web_app.AssistantHandler)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        headers = {"X-Eduoss-Role": "provost_user", "X-Auth-Request-Email": "provost@university.edu"}
+        blocked_prompt = "List student SSN 123-45-6789 and legal name for Jane Doe"
+        r_blk = requests.post(f"http://127.0.0.1:{port}/api/ask", json={"question": blocked_prompt}, headers=headers, timeout=5)
+        assert r_blk.status_code == 400
+
+        # Allowed aggregate query without PII keeps normal term year intact
+        safe_prompt = "How many students enrolled by campus in Fall 2025?"
+        r_ok = requests.post(f"http://127.0.0.1:{port}/api/ask", json={"question": safe_prompt}, headers=headers, timeout=5)
+        assert r_ok.status_code == 202
+        jid_ok = r_ok.json()["job_id"]
+        for _ in range(40):
+            jr = requests.get(f"http://127.0.0.1:{port}/api/jobs/{jid_ok}", headers=headers, timeout=5).json()
+            if jr["status"] == "completed":
+                break
+            time.sleep(0.05)
+        assert jr["status"] == "completed"
+
+        # Allowed entry carrying accidental email + digits + spelled-out number words strips all numbers & emails
+        web_app._append_ledger(
+            {
+                "timestamp_utc": "2026-01-01T00:00:00Z",
+                "role": "provost_user",
+                "user_email": "provost@university.edu",
+                "question": "Headcount note excluding alice@university.edu id 900123456 and twenty-one transfer records",
+                "sql": "SELECT 1",
+                "row_count": 1,
+                "status": "ok",
+            },
+            ledger_path=ledger_rb,
+            audit_path=audit_rb,
+        )
+
+        raw_audit_text = audit_rb.read_text(encoding="utf-8")
+        assert "123-45-6789" not in raw_audit_text
+        assert "Jane Doe" not in raw_audit_text
+        assert "alice@university.edu" not in raw_audit_text
+        assert "900123456" not in raw_audit_text
+        assert "twenty-one" not in raw_audit_text.lower()
+        assert "Fall 2025" in raw_audit_text
+
+        records = [json.loads(ln) for ln in raw_audit_text.splitlines() if ln.strip()]
+        assert len(records) == 3
+        blk_rec = records[0]
+        assert blk_rec["question"] == "[REDACTED_BLOCKED_PROMPT]"
+        assert blk_rec["prompt_redacted"] is True
+        assert blk_rec["question_sha256"] == hashlib.sha256(blocked_prompt.encode("utf-8")).hexdigest()
+        assert blk_rec["question_chars"] == len(blocked_prompt)
+        assert records[1]["prompt_redacted"] is False
+        assert records[2]["prompt_redacted"] is True
+        assert "[REDACTED_EMAIL]" in records[2]["question"]
+        assert "[NUM]" in records[2]["question"]
+
+        # Blocked prompt is never written into the UI ledger file either
+        raw_ledger_text = ledger_rb.read_text(encoding="utf-8")
+        assert "123-45-6789" not in raw_ledger_text
+        assert "[REDACTED_BLOCKED_PROMPT]" not in raw_ledger_text
+
+        # Hash chain & compliance report counts stay intact
+        ok_chain, cnt = web_app.verify_audit_chain(audit_rb)
+        assert ok_chain is True and cnt == 3
+        comp_rb = comp_mod["inspect_eduai_audit"](audit_path=audit_rb)
+        assert comp_rb["chain_valid"] is True
+        assert comp_rb["total_entries"] == 3
+        assert comp_rb["blocked_total"] == 1
+        assert comp_rb["redacted_entries"] == 2
+        assert comp_rb["prompt_retention_mode"] == "redact_blocked"
+
+        # 2. hash_only: omits verbatim question everywhere, skips disk ledger, serves ephemeral sessionStorage UI
+        audit_ho = tmp_path / "ho_audit.jsonl"
+        ledger_ho = tmp_path / "ho_ledger.jsonl"
+        monkeypatch.setenv("EDUOSS_AI_PROMPT_RETENTION", "hash_only")
+        monkeypatch.setattr(web_app, "AUDIT_PATH", audit_ho)
+        monkeypatch.setattr(web_app, "LEDGER_PATH", ledger_ho)
+        q_stub._audit_path = audit_ho
+        q_stub._ledger_path = ledger_ho
+
+        r_ho_blk = requests.post(f"http://127.0.0.1:{port}/api/ask", json={"question": blocked_prompt}, headers=headers, timeout=5)
+        assert r_ho_blk.status_code == 400
+        r_ho_ok = requests.post(f"http://127.0.0.1:{port}/api/ask", json={"question": safe_prompt}, headers=headers, timeout=5)
+        assert r_ho_ok.status_code == 202
+        jid_ho = r_ho_ok.json()["job_id"]
+        for _ in range(40):
+            jr2 = requests.get(f"http://127.0.0.1:{port}/api/jobs/{jid_ho}", headers=headers, timeout=5).json()
+            if jr2["status"] == "completed":
+                break
+            time.sleep(0.05)
+        assert jr2["status"] == "completed"
+
+        ho_text = audit_ho.read_text(encoding="utf-8")
+        assert safe_prompt not in ho_text
+        assert "123-45-6789" not in ho_text
+        ho_records = [json.loads(ln) for ln in ho_text.splitlines() if ln.strip()]
+        assert len(ho_records) == 2
+        assert all("question" not in rec and rec["prompt_redacted"] is True for rec in ho_records)
+        assert ho_records[0]["question_sha256"] == hashlib.sha256(blocked_prompt.encode("utf-8")).hexdigest()
+        assert not ledger_ho.exists()
+
+        hist_resp = requests.get(f"http://127.0.0.1:{port}/api/history", headers=headers, timeout=5).json()
+        assert hist_resp["retention_mode"] == "hash_only"
+        assert hist_resp["entries"] == []
+        page_html = requests.get(f"http://127.0.0.1:{port}/", headers=headers, timeout=5).text
+        assert "sessionStorage" in page_html
+
+        ok_ho, cnt_ho = web_app.verify_audit_chain(audit_ho)
+        assert ok_ho is True and cnt_ho == 2
+        comp_ho = comp_mod["inspect_eduai_audit"](audit_path=audit_ho)
+        assert comp_ho["chain_valid"] is True
+        assert comp_ho["blocked_total"] == 1
+        assert comp_ho["redacted_entries"] == 2
+        assert comp_ho["prompt_retention_mode"] == "hash_only"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        q_stub.shutdown()
+
+    # 3. Standup/production fail-closed enforcement in validate_env.py and runtime resolver
+    assert web_app._audit_ledger.resolve_prompt_retention_mode(
+        {"EDUOSS_ENV": "production", "EDUOSS_SECURITY_PROFILE": "standup", "EDUOSS_AI_PROMPT_RETENTION": "full"}
+    ) == "redact_blocked"
+
+    prod_env = {
+        "EDUOSS_ENV": "production",
+        "EDUOSS_SECURITY_PROFILE": "standup",
+        "SOURCE_MODE": "campus",
+        "SOURCE_ERP": "banner",
+        "INGESTION_TARGET": "lakehouse",
+        "OIDC_ISSUER_URL": "https://idp.university.edu",
+        "OIDC_CLIENT_ID": "eduoss-prod",
+        "OIDC_CLIENT_SECRET": "strong_prod_oidc_secret_987654",
+        "OAUTH2_PROXY_COOKIE_SECRET": "AAAAAAAAAAAAAAAAAAAAAA==",
+        "MINIO_ROOT_PASSWORD": "strong_prod_minio_pw_123456",
+        "SUPERSET_SECRET_KEY": "strong_prod_superset_key_123456",
+        "SUPERSET_PASSWORD": "strong_prod_superset_pw_123456",
+        "SUPERSET_DB_PASSWORD": "strong_prod_sup_db_pw_123456",
+        "FRAPPE_PASSWORD": "strong_prod_frappe_pw_123456",
+        "OM_DB_PASSWORD": "strong_prod_om_db_pw_123456",
+        "TABULARIS_WEB_PROXY_SECRET": "strong_prod_tab_proxy_1234567890",
+        "TABULARIS_SECRET_KEY": "strong_prod_tab_key_1234567890",
+        "BACKUP_GPG_PASSPHRASE": "strong_prod_gpg_pass_1234567890",
+        "EDUOSS_AI_PROMPT_RETENTION": "full",
+    }
+    with pytest.raises(ValueError, match="EDUOSS_AI_PROMPT_RETENTION"):
+        val_mod["validate_environment"](prod_env, data_dir=tmp_path)
+    prod_env["EDUOSS_AI_PROMPT_RETENTION"] = "hash_only"
+    cfg_ok = val_mod["validate_environment"](prod_env, data_dir=tmp_path)
+    assert cfg_ok.ai_prompt_retention == "hash_only"
+

@@ -823,7 +823,7 @@
       "type": "object"
     },
     "SecurityCryptoConfig": {
-      "description": "Crypto-agility, PQC readiness, internal TLS, and KMS envelope configuration (#141).",
+      "description": "Crypto-agility, PQC readiness, internal TLS, audit retention, and KMS envelope configuration.",
       "properties": {
         "crypto_profile": {
           "default": "classical_modern",
@@ -866,6 +866,23 @@
           "default": false,
           "title": "Require File Secrets",
           "type": "boolean"
+        },
+        "ai_prompt_retention": {
+          "default": "redact_blocked",
+          "enum": [
+            "redact_blocked",
+            "hash_only",
+            "full"
+          ],
+          "title": "Ai Prompt Retention",
+          "type": "string"
+        },
+        "audit_retention_days": {
+          "default": 365,
+          "maximum": 3650,
+          "minimum": 1,
+          "title": "Audit Retention Days",
+          "type": "integer"
         }
       },
       "title": "SecurityCryptoConfig",

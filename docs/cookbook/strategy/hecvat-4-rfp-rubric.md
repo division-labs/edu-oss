@@ -12,7 +12,7 @@
 | 2 | Encryption in Transit & at Rest (Customer-Managed Keys) | Information Security | 8% | TLS 1.3 + AES-256 minimum; CMK supported for `L4_Restricted` PII |
 | 3 | SSO / SAML 2.0 / OIDC & RBAC/RLS Support | Identity & Access | 8% | Campus IdP integration included at base tier (no SSO tax) |
 | 4 | SOC 2 Type II / ISO 27001 Attestation | Third-Party Assurance | 8% | Current annual report (< 12 months) with zero unresolved critical findings |
-| 5 | AI/ML Training Opt-Out & Zero Data Retention | AI Governance | 8% | Institutional data never trains external models; zero prompt retention |
+| 5 | AI/ML Training Opt-Out & Prompt Data Minimization | AI Governance | 8% | Institutional data never trains external models, zero external or model-memory prompt retention (`AISC-01*`, `AISC-02*`, `DPAI-02*`), and campus-local audit logs redact or hash sensitive prompts (`AISC-03*`, `AISC-04`, `AAAI-11*`, `DRPV-06`) |
 | 6 | AI Output Auditability & Hallucination Guardrails | AI Governance | 6% | Citations/SQL provenance required; metadata-only schema access |
 | 7 | Open Data Portability & Exit Extraction (Parquet/SQL) | Architecture / Exit | 8% | Zero punitive egress fees; bulk Parquet/CSV/SQL export documented |
 | 8 | API Rate Limits & CDC / Incremental Export Support | Integration | 6% | Documented REST/GraphQL pagination + incremental `updated_at` / CDC |

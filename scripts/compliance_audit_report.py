@@ -134,6 +134,8 @@ def inspect_eduai_audit(audit_path: Path = AUDIT_PATH) -> dict[str, object]:
     """Verify hash-chain integrity and tally blocked PII/RBAC prompts across EduAI audit logs."""
     web_mod = runpy.run_path(str(EDUAI_WEB_PATH))
     chain_valid, total_entries = web_mod["verify_audit_chain"](audit_path)
+    retention_mode = str(web_mod["resolve_prompt_retention_mode"]())
+    retention_days = int(os.getenv("EDUOSS_AUDIT_RETENTION_DAYS", "365"))
 
     files = sorted(audit_path.parent.glob(f"{audit_path.stem}.*{audit_path.suffix}"))
     if audit_path.exists():
@@ -141,6 +143,7 @@ def inspect_eduai_audit(audit_path: Path = AUDIT_PATH) -> dict[str, object]:
 
     blocked_by_role: dict[str, int] = {}
     recent_blocked: list[dict[str, object]] = []
+    redacted_entries = 0
     for fpath in files:
         for ln in fpath.read_text(encoding="utf-8").splitlines():
             if not ln.strip():
@@ -149,6 +152,8 @@ def inspect_eduai_audit(audit_path: Path = AUDIT_PATH) -> dict[str, object]:
                 rec = dict(json.loads(ln))
             except json.JSONDecodeError:
                 continue
+            if rec.get("prompt_redacted") is True or "question" not in rec:
+                redacted_entries += 1
             status = str(rec.get("status", ""))
             if status.startswith("blocked"):
                 role = str(rec.get("role", "unknown"))
@@ -160,6 +165,9 @@ def inspect_eduai_audit(audit_path: Path = AUDIT_PATH) -> dict[str, object]:
         "status": "ok" if chain_valid else "tampered",
         "chain_valid": chain_valid,
         "total_entries": total_entries,
+        "redacted_entries": redacted_entries,
+        "prompt_retention_mode": retention_mode,
+        "audit_retention_days": retention_days,
         "blocked_total": sum(blocked_by_role.values()),
         "blocked_by_role": blocked_by_role,
         "recent_blocked": recent_blocked[-10:],
@@ -212,7 +220,7 @@ def generate_compliance_report(
         f"| PostgreSQL `pg_roles` & `pgaudit` | `{pg['status']}` | Privileged/BYPASSRLS roles: `{len(pg['privileged_roles'])}` · `pgaudit`: `{pg['pgaudit_installed']}` |",
         f"| BI DuckDB `L1`/`L2` Perimeter | `{bi['status']}` | Exported tables: `{bi['table_count']}` · Violations: `{len(bi['violations'])}` |",
         f"| Superset 90-Day Stale Sandboxes | `{sb['status']}` | Total `[Sandbox]`: `{sb['sandbox_count']}` · Stale (> {stale_days}d): `{len(sb['stale_sandboxes'])}` |",
-        f"| EduAI Audit Chain & PII Blocks | `{ai['status']}` | Chain valid: `{ai['chain_valid']}` · Total: `{ai['total_entries']}` · Blocked: `{ai['blocked_total']}` |",
+        f"| EduAI Audit Chain & PII Blocks | `{ai['status']}` | Chain valid: `{ai['chain_valid']}` · Total: `{ai['total_entries']}` · Blocked: `{ai['blocked_total']}` · Retention: `{ai['prompt_retention_mode']}` ({ai['audit_retention_days']}d) |",
         f"| Standards Verification Ledger | `{vl['status']}` | Chain valid: `{vl['chain_valid']}` · Tracked: `{vl['standards_tracked']}` · `{vl['counts_by_status']}` |",
         "",
         "## Blocked EduAI Sensitivity / RBAC Breakdown",
