@@ -1,3 +1,12 @@
+---
+brief: 15-point HECVAT 4.1.6 self-hosted security, privacy, and local-AI evaluation
+  rubric for campus procurement and InfoSec review.
+owner: CISO Security, Procurement & Institutional Research
+frappe_queue: ir-core-analytics
+priority: Medium
+review_cycle: annual
+---
+
 # 15-Point HECVAT 4 Vendor Assessment & RFP Rubric
 
 > **Reference Standard:** EDUCAUSE Higher Education Community Vendor Assessment Toolkit (HECVAT 4, 2025)  

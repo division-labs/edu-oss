@@ -1,3 +1,12 @@
+---
+brief: Master 12-month institutional statutory, consortia, survey, accreditation,
+  and budget reporting schedule.
+owner: Director of Institutional Research
+frappe_queue: ir-core-analytics
+priority: High
+review_cycle: annual
+---
+
 # Master 12-Month Institutional Reporting & Integrated Planning Calendar
 
 > **Owner:** Director of Institutional Research  

@@ -1,3 +1,13 @@
+---
+brief: First 90-day onboarding checklist covering FERPA/GLBA certification, dbt/Dagster
+  workflows, Superset governance, and zero-download Tabularis to VSCodium/MLflow handoffs.
+owner: Lead Analytics Engineer & Director of Institutional Research
+frappe_queue: ir-core-analytics
+priority: Medium
+review_cycle: semiannual
+sop_id: ONB-01
+---
+
 # Onboarding: New Analytics Engineer (30-60-90 Day Plan)
 
 > **Role:** Analytics Engineer / Institutional Research Analyst  

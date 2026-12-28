@@ -1,3 +1,12 @@
+---
+brief: Column-level sensitivity and FERPA high-water-mark QA reference queries against
+  sem_column_governance.
+owner: IR Data Governance & CISO Security
+frappe_queue: ir-core-analytics
+priority: Medium
+review_cycle: semiannual
+---
+
 # Column Classification Reference & QA High-Water-Mark
 
 Every table and column governed in OpenMetadata and dbt is synchronized into **`main_gold.dim_column_governance`** and **`main_semantic.sem_column_governance`** (`L1_Public` / `T1_Non_FERPA`). Analysts can join this reference table during QA to immediately determine the highest sensitivity, FERPA tier, and regulated privacy flags (`is_pii`, `is_rhi`, `is_phi`, `is_ferpa_record`, `is_title_iv`) included in any dataset or query.

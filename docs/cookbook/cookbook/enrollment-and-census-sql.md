@@ -1,3 +1,12 @@
+---
+brief: Certified DuckDB SQL recipes for student-campus headcount, class-campus SCH,
+  census control totals, and CDS Section C1 funnels.
+owner: University Registrar & Institutional Research
+frappe_queue: ir-steward-registrar
+priority: Medium
+review_cycle: semiannual
+---
+
 # SQL Cookbook: Enrollment, SCH & Census Control Totals
 
 !!! warning "Campus Attribution Rule: Student Campus vs. Class Campus"

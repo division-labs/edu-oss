@@ -1,3 +1,12 @@
+---
+brief: Three-year institutional data modernization memo and five-year open-source
+  vs. commercial SaaS TCO analysis.
+owner: Executive Director of Institutional Research, Data & Analytics
+frappe_queue: ir-core-analytics
+priority: Medium
+review_cycle: annual
+---
+
 # 3-Year Institutional Data & Analytics Modernization Memo
 
 - **To:** President, Provost, Chief Financial Officer, Chief Information Officer

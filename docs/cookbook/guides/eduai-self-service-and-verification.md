@@ -1,3 +1,12 @@
+---
+brief: EduAI self-service natural-language querying guide, sensitivity guardrails,
+  small-cell masking, and steward ticket escalation.
+owner: Institutional Research & BI Administration
+frappe_queue: ir-core-analytics
+priority: Medium
+review_cycle: semiannual
+---
+
 # EduAI Self-Service & Steward Verification
 
 **EduAI** ([`/eduai/`](https://localhost/eduai/)) provides conversational plain-English querying over **Certified Gold & Semantic views** for institutional leadership and IR/data office staff using a 100% local Ollama LLM (`gemma4:26b` by default, with zero external cloud API calls).

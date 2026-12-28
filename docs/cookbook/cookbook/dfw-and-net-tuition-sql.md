@@ -1,3 +1,12 @@
+---
+brief: Certified DuckDB SQL recipes for gateway course DFW bottlenecks and net tuition
+  revenue discount-rate analysis.
+owner: Provost Academic Affairs & CFO Budget Stewards
+frappe_queue: ir-steward-curriculum
+priority: Medium
+review_cycle: semiannual
+---
+
 # SQL Cookbook: Gateway DFW Bottlenecks & Net Tuition Revenue
 
 ## 1. Gateway & Developmental Course DFW Bottlenecks

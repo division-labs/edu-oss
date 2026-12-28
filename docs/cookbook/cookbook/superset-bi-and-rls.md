@@ -1,3 +1,12 @@
+---
+brief: Apache Superset 3-tier BI certification ladder, Executive Command Center tab
+  inventory, and Role-Level Security (RLS) rules.
+owner: Institutional Research & BI Administration
+frappe_queue: ir-core-analytics
+priority: Medium
+review_cycle: semiannual
+---
+
 # Superset BI & Role-Level Security (RLS) Guide
 
 Apache Superset ([`/superset/`](https://localhost/superset/dashboard/eduoss-executive-command-center/)) serves the **Institutionally Certified** tier of our 3-Tier BI Certification Ladder (`Sandbox` → `Department Verified` → `Institutionally Certified`).

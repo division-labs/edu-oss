@@ -1,3 +1,12 @@
+---
+brief: Institutional Data Cookbook home covering certified DuckDB SQL recipes, dbt
+  Medallion contracts, FERPA governance, and statutory reporting runbooks.
+owner: Director of Institutional Research
+frappe_queue: ir-core-analytics
+priority: Medium
+review_cycle: semiannual
+---
+
 <div class="edu-masthead" markdown>
 <div class="edu-masthead-kicker">INSTITUTIONAL RESEARCH &amp; ANALYTICS &bull; DATA COOKBOOK</div>
 <h1>Institutional Data Cookbook</h1>

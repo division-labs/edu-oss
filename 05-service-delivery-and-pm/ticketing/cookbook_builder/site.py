@@ -45,6 +45,7 @@ def compute_cookbook_build_hash(
     kb_sops = repo_root / "05-service-delivery-and-pm" / "kb-sops"
     if kb_sops.is_dir():
         extra_inputs.extend(sorted(kb_sops.glob("*.md")))
+        extra_inputs.extend(sorted(kb_sops.glob("*.yaml")))
     models_root = repo_root / "02-elt-and-orchestration" / "university_analytics" / "models"
     if models_root.is_dir():
         extra_inputs.extend(sorted(models_root.rglob("schema.yml")))

@@ -1,0 +1,247 @@
+version: 1
+sops:
+  - id: SOP-01
+    output_path: runbooks/sop-01-ipeds-fall-enrollment.md
+    title: "SOP-01: IPEDS Fall Enrollment Annual Runbook"
+    brief: "Annual IPEDS Fall Enrollment, Retention, and Graduation Rates filing runbook covering census freeze verification, unsuppressed NCES DCS uploads, and dual-control restatements."
+    owner: "Director of Institutional Research"
+    cadence: "Annual (Census Freeze → NCES Spring Collection Upload)"
+    authority: "NCES IPEDS Fall Enrollment (EF), Graduation Rates (GR/GR200), and Outcome Measures"
+    frappe_queue: "ir-steward-registrar"
+    priority: "High"
+    review_cycle: "annual"
+    checklist_format: "numbered_titled"
+    steps:
+      - step_id: SOP01-01
+        section: "1. Pre-Submission Checklist"
+        title: "Census Freeze Verification"
+        detail: "Confirm 10th-day term `census_date` and generic `is_frozen` / `frozen_at` status in Server 1 / `snp_student_term_snapshots` (`snapshot_type = 'census'`)."
+        regulatory_track: "IPEDS_EF"
+        model_refs:
+          - snp_student_term_snapshots
+      - step_id: SOP01-02
+        section: "1. Pre-Submission Checklist"
+        title: "dbt Snapshot & Mart Run"
+        detail: "Trigger Dagster asset materialization for `snp_student_term_snapshots` (`snapshot_type = 'census'`), `mart_ipeds_ef_key_value_upload`, and `mart_ipeds_fall_enrollment_gr`; verify 0 test failures."
+        regulatory_track: "IPEDS_EF"
+        model_refs:
+          - snp_student_term_snapshots
+          - mart_ipeds_ef_key_value_upload
+          - mart_ipeds_fall_enrollment_gr
+      - step_id: SOP01-03
+        section: "1. Pre-Submission Checklist"
+        title: "Registrar Cross-Check"
+        detail: "Reconcile FTFT, part-time/full-time, and degree-seeking headcounts against official Registrar freeze totals (`mart_census_control_totals`)."
+        regulatory_track: "IPEDS_EF"
+        model_refs:
+          - mart_census_control_totals
+      - step_id: SOP01-04
+        section: "1. Pre-Submission Checklist"
+        title: "Statutory vs. Public Privacy Check"
+        detail: "Confirm **unsuppressed** exact counts in `mart_ipeds_ef_key_value_upload` for the mandatory NCES DCS upload (under 34 CFR § 99.31(a)(3) and HEA Title IV, federal IPEDS filings must **not** apply `n < 10` suppression) alongside IPEDS Two-Question race/ethnicity and sex code completeness, while verifying that campus BI and public dissemination marts (`mart_ipeds_fall_enrollment_gr`) enforce `n < 10` FERPA small-cell masking."
+        regulatory_track: "FERPA_STATUTORY_EXEMPTION"
+        model_refs:
+          - mart_ipeds_ef_key_value_upload
+          - mart_ipeds_fall_enrollment_gr
+      - step_id: SOP01-05
+        section: "1. Pre-Submission Checklist"
+        title: "Vice Provost Sign-Off"
+        detail: "Obtain documented sign-off prior to NCES Data Collection System (DCS) upload."
+        regulatory_track: "IPEDS_SIGN_OFF"
+        model_refs: []
+      - step_id: SOP01-06
+        section: "1. Pre-Submission Checklist"
+        title: "NCES Upload & Archive"
+        detail: "Archive submitted flat files, DCS confirmation receipt, `invocation_id`, and git tag/commit hash."
+        regulatory_track: "IPEDS_ARCHIVE"
+        model_refs:
+          - mart_ipeds_ef_key_value_upload
+    body_sections_markdown: |
+      ## 2. Key Models, Exporters & Filing Schedule
+
+      | IPEDS Component | Source Model / Artifact | Required Snapshot Filter | Sign-Off Owner |
+      | :--- | :--- | :--- | :--- |
+      | **Fall Enrollment (EF / EF1 Upload)** | `mart_ipeds_ef_key_value_upload` (unsuppressed NCES DCS), `mart_census_control_totals` | `snapshot_type = 'census'`, `snapshot_version = 1` | University Registrar + IR Director |
+      | **Retention (FTFT Cohort — BI/Public)** | `mart_ipeds_retention` (`n < 10` masked for BI/public) | `snapshot_type = 'census'`, `is_ftft_cohort = true` | IR Director + Provost |
+      | **150% Graduation (GR / GR200 — BI/Public)** | `mart_ipeds_fall_enrollment_gr` (`n < 10` masked for BI/public) | `snapshot_type = 'census'` (entry) + EOT conferrals | IR Director + Vice Provost |
+      | **Finance & Student Financial Aid** | `mart_ipeds_finance_summary`, `mart_net_tuition_aid` | Fiscal Year (`Jul–Jun`) reconciled to CFO ledger | CFO Budget + Financial Aid Director |
+
+      ## 3. Reconciliation & Dual-Control Restatement Protocol
+
+      - **Zero-Variance Control Totals:** Sum exact unsuppressed headcount across `mart_ipeds_ef_key_value_upload` and confirm exact parity (`variance = 0`) against `mart_census_control_totals` before uploading NCES DCS key-value files (never apply `n < 10` small-cell suppression to mandatory federal NCES submissions; reserve `n < 10` masking strictly for public fact books, Superset dashboards, and EduAI).
+      - **Quarantine Verification:** Confirm zero unresolved rows in `main_quarantine.quarantine_unmapped_programs` for the filing term so every degree-seeking student maps to a valid 6-digit CIP code.
+      - **Post-Freeze Restatement:** If a verified upstream mapping or SIS defect is discovered after lock, do **not** overwrite `snapshot_version = 1`. Execute a dual-control restatement (`snapshot_version = 2`, `is_restated = true`) with documented Registrar and IR Director approval in Frappe Helpdesk (see [Snapshots & Restatements](../architecture/snapshot-and-restatement.md)).
+
+  - id: SOP-02
+    output_path: runbooks/sop-02-state-slds-and-nsc-exchange.md
+    title: "SOP-02: State SLDS Export & NSC StudentTracker 3.0"
+    brief: "Term-census State SLDS 10-rule edit-check runbook and monthly National Student Clearinghouse StudentTracker 3.0 fixed-width cohort exchange."
+    owner: "Associate Director, Federal & State Reporting (IR)"
+    cadence: "Term Census & EOT (State SLDS) · Monthly Cohort Exchange (NSC StudentTracker 3.0)"
+    automation: "Dagster `phase6_statutory_and_sem_exports` and `monthly_nsc_cohort_schedule`"
+    frappe_queue: "ir-steward-registrar"
+    priority: "High"
+    review_cycle: "term_census"
+    checklist_format: "none"
+    steps:
+      - step_id: SOP02-01
+        section: "Pre-Submission SLDS & NSC Gate"
+        title: "Verify SLDS-01..05 Structural Edits"
+        detail: "Confirm non-empty census extract, zero duplicate composite keys, valid term codes, 6-digit CIP codes, and campus codes."
+        regulatory_track: "STATE_SLDS"
+        model_refs:
+          - mart_census_control_totals
+      - step_id: SOP02-02
+        section: "Pre-Submission SLDS & NSC Gate"
+        title: "Verify SLDS-06..09 Demographic & Credit Rules"
+        detail: "Confirm attempted credits in [0, 30], IPEDS race/ethnicity (1..9), sex codes, and valid career codes."
+        regulatory_track: "STATE_SLDS"
+        model_refs:
+          - mart_census_control_totals
+      - step_id: SOP02-03
+        section: "Pre-Submission SLDS & NSC Gate"
+        title: "Reconcile SLDS-10 Control Totals"
+        detail: "Confirm zero-variance headcount reconciliation against `main_gold.mart_census_control_totals` under `SLDS_STRICT=true`."
+        regulatory_track: "STATE_SLDS"
+        model_refs:
+          - mart_census_control_totals
+      - step_id: SOP02-04
+        section: "Pre-Submission SLDS & NSC Gate"
+        title: "Generate & Audit NSC StudentTracker 3.0 Exchange"
+        detail: "Generate fixed-width H1/D1/T1 submission parameterized by `INSTITUTION_OPEID` and `NSC_COHORT_TERM_CODE` and validate return ingestion into `stg_nsc__outcomes`."
+        regulatory_track: "NSC_STUDENTTRACKER"
+        model_refs:
+          - stg_nsc__outcomes
+    body_sections_markdown: |
+      ## 1. Pre-Submission 10-Rule SLDS Edit Check (`SLDS-01` – `SLDS-10`)
+
+      Implemented in `06-federal-reporting-accreditation-plan/state_slds/state_slds_export.py`, every pipe-delimited (`.psv`) State Longitudinal Data System submission must clear all 10 automated edit rules before release:
+
+      | Rule ID | Validation Check | Failure Impact |
+      | :--- | :--- | :--- |
+      | **`SLDS-01`** | Non-empty census extract (`counts_in_census = true`) | Blocks empty-file submission |
+      | **`SLDS-02`** | Zero duplicate composite keys `(canonical_person_id, term_code, career_code, student_campus_code)` | Prevents double-counted headcount |
+      | **`SLDS-03` – `SLDS-05`** | Valid `YYYY1`/`2`/`3` `term_code`, 6-digit CIP (`^\d{6}$`), and `student_campus_code` | Flags unmapped academic programs |
+      | **`SLDS-06` – `SLDS-09`** | Attempted credits in `[0, 30]`, IPEDS race/ethnicity (`1..9`), sex (`M`/`F`/`X`/`U`), valid `career_code` | Ensures state schema compliance |
+      | **`SLDS-10`** | **Zero-variance headcount reconciliation** against `main_gold.mart_census_control_totals` | Guarantees exact parity with IPEDS/Registrar |
+
+      ## 2. NSC StudentTracker 3.0 Exchange & Return Audit
+
+      Implemented in `06-federal-reporting-accreditation-plan/nsc/nsc_studenttracker_exchange.py` and scheduled monthly via Dagster (`monthly_nsc_cohort_schedule`):
+
+      - **Fixed-Width Submission (`H1` / `D1` / `T1`):** Generates National Student Clearinghouse StudentTracker 3.0 header (`H1`), student detail (`D1` parameterized by `INSTITUTION_OPEID` and `NSC_COHORT_TERM_CODE`), and trailer (`T1`) records.
+      - **Return Ingestion & Transfer Tracking:** Subsequent-enrollment and degree-completion return files flow into `stg_nsc__outcomes`, enabling accurate transfer-out tracking for IPEDS Outcome Measures and longitudinal stop-out recovery analyses.
+      - **Privacy Handling:** Raw NSC exchange files contain `L3_Confidential` student identifiers and stay strictly on the secured lakehouse export boundary—never exposed in public BI snapshots.
+
+      ## 3. CLI Execution Recipes
+
+      === "Standard SLDS Export"
+
+          ```bash
+          ./.venv/bin/python \
+            06-federal-reporting-accreditation-plan/state_slds/state_slds_export.py
+          ```
+
+      === "Strict State Filing Gate"
+
+          ```bash
+          # Halts .psv release with non-zero exit if any of SLDS-01..SLDS-10 fail
+          SLDS_STRICT=true ./.venv/bin/python \
+            06-federal-reporting-accreditation-plan/state_slds/state_slds_export.py
+          ```
+
+      === "NSC StudentTracker 3.0 Exchange & Audit"
+
+          ```bash
+          # Parameterize INSTITUTION_OPEID & NSC_COHORT_TERM_CODE in .env
+          ./.venv/bin/python \
+            06-federal-reporting-accreditation-plan/nsc/nsc_studenttracker_exchange.py
+          ```
+
+  - id: ONB-01
+    output_path: onboarding/new-analytics-engineer.md
+    title: "Onboarding: New Analytics Engineer (30-60-90 Day Plan)"
+    brief: "First 90-day onboarding checklist covering FERPA/GLBA certification, dbt/Dagster workflows, Superset governance, and zero-download Tabularis to VSCodium/MLflow handoffs."
+    owner: "Lead Analytics Engineer & Director of Institutional Research"
+    header_fields:
+      - label: "Role"
+        value: "Analytics Engineer / Institutional Research Analyst"
+      - label: "Owner"
+        value: "Lead Analytics Engineer & Director of Institutional Research"
+      - label: "Scope"
+        value: "First 90 days across compliance, dbt/Dagster workflows, Superset, and governance"
+    frappe_queue: "ir-core-analytics"
+    priority: "Medium"
+    review_cycle: "semiannual"
+    checklist_format: "plain"
+    steps:
+      - step_id: ONB01-01
+        section: "Days 1–30: Compliance, Environment & Foundations"
+        title: "Complete institutional FERPA & GLBA privacy certification"
+        regulatory_track: "FERPA_GLBA_TRAINING"
+      - step_id: ONB01-02
+        section: "Days 1–30: Compliance, Environment & Foundations"
+        title: "Stand up local Docker Compose stack (Server 1 Postgres, Server 2 MinIO/DuckDB)"
+        regulatory_track: "PLATFORM_READINESS"
+      - step_id: ONB01-03
+        section: "Days 1–30: Compliance, Environment & Foundations"
+        title: "Review the Higher-Ed Business Glossary & orthogonal Sensitivity (`L1`–`L4`) + FERPA (`T1`–`T4`) tags in OpenMetadata"
+        regulatory_track: "DATA_GOVERNANCE"
+        model_refs:
+          - sem_column_governance
+      - step_id: ONB01-04
+        section: "Days 31–60: Pipelines, Testing & PR Standards"
+        title: "Shadow a `dlt` ingestion run and Dagster term-partitioned backfill"
+        regulatory_track: "ELT_OPERATIONS"
+      - step_id: ONB01-05
+        section: "Days 31–60: Pipelines, Testing & PR Standards"
+        title: "Ship first dbt PR passing `sqlfluff` and `dbt build` CI gates (staging → intermediate → mart)"
+        regulatory_track: "SDLC_QUALITY"
+      - step_id: ONB01-06
+        section: "Days 31–60: Pipelines, Testing & PR Standards"
+        title: "Add YAML schema tests and OpenMetadata documentation for a new metric"
+        regulatory_track: "DATA_GOVERNANCE"
+      - step_id: ONB01-07
+        section: "Days 61–90: Ownership & Operational Cadence"
+        title: "Serve as primary P3 intake triage rotation owner (within WIP limit of 2)"
+        regulatory_track: "SERVICE_DELIVERY"
+      - step_id: ONB01-08
+        section: "Days 61–90: Ownership & Operational Cadence"
+        title: "Co-lead one statutory compliance dry run (IPEDS, ACTS, or State SLDS edit-check)"
+        regulatory_track: "STATUTORY_REPORTING"
+        model_refs:
+          - mart_census_control_totals
+      - step_id: ONB01-09
+        section: "Days 61–90: Ownership & Operational Cadence"
+        title: "Author one Zensical Data Cookbook runbook update or ADR"
+        regulatory_track: "DOCUMENTATION"
+    body_sections_markdown: |
+      ## Zero-Download Tabularis → Parquet → VSCodium / MLflow Handoff Workflow
+
+      When preparing custom `L2_Internal` feature tables or analytical extracts for Python, Jupyter, or MLflow without downloading files to your laptop:
+
+      1. **Query & Export in Tabularis (`/dba/`):** Open your provisioned `EduOSS Gold/Semantic BI (DuckDB)` connection (or `EduOSS OLTP — IR Analyst (PgBouncer)` for SQL exploration), review starter recipe `workspace/sql/01_gateway_bottlenecks_to_parquet.sql`, and write a Zstd-compressed `L2` Parquet artifact directly into the shared `/exports/ml` mount:
+
+          ```sql
+          COPY (
+              SELECT
+                  term_code,
+                  college_code,
+                  subject_code,
+                  course_number,
+                  SUM(enrollment_n) AS enrolled_n,
+                  ROUND(
+                      100.0 * SUM(dfw_n) / NULLIF(SUM(enrollment_n), 0),
+                      2
+                  ) AS dfw_rate_pct
+              FROM main_gold.mart_course_bottlenecks
+              WHERE is_gateway_course = TRUE
+              GROUP BY 1, 2, 3, 4
+              HAVING SUM(enrollment_n) >= 10
+          ) TO '/exports/ml/gateway_bottlenecks_l2.parquet'
+            (FORMAT PARQUET, COMPRESSION ZSTD);
+          ```
+
+      2. **Analyze & Model in VSCodium (`/ide/`):** Open `/home/eduoss/workspace/exports/gateway_bottlenecks_l2.parquet` directly in a Jupyter notebook (`eduoss-venv` kernel) using `duckdb.sql(...)` or `pyarrow.parquet.read_table(...)`—zero browser download, zero `L3`/`L4` lakehouse mount in VSCodium.
+      3. **Track & Publish:** Log experiments and calibrated models to **MLflow** (`/mlflow/` + MinIO `lakehouse-ml-models` via `ml-pipeline-rw`), and promote approved Gold marts (`mart_ml_gateway_dfw_risk`) through dbt into `eduoss_duckdb_bi` for Superset consumption.
+

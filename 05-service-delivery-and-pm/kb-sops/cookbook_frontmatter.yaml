@@ -1,0 +1,179 @@
+version: 1
+pages:
+  index.md:
+    brief: Institutional Data Cookbook home covering certified DuckDB SQL recipes, dbt Medallion contracts, FERPA governance, and statutory reporting runbooks.
+    owner: Director of Institutional Research
+    frappe_queue: ir-core-analytics
+    priority: Medium
+    review_cycle: semiannual
+  architecture/dagster-orchestration-and-drift.md:
+    brief: Overnight Dagster ELT asset schedule, failure/quarantine sensors, and MAD drift profiling architecture.
+    owner: Analytics Engineering & IR Ops
+    frappe_queue: ir-core-analytics
+    priority: Medium
+    review_cycle: semiannual
+  architecture/dual-server-lakehouse.md:
+    brief: ADR-001 documenting the dual-server PostgreSQL ODS and DuckDB/MinIO lakehouse separation with read-only BI snapshots.
+    owner: edu-oss Architecture & Institutional Research Engineering
+    frappe_queue: ir-core-analytics
+    priority: Medium
+    review_cycle: annual
+  architecture/medallion-data-catalog.md:
+    brief: Generated dbt Medallion data catalog and orthogonal sensitivity/FERPA classification matrix synced to OpenMetadata.
+    owner: IR Data Governance & Analytics Engineering
+    frappe_queue: ir-core-analytics
+    priority: Medium
+    review_cycle: per_release
+  architecture/snapshot-and-restatement.md:
+    brief: Two-layer census/EOT snapshot freezing architecture and dual-control post-freeze restatement policy.
+    owner: University Registrar & Director of Institutional Research
+    frappe_queue: ir-steward-registrar
+    priority: High
+    review_cycle: annual
+  cookbook/index.md:
+    brief: Entry reference for certified L1/L2 BI DuckDB SQL recipes, term codes, campus codes, and analyst unit-record boundaries.
+    owner: Institutional Research & Analytics Engineering
+    frappe_queue: ir-core-analytics
+    priority: Medium
+    review_cycle: semiannual
+  cookbook/data-refresh-calendar-sql.md:
+    brief: Copy-paste DuckDB SQL recipes querying sem_data_refresh_calendar for expected ready times, SLA latency, and planned downtime windows.
+    owner: Analytics Engineering & IR Ops
+    frappe_queue: ir-core-analytics
+    priority: Medium
+    review_cycle: semiannual
+  cookbook/dfw-and-net-tuition-sql.md:
+    brief: Certified DuckDB SQL recipes for gateway course DFW bottlenecks and net tuition revenue discount-rate analysis.
+    owner: Provost Academic Affairs & CFO Budget Stewards
+    frappe_queue: ir-steward-curriculum
+    priority: Medium
+    review_cycle: semiannual
+  cookbook/enrollment-and-census-sql.md:
+    brief: Certified DuckDB SQL recipes for student-campus headcount, class-campus SCH, census control totals, and CDS Section C1 funnels.
+    owner: University Registrar & Institutional Research
+    frappe_queue: ir-steward-registrar
+    priority: Medium
+    review_cycle: semiannual
+  cookbook/institutional-planning-calendar-sql.md:
+    brief: Certified DuckDB SQL recipes querying dim_institutional_calendar and sem_institutional_calendar across academic, fiscal, and statutory cycles.
+    owner: Institutional Research & Strategic Planning
+    frappe_queue: ir-core-analytics
+    priority: Medium
+    review_cycle: semiannual
+  cookbook/retention-and-grad-sql.md:
+    brief: Certified DuckDB SQL recipes for FTFT retention, Pell equity gaps, and 150% 6-year graduation rates with FERPA small-cell masking.
+    owner: Director of Institutional Research
+    frappe_queue: ir-core-analytics
+    priority: Medium
+    review_cycle: semiannual
+  cookbook/superset-bi-and-rls.md:
+    brief: Apache Superset 3-tier BI certification ladder, Executive Command Center tab inventory, and Role-Level Security (RLS) rules.
+    owner: Institutional Research & BI Administration
+    frappe_queue: ir-core-analytics
+    priority: Medium
+    review_cycle: semiannual
+  governance/business-glossary-and-metrics.md:
+    brief: Executive Data Committee business glossary and named official metric variants synchronized with OpenMetadata and dbt.
+    owner: Executive Data Committee & IR Data Stewards
+    frappe_queue: ir-core-analytics
+    priority: High
+    review_cycle: annual
+  governance/column-classification-qa.md:
+    brief: Column-level sensitivity and FERPA high-water-mark QA reference queries against sem_column_governance.
+    owner: IR Data Governance & CISO Security
+    frappe_queue: ir-core-analytics
+    priority: Medium
+    review_cycle: semiannual
+  governance/data-classification-and-ferpa.md:
+    brief: Institutional dual-axis sensitivity (L1-L4) and FERPA (T1-T4) Data Governance Charter and stewardship policy.
+    owner: Director of Institutional Research / Executive Director of Data & Analytics
+    frappe_queue: ir-core-analytics
+    priority: High
+    review_cycle: annual
+  governance/steward-directory-and-raci.md:
+    brief: Reference 6-FTE IR and Analytics staffing model and Central IT vs. IR RACI ownership boundaries.
+    owner: Executive Director, IR, Data & Analytics
+    frappe_queue: ir-core-analytics
+    priority: Medium
+    review_cycle: annual
+  governance/survey-governance-and-cooldown.md:
+    brief: Survey intake gating, IRB protocol enforcement, 30-day student contact cooldown, and L4_Restricted sample isolation.
+    owner: Director of Institutional Research & Institutional Review Board (IRB) Liaison
+    frappe_queue: ir-survey-irb
+    priority: Medium
+    review_cycle: annual
+  guides/campus-data-literacy.md:
+    brief: One-page campus data literacy guide covering dashboard certification badges, overnight refresh timing, and small-cell rules.
+    owner: Institutional Research & Data Governance
+    frappe_queue: ir-core-analytics
+    priority: Medium
+    review_cycle: annual
+  guides/eduai-self-service-and-verification.md:
+    brief: EduAI self-service natural-language querying guide, sensitivity guardrails, small-cell masking, and steward ticket escalation.
+    owner: Institutional Research & BI Administration
+    frappe_queue: ir-core-analytics
+    priority: Medium
+    review_cycle: semiannual
+  guides/faq-census-vs-live-data.md:
+    brief: Campus FAQ explaining differences between live transactional SIS screens, overnight lakehouse refreshes, and frozen census snapshots.
+    owner: Institutional Research & University Registrar
+    frappe_queue: ir-steward-registrar
+    priority: Medium
+    review_cycle: annual
+  guides/policy-data-request-prioritization.md:
+    brief: Four-tier Frappe Helpdesk data request prioritization policy, turnaround SLAs, steward sign-off rules, and WIP limits.
+    owner: Director of Institutional Research
+    frappe_queue: ir-core-analytics
+    priority: Medium
+    review_cycle: annual
+  onboarding/new-analytics-engineer.md:
+    brief: First 90-day onboarding checklist covering FERPA/GLBA certification, dbt/Dagster workflows, Superset governance, and zero-download Tabularis to VSCodium/MLflow handoffs.
+    owner: Lead Analytics Engineer & Director of Institutional Research
+    frappe_queue: ir-core-analytics
+    priority: Medium
+    review_cycle: semiannual
+    sop_id: ONB-01
+  runbooks/incident-quarantine-and-drift-triage.md:
+    brief: Incident, Silver quarantine triage, and MAD drift response runbook for Dagster ELT sensors and Frappe Helpdesk routing.
+    owner: IR Director & Analytics Engineering
+    frappe_queue: ir-core-analytics
+    priority: High
+    review_cycle: quarterly
+  runbooks/sem-forecast-and-accreditation.md:
+    brief: Five-year Strategic Enrollment Management cohort-survival forecast, Net Tuition Revenue scenarios, and accreditation evidence runbook.
+    owner: Director of Institutional Research & Provost Strategic Enrollment Management (SEM) Committee
+    frappe_queue: ir-core-analytics
+    priority: High
+    review_cycle: annual
+  runbooks/sop-01-ipeds-fall-enrollment.md:
+    brief: Annual IPEDS Fall Enrollment, Retention, and Graduation Rates filing runbook covering census freeze verification, unsuppressed NCES DCS uploads, and dual-control restatements.
+    owner: Director of Institutional Research
+    frappe_queue: ir-steward-registrar
+    priority: High
+    review_cycle: annual
+    sop_id: SOP-01
+  runbooks/sop-02-state-slds-and-nsc-exchange.md:
+    brief: Term-census State SLDS 10-rule edit-check runbook and monthly National Student Clearinghouse StudentTracker 3.0 fixed-width cohort exchange.
+    owner: Associate Director, Federal & State Reporting (IR)
+    frappe_queue: ir-steward-registrar
+    priority: High
+    review_cycle: term_census
+    sop_id: SOP-02
+  strategy/hecvat-4-rfp-rubric.md:
+    brief: 15-point HECVAT 4.1.6 self-hosted security, privacy, and local-AI evaluation rubric for campus procurement and InfoSec review.
+    owner: CISO Security, Procurement & Institutional Research
+    frappe_queue: ir-core-analytics
+    priority: Medium
+    review_cycle: annual
+  strategy/master-reporting-calendar.md:
+    brief: Master 12-month institutional statutory, consortia, survey, accreditation, and budget reporting schedule.
+    owner: Director of Institutional Research
+    frappe_queue: ir-core-analytics
+    priority: High
+    review_cycle: annual
+  strategy/modernization-and-tco.md:
+    brief: Three-year institutional data modernization memo and five-year open-source vs. commercial SaaS TCO analysis.
+    owner: Executive Director of Institutional Research, Data & Analytics
+    frappe_queue: ir-core-analytics
+    priority: Medium
+    review_cycle: annual

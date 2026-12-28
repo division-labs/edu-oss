@@ -1,3 +1,12 @@
+---
+brief: Institutional dual-axis sensitivity (L1-L4) and FERPA (T1-T4) Data Governance
+  Charter and stewardship policy.
+owner: Director of Institutional Research / Executive Director of Data & Analytics
+frappe_queue: ir-core-analytics
+priority: High
+review_cycle: annual
+---
+
 # Cross-Silo Data Governance Charter & FERPA Policy
 
 > **Document Owner:** Director of Institutional Research / Executive Director of Data & Analytics  

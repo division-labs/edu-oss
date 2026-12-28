@@ -1,3 +1,14 @@
+---
+brief: Annual IPEDS Fall Enrollment, Retention, and Graduation Rates filing runbook
+  covering census freeze verification, unsuppressed NCES DCS uploads, and dual-control
+  restatements.
+owner: Director of Institutional Research
+frappe_queue: ir-steward-registrar
+priority: High
+review_cycle: annual
+sop_id: SOP-01
+---
+
 # SOP-01: IPEDS Fall Enrollment Annual Runbook
 
 > **Owner:** Director of Institutional Research  

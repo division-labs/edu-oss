@@ -1,3 +1,12 @@
+---
+brief: Overnight Dagster ELT asset schedule, failure/quarantine sensors, and MAD drift
+  profiling architecture.
+owner: Analytics Engineering & IR Ops
+frappe_queue: ir-core-analytics
+priority: Medium
+review_cycle: semiannual
+---
+
 # Overnight ELT, Dagster Sensors & MAD Drift Profiling
 
 Dagster OSS ([`/dagster/`](https://localhost/dagster/)) orchestrates the entire Bronze → Silver → Gold → BI → Governance → Statutory pipeline in `02-elt-and-orchestration/orchestration/definitions.py`.
