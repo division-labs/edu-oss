@@ -1,0 +1,122 @@
+name: Release Candidate & Official Release Gate
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to verify (dry-run when dispatched manually)"
+        required: true
+        default: "v0.6.0-rc.1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-gate-verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: sis_admin
+          POSTGRES_PASSWORD: change_me_local_oltp
+          POSTGRES_DB: sis_oltp
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U sis_admin -d sis_oltp"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      SIS_POSTGRES_HOST: 127.0.0.1
+      SIS_POSTGRES_PORT: "5432"
+      SIS_POSTGRES_DB: sis_oltp
+      SIS_POSTGRES_USER: sis_admin
+      SIS_POSTGRES_PASSWORD: change_me_local_oltp
+      DUCKDB_PATH: ${{ github.workspace }}/data/university_lakehouse.duckdb
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python 3.12 via uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          python-version: "3.12"
+          cache-dependency-glob: uv.lock
+
+      - name: Install dependencies
+        run: uv sync --frozen --extra phase1 --extra phase2 --extra phase5 --extra phase6 --extra ml --extra dev
+
+      - name: Run contract parity, IaC parity, container hardening, and linters
+        run: |
+          uv run ruff check .
+          uv run pyright
+          uv run python 02-elt-and-orchestration/ingestion/contract_registry.py --check
+          uv run python scripts/reconcile_engine.py --check-macros
+          uv run python scripts/render_provision_iac.py --check
+          uv run python scripts/check_container_hardening.py
+
+      - name: Seed PostgreSQL, run dlt Bronze, dbt build, and real CLI probes
+        run: |
+          psql "postgresql://sis_admin:change_me_local_oltp@127.0.0.1:5432/sis_oltp" -f 01-oltp-olap-and-dba/sql/init_sis_oltp.sql
+          uv run python 01-oltp-olap-and-dba/scripts/load_synthetic_sis.py --scale ci --seed 42
+          psql "postgresql://sis_admin:change_me_local_oltp@127.0.0.1:5432/sis_oltp" -f 01-oltp-olap-and-dba/sql/rls_policies.sql
+          psql "postgresql://sis_admin:change_me_local_oltp@127.0.0.1:5432/sis_oltp" -f 01-oltp-olap-and-dba/sql/rls_dev_test_users.sql
+          uv run python 02-elt-and-orchestration/ingestion/dlt_sis_bronze.py
+          uv run python 02-elt-and-orchestration/ingestion/dlt_external_sources.py
+          cd 02-elt-and-orchestration/university_analytics
+          uv run dbt deps
+          cd "${{ github.workspace }}"
+          uv run sqlfluff lint 02-elt-and-orchestration/university_analytics/models
+          uv run sqlfluff lint --templater jinja 02-elt-and-orchestration/university_analytics/models/adapters
+          uv run python scripts/eduoss_cli.py bronze-contract-check --probe
+          uv run python scripts/eduoss_cli.py dbt-build --direct
+          uv run python scripts/eduoss_cli.py reconcile
+          uv run python scripts/verify_diamond_e2e.py --dry-run --base-url https://data.university.edu --mode standup
+          uv run python scripts/verify_portal_e2e.py --dry-run --base-url https://data.university.edu
+
+      - name: Run full pytest verification suite
+        run: uv run pytest -n auto
+
+  publish-github-release:
+    needs: [release-gate-verify]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Publish Pre-release or Official Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          IS_PRE=false
+          if [[ "$TAG_NAME" == *"-rc"* || "$TAG_NAME" == *"-alpha"* || "$TAG_NAME" == *"-beta"* ]]; then
+            IS_PRE=true
+          fi
+
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            echo "Release $TAG_NAME already exists; updating release notes."
+            gh release edit "$TAG_NAME" --notes "Release $TAG_NAME verified by release-gate CI."
+            exit 0
+          fi
+
+          FLAGS=(--generate-notes --verify-tag)
+          if [[ "$IS_PRE" == "true" ]]; then
+            FLAGS+=(--prerelease --title "edu-oss $TAG_NAME (Release Candidate)")
+          else
+            FLAGS+=(--latest --title "edu-oss $TAG_NAME")
+          fi
+          gh release create "$TAG_NAME" "${FLAGS[@]}"
