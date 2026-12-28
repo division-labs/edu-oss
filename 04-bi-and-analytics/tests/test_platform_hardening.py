@@ -1339,6 +1339,7 @@ def test_phase0_systemic_hardening_caddy_parity_killswitch_crypto_and_hecvat(
     up_main = set(re.findall(r"reverse_proxy\s+([a-z0-9_-]+:\d+)", c_main))
     up_sub = set(re.findall(r"reverse_proxy\s+([a-z0-9_-]+:\d+)", c_sub))
     assert up_main == up_sub and "keycloak:8080" in up_sub
+    assert "protocols h1 h2" in c_main and "protocols h1 h2" in c_sub
 
     # 2. Container hardening invariants catch volume-backup missing /var/lock tmpfs and OpenSearch heap > 55%
     assert cch.audit_compose_hardening(REPO_ROOT) == []
