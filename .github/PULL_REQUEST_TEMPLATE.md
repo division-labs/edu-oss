@@ -17,3 +17,4 @@
 - [ ] Database and tier portability preserved (`INGESTION_TARGET=lakehouse` remains Postgres-free and Tier 1/2 builds pass without Tier 3 sources)
 - [ ] Multi-calendar and multi-UNITID neutrality checked (no `%3`, raw `term_seq` offsets, `SEMESTER`-only joins, or single-`UNITID` assumptions)
 - [ ] Official tool and vendor documentation verified for new connector, SQL macro, or export plumbing
+- [ ] Actual workflow simulation verified where applicable (real CLI command sequence, Playwright UI click/save/reload flow, or Mailpit email roundtrip) with modular, domain-scoped test files

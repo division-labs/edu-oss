@@ -18,3 +18,7 @@ Follow `abstract · modular · consistent · adaptable` across every change:
    - Verify framework and vendor behavior against official docs (`dbt`, `dlt`, `DuckDB`, `sqlglot`, vendor APIs) rather than guessing.
    - Keep code, docstrings, comments, and instructions decoupled from tracker issue numbers.
    - Use short-lived branches off `main` with PRs and run `make lint`, `make test`, `make iac CHECK=1`, and `dbt build` before merge.
+5. **Modular Tests, Real Simulation & Release Gates:**
+   - Keep unit and Playwright E2E test suites split into domain-scoped modules, extracting shared helpers cleanly rather than growing monolithic test files.
+   - Design tests to mimic actual end-to-end operator and user workflows (real CLI command sequences, multi-step Playwright UI clicks/saves/reloads via `scripts/verify_portal_e2e.py`, and live Mailpit SMTP-to-ticket/alert roundtrips via `scripts/verify_diamond_e2e.py`) rather than isolated mock-only checks.
+   - Tag milestone release candidates as `vX.Y.0-rc.N` (`Pre-release`) and official milestone releases as `vX.Y.0` (`Latest`) via `.github/workflows/release.yml` and `.github/workflows/ghcr_images.yml`.

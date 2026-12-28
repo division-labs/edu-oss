@@ -478,7 +478,10 @@ def test_github_workflows_declare_least_privilege_permissions() -> None:
 
     workflows = sorted((REPO_ROOT / ".github/workflows").glob("*.y*ml"))
     assert workflows, "Expected at least one GitHub Actions workflow under .github/workflows/"
-    allowed_write_jobs = {("ghcr_images.yml", "build-and-push"): {"packages"}}
+    allowed_write_jobs = {
+        ("ghcr_images.yml", "build-and-push"): {"packages"},
+        ("release.yml", "publish-github-release"): {"contents"},
+    }
     for wf_path in workflows:
         wf = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
         wf_perms = wf.get("permissions")
@@ -499,8 +502,9 @@ def test_github_workflows_declare_least_privilege_permissions() -> None:
             assert not unexpected_writes, (
                 f"{wf_path.name} job '{job_name}' grants unexpected write permissions: {unexpected_writes}"
             )
-            assert effective.get("contents") == "read", (
-                f"{wf_path.name} job '{job_name}' expected contents: read, got {effective}"
+            expected_contents = "write" if "contents" in allowed_writes else "read"
+            assert effective.get("contents") == expected_contents, (
+                f"{wf_path.name} job '{job_name}' expected contents: {expected_contents}, got {effective}"
             )
 
 
