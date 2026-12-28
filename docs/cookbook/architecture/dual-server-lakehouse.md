@@ -1,3 +1,12 @@
+---
+brief: ADR-001 documenting the dual-server PostgreSQL ODS and DuckDB/MinIO lakehouse
+  separation with read-only BI snapshots.
+owner: edu-oss Architecture & Institutional Research Engineering
+frappe_queue: ir-core-analytics
+priority: Medium
+review_cycle: annual
+---
+
 # ADR-001: Dual-Server OLTP / OLAP Lakehouse Architecture
 
 > **Status:** Accepted  

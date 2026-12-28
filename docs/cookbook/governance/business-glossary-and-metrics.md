@@ -1,3 +1,12 @@
+---
+brief: Executive Data Committee business glossary and named official metric variants
+  synchronized with OpenMetadata and dbt.
+owner: Executive Data Committee & IR Data Stewards
+frappe_queue: ir-core-analytics
+priority: High
+review_cycle: annual
+---
+
 # Business Glossary & Official Metric Variants
 
 > **Governing Body:** Executive Data Committee (Provost, CFO, CIO, General Counsel)  

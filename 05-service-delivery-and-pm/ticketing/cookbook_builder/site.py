@@ -61,6 +61,8 @@ def compute_cookbook_build_hash(
     kb_sops = repo_root / "05-service-delivery-and-pm" / "kb-sops"
     if kb_sops.is_dir():
         extra_inputs.extend(sorted(kb_sops.glob("*.md")))
+        # Also hash YAML SOP and frontmatter registries so metadata changes invalidate `.build_hash`.
+        extra_inputs.extend(sorted(kb_sops.glob("*.yaml")))
     # Discover every dbt Medallion `schema.yml` feeding the Medallion Data Catalog.
     models_root = repo_root / "02-elt-and-orchestration" / "university_analytics" / "models"
     if models_root.is_dir():

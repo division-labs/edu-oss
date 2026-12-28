@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import re
@@ -29,8 +30,16 @@ _SCRIPTS_DIR = str(_REPO_ROOT / "scripts")
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
-from cookbook_builder.markdown_utils import extract_markdown_checklist_items, find_oversized_table_rows
+from cookbook_builder.markdown_utils import find_oversized_table_rows
+from cookbook_builder.metadata import (
+    CookbookFrontmatter,
+    attach_yaml_frontmatter,
+    extract_cycle_checklist_items,
+    resolve_page_metadata,
+    split_yaml_frontmatter,
+)
 from frappe_client import SharedFrappeClient
+from pydantic import ValidationError
 from structured_log import log_event
 
 _MODULE_CACHE: dict[tuple[str, int], dict[str, Any]] = {}
@@ -210,6 +219,9 @@ def submit_cookbook_cycle_to_frappe(
     frappe_public_origin: str,
     cookbook_public_url: str,
     role_emails: Mapping[str, str],
+    frappe_queue: str | None = None,
+    priority: str | None = None,
+    sop_id: str | None = None,
 ) -> tuple[str, str]:
     """Instantiate a tracked Frappe HD Ticket / EduOSS Kanban card from a Cookbook SOP checklist.
 
@@ -233,17 +245,11 @@ def submit_cookbook_cycle_to_frappe(
     # Authenticate to Frappe Helpdesk via shared fail-closed `SharedFrappeClient`.
     client = SharedFrappeClient(frappe_url, timeout=10)
 
-    # Route statutory SOPs and survey checklists to their owning Frappe steward queue & priority.
-    lower_path = page_path.lower()
-    if "survey" in lower_path:
-        queue = "ir-survey-irb"
-    # Route statutory IPEDS/SLDS runs to registrar stewards, all others to core IR analytics.
-    elif "ipeds" in lower_path or "slds" in lower_path:
-        queue = "ir-steward-registrar"
-    else:
-        queue = "ir-core-analytics"
-    # Elevate statutory `sop-*` runbooks to High priority automatically.
-    priority = "High" if lower_path.startswith("runbooks/sop-") else "Medium"
+    # Resolve Frappe queue, priority, and SOP spec ID from typed frontmatter/SOP metadata.
+    resolved_meta = resolve_page_metadata(page_path, f"# {page_title}\n")
+    queue = (frappe_queue or "").strip() or resolved_meta.frappe_queue
+    eff_priority = (priority or "").strip() or resolved_meta.priority
+    eff_sop_id = (sop_id or "").strip() or resolved_meta.sop_id
 
     # Compute public Cookbook URL matching Zensical's directory-URL scheme.
     slug = page_path[:-3] if page_path.endswith(".md") else page_path
@@ -259,7 +265,8 @@ def submit_cookbook_cycle_to_frappe(
     lines = [
         f"Cookbook SOP Template: {page_title} ({page_path})",
         f"Cycle: {cycle_label}",
-        # Pin exact revision number and truncated SHA-256 digest for accreditation traceability.
+        # Include canonical SOP Spec ID when linked and pin exact template SHA-256 provenance.
+        *([] if not eff_sop_id else [f"SOP Spec ID: {eff_sop_id}"]),
         f"Template Provenance: revision={template_revision}, sha256={template_sha256[:12]}",
         f"Cookbook Link: {cookbook_url}",
         f"EduOSS Kanban: {frappe_public_origin}/kanban/",
@@ -277,15 +284,17 @@ def submit_cookbook_cycle_to_frappe(
             current_sec = sec
         # Format each task item as a numbered Markdown checkbox line.
         mark = "[x]" if item.get("checked") else "[ ]"
-        lines.append(f"{idx}. {mark} {item.get('text', '')}")
+        step_id = str(item.get("step_id") or "").strip()
+        step_prefix = f"[{step_id}] " if step_id else ""
+        lines.append(f"{idx}. {mark} {step_prefix}{item.get('text', '')}")
 
     # Create Kanban-eligible `Strategic Project Proposal` ticket via `SharedFrappeClient`.
     raised_by = actor_email or role_emails.get(role, f"{role}@eduoss.local")
     ticket_id = client.create_ticket(
         subject=f"[Cycle: {cycle_label}] {page_title}",
         description="\n".join(lines),
-        # Bind priority, steward queue, Kanban ticket type, and requester email.
-        priority=priority,
+        # Bind resolved priority, steward queue, Kanban ticket type, and requester email.
+        priority=eff_priority,
         agent_group=queue,
         ticket_type="Strategic Project Proposal",
         raised_by=raised_by,
@@ -451,14 +460,21 @@ def handle_cookbook_get(
         if target is None or not target.is_file():
             handler._send_bytes(b'{"error":"Cookbook source page not found."}', "application/json", HTTPStatus.NOT_FOUND)
             return True
-        # Return raw Markdown content alongside generated-page reset capability flag.
+        # Strip YAML frontmatter cleanly so the editor sees clean body Markdown plus typed metadata.
         generated_pages = set(build_mod.get("GENERATED_COOKBOOK_PAGES", ()))
+        raw_page = target.read_text(encoding="utf-8")
+        fm_model, _raw_fm, body_md = split_yaml_frontmatter(raw_page)
+        page_meta = resolve_page_metadata(rel_path, raw_page)
+        # Emit clean Markdown body alongside structured frontmatter and resolved metadata JSON.
         handler._send_bytes(
             json.dumps(
                 {
-                    # Return relative path, raw UTF-8 Markdown, and reset eligibility boolean.
+                    # Return relative path, body Markdown, and validated frontmatter mapping.
                     "path": rel_path,
-                    "content": target.read_text(encoding="utf-8"),
+                    "content": body_md,
+                    "frontmatter": fm_model.model_dump(exclude_none=True) if fm_model is not None else {},
+                    # Include resolved metadata summary and generated-page reset eligibility flag.
+                    "metadata": page_meta.to_dict(),
                     "is_generated": rel_path in generated_pages,
                 }
             ).encode("utf-8"),
@@ -533,8 +549,23 @@ def _handle_create_tab(handler: _CookbookRequestHandler, ctx: CookbookContext, r
         tab_list.append(tab_entry)
         tabs_file.parent.mkdir(parents=True, exist_ok=True)
         tabs_file.write_text(json.dumps(tab_list, indent=2) + "\n", encoding="utf-8")
-        # Scaffold initial tab landing page if absent before rebuilding Cookbook HTML.
-        initial_md = f"# {title}\n\n## Overview\n\nAdd certified recipes, governance rules, or runbooks for **{title}** here.\n"
+        # Scaffold starter YAML frontmatter (`owner_office`-aware) and initial tab landing page.
+        starter_fm = CookbookFrontmatter(
+            brief=f"Certified recipes, governance rules, and runbooks for {title}.",
+            owner=owner_office or "Institutional Research",
+            # Bind optional modular office desk owner alongside default Frappe triage routing.
+            owner_office=owner_office,
+            frappe_queue="ir-core-analytics",
+            # Default custom tab priority and annual governance review cadence.
+            priority="Medium",
+            review_cycle="annual",
+        )
+        # Attach validated frontmatter header around the starter Markdown body.
+        initial_md = attach_yaml_frontmatter(
+            f"# {title}\n\n## Overview\n\nAdd certified recipes, governance rules, or runbooks for **{title}** here.\n",
+            starter_fm,
+        )
+        # Create tab index file only if it does not already exist on disk.
         if not target.exists():
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(initial_md, encoding="utf-8")
@@ -617,12 +648,28 @@ def _handle_create_page(handler: _CookbookRequestHandler, ctx: CookbookContext, 
             custom_list.append({"section": sec, "path": rel_path, "title": title})
             manifest_file.parent.mkdir(parents=True, exist_ok=True)
             manifest_file.write_text(json.dumps(custom_list, indent=2) + "\n", encoding="utf-8")
-        # Write starter Markdown file on first creation before rebuilding static site.
+        # Write starter Markdown file with validated YAML frontmatter on first creation.
         if not target.exists():
             target.parent.mkdir(parents=True, exist_ok=True)
-            # Populate starter H1 and Overview section template.
+            # Inherit owning office desk from `_custom_tabs.json` for starter page metadata.
+            desk_office = office_id_for_path(ctx.source_dir, rel_path)
+            starter_fm = CookbookFrontmatter(
+                brief=f"Institutional documentation and certified recipes for {title}.",
+                owner=desk_office or "Institutional Research",
+                # Populate office desk binding and default Frappe routing metadata.
+                owner_office=desk_office,
+                frappe_queue="ir-core-analytics",
+                # Default custom page priority and annual review cadence.
+                priority="Medium",
+                review_cycle="annual",
+            )
+            # Write frontmatter-wrapped H1 and Overview section template to disk.
             target.write_text(
-                f"# {title}\n\n## Overview\n\nAdd your institutional documentation or SQL recipes here.\n",
+                attach_yaml_frontmatter(
+                    f"# {title}\n\n## Overview\n\nAdd your institutional documentation or SQL recipes here.\n",
+                    # Prefix new page body with validated starter YAML frontmatter.
+                    starter_fm,
+                ),
                 encoding="utf-8",
             )
         # Rebuild static Cookbook bundle and record page creation in SQLite audit store.
@@ -935,10 +982,34 @@ def _handle_save(handler: _CookbookRequestHandler, ctx: CookbookContext, role: s
     if target is None:
         handler._send_bytes(b'{"error":"Invalid cookbook path."}', "application/json", HTTPStatus.BAD_REQUEST)
         return
+    # Validate any explicit YAML frontmatter in submitted content before touching disk.
+    try:
+        new_fm, _new_raw_fm, _new_body = split_yaml_frontmatter(new_content)
+    except (ValueError, ValidationError) as exc:
+        # Reject malformed or schema-invalid YAML frontmatter with HTTP 400.
+        handler._send_bytes(
+            json.dumps({"error": f"Invalid YAML frontmatter: {exc}"}).encode("utf-8"),
+            # Return structured JSON error message and halt before writing disk.
+            "application/json",
+            HTTPStatus.BAD_REQUEST,
+        )
+        return
     # Write updated Markdown, rebuild static site, diff sections, and release lock atomically.
     with ctx.edit_lock:
+        # Preserve existing page YAML frontmatter automatically on body-only Visual Editor saves.
+        content_to_write = new_content
+        if new_fm is None and target.is_file():
+            try:
+                # Parse existing on-disk frontmatter so body-only edits never drop metadata.
+                _old_fm, old_raw_fm, _old_body = split_yaml_frontmatter(target.read_text(encoding="utf-8"))
+                # Re-attach preserved frontmatter header cleanly when prior page carried one.
+                if old_raw_fm:
+                    content_to_write = attach_yaml_frontmatter(new_content, old_raw_fm)
+            except (ValueError, ValidationError):
+                pass
+        # Persist validated Markdown with preserved frontmatter and trigger Zensical rebuild.
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(new_content, encoding="utf-8")
+        target.write_text(content_to_write, encoding="utf-8")
         build_mod["main"]()
         # Persist hash-chained edit provenance and release caller's edit lease.
         ctx.store.record_mutation(
@@ -950,8 +1021,8 @@ def _handle_save(handler: _CookbookRequestHandler, ctx: CookbookContext, role: s
             role,
             parent_key=rel_path.split("/", 1)[0] if "/" in rel_path else "",
             office_id=office_id_for_path(ctx.source_dir, rel_path),
-            # Attach full Markdown body for section diffing and release active lock.
-            content=new_content,
+            # Attach full persisted Markdown (including frontmatter) for section diffing.
+            content=content_to_write,
             summary=f"Published edits to '{rel_path}'",
             release_actor_lock=True,
         )
@@ -981,7 +1052,8 @@ def _handle_cycle_run(handler: _CookbookRequestHandler, ctx: CookbookContext, ro
         return
     # Extract non-fenced checklist items and reject pages without tasks.
     raw_md = target.read_text(encoding="utf-8")
-    items = extract_markdown_checklist_items(raw_md)
+    resolved_meta = resolve_page_metadata(rel_path, raw_md)
+    items = extract_cycle_checklist_items(rel_path, raw_md)
     if not items:
         # Reject pages without a Markdown task checklist cleanly with HTTP 400.
         handler._send_bytes(
@@ -1018,6 +1090,12 @@ def _handle_cycle_run(handler: _CookbookRequestHandler, ctx: CookbookContext, ro
                     "checklist_count": existing["checklist_count"],
                     "template_revision": existing["template_revision"],
                     "template_sha256": existing["template_sha256"],
+                    # Attach typed SOP ID, Frappe routing metadata, and stable step identifiers.
+                    "sop_id": resolved_meta.sop_id,
+                    "frappe_queue": resolved_meta.frappe_queue,
+                    # Expose ticket priority and ordered step IDs for downstream UI/Kanban sync.
+                    "priority": resolved_meta.priority,
+                    "step_ids": [str(it["step_id"]) for it in items if it.get("step_id")],
                 }
             ).encode("utf-8"),
             # Deliver JSON response for immediate pill link rendering.
@@ -1025,9 +1103,8 @@ def _handle_cycle_run(handler: _CookbookRequestHandler, ctx: CookbookContext, ro
         )
         return
 
-    # Compute H1 title, current SQLite revision, and exact Markdown SHA-256 digest.
-    h1_match = re.search(r"^#\s+(.+?)\s*$", raw_md, re.MULTILINE)
-    page_title = h1_match.group(1).strip() if h1_match else rel_path
+    # Use resolved typed title, current SQLite revision, and exact Markdown SHA-256 digest.
+    page_title = resolved_meta.title
     page_meta, _ = ctx.store.get_resource_bundle(rel_path, include_actor=False, source_file=target)
     # Resolve numeric template revision and SHA-256 provenance digest.
     rev = int(str(page_meta.get("revision", 0))) if page_meta is not None else 0
@@ -1036,6 +1113,19 @@ def _handle_cycle_run(handler: _CookbookRequestHandler, ctx: CookbookContext, ro
     # Create live Frappe `HD Ticket` via injected test hook or default `SharedFrappeClient` helper.
     try:
         if ctx.submit_cycle_fn is not None:
+            # Forward typed metadata kwargs only when accepted by the injected callable signature.
+            sig = inspect.signature(ctx.submit_cycle_fn)
+            extra_kw: dict[str, object] = {}
+            # Inspect candidate typed metadata keyword arguments against hook signature.
+            for k, v in (
+                ("frappe_queue", resolved_meta.frappe_queue),
+                # Include priority and canonical SOP spec ID when accepted by caller hook.
+                ("priority", resolved_meta.priority),
+                ("sop_id", resolved_meta.sop_id),
+            ):
+                # Support both explicit named parameters and `**kwargs` test stubs cleanly.
+                if k in sig.parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
+                    extra_kw[k] = v
             # Delegate to injected cycle-submission callable (supports test stubs cleanly).
             ticket_id, ticket_url = ctx.submit_cycle_fn(
                 rel_path,
@@ -1048,6 +1138,7 @@ def _handle_cycle_run(handler: _CookbookRequestHandler, ctx: CookbookContext, ro
                 # Attribute ticket creation to verified caller email and RBAC role.
                 actor_email=actor,
                 role=role,
+                **extra_kw,
             )
         else:
             # Submit directly via module-level Frappe bridge when no custom hook is bound.
@@ -1067,6 +1158,10 @@ def _handle_cycle_run(handler: _CookbookRequestHandler, ctx: CookbookContext, ro
                 frappe_public_origin=ctx.frappe_public_origin,
                 cookbook_public_url=ctx.cookbook_public_url,
                 role_emails=ctx.role_emails,
+                # Forward typed Frappe queue, priority, and linked SOP identifier.
+                frappe_queue=resolved_meta.frappe_queue,
+                priority=resolved_meta.priority,
+                sop_id=resolved_meta.sop_id,
             )
     except (requests.RequestException, ValueError) as exc:
         # Surface Frappe Desk outages cleanly as HTTP 502 Bad Gateway.
@@ -1106,6 +1201,12 @@ def _handle_cycle_run(handler: _CookbookRequestHandler, ctx: CookbookContext, ro
                 "checklist_count": len(items),
                 "template_revision": rev,
                 "template_sha256": tpl_sha,
+                # Return typed SOP ID, Frappe queue, priority, and stable checklist step IDs.
+                "sop_id": resolved_meta.sop_id,
+                "frappe_queue": resolved_meta.frappe_queue,
+                # Expose resolved ticket priority and ordered step IDs for UI badges.
+                "priority": resolved_meta.priority,
+                "step_ids": [str(it["step_id"]) for it in items if it.get("step_id")],
             }
         ).encode("utf-8"),
         # Deliver JSON response for immediate Cookbook header pill update.

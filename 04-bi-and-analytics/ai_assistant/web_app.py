@@ -1138,6 +1138,9 @@ def _submit_cookbook_cycle_to_frappe(
     template_revision: int,
     actor_email: str,
     role: str,
+    frappe_queue: str | None = None,
+    priority: str | None = None,
+    sop_id: str | None = None,
 ) -> tuple[str, str]:
     """Instantiate a tracked Frappe HD Ticket / EduOSS Kanban card from a Cookbook SOP checklist.
 
@@ -1171,6 +1174,10 @@ def _submit_cookbook_cycle_to_frappe(
         frappe_public_origin=FRAPPE_PUBLIC_ORIGIN,
         cookbook_public_url=COOKBOOK_PUBLIC_URL,
         role_emails=FRAPPE_ROLE_EMAILS,
+        # Forward optional typed Frappe queue, priority, and SOP spec ID overrides.
+        frappe_queue=frappe_queue,
+        priority=priority,
+        sop_id=sop_id,
     )
 
 

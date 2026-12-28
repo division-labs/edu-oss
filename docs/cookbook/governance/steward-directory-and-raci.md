@@ -1,3 +1,12 @@
+---
+brief: Reference 6-FTE IR and Analytics staffing model and Central IT vs. IR RACI
+  ownership boundaries.
+owner: Executive Director, IR, Data & Analytics
+frappe_queue: ir-core-analytics
+priority: Medium
+review_cycle: annual
+---
+
 # 6-FTE IR & Analytics Org Chart and Central IT RACI
 
 Reference institutional staffing model and Central IT vs. IR/Analytics RACI ownership boundaries.

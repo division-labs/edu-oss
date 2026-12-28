@@ -16,6 +16,7 @@ GENERATED_COOKBOOK_PAGES: tuple[str, ...] = (
     "governance/data-classification-and-ferpa.md",
     "governance/steward-directory-and-raci.md",
     "runbooks/sop-01-ipeds-fall-enrollment.md",
+    "runbooks/sop-02-state-slds-and-nsc-exchange.md",
     "strategy/modernization-and-tco.md",
     "strategy/hecvat-4-rfp-rubric.md",
     "strategy/master-reporting-calendar.md",

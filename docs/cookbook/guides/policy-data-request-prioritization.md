@@ -1,3 +1,12 @@
+---
+brief: Four-tier Frappe Helpdesk data request prioritization policy, turnaround SLAs,
+  steward sign-off rules, and WIP limits.
+owner: Director of Institutional Research
+frappe_queue: ir-core-analytics
+priority: Medium
+review_cycle: annual
+---
+
 # Policy: Campus Data Request Prioritization & Turnaround SLAs
 
 > **Audience:** Faculty, Deans, Administrative Units, Grant Principal Investigators  

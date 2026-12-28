@@ -1,3 +1,13 @@
+---
+brief: Five-year Strategic Enrollment Management cohort-survival forecast, Net Tuition
+  Revenue scenarios, and accreditation evidence runbook.
+owner: Director of Institutional Research & Provost Strategic Enrollment Management
+  (SEM) Committee
+frappe_queue: ir-core-analytics
+priority: High
+review_cycle: annual
+---
+
 # 5-Year SEM Cohort Forecast & Accreditation Evidence
 
 > **Owner:** Director of Institutional Research & Provost Strategic Enrollment Management (SEM) Committee  

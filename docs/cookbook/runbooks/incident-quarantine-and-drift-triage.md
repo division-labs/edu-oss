@@ -1,3 +1,12 @@
+---
+brief: Incident, Silver quarantine triage, and MAD drift response runbook for Dagster
+  ELT sensors and Frappe Helpdesk routing.
+owner: IR Director & Analytics Engineering
+frappe_queue: ir-core-analytics
+priority: High
+review_cycle: quarterly
+---
+
 # Incident, Quarantine & Drift Triage Runbook
 
 `edu-oss` eliminates silent data drops by routing upstream anomalies into dedicated Silver quarantine views (`main_quarantine.*`) and monitoring Gold trends dynamically in Dagster.

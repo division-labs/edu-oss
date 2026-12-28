@@ -42,6 +42,12 @@ from cookbook_builder.manifests import (
 from cookbook_builder.manifests import (
     load_custom_tabs as _load_custom_tabs,
 )
+from cookbook_builder.metadata import (
+    attach_yaml_frontmatter,
+    load_frontmatter_catalog,
+    load_sop_specs,
+    render_sop_markdown,
+)
 from cookbook_builder.site import build_cookbook_site, compute_cookbook_build_hash
 
 __all__ = [
@@ -1056,6 +1062,19 @@ sequenceDiagram
         "guides/policy-data-request-prioritization.md": policy_md,
         "onboarding/new-analytics-engineer.md": (kb_dir / "Onboarding-New-Analytics-Engineer.md").read_text(encoding="utf-8"),
     }
+
+    # Compile typed SOP YAML specifications one-way into Cookbook Markdown pages.
+    sop_catalog = load_sop_specs()
+    for sop_spec in sop_catalog.sops:
+        pages[sop_spec.output_path] = render_sop_markdown(sop_spec)
+
+    # Attach validated native Zensical YAML frontmatter to every cataloged built-in page.
+    fm_catalog = load_frontmatter_catalog()
+    for rel_key, body_md in list(pages.items()):
+        fm_spec = fm_catalog.for_path(rel_key)
+        # Preserve existing frontmatter on compiled SOPs and stamp remaining pages cleanly.
+        if fm_spec is not None:
+            pages[rel_key] = attach_yaml_frontmatter(body_md, fm_spec)
 
     # Add stub pages for user-created custom navigation tabs and custom KB pages.
     custom_tabs = load_custom_tabs()

@@ -1,3 +1,12 @@
+---
+brief: Entry reference for certified L1/L2 BI DuckDB SQL recipes, term codes, campus
+  codes, and analyst unit-record boundaries.
+owner: Institutional Research & Analytics Engineering
+frappe_queue: ir-core-analytics
+priority: Medium
+review_cycle: semiannual
+---
+
 # Certified SQL & Analytics Cookbook
 
 All SQL recipes in this section run **directly against the Certified BI DuckDB snapshot** (`data/bi/university_lakehouse_bi.duckdb` / Superset connection `eduoss_duckdb_bi`) or via **EduAI** (`/eduai/`). Every table here is **`L1_Public`** or **`L2_Internal`**, excludes `L3`/`L4` student PII, and enforces `n < 10` FERPA small-cell masking. For read-only IR Analyst unit-record work (`eduoss_duckdb_analyst`: `main_snapshots` frozen milestones + `main_silver` overnight Silver), see [Superset BI & RLS](superset-bi-and-rls.md); for zero-download Tabularis → Zstd Parquet (`/exports/ml`) → VSCodium handoffs, see [Engineer Onboarding](../onboarding/new-analytics-engineer.md).
