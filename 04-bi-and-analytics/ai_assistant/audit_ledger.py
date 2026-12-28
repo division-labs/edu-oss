@@ -6,14 +6,130 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import threading
-from collections.abc import Iterator
+from collections.abc import Generator, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Literal
+
+PromptRetentionMode = Literal["redact_blocked", "hash_only", "full"]
+VALID_PROMPT_RETENTION_MODES: frozenset[str] = frozenset({"redact_blocked", "hash_only", "full"})
+REDACTED_BLOCKED_PROMPT = "[REDACTED_BLOCKED_PROMPT]"
+
+_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+_SSN_RE = re.compile(r"\b(?:\d{3}[-\s]\d{2}[-\s]\d{4}|\d{9})\b")
+_PHONE_RE = re.compile(r"\b(?:\+?1[-.\s]?)?(?:\(\d{3}\)|\d{3})[-.\s]\d{3}[-.\s]\d{4}\b")
+_PII_KEYWORD_RE = re.compile(
+    r"\b(?:ssn|social\s+security|student[_\s-]?id|banner[_\s-]?id|emplid|dob|"
+    r"date\s+of\s+birth|birth\s*date|home\s+address|street\s+address|phone\s*number|"
+    r"cell\s*number|email\s*address|legal\s+name|mrn|medical\s+record|irb|patient)\b",
+    re.IGNORECASE,
+)
+_NUMBER_TOKEN_RE = re.compile(
+    r"(?:[$€£]?\b\d+(?:[,./:-]\d+)*(?:st|nd|rd|th)?\b)",
+    re.IGNORECASE,
+)
+_NUMBER_WORD_BASE = (
+    r"(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+    r"thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|"
+    r"thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|"
+    r"first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)"
+)
+_NUMBER_WORD_RE = re.compile(
+    rf"\b{_NUMBER_WORD_BASE}(?:[-\s]+{_NUMBER_WORD_BASE})*\b",
+    re.IGNORECASE,
+)
+_REPEATED_NUM_RE = re.compile(r"(?:\[NUM\](?:[\s,/-]+\[NUM\])+)")
+
+
+def resolve_prompt_retention_mode(
+    env: Mapping[str, str] | None = None,
+    *,
+    default_env: str = "demo",
+    default_security_profile: str = "demo",
+) -> PromptRetentionMode:
+    """Resolve `EDUOSS_AI_PROMPT_RETENTION`, failing closed to `redact_blocked` in standup/production."""
+    src = os.environ if env is None else env
+    raw_mode = (src.get("EDUOSS_AI_PROMPT_RETENTION") or "redact_blocked").strip().lower() or "redact_blocked"
+    if raw_mode not in VALID_PROMPT_RETENTION_MODES:
+        raise ValueError(
+            f"Invalid EDUOSS_AI_PROMPT_RETENTION={raw_mode!r}; expected one of {sorted(VALID_PROMPT_RETENTION_MODES)}."
+        )
+    active_env = (src.get("EDUOSS_ENV") or default_env).strip().lower() or "demo"
+    sec_profile = (
+        src.get("EDUOSS_SECURITY_PROFILE") or ("standup" if active_env == "production" else default_security_profile)
+    ).strip().lower()
+    if raw_mode == "full" and (active_env == "production" or sec_profile == "standup"):
+        return "redact_blocked"
+    return raw_mode  # type: ignore[return-value]
+
+
+def contains_pii_indicator(text: str) -> bool:
+    """Return True when `text` contains email, SSN, phone, or sensitive PII field markers."""
+    if not text:
+        return False
+    return bool(
+        _EMAIL_RE.search(text)
+        or _SSN_RE.search(text)
+        or _PHONE_RE.search(text)
+        or _PII_KEYWORD_RE.search(text)
+    )
+
+
+def strip_numbers_and_pii(text: str) -> str:
+    """Lightweight defense-in-depth scrubber removing emails, digits, and number words when PII is present."""
+    if not text:
+        return text
+    cleaned = _EMAIL_RE.sub("[REDACTED_EMAIL]", text)
+    cleaned = _NUMBER_TOKEN_RE.sub("[NUM]", cleaned)
+    cleaned = _NUMBER_WORD_RE.sub("[NUM]", cleaned)
+    cleaned = _REPEATED_NUM_RE.sub("[NUM]", cleaned)
+    return cleaned
+
+
+def sanitize_audit_entry(
+    entry: dict[str, object],
+    *,
+    retention_mode: PromptRetentionMode | None = None,
+) -> tuple[dict[str, object], bool]:
+    """Return `(sanitized_entry, should_write_ui_ledger)` honoring `EDUOSS_AI_PROMPT_RETENTION`."""
+    mode = resolve_prompt_retention_mode() if retention_mode is None else retention_mode
+    raw_q = str(entry.get("question") or "")
+    q_sha256 = hashlib.sha256(raw_q.encode("utf-8")).hexdigest()
+    q_chars = len(raw_q)
+    status = str(entry.get("status") or "").strip().lower()
+    is_blocked_or_disabled = status.startswith(("blocked", "disabled"))
+
+    sanitized: dict[str, object] = {
+        **entry,
+        "question_sha256": q_sha256,
+        "question_chars": q_chars,
+        "prompt_retention_mode": mode,
+    }
+    if mode == "hash_only":
+        sanitized.pop("question", None)
+        sanitized["prompt_redacted"] = True
+        return sanitized, False
+
+    if mode == "redact_blocked":
+        if is_blocked_or_disabled:
+            sanitized["question"] = REDACTED_BLOCKED_PROMPT
+            sanitized["prompt_redacted"] = True
+            return sanitized, False
+        if contains_pii_indicator(raw_q):
+            sanitized["question"] = strip_numbers_and_pii(raw_q)
+            sanitized["prompt_redacted"] = True
+        else:
+            sanitized["prompt_redacted"] = False
+        return sanitized, True
+
+    sanitized["prompt_redacted"] = False
+    return sanitized, True
 
 
 @contextlib.contextmanager
-def _audit_file_lock(audit_path: Path, thread_lock: threading.Lock) -> Iterator[None]:
+def _audit_file_lock(audit_path: Path, thread_lock: threading.Lock) -> Generator[None, None, None]:
     """Serialize audit rotation, hashing, and appends across threads and worker processes."""
     lock_path = audit_path.with_name(f"{audit_path.name}.lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -231,12 +347,13 @@ def append_ledger(
     max_bytes: int,
     retention_days: int,
     max_archives: int,
+    retention_mode: PromptRetentionMode | None = None,
 ) -> None:
     r"""Append an audited query entry to the hash-chained audit file and per-(user, role) UI ledger."""
-    role = str(entry.get("role", default_role))
-    user_email = str(entry.get("user_email") or "").strip().lower()
+    sanitized_entry, write_ui_ledger = sanitize_audit_entry(entry, retention_mode=retention_mode)
+    role = str(sanitized_entry.get("role", default_role))
+    user_email = str(sanitized_entry.get("user_email") or "").strip().lower()
     with _audit_file_lock(audit_path, lock):
-        ledger_path.parent.mkdir(parents=True, exist_ok=True)
         audit_path.parent.mkdir(parents=True, exist_ok=True)
         prev_hash = rotate_audit_if_needed(
             audit_path,
@@ -244,10 +361,13 @@ def append_ledger(
             retention_days=retention_days,
             max_archives=max_archives,
         )
-        audit_rec: dict[str, object] = {**entry, "prev_sha256": prev_hash}
+        audit_rec: dict[str, object] = {**sanitized_entry, "prev_sha256": prev_hash}
         audit_rec["entry_sha256"] = canonical_entry_hash(audit_rec)
         with audit_path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(audit_rec) + "\n")
+        if not write_ui_ledger:
+            return
+        ledger_path.parent.mkdir(parents=True, exist_ok=True)
         all_entries = read_ledger(ledger_path, limit=500, role=None)
         same_bucket = [
             e
@@ -259,5 +379,5 @@ def append_ledger(
             for e in all_entries
             if not (e.get("role") == role and str(e.get("user_email") or "").strip().lower() == user_email)
         ]
-        trimmed = [*list(reversed(other_buckets + same_bucket)), entry]
+        trimmed = [*list(reversed(other_buckets + same_bucket)), sanitized_entry]
         ledger_path.write_text("\n".join(json.dumps(e) for e in trimmed) + "\n", encoding="utf-8")

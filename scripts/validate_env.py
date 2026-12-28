@@ -106,6 +106,7 @@ class EduossRuntimeConfig(BaseModel):
     email_mode: str = Field(default="disabled", pattern="^(disabled|mailpit_demo|campus_relay)$")
     ml_profile_enabled: bool = False
     ai_residency_policy: str = Field(default="single_residency", pattern="^(single_residency|pinned_warm)$")
+    ai_prompt_retention: str = Field(default="redact_blocked", pattern="^(redact_blocked|hash_only|full)$")
     vm_memory_gb: float = 12.0
     ai_min_ram_for_pinned_gb: float = 48.0
     sis_postgres_password: str = ""
@@ -210,6 +211,11 @@ class EduossRuntimeConfig(BaseModel):
                 "EDUOSS_REQUIRE_FILE_SECRETS=true forbids inline plaintext secrets without *_FILE: "
                 + ", ".join(sorted(self.inline_secret_keys))
             )
+        if self.ai_prompt_retention == "full":
+            raise ValueError(
+                "EDUOSS_ENV=production / standup forbids EDUOSS_AI_PROMPT_RETENTION='full'; "
+                "use 'redact_blocked' (default) or 'hash_only'."
+            )
         return self
 
 
@@ -284,6 +290,7 @@ def validate_environment(
         mail_demo_enabled=("mail-demo" in compose_profiles),
         email_mode=src.get("EDUOSS_EMAIL_MODE", "disabled").strip().lower() or "disabled",
         ai_residency_policy=src.get("EDUOSS_AI_RESIDENCY_POLICY", "single_residency").strip().lower() or "single_residency",
+        ai_prompt_retention=src.get("EDUOSS_AI_PROMPT_RETENTION", "redact_blocked").strip().lower() or "redact_blocked",
         vm_memory_gb=float(src.get("EDUOSS_VM_MEMORY_GB", "12.0") or "12.0"),
         ai_min_ram_for_pinned_gb=float(src.get("EDUOSS_AI_MIN_RAM_FOR_PINNED_GB", "48.0") or "48.0"),
         ml_profile_enabled="ml" in compose_profiles,
