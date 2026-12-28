@@ -27,6 +27,7 @@ for _p in (str(REPO_ROOT), str(ELT_ROOT)):
         sys.path.insert(0, _p)
 
 from ingestion.connectors.router import ConnectorConfig, load_connector_config
+from scripts.governance_manifest import load_governance_manifest
 from scripts.runtime_env import resolve_blueprint_path, resolve_duckdb_path
 
 DEFAULT_SPECS_REL = "contracts/reconciliation_specs.yaml"
@@ -77,8 +78,9 @@ class MartReconciliationSpec(BaseModel):
 
     schema_name: str = "main_gold"
     tier: int = Field(default=1, ge=1, le=3)
-    primary_key: list[str] = Field(min_length=1)
+    primary_key: list[str] = Field(default_factory=list)
     exclude_columns: list[str] = Field(default_factory=lambda: ["invocation_id"])
+    shadow_default: bool = False
     tolerances: dict[str, ToleranceSpec] = Field(default_factory=dict)
 
 
@@ -235,8 +237,12 @@ def render_reconciliation_dbt_macro(specs: ReconciliationSpecsFile) -> str:
             "  {% endif %}",
             "{% endmacro %}",
             "",
+            "{% macro reconciliation_has_mart_spec(mart_name) %}",
+            f"  {{{{ return(mart_name in [{', '.join(_quote_lit(m) for m in specs.marts)}]) }}}}",
+            "{% endmacro %}",
+            "",
             "{% macro reconciliation_shadow_mart_names() %}",
-            "  {{ return(['mart_census_control_totals', 'mart_ipeds_retention', 'mart_net_tuition_aid']) }}",
+            f"  {{{{ return([{', '.join(_quote_lit(m) for m, s in specs.marts.items() if s.shadow_default) or ', '.join(_quote_lit(m) for m in ('mart_census_control_totals', 'mart_ipeds_retention', 'mart_net_tuition_aid'))}]) }}}}",
             "{% endmacro %}",
             "",
         ]
@@ -474,9 +480,10 @@ def _compare_single_mart(
             detail="Schema mismatch between legacy baseline and target mart.",
         )
 
-    # Verify primary key columns exist on both sides.
+    # Verify primary key columns exist on both sides; if unlisted custom mart has no PK,
+    # fall back cleanly to quantized symmetric EXCEPT diff across all shared columns.
     pk_cols = [pk for pk in spec.primary_key if pk.lower() in tgt_map]
-    if len(pk_cols) != len(spec.primary_key):
+    if spec.primary_key and len(pk_cols) != len(spec.primary_key):
         return MartReconciliationResult(
             mart_name=mart_name,
             schema_name=spec.schema_name,
@@ -488,6 +495,31 @@ def _compare_single_mart(
             target_rows=target_rows,
             row_delta=row_delta,
             detail=f"Missing primary key column(s) {spec.primary_key} in {mart_name}.",
+        )
+
+    leg_shared_cols = [(leg_map[k][0], leg_map[k][1]) for k in shared_keys]
+    q_leg = _build_quantized_select(legacy_rel, leg_shared_cols, spec)
+    q_tgt = _build_quantized_select(target_rel, shared_cols, spec)
+
+    if not pk_cols:
+        extra_tgt_row = con.execute(f"SELECT COUNT(*) FROM (({q_tgt}) EXCEPT ({q_leg}))").fetchone()
+        extra_leg_row = con.execute(f"SELECT COUNT(*) FROM (({q_leg}) EXCEPT ({q_tgt}))").fetchone()
+        added_rows = int(extra_tgt_row[0]) if extra_tgt_row else 0
+        removed_rows = int(extra_leg_row[0]) if extra_leg_row else 0
+        passed = row_delta == 0 and added_rows == 0 and removed_rows == 0
+        return MartReconciliationResult(
+            mart_name=mart_name,
+            schema_name=spec.schema_name,
+            tier=spec.tier,
+            status="PASS" if passed else "FAIL",
+            baseline_attached=True,
+            baseline_source=baseline_label,
+            legacy_rows=legacy_rows,
+            target_rows=target_rows,
+            row_delta=row_delta,
+            added_rows=added_rows,
+            removed_rows=removed_rows,
+            detail="Zero variance via quantized set comparison." if passed else "Set difference detected.",
         )
 
     # Verify primary key uniqueness on both sides before joining so duplicates never mask diffs.
@@ -513,10 +545,6 @@ def _compare_single_mart(
             row_delta=row_delta,
             detail=f"Duplicate primary key rows detected (target_dups={tgt_dups}, legacy_dups={leg_dups}).",
         )
-
-    leg_shared_cols = [(leg_map[k][0], leg_map[k][1]) for k in shared_keys]
-    q_leg = _build_quantized_select(legacy_rel, leg_shared_cols, spec)
-    q_tgt = _build_quantized_select(target_rel, shared_cols, spec)
 
     # Single-pass column difference probe across all intersecting columns.
     pk_join_cond = " AND ".join(
@@ -844,15 +872,29 @@ def run_reconciliation(
             legacy_catalog = target_catalog
 
         gold_rows = con.execute(
-            "SELECT LOWER(table_name) FROM information_schema.tables "
-            "WHERE LOWER(table_catalog) = LOWER(?) AND LOWER(table_schema) IN ('main_gold', 'main_semantic')",
+            "SELECT LOWER(table_schema), LOWER(table_name) FROM information_schema.tables "
+            "WHERE LOWER(table_catalog) = LOWER(?) AND LOWER(table_schema) IN ('main_gold', 'main_semantic') "
+            "ORDER BY 1, 2",
             [target_catalog],
         ).fetchall()
-        available_gold = {str(r[0]) for r in gold_rows}
+        discovered_schemas: dict[str, str] = {str(r[1]): str(r[0]) for r in gold_rows}
+        available_gold = set(discovered_schemas)
+        gov = load_governance_manifest(repo_root=REPO_ROOT)
+
+        mart_specs: dict[str, MartReconciliationSpec] = dict(specs.marts)
+        for tbl_name, schema_name in discovered_schemas.items():
+            if tbl_name not in {k.lower() for k in mart_specs}:
+                gov_spec = gov.models.get(f"{schema_name}.{tbl_name}".lower())
+                mart_specs[tbl_name] = MartReconciliationSpec(
+                    schema_name=schema_name,
+                    tier=3,
+                    primary_key=list(gov_spec.primary_key) if gov_spec else [],
+                    exclude_columns=list(specs.defaults.exclude_columns),
+                )
 
         mart_filter = {m.strip().lower() for m in marts if m.strip()}
         mart_results: list[MartReconciliationResult] = []
-        for mart_name, spec in specs.marts.items():
+        for mart_name, spec in mart_specs.items():
             if mart_filter and mart_name.lower() not in mart_filter:
                 continue
             mart_results.append(

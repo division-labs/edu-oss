@@ -167,6 +167,10 @@
   {% endif %}
 {% endmacro %}
 
+{% macro reconciliation_has_mart_spec(mart_name) %}
+  {{ return(mart_name in ['mart_census_control_totals', 'mart_ipeds_retention', 'mart_fte_reconciliation', 'mart_ipeds_ic_institutional', 'mart_ipeds_adm_admissions', 'mart_ipeds_ef_comprehensive', 'mart_ipeds_e12_instructional', 'mart_course_bottlenecks', 'mart_ipeds_completions_c', 'mart_ipeds_hr_summary', 'mart_cds_enrollment_admissions', 'mart_net_tuition_aid', 'mart_ipeds_gr_om_outcomes', 'mart_ipeds_sfa_financial_aid', 'mart_ipeds_finance_summary', 'dim_academic_calendar', 'mart_faculty_workload', 'mart_housing_auxiliary', 'mart_space_utilization', 'mart_transfer_articulation', 'mart_delaware_cost_study', 'mart_sam_outcomes', 'sem_enrollment_kpis']) }}
+{% endmacro %}
+
 {% macro reconciliation_shadow_mart_names() %}
   {{ return(['mart_census_control_totals', 'mart_ipeds_retention', 'mart_net_tuition_aid']) }}
 {% endmacro %}

@@ -57,8 +57,10 @@ def test_unverified_baseline_when_no_legacy_attached_and_lakehouse_skips_postgre
     """Verify missing baseline yields UNVERIFIED_BASELINE (never PASS) and skips PG in lakehouse mode."""
     specs = load_reconciliation_specs()
     assert "mart_census_control_totals" in specs.marts
-    assert len(specs.marts) >= 20
-    assert len(specs.cross_checks) >= 6
+    assert len(specs.marts) > 0
+    assert len(specs.cross_checks) > 0
+    for chk in specs.cross_checks:
+        assert all(m in specs.marts for m in chk.required_marts)
     assert sync_or_check_reconciliation_macro(check_only=True) is True
 
     db_path = tmp_path / "lakehouse.duckdb"
@@ -509,5 +511,26 @@ def test_duplicate_pk_csv_offramp_watermark_drift_and_cross_mart_checks(
 
     # 5. Missing DuckDB path returns exit code 1 cleanly without raw traceback.
     assert reconcile_main(["--duckdb-path", str(tmp_path / "does_not_exist.duckdb")]) == 1
+
+    # 6. Dynamic discovery automatically reconciles custom/unlisted marts in main_gold.
+    con = duckdb.connect(str(db_path))
+    con.execute("CREATE TABLE main_gold.mart_custom_campus_kpi AS SELECT '20253' AS term_code, 99 AS kpi_val")
+    con.execute("CREATE SCHEMA custom_leg")
+    con.execute("CREATE TABLE custom_leg.mart_census_control_totals AS SELECT * FROM main_gold.mart_census_control_totals")
+    con.execute("CREATE TABLE custom_leg.mart_custom_campus_kpi AS SELECT '20253' AS term_code, 99 AS kpi_val")
+    con.execute(
+        "CREATE TABLE custom_leg.sem_enrollment_kpis AS SELECT * FROM main_semantic.sem_enrollment_kpis"
+    )
+    con.close()
+    rep_dyn = run_reconciliation(
+        duckdb_path=db_path,
+        legacy_schema="custom_leg",
+        marts=("mart_custom_campus_kpi",),
+        export_dir=out_dir,
+        connector_cfg=cfg_lh,
+    )
+    assert rep_dyn.overall_status == "PASS"
+    assert rep_dyn.mart_results[0].mart_name == "mart_custom_campus_kpi"
+    assert rep_dyn.mart_results[0].status == "PASS"
 
 

@@ -145,21 +145,11 @@ def gold_marts_to_minio_parquet(context: AssetExecutionContext) -> str:
     if not client.bucket_exists(bucket):
         client.make_bucket(bucket)
 
-    marts = [
-        "dim_academic_calendar",
-        "mart_census_control_totals",
-        "mart_ipeds_retention",
-        "mart_course_bottlenecks",
-        "mart_net_tuition_aid",
-    ]
     exported = 0
     con = duckdb.connect(str(duckdb_path), read_only=True)
     try:
-        for mart in marts:
-            if mart.lower() not in available_gold:
-                context.log.info(f"Skipping main_gold.{mart} (not materialized for active tier).")
-                continue
-            table = con.sql(f"SELECT * FROM main_gold.{mart}").to_arrow_table()
+        for mart in sorted(available_gold):
+            table = con.sql(f'SELECT * FROM main_gold."{mart}"').to_arrow_table()
             buf = io.BytesIO()
             pq.write_table(table, buf, compression="zstd")
             data = buf.getvalue()

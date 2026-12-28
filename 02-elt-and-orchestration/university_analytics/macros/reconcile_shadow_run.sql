@@ -139,8 +139,12 @@
     {{ return(none) }}
   {% endif %}
 
-  {% set contract_spec = reconciliation_mart_spec(target_model) %}
+  {% set has_contract = reconciliation_has_mart_spec(target_model) %}
+  {% set contract_spec = reconciliation_mart_spec(target_model) if has_contract else {'primary_key_columns': [], 'exclude': ['invocation_id'], 'quantize_digits': {}} %}
   {% set pk_cols = primary_key_columns if primary_key_columns is not none else contract_spec['primary_key_columns'] %}
+  {% if (pk_cols | length) == 0 %}
+    {{ exceptions.raise_compiler_error("reconcile_contract_mart requires primary_key_columns for unlisted mart '" ~ target_model ~ "'.") }}
+  {% endif %}
   {% set target_rel = ref(target_model) %}
   {% set legacy_rel = _resolve_shadow_relation(legacy_relation, target_rel) %}
   {% set excl = exclude_columns if exclude_columns is not none else contract_spec['exclude'] %}

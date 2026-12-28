@@ -124,6 +124,7 @@ class ModelGovernanceSpec:
     domain_owner: str
     glossary_terms: tuple[str, ...]
     columns: dict[str, ColumnSpec]
+    primary_key: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -371,6 +372,29 @@ def _build_column_spec(
     )
 
 
+def _extract_yaml_primary_key(mod: dict[str, Any]) -> tuple[str, ...]:
+    """Infer primary key columns from dbt model YAML meta, model tests, or column unique tests."""
+    meta_pk = (mod.get("meta") or {}).get("primary_key")
+    if isinstance(meta_pk, list) and meta_pk:
+        return tuple(str(c) for c in meta_pk)
+    for test_entry in mod.get("data_tests") or mod.get("tests") or []:
+        if isinstance(test_entry, dict):
+            spec = test_entry.get("dbt_utils.unique_combination_of_columns") or test_entry.get(
+                "unique_combination_of_columns"
+            )
+            if isinstance(spec, dict):
+                cols = spec.get("combination_of_columns") or (spec.get("arguments") or {}).get("combination_of_columns")
+                if isinstance(cols, list) and cols:
+                    return tuple(str(c) for c in cols)
+    for col in mod.get("columns") or []:
+        if not isinstance(col, dict) or not col.get("name"):
+            continue
+        for t in col.get("data_tests") or col.get("tests") or []:
+            if t == "unique" or (isinstance(t, dict) and "unique" in t):
+                return (str(col["name"]),)
+    return ()
+
+
 def load_governance_manifest(
     repo_root: Path = REPO_ROOT,
     *,
@@ -444,6 +468,7 @@ def load_governance_manifest(
                 domain_owner=owner,
                 glossary_terms=m_terms,
                 columns=cols,
+                primary_key=_extract_yaml_primary_key(mod),
             )
 
         for src in doc.get("sources") or []:
@@ -492,7 +517,31 @@ def load_governance_manifest(
     if prefer_manifest and eff_manifest.is_file():
         manifest_loaded = True
         manifest = json.loads(eff_manifest.read_text(encoding="utf-8"))
-        for node in (manifest.get("nodes") or {}).values():
+        manifest_nodes = manifest.get("nodes") or {}
+        inferred_manifest_pks: dict[str, tuple[str, ...]] = {}
+        uid_to_fq: dict[str, str] = {}
+        for uid, node in manifest_nodes.items():
+            if not isinstance(node, dict) or node.get("resource_type") not in {"model", "snapshot"}:
+                continue
+            schema = str(node.get("schema") or "main")
+            tname = str(node.get("alias") or node["name"])
+            uid_to_fq[str(uid)] = f"{schema}.{tname}".lower()
+        for node in manifest_nodes.values():
+            if not isinstance(node, dict) or node.get("resource_type") != "test":
+                continue
+            attached = str(node.get("attached_node") or "")
+            target_fq = uid_to_fq.get(attached, "")
+            if not target_fq or target_fq in inferred_manifest_pks:
+                continue
+            tmeta = node.get("test_metadata") or {}
+            tname = str(tmeta.get("name") or "")
+            kwargs = tmeta.get("kwargs") or {}
+            if tname == "unique" and kwargs.get("column_name"):
+                inferred_manifest_pks[target_fq] = (str(kwargs["column_name"]),)
+            elif tname == "unique_combination_of_columns" and isinstance(kwargs.get("combination_of_columns"), list):
+                inferred_manifest_pks[target_fq] = tuple(str(c) for c in kwargs["combination_of_columns"])
+
+        for node in manifest_nodes.values():
             res_type = str(node.get("resource_type") or "")
             if res_type not in {"model", "snapshot"}:
                 continue
@@ -511,6 +560,15 @@ def load_governance_manifest(
             )
             owner = str(meta.get("domain_owner") or (existing.domain_owner if existing else "IR_Director"))
             m_terms = tuple(str(t) for t in (meta.get("glossary_terms") or (existing.glossary_terms if existing else ())))
+            meta_pk = meta.get("primary_key")
+            eff_pk = (
+                tuple(str(c) for c in meta_pk)
+                if isinstance(meta_pk, list) and meta_pk
+                else (
+                    inferred_manifest_pks.get(fq)
+                    or (existing.primary_key if existing else ())
+                )
+            )
             merged_cols = dict(existing.columns) if existing else {}
             for cname, cmeta in (node.get("columns") or {}).items():
                 if not isinstance(cmeta, dict):
@@ -537,6 +595,7 @@ def load_governance_manifest(
                 domain_owner=owner,
                 glossary_terms=m_terms,
                 columns=merged_cols,
+                primary_key=eff_pk,
             )
 
     # 3. Build flat column descriptions & direct PII blocklist (excluding analytical quasi-identifiers)
