@@ -1,0 +1,635 @@
+version: "1.0"
+description: Canonical Gold & Semantic mart reconciliation contracts, tolerances, and statutory cross-checks.
+
+defaults:
+  rtol: 1.0e-6
+  atol: 0.01
+  exclude_columns:
+    - invocation_id
+  sample_limit: 20
+
+marts:
+  mart_census_control_totals:
+    schema_name: main_gold
+    tier: 1
+    primary_key:
+      - term_code
+      - student_campus_code
+      - snapshot_type
+      - snapshot_version
+    exclude_columns:
+      - invocation_id
+    tolerances:
+      total_attempted_credits:
+        atol: 0.01
+        quantize_digits: 2
+
+  mart_ipeds_retention:
+    schema_name: main_gold
+    tier: 1
+    primary_key:
+      - cohort_term_code
+      - entry_college_code
+      - is_entry_pell_eligible
+    exclude_columns:
+      - invocation_id
+    tolerances:
+      retention_rate_pct:
+        atol: 0.05
+        quantize_digits: 2
+
+  mart_fte_reconciliation:
+    schema_name: main_gold
+    tier: 1
+    primary_key:
+      - academic_year
+      - term_code
+      - career_code
+      - student_campus_code
+    exclude_columns:
+      - invocation_id
+    tolerances:
+      total_fte_eligible_credits:
+        atol: 0.05
+        quantize_digits: 2
+      fte_ipeds_ef:
+        atol: 0.05
+        quantize_digits: 2
+      fte_cds_onethird:
+        atol: 0.05
+        quantize_digits: 2
+      fte_budget_capped:
+        atol: 0.05
+        quantize_digits: 2
+      fte_term_sch_equiv:
+        atol: 0.05
+        quantize_digits: 2
+      fte_ipeds_e12_annual_contrib:
+        atol: 0.05
+        quantize_digits: 2
+
+  mart_ipeds_ic_institutional:
+    schema_name: main_gold
+    tier: 1
+    primary_key:
+      - academic_year
+      - unitid
+    exclude_columns:
+      - invocation_id
+    tolerances:
+      ug_in_state_tuition_annual_usd:
+        atol: 0.01
+        quantize_digits: 2
+      ug_mandatory_fees_annual_usd:
+        atol: 0.01
+        quantize_digits: 2
+      ug_out_state_tuition_annual_usd:
+        atol: 0.01
+        quantize_digits: 2
+      gr_in_state_tuition_annual_usd:
+        atol: 0.01
+        quantize_digits: 2
+      gr_out_state_tuition_annual_usd:
+        atol: 0.01
+        quantize_digits: 2
+      published_room_annual_usd:
+        atol: 0.01
+        quantize_digits: 2
+      published_board_annual_usd:
+        atol: 0.01
+        quantize_digits: 2
+      published_room_and_board_annual_usd:
+        atol: 0.01
+        quantize_digits: 2
+
+  mart_ipeds_adm_admissions:
+    schema_name: main_gold
+    tier: 1
+    primary_key:
+      - admit_term_code
+      - sex_code
+    exclude_columns:
+      - invocation_id
+    tolerances:
+      sat_total_25th:
+        atol: 1.0
+        quantize_digits: 0
+      sat_total_50th:
+        atol: 1.0
+        quantize_digits: 0
+      sat_total_75th:
+        atol: 1.0
+        quantize_digits: 0
+      act_composite_25th:
+        atol: 1.0
+        quantize_digits: 0
+      act_composite_50th:
+        atol: 1.0
+        quantize_digits: 0
+      act_composite_75th:
+        atol: 1.0
+        quantize_digits: 0
+
+  mart_ipeds_ef_comprehensive:
+    schema_name: main_gold
+    tier: 1
+    primary_key:
+      - term_code
+      - ef_part
+      - ef_segment
+      - full_time_part_time
+      - demographic_slice
+    exclude_columns:
+      - invocation_id
+
+  mart_ipeds_e12_instructional:
+    schema_name: main_gold
+    tier: 1
+    primary_key:
+      - academic_year
+      - ipeds_student_level
+      - full_time_part_time
+      - ipeds_race_ethnicity_code
+      - sex_code
+    exclude_columns:
+      - invocation_id
+    tolerances:
+      level_total_annual_credit_hours:
+        atol: 0.05
+        quantize_digits: 2
+      level_ipeds_e12_fte:
+        atol: 0.05
+        quantize_digits: 2
+
+  mart_course_bottlenecks:
+    schema_name: main_gold
+    tier: 2
+    primary_key:
+      - term_code
+      - class_campus_code
+      - college_code
+      - dept_code
+      - subject_code
+      - course_number
+    exclude_columns:
+      - invocation_id
+    tolerances:
+      sch_by_class_campus:
+        atol: 0.01
+        quantize_digits: 2
+      dfw_rate_pct:
+        atol: 0.05
+        quantize_digits: 2
+
+  mart_ipeds_completions_c:
+    schema_name: main_gold
+    tier: 2
+    primary_key:
+      - award_year
+      - cip_code_6
+      - ipeds_award_level_code
+      - ipeds_major_num
+      - ipeds_race_ethnicity_code
+      - sex_code
+      - is_distance_ed_program
+    exclude_columns:
+      - invocation_id
+
+  mart_ipeds_hr_summary:
+    schema_name: main_gold
+    tier: 2
+    primary_key:
+      - term_code
+      - primary_college_code
+      - ipeds_hr_category
+      - rank_code
+      - tenure_status_code
+      - is_adjunct
+    exclude_columns:
+      - invocation_id
+    tolerances:
+      appointed_fte:
+        atol: 0.05
+        quantize_digits: 2
+      avg_salary_9mo_equated_suppressed:
+        atol: 0.05
+        quantize_digits: 2
+
+  mart_cds_enrollment_admissions:
+    schema_name: main_gold
+    tier: 3
+    primary_key:
+      - reporting_term_code
+    exclude_columns:
+      - invocation_id
+    tolerances:
+      cds_ug_fte_onethird:
+        atol: 0.05
+        quantize_digits: 2
+      summer_melt_rate_pct:
+        atol: 0.05
+        quantize_digits: 2
+      mean_admit_to_census_days:
+        atol: 0.1
+        quantize_digits: 1
+      admit_rate_pct:
+        atol: 0.05
+        quantize_digits: 2
+      yield_rate_pct:
+        atol: 0.05
+        quantize_digits: 2
+      cds_pct_submitting_sat:
+        atol: 0.05
+        quantize_digits: 2
+      cds_pct_submitting_act:
+        atol: 0.05
+        quantize_digits: 2
+      cds_pct_ftft_living_on_campus:
+        atol: 0.05
+        quantize_digits: 2
+      cds_pct_ug_living_on_campus:
+        atol: 0.05
+        quantize_digits: 2
+
+  mart_net_tuition_aid:
+    schema_name: main_gold
+    tier: 3
+    primary_key:
+      - academic_year
+      - student_campus_code
+    exclude_columns:
+      - invocation_id
+    tolerances:
+      gross_tuition_fees:
+        atol: 0.05
+        quantize_digits: 2
+      unfunded_institutional_discount:
+        atol: 0.05
+        quantize_digits: 2
+      endowed_aid_offset:
+        atol: 0.05
+        quantize_digits: 2
+      net_tuition_revenue:
+        atol: 0.05
+        quantize_digits: 2
+      bursar_billed_gross_tuition_fees:
+        atol: 0.05
+        quantize_digits: 2
+      bursar_waivers_discounts:
+        atol: 0.05
+        quantize_digits: 2
+      bursar_r2t4_refunds:
+        atol: 0.05
+        quantize_digits: 2
+      bursar_net_tuition_revenue:
+        atol: 0.05
+        quantize_digits: 2
+      institutional_discount_rate_pct:
+        atol: 0.05
+        quantize_digits: 2
+      bursar_bad_debt_writeoff:
+        atol: 0.05
+        quantize_digits: 2
+
+  mart_ipeds_gr_om_outcomes:
+    schema_name: main_gold
+    tier: 3
+    primary_key:
+      - cohort_term_code
+      - om_cohort_group
+      - is_entry_pell_eligible
+    exclude_columns:
+      - invocation_id
+    tolerances:
+      grad_rate_100_pct:
+        atol: 0.05
+        quantize_digits: 2
+      grad_rate_150_pct:
+        atol: 0.05
+        quantize_digits: 2
+      grad_rate_200_pct:
+        atol: 0.05
+        quantize_digits: 2
+
+  mart_ipeds_sfa_financial_aid:
+    schema_name: main_gold
+    tier: 3
+    primary_key:
+      - academic_year
+      - sfa_cohort_group
+      - sfa_income_sai_band
+    exclude_columns:
+      - invocation_id
+    tolerances:
+      avg_grant_aid_usd_suppressed:
+        atol: 0.05
+        quantize_digits: 2
+      avg_pell_aid_usd_suppressed:
+        atol: 0.05
+        quantize_digits: 2
+      avg_net_price_title_iv_usd_suppressed:
+        atol: 0.05
+        quantize_digits: 2
+
+  mart_ipeds_finance_summary:
+    schema_name: main_gold
+    tier: 3
+    primary_key:
+      - fiscal_year
+      - campus_code
+      - fund_type_code
+      - ipeds_functional_class
+      - is_revenue
+    exclude_columns:
+      - invocation_id
+    tolerances:
+      total_amount_usd:
+        atol: 0.01
+        quantize_digits: 2
+
+  dim_academic_calendar:
+    schema_name: main_gold
+    tier: 1
+    primary_key:
+      - calendar_date
+      - career_code
+    exclude_columns:
+      - invocation_id
+    tolerances:
+      term_pct_elapsed:
+        atol: 0.05
+        quantize_digits: 2
+
+  mart_faculty_workload:
+    schema_name: main_gold
+    tier: 2
+    primary_key:
+      - term_code
+      - college_code
+      - dept_code
+    exclude_columns:
+      - invocation_id
+    tolerances:
+      total_section_workload_fte:
+        atol: 0.05
+        quantize_digits: 2
+      total_attributed_sch:
+        atol: 0.05
+        quantize_digits: 2
+      avg_section_dfw_rate_pct:
+        atol: 0.05
+        quantize_digits: 2
+      sch_per_workload_fte:
+        atol: 0.05
+        quantize_digits: 2
+      pct_tenured_or_tt:
+        atol: 0.05
+        quantize_digits: 2
+      pct_adjunct:
+        atol: 0.05
+        quantize_digits: 2
+
+  mart_housing_auxiliary:
+    schema_name: main_gold
+    tier: 3
+    primary_key:
+      - term_code
+      - student_campus_code
+      - is_on_campus_resident
+      - is_pell_eligible
+      - hall_code
+    exclude_columns:
+      - invocation_id
+    tolerances:
+      net_housing_revenue_usd:
+        atol: 0.05
+        quantize_digits: 2
+      net_meal_revenue_usd:
+        atol: 0.05
+        quantize_digits: 2
+      occupancy_pct:
+        atol: 0.05
+        quantize_digits: 2
+      next_term_persistence_pct:
+        atol: 0.05
+        quantize_digits: 2
+
+  mart_space_utilization:
+    schema_name: main_gold
+    tier: 3
+    primary_key:
+      - term_code
+      - campus_code
+      - building_code
+      - room_id
+    exclude_columns:
+      - invocation_id
+    tolerances:
+      weekly_room_hours:
+        atol: 0.05
+        quantize_digits: 2
+      room_utilization_pct_40h:
+        atol: 0.05
+        quantize_digits: 2
+      calendar_adjusted_utilization_pct:
+        atol: 0.05
+        quantize_digits: 2
+      prime_time_share_pct:
+        atol: 0.05
+        quantize_digits: 2
+      seat_fill_rate_pct:
+        atol: 0.05
+        quantize_digits: 2
+
+  mart_transfer_articulation:
+    schema_name: main_gold
+    tier: 2
+    primary_key:
+      - applied_term_code
+      - credit_source_type_code
+      - source_institution_ceeb
+    exclude_columns:
+      - invocation_id
+    tolerances:
+      total_credits_attempted:
+        atol: 0.05
+        quantize_digits: 2
+      total_credits_accepted:
+        atol: 0.05
+        quantize_digits: 2
+      credits_applied_to_degree:
+        atol: 0.05
+        quantize_digits: 2
+      articulation_efficiency_pct:
+        atol: 0.05
+        quantize_digits: 2
+      degree_applicability_pct:
+        atol: 0.05
+        quantize_digits: 2
+
+  mart_delaware_cost_study:
+    schema_name: main_gold
+    tier: 2
+    primary_key:
+      - academic_year
+      - college_code
+      - dept_code
+      - cip_code_4
+      - course_level_code
+    exclude_columns:
+      - invocation_id
+    tolerances:
+      sch_delivered:
+        atol: 0.05
+        quantize_digits: 2
+      faculty_fte:
+        atol: 0.05
+        quantize_digits: 2
+      direct_faculty_salary_usd:
+        atol: 0.05
+        quantize_digits: 2
+      sch_per_faculty_fte:
+        atol: 0.05
+        quantize_digits: 2
+      direct_instructional_cost_per_sch:
+        atol: 0.05
+        quantize_digits: 2
+
+  mart_sam_outcomes:
+    schema_name: main_gold
+    tier: 3
+    primary_key:
+      - cohort_term_code
+      - cohort_admit_type_code
+    exclude_columns:
+      - invocation_id
+    tolerances:
+      graduated_this_institution_pct:
+        atol: 0.05
+        quantize_digits: 2
+      graduated_elsewhere_pct:
+        atol: 0.05
+        quantize_digits: 2
+      still_enrolled_this_or_other_pct:
+        atol: 0.05
+        quantize_digits: 2
+
+  sem_enrollment_kpis:
+    schema_name: main_semantic
+    tier: 2
+    primary_key:
+      - term_code
+      - snapshot_type
+      - snapshot_version
+      - student_campus_code
+    exclude_columns:
+      - invocation_id
+    tolerances:
+      sch_by_class_campus:
+        atol: 0.05
+        quantize_digits: 2
+
+cross_checks:
+  - name: cds_ft_plus_pt_equals_total_ug
+    description: CDS full-time plus part-time undergraduate headcounts must equal total_ug_headcount per reporting term.
+    required_marts:
+      - mart_cds_enrollment_admissions
+    sql: |
+      SELECT reporting_term_code,
+             (full_time_ug_headcount + part_time_ug_headcount) AS lhs,
+             total_ug_headcount AS rhs,
+             ABS((full_time_ug_headcount + part_time_ug_headcount) - total_ug_headcount) AS delta
+      FROM main_gold.mart_cds_enrollment_admissions
+      WHERE ABS((full_time_ug_headcount + part_time_ug_headcount) - total_ug_headcount) > 0
+
+  - name: net_tuition_accounting_identity
+    description: Net tuition revenue must equal gross_tuition_fees minus unfunded_institutional_discount within 0.05 USD.
+    required_marts:
+      - mart_net_tuition_aid
+    sql: |
+      SELECT academic_year,
+             student_campus_code,
+             net_tuition_revenue AS lhs,
+             (gross_tuition_fees - unfunded_institutional_discount) AS rhs,
+             ABS(net_tuition_revenue - (gross_tuition_fees - unfunded_institutional_discount)) AS delta
+      FROM main_gold.mart_net_tuition_aid
+      WHERE ABS(net_tuition_revenue - (gross_tuition_fees - unfunded_institutional_discount)) > 0.05
+         OR institutional_discount_rate_pct < 0
+         OR institutional_discount_rate_pct > 100
+
+  - name: fte_ft_plus_pt_nonnegative
+    description: FTE control totals must maintain non-negative FT/PT counts and IPEDS EF FTE consistency.
+    required_marts:
+      - mart_fte_reconciliation
+    sql: |
+      SELECT academic_year,
+             term_code,
+             career_code,
+             student_campus_code,
+             (ft_career_records + pt_career_records) AS lhs,
+             unduplicated_headcount AS rhs,
+             0.0 AS delta
+      FROM main_gold.mart_fte_reconciliation
+      WHERE ft_career_records < 0
+         OR pt_career_records < 0
+         OR fte_ipeds_ef < 0
+
+  - name: cds_ug_headcount_vs_fte_reconciliation
+    description: CDS total_ug_headcount must match mart_fte_reconciliation UG career headcount sum per reporting term when both exist.
+    required_marts:
+      - mart_cds_enrollment_admissions
+      - mart_fte_reconciliation
+    sql: |
+      WITH fte_ug AS (
+          SELECT term_code, SUM(unduplicated_headcount) AS fte_ug_headcount
+          FROM main_gold.mart_fte_reconciliation
+          WHERE career_code = 'UG'
+          GROUP BY 1
+      )
+      SELECT c.reporting_term_code,
+             c.total_ug_headcount AS lhs,
+             f.fte_ug_headcount AS rhs,
+             ABS(c.total_ug_headcount - f.fte_ug_headcount) AS delta
+      FROM main_gold.mart_cds_enrollment_admissions AS c
+      INNER JOIN fte_ug AS f ON c.reporting_term_code = f.term_code
+      WHERE ABS(c.total_ug_headcount - f.fte_ug_headcount) > 0
+
+  - name: ipeds_ef_part_a_vs_part_g_headcount
+    description: When all slices are unsuppressed in a term, IPEDS EF Part A and Part G headcount sums must match.
+    required_marts:
+      - mart_ipeds_ef_comprehensive
+    sql: |
+      WITH part_totals AS (
+          SELECT term_code,
+                 BOOL_AND(suppression_status = 'VISIBLE') AS all_visible,
+                 SUM(CASE WHEN ef_part = 'PART_A_LEVEL' THEN COALESCE(headcount_n_suppressed, 0) ELSE 0 END) AS part_a_n,
+                 SUM(CASE WHEN ef_part = 'PART_G_DISTANCE_ED' THEN COALESCE(headcount_n_suppressed, 0) ELSE 0 END) AS part_g_n
+          FROM main_gold.mart_ipeds_ef_comprehensive
+          GROUP BY 1
+      )
+      SELECT term_code,
+             part_a_n AS lhs,
+             part_g_n AS rhs,
+             ABS(part_a_n - part_g_n) AS delta
+      FROM part_totals
+      WHERE all_visible IS TRUE
+        AND ABS(part_a_n - part_g_n) > 0
+
+  - name: sem_enrollment_kpis_vs_census
+    description: Semantic enrollment KPIs headcount must match mart_census_control_totals per term and campus.
+    required_marts:
+      - sem_enrollment_kpis
+      - mart_census_control_totals
+    sql: |
+      SELECT s.term_code,
+             s.student_campus_code,
+             s.headcount_by_student_campus AS lhs,
+             c.unduplicated_headcount AS rhs,
+             ABS(s.headcount_by_student_campus - c.unduplicated_headcount) AS delta
+      FROM main_semantic.sem_enrollment_kpis AS s
+      INNER JOIN main_gold.mart_census_control_totals AS c
+          ON s.term_code = c.term_code
+         AND s.student_campus_code = c.student_campus_code
+         AND s.snapshot_type = c.snapshot_type
+         AND s.snapshot_version = c.snapshot_version
+      WHERE ABS(s.headcount_by_student_campus - c.unduplicated_headcount) > 0

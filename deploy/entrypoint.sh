@@ -5,8 +5,19 @@ ROLE="${1:-dagster-webserver}"
 mkdir -p /app/data/exports/ml /app/logs
 if [[ "$ROLE" == "dagster-webserver" || "$ROLE" == "dagster-daemon" ]]; then
   mkdir -p "${DAGSTER_HOME:-/app/.dagster}"
-  if [[ -w "${DAGSTER_HOME:-/app/.dagster}" && ! -f "${DAGSTER_HOME:-/app/.dagster}/dagster.yaml" ]]; then
+  if [[ -w "${DAGSTER_HOME:-/app/.dagster}" && -f /app/02-elt-and-orchestration/orchestration/dagster.yaml ]]; then
+    cp -f /app/02-elt-and-orchestration/orchestration/dagster.yaml "${DAGSTER_HOME:-/app/.dagster}/dagster.yaml" 2>/dev/null || true
+  elif [[ -w "${DAGSTER_HOME:-/app/.dagster}" && ! -f "${DAGSTER_HOME:-/app/.dagster}/dagster.yaml" ]]; then
     printf 'telemetry:\n  enabled: false\n' > "${DAGSTER_HOME:-/app/.dagster}/dagster.yaml" 2>/dev/null || true
+  fi
+  DBT_TARGET_DIR="/app/02-elt-and-orchestration/university_analytics/target"
+  if [[ -w "$DBT_TARGET_DIR" && -f /app/.eduoss-image-stamp && -d /app/.eduoss-baked-dbt-target ]]; then
+    IMG_STAMP="$(cat /app/.eduoss-image-stamp)"
+    CUR_STAMP="$(cat "${DBT_TARGET_DIR}/.eduoss-image-stamp" 2>/dev/null || true)"
+    if [[ "$IMG_STAMP" != "$CUR_STAMP" ]]; then
+      cp -a /app/.eduoss-baked-dbt-target/. "${DBT_TARGET_DIR}/" 2>/dev/null || true
+      printf '%s\n' "$IMG_STAMP" > "${DBT_TARGET_DIR}/.eduoss-image-stamp" 2>/dev/null || true
+    fi
   fi
 fi
 

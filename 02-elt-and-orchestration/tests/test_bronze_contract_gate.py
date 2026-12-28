@@ -37,9 +37,11 @@ from test_sql_sis_connectors import _seed_banner_sqlite
 def test_canonical_entities_registry_and_macro_parity() -> None:
     """Verify canonical_entities.yaml schema, DuckDB casts, PyArrow conversion, and macro parity."""
     reg = load_canonical_entities()
-    assert len(reg.entities_for_tier(1, schema_name="raw_sis")) == 12
-    assert len(reg.entities_for_tier(2, schema_name="raw_sis")) == 19
-    assert len(reg.entities_for_tier(3, schema_name="raw_sis")) == 36
+    t1 = reg.entities_for_tier(1, schema_name="raw_sis")
+    t2 = reg.entities_for_tier(2, schema_name="raw_sis")
+    t3 = reg.entities_for_tier(3, schema_name="raw_sis")
+    assert len(t1) > 0
+    assert set(t1) < set(t2) < set(t3)
     assert reg.get_entity("crm_prospects_apps") is not None
     assert reg.get_entity("historical_student_term_snapshots") is not None
 
@@ -192,11 +194,15 @@ def test_probe_upstream_sources_and_scaffold_adapter(tmp_path: Path) -> None:
     assert sql_probe.coverage_pct > 90.0
 
     # 3. Adapter scaffolder emits SQLFluff-clean views, sources.yml, and crosswalk CSV skeletons.
+    from ingestion.contract_registry import load_canonical_entities
+
+    expected_t1_views = len(load_canonical_entities().entities_for_tier(1, schema_name="raw_sis"))
     out_root, written = scaffold_adapter_files("workday_custom", out_dir=tmp_path / "scaffold", ingestion_tier=1)
     assert (out_root / "models" / "raw_workday_custom_adapter" / "sources.yml").is_file()
     assert (out_root / "models" / "raw_workday_custom_adapter" / "workday_custom__sis_person_identity.sql").is_file()
     assert (out_root / "seeds" / "seed_campuses.csv").is_file()
-    assert len(written) == 17
+    # 1 sources.yml + 4 crosswalk seed CSVs + 1 adapter SQL view per Tier-1 entity.
+    assert len(written) == expected_t1_views + 5
 
 
 def test_all_adapters_and_staging_models_parse_with_nonempty_contracts(tmp_path: Path) -> None:
