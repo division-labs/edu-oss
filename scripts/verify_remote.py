@@ -239,6 +239,7 @@ def build_remote_suite_commands(
         e2e_cmd = [
             python_bin,
             "scripts/verify_portal_e2e.py",
+            # Target the normalized HTTPS base URL.
             "--base-url",
             base_url,
             # Pass selected Playwright channel and enforce strict TLS validation.
@@ -302,10 +303,11 @@ def run_remote_verification(
         python_bin=sys.executable,
         base_url=normalized_url,
         mode=effective_mode,
-        # Forward browser channel and optional profile flags to the command builder.
+        # Forward browser channel and optional MLflow/IDE flags to the command builder.
         browser=selected_browser,
         include_mlflow=include_mlflow,
         include_ide=include_ide,
+        # Forward notebook and browser-skip toggles.
         include_ide_notebook=include_ide_notebook,
         skip_browser=skip_browser,
     )
@@ -334,6 +336,7 @@ def run_remote_verification(
             {
                 "check": "strict_https_healthz",
                 "passed": False,
+                # Store elapsed probe time and formatted error detail.
                 "elapsed_s": round(time.monotonic() - t0, 2),
                 "detail": f"Strict TLS probe failed at {normalized_url}/caddy-healthz: {exc}",
             }
