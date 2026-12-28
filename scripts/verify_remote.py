@@ -48,36 +48,77 @@ _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 def resolve_remote_mode(mode: str = "auto") -> str:
-    """Resolve `auto` into `standup` (production/standup env) or `demo`."""
+    """Resolve `auto` into `standup` (production/standup env) or `demo`.
+
+    Args:
+        mode: Requested verification mode (`auto`, `demo`, or `standup`).
+
+    Returns:
+        Normalized mode string (`demo` or `standup`).
+
+    Raises:
+        ValueError: If `mode` is not one of the supported values.
+    """
+    # Normalize caller input before checking explicit mode overrides.
     cleaned = mode.strip().lower()
     if cleaned in {"demo", "standup"}:
         return cleaned
+    # Auto-detect standup posture from active production environment flags.
     if cleaned == "auto":
         return "standup" if is_production_env() else "demo"
     raise ValueError(f"Invalid verify-remote mode {mode!r}; expected auto, demo, or standup.")
 
 
 def validate_remote_base_url(raw_url: str) -> str:
-    """Enforce HTTPS-only remote certification targets and return normalized origin."""
+    """Enforce HTTPS-only remote certification targets and return normalized origin.
+
+    Args:
+        raw_url: Candidate base URL supplied by the operator.
+
+    Returns:
+        Trimmed HTTPS origin without a trailing slash.
+
+    Raises:
+        ValueError: If the URL is not `https://` or omits a hostname.
+    """
+    # Strip surrounding whitespace and trailing slashes before URL parsing.
     cleaned = raw_url.strip().rstrip("/")
     parsed = urlparse(cleaned)
+    # Fail closed on non-HTTPS schemes or hostless targets.
     if parsed.scheme != "https" or not parsed.hostname:
         raise ValueError(f"Remote verification requires an https:// URL with a hostname (got {raw_url!r}).")
     return cleaned
 
 
 def default_browser_for_platform(system_name: str | None = None) -> str:
-    """Select the default installed Playwright browser channel for the active OS."""
+    """Select the default installed Playwright browser channel for the active OS.
+
+    Args:
+        system_name: Optional OS name override (defaults to `platform.system()`).
+
+    Returns:
+        Playwright browser channel identifier (`msedge` or `chromium`).
+    """
+    # Normalize the OS identifier for cross-platform channel selection.
     sys_name = (system_name or platform.system()).strip().lower()
     if sys_name == "windows":
         return "msedge"
+    # Prefer installed Edge on macOS and Chromium elsewhere.
     if sys_name == "darwin":
         return "msedge"
     return "chromium"
 
 
 def normalize_ca_cert_path(ca_cert: str | None) -> str | None:
-    """Expand user home shortcuts (`~`) on an optional CA certificate bundle path."""
+    """Expand user home shortcuts (`~`) on an optional CA certificate bundle path.
+
+    Args:
+        ca_cert: Optional path string to an exported Caddy Root CA certificate.
+
+    Returns:
+        Expanded filesystem path string, or `None` when omitted.
+    """
+    # Return None when no custom CA bundle was supplied.
     cleaned = (ca_cert or "").strip()
     if not cleaned:
         return None
@@ -85,11 +126,23 @@ def normalize_ca_cert_path(ca_cert: str | None) -> str | None:
 
 
 def check_remote_https_health(base_url: str, *, ca_cert: str | None = None, timeout: int = 10) -> RemoteStepResult:
-    """Verify strict TLS HTTPS reachability at `/caddy-healthz`."""
+    """Verify strict TLS HTTPS reachability at `/caddy-healthz`.
+
+    Args:
+        base_url: Normalized HTTPS origin of the target EduOSS host.
+        ca_cert: Optional path to a custom CA certificate bundle.
+        timeout: HTTP request timeout in seconds.
+
+    Returns:
+        `RemoteStepResult` describing the strict-TLS health probe outcome.
+    """
+    # Resolve optional CA bundle while keeping TLS verification strictly enabled.
     resolved_ca = normalize_ca_cert_path(ca_cert)
     verify: bool | str = resolved_ca if resolved_ca else True
+    # Execute strict HTTPS health probe against Caddy's dedicated endpoint.
     resp = requests.get(f"{base_url}/caddy-healthz", verify=verify, timeout=timeout)
     passed = resp.status_code == 200
+    # Package structured probe telemetry for the certification summary.
     return {
         "check": "strict_https_healthz",
         "passed": passed,
@@ -99,7 +152,16 @@ def check_remote_https_health(base_url: str, *, ca_cert: str | None = None, time
 
 
 def check_remote_ollama_blocked(base_url: str, *, timeout: int = 3) -> RemoteStepResult:
-    """Verify external Ollama port `:11434` is blocked on non-loopback remote hosts."""
+    """Verify external Ollama port `:11434` is blocked on non-loopback remote hosts.
+
+    Args:
+        base_url: Normalized HTTPS origin of the target EduOSS host.
+        timeout: Connection timeout in seconds for the negative port probe.
+
+    Returns:
+        `RemoteStepResult` indicating whether `:11434` is properly unreachable.
+    """
+    # Skip external firewall checks when targeting loopback development hosts.
     host = (urlparse(base_url).hostname or "").strip().lower()
     if host in _LOOPBACK_HOSTS:
         return {
@@ -107,8 +169,10 @@ def check_remote_ollama_blocked(base_url: str, *, timeout: int = 3) -> RemoteSte
             "passed": True,
             "detail": f"Loopback host {host}; external LAN firewall check skipped.",
         }
+    # Probe TCP :11434 directly; any HTTP response signals an exposed Ollama port.
     try:
         resp = requests.get(f"http://{host}:11434/api/tags", timeout=timeout)
+        # Report a hard security failure when the Ollama API responds remotely.
         return {
             "check": "ollama_port_blocked",
             "passed": False,
@@ -118,6 +182,7 @@ def check_remote_ollama_blocked(base_url: str, *, timeout: int = 3) -> RemoteSte
                 "Lock down :11434 via `scripts/setup_center_node.py --platform auto`."
             ),
         }
+    # Treat connection refusal or timeout as expected perimeter isolation.
     except requests.RequestException:
         return {
             "check": "ollama_port_blocked",
@@ -137,7 +202,22 @@ def build_remote_suite_commands(
     include_ide_notebook: bool = False,
     skip_browser: bool = False,
 ) -> list[tuple[str, list[str]]]:
-    """Build the ordered remote certification command list."""
+    """Build the ordered remote certification command list.
+
+    Args:
+        python_bin: Path to the Python executable used to spawn child suites.
+        base_url: Normalized HTTPS origin of the target EduOSS host.
+        mode: Active verification posture (`demo` or `standup`).
+        browser: Playwright browser channel name.
+        include_mlflow: Whether to include MLflow browser probes.
+        include_ide: Whether to include VSCodium IDE browser probes.
+        include_ide_notebook: Whether to execute the VSCodium notebook probe.
+        skip_browser: Whether to omit the Playwright browser E2E suite.
+
+    Returns:
+        Ordered list of `(check_name, argv)` command tuples.
+    """
+    # Always schedule Diamond E2E and adversarial Red-Team suites first.
     cmds: list[tuple[str, list[str]]] = [
         (
             "diamond_e2e",
@@ -148,7 +228,9 @@ def build_remote_suite_commands(
             [python_bin, "scripts/security_redteam.py", "--mode", mode, "--base-url", base_url],
         ),
     ]
+    # Append strict-TLS Playwright Portal E2E unless explicitly skipped.
     if not skip_browser:
+        # Assemble base Playwright invocation with strict TLS enabled.
         e2e_cmd = [
             python_bin,
             "scripts/verify_portal_e2e.py",
@@ -158,6 +240,7 @@ def build_remote_suite_commands(
             browser,
             "--strict-tls",
         ]
+        # Attach optional profile-gated browser verification flags.
         if include_mlflow:
             e2e_cmd.append("--include-mlflow")
         if include_ide:
@@ -182,12 +265,31 @@ def run_remote_verification(
     on_step_start: Callable[[int, int, str], None] | None = None,
     on_step_done: Callable[[RemoteStepResult], None] | None = None,
 ) -> RemoteVerificationSummary:
-    """Run all non-destructive strict-TLS remote certification gates against an EduOSS host."""
+    """Run all non-destructive strict-TLS remote certification gates against an EduOSS host.
+
+    Args:
+        base_url: Target HTTPS Portal origin.
+        mode: Requested mode (`auto`, `demo`, or `standup`).
+        browser: Optional Playwright browser channel override.
+        ca_cert: Optional path to exported Caddy Root CA certificate.
+        include_mlflow: Include MLflow browser verification.
+        include_ide: Include VSCodium IDE browser verification.
+        include_ide_notebook: Execute VSCodium notebook during browser verification.
+        skip_browser: Skip Playwright browser verification.
+        repo_root: Repository root working directory for child commands.
+        on_step_start: Optional callback invoked before each step starts.
+        on_step_done: Optional callback invoked immediately after each step finishes.
+
+    Returns:
+        Aggregated `RemoteVerificationSummary` with per-step outcomes and pass flag.
+    """
+    # Normalize target origin, mode, browser channel, and CA bundle path.
     normalized_url = validate_remote_base_url(base_url)
     effective_mode = resolve_remote_mode(mode)
     selected_browser = (browser or "").strip() or default_browser_for_platform()
     resolved_ca = normalize_ca_cert_path(ca_cert)
     steps: list[RemoteStepResult] = []
+    # Pre-build child suite commands so total step count is known up front.
     cmds = build_remote_suite_commands(
         python_bin=sys.executable,
         base_url=normalized_url,
@@ -201,10 +303,12 @@ def run_remote_verification(
     total_steps = 2 + len(cmds)
 
     def _record(step: RemoteStepResult) -> None:
+        """Append `step` to results and emit live completion callback if configured."""
         steps.append(step)
         if on_step_done is not None:
             on_step_done(step)
 
+    # Step 1: verify strict-TLS HTTPS reachability on `/caddy-healthz`.
     if on_step_start is not None:
         on_step_start(1, total_steps, "strict_https_healthz")
     t0 = time.monotonic()
@@ -212,6 +316,7 @@ def run_remote_verification(
         res_health = check_remote_https_health(normalized_url, ca_cert=resolved_ca)
         res_health["elapsed_s"] = round(time.monotonic() - t0, 2)
         _record(res_health)
+    # Record connection/TLS errors cleanly instead of crashing the runner.
     except (requests.RequestException, OSError) as exc:
         _record(
             {
@@ -222,6 +327,7 @@ def run_remote_verification(
             }
         )
 
+    # Step 2: verify external Ollama port `:11434` is blocked from remote clients.
     if on_step_start is not None:
         on_step_start(2, total_steps, "ollama_port_blocked")
     t1 = time.monotonic()
@@ -229,18 +335,22 @@ def run_remote_verification(
     res_ollama["elapsed_s"] = round(time.monotonic() - t1, 2)
     _record(res_ollama)
 
+    # Execute downstream E2E and red-team suites only when preflight checks passed.
     if all(bool(s.get("passed")) for s in steps):
+        # Propagate custom CA bundle path to child Python requests and Playwright probes.
         env_extra: dict[str, str] = {}
         if resolved_ca:
             env_extra["EDUOSS_CA_CERT"] = resolved_ca
             env_extra["REQUESTS_CA_BUNDLE"] = resolved_ca
         run_env = {**os.environ, **env_extra}
+        # Run each certification command sequentially and capture concise tail output.
         for idx, (name, cmd) in enumerate(cmds, start=3):
             if on_step_start is not None:
                 on_step_start(idx, total_steps, name)
             ts = time.monotonic()
             res = subprocess.run(cmd, cwd=repo_root, env=run_env, capture_output=True, text=True, check=False)
             tail = ((res.stdout or "") + "\n" + (res.stderr or "")).strip().splitlines()[-3:]
+            # Record exit status, elapsed duration, and trailing diagnostic lines.
             _record(
                 {
                     "check": name,
@@ -251,6 +361,7 @@ def run_remote_verification(
                 }
             )
 
+    # Return final structured certification summary.
     return {
         "base_url": normalized_url,
         "mode": effective_mode,
@@ -261,16 +372,27 @@ def run_remote_verification(
 
 
 def _step_hint(check_name: str) -> str:
+    """Return an optional human progress hint for long-running verification steps."""
     if check_name == "portal_browser_e2e":
         return " (testing 4 personas across consoles — may take 20-60s)"
     return ""
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Parse CLI arguments, execute remote certification, and print human or JSON results.
+
+    Args:
+        argv: Optional argument list override for testing.
+
+    Returns:
+        Process exit code (`0` on full pass, `1` on any failed check).
+    """
+    # Configure CLI flags for remote target, posture, browser, and CA trust bundle.
     parser = argparse.ArgumentParser(description="Run strict-TLS cross-platform remote certification against an EduOSS host.")
     parser.add_argument("--base-url", required=True, help="Target HTTPS Portal origin (e.g., https://demo.university.edu)")
     parser.add_argument("--mode", choices=("auto", "demo", "standup"), default="auto", help="Certification posture (default: auto)")
     parser.add_argument("--browser", default="", help="Playwright browser channel (msedge, chrome, webkit, firefox, chromium)")
+    # Register optional CA bundle, profile toggles, and JSON output flag.
     parser.add_argument("--ca-cert", default="", help="Optional path to exported eduoss-caddy-root-ca.crt for strict TLS")
     parser.add_argument("--include-mlflow", action="store_true", help="Include MLflow checks in browser E2E")
     parser.add_argument("--include-ide", action="store_true", help="Include VSCodium IDE checks in browser E2E")
@@ -280,20 +402,24 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     def _on_start(idx: int, total: int, name: str) -> None:
+        """Print a flushed progress banner before each step starts."""
         print(f"  [{idx}/{total}] Running {name}{_step_hint(name)}...", flush=True)
 
     def _on_done(step: RemoteStepResult) -> None:
+        """Print a flushed pass/fail summary line with elapsed timing after each step."""
         tag = "PASS" if step.get("passed") else "FAIL"
         elapsed = step.get("elapsed_s")
         timing = f" ({elapsed:.1f}s)" if isinstance(elapsed, (int, float)) else ""
         print(f"[{tag}] {step.get('check')}{timing}: {step.get('detail')}", flush=True)
 
+    # Emit an initial target banner when running in interactive human-readable mode.
     if not args.json:
         target = validate_remote_base_url(args.base_url)
         eff_mode = resolve_remote_mode(args.mode)
         sel_browser = (args.browser or "").strip() or default_browser_for_platform()
         print(f"==> Remote verification against {target} (mode={eff_mode}, browser={sel_browser})", flush=True)
 
+    # Execute all remote verification gates with optional live progress streaming.
     summary = run_remote_verification(
         base_url=args.base_url,
         mode=args.mode,
@@ -306,6 +432,7 @@ def main(argv: list[str] | None = None) -> int:
         on_step_start=None if args.json else _on_start,
         on_step_done=None if args.json else _on_done,
     )
+    # Emit either machine-readable JSON or the final human-readable pass/fail banner.
     if args.json:
         print(json.dumps(summary, indent=2))
     else:
