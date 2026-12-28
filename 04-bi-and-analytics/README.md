@@ -33,7 +33,14 @@
 │   ├── bootstrap_superset.py              # Thin CLI entrypoint (--snapshot-only or full provisioning)
 │   └── institutional_analytics_dashboard.json # Single-source-of-truth Certified dashboard, RBAC & RLS spec
 └── tests/
-    └── test_bi_semantic_guardrails.py     # BI, FERPA suppression & EduAI guardrail tests
+    ├── conftest.py                        # Shared test helpers & canonical paths
+    ├── test_cookbook_and_calendar.py      # Cookbook CMS, edit locks & planning/refresh calendars
+    ├── test_eduai_guardrails.py           # EduAI sensitivity, AST allowlist, FIFO queue & Ollama
+    ├── test_ml_gateway_dfw_pipeline.py    # XGBoost gateway DFW ML & fairness tests
+    ├── test_multiuser_workspace_broker.py # Multi-user VSCodium & Tabularis broker tests
+    ├── test_platform_hardening.py         # Compose hardening, CI permissions, secrets & DR
+    ├── test_portal_and_sso.py             # Portal, Caddy routing, OIDC/MFA & SSO bridges
+    └── test_superset_guardrails.py        # Superset perimeter, FERPA suppression & snapshots
 ```
 
 ---
@@ -44,7 +51,7 @@
 - [x] **Multi-Tab Certified Analytics (`superset/bootstrap_superset.py` & `institutional_analytics_dashboard.json`):** Provisioned **`edu-oss Institutional Analytics (Certified)`** across *Enrollment & Census*, *Retention & Equity Gaps*, *Course Bottlenecks & DFW*, *Net Tuition & Aid*, *Admissions & 6-Yr Grad*, and *Planning & Refresh* with Okabe-Ito colorblind-safe palette, `snapshot_type = 'census'` watermark, `headcount_by_student_campus` vs. `sch_by_class_campus`, native Term/Campus filters, and `suppression_status` / `cohort_n_suppressed` fields.
 - [x] **Governed ML Pipeline (`ml/gateway_dfw_xgboost.py`):** Trains calibrated `XGBoost` `QuantileDMatrix` gateway DFW risk models over `L2` features with `TreeSHAP` model cards, Pell demographic-parity fairness auditing, S3 MinIO archival, and MLflow experiment tracking (`--profile ml`, `--static-prefix /mlflow`).
 - [x] **EduAI Local Assistant (`ai_assistant/`):** Built sensitivity-gated local Ollama assistant (`:8502`) enforcing role-scoped RBAC/RLS (`provost_user`, `ir_analyst_user`, `dean_eng_user`), post-execution `n < 10` suppression, thread-safe role-scoped history + append-only audit log, and guardrail-validated Frappe Helpdesk + Superset SQL Lab escalation.
-- [x] **BI Guardrail & Accessibility Verification (`tests/test_bi_semantic_guardrails.py`):** Verified via `pytest` (`make test`) that `institutional_analytics_dashboard.json` and `bootstrap_superset.py` touch only `L1_Public`/`L2_Internal` `main_semantic` / `main_gold` datasets (never `raw_sis`, live `*_vw`, or `L4_Restricted` marts), enforce FERPA small-cell suppression, and enforce EduAI + Superset RLS rules.
+- [x] **BI Guardrail & Accessibility Verification (`tests/test_superset_guardrails.py`, `tests/test_eduai_guardrails.py`):** Verified via `pytest` (`make test`) that `institutional_analytics_dashboard.json` and `bootstrap_superset.py` touch only `L1_Public`/`L2_Internal` `main_semantic` / `main_gold` datasets (never `raw_sis`, live `*_vw`, or `L4_Restricted` marts), enforce FERPA small-cell suppression, and enforce EduAI + Superset RLS rules.
 - [x] **Visualization & Accessibility Standards (ADA Title II / WCAG 2.1 AA Target):** Implemented `okabeIto` colorblind-safe palette in `superset_config.py`, direct data labels (`show_value`, `key_value_percent`), descriptive chart captions, and paired WCAG summary tables.
 - [x] **Automated BI-Level RBAC & RLS (`bootstrap_superset.py`):** Idempotently provisions `EduOSS_Provost` (`provost_user`, full university visibility) and `EduOSS_Dean_ENG` (`dean_eng_user`, `ENG`-scoped RLS, NTR excluded) directly via Superset's REST API.
 - [x] **1-Page Campus Data Literacy Guide (`Campus-Data-Literacy-Guide.md`):** Published guide covering empirical overnight batch windows (`03:30 AM` Dagster refresh), 10th-day census freezes, `headcount_by_student_campus` vs. `sch_by_class_campus`, FERPA `n < 10` suppression, and RLS roles.
