@@ -43,6 +43,11 @@ case "$ROLE" in
     python /app/05-service-delivery-and-pm/ticketing/build_cookbook.py
     exec python /app/04-bi-and-analytics/ai_assistant/web_app.py
     ;;
+  authz-pdp)
+    export EDUOSS_PDP_HOST="${EDUOSS_PDP_HOST:-0.0.0.0}"
+    export EDUOSS_PDP_PORT="${EDUOSS_PDP_PORT:-8503}"
+    exec python /app/scripts/authz_pdp.py
+    ;;
   *)
     exec "$@"
     ;;

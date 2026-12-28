@@ -1034,6 +1034,44 @@ services:
     networks:
       - eduoss_data_internal
 
+  authz-pdp:
+    <<: *hardened_security
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.5.0}
+    pull_policy: ${EDUOSS_PULL_POLICY:-missing}
+    restart: unless-stopped
+    logging: *default_logging
+    pids_limit: 64
+    cpus: 0.25
+    mem_limit: 64m
+    tmpfs:
+      - /tmp:mode=1777
+      - /app/logs:mode=1777
+    command: ["authz-pdp"]
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      EDUOSS_ENV: ${EDUOSS_ENV:-demo}
+      EDUOSS_SECURITY_PROFILE: ${EDUOSS_SECURITY_PROFILE:-demo}
+      EDUOSS_RBAC_MODE: ${EDUOSS_RBAC_MODE:-ui_managed}
+      EDUOSS_ALLOW_UI_L4_GRANT: ${EDUOSS_ALLOW_UI_L4_GRANT:-true}
+      EDUOSS_CRYPTO_PROFILE: ${EDUOSS_CRYPTO_PROFILE:-classical_modern}
+      OIDC_ROLE_MAPPING_JSON: ${OIDC_ROLE_MAPPING_JSON:-}
+      EDUOSS_PDP_HOST: 0.0.0.0
+      EDUOSS_PDP_PORT: "8503"
+    volumes:
+      - ../data/audit:/app/data/audit:rw
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8503/healthz >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - eduoss_data_internal
+
   mailpit:
     <<: *hardened_security
     image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
@@ -1194,6 +1232,8 @@ services:
       - "host.docker.internal:host-gateway"
     depends_on:
       eduai:
+        condition: service_healthy
+      authz-pdp:
         condition: service_healthy
       oauth2-proxy:
         condition: service_started

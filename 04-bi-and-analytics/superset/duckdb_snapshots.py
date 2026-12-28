@@ -187,13 +187,39 @@ def _analyst_excluded_columns(policy: dict[str, bool]) -> set[str]:
     return excluded
 
 
+def _redaction_reason_for_column(col_name: str) -> tuple[str, str]:
+    """Return `(policy_flag, human_reason)` explaining why `col_name` was excluded from Analyst snapshots."""
+    low = col_name.strip().lower()
+    if low in _FORBIDDEN_PLAINTEXT_SSN_COLS:
+        return (
+            "unconditional_plaintext_ssn_block",
+            "Plaintext SSN is unconditionally excluded from interactive SQL/BI snapshots; use Dagster statutory exporters.",
+        )
+    if low in _NAME_CONTACT_COLS:
+        return (
+            "allow_student_names_and_contact",
+            "Excluded by active AnalystAccessPolicy / Role identity_columns setting (surrogate_keys_only).",
+        )
+    if low in _DOB_COLS:
+        return (
+            "allow_birth_date",
+            "Excluded by active AnalystAccessPolicy (allow_birth_date=false); use birth_year surrogate instead.",
+        )
+    if low in _SSN_HASH_COLS:
+        return (
+            "allow_ssn_hash_join_key",
+            "Excluded by active AnalystAccessPolicy (allow_ssn_hash_join_key=false).",
+        )
+    return ("data_perimeter_policy", "Excluded by active EduOSS Data & Privacy Perimeter policy.")
+
+
 def build_analyst_duckdb_snapshot(
     src_duckdb: Path = SRC_DUCKDB,
     analyst_duckdb: Path = ANALYST_DUCKDB,
     manifest_path: Path = DBT_MANIFEST,
     policy: dict[str, bool] | None = None,
 ) -> list[str]:
-    """Export policy-scoped L1-L3 Silver & Snapshot unit-record tables into a read-only v1.4.0 DuckDB file."""
+    """Export policy-scoped Silver & Snapshot unit-record tables into a read-only v1.4.0 DuckDB file."""
     pol = resolve_analyst_access_policy(policy)
     if not pol.get("enable_superset_analyst_db", True) or not src_duckdb.exists():
         return []
@@ -209,6 +235,7 @@ def build_analyst_duckdb_snapshot(
         tmp_duckdb.unlink()
 
     exported: list[str] = []
+    redacted_records: list[tuple[str, str, str, str, str]] = []
     conn = duckdb.connect(":memory:")
     try:
         conn.execute(f"ATTACH '{src_duckdb}' AS src (READ_ONLY)")
@@ -221,11 +248,14 @@ def build_analyst_duckdb_snapshot(
                 "ORDER BY ordinal_position",
                 [src_schema, tbl],
             ).fetchall()
-            kept_cols = [
-                f'"{c[0]}"'
-                for c in cols_rows
-                if str(c[0]).strip().lower() not in excluded_cols
-            ]
+            kept_cols: list[str] = []
+            for (raw_col,) in cols_rows:
+                col_str = str(raw_col)
+                if col_str.strip().lower() in excluded_cols:
+                    flag_name, reason = _redaction_reason_for_column(col_str)
+                    redacted_records.append((dst_schema, tbl, col_str, flag_name, reason))
+                else:
+                    kept_cols.append(f'"{col_str}"')
             if not kept_cols:
                 return
             conn.execute(f"CREATE SCHEMA IF NOT EXISTS anl.{dst_schema}")
@@ -300,6 +330,34 @@ def build_analyst_duckdb_snapshot(
                     t_str = str(tbl_name)
                     if t_str in eligible["main_silver"]:
                         _copy_filtered_table(silver_src_schema, "main_silver", t_str)
+
+        # 3. Self-documenting PII exclusion catalog (`main_snapshots.v_policy_redacted_columns`)
+        conn.execute("CREATE SCHEMA IF NOT EXISTS anl.main_snapshots")
+        conn.execute(
+            """
+            CREATE OR REPLACE TABLE anl.main_snapshots._policy_redacted_columns_src (
+                schema_name VARCHAR,
+                table_name VARCHAR,
+                column_name VARCHAR,
+                policy_flag VARCHAR,
+                exclusion_reason VARCHAR
+            )
+            """
+        )
+        if redacted_records:
+            conn.executemany(
+                "INSERT INTO anl.main_snapshots._policy_redacted_columns_src VALUES (?, ?, ?, ?, ?)",
+                redacted_records,
+            )
+        conn.execute(
+            """
+            CREATE OR REPLACE VIEW anl.main_snapshots.v_policy_redacted_columns AS
+            SELECT schema_name, table_name, column_name, policy_flag, exclusion_reason
+            FROM anl.main_snapshots._policy_redacted_columns_src
+            ORDER BY schema_name, table_name, column_name
+            """
+        )
+        exported.append("main_snapshots.v_policy_redacted_columns")
     finally:
         conn.close()
 

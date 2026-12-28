@@ -10,7 +10,13 @@ from collections.abc import Callable, Sequence
 
 import requests
 
-from scripts.brand_tokens import BRAND_PALETTE, FLAT_PILL_BUTTONS, FONT_SANS, KANBAN_STATUS_PILLS
+from scripts.brand_tokens import (
+    BRAND_PALETTE,
+    FLAT_PILL_BUTTONS,
+    FONT_SANS,
+    KANBAN_STATUS_PILLS,
+    render_corner_trigger_css,
+)
 from sso_auth import PLATFORM_LIGHT_THEME_STORAGE_DEFAULTS, render_local_storage_js
 
 _MLFLOW_HEALTH_CACHE: tuple[float, bool] = (0.0, False)
@@ -52,6 +58,7 @@ def render_portal_html(
     default_security_profile: str = "demo",
     calendar_provider: Callable[[], dict[str, object]] | None = None,
     ml_enabled_override: bool | None = None,
+    console_levels: dict[str, str] | None = None,
 ) -> str:
     r"""Render the lightweight EduOSS Platform Landing Portal (`/` behind Caddy)."""
     active_env = (eduoss_env or os.getenv("EDUOSS_ENV", default_env)).strip().lower() or "demo"
@@ -162,12 +169,36 @@ def render_portal_html(
         ),
     ]
 
+    _icon_to_console: dict[str, str] = {
+        "ai": "eduai",
+        "bi": "superset",
+        "helpdesk": "helpdesk",
+        "kanban": "kanban",
+        "hub": "hub",
+        "gov": "governance",
+        "docs": "cookbook",
+        "elt": "dagster",
+        "dba": "tabularis",
+        "ide": "vscodium",
+        "ml": "mlflow",
+        "storage": "minio",
+    }
+
+    def _console_allowed(icon_key: str, allowed_roles: set[str]) -> bool:
+        if icon_key == "ml" and not ml_enabled:
+            return False
+        if console_levels is not None:
+            cname = _icon_to_console.get(icon_key, "")
+            if cname and cname in console_levels:
+                return console_levels[cname] != "none"
+        return role in allowed_roles
+
     def _render_hero_cards() -> str:
         out: list[str] = []
         for idx, (title, desc, href, tag, meta_note, icon_key, allowed_roles, _) in enumerate(featured_consoles):
             svg = icons.get(icon_key, "")
             tone = "hero-ai" if idx == 0 else "hero-bi"
-            if role in allowed_roles:
+            if _console_allowed(icon_key, allowed_roles):
                 out.append(
                     f"""<a class="card-hero {tone}" href="{html.escape(href)}" target="_blank" rel="noopener noreferrer">
           <div class="hero-top">
@@ -206,7 +237,7 @@ def render_portal_html(
         out: list[str] = []
         for title, desc, href, tag, icon_key, allowed_roles, sub_action in console_list:
             svg = icons.get(icon_key, "")
-            if role in allowed_roles:
+            if _console_allowed(icon_key, allowed_roles):
                 sub_html = (
                     f'<a class="row-pill-link" href="{html.escape(sub_action[1])}" target="_blank" rel="noopener noreferrer">{html.escape(sub_action[0])}</a>'
                     if sub_action
@@ -395,8 +426,22 @@ def render_portal_html(
     p_low = KANBAN_STATUS_PILLS["low"]
     p_neu = KANBAN_STATUS_PILLS["neutral"]
 
-    # Future portal extension point: Admin-gated settings gear in `.controls` for visual role/RBAC/provision config
-    # (paired with dropping built-in Alpha from OIDC Provost/Analyst mappings in superset_config.py so roles stay toggleable).
+    has_settings_access = (
+        console_levels.get("settings", "none") != "none"
+        if console_levels is not None
+        else role == "admin"
+    )
+    settings_corner_html = (
+        f"""  <a class="edu-corner-trigger edu-corner-right" href="{html.escape(svc_href('/settings/', 'settings'))}" data-tip="Settings" aria-label="Settings">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="3"/>
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+    </svg>
+  </a>"""
+        if has_settings_access
+        else ""
+    )
+
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -971,6 +1016,7 @@ def render_portal_html(
       color: {p_high.fg};
     }}
     .cal-empty {{ font-size: 0.78rem; color: var(--muted); padding: 0.35rem 0; }}
+    {render_corner_trigger_css()}
   </style>
 </head>
 <body>
@@ -1048,6 +1094,7 @@ def render_portal_html(
       </div>
     </section>
   </div>
+{settings_corner_html}
   <script>
   try {{
     {render_local_storage_js(default_items=PLATFORM_LIGHT_THEME_STORAGE_DEFAULTS)}
