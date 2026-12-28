@@ -929,14 +929,15 @@ def test_m290_governance_manifest_superset_decomposition_and_caddy_snippets(
     ):
         assert hasattr(specs_mod, fn_name), f"Missing {fn_name} in superset.dashboard_specs"
 
-    # 3. Caddy RBAC snippets are single-source in both Caddyfiles (zero duplicated inline regexes per file)
+    # 3. Caddy RBAC snippets are single-source in both Caddyfiles and delegate to standalone authz-pdp:8503 (#293)
     for cname in ("deploy/Caddyfile", "deploy/Caddyfile.subdomains"):
         ctxt = (REPO_ROOT / cname).read_text(encoding="utf-8")
-        for snippet in ("(eduoss_edge_strip)", "(require_admin)", "(require_ops)", "(require_ide)", "(require_governance)", "(eduoss_tabularis_headers)"):
+        for snippet in ("(eduoss_edge_strip)", "(eduoss_pdp_auth)", "(require_admin)", "(require_ops)", "(require_ide)", "(require_governance)", "(eduoss_tabularis_headers)"):
             assert snippet in ctxt, f"{snippet} missing from {cname}"
-        assert ctxt.count("EDUOSS_OPS_GROUP_REGEX") == 1, f"Duplicate EDUOSS_OPS_GROUP_REGEX in {cname}"
-        assert ctxt.count("EDUOSS_GOV_GROUP_REGEX") == 1, f"Duplicate EDUOSS_GOV_GROUP_REGEX in {cname}"
-        assert ctxt.count("EDUOSS_IDE_GROUP_REGEX") == 1, f"Duplicate EDUOSS_IDE_GROUP_REGEX in {cname}"
+        assert ctxt.count("forward_auth authz-pdp:8503") == 1, f"Duplicate authz-pdp forward_auth in {cname}"
+        assert ctxt.count("import eduoss_pdp_auth console:dagster:read") == 1, f"Duplicate ops PDP guard in {cname}"
+        assert ctxt.count("import eduoss_pdp_auth console:governance:read") == 1, f"Duplicate gov PDP guard in {cname}"
+        assert ctxt.count("import eduoss_pdp_auth console:vscodium:read") == 1, f"Duplicate ide PDP guard in {cname}"
 
 
 
