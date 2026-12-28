@@ -111,7 +111,22 @@ def build_demo_env(
     oidc_issuer_url = (merged.get("OIDC_ISSUER_URL") or f"{base_url}/dex").strip()
     is_dex_issuer = oidc_issuer_url.rstrip("/").endswith("/dex") or "://dex:" in oidc_issuer_url
 
+    raw_sis_host = (merged.get("SIS_POSTGRES_HOST") or "").strip()
+    effective_sis_host = (
+        "sis-postgres"
+        if raw_sis_host.lower() in {"", "127.0.0.1", "localhost", "::1"}
+        else raw_sis_host
+    )
+    raw_ods_host = (merged.get("ODS_POSTGRES_HOST") or "").strip()
+    effective_ods_host = (
+        "sis-postgres"
+        if raw_ods_host.lower() in {"127.0.0.1", "localhost", "::1"}
+        else raw_ods_host
+    )
+
     defaults = {
+        "SIS_POSTGRES_HOST": effective_sis_host,
+        "ODS_POSTGRES_HOST": effective_ods_host,
         "EDUOSS_ENV": eduoss_env,
         "EDUOSS_SECURITY_PROFILE": sec_profile,
         "EDUOSS_ML_ENABLED": "true" if "ml" in profiles else "false",

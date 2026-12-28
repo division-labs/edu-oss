@@ -561,7 +561,19 @@ def test_demo_stack_and_stop_stack_lifecycle_configs(
     # 1. build_demo_env enforces turnkey OIDC/proxy/Portal defaults without mutating caller .env
     monkeypatch.delenv("EDUOSS_DOMAIN", raising=False)
     monkeypatch.delenv("COMPOSE_PROFILES", raising=False)
-    env = demo_mod["build_demo_env"]({"SIS_POSTGRES_PASSWORD": "local_pw"})
+    monkeypatch.delenv("SIS_POSTGRES_HOST", raising=False)
+    monkeypatch.delenv("ODS_POSTGRES_HOST", raising=False)
+    env = demo_mod["build_demo_env"](
+        {
+            "SIS_POSTGRES_PASSWORD": "local_pw",
+            "SIS_POSTGRES_HOST": "127.0.0.1",
+            "ODS_POSTGRES_HOST": "localhost",
+        }
+    )
+    assert env["SIS_POSTGRES_HOST"] == "sis-postgres"
+    assert env["ODS_POSTGRES_HOST"] == "sis-postgres"
+    remote_pg_env = demo_mod["build_demo_env"]({"SIS_POSTGRES_HOST": "sis.university.edu"})
+    assert remote_pg_env["SIS_POSTGRES_HOST"] == "sis.university.edu"
     assert env["EDUOSS_ENV"] == "demo"
     assert env["COMPOSE_PROFILES"] == "ods,demo-auth,admin,ide,mail-demo"
     assert env["OIDC_ISSUER_URL"] == "https://localhost/dex"
