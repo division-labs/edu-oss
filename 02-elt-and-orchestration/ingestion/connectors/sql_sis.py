@@ -1706,16 +1706,20 @@ def run_sql_sis_connector(
                 f"No matching {erp} vendor tables found in schema={schema!r} for tier={config.ingestion_tier}."
             )
 
+        # Resolve target schema name and configured dlt destination backend.
         dataset = config.raw_schema
         destination = resolve_dlt_destination(config)
 
+        # Initialize the dlt pipeline scoped to the active ERP and ingestion target.
         pipeline = dlt.pipeline(
             pipeline_name=f"campus_sql_{erp}_{config.ingestion_target}",
             destination=destination,
             # Land into `raw_<erp>` (e.g., `raw_banner`, `raw_peoplesoft`, `raw_jenzabar`).
             dataset_name=dataset,
         )
+        # Reconcile any interrupted dlt load packages before starting a fresh merge run.
         reconcile_pending_dlt_packages(pipeline, write_disposition="merge")
+        # Resolve schema evolution contract governing column additions and type drift.
         schema_contract = resolve_dlt_schema_contract()
         # Keep sequential extraction (max_parallel_items=1, workers=1) by default to protect source ERPs
         pipeline.extract(

@@ -671,9 +671,11 @@ def _evaluate_core(config: ScenarioConfig) -> tuple[
             TowerRow(
                 key="parallel_run_overlap",
                 label="Tick-Tock Parallel-Run & Backfill Overlap",
+                # SaaS baseline incurs zero dual-run overlap; OSS carries the transition delta.
                 saas_total=0.0,
                 oss_total=overlap_total,
                 delta=overlap_total,
+                # Format overlap terms and annualized duration into the TBM tower note.
                 note=(
                     f"{config.parallel_run_terms} term(s) at {config.terms_per_year}/yr "
                     f"({overlap_years:.2g} yr incumbent dual-run)"
@@ -1295,9 +1297,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--oss-y1-contractor", type=float, help="One-time Year-1 implementation contractor / hiring-lag backfill")
     parser.add_argument("--contingency-rate", type=float, help="OSS non-labor risk contingency rate (e.g., 0.10 to 0.20)")
     parser.add_argument("--ai-hardware", type=float, help="Year-1 CapEx for local AI hardware (0 to disable)")
-    # Register Year-1 capital grant offset and enrollment trajectory unit-cost flags
+    # Register Year-1 capital grant offset and parallel shadow-run overlap flags
     parser.add_argument("--one-time-grant", type=float, help="Year-1 capital reserve / Title III / modernization grant offset")
     parser.add_argument("--parallel-run-terms", type=int, help="Planned Tick-Tock parallel shadow-run & backfill overlap terms (e.g., 2 for Term 2 Tock + Term 3)")
+    # Register academic term cadence and enrollment trajectory unit-cost flags
     parser.add_argument("--terms-per-year", type=int, help="Major academic terms per fiscal year for overlap proration (conservative default: 2 semesters/yr)")
     parser.add_argument("--enrollment-change", type=float, help="Annual headcount change rate (e.g., -0.03 for -3%%/yr decline) to track $/student")
     return parser
@@ -1388,11 +1391,12 @@ def main(argv: list[str] | None = None) -> int:
         overrides["oss_contingency_rate"] = args.contingency_rate
     if args.ai_hardware is not None:
         overrides["oss_ai_hardware_year1"] = args.ai_hardware
-    # Apply Year-1 capital grant offset and enrollment trajectory overrides
+    # Apply Year-1 capital grant offset and Tick-Tock parallel shadow-run overrides
     if args.one_time_grant is not None:
         overrides["oss_one_time_grant_offset"] = args.one_time_grant
     if args.parallel_run_terms is not None:
         overrides["parallel_run_terms"] = args.parallel_run_terms
+    # Apply academic term cadence and annual enrollment trajectory overrides
     if args.terms_per_year is not None:
         overrides["terms_per_year"] = args.terms_per_year
     if args.enrollment_change is not None:

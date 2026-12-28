@@ -239,8 +239,10 @@ class EduossRuntimeConfig(BaseModel):
             "OIDC_CLIENT_SECRET": self.oidc_client_secret,
             "OAUTH2_PROXY_COOKIE_SECRET": self.oauth2_proxy_cookie_secret,
         }
+        # Require a strong local Postgres password only when this topology runs local ODS.
         if self.uses_local_ods:
             secret_fields["SIS_POSTGRES_PASSWORD"] = self.sis_postgres_password
+        # Enforce strong MLflow DB credentials whenever the ML profile or password is enabled.
         if self.ml_profile_enabled or self.mlflow_db_password:
             secret_fields["MLFLOW_DB_PASSWORD"] = self.mlflow_db_password
         # Reject any placeholder, known default, or insufficiently long production secret.
@@ -303,9 +305,11 @@ def validate_environment(
     default_erp = "synthetic" if source_mode == "synthetic" else "banner"
     source_erp = src.get("SOURCE_ERP", "").strip().lower() or default_erp
     ingestion_target = src.get("INGESTION_TARGET", "postgres_ods").strip().lower() or "postgres_ods"
+    # Resolve whether local Compose PostgreSQL ODS services are active for this environment.
     uses_local_ods = uses_local_postgres_ods(
         {**src, "SOURCE_MODE": source_mode, "INGESTION_TARGET": ingestion_target}
     )
+    # Default campus ingestion to Tier 1 and synthetic demo to full Tier 3.
     default_tier = "3" if source_mode == "synthetic" else "1"
     tier_raw = src.get("INGESTION_TIER", "").strip() or default_tier
     try:
@@ -366,10 +370,12 @@ def validate_environment(
         source_mode=source_mode,
         source_erp=source_erp,
         ingestion_target=ingestion_target,
+        # Pass resolved ODS topology flag, tier, and disk data-protection markers.
         uses_local_ods=uses_local_ods,
         ingestion_tier=tier_val,
         campus_marker_exists=campus_marker,
         synthetic_marker_exists=synthetic_marker,
+        # Detect whether demo auth profile or flag is active alongside the environment.
         demo_auth_enabled=("demo-auth" in compose_profiles) or demo_auth_flag,
         # Bind email relay mode and AI residency / VM memory sizing parameters.
         mail_demo_enabled=("mail-demo" in compose_profiles),

@@ -509,25 +509,38 @@ def _build_column_spec(
 
 
 def _extract_yaml_primary_key(mod: dict[str, Any]) -> tuple[str, ...]:
-    """Infer primary key columns from dbt model YAML meta, model tests, or column unique tests."""
+    """Infer primary key columns from dbt model YAML meta, model tests, or column unique tests.
+
+    Args:
+        mod: Parsed dbt model mapping from a ``schema.yml`` file.
+
+    Returns:
+        Ordered tuple of primary-key column names, or an empty tuple if none declared.
+    """
+    # Honor explicit `meta.primary_key` list first as the highest-priority grain declaration.
     meta_pk = (mod.get("meta") or {}).get("primary_key")
     if isinstance(meta_pk, list) and meta_pk:
         return tuple(str(c) for c in meta_pk)
+    # Fall back to model-level `unique_combination_of_columns` data_tests declarations.
     for test_entry in mod.get("data_tests") or mod.get("tests") or []:
         if isinstance(test_entry, dict):
             spec = test_entry.get("dbt_utils.unique_combination_of_columns") or test_entry.get(
                 "unique_combination_of_columns"
             )
+            # Extract composite key column list across both dbt v1.x and v1.10+ `arguments` syntax.
             if isinstance(spec, dict):
                 cols = spec.get("combination_of_columns") or (spec.get("arguments") or {}).get("combination_of_columns")
                 if isinstance(cols, list) and cols:
                     return tuple(str(c) for c in cols)
+    # Finally, infer a single-column primary key from the first column carrying a `unique` test.
     for col in mod.get("columns") or []:
         if not isinstance(col, dict) or not col.get("name"):
             continue
+        # Scan column data_tests for either bare `'unique'` or mapping `{'unique': ...}`.
         for t in col.get("data_tests") or col.get("tests") or []:
             if t == "unique" or (isinstance(t, dict) and "unique" in t):
                 return (str(col["name"]),)
+    # Return empty tuple when the model YAML declares no unique key constraint.
     return ()
 
 
@@ -631,6 +644,7 @@ def load_governance_manifest(
                 ferpa_tier=ferpa,
                 domain_owner=owner,
                 glossary_terms=m_terms,
+                # Store parsed column specs alongside inferred YAML primary key grain.
                 columns=cols,
                 primary_key=_extract_yaml_primary_key(mod),
             )
@@ -696,27 +710,34 @@ def load_governance_manifest(
         manifest_nodes = manifest.get("nodes") or {}
         inferred_manifest_pks: dict[str, tuple[str, ...]] = {}
         uid_to_fq: dict[str, str] = {}
+        # Index compiled model/snapshot unique IDs to normalized `schema.alias` keys.
         for uid, node in manifest_nodes.items():
             if not isinstance(node, dict) or node.get("resource_type") not in {"model", "snapshot"}:
                 continue
+            # Normalize physical schema and alias to lowercase `schema.table` lookup key.
             schema = str(node.get("schema") or "main")
             tname = str(node.get("alias") or node["name"])
             uid_to_fq[str(uid)] = f"{schema}.{tname}".lower()
+        # Walk compiled dbt test nodes to infer unique / composite primary keys per model.
         for node in manifest_nodes.values():
             if not isinstance(node, dict) or node.get("resource_type") != "test":
                 continue
+            # Resolve the target model attached to this test node and skip if already inferred.
             attached = str(node.get("attached_node") or "")
             target_fq = uid_to_fq.get(attached, "")
             if not target_fq or target_fq in inferred_manifest_pks:
                 continue
+            # Extract compiled test name and keyword arguments from test_metadata.
             tmeta = node.get("test_metadata") or {}
             tname = str(tmeta.get("name") or "")
             kwargs = tmeta.get("kwargs") or {}
+            # Record single-column `unique` or composite `unique_combination_of_columns` PKs.
             if tname == "unique" and kwargs.get("column_name"):
                 inferred_manifest_pks[target_fq] = (str(kwargs["column_name"]),)
             elif tname == "unique_combination_of_columns" and isinstance(kwargs.get("combination_of_columns"), list):
                 inferred_manifest_pks[target_fq] = tuple(str(c) for c in kwargs["combination_of_columns"])
 
+        # Overlay compiled dbt models and snapshots onto YAML governance metadata.
         for node in manifest_nodes.values():
             res_type = str(node.get("resource_type") or "")
             if res_type not in {"model", "snapshot"}:
@@ -740,15 +761,19 @@ def load_governance_manifest(
             # Inherit domain owner, glossary terms, and column specs from YAML before overlay.
             owner = str(meta.get("domain_owner") or (existing.domain_owner if existing else "IR_Director"))
             m_terms = tuple(str(t) for t in (meta.get("glossary_terms") or (existing.glossary_terms if existing else ())))
+            # Prefer explicit meta.primary_key, then manifest-inferred PK tests, then YAML PK.
             meta_pk = meta.get("primary_key")
             eff_pk = (
+                # Use explicit YAML/model `meta.primary_key` list when present and non-empty.
                 tuple(str(c) for c in meta_pk)
                 if isinstance(meta_pk, list) and meta_pk
                 else (
+                    # Fall back to compiled manifest unique tests or YAML-inferred key.
                     inferred_manifest_pks.get(fq)
                     or (existing.primary_key if existing else ())
                 )
             )
+            # Start from YAML columns so compiled metadata overlays without dropping descriptions.
             merged_cols = dict(existing.columns) if existing else {}
             for cname, cmeta in (node.get("columns") or {}).items():
                 # Skip non-mapping column metadata entries from custom dbt plugins.
@@ -780,6 +805,7 @@ def load_governance_manifest(
                 ferpa_tier=ferpa,
                 domain_owner=owner,
                 glossary_terms=m_terms,
+                # Attach merged column catalog and authoritative primary key tuple.
                 columns=merged_cols,
                 primary_key=eff_pk,
             )

@@ -101,10 +101,19 @@ def default_browser_for_platform(system_name: str | None = None) -> str:
 
 
 def normalize_ca_cert_path(ca_cert: str | None) -> str | None:
-    """Expand user home shortcuts (`~`) on an optional CA certificate bundle path."""
+    """Expand user home shortcuts (`~`) on an optional CA certificate bundle path.
+
+    Args:
+        ca_cert: Optional path to a PEM CA certificate bundle.
+
+    Returns:
+        Expanded filesystem path string, or ``None`` when blank.
+    """
+    # Strip whitespace and return None when no explicit CA bundle was provided.
     cleaned = (ca_cert or "").strip()
     if not cleaned:
         return None
+    # Expand leading `~` so TLS clients receive a concrete absolute path.
     return str(Path(cleaned).expanduser())
 
 
@@ -272,6 +281,7 @@ def run_remote_verification(
     normalized_url = validate_remote_base_url(base_url)
     effective_mode = resolve_remote_mode(mode)
     selected_browser = (browser or "").strip() or default_browser_for_platform()
+    # Expand optional CA cert path and initialize the ordered verification step list.
     resolved_ca = normalize_ca_cert_path(ca_cert)
     steps: list[RemoteStepResult] = []
 

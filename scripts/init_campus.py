@@ -718,6 +718,7 @@ def main(argv: list[str] | None = None) -> int:
         systems_summary = [s.model_dump() for s in prov_cfg.systems]
         # Forward selected runtime, OIDC, backup, and logging overrides into `.env`.
         for key in (
+            # Per-source ingestion target overrides and Compose profile activation.
             "EDUOSS_SOURCE_TARGETS_JSON",
             "COMPOSE_PROFILES",
             "EDUOSS_PEAK_BLACKOUT_WINDOWS",
@@ -736,6 +737,7 @@ def main(argv: list[str] | None = None) -> int:
             "EDUOSS_LOG_LEVEL",
             "OM_STRICT_SYNC",
         ):
+            # Copy non-empty provisioning overrides into the `.env` update map.
             if key in prov_env and prov_env[key]:
                 extra_env_updates[key] = prov_env[key]
         # Preview campus onboarding plan and secret-ref preflight on `--dry-run`.

@@ -650,58 +650,73 @@ def check_data_and_ferpa(
                 )
             )
     else:
+        # Synthetic mode uses demo fixtures, so campus Bronze contracts are advisory.
         results.append(CheckResult("data_ferpa", "bronze_schema_contract", STATUS_PASS, "Synthetic mode active (campus contract gate optional)"))
 
+    # Resolve ODS topology to skip local Postgres RLS checks when running lakehouse-only or external ODS.
     ods_topo = resolve_ods_topology(env_map)
     if not ods_topo["uses_local_postgres"] and pg_inspector is None:
+        # Record a clean pass when no local Postgres ODS container is part of this topology.
         results.append(
             CheckResult(
                 "data_ferpa",
                 "postgres_rls_and_roles",
+                # Include resolved topology mode for diagnostic clarity.
                 STATUS_PASS,
                 f"Local PostgreSQL ODS skipped cleanly (topology={ods_topo['mode']})",
             )
         )
     else:
+        # Query live PostgreSQL roles and RLS policy counts via injected or default inspector.
         inspector = pg_inspector or _default_pg_inspector
         try:
             roles, policy_cnt = inspector(env_map)
+            # Flag any non-admin analyst role with superuser or BYPASSRLS privileges.
             bad_roles = [name for name, is_super, bypass in roles if is_super or bypass]
             if bad_roles:
+                # Fail immediately if any analyst role can bypass Row-Level Security.
                 results.append(
                     CheckResult(
                         "data_ferpa",
                         "postgres_rls_and_roles",
+                        # Surface offending role names and SQL remediation files.
                         STATUS_FAIL,
                         f"Privileged bypass on non-admin roles: {', '.join(bad_roles)}",
                         "Re-apply `01-oltp-olap-and-dba/sql/rls_policies.sql` & `analyst_rbac_roles.sql`.",
                     )
                 )
             elif not roles or policy_cnt == 0:
+                # Fail when expected RBAC roles or RLS policies are absent from the database.
                 results.append(
                     CheckResult(
                         "data_ferpa",
                         "postgres_rls_and_roles",
+                        # Include observed role and policy counts in the failure diagnostic.
                         STATUS_FAIL,
                         f"Missing RBAC roles ({len(roles)}) or RLS policies ({policy_cnt})",
                         "Apply `01-oltp-olap-and-dba/sql/rls_policies.sql` & `analyst_rbac_roles.sql`.",
                     )
                 )
             else:
+                # Confirm all non-admin roles enforce NOBYPASSRLS and active policies exist.
                 results.append(
                     CheckResult(
                         "data_ferpa",
                         "postgres_rls_and_roles",
+                        # Report verified role and RLS policy counts.
                         STATUS_PASS,
                         f"Verified {len(roles)} NOBYPASSRLS non-superuser roles and {policy_cnt} RLS policies",
                     )
                 )
         except (OSError, RuntimeError, ValueError, psycopg2.Error) as exc:
+            # Treat unreachable Postgres as FAIL in production/sandbox and WARN in local demo mode.
             st = STATUS_FAIL if eduoss_env in {"production", "sandbox"} else STATUS_WARN
+            # Record Postgres reachability diagnostic with recovery hint.
             results.append(
                 CheckResult(
                     "data_ferpa",
                     "postgres_rls_and_roles",
+                    # Surface connection error and stack startup command.
                     st,
                     f"PostgreSQL unreachable for RLS check ({exc})",
                     "Start the stack via `make demo-up` (or `make prod-up` in production).",

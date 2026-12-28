@@ -558,17 +558,29 @@ def provision_to_env_overrides(
     cfg: EduossProvisionConfig,
     detected_mem_gib: float | None = None,
 ) -> dict[str, str]:
-    """Translate a validated `EduossProvisionConfig` into `.env` / Compose environment variables."""
+    """Translate a validated ``EduossProvisionConfig`` into ``.env`` / Compose environment variables.
+
+    Args:
+        cfg: Validated institutional provisioning configuration model.
+        detected_mem_gib: Optional detected host RAM in GiB for auto-gating profiles.
+
+    Returns:
+        Dictionary of uppercase environment variable overrides ready for ``.env`` writes.
+    """
+    # Start from explicitly requested Compose profiles and enable mail-demo for Mailpit mode.
     base_profiles: list[ProfileName] = list(cfg.runtime.profiles)
     if cfg.email.mode == "mailpit_demo" and "mail-demo" not in base_profiles:
         base_profiles.append("mail-demo")
+    # Derive default ingestion target and per-source target map from enabled system definitions.
     active_sis = next((s for s in cfg.systems if s.enabled and s.system_role == "sis_erp"), None)
     default_target = active_sis.ingestion_target if active_sis else "postgres_ods"
+    # Build lowercase vendor -> ingestion_target dictionary across enabled systems.
     source_targets = {
         s.vendor.strip().lower(): s.ingestion_target
         for s in cfg.systems
         if s.enabled and s.vendor.strip()
     }
+    # Determine whether local Compose PostgreSQL ODS services should be activated via the `ods` profile.
     need_local_ods = uses_local_postgres_ods(
         {
             "SOURCE_MODE": cfg.source_mode,
@@ -576,16 +588,19 @@ def provision_to_env_overrides(
             "EDUOSS_SOURCE_TARGETS_JSON": json.dumps(source_targets, sort_keys=True),
         }
     )
+    # Insert or strip the `ods` Compose profile to match the resolved relational ODS topology.
     if need_local_ods and "ods" not in base_profiles:
         base_profiles.insert(0, "ods")
     elif not need_local_ods and "ods" in base_profiles:
         base_profiles = [p for p in base_profiles if p != "ods"]
 
+    # Gate optional memory-heavy Compose profiles against detected/configured host RAM.
     profiles = resolve_profiles(
         base_profiles,
         detected_mem_gib=detected_mem_gib,
         configured_mem_gb=cfg.runtime.memory_gb,
     )
+    # Aggregate deduplicated peak blackout windows across all enabled campus connectors.
     all_blackouts: list[str] = []
     for sys_spec in cfg.systems:
         if sys_spec.enabled:
@@ -661,10 +676,11 @@ def provision_to_env_overrides(
         "OM_PREFERRED_JWS": crypto_pol.oidc_jws_algs[0],
         "EDUOSS_INTERNAL_TLS": "true" if cfg.security.internal_tls_enabled else "false",
         "EDUOSS_REQUIRE_FILE_SECRETS": "true" if cfg.security.require_file_secrets else "false",
-        # Source ERP mode, vendor adapter, ingestion target, and ingestion tier.
+        # Source ERP mode, vendor adapter, and default ingestion target.
         "SOURCE_MODE": cfg.source_mode,
         "SOURCE_ERP": active_sis.vendor.lower() if (cfg.source_mode == "campus" and active_sis) else "",
         "INGESTION_TARGET": default_target,
+        # Serialize per-source target overrides and active Bronze ingestion tier.
         "EDUOSS_SOURCE_TARGETS_JSON": json.dumps(source_targets, separators=(",", ":"), sort_keys=True) if source_targets else "",
         "INGESTION_TIER": str(active_sis.ingestion_tier if active_sis else 3),
         # Institutional academic calendar, fiscal year anchor, and public DNS/TLS domain settings.

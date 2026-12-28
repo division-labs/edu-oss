@@ -101,17 +101,31 @@ def _trigger_dagster_job_if_running(
     wait: bool = True,
     timeout_s: int = 900,
 ) -> tuple[str, str] | None:
-    """If Compose Dagster is running, launch ``job_name`` via GraphQL so QueuedRunCoordinator serializes writes."""
+    """If Compose Dagster is running, launch ``job_name`` via GraphQL so QueuedRunCoordinator serializes writes.
+
+    Args:
+        repo_root: Repository root directory (reserved for interface parity).
+        job_name: Target Dagster job identifier to launch.
+        wait: When ``True``, poll Dagster GraphQL until the run reaches a terminal status.
+        timeout_s: Maximum wall-clock seconds to wait for run completion.
+
+    Returns:
+        Tuple of ``(run_id, status)`` when Compose Dagster handled the run, else ``None``.
+    """
+    # Import Compose network helpers lazily so pure-CLI commands avoid extra overhead.
     from scripts.runtime_env import detect_active_compose_project, run_in_app_network
 
+    # Return None immediately when no Compose Dagster stack is active on this host.
     _ = repo_root
     project = detect_active_compose_project()
     if not project:
         return None
+    # Normalize the configured Dagster path prefix and assemble the container-internal GraphQL URL.
     dagster_prefix = os.getenv("DAGSTER_PATH_PREFIX", "/dagster").strip()
     if dagster_prefix and not dagster_prefix.startswith("/"):
         dagster_prefix = "/" + dagster_prefix
     gql_url = f"http://127.0.0.1:3000{dagster_prefix}/graphql"
+    # Build inline Python GraphQL launcher script executed inside the Compose application network.
     probe = (
         "import json, os, sys, time, requests\n"
         f"url = {gql_url!r}\n"
@@ -139,34 +153,50 @@ def _trigger_dagster_job_if_running(
         "        status = sr.json()['data']['runOrError']['status']\n"
         "print(f'{run_id}:{status}')\n"
     )
+    # Run the GraphQL launcher inside the active Compose network so DuckDB writes stay serialized.
     res = run_in_app_network(project, ["python", "-c", probe], timeout=max(45, timeout_s + 30))
     if res.returncode != 0:
         raise RuntimeError(f"Dagster GraphQL launchRun failed: {res.stderr.strip() or res.stdout.strip()}")
+    # Parse final `<run_id>:<status>` line emitted by the GraphQL probe script.
     last_line = (res.stdout.strip().splitlines() or ["launched:UNKNOWN"])[-1]
     run_id, _, run_status = last_line.partition(":")
     return run_id, run_status or "UNKNOWN"
 
 
 def cmd_dbt_build(repo_root: Path = REPO_ROOT, *, direct: bool = False, wait: bool = True) -> int:
-    """Run unified dbt build using identical connector args as Dagster, or dispatch to Compose Dagster."""
+    """Run unified dbt build using identical connector args as Dagster, or dispatch to Compose Dagster.
+
+    Args:
+        repo_root: Repository root directory.
+        direct: When ``True``, bypass Compose Dagster detection and execute ``dbt`` directly on host.
+        wait: When ``True``, wait for Compose Dagster run completion and check terminal status.
+
+    Returns:
+        Exit status code (``0`` on success, ``1`` on failed Dagster run).
+    """
+    # Prefer dispatching through Compose Dagster when running so QueuedRunCoordinator avoids DuckDB locks.
     if not direct:
         dispatched = _trigger_dagster_job_if_running(repo_root, wait=wait)
         if dispatched is not None:
             run_id, run_status = dispatched
+            # Report remote Dagster run status and fail if synchronous wait observed non-SUCCESS.
             print(f"Compose Dagster run {run_id} finished with status={run_status}.")
             if wait and run_status != "SUCCESS":
                 return 1
             return 0
 
+    # Ensure ELT connector router is importable so host builds share Dagster's exact dbt CLI flags.
     elt_dir = str(repo_root / "02-elt-and-orchestration")
     if elt_dir not in sys.path:
         sys.path.insert(0, elt_dir)
     from ingestion.connectors.router import build_dbt_cli_args, load_connector_config
 
+    # Load active connector config and build deterministic dbt build arguments and environment.
     cfg = load_connector_config()
     dbt_args = build_dbt_cli_args(cfg)
     dbt_dir = repo_root / "02-elt-and-orchestration" / "university_analytics"
     dbt_bin = venv_executable("dbt", repo_root)
+    # Bind explicit DUCKDB_PATH so dbt targets the exact configured lakehouse database file.
     env = {**os.environ, "DUCKDB_PATH": str(cfg.duckdb_path)}
     # Install dbt packages, build/test all models, and compile docs catalog metadata.
     subprocess.run([str(dbt_bin), "deps"], cwd=dbt_dir, env=env, check=True)
@@ -185,25 +215,44 @@ def cmd_reconcile(
     marts: str = "",
     strict: bool = False,
 ) -> int:
-    """Run the contract-driven reconciliation engine against DuckDB and optional legacy baselines."""
+    """Run the contract-driven reconciliation engine against DuckDB and optional legacy baselines.
+
+    Args:
+        repo_root: Repository root directory (reserved for CLI handler symmetry).
+        legacy_schema: Optional legacy schema name inside the same DuckDB database.
+        legacy_db: Optional path to an external baseline DuckDB database file.
+        legacy_sql_uri: Optional read-only SQLAlchemy URI for external SQL reporting DB baselines.
+        offramp: Optional directory containing baseline Parquet/CSV mart exports.
+        marts: Optional comma-separated list of mart names to reconcile.
+        strict: When ``True``, exit ``1`` if any mart variance or check failure occurs.
+
+    Returns:
+        Exit status code (``0`` on pass/advisory, ``1`` on missing DB or strict failure).
+    """
+    # Import reconciliation engine lazily to keep CLI startup lightweight.
     from scripts.reconcile_engine import run_reconciliation
 
     try:
+        # Resolve CLI flag overrides with fallback to environment variables (`LEGACY_*`, `OFFRAMP`, `MARTS`).
         report = run_reconciliation(
             legacy_schema=legacy_schema or os.getenv("LEGACY_SCHEMA", ""),
             legacy_db=Path(legacy_db).expanduser() if legacy_db.strip() else (
                 Path(os.getenv("LEGACY_DB", "")).expanduser() if os.getenv("LEGACY_DB", "").strip() else None
             ),
+            # Forward optional SQLAlchemy URI and offramp directory baseline overrides.
             legacy_sql_uri=legacy_sql_uri or os.getenv("LEGACY_SQL_URI", ""),
             offramp_dir=Path(offramp).expanduser() if offramp.strip() else (
                 Path(os.getenv("OFFRAMP", "")).expanduser() if os.getenv("OFFRAMP", "").strip() else None
             ),
+            # Split comma-delimited mart filters and resolve strict exit enforcement flag.
             marts=tuple(m.strip() for m in (marts or os.getenv("MARTS", "")).split(",") if m.strip()),
             strict=bool(strict or os.getenv("STRICT", "").strip().lower() in {"1", "true", "yes"}),
         )
     except FileNotFoundError as exc:
+        # Surface actionable setup hint when the lakehouse DuckDB file has not been built yet.
         print(f"Reconciliation skipped/failed: {exc} (run `make seed && make dbt-build` first).")
         return 1
+    # Print concise reconciliation summary and enforce non-zero exit under strict mode on FAIL.
     print(report.format_summary())
     if report.strict and report.overall_status == "FAIL":
         return 1
@@ -374,25 +423,32 @@ def cmd_bronze_contract_check(
     elt_dir = str(repo_root / "02-elt-and-orchestration")
     if elt_dir not in sys.path:
         sys.path.insert(0, elt_dir)
+    # Import Bronze contract gate and connector config loader lazily.
     from ingestion.bronze_contract_gate import (
         probe_upstream_sources,
+        # Import scaffolding and validation helpers from the Bronze contract gate module.
         scaffold_adapter_files,
         validate_bronze_schema_contract,
     )
     from ingestion.connectors.router import load_connector_config
 
+    # Handle adapter scaffolding mode when `--scaffold <erp>` was passed.
     if scaffold.strip():
         target = Path(out_dir).expanduser() if out_dir.strip() else None
+        # Generate starter adapter SQL models and crosswalk seed skeletons.
         out_root, written = scaffold_adapter_files(scaffold.strip(), out_dir=target)
         print(f"Scaffolded {len(written)} adapter/seed file(s) under {out_root}")
         return 0
 
+    # Handle read-only upstream probing mode (`--probe`) with optional ERP override.
     if probe:
         env_override = dict(os.environ)
         if erp.strip():
+            # Force campus mode for the requested ERP slug during probe execution.
             env_override["SOURCE_MODE"] = "campus"
             env_override["SOURCE_ERP"] = erp.strip().lower()
         cfg = load_connector_config(env_override)
+        # Execute upstream schema probe and print tabular readiness summary.
         report = probe_upstream_sources(cfg)
         print(report.format_summary())
         return 0 if report.passed else 1
@@ -401,6 +457,7 @@ def cmd_bronze_contract_check(
     res = validate_bronze_schema_contract()
     for w in res.warnings:
         print(f"WARN: {w}")
+    # Summarize validated Bronze table and column counts on pass.
     print(f"Bronze contract gate PASSED ({res.checked_tables} tables, {res.checked_columns} columns).")
     return 0
 
@@ -547,10 +604,11 @@ def cmd_prod_up(repo_root: Path = REPO_ROOT) -> int:
             if os.getenv("EDUOSS_INTERNAL_TLS", "false").strip().lower() == "true":
                 ensure_internal_tls_certs(repo_root / "deploy" / "tls" / "certs")
                 compose_cmd.extend(["-f", "deploy/docker-compose.internal-tls.yml"])
-            # Attach NVIDIA GPU Compose overlay only when `gpu` profile and runtime are present.
+            # Attach local `ods` profile when required, and NVIDIA GPU overlay when runtime exists.
             profiles_cfg = {p.strip() for p in os.getenv("COMPOSE_PROFILES", "").split(",") if p.strip()}
             if uses_local_postgres_ods(os.environ) and "ods" not in profiles_cfg:
                 compose_cmd.extend(["--profile", "ods"])
+            # Probe host NVIDIA GPU runtime before adding the GPU Compose override file.
             if "gpu" in profiles_cfg:
                 _, has_nvidia_rt = detect_nvidia_gpu_and_runtime()
                 # Append NVIDIA GPU Compose overlay only when container runtime is installed.
@@ -716,16 +774,20 @@ def main(argv: list[str] | None = None) -> int:
     # Destructive confirmation and CA-rotation flags for `distclean` and `reset`.
     parser.add_argument("--confirm", action="store_true", help="Confirm destructive distclean execution")
     parser.add_argument("--rotate-ca", action="store_true", help="Also rotate local demo Root CA during reset")
+    # Bronze contract probing and ERP adapter scaffolding flags.
     parser.add_argument("--probe", action="store_true", help="Run read-only upstream connector contract probe")
     parser.add_argument("--scaffold", default="", help="Generate starter adapter SQL & crosswalk skeletons for ERP slug")
     parser.add_argument("--out", default="", help="Output directory for scaffolded adapter files")
     parser.add_argument("--erp", default="", help="Optional ERP override for bronze-contract-check --probe")
+    # Direct-host execution and async dispatch flags for `dbt-build`.
     parser.add_argument("--direct", action="store_true", help="Run dbt-build directly on host even if Compose Dagster is up")
     parser.add_argument("--no-wait", action="store_true", help="Return immediately after dispatching dbt-build to Compose Dagster")
+    # Legacy baseline target flags for contract-driven `reconcile`.
     parser.add_argument("--legacy-schema", default="", help="Legacy baseline schema for reconcile")
     parser.add_argument("--legacy-db", default="", help="External legacy DuckDB file for reconcile")
     parser.add_argument("--legacy-sql-uri", default="", help="Read-only SQLAlchemy URI for non-Postgres reporting DB baseline")
     parser.add_argument("--offramp", default="", help="Directory of baseline Parquet/CSV files for reconcile")
+    # Mart filter and strict exit-code controls for `reconcile`.
     parser.add_argument("--marts", default="", help="Comma-separated mart filter for reconcile")
     parser.add_argument("--strict", action="store_true", help="Exit non-zero if reconcile variances or errors occur")
     args = parser.parse_args(argv)
@@ -749,9 +811,11 @@ def main(argv: list[str] | None = None) -> int:
         "dbt-build": lambda: cmd_dbt_build(REPO_ROOT, direct=bool(args.direct), wait=not bool(args.no_wait)),
         "reconcile": lambda: cmd_reconcile(
             REPO_ROOT,
+            # Forward optional legacy schema, DuckDB path, and external SQLAlchemy URI.
             legacy_schema=args.legacy_schema,
             legacy_db=args.legacy_db,
             legacy_sql_uri=args.legacy_sql_uri,
+            # Forward optional offramp directory, mart filter, and strict failure flag.
             offramp=args.offramp,
             marts=args.marts,
             strict=bool(args.strict),
@@ -764,6 +828,7 @@ def main(argv: list[str] | None = None) -> int:
         "bronze-contract-check": lambda: cmd_bronze_contract_check(
             REPO_ROOT,
             probe=bool(args.probe),
+            # Forward adapter scaffolding slug, output dir, and probe ERP override.
             scaffold=args.scaffold,
             out_dir=args.out,
             erp=args.erp,

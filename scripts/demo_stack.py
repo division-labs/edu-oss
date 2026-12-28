@@ -119,13 +119,16 @@ def build_demo_env(
     source_erp = merged["SOURCE_ERP"].strip() if "SOURCE_ERP" in merged else ""
     ingestion_target = (merged.get("INGESTION_TARGET") or "postgres_ods").strip() or "postgres_ods"
     ingestion_tier = (merged.get("INGESTION_TIER") or "3").strip() or "3"
+    # Activate or omit the local Compose `ods` profile according to resolved ODS topology.
     local_ods_needed = uses_local_postgres_ods(
         {**merged, "SOURCE_MODE": source_mode, "INGESTION_TARGET": ingestion_target}
     )
+    # Prepend `ods` when local Postgres is required or strip it for external/lakehouse-only modes.
     if local_ods_needed and "ods" not in profiles:
         profiles.insert(0, "ods")
     elif not local_ods_needed and "ods" in profiles:
         profiles = [p for p in profiles if p != "ods"]
+    # Resolve OIDC issuer URL and detect whether embedded Dex handles authentication.
     oidc_issuer_url = (merged.get("OIDC_ISSUER_URL") or f"{base_url}/dex").strip()
     is_dex_issuer = oidc_issuer_url.rstrip("/").endswith("/dex") or "://dex:" in oidc_issuer_url
 
@@ -370,11 +373,23 @@ def _stage_a_services(
     *,
     include_local_ods: bool = True,
 ) -> list[str]:
-    """Return Stage A services; on >=10 GiB VMs pre-start slow non-DuckDB DB/init services concurrently."""
+    """Return Stage A services; on >=10 GiB VMs pre-start slow non-DuckDB DB/init services concurrently.
+
+    Args:
+        active_profiles: Active Docker Compose profile tuple for this deployment.
+        mem_gib: Detected Docker host RAM in GiB, or ``None`` if unknown.
+        include_local_ods: Whether local Compose ``sis-postgres`` should be started in Stage A.
+
+    Returns:
+        Ordered list of Compose service names to launch in Stage A.
+    """
+    # Always start MinIO and Dagster first; include `sis-postgres` only when local ODS is active.
     services = ["sis-postgres", "minio", "dagster-webserver"] if include_local_ods else ["minio", "dagster-webserver"]
+    # Pre-warm slow non-DuckDB metadata/helpdesk databases in parallel on >=10 GiB hosts.
     if mem_gib is None or mem_gib >= 10.0:
         services.extend(
             [
+                # Superset metadata DB and OpenMetadata relational backend.
                 "superset-db",
                 "openmetadata-mysql",
                 # Elastic/OpenSearch, Frappe MariaDB, and Redis caches.
@@ -547,29 +562,37 @@ def _seed_demo_if_needed(
             ui=ui,
         )
 
+        # Skip synthetic Postgres row-count probe when running campus mode or without local ODS.
         if skip_synthetic or not uses_local_postgres_ods(env):
             p_count = 0
         else:
+            # Query `sis_person_identity` inside the local Postgres container to detect prior seeding.
             cnt_res = subprocess.run(
                 [
                     "docker",
                     "exec",
+                    # Pass PGPASSWORD strictly in the container exec environment.
                     "-e",
                     f"PGPASSWORD={pg_pw}",
                     pg_ctr,
                     "psql",
+                    # Authenticate with configured Postgres admin user and target database.
                     "-U",
                     pg_user,
                     "-d",
                     pg_db,
+                    # Return bare integer row count without table formatting headers.
                     "-tAc",
                     "SELECT COUNT(*) FROM sis_person_identity;",
                 ],
+                # Capture stdout quietly and allow non-zero exit when tables are not created yet.
                 capture_output=True,
                 text=True,
                 check=False,
             )
+            # Parse row count on clean exit; default to zero when schema has not been initialized.
             p_count = int(cnt_res.stdout.strip() or "0") if cnt_res.returncode == 0 else 0
+        # Probe local DuckDB lakehouse readiness independently of Postgres seeding state.
         lakehouse_db = repo_root / "data" / "university_lakehouse.duckdb"
         lh_complete = False
         # Run container-side lakehouse schema check when DuckDB file already exists on disk.
@@ -1382,6 +1405,7 @@ def _resolve_demo_context(
     base_profiles = DEMO_PROFILES if (resolved_cfg_path is None or prov_mode == "demo") else ()
     raw_profiles = [*base_profiles, *provision_profiles, *extra_profiles]
     if resolved_cfg_path is None:
+        # Restrict auto-resolution inputs to typed ProfileName literals defined by provision_schema.
         known_set = frozenset({"ods", "demo-auth", "idp-mfa", "admin", "ide", "ml", "gpu", "decider", "mail-demo"})
         known_profiles: list[ProfileName] = []
         # Filter recognized `ProfileName` values before passing to `resolve_profiles`.
@@ -1979,18 +2003,22 @@ def demo_up(
                 ui=ui,
             )
 
+        # Step 3: Launch core data services (MinIO, Dagster, and local Postgres ODS when enabled).
         with ui.step("Starting core data services (MinIO, Dagster, optional Postgres ODS)", done_label="Core data services healthy"):
             stop_compose_stacks(action="stop")
             # Stage A: Start core data/ELT containers (and slow non-DuckDB DB/init services when RAM >= 10 GiB).
             include_local_ods = "ods" in active_profiles
             stage_a_cmd = [*_compose_cmd(repo_root, profiles=active_profiles), "up", "-d", "--no-build"]
             stage_a_cmd.extend(_stage_a_services(active_profiles, mem_gib, include_local_ods=include_local_ods))
+            # Start Stage A containers and wait for required healthchecks to pass.
             ui.run(stage_a_cmd, cwd=repo_root, env=env)
             ui.update("Waiting for core data service healthchecks")
             if include_local_ods:
                 _wait_for_container_healthy(_container_name("sis-postgres"), timeout_s=120)
+            # Ensure Dagster webserver is healthy before invoking lakehouse seed/build jobs.
             _wait_for_container_healthy(_container_name("dagster-webserver"), timeout_s=180)
 
+        # Step 4: Seed synthetic demo data and build DuckDB lakehouse when not yet initialized.
         fresh_seed = _seed_demo_if_needed(repo_root, env, scale=effective_scale, ui=ui, dev_mount=dev_mount)
 
         # Step 5: Launch full unified Portal stack including Caddy, Dex, and all web consoles.
