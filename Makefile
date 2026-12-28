@@ -117,8 +117,12 @@ dbt-build: ## Install dbt packages, run unified dbt Core build, and generate cat
 reconcile: ## Run dbt-audit-helper parallel-run shadow reconciliation across Gold marts
 	$(VENV_PY) scripts/eduoss_cli.py reconcile
 
-bronze-contract-check: ## Validate DuckDB Bronze tables & columns against active dbt adapter/staging contracts
-	$(VENV_PY) scripts/eduoss_cli.py bronze-contract-check
+PROBE ?= 0
+SCAFFOLD ?=
+OUT ?=
+ERP ?=
+bronze-contract-check: ## Validate Bronze contracts against dbt specs (PROBE=1 for upstream probe, SCAFFOLD=<erp> for starter views)
+	$(VENV_PY) scripts/eduoss_cli.py bronze-contract-check $(if $(filter 1 true yes,$(PROBE)),--probe,) $(if $(SCAFFOLD),--scaffold "$(SCAFFOLD)",) $(if $(OUT),--out "$(OUT)",) $(if $(ERP),--erp "$(ERP)",)
 
 MODE ?= quarterly
 audit: ## Generate governance & compliance reports (MODE=quarterly|signoff|access-review)
@@ -149,9 +153,10 @@ restore-live: ## Guarded live destructive restore (requires CONFIRM=1)
 
 ##@ Quality, Security & Docs
 
-lint: ## Lint Python (ruff + pyright) and SQL (sqlfluff)
+lint: ## Lint Python (ruff + pyright), Bronze contract parity, and SQL (sqlfluff)
 	$(VENV_BIN)/ruff check .
 	$(VENV_BIN)/pyright
+	$(VENV_PY) 02-elt-and-orchestration/ingestion/contract_registry.py --check
 	$(VENV_BIN)/sqlfluff lint 02-elt-and-orchestration/university_analytics/models
 	$(VENV_BIN)/sqlfluff lint --templater jinja 02-elt-and-orchestration/university_analytics/models/adapters
 

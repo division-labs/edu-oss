@@ -150,16 +150,31 @@ def university_analytics_dbt_assets(
     yield from dbt.cli(cli_args, context=context).stream()
 
 
+def _existing_gold_tables(duckdb_path: Path) -> set[str]:
+    """Return lowercase materialized table/view names present in ``main_gold``."""
+    if not duckdb_path.exists():
+        return set()
+    con = duckdb.connect(str(duckdb_path), read_only=True)
+    try:
+        rows = con.execute(
+            "SELECT LOWER(table_name) FROM information_schema.tables WHERE LOWER(table_schema) = 'main_gold';"
+        ).fetchall()
+        return {str(r[0]) for r in rows}
+    finally:
+        con.close()
+
+
 @asset(
     group_name="gold_distribution",
     deps=[university_analytics_dbt_assets],
 )
 def gold_marts_to_minio_parquet(context: AssetExecutionContext) -> str:
-    """Export curated Gold marts from DuckDB to MinIO as Zstd Parquet via Arrow.
+    """Export materialized Gold marts from DuckDB to MinIO as Zstd Parquet via Arrow.
 
     Uses DuckDB's ``.to_arrow_table()`` zero-copy C++ export piped directly into
     ``pyarrow.parquet.write_table`` in an in-memory ``BytesIO`` buffer, avoiding
-    Python tuple-by-tuple materialization.
+    Python tuple-by-tuple materialization. Higher-tier marts absent from the
+    active DuckDB snapshot are skipped cleanly.
 
     Args:
         context: Dagster execution context for MinIO upload logging.
@@ -178,6 +193,7 @@ def gold_marts_to_minio_parquet(context: AssetExecutionContext) -> str:
     from runtime_secrets import get_minio_client
 
     duckdb_path = _duckdb_path()
+    available_gold = _existing_gold_tables(duckdb_path)
     # Use least-privilege `gold-writer` MinIO IAM credentials (never root admin).
     client = get_minio_client("gold-writer")
     bucket = os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold")
@@ -194,10 +210,14 @@ def gold_marts_to_minio_parquet(context: AssetExecutionContext) -> str:
         "mart_course_bottlenecks",
         "mart_net_tuition_aid",
     ]
-    # Open DuckDB read-only to stream each Gold mart into Zstd Parquet buffers.
+    exported = 0
+    # Open DuckDB read-only to stream each materialized Gold mart into Zstd Parquet buffers.
     con = duckdb.connect(str(duckdb_path), read_only=True)
     try:
         for mart in marts:
+            if mart.lower() not in available_gold:
+                context.log.info(f"Skipping main_gold.{mart} (not materialized for active tier).")
+                continue
             # Zero-copy columnar export directly from DuckDB C++ buffers into PyArrow.
             table = con.sql(f"SELECT * FROM main_gold.{mart}").to_arrow_table()
             # Serialize Zstd-compressed Parquet into memory and rewind BytesIO to byte 0.
@@ -215,11 +235,13 @@ def gold_marts_to_minio_parquet(context: AssetExecutionContext) -> str:
                 length=len(data),
                 content_type="application/octet-stream",
             )
+            exported += 1
             # Log exported Gold row count and destination MinIO URI.
             context.log.info(f"Exported main_gold.{mart} ({table.num_rows} rows) -> s3://{bucket}/marts/{mart}.parquet")
     finally:
         # Release DuckDB read handle immediately after all mart uploads finish.
         con.close()
+    context.log.info(f"Exported {exported} materialized Gold marts to s3://{bucket}/marts/.")
     return "gold_exported"
 
 
@@ -234,19 +256,25 @@ def ml_gateway_dfw_scoring(context: AssetExecutionContext) -> str:
         Executes ``04-bi-and-analytics/ml/gateway_dfw_xgboost.py`` strictly
         against ``L2_Internal``/``L1_Public`` features and writes predictions
         back to Gold/MinIO/MLflow without ever touching ``L3``/``L4`` tables.
+        Skips cleanly when ``mart_course_bottlenecks`` is absent for the active tier.
 
     Args:
         context: Dagster execution context.
 
     Returns:
-        Run identifier string ``"ml_scored:<run_id>"``.
+        Run identifier string ``"ml_scored:<run_id>"`` or skip status marker.
     """
+    duckdb_path = _duckdb_path()
+    if "mart_course_bottlenecks" not in _existing_gold_tables(duckdb_path):
+        context.log.info("Skipping ML gateway DFW scoring (main_gold.mart_course_bottlenecks not materialized in active tier).")
+        return "ml_skipped:missing_tier2_mart"
+
     # Execute the ML scoring module via `runpy` so Dagster needs no package install of `04-bi-and-analytics`.
     script = REPO_ROOT / "04-bi-and-analytics" / "ml" / "gateway_dfw_xgboost.py"
     mod = runpy.run_path(str(script))
     # Train/score L2-only XGBoost DFW model and persist predictions to DuckDB + MinIO.
     metrics = mod["run_gateway_dfw_pipeline"](
-        duckdb_path=_duckdb_path(),
+        duckdb_path=duckdb_path,
         write_to_duckdb=True,
         upload_to_minio=True,
     )
@@ -361,41 +389,48 @@ def openmetadata_governance_sync(context: AssetExecutionContext) -> str:
     deps=[university_analytics_dbt_assets],
 )
 def phase6_statutory_and_sem_exports(context: AssetExecutionContext) -> str:
-    """Generate Phase 6 statutory/SEM exports and archive them to MinIO.
+    """Generate available Phase 6 statutory/SEM exports and archive them to MinIO.
 
     Produces State SLDS pipe-delimited files, 5-year SEM cohort forecasts,
-    NSC StudentTracker 3.0 request/audit files, HLC accreditation matrices, and
-    MAD drift reports, uploading each artifact to ``s3://<gold>/compliance/``.
+    NSC StudentTracker 3.0 request/audit files, accreditation matrices, and
+    MAD drift reports when prerequisite Gold marts exist, uploading each artifact
+    to ``s3://<gold>/compliance/``.
 
     Args:
         context: Dagster execution context.
 
     Returns:
-        Status marker ``"phase6_archived"``.
+        Status marker ``"phase6_archived:<count>"``.
     """
     import sys
 
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
     from runtime_secrets import get_minio_client
 
-    # Load all four Phase 6 statutory/SEM/accreditation generator scripts via `runpy`.
-    slds_mod = runpy.run_path(str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "state_slds" / "state_slds_export.py"))
-    sem_mod = runpy.run_path(str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "sem_forecast" / "sem_cohort_forecast.py"))
-    nsc_mod = runpy.run_path(str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "nsc" / "nsc_studenttracker_exchange.py"))
-    acc_mod = runpy.run_path(str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "dbt_marts" / "render_accreditation_matrix.py"))
+    available_gold = _existing_gold_tables(_duckdb_path())
+    artifacts: list[Path] = []
 
-    # Materialize pipe-delimited SLDS, SEM forecast, NSC files, and HLC Markdown matrix.
-    psv_path = slds_mod["export_slds_pipe_delimited"]()
-    sem_path = sem_mod["main"]()
-    # Generate outbound NSC StudentTracker 3.0 request and validate sample return file.
-    nsc_req = nsc_mod["generate_nsc_request_file"]()
-    nsc_aud = nsc_mod["validate_nsc_return_file"]()
-    acc_mod["main"]()
+    if "mart_census_control_totals" in available_gold:
+        slds_mod = runpy.run_path(str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "state_slds" / "state_slds_export.py"))
+        artifacts.append(slds_mod["export_slds_pipe_delimited"]())
+    else:
+        context.log.info("Skipping State SLDS export (mart_census_control_totals absent).")
+
+    if "mart_ipeds_retention" in available_gold and "mart_ipeds_gr_om_outcomes" in available_gold:
+        sem_mod = runpy.run_path(str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "sem_forecast" / "sem_cohort_forecast.py"))
+        nsc_mod = runpy.run_path(str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "nsc" / "nsc_studenttracker_exchange.py"))
+        acc_mod = runpy.run_path(str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "dbt_marts" / "render_accreditation_matrix.py"))
+        artifacts.append(sem_mod["main"]())
+        artifacts.append(nsc_mod["generate_nsc_request_file"]())
+        artifacts.append(nsc_mod["validate_nsc_return_file"]())
+        acc_mod["main"]()
+    else:
+        context.log.info("Skipping Tier 2/3 SEM, NSC & Accreditation exports (prerequisite marts not materialized).")
 
     # Upload statutory/SEM exports to `lakehouse-gold/compliance/` using `gold-writer`.
     client = get_minio_client("gold-writer")
     bucket = os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold")
-    for fpath in (psv_path, sem_path, nsc_req, nsc_aud):
+    for fpath in artifacts:
         # `fput_object` streams a local file path directly into MinIO S3 storage.
         client.fput_object(bucket, f"compliance/{fpath.name}", str(fpath))
         context.log.info(f"Archived {fpath.name} -> s3://{bucket}/compliance/{fpath.name}")
@@ -407,7 +442,7 @@ def phase6_statutory_and_sem_exports(context: AssetExecutionContext) -> str:
     drift_path = run_metadata_drift_profiler()
     client.fput_object(bucket, f"compliance/{drift_path.name}", str(drift_path))
     context.log.info(f"Archived {drift_path.name} -> s3://{bucket}/compliance/{drift_path.name}")
-    return "phase6_archived"
+    return f"phase6_archived:{len(artifacts)}"
 
 
 @asset(
