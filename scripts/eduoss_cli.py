@@ -65,26 +65,116 @@ def cmd_bootstrap(repo_root: Path = REPO_ROOT, *, remote_qa: bool = False) -> in
     return 0
 
 
-def cmd_dbt_build(repo_root: Path = REPO_ROOT) -> int:
+def _trigger_dagster_job_if_running(
+    repo_root: Path,
+    job_name: str = "eduoss_daily_elt_job",
+    *,
+    wait: bool = True,
+    timeout_s: int = 900,
+) -> tuple[str, str] | None:
+    """If Compose Dagster is running, launch ``job_name`` via GraphQL so QueuedRunCoordinator serializes writes."""
+    from scripts.runtime_env import detect_active_compose_project, run_in_app_network
+
+    _ = repo_root
+    project = detect_active_compose_project()
+    if not project:
+        return None
+    dagster_prefix = os.getenv("DAGSTER_PATH_PREFIX", "/dagster").strip()
+    if dagster_prefix and not dagster_prefix.startswith("/"):
+        dagster_prefix = "/" + dagster_prefix
+    gql_url = f"http://127.0.0.1:3000{dagster_prefix}/graphql"
+    probe = (
+        "import json, os, sys, time, requests\n"
+        f"url = {gql_url!r}\n"
+        "loc_q = '{ workspaceOrError { ... on Workspace { locationEntries { name locationOrLoadError { ... on RepositoryLocation { repositories { name } } } } } } }'\n"
+        "r = requests.post(url, json={'query': loc_q}, timeout=15)\n"
+        "r.raise_for_status()\n"
+        "entries = r.json()['data']['workspaceOrError']['locationEntries']\n"
+        "loc = entries[0]['name']\n"
+        "repo = entries[0]['locationOrLoadError']['repositories'][0]['name']\n"
+        "mut = 'mutation($ep: ExecutionParams!) { launchRun(executionParams: $ep) { __typename ... on LaunchRunSuccess { run { runId status } } ... on PythonError { message } } }'\n"
+        f"vars = {{'ep': {{'selector': {{'repositoryLocationName': loc, 'repositoryName': repo, 'jobName': {job_name!r}}}}}}}\n"
+        "res = requests.post(url, json={'query': mut, 'variables': vars}, timeout=20)\n"
+        "res.raise_for_status()\n"
+        "lr = res.json()['data']['launchRun']\n"
+        "assert lr['__typename'] == 'LaunchRunSuccess', lr\n"
+        "run_id = lr['run']['runId']\n"
+        "status = lr['run']['status']\n"
+        f"if {wait!r}:\n"
+        f"    deadline = time.monotonic() + {int(timeout_s)}\n"
+        "    sq = 'query($id: ID!) { runOrError(runId: $id) { ... on Run { status } } }'\n"
+        "    while status in {'QUEUED', 'NOT_STARTED', 'STARTING', 'STARTED'} and time.monotonic() < deadline:\n"
+        "        time.sleep(3)\n"
+        "        sr = requests.post(url, json={'query': sq, 'variables': {'id': run_id}}, timeout=15)\n"
+        "        sr.raise_for_status()\n"
+        "        status = sr.json()['data']['runOrError']['status']\n"
+        "print(f'{run_id}:{status}')\n"
+    )
+    res = run_in_app_network(project, ["python", "-c", probe], timeout=max(45, timeout_s + 30))
+    if res.returncode != 0:
+        raise RuntimeError(f"Dagster GraphQL launchRun failed: {res.stderr.strip() or res.stdout.strip()}")
+    last_line = (res.stdout.strip().splitlines() or ["launched:UNKNOWN"])[-1]
+    run_id, _, run_status = last_line.partition(":")
+    return run_id, run_status or "UNKNOWN"
+
+
+def cmd_dbt_build(repo_root: Path = REPO_ROOT, *, direct: bool = False, wait: bool = True) -> int:
+    """Run unified dbt build using identical connector args as Dagster, or dispatch to Compose Dagster."""
+    if not direct:
+        dispatched = _trigger_dagster_job_if_running(repo_root, wait=wait)
+        if dispatched is not None:
+            run_id, run_status = dispatched
+            print(f"Compose Dagster run {run_id} finished with status={run_status}.")
+            if wait and run_status != "SUCCESS":
+                return 1
+            return 0
+
+    elt_dir = str(repo_root / "02-elt-and-orchestration")
+    if elt_dir not in sys.path:
+        sys.path.insert(0, elt_dir)
+    from ingestion.connectors.router import build_dbt_cli_args, load_connector_config
+
+    cfg = load_connector_config()
+    dbt_args = build_dbt_cli_args(cfg)
     dbt_dir = repo_root / "02-elt-and-orchestration" / "university_analytics"
     dbt_bin = venv_executable("dbt", repo_root)
-    raw_duck = os.getenv("DUCKDB_PATH", "data/university_lakehouse.duckdb").strip() or "data/university_lakehouse.duckdb"
-    duck_path = Path(raw_duck) if Path(raw_duck).is_absolute() else (repo_root / raw_duck).resolve()
-    env = {**os.environ, "DUCKDB_PATH": str(duck_path)}
+    env = {**os.environ, "DUCKDB_PATH": str(cfg.duckdb_path)}
     subprocess.run([str(dbt_bin), "deps"], cwd=dbt_dir, env=env, check=True)
-    subprocess.run([str(dbt_bin), "build"], cwd=dbt_dir, env=env, check=True)
+    subprocess.run([str(dbt_bin), *dbt_args], cwd=dbt_dir, env=env, check=True)
     subprocess.run([str(dbt_bin), "docs", "generate", "--no-compile"], cwd=dbt_dir, env=env, check=True)
     return 0
 
 
-def cmd_reconcile(repo_root: Path = REPO_ROOT) -> int:
-    dbt_dir = repo_root / "02-elt-and-orchestration" / "university_analytics"
-    dbt_bin = venv_executable("dbt", repo_root)
-    raw_duck = os.getenv("DUCKDB_PATH", "data/university_lakehouse.duckdb").strip() or "data/university_lakehouse.duckdb"
-    duck_path = Path(raw_duck) if Path(raw_duck).is_absolute() else (repo_root / raw_duck).resolve()
-    env = {**os.environ, "DUCKDB_PATH": str(duck_path)}
-    subprocess.run([str(dbt_bin), "deps"], cwd=dbt_dir, env=env, check=True)
-    subprocess.run([str(dbt_bin), "run-operation", "compare_all_shadow_marts"], cwd=dbt_dir, env=env, check=True)
+def cmd_reconcile(
+    repo_root: Path = REPO_ROOT,
+    *,
+    legacy_schema: str = "",
+    legacy_db: str = "",
+    offramp: str = "",
+    marts: str = "",
+    strict: bool = False,
+) -> int:
+    """Run the contract-driven reconciliation engine against DuckDB and optional legacy baselines."""
+    from scripts.reconcile_engine import run_reconciliation
+
+    try:
+        report = run_reconciliation(
+            legacy_schema=legacy_schema or os.getenv("LEGACY_SCHEMA", ""),
+            legacy_db=Path(legacy_db).expanduser() if legacy_db.strip() else (
+                Path(os.getenv("LEGACY_DB", "")).expanduser() if os.getenv("LEGACY_DB", "").strip() else None
+            ),
+            offramp_dir=Path(offramp).expanduser() if offramp.strip() else (
+                Path(os.getenv("OFFRAMP", "")).expanduser() if os.getenv("OFFRAMP", "").strip() else None
+            ),
+            marts=tuple(m.strip() for m in (marts or os.getenv("MARTS", "")).split(",") if m.strip()),
+            strict=bool(strict or os.getenv("STRICT", "").strip().lower() in {"1", "true", "yes"}),
+        )
+    except FileNotFoundError as exc:
+        print(f"Reconciliation skipped/failed: {exc} (run `make seed && make dbt-build` first).")
+        return 1
+    print(report.format_summary())
+    if report.strict and report.overall_status == "FAIL":
+        return 1
     return 0
 
 
@@ -418,6 +508,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--scaffold", default="", help="Generate starter adapter SQL & crosswalk skeletons for ERP slug")
     parser.add_argument("--out", default="", help="Output directory for scaffolded adapter files")
     parser.add_argument("--erp", default="", help="Optional ERP override for bronze-contract-check --probe")
+    parser.add_argument("--direct", action="store_true", help="Run dbt-build directly on host even if Compose Dagster is up")
+    parser.add_argument("--no-wait", action="store_true", help="Return immediately after dispatching dbt-build to Compose Dagster")
+    parser.add_argument("--legacy-schema", default="", help="Legacy baseline schema for reconcile")
+    parser.add_argument("--legacy-db", default="", help="External legacy DuckDB file for reconcile")
+    parser.add_argument("--offramp", default="", help="Directory of baseline Parquet files for reconcile")
+    parser.add_argument("--marts", default="", help="Comma-separated mart filter for reconcile")
+    parser.add_argument("--strict", action="store_true", help="Exit non-zero if reconcile variances or errors occur")
     args = parser.parse_args(argv)
     dispatch = {
         "bootstrap": lambda: cmd_bootstrap(REPO_ROOT, remote_qa=bool(args.remote_qa)),
@@ -431,8 +528,15 @@ def main(argv: list[str] | None = None) -> int:
         "demo-pull": lambda: cmd_demo_pull(REPO_ROOT),
         "stop": lambda: cmd_stop(REPO_ROOT, remove_containers=False),
         "down": lambda: cmd_stop(REPO_ROOT, remove_containers=True),
-        "dbt-build": lambda: cmd_dbt_build(REPO_ROOT),
-        "reconcile": lambda: cmd_reconcile(REPO_ROOT),
+        "dbt-build": lambda: cmd_dbt_build(REPO_ROOT, direct=bool(args.direct), wait=not bool(args.no_wait)),
+        "reconcile": lambda: cmd_reconcile(
+            REPO_ROOT,
+            legacy_schema=args.legacy_schema,
+            legacy_db=args.legacy_db,
+            offramp=args.offramp,
+            marts=args.marts,
+            strict=bool(args.strict),
+        ),
         "clean": lambda: cmd_clean(REPO_ROOT),
         "reset": lambda: cmd_reset(REPO_ROOT, rotate_ca=bool(args.rotate_ca)),
         "distclean": lambda: cmd_distclean(REPO_ROOT, confirm=bool(args.confirm)),

@@ -44,6 +44,9 @@ RUN groupadd --gid 10001 eduoss \
     && cd /app/02-elt-and-orchestration/university_analytics \
     && dbt deps \
     && dbt parse --target lint \
+    && mkdir -p /app/.eduoss-baked-dbt-target \
+    && cp -a /app/02-elt-and-orchestration/university_analytics/target/. /app/.eduoss-baked-dbt-target/ \
+    && find /app/02-elt-and-orchestration/university_analytics/models /app/02-elt-and-orchestration/university_analytics/macros /app/contracts -type f 2>/dev/null | sort | xargs sha256sum | sha256sum | awk '{print $1}' > /app/.eduoss-image-stamp \
     && chmod +x /app/deploy/entrypoint.sh \
     && chown -R eduoss:eduoss /app /var/lib/eduoss
 

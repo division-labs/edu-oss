@@ -111,11 +111,18 @@ SCALE ?= full
 seed: ## Load deterministic synthetic SIS dataset (SCALE=full|ci, default full)
 	$(VENV_PY) 01-oltp-olap-and-dba/scripts/load_synthetic_sis.py --scale $(SCALE) --seed 42
 
-dbt-build: ## Install dbt packages, run unified dbt Core build, and generate catalog.json
-	$(VENV_PY) scripts/eduoss_cli.py dbt-build
+DIRECT ?= 0
+NO_WAIT ?= 0
+dbt-build: ## Install dbt packages, run unified dbt Core build, and generate catalog.json (DIRECT=1, NO_WAIT=1)
+	$(VENV_PY) scripts/eduoss_cli.py dbt-build $(if $(filter 1 true yes,$(DIRECT)),--direct,) $(if $(filter 1 true yes,$(NO_WAIT)),--no-wait,)
 
-reconcile: ## Run dbt-audit-helper parallel-run shadow reconciliation across Gold marts
-	$(VENV_PY) scripts/eduoss_cli.py reconcile
+LEGACY_SCHEMA ?=
+LEGACY_DB ?=
+OFFRAMP ?=
+MARTS ?=
+STRICT ?= 0
+reconcile: ## Run contract-driven shadow reconciliation (LEGACY_SCHEMA=, LEGACY_DB=, OFFRAMP=, MARTS=, STRICT=1)
+	$(VENV_PY) scripts/eduoss_cli.py reconcile $(if $(LEGACY_SCHEMA),--legacy-schema "$(LEGACY_SCHEMA)",) $(if $(LEGACY_DB),--legacy-db "$(LEGACY_DB)",) $(if $(OFFRAMP),--offramp "$(OFFRAMP)",) $(if $(MARTS),--marts "$(MARTS)",) $(if $(filter 1 true yes,$(STRICT)),--strict,)
 
 PROBE ?= 0
 SCAFFOLD ?=
@@ -153,10 +160,11 @@ restore-live: ## Guarded live destructive restore (requires CONFIRM=1)
 
 ##@ Quality, Security & Docs
 
-lint: ## Lint Python (ruff + pyright), Bronze contract parity, and SQL (sqlfluff)
+lint: ## Lint Python (ruff + pyright), contract parity, and SQL (sqlfluff)
 	$(VENV_BIN)/ruff check .
 	$(VENV_BIN)/pyright
 	$(VENV_PY) 02-elt-and-orchestration/ingestion/contract_registry.py --check
+	$(VENV_PY) scripts/reconcile_engine.py --check-macros
 	$(VENV_BIN)/sqlfluff lint 02-elt-and-orchestration/university_analytics/models
 	$(VENV_BIN)/sqlfluff lint --templater jinja 02-elt-and-orchestration/university_analytics/models/adapters
 

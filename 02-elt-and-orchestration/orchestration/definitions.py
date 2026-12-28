@@ -224,6 +224,19 @@ def bi_duckdb_snapshot(context: AssetExecutionContext) -> str:
         f"Refreshed data/analyst/university_lakehouse_analyst.duckdb ({len(analyst_exported)} unit-record tables)."
     )
 
+    stamp_path = REPO_ROOT / "data" / "bi" / ".snapshot_refreshed_at"
+    stamp_path.write_text(datetime.now(UTC).isoformat() + "\n", encoding="utf-8")
+
+    sync_hook = os.getenv("EDUOSS_TABULARIS_SYNC_SCRIPT", "").strip()
+    if sync_hook and Path(sync_hook).is_file():
+        import subprocess
+
+        try:
+            subprocess.run([sync_hook], check=True, timeout=30)
+            context.log.info(f"Synced Tabularis DuckDB mirrors via {sync_hook}.")
+        except (OSError, subprocess.SubprocessError) as exc:
+            context.log.warning(f"Tabularis mirror sync hook skipped ({exc}).")
+
     superset_url = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
     try:
         health = requests.get(f"{superset_url}/health", timeout=3)
@@ -342,7 +355,7 @@ full_elt_job = define_asset_job(
     name="eduoss_daily_elt_job",
     selection=AssetSelection.all() - AssetSelection.assets(quarterly_compliance_audit_report),
     executor_def=in_process_executor,
-    tags={"dagster/max_concurrent_runs": "1"},
+    tags={"dagster/max_concurrent_runs": "1", "duckdb_writer": "1"},
 )
 
 intraday_bi_refresh_job = define_asset_job(
@@ -354,7 +367,7 @@ intraday_bi_refresh_job = define_asset_job(
         bi_duckdb_snapshot,
     ),
     executor_def=in_process_executor,
-    tags={"dagster/max_concurrent_runs": "1"},
+    tags={"dagster/max_concurrent_runs": "1", "duckdb_writer": "1"},
 )
 
 quarterly_compliance_job = define_asset_job(
