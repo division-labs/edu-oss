@@ -1,3 +1,12 @@
+---
+brief: Generated dbt Medallion data catalog and orthogonal sensitivity/FERPA classification
+  matrix synced to OpenMetadata.
+owner: IR Data Governance & Analytics Engineering
+frappe_queue: ir-core-analytics
+priority: Medium
+review_cycle: per_release
+---
+
 # Medallion Data Catalog & Sensitivity Matrix
 
 This catalog is generated directly from dbt `schema.yml` contracts and synchronized to **OpenMetadata** (`/governance/`). Only models marked **`L1_Public`** or **`L2_Internal`** are exported to the BI DuckDB snapshot (`university_lakehouse_bi.duckdb`) for **Apache Superset** and **EduAI**.

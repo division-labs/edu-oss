@@ -1,3 +1,13 @@
+---
+brief: Term-census State SLDS 10-rule edit-check runbook and monthly National Student
+  Clearinghouse StudentTracker 3.0 fixed-width cohort exchange.
+owner: Associate Director, Federal & State Reporting (IR)
+frappe_queue: ir-steward-registrar
+priority: High
+review_cycle: term_census
+sop_id: SOP-02
+---
+
 # SOP-02: State SLDS Export & NSC StudentTracker 3.0
 
 > **Owner:** Associate Director, Federal & State Reporting (IR)  

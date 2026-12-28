@@ -1,3 +1,12 @@
+---
+brief: Two-layer census/EOT snapshot freezing architecture and dual-control post-freeze
+  restatement policy.
+owner: University Registrar & Director of Institutional Research
+frappe_queue: ir-steward-registrar
+priority: High
+review_cycle: annual
+---
+
 # Term Snapshot & Dual-Control Restatement Policy
 
 ## 1. Two-Layer Snapshot Architecture

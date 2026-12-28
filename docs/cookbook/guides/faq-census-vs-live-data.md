@@ -1,3 +1,12 @@
+---
+brief: Campus FAQ explaining differences between live transactional SIS screens, overnight
+  lakehouse refreshes, and frozen census snapshots.
+owner: Institutional Research & University Registrar
+frappe_queue: ir-steward-registrar
+priority: Medium
+review_cycle: annual
+---
+
 # FAQ: Why Doesn't This Dashboard Match Banner / Live SIS Today?
 
 > **Audience:** Campus Leadership, Deans, Advisors, Budget Officers, and Faculty  

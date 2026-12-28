@@ -1,3 +1,12 @@
+---
+brief: One-page campus data literacy guide covering dashboard certification badges,
+  overnight refresh timing, and small-cell rules.
+owner: Institutional Research & Data Governance
+frappe_queue: ir-core-analytics
+priority: Medium
+review_cycle: annual
+---
+
 # Campus Data Literacy Guide (1-Page Reference)
 
 > **Audience:** Deans, Department Chairs, Advisors, Faculty, and Campus Analysts  

@@ -1,3 +1,12 @@
+---
+brief: Survey intake gating, IRB protocol enforcement, 30-day student contact cooldown,
+  and L4_Restricted sample isolation.
+owner: Director of Institutional Research & Institutional Review Board (IRB) Liaison
+frappe_queue: ir-survey-irb
+priority: Medium
+review_cycle: annual
+---
+
 # Survey Governance: IRB & 30-Day Contact Cooldown
 
 > **Owner:** Director of Institutional Research & Institutional Review Board (IRB) Liaison  

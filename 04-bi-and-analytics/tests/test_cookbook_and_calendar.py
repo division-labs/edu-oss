@@ -556,3 +556,250 @@ def test_modular_core_consolidation_and_mermaid_guard(tmp_path: Path) -> None:
         md_txt = md_file.read_text(encoding="utf-8")
         assert not re.search(r"https?://(?:127\.0\.0\.1|localhost):\d+", md_txt), f"Raw loopback port URL in {md_file}"
         assert not re.search(r"^\s*actor\s+", md_txt, re.MULTILINE), f"Mermaid stick-figure actor in {md_file}"
+
+
+def test_cookbook_yaml_frontmatter_typed_sop_specs_and_layered_overlays(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify typed YAML frontmatter, one-way SOP compilation, pack overlays, and CMS API roundtrips."""
+    import io
+
+    ticketing_dir = str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing")
+    if ticketing_dir not in sys.path:
+        sys.path.insert(0, ticketing_dir)
+    from cookbook_builder.metadata import (
+        extract_cycle_checklist_items,
+        iter_cookbook_page_records,
+        load_frontmatter_catalog,
+        load_sop_specs,
+        render_sop_markdown,
+        resolve_page_metadata,
+        split_yaml_frontmatter,
+    )
+
+    cookbook_root = REPO_ROOT / "docs" / "cookbook"
+    sop_catalog = load_sop_specs()
+    assert sop_catalog.by_id("SOP-01") is not None
+    assert sop_catalog.by_id("SOP-02") is not None
+    assert sop_catalog.by_id("ONB-01") is not None
+
+    # 1. Every typed SOP compiles byte-for-byte identically to its tracked Cookbook Markdown file
+    for sop in sop_catalog.sops:
+        tracked = (cookbook_root / sop.output_path).read_text(encoding="utf-8")
+        assert render_sop_markdown(sop) == tracked, f"Out-of-sync compiled SOP: {sop.output_path}"
+
+    # 2. Every built-in Cookbook page carries validated YAML frontmatter (zero filename/blockquote heuristics)
+    records = iter_cookbook_page_records(cookbook_root)
+    assert len(records) >= 20
+    for rec in records:
+        assert rec.metadata.source == "frontmatter", f"{rec.path} missing typed YAML frontmatter"
+        assert rec.metadata.brief and rec.metadata.owner and rec.metadata.frappe_queue and rec.metadata.review_cycle
+        assert not rec.body_markdown.startswith("---\n")
+
+    # 3. Typed SOP checklist extraction yields stable step_ids & model_refs without regex scraping
+    sop1_items = extract_cycle_checklist_items(
+        "runbooks/sop-01-ipeds-fall-enrollment.md",
+        (cookbook_root / "runbooks" / "sop-01-ipeds-fall-enrollment.md").read_text(encoding="utf-8"),
+    )
+    assert [it["step_id"] for it in sop1_items] == [f"SOP01-0{i}" for i in range(1, 7)]
+    assert "mart_census_control_totals" in sop1_items[2]["model_refs"]  # type: ignore[operator]
+    onb1_items = extract_cycle_checklist_items(
+        "onboarding/new-analytics-engineer.md",
+        (cookbook_root / "onboarding" / "new-analytics-engineer.md").read_text(encoding="utf-8"),
+    )
+    assert [it["step_id"] for it in onb1_items] == [f"ONB01-0{i}" for i in range(1, 10)]
+
+    # 4. Layered v1.0.0 blueprint pack overlays merge additively and override core specs cleanly
+    bp_dir = tmp_path / "blueprint"
+    pack_sops_dir = bp_dir / "packs" / "state_reporting_v1" / "sops"
+    pack_sops_dir.mkdir(parents=True)
+    (pack_sops_dir / "sop_state_aid.yaml").write_text(
+        """version: 1
+sops:
+  - id: SOP-99
+    output_path: runbooks/sop-99-state-aid.md
+    title: "SOP-99: State Grant Reconciliation"
+    brief: "State grant disbursement reconciliation runbook."
+    owner: "Financial Aid Director"
+    owner_office: "finaid"
+    frappe_queue: "ir-steward-finaid"
+    priority: "Urgent"
+    review_cycle: "term_census"
+    checklist_format: "plain"
+    steps:
+      - step_id: SOP99-01
+        section: "Pre-Release"
+        title: "Verify state grant control totals"
+        regulatory_track: "STATE_AID"
+        model_refs:
+          - mart_net_tuition_aid
+""",
+        encoding="utf-8",
+    )
+    (bp_dir / "packs" / "state_reporting_v1" / "cookbook_frontmatter.yaml").write_text(
+        """version: 1
+pages:
+  guides/campus-data-literacy.md:
+    brief: "Campus-overridden data literacy guide brief."
+    owner: "Provost Data Office"
+    owner_office: "provost"
+    frappe_queue: "ir-steward-curriculum"
+    priority: "High"
+    review_cycle: "quarterly"
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("EDUOSS_BLUEPRINT_DIR", str(bp_dir))
+    layered_sops = load_sop_specs()
+    assert layered_sops.by_id("SOP-01") is not None
+    pack_sop = layered_sops.by_id("SOP-99")
+    assert pack_sop is not None and pack_sop.frappe_queue == "ir-steward-finaid" and pack_sop.owner_office == "finaid"
+    layered_fm = load_frontmatter_catalog()
+    overridden = layered_fm.for_path("guides/campus-data-literacy.md")
+    assert overridden is not None and overridden.frappe_queue == "ir-steward-curriculum" and overridden.owner_office == "provost"
+    monkeypatch.delenv("EDUOSS_BLUEPRINT_DIR", raising=False)
+
+    # 5. Live Cookbook CMS API roundtrip: GET /page strips frontmatter, POST /save preserves/validates it, POST /cycle-run uses typed metadata
+    web_app = _load_web_app()
+    src_dir = tmp_path / "cookbook_src"
+    (src_dir / "runbooks").mkdir(parents=True)
+    (src_dir / "guides").mkdir(parents=True)
+    sop1_src = (cookbook_root / "runbooks" / "sop-01-ipeds-fall-enrollment.md").read_text(encoding="utf-8")
+    (src_dir / "runbooks" / "sop-01-ipeds-fall-enrollment.md").write_text(sop1_src, encoding="utf-8")
+    custom_page_md = (
+        "---\n"
+        "brief: Custom financial aid verification workflow.\n"
+        "owner: Financial Aid Director\n"
+        "frappe_queue: ir-steward-finaid\n"
+        "priority: Urgent\n"
+        "review_cycle: quarterly\n"
+        "---\n\n"
+        "# Custom Aid Check\n\n"
+        "## Steps\n\n"
+        "- [ ] Confirm Pell control totals\n"
+    )
+    (src_dir / "guides" / "campus-data-literacy.md").write_text(custom_page_md, encoding="utf-8")
+
+    fake_build = tmp_path / "fake_build_cookbook.py"
+    fake_build.write_text(
+        "GENERATED_COOKBOOK_PAGES = ('runbooks/sop-01-ipeds-fall-enrollment.md',)\n"
+        "MAX_TABLE_COLS = 6\n"
+        "def get_editable_cookbook_pages():\n"
+        "    return {'runbooks/sop-01-ipeds-fall-enrollment.md', 'guides/campus-data-literacy.md'}\n"
+        "def main():\n"
+        "    return None\n",
+        encoding="utf-8",
+    )
+
+    import cookbook_audit_store
+
+    store = cookbook_audit_store.DocumentAuditStore(tmp_path / "audit.db")
+    captured_cycles: list[dict[str, object]] = []
+
+    def _fake_submit(
+        page_path: str,
+        page_title: str,
+        cycle_label: str,
+        items: list[dict[str, object]],
+        *,
+        template_sha256: str,
+        template_revision: int,
+        actor_email: str,
+        role: str,
+        frappe_queue: str | None = None,
+        priority: str | None = None,
+        sop_id: str | None = None,
+    ) -> tuple[str, str]:
+        captured_cycles.append(
+            {
+                "page_path": page_path,
+                "page_title": page_title,
+                "cycle_label": cycle_label,
+                "items": items,
+                "frappe_queue": frappe_queue,
+                "priority": priority,
+                "sop_id": sop_id,
+            }
+        )
+        return "HD-777", "https://localhost/helpdesk/tickets/HD-777"
+
+    monkeypatch.setattr(web_app, "COOKBOOK_SOURCE_DIR", src_dir)
+    monkeypatch.setattr(web_app, "COOKBOOK_MOD_PATH", fake_build)
+    monkeypatch.setattr(web_app, "COOKBOOK_STORE", store)
+    monkeypatch.setattr(web_app, "_submit_cookbook_cycle_to_frappe", _fake_submit)
+
+    def _call(method: str, path: str, body: dict[str, object] | None = None) -> tuple[int, dict[str, object]]:
+        sent: dict[str, object] = {}
+
+        class _H(web_app.AssistantHandler):
+            def __init__(self) -> None:
+                self.path = path
+                raw = json.dumps(body or {}).encode("utf-8")
+                self.headers = {  # type: ignore[assignment]
+                    "X-Eduoss-Role": "admin",
+                    "X-Auth-Request-Email": "admin@eduoss.local",
+                    "Content-Length": str(len(raw)),
+                }
+                self.rfile = io.BytesIO(raw)  # type: ignore[assignment]
+
+            def _send_bytes(
+                self,
+                data: bytes,
+                content_type: str,
+                status: int = 200,
+                *,
+                extra_headers: dict[str, str] | None = None,
+            ) -> None:
+                sent["status"] = int(status)
+                sent["body"] = json.loads(data.decode("utf-8"))
+
+        h = _H()
+        if method == "GET":
+            h.do_GET()
+        else:
+            h.do_POST()
+        return int(sent["status"]), dict(sent["body"])  # type: ignore[arg-type]
+
+    # GET /page strips YAML frontmatter so untouched editor never sees `---` as <hr/>
+    st_get, get_data = _call("GET", "/cookbook-api/page?path=guides/campus-data-literacy.md")
+    assert st_get == 200
+    assert str(get_data["content"]).startswith("# Custom Aid Check")
+    assert get_data["frontmatter"]["frappe_queue"] == "ir-steward-finaid"  # type: ignore[index]
+    assert get_data["metadata"]["priority"] == "Urgent"  # type: ignore[index]
+
+    # POST /save with body-only edit from untouched Visual editor preserves YAML frontmatter on disk
+    st_save, _ = _call(
+        "POST",
+        "/cookbook-api/save",
+        {"path": "guides/campus-data-literacy.md", "content": "# Custom Aid Check\n\n## Steps\n\n- [ ] Confirm Pell control totals\n- [ ] Archive reconciliation sign-off\n"},
+    )
+    assert st_save == 200
+    saved_raw = (src_dir / "guides" / "campus-data-literacy.md").read_text(encoding="utf-8")
+    saved_fm, _rfm, saved_body = split_yaml_frontmatter(saved_raw)
+    assert saved_fm is not None and saved_fm.frappe_queue == "ir-steward-finaid" and saved_fm.priority == "Urgent"
+    assert "Archive reconciliation sign-off" in saved_body
+
+    # POST /save rejects malformed YAML frontmatter with HTTP 400
+    st_bad_fm, bad_fm_body = _call(
+        "POST",
+        "/cookbook-api/save",
+        {"path": "guides/campus-data-literacy.md", "content": "---\npriority: INVALID_LEVEL\n---\n\n# Broken\n"},
+    )
+    assert st_bad_fm == 400 and "frontmatter" in str(bad_fm_body.get("error", "")).lower()
+
+    # POST /cycle-run routes custom frontmatter page by typed metadata (not filename heuristic!)
+    st_c1, c1 = _call("POST", "/cookbook-api/cycle-run", {"path": "guides/campus-data-literacy.md", "cycle_label": "FY27"})
+    assert st_c1 == 200
+    assert c1["frappe_queue"] == "ir-steward-finaid" and c1["priority"] == "Urgent"
+    assert captured_cycles[-1]["frappe_queue"] == "ir-steward-finaid"
+    assert captured_cycles[-1]["priority"] == "Urgent"
+
+    # POST /cycle-run on SOP-01 delivers stable typed step_ids & SOP ID
+    st_c2, c2 = _call("POST", "/cookbook-api/cycle-run", {"path": "runbooks/sop-01-ipeds-fall-enrollment.md", "cycle_label": "FY27"})
+    assert st_c2 == 200
+    assert c2["sop_id"] == "SOP-01"
+    assert c2["frappe_queue"] == "ir-steward-registrar" and c2["priority"] == "High"
+    assert c2["step_ids"] == [f"SOP01-0{i}" for i in range(1, 7)]
+    assert resolve_page_metadata("runbooks/sop-01-ipeds-fall-enrollment.md", sop1_src).sop_id == "SOP-01"
+

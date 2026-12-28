@@ -1,3 +1,12 @@
+---
+brief: Certified DuckDB SQL recipes querying dim_institutional_calendar and sem_institutional_calendar
+  across academic, fiscal, and statutory cycles.
+owner: Institutional Research & Strategic Planning
+frappe_queue: ir-core-analytics
+priority: Medium
+review_cycle: semiannual
+---
+
 # SQL Cookbook: Integrated Institutional Planning Calendar
 
 `main_gold.dim_institutional_calendar` and `main_semantic.sem_institutional_calendar` extend `dim_academic_calendar` into a future-ready **Integrated Planning Driver** joinable by `calendar_date`, `term_code`, `calendar_quarter`, `fiscal_quarter`, `fiscal_year` (standard NACUBO/IPEDS ending-year convention: `Jul 2025 – Jun 2026` = `2026` / `FY26`), and `planning_cycle_code`.

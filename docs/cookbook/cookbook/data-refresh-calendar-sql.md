@@ -1,3 +1,12 @@
+---
+brief: Copy-paste DuckDB SQL recipes querying sem_data_refresh_calendar for expected
+  ready times, SLA latency, and planned downtime windows.
+owner: Analytics Engineering & IR Ops
+frappe_queue: ir-core-analytics
+priority: Medium
+review_cycle: semiannual
+---
+
 # SQL Cookbook: Data Refresh, Freshness & Planned Downtime Calendar
 
 `main_semantic.sem_data_refresh_calendar` (and `main_gold.dim_data_refresh_calendar` / `main_gold.fct_data_refresh_schedule`) models the refresh cycle, local schedule times, expected ready times, SLA latency bounds, and planned shutdown/quiesce windows across every upstream connector and Medallion asset—distinct from institutional events yet cleanly joinable with `sem_institutional_calendar` and `fct_survey_calendar_conflicts`.
