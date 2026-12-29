@@ -1080,7 +1080,13 @@ class FrappeClient(SharedFrappeClient):
                 {"label": "EduOSS Kanban", "type": "URL", "url": f"{FRAPPE_PUBLIC_ORIGIN}/kanban/"},
                 {"label": "OpenMetadata Governance", "type": "URL", "url": om_shortcut_url},
                 {"label": "Zensical Data Cookbook", "type": "URL", "url": f"{COOKBOOK_PUBLIC_URL}/"},
-                {"label": "Ticket Archive", "type": "URL", "url": f"{FRAPPE_PUBLIC_ORIGIN}/app/hd-ticket?status=Archived"},
+                {
+                    "label": "Ticket Archive",
+                    "type": "DocType",
+                    "link_to": "HD Ticket",
+                    "doc_view": "List",
+                    "stats_filter": '{"status":"Archived"}',
+                },
             ],
             "number_cards": [
                 {"number_card_name": "Open IR Work Items", "label": "Open IR Work Items"},
