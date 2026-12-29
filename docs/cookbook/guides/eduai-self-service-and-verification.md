@@ -13,7 +13,7 @@ review_cycle: semiannual
 
 ## 1. Escalation, Routing & Verification Architecture
 
-Users can keep the mode pill on **Auto** (one-shot System-1 compliance and intent routing via `pplx-decider-flash`), or lock a turn explicitly to **Data** (Text-to-SQL) or **Cookbook** (SQLite FTS5 + EmbeddingGemma hybrid policy RAG with deep-linked `Sources` chips). Every turn ends with a unified footer carrying source citations, `👍 / 👎` feedback correlated by zero-PII `query_id`, and a quiet data-freshness line read from `platform_status.json`.
+Users can keep the mode pill on **Auto** (one-shot System-1 compliance and intent routing via `pplx-decider-flash`), or lock a turn explicitly to **Data** (Text-to-SQL) or **Cookbook** (SQLite FTS5 + EmbeddingGemma hybrid policy RAG with bounded sub-chunking for long sections and relevance-pruned deep-linked `Sources` chips). Every turn ends with a unified footer carrying cited sources and `👍 / 👎` feedback correlated by zero-PII `query_id`, while the left sidebar displays a concise data-freshness line backed by `platform_status.json`.
 
 ```mermaid
 sequenceDiagram
@@ -55,7 +55,7 @@ sequenceDiagram
 
 ## 4. Declarative YAML Prompt Recipes & MLflow A/B Evaluation
 
-All five EduAI prompt and System-1 `noul` surfaces (`decider`, `reranker`, `policy_qa`, `text_to_sql`, and `ticket_triage`) plus hybrid RAG tuning knobs live in `04-bi-and-analytics/ai_assistant/prompt_recipes.yaml` (mounted read-write in VSCodium at `/home/eduoss/workspace/ai_prompts/` and hot-reloaded by EduAI on file change). Campus overrides go in `$EDUOSS_BLUEPRINT_DIR/overrides/prompt_recipes.yaml` without editing Python code.
+All five EduAI prompt and System-1 `noul` surfaces (`decider`, `reranker`, `policy_qa`, `text_to_sql`, and `ticket_triage`) plus hybrid RAG tuning knobs (`top_k`, `alpha`, `min_citation_ratio`, `min_citation_score`, `only_cited_sources`, and domain synonyms) live in `04-bi-and-analytics/ai_assistant/prompt_recipes.yaml` (mounted read-write in VSCodium at `/home/eduoss/workspace/ai_prompts/` and hot-reloaded by EduAI on file change). Campus overrides go in `$EDUOSS_BLUEPRINT_DIR/overrides/prompt_recipes.yaml` without editing Python code.
 
 | Use Case | Target Model | Prompt Pattern & Guardrail Anchor | Verification Focus |
 | :--- | :--- | :--- | :--- |
