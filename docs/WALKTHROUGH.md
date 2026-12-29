@@ -191,7 +191,7 @@ Requesters (`provost_user`, `dean_eng_user`) land on the clean Customer Portal (
 
 ### Projects & SOP Cycles (`https://localhost/projects/`)
 
-Open `/projects/` (or the lower-left **Projects** corner trigger on the Portal) to plan Epics on a calendar-anchored Gantt timeline (`Month`, `Term`, and `Year` views with rolling lookbacks), launch recurring statutory or operational cycles from `SOP Cycles`, toggle per-Epic Cookbook SOP checklists without altering shared templates, review flow-derived `Work Report` metrics, and configure opt-in `Effort Scales`. Linked Frappe tickets sync bidirectionally via `custom_epic_id` and date fields, and concurrent edits use shared SQLite WAL leases (`60s` inactivity release) with non-destructive conflict recovery.
+Open `/projects/` (or the lower-left **Projects** corner trigger on the Portal) to plan Epics on a calendar-anchored Gantt timeline (`Month`, `Term`, `Fiscal Qtr`, and `Fiscal Year` views with rolling lookbacks), launch recurring statutory or operational cycles from `SOP Cycles`, toggle per-Epic Cookbook SOP checklists without altering shared templates, review flow-derived `Work Report` metrics, and configure opt-in `Effort Scales`. Linked Frappe tickets sync bidirectionally via `custom_epic_id` and date fields, and concurrent edits use shared SQLite WAL leases (`60s` inactivity release) with non-destructive conflict recovery.
 
 ### Scrumban Triage Board (`https://localhost/kanban/`)
 

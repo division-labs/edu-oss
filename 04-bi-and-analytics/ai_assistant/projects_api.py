@@ -831,6 +831,7 @@ def handle_projects_get(
         win_raw = (qs.get("window") or ["academic_term"])[0].strip().lower()
         valid_windows: dict[str, ReportWindowKind] = {
             "monthly": "monthly",
+            "quarterly": "quarterly",
             "academic_term": "academic_term",
             "fiscal_year": "fiscal_year",
             "custom": "custom",

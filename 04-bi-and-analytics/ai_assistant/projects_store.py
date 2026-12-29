@@ -1319,8 +1319,20 @@ BASE_VALID_TAGS: frozenset[str] = frozenset(
         "dfw",
     }
 )
-DEFAULT_ZOOM_LOOKBACK_DAYS: dict[str, int] = {"month": 7, "term": 14, "year": 30}
-DEFAULT_ZOOM_FORWARD_DAYS: dict[str, int] = {"month": 30, "term": 105, "year": 335}
+DEFAULT_ZOOM_LOOKBACK_DAYS: dict[str, int] = {"month": 7, "quarter": 14, "term": 14, "year": 30}
+DEFAULT_ZOOM_FORWARD_DAYS: dict[str, int] = {"month": 30, "quarter": 90, "term": 105, "year": 335}
+
+
+def _fiscal_quarter_bounds(today: date) -> tuple[date, date, str]:
+    """Return exact Higher-Ed fiscal quarter bounds (`Q1: Jul-Sep`, `Q2: Oct-Dec`, `Q3: Jan-Mar`, `Q4: Apr-Jun`)."""
+    fy_num = today.year + 1 if today.month >= 7 else today.year
+    fy_q = ((today.month - 7 + 12) % 12) // 3 + 1
+    q_start_months = {1: (today.year, 7), 2: (today.year, 10), 3: (today.year, 1), 4: (today.year, 4)}
+    q_yr, q_mo = q_start_months[fy_q]
+    q_start = date(q_yr, q_mo, 1)
+    end_mo = q_mo + 3
+    q_end = (date(q_yr + 1, 1, 1) if end_mo > 12 else date(q_yr, end_mo, 1)) - timedelta(days=1)
+    return q_start, q_end, f"FY{str(fy_num)[-2:]}-Q{fy_q}"
 
 
 def compute_calendar_zoom_windows(
@@ -1330,7 +1342,7 @@ def compute_calendar_zoom_windows(
     lookback_days: dict[str, int] | None = None,
     forward_days: dict[str, int] | None = None,
 ) -> dict[str, dict[str, str]]:
-    """Compute calendar-anchored `month`, `term`, and `year` windows with rolling lookback buffers."""
+    """Compute calendar-anchored `month`, `quarter`, `term`, and `year` windows with rolling lookback buffers."""
     lb = {**DEFAULT_ZOOM_LOOKBACK_DAYS, **(lookback_days or {})}
     fw = {**DEFAULT_ZOOM_FORWARD_DAYS, **(forward_days or {})}
 
@@ -1341,6 +1353,10 @@ def compute_calendar_zoom_windows(
         else today.replace(month=today.month + 1, day=1)
     )
     m_end = max(m_next - timedelta(days=1), today + timedelta(days=fw["month"]))
+
+    _, fq_end, fq_label = _fiscal_quarter_bounds(today)
+    q_start = today - timedelta(days=lb["quarter"])
+    q_end = max(fq_end, today + timedelta(days=fw["quarter"]))
 
     fy_start_yr = today.year if today.month >= 7 else today.year - 1
     fy_end = date(fy_start_yr + 1, 6, 30)
@@ -1370,6 +1386,7 @@ def compute_calendar_zoom_windows(
 
     return {
         "month": {"start": m_start.isoformat(), "end": m_end.isoformat(), "label": today.strftime("%B %Y")},
+        "quarter": {"start": q_start.isoformat(), "end": q_end.isoformat(), "label": fq_label},
         "term": {"start": t_start.isoformat(), "end": t_end.isoformat(), "label": active_term_code or "Active Term"},
         "year": {"start": y_start.isoformat(), "end": y_end.isoformat(), "label": f"FY{str(fy_start_yr + 1)[-2:]}"},
     }
@@ -1380,7 +1397,7 @@ def compute_report_window_bounds(
     window_kind: ReportWindowKind,
     milestones: list[dict[str, Any]] | None = None,
 ) -> tuple[date, date, str]:
-    """Resolve exact institutional reporting bounds (`Monthly`, `Term`, `Fiscal Year`) for Work Reports."""
+    """Resolve exact institutional reporting bounds (`Monthly`, `Quarterly`, `Term`, `Fiscal Year`) for Work Reports."""
     if window_kind == "monthly":
         m_start = today.replace(day=1)
         m_next = (
@@ -1390,6 +1407,8 @@ def compute_report_window_bounds(
         )
         m_end = m_next - timedelta(days=1)
         return m_start, m_end, today.strftime("%B %Y")
+    if window_kind == "quarterly":
+        return _fiscal_quarter_bounds(today)
     if window_kind == "fiscal_year":
         fy_start_yr = today.year if today.month >= 7 else today.year - 1
         return date(fy_start_yr, 7, 1), date(fy_start_yr + 1, 6, 30), f"FY{str(fy_start_yr + 1)[-2:]}"
@@ -1495,7 +1514,7 @@ def compute_work_report(
     w_start, w_end, default_period_lbl = compute_report_window_bounds(today_dt, window_kind, milestones)
     eff_period_label = (
         period_label.strip()
-        if period_label.strip() and period_label.strip() not in {"Monthly", "Academic Term", "Fiscal Year", "Current Term"}
+        if period_label.strip() and period_label.strip() not in {"Monthly", "Quarterly", "Academic Term", "Fiscal Year", "Current Term"}
         else f"{default_period_lbl} ({w_start.strftime('%b')} {w_start.day} - {w_end.strftime('%b')} {w_end.day}, {w_end.year})"
     )
 

@@ -41,19 +41,22 @@ def test_projects_store_crud_dependencies_audit_chain_and_sop_spawner(tmp_path: 
         ],
     )
     assert cw["month"]["start"] == "2026-12-22" and cw["month"]["end"] >= "2027-01-28"
+    assert cw["quarter"]["label"] == "FY27-Q2" and cw["quarter"]["start"] == "2026-12-15"
     assert cw["term"]["start"] == "2026-12-15" and cw["term"]["end"] >= "2027-05-15"
     assert cw["year"]["start"] == "2026-11-29" and cw["year"]["end"] >= "2027-11-29"
 
     store = ProjectsStore(tmp_path / "projects.db")
 
-    # Work Report slices Epics and FTE cleanly across Monthly vs. Term vs. Fiscal Year windows
+    # Work Report slices Epics and FTE cleanly across Month, Quarter, Term, and Fiscal Year windows
     sample_eps = [
         {"work_category": "statutory_reporting", "epic_fte": 0.75, "requesting_unit": "IR", "status": "active", "start_date": "2026-12-10", "target_end_date": "2026-12-28"},
         {"work_category": "strategic_project", "epic_fte": 0.5, "requesting_unit": "Provost", "status": "planned", "start_date": "2027-02-01", "target_end_date": "2027-03-15"},
     ]
     wr_mo = compute_work_report(epics=sample_eps, scale=store.get_effort_scale("default"), window_kind="monthly", as_of_date=_date(2026, 12, 29))
+    wr_q = compute_work_report(epics=sample_eps, scale=store.get_effort_scale("default"), window_kind="quarterly", as_of_date=_date(2026, 12, 29))
     wr_fy = compute_work_report(epics=sample_eps, scale=store.get_effort_scale("default"), window_kind="fiscal_year", as_of_date=_date(2026, 12, 29))
     assert sum(wr_mo.fte_share_by_category.values()) == 0.75
+    assert sum(wr_q.fte_share_by_category.values()) == 0.75 and "FY27-Q2" in wr_q.period_label
     assert sum(wr_fy.fte_share_by_category.values()) == 1.25
 
     seeded = store.seed_starter_epics(force=True)

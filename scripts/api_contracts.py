@@ -398,7 +398,7 @@ WORK_CATEGORY_LABELS: dict[WorkCategory, str] = {
     "ad_hoc_request": "Ad-Hoc Request",
 }
 EffortUnit = Literal["hours", "days", "weeks", "terms"]
-ReportWindowKind = Literal["monthly", "academic_term", "fiscal_year", "custom"]
+ReportWindowKind = Literal["monthly", "quarterly", "academic_term", "fiscal_year", "custom"]
 TimeTrackingMode = Literal["flow_derived", "coarse_fte_blocks", "explicit_hours"]
 EpicStatus = Literal["planned", "active", "on_hold", "completed", "archived"]
 ExportProfile = Literal["gitops", "statutory", "offramp", "support"]

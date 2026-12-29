@@ -705,7 +705,8 @@ def render_projects_html(
             <div class="edu-seg" id="zoom-seg" role="group" aria-label="Timeline zoom">
               <button type="button" data-zoom="month">Month</button>
               <button type="button" data-zoom="term" class="on">Term</button>
-              <button type="button" data-zoom="year">Year</button>
+              <button type="button" data-zoom="quarter">Fiscal Qtr</button>
+              <button type="button" data-zoom="year">Fiscal Year</button>
             </div>
           </div>
         </div>
@@ -1748,8 +1749,9 @@ def render_projects_html(
             '<a class="edu-btn edu-btn-quiet edu-btn-sm" style="text-decoration:none" href="/projects-api/work-report.csv?window=' + encodeURIComponent(reportWindow) + '&office=' + encodeURIComponent(office) + '">Export CSV</a>' +
             '<a class="edu-btn edu-btn-quiet edu-btn-sm" style="text-decoration:none" href="/projects-api/export">Snapshot JSON</a>' +
             '<div class="edu-seg" id="report-win-seg">' +
-              '<button type="button" data-win="monthly"' + (reportWindow === "monthly" ? ' class="on"' : '') + '>Monthly</button>' +
+              '<button type="button" data-win="monthly"' + (reportWindow === "monthly" ? ' class="on"' : '') + '>Month</button>' +
               '<button type="button" data-win="academic_term"' + (reportWindow === "academic_term" ? ' class="on"' : '') + '>Term</button>' +
+              '<button type="button" data-win="quarterly"' + (reportWindow === "quarterly" ? ' class="on"' : '') + '>Fiscal Qtr</button>' +
               '<button type="button" data-win="fiscal_year"' + (reportWindow === "fiscal_year" ? ' class="on"' : '') + '>Fiscal Year</button>' +
             '</div>' +
           '</div>' +
