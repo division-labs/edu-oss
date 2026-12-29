@@ -58,6 +58,7 @@ class EduAiQueryRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     question: str = Field(default="", max_length=8000)
+    force_mode: Literal["auto", "data_sql", "policy_qa"] = "auto"
 
     @field_validator("question", mode="before")
     @classmethod
@@ -67,6 +68,29 @@ class EduAiQueryRequest(BaseModel):
         if not isinstance(val, str):
             raise ValueError("question must be a string.")
         return val.strip()
+
+    @field_validator("force_mode", mode="before")
+    @classmethod
+    def _coerce_force_mode(cls, val: object) -> str:
+        if val is None or val == "":
+            return "auto"
+        if not isinstance(val, str):
+            raise ValueError("force_mode must be a string.")
+        return val.strip().lower()
+
+
+class EduAiFeedbackRequest(BaseModel):
+    """Zero-PII leadership response feedback contract for MLflow prompt A/B analysis (#268 / #288)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    helpful: bool
+    mode: Literal["data_sql", "policy_qa"] = "data_sql"
+    recipe_id: str = Field(default="", max_length=80)
+    prompt_sha256: str = Field(default="", max_length=32)
+    model: str = Field(default="", max_length=120)
+    rag_mode: str = Field(default="", max_length=24)
+    rerank_mode: str = Field(default="", max_length=24)
 
 
 class EduAiEscalateRequest(BaseModel):
