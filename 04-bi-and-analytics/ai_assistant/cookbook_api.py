@@ -64,15 +64,27 @@ def _validate_payload(
     model_cls: type[_TModel],
     payload: dict[str, object],
 ) -> _TModel | None:
-    """Validate an incoming Cookbook JSON payload with Pydantic v2, returning 400 on failure."""
+    """Validate an incoming Cookbook JSON payload with Pydantic v2, returning 400 on failure.
+
+    Args:
+        handler: Active HTTP request handler used to emit error responses.
+        model_cls: Target Pydantic v2 model class for validation.
+        payload: Raw parsed JSON request body dictionary.
+
+    Returns:
+        Validated Pydantic model instance on success, or ``None`` after sending HTTP 400.
+    """
+    # Parse and validate payload fields against the strict Pydantic contract.
     try:
         return model_cls.model_validate(payload)
     except ValidationError as exc:
+        # Format the first validation failure into a single-line HTTP 400 JSON error.
         handler._send_bytes(
             json.dumps({"error": format_validation_error(exc)}).encode("utf-8"),
             "application/json",
             HTTPStatus.BAD_REQUEST,
         )
+        # Signal caller to abort request processing after returning HTTP 400.
         return None
 
 _MODULE_CACHE: dict[tuple[str, int], dict[str, Any]] = {}
@@ -204,10 +216,12 @@ def office_id_for_path(source_dir: Path, rel_path: str) -> str:
         for item in tabs:
             if not isinstance(item, dict):
                 continue
+            # Validate manifest row via `CustomTabSpec` so malformed entries fail closed.
             try:
                 spec = CustomTabSpec.model_validate(item)
             except ValidationError:
                 continue
+            # Return office slug when the validated tab matches the requested section.
             if spec.slug == section:
                 return spec.owner_office
     # Default to unbound when no custom tab matches `section`.
@@ -627,6 +641,7 @@ def _handle_create_tab(handler: _CookbookRequestHandler, ctx: CookbookContext, r
     req = _validate_payload(handler, CookbookCreateTabRequest, payload)
     if req is None:
         return
+    # Extract normalized title and load Cookbook slot/length limits from builder module.
     title = req.title
     build_mod = load_cached_module(ctx.mod_path)
     max_len = int(build_mod["MAX_TAB_TITLE_LEN"])
@@ -671,6 +686,7 @@ def _handle_create_tab(handler: _CookbookRequestHandler, ctx: CookbookContext, r
         # Validate and append new tab manifest record (with optional `owner_office` desk binding).
         owner_office = req.owner_office
         validated_tab = CustomTabSpec(slug=slug, title=title, owner_office=owner_office)
+        # Build serialized manifest entry with optional office-desk scope binding.
         tab_entry: dict[str, str] = {"slug": validated_tab.slug, "title": validated_tab.title, "path": rel_path}
         if validated_tab.owner_office:
             tab_entry["owner_office"] = validated_tab.owner_office
@@ -754,6 +770,7 @@ def _handle_create_page(handler: _CookbookRequestHandler, ctx: CookbookContext, 
     req = _validate_payload(handler, CookbookCreatePageRequest, payload)
     if req is None:
         return
+    # Extract normalized section slug, title, and cached builder module.
     sec = req.section.lower()
     title = req.title
     build_mod = load_cached_module(ctx.mod_path)
@@ -843,6 +860,7 @@ def _handle_delete_page(handler: _CookbookRequestHandler, ctx: CookbookContext, 
     req = _validate_payload(handler, CookbookPathRequest, payload)
     if req is None:
         return
+    # Resolve relative path strictly within `source_dir`.
     rel_path = req.path
     target = resolve_cookbook_target(ctx.source_dir, rel_path)
     # Reject traversing or empty page paths with HTTP 400.
@@ -913,6 +931,7 @@ def _handle_delete_tab(handler: _CookbookRequestHandler, ctx: CookbookContext, r
     req = _validate_payload(handler, CookbookDeleteTabRequest, payload)
     if req is None:
         return
+    # Load cached builder constants to protect built-in tabs from deletion.
     slug = req.slug
     build_mod = load_cached_module(ctx.mod_path)
     # Reject attempts to delete built-in Cookbook sections.
@@ -983,6 +1002,7 @@ def _handle_reset(handler: _CookbookRequestHandler, ctx: CookbookContext, role: 
     req = _validate_payload(handler, CookbookPathRequest, payload)
     if req is None:
         return
+    # Load generated-page allowlist from the cached Cookbook builder module.
     rel_path = req.path
     build_mod = load_cached_module(ctx.mod_path)
     generated_pages = set(build_mod.get("GENERATED_COOKBOOK_PAGES", ()))
@@ -1034,6 +1054,7 @@ def _handle_lock(handler: _CookbookRequestHandler, ctx: CookbookContext, role: s
     req = _validate_payload(handler, CookbookPathRequest, payload)
     if req is None:
         return
+    # Check role, desk ownership, and GitOps lock before issuing an edit lease.
     rel_path = req.path
     if not _require_editor(handler, ctx, role, "Cookbook editing requires Admin or IR Analyst role.", rel_path=rel_path):
         return
@@ -1065,6 +1086,7 @@ def _handle_unlock(handler: _CookbookRequestHandler, ctx: CookbookContext, role:
     req = _validate_payload(handler, CookbookUnlockRequest, payload)
     if req is None:
         return
+    # Verify editor authorization on `rel_path` before releasing lock state.
     rel_path = req.path
     if not _require_editor(handler, ctx, role, "Cookbook editing requires Admin or IR Analyst role.", rel_path=rel_path):
         return
@@ -1087,13 +1109,15 @@ def _handle_save(handler: _CookbookRequestHandler, ctx: CookbookContext, role: s
     req = _validate_payload(handler, CookbookSaveRequest, payload)
     if req is None:
         return
+    # Verify role, office desk scope, and GitOps lock for the target page.
     rel_path = req.path
     if not _require_editor(handler, ctx, role, "Cookbook editing requires Admin or IR Analyst role.", rel_path=rel_path):
         return
-    # Extract validated Markdown content and reject writes if another editor holds an active lock.
+    # Extract validated Markdown content and check active optimistic lock state.
     new_content = req.content
     actor = handler._resolve_user_email() or role
     lock_st = ctx.store.get_lock_status(rel_path, actor)
+    # Reject writes with HTTP 423 when another editor holds an active lock lease.
     if lock_st["locked"] and not lock_st["is_mine"]:
         handler._send_bytes(
             # Surface current lock holder in HTTP 423 response payload.
@@ -1190,6 +1214,7 @@ def _handle_cycle_run(handler: _CookbookRequestHandler, ctx: CookbookContext, ro
     req = _validate_payload(handler, CookbookCycleRunRequest, payload)
     if req is None:
         return
+    # Resolve SOP Markdown file strictly inside `source_dir`.
     rel_path = req.path
     target = resolve_cookbook_target(ctx.source_dir, rel_path)
     # Return HTTP 404 when the requested SOP page does not exist.

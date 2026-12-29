@@ -15,33 +15,54 @@ _SHA_HEX_RE = re.compile(r"^[0-9a-f]{64,96}$")
 
 
 def _normalize_tags(raw: list[str]) -> list[str]:
-    """Validate, lowercase, and deduplicate optional tag lists while preserving order."""
+    """Validate, lowercase, and deduplicate optional tag lists while preserving order.
+
+    Args:
+        raw: Candidate tag strings supplied by an API caller or YAML/JSON manifest.
+
+    Returns:
+        Deduplicated lowercase tag list validated against ``_TAG_RE``.
+    """
+    # Track seen tags to preserve caller order while removing duplicates.
     seen: set[str] = set()
     cleaned: list[str] = []
     for item in raw:
         tag = item.strip().lower()
+        # Skip blank entries quietly so form inputs with empty tokens stay ergonomic.
         if not tag:
             continue
         if not _TAG_RE.fullmatch(tag):
             raise ValueError(f"Invalid tag {item!r}; use lowercase letters, digits, '.', '_', or '-'.")
+        # Append first occurrence of each validated tag.
         if tag not in seen:
             seen.add(tag)
             cleaned.append(tag)
+    # Enforce upper bound on tag cardinality to keep manifests and SQL slices bounded.
     if len(cleaned) > 24:
         raise ValueError("Tag lists may contain at most 24 distinct tags.")
     return cleaned
 
 
 def format_validation_error(exc: Exception) -> str:
-    """Render a concise single-line 400 error message from a Pydantic ValidationError."""
+    """Render a concise single-line 400 error message from a Pydantic ValidationError.
+
+    Args:
+        exc: Raised Pydantic ``ValidationError`` (or generic exception fallback).
+
+    Returns:
+        Human-readable single-line error description suitable for HTTP 400 JSON bodies.
+    """
+    # Prefer Pydantic's structured `.errors()` list when available.
     errors_fn = getattr(exc, "errors", None)
     if callable(errors_fn):
         raw_errors = errors_fn()
         if isinstance(raw_errors, list) and raw_errors:
+            # Surface the first failing field path and message concisely.
             first = raw_errors[0]
             if isinstance(first, dict):
                 loc_parts = [str(p) for p in (first.get("loc") or ()) if str(p)]
                 loc_str = ".".join(loc_parts)
+                # Combine dotted field path with message when a field location is present.
                 msg = str(first.get("msg") or "Invalid input")
                 return f"{loc_str}: {msg}" if loc_str else msg
     return str(exc)
@@ -62,8 +83,18 @@ class EduAiQueryRequest(BaseModel):
     @field_validator("question", mode="before")
     @classmethod
     def _coerce_question(cls, val: object) -> str:
+        """Trim incoming question text and reject non-string payloads.
+
+        Args:
+            val: Raw ``question`` field value from the JSON request body.
+
+        Returns:
+            Trimmed question string (empty when JSON null was supplied).
+        """
+        # Treat explicit JSON null as an empty string so handlers return a uniform 400.
         if val is None:
             return ""
+        # Reject non-string types before stripping outer whitespace.
         if not isinstance(val, str):
             raise ValueError("question must be a string.")
         return val.strip()
@@ -80,8 +111,18 @@ class EduAiEscalateRequest(BaseModel):
     @field_validator("question", "sql", mode="before")
     @classmethod
     def _validate_str_field(cls, val: object) -> str:
+        """Require string values for escalation fields and trim outer whitespace.
+
+        Args:
+            val: Raw ``question`` or ``sql`` value from the escalation payload.
+
+        Returns:
+            Trimmed string value (empty when JSON null was supplied).
+        """
+        # Normalize null inputs to empty strings while rejecting non-string JSON types.
         if val is None:
             return ""
+        # Enforce strict string type before trimming whitespace.
         if not isinstance(val, str):
             raise ValueError("Field must be a string.")
         return val.strip()
@@ -104,6 +145,15 @@ class CustomTabSpec(BaseModel):
     @field_validator("slug")
     @classmethod
     def _validate_slug(cls, val: str) -> str:
+        """Enforce URL-safe lowercase tab slugs.
+
+        Args:
+            val: Candidate custom tab slug from ``_custom_tabs.json``.
+
+        Returns:
+            Normalized lowercase slug matching ``_SLUG_RE``.
+        """
+        # Lowercase and validate against URL-safe slug pattern.
         cleaned = val.strip().lower()
         if not _SLUG_RE.fullmatch(cleaned):
             raise ValueError(f"Invalid custom tab slug {val!r}.")
@@ -112,6 +162,15 @@ class CustomTabSpec(BaseModel):
     @field_validator("title")
     @classmethod
     def _clean_title(cls, val: str) -> str:
+        """Collapse internal whitespace and require a non-empty tab title.
+
+        Args:
+            val: Raw custom tab display title.
+
+        Returns:
+            Single-spaced non-empty display title.
+        """
+        # Collapse repeated whitespace and reject blank titles.
         cleaned = re.sub(r"\s+", " ", val.strip())
         if not cleaned:
             raise ValueError("Tab title is required.")
@@ -120,6 +179,15 @@ class CustomTabSpec(BaseModel):
     @field_validator("owner_office")
     @classmethod
     def _validate_owner_office(cls, val: str) -> str:
+        """Normalize optional modular office desk binding slug.
+
+        Args:
+            val: Optional ``owner_office`` slug from the custom tab manifest.
+
+        Returns:
+            Normalized lowercase office slug or empty string when unbound.
+        """
+        # Validate optional office identifier against `_OFFICE_RE`.
         cleaned = val.strip().lower()
         if not _OFFICE_RE.fullmatch(cleaned):
             raise ValueError(f"Invalid owner_office {val!r}.")
@@ -137,8 +205,18 @@ class CookbookCreateTabRequest(BaseModel):
     @field_validator("title", mode="before")
     @classmethod
     def _clean_title(cls, val: object) -> str:
+        """Validate and whitespace-normalize incoming tab titles.
+
+        Args:
+            val: Raw ``title`` field from the create-tab JSON request.
+
+        Returns:
+            Whitespace-normalized title string.
+        """
+        # Coerce null to empty string and reject non-string types before regex cleanup.
         if val is None:
             return ""
+        # Require string type before collapsing internal whitespace.
         if not isinstance(val, str):
             raise ValueError("title must be a string.")
         return re.sub(r"\s+", " ", val.strip())
@@ -146,10 +224,20 @@ class CookbookCreateTabRequest(BaseModel):
     @field_validator("owner_office", mode="before")
     @classmethod
     def _clean_office(cls, val: object) -> str:
+        """Validate optional office-desk slug binding for a new Cookbook tab.
+
+        Args:
+            val: Raw ``owner_office`` field from the create-tab JSON request.
+
+        Returns:
+            Normalized lowercase office slug or empty string when unbound.
+        """
+        # Treat null as unbound (empty string) and reject non-string JSON types.
         if val is None:
             return ""
         if not isinstance(val, str):
             raise ValueError("owner_office must be a string.")
+        # Enforce lowercase identifier pattern matching `OfficeWorkspaceSpec.office_id`.
         cleaned = val.strip().lower()
         if not _OFFICE_RE.fullmatch(cleaned):
             raise ValueError(f"Invalid owner_office {val!r}.")
@@ -168,8 +256,18 @@ class CookbookCreatePageRequest(BaseModel):
     @field_validator("section", "title", "brief", mode="before")
     @classmethod
     def _check_str(cls, val: object) -> str:
+        """Require string inputs for page creation fields and collapse whitespace.
+
+        Args:
+            val: Raw ``section``, ``title``, or ``brief`` value from the request.
+
+        Returns:
+            Whitespace-collapsed string value.
+        """
+        # Normalize null to empty string while rejecting non-string JSON payloads.
         if val is None:
             return ""
+        # Enforce string type before whitespace normalization.
         if not isinstance(val, str):
             raise ValueError("Field must be a string.")
         return re.sub(r"\s+", " ", val.strip())
@@ -185,8 +283,18 @@ class CookbookPathRequest(BaseModel):
     @field_validator("path", mode="before")
     @classmethod
     def _check_path(cls, val: object) -> str:
+        """Validate relative Cookbook Markdown path as a trimmed string.
+
+        Args:
+            val: Raw ``path`` field from a Cookbook CMS JSON request.
+
+        Returns:
+            Trimmed relative path string.
+        """
+        # Coerce null to empty string and reject non-string types cleanly.
         if val is None:
             return ""
+        # Require string path before trimming outer whitespace.
         if not isinstance(val, str):
             raise ValueError("path must be a string.")
         return val.strip()
@@ -202,8 +310,18 @@ class CookbookDeleteTabRequest(BaseModel):
     @field_validator("slug", mode="before")
     @classmethod
     def _check_slug(cls, val: object) -> str:
+        """Validate custom tab slug string prior to deletion checks.
+
+        Args:
+            val: Raw ``slug`` field from the delete-tab JSON request.
+
+        Returns:
+            Trimmed custom tab slug string.
+        """
+        # Normalize null to empty string and reject non-string JSON types.
         if val is None:
             return ""
+        # Require string slug before trimming whitespace.
         if not isinstance(val, str):
             raise ValueError("slug must be a string.")
         return val.strip()
@@ -225,6 +343,7 @@ class CookbookSaveRequest(CookbookPathRequest):
     @field_validator("content", mode="before")
     @classmethod
     def _require_content_str(cls, val: object) -> str:
+        """Reject non-string Markdown body payloads without stripping intentional newlines."""
         if not isinstance(val, str):
             raise ValueError("content must be a string.")
         return val
@@ -239,8 +358,18 @@ class CookbookCycleRunRequest(CookbookPathRequest):
     @field_validator("cycle_label", "epic_id", mode="before")
     @classmethod
     def _check_optional_str(cls, val: object) -> str:
+        """Trim optional cycle-run metadata strings and reject non-string inputs.
+
+        Args:
+            val: Raw ``cycle_label`` or ``epic_id`` value from the cycle-run request.
+
+        Returns:
+            Trimmed metadata string.
+        """
+        # Convert null values to empty strings while rejecting numeric/list inputs.
         if val is None:
             return ""
+        # Enforce string type before trimming outer whitespace.
         if not isinstance(val, str):
             raise ValueError("Field must be a string.")
         return val.strip()
@@ -263,6 +392,15 @@ class WorkspaceResolveQuery(BaseModel):
     @field_validator("email")
     @classmethod
     def _validate_email(cls, val: str) -> str:
+        """Normalize verified OIDC principal email and reject whitespace or missing `@`.
+
+        Args:
+            val: Verified caller email forwarded from OIDC headers.
+
+        Returns:
+            Lowercase trimmed email address.
+        """
+        # Lowercase email and reject malformed addresses containing spaces or no `@`.
         cleaned = val.strip().lower()
         if "@" not in cleaned or " " in cleaned:
             raise ValueError(f"Invalid verified principal email {val!r}.")
@@ -282,6 +420,15 @@ class QuarantineAlertPayload(BaseModel):
     @field_validator("alert_code")
     @classmethod
     def _validate_code(cls, val: str) -> str:
+        """Normalize and validate uppercase Dagster quarantine alert identifiers.
+
+        Args:
+            val: Raw quarantine ``alert_code`` string.
+
+        Returns:
+            Uppercase validated alert identifier.
+        """
+        # Uppercase and verify alert identifier matches canonical rule naming.
         cleaned = val.strip().upper()
         if not re.fullmatch(r"[A-Z0-9][A-Z0-9_-]{1,95}", cleaned):
             raise ValueError(f"Invalid alert_code {val!r}.")
@@ -320,6 +467,15 @@ class VerificationLedgerEntry(BaseModel):
     @field_validator("prev_sha256")
     @classmethod
     def _validate_prev_hash(cls, val: str) -> str:
+        """Accept either the GENESIS sentinel or a valid hex digest for hash chaining.
+
+        Args:
+            val: Previous ledger row digest or ``"GENESIS"``.
+
+        Returns:
+            Validated predecessor hash string.
+        """
+        # Allow GENESIS for the first row or a 64-96 hex digest for chained rows.
         cleaned = val.strip()
         if cleaned == "GENESIS" or _SHA_HEX_RE.fullmatch(cleaned.lower()):
             return cleaned
@@ -328,6 +484,15 @@ class VerificationLedgerEntry(BaseModel):
     @field_validator("entry_sha256")
     @classmethod
     def _validate_entry_hash(cls, val: str) -> str:
+        """Require lowercase hexadecimal SHA-256/384/512 digest on persisted ledger rows.
+
+        Args:
+            val: Computed canonical entry digest string.
+
+        Returns:
+            Lowercase hexadecimal digest string.
+        """
+        # Enforce strict hex digest format before persisting tamper-evident JSONL.
         cleaned = val.strip().lower()
         if not _SHA_HEX_RE.fullmatch(cleaned):
             raise ValueError(f"Invalid entry_sha256 digest {val!r}.")
@@ -360,11 +525,21 @@ class TimeScaleConversions(BaseModel):
     days_per_term: float = Field(default=60.0, gt=0.0, le=260.0)
 
     def to_work_days(self, value: float, unit: EffortUnit) -> float:
-        """Convert a duration in `hours`, `days`, `weeks`, or `terms` to canonical work-days."""
+        """Convert a duration in `hours`, `days`, `weeks`, or `terms` to canonical work-days.
+
+        Args:
+            value: Numeric effort magnitude expressed in ``unit``.
+            unit: Time-scale unit (``hours``, ``days``, ``weeks``, or ``terms``).
+
+        Returns:
+            Equivalent effort expressed in canonical work-days.
+        """
+        # Convert hours and days directly using configured daily ratio.
         if unit == "hours":
             return value / self.hours_per_day
         if unit == "days":
             return value
+        # Scale multi-day units (`weeks` and `terms`) to work-days for Gantt rollups.
         if unit == "weeks":
             return value * self.days_per_week
         return value * self.days_per_term
@@ -383,12 +558,20 @@ class EffortBandSpec(BaseModel):
     @field_validator("tags")
     @classmethod
     def _validate_tags(cls, val: list[str]) -> list[str]:
+        """Normalize and deduplicate band-level tags."""
         return _normalize_tags(val)
 
     @model_validator(mode="after")
     def _validate_bounds(self) -> EffortBandSpec:
+        """Enforce monotonic `[min_value, default_value, max_value]` ordering.
+
+        Returns:
+            Validated ``EffortBandSpec`` instance.
+        """
+        # Reject inverted effort ranges before Gantt math consumes the band.
         if self.min_value > self.max_value:
             raise ValueError("EffortBandSpec min_value cannot exceed max_value.")
+        # Require default_value to lie inside the declared [min_value, max_value] range.
         if not (self.min_value <= self.default_value <= self.max_value):
             raise ValueError("EffortBandSpec default_value must fall within [min_value, max_value].")
         return self
@@ -399,19 +582,29 @@ class EffortBandSpec(BaseModel):
         return conv.to_work_days(self.default_value, self.unit)
 
     def display_label(self) -> str:
-        """Render time-first label (`2-4h · Quick`, `1d · XS`, `2-3d · S`, `4-6w · Phase`, `1 term · Program`)."""
+        """Render time-first label (`2-4h · Quick`, `1d · XS`, `2-3d · S`, `4-6w · Phase`, `1 term · Program`).
+
+        Returns:
+            Formatted time-first display string with band label trailing.
+        """
+        # Drop trailing `.0` on whole-number endpoints for compact UI badges.
         lo = int(self.min_value) if self.min_value.is_integer() else self.min_value
         hi = int(self.max_value) if self.max_value.is_integer() else self.max_value
         range_str = f"{lo}" if lo == hi else f"{lo}-{hi}"
+        # Attach unit abbreviation (`h`, `d`, `w`) or singular/plural `term(s)`.
         if self.unit == "hours":
             span = f"{range_str}h"
         elif self.unit == "days":
+            # Render days with compact `d` suffix.
             span = f"{range_str}d"
         elif self.unit == "weeks":
+            # Render weeks with compact `w` suffix.
             span = f"{range_str}w"
         else:
+            # Render singular `term` for exact 1-term bands and `terms` otherwise.
             suffix = "term" if lo == hi and lo == 1 else "terms"
             span = f"{range_str} {suffix}"
+        # Place time estimate first and band tag second per Higher-Ed UX convention.
         return f"{span} · {self.band}"
 
 
@@ -424,11 +617,17 @@ class CoordinationBufferConfig(BaseModel):
 
 
 def default_effort_bands() -> list[EffortBandSpec]:
-    """Return conservative default work-day effort bands (`1d · XS` through `10-15d · L`)."""
+    """Return conservative default work-day effort bands (`1d · XS` through `10-15d · L`).
+
+    Returns:
+        Four-tier list of ``EffortBandSpec`` defaults calibrated for higher-ed analytics.
+    """
+    # Conservative higher-ed work-day defaults designed to avoid over-promising timelines.
     return [
         EffortBandSpec(band="XS", unit="days", min_value=1.0, max_value=1.0, default_value=1.0, tags=["quick-turn"]),
         EffortBandSpec(band="S", unit="days", min_value=2.0, max_value=3.0, default_value=2.5, tags=["standard"]),
         EffortBandSpec(band="M", unit="days", min_value=5.0, max_value=7.0, default_value=6.0, tags=["cross-office"]),
+        # Large band captures multi-week strategic or cross-office deliverables.
         EffortBandSpec(band="L", unit="days", min_value=10.0, max_value=15.0, default_value=12.0, tags=["strategic"]),
     ]
 
@@ -447,6 +646,15 @@ class EffortScaleConfig(BaseModel):
     @field_validator("scale_id")
     @classmethod
     def _validate_scale_id(cls, val: str) -> str:
+        """Validate lowercase slug identifier for named office/institution effort scales.
+
+        Args:
+            val: Candidate scale identifier slug.
+
+        Returns:
+            Normalized lowercase scale identifier.
+        """
+        # Enforce URL-safe lowercase slug format for persisted scale configs.
         cleaned = val.strip().lower()
         if not _SLUG_RE.fullmatch(cleaned):
             raise ValueError(f"Invalid scale_id {val!r}.")
@@ -477,6 +685,15 @@ class EpicSpec(BaseModel):
     @field_validator("epic_id", "effort_scale_id")
     @classmethod
     def _validate_slug(cls, val: str) -> str:
+        """Enforce lowercase URL-safe identifiers for epics and referenced effort scales.
+
+        Args:
+            val: Candidate ``epic_id`` or ``effort_scale_id`` slug.
+
+        Returns:
+            Normalized lowercase identifier slug.
+        """
+        # Lowercase and verify identifier against `_SLUG_RE`.
         cleaned = val.strip().lower()
         if not _SLUG_RE.fullmatch(cleaned):
             raise ValueError(f"Invalid identifier {val!r}.")
@@ -485,6 +702,15 @@ class EpicSpec(BaseModel):
     @field_validator("owner_office")
     @classmethod
     def _validate_office(cls, val: str) -> str:
+        """Validate optional owning office desk slug.
+
+        Args:
+            val: Candidate ``owner_office`` slug.
+
+        Returns:
+            Normalized lowercase office slug or empty string.
+        """
+        # Match optional office identifier against `_OFFICE_RE`.
         cleaned = val.strip().lower()
         if not _OFFICE_RE.fullmatch(cleaned):
             raise ValueError(f"Invalid owner_office {val!r}.")
@@ -493,11 +719,21 @@ class EpicSpec(BaseModel):
     @field_validator("tags")
     @classmethod
     def _validate_tags(cls, val: list[str]) -> list[str]:
+        """Normalize and deduplicate epic-level tags."""
         return _normalize_tags(val)
 
     @field_validator("start_date", "target_end_date")
     @classmethod
     def _validate_iso_date(cls, val: str) -> str:
+        """Validate optional ISO-8601 `YYYY-MM-DD` Gantt schedule boundary dates.
+
+        Args:
+            val: Candidate ISO date string (or empty string when unscheduled).
+
+        Returns:
+            Trimmed ``YYYY-MM-DD`` string or empty string.
+        """
+        # Accept blank unscheduled dates or strict ISO-8601 `YYYY-MM-DD` format.
         cleaned = val.strip()
         if not _ISO_DATE_RE.fullmatch(cleaned):
             raise ValueError(f"Expected YYYY-MM-DD date string (got {val!r}).")
@@ -522,6 +758,7 @@ class BandCalibrationStats(BaseModel):
     @field_validator("tags")
     @classmethod
     def _validate_tags(cls, val: list[str]) -> list[str]:
+        """Normalize and deduplicate calibration tag filters."""
         return _normalize_tags(val)
 
 
@@ -575,6 +812,7 @@ class RetentionPolicyRule(BaseModel):
 
     @model_validator(mode="after")
     def _validate_window(self) -> RetentionPolicyRule:
+        """Ensure optional maximum retention ceiling never precedes minimum statutory floor."""
         if self.max_retention_days is not None and self.max_retention_days < self.min_retention_days:
             raise ValueError("max_retention_days cannot be less than min_retention_days.")
         return self

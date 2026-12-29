@@ -2827,27 +2827,34 @@ class AssistantHandler(BaseHTTPRequestHandler):
             return
         # POST Route 7: Submit a validated EduAI draft to Superset SQL Lab + Frappe Helpdesk.
         if self.path == "/api/escalate":
+            # Validate escalation payload via `EduAiEscalateRequest` before creating draft artifacts.
             try:
                 esc_req = EduAiEscalateRequest.model_validate(payload)
             except ValidationError as exc:
+                # Return HTTP 400 with concise Pydantic error details on invalid escalation input.
                 self._send_bytes(
                     json.dumps({"error": format_validation_error(exc)}).encode("utf-8"),
                     "application/json",
                     HTTPStatus.BAD_REQUEST,
                 )
+                # Abort escalation dispatch after emitting HTTP 400.
                 return
+            # Forward validated SQL and question text to the Superset/Frappe escalation handler.
             self._handle_api_escalate(role, {"sql": esc_req.sql, "question": esc_req.question}, esc_req.question)
             return
         # Fallback POST route validates the EduAI question contract and dispatches async execution.
         try:
             q_req = EduAiQueryRequest.model_validate(payload)
         except ValidationError as exc:
+            # Return HTTP 400 when question text is missing, blank, or oversized.
             self._send_bytes(
                 json.dumps({"error": format_validation_error(exc)}).encode("utf-8"),
                 "application/json",
                 HTTPStatus.BAD_REQUEST,
             )
+            # Abort query dispatch after emitting HTTP 400.
             return
+        # Enqueue validated question for EduAI pre-flight and local Ollama processing.
         self._handle_eduai_query(role, q_req.question)
 
 

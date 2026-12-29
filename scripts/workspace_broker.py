@@ -1747,20 +1747,23 @@ class WorkspaceBrokerHandler(BaseHTTPRequestHandler):
         if clean_path == "/api/workspaces/resolve":
             qs = parse_qs(urlparse(self.path).query)
             req_kind = (qs.get("kind") or [self.workspace_kind])[0].strip().lower()
-            # Lazily spawn or resume the validated target workspace and map exceptions to HTTP status codes.
+            # Validate workspace kind, verified email, and OIDC groups via `WorkspaceResolveQuery`.
             try:
                 resolved_req = WorkspaceResolveQuery.model_validate(
                     {"kind": req_kind, "email": email, "groups": groups}
                 )
+            # Reject invalid workspace kind or malformed identity assertions with HTTP 400.
             except ValidationError as exc:
                 self._send_json({"error": format_validation_error(exc)}, HTTPStatus.BAD_REQUEST)
                 return
+            # Lazily spawn or resume the target workspace and map exceptions to HTTP status codes.
             try:
                 session = self.manager.ensure_workspace(
                     email=resolved_req.email,
                     groups=resolved_req.groups,
                     kind=resolved_req.kind,
                 )
+            # Map unauthorized group/role assertions to HTTP 403 Forbidden.
             except PermissionError as exc:
                 self._send_json({"error": str(exc)}, HTTPStatus.FORBIDDEN)
                 return
