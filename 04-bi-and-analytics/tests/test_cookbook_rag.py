@@ -637,6 +637,12 @@ def test_prompt_registry_overlay_noul_editing_and_zero_pii_feedback(tmp_path: Pa
     df_smoke = mlflow.search_runs(experiment_names=["test_cookbook_rag_ab"])
     assert len(df_smoke) == 1
 
+    # Verify VSCodium + EduAI share live YAML mounts in docker-compose.prod.yml for analyst editing.
+    compose_txt = (REPO_ROOT / "deploy" / "docker-compose.prod.yml").read_text(encoding="utf-8")
+    assert "/home/eduoss/workspace/ai_prompts/prompt_recipes.yaml:rw" in compose_txt
+    assert "/home/eduoss/workspace/ai_prompts/rag_eval_suite.yaml:rw" in compose_txt
+    assert "/app/04-bi-and-analytics/ai_assistant/prompt_recipes.yaml:ro" in compose_txt
+
 
 def _live_ollama_reachable() -> bool:
     """Return True when local Ollama responds on OLLAMA_HOST (used to gate real-world online tests)."""

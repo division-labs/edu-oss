@@ -218,19 +218,43 @@ def load_prompt_catalog(
     return PromptRecipeCatalog.model_validate(data)
 
 
-@lru_cache(maxsize=4)
-def _cached_default_catalog(blueprint_dir: str, env_override: str) -> PromptRecipeCatalog:
+def _path_mtime_ns(path: Path | None) -> int:
+    """Return file mtime_ns (or 0 when absent) so VSCodium YAML edits hot-reload cleanly."""
+    if path is None:
+        return 0
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return 0
+
+
+@lru_cache(maxsize=8)
+def _cached_default_catalog(
+    blueprint_dir: str,
+    env_override: str,
+    base_mtime_ns: int,
+    bp_mtime_ns: int,
+    env_mtime_ns: int,
+) -> PromptRecipeCatalog:
+    _ = (base_mtime_ns, bp_mtime_ns, env_mtime_ns)
     override = Path(env_override) if env_override else None
     return load_prompt_catalog(extra_overlay_path=override)
 
 
 def get_prompt_catalog(*, recipes_path: Path | None = None) -> PromptRecipeCatalog:
-    """Return cached default `PromptRecipeCatalog` (or freshly parsed catalog for custom `recipes_path`)."""
+    """Return cached `PromptRecipeCatalog` with automatic mtime hot-reload on YAML edits."""
     if recipes_path is not None:
         return load_prompt_catalog(recipes_path=recipes_path)
+    bp_dir = os.getenv("EDUOSS_BLUEPRINT_DIR", "").strip()
+    env_override = os.getenv("EDUOSS_PROMPT_RECIPES_FILE", "").strip()
+    bp_override = (Path(bp_dir) / "overrides" / "prompt_recipes.yaml") if bp_dir else None
+    env_path = Path(env_override) if env_override else None
     return _cached_default_catalog(
-        os.getenv("EDUOSS_BLUEPRINT_DIR", "").strip(),
-        os.getenv("EDUOSS_PROMPT_RECIPES_FILE", "").strip(),
+        bp_dir,
+        env_override,
+        _path_mtime_ns(DEFAULT_PROMPT_RECIPES_PATH),
+        _path_mtime_ns(bp_override),
+        _path_mtime_ns(env_path),
     )
 
 
