@@ -945,6 +945,7 @@ HTML_PAGE = """<!doctype html>
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({
                     helpful,
+                    query_id: data.query_id || "",
                     mode: data.mode === "policy_qa" ? "policy_qa" : "data_sql",
                     recipe_id: data.recipe_id || "",
                     prompt_sha256: data.prompt_sha256 || "",
@@ -1669,9 +1670,13 @@ class EduAIJobQueue:
                             self._jobs[job_id]["http_status"] = int(HTTPStatus.OK)
                             self._jobs[job_id]["finished_at_mono"] = time.monotonic()
                     continue
+                query_id = (req_id or job_id).strip().lower()
+                if isinstance(res, dict):
+                    res = {**res, "query_id": query_id}
                 _append_ledger(
                     {
                         "timestamp_utc": datetime.now(UTC).isoformat(),
+                        "query_id": query_id,
                         "role": role,
                         "user_email": user_email,
                         "question": question,
@@ -2453,6 +2458,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
                     {
                         "stage": "user_feedback",
                         "helpful": fb.helpful,
+                        "query_id": fb.query_id,
                         "mode": fb.mode,
                         "recipe_id": fb.recipe_id,
                         "prompt_sha256": fb.prompt_sha256,

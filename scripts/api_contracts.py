@@ -12,6 +12,7 @@ _TAG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")
 _OFFICE_RE = re.compile(r"^$|^[a-z0-9][a-z0-9_-]{1,31}$")
 _ISO_DATE_RE = re.compile(r"^$|^\d{4}-\d{2}-\d{2}$")
 _SHA_HEX_RE = re.compile(r"^[0-9a-f]{64,96}$")
+_QUERY_ID_RE = re.compile(r"^$|^[0-9a-f-]{8,64}$")
 
 
 def _normalize_tags(raw: list[str]) -> list[str]:
@@ -85,12 +86,25 @@ class EduAiFeedbackRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     helpful: bool
+    query_id: str = Field(default="", max_length=64)
     mode: Literal["data_sql", "policy_qa"] = "data_sql"
     recipe_id: str = Field(default="", max_length=80)
     prompt_sha256: str = Field(default="", max_length=32)
     model: str = Field(default="", max_length=120)
     rag_mode: str = Field(default="", max_length=24)
     rerank_mode: str = Field(default="", max_length=24)
+
+    @field_validator("query_id", mode="before")
+    @classmethod
+    def _validate_query_id(cls, val: object) -> str:
+        if val is None:
+            return ""
+        if not isinstance(val, str):
+            raise ValueError("query_id must be a string.")
+        cleaned = val.strip().lower()
+        if not _QUERY_ID_RE.fullmatch(cleaned):
+            raise ValueError("query_id must be an empty string or hex UUID.")
+        return cleaned
 
 
 class EduAiEscalateRequest(BaseModel):
