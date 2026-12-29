@@ -1264,7 +1264,7 @@ def render_projects_html(
               ? sopItems.slice(0, 6).map(it =>
                   '<label class="drill-chk' + (it.checked ? " done" : "") + '" title="' + esc(stripInlineMd(it.text)) + '">' +
                     '<input type="checkbox" data-inline-epic="' + esc(ep.epic_id) + '" data-chk-path="' + esc(it.path) + '" data-chk-idx="' + it.index + '"' + (it.checked ? " checked" : "") + (STATE.can_write ? "" : " disabled") + '/>' +
-                    '<span>' + esc(shortStepTitle(it.text)) + '</span>' +
+                    '<span>' + fmtInlineMd(it.text) + '</span>' +
                   '</label>'
                 ).join("")
               : ((ep.platform_links || []).map(lk =>
@@ -1272,8 +1272,8 @@ def render_projects_html(
                 ).join("") || '<div style="font-size:0.72rem;color:var(--ink-subtle)">No SOP checklist bound.</div>');
             drillHtml =
               '<div class="drill-panel">' +
-                '<div class="drill-col"><span class="kicker">Frappe Tickets</span>' + tkCol + '</div>' +
-                '<div class="drill-col"><span class="kicker">Cookbook SOP / Links</span>' + sopCol + '</div>' +
+                '<div class="drill-col"><span class="edu-card-title" style="font-size:0.73rem">Frappe Tickets</span>' + tkCol + '</div>' +
+                '<div class="drill-col"><span class="edu-card-title" style="font-size:0.73rem">Cookbook SOP &amp; Links</span>' + sopCol + '</div>' +
               '</div>';
           }}
 
