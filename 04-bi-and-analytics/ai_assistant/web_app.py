@@ -22,6 +22,7 @@ from pathlib import Path
 import duckdb
 import requests
 from dotenv import load_dotenv
+from pydantic import ValidationError
 
 load_dotenv()
 
@@ -42,6 +43,7 @@ _TICKETING_DIR = str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing")
 if _TICKETING_DIR not in sys.path:
     sys.path.insert(0, _TICKETING_DIR)
 from frappe_client import SharedFrappeClient
+from scripts.api_contracts import EduAiEscalateRequest, EduAiQueryRequest, format_validation_error
 from scripts.runtime_env import origin_for_prefixed_url as _origin_for_prefixed_url
 
 AI_MOD_PATH = Path(__file__).resolve().parent / "eduai_engine.py"
@@ -2132,14 +2134,30 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 HTTPStatus.FORBIDDEN,
             )
             return
-        question = str(payload.get("question", "")).strip()
-
         if self.path.startswith("/cookbook-api/") and _cookbook_api.handle_cookbook_post(self, _cookbook_ctx(), self.path, role, payload):
             return
         if self.path == "/api/escalate":
-            self._handle_api_escalate(role, payload, question)
+            try:
+                esc_req = EduAiEscalateRequest.model_validate(payload)
+            except ValidationError as exc:
+                self._send_bytes(
+                    json.dumps({"error": format_validation_error(exc)}).encode("utf-8"),
+                    "application/json",
+                    HTTPStatus.BAD_REQUEST,
+                )
+                return
+            self._handle_api_escalate(role, {"sql": esc_req.sql, "question": esc_req.question}, esc_req.question)
             return
-        self._handle_eduai_query(role, question)
+        try:
+            q_req = EduAiQueryRequest.model_validate(payload)
+        except ValidationError as exc:
+            self._send_bytes(
+                json.dumps({"error": format_validation_error(exc)}).encode("utf-8"),
+                "application/json",
+                HTTPStatus.BAD_REQUEST,
+            )
+            return
+        self._handle_eduai_query(role, q_req.question)
 
 
 def main() -> None:

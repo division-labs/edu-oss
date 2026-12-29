@@ -33,6 +33,7 @@ from typing import Any, Literal
 from urllib.parse import parse_qs, quote, urlparse
 
 import requests
+from pydantic import ValidationError
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -40,6 +41,7 @@ if str(REPO_ROOT) not in sys.path:
 if str(REPO_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
+from scripts.api_contracts import WorkspaceResolveQuery, format_validation_error
 from scripts.console_provisioners import (
     TabularisCapabilities,
     build_tabularis_connection_specs,
@@ -1225,9 +1227,19 @@ class WorkspaceBrokerHandler(BaseHTTPRequestHandler):
         if clean_path == "/api/workspaces/resolve":
             qs = parse_qs(urlparse(self.path).query)
             req_kind = (qs.get("kind") or [self.workspace_kind])[0].strip().lower()
-            target_kind: WorkspaceKind = "tabularis" if req_kind == "tabularis" else "ide"
             try:
-                session = self.manager.ensure_workspace(email=email, groups=groups, kind=target_kind)
+                resolved_req = WorkspaceResolveQuery.model_validate(
+                    {"kind": req_kind, "email": email, "groups": groups}
+                )
+            except ValidationError as exc:
+                self._send_json({"error": format_validation_error(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            try:
+                session = self.manager.ensure_workspace(
+                    email=resolved_req.email,
+                    groups=resolved_req.groups,
+                    kind=resolved_req.kind,
+                )
             except PermissionError as exc:
                 self._send_json({"error": str(exc)}, HTTPStatus.FORBIDDEN)
                 return
@@ -1235,12 +1247,12 @@ class WorkspaceBrokerHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": str(exc)}, HTTPStatus.INSUFFICIENT_STORAGE)
                 return
             except (RuntimeError, ValueError, requests.RequestException) as exc:
-                log_event(LOGGER, logging.ERROR, "Workspace resolve failed", kind=target_kind, email=email, error=str(exc))
+                log_event(LOGGER, logging.ERROR, "Workspace resolve failed", kind=resolved_req.kind, email=email, error=str(exc))
                 self._send_json({"error": f"Workspace unavailable: {exc}"}, HTTPStatus.BAD_GATEWAY)
                 return
 
             upstream_addr = sanitize_header_value(f"{session.upstream_host}:{session.upstream_port}")
-            body = json.dumps({"upstream": upstream_addr, "kind": target_kind, "uid": session.uid}).encode("utf-8")
+            body = json.dumps({"upstream": upstream_addr, "kind": resolved_req.kind, "uid": session.uid}).encode("utf-8")
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
