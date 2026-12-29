@@ -1787,8 +1787,8 @@ def render_projects_html(
       document.getElementById("roadmap-subbar").style.display = activeSection === "roadmap" ? "flex" : "none";
       document.getElementById("timeline-zoom-wrap").style.display = (activeSection === "roadmap" && roadmapSub === "timeline") ? "flex" : "none";
       document.getElementById("filter-bar").style.display = activeSection === "roadmap" ? "flex" : "none";
-      const gotoSopBtn = document.getElementById("btn-goto-sops");
-      if (gotoSopBtn) gotoSopBtn.style.display = activeSection === "sops" ? "none" : "";
+      const vaAct = document.getElementById("va-actions");
+      if (vaAct) vaAct.style.display = activeSection === "roadmap" ? "flex" : "none";
 
       if (activeSection === "roadmap") {{
         const list = filteredEpics();
