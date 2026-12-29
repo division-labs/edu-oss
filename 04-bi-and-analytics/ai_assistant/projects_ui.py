@@ -342,11 +342,10 @@ def render_projects_html(
       position: absolute; top: 11px; height: 26px; border-radius: 8px;
       border: 1px solid var(--brand-tint-border); background: var(--brand-tint); color: var(--ink);
       display: flex; align-items: center; padding: 0 9px;
-      font-size: 0.72rem; font-weight: 500; cursor: grab; user-select: none; overflow: hidden; z-index: 5;
+      font-size: 0.72rem; font-weight: 500; cursor: pointer; user-select: none; overflow: hidden; z-index: 5;
       transition: box-shadow 120ms ease, border-color 120ms ease;
     }}
     .gantt-bar:hover {{ box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08); border-color: var(--brand); }}
-    .gantt-bar.readonly {{ cursor: pointer; }}
     .gantt-bar.status-completed {{ background: var(--ok-bg); border-color: var(--ok-bd); }}
     .gantt-bar.status-on_hold {{ background: var(--warn-bg); border-color: var(--warn-bd); }}
     .gantt-bar.status-planned {{ background: #f3f4f6; border-color: rgba(15, 23, 42, 0.12); }}
@@ -361,9 +360,6 @@ def render_projects_html(
       -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent 100%);
       mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent 100%);
     }}
-    .gantt-handle {{ position: absolute; top: 0; bottom: 0; width: 7px; cursor: ew-resize; z-index: 2; }}
-    .gantt-handle-l {{ left: 0; }}
-    .gantt-handle-r {{ right: 0; }}
 
     /* In-Place Drill-Down Sub-Panel inside Term Card */
     .drill-panel {{
@@ -1294,11 +1290,6 @@ def render_projects_html(
           const hasKids = tCount > 0 || cTot > 0 || (ep.platform_links || []).length > 0;
           const isExp = expanded.has(ep.epic_id);
           const lockedByOther = otherLock(ep);
-          const canDrag = STATE.can_write && !lockedByOther;
-          const roCls = canDrag ? "" : " readonly";
-          const handles = canDrag
-            ? '<span class="gantt-handle gantt-handle-l" data-edge="start"></span><span class="gantt-handle gantt-handle-r" data-edge="end"></span>'
-            : "";
           const lockCueHtml = lockedByOther
             ? '<span class="row-lock-cue" title="Being edited by ' + esc(lockedByOther.holder) + '">' + LOCK_SVG + '</span>'
             : '';
@@ -1351,10 +1342,9 @@ def render_projects_html(
               '<div class="term-row-r">' +
                 gridLinesHtml +
                 (hasDates
-                  ? '<div class="gantt-bar status-' + esc(ep.status) + roCls + '" data-epic-id="' + esc(ep.epic_id) + '" style="left:' + leftPct.toFixed(3) + '%;width:' + widthPct.toFixed(3) + '%" title="' + esc(ep.title + ' · ' + ep.start_date + ' to ' + ep.target_end_date) + '">' +
+                  ? '<div class="gantt-bar status-' + esc(ep.status) + '" data-epic-id="' + esc(ep.epic_id) + '" style="left:' + leftPct.toFixed(3) + '%;width:' + widthPct.toFixed(3) + '%" title="' + esc(ep.title + ' · ' + ep.start_date + ' to ' + ep.target_end_date) + '">' +
                       '<div class="gantt-bar-fill" style="width:' + pct + '%"></div>' +
                       '<span class="gantt-bar-label">' + barLbl + '</span>' +
-                      handles +
                     '</div>'
                   : '<button type="button" class="unsched-pill" data-open-epic="' + esc(ep.epic_id) + '">Unscheduled — Set dates</button>') +
               '</div>' +
@@ -1471,61 +1461,9 @@ def render_projects_html(
         }});
       }});
       scroller.querySelectorAll(".gantt-bar").forEach(bar => {{
-        bar.addEventListener("pointerdown", ev => {{
+        bar.addEventListener("click", () => {{
           const eid = bar.getAttribute("data-epic-id");
-          const ep = (STATE.epics || []).find(x => x.epic_id === eid);
-          if (!ep) return;
-          if (!STATE.can_write) {{ openEpicById(eid); return; }}
-          const lane = bar.parentElement;
-          const laneW = Math.max(200, lane.getBoundingClientRect().width);
-          const pxPerDay = laneW / tl.totalDays;
-          const edge = ev.target && ev.target.getAttribute ? ev.target.getAttribute("data-edge") : null;
-          const startX = ev.clientX;
-          const origLeftPct = parseFloat(bar.style.left) || 0;
-          const origWidthPct = parseFloat(bar.style.width) || 10;
-          let moved = false;
-
-          function onMove(mv) {{
-            const dx = mv.clientX - startX;
-            if (Math.abs(dx) > 4) moved = true;
-            if (!moved) return;
-            const dPct = (dx / laneW) * 100;
-            if (edge === "start") {{
-              const nl = Math.max(0, Math.min(origLeftPct + origWidthPct - 3, origLeftPct + dPct));
-              bar.style.left = nl.toFixed(3) + "%";
-              bar.style.width = (origWidthPct - (nl - origLeftPct)).toFixed(3) + "%";
-            }} else if (edge === "end") {{
-              bar.style.width = Math.max(3, Math.min(100 - origLeftPct, origWidthPct + dPct)).toFixed(3) + "%";
-            }} else {{
-              bar.style.left = Math.max(0, Math.min(100 - origWidthPct, origLeftPct + dPct)).toFixed(3) + "%";
-            }}
-          }}
-          async function onUp(upEv) {{
-            window.removeEventListener("pointermove", onMove);
-            window.removeEventListener("pointerup", onUp);
-            if (!moved) {{ openEpicById(eid); return; }}
-            const deltaDays = Math.round((upEv.clientX - startX) / pxPerDay);
-            if (deltaDays === 0) {{ renderSection(); return; }}
-            const s0 = parseIso(ep.start_date) || tl.today;
-            const e0 = parseIso(ep.target_end_date) || addDays(s0, 14);
-            let ns = s0, ne = e0;
-            if (edge === "start") {{ ns = addDays(s0, deltaDays); if (ns > ne) ns = ne; }}
-            else if (edge === "end") {{ ne = addDays(e0, deltaDays); if (ne < ns) ne = ns; }}
-            else {{ ns = addDays(s0, deltaDays); ne = addDays(e0, deltaDays); }}
-            try {{
-              await api("PATCH", "/projects-api/epics/" + encodeURIComponent(eid) + "/schedule", {{
-                start_date: fmtIso(ns),
-                target_end_date: fmtIso(ne)
-              }});
-              toast("Schedule updated");
-              await refreshState();
-            }} catch (err) {{
-              toast(err.message);
-              renderSection();
-            }}
-          }}
-          window.addEventListener("pointermove", onMove);
-          window.addEventListener("pointerup", onUp);
+          if (eid) openEpicById(eid);
         }});
       }});
     }}
