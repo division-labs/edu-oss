@@ -693,6 +693,11 @@ class EduossProvisionConfig(BaseModel):
 
     model_config = {"populate_by_name": True}
 
+    @field_validator("domain")
+    @classmethod
+    def _normalize_domain(cls, v: str) -> str:
+        return v.strip().lower() or "localhost"
+
     @model_validator(mode="after")
     def _validate_topology(self) -> EduossProvisionConfig:
         if self.mode == "demo" and self.source_mode == "campus":
