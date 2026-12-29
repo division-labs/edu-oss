@@ -497,11 +497,10 @@ def resolve_service_url(
     demo_sso_on = (active_env == "demo" and sec_prof != "standup") if use_demo_sso is None else use_demo_sso
     bridge = _DEMO_SSO_BRIDGES.get(svc_key, "")
     origin = fallback_origin.rstrip("/")
-    base_url = os.getenv("EDUOSS_BASE_URL", "").strip().rstrip("/")
-    if demo_sso_on and bridge and not candidate.startswith("/sso/"):
-        if not origin or (base_url and origin == base_url):
-            bridged = f"{bridge}?rd={candidate}" if bridge == "/sso/frappe" else bridge
-            return f"{origin}{bridged}" if origin else bridged
+    is_standalone_loopback_port = origin.startswith(("http://127.0.0.1:", "http://localhost:"))
+    if demo_sso_on and bridge and not candidate.startswith("/sso/") and not is_standalone_loopback_port:
+        bridged = f"{bridge}?rd={candidate}" if bridge == "/sso/frappe" else bridge
+        return f"{origin}{bridged}" if origin else bridged
 
     if not origin and spec and spec[2]:
         origin = os.getenv(spec[2], "").strip().rstrip("/")

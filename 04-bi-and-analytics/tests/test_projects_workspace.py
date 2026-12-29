@@ -579,7 +579,7 @@ def test_bidirectional_frappe_cookbook_and_subdomain_integration(
         monkeypatch.setenv("EDUOSS_ENV", "demo")
         monkeypatch.setenv("EDUOSS_SECURITY_PROFILE", "demo")
         monkeypatch.setenv("EDUOSS_SUBDOMAIN_MODE", "false")
-        monkeypatch.setenv("EDUOSS_BASE_URL", "https://demo.university.edu")
+        monkeypatch.delenv("EDUOSS_BASE_URL", raising=False)
         assert (
             resolve_service_url("frappe_ticket", "/helpdesk/tickets/0003", fallback_origin="https://demo.university.edu")
             == "https://demo.university.edu/sso/frappe?rd=/helpdesk/tickets/0003"
