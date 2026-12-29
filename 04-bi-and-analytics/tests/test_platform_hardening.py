@@ -218,7 +218,14 @@ def test_minio_iam_policies_least_privilege() -> None:
 
     mod = runpy.run_path(str(REPO_ROOT / "scripts/provision_minio_iam.py"))
     policies = mod["build_iam_policies"]()
-    assert set(policies) == {"bronze-writer", "gold-reader", "gold-writer", "backup-writer", "ml-pipeline-rw"}
+    assert set(policies) == {
+        "bronze-writer",
+        "gold-reader",
+        "gold-writer",
+        "statutory-reader",
+        "backup-writer",
+        "ml-pipeline-rw",
+    }
     gold_reader_actions = policies["gold-reader"]["Statement"][1]["Action"]
     assert gold_reader_actions == ["s3:GetObject"]
     backup_resources = policies["backup-writer"]["Statement"][1]["Resource"]
@@ -873,12 +880,20 @@ def test_m051_02_network_split_container_hardening_and_scoped_iam() -> None:
     assert "WITH PASSWORD" not in rls_sql
     assert "ALTER ROLE dean_eng_user SET statement_timeout = '30s';" in rls_dev_sql
 
-    # Scoped MinIO IAM includes ml-pipeline-rw and runtime_secrets maps ml-pipeline-rw cleanly
+    # Scoped MinIO IAM includes ml-pipeline-rw and statutory-reader, mapped cleanly in runtime_secrets
     iam_mod = runpy.run_path(str(REPO_ROOT / "scripts/provision_minio_iam.py"))
     policies = iam_mod["build_iam_policies"]()
-    assert set(policies) == {"bronze-writer", "gold-reader", "gold-writer", "backup-writer", "ml-pipeline-rw"}
+    assert set(policies) == {
+        "bronze-writer",
+        "gold-reader",
+        "gold-writer",
+        "statutory-reader",
+        "backup-writer",
+        "ml-pipeline-rw",
+    }
     sec_mod = runpy.run_path(str(REPO_ROOT / "scripts/runtime_secrets.py"))
     assert "ml-pipeline-rw" in sec_mod["MINIO_SERVICE_ACCOUNT_ENV_MAP"]
+    assert "statutory-reader" in sec_mod["MINIO_SERVICE_ACCOUNT_ENV_MAP"]
 
     # demo_stack build_demo_env provisions scoped MinIO service-account defaults
     demo_mod = runpy.run_path(str(REPO_ROOT / "scripts/demo_stack.py"))
