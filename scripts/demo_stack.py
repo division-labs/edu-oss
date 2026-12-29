@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import ipaddress
 import json
 import os
 import platform
@@ -1175,12 +1176,25 @@ def ensure_demo_local_ca(
     return {"dir": target, "cert": cert_path, "key": key_path, "caddy": caddy_snip}
 
 
+def _is_loopback_or_lan_demo_host(domain: str) -> bool:
+    """Return True only for loopback, `.local` mDNS LAN hosts, or private RFC 1918 IPs (never public domains)."""
+    host = domain.strip().lower().strip("[]")
+    if host in {"", "localhost", "127.0.0.1", "::1"} or host.endswith((".localhost", ".local")):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+        return ip.is_loopback or ip.is_private
+    except ValueError:
+        return False
+
+
 def _is_demo_internal_tls(env: dict[str, str]) -> bool:
-    """Return True when running demo mode with internal TLS (loopback or LAN dev host)."""
+    """Return True when running demo mode with internal TLS on loopback or a local LAN dev host."""
     return (
         (env.get("EDUOSS_ENV") or "demo").strip().lower() == "demo"
         and (env.get("EDUOSS_SECURITY_PROFILE") or "demo").strip().lower() == "demo"
         and (env.get("EDUOSS_TLS_MODE") or "internal").strip().lower() == "internal"
+        and _is_loopback_or_lan_demo_host(env.get("EDUOSS_DOMAIN") or "localhost")
     )
 
 

@@ -172,11 +172,23 @@ class BackupStorageConfig(BaseModel):
         return _validate_secret_ref(val)
 
 
+EgressPosture = Literal["standard", "enclave_strict", "airgapped_vdi"]
+
+
 class SecurityCryptoConfig(BaseModel):
-    """Crypto-agility, PQC readiness, internal TLS, audit retention, and KMS envelope configuration."""
+    """Crypto-agility, PQC readiness, internal TLS, egress posture, audit retention, and KMS envelope configuration."""
 
     crypto_profile: Literal["classical_modern", "pqc_hybrid", "pqc_strict"] = "classical_modern"
     backup_cipher_backend: Literal["gpg", "age", "kms"] | None = None
+    egress_posture: EgressPosture = Field(
+        default="standard",
+        description=(
+            "Declarative download and egress posture: 'standard' (VPN + MDM-encrypted laptops), "
+            "'enclave_strict' (VPN + managed browser DLP or VDI enclave restricting browser downloads "
+            "and routing deliveries through server-side encrypted exports), or 'airgapped_vdi' "
+            "(zero-egress VDI enclave with dual-control encrypted export bundles)."
+        ),
+    )
     internal_tls_enabled: bool = False
     kms_key_id_secret_ref: str = ""
     require_file_secrets: bool = False
@@ -851,6 +863,7 @@ def provision_to_env_overrides(
         "EDUOSS_TLS_MIN_PROTOCOL": crypto_pol.min_tls_protocol,
         "EDUOSS_TLS_CURVES": " ".join(crypto_pol.tls_curves),
         "EDUOSS_BACKUP_CIPHER_BACKEND": backup_cipher,
+        "EDUOSS_EGRESS_POSTURE": cfg.security.egress_posture,
         "EDUOSS_AUDIT_HASH_ALG": crypto_pol.audit_hash_algorithm,
         "OM_PREFERRED_JWS": crypto_pol.oidc_jws_algs[0],
         "EDUOSS_INTERNAL_TLS": "true" if cfg.security.internal_tls_enabled else "false",
