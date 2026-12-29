@@ -408,7 +408,15 @@ def test_bootstrap_scripts_skip_demo_data_in_production(tmp_path: Path, monkeypa
         def ensure_article_category(self, name: str) -> str:
             return name
 
-        def ensure_article(self, title: str, md: str, cat: str, *, visibility: str = "Customers") -> str:
+        def ensure_article(
+            self,
+            title: str,
+            md: str,
+            cat: str,
+            *,
+            visibility: str = "Customers",
+            **_kwargs: object,
+        ) -> str:
             calls.append(f"article:{title}:{visibility}")
             return "1"
 
@@ -419,8 +427,11 @@ def test_bootstrap_scripts_skip_demo_data_in_production(tmp_path: Path, monkeypa
             calls.append("ensure_ticket")
             return "T-1"
 
-        def ensure_saved_reply(self, title: str, msg: str) -> None:
+        def ensure_saved_reply(self, title: str, msg: str, **_kwargs: object) -> None:
             calls.append(f"reply:{title}")
+
+        def upsert_resource(self, doctype: str, name: str, payload: object) -> None:
+            calls.append(f"upsert:{doctype}:{name}")
 
         def ensure_survey_custom_fields(self) -> None:
             calls.append("survey_custom_fields")
@@ -431,7 +442,7 @@ def test_bootstrap_scripts_skip_demo_data_in_production(tmp_path: Path, monkeypa
         def ensure_pm_dashboard(self) -> None:
             calls.append("pm_dash")
 
-        def cleanup_upstream_defaults(self) -> None:
+        def cleanup_upstream_defaults(self, **_kwargs: object) -> None:
             calls.append("cleanup")
 
     # Run with monkeypatched main globals
