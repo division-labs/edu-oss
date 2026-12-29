@@ -184,6 +184,7 @@ def test_projects_http_api_rbac_checklist_sync_and_csv_export(
 
         st, proj_html = _req("GET", "/projects/", email="admin@eduoss.local", group="eduoss-admins")
         assert st == 200 and "settings-close" in proj_html and "SOP Cycles" in proj_html
+        assert "gantt-handle" not in proj_html and "pointermove" not in proj_html
 
         # 2. Provost & Dean are denied /projects/ by default (403 on GET & POST; Portal trigger hidden)
         st, prov_portal = _req("GET", "/portal", email="provost_user@eduoss.local", group="eduoss-provost")
