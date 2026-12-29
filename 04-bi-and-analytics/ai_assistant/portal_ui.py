@@ -104,7 +104,7 @@ def render_portal_html(
         (
             "Frappe Helpdesk",
             "4-Tier SLAs, data requests & Knowledge Base",
-            svc_href("/sso/frappe" if use_demo_sso else "/helpdesk", "helpdesk", "/helpdesk"),
+            svc_href("/helpdesk", "helpdesk", "/helpdesk"),
             "ITSM · Desk",
             "helpdesk",
             {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"},
@@ -113,11 +113,7 @@ def render_portal_html(
         (
             "EduOSS Kanban",
             "Scrumban WIP limits, steward queues & triage",
-            svc_href(
-                "/sso/frappe?rd=/kanban/" if use_demo_sso else "/kanban/",
-                "helpdesk",
-                "/kanban/",
-            ),
+            svc_href("/kanban/", "helpdesk", "/kanban/"),
             "ITSM · Kanban",
             "kanban",
             {"admin", "ir_analyst_user"},
@@ -126,17 +122,13 @@ def render_portal_html(
         (
             "EduOSS Hub",
             "Analyst workspace, KPI cards & steward shortcuts",
-            svc_href(
-                "/sso/frappe?rd=/hub/" if use_demo_sso else "/hub/",
-                "helpdesk",
-                "/hub/",
-            ),
+            svc_href("/hub/", "helpdesk", "/hub/"),
             "ITSM · Hub",
             "hub",
             {"admin", "ir_analyst_user"},
             None,
         ),
-        ("OpenMetadata", "Catalog, Business Glossary, lineage & FERPA tags", svc_href("/sso/openmetadata" if use_demo_sso else "/governance/", "governance"), "Governance", "gov", {"admin", "provost_user", "ir_analyst_user"}, None),
+        ("OpenMetadata", "Catalog, Business Glossary, lineage & FERPA tags", svc_href("/governance/", "governance"), "Governance", "gov", {"admin", "provost_user", "ir_analyst_user"}, None),
         ("EduOSS Cookbook", "SQL recipes, data catalog, SOPs & live editor", svc_href("/cookbook/", "cookbook"), "Docs · SOPs", "docs", {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"}, None),
     ]
     engineering_consoles = [
@@ -167,7 +159,7 @@ def render_portal_html(
         (
             "MinIO Console",
             "Versioned Bronze/Gold Parquet & WORM backups",
-            svc_href("/sso/minio" if use_demo_sso else "/minio/", "storage"),
+            svc_href("/minio/", "storage"),
             "S3 · Admin",
             "storage",
             {"admin"},

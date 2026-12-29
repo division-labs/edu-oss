@@ -201,6 +201,14 @@ def _resolve_public_url(origin: str, raw_url: str, fallback_path: str, *, servic
     return resolve_service_url(service, candidate, fallback_origin=origin)
 
 
+def _browser_origin(public_origin: str) -> str:
+    """Return empty origin for reverse-proxied same-origin URLs so browser links work on any hostname (localhost, LAN, VPN)."""
+    cleaned = (public_origin or "").strip().rstrip("/")
+    if cleaned.startswith(("http://127.0.0.1:", "http://localhost:")):
+        return cleaned
+    return ""
+
+
 def _resolve_platform_link_url(link_type: str, raw_url: str) -> str:
     """Resolve platform links via the shared `scripts.brand_tokens.resolve_service_url` single source of truth."""
     return resolve_service_url(link_type, raw_url)
@@ -241,7 +249,9 @@ def _resolve_sop_checklist_items(
 
 def _build_enriched_sop_catalog(ctx: ProjectsContext) -> list[dict[str, Any]]:
     """Combine `sop_specs.yaml` runbooks with auto-discovered custom Cookbook checklist pages."""
-    base_url = ctx.cookbook_public_url.rstrip("/")
+    browser_cb_origin = _browser_origin(
+        ctx.cookbook_public_url[: -len("/cookbook")] if ctx.cookbook_public_url.endswith("/cookbook") else ctx.cookbook_public_url
+    )
     catalog: list[dict[str, Any]] = []
     seen_paths: set[str] = set()
     for sp in _projects_store.load_sop_catalog():
@@ -253,7 +263,11 @@ def _build_enriched_sop_catalog(ctx: ProjectsContext) -> list[dict[str, Any]]:
             {
                 **sp,
                 "source": "sop_spec",
-                "cookbook_url": f"{base_url}/{slug}/" if slug else base_url,
+                "cookbook_url": resolve_service_url(
+                    "cookbook_page",
+                    f"/cookbook/{slug}/" if slug else "/cookbook/",
+                    fallback_origin=browser_cb_origin,
+                ),
             }
         )
     if ctx.cookbook_source_dir.is_dir():
@@ -296,7 +310,7 @@ def _build_enriched_sop_catalog(ctx: ProjectsContext) -> list[dict[str, Any]]:
                     "step_count": len(checks),
                     "steps": [{"step_id": f"#{c['index'] + 1}", "title": str(c["text"])[:80]} for c in checks[:12]],
                     "source": "cookbook_custom",
-                    "cookbook_url": f"{base_url}/{slug}/",
+                    "cookbook_url": resolve_service_url("cookbook_page", f"/cookbook/{slug}/", fallback_origin=browser_cb_origin),
                 }
             )
     return catalog
@@ -588,6 +602,11 @@ def build_projects_state_payload(
     }
 
     enriched_epics: list[dict[str, Any]] = []
+    tkt_prefix = "/helpdesk/tickets" if access_level in {"write_trigger", "admin"} else "/help/my-tickets"
+    browser_frappe_origin = _browser_origin(ctx.frappe_public_origin)
+    browser_cookbook_origin = _browser_origin(
+        ctx.cookbook_public_url[: -len("/cookbook")] if ctx.cookbook_public_url.endswith("/cookbook") else ctx.cookbook_public_url
+    )
     for ep in epics:
         eid = str(ep["epic_id"])
         linked_tickets: list[dict[str, Any]] = []
@@ -595,13 +614,22 @@ def build_projects_state_payload(
         cookbook_pages: list[dict[str, Any]] = []
         platform_links: list[dict[str, Any]] = []
 
-        tkt_prefix = "/helpdesk/tickets" if access_level in {"write_trigger", "admin"} else "/help/my-tickets"
         for lk in ep.get("links") or []:
             lt = str(lk.get("link_type") or "")
             ref = str(lk.get("ref_id") or "")
             if lt in {"frappe_ticket", "external_ticket"}:
-                seen_tids.add(ref)
                 live = tickets_by_id.get(ref) or {}
+                if not live and lt == "frappe_ticket" and frappe_connected:
+                    lbl_low = str(lk.get("label") or "").strip().lower()
+                    if lbl_low:
+                        for cand in live_tickets:
+                            cand_subj = str(cand.get("subject") or "").strip().lower()
+                            if cand_subj and (lbl_low == cand_subj or lbl_low in cand_subj or cand_subj in lbl_low):
+                                live = cand
+                                break
+                eff_ref = str(live.get("name") or ref) if live else ref
+                seen_tids.add(ref)
+                seen_tids.add(eff_ref)
                 meta = lk.get("meta") if isinstance(lk.get("meta"), dict) else {}
                 missing_in_frappe = (
                     lt == "frappe_ticket"
@@ -613,8 +641,8 @@ def build_projects_state_payload(
                     {
                         "link_id": lk["link_id"],
                         "link_type": lt,
-                        "ticket_id": ref,
-                        "subject": str(live.get("subject") or lk.get("label") or f"Ticket {ref}"),
+                        "ticket_id": eff_ref,
+                        "subject": str(live.get("subject") or lk.get("label") or f"Ticket {eff_ref}"),
                         "status": (
                             "Missing in Frappe"
                             if missing_in_frappe
@@ -625,12 +653,12 @@ def build_projects_state_payload(
                         "queue": str(live.get("agent_group") or meta.get("queue") or "ir-core-analytics"),
                         "effort_band": str(live.get("custom_effort_band") or meta.get("effort_band") or ""),
                         "url": (
-                            resolve_service_url("frappe_ticket", f"{tkt_prefix}/{ref}", fallback_origin=ctx.frappe_public_origin)
+                            resolve_service_url("frappe_ticket", f"{tkt_prefix}/{eff_ref}", fallback_origin=browser_frappe_origin)
                             if lt == "frappe_ticket"
                             else str(lk.get("url") or "")
                         ),
                         "kanban_url": (
-                            resolve_service_url("kanban", "/kanban/", fallback_origin=ctx.frappe_public_origin)
+                            resolve_service_url("kanban", "/kanban/", fallback_origin=browser_frappe_origin)
                             if lt == "frappe_ticket"
                             else ""
                         ),
@@ -652,11 +680,11 @@ def build_projects_state_payload(
                         "link_id": lk["link_id"],
                         "path": ref,
                         "label": str(lk.get("label") or ref),
-                        "url": _resolve_public_url(
-                            ctx.cookbook_public_url[:-len("/cookbook")] if ctx.cookbook_public_url.endswith("/cookbook") else "",
-                            str(lk.get("url") or ""),
-                            f"/cookbook/{ref[:-3]}/",
-                        ) if str(lk.get("url") or "").startswith("/cookbook") else str(lk.get("url") or f"{ctx.cookbook_public_url}/{ref[:-3]}/"),
+                        "url": resolve_service_url(
+                            "cookbook_page",
+                            f"/cookbook/{ref[:-3]}/" if ref.endswith(".md") else f"/cookbook/{ref}/",
+                            fallback_origin=browser_cookbook_origin,
+                        ),
                         "missing": page_missing,
                         "items": checks,
                         "done": sum(1 for c in checks if c["checked"]),
@@ -680,8 +708,8 @@ def build_projects_state_payload(
                         "priority": str(live.get("priority") or "Medium"),
                         "queue": str(live.get("agent_group") or "ir-core-analytics"),
                         "effort_band": str(live.get("custom_effort_band") or ""),
-                        "url": resolve_service_url("frappe_ticket", f"{tkt_prefix}/{tid}", fallback_origin=ctx.frappe_public_origin),
-                        "kanban_url": resolve_service_url("kanban", "/kanban/", fallback_origin=ctx.frappe_public_origin),
+                        "url": resolve_service_url("frappe_ticket", f"{tkt_prefix}/{tid}", fallback_origin=browser_frappe_origin),
+                        "kanban_url": resolve_service_url("kanban", "/kanban/", fallback_origin=browser_frappe_origin),
                     }
                 )
 
@@ -749,7 +777,7 @@ def build_projects_state_payload(
                 "subject": str(t.get("subject") or ""),
                 "status": str(t.get("status") or "Open"),
                 "priority": str(t.get("priority") or "Medium"),
-                "url": resolve_service_url("frappe_ticket", f"/helpdesk/tickets/{t.get('name')}", fallback_origin=ctx.frappe_public_origin),
+                "url": resolve_service_url("frappe_ticket", f"/helpdesk/tickets/{t.get('name')}", fallback_origin=browser_frappe_origin),
             }
             for t in live_tickets[:60]
             if t.get("name")
@@ -758,9 +786,9 @@ def build_projects_state_payload(
         "vault_bundles": _list_statutory_vault_bundles(),
         "work_report": work_report,
         "frappe_connected": bool(live_tickets),
-        "kanban_url": resolve_service_url("kanban", "/kanban/", fallback_origin=ctx.frappe_public_origin),
-        "helpdesk_url": resolve_service_url("helpdesk", "/helpdesk", fallback_origin=ctx.frappe_public_origin),
-        "cookbook_url": f"{ctx.cookbook_public_url}/",
+        "kanban_url": resolve_service_url("kanban", "/kanban/", fallback_origin=browser_frappe_origin),
+        "helpdesk_url": resolve_service_url("helpdesk", "/helpdesk", fallback_origin=browser_frappe_origin),
+        "cookbook_url": resolve_service_url("cookbook", "/cookbook/"),
     }
 
 
@@ -989,7 +1017,7 @@ def handle_projects_mutation(
                 target_end_date_s=str(payload.get("target_end_date") or ""),
                 actor_email=email,
                 actor_role=role,
-                cookbook_public_url=ctx.cookbook_public_url,
+                cookbook_public_url="/cookbook",
             )
         except (ValidationError, ValueError) as exc:
             _send_json(handler, {"error": format_validation_error(exc)}, HTTPStatus.BAD_REQUEST)

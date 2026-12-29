@@ -308,10 +308,47 @@ def test_predicate2_differential_rag_text_to_sql_ferpa_and_hybrid_failsafe(
     rls_rows = rls_res["preview"]
     assert isinstance(rls_rows, list) and [r["entry_college_code"] for r in rls_rows] == ["ENG"]
 
-    # Intent router dispatches policy questions to Cookbook Q&A (zero SQL) and data questions to SQL.
+    # Intent router dispatches policy/definitional questions to Cookbook Q&A (zero SQL) and data questions to SQL.
     assert classify_eduai_intent("Why doesn't this dashboard match Banner today?") == "policy_qa"
     assert classify_eduai_intent("What is our 30-day IRB survey cooldown policy?") == "policy_qa"
+    assert classify_eduai_intent("What are DFW rates?") == "policy_qa"
+    assert classify_eduai_intent("What are DFW rates by college in Fall 2025?") == "data_sql"
     assert classify_eduai_intent("What is Fall 2025 census headcount by student_campus_code?") == "data_sql"
+
+    # Auto-mode falls back to Cookbook Guidance on benign SQL sentinel refusals, never on PII/FERPA blocks.
+    def _refuse_definition_poster(
+        _base: str, payload: dict[str, object], *, timeout: int = 120
+    ) -> tuple[_DummyResponse, str]:
+        prompt_txt = str(payload.get("prompt") or "")
+        sys_txt = str(payload.get("system") or "")
+        if "SELECT" not in sys_txt and "SQL" not in sys_txt:
+            return _qa_poster(_base, payload, timeout=timeout)
+        if "ssn" in prompt_txt.lower():
+            return _DummyResponse({"response": "REFUSE: PII and FERPA student-level data is restricted."}), "mock"
+        return _DummyResponse({"response": "REFUSE: The question asks for a definition rather than a table query."}), "mock"
+
+    fallback_res = eduai_engine.ask_eduai(
+        "What is the total DFW rate?",
+        role="provost_user",
+        duckdb_path=bi_db,
+        rag_index=idx,
+        rag_mode="fts5",
+        decider_fn=lambda _q, _r: {"allowed": True, "intent": "data_sql", "source": "mock"},
+        ollama_poster=_refuse_definition_poster,
+    )
+    assert fallback_res["mode"] == "policy_qa"
+    assert fallback_res["grounded"] is True
+
+    with pytest.raises(eduai_engine.DeciderBlockedError):
+        eduai_engine.ask_eduai(
+            "What is the total headcount with ssn?",
+            role="provost_user",
+            duckdb_path=bi_db,
+            rag_index=idx,
+            rag_mode="fts5",
+            decider_fn=lambda _q, _r: {"allowed": True, "intent": "data_sql", "source": "mock"},
+            ollama_poster=_refuse_definition_poster,
+        )
 
     qa_res = eduai_engine.ask_eduai(
         "Why doesn't this dashboard match Banner today?",

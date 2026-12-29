@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 
 @dataclass(frozen=True)
@@ -468,6 +469,7 @@ _CONSOLE_SERVICE_SPECS: dict[str, tuple[str, str, str]] = {
     "helpdesk": ("helpdesk", "/helpdesk", "FRAPPE_PUBLIC_URL"),
     "frappe_ticket": ("helpdesk", "/helpdesk", "FRAPPE_PUBLIC_URL"),
     "kanban": ("helpdesk", "/kanban", "FRAPPE_PUBLIC_URL"),
+    "hub": ("helpdesk", "/hub", "FRAPPE_PUBLIC_URL"),
     "cookbook": ("cookbook", "/cookbook", "COOKBOOK_PUBLIC_URL"),
     "cookbook_page": ("cookbook", "/cookbook", "COOKBOOK_PUBLIC_URL"),
     "superset": ("superset", "/superset", "SUPERSET_PUBLIC_URL"),
@@ -477,6 +479,7 @@ _CONSOLE_SERVICE_SPECS: dict[str, tuple[str, str, str]] = {
     "mlflow": ("mlflow", "/mlflow", "MLFLOW_PUBLIC_URL"),
     "statutory_vault": ("minio", "/minio", "MINIO_PUBLIC_URL"),
     "minio": ("minio", "/minio", "MINIO_PUBLIC_URL"),
+    "storage": ("minio", "/minio", "MINIO_PUBLIC_URL"),
     "dba": ("dba", "/dba", ""),
     "ide": ("ide", "/ide", ""),
     "eduai": ("eduai", "/eduai", ""),
@@ -489,11 +492,19 @@ _DEMO_SSO_BRIDGES: dict[str, str] = {
     "helpdesk": "/sso/frappe",
     "frappe_ticket": "/sso/frappe",
     "kanban": "/sso/frappe",
+    "hub": "/sso/frappe",
     "openmetadata": "/sso/openmetadata",
     "governance": "/sso/openmetadata",
     "statutory_vault": "/sso/minio",
     "minio": "/sso/minio",
+    "storage": "/sso/minio",
 }
+
+
+def _root_origin(origin: str) -> str:
+    """Return bare `scheme://netloc` from an origin or public URL (stripping any service subpath)."""
+    parts = urlsplit(origin.strip())
+    return f"{parts.scheme}://{parts.netloc}" if parts.scheme and parts.netloc else ""
 
 
 def resolve_service_url(
@@ -532,12 +543,19 @@ def resolve_service_url(
     bridge = _DEMO_SSO_BRIDGES.get(svc_key, "")
     origin = fallback_origin.rstrip("/")
     is_standalone_loopback_port = origin.startswith(("http://127.0.0.1:", "http://localhost:"))
-    if demo_sso_on and bridge and not candidate.startswith("/sso/") and not is_standalone_loopback_port:
-        bridged = f"{bridge}?rd={candidate}" if bridge == "/sso/frappe" else bridge
-        return f"{origin}{bridged}" if origin else bridged
+    root = _root_origin(origin) if origin else ""
+    if candidate.startswith("/sso/"):
+        return f"{root}{candidate}" if root else candidate
 
-    if not origin and spec and spec[2]:
-        origin = os.getenv(spec[2], "").strip().rstrip("/")
+    if demo_sso_on and bridge and not is_standalone_loopback_port:
+        if bridge == "/sso/frappe" and candidate.rstrip("/") == "/helpdesk":
+            bridged = bridge
+        elif bridge == "/sso/frappe":
+            bridged = f"{bridge}?rd={candidate}"
+        else:
+            bridged = bridge
+        return f"{root}{bridged}" if root else bridged
+
     if origin:
         prefix = spec[1] if spec else ""
         if prefix and origin.endswith(prefix) and candidate.startswith(prefix):

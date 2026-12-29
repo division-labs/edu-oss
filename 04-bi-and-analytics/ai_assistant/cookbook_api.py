@@ -952,7 +952,7 @@ def _handle_cycle_run(handler: _CookbookRequestHandler, ctx: CookbookContext, ro
                     owner_office=office_id_for_path(ctx.source_dir, rel_path),
                     actor_email=actor,
                     actor_role=role,
-                    cookbook_public_url=ctx.cookbook_public_url,
+                    cookbook_public_url="/cookbook",
                 )
             else:
                 spawned = pstore.spawn_epic_from_sop(
@@ -962,7 +962,7 @@ def _handle_cycle_run(handler: _CookbookRequestHandler, ctx: CookbookContext, ro
                     owner_office=office_id_for_path(ctx.source_dir, rel_path),
                     actor_email=actor,
                     actor_role=role,
-                    cookbook_public_url=ctx.cookbook_public_url,
+                    cookbook_public_url="/cookbook",
                 )
             linked_epic_id = str(spawned.get("epic_id") or "")
         if linked_epic_id and pstore.get_epic(linked_epic_id) is not None:

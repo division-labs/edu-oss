@@ -481,3 +481,16 @@ def test_legal_compliance_invariants_zero_pii_archival_review_custodians_and_res
     )
     assert audit["overdue_hold_reviews"] == 1
     assert audit["status"] == "alert"
+
+    # 6. MinIO WORM provisioning includes both statutory filings & ITSM archive buckets, and Frappe seed uses valid links
+    from scripts.console_provisioners import MINIO_REQUIRED_BUCKETS, MINIO_VERSIONED_BUCKETS, MINIO_WORM_BUCKETS
+
+    for bkt in ("lakehouse-statutory-filings", "lakehouse-itsm-archive"):
+        assert bkt in MINIO_REQUIRED_BUCKETS
+        assert bkt in MINIO_VERSIONED_BUCKETS
+        assert bkt in MINIO_WORM_BUCKETS
+
+    seed_txt = (REPO_ROOT / "05-service-delivery-and-pm" / "ticketing" / "seed_frappe_helpdesk.py").read_text(encoding="utf-8")
+    assert '"link_to": "HD Ticket"' in seed_txt and '"stats_filter": \'{"status":"Archived"}\'' in seed_txt
+    assert '"External Institutional Survey"' in seed_txt and '"Statutory Compliance"' not in seed_txt
+    assert '"ir-steward-enrollment"' not in seed_txt

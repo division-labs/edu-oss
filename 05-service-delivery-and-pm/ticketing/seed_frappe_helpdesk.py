@@ -1080,7 +1080,13 @@ class FrappeClient(SharedFrappeClient):
                 {"label": "EduOSS Kanban", "type": "URL", "url": f"{FRAPPE_PUBLIC_ORIGIN}/kanban/"},
                 {"label": "OpenMetadata Governance", "type": "URL", "url": om_shortcut_url},
                 {"label": "Zensical Data Cookbook", "type": "URL", "url": f"{COOKBOOK_PUBLIC_URL}/"},
-                {"label": "Ticket Archive", "type": "URL", "url": f"{FRAPPE_PUBLIC_ORIGIN}/app/hd-ticket?status=Archived"},
+                {
+                    "label": "Ticket Archive",
+                    "type": "DocType",
+                    "link_to": "HD Ticket",
+                    "doc_view": "List",
+                    "stats_filter": '{"status":"Archived"}',
+                },
             ],
             "number_cards": [
                 {"number_card_name": "Open IR Work Items", "label": "Open IR Work Items"},
@@ -1867,10 +1873,71 @@ def main() -> None:
                 "Wired `SLDS_STRICT`, dynamic term resolution, and `INSTITUTION_OPEID` env parameterization into Phase 6 scripts.",
                 "All 10 SLDS edit checks and NSC H1/D1/T1 audit passing in automated Dagster exports.",
             ),
+            (
+                "[P1_Compliance] Prior-Term IPEDS Spring Completions & 12-Month Enrollment Sign-Off",
+                (
+                    "Completed prior-term IPEDS Spring Collection upload and archived DCS confirmation receipt under "
+                    "`lakehouse-statutory-filings`. Swept from Closed to warm Archived after 7 days untouched.\n\n"
+                    f"- Data Cookbook SOP-01: {COOKBOOK_PUBLIC_URL}/runbooks/sop-01-ipeds-fall-enrollment/\n"
+                    f"- Dagster Automation: {DAGSTER_PUBLIC_URL}/automation"
+                ),
+                "High",
+                "ir-steward-registrar",
+                "provost_user@eduoss.local",
+                "Archived",
+                "External Institutional Survey",
+                "Archived DCS receipt and manifest SHA-256 in MinIO WORM bucket; swept off active Kanban after 7-day grace window.",
+                "IPEDS Spring Completions and 12-Month Enrollment filings accepted by NCES DCS with zero edit errors.",
+            ),
+            (
+                "[P3_AdHoc] Prior-Term College of Engineering Course Bottleneck & DFW Review",
+                (
+                    "Delivered prior-term gateway STEM DFW rate breakdown (with FERPA n < 10 suppression) for Dean's academic "
+                    "planning retreat. Swept from Closed to warm Archived after 7 days untouched.\n\n"
+                    f"- Superset Executive Dashboard: {sup_dash_url}"
+                ),
+                "Medium",
+                "ir-steward-curriculum",
+                "dean_eng_user@eduoss.local",
+                "Archived",
+                "Ad-Hoc Data Request",
+                "Verified small-cell suppression across ENG gateway sections; swept to warm Ticket Archive after 7-day window.",
+                "Delivered suppressed ENG gateway course DFW summary; available in Superset Tab 3.",
+            ),
         ]
+
+        _STARTER_EPIC_BY_SUBJECT_KEY: tuple[tuple[str, str], ...] = (
+            ("IPEDS Fall Enrollment (EF)", "ep-fall-ipeds-slds"),
+            ("CENSUS_CONTROL_RECONCILIATION_VARIANCE", "ep-fall-ipeds-slds"),
+            ("IPEDS Spring Completions", "ep-fall-ipeds-slds"),
+            ("Gateway Calculus & Chemistry DFW Spike", "ep-gateway-dfw-alert"),
+            ("Enable Engineering Dean RLS Role", "ep-eng-program-review"),
+            ("Engineering Course Bottleneck & DFW Review", "ep-eng-program-review"),
+            ("Slate CRM to Cloud Lakehouse Migration", "ep-slate-crm-onboarding"),
+        )
 
         for subj, desc, prio, queue, raised_by, status, ttype, comment_txt, reply_txt in ticket_specs:
             tid = client.ensure_ticket(subj, desc, prio, queue, raised_by, status, ttype)
+            patch_fields: dict[str, str] = {}
+            for marker, eid in _STARTER_EPIC_BY_SUBJECT_KEY:
+                if marker in subj:
+                    patch_fields["custom_epic_id"] = eid
+                    break
+            if status == "Archived":
+                rcls = "statutory_permanent" if ttype == "External Institutional Survey" else "general_helpdesk_tickets"
+                patch_fields.update(
+                    {
+                        "custom_retention_class": rcls,
+                        "custom_closed_at": "2026-08-15 16:00:00",
+                        "custom_archived_at": "2026-08-23 02:00:00",
+                    }
+                )
+            if patch_fields:
+                client.session.put(
+                    f"{client.base_url}/api/resource/HD%20Ticket/{tid}",
+                    json=patch_fields,
+                    timeout=30,
+                )
             created_tickets.append(tid)
             client.ensure_ticket_assignment(tid, "ir_analyst@eduoss.local")
             if comment_txt:
