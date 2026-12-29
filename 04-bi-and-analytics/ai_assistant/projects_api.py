@@ -600,8 +600,18 @@ def build_projects_state_payload(
             lt = str(lk.get("link_type") or "")
             ref = str(lk.get("ref_id") or "")
             if lt in {"frappe_ticket", "external_ticket"}:
-                seen_tids.add(ref)
                 live = tickets_by_id.get(ref) or {}
+                if not live and lt == "frappe_ticket" and frappe_connected:
+                    lbl_low = str(lk.get("label") or "").strip().lower()
+                    if lbl_low:
+                        for cand in live_tickets:
+                            cand_subj = str(cand.get("subject") or "").strip().lower()
+                            if cand_subj and (lbl_low == cand_subj or lbl_low in cand_subj or cand_subj in lbl_low):
+                                live = cand
+                                break
+                eff_ref = str(live.get("name") or ref) if live else ref
+                seen_tids.add(ref)
+                seen_tids.add(eff_ref)
                 meta = lk.get("meta") if isinstance(lk.get("meta"), dict) else {}
                 missing_in_frappe = (
                     lt == "frappe_ticket"
@@ -613,8 +623,8 @@ def build_projects_state_payload(
                     {
                         "link_id": lk["link_id"],
                         "link_type": lt,
-                        "ticket_id": ref,
-                        "subject": str(live.get("subject") or lk.get("label") or f"Ticket {ref}"),
+                        "ticket_id": eff_ref,
+                        "subject": str(live.get("subject") or lk.get("label") or f"Ticket {eff_ref}"),
                         "status": (
                             "Missing in Frappe"
                             if missing_in_frappe
@@ -625,7 +635,7 @@ def build_projects_state_payload(
                         "queue": str(live.get("agent_group") or meta.get("queue") or "ir-core-analytics"),
                         "effort_band": str(live.get("custom_effort_band") or meta.get("effort_band") or ""),
                         "url": (
-                            resolve_service_url("frappe_ticket", f"{tkt_prefix}/{ref}", fallback_origin=ctx.frappe_public_origin)
+                            resolve_service_url("frappe_ticket", f"{tkt_prefix}/{eff_ref}", fallback_origin=ctx.frappe_public_origin)
                             if lt == "frappe_ticket"
                             else str(lk.get("url") or "")
                         ),

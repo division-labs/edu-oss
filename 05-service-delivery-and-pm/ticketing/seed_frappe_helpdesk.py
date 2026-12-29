@@ -1906,17 +1906,36 @@ def main() -> None:
             ),
         ]
 
+        _STARTER_EPIC_BY_SUBJECT_KEY: tuple[tuple[str, str], ...] = (
+            ("IPEDS Fall Enrollment (EF)", "ep-fall-ipeds-slds"),
+            ("CENSUS_CONTROL_RECONCILIATION_VARIANCE", "ep-fall-ipeds-slds"),
+            ("IPEDS Spring Completions", "ep-fall-ipeds-slds"),
+            ("Gateway Calculus & Chemistry DFW Spike", "ep-gateway-dfw-alert"),
+            ("Enable Engineering Dean RLS Role", "ep-eng-program-review"),
+            ("Engineering Course Bottleneck & DFW Review", "ep-eng-program-review"),
+            ("Slate CRM to Cloud Lakehouse Migration", "ep-slate-crm-onboarding"),
+        )
+
         for subj, desc, prio, queue, raised_by, status, ttype, comment_txt, reply_txt in ticket_specs:
             tid = client.ensure_ticket(subj, desc, prio, queue, raised_by, status, ttype)
+            patch_fields: dict[str, str] = {}
+            for marker, eid in _STARTER_EPIC_BY_SUBJECT_KEY:
+                if marker in subj:
+                    patch_fields["custom_epic_id"] = eid
+                    break
             if status == "Archived":
                 rcls = "statutory_permanent" if ttype == "External Institutional Survey" else "general_helpdesk_tickets"
-                client.session.put(
-                    f"{client.base_url}/api/resource/HD%20Ticket/{tid}",
-                    json={
+                patch_fields.update(
+                    {
                         "custom_retention_class": rcls,
                         "custom_closed_at": "2026-08-15 16:00:00",
                         "custom_archived_at": "2026-08-23 02:00:00",
-                    },
+                    }
+                )
+            if patch_fields:
+                client.session.put(
+                    f"{client.base_url}/api/resource/HD%20Ticket/{tid}",
+                    json=patch_fields,
                     timeout=30,
                 )
             created_tickets.append(tid)
