@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 
 
@@ -278,6 +279,19 @@ def render_corner_trigger_css() -> str:
   border-color: {p_med.border};
 }}
 .edu-corner-right:hover svg {{ transform: rotate(14deg); }}
+.edu-corner-left {{
+  left: 0; border-radius: 0 14px 0 0;
+  background: linear-gradient(45deg, rgba(15,23,42,0.03) 0%, rgba(255,255,255,0.92) 56%);
+  border: 0; border-top: 1px solid {BRAND_PALETTE["border"]}; border-right: 1px solid {BRAND_PALETTE["border"]};
+}}
+.edu-corner-left::after {{ left: 10px; }}
+.edu-corner-left svg {{ transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1); }}
+.edu-corner-left:hover {{
+  color: {BRAND_PALETTE["accent"]};
+  background: linear-gradient(45deg, {p_med.bg} 0%, #ffffff 58%);
+  border-color: {p_med.border};
+}}
+.edu-corner-left:hover svg {{ transform: translate(1px, -1px); }}
 """.strip()
 
 
@@ -379,6 +393,32 @@ def render_ui_primitives_css() -> str:
 .edu-sub-tab.active {{
   background: {BRAND_PALETTE["surface"]}; border-color: {BRAND_PALETTE["border_strong"]}; color: {BRAND_PALETTE["ink"]};
 }}
+.edu-stat-card {{
+  background: {BRAND_PALETTE["surface"]}; border: 1px solid {BRAND_PALETTE["border"]};
+  border-radius: 12px; padding: 15px 17px 14px; min-height: 108px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025);
+  display: flex; flex-direction: column; align-items: stretch; justify-content: space-between; text-align: left;
+}}
+.edu-card-title, .edu-stat-lbl {{
+  font-size: 0.85rem; font-weight: 600; color: {BRAND_PALETTE["ink"]};
+  letter-spacing: -0.015em; line-height: 1.25;
+}}
+.edu-stat-val {{
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: baseline; width: 100%;
+  margin-top: 10px; font-variant-numeric: tabular-nums;
+}}
+.edu-stat-num {{
+  grid-column: 2; font-size: 1.66rem; font-weight: 600; color: {BRAND_PALETTE["ink"]};
+  letter-spacing: -0.03em; line-height: 1.12;
+}}
+.edu-stat-unit {{
+  grid-column: 3; justify-self: start; margin-left: 3px;
+  font-size: 0.88rem; font-weight: 400; color: {BRAND_PALETTE["muted"]}; letter-spacing: 0;
+}}
+.edu-stat-sub {{
+  font-size: 0.72rem; color: {BRAND_PALETTE["muted"]}; margin-top: 8px;
+  line-height: 1.35; letter-spacing: -0.005em; text-align: center;
+}}
 """.strip()
 
 
@@ -388,6 +428,201 @@ def render_frappe_help_brand_css() -> str:
         f'.font-newsreader{{font-family:{FONT_SANS}!important;'
         f'font-weight:600!important;letter-spacing:-0.025em!important;color:{BRAND_PALETTE["ink"]}!important;}}'
     )
+
+
+_CONSOLE_SERVICE_SPECS: dict[str, tuple[str, str, str]] = {
+    "helpdesk": ("helpdesk", "/helpdesk", "FRAPPE_PUBLIC_URL"),
+    "frappe_ticket": ("helpdesk", "/helpdesk", "FRAPPE_PUBLIC_URL"),
+    "kanban": ("helpdesk", "/kanban", "FRAPPE_PUBLIC_URL"),
+    "cookbook": ("cookbook", "/cookbook", "COOKBOOK_PUBLIC_URL"),
+    "cookbook_page": ("cookbook", "/cookbook", "COOKBOOK_PUBLIC_URL"),
+    "superset": ("superset", "/superset", "SUPERSET_PUBLIC_URL"),
+    "dagster": ("dagster", "/dagster", "DAGSTER_PUBLIC_URL"),
+    "openmetadata": ("governance", "/governance", "OPENMETADATA_PUBLIC_URL"),
+    "governance": ("governance", "/governance", "OPENMETADATA_PUBLIC_URL"),
+    "mlflow": ("mlflow", "/mlflow", "MLFLOW_PUBLIC_URL"),
+    "statutory_vault": ("minio", "/minio", "MINIO_PUBLIC_URL"),
+    "minio": ("minio", "/minio", "MINIO_PUBLIC_URL"),
+    "dba": ("dba", "/dba", ""),
+    "ide": ("ide", "/ide", ""),
+    "eduai": ("eduai", "/eduai", ""),
+    "projects": ("projects", "/projects", ""),
+    "settings": ("settings", "/settings", ""),
+}
+
+
+def resolve_service_url(
+    service: str,
+    raw_path_or_url: str,
+    *,
+    fallback_origin: str = "",
+    subdomain_mode: bool | None = None,
+    domain: str | None = None,
+) -> str:
+    """Single source of truth resolving EduOSS console links across path-based, subdomain, and local deployments."""
+    candidate = (raw_path_or_url or "").strip()
+    if not candidate or candidate.startswith(("http://", "https://")):
+        return candidate
+    if not candidate.startswith("/"):
+        return candidate
+    spec = _CONSOLE_SERVICE_SPECS.get(service.strip().lower())
+    sub_on = (
+        os.getenv("EDUOSS_SUBDOMAIN_MODE", "").strip().lower() in {"1", "true", "yes"}
+        if subdomain_mode is None
+        else subdomain_mode
+    )
+    base_domain = (domain if domain is not None else os.getenv("EDUOSS_DOMAIN", "localhost")).strip()
+    if sub_on and spec and base_domain not in {"", "localhost", "127.0.0.1"}:
+        sub, prefix, _ = spec
+        suffix = candidate[len(prefix) :] if (prefix and candidate.startswith(prefix) and sub != "helpdesk") else candidate
+        if not suffix.startswith("/"):
+            suffix = f"/{suffix}"
+        return f"https://{sub}.{base_domain}{suffix}"
+    origin = fallback_origin.rstrip("/")
+    if not origin and spec and spec[2]:
+        origin = os.getenv(spec[2], "").strip().rstrip("/")
+    if origin:
+        prefix = spec[1] if spec else ""
+        if prefix and origin.endswith(prefix) and candidate.startswith(prefix):
+            return f"{origin}{candidate[len(prefix):]}"
+        return f"{origin}{candidate}"
+    return candidate
+
+
+def render_edit_lock_client_js() -> str:
+    """Shared browser edit-lock controller (60s inactivity release, overwrite reload detection, 30s save cooldown)."""
+    return """(function(global){
+  if (global.EduOssEditLock) return;
+  function create(opts){
+    var idleMs = typeof opts.idleMs === "number" ? opts.idleMs : 60000;
+    var heartbeatMs = typeof opts.heartbeatMs === "number" ? opts.heartbeatMs : 20000;
+    var postSaveGraceMs = typeof opts.postSaveGraceMs === "number" ? opts.postSaveGraceMs : 30000;
+    var baseRev = opts.baseRevision == null ? "" : String(opts.baseRevision);
+    var state = "unlocked";
+    var holder = "";
+    var expiresInS = 0;
+    var lastActivityMs = Date.now();
+    var graceUntilMs = 0;
+    var destroyed = false;
+    var acquiring = false;
+    var beatTimer = null;
+
+    function emit(nextState, extra){
+      state = nextState;
+      if (extra && extra.holder != null) holder = String(extra.holder);
+      if (extra && extra.expiresInS != null) expiresInS = Number(extra.expiresInS) || 0;
+      if (typeof opts.onStateChange === "function") {
+        opts.onStateChange({ state: state, holder: holder, expiresInS: expiresInS, overwritten: state === "overwritten" });
+      }
+    }
+
+    function stopBeat(){
+      if (beatTimer) { global.clearInterval(beatTimer); beatTimer = null; }
+    }
+
+    function release(useBeacon, nextState){
+      stopBeat();
+      if (state === "held") {
+        try { if (typeof opts.release === "function") opts.release(!!useBeacon); } catch (_e) {}
+      }
+      if (!destroyed && nextState) emit(nextState, { holder: "", expiresInS: 0 });
+    }
+
+    function startBeat(){
+      stopBeat();
+      beatTimer = global.setInterval(function(){
+        if (destroyed || state !== "held") { stopBeat(); return; }
+        var now = Date.now();
+        if (graceUntilMs > 0 && now >= graceUntilMs) {
+          graceUntilMs = 0;
+          release(false, "unlocked");
+          return;
+        }
+        if (now - lastActivityMs >= idleMs) {
+          release(false, "idle_released");
+          return;
+        }
+        if (typeof opts.acquire === "function") {
+          Promise.resolve(opts.acquire(false)).then(function(res){
+            if (destroyed || state !== "held") return;
+            if (res && res.acquired === false) {
+              stopBeat();
+              emit("locked_by_other", { holder: res.holder || "", expiresInS: res.expiresInS || 0 });
+            }
+          }).catch(function(){});
+        }
+      }, Math.min(heartbeatMs, Math.max(5000, Math.floor(idleMs / 3))));
+    }
+
+    function ensureLock(force){
+      if (destroyed || acquiring) return Promise.resolve({ acquired: state === "held" });
+      lastActivityMs = Date.now();
+      graceUntilMs = 0;
+      if (state === "held" && !force) return Promise.resolve({ acquired: true });
+      acquiring = true;
+      var checkP = (state === "idle_released" && !force && typeof opts.checkRevision === "function")
+        ? Promise.resolve(opts.checkRevision()).catch(function(){ return null; })
+        : Promise.resolve(null);
+      return checkP.then(function(liveRev){
+        if (destroyed) { acquiring = false; return { acquired: false }; }
+        var dirtyNow = typeof opts.isDirty === "function" ? !!opts.isDirty() : true;
+        if (liveRev != null && baseRev !== "" && String(liveRev) !== baseRev) {
+          acquiring = false;
+          emit(dirtyNow ? "overwritten" : "stale_clean", { holder: "", expiresInS: 0 });
+          return { acquired: false, overwritten: dirtyNow, staleClean: !dirtyNow };
+        }
+        return Promise.resolve(typeof opts.acquire === "function" ? opts.acquire(!!force) : { acquired: true }).then(function(res){
+          acquiring = false;
+          if (destroyed) return { acquired: false };
+          if (res && res.acquired === false) {
+            emit("locked_by_other", { holder: res.holder || "", expiresInS: res.expiresInS || 0 });
+            return res;
+          }
+          if (res && res.revision != null && baseRev !== "" && String(res.revision) !== baseRev && state === "idle_released") {
+            try { if (typeof opts.release === "function") opts.release(false); } catch (_e) {}
+            emit(dirtyNow ? "overwritten" : "stale_clean", { holder: "", expiresInS: 0 });
+            return { acquired: false, overwritten: dirtyNow, staleClean: !dirtyNow };
+          }
+          emit("held", { holder: "", expiresInS: (res && res.expiresInS) || 60 });
+          startBeat();
+          return { acquired: true };
+        }).catch(function(){
+          acquiring = false;
+          return { acquired: false };
+        });
+      });
+    }
+
+    function onPageHide(){ release(true); }
+    global.addEventListener("pagehide", onPageHide);
+
+    return {
+      touch: function(){ lastActivityMs = Date.now(); graceUntilMs = 0; return ensureLock(false); },
+      noteActivity: function(){ lastActivityMs = Date.now(); graceUntilMs = 0; },
+      forceAcquire: function(){ return ensureLock(true); },
+      markSaved: function(nextRev){
+        if (nextRev != null) baseRev = String(nextRev);
+        lastActivityMs = Date.now();
+        if (state === "held" && postSaveGraceMs > 0) {
+          graceUntilMs = Date.now() + postSaveGraceMs;
+        } else if (state === "held") {
+          release(false, "unlocked");
+        }
+      },
+      markOverwritten: function(){ stopBeat(); emit("overwritten", { holder: "", expiresInS: 0 }); },
+      setBaseRevision: function(rev){ baseRev = rev == null ? "" : String(rev); },
+      getState: function(){ return state; },
+      destroy: function(){
+        if (destroyed) return;
+        destroyed = true;
+        global.removeEventListener("pagehide", onPageHide);
+        release(false);
+      }
+    };
+  }
+  global.EduOssEditLock = { create: create };
+})(window);"""
+
 
 
 

@@ -16,6 +16,7 @@ from scripts.brand_tokens import (
     FONT_SANS,
     KANBAN_STATUS_PILLS,
     render_corner_trigger_css,
+    resolve_service_url,
 )
 from sso_auth import PLATFORM_LIGHT_THEME_STORAGE_DEFAULTS, render_local_storage_js
 
@@ -71,10 +72,13 @@ def render_portal_html(
     ml_enabled = _is_mlflow_enabled() if ml_enabled_override is None else ml_enabled_override
 
     def svc_href(subpath: str, subdomain: str, subdomain_path: str = "/") -> str:
-        if subdomain_mode and base_domain not in {"localhost", "127.0.0.1"}:
-            suffix = subdomain_path if subdomain_path.startswith("/") else f"/{subdomain_path}"
-            return f"https://{subdomain}.{base_domain}{suffix}"
-        return subpath
+        target = subdomain_path if subdomain_mode else subpath
+        return resolve_service_url(
+            subdomain,
+            target if target.startswith("/") else f"/{target}",
+            subdomain_mode=subdomain_mode,
+            domain=base_domain,
+        )
 
     icons: dict[str, str] = {
         "ai": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"/><path d="M5 18l.9 2.1L8 21l-2.1.9L5 24l-.9-2.1L2 21l2.1-.9L5 18z"/></svg>',
@@ -433,6 +437,21 @@ def render_portal_html(
     p_low = KANBAN_STATUS_PILLS["low"]
     p_neu = KANBAN_STATUS_PILLS["neutral"]
 
+    has_projects_access = (
+        console_levels.get("projects", "none") != "none"
+        if console_levels is not None
+        else role in {"admin", "ir_analyst_user", "provost_user", "dean_eng_user"}
+    )
+    projects_corner_html = (
+        f"""  <a class="edu-corner-trigger edu-corner-left" href="{html.escape(svc_href('/projects/', 'projects'))}" data-tip="Projects" aria-label="Projects">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5z"/>
+      <path d="M8 9h5"/><path d="M8 13h8"/><path d="M8 17h4"/>
+    </svg>
+  </a>"""
+        if has_projects_access
+        else ""
+    )
     has_settings_access = (
         console_levels.get("settings", "none") != "none"
         if console_levels is not None
@@ -1129,6 +1148,7 @@ def render_portal_html(
       <span class="freshness-line" id="edu-freshness-line"><span class="freshness-dot" aria-hidden="true"></span><span>{html.escape(freshness_text)}</span></span>
     </footer>
   </div>
+{projects_corner_html}
 {settings_corner_html}
   <script>
   try {{

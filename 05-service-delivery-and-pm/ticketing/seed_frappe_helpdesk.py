@@ -719,6 +719,52 @@ class FrappeClient(SharedFrappeClient):
                 cond_proj,
                 "",
             ),
+            # 6. /projects/ Epics, Gantt Timeline & Opt-In Work Sizing Fields (#301)
+            (
+                "HD Ticket-custom_epic_id",
+                "custom_epic_id",
+                "Linked Project Epic ID",
+                "Data",
+                "custom_hecvat_review_initiated",
+                "",
+                "",
+            ),
+            (
+                "HD Ticket-custom_start_date",
+                "custom_start_date",
+                "Planned Start Date",
+                "Date",
+                "custom_epic_id",
+                "",
+                "",
+            ),
+            (
+                "HD Ticket-custom_due_date",
+                "custom_due_date",
+                "Planned Due Date",
+                "Date",
+                "custom_start_date",
+                "",
+                "",
+            ),
+            (
+                "HD Ticket-custom_effort_band",
+                "custom_effort_band",
+                "Effort Band (Opt-In)",
+                "Select",
+                "custom_due_date",
+                "",
+                "\nXS\nS\nM\nL",
+            ),
+            (
+                "HD Ticket-custom_work_category",
+                "custom_work_category",
+                "Work Category",
+                "Select",
+                "custom_effort_band",
+                "",
+                "\nstatutory_reporting\nstrategic_project\nad_hoc_request\ndata_quality_ops\ngovernance_sops",
+            ),
         ]
         for cf_name, fieldname, label, fieldtype, insert_after, cond, options in specs:
             payload: dict[str, Any] = {
