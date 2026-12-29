@@ -407,18 +407,19 @@ def render_projects_html(
     }}
     .ms-pills {{ display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }}
     .cite-label {{
+      display: inline-flex; align-items: center; align-self: start; height: 21px;
       font-size: 0.68rem; color: #9ca3af; font-weight: 500;
-      line-height: 22px; white-space: nowrap;
+      line-height: 1; white-space: nowrap;
     }}
     .ms-pill {{
       position: relative;
       display: inline-flex; align-items: center; gap: 5px;
-      padding: 0.14rem 0.5rem;
+      height: 21px; padding: 0 0.5rem;
       border-radius: 6px;
       background: #f3f4f6;
       border: 0;
       color: #4b5563;
-      font-size: 0.67rem; font-weight: 500;
+      font-size: 0.67rem; font-weight: 500; line-height: 1;
       white-space: nowrap;
       flex: 0 1 auto; max-width: 210px; min-width: 0; overflow: hidden;
       cursor: default;
