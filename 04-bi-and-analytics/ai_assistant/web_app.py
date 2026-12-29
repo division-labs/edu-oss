@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import os
@@ -43,7 +44,13 @@ _TICKETING_DIR = str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing")
 if _TICKETING_DIR not in sys.path:
     sys.path.insert(0, _TICKETING_DIR)
 from frappe_client import SharedFrappeClient
-from scripts.api_contracts import EduAiEscalateRequest, EduAiQueryRequest, format_validation_error
+from scripts.api_contracts import (
+    EduAiEscalateRequest,
+    EduAiFeedbackRequest,
+    EduAiQueryRequest,
+    format_validation_error,
+)
+from structured_log import append_compact_trace
 from scripts.runtime_env import origin_for_prefixed_url as _origin_for_prefixed_url
 
 AI_MOD_PATH = Path(__file__).resolve().parent / "eduai_engine.py"
@@ -636,6 +643,138 @@ HTML_PAGE = """<!doctype html>
       line-height: 1.45;
     }
     .actions { display: flex; gap: 0.45rem; margin-top: 0.6rem; flex-wrap: wrap; }
+    .qa-meta {
+      font-size: 0.74rem;
+      color: var(--muted);
+      margin-bottom: 0.55rem;
+    }
+    .qa-answer {
+      margin: 0;
+      line-height: 1.62;
+      font-size: 0.9rem;
+      color: var(--text);
+    }
+    .qa-answer p { margin: 0 0 0.65rem; }
+    .qa-answer p:last-child { margin-bottom: 0; }
+    .qa-answer ul, .qa-answer ol { margin: 0.35rem 0 0.7rem; padding-left: 1.2rem; }
+    .qa-answer li { margin: 0.38rem 0; }
+    .qa-answer strong { font-weight: 600; color: #111827; }
+    .qa-answer code {
+      background: #f3f4f6;
+      border-radius: 4px;
+      padding: 0.08rem 0.32rem;
+      font-size: 0.8rem;
+      color: #1f2937;
+    }
+    .qa-answer .inline-cite {
+      font-size: 0.68rem;
+      color: #6b7280;
+      vertical-align: super;
+      margin-left: 1px;
+    }
+    .turn-footer {
+      display: flex;
+      align-items: center;
+      gap: 0.55rem;
+      margin-top: 0.75rem;
+      padding-top: 0.5rem;
+      border-top: 1px solid rgba(15, 23, 42, 0.06);
+    }
+    .cite-bar {
+      display: flex;
+      flex-wrap: nowrap;
+      align-items: center;
+      gap: 0.35rem;
+      min-width: 0;
+      flex: 1 1 auto;
+      overflow: hidden;
+    }
+    .cite-label { font-size: 0.68rem; color: #9ca3af; font-weight: 500; flex-shrink: 0; }
+    .cite-pill {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      padding: 0.14rem 0.5rem;
+      border-radius: 6px;
+      background: #f3f4f6;
+      color: #4b5563;
+      font-size: 0.67rem;
+      font-weight: 500;
+      text-decoration: none;
+      white-space: nowrap;
+      flex: 0 1 185px;
+      min-width: 0;
+      overflow: hidden;
+      transition: background 140ms ease, color 140ms ease;
+    }
+    .cite-pill-txt {
+      display: block;
+      overflow: hidden;
+      white-space: nowrap;
+      width: 100%;
+    }
+    .cite-pill.is-clipped .cite-pill-txt {
+      -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent 100%);
+      mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent 100%);
+    }
+    .cite-pill:hover { background: #e5e7eb; color: #111827; }
+    .mode-bar {
+      display: flex;
+      justify-content: center;
+      margin-top: 0.5rem;
+      margin-bottom: 0.15rem;
+    }
+    .edu-segmented {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 3px;
+      border-radius: 999px;
+      background: #f3f4f6;
+      border: 1px solid rgba(15, 23, 42, 0.06);
+    }
+    .edu-seg-btn {
+      border: 1px solid transparent;
+      background: transparent;
+      color: #4b5563;
+      border-radius: 999px;
+      padding: 4px 12px;
+      font-size: 0.75rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease;
+    }
+    .edu-seg-btn:hover { color: #111827; }
+    .edu-seg-btn.active {
+      background: #ffffff;
+      color: #111827;
+      border-color: rgba(15, 23, 42, 0.08);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+    }
+    .fb-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+      margin-left: auto;
+    }
+    .fb-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+      transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+    }
+    .fb-btn:hover { background: var(--surface); color: var(--text); border-color: var(--border); }
+    .fb-btn.selected { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
+    .fb-btn:disabled { cursor: default; opacity: 0.85; }
+    .fb-btn svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
     .btn {
       border: 1px solid var(--border-strong);
       border-radius: 999px;
@@ -717,9 +856,16 @@ HTML_PAGE = """<!doctype html>
     </div>
     <div class="composer-dock" id="composerDock">
       <form class="composer-pill" id="askForm" autocomplete="off">
-        <textarea id="question" rows="1" placeholder="Ask a campus data question..." autocomplete="off" data-1p-ignore="true" data-lpignore="true" data-bwignore="true"></textarea>
+        <textarea id="question" rows="1" placeholder="Ask a campus data or Cookbook policy question..." autocomplete="off" data-1p-ignore="true" data-lpignore="true" data-bwignore="true"></textarea>
         <button class="send-btn" id="sendBtn" type="submit">Ask</button>
       </form>
+      <div class="mode-bar">
+        <div class="edu-segmented" id="modeSegmented" role="radiogroup" aria-label="EduAI answer mode">
+          <button type="button" class="edu-seg-btn active" data-mode="auto" role="radio" aria-checked="true">Auto</button>
+          <button type="button" class="edu-seg-btn" data-mode="data_sql" role="radio" aria-checked="false">Data</button>
+          <button type="button" class="edu-seg-btn" data-mode="policy_qa" role="radio" aria-checked="false">Cookbook</button>
+        </div>
+      </div>
       <div id="starterBlock">
         <div class="prompt-grid" id="promptGrid"></div>
       </div>
@@ -742,6 +888,21 @@ HTML_PAGE = """<!doctype html>
     const mainCol = document.querySelector(".main-col");
     const heroHTML = document.getElementById("hero").outerHTML;
     const starterQuestions = __STARTERS_JSON__;
+    const cookbookPublicBase = __COOKBOOK_BASE_JSON__;
+    const modeSegmented = document.getElementById("modeSegmented");
+    let activeForceMode = "auto";
+    if (modeSegmented) {
+      modeSegmented.addEventListener("click", ev => {
+        const btn = ev.target.closest(".edu-seg-btn");
+        if (!btn) return;
+        activeForceMode = btn.dataset.mode || "auto";
+        modeSegmented.querySelectorAll(".edu-seg-btn").forEach(b => {
+          const on = b === btn;
+          b.classList.toggle("active", on);
+          b.setAttribute("aria-checked", on ? "true" : "false");
+        });
+      });
+    }
 
     function esc(s) {
       return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -866,6 +1027,109 @@ HTML_PAGE = """<!doctype html>
       function renderSuccess(data) {
         pushSessionHistory(question);
         const rows = data.preview || [];
+        const cites = Array.isArray(data.citations) ? data.citations : [];
+        const cleanCiteTitle = c => String(c.section_title || c.page_title || c.page_path || "").replace(/^\\d+(?:\\.\\d+)*\\.?\\s+/, "");
+        const resolveCiteHref = rawUrl => {
+          const u = String(rawUrl || "");
+          if (u.startsWith("/cookbook/") && cookbookPublicBase && !cookbookPublicBase.endsWith("/cookbook")) {
+            return cookbookPublicBase.replace(/\\/+$/, "") + u.slice("/cookbook".length);
+          }
+          if (u.startsWith("/cookbook/") && cookbookPublicBase && cookbookPublicBase.startsWith("http")) {
+            return cookbookPublicBase.replace(/\\/+$/, "") + u.slice("/cookbook".length);
+          }
+          return u;
+        };
+        const citeHtml = cites.length
+          ? `<div class="cite-bar"><span class="cite-label">Sources</span>` +
+            cites.map((c, idx) =>
+              `<a class="cite-pill" href="${esc(resolveCiteHref(c.url))}" target="_blank" rel="noopener" title="${esc(c.page_title ? c.page_title + ' — ' + cleanCiteTitle(c) : cleanCiteTitle(c))}"><span class="cite-pill-txt">${idx + 1} · ${esc(cleanCiteTitle(c))}</span></a>`
+            ).join("") +
+            `</div>`
+          : "";
+        const markClippedSources = () => {
+          bTurn.querySelectorAll(".cite-pill").forEach(pill => {
+            const txt = pill.querySelector(".cite-pill-txt");
+            if (txt && txt.scrollWidth > txt.clientWidth + 1) pill.classList.add("is-clipped");
+          });
+        };
+
+        const fbMarkup = `
+          <div class="fb-group" aria-label="Response feedback">
+            <button type="button" class="fb-btn" data-helpful="true" title="Helpful" aria-label="Helpful">
+              <svg viewBox="0 0 24 24"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>
+            </button>
+            <button type="button" class="fb-btn" data-helpful="false" title="Needs improvement" aria-label="Needs improvement">
+              <svg viewBox="0 0 24 24"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>
+            </button>
+          </div>`;
+        const bindFeedback = () => {
+          bTurn.querySelectorAll(".fb-btn").forEach(fbBtn => {
+            fbBtn.addEventListener("click", async () => {
+              const helpful = fbBtn.dataset.helpful === "true";
+              bTurn.querySelectorAll(".fb-btn").forEach(b => { b.disabled = true; b.classList.remove("selected"); });
+              fbBtn.classList.add("selected");
+              try {
+                await fetch("api/feedback", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    helpful,
+                    mode: data.mode === "policy_qa" ? "policy_qa" : "data_sql",
+                    recipe_id: data.recipe_id || "",
+                    prompt_sha256: data.prompt_sha256 || "",
+                    model: data.model || "",
+                  }),
+                });
+              } catch (_err) {}
+            });
+          });
+        };
+
+        const renderSafeMarkdown = raw => {
+          const inlineFmt = s => esc(s)
+            .replace(/`([^`]+)`/g, "<code>$1</code>")
+            .replace(/\\*\\*([^*]+)\\*\\*/g, "<strong>$1</strong>")
+            .replace(/\\[(\\d+(?:,\\s*\\d+)*)\\]/g, '<span class="inline-cite">[$1]</span>');
+          const lines = String(raw || "").split(/\\r?\\n/);
+          const out = [];
+          let listTag = "";
+          const closeList = () => { if (listTag) { out.push(`</${listTag}>`); listTag = ""; } };
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line) { closeList(); continue; }
+            const ul = line.match(/^[-*]\\s+(.+)$/);
+            const ol = line.match(/^\\d+\\.\\s+(.+)$/);
+            if (ul) {
+              if (listTag !== "ul") { closeList(); listTag = "ul"; out.push("<ul>"); }
+              out.push(`<li>${inlineFmt(ul[1])}</li>`);
+            } else if (ol) {
+              if (listTag !== "ol") { closeList(); listTag = "ol"; out.push("<ol>"); }
+              out.push(`<li>${inlineFmt(ol[1])}</li>`);
+            } else {
+              closeList();
+              out.push(`<p>${inlineFmt(line)}</p>`);
+            }
+          }
+          closeList();
+          return out.join("");
+        };
+
+        if (data.mode === "policy_qa") {
+          const badge = data.grounded ? "Cookbook Guidance" : "Not Documented Yet";
+          bTurn.innerHTML = `
+            <div class="avatar">IR</div>
+            <div class="turn-body">
+              <div class="qa-meta">
+                <strong>${badge}</strong> · Role: <code>${esc(data.role)}</code> · Model: <code>${esc(data.model)}</code>
+              </div>
+              <div class="qa-answer">${renderSafeMarkdown(data.answer || "")}</div>
+              <div class="turn-footer">${citeHtml}${fbMarkup}</div>
+            </div>`;
+          markClippedSources();
+          bindFeedback();
+          return;
+        }
+
         let tbl = "<p style='color:var(--muted);margin:0.4rem 0;'>No rows returned.</p>";
         if (rows.length) {
           const cols = Object.keys(rows[0]);
@@ -876,19 +1140,22 @@ HTML_PAGE = """<!doctype html>
         bTurn.innerHTML = `
           <div class="avatar">IR</div>
           <div class="turn-body">
-            <div style="font-size:0.8rem;color:var(--muted);">
+            <div class="qa-meta">
               <strong>Sandbox Draft</strong> · ${rows.length} preview rows (total ${data.row_count}) · Role: <code>${esc(data.role)}</code> · Model: <code>${esc(data.model)}</code>
             </div>
             ${tbl}
-            <details>
+            <details style="margin-top:0.7rem;">
               <summary>View Generated SQL (Sandbox)</summary>
               <pre>${esc(data.sql)}</pre>
             </details>
-            <div class="actions">
+            <div class="actions" style="margin-top:0.65rem;">
               <button type="button" class="btn btn-copy">Copy SQL</button>
               <button type="button" class="btn btn-ir">Submit for verification</button>
             </div>
+            <div class="turn-footer">${citeHtml}${fbMarkup}</div>
           </div>`;
+        markClippedSources();
+        bindFeedback();
 
         bTurn.querySelector(".btn-copy").addEventListener("click", async btnEv => {
           await navigator.clipboard.writeText(data.sql);
@@ -940,7 +1207,7 @@ HTML_PAGE = """<!doctype html>
         const resp = await fetch("api/ask", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ question }),
+          body: JSON.stringify({ question, force_mode: activeForceMode }),
         });
         let data = await resp.json();
         if (resp.status === 202 && data.job_id) {
@@ -1210,9 +1477,22 @@ def _cookbook_ctx() -> _cookbook_api.CookbookContext:
     )
 
 
+_CURRENT_FORCE_MODE: contextvars.ContextVar[str] = contextvars.ContextVar("eduoss_ai_force_mode", default="auto")
+EDUAI_TRACE_PATH = Path(
+    os.getenv("EDUOSS_EDUAI_TRACE_PATH", str(REPO_ROOT / "data" / "audit" / "eduai_traces.jsonl"))
+)
+
+
 def _default_ai_runner(question: str, role: str) -> dict[str, object]:
     mod = _cookbook_api.load_cached_module(AI_MOD_PATH)
-    return dict(mod["generate_and_run_text_to_sql"](question, role=role))
+    ask_fn = mod.get("ask_eduai")
+    if callable(ask_fn):
+        fmode = _CURRENT_FORCE_MODE.get()
+        eff_force = fmode if fmode in {"data_sql", "policy_qa"} else None
+        raw_res = ask_fn(question, role=role, force_mode=eff_force, duckdb_path=BI_DUCKDB_PATH)
+        if isinstance(raw_res, dict):
+            return {str(k): v for k, v in raw_res.items()}
+    return dict(mod["generate_and_run_text_to_sql"](question, role=role, duckdb_path=BI_DUCKDB_PATH))
 
 
 class _DRRQueueMetricsAdapter:
@@ -1374,13 +1654,21 @@ class EduAIJobQueue:
             return job_id
         return None
 
-    def enqueue(self, role: str, question: str, user_email: str = "") -> tuple[bool, dict[str, object]]:
+    def enqueue(
+        self,
+        role: str,
+        question: str,
+        user_email: str = "",
+        *,
+        force_mode: str = "auto",
+    ) -> tuple[bool, dict[str, object]]:
         """Validate quotas/dedup and enqueue an EduAI query for async DRR execution.
 
         Args:
             role: Verified RBAC role identifier of the requester.
             question: Natural-language analytics question to evaluate.
             user_email: Optional verified principal email used for per-user isolation and fairness.
+            force_mode: Optional explicit mode override (``auto``, ``data_sql``, or ``policy_qa``).
 
         Returns:
             Tuple of ``(accepted, payload)`` containing job metadata on acceptance or
@@ -1488,6 +1776,7 @@ class EduAIJobQueue:
                 # Store normalized and raw question text for dedup and execution.
                 "norm_question": norm_q,
                 "question": question,
+                "force_mode": force_mode if force_mode in {"data_sql", "policy_qa"} else "auto",
                 "status": "queued",
                 "stage": "Queued",
                 # Record wall-clock and monotonic timestamps for TTL and circuit breaker checks.
@@ -1725,9 +2014,14 @@ class EduAIJobQueue:
                 req_id = str(rec.get("request_id") or "")
 
             try:
-                # Bind original HTTP request ID so worker logs correlate with the caller.
-                with bound_request_id(req_id):
-                    res = self._runner(question, role)
+                # Propagate optional `force_mode` via ContextVar while keeping 2-arg runner compatibility.
+                fmode_tok = _CURRENT_FORCE_MODE.set(str(rec.get("force_mode") or "auto"))
+                try:
+                    # Bind original HTTP request ID so worker logs correlate with the caller.
+                    with bound_request_id(req_id):
+                        res = self._runner(question, role)
+                finally:
+                    _CURRENT_FORCE_MODE.reset(fmode_tok)
                 with self._lock:
                     was_cancelled = bool(self._jobs.get(job_id, {}).get("cancelled"))
                 # Discard result if the user cancelled the job while inference was in flight.
@@ -2585,10 +2879,15 @@ class AssistantHandler(BaseHTTPRequestHandler):
             status, job_payload = get_job_queue().get_job(job_id, caller_role=role, caller_email=user_email)
             self._send_bytes(json.dumps(job_payload, default=str).encode("utf-8"), "application/json", status)
             return
+        # Return structured JSON 404 for unknown `/api/` paths rather than falling through to HTML.
+        if "/api/" in self.path.split("?", 1)[0]:
+            self._send_bytes(b'{"error":"Unknown API route."}', "application/json", HTTPStatus.NOT_FOUND)
+            return
         # Render the default EduAI interactive chat HTML page with active role and starters.
         rendered = (
             HTML_PAGE.replace("__ACTIVE_ROLE__", role)
             .replace("__STARTERS_JSON__", json.dumps(_top_starters(role=role)))
+            .replace("__COOKBOOK_BASE_JSON__", json.dumps(os.getenv("COOKBOOK_PUBLIC_URL", "/cookbook").rstrip("/")))
         )
         self._send_bytes(rendered.encode("utf-8"), "text/html; charset=utf-8")
 
@@ -2664,12 +2963,13 @@ class AssistantHandler(BaseHTTPRequestHandler):
             out = json.dumps({"error": str(exc)}).encode("utf-8")
             self._send_bytes(out, "application/json", HTTPStatus.BAD_GATEWAY)
 
-    def _handle_eduai_query(self, role: str, question: str) -> None:
+    def _handle_eduai_query(self, role: str, question: str, *, force_mode: str = "auto") -> None:
         """Run kill-switch, prompt-length, and Decider pre-flight checks before queueing an EduAI job.
 
         Args:
             role: Verified caller RBAC role.
             question: Trimmed natural-language analytics question from the request body.
+            force_mode: Optional explicit mode override (``auto``, ``data_sql``, or ``policy_qa``).
         """
         # Resolve principal email and check global/per-role incident kill switch.
         user_email = self._resolve_user_email()
@@ -2745,8 +3045,13 @@ class AssistantHandler(BaseHTTPRequestHandler):
             self._send_bytes(out, "application/json", HTTPStatus.BAD_REQUEST)
             return
 
-        # Submit validated question to the fair-share DRR queue for async execution.
-        accepted, queue_payload = get_job_queue().enqueue(role=role, question=question, user_email=user_email)
+        # Submit validated question and mode override to the fair-share DRR queue for async execution.
+        accepted, queue_payload = get_job_queue().enqueue(
+            role=role,
+            question=question,
+            user_email=user_email,
+            force_mode=force_mode,
+        )
         if not accepted:
             raw_status = queue_payload.get("http_status")
             rej_status = raw_status if isinstance(raw_status, int) else int(HTTPStatus.TOO_MANY_REQUESTS)
@@ -2825,6 +3130,40 @@ class AssistantHandler(BaseHTTPRequestHandler):
         # Route dispatch validates request fields per endpoint via `scripts.api_contracts`.
         if self.path.startswith("/cookbook-api/") and _cookbook_api.handle_cookbook_post(self, _cookbook_ctx(), self.path, role, payload):
             return
+        # POST Route 6b: Record strictly zero-PII thumbs feedback for MLflow prompt A/B analysis.
+        if self.path == "/api/feedback":
+            try:
+                fb = EduAiFeedbackRequest.model_validate(payload)
+            except ValidationError as exc:
+                # Reject malformed or PII-bearing extra fields with HTTP 400.
+                self._send_bytes(
+                    json.dumps({"error": format_validation_error(exc)}).encode("utf-8"),
+                    "application/json",
+                    HTTPStatus.BAD_REQUEST,
+                )
+                return
+            # Append compact recipe/model feedback event to `eduai_traces.jsonl`.
+            try:
+                append_compact_trace(
+                    EDUAI_TRACE_PATH,
+                    {
+                        "stage": "user_feedback",
+                        "helpful": fb.helpful,
+                        # Store only recipe/model/mode telemetry (never user email or prompt text).
+                        "mode": fb.mode,
+                        "recipe_id": fb.recipe_id,
+                        "prompt_sha256": fb.prompt_sha256,
+                        "model": fb.model,
+                        # Stamp active RAG and rerank modes when omitted by client.
+                        "rag_mode": fb.rag_mode or os.getenv("EDUOSS_RAG_MODE", "hybrid"),
+                        "rerank_mode": fb.rerank_mode or os.getenv("EDUOSS_RAG_RERANK", "off"),
+                    },
+                )
+            except OSError as exc:
+                LOGGER.warning("Skipping eduai user_feedback trace append: %s", exc)
+            # Acknowledge feedback persistence with HTTP 200 JSON.
+            self._send_bytes(b'{"recorded":true}', "application/json", HTTPStatus.OK)
+            return
         # POST Route 7: Submit a validated EduAI draft to Superset SQL Lab + Frappe Helpdesk.
         if self.path == "/api/escalate":
             # Validate escalation payload via `EduAiEscalateRequest` before creating draft artifacts.
@@ -2854,8 +3193,8 @@ class AssistantHandler(BaseHTTPRequestHandler):
             )
             # Abort query dispatch after emitting HTTP 400.
             return
-        # Enqueue validated question for EduAI pre-flight and local Ollama processing.
-        self._handle_eduai_query(role, q_req.question)
+        # Enqueue validated question and mode override for EduAI pre-flight and local Ollama processing.
+        self._handle_eduai_query(role, q_req.question, force_mode=q_req.force_mode)
 
 
 def main() -> None:

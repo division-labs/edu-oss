@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import audit_ledger as _audit_ledger
+import cookbook_rag as _cookbook_rag
 
 _TICKETING_DIR = str(Path(__file__).resolve().parents[2] / "05-service-delivery-and-pm" / "ticketing")
 if _TICKETING_DIR not in sys.path:
@@ -171,6 +172,7 @@ class DocumentAuditStore:
                 ON cycle_runs (page_path, id DESC);
             """
         )
+        _cookbook_rag.ensure_rag_schema(con)
 
     def _format_meta_row(self, row: sqlite3.Row, *, include_actor: bool) -> dict[str, object]:
         """Serialize a ``resource_meta`` SQLite row into a JSON-ready dictionary.
@@ -576,6 +578,8 @@ class DocumentAuditStore:
                             "DELETE FROM resource_meta WHERE resource_type = 'section' AND parent_key = ?",
                             (resource_key,),
                         )
+                        # Remove indexed FTS5 RAG chunks atomically with page deletion.
+                        _cookbook_rag.delete_page_rag_chunks(con, resource_key)
                     # Cascade-remove descendant pages and sections when deleting a custom tab.
                     elif resource_type == "tab":
                         # Match all descendant keys prefixed with `<tab_slug>/`.
@@ -584,6 +588,8 @@ class DocumentAuditStore:
                             "DELETE FROM resource_meta WHERE resource_type IN ('page', 'section') AND resource_key LIKE ?",
                             (prefix,),
                         )
+                        # Remove indexed FTS5 RAG chunks across all pages under the deleted tab.
+                        _cookbook_rag.delete_tab_rag_chunks(con, resource_key)
                     # Increment revision monotonically even on delete events.
                     new_rev = int(prev_meta["revision"]) + 1 if prev_meta is not None else 1
                 else:
@@ -655,6 +661,14 @@ class DocumentAuditStore:
                             now_iso=now_iso,
                             # Mark new sections as unedited on initial page creation.
                             is_initial_page_create=action.startswith("create"),
+                        )
+                        _cookbook_rag.sync_page_rag_chunks(
+                            con,
+                            page_path=resource_key,
+                            raw_markdown=content,
+                            office_id=office_id,
+                            page_title=title,
+                            now_iso=now_iso,
                         )
 
                 # Release the publisher's page lock atomically inside the same commit so polling viewers refresh cleanly.

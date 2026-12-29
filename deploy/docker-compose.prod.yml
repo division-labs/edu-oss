@@ -1026,6 +1026,8 @@ services:
       - cookbook_work:/app/cookbook_work:rw
       - cookbook_site:/app/cookbook_work/site:rw
       - ../docs/cookbook:/app/docs/cookbook:rw
+      - ../04-bi-and-analytics/ai_assistant/prompt_recipes.yaml:/app/04-bi-and-analytics/ai_assistant/prompt_recipes.yaml:ro
+      - ../04-bi-and-analytics/ai_assistant/rag_eval_suite.yaml:/app/04-bi-and-analytics/ai_assistant/rag_eval_suite.yaml:ro
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8502/healthz >/dev/null || exit 1"]
       interval: 15s
@@ -1631,6 +1633,8 @@ services:
     volumes:
       - ../workspace:/home/eduoss/workspace/projects:rw
       - ../04-bi-and-analytics/ml:/home/eduoss/workspace/ml:rw
+      - ../04-bi-and-analytics/ai_assistant/prompt_recipes.yaml:/home/eduoss/workspace/ai_prompts/prompt_recipes.yaml:rw
+      - ../04-bi-and-analytics/ai_assistant/rag_eval_suite.yaml:/home/eduoss/workspace/ai_prompts/rag_eval_suite.yaml:rw
       - ../02-elt-and-orchestration/university_analytics:/home/eduoss/workspace/university_analytics:ro
       - ../data/exports/ml:/home/eduoss/workspace/exports:rw
       - ../data/exports/ml:/app/data/exports/ml:rw
