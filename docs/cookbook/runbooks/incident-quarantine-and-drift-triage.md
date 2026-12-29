@@ -49,9 +49,9 @@ flowchart TD
     LIMIT 25;
     ```
 
-## 3. Resolution Loop
+## 3. Browser-Native Resolution Loop
 
-1. Open the auto-created ticket in **Frappe Helpdesk** ([`/helpdesk/`](https://localhost/helpdesk/)).
-2. Inspect the quarantined rows in `data/university_lakehouse.duckdb` (`L3`/`L4` restricted — never exposed in Superset or EduAI).
-3. Submit a PR updating `seed_program_plan_crosswalk.csv` or coordinate with Financial Aid / Registrar to correct the source SIS record.
-4. Run `make dbt-build` and verify `assert_100pct_program_plan_crosswalk_coverage` and `assert_no_orphan_aid` pass before resolving the ticket.
+1. Open the auto-created ticket in **Frappe Helpdesk** ([`/helpdesk/`](https://localhost/helpdesk/)). Active quarantine counts or delayed refresh ticket IDs also appear quietly in the Portal (`/`) and EduAI (`/eduai/`) freshness footer (`platform_status.json`).
+2. Inspect the quarantined rows in **Tabularis** (`/dba/`) using starter recipe `workspace/sql/04_audit_unmapped_cip_quarantine.sql` (`L3`/`L4` restricted, never exposed in Superset or EduAI).
+3. Open **VSCodium** (`/ide/`) to update `seed_program_plan_crosswalk.csv` via PR, or coordinate with Financial Aid / Registrar to correct the source SIS record.
+4. Trigger Dagster `eduoss_daily_elt_job` (or run `make dbt-build`) and confirm `assert_100pct_program_plan_crosswalk_coverage` and `assert_no_orphan_aid` pass with `0` quarantined rows before resolving the ticket.

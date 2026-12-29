@@ -171,6 +171,23 @@
   color: __ACCENT__;
 }
 
+.eduoss-top-btn.eduoss-top-btn--stage {
+  position: absolute;
+  top: 8px;
+  bottom: auto;
+  left: 50%;
+  right: auto;
+  width: 26px;
+  height: 26px;
+  transform: translateX(-50%);
+  z-index: 4;
+}
+
+.edu-cards-stage[data-scroll-top="1"] .eduoss-top-btn.eduoss-top-btn--stage {
+  opacity: 1;
+  pointer-events: auto;
+}
+
 .eduoss-top-btn.eduoss-top-btn--bottom {
   top: auto;
   bottom: 18px;
@@ -179,7 +196,7 @@
 }
 
 @media (max-width: 1180px) {
-  .eduoss-top-btn:not(.eduoss-top-btn--bottom) {
+  .eduoss-top-btn:not(.eduoss-top-btn--bottom):not(.eduoss-top-btn--stage) {
     left: auto !important;
     right: 10px;
   }

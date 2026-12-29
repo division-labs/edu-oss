@@ -42,9 +42,11 @@ from cookbook_rag import (
     RagMode,
     RerankMode,
     classify_eduai_intent,
+    filter_relevant_hits,
     format_rag_context_block,
     has_sufficient_grounding,
     is_policy_extraction_violation,
+    prune_uncited_citations,
 )
 from prompt_registry import get_prompt_catalog
 from scripts.governance_manifest import GlossaryTermSpec, load_governance_manifest
@@ -1521,8 +1523,16 @@ def get_cookbook_rag_index(
     source_dir: Path | None = None,
 ) -> CookbookRagIndex:
     """Return a `CookbookRagIndex` bound to the shared `cookbook_audit.db` WAL store."""
-    eff_db = db_path or Path(os.getenv("EDUOSS_COOKBOOK_AUDIT_DB", str(DEFAULT_AUDIT_DB_PATH)))
-    eff_src = source_dir or Path(os.getenv("EDUOSS_COOKBOOK_SOURCE_DIR", str(DEFAULT_COOKBOOK_SOURCE_DIR)))
+    eff_db = db_path or Path(
+        os.getenv("EDUOSS_COOKBOOK_AUDIT_DB")
+        or os.getenv("COOKBOOK_AUDIT_DB")
+        or str(DEFAULT_AUDIT_DB_PATH)
+    )
+    eff_src = source_dir or Path(
+        os.getenv("EDUOSS_COOKBOOK_SOURCE_DIR")
+        or os.getenv("COOKBOOK_SOURCE_DIR")
+        or str(DEFAULT_COOKBOOK_SOURCE_DIR)
+    )
     return CookbookRagIndex(db_path=eff_db, source_dir=eff_src)
 
 
@@ -1539,7 +1549,8 @@ def _retrieve_verified_cookbook_hits(
     try:
         idx.ensure_synced()
         hits = idx.search(question, top_k=top_k, mode=rag_mode, rerank_mode=rerank_mode)
-        return [h for h in hits if idx.verify_citation_url(h.url)]
+        verified = [h for h in hits if idx.verify_citation_url(h.url)]
+        return filter_relevant_hits(verified)
     except (sqlite3.Error, OSError, ValueError) as exc:
         LOGGER.warning("Cookbook RAG retrieval skipped: %s", exc)
         return []
@@ -1916,7 +1927,7 @@ def answer_cookbook_question(
 
     citations = _serialize_citations(hits)
     valid_urls = {str(c["url"]) for c in citations}
-    rag_block = format_rag_context_block(hits, max_chars_per_hit=1100)
+    rag_block = format_rag_context_block(hits, max_chars_per_hit=1400, question=question)
     active_model = model
     answer_text = ""
 
@@ -1970,6 +1981,7 @@ def answer_cookbook_question(
         return url if url in valid_urls else ""
 
     answer_text = re.sub(r"/cookbook/[^\s)\]]+", _filter_url, answer_text).strip()
+    answer_text, citations = prune_uncited_citations(answer_text, citations)
     _emit_eduai_trace(
         "policy_qa_completed",
         trace_path=trace_path,
