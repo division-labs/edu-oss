@@ -84,6 +84,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from scripts.api_contracts import WORK_CATEGORY_LABELS
 from scripts.brand_tokens import (
     BRAND_PALETTE,
     FONT_SANS,
@@ -763,7 +764,7 @@ class FrappeClient(SharedFrappeClient):
                 "Select",
                 "custom_effort_band",
                 "",
-                "\nstatutory_reporting\nstrategic_project\nad_hoc_request\ndata_quality_ops\ngovernance_sops",
+                "\n" + "\n".join(WORK_CATEGORY_LABELS.keys()),
             ),
         ]
         for cf_name, fieldname, label, fieldtype, insert_after, cond, options in specs:

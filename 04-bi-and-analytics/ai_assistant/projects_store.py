@@ -20,6 +20,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.api_contracts import (
+    WORK_CATEGORY_LABELS,
     BandCalibrationStats,
     EffortScaleConfig,
     EpicSpec,
@@ -1229,7 +1230,7 @@ class ProjectsStore:
                 "epic_id": "ep-eng-program-review",
                 "title": "Engineering Academic Program Review",
                 "description": "5-year ABET & College of Engineering enrollment, retention equity, and graduation-rate evidence packet using frozen Fall census.",
-                "work_category": "ad_hoc_request",
+                "work_category": "accreditation_review",
                 "owner_office": "ir",
                 "requesting_unit": "College of Engineering",
                 "academic_term": term_label,
@@ -1262,7 +1263,7 @@ class ProjectsStore:
                 "epic_id": "ep-slate-crm-onboarding",
                 "title": "Slate CRM Lakehouse Onboarding",
                 "description": "Read-only Technolutions Slate CRM feed onboarding with HECVAT 4 security review, Bronze contract gate, and CDS funnel reconciliation.",
-                "work_category": "governance_sops",
+                "work_category": "integrations_onboarding",
                 "owner_office": "ir",
                 "requesting_unit": "Enrollment Management & CISO",
                 "academic_term": f"Spring {today.year + 1}",
@@ -1534,13 +1535,7 @@ def compute_work_report(
     unit_counts: Counter[str] = Counter()
     completed_epics = 0
 
-    valid_cats: dict[str, WorkCategory] = {
-        "statutory_reporting": "statutory_reporting",
-        "strategic_project": "strategic_project",
-        "ad_hoc_request": "ad_hoc_request",
-        "data_quality_ops": "data_quality_ops",
-        "governance_sops": "governance_sops",
-    }
+    valid_cats: dict[str, WorkCategory] = {k: k for k in WORK_CATEGORY_LABELS}
     for ep in scoped_epics:
         cat_key = valid_cats.get(str(ep.get("work_category") or "strategic_project"))
         if cat_key is not None:

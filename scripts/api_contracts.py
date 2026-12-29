@@ -378,11 +378,25 @@ class VerificationLedgerEntry(BaseModel):
 
 WorkCategory = Literal[
     "statutory_reporting",
+    "accreditation_review",
     "strategic_project",
-    "ad_hoc_request",
-    "data_quality_ops",
+    "surveys_assessment",
+    "integrations_onboarding",
     "governance_sops",
+    "data_quality_ops",
+    "ad_hoc_request",
 ]
+
+WORK_CATEGORY_LABELS: dict[WorkCategory, str] = {
+    "statutory_reporting": "Statutory & Regulatory",
+    "accreditation_review": "Accreditation & Program Review",
+    "strategic_project": "Strategic Initiative",
+    "surveys_assessment": "Surveys & Assessment",
+    "integrations_onboarding": "Integrations & Onboarding",
+    "governance_sops": "Governance & SOPs",
+    "data_quality_ops": "Data Quality & Operations",
+    "ad_hoc_request": "Ad-Hoc Request",
+}
 EffortUnit = Literal["hours", "days", "weeks", "terms"]
 ReportWindowKind = Literal["monthly", "academic_term", "fiscal_year", "custom"]
 TimeTrackingMode = Literal["flow_derived", "coarse_fte_blocks", "explicit_hours"]

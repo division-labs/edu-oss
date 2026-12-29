@@ -714,11 +714,6 @@ def render_projects_html(
             <select class="edu-field" id="office-select" aria-label="Office filter" style="height:26px"></select>
             <select class="edu-field" id="cat-filter" aria-label="Work category filter" style="height:26px">
               <option value="all">All Categories</option>
-              <option value="statutory_reporting">Statutory</option>
-              <option value="strategic_project">Strategic</option>
-              <option value="governance_sops">Governance SOPs</option>
-              <option value="data_quality_ops">Data Quality</option>
-              <option value="ad_hoc_request">Ad-Hoc</option>
             </select>
           </div>
         </div>
@@ -906,13 +901,22 @@ def render_projects_html(
       return activeLockCtrl;
     }}
 
-    const CAT_LABELS = {{
-      statutory_reporting: "Statutory",
-      strategic_project: "Strategic",
-      governance_sops: "Governance SOPs",
-      data_quality_ops: "Data Quality",
-      ad_hoc_request: "Ad-Hoc"
-    }};
+    const CAT_LABELS = Object.assign({{
+      statutory_reporting: "Statutory & Regulatory",
+      accreditation_review: "Accreditation & Program Review",
+      strategic_project: "Strategic Initiative",
+      surveys_assessment: "Surveys & Assessment",
+      integrations_onboarding: "Integrations & Onboarding",
+      governance_sops: "Governance & SOPs",
+      data_quality_ops: "Data Quality & Operations",
+      ad_hoc_request: "Ad-Hoc Request"
+    }}, STATE.work_categories || {{}});
+    (function populateCategoryFilter() {{
+      const cf = document.getElementById("cat-filter");
+      if (!cf) return;
+      cf.innerHTML = '<option value="all">All Categories</option>' +
+        Object.entries(CAT_LABELS).map(([k, v]) => '<option value="' + esc(k) + '">' + esc(v) + '</option>').join("");
+    }})();
     const STATUS_LABELS = {{
       planned: "Planned",
       active: "Active",
@@ -1725,7 +1729,7 @@ def render_projects_html(
 
       scroller.innerHTML =
         '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px">' +
-          '<div style="font-size:0.75rem;color:var(--ink-subtle)"><strong>' + esc(wr.period_label || "Current Term") + '</strong> · Aggregated by office, category, and requesting unit (buckets &lt; ' + (wr.small_bucket_threshold || 3) + ' grouped; zero individual rankings).</div>' +
+          '<div style="font-size:0.78rem;font-weight:600;color:var(--ink)">' + esc(wr.period_label || "Current Term") + '</div>' +
           '<div style="display:flex;align-items:center;gap:8px">' +
             '<a class="edu-btn edu-btn-quiet edu-btn-sm" style="text-decoration:none" href="/projects-api/work-report.csv?window=' + encodeURIComponent(reportWindow) + '&office=' + encodeURIComponent(office) + '">Export CSV</a>' +
             '<a class="edu-btn edu-btn-quiet edu-btn-sm" style="text-decoration:none" href="/projects-api/export">Snapshot JSON</a>' +
@@ -1763,7 +1767,8 @@ def render_projects_html(
               }}).join("") +
             '</tbody></table>' +
           '</div>' +
-        '</div>';
+        '</div>' +
+        '<div style="font-size:0.71rem;color:var(--ink-subtle);margin-top:10px;padding:0 2px">Aggregated by office, category, and requesting unit (buckets &lt; ' + (wr.small_bucket_threshold || 3) + ' grouped, no individual rankings).</div>';
 
       scroller.querySelectorAll("#report-win-seg button").forEach(btn =>
         btn.addEventListener("click", async () => {{
