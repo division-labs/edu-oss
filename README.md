@@ -110,7 +110,7 @@ Sign in at `https://localhost/` (accept Caddy's local self-signed TLS certificat
 | Portal Route | Console | Authorized Roles | Role in the Unified Stack |
 | :--- | :--- | :--- | :--- |
 | `/` | `edu-oss` Platform Portal | All roles | Role-scoped SSO landing page showing active vs. restricted tools and top-right Sign out |
-| `/eduai/` | EduAI | All roles | Bounded FIFO local Ollama Text-to-SQL and Cookbook hybrid RAG (`Auto | Data | Cookbook`, `Provost`/`Admin`/`Analyst`: `L1`/`L2`, `Dean`: `ENG` RLS) |
+| `/eduai/` | EduAI | All roles | Bounded FIFO local Ollama Text-to-SQL and Cookbook hybrid RAG (`Auto / Data / Cookbook`, `Provost`/`Admin`/`Analyst`: `L1`/`L2`, `Dean`: `ENG` RLS) |
 | `/superset/` | Apache Superset | All roles | `edu-oss Institutional Analytics (Certified)` (`Admin`: Admin; `Analyst`: BI + RO `eduoss_duckdb_analyst`; `Provost`/`Dean`: BI RLS) |
 | `/helpdesk/` | Frappe Helpdesk | All roles | 4-Tier SLA data request intake & Knowledge Base (`Admin`/`Analyst`: Agent Desk; `Provost`/`Dean`: Customer Portal) |
 | `/kanban/` | EduOSS Kanban | `Admin`, `Analyst` | Scrumban WIP limits, steward queues, escalation triage & Cookbook SOP cycle runs |
