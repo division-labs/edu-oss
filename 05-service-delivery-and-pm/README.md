@@ -31,7 +31,7 @@
 │   ├── Onboarding-New-Analytics-Engineer.md   # 30-60-90 day onboarding checklist
 │   └── FAQ-Census-vs-Live-Data.md             # Deflection guide for Banner vs. dashboard deltas
 └── roadmap/
-    └── slate_crm_migration_roadmap.md         # Scrumban WIP board & 12-week Slate CRM roadmap
+    └── campus_source_onboarding_roadmap.md    # Scrumban WIP board & vendor-neutral 12-week source onboarding template
 ```
 
 ---
@@ -55,7 +55,7 @@
   - [`kb-sops/Policy-Data-Request-Prioritization.md`](./kb-sops/Policy-Data-Request-Prioritization.md)
   - [`kb-sops/Onboarding-New-Analytics-Engineer.md`](./kb-sops/Onboarding-New-Analytics-Engineer.md)
   - [`kb-sops/FAQ-Census-vs-Live-Data.md`](./kb-sops/FAQ-Census-vs-Live-Data.md)
-- [x] **Scrumban & 12-Week Roadmap (`roadmap/`):** Authored [`roadmap/slate_crm_migration_roadmap.md`](./roadmap/slate_crm_migration_roadmap.md) with Kanban WIP limits (`WIP Limit: 2/analyst`) and a 12-week milestone roadmap for the **Slate Admissions CRM to Cloud Lakehouse Migration** (4 Epics, 16 User Stories, cross-team dependencies with IT Security & Admissions Ops).
+- [x] **Scrumban & 12-Week Onboarding Template (`roadmap/`):** Authored [`roadmap/campus_source_onboarding_roadmap.md`](./roadmap/campus_source_onboarding_roadmap.md) with Kanban WIP limits (`WIP Limit: 2/analyst`) and a vendor-neutral 12-week onboarding template for read-only campus sources (4 Epics, 16 Sample Stories, cross-team dependencies with IT Security, Source Owners, and IR/Registrar Stewards).
 
 ---
 
