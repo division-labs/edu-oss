@@ -1882,10 +1882,10 @@ def main() -> None:
                     f"- Dagster Automation: {DAGSTER_PUBLIC_URL}/automation"
                 ),
                 "High",
-                "ir-steward-enrollment",
+                "ir-steward-registrar",
                 "provost_user@eduoss.local",
                 "Archived",
-                "Statutory Compliance",
+                "External Institutional Survey",
                 "Archived DCS receipt and manifest SHA-256 in MinIO WORM bucket; swept off active Kanban after 7-day grace window.",
                 "IPEDS Spring Completions and 12-Month Enrollment filings accepted by NCES DCS with zero edit errors.",
             ),
@@ -1909,7 +1909,7 @@ def main() -> None:
         for subj, desc, prio, queue, raised_by, status, ttype, comment_txt, reply_txt in ticket_specs:
             tid = client.ensure_ticket(subj, desc, prio, queue, raised_by, status, ttype)
             if status == "Archived":
-                rcls = "statutory_permanent" if ttype == "Statutory Compliance" else "general_helpdesk_tickets"
+                rcls = "statutory_permanent" if ttype == "External Institutional Survey" else "general_helpdesk_tickets"
                 client.session.put(
                     f"{client.base_url}/api/resource/HD%20Ticket/{tid}",
                     json={
