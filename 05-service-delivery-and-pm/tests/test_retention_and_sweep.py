@@ -1,4 +1,4 @@
-"""Focused unit and integration tests for #302 (7-day Kanban sweep, 365-day SQL archive, statutory retention & Legal Holds)."""
+"""Focused unit and integration tests for 7-day Kanban sweep, 365-day SQL archive, statutory retention, and Legal Holds."""
 
 from __future__ import annotations
 
@@ -273,3 +273,211 @@ def test_generic_lan_host_and_localhost_caddy_redirect(tmp_path: Path) -> None:
     assert redir.is_file() and "redir https://dev-host.local{uri} temporary" in redir.read_text(encoding="utf-8")
     sync_demo_localhost_redirect("localhost", tls_dir=tmp_path)
     assert not redir.exists()
+
+
+def test_synergies_blueprint_overlay_multiyear_work_report_and_audit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify campus blueprint overlay, cold archive -> Projects Work Report merge, and make audit ingestion."""
+    from ai_assistant.projects_store import ProjectsStore, compute_work_report
+    from scripts.compliance_audit_report import generate_compliance_report
+    from scripts.retention_engine import (
+        load_archived_tickets_for_work_report,
+        summarize_retention_audit_status,
+    )
+
+    # 1. Campus blueprint overlay overrides default policy cleanly without editing repo files
+    bp_dir = tmp_path / "campus-blueprint"
+    bp_dir.mkdir()
+    base = load_retention_policy()
+    overlay = base.model_copy(update={"kanban_sweep_after_days": 14})
+    (bp_dir / "retention_policy.json").write_text(overlay.model_dump_json(indent=2), encoding="utf-8")
+    monkeypatch.setenv("EDUOSS_BLUEPRINT_DIR", str(bp_dir))
+    assert load_retention_policy().kanban_sweep_after_days == 14
+
+    # 2. Cold archive_itsm.tickets seamlessly feeds multi-year Projects Work Reports
+    archive_db = tmp_path / "itsm_archive.duckdb"
+    summary = archive_warm_tickets_to_sql(
+        [
+            {
+                "name": "HD-2024-9901",
+                "subject": "Historical IPEDS Completions Pull",
+                "status": "Archived",
+                "ticket_type": "Compliance",
+                "priority": "High",
+                "agent_group": "IR_Analytics",
+                "creation": "2024-08-10T09:00:00Z",
+                "resolution_date": "2024-08-15T16:00:00Z",
+                "custom_closed_at": "2024-08-15T16:00:00Z",
+                "custom_effort_band": "M",
+                "custom_epic_id": "EPIC-HIST-1",
+                "custom_work_category": "statutory_reporting",
+                "custom_owner_office": "ir_analytics",
+                "custom_academic_term": "202430",
+                "custom_requesting_unit": "Provost",
+                "custom_active_business_days": 4.0,
+                "custom_wait_on_hold_days": 1.0,
+                "custom_hours_logged": 6.5,
+                "agreement_status": "Fulfilled",
+            }
+        ],
+        policy=base,
+        as_of_utc=datetime(2026, 4, 15, tzinfo=UTC),
+        archive_db_path=archive_db,
+        parquet_dir=tmp_path / "parquet",
+    )
+    assert summary["archived_ticket_ids"] == ["HD-2024-9901"]
+    cold_rows = load_archived_tickets_for_work_report(archive_db)
+    assert len(cold_rows) == 1
+    assert cold_rows[0]["name"] == "HD-2024-9901"
+
+    store = ProjectsStore(tmp_path / "projects.db")
+    report = compute_work_report(
+        epics=[],
+        scale=store.get_effort_scale("default"),
+        frappe_tickets=cold_rows,
+        window_kind="fiscal_year",
+        as_of_date=date(2025, 6, 30),
+    )
+    assert report.frappe_flow.tickets_closed == 1
+    assert report.frappe_flow.sla_attainment_pct == 100.0
+
+    # 3. make audit ingests retention policy, cold SQL archive count, and verified certificate chain
+    ledger = tmp_path / "certificates.jsonl"
+    monkeypatch.setenv("EDUOSS_ITSM_ARCHIVE_DB", str(archive_db))
+    monkeypatch.setenv("EDUOSS_SANITIZATION_LEDGER", str(ledger))
+    audit_status = summarize_retention_audit_status(archive_db_path=archive_db, ledger_path=ledger)
+    assert audit_status["status"] == "ok"
+    assert audit_status["archived_sql_tickets"] == 1
+    assert audit_status["certificate_chain_valid"] is True
+
+    _, md_path, payload = generate_compliance_report(
+        out_dir=tmp_path / "audit-out",
+        audit_path=tmp_path / "eduai_audit.jsonl",
+        bi_duckdb_path=tmp_path / "missing_bi.duckdb",
+        verification_ledger_path=tmp_path / "v_ledger.jsonl",
+    )
+    assert "retention_and_disposition" in payload
+    assert "Statutory Retention & Disposition" in md_path.read_text(encoding="utf-8")
+
+
+def test_legal_compliance_invariants_zero_pii_archival_review_custodians_and_restore_replay(
+    tmp_path: Path,
+) -> None:
+    """Verify Zero-PII certificates, archival_review, custodian holds, overdue hold review, and restore suppression."""
+    from pydantic import ValidationError
+
+    from scripts.api_contracts import SanitizationCertificate
+    from scripts.retention_engine import (
+        find_suppressed_records_after_restore,
+        summarize_retention_audit_status,
+    )
+
+    policy = load_retention_policy()
+    assert policy.policy_verified_as_of == "2026-12-23"
+
+    # 1. Zero-PII guard blocks raw emails or SSNs from entering permanent Certificates of Destruction
+    base_cert = {
+        "certificate_id": "cert-2026-0001",
+        "manifest_id": "disp-2026-0001",
+        "manifest_sha256": "a" * 64,
+        "executed_at_utc": "2026-12-29T00:00:00Z",
+        "approver_1": "records_officer",
+        "approver_2": "ir_director",
+        "prev_sha256": "0" * 64,
+        "entry_sha256": "b" * 64,
+    }
+    with pytest.raises(ValidationError, match="raw PII"):
+        SanitizationCertificate(**base_cert, purged_record_ids=["student@university.edu"])
+    with pytest.raises(ValidationError, match="raw PII"):
+        SanitizationCertificate(**base_cert, purged_record_ids=["123-45-6789"])
+
+    # 2. Released Legal Hold requires paired released_by + released_at_utc
+    with pytest.raises(ValidationError, match="released_by and released_at_utc"):
+        LegalHoldSpec(
+            hold_id="HOLD-BAD",
+            reason="Incomplete release metadata",
+            issued_by="general_counsel",
+            issued_at_utc="2025-01-01T00:00:00Z",
+            released_by="general_counsel",
+            active=False,
+        )
+
+    # 3. 2 CFR 200.334 -> pending_archival_review; 34 CFR 99.31(a)(6) -> external_attestation;
+    #    34 CFR 106.45(b)(10) -> 7-year floor; custodian hold suspends targeted subject only
+    custodian_hold = LegalHoldSpec(
+        hold_id="HOLD-FERPA-CUST",
+        hold_type="ferpa_inspection_request",
+        reason="Active FERPA 34 CFR 99.10(e) inspection request",
+        issued_by="registrar",
+        issued_at_utc="2025-06-01T00:00:00Z",
+        scope_custodians=["subj_sha256_991"],
+        review_due_utc="2026-06-01T00:00:00Z",
+        active=True,
+    )
+    manifest = evaluate_disposition_manifest(
+        [
+            {
+                "record_id": "grant-ffr-2022",
+                "record_class": "sponsored_research_uniform_guidance",
+                "final_financial_report_date": "2022-09-30",
+            },
+            {
+                "record_id": "nsc-mou-2026-q1",
+                "record_class": "external_mou_and_ferpa_studies",
+                "agreement_expiration_date": "2026-09-01",
+            },
+            {
+                "record_id": "titleix-report-2023",
+                "record_class": "clery_title_ix_and_safety_reporting",
+                "fiscal_year_end": "2023-06-30",
+            },
+            {
+                "record_id": "ticket-cust-held",
+                "record_class": "general_helpdesk_tickets",
+                "fiscal_year_end": "2020-06-30",
+                "custodian": "subj_sha256_991",
+            },
+        ],
+        policy=policy,
+        extra_holds=[custodian_hold],
+        as_of_date=date(2026, 12, 29),
+    )
+    by_id = {c.record_id: c for c in manifest.candidates}
+    assert by_id["grant-ffr-2022"].status == "pending_archival_review"
+    assert manifest.archival_review_count == 1
+    assert by_id["nsc-mou-2026-q1"].status == "eligible_for_disposition"
+    assert by_id["titleix-report-2023"].status == "retained_within_floor"
+    assert by_id["ticket-cust-held"].status == "held_suspended"
+    assert "HOLD-FERPA-CUST" in by_id["ticket-cust-held"].hold_ids
+
+    # 4. Execute MOU disposition -> external_attestation_required=True & post-restore suppression flags it
+    ledger = tmp_path / "mou_certs.jsonl"
+    cert = execute_approved_disposition(
+        manifest,
+        approver_1="records_officer",
+        approver_2="ir_director",
+        policy=policy,
+        ledger_path=ledger,
+        force_execute_mode=True,
+        agreement_ref="NSC-MOU-2026-01",
+    )
+    assert cert.external_attestation_required is True
+    assert cert.agreement_ref == "NSC-MOU-2026-01"
+    assert cert.purged_record_ids == ["nsc-mou-2026-q1"]
+    assert find_suppressed_records_after_restore(["nsc-mou-2026-q1", "still-active-01"], ledger) == [
+        "nsc-mou-2026-q1"
+    ]
+
+    # 5. Overdue Legal Hold review surfaces as an alert in make audit (Sedona Principle 12)
+    policy_with_overdue = policy.model_copy(update={"active_holds": [custodian_hold]})
+    overdue_policy_path = tmp_path / "overdue_policy.json"
+    overdue_policy_path.write_text(policy_with_overdue.model_dump_json(indent=2), encoding="utf-8")
+    audit = summarize_retention_audit_status(
+        policy_path=overdue_policy_path,
+        ledger_path=ledger,
+        archive_db_path=tmp_path / "none.duckdb",
+        as_of_utc=datetime(2026, 12, 29, tzinfo=UTC),
+    )
+    assert audit["overdue_hold_reviews"] == 1
+    assert audit["status"] == "alert"

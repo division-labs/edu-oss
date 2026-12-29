@@ -1029,7 +1029,7 @@ def frappe_intake_governance_sensor(context: SensorEvaluationContext) -> SkipRea
 
 @asset(
     group_name="retention_and_archival",
-    description="Daily 7-day Kanban sweep moving untouched Closed Frappe tickets to warm Archived status (#302).",
+    description="Daily 7-day Kanban sweep moving untouched Closed Frappe tickets to warm Archived status.",
 )
 def daily_kanban_archive_sweep(context: AssetExecutionContext) -> dict[str, Any]:
     """Sweep `Closed` Frappe tickets untouched >= 7 days to warm `Archived` status (preserving 5 Kanban columns)."""
@@ -1073,11 +1073,15 @@ def daily_kanban_archive_sweep(context: AssetExecutionContext) -> dict[str, Any]
 
 @asset(
     group_name="retention_and_archival",
-    description="365-day Frappe warm Archive -> lossless DuckDB/Parquet SQL + MinIO WORM archive (#302).",
+    description="365-day Frappe warm Archive -> lossless DuckDB/Parquet SQL + MinIO WORM archive.",
 )
 def frappe_sql_archive_sweep(context: AssetExecutionContext) -> dict[str, Any]:
     """Sweep `Archived` Frappe tickets older than 365 days into `archive_itsm.*` with SHA-256 parity."""
-    from scripts.retention_engine import archive_warm_tickets_to_sql, load_retention_policy
+    from scripts.retention_engine import (
+        archive_warm_tickets_to_sql,
+        build_minio_worm_uploader,
+        load_retention_policy,
+    )
 
     policy = load_retention_policy()
     frappe_url = os.getenv("FRAPPE_URL", "").strip().rstrip("/")
@@ -1126,6 +1130,7 @@ def frappe_sql_archive_sweep(context: AssetExecutionContext) -> dict[str, Any]:
     summary = archive_warm_tickets_to_sql(
         rows,
         policy=policy,
+        upload_worm_fn=build_minio_worm_uploader(policy.itsm_archive_bucket),
         stamp_frappe_fn=lambda tid, ts: client.session.put(
             f"{client.base_url}/api/resource/HD Ticket/{tid}",
             json={"custom_archived_to_sql_at": ts[:19].replace("T", " ")},
@@ -1138,7 +1143,7 @@ def frappe_sql_archive_sweep(context: AssetExecutionContext) -> dict[str, Any]:
 
 @asset(
     group_name="retention_and_archival",
-    description="Annual FY-close Statutory Retention & Defensible Disposition Review Manifest (`report_only` default, #302).",
+    description="Annual FY-close Statutory Retention & Defensible Disposition Review Manifest (`report_only` default).",
 )
 def annual_retention_disposition_review(context: AssetExecutionContext) -> dict[str, Any]:
     """Generate annual FY-close Disposition Review Manifest honoring Legal Holds & GLBA 16 CFR 314.4(c)(6)(ii)."""

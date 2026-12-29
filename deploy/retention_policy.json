@@ -1,5 +1,6 @@
 {
   "schema_version": "1.0",
+  "policy_verified_as_of": "2026-12-23",
   "kanban_sweep_after_days": 7,
   "frappe_warm_days": 365,
   "disposition_mode": "report_only",
@@ -10,7 +11,7 @@
     {
       "record_class": "raw_bronze_pii_staging",
       "data_store": "raw_*, data/bronze/, SLDS/NSC temporary export drops",
-      "authority": "ED PTAC (2019); FTC GLBA 16 CFR 314.4(c)(6)",
+      "authority": "ED PTAC; FTC GLBA 16 CFR 314.4(c)(6)",
       "retention_anchor": "term_turnover",
       "min_retention_days": 30,
       "max_retention_days": 180,
@@ -46,7 +47,7 @@
     {
       "record_class": "survey_frames_and_irb_records",
       "data_store": "fct_survey_frame, IRB human-subjects tickets & identifiers",
-      "authority": "Common Rule 45 CFR 46.115(b); ED PTAC (2019)",
+      "authority": "Common Rule 45 CFR 46.115(b); ED PTAC",
       "retention_anchor": "completion_date",
       "min_retention_days": 1095,
       "max_retention_days": 1825,
@@ -65,6 +66,7 @@
       "disposition_action": "purge_verified",
       "sanitization_method": "crypto_erase",
       "never_purge": false,
+      "statutory_erasure_exemption": "GDPR Art. 17(3)(b) HEA Title IV statutory audit floor",
       "notes": "Retain 3 years after end of award year, then sanitize within the GLBA 2-year disposal window via partition drop + cohort key crypto-erase."
     },
     {
@@ -77,7 +79,47 @@
       "disposition_action": "purge_verified",
       "sanitization_method": "crypto_erase",
       "never_purge": false,
+      "statutory_erasure_exemption": "GDPR Art. 17(3)(b) HEA Title IV Direct Loan statutory floor",
       "notes": "Retain 3 years after the end of the award year in which the student last attended, then purge within GLBA 2-year window via crypto-erase."
+    },
+    {
+      "record_class": "sponsored_research_uniform_guidance",
+      "data_store": "Federal grant financial & programmatic datasets, sponsored-projects tickets",
+      "authority": "OMB Uniform Guidance 2 CFR 200.334",
+      "retention_anchor": "final_financial_report",
+      "min_retention_days": 1095,
+      "max_retention_days": 2555,
+      "disposition_action": "archival_review",
+      "sanitization_method": "clear",
+      "never_purge": false,
+      "statutory_erasure_exemption": "GDPR Art. 17(3)(b) federal grant audit obligation",
+      "notes": "Retain 3 years from submission of the final financial report (extended automatically if litigation, claim, or audit is pending under 2 CFR 200.334(a)), then route to University Archives / Research Compliance review."
+    },
+    {
+      "record_class": "external_mou_and_ferpa_studies",
+      "data_store": "FERPA 34 CFR 99.31(a)(6) study extracts, NSC StudentTracker & State SLDS MOU files",
+      "authority": "FERPA 34 CFR 99.31(a)(6)(iii)(C)(4); Institutional Data-Sharing MOUs",
+      "retention_anchor": "agreement_expiration",
+      "min_retention_days": 0,
+      "max_retention_days": 90,
+      "disposition_action": "purge_verified",
+      "sanitization_method": "crypto_erase",
+      "never_purge": false,
+      "external_attestation_required": true,
+      "notes": "Destroy external study and MOU extracts within the timeframe specified in the written agreement and issue a zero-PII NIST SP 800-88 Rev. 2 Certificate of Destruction for provider attestation."
+    },
+    {
+      "record_class": "clery_title_ix_and_safety_reporting",
+      "data_store": "IR / FOIA / compliance reporting tickets touching Clery Act or Title IX counts",
+      "authority": "Title IX 34 CFR 106.45(b)(10); Clery Act 34 CFR 668.46 & 34 CFR 668.24(e)",
+      "retention_anchor": "fiscal_year_close",
+      "min_retention_days": 2555,
+      "max_retention_days": 3650,
+      "disposition_action": "archive_worm",
+      "sanitization_method": "clear",
+      "never_purge": false,
+      "statutory_erasure_exemption": "GDPR Art. 17(3)(b) federal Title IX and Clery Act 7-year floor",
+      "notes": "EduOSS is not a campus safety or Title IX case system, but reporting or FOIA tickets touching those datasets must carry a 7-year floor rather than the 3-year general helpdesk rule."
     },
     {
       "record_class": "ferpa_disclosures_and_foia",
@@ -86,10 +128,11 @@
       "retention_anchor": "underlying_record",
       "min_retention_days": 2555,
       "max_retention_days": 3650,
-      "disposition_action": "archive_worm",
+      "disposition_action": "archival_review",
       "sanitization_method": "clear",
       "never_purge": false,
-      "notes": "Retain FERPA access/disclosure records for the life of the underlying education record (and 7 FYs minimum for FOIA requests)."
+      "statutory_erasure_exemption": "GDPR Art. 17(3)(b) FERPA disclosure log & state public-records mandate",
+      "notes": "Retain FERPA access/disclosure records for the life of the underlying education record (and 7 FYs minimum for FOIA requests), requiring University Archivist / Public Records Officer review."
     },
     {
       "record_class": "audit_logs_and_mlflow_telemetry",
@@ -125,7 +168,8 @@
       "disposition_action": "archive_worm",
       "sanitization_method": "protected_permanent",
       "never_purge": true,
-      "notes": "Permanent de-identified institutional history, frozen statutory filings, restatement ledgers, and Certificates of Destruction; never purged."
+      "statutory_erasure_exemption": "GDPR Art. 17(3)(d) & Art. 89 de-identified statistical/archival public interest",
+      "notes": "Permanent de-identified institutional history, frozen statutory filings, restatement ledgers, and zero-PII Certificates of Destruction; never purged."
     }
   ],
   "active_holds": []

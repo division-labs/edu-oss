@@ -1,4 +1,4 @@
-"""Daily 7-day Kanban sweep, 365-day Frappe -> SQL/WORM archive, and Statutory Retention / Defensible Disposition Engine (#302).
+"""Daily 7-day Kanban sweep, 365-day Frappe -> SQL/WORM archive, and Statutory Retention / Defensible Disposition Engine.
 
 Grounded in FTC GLBA Safeguards Rule (16 CFR 314.4(c)(6)), HEA Title IV (34 CFR 668.24(e)(1)-(3)),
 FERPA (34 CFR 99.10(e), 99.31(a)(6), 99.32(a)(2)), Common Rule (45 CFR 46.115(b)),
@@ -84,8 +84,16 @@ def _derive_academic_year(dt: datetime | None, fallback_term: str = "") -> str:
 
 
 def load_retention_policy(policy_path: Path | None = None) -> RetentionPolicyConfig:
-    """Load and Pydantic-validate `deploy/retention_policy.json`."""
-    path = policy_path or Path(os.getenv("EDUOSS_RETENTION_POLICY_PATH", str(DEFAULT_RETENTION_POLICY_PATH)))
+    """Load and Pydantic-validate `retention_policy.json` (honoring `EDUOSS_BLUEPRINT_DIR` campus overlay)."""
+    if policy_path is not None:
+        path = policy_path
+    else:
+        bp_dir = os.getenv("EDUOSS_BLUEPRINT_DIR", "").strip()
+        bp_candidate = Path(bp_dir) / "retention_policy.json" if bp_dir else None
+        if bp_candidate is not None and bp_candidate.is_file():
+            path = bp_candidate
+        else:
+            path = Path(os.getenv("EDUOSS_RETENTION_POLICY_PATH", str(DEFAULT_RETENTION_POLICY_PATH)))
     raw = json.loads(path.read_text(encoding="utf-8"))
     return RetentionPolicyConfig.model_validate(raw)
 
@@ -489,7 +497,7 @@ def archive_warm_tickets_to_sql(
         if not parity_ok:
             raise RuntimeError("ITSM SQL archive SHA-256 parity check failed; refusing to stamp Frappe.")
 
-        # Export partitioned Parquet snapshot for MinIO WORM & off-ramp (#350)
+        # Export partitioned Parquet snapshot for MinIO WORM & off-ramp
         parquet_files: list[str] = []
         if archived_tickets:
             t_pq = pq_root / "tickets.parquet"
@@ -557,6 +565,10 @@ def _anchor_date_for_record(record: dict[str, Any], rule: RetentionPolicyRule) -
             d = aw_dt.date()
             ay_end_yr = d.year + 1 if d.month >= 7 else d.year
             return date(ay_end_yr, 6, 30)
+    if anchor == "final_financial_report" and record.get("final_financial_report_date"):
+        return date.fromisoformat(str(record["final_financial_report_date"])[:10])
+    if anchor == "agreement_expiration" and record.get("agreement_expiration_date"):
+        return date.fromisoformat(str(record["agreement_expiration_date"])[:10])
     if anchor == "completion_date" and record.get("completion_date"):
         return date.fromisoformat(str(record["completion_date"])[:10])
     if anchor == "term_turnover" and record.get("census_freeze_date"):
@@ -582,11 +594,15 @@ def _matching_holds(record: dict[str, Any], holds: Sequence[LegalHoldSpec]) -> l
     rcls = str(record.get("record_class") or "")
     rterm = str(record.get("term_code") or "")
     roff = str(record.get("owner_office") or "")
+    rcust = str(record.get("custodian") or record.get("subject_hash") or "")
 
     for hold in holds:
         if not hold.active:
             continue
         if hold.scope_record_ids and rid in hold.scope_record_ids:
+            matched.append(hold.hold_id)
+            continue
+        if hold.scope_custodians and rcust and rcust in hold.scope_custodians:
             matched.append(hold.hold_id)
             continue
         if hold.scope_record_classes and rcls in hold.scope_record_classes:
@@ -614,7 +630,7 @@ def evaluate_disposition_manifest(
     all_holds = [*cfg.active_holds, *(extra_holds or ())]
 
     candidates: list[DispositionCandidate] = []
-    eligible_n = held_n = retained_n = perm_n = 0
+    eligible_n = archival_n = held_n = retained_n = perm_n = 0
 
     for rec in records:
         rid = str(rec.get("record_id") or "").strip()
@@ -673,6 +689,23 @@ def evaluate_disposition_manifest(
                     reason=f"Within statutory retention floor until {eligible_after.isoformat()}.",
                 )
             )
+        elif rule.disposition_action == "archival_review":
+            archival_n += 1
+            candidates.append(
+                DispositionCandidate(
+                    record_id=rid,
+                    record_class=rcls,
+                    authority=rule.authority,
+                    anchor_date=anchor_dt.isoformat(),
+                    eligible_after_date=eligible_after.isoformat(),
+                    sanitization_method=rule.sanitization_method,
+                    status="pending_archival_review",
+                    reason=(
+                        f"Passed statutory floor ({eligible_after.isoformat()}); "
+                        "routed for University Archives / Records Officer appraisal."
+                    ),
+                )
+            )
         else:
             eligible_n += 1
             candidates.append(
@@ -698,6 +731,7 @@ def evaluate_disposition_manifest(
         disposition_mode=cfg.disposition_mode,
         glba_annual_policy_review_due=cfg.glba_annual_review_required,
         eligible_count=eligible_n,
+        archival_review_count=archival_n,
         held_count=held_n,
         retained_count=retained_n,
         protected_permanent_count=perm_n,
@@ -728,6 +762,7 @@ def execute_approved_disposition(
     purge_callback: Callable[[DispositionCandidate], None] | None = None,
     ledger_path: Path | None = None,
     force_execute_mode: bool = False,
+    agreement_ref: str = "",
 ) -> SanitizationCertificate:
     """Execute verified disposition ONLY after dual-control sign-off and emit a hash-chained NIST SP 800-88 Certificate."""
     cfg = policy or load_retention_policy()
@@ -744,10 +779,12 @@ def execute_approved_disposition(
             "(e.g. Records Officer / General Counsel and IR Director)."
         )
 
+    rules_by_cls = {r.record_class: r for r in cfg.rules}
     purged_ids: list[str] = []
     by_class: Counter[str] = Counter()
     methods: dict[str, SanitizationMethod] = {}
     held_skipped = 0
+    needs_ext_attest = False
 
     for cand in manifest.candidates:
         if cand.status == "held_suspended":
@@ -760,6 +797,9 @@ def execute_approved_disposition(
         purged_ids.append(cand.record_id)
         by_class[cand.record_class] += 1
         methods[cand.record_class] = cand.sanitization_method
+        rule = rules_by_cls.get(cand.record_class)
+        if rule is not None and rule.external_attestation_required:
+            needs_ext_attest = True
 
     target_ledger = ledger_path or DEFAULT_CERT_LEDGER_PATH
     target_ledger.parent.mkdir(parents=True, exist_ok=True)
@@ -778,6 +818,8 @@ def execute_approved_disposition(
         "purged_by_class": dict(by_class),
         "sanitization_methods": methods,
         "held_skipped_count": held_skipped,
+        "agreement_ref": agreement_ref.strip(),
+        "external_attestation_required": needs_ext_attest,
         "prev_sha256": prev_sha,
     }
     entry_sha = _sha256_canonical(body_for_hash)
@@ -809,3 +851,151 @@ def verify_certificate_chain(ledger_path: Path | None = None) -> tuple[bool, int
         expected_prev = computed
         count += 1
     return True, count
+
+
+def load_archived_tickets_for_work_report(archive_db_path: Path | None = None) -> list[dict[str, Any]]:
+    """Load cold `archive_itsm.tickets` rows into the canonical Work Report ticket dict shape."""
+    db_path = archive_db_path or Path(os.getenv("EDUOSS_ITSM_ARCHIVE_DB", str(DEFAULT_ITSM_ARCHIVE_DB)))
+    if not db_path.is_file():
+        return []
+    con = duckdb.connect(str(db_path), read_only=True)
+    try:
+        has_tbl = con.execute(
+            "SELECT COUNT(*) FROM information_schema.tables "
+            "WHERE table_schema = 'archive_itsm' AND table_name = 'tickets'"
+        ).fetchone()
+        if not has_tbl or int(has_tbl[0]) == 0:
+            return []
+        rows = con.execute(
+            """
+            SELECT ticket_id, subject, status, ticket_type, priority, agent_group,
+                   creation, resolution_date, user_tags_json, effort_band, epic_id,
+                   work_category, owner_office, academic_term, requesting_unit,
+                   active_business_days, wait_on_hold_days, hours_logged, agreement_status
+            FROM archive_itsm.tickets
+            """
+        ).fetchall()
+    except duckdb.Error:
+        return []
+    finally:
+        con.close()
+
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        try:
+            tags = json.loads(str(r[8] or "[]"))
+        except json.JSONDecodeError:
+            tags = []
+        out.append(
+            {
+                "name": str(r[0]),
+                "subject": str(r[1] or ""),
+                "status": str(r[2] or "Archived"),
+                "ticket_type": str(r[3] or "Ad-Hoc Data Request"),
+                "priority": str(r[4] or "Medium"),
+                "agent_group": str(r[5] or ""),
+                "creation": str(r[6] or ""),
+                "modified": str(r[7] or r[6] or ""),
+                "tags": tags if isinstance(tags, list) else [],
+                "custom_effort_band": str(r[9] or ""),
+                "custom_epic_id": str(r[10] or ""),
+                "custom_work_category": str(r[11] or ""),
+                "owner_office": str(r[12] or ""),
+                "academic_term": str(r[13] or ""),
+                "requesting_unit": str(r[14] or ""),
+                "active_business_days": float(r[15] or 0.0),
+                "hold_business_days": float(r[16] or 0.0),
+                "hours_logged": float(r[17]) if r[17] is not None else None,
+                "sla_met": (str(r[18] or "").lower() == "fulfilled") if r[18] else None,
+            }
+        )
+    return out
+
+
+def build_minio_worm_uploader(bucket: str) -> Callable[[str, bytes, str], None] | None:
+    """Return a best-effort MinIO S3 Object Lock WORM uploader when `MINIO_ENDPOINT` is configured."""
+    endpoint = os.getenv("MINIO_ENDPOINT", "").strip()
+    if not endpoint:
+        return None
+    try:
+        import io
+        from minio import Minio
+
+        secure = os.getenv("MINIO_SECURE", "false").strip().lower() in {"1", "true", "yes"}
+        client = Minio(
+            endpoint.replace("https://", "").replace("http://", ""),
+            access_key=os.getenv("MINIO_ROOT_USER", "minioadmin"),
+            secret_key=os.getenv("MINIO_ROOT_PASSWORD", "change_me_local_minio"),
+            secure=secure,
+        )
+        if not client.bucket_exists(bucket):
+            client.make_bucket(bucket, object_lock=True)
+
+        def _upload(object_key: str, data: bytes, sha256_hex: str) -> None:
+            client.put_object(
+                bucket,
+                object_key,
+                io.BytesIO(data),
+                length=len(data),
+                metadata={"x-amz-meta-sha256": sha256_hex},
+            )
+
+        return _upload
+    except (ImportError, OSError, ValueError):
+        return None
+
+
+def find_suppressed_records_after_restore(
+    restored_record_ids: Sequence[str],
+    ledger_path: Path | None = None,
+) -> list[str]:
+    """Return restored record IDs that appear in verified SanitizationCertificates (prevents backup resurrection)."""
+    path = ledger_path or DEFAULT_CERT_LEDGER_PATH
+    if not path.is_file() or not restored_record_ids:
+        return []
+    chain_ok, _ = verify_certificate_chain(path)
+    if not chain_ok:
+        raise ValueError("Sanitization certificate ledger failed SHA-256 verification; refusing suppression replay.")
+    purged: set[str] = set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        row = json.loads(line)
+        for rid in row.get("purged_record_ids") or []:
+            purged.add(str(rid))
+    return sorted({str(rid) for rid in restored_record_ids if str(rid) in purged})
+
+
+def summarize_retention_audit_status(
+    *,
+    policy_path: Path | None = None,
+    ledger_path: Path | None = None,
+    archive_db_path: Path | None = None,
+    as_of_utc: datetime | None = None,
+) -> dict[str, Any]:
+    """Return concise retention, Legal Hold, cold archive, and certificate-chain status for `make audit`."""
+    policy = load_retention_policy(policy_path)
+    chain_ok, cert_count = verify_certificate_chain(ledger_path)
+    archived = load_archived_tickets_for_work_report(archive_db_path)
+    now = as_of_utc or datetime.now(UTC)
+    active_holds = [h for h in policy.active_holds if h.active]
+    overdue_hold_reviews = 0
+    for hold in active_holds:
+        due = _parse_dt(hold.review_due_utc)
+        if due is not None and due < now:
+            overdue_hold_reviews += 1
+    status = "ok" if (chain_ok and overdue_hold_reviews == 0) else "alert"
+    return {
+        "status": status,
+        "policy_verified_as_of": policy.policy_verified_as_of,
+        "disposition_mode": policy.disposition_mode,
+        "kanban_sweep_after_days": policy.kanban_sweep_after_days,
+        "frappe_warm_days": policy.frappe_warm_days,
+        "rule_count": len(policy.rules),
+        "active_legal_holds": len(active_holds),
+        "overdue_hold_reviews": overdue_hold_reviews,
+        "archived_sql_tickets": len(archived),
+        "certificate_chain_valid": chain_ok,
+        "certificate_count": cert_count,
+    }

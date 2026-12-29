@@ -480,7 +480,7 @@ class FrappeClient(SharedFrappeClient):
             },
             {"label_agent": "QA", "order": 4, "category": "Resolved", "color": "Gray", "different_view": 0, "enabled": 1},
             {"label_agent": "Closed", "order": 5, "category": "Resolved", "color": "Gray", "different_view": 0, "enabled": 1},
-            # Warm 7-day sweep destination (#302); intentionally excluded from EduOSS Kanban's 5 columns.
+            # Warm 7-day sweep destination; intentionally excluded from EduOSS Kanban's 5 columns.
             {"label_agent": "Archived", "order": 6, "category": "Resolved", "color": "Gray", "different_view": 0, "enabled": 1},
         ]
         for st in status_specs:
@@ -768,7 +768,7 @@ class FrappeClient(SharedFrappeClient):
                 "",
                 "\n" + "\n".join(WORK_CATEGORY_LABELS.keys()),
             ),
-            # Tier 1-3 Retention, Warm Archive & Legal Hold fields (#302)
+            # Tier 1-3 Retention, Warm Archive & Legal Hold fields
             ("HD Ticket-custom_closed_at", "custom_closed_at", "Closed At (UTC)", "Datetime", "custom_work_category", "", ""),
             ("HD Ticket-custom_term_code", "custom_term_code", "Academic Term Code", "Data", "custom_closed_at", "", ""),
             (

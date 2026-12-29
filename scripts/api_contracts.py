@@ -616,10 +616,14 @@ class WorkReportSummary(BaseModel):
     completed_epics: int = Field(default=0, ge=0)
 
 
+_SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
+
 RetentionAnchorKind = Literal[
     "term_turnover",
     "award_year_end",
     "last_attended_award_year_end",
+    "final_financial_report",
+    "agreement_expiration",
     "completion_date",
     "fiscal_year_close",
     "last_use",
@@ -631,18 +635,29 @@ DispositionMode = Literal["report_only", "approved_execute"]
 
 
 class RetentionPolicyRule(BaseModel):
-    """Declarative records retention & defensible disposition rule for `#302` (GLBA / HEA Title IV / FERPA / NIST SP 800-88)."""
+    """Declarative records retention & defensible disposition rule (GLBA / HEA Title IV / FERPA / NIST SP 800-88)."""
 
     record_class: str = Field(..., min_length=2, max_length=96)
     data_store: str = Field(default="", max_length=160)
     authority: str = Field(..., min_length=2, max_length=200)
+    authority_verified_as_of: str = Field(default="", max_length=16)
+    jurisdiction_schedule_ref: str = Field(default="", max_length=120)
     retention_anchor: RetentionAnchorKind = "fiscal_year_close"
     min_retention_days: int = Field(..., ge=0, le=36500)
     max_retention_days: int | None = Field(default=None, ge=1, le=36500)
-    disposition_action: Literal["archive_worm", "purge_verified", "hold"] = "archive_worm"
+    disposition_action: Literal["archive_worm", "purge_verified", "archival_review", "hold"] = "archive_worm"
     sanitization_method: SanitizationMethod = "clear"
     never_purge: bool = False
+    external_attestation_required: bool = False
+    statutory_erasure_exemption: str = Field(default="", max_length=200)
     notes: str = Field(default="", max_length=400)
+
+    @field_validator("authority_verified_as_of")
+    @classmethod
+    def _validate_authority_date(cls, value: str) -> str:
+        if not _ISO_DATE_RE.fullmatch(value):
+            raise ValueError("authority_verified_as_of must be YYYY-MM-DD or empty.")
+        return value
 
     @model_validator(mode="after")
     def _validate_window(self) -> RetentionPolicyRule:
@@ -654,7 +669,7 @@ class RetentionPolicyRule(BaseModel):
 
 
 class LegalHoldSpec(BaseModel):
-    """Active litigation, FERPA inspection (`34 CFR § 99.10(e)`), or Title IV audit hold (`34 CFR § 668.24(e)(3)`)."""
+    """Active or released litigation, FERPA inspection (`34 CFR § 99.10(e)`), or Title IV audit hold (`34 CFR § 668.24(e)(3)`)."""
 
     hold_id: str = Field(..., min_length=2, max_length=64)
     hold_type: Literal["legal_hold", "ferpa_inspection_request", "title_iv_audit", "irb_hold"] = "legal_hold"
@@ -665,13 +680,25 @@ class LegalHoldSpec(BaseModel):
     scope_term_codes: list[str] = Field(default_factory=list)
     scope_offices: list[str] = Field(default_factory=list)
     scope_record_ids: list[str] = Field(default_factory=list)
+    scope_custodians: list[str] = Field(default_factory=list)
+    review_due_utc: str = Field(default="", max_length=64)
+    released_by: str = Field(default="", max_length=120)
+    released_at_utc: str = Field(default="", max_length=64)
+    release_reason: str = Field(default="", max_length=300)
     active: bool = True
+
+    @model_validator(mode="after")
+    def _validate_release_audit(self) -> LegalHoldSpec:
+        if not self.active and (bool(self.released_by) != bool(self.released_at_utc)):
+            raise ValueError("Released legal holds must record both released_by and released_at_utc.")
+        return self
 
 
 class RetentionPolicyConfig(BaseModel):
-    """Platform-wide declarative retention & disposition policy (`deploy/retention_policy.json`, `#302`)."""
+    """Platform-wide declarative retention & disposition policy (`deploy/retention_policy.json`)."""
 
     schema_version: Literal["1.0"] = "1.0"
+    policy_verified_as_of: str = Field(default="2026-12-23", max_length=16)
     kanban_sweep_after_days: int = Field(default=7, ge=1, le=90)
     frappe_warm_days: int = Field(default=365, ge=30, le=3650)
     disposition_mode: DispositionMode = "report_only"
@@ -681,9 +708,16 @@ class RetentionPolicyConfig(BaseModel):
     rules: list[RetentionPolicyRule] = Field(default_factory=list)
     active_holds: list[LegalHoldSpec] = Field(default_factory=list)
 
+    @field_validator("policy_verified_as_of")
+    @classmethod
+    def _validate_policy_date(cls, value: str) -> str:
+        if not _ISO_DATE_RE.fullmatch(value):
+            raise ValueError("policy_verified_as_of must be YYYY-MM-DD.")
+        return value
+
 
 class ArchivedTicketRecord(BaseModel):
-    """Lossless cold SQL archive record preserving `#301` multi-year Work Report flow stats & `#302` retention metadata."""
+    """Lossless cold SQL archive record preserving multi-year Work Report flow stats and retention metadata."""
 
     ticket_id: str = Field(..., min_length=1, max_length=64)
     subject: str = Field(default="", max_length=300)
@@ -751,7 +785,13 @@ class DispositionCandidate(BaseModel):
     anchor_date: str = Field(..., min_length=10, max_length=16)
     eligible_after_date: str = Field(..., min_length=10, max_length=16)
     sanitization_method: SanitizationMethod
-    status: Literal["eligible_for_disposition", "retained_within_floor", "held_suspended", "protected_permanent"]
+    status: Literal[
+        "eligible_for_disposition",
+        "pending_archival_review",
+        "retained_within_floor",
+        "held_suspended",
+        "protected_permanent",
+    ]
     hold_ids: list[str] = Field(default_factory=list)
     reason: str = Field(default="", max_length=300)
 
@@ -765,6 +805,7 @@ class DispositionReviewManifest(BaseModel):
     disposition_mode: DispositionMode
     glba_annual_policy_review_due: bool = True
     eligible_count: int = Field(default=0, ge=0)
+    archival_review_count: int = Field(default=0, ge=0)
     held_count: int = Field(default=0, ge=0)
     retained_count: int = Field(default=0, ge=0)
     protected_permanent_count: int = Field(default=0, ge=0)
@@ -773,7 +814,7 @@ class DispositionReviewManifest(BaseModel):
 
 
 class SanitizationCertificate(BaseModel):
-    """Immutable, hash-chained NIST SP 800-88 Rev. 2 Certificate of Sanitization / Destruction (`#302`)."""
+    """Immutable, zero-PII, hash-chained NIST SP 800-88 Rev. 2 Certificate of Sanitization / Destruction."""
 
     certificate_id: str = Field(..., min_length=4, max_length=64)
     manifest_id: str = Field(..., min_length=4, max_length=64)
@@ -785,8 +826,21 @@ class SanitizationCertificate(BaseModel):
     purged_by_class: dict[str, int] = Field(default_factory=dict)
     sanitization_methods: dict[str, SanitizationMethod] = Field(default_factory=dict)
     held_skipped_count: int = Field(default=0, ge=0)
+    agreement_ref: str = Field(default="", max_length=120)
+    external_attestation_required: bool = False
     prev_sha256: str = Field(..., min_length=64, max_length=64)
     entry_sha256: str = Field(..., min_length=64, max_length=64)
+
+    @field_validator("purged_record_ids")
+    @classmethod
+    def _reject_direct_pii_in_permanent_certificate(cls, values: list[str]) -> list[str]:
+        for item in values:
+            if "@" in item or _SSN_RE.search(item):
+                raise ValueError(
+                    "SanitizationCertificate.purged_record_ids must never contain raw PII "
+                    "(emails or SSNs); record opaque ticket IDs, partition keys, or salted digests."
+                )
+        return values
 
 
 class ExportBundleManifest(BaseModel):
