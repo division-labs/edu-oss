@@ -2,6 +2,20 @@
 
 All notable changes to **edu-oss** are documented in this file.
 
+## [0.6.0-rc.2] - 2026-12-29
+
+> **Release Scope:** Pre-release completing M0.6.2 (Browser-Native Day-2 Workflows, Helpdesk Desk, Projects Workspace, Local Cookbook RAG, and Statutory Retention / Defensible Disposition). Verified with live Mailpit/Frappe intake governance roundtrip, Playwright UI checks across Projects/Hub/Helpdesk/Day-2 status, live EduAI FTS5 Cookbook RAG citation checks, retention dry-run + MinIO WORM bucket verification, and two-machine strict-TLS LAN certification (`make verify-remote`).
+
+### Service Delivery, Planning & Helpdesk Desk
+- **Native `/projects/` Epics, Roadmaps, SOP Cycles & Gantt Workspace:** Added SQLite WAL-backed Epics, Initiatives, effort-band calibration, term-grouped Gantt roadmap (editing schedules strictly via the slideout drawer), symmetrical SOP cycle runs across Projects, Frappe/Kanban, and Cookbook, shared `window.EduOssEditLock` concurrency control, multi-horizon zero-blame Work Reports (Month, Term, Fiscal Quarter, Fiscal Year), and `Admin`/`Analyst` default RBAC (hidden from `Provost` and `Dean` by default, grantable in `/settings/`).
+- **Higher-Ed Helpdesk KB & Saved Replies Desk:** Repurposed Frappe Helpdesk with a calm, zero-blame Higher-Ed requester guide, external/legal/FOIA triage policy articles, 1-click Saved Replies, campus blueprint overlay support (`EDUOSS_BLUEPRINT_DIR`), and zero-fork Help Center branding.
+- **Native Ticket Archive & Kanban Sweep Hygiene:** Added a 6th `Archived` status in Frappe (excluded from the 5-column Kanban board), a native Frappe `DocType` **Ticket Archive** shortcut in EduOSS Hub, seeded prior-term archived demo tickets, and native `custom_epic_id` + subject-based ticket reconciliation in `/projects/`.
+
+### Statutory Retention, Compliance & Local AI
+- **Daily 7-Day Kanban Sweep, 365-Day SQL/WORM Archive & Defensible Disposition Engine:** Added declarative `deploy/retention_policy.json` (eCFR-dated `policy_verified_as_of: 2026-12-23`, campus blueprint overlay support, `report_only` default, `never_purge` permanent protection) covering FTC GLBA Safeguards, HEA Title IV (including Direct Loan last-attended floor), FERPA, Common Rule IRB, OMB Uniform Guidance (`2 CFR 200.334`), Title IX (`34 CFR 106.45(b)(10)`), and Clery Act reporting, with custodian-scoped Legal Holds, `archival_review`, zero-PII hash-chained NIST SP 800-88 Rev. 2 `SanitizationCertificate` ledgers ingested by `make audit`, post-restore suppression replay, and cold `archive_itsm.tickets` DuckDB/Parquet + MinIO Object Lock WORM storage (`lakehouse-statutory-filings`, `lakehouse-itsm-archive`) blended into `/projects/` multi-year Work Reports.
+- **EduAI Cookbook RAG & System-1 Decider Polish:** Refined System-1 `needs_live_sql` intent routing for bare conceptual/glossary questions and added a safe `Auto`-mode fallback to Cookbook Guidance on non-security SQL sentinel refusals while preserving strict PII/FERPA blocks.
+- **Host-Agnostic URL Parity, LAN Dev Support & Egress Posture Contract:** Kept all path-mode Portal, Projects, and Cookbook browser links strictly root-relative via `scripts/brand_tokens.py` (`resolve_service_url`), added generic `HOST=lan` resolution with automatic demo `https://localhost/` Caddy redirection, and added the declarative `security.egress_posture` contract (`standard`, `enclave_strict`, `airgapped_vdi`) in `scripts/provision_schema.py` and `deploy/schemas/eduoss.provision.schema.json`.
+
 ## [0.5.0] — 2026-12-27
 
 > **Release Scope:** Official `v0.5.0` GA release consolidating all `M0.5.1`–`M0.5.3` enterprise security, operational continuity, multi-user workspace, dual enterprise IaC, local AI, validation, Central IT sign-off, and live two-machine Apple Silicon LAN certification delivered since `v0.4.0` (graduating `v0.5.0-rc.1`–`v0.5.0-rc.4`). Cross-OS host/browser and institutional campus cutover certification breadth continues under `#246`–`#248`.
