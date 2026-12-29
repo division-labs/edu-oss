@@ -190,7 +190,7 @@ Requesters (`provost_user`, `dean_eng_user`) land on the clean Customer Portal (
 
 ### Scrumban Triage Board (`https://localhost/kanban/`)
 
-Open `/kanban/` to drag tickets across `Open` -> `In Progress` -> `On Hold` -> `QA` -> `Closed` while keeping analyst work-in-progress bounded (see [`slate_crm_migration_roadmap.md`](../05-service-delivery-and-pm/roadmap/slate_crm_migration_roadmap.md)). Automated quarantine webhooks ([`frappe_webhook_router.py`](../05-service-delivery-and-pm/ticketing/frappe_webhook_router.py)) route census variances, unmapped CIP/fund codes, orphan aid, and survey cooldown violations straight onto this board.
+Open `/kanban/` to drag tickets across `Open` -> `In Progress` -> `On Hold` -> `QA` -> `Closed` while keeping analyst work-in-progress bounded (see [`campus_source_onboarding_roadmap.md`](../05-service-delivery-and-pm/roadmap/campus_source_onboarding_roadmap.md)). Automated quarantine webhooks ([`frappe_webhook_router.py`](../05-service-delivery-and-pm/ticketing/frappe_webhook_router.py)) route census variances, unmapped CIP/fund codes, orphan aid, and survey cooldown violations straight onto this board.
 
 ![Frappe EduOSS Kanban](screenshots/frappe-kanban-board.png)
 

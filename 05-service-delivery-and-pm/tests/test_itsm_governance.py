@@ -45,14 +45,14 @@ def test_quarantine_webhook_routing() -> None:
 
 
 def test_scrumban_roadmap_epics_stories_and_wip_limit() -> None:
-    roadmap = (REPO_ROOT / "05-service-delivery-and-pm" / "roadmap" / "slate_crm_migration_roadmap.md").read_text(
+    roadmap = (REPO_ROOT / "05-service-delivery-and-pm" / "roadmap" / "campus_source_onboarding_roadmap.md").read_text(
         encoding="utf-8"
     )
     assert "WIP Limit: 2/analyst" in roadmap
     for epic_num in range(1, 5):
         assert f"### Epic {epic_num}:" in roadmap
     for story_num in range(1, 17):
-        assert f"{story_num}. **SLATE-" in roadmap
+        assert f"{story_num}. **ONB-" in roadmap
 
 
 def test_public_url_parity_and_prod_cookbook_route(monkeypatch: pytest.MonkeyPatch) -> None:
