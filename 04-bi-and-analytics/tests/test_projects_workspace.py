@@ -573,7 +573,21 @@ def test_bidirectional_frappe_cookbook_and_subdomain_integration(
         assert st == 200
         monkeypatch.setenv("EDUOSS_STATE_MODE", "ui_managed")
 
-        # 6. Shared single-source-of-truth URL resolution parity across platform links
+        # 6. Shared single-source-of-truth URL resolution parity (demo SSO bridge + subdomain + standup)
+        from scripts.brand_tokens import resolve_service_url
+
+        monkeypatch.setenv("EDUOSS_ENV", "demo")
+        monkeypatch.setenv("EDUOSS_SECURITY_PROFILE", "demo")
+        monkeypatch.setenv("EDUOSS_SUBDOMAIN_MODE", "false")
+        monkeypatch.setenv("EDUOSS_BASE_URL", "https://demo.university.edu")
+        assert (
+            resolve_service_url("frappe_ticket", "/helpdesk/tickets/0003", fallback_origin="https://demo.university.edu")
+            == "https://demo.university.edu/sso/frappe?rd=/helpdesk/tickets/0003"
+        )
+        assert (
+            resolve_service_url("kanban", "/kanban/", fallback_origin="https://demo.university.edu")
+            == "https://demo.university.edu/sso/frappe?rd=/kanban/"
+        )
         monkeypatch.setenv("EDUOSS_SUBDOMAIN_MODE", "true")
         monkeypatch.setenv("EDUOSS_DOMAIN", "university.edu")
         assert projects_api._resolve_platform_link_url("superset", "/superset/superset/dashboard/x/") == "https://superset.university.edu/superset/dashboard/x/"

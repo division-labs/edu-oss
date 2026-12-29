@@ -575,6 +575,7 @@ def build_projects_state_payload(
         cookbook_pages: list[dict[str, Any]] = []
         platform_links: list[dict[str, Any]] = []
 
+        tkt_prefix = "/helpdesk/tickets" if access_level in {"write_trigger", "admin"} else "/help/my-tickets"
         for lk in ep.get("links") or []:
             lt = str(lk.get("link_type") or "")
             ref = str(lk.get("ref_id") or "")
@@ -604,11 +605,15 @@ def build_projects_state_payload(
                         "queue": str(live.get("agent_group") or meta.get("queue") or "ir-core-analytics"),
                         "effort_band": str(live.get("custom_effort_band") or meta.get("effort_band") or ""),
                         "url": (
-                            _resolve_public_url(ctx.frappe_public_origin, str(lk.get("url") or ""), f"/helpdesk/tickets/{ref}")
+                            resolve_service_url("frappe_ticket", f"{tkt_prefix}/{ref}", fallback_origin=ctx.frappe_public_origin)
                             if lt == "frappe_ticket"
                             else str(lk.get("url") or "")
                         ),
-                        "kanban_url": f"{ctx.frappe_public_origin}/kanban/" if lt == "frappe_ticket" else "",
+                        "kanban_url": (
+                            resolve_service_url("kanban", "/kanban/", fallback_origin=ctx.frappe_public_origin)
+                            if lt == "frappe_ticket"
+                            else ""
+                        ),
                     }
                 )
             elif lt == "cookbook_page":
@@ -655,8 +660,8 @@ def build_projects_state_payload(
                         "priority": str(live.get("priority") or "Medium"),
                         "queue": str(live.get("agent_group") or "ir-core-analytics"),
                         "effort_band": str(live.get("custom_effort_band") or ""),
-                        "url": f"{ctx.frappe_public_origin}/helpdesk/tickets/{tid}",
-                        "kanban_url": f"{ctx.frappe_public_origin}/kanban/",
+                        "url": resolve_service_url("frappe_ticket", f"{tkt_prefix}/{tid}", fallback_origin=ctx.frappe_public_origin),
+                        "kanban_url": resolve_service_url("kanban", "/kanban/", fallback_origin=ctx.frappe_public_origin),
                     }
                 )
 
@@ -730,8 +735,8 @@ def build_projects_state_payload(
         "vault_bundles": _list_statutory_vault_bundles(),
         "work_report": work_report,
         "frappe_connected": bool(live_tickets),
-        "kanban_url": f"{ctx.frappe_public_origin}/kanban/",
-        "helpdesk_url": f"{ctx.frappe_public_origin}/helpdesk/",
+        "kanban_url": resolve_service_url("kanban", "/kanban/", fallback_origin=ctx.frappe_public_origin),
+        "helpdesk_url": resolve_service_url("helpdesk", "/helpdesk", fallback_origin=ctx.frappe_public_origin),
         "cookbook_url": f"{ctx.cookbook_public_url}/",
     }
 

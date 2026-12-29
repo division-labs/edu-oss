@@ -1957,7 +1957,7 @@ def render_projects_html(
                 otherEpics.filter(o => !curDeps.includes(o.epic_id)).map(o => '<option value="' + esc(o.epic_id) + '">' + esc(o.title) + '</option>').join("") +
               '</select>') +
             '</div>' +
-            '<div class="f-row full"><label>Notes</label><textarea id="ed-desc" rows="2"' + dis + '>' + esc(ep.description) + '</textarea></div>' +
+            '<div class="f-row full"><label>Notes</label><textarea id="ed-desc" rows="5" style="min-height:96px;line-height:1.48;resize:vertical"' + dis + '>' + esc(ep.description) + '</textarea></div>' +
           '</div>' +
           (ds.total_business_days ? '<div style="font-size:0.72rem;color:var(--ink-subtle)">Derived schedule: ' + ds.active_days + 'd active + ' + ds.buffer_days + 'd buffer' + (ds.projected_end_date ? ' &rarr; ' + ds.projected_end_date : '') + '</div>' : '') +
         '</div>' +

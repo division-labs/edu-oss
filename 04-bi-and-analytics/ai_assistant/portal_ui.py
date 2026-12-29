@@ -78,6 +78,7 @@ def render_portal_html(
             target if target.startswith("/") else f"/{target}",
             subdomain_mode=subdomain_mode,
             domain=base_domain,
+            use_demo_sso=use_demo_sso,
         )
 
     icons: dict[str, str] = {

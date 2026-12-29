@@ -451,6 +451,17 @@ _CONSOLE_SERVICE_SPECS: dict[str, tuple[str, str, str]] = {
 }
 
 
+_DEMO_SSO_BRIDGES: dict[str, str] = {
+    "helpdesk": "/sso/frappe",
+    "frappe_ticket": "/sso/frappe",
+    "kanban": "/sso/frappe",
+    "openmetadata": "/sso/openmetadata",
+    "governance": "/sso/openmetadata",
+    "statutory_vault": "/sso/minio",
+    "minio": "/sso/minio",
+}
+
+
 def resolve_service_url(
     service: str,
     raw_path_or_url: str,
@@ -458,14 +469,16 @@ def resolve_service_url(
     fallback_origin: str = "",
     subdomain_mode: bool | None = None,
     domain: str | None = None,
+    use_demo_sso: bool | None = None,
 ) -> str:
-    """Single source of truth resolving EduOSS console links across path-based, subdomain, and local deployments."""
+    """Single source of truth resolving EduOSS console links across path-based, demo SSO, subdomain, and local modes."""
     candidate = (raw_path_or_url or "").strip()
     if not candidate or candidate.startswith(("http://", "https://")):
         return candidate
     if not candidate.startswith("/"):
         return candidate
-    spec = _CONSOLE_SERVICE_SPECS.get(service.strip().lower())
+    svc_key = service.strip().lower()
+    spec = _CONSOLE_SERVICE_SPECS.get(svc_key)
     sub_on = (
         os.getenv("EDUOSS_SUBDOMAIN_MODE", "").strip().lower() in {"1", "true", "yes"}
         if subdomain_mode is None
@@ -478,7 +491,18 @@ def resolve_service_url(
         if not suffix.startswith("/"):
             suffix = f"/{suffix}"
         return f"https://{sub}.{base_domain}{suffix}"
+
+    active_env = os.getenv("EDUOSS_ENV", "demo").strip().lower() or "demo"
+    sec_prof = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if active_env == "production" else "demo").strip().lower()
+    demo_sso_on = (active_env == "demo" and sec_prof != "standup") if use_demo_sso is None else use_demo_sso
+    bridge = _DEMO_SSO_BRIDGES.get(svc_key, "")
     origin = fallback_origin.rstrip("/")
+    base_url = os.getenv("EDUOSS_BASE_URL", "").strip().rstrip("/")
+    if demo_sso_on and bridge and not candidate.startswith("/sso/"):
+        if not origin or (base_url and origin == base_url):
+            bridged = f"{bridge}?rd={candidate}" if bridge == "/sso/frappe" else bridge
+            return f"{origin}{bridged}" if origin else bridged
+
     if not origin and spec and spec[2]:
         origin = os.getenv(spec[2], "").strip().rstrip("/")
     if origin:
