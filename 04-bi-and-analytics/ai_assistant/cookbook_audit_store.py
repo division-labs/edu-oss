@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import audit_ledger as _audit_ledger
+import cookbook_rag as _cookbook_rag
 
 _TICKETING_DIR = str(Path(__file__).resolve().parents[2] / "05-service-delivery-and-pm" / "ticketing")
 if _TICKETING_DIR not in sys.path:
@@ -128,6 +129,7 @@ class DocumentAuditStore:
                 ON cycle_runs (page_path, id DESC);
             """
         )
+        _cookbook_rag.ensure_rag_schema(con)
 
     def _format_meta_row(self, row: sqlite3.Row, *, include_actor: bool) -> dict[str, object]:
         return {
@@ -404,12 +406,14 @@ class DocumentAuditStore:
                             "DELETE FROM resource_meta WHERE resource_type = 'section' AND parent_key = ?",
                             (resource_key,),
                         )
+                        _cookbook_rag.delete_page_rag_chunks(con, resource_key)
                     elif resource_type == "tab":
                         prefix = f"{resource_key}/%"
                         con.execute(
                             "DELETE FROM resource_meta WHERE resource_type IN ('page', 'section') AND resource_key LIKE ?",
                             (prefix,),
                         )
+                        _cookbook_rag.delete_tab_rag_chunks(con, resource_key)
                     new_rev = int(prev_meta["revision"]) + 1 if prev_meta is not None else 1
                 else:
                     if prev_meta is None:
@@ -468,6 +472,14 @@ class DocumentAuditStore:
                             actor_email=norm_actor,
                             now_iso=now_iso,
                             is_initial_page_create=action.startswith("create"),
+                        )
+                        _cookbook_rag.sync_page_rag_chunks(
+                            con,
+                            page_path=resource_key,
+                            raw_markdown=content,
+                            office_id=office_id,
+                            page_title=title,
+                            now_iso=now_iso,
                         )
 
                 if release_actor_lock:
