@@ -109,6 +109,8 @@ class RagConfigSpec(BaseModel):
     min_fts_score: float = Field(default=4.5, ge=0.0, le=100.0)
     min_fts_coverage: float = Field(default=0.30, ge=0.0, le=1.0)
     min_dense_score: float = Field(default=0.45, ge=0.0, le=1.0)
+    min_citation_ratio: float = Field(default=0.45, ge=0.0, le=1.0)
+    min_citation_score: float = Field(default=0.35, ge=0.0, le=1.0)
     domain_synonyms: dict[str, tuple[str, ...]] = Field(default_factory=dict)
 
     @field_validator("rerank_mode", mode="before")

@@ -261,19 +261,40 @@ def ensure_rag_schema(con: sqlite3.Connection) -> None:
     )
 
 
+_MAX_SECTION_CHUNK_CHARS = 1400
+_LONG_SECTION_WINDOW_CHARS = 1250
+_LONG_SECTION_STRIDE_CHARS = 980
+
+
 def _split_sliding_chunks(text: str, *, window_chars: int = 900, stride_chars: int = 650) -> list[str]:
     cleaned = text.strip()
     if len(cleaned) <= window_chars:
         return [cleaned] if cleaned else []
     chunks: list[str] = []
     start = 0
+    step = max(200, stride_chars)
     while start < len(cleaned):
-        end = min(len(cleaned), start + window_chars)
-        chunks.append(cleaned[start:end].strip())
+        raw_end = min(len(cleaned), start + window_chars)
+        end = raw_end
+        if raw_end < len(cleaned):
+            # Snap to a clean paragraph/whitespace boundary within the trailing 180 chars.
+            ws = cleaned.rfind("\n\n", start + step // 2, raw_end)
+            if ws == -1:
+                ws = cleaned.rfind(" ", max(start + step // 2, raw_end - 180), raw_end)
+            if ws > start + 200:
+                end = ws
+        piece = cleaned[start:end].strip()
+        if piece:
+            chunks.append(piece)
         if end >= len(cleaned):
             break
-        start += max(200, stride_chars)
-    return [c for c in chunks if c]
+        next_start = max(start + 200, end - max(120, window_chars - step))
+        if next_start < len(cleaned):
+            fwd_ws = cleaned.find(" ", next_start, min(len(cleaned), next_start + 80))
+            if fwd_ws != -1 and fwd_ws < end:
+                next_start = fwd_ws + 1
+        start = next_start
+    return chunks
 
 
 def extract_page_chunks(
@@ -329,28 +350,25 @@ def extract_page_chunks(
         base_id = f"{page_path}#{sec_anchor}" if sec_anchor else page_path
         if chunk_mode == "sliding":
             sub_texts = _split_sliding_chunks(sec_body)
-            for idx, sub in enumerate(sub_texts):
-                cid = base_id if idx == 0 else f"{base_id}:s{idx}"
-                chunks.append(
-                    {
-                        "chunk_id": cid,
-                        "page_path": page_path,
-                        "anchor": sec_anchor,
-                        "url": url,
-                        "page_title": eff_title,
-                        "page_brief": eff_brief,
-                        "section_title": sec_title,
-                        "office_id": eff_office,
-                        "sop_id": eff_sop,
-                        "tags": tags_str,
-                        "content": sub,
-                        "content_sha256": _sha256_text(f"{eff_title}\n{eff_brief}\n{sec_title}\n{tags_str}\n{sub}"),
-                    }
-                )
+        elif len(sec_body) > _MAX_SECTION_CHUNK_CHARS:
+            raw_parts = _split_sliding_chunks(
+                sec_body,
+                window_chars=_LONG_SECTION_WINDOW_CHARS,
+                stride_chars=_LONG_SECTION_STRIDE_CHARS,
+            )
+            heading_prefix = f"## {sec_title}\n\n" if sec_title else ""
+            sub_texts = [
+                part if idx == 0 or part.startswith("#") else f"{heading_prefix}{part}"
+                for idx, part in enumerate(raw_parts)
+            ]
         else:
+            sub_texts = [sec_body]
+
+        for idx, sub in enumerate(sub_texts):
+            cid = base_id if idx == 0 else f"{base_id}:s{idx}"
             chunks.append(
                 {
-                    "chunk_id": base_id,
+                    "chunk_id": cid,
                     "page_path": page_path,
                     "anchor": sec_anchor,
                     "url": url,
@@ -360,8 +378,8 @@ def extract_page_chunks(
                     "office_id": eff_office,
                     "sop_id": eff_sop,
                     "tags": tags_str,
-                    "content": sec_body,
-                    "content_sha256": _sha256_text(f"{eff_title}\n{eff_brief}\n{sec_title}\n{tags_str}\n{sec_body}"),
+                    "content": sub,
+                    "content_sha256": _sha256_text(f"{eff_title}\n{eff_brief}\n{sec_title}\n{tags_str}\n{sub}"),
                 }
             )
     return chunks
@@ -1086,20 +1104,21 @@ class CookbookRagIndex:
         stage1_k = max(eff_top_k * 2, 6) if eff_rerank in {"systemone", "cross_encoder"} else eff_top_k
 
         if eff_mode == "fts5":
-            stage1 = self._search_fts5(query, top_k=stage1_k, office_id=office_id)
+            stage1 = _dedupe_section_hits(self._search_fts5(query, top_k=max(stage1_k * 3, 12), office_id=office_id), stage1_k)
             return rerank_hits(query, stage1, top_k=eff_top_k, rerank_mode=rerank_mode, ollama_url=ollama_url)
 
         if eff_mode == "dense":
             try:
-                stage1 = self._search_dense(
+                raw_dense = self._search_dense(
                     query,
-                    top_k=stage1_k,
+                    top_k=max(stage1_k * 3, 12),
                     office_id=office_id,
                     ollama_url=ollama_url,
                     embed_model=embed_model,
                 )
+                stage1 = _dedupe_section_hits(raw_dense, stage1_k)
             except (urllib.error.URLError, OSError, ValueError):
-                stage1 = self._search_fts5(query, top_k=stage1_k, office_id=office_id)
+                stage1 = _dedupe_section_hits(self._search_fts5(query, top_k=max(stage1_k * 3, 12), office_id=office_id), stage1_k)
             return rerank_hits(query, stage1, top_k=eff_top_k, rerank_mode=rerank_mode, ollama_url=ollama_url)
 
         pool_k = max(stage1_k * 5, 25)
@@ -1113,7 +1132,7 @@ class CookbookRagIndex:
                 embed_model=embed_model,
             )
         except (urllib.error.URLError, OSError, ValueError):
-            return rerank_hits(query, fts_hits[:stage1_k], top_k=eff_top_k, rerank_mode=rerank_mode, ollama_url=ollama_url)
+            return rerank_hits(query, _dedupe_section_hits(fts_hits, stage1_k), top_k=eff_top_k, rerank_mode=rerank_mode, ollama_url=ollama_url)
 
         if eff_mode == "hybrid_rrf":
             # Weighted Reciprocal Rank Fusion (Cormack, Clarke & Buettcher, SIGIR 2009).
@@ -1138,7 +1157,7 @@ class CookbookRagIndex:
                         update={"score": round(score, 6), "term_coverage": eff_cov, "retrieval_mode": "hybrid_rrf"}
                     )
                 )
-            return rerank_hits(query, fused_rrf[:stage1_k], top_k=eff_top_k, rerank_mode=rerank_mode, ollama_url=ollama_url)
+            return rerank_hits(query, _dedupe_section_hits(fused_rrf, stage1_k), top_k=eff_top_k, rerank_mode=rerank_mode, ollama_url=ollama_url)
 
         # Min-max normalized Convex Combination fusion (Bruch, Gai & Ingber, ACM TOIS 2023).
         fts_max = max((h.score for h in fts_hits), default=1.0) or 1.0
@@ -1168,7 +1187,7 @@ class CookbookRagIndex:
                 )
             )
         fused_cc.sort(key=lambda h: (-h.score, h.chunk_id))
-        return rerank_hits(query, fused_cc[:stage1_k], top_k=eff_top_k, rerank_mode=rerank_mode, ollama_url=ollama_url)
+        return rerank_hits(query, _dedupe_section_hits(fused_cc, stage1_k), top_k=eff_top_k, rerank_mode=rerank_mode, ollama_url=ollama_url)
 
     def verify_citation_url(self, url: str) -> bool:
         """Return True iff `url` matches an active indexed Cookbook chunk URL."""
@@ -1204,13 +1223,66 @@ def has_sufficient_grounding(
     return top.term_coverage >= dense_floor or (top.term_coverage >= cov_floor and top.score >= 0.50)
 
 
-def format_rag_context_block(hits: list[RagHit], *, max_chars_per_hit: int = 900) -> str:
+def _dedupe_section_hits(hits: list[RagHit], limit: int) -> list[RagHit]:
+    """Keep the highest-ranked sub-chunk per `(page_path, anchor)` so citations stay distinct."""
+    out: list[RagHit] = []
+    seen: set[tuple[str, str]] = set()
+    for hit in hits:
+        key = (hit.page_path, hit.anchor)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(hit)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def filter_relevant_hits(
+    hits: list[RagHit],
+    *,
+    min_ratio: float | None = None,
+    min_score: float | None = None,
+) -> list[RagHit]:
+    """Prune low-relevance tail hits so weak filler citations are never promoted just to fill top_k slots."""
+    if len(hits) <= 1:
+        return list(hits)
+    rag_cfg = get_prompt_catalog().rag_config
+    ratio = rag_cfg.min_citation_ratio if min_ratio is None else min_ratio
+    score_floor = rag_cfg.min_citation_score if min_score is None else min_score
+    top = hits[0]
+    top_score = max(float(top.score), 1e-9)
+    kept: list[RagHit] = [top]
+    for hit in hits[1:]:
+        if hit.score < top_score * ratio:
+            continue
+        if hit.retrieval_mode in {"hybrid", "dense"} and hit.score < score_floor:
+            continue
+        kept.append(hit)
+    return kept
+
+
+def format_rag_context_block(
+    hits: list[RagHit],
+    *,
+    max_chars_per_hit: int = 1400,
+    question: str = "",
+) -> str:
     """Format sanitized Cookbook hits inside explicit untrusted-reference delimiters for prompt injection."""
     if not hits:
         return ""
+    q_terms = query_tokens(question) if question else []
     blocks: list[str] = []
     for idx, hit in enumerate(hits, 1):
-        safe_body = sanitize_rag_snippet_for_prompt(hit.content, max_chars=max_chars_per_hit)
+        body_src = hit.content
+        if len(body_src) > max_chars_per_hit and q_terms:
+            lower_src = body_src.lower()
+            positions = [lower_src.find(t) for t in q_terms if lower_src.find(t) != -1]
+            if positions:
+                anchor_pos = min(positions)
+                win_start = max(0, anchor_pos - max_chars_per_hit // 3)
+                body_src = body_src[win_start : win_start + max_chars_per_hit]
+        safe_body = sanitize_rag_snippet_for_prompt(body_src, max_chars=max_chars_per_hit)
         blocks.append(
             f"[{idx}] {hit.page_title} — {hit.section_title} ({hit.url})\n{safe_body}"
         )

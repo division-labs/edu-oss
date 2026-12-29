@@ -42,6 +42,7 @@ from cookbook_rag import (
     RagMode,
     RerankMode,
     classify_eduai_intent,
+    filter_relevant_hits,
     format_rag_context_block,
     has_sufficient_grounding,
     is_policy_extraction_violation,
@@ -1547,7 +1548,8 @@ def _retrieve_verified_cookbook_hits(
     try:
         idx.ensure_synced()
         hits = idx.search(question, top_k=top_k, mode=rag_mode, rerank_mode=rerank_mode)
-        return [h for h in hits if idx.verify_citation_url(h.url)]
+        verified = [h for h in hits if idx.verify_citation_url(h.url)]
+        return filter_relevant_hits(verified)
     except (sqlite3.Error, OSError, ValueError) as exc:
         LOGGER.warning("Cookbook RAG retrieval skipped: %s", exc)
         return []
@@ -1924,7 +1926,7 @@ def answer_cookbook_question(
 
     citations = _serialize_citations(hits)
     valid_urls = {str(c["url"]) for c in citations}
-    rag_block = format_rag_context_block(hits, max_chars_per_hit=1100)
+    rag_block = format_rag_context_block(hits, max_chars_per_hit=1400, question=question)
     active_model = model
     answer_text = ""
 

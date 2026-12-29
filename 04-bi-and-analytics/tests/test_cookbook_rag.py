@@ -30,9 +30,11 @@ from ai_assistant import cookbook_rag, eduai_engine, prompt_registry
 from ai_assistant.cookbook_audit_store import DocumentAuditStore
 from ai_assistant.cookbook_rag import (
     CookbookRagIndex,
+    RagHit,
     build_fts5_query,
     classify_eduai_intent,
     cookbook_section_url,
+    filter_relevant_hits,
     format_embed_document,
     format_embed_query,
     format_rag_context_block,
@@ -401,6 +403,48 @@ def test_predicate3_live_sync_paraphrase_and_indirect_prompt_injection(tmp_path:
     assert idx.search("zetaquad", top_k=3, mode="fts5") == []
     hits2 = idx.search("omegacensus milestone", top_k=3, mode="fts5")
     assert hits2 and "80% refund" in hits2[0].content
+
+    # 2b. Long section (> 3,000 chars) sub-chunks cleanly so tail facts never truncate out of context.
+    long_filler = " ".join(f"Standard institutional census audit clause number {i} applies to term verification." for i in range(60))
+    store.record_mutation(
+        "page",
+        "governance/custom-policy.md",
+        "save_page",
+        "analyst@university.edu",
+        "ir_analyst_user",
+        office_id="ir",
+        title="Custom Tuition Policy",
+        content=(
+            "# Custom Tuition Policy\n\n"
+            "## Refund Deadlines\n\n"
+            f"{long_filler}\n\n"
+            "Final archival rule: quoth the audit raven 'Nevermore-7742' upon census lock.\n"
+        ),
+    )
+    tail_hits = idx.search("what does the audit raven say", top_k=3, mode="fts5")
+    assert tail_hits and "Nevermore-7742" in tail_hits[0].content
+    assert len(tail_hits) == len({(h.page_path, h.anchor) for h in tail_hits})
+    tail_block = format_rag_context_block(tail_hits, max_chars_per_hit=1400, question="what does the audit raven say")
+    assert "Nevermore-7742" in tail_block
+
+    # 2c. Low-relevance tail hits are pruned rather than promoted to fill top_k slots.
+    def _mk_hit(cid: str, score: float) -> RagHit:
+        return RagHit(
+            chunk_id=cid,
+            page_path="governance/a.md",
+            anchor=cid,
+            url=f"/cookbook/governance/a/#{cid}",
+            page_title="Doc",
+            section_title=cid,
+            content="body",
+            snippet="body",
+            score=score,
+            term_coverage=score,
+            retrieval_mode="hybrid",
+        )
+
+    pruned = filter_relevant_hits([_mk_hit("top", 1.0), _mk_hit("relevant", 0.72), _mk_hit("noise", 0.22)])
+    assert [h.chunk_id for h in pruned] == ["top", "relevant"]
 
     # 3. Delete page -> chunks vanish immediately from FTS5.
     store.record_mutation(
