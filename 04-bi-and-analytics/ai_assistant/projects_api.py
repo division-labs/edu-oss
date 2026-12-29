@@ -726,7 +726,7 @@ def build_projects_state_payload(
                 "subject": str(t.get("subject") or ""),
                 "status": str(t.get("status") or "Open"),
                 "priority": str(t.get("priority") or "Medium"),
-                "url": f"{ctx.frappe_public_origin}/helpdesk/tickets/{t.get('name')}",
+                "url": resolve_service_url("frappe_ticket", f"/helpdesk/tickets/{t.get('name')}", fallback_origin=ctx.frappe_public_origin),
             }
             for t in live_tickets[:60]
             if t.get("name")
