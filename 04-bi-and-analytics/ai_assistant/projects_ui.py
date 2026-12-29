@@ -452,8 +452,13 @@ def render_projects_html(
       flex-shrink: 0; height: 18px; padding: 0 6px; font-size: 0.61rem;
     }}
     .tkt-subj {{
-      min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      min-width: 0; flex: 1; overflow: hidden; white-space: nowrap;
       font-weight: 500; color: var(--ink); transition: color 120ms ease;
+      -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent 100%);
+      mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent 100%);
+    }}
+    .drawer-sec select.edu-field, .drawer-sec input.edu-field {{
+      min-width: 0; width: 100%; max-width: 100%;
     }}
     .unsched-pill {{
       position: absolute; top: 12px; left: 12px; height: 24px;
@@ -1965,22 +1970,22 @@ def render_projects_html(
           '<div class="drawer-sec">' +
             '<div style="display:flex;justify-content:space-between;align-items:center"><span class="edu-card-title" style="font-size:0.78rem">Linked Tickets (Frappe)</span><span style="font-size:0.72rem;color:var(--ink-subtle);font-variant-numeric:tabular-nums">' + (ep.tickets || []).length + '</span></div>' +
             ticketsHtml +
-            (ro ? '' : '<div style="display:flex;gap:6px;margin-top:4px">' +
-              '<input id="new-tkt-subj" class="edu-field" placeholder="New linked ticket subject..." style="flex:1"/>' +
-              '<button type="button" class="edu-btn edu-btn-sm" id="btn-spawn-tkt">+ Ticket</button>' +
+            (ro ? '' : '<div style="display:flex;gap:6px;margin-top:4px;min-width:0">' +
+              '<input id="new-tkt-subj" class="edu-field" placeholder="New linked ticket subject..." style="flex:1;min-width:0"/>' +
+              '<button type="button" class="edu-btn edu-btn-sm" id="btn-spawn-tkt" style="flex-shrink:0">+ Ticket</button>' +
             '</div>' +
             ((STATE.available_tickets || []).length ? '<details style="font-size:0.73rem;color:var(--ink-subtle)"><summary style="cursor:pointer">Attach existing Frappe ticket</summary>' +
-              '<div style="display:flex;gap:6px;margin-top:6px"><select id="sel-attach-tkt" class="edu-field" style="flex:1">' +
-                STATE.available_tickets.map(t => '<option value="' + esc(t.ticket_id) + '">#' + esc(t.ticket_id) + ' ' + esc(t.subject.slice(0, 60)) + '</option>').join("") +
-              '</select><button type="button" class="edu-btn edu-btn-sm" id="btn-attach-tkt">Attach</button></div></details>' : '')) +
+              '<div style="display:flex;gap:6px;margin-top:6px;min-width:0"><select id="sel-attach-tkt" class="edu-field" style="flex:1;min-width:0">' +
+                STATE.available_tickets.map(t => '<option value="' + esc(t.ticket_id) + '">#' + esc(t.ticket_id) + ' ' + esc(t.subject.slice(0, 56)) + '</option>').join("") +
+              '</select><button type="button" class="edu-btn edu-btn-sm" id="btn-attach-tkt" style="flex-shrink:0">Attach</button></div></details>' : '')) +
           '</div>' +
           '<div class="drawer-sec">' +
             '<div style="display:flex;justify-content:space-between;align-items:center"><span class="edu-card-title" style="font-size:0.78rem">Cookbook SOP Checklist</span><span style="font-size:0.72rem;color:var(--ink-subtle)">In-place sync</span></div>' +
             cbHtml +
             (ro || !(STATE.available_cookbook_pages || []).length ? '' : '<details style="font-size:0.73rem;color:var(--ink-subtle)"><summary style="cursor:pointer">Link Cookbook page</summary>' +
-              '<div style="display:flex;gap:6px;margin-top:6px"><select id="sel-attach-cb" class="edu-field" style="flex:1">' +
+              '<div style="display:flex;gap:6px;margin-top:6px;min-width:0"><select id="sel-attach-cb" class="edu-field" style="flex:1;min-width:0">' +
                 STATE.available_cookbook_pages.map(p => '<option value="' + esc(p.path) + '">' + esc(p.label) + '</option>').join("") +
-              '</select><button type="button" class="edu-btn edu-btn-sm" id="btn-attach-cb">Bind</button></div></details>') +
+              '</select><button type="button" class="edu-btn edu-btn-sm" id="btn-attach-cb" style="flex-shrink:0">Bind</button></div></details>') +
           '</div>' +
           '<div class="drawer-sec">' +
             '<div class="edu-card-title" style="font-size:0.78rem">Platform Links &amp; Audit</div>' +
