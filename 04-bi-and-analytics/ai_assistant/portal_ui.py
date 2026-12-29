@@ -412,12 +412,16 @@ def render_portal_html(
     cal_ctx = calendar_provider() if calendar_provider is not None else {}
     # Route `/eduai/api/calendar` fetch URL matching path vs subdomain mode.
     cal_api_href = svc_href("/eduai/api/calendar", "eduai") if not (subdomain_mode and base_domain not in {"localhost", "127.0.0.1"}) else f"https://eduai.{base_domain}/api/calendar"
+    # Fetch quiet platform freshness metadata when the caller supplied a status provider.
     plat_status = platform_status_provider() if platform_status_provider is not None else None
+    # Format the calm single-line footer stamp with a neutral fallback before first refresh.
     freshness_text = (
         str(plat_status.get("status_line") or "").strip()
         if isinstance(plat_status, dict)
+        # Default to empty string when no provider dict was supplied.
         else ""
     ) or "Lakehouse status ready · Run Dagster nightly refresh to stamp platform_status.json"
+    # Extract active academic planning events safely with a list type guard.
     cal_active_raw = cal_ctx.get("active_events", [])
     cal_active: list[dict[str, object]] = cal_active_raw if isinstance(cal_active_raw, list) else []
     # Extract upcoming planning events list safely with type guard.

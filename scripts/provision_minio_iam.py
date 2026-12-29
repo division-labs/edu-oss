@@ -80,17 +80,20 @@ def build_iam_policies(
             # Allow Dagster/dbt publishing jobs to read and write Gold objects.
             "Statement": [
                 {
+                    # Permit bucket listing across both Gold and Statutory Filing Vault buckets.
                     "Effect": "Allow",
                     "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
+                    # Scope bucket-level actions strictly to the configured Gold and Statutory buckets.
                     "Resource": [
                         f"arn:aws:s3:::{gold_bucket}",
                         f"arn:aws:s3:::{statutory_bucket}",
                     ],
                 },
                 {
-                    # Permit PutObject and GetObject on `gold_bucket/*` (no DeleteBucket/DeleteObject).
+                    # Permit PutObject and GetObject on Gold and Statutory prefixes without Delete permissions.
                     "Effect": "Allow",
                     "Action": ["s3:PutObject", "s3:GetObject"],
+                    # Keep object-level writes additive so published filing artifacts remain immutable.
                     "Resource": [
                         f"arn:aws:s3:::{gold_bucket}/*",
                         f"arn:aws:s3:::{statutory_bucket}/*",
@@ -98,20 +101,24 @@ def build_iam_policies(
                 },
             ],
         },
+        # Least-privilege statutory reviewer role: read-only vault access plus receipt uploads.
         "statutory-reader": {
             "Version": "2012-10-17",
             "Statement": [
                 {
+                    # Allow listing the statutory filing bucket to locate term bundles.
                     "Effect": "Allow",
                     "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
                     "Resource": [f"arn:aws:s3:::{statutory_bucket}"],
                 },
                 {
+                    # Allow downloading published IPEDS/SLDS/NSC packages and manifests read-only.
                     "Effect": "Allow",
                     "Action": ["s3:GetObject"],
                     "Resource": [f"arn:aws:s3:::{statutory_bucket}/*"],
                 },
                 {
+                    # Allow uploading official submission receipts strictly under `*/receipts/*`.
                     "Effect": "Allow",
                     "Action": ["s3:PutObject"],
                     "Resource": [f"arn:aws:s3:::{statutory_bucket}/*/receipts/*"],

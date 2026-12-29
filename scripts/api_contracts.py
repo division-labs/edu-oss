@@ -104,8 +104,18 @@ class EduAiQueryRequest(BaseModel):
     @field_validator("force_mode", mode="before")
     @classmethod
     def _coerce_force_mode(cls, val: object) -> str:
+        """Normalize empty or omitted ``force_mode`` values to ``auto``.
+
+        Args:
+            val: Raw ``force_mode`` field value from the JSON payload.
+
+        Returns:
+            Lowercased mode string ready for Literal validation.
+        """
+        # Default blank or null values to automatic System-1 routing.
         if val is None or val == "":
             return "auto"
+        # Reject non-string inputs before trimming and lowercasing.
         if not isinstance(val, str):
             raise ValueError("force_mode must be a string.")
         return val.strip().lower()
@@ -128,10 +138,20 @@ class EduAiFeedbackRequest(BaseModel):
     @field_validator("query_id", mode="before")
     @classmethod
     def _validate_query_id(cls, val: object) -> str:
+        """Validate optional zero-PII ``query_id`` correlation tokens.
+
+        Args:
+            val: Raw ``query_id`` supplied by the feedback client.
+
+        Returns:
+            Normalized lowercase hex UUID string or empty string.
+        """
+        # Treat omitted query IDs as empty strings for backward-compatible clients.
         if val is None:
             return ""
         if not isinstance(val, str):
             raise ValueError("query_id must be a string.")
+        # Enforce strict hex/hyphen format so feedback tokens cannot carry free-text PII.
         cleaned = val.strip().lower()
         if not _QUERY_ID_RE.fullmatch(cleaned):
             raise ValueError("query_id must be an empty string or hex UUID.")

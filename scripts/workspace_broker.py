@@ -256,13 +256,15 @@ class BrokerConfig:
             analyst_allow_high_risk=(
                 os.getenv("TABULARIS_ANALYST_ALLOW_HIGH_RISK", "false").strip().lower() in {"1", "true", "yes"}
             ),
-            # Per-office MinIO credential tuples and internal workspace container HTTP port.
+            # Per-office MinIO credential tuples and optional read-only statutory code bind mount.
             office_minio_creds=tuple(office_creds),
             statutory_reporting_mount=(
                 MountSource(mount_type="bind", source=os.getenv("EDUOSS_STATUTORY_REPORTING_HOST_PATH", "").strip())
+                # Enable read-only Phase 6 code mount only when host path is explicitly configured.
                 if os.getenv("EDUOSS_STATUTORY_REPORTING_HOST_PATH", "").strip()
                 else None
             ),
+            # Target MinIO bucket for statutory filings and internal workspace container port.
             statutory_bucket=os.getenv("MINIO_BUCKET_STATUTORY", "lakehouse-statutory-filings").strip() or "lakehouse-statutory-filings",
             workspace_container_port=int(os.getenv("EDUOSS_WORKSPACE_CONTAINER_PORT", "8080")),
         )
@@ -701,6 +703,7 @@ def build_user_container_spec(
         mounts.append(
             _make_mount_entry(
                 cfg.statutory_reporting_mount,
+                # Expose statutory reporting scripts read-only so analysts inspect without mutating code.
                 None,
                 "/home/eduoss/workspace/statutory_reporting",
                 read_only=True,
@@ -730,10 +733,11 @@ def build_user_container_spec(
         "OLLAMA_MODEL": cfg.ollama_model,
         "MLFLOW_TRACKING_URI": cfg.mlflow_tracking_uri,
         "MLFLOW_S3_ENDPOINT_URL": cfg.minio_endpoint,
-        # Expose MinIO endpoint, allowed prefixes, and PgBouncer pooled database parameters.
+        # Expose MinIO endpoint, statutory filing bucket, and allowed office prefixes.
         "MINIO_ENDPOINT": cfg.minio_endpoint,
         "MINIO_BUCKET_STATUTORY": cfg.statutory_bucket,
         "MINIO_OFFICE_PREFIXES": minio_prefixes,
+        # Expose PgBouncer host/port so workspace SQL clients connect through pooled roles.
         "PGBOUNCER_HOST": cfg.pgbouncer_host,
         "PGBOUNCER_PORT": str(cfg.pgbouncer_port),
         # Propagate role/user/office metadata and disable cloud EC2 IMDS lookups.

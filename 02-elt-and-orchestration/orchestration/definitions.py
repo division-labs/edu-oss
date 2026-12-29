@@ -327,10 +327,12 @@ def bi_duckdb_snapshot(context: AssetExecutionContext) -> str:
     try:
         from scripts.statutory_vault import build_platform_status_from_lakehouse, write_platform_status
 
+        # Compute latest snapshot version, active term, and reconciliation stamp from DuckDB.
         status_summary = build_platform_status_from_lakehouse(_duckdb_path())
         status_file = write_platform_status(status_summary)
         context.log.info(f"Updated quiet platform status -> {status_file.name} ({status_summary.format_quiet_line()})")
     except (OSError, ValueError, RuntimeError) as exc:
+        # Non-fatal so freshness telemetry never blocks atomic BI snapshot promotion.
         context.log.warning(f"Quiet platform status update skipped ({exc}).")
 
     # Invoke optional host/container Tabularis mirror sync script if configured and present.
@@ -445,12 +447,15 @@ def phase6_statutory_and_sem_exports(context: AssetExecutionContext) -> str:
         pkg_mod = runpy.run_path(
             str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "exports" / "export_reporting_packages.py")
         )
+        # Execute the package generator and read its emitted JSON artifact manifest.
         pkg_manifest_path = Path(pkg_mod["export_all_reporting_packages"](duckdb_path=_duckdb_path()))
         pkg_manifest = json.loads(pkg_manifest_path.read_text(encoding="utf-8"))
+        # Collect every generated compliance file referenced by the manifest.
         for item in pkg_manifest.get("artifacts", []):
             fname = str(item.get("file") or "").strip()
             if fname:
                 cand = pkg_manifest_path.parent / fname
+                # Append only existing files so partial optional exports never abort archiving.
                 if cand.is_file():
                     artifacts.append(cand)
         artifacts.append(pkg_manifest_path)
@@ -495,26 +500,33 @@ def phase6_statutory_and_sem_exports(context: AssetExecutionContext) -> str:
     client.fput_object(bucket, f"compliance/{drift_path.name}", str(drift_path))
     context.log.info(f"Archived {drift_path.name} -> s3://{bucket}/compliance/{drift_path.name}")
 
+    # Publish immutable filing bundle to MinIO Statutory Vault when Phase 6 produced artifacts.
     if artifacts:
+        # Import statutory vault publisher lazily to keep Dagster startup lightweight.
         from scripts.statutory_vault import (
             build_platform_status_from_lakehouse,
             publish_statutory_filing_vault,
             write_platform_status,
         )
 
+        # Derive term, cycle, and snapshot version from DuckDB and environment overrides.
         status_summary = build_platform_status_from_lakehouse(_duckdb_path())
         term_code = os.getenv("EDUOSS_STATUTORY_TERM_CODE", "").strip() or status_summary.active_term_code or "current"
         cycle = os.getenv("EDUOSS_STATUTORY_CYCLE", "ipeds-statutory").strip() or "ipeds-statutory"
+        # Stream artifacts and SHA-256 manifest into the dedicated statutory filing bucket.
         vault_result = publish_statutory_filing_vault(
             cycle=cycle,
             term_code=term_code,
             artifact_paths=artifacts,
+            # Stamp the active snapshot version for audit lineage back to DuckDB.
             snapshot_version=status_summary.snapshot_version,
             bucket=os.getenv("MINIO_BUCKET_STATUTORY", "lakehouse-statutory-filings"),
             minio_client=client,
             minio_public_url=os.getenv("MINIO_CONSOLE_URL", "/storage"),
         )
+        # Refresh quiet platform freshness status and emit summary telemetry.
         write_platform_status(status_summary)
+        # Log the published S3 prefix, file count, and reconciliation state to Dagster.
         context.log.info(
             f"Published statutory filing vault -> {vault_result['s3_prefix']} "
             f"({vault_result['artifact_count']} artifacts, reconciliation={vault_result['reconciliation_status']})."

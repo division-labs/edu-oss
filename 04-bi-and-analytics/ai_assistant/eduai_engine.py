@@ -2129,17 +2129,19 @@ def get_cookbook_rag_index(
     Returns:
         Configured ``CookbookRagIndex`` instance.
     """
-    # Resolve default database and Cookbook Markdown source directories consistently across env vars.
+    # Resolve the shared Cookbook SQLite database path across both legacy and prefixed env vars.
     eff_db = db_path or Path(
         os.getenv("EDUOSS_COOKBOOK_AUDIT_DB")
         or os.getenv("COOKBOOK_AUDIT_DB")
         or str(DEFAULT_AUDIT_DB_PATH)
     )
+    # Resolve the Cookbook Markdown directory consistently so live publishes re-index immediately.
     eff_src = source_dir or Path(
         os.getenv("EDUOSS_COOKBOOK_SOURCE_DIR")
         or os.getenv("COOKBOOK_SOURCE_DIR")
         or str(DEFAULT_COOKBOOK_SOURCE_DIR)
     )
+    # Construct and return the WAL-backed hybrid RAG index handle.
     return CookbookRagIndex(db_path=eff_db, source_dir=eff_src)
 
 

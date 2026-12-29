@@ -1529,9 +1529,11 @@ def _default_ai_runner(question: str, role: str) -> dict[str, object]:
         rag_getter = mod.get("get_cookbook_rag_index")
         rag_idx = (
             rag_getter(db_path=COOKBOOK_AUDIT_DB, source_dir=COOKBOOK_SOURCE_DIR)
+            # Guard against legacy module mocks that omit `get_cookbook_rag_index`.
             if callable(rag_getter)
             else None
         )
+        # Execute the unified System-1/System-2 EduAI router with explicit DuckDB and RAG handles.
         raw_res = ask_fn(question, role=role, force_mode=eff_force, duckdb_path=BI_DUCKDB_PATH, rag_index=rag_idx)
         # Normalize returned dict keys to strings for strict typing.
         if isinstance(raw_res, dict):
@@ -2577,12 +2579,19 @@ def _is_mlflow_enabled() -> bool:
 
 
 def _get_platform_status() -> dict[str, object]:
-    """Return cached `platform_status.json` or derive a live freshness summary from DuckDB."""
+    """Return cached `platform_status.json` or derive a live freshness summary from DuckDB.
+
+    Returns:
+        Dictionary containing structured freshness fields plus ``status_line`` and ``compact_line``.
+    """
+    # Prefer the precomputed Dagster `platform_status.json` sidecar when present on disk.
     status_path = Path(os.getenv("EDUOSS_PLATFORM_STATUS_PATH", str(DEFAULT_PLATFORM_STATUS_PATH)))
     cached = load_platform_status(status_path)
     if cached is not None:
         return cached
+    # Fall back to reading the active BI DuckDB snapshot metadata directly.
     summary = build_platform_status_from_lakehouse(BI_DUCKDB_PATH)
+    # Attach formatted Portal and EduAI sidebar lines alongside raw Pydantic fields.
     return {
         **summary.model_dump(),
         "status_line": summary.format_quiet_line(),
@@ -2948,24 +2957,31 @@ class AssistantHandler(BaseHTTPRequestHandler):
             return
         # Return RBAC-gated statutory filing vault manifests and recent restatement ledger entries.
         if api_path == "/api/statutory-vault/status":
+            # Restrict statutory vault inspection to stewards, IR analysts, and executive leadership.
             if role not in {"admin", "ir_analyst_user", "provost_user"}:
+                # Emit HTTP 403 JSON error for non-governance callers.
                 self._send_bytes(
                     b'{"error":"Statutory filing vault requires admin, IR analyst, or executive access."}',
                     "application/json",
+                    # Deny callers outside the governance and leadership roles.
                     HTTPStatus.FORBIDDEN,
                 )
                 return
+            # Resolve local vault mirror and hash-chained restatement ledger paths.
             mirror_dir = Path(os.getenv("EDUOSS_STATUTORY_MIRROR_DIR", str(DEFAULT_VAULT_MIRROR_DIR)))
             ledger_path = Path(os.getenv("EDUOSS_RESTATEMENT_LEDGER_PATH", str(DEFAULT_RESTATEMENT_LEDGER_PATH)))
+            # Assemble status payload combining freshness, archived bundles, and recent restatements.
             vault_payload = {
                 "platform_status": _get_platform_status(),
                 "bundles": list_vault_bundles(
                     mirror_dir,
+                    # Default to the canonical statutory filing bucket name.
                     bucket=os.getenv("MINIO_BUCKET_STATUTORY", "lakehouse-statutory-filings"),
                 ),
                 "restatements": list_recent_restatements(ledger_path),
                 "can_dual_approve": role in {"admin", "ir_analyst_user"},
             }
+            # Emit JSON summary for vault status consumers.
             self._send_bytes(json.dumps(vault_payload, default=str).encode("utf-8"), "application/json")
             return
         # Dispatch Cookbook CMS GET endpoints to `cookbook_api`.
@@ -2987,10 +3003,12 @@ class AssistantHandler(BaseHTTPRequestHandler):
         plat = _get_platform_status()
         freshness_title = html.escape(str(plat.get("status_line") or ""))
         freshness_compact = html.escape(str(plat.get("compact_line") or plat.get("status_line") or ""))
+        # Substitute role, starter cards, Cookbook base URL, and freshness placeholders into HTML template.
         rendered = (
             HTML_PAGE.replace("__ACTIVE_ROLE__", role)
             .replace("__STARTERS_JSON__", json.dumps(_top_starters(role=role)))
             .replace("__COOKBOOK_BASE_JSON__", json.dumps(os.getenv("COOKBOOK_PUBLIC_URL", "/cookbook").rstrip("/")))
+            # Inject escaped full hover tooltip and compact sidebar freshness label.
             .replace("__FRESHNESS_TITLE__", freshness_title)
             .replace("__FRESHNESS_COMPACT__", freshness_compact)
         )
@@ -3245,9 +3263,11 @@ class AssistantHandler(BaseHTTPRequestHandler):
         if api_post_path == "/api/restatement/approve":
             # Gate restatement sign-off strictly to authorized steward and IR analyst roles.
             if role not in {"admin", "ir_analyst_user"}:
+                # Reject unauthorized callers with HTTP 403 before parsing restatement fields.
                 self._send_bytes(
                     b'{"error":"Dual-control restatement requires an authorized Data Steward or IR Analyst role."}',
                     "application/json",
+                    # Deny caller lacking steward or IR analyst role.
                     HTTPStatus.FORBIDDEN,
                 )
                 return
@@ -3255,31 +3275,39 @@ class AssistantHandler(BaseHTTPRequestHandler):
             try:
                 req_obj = DualControlRestatementRequest.model_validate(payload)
             except ValidationError as exc:
+                # Return a single-line HTTP 400 contract violation message.
                 self._send_bytes(
                     json.dumps({"error": format_validation_error(exc)}).encode("utf-8"),
                     "application/json",
+                    # Mark malformed restatement payloads as Bad Request.
                     HTTPStatus.BAD_REQUEST,
                 )
                 return
             # Verify both principals in live `RbacPolicyStore` and append SHA-256 chained audit record.
             try:
                 ledger_path = Path(os.getenv("EDUOSS_RESTATEMENT_LEDGER_PATH", str(DEFAULT_RESTATEMENT_LEDGER_PATH)))
+                # Delegate RBAC principal verification and atomic JSONL append to `statutory_vault`.
                 entry = validate_and_record_restatement(
                     req_obj,
+                    # Resolve live SQLite RBAC policy store for both approver emails.
                     rbac_store=_get_rbac_store(),
                     ledger_path=ledger_path,
                 )
             except PermissionError as exc:
+                # Surface missing dual-approval RBAC permissions as HTTP 403.
                 self._send_bytes(
                     json.dumps({"error": str(exc)}).encode("utf-8"),
                     "application/json",
+                    # Deny when either principal lacks `restatement_dual_approve`.
                     HTTPStatus.FORBIDDEN,
                 )
                 return
             except ValueError as exc:
+                # Surface monotonic version or principal invariant violations as HTTP 400.
                 self._send_bytes(
                     json.dumps({"error": str(exc)}).encode("utf-8"),
                     "application/json",
+                    # Reject non-monotonic version transitions or duplicate principals.
                     HTTPStatus.BAD_REQUEST,
                 )
                 return
