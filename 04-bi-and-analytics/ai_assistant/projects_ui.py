@@ -1719,10 +1719,13 @@ def render_projects_html(
       const unsizedN = fl.unsized_ticket_count || 0;
       const totalSizedDenom = sizedN + unsizedN;
       const ttmLabel = TTM_LABELS[wr.time_tracking_mode || "flow_derived"] || "Flow-derived";
+      const winEpics = unitRows.reduce((a, [, c]) => a + Number(c || 0), 0);
+      const totalHrs = (STATE.epics || []).reduce((a, e) => a + Number(e.hours_logged || 0), 0);
+      const hrsNote = wr.time_tracking_mode === "explicit_hours" ? (" · " + totalHrs.toFixed(1) + "h logged") : "";
 
       scroller.innerHTML =
         '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px">' +
-          '<div style="font-size:0.75rem;color:var(--ink-subtle)">Aggregated by office, category, and requesting unit (buckets &lt; ' + (wr.small_bucket_threshold || 3) + ' grouped; zero individual rankings).</div>' +
+          '<div style="font-size:0.75rem;color:var(--ink-subtle)"><strong>' + esc(wr.period_label || "Current Term") + '</strong> · Aggregated by office, category, and requesting unit (buckets &lt; ' + (wr.small_bucket_threshold || 3) + ' grouped; zero individual rankings).</div>' +
           '<div style="display:flex;align-items:center;gap:8px">' +
             '<a class="edu-btn edu-btn-quiet edu-btn-sm" style="text-decoration:none" href="/projects-api/work-report.csv?window=' + encodeURIComponent(reportWindow) + '&office=' + encodeURIComponent(office) + '">Export CSV</a>' +
             '<a class="edu-btn edu-btn-quiet edu-btn-sm" style="text-decoration:none" href="/projects-api/export">Snapshot JSON</a>' +
@@ -1734,7 +1737,7 @@ def render_projects_html(
           '</div>' +
         '</div>' +
         '<div class="kpi-row">' +
-          '<div class="edu-stat-card"><div class="edu-stat-lbl">Epics</div><div class="edu-stat-val"><span class="edu-stat-num">' + (STATE.epics || []).length + '</span></div><div class="edu-stat-sub">' + (wr.completed_epics || 0) + ' completed · ' + esc(ttmLabel) + '</div></div>' +
+          '<div class="edu-stat-card"><div class="edu-stat-lbl">Epics</div><div class="edu-stat-val"><span class="edu-stat-num">' + winEpics + '</span></div><div class="edu-stat-sub">' + (wr.completed_epics || 0) + ' completed · ' + esc(ttmLabel) + hrsNote + '</div></div>' +
           '<div class="edu-stat-card"><div class="edu-stat-lbl">Active Flow</div><div class="edu-stat-val"><span class="edu-stat-num">' + (fl.median_active_business_days || 0) + '</span><span class="edu-stat-unit">d</span></div><div class="edu-stat-sub">Median active · P85 ' + (fl.p85_active_business_days || 0) + 'd</div></div>' +
           '<div class="edu-stat-card"><div class="edu-stat-lbl">Wait (On Hold)</div><div class="edu-stat-val"><span class="edu-stat-num">' + (fl.median_wait_on_hold_days || 0) + '</span><span class="edu-stat-unit">d</span></div><div class="edu-stat-sub">Median hold · P85 ' + (fl.p85_wait_on_hold_days || 0) + 'd</div></div>' +
           '<div class="edu-stat-card"><div class="edu-stat-lbl">Opt-In Sizing</div><div class="edu-stat-val"><span class="edu-stat-num">' + sizedN + '</span><span class="edu-stat-unit">/ ' + totalSizedDenom + '</span></div><div class="edu-stat-sub">' + unsizedN + ' unsized</div></div>' +
@@ -2057,11 +2060,15 @@ def render_projects_html(
             '</select></div>' +
             '<div class="f-row"><label>Start Date</label><input type="date" id="ed-start" value="' + esc(ep.start_date) + '"' + dis + '/></div>' +
             '<div class="f-row"><label>Target End Date</label><input type="date" id="ed-end" value="' + esc(ep.target_end_date) + '"' + dis + '/></div>' +
-            '<div class="f-row"><label>Effort Band (Opt-In)</label><select id="ed-band"' + dis + '>' +
-              '<option value="">Unsized</option>' +
-              (scale.bands || []).map(b => '<option value="' + esc(b.band) + '"' + (ep.effort_band === b.band ? " selected" : "") + '>' + esc((scale.band_labels && scale.band_labels[b.band]) || b.band) + '</option>').join("") +
-            '</select></div>' +
+            (scale.mode === "none" ? '' :
+              '<div class="f-row"><label>Effort Band (Opt-In)</label><select id="ed-band"' + dis + '>' +
+                '<option value="">Unsized</option>' +
+                (scale.bands || []).map(b => '<option value="' + esc(b.band) + '"' + (ep.effort_band === b.band ? " selected" : "") + '>' + esc((scale.band_labels && scale.band_labels[b.band]) || b.band) + '</option>').join("") +
+              '</select></div>') +
             '<div class="f-row"><label>Allocated FTE</label><input type="number" step="0.1" min="0.1" max="20" id="ed-fte" value="' + esc(ep.epic_fte || 0.5) + '"' + dis + '/></div>' +
+            (scale.time_tracking_mode === "explicit_hours"
+              ? '<div class="f-row"><label>Hours Logged</label><input type="number" step="0.5" min="0" max="5000" id="ed-hours" value="' + esc(ep.hours_logged || 0) + '"' + dis + '/></div>'
+              : '') +
             '<div class="f-row"><label>Coordination Buffer</label><select id="ed-coord"' + dis + '>' +
               '<option value="internal"' + (ep.coordination_tier === "internal" ? " selected" : "") + '>Internal (+0d)</option>' +
               '<option value="cross_office"' + (ep.coordination_tier === "cross_office" ? " selected" : "") + '>Cross-Office</option>' +
@@ -2214,8 +2221,9 @@ def render_projects_html(
               requesting_unit: document.getElementById("ed-unit").value.trim(),
               initiative_id: document.getElementById("ed-init").value.trim(),
               academic_term: document.getElementById("ed-term").value.trim(),
-              effort_band: document.getElementById("ed-band").value,
+              effort_band: (document.getElementById("ed-band") && document.getElementById("ed-band").value) || "",
               epic_fte: Number(document.getElementById("ed-fte").value || 0.5),
+              hours_logged: document.getElementById("ed-hours") ? Number(document.getElementById("ed-hours").value || 0) : Number(ep.hours_logged || 0),
               coordination_tier: document.getElementById("ed-coord").value,
               start_date: startVal,
               target_end_date: endVal,

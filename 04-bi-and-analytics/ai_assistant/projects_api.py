@@ -694,6 +694,7 @@ def build_projects_state_payload(
         scale=default_scale,
         frappe_tickets=live_tickets,
         owner_office=owner_office,
+        milestones=milestones,
     ).model_dump()
 
     all_offices = load_configured_offices()
@@ -840,6 +841,7 @@ def handle_projects_get(
         epics = ctx.store.list_epics(owner_office=office)
         scale = ctx.store.get_effort_scale("default")
         live_tickets = _fetch_frappe_tickets_live(ctx.frappe_url)
+        milestones = load_calendar_milestones(ctx)
         report = _projects_store.compute_work_report(
             epics=epics,
             scale=scale,
@@ -848,6 +850,7 @@ def handle_projects_get(
             period_label=period_label,
             owner_office=office,
             small_bucket_threshold=max(0, min(threshold, 50)),
+            milestones=milestones,
         )
         if clean_path.endswith(".csv"):
             import csv

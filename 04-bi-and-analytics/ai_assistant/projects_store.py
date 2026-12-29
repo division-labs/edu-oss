@@ -1374,6 +1374,29 @@ def compute_calendar_zoom_windows(
     }
 
 
+def compute_report_window_bounds(
+    today: date,
+    window_kind: ReportWindowKind,
+    milestones: list[dict[str, Any]] | None = None,
+) -> tuple[date, date, str]:
+    """Resolve exact institutional reporting bounds (`Monthly`, `Term`, `Fiscal Year`) for Work Reports."""
+    if window_kind == "monthly":
+        m_start = today.replace(day=1)
+        m_next = (
+            today.replace(year=today.year + 1, month=1, day=1)
+            if today.month == 12
+            else today.replace(month=today.month + 1, day=1)
+        )
+        m_end = m_next - timedelta(days=1)
+        return m_start, m_end, today.strftime("%B %Y")
+    if window_kind == "fiscal_year":
+        fy_start_yr = today.year if today.month >= 7 else today.year - 1
+        return date(fy_start_yr, 7, 1), date(fy_start_yr + 1, 6, 30), f"FY{str(fy_start_yr + 1)[-2:]}"
+    cw = compute_calendar_zoom_windows(today, milestones or [])
+    t_win = cw["term"]
+    return date.fromisoformat(t_win["start"]), date.fromisoformat(t_win["end"]), t_win["label"]
+
+
 def compute_derived_schedule(
     epic: dict[str, Any],
     scale: EffortScaleConfig,
@@ -1458,14 +1481,55 @@ def compute_work_report(
     scale: EffortScaleConfig,
     frappe_tickets: list[dict[str, Any]] | None = None,
     window_kind: ReportWindowKind = "academic_term",
-    period_label: str = "Current Term",
+    period_label: str = "",
     academic_term: str = "",
     owner_office: str = "all",
     kb_deflection_views: int = 0,
     small_bucket_threshold: int = 3,
+    milestones: list[dict[str, Any]] | None = None,
+    as_of_date: date | None = None,
 ) -> WorkReportSummary:
-    """Compute zero-blame Office/Category/Tag executive Work Report (zero per-individual ranking)."""
-    tickets = frappe_tickets or []
+    """Compute zero-blame Office/Category/Tag executive Work Report scoped to the selected calendar window."""
+    today_dt = as_of_date or datetime.now(UTC).date()
+    w_start, w_end, default_period_lbl = compute_report_window_bounds(today_dt, window_kind, milestones)
+    eff_period_label = (
+        period_label.strip()
+        if period_label.strip() and period_label.strip() not in {"Monthly", "Academic Term", "Fiscal Year", "Current Term"}
+        else f"{default_period_lbl} ({w_start.strftime('%b')} {w_start.day} - {w_end.strftime('%b')} {w_end.day}, {w_end.year})"
+    )
+
+    def _overlaps(start_s: str, end_s: str) -> bool:
+        try:
+            d0 = date.fromisoformat(start_s[:10]) if start_s else None
+        except ValueError:
+            d0 = None
+        try:
+            d1 = date.fromisoformat(end_s[:10]) if end_s else None
+        except ValueError:
+            d1 = None
+        if d0 is None and d1 is None:
+            return window_kind != "monthly"
+        lo = d0 or d1
+        hi = d1 or d0
+        assert lo is not None and hi is not None
+        return lo <= w_end and hi >= w_start
+
+    scoped_epics = [
+        ep
+        for ep in epics
+        if window_kind == "custom"
+        or _overlaps(str(ep.get("start_date") or ""), str(ep.get("target_end_date") or ""))
+    ]
+    raw_tickets = frappe_tickets or []
+    tickets = [
+        t
+        for t in raw_tickets
+        if window_kind == "custom"
+        or _overlaps(
+            str(t.get("custom_start_date") or t.get("creation") or ""),
+            str(t.get("custom_due_date") or t.get("modified") or t.get("creation") or ""),
+        )
+    ]
     cat_fte: dict[WorkCategory, float] = {}
     unit_counts: Counter[str] = Counter()
     completed_epics = 0
@@ -1477,7 +1541,7 @@ def compute_work_report(
         "data_quality_ops": "data_quality_ops",
         "governance_sops": "governance_sops",
     }
-    for ep in epics:
+    for ep in scoped_epics:
         cat_key = valid_cats.get(str(ep.get("work_category") or "strategic_project"))
         if cat_key is not None:
             cat_fte[cat_key] = round(cat_fte.get(cat_key, 0.0) + float(ep.get("epic_fte") or 0.0), 2)
@@ -1537,7 +1601,7 @@ def compute_work_report(
                 by_tag[tg_s] += 1
 
     # Also fold explicit Epic tags & sizes so calibration stays informative even when Frappe is offline.
-    for ep in epics:
+    for ep in scoped_epics:
         for tg in ep.get("tags") or []:
             by_tag[str(tg).strip().lower()] += 1
         b = str(ep.get("effort_band") or "").strip()
@@ -1597,7 +1661,7 @@ def compute_work_report(
     )
 
     return WorkReportSummary(
-        period_label=period_label,
+        period_label=eff_period_label,
         window_kind=window_kind,
         academic_term=academic_term,
         owner_office=owner_office or "all",
