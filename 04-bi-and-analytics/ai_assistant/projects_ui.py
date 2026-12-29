@@ -705,8 +705,7 @@ def render_projects_html(
             <div class="edu-seg" id="zoom-seg" role="group" aria-label="Timeline zoom">
               <button type="button" data-zoom="month">Month</button>
               <button type="button" data-zoom="term" class="on">Term</button>
-              <button type="button" data-zoom="quarter">Fiscal Qtr</button>
-              <button type="button" data-zoom="year">Fiscal Year</button>
+              <button type="button" data-zoom="year">Year</button>
             </div>
           </div>
         </div>
