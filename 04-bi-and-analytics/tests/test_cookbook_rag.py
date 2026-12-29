@@ -615,9 +615,17 @@ def test_prompt_registry_overlay_noul_editing_and_zero_pii_feedback(tmp_path: Pa
     q_req = EduAiQueryRequest.model_validate({"question": "What is our cooldown?", "force_mode": "policy_qa"})
     assert q_req.force_mode == "policy_qa"
     fb = EduAiFeedbackRequest.model_validate(
-        {"helpful": True, "mode": "policy_qa", "recipe_id": p_v2.recipe_id, "prompt_sha256": p_v2.prompt_sha256()}
+        {
+            "helpful": True,
+            "query_id": "4f0cdb8865a54fdca7c2aa6668ab7a04",
+            "mode": "policy_qa",
+            "recipe_id": p_v2.recipe_id,
+            "prompt_sha256": p_v2.prompt_sha256(),
+        }
     )
-    assert fb.helpful is True
+    assert fb.helpful is True and fb.query_id == "4f0cdb8865a54fdca7c2aa6668ab7a04"
+    with pytest.raises(ValidationError):
+        EduAiFeedbackRequest.model_validate({"helpful": True, "query_id": "provost@university.edu"})
     with pytest.raises(ValidationError):
         EduAiFeedbackRequest.model_validate({"helpful": True, "user_email": "provost@university.edu"})
     with pytest.raises(ValidationError):
