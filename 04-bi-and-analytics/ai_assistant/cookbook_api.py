@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeVar
 from urllib.parse import parse_qs, urlparse
 
 import requests
@@ -30,6 +30,8 @@ if _TICKETING_DIR not in sys.path:
 _SCRIPTS_DIR = str(_REPO_ROOT / "scripts")
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
 from cookbook_builder.markdown_utils import find_oversized_table_rows
 from cookbook_builder.metadata import (
@@ -40,8 +42,38 @@ from cookbook_builder.metadata import (
     split_yaml_frontmatter,
 )
 from frappe_client import SharedFrappeClient
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
+from scripts.api_contracts import (
+    CookbookCreatePageRequest,
+    CookbookCreateTabRequest,
+    CookbookCycleRunRequest,
+    CookbookDeleteTabRequest,
+    CookbookPathRequest,
+    CookbookSaveRequest,
+    CookbookUnlockRequest,
+    CustomTabSpec,
+    format_validation_error,
+)
 from structured_log import log_event
+
+_TModel = TypeVar("_TModel", bound=BaseModel)
+
+
+def _validate_payload(
+    handler: _CookbookRequestHandler,
+    model_cls: type[_TModel],
+    payload: dict[str, object],
+) -> _TModel | None:
+    """Validate an incoming Cookbook JSON payload with Pydantic v2, returning 400 on failure."""
+    try:
+        return model_cls.model_validate(payload)
+    except ValidationError as exc:
+        handler._send_bytes(
+            json.dumps({"error": format_validation_error(exc)}).encode("utf-8"),
+            "application/json",
+            HTTPStatus.BAD_REQUEST,
+        )
+        return None
 
 _MODULE_CACHE: dict[tuple[str, int], dict[str, Any]] = {}
 _MODULE_CACHE_LOCK = threading.Lock()
@@ -121,8 +153,14 @@ def office_id_for_path(source_dir: Path, rel_path: str) -> str:
         return ""
     if isinstance(tabs, list):
         for item in tabs:
-            if isinstance(item, dict) and str(item.get("slug") or "").strip() == section:
-                return str(item.get("owner_office") or "").strip().lower()
+            if not isinstance(item, dict):
+                continue
+            try:
+                spec = CustomTabSpec.model_validate(item)
+            except ValidationError:
+                continue
+            if spec.slug == section:
+                return spec.owner_office
     return ""
 
 
@@ -399,7 +437,10 @@ def handle_cookbook_get(
 def _handle_create_tab(handler: _CookbookRequestHandler, ctx: CookbookContext, role: str, payload: dict[str, object]) -> None:
     if not _require_editor(handler, ctx, role, "Cookbook tab creation requires Admin or IR Analyst role."):
         return
-    title = re.sub(r"\s+", " ", str(payload.get("title", "")).strip())
+    req = _validate_payload(handler, CookbookCreateTabRequest, payload)
+    if req is None:
+        return
+    title = req.title
     build_mod = load_cached_module(ctx.mod_path)
     max_len = int(build_mod["MAX_TAB_TITLE_LEN"])
     max_tabs = int(build_mod["MAX_TAB_SLOTS"])
@@ -431,10 +472,11 @@ def _handle_create_tab(handler: _CookbookRequestHandler, ctx: CookbookContext, r
         if slug in build_mod["ALLOWED_CUSTOM_SECTIONS"] or any(x.get("slug") == slug for x in tab_list):
             handler._send_bytes(b'{"error":"A Cookbook tab with that name already exists."}', "application/json", HTTPStatus.BAD_REQUEST)
             return
-        owner_office = str(payload.get("owner_office", "")).strip().lower()
-        tab_entry: dict[str, str] = {"slug": slug, "title": title, "path": rel_path}
-        if owner_office:
-            tab_entry["owner_office"] = owner_office
+        owner_office = req.owner_office
+        validated_tab = CustomTabSpec(slug=slug, title=title, owner_office=owner_office)
+        tab_entry: dict[str, str] = {"slug": validated_tab.slug, "title": validated_tab.title, "path": rel_path}
+        if validated_tab.owner_office:
+            tab_entry["owner_office"] = validated_tab.owner_office
         tab_list.append(tab_entry)
         tabs_file.parent.mkdir(parents=True, exist_ok=True)
         tabs_file.write_text(json.dumps(tab_list, indent=2) + "\n", encoding="utf-8")
@@ -487,8 +529,11 @@ def _handle_create_tab(handler: _CookbookRequestHandler, ctx: CookbookContext, r
 def _handle_create_page(handler: _CookbookRequestHandler, ctx: CookbookContext, role: str, payload: dict[str, object]) -> None:
     if not _require_editor(handler, ctx, role, "Cookbook page creation requires Admin or IR Analyst role."):
         return
-    sec = str(payload.get("section", "")).strip().lower()
-    title = re.sub(r"\s+", " ", str(payload.get("title", "")).strip())
+    req = _validate_payload(handler, CookbookCreatePageRequest, payload)
+    if req is None:
+        return
+    sec = req.section.lower()
+    title = req.title
     build_mod = load_cached_module(ctx.mod_path)
     allowed_sections = build_mod["get_allowed_sections"]()
     if sec not in allowed_sections or not title:
@@ -547,7 +592,10 @@ def _handle_create_page(handler: _CookbookRequestHandler, ctx: CookbookContext, 
 def _handle_delete_page(handler: _CookbookRequestHandler, ctx: CookbookContext, role: str, payload: dict[str, object]) -> None:
     if not _require_editor(handler, ctx, role, "Cookbook page deletion requires Admin or IR Analyst role."):
         return
-    rel_path = str(payload.get("path", "")).strip()
+    req = _validate_payload(handler, CookbookPathRequest, payload)
+    if req is None:
+        return
+    rel_path = req.path
     target = resolve_cookbook_target(ctx.source_dir, rel_path)
     if target is None:
         handler._send_bytes(b'{"error":"Invalid cookbook page path."}', "application/json", HTTPStatus.BAD_REQUEST)
@@ -592,7 +640,10 @@ def _handle_delete_page(handler: _CookbookRequestHandler, ctx: CookbookContext, 
 def _handle_delete_tab(handler: _CookbookRequestHandler, ctx: CookbookContext, role: str, payload: dict[str, object]) -> None:
     if not _require_editor(handler, ctx, role, "Cookbook tab deletion requires Admin or IR Analyst role."):
         return
-    slug = str(payload.get("slug", "")).strip()
+    req = _validate_payload(handler, CookbookDeleteTabRequest, payload)
+    if req is None:
+        return
+    slug = req.slug
     build_mod = load_cached_module(ctx.mod_path)
     if not slug or slug in build_mod["ALLOWED_CUSTOM_SECTIONS"]:
         handler._send_bytes(b'{"error":"Built-in Cookbook tabs cannot be deleted."}', "application/json", HTTPStatus.BAD_REQUEST)
@@ -637,7 +688,10 @@ def _handle_delete_tab(handler: _CookbookRequestHandler, ctx: CookbookContext, r
 def _handle_reset(handler: _CookbookRequestHandler, ctx: CookbookContext, role: str, payload: dict[str, object]) -> None:
     if not _require_editor(handler, ctx, role, "Cookbook reset requires Admin or IR Analyst role."):
         return
-    rel_path = str(payload.get("path", "")).strip()
+    req = _validate_payload(handler, CookbookPathRequest, payload)
+    if req is None:
+        return
+    rel_path = req.path
     build_mod = load_cached_module(ctx.mod_path)
     generated_pages = set(build_mod.get("GENERATED_COOKBOOK_PAGES", ()))
     if rel_path not in generated_pages:
@@ -668,7 +722,10 @@ def _handle_reset(handler: _CookbookRequestHandler, ctx: CookbookContext, role: 
 
 
 def _handle_lock(handler: _CookbookRequestHandler, ctx: CookbookContext, role: str, payload: dict[str, object]) -> None:
-    rel_path = str(payload.get("path", "")).strip()
+    req = _validate_payload(handler, CookbookPathRequest, payload)
+    if req is None:
+        return
+    rel_path = req.path
     if not _require_editor(handler, ctx, role, "Cookbook editing requires Admin or IR Analyst role.", rel_path=rel_path):
         return
     if not rel_path:
@@ -684,22 +741,25 @@ def _handle_lock(handler: _CookbookRequestHandler, ctx: CookbookContext, role: s
 
 
 def _handle_unlock(handler: _CookbookRequestHandler, ctx: CookbookContext, role: str, payload: dict[str, object]) -> None:
-    rel_path = str(payload.get("path", "")).strip()
+    req = _validate_payload(handler, CookbookUnlockRequest, payload)
+    if req is None:
+        return
+    rel_path = req.path
     if not _require_editor(handler, ctx, role, "Cookbook editing requires Admin or IR Analyst role.", rel_path=rel_path):
         return
     actor = handler._resolve_user_email() or role
-    res = ctx.store.release_lock(rel_path, actor, force=(role == "admin" and bool(payload.get("force"))))
+    res = ctx.store.release_lock(rel_path, actor, force=(role == "admin" and req.force))
     handler._send_bytes(json.dumps(res).encode("utf-8"), "application/json")
 
 
 def _handle_save(handler: _CookbookRequestHandler, ctx: CookbookContext, role: str, payload: dict[str, object]) -> None:
-    rel_path = str(payload.get("path", "")).strip()
+    req = _validate_payload(handler, CookbookSaveRequest, payload)
+    if req is None:
+        return
+    rel_path = req.path
     if not _require_editor(handler, ctx, role, "Cookbook editing requires Admin or IR Analyst role.", rel_path=rel_path):
         return
-    new_content = payload.get("content")
-    if not isinstance(new_content, str):
-        handler._send_bytes(b'{"error":"content must be a string."}', "application/json", HTTPStatus.BAD_REQUEST)
-        return
+    new_content = req.content
     actor = handler._resolve_user_email() or role
     lock_st = ctx.store.get_lock_status(rel_path, actor)
     if lock_st["locked"] and not lock_st["is_mine"]:
@@ -768,7 +828,10 @@ def _handle_save(handler: _CookbookRequestHandler, ctx: CookbookContext, role: s
 def _handle_cycle_run(handler: _CookbookRequestHandler, ctx: CookbookContext, role: str, payload: dict[str, object]) -> None:
     if not _require_editor(handler, ctx, role, "Starting a Cookbook cycle run requires Admin or IR Analyst role."):
         return
-    rel_path = str(payload.get("path", "")).strip()
+    req = _validate_payload(handler, CookbookCycleRunRequest, payload)
+    if req is None:
+        return
+    rel_path = req.path
     target = resolve_cookbook_target(ctx.source_dir, rel_path)
     if target is None or not target.is_file():
         handler._send_bytes(b'{"error":"Cookbook page not found."}', "application/json", HTTPStatus.NOT_FOUND)

@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import TypedDict
 
 import yaml
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from scripts.api_contracts import QuarantineAlertPayload
 
 SCHEMA_PATH = Path(__file__).resolve().parent / "intake_schemas.yaml"
 
@@ -34,6 +41,9 @@ def route_quarantine_alert(
     config: dict[str, object] | None = None,
 ) -> RoutedTicket:
     """Map a Dagster quarantine or failure event to the owning Domain Steward ticket."""
+    validated = QuarantineAlertPayload.model_validate({"alert_code": alert_code, "details": details})
+    alert_code = validated.alert_code
+    details = validated.details
     cfg = config or load_intake_config()
     routes = cfg.get("quarantine_webhook_routing", [])
     stewards = cfg.get("steward_routing_by_domain", {})
