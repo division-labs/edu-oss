@@ -12,6 +12,8 @@ from scripts.brand_tokens import (
     FONT_MONO,
     FONT_SANS,
     KANBAN_STATUS_PILLS,
+    SCROLL_DOWN_CHEVRON_SVG,
+    SCROLL_TOP_CHEVRONS_SVG,
     render_scroll_stage_css,
     render_ui_primitives_css,
 )
@@ -463,8 +465,11 @@ def render_settings_html(
 
         <div class="edu-cards-stage" id="main-stage" data-scroll-stage data-scroll-top="0" data-scroll-bottom="0">
           <div class="edu-cards-scroll" id="tab-content"></div>
+          <button class="eduoss-top-btn eduoss-top-btn--stage" type="button" data-scroll-top-btn aria-label="Back to top" title="Back to top">
+            {SCROLL_TOP_CHEVRONS_SVG}
+          </button>
           <button class="eduoss-scroll-btn" type="button" data-scroll-btn aria-label="Scroll down" title="Scroll down">
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>
+            {SCROLL_DOWN_CHEVRON_SVG}
           </button>
         </div>
       </div>
@@ -484,8 +489,11 @@ def render_settings_html(
         <div class="edu-cards-scroll">
           <div class="drawer-body" id="drawer-body"></div>
         </div>
+        <button class="eduoss-top-btn eduoss-top-btn--stage" type="button" data-scroll-top-btn aria-label="Back to top" title="Back to top">
+          {SCROLL_TOP_CHEVRONS_SVG}
+        </button>
         <button class="eduoss-scroll-btn" type="button" data-scroll-btn aria-label="Scroll down" title="Scroll down">
-          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>
+          {SCROLL_DOWN_CHEVRON_SVG}
         </button>
       </div>
       <div class="drawer-foot" id="drawer-foot"></div>
@@ -1207,6 +1215,7 @@ def render_settings_html(
     document.querySelectorAll('[data-scroll-stage]').forEach(stage => {{
       const scroller = stage.querySelector('.edu-cards-scroll');
       scroller?.addEventListener('scroll', () => syncStage(stage));
+      stage.querySelector('[data-scroll-top-btn]')?.addEventListener('click', () => scroller?.scrollTo({{top: 0, behavior: 'smooth'}}));
       stage.querySelector('[data-scroll-btn]')?.addEventListener('click', () => scroller?.scrollBy({{top: 220, behavior: 'smooth'}}));
     }});
     document.getElementById('drawer-close')?.addEventListener('click', closeDrawer);

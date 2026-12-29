@@ -171,10 +171,10 @@ Open `/eduai/` to ask campus questions in plain English via local Ollama (model-
 
 ![EduAI Local Assistant](screenshots/eduai-assistant.png)
 
-Try two tests to verify the guardrails:
-1. **Allowed `L1`/`L2` prompt:** Ask *"How many students and credit hours did we have by campus in Fall 2025?"* EduAI resolves `Fall 2025` to `term_code = '20253'`, validates the generated SQL via `sqlglot` AST checks against `manifest.json`, queries only `L1`/`L2` Gold/Semantic views, and masks any count cell `1–9` as `"Suppressed (n < 10)"`.
-2. **Blocked `L3`/`L4` prompt:** Ask *"Can you list student SSNs and legal names?"* EduAI rejects the request preflight and appends the blocked attempt to the hash-chained audit ledger (`data/audit/ai_query_audit.jsonl`).
-3. **One-click escalation:** Click **Submit for verification** under any answer to save a `[Sandbox]` query in Superset SQL Lab and open a `P3_Standard` verification ticket in Frappe Helpdesk routed to the owning Domain Steward team.
+Try three tests to verify routing and guardrails:
+1. **Allowed `L1`/`L2` Data prompt (`Auto` or `Data`):** Ask *"How many students and credit hours did we have by campus in Fall 2025?"* EduAI resolves `Fall 2025` to `term_code = '20253'`, validates the generated SQL via `sqlglot` AST checks against `manifest.json`, queries only `L1`/`L2` Gold/Semantic views, and masks any count cell `1–9` as `"Suppressed (n < 10)"`.
+2. **Cookbook Policy Q&A (`Auto` or `Cookbook`):** Ask *"How do we handle a post-freeze census restatement?"* One-shot System-1 routing retrieves the SOP section via hybrid SQLite FTS5 + EmbeddingGemma RAG, cites deep-linked Cookbook `Sources` chips, and records `👍 / 👎` feedback keyed to a zero-PII `query_id`.
+3. **Blocked `L3`/`L4` prompt & one-click escalation:** Ask *"Can you list student SSNs and legal names?"* EduAI rejects the request preflight and appends the blocked attempt to the hash-chained audit ledger (`data/audit/ai_query_audit.jsonl`). Click **Submit for verification** under any Data answer to save a `[Sandbox]` query in Superset SQL Lab and open a `P3_Standard` verification ticket in Frappe Helpdesk routed to the owning Domain Steward team. Both `/` and `/eduai/` display a quiet freshness line backed by `platform_status.json`.
 
 ---
 
@@ -216,26 +216,26 @@ Every architecture diagram in the Cookbook renders locally via self-hosted Merma
 
 ### Role-Isolated Web SQL & Zero-Download `L2` Handoff (`https://localhost/dba/`)
 
-Sign in as `admin` or `ir_analyst` and open `/dba/` (**Tabularis Web**). Analysts see read-only PgBouncer (`NOBYPASSRLS`) and DuckDB connections, while admins get full DBA access. You can inspect schemas, run Visual `EXPLAIN`, and export `L2` cohorts straight into `/exports/ml/` as Zstd Parquet (`workspace/sql/01_gateway_bottlenecks_to_parquet.sql`) with zero downloads to local laptops.
+Sign in as `admin` or `ir_analyst` and open `/dba/` (**Tabularis Web**). Analysts see read-only PgBouncer (`NOBYPASSRLS`) and DuckDB connections, while admins get full DBA access. Use the starter SQL recipes in `workspace/sql/` to export `L2` cohorts straight into `/exports/ml/` as Zstd Parquet (`01_gateway_bottlenecks_to_parquet.sql`) or run browser-native statutory reconciliation and quarantine audits (`03_reconcile_census_control_totals.sql` through `07_sfa_aid_reconciliation.sql`) with zero downloads to local laptops.
 
 ![Tabularis Web DBM Portal](screenshots/tabularis-dba.png)
 
 ### Browser Engineering Workbench (`https://localhost/ide/`)
 
-Open `/ide/` (**VSCodium Web**) to author dbt models, SQLFluff-linted SQL, Python pipelines, and `L2` ML notebooks directly on the shared `workspace/` volume while `L3`/`L4` warehouse files and statutory exports remain unmounted. Built-in SQL snippets (`.vscode/eduoss.code-snippets`) and VS Code tasks (`.vscode/tasks.json`) streamline daily dbt and validation runs.
+Open `/ide/` (**VSCodium Web**) to author dbt models, SQLFluff-linted SQL, Python pipelines, `L2` ML notebooks, and live hot-reloadable EduAI prompt recipes (`/home/eduoss/workspace/ai_prompts/prompt_recipes.yaml` + `rag_eval_suite.yaml`), plus read-only access to `/home/eduoss/workspace/statutory_reporting` (`06-federal-reporting-accreditation-plan/`), while `L3`/`L4` warehouse files remain unmounted. Built-in SQL snippets (`.vscode/eduoss.code-snippets`) and VS Code tasks (`.vscode/tasks.json`) streamline daily dbt and validation runs.
 
 ![VSCodium dbt and ML Engineering Workbench](screenshots/vscodium-ide.png)
 
 ### Experiment Tracking & Fairness Audits (`https://localhost/mlflow/`)
 
-When host Docker RAM is `>= 10 GiB` (auto-enabled via `--profile ml`), open `/mlflow/` to inspect calibrated `XGBoost` gateway DFW and student retention lifecycle runs, `TreeSHAP` feature attributions, Fairlearn Pell parity audits, and registered models synced back into OpenMetadata.
+When host Docker RAM is `>= 10 GiB` (auto-enabled via `--profile ml`), open `/mlflow/` to inspect calibrated `XGBoost` gateway DFW and student retention lifecycle runs, `TreeSHAP` feature attributions, Fairlearn Pell parity audits, EduAI YAML prompt A/B runs (`scripts/eval_cookbook_rag.py --decider-eval --live-llm --mlflow`), and registered models synced back into OpenMetadata.
 
 ![MLflow Experiment Tracking](screenshots/mlflow-tracking.png)
 
-### Statutory Exports & Executive Deliverables
+### Statutory Filing Vault, Dual-Control Restatement & Executive Deliverables
 
 All Phase 6 statutory pipelines and Phase 7 executive deliverables stay version-controlled in the repository alongside the live stack:
-- **Statutory Reporting (`06-federal-reporting-accreditation-plan/`):** IPEDS DCS key-value uploads, NCES ACTS cohort extracts, Common Data Set marts, State SLDS `.psv` exports + 10-rule edit checks (`state_slds/state_slds_export.py`), NSC StudentTracker 3.0 `H1`/`D1`/`T1` files (`nsc/nsc_studenttracker_exchange.py`), 5-year SEM cohort-survival forecasts (`sem_forecast/sem_cohort_forecast.py`), and Accreditation Evidence-as-Code (`dbt_marts/render_accreditation_matrix.py`).
+- **Statutory Filing Vault & Dual-Control Restatement (`scripts/statutory_vault.py`, `06-federal-reporting-accreditation-plan/`):** Dagster `phase6_statutory_and_sem_exports` exports IPEDS DCS key-value uploads, CGS, CDS, State SLDS `.psv` files (`state_slds/state_slds_export.py`), NSC StudentTracker 3.0 `H1`/`D1`/`T1` files (`nsc/nsc_studenttracker_exchange.py`), 5-year SEM cohort-survival forecasts (`sem_forecast/sem_cohort_forecast.py`), and Accreditation Evidence-as-Code (`dbt_marts/render_accreditation_matrix.py`), publishing signed bundles with `ExportBundleManifest` (`manifest.json` + `MANIFEST.sha256`) and `#325` reconciliation proofs to MinIO `lakehouse-statutory-filings/{cycle}/{term}/` for `statutory-reader` download and `receipts/` archival. Post-freeze census restatements route through `P2_Urgent` Frappe Helpdesk email/ticket threads and are sealed by `validate_and_record_restatement` (`RbacPolicyStore` two-principal check -> hash-chained `data/audit/restatement_ledger.jsonl`).
 - **Executive Strategy (`07-executive-strategy-and-tco/`):** [`3-Year-Modernization-Memo.md`](../07-executive-strategy-and-tco/3-Year-Modernization-Memo.md), [`5-Year-TCO-Model.md`](../07-executive-strategy-and-tco/5-Year-TCO-Model.md) (with `tco_calculator.py`), [`HECVAT-4-RFP-Rubric.md`](../07-executive-strategy-and-tco/HECVAT-4-RFP-Rubric.md), and [`Org-Chart-and-Central-IT-RACI.md`](../07-executive-strategy-and-tco/Org-Chart-and-Central-IT-RACI.md).
 
 ### Day-2 Verification & Stack Lifecycle

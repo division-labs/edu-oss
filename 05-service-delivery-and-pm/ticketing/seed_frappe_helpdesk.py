@@ -88,7 +88,13 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.brand_tokens import BRAND_PALETTE, FONT_SANS, KANBAN_STATUS_PILLS
+from scripts.brand_tokens import (
+    BRAND_PALETTE,
+    FONT_SANS,
+    KANBAN_STATUS_PILLS,
+    SCROLL_DOWN_CHEVRON_SVG,
+    SCROLL_TOP_CHEVRONS_SVG,
+)
 
 SLA_TO_PRIORITY = {
     "P1_Critical": "Urgent",
@@ -1605,6 +1611,9 @@ class FrappeClient(SharedFrappeClient):
             ".eduoss-scroll-btn:hover { background: #ffffff; color: #111827; transform: translateX(-50%) translateY(1px); } "
             # Reveal floating chevron button whenever more cards sit below the column viewport.
             ".kn-board .kn-column[data-scroll-bottom=\"1\"] .eduoss-scroll-btn { display: inline-flex; } "
+            ".eduoss-top-btn.eduoss-top-btn--stage { position: absolute; left: 50%; top: 8px; transform: translateX(-50%); width: 26px; height: 26px; border-radius: 999px; border: 1px solid rgba(15, 23, 42, 0.12); background: rgba(255, 255, 255, 0.9); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: #4b5563; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08); display: none; align-items: center; justify-content: center; cursor: pointer; z-index: 4; padding: 0; transition: background-color 140ms ease, transform 140ms ease, color 140ms ease; } "
+            ".eduoss-top-btn.eduoss-top-btn--stage:hover { background: #ffffff; color: #111827; transform: translateX(-50%) translateY(-1px); } "
+            ".kn-board .kn-column[data-scroll-top=\"1\"] .eduoss-top-btn.eduoss-top-btn--stage { display: inline-flex; } "
             f".kn-board .kn-card {{ padding: 10px !important; border-radius: 10px !important; border-color: {BRAND_PALETTE['border']} !important; transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease !important; }} "
             ".kn-board .kn-card:hover { transform: translateY(-1px); border-color: rgba(15, 23, 42, 0.18) !important; box-shadow: 0 4px 10px rgba(15, 23, 42, 0.05) !important; } "
             ".kn-board .kn-card a[data-doctype=\"HD Ticket Priority\"] { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 1.45; text-decoration: none !important; } "
@@ -1627,9 +1636,20 @@ class FrappeClient(SharedFrappeClient):
             "        btn.className = 'eduoss-scroll-btn';\n"
             "        btn.title = 'Scroll down';\n"
             "        btn.setAttribute('aria-label', 'Scroll column down');\n"
-            "        btn.innerHTML = '<svg width=\"13\" height=\"13\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m6 9 6 6 6-6\"/></svg>';\n"
+            f"        btn.innerHTML = '{SCROLL_DOWN_CHEVRON_SVG}';\n"
             "        btn.addEventListener('click', function() { body.scrollBy({ top: 180, behavior: 'smooth' }); });\n"
             "        col.appendChild(btn);\n"
+            "      }\n"
+            "      var topBtn = col.querySelector('.eduoss-top-btn--stage');\n"
+            "      if (!topBtn) {\n"
+            "        topBtn = document.createElement('button');\n"
+            "        topBtn.type = 'button';\n"
+            "        topBtn.className = 'eduoss-top-btn eduoss-top-btn--stage';\n"
+            "        topBtn.title = 'Back to top';\n"
+            "        topBtn.setAttribute('aria-label', 'Scroll column to top');\n"
+            f"        topBtn.innerHTML = '{SCROLL_TOP_CHEVRONS_SVG}';\n"
+            "        topBtn.addEventListener('click', function() { body.scrollTo({ top: 0, behavior: 'smooth' }); });\n"
+            "        col.appendChild(topBtn);\n"
             "      }\n"
             "      var cards = body.querySelectorAll('.kn-card');\n"
             "      var bodyRect = body.getBoundingClientRect();\n"
@@ -1679,7 +1699,7 @@ class FrappeClient(SharedFrappeClient):
             "    window.__eduossKanbanObserver = new MutationObserver(function(mutations) {\n"
             "      for (var i = 0; i < mutations.length; i++) {\n"
             "        var m = mutations[i];\n"
-            "        if (m.target && m.target.classList && m.target.classList.contains('eduoss-scroll-btn')) continue;\n"
+            "        if (m.target && m.target.classList && (m.target.classList.contains('eduoss-scroll-btn') || m.target.classList.contains('eduoss-top-btn'))) continue;\n"
             "        if (document.querySelector('.kn-board .kn-column-body')) { scheduleKanbanSync(); break; }\n"
             "      }\n"
             "    });\n"

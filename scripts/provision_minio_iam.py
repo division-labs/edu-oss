@@ -12,6 +12,7 @@ DEFAULT_SCOPED_ACCOUNTS: tuple[tuple[str, str, str], ...] = (
     ("bronze-writer", "MINIO_BRONZE_WRITER_ACCESS_KEY", "MINIO_BRONZE_WRITER_SECRET_KEY"),
     ("gold-reader", "MINIO_GOLD_READER_ACCESS_KEY", "MINIO_GOLD_READER_SECRET_KEY"),
     ("gold-writer", "MINIO_GOLD_WRITER_ACCESS_KEY", "MINIO_GOLD_WRITER_SECRET_KEY"),
+    ("statutory-reader", "MINIO_STATUTORY_READER_ACCESS_KEY", "MINIO_STATUTORY_READER_SECRET_KEY"),
     ("backup-writer", "MINIO_BACKUP_WRITER_ACCESS_KEY", "MINIO_BACKUP_WRITER_SECRET_KEY"),
     ("ml-pipeline-rw", "MINIO_ML_PIPELINE_ACCESS_KEY", "MINIO_ML_PIPELINE_SECRET_KEY"),
 )
@@ -23,6 +24,7 @@ def build_iam_policies(
     backup_bucket: str = "lakehouse-backups",
     ml_features_bucket: str = "lakehouse-ml-features",
     ml_models_bucket: str = "lakehouse-ml-models",
+    statutory_bucket: str = "lakehouse-statutory-filings",
 ) -> dict[str, dict[str, object]]:
     """Return least-privilege S3 IAM policy documents for each edu-oss workload role.
 
@@ -80,13 +82,39 @@ def build_iam_policies(
                 {
                     "Effect": "Allow",
                     "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
-                    "Resource": [f"arn:aws:s3:::{gold_bucket}"],
+                    "Resource": [
+                        f"arn:aws:s3:::{gold_bucket}",
+                        f"arn:aws:s3:::{statutory_bucket}",
+                    ],
                 },
                 {
                     # Permit PutObject and GetObject on `gold_bucket/*` (no DeleteBucket/DeleteObject).
                     "Effect": "Allow",
                     "Action": ["s3:PutObject", "s3:GetObject"],
-                    "Resource": [f"arn:aws:s3:::{gold_bucket}/*"],
+                    "Resource": [
+                        f"arn:aws:s3:::{gold_bucket}/*",
+                        f"arn:aws:s3:::{statutory_bucket}/*",
+                    ],
+                },
+            ],
+        },
+        "statutory-reader": {
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Effect": "Allow",
+                    "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
+                    "Resource": [f"arn:aws:s3:::{statutory_bucket}"],
+                },
+                {
+                    "Effect": "Allow",
+                    "Action": ["s3:GetObject"],
+                    "Resource": [f"arn:aws:s3:::{statutory_bucket}/*"],
+                },
+                {
+                    "Effect": "Allow",
+                    "Action": ["s3:PutObject"],
+                    "Resource": [f"arn:aws:s3:::{statutory_bucket}/*/receipts/*"],
                 },
             ],
         },
@@ -380,6 +408,7 @@ def main() -> int:
         # Bind ML feature and model artifact bucket names from environment.
         ml_features_bucket=os.getenv("MINIO_BUCKET_ML_FEATURES", "lakehouse-ml-features"),
         ml_models_bucket=os.getenv("MINIO_BUCKET_ML_MODELS", "lakehouse-ml-models"),
+        statutory_bucket=os.getenv("MINIO_BUCKET_STATUTORY", "lakehouse-statutory-filings"),
     )
     # Write JSON policy files unless running `--apply` inside a read-only container fs.
     try:

@@ -31,8 +31,8 @@ Implemented in `06-federal-reporting-accreditation-plan/state_slds/state_slds_ex
 Implemented in `06-federal-reporting-accreditation-plan/nsc/nsc_studenttracker_exchange.py` and scheduled monthly via Dagster (`monthly_nsc_cohort_schedule`):
 
 - **Fixed-Width Submission (`H1` / `D1` / `T1`):** Generates National Student Clearinghouse StudentTracker 3.0 header (`H1`), student detail (`D1` parameterized by `INSTITUTION_OPEID` and `NSC_COHORT_TERM_CODE`), and trailer (`T1`) records.
-- **Return Ingestion & Transfer Tracking:** Subsequent-enrollment and degree-completion return files flow into `stg_nsc__outcomes`, enabling accurate transfer-out tracking for IPEDS Outcome Measures and longitudinal stop-out recovery analyses.
-- **Privacy Handling:** Raw NSC exchange files contain `L3_Confidential` student identifiers and stay strictly on the secured lakehouse export boundary—never exposed in public BI snapshots.
+- **Return Ingestion & Transfer Tracking:** Subsequent-enrollment and degree-completion return files flow into `stg_nsc__outcomes`, enabling accurate transfer-out tracking for IPEDS Outcome Measures and longitudinal stop-out recovery analyses. Audit cohort parity in Tabularis with `workspace/sql/06_nsc_cohort_audit.sql`.
+- **Statutory Vault & Privacy Handling:** Published `.psv` and NSC exchange artifacts land in MinIO `lakehouse-statutory-filings/{cycle}/{term}/` with SHA-256 manifests for `statutory-reader` download and `receipts/` confirmation upload. Raw NSC exchange files contain `L3_Confidential` student identifiers and stay strictly on the secured lakehouse export boundary, never exposed in public BI snapshots.
 
 ## 3. CLI Execution Recipes
 

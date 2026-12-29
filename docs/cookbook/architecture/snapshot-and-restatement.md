@@ -36,14 +36,22 @@ stateDiagram-v2
 | Scenario | Correct Mechanism | `snapshot_version` | Approval Required |
 | :--- | :--- | :--- | :--- |
 | Student receives a post-term grade appeal or `I` → `B` resolution | Populate `amended_grade`, `amended_grade_at`, `amended_grade_by`, `amended_grade_reason_code` (`'eot'` `final_grade` stays frozen) | Remains `1` | Registrar Academic Records workflow |
-| Late retroactive drop after 10th-day census | Reflected in `'eot'` or live SIS; **excluded** from frozen `'census'` partition | Remains `1` | None (see [FAQ: Census vs. Live Banner](../guides/faq-census-vs-live-data.md)) |
-| Material upstream ETL defect discovered in an official statutory filing | Increment `snapshot_version` (`is_restated = true`, `restatement_reason`) | `1 → 2` | **Dual Control:** Domain Steward + IR Director via `P2_Urgent` Frappe ticket & Git PR |
+| Late retroactive drop after 10th-day census | Reflected in `'eot'` or live SIS, and **excluded** from frozen `'census'` partition | Remains `1` | None (see [FAQ: Census vs. Live Banner](../guides/faq-census-vs-live-data.md)) |
+| Material upstream ETL defect discovered in an official statutory filing | Increment `snapshot_version` (`is_restated = true`, `restatement_reason`) | `1 → 2` | **Dual Control:** Email/ticket sign-off in `P2_Urgent` Frappe Helpdesk ticket by two distinct active principals holding `workflows.restatement_dual_approve`, sealed in `data/audit/restatement_ledger.jsonl` |
 
-## 2.1 Choosing Between Frozen Snapshots, Overnight Silver, and Live PgBouncer
+## 2.1 Frappe Helpdesk & RBAC Dual-Control Gate
+
+Every post-freeze census restatement follows the lightweight campus approval workflow enforced in code before `snapshot_version` increments (`scripts/statutory_vault.py`):
+
+1. Open a `P2_Urgent` ticket in **Frappe Helpdesk** (`/helpdesk/`, queue `ir-steward-registrar`) attaching the `#325` reconciliation delta and rationale.
+2. Both approving stewards (for example, University Registrar and IR Director) confirm sign-off in the ticket/email thread.
+3. `scripts/statutory_vault.py` (`validate_and_record_restatement` via Dagster/CLI or `POST /api/restatement/approve`) checks `RbacPolicyStore` to verify both principals are active (never paused or revoked) and hold `workflows.restatement_dual_approve`. Self-approval is rejected (`HTTP 400`), and valid approvals append a hash-chained record to `data/audit/restatement_ledger.jsonl`.
+
+## 2.2 Choosing Between Frozen Snapshots, Overnight Silver, and Live PgBouncer
 
 | Analytical Need | Recommended Database & Schema | Cadence & Mutability | Authorized Roles |
 | :--- | :--- | :--- | :--- |
-| **Statutory, Board & Historical Cohort Reporting** (IPEDS, SLDS, multi-year retention) | `eduoss_duckdb_analyst` → `main_snapshots.v_student_term_milestones` (unit records) or `eduoss_duckdb_bi` → `main_gold` / `main_semantic` (`snapshot_type = 'census'`) | Frozen at `census` / `midterm` / `eot` milestones; restated only under dual control | Unit records: `Admin`, `IR Analyst` · Aggregates: All roles (with Dean RLS) |
+| **Statutory, Board & Historical Cohort Reporting** (IPEDS, SLDS, multi-year retention) | `eduoss_duckdb_analyst` → `main_snapshots.v_student_term_milestones` (unit records) or `eduoss_duckdb_bi` → `main_gold` / `main_semantic` (`snapshot_type = 'census'`) | Frozen at `census` / `midterm` / `eot` milestones, restated only under dual control | Unit records: `Admin`, `IR Analyst` · Aggregates: All roles (with Dean RLS) |
 | **Day-to-Day Operational Analytics** (admissions funnel pacing, active add/drop, LMS early alerts, post-EOT grade appeals) | `eduoss_duckdb_analyst` → `main_silver.*` (`stg_sis__*`, `int_*`, `stg_crm__prospects_apps`, `stg_lms__activity`) | Refreshed nightly at `03:30 AM` ET (+ intra-day Add/Drop & Census deltas) | `Admin`, `IR Analyst` (read-only) |
 | **Real-Time Same-Day SIS Lookup** (Registrar/Advising operational checks prior to overnight refresh) | **Tabularis** (`/dba/`) → `sis-pgbouncer` (`ir_analyst_user`, `role_ir_analyst`) | Live OLTP / ODS (`SELECT`-only, `NOBYPASSRLS`, `30s` timeout, `pgaudit` logged) | `Admin`, `IR Analyst` |
 

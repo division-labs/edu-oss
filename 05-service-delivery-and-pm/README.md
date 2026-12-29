@@ -41,7 +41,7 @@
 | Priority Tier | Request Category | First Response | Target Resolution | Approval / Escalation |
 | :--- | :--- | :--- | :--- | :--- |
 | **P1 – Critical** | Pipeline outage during registration/census; FERPA data exposure | ≤ 1 Business Hr | ≤ 4 Business Hrs | Auto-page Director & ISO |
-| **P2 – Urgent** | President/Board/Provost briefing; statutory federal/state deadline | ≤ 4 Business Hrs | 1–2 Business Days | Director triage & WIP swap |
+| **P2 – Urgent** | President/Board/Provost briefing or statutory federal/state deadline | ≤ 4 Business Hrs | 1–2 Business Days | Director triage & WIP swap |
 | **P3 – Standard** | Ad-hoc departmental pull; grant support; dashboard access | ≤ 1 Business Day | 5–7 Business Days | Data Steward FERPA sign-off |
 | **P4 – Strategic** | New SaaS integration, enterprise dashboard, predictive model | Scheduled Intake | Quarterly / Sprint Roadmap | Executive Data Committee |
 

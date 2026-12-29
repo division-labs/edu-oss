@@ -117,6 +117,8 @@ class BrokerConfig:
     tabularis_provisioning_token: str = ""
     analyst_allow_high_risk: bool = False
     office_minio_creds: tuple[tuple[str, str, str], ...] = ()
+    statutory_reporting_mount: MountSource | None = None
+    statutory_bucket: str = "lakehouse-statutory-filings"
     workspace_container_port: int = 8080
     container_ready_timeout_s: float = 45.0
     reap_interval_s: float = 60.0
@@ -256,6 +258,12 @@ class BrokerConfig:
             ),
             # Per-office MinIO credential tuples and internal workspace container HTTP port.
             office_minio_creds=tuple(office_creds),
+            statutory_reporting_mount=(
+                MountSource(mount_type="bind", source=os.getenv("EDUOSS_STATUTORY_REPORTING_HOST_PATH", "").strip())
+                if os.getenv("EDUOSS_STATUTORY_REPORTING_HOST_PATH", "").strip()
+                else None
+            ),
+            statutory_bucket=os.getenv("MINIO_BUCKET_STATUTORY", "lakehouse-statutory-filings").strip() or "lakehouse-statutory-filings",
             workspace_container_port=int(os.getenv("EDUOSS_WORKSPACE_CONTAINER_PORT", "8080")),
         )
 
@@ -688,6 +696,16 @@ def build_user_container_spec(
         _make_mount_entry(cfg.users_mount, f"{uid}/ide/.vscodium-server", "/home/eduoss/.vscodium-server", read_only=False),
         _make_mount_entry(cfg.bi_data_mount, None, "/app/data/bi", read_only=True),
     ]
+    # Mount Phase 6 statutory reporting code read-only for engineering workspaces when configured.
+    if cfg.statutory_reporting_mount is not None:
+        mounts.append(
+            _make_mount_entry(
+                cfg.statutory_reporting_mount,
+                None,
+                "/home/eduoss/workspace/statutory_reporting",
+                read_only=True,
+            )
+        )
     # Mount each authorized shared office directory under `/home/eduoss/workspace/offices/<id>`.
     for spec in authorized_offices:
         mounts.append(
@@ -714,6 +732,7 @@ def build_user_container_spec(
         "MLFLOW_S3_ENDPOINT_URL": cfg.minio_endpoint,
         # Expose MinIO endpoint, allowed prefixes, and PgBouncer pooled database parameters.
         "MINIO_ENDPOINT": cfg.minio_endpoint,
+        "MINIO_BUCKET_STATUTORY": cfg.statutory_bucket,
         "MINIO_OFFICE_PREFIXES": minio_prefixes,
         "PGBOUNCER_HOST": cfg.pgbouncer_host,
         "PGBOUNCER_PORT": str(cfg.pgbouncer_port),

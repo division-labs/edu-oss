@@ -208,6 +208,17 @@ PILL_SCALES: dict[str, dict[str, str]] = {
 
 ROW_META_GRID_TRACKS = "72px 84px 12px"
 
+SCROLL_DOWN_CHEVRON_SVG = (
+    '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<path d="m6 9 6 6 6-6"/></svg>'
+)
+SCROLL_TOP_CHEVRONS_SVG = (
+    '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<path d="m17 11-5-5-5 5"/><path d="m17 17-5-5-5 5"/></svg>'
+)
+
 SCROLL_STAGE_MASKS: dict[str, str] = {
     "bottom_only": (
         "linear-gradient(to bottom, #000 0%, #000 calc(100% - 94px), "
@@ -264,6 +275,16 @@ def render_scroll_stage_css() -> str:
 }}
 .eduoss-scroll-btn:hover {{ border-color: {BRAND_PALETTE["border_strong"]}; color: {BRAND_PALETTE["ink"]}; }}
 .edu-cards-stage[data-scroll-bottom="1"] .eduoss-scroll-btn {{ display: inline-flex; }}
+.eduoss-top-btn.eduoss-top-btn--stage {{
+  position: absolute; left: 50%; top: 8px; right: auto; bottom: auto; transform: translateX(-50%);
+  width: 26px; height: 26px; border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.1); background: #ffffff; color: #4b5563;
+  display: none; align-items: center; justify-content: center; cursor: pointer; z-index: 4; padding: 0;
+  opacity: 1; pointer-events: auto;
+  transition: border-color 0.14s ease, color 0.14s ease;
+}}
+.eduoss-top-btn.eduoss-top-btn--stage:hover {{ border-color: {BRAND_PALETTE["border_strong"]}; color: {BRAND_PALETTE["ink"]}; }}
+.edu-cards-stage[data-scroll-top="1"] .eduoss-top-btn.eduoss-top-btn--stage {{ display: inline-flex; }}
 """.strip()
 
 

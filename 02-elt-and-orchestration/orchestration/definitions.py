@@ -323,6 +323,16 @@ def bi_duckdb_snapshot(context: AssetExecutionContext) -> str:
     stamp_path = REPO_ROOT / "data" / "bi" / ".snapshot_refreshed_at"
     stamp_path.write_text(datetime.now(UTC).isoformat() + "\n", encoding="utf-8")
 
+    # Refresh quiet operational freshness metadata (`platform_status.json`) for Portal and EduAI.
+    try:
+        from scripts.statutory_vault import build_platform_status_from_lakehouse, write_platform_status
+
+        status_summary = build_platform_status_from_lakehouse(_duckdb_path())
+        status_file = write_platform_status(status_summary)
+        context.log.info(f"Updated quiet platform status -> {status_file.name} ({status_summary.format_quiet_line()})")
+    except (OSError, ValueError, RuntimeError) as exc:
+        context.log.warning(f"Quiet platform status update skipped ({exc}).")
+
     # Invoke optional host/container Tabularis mirror sync script if configured and present.
     sync_hook = os.getenv("EDUOSS_TABULARIS_SYNC_SCRIPT", "").strip()
     if sync_hook and Path(sync_hook).is_file():
@@ -430,6 +440,23 @@ def phase6_statutory_and_sem_exports(context: AssetExecutionContext) -> str:
     available_gold = _existing_gold_tables(_duckdb_path())
     artifacts: list[Path] = []
 
+    # Generate IPEDS DCS and national survey packages when the DCS upload mart is materialized.
+    if "mart_ipeds_dcs_key_value_upload" in available_gold:
+        pkg_mod = runpy.run_path(
+            str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "exports" / "export_reporting_packages.py")
+        )
+        pkg_manifest_path = Path(pkg_mod["export_all_reporting_packages"](duckdb_path=_duckdb_path()))
+        pkg_manifest = json.loads(pkg_manifest_path.read_text(encoding="utf-8"))
+        for item in pkg_manifest.get("artifacts", []):
+            fname = str(item.get("file") or "").strip()
+            if fname:
+                cand = pkg_manifest_path.parent / fname
+                if cand.is_file():
+                    artifacts.append(cand)
+        artifacts.append(pkg_manifest_path)
+    else:
+        context.log.info("Skipping IPEDS DCS / national survey package export (mart_ipeds_dcs_key_value_upload absent).")
+
     # Generate State SLDS pipe-delimited extract when census control totals are materialized.
     if "mart_census_control_totals" in available_gold:
         slds_mod = runpy.run_path(str(REPO_ROOT / "06-federal-reporting-accreditation-plan" / "state_slds" / "state_slds_export.py"))
@@ -467,6 +494,31 @@ def phase6_statutory_and_sem_exports(context: AssetExecutionContext) -> str:
     drift_path = run_metadata_drift_profiler()
     client.fput_object(bucket, f"compliance/{drift_path.name}", str(drift_path))
     context.log.info(f"Archived {drift_path.name} -> s3://{bucket}/compliance/{drift_path.name}")
+
+    if artifacts:
+        from scripts.statutory_vault import (
+            build_platform_status_from_lakehouse,
+            publish_statutory_filing_vault,
+            write_platform_status,
+        )
+
+        status_summary = build_platform_status_from_lakehouse(_duckdb_path())
+        term_code = os.getenv("EDUOSS_STATUTORY_TERM_CODE", "").strip() or status_summary.active_term_code or "current"
+        cycle = os.getenv("EDUOSS_STATUTORY_CYCLE", "ipeds-statutory").strip() or "ipeds-statutory"
+        vault_result = publish_statutory_filing_vault(
+            cycle=cycle,
+            term_code=term_code,
+            artifact_paths=artifacts,
+            snapshot_version=status_summary.snapshot_version,
+            bucket=os.getenv("MINIO_BUCKET_STATUTORY", "lakehouse-statutory-filings"),
+            minio_client=client,
+            minio_public_url=os.getenv("MINIO_CONSOLE_URL", "/storage"),
+        )
+        write_platform_status(status_summary)
+        context.log.info(
+            f"Published statutory filing vault -> {vault_result['s3_prefix']} "
+            f"({vault_result['artifact_count']} artifacts, reconciliation={vault_result['reconciliation_status']})."
+        )
     return f"phase6_archived:{len(artifacts)}"
 
 

@@ -73,6 +73,7 @@ def render_portal_html(
     default_env: str = "demo",
     default_security_profile: str = "demo",
     calendar_provider: Callable[[], dict[str, object]] | None = None,
+    platform_status_provider: Callable[[], dict[str, object] | None] | None = None,
     ml_enabled_override: bool | None = None,
     console_levels: dict[str, str] | None = None,
 ) -> str:
@@ -411,6 +412,12 @@ def render_portal_html(
     cal_ctx = calendar_provider() if calendar_provider is not None else {}
     # Route `/eduai/api/calendar` fetch URL matching path vs subdomain mode.
     cal_api_href = svc_href("/eduai/api/calendar", "eduai") if not (subdomain_mode and base_domain not in {"localhost", "127.0.0.1"}) else f"https://eduai.{base_domain}/api/calendar"
+    plat_status = platform_status_provider() if platform_status_provider is not None else None
+    freshness_text = (
+        str(plat_status.get("status_line") or "").strip()
+        if isinstance(plat_status, dict)
+        else ""
+    ) or "Lakehouse status ready · Run Dagster nightly refresh to stamp platform_status.json"
     cal_active_raw = cal_ctx.get("active_events", [])
     cal_active: list[dict[str, object]] = cal_active_raw if isinstance(cal_active_raw, list) else []
     # Extract upcoming planning events list safely with type guard.
@@ -1218,6 +1225,31 @@ def render_portal_html(
       color: {p_high.fg};
     }}
     .cal-empty {{ font-size: 0.78rem; color: var(--muted); padding: 0.35rem 0; }}
+    .freshness-bar {{
+      margin-top: 0.95rem;
+      padding: 0.35rem 2.75rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 0.35rem 0.7rem;
+      font-size: 0.72rem;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }}
+    .freshness-line {{
+      display: inline-flex;
+      align-items: center;
+      gap: 0.42rem;
+    }}
+    .freshness-dot {{
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--ok);
+      opacity: 0.72;
+      flex-shrink: 0;
+    }}
     {render_corner_trigger_css()}
   </style>
 </head>
@@ -1295,6 +1327,9 @@ def render_portal_html(
         </div>
       </div>
     </section>
+    <footer class="freshness-bar" id="edu-freshness-bar">
+      <span class="freshness-line" id="edu-freshness-line"><span class="freshness-dot" aria-hidden="true"></span><span>{html.escape(freshness_text)}</span></span>
+    </footer>
   </div>
 {settings_corner_html}
   <script>
@@ -1316,7 +1351,7 @@ def render_portal_html(
       SURVEY_IRB: "Survey"
     }};
     function esc(s) {{
-      return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      return String(s === null || s === undefined ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     }}
     function parseIso(s) {{
       var p = String(s || "").split("-");

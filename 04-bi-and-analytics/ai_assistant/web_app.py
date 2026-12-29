@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextvars
+import html
 import json
 import logging
 import os
@@ -49,6 +50,18 @@ from scripts.api_contracts import (
     EduAiFeedbackRequest,
     EduAiQueryRequest,
     format_validation_error,
+)
+from scripts.rbac_store import RbacPolicyStore
+from scripts.statutory_vault import (
+    DEFAULT_PLATFORM_STATUS_PATH,
+    DEFAULT_RESTATEMENT_LEDGER_PATH,
+    DEFAULT_VAULT_MIRROR_DIR,
+    DualControlRestatementRequest,
+    build_platform_status_from_lakehouse,
+    list_recent_restatements,
+    list_vault_bundles,
+    load_platform_status,
+    validate_and_record_restatement,
 )
 from structured_log import append_compact_trace
 from scripts.runtime_env import origin_for_prefixed_url as _origin_for_prefixed_url
@@ -499,7 +512,6 @@ HTML_PAGE = """<!doctype html>
       justify-content: space-between;
       margin: 0 -0.85rem;
       padding: 0 1.1rem;
-      border-bottom: 1px solid var(--border);
       flex-shrink: 0;
     }
     .side-brand {
@@ -556,7 +568,7 @@ HTML_PAGE = """<!doctype html>
       cursor: pointer;
     }
     .hist-item:hover { background: var(--accent-soft); color: var(--text); }
-    .side-footer { font-size: 0.73rem; color: var(--muted); border-top: 1px solid var(--border); padding-top: 0.7rem; line-height: 1.45; }
+    .side-footer { font-size: 0.73rem; color: var(--muted); padding-top: 0.7rem; line-height: 1.45; }
     .main-col { flex: 1; display: flex; flex-direction: column; min-width: 0; background: var(--bg); }
     .topbar {
       height: 48px;
@@ -567,8 +579,7 @@ HTML_PAGE = """<!doctype html>
       gap: 1rem;
       font-size: 0.78rem;
       color: var(--muted);
-      background: #ffffff;
-      border-bottom: 1px solid var(--border);
+      background: transparent;
       flex-shrink: 0;
     }
     .topbar-right {
@@ -579,15 +590,16 @@ HTML_PAGE = """<!doctype html>
     .status-dot { display: inline-flex; align-items: center; gap: 0.4rem; }
     .status-dot::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
     .chat-scroll {
-      flex: 0 1 auto;
+      flex: 1 1 0;
+      min-height: 0;
       overflow-y: auto;
-      padding: 1.5rem 1.5rem 0.75rem;
+      padding: 1.5rem 1.5rem 2rem;
       display: flex;
       flex-direction: column;
       align-items: center;
       width: 100%;
     }
-    .chat-scroll.is-empty { margin-top: auto; padding-top: 1.5rem; }
+    .chat-scroll.is-empty { flex: 0 1 auto; margin-top: auto; padding: 1.5rem 1.5rem 0.75rem; }
     .chat-thread { width: 100%; max-width: 720px; display: flex; flex-direction: column; gap: 1.35rem; }
     .hero { text-align: center; padding-bottom: 0.35rem; transition: opacity 0.25s ease, max-height 0.3s ease; max-height: 160px; overflow: hidden; }
     .hero.fade-out { opacity: 0; max-height: 0; padding: 0; pointer-events: none; }
@@ -790,14 +802,26 @@ HTML_PAGE = """<!doctype html>
     .btn-ir:hover { background: #1d4ed8; border-color: #1d4ed8; }
     .btn:disabled { opacity: 0.55; cursor: default; }
     .composer-dock {
+      flex-shrink: 0;
+      position: relative;
+      z-index: 2;
+      background: var(--bg);
       width: 100%; padding: 0.5rem 1.5rem 1.5rem; display: flex; flex-direction: column; align-items: center;
       margin-bottom: auto;
       transition: margin-top 0.35s cubic-bezier(0.22, 1, 0.36, 1);
     }
-    .composer-dock.is-bottom { margin-top: 0.25rem; margin-bottom: 0; }
-    .bottom-notes {
-      margin-top: auto; width: 100%; padding: 0.75rem 1.5rem 0.9rem;
-      text-align: center; font-size: 0.72rem; color: var(--muted); opacity: 0.78;
+    .composer-dock.is-bottom {
+      margin-top: 0;
+      margin-bottom: 0;
+      padding: 0.75rem 1.5rem 1.15rem;
+    }
+    .side-freshness {
+      display: block;
+      margin-top: 0.35rem;
+      font-size: 0.7rem;
+      color: var(--muted);
+      opacity: 0.85;
+      font-variant-numeric: tabular-nums;
     }
     .composer-pill {
       width: 100%; max-width: 720px; display: flex; align-items: center; gap: 0.5rem;
@@ -832,6 +856,7 @@ HTML_PAGE = """<!doctype html>
     <div class="side-footer">
       Sandbox · Local Ollama<br/>
       L3/L4 PII &amp; FERPA blocked
+      <span class="side-freshness" id="eduaiFreshnessLine" title="__FRESHNESS_TITLE__">__FRESHNESS_COMPACT__</span>
     </div>
   </aside>
 
@@ -870,9 +895,6 @@ HTML_PAGE = """<!doctype html>
         <div class="prompt-grid" id="promptGrid"></div>
       </div>
     </div>
-    <div class="bottom-notes">
-      Sandbox drafts only · Submissions route to the owning Domain Steward (Registrar, Provost, CFO, or IR Director) for certification
-    </div>
   </div>
 
   <script>
@@ -907,7 +929,9 @@ HTML_PAGE = """<!doctype html>
     function esc(s) {
       return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     }
-    function scrollBottom() { chatWrap.scrollTop = chatWrap.scrollHeight; }
+    function scrollBottom() {
+      requestAnimationFrame(() => { chatWrap.scrollTop = chatWrap.scrollHeight; });
+    }
 
     function renderStarters(list) {
       promptGrid.innerHTML = list.map(q => `
@@ -1501,7 +1525,14 @@ def _default_ai_runner(question: str, role: str) -> dict[str, object]:
         # Forward optional UI mode override (`data_sql` / `policy_qa`) and BI DuckDB path.
         fmode = _CURRENT_FORCE_MODE.get()
         eff_force = fmode if fmode in {"data_sql", "policy_qa"} else None
-        raw_res = ask_fn(question, role=role, force_mode=eff_force, duckdb_path=BI_DUCKDB_PATH)
+        # Share the exact `COOKBOOK_AUDIT_DB` + `COOKBOOK_SOURCE_DIR` index with `eduai_engine`.
+        rag_getter = mod.get("get_cookbook_rag_index")
+        rag_idx = (
+            rag_getter(db_path=COOKBOOK_AUDIT_DB, source_dir=COOKBOOK_SOURCE_DIR)
+            if callable(rag_getter)
+            else None
+        )
+        raw_res = ask_fn(question, role=role, force_mode=eff_force, duckdb_path=BI_DUCKDB_PATH, rag_index=rag_idx)
         # Normalize returned dict keys to strings for strict typing.
         if isinstance(raw_res, dict):
             return {str(k): v for k, v in raw_res.items()}
@@ -2545,6 +2576,25 @@ def _is_mlflow_enabled() -> bool:
     return res
 
 
+def _get_platform_status() -> dict[str, object]:
+    """Return cached `platform_status.json` or derive a live freshness summary from DuckDB."""
+    status_path = Path(os.getenv("EDUOSS_PLATFORM_STATUS_PATH", str(DEFAULT_PLATFORM_STATUS_PATH)))
+    cached = load_platform_status(status_path)
+    if cached is not None:
+        return cached
+    summary = build_platform_status_from_lakehouse(BI_DUCKDB_PATH)
+    return {
+        **summary.model_dump(),
+        "status_line": summary.format_quiet_line(),
+        "compact_line": summary.format_compact_line(),
+    }
+
+
+def _get_rbac_store() -> RbacPolicyStore:
+    db_path = Path(os.getenv("EDUOSS_RBAC_DB", str(REPO_ROOT / "data" / "audit" / "rbac_policy.db")))
+    return RbacPolicyStore(db_path)
+
+
 def render_portal_html(
     role: str,
     eduoss_env: str | None = None,
@@ -2576,6 +2626,7 @@ def render_portal_html(
         default_security_profile=EDUOSS_SECURITY_PROFILE,
         # Inject live institutional calendar provider, MLflow status, and RBAC console levels.
         calendar_provider=get_institutional_calendar_context,
+        platform_status_provider=_get_platform_status,
         ml_enabled_override=_is_mlflow_enabled(),
         console_levels=console_levels,
     )
@@ -2863,8 +2914,10 @@ class AssistantHandler(BaseHTTPRequestHandler):
             # Deliver the rendered HTML5 portal landing document.
             self._send_bytes(portal_html.encode("utf-8"), "text/html; charset=utf-8")
             return
+        # Normalize optional `/eduai/api/...` prefix so Caddy-proxied and direct calls share one router.
+        api_path = clean_path[6:] if clean_path.startswith("/eduai/api/") else clean_path
         # Return role-scoped query history and starter prompts respecting prompt retention mode.
-        if clean_path == "/api/history":
+        if api_path == "/api/history":
             user_email = self._resolve_user_email()
             retention_mode = resolve_prompt_retention_mode()
             payload = {
@@ -2877,7 +2930,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
             self._send_bytes(json.dumps(payload).encode("utf-8"), "application/json")
             return
         # Return institutional calendar milestones and conflict alerts for optional date/quarter args.
-        if clean_path == "/api/calendar":
+        if api_path == "/api/calendar":
             from urllib.parse import parse_qs
             from urllib.parse import urlparse as _urlparse
 
@@ -2889,12 +2942,38 @@ class AssistantHandler(BaseHTTPRequestHandler):
             cal_payload = get_institutional_calendar_context(target_date=dt_arg, quarter_label=q_arg)
             self._send_bytes(json.dumps(cal_payload, default=str).encode("utf-8"), "application/json")
             return
+        # Return quiet operational freshness metadata (`platform_status.json`) for Portal and EduAI.
+        if api_path == "/api/platform-status":
+            self._send_bytes(json.dumps(_get_platform_status(), default=str).encode("utf-8"), "application/json")
+            return
+        # Return RBAC-gated statutory filing vault manifests and recent restatement ledger entries.
+        if api_path == "/api/statutory-vault/status":
+            if role not in {"admin", "ir_analyst_user", "provost_user"}:
+                self._send_bytes(
+                    b'{"error":"Statutory filing vault requires admin, IR analyst, or executive access."}',
+                    "application/json",
+                    HTTPStatus.FORBIDDEN,
+                )
+                return
+            mirror_dir = Path(os.getenv("EDUOSS_STATUTORY_MIRROR_DIR", str(DEFAULT_VAULT_MIRROR_DIR)))
+            ledger_path = Path(os.getenv("EDUOSS_RESTATEMENT_LEDGER_PATH", str(DEFAULT_RESTATEMENT_LEDGER_PATH)))
+            vault_payload = {
+                "platform_status": _get_platform_status(),
+                "bundles": list_vault_bundles(
+                    mirror_dir,
+                    bucket=os.getenv("MINIO_BUCKET_STATUTORY", "lakehouse-statutory-filings"),
+                ),
+                "restatements": list_recent_restatements(ledger_path),
+                "can_dual_approve": role in {"admin", "ir_analyst_user"},
+            }
+            self._send_bytes(json.dumps(vault_payload, default=str).encode("utf-8"), "application/json")
+            return
         # Dispatch Cookbook CMS GET endpoints to `cookbook_api`.
         if clean_path.startswith("/cookbook-api/") and _cookbook_api.handle_cookbook_get(self, _cookbook_ctx(), clean_path, role):
             return
         # Poll async EduAI job status/results scoped to the caller's role and email.
-        if clean_path.startswith("/api/jobs/"):
-            job_id = clean_path.split("/api/jobs/", 1)[1].strip("/")
+        if api_path.startswith("/api/jobs/"):
+            job_id = api_path.split("/api/jobs/", 1)[1].strip("/")
             user_email = self._resolve_user_email()
             # Fetch job state while enforcing owner/role isolation on the queue.
             status, job_payload = get_job_queue().get_job(job_id, caller_role=role, caller_email=user_email)
@@ -2904,11 +2983,16 @@ class AssistantHandler(BaseHTTPRequestHandler):
         if "/api/" in self.path.split("?", 1)[0]:
             self._send_bytes(b'{"error":"Unknown API route."}', "application/json", HTTPStatus.NOT_FOUND)
             return
-        # Render the default EduAI interactive chat HTML page with active role and starters.
+        # Render the default EduAI interactive chat HTML page with active role, starters, and sidebar freshness.
+        plat = _get_platform_status()
+        freshness_title = html.escape(str(plat.get("status_line") or ""))
+        freshness_compact = html.escape(str(plat.get("compact_line") or plat.get("status_line") or ""))
         rendered = (
             HTML_PAGE.replace("__ACTIVE_ROLE__", role)
             .replace("__STARTERS_JSON__", json.dumps(_top_starters(role=role)))
             .replace("__COOKBOOK_BASE_JSON__", json.dumps(os.getenv("COOKBOOK_PUBLIC_URL", "/cookbook").rstrip("/")))
+            .replace("__FRESHNESS_TITLE__", freshness_title)
+            .replace("__FRESHNESS_COMPACT__", freshness_compact)
         )
         # Emit UTF-8 HTML document response for the interactive EduAI shell.
         self._send_bytes(rendered.encode("utf-8"), "text/html; charset=utf-8")
@@ -3154,8 +3238,52 @@ class AssistantHandler(BaseHTTPRequestHandler):
         # Route dispatch validates request fields per endpoint via `scripts.api_contracts`.
         if self.path.startswith("/cookbook-api/") and _cookbook_api.handle_cookbook_post(self, _cookbook_ctx(), self.path, role, payload):
             return
+        # Normalize optional `/eduai/api/...` prefix on POST API routes.
+        post_path = self.path.split("?", 1)[0]
+        api_post_path = post_path[6:] if post_path.startswith("/eduai/api/") else post_path
+        # POST Route 6a: Validate two-principal RBAC dual-control restatement and append hash-chained ledger proof.
+        if api_post_path == "/api/restatement/approve":
+            if role not in {"admin", "ir_analyst_user"}:
+                self._send_bytes(
+                    b'{"error":"Dual-control restatement requires an authorized Data Steward or IR Analyst role."}',
+                    "application/json",
+                    HTTPStatus.FORBIDDEN,
+                )
+                return
+            try:
+                req_obj = DualControlRestatementRequest.model_validate(payload)
+            except ValidationError as exc:
+                self._send_bytes(
+                    json.dumps({"error": format_validation_error(exc)}).encode("utf-8"),
+                    "application/json",
+                    HTTPStatus.BAD_REQUEST,
+                )
+                return
+            try:
+                ledger_path = Path(os.getenv("EDUOSS_RESTATEMENT_LEDGER_PATH", str(DEFAULT_RESTATEMENT_LEDGER_PATH)))
+                entry = validate_and_record_restatement(
+                    req_obj,
+                    rbac_store=_get_rbac_store(),
+                    ledger_path=ledger_path,
+                )
+            except PermissionError as exc:
+                self._send_bytes(
+                    json.dumps({"error": str(exc)}).encode("utf-8"),
+                    "application/json",
+                    HTTPStatus.FORBIDDEN,
+                )
+                return
+            except ValueError as exc:
+                self._send_bytes(
+                    json.dumps({"error": str(exc)}).encode("utf-8"),
+                    "application/json",
+                    HTTPStatus.BAD_REQUEST,
+                )
+                return
+            self._send_bytes(json.dumps(entry, default=str).encode("utf-8"), "application/json", HTTPStatus.OK)
+            return
         # POST Route 6b: Record strictly zero-PII thumbs feedback for MLflow prompt A/B analysis.
-        if self.path == "/api/feedback":
+        if api_post_path == "/api/feedback":
             try:
                 fb = EduAiFeedbackRequest.model_validate(payload)
             except ValidationError as exc:
@@ -3192,7 +3320,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
             self._send_bytes(b'{"recorded":true}', "application/json", HTTPStatus.OK)
             return
         # POST Route 7: Submit a validated EduAI draft to Superset SQL Lab + Frappe Helpdesk.
-        if self.path == "/api/escalate":
+        if api_post_path == "/api/escalate":
             # Validate escalation payload via `EduAiEscalateRequest` before creating draft artifacts.
             try:
                 esc_req = EduAiEscalateRequest.model_validate(payload)
