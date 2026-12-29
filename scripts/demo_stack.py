@@ -5,10 +5,13 @@ from __future__ import annotations
 
 import argparse
 import io
+import ipaddress
 import json
 import os
 import platform
 import shutil
+import re
+import socket
 import subprocess
 import sys
 import time
@@ -65,6 +68,46 @@ PROD_COMPOSE_FILE = "deploy/docker-compose.prod.yml"
 DEV_COMPOSE_FILE = "deploy/docker-compose.dev.yml"
 DEFAULT_DEMO_TLS_DIR = Path.home() / ".eduoss" / "demo-tls"
 _DEMO_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1"})
+
+
+def resolve_lan_hostname() -> str:
+    """Resolve a lowercase RFC 3986 `.local` mDNS hostname for cross-device LAN development."""
+    raw = ""
+    if sys.platform == "darwin":
+        res = subprocess.run(
+            ["scutil", "--get", "LocalHostName"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            raw = res.stdout.strip()
+    if not raw:
+        raw = socket.gethostname().split(".", 1)[0].strip()
+    cleaned = re.sub(r"[^a-z0-9-]", "-", raw.lower()).strip("-") or "localhost"
+    return cleaned if cleaned == "localhost" else f"{cleaned}.local"
+
+
+def sync_demo_localhost_redirect(domain: str, *, tls_dir: Path | None = None) -> Path:
+    """Maintain a demo-only `localhost -> https://<domain>` redirect when bound to a non-loopback host."""
+    target = (tls_dir or DEFAULT_DEMO_TLS_DIR).expanduser().resolve()
+    sites_dir = target / "demo-sites"
+    sites_dir.mkdir(parents=True, exist_ok=True)
+    redir_file = sites_dir / "localhost-redirect.caddy"
+    norm = domain.strip().lower()
+    if norm and norm not in _DEMO_LOOPBACK_HOSTS:
+        redir_file.write_text(
+            "localhost {\n"
+            "\ttls internal\n"
+            f"\tredir https://{norm}{{uri}} temporary\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        if os.name != "nt":
+            os.chmod(redir_file, 0o644)
+    elif redir_file.exists():
+        redir_file.unlink()
+    return redir_file
 
 
 def build_demo_env(
@@ -994,6 +1037,8 @@ def _resolve_demo_context(
     else:
         merged_profiles = tuple(dict.fromkeys(raw_profiles))
     host_clean = (host or "").strip().lower()
+    if host_clean in {"lan", "auto"}:
+        host_clean = resolve_lan_hostname()
     if host_clean:
         provision_env = {
             **provision_env,
@@ -1131,13 +1176,35 @@ def ensure_demo_local_ca(
     return {"dir": target, "cert": cert_path, "key": key_path, "caddy": caddy_snip}
 
 
+def _is_loopback_or_lan_demo_host(domain: str) -> bool:
+    """Return True only for loopback, `.local` mDNS LAN hosts, or private RFC 1918 IPs (never public domains)."""
+    host = domain.strip().lower().strip("[]")
+    if host in {"", "localhost", "127.0.0.1", "::1"} or host.endswith((".localhost", ".local")):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+        return ip.is_loopback or ip.is_private
+    except ValueError:
+        return False
+
+
+def _is_demo_internal_tls(env: dict[str, str]) -> bool:
+    """Return True when running demo mode with internal TLS on loopback or a local LAN dev host."""
+    return (
+        (env.get("EDUOSS_ENV") or "demo").strip().lower() == "demo"
+        and (env.get("EDUOSS_SECURITY_PROFILE") or "demo").strip().lower() == "demo"
+        and (env.get("EDUOSS_TLS_MODE") or "internal").strip().lower() == "internal"
+        and _is_loopback_or_lan_demo_host(env.get("EDUOSS_DOMAIN") or "localhost")
+    )
+
+
 def _demo_tls_overlay_files(
     repo_root: Path,
     env: dict[str, str],
     *,
     dry_run: bool = False,
 ) -> tuple[str, ...]:
-    if not _is_demo_loopback_tls(env):
+    if not _is_demo_internal_tls(env):
         return ()
     overlay_rel = "deploy/docker-compose.demo-tls.yml"
     if not (repo_root / overlay_rel).is_file():
@@ -1145,6 +1212,7 @@ def _demo_tls_overlay_files(
     tls_dir = Path(env.get("EDUOSS_DEMO_TLS_DIR") or DEFAULT_DEMO_TLS_DIR)
     if not dry_run:
         paths = ensure_demo_local_ca(tls_dir)
+        sync_demo_localhost_redirect(env.get("EDUOSS_DOMAIN", "localhost"), tls_dir=paths["dir"])
         env["EDUOSS_DEMO_TLS_DIR"] = str(paths["dir"])
     else:
         env.setdefault("EDUOSS_DEMO_TLS_DIR", str(tls_dir))

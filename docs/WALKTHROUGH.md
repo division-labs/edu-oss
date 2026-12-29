@@ -32,7 +32,7 @@ Open `https://localhost/`, accept Caddy's local self-signed certificate once, an
 | `/superset/` | Apache Superset | All roles | Certified multi-tab dashboards, college RLS, and SQL Lab |
 | `/eduai/` | EduAI | All roles | Local Ollama Text-to-SQL gated to `L1`/`L2` views with ticket escalation |
 | `/helpdesk/`, `/help/`, `/kanban/`, `/hub/` | Frappe Helpdesk | All roles (agents vs. customers) | 4-tier SLA intake, customer portal, Scrumban board, and analyst hub |
-| `/projects/` | Projects | All roles (`admin`/`ir_analyst` edit, others view) | Epics, term-card Gantt timeline, SOP cycles, Work Reports, and effort scales |
+| `/projects/` | Projects | `admin`, `ir_analyst` | Internal IR/data team Epics, term-card Gantt timeline, SOP cycles, Work Reports, and effort scales (hidden from `provost_user`/`dean_eng_user` by default) |
 | `/cookbook/` | EduOSS Cookbook | All roles | Editable SQL recipes, Medallion catalog, glossary, and SOP runbooks |
 | `/dba/` | Tabularis Web | `admin` (full), `ir_analyst` (RO) | Role-isolated web SQL, visual EXPLAIN, and `L2` Parquet export |
 | `/ide/` | VSCodium Web | `admin`, `ir_analyst` | Browser workbench for dbt, SQLFluff, Python, and `L2` ML notebooks |

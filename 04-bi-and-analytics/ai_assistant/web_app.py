@@ -1278,7 +1278,7 @@ def _projects_rbac_level(email: str, role: str) -> str:
         store = _get_rbac_store()
         eff = store.resolve_effective_access(email=email or role, groups=[role] if role else [])
         lvl = str(getattr(eff.permissions.consoles, "projects", "none") or "none").strip().lower()
-        if lvl != "none":
+        if lvl in {"none", "read", "write_trigger", "admin"} and (eff.role_ids or lvl != "none"):
             return lvl
     except (OSError, ValueError, RuntimeError):
         pass
@@ -1286,7 +1286,7 @@ def _projects_rbac_level(email: str, role: str) -> str:
         return "admin"
     if role == "ir_analyst_user":
         return "write_trigger"
-    if role in {"provost_user", "dean_eng_user", "internal_auditor"}:
+    if role == "internal_auditor":
         return "read"
     return "none"
 

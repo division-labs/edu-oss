@@ -95,5 +95,5 @@ flowchart LR
 | **Dagster OSS** | Asset orchestration, `03:30 AM` ET overnight ELT, calendar & MAD drift sensors | Local UI (no login in dev) | [`/dagster/`](https://localhost/dagster/) |
 | **OpenMetadata Catalog** | Column lineage, Domain Stewards, Business Glossary & synced dbt Data Quality | `admin@open-metadata.org` / `admin` | [`/governance/`](https://localhost/governance/) |
 | **Frappe Helpdesk & `EduOSS Hub`** | 4-Tier SLA Service Desk, `EduOSS Kanban` (`/kanban/`) & PM Dashboard | `Administrator` / `admin` · `ir_analyst@eduoss.local` / `analyst` | [`/helpdesk/`](https://localhost/helpdesk/) |
-| **Projects (`/projects/`)** | Epics, term-card Gantt timeline, SOP Cycles, Work Reports & Effort Scales | OIDC SSO (`admin`/`ir_analyst` edit, `provost_user`/`dean_eng_user` view) | [`/projects/`](https://localhost/projects/) |
+| **Projects (`/projects/`)** | Epics, term-card Gantt timeline, SOP Cycles, Work Reports & Effort Scales | OIDC SSO (`admin`, `ir_analyst`, hidden from `provost_user`/`dean_eng_user` by default) | [`/projects/`](https://localhost/projects/) |
 | **MinIO S3 Console** | Versioned Bronze/Silver/Gold Zstd Parquet & `lakehouse-statutory-filings` vault (`manifest.json`, `receipts/`) | `minioadmin` / `change_me_local_minio` (scoped `statutory-reader` in standup) | [`/minio/`](https://localhost/minio/) |

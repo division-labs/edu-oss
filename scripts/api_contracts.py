@@ -616,20 +616,231 @@ class WorkReportSummary(BaseModel):
     completed_epics: int = Field(default=0, ge=0)
 
 
+_SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
+
+RetentionAnchorKind = Literal[
+    "term_turnover",
+    "award_year_end",
+    "last_attended_award_year_end",
+    "final_financial_report",
+    "agreement_expiration",
+    "completion_date",
+    "fiscal_year_close",
+    "last_use",
+    "underlying_record",
+    "permanent",
+]
+SanitizationMethod = Literal["clear", "crypto_erase", "protected_permanent"]
+DispositionMode = Literal["report_only", "approved_execute"]
+
+
 class RetentionPolicyRule(BaseModel):
-    """Declarative records retention & defensible disposition rule for `#302` (GLBA / HEA Title IV)."""
+    """Declarative records retention & defensible disposition rule (GLBA / HEA Title IV / FERPA / NIST SP 800-88)."""
 
     record_class: str = Field(..., min_length=2, max_length=96)
-    authority: str = Field(..., min_length=2, max_length=160)
+    data_store: str = Field(default="", max_length=160)
+    authority: str = Field(..., min_length=2, max_length=200)
+    authority_verified_as_of: str = Field(default="", max_length=16)
+    jurisdiction_schedule_ref: str = Field(default="", max_length=120)
+    retention_anchor: RetentionAnchorKind = "fiscal_year_close"
     min_retention_days: int = Field(..., ge=0, le=36500)
     max_retention_days: int | None = Field(default=None, ge=1, le=36500)
-    disposition_action: Literal["archive_worm", "purge_verified", "hold"] = "archive_worm"
+    disposition_action: Literal["archive_worm", "purge_verified", "archival_review", "hold"] = "archive_worm"
+    sanitization_method: SanitizationMethod = "clear"
+    never_purge: bool = False
+    external_attestation_required: bool = False
+    statutory_erasure_exemption: str = Field(default="", max_length=200)
+    notes: str = Field(default="", max_length=400)
+
+    @field_validator("authority_verified_as_of")
+    @classmethod
+    def _validate_authority_date(cls, value: str) -> str:
+        if not _ISO_DATE_RE.fullmatch(value):
+            raise ValueError("authority_verified_as_of must be YYYY-MM-DD or empty.")
+        return value
 
     @model_validator(mode="after")
     def _validate_window(self) -> RetentionPolicyRule:
         if self.max_retention_days is not None and self.max_retention_days < self.min_retention_days:
             raise ValueError("max_retention_days cannot be less than min_retention_days.")
+        if self.never_purge and self.disposition_action == "purge_verified":
+            raise ValueError("never_purge=True cannot pair with disposition_action='purge_verified'.")
         return self
+
+
+class LegalHoldSpec(BaseModel):
+    """Active or released litigation, FERPA inspection (`34 CFR § 99.10(e)`), or Title IV audit hold (`34 CFR § 668.24(e)(3)`)."""
+
+    hold_id: str = Field(..., min_length=2, max_length=64)
+    hold_type: Literal["legal_hold", "ferpa_inspection_request", "title_iv_audit", "irb_hold"] = "legal_hold"
+    reason: str = Field(..., min_length=3, max_length=300)
+    issued_by: str = Field(..., min_length=2, max_length=120)
+    issued_at_utc: str = Field(..., min_length=10, max_length=64)
+    scope_record_classes: list[str] = Field(default_factory=list)
+    scope_term_codes: list[str] = Field(default_factory=list)
+    scope_offices: list[str] = Field(default_factory=list)
+    scope_record_ids: list[str] = Field(default_factory=list)
+    scope_custodians: list[str] = Field(default_factory=list)
+    review_due_utc: str = Field(default="", max_length=64)
+    released_by: str = Field(default="", max_length=120)
+    released_at_utc: str = Field(default="", max_length=64)
+    release_reason: str = Field(default="", max_length=300)
+    active: bool = True
+
+    @model_validator(mode="after")
+    def _validate_release_audit(self) -> LegalHoldSpec:
+        if not self.active and (bool(self.released_by) != bool(self.released_at_utc)):
+            raise ValueError("Released legal holds must record both released_by and released_at_utc.")
+        return self
+
+
+class RetentionPolicyConfig(BaseModel):
+    """Platform-wide declarative retention & disposition policy (`deploy/retention_policy.json`)."""
+
+    schema_version: Literal["1.0"] = "1.0"
+    policy_verified_as_of: str = Field(default="2026-12-23", max_length=16)
+    kanban_sweep_after_days: int = Field(default=7, ge=1, le=90)
+    frappe_warm_days: int = Field(default=365, ge=30, le=3650)
+    disposition_mode: DispositionMode = "report_only"
+    require_dual_control_approval: bool = True
+    glba_annual_review_required: bool = True
+    itsm_archive_bucket: str = Field(default="lakehouse-itsm-archive", min_length=3, max_length=63)
+    rules: list[RetentionPolicyRule] = Field(default_factory=list)
+    active_holds: list[LegalHoldSpec] = Field(default_factory=list)
+
+    @field_validator("policy_verified_as_of")
+    @classmethod
+    def _validate_policy_date(cls, value: str) -> str:
+        if not _ISO_DATE_RE.fullmatch(value):
+            raise ValueError("policy_verified_as_of must be YYYY-MM-DD.")
+        return value
+
+
+class ArchivedTicketRecord(BaseModel):
+    """Lossless cold SQL archive record preserving multi-year Work Report flow stats and retention metadata."""
+
+    ticket_id: str = Field(..., min_length=1, max_length=64)
+    subject: str = Field(default="", max_length=300)
+    status: str = Field(default="Archived", max_length=32)
+    ticket_type: str = Field(default="", max_length=96)
+    priority: str = Field(default="Medium", max_length=32)
+    agent_group: str = Field(default="", max_length=64)
+    creation: str = Field(default="", max_length=64)
+    first_responded_on: str = Field(default="", max_length=64)
+    resolution_date: str = Field(default="", max_length=64)
+    closed_at: str = Field(default="", max_length=64)
+    total_hold_time: float = Field(default=0.0, ge=0.0)
+    agreement_status: str = Field(default="", max_length=32)
+    user_tags: list[str] = Field(default_factory=list)
+    effort_band: str | None = Field(default=None, max_length=24)
+    effort_scale_id: str | None = Field(default=None, max_length=48)
+    epic_id: str = Field(default="", max_length=64)
+    work_category: str = Field(default="", max_length=64)
+    owner_office: str = Field(default="", max_length=32)
+    academic_term: str = Field(default="", max_length=16)
+    academic_year: str = Field(default="", max_length=16)
+    requesting_unit: str = Field(default="", max_length=120)
+    active_business_days: float = Field(default=0.0, ge=0.0)
+    wait_on_hold_days: float = Field(default=0.0, ge=0.0)
+    hours_logged: float | None = Field(default=None, ge=0.0)
+    retention_class: str = Field(default="general_helpdesk_tickets", max_length=96)
+    retain_until_fy: str = Field(default="", max_length=16)
+    legal_hold: bool = False
+    archived_to_sql_at_utc: str = Field(..., min_length=10, max_length=64)
+    payload_sha256: str = Field(..., min_length=64, max_length=64)
+
+
+class ArchivedCommunicationRecord(BaseModel):
+    """Cold SQL archive record for ticket comments / email correspondence (`archive_itsm.communications`)."""
+
+    comm_id: str = Field(..., min_length=1, max_length=64)
+    ticket_id: str = Field(..., min_length=1, max_length=64)
+    academic_year: str = Field(default="", max_length=16)
+    term_code: str = Field(default="", max_length=16)
+    sender_role: str = Field(default="", max_length=64)
+    sent_at_utc: str = Field(default="", max_length=64)
+    content_sha256: str = Field(..., min_length=64, max_length=64)
+    content: str = Field(default="")
+
+
+class ArchivedAttachmentRecord(BaseModel):
+    """Cold SQL + MinIO WORM archive metadata for ticket attachments (`archive_itsm.attachments`)."""
+
+    attachment_id: str = Field(..., min_length=1, max_length=64)
+    ticket_id: str = Field(..., min_length=1, max_length=64)
+    academic_year: str = Field(default="", max_length=16)
+    term_code: str = Field(default="", max_length=16)
+    file_name: str = Field(..., min_length=1, max_length=255)
+    worm_object_key: str = Field(..., min_length=1, max_length=512)
+    size_bytes: int = Field(default=0, ge=0)
+    content_sha256: str = Field(..., min_length=64, max_length=64)
+
+
+class DispositionCandidate(BaseModel):
+    """Evaluated record/partition candidate in an Annual Disposition Review Manifest."""
+
+    record_id: str = Field(..., min_length=1, max_length=128)
+    record_class: str = Field(..., min_length=2, max_length=96)
+    authority: str = Field(..., min_length=2, max_length=200)
+    anchor_date: str = Field(..., min_length=10, max_length=16)
+    eligible_after_date: str = Field(..., min_length=10, max_length=16)
+    sanitization_method: SanitizationMethod
+    status: Literal[
+        "eligible_for_disposition",
+        "pending_archival_review",
+        "retained_within_floor",
+        "held_suspended",
+        "protected_permanent",
+    ]
+    hold_ids: list[str] = Field(default_factory=list)
+    reason: str = Field(default="", max_length=300)
+
+
+class DispositionReviewManifest(BaseModel):
+    """Annual FY-close Disposition Review Manifest (`report_only` default, `16 CFR § 314.4(c)(6)(ii)`)."""
+
+    manifest_id: str = Field(..., min_length=4, max_length=64)
+    generated_at_utc: str = Field(..., min_length=10, max_length=64)
+    as_of_date: str = Field(..., min_length=10, max_length=16)
+    disposition_mode: DispositionMode
+    glba_annual_policy_review_due: bool = True
+    eligible_count: int = Field(default=0, ge=0)
+    archival_review_count: int = Field(default=0, ge=0)
+    held_count: int = Field(default=0, ge=0)
+    retained_count: int = Field(default=0, ge=0)
+    protected_permanent_count: int = Field(default=0, ge=0)
+    candidates: list[DispositionCandidate] = Field(default_factory=list)
+    manifest_sha256: str = Field(..., min_length=64, max_length=64)
+
+
+class SanitizationCertificate(BaseModel):
+    """Immutable, zero-PII, hash-chained NIST SP 800-88 Rev. 2 Certificate of Sanitization / Destruction."""
+
+    certificate_id: str = Field(..., min_length=4, max_length=64)
+    manifest_id: str = Field(..., min_length=4, max_length=64)
+    manifest_sha256: str = Field(..., min_length=64, max_length=64)
+    executed_at_utc: str = Field(..., min_length=10, max_length=64)
+    approver_1: str = Field(..., min_length=2, max_length=120)
+    approver_2: str = Field(..., min_length=2, max_length=120)
+    purged_record_ids: list[str] = Field(default_factory=list)
+    purged_by_class: dict[str, int] = Field(default_factory=dict)
+    sanitization_methods: dict[str, SanitizationMethod] = Field(default_factory=dict)
+    held_skipped_count: int = Field(default=0, ge=0)
+    agreement_ref: str = Field(default="", max_length=120)
+    external_attestation_required: bool = False
+    prev_sha256: str = Field(..., min_length=64, max_length=64)
+    entry_sha256: str = Field(..., min_length=64, max_length=64)
+
+    @field_validator("purged_record_ids")
+    @classmethod
+    def _reject_direct_pii_in_permanent_certificate(cls, values: list[str]) -> list[str]:
+        for item in values:
+            if "@" in item or _SSN_RE.search(item):
+                raise ValueError(
+                    "SanitizationCertificate.purged_record_ids must never contain raw PII "
+                    "(emails or SSNs); record opaque ticket IDs, partition keys, or salted digests."
+                )
+        return values
 
 
 class ExportBundleManifest(BaseModel):

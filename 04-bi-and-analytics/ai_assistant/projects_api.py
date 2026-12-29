@@ -87,7 +87,7 @@ def resolve_projects_access_level(ctx: ProjectsContext, email: str, role: str) -
         return "admin"
     if role == "ir_analyst_user":
         return "write_trigger"
-    if role in {"provost_user", "dean_eng_user", "internal_auditor"}:
+    if role == "internal_auditor":
         return "read"
     return "none"
 
@@ -536,6 +536,26 @@ def _list_statutory_vault_bundles() -> list[dict[str, Any]]:
         return []
 
 
+def _merge_live_and_archived_tickets(live_tickets: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Combine live Frappe tickets with cold `archive_itsm.tickets` (deduped so live rows win)."""
+    try:
+        from scripts.retention_engine import load_archived_tickets_for_work_report
+
+        archived = load_archived_tickets_for_work_report()
+    except (OSError, ValueError, ImportError):
+        return live_tickets
+    if not archived:
+        return live_tickets
+    seen = {str(t.get("name") or "") for t in live_tickets if t.get("name")}
+    merged = list(live_tickets)
+    for row in archived:
+        tid = str(row.get("name") or "")
+        if tid and tid not in seen:
+            seen.add(tid)
+            merged.append(row)
+    return merged
+
+
 def build_projects_state_payload(
     ctx: ProjectsContext,
     *,
@@ -692,7 +712,7 @@ def build_projects_state_payload(
     work_report = _projects_store.compute_work_report(
         epics=enriched_epics,
         scale=default_scale,
-        frappe_tickets=live_tickets,
+        frappe_tickets=_merge_live_and_archived_tickets(live_tickets),
         owner_office=owner_office,
         milestones=milestones,
     ).model_dump()
@@ -847,7 +867,7 @@ def handle_projects_get(
         report = _projects_store.compute_work_report(
             epics=epics,
             scale=scale,
-            frappe_tickets=live_tickets,
+            frappe_tickets=_merge_live_and_archived_tickets(live_tickets),
             window_kind=window_kind,
             period_label=period_label,
             owner_office=office,

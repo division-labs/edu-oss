@@ -511,6 +511,8 @@
 	import eduoss_routes
 }
 
+import /etc/caddy/demo-ca/demo-sites/*.caddy
+
 # Internal-only Ollama gateway so containers on eduoss_data_internal (internal: true)
 # reach Host Metal or remote GPU Ollama without any public internet egress.
 http://:11434 {

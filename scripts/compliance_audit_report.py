@@ -184,6 +184,7 @@ def generate_compliance_report(
     r"""Build and write quarterly FERPA, pgaudit, Sandbox, EduAI, and Standards Verification artifacts."""
     if str(REPO_ROOT) not in sys.path:
         sys.path.insert(0, str(REPO_ROOT))
+    from scripts.retention_engine import summarize_retention_audit_status
     from scripts.verification_ledger import DEFAULT_VERIFICATION_LEDGER, summarize_verification_ledger
 
     v_ledger = verification_ledger_path or DEFAULT_VERIFICATION_LEDGER
@@ -196,6 +197,7 @@ def generate_compliance_report(
         "superset_stale_sandboxes": inspect_stale_superset_sandboxes(stale_days=stale_days),
         "eduai_audit_summary": inspect_eduai_audit(audit_path=audit_path),
         "standards_verification_ledger": summarize_verification_ledger(v_ledger),
+        "retention_and_disposition": summarize_retention_audit_status(),
     }
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -208,6 +210,7 @@ def generate_compliance_report(
     sb = report["superset_stale_sandboxes"]
     ai = report["eduai_audit_summary"]
     vl = report["standards_verification_ledger"]
+    rd = report["retention_and_disposition"]
     md_lines = [
         f"# Quarterly FERPA & Security Compliance Audit ({stamp})",
         "",
@@ -222,6 +225,7 @@ def generate_compliance_report(
         f"| Superset 90-Day Stale Sandboxes | `{sb['status']}` | Total `[Sandbox]`: `{sb['sandbox_count']}` · Stale (> {stale_days}d): `{len(sb['stale_sandboxes'])}` |",
         f"| EduAI Audit Chain & PII Blocks | `{ai['status']}` | Chain valid: `{ai['chain_valid']}` · Total: `{ai['total_entries']}` · Blocked: `{ai['blocked_total']}` · Retention: `{ai['prompt_retention_mode']}` ({ai['audit_retention_days']}d) |",
         f"| Standards Verification Ledger | `{vl['status']}` | Chain valid: `{vl['chain_valid']}` · Tracked: `{vl['standards_tracked']}` · `{vl['counts_by_status']}` |",
+        f"| Statutory Retention & Disposition | `{rd['status']}` | Verified: `{rd['policy_verified_as_of']}` · Mode: `{rd['disposition_mode']}` · Active holds: `{rd['active_legal_holds']}` (overdue review: `{rd['overdue_hold_reviews']}`) · Cold SQL tickets: `{rd['archived_sql_tickets']}` · Cert chain valid: `{rd['certificate_chain_valid']}` (`{rd['certificate_count']}`) |",
         "",
         "## Blocked EduAI Sensitivity / RBAC Breakdown",
         "",
