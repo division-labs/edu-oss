@@ -1,0 +1,52 @@
+# Version-controlled Frappe Helpdesk Knowledge Base categories (#298).
+# Data reference, SQL recipes, and technical SOPs live in the Data Cookbook (/cookbook/).
+# Frappe Helpdesk KB focuses strictly on ticketing intake, policy routing, and response craft.
+categories:
+  - slug: requester-guide
+    category_name: "General"
+    directory: "01_requester_guide"
+    default_visibility: "Customers"
+    is_response_template_category: false
+    order: 1
+    description: "Campus-facing guides for scoping data requests, understanding FERPA and GLBA boundaries, and planning around academic calendar windows."
+
+  - slug: external-legal
+    category_name: "External, Legal & Special Inquiries"
+    directory: "02_external_legal"
+    default_visibility: "Private"
+    is_response_template_category: false
+    order: 2
+    description: "Routing guides for public records (FOIA), subpoenas, media requests, rankings, grant proposals, external researchers, and student or family inquiries."
+
+  - slug: templates-campus
+    category_name: "Response Templates - Campus Requesters"
+    directory: "03_templates_campus"
+    default_visibility: "Private"
+    is_response_template_category: true
+    order: 3
+    description: "Warm, clear agent response templates for campus requesters, mirrored as 1-click Saved Replies."
+
+  - slug: templates-compliance-external
+    category_name: "Response Templates - Compliance, Stewards & External Contacts"
+    directory: "04_templates_compliance_external"
+    default_visibility: "Private"
+    is_response_template_category: true
+    order: 4
+    description: "Respectful, zero-blame agent response templates for FERPA/GLBA boundaries, accidental PII handling, steward sign-offs, and external routing."
+
+# Higher-ed RediSearch deflection synonyms synced into Frappe `HD Synonyms` (v16.4.0).
+synonyms:
+  - word: "banner"
+    synonyms: ["sis", "colleague", "peoplesoft", "jenzabar", "workday"]
+  - word: "census"
+    synonyms: ["snapshot", "freeze", "official"]
+  - word: "headcount"
+    synonyms: ["enrollment", "students", "fte"]
+  - word: "dfw"
+    synonyms: ["withdraw", "fail", "bottleneck", "grades"]
+  - word: "ntr"
+    synonyms: ["tuition", "discount", "aid"]
+  - word: "fafsa"
+    synonyms: ["finaid", "fti", "sai", "glba"]
+  - word: "ferpa"
+    synonyms: ["privacy", "suppression", "confidential", "optout"]

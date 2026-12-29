@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import json
 import os
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote as url_quote
 
 from dotenv import load_dotenv
-from markdown_it import MarkdownIt
 import requests
 
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -17,10 +18,15 @@ if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
 from frappe_client import SharedFrappeClient
+from kb_desk_loader import (
+    RETIRED_KB_ARTICLE_TITLES,
+    RETIRED_SAVED_REPLY_TITLES,
+    load_kb_desk_bundle,
+    render_saved_reply_html,
+    render_tiptap_html,
+)
 
 load_dotenv()
-
-MD_RENDERER = MarkdownIt("commonmark").enable("table")
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SCRIPTS_DIR = str(_REPO_ROOT / "scripts")
@@ -29,7 +35,6 @@ if _SCRIPTS_DIR not in sys.path:
 from runtime_env import (
     is_production_env as is_production_env,
     origin_for_prefixed_url as _origin_for_prefixed_url,
-    resolve_blueprint_path,
 )
 from runtime_secrets import get_secret
 from service_clients import login_superset
@@ -259,7 +264,7 @@ class FrappeClient(SharedFrappeClient):
     ) -> str:
         r = self.session.get(
             f"{self.base_url}/api/resource/HD Article Category",
-            params={"filters": f'[["category_name","=","{category_name}"]]'},
+            params={"filters": json.dumps([["category_name", "=", category_name]])},
             timeout=15,
         )
         r.raise_for_status()
@@ -290,11 +295,13 @@ class FrappeClient(SharedFrappeClient):
         category: str,
         *,
         visibility: str = "Customers",
+        placeholders: Mapping[str, str] | None = None,
+        overwrite_existing: bool = True,
     ) -> str:
-        html_content = MD_RENDERER.render(markdown_text)
+        html_content = render_tiptap_html(markdown_text, placeholders=placeholders)
         r = self.session.get(
             f"{self.base_url}/api/resource/HD Article",
-            params={"filters": f'[["title","=","{title}"]]'},
+            params={"filters": json.dumps([["title", "=", title]])},
             timeout=15,
         )
         r.raise_for_status()
@@ -307,11 +314,25 @@ class FrappeClient(SharedFrappeClient):
         }
         if existing:
             art_name = str(existing[0]["name"])
-            self.session.put(
-                f"{self.base_url}/api/resource/HD Article/{art_name}",
-                json=payload,
-                timeout=15,
-            ).raise_for_status()
+            if overwrite_existing:
+                put_resp = self.session.put(
+                    f"{self.base_url}/api/resource/HD Article/{art_name}",
+                    json=payload,
+                    timeout=15,
+                )
+                if put_resp.status_code == 417:
+                    # Frappe v16 forbids moving the last article out of a non-General category;
+                    # deleting the obsolete category moves its final article to General automatically.
+                    cur_art = self.session.get(f"{self.base_url}/api/resource/HD Article/{art_name}", timeout=15)
+                    old_cat = str((cur_art.json().get("data") or {}).get("category") or "") if cur_art.ok else ""
+                    if old_cat and old_cat != category:
+                        self.session.delete(f"{self.base_url}/api/resource/HD Article Category/{old_cat}", timeout=15)
+                        put_resp = self.session.put(
+                            f"{self.base_url}/api/resource/HD Article/{art_name}",
+                            json=payload,
+                            timeout=15,
+                        )
+                put_resp.raise_for_status()
             return art_name
         res = self.session.post(
             f"{self.base_url}/api/resource/HD Article",
@@ -328,17 +349,21 @@ class FrappeClient(SharedFrappeClient):
             if not idx_resp.ok:
                 print(f"Warning: helpdesk.search.build_index returned {idx_resp.status_code}: {idx_resp.text[:200]}")
             else:
-                for _ in range(2):
+                for query in ("ferpa", "request"):
                     self.session.post(
                         f"{self.base_url}/api/method/helpdesk.api.article.search",
-                        json={"query": "census"},
+                        json={"query": query},
                         timeout=30,
                     )
         except requests.RequestException as exc:
             print(f"Warning: helpdesk.search.build_index skipped: {exc}")
 
-    def cleanup_upstream_defaults(self) -> None:
-        """Remove upstream Frappe Helpdesk SaaS boilerplate items not part of edu-oss."""
+    def cleanup_upstream_defaults(
+        self,
+        *,
+        keep_categories: set[str] | None = None,
+    ) -> None:
+        """Remove upstream Frappe boilerplate and legacy Cookbook-duplicated KB items (#298)."""
         for subject in ("Welcome to Helpdesk",):
             r = self.session.get(
                 f"{self.base_url}/api/resource/HD Ticket",
@@ -358,15 +383,37 @@ class FrappeClient(SharedFrappeClient):
             for row in comm_resp.json().get("data", []):
                 self.session.delete(f"{self.base_url}/api/resource/Communication/{row['name']}", timeout=15)
 
-        for art_title in ("Introduction",):
+        # Frappe Helpdesk v16 reserves "General" permanently and blocks deleting its last article.
+        # Archive any undeletable "Introduction" boilerplate as Private so it stays out of portals.
+        for art_title in RETIRED_KB_ARTICLE_TITLES:
             r = self.session.get(
                 f"{self.base_url}/api/resource/HD Article",
-                params={"filters": f'[["title","=","{art_title}"]]'},
+                params={"filters": json.dumps([["title", "=", art_title]]), "fields": '["name","category"]'},
                 timeout=15,
             )
             if r.ok:
                 for row in r.json().get("data", []):
-                    self.session.delete(f"{self.base_url}/api/resource/HD Article/{row['name']}", timeout=15)
+                    art_id = str(row["name"])
+                    del_resp = self.session.delete(f"{self.base_url}/api/resource/HD Article/{art_id}", timeout=15)
+                    if not del_resp.ok:
+                        self.session.put(
+                            f"{self.base_url}/api/resource/HD Article/{art_id}",
+                            json={"status": "Archived", "visibility": "Private"},
+                            timeout=15,
+                        )
+
+        for reply_title in RETIRED_SAVED_REPLY_TITLES:
+            r = self.session.get(
+                f"{self.base_url}/api/resource/HD Saved Reply",
+                params={"filters": json.dumps([["name", "=", reply_title]])},
+                timeout=15,
+            )
+            if r.ok:
+                for row in r.json().get("data", []):
+                    self.session.delete(
+                        f"{self.base_url}/api/resource/HD Saved Reply/{url_quote(str(row['name']), safe='')}",
+                        timeout=15,
+                    )
 
         for team_name in ("Billing", "Product Experts"):
             r = self.session.get(
@@ -398,15 +445,16 @@ class FrappeClient(SharedFrappeClient):
                 timeout=15,
             )
 
+        protected_cats = keep_categories if keep_categories is not None else {"General"}
         for cat_row in self.session.get(
             f"{self.base_url}/api/resource/HD Article Category",
             params={"fields": '["name","category_name"]', "limit_page_length": 50},
             timeout=15,
         ).json().get("data", []):
-            if cat_row.get("category_name") != "General":
+            if str(cat_row.get("category_name") or "") not in protected_cats:
                 arts = self.session.get(
                     f"{self.base_url}/api/resource/HD Article",
-                    params={"filters": f'[["category","=","{cat_row["name"]}"]]'},
+                    params={"filters": json.dumps([["category", "=", cat_row["name"]]])},
                     timeout=15,
                 )
                 if arts.ok and not arts.json().get("data"):
@@ -825,23 +873,35 @@ class FrappeClient(SharedFrappeClient):
         }
         self.upsert_resource("HD Ticket Template", "Default", template_payload)
 
-    def ensure_saved_reply(self, title: str, message: str) -> None:
+    def ensure_saved_reply(
+        self,
+        title: str,
+        message: str,
+        *,
+        scope: str = "Global",
+        teams: list[str] | None = None,
+        overwrite_existing: bool = True,
+    ) -> None:
         r = self.session.get(
             f"{self.base_url}/api/resource/HD Saved Reply",
-            params={"filters": f'[["name","=","{title}"]]'},
+            params={"filters": json.dumps([["name", "=", title]])},
             timeout=15,
         )
         r.raise_for_status()
+        payload: dict[str, Any] = {"title": title, "message": message, "scope": scope}
+        if scope == "Team" and teams:
+            payload["teams"] = [{"team": team_name} for team_name in teams]
         if r.json().get("data"):
-            self.session.put(
-                f"{self.base_url}/api/resource/HD Saved Reply/{title}",
-                json={"title": title, "message": message},
-                timeout=15,
-            ).raise_for_status()
+            if overwrite_existing:
+                self.session.put(
+                    f"{self.base_url}/api/resource/HD Saved Reply/{url_quote(title, safe='')}",
+                    json=payload,
+                    timeout=15,
+                ).raise_for_status()
             return
         self.session.post(
             f"{self.base_url}/api/resource/HD Saved Reply",
-            json={"title": title, "message": message},
+            json=payload,
             timeout=15,
         ).raise_for_status()
 
@@ -1126,12 +1186,57 @@ class FrappeClient(SharedFrappeClient):
         return seeded
 
     def _ensure_helpdesk_polish(self) -> None:
-        """Mark Helpdesk onboarding complete for Administrator and demo personas."""
+        """Mark Helpdesk onboarding complete and apply configurable EduOSS Help Center branding."""
+        brand_name = os.getenv("EDUOSS_HELPDESK_BRAND_NAME", "EduOSS Helpdesk").strip() or "EduOSS Helpdesk"
+        banner_title = os.getenv("EDUOSS_HELPDESK_BANNER_TITLE", "How can we help?").strip() or "How can we help?"
+        banner_subtitle = (
+            os.getenv(
+                "EDUOSS_HELPDESK_BANNER_SUBTITLE",
+                "Request guides, FERPA policies, and calendar windows.",
+            ).strip()
+            or "Request guides, FERPA policies, and calendar windows."
+        )
+        search_placeholder = (
+            os.getenv(
+                "EDUOSS_HELPDESK_SEARCH_PLACEHOLDER",
+                "Search data requests, FERPA policy, or census windows...",
+            ).strip()
+            or "Search data requests, FERPA policy, or census windows..."
+        )
         self.session.put(
             f"{self.base_url}/api/resource/HD Settings/HD Settings",
-            json={"setup_complete": 1, "initial_helpdesk_name_setup_skipped": 1},
+            json={
+                "setup_complete": 1,
+                "initial_helpdesk_name_setup_skipped": 1,
+                "brand_name": brand_name,
+                "banner_preset": "Soft Grain",
+                "banner_title": banner_title,
+                "banner_subtitle": banner_subtitle,
+            },
             timeout=15,
         )
+        # Override upstream SaaS search placeholder via native Frappe Translation (zero image fork).
+        src_placeholder = "Search articles (e.g. billing, integration, or general)"
+        tr_resp = self.session.get(
+            f"{self.base_url}/api/resource/Translation",
+            params={"filters": json.dumps([["language", "=", "en"], ["source_text", "=", src_placeholder]])},
+            timeout=15,
+        )
+        if tr_resp.ok:
+            existing_tr = tr_resp.json().get("data", [])
+            tr_payload = {
+                "language": "en",
+                "source_text": src_placeholder,
+                "translated_text": search_placeholder,
+            }
+            if existing_tr:
+                self.session.put(
+                    f"{self.base_url}/api/resource/Translation/{existing_tr[0]['name']}",
+                    json=tr_payload,
+                    timeout=15,
+                )
+            else:
+                self.session.post(f"{self.base_url}/api/resource/Translation", json=tr_payload, timeout=15)
         step_keys = (
             "setup_email_account",
             "invite_agents",
@@ -1369,45 +1474,71 @@ def main() -> None:
     client.ensure_kanban_board()
     client.ensure_pm_dashboard()
 
-    cat_name = client.ensure_article_category("General")
-    eduai_requester_md = (
-        "# Using EduAI & Submitting Requests for Steward Verification\n\n"
-        "Campus leaders and department staff can explore certified enrollment, retention, and course DFW metrics in plain English "
-        f"using **EduAI** ([`{EDUAI_PUBLIC_URL}/`]({EDUAI_PUBLIC_URL}/)) before filing a custom data ticket.\n\n"
-        "1. **Ask in Plain English:** Example: *\"How many students and credit hours did we have by campus in Fall 2025?\"*\n"
-        "2. **Role-Scoped Safety:** Student-level PII (`L3`/`L4`) is blocked automatically, and small cells (`n < 10`) are masked.\n"
-        "3. **Escalate to Your Domain Steward:** Click **Submit for verification** beneath any Sandbox Draft answer to create a "
-        "Superset SQL Lab Saved Query and route a `P3_Standard` Helpdesk ticket directly to the owning Domain Steward.\n"
+    blueprint_root = os.getenv("EDUOSS_BLUEPRINT_DIR", "").strip()
+    kb_override_dir = (
+        Path(blueprint_root) / "05-service-delivery-and-pm" / "ticketing" / "kb_templates"
+        if blueprint_root
+        else None
     )
-    kb_sources: list[tuple[str, str]] = [
-        (
-            "FAQ: Why Certified Census Differs from Live Banner",
-            resolve_blueprint_path("05-service-delivery-and-pm/kb-sops/FAQ-Census-vs-Live-Data.md", REPO_ROOT).read_text(
-                encoding="utf-8"
-            ),
+    kb_bundle = load_kb_desk_bundle(
+        REPO_ROOT / "05-service-delivery-and-pm" / "ticketing" / "kb_templates",
+        override_dir=kb_override_dir,
+    )
+    # Respect dual-mode state ownership: preserve live Frappe UI edits under ui_managed default.
+    state_mode = os.getenv("EDUOSS_STATE_MODE", "ui_managed").strip().lower()
+    overwrite_kb = (state_mode == "gitops_locked") or (
+        os.getenv("EDUOSS_FORCE_RESEED_KB", "").strip().lower() in {"1", "true", "yes"}
+    )
+    kb_placeholders = {
+        "COOKBOOK_PUBLIC_URL": COOKBOOK_PUBLIC_URL,
+        "SUPERSET_PUBLIC_URL": SUPERSET_PUBLIC_URL,
+        "EDUAI_PUBLIC_URL": EDUAI_PUBLIC_URL,
+        "FRAPPE_PUBLIC_ORIGIN": FRAPPE_PUBLIC_ORIGIN,
+        "OPENMETADATA_PUBLIC_URL": OPENMETADATA_PUBLIC_URL,
+        "PUBLIC_RECORDS_EMAIL": os.getenv("EDUOSS_PUBLIC_RECORDS_EMAIL", "").strip() or "[Public Records Contact Email]",
+        "MEDIA_RELATIONS_EMAIL": os.getenv("EDUOSS_MEDIA_RELATIONS_EMAIL", "").strip() or "[Media Relations Contact]",
+        "REGISTRAR_EMAIL": os.getenv("EDUOSS_REGISTRAR_EMAIL", "").strip() or "[Registrar Contact]",
+        "FINAID_EMAIL": os.getenv("EDUOSS_FINAID_EMAIL", "").strip() or "[Financial Aid Contact]",
+        "IRB_EMAIL": os.getenv("EDUOSS_IRB_EMAIL", "").strip() or "[IRB Office Contact]",
+        "SECURE_TRANSFER_URL": (
+            os.getenv("EDUOSS_SECURE_TRANSFER_URL", "").strip()
+            or "[Approved Secure Transfer Link or Office Drop Folder]"
         ),
-        (
-            "Policy: Data Request Prioritization & 4-Tier SLAs",
-            resolve_blueprint_path(
-                "05-service-delivery-and-pm/kb-sops/Policy-Data-Request-Prioritization.md", REPO_ROOT
-            ).read_text(encoding="utf-8"),
-        ),
-        (
-            "Guide: Campus Data Literacy & 3-Tier BI Certification",
-            resolve_blueprint_path("04-bi-and-analytics/Campus-Data-Literacy-Guide.md", REPO_ROOT).read_text(
-                encoding="utf-8"
-            ),
-        ),
-        (
-            "Guide: Using EduAI & Submitting Requests for Verification",
-            eduai_requester_md,
-        ),
-    ]
+    }
+    cat_ids: dict[str, str] = {}
+    for cat in kb_bundle.categories:
+        cat_ids[cat.slug] = client.ensure_article_category(cat.category_name)
+
     kb_ids: dict[str, str] = {}
-    for title, raw_md in kb_sources:
-        kb_ids[title] = client.ensure_article(title, raw_md, cat_name, visibility="Customers")
+    for art in kb_bundle.articles:
+        kb_ids[art.title] = client.ensure_article(
+            art.title,
+            art.markdown_body,
+            cat_ids[art.category_slug],
+            visibility=art.visibility,
+            placeholders=kb_placeholders,
+            overwrite_existing=overwrite_kb,
+        )
     kb_urls = {title: f"{FRAPPE_PUBLIC_ORIGIN}/help/articles/{art_id}" for title, art_id in kb_ids.items()}
 
+    for reply in kb_bundle.saved_replies:
+        client.ensure_saved_reply(
+            reply.title,
+            render_saved_reply_html(reply.markdown_body, placeholders=kb_placeholders),
+            scope=reply.scope,
+            teams=reply.teams,
+            overwrite_existing=overwrite_kb,
+        )
+
+    for syn in kb_bundle.synonyms:
+        client.upsert_resource(
+            "HD Synonyms",
+            syn.word,
+            {"word": syn.word, "synonyms": [{"synonym": term} for term in syn.synonyms]},
+        )
+
+    keep_cat_names = {cat.category_name for cat in kb_bundle.categories}
+    client.cleanup_upstream_defaults(keep_categories=keep_cat_names)
     client.rebuild_kb_search_index()
 
     sq_urls = _fetch_superset_saved_query_urls()
@@ -1417,37 +1548,6 @@ def main() -> None:
     sq_retention = sq_urls.get("Fall-to-Fall FTFT Retention (FERPA Suppressed)", f"{SUPERSET_PUBLIC_ORIGIN}/sqllab/")
     sq_dfw = sq_urls.get("Gateway & Developmental Course DFW Bottlenecks", f"{SUPERSET_PUBLIC_ORIGIN}/sqllab/")
     sq_ntr = sq_urls.get("Net Tuition Revenue (Unfunded Discount vs Endowed Aid)", f"{SUPERSET_PUBLIC_ORIGIN}/sqllab/")
-
-    client.ensure_saved_reply(
-        "Census vs Live Banner Delta",
-        "Official IR dashboards use 10th-day frozen census snapshots (snapshot_type='census', snapshot_version=1), "
-        f"whereas live SIS screens reflect real-time adds/drops. See Data Cookbook FAQ: {COOKBOOK_PUBLIC_URL}/guides/faq-census-vs-live-data/",
-    )
-    client.ensure_saved_reply(
-        "FERPA Small-Cell (n under 10) Suppression",
-        "Per institutional FERPA policy, cells with 1-9 students (and complementary cells preventing back-calculation) "
-        f"are masked as Suppressed (n < 10) in Gold marts and Superset exports. Policy: {COOKBOOK_PUBLIC_URL}/governance/data-classification-and-ferpa/",
-    )
-    client.ensure_saved_reply(
-        "Campus Survey IRB and Cooldown Gate",
-        "Campus/human-subjects surveys require an approved IRB protocol and pass a 30-day contact cooldown check in "
-        "fct_survey_frame (excluding has_ferpa_directory_opt_out = true) before sample release.",
-    )
-    client.ensure_saved_reply(
-        "Dual-Control Census Snapshot Restatement",
-        "Formal changes to an official census partition require incrementing snapshot_version under dual-control approval "
-        f"(Domain Steward + IR Director). Runbook: {COOKBOOK_PUBLIC_URL}/architecture/snapshot-and-restatement/",
-    )
-    client.ensure_saved_reply(
-        "Title IV and GLBA Restricted Data Boundary",
-        "Student-level financial aid, SAI, and SSN attributes are L4_Restricted and blocked from Superset BI and EduAI. "
-        f"Aggregate aid/NTR views are available on Tab 4 ({sup_dash_url}).",
-    )
-    client.ensure_saved_reply(
-        "Unmapped Program or CIP Crosswalk Triage",
-        "Rows routed to main_quarantine.quarantine_unmapped_programs require updating seed_program_plan_crosswalk.csv "
-        f"with the 6-digit CIP and IPEDS award level before re-running make dbt-build. Triage guide: {COOKBOOK_PUBLIC_URL}/runbooks/incident-quarantine-and-drift-triage/",
-    )
 
     created_tickets: list[str] = []
     if not is_prod:
@@ -1576,7 +1676,7 @@ def main() -> None:
                     "Engineering Dean's office noticed 18 fewer students in Superset Tab 1 than in today's Banner operational query.\n\n"
                     f"- Superset Certified Dashboard: {sup_dash_url}\n"
                     f"- Data Cookbook FAQ (Census vs Live Banner): {COOKBOOK_PUBLIC_URL}/guides/faq-census-vs-live-data/\n"
-                    f"- KB Deflection Article: {kb_urls['FAQ: Why Certified Census Differs from Live Banner']}"
+                    f"- Requester Guide KB Article: {kb_urls['How to Submit an Effective Data Request']}"
                 ),
                 "Medium",
                 "ir-steward-registrar",
@@ -1584,7 +1684,7 @@ def main() -> None:
                 "Closed",
                 "Ad-Hoc Data Request",
                 "Verified all 18 records were late-adds processed after the 10th-day census freeze (`counts_in_census = false`).",
-                "Replied with 'Census vs Live Banner Delta' Saved Reply and Data Cookbook FAQ link; Dean confirmed reconciliation.",
+                "Replied with 'Self-Service Pointer (Superset, EduAI, Cookbook)' Saved Reply and Data Cookbook FAQ link; Dean confirmed reconciliation.",
             ),
             (
                 "[P3_Standard] Campus Survey Request: NSSE Spring Administration (IRB-2026-0412)",
@@ -1712,11 +1812,12 @@ def main() -> None:
             if reply_txt:
                 client.ensure_ticket_reply(tid, subj, reply_txt, sender="ir_analyst@eduoss.local")
 
-    client.cleanup_upstream_defaults()
+    client.cleanup_upstream_defaults(keep_categories=keep_cat_names)
 
     print(
         f"Seeded Frappe Helpdesk: {len(teams)} teams, {len(seeded_users)} persona users, {len(created_tickets)} tickets ({created_tickets}), "
-        f"{len(kb_ids)} KB articles, 4-Tier SLA, 5 Ticket Types, 6 Saved Replies, and Kanban Board."
+        f"{len(kb_bundle.categories)} KB categories, {len(kb_ids)} KB articles, 4-Tier SLA, 5 Ticket Types, "
+        f"{len(kb_bundle.saved_replies)} Saved Replies, and Kanban Board."
     )
 
 
