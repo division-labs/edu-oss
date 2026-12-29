@@ -1265,6 +1265,62 @@ class ProjectsStore:
         return seeded
 
 
+DEFAULT_ZOOM_LOOKBACK_DAYS: dict[str, int] = {"month": 7, "term": 14, "year": 30}
+DEFAULT_ZOOM_FORWARD_DAYS: dict[str, int] = {"month": 30, "term": 105, "year": 335}
+
+
+def compute_calendar_zoom_windows(
+    today: date,
+    milestones: list[dict[str, Any]],
+    *,
+    lookback_days: dict[str, int] | None = None,
+    forward_days: dict[str, int] | None = None,
+) -> dict[str, dict[str, str]]:
+    """Compute calendar-anchored `month`, `term`, and `year` windows with rolling lookback buffers."""
+    lb = {**DEFAULT_ZOOM_LOOKBACK_DAYS, **(lookback_days or {})}
+    fw = {**DEFAULT_ZOOM_FORWARD_DAYS, **(forward_days or {})}
+
+    m_start = today - timedelta(days=lb["month"])
+    m_next = (
+        today.replace(year=today.year + 1, month=1, day=1)
+        if today.month == 12
+        else today.replace(month=today.month + 1, day=1)
+    )
+    m_end = max(m_next - timedelta(days=1), today + timedelta(days=fw["month"]))
+
+    fy_start_yr = today.year if today.month >= 7 else today.year - 1
+    fy_end = date(fy_start_yr + 1, 6, 30)
+    y_start = today - timedelta(days=lb["year"])
+    y_end = max(fy_end, today + timedelta(days=fw["year"]))
+
+    term_dates: list[date] = []
+    active_term_code = ""
+    for ms in milestones:
+        try:
+            sd = date.fromisoformat(str(ms.get("start_date") or "")[:10])
+        except ValueError:
+            continue
+        if sd >= today and str(ms.get("term_code") or "").strip():
+            active_term_code = str(ms["term_code"]).strip()
+            break
+    if active_term_code:
+        for ms in milestones:
+            if str(ms.get("term_code") or "").strip() == active_term_code:
+                for k in ("start_date", "end_date"):
+                    try:
+                        term_dates.append(date.fromisoformat(str(ms.get(k) or "")[:10]))
+                    except ValueError:
+                        pass
+    t_start = today - timedelta(days=lb["term"])
+    t_end = max(max(term_dates) if term_dates else today, today + timedelta(days=fw["term"]))
+
+    return {
+        "month": {"start": m_start.isoformat(), "end": m_end.isoformat(), "label": today.strftime("%B %Y")},
+        "term": {"start": t_start.isoformat(), "end": t_end.isoformat(), "label": active_term_code or "Active Term"},
+        "year": {"start": y_start.isoformat(), "end": y_end.isoformat(), "label": f"FY{str(fy_start_yr + 1)[-2:]}"},
+    }
+
+
 def compute_derived_schedule(
     epic: dict[str, Any],
     scale: EffortScaleConfig,

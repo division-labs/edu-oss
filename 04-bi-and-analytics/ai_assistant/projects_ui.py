@@ -1084,7 +1084,8 @@ def render_projects_html(
         const key = "c" + ci;
         msClusterByKey[key] = cl.items;
         const extraW = isMerged ? ('min-width:' + Math.max(30, Math.round(cl.spanPct * 6.5)) + 'px;') : '';
-        return '<span class="tl-ms-idx' + (isMerged ? ' merged' : '') + '" data-ms-cluster="' + key + '" data-ms-ids="' + ids + '" style="left:' + cl.centerPct.toFixed(3) + '%;' + extraW + '" tabindex="0">' + lbl + '</span>';
+        const safePct = Math.max(2.5, Math.min(97.5, cl.centerPct));
+        return '<span class="tl-ms-idx' + (isMerged ? ' merged' : '') + '" data-ms-cluster="' + key + '" data-ms-ids="' + ids + '" style="left:' + safePct.toFixed(3) + '%;' + extraW + '" tabindex="0">' + lbl + '</span>';
       }}).join("");
       const gridLinesHtml = tl.ticks.map(t =>
         '<div class="tl-grid-line" style="left:' + t.pct.toFixed(3) + '%"></div>'
@@ -1904,7 +1905,7 @@ def render_projects_html(
               officeOpts.map(o => '<option value="' + esc(o.office_id) + '"' + ((ep.owner_office || "ir") === o.office_id ? " selected" : "") + '>' + esc(o.display_name) + '</option>').join("") +
             '</select></div>' +
             '<div class="f-row"><label>Initiative (Optional)</label><input id="ed-init" value="' + esc(ep.initiative_id || "") + '" placeholder="e.g. Student Success 2028"' + dis + '/></div>' +
-            '<div class="f-row"><label>Requesting Unit</label><input id="ed-unit" value="' + esc(ep.requesting_unit) + '"' + dis + '/></div>' +
+            '<div class="f-row full"><label>Requesting Unit</label><input id="ed-unit" value="' + esc(ep.requesting_unit) + '"' + dis + '/></div>' +
             '<div class="f-row full"><label>Tags (comma-separated)</label><input id="ed-tags" value="' + esc((ep.tags || []).join(", ")) + '"' + dis + '/></div>' +
             '<div class="f-row full"><label>Blocked By (Dependencies)</label>' +
               '<div id="ed-deps-pills" style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:5px">' +

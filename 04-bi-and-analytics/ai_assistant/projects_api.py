@@ -10,7 +10,7 @@ import sys
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Protocol
@@ -700,49 +700,7 @@ def build_projects_state_payload(
     can_write = (access_level in {"write_trigger", "admin"}) and (not _is_gitops_locked())
     can_admin = (access_level == "admin") and (not _is_gitops_locked())
     today_dt = datetime.now(UTC).date()
-    m_start = today_dt.replace(day=1)
-    m_next = m_start.replace(year=m_start.year + 1, month=1) if m_start.month == 12 else m_start.replace(month=m_start.month + 1)
-    m_end = m_next - timedelta(days=1)
-
-    fy_start_yr = today_dt.year if today_dt.month >= 7 else today_dt.year - 1
-    fy_start = date(fy_start_yr, 7, 1)
-    fy_end = date(fy_start_yr + 1, 6, 30)
-
-    # Active/upcoming academic term window derived from institutional calendar milestones
-    term_dates: list[date] = []
-    active_term_code = ""
-    for ms in milestones:
-        try:
-            sd = date.fromisoformat(str(ms.get("start_date") or "")[:10])
-        except ValueError:
-            continue
-        if sd >= today_dt - timedelta(days=14) and str(ms.get("term_code") or "").strip():
-            active_term_code = str(ms["term_code"]).strip()
-            break
-    if active_term_code:
-        for ms in milestones:
-            if str(ms.get("term_code") or "").strip() == active_term_code:
-                for k in ("start_date", "end_date"):
-                    try:
-                        term_dates.append(date.fromisoformat(str(ms.get(k) or "")[:10]))
-                    except ValueError:
-                        pass
-    if term_dates:
-        t_start = min(min(term_dates), today_dt - timedelta(days=7))
-        t_end = max(max(term_dates), t_start + timedelta(days=90))
-    else:
-        if today_dt.month >= 8:
-            t_start, t_end = date(today_dt.year, 8, 15), date(today_dt.year, 12, 20)
-        elif today_dt.month >= 5:
-            t_start, t_end = date(today_dt.year, 5, 15), date(today_dt.year, 8, 14)
-        else:
-            t_start, t_end = date(today_dt.year, 1, 1), date(today_dt.year, 5, 15)
-
-    calendar_windows = {
-        "month": {"start": m_start.isoformat(), "end": m_end.isoformat(), "label": today_dt.strftime("%B %Y")},
-        "term": {"start": t_start.isoformat(), "end": t_end.isoformat(), "label": active_term_code or "Active Term"},
-        "year": {"start": fy_start.isoformat(), "end": fy_end.isoformat(), "label": f"FY{str(fy_start_yr + 1)[-2:]}"},
-    }
+    calendar_windows = _projects_store.compute_calendar_zoom_windows(today_dt, milestones)
 
     return {
         "access_level": access_level,

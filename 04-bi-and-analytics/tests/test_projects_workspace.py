@@ -14,15 +14,35 @@ from urllib.request import Request, urlopen
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-AI_DIR = REPO_ROOT / "04-bi-and-analytics" / "ai_assistant"
-for _p in (str(REPO_ROOT), str(AI_DIR)):
+BI_DIR = REPO_ROOT / "04-bi-and-analytics"
+AI_DIR = BI_DIR / "ai_assistant"
+for _p in (str(REPO_ROOT), str(BI_DIR), str(AI_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
 
 def test_projects_store_crud_dependencies_audit_chain_and_sop_spawner(tmp_path: Path) -> None:
     """Verify SQLite WAL Epic CRUD, cycle rejection, hash-chained audit, SOP-01 spawner, and T-30d filing."""
-    from ai_assistant.projects_store import ProjectsStore, compute_derived_schedule, compute_work_report
+    from datetime import date as _date
+
+    from ai_assistant.projects_store import (
+        ProjectsStore,
+        compute_calendar_zoom_windows,
+        compute_derived_schedule,
+        compute_work_report,
+    )
+
+    # Calendar zoom windows use rolling lookbacks so late-term dates never lock backward to term start
+    cw = compute_calendar_zoom_windows(
+        _date(2026, 12, 29),
+        [
+            {"term_code": "2026FA", "start_date": "2026-08-15", "end_date": "2026-12-20"},
+            {"term_code": "2027SP", "start_date": "2027-01-12", "end_date": "2027-05-15"},
+        ],
+    )
+    assert cw["month"]["start"] == "2026-12-22" and cw["month"]["end"] >= "2027-01-28"
+    assert cw["term"]["start"] == "2026-12-15" and cw["term"]["end"] >= "2027-05-15"
+    assert cw["year"]["start"] == "2026-11-29" and cw["year"]["end"] >= "2027-11-29"
 
     store = ProjectsStore(tmp_path / "projects.db")
     seeded = store.seed_starter_epics(force=True)
