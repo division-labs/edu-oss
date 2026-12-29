@@ -673,10 +673,12 @@ def evaluate_recurring_filing_epics(
     upcoming = evaluate_statutory_deadline_alerts(duckdb_path, target_date=target_date, within_days=within_days)
     if not upcoming:
         return []
+    bi_dir = str(REPO_ROOT / "04-bi-and-analytics")
     ai_dir = str(REPO_ROOT / "04-bi-and-analytics" / "ai_assistant")
-    if ai_dir not in sys.path:
-        sys.path.insert(0, ai_dir)
-    from projects_store import ProjectsStore
+    for p in (bi_dir, ai_dir):
+        if p not in sys.path:
+            sys.path.insert(0, p)
+    from ai_assistant.projects_store import ProjectsStore
 
     store = ProjectsStore(projects_db_path)
     spawned: list[dict[str, object]] = []

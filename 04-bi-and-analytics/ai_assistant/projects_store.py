@@ -1361,10 +1361,16 @@ def compute_work_report(
     unit_counts: Counter[str] = Counter()
     completed_epics = 0
 
+    valid_cats: dict[str, WorkCategory] = {
+        "statutory_reporting": "statutory_reporting",
+        "strategic_project": "strategic_project",
+        "ad_hoc_request": "ad_hoc_request",
+        "data_quality_ops": "data_quality_ops",
+        "governance_sops": "governance_sops",
+    }
     for ep in epics:
-        cat = str(ep.get("work_category") or "strategic_project")
-        if cat in {"statutory_reporting", "strategic_project", "ad_hoc_request", "data_quality_ops", "governance_sops"}:
-            cat_key: WorkCategory = cat  # type: ignore[assignment]
+        cat_key = valid_cats.get(str(ep.get("work_category") or "strategic_project"))
+        if cat_key is not None:
             cat_fte[cat_key] = round(cat_fte.get(cat_key, 0.0) + float(ep.get("epic_fte") or 0.0), 2)
         unit = str(ep.get("requesting_unit") or "Unassigned").strip() or "Unassigned"
         unit_counts[unit] += 1

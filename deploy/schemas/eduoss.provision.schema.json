@@ -440,6 +440,17 @@
           "title": "Minio",
           "type": "string"
         },
+        "projects": {
+          "default": "none",
+          "enum": [
+            "none",
+            "read",
+            "write_trigger",
+            "admin"
+          ],
+          "title": "Projects",
+          "type": "string"
+        },
         "settings": {
           "default": "none",
           "enum": [

@@ -41,14 +41,15 @@ _DEFAULT_OFFICES: tuple[dict[str, str], ...] = (
 
 class _ProjectsRequestHandler(Protocol):
     path: str
-    headers: Mapping[str, str]
+    headers: Any
 
     def _send_bytes(
         self,
         body: bytes,
         content_type: str,
-        status: int = ...,
-        extra_headers: dict[str, str] | None = ...,
+        status: int = HTTPStatus.OK,
+        *,
+        extra_headers: dict[str, str] | None = None,
     ) -> None: ...
 
     def _resolve_user_email(self) -> str: ...
@@ -862,9 +863,13 @@ def handle_projects_get(
         qs = parse_qs(urlparse(handler.path).query)
         office = (qs.get("office") or ["all"])[0].strip().lower() or "all"
         win_raw = (qs.get("window") or ["academic_term"])[0].strip().lower()
-        window_kind: ReportWindowKind = (
-            win_raw if win_raw in {"monthly", "academic_term", "fiscal_year", "custom"} else "academic_term"  # type: ignore[assignment]
-        )
+        valid_windows: dict[str, ReportWindowKind] = {
+            "monthly": "monthly",
+            "academic_term": "academic_term",
+            "fiscal_year": "fiscal_year",
+            "custom": "custom",
+        }
+        window_kind: ReportWindowKind = valid_windows.get(win_raw, "academic_term")
         period_label = (qs.get("period") or [window_kind.replace("_", " ").title()])[0].strip() or "Current Term"
         threshold = int((qs.get("small_bucket_threshold") or ["3"])[0])
         ctx.store.seed_starter_epics()

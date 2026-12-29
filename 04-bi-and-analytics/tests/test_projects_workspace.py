@@ -22,7 +22,7 @@ for _p in (str(REPO_ROOT), str(AI_DIR)):
 
 def test_projects_store_crud_dependencies_audit_chain_and_sop_spawner(tmp_path: Path) -> None:
     """Verify SQLite WAL Epic CRUD, cycle rejection, hash-chained audit, SOP-01 spawner, and T-30d filing."""
-    from projects_store import ProjectsStore, compute_derived_schedule, compute_work_report  # type: ignore[import-not-found]
+    from ai_assistant.projects_store import ProjectsStore, compute_derived_schedule, compute_work_report
 
     store = ProjectsStore(tmp_path / "projects.db")
     seeded = store.seed_starter_epics(force=True)
@@ -109,7 +109,7 @@ def test_projects_http_api_rbac_checklist_sync_and_csv_export(
     monkeypatch.setenv("EDUOSS_DISABLE_FRAPPE_SYNC", "1")
     monkeypatch.setenv("EDUOSS_STATE_MODE", "ui_managed")
 
-    import web_app  # type: ignore[import-not-found]
+    from ai_assistant import web_app
 
     cb_dir = tmp_path / "cookbook"
     (cb_dir / "runbooks").mkdir(parents=True)
@@ -327,9 +327,7 @@ def test_bidirectional_frappe_cookbook_and_subdomain_integration(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Verify full bidirectional Projects <-> Frappe <-> Cookbook inputs/outputs with a real mock Frappe HTTP server."""
-    import cookbook_api  # type: ignore[import-not-found]
-    import projects_api  # type: ignore[import-not-found]
-    import web_app  # type: ignore[import-not-found]
+    from ai_assistant import cookbook_api, projects_api, web_app
 
     frappe_tickets: dict[str, dict[str, Any]] = {
         "0003": {
@@ -533,7 +531,7 @@ def test_bidirectional_frappe_cookbook_and_subdomain_integration(
         assert frappe_tickets[cb_run["ticket_id"]]["custom_epic_id"] == cb_run["epic_id"]
 
         # 5. Incoming Dagster T-30d recurring filing spawner + gitops_locked custody enforcement
-        import projects_store as _pstore  # type: ignore[import-not-found]
+        from ai_assistant import projects_store as _pstore
 
         dag_ep, dag_created = _pstore.ProjectsStore().ensure_calendar_recurring_epic(
             cycle_code="ipeds-winter",
