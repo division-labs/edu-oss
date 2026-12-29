@@ -1484,12 +1484,24 @@ EDUAI_TRACE_PATH = Path(
 
 
 def _default_ai_runner(question: str, role: str) -> dict[str, object]:
+    """Dispatch a queued EduAI prompt through `ask_eduai` (honoring active `force_mode` ContextVar).
+
+    Args:
+        question: Natural-language analytics or Cookbook policy question.
+        role: Verified RBAC role identifier of the requester.
+
+    Returns:
+        Result dictionary containing mode, citations, and either policy answer or SQL preview.
+    """
+    # Load cached EduAI engine module and check for unified `ask_eduai` dispatcher.
     mod = _cookbook_api.load_cached_module(AI_MOD_PATH)
     ask_fn = mod.get("ask_eduai")
     if callable(ask_fn):
+        # Forward optional UI mode override (`data_sql` / `policy_qa`) and BI DuckDB path.
         fmode = _CURRENT_FORCE_MODE.get()
         eff_force = fmode if fmode in {"data_sql", "policy_qa"} else None
         raw_res = ask_fn(question, role=role, force_mode=eff_force, duckdb_path=BI_DUCKDB_PATH)
+        # Normalize returned dict keys to strings for strict typing.
         if isinstance(raw_res, dict):
             return {str(k): v for k, v in raw_res.items()}
     return dict(mod["generate_and_run_text_to_sql"](question, role=role, duckdb_path=BI_DUCKDB_PATH))
@@ -1777,6 +1789,7 @@ class EduAIJobQueue:
                 "norm_question": norm_q,
                 "question": question,
                 "force_mode": force_mode if force_mode in {"data_sql", "policy_qa"} else "auto",
+                # Initialize queue lifecycle status and human-readable stage label.
                 "status": "queued",
                 "stage": "Queued",
                 # Record wall-clock and monotonic timestamps for TTL and circuit breaker checks.
@@ -2021,6 +2034,7 @@ class EduAIJobQueue:
                     with bound_request_id(req_id):
                         res = self._runner(question, role)
                 finally:
+                    # Restore ContextVar token before checking post-execution cancellation state.
                     _CURRENT_FORCE_MODE.reset(fmode_tok)
                 with self._lock:
                     was_cancelled = bool(self._jobs.get(job_id, {}).get("cancelled"))
@@ -2889,6 +2903,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
             .replace("__STARTERS_JSON__", json.dumps(_top_starters(role=role)))
             .replace("__COOKBOOK_BASE_JSON__", json.dumps(os.getenv("COOKBOOK_PUBLIC_URL", "/cookbook").rstrip("/")))
         )
+        # Emit UTF-8 HTML document response for the interactive EduAI shell.
         self._send_bytes(rendered.encode("utf-8"), "text/html; charset=utf-8")
 
     def _parse_json_post_payload(self) -> dict[str, object] | None:
@@ -3049,9 +3064,11 @@ class AssistantHandler(BaseHTTPRequestHandler):
         accepted, queue_payload = get_job_queue().enqueue(
             role=role,
             question=question,
+            # Pass caller email and optional `force_mode` override to DRR queue.
             user_email=user_email,
             force_mode=force_mode,
         )
+        # Surface queue backpressure status when concurrency/quota limits reject submission.
         if not accepted:
             raw_status = queue_payload.get("http_status")
             rej_status = raw_status if isinstance(raw_status, int) else int(HTTPStatus.TOO_MANY_REQUESTS)
@@ -3141,6 +3158,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
                     "application/json",
                     HTTPStatus.BAD_REQUEST,
                 )
+                # Abort feedback persistence after emitting HTTP 400.
                 return
             # Append compact recipe/model feedback event to `eduai_traces.jsonl`.
             try:

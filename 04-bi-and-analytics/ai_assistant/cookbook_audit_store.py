@@ -662,10 +662,12 @@ class DocumentAuditStore:
                             # Mark new sections as unedited on initial page creation.
                             is_initial_page_create=action.startswith("create"),
                         )
+                        # Sync SQLite FTS5 RAG chunks atomically inside the same write transaction.
                         _cookbook_rag.sync_page_rag_chunks(
                             con,
                             page_path=resource_key,
                             raw_markdown=content,
+                            # Preserve office desk scope and page title metadata for RAG citations.
                             office_id=office_id,
                             page_title=title,
                             now_iso=now_iso,
