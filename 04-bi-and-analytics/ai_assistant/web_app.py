@@ -1074,6 +1074,7 @@ HTML_PAGE = """<!doctype html>
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({
                     helpful,
+                    query_id: data.query_id || "",
                     mode: data.mode === "policy_qa" ? "policy_qa" : "data_sql",
                     recipe_id: data.recipe_id || "",
                     prompt_sha256: data.prompt_sha256 || "",
@@ -2050,10 +2051,16 @@ class EduAIJobQueue:
                             self._jobs[job_id]["http_status"] = int(HTTPStatus.OK)
                             self._jobs[job_id]["finished_at_mono"] = time.monotonic()
                     continue
+                # Stamp zero-PII `query_id` onto the result so thumbs feedback correlates 1-to-1.
+                query_id = (req_id or job_id).strip().lower()
+                if isinstance(res, dict):
+                    res = {**res, "query_id": query_id}
                 # Persist completed query SQL and row count to hash-chained audit + UI ledger.
                 _append_ledger(
                     {
                         "timestamp_utc": datetime.now(UTC).isoformat(),
+                        "query_id": query_id,
+                        # Record caller role and email (scrubbed downstream per retention policy).
                         "role": role,
                         "user_email": user_email,
                         # Store natural-language question, executed SQL, and result cardinality.
@@ -3167,9 +3174,11 @@ class AssistantHandler(BaseHTTPRequestHandler):
                     {
                         "stage": "user_feedback",
                         "helpful": fb.helpful,
-                        # Store only recipe/model/mode telemetry (never user email or prompt text).
+                        # Store only zero-PII correlation ID and recipe/model/mode telemetry.
+                        "query_id": fb.query_id,
                         "mode": fb.mode,
                         "recipe_id": fb.recipe_id,
+                        # Stamp prompt SHA-256 fingerprint and resolved model tag.
                         "prompt_sha256": fb.prompt_sha256,
                         "model": fb.model,
                         # Stamp active RAG and rerank modes when omitted by client.
