@@ -641,6 +641,15 @@ def render_projects_html(
     @media (max-width: 560px) {{
       .kpi-row {{ grid-template-columns: 1fr; }}
     }}
+    @media print {{
+      html, body, .settings-shell, .va-main, .va-inner, .edu-cards-stage, .edu-cards-scroll {{
+        height: auto !important; overflow: visible !important; display: block !important; background: #fff !important;
+      }}
+      .settings-rail, .settings-close, .va-header-actions, .subbar-row, .edu-filter-bar,
+      .edu-seg, .edu-btn, .eduoss-scroll-btn, .eduoss-top-btn, .drawer, .scrim {{ display: none !important; }}
+      .va-main {{ padding: 0 !important; }}
+      .edu-stat-card, .panel-card, .list-card {{ break-inside: avoid; box-shadow: none !important; }}
+    }}
   </style>
 </head>
 <body>
@@ -1726,6 +1735,11 @@ def render_projects_html(
       const winEpics = unitRows.reduce((a, [, c]) => a + Number(c || 0), 0);
       const totalHrs = (STATE.epics || []).reduce((a, e) => a + Number(e.hours_logged || 0), 0);
       const hrsNote = wr.time_tracking_mode === "explicit_hours" ? (" · " + totalHrs.toFixed(1) + "h logged") : "";
+      const tktOpen = fl.tickets_opened || 0;
+      const tktClosed = fl.tickets_closed || 0;
+      const tktBadge = tktOpen > 0
+        ? ('<span class="edu-pill">' + tktClosed + '/' + tktOpen + ' tickets closed' + (fl.sla_attainment_pct != null ? (' · ' + fl.sla_attainment_pct + '% SLA') : '') + '</span>')
+        : '';
 
       scroller.innerHTML =
         '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px">' +
@@ -1753,7 +1767,7 @@ def render_projects_html(
               const pct = Math.round((Number(v) / totalFte) * 100);
               return '<div style="margin-bottom:9px"><div style="display:flex;justify-content:space-between;font-size:0.76rem"><span>' + esc(CAT_LABELS[k] || k) + '</span><span>' + Number(v).toFixed(2) + ' FTE (' + pct + '%)</span></div><div class="bar-track"><div class="bar-fill" style="width:' + pct + '%"></div></div></div>';
             }}).join("") : '<div style="font-size:0.76rem;color:var(--ink-subtle)">No active FTE allocations.</div>') +
-            '<h3 class="card-h" style="margin-top:16px"><span>Work by Requesting Unit</span></h3>' +
+            '<h3 class="card-h" style="margin-top:16px"><span>Work by Requesting Unit</span>' + tktBadge + '</h3>' +
             '<table class="data-tbl"><thead><tr><th>Unit</th><th>Epics</th></tr></thead><tbody>' +
               (unitRows.length ? unitRows.map(([u, c]) => '<tr><td>' + esc(u) + '</td><td>' + c + '</td></tr>').join("") : '<tr><td colspan="2">No unit data.</td></tr>') +
             '</tbody></table>' +
