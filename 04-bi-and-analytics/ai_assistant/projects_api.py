@@ -249,7 +249,9 @@ def _resolve_sop_checklist_items(
 
 def _build_enriched_sop_catalog(ctx: ProjectsContext) -> list[dict[str, Any]]:
     """Combine `sop_specs.yaml` runbooks with auto-discovered custom Cookbook checklist pages."""
-    base_url = ctx.cookbook_public_url.rstrip("/")
+    browser_cb_origin = _browser_origin(
+        ctx.cookbook_public_url[: -len("/cookbook")] if ctx.cookbook_public_url.endswith("/cookbook") else ctx.cookbook_public_url
+    )
     catalog: list[dict[str, Any]] = []
     seen_paths: set[str] = set()
     for sp in _projects_store.load_sop_catalog():
@@ -261,7 +263,11 @@ def _build_enriched_sop_catalog(ctx: ProjectsContext) -> list[dict[str, Any]]:
             {
                 **sp,
                 "source": "sop_spec",
-                "cookbook_url": f"{base_url}/{slug}/" if slug else base_url,
+                "cookbook_url": resolve_service_url(
+                    "cookbook_page",
+                    f"/cookbook/{slug}/" if slug else "/cookbook/",
+                    fallback_origin=browser_cb_origin,
+                ),
             }
         )
     if ctx.cookbook_source_dir.is_dir():
@@ -304,7 +310,7 @@ def _build_enriched_sop_catalog(ctx: ProjectsContext) -> list[dict[str, Any]]:
                     "step_count": len(checks),
                     "steps": [{"step_id": f"#{c['index'] + 1}", "title": str(c["text"])[:80]} for c in checks[:12]],
                     "source": "cookbook_custom",
-                    "cookbook_url": f"{base_url}/{slug}/",
+                    "cookbook_url": resolve_service_url("cookbook_page", f"/cookbook/{slug}/", fallback_origin=browser_cb_origin),
                 }
             )
     return catalog
@@ -676,7 +682,7 @@ def build_projects_state_payload(
                         "label": str(lk.get("label") or ref),
                         "url": resolve_service_url(
                             "cookbook_page",
-                            str(lk.get("url") or f"/cookbook/{ref[:-3]}/"),
+                            f"/cookbook/{ref[:-3]}/" if ref.endswith(".md") else f"/cookbook/{ref}/",
                             fallback_origin=browser_cookbook_origin,
                         ),
                         "missing": page_missing,
@@ -1011,7 +1017,7 @@ def handle_projects_mutation(
                 target_end_date_s=str(payload.get("target_end_date") or ""),
                 actor_email=email,
                 actor_role=role,
-                cookbook_public_url=ctx.cookbook_public_url,
+                cookbook_public_url="/cookbook",
             )
         except (ValidationError, ValueError) as exc:
             _send_json(handler, {"error": format_validation_error(exc)}, HTTPStatus.BAD_REQUEST)

@@ -643,6 +643,57 @@ def test_bidirectional_frappe_cookbook_and_subdomain_integration(
         assert resolve_service_url("helpdesk", "/sso/frappe?rd=/kanban/") == "/sso/frappe?rd=/kanban/"
         assert resolve_service_url("governance", "/sso/openmetadata") == "/sso/openmetadata"
         assert resolve_service_url("minio", "/sso/minio") == "/sso/minio"
+        # Path-mode browser links never leak https://localhost even if container env defaults to localhost
+        monkeypatch.setenv("SUPERSET_PUBLIC_URL", "https://localhost/superset")
+        monkeypatch.setenv("COOKBOOK_PUBLIC_URL", "https://localhost/cookbook")
+        assert resolve_service_url("superset", "/superset/dashboard/x/") == "/superset/dashboard/x/"
+        assert resolve_service_url("cookbook", "/cookbook/") == "/cookbook/"
+
+        # Auto-incremented Frappe ticket IDs (e.g. #0019 instead of #0003) reconcile by subject with zero localhost leaks
+        remapped_ctx = projects_api.ProjectsContext(
+            store=_pstore.ProjectsStore(),
+            cookbook_store=web_app.COOKBOOK_STORE,
+            cookbook_source_dir=cb_dir,
+            cookbook_edit_lock=web_app.COOKBOOK_EDIT_LOCK,
+            bi_duckdb_path=web_app.BI_DUCKDB_PATH,
+            frappe_url=frappe_base,
+            frappe_public_origin="https://localhost",
+            cookbook_public_url="https://localhost/cookbook",
+            calendar_provider=web_app.get_institutional_calendar_context,
+            logger=web_app.LOGGER,
+        )
+        remapped_tickets = [
+            {
+                "name": "0019",
+                "subject": "[P2_Urgent] External Institutional Survey: IPEDS Fall Enrollment (EF) & CDS Sign-Off",
+                "status": "QA",
+                "priority": "High",
+                "agent_group": "ir-steward-registrar",
+                "custom_epic_id": "ep-fall-ipeds-slds",
+            },
+            {
+                "name": "0031",
+                "subject": "[P1_Compliance] Prior-Term IPEDS Spring Completions & 12-Month Enrollment Sign-Off",
+                "status": "Archived",
+                "priority": "High",
+                "agent_group": "ir-steward-registrar",
+                "custom_epic_id": "ep-fall-ipeds-slds",
+            },
+        ]
+        monkeypatch.setattr(projects_api, "_fetch_frappe_tickets_live", lambda _url: remapped_tickets)
+        hydrated = projects_api.build_projects_state_payload(remapped_ctx, access_level="admin")
+        ipeds_ep = next(e for e in hydrated["epics"] if e["epic_id"] == "ep-fall-ipeds-slds")
+        by_tid = {t["ticket_id"]: t for t in ipeds_ep["tickets"]}
+        assert "0019" in by_tid and by_tid["0019"]["missing"] is False
+        assert by_tid["0019"]["url"] == "/sso/frappe?rd=/helpdesk/tickets/0019"
+        assert "0031" in by_tid and by_tid["0031"]["status"] == "Archived"
+        all_browser_urls = [hydrated["kanban_url"], hydrated["helpdesk_url"], hydrated["cookbook_url"]]
+        for ep_item in hydrated["epics"]:
+            all_browser_urls.extend(t["url"] for t in ep_item["tickets"] if t.get("url"))
+            all_browser_urls.extend(t["kanban_url"] for t in ep_item["tickets"] if t.get("kanban_url"))
+            all_browser_urls.extend(c["url"] for c in ep_item["cookbook_pages"] if c.get("url"))
+            all_browser_urls.extend(p["url"] for p in ep_item["platform_links"] if p.get("url"))
+        assert all(u.startswith("/") and "localhost" not in u for u in all_browser_urls), all_browser_urls
         monkeypatch.setenv("EDUOSS_SUBDOMAIN_MODE", "true")
         monkeypatch.setenv("EDUOSS_DOMAIN", "university.edu")
         assert projects_api._resolve_platform_link_url("superset", "/superset/superset/dashboard/x/") == "https://superset.university.edu/superset/dashboard/x/"
