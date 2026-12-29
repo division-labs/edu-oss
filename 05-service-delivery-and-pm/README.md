@@ -31,7 +31,7 @@
 │   ├── Onboarding-New-Analytics-Engineer.md   # 30-60-90 day onboarding checklist
 │   └── FAQ-Census-vs-Live-Data.md             # Deflection guide for Banner vs. dashboard deltas
 └── roadmap/
-    └── campus_source_onboarding_roadmap.md    # Scrumban WIP board & vendor-neutral 12-week source onboarding template
+    └── campus_source_onboarding_roadmap.md    # Scrumban WIP board & vendor-neutral source onboarding template
 ```
 
 ---
@@ -55,7 +55,7 @@
   - [`kb-sops/Policy-Data-Request-Prioritization.md`](./kb-sops/Policy-Data-Request-Prioritization.md)
   - [`kb-sops/Onboarding-New-Analytics-Engineer.md`](./kb-sops/Onboarding-New-Analytics-Engineer.md)
   - [`kb-sops/FAQ-Census-vs-Live-Data.md`](./kb-sops/FAQ-Census-vs-Live-Data.md)
-- [x] **Scrumban & 12-Week Onboarding Template (`roadmap/`):** Authored [`roadmap/campus_source_onboarding_roadmap.md`](./roadmap/campus_source_onboarding_roadmap.md) with Kanban WIP limits (`WIP Limit: 2/analyst`) and a vendor-neutral 12-week onboarding template for read-only campus sources (4 Epics, 16 Sample Stories, cross-team dependencies with IT Security, Source Owners, and IR/Registrar Stewards).
+- [x] **Scrumban & Onboarding Template (`roadmap/`):** Authored [`roadmap/campus_source_onboarding_roadmap.md`](./roadmap/campus_source_onboarding_roadmap.md) with Kanban WIP limits (`WIP Limit: 2/analyst`), configurable work-day effort bands, and a vendor-neutral onboarding template for read-only campus sources (4 Epics, 16 Sample Stories, cross-team handoff buffers with IT Security, Source Owners, and IR/Registrar Stewards).
 
 ---
 
