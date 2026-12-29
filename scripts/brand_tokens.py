@@ -419,6 +419,32 @@ def render_ui_primitives_css() -> str:
   font-size: 0.72rem; color: {BRAND_PALETTE["muted"]}; margin-top: 8px;
   line-height: 1.35; letter-spacing: -0.005em; text-align: center;
 }}
+.edu-tag-box {{
+  display: flex; flex-wrap: wrap; align-items: center; gap: 5px;
+  min-height: 32px; padding: 4px 8px; border-radius: {FIELD_RADIUS};
+  border: 1px solid {BRAND_PALETTE["border"]}; background: {BRAND_PALETTE["surface_subtle"]};
+  cursor: text; transition: border-color 140ms ease, background 140ms ease;
+}}
+.edu-tag-box:focus-within {{
+  border-color: {p_med.border}; background: {BRAND_PALETTE["surface"]};
+}}
+.edu-tag-chip {{
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 20px; padding: 0 7px; border-radius: 999px;
+  font-size: 0.69rem; font-weight: 500; white-space: nowrap;
+  background: {p_med.bg}; border: 1px solid {p_med.border}; color: {p_med.fg};
+}}
+.edu-tag-chip button {{
+  border: 0; background: transparent; color: inherit; opacity: 0.72;
+  padding: 0; width: 13px; height: 13px; line-height: 1; font-size: 0.78rem;
+  cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+}}
+.edu-tag-chip button:hover {{ opacity: 1; }}
+.edu-tag-input {{
+  flex: 1; min-width: 72px; border: 0 !important; outline: none !important;
+  background: transparent !important; padding: 2px 2px !important;
+  font-size: 0.77rem; font-family: inherit; color: {BRAND_PALETTE["ink"]};
+}}
 """.strip()
 
 

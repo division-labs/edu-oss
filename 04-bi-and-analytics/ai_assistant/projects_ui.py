@@ -789,10 +789,12 @@ def render_projects_html(
     }}
     function collectDrawerDraftText() {{
       const parts = [];
-      [["Title", "ed-title"], ["Term", "ed-term"], ["Requesting Unit", "ed-unit"], ["Tags", "ed-tags"], ["Notes", "ed-desc"]].forEach(([lbl, id]) => {{
+      [["Title", "ed-title"], ["Term", "ed-term"], ["Requesting Unit", "ed-unit"], ["Notes", "ed-desc"]].forEach(([lbl, id]) => {{
         const el = document.getElementById(id);
         if (el && el.value.trim()) parts.push(lbl + ": " + el.value.trim());
       }});
+      const chips = Array.from(document.querySelectorAll("#ed-tags-box .edu-tag-chip span")).map(s => s.textContent.trim()).filter(Boolean);
+      if (chips.length) parts.push("Tags: " + chips.join(", "));
       return parts.join("\\n");
     }}
     function updateDrawerLockSlot() {{
@@ -924,6 +926,81 @@ def render_projects_html(
         .replace(/&/g, "&amp;").replace(/</g, "&lt;")
         .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
     }}
+    function mountTagInput(container, initialTags, opts) {{
+      const cfg = opts || {{}};
+      const readOnly = !!cfg.readOnly;
+      const placeholder = cfg.placeholder || "Add tag (Enter, Tab, or ,)...";
+      const normalize = s => String(s || "").trim().toLowerCase().replace(/\\s+/g, "-").replace(/[^a-z0-9._-]/g, "").slice(0, 32);
+      const tags = [];
+      (initialTags || []).forEach(t => {{
+        const n = normalize(t);
+        if (n && !tags.includes(n)) tags.push(n);
+      }});
+      function notify() {{
+        if (typeof cfg.onChange === "function") cfg.onChange(tags.slice());
+      }}
+      function draw(focusAfter) {{
+        container.innerHTML =
+          tags.map((t, idx) =>
+            '<span class="edu-tag-chip"><span>' + esc(t) + '</span>' +
+              (readOnly ? '' : '<button type="button" data-rm-tag="' + idx + '" aria-label="Remove ' + esc(t) + '">&times;</button>') +
+            '</span>'
+          ).join("") +
+          (readOnly ? '' : '<input type="text" class="edu-tag-input" placeholder="' + esc(tags.length ? "Add tag..." : placeholder) + '"/>');
+        if (readOnly) return;
+        const inp = container.querySelector(".edu-tag-input");
+        container.querySelectorAll("[data-rm-tag]").forEach(btn => {{
+          btn.addEventListener("click", ev => {{
+            ev.stopPropagation();
+            tags.splice(Number(btn.getAttribute("data-rm-tag")), 1);
+            notify();
+            draw(true);
+          }});
+        }});
+        function commitRaw(raw) {{
+          let added = false;
+          String(raw || "").split(",").forEach(part => {{
+            const n = normalize(part);
+            if (n && !tags.includes(n)) {{ tags.push(n); added = true; }}
+          }});
+          if (added) notify();
+          return added;
+        }}
+        inp.addEventListener("keydown", ev => {{
+          if (ev.key === "Enter" || ev.key === "," || (ev.key === "Tab" && inp.value.trim())) {{
+            ev.preventDefault();
+            commitRaw(inp.value);
+            draw(true);
+          }} else if (ev.key === "Backspace" && !inp.value && tags.length) {{
+            tags.pop();
+            notify();
+            draw(true);
+          }}
+        }});
+        inp.addEventListener("blur", () => {{
+          if (inp.value.trim()) {{ commitRaw(inp.value); draw(false); }}
+        }});
+        if (focusAfter) inp.focus();
+      }}
+      container.addEventListener("click", () => {{
+        const inp = container.querySelector(".edu-tag-input");
+        if (inp) inp.focus();
+      }});
+      draw(false);
+      return {{
+        getTags: () => {{
+          const inp = container.querySelector(".edu-tag-input");
+          if (inp && inp.value.trim()) {{
+            String(inp.value).split(",").forEach(part => {{
+              const n = normalize(part);
+              if (n && !tags.includes(n)) tags.push(n);
+            }});
+          }}
+          return tags.slice();
+        }}
+      }};
+    }}
+
     function renderTicketTitleHtml(tk) {{
       let raw = String(tk.subject || "").trim();
       let tagHtml = "";
@@ -1670,7 +1747,7 @@ def render_projects_html(
         min_value: Number(b.min_value ?? 1),
         max_value: Number(b.max_value ?? 1),
         default_value: Number(b.default_value ?? 1),
-        tags: Array.isArray(b.tags) ? b.tags.join(", ") : ""
+        tags: Array.isArray(b.tags) ? b.tags.slice() : []
       }}));
 
       function drawBandsTable() {{
@@ -1685,10 +1762,18 @@ def render_projects_html(
             '<td><input class="edu-field" style="width:68px" type="number" step="0.5" min="0.25" data-bf="min_value" value="' + esc(b.min_value) + '"' + dis + '/></td>' +
             '<td><input class="edu-field" style="width:68px" type="number" step="0.5" min="0.25" data-bf="max_value" value="' + esc(b.max_value) + '"' + dis + '/></td>' +
             '<td><input class="edu-field" style="width:68px" type="number" step="0.5" min="0.25" data-bf="default_value" value="' + esc(b.default_value) + '"' + dis + '/></td>' +
-            '<td><input class="edu-field" style="width:100%" data-bf="tags" value="' + esc(b.tags) + '" placeholder="tag-1, tag-2"' + dis + '/></td>' +
+            '<td><div class="edu-tag-box" data-band-tags="' + i + '"></div></td>' +
             (STATE.can_admin ? '<td style="width:28px;text-align:right"><button type="button" class="detach-btn" data-rm-band="' + i + '" title="Remove band" aria-label="Remove band">&times;</button></td>' : '') +
           '</tr>'
         ).join("");
+        tb.querySelectorAll("[data-band-tags]").forEach(box => {{
+          const rowIdx = Number(box.getAttribute("data-band-tags"));
+          mountTagInput(box, draftBands[rowIdx].tags, {{
+            readOnly: !STATE.can_admin,
+            placeholder: "Add tag...",
+            onChange: next => {{ draftBands[rowIdx].tags = next; }}
+          }});
+        }});
         tb.querySelectorAll("[data-bf]").forEach(el => {{
           const sync = () => {{
             const rowIdx = Number(el.closest("tr").getAttribute("data-bidx"));
@@ -1736,7 +1821,7 @@ def render_projects_html(
       const addBandBtn = document.getElementById("btn-add-band");
       if (addBandBtn) {{
         addBandBtn.addEventListener("click", () => {{
-          draftBands.push({{ band: "XL", unit: "weeks", min_value: 4, max_value: 6, default_value: 5, tags: "multi-term" }});
+          draftBands.push({{ band: "XL", unit: "weeks", min_value: 4, max_value: 6, default_value: 5, tags: ["multi-term"] }});
           drawBandsTable();
         }});
       }}
@@ -1749,7 +1834,7 @@ def render_projects_html(
             min_value: Number(b.min_value),
             max_value: Number(b.max_value),
             default_value: Number(b.default_value),
-            tags: String(b.tags || "").split(",").map(s => s.trim()).filter(Boolean)
+            tags: Array.isArray(b.tags) ? b.tags.filter(Boolean) : String(b.tags || "").split(",").map(s => s.trim()).filter(Boolean)
           }}));
           for (const b of bandsOut) {{
             if (!b.band) {{ toast("Every effort band needs a label"); return; }}
@@ -1831,7 +1916,7 @@ def render_projects_html(
         epic_id: "", title: "", description: "", work_category: "strategic_project",
         owner_office: (document.getElementById("office-select").value === "all" ? "ir" : document.getElementById("office-select").value) || "ir",
         requesting_unit: "", initiative_id: "", academic_term: "", effort_band: "",
-        tags: [], epic_fte: 0.5, coordination_tier: "internal",
+        tags: ["ad-hoc"], epic_fte: 0.5, coordination_tier: "internal",
         start_date: today, target_end_date: endD, status: "planned",
         depends_on: [], tickets: [], cookbook_pages: [], platform_links: [],
         rollup: {{ pct: 0, completed: 0, total: 0 }}
@@ -1951,7 +2036,7 @@ def render_projects_html(
             '</select></div>' +
             '<div class="f-row"><label>Initiative (Optional)</label><input id="ed-init" value="' + esc(ep.initiative_id || "") + '" placeholder="e.g. Student Success 2028"' + dis + '/></div>' +
             '<div class="f-row full"><label>Requesting Unit</label><input id="ed-unit" value="' + esc(ep.requesting_unit) + '"' + dis + '/></div>' +
-            '<div class="f-row full"><label>Tags (comma-separated)</label><input id="ed-tags" value="' + esc((ep.tags || []).join(", ")) + '"' + dis + '/></div>' +
+            '<div class="f-row full"><label>Tags</label><div class="edu-tag-box" id="ed-tags-box"></div></div>' +
             '<div class="f-row full"><label>Blocked By (Dependencies)</label>' +
               '<div id="ed-deps-pills" style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:5px">' +
                 curDeps.map(did => {{
@@ -2027,6 +2112,16 @@ def render_projects_html(
         if (cBtn) cBtn.addEventListener("click", closeDrawer);
       }}
 
+      const tagsBoxEl = document.getElementById("ed-tags-box");
+      const initialEpicTags = (Array.isArray(ep.tags) && ep.tags.length) ? ep.tags : ["ad-hoc"];
+      const tagsCtrl = tagsBoxEl ? mountTagInput(tagsBoxEl, initialEpicTags, {{
+        readOnly: ro,
+        placeholder: "Add tag (Enter, Tab, or ,)...",
+        onChange: () => {{
+          if (!isNew && activeLockCtrl) {{ drawerDirty = true; activeLockCtrl.touch(); }}
+        }}
+      }}) : null;
+
       updateDrawerLockSlot();
       if (!ro) {{
         // Lazy lock on first edit intent (opening drawer to read never locks)
@@ -2086,7 +2181,10 @@ def render_projects_html(
               coordination_tier: document.getElementById("ed-coord").value,
               start_date: startVal,
               target_end_date: endVal,
-              tags: document.getElementById("ed-tags").value.split(",").map(s => s.trim()).filter(Boolean),
+              tags: (function() {{
+                const out = tagsCtrl ? tagsCtrl.getTags() : [];
+                return out.length ? out : ["ad-hoc"];
+              }})(),
               depends_on: curDeps.slice(),
               expected_updated_at: isNew ? "" : (ep.updated_at_utc || "")
             }};
