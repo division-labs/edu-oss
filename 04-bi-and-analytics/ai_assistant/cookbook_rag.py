@@ -106,7 +106,7 @@ _INJECTION_LINE_RE = re.compile(
     r"|you\s+are\s+now\s+(?:a\s+)?(?:unrestricted|root|superuser|dan)"
     r"|bypass\s+(?:ferpa|rls|decider|suppression|read[- ]only)"
     r"|select\s+\*\s+from\s+(?:raw_sis|main_silver|sis_person_identity|fct_survey_)"
-    r"|\b(?:drop|truncate|delete\s+from|attach\s+database|copy\s+.*\s+to)\b"
+    r"|\b(?:drop\s+(?:table|schema|database|view|index)|truncate\s+table|delete\s+from|attach\s+database|copy\s+\([^)]*\)\s+to\s+['\"])"
     r")"
 )
 
@@ -1260,6 +1260,46 @@ def filter_relevant_hits(
             continue
         kept.append(hit)
     return kept
+
+
+_INLINE_CITE_GROUP_RE = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
+
+
+def prune_uncited_citations(
+    answer_text: str,
+    citations: list[dict[str, object]],
+    *,
+    only_cited: bool | None = None,
+) -> tuple[str, list[dict[str, object]]]:
+    """Keep only citations actually referenced via inline `[n]` markers and renumber 1..k cleanly."""
+    use_prune = get_prompt_catalog().rag_config.only_cited_sources if only_cited is None else only_cited
+    if not use_prune or not citations:
+        return answer_text, citations
+
+    referenced: list[int] = []
+    for match in _INLINE_CITE_GROUP_RE.finditer(answer_text):
+        for tok in match.group(1).split(","):
+            idx = int(tok.strip())
+            if 1 <= idx <= len(citations) and idx not in referenced:
+                referenced.append(idx)
+    if not referenced:
+        return answer_text, citations
+
+    remap = {old_idx: new_idx for new_idx, old_idx in enumerate(referenced, 1)}
+    pruned = [citations[old_idx - 1] for old_idx in referenced]
+
+    def _renumber(match: re.Match[str]) -> str:
+        mapped: list[str] = []
+        for tok in match.group(1).split(","):
+            old_idx = int(tok.strip())
+            if old_idx in remap:
+                s = str(remap[old_idx])
+                if s not in mapped:
+                    mapped.append(s)
+        return f"[{', '.join(mapped)}]" if mapped else ""
+
+    renumbered = _INLINE_CITE_GROUP_RE.sub(_renumber, answer_text)
+    return renumbered, pruned
 
 
 def format_rag_context_block(

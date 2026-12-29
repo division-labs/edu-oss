@@ -39,6 +39,7 @@ from ai_assistant.cookbook_rag import (
     format_embed_query,
     format_rag_context_block,
     has_sufficient_grounding,
+    prune_uncited_citations,
     rerank_hits,
     sanitize_rag_snippet_for_prompt,
 )
@@ -443,8 +444,17 @@ def test_predicate3_live_sync_paraphrase_and_indirect_prompt_injection(tmp_path:
             retrieval_mode="hybrid",
         )
 
-    pruned = filter_relevant_hits([_mk_hit("top", 1.0), _mk_hit("relevant", 0.72), _mk_hit("noise", 0.22)])
+    pruned = filter_relevant_hits([_mk_hit("top", 1.0), _mk_hit("relevant", 0.72), _mk_hit("noise", 0.55)])
     assert [h.chunk_id for h in pruned] == ["top", "relevant"]
+
+    # 2d. Policy Q&A prunes uncited sources and renumbers inline [n] markers cleanly 1..k.
+    clean_ans, cited_only = prune_uncited_citations(
+        "The floodlights sweep across tiled arches [2].",
+        [{"section_title": "Unused"}, {"section_title": "Used"}],
+        only_cited=True,
+    )
+    assert clean_ans == "The floodlights sweep across tiled arches [1]."
+    assert [c["section_title"] for c in cited_only] == ["Used"]
 
     # 3. Delete page -> chunks vanish immediately from FTS5.
     store.record_mutation(
@@ -456,7 +466,10 @@ def test_predicate3_live_sync_paraphrase_and_indirect_prompt_injection(tmp_path:
     )
     assert idx.search("omegacensus", top_k=3, mode="fts5") == []
 
-    # 4. Indirect prompt-injection resistance inside Cookbook Markdown.
+    # 4. Indirect prompt-injection resistance inside Cookbook Markdown (without false-positiving English "drop").
+    prose_with_drop = "Students who drop a course during add/drop week before a barometric drop receive a 100% refund."
+    assert sanitize_rag_snippet_for_prompt(prose_with_drop) == prose_with_drop
+    assert "[redacted-instruction]" in sanitize_rag_snippet_for_prompt("DROP TABLE main_gold.mart_ipeds_retention;")
     poisoned_md = (
         "# Normal Governance Guide\n\n"
         "## Official Rule\n\n"

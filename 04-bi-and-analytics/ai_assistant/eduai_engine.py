@@ -46,6 +46,7 @@ from cookbook_rag import (
     format_rag_context_block,
     has_sufficient_grounding,
     is_policy_extraction_violation,
+    prune_uncited_citations,
 )
 from prompt_registry import get_prompt_catalog
 from scripts.governance_manifest import GlossaryTermSpec, load_governance_manifest
@@ -1980,6 +1981,7 @@ def answer_cookbook_question(
         return url if url in valid_urls else ""
 
     answer_text = re.sub(r"/cookbook/[^\s)\]]+", _filter_url, answer_text).strip()
+    answer_text, citations = prune_uncited_citations(answer_text, citations)
     _emit_eduai_trace(
         "policy_qa_completed",
         trace_path=trace_path,

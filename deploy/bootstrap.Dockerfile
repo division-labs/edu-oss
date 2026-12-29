@@ -22,7 +22,7 @@ COPY --from=ghcr.io/astral-sh/uv:0.6.14 /uv /uvx /usr/local/bin/
 COPY pyproject.toml uv.lock ./
 RUN uv export --frozen --no-dev --extra phase1 --no-emit-project -o /tmp/requirements.txt \
     && uv pip install --no-cache -r /tmp/requirements.txt \
-    && uv pip install --no-cache requests==2.34.2 PyYAML==6.0.5 python-dotenv==1.2.4 markdown-it-py==4.4.0 \
+    && uv pip install --no-cache requests==2.34.2 PyYAML==6.0.5 python-dotenv==1.2.4 markdown-it-py==4.4.0 pydantic==2.14.4 \
     && rm -f /tmp/requirements.txt
 
 COPY scripts/ /app/scripts/
