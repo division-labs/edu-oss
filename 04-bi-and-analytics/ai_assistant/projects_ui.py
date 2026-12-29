@@ -379,6 +379,7 @@ def render_projects_html(
     }}
     .drill-item a {{
       color: var(--ink); text-decoration: none; font-weight: 500; overflow: hidden; white-space: nowrap; flex: 1; min-width: 0;
+      transition: color 120ms ease;
       -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent 100%);
       mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent 100%);
     }}
@@ -387,15 +388,17 @@ def render_projects_html(
       display: flex; align-items: center; gap: 7px; font-size: 0.74rem; padding: 2px 0; cursor: pointer;
     }}
     .drill-chk span {{
-      flex: 1; min-width: 0; overflow: hidden; white-space: nowrap;
+      flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; transition: color 120ms ease;
       -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent 100%);
       mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent 100%);
     }}
     .drill-chk code, .chk-item code {{
-      font-family: var(--font-mono); font-size: 0.68rem;
+      font-family: var(--font-mono); font-size: 0.68rem; transition: color 120ms ease, border-color 120ms ease;
       background: var(--surface-soft); border: 1px solid var(--border);
       border-radius: 4px; padding: 0 4px;
     }}
+    .drill-chk:hover span, .chk-item:hover span {{ color: var(--brand); }}
+    .drill-chk:hover code, .chk-item:hover code {{ color: var(--brand); border-color: var(--brand-tint-border); }}
     .drill-chk.done span {{ text-decoration: line-through; color: var(--ink-subtle); }}
 
     .ms-strip {{
@@ -443,9 +446,9 @@ def render_projects_html(
       display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%;
       text-decoration: none; color: var(--ink);
     }}
-    .tkt-link:hover .tkt-subj {{ color: var(--brand); }}
+    .tkt-link:hover .tkt-id, .tkt-link:hover .tkt-subj {{ color: var(--brand); }}
     .tkt-id {{
-      flex-shrink: 0; font-size: 0.72rem; font-weight: 600;
+      flex-shrink: 0; font-size: 0.72rem; font-weight: 600; transition: color 120ms ease;
       color: var(--ink); font-variant-numeric: tabular-nums;
     }}
     .tkt-tag {{
@@ -608,14 +611,20 @@ def render_projects_html(
       display: flex; align-items: flex-start; gap: 8px; font-size: 0.76rem;
       padding: 5px 0; border-bottom: 1px solid var(--border-soft); cursor: pointer;
     }}
+    .chk-item span {{ transition: color 120ms ease; }}
     .chk-item:last-child {{ border-bottom: 0; }}
     .chk-item.done span {{ text-decoration: line-through; color: var(--ink-subtle); }}
+    .cb-page-link {{
+      font-weight: 600; color: var(--ink); text-decoration: none; transition: color 120ms ease;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }}
+    .cb-page-link:hover {{ color: var(--brand); }}
     .link-row {{
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
       padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px;
       background: var(--surface-soft); font-size: 0.75rem;
     }}
-    .link-row a {{ color: var(--ink); text-decoration: none; font-weight: 500; }}
+    .link-row a {{ color: var(--ink); text-decoration: none; font-weight: 500; transition: color 120ms ease; }}
     .link-row a:hover {{ color: var(--brand); }}
     .toast {{
       position: fixed; bottom: 20px; right: 22px; z-index: 80;
@@ -2036,7 +2045,7 @@ def render_projects_html(
       const cbHtml = (ep.cookbook_pages || []).map(pg =>
         '<div style="margin-bottom:8px">' +
           '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:0.75rem;margin-bottom:4px">' +
-            '<a href="' + esc(pg.url) + '" target="_blank" rel="noopener" style="font-weight:600;color:var(--ink);text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(pg.label) + '</a>' +
+            '<a class="cb-page-link" href="' + esc(pg.url) + '" target="_blank" rel="noopener">' + esc(pg.label) + '</a>' +
             '<div style="display:flex;align-items:center;gap:5px;flex-shrink:0">' +
               (pg.missing ? '<span class="edu-pill edu-pill-warn">Page moved</span>' : '<span class="edu-pill edu-pill-ok">' + pg.done + '/' + pg.total + '</span>') +
               ((!ro && pg.link_id) ? '<button type="button" class="detach-btn" data-detach-link="' + esc(pg.link_id) + '" title="Unbind Cookbook page" aria-label="Unbind Cookbook page">&times;</button>' : '') +

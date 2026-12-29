@@ -635,6 +635,14 @@ def test_bidirectional_frappe_cookbook_and_subdomain_integration(
             resolve_service_url("kanban", "/kanban/", fallback_origin="https://demo.university.edu")
             == "https://demo.university.edu/sso/frappe?rd=/kanban/"
         )
+        # /sso/* Portal-root bridges must never inherit service path suffixes from *_PUBLIC_URL env vars
+        monkeypatch.setenv("FRAPPE_PUBLIC_URL", "https://demo.university.edu/helpdesk")
+        monkeypatch.setenv("OPENMETADATA_PUBLIC_URL", "https://demo.university.edu/governance")
+        monkeypatch.setenv("MINIO_PUBLIC_URL", "https://demo.university.edu/minio")
+        assert resolve_service_url("helpdesk", "/sso/frappe") == "/sso/frappe"
+        assert resolve_service_url("helpdesk", "/sso/frappe?rd=/kanban/") == "/sso/frappe?rd=/kanban/"
+        assert resolve_service_url("governance", "/sso/openmetadata") == "/sso/openmetadata"
+        assert resolve_service_url("minio", "/sso/minio") == "/sso/minio"
         monkeypatch.setenv("EDUOSS_SUBDOMAIN_MODE", "true")
         monkeypatch.setenv("EDUOSS_DOMAIN", "university.edu")
         assert projects_api._resolve_platform_link_url("superset", "/superset/superset/dashboard/x/") == "https://superset.university.edu/superset/dashboard/x/"
