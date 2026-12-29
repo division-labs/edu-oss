@@ -22,6 +22,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from scripts.api_contracts import VerificationLedgerEntry
 from scripts.runtime_env import load_python_module
 DEFAULT_VERIFICATION_LEDGER = REPO_ROOT / "data" / "audit" / "verification_ledger.jsonl"
 
@@ -143,10 +144,11 @@ def record_attestation(
             "prev_sha256": prev_hash,
         }
         entry["entry_sha256"] = audit_mod.canonical_entry_hash(entry, alg=alg)
-        # Append deterministic sorted-key JSON line while holding the exclusive ledger lock.
+        # Validate entry schema and append deterministic sorted-key JSON line under the ledger lock.
+        validated = VerificationLedgerEntry.model_validate(entry).model_dump()
         with ledger_path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(entry, sort_keys=True) + "\n")
-    return entry
+            fh.write(json.dumps(validated, sort_keys=True) + "\n")
+    return validated
 
 
 def verify_verification_ledger(
