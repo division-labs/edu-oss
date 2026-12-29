@@ -929,24 +929,38 @@ def render_projects_html(
     function mountTagInput(container, initialTags, opts) {{
       const cfg = opts || {{}};
       const readOnly = !!cfg.readOnly;
+      const allowed = Array.isArray(cfg.allowedTags) ? cfg.allowedTags.map(t => String(t).trim().toLowerCase()).filter(Boolean) : null;
+      const allowedSet = allowed ? new Set(allowed) : null;
+      const listId = allowed ? ("tag-dl-" + Math.random().toString(36).slice(2, 8)) : "";
       const placeholder = cfg.placeholder || "Add tag (Enter, Tab, or ,)...";
       const normalize = s => String(s || "").trim().toLowerCase().replace(/\\s+/g, "-").replace(/[^a-z0-9._-]/g, "").slice(0, 32);
       const tags = [];
       (initialTags || []).forEach(t => {{
         const n = normalize(t);
-        if (n && !tags.includes(n)) tags.push(n);
+        if (n && !tags.includes(n) && (!allowedSet || allowedSet.has(n))) tags.push(n);
       }});
+      function resolveCandidate(rawPart) {{
+        const n = normalize(rawPart);
+        if (!n) return "";
+        if (!allowedSet) return n;
+        if (allowedSet.has(n)) return n;
+        const prefixHits = allowed.filter(v => v.startsWith(n) && !tags.includes(v));
+        return prefixHits.length === 1 ? prefixHits[0] : "";
+      }}
       function notify() {{
         if (typeof cfg.onChange === "function") cfg.onChange(tags.slice());
       }}
       function draw(focusAfter) {{
+        const dlHtml = listId
+          ? '<datalist id="' + listId + '">' + allowed.filter(v => !tags.includes(v)).map(v => '<option value="' + esc(v) + '"></option>').join("") + '</datalist>'
+          : '';
         container.innerHTML =
           tags.map((t, idx) =>
             '<span class="edu-tag-chip"><span>' + esc(t) + '</span>' +
               (readOnly ? '' : '<button type="button" data-rm-tag="' + idx + '" aria-label="Remove ' + esc(t) + '">&times;</button>') +
             '</span>'
           ).join("") +
-          (readOnly ? '' : '<input type="text" class="edu-tag-input" placeholder="' + esc(tags.length ? "Add tag..." : placeholder) + '"/>');
+          (readOnly ? '' : '<input type="text" class="edu-tag-input"' + (listId ? ' list="' + listId + '"' : '') + ' placeholder="' + esc(tags.length ? "Add tag..." : placeholder) + '"/>' + dlHtml);
         if (readOnly) return;
         const inp = container.querySelector(".edu-tag-input");
         container.querySelectorAll("[data-rm-tag]").forEach(btn => {{
@@ -959,10 +973,18 @@ def render_projects_html(
         }});
         function commitRaw(raw) {{
           let added = false;
+          const rejected = [];
           String(raw || "").split(",").forEach(part => {{
-            const n = normalize(part);
-            if (n && !tags.includes(n)) {{ tags.push(n); added = true; }}
+            const cleaned = normalize(part);
+            if (!cleaned) return;
+            const resolved = resolveCandidate(cleaned);
+            if (resolved) {{
+              if (!tags.includes(resolved)) {{ tags.push(resolved); added = true; }}
+            }} else {{
+              rejected.push(cleaned);
+            }}
           }});
+          if (rejected.length) toast("Unknown tag: " + rejected.join(", ") + " (manage tags in Effort Scales)");
           if (added) notify();
           return added;
         }}
@@ -974,6 +996,12 @@ def render_projects_html(
           }} else if (ev.key === "Backspace" && !inp.value && tags.length) {{
             tags.pop();
             notify();
+            draw(true);
+          }}
+        }});
+        inp.addEventListener("change", () => {{
+          if (allowedSet && allowedSet.has(normalize(inp.value))) {{
+            commitRaw(inp.value);
             draw(true);
           }}
         }});
@@ -992,8 +1020,8 @@ def render_projects_html(
           const inp = container.querySelector(".edu-tag-input");
           if (inp && inp.value.trim()) {{
             String(inp.value).split(",").forEach(part => {{
-              const n = normalize(part);
-              if (n && !tags.includes(n)) tags.push(n);
+              const resolved = resolveCandidate(part);
+              if (resolved && !tags.includes(resolved)) tags.push(resolved);
             }});
           }}
           return tags.slice();
@@ -2125,7 +2153,8 @@ def render_projects_html(
       const initialEpicTags = (Array.isArray(ep.tags) && ep.tags.length) ? ep.tags : ["ad-hoc"];
       const tagsCtrl = tagsBoxEl ? mountTagInput(tagsBoxEl, initialEpicTags, {{
         readOnly: ro,
-        placeholder: "Add tag (Enter, Tab, or ,)...",
+        allowedTags: STATE.valid_tags || ["ad-hoc"],
+        placeholder: "Select tag (Enter, Tab, or ,)...",
         onChange: () => {{
           if (!isNew && activeLockCtrl) {{ drawerDirty = true; activeLockCtrl.touch(); }}
         }}

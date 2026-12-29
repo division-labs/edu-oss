@@ -409,6 +409,21 @@ class ProjectsStore:
             stack.extend(adj.get(cur, []))
         return False
 
+    def get_valid_tag_vocabulary(self) -> list[str]:
+        """Return sorted valid Epic tags derived from canonical defaults, `sop_specs.yaml`, and Effort Scales."""
+        vocab: set[str] = set(BASE_VALID_TAGS)
+        for scale in self.list_effort_scales():
+            for band in scale.get("bands") or []:
+                for t in band.get("tags") or []:
+                    norm = str(t).strip().lower()
+                    if norm:
+                        vocab.add(norm)
+        for sp in load_sop_catalog():
+            sid = str(sp.get("id") or "").strip().lower()
+            if sid:
+                vocab.add(sid)
+        return sorted(vocab)
+
     def upsert_epic(
         self,
         payload: dict[str, Any],
@@ -422,6 +437,17 @@ class ProjectsStore:
         raw = dict(payload)
         if not str(raw.get("epic_id") or "").strip():
             raw["epic_id"] = _slugify(str(raw.get("title") or "epic"))
+        raw_tags = raw.get("tags")
+        norm_tags = [str(t).strip().lower() for t in (raw_tags or []) if str(t).strip()] if isinstance(raw_tags, list) else []
+        if not norm_tags:
+            norm_tags = [DEFAULT_EPIC_TAG]
+        valid_vocab = set(self.get_valid_tag_vocabulary())
+        unknown = [t for t in norm_tags if t not in valid_vocab]
+        if unknown:
+            raise ValueError(
+                f"Unknown tag(s): {', '.join(unknown)}. Use a valid tag or add custom tags in Effort Scales."
+            )
+
         spec = EpicSpec.model_validate(
             {
                 "epic_id": raw["epic_id"],
@@ -433,7 +459,7 @@ class ProjectsStore:
                 "academic_term": raw.get("academic_term", ""),
                 "effort_scale_id": raw.get("effort_scale_id", "default"),
                 "effort_band": raw.get("effort_band", ""),
-                "tags": raw.get("tags", []),
+                "tags": norm_tags,
                 "epic_fte": raw.get("epic_fte", 0.5),
                 "start_date": raw.get("start_date", ""),
                 "target_end_date": raw.get("target_end_date", ""),
@@ -1208,7 +1234,7 @@ class ProjectsStore:
                 "requesting_unit": "College of Engineering",
                 "academic_term": term_label,
                 "effort_band": "S",
-                "tags": ["program-review", "abet", "eng"],
+                "tags": ["program-review", "accreditation", "ad-hoc"],
                 "epic_fte": 0.5,
                 "coordination_tier": "internal",
                 "start_date": (today + timedelta(days=18)).isoformat(),
@@ -1241,7 +1267,7 @@ class ProjectsStore:
                 "requesting_unit": "Enrollment Management & CISO",
                 "academic_term": f"Spring {today.year + 1}",
                 "effort_band": "L",
-                "tags": ["connector", "hecvat", "slate"],
+                "tags": ["connector", "hecvat", "onboarding"],
                 "epic_fte": 0.5,
                 "coordination_tier": "external_vendor",
                 "start_date": (today + timedelta(days=28)).isoformat(),
@@ -1265,6 +1291,33 @@ class ProjectsStore:
         return seeded
 
 
+DEFAULT_EPIC_TAG = "ad-hoc"
+BASE_VALID_TAGS: frozenset[str] = frozenset(
+    {
+        "ad-hoc",
+        "statutory",
+        "strategic",
+        "governance",
+        "data-quality",
+        "recurring",
+        "sop-cycle",
+        "ipeds",
+        "slds",
+        "nsc",
+        "cds",
+        "ferpa",
+        "hecvat",
+        "accreditation",
+        "program-review",
+        "student-success",
+        "enrollment",
+        "financial-aid",
+        "onboarding",
+        "connector",
+        "mlflow",
+        "dfw",
+    }
+)
 DEFAULT_ZOOM_LOOKBACK_DAYS: dict[str, int] = {"month": 7, "term": 14, "year": 30}
 DEFAULT_ZOOM_FORWARD_DAYS: dict[str, int] = {"month": 30, "term": 105, "year": 335}
 

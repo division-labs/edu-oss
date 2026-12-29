@@ -362,6 +362,14 @@ def render_ui_primitives_css() -> str:
   color: {BRAND_PALETTE["ink"]}; font-family: inherit;
 }}
 .edu-field:focus {{ outline: none; border-color: {p_med.border}; background: {BRAND_PALETTE["surface"]}; }}
+select.edu-field, .f-row select, .field-select {{
+  appearance: none; -webkit-appearance: none;
+  padding-right: 28px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 12px 12px;
+}}
 .edu-seg {{
   display: inline-grid; grid-auto-flow: column; grid-auto-columns: minmax(48px, 1fr);
   border: 1px solid {BRAND_PALETTE["border"]}; border-radius: 999px; overflow: hidden;

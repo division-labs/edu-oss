@@ -200,7 +200,36 @@ def test_projects_http_api_rbac_checklist_sync_and_csv_export(
             },
         )
         assert st == 201
-        eid = json.loads(created_raw)["epic"]["epic_id"]
+        created_ep = json.loads(created_raw)["epic"]
+        eid = created_ep["epic_id"]
+        assert created_ep["tags"] == ["ad-hoc"]
+
+        # Reject unknown Epic tags (400) until defined in Effort Scales
+        st, _ = _req(
+            "PUT",
+            f"/projects-api/epics/{eid}",
+            email="ir_analyst@eduoss.local",
+            group="eduoss-analysts",
+            body={"title": "Spring Accreditation Review", "tags": ["unregistered-tag"]},
+        )
+        assert st == 400
+        # Admin adds custom tag in Effort Scales -> immediately becomes valid for Epics
+        st, st_s = _req("GET", "/projects-api/state", email="admin@eduoss.local", group="eduoss-admins")
+        sc0 = dict(json.loads(st_s)["scales"][0])
+        sc0.pop("band_labels", None)
+        sc0.pop("updated_by", None)
+        sc0.pop("updated_at_utc", None)
+        sc0["bands"][0]["tags"] = [*sc0["bands"][0]["tags"], "grant-funded"]
+        st, _ = _req("PUT", "/projects-api/scales/default", email="admin@eduoss.local", group="eduoss-admins", body=sc0)
+        assert st == 200
+        st, _ = _req(
+            "PUT",
+            f"/projects-api/epics/{eid}",
+            email="ir_analyst@eduoss.local",
+            group="eduoss-analysts",
+            body={"title": "Spring Accreditation Review", "tags": ["grant-funded", "accreditation"]},
+        )
+        assert st == 200
 
         st, _ = _req(
             "PATCH",

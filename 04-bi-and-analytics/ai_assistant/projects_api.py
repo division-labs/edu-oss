@@ -719,6 +719,7 @@ def build_projects_state_payload(
         "epics": enriched_epics,
         "milestones": milestones,
         "scales": scales,
+        "valid_tags": ctx.store.get_valid_tag_vocabulary(),
         "sop_catalog": _build_enriched_sop_catalog(ctx),
         "available_tickets": [
             {
