@@ -382,3 +382,12 @@ def render_ui_primitives_css() -> str:
 """.strip()
 
 
+def render_frappe_help_brand_css() -> str:
+    """Single-source-of-truth CSS injected into upstream Frappe Helpdesk (/help/) via deploy/frappe-brand.conf."""
+    return (
+        f'.font-newsreader{{font-family:{FONT_SANS}!important;'
+        f'font-weight:600!important;letter-spacing:-0.025em!important;color:{BRAND_PALETTE["ink"]}!important;}}'
+    )
+
+
+
