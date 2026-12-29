@@ -11,37 +11,20 @@
     btn.title = "Back to top";
     btn.setAttribute("aria-label", "Back to top");
     btn.innerHTML = TOP_SCROLL_SVG;
-    document.body.appendChild(btn);
-
     var scrollerEl = opts && opts.scroller ? opts.scroller : null;
-    var threshold = (opts && typeof opts.threshold === "number") ? opts.threshold : (scrollerEl ? 140 : 180);
-    if (!scrollerEl) btn.classList.add("eduoss-top-btn--bottom");
+    var stageHost = (scrollerEl && anchorEl && anchorEl.classList && anchorEl.classList.contains("edu-cards-stage")) ? anchorEl : null;
+    var threshold = (opts && typeof opts.threshold === "number") ? opts.threshold : (scrollerEl ? 12 : 180);
+    if (stageHost) {
+      btn.classList.add("eduoss-top-btn--stage");
+      stageHost.appendChild(btn);
+    } else {
+      document.body.appendChild(btn);
+      if (!scrollerEl) btn.classList.add("eduoss-top-btn--bottom");
+    }
 
     function syncPosition() {
+      if (stageHost) return;
       var ref = anchorEl && document.body.contains(anchorEl) ? anchorEl : document.querySelector(".md-content__inner.md-typeset");
-      if (scrollerEl && document.body.contains(scrollerEl)) {
-        var sr = scrollerEl.getBoundingClientRect();
-        var visTop = Math.max(0, sr.top) + 6;
-        var visBot = Math.min(window.innerHeight, sr.bottom) - 44;
-        if (visBot > visTop + 40) {
-          btn.style.top = Math.round((visTop + visBot) / 2) + "px";
-        }
-        if (!ref || window.innerWidth <= 1180) {
-          btn.style.left = "";
-          btn.style.right = "10px";
-          return;
-        }
-        var rect = ref.getBoundingClientRect();
-        var gutterLeft = Math.round(rect.right + 14);
-        if (gutterLeft + 36 <= window.innerWidth) {
-          btn.style.left = gutterLeft + "px";
-          btn.style.right = "auto";
-        } else {
-          btn.style.left = "";
-          btn.style.right = "12px";
-        }
-        return;
-      }
       if (ref) {
         var aRect = ref.getBoundingClientRect();
         btn.style.left = Math.round(aRect.left + aRect.width / 2) + "px";

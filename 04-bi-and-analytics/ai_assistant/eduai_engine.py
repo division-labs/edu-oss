@@ -1521,8 +1521,16 @@ def get_cookbook_rag_index(
     source_dir: Path | None = None,
 ) -> CookbookRagIndex:
     """Return a `CookbookRagIndex` bound to the shared `cookbook_audit.db` WAL store."""
-    eff_db = db_path or Path(os.getenv("EDUOSS_COOKBOOK_AUDIT_DB", str(DEFAULT_AUDIT_DB_PATH)))
-    eff_src = source_dir or Path(os.getenv("EDUOSS_COOKBOOK_SOURCE_DIR", str(DEFAULT_COOKBOOK_SOURCE_DIR)))
+    eff_db = db_path or Path(
+        os.getenv("EDUOSS_COOKBOOK_AUDIT_DB")
+        or os.getenv("COOKBOOK_AUDIT_DB")
+        or str(DEFAULT_AUDIT_DB_PATH)
+    )
+    eff_src = source_dir or Path(
+        os.getenv("EDUOSS_COOKBOOK_SOURCE_DIR")
+        or os.getenv("COOKBOOK_SOURCE_DIR")
+        or str(DEFAULT_COOKBOOK_SOURCE_DIR)
+    )
     return CookbookRagIndex(db_path=eff_db, source_dir=eff_src)
 
 

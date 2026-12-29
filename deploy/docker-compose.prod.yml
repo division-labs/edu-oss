@@ -31,6 +31,7 @@ x-service-urls: &service_urls
   MINIO_BUCKET_BACKUP: ${MINIO_BUCKET_BACKUP:-lakehouse-backups}
   MINIO_BUCKET_ML_FEATURES: ${MINIO_BUCKET_ML_FEATURES:-lakehouse-ml-features}
   MINIO_BUCKET_ML_MODELS: ${MINIO_BUCKET_ML_MODELS:-lakehouse-ml-models}
+  MINIO_BUCKET_STATUTORY: ${MINIO_BUCKET_STATUTORY:-lakehouse-statutory-filings}
   MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://mlflow:5000/mlflow}
   MLFLOW_PUBLIC_URL: ${MLFLOW_PUBLIC_URL:-https://localhost/mlflow}
   OPENMETADATA_HOST: http://openmetadata-server:8585
@@ -90,6 +91,8 @@ x-elt-env: &elt_env
   MINIO_GOLD_READER_SECRET_KEY: ${MINIO_GOLD_READER_SECRET_KEY:-}
   MINIO_GOLD_WRITER_ACCESS_KEY: ${MINIO_GOLD_WRITER_ACCESS_KEY:-}
   MINIO_GOLD_WRITER_SECRET_KEY: ${MINIO_GOLD_WRITER_SECRET_KEY:-}
+  MINIO_STATUTORY_READER_ACCESS_KEY: ${MINIO_STATUTORY_READER_ACCESS_KEY:-}
+  MINIO_STATUTORY_READER_SECRET_KEY: ${MINIO_STATUTORY_READER_SECRET_KEY:-}
   MINIO_ML_PIPELINE_ACCESS_KEY: ${MINIO_ML_PIPELINE_ACCESS_KEY:-}
   MINIO_ML_PIPELINE_SECRET_KEY: ${MINIO_ML_PIPELINE_SECRET_KEY:-}
   MLFLOW_S3_ENDPOINT_URL: http://minio:9000
@@ -1608,6 +1611,7 @@ services:
       MINIO_ENDPOINT: http://minio:9000
       MINIO_BUCKET_ML_FEATURES: ${MINIO_BUCKET_ML_FEATURES:-lakehouse-ml-features}
       MINIO_BUCKET_ML_MODELS: ${MINIO_BUCKET_ML_MODELS:-lakehouse-ml-models}
+      MINIO_BUCKET_STATUTORY: ${MINIO_BUCKET_STATUTORY:-lakehouse-statutory-filings}
       AWS_EC2_METADATA_DISABLED: "true"
       AWS_ACCESS_KEY_ID: ${MINIO_ML_PIPELINE_ACCESS_KEY:-}
       AWS_SECRET_ACCESS_KEY: ${MINIO_ML_PIPELINE_SECRET_KEY:-}
@@ -1635,6 +1639,7 @@ services:
       - ../04-bi-and-analytics/ml:/home/eduoss/workspace/ml:rw
       - ../04-bi-and-analytics/ai_assistant/prompt_recipes.yaml:/home/eduoss/workspace/ai_prompts/prompt_recipes.yaml:rw
       - ../04-bi-and-analytics/ai_assistant/rag_eval_suite.yaml:/home/eduoss/workspace/ai_prompts/rag_eval_suite.yaml:rw
+      - ../06-federal-reporting-accreditation-plan:/home/eduoss/workspace/statutory_reporting:ro
       - ../02-elt-and-orchestration/university_analytics:/home/eduoss/workspace/university_analytics:ro
       - ../data/exports/ml:/home/eduoss/workspace/exports:rw
       - ../data/exports/ml:/app/data/exports/ml:rw

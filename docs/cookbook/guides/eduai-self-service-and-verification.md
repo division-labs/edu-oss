@@ -9,9 +9,11 @@ review_cycle: semiannual
 
 # EduAI Self-Service & Steward Verification
 
-**EduAI** ([`/eduai/`](https://localhost/eduai/)) provides conversational plain-English querying over **Certified Gold & Semantic views** for institutional leadership and IR/data office staff using a 100% local Ollama LLM (`gemma4:26b` by default, with zero external cloud API calls).
+**EduAI** ([`/eduai/`](https://localhost/eduai/)) provides conversational plain-English querying over **Certified Gold & Semantic views** and **EduOSS Cookbook policy & SOP pages** for institutional leadership and IR/data office staff using a 100% local Ollama stack (`gemma4:26b` by default, with zero external cloud API calls).
 
-## 1. Escalation & Verification Architecture
+## 1. Escalation, Routing & Verification Architecture
+
+Users can keep the mode pill on **Auto** (one-shot System-1 compliance and intent routing via `pplx-decider-flash`), or lock a turn explicitly to **Data** (Text-to-SQL) or **Cookbook** (SQLite FTS5 + EmbeddingGemma hybrid policy RAG with deep-linked `Sources` chips). Every turn ends with a unified footer carrying source citations, `👍 / 👎` feedback correlated by zero-PII `query_id`, and a quiet data-freshness line read from `platform_status.json`.
 
 ```mermaid
 sequenceDiagram
@@ -51,9 +53,9 @@ sequenceDiagram
 - **Small-Cell Masking:** Any count cell between `1` and `9` returned by ad-hoc SQL is masked post-execution as `Suppressed (n < 10)`.
 - **Dual Audit Trails:** Recent queries in the UI come from a role-scoped 20-entry ledger (`ai_query_ledger.jsonl`), while every allowed and blocked query is permanently appended to `data/exports/ai_query_audit.jsonl`.
 
-## 4. Model-Pinned AI Prompt Recipes (A/B Tested)
+## 4. Declarative YAML Prompt Recipes & MLflow A/B Evaluation
 
-Different local Ollama models respond better to specific term framing, metric qualifiers, and prompt templates. Verified prompt recipes evaluated via `scripts/eval_eduai_benchmark.py` (and tracked in the MLflow Prompt Registry) live here so leadership and IR analysts get consistent SQL output for the active model.
+All five EduAI prompt and System-1 `noul` surfaces (`decider`, `reranker`, `policy_qa`, `text_to_sql`, and `ticket_triage`) plus hybrid RAG tuning knobs live in `04-bi-and-analytics/ai_assistant/prompt_recipes.yaml` (mounted read-write in VSCodium at `/home/eduoss/workspace/ai_prompts/` and hot-reloaded by EduAI on file change). Campus overrides go in `$EDUOSS_BLUEPRINT_DIR/overrides/prompt_recipes.yaml` without editing Python code.
 
 | Use Case | Target Model | Prompt Pattern & Guardrail Anchor | Verification Focus |
 | :--- | :--- | :--- | :--- |
@@ -62,4 +64,4 @@ Different local Ollama models respond better to specific term framing, metric qu
 | Gateway course DFW triage | `gemma4:26b` | Ask for `gateway or developmental` courses by `subject` and `class campus` | `mart_course_bottlenecks` with `effective_final_grade` |
 | Net tuition & discount rate | `gemma4:26b` | Separate `unfunded institutional discount` from `endowed aid offset` by `academic year` | `mart_net_tuition_aid` (excluded for Dean RLS) |
 
-*(As new prompt templates and Ollama models are A/B tested with `scripts/eval_eduai_benchmark.py` and promoted in MLflow `@production`, update this recipe table so EduAI's Cookbook index stays aligned with the active model.)*
+Evaluate candidate YAML recipes against `rag_eval_suite.yaml` via `scripts/eval_cookbook_rag.py --decider-eval --live-llm --mlflow` and compare pass rates, latency, and `query_id`-correlated thumbs feedback in MLflow (`/mlflow/`) before promoting a recipe via Git PR.
