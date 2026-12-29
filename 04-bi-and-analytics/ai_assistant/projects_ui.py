@@ -1045,7 +1045,7 @@ def render_projects_html(
     function ticketStatusPillCls(tk) {{
       if (tk && tk.missing) return "edu-pill-warn";
       const s = String((tk && tk.status) || "").toLowerCase();
-      if (s === "closed" || s === "resolved" || s === "completed") return "edu-pill-ok";
+      if (s === "closed" || s === "resolved" || s === "completed" || s === "archived") return "edu-pill-ok";
       if (s.includes("progress") || s === "replied" || s === "qa") return "edu-pill-blue";
       if (s.includes("hold") || s.includes("wait") || s.includes("block")) return "edu-pill-warn";
       return "";

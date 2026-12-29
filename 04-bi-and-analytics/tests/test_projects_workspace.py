@@ -140,6 +140,7 @@ def test_projects_http_api_rbac_checklist_sync_and_csv_export(
 ) -> None:
     """Verify `/projects/`, `/projects-api/*` RBAC boundaries, Cookbook checkbox toggle, and CSV export."""
     monkeypatch.setenv("EDUOSS_PROJECTS_DB", str(tmp_path / "projects_http.db"))
+    monkeypatch.setenv("EDUOSS_RBAC_DB", str(tmp_path / "rbac_http.db"))
     monkeypatch.setenv("EDUOSS_DISABLE_FRAPPE_SYNC", "1")
     monkeypatch.setenv("EDUOSS_STATE_MODE", "ui_managed")
 
@@ -184,10 +185,13 @@ def test_projects_http_api_rbac_checklist_sync_and_csv_export(
         st, proj_html = _req("GET", "/projects/", email="admin@eduoss.local", group="eduoss-admins")
         assert st == 200 and "settings-close" in proj_html and "SOP Cycles" in proj_html
 
-        # 2. Provost gets read-only access (200 GET, 403 on mutations)
-        st, prov_state = _req("GET", "/projects-api/state", email="provost_user@eduoss.local", group="eduoss-provost")
-        assert st == 200 and json.loads(prov_state)["can_write"] is False
-
+        # 2. Provost & Dean are denied /projects/ by default (403 on GET & POST; Portal trigger hidden)
+        st, prov_portal = _req("GET", "/portal", email="provost_user@eduoss.local", group="eduoss-provost")
+        assert st == 200 and 'data-tip="Projects"' not in prov_portal
+        st, _ = _req("GET", "/projects/", email="provost_user@eduoss.local", group="eduoss-provost")
+        assert st == 403
+        st, _ = _req("GET", "/projects-api/state", email="provost_user@eduoss.local", group="eduoss-provost")
+        assert st == 403
         st, _ = _req(
             "POST",
             "/projects-api/epics",
@@ -340,7 +344,7 @@ def test_projects_http_api_rbac_checklist_sync_and_csv_export(
         ext_link_id = json.loads(ext_raw)["link"]["link_id"]
         st, _ = _req("DELETE", f"/projects-api/epics/{eid}/links/{ext_link_id}", email="ir_analyst@eduoss.local", group="eduoss-analysts")
         assert st == 200
-        st, exp_raw = _req("GET", "/projects-api/export", email="provost_user@eduoss.local", group="eduoss-provost")
+        st, exp_raw = _req("GET", "/projects-api/export", email="ir_analyst@eduoss.local", group="eduoss-analysts")
         assert st == 200 and json.loads(exp_raw)["audit_chain_valid"] is True
         st, _ = _req("DELETE", f"/projects-api/epics/{eid}", email="ir_analyst@eduoss.local", group="eduoss-analysts")
         assert st == 200
@@ -358,8 +362,8 @@ def test_projects_http_api_rbac_checklist_sync_and_csv_export(
         st, csv_body = _req(
             "GET",
             "/projects-api/work-report.csv?window=academic_term",
-            email="provost_user@eduoss.local",
-            group="eduoss-provost",
+            email="ir_analyst@eduoss.local",
+            group="eduoss-analysts",
         )
         assert st == 200 and "section,key,value,detail" in csv_body
     finally:
@@ -374,8 +378,8 @@ def test_projects_rbac_caddy_and_frappe_custom_field_wiring() -> None:
     roles = {r.role_id: r.permissions.consoles.projects for r in default_rbac_starter_templates()}
     assert roles["admin"] == "admin"
     assert roles["ir_analyst_user"] == "write_trigger"
-    assert roles["provost_user"] == "read"
-    assert roles["dean_eng_user"] == "read"
+    assert roles["provost_user"] == "none"
+    assert roles["dean_eng_user"] == "none"
 
     caddy = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
     assert "path /projects/ /projects-api/*" in caddy

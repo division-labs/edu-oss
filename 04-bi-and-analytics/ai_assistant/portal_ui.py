@@ -441,7 +441,7 @@ def render_portal_html(
     has_projects_access = (
         console_levels.get("projects", "none") != "none"
         if console_levels is not None
-        else role in {"admin", "ir_analyst_user", "provost_user", "dean_eng_user"}
+        else role in {"admin", "ir_analyst_user"}
     )
     projects_corner_html = (
         f"""  <a class="edu-corner-trigger edu-corner-left" href="{html.escape(svc_href('/projects/', 'projects'))}" data-tip="Projects" aria-label="Projects">

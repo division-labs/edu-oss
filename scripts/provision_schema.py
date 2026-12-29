@@ -560,7 +560,7 @@ def default_rbac_starter_templates(preset: ShopPresetName = "regional_6_fte") ->
             consoles=ConsoleAccessMatrix(
                 eduai="read", superset="read", helpdesk="write_trigger", kanban="none", hub="none",
                 governance="read", cookbook="read", dagster="none", tabularis="none",
-                vscodium="none", mlflow="none", minio="none", projects="read", settings="none",
+                vscodium="none", mlflow="none", minio="none", projects="none", settings="none",
             ),
             data_perimeter=DataPerimeterMatrix(
                 sensitivity_ceiling="L2_Internal",
@@ -585,7 +585,7 @@ def default_rbac_starter_templates(preset: ShopPresetName = "regional_6_fte") ->
             consoles=ConsoleAccessMatrix(
                 eduai="read", superset="read", helpdesk="write_trigger", kanban="none", hub="none",
                 governance="none", cookbook="read", dagster="none", tabularis="none",
-                vscodium="none", mlflow="none", minio="none", projects="read", settings="none",
+                vscodium="none", mlflow="none", minio="none", projects="none", settings="none",
             ),
             data_perimeter=DataPerimeterMatrix(
                 sensitivity_ceiling="L2_Internal",

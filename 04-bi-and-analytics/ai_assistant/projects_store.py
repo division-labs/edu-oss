@@ -1471,7 +1471,9 @@ def compute_epic_rollup(
 ) -> dict[str, int]:
     """Compute live `% complete` rollup across linked Frappe tickets and Cookbook SOP checkboxes."""
     t_total = len(ticket_items)
-    t_done = sum(1 for t in ticket_items if str(t.get("status") or "").lower() in {"closed", "resolved", "qa"})
+    t_done = sum(
+        1 for t in ticket_items if str(t.get("status") or "").lower() in {"closed", "resolved", "qa", "archived"}
+    )
     c_total = len(checklist_items)
     c_done = sum(1 for c in checklist_items if bool(c.get("checked")))
     total = t_total + c_total
@@ -1581,13 +1583,13 @@ def compute_work_report(
 
     for t in tickets:
         t_status = str(t.get("status") or "").lower()
-        if t_status in {"closed", "resolved"}:
+        if t_status in {"closed", "resolved", "archived"}:
             closed_count += 1
         ttype = str(t.get("ticket_type") or "Ad-Hoc Data Request").strip() or "Ad-Hoc Data Request"
         by_type[ttype] += 1
         band = str(t.get("custom_effort_band") or t.get("effort_band") or "").strip()
         act_days = float(t.get("active_business_days") or 0.0)
-        if act_days <= 0.0 and t.get("creation") and t.get("modified") and t_status in {"closed", "resolved", "qa"}:
+        if act_days <= 0.0 and t.get("creation") and t.get("modified") and t_status in {"closed", "resolved", "qa", "archived"}:
             act_days = max(0.5, _business_days_between(str(t["creation"]), str(t["modified"])))
         hold_days = float(t.get("hold_business_days") or (1.5 if t_status == "on hold" else 0.0))
         if act_days > 0:

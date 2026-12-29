@@ -87,7 +87,7 @@ def resolve_projects_access_level(ctx: ProjectsContext, email: str, role: str) -
         return "admin"
     if role == "ir_analyst_user":
         return "write_trigger"
-    if role in {"provost_user", "dean_eng_user", "internal_auditor"}:
+    if role == "internal_auditor":
         return "read"
     return "none"
 
