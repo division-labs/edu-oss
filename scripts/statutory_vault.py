@@ -145,10 +145,13 @@ def _sha256_file(path: Path) -> str:
 
 
 def _resolve_git_sha() -> str:
+    """Resolve the active Git commit SHA from `EDUOSS_GIT_SHA` or local `git rev-parse`."""
+    # Prefer CI/container-injected SHA so immutable Docker builds without `.git` stay traceable.
     env_sha = os.getenv("EDUOSS_GIT_SHA", "").strip()
     if env_sha:
         return env_sha[:40]
     try:
+        # Query local Git repository with a tight timeout when running in a developer checkout.
         out = subprocess.check_output(
             ["git", "--no-pager", "rev-parse", "--short=12", "HEAD"],
             cwd=str(REPO_ROOT),
@@ -162,6 +165,7 @@ def _resolve_git_sha() -> str:
 
 
 def _clean_segment(val: str, field_name: str) -> str:
+    """Validate an S3/filesystem path segment against traversal or unsafe characters."""
     cleaned = val.strip()
     if not _SAFE_SEGMENT_RE.fullmatch(cleaned):
         raise ValueError(f"Invalid {field_name} segment {val!r}.")
@@ -170,6 +174,7 @@ def _clean_segment(val: str, field_name: str) -> str:
 
 def load_reconciliation_proof(report_path: Path = DEFAULT_RECONCILE_REPORT_PATH) -> dict[str, Any]:
     """Read `#325` `reconciliation_report.json` cleanly, defaulting to `Unverified Baseline` if absent."""
+    # Degrade gracefully when no shadow reconciliation report has been emitted yet.
     if not report_path.is_file():
         return {
             "status": "Unverified Baseline",
@@ -187,6 +192,7 @@ def load_reconciliation_proof(report_path: Path = DEFAULT_RECONCILE_REPORT_PATH)
             "rows": [],
             "report_sha256": "",
         }
+    # Normalize upstream status vocabulary into the three canonical badge states.
     raw_status = str(raw.get("overall_status") or raw.get("status") or "").strip().upper()
     if raw_status in {"PASS", "RECONCILED", "VERIFIED", "OK"}:
         badge: ReconciliationBadge = "Reconciled"
@@ -197,6 +203,7 @@ def load_reconciliation_proof(report_path: Path = DEFAULT_RECONCILE_REPORT_PATH)
     else:
         badge = "Unverified Baseline"
         var_zero = False
+    # Extract up to 12 mart-level variance summaries for concise Frappe sign-off tables.
     raw_marts = raw.get("marts")
     marts: list[Any] = raw_marts if isinstance(raw_marts, list) else []
     summary_rows: list[dict[str, object]] = []
@@ -210,6 +217,7 @@ def load_reconciliation_proof(report_path: Path = DEFAULT_RECONCILE_REPORT_PATH)
                     "variance": item.get("max_abs_diff", item.get("variance", 0)),
                 }
             )
+    # Stamp the SHA-256 digest of the reconciliation report for end-to-end filing provenance.
     return {
         "status": badge,
         "variance_zero": var_zero,
@@ -232,6 +240,7 @@ def format_reconciliation_markdown(
     minio_public_url: str = "",
 ) -> str:
     """Render a concise Markdown control-total reconciliation table for Frappe Helpdesk sign-off comments."""
+    # Build direct browser link to the MinIO vault prefix for steward inspection.
     base_minio = (minio_public_url or os.getenv("MINIO_PUBLIC_URL", "https://localhost/minio")).rstrip("/")
     vault_url = f"{base_minio}/browser/{bucket}/{prefix}"
     lines = [
@@ -244,8 +253,10 @@ def format_reconciliation_markdown(
         "| Deliverable | SHA-256 (prefix) |",
         "| :--- | :--- |",
     ]
+    # List every published statutory deliverable alongside its truncated SHA-256 prefix.
     for fname, digest in sorted(artifact_hashes.items()):
         lines.append(f"| `{fname}` | `{digest[:16]}` |")
+    # Append mart-level reconciliation proof rows when a `#325` report is available.
     rec_rows = reconciliation.get("rows")
     if isinstance(rec_rows, list) and rec_rows:
         lines.extend(
@@ -258,6 +269,7 @@ def format_reconciliation_markdown(
         for r in rec_rows:
             if isinstance(r, dict):
                 lines.append(f"| `{r['mart']}` | {r['status']} | {r['row_count']} | {r['variance']} |")
+    # Remind stewards to archive external portal receipts before closing the filing ticket.
     lines.append("")
     lines.append("_Archive external NCES DCS / State confirmation receipts under `receipts/` before ticket closure._")
     return "\n".join(lines)
@@ -281,6 +293,7 @@ def publish_statutory_filing_vault(
     minio_public_url: str = "",
 ) -> dict[str, Any]:
     """Publish statutory deliverables + `ExportBundleManifest` (`manifest.json` & `MANIFEST.sha256`) to MinIO + Frappe."""
+    # Validate path segments before creating mirror directories or S3 object keys.
     clean_cycle = _clean_segment(cycle, "cycle")
     clean_term = _clean_segment(term_code, "term_code")
     prefix = f"{clean_cycle}/{clean_term}/"
@@ -289,10 +302,12 @@ def publish_statutory_filing_vault(
     if not existing_files:
         raise ValueError("No existing statutory artifact files supplied for vault publication.")
 
+    # Load `#325` shadow reconciliation proof and stage all verified deliverables locally.
     reconciliation = load_reconciliation_proof(reconcile_report_path)
     target_mirror = mirror_dir / clean_cycle / clean_term
     target_mirror.mkdir(parents=True, exist_ok=True)
 
+    # Copy each artifact into the deterministic mirror layout and record its SHA-256 hash.
     artifact_hashes: dict[str, str] = {}
     staged_files: list[Path] = []
     for src in existing_files:
@@ -305,6 +320,7 @@ def publish_statutory_filing_vault(
         artifact_hashes[fname] = _sha256_file(dst)
         staged_files.append(dst)
 
+    # Emit the canonical Pydantic-validated `ExportBundleManifest` alongside `MANIFEST.sha256`.
     manifest = ExportBundleManifest(
         profile="statutory",
         created_at_utc=_utc_now_iso(),
@@ -327,11 +343,13 @@ def publish_statutory_filing_vault(
     manifest_path.write_text(json.dumps(manifest.model_dump(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
     manifest_sha = _sha256_file(manifest_path)
 
+    # Write GNU `sha256sum`-compatible checksum manifest covering deliverables + `manifest.json`.
     sha_lines = [f"{digest}  {fname}" for fname, digest in sorted(artifact_hashes.items())]
     sha_lines.append(f"{manifest_sha}  manifest.json")
     sha_manifest_path = target_mirror / "MANIFEST.sha256"
     sha_manifest_path.write_text("\n".join(sha_lines) + "\n", encoding="utf-8")
 
+    # Upload staged deliverables and manifests to MinIO `lakehouse-statutory-filings` when configured.
     uploaded_keys: list[str] = []
     if minio_client is not None:
         if not minio_client.bucket_exists(bucket):
@@ -341,6 +359,7 @@ def publish_statutory_filing_vault(
             minio_client.fput_object(bucket, obj_key, str(up_file))
             uploaded_keys.append(obj_key)
 
+    # Render Markdown proof table and optionally post it onto the tracking Frappe Helpdesk ticket.
     comment_md = format_reconciliation_markdown(
         cycle=clean_cycle,
         term_code=clean_term,
@@ -384,6 +403,7 @@ def archive_filing_receipt(
     mirror_dir: Path = DEFAULT_VAULT_MIRROR_DIR,
 ) -> dict[str, object]:
     """Archive an external NCES DCS / State confirmation receipt under `<cycle>/<term>/receipts/`."""
+    # Validate cycle, term, and receipt filename before writing to mirror or MinIO.
     clean_cycle = _clean_segment(cycle, "cycle")
     clean_term = _clean_segment(term_code, "term_code")
     if not receipt_path.is_file():
@@ -392,6 +412,7 @@ def archive_filing_receipt(
     if not _SAFE_FILENAME_RE.fullmatch(fname):
         raise ValueError(f"Unsafe confirmation receipt filename {fname!r}.")
 
+    # Copy receipt into the append-only `receipts/` subdirectory and compute its SHA-256 digest.
     receipts_dir = mirror_dir / clean_cycle / clean_term / "receipts"
     receipts_dir.mkdir(parents=True, exist_ok=True)
     dst = receipts_dir / fname
@@ -399,6 +420,7 @@ def archive_filing_receipt(
         shutil.copy2(receipt_path, dst)
     digest = _sha256_file(dst)
 
+    # Append receipt metadata into `receipts_manifest.json` so multiple portal confirmations stack cleanly.
     record: dict[str, object] = {
         "filename": fname,
         "sha256": digest,
@@ -415,6 +437,7 @@ def archive_filing_receipt(
     existing.append(record)
     manifest_file.write_text(json.dumps(existing, indent=2) + "\n", encoding="utf-8")
 
+    # Upload both receipt and updated `receipts_manifest.json` under the `statutory-reader` prefix.
     obj_key = f"{clean_cycle}/{clean_term}/receipts/{fname}"
     if minio_client is not None:
         if not minio_client.bucket_exists(bucket):
@@ -427,6 +450,7 @@ def archive_filing_receipt(
 
 def _principal_can_dual_approve(rbac_store: RbacPolicyStore, email: str) -> tuple[bool, str]:
     """Verify via `RbacPolicyStore` that `email` is active (not paused/revoked) and holds `workflow.restatement_dual_approve`."""
+    # Resolve live effective permissions including Pause/Revoke overrides from `rbac_policy.db`.
     eff = rbac_store.resolve_effective_access(email=email)
     status = eff.status.strip().lower()
     if status in {"paused", "revoked", "unassigned"}:
@@ -443,11 +467,13 @@ def validate_and_record_restatement(
     ledger_path: Path = DEFAULT_RESTATEMENT_LEDGER_PATH,
 ) -> dict[str, object]:
     """Enforce two distinct `workflow.restatement_dual_approve` principals and append hash-chained ledger proof."""
+    # Fail closed if either approver is paused, revoked, or lacks `restatement_dual_approve`.
     for approver in (request.approver_1_email, request.approver_2_email):
         ok, err = _principal_can_dual_approve(rbac_store, approver)
         if not ok:
             raise PermissionError(err)
 
+    # Read prior entry hash to maintain tamper-evident SHA-256 chain continuity.
     ledger_path.parent.mkdir(parents=True, exist_ok=True)
     prev_hash = "GENESIS"
     if ledger_path.is_file():
@@ -457,6 +483,7 @@ def validate_and_record_restatement(
             if isinstance(last, dict) and last.get("entry_sha256"):
                 prev_hash = str(last["entry_sha256"])
 
+    # Canonicalize restatement metadata, seal with `canonical_entry_hash`, and append atomically.
     payload: dict[str, object] = {
         "approved_at_utc": _utc_now_iso(),
         "approver_1_email": request.approver_1_email,
@@ -483,12 +510,14 @@ def write_platform_status(
     status_path: Path = DEFAULT_PLATFORM_STATUS_PATH,
 ) -> Path:
     """Persist quiet operational freshness metadata (`data/exports/platform_status.json`) atomically."""
+    # Pre-render both Portal (`status_line`) and narrow EduAI sidebar (`compact_line`) strings.
     status_path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         **summary.model_dump(),
         "status_line": summary.format_quiet_line(),
         "compact_line": summary.format_compact_line(),
     }
+    # Write via temp file + atomic rename so readers never observe half-written JSON.
     tmp = status_path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     tmp.replace(status_path)
@@ -500,6 +529,7 @@ def load_platform_status(status_path: Path = DEFAULT_PLATFORM_STATUS_PATH) -> di
     if not status_path.is_file():
         return None
     try:
+        # Re-validate persisted JSON through `PlatformStatusSummary` to enforce schema safety.
         raw = json.loads(status_path.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
             return None
@@ -527,11 +557,13 @@ def build_platform_status_from_lakehouse(
     """Construct a `PlatformStatusSummary` directly from the current DuckDB snapshot and reconciliation proof."""
     import duckdb
 
+    # Capture current UTC timestamp in ISO-8601 and concise human-readable display formats.
     now = datetime.now(UTC)
     refreshed_iso = now.isoformat(timespec="seconds")
     refreshed_display = now.strftime("%b %d, %H:%M UTC").replace(" 0", " ")
     quarantine_count = 0
     inferred_term = active_term_code
+    # Query read-only DuckDB for active quarantine row count and latest official census term.
     if duckdb_path.is_file():
         try:
             con = duckdb.connect(str(duckdb_path), read_only=True)
@@ -543,6 +575,7 @@ def build_platform_status_from_lakehouse(
                 if q_exists and int(q_exists[0]) > 0:
                     q_row = con.execute("SELECT COUNT(*) FROM main_silver.quarantine_unmapped_cip_codes").fetchone()
                     quarantine_count = int(q_row[0]) if q_row else 0
+                # Fall back to the newest term in `mart_census_control_totals` when not explicitly supplied.
                 if not inferred_term:
                     c_exists = con.execute(
                         "SELECT COUNT(*) FROM information_schema.tables "
@@ -559,6 +592,7 @@ def build_platform_status_from_lakehouse(
         except (duckdb.Error, OSError):
             pass
 
+    # Merge reconciliation proof status into the validated `PlatformStatusSummary` contract.
     proof = load_reconciliation_proof(reconcile_report_path)
     raw_status = str(proof.get("status") or "Unverified Baseline")
     badge: ReconciliationBadge = (
@@ -589,6 +623,7 @@ def list_vault_bundles(
     if not mirror_dir.is_dir():
         return []
     bundles: list[dict[str, object]] = []
+    # Walk `<cycle>/<term>/manifest.json` mirrors and attach archived submission receipt filenames.
     for manifest_file in sorted(mirror_dir.glob("*/*/manifest.json")):
         try:
             raw = json.loads(manifest_file.read_text(encoding="utf-8"))
@@ -600,6 +635,7 @@ def list_vault_bundles(
             hashes: dict[str, Any] = raw_hashes if isinstance(raw_hashes, dict) else {}
             cycle = str(meta.get("cycle") or manifest_file.parents[1].name)
             term_code = str(meta.get("term_code") or manifest_file.parent.name)
+            # Exclude internal `receipts_manifest.json` so callers see only actual confirmation files.
             receipts_dir = manifest_file.parent / "receipts"
             receipts = (
                 sorted(
@@ -610,6 +646,7 @@ def list_vault_bundles(
                 if receipts_dir.is_dir()
                 else []
             )
+            # Summarize manifest provenance, artifact count, S3 URI, and receipt inventory.
             bundles.append(
                 {
                     "cycle": cycle,
@@ -627,6 +664,7 @@ def list_vault_bundles(
             )
         except (OSError, ValueError):
             continue
+    # Sort descending by UTC creation timestamp and bound output size.
     bundles.sort(key=lambda item: str(item.get("created_at_utc") or ""), reverse=True)
     return bundles[:limit]
 
@@ -640,6 +678,7 @@ def list_recent_restatements(
     if not ledger_path.is_file():
         return []
     entries: list[dict[str, object]] = []
+    # Parse append-only JSONL records safely and reverse so newest approvals surface first.
     try:
         for line in ledger_path.read_text(encoding="utf-8").splitlines():
             clean = line.strip()

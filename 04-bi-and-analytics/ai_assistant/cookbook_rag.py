@@ -267,6 +267,7 @@ _LONG_SECTION_STRIDE_CHARS = 980
 
 
 def _split_sliding_chunks(text: str, *, window_chars: int = 900, stride_chars: int = 650) -> list[str]:
+    """Split oversized section text into overlapping, whitespace-aligned windows for dense & FTS5 search."""
     cleaned = text.strip()
     if len(cleaned) <= window_chars:
         return [cleaned] if cleaned else []
@@ -288,6 +289,7 @@ def _split_sliding_chunks(text: str, *, window_chars: int = 900, stride_chars: i
             chunks.append(piece)
         if end >= len(cleaned):
             break
+        # Advance window start with overlap and align forward to a word boundary.
         next_start = max(start + 200, end - max(120, window_chars - step))
         if next_start < len(cleaned):
             fwd_ws = cleaned.find(" ", next_start, min(len(cleaned), next_start + 80))
@@ -1227,6 +1229,7 @@ def _dedupe_section_hits(hits: list[RagHit], limit: int) -> list[RagHit]:
     """Keep the highest-ranked sub-chunk per `(page_path, anchor)` so citations stay distinct."""
     out: list[RagHit] = []
     seen: set[tuple[str, str]] = set()
+    # Preserve incoming rank order while collapsing sibling sub-chunks from the same `##` card.
     for hit in hits:
         key = (hit.page_path, hit.anchor)
         if key in seen:
@@ -1247,12 +1250,14 @@ def filter_relevant_hits(
     """Prune low-relevance tail hits so weak filler citations are never promoted just to fill top_k slots."""
     if len(hits) <= 1:
         return list(hits)
+    # Resolve declarative cutoff thresholds from hot-reloadable `prompt_recipes.yaml` `rag_config`.
     rag_cfg = get_prompt_catalog().rag_config
     ratio = rag_cfg.min_citation_ratio if min_ratio is None else min_ratio
     score_floor = rag_cfg.min_citation_score if min_score is None else min_score
     top = hits[0]
     top_score = max(float(top.score), 1e-9)
     kept: list[RagHit] = [top]
+    # Keep secondary hits only when they clear both relative-to-top-1 ratio and normalized floor.
     for hit in hits[1:]:
         if hit.score < top_score * ratio:
             continue
@@ -1272,10 +1277,12 @@ def prune_uncited_citations(
     only_cited: bool | None = None,
 ) -> tuple[str, list[dict[str, object]]]:
     """Keep only citations actually referenced via inline `[n]` markers and renumber 1..k cleanly."""
+    # Respect declarative `rag_config.only_cited_sources` toggle unless explicitly overridden.
     use_prune = get_prompt_catalog().rag_config.only_cited_sources if only_cited is None else only_cited
     if not use_prune or not citations:
         return answer_text, citations
 
+    # Collect unique valid 1-based citation numbers in order of first appearance in the answer.
     referenced: list[int] = []
     for match in _INLINE_CITE_GROUP_RE.finditer(answer_text):
         for tok in match.group(1).split(","):
@@ -1285,10 +1292,12 @@ def prune_uncited_citations(
     if not referenced:
         return answer_text, citations
 
+    # Remap referenced citations contiguously to 1..k so inline superscripts match UI `Sources` chips.
     remap = {old_idx: new_idx for new_idx, old_idx in enumerate(referenced, 1)}
     pruned = [citations[old_idx - 1] for old_idx in referenced]
 
     def _renumber(match: re.Match[str]) -> str:
+        """Rewrite a bracketed citation group using the contiguous `remap` indices."""
         mapped: list[str] = []
         for tok in match.group(1).split(","):
             old_idx = int(tok.strip())
@@ -1311,6 +1320,7 @@ def format_rag_context_block(
     """Format sanitized Cookbook hits inside explicit untrusted-reference delimiters for prompt injection."""
     if not hits:
         return ""
+    # Center excerpt window on query-token matches as defense-in-depth if any chunk exceeds budget.
     q_terms = query_tokens(question) if question else []
     blocks: list[str] = []
     for idx, hit in enumerate(hits, 1):
@@ -1322,6 +1332,7 @@ def format_rag_context_block(
                 anchor_pos = min(positions)
                 win_start = max(0, anchor_pos - max_chars_per_hit // 3)
                 body_src = body_src[win_start : win_start + max_chars_per_hit]
+        # Neutralize prompt-injection/SQL-DDL patterns before wrapping inside `<cookbook_reference>`.
         safe_body = sanitize_rag_snippet_for_prompt(body_src, max_chars=max_chars_per_hit)
         blocks.append(
             f"[{idx}] {hit.page_title} — {hit.section_title} ({hit.url})\n{safe_body}"

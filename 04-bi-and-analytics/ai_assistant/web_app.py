@@ -3243,6 +3243,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
         api_post_path = post_path[6:] if post_path.startswith("/eduai/api/") else post_path
         # POST Route 6a: Validate two-principal RBAC dual-control restatement and append hash-chained ledger proof.
         if api_post_path == "/api/restatement/approve":
+            # Gate restatement sign-off strictly to authorized steward and IR analyst roles.
             if role not in {"admin", "ir_analyst_user"}:
                 self._send_bytes(
                     b'{"error":"Dual-control restatement requires an authorized Data Steward or IR Analyst role."}',
@@ -3250,6 +3251,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
                     HTTPStatus.FORBIDDEN,
                 )
                 return
+            # Validate monotonic snapshot version and distinct-principal constraint via Pydantic.
             try:
                 req_obj = DualControlRestatementRequest.model_validate(payload)
             except ValidationError as exc:
@@ -3259,6 +3261,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
                     HTTPStatus.BAD_REQUEST,
                 )
                 return
+            # Verify both principals in live `RbacPolicyStore` and append SHA-256 chained audit record.
             try:
                 ledger_path = Path(os.getenv("EDUOSS_RESTATEMENT_LEDGER_PATH", str(DEFAULT_RESTATEMENT_LEDGER_PATH)))
                 entry = validate_and_record_restatement(
@@ -3280,6 +3283,7 @@ class AssistantHandler(BaseHTTPRequestHandler):
                     HTTPStatus.BAD_REQUEST,
                 )
                 return
+            # Return the newly sealed ledger entry (including `entry_sha256` and `prev_sha256`).
             self._send_bytes(json.dumps(entry, default=str).encode("utf-8"), "application/json", HTTPStatus.OK)
             return
         # POST Route 6b: Record strictly zero-PII thumbs feedback for MLflow prompt A/B analysis.
