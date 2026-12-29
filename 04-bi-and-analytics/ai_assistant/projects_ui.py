@@ -436,7 +436,24 @@ def render_projects_html(
       mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent 100%);
     }}
     .ms-pill-date {{
-      flex-shrink: 0; font-size: 0.63rem; color: #9ca3af;
+      flex-shrink: 0; font-size: 0.63rem; font-weight: 600;
+      color: var(--brand); font-variant-numeric: tabular-nums;
+    }}
+    .tkt-link {{
+      display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%;
+      text-decoration: none; color: var(--ink);
+    }}
+    .tkt-link:hover .tkt-subj {{ color: var(--brand); }}
+    .tkt-id {{
+      flex-shrink: 0; font-size: 0.72rem; font-weight: 600;
+      color: var(--brand); font-variant-numeric: tabular-nums;
+    }}
+    .tkt-tag {{
+      flex-shrink: 0; height: 18px; padding: 0 6px; font-size: 0.61rem;
+    }}
+    .tkt-subj {{
+      min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      font-weight: 500; color: var(--ink); transition: color 120ms ease;
     }}
     .unsched-pill {{
       position: absolute; top: 12px; left: 12px; height: 24px;
@@ -901,6 +918,28 @@ def render_projects_html(
         .replace(/&/g, "&amp;").replace(/</g, "&lt;")
         .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
     }}
+    function renderTicketTitleHtml(tk) {{
+      let raw = String(tk.subject || "").trim();
+      let tagHtml = "";
+      const m = raw.match(/^\\[([^\\]]+)\\]\\s*(.*)$/);
+      if (m) {{
+        const key = m[1].trim();
+        const low = key.toLowerCase();
+        let cls = "edu-pill-blue";
+        if (low.includes("p1") || low.includes("crit") || low.includes("emerg")) cls = "edu-pill-urg";
+        else if (low.includes("p2") || low.includes("urg") || low.includes("high")) cls = "edu-pill-warn";
+        else if (low.includes("p4") || low.includes("strat") || low.includes("low")) cls = "edu-pill-ok";
+        const label = key.replace(/_/g, " ");
+        tagHtml = '<span class="edu-pill ' + cls + ' tkt-tag">' + esc(label) + '</span>';
+        raw = (m[2] || "").trim() || raw;
+      }}
+      return '<a class="tkt-link" href="' + esc(tk.url) + '" target="_blank" rel="noopener" title="' + esc('#' + tk.ticket_id + ' ' + (tk.subject || '')) + '">' +
+        '<span class="tkt-id">#' + esc(tk.ticket_id) + '</span>' +
+        tagHtml +
+        '<span class="tkt-subj">' + esc(raw) + '</span>' +
+      '</a>';
+    }}
+
     function fmtInlineMd(v) {{
       return esc(v)
         .replace(/\\*\\*([^*]+)\\*\\*/g, "<strong>$1</strong>")
@@ -1133,8 +1172,8 @@ def render_projects_html(
           if (isExp) {{
             const tkCol = (ep.tickets || []).map(tk =>
               '<div class="drill-item">' +
-                '<a href="' + esc(tk.url) + '" target="_blank" rel="noopener">#' + esc(tk.ticket_id) + ' ' + esc(tk.subject) + '</a>' +
-                '<span class="edu-pill" style="font-size:0.62rem">' + esc(tk.status) + '</span>' +
+                renderTicketTitleHtml(tk) +
+                '<span class="edu-pill" style="font-size:0.62rem;flex-shrink:0">' + esc(tk.status) + '</span>' +
               '</div>'
             ).join("") || '<div style="font-size:0.72rem;color:var(--ink-subtle)">No linked tickets.</div>';
             const sopItems = (ep.cookbook_pages || []).flatMap(pg => pg.items || []);
@@ -1832,8 +1871,8 @@ def render_projects_html(
 
       const ticketsHtml = (ep.tickets || []).map(tk =>
         '<div class="link-row">' +
-          '<div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
-            '<a href="' + esc(tk.url) + '" target="_blank" rel="noopener">#' + esc(tk.ticket_id) + ' ' + esc(tk.subject) + '</a>' +
+          '<div style="min-width:0;flex:1;overflow:hidden">' +
+            renderTicketTitleHtml(tk) +
           '</div>' +
           '<div style="display:flex;align-items:center;gap:5px;flex-shrink:0">' +
             '<span class="edu-pill' + (tk.missing ? ' edu-pill-warn' : '') + '">' + esc(tk.status) + '</span>' +
