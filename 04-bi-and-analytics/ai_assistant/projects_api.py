@@ -201,6 +201,14 @@ def _resolve_public_url(origin: str, raw_url: str, fallback_path: str, *, servic
     return resolve_service_url(service, candidate, fallback_origin=origin)
 
 
+def _browser_origin(public_origin: str) -> str:
+    """Return empty origin for reverse-proxied same-origin URLs so browser links work on any hostname (localhost, LAN, VPN)."""
+    cleaned = (public_origin or "").strip().rstrip("/")
+    if cleaned.startswith(("http://127.0.0.1:", "http://localhost:")):
+        return cleaned
+    return ""
+
+
 def _resolve_platform_link_url(link_type: str, raw_url: str) -> str:
     """Resolve platform links via the shared `scripts.brand_tokens.resolve_service_url` single source of truth."""
     return resolve_service_url(link_type, raw_url)
@@ -588,6 +596,11 @@ def build_projects_state_payload(
     }
 
     enriched_epics: list[dict[str, Any]] = []
+    tkt_prefix = "/helpdesk/tickets" if access_level in {"write_trigger", "admin"} else "/help/my-tickets"
+    browser_frappe_origin = _browser_origin(ctx.frappe_public_origin)
+    browser_cookbook_origin = _browser_origin(
+        ctx.cookbook_public_url[: -len("/cookbook")] if ctx.cookbook_public_url.endswith("/cookbook") else ctx.cookbook_public_url
+    )
     for ep in epics:
         eid = str(ep["epic_id"])
         linked_tickets: list[dict[str, Any]] = []
@@ -595,7 +608,6 @@ def build_projects_state_payload(
         cookbook_pages: list[dict[str, Any]] = []
         platform_links: list[dict[str, Any]] = []
 
-        tkt_prefix = "/helpdesk/tickets" if access_level in {"write_trigger", "admin"} else "/help/my-tickets"
         for lk in ep.get("links") or []:
             lt = str(lk.get("link_type") or "")
             ref = str(lk.get("ref_id") or "")
@@ -635,12 +647,12 @@ def build_projects_state_payload(
                         "queue": str(live.get("agent_group") or meta.get("queue") or "ir-core-analytics"),
                         "effort_band": str(live.get("custom_effort_band") or meta.get("effort_band") or ""),
                         "url": (
-                            resolve_service_url("frappe_ticket", f"{tkt_prefix}/{eff_ref}", fallback_origin=ctx.frappe_public_origin)
+                            resolve_service_url("frappe_ticket", f"{tkt_prefix}/{eff_ref}", fallback_origin=browser_frappe_origin)
                             if lt == "frappe_ticket"
                             else str(lk.get("url") or "")
                         ),
                         "kanban_url": (
-                            resolve_service_url("kanban", "/kanban/", fallback_origin=ctx.frappe_public_origin)
+                            resolve_service_url("kanban", "/kanban/", fallback_origin=browser_frappe_origin)
                             if lt == "frappe_ticket"
                             else ""
                         ),
@@ -662,11 +674,11 @@ def build_projects_state_payload(
                         "link_id": lk["link_id"],
                         "path": ref,
                         "label": str(lk.get("label") or ref),
-                        "url": _resolve_public_url(
-                            ctx.cookbook_public_url[:-len("/cookbook")] if ctx.cookbook_public_url.endswith("/cookbook") else "",
-                            str(lk.get("url") or ""),
-                            f"/cookbook/{ref[:-3]}/",
-                        ) if str(lk.get("url") or "").startswith("/cookbook") else str(lk.get("url") or f"{ctx.cookbook_public_url}/{ref[:-3]}/"),
+                        "url": resolve_service_url(
+                            "cookbook_page",
+                            str(lk.get("url") or f"/cookbook/{ref[:-3]}/"),
+                            fallback_origin=browser_cookbook_origin,
+                        ),
                         "missing": page_missing,
                         "items": checks,
                         "done": sum(1 for c in checks if c["checked"]),
@@ -690,8 +702,8 @@ def build_projects_state_payload(
                         "priority": str(live.get("priority") or "Medium"),
                         "queue": str(live.get("agent_group") or "ir-core-analytics"),
                         "effort_band": str(live.get("custom_effort_band") or ""),
-                        "url": resolve_service_url("frappe_ticket", f"{tkt_prefix}/{tid}", fallback_origin=ctx.frappe_public_origin),
-                        "kanban_url": resolve_service_url("kanban", "/kanban/", fallback_origin=ctx.frappe_public_origin),
+                        "url": resolve_service_url("frappe_ticket", f"{tkt_prefix}/{tid}", fallback_origin=browser_frappe_origin),
+                        "kanban_url": resolve_service_url("kanban", "/kanban/", fallback_origin=browser_frappe_origin),
                     }
                 )
 
@@ -759,7 +771,7 @@ def build_projects_state_payload(
                 "subject": str(t.get("subject") or ""),
                 "status": str(t.get("status") or "Open"),
                 "priority": str(t.get("priority") or "Medium"),
-                "url": resolve_service_url("frappe_ticket", f"/helpdesk/tickets/{t.get('name')}", fallback_origin=ctx.frappe_public_origin),
+                "url": resolve_service_url("frappe_ticket", f"/helpdesk/tickets/{t.get('name')}", fallback_origin=browser_frappe_origin),
             }
             for t in live_tickets[:60]
             if t.get("name")
@@ -768,9 +780,9 @@ def build_projects_state_payload(
         "vault_bundles": _list_statutory_vault_bundles(),
         "work_report": work_report,
         "frappe_connected": bool(live_tickets),
-        "kanban_url": resolve_service_url("kanban", "/kanban/", fallback_origin=ctx.frappe_public_origin),
-        "helpdesk_url": resolve_service_url("helpdesk", "/helpdesk", fallback_origin=ctx.frappe_public_origin),
-        "cookbook_url": f"{ctx.cookbook_public_url}/",
+        "kanban_url": resolve_service_url("kanban", "/kanban/", fallback_origin=browser_frappe_origin),
+        "helpdesk_url": resolve_service_url("helpdesk", "/helpdesk", fallback_origin=browser_frappe_origin),
+        "cookbook_url": resolve_service_url("cookbook", "/cookbook/"),
     }
 
 

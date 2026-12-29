@@ -556,8 +556,6 @@ def resolve_service_url(
             bridged = bridge
         return f"{root}{bridged}" if root else bridged
 
-    if not origin and spec and spec[2]:
-        origin = os.getenv(spec[2], "").strip().rstrip("/")
     if origin:
         prefix = spec[1] if spec else ""
         if prefix and origin.endswith(prefix) and candidate.startswith(prefix):
