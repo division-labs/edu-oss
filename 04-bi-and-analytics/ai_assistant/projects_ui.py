@@ -446,7 +446,7 @@ def render_projects_html(
     .tkt-link:hover .tkt-subj {{ color: var(--brand); }}
     .tkt-id {{
       flex-shrink: 0; font-size: 0.72rem; font-weight: 600;
-      color: var(--brand); font-variant-numeric: tabular-nums;
+      color: var(--ink); font-variant-numeric: tabular-nums;
     }}
     .tkt-tag {{
       flex-shrink: 0; height: 18px; padding: 0 6px; font-size: 0.61rem;
@@ -1001,6 +1001,15 @@ def render_projects_html(
       }};
     }}
 
+    function ticketStatusPillCls(tk) {{
+      if (tk && tk.missing) return "edu-pill-warn";
+      const s = String((tk && tk.status) || "").toLowerCase();
+      if (s === "closed" || s === "resolved" || s === "completed") return "edu-pill-ok";
+      if (s.includes("progress") || s === "replied" || s === "qa") return "edu-pill-blue";
+      if (s.includes("hold") || s.includes("wait") || s.includes("block")) return "edu-pill-warn";
+      return "";
+    }}
+
     function renderTicketTitleHtml(tk) {{
       let raw = String(tk.subject || "").trim();
       let tagHtml = "";
@@ -1256,7 +1265,7 @@ def render_projects_html(
             const tkCol = (ep.tickets || []).map(tk =>
               '<div class="drill-item">' +
                 renderTicketTitleHtml(tk) +
-                '<span class="edu-pill" style="font-size:0.62rem;flex-shrink:0">' + esc(tk.status) + '</span>' +
+                '<span class="edu-pill ' + ticketStatusPillCls(tk) + '" style="font-size:0.62rem;flex-shrink:0">' + esc(tk.status) + '</span>' +
               '</div>'
             ).join("") || '<div style="font-size:0.72rem;color:var(--ink-subtle)">No linked tickets.</div>';
             const sopItems = (ep.cookbook_pages || []).flatMap(pg => pg.items || []);
@@ -1966,7 +1975,7 @@ def render_projects_html(
             renderTicketTitleHtml(tk) +
           '</div>' +
           '<div style="display:flex;align-items:center;gap:5px;flex-shrink:0">' +
-            '<span class="edu-pill' + (tk.missing ? ' edu-pill-warn' : '') + '">' + esc(tk.status) + '</span>' +
+            '<span class="edu-pill ' + ticketStatusPillCls(tk) + '">' + esc(tk.status) + '</span>' +
             (tk.kanban_url ? '<a href="' + esc(tk.kanban_url) + '" target="_blank" rel="noopener" style="font-size:0.68rem;color:var(--brand)">Kanban</a>' : '') +
             ((!ro && tk.link_id) ? '<button type="button" class="detach-btn" data-detach-link="' + esc(tk.link_id) + '" title="Detach ticket" aria-label="Detach ticket">&times;</button>' : '') +
           '</div>' +
