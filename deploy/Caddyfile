@@ -267,6 +267,29 @@
 		reverse_proxy frappe-frontend:8080
 	}
 
+	# Epics, Roadmaps & Interactive Gantt Workspace (internal :8502, zero extra containers)
+	handle /projects {
+		redir * /projects/ 308
+	}
+	@eduoss_projects_routes {
+		path /projects/ /projects-api/*
+	}
+	handle @eduoss_projects_routes {
+		route {
+			import eduoss_forward_auth
+			import eduoss_pdp_auth console:projects:read
+			reverse_proxy eduai:8502 {
+				header_up X-Auth-Request-Email {http.request.header.X-Auth-Request-Email}
+				header_up X-Auth-Request-Groups {http.request.header.X-Auth-Request-Groups}
+				header_up X-Auth-Request-Preferred-Username {http.request.header.X-Auth-Request-Preferred-Username}
+				header_up X-Eduoss-Role {http.request.header.X-Eduoss-Role}
+				header_up X-Eduoss-Roles {http.request.header.X-Eduoss-Roles}
+				header_up X-Eduoss-Status {http.request.header.X-Eduoss-Status}
+				header_up X-Eduoss-Cookbook-Offices {http.request.header.X-Eduoss-Cookbook-Offices}
+			}
+		}
+	}
+
 	# Platform Settings & Composable RBAC Control Plane (internal :8503) — Admin-only by default
 	handle /settings {
 		redir * /settings/ 308

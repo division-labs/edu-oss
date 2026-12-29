@@ -49,6 +49,17 @@
 
 ---
 
+## Projects & SOP Cycle Workflow (`/projects/`)
+
+`/projects/` connects strategic Epics, recurring statutory SOP cycles, daily Frappe / Kanban tickets, and Cookbook runbooks into one bidirectional loop without adding another container.
+
+1. **Plan & Schedule (`Roadmap`):** Create Epics manually (`+ New Epic`) or launch a recurring runbook from `SOP Cycles`. Epics group by academic term on the date-aligned Timeline alongside institutional calendar milestones, support drag/resize rescheduling (syncing `custom_start_date` and `custom_due_date` back to linked Frappe tickets), and track prerequisite dependencies with cycle detection.
+2. **Execute Across Consoles (`Frappe`, `Kanban`, `Cookbook`):** Launching a cycle from either `/projects/` (`SOP Cycles`) or `/cookbook/` (`Start Cycle Run`) produces the same idempotent triplet: one Epic, one Frappe / Kanban tracking ticket stamped with `custom_epic_id`, and one `cycle_runs` audit record. Analysts work tickets in Frappe / Kanban (any ticket carrying `custom_epic_id` auto-surfaces on its Epic) and check off SOP steps in-place via per-Epic SQLite state (`epic_checklist_state`) so shared Cookbook templates stay clean for future cycles.
+3. **Collaborate Safely (Edit Locks & Custody):** Opening an Epic drawer to read takes no lock. Editing lazily acquires a shared SQLite WAL lease (`window.EduOssEditLock`, reused across Projects and Cookbook) that releases automatically after 60 seconds of inactivity. If another person saves while you stepped away, clean drawers refresh quietly in place, while drawers with unsaved edits preserve your text and offer `Copy mine & refresh` or `Refresh` without forced reloads. Admins can take over abandoned locks, `statutory_permanent` Epics are archive-only (`403` on hard delete), deleting non-statutory Epics unlinks Frappe tickets non-destructively (`custom_epic_id = ""`), and `EDUOSS_STATE_MODE=gitops_locked` enforces read-only UI custody while keeping JSON/CSV exports open.
+4. **Calibrate & Report (`Work Report`, `Effort Scales`):** `Work Report` aggregates flow-derived active time, on-hold wait time, category FTE share, and requesting-unit volume across `Month`, `Term`, `Fiscal Qtr`, and `Fiscal Year` slices with small-bucket grouping and zero individual rankings (exportable as CSV or hash-chained JSON snapshot). Admins customize opt-in effort bands, units, governed tags, and cross-office/vendor coordination buffers inline under `Effort Scales`.
+
+---
+
 ## Deliverables Checklist
 
 - [x] **Ticketing, Intake Triage, Helpdesk Policy Desk & Zensical Cookbook Synergy (`ticketing/`):** Declarative YAML/JSON schemas (`ticketing/intake_schemas.yaml`), unified `deploy/docker-compose.prod.yml` **Frappe Helpdesk `v16.4.0`** (`redis:8-alpine` RediSearch, `/help/` Customer Portal + `/helpdesk/` Agent Desk + `/kanban/` Kanban v2) + **Zensical Cookbook** (`/cookbook/`), version-controlled Helpdesk policy and response desk (`ticketing/kb_templates/` + `ticketing/kb_desk_loader.py`) separating Data Reference (`/cookbook/`) from Service Desk Craft (4 structured Frappe KB categories, TipTap-clean HTML rendering, per-file `EDUOSS_BLUEPRINT_DIR` overlays, `ui_managed` non-clobbering sync, and 1-click `HD Saved Reply` templates grounded in AIR, FERPA, GLBA/FTI, Common Rule, FOIA, and ITIL 4), `build_cookbook.py` Data Cookbook generator, `seed_frappe_helpdesk.py`, and Dagster `quarantine_*` webhook router (`ticketing/frappe_webhook_router.py`).
@@ -57,7 +68,7 @@
   - [`kb-sops/Policy-Data-Request-Prioritization.md`](./kb-sops/Policy-Data-Request-Prioritization.md)
   - [`kb-sops/Onboarding-New-Analytics-Engineer.md`](./kb-sops/Onboarding-New-Analytics-Engineer.md)
   - [`kb-sops/FAQ-Census-vs-Live-Data.md`](./kb-sops/FAQ-Census-vs-Live-Data.md)
-- [x] **Scrumban & Onboarding Template (`roadmap/`):** Authored [`roadmap/campus_source_onboarding_roadmap.md`](./roadmap/campus_source_onboarding_roadmap.md) with Kanban WIP limits (`WIP Limit: 2/analyst`), configurable work-day effort bands, and a vendor-neutral onboarding template for read-only campus sources (4 Epics, 16 Sample Stories, cross-team handoff buffers with IT Security, Source Owners, and IR/Registrar Stewards).
+- [x] **Scrumban, Projects Workspace & Onboarding Template (`roadmap/`, `/projects/`):** Authored [`roadmap/campus_source_onboarding_roadmap.md`](./roadmap/campus_source_onboarding_roadmap.md) with Kanban WIP limits (`WIP Limit: 2/analyst`), configurable work-day effort bands, and a vendor-neutral source onboarding template, paired with the native zero-extra-container **Projects** workspace (`/projects/`, `04-bi-and-analytics/ai_assistant/projects_{store,api,ui}.py`) unifying Epics, date-aligned term-card Gantt timelines, declarative `sop_specs.yaml` SOP Cycles, linked Frappe tickets, in-place Cookbook SOP checkboxes, pluggable effort scales, and zero-blame executive Work Reports.
 
 ---
 

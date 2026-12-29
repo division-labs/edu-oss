@@ -84,6 +84,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from scripts.api_contracts import WORK_CATEGORY_LABELS
 from scripts.brand_tokens import (
     BRAND_PALETTE,
     FONT_SANS,
@@ -718,6 +719,52 @@ class FrappeClient(SharedFrappeClient):
                 "custom_proposed_source_system",
                 cond_proj,
                 "",
+            ),
+            # 6. /projects/ Epics, Gantt Timeline & Opt-In Work Sizing Fields (#301)
+            (
+                "HD Ticket-custom_epic_id",
+                "custom_epic_id",
+                "Linked Project Epic ID",
+                "Data",
+                "custom_hecvat_review_initiated",
+                "",
+                "",
+            ),
+            (
+                "HD Ticket-custom_start_date",
+                "custom_start_date",
+                "Planned Start Date",
+                "Date",
+                "custom_epic_id",
+                "",
+                "",
+            ),
+            (
+                "HD Ticket-custom_due_date",
+                "custom_due_date",
+                "Planned Due Date",
+                "Date",
+                "custom_start_date",
+                "",
+                "",
+            ),
+            (
+                "HD Ticket-custom_effort_band",
+                "custom_effort_band",
+                "Effort Band (Opt-In)",
+                "Select",
+                "custom_due_date",
+                "",
+                "\nXS\nS\nM\nL",
+            ),
+            (
+                "HD Ticket-custom_work_category",
+                "custom_work_category",
+                "Work Category",
+                "Select",
+                "custom_effort_band",
+                "",
+                "\n" + "\n".join(WORK_CATEGORY_LABELS.keys()),
             ),
         ]
         for cf_name, fieldname, label, fieldtype, insert_after, cond, options in specs:

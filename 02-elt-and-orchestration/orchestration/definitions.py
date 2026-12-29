@@ -662,9 +662,51 @@ def evaluate_statutory_deadline_alerts(
         con.close()
 
 
+def evaluate_recurring_filing_epics(
+    duckdb_path: Path,
+    *,
+    projects_db_path: Path | None = None,
+    target_date: str | None = None,
+    within_days: int = 30,
+) -> list[dict[str, object]]:
+    """Idempotently spawn `T - 30d` Recurring Filing Epics (`statutory_permanent`) from upcoming statutory deadlines (#301)."""
+    upcoming = evaluate_statutory_deadline_alerts(duckdb_path, target_date=target_date, within_days=within_days)
+    if not upcoming:
+        return []
+    bi_dir = str(REPO_ROOT / "04-bi-and-analytics")
+    ai_dir = str(REPO_ROOT / "04-bi-and-analytics" / "ai_assistant")
+    for p in (bi_dir, ai_dir):
+        if p not in sys.path:
+            sys.path.insert(0, p)
+    from ai_assistant.projects_store import ProjectsStore
+
+    store = ProjectsStore(projects_db_path)
+    spawned: list[dict[str, object]] = []
+    for ev in upcoming:
+        ev_id = str(ev.get("event_id") or "statutory")
+        ev_name = str(ev.get("event_name") or ev_id)
+        end_dt = str(ev.get("end_date") or "")[:10]
+        if not end_dt:
+            continue
+        sop_id = "SOP-02" if any(k in ev_name.lower() for k in ("slds", "nsc", "state")) else "SOP-01"
+        epic, created = store.ensure_calendar_recurring_epic(
+            cycle_code=ev_id,
+            term_code=end_dt[:4],
+            window_open_date=end_dt,
+            sop_id=sop_id,
+        )
+        if created:
+            spawned.append({"epic_id": epic["epic_id"], "event_name": ev_name, "sop_id": sop_id})
+    return spawned
+
+
 @sensor(job=full_elt_job)
 def academic_calendar_milestone_sensor() -> list[RunRequest] | SkipReason:
-    """Trigger snapshot & reporting builds when today matches a career census/midterm/EOT/R2T4 milestone."""
+    """Trigger snapshot & reporting builds and idempotent T-30d Recurring Filing Epics from calendar milestones."""
+    try:
+        evaluate_recurring_filing_epics(_duckdb_path())
+    except (OSError, ValueError, ImportError, duckdb.Error):
+        pass
     return evaluate_calendar_milestones(_duckdb_path())
 
 

@@ -74,7 +74,7 @@ def build_demo_env(
 ) -> dict[str, str]:
     """Merge .env + host environment + --config overrides with turnkey Portal + Dex OIDC defaults."""
     merged = {**env_map, **os.environ, **(config_overrides or {})}
-    domain = (merged.get("EDUOSS_DOMAIN") or "localhost").strip() or "localhost"
+    domain = (merged.get("EDUOSS_DOMAIN") or "localhost").strip().lower() or "localhost"
     profiles: list[str] = []
     raw_profiles = merged.get("COMPOSE_PROFILES", "")
     default_profiles = extra_profiles if extra_profiles else DEMO_PROFILES
@@ -993,7 +993,7 @@ def _resolve_demo_context(
         merged_profiles = tuple(dict.fromkeys([*resolved_profiles, *raw_profiles]))
     else:
         merged_profiles = tuple(dict.fromkeys(raw_profiles))
-    host_clean = (host or "").strip()
+    host_clean = (host or "").strip().lower()
     if host_clean:
         provision_env = {
             **provision_env,

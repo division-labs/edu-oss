@@ -39,6 +39,9 @@ import audit_ledger as _audit_ledger
 import cookbook_api as _cookbook_api
 import cookbook_audit_store as _cookbook_audit_store
 import portal_ui as _portal_ui
+import projects_api as _projects_api
+import projects_store as _projects_store
+import projects_ui as _projects_ui
 import sso_auth as _sso_auth
 
 _TICKETING_DIR = str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing")
@@ -1269,6 +1272,43 @@ def _submit_cookbook_cycle_to_frappe(
     )
 
 
+def _projects_rbac_level(email: str, role: str) -> str:
+    """Resolve effective `/projects/` console access level from live `RbacPolicyStore`."""
+    try:
+        store = _get_rbac_store()
+        eff = store.resolve_effective_access(email=email or role, groups=[role] if role else [])
+        lvl = str(getattr(eff.permissions.consoles, "projects", "none") or "none").strip().lower()
+        if lvl != "none":
+            return lvl
+    except (OSError, ValueError, RuntimeError):
+        pass
+    if role == "admin":
+        return "admin"
+    if role == "ir_analyst_user":
+        return "write_trigger"
+    if role in {"provost_user", "dean_eng_user", "internal_auditor"}:
+        return "read"
+    return "none"
+
+
+def _projects_ctx() -> _projects_api.ProjectsContext:
+    """Build explicit `ProjectsContext` reflecting current runtime paths and providers."""
+    return _projects_api.ProjectsContext(
+        store=_projects_store.ProjectsStore(),
+        cookbook_store=COOKBOOK_STORE,
+        cookbook_source_dir=COOKBOOK_SOURCE_DIR,
+        cookbook_edit_lock=COOKBOOK_EDIT_LOCK,
+        bi_duckdb_path=BI_DUCKDB_PATH,
+        frappe_url=FRAPPE_URL,
+        frappe_public_origin=FRAPPE_PUBLIC_ORIGIN,
+        cookbook_public_url=COOKBOOK_PUBLIC_URL,
+        calendar_provider=get_institutional_calendar_context,
+        logger=LOGGER,
+        projects_ui_renderer=_projects_ui.render_projects_html,
+        rbac_level_resolver=_projects_rbac_level,
+    )
+
+
 def _cookbook_ctx() -> _cookbook_api.CookbookContext:
     """Build explicit `CookbookContext` reflecting current module bindings (including test monkeypatches)."""
     return _cookbook_api.CookbookContext(
@@ -2326,6 +2366,10 @@ class AssistantHandler(BaseHTTPRequestHandler):
             }
             self._send_bytes(json.dumps(vault_payload, default=str).encode("utf-8"), "application/json")
             return
+        if (clean_path in {"/projects", "/projects/"} or clean_path.startswith("/projects-api/")) and _projects_api.handle_projects_get(
+            self, _projects_ctx(), clean_path, role
+        ):
+            return
         if clean_path.startswith("/cookbook-api/") and _cookbook_api.handle_cookbook_get(self, _cookbook_ctx(), clean_path, role):
             return
         if api_path.startswith("/api/jobs/"):
@@ -2491,6 +2535,10 @@ class AssistantHandler(BaseHTTPRequestHandler):
             self._send_bytes(b'{"error":"Missing verified OIDC identity or group assertion."}', "application/json", HTTPStatus.FORBIDDEN)
             return
         clean_path = self.path.split("?", 1)[0]
+        if clean_path.startswith("/projects-api/") and _projects_api.handle_projects_mutation(
+            self, _projects_ctx(), "DELETE", clean_path, role, {}
+        ):
+            return
         if clean_path.startswith("/api/jobs/"):
             job_id = clean_path.split("/api/jobs/", 1)[1].strip("/")
             user_email = self._resolve_user_email()
@@ -2498,6 +2546,36 @@ class AssistantHandler(BaseHTTPRequestHandler):
             self._send_bytes(json.dumps(payload).encode("utf-8"), "application/json", status)
             return
         self._send_bytes(b'{"error":"Not found."}', "application/json", HTTPStatus.NOT_FOUND)
+
+    def _handle_put_or_patch(self, method: str) -> None:
+        self._bind_request_id()
+        mfa_ok, mfa_reason = verify_mfa_claims(self.headers)
+        if not mfa_ok:
+            self._send_bytes(json.dumps({"error": mfa_reason}).encode("utf-8"), "application/json", HTTPStatus.FORBIDDEN)
+            return
+        payload = self._parse_json_post_payload()
+        if payload is None:
+            return
+        role = self._resolve_role()
+        if not role:
+            self._send_bytes(
+                b'{"error":"Missing verified OIDC identity or group assertion."}',
+                "application/json",
+                HTTPStatus.FORBIDDEN,
+            )
+            return
+        clean_path = self.path.split("?", 1)[0]
+        if clean_path.startswith("/projects-api/") and _projects_api.handle_projects_mutation(
+            self, _projects_ctx(), method, clean_path, role, dict(payload)
+        ):
+            return
+        self._send_bytes(b'{"error":"Not found."}', "application/json", HTTPStatus.NOT_FOUND)
+
+    def do_PUT(self) -> None:
+        self._handle_put_or_patch("PUT")
+
+    def do_PATCH(self) -> None:
+        self._handle_put_or_patch("PATCH")
 
     def do_POST(self) -> None:
         self._bind_request_id()
@@ -2519,6 +2597,11 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 "application/json",
                 HTTPStatus.FORBIDDEN,
             )
+            return
+        clean_post_path = self.path.split("?", 1)[0]
+        if clean_post_path.startswith("/projects-api/") and _projects_api.handle_projects_mutation(
+            self, _projects_ctx(), "POST", clean_post_path, role, dict(payload)
+        ):
             return
         if self.path.startswith("/cookbook-api/") and _cookbook_api.handle_cookbook_post(self, _cookbook_ctx(), self.path, role, payload):
             return

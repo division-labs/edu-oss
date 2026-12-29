@@ -344,6 +344,7 @@ class ConsoleAccessMatrix(BaseModel):
     vscodium: ConsoleAccessLevel = "none"
     mlflow: ConsoleAccessLevel = "none"
     minio: ConsoleAccessLevel = "none"
+    projects: ConsoleAccessLevel = "none"
     settings: ConsoleAccessLevel = "none"
 
 
@@ -490,7 +491,7 @@ def default_rbac_starter_templates(preset: ShopPresetName = "regional_6_fte") ->
             consoles=ConsoleAccessMatrix(
                 eduai="admin", superset="admin", helpdesk="admin", kanban="admin", hub="admin",
                 governance="admin", cookbook="admin", dagster="admin", tabularis="admin",
-                vscodium="admin", mlflow="admin", minio="admin", settings="admin",
+                vscodium="admin", mlflow="admin", minio="admin", projects="admin", settings="admin",
             ),
             data_perimeter=DataPerimeterMatrix(
                 sensitivity_ceiling="L4_Restricted",
@@ -524,7 +525,8 @@ def default_rbac_starter_templates(preset: ShopPresetName = "regional_6_fte") ->
                 eduai="write_trigger", superset="write_trigger", helpdesk="write_trigger",
                 kanban="write_trigger", hub="write_trigger", governance="write_trigger",
                 cookbook="write_trigger", dagster="write_trigger", tabularis="read",
-                vscodium="write_trigger", mlflow="write_trigger", minio="none", settings="none",
+                vscodium="write_trigger", mlflow="write_trigger", minio="none",
+                projects="write_trigger", settings="none",
             ),
             data_perimeter=DataPerimeterMatrix(
                 sensitivity_ceiling="L4_Restricted",
@@ -558,7 +560,7 @@ def default_rbac_starter_templates(preset: ShopPresetName = "regional_6_fte") ->
             consoles=ConsoleAccessMatrix(
                 eduai="read", superset="read", helpdesk="write_trigger", kanban="none", hub="none",
                 governance="read", cookbook="read", dagster="none", tabularis="none",
-                vscodium="none", mlflow="none", minio="none", settings="none",
+                vscodium="none", mlflow="none", minio="none", projects="read", settings="none",
             ),
             data_perimeter=DataPerimeterMatrix(
                 sensitivity_ceiling="L2_Internal",
@@ -583,7 +585,7 @@ def default_rbac_starter_templates(preset: ShopPresetName = "regional_6_fte") ->
             consoles=ConsoleAccessMatrix(
                 eduai="read", superset="read", helpdesk="write_trigger", kanban="none", hub="none",
                 governance="none", cookbook="read", dagster="none", tabularis="none",
-                vscodium="none", mlflow="none", minio="none", settings="none",
+                vscodium="none", mlflow="none", minio="none", projects="read", settings="none",
             ),
             data_perimeter=DataPerimeterMatrix(
                 sensitivity_ceiling="L2_Internal",
@@ -611,7 +613,7 @@ def default_rbac_starter_templates(preset: ShopPresetName = "regional_6_fte") ->
             consoles=ConsoleAccessMatrix(
                 eduai="none", superset="read", helpdesk="read", kanban="none", hub="none",
                 governance="read", cookbook="read", dagster="none", tabularis="none",
-                vscodium="none", mlflow="none", minio="none", settings="none",
+                vscodium="none", mlflow="none", minio="none", projects="read", settings="none",
             ),
             data_perimeter=DataPerimeterMatrix(
                 sensitivity_ceiling="L1_Public",
@@ -690,6 +692,11 @@ class EduossProvisionConfig(BaseModel):
     iac: IacTopologyConfig = Field(default_factory=IacTopologyConfig)
 
     model_config = {"populate_by_name": True}
+
+    @field_validator("domain")
+    @classmethod
+    def _normalize_domain(cls, v: str) -> str:
+        return v.strip().lower() or "localhost"
 
     @model_validator(mode="after")
     def _validate_topology(self) -> EduossProvisionConfig:
