@@ -106,3 +106,41 @@ Before promoting a campus environment to production (`data.university.edu`):
 2. **Concurrent Multi-User Isolation (`--profile multiuser`):** Sign in simultaneously across two separate browser profiles as two distinct users; verify per-user `0700` VSCodium home isolation, Tabularis query isolation, and EduAI `(user_email, role)` history isolation + `429 Retry-After` fairness.
 3. **3-Tier Domain & Email Transition:** Verify `make transition-standup --dry-run` (SPF/DKIM/DMARC & OIDC redirect checklists), confirm `ALERT_MODE=shadow` suppresses external paging during staging, and confirm `ALERT_MODE=live` delivers alerts and Frappe Email-to-Ticket cleanly.
 4. **Ledger & Certification Promotion:** Run `make audit MODE=signoff` and `make audit MODE=access-review`, then promote verified rows from Provisional to Certified in [`docs/CERTIFIED-PLATFORMS.md`](./CERTIFIED-PLATFORMS.md).
+
+---
+
+## 6. Teardown & Test CA Cleanup (Host & Remote Client)
+
+After finishing a temporary LAN or remote evaluation, clean up both machines so no test containers, volumes, or temporary internal Root CAs remain installed.
+
+### On the Host (Center Node)
+
+```bash
+# Keep volumes/data for later, or run a full factory reset:
+make down                        # Remove containers & networks only
+make reset ROTATE_CA=1           # Remove containers, volumes, DuckDB snapshots, exports & demo CA
+```
+
+If you tested from a separate temporary clone directory, delete that folder after `make reset ROTATE_CA=1`.
+
+### On the Remote Client
+
+1. **Remove the temporary Caddy Root CA trust entry:**
+   - **macOS:**
+     ```bash
+     # Find the SHA-1 hash of the temporary Caddy Local Authority cert, then remove it:
+     openssl x509 -in ~/Downloads/eduoss-caddy-root-ca.crt -noout -fingerprint -sha1
+     sudo security delete-certificate -Z <SHA1_WITHOUT_COLONS> /Library/Keychains/System.keychain
+     rm -f ~/Downloads/eduoss-caddy-root-ca.crt
+     ```
+   - **Windows (Admin PowerShell / Command Prompt):**
+     ```powershell
+     certutil -delstore ROOT "Caddy Local Authority"
+     Remove-Item .\eduoss-caddy-root-ca.crt -ErrorAction SilentlyContinue
+     ```
+   - **Linux (Debian/Ubuntu):**
+     ```bash
+     sudo rm -f /usr/local/share/ca-certificates/eduoss-root-ca.crt && sudo update-ca-certificates
+     ```
+2. **Optional thin-client folder cleanup:** Remove the temporary `edu-oss` QA clone (or `.venv`) if you will not reuse it for future `make verify-remote` runs.
+
