@@ -24,6 +24,7 @@ import frappe_webhook_router
 from ai_assistant import cookbook_api, cookbook_audit_store
 from scripts import verification_ledger
 from scripts.api_contracts import (
+    BandCalibrationStats,
     CookbookCreateTabRequest,
     CookbookSaveRequest,
     CustomTabSpec,
@@ -33,8 +34,10 @@ from scripts.api_contracts import (
     EffortScaleConfig,
     EpicSpec,
     ExportBundleManifest,
+    FrappeFlowMetrics,
     QuarantineAlertPayload,
     RetentionPolicyRule,
+    TimeScaleConversions,
     WorkReportSummary,
     WorkspaceResolveQuery,
     format_validation_error,
@@ -142,7 +145,7 @@ def test_custom_tab_manifest_workspace_query_webhook_and_verification_ledger(tmp
 
 
 def test_projects_capacity_retention_export_contracts_and_stdlib_purity() -> None:
-    """/projects/, retention, and export contracts validate cleanly, and pure-stdlib helpers stay dependency-free."""
+    """/projects/ multi-unit scales, Frappe flow stats, retention, and export contracts validate cleanly."""
     scale = EffortScaleConfig()
     assert [b.display_label() for b in scale.bands] == [
         "1d · XS",
@@ -152,33 +155,86 @@ def test_projects_capacity_retention_export_contracts_and_stdlib_purity() -> Non
     ]
     assert scale.coordination_buffers.cross_office_days == 10
     assert scale.coordination_buffers.external_vendor_days == 15
-    with pytest.raises(ValidationError):
-        EffortBandSpec(band="S", min_days=5.0, max_days=2.0, default_days=3.0)
 
+    # Multi-unit bands + associated tags normalize cleanly to canonical work-days.
+    conv = TimeScaleConversions(hours_per_day=8.0, days_per_week=5.0, days_per_term=60.0)
+    quick = EffortBandSpec(band="Quick", unit="hours", min_value=2.0, max_value=4.0, default_value=4.0, tags=["Ad-Hoc", "quick-turn"])
+    phase = EffortBandSpec(band="Phase", unit="weeks", min_value=2.0, max_value=4.0, default_value=3.0, tags=["cross-office"])
+    program = EffortBandSpec(band="Program", unit="terms", min_value=1.0, max_value=1.0, default_value=1.0, tags=["erp-onboarding"])
+    assert quick.display_label() == "2-4h · Quick"
+    assert quick.tags == ["ad-hoc", "quick-turn"]
+    assert quick.normalized_days(conv) == pytest.approx(0.5)
+    assert phase.display_label() == "2-4w · Phase"
+    assert phase.normalized_days(conv) == pytest.approx(15.0)
+    assert program.display_label() == "1 term · Program"
+    assert program.normalized_days(conv) == pytest.approx(60.0)
+
+    with pytest.raises(ValidationError):
+        EffortBandSpec(band="S", unit="days", min_value=5.0, max_value=2.0, default_value=3.0)
+    with pytest.raises(ValidationError):
+        EffortBandSpec(band="S", unit="days", min_value=2.0, max_value=3.0, default_value=2.5, tags=["bad tag!"])
+
+    # Explicit opt-in sizing: effort_band defaults to empty ("") rather than auto-sizing.
+    unsized_epic = EpicSpec(epic_id="census-checks", title="Census Checks")
+    assert unsized_epic.effort_band == ""
     epic = EpicSpec(
         epic_id="ipeds-fall-2026",
         title="IPEDS Fall Enrollment Filing",
         work_category="statutory_reporting",
         owner_office="ir",
+        academic_term="2026FA",
+        effort_band="M",
+        tags=["ipeds", "statutory"],
         epic_fte=0.5,
         start_date="2026-09-01",
         target_end_date="2026-10-30",
         sop_id="SOP-01",
     )
-    assert epic.epic_id == "ipeds-fall-2026"
+    assert epic.epic_id == "ipeds-fall-2026" and epic.effort_band == "M" and epic.tags == ["ipeds", "statutory"]
     with pytest.raises(ValidationError):
         EpicSpec(epic_id="bad", title="Bad Date", start_date="09/01/2026")
 
-    # Dignity guardrail: WorkReportSummary forbids arbitrary extra fields (e.g. per-analyst rankings).
-    report = WorkReportSummary(
-        period_label="FY27",
-        fte_share_by_category={"statutory_reporting": 0.45, "strategic_project": 0.35},
+    # Dignity guardrail: WorkReportSummary and FrappeFlowMetrics forbid arbitrary extra fields (e.g. per-analyst rankings).
+    flow = FrappeFlowMetrics(
+        tickets_opened=42,
+        tickets_closed=39,
+        sized_ticket_count=18,
+        unsized_ticket_count=21,
+        median_first_response_hours=3.5,
         median_active_business_days=3.2,
+        p85_active_business_days=6.4,
         median_wait_on_hold_days=8.5,
+        p85_wait_on_hold_days=14.0,
+        sla_attainment_pct=94.9,
+        tickets_by_type={"Ad-Hoc Data Request": 24, "External Institutional Survey": 8},
+        tickets_by_tag={"ipeds": 6, "cross-office": 11},
+        tickets_by_band={"S": 10, "M": 8},
     )
-    assert report.period_label == "FY27"
+    cal = BandCalibrationStats(
+        band="M",
+        unit="days",
+        sized_item_count=8,
+        target_min_days=5.0,
+        target_max_days=7.0,
+        observed_median_active_days=5.8,
+        observed_p85_active_days=8.1,
+        observed_median_hold_days=11.0,
+        tags=["cross-office"],
+    )
+    report = WorkReportSummary(
+        period_label="Fall 2026",
+        window_kind="academic_term",
+        academic_term="2026FA",
+        fte_share_by_category={"statutory_reporting": 0.45, "strategic_project": 0.35},
+        frappe_flow=flow,
+        band_calibration=[cal],
+    )
+    assert report.frappe_flow.unsized_ticket_count == 21
+    assert report.band_calibration[0].observed_p85_active_days == pytest.approx(8.1)
     with pytest.raises(ValidationError):
         WorkReportSummary.model_validate({"period_label": "FY27", "analyst_leaderboard": []})
+    with pytest.raises(ValidationError):
+        FrappeFlowMetrics.model_validate({"tickets_opened": 5, "per_agent_scores": {}})
 
     rule = RetentionPolicyRule(
         record_class="title_iv_financial_aid",

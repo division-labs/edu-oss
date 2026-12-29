@@ -8,9 +8,28 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+_TAG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")
 _OFFICE_RE = re.compile(r"^$|^[a-z0-9][a-z0-9_-]{1,31}$")
 _ISO_DATE_RE = re.compile(r"^$|^\d{4}-\d{2}-\d{2}$")
 _SHA_HEX_RE = re.compile(r"^[0-9a-f]{64,96}$")
+
+
+def _normalize_tags(raw: list[str]) -> list[str]:
+    """Validate, lowercase, and deduplicate optional tag lists while preserving order."""
+    seen: set[str] = set()
+    cleaned: list[str] = []
+    for item in raw:
+        tag = item.strip().lower()
+        if not tag:
+            continue
+        if not _TAG_RE.fullmatch(tag):
+            raise ValueError(f"Invalid tag {item!r}; use lowercase letters, digits, '.', '_', or '-'.")
+        if tag not in seen:
+            seen.add(tag)
+            cleaned.append(tag)
+    if len(cleaned) > 24:
+        raise ValueError("Tag lists may contain at most 24 distinct tags.")
+    return cleaned
 
 
 def format_validation_error(exc: Exception) -> str:
@@ -326,32 +345,73 @@ WorkCategory = Literal[
     "data_quality_ops",
     "governance_sops",
 ]
+EffortUnit = Literal["hours", "days", "weeks", "terms"]
+ReportWindowKind = Literal["monthly", "academic_term", "fiscal_year", "custom"]
 TimeTrackingMode = Literal["flow_derived", "coarse_fte_blocks", "explicit_hours"]
 EpicStatus = Literal["planned", "active", "on_hold", "completed", "archived"]
 ExportProfile = Literal["gitops", "statutory", "offramp", "support"]
 
 
-class EffortBandSpec(BaseModel):
-    """Single configurable work-day effort band (days-first display, e.g., `2-3d · S`)."""
+class TimeScaleConversions(BaseModel):
+    """Institution-configurable conversion ratios normalizing any time unit to canonical work-days."""
 
-    band: str = Field(..., min_length=1, max_length=16)
-    min_days: float = Field(..., ge=0.25, le=90.0)
-    max_days: float = Field(..., ge=0.25, le=120.0)
-    default_days: float = Field(..., ge=0.25, le=120.0)
+    hours_per_day: float = Field(default=8.0, gt=0.0, le=24.0)
+    days_per_week: float = Field(default=5.0, gt=0.0, le=7.0)
+    days_per_term: float = Field(default=60.0, gt=0.0, le=260.0)
+
+    def to_work_days(self, value: float, unit: EffortUnit) -> float:
+        """Convert a duration in `hours`, `days`, `weeks`, or `terms` to canonical work-days."""
+        if unit == "hours":
+            return value / self.hours_per_day
+        if unit == "days":
+            return value
+        if unit == "weeks":
+            return value * self.days_per_week
+        return value * self.days_per_term
+
+
+class EffortBandSpec(BaseModel):
+    """Explicit opt-in effort band supporting flexible time units and associated tags (e.g., `2-3d · S`, `2-4h · Quick`)."""
+
+    band: str = Field(..., min_length=1, max_length=24)
+    unit: EffortUnit = "days"
+    min_value: float = Field(..., ge=0.25, le=365.0)
+    max_value: float = Field(..., ge=0.25, le=365.0)
+    default_value: float = Field(..., ge=0.25, le=365.0)
+    tags: list[str] = Field(default_factory=list)
+
+    @field_validator("tags")
+    @classmethod
+    def _validate_tags(cls, val: list[str]) -> list[str]:
+        return _normalize_tags(val)
 
     @model_validator(mode="after")
     def _validate_bounds(self) -> EffortBandSpec:
-        if self.min_days > self.max_days:
-            raise ValueError("EffortBandSpec min_days cannot exceed max_days.")
-        if not (self.min_days <= self.default_days <= self.max_days):
-            raise ValueError("EffortBandSpec default_days must fall within [min_days, max_days].")
+        if self.min_value > self.max_value:
+            raise ValueError("EffortBandSpec min_value cannot exceed max_value.")
+        if not (self.min_value <= self.default_value <= self.max_value):
+            raise ValueError("EffortBandSpec default_value must fall within [min_value, max_value].")
         return self
 
+    def normalized_days(self, conversions: TimeScaleConversions | None = None) -> float:
+        """Return `default_value` normalized to canonical work-days for Gantt and FTE rollups."""
+        conv = conversions or TimeScaleConversions()
+        return conv.to_work_days(self.default_value, self.unit)
+
     def display_label(self) -> str:
-        """Render days-first label (`1d · XS`, `2-3d · S`, `5-7d · M`, `10-15d · L`)."""
-        lo = int(self.min_days) if self.min_days.is_integer() else self.min_days
-        hi = int(self.max_days) if self.max_days.is_integer() else self.max_days
-        span = f"{lo}d" if lo == hi else f"{lo}-{hi}d"
+        """Render time-first label (`2-4h · Quick`, `1d · XS`, `2-3d · S`, `4-6w · Phase`, `1 term · Program`)."""
+        lo = int(self.min_value) if self.min_value.is_integer() else self.min_value
+        hi = int(self.max_value) if self.max_value.is_integer() else self.max_value
+        range_str = f"{lo}" if lo == hi else f"{lo}-{hi}"
+        if self.unit == "hours":
+            span = f"{range_str}h"
+        elif self.unit == "days":
+            span = f"{range_str}d"
+        elif self.unit == "weeks":
+            span = f"{range_str}w"
+        else:
+            suffix = "term" if lo == hi and lo == 1 else "terms"
+            span = f"{range_str} {suffix}"
         return f"{span} · {self.band}"
 
 
@@ -366,20 +426,31 @@ class CoordinationBufferConfig(BaseModel):
 def default_effort_bands() -> list[EffortBandSpec]:
     """Return conservative default work-day effort bands (`1d · XS` through `10-15d · L`)."""
     return [
-        EffortBandSpec(band="XS", min_days=1.0, max_days=1.0, default_days=1.0),
-        EffortBandSpec(band="S", min_days=2.0, max_days=3.0, default_days=2.5),
-        EffortBandSpec(band="M", min_days=5.0, max_days=7.0, default_days=6.0),
-        EffortBandSpec(band="L", min_days=10.0, max_days=15.0, default_days=12.0),
+        EffortBandSpec(band="XS", unit="days", min_value=1.0, max_value=1.0, default_value=1.0, tags=["quick-turn"]),
+        EffortBandSpec(band="S", unit="days", min_value=2.0, max_value=3.0, default_value=2.5, tags=["standard"]),
+        EffortBandSpec(band="M", unit="days", min_value=5.0, max_value=7.0, default_value=6.0, tags=["cross-office"]),
+        EffortBandSpec(band="L", unit="days", min_value=10.0, max_value=15.0, default_value=12.0, tags=["strategic"]),
     ]
 
 
 class EffortScaleConfig(BaseModel):
-    """Pluggable work-sizing and time-tracking configuration for `/projects/` (#301)."""
+    """Pluggable work-sizing scale with flexible time units, associated tags, and explicit opt-in sizing (#301)."""
 
-    mode: Literal["tshirt_days", "none", "custom"] = "tshirt_days"
+    scale_id: str = Field(default="default", min_length=1, max_length=48)
+    mode: Literal["banded", "none", "custom"] = "banded"
+    default_unit: EffortUnit = "days"
     time_tracking_mode: TimeTrackingMode = "flow_derived"
+    conversions: TimeScaleConversions = Field(default_factory=TimeScaleConversions)
     bands: list[EffortBandSpec] = Field(default_factory=default_effort_bands)
     coordination_buffers: CoordinationBufferConfig = Field(default_factory=CoordinationBufferConfig)
+
+    @field_validator("scale_id")
+    @classmethod
+    def _validate_scale_id(cls, val: str) -> str:
+        cleaned = val.strip().lower()
+        if not _SLUG_RE.fullmatch(cleaned):
+            raise ValueError(f"Invalid scale_id {val!r}.")
+        return cleaned
 
 
 class EpicSpec(BaseModel):
@@ -391,6 +462,10 @@ class EpicSpec(BaseModel):
     owner_office: str = Field(default="", max_length=32)
     requesting_unit: str = Field(default="", max_length=120)
     initiative_id: str = Field(default="", max_length=64)
+    academic_term: str = Field(default="", max_length=16)
+    effort_scale_id: str = Field(default="default", max_length=48)
+    effort_band: str = Field(default="", max_length=24)
+    tags: list[str] = Field(default_factory=list)
     epic_fte: float = Field(default=0.5, gt=0.0, le=20.0)
     start_date: str = Field(default="", max_length=10)
     target_end_date: str = Field(default="", max_length=10)
@@ -399,12 +474,12 @@ class EpicSpec(BaseModel):
     statutory_manifest_sha256: str = Field(default="", max_length=96)
     linked_ticket_ids: list[str] = Field(default_factory=list)
 
-    @field_validator("epic_id")
+    @field_validator("epic_id", "effort_scale_id")
     @classmethod
-    def _validate_epic_id(cls, val: str) -> str:
+    def _validate_slug(cls, val: str) -> str:
         cleaned = val.strip().lower()
         if not _SLUG_RE.fullmatch(cleaned):
-            raise ValueError(f"Invalid epic_id {val!r}.")
+            raise ValueError(f"Invalid identifier {val!r}.")
         return cleaned
 
     @field_validator("owner_office")
@@ -415,6 +490,11 @@ class EpicSpec(BaseModel):
             raise ValueError(f"Invalid owner_office {val!r}.")
         return cleaned
 
+    @field_validator("tags")
+    @classmethod
+    def _validate_tags(cls, val: list[str]) -> list[str]:
+        return _normalize_tags(val)
+
     @field_validator("start_date", "target_end_date")
     @classmethod
     def _validate_iso_date(cls, val: str) -> str:
@@ -424,18 +504,62 @@ class EpicSpec(BaseModel):
         return cleaned
 
 
+class BandCalibrationStats(BaseModel):
+    """Band-level planned vs. observed Frappe flow calibration (system calibration, zero individual ranking)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    band: str = Field(..., min_length=1, max_length=24)
+    unit: EffortUnit = "days"
+    sized_item_count: int = Field(default=0, ge=0)
+    target_min_days: float = Field(default=0.0, ge=0.0)
+    target_max_days: float = Field(default=0.0, ge=0.0)
+    observed_median_active_days: float = Field(default=0.0, ge=0.0)
+    observed_p85_active_days: float = Field(default=0.0, ge=0.0)
+    observed_median_hold_days: float = Field(default=0.0, ge=0.0)
+    tags: list[str] = Field(default_factory=list)
+
+    @field_validator("tags")
+    @classmethod
+    def _validate_tags(cls, val: list[str]) -> list[str]:
+        return _normalize_tags(val)
+
+
+class FrappeFlowMetrics(BaseModel):
+    """Observed Frappe Helpdesk ticket flow statistics (explicitly separating sized vs. unsized volume)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tickets_opened: int = Field(default=0, ge=0)
+    tickets_closed: int = Field(default=0, ge=0)
+    sized_ticket_count: int = Field(default=0, ge=0)
+    unsized_ticket_count: int = Field(default=0, ge=0)
+    median_first_response_hours: float = Field(default=0.0, ge=0.0)
+    median_active_business_days: float = Field(default=0.0, ge=0.0)
+    p85_active_business_days: float = Field(default=0.0, ge=0.0)
+    median_wait_on_hold_days: float = Field(default=0.0, ge=0.0)
+    p85_wait_on_hold_days: float = Field(default=0.0, ge=0.0)
+    sla_attainment_pct: float | None = Field(default=None, ge=0.0, le=100.0)
+    tickets_by_type: dict[str, int] = Field(default_factory=dict)
+    tickets_by_tag: dict[str, int] = Field(default_factory=dict)
+    tickets_by_band: dict[str, int] = Field(default_factory=dict)
+
+
 class WorkReportSummary(BaseModel):
-    """Office/Category-level executive Work Report aggregate (zero per-individual ranking fields)."""
+    """Office/Category/Tag-level executive Work Report aggregate (zero per-individual ranking fields)."""
 
     model_config = ConfigDict(extra="forbid")
 
     period_label: str = Field(..., min_length=2, max_length=64)
+    window_kind: ReportWindowKind = "academic_term"
+    academic_term: str = Field(default="", max_length=16)
     owner_office: str = Field(default="all", max_length=32)
     time_tracking_mode: TimeTrackingMode = "flow_derived"
+    small_bucket_threshold: int = Field(default=3, ge=0, le=50)
     fte_share_by_category: dict[WorkCategory, float] = Field(default_factory=dict)
     tickets_by_requesting_unit: dict[str, int] = Field(default_factory=dict)
-    median_active_business_days: float = Field(default=0.0, ge=0.0)
-    median_wait_on_hold_days: float = Field(default=0.0, ge=0.0)
+    frappe_flow: FrappeFlowMetrics = Field(default_factory=FrappeFlowMetrics)
+    band_calibration: list[BandCalibrationStats] = Field(default_factory=list)
     kb_deflection_views: int = Field(default=0, ge=0)
     completed_epics: int = Field(default=0, ge=0)
 
