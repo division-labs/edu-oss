@@ -6,7 +6,8 @@ university_analytics:
       path: "{{ env_var('DUCKDB_PATH', '../../data/university_lakehouse.duckdb') }}"
       threads: "{{ env_var('EDUOSS_DBT_THREADS', '2') | as_number }}"
       settings:
-        memory_limit: "{{ env_var('EDUOSS_DUCKDB_MEM_LIMIT', '1500MB') }}"
+        memory_limit: "{{ env_var('EDUOSS_DUCKDB_MEM_LIMIT', '1024MB') }}"
+        temp_directory: "{{ env_var('EDUOSS_DUCKDB_TEMP_DIR', '/tmp/eduoss_duckdb_tmp') }}"
     lint:
       type: duckdb
       path: ":memory:"

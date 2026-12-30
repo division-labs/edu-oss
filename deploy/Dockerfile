@@ -10,7 +10,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     UV_SYSTEM_PYTHON=1 \
     DAGSTER_HOME=/app/.dagster \
     DUCKDB_PATH=/app/data/university_lakehouse.duckdb \
-    PYTHONPATH=/app/02-elt-and-orchestration
+    PYTHONPATH=/app:/app/02-elt-and-orchestration
 
 WORKDIR /app
 

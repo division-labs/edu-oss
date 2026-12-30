@@ -494,3 +494,80 @@ def test_legal_compliance_invariants_zero_pii_archival_review_custodians_and_res
     assert '"link_to": "HD Ticket"' in seed_txt and '"stats_filter": \'{"status":"Archived"}\'' in seed_txt
     assert '"External Institutional Survey"' in seed_txt and '"Statutory Compliance"' not in seed_txt
     assert '"ir-steward-enrollment"' not in seed_txt
+
+
+def test_dagster_container_pythonpath_job_isolation_and_oom_guard() -> None:
+    """Pin Dagster container import parity, daily ELT job isolation, and DuckDB OOM headroom."""
+    import os
+    import subprocess
+    import sys
+
+    # 1. Dockerfile must include /app on PYTHONPATH alongside /app/02-elt-and-orchestration
+    df_text = (REPO_ROOT / "deploy" / "Dockerfile").read_text(encoding="utf-8")
+    assert "PYTHONPATH=/app:/app/02-elt-and-orchestration" in df_text
+
+    # 2. Subprocess simulating dagster-daemon (cwd=02-elt-and-orchestration, PYTHONPATH without REPO_ROOT)
+    #    must resolve every `from scripts.*` op import, run daily_kanban_archive_sweep cleanly,
+    #    and prove eduoss_daily_elt_job excludes all independently scheduled compliance/retention assets.
+    elt_dir = REPO_ROOT / "02-elt-and-orchestration"
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in {"PYTHONPATH", "FRAPPE_URL", "FRAPPE_API_KEY", "FRAPPE_API_SECRET"}
+    }
+    env["PYTHONPATH"] = str(elt_dir)
+    env["FRAPPE_URL"] = ""
+    probe = """
+import json
+from dagster import build_asset_context
+import orchestration.definitions as d
+
+# Verify scripts.* imports used by Dagster ops resolve without REPO_ROOT in PYTHONPATH
+from scripts.retention_engine import load_retention_policy, sweep_closed_tickets_to_archived
+from scripts.statutory_vault import build_platform_status_from_lakehouse, publish_statutory_filing_vault
+from scripts.compliance_audit_report import generate_compliance_report
+
+# Verify daily_kanban_archive_sweep executes cleanly in dry/unconfigured mode
+res = d.daily_kanban_archive_sweep(build_asset_context())
+assert res["swept_count"] == 0
+
+# Verify job asset selections isolate daily ELT from independently scheduled retention & compliance assets
+daily_job = d.defs.resolve_job_def("eduoss_daily_elt_job")
+daily_keys = {k.to_user_string() for k in daily_job.asset_layer.executable_asset_keys}
+excluded = {
+    "quarterly_compliance_audit_report",
+    "daily_kanban_archive_sweep",
+    "frappe_sql_archive_sweep",
+    "annual_retention_disposition_review",
+}
+overlap = sorted(daily_keys & excluded)
+assert not overlap, f"eduoss_daily_elt_job must exclude scheduled compliance/retention assets: {overlap}"
+
+for job_name, expected_key in (
+    ("daily_kanban_archive_sweep_job", "daily_kanban_archive_sweep"),
+    ("frappe_sql_archive_sweep_job", "frappe_sql_archive_sweep"),
+    ("annual_retention_disposition_review_job", "annual_retention_disposition_review"),
+    ("eduoss_quarterly_compliance_job", "quarterly_compliance_audit_report"),
+):
+    j = d.defs.resolve_job_def(job_name)
+    keys = {k.to_user_string() for k in j.asset_layer.executable_asset_keys}
+    assert keys == {expected_key}, f"{job_name} resolved unexpected asset keys: {keys}"
+
+print(json.dumps({"ok": True, "daily_count": len(daily_keys)}))
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", probe],
+        cwd=str(elt_dir),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Dagster container subprocess probe failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+
+    # 3. Container hardening check enforces Dagster DuckDB mem_limit headroom and disk temp_directory
+    from scripts.check_container_hardening import audit_compose_hardening
+
+    assert audit_compose_hardening(REPO_ROOT) == []
+
