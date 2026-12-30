@@ -26,6 +26,7 @@ EduOSS gives every office the same numbers to work from, without replacing the E
 | Reporting copy (ODS) | SQL Server or Oracle reporting database | PostgreSQL by default or other reporting database | Hosted by Central IT, managed by IR |
 | Data warehouse | Snowflake, Databricks, or Fabric | DuckDB, MinIO, dbt, and Dagster | IR or data team |
 | Reporting, governance, and service desk | Tableau or Power BI, Collibra, ServiceNow | Superset, OpenMetadata, Frappe Helpdesk, and optional local AI | IR with data stewards |
+| Knowledge base and SOPs | Confluence, SharePoint, or static docs | Cookbook (w/ Pydantic-validated SOPs, governed glossary, live Projects/Kanban triggers, and local RAG) | IR and campus offices |
 
 Campuses can start with one layer and keep the tools they already use, such as Power BI or ServiceNow. The [cutover runbook](./docs/CAMPUS-CUTOVER-RUNBOOK.md) covers common starting points, and the [5-Year TCO Model](./07-executive-strategy-and-tco/5-Year-TCO-Model.md) compares the costs.
 
@@ -35,11 +36,12 @@ Campuses can start with one layer and keep the tools they already use, such as P
 
 Many campuses either run heavy IPEDS, accreditation, and BI queries against the live Student Information System (SIS), which can slow registration when students and advisors need it most, or pay license fees for a separate reporting database.
 
-This playbook establishes three foundational shifts so lean campus data and IR teams spend less time reconciling conflicting spreadsheets and more time advancing strategic enrollment and student-success analytics:
+This playbook establishes four foundational shifts so lean campus data and IR teams spend less time reconciling conflicting spreadsheets and more time advancing strategic enrollment and student-success analytics:
 
 1. **Workload Isolation (Dual-Server ODS / OLAP):** Isolate live ERP workloads via a decoupled relational ODS mirror (Server 1: PostgreSQL 16 + PgBouncer) and columnar analytical scans with immutable 10th-day census snapshots (Server 2: MinIO + Parquet / Apache Iceberg + DuckDB).
 2. **Cross-Silo Coupling & Governance:** Address both technical and cultural coupling (*Weick, 1976; Trinidad et al., 2024*) through dbt Core Medallion modeling, OpenMetadata lineage, Domain Steward ownership, a governed Higher-Ed Business Glossary, and orthogonal 4-level `Sensitivity` (`L1`–`L4`) + 4-tier `FERPA` (`T1`–`T4`) classifications.
 3. **Local AI-Assisted Open-Source Operations:** Use local AI coding and operations assistants (Ollama, supporting any local model and defaulting to `gemma4:26b`) to scaffold FERPA-safe synthetic datasets, dbt tests, connectors, and SOPs, and to power EduAI, a sensitivity-gated, role-scoped Text-to-SQL assistant confined strictly to certified Gold views.
+4. **Active, Typed Knowledge Base:** Instead of letting runbooks and definitions drift in a standalone wiki, EduOSS validates Cookbook metadata, SOP templates, and Helpdesk KB packs with Pydantic, compiles governed glossary definitions into BI, OpenMetadata, and SQL prompts, turns SOP checklists into live Projects Epics and Frappe/Kanban cycles, and indexes every page into a local SQLite FTS5 and Ollama hybrid RAG for cited answers with zero cloud dependencies.
 
 ---
 

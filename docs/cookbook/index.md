@@ -10,7 +10,7 @@ review_cycle: semiannual
 <div class="edu-masthead" markdown>
 <div class="edu-masthead-kicker">INSTITUTIONAL RESEARCH &amp; ANALYTICS &bull; DATA COOKBOOK</div>
 <h1>Institutional Data Cookbook</h1>
-<p class="edu-masthead-sub">Official metric definitions, certified DuckDB SQL recipes, dbt Medallion contracts, FERPA classification rules, and statutory reporting runbooks for IR analysts and analytics engineers.</p>
+<p class="edu-masthead-sub">Active institutional knowledge base: Pydantic-validated SOP runbooks driving live Projects and Kanban cycles, governed metric definitions synced across BI and OpenMetadata, certified DuckDB SQL recipes, and a local Ollama hybrid RAG for cited answers.</p>
 </div>
 
 ## Core Practice Areas

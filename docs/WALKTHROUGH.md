@@ -207,7 +207,7 @@ Open `/hub/` for the analyst workspace combining live workload charts, SLA count
 
 ### EduOSS Data Cookbook (`https://localhost/cookbook/`)
 
-Open `/cookbook/` for internal IR and analytics engineering documentation: audited multi-user SOP editing, SQL recipes, the Medallion Data Catalog, and the Business Glossary.
+Open `/cookbook/` for the platform's active, typed knowledge base: Pydantic-validated SOP runbooks that trigger live Projects Epics and Kanban cycles, governed Business Glossary definitions synced into BI, OpenMetadata, and SQL prompts, certified DuckDB SQL recipes, and automatic SQLite FTS5 + local Ollama hybrid RAG indexing for cited answers in EduAI.
 
 ![EduOSS Cookbook Business Glossary](screenshots/cookbook-home.png)
 
