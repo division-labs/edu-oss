@@ -785,6 +785,8 @@ class CensusBatchGeocoderSource(PublicEnrichmentSource):
                     "address_hash": addr_hash,
                     "match_status": "Match",
                     "match_type": "Exact",
+                    "geocode_precision": "EXACT_STREET",
+                    "postal_code_5": str(row["zcta"]),
                     "matched_lat": lat,
                     "matched_lon": lon,
                     "state_fips": row["county_fips"][:2],

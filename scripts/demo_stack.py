@@ -531,6 +531,7 @@ def _seed_demo_if_needed(
             _clean_dlt_staging_dirs(repo_root)
             _docker_exec(app_ctr, ["python", "02-elt-and-orchestration/ingestion/dlt_sis_bronze.py"], env_vars=elt_env, ui=ui)
             _docker_exec(app_ctr, ["python", "02-elt-and-orchestration/ingestion/dlt_external_sources.py"], env_vars=elt_env, ui=ui)
+            _docker_exec(app_ctr, ["python", "02-elt-and-orchestration/orchestration/assets_public_enrichment.py"], env_vars=elt_env, ui=ui)
             if ui is not None:
                 ui.update("Running dbt build across Silver/Gold/Semantic layers")
             _docker_exec(

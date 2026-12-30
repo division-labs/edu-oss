@@ -4,6 +4,8 @@ select
     address_hash,
     match_status,
     match_type,
+    geocode_precision,
+    postal_code_5,
     matched_lat,
     matched_lon,
     state_fips,

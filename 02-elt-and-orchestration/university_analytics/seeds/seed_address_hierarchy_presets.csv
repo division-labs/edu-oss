@@ -1,0 +1,16 @@
+hierarchy_preset,address_type,priority_rank,use_case_summary
+HOME_ORIGIN,PERMANENT,1,Admissions catchment Enrollment Cliff ACS origin RUCA and broadband access
+HOME_ORIGIN,HOME,2,Admissions catchment Enrollment Cliff ACS origin RUCA and broadband access
+HOME_ORIGIN,MAILING,3,Admissions catchment Enrollment Cliff ACS origin RUCA and broadband access
+HOME_ORIGIN,LOCAL,4,Admissions catchment Enrollment Cliff ACS origin RUCA and broadband access
+CURRENT_RESIDENCE,LOCAL,1,Commuter distance transit parking clinical placements and emergency outreach
+CURRENT_RESIDENCE,RESIDENCE,2,Commuter distance transit parking clinical placements and emergency outreach
+CURRENT_RESIDENCE,MAILING,3,Commuter distance transit parking clinical placements and emergency outreach
+CURRENT_RESIDENCE,PERMANENT,4,Commuter distance transit parking clinical placements and emergency outreach
+CURRENT_RESIDENCE,HOME,5,Commuter distance transit parking clinical placements and emergency outreach
+MAILING_FIRST,MAILING,1,Official notices financial aid outreach advancement and SCNC re-enrollment
+MAILING_FIRST,PERMANENT,2,Official notices financial aid outreach advancement and SCNC re-enrollment
+MAILING_FIRST,HOME,3,Official notices financial aid outreach advancement and SCNC re-enrollment
+MAILING_FIRST,LOCAL,4,Official notices financial aid outreach advancement and SCNC re-enrollment
+ORIGIN_STRICT,PERMANENT,1,Strict home-origin analysis with zero local or mailing fallback
+ORIGIN_STRICT,HOME,2,Strict home-origin analysis with zero local or mailing fallback

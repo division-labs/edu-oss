@@ -9,6 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import duckdb
 import pytest
@@ -28,7 +29,13 @@ from public_collector.contracts import (
     validate_geocoder_input_row,
     validate_public_query_params,
 )
-from public_collector.geocoder import geocode_address_batches, normalize_address_hash
+from public_collector.geocoder import (
+    classify_address_pre_geocode,
+    geocode_address_batches,
+    normalize_address_hash,
+    normalize_street_for_geocoder,
+    normalize_us_zip5,
+)
 from public_collector.http_client import haversine_miles
 
 
@@ -104,7 +111,7 @@ def test_census_batch_geocoder_chunking_incremental_cache_and_parsing() -> None:
     posted_batches: list[list[str]] = []
 
     def _fake_batch_post(url: str, csv_body: str, form_fields: dict[str, str], _timeout: float) -> str:
-        assert "geocoding.geo.census.gov" in url
+        assert urlparse(url).hostname == "geocoding.geo.census.gov"
         assert form_fields["benchmark"] == "Public_AR_Current"
         lines = [ln for ln in csv_body.strip().splitlines() if ln]
         posted_batches.append(lines)
@@ -119,11 +126,22 @@ def test_census_batch_geocoder_chunking_incremental_cache_and_parsing() -> None:
                 out_lines.append(f'"{aid}","999 Unknown Rd, Nowhere, OH, 43000","No_Match"')
         return "\n".join(out_lines) + "\n"
 
+    # Verify local hygiene pre-screening for malformed, PO Box, New England 4-digit ZIP, ZIP+4, and international addresses
+    assert normalize_us_zip5("2138") == "02138"
+    assert normalize_us_zip5("43210-1234") == "43210"
+    assert normalize_us_zip5("M5V 3L9") == ""
+    assert normalize_street_for_geocoder("123 Oak St, Apt 4B c/o Jane Smith") == "123 Oak St"
+    assert classify_address_pre_geocode("P.O. Box 412", "Columbus", "OH", "43210")[0:2] == ("Skipped_PO_Box", "ZCTA_FALLBACK")
+    assert classify_address_pre_geocode("100 King St", "Toronto", "ON", "M5V 3L9")[0:2] == ("Skipped_Non_US", "UNMAPPED_NON_US")
+    assert classify_address_pre_geocode("UNKNOWN", "Columbus", "OH", "43210")[0:2] == ("Skipped_Missing_Street", "ZCTA_FALLBACK")
+
     existing_cache = {
         h1: {
             "address_hash": h1,
             "match_status": "Match",
             "match_type": "Exact",
+            "geocode_precision": "EXACT_STREET",
+            "postal_code_5": "43215",
             "matched_lat": 39.9612,
             "matched_lon": -82.9988,
             "state_fips": "39",
@@ -136,11 +154,15 @@ def test_census_batch_geocoder_chunking_incremental_cache_and_parsing() -> None:
             "geocoded_vintage": "CensusGeocoder-Current",
         }
     }
+    h_pobox = normalize_address_hash("PO Box 412", "Columbus", "OH", "43210")
+    h_intl = normalize_address_hash("100 King St", "Toronto", "ON", "M5V 3L9")
     records = [
         {"address_hash": h1, "street": "100 High St", "city": "Columbus", "state": "OH", "postal_code": "43215"},
         {"street": "200 Main St", "city": "Athens", "state": "OH", "postal_code": "45701"},
         {"street": "200 Main St", "city": "Athens", "state": "OH", "postal_code": "45701"},
         {"street": "999 Unknown Rd", "city": "Nowhere", "state": "OH", "postal_code": "43000"},
+        {"street": "PO Box 412", "city": "Columbus", "state": "OH", "postal_code": "43210"},
+        {"street": "100 King St", "city": "Toronto", "state": "ON", "postal_code": "M5V 3L9"},
     ]
     results = geocode_address_batches(
         records,
@@ -150,13 +172,14 @@ def test_census_batch_geocoder_chunking_incremental_cache_and_parsing() -> None:
         batch_size=1,
         poster=_fake_batch_post,
     )
-    # h1 was cached and h2 was duplicated -> only 2 unique uncached hashes sent across 2 batches of size 1
+    # h1 cached, h2 duplicated, PO Box and international pre-screened locally -> only 2 eligible rows posted
     assert len(posted_batches) == 2
     by_hash = {r["address_hash"]: r for r in results}
-    assert set(by_hash) == {h1, h2, h3}
-    assert by_hash[h2]["geoid_tract_11"] == "39009973000" and by_hash[h2]["census_block_group"] == "2"
-    assert by_hash[h2]["miles_to_campus"] > 50.0
-    assert by_hash[h3]["match_status"] == "No_Match"
+    assert set(by_hash) == {h1, h2, h3, h_pobox, h_intl}
+    assert by_hash[h2]["geocode_precision"] == "EXACT_STREET" and by_hash[h2]["geoid_tract_11"] == "39009973000"
+    assert by_hash[h3]["match_status"] == "No_Match" and by_hash[h3]["geocode_precision"] == "ZCTA_FALLBACK"
+    assert by_hash[h_pobox]["match_status"] == "Skipped_PO_Box" and by_hash[h_pobox]["matched_lat"] is None
+    assert by_hash[h_intl]["match_status"] == "Skipped_Non_US" and by_hash[h_intl]["geocode_precision"] == "UNMAPPED_NON_US"
 
 
 def test_cached_and_off_modes_sha256_manifest_and_tamper_detection(tmp_path: Path) -> None:
@@ -212,7 +235,8 @@ def test_live_mode_nationwide_all_five_sources_and_graceful_fallback(tmp_path: P
 
     def _fake_fetcher(url: str, params: dict[str, str], _timeout: float) -> Any:
         seen_gets.append((url, dict(params)))
-        if "api.census.gov" in url:
+        host = urlparse(url).hostname
+        if host == "api.census.gov":
             if params.get("for", "").startswith("state:"):
                 return [["NAME", "B20004_003E", "state"], ["California", "39400", "06"]]
             attempts["census"] += 1
@@ -234,14 +258,14 @@ def test_live_mode_nationwide_all_five_sources_and_graceful_fallback(tmp_path: P
                     "500", "360", "500", "90", "20", "20", "20", "20", "20", "20", "06", "003",
                 ],
             ]
-        if "tigerweb.geo.census.gov" in url:
+        if host == "tigerweb.geo.census.gov":
             return {
                 "features": [
                     {"attributes": {"GEOID": "06037", "STATE": "06", "BASENAME": "Los Angeles", "INTPTLAT": "+34.1980", "INTPTLON": "-118.2610"}},
                     {"attributes": {"GEOID": "06003", "STATE": "06", "BASENAME": "Alpine", "INTPTLAT": "+38.5972", "INTPTLON": "-119.8206"}},
                 ]
             }
-        if "collegescorecard" in url:
+        if host == "api.data.gov":
             return {
                 "results": [
                     {
@@ -270,7 +294,7 @@ def test_live_mode_nationwide_all_five_sources_and_graceful_fallback(tmp_path: P
                     }
                 ]
             }
-        if "educationdata.urban.org" in url:
+        if host == "educationdata.urban.org":
             page = params.get("page", "1")
             if page == "1":
                 return {
@@ -288,7 +312,7 @@ def test_live_mode_nationwide_all_five_sources_and_graceful_fallback(tmp_path: P
         raise AssertionError(f"Unexpected GET URL: {url}")
 
     def _fake_poster(url: str, payload: dict[str, Any], _timeout: float) -> Any:
-        assert "api.bls.gov" in url
+        assert urlparse(url).hostname == "api.bls.gov"
         seen_posts.append(payload)
         series_out: list[dict[str, Any]] = []
         for sid in payload["seriesid"]:

@@ -60,10 +60,10 @@ _EMPTY_PUBLIC_TABLE_DDL: dict[str, str] = {
         "wiche_hs_grads_proj_10yr BIGINT, wiche_hs_grads_pct_change_10yr DOUBLE, data_vintage VARCHAR"
     ),
     "census_geocoded_addresses": (
-        "address_hash VARCHAR, match_status VARCHAR, match_type VARCHAR, matched_lat DOUBLE, "
-        "matched_lon DOUBLE, state_fips VARCHAR, county_fips VARCHAR, census_tract VARCHAR, "
-        "census_block_group VARCHAR, geoid_tract_11 VARCHAR, miles_to_campus DOUBLE, "
-        "geojson_point VARCHAR, geocoded_vintage VARCHAR"
+        "address_hash VARCHAR, match_status VARCHAR, match_type VARCHAR, geocode_precision VARCHAR, "
+        "postal_code_5 VARCHAR, matched_lat DOUBLE, matched_lon DOUBLE, state_fips VARCHAR, "
+        "county_fips VARCHAR, census_tract VARCHAR, census_block_group VARCHAR, geoid_tract_11 VARCHAR, "
+        "miles_to_campus DOUBLE, geojson_point VARCHAR, geocoded_vintage VARCHAR"
     ),
 }
 
@@ -209,3 +209,18 @@ def public_enrichment_bronze(context: AssetExecutionContext) -> str:
         f"tables={summary['tables']})."
     )
     return f"public_enrichment:{summary['collector_status']}"
+
+
+def run_public_enrichment_sync() -> dict[str, Any]:
+    """Standalone CLI helper publishing/verifying L1_Public Parquet and loading DuckDB ``raw_public.*``."""
+    raw_dir = Path(os.getenv("EDUOSS_PUBLIC_BENCHMARKS_DIR", "data/public_benchmarks"))
+    benchmark_dir = raw_dir if raw_dir.is_absolute() else (REPO_ROOT / raw_dir).resolve()
+    raw_mode = os.getenv("EDUOSS_ENABLE_PUBLIC_APIS", "cached").strip().lower()
+    mode = "off" if raw_mode in {"off", "false", "0", "no", "disabled"} else ("live" if raw_mode in {"true", "1", "yes", "live"} else "cached")
+    _invoke_isolated_collector(benchmark_dir, mode=mode)
+    return load_verified_public_benchmarks_to_duckdb(benchmark_dir, _duckdb_path())
+
+
+if __name__ == "__main__":
+    result = run_public_enrichment_sync()
+    print(json.dumps(result))

@@ -563,3 +563,31 @@ models:
         description: "Normalized address geography hash joining onto dim_geocoded_addresses without exposing student identity."
         tests:
           - not_null
+
+  - name: int_person_address_resolved
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: University_Registrar
+    description: "Preset-driven Silver student address resolution joining int_person_pseudonym_crosswalk, seed_address_hierarchy_presets (HOME_ORIGIN, CURRENT_RESIDENCE, MAILING_FIRST, ORIGIN_STRICT), dim_geocoded_addresses, and dim_geo_catchment with explicit geocode_precision waterfall."
+    columns:
+      - name: hierarchy_preset
+        description: "Analyst-selected address hierarchy preset (HOME_ORIGIN, CURRENT_RESIDENCE, MAILING_FIRST, ORIGIN_STRICT)."
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['HOME_ORIGIN', 'CURRENT_RESIDENCE', 'MAILING_FIRST', 'ORIGIN_STRICT']
+      - name: canonical_person_id
+        description: "Authoritative merged student person_id."
+        tests:
+          - not_null
+      - name: selected_address_type
+        description: "Address type rung selected by the active hierarchy preset."
+        tests:
+          - not_null
+      - name: geocode_precision
+        description: "Explicit geographic precision tier (EXACT_STREET, INTERPOLATED_STREET, ZCTA_FALLBACK, COUNTY_FALLBACK, UNMAPPED_NON_US, UNMAPPED_MISSING)."
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['EXACT_STREET', 'INTERPOLATED_STREET', 'ZCTA_FALLBACK', 'COUNTY_FALLBACK', 'UNMAPPED_NON_US', 'UNMAPPED_MISSING']
