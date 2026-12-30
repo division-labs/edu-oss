@@ -185,6 +185,21 @@ def test_projects_http_api_rbac_checklist_sync_and_csv_export(
         st, proj_html = _req("GET", "/projects/", email="admin@eduoss.local", group="eduoss-admins")
         assert st == 200 and "settings-close" in proj_html and "SOP Cycles" in proj_html
         assert "gantt-handle" not in proj_html and "pointermove" not in proj_html
+        from ai_assistant.settings_ui import render_settings_html
+        from scripts.brand_tokens import WORKSPACE_SHELL_MAX_WIDTH, WORKSPACE_SHELL_OFFSET_PX
+
+        sett_html = render_settings_html(
+            principal_email="admin@eduoss.local",
+            principal_roles=["admin"],
+            is_admin=True,
+            gitops_locked=False,
+            allow_ui_l4_grant=True,
+        )
+        expected_pad = f"padding: {WORKSPACE_SHELL_OFFSET_PX}px 68px 16px {WORKSPACE_SHELL_OFFSET_PX}px;"
+        expected_w = f"max-width: {WORKSPACE_SHELL_MAX_WIDTH}; margin: 0;"
+        assert expected_pad in proj_html and expected_pad in sett_html
+        assert expected_w in proj_html and expected_w in sett_html
+        assert "@media (max-height: 920px)" in portal_html
 
         # 2. Provost & Dean are denied /projects/ by default (403 on GET & POST; Portal trigger hidden)
         st, prov_portal = _req("GET", "/portal", email="provost_user@eduoss.local", group="eduoss-provost")

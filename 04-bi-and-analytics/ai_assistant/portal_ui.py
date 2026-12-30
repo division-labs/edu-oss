@@ -486,7 +486,7 @@ def render_portal_html(
     html, body {{ min-height: 100vh; }}
     body {{
       margin: 0;
-      padding: clamp(1.35rem, 3vh, 2.2rem) 2rem 2rem;
+      padding: clamp(0.85rem, 2vh, 1.85rem) 2rem clamp(0.75rem, 1.6vh, 1.5rem);
       display: flex;
       align-items: flex-start;
       justify-content: center;
@@ -1061,6 +1061,28 @@ def render_portal_html(
       flex-shrink: 0;
     }}
     {render_corner_trigger_css()}
+    @media (max-height: 920px) and (min-width: 861px) {{
+      body {{ padding: 0.65rem 2rem 0.55rem; }}
+      .masthead {{ padding-bottom: 0.55rem; margin-bottom: 0.6rem; }}
+      .masthead-bar {{ padding-bottom: 0.42rem; margin-bottom: 0.46rem; }}
+      h1 {{ font-size: 1.58rem; margin-bottom: 0.22rem; }}
+      .lead {{ font-size: 0.84rem; line-height: 1.34; }}
+      .cal-strip {{ padding: 0.6rem 1.05rem 0.62rem; margin-bottom: 0.6rem; }}
+      .cal-bar {{ padding-bottom: 0.44rem; margin-bottom: 0.44rem; }}
+      .cal-list {{ min-height: 72px; }}
+      .cal-item {{ height: 24px; font-size: 0.76rem; }}
+      .grid-hero {{ gap: 0.62rem; margin-bottom: 0.62rem; }}
+      .bento-pair {{ gap: 0.62rem; }}
+      .card-hero {{ padding: 0.72rem 1.05rem 0.64rem; }}
+      .hero-top {{ margin-bottom: 0.32rem; }}
+      .hero-foot {{ margin-top: 0.35rem; }}
+      .bento-module {{ padding: 0.55rem 0.9rem 0.34rem; }}
+      .module-head {{ padding-bottom: 0.34rem; margin-bottom: 0.14rem; }}
+      .app-row {{ padding: 0.32rem 0.35rem; }}
+      .app-icon {{ width: 30px; height: 30px; }}
+      .app-icon-lg {{ width: 36px; height: 36px; }}
+      .freshness-bar {{ margin-top: 0.42rem; padding: 0.18rem 2.75rem; }}
+    }}
   </style>
 </head>
 <body>
