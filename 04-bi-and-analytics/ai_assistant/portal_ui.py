@@ -424,6 +424,7 @@ def render_portal_html(
     initial_clock = format_campus_clock(tz_name)
     # Render center perimeter metadata and right freshness status as static non-clickable spans.
     perimeter_html = '<span class="perimeter-meta">OIDC &middot; L1/L2 Perimeter</span>'
+    # Build inner matte health dot and refresh readout text span.
     freshness_inner = (
         f'<span class="edu-health-dot edu-health-dot-{health_state}" id="edu-health-dot" '
         f'data-health="{health_state}" aria-hidden="true"></span>'
@@ -434,6 +435,7 @@ def render_portal_html(
         f'<span class="freshness-line" id="edu-freshness-line" title="{html.escape(health_tooltip)}" '
         f'aria-label="{html.escape(health_tooltip)}">{freshness_inner}</span>'
     )
+    # Extract active academic planning events safely with a list type guard.
     cal_active_raw = cal_ctx.get("active_events", [])
     cal_active: list[dict[str, object]] = cal_active_raw if isinstance(cal_active_raw, list) else []
     # Extract upcoming planning events list safely with type guard.
