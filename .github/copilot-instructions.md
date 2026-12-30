@@ -12,10 +12,14 @@ Follow `abstract · modular · consistent · adaptable` across every change.
 ## Shared Single Sources of Truth
 - Secrets and PG/MinIO clients: `scripts/runtime_secrets.py` (`get_secret`, never raw `*_PASSWORD` env fallbacks).
 - Runtime paths and URLs: `scripts/runtime_env.py` (`origin_for_prefixed_url`, `resolve_duckdb_path`, `resolve_blueprint_path`).
+- API, manifest, export, and workspace contracts: `scripts/api_contracts.py` (Pydantic v2 models).
+- Composable RBAC and dual-mode custody: `scripts/rbac_store.py` + `scripts/authz_pdp.py` (`ui_managed` default + optional `gitops_locked`).
 - Governance, PII tiers, and model PKs: `scripts/governance_manifest.py` (`GovernanceManifest`, `BASELINE_DIRECT_PII_COLUMNS`).
 - Bronze contracts and typed tier shims: `contracts/canonical_entities.yaml` + `02-elt-and-orchestration/ingestion/contract_registry.py`.
 - Reconciliation specs and parity checks: `contracts/reconciliation_specs.yaml` + `scripts/reconcile_engine.py`.
-- Design tokens: `scripts/brand_tokens.py` (`render_brand_css_vars`).
+- Statutory vault, Portal health, and campus clock: `scripts/statutory_vault.py` (`evaluate_platform_health`, `format_portal_refresh_line`, `format_campus_clock`).
+- Statutory retention and defensible disposition: `scripts/retention_engine.py` + `deploy/retention_policy.json` (Zero-PII certificates, Legal Holds).
+- Design tokens and shared UI shells: `scripts/brand_tokens.py` (`resolve_service_url`, `render_brand_css_vars`, `render_workspace_shell_css`, `render_health_dot_css`).
 
 ## Repository Invariants
 - **Database & Tier Independence:** Keep `INGESTION_TARGET=lakehouse` 100% functional with zero PostgreSQL requirements (`postgres_ods` is optional), and keep Tier 1/2 `dbt build` runs independent of Tier 3 and optional external sources.

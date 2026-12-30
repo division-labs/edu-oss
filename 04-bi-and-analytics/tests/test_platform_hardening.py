@@ -1515,3 +1515,32 @@ def test_phase0_systemic_hardening_caddy_parity_killswitch_crypto_and_hecvat(
         "dropped_orphaned_replace_packages",
         "blocked_pending_incremental_packages",
     ]
+
+
+def test_doc_to_code_claim_parity() -> None:
+    """Verify every `make <target>` in README.md exists in Makefile and every Portal route exists in Caddyfile."""
+    import re
+
+    makefile_text = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    defined_targets = set(re.findall(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)\s*:", makefile_text, flags=re.M))
+
+    readme_text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    cited_targets = set(re.findall(r"`make\s+([A-Za-z0-9][A-Za-z0-9_.-]*)(?:\s[^`]*)?`", readme_text))
+    missing_targets = sorted(cited_targets - defined_targets)
+    assert not missing_targets, f"README.md cites undefined Makefile target(s): {missing_targets}"
+
+    caddy_text = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
+    for route_prefix in (
+        "/eduai",
+        "/superset",
+        "/sso/",
+        "/cookbook",
+        "/dagster",
+        "/dba",
+        "/ide",
+        "/mlflow",
+        "/projects",
+        "/settings",
+    ):
+        assert route_prefix in caddy_text, f"Portal route prefix {route_prefix!r} missing from deploy/Caddyfile"
+
