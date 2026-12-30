@@ -348,6 +348,51 @@ class GovernanceManifest:
             ).keys()
         )
 
+    def get_college_scoped_models(self) -> dict[str, str]:
+        """Dynamically discover BI/AI-eligible models accessible to College Deans and their RLS column.
+
+        Returns ``{fq_name: rls_col}`` where ``rls_col`` is ``"college_code"``, ``"entry_college_code"``,
+        or ``""`` for institution-wide KPI views (``sem_enrollment_kpis``). Excludes ``CFO_Budget`` finance marts.
+        """
+        scoped: dict[str, str] = {}
+        if "main_semantic.sem_enrollment_kpis" in self.models:
+            scoped["main_semantic.sem_enrollment_kpis"] = ""
+        for fq, spec in sorted(
+            self.filter_models(schemas=BI_SCHEMAS, sensitivities=BI_ALLOWED_SENSITIVITY).items()
+        ):
+            if spec.domain_owner == "CFO_Budget":
+                continue
+            col_names = set(spec.columns)
+            if "college_code" in col_names:
+                scoped[fq] = "college_code"
+            elif "entry_college_code" in col_names:
+                scoped[fq] = "entry_college_code"
+        return scoped
+
+    def get_finance_restricted_models(self) -> frozenset[str]:
+        """Dynamically return Gold model names owned by ``CFO_Budget`` (restricted from College Dean roles)."""
+        return frozenset(
+            spec.name
+            for spec in self.filter_models(schemas=("main_gold",)).values()
+            if spec.domain_owner == "CFO_Budget"
+        )
+
+    def get_openmetadata_model_meta(self, model_name: str) -> tuple[str, str, str, str, str] | None:
+        """Resolve ``(om_domain, owner, ferpa_tier, sensitivity_level, description)`` dynamically from schema.yml."""
+        owner_to_domain = {
+            "Financial_Aid_Director": "Financial_Aid",
+            "University_Registrar": "Student_Records",
+        }
+        for spec in self.models.values():
+            if spec.name == model_name:
+                om_domain = (
+                    "Institutional_Reporting"
+                    if spec.schema in ("main_gold", "main_semantic")
+                    else owner_to_domain.get(spec.domain_owner, "Institutional_Reporting")
+                )
+                return (om_domain, spec.domain_owner, spec.ferpa_tier, spec.sensitivity_level, spec.description)
+        return None
+
     def get_ai_sensitivity_catalog(
         self,
         *,

@@ -122,13 +122,20 @@ def ensure_rls_personas(
             break
         page += 1
 
+    from scripts.governance_manifest import load_governance_manifest
+
+    gov = load_governance_manifest()
+    college_scoped = gov.get_college_scoped_models()
+
     dean_allowed_ids = {
         str(datasets["sem_enrollment_kpis"]),
         str(datasets["mart_ipeds_retention"]),
         str(datasets["mart_course_bottlenecks"]),
     }
-    if "mart_student_risk_holds" in datasets:
-        dean_allowed_ids.add(str(datasets["mart_student_risk_holds"]))
+    for fq in college_scoped:
+        tbl = fq.split(".", maxsplit=1)[-1]
+        if tbl in datasets:
+            dean_allowed_ids.add(str(datasets[tbl]))
 
     alpha_perms = _role_perm_ids(roles_by_name["Alpha"]) if "Alpha" in roles_by_name else []
     gamma_perms = _role_perm_ids(roles_by_name["Gamma"]) if "Gamma" in roles_by_name else []
@@ -206,10 +213,23 @@ def ensure_rls_personas(
         ("RLS_Dean_ENG_Retention", "Scope Engineering Dean to entry_college_code = 'ENG'", datasets["mart_ipeds_retention"], roles_by_name["EduOSS_Dean_ENG"], "entry_college_code = 'ENG'"),
         ("RLS_Dean_ENG_Bottlenecks", "Scope Engineering Dean to college_code = 'ENG'", datasets["mart_course_bottlenecks"], roles_by_name["EduOSS_Dean_ENG"], "college_code = 'ENG'"),
     ]
-    if "mart_student_risk_holds" in datasets:
-        rls_specs.append(
-            ("RLS_Dean_ENG_Risk_Holds", "Scope Engineering Dean to college_code = 'ENG'", datasets["mart_student_risk_holds"], roles_by_name["EduOSS_Dean_ENG"], "college_code = 'ENG'"),
-        )
+    seen_rls_ds = {datasets["mart_ipeds_retention"], datasets["mart_course_bottlenecks"]}
+    for fq, rls_col in sorted(college_scoped.items()):
+        if not rls_col:
+            continue
+        tbl = fq.split(".", maxsplit=1)[-1]
+        ds_id = datasets.get(tbl)
+        if ds_id is not None and ds_id not in seen_rls_ds:
+            seen_rls_ds.add(ds_id)
+            rls_specs.append(
+                (
+                    f"RLS_Dean_ENG_{tbl}",
+                    f"Scope Engineering Dean on {tbl} to {rls_col} = 'ENG'",
+                    ds_id,
+                    roles_by_name["EduOSS_Dean_ENG"],
+                    f"{rls_col} = 'ENG'",
+                )
+            )
     for name, desc, tbl_id, role_id, clause in rls_specs:
         payload = {
             "name": name,

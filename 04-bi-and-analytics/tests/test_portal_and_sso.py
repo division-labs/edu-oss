@@ -635,7 +635,8 @@ def test_cross_app_flows_escalation_public_urls_mail_demo_and_intake_sensor(tmp_
     assert "render_ticket_brief_html" in web_src
 
     bs_src = (REPO_ROOT / "04-bi-and-analytics/superset/dashboard_specs.py").read_text(encoding="utf-8")
-    assert 'if "main_gold.mart_ml_gateway_dfw_risk" in exported_bi_tables:' in bs_src
+    assert "for fq_tbl in sorted(exported_bi_tables):" in bs_src
+    assert 'if sch in ("main_gold", "main_semantic") and tbl not in datasets:' in bs_src
 
     demo_mod = runpy.run_path(str(REPO_ROOT / "scripts/demo_stack.py"))
     assert "mail-demo" in demo_mod["DEMO_PROFILES"]

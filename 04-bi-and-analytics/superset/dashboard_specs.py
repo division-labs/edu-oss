@@ -398,8 +398,13 @@ def register_certified_datasets(
         "dim_data_refresh_calendar": client.ensure_dataset(bi_db_id, "main_gold", "dim_data_refresh_calendar"),
         "sem_data_refresh_calendar": client.ensure_dataset(bi_db_id, "main_semantic", "sem_data_refresh_calendar"),
     }
-    if "main_gold.mart_ml_gateway_dfw_risk" in exported_bi_tables:
-        datasets["mart_ml_gateway_dfw_risk"] = client.ensure_dataset(bi_db_id, "main_gold", "mart_ml_gateway_dfw_risk")
+    # Dynamically register every remaining Certified BI Gold/Semantic table exported into university_lakehouse_bi.duckdb.
+    for fq_tbl in sorted(exported_bi_tables):
+        if "." not in fq_tbl:
+            continue
+        sch, tbl = fq_tbl.split(".", maxsplit=1)
+        if sch in ("main_gold", "main_semantic") and tbl not in datasets:
+            datasets[tbl] = client.ensure_dataset(bi_db_id, sch, tbl)
 
     col_descriptions = load_column_governance_descriptions()
     for ds_id in [*datasets.values(), *analyst_dataset_ids]:

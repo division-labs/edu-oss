@@ -23,6 +23,7 @@ vars:
   calendar_system: SEMESTER
   fiscal_year_start_month: 7
   planning_horizon_years: 3
+  fvt_ge_interest_rate: 0.065
   ferpa_suppression_enabled: true
   ferpa_suppression_threshold: 10
 

@@ -528,31 +528,6 @@ RAW_EXTERNAL_METADATA: dict[str, tuple[str, str, str, str, str, list[tuple[str, 
     ),
 }
 
-DBT_MODEL_DESCRIPTIONS: dict[str, tuple[str, str, str, str, str]] = {
-    "dim_academic_calendar": ("Institutional_Reporting", "University_Registrar", "T1_Non_FERPA", "L1_Public", "Gap-free (calendar_date, career_code) academic & fiscal calendar spine for census/EOT milestones."),
-    "dim_institutional_calendar": ("Institutional_Reporting", "University_Registrar", "T1_Non_FERPA", "L1_Public", "Integrated institutional planning calendar joining academic, break, budget/Board, strategic/accreditation, statutory, and survey/cooldown windows."),
-    "fct_data_refresh_schedule": ("Institutional_Reporting", "IR_Director", "T1_Non_FERPA", "L1_Public", "Declarative Data Refresh & Planned Downtime schedule covering upstream feeds, ELT, BI snapshots, ML scoring, statutory locks, and backup/upgrade quiesce windows."),
-    "dim_data_refresh_calendar": ("Institutional_Reporting", "IR_Director", "T1_Non_FERPA", "L1_Public", "Distinct daily Data Refresh & Planned Downtime calendar joinable with dim_institutional_calendar and fct_survey_calendar_conflicts."),
-    "sem_data_refresh_calendar": ("Institutional_Reporting", "IR_Director", "T1_Non_FERPA", "L1_Public", "Certified semantic view exposing the Data Refresh & Planned Downtime Calendar for analyst SQL, EduAI, and SLA checks."),
-    "fct_institutional_planning_events": ("Institutional_Reporting", "IR_Director", "T1_Non_FERPA", "L1_Public", "Rule-driven institutional planning event ledger supporting fixed, annual, nth-weekday, and term-relative milestones."),
-    "fct_survey_calendar_conflicts": ("Institutional_Reporting", "IR_Director", "T2_Deidentified_Suppressed", "L1_Public", "Survey administration and 30-day cooldown conflict matrix joined with survey frame and response counts."),
-    "sem_institutional_calendar": ("Institutional_Reporting", "IR_Director", "T1_Non_FERPA", "L1_Public", "Certified semantic view exposing the integrated institutional planning calendar with 'Where Are We Now?' current-date/quarter flags."),
-    "mart_ipeds_finance_quarterly": ("Institutional_Reporting", "CFO_Budget", "T1_Non_FERPA", "L1_Public", "Fiscal-quarter and term-phase pacing of IPEDS Finance GL revenues and expenses joined to dim_institutional_calendar."),
-    "mart_census_control_totals": ("Institutional_Reporting", "University_Registrar", "T2_Deidentified_Suppressed", "L1_Public", "Official 10th-day census control totals (unduplicated headcount, attempted credits, Pell records) with snapshot_version."),
-    "mart_ipeds_retention": ("Institutional_Reporting", "IR_Director", "T2_Deidentified_Suppressed", "L2_Internal", "Fall-to-Fall FTFT retention by entry college and Pell eligibility with FERPA n < 10 complementary suppression."),
-    "mart_ipeds_fall_enrollment_gr": ("Institutional_Reporting", "IR_Director", "T2_Deidentified_Suppressed", "L2_Internal", "IPEDS Fall Enrollment (EF) & 150% Graduation Rate (GR) disaggregated by race/ethnicity, sex, FT/PT, and Pell."),
-    "mart_ipeds_ef_key_value_upload": ("Institutional_Reporting", "IR_Director", "T2_Deidentified_Suppressed", "L1_Public", "NCES IPEDS Data Collection System (DCS) key-value upload format (UNITID|SURVSECT=EF1|PART=A|LINE|VAR|VAL)."),
-    "mart_acts_cohort_extract": ("Institutional_Reporting", "IR_Director", "T4_FERPA_Record", "L4_Restricted", "6-year student-level admissions-to-completion cohort formatted for the NCES ACTS Aggregator Tool (blocked from BI/AI)."),
-    "mart_cds_enrollment_admissions": ("Institutional_Reporting", "IR_Director", "T2_Deidentified_Suppressed", "L1_Public", "Automated Common Data Set (CDS) Sections B & C enrollment, admit rate, and yield metrics."),
-    "mart_course_bottlenecks": ("Institutional_Reporting", "Provost_Academic_Affairs", "T2_Deidentified_Suppressed", "L2_Internal", "Primary-component course enrollment, class-campus SCH, and DFW rates for gateway & developmental courses."),
-    "mart_net_tuition_aid": ("Institutional_Reporting", "CFO_Budget", "T1_Non_FERPA", "L2_Internal", "Gross tuition/fees minus UNRESTRICTED_OP discounts, separating RESTRICTED_ENDOW gift-funded aid."),
-    "fct_survey_frame": ("Institutional_Reporting", "IR_Director", "T4_FERPA_Record", "L4_Restricted", "Student-level IRB human-subjects survey sampling frame enforcing FERPA opt-outs and 30-day cooldowns (blocked from BI/AI)."),
-    "fct_survey_responses": ("Institutional_Reporting", "IR_Director", "T4_FERPA_Record", "L4_Restricted", "Student-level IRB multi-wave survey response tracking with AAPOR disposition codes and weights (blocked from BI/AI)."),
-    "sem_enrollment_kpis": ("Institutional_Reporting", "IR_Director", "T2_Deidentified_Suppressed", "L1_Public", "Certified semantic view separating headcount_by_student_campus from sch_by_class_campus (snapshot_type='census')."),
-    "quarantine_unmapped_programs": ("Student_Records", "University_Registrar", "T4_FERPA_Record", "L3_Confidential", "Student-level Silver quarantine table capturing unmapped (program_code, plan_code, subplan_code) stacks for Frappe Helpdesk triage."),
-    "quarantine_orphan_aid": ("Financial_Aid", "Financial_Aid_Director", "T4_FERPA_Record", "L4_Restricted", "Student-level GLBA/Title IV quarantine table capturing disbursed aid records with zero matching enrolled term records."),
-}
-
 
 def load_postgres_and_dbt(
     headers: dict[str, str],
@@ -846,7 +821,7 @@ def load_postgres_and_dbt(
             schemas_created.add(schema_name)
 
         meta = node.get("meta") or node.get("config", {}).get("meta", {})
-        curated = DBT_MODEL_DESCRIPTIONS.get(node["name"])
+        curated = load_governance_manifest().get_openmetadata_model_meta(node["name"])
         ferpa_tier = meta.get("ferpa_tier") or (curated[2] if curated else None)
         sensitivity_level = meta.get("sensitivity_level") or (curated[3] if curated else None)
         if not sensitivity_level:
@@ -1073,6 +1048,28 @@ def load_postgres_and_dbt(
             "CFO_Budget",
         ),
         (
+            "federal_fvt_ge_readiness_screening",
+            "Federal FVT/GE Program Readiness (34 CFR Part 668)",
+            ("Program-level Debt-to-Earnings (<= 8% annual or <= 20% discretionary) and Earnings Premium vs state HS-grad median. "
+            f"Superset Dashboard: {SUPERSET_DASHBOARD_PUBLIC_URL}"),
+            ("SELECT program_code, plan_code, cip_code_6, median_earnings_4yr, median_debt,\n"
+            "       annual_de_ratio_pct, discretionary_de_ratio_pct, earnings_premium_usd, fvt_ge_status\n"
+            "FROM main_gold.mart_fvt_ge_readiness\nORDER BY fvt_ge_status, annual_de_ratio_pct DESC;"),
+            ["mart_fvt_ge_readiness"],
+            "IR_Director",
+        ),
+        (
+            "audited_financial_health_cfi_and_ed_score",
+            "Audited Financial Health (NACUBO CFI & ED Composite Score)",
+            ("Annual NACUBO Composite Financial Index and 34 CFR 668.172 Federal Financial Responsibility Composite Score. "
+            f"Superset Dashboard: {SUPERSET_DASHBOARD_PUBLIC_URL}"),
+            ("SELECT fiscal_year, campus_code, balance_sheet_status, primary_reserve_ratio, viability_ratio,\n"
+            "       rona_ratio, net_operating_revenues_ratio, nacubo_cfi_score, ed_composite_score, ed_financial_responsibility_band\n"
+            "FROM main_gold.mart_financial_health_ratios\nORDER BY fiscal_year DESC, campus_code;"),
+            ["mart_financial_health_ratios"],
+            "CFO_Budget",
+        ),
+        (
             "cds_section_c_admissions_yield",
             "Common Data Set Section C Admissions Funnel & Yield",
             "Automated CDS applicants, admits, enrolled, admit_rate_pct, and yield_rate_pct trend.",
@@ -1230,15 +1227,11 @@ def load_superset_dashboards(
     dash_id = str(dash["id"])
 
     dash_edges = 0
-    for src_model in (
-        "sem_enrollment_kpis",
-        "mart_census_control_totals",
-        "mart_ipeds_retention",
-        "mart_course_bottlenecks",
-        "mart_net_tuition_aid",
-        "mart_cds_enrollment_admissions",
-        "mart_ipeds_fall_enrollment_gr",
-    ):
+    bi_model_names = {
+        fq.split(".", maxsplit=1)[-1]
+        for fq in load_governance_manifest().get_bi_eligible_models()
+    }
+    for src_model in sorted(bi_model_names & set(model_ids_by_name)):
         src_id = model_ids_by_name.get(src_model)
         if src_id:
             om_put(
