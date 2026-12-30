@@ -465,6 +465,121 @@ def test_duckdb_load_dbt_silver_dimensions_and_container_hardening(tmp_path: Pat
     finally:
         con.close()
 
+    # 3b. End-to-end multi-address preset & pseudonym crosswalk test (rural dorm, urban commuter, international dorm, merged duplicate)
+    con_w = duckdb.connect(str(db_path))
+    try:
+        con_w.execute("CREATE SCHEMA IF NOT EXISTS raw_sis;")
+        con_w.execute(
+            """
+            CREATE OR REPLACE TABLE raw_sis.sis_person_identity (
+                person_id INTEGER, university_id VARCHAR, ssn_hash VARCHAR,
+                legal_first_name VARCHAR, legal_last_name VARCHAR, birth_date DATE,
+                is_hispanic_latino BOOLEAN, is_race_aian BOOLEAN, is_race_asian BOOLEAN,
+                is_race_black BOOLEAN, is_race_nhpi BOOLEAN, is_race_white BOOLEAN,
+                sex_code VARCHAR, citizenship_code VARCHAR, visa_type VARCHAR,
+                is_first_gen BOOLEAN, veteran_status_code VARCHAR, has_ferpa_directory_opt_out BOOLEAN,
+                high_school_ceeb VARCHAR, hs_gpa DOUBLE, sat_composite INTEGER, act_composite INTEGER,
+                home_state_code VARCHAR, home_county_fips VARCHAR, home_postal_prefix VARCHAR,
+                origin_country_code VARCHAR, merged_into_person_id INTEGER, merged_at TIMESTAMP,
+                merged_by VARCHAR, source_system_code VARCHAR, source_user_id VARCHAR,
+                created_at TIMESTAMP, created_by VARCHAR, updated_at TIMESTAMP, updated_by VARCHAR
+            );
+            INSERT INTO raw_sis.sis_person_identity VALUES
+                (101, 'U101', NULL, 'A', 'RuralDorm', DATE '2006-01-01', FALSE, FALSE, FALSE, FALSE, FALSE, TRUE, 'F', 'US', NULL, TRUE, NULL, FALSE, '362910', 3.7, 1200, 26, 'OH', '39105', '457', 'USA', NULL, NULL, NULL, 'SIS', 'sys', TIMESTAMP '2025-08-01 00:00:00', 'sys', TIMESTAMP '2025-08-01 00:00:00', 'sys'),
+                (102, 'U102', NULL, 'B', 'Commuter',  DATE '2005-05-01', FALSE, FALSE, FALSE, FALSE, FALSE, TRUE, 'M', 'US', NULL, FALSE, NULL, FALSE, '361405', 3.5, 1180, 25, 'OH', '39035', '441', 'USA', NULL, NULL, NULL, 'SIS', 'sys', TIMESTAMP '2025-08-01 00:00:00', 'sys', TIMESTAMP '2025-08-01 00:00:00', 'sys'),
+                (103, 'U103', NULL, 'C', 'IntlDorm',  DATE '2006-03-01', FALSE, FALSE, TRUE,  FALSE, FALSE, FALSE, 'F', 'NRA', 'F1', FALSE, NULL, FALSE, NULL,     3.9, 1400, 31, 'XX', NULL,    NULL,  'IND', NULL, NULL, NULL, 'SIS', 'sys', TIMESTAMP '2025-08-01 00:00:00', 'sys', TIMESTAMP '2025-08-01 00:00:00', 'sys'),
+                (104, 'U104', NULL, 'A', 'DupOf101',  DATE '2006-01-01', FALSE, FALSE, FALSE, FALSE, FALSE, TRUE, 'F', 'US', NULL, TRUE, NULL, FALSE, '362910', 3.7, 1200, 26, 'OH', '39105', '457', 'USA', 101, TIMESTAMP '2025-08-02 00:00:00', 'reg', 'SIS', 'sys', TIMESTAMP '2025-07-01 00:00:00', 'sys', TIMESTAMP '2025-07-01 00:00:00', 'sys');
+            CREATE OR REPLACE TABLE raw_sis.ref_residence_halls (
+                hall_code VARCHAR, campus_code VARCHAR, hall_name VARCHAR, hall_tier VARCHAR,
+                design_bed_capacity INTEGER, offline_maintenance_beds INTEGER
+            );
+            INSERT INTO raw_sis.ref_residence_halls VALUES ('HALL_A', 'CAMP_01', 'Morrill Tower', 'STANDARD', 400, 10);
+            CREATE OR REPLACE TABLE raw_sis.sis_housing_assignments (
+                person_id INTEGER, career_id INTEGER, term_code VARCHAR, hall_code VARCHAR,
+                room_occupancy_type VARCHAR, housing_status_code VARCHAR, billed_housing_rate DOUBLE,
+                prorated_credit_usd DOUBLE, move_in_date DATE, move_out_date DATE
+            );
+            INSERT INTO raw_sis.sis_housing_assignments VALUES
+                (101, 1, '20253', 'HALL_A', 'DOUBLE', 'ASSIGNED', 4200.0, 0.0, DATE '2025-08-20', DATE '2025-12-15'),
+                (103, 3, '20253', 'HALL_A', 'DOUBLE', 'ASSIGNED', 4200.0, 0.0, DATE '2025-08-20', DATE '2025-12-15');
+            CREATE OR REPLACE TABLE raw_sis.sis_meal_plan_assignments (
+                person_id INTEGER, term_code VARCHAR, meal_plan_code VARCHAR, billed_meal_rate DOUBLE
+            );
+            """
+        )
+    finally:
+        con_w.close()
+
+    proc_hier = subprocess.run(
+        [
+            dbt_bin,
+            "build",
+            "--target",
+            "demo",
+            "--select",
+            "seed_address_hierarchy_presets",
+            "stg_sis__students",
+            "stg_housing__assignments",
+            "int_person_pseudonym_crosswalk",
+            "int_person_address_resolved",
+        ],
+        cwd=str(dbt_dir),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert proc_hier.returncode == 0, f"Hierarchy dbt build failed:\nSTDOUT:\n{proc_hier.stdout}\nSTDERR:\n{proc_hier.stderr}"
+
+    con_h = duckdb.connect(str(db_path), read_only=True)
+    try:
+        # 1. Duplicate person 104 merged into 101 -> exactly 3 canonical students with 3 distinct compartmentalized hashes each
+        xwalk = con_h.execute(
+            "SELECT canonical_person_id, person_research_hash, person_geo_hash, person_external_exchange_hash "
+            "FROM main_silver.int_person_pseudonym_crosswalk ORDER BY canonical_person_id;"
+        ).fetchall()
+        assert [r[0] for r in xwalk] == [101, 102, 103]
+        for _pid, h_res, h_geo, h_ex in xwalk:
+            assert len({h_res, h_geo, h_ex}) == 3 and all(len(h) == 64 for h in (h_res, h_geo, h_ex))
+
+        # 2. Rural dorm student (101) gets DIFFERENT county, rurality, and distance under HOME_ORIGIN vs CURRENT_RESIDENCE
+        rows_101 = {
+            r[0]: r[1:]
+            for r in con_h.execute(
+                "SELECT hierarchy_preset, selected_address_type, resolved_county_fips, is_rural, resolved_miles_to_campus, geocode_precision "
+                "FROM main_silver.int_person_address_resolved WHERE canonical_person_id = 101;"
+            ).fetchall()
+        }
+        assert rows_101["HOME_ORIGIN"][0] == "HOME" and rows_101["HOME_ORIGIN"][1] == "39105" and rows_101["HOME_ORIGIN"][2] is True
+        assert rows_101["HOME_ORIGIN"][3] > 50.0
+        assert rows_101["CURRENT_RESIDENCE"][0] == "RESIDENCE" and rows_101["CURRENT_RESIDENCE"][1] == "39049" and rows_101["CURRENT_RESIDENCE"][2] is False
+        assert rows_101["CURRENT_RESIDENCE"][3] == 0.0
+
+        # 3. Off-campus commuter (102) falls back cleanly to HOME under both presets
+        rows_102 = {
+            r[0]: r[1:]
+            for r in con_h.execute(
+                "SELECT hierarchy_preset, selected_address_type, resolved_county_fips "
+                "FROM main_silver.int_person_address_resolved WHERE canonical_person_id = 102;"
+            ).fetchall()
+        }
+        assert rows_102["HOME_ORIGIN"] == ("HOME", "39035") and rows_102["CURRENT_RESIDENCE"] == ("HOME", "39035")
+
+        # 4. International dorm student (103): UNMAPPED_NON_US with NULL lat (zero Null Island) under HOME_ORIGIN,
+        #    on-campus 39049 (0.0 miles) under CURRENT_RESIDENCE
+        rows_103 = {
+            r[0]: r[1:]
+            for r in con_h.execute(
+                "SELECT hierarchy_preset, selected_address_type, resolved_county_fips, resolved_lat, geocode_precision "
+                "FROM main_silver.int_person_address_resolved WHERE canonical_person_id = 103;"
+            ).fetchall()
+        }
+        assert rows_103["HOME_ORIGIN"] == ("HOME", None, None, "UNMAPPED_NON_US")
+        assert rows_103["CURRENT_RESIDENCE"][0] == "RESIDENCE" and rows_103["CURRENT_RESIDENCE"][1] == "39049" and rows_103["CURRENT_RESIDENCE"][3] == "EXACT_STREET"
+    finally:
+        con_h.close()
+
     # 4. Collector-off mode creates empty raw_public tables + collector_status='collector_off' and dbt build still passes
     off_dir = tmp_path / "public_benchmarks_off"
     off_db = tmp_path / "lakehouse_off.duckdb"

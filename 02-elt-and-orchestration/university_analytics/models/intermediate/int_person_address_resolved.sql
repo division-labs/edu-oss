@@ -1,6 +1,25 @@
 {{ config(materialized='table', schema='silver') }}
 
-with candidate_addresses as (
+with campus_location as (
+    select
+        state_code,
+        county_fips,
+        postal_prefix
+    from {{ ref('dim_geo_catchment') }}
+    where miles_to_campus is not null
+    order by miles_to_campus asc
+    limit 1
+),
+
+latest_campus_housing as (
+    select distinct coalesce(s.merged_into_person_id, ha.person_id) as canonical_person_id
+    from {{ ref('stg_housing__assignments') }} as ha
+    inner join {{ ref('stg_sis__students') }} as s
+        on ha.person_id = s.person_id
+    where coalesce(upper(ha.housing_status_code), 'ASSIGNED') not in ('CANCELLED', 'NO_SHOW')
+),
+
+candidate_addresses as (
     select
         p.canonical_person_id,
         p.person_geo_hash,
@@ -10,6 +29,28 @@ with candidate_addresses as (
         p.home_postal_prefix as postal_prefix,
         'HOME' as address_type
     from {{ ref('int_person_pseudonym_crosswalk') }} as p
+
+    union all
+
+    select
+        p.canonical_person_id,
+        p.person_geo_hash,
+        sha256(
+            '|'
+            || upper(trim(coalesce(cast(cl.county_fips as varchar), '')))
+            || '|'
+            || upper(trim(coalesce(cast(cl.state_code as varchar), '')))
+            || '|'
+            || upper(trim(coalesce(cast(cl.postal_prefix as varchar), '')))
+        ) as address_hash,
+        cl.state_code,
+        cl.county_fips,
+        cl.postal_prefix,
+        'RESIDENCE' as address_type
+    from {{ ref('int_person_pseudonym_crosswalk') }} as p
+    inner join latest_campus_housing as h
+        on p.canonical_person_id = h.canonical_person_id
+    cross join campus_location as cl
 ),
 
 ranked_by_preset as (
