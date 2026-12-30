@@ -499,8 +499,8 @@ def _render_helm_files(cfg: EduossProvisionConfig, pools: dict[str, dict[str, An
         "name": "eduoss",
         "description": "EduOSS Higher-Education Lakehouse, Governance, BI & Multi-Office Workspace Platform",
         "type": "application",
-        "version": "0.5.0",
-        "appVersion": "0.5.0",
+        "version": "0.6.0-rc.2",
+        "appVersion": "0.6.0-rc.2",
     }
 
     values_yaml: dict[str, Any] = {
@@ -509,7 +509,7 @@ def _render_helm_files(cfg: EduossProvisionConfig, pools: dict[str, dict[str, An
         "topologyMode": cfg.iac.topology_mode,
         "image": {
             "registry": "ghcr.io/division-labs",
-            "tag": "0.5.0",
+            "tag": "0.6.0-rc.2",
             "pullPolicy": "IfNotPresent",
         },
         "storage": {

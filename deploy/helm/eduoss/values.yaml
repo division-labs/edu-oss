@@ -3,7 +3,7 @@ domain: data-sandbox.university.edu
 topologyMode: pooled_cluster
 image:
   registry: ghcr.io/division-labs
-  tag: 0.5.0
+  tag: 0.6.0-rc.2
   pullPolicy: IfNotPresent
 storage:
   rwoClassName: local-path

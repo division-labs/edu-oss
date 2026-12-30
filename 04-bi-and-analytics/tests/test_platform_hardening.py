@@ -177,15 +177,31 @@ def test_ghcr_multiarch_workflow_and_prod_image_tag_parity() -> None:
         "dagster-webserver": "eduoss-app",
         "dagster-daemon": "eduoss-app",
         "eduai": "eduoss-app",
+        "authz-pdp": "eduoss-app",
+        "workspace-broker": "eduoss-app",
         "tabularis": "eduoss-tabularis",
         "vscodium": "eduoss-vscodium",
         "mlflow": "eduoss-mlflow",
     }
+    release_wf = yaml.safe_load((REPO_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8"))
+    release_on = release_wf.get("on") or release_wf.get(True) or {}
+    active_tag = str(release_on["workflow_dispatch"]["inputs"]["tag"]["default"]).lstrip("v")
+    assert active_tag, "release.yml must declare a non-empty default tag"
+
     for svc_name, repo_name in expected_image_svcs.items():
         img = services[svc_name]["image"]
         assert "EDUOSS_IMAGE_REGISTRY" in img and "EDUOSS_IMAGE_TAG" in img, f"{svc_name} missing GHCR env interpolation"
         assert f"/{repo_name}:" in img
+        assert f"EDUOSS_IMAGE_TAG:-{active_tag}" in img, f"{svc_name} default image tag drifted from release.yml ({active_tag})"
         assert "EDUOSS_PULL_POLICY" in str(services[svc_name].get("pull_policy", ""))
+
+    # Guard against stale default image tags across CLI, broker, cloud-init, and Helm outputs.
+    assert f"IMAGE_TAG ?= {active_tag}" in (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    assert f"UPGRADE_TAG ?= {active_tag}" in (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    assert f'EDUOSS_IMAGE_TAG", "{active_tag}"' in (REPO_ROOT / "scripts/workspace_broker.py").read_text(encoding="utf-8")
+    assert f'EDUOSS_IMAGE_TAG", "{active_tag}"' in (REPO_ROOT / "scripts/backup_rollback.py").read_text(encoding="utf-8")
+    assert f"EDUOSS_IMAGE_TAG={active_tag}" in (REPO_ROOT / "deploy/cloud-init.yaml").read_text(encoding="utf-8")
+    assert f"tag: {active_tag}" in (REPO_ROOT / "deploy/helm/eduoss/values.yaml").read_text(encoding="utf-8")
 
 
 def test_runtime_secrets_file_and_prod_minio_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
