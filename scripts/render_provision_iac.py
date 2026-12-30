@@ -627,8 +627,8 @@ def _render_helm_files(cfg: EduossProvisionConfig, pools: dict[str, dict[str, An
         "description": "EduOSS Higher-Education Lakehouse, Governance, BI & Multi-Office Workspace Platform",
         "type": "application",
         # Keep chart and appVersion synchronized for deterministic release upgrades.
-        "version": "0.5.0",
-        "appVersion": "0.5.0",
+        "version": "0.6.0-rc.2",
+        "appVersion": "0.6.0-rc.2",
     }
 
     # Populate top-level namespace, domain, topology, and container image settings.
@@ -640,7 +640,7 @@ def _render_helm_files(cfg: EduossProvisionConfig, pools: dict[str, dict[str, An
         "image": {
             # Pull release images from GHCR only when absent on the cluster node.
             "registry": "ghcr.io/division-labs",
-            "tag": "0.5.0",
+            "tag": "0.6.0-rc.2",
             "pullPolicy": "IfNotPresent",
         },
         "storage": {
