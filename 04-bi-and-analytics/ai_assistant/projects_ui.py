@@ -28,6 +28,7 @@ from scripts.brand_tokens import (
     render_edit_lock_client_js,
     render_scroll_stage_css,
     render_ui_primitives_css,
+    render_workspace_shell_css,
 )
 
 _ICON_ROADMAP = (
@@ -133,16 +134,12 @@ def render_projects_html(
     }}
     {primitives_css}
     {scroll_stage_css}
+    {render_workspace_shell_css()}
     .kicker {{
       font-family: var(--font-mono);
       font-size: 0.65rem; font-weight: 600;
       letter-spacing: 0.06em; text-transform: uppercase;
       color: var(--ink-subtle);
-    }}
-    .settings-shell {{
-      display: grid;
-      grid-template-columns: 242px minmax(0, 1fr);
-      height: 100vh; width: 100vw; overflow: hidden; position: relative;
     }}
     .settings-close {{
       position: fixed; top: 18px; right: 20px; z-index: 40;
@@ -188,20 +185,6 @@ def render_projects_html(
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     }}
 
-    .va-main {{
-      min-width: 0; height: 100vh; display: flex; flex-direction: column;
-      padding: 20px 68px 14px 36px; overflow: hidden;
-    }}
-    .va-inner {{
-      width: 100%; max-width: 1120px; margin: 0 auto;
-      display: flex; flex-direction: column; height: 100%; min-height: 0;
-    }}
-    .va-header {{
-      display: flex; align-items: flex-end; justify-content: space-between; gap: 16px;
-      margin-bottom: 10px; min-height: 44px; flex-shrink: 0;
-    }}
-    .va-header h1 {{ margin: 3px 0 0; font-size: 1.32rem; font-weight: 600; letter-spacing: -0.02em; }}
-    .va-header-actions {{ display: flex; align-items: center; gap: 8px; flex-shrink: 0; }}
     .notice-banner {{
       padding: 9px 12px; border-radius: 8px; border: 1px solid var(--warn-bd);
       background: var(--warn-bg); color: var(--warn-fg); font-size: 0.78rem;
