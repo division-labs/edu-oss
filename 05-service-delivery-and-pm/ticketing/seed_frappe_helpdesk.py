@@ -215,10 +215,11 @@ class FrappeClient(SharedFrappeClient):
             # Wait up to 15s for Frappe REST update.
             timeout=15,
         )
-        # Parse existing tickets matching subject and update or replace stale record.
+        # Parse existing tickets matching subject and update in place when overwrite_existing is True.
         r.raise_for_status()
         existing = r.json().get("data", [])
         if existing:
+            # Preserve existing ticket ID across upgrades; only PUT when overwrite_existing is True.
             tname = str(existing[0]["name"])
             if overwrite_existing:
                 self.session.put(
@@ -227,7 +228,9 @@ class FrappeClient(SharedFrappeClient):
                     json=payload,
                     timeout=15,
                 ).raise_for_status()
+            # Return the preserved ticket ID without deleting comments or epic bindings.
             return tname
+        # Create a brand-new `HD Ticket` when no subject match exists.
         res = self.session.post(
             f"{self.base_url}/api/resource/HD Ticket",
             # Send full initial ticket payload with 15s timeout.
@@ -286,8 +289,10 @@ class FrappeClient(SharedFrappeClient):
         )
         # Normalize plain text or Markdown into clean TipTap HTML before posting.
         html_body = ensure_tiptap_html(content)
+        # Skip duplicate insert when either raw text or rendered HTML prefix already exists.
         if r.ok and any(
             content[:40] in str(c.get("content", "")) or html_body[:60] in str(c.get("content", ""))
+            # Compare against every existing comment record returned for this ticket.
             for c in r.json().get("data", [])
         ):
             return
@@ -334,8 +339,10 @@ class FrappeClient(SharedFrappeClient):
         )
         # Normalize plain text or Markdown into clean TipTap HTML before posting.
         html_body = ensure_tiptap_html(content)
+        # Skip duplicate insert when either raw text or rendered HTML prefix already exists.
         if r.ok and any(
             content[:40] in str(c.get("content", "")) or html_body[:60] in str(c.get("content", ""))
+            # Compare against every existing email Communication returned for this ticket.
             for c in r.json().get("data", [])
         ):
             return
@@ -1983,20 +1990,29 @@ def _fetch_superset_saved_query_urls() -> dict[str, str]:
 
 
 def resolve_kb_placeholders() -> dict[str, str]:
-    """Build KB article and Saved Reply URL/contact placeholders via scripts/service_urls.py."""
+    """Build KB article and Saved Reply URL/contact placeholders via ``scripts/service_urls.py``.
+
+    Returns:
+        Mapping of template placeholder tokens to topology-aware URLs and campus contacts.
+    """
+    # Derive Frappe origin from ticket-context URL so KB links match active portal/link modes.
     frappe_help_url = resolve_service_url("helpdesk", "/helpdesk", context="ticket", use_demo_sso=False)
     frappe_origin = _origin_for_prefixed_url(frappe_help_url, "/helpdesk")
     return {
+        # Resolve console base URLs via scripts/service_urls.py for path, subdomain, and demo SSO parity.
         "COOKBOOK_PUBLIC_URL": resolve_service_url("cookbook", "/cookbook", context="ticket").rstrip("/"),
         "SUPERSET_PUBLIC_URL": resolve_service_url("superset", "/superset", context="ticket").rstrip("/"),
         "EDUAI_PUBLIC_URL": resolve_service_url("eduai", "/eduai", context="ticket").rstrip("/"),
         "FRAPPE_PUBLIC_ORIGIN": "" if frappe_origin == "/helpdesk" else frappe_origin.rstrip("/"),
+        # Route OpenMetadata to /sso/openmetadata in demo and /governance (or subdomain) in standup.
         "OPENMETADATA_PUBLIC_URL": resolve_service_url("governance", "/governance", context="ticket").rstrip("/"),
         "PUBLIC_RECORDS_EMAIL": os.getenv("EDUOSS_PUBLIC_RECORDS_EMAIL", "").strip() or "[Public Records Contact Email]",
         "MEDIA_RELATIONS_EMAIL": os.getenv("EDUOSS_MEDIA_RELATIONS_EMAIL", "").strip() or "[Media Relations Contact]",
         "REGISTRAR_EMAIL": os.getenv("EDUOSS_REGISTRAR_EMAIL", "").strip() or "[Registrar Contact]",
+        # Populate campus steward and secure-transfer contact placeholders with safe defaults.
         "FINAID_EMAIL": os.getenv("EDUOSS_FINAID_EMAIL", "").strip() or "[Financial Aid Contact]",
         "IRB_EMAIL": os.getenv("EDUOSS_IRB_EMAIL", "").strip() or "[IRB Office Contact]",
+        # Resolve optional secure-transfer drop URL for FERPA/GLBA handoff guidance.
         "SECURE_TRANSFER_URL": (
             os.getenv("EDUOSS_SECURE_TRANSFER_URL", "").strip()
             or "[Approved Secure Transfer Link or Office Drop Folder]"
@@ -2051,9 +2067,11 @@ def main() -> None:
     overwrite_kb = (state_mode == "gitops_locked") or (
         os.getenv("EDUOSS_FORCE_RESEED_KB", "").strip().lower() in {"1", "true", "yes"}
     )
+    # Apply the same dual-mode non-clobbering guard to seeded demo tickets.
     overwrite_tickets = (state_mode == "gitops_locked") or (
         os.getenv("EDUOSS_FORCE_RESEED_DEMO", "").strip().lower() in {"1", "true", "yes"}
     )
+    # Resolve topology-aware KB URL placeholders and upsert the 4 Helpdesk KB categories.
     kb_placeholders = resolve_kb_placeholders()
     cat_ids: dict[str, str] = {}
     for cat in kb_bundle.categories:
@@ -2643,13 +2661,17 @@ def main() -> None:
 
         # Seed every demo ticket, stamping native custom_epic_id and warm-archive retention metadata.
         for subj, desc, prio, queue, raised_by, status, ttype, comment_txt, reply_txt in ticket_specs:
+            # Upsert ticket non-destructively (PUT in place when overwrite_tickets is True).
             tid = client.ensure_ticket(
                 subj,
                 desc,
+                # Supply SLA priority and owning Domain Steward queue.
                 prio,
                 queue,
+                # Pass requester, workflow column, ticket type, and dual-mode overwrite flag.
                 raised_by,
                 status,
+                # Preserve existing ticket IDs across re-seeds via overwrite_existing flag.
                 ttype,
                 overwrite_existing=overwrite_tickets,
             )
@@ -2687,6 +2709,7 @@ def main() -> None:
             if reply_txt:
                 client.ensure_ticket_reply(tid, subj, reply_txt, sender="ir_analyst@eduoss.local")
 
+    # Emit final provisioning summary counts for bootstrap logs.
     print(
         f"Seeded Frappe Helpdesk: {len(teams)} teams, {len(seeded_users)} persona users, {len(created_tickets)} tickets ({created_tickets}), "
         f"{len(kb_bundle.categories)} KB categories, {len(kb_ids)} KB articles, 4-Tier SLA, 5 Ticket Types, "
