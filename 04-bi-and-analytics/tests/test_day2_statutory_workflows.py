@@ -379,7 +379,7 @@ def test_portal_and_eduai_http_day2_endpoints(tmp_path: Path, monkeypatch: pytes
         resp = conn.getresponse()
         body = resp.read().decode("utf-8")
         assert resp.status == 200
-        assert "Refreshed Apr 19, 23:34:00 EDT" in body
+        assert "Refreshed Apr 19, 23:34:00 EDT · Fall 2026 · 0 Quarantined" in body
         assert "edu-freshness-bar" in body
         assert "edu-portal-clock" in body
         assert "edu-vault-modal" not in body

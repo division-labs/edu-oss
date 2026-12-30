@@ -289,6 +289,7 @@ def render_portal_html(
     engineering_cards_html = _render_list_rows(engineering_consoles)
     cal_ctx = calendar_provider() if calendar_provider is not None else {}
     cal_api_href = svc_href("/eduai/api/calendar", "eduai") if not (subdomain_mode and base_domain not in {"localhost", "127.0.0.1"}) else f"https://eduai.{base_domain}/api/calendar"
+    status_api_href = svc_href("/eduai/api/platform-status", "eduai") if not (subdomain_mode and base_domain not in {"localhost", "127.0.0.1"}) else f"https://eduai.{base_domain}/api/platform-status"
     tz_name = os.getenv("EDUOSS_TIMEZONE", "America/New_York").strip() or "America/New_York"
     plat_status = platform_status_provider() if platform_status_provider is not None else None
     health = evaluate_platform_health(plat_status, eduoss_env=active_env)
@@ -296,6 +297,31 @@ def render_portal_html(
     health_tooltip = health["tooltip"]
     freshness_text = format_portal_refresh_line(plat_status, tz_name=tz_name)
     initial_clock = format_campus_clock(tz_name)
+    can_open_settings = role == "admin"
+    can_open_dagster = role in {"admin", "ir_analyst_user"} or (
+        isinstance(console_levels, dict) and str(console_levels.get("dagster") or "none") != "none"
+    )
+    settings_href = svc_href("/settings/", "eduai")
+    dagster_href = svc_href("/dagster/", "dagster")
+    perimeter_html = (
+        f'<a class="perimeter-meta topbar-link" href="{html.escape(settings_href)}" '
+        f'title="RBAC &amp; perimeter settings">OIDC &middot; L1/L2 Perimeter</a>'
+        if can_open_settings
+        else '<span class="perimeter-meta">OIDC &middot; L1/L2 Perimeter</span>'
+    )
+    freshness_inner = (
+        f'<span class="edu-health-dot edu-health-dot-{health_state}" id="edu-health-dot" '
+        f'data-health="{health_state}" aria-hidden="true"></span>'
+        f'<span id="edu-freshness-text">{html.escape(freshness_text)}</span>'
+    )
+    freshness_html = (
+        f'<a class="freshness-line topbar-link" id="edu-freshness-line" href="{html.escape(dagster_href)}" '
+        f'target="_blank" rel="noopener noreferrer" title="{html.escape(health_tooltip)}" '
+        f'aria-label="{html.escape(health_tooltip)}">{freshness_inner}</a>'
+        if can_open_dagster
+        else f'<span class="freshness-line" id="edu-freshness-line" title="{html.escape(health_tooltip)}" '
+        f'aria-label="{html.escape(health_tooltip)}">{freshness_inner}</span>'
+    )
     cal_active_raw = cal_ctx.get("active_events", [])
     cal_active: list[dict[str, object]] = cal_active_raw if isinstance(cal_active_raw, list) else []
     cal_upcoming_raw = cal_ctx.get("upcoming_events", [])
@@ -492,7 +518,7 @@ def render_portal_html(
     html, body {{ min-height: 100vh; }}
     body {{
       margin: 0;
-      padding: clamp(3.5rem, 8vh, 6rem) 2rem 1.5rem;
+      padding: clamp(4.2rem, 9vh, 6.4rem) 2rem 1.5rem;
       display: flex;
       align-items: flex-start;
       justify-content: center;
@@ -1023,42 +1049,61 @@ def render_portal_html(
     }}
     .cal-empty {{ font-size: 0.78rem; color: var(--muted); padding: 0.35rem 0; }}
     .freshness-bar {{
-      margin-top: 0.75rem;
-      padding: 0.25rem 0;
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 200;
+      padding: 0.44rem 1.25rem;
       display: grid;
       grid-template-columns: 1fr auto 1fr;
       align-items: center;
       gap: 0.75rem;
-      font-size: 0.72rem;
+      background: var(--bg);
+      font-size: 0.71rem;
       color: var(--muted);
       font-variant-numeric: tabular-nums;
       font-feature-settings: "tnum" 1;
     }}
-    .perimeter-meta {{
+    .portal-clock {{
       justify-self: start;
+      min-width: 13ch;
+      text-align: left;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+      font-feature-settings: "tnum" 1;
+    }}
+    .perimeter-meta {{
+      justify-self: center;
       white-space: nowrap;
     }}
     .freshness-line {{
-      justify-self: center;
+      justify-self: end;
       display: inline-flex;
       align-items: center;
       gap: 0.42rem;
       white-space: nowrap;
       cursor: default;
     }}
-    .portal-clock {{
-      justify-self: end;
-      min-width: 13ch;
-      text-align: right;
-      white-space: nowrap;
-      font-variant-numeric: tabular-nums;
-      font-feature-settings: "tnum" 1;
+    .topbar-link {{
+      color: inherit;
+      text-decoration: none;
+      cursor: pointer;
+      transition: color 0.14s ease;
     }}
+    .topbar-link:hover {{ color: var(--ink); }}
     @media (max-width: 860px) {{
       .freshness-bar {{
+        position: static;
+        padding: 0.45rem 1rem 0.2rem;
         grid-template-columns: 1fr;
         justify-items: center;
-        gap: 0.22rem;
+        gap: 0.2rem;
+      }}
+      body {{
+        flex-direction: column;
+        align-items: stretch;
+        padding-top: 0.4rem;
       }}
       .perimeter-meta, .freshness-line, .portal-clock {{
         justify-self: center;
@@ -1068,7 +1113,7 @@ def render_portal_html(
     {render_health_dot_css()}
     {render_corner_trigger_css()}
     @media (max-height: 920px) and (min-width: 861px) {{
-      body {{ padding: clamp(2.1rem, 4.8vh, 3.2rem) 2rem 0.65rem; }}
+      body {{ padding: clamp(3.3rem, 7vh, 4.6rem) 2rem 0.85rem; }}
       .masthead {{ padding-bottom: 0.55rem; margin-bottom: 0.68rem; }}
       .masthead-bar {{ padding-bottom: 0; margin-bottom: 0.24rem; }}
       h1 {{ font-size: 1.58rem; margin-bottom: 0.22rem; }}
@@ -1087,11 +1132,15 @@ def render_portal_html(
       .app-row {{ padding: 0.32rem 0.35rem; }}
       .app-icon {{ width: 30px; height: 30px; }}
       .app-icon-lg {{ width: 36px; height: 36px; }}
-      .freshness-bar {{ margin-top: 0.38rem; padding: 0.14rem 0; }}
     }}
   </style>
 </head>
 <body>
+  <div class="freshness-bar" id="edu-freshness-bar" data-status-api="{html.escape(status_api_href)}" role="status" aria-live="off">
+    <time class="portal-clock" id="edu-portal-clock" data-tz="{html.escape(tz_name)}" aria-label="Current campus time">{html.escape(initial_clock)}</time>
+    {perimeter_html}
+    {freshness_html}
+  </div>
   <div class="wrap">
     <header class="masthead">
       <div class="masthead-bar">
@@ -1164,11 +1213,6 @@ def render_portal_html(
         </div>
       </div>
     </section>
-    <footer class="freshness-bar" id="edu-freshness-bar">
-      <span class="perimeter-meta">OIDC &middot; L1/L2 Perimeter</span>
-      <span class="freshness-line" id="edu-freshness-line" title="{html.escape(health_tooltip)}" aria-label="{html.escape(health_tooltip)}"><span class="edu-health-dot edu-health-dot-{health_state}" data-health="{health_state}" aria-hidden="true"></span><span>{html.escape(freshness_text)}</span></span>
-      <time class="portal-clock" id="edu-portal-clock" data-tz="{html.escape(tz_name)}" aria-label="Current campus time">{html.escape(initial_clock)}</time>
-    </footer>
   </div>
 {projects_corner_html}
 {settings_corner_html}
@@ -1319,6 +1363,43 @@ def render_portal_html(
       setTimeout(tick, 1000 - (Date.now() % 1000) + 15);
     }}
     tick();
+  }})();
+  (function () {{
+    var bar = document.getElementById("edu-freshness-bar");
+    var line = document.getElementById("edu-freshness-line");
+    var dot = document.getElementById("edu-health-dot");
+    var txt = document.getElementById("edu-freshness-text");
+    if (!bar || !line || !dot || !txt) return;
+    var apiUrl = bar.dataset.statusApi || "";
+    if (!apiUrl || window.location.protocol === "file:") return;
+    var inFlight = false;
+    function pollStatus() {{
+      if (inFlight || document.visibilityState === "hidden") return;
+      inFlight = true;
+      fetch(apiUrl, {{ credentials: "same-origin", cache: "no-store" }})
+        .then(function (r) {{ return r.ok ? r.json() : null; }})
+        .then(function (d) {{
+          if (!d || typeof d !== "object") return;
+          if (d.portal_line && txt.textContent !== d.portal_line) txt.textContent = d.portal_line;
+          if (d.health && d.health.state) {{
+            var st = String(d.health.state);
+            if (dot.dataset.health !== st) {{
+              dot.dataset.health = st;
+              dot.className = "edu-health-dot edu-health-dot-" + st;
+            }}
+          }}
+          if (d.health && d.health.tooltip && line.title !== d.health.tooltip) {{
+            line.title = d.health.tooltip;
+            line.setAttribute("aria-label", d.health.tooltip);
+          }}
+        }})
+        .catch(function () {{}})
+        .finally(function () {{ inFlight = false; }});
+    }}
+    setInterval(pollStatus, 15000);
+    document.addEventListener("visibilitychange", function () {{
+      if (document.visibilityState === "visible") pollStatus();
+    }});
   }})();
   </script>
 </body>

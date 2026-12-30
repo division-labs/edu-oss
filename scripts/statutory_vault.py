@@ -576,15 +576,10 @@ def format_portal_refresh_line(
 
     parts = [ref_txt]
     term_txt = str(plat_status.get("active_term_label") or plat_status.get("active_term_code") or "").strip()
-    snap_ver = int(str(plat_status.get("snapshot_version") or 1))
     if term_txt:
-        parts.append(f"{term_txt} Census v{snap_ver}")
-    recon = str(plat_status.get("reconciliation_status") or "").strip()
-    if recon:
-        parts.append(recon)
+        parts.append(f"Term {term_txt}" if term_txt.isdigit() else term_txt)
     q_count = int(str(plat_status.get("quarantine_count") or 0))
-    if q_count > 0:
-        parts.append(f"{q_count} quarantined")
+    parts.append(f"{q_count} Quarantined")
     return " · ".join(parts)
 
 
@@ -700,6 +695,19 @@ def build_platform_status_from_lakehouse(
                         ).fetchone()
                         if t_row and t_row[0]:
                             inferred_term = str(t_row[0])
+                if inferred_term and not active_term_label:
+                    cal_exists = con.execute(
+                        "SELECT COUNT(*) FROM information_schema.tables "
+                        "WHERE table_schema = 'main_gold' AND table_name = 'dim_academic_calendar'"
+                    ).fetchone()
+                    if cal_exists and int(cal_exists[0]) > 0:
+                        lbl_row = con.execute(
+                            "SELECT term_season_name, EXTRACT(YEAR FROM start_date)::INTEGER "
+                            "FROM main_gold.dim_academic_calendar WHERE term_code = ? LIMIT 1",
+                            [inferred_term],
+                        ).fetchone()
+                        if lbl_row and lbl_row[0] and lbl_row[1]:
+                            active_term_label = f"{str(lbl_row[0]).strip().title()} {int(lbl_row[1])}"
             finally:
                 con.close()
         except (duckdb.Error, OSError):

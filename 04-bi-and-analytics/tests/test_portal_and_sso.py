@@ -934,29 +934,82 @@ def test_portal_unified_matte_health_dot_and_seconds_clock(tmp_path: Path) -> No
     assert format_campus_clock("America/New_York", now_utc=now) == "10:10:42 EST"
     assert (
         format_portal_refresh_line(fresh_status, tz_name="America/New_York", now_utc=now)
-        == "Refreshed 09:31:04 EST · 20261 Census v1 · Unverified Baseline"
+        == "Refreshed 09:31:04 EST · Term 20261 · 0 Quarantined"
+    )
+    assert (
+        format_portal_refresh_line(
+            {**fresh_status, "active_term_label": "Fall 2026", "quarantine_count": 3},
+            tz_name="America/New_York",
+            now_utc=now,
+        )
+        == "Refreshed 09:31:04 EST · Fall 2026 · 3 Quarantined"
     )
 
-    # 5. Portal HTML renders unified 3-column footer with single matte dot, no top-right dot, and live seconds clock
-    portal_html = render_portal_html(
+    # 5. Portal HTML renders unified top bar with role-aware quiet links and live 15s polling hook
+    cal_stub: dict[str, object] = {
+        "calendar_date": "2026-12-30",
+        "fiscal_quarter_label": "FY27 Q2",
+        "calendar_quarter_label": "CY26 Q4",
+        "planning_cycle_code": "FY27",
+        "active_events": [],
+        "upcoming_events": [],
+        "cooldown_instruments": [],
+        "conflict_alerts": [],
+    }
+    admin_portal = render_portal_html(
         role="admin",
         eduoss_env="demo",
-        calendar_provider=lambda: {
-            "calendar_date": "2026-12-30",
-            "fiscal_quarter_label": "FY27 Q2",
-            "calendar_quarter_label": "CY26 Q4",
-            "planning_cycle_code": "FY27",
-            "active_events": [],
-            "upcoming_events": [],
-            "cooldown_instruments": [],
-            "conflict_alerts": [],
-        },
+        calendar_provider=lambda: cal_stub,
         platform_status_provider=lambda: fresh_status,
         ml_enabled_override=True,
     )
-    assert "status-dot" not in portal_html
-    assert "OIDC &middot; L1/L2 Perimeter" in portal_html
-    assert 'id="edu-portal-clock"' in portal_html
-    assert 'class="edu-health-dot edu-health-dot-' in portal_html
-    assert "font-variant-numeric: tabular-nums;" in portal_html
+    analyst_portal = render_portal_html(
+        role="ir_analyst_user",
+        eduoss_env="demo",
+        calendar_provider=lambda: cal_stub,
+        platform_status_provider=lambda: fresh_status,
+        ml_enabled_override=True,
+    )
+    provost_portal = render_portal_html(
+        role="provost_user",
+        eduoss_env="demo",
+        calendar_provider=lambda: cal_stub,
+        platform_status_provider=lambda: fresh_status,
+        ml_enabled_override=True,
+    )
+    assert "status-dot" not in admin_portal
+    assert 'data-status-api="/eduai/api/platform-status"' in admin_portal
+    assert 'id="edu-portal-clock"' in admin_portal
+    assert 'class="edu-health-dot edu-health-dot-' in admin_portal
+    assert "font-variant-numeric: tabular-nums;" in admin_portal
+    assert '<a class="perimeter-meta topbar-link" href="/settings/"' in admin_portal
+    assert '<a class="freshness-line topbar-link" id="edu-freshness-line" href="/dagster/"' in admin_portal
+    assert '<span class="perimeter-meta">OIDC &middot; L1/L2 Perimeter</span>' in analyst_portal
+    assert '<a class="freshness-line topbar-link" id="edu-freshness-line" href="/dagster/"' in analyst_portal
+    assert '<span class="perimeter-meta">OIDC &middot; L1/L2 Perimeter</span>' in provost_portal
+    assert '<span class="freshness-line" id="edu-freshness-line"' in provost_portal
+
+    # 6. build_platform_status_from_lakehouse resolves human term label & sums all quarantine tables
+    import duckdb
+
+    from scripts.statutory_vault import build_platform_status_from_lakehouse
+
+    db_file = tmp_path / "lakehouse.duckdb"
+    con = duckdb.connect(str(db_file))
+    try:
+        con.execute("CREATE SCHEMA main_gold; CREATE SCHEMA main_quarantine; CREATE SCHEMA main_silver;")
+        con.execute("CREATE TABLE main_gold.mart_census_control_totals (term_code VARCHAR);")
+        con.execute("INSERT INTO main_gold.mart_census_control_totals VALUES ('20263');")
+        con.execute("CREATE TABLE main_gold.dim_academic_calendar (term_code VARCHAR, term_season_name VARCHAR, start_date DATE);")
+        con.execute("INSERT INTO main_gold.dim_academic_calendar VALUES ('20263', 'FALL', DATE '2026-08-24');")
+        con.execute("CREATE TABLE main_quarantine.quarantine_unmapped_programs (id INT);")
+        con.execute("INSERT INTO main_quarantine.quarantine_unmapped_programs VALUES (1), (2);")
+        con.execute("CREATE TABLE main_quarantine.quarantine_orphan_aid (id INT);")
+        con.execute("INSERT INTO main_quarantine.quarantine_orphan_aid VALUES (3);")
+    finally:
+        con.close()
+    derived = build_platform_status_from_lakehouse(db_file, reconcile_report_path=tmp_path / "none.json")
+    assert derived.active_term_code == "20263"
+    assert derived.active_term_label == "Fall 2026"
+    assert derived.quarantine_count == 3
 
