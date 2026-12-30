@@ -40,6 +40,8 @@ if str(ELT_ROOT) not in sys.path:
     sys.path.insert(0, str(ELT_ROOT))
 
 REPO_ROOT = ELT_ROOT.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 _SCRIPTS_DIR = str(REPO_ROOT / "scripts")
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
@@ -393,7 +395,11 @@ def quarterly_compliance_audit_report(context: AssetExecutionContext) -> str:
 
 full_elt_job = define_asset_job(
     name="eduoss_daily_elt_job",
-    selection=AssetSelection.all() - AssetSelection.assets(quarterly_compliance_audit_report),
+    selection=(
+        AssetSelection.all()
+        - AssetSelection.assets(quarterly_compliance_audit_report)
+        - AssetSelection.groups("retention_and_archival")
+    ),
     executor_def=in_process_executor,
     tags={"dagster/max_concurrent_runs": "1", "duckdb_writer": "1"},
 )

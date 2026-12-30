@@ -5,6 +5,9 @@ ROLE="${1:-dagster-webserver}"
 mkdir -p /app/data/exports/ml /app/logs
 if [[ "$ROLE" == "dagster-webserver" || "$ROLE" == "dagster-daemon" ]]; then
   mkdir -p "${DAGSTER_HOME:-/app/.dagster}"
+  if [[ -n "${EDUOSS_DUCKDB_TEMP_DIR:-}" ]]; then
+    mkdir -p "${EDUOSS_DUCKDB_TEMP_DIR}" 2>/dev/null || true
+  fi
   if [[ -w "${DAGSTER_HOME:-/app/.dagster}" && -f /app/02-elt-and-orchestration/orchestration/dagster.yaml ]]; then
     cp -f /app/02-elt-and-orchestration/orchestration/dagster.yaml "${DAGSTER_HOME:-/app/.dagster}/dagster.yaml" 2>/dev/null || true
   elif [[ -w "${DAGSTER_HOME:-/app/.dagster}" && ! -f "${DAGSTER_HOME:-/app/.dagster}/dagster.yaml" ]]; then
