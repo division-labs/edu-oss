@@ -702,8 +702,9 @@ def build_platform_status_from_lakehouse(
                     ).fetchone()
                     if cal_exists and int(cal_exists[0]) > 0:
                         lbl_row = con.execute(
-                            "SELECT term_season_name, EXTRACT(YEAR FROM start_date)::INTEGER "
-                            "FROM main_gold.dim_academic_calendar WHERE term_code = ? LIMIT 1",
+                            "SELECT term_season_name, MAX(calendar_year)::INTEGER "
+                            "FROM main_gold.dim_academic_calendar WHERE term_code = ? "
+                            "GROUP BY term_season_name LIMIT 1",
                             [inferred_term],
                         ).fetchone()
                         if lbl_row and lbl_row[0] and lbl_row[1]:

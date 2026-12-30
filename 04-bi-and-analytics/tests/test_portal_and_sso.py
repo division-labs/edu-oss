@@ -982,12 +982,10 @@ def test_portal_unified_matte_health_dot_and_seconds_clock(tmp_path: Path) -> No
     assert 'id="edu-portal-clock"' in admin_portal
     assert 'class="edu-health-dot edu-health-dot-' in admin_portal
     assert "font-variant-numeric: tabular-nums;" in admin_portal
-    assert '<a class="perimeter-meta topbar-link" href="/settings/"' in admin_portal
-    assert '<a class="freshness-line topbar-link" id="edu-freshness-line" href="/dagster/"' in admin_portal
-    assert '<span class="perimeter-meta">OIDC &middot; L1/L2 Perimeter</span>' in analyst_portal
-    assert '<a class="freshness-line topbar-link" id="edu-freshness-line" href="/dagster/"' in analyst_portal
-    assert '<span class="perimeter-meta">OIDC &middot; L1/L2 Perimeter</span>' in provost_portal
-    assert '<span class="freshness-line" id="edu-freshness-line"' in provost_portal
+    assert "topbar-link" not in admin_portal
+    for rendered in (admin_portal, analyst_portal, provost_portal):
+        assert '<span class="perimeter-meta">OIDC &middot; L1/L2 Perimeter</span>' in rendered
+        assert '<span class="freshness-line" id="edu-freshness-line"' in rendered
 
     # 6. build_platform_status_from_lakehouse resolves human term label & sums all quarantine tables
     import duckdb
@@ -999,9 +997,9 @@ def test_portal_unified_matte_health_dot_and_seconds_clock(tmp_path: Path) -> No
     try:
         con.execute("CREATE SCHEMA main_gold; CREATE SCHEMA main_quarantine; CREATE SCHEMA main_silver;")
         con.execute("CREATE TABLE main_gold.mart_census_control_totals (term_code VARCHAR);")
-        con.execute("INSERT INTO main_gold.mart_census_control_totals VALUES ('20263');")
-        con.execute("CREATE TABLE main_gold.dim_academic_calendar (term_code VARCHAR, term_season_name VARCHAR, start_date DATE);")
-        con.execute("INSERT INTO main_gold.dim_academic_calendar VALUES ('20263', 'FALL', DATE '2026-08-24');")
+        con.execute("INSERT INTO main_gold.mart_census_control_totals VALUES ('20261');")
+        con.execute("CREATE TABLE main_gold.dim_academic_calendar (term_code VARCHAR, term_season_name VARCHAR, calendar_year INTEGER);")
+        con.execute("INSERT INTO main_gold.dim_academic_calendar VALUES ('20261', 'SPRING', 2025), ('20261', 'SPRING', 2026);")
         con.execute("CREATE TABLE main_quarantine.quarantine_unmapped_programs (id INT);")
         con.execute("INSERT INTO main_quarantine.quarantine_unmapped_programs VALUES (1), (2);")
         con.execute("CREATE TABLE main_quarantine.quarantine_orphan_aid (id INT);")
@@ -1009,7 +1007,7 @@ def test_portal_unified_matte_health_dot_and_seconds_clock(tmp_path: Path) -> No
     finally:
         con.close()
     derived = build_platform_status_from_lakehouse(db_file, reconcile_report_path=tmp_path / "none.json")
-    assert derived.active_term_code == "20263"
-    assert derived.active_term_label == "Fall 2026"
+    assert derived.active_term_code == "20261"
+    assert derived.active_term_label == "Spring 2026"
     assert derived.quarantine_count == 3
 
