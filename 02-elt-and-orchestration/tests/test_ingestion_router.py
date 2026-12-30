@@ -569,7 +569,7 @@ def test_gold_marts_to_minio_parquet_uses_arrow_zero_copy(
 
     defs_mod = runpy.run_path(str(REPO_ROOT / "02-elt-and-orchestration" / "orchestration" / "definitions.py"))
     assert "to_arrow_table()" in (
-        REPO_ROOT / "02-elt-and-orchestration" / "orchestration" / "definitions.py"
+        REPO_ROOT / "02-elt-and-orchestration" / "orchestration" / "assets_elt.py"
     ).read_text(encoding="utf-8")
 
     ctx = build_asset_context()
