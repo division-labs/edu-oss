@@ -33,18 +33,22 @@ steward_routing_by_domain:
   Student_Enrollment_Records:
     openmetadata_domain: "Student_Records"
     steward_role: "University_Registrar"
+    steward_title: "University Registrar"
     queue: "ir-steward-registrar"
   Financial_Aid_and_Billing:
     openmetadata_domain: "Financial_Aid"
     steward_role: "Financial_Aid_Director"
+    steward_title: "Director of Financial Aid"
     queue: "ir-steward-finaid"
   Curriculum_and_Outcomes:
     openmetadata_domain: "Curriculum_and_Classes"
     steward_role: "Provost_Academic_Affairs"
+    steward_title: "Office of the Provost"
     queue: "ir-steward-curriculum"
   Institutional_Reporting_and_KPIs:
     openmetadata_domain: "Institutional_Reporting"
     steward_role: "IR_Director"
+    steward_title: "Director of Institutional Research"
     queue: "ir-core-analytics"
 
 quarantine_webhook_routing:

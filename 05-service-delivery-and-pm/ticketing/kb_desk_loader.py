@@ -197,33 +197,10 @@ def ensure_tiptap_html(content: str) -> str:
     return render_tiptap_html(stripped)
 
 
-STEWARD_DISPLAY_NAMES: dict[str, str] = {
-    "IR_Director": "Director of Institutional Research",
-    "University_Registrar": "University Registrar",
-    "Financial_Aid_Director": "Director of Financial Aid",
-    "CFO_Budget": "Chief Financial Officer / Budget Office",
-    "Provost_Academic_Affairs": "Office of the Provost",
-    "Academic_Deans": "Academic Deans",
-    "CISO_InfoSec": "Information Security Office",
-    "ir_analyst_user": "Institutional Research Analyst",
-    "admin": "Platform Administrator",
-}
-
-
-def humanize_steward_role(raw_role: str) -> str:
-    """Translate internal steward slugs (such as `IR_Director`) into friendly titles."""
-    cleaned = str(raw_role or "").strip()
-    if not cleaned:
-        return "Institutional Research Team"
-    if cleaned in STEWARD_DISPLAY_NAMES:
-        return STEWARD_DISPLAY_NAMES[cleaned]
-    return cleaned.replace("_", " ").strip()
-
-
 def build_ticket_brief_markdown(
     *,
     summary: str,
-    greeting: str = "",
+    deliverable: str = "",
     details: Sequence[tuple[str, str]] = (),
     next_steps: Sequence[str] = (),
     links: Sequence[tuple[str, str]] = (),
@@ -231,12 +208,12 @@ def build_ticket_brief_markdown(
     code_excerpt: str = "",
     closing: str = "",
 ) -> str:
-    """Compose a calm, human-readable Markdown brief ready for Frappe TipTap HTML or email."""
+    """Compose a calm, practical, deliverable-focused Markdown brief for automated tickets and emails."""
     blocks: list[str] = []
-    if greeting.strip():
-        blocks.append(greeting.strip())
     if summary.strip():
         blocks.append(summary.strip())
+    if deliverable.strip():
+        blocks.append(f"Deliverable: {deliverable.strip()}")
 
     detail_lines = [f"- {label.strip()}: {val.strip()}" for label, val in details if label.strip() and val.strip()]
     if detail_lines:
@@ -244,7 +221,7 @@ def build_ticket_brief_markdown(
 
     step_lines = [f"{idx}. {step.strip()}" for idx, step in enumerate(next_steps, 1) if step.strip()]
     if step_lines:
-        blocks.append("Recommended next steps:\n\n" + "\n".join(step_lines))
+        blocks.append("Next steps:\n\n" + "\n".join(step_lines))
 
     if code_excerpt.strip():
         heading = f"{code_label.strip()}:\n\n" if code_label.strip() else ""
@@ -253,7 +230,7 @@ def build_ticket_brief_markdown(
 
     link_lines = [f"- [{label.strip()}]({url.strip()})" for label, url in links if label.strip() and url.strip()]
     if link_lines:
-        blocks.append("Helpful links:\n\n" + "\n".join(link_lines))
+        blocks.append("Links:\n\n" + "\n".join(link_lines))
 
     if closing.strip():
         blocks.append(closing.strip())
@@ -264,7 +241,7 @@ def build_ticket_brief_markdown(
 def render_ticket_brief_html(
     *,
     summary: str,
-    greeting: str = "",
+    deliverable: str = "",
     details: Sequence[tuple[str, str]] = (),
     next_steps: Sequence[str] = (),
     links: Sequence[tuple[str, str]] = (),
@@ -272,10 +249,10 @@ def render_ticket_brief_html(
     code_excerpt: str = "",
     closing: str = "",
 ) -> str:
-    """Render a friendly, structured ticket or comment brief into native Frappe TipTap HTML."""
+    """Render a structured automated process brief into native Frappe TipTap HTML."""
     md = build_ticket_brief_markdown(
         summary=summary,
-        greeting=greeting,
+        deliverable=deliverable,
         details=details,
         next_steps=next_steps,
         links=links,
@@ -289,7 +266,7 @@ def render_ticket_brief_html(
 def render_ticket_brief_text(
     *,
     summary: str,
-    greeting: str = "",
+    deliverable: str = "",
     details: Sequence[tuple[str, str]] = (),
     next_steps: Sequence[str] = (),
     links: Sequence[tuple[str, str]] = (),
@@ -297,12 +274,12 @@ def render_ticket_brief_text(
     code_excerpt: str = "",
     closing: str = "",
 ) -> str:
-    """Render the plain-text companion of a friendly ticket or email notification."""
+    """Render the plain-text companion of a structured automated process brief."""
     blocks: list[str] = []
-    if greeting.strip():
-        blocks.append(greeting.strip())
     if summary.strip():
         blocks.append(summary.strip())
+    if deliverable.strip():
+        blocks.append(f"Deliverable: {deliverable.strip()}")
 
     detail_lines = [f"- {label.strip()}: {val.strip()}" for label, val in details if label.strip() and val.strip()]
     if detail_lines:
@@ -310,7 +287,7 @@ def render_ticket_brief_text(
 
     step_lines = [f"{idx}. {step.strip()}" for idx, step in enumerate(next_steps, 1) if step.strip()]
     if step_lines:
-        blocks.append("Recommended next steps:\n" + "\n".join(step_lines))
+        blocks.append("Next steps:\n" + "\n".join(step_lines))
 
     if code_excerpt.strip():
         heading = f"{code_label.strip()}:\n" if code_label.strip() else ""
@@ -318,7 +295,7 @@ def render_ticket_brief_text(
 
     link_lines = [f"- {label.strip()}: {url.strip()}" for label, url in links if label.strip() and url.strip()]
     if link_lines:
-        blocks.append("Helpful links:\n" + "\n".join(link_lines))
+        blocks.append("Links:\n" + "\n".join(link_lines))
 
     if closing.strip():
         blocks.append(closing.strip())

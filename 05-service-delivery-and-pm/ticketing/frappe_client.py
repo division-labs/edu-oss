@@ -18,10 +18,9 @@ _SCRIPTS_DIR = str(_REPO_ROOT / "scripts")
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
+from frappe_webhook_router import resolve_steward_title as resolve_steward_title
 from kb_desk_loader import (
-    STEWARD_DISPLAY_NAMES as STEWARD_DISPLAY_NAMES,
     ensure_tiptap_html as ensure_tiptap_html,
-    humanize_steward_role as humanize_steward_role,
     render_ticket_brief_html as render_ticket_brief_html,
     render_ticket_brief_text as render_ticket_brief_text,
     render_tiptap_html as render_tiptap_html,

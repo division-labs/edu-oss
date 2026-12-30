@@ -20,7 +20,6 @@ if _THIS_DIR not in sys.path:
 from frappe_client import (
     SharedFrappeClient,
     ensure_tiptap_html,
-    humanize_steward_role,
     render_ticket_brief_html,
 )
 from kb_desk_loader import (
@@ -1654,18 +1653,18 @@ def main() -> None:
             (
                 "[P1_Critical] Registration Census Pipeline Outage — PgBouncer Pool Saturation",
                 render_ticket_brief_html(
-                    greeting="Hi Data Engineering team,",
                     summary=(
-                        "The overnight ELT job paused during the 10th-day census window because PgBouncer "
-                        "reached its client connection ceiling on Server 1."
+                        "The overnight ELT job paused during the 10th-day census window after PgBouncer "
+                        "reached its client connection limit on Server 1."
                     ),
+                    deliverable="Restore PgBouncer pool headroom and confirm the next nightly ELT run completes cleanly.",
                     details=(
                         ("Pipeline job", "eduoss_daily_elt_job"),
                         ("Priority", "Critical (Census window)"),
                     ),
                     next_steps=(
                         "Check PgBouncer pool saturation on port 6432 and confirm clean connection teardown.",
-                        "Re-run the overnight job and confirm the Portal health status returns to healthy.",
+                        "Re-run the overnight job and confirm the Portal health status returns to current.",
                     ),
                     links=(
                         ("Dagster Automation", "/dagster/automation"),
@@ -1679,22 +1678,25 @@ def main() -> None:
                 "Open",
                 "Dashboard Access or Bug",
                 "Checked PgBouncer pool metrics on port 6432, raised DEFAULT_POOL_SIZE headroom, and confirmed clean connection teardown.",
-                "Transaction pooling has recovered. We are monitoring tonight's 3:30 AM refresh before closing this ticket.",
+                "Transaction pooling has recovered. Monitoring tonight's 3:30 AM refresh before closing.",
             ),
             (
                 q_census["subject"],
                 render_ticket_brief_html(
-                    greeting=f"Hi {humanize_steward_role(q_census['assigned_steward'])},",
                     summary=str(q_census["details"]),
+                    deliverable=(
+                        "Reconcile the 3-record variance and document either a late-drop explanation "
+                        "or dual-control approval for a v2 census restatement."
+                    ),
                     details=(
-                        ("Assigned steward", humanize_steward_role(q_census["assigned_steward"])),
+                        ("Assigned steward", str(q_census["steward_title"])),
                         ("Approval required", "Dual control (University Registrar and Director of Institutional Research)"),
                         ("Reference guide", "Census vs. Live Data Guide"),
                     ),
                     next_steps=(
                         "Compare the frozen census cohort against live SIS registrations in Superset SQL Lab.",
-                        "Confirm whether the 3 records reflect late retroactive drops (no restatement needed) or an upstream ETL issue.",
-                        "If a material defect is confirmed, record a dual-control restatement to v2 following the Cookbook policy.",
+                        "Confirm whether the 3 records reflect late retroactive drops or an upstream ETL defect.",
+                        "If a material defect is confirmed, record a dual-control restatement to v2 per the Cookbook policy.",
                     ),
                     links=(
                         ("Superset SQL Lab: Census Control Audit", sq_census_audit),
@@ -1713,18 +1715,14 @@ def main() -> None:
             (
                 "[P2_Urgent] External Institutional Survey: IPEDS Fall Enrollment (EF) & CDS Sign-Off",
                 render_ticket_brief_html(
-                    greeting="Hi Provost Office and IR team,",
                     summary=(
-                        "Our annual IPEDS Fall Enrollment (EF) and Common Data Set filing is ready using the "
-                        "frozen official census snapshot (v1) and awaits final institutional sign-off."
+                        "Annual IPEDS Fall Enrollment (EF) and Common Data Set figures are ready from the "
+                        "frozen official census snapshot (v1)."
                     ),
+                    deliverable="Provost Office sign-off and archival of the NCES DCS submission receipt in the Statutory Vault.",
                     details=(
                         ("Filing scope", "IPEDS EF1 and Common Data Set Sections B & C"),
                         ("Survey track", "Statutory filing (exempt from campus survey cooldown)"),
-                    ),
-                    next_steps=(
-                        "Review the certified headcount and credit-hour totals in Superset.",
-                        "Confirm final Provost attestation so the submission receipt can be archived in the Statutory Vault.",
                     ),
                     links=(
                         ("Superset Certified Executive Dashboard", sup_dash_url),
@@ -1744,16 +1742,12 @@ def main() -> None:
             (
                 q_fund["subject"],
                 render_ticket_brief_html(
-                    greeting=f"Hi {humanize_steward_role(q_fund['assigned_steward'])},",
                     summary=str(q_fund["details"]),
+                    deliverable="Confirm whether INST-NEW-9999 maps to Unrestricted Operating or Restricted Endowed aid and update ref_aid_fund_codes.",
                     details=(
-                        ("Assigned steward", humanize_steward_role(q_fund["assigned_steward"])),
+                        ("Assigned steward", str(q_fund["steward_title"])),
                         ("Unmapped code", "INST-NEW-9999"),
                         ("Target crosswalk", "ref_aid_fund_codes"),
-                    ),
-                    next_steps=(
-                        "Confirm whether INST-NEW-9999 belongs under Unrestricted Operating or Restricted Endowed aid.",
-                        "Update the aid fund crosswalk so the overnight pipeline moves the quarantined rows into Net Tuition Revenue.",
                     ),
                     links=(
                         ("Dagster Quarantine & Drift Sensors", "/dagster/automation"),
@@ -1772,15 +1766,11 @@ def main() -> None:
             (
                 q_r2t4["subject"],
                 render_ticket_brief_html(
-                    greeting=f"Hi {humanize_steward_role(q_r2t4['assigned_steward'])},",
                     summary=str(q_r2t4["details"]),
+                    deliverable="Review the 14 flagged student records via the restricted Financial Aid analyst role ahead of the federal 45-day R2T4 deadline.",
                     details=(
-                        ("Assigned steward", humanize_steward_role(q_r2t4["assigned_steward"])),
-                        ("Privacy tier", "L4 Restricted (handled outside BI and EduAI)"),
-                    ),
-                    next_steps=(
-                        "Review the 14 flagged student records through the secure Financial Aid analyst role.",
-                        "Complete Title IV return calculations within the federal 45-day deadline.",
+                        ("Assigned steward", str(q_r2t4["steward_title"])),
+                        ("Privacy tier", "L4 Restricted (excluded from BI and EduAI)"),
                     ),
                     links=(
                         ("Cookbook: Data Classification & FERPA Policy", "/cookbook/governance/data-classification-and-ferpa/"),
@@ -1798,16 +1788,12 @@ def main() -> None:
             (
                 q_prog["subject"],
                 render_ticket_brief_html(
-                    greeting=f"Hi {humanize_steward_role(q_prog['assigned_steward'])},",
                     summary=str(q_prog["details"]),
+                    deliverable="Confirm the CIP code and IPEDS award level for CERT-DSCI-AI and update seed_program_plan_crosswalk.csv.",
                     details=(
-                        ("Assigned steward", humanize_steward_role(q_prog["assigned_steward"])),
+                        ("Assigned steward", str(q_prog["steward_title"])),
                         ("Program code", "CERT-DSCI-AI"),
                         ("Target crosswalk", "seed_program_plan_crosswalk.csv"),
-                    ),
-                    next_steps=(
-                        "Confirm the CIP code and IPEDS award level for CERT-DSCI-AI.",
-                        "Add the approved mapping to the program crosswalk and re-run dbt to clear the quarantine table.",
                     ),
                     links=(
                         ("Cookbook: Quarantine & Drift Triage Runbook", "/cookbook/runbooks/incident-quarantine-and-drift-triage/"),
@@ -1825,15 +1811,11 @@ def main() -> None:
             (
                 "[P3_Standard] Why does Fall 2025 Engineering Headcount differ from Live Banner?",
                 render_ticket_brief_html(
-                    greeting="Hi Registrar and IR team,",
                     summary=(
-                        "The College of Engineering noted 18 fewer students on Superset Tab 1 than in today's "
-                        "live Banner operational query and asked for a quick explanation."
+                        "The College of Engineering reported 18 fewer students on Superset Tab 1 than in today's "
+                        "live Banner operational query."
                     ),
-                    next_steps=(
-                        "Check whether the 18 registrations were added after the 10th-day official census freeze.",
-                        "Share the Census vs. Live Data FAQ with the Dean's office so both numbers make sense side by side.",
-                    ),
+                    deliverable="Verify whether the 18 registrations occurred after the 10th-day census freeze and share the reconciliation explanation.",
                     links=(
                         ("Superset Certified Dashboard", sup_dash_url),
                         ("Cookbook FAQ: Census vs. Live Data", "/cookbook/guides/faq-census-vs-live-data/"),
@@ -1846,16 +1828,16 @@ def main() -> None:
                 "Closed",
                 "Ad-Hoc Data Request",
                 "Confirmed all 18 records were late registrations added after the 10th-day census freeze.",
-                "Shared the Census vs. Live Data FAQ and self-service guide with the Dean's office. They confirmed the reconciliation.",
+                "Shared the Census vs. Live Data FAQ and self-service guide with the Dean's office. Reconciliation confirmed.",
             ),
             (
                 "[P3_Standard] Campus Survey Request: NSSE Spring Administration (IRB-2026-0412)",
                 render_ticket_brief_html(
-                    greeting="Hi Registrar and Survey Governance team,",
                     summary=(
-                        "Requesting campus survey approval for the Spring NSSE administration covering First-Year "
+                        "Campus survey approval request for the Spring NSSE administration covering First-Year "
                         "and Senior cohorts under IRB-2026-0412."
                     ),
+                    deliverable="Confirm final spring launch dates after IRB Chair sign-off.",
                     details=(
                         ("IRB protocol", "IRB-2026-0412"),
                         ("Governance checks", "30-day survey cooldown and FERPA directory opt-outs verified"),
@@ -1877,11 +1859,11 @@ def main() -> None:
             (
                 "[P3_Standard] Enable Engineering Dean RLS Role in Superset BI",
                 render_ticket_brief_html(
-                    greeting="Hi Curriculum Analytics team,",
                     summary=(
-                        "Please enable college-scoped Superset dashboard access for the Dean of Engineering "
+                        "Access request for college-scoped Superset dashboards for the Dean of Engineering "
                         "(College of Engineering rows only, with Finance Net Tuition restricted)."
                     ),
+                    deliverable="Provision EduOSS_Dean_ENG role and verify Engineering row-level security isolation.",
                     links=(
                         ("Superset Certified Dashboard", sup_dash_url),
                         ("Cookbook: Campus Data Literacy Guide", "/cookbook/guides/campus-data-literacy/"),
@@ -1898,11 +1880,11 @@ def main() -> None:
             (
                 "[P2_Urgent] Gateway Calculus & Chemistry DFW Spike Investigation (Fall 2025)",
                 render_ticket_brief_html(
-                    greeting="Hi Curriculum Analytics team,",
                     summary=(
-                        "The Provost Student Success taskforce requested a primary-component DFW breakdown for "
+                        "Provost Student Success taskforce requested a primary-component DFW breakdown for "
                         "MATH-140 and CHEM-111 to guide Supplemental Instruction tutor placement."
                     ),
+                    deliverable="Certified gateway DFW summary excluding zero-credit paired labs and incorporating amended grades.",
                     links=(
                         ("Superset SQL Lab: Gateway DFW Bottlenecks", sq_dfw),
                         ("Cookbook Glossary: DFW Rate", "/cookbook/governance/business-glossary-and-metrics/#dfw_rate"),
@@ -1920,11 +1902,11 @@ def main() -> None:
             (
                 "[P3_Standard] EduAI Verification: Fall-to-Fall Retention Equity Gap by Pell Status",
                 render_ticket_brief_html(
-                    greeting="Hi IR Analytics team,",
                     summary=(
-                        "The Provost Office drafted a Fall-to-Fall retention comparison by college and entering "
-                        "Pell status in EduAI and requested steward verification before including it in the Board packet."
+                        "Provost Office drafted a Fall-to-Fall retention comparison by college and entering "
+                        "Pell status in EduAI and requested steward verification before Board packet inclusion."
                     ),
+                    deliverable="Confirm FERPA n < 10 suppression and official retention mart parity prior to Board distribution.",
                     links=(
                         ("Superset SQL Lab: FTFT Retention", sq_retention),
                         ("Cookbook: EduAI Self-Service & Verification Guide", "/cookbook/guides/eduai-self-service-and-verification/"),
@@ -1942,11 +1924,11 @@ def main() -> None:
             (
                 "[P3_Standard] Curriculum Proposal: Separate Endowed Aid from Unfunded Tuition Discount",
                 render_ticket_brief_html(
-                    greeting="Hi Financial Aid and Budget team,",
                     summary=(
-                        "The Budget and Provost offices are reviewing donor-funded Restricted Endowed scholarship "
-                        "growth separately from Unrestricted Operating tuition discounting."
+                        "Budget and Provost offices requested separate reporting for donor-funded Restricted Endowed "
+                        "scholarships versus Unrestricted Operating tuition discounting."
                     ),
+                    deliverable="Reconcile AY 2025 Net Tuition Revenue split by FDM fund classification and certify Tab 4.",
                     links=(
                         ("Superset SQL Lab: Net Tuition Revenue", sq_ntr),
                         ("Cookbook Glossary: Net Tuition Revenue", "/cookbook/governance/business-glossary-and-metrics/#net_tuition_revenue"),
@@ -1963,11 +1945,11 @@ def main() -> None:
             (
                 "[P4_Strategic] New Integration: Technolutions Slate CRM to Cloud Lakehouse Migration",
                 render_ticket_brief_html(
-                    greeting="Hi IR Engineering team,",
                     summary=(
-                        "The 12-week Slate CRM onboarding roadmap is approved across 4 Epics with a WIP limit of "
+                        "Approved 12-week Slate CRM onboarding roadmap across 4 Epics with a WIP limit of "
                         "2 active items per analyst. HECVAT 4 and GLBA review with the CISO is scheduled for Weeks 1 and 2."
                     ),
+                    deliverable="Complete CISO HECVAT 4 review and finalize Bronze contract mapping for Slate CRM.",
                     links=(
                         ("EduOSS Hub", "/hub/"),
                         ("EduOSS Kanban Board", "/kanban/"),
@@ -1986,11 +1968,11 @@ def main() -> None:
             (
                 "[P4_Strategic] State SLDS 10-Rule Edit Check & NSC StudentTracker Automation",
                 render_ticket_brief_html(
-                    greeting="Hi Curriculum and Reporting team,",
                     summary=(
                         "Automate monthly NSC StudentTracker 3.0 exchanges and strict-mode State SLDS "
                         "10-rule edit-check receipts inside Dagster."
                     ),
+                    deliverable="Passing automated Dagster exports with 10-rule SLDS validation and NSC H1/D1/T1 audit receipts.",
                     links=(
                         ("Cookbook SOP-02: State SLDS & NSC Exchange", "/cookbook/runbooks/sop-02-state-slds-and-nsc-exchange/"),
                         ("Dagster Automation", "/dagster/automation"),
@@ -2007,10 +1989,9 @@ def main() -> None:
             (
                 "[P1_Compliance] Prior-Term IPEDS Spring Completions & 12-Month Enrollment Sign-Off",
                 render_ticket_brief_html(
-                    greeting="Hi Registrar and Reporting team,",
                     summary=(
                         "Prior-term IPEDS Spring Collection filing is complete and its DCS confirmation receipt "
-                        "is archived in the Statutory Vault. This ticket was moved from Closed to Archived after 7 days."
+                        "is archived in the Statutory Vault. Moved from Closed to Archived after 7 days."
                     ),
                     links=(
                         ("Cookbook SOP-01: IPEDS Reporting", "/cookbook/runbooks/sop-01-ipeds-fall-enrollment/"),
@@ -2028,9 +2009,8 @@ def main() -> None:
             (
                 "[P3_AdHoc] Prior-Term College of Engineering Course Bottleneck & DFW Review",
                 render_ticket_brief_html(
-                    greeting="Hi Curriculum Analytics team,",
                     summary=(
-                        "Delivered the prior-term gateway STEM DFW breakdown (with FERPA n < 10 suppression) for "
+                        "Prior-term gateway STEM DFW breakdown (with FERPA n < 10 suppression) delivered for "
                         "the College of Engineering academic planning retreat. Moved to Ticket Archive after 7 days."
                     ),
                     links=(("Superset Executive Dashboard", sup_dash_url),),

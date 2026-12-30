@@ -50,9 +50,9 @@ if _TICKETING_DIR not in sys.path:
     sys.path.insert(0, _TICKETING_DIR)
 from frappe_client import (
     SharedFrappeClient,
-    humanize_steward_role,
     render_ticket_brief_html,
     render_ticket_brief_text,
+    resolve_steward_title,
 )
 from runtime_secrets import get_secret
 
@@ -492,25 +492,21 @@ def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
     job_name_str = str(alert["job_name"])
     err_str = str(alert["error"]).strip()[:1500]
     brief_kwargs: dict[str, Any] = {
-        "greeting": "Hi Data Engineering team,",
-        "summary": (
-            f"The scheduled pipeline {job_name_str} did not finish cleanly and needs a quick review "
-            "before the next refresh window."
+        "summary": f"Scheduled job {job_name_str} failed on run {run_id_str[:8]} at {alert['timestamp_utc']}.",
+        "deliverable": (
+            "Identify and resolve the failing step, then re-run the job so BI snapshots and "
+            "Portal health status return to current."
         ),
         "details": (
             ("Pipeline job", job_name_str),
             ("Run ID", run_id_str[:8]),
-            ("Detected at (UTC)", str(alert["timestamp_utc"])),
+            ("Timestamp (UTC)", str(alert["timestamp_utc"])),
         ),
-        "next_steps": (
-            "Open the Dagster run log to check which step stopped and whether an upstream source was temporarily unavailable.",
-            "Re-run the job once resolved so the Portal health status returns to healthy.",
-        ),
-        "code_label": "Error summary",
+        "code_label": "Failure excerpt",
         "code_excerpt": err_str,
         "links": (
-            ("Open Dagster Run", f"/dagster/runs/{run_id_str}"),
-            ("Cookbook Triage Runbook", "/cookbook/runbooks/incident-quarantine-and-drift-triage/"),
+            ("Dagster Run Log", f"/dagster/runs/{run_id_str}"),
+            ("Cookbook Incident & Quarantine Triage", "/cookbook/runbooks/incident-quarantine-and-drift-triage/"),
         ),
     }
 
@@ -872,24 +868,23 @@ def evaluate_quarantine_triage(
         ticket = route_alert(code, f"Detected {cnt} quarantined records in DuckDB main_quarantine.")
         if ticket["subject"] in existing:
             continue
-        steward_name = humanize_steward_role(str(ticket.get("assigned_steward") or ""))
+        steward_name = str(ticket.get("steward_title") or resolve_steward_title(str(ticket.get("assigned_steward") or "")))
         friendly_desc = render_ticket_brief_html(
-            greeting=f"Hi {steward_name},",
             summary=(
-                f"Our overnight data quality check set aside {cnt} unmapped record(s) under {code.replace('_', ' ').lower()} "
-                "so official dashboards and reports stay accurate while we confirm the right mapping."
+                f"Overnight data quality checks quarantined {cnt} unmapped record(s) under {code} "
+                "so official dashboards and statutory marts remain unaffected."
+            ),
+            deliverable=(
+                "Confirm the authoritative crosswalk mapping for the unmapped source code(s) and "
+                "re-run the pipeline to clear the quarantine table."
             ),
             details=(
                 ("Assigned steward", steward_name),
                 ("Quarantined rows", str(cnt)),
                 ("Rule", code),
             ),
-            next_steps=(
-                "Review the quarantined records in OpenMetadata or Tabularis to identify the new source code.",
-                "Add the approved mapping to the campus crosswalk and re-run the nightly pipeline to clear the queue.",
-            ),
             links=(
-                ("Cookbook Quarantine Triage Runbook", "/cookbook/runbooks/incident-quarantine-and-drift-triage/"),
+                ("Cookbook Incident & Quarantine Triage", "/cookbook/runbooks/incident-quarantine-and-drift-triage/"),
                 ("Dagster Automation", "/dagster/automation"),
                 ("OpenMetadata Governance Catalog", "/governance/"),
             ),
@@ -1004,15 +999,12 @@ def evaluate_intake_governance(
                         "ticket_name": tname,
                         "comment_type": "Comment",
                         "content": render_ticket_brief_html(
-                            greeting="Hi there,",
                             summary=(
-                                f"Thank you for submitting your survey request. We could not read the proposed dates "
-                                f"({s_date} to {e_date}) cleanly ({exc})."
+                                f"Automated survey calendar screening could not parse the proposed window "
+                                f"({s_date} to {e_date}): {exc}."
                             ),
-                            details=(("Check marker", "[SURVEY COOLDOWN / CALENDAR NOTICE]"),),
-                            next_steps=(
-                                "Reply with the planned start and end dates in YYYY-MM-DD format so we can check the campus survey calendar.",
-                            ),
+                            deliverable="Reply with valid start and end dates in YYYY-MM-DD format so calendar screening can complete.",
+                            closing="Reference: [SURVEY COOLDOWN / CALENDAR NOTICE]",
                         ),
                     }
                 )
@@ -1032,20 +1024,17 @@ def evaluate_intake_governance(
                         "ticket_name": tname,
                         "comment_type": "Comment",
                         "content": render_ticket_brief_html(
-                            greeting="Hi there,",
                             summary=(
-                                f"Thank you for submitting the {inst_code} survey request ({s_date} to {e_date}). "
-                                "To help protect student response rates, our campus calendar check spotted an overlapping "
-                                "window or 30-day survey cooldown period."
+                                f"The proposed {inst_code} survey window ({s_date} to {e_date}) overlaps with an "
+                                "existing campus event or 30-day student survey cooldown period."
                             ),
-                            details=(
-                                ("Check marker", "[SURVEY COOLDOWN / CALENDAR NOTICE]"),
-                                *conflict_details,
+                            deliverable=(
+                                "Confirm revised launch dates or note whether an institutional exemption is requested "
+                                "for Registrar and IR review."
                             ),
-                            next_steps=(
-                                "Let us know if you would like to shift the launch window or review alternative dates with the Registrar and IR team.",
-                            ),
+                            details=conflict_details,
                             links=(("Survey Governance & Cooldown Policy", "/cookbook/governance/survey-governance-and-cooldown/"),),
+                            closing="Reference: [SURVEY COOLDOWN / CALENDAR NOTICE]",
                         ),
                     }
                 )

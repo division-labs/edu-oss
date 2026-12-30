@@ -236,8 +236,8 @@ def submit_cookbook_cycle_to_frappe(
 
     kanban_url = f"{frappe_public_origin}/kanban/" if frappe_public_origin else "/kanban/"
     description = render_ticket_brief_html(
-        greeting="Hi team,",
-        summary=f"This ticket tracks the {cycle_label} cycle for {page_title}.",
+        summary=f"Scheduled SOP cycle ticket for {page_title} ({cycle_label}).",
+        deliverable="Complete the checklist items below and record any required sign-offs before closing the cycle.",
         details=detail_items,
         next_steps=step_items,
         links=(

@@ -1218,10 +1218,10 @@ FRAPPE_ROLE_EMAILS: dict[str, str] = {
 
 def _submit_to_frappe(role: str, question: str, sql: str, superset_url: str | None = None) -> tuple[str, str]:
     steward, queue = _resolve_steward_for_sql(sql)
-    from frappe_client import humanize_steward_role, render_ticket_brief_html
+    from frappe_client import render_ticket_brief_html, resolve_steward_title
 
     client = SharedFrappeClient(FRAPPE_URL, timeout=10)
-    steward_name = humanize_steward_role(steward)
+    steward_name = resolve_steward_title(steward)
     links: list[tuple[str, str]] = [
         ("Superset Certified Dashboard", "/superset/dashboard/eduoss-executive-command-center/"),
         ("OpenMetadata Governance Catalog", "/governance/"),
@@ -1232,20 +1232,16 @@ def _submit_to_frappe(role: str, question: str, sql: str, superset_url: str | No
     q_snip = (question or "Sandbox Query")[:48]
     raised_by = FRAPPE_ROLE_EMAILS.get(role, f"{role}@eduoss.local")
     description = render_ticket_brief_html(
-        greeting=f"Hi {steward_name},",
-        summary=(
-            "A colleague explored a question in EduAI and requested a steward review before sharing "
-            "or citing the results."
+        summary="An EduAI sandbox query was submitted for Domain Steward verification prior to distribution.",
+        deliverable=(
+            "Verify the draft SQL against governed definitions and FERPA small-cell rules, then reply "
+            "with certification or requested revisions."
         ),
         details=(
             ("Assigned steward", steward_name),
-            ("Question asked", question or "Sandbox query"),
+            ("Question", question or "Sandbox query"),
         ),
-        next_steps=(
-            "Review the draft SQL below against our governed definitions and FERPA small-cell rules.",
-            "Reply directly on this ticket once verified or suggest any adjustments needed.",
-        ),
-        code_label="Draft SQL from EduAI",
+        code_label="Draft SQL",
         code_excerpt=sql,
         links=links,
     )

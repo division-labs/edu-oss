@@ -80,21 +80,17 @@ def assess_inbound_email_ferpa_risk(
             for r in reasons
         ]
         banner = render_ticket_brief_html(
-            greeting="Hi there,",
             summary=(
-                "Thank you for sending this request. To help protect student and financial aid privacy, "
-                "our intake check paused automated routing because this message may contain sensitive details "
-                "or a bulk data file."
+                "Automated intake routing paused because this message may include restricted student or financial aid "
+                "details or a bulk data file."
             ),
-            details=(
-                ("Check marker", "[FERPA / GLBA INTAKE NOTICE]"),
-                ("Items flagged for review", ", ".join(human_reasons)),
+            deliverable=(
+                "Domain Steward privacy review before triage. No action is needed from the requester unless "
+                "the steward requests a secure file transfer."
             ),
-            next_steps=(
-                "A Domain Steward will review this privately and let you know if any details should be moved to a secure upload.",
-                "No action is needed from you right now unless the steward follows up.",
-            ),
+            details=(("Detected indicators", ", ".join(human_reasons)),),
             links=(("Data Classification & FERPA Guide", "/cookbook/governance/data-classification-and-ferpa/"),),
+            closing="Reference: [FERPA / GLBA INTAKE NOTICE]",
         )
     return {"flagged": flagged, "reasons": reasons, "warning_banner": banner}
 
