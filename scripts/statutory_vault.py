@@ -1017,9 +1017,10 @@ def build_platform_status_from_lakehouse(
                     # Format `Season YYYY` when `dim_academic_calendar` holds matching term metadata.
                     if cal_exists and int(cal_exists[0]) > 0:
                         lbl_row = con.execute(
-                            "SELECT term_season_name, EXTRACT(YEAR FROM start_date)::INTEGER "
-                            "FROM main_gold.dim_academic_calendar WHERE term_code = ? LIMIT 1",
-                            # Parameterize active term code lookup safely.
+                            "SELECT term_season_name, MAX(calendar_year)::INTEGER "
+                            "FROM main_gold.dim_academic_calendar WHERE term_code = ? "
+                            # Group by season name and parameterize active term lookup safely.
+                            "GROUP BY term_season_name LIMIT 1",
                             [inferred_term],
                         ).fetchone()
                         # Build display label such as `Fall 2026` from season name and start year.

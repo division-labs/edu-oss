@@ -422,37 +422,16 @@ def render_portal_html(
     health_tooltip = health["tooltip"]
     freshness_text = format_portal_refresh_line(plat_status, tz_name=tz_name)
     initial_clock = format_campus_clock(tz_name)
-    # Gate quiet top-bar drilldown links strictly by role permissions.
-    can_open_settings = role == "admin"
-    can_open_dagster = role in {"admin", "ir_analyst_user"} or (
-        isinstance(console_levels, dict) and str(console_levels.get("dagster") or "none") != "none"
-    )
-    # Resolve root-relative Settings and Dagster target URLs.
-    settings_href = svc_href("/settings/", "eduai")
-    dagster_href = svc_href("/dagster/", "dagster")
-    # Render center perimeter label as quiet link for Admin or static text otherwise.
-    perimeter_html = (
-        f'<a class="perimeter-meta topbar-link" href="{html.escape(settings_href)}" '
-        f'title="RBAC &amp; perimeter settings">OIDC &middot; L1/L2 Perimeter</a>'
-        if can_open_settings
-        # Non-admin roles receive static non-interactive perimeter metadata.
-        else '<span class="perimeter-meta">OIDC &middot; L1/L2 Perimeter</span>'
-    )
-    # Build inner matte health dot and refresh readout span shared by link/static variants.
+    # Render center perimeter metadata and right freshness status as static non-clickable spans.
+    perimeter_html = '<span class="perimeter-meta">OIDC &middot; L1/L2 Perimeter</span>'
     freshness_inner = (
         f'<span class="edu-health-dot edu-health-dot-{health_state}" id="edu-health-dot" '
         f'data-health="{health_state}" aria-hidden="true"></span>'
         f'<span id="edu-freshness-text">{html.escape(freshness_text)}</span>'
     )
-    # Render right freshness readout as quiet Dagster link for Admin/Analyst roles.
+    # Wrap matte health dot and refresh readout with a concise hover tooltip.
     freshness_html = (
-        f'<a class="freshness-line topbar-link" id="edu-freshness-line" href="{html.escape(dagster_href)}" '
-        f'target="_blank" rel="noopener noreferrer" title="{html.escape(health_tooltip)}" '
-        # Bind ARIA label to the same concise health tooltip for screen readers.
-        f'aria-label="{html.escape(health_tooltip)}">{freshness_inner}</a>'
-        if can_open_dagster
-        # Provost and Dean roles see static status text with concise hover tooltip.
-        else f'<span class="freshness-line" id="edu-freshness-line" title="{html.escape(health_tooltip)}" '
+        f'<span class="freshness-line" id="edu-freshness-line" title="{html.escape(health_tooltip)}" '
         f'aria-label="{html.escape(health_tooltip)}">{freshness_inner}</span>'
     )
     cal_active_raw = cal_ctx.get("active_events", [])
@@ -1298,13 +1277,6 @@ def render_portal_html(
       white-space: nowrap;
       cursor: default;
     }}
-    .topbar-link {{
-      color: inherit;
-      text-decoration: none;
-      cursor: pointer;
-      transition: color 0.14s ease;
-    }}
-    .topbar-link:hover {{ color: var(--ink); }}
     @media (max-width: 860px) {{
       .freshness-bar {{
         position: static;
