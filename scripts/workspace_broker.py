@@ -1051,6 +1051,7 @@ def resolve_runtime_topology(cfg: BrokerConfig, docker: DockerSocketProxyClient)
         legacy_tags = (":0.4.0", ":0.5.0", ":0.5.0-rc.4", ":0.6.0-rc.1", ":0.6.0-rc.2")
         if ":" in vsc_img and vsc_img.endswith(legacy_tags) and running_tag:
             vsc_img = vsc_img.rsplit(":", 1)[0] + f":{running_tag}"
+        # Align Tabularis image tag to the same running broker tag when still on a release default.
         if ":" in tab_img and tab_img.endswith(legacy_tags) and running_tag:
             tab_img = tab_img.rsplit(":", 1)[0] + f":{running_tag}"
 
