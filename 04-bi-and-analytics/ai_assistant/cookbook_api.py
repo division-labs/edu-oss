@@ -215,31 +215,41 @@ def submit_cookbook_cycle_to_frappe(
     else:
         cookbook_url = f"{cookbook_public_url}/{slug}/"
 
-    lines = [
-        f"Cookbook SOP Template: {page_title} ({page_path})",
-        f"Cycle: {cycle_label}",
-        *([] if not eff_sop_id else [f"SOP Spec ID: {eff_sop_id}"]),
-        f"Template Provenance: revision={template_revision}, sha256={template_sha256[:12]}",
-        f"Cookbook Link: {cookbook_url}",
-        f"EduOSS Kanban: {frappe_public_origin}/kanban/",
-        "",
-        "Pre-Approved Checklist Items:",
+    from frappe_client import render_ticket_brief_html
+
+    detail_items: list[tuple[str, str]] = [
+        ("SOP template", f"{page_title} ({page_path})"),
+        ("Cycle", cycle_label),
     ]
-    current_sec = ""
-    for idx, item in enumerate(items, 1):
+    if eff_sop_id:
+        detail_items.append(("SOP ID", eff_sop_id))
+    detail_items.append(("Template version", f"revision {template_revision} ({template_sha256[:12]})"))
+
+    step_items: list[str] = []
+    for item in items:
         sec = str(item.get("section") or "").strip()
-        if sec and sec != current_sec:
-            lines.append(f"\n[{sec}]")
-            current_sec = sec
-        mark = "[x]" if item.get("checked") else "[ ]"
         step_id = str(item.get("step_id") or "").strip()
-        step_prefix = f"[{step_id}] " if step_id else ""
-        lines.append(f"{idx}. {mark} {step_prefix}{item.get('text', '')}")
+        mark = "[Done] " if item.get("checked") else ""
+        prefix_parts = [p for p in (sec, step_id) if p]
+        prefix = f"({' / '.join(prefix_parts)}) " if prefix_parts else ""
+        step_items.append(f"{mark}{prefix}{item.get('text', '')}")
+
+    kanban_url = f"{frappe_public_origin}/kanban/" if frappe_public_origin else "/kanban/"
+    description = render_ticket_brief_html(
+        greeting="Hi team,",
+        summary=f"This ticket tracks the {cycle_label} cycle for {page_title}.",
+        details=detail_items,
+        next_steps=step_items,
+        links=(
+            (f"Cookbook SOP: {page_title}", cookbook_url),
+            ("EduOSS Kanban Board", kanban_url),
+        ),
+    )
 
     raised_by = actor_email or role_emails.get(role, f"{role}@eduoss.local")
     ticket_id = client.create_ticket(
         subject=f"[Cycle: {cycle_label}] {page_title}",
-        description="\n".join(lines),
+        description=description,
         priority=eff_priority,
         agent_group=queue,
         ticket_type="Strategic Project Proposal",

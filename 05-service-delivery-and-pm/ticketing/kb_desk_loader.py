@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import html as _html
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Literal
 
@@ -185,6 +185,145 @@ def render_tiptap_html(markdown_text: str, *, placeholders: Mapping[str, str] | 
 def render_saved_reply_html(markdown_text: str, *, placeholders: Mapping[str, str] | None = None) -> str:
     """Render a Saved Reply template into clean TipTap HTML ready for 1-click insertion."""
     return render_tiptap_html(markdown_text, placeholders=placeholders)
+
+
+def ensure_tiptap_html(content: str) -> str:
+    """Convert plain text or Markdown into clean TipTap HTML while leaving existing HTML intact."""
+    stripped = str(content or "").strip()
+    if not stripped:
+        return ""
+    if stripped.startswith("<") and ">" in stripped:
+        return stripped
+    return render_tiptap_html(stripped)
+
+
+STEWARD_DISPLAY_NAMES: dict[str, str] = {
+    "IR_Director": "Director of Institutional Research",
+    "University_Registrar": "University Registrar",
+    "Financial_Aid_Director": "Director of Financial Aid",
+    "CFO_Budget": "Chief Financial Officer / Budget Office",
+    "Provost_Academic_Affairs": "Office of the Provost",
+    "Academic_Deans": "Academic Deans",
+    "CISO_InfoSec": "Information Security Office",
+    "ir_analyst_user": "Institutional Research Analyst",
+    "admin": "Platform Administrator",
+}
+
+
+def humanize_steward_role(raw_role: str) -> str:
+    """Translate internal steward slugs (such as `IR_Director`) into friendly titles."""
+    cleaned = str(raw_role or "").strip()
+    if not cleaned:
+        return "Institutional Research Team"
+    if cleaned in STEWARD_DISPLAY_NAMES:
+        return STEWARD_DISPLAY_NAMES[cleaned]
+    return cleaned.replace("_", " ").strip()
+
+
+def build_ticket_brief_markdown(
+    *,
+    summary: str,
+    greeting: str = "",
+    details: Sequence[tuple[str, str]] = (),
+    next_steps: Sequence[str] = (),
+    links: Sequence[tuple[str, str]] = (),
+    code_label: str = "",
+    code_excerpt: str = "",
+    closing: str = "",
+) -> str:
+    """Compose a calm, human-readable Markdown brief ready for Frappe TipTap HTML or email."""
+    blocks: list[str] = []
+    if greeting.strip():
+        blocks.append(greeting.strip())
+    if summary.strip():
+        blocks.append(summary.strip())
+
+    detail_lines = [f"- {label.strip()}: {val.strip()}" for label, val in details if label.strip() and val.strip()]
+    if detail_lines:
+        blocks.append("\n".join(detail_lines))
+
+    step_lines = [f"{idx}. {step.strip()}" for idx, step in enumerate(next_steps, 1) if step.strip()]
+    if step_lines:
+        blocks.append("Recommended next steps:\n\n" + "\n".join(step_lines))
+
+    if code_excerpt.strip():
+        heading = f"{code_label.strip()}:\n\n" if code_label.strip() else ""
+        excerpt = code_excerpt.strip().replace("```", "'''")
+        blocks.append(f"{heading}```\n{excerpt}\n```")
+
+    link_lines = [f"- [{label.strip()}]({url.strip()})" for label, url in links if label.strip() and url.strip()]
+    if link_lines:
+        blocks.append("Helpful links:\n\n" + "\n".join(link_lines))
+
+    if closing.strip():
+        blocks.append(closing.strip())
+
+    return "\n\n".join(blocks).strip()
+
+
+def render_ticket_brief_html(
+    *,
+    summary: str,
+    greeting: str = "",
+    details: Sequence[tuple[str, str]] = (),
+    next_steps: Sequence[str] = (),
+    links: Sequence[tuple[str, str]] = (),
+    code_label: str = "",
+    code_excerpt: str = "",
+    closing: str = "",
+) -> str:
+    """Render a friendly, structured ticket or comment brief into native Frappe TipTap HTML."""
+    md = build_ticket_brief_markdown(
+        summary=summary,
+        greeting=greeting,
+        details=details,
+        next_steps=next_steps,
+        links=links,
+        code_label=code_label,
+        code_excerpt=code_excerpt,
+        closing=closing,
+    )
+    return render_tiptap_html(md)
+
+
+def render_ticket_brief_text(
+    *,
+    summary: str,
+    greeting: str = "",
+    details: Sequence[tuple[str, str]] = (),
+    next_steps: Sequence[str] = (),
+    links: Sequence[tuple[str, str]] = (),
+    code_label: str = "",
+    code_excerpt: str = "",
+    closing: str = "",
+) -> str:
+    """Render the plain-text companion of a friendly ticket or email notification."""
+    blocks: list[str] = []
+    if greeting.strip():
+        blocks.append(greeting.strip())
+    if summary.strip():
+        blocks.append(summary.strip())
+
+    detail_lines = [f"- {label.strip()}: {val.strip()}" for label, val in details if label.strip() and val.strip()]
+    if detail_lines:
+        blocks.append("\n".join(detail_lines))
+
+    step_lines = [f"{idx}. {step.strip()}" for idx, step in enumerate(next_steps, 1) if step.strip()]
+    if step_lines:
+        blocks.append("Recommended next steps:\n" + "\n".join(step_lines))
+
+    if code_excerpt.strip():
+        heading = f"{code_label.strip()}:\n" if code_label.strip() else ""
+        blocks.append(f"{heading}{code_excerpt.strip()}")
+
+    link_lines = [f"- {label.strip()}: {url.strip()}" for label, url in links if label.strip() and url.strip()]
+    if link_lines:
+        blocks.append("Helpful links:\n" + "\n".join(link_lines))
+
+    if closing.strip():
+        blocks.append(closing.strip())
+
+    return "\n\n".join(blocks).strip()
 
 
 def _parse_markdown_with_frontmatter(path: Path) -> tuple[dict[str, object], str]:

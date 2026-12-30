@@ -71,12 +71,31 @@ def assess_inbound_email_ferpa_risk(
             reasons.append(f"attachment_ext:{suffix}")
 
     flagged = bool(reasons)
-    banner = (
-        "[FERPA / GLBA INTAKE NOTICE] Potential restricted student/aid data or bulk attachment detected "
-        f"({', '.join(reasons)}). Domain Steward must inspect and redact before triage."
-        if flagged
-        else ""
-    )
+    banner = ""
+    if flagged:
+        from kb_desk_loader import render_ticket_brief_html
+
+        human_reasons = [
+            f"attached {r.split(':', 1)[1]} file" if r.startswith("attachment_ext:") else r.replace("_", " ")
+            for r in reasons
+        ]
+        banner = render_ticket_brief_html(
+            greeting="Hi there,",
+            summary=(
+                "Thank you for sending this request. To help protect student and financial aid privacy, "
+                "our intake check paused automated routing because this message may contain sensitive details "
+                "or a bulk data file."
+            ),
+            details=(
+                ("Check marker", "[FERPA / GLBA INTAKE NOTICE]"),
+                ("Items flagged for review", ", ".join(human_reasons)),
+            ),
+            next_steps=(
+                "A Domain Steward will review this privately and let you know if any details should be moved to a secure upload.",
+                "No action is needed from you right now unless the steward follows up.",
+            ),
+            links=(("Data Classification & FERPA Guide", "/cookbook/governance/data-classification-and-ferpa/"),),
+        )
     return {"flagged": flagged, "reasons": reasons, "warning_banner": banner}
 
 

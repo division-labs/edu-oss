@@ -1218,20 +1218,40 @@ FRAPPE_ROLE_EMAILS: dict[str, str] = {
 
 def _submit_to_frappe(role: str, question: str, sql: str, superset_url: str | None = None) -> tuple[str, str]:
     steward, queue = _resolve_steward_for_sql(sql)
+    from frappe_client import humanize_steward_role, render_ticket_brief_html
+
     client = SharedFrappeClient(FRAPPE_URL, timeout=10)
-    sup_line = f"\n\nSuperset SQL Lab Draft:\n{superset_url}" if superset_url else ""
-    links = (
-        f"\nSuperset Certified Dashboard:\n{SUPERSET_PUBLIC_ORIGIN}/superset/dashboard/eduoss-executive-command-center/\n"
-        f"OpenMetadata Governance Catalog:\n{OPENMETADATA_PUBLIC_URL}/"
-    )
+    steward_name = humanize_steward_role(steward)
+    links: list[tuple[str, str]] = [
+        ("Superset Certified Dashboard", "/superset/dashboard/eduoss-executive-command-center/"),
+        ("OpenMetadata Governance Catalog", "/governance/"),
+        ("Cookbook Verification Guide", "/cookbook/guides/eduai-self-service-and-verification/"),
+    ]
+    if superset_url:
+        links.insert(0, ("Superset SQL Lab Draft", superset_url))
     q_snip = (question or "Sandbox Query")[:48]
     raised_by = FRAPPE_ROLE_EMAILS.get(role, f"{role}@eduoss.local")
-    ticket_id = client.create_ticket(
-        subject=f"[P3_Standard] AI Sandbox Verification ({steward}): {q_snip}",
-        description=(
-            f"Owning Domain Steward: {steward}\nQuestion:\n{question}\n\n"
-            f"Generated SQL (Sandbox):\n{sql}{sup_line}{links}"
+    description = render_ticket_brief_html(
+        greeting=f"Hi {steward_name},",
+        summary=(
+            "A colleague explored a question in EduAI and requested a steward review before sharing "
+            "or citing the results."
         ),
+        details=(
+            ("Assigned steward", steward_name),
+            ("Question asked", question or "Sandbox query"),
+        ),
+        next_steps=(
+            "Review the draft SQL below against our governed definitions and FERPA small-cell rules.",
+            "Reply directly on this ticket once verified or suggest any adjustments needed.",
+        ),
+        code_label="Draft SQL from EduAI",
+        code_excerpt=sql,
+        links=links,
+    )
+    ticket_id = client.create_ticket(
+        subject=f"[P3_Standard] AI Sandbox Verification ({steward_name}): {q_snip}",
+        description=description,
         priority="Medium",
         agent_group=queue,
         ticket_type="Ad-Hoc Data Request",

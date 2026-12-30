@@ -18,6 +18,14 @@ _SCRIPTS_DIR = str(_REPO_ROOT / "scripts")
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
+from kb_desk_loader import (
+    STEWARD_DISPLAY_NAMES as STEWARD_DISPLAY_NAMES,
+    ensure_tiptap_html as ensure_tiptap_html,
+    humanize_steward_role as humanize_steward_role,
+    render_ticket_brief_html as render_ticket_brief_html,
+    render_ticket_brief_text as render_ticket_brief_text,
+    render_tiptap_html as render_tiptap_html,
+)
 from runtime_secrets import get_secret
 from structured_log import get_logger, log_event
 
@@ -154,7 +162,7 @@ class SharedFrappeClient:
         """Create an `HD Ticket` in Frappe Helpdesk and return its assigned ticket identifier."""
         payload: dict[str, Any] = {
             "subject": subject[:140],
-            "description": description,
+            "description": ensure_tiptap_html(description),
             "priority": priority,
             "ticket_type": ticket_type,
         }
@@ -191,6 +199,6 @@ class SharedFrappeClient:
                 "comment_type": comment_type,
                 "reference_doctype": doctype,
                 "reference_name": name,
-                "content": content,
+                "content": ensure_tiptap_html(content),
             },
         )
