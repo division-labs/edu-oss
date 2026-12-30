@@ -1397,38 +1397,47 @@ def _submit_to_frappe(role: str, question: str, sql: str, superset_url: str | No
     Raises:
         requests.RequestException: If Frappe login or ticket creation fails.
     """
+    # Route SQL to its owning Domain Steward and resolve the declarative display title.
     steward, queue = _resolve_steward_for_sql(sql)
     from frappe_client import render_ticket_brief_html, resolve_steward_title
 
     client = SharedFrappeClient(FRAPPE_URL, timeout=10)
     steward_name = resolve_steward_title(steward)
+    # Build root-relative console links for the steward verification brief.
     links: list[tuple[str, str]] = [
         ("Superset Certified Dashboard", "/superset/dashboard/eduoss-executive-command-center/"),
         ("OpenMetadata Governance Catalog", "/governance/"),
         ("Cookbook Verification Guide", "/cookbook/guides/eduai-self-service-and-verification/"),
     ]
+    # Prepend direct Superset SQL Lab draft link when supplied by caller.
     if superset_url:
         links.insert(0, ("Superset SQL Lab Draft", superset_url))
     q_snip = (question or "Sandbox Query")[:48]
     # Map EduAI role to a seeded Frappe Contact/User email so `raised_by` passes
     # Frappe's DocType Link/Email validation.
     raised_by = FRAPPE_ROLE_EMAILS.get(role, f"{role}@eduoss.local")
+    # Render a deliverable-first TipTap HTML verification brief including the draft SQL.
     description = render_ticket_brief_html(
         summary="An EduAI sandbox query was submitted for Domain Steward verification prior to distribution.",
+        # Continue building structured Frappe ticket payload and metadata fields.
         deliverable=(
             "Verify the draft SQL against governed definitions and FERPA small-cell rules, then reply "
             "with certification or requested revisions."
         ),
+        # Attach assigned steward title, natural-language question, and fenced SQL excerpt.
         details=(
             ("Assigned steward", steward_name),
             ("Question", question or "Sandbox query"),
+        # Continue building structured Frappe ticket payload and metadata fields.
         ),
         code_label="Draft SQL",
         code_excerpt=sql,
         links=links,
     )
+    # Submit the verification ticket to Frappe Helpdesk under the owning steward queue.
     ticket_id = client.create_ticket(
         subject=f"[P3_Standard] AI Sandbox Verification ({steward_name}): {q_snip}",
+        # Continue building structured Frappe ticket payload and metadata fields.
         description=description,
         priority="Medium",
         agent_group=queue,

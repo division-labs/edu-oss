@@ -294,6 +294,7 @@ class FrappeClient(SharedFrappeClient):
             },
             timeout=15,
         )
+        # Normalize plain text or Markdown into clean TipTap HTML before posting.
         html_body = ensure_tiptap_html(content)
         if r.ok and any(content[:40] in str(c.get("content", "")) for c in r.json().get("data", [])):
             return
@@ -305,6 +306,7 @@ class FrappeClient(SharedFrappeClient):
                 "reference_ticket": ticket_id,
                 "commented_by": commented_by,
                 "is_pinned": is_pinned,
+                # Send normalized TipTap HTML content to Frappe REST endpoint.
                 "content": html_body,
             },
             timeout=15,
@@ -337,6 +339,7 @@ class FrappeClient(SharedFrappeClient):
             },
             timeout=15,
         )
+        # Normalize plain text or Markdown into clean TipTap HTML before posting.
         html_body = ensure_tiptap_html(content)
         if r.ok and any(content[:40] in str(c.get("content", "")) for c in r.json().get("data", [])):
             return
@@ -348,6 +351,7 @@ class FrappeClient(SharedFrappeClient):
                 "communication_type": "Communication",
                 "communication_medium": "Email",
                 "subject": f"Re: {subject}",
+                # Send normalized TipTap HTML content to Frappe REST endpoint.
                 "content": html_body,
                 "sent_or_received": sent_or_received,
                 "sender": sender,
@@ -1973,8 +1977,10 @@ def _fetch_superset_saved_query_urls() -> dict[str, str]:
             return {}
         # Map each Saved Query label to its public `/sqllab/?savedQueryId=<id>` URL.
         return {
+            # Emit root-relative Superset SQL Lab links so remote browsers resolve cleanly.
             str(item["label"]): f"/superset/sqllab/?savedQueryId={item['id']}"
             for item in r.json().get("result", [])
+            # Continue building structured Frappe ticket payload and metadata fields.
             if item.get("label") and item.get("id")
         }
     except requests.RequestException:
@@ -2099,8 +2105,10 @@ def main() -> None:
     # Resolve live Superset Saved Query deep-links (best-effort) for ticket bodies.
     sq_urls = _fetch_superset_saved_query_urls()
     sup_dash_url = "/superset/dashboard/eduoss-executive-command-center/"
+    # Map saved SQL Lab queries to root-relative paths with safe fallbacks.
     sq_census_audit = sq_urls.get("Census Control Totals & Pell Career Audit", "/superset/sqllab/")
     sq_census_hc = sq_urls.get("Official Census Headcount & SCH by Campus", "/superset/sqllab/")
+    # Continue building structured Frappe ticket payload and metadata fields.
     sq_retention = sq_urls.get("Fall-to-Fall FTFT Retention (FERPA Suppressed)", "/superset/sqllab/")
     sq_dfw = sq_urls.get("Gateway & Developmental Course DFW Bottlenecks", "/superset/sqllab/")
     sq_ntr = sq_urls.get("Net Tuition Revenue (Unfunded Discount vs Endowed Aid)", "/superset/sqllab/")
@@ -2138,19 +2146,24 @@ def main() -> None:
             (
                 "[P1_Critical] Registration Census Pipeline Outage — PgBouncer Pool Saturation",
                 render_ticket_brief_html(
+                    # Continue building structured Frappe ticket payload and metadata fields.
                     summary=(
                         "The overnight ELT job paused during the 10th-day census window after PgBouncer "
                         "reached its client connection limit on Server 1."
                     ),
+                    # State the explicit deliverable required to close this ticket.
                     deliverable="Restore PgBouncer pool headroom and confirm the next nightly ELT run completes cleanly.",
+                    # Attach structured steward and governance metadata pairs.
                     details=(
                         ("Pipeline job", "eduoss_daily_elt_job"),
                         ("Priority", "Critical (Census window)"),
                     ),
+                    # List actionable troubleshooting or verification steps.
                     next_steps=(
                         "Check PgBouncer pool saturation on port 6432 and confirm clean connection teardown.",
                         "Re-run the overnight job and confirm the Portal health status returns to current.",
                     ),
+                    # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
                         ("Dagster Automation", "/dagster/automation"),
                         ("Cookbook Quarantine & Incident Triage Runbook", "/cookbook/runbooks/incident-quarantine-and-drift-triage/"),
@@ -2172,20 +2185,24 @@ def main() -> None:
                 q_census["subject"],
                 render_ticket_brief_html(
                     summary=str(q_census["details"]),
+                    # State the explicit deliverable required to close this ticket.
                     deliverable=(
                         "Reconcile the 3-record variance and document either a late-drop explanation "
                         "or dual-control approval for a v2 census restatement."
                     ),
+                    # Attach structured steward and governance metadata pairs.
                     details=(
                         ("Assigned steward", str(q_census["steward_title"])),
                         ("Approval required", "Dual control (University Registrar and Director of Institutional Research)"),
                         ("Reference guide", "Census vs. Live Data Guide"),
                     ),
+                    # List actionable troubleshooting or verification steps.
                     next_steps=(
                         "Compare the frozen census cohort against live SIS registrations in Superset SQL Lab.",
                         "Confirm whether the 3 records reflect late retroactive drops or an upstream ETL defect.",
                         "If a material defect is confirmed, record a dual-control restatement to v2 per the Cookbook policy.",
                     ),
+                    # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
                         ("Superset SQL Lab: Census Control Audit", sq_census_audit),
                         ("Cookbook: Snapshot & Restatement Policy", "/cookbook/architecture/snapshot-and-restatement/"),
@@ -2206,18 +2223,23 @@ def main() -> None:
             (
                 "[P2_Urgent] External Institutional Survey: IPEDS Fall Enrollment (EF) & CDS Sign-Off",
                 render_ticket_brief_html(
+                    # Continue building structured Frappe ticket payload and metadata fields.
                     summary=(
                         "Annual IPEDS Fall Enrollment (EF) and Common Data Set figures are ready from the "
                         "frozen official census snapshot (v1)."
                     ),
+                    # State the explicit deliverable required to close this ticket.
                     deliverable="Provost Office sign-off and archival of the NCES DCS submission receipt in the Statutory Vault.",
+                    # Attach structured steward and governance metadata pairs.
                     details=(
                         ("Filing scope", "IPEDS EF1 and Common Data Set Sections B & C"),
                         ("Survey track", "Statutory filing (exempt from campus survey cooldown)"),
                     ),
+                    # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
                         ("Superset Certified Executive Dashboard", sup_dash_url),
                         ("Superset SQL Lab: Census Headcount & SCH", sq_census_hc),
+                        # Continue building structured Frappe ticket payload and metadata fields.
                         ("Cookbook SOP-01: IPEDS Fall Enrollment", "/cookbook/runbooks/sop-01-ipeds-fall-enrollment/"),
                         ("OpenMetadata: IPEDS Census & Retention", "/governance/"),
                     ),
@@ -2237,12 +2259,15 @@ def main() -> None:
                 q_fund["subject"],
                 render_ticket_brief_html(
                     summary=str(q_fund["details"]),
+                    # State the explicit deliverable required to close this ticket.
                     deliverable="Confirm whether INST-NEW-9999 maps to Unrestricted Operating or Restricted Endowed aid and update ref_aid_fund_codes.",
+                    # Attach structured steward and governance metadata pairs.
                     details=(
                         ("Assigned steward", str(q_fund["steward_title"])),
                         ("Unmapped code", "INST-NEW-9999"),
                         ("Target crosswalk", "ref_aid_fund_codes"),
                     ),
+                    # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
                         ("Dagster Quarantine & Drift Sensors", "/dagster/automation"),
                         ("Cookbook: Quarantine & Drift Triage Runbook", "/cookbook/runbooks/incident-quarantine-and-drift-triage/"),
@@ -2264,11 +2289,14 @@ def main() -> None:
                 q_r2t4["subject"],
                 render_ticket_brief_html(
                     summary=str(q_r2t4["details"]),
+                    # State the explicit deliverable required to close this ticket.
                     deliverable="Review the 14 flagged student records via the restricted Financial Aid analyst role ahead of the federal 45-day R2T4 deadline.",
+                    # Attach structured steward and governance metadata pairs.
                     details=(
                         ("Assigned steward", str(q_r2t4["steward_title"])),
                         ("Privacy tier", "L4 Restricted (excluded from BI and EduAI)"),
                     ),
+                    # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
                         ("Cookbook: Data Classification & FERPA Policy", "/cookbook/governance/data-classification-and-ferpa/"),
                         ("OpenMetadata: Financial Aid Awards View", "/governance/"),
@@ -2289,12 +2317,15 @@ def main() -> None:
                 q_prog["subject"],
                 render_ticket_brief_html(
                     summary=str(q_prog["details"]),
+                    # State the explicit deliverable required to close this ticket.
                     deliverable="Confirm the CIP code and IPEDS award level for CERT-DSCI-AI and update seed_program_plan_crosswalk.csv.",
+                    # Attach structured steward and governance metadata pairs.
                     details=(
                         ("Assigned steward", str(q_prog["steward_title"])),
                         ("Program code", "CERT-DSCI-AI"),
                         ("Target crosswalk", "seed_program_plan_crosswalk.csv"),
                     ),
+                    # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
                         ("Cookbook: Quarantine & Drift Triage Runbook", "/cookbook/runbooks/incident-quarantine-and-drift-triage/"),
                         ("OpenMetadata: Unmapped Programs Quarantine", "/governance/"),
@@ -2314,11 +2345,14 @@ def main() -> None:
             (
                 "[P3_Standard] Why does Fall 2025 Engineering Headcount differ from Live Banner?",
                 render_ticket_brief_html(
+                    # Continue building structured Frappe ticket payload and metadata fields.
                     summary=(
                         "The College of Engineering reported 18 fewer students on Superset Tab 1 than in today's "
                         "live Banner operational query."
                     ),
+                    # State the explicit deliverable required to close this ticket.
                     deliverable="Verify whether the 18 registrations occurred after the 10th-day census freeze and share the reconciliation explanation.",
+                    # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
                         ("Superset Certified Dashboard", sup_dash_url),
                         ("Cookbook FAQ: Census vs. Live Data", "/cookbook/guides/faq-census-vs-live-data/"),
@@ -2339,15 +2373,19 @@ def main() -> None:
             (
                 "[P3_Standard] Campus Survey Request: NSSE Spring Administration (IRB-2026-0412)",
                 render_ticket_brief_html(
+                    # Continue building structured Frappe ticket payload and metadata fields.
                     summary=(
                         "Campus survey approval request for the Spring NSSE administration covering First-Year "
                         "and Senior cohorts under IRB-2026-0412."
                     ),
+                    # State the explicit deliverable required to close this ticket.
                     deliverable="Confirm final spring launch dates after IRB Chair sign-off.",
+                    # Attach structured steward and governance metadata pairs.
                     details=(
                         ("IRB protocol", "IRB-2026-0412"),
                         ("Governance checks", "30-day survey cooldown and FERPA directory opt-outs verified"),
                     ),
+                    # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
                         ("Cookbook: Data Request Prioritization Policy", "/cookbook/guides/policy-data-request-prioritization/"),
                         ("OpenMetadata: Survey Frame & Responses", "/governance/"),
@@ -2368,11 +2406,14 @@ def main() -> None:
             (
                 "[P3_Standard] Enable Engineering Dean RLS Role in Superset BI",
                 render_ticket_brief_html(
+                    # Continue building structured Frappe ticket payload and metadata fields.
                     summary=(
                         "Access request for college-scoped Superset dashboards for the Dean of Engineering "
                         "(College of Engineering rows only, with Finance Net Tuition restricted)."
                     ),
+                    # State the explicit deliverable required to close this ticket.
                     deliverable="Provision EduOSS_Dean_ENG role and verify Engineering row-level security isolation.",
+                    # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
                         ("Superset Certified Dashboard", sup_dash_url),
                         ("Cookbook: Campus Data Literacy Guide", "/cookbook/guides/campus-data-literacy/"),
@@ -2392,11 +2433,14 @@ def main() -> None:
             (
                 "[P2_Urgent] Gateway Calculus & Chemistry DFW Spike Investigation (Fall 2025)",
                 render_ticket_brief_html(
+                    # Continue building structured Frappe ticket payload and metadata fields.
                     summary=(
                         "Provost Student Success taskforce requested a primary-component DFW breakdown for "
                         "MATH-140 and CHEM-111 to guide Supplemental Instruction tutor placement."
                     ),
+                    # State the explicit deliverable required to close this ticket.
                     deliverable="Certified gateway DFW summary excluding zero-credit paired labs and incorporating amended grades.",
+                    # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
                         ("Superset SQL Lab: Gateway DFW Bottlenecks", sq_dfw),
                         ("Cookbook Glossary: DFW Rate", "/cookbook/governance/business-glossary-and-metrics/#dfw_rate"),
@@ -2417,11 +2461,14 @@ def main() -> None:
             (
                 "[P3_Standard] EduAI Verification: Fall-to-Fall Retention Equity Gap by Pell Status",
                 render_ticket_brief_html(
+                    # Continue building structured Frappe ticket payload and metadata fields.
                     summary=(
                         "Provost Office drafted a Fall-to-Fall retention comparison by college and entering "
                         "Pell status in EduAI and requested steward verification before Board packet inclusion."
                     ),
+                    # State the explicit deliverable required to close this ticket.
                     deliverable="Confirm FERPA n < 10 suppression and official retention mart parity prior to Board distribution.",
+                    # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
                         ("Superset SQL Lab: FTFT Retention", sq_retention),
                         ("Cookbook: EduAI Self-Service & Verification Guide", "/cookbook/guides/eduai-self-service-and-verification/"),
@@ -2442,11 +2489,14 @@ def main() -> None:
             (
                 "[P3_Standard] Curriculum Proposal: Separate Endowed Aid from Unfunded Tuition Discount",
                 render_ticket_brief_html(
+                    # Continue building structured Frappe ticket payload and metadata fields.
                     summary=(
                         "Budget and Provost offices requested separate reporting for donor-funded Restricted Endowed "
                         "scholarships versus Unrestricted Operating tuition discounting."
                     ),
+                    # State the explicit deliverable required to close this ticket.
                     deliverable="Reconcile AY 2025 Net Tuition Revenue split by FDM fund classification and certify Tab 4.",
+                    # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
                         ("Superset SQL Lab: Net Tuition Revenue", sq_ntr),
                         ("Cookbook Glossary: Net Tuition Revenue", "/cookbook/governance/business-glossary-and-metrics/#net_tuition_revenue"),
@@ -2466,14 +2516,18 @@ def main() -> None:
             (
                 "[P4_Strategic] New Integration: Technolutions Slate CRM to Cloud Lakehouse Migration",
                 render_ticket_brief_html(
+                    # Continue building structured Frappe ticket payload and metadata fields.
                     summary=(
                         "Approved 12-week Slate CRM onboarding roadmap across 4 Epics with a WIP limit of "
                         "2 active items per analyst. HECVAT 4 and GLBA review with the CISO is scheduled for Weeks 1 and 2."
                     ),
+                    # State the explicit deliverable required to close this ticket.
                     deliverable="Complete CISO HECVAT 4 review and finalize Bronze contract mapping for Slate CRM.",
+                    # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
                         ("EduOSS Hub", "/hub/"),
                         ("EduOSS Kanban Board", "/kanban/"),
+                        # Continue building structured Frappe ticket payload and metadata fields.
                         ("Superset Admissions Funnel", sup_dash_url),
                         ("OpenMetadata: Slate CRM API", "/governance/"),
                     ),
@@ -2492,11 +2546,14 @@ def main() -> None:
             (
                 "[P4_Strategic] State SLDS 10-Rule Edit Check & NSC StudentTracker Automation",
                 render_ticket_brief_html(
+                    # Continue building structured Frappe ticket payload and metadata fields.
                     summary=(
                         "Automate monthly NSC StudentTracker 3.0 exchanges and strict-mode State SLDS "
                         "10-rule edit-check receipts inside Dagster."
                     ),
+                    # State the explicit deliverable required to close this ticket.
                     deliverable="Passing automated Dagster exports with 10-rule SLDS validation and NSC H1/D1/T1 audit receipts.",
+                    # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
                         ("Cookbook SOP-02: State SLDS & NSC Exchange", "/cookbook/runbooks/sop-02-state-slds-and-nsc-exchange/"),
                         ("Dagster Automation", "/dagster/automation"),
@@ -2516,10 +2573,12 @@ def main() -> None:
                 # Prior-term IPEDS statutory compliance ticket swept to warm Archived status.
                 "[P1_Compliance] Prior-Term IPEDS Spring Completions & 12-Month Enrollment Sign-Off",
                 render_ticket_brief_html(
+                    # Continue building structured Frappe ticket payload and metadata fields.
                     summary=(
                         "Prior-term IPEDS Spring Collection filing is complete and its DCS confirmation receipt "
                         "is archived in the Statutory Vault. Moved from Closed to Archived after 7 days."
                     ),
+                    # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
                         ("Cookbook SOP-01: IPEDS Reporting", "/cookbook/runbooks/sop-01-ipeds-fall-enrollment/"),
                         ("Dagster Automation", "/dagster/automation"),
@@ -2539,10 +2598,12 @@ def main() -> None:
                 # Prior-term Engineering DFW review ticket swept to warm Archived status.
                 "[P3_AdHoc] Prior-Term College of Engineering Course Bottleneck & DFW Review",
                 render_ticket_brief_html(
+                    # Continue building structured Frappe ticket payload and metadata fields.
                     summary=(
                         "Prior-term gateway STEM DFW breakdown (with FERPA n < 10 suppression) delivered for "
                         "the College of Engineering academic planning retreat. Moved to Ticket Archive after 7 days."
                     ),
+                    # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(("Superset Executive Dashboard", sup_dash_url),),
                 ),
                 # Medium-priority Curriculum steward ticket raised by Engineering Dean.

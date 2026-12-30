@@ -92,25 +92,30 @@ def assess_inbound_email_ferpa_risk(
         if suffix in RISKY_ATTACHMENT_EXTENSIONS:
             reasons.append(f"attachment_ext:{suffix}")
 
+    # Build a calm TipTap HTML privacy screening note when any indicator triggered.
     flagged = bool(reasons)
     banner = ""
     if flagged:
         from kb_desk_loader import render_ticket_brief_html
 
+        # Convert internal indicator codes into plain-English labels for the steward note.
         human_reasons = [
             f"attached {r.split(':', 1)[1]} file" if r.startswith("attachment_ext:") else r.replace("_", " ")
             for r in reasons
         ]
+        # Render structured zero-blame privacy pause brief with quiet closing marker.
         banner = render_ticket_brief_html(
             summary=(
                 "Automated intake routing paused because this message may include restricted student or financial aid "
                 "details or a bulk data file."
             ),
+            # State the exact steward deliverable and confirm no requester action is needed yet.
             deliverable=(
                 "Domain Steward privacy review before triage. No action is needed from the requester unless "
                 "the steward requests a secure file transfer."
             ),
             details=(("Detected indicators", ", ".join(human_reasons)),),
+            # Attach root-relative FERPA policy link and machine-readable idempotency reference.
             links=(("Data Classification & FERPA Guide", "/cookbook/governance/data-classification-and-ferpa/"),),
             closing="Reference: [FERPA / GLBA INTAKE NOTICE]",
         )

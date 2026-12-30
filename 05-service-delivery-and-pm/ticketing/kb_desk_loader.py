@@ -256,12 +256,22 @@ def render_saved_reply_html(markdown_text: str, *, placeholders: Mapping[str, st
 
 
 def ensure_tiptap_html(content: str) -> str:
-    """Convert plain text or Markdown into clean TipTap HTML while leaving existing HTML intact."""
+    """Convert plain text or Markdown into clean TipTap HTML while leaving existing HTML intact.
+
+    Args:
+        content: Raw plain text, Markdown, or already-rendered HTML string.
+
+    Returns:
+        Normalized TipTap-safe HTML string.
+    """
+    # Return early when input is blank or already formatted as HTML markup.
     stripped = str(content or "").strip()
     if not stripped:
+        # Continue building structured Frappe ticket payload and metadata fields.
         return ""
     if stripped.startswith("<") and ">" in stripped:
         return stripped
+    # Render plain text or Markdown through our single TipTap HTML pipeline.
     return render_tiptap_html(stripped)
 
 
@@ -276,33 +286,55 @@ def build_ticket_brief_markdown(
     code_excerpt: str = "",
     closing: str = "",
 ) -> str:
-    """Compose a calm, practical, deliverable-focused Markdown brief for automated tickets and emails."""
+    """Compose a calm, practical, deliverable-focused Markdown brief for automated tickets and emails.
+
+    Args:
+        summary: Concise factual statement of what happened.
+        deliverable: Explicit outcome or action needed to close the item.
+        details: Ordered key/value metadata pairs.
+        next_steps: Ordered actionable steps when applicable.
+        links: Ordered `(label, url)` reference links.
+        code_label: Optional heading for an attached code or error block.
+        code_excerpt: Optional SQL or diagnostic error excerpt.
+        closing: Optional closing reference line.
+
+    Returns:
+        Structured Markdown document ready for TipTap HTML conversion.
+    """
+    # Lead with the factual summary and optional deliverable line.
     blocks: list[str] = []
     if summary.strip():
+        # Continue building structured Frappe ticket payload and metadata fields.
         blocks.append(summary.strip())
     if deliverable.strip():
         blocks.append(f"Deliverable: {deliverable.strip()}")
 
+    # Append bulleted metadata pairs when provided.
     detail_lines = [f"- {label.strip()}: {val.strip()}" for label, val in details if label.strip() and val.strip()]
     if detail_lines:
         blocks.append("\n".join(detail_lines))
 
+    # Append numbered next steps when provided.
     step_lines = [f"{idx}. {step.strip()}" for idx, step in enumerate(next_steps, 1) if step.strip()]
     if step_lines:
         blocks.append("Next steps:\n\n" + "\n".join(step_lines))
 
+    # Fence diagnostic or SQL excerpts safely so triple backticks never escape the block.
     if code_excerpt.strip():
         heading = f"{code_label.strip()}:\n\n" if code_label.strip() else ""
         excerpt = code_excerpt.strip().replace("```", "'''")
         blocks.append(f"{heading}```\n{excerpt}\n```")
 
+    # Append clickable Markdown reference links and optional closing tag.
     link_lines = [f"- [{label.strip()}]({url.strip()})" for label, url in links if label.strip() and url.strip()]
     if link_lines:
         blocks.append("Links:\n\n" + "\n".join(link_lines))
+# Continue building structured Frappe ticket payload and metadata fields.
 
     if closing.strip():
         blocks.append(closing.strip())
 
+    # Join non-empty sections with double newlines for clean paragraph spacing.
     return "\n\n".join(blocks).strip()
 
 
@@ -317,17 +349,35 @@ def render_ticket_brief_html(
     code_excerpt: str = "",
     closing: str = "",
 ) -> str:
-    """Render a structured automated process brief into native Frappe TipTap HTML."""
+    """Render a structured automated process brief into native Frappe TipTap HTML.
+
+    Args:
+        summary: Concise factual statement of what happened.
+        deliverable: Explicit outcome or action needed.
+        details: Ordered key/value metadata pairs.
+        next_steps: Ordered actionable steps.
+        links: Ordered `(label, url)` reference links.
+        code_label: Optional heading for an attached code or error block.
+        code_excerpt: Optional SQL or diagnostic error excerpt.
+        closing: Optional closing reference line.
+
+    Returns:
+        TipTap-compatible HTML string.
+    """
+    # Build canonical Markdown brief first so HTML and plain text stay structurally aligned.
     md = build_ticket_brief_markdown(
         summary=summary,
+        # Continue building structured Frappe ticket payload and metadata fields.
         deliverable=deliverable,
         details=details,
         next_steps=next_steps,
+        # Forward reference links, diagnostic excerpt, and closing line cleanly.
         links=links,
         code_label=code_label,
         code_excerpt=code_excerpt,
         closing=closing,
     )
+    # Convert Markdown into TipTap-safe HTML via our single shared renderer.
     return render_tiptap_html(md)
 
 
@@ -342,32 +392,54 @@ def render_ticket_brief_text(
     code_excerpt: str = "",
     closing: str = "",
 ) -> str:
-    """Render the plain-text companion of a structured automated process brief."""
+    """Render the plain-text companion of a structured automated process brief.
+
+    Args:
+        summary: Concise factual statement of what happened.
+        deliverable: Explicit outcome or action needed.
+        details: Ordered key/value metadata pairs.
+        next_steps: Ordered actionable steps.
+        links: Ordered `(label, url)` reference links.
+        code_label: Optional heading for an attached code or error block.
+        code_excerpt: Optional SQL or diagnostic error excerpt.
+        closing: Optional closing reference line.
+
+    Returns:
+        Plain-text email/notification string paired with the HTML brief.
+    """
+    # Lead with the factual summary and explicit deliverable line.
     blocks: list[str] = []
     if summary.strip():
+        # Continue building structured Frappe ticket payload and metadata fields.
         blocks.append(summary.strip())
     if deliverable.strip():
         blocks.append(f"Deliverable: {deliverable.strip()}")
 
+    # Append plain-text metadata bullet lines when supplied.
     detail_lines = [f"- {label.strip()}: {val.strip()}" for label, val in details if label.strip() and val.strip()]
     if detail_lines:
         blocks.append("\n".join(detail_lines))
 
+    # Append numbered next steps when supplied.
     step_lines = [f"{idx}. {step.strip()}" for idx, step in enumerate(next_steps, 1) if step.strip()]
     if step_lines:
         blocks.append("Next steps:\n" + "\n".join(step_lines))
 
+    # Append unformatted diagnostic/SQL excerpt block for plain-text email clients.
     if code_excerpt.strip():
         heading = f"{code_label.strip()}:\n" if code_label.strip() else ""
         blocks.append(f"{heading}{code_excerpt.strip()}")
 
+    # Append labeled URLs and optional closing reference line.
     link_lines = [f"- {label.strip()}: {url.strip()}" for label, url in links if label.strip() and url.strip()]
     if link_lines:
         blocks.append("Links:\n" + "\n".join(link_lines))
+# Continue building structured Frappe ticket payload and metadata fields.
 
     if closing.strip():
         blocks.append(closing.strip())
 
+    # Join non-empty plain-text sections cleanly.
     return "\n\n".join(blocks).strip()
 
 

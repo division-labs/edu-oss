@@ -314,32 +314,39 @@ def submit_cookbook_cycle_to_frappe(
     else:
         cookbook_url = f"{cookbook_public_url}/{slug}/"
 
+    # Import shared TipTap brief formatter to structure the SOP cycle ticket body.
     from frappe_client import render_ticket_brief_html
 
     detail_items: list[tuple[str, str]] = [
         ("SOP template", f"{page_title} ({page_path})"),
         ("Cycle", cycle_label),
     ]
+    # Include SOP identifier and template provenance for reproducible audits.
     if eff_sop_id:
         detail_items.append(("SOP ID", eff_sop_id))
     detail_items.append(("Template version", f"revision {template_revision} ({template_sha256[:12]})"))
 
+    # Flatten checklist items with section and step_id prefixes for numbered TipTap HTML.
     step_items: list[str] = []
     for item in items:
         sec = str(item.get("section") or "").strip()
         step_id = str(item.get("step_id") or "").strip()
+        # Preserve completion prefix and optional section/step context on each item.
         mark = "[Done] " if item.get("checked") else ""
         prefix_parts = [p for p in (sec, step_id) if p]
         prefix = f"({' / '.join(prefix_parts)}) " if prefix_parts else ""
         step_items.append(f"{mark}{prefix}{item.get('text', '')}")
 
+    # Render deliverable-first TipTap HTML with root-relative Cookbook and Kanban links.
     kanban_url = f"{frappe_public_origin}/kanban/" if frappe_public_origin else "/kanban/"
     description = render_ticket_brief_html(
         summary=f"Scheduled SOP cycle ticket for {page_title} ({cycle_label}).",
         deliverable="Complete the checklist items below and record any required sign-offs before closing the cycle.",
+        # Pass structured provenance metadata, checklist steps, and deep links.
         details=detail_items,
         next_steps=step_items,
         links=(
+            # Continue building structured Frappe ticket payload and metadata fields.
             (f"Cookbook SOP: {page_title}", cookbook_url),
             ("EduOSS Kanban Board", kanban_url),
         ),
@@ -349,8 +356,10 @@ def submit_cookbook_cycle_to_frappe(
     raised_by = actor_email or role_emails.get(role, f"{role}@eduoss.local")
     ticket_id = client.create_ticket(
         subject=f"[Cycle: {cycle_label}] {page_title}",
+        # Send rendered TipTap HTML alongside resolved priority and steward queue.
         description=description,
         priority=eff_priority,
+        # Continue building structured Frappe ticket payload and metadata fields.
         agent_group=queue,
         ticket_type="Strategic Project Proposal",
         raised_by=raised_by,

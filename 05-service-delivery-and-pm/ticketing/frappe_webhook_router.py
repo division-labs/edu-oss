@@ -39,18 +39,30 @@ def load_intake_config(path: Path | None = None) -> dict[str, object]:
 
 
 def resolve_steward_title(role_code: str, config: dict[str, object] | None = None) -> str:
-    """Resolve a human-readable steward title declaratively from `intake_schemas.yaml`."""
+    """Resolve a human-readable steward title declaratively from `intake_schemas.yaml`.
+
+    Args:
+        role_code: Internal steward role identifier (for example ``IR_Director``).
+        config: Optional parsed ``intake_schemas.yaml`` dictionary.
+
+    Returns:
+        Configured institutional steward title or normalized fallback string.
+    """
+    # Return default office label when no steward role code was provided.
     cleaned = str(role_code or "").strip()
     if not cleaned:
         return "Institutional Research"
+    # Look up matching `steward_title` across domain entries in `intake_schemas.yaml`.
     cfg = config or load_intake_config()
     stewards = cfg.get("steward_routing_by_domain", {})
     if isinstance(stewards, dict):
         for meta in stewards.values():
+            # Return explicit blueprint/YAML title whenever configured for this role.
             if isinstance(meta, dict) and str(meta.get("steward_role") or "").strip() == cleaned:
                 title = str(meta.get("steward_title") or "").strip()
                 if title:
                     return title
+    # Fall back cleanly to space-separated words for custom unmapped roles.
     return cleaned.replace("_", " ").strip()
 
 
@@ -101,9 +113,11 @@ def route_quarantine_alert(
                 priority=str(rule["default_sla"]),
                 domain=domain,
                 assigned_steward=role_code,
+                # Include declarative steward display title alongside canonical queue/runbook.
                 steward_title=resolve_steward_title(role_code, cfg),
                 queue=queue,
                 dual_control_required=bool(rule.get("dual_control_required", False)),
+                # Continue building structured Frappe ticket payload and metadata fields.
                 runbook=str(rule.get("auto_attach_runbook", "")),
                 details=details,
             )
@@ -115,8 +129,10 @@ def route_quarantine_alert(
         priority="P2_Urgent",
         domain="Institutional_Reporting_and_KPIs",
         assigned_steward="IR_Director",
+        # Attach declarative fallback steward title from `intake_schemas.yaml`.
         steward_title=resolve_steward_title("IR_Director", cfg),
         queue="ir-core-analytics",
+        # Continue building structured Frappe ticket payload and metadata fields.
         dual_control_required=False,
         runbook="FAQ-Census-vs-Live-Data.md",
         details=details,

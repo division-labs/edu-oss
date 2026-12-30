@@ -262,6 +262,7 @@ class SharedFrappeClient:
         # Assemble core `HD Ticket` fields enforcing Frappe's 140-char subject limit.
         payload: dict[str, Any] = {
             "subject": subject[:140],
+            # Normalize plain text or Markdown descriptions into Frappe TipTap HTML.
             "description": ensure_tiptap_html(description),
             "priority": priority,
             "ticket_type": ticket_type,
