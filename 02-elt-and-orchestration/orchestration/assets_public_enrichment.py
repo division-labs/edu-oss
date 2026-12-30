@@ -11,6 +11,10 @@ from typing import Any
 import duckdb
 from dagster import AssetExecutionContext, asset
 
+_ELT_ROOT = Path(__file__).resolve().parent.parent
+if str(_ELT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ELT_ROOT))
+
 from orchestration.context import REPO_ROOT, _duckdb_path
 
 # Canonical empty-table DDL used when EDUOSS_ENABLE_PUBLIC_APIS=off so dbt builds never break
