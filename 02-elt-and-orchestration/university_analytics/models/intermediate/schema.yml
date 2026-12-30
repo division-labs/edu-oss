@@ -576,7 +576,8 @@ models:
         tests:
           - not_null
           - accepted_values:
-              values: ['HOME_ORIGIN', 'CURRENT_RESIDENCE', 'MAILING_FIRST', 'ORIGIN_STRICT']
+              arguments:
+                values: ['HOME_ORIGIN', 'CURRENT_RESIDENCE', 'MAILING_FIRST', 'ORIGIN_STRICT']
       - name: canonical_person_id
         description: "Authoritative merged student person_id."
         tests:
@@ -590,4 +591,5 @@ models:
         tests:
           - not_null
           - accepted_values:
-              values: ['EXACT_STREET', 'INTERPOLATED_STREET', 'ZCTA_FALLBACK', 'COUNTY_FALLBACK', 'UNMAPPED_NON_US', 'UNMAPPED_MISSING']
+              arguments:
+                values: ['EXACT_STREET', 'INTERPOLATED_STREET', 'ZCTA_FALLBACK', 'COUNTY_FALLBACK', 'UNMAPPED_NON_US', 'UNMAPPED_MISSING']

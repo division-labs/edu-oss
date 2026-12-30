@@ -373,3 +373,62 @@ glossary:
         - name: "34 CFR Part 99 (FERPA) & NIST IR 8496"
           endpoint: "https://www.ecfr.gov/current/title-34/subtitle-A/part-99"
       definition: "OpenMetadata-governed downstream column classification reference table mapping every table_schema, table_name, and column_name to Sensitivity (L1-L4), FERPA (T1-T4), and PII/RHI/PHI/TitleIV flags so analysts compute MAX classification during QA."
+
+    - id: fvt_ge_readiness
+      name: Federal Financial Value Transparency & Gainful Employment (34 CFR Part 668)
+      domain_owner: IR_Director
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L1_Public
+      snapshot_rule: census
+      dbt_models: ["mart_fvt_ge_readiness", "dim_state_higher_ed_benchmarks", "dim_program_earnings_benchmarks"]
+      related_terms: ["program_portfolio_viability"]
+      references:
+        - name: "34 CFR Part 668, Subparts Q & S"
+          endpoint: "https://www.ecfr.gov/current/title-34/subtitle-B/chapter-VI/part-668"
+      definition: "Federal program-level Debt-to-Earnings (annual <= 8% or discretionary <= 20% over 150% HHS Federal Poverty Guideline) and Earnings Premium (median 4-year earnings exceeding state high-school-graduate median earnings) compliance benchmarks."
+
+    - id: nacubo_cfi_and_ed_composite_score
+      name: Audited Financial Health Ratios (NACUBO CFI & ED 34 CFR 668.172)
+      domain_owner: CFO_Budget
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L1_Public
+      snapshot_rule: census
+      dbt_models: ["mart_financial_health_ratios"]
+      related_terms: ["net_tuition_revenue"]
+      references:
+        - name: "34 CFR 668.172 Financial Responsibility Standards"
+          endpoint: "https://www.ecfr.gov/current/title-34/subtitle-B/chapter-VI/part-668/subpart-L/section-668.172"
+      definition: "Annual NACUBO Composite Financial Index (35% Primary Reserve, 20% Viability, 20% Return on Net Assets, 25% Net Operating Revenues) alongside the U.S. Dept. of Education Financial Responsibility Composite Score (-1.0 to 3.0, passing >= 1.5)."
+
+    - id: modality_and_location_parity
+      name: Modality & Location Student-Outcome Parity (HLC / SACSCOC)
+      domain_owner: Provost_Academic_Affairs
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      snapshot_rule: census
+      dbt_models: ["mart_modality_parity"]
+      related_terms: ["dfw_rate"]
+      definition: "Disaggregated course DFW rate, pass rate, and average grade points comparing Online and Hybrid delivery modalities and branch locations against same-term In-Person baselines for accreditor distance-education parity reviews."
+
+    - id: curricular_structural_complexity
+      name: Curricular Analytics Blocking Factor, Delay Factor & Structural Complexity
+      domain_owner: Provost_Academic_Affairs
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L1_Public
+      snapshot_rule: census
+      dbt_models: ["mart_curricular_bottleneck_network"]
+      related_terms: ["dfw_rate"]
+      references:
+        - name: "Heileman et al. (2018), Curricular Analytics"
+          endpoint: "https://curricularanalytics.org/"
+      definition: "Graph-theoretic prerequisite metrics quantifying downstream courses reachable from a course (Blocking Factor), longest prerequisite chain through the course (Delay Factor), their sum (Structural Complexity), and DFW-weighted student progression impact."
+
+    - id: program_portfolio_viability
+      name: Academic Program Portfolio Metrics & Regional Catchment
+      domain_owner: Provost_Academic_Affairs
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      snapshot_rule: census
+      dbt_models: ["mart_program_portfolio_viability", "mart_enrollment_cliff_catchment"]
+      related_terms: ["fvt_ge_readiness", "admissions_funnel_yield", "faculty_workload_delaware"]
+      definition: "Transparent institutional program demand, completions, department DFW, faculty SCH per FTE, BLS regional labor demand, and HOME_ORIGIN catchment funnel metrics evaluated against campus-defined thresholds."

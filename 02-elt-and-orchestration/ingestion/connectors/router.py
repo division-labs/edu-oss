@@ -430,6 +430,10 @@ TIER_2_DBT_SELECTORS: tuple[str, ...] = TIER_1_DBT_SELECTORS + (
     "+mart_delaware_cost_study",
     "+mart_transfer_articulation",
     "+mart_student_risk_holds",
+    "+mart_modality_parity",
+    "+mart_curricular_bottleneck_network",
+    "+mart_fvt_ge_readiness",
+    "+mart_program_portfolio_viability",
 )
 
 

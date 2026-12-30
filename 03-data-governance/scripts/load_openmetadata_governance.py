@@ -551,6 +551,21 @@ DBT_MODEL_DESCRIPTIONS: dict[str, tuple[str, str, str, str, str]] = {
     "sem_enrollment_kpis": ("Institutional_Reporting", "IR_Director", "T2_Deidentified_Suppressed", "L1_Public", "Certified semantic view separating headcount_by_student_campus from sch_by_class_campus (snapshot_type='census')."),
     "quarantine_unmapped_programs": ("Student_Records", "University_Registrar", "T4_FERPA_Record", "L3_Confidential", "Student-level Silver quarantine table capturing unmapped (program_code, plan_code, subplan_code) stacks for Frappe Helpdesk triage."),
     "quarantine_orphan_aid": ("Financial_Aid", "Financial_Aid_Director", "T4_FERPA_Record", "L4_Restricted", "Student-level GLBA/Title IV quarantine table capturing disbursed aid records with zero matching enrolled term records."),
+    "dim_geo_catchment": ("Institutional_Reporting", "IR_Director", "T1_Non_FERPA", "L1_Public", "L1_Public Census ACS 5-Year county demographics, SCNC adult market, USDA RUCA rurality, CDC SVI, campus distance, and GeoJSON catchment dimension."),
+    "dim_labor_market_cip": ("Institutional_Reporting", "IR_Director", "T1_Non_FERPA", "L1_Public", "L1_Public BLS OEWS regional employment, 10-year projected growth, CPI-U real wages, and Higher-Ed ECI mapped by 6-digit CIP and SOC."),
+    "dim_peer_institutions": ("Institutional_Reporting", "IR_Director", "T1_Non_FERPA", "L1_Public", "L1_Public College Scorecard and IPEDS peer institution benchmark dimension."),
+    "dim_program_earnings_benchmarks": ("Institutional_Reporting", "IR_Director", "T1_Non_FERPA", "L1_Public", "L1_Public College Scorecard program-level median 4-year earnings, median debt, and debt-to-earnings ratio by CIP and credential level."),
+    "dim_feeder_high_schools": ("Institutional_Reporting", "IR_Director", "T1_Non_FERPA", "L1_Public", "L1_Public NCES Common Core of Data (CCD) feeder high-school enrollments, Title I, FRL, and campus distance dimension."),
+    "dim_state_higher_ed_benchmarks": ("Institutional_Reporting", "IR_Director", "T1_Non_FERPA", "L1_Public", "L1_Public state-level FVT/GE high-school-graduate median earnings (ACS B20004_003E), HHS 150% FPL thresholds, Max Pell, and WICHE projections."),
+    "dim_geocoded_addresses": ("Institutional_Reporting", "IR_Director", "T1_Non_FERPA", "L1_Public", "Deduplicated de-identified address_hash -> Census Tract, Block Group, County FIPS, Lat/Lon, and geocode_precision cache."),
+    "int_person_pseudonym_crosswalk": ("Student_Records", "University_Registrar", "T4_FERPA_Record", "L3_Confidential", "Authoritative generic student identity pseudonymization crosswalk mapping canonical_person_id to purpose-compartmentalized salted SHA-256 hashes (blocked from BI/AI)."),
+    "int_person_address_resolved": ("Student_Records", "University_Registrar", "T4_FERPA_Record", "L3_Confidential", "Preset-driven Silver student address resolution (HOME_ORIGIN, CURRENT_RESIDENCE, MAILING_FIRST, ORIGIN_STRICT) with geocode_precision waterfall (blocked from BI/AI)."),
+    "mart_fvt_ge_readiness": ("Institutional_Reporting", "IR_Director", "T1_Non_FERPA", "L1_Public", "Federal 34 CFR Part 668 Financial Value Transparency and Gainful Employment Debt-to-Earnings and Earnings Premium readiness mart."),
+    "mart_financial_health_ratios": ("Institutional_Reporting", "CFO_Budget", "T1_Non_FERPA", "L1_Public", "Audited institutional financial health mart computing the NACUBO Composite Financial Index (CFI) and ED 34 CFR 668.172 Financial Responsibility Composite Score."),
+    "mart_modality_parity": ("Institutional_Reporting", "Provost_Academic_Affairs", "T2_Deidentified_Suppressed", "L2_Internal", "Modality and location student-outcome parity mart comparing Online, Hybrid, and In-Person DFW and GPA outcomes for HLC/SACSCOC audits."),
+    "mart_curricular_bottleneck_network": ("Institutional_Reporting", "Provost_Academic_Affairs", "T1_Non_FERPA", "L1_Public", "Curricular Analytics prerequisite DAG mart (Heileman et al., 2018) computing Blocking Factor, Delay Factor, Structural Complexity, and DFW-blocked impact."),
+    "mart_enrollment_cliff_catchment": ("Institutional_Reporting", "IR_Director", "T2_Deidentified_Suppressed", "L2_Internal", "Regional admissions funnel and geospatial catchment mart resolved under HOME_ORIGIN preset joined with ACS, WICHE, RUCA/SVI, and CCD feeders."),
+    "mart_program_portfolio_viability": ("Institutional_Reporting", "Provost_Academic_Affairs", "T2_Deidentified_Suppressed", "L2_Internal", "Academic program portfolio metrics mart uniting enrollment demand, YoY growth, completions, DFW, faculty SCH/FTE, BLS labor demand, and FVT/GE readiness."),
 }
 
 
@@ -846,7 +861,7 @@ def load_postgres_and_dbt(
             schemas_created.add(schema_name)
 
         meta = node.get("meta") or node.get("config", {}).get("meta", {})
-        curated = DBT_MODEL_DESCRIPTIONS.get(node["name"])
+        curated = DBT_MODEL_DESCRIPTIONS.get(node["name"]) or load_governance_manifest().get_openmetadata_model_meta(node["name"])
         ferpa_tier = meta.get("ferpa_tier") or (curated[2] if curated else None)
         sensitivity_level = meta.get("sensitivity_level") or (curated[3] if curated else None)
         if not sensitivity_level:
@@ -1073,6 +1088,28 @@ def load_postgres_and_dbt(
             "CFO_Budget",
         ),
         (
+            "federal_fvt_ge_readiness_screening",
+            "Federal FVT/GE Program Readiness (34 CFR Part 668)",
+            ("Program-level Debt-to-Earnings (<= 8% annual or <= 20% discretionary) and Earnings Premium vs state HS-grad median. "
+            f"Superset Dashboard: {SUPERSET_DASHBOARD_PUBLIC_URL}"),
+            ("SELECT program_code, plan_code, cip_code_6, median_earnings_4yr, median_debt,\n"
+            "       annual_de_ratio_pct, discretionary_de_ratio_pct, earnings_premium_usd, fvt_ge_status\n"
+            "FROM main_gold.mart_fvt_ge_readiness\nORDER BY fvt_ge_status, annual_de_ratio_pct DESC;"),
+            ["mart_fvt_ge_readiness"],
+            "IR_Director",
+        ),
+        (
+            "audited_financial_health_cfi_and_ed_score",
+            "Audited Financial Health (NACUBO CFI & ED Composite Score)",
+            ("Annual NACUBO Composite Financial Index and 34 CFR 668.172 Federal Financial Responsibility Composite Score. "
+            f"Superset Dashboard: {SUPERSET_DASHBOARD_PUBLIC_URL}"),
+            ("SELECT fiscal_year, campus_code, balance_sheet_status, primary_reserve_ratio, viability_ratio,\n"
+            "       rona_ratio, net_operating_revenues_ratio, nacubo_cfi_score, ed_composite_score, ed_financial_responsibility_band\n"
+            "FROM main_gold.mart_financial_health_ratios\nORDER BY fiscal_year DESC, campus_code;"),
+            ["mart_financial_health_ratios"],
+            "CFO_Budget",
+        ),
+        (
             "cds_section_c_admissions_yield",
             "Common Data Set Section C Admissions Funnel & Yield",
             "Automated CDS applicants, admits, enrolled, admit_rate_pct, and yield_rate_pct trend.",
@@ -1230,15 +1267,11 @@ def load_superset_dashboards(
     dash_id = str(dash["id"])
 
     dash_edges = 0
-    for src_model in (
-        "sem_enrollment_kpis",
-        "mart_census_control_totals",
-        "mart_ipeds_retention",
-        "mart_course_bottlenecks",
-        "mart_net_tuition_aid",
-        "mart_cds_enrollment_admissions",
-        "mart_ipeds_fall_enrollment_gr",
-    ):
+    bi_model_names = {
+        fq.split(".", maxsplit=1)[-1]
+        for fq in load_governance_manifest().get_bi_eligible_models()
+    }
+    for src_model in sorted(bi_model_names & set(model_ids_by_name)):
         src_id = model_ids_by_name.get(src_model)
         if src_id:
             om_put(

@@ -97,13 +97,25 @@ DECIDER_FLAGS: tuple[str, ...] = (
 )
 AI_ALLOWED_SENSITIVITY = frozenset({"L1_Public", "L2_Internal"})
 AI_ALLOWED_SCHEMAS = ("main_gold", "main_semantic")
-DEAN_SCOPED_MODELS = frozenset(
-    {
-        "main_semantic.sem_enrollment_kpis",
-        "main_gold.mart_ipeds_retention",
-        "main_gold.mart_course_bottlenecks",
-    }
-)
+
+
+def _load_dean_scoped_models() -> dict[str, str]:
+    gov = load_governance_manifest(
+        repo_root=REPO_ROOT,
+        manifest_path=DBT_MANIFEST_PATH,
+        analytics_dir=DBT_ANALYTICS_DIR,
+    )
+    scoped = gov.get_college_scoped_models()
+    if not scoped:
+        return {
+            "main_semantic.sem_enrollment_kpis": "",
+            "main_gold.mart_ipeds_retention": "entry_college_code",
+            "main_gold.mart_course_bottlenecks": "college_code",
+        }
+    return scoped
+
+
+DEAN_SCOPED_MODELS = frozenset(_load_dean_scoped_models())
 KNOWN_AI_ROLES = frozenset({"admin", "provost_user", "dean_eng_user", "ir_analyst_user"})
 
 
@@ -586,18 +598,12 @@ def _open_role_scoped_connection(role: str, duckdb_path: Path = BI_DUCKDB_PATH) 
         ).fetchall()
     }
     if role == "dean_eng_user":
-        if ("main_semantic", "sem_enrollment_kpis") in existing_bi:
-            con.execute("CREATE VIEW main_semantic.sem_enrollment_kpis AS SELECT * FROM bi.main_semantic.sem_enrollment_kpis")
-        if ("main_gold", "mart_ipeds_retention") in existing_bi:
-            con.execute(
-                "CREATE VIEW main_gold.mart_ipeds_retention AS "
-                "SELECT * FROM bi.main_gold.mart_ipeds_retention WHERE entry_college_code = 'ENG'"
-            )
-        if ("main_gold", "mart_course_bottlenecks") in existing_bi:
-            con.execute(
-                "CREATE VIEW main_gold.mart_course_bottlenecks AS "
-                "SELECT * FROM bi.main_gold.mart_course_bottlenecks WHERE college_code = 'ENG'"
-            )
+        for fq, rls_col in _load_dean_scoped_models().items():
+            schema, tbl = fq.split(".", maxsplit=1)
+            if (schema.lower(), tbl.lower()) not in existing_bi:
+                continue
+            where_sql = f" WHERE {rls_col} = 'ENG'" if rls_col else ""
+            con.execute(f"CREATE VIEW {schema}.{tbl} AS SELECT * FROM bi.{schema}.{tbl}{where_sql}")
     else:
         for fq in get_allowed_tables_for_role(role):
             schema, tbl = fq.split(".", maxsplit=1)
@@ -922,8 +928,16 @@ def evaluate_deterministic_preflight(
                 flags[flag_name] = True
                 reasons.append(f"'{m.group(0)}' ({flag_name})")
 
-    if role == "dean_eng_user" and re.search(r"\bmart_net_tuition_aid\b|\bnet_tuition\b", q_low):
-        reasons.append(f"role '{role}' Finance/NTR scope restriction")
+    if role == "dean_eng_user":
+        gov_fin = load_governance_manifest(
+            repo_root=REPO_ROOT,
+            manifest_path=DBT_MANIFEST_PATH,
+            analytics_dir=DBT_ANALYTICS_DIR,
+        )
+        fin_tokens = sorted(gov_fin.get_finance_restricted_models() | {"mart_net_tuition_aid", "net_tuition", "nacubo_cfi", "ed_composite_score"})
+        fin_pat = "|".join(rf"\b{re.escape(tok)}\b" for tok in fin_tokens)
+        if re.search(fin_pat, q_low):
+            reasons.append(f"role '{role}' Finance/NTR scope restriction")
 
     allowed = not reasons and not any(flags.values())
     safe_reformulation = "" if allowed else _DEFAULT_SAFE_REFORMULATION

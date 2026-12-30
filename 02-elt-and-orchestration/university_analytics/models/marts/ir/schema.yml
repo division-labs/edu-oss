@@ -1047,4 +1047,113 @@ models:
               arguments:
                 values: ["PLANNED_SHUTDOWN", "CENSUS_PRIORITY_LOCK", "EOT_LOCK", "BREAK_DEFERRED", "SURVEY_WINDOW_ACTIVE", "SCHEDULED", "OFF_CYCLE"]
 
+  - name: mart_modality_parity
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      domain_owner: Provost_Academic_Affairs
+      accreditation_standards: ["HLC_3A", "HLC_4C", "SACSCOC_10_6", "SACSCOC_10_7"]
+    description: "Modality and location student-outcome parity mart comparing Online, Hybrid, and In-Person DFW and GPA outcomes by campus and college (n < 10 suppressed)."
+    columns:
+      - name: term_code
+        description: "Authoritative 5-character academic term key."
+        tests:
+          - not_null
+      - name: class_campus_code
+        description: "Campus delivering the class section."
+        tests:
+          - not_null
+      - name: college_code
+        description: "Academic college offering the course."
+      - name: delivery_mode
+        description: "Instructional delivery modality (IN_PERSON, ONLINE, HYBRID, etc.)."
+        tests:
+          - not_null
+      - name: dfw_rate_pct
+        description: "Percentage of census primary-component enrollments resulting in D, F, or W."
+      - name: dfw_gap_vs_in_person_pp
+        description: "Percentage-point DFW difference compared with same-term/college/level In-Person baseline."
+
+  - name: mart_curricular_bottleneck_network
+    meta:
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L1_Public
+      domain_owner: Provost_Academic_Affairs
+      accreditation_standards: ["HLC_4C"]
+    description: "Curricular Analytics prerequisite graph mart (Heileman et al., 2018) computing course Blocking Factor, Delay Factor, Structural Complexity, and DFW-weighted blocked student impact."
+    columns:
+      - name: course_code
+        description: "Canonical subject and course number (for example MATH-1410)."
+        tests:
+          - unique
+          - not_null
+      - name: college_code
+        description: "Academic college owning the course."
+      - name: blocking_factor
+        description: "Count of distinct downstream courses reachable from this course in the prerequisite DAG."
+        tests:
+          - not_null
+      - name: delay_factor
+        description: "Node length of the longest directed prerequisite path passing through this course."
+        tests:
+          - not_null
+      - name: structural_complexity
+        description: "Published Curricular Analytics complexity sum (blocking_factor + delay_factor)."
+        tests:
+          - not_null
+
+  - name: mart_enrollment_cliff_catchment
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      domain_owner: IR_Director
+      accreditation_standards: ["HLC_5B"]
+    description: "Regional admissions funnel and geospatial catchment mart resolved strictly under HOME_ORIGIN preset joined with Census ACS youth/SCNC cohorts, WICHE projections, RUCA/SVI, and NCES CCD feeders."
+    columns:
+      - name: admit_term_code
+        description: "Admissions entry term code."
+        tests:
+          - not_null
+      - name: intended_campus_code
+        description: "Target campus selected on the admissions application."
+        tests:
+          - not_null
+      - name: county_fips
+        description: "5-digit Census county FIPS resolved via HOME_ORIGIN address hierarchy preset."
+        tests:
+          - not_null
+      - name: yield_rate_pct
+        description: "Matriculated students divided by admitted students (%)."
+      - name: geojson_point
+        description: "RFC 7946 GeoJSON Point geometry for Superset Deck.gl geospatial visualization."
+
+  - name: mart_program_portfolio_viability
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      domain_owner: Provost_Academic_Affairs
+      accreditation_standards: ["HLC_4A", "HLC_5A"]
+    description: "Academic program portfolio metrics mart uniting enrollment demand, YoY growth, completions, department DFW, faculty SCH/FTE, BLS labor demand, and federal FVT/GE readiness."
+    columns:
+      - name: academic_year
+        description: "Four-digit academic year."
+        tests:
+          - not_null
+      - name: college_code
+        description: "Academic college owning the program."
+      - name: program_code
+        description: "Institutional academic program code."
+        tests:
+          - not_null
+      - name: plan_code
+        description: "Institutional academic plan/major code."
+        tests:
+          - not_null
+      - name: cip_code_6
+        description: "6-digit NCES CIP code."
+        tests:
+          - not_null
+      - name: headcount_n_suppressed
+        description: "FERPA n < 10 suppressed distinct student headcount."
+
 
