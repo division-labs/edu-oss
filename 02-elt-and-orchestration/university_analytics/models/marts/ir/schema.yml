@@ -2,6 +2,8 @@ version: 2
 
 models:
   - name: dim_academic_calendar
+    config:
+      tags: ["tier1"]
     meta:
       ferpa_tier: T1_Non_FERPA
       sensitivity_level: L1_Public
@@ -84,6 +86,7 @@ models:
 
   - name: mart_census_control_totals
     config:
+      tags: ["tier1"]
       contract:
         enforced: true
     meta:
@@ -132,6 +135,8 @@ models:
         data_type: bigint
 
   - name: mart_ipeds_retention
+    config:
+      tags: ["tier2"]
     meta:
       ferpa_tier: T2_Deidentified_Suppressed
       sensitivity_level: L2_Internal
@@ -160,6 +165,8 @@ models:
         description: "Fall-to-Fall FTFT retention percentage: (retained_n / cohort_n) * 100; NULL when suppressed."
 
   - name: mart_course_bottlenecks
+    config:
+      tags: ["tier2"]
     meta:
       ferpa_tier: T2_Deidentified_Suppressed
       sensitivity_level: L2_Internal
@@ -280,6 +287,8 @@ models:
         description: "Survey post-stratification calibration weight aligning respondents to campus census demographics."
 
   - name: mart_fte_reconciliation
+    config:
+      tags: ["tier1"]
     meta:
       ferpa_tier: T1_Non_FERPA
       sensitivity_level: L1_Public
@@ -315,6 +324,8 @@ models:
         description: "Per-term contribution to IPEDS 12-Month Instructional Activity FTE."
 
   - name: mart_faculty_workload
+    config:
+      tags: ["tier2"]
     meta:
       ferpa_tier: T2_Deidentified_Suppressed
       sensitivity_level: L2_Internal
@@ -346,6 +357,8 @@ models:
         description: "Percentage of department faculty holding adjunct appointments (NULL when suppressed)."
 
   - name: mart_transfer_articulation
+    config:
+      tags: ["tier2"]
     meta:
       ferpa_tier: T2_Deidentified_Suppressed
       sensitivity_level: L2_Internal
@@ -375,6 +388,8 @@ models:
         description: "Percentage of accepted transfer credits applied to degree."
 
   - name: mart_student_risk_holds
+    config:
+      tags: ["tier2"]
     meta:
       ferpa_tier: T2_Deidentified_Suppressed
       sensitivity_level: L2_Internal
@@ -1048,6 +1063,8 @@ models:
                 values: ["PLANNED_SHUTDOWN", "CENSUS_PRIORITY_LOCK", "EOT_LOCK", "BREAK_DEFERRED", "SURVEY_WINDOW_ACTIVE", "SCHEDULED", "OFF_CYCLE"]
 
   - name: mart_modality_parity
+    config:
+      tags: ["tier2"]
     meta:
       ferpa_tier: T2_Deidentified_Suppressed
       sensitivity_level: L2_Internal
@@ -1075,6 +1092,8 @@ models:
         description: "Percentage-point DFW difference compared with same-term/college/level In-Person baseline."
 
   - name: mart_curricular_bottleneck_network
+    config:
+      tags: ["tier2"]
     meta:
       ferpa_tier: T1_Non_FERPA
       sensitivity_level: L1_Public
@@ -1128,6 +1147,8 @@ models:
         description: "RFC 7946 GeoJSON Point geometry for Superset Deck.gl geospatial visualization."
 
   - name: mart_program_portfolio_viability
+    config:
+      tags: ["tier2"]
     meta:
       ferpa_tier: T2_Deidentified_Suppressed
       sensitivity_level: L2_Internal

@@ -2,6 +2,8 @@ version: 2
 
 models:
   - name: sem_enrollment_kpis
+    config:
+      tags: ["tier1"]
     meta:
       ferpa_tier: T2_Deidentified_Suppressed
       sensitivity_level: L1_Public

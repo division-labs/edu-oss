@@ -90,6 +90,8 @@ models:
         description: "Unique dbt run invocation UUID linking materialized rows to target/run_results.json provenance."
 
   - name: mart_ipeds_ef_key_value_upload
+    config:
+      tags: ["tier1"]
     meta:
       ferpa_tier: T2_Deidentified_Suppressed
       sensitivity_level: L1_Public
@@ -121,6 +123,8 @@ models:
         description: "Unique dbt run invocation UUID linking materialized rows to target/run_results.json provenance."
 
   - name: mart_ipeds_hr_summary
+    config:
+      tags: ["tier2"]
     meta:
       ferpa_tier: T2_Deidentified_Suppressed
       sensitivity_level: L2_Internal
@@ -278,6 +282,8 @@ models:
         description: "Unique dbt run invocation UUID."
 
   - name: mart_ipeds_completions_c
+    config:
+      tags: ["tier2"]
     meta:
       ferpa_tier: T2_Deidentified_Suppressed
       sensitivity_level: L2_Internal
@@ -307,6 +313,8 @@ models:
         description: "Unique dbt run invocation UUID."
 
   - name: mart_ipeds_e12_instructional
+    config:
+      tags: ["tier1"]
     meta:
       ferpa_tier: T2_Deidentified_Suppressed
       sensitivity_level: L1_Public
@@ -336,6 +344,8 @@ models:
         description: "Unique dbt run invocation UUID."
 
   - name: mart_ipeds_ef_comprehensive
+    config:
+      tags: ["tier1"]
     meta:
       ferpa_tier: T2_Deidentified_Suppressed
       sensitivity_level: L2_Internal
@@ -636,6 +646,8 @@ models:
         description: "Unique dbt run invocation UUID."
 
   - name: mart_cupahr_faculty_survey
+    config:
+      tags: ["tier2"]
     meta:
       ferpa_tier: T2_Deidentified_Suppressed
       sensitivity_level: L2_Internal
@@ -669,6 +681,8 @@ models:
         description: "Unique dbt run invocation UUID."
 
   - name: mart_delaware_cost_study
+    config:
+      tags: ["tier2"]
     meta:
       ferpa_tier: T1_Non_FERPA
       sensitivity_level: L2_Internal
@@ -733,6 +747,8 @@ models:
         description: "Unique dbt run invocation UUID."
 
   - name: mart_fvt_ge_readiness
+    config:
+      tags: ["tier2"]
     meta:
       ferpa_tier: T1_Non_FERPA
       sensitivity_level: L1_Public

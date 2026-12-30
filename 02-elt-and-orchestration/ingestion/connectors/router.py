@@ -409,31 +409,17 @@ def load_connector_config(env: Mapping[str, str] | None = None) -> ConnectorConf
     )
 
 
+# Tag-driven dbt tier selectors: models declare `config: { tags: ["tier1"] }` or `["tier2"]` in schema.yml
+# so new campus or core marts automatically join the right tier without maintaining hardcoded lists in Python.
 TIER_1_DBT_SELECTORS: tuple[str, ...] = (
-    "+dim_academic_calendar",
-    "+mart_census_control_totals",
-    "+mart_fte_reconciliation",
-    "+mart_ipeds_e12_instructional",
-    "+mart_ipeds_ef_comprehensive",
-    "+mart_ipeds_ef_key_value_upload",
-    "+sem_enrollment_kpis",
+    "+tag:tier1",
     "seed_*",
 )
 
-TIER_2_DBT_SELECTORS: tuple[str, ...] = TIER_1_DBT_SELECTORS + (
-    "+mart_ipeds_retention",
-    "+mart_course_bottlenecks",
-    "+mart_ipeds_completions_c",
-    "+mart_ipeds_hr_summary",
-    "+mart_faculty_workload",
-    "+mart_cupahr_faculty_survey",
-    "+mart_delaware_cost_study",
-    "+mart_transfer_articulation",
-    "+mart_student_risk_holds",
-    "+mart_modality_parity",
-    "+mart_curricular_bottleneck_network",
-    "+mart_fvt_ge_readiness",
-    "+mart_program_portfolio_viability",
+TIER_2_DBT_SELECTORS: tuple[str, ...] = (
+    "+tag:tier1",
+    "+tag:tier2",
+    "seed_*",
 )
 
 
