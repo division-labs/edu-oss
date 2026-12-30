@@ -16,6 +16,23 @@ All notable changes to **edu-oss** are documented in this file.
 - **EduAI Cookbook RAG & System-1 Decider Polish:** Refined System-1 `needs_live_sql` intent routing for bare conceptual/glossary questions and added a safe `Auto`-mode fallback to Cookbook Guidance on non-security SQL sentinel refusals while preserving strict PII/FERPA blocks.
 - **Host-Agnostic URL Parity, LAN Dev Support & Egress Posture Contract:** Kept all path-mode Portal, Projects, and Cookbook browser links strictly root-relative via `scripts/brand_tokens.py` (`resolve_service_url`), added generic `HOST=lan` resolution with automatic demo `https://localhost/` Caddy redirection, and added the declarative `security.egress_posture` contract (`standard`, `enclave_strict`, `airgapped_vdi`) in `scripts/provision_schema.py` and `deploy/schemas/eduoss.provision.schema.json`.
 
+## [0.6.0-rc.1] - 2026-12-28
+
+> **Release Scope:** Pre-release delivering M0.6.1 (Architectural Modularity, Contract-Driven Ingestion & Composable RBAC) and the first wave of M0.6.2 (Cookbook Local Hybrid RAG, Prompt Registry, Statutory Filing Vault, and Dual-Control Restatement).
+
+### Architecture, Contracts & Ingestion
+- **Canonical Bronze Contract Registry & Single-Writer Reconciliation:** Added `contracts/` registry validation (`make bronze-contract-check`), typed tier shims, contract-driven `scripts/reconcile_engine.py`, and single-writer DuckDB coordination with atomic `:ro` snapshot handoff.
+- **`postgres_ods` Default Target & Modular Decomposition:** Switched default `INGESTION_TARGET` to `postgres_ods` with separated ODS DDL and pluggable non-Postgres reconciliation, decomposed Superset bootstrap into modular components, consolidated Caddy RBAC snippets, unified the governance manifest, and split monolithic BI guardrail tests into domain-scoped modules.
+- **Pydantic v2 API & Manifest Contracts:** Added `scripts/api_contracts.py` defining shared HTTP API, JSON manifest, export bundle, and workspace contracts across platform services, plus typed YAML frontmatter and `sop_specs.yaml` metadata plumbing for Cookbook runbooks.
+
+### Composable RBAC, Privacy & Local AI
+- **Composable RBAC, `authz-pdp` Sidecar & `/settings/` Console:** Added `scripts/authz_pdp.py`, SQLite WAL `RbacPolicyStore`, dual-mode state custody (`ui_managed` default with Git export and optional `gitops_locked`), and the browser-native `/settings/` RBAC management console.
+- **EduAI Cookbook SQLite FTS5 + Hybrid RAG & Prompt Registry:** Built `cookbook_rag.py` (SQLite FTS5 + optional local Ollama dense embeddings and Reciprocal Rank Fusion), `prompt_registry.py` + `prompt_recipes.yaml` (System-1 `noul` compliance/intent Decider and MLflow A/B evaluation via `scripts/eval_cookbook_rag.py`), HECVAT DRPV-06 / AISC-04 prompt redaction/hashing on disk, and zero-PII `query_id` thumbs feedback correlation.
+
+### Browser-Native Day-2 Operations & Release Hygiene
+- **Statutory Filing Vault & Dual-Control Restatement:** Added `scripts/statutory_vault.py` for MinIO statutory filing bundles (`MANIFEST.sha256`, git SHA, invocation provenance) and hash-chained dual-control restatement workflows, quiet Portal freshness indicators (`platform_status.json`), and unified scroll-stage UI styling.
+- **Release Gate & Ingress Hardening:** Added tag-driven `.github/workflows/release.yml`, pinned Caddy ingress to HTTP/1.1 + HTTP/2, streamed `make verify-remote` progress, normalized loopback SIS/ODS hosts inside Docker, and generalized the campus source onboarding roadmap template.
+
 ## [0.5.0] — 2026-12-27
 
 > **Release Scope:** Official `v0.5.0` GA release consolidating all `M0.5.1`–`M0.5.3` enterprise security, operational continuity, multi-user workspace, dual enterprise IaC, local AI, validation, Central IT sign-off, and live two-machine Apple Silicon LAN certification delivered since `v0.4.0` (graduating `v0.5.0-rc.1`–`v0.5.0-rc.4`). Cross-OS host/browser and institutional campus cutover certification breadth continues under `#246`–`#248`.

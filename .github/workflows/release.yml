@@ -107,13 +107,33 @@ jobs:
             IS_PRE=true
           fi
 
+          VER="${TAG_NAME#v}"
+          NOTES_FILE="/tmp/release_notes_${TAG_NAME}.md"
+          python3 - "$VER" "$NOTES_FILE" <<'PY'
+          import re, sys
+          from pathlib import Path
+
+          ver, out_path = sys.argv[1], Path(sys.argv[2])
+          text = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          m = re.search(rf"^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, flags=re.M | re.S)
+          if m and m.group(1).strip():
+              out_path.write_text(m.group(1).strip() + "\n", encoding="utf-8")
+          PY
+
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
             echo "Release $TAG_NAME already exists; updating release notes."
-            gh release edit "$TAG_NAME" --notes "Release $TAG_NAME verified by release-gate CI."
+            if [[ -s "$NOTES_FILE" ]]; then
+              gh release edit "$TAG_NAME" --notes-file "$NOTES_FILE"
+            fi
             exit 0
           fi
 
-          FLAGS=(--generate-notes --verify-tag)
+          FLAGS=(--verify-tag)
+          if [[ -s "$NOTES_FILE" ]]; then
+            FLAGS+=(--notes-file "$NOTES_FILE")
+          else
+            FLAGS+=(--generate-notes)
+          fi
           if [[ "$IS_PRE" == "true" ]]; then
             FLAGS+=(--prerelease --title "edu-oss $TAG_NAME (Release Candidate)")
           else
