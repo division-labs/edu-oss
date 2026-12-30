@@ -241,6 +241,37 @@ SCROLL_STAGE_MASKS: dict[str, str] = {
 }
 
 
+WORKSPACE_RAIL_WIDTH_PX: int = 242
+WORKSPACE_SHELL_OFFSET_PX: int = 28
+WORKSPACE_SHELL_MAX_WIDTH: str = "1120px"
+
+
+def render_workspace_shell_css() -> str:
+    """Emit shared workspace shell geometry used identically by `/settings/` and `/projects/`."""
+    off = WORKSPACE_SHELL_OFFSET_PX
+    return f"""
+.settings-shell {{
+  display: grid;
+  grid-template-columns: {WORKSPACE_RAIL_WIDTH_PX}px minmax(0, 1fr);
+  height: 100vh; width: 100vw; overflow: hidden; position: relative;
+}}
+.va-main {{
+  min-width: 0; height: 100vh; display: flex; flex-direction: column;
+  padding: {off}px 68px 16px {off}px; overflow: hidden;
+}}
+.va-inner {{
+  width: 100%; max-width: {WORKSPACE_SHELL_MAX_WIDTH}; margin: 0;
+  display: flex; flex-direction: column; height: 100%; min-height: 0;
+}}
+.va-header {{
+  display: flex; align-items: flex-end; justify-content: space-between; gap: 16px;
+  margin-bottom: 12px; min-height: 44px; flex-shrink: 0;
+}}
+.va-header h1 {{ margin: 3px 0 0; font-size: 1.32rem; font-weight: 600; letter-spacing: -0.02em; }}
+.va-header-actions {{ display: flex; align-items: center; gap: 8px; flex-shrink: 0; }}
+"""
+
+
 def render_scroll_stage_css() -> str:
     """Emit the canonical EduOSS 5-stop scroll-fade overlay stage CSS (shared by Cookbook & /settings/).
 
