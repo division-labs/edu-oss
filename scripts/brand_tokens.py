@@ -27,6 +27,8 @@ BRAND_PALETTE: dict[str, str] = {
     "muted": "#6b7280",
     "accent": "#2563eb",
     "ok": "#059669",
+    "warn": "#d97706",
+    "error": "#dc2626",
 }
 
 KANBAN_STATUS_PILLS: dict[str, PillToken] = {
@@ -275,6 +277,18 @@ def render_scroll_stage_css() -> str:
 }}
 .eduoss-top-btn.eduoss-top-btn--stage:hover {{ border-color: {BRAND_PALETTE["border_strong"]}; color: {BRAND_PALETTE["ink"]}; }}
 .edu-cards-stage[data-scroll-top="1"] .eduoss-top-btn.eduoss-top-btn--stage {{ display: inline-flex; }}
+""".strip()
+
+
+def render_health_dot_css() -> str:
+    """Emit flat matte semantic health-dot CSS (green/amber/red, zero shine or gloss)."""
+    return f"""
+.edu-health-dot {{
+  width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; display: inline-block;
+}}
+.edu-health-dot-ok {{ background: {BRAND_PALETTE["ok"]}; }}
+.edu-health-dot-warn {{ background: {BRAND_PALETTE["warn"]}; }}
+.edu-health-dot-error {{ background: {BRAND_PALETTE["error"]}; }}
 """.strip()
 
 

@@ -460,23 +460,23 @@ quarterly_compliance_schedule = ScheduleDefinition(
 
 
 @run_failure_sensor(
-    monitored_jobs=[full_elt_job],
     default_status=DefaultSensorStatus.RUNNING,
 )
 def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
-    r"""Emit structured JSONL incident alert and optional webhook when the ELT job fails."""
+    r"""Emit structured JSONL incident alert and optional webhook when any scheduled job fails."""
     alert = {
         "timestamp_utc": datetime.now(UTC).isoformat(),
         "job_name": context.dagster_run.job_name,
         "run_id": context.dagster_run.run_id,
         "error": context.failure_event.message,
     }
-    log_dir = REPO_ROOT / "logs"
-    log_dir.mkdir(parents=True, exist_ok=True)
-    alert_file = log_dir / "dagster_failure_alerts.jsonl"
-    with alert_file.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(alert) + "\n")
-    context.log.error(f"ELT FAILURE ALERT recorded to {alert_file}: {alert}")
+    line = json.dumps(alert) + "\n"
+    for alert_dir in (REPO_ROOT / "data" / "audit", REPO_ROOT / "logs"):
+        alert_dir.mkdir(parents=True, exist_ok=True)
+        alert_file = alert_dir / "dagster_failure_alerts.jsonl"
+        with alert_file.open("a", encoding="utf-8") as fh:
+            fh.write(line)
+    context.log.error(f"ELT FAILURE ALERT recorded to data/audit/dagster_failure_alerts.jsonl: {alert}")
 
     alert_mode = os.getenv("ALERT_MODE", "live").strip().lower()
     if alert_mode == "shadow":

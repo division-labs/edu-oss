@@ -37,6 +37,8 @@ _SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 ReconciliationBadge = Literal["Reconciled", "Unverified Baseline", "Variance Detected"]
+HealthState = Literal["ok", "warn", "error"]
+DEFAULT_DAGSTER_FAILURE_ALERTS_PATH = REPO_ROOT / "data" / "audit" / "dagster_failure_alerts.jsonl"
 
 
 class _MinioClientLike(Protocol):
@@ -514,6 +516,139 @@ def load_platform_status(status_path: Path = DEFAULT_PLATFORM_STATUS_PATH) -> di
         return None
 
 
+def _parse_iso_utc(raw: object) -> datetime | None:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return dt.astimezone(UTC) if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+    except ValueError:
+        return None
+
+
+def _resolve_tz(tz_name: str) -> Any:
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    try:
+        return ZoneInfo((tz_name or "America/New_York").strip() or "America/New_York")
+    except ZoneInfoNotFoundError:
+        return UTC
+
+
+def format_campus_clock(tz_name: str = "America/New_York", *, now_utc: datetime | None = None) -> str:
+    """Format current time with seconds in the campus timezone (`HH:MM:SS TZ`)."""
+    local_dt = (now_utc or datetime.now(UTC)).astimezone(_resolve_tz(tz_name))
+    tz_abbr = local_dt.tzname() or "UTC"
+    return f"{local_dt.strftime('%H:%M:%S')} {tz_abbr}"
+
+
+def format_portal_refresh_line(
+    plat_status: dict[str, object] | None,
+    *,
+    tz_name: str = "America/New_York",
+    now_utc: datetime | None = None,
+) -> str:
+    """Format the concise Portal footer freshness line with seconds in the campus timezone."""
+    if not isinstance(plat_status, dict):
+        return "Status unavailable"
+    delay_note = str(plat_status.get("delay_note") or "").strip()
+    ticket_id = str(plat_status.get("open_failure_ticket_id") or "").strip()
+    if delay_note or ticket_id:
+        note = delay_note or "Refresh delayed"
+        trk = f" · #{ticket_id.lstrip('#')}" if ticket_id else ""
+        return f"{note}{trk}"
+
+    tz = _resolve_tz(tz_name)
+    ref_utc = _parse_iso_utc(plat_status.get("refreshed_at_utc"))
+    now_local = (now_utc or datetime.now(UTC)).astimezone(tz)
+    if ref_utc is not None:
+        ref_local = ref_utc.astimezone(tz)
+        tz_abbr = ref_local.tzname() or "UTC"
+        if ref_local.date() == now_local.date():
+            ref_txt = f"Refreshed {ref_local.strftime('%H:%M:%S')} {tz_abbr}"
+        else:
+            mon_day = ref_local.strftime("%b %d").replace(" 0", " ")
+            ref_txt = f"Refreshed {mon_day}, {ref_local.strftime('%H:%M:%S')} {tz_abbr}"
+    else:
+        fallback = str(plat_status.get("refreshed_display") or "").strip()
+        ref_txt = f"Refreshed {fallback}" if fallback else "Status ready"
+
+    parts = [ref_txt]
+    term_txt = str(plat_status.get("active_term_label") or plat_status.get("active_term_code") or "").strip()
+    if term_txt:
+        parts.append(f"Term {term_txt}" if term_txt.isdigit() else term_txt)
+    q_count = int(str(plat_status.get("quarantine_count") or 0))
+    parts.append(f"{q_count} Quarantined")
+    return " · ".join(parts)
+
+
+def _latest_dagster_failure_utc(alerts_path: Path) -> datetime | None:
+    if not alerts_path.is_file():
+        return None
+    latest: datetime | None = None
+    try:
+        for line in alerts_path.read_text(encoding="utf-8").splitlines()[-50:]:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            ts = _parse_iso_utc(rec.get("timestamp_utc") or rec.get("timestamp")) if isinstance(rec, dict) else None
+            if ts is not None and (latest is None or ts > latest):
+                latest = ts
+    except OSError:
+        return None
+    return latest
+
+
+def evaluate_platform_health(
+    plat_status: dict[str, object] | None,
+    *,
+    eduoss_env: str = "demo",
+    failure_alerts_path: Path = DEFAULT_DAGSTER_FAILURE_ALERTS_PATH,
+    now_utc: datetime | None = None,
+) -> dict[str, str]:
+    """Evaluate unified Portal health state (`ok`, `warn`, `error`) and a concise tooltip."""
+    now = now_utc or datetime.now(UTC)
+    if not isinstance(plat_status, dict):
+        return {"state": "error", "tooltip": "Incident · Status unavailable"}
+
+    ref_utc = _parse_iso_utc(plat_status.get("refreshed_at_utc"))
+    if ref_utc is None:
+        return {"state": "error", "tooltip": "Incident · Refresh timestamp invalid"}
+
+    age_hours = max(0.0, (now - ref_utc).total_seconds() / 3600.0)
+    recon = str(plat_status.get("reconciliation_status") or "Unverified Baseline").strip()
+    q_count = int(str(plat_status.get("quarantine_count") or 0))
+    delay_note = str(plat_status.get("delay_note") or "").strip()
+    ticket_id = str(plat_status.get("open_failure_ticket_id") or "").strip()
+
+    latest_fail = _latest_dagster_failure_utc(failure_alerts_path)
+    if latest_fail is not None and (now - latest_fail).total_seconds() <= 86400 and latest_fail >= ref_utc:
+        return {"state": "error", "tooltip": "Incident · Dagster failure (24h)"}
+    if ticket_id:
+        return {"state": "error", "tooltip": f"Incident · Open ticket #{ticket_id.lstrip('#')}"}
+    if recon == "Variance Detected" and eduoss_env.strip().lower() == "production":
+        return {"state": "error", "tooltip": "Incident · Variance detected"}
+    if age_hours > 48.0:
+        return {"state": "error", "tooltip": "Incident · Refresh >48h stale"}
+
+    if delay_note:
+        return {"state": "warn", "tooltip": "Attention · Refresh delayed"}
+    if recon == "Variance Detected":
+        return {"state": "warn", "tooltip": "Attention · Variance detected"}
+    if q_count > 0:
+        return {"state": "warn", "tooltip": f"Attention · {q_count} quarantined"}
+    if age_hours > 26.0:
+        return {"state": "warn", "tooltip": f"Attention · Refresh {int(age_hours)}h ago"}
+
+    age_label = "<1h ago" if age_hours < 1.0 else f"{int(age_hours)}h ago"
+    return {"state": "ok", "tooltip": f"Healthy · {age_label}"}
+
+
 def build_platform_status_from_lakehouse(
     duckdb_path: Path,
     *,
@@ -536,13 +671,19 @@ def build_platform_status_from_lakehouse(
         try:
             con = duckdb.connect(str(duckdb_path), read_only=True)
             try:
-                q_exists = con.execute(
-                    "SELECT COUNT(*) FROM information_schema.tables "
-                    "WHERE table_schema = 'main_silver' AND table_name = 'quarantine_unmapped_cip_codes'"
-                ).fetchone()
-                if q_exists and int(q_exists[0]) > 0:
-                    q_row = con.execute("SELECT COUNT(*) FROM main_silver.quarantine_unmapped_cip_codes").fetchone()
-                    quarantine_count = int(q_row[0]) if q_row else 0
+                for q_schema, q_table in (
+                    ("main_quarantine", "quarantine_unmapped_programs"),
+                    ("main_quarantine", "quarantine_orphan_aid"),
+                    ("main_silver", "quarantine_unmapped_cip_codes"),
+                ):
+                    q_exists = con.execute(
+                        "SELECT COUNT(*) FROM information_schema.tables "
+                        "WHERE table_schema = ? AND table_name = ?",
+                        [q_schema, q_table],
+                    ).fetchone()
+                    if q_exists and int(q_exists[0]) > 0:
+                        q_row = con.execute(f'SELECT COUNT(*) FROM "{q_schema}"."{q_table}"').fetchone()
+                        quarantine_count += int(q_row[0]) if q_row else 0
                 if not inferred_term:
                     c_exists = con.execute(
                         "SELECT COUNT(*) FROM information_schema.tables "
@@ -554,6 +695,19 @@ def build_platform_status_from_lakehouse(
                         ).fetchone()
                         if t_row and t_row[0]:
                             inferred_term = str(t_row[0])
+                if inferred_term and not active_term_label:
+                    cal_exists = con.execute(
+                        "SELECT COUNT(*) FROM information_schema.tables "
+                        "WHERE table_schema = 'main_gold' AND table_name = 'dim_academic_calendar'"
+                    ).fetchone()
+                    if cal_exists and int(cal_exists[0]) > 0:
+                        lbl_row = con.execute(
+                            "SELECT term_season_name, EXTRACT(YEAR FROM start_date)::INTEGER "
+                            "FROM main_gold.dim_academic_calendar WHERE term_code = ? LIMIT 1",
+                            [inferred_term],
+                        ).fetchone()
+                        if lbl_row and lbl_row[0] and lbl_row[1]:
+                            active_term_label = f"{str(lbl_row[0]).strip().title()} {int(lbl_row[1])}"
             finally:
                 con.close()
         except (duckdb.Error, OSError):
