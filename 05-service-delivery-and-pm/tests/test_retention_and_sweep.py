@@ -571,3 +571,16 @@ print(json.dumps({"ok": True, "daily_count": len(daily_keys)}))
 
     assert audit_compose_hardening(REPO_ROOT) == []
 
+    # 4. dbt profiles.yml targets stay aligned with VALID_EDUOSS_ENVS (demo / sandbox / production) + lint
+    import yaml
+
+    from scripts.validate_env import VALID_EDUOSS_ENVS
+
+    profiles = yaml.safe_load(
+        (REPO_ROOT / "02-elt-and-orchestration" / "university_analytics" / "profiles.yml").read_text(encoding="utf-8")
+    )
+    outputs = profiles["university_analytics"]["outputs"]
+    for env_name in VALID_EDUOSS_ENVS:
+        assert env_name in outputs, f"profiles.yml missing EDUOSS_ENV target {env_name!r}"
+    assert "lint" in outputs and "dev" not in outputs
+
