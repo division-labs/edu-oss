@@ -330,7 +330,12 @@ def render_scroll_stage_css() -> str:
 
 
 def render_health_dot_css() -> str:
-    """Emit flat matte semantic health-dot CSS (green/amber/red, zero shine or gloss)."""
+    """Emit flat matte semantic health-dot CSS (green/amber/red, zero shine or gloss).
+
+    Returns:
+        CSS string defining `.edu-health-dot` and semantic `.edu-health-dot-{ok,warn,error}` classes.
+    """
+    # Emit solid matte color tokens with zero box-shadow or gloss.
     return f"""
 .edu-health-dot {{
   width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; display: inline-block;

@@ -2650,9 +2650,10 @@ def _get_platform_status() -> dict[str, object]:
     status_path = Path(os.getenv("EDUOSS_PLATFORM_STATUS_PATH", str(DEFAULT_PLATFORM_STATUS_PATH)))
     tz_name = os.getenv("EDUOSS_TIMEZONE", "America/New_York").strip() or "America/New_York"
     payload = load_platform_status(status_path)
+    # Fall back to reading the active BI DuckDB snapshot metadata directly.
     if payload is None:
-        # Fall back to reading the active BI DuckDB snapshot metadata directly.
         summary = build_platform_status_from_lakehouse(BI_DUCKDB_PATH)
+        # Materialize both full and compact freshness lines from the Pydantic summary.
         payload = {
             **summary.model_dump(),
             "status_line": summary.format_quiet_line(),

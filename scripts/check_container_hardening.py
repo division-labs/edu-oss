@@ -289,6 +289,7 @@ def _audit_compose_doc(
         if svc_name in ("dagster-daemon", "dagster-webserver"):
             mem_raw = str(svc.get("mem_limit") or "").strip().lower()
             env_map = svc.get("environment") or {}
+            # Match numeric container memory limit and explicit DuckDB memory setting.
             m_mem = re.match(r"^(\d+)([mg])$", mem_raw)
             duck_raw = str(env_map.get("EDUOSS_DUCKDB_MEM_LIMIT", "")) if isinstance(env_map, dict) else ""
             # Parse explicit DuckDB limit and ensure it stays within 55% of container RAM.
@@ -296,12 +297,14 @@ def _audit_compose_doc(
             if m_mem and m_duck:
                 mem_mb = int(m_mem.group(1)) * (1024 if m_mem.group(2) == "g" else 1)
                 duck_unit = m_duck.group(2).lower()
+                # Convert GB suffixes to MB before comparing against the 55% safety threshold.
                 duck_mb = int(m_duck.group(1)) * (1024 if duck_unit.startswith("g") else 1)
                 if duck_mb > int(mem_mb * 0.55):
                     violations.append(
                         f"[{label}] {svc_name}: EDUOSS_DUCKDB_MEM_LIMIT ({duck_mb}MB) exceeds 55% of mem_limit {mem_mb}m (OOM risk)"
                     )
             else:
+                # Reject Dagster containers that omit an explicit DuckDB memory ceiling.
                 violations.append(
                     f"[{label}] {svc_name}: must set EDUOSS_DUCKDB_MEM_LIMIT explicitly below container mem_limit"
                 )

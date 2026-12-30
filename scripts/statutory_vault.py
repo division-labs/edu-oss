@@ -725,9 +725,19 @@ def load_platform_status(status_path: Path = DEFAULT_PLATFORM_STATUS_PATH) -> di
 
 
 def _parse_iso_utc(raw: object) -> datetime | None:
+    """Parse an ISO-8601 timestamp into a timezone-aware UTC ``datetime``.
+
+    Args:
+        raw: Raw timestamp value from JSON or status payloads.
+
+    Returns:
+        UTC ``datetime`` when valid, otherwise ``None``.
+    """
+    # Normalize blank inputs before invoking `datetime.fromisoformat`.
     text = str(raw or "").strip()
     if not text:
         return None
+    # Convert trailing Z and attach UTC if naive.
     try:
         dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
         return dt.astimezone(UTC) if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
@@ -736,6 +746,15 @@ def _parse_iso_utc(raw: object) -> datetime | None:
 
 
 def _resolve_tz(tz_name: str) -> Any:
+    """Resolve an IANA timezone name to ``ZoneInfo``, falling back to ``UTC``.
+
+    Args:
+        tz_name: IANA timezone identifier such as ``America/New_York``.
+
+    Returns:
+        Resolved ``ZoneInfo`` or ``datetime.UTC`` fallback.
+    """
+    # Import `zoneinfo` lazily and fall back cleanly on invalid timezone names.
     from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
     try:
@@ -745,7 +764,16 @@ def _resolve_tz(tz_name: str) -> Any:
 
 
 def format_campus_clock(tz_name: str = "America/New_York", *, now_utc: datetime | None = None) -> str:
-    """Format current time with seconds in the campus timezone (`HH:MM:SS TZ`)."""
+    """Format current time with seconds in the campus timezone (`HH:MM:SS TZ`).
+
+    Args:
+        tz_name: Campus IANA timezone identifier.
+        now_utc: Optional UTC timestamp override for deterministic testing.
+
+    Returns:
+        Formatted ``HH:MM:SS TZ`` clock string.
+    """
+    # Convert reference UTC instant into campus local timezone with short abbreviation.
     local_dt = (now_utc or datetime.now(UTC)).astimezone(_resolve_tz(tz_name))
     tz_abbr = local_dt.tzname() or "UTC"
     return f"{local_dt.strftime('%H:%M:%S')} {tz_abbr}"
@@ -757,56 +785,87 @@ def format_portal_refresh_line(
     tz_name: str = "America/New_York",
     now_utc: datetime | None = None,
 ) -> str:
-    """Format the concise Portal footer freshness line with seconds in the campus timezone."""
+    """Format the concise Portal top-bar freshness line with seconds in campus timezone.
+
+    Args:
+        plat_status: Serialized platform status payload or ``None``.
+        tz_name: Campus IANA timezone identifier.
+        now_utc: Optional UTC reference timestamp for deterministic formatting.
+
+    Returns:
+        Single-line operational status readout (refresh time, term, quarantine count).
+    """
+    # Degrade cleanly when platform status has not been written yet.
     if not isinstance(plat_status, dict):
         return "Status unavailable"
+    # Surface explicit delay notes or open incident tickets ahead of normal freshness text.
     delay_note = str(plat_status.get("delay_note") or "").strip()
     ticket_id = str(plat_status.get("open_failure_ticket_id") or "").strip()
+    # Format delay note with optional linked Frappe ticket ID when present.
     if delay_note or ticket_id:
         note = delay_note or "Refresh delayed"
         trk = f" · #{ticket_id.lstrip('#')}" if ticket_id else ""
         return f"{note}{trk}"
 
+    # Convert refresh timestamp into campus local timezone with seconds precision.
     tz = _resolve_tz(tz_name)
     ref_utc = _parse_iso_utc(plat_status.get("refreshed_at_utc"))
     now_local = (now_utc or datetime.now(UTC)).astimezone(tz)
+    # Render localized HH:MM:SS TZ string whenever a valid UTC timestamp exists.
     if ref_utc is not None:
         ref_local = ref_utc.astimezone(tz)
         tz_abbr = ref_local.tzname() or "UTC"
+        # Omit month/day prefix when the refresh occurred on the current local calendar day.
         if ref_local.date() == now_local.date():
             ref_txt = f"Refreshed {ref_local.strftime('%H:%M:%S')} {tz_abbr}"
         else:
             mon_day = ref_local.strftime("%b %d").replace(" 0", " ")
             ref_txt = f"Refreshed {mon_day}, {ref_local.strftime('%H:%M:%S')} {tz_abbr}"
     else:
+        # Fall back to pre-formatted display string when ISO UTC timestamp is absent.
         fallback = str(plat_status.get("refreshed_display") or "").strip()
         ref_txt = f"Refreshed {fallback}" if fallback else "Status ready"
 
+    # Assemble Refreshed timestamp, human or numeric Term label, and Quarantine count.
     parts = [ref_txt]
     term_txt = str(plat_status.get("active_term_label") or plat_status.get("active_term_code") or "").strip()
     if term_txt:
         parts.append(f"Term {term_txt}" if term_txt.isdigit() else term_txt)
+    # Always append canonical quarantine count for immediate steward visibility.
     q_count = int(str(plat_status.get("quarantine_count") or 0))
     parts.append(f"{q_count} Quarantined")
     return " · ".join(parts)
 
 
 def _latest_dagster_failure_utc(alerts_path: Path) -> datetime | None:
+    """Scan the tail of the Dagster failure alert JSONL ledger for the newest timestamp.
+
+    Args:
+        alerts_path: Path to ``data/audit/dagster_failure_alerts.jsonl``.
+
+    Returns:
+        Latest UTC failure ``datetime`` if present, otherwise ``None``.
+    """
+    # Return early when no failure alert ledger exists on disk.
     if not alerts_path.is_file():
         return None
     latest: datetime | None = None
+    # Inspect the last 50 JSONL records defensively, skipping malformed lines.
     try:
         for line in alerts_path.read_text(encoding="utf-8").splitlines()[-50:]:
             line = line.strip()
             if not line:
                 continue
+            # Decode each JSONL alert record and track the maximum UTC timestamp.
             try:
                 rec = json.loads(line)
             except ValueError:
                 continue
+            # Keep the newest parseable UTC timestamp seen in the tail window.
             ts = _parse_iso_utc(rec.get("timestamp_utc") or rec.get("timestamp")) if isinstance(rec, dict) else None
             if ts is not None and (latest is None or ts > latest):
                 latest = ts
+    # Degrade safely if the alert file cannot be read during concurrent rotation.
     except OSError:
         return None
     return latest
@@ -819,40 +878,60 @@ def evaluate_platform_health(
     failure_alerts_path: Path = DEFAULT_DAGSTER_FAILURE_ALERTS_PATH,
     now_utc: datetime | None = None,
 ) -> dict[str, str]:
-    """Evaluate unified Portal health state (`ok`, `warn`, `error`) and a concise tooltip."""
+    """Evaluate unified Portal health state (`ok`, `warn`, `error`) and a concise tooltip.
+
+    Args:
+        plat_status: Serialized platform status payload or ``None``.
+        eduoss_env: Active runtime tier (``demo``, ``sandbox``, or ``production``).
+        failure_alerts_path: Shared Dagster failure JSONL ledger path.
+        now_utc: Optional UTC reference timestamp for deterministic checks.
+
+    Returns:
+        Dictionary with ``state`` (``ok``/``warn``/``error``) and concise ``tooltip``.
+    """
+    # Fail closed to red when status metadata or refresh timestamp is missing/invalid.
     now = now_utc or datetime.now(UTC)
     if not isinstance(plat_status, dict):
         return {"state": "error", "tooltip": "Incident · Status unavailable"}
 
+    # Validate the ISO UTC refresh timestamp before computing staleness age.
     ref_utc = _parse_iso_utc(plat_status.get("refreshed_at_utc"))
     if ref_utc is None:
         return {"state": "error", "tooltip": "Incident · Refresh timestamp invalid"}
 
+    # Extract freshness age, reconciliation status, quarantine count, and delay fields.
     age_hours = max(0.0, (now - ref_utc).total_seconds() / 3600.0)
     recon = str(plat_status.get("reconciliation_status") or "Unverified Baseline").strip()
     q_count = int(str(plat_status.get("quarantine_count") or 0))
+    # Pull optional incident ticket and delay annotations from the status payload.
     delay_note = str(plat_status.get("delay_note") or "").strip()
     ticket_id = str(plat_status.get("open_failure_ticket_id") or "").strip()
 
+    # Red states: recent Dagster crash since last refresh, open failure ticket, prod variance, >48h stale.
     latest_fail = _latest_dagster_failure_utc(failure_alerts_path)
     if latest_fail is not None and (now - latest_fail).total_seconds() <= 86400 and latest_fail >= ref_utc:
         return {"state": "error", "tooltip": "Incident · Dagster failure (24h)"}
+    # Any open platform failure ticket elevates the dot directly to red.
     if ticket_id:
         return {"state": "error", "tooltip": f"Incident · Open ticket #{ticket_id.lstrip('#')}"}
+    # Treat reconciliation variance as red in production and >48h staleness as an incident.
     if recon == "Variance Detected" and eduoss_env.strip().lower() == "production":
         return {"state": "error", "tooltip": "Incident · Variance detected"}
     if age_hours > 48.0:
         return {"state": "error", "tooltip": "Incident · Refresh >48h stale"}
 
+    # Amber states: delay note, non-prod variance, quarantined records, or 26-48h refresh lag.
     if delay_note:
         return {"state": "warn", "tooltip": "Attention · Refresh delayed"}
     if recon == "Variance Detected":
         return {"state": "warn", "tooltip": "Attention · Variance detected"}
+    # Flag quarantined steward records and >26h SLA drift as amber attention states.
     if q_count > 0:
         return {"state": "warn", "tooltip": f"Attention · {q_count} quarantined"}
     if age_hours > 26.0:
         return {"state": "warn", "tooltip": f"Attention · Refresh {int(age_hours)}h ago"}
 
+    # Healthy green state with concise relative refresh age.
     age_label = "<1h ago" if age_hours < 1.0 else f"{int(age_hours)}h ago"
     return {"state": "ok", "tooltip": f"Healthy · {age_label}"}
 
@@ -899,13 +978,17 @@ def build_platform_status_from_lakehouse(
                 for q_schema, q_table in (
                     ("main_quarantine", "quarantine_unmapped_programs"),
                     ("main_quarantine", "quarantine_orphan_aid"),
+                    # Include the legacy Silver unmapped CIP quarantine table as well.
                     ("main_silver", "quarantine_unmapped_cip_codes"),
                 ):
+                    # Verify each quarantine table exists before counting rows.
                     q_exists = con.execute(
                         "SELECT COUNT(*) FROM information_schema.tables "
                         "WHERE table_schema = ? AND table_name = ?",
+                        # Bind schema and table identifiers via parameterized query.
                         [q_schema, q_table],
                     ).fetchone()
+                    # Accumulate row counts across all populated quarantine views.
                     if q_exists and int(q_exists[0]) > 0:
                         q_row = con.execute(f'SELECT COUNT(*) FROM "{q_schema}"."{q_table}"').fetchone()
                         quarantine_count += int(q_row[0]) if q_row else 0
@@ -924,17 +1007,22 @@ def build_platform_status_from_lakehouse(
                         # Store the discovered term code as the active census reporting period.
                         if t_row and t_row[0]:
                             inferred_term = str(t_row[0])
+                # Resolve human-readable term label from the multi-calendar-neutral academic spine.
                 if inferred_term and not active_term_label:
                     cal_exists = con.execute(
                         "SELECT COUNT(*) FROM information_schema.tables "
+                        # Confirm `dim_academic_calendar` exists before reading season metadata.
                         "WHERE table_schema = 'main_gold' AND table_name = 'dim_academic_calendar'"
                     ).fetchone()
+                    # Format `Season YYYY` when `dim_academic_calendar` holds matching term metadata.
                     if cal_exists and int(cal_exists[0]) > 0:
                         lbl_row = con.execute(
                             "SELECT term_season_name, EXTRACT(YEAR FROM start_date)::INTEGER "
                             "FROM main_gold.dim_academic_calendar WHERE term_code = ? LIMIT 1",
+                            # Parameterize active term code lookup safely.
                             [inferred_term],
                         ).fetchone()
+                        # Build display label such as `Fall 2026` from season name and start year.
                         if lbl_row and lbl_row[0] and lbl_row[1]:
                             active_term_label = f"{str(lbl_row[0]).strip().title()} {int(lbl_row[1])}"
             finally:

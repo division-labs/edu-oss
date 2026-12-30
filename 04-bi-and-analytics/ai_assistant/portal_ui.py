@@ -427,6 +427,7 @@ def render_portal_html(
     can_open_dagster = role in {"admin", "ir_analyst_user"} or (
         isinstance(console_levels, dict) and str(console_levels.get("dagster") or "none") != "none"
     )
+    # Resolve root-relative Settings and Dagster target URLs.
     settings_href = svc_href("/settings/", "eduai")
     dagster_href = svc_href("/dagster/", "dagster")
     # Render center perimeter label as quiet link for Admin or static text otherwise.
@@ -434,6 +435,7 @@ def render_portal_html(
         f'<a class="perimeter-meta topbar-link" href="{html.escape(settings_href)}" '
         f'title="RBAC &amp; perimeter settings">OIDC &middot; L1/L2 Perimeter</a>'
         if can_open_settings
+        # Non-admin roles receive static non-interactive perimeter metadata.
         else '<span class="perimeter-meta">OIDC &middot; L1/L2 Perimeter</span>'
     )
     # Build inner matte health dot and refresh readout span shared by link/static variants.
@@ -446,8 +448,10 @@ def render_portal_html(
     freshness_html = (
         f'<a class="freshness-line topbar-link" id="edu-freshness-line" href="{html.escape(dagster_href)}" '
         f'target="_blank" rel="noopener noreferrer" title="{html.escape(health_tooltip)}" '
+        # Bind ARIA label to the same concise health tooltip for screen readers.
         f'aria-label="{html.escape(health_tooltip)}">{freshness_inner}</a>'
         if can_open_dagster
+        # Provost and Dean roles see static status text with concise hover tooltip.
         else f'<span class="freshness-line" id="edu-freshness-line" title="{html.escape(health_tooltip)}" '
         f'aria-label="{html.escape(health_tooltip)}">{freshness_inner}</span>'
     )
@@ -477,6 +481,7 @@ def render_portal_html(
     from datetime import datetime as _dt
     from zoneinfo import ZoneInfo
 
+    # Compute local campus today as fallback when calendar context omits calendar_date.
     fallback_today = _dt.now(ZoneInfo(tz_name)).date().isoformat()
     ref_dt = _date.fromisoformat(str(cal_ctx.get("calendar_date", fallback_today)))
 
