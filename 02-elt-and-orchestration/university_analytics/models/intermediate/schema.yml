@@ -334,3 +334,232 @@ models:
         description: "Uncapped term SCH FTE (fte_eligible_credits / 15 UG or / 12 GR)."
       - name: fte_ipeds_e12_annual_contrib
         description: "Per-term contribution to IPEDS 12-Month Instructional Activity FTE (/ 30 UG or / 24 GR)."
+
+  - name: dim_geo_catchment
+    meta:
+      ferpa_tier: T1_Public
+      sensitivity_level: L1_Public
+      domain_owner: IR_Director
+    description: "L1_Public county and ZCTA socio-economic, rurality (USDA RUCA), CDC SVI, campus distance, and GeoJSON catchment dimension."
+    columns:
+      - name: county_fips
+        description: "5-digit U.S. Census state+county FIPS code."
+        tests:
+          - unique
+          - not_null
+      - name: zcta
+        description: "Representative 5-digit ZIP Code Tabulation Area."
+      - name: state_code
+        description: "2-letter U.S. state postal abbreviation."
+        tests:
+          - not_null
+      - name: median_household_income
+        description: "ACS 5-Year median household income in USD (B19013)."
+      - name: pct_bachelors_plus
+        description: "ACS 5-Year share of adults 25+ holding a Bachelor's degree or higher (B15003)."
+      - name: gini_index
+        description: "ACS 5-Year household income inequality Gini index (B19083)."
+      - name: pct_broadband_access
+        description: "ACS 5-Year percentage of households with broadband internet subscription (B28002)."
+      - name: pct_poverty
+        description: "ACS 5-Year percentage of residents below federal poverty line (B17001)."
+      - name: youth_pop_10_19
+        description: "ACS 5-Year county population aged 10-19 (B01001 enrollment cliff pipeline)."
+      - name: ruca_code
+        description: "USDA ERS Rural-Urban Commuting Area primary code (1-10; >= 4 rural/micropolitan)."
+      - name: svi_percentile
+        description: "CDC ATSDR Social Vulnerability Index overall percentile (0.0-1.0)."
+      - name: miles_to_campus
+        description: "Great-circle distance in statute miles from county/ZCTA centroid to campus."
+      - name: is_rural
+        description: "Boolean rurality flag (ruca_code >= 4)."
+      - name: is_broadband_desert
+        description: "Boolean broadband gap flag (pct_broadband_access < 80%)."
+      - name: geojson_point
+        description: "RFC 7946 GeoJSON Point geometry string for Superset Deck.gl geospatial maps."
+
+  - name: dim_labor_market_cip
+    meta:
+      ferpa_tier: T1_Public
+      sensitivity_level: L1_Public
+      domain_owner: IR_Director
+    description: "L1_Public BLS OEWS regional labor demand, 10-year growth, and real-dollar CPI-U wages mapped by 6-digit CIP and SOC."
+    columns:
+      - name: cip_code_6
+        description: "6-digit NCES Classification of Instructional Programs code (XX.XXXX)."
+        tests:
+          - unique
+          - not_null
+      - name: soc_code
+        description: "Standard Occupational Classification code mapped from NCES CIP-to-SOC crosswalk."
+        tests:
+          - not_null
+      - name: regional_employment
+        description: "BLS OEWS regional occupational headcount."
+      - name: projected_growth_10yr_pct
+        description: "BLS 10-year projected occupational growth rate (%)."
+      - name: median_annual_wage
+        description: "Nominal BLS OEWS median annual wage in USD."
+      - name: real_2025_median_wage
+        description: "CPI-U inflation-adjusted median annual wage in constant 2025 USD."
+
+  - name: dim_peer_institutions
+    meta:
+      ferpa_tier: T1_Public
+      sensitivity_level: L1_Public
+      domain_owner: IR_Director
+    description: "L1_Public College Scorecard and IPEDS institutional peer benchmark dimension."
+    columns:
+      - name: unitid
+        description: "6-digit IPEDS institutional identifier."
+        tests:
+          - unique
+          - not_null
+      - name: institution_name
+        description: "Official IPEDS institution name."
+        tests:
+          - not_null
+      - name: retention_rate_ft
+        description: "First-time full-time fall-to-fall retention rate (0.0-1.0)."
+      - name: grad_rate_6yr
+        description: "IPEDS 150% time (6-year) bachelor's graduation rate (0.0-1.0)."
+      - name: median_earnings_10yr
+        description: "College Scorecard median earnings 10 years after entry (USD)."
+      - name: is_carnegie_peer
+        description: "True for benchmark comparison peers; false for home reference institution."
+
+  - name: dim_program_earnings_benchmarks
+    meta:
+      ferpa_tier: T1_Public
+      sensitivity_level: L1_Public
+      domain_owner: IR_Director
+    description: "L1_Public College Scorecard program-level median earnings, debt, and debt-to-earnings benchmarks by CIP and credential level."
+    columns:
+      - name: unitid
+        description: "6-digit IPEDS institutional identifier."
+        tests:
+          - not_null
+      - name: cip_code_6
+        description: "6-digit NCES CIP code."
+        tests:
+          - not_null
+      - name: credential_level
+        description: "College Scorecard credential level integer (1=Cert, 2=Assoc, 3=Bacc, 5=Master, 7=First Prof)."
+        tests:
+          - not_null
+      - name: median_earnings_4yr
+        description: "Program-level median earnings 4 years post-completion (USD)."
+      - name: median_debt
+        description: "Program-level median cumulative federal loan debt at completion (USD)."
+      - name: debt_to_earnings_ratio
+        description: "Derived median debt divided by median 4-year earnings for FVT/GE screening."
+
+  - name: dim_feeder_high_schools
+    meta:
+      ferpa_tier: T1_Public
+      sensitivity_level: L1_Public
+      domain_owner: IR_Director
+    description: "L1_Public NCES Common Core of Data (CCD) feeder high-school enrollments, Title I, FRL, and campus distance dimension."
+    columns:
+      - name: high_school_ceeb
+        description: "6-digit College Board CEEB high-school code joining onto SIS prior education and admissions."
+        tests:
+          - unique
+          - not_null
+      - name: nces_school_id
+        description: "12-digit NCES CCD public school identifier."
+        tests:
+          - not_null
+      - name: school_name
+        description: "Official feeder high-school name."
+      - name: enrollment_g9_g12
+        description: "NCES CCD Grades 9-12 total enrollment."
+      - name: graduating_seniors_est
+        description: "Estimated annual graduating senior class size."
+      - name: is_title_i
+        description: "Boolean Title I federal schoolwide/targeted assistance status."
+      - name: pct_frl
+        description: "Percentage of students eligible for Free or Reduced-Price Lunch."
+
+  - name: dim_state_higher_ed_benchmarks
+    meta:
+      ferpa_tier: T1_Public
+      sensitivity_level: L1_Public
+      domain_owner: IR_Director
+    description: "L1_Public state-level FVT/GE high-school-graduate median earnings (ACS B20004_003E), HHS 150% Federal Poverty discretionary income thresholds, Federal Max Pell Grant, and WICHE 10-year HS graduate projections."
+    columns:
+      - name: state_fips
+        description: "2-digit U.S. Census state FIPS code."
+        tests:
+          - unique
+          - not_null
+      - name: state_code
+        description: "2-letter U.S. state postal abbreviation."
+        tests:
+          - unique
+          - not_null
+      - name: hs_grad_median_earnings
+        description: "State median annual earnings of high school graduates (ACS B20004_003E) for FVT/GE Earnings Premium tests."
+      - name: hhs_fpl_single_usd
+        description: "HHS Federal Poverty Guideline for a 1-person household in USD."
+      - name: fvt_discretionary_threshold_usd
+        description: "150% of HHS Federal Poverty Guideline used as the federal FVT/GE discretionary income floor."
+      - name: federal_max_pell_award_usd
+        description: "Federal Maximum Pell Grant annual award amount in USD."
+      - name: wiche_hs_grads_pct_change_10yr
+        description: "Projected 10-year percentage change in state high-school graduates (WICHE Knocking at the College Door)."
+
+  - name: dim_geocoded_addresses
+    meta:
+      ferpa_tier: T1_Public
+      sensitivity_level: L1_Public
+      domain_owner: IR_Director
+    description: "Deduplicated de-identified address_hash -> Census Tract, Block Group, County FIPS, Lat/Lon, and campus distance cache populated via the official U.S. Census Batch Geocoder."
+    columns:
+      - name: address_hash
+        description: "Deterministic SHA-256 hash of normalized address geography (zero student identity fields)."
+        tests:
+          - unique
+          - not_null
+      - name: match_status
+        description: "U.S. Census geocoder match status (Match, Tie, No_Match)."
+      - name: county_fips
+        description: "5-digit matched Census state+county FIPS code."
+      - name: census_tract
+        description: "6-digit matched Census tract code."
+      - name: geoid_tract_11
+        description: "11-digit Census tract GEOID (state+county+tract)."
+      - name: miles_to_campus
+        description: "Great-circle distance in statute miles from matched coordinates to campus."
+
+  - name: int_person_pseudonym_crosswalk
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: University_Registrar
+    description: "Authoritative generic student identity pseudonymization crosswalk mapping canonical_person_id to purpose-compartmentalized salted SHA-256 hashes (research, geo, external exchange) and normalized address_hash. Strictly excluded from public collector and self-service BI/EduAI."
+    columns:
+      - name: canonical_person_id
+        description: "Authoritative merged student person_id."
+        tests:
+          - unique
+          - not_null
+      - name: person_research_hash
+        description: "Salted domain-scoped SHA-256 token for IRB research, longitudinal ML features, and survey sampling."
+        tests:
+          - unique
+          - not_null
+      - name: person_geo_hash
+        description: "Salted domain-scoped SHA-256 token compartmentalized for spatial/geospatial workflows."
+        tests:
+          - unique
+          - not_null
+      - name: person_external_exchange_hash
+        description: "Salted domain-scoped SHA-256 token compartmentalized for external institutional exchanges."
+        tests:
+          - unique
+          - not_null
+      - name: address_hash
+        description: "Normalized address geography hash joining onto dim_geocoded_addresses without exposing student identity."
+        tests:
+          - not_null

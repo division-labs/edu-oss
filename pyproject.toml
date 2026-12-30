@@ -96,6 +96,7 @@ extraPaths = [
   "03-data-governance/scripts",
   "04-bi-and-analytics",
   "05-service-delivery-and-pm/ticketing",
+  "modules/public-collector",
 ]
 include = [
   "scripts",
@@ -109,6 +110,7 @@ include = [
   "04-bi-and-analytics/superset",
   "05-service-delivery-and-pm/ticketing",
   "06-federal-reporting-accreditation-plan",
+  "modules/public-collector/public_collector",
 ]
 
 [tool.pytest.ini_options]
@@ -120,4 +122,5 @@ testpaths = [
   "05-service-delivery-and-pm/tests",
   "06-federal-reporting-accreditation-plan/state_slds",
   "06-federal-reporting-accreditation-plan/tests",
+  "modules/public-collector/tests",
 ]
