@@ -36,6 +36,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SCRIPTS_DIR = str(_REPO_ROOT / "scripts")
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
+from service_urls import resolve_service_url
 from runtime_env import (
     is_production_env as is_production_env,
     origin_for_prefixed_url as _origin_for_prefixed_url,
@@ -1522,7 +1523,7 @@ def _fetch_superset_saved_query_urls() -> dict[str, str]:
         if not r.ok:
             return {}
         return {
-            str(item["label"]): f"/superset/sqllab/?savedQueryId={item['id']}"
+            str(item["label"]): resolve_service_url("superset", f"/sqllab/?savedQueryId={item['id']}", context="ticket")
             for item in r.json().get("result", [])
             if item.get("label") and item.get("id")
         }
@@ -1620,12 +1621,21 @@ def main() -> None:
     client.rebuild_kb_search_index()
 
     sq_urls = _fetch_superset_saved_query_urls()
-    sup_dash_url = "/superset/dashboard/eduoss-executive-command-center/"
-    sq_census_audit = sq_urls.get("Census Control Totals & Pell Career Audit", "/superset/sqllab/")
-    sq_census_hc = sq_urls.get("Official Census Headcount & SCH by Campus", "/superset/sqllab/")
-    sq_retention = sq_urls.get("Fall-to-Fall FTFT Retention (FERPA Suppressed)", "/superset/sqllab/")
-    sq_dfw = sq_urls.get("Gateway & Developmental Course DFW Bottlenecks", "/superset/sqllab/")
-    sq_ntr = sq_urls.get("Net Tuition Revenue (Unfunded Discount vs Endowed Aid)", "/superset/sqllab/")
+    sup_dash_url = resolve_service_url("superset", "/superset/dashboard/eduoss-executive-command-center/", context="ticket")
+    sup_sqllab_fallback = resolve_service_url("superset", "/sqllab/", context="ticket")
+    om_href = resolve_service_url("governance", "/governance/", context="ticket")
+    dagster_auto_href = resolve_service_url("dagster", "/dagster/automation", context="ticket")
+    eduai_href = resolve_service_url("eduai", "/eduai/", context="ticket")
+    hub_href = resolve_service_url("hub", "/hub/", context="ticket", use_demo_sso=False)
+    kanban_href = resolve_service_url("kanban", "/kanban/", context="ticket", use_demo_sso=False)
+    sq_census_audit = sq_urls.get("Census Control Totals & Pell Career Audit", sup_sqllab_fallback)
+    sq_census_hc = sq_urls.get("Official Census Headcount & SCH by Campus", sup_sqllab_fallback)
+    sq_retention = sq_urls.get("Fall-to-Fall FTFT Retention (FERPA Suppressed)", sup_sqllab_fallback)
+    sq_dfw = sq_urls.get("Gateway & Developmental Course DFW Bottlenecks", sup_sqllab_fallback)
+    sq_ntr = sq_urls.get("Net Tuition Revenue (Unfunded Discount vs Endowed Aid)", sup_sqllab_fallback)
+
+    def _cookbook_href(path: str) -> str:
+        return resolve_service_url("cookbook", path, context="ticket")
 
     created_tickets: list[str] = []
     if not is_prod:
@@ -1667,9 +1677,9 @@ def main() -> None:
                         "Re-run the overnight job and confirm the Portal health status returns to current.",
                     ),
                     links=(
-                        ("Dagster Automation", "/dagster/automation"),
-                        ("Cookbook Quarantine & Incident Triage Runbook", "/cookbook/runbooks/incident-quarantine-and-drift-triage/"),
-                        ("OpenMetadata Catalog (SIS OLTP)", "/governance/"),
+                        ("Dagster Automation", dagster_auto_href),
+                        ("Cookbook Quarantine & Incident Triage Runbook", _cookbook_href("/cookbook/runbooks/incident-quarantine-and-drift-triage/")),
+                        ("OpenMetadata Catalog (SIS OLTP)", om_href),
                     ),
                 ),
                 "Urgent",
@@ -1700,8 +1710,8 @@ def main() -> None:
                     ),
                     links=(
                         ("Superset SQL Lab: Census Control Audit", sq_census_audit),
-                        ("Cookbook: Snapshot & Restatement Policy", "/cookbook/architecture/snapshot-and-restatement/"),
-                        ("OpenMetadata: Census Control Totals", "/governance/"),
+                        ("Cookbook: Snapshot & Restatement Policy", _cookbook_href("/cookbook/architecture/snapshot-and-restatement/")),
+                        ("OpenMetadata: Census Control Totals", om_href),
                     ),
                 ),
                 SLA_TO_PRIORITY[q_census["priority"]],
@@ -1727,8 +1737,8 @@ def main() -> None:
                     links=(
                         ("Superset Certified Executive Dashboard", sup_dash_url),
                         ("Superset SQL Lab: Census Headcount & SCH", sq_census_hc),
-                        ("Cookbook SOP-01: IPEDS Fall Enrollment", "/cookbook/runbooks/sop-01-ipeds-fall-enrollment/"),
-                        ("OpenMetadata: IPEDS Census & Retention", "/governance/"),
+                        ("Cookbook SOP-01: IPEDS Fall Enrollment", _cookbook_href("/cookbook/runbooks/sop-01-ipeds-fall-enrollment/")),
+                        ("OpenMetadata: IPEDS Census & Retention", om_href),
                     ),
                 ),
                 "High",
@@ -1750,9 +1760,9 @@ def main() -> None:
                         ("Target crosswalk", "ref_aid_fund_codes"),
                     ),
                     links=(
-                        ("Dagster Quarantine & Drift Sensors", "/dagster/automation"),
-                        ("Cookbook: Quarantine & Drift Triage Runbook", "/cookbook/runbooks/incident-quarantine-and-drift-triage/"),
-                        ("OpenMetadata: Financial Aid Crosswalk", "/governance/"),
+                        ("Dagster Quarantine & Drift Sensors", dagster_auto_href),
+                        ("Cookbook: Quarantine & Drift Triage Runbook", _cookbook_href("/cookbook/runbooks/incident-quarantine-and-drift-triage/")),
+                        ("OpenMetadata: Financial Aid Crosswalk", om_href),
                     ),
                 ),
                 SLA_TO_PRIORITY[q_fund["priority"]],
@@ -1773,8 +1783,8 @@ def main() -> None:
                         ("Privacy tier", "L4 Restricted (excluded from BI and EduAI)"),
                     ),
                     links=(
-                        ("Cookbook: Data Classification & FERPA Policy", "/cookbook/governance/data-classification-and-ferpa/"),
-                        ("OpenMetadata: Financial Aid Awards View", "/governance/"),
+                        ("Cookbook: Data Classification & FERPA Policy", _cookbook_href("/cookbook/governance/data-classification-and-ferpa/")),
+                        ("OpenMetadata: Financial Aid Awards View", om_href),
                     ),
                 ),
                 SLA_TO_PRIORITY[q_r2t4["priority"]],
@@ -1796,8 +1806,8 @@ def main() -> None:
                         ("Target crosswalk", "seed_program_plan_crosswalk.csv"),
                     ),
                     links=(
-                        ("Cookbook: Quarantine & Drift Triage Runbook", "/cookbook/runbooks/incident-quarantine-and-drift-triage/"),
-                        ("OpenMetadata: Unmapped Programs Quarantine", "/governance/"),
+                        ("Cookbook: Quarantine & Drift Triage Runbook", _cookbook_href("/cookbook/runbooks/incident-quarantine-and-drift-triage/")),
+                        ("OpenMetadata: Unmapped Programs Quarantine", om_href),
                     ),
                 ),
                 SLA_TO_PRIORITY[q_prog["priority"]],
@@ -1818,7 +1828,7 @@ def main() -> None:
                     deliverable="Verify whether the 18 registrations occurred after the 10th-day census freeze and share the reconciliation explanation.",
                     links=(
                         ("Superset Certified Dashboard", sup_dash_url),
-                        ("Cookbook FAQ: Census vs. Live Data", "/cookbook/guides/faq-census-vs-live-data/"),
+                        ("Cookbook FAQ: Census vs. Live Data", _cookbook_href("/cookbook/guides/faq-census-vs-live-data/")),
                         ("Helpdesk Requester Guide", kb_urls.get("How to Submit an Effective Data Request", "/help/")),
                     ),
                 ),
@@ -1843,9 +1853,9 @@ def main() -> None:
                         ("Governance checks", "30-day survey cooldown and FERPA directory opt-outs verified"),
                     ),
                     links=(
-                        ("Cookbook: Data Request Prioritization Policy", "/cookbook/guides/policy-data-request-prioritization/"),
-                        ("OpenMetadata: Survey Frame & Responses", "/governance/"),
-                        ("EduAI Assistant", "/eduai/"),
+                        ("Cookbook: Data Request Prioritization Policy", _cookbook_href("/cookbook/guides/policy-data-request-prioritization/")),
+                        ("OpenMetadata: Survey Frame & Responses", om_href),
+                        ("EduAI Assistant", eduai_href),
                     ),
                 ),
                 "Medium",
@@ -1866,7 +1876,7 @@ def main() -> None:
                     deliverable="Provision EduOSS_Dean_ENG role and verify Engineering row-level security isolation.",
                     links=(
                         ("Superset Certified Dashboard", sup_dash_url),
-                        ("Cookbook: Campus Data Literacy Guide", "/cookbook/guides/campus-data-literacy/"),
+                        ("Cookbook: Campus Data Literacy Guide", _cookbook_href("/cookbook/guides/campus-data-literacy/")),
                     ),
                 ),
                 "Medium",
@@ -1887,8 +1897,8 @@ def main() -> None:
                     deliverable="Certified gateway DFW summary excluding zero-credit paired labs and incorporating amended grades.",
                     links=(
                         ("Superset SQL Lab: Gateway DFW Bottlenecks", sq_dfw),
-                        ("Cookbook Glossary: DFW Rate", "/cookbook/governance/business-glossary-and-metrics/#dfw_rate"),
-                        ("OpenMetadata: Course Bottlenecks Mart", "/governance/"),
+                        ("Cookbook Glossary: DFW Rate", _cookbook_href("/cookbook/governance/business-glossary-and-metrics/#dfw_rate")),
+                        ("OpenMetadata: Course Bottlenecks Mart", om_href),
                     ),
                 ),
                 "High",
@@ -1909,8 +1919,8 @@ def main() -> None:
                     deliverable="Confirm FERPA n < 10 suppression and official retention mart parity prior to Board distribution.",
                     links=(
                         ("Superset SQL Lab: FTFT Retention", sq_retention),
-                        ("Cookbook: EduAI Self-Service & Verification Guide", "/cookbook/guides/eduai-self-service-and-verification/"),
-                        ("EduAI Assistant", "/eduai/"),
+                        ("Cookbook: EduAI Self-Service & Verification Guide", _cookbook_href("/cookbook/guides/eduai-self-service-and-verification/")),
+                        ("EduAI Assistant", eduai_href),
                     ),
                 ),
                 "Medium",
@@ -1931,7 +1941,7 @@ def main() -> None:
                     deliverable="Reconcile AY 2025 Net Tuition Revenue split by FDM fund classification and certify Tab 4.",
                     links=(
                         ("Superset SQL Lab: Net Tuition Revenue", sq_ntr),
-                        ("Cookbook Glossary: Net Tuition Revenue", "/cookbook/governance/business-glossary-and-metrics/#net_tuition_revenue"),
+                        ("Cookbook Glossary: Net Tuition Revenue", _cookbook_href("/cookbook/governance/business-glossary-and-metrics/#net_tuition_revenue")),
                     ),
                 ),
                 "Medium",
@@ -1951,10 +1961,10 @@ def main() -> None:
                     ),
                     deliverable="Complete CISO HECVAT 4 review and finalize Bronze contract mapping for Slate CRM.",
                     links=(
-                        ("EduOSS Hub", "/hub/"),
-                        ("EduOSS Kanban Board", "/kanban/"),
+                        ("EduOSS Hub", hub_href),
+                        ("EduOSS Kanban Board", kanban_href),
                         ("Superset Admissions Funnel", sup_dash_url),
-                        ("OpenMetadata: Slate CRM API", "/governance/"),
+                        ("OpenMetadata: Slate CRM API", om_href),
                     ),
                 ),
                 "Low",
@@ -1974,8 +1984,8 @@ def main() -> None:
                     ),
                     deliverable="Passing automated Dagster exports with 10-rule SLDS validation and NSC H1/D1/T1 audit receipts.",
                     links=(
-                        ("Cookbook SOP-02: State SLDS & NSC Exchange", "/cookbook/runbooks/sop-02-state-slds-and-nsc-exchange/"),
-                        ("Dagster Automation", "/dagster/automation"),
+                        ("Cookbook SOP-02: State SLDS & NSC Exchange", _cookbook_href("/cookbook/runbooks/sop-02-state-slds-and-nsc-exchange/")),
+                        ("Dagster Automation", dagster_auto_href),
                     ),
                 ),
                 "Low",
@@ -1994,8 +2004,8 @@ def main() -> None:
                         "is archived in the Statutory Vault. Moved from Closed to Archived after 7 days."
                     ),
                     links=(
-                        ("Cookbook SOP-01: IPEDS Reporting", "/cookbook/runbooks/sop-01-ipeds-fall-enrollment/"),
-                        ("Dagster Automation", "/dagster/automation"),
+                        ("Cookbook SOP-01: IPEDS Reporting", _cookbook_href("/cookbook/runbooks/sop-01-ipeds-fall-enrollment/")),
+                        ("Dagster Automation", dagster_auto_href),
                     ),
                 ),
                 "High",

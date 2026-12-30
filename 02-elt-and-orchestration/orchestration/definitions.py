@@ -54,6 +54,7 @@ from frappe_client import (
     render_ticket_brief_text,
     resolve_steward_title,
 )
+from service_urls import resolve_service_url
 from runtime_secrets import get_secret
 
 DBT_PROJECT_DIR = ELT_ROOT / "university_analytics"
@@ -505,8 +506,11 @@ def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
         "code_label": "Failure excerpt",
         "code_excerpt": err_str,
         "links": (
-            ("Dagster Run Log", f"/dagster/runs/{run_id_str}"),
-            ("Cookbook Incident & Quarantine Triage", "/cookbook/runbooks/incident-quarantine-and-drift-triage/"),
+            ("Dagster Run Log", resolve_service_url("dagster", f"/dagster/runs/{run_id_str}", context="ticket")),
+            (
+                "Cookbook Incident & Quarantine Triage",
+                resolve_service_url("cookbook", "/cookbook/runbooks/incident-quarantine-and-drift-triage/", context="ticket"),
+            ),
         ),
     }
 
@@ -520,13 +524,18 @@ def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
         use_tls = os.getenv("SMTP_USE_STARTTLS", os.getenv("EMAIL_SMTP_STARTTLS", "false")).strip().lower() in {"1", "true", "yes"}
         smtp_user = os.getenv("SMTP_USER", "").strip()
         smtp_pw = get_secret("EMAIL_SMTP_PASSWORD", "")
-        email_domain = os.getenv("EDUOSS_DOMAIN", "localhost").strip() or "localhost"
-        email_origin = f"https://{email_domain}"
         email_brief_kwargs = {
             **brief_kwargs,
-            "links": tuple(
-                (lbl, f"{email_origin}{href}" if href.startswith("/") else href)
-                for lbl, href in brief_kwargs["links"]
+            "links": (
+                ("Dagster Run Log", resolve_service_url("dagster", f"/dagster/runs/{run_id_str}", context="email")),
+                (
+                    "Cookbook Incident & Quarantine Triage",
+                    resolve_service_url(
+                        "cookbook",
+                        "/cookbook/runbooks/incident-quarantine-and-drift-triage/",
+                        context="email",
+                    ),
+                ),
             ),
         }
         msg = EmailMessage()
@@ -884,9 +893,12 @@ def evaluate_quarantine_triage(
                 ("Rule", code),
             ),
             links=(
-                ("Cookbook Incident & Quarantine Triage", "/cookbook/runbooks/incident-quarantine-and-drift-triage/"),
-                ("Dagster Automation", "/dagster/automation"),
-                ("OpenMetadata Governance Catalog", "/governance/"),
+                (
+                    "Cookbook Incident & Quarantine Triage",
+                    resolve_service_url("cookbook", "/cookbook/runbooks/incident-quarantine-and-drift-triage/", context="ticket"),
+                ),
+                ("Dagster Automation", resolve_service_url("dagster", "/dagster/automation", context="ticket")),
+                ("OpenMetadata Governance Catalog", resolve_service_url("governance", "/governance/", context="ticket")),
             ),
         )
         tickets_to_create.append(
@@ -1033,7 +1045,12 @@ def evaluate_intake_governance(
                                 "for Registrar and IR review."
                             ),
                             details=conflict_details,
-                            links=(("Survey Governance & Cooldown Policy", "/cookbook/governance/survey-governance-and-cooldown/"),),
+                            links=(
+                                (
+                                    "Survey Governance & Cooldown Policy",
+                                    resolve_service_url("cookbook", "/cookbook/governance/survey-governance-and-cooldown/", context="ticket"),
+                                ),
+                            ),
                             closing="Reference: [SURVEY COOLDOWN / CALENDAR NOTICE]",
                         ),
                     }

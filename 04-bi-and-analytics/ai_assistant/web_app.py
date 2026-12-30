@@ -1219,13 +1219,14 @@ FRAPPE_ROLE_EMAILS: dict[str, str] = {
 def _submit_to_frappe(role: str, question: str, sql: str, superset_url: str | None = None) -> tuple[str, str]:
     steward, queue = _resolve_steward_for_sql(sql)
     from frappe_client import render_ticket_brief_html, resolve_steward_title
+    from scripts.service_urls import resolve_service_url
 
     client = SharedFrappeClient(FRAPPE_URL, timeout=10)
     steward_name = resolve_steward_title(steward)
     links: list[tuple[str, str]] = [
-        ("Superset Certified Dashboard", "/superset/dashboard/eduoss-executive-command-center/"),
-        ("OpenMetadata Governance Catalog", "/governance/"),
-        ("Cookbook Verification Guide", "/cookbook/guides/eduai-self-service-and-verification/"),
+        ("Superset Certified Dashboard", resolve_service_url("superset", "/superset/dashboard/eduoss-executive-command-center/", context="ticket")),
+        ("OpenMetadata Governance Catalog", resolve_service_url("governance", "/governance/", context="ticket")),
+        ("Cookbook Verification Guide", resolve_service_url("cookbook", "/cookbook/guides/eduai-self-service-and-verification/", context="ticket")),
     ]
     if superset_url:
         links.insert(0, ("Superset SQL Lab Draft", superset_url))

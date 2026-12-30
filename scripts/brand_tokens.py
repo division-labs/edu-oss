@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
-from urllib.parse import urlsplit
 
 
 @dataclass(frozen=True)
@@ -509,104 +507,6 @@ def render_frappe_help_brand_css() -> str:
         f'font-weight:600!important;letter-spacing:-0.025em!important;color:{BRAND_PALETTE["ink"]}!important;}}'
     )
 
-
-_CONSOLE_SERVICE_SPECS: dict[str, tuple[str, str, str]] = {
-    "helpdesk": ("helpdesk", "/helpdesk", "FRAPPE_PUBLIC_URL"),
-    "frappe_ticket": ("helpdesk", "/helpdesk", "FRAPPE_PUBLIC_URL"),
-    "kanban": ("helpdesk", "/kanban", "FRAPPE_PUBLIC_URL"),
-    "hub": ("helpdesk", "/hub", "FRAPPE_PUBLIC_URL"),
-    "cookbook": ("cookbook", "/cookbook", "COOKBOOK_PUBLIC_URL"),
-    "cookbook_page": ("cookbook", "/cookbook", "COOKBOOK_PUBLIC_URL"),
-    "superset": ("superset", "/superset", "SUPERSET_PUBLIC_URL"),
-    "dagster": ("dagster", "/dagster", "DAGSTER_PUBLIC_URL"),
-    "openmetadata": ("governance", "/governance", "OPENMETADATA_PUBLIC_URL"),
-    "governance": ("governance", "/governance", "OPENMETADATA_PUBLIC_URL"),
-    "mlflow": ("mlflow", "/mlflow", "MLFLOW_PUBLIC_URL"),
-    "statutory_vault": ("minio", "/minio", "MINIO_PUBLIC_URL"),
-    "minio": ("minio", "/minio", "MINIO_PUBLIC_URL"),
-    "storage": ("minio", "/minio", "MINIO_PUBLIC_URL"),
-    "dba": ("dba", "/dba", ""),
-    "ide": ("ide", "/ide", ""),
-    "eduai": ("eduai", "/eduai", ""),
-    "projects": ("projects", "/projects", ""),
-    "settings": ("settings", "/settings", ""),
-}
-
-
-_DEMO_SSO_BRIDGES: dict[str, str] = {
-    "helpdesk": "/sso/frappe",
-    "frappe_ticket": "/sso/frappe",
-    "kanban": "/sso/frappe",
-    "hub": "/sso/frappe",
-    "openmetadata": "/sso/openmetadata",
-    "governance": "/sso/openmetadata",
-    "statutory_vault": "/sso/minio",
-    "minio": "/sso/minio",
-    "storage": "/sso/minio",
-}
-
-
-def _root_origin(origin: str) -> str:
-    """Return bare `scheme://netloc` from an origin or public URL (stripping any service subpath)."""
-    parts = urlsplit(origin.strip())
-    return f"{parts.scheme}://{parts.netloc}" if parts.scheme and parts.netloc else ""
-
-
-def resolve_service_url(
-    service: str,
-    raw_path_or_url: str,
-    *,
-    fallback_origin: str = "",
-    subdomain_mode: bool | None = None,
-    domain: str | None = None,
-    use_demo_sso: bool | None = None,
-) -> str:
-    """Single source of truth resolving EduOSS console links across path-based, demo SSO, subdomain, and local modes."""
-    candidate = (raw_path_or_url or "").strip()
-    if not candidate or candidate.startswith(("http://", "https://")):
-        return candidate
-    if not candidate.startswith("/"):
-        return candidate
-    svc_key = service.strip().lower()
-    spec = _CONSOLE_SERVICE_SPECS.get(svc_key)
-    sub_on = (
-        os.getenv("EDUOSS_SUBDOMAIN_MODE", "").strip().lower() in {"1", "true", "yes"}
-        if subdomain_mode is None
-        else subdomain_mode
-    )
-    base_domain = (domain if domain is not None else os.getenv("EDUOSS_DOMAIN", "localhost")).strip()
-    if sub_on and spec and base_domain not in {"", "localhost", "127.0.0.1"}:
-        sub, prefix, _ = spec
-        suffix = candidate[len(prefix) :] if (prefix and candidate.startswith(prefix) and sub != "helpdesk") else candidate
-        if not suffix.startswith("/"):
-            suffix = f"/{suffix}"
-        return f"https://{sub}.{base_domain}{suffix}"
-
-    active_env = os.getenv("EDUOSS_ENV", "demo").strip().lower() or "demo"
-    sec_prof = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if active_env == "production" else "demo").strip().lower()
-    demo_sso_on = (active_env == "demo" and sec_prof != "standup") if use_demo_sso is None else use_demo_sso
-    bridge = _DEMO_SSO_BRIDGES.get(svc_key, "")
-    origin = fallback_origin.rstrip("/")
-    is_standalone_loopback_port = origin.startswith(("http://127.0.0.1:", "http://localhost:"))
-    root = _root_origin(origin) if origin else ""
-    if candidate.startswith("/sso/"):
-        return f"{root}{candidate}" if root else candidate
-
-    if demo_sso_on and bridge and not is_standalone_loopback_port:
-        if bridge == "/sso/frappe" and candidate.rstrip("/") == "/helpdesk":
-            bridged = bridge
-        elif bridge == "/sso/frappe":
-            bridged = f"{bridge}?rd={candidate}"
-        else:
-            bridged = bridge
-        return f"{root}{bridged}" if root else bridged
-
-    if origin:
-        prefix = spec[1] if spec else ""
-        if prefix and origin.endswith(prefix) and candidate.startswith(prefix):
-            return f"{origin}{candidate[len(prefix):]}"
-        return f"{origin}{candidate}"
-    return candidate
 
 
 def render_edit_lock_client_js() -> str:

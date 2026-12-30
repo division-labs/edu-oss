@@ -14,6 +14,9 @@ x-hardened: &hardened_security
 # Non-secret topology & public URLs only (zero credentials broadcast to app/AI containers)
 x-service-urls: &service_urls
   EDUOSS_ENV: ${EDUOSS_ENV:-demo}
+  EDUOSS_DOMAIN: ${EDUOSS_DOMAIN:-localhost}
+  EDUOSS_PORTAL_MODE: ${EDUOSS_PORTAL_MODE:-path}
+  EDUOSS_LINK_MODE: ${EDUOSS_LINK_MODE:-auto}
   SOURCE_MODE: ${SOURCE_MODE:-synthetic}
   SOURCE_ERP: ${SOURCE_ERP:-}
   INGESTION_TARGET: ${INGESTION_TARGET:-postgres_ods}
@@ -33,19 +36,19 @@ x-service-urls: &service_urls
   MINIO_BUCKET_ML_MODELS: ${MINIO_BUCKET_ML_MODELS:-lakehouse-ml-models}
   MINIO_BUCKET_STATUTORY: ${MINIO_BUCKET_STATUTORY:-lakehouse-statutory-filings}
   MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://mlflow:5000/mlflow}
-  MLFLOW_PUBLIC_URL: ${MLFLOW_PUBLIC_URL:-https://localhost/mlflow}
+  MLFLOW_PUBLIC_URL: ${MLFLOW_PUBLIC_URL:-https://${EDUOSS_DOMAIN:-localhost}/mlflow}
   OPENMETADATA_HOST: http://openmetadata-server:8585
-  OPENMETADATA_PUBLIC_URL: ${OPENMETADATA_PUBLIC_URL:-https://localhost/governance}
+  OPENMETADATA_PUBLIC_URL: ${OPENMETADATA_PUBLIC_URL:-https://${EDUOSS_DOMAIN:-localhost}/governance}
   OPENMETADATA_API_URL: http://openmetadata-server:8585/api/v1
   SUPERSET_URL: http://superset:8088
-  SUPERSET_PUBLIC_URL: ${SUPERSET_PUBLIC_URL:-https://localhost/superset}
+  SUPERSET_PUBLIC_URL: ${SUPERSET_PUBLIC_URL:-https://${EDUOSS_DOMAIN:-localhost}/superset}
   FRAPPE_URL: http://frappe-frontend:8080
-  FRAPPE_PUBLIC_URL: ${FRAPPE_PUBLIC_URL:-https://localhost/helpdesk}
+  FRAPPE_PUBLIC_URL: ${FRAPPE_PUBLIC_URL:-https://${EDUOSS_DOMAIN:-localhost}/helpdesk}
   DAGSTER_URL: http://dagster-webserver:3000
-  DAGSTER_PUBLIC_URL: ${DAGSTER_PUBLIC_URL:-https://localhost/dagster}
+  DAGSTER_PUBLIC_URL: ${DAGSTER_PUBLIC_URL:-https://${EDUOSS_DOMAIN:-localhost}/dagster}
   COOKBOOK_URL: http://cookbook:8080
-  COOKBOOK_PUBLIC_URL: ${COOKBOOK_PUBLIC_URL:-https://localhost/cookbook}
-  EDUAI_PUBLIC_URL: ${EDUAI_PUBLIC_URL:-https://localhost/eduai}
+  COOKBOOK_PUBLIC_URL: ${COOKBOOK_PUBLIC_URL:-https://${EDUOSS_DOMAIN:-localhost}/cookbook}
+  EDUAI_PUBLIC_URL: ${EDUAI_PUBLIC_URL:-https://${EDUOSS_DOMAIN:-localhost}/eduai}
   OLLAMA_HOST: ${EDUOSS_CONTAINER_OLLAMA_HOST:-http://caddy:11434}
   OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma4:26b}
   EDUOSS_EDUAI_DECIDER_HOST: ${EDUOSS_EDUAI_DECIDER_HOST:-}

@@ -19,7 +19,8 @@ Follow `abstract · modular · consistent · adaptable` across every change.
 - Reconciliation specs and parity checks: `contracts/reconciliation_specs.yaml` + `scripts/reconcile_engine.py`.
 - Statutory vault, Portal health, and campus clock: `scripts/statutory_vault.py` (`evaluate_platform_health`, `format_portal_refresh_line`, `format_campus_clock`).
 - Statutory retention and defensible disposition: `scripts/retention_engine.py` + `deploy/retention_policy.json` (Zero-PII certificates, Legal Holds).
-- Design tokens and shared UI shells: `scripts/brand_tokens.py` (`resolve_service_url`, `render_brand_css_vars`, `render_workspace_shell_css`, `render_health_dot_css`).
+- Design tokens and shared UI shells: `scripts/brand_tokens.py` (`render_brand_css_vars`, `render_workspace_shell_css`, `render_health_dot_css`).
+- Service URL and ingress routing: `scripts/service_urls.py` (`resolve_service_url`, `SERVICE_ROUTES`).
 
 ## Repository Invariants
 - **Core vs. Swappable Ports:** Keep canonical contracts, dbt Silver/Gold SQL, and governance/audit policies in the stable core, and keep the seven institutional ports strictly swappable behind thin contracts: upstream/external collectors, ODS/storage (`postgres_ods` default, `lakehouse` zero-Postgres alternate, or campus SQL Server/Oracle/Snowflake ODS + S3), OIDC IdPs, BI consumers, ITSM/alert sinks, optional local AI inference, and `EDUOSS_BLUEPRINT_DIR`/IaC deployment overlays.

@@ -192,7 +192,7 @@ def _sync_frappe_ticket_epic_id(frappe_url: str, ticket_ids: list[str], epic_id:
         return
 
 
-from scripts.brand_tokens import resolve_service_url
+from scripts.service_urls import resolve_service_url
 
 
 def _resolve_public_url(origin: str, raw_url: str, fallback_path: str, *, service: str = "helpdesk") -> str:
@@ -210,7 +210,7 @@ def _browser_origin(public_origin: str) -> str:
 
 
 def _resolve_platform_link_url(link_type: str, raw_url: str) -> str:
-    """Resolve platform links via the shared `scripts.brand_tokens.resolve_service_url` single source of truth."""
+    """Resolve platform links via the shared `scripts.service_urls.resolve_service_url` single source of truth."""
     return resolve_service_url(link_type, raw_url)
 
 

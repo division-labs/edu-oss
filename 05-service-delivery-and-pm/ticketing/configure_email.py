@@ -74,6 +74,7 @@ def assess_inbound_email_ferpa_risk(
     banner = ""
     if flagged:
         from kb_desk_loader import render_ticket_brief_html
+        from service_urls import resolve_service_url
 
         human_reasons = [
             f"attached {r.split(':', 1)[1]} file" if r.startswith("attachment_ext:") else r.replace("_", " ")
@@ -89,7 +90,12 @@ def assess_inbound_email_ferpa_risk(
                 "the steward requests a secure file transfer."
             ),
             details=(("Detected indicators", ", ".join(human_reasons)),),
-            links=(("Data Classification & FERPA Guide", "/cookbook/governance/data-classification-and-ferpa/"),),
+            links=(
+                (
+                    "Data Classification & FERPA Guide",
+                    resolve_service_url("cookbook", "/cookbook/governance/data-classification-and-ferpa/", context="ticket"),
+                ),
+            ),
             closing="Reference: [FERPA / GLBA INTAKE NOTICE]",
         )
     return {"flagged": flagged, "reasons": reasons, "warning_banner": banner}
