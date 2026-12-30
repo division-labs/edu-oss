@@ -247,7 +247,13 @@ WORKSPACE_SHELL_MAX_WIDTH: str = "1120px"
 
 
 def render_workspace_shell_css() -> str:
-    """Emit shared workspace shell geometry used identically by `/settings/` and `/projects/`."""
+    """Emit shared workspace shell geometry used identically by `/settings/` and `/projects/`.
+
+    Returns:
+        CSS string defining `.settings-shell`, `.va-main`, `.va-inner`, and `.va-header`
+        with unified sidebar rail width, content max-width, and equal top/left offsets.
+    """
+    # Bind shared top/left offset token once for both workspaces.
     off = WORKSPACE_SHELL_OFFSET_PX
     return f"""
 .settings-shell {{
