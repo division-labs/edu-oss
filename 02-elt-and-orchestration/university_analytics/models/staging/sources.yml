@@ -58,3 +58,17 @@ sources:
       - name: canvas_submissions
       - name: nsc_student_tracker
       - name: powerfaids_cod_awards
+
+  - name: raw_public
+    schema: raw_public
+    tables:
+      - name: acs_geo_demographics
+      - name: geo_catchment_spatial
+      - name: scorecard_ipeds_peers
+      - name: scorecard_program_outcomes
+      - name: bls_oews_labor
+      - name: bls_cpi_u_deflators
+      - name: nces_ccd_feeder_schools
+      - name: state_higher_ed_benchmarks
+      - name: census_geocoded_addresses
+      - name: public_collector_manifest

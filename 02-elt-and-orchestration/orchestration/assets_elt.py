@@ -33,10 +33,12 @@ def sis_and_external_bronze(context: AssetExecutionContext) -> str:
 
 
 class _EduOssDbtTranslator(DagsterDbtTranslator):
-    """Map every dbt Bronze source across all ERPs onto `sis_and_external_bronze` so dbt never races dlt."""
+    """Map dbt Bronze sources onto `sis_and_external_bronze` or `public_enrichment_bronze` so dbt never races upstream loads."""
 
     def get_asset_key(self, dbt_resource_props: dict[str, object]) -> AssetKey:
         if dbt_resource_props.get("resource_type") == "source":
+            if dbt_resource_props.get("source_name") == "raw_public":
+                return AssetKey("public_enrichment_bronze")
             return AssetKey("sis_and_external_bronze")
         return super().get_asset_key(dbt_resource_props)
 

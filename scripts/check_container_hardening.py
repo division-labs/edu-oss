@@ -16,6 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 INGRESS_ALLOWED_SERVICES = frozenset({"caddy", "oauth2-proxy", "dex", "keycloak"})
 EGRESS_ALLOWED_SERVICES = frozenset({"dagster-webserver", "dagster-daemon"})
+PUBLIC_COLLECTOR_SERVICES = frozenset({"public-collector"})
 SOCKET_HOLDER_SERVICES = frozenset({"docker-socket-proxy"})
 OVERLAY_FILES = (
     "deploy/docker-compose.secrets.yml",
@@ -151,7 +152,16 @@ def _audit_compose_doc(
                 violations.append(f"[{label}] {svc_name}: must remain isolated from eduoss_ingress (found {svc_nets})")
             if "eduoss_egress" in svc_nets and not (allow_dagster_egress and svc_name in EGRESS_ALLOWED_SERVICES):
                 violations.append(f"[{label}] {svc_name}: must remain isolated from eduoss_egress (found {svc_nets})")
-            if svc_name in SOCKET_HOLDER_SERVICES:
+            if svc_name in PUBLIC_COLLECTOR_SERVICES:
+                if set(svc_nets) != {"eduoss_public_collector_egress"}:
+                    violations.append(
+                        f"[{label}] {svc_name}: must attach ONLY to eduoss_public_collector_egress (never eduoss_data_internal), found {svc_nets}"
+                    )
+            elif "eduoss_public_collector_egress" in svc_nets:
+                violations.append(
+                    f"[{label}] {svc_name}: must remain isolated from eduoss_public_collector_egress (found {svc_nets})"
+                )
+            elif svc_name in SOCKET_HOLDER_SERVICES:
                 if "eduoss_socket_proxy" not in svc_nets:
                     violations.append(f"[{label}] {svc_name}: missing eduoss_socket_proxy network")
             elif "eduoss_data_internal" not in svc_nets:

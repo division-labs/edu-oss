@@ -17,6 +17,7 @@ x-service-urls: &service_urls
   EDUOSS_DOMAIN: ${EDUOSS_DOMAIN:-localhost}
   EDUOSS_PORTAL_MODE: ${EDUOSS_PORTAL_MODE:-path}
   EDUOSS_LINK_MODE: ${EDUOSS_LINK_MODE:-auto}
+  EDUOSS_ENABLE_PUBLIC_APIS: ${EDUOSS_ENABLE_PUBLIC_APIS:-cached}
   SOURCE_MODE: ${SOURCE_MODE:-synthetic}
   SOURCE_ERP: ${SOURCE_ERP:-}
   INGESTION_TARGET: ${INGESTION_TARGET:-postgres_ods}
@@ -1735,6 +1736,47 @@ services:
       - eduoss_data_internal
       - eduoss_socket_proxy
 
+  # Isolated L1_Public enrichment collector (zero access to eduoss_data_internal or student PII)
+  public-collector:
+    <<: *hardened_security
+    profiles: ["public-collector"]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: ${EDUOSS_IMAGE_REGISTRY:-ghcr.io/division-labs}/eduoss-app:${EDUOSS_IMAGE_TAG:-0.6.0-rc.2}
+    pull_policy: ${EDUOSS_PULL_POLICY:-missing}
+    restart: "no"
+    logging: *default_logging
+    pids_limit: 64
+    cpus: 0.5
+    mem_limit: 512m
+    tmpfs:
+      - /tmp:mode=1777
+    entrypoint: ["python", "-m", "public_collector.collector"]
+    environment:
+      PYTHONPATH: /app/modules/public-collector
+      EDUOSS_ENABLE_PUBLIC_APIS: ${EDUOSS_ENABLE_PUBLIC_APIS:-cached}
+      EDUOSS_PUBLIC_BENCHMARKS_DIR: /app/data/public_benchmarks
+      EDUOSS_CAMPUS_LAT: ${EDUOSS_CAMPUS_LAT:-39.9612}
+      EDUOSS_CAMPUS_LON: ${EDUOSS_CAMPUS_LON:--82.9988}
+      EDUOSS_PUBLIC_STATE_FIPS: ${EDUOSS_PUBLIC_STATE_FIPS:-39}
+      EDUOSS_HOME_UNITID: ${EDUOSS_HOME_UNITID:-}
+      EDUOSS_PEER_UNITIDS: ${EDUOSS_PEER_UNITIDS:-}
+      EDUOSS_ACS_YEAR: ${EDUOSS_ACS_YEAR:-2023}
+      EDUOSS_CCD_YEAR: ${EDUOSS_CCD_YEAR:-2022}
+      EDUOSS_RUCA_CSV: ${EDUOSS_RUCA_CSV:-}
+      EDUOSS_SVI_CSV: ${EDUOSS_SVI_CSV:-}
+      EDUOSS_CEEB_NCES_CSV: ${EDUOSS_CEEB_NCES_CSV:-}
+      EDUOSS_WICHE_CSV: ${EDUOSS_WICHE_CSV:-}
+      EDUOSS_GEOCODE_INPUT_CSV: ${EDUOSS_GEOCODE_INPUT_CSV:-}
+      CENSUS_API_KEY: ${CENSUS_API_KEY:-}
+      SCORECARD_API_KEY: ${SCORECARD_API_KEY:-}
+      BLS_API_KEY: ${BLS_API_KEY:-}
+    volumes:
+      - ../data/public_benchmarks:/app/data/public_benchmarks:rw
+    networks:
+      - eduoss_public_collector_egress
+
 volumes:
   sis_postgres_data:
   minio_data:
@@ -1779,4 +1821,6 @@ networks:
     driver: bridge
     internal: true
   eduoss_egress:
+    driver: bridge
+  eduoss_public_collector_egress:
     driver: bridge

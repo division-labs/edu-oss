@@ -25,6 +25,10 @@ from orchestration.assets_elt import (
     sis_and_external_bronze,
     university_analytics_dbt_assets,
 )
+from orchestration.assets_public_enrichment import (
+    load_verified_public_benchmarks_to_duckdb,
+    public_enrichment_bronze,
+)
 from orchestration.assets_retention import (
     annual_retention_disposition_review,
     daily_kanban_archive_sweep,
@@ -108,10 +112,12 @@ __all__ = [
     "intraday_bi_refresh_job",
     "intraday_census_calendar_sensor",
     "intraday_census_tier1_delta_schedule",
+    "load_verified_public_benchmarks_to_duckdb",
     "ml_gateway_dfw_scoring",
     "monthly_nsc_cohort_schedule",
     "openmetadata_governance_sync",
     "phase6_statutory_and_sem_exports",
+    "public_enrichment_bronze",
     "quarterly_compliance_audit_report",
     "quarterly_compliance_job",
     "quarterly_compliance_schedule",
@@ -122,6 +128,7 @@ __all__ = [
 defs = Definitions(
     assets=[
         sis_and_external_bronze,
+        public_enrichment_bronze,
         university_analytics_dbt_assets,
         ml_gateway_dfw_scoring,
         gold_marts_to_minio_parquet,
