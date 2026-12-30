@@ -143,6 +143,8 @@ class FrappeClient(SharedFrappeClient):
         raised_by: str = "ir-steward@eduoss.local",
         status: str = "Open",
         ticket_type: str = "Ad-Hoc Data Request",
+        *,
+        overwrite_existing: bool = False,
     ) -> str:
         payload = {
             "subject": subject,
@@ -156,8 +158,8 @@ class FrappeClient(SharedFrappeClient):
         r = self.session.get(
             f"{self.base_url}/api/resource/HD Ticket",
             params={
-                "filters": f'[["subject","=","{subject}"]]',
-                "fields": '["name","description","raised_by"]',
+                "filters": json.dumps([["subject", "=", subject]]),
+                "fields": '["name","description","raised_by","priority","agent_group","status","ticket_type"]',
             },
             timeout=15,
         )
@@ -165,19 +167,13 @@ class FrappeClient(SharedFrappeClient):
         existing = r.json().get("data", [])
         if existing:
             tname = str(existing[0]["name"])
-            if existing[0].get("description") == description and existing[0].get("raised_by") == raised_by:
+            if overwrite_existing:
                 self.session.put(
                     f"{self.base_url}/api/resource/HD Ticket/{tname}",
-                    json={
-                        "priority": priority,
-                        "agent_group": agent_group,
-                        "status": status,
-                        "ticket_type": ticket_type,
-                    },
+                    json=payload,
                     timeout=15,
                 ).raise_for_status()
-                return tname
-            self.session.delete(f"{self.base_url}/api/resource/HD Ticket/{tname}", timeout=15).raise_for_status()
+            return tname
         res = self.session.post(
             f"{self.base_url}/api/resource/HD Ticket",
             json=payload,
@@ -210,13 +206,16 @@ class FrappeClient(SharedFrappeClient):
         r = self.session.get(
             f"{self.base_url}/api/resource/HD Ticket Comment",
             params={
-                "filters": f'[["reference_ticket","=","{ticket_id}"]]',
+                "filters": json.dumps([["reference_ticket", "=", ticket_id]]),
                 "fields": '["name","content"]',
             },
             timeout=15,
         )
         html_body = ensure_tiptap_html(content)
-        if r.ok and any(content[:40] in str(c.get("content", "")) for c in r.json().get("data", [])):
+        if r.ok and any(
+            content[:40] in str(c.get("content", "")) or html_body[:60] in str(c.get("content", ""))
+            for c in r.json().get("data", [])
+        ):
             return
         self.session.post(
             f"{self.base_url}/api/resource/HD Ticket Comment",
@@ -240,13 +239,16 @@ class FrappeClient(SharedFrappeClient):
         r = self.session.get(
             f"{self.base_url}/api/resource/Communication",
             params={
-                "filters": f'[["reference_doctype","=","HD Ticket"],["reference_name","=","{ticket_id}"]]',
+                "filters": json.dumps([["reference_doctype", "=", "HD Ticket"], ["reference_name", "=", ticket_id]]),
                 "fields": '["name","content"]',
             },
             timeout=15,
         )
         html_body = ensure_tiptap_html(content)
-        if r.ok and any(content[:40] in str(c.get("content", "")) for c in r.json().get("data", [])):
+        if r.ok and any(
+            content[:40] in str(c.get("content", "")) or html_body[:60] in str(c.get("content", ""))
+            for c in r.json().get("data", [])
+        ):
             return
         self.session.post(
             f"{self.base_url}/api/resource/Communication",
@@ -1531,6 +1533,28 @@ def _fetch_superset_saved_query_urls() -> dict[str, str]:
         return {}
 
 
+def resolve_kb_placeholders() -> dict[str, str]:
+    """Build KB article and Saved Reply URL/contact placeholders via scripts/service_urls.py."""
+    frappe_help_url = resolve_service_url("helpdesk", "/helpdesk", context="ticket", use_demo_sso=False)
+    frappe_origin = _origin_for_prefixed_url(frappe_help_url, "/helpdesk")
+    return {
+        "COOKBOOK_PUBLIC_URL": resolve_service_url("cookbook", "/cookbook", context="ticket").rstrip("/"),
+        "SUPERSET_PUBLIC_URL": resolve_service_url("superset", "/superset", context="ticket").rstrip("/"),
+        "EDUAI_PUBLIC_URL": resolve_service_url("eduai", "/eduai", context="ticket").rstrip("/"),
+        "FRAPPE_PUBLIC_ORIGIN": "" if frappe_origin == "/helpdesk" else frappe_origin.rstrip("/"),
+        "OPENMETADATA_PUBLIC_URL": resolve_service_url("governance", "/governance", context="ticket").rstrip("/"),
+        "PUBLIC_RECORDS_EMAIL": os.getenv("EDUOSS_PUBLIC_RECORDS_EMAIL", "").strip() or "[Public Records Contact Email]",
+        "MEDIA_RELATIONS_EMAIL": os.getenv("EDUOSS_MEDIA_RELATIONS_EMAIL", "").strip() or "[Media Relations Contact]",
+        "REGISTRAR_EMAIL": os.getenv("EDUOSS_REGISTRAR_EMAIL", "").strip() or "[Registrar Contact]",
+        "FINAID_EMAIL": os.getenv("EDUOSS_FINAID_EMAIL", "").strip() or "[Financial Aid Contact]",
+        "IRB_EMAIL": os.getenv("EDUOSS_IRB_EMAIL", "").strip() or "[IRB Office Contact]",
+        "SECURE_TRANSFER_URL": (
+            os.getenv("EDUOSS_SECURE_TRANSFER_URL", "").strip()
+            or "[Approved Secure Transfer Link or Office Drop Folder]"
+        ),
+    }
+
+
 def main() -> None:
     client = FrappeClient(FRAPPE_URL, FRAPPE_USER, FRAPPE_PASSWORD)
     client.ensure_system_settings_and_light_theme()
@@ -1568,22 +1592,10 @@ def main() -> None:
     overwrite_kb = (state_mode == "gitops_locked") or (
         os.getenv("EDUOSS_FORCE_RESEED_KB", "").strip().lower() in {"1", "true", "yes"}
     )
-    kb_placeholders = {
-        "COOKBOOK_PUBLIC_URL": COOKBOOK_PUBLIC_URL,
-        "SUPERSET_PUBLIC_URL": SUPERSET_PUBLIC_URL,
-        "EDUAI_PUBLIC_URL": EDUAI_PUBLIC_URL,
-        "FRAPPE_PUBLIC_ORIGIN": FRAPPE_PUBLIC_ORIGIN,
-        "OPENMETADATA_PUBLIC_URL": OPENMETADATA_PUBLIC_URL,
-        "PUBLIC_RECORDS_EMAIL": os.getenv("EDUOSS_PUBLIC_RECORDS_EMAIL", "").strip() or "[Public Records Contact Email]",
-        "MEDIA_RELATIONS_EMAIL": os.getenv("EDUOSS_MEDIA_RELATIONS_EMAIL", "").strip() or "[Media Relations Contact]",
-        "REGISTRAR_EMAIL": os.getenv("EDUOSS_REGISTRAR_EMAIL", "").strip() or "[Registrar Contact]",
-        "FINAID_EMAIL": os.getenv("EDUOSS_FINAID_EMAIL", "").strip() or "[Financial Aid Contact]",
-        "IRB_EMAIL": os.getenv("EDUOSS_IRB_EMAIL", "").strip() or "[IRB Office Contact]",
-        "SECURE_TRANSFER_URL": (
-            os.getenv("EDUOSS_SECURE_TRANSFER_URL", "").strip()
-            or "[Approved Secure Transfer Link or Office Drop Folder]"
-        ),
-    }
+    overwrite_tickets = (state_mode == "gitops_locked") or (
+        os.getenv("EDUOSS_FORCE_RESEED_DEMO", "").strip().lower() in {"1", "true", "yes"}
+    )
+    kb_placeholders = resolve_kb_placeholders()
     cat_ids: dict[str, str] = {}
     for cat in kb_bundle.categories:
         cat_ids[cat.slug] = client.ensure_article_category(cat.category_name)
@@ -2046,7 +2058,16 @@ def main() -> None:
         )
 
         for subj, desc, prio, queue, raised_by, status, ttype, comment_txt, reply_txt in ticket_specs:
-            tid = client.ensure_ticket(subj, desc, prio, queue, raised_by, status, ttype)
+            tid = client.ensure_ticket(
+                subj,
+                desc,
+                prio,
+                queue,
+                raised_by,
+                status,
+                ttype,
+                overwrite_existing=overwrite_tickets,
+            )
             patch_fields: dict[str, str] = {}
             for marker, eid in _STARTER_EPIC_BY_SUBJECT_KEY:
                 if marker in subj:
@@ -2058,7 +2079,7 @@ def main() -> None:
                     {
                         "custom_retention_class": rcls,
                         "custom_closed_at": "2026-08-15 16:00:00",
-                        "custom_archived_at": "2026-08-23 02:00:00",
+                        "custom_archived_to_sql_at": "2026-08-23 02:00:00",
                     }
                 )
             if patch_fields:
@@ -2073,8 +2094,6 @@ def main() -> None:
                 client.ensure_ticket_comment(tid, comment_txt, commented_by="ir_analyst@eduoss.local")
             if reply_txt:
                 client.ensure_ticket_reply(tid, subj, reply_txt, sender="ir_analyst@eduoss.local")
-
-    client.cleanup_upstream_defaults(keep_categories=keep_cat_names)
 
     print(
         f"Seeded Frappe Helpdesk: {len(teams)} teams, {len(seeded_users)} persona users, {len(created_tickets)} tickets ({created_tickets}), "
