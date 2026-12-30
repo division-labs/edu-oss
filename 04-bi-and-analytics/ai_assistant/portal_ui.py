@@ -16,7 +16,13 @@ from scripts.brand_tokens import (
     FONT_SANS,
     KANBAN_STATUS_PILLS,
     render_corner_trigger_css,
+    render_health_dot_css,
     resolve_service_url,
+)
+from scripts.statutory_vault import (
+    evaluate_platform_health,
+    format_campus_clock,
+    format_portal_refresh_line,
 )
 from sso_auth import PLATFORM_LIGHT_THEME_STORAGE_DEFAULTS, render_local_storage_js
 
@@ -283,12 +289,13 @@ def render_portal_html(
     engineering_cards_html = _render_list_rows(engineering_consoles)
     cal_ctx = calendar_provider() if calendar_provider is not None else {}
     cal_api_href = svc_href("/eduai/api/calendar", "eduai") if not (subdomain_mode and base_domain not in {"localhost", "127.0.0.1"}) else f"https://eduai.{base_domain}/api/calendar"
+    tz_name = os.getenv("EDUOSS_TIMEZONE", "America/New_York").strip() or "America/New_York"
     plat_status = platform_status_provider() if platform_status_provider is not None else None
-    freshness_text = (
-        str(plat_status.get("status_line") or "").strip()
-        if isinstance(plat_status, dict)
-        else ""
-    ) or "Lakehouse status ready · Run Dagster nightly refresh to stamp platform_status.json"
+    health = evaluate_platform_health(plat_status, eduoss_env=active_env)
+    health_state = health["state"]
+    health_tooltip = health["tooltip"]
+    freshness_text = format_portal_refresh_line(plat_status, tz_name=tz_name)
+    initial_clock = format_campus_clock(tz_name)
     cal_active_raw = cal_ctx.get("active_events", [])
     cal_active: list[dict[str, object]] = cal_active_raw if isinstance(cal_active_raw, list) else []
     cal_upcoming_raw = cal_ctx.get("upcoming_events", [])
@@ -310,7 +317,6 @@ def render_portal_html(
     from datetime import datetime as _dt
     from zoneinfo import ZoneInfo
 
-    tz_name = os.getenv("EDUOSS_TIMEZONE", "America/New_York").strip() or "America/New_York"
     fallback_today = _dt.now(ZoneInfo(tz_name)).date().isoformat()
     ref_dt = _date.fromisoformat(str(cal_ctx.get("calendar_date", fallback_today)))
 
@@ -486,7 +492,7 @@ def render_portal_html(
     html, body {{ min-height: 100vh; }}
     body {{
       margin: 0;
-      padding: clamp(0.85rem, 2vh, 1.85rem) 2rem clamp(0.75rem, 1.6vh, 1.5rem);
+      padding: clamp(3.5rem, 8vh, 6rem) 2rem 1.5rem;
       display: flex;
       align-items: flex-start;
       justify-content: center;
@@ -499,9 +505,9 @@ def render_portal_html(
     }}
     .wrap {{ width: 100%; max-width: 1080px; margin: 0 auto; }}
     .masthead {{
-      padding-bottom: 0.95rem;
+      padding-bottom: 0.9rem;
       border-bottom: 1px solid var(--border);
-      margin-bottom: 1.05rem;
+      margin-bottom: 1.0rem;
     }}
     .masthead-bar {{
       display: flex;
@@ -509,33 +515,14 @@ def render_portal_html(
       align-items: center;
       flex-wrap: wrap;
       gap: 0.75rem;
-      padding-bottom: 0.65rem;
-      margin-bottom: 0.78rem;
-      border-bottom: 1px solid var(--border);
+      padding-bottom: 0;
+      margin-bottom: 0.35rem;
       font-family: "SF Mono", "Menlo", ui-monospace, monospace;
       font-size: 0.7rem;
       letter-spacing: 0.06em;
       text-transform: uppercase;
     }}
     .org-mark {{ font-weight: 600; color: var(--accent); }}
-    .status-dot {{
-      display: inline-flex;
-      align-items: center;
-      gap: 0.42rem;
-      color: var(--muted);
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
-      text-transform: none;
-      letter-spacing: 0;
-      font-size: 0.78rem;
-      font-weight: 500;
-    }}
-    .status-dot::before {{
-      content: "";
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--ok);
-    }}
     .masthead-main {{
       display: flex;
       flex-wrap: wrap;
@@ -1036,35 +1023,54 @@ def render_portal_html(
     }}
     .cal-empty {{ font-size: 0.78rem; color: var(--muted); padding: 0.35rem 0; }}
     .freshness-bar {{
-      margin-top: 0.95rem;
-      padding: 0.35rem 2.75rem;
-      display: flex;
-      flex-wrap: wrap;
+      margin-top: 0.75rem;
+      padding: 0.25rem 0;
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
       align-items: center;
-      justify-content: center;
-      gap: 0.35rem 0.7rem;
+      gap: 0.75rem;
       font-size: 0.72rem;
       color: var(--muted);
       font-variant-numeric: tabular-nums;
+      font-feature-settings: "tnum" 1;
+    }}
+    .perimeter-meta {{
+      justify-self: start;
+      white-space: nowrap;
     }}
     .freshness-line {{
+      justify-self: center;
       display: inline-flex;
       align-items: center;
       gap: 0.42rem;
+      white-space: nowrap;
+      cursor: default;
     }}
-    .freshness-dot {{
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: var(--ok);
-      opacity: 0.72;
-      flex-shrink: 0;
+    .portal-clock {{
+      justify-self: end;
+      min-width: 13ch;
+      text-align: right;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+      font-feature-settings: "tnum" 1;
     }}
+    @media (max-width: 860px) {{
+      .freshness-bar {{
+        grid-template-columns: 1fr;
+        justify-items: center;
+        gap: 0.22rem;
+      }}
+      .perimeter-meta, .freshness-line, .portal-clock {{
+        justify-self: center;
+        text-align: center;
+      }}
+    }}
+    {render_health_dot_css()}
     {render_corner_trigger_css()}
     @media (max-height: 920px) and (min-width: 861px) {{
-      body {{ padding: 0.65rem 2rem 0.55rem; }}
-      .masthead {{ padding-bottom: 0.55rem; margin-bottom: 0.6rem; }}
-      .masthead-bar {{ padding-bottom: 0.42rem; margin-bottom: 0.46rem; }}
+      body {{ padding: clamp(2.1rem, 4.8vh, 3.2rem) 2rem 0.65rem; }}
+      .masthead {{ padding-bottom: 0.55rem; margin-bottom: 0.68rem; }}
+      .masthead-bar {{ padding-bottom: 0; margin-bottom: 0.24rem; }}
       h1 {{ font-size: 1.58rem; margin-bottom: 0.22rem; }}
       .lead {{ font-size: 0.84rem; line-height: 1.34; }}
       .cal-strip {{ padding: 0.6rem 1.05rem 0.62rem; margin-bottom: 0.6rem; }}
@@ -1081,7 +1087,7 @@ def render_portal_html(
       .app-row {{ padding: 0.32rem 0.35rem; }}
       .app-icon {{ width: 30px; height: 30px; }}
       .app-icon-lg {{ width: 36px; height: 36px; }}
-      .freshness-bar {{ margin-top: 0.42rem; padding: 0.18rem 2.75rem; }}
+      .freshness-bar {{ margin-top: 0.38rem; padding: 0.14rem 0; }}
     }}
   </style>
 </head>
@@ -1090,7 +1096,6 @@ def render_portal_html(
     <header class="masthead">
       <div class="masthead-bar">
         <span class="org-mark">division-labs / edu-oss</span>
-        <span class="status-dot">Zero-Trust OIDC Ingress &middot; L1/L2 BI Perimeter</span>
       </div>
       <div class="masthead-main">
         <div class="title-block">
@@ -1160,7 +1165,9 @@ def render_portal_html(
       </div>
     </section>
     <footer class="freshness-bar" id="edu-freshness-bar">
-      <span class="freshness-line" id="edu-freshness-line"><span class="freshness-dot" aria-hidden="true"></span><span>{html.escape(freshness_text)}</span></span>
+      <span class="perimeter-meta">OIDC &middot; L1/L2 Perimeter</span>
+      <span class="freshness-line" id="edu-freshness-line" title="{html.escape(health_tooltip)}" aria-label="{html.escape(health_tooltip)}"><span class="edu-health-dot edu-health-dot-{health_state}" data-health="{health_state}" aria-hidden="true"></span><span>{html.escape(freshness_text)}</span></span>
+      <time class="portal-clock" id="edu-portal-clock" data-tz="{html.escape(tz_name)}" aria-label="Current campus time">{html.escape(initial_clock)}</time>
     </footer>
   </div>
 {projects_corner_html}
@@ -1275,6 +1282,43 @@ def render_portal_html(
         loadDate(inp.value);
       }});
     }}
+  }})();
+  (function () {{
+    var clockEl = document.getElementById("edu-portal-clock");
+    if (!clockEl) return;
+    var tz = clockEl.dataset.tz || "America/New_York";
+    var fmt;
+    try {{
+      fmt = new Intl.DateTimeFormat("en-US", {{
+        timeZone: tz,
+        hour12: false,
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        timeZoneName: "short"
+      }});
+    }} catch (_err) {{
+      fmt = new Intl.DateTimeFormat("en-US", {{
+        hour12: false,
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        timeZoneName: "short"
+      }});
+    }}
+    function tick() {{
+      var parts = fmt.formatToParts(new Date());
+      var h = "00", m = "00", s = "00", zn = "";
+      for (var i = 0; i < parts.length; i++) {{
+        if (parts[i].type === "hour") h = parts[i].value === "24" ? "00" : parts[i].value;
+        else if (parts[i].type === "minute") m = parts[i].value;
+        else if (parts[i].type === "second") s = parts[i].value;
+        else if (parts[i].type === "timeZoneName") zn = parts[i].value;
+      }}
+      clockEl.textContent = h + ":" + m + ":" + s + (zn ? " " + zn : "");
+      setTimeout(tick, 1000 - (Date.now() % 1000) + 15);
+    }}
+    tick();
   }})();
   </script>
 </body>

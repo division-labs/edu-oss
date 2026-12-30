@@ -852,3 +852,111 @@ def test_unified_sso_bridges_frappe_fallback_and_minio_admin_gate(monkeypatch: p
     om_tok = sc.login_openmetadata("http://openmetadata-server:8585", "pw", session=svc_sess)  # type: ignore[arg-type]
     assert om_tok["accessToken"] == "om-jwt-1"
     assert svc_sess.om_emails == ["admin@open-metadata.org", "admin@localhost", "admin@eduoss.local"]
+
+
+def test_portal_unified_matte_health_dot_and_seconds_clock(tmp_path: Path) -> None:
+    """Verify single matte health dot (ok/warn/error), concise tooltips, and seconds-precision clock/refresh."""
+    from datetime import UTC, datetime
+
+    from ai_assistant.portal_ui import render_portal_html
+    from scripts.statutory_vault import (
+        evaluate_platform_health,
+        format_campus_clock,
+        format_portal_refresh_line,
+    )
+
+    now = datetime(2026, 12, 30, 15, 10, 42, tzinfo=UTC)  # 10:10:42 EST
+    no_alerts = tmp_path / "no_alerts.jsonl"
+
+    # 1. Green (healthy) when fresh within 26h, zero quarantined, and no Dagster failure
+    fresh_status: dict[str, object] = {
+        "refreshed_at_utc": "2026-12-30T14:31:04+00:00",
+        "refreshed_display": "Dec 30, 14:31 UTC",
+        "active_term_label": "20261",
+        "snapshot_version": 1,
+        "reconciliation_status": "Unverified Baseline",
+        "quarantine_count": 0,
+    }
+    ok_res = evaluate_platform_health(fresh_status, eduoss_env="demo", failure_alerts_path=no_alerts, now_utc=now)
+    assert ok_res == {"state": "ok", "tooltip": "Healthy · <1h ago"}
+
+    # 2. Amber (attention) for quarantined rows, 26-48h staleness, delay note, or non-prod variance
+    assert evaluate_platform_health(
+        {**fresh_status, "quarantine_count": 3}, failure_alerts_path=no_alerts, now_utc=now
+    ) == {"state": "warn", "tooltip": "Attention · 3 quarantined"}
+    assert evaluate_platform_health(
+        {**fresh_status, "refreshed_at_utc": "2026-12-29T10:00:00+00:00"},
+        failure_alerts_path=no_alerts,
+        now_utc=now,
+    ) == {"state": "warn", "tooltip": "Attention · Refresh 29h ago"}
+    assert evaluate_platform_health(
+        {**fresh_status, "delay_note": "Overnight refresh delayed"},
+        failure_alerts_path=no_alerts,
+        now_utc=now,
+    ) == {"state": "warn", "tooltip": "Attention · Refresh delayed"}
+    assert evaluate_platform_health(
+        {**fresh_status, "reconciliation_status": "Variance Detected"},
+        eduoss_env="sandbox",
+        failure_alerts_path=no_alerts,
+        now_utc=now,
+    ) == {"state": "warn", "tooltip": "Attention · Variance detected"}
+
+    # 3. Red (incident) for >48h stale, open failure ticket, prod variance, missing status, or Dagster failure
+    assert evaluate_platform_health(None, failure_alerts_path=no_alerts, now_utc=now) == {
+        "state": "error",
+        "tooltip": "Incident · Status unavailable",
+    }
+    assert evaluate_platform_health(
+        {**fresh_status, "open_failure_ticket_id": "HD-900"},
+        failure_alerts_path=no_alerts,
+        now_utc=now,
+    ) == {"state": "error", "tooltip": "Incident · Open ticket #HD-900"}
+    assert evaluate_platform_health(
+        {**fresh_status, "refreshed_at_utc": "2026-12-28T10:00:00+00:00"},
+        failure_alerts_path=no_alerts,
+        now_utc=now,
+    ) == {"state": "error", "tooltip": "Incident · Refresh >48h stale"}
+    assert evaluate_platform_health(
+        {**fresh_status, "reconciliation_status": "Variance Detected"},
+        eduoss_env="production",
+        failure_alerts_path=no_alerts,
+        now_utc=now,
+    ) == {"state": "error", "tooltip": "Incident · Variance detected"}
+
+    alerts_file = tmp_path / "dagster_failure_alerts.jsonl"
+    alerts_file.write_text('{"timestamp_utc":"2026-12-30T14:45:00+00:00","job":"eduoss_daily_elt_job"}\n', encoding="utf-8")
+    assert evaluate_platform_health(fresh_status, failure_alerts_path=alerts_file, now_utc=now) == {
+        "state": "error",
+        "tooltip": "Incident · Dagster failure (24h)",
+    }
+
+    # 4. Both refresh line and clock carry HH:MM:SS TZ in campus timezone
+    assert format_campus_clock("America/New_York", now_utc=now) == "10:10:42 EST"
+    assert (
+        format_portal_refresh_line(fresh_status, tz_name="America/New_York", now_utc=now)
+        == "Refreshed 09:31:04 EST · 20261 Census v1 · Unverified Baseline"
+    )
+
+    # 5. Portal HTML renders unified 3-column footer with single matte dot, no top-right dot, and live seconds clock
+    portal_html = render_portal_html(
+        role="admin",
+        eduoss_env="demo",
+        calendar_provider=lambda: {
+            "calendar_date": "2026-12-30",
+            "fiscal_quarter_label": "FY27 Q2",
+            "calendar_quarter_label": "CY26 Q4",
+            "planning_cycle_code": "FY27",
+            "active_events": [],
+            "upcoming_events": [],
+            "cooldown_instruments": [],
+            "conflict_alerts": [],
+        },
+        platform_status_provider=lambda: fresh_status,
+        ml_enabled_override=True,
+    )
+    assert "status-dot" not in portal_html
+    assert "OIDC &middot; L1/L2 Perimeter" in portal_html
+    assert 'id="edu-portal-clock"' in portal_html
+    assert 'class="edu-health-dot edu-health-dot-' in portal_html
+    assert "font-variant-numeric: tabular-nums;" in portal_html
+
