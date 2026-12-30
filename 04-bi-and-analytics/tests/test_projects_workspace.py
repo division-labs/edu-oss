@@ -637,11 +637,11 @@ def test_bidirectional_frappe_cookbook_and_subdomain_integration(
         monkeypatch.setenv("EDUOSS_STATE_MODE", "ui_managed")
 
         # 6. Shared single-source-of-truth URL resolution parity (demo SSO bridge + subdomain + standup)
-        from scripts.brand_tokens import resolve_service_url
+        from scripts.service_urls import resolve_service_url
 
         monkeypatch.setenv("EDUOSS_ENV", "demo")
         monkeypatch.setenv("EDUOSS_SECURITY_PROFILE", "demo")
-        monkeypatch.setenv("EDUOSS_SUBDOMAIN_MODE", "false")
+        monkeypatch.setenv("EDUOSS_PORTAL_MODE", "path")
         monkeypatch.delenv("EDUOSS_BASE_URL", raising=False)
         assert (
             resolve_service_url("frappe_ticket", "/helpdesk/tickets/0003", fallback_origin="https://demo.university.edu")
@@ -710,9 +710,10 @@ def test_bidirectional_frappe_cookbook_and_subdomain_integration(
             all_browser_urls.extend(c["url"] for c in ep_item["cookbook_pages"] if c.get("url"))
             all_browser_urls.extend(p["url"] for p in ep_item["platform_links"] if p.get("url"))
         assert all(u.startswith("/") and "localhost" not in u for u in all_browser_urls), all_browser_urls
-        monkeypatch.setenv("EDUOSS_SUBDOMAIN_MODE", "true")
+        monkeypatch.setenv("EDUOSS_PORTAL_MODE", "subdomains")
         monkeypatch.setenv("EDUOSS_DOMAIN", "university.edu")
-        assert projects_api._resolve_platform_link_url("superset", "/superset/superset/dashboard/x/") == "https://superset.university.edu/superset/dashboard/x/"
+        assert projects_api._resolve_platform_link_url("superset", "/superset/dashboard/x/") == "https://superset.university.edu/superset/dashboard/x/"
+        assert projects_api._resolve_platform_link_url("superset", "/sqllab/?savedQueryId=5") == "https://superset.university.edu/sqllab/?savedQueryId=5"
         assert projects_api._resolve_platform_link_url("dagster", "/dagster/assets/phase6") == "https://dagster.university.edu/assets/phase6"
         assert projects_api._resolve_platform_link_url("openmetadata", "/governance/table/foo") == "https://governance.university.edu/table/foo"
         assert callable(cookbook_api.handle_cookbook_post)

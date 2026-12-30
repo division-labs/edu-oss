@@ -720,12 +720,12 @@ def test_friendly_tiptap_ticket_brief_and_zero_pipe_wall_regression() -> None:
         deliverable="Reconcile the 3-record variance and document dual-control sign-off.",
         details=(("Assigned steward", "Director of Institutional Research"),),
         next_steps=("Compare against live SIS totals in Superset SQL Lab.",),
-        links=(("Superset SQL Lab", "/superset/sqllab/?savedQueryId=5"),),
+        links=(("Superset SQL Lab", "/sqllab/?savedQueryId=5"),),
     )
     assert "<p>Fall 2025 census snapshot differs by +3 headcount.</p>" in html_out
     assert "<p>Deliverable: Reconcile the 3-record variance and document dual-control sign-off.</p>" in html_out
     assert "<ol>" in html_out and "<ul>" in html_out
-    assert 'href="/superset/sqllab/?savedQueryId=5"' in html_out
+    assert 'href="/sqllab/?savedQueryId=5"' in html_out
     assert ";" not in html_out
 
     txt_out = render_ticket_brief_text(
@@ -748,8 +748,141 @@ def test_friendly_tiptap_ticket_brief_and_zero_pipe_wall_regression() -> None:
 
     seed_src = (REPO_ROOT / "05-service-delivery-and-pm/ticketing/seed_frappe_helpdesk.py").read_text(encoding="utf-8")
     assert "Assigned Steward: {q_census" not in seed_src
-    assert "/sqllab/?savedQueryId=" in seed_src and "{SUPERSET_PUBLIC_ORIGIN}/sqllab/" not in seed_src
+    assert "/superset/sqllab/" not in seed_src, "Superset SQL Lab lives at /sqllab/, not /superset/sqllab/"
+    assert '"/sqllab/?savedQueryId=' in seed_src
+    assert 'resolve_service_url("governance", "/governance/", context="ticket")' in seed_src
+    assert '"/governance/"' not in seed_src.replace('resolve_service_url("governance", "/governance/", context="ticket")', "")
     assert "render_ticket_brief_html" in seed_src
+
+    # Verify resolve_service_url() matrix across browser, ticket (demo/sandbox/prod + relative override), subdomain, and email contexts
+    from scripts.service_urls import resolve_service_url
+
+    # 1. Demo path mode (localhost / LAN stays root-relative by default under auto)
+    assert (
+        resolve_service_url("superset", "/sqllab/?savedQueryId=5", context="ticket", subdomain_mode=False, domain="localhost", use_demo_sso=True)
+        == "/sqllab/?savedQueryId=5"
+    )
+    assert (
+        resolve_service_url(
+            "superset",
+            "/superset/dashboard/eduoss-executive-command-center/",
+            context="ticket",
+            subdomain_mode=False,
+            domain="localhost",
+            use_demo_sso=True,
+        )
+        == "/superset/dashboard/eduoss-executive-command-center/"
+    )
+    assert (
+        resolve_service_url("governance", "/governance/", context="ticket", subdomain_mode=False, domain="localhost", use_demo_sso=True)
+        == "/sso/openmetadata"
+    )
+    assert (
+        resolve_service_url(
+            "cookbook",
+            "/cookbook/architecture/snapshot-and-restatement/",
+            context="ticket",
+            subdomain_mode=False,
+            domain="localhost",
+            use_demo_sso=True,
+        )
+        == "/cookbook/architecture/snapshot-and-restatement/"
+    )
+
+    # 2. Sandbox / Production path mode (absolute by default on real campus domains, configurable to relative)
+    assert (
+        resolve_service_url("governance", "/governance/", context="ticket", subdomain_mode=False, domain="data.university.edu", use_demo_sso=False)
+        == "https://data.university.edu/governance/"
+    )
+    assert (
+        resolve_service_url(
+            "superset",
+            "/sqllab/?savedQueryId=5",
+            context="ticket",
+            subdomain_mode=False,
+            domain="data-sandbox.university.edu",
+            use_demo_sso=False,
+        )
+        == "https://data-sandbox.university.edu/sqllab/?savedQueryId=5"
+    )
+    assert (
+        resolve_service_url(
+            "governance",
+            "/governance/",
+            context="ticket",
+            link_mode="relative",
+            subdomain_mode=False,
+            domain="data.university.edu",
+            use_demo_sso=False,
+        )
+        == "/governance/"
+    )
+    assert (
+        resolve_service_url(
+            "dagster",
+            "/dagster/runs/run-1",
+            context="email",
+            subdomain_mode=False,
+            domain="localhost",
+            use_demo_sso=True,
+        )
+        == "https://localhost/dagster/runs/run-1"
+    )
+
+    # 3. Sandbox / Production subdomain mode (matches Caddyfile.subdomains exactly)
+    assert (
+        resolve_service_url("superset", "/sqllab/?savedQueryId=5", context="ticket", subdomain_mode=True, domain="data.university.edu", use_demo_sso=False)
+        == "https://superset.data.university.edu/sqllab/?savedQueryId=5"
+    )
+    assert (
+        resolve_service_url(
+            "superset",
+            "/superset/dashboard/eduoss-executive-command-center/",
+            context="ticket",
+            subdomain_mode=True,
+            domain="data.university.edu",
+            use_demo_sso=False,
+        )
+        == "https://superset.data.university.edu/superset/dashboard/eduoss-executive-command-center/"
+    )
+    assert (
+        resolve_service_url("governance", "/governance/", context="ticket", subdomain_mode=True, domain="data.university.edu", use_demo_sso=False)
+        == "https://governance.data.university.edu/"
+    )
+    assert (
+        resolve_service_url(
+            "cookbook",
+            "/cookbook/architecture/snapshot-and-restatement/",
+            context="ticket",
+            subdomain_mode=True,
+            domain="data.university.edu",
+            use_demo_sso=False,
+        )
+        == "https://cookbook.data.university.edu/architecture/snapshot-and-restatement/"
+    )
+    assert (
+        resolve_service_url(
+            "dagster",
+            "/dagster/runs/run-1",
+            context="email",
+            subdomain_mode=True,
+            domain="data.university.edu",
+            use_demo_sso=False,
+        )
+        == "https://dagster.data.university.edu/runs/run-1"
+    )
+
+    # 4. Verify Caddyfile path-mode routes expose /sqllab* directly to Superset
+    caddyfile = (REPO_ROOT / "deploy/Caddyfile").read_text(encoding="utf-8")
+    assert "/sqllab*" in caddyfile
+    for producer in (
+        "02-elt-and-orchestration/orchestration/definitions.py",
+        "04-bi-and-analytics/ai_assistant/web_app.py",
+        "05-service-delivery-and-pm/ticketing/configure_email.py",
+    ):
+        src = (REPO_ROOT / producer).read_text(encoding="utf-8")
+        assert "/superset/sqllab/" not in src
+        assert '"/governance/"' not in src.replace('resolve_service_url("governance", "/governance/", context="ticket")', "")
 
 
 

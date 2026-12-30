@@ -1168,7 +1168,7 @@ class ProjectsStore:
             link_type="superset",
             ref_id="eduoss-executive-command-center",
             label="Superset: Certified Enrollment & Census",
-            url="/superset/superset/dashboard/eduoss-executive-command-center/",
+            url="/superset/dashboard/eduoss-executive-command-center/",
         )
         self.add_link(
             e1["epic_id"],

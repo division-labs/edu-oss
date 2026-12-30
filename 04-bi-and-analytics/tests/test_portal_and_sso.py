@@ -631,7 +631,7 @@ def test_cross_app_flows_escalation_public_urls_mail_demo_and_intake_sensor(tmp_
     web_src = (REPO_ROOT / "04-bi-and-analytics/ai_assistant/web_app.py").read_text(encoding="utf-8")
     assert "OPENMETADATA_PUBLIC_URL" in web_src
     assert "OpenMetadata: {OPENMETADATA_PUBLIC_URL}/ | Frappe Helpdesk: {FRAPPE_PUBLIC_URL}" in web_src
-    assert '("OpenMetadata Governance Catalog", "/governance/")' in web_src
+    assert 'resolve_service_url("governance", "/governance/", context="ticket")' in web_src
     assert "render_ticket_brief_html" in web_src
 
     bs_src = (REPO_ROOT / "04-bi-and-analytics/superset/dashboard_specs.py").read_text(encoding="utf-8")
