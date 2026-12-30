@@ -169,7 +169,7 @@ def collect_runtime_fingerprint(
             digests[cname_s] = digest_by_img.get(cimg_s, cimg_s)
 
     return {
-        "image_tag": src_env.get("EDUOSS_IMAGE_TAG", "0.5.0").strip() or "0.5.0",
+        "image_tag": src_env.get("EDUOSS_IMAGE_TAG", "0.6.0-rc.2").strip() or "0.6.0-rc.2",
         "project": project_name,
         "service_digests": digests,
         "schema_versions": {
@@ -398,7 +398,7 @@ def run_hot_pitr_snapshot(
 def capture_upgrade_checkpoint(
     repo_root: Path = REPO_ROOT,
     project_name: str = "eduoss_demo",
-    target_tag: str = "0.5.0",
+    target_tag: str = "0.6.0-rc.2",
     dry_run: bool = False,
     cmd_runner: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None,
     include_fingerprint: bool | None = None,
@@ -417,7 +417,7 @@ def capture_upgrade_checkpoint(
     fp = (
         collect_runtime_fingerprint(repo_root=repo_root, project_name=project_name, cmd_runner=cmd_runner)
         if should_fp
-        else {"image_tag": os.getenv("EDUOSS_IMAGE_TAG", "0.5.0"), "project": project_name, "service_digests": {}}
+        else {"image_tag": os.getenv("EDUOSS_IMAGE_TAG", "0.6.0-rc.2"), "project": project_name, "service_digests": {}}
     )
     ckpt_payload: dict[str, object] = {
         "checkpoint_id": ckpt_id,
@@ -550,7 +550,7 @@ def deploy_upgrade(
     repo_root: Path = REPO_ROOT,
     *,
     project_name: str = "eduoss_demo",
-    target_tag: str = "0.5.0",
+    target_tag: str = "0.6.0-rc.2",
     dry_run: bool = False,
     simulate_failure: bool = False,
     health_check_fn: Callable[[], bool] | None = None,
@@ -662,7 +662,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_upg = sub.add_parser("deploy-upgrade", help="Checkpoint volumes/digests and run upgrade with auto-rollback")
     p_upg.add_argument("--project", default="eduoss_demo")
-    p_upg.add_argument("--target-tag", default="0.5.0")
+    p_upg.add_argument("--target-tag", default="0.6.0-rc.2")
     p_upg.add_argument("--dry-run", action="store_true")
     p_upg.add_argument("--simulate-failure", action="store_true")
 

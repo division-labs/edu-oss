@@ -148,7 +148,7 @@ backup-worm-init: ## Enable MinIO Object Lock WORM retention & off-site S3 repli
 restore-drill: ## Execute non-destructive backup restore drill into temp volumes & log RPO/RTO
 	./scripts/restore_drill.sh
 
-UPGRADE_TAG ?= 0.5.0
+UPGRADE_TAG ?= 0.6.0-rc.2
 deploy-upgrade: ## Checkpoint volumes/digests and run atomic upgrade with auto-rollback (UPGRADE_TAG=...)
 	$(VENV_PY) scripts/backup_rollback.py deploy-upgrade --target-tag "$(UPGRADE_TAG)"
 
@@ -199,7 +199,7 @@ verify-remote: ## Run strict-TLS remote certification suite (BASE_URL=https://..
 	$(VENV_PY) scripts/verify_remote.py --base-url "$(BASE_URL)" --mode $(DIAMOND_MODE) $(if $(BROWSER),--browser "$(BROWSER)",) $(if $(CA_CERT),--ca-cert "$(CA_CERT)",)
 
 REDTEAM ?= 0
-IMAGE_TAG ?= 0.5.0
+IMAGE_TAG ?= 0.6.0-rc.2
 security: ## Run hardening, IaC parity, pip-audit, Trivy & GHCR supply-chain checks (REDTEAM=1 adds live Red-Team)
 	$(VENV_PY) scripts/check_container_hardening.py
 	$(VENV_PY) scripts/render_provision_iac.py --check
