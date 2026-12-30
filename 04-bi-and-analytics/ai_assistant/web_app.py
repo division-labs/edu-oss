@@ -1398,26 +1398,38 @@ def _submit_to_frappe(role: str, question: str, sql: str, superset_url: str | No
         requests.RequestException: If Frappe login or ticket creation fails.
     """
     steward, queue = _resolve_steward_for_sql(sql)
+    from frappe_client import render_ticket_brief_html, resolve_steward_title
+
     client = SharedFrappeClient(FRAPPE_URL, timeout=10)
-    sup_line = f"\n\nSuperset SQL Lab Draft:\n{superset_url}" if superset_url else ""
-    links = (
-        # Link stewards directly to Superset dashboard and OpenMetadata catalog.
-        f"\nSuperset Certified Dashboard:\n{SUPERSET_PUBLIC_ORIGIN}/superset/dashboard/eduoss-executive-command-center/\n"
-        f"OpenMetadata Governance Catalog:\n{OPENMETADATA_PUBLIC_URL}/"
-    )
+    steward_name = resolve_steward_title(steward)
+    links: list[tuple[str, str]] = [
+        ("Superset Certified Dashboard", "/superset/dashboard/eduoss-executive-command-center/"),
+        ("OpenMetadata Governance Catalog", "/governance/"),
+        ("Cookbook Verification Guide", "/cookbook/guides/eduai-self-service-and-verification/"),
+    ]
+    if superset_url:
+        links.insert(0, ("Superset SQL Lab Draft", superset_url))
     q_snip = (question or "Sandbox Query")[:48]
     # Map EduAI role to a seeded Frappe Contact/User email so `raised_by` passes
     # Frappe's DocType Link/Email validation.
     raised_by = FRAPPE_ROLE_EMAILS.get(role, f"{role}@eduoss.local")
-    # Create verification ticket via `SharedFrappeClient.create_ticket`.
-    ticket_id = client.create_ticket(
-        subject=f"[P3_Standard] AI Sandbox Verification ({steward}): {q_snip}",
-        # Include owning steward, original question, generated SQL, and governance links.
-        description=(
-            f"Owning Domain Steward: {steward}\nQuestion:\n{question}\n\n"
-            f"Generated SQL (Sandbox):\n{sql}{sup_line}{links}"
+    description = render_ticket_brief_html(
+        summary="An EduAI sandbox query was submitted for Domain Steward verification prior to distribution.",
+        deliverable=(
+            "Verify the draft SQL against governed definitions and FERPA small-cell rules, then reply "
+            "with certification or requested revisions."
         ),
-        # Assign standard verification priority, steward queue, and caller email.
+        details=(
+            ("Assigned steward", steward_name),
+            ("Question", question or "Sandbox query"),
+        ),
+        code_label="Draft SQL",
+        code_excerpt=sql,
+        links=links,
+    )
+    ticket_id = client.create_ticket(
+        subject=f"[P3_Standard] AI Sandbox Verification ({steward_name}): {q_snip}",
+        description=description,
         priority="Medium",
         agent_group=queue,
         ticket_type="Ad-Hoc Data Request",

@@ -93,15 +93,27 @@ def assess_inbound_email_ferpa_risk(
             reasons.append(f"attachment_ext:{suffix}")
 
     flagged = bool(reasons)
-    # Build steward inspection notice banner only when one or more risk signals fired.
-    banner = (
-        "[FERPA / GLBA INTAKE NOTICE] Potential restricted student/aid data or bulk attachment detected "
-        # Include matched trigger reasons so stewards know what to inspect and redact.
-        f"({', '.join(reasons)}). Domain Steward must inspect and redact before triage."
-        if flagged
-        else ""
-    )
-    # Return structured triage risk summary for webhook/ticket pre-processing.
+    banner = ""
+    if flagged:
+        from kb_desk_loader import render_ticket_brief_html
+
+        human_reasons = [
+            f"attached {r.split(':', 1)[1]} file" if r.startswith("attachment_ext:") else r.replace("_", " ")
+            for r in reasons
+        ]
+        banner = render_ticket_brief_html(
+            summary=(
+                "Automated intake routing paused because this message may include restricted student or financial aid "
+                "details or a bulk data file."
+            ),
+            deliverable=(
+                "Domain Steward privacy review before triage. No action is needed from the requester unless "
+                "the steward requests a secure file transfer."
+            ),
+            details=(("Detected indicators", ", ".join(human_reasons)),),
+            links=(("Data Classification & FERPA Guide", "/cookbook/governance/data-classification-and-ferpa/"),),
+            closing="Reference: [FERPA / GLBA INTAKE NOTICE]",
+        )
     return {"flagged": flagged, "reasons": reasons, "warning_banner": banner}
 
 
