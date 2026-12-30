@@ -32,6 +32,7 @@ Open `https://localhost/`, accept Caddy's local self-signed certificate once, an
 | `/superset/` | Apache Superset | All roles | Certified multi-tab dashboards, college RLS, and SQL Lab |
 | `/eduai/` | EduAI | All roles | Local Ollama Text-to-SQL gated to `L1`/`L2` views with ticket escalation |
 | `/helpdesk/`, `/help/`, `/kanban/`, `/hub/` | Frappe Helpdesk | All roles (agents vs. customers) | 4-tier SLA intake, customer portal, Scrumban board, and analyst hub |
+| `/projects/` | Projects | `admin`, `ir_analyst` | Internal IR/data team Epics, term-card Gantt timeline, SOP cycles, Work Reports, and effort scales (hidden from `provost_user`/`dean_eng_user` by default) |
 | `/cookbook/` | EduOSS Cookbook | All roles | Editable SQL recipes, Medallion catalog, glossary, and SOP runbooks |
 | `/dba/` | Tabularis Web | `admin` (full), `ir_analyst` (RO) | Role-isolated web SQL, visual EXPLAIN, and `L2` Parquet export |
 | `/ide/` | VSCodium Web | `admin`, `ir_analyst` | Browser workbench for dbt, SQLFluff, Python, and `L2` ML notebooks |
@@ -187,6 +188,10 @@ Questions, escalations, and automated Dagster quarantine alerts all converge in 
 Requesters (`provost_user`, `dean_eng_user`) land on the clean Customer Portal (`/help/`), where typing a subject like `Census` surfaces RediSearch Knowledge Base deflection articles before a ticket is even filed. Analysts and admins triage incoming work in `/helpdesk/tickets` across 4 SLA tiers (`P1_Critical` through `P4_Strategic`), Domain Steward teams, and prebuilt Saved Replies.
 
 ![Frappe Helpdesk Ticket Queue](screenshots/frappe-helpdesk.png)
+
+### Projects & SOP Cycles (`https://localhost/projects/`)
+
+Open `/projects/` (or the lower-left **Projects** corner trigger on the Portal) to plan Epics on a calendar-anchored Gantt timeline (`Month`, `Term`, and `Year` views with rolling lookbacks), launch recurring statutory or operational cycles from `SOP Cycles`, toggle per-Epic Cookbook SOP checklists without altering shared templates, review flow-derived `Work Report` metrics across `Month`, `Term`, `Fiscal Qtr`, and `Fiscal Year` slices, and configure opt-in `Effort Scales`. Linked Frappe tickets sync bidirectionally via `custom_epic_id` and date fields, and concurrent edits use shared SQLite WAL leases (`60s` inactivity release) with non-destructive conflict recovery.
 
 ### Scrumban Triage Board (`https://localhost/kanban/`)
 

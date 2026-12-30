@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from scripts.brand_tokens import brand_css_replacements
+from scripts.brand_tokens import brand_css_replacements, render_edit_lock_client_js
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 
@@ -82,7 +82,8 @@ def render_editor_js(
     tab_summary_json = json.dumps(tab_summary)
     # Assemble ordered JS partials, substitute manifests, and wrap in an outer IIFE.
     body = (
-        _load_partials(JS_PARTIALS)
+        render_edit_lock_client_js() + "\n"
+        + _load_partials(JS_PARTIALS)
         .replace("__EDITABLE_PAGES__", extra_editable_json)
         .replace("__TAB_SUMMARY__", tab_summary_json)
     )

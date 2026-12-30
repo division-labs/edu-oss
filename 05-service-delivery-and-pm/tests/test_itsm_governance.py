@@ -483,7 +483,8 @@ def test_frappe_v16_portal_deflection_visibility_and_kanban_v2_invariants() -> N
     seed_src = (REPO_ROOT / "05-service-delivery-and-pm/ticketing/seed_frappe_helpdesk.py").read_text(encoding="utf-8")
     assert '"visibility": visibility' in seed_src
     assert '"parent_article_category"' in seed_src
-    assert 'visibility="Customers"' in seed_src
+    assert 'visibility: str = "Customers"' in seed_src
+    assert "visibility=art.visibility" in seed_src
     assert ".kn-board .kn-column" in seed_src
     assert "min-width: 175px" in seed_src
     assert ".eduoss-scroll-btn" in seed_src
@@ -520,6 +521,182 @@ def test_cookbook_back_to_top_gutter_middle_overlay_unified() -> None:
     assert "mountGutterTopButton(article, { threshold: 180 })" in page_rt
     assert "mountGutterTopButton(stage, {" in page_rt
     assert "topBtn.style.top =" not in page_rt
+
+
+def test_helpdesk_kb_templates_schema_tiptap_html_and_saved_reply_parity(tmp_path: Path) -> None:
+    """Verify #298 4-category Helpdesk KB desk, TipTap HTML rendering, overrides, and Saved Reply parity."""
+    import re
+    import sys
+
+    ticketing_dir = str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing")
+    if ticketing_dir not in sys.path:
+        sys.path.insert(0, ticketing_dir)
+
+    from kb_desk_loader import (
+        RETIRED_KB_ARTICLE_TITLES,
+        RETIRED_SAVED_REPLY_TITLES,
+        load_kb_desk_bundle,
+        render_saved_reply_html,
+        render_tiptap_html,
+    )
+
+    bundle = load_kb_desk_bundle()
+    assert len(bundle.categories) == 4
+    cat_slugs = [c.slug for c in bundle.categories]
+    assert cat_slugs == [
+        "requester-guide",
+        "external-legal",
+        "templates-campus",
+        "templates-compliance-external",
+    ]
+    assert len(bundle.articles) == 15
+
+    # Ensure zero legacy duplicated Cookbook titles remain in the active KB bundle
+    active_titles = {a.title for a in bundle.articles}
+    assert active_titles.isdisjoint(set(RETIRED_KB_ARTICLE_TITLES))
+
+    placeholders = {
+        "COOKBOOK_PUBLIC_URL": "https://demo.university.edu/cookbook",
+        "SUPERSET_PUBLIC_URL": "https://demo.university.edu/superset",
+        "EDUAI_PUBLIC_URL": "https://demo.university.edu/eduai",
+        "FRAPPE_PUBLIC_ORIGIN": "https://demo.university.edu",
+        "OPENMETADATA_PUBLIC_URL": "https://demo.university.edu/governance",
+        "PUBLIC_RECORDS_EMAIL": "records@university.edu",
+        "MEDIA_RELATIONS_EMAIL": "media@university.edu",
+        "REGISTRAR_EMAIL": "registrar@university.edu",
+        "FINAID_EMAIL": "finaid@university.edu",
+        "IRB_EMAIL": "irb@university.edu",
+        "SECURE_TRANSFER_URL": "https://transfer.university.edu/ir-drop",
+    }
+
+    template_cat_slugs = {c.slug for c in bundle.categories if c.is_response_template_category}
+    for art in bundle.articles:
+        rendered = render_tiptap_html(art.markdown_body, placeholders=placeholders)
+        assert "`" not in rendered, f"Raw backtick leaked into TipTap HTML for {art.title!r}"
+        assert "{{" not in rendered, f"Unresolved template token in {art.title!r}"
+        assert ";" not in art.markdown_body, f"Semicolon found in KB article {art.title!r}"
+        if "<table" in rendered:
+            # Verify TipTap-safe <p> wrapping inside table cells and <code> rendering
+            assert re.search(r"<td\b[^>]*><p>", rendered)
+            assert re.search(r"<th\b[^>]*><p>", rendered)
+        if art.category_slug in template_cat_slugs:
+            assert art.saved_replies, f"Template article {art.title!r} missing Saved Reply mirror"
+        # Strict deflection boundary: only Category 1 (requester-guide) is visible to Customers;
+        # internal legal/external triage and response templates stay strictly Private (agents-only).
+        if art.category_slug == "requester-guide":
+            assert art.visibility == "Customers", f"Campus guide {art.title!r} must be Customers-visible"
+        else:
+            assert art.visibility == "Private", f"Internal note/template {art.title!r} must be Private (agents-only)"
+
+    # Verify inline backticks inside Markdown tables convert cleanly to <code> without raw backticks
+    table_sample = "| Tier | Basis |\n| :--- | :--- |\n| `P1_Critical` | `34 CFR § 99.31(a)(1)` |\n"
+    table_html = render_tiptap_html(table_sample)
+    assert "`" not in table_html
+    assert re.search(r"<td\b[^>]*><p><code>P1_Critical</code></p></td>", table_html)
+    assert re.search(r"<td\b[^>]*><p><code>34 CFR § 99\.31\(a\)\(1\)</code></p></td>", table_html)
+
+    # Verify per-file campus override_dir replaces one file and appends local articles without copying all 15
+    ov_dir = tmp_path / "kb_templates" / "02_external_legal"
+    ov_dir.mkdir(parents=True)
+    (ov_dir / "public-records-foia-legal-and-subpoena-triage.md").write_text(
+        "---\n"
+        'title: "Public Records (FOIA / Sunshine Laws), Legal & Subpoena Triage"\n'
+        "order: 1\n"
+        'visibility: "Customers"\n'
+        "---\n\n"
+        "Local state public records statute override for `records@university.edu` with 3-day acknowledgment.\n",
+        encoding="utf-8",
+    )
+    (ov_dir / "campus-board-briefing-protocol.md").write_text(
+        "---\n"
+        'title: "Board of Trustees Briefing Request Protocol"\n'
+        "order: 9\n"
+        'visibility: "Customers"\n'
+        "---\n\n"
+        "Route Board of Trustees packet requests through the Office of the President at least 5 business days ahead.\n",
+        encoding="utf-8",
+    )
+    ov_bundle = load_kb_desk_bundle(override_dir=tmp_path / "kb_templates")
+    assert len(ov_bundle.articles) == 16
+    foia_art = next(a for a in ov_bundle.articles if "FOIA" in a.title)
+    assert "3-day acknowledgment" in foia_art.markdown_body
+    assert any(a.title == "Board of Trustees Briefing Request Protocol" for a in ov_bundle.articles)
+
+    # Verify all 13 Saved Replies (5 campus + 8 compliance/steward/external including 4 external routing)
+    assert len(bundle.saved_replies) == 13
+    assert len(bundle.synonyms) >= 7
+    assert any(s.word == "ferpa" and "privacy" in s.synonyms for s in bundle.synonyms)
+    reply_titles = [sr.title for sr in bundle.saved_replies]
+    assert len(reply_titles) == len(set(reply_titles))
+    assert set(reply_titles).isdisjoint(set(RETIRED_SAVED_REPLY_TITLES))
+    for sr in bundle.saved_replies:
+        assert re.search(r"\[[^\]\n]+\]", sr.markdown_body), f"Saved Reply {sr.title!r} missing [Placeholder]"
+        assert ";" not in sr.markdown_body, f"Semicolon found in Saved Reply {sr.title!r}"
+        assert "**" not in sr.markdown_body, f"Bold markdown found in email Saved Reply {sr.title!r}"
+        sr_html = render_saved_reply_html(sr.markdown_body, placeholders=placeholders)
+        assert "`" not in sr_html, f"Raw backtick leaked in Saved Reply {sr.title!r}"
+        assert "{{" not in sr_html, f"Unresolved placeholder token in Saved Reply {sr.title!r}"
+        assert "<p>" in sr_html
+
+    # Verify seeder delegates KB + Saved Reply syncing, retires legacy articles, and honors ui_managed mode
+    seed_src = (REPO_ROOT / "05-service-delivery-and-pm/ticketing/seed_frappe_helpdesk.py").read_text(encoding="utf-8")
+    assert "load_kb_desk_bundle" in seed_src
+    assert "render_tiptap_html" in seed_src
+    assert "render_saved_reply_html" in seed_src
+    assert "RETIRED_KB_ARTICLE_TITLES" in seed_src
+    assert "RETIRED_SAVED_REPLY_TITLES" in seed_src
+    assert "EDUOSS_STATE_MODE" in seed_src
+    assert "overwrite_existing=overwrite_kb" in seed_src
+
+    # Verify live behavioral non-clobbering: overwrite_existing=False skips PUT when article/reply exists
+    import seed_frappe_helpdesk as sfh
+
+    class _FakeResp:
+        status_code = 200
+        ok = True
+
+        def __init__(self, payload: dict[str, object]) -> None:
+            self._payload = payload
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, object]:
+            return self._payload
+
+    calls: list[tuple[str, str]] = []
+
+    class _FakeSession:
+        def get(self, url: str, **_kwargs: object) -> _FakeResp:
+            calls.append(("GET", url))
+            return _FakeResp({"data": [{"name": "existing-id"}]})
+
+        def put(self, url: str, **_kwargs: object) -> _FakeResp:
+            calls.append(("PUT", url))
+            return _FakeResp({"data": {"name": "existing-id"}})
+
+        def post(self, url: str, **_kwargs: object) -> _FakeResp:
+            calls.append(("POST", url))
+            return _FakeResp({"data": {"name": "new-id"}})
+
+    fc = object.__new__(sfh.FrappeClient)
+    fc.base_url = "http://frappe.local"
+    fc.session = _FakeSession()  # type: ignore[assignment]
+    assert fc.ensure_article("T", "Body", "cat-1", overwrite_existing=False) == "existing-id"
+    fc.ensure_saved_reply("R", "<p>Body</p>", overwrite_existing=False)
+    assert not any(m == "PUT" for m, _ in calls), "ui_managed mode must not PUT-overwrite existing KB/Saved Reply"
+    fc.ensure_article("T", "Body", "cat-1", overwrite_existing=True)
+    fc.ensure_saved_reply("R", "<p>Body</p>", overwrite_existing=True)
+    assert sum(1 for m, _ in calls if m == "PUT") == 2, "gitops_locked mode must PUT-sync KB/Saved Reply"
+
+    # Verify zero-fork Frappe Helpdesk brand CSS drop-in stays in exact parity with scripts/brand_tokens.py
+    from scripts.brand_tokens import render_frappe_help_brand_css
+
+    frappe_brand_conf = (REPO_ROOT / "deploy/frappe-brand.conf").read_text(encoding="utf-8")
+    assert render_frappe_help_brand_css() in frappe_brand_conf
+    compose_txt = (REPO_ROOT / "deploy/docker-compose.prod.yml").read_text(encoding="utf-8")
+    assert "./frappe-brand.conf:/etc/nginx/sites-enabled/eduoss-brand.conf:ro" in compose_txt
+
 
 
 

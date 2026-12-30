@@ -115,7 +115,7 @@ _DATA_SQL_CUES_RE = re.compile(
     r"\b(?:20\d{2}[123]|fall\s+20\d{2}|spring\s+20\d{2}|summer\s+20\d{2}|fy\s*20?\d{2})\b"
     r"|\b(?:show|list|calculate|compute|rank|compare|break\s+down|breakdown|count|sum|average|trend|top\s+\d+|"
     r"highest|lowest|largest|smallest)\b"
-    r"|\b(?:how\s+many|what\s+(?:is|are|was|were)\s+(?:the\s+)?(?:total|latest|current|fall|spring|summer)?\s*"
+    r"|\b(?:how\s+many|what\s+(?:is|are|was|were)\s+(?:(?:the|our)\s+)?(?:total|latest|current|our|fall|spring|summer)\s+"
     r"(?:headcount|enrollment|sch|credit\s+hours?|retention\s+rate|graduation\s+rate|dfw\s+rate|"
     r"net\s+tuition|discount\s+rate|fte|yield|admit\s+rate))\b"
     r"|\bby\s+(?:campus|college|school|department|subject|course|pell|term|year|career|admit\s+type|student_campus_code|class_campus_code|entry_college_code)\b"

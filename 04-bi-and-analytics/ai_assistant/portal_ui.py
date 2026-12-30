@@ -16,6 +16,7 @@ from scripts.brand_tokens import (
     FONT_SANS,
     KANBAN_STATUS_PILLS,
     render_corner_trigger_css,
+    resolve_service_url,
 )
 from sso_auth import PLATFORM_LIGHT_THEME_STORAGE_DEFAULTS, render_local_storage_js
 
@@ -108,21 +109,14 @@ def render_portal_html(
     ml_enabled = _is_mlflow_enabled() if ml_enabled_override is None else ml_enabled_override
 
     def svc_href(subpath: str, subdomain: str, subdomain_path: str = "/") -> str:
-        """Build path-routed or subdomain-routed URL depending on portal mode.
-
-        Args:
-            subpath: Caddy reverse-proxy path prefix (e.g., ``"/eduai/"``).
-            subdomain: DNS subdomain prefix when subdomain routing is active.
-            subdomain_path: Relative path appended under ``https://<sub>.<domain>``.
-
-        Returns:
-            Resolved relative or HTTPS URL string for the console link.
-        """
-        # Prefer HTTPS subdomain routing when enabled on a non-localhost domain.
-        if subdomain_mode and base_domain not in {"localhost", "127.0.0.1"}:
-            suffix = subdomain_path if subdomain_path.startswith("/") else f"/{subdomain_path}"
-            return f"https://{subdomain}.{base_domain}{suffix}"
-        return subpath
+        target = subdomain_path if subdomain_mode else subpath
+        return resolve_service_url(
+            subdomain,
+            target if target.startswith("/") else f"/{target}",
+            subdomain_mode=subdomain_mode,
+            domain=base_domain,
+            use_demo_sso=use_demo_sso,
+        )
 
     # Inline minimal Lucide-style SVG icons so the portal loads with zero external CDNs.
     icons: dict[str, str] = {
@@ -158,8 +152,7 @@ def render_portal_html(
             # Frappe Helpdesk 4-tier SLA portal & Knowledge Base.
             "Frappe Helpdesk",
             "4-Tier SLAs, data requests & Knowledge Base",
-            # Use `/sso/frappe` token bridge in demo/dev; direct `/helpdesk` under OIDC standup.
-            svc_href("/sso/frappe" if use_demo_sso else "/helpdesk", "helpdesk", "/helpdesk"),
+            svc_href("/helpdesk", "helpdesk", "/helpdesk"),
             "ITSM · Desk",
             # Icon key, authorized roles, and optional secondary action.
             "helpdesk",
@@ -170,14 +163,7 @@ def render_portal_html(
             # EduOSS Triage Kanban board scoped to admin and IR analysts.
             "EduOSS Kanban",
             "Scrumban WIP limits, steward queues & triage",
-            # Deep-link straight into the Frappe `EduOSS Triage Board` Kanban view.
-            svc_href(
-                # Route via demo SSO bridge or direct OIDC path based on runtime profile.
-                "/sso/frappe?rd=/kanban/" if use_demo_sso else "/kanban/",
-                "helpdesk",
-                "/kanban/",
-            ),
-            # Pill label, Kanban icon key, and restricted engineering/IR roles.
+            svc_href("/kanban/", "helpdesk", "/kanban/"),
             "ITSM · Kanban",
             "kanban",
             {"admin", "ir_analyst_user"},
@@ -187,20 +173,13 @@ def render_portal_html(
             # EduOSS Hub Frappe analyst workspace scoped to Admin and IR Analysts.
             "EduOSS Hub",
             "Analyst workspace, KPI cards & steward shortcuts",
-            # Route via demo SSO bridge or direct `/eduoss-hub/` Caddy redirect.
-            svc_href(
-                "/sso/frappe?rd=/hub/" if use_demo_sso else "/hub/",
-                "helpdesk",
-                "/hub/",
-            ),
-            # Pill badge, workspace grid icon key, and authorized roles.
+            svc_href("/hub/", "helpdesk", "/hub/"),
             "ITSM · Hub",
             "hub",
             {"admin", "ir_analyst_user"},
             None,
         ),
-        # OpenMetadata governance catalog and EduOSS Cookbook SOP portal cards.
-        ("OpenMetadata", "Catalog, Business Glossary, lineage & FERPA tags", svc_href("/sso/openmetadata" if use_demo_sso else "/governance/", "governance"), "Governance", "gov", {"admin", "provost_user", "ir_analyst_user"}, None),
+        ("OpenMetadata", "Catalog, Business Glossary, lineage & FERPA tags", svc_href("/governance/", "governance"), "Governance", "gov", {"admin", "provost_user", "ir_analyst_user"}, None),
         ("EduOSS Cookbook", "SQL recipes, data catalog, SOPs & live editor", svc_href("/cookbook/", "cookbook"), "Docs · SOPs", "docs", {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"}, None),
     ]
     # Define engineering/ML consoles gated to `admin` and `ir_analyst_user`.
@@ -241,8 +220,7 @@ def render_portal_html(
             # Admin-only MinIO S3 console for versioned Bronze/Gold Parquet & WORM backups.
             "MinIO Console",
             "Versioned Bronze/Gold Parquet & WORM backups",
-            # Use `/sso/minio` cookie bridge in demo/dev; direct `/minio/` under standup OIDC.
-            svc_href("/sso/minio" if use_demo_sso else "/minio/", "storage"),
+            svc_href("/minio/", "storage"),
             "S3 · Admin",
             # Restrict S3 console strictly to `admin` role.
             "storage",
@@ -635,7 +613,21 @@ def render_portal_html(
     p_low = KANBAN_STATUS_PILLS["low"]
     p_neu = KANBAN_STATUS_PILLS["neutral"]
 
-    # Determine whether to render the top-right Settings corner trigger for this principal.
+    has_projects_access = (
+        console_levels.get("projects", "none") != "none"
+        if console_levels is not None
+        else role in {"admin", "ir_analyst_user"}
+    )
+    projects_corner_html = (
+        f"""  <a class="edu-corner-trigger edu-corner-left" href="{html.escape(svc_href('/projects/', 'projects'))}" data-tip="Projects" aria-label="Projects">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5z"/>
+      <path d="M8 9h5"/><path d="M8 13h8"/><path d="M8 17h4"/>
+    </svg>
+  </a>"""
+        if has_projects_access
+        else ""
+    )
     has_settings_access = (
         console_levels.get("settings", "none") != "none"
         if console_levels is not None
@@ -1335,6 +1327,7 @@ def render_portal_html(
       <span class="freshness-line" id="edu-freshness-line"><span class="freshness-dot" aria-hidden="true"></span><span>{html.escape(freshness_text)}</span></span>
     </footer>
   </div>
+{projects_corner_html}
 {settings_corner_html}
   <script>
   try {{

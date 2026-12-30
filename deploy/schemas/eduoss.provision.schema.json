@@ -440,6 +440,17 @@
           "title": "Minio",
           "type": "string"
         },
+        "projects": {
+          "default": "none",
+          "enum": [
+            "none",
+            "read",
+            "write_trigger",
+            "admin"
+          ],
+          "title": "Projects",
+          "type": "string"
+        },
         "settings": {
           "default": "none",
           "enum": [
@@ -1266,7 +1277,7 @@
       "type": "object"
     },
     "SecurityCryptoConfig": {
-      "description": "Crypto-agility, PQC readiness, internal TLS, audit retention, and KMS envelope configuration.",
+      "description": "Crypto-agility, PQC readiness, internal TLS, egress posture, audit retention, and KMS envelope configuration.",
       "properties": {
         "crypto_profile": {
           "default": "classical_modern",
@@ -1294,6 +1305,17 @@
           ],
           "default": null,
           "title": "Backup Cipher Backend"
+        },
+        "egress_posture": {
+          "default": "standard",
+          "description": "Declarative download and egress posture: 'standard' (VPN + MDM-encrypted laptops), 'enclave_strict' (VPN + managed browser DLP or VDI enclave restricting browser downloads and routing deliveries through server-side encrypted exports), or 'airgapped_vdi' (zero-egress VDI enclave with dual-control encrypted export bundles).",
+          "enum": [
+            "standard",
+            "enclave_strict",
+            "airgapped_vdi"
+          ],
+          "title": "Egress Posture",
+          "type": "string"
         },
         "internal_tls_enabled": {
           "default": false,

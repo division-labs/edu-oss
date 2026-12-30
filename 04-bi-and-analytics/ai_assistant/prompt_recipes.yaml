@@ -89,11 +89,12 @@ recipes:
       needs_live_sql:
         instructions: >-
           Does this question ask to compute or look up specific institutional numbers, counts, rates, rankings,
-          or term-over-term trends from the listed allowed_tables? Return false if the user is asking why a
-          dashboard differs from live SIS, asking about policies/SOPs/definitions/FAQs, or asking about topics
-          outside allowed_tables.
-        true_criteria: "Yes — requires querying allowed_tables for live numbers/metrics."
-        false_criteria: "No — answer from Cookbook policy/FAQ documentation or abstain."
+          or term-over-term trends from the listed allowed_tables? Return false for bare concept/glossary
+          definitions with no institutional scope, term, campus, college, course, or explicit request for our
+          data (e.g., "What are DFW rates?", "What is FTFT?"), for questions about why a dashboard differs from
+          live SIS, for policies/SOPs/FAQs, or for topics outside allowed_tables.
+        true_criteria: "Yes — asks to query allowed_tables for specific institutional numbers, breakdowns, or trends."
+        false_criteria: "No — asks for a glossary definition, concept explanation, policy/SOP/FAQ, or out-of-scope topic."
 
   reranker_v1_systemone:
     task: reranker

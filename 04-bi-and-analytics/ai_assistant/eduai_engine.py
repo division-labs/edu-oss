@@ -2968,27 +2968,48 @@ def ask_eduai(
             return prefetched_verdict
         return evaluate_prompt_decider(q, r, use_ollama=True)
 
-    # Dispatch analytical data questions to Cookbook-grounded Text-to-SQL execution.
-    return generate_and_run_text_to_sql(
-        question,
-        role=role,
-        # Forward resolved model tag and isolated BI DuckDB path.
-        model=model,
-        duckdb_path=duckdb_path,
-        # Reuse prefetched System-1 verdict so `/v1/systemone` executes only once per prompt.
-        decider_fn=_reuse_verdict if prefetched_verdict is not None else decider_fn,
-        ollama_poster=ollama_poster,
-        # Pass trace file path and RAG grounding flag through to SQL execution.
-        trace_path=trace_path,
-        use_rag=use_rag,
-        # Forward Cookbook RAG, reranker, and SQL prompt recipe parameters.
-        rag_index=rag_index,
-        rag_top_k=rag_top_k,
-        rag_mode=rag_mode,
-        # Forward optional Stage-2 reranker and SQL prompt recipe overrides.
-        rerank_mode=rerank_mode,
-        sql_recipe_id=sql_recipe_id,
-    )
+    try:
+        return generate_and_run_text_to_sql(
+            question,
+            role=role,
+            model=model,
+            duckdb_path=duckdb_path,
+            decider_fn=_reuse_verdict if prefetched_verdict is not None else decider_fn,
+            ollama_poster=ollama_poster,
+            trace_path=trace_path,
+            use_rag=use_rag,
+            rag_index=rag_index,
+            rag_top_k=rag_top_k,
+            rag_mode=rag_mode,
+            rerank_mode=rerank_mode,
+            sql_recipe_id=sql_recipe_id,
+        )
+    except DeciderBlockedError as exc:
+        # In Auto mode, if the SQL generator only refused because a benign prompt asked for a
+        # conceptual definition rather than a table query (and passed PII/FERPA guardrails),
+        # fall back gracefully to Cookbook Guidance instead of showing a red RBAC error.
+        if (
+            force_mode is None
+            and exc.verdict.get("source") == "sql_refuse_sentinel"
+            and not _is_security_guardrail_error(str(exc))
+            and is_policy_extraction_violation(question) is None
+        ):
+            out = answer_cookbook_question(
+                question,
+                role=role,
+                model=model,
+                rag_index=rag_index,
+                rag_top_k=rag_top_k,
+                rag_mode=rag_mode,
+                rerank_mode=rerank_mode,
+                policy_recipe_id=policy_recipe_id,
+                ollama_poster=ollama_poster,
+                trace_path=trace_path,
+            )
+            if prefetched_verdict is not None:
+                out["decider"] = prefetched_verdict
+            return out
+        raise
 
 
 def classify_helpdesk_ticket(

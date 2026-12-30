@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 
 @dataclass(frozen=True)
@@ -326,6 +328,19 @@ def render_corner_trigger_css() -> str:
   border-color: {p_med.border};
 }}
 .edu-corner-right:hover svg {{ transform: rotate(14deg); }}
+.edu-corner-left {{
+  left: 0; border-radius: 0 14px 0 0;
+  background: linear-gradient(45deg, rgba(15,23,42,0.03) 0%, rgba(255,255,255,0.92) 56%);
+  border: 0; border-top: 1px solid {BRAND_PALETTE["border"]}; border-right: 1px solid {BRAND_PALETTE["border"]};
+}}
+.edu-corner-left::after {{ left: 10px; }}
+.edu-corner-left svg {{ transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1); }}
+.edu-corner-left:hover {{
+  color: {BRAND_PALETTE["accent"]};
+  background: linear-gradient(45deg, {p_med.bg} 0%, #ffffff 58%);
+  border-color: {p_med.border};
+}}
+.edu-corner-left:hover svg {{ transform: translate(1px, -1px); }}
 """.strip()
 
 
@@ -404,6 +419,14 @@ def render_ui_primitives_css() -> str:
   color: {BRAND_PALETTE["ink"]}; font-family: inherit;
 }}
 .edu-field:focus {{ outline: none; border-color: {p_med.border}; background: {BRAND_PALETTE["surface"]}; }}
+select.edu-field, .f-row select, .field-select {{
+  appearance: none; -webkit-appearance: none;
+  padding-right: 28px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 12px 12px;
+}}
 .edu-seg {{
   display: inline-grid; grid-auto-flow: column; grid-auto-columns: minmax(48px, 1fr);
   border: 1px solid {BRAND_PALETTE["border"]}; border-radius: 999px; overflow: hidden;
@@ -435,6 +458,302 @@ def render_ui_primitives_css() -> str:
 .edu-sub-tab.active {{
   background: {BRAND_PALETTE["surface"]}; border-color: {BRAND_PALETTE["border_strong"]}; color: {BRAND_PALETTE["ink"]};
 }}
+.edu-stat-card {{
+  background: {BRAND_PALETTE["surface"]}; border: 1px solid {BRAND_PALETTE["border"]};
+  border-radius: 12px; padding: 15px 17px 14px; min-height: 108px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025);
+  display: flex; flex-direction: column; align-items: stretch; justify-content: space-between; text-align: left;
+}}
+.edu-card-title, .edu-stat-lbl {{
+  font-size: 0.85rem; font-weight: 600; color: {BRAND_PALETTE["ink"]};
+  letter-spacing: -0.015em; line-height: 1.25;
+}}
+.edu-stat-val {{
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: baseline; width: 100%;
+  margin-top: 10px; font-variant-numeric: tabular-nums;
+}}
+.edu-stat-num {{
+  grid-column: 2; font-size: 1.66rem; font-weight: 600; color: {BRAND_PALETTE["ink"]};
+  letter-spacing: -0.03em; line-height: 1.12;
+}}
+.edu-stat-unit {{
+  grid-column: 3; justify-self: start; margin-left: 3px;
+  font-size: 0.88rem; font-weight: 400; color: {BRAND_PALETTE["muted"]}; letter-spacing: 0;
+}}
+.edu-stat-sub {{
+  font-size: 0.72rem; color: {BRAND_PALETTE["muted"]}; margin-top: 8px;
+  line-height: 1.35; letter-spacing: -0.005em; text-align: center;
+}}
+.edu-tag-box {{
+  display: flex; flex-wrap: wrap; align-items: center; gap: 5px;
+  min-height: 32px; padding: 4px 8px; border-radius: {FIELD_RADIUS};
+  border: 1px solid {BRAND_PALETTE["border"]}; background: {BRAND_PALETTE["surface_subtle"]};
+  cursor: text; transition: border-color 140ms ease, background 140ms ease;
+}}
+.edu-tag-box:focus-within {{
+  border-color: {p_med.border}; background: {BRAND_PALETTE["surface"]};
+}}
+.edu-tag-chip {{
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 20px; padding: 0 7px; border-radius: 999px;
+  font-size: 0.69rem; font-weight: 500; white-space: nowrap;
+  background: {p_med.bg}; border: 1px solid {p_med.border}; color: {p_med.fg};
+}}
+.edu-tag-chip button {{
+  border: 0; background: transparent; color: inherit; opacity: 0.72;
+  padding: 0; width: 13px; height: 13px; line-height: 1; font-size: 0.78rem;
+  cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+}}
+.edu-tag-chip button:hover {{ opacity: 1; }}
+.edu-tag-input {{
+  flex: 1; min-width: 72px; border: 0 !important; outline: none !important;
+  background: transparent !important; padding: 2px 2px !important;
+  font-size: 0.77rem; font-family: inherit; color: {BRAND_PALETTE["ink"]};
+}}
 """.strip()
+
+
+def render_frappe_help_brand_css() -> str:
+    """Single-source-of-truth CSS injected into upstream Frappe Helpdesk (/help/) via deploy/frappe-brand.conf."""
+    return (
+        f'.font-newsreader{{font-family:{FONT_SANS}!important;'
+        f'font-weight:600!important;letter-spacing:-0.025em!important;color:{BRAND_PALETTE["ink"]}!important;}}'
+    )
+
+
+_CONSOLE_SERVICE_SPECS: dict[str, tuple[str, str, str]] = {
+    "helpdesk": ("helpdesk", "/helpdesk", "FRAPPE_PUBLIC_URL"),
+    "frappe_ticket": ("helpdesk", "/helpdesk", "FRAPPE_PUBLIC_URL"),
+    "kanban": ("helpdesk", "/kanban", "FRAPPE_PUBLIC_URL"),
+    "hub": ("helpdesk", "/hub", "FRAPPE_PUBLIC_URL"),
+    "cookbook": ("cookbook", "/cookbook", "COOKBOOK_PUBLIC_URL"),
+    "cookbook_page": ("cookbook", "/cookbook", "COOKBOOK_PUBLIC_URL"),
+    "superset": ("superset", "/superset", "SUPERSET_PUBLIC_URL"),
+    "dagster": ("dagster", "/dagster", "DAGSTER_PUBLIC_URL"),
+    "openmetadata": ("governance", "/governance", "OPENMETADATA_PUBLIC_URL"),
+    "governance": ("governance", "/governance", "OPENMETADATA_PUBLIC_URL"),
+    "mlflow": ("mlflow", "/mlflow", "MLFLOW_PUBLIC_URL"),
+    "statutory_vault": ("minio", "/minio", "MINIO_PUBLIC_URL"),
+    "minio": ("minio", "/minio", "MINIO_PUBLIC_URL"),
+    "storage": ("minio", "/minio", "MINIO_PUBLIC_URL"),
+    "dba": ("dba", "/dba", ""),
+    "ide": ("ide", "/ide", ""),
+    "eduai": ("eduai", "/eduai", ""),
+    "projects": ("projects", "/projects", ""),
+    "settings": ("settings", "/settings", ""),
+}
+
+
+_DEMO_SSO_BRIDGES: dict[str, str] = {
+    "helpdesk": "/sso/frappe",
+    "frappe_ticket": "/sso/frappe",
+    "kanban": "/sso/frappe",
+    "hub": "/sso/frappe",
+    "openmetadata": "/sso/openmetadata",
+    "governance": "/sso/openmetadata",
+    "statutory_vault": "/sso/minio",
+    "minio": "/sso/minio",
+    "storage": "/sso/minio",
+}
+
+
+def _root_origin(origin: str) -> str:
+    """Return bare `scheme://netloc` from an origin or public URL (stripping any service subpath)."""
+    parts = urlsplit(origin.strip())
+    return f"{parts.scheme}://{parts.netloc}" if parts.scheme and parts.netloc else ""
+
+
+def resolve_service_url(
+    service: str,
+    raw_path_or_url: str,
+    *,
+    fallback_origin: str = "",
+    subdomain_mode: bool | None = None,
+    domain: str | None = None,
+    use_demo_sso: bool | None = None,
+) -> str:
+    """Single source of truth resolving EduOSS console links across path-based, demo SSO, subdomain, and local modes."""
+    candidate = (raw_path_or_url or "").strip()
+    if not candidate or candidate.startswith(("http://", "https://")):
+        return candidate
+    if not candidate.startswith("/"):
+        return candidate
+    svc_key = service.strip().lower()
+    spec = _CONSOLE_SERVICE_SPECS.get(svc_key)
+    sub_on = (
+        os.getenv("EDUOSS_SUBDOMAIN_MODE", "").strip().lower() in {"1", "true", "yes"}
+        if subdomain_mode is None
+        else subdomain_mode
+    )
+    base_domain = (domain if domain is not None else os.getenv("EDUOSS_DOMAIN", "localhost")).strip()
+    if sub_on and spec and base_domain not in {"", "localhost", "127.0.0.1"}:
+        sub, prefix, _ = spec
+        suffix = candidate[len(prefix) :] if (prefix and candidate.startswith(prefix) and sub != "helpdesk") else candidate
+        if not suffix.startswith("/"):
+            suffix = f"/{suffix}"
+        return f"https://{sub}.{base_domain}{suffix}"
+
+    active_env = os.getenv("EDUOSS_ENV", "demo").strip().lower() or "demo"
+    sec_prof = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if active_env == "production" else "demo").strip().lower()
+    demo_sso_on = (active_env == "demo" and sec_prof != "standup") if use_demo_sso is None else use_demo_sso
+    bridge = _DEMO_SSO_BRIDGES.get(svc_key, "")
+    origin = fallback_origin.rstrip("/")
+    is_standalone_loopback_port = origin.startswith(("http://127.0.0.1:", "http://localhost:"))
+    root = _root_origin(origin) if origin else ""
+    if candidate.startswith("/sso/"):
+        return f"{root}{candidate}" if root else candidate
+
+    if demo_sso_on and bridge and not is_standalone_loopback_port:
+        if bridge == "/sso/frappe" and candidate.rstrip("/") == "/helpdesk":
+            bridged = bridge
+        elif bridge == "/sso/frappe":
+            bridged = f"{bridge}?rd={candidate}"
+        else:
+            bridged = bridge
+        return f"{root}{bridged}" if root else bridged
+
+    if origin:
+        prefix = spec[1] if spec else ""
+        if prefix and origin.endswith(prefix) and candidate.startswith(prefix):
+            return f"{origin}{candidate[len(prefix):]}"
+        return f"{origin}{candidate}"
+    return candidate
+
+
+def render_edit_lock_client_js() -> str:
+    """Shared browser edit-lock controller (60s inactivity release, overwrite reload detection, 30s save cooldown)."""
+    return """(function(global){
+  if (global.EduOssEditLock) return;
+  function create(opts){
+    var idleMs = typeof opts.idleMs === "number" ? opts.idleMs : 60000;
+    var heartbeatMs = typeof opts.heartbeatMs === "number" ? opts.heartbeatMs : 20000;
+    var postSaveGraceMs = typeof opts.postSaveGraceMs === "number" ? opts.postSaveGraceMs : 30000;
+    var baseRev = opts.baseRevision == null ? "" : String(opts.baseRevision);
+    var state = "unlocked";
+    var holder = "";
+    var expiresInS = 0;
+    var lastActivityMs = Date.now();
+    var graceUntilMs = 0;
+    var destroyed = false;
+    var acquiring = false;
+    var beatTimer = null;
+
+    function emit(nextState, extra){
+      state = nextState;
+      if (extra && extra.holder != null) holder = String(extra.holder);
+      if (extra && extra.expiresInS != null) expiresInS = Number(extra.expiresInS) || 0;
+      if (typeof opts.onStateChange === "function") {
+        opts.onStateChange({ state: state, holder: holder, expiresInS: expiresInS, overwritten: state === "overwritten" });
+      }
+    }
+
+    function stopBeat(){
+      if (beatTimer) { global.clearInterval(beatTimer); beatTimer = null; }
+    }
+
+    function release(useBeacon, nextState){
+      stopBeat();
+      if (state === "held") {
+        try { if (typeof opts.release === "function") opts.release(!!useBeacon); } catch (_e) {}
+      }
+      if (!destroyed && nextState) emit(nextState, { holder: "", expiresInS: 0 });
+    }
+
+    function startBeat(){
+      stopBeat();
+      beatTimer = global.setInterval(function(){
+        if (destroyed || state !== "held") { stopBeat(); return; }
+        var now = Date.now();
+        if (graceUntilMs > 0 && now >= graceUntilMs) {
+          graceUntilMs = 0;
+          release(false, "unlocked");
+          return;
+        }
+        if (now - lastActivityMs >= idleMs) {
+          release(false, "idle_released");
+          return;
+        }
+        if (typeof opts.acquire === "function") {
+          Promise.resolve(opts.acquire(false)).then(function(res){
+            if (destroyed || state !== "held") return;
+            if (res && res.acquired === false) {
+              stopBeat();
+              emit("locked_by_other", { holder: res.holder || "", expiresInS: res.expiresInS || 0 });
+            }
+          }).catch(function(){});
+        }
+      }, Math.min(heartbeatMs, Math.max(5000, Math.floor(idleMs / 3))));
+    }
+
+    function ensureLock(force){
+      if (destroyed || acquiring) return Promise.resolve({ acquired: state === "held" });
+      lastActivityMs = Date.now();
+      graceUntilMs = 0;
+      if (state === "held" && !force) return Promise.resolve({ acquired: true });
+      acquiring = true;
+      var checkP = (state === "idle_released" && !force && typeof opts.checkRevision === "function")
+        ? Promise.resolve(opts.checkRevision()).catch(function(){ return null; })
+        : Promise.resolve(null);
+      return checkP.then(function(liveRev){
+        if (destroyed) { acquiring = false; return { acquired: false }; }
+        var dirtyNow = typeof opts.isDirty === "function" ? !!opts.isDirty() : true;
+        if (liveRev != null && baseRev !== "" && String(liveRev) !== baseRev) {
+          acquiring = false;
+          emit(dirtyNow ? "overwritten" : "stale_clean", { holder: "", expiresInS: 0 });
+          return { acquired: false, overwritten: dirtyNow, staleClean: !dirtyNow };
+        }
+        return Promise.resolve(typeof opts.acquire === "function" ? opts.acquire(!!force) : { acquired: true }).then(function(res){
+          acquiring = false;
+          if (destroyed) return { acquired: false };
+          if (res && res.acquired === false) {
+            emit("locked_by_other", { holder: res.holder || "", expiresInS: res.expiresInS || 0 });
+            return res;
+          }
+          if (res && res.revision != null && baseRev !== "" && String(res.revision) !== baseRev && state === "idle_released") {
+            try { if (typeof opts.release === "function") opts.release(false); } catch (_e) {}
+            emit(dirtyNow ? "overwritten" : "stale_clean", { holder: "", expiresInS: 0 });
+            return { acquired: false, overwritten: dirtyNow, staleClean: !dirtyNow };
+          }
+          emit("held", { holder: "", expiresInS: (res && res.expiresInS) || 60 });
+          startBeat();
+          return { acquired: true };
+        }).catch(function(){
+          acquiring = false;
+          return { acquired: false };
+        });
+      });
+    }
+
+    function onPageHide(){ release(true); }
+    global.addEventListener("pagehide", onPageHide);
+
+    return {
+      touch: function(){ lastActivityMs = Date.now(); graceUntilMs = 0; return ensureLock(false); },
+      noteActivity: function(){ lastActivityMs = Date.now(); graceUntilMs = 0; },
+      forceAcquire: function(){ return ensureLock(true); },
+      markSaved: function(nextRev){
+        if (nextRev != null) baseRev = String(nextRev);
+        lastActivityMs = Date.now();
+        if (state === "held" && postSaveGraceMs > 0) {
+          graceUntilMs = Date.now() + postSaveGraceMs;
+        } else if (state === "held") {
+          release(false, "unlocked");
+        }
+      },
+      markOverwritten: function(){ stopBeat(); emit("overwritten", { holder: "", expiresInS: 0 }); },
+      setBaseRevision: function(rev){ baseRev = rev == null ? "" : String(rev); },
+      getState: function(){ return state; },
+      destroy: function(){
+        if (destroyed) return;
+        destroyed = true;
+        global.removeEventListener("pagehide", onPageHide);
+        release(false);
+      }
+    };
+  }
+  global.EduOssEditLock = { create: create };
+})(window);"""
+
+
 
 

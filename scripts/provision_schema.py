@@ -216,11 +216,23 @@ class BackupStorageConfig(BaseModel):
         return _validate_secret_ref(val)
 
 
+EgressPosture = Literal["standard", "enclave_strict", "airgapped_vdi"]
+
+
 class SecurityCryptoConfig(BaseModel):
-    """Crypto-agility, PQC readiness, internal TLS, audit retention, and KMS envelope configuration."""
+    """Crypto-agility, PQC readiness, internal TLS, egress posture, audit retention, and KMS envelope configuration."""
 
     crypto_profile: Literal["classical_modern", "pqc_hybrid", "pqc_strict"] = "classical_modern"
     backup_cipher_backend: Literal["gpg", "age", "kms"] | None = None
+    egress_posture: EgressPosture = Field(
+        default="standard",
+        description=(
+            "Declarative download and egress posture: 'standard' (VPN + MDM-encrypted laptops), "
+            "'enclave_strict' (VPN + managed browser DLP or VDI enclave restricting browser downloads "
+            "and routing deliveries through server-side encrypted exports), or 'airgapped_vdi' "
+            "(zero-egress VDI enclave with dual-control encrypted export bundles)."
+        ),
+    )
     internal_tls_enabled: bool = False
     kms_key_id_secret_ref: str = ""
     require_file_secrets: bool = False
@@ -444,6 +456,7 @@ class ConsoleAccessMatrix(BaseModel):
     vscodium: ConsoleAccessLevel = "none"
     mlflow: ConsoleAccessLevel = "none"
     minio: ConsoleAccessLevel = "none"
+    projects: ConsoleAccessLevel = "none"
     settings: ConsoleAccessLevel = "none"
 
 
@@ -640,7 +653,7 @@ def default_rbac_starter_templates(preset: ShopPresetName = "regional_6_fte") ->
                 eduai="admin", superset="admin", helpdesk="admin", kanban="admin", hub="admin",
                 # Governance, ELT, IDE, ML, object storage, and /settings/ admin access.
                 governance="admin", cookbook="admin", dagster="admin", tabularis="admin",
-                vscodium="admin", mlflow="admin", minio="admin", settings="admin",
+                vscodium="admin", mlflow="admin", minio="admin", projects="admin", settings="admin",
             ),
             # Axis 2: Full L4 + FERPA data perimeter across all schemas and domains.
             data_perimeter=DataPerimeterMatrix(
@@ -684,7 +697,8 @@ def default_rbac_starter_templates(preset: ShopPresetName = "regional_6_fte") ->
                 kanban="write_trigger", hub="write_trigger", governance="write_trigger",
                 # Authoring in Cookbook/Dagster/VSCodium/MLflow; read-only Tabularis; no /settings/.
                 cookbook="write_trigger", dagster="write_trigger", tabularis="read",
-                vscodium="write_trigger", mlflow="write_trigger", minio="none", settings="none",
+                vscodium="write_trigger", mlflow="write_trigger", minio="none",
+                projects="write_trigger", settings="none",
             ),
             # Axis 2: Full L4/FERPA read-only perimeter across all DuckDB layers.
             data_perimeter=DataPerimeterMatrix(
@@ -729,7 +743,7 @@ def default_rbac_starter_templates(preset: ShopPresetName = "regional_6_fte") ->
                 eduai="read", superset="read", helpdesk="write_trigger", kanban="none", hub="none",
                 # Read-only glossary and Cookbook; engineering/storage consoles disabled.
                 governance="read", cookbook="read", dagster="none", tabularis="none",
-                vscodium="none", mlflow="none", minio="none", settings="none",
+                vscodium="none", mlflow="none", minio="none", projects="none", settings="none",
             ),
             # Axis 2: Campus-wide L2 aggregates with small-cell suppression and surrogate keys only.
             data_perimeter=DataPerimeterMatrix(
@@ -762,7 +776,7 @@ def default_rbac_starter_templates(preset: ShopPresetName = "regional_6_fte") ->
                 eduai="read", superset="read", helpdesk="write_trigger", kanban="none", hub="none",
                 # Read-only Cookbook; governance, ELT, and admin consoles disabled.
                 governance="none", cookbook="read", dagster="none", tabularis="none",
-                vscodium="none", mlflow="none", minio="none", settings="none",
+                vscodium="none", mlflow="none", minio="none", projects="none", settings="none",
             ),
             # Axis 2: College-scoped RLS with L2 ceiling and Gold/Semantic schemas only.
             data_perimeter=DataPerimeterMatrix(
@@ -799,7 +813,7 @@ def default_rbac_starter_templates(preset: ShopPresetName = "regional_6_fte") ->
                 eduai="none", superset="read", helpdesk="read", kanban="none", hub="none",
                 # Read-only OpenMetadata and Cookbook; all write/compute consoles disabled.
                 governance="read", cookbook="read", dagster="none", tabularis="none",
-                vscodium="none", mlflow="none", minio="none", settings="none",
+                vscodium="none", mlflow="none", minio="none", projects="read", settings="none",
             ),
             # Axis 2: L1 public aggregates only with strict FERPA suppression and zero exports.
             data_perimeter=DataPerimeterMatrix(
@@ -899,6 +913,11 @@ class EduossProvisionConfig(BaseModel):
     iac: IacTopologyConfig = Field(default_factory=IacTopologyConfig)
 
     model_config = {"populate_by_name": True}
+
+    @field_validator("domain")
+    @classmethod
+    def _normalize_domain(cls, v: str) -> str:
+        return v.strip().lower() or "localhost"
 
     @model_validator(mode="after")
     def _validate_topology(self) -> EduossProvisionConfig:
@@ -1121,6 +1140,7 @@ def provision_to_env_overrides(
         "EDUOSS_TLS_MIN_PROTOCOL": crypto_pol.min_tls_protocol,
         "EDUOSS_TLS_CURVES": " ".join(crypto_pol.tls_curves),
         "EDUOSS_BACKUP_CIPHER_BACKEND": backup_cipher,
+        "EDUOSS_EGRESS_POSTURE": cfg.security.egress_posture,
         "EDUOSS_AUDIT_HASH_ALG": crypto_pol.audit_hash_algorithm,
         # OIDC JWS signing preference, internal TLS toggle, and file-secret enforcement.
         "OM_PREFERRED_JWS": crypto_pol.oidc_jws_algs[0],

@@ -1355,7 +1355,49 @@ def _handle_cycle_run(handler: _CookbookRequestHandler, ctx: CookbookContext, ro
         actor_role=role,
         office_id=office_id_for_path(ctx.source_dir, rel_path),
     )
-    # Emit structured audit log and return created cycle ticket links + provenance payload.
+    # Synergy (#301): auto-link or spawn a matching /projects/ Epic for this Cookbook SOP cycle run.
+    linked_epic_id = req.epic_id
+    try:
+        import projects_store as _projects_store
+
+        pstore = _projects_store.ProjectsStore()
+        if not linked_epic_id:
+            if resolved_meta.sop_id:
+                spawned = pstore.spawn_epic_from_sop(
+                    resolved_meta.sop_id,
+                    cycle_label=cycle_label,
+                    owner_office=office_id_for_path(ctx.source_dir, rel_path),
+                    actor_email=actor,
+                    actor_role=role,
+                    cookbook_public_url="/cookbook",
+                )
+            else:
+                spawned = pstore.spawn_epic_from_sop(
+                    cookbook_path=rel_path,
+                    cookbook_title=page_title,
+                    cycle_label=cycle_label,
+                    owner_office=office_id_for_path(ctx.source_dir, rel_path),
+                    actor_email=actor,
+                    actor_role=role,
+                    cookbook_public_url="/cookbook",
+                )
+            linked_epic_id = str(spawned.get("epic_id") or "")
+        if linked_epic_id and pstore.get_epic(linked_epic_id) is not None:
+            pstore.add_link(
+                linked_epic_id,
+                link_type="frappe_ticket",
+                ref_id=ticket_id,
+                label=f"{page_title} ({cycle_label})",
+                url=ticket_url,
+                meta={"priority": resolved_meta.priority, "status": "Open", "queue": resolved_meta.frappe_queue},
+                actor_email=actor,
+                actor_role=role,
+            )
+            import projects_api as _projects_api
+
+            _projects_api._sync_frappe_ticket_epic_id(ctx.frappe_url, [ticket_id], linked_epic_id)
+    except (OSError, ValueError, ImportError):
+        pass
     log_event(ctx.logger, logging.INFO, "Cookbook cycle run started", path=rel_path, cycle=cycle_label, ticket_id=ticket_id, role=role)
     handler._send_bytes(
         json.dumps(
@@ -1368,7 +1410,8 @@ def _handle_cycle_run(handler: _CookbookRequestHandler, ctx: CookbookContext, ro
                 "ticket_id": ticket_id,
                 "ticket_url": ticket_url,
                 "kanban_url": f"{ctx.frappe_public_origin}/kanban/",
-                # Return checklist step count and pinned template provenance.
+                "epic_id": linked_epic_id,
+                "projects_url": "/projects/",
                 "checklist_count": len(items),
                 "template_revision": rev,
                 "template_sha256": tpl_sha,

@@ -34,12 +34,22 @@ MINIO_REQUIRED_BUCKETS: tuple[str, ...] = (
     "lakehouse-backups",
     "lakehouse-ml-features",
     "lakehouse-ml-models",
+    "lakehouse-statutory-filings",
+    "lakehouse-itsm-archive",
+)
+MINIO_WORM_BUCKETS: frozenset[str] = frozenset(
+    {
+        "lakehouse-statutory-filings",
+        "lakehouse-itsm-archive",
+    }
 )
 MINIO_VERSIONED_BUCKETS: tuple[str, ...] = (
     "lakehouse-gold",
     "lakehouse-backups",
     "lakehouse-ml-features",
     "lakehouse-ml-models",
+    "lakehouse-statutory-filings",
+    "lakehouse-itsm-archive",
 )
 LAKEHOUSE_REQUIRED_TABLES: frozenset[tuple[str, str]] = frozenset(
     {
@@ -73,8 +83,7 @@ def ensure_minio_buckets() -> None:
     # Idempotently create all six lakehouse/ML buckets, then enable versioning on Gold/Backup/ML.
     for bucket in MINIO_REQUIRED_BUCKETS:
         if not client.bucket_exists(bucket):
-            client.make_bucket(bucket)
-    # Enable object versioning across Gold, Backup, and ML buckets.
+            client.make_bucket(bucket, object_lock=(bucket in MINIO_WORM_BUCKETS))
     for bucket in MINIO_VERSIONED_BUCKETS:
         client.set_bucket_versioning(bucket, VersioningConfig(ENABLED))
 

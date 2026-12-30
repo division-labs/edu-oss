@@ -48,6 +48,7 @@ _CONSOLE_LABELS: dict[str, str] = {
     "vscodium": "VSCodium IDE",
     "mlflow": "MLflow",
     "minio": "MinIO Storage",
+    "projects": "Projects",
     "settings": "Platform Settings",
 }
 

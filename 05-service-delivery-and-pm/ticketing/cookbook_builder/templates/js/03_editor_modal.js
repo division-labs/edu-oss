@@ -53,29 +53,97 @@
         modal.setAttribute("aria-label", "Cookbook Editor for " + mdPath);
 
         var isDirty = false;
-        var lockBeatTimer = window.setInterval(function () {
-          fetch("/cookbook-api/lock", {
-            method: "POST",
-            credentials: "same-origin",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ path: mdPath })
-          }).catch(function () {});
-        }, 20000);
+        var baseRev = data.revision != null ? String(data.revision) : "";
+        var lockNotice = document.createElement("div");
+        lockNotice.style.cssText = "display:none;align-items:center;justify-content:space-between;gap:10px;padding:7px 14px;font-size:0.75rem;background:#fef3c7;color:#92400e;border-bottom:1px solid #fde68a;";
+        function showLockNotice(msg, showConflictActions) {
+          lockNotice.textContent = "";
+          var span = document.createElement("span");
+          span.textContent = msg;
+          lockNotice.appendChild(span);
+          if (showConflictActions) {
+            var actWrap = document.createElement("div");
+            actWrap.style.cssText = "display:flex;gap:6px;flex-shrink:0;";
+            if (isDirty) {
+              var cBtn = document.createElement("button");
+              cBtn.type = "button";
+              cBtn.className = "edu-btn";
+              cBtn.textContent = "Copy mine & refresh";
+              cBtn.onclick = function () {
+                if (navigator.clipboard && ta) navigator.clipboard.writeText(ta.value).catch(function () {});
+                isDirty = false;
+                cleanupModal();
+                openEditor(mdPath, false);
+              };
+              actWrap.appendChild(cBtn);
+            }
+            var rBtn = document.createElement("button");
+            rBtn.type = "button";
+            rBtn.className = "edu-btn";
+            rBtn.textContent = "Refresh";
+            rBtn.onclick = function () {
+              isDirty = false;
+              cleanupModal();
+              openEditor(mdPath, false);
+            };
+            actWrap.appendChild(rBtn);
+            lockNotice.appendChild(actWrap);
+          }
+          lockNotice.style.display = "flex";
+        }
+        function hideLockNotice() { lockNotice.style.display = "none"; }
+        var lockCtrl = window.EduOssEditLock ? window.EduOssEditLock.create({
+          idleMs: 60000,
+          heartbeatMs: 20000,
+          postSaveGraceMs: 0,
+          baseRevision: baseRev,
+          isDirty: function () { return isDirty; },
+          acquire: function () {
+            return fetch("/cookbook-api/lock", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ path: mdPath })
+            }).then(function (r) {
+              return r.json().catch(function () { return {}; }).then(function (j) {
+                return { acquired: r.ok, holder: j.holder || "", expiresInS: j.expires_in_s || 0, revision: j.revision };
+              });
+            });
+          },
+          release: function (useBeacon) { releasePageLock(mdPath, useBeacon); },
+          checkRevision: function () {
+            return fetch("/cookbook-api/lock?path=" + encodeURIComponent(mdPath), { credentials: "same-origin" })
+              .then(function (r) { return r.ok ? r.json() : {}; })
+              .then(function (j) { return j.revision != null ? String(j.revision) : null; });
+          },
+          onStateChange: function (ev) {
+            if (ev.state === "held") {
+              hideLockNotice();
+            } else if (ev.state === "stale_clean") {
+              isDirty = false;
+              cleanupModal();
+              openEditor(mdPath, false);
+            } else if (ev.state === "idle_released") {
+              showLockNotice("Paused after inactivity. Keep editing to continue.", false);
+            } else if (ev.state === "overwritten") {
+              saveBtn.disabled = true;
+              showLockNotice("Saved by someone else while you stepped away.", true);
+            } else if (ev.state === "locked_by_other") {
+              saveBtn.disabled = true;
+              showLockNotice("Being edited by " + (ev.holder || "a teammate") + ".", true);
+            }
+          }
+        }) : null;
+        if (lockCtrl) lockCtrl.touch();
         function beforeUnloadGuard(ev) {
           if (!isDirty) return;
           ev.preventDefault();
           ev.returnValue = "";
         }
-        function onPageHideUnlock() {
-          releasePageLock(mdPath, true);
-        }
         window.addEventListener("beforeunload", beforeUnloadGuard);
-        window.addEventListener("pagehide", onPageHideUnlock);
         function cleanupModal() {
-          window.clearInterval(lockBeatTimer);
-          releasePageLock(mdPath, false);
+          if (lockCtrl) lockCtrl.destroy(); else releasePageLock(mdPath, false);
           window.removeEventListener("beforeunload", beforeUnloadGuard);
-          window.removeEventListener("pagehide", onPageHideUnlock);
           document.removeEventListener("selectionchange", updateActiveTools);
           document.removeEventListener("keydown", onModalKeydown);
           backdrop.remove();
@@ -324,6 +392,7 @@
         });
 
         function markDirty() {
+          if (lockCtrl) lockCtrl.touch();
           if (!isDirty) {
             isDirty = true;
             saveBtn.disabled = false;
@@ -780,15 +849,23 @@
 
         function doSave() {
           if (!isDirty) return;
+          if (lockCtrl && lockCtrl.getState() === "overwritten") {
+            showLockNotice("This page was updated by another user while idle. Reload before publishing.", true);
+            return;
+          }
           saveBtn.disabled = true;
           saveBtn.textContent = "Publishing...";
           fetch("/cookbook-api/save", {
             method: "POST",
             credentials: "same-origin",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ path: mdPath, content: prefix + ta.value })
+            body: JSON.stringify({ path: mdPath, content: prefix + ta.value, expected_revision: baseRev ? Number(baseRev) : undefined })
           })
             .then(function (resp) {
+              if (resp.status === 409) {
+                if (lockCtrl) lockCtrl.markOverwritten();
+                throw new Error("Updated by another user while idle — click Reload latest.");
+              }
               if (!resp.ok) return resp.text().then(function (t) { throw new Error(t || resp.statusText); });
               return resp.json();
             })
@@ -859,6 +936,7 @@
         sheetBody.appendChild(rail);
         sheetBody.appendChild(mainPane);
         modal.appendChild(header);
+        modal.appendChild(lockNotice);
         modal.appendChild(sheetBody);
         backdrop.appendChild(modal);
         document.body.appendChild(backdrop);
