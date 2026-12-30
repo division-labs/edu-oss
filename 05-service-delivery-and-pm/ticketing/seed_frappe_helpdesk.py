@@ -174,6 +174,8 @@ class FrappeClient(SharedFrappeClient):
         raised_by: str = "ir-steward@eduoss.local",
         status: str = "Open",
         ticket_type: str = "Ad-Hoc Data Request",
+        *,
+        overwrite_existing: bool = False,
     ) -> str:
         """Idempotently upsert a seeded ``HD Ticket`` matching ``subject`` and ``description``.
 
@@ -207,8 +209,8 @@ class FrappeClient(SharedFrappeClient):
             f"{self.base_url}/api/resource/HD Ticket",
             # Filter exact subject and fetch description + raised_by for drift detection.
             params={
-                "filters": f'[["subject","=","{subject}"]]',
-                "fields": '["name","description","raised_by"]',
+                "filters": json.dumps([["subject", "=", subject]]),
+                "fields": '["name","description","raised_by","priority","agent_group","status","ticket_type"]',
             },
             # Wait up to 15s for Frappe REST update.
             timeout=15,
@@ -218,27 +220,14 @@ class FrappeClient(SharedFrappeClient):
         existing = r.json().get("data", [])
         if existing:
             tname = str(existing[0]["name"])
-            # Update mutable workflow fields in place if description & requester match.
-            if existing[0].get("description") == description and existing[0].get("raised_by") == raised_by:
-                # Patch mutable ticket attributes (`priority`, `agent_group`, `status`, `ticket_type`).
+            if overwrite_existing:
                 self.session.put(
                     # Target existing `HD Ticket` document by name.
                     f"{self.base_url}/api/resource/HD Ticket/{tname}",
-                    # Build partial update dictionary for mutable ticket workflow fields.
-                    json={
-                        "priority": priority,
-                        "agent_group": agent_group,
-                        # Update workflow status column and ticket category without recreating the ticket.
-                        "status": status,
-                        "ticket_type": ticket_type,
-                    },
+                    json=payload,
                     timeout=15,
                 ).raise_for_status()
-                # Return preserved Frappe ticket ID after in-place update succeeds.
-                return tname
-            # Delete stale ticket when seeded description/requester changed across releases.
-            self.session.delete(f"{self.base_url}/api/resource/HD Ticket/{tname}", timeout=15).raise_for_status()
-        # Create new `HD Ticket` via POST; Frappe forces initial status `Open`, then PUTs target status.
+            return tname
         res = self.session.post(
             f"{self.base_url}/api/resource/HD Ticket",
             # Send full initial ticket payload with 15s timeout.
@@ -290,14 +279,17 @@ class FrappeClient(SharedFrappeClient):
             f"{self.base_url}/api/resource/HD Ticket Comment",
             # Filter existing internal comments belonging to `ticket_id`.
             params={
-                "filters": f'[["reference_ticket","=","{ticket_id}"]]',
+                "filters": json.dumps([["reference_ticket", "=", ticket_id]]),
                 "fields": '["name","content"]',
             },
             timeout=15,
         )
         # Normalize plain text or Markdown into clean TipTap HTML before posting.
         html_body = ensure_tiptap_html(content)
-        if r.ok and any(content[:40] in str(c.get("content", "")) for c in r.json().get("data", [])):
+        if r.ok and any(
+            content[:40] in str(c.get("content", "")) or html_body[:60] in str(c.get("content", ""))
+            for c in r.json().get("data", [])
+        ):
             return
         # Insert internal steward comment via `HD Ticket Comment` REST resource.
         self.session.post(
@@ -335,14 +327,17 @@ class FrappeClient(SharedFrappeClient):
             f"{self.base_url}/api/resource/Communication",
             # Query Email/Communication records linked to `HD Ticket` `ticket_id`.
             params={
-                "filters": f'[["reference_doctype","=","HD Ticket"],["reference_name","=","{ticket_id}"]]',
+                "filters": json.dumps([["reference_doctype", "=", "HD Ticket"], ["reference_name", "=", ticket_id]]),
                 "fields": '["name","content"]',
             },
             timeout=15,
         )
         # Normalize plain text or Markdown into clean TipTap HTML before posting.
         html_body = ensure_tiptap_html(content)
-        if r.ok and any(content[:40] in str(c.get("content", "")) for c in r.json().get("data", [])):
+        if r.ok and any(
+            content[:40] in str(c.get("content", "")) or html_body[:60] in str(c.get("content", ""))
+            for c in r.json().get("data", [])
+        ):
             return
         # Insert `Communication` email thread item linked to the `HD Ticket`.
         self.session.post(
@@ -1987,6 +1982,28 @@ def _fetch_superset_saved_query_urls() -> dict[str, str]:
         return {}
 
 
+def resolve_kb_placeholders() -> dict[str, str]:
+    """Build KB article and Saved Reply URL/contact placeholders via scripts/service_urls.py."""
+    frappe_help_url = resolve_service_url("helpdesk", "/helpdesk", context="ticket", use_demo_sso=False)
+    frappe_origin = _origin_for_prefixed_url(frappe_help_url, "/helpdesk")
+    return {
+        "COOKBOOK_PUBLIC_URL": resolve_service_url("cookbook", "/cookbook", context="ticket").rstrip("/"),
+        "SUPERSET_PUBLIC_URL": resolve_service_url("superset", "/superset", context="ticket").rstrip("/"),
+        "EDUAI_PUBLIC_URL": resolve_service_url("eduai", "/eduai", context="ticket").rstrip("/"),
+        "FRAPPE_PUBLIC_ORIGIN": "" if frappe_origin == "/helpdesk" else frappe_origin.rstrip("/"),
+        "OPENMETADATA_PUBLIC_URL": resolve_service_url("governance", "/governance", context="ticket").rstrip("/"),
+        "PUBLIC_RECORDS_EMAIL": os.getenv("EDUOSS_PUBLIC_RECORDS_EMAIL", "").strip() or "[Public Records Contact Email]",
+        "MEDIA_RELATIONS_EMAIL": os.getenv("EDUOSS_MEDIA_RELATIONS_EMAIL", "").strip() or "[Media Relations Contact]",
+        "REGISTRAR_EMAIL": os.getenv("EDUOSS_REGISTRAR_EMAIL", "").strip() or "[Registrar Contact]",
+        "FINAID_EMAIL": os.getenv("EDUOSS_FINAID_EMAIL", "").strip() or "[Financial Aid Contact]",
+        "IRB_EMAIL": os.getenv("EDUOSS_IRB_EMAIL", "").strip() or "[IRB Office Contact]",
+        "SECURE_TRANSFER_URL": (
+            os.getenv("EDUOSS_SECURE_TRANSFER_URL", "").strip()
+            or "[Approved Secure Transfer Link or Office Drop Folder]"
+        ),
+    }
+
+
 def main() -> None:
     """Bootstrap Frappe Helpdesk teams, SLAs, KB articles, Saved Replies, and demo tickets."""
     # Authenticate Frappe client, complete setup wizard, and enforce Light theme.
@@ -2034,28 +2051,10 @@ def main() -> None:
     overwrite_kb = (state_mode == "gitops_locked") or (
         os.getenv("EDUOSS_FORCE_RESEED_KB", "").strip().lower() in {"1", "true", "yes"}
     )
-    # Build campus-configurable placeholder dictionary for KB articles and Saved Replies.
-    kb_placeholders = {
-        "COOKBOOK_PUBLIC_URL": COOKBOOK_PUBLIC_URL,
-        "SUPERSET_PUBLIC_URL": SUPERSET_PUBLIC_URL,
-        "EDUAI_PUBLIC_URL": EDUAI_PUBLIC_URL,
-        # Include Helpdesk and OpenMetadata links plus office contact emails.
-        "FRAPPE_PUBLIC_ORIGIN": FRAPPE_PUBLIC_ORIGIN,
-        "OPENMETADATA_PUBLIC_URL": OPENMETADATA_PUBLIC_URL,
-        "PUBLIC_RECORDS_EMAIL": os.getenv("EDUOSS_PUBLIC_RECORDS_EMAIL", "").strip() or "[Public Records Contact Email]",
-        "MEDIA_RELATIONS_EMAIL": os.getenv("EDUOSS_MEDIA_RELATIONS_EMAIL", "").strip() or "[Media Relations Contact]",
-        # Resolve Registrar, Financial Aid, IRB, and secure file-transfer placeholders.
-        "REGISTRAR_EMAIL": os.getenv("EDUOSS_REGISTRAR_EMAIL", "").strip() or "[Registrar Contact]",
-        "FINAID_EMAIL": os.getenv("EDUOSS_FINAID_EMAIL", "").strip() or "[Financial Aid Contact]",
-        "IRB_EMAIL": os.getenv("EDUOSS_IRB_EMAIL", "").strip() or "[IRB Office Contact]",
-        # Point requesters to the institutional secure transfer drop rather than email attachments.
-        "SECURE_TRANSFER_URL": (
-            os.getenv("EDUOSS_SECURE_TRANSFER_URL", "").strip()
-            # Provide an institutional placeholder string when no transfer URL is configured.
-            or "[Approved Secure Transfer Link or Office Drop Folder]"
-        ),
-    }
-    # Upsert all KB article categories first so articles bind to verified category IDs.
+    overwrite_tickets = (state_mode == "gitops_locked") or (
+        os.getenv("EDUOSS_FORCE_RESEED_DEMO", "").strip().lower() in {"1", "true", "yes"}
+    )
+    kb_placeholders = resolve_kb_placeholders()
     cat_ids: dict[str, str] = {}
     for cat in kb_bundle.categories:
         cat_ids[cat.slug] = client.ensure_article_category(cat.category_name)
@@ -2644,7 +2643,16 @@ def main() -> None:
 
         # Seed every demo ticket, stamping native custom_epic_id and warm-archive retention metadata.
         for subj, desc, prio, queue, raised_by, status, ttype, comment_txt, reply_txt in ticket_specs:
-            tid = client.ensure_ticket(subj, desc, prio, queue, raised_by, status, ttype)
+            tid = client.ensure_ticket(
+                subj,
+                desc,
+                prio,
+                queue,
+                raised_by,
+                status,
+                ttype,
+                overwrite_existing=overwrite_tickets,
+            )
             patch_fields: dict[str, str] = {}
             # Bind native custom_epic_id whenever a seeded ticket matches a starter Epic.
             for marker, eid in _STARTER_EPIC_BY_SUBJECT_KEY:
@@ -2659,7 +2667,7 @@ def main() -> None:
                         # Record prior-term closed/archived timestamps for warm Ticket Archive realism.
                         "custom_retention_class": rcls,
                         "custom_closed_at": "2026-08-15 16:00:00",
-                        "custom_archived_at": "2026-08-23 02:00:00",
+                        "custom_archived_to_sql_at": "2026-08-23 02:00:00",
                     }
                 )
             # Apply custom field updates in one PUT call when any bindings or retention stamps exist.
@@ -2679,10 +2687,6 @@ def main() -> None:
             if reply_txt:
                 client.ensure_ticket_reply(tid, subj, reply_txt, sender="ir_analyst@eduoss.local")
 
-    # Perform final cleanup of unused stock defaults after all demo artifacts exist.
-    client.cleanup_upstream_defaults(keep_categories=keep_cat_names)
-
-    # Print structured summary of seeded Frappe Helpdesk resources.
     print(
         f"Seeded Frappe Helpdesk: {len(teams)} teams, {len(seeded_users)} persona users, {len(created_tickets)} tickets ({created_tickets}), "
         f"{len(kb_bundle.categories)} KB categories, {len(kb_ids)} KB articles, 4-Tier SLA, 5 Ticket Types, "

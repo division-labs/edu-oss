@@ -523,7 +523,10 @@ def test_cookbook_back_to_top_gutter_middle_overlay_unified() -> None:
     assert "topBtn.style.top =" not in page_rt
 
 
-def test_helpdesk_kb_templates_schema_tiptap_html_and_saved_reply_parity(tmp_path: Path) -> None:
+def test_helpdesk_kb_templates_schema_tiptap_html_and_saved_reply_parity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Verify #298 4-category Helpdesk KB desk, TipTap HTML rendering, overrides, and Saved Reply parity."""
     import re
     import sys
@@ -679,15 +682,44 @@ def test_helpdesk_kb_templates_schema_tiptap_html_and_saved_reply_parity(tmp_pat
             calls.append(("POST", url))
             return _FakeResp({"data": {"name": "new-id"}})
 
+        def delete(self, url: str, **_kwargs: object) -> _FakeResp:
+            calls.append(("DELETE", url))
+            return _FakeResp({"data": {"name": "existing-id"}})
+
     fc = object.__new__(sfh.FrappeClient)
     fc.base_url = "http://frappe.local"
     fc.session = _FakeSession()  # type: ignore[assignment]
     assert fc.ensure_article("T", "Body", "cat-1", overwrite_existing=False) == "existing-id"
     fc.ensure_saved_reply("R", "<p>Body</p>", overwrite_existing=False)
-    assert not any(m == "PUT" for m, _ in calls), "ui_managed mode must not PUT-overwrite existing KB/Saved Reply"
+    assert fc.ensure_ticket("Subj", "<p>Body</p>", "Medium", "ir-core-analytics", overwrite_existing=False) == "existing-id"
+    assert not any(m in {"PUT", "DELETE"} for m, _ in calls), "ui_managed mode must never PUT/DELETE existing KB, Saved Reply, or Ticket"
     fc.ensure_article("T", "Body", "cat-1", overwrite_existing=True)
     fc.ensure_saved_reply("R", "<p>Body</p>", overwrite_existing=True)
-    assert sum(1 for m, _ in calls if m == "PUT") == 2, "gitops_locked mode must PUT-sync KB/Saved Reply"
+    assert fc.ensure_ticket("Subj", "<p>Updated</p>", "High", "ir-core-analytics", overwrite_existing=True) == "existing-id"
+    assert sum(1 for m, _ in calls if m == "PUT") == 3, "gitops_locked mode must PUT-sync KB, Saved Reply, and Ticket in place"
+    assert not any(m == "DELETE" for m, _ in calls), "ensure_ticket must never DELETE existing tickets"
+
+    # Verify resolve_kb_placeholders() routes consistently via scripts/service_urls.py across demo, prod path, and subdomains
+    monkeypatch.setenv("EDUOSS_ENV", "demo")
+    monkeypatch.setenv("EDUOSS_SECURITY_PROFILE", "demo")
+    monkeypatch.setenv("EDUOSS_DOMAIN", "localhost")
+    monkeypatch.setenv("EDUOSS_PORTAL_MODE", "path")
+    monkeypatch.setenv("EDUOSS_LINK_MODE", "auto")
+    demo_ph = sfh.resolve_kb_placeholders()
+    assert demo_ph["COOKBOOK_PUBLIC_URL"] == "/cookbook"
+    assert demo_ph["OPENMETADATA_PUBLIC_URL"] == "/sso/openmetadata"
+
+    monkeypatch.setenv("EDUOSS_ENV", "production")
+    monkeypatch.setenv("EDUOSS_SECURITY_PROFILE", "standup")
+    monkeypatch.setenv("EDUOSS_DOMAIN", "data.university.edu")
+    prod_path_ph = sfh.resolve_kb_placeholders()
+    assert prod_path_ph["COOKBOOK_PUBLIC_URL"] == "https://data.university.edu/cookbook"
+    assert prod_path_ph["OPENMETADATA_PUBLIC_URL"] == "https://data.university.edu/governance"
+
+    monkeypatch.setenv("EDUOSS_PORTAL_MODE", "subdomains")
+    prod_sub_ph = sfh.resolve_kb_placeholders()
+    assert prod_sub_ph["COOKBOOK_PUBLIC_URL"] == "https://cookbook.data.university.edu"
+    assert prod_sub_ph["OPENMETADATA_PUBLIC_URL"] == "https://governance.data.university.edu"
 
     # Verify zero-fork Frappe Helpdesk brand CSS drop-in stays in exact parity with scripts/brand_tokens.py
     from scripts.brand_tokens import render_frappe_help_brand_css
