@@ -61,6 +61,8 @@ from scripts.statutory_vault import (
     DEFAULT_VAULT_MIRROR_DIR,
     DualControlRestatementRequest,
     build_platform_status_from_lakehouse,
+    evaluate_platform_health,
+    format_portal_refresh_line,
     list_recent_restatements,
     list_vault_bundles,
     load_platform_status,
@@ -2646,16 +2648,21 @@ def _get_platform_status() -> dict[str, object]:
     """
     # Prefer the precomputed Dagster `platform_status.json` sidecar when present on disk.
     status_path = Path(os.getenv("EDUOSS_PLATFORM_STATUS_PATH", str(DEFAULT_PLATFORM_STATUS_PATH)))
-    cached = load_platform_status(status_path)
-    if cached is not None:
-        return cached
-    # Fall back to reading the active BI DuckDB snapshot metadata directly.
-    summary = build_platform_status_from_lakehouse(BI_DUCKDB_PATH)
-    # Attach formatted Portal and EduAI sidebar lines alongside raw Pydantic fields.
+    tz_name = os.getenv("EDUOSS_TIMEZONE", "America/New_York").strip() or "America/New_York"
+    payload = load_platform_status(status_path)
+    if payload is None:
+        # Fall back to reading the active BI DuckDB snapshot metadata directly.
+        summary = build_platform_status_from_lakehouse(BI_DUCKDB_PATH)
+        payload = {
+            **summary.model_dump(),
+            "status_line": summary.format_quiet_line(),
+            "compact_line": summary.format_compact_line(),
+        }
+    # Attach unified Portal health state and seconds-formatted status line.
     return {
-        **summary.model_dump(),
-        "status_line": summary.format_quiet_line(),
-        "compact_line": summary.format_compact_line(),
+        **payload,
+        "health": evaluate_platform_health(payload, eduoss_env=EDUOSS_ENV),
+        "portal_line": format_portal_refresh_line(payload, tz_name=tz_name),
     }
 
 

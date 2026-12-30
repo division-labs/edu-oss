@@ -285,6 +285,33 @@ def _audit_compose_doc(
                         f"[{label}] openmetadata-elasticsearch: JVM -Xmx{xmx_mb}m exceeds 55% of mem_limit {mem_mb}m (OOM risk)"
                     )
 
+        # Enforce DuckDB memory ceiling and disk-backed spill directory on Dagster containers.
+        if svc_name in ("dagster-daemon", "dagster-webserver"):
+            mem_raw = str(svc.get("mem_limit") or "").strip().lower()
+            env_map = svc.get("environment") or {}
+            m_mem = re.match(r"^(\d+)([mg])$", mem_raw)
+            duck_raw = str(env_map.get("EDUOSS_DUCKDB_MEM_LIMIT", "")) if isinstance(env_map, dict) else ""
+            # Parse explicit DuckDB limit and ensure it stays within 55% of container RAM.
+            m_duck = re.search(r"(\d+)\s*(mb|gb|m|g)\b", duck_raw, re.IGNORECASE)
+            if m_mem and m_duck:
+                mem_mb = int(m_mem.group(1)) * (1024 if m_mem.group(2) == "g" else 1)
+                duck_unit = m_duck.group(2).lower()
+                duck_mb = int(m_duck.group(1)) * (1024 if duck_unit.startswith("g") else 1)
+                if duck_mb > int(mem_mb * 0.55):
+                    violations.append(
+                        f"[{label}] {svc_name}: EDUOSS_DUCKDB_MEM_LIMIT ({duck_mb}MB) exceeds 55% of mem_limit {mem_mb}m (OOM risk)"
+                    )
+            else:
+                violations.append(
+                    f"[{label}] {svc_name}: must set EDUOSS_DUCKDB_MEM_LIMIT explicitly below container mem_limit"
+                )
+            # Require disk-backed spillover volume rather than RAM-backed `/tmp` tmpfs.
+            temp_dir = str(env_map.get("EDUOSS_DUCKDB_TEMP_DIR", "")).strip() if isinstance(env_map, dict) else ""
+            if not temp_dir or temp_dir.startswith("/tmp"):
+                violations.append(
+                    f"[{label}] {svc_name}: EDUOSS_DUCKDB_TEMP_DIR must spill to a disk volume, not /tmp tmpfs ({temp_dir!r})"
+                )
+
         # Ensure non-MinIO services never receive or reference `MINIO_ROOT_*` credentials.
         env = svc.get("environment") or {}
         if isinstance(env, dict) and svc_name in SERVICES_FORBIDDEN_MINIO_ROOT:

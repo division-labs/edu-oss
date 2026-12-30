@@ -374,13 +374,14 @@ def test_portal_and_eduai_http_day2_endpoints(tmp_path: Path, monkeypatch: pytes
     try:
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
 
-        # Portal renders quiet freshness line only (no cluttered modal bolted onto launchpad)
+        # Portal renders unified 3-column freshness footer with campus-timezone seconds timestamp and live clock
         conn.request("GET", "/portal", headers={"X-Auth-Request-Groups": "eduoss-admin"})
         resp = conn.getresponse()
         body = resp.read().decode("utf-8")
         assert resp.status == 200
-        assert "Refreshed Apr 20, 03:34 UTC" in body
+        assert "Refreshed Apr 19, 23:34:00 EDT · Fall 2026 · 0 Quarantined" in body
         assert "edu-freshness-bar" in body
+        assert "edu-portal-clock" in body
         assert "edu-vault-modal" not in body
 
         # EduAI renders concise freshness line in left sidebar with full tooltip (no redundant bottom-notes bar)

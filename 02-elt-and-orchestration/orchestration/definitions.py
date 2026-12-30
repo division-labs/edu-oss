@@ -40,6 +40,8 @@ if str(ELT_ROOT) not in sys.path:
     sys.path.insert(0, str(ELT_ROOT))
 
 REPO_ROOT = ELT_ROOT.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 _SCRIPTS_DIR = str(REPO_ROOT / "scripts")
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
@@ -576,7 +578,11 @@ def quarterly_compliance_audit_report(context: AssetExecutionContext) -> str:
 # allows only a single read-write process lock on `university_lakehouse.duckdb`.
 full_elt_job = define_asset_job(
     name="eduoss_daily_elt_job",
-    selection=AssetSelection.all() - AssetSelection.assets(quarterly_compliance_audit_report),
+    selection=(
+        AssetSelection.all()
+        - AssetSelection.assets(quarterly_compliance_audit_report)
+        - AssetSelection.groups("retention_and_archival")
+    ),
     executor_def=in_process_executor,
     tags={"dagster/max_concurrent_runs": "1", "duckdb_writer": "1"},
 )
@@ -637,15 +643,15 @@ quarterly_compliance_schedule = ScheduleDefinition(
 
 
 @run_failure_sensor(
-    monitored_jobs=[full_elt_job],
     default_status=DefaultSensorStatus.RUNNING,
 )
 def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
-    """Emit structured JSONL incident alert and optional notifications on ELT failure.
+    """Emit structured JSONL incident alert and optional notifications on scheduled job failure.
 
-    Appends every job failure to ``logs/dagster_failure_alerts.jsonl``. When
-    ``ALERT_MODE`` is ``live`` (not ``shadow``), also dispatches SMTP email,
-    Slack/Teams webhook, and a ``P1_Critical`` Frappe Helpdesk ticket.
+    Appends every job failure to shared ``data/audit/dagster_failure_alerts.jsonl``
+    and ``logs/dagster_failure_alerts.jsonl``. When ``ALERT_MODE`` is ``live``
+    (not ``shadow``), also dispatches SMTP email, Slack/Teams webhook, and a
+    ``P1_Critical`` Frappe Helpdesk ticket.
 
     Args:
         context: Dagster run-failure context carrying ``dagster_run`` and
@@ -659,14 +665,15 @@ def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
         "run_id": context.dagster_run.run_id,
         "error": context.failure_event.message,
     }
-    # Write failure details to `logs/dagster_failure_alerts.jsonl` for local audit.
-    log_dir = REPO_ROOT / "logs"
-    log_dir.mkdir(parents=True, exist_ok=True)
-    alert_file = log_dir / "dagster_failure_alerts.jsonl"
-    # Append single-line JSONL record so log shippers/tests can tail failures safely.
-    with alert_file.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(alert) + "\n")
-    context.log.error(f"ELT FAILURE ALERT recorded to {alert_file}: {alert}")
+    # Write failure details into shared `data/audit/` (read by Portal) and local `logs/`.
+    line = json.dumps(alert) + "\n"
+    for alert_dir in (REPO_ROOT / "data" / "audit", REPO_ROOT / "logs"):
+        alert_dir.mkdir(parents=True, exist_ok=True)
+        alert_file = alert_dir / "dagster_failure_alerts.jsonl"
+        # Append single-line JSONL record so Portal and log shippers can tail failures safely.
+        with alert_file.open("a", encoding="utf-8") as fh:
+            fh.write(line)
+    context.log.error(f"ELT FAILURE ALERT recorded to data/audit/dagster_failure_alerts.jsonl: {alert}")
 
     alert_mode = os.getenv("ALERT_MODE", "live").strip().lower()
     # INVARIANT: In pilot/shadow mode, log locally without paging campus SMTP/helpdesk.

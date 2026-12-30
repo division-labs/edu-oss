@@ -1,12 +1,15 @@
 university_analytics:
-  target: dev
+  target: "{{ env_var('EDUOSS_ENV', 'demo') or 'demo' }}"
   outputs:
-    dev:
+    demo: &duckdb_default
       type: duckdb
       path: "{{ env_var('DUCKDB_PATH', '../../data/university_lakehouse.duckdb') }}"
       threads: "{{ env_var('EDUOSS_DBT_THREADS', '2') | as_number }}"
       settings:
-        memory_limit: "{{ env_var('EDUOSS_DUCKDB_MEM_LIMIT', '1500MB') }}"
+        memory_limit: "{{ env_var('EDUOSS_DUCKDB_MEM_LIMIT', '1024MB') }}"
+        temp_directory: "{{ env_var('EDUOSS_DUCKDB_TEMP_DIR', '/tmp/eduoss_duckdb_tmp') }}"
+    sandbox: *duckdb_default
+    production: *duckdb_default
     lint:
       type: duckdb
       path: ":memory:"

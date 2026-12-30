@@ -16,7 +16,13 @@ from scripts.brand_tokens import (
     FONT_SANS,
     KANBAN_STATUS_PILLS,
     render_corner_trigger_css,
+    render_health_dot_css,
     resolve_service_url,
+)
+from scripts.statutory_vault import (
+    evaluate_platform_health,
+    format_campus_clock,
+    format_portal_refresh_line,
 )
 from sso_auth import PLATFORM_LIGHT_THEME_STORAGE_DEFAULTS, render_local_storage_js
 
@@ -406,16 +412,45 @@ def render_portal_html(
     cal_ctx = calendar_provider() if calendar_provider is not None else {}
     # Route `/eduai/api/calendar` fetch URL matching path vs subdomain mode.
     cal_api_href = svc_href("/eduai/api/calendar", "eduai") if not (subdomain_mode and base_domain not in {"localhost", "127.0.0.1"}) else f"https://eduai.{base_domain}/api/calendar"
-    # Fetch quiet platform freshness metadata when the caller supplied a status provider.
+    # Resolve live status polling URL and campus timezone for the unified top bar.
+    status_api_href = svc_href("/eduai/api/platform-status", "eduai") if not (subdomain_mode and base_domain not in {"localhost", "127.0.0.1"}) else f"https://eduai.{base_domain}/api/platform-status"
+    tz_name = os.getenv("EDUOSS_TIMEZONE", "America/New_York").strip() or "America/New_York"
     plat_status = platform_status_provider() if platform_status_provider is not None else None
-    # Format the calm single-line footer stamp with a neutral fallback before first refresh.
-    freshness_text = (
-        str(plat_status.get("status_line") or "").strip()
-        if isinstance(plat_status, dict)
-        # Default to empty string when no provider dict was supplied.
-        else ""
-    ) or "Lakehouse status ready · Run Dagster nightly refresh to stamp platform_status.json"
-    # Extract active academic planning events safely with a list type guard.
+    health = evaluate_platform_health(plat_status, eduoss_env=active_env)
+    # Extract semantic dot class, tooltip, seconds refresh readout, and initial clock.
+    health_state = health["state"]
+    health_tooltip = health["tooltip"]
+    freshness_text = format_portal_refresh_line(plat_status, tz_name=tz_name)
+    initial_clock = format_campus_clock(tz_name)
+    # Gate quiet top-bar drilldown links strictly by role permissions.
+    can_open_settings = role == "admin"
+    can_open_dagster = role in {"admin", "ir_analyst_user"} or (
+        isinstance(console_levels, dict) and str(console_levels.get("dagster") or "none") != "none"
+    )
+    settings_href = svc_href("/settings/", "eduai")
+    dagster_href = svc_href("/dagster/", "dagster")
+    # Render center perimeter label as quiet link for Admin or static text otherwise.
+    perimeter_html = (
+        f'<a class="perimeter-meta topbar-link" href="{html.escape(settings_href)}" '
+        f'title="RBAC &amp; perimeter settings">OIDC &middot; L1/L2 Perimeter</a>'
+        if can_open_settings
+        else '<span class="perimeter-meta">OIDC &middot; L1/L2 Perimeter</span>'
+    )
+    # Build inner matte health dot and refresh readout span shared by link/static variants.
+    freshness_inner = (
+        f'<span class="edu-health-dot edu-health-dot-{health_state}" id="edu-health-dot" '
+        f'data-health="{health_state}" aria-hidden="true"></span>'
+        f'<span id="edu-freshness-text">{html.escape(freshness_text)}</span>'
+    )
+    # Render right freshness readout as quiet Dagster link for Admin/Analyst roles.
+    freshness_html = (
+        f'<a class="freshness-line topbar-link" id="edu-freshness-line" href="{html.escape(dagster_href)}" '
+        f'target="_blank" rel="noopener noreferrer" title="{html.escape(health_tooltip)}" '
+        f'aria-label="{html.escape(health_tooltip)}">{freshness_inner}</a>'
+        if can_open_dagster
+        else f'<span class="freshness-line" id="edu-freshness-line" title="{html.escape(health_tooltip)}" '
+        f'aria-label="{html.escape(health_tooltip)}">{freshness_inner}</span>'
+    )
     cal_active_raw = cal_ctx.get("active_events", [])
     cal_active: list[dict[str, object]] = cal_active_raw if isinstance(cal_active_raw, list) else []
     # Extract upcoming planning events list safely with type guard.
@@ -442,8 +477,6 @@ def render_portal_html(
     from datetime import datetime as _dt
     from zoneinfo import ZoneInfo
 
-    # Resolve campus timezone and parse reference ISO date.
-    tz_name = os.getenv("EDUOSS_TIMEZONE", "America/New_York").strip() or "America/New_York"
     fallback_today = _dt.now(ZoneInfo(tz_name)).date().isoformat()
     ref_dt = _date.fromisoformat(str(cal_ctx.get("calendar_date", fallback_today)))
 
@@ -693,7 +726,7 @@ def render_portal_html(
     html, body {{ min-height: 100vh; }}
     body {{
       margin: 0;
-      padding: clamp(0.85rem, 2vh, 1.85rem) 2rem clamp(0.75rem, 1.6vh, 1.5rem);
+      padding: clamp(4.2rem, 9vh, 6.4rem) 2rem 1.5rem;
       display: flex;
       align-items: flex-start;
       justify-content: center;
@@ -706,9 +739,9 @@ def render_portal_html(
     }}
     .wrap {{ width: 100%; max-width: 1080px; margin: 0 auto; }}
     .masthead {{
-      padding-bottom: 0.95rem;
+      padding-bottom: 0.9rem;
       border-bottom: 1px solid var(--border);
-      margin-bottom: 1.05rem;
+      margin-bottom: 1.0rem;
     }}
     .masthead-bar {{
       display: flex;
@@ -716,33 +749,14 @@ def render_portal_html(
       align-items: center;
       flex-wrap: wrap;
       gap: 0.75rem;
-      padding-bottom: 0.65rem;
-      margin-bottom: 0.78rem;
-      border-bottom: 1px solid var(--border);
+      padding-bottom: 0;
+      margin-bottom: 0.35rem;
       font-family: "SF Mono", "Menlo", ui-monospace, monospace;
       font-size: 0.7rem;
       letter-spacing: 0.06em;
       text-transform: uppercase;
     }}
     .org-mark {{ font-weight: 600; color: var(--accent); }}
-    .status-dot {{
-      display: inline-flex;
-      align-items: center;
-      gap: 0.42rem;
-      color: var(--muted);
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
-      text-transform: none;
-      letter-spacing: 0;
-      font-size: 0.78rem;
-      font-weight: 500;
-    }}
-    .status-dot::before {{
-      content: "";
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--ok);
-    }}
     .masthead-main {{
       display: flex;
       flex-wrap: wrap;
@@ -1243,35 +1257,73 @@ def render_portal_html(
     }}
     .cal-empty {{ font-size: 0.78rem; color: var(--muted); padding: 0.35rem 0; }}
     .freshness-bar {{
-      margin-top: 0.95rem;
-      padding: 0.35rem 2.75rem;
-      display: flex;
-      flex-wrap: wrap;
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 200;
+      padding: 0.44rem 1.25rem;
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
       align-items: center;
-      justify-content: center;
-      gap: 0.35rem 0.7rem;
-      font-size: 0.72rem;
+      gap: 0.75rem;
+      background: var(--bg);
+      font-size: 0.71rem;
       color: var(--muted);
       font-variant-numeric: tabular-nums;
+      font-feature-settings: "tnum" 1;
+    }}
+    .portal-clock {{
+      justify-self: start;
+      min-width: 13ch;
+      text-align: left;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+      font-feature-settings: "tnum" 1;
+    }}
+    .perimeter-meta {{
+      justify-self: center;
+      white-space: nowrap;
     }}
     .freshness-line {{
+      justify-self: end;
       display: inline-flex;
       align-items: center;
       gap: 0.42rem;
+      white-space: nowrap;
+      cursor: default;
     }}
-    .freshness-dot {{
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: var(--ok);
-      opacity: 0.72;
-      flex-shrink: 0;
+    .topbar-link {{
+      color: inherit;
+      text-decoration: none;
+      cursor: pointer;
+      transition: color 0.14s ease;
     }}
+    .topbar-link:hover {{ color: var(--ink); }}
+    @media (max-width: 860px) {{
+      .freshness-bar {{
+        position: static;
+        padding: 0.45rem 1rem 0.2rem;
+        grid-template-columns: 1fr;
+        justify-items: center;
+        gap: 0.2rem;
+      }}
+      body {{
+        flex-direction: column;
+        align-items: stretch;
+        padding-top: 0.4rem;
+      }}
+      .perimeter-meta, .freshness-line, .portal-clock {{
+        justify-self: center;
+        text-align: center;
+      }}
+    }}
+    {render_health_dot_css()}
     {render_corner_trigger_css()}
     @media (max-height: 920px) and (min-width: 861px) {{
-      body {{ padding: 0.65rem 2rem 0.55rem; }}
-      .masthead {{ padding-bottom: 0.55rem; margin-bottom: 0.6rem; }}
-      .masthead-bar {{ padding-bottom: 0.42rem; margin-bottom: 0.46rem; }}
+      body {{ padding: clamp(3.3rem, 7vh, 4.6rem) 2rem 0.85rem; }}
+      .masthead {{ padding-bottom: 0.55rem; margin-bottom: 0.68rem; }}
+      .masthead-bar {{ padding-bottom: 0; margin-bottom: 0.24rem; }}
       h1 {{ font-size: 1.58rem; margin-bottom: 0.22rem; }}
       .lead {{ font-size: 0.84rem; line-height: 1.34; }}
       .cal-strip {{ padding: 0.6rem 1.05rem 0.62rem; margin-bottom: 0.6rem; }}
@@ -1288,16 +1340,19 @@ def render_portal_html(
       .app-row {{ padding: 0.32rem 0.35rem; }}
       .app-icon {{ width: 30px; height: 30px; }}
       .app-icon-lg {{ width: 36px; height: 36px; }}
-      .freshness-bar {{ margin-top: 0.42rem; padding: 0.18rem 2.75rem; }}
     }}
   </style>
 </head>
 <body>
+  <div class="freshness-bar" id="edu-freshness-bar" data-status-api="{html.escape(status_api_href)}" role="status" aria-live="off">
+    <time class="portal-clock" id="edu-portal-clock" data-tz="{html.escape(tz_name)}" aria-label="Current campus time">{html.escape(initial_clock)}</time>
+    {perimeter_html}
+    {freshness_html}
+  </div>
   <div class="wrap">
     <header class="masthead">
       <div class="masthead-bar">
         <span class="org-mark">division-labs / edu-oss</span>
-        <span class="status-dot">Zero-Trust OIDC Ingress &middot; L1/L2 BI Perimeter</span>
       </div>
       <div class="masthead-main">
         <div class="title-block">
@@ -1366,9 +1421,6 @@ def render_portal_html(
         </div>
       </div>
     </section>
-    <footer class="freshness-bar" id="edu-freshness-bar">
-      <span class="freshness-line" id="edu-freshness-line"><span class="freshness-dot" aria-hidden="true"></span><span>{html.escape(freshness_text)}</span></span>
-    </footer>
   </div>
 {projects_corner_html}
 {settings_corner_html}
@@ -1482,6 +1534,80 @@ def render_portal_html(
         loadDate(inp.value);
       }});
     }}
+  }})();
+  (function () {{
+    var clockEl = document.getElementById("edu-portal-clock");
+    if (!clockEl) return;
+    var tz = clockEl.dataset.tz || "America/New_York";
+    var fmt;
+    try {{
+      fmt = new Intl.DateTimeFormat("en-US", {{
+        timeZone: tz,
+        hour12: false,
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        timeZoneName: "short"
+      }});
+    }} catch (_err) {{
+      fmt = new Intl.DateTimeFormat("en-US", {{
+        hour12: false,
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        timeZoneName: "short"
+      }});
+    }}
+    function tick() {{
+      var parts = fmt.formatToParts(new Date());
+      var h = "00", m = "00", s = "00", zn = "";
+      for (var i = 0; i < parts.length; i++) {{
+        if (parts[i].type === "hour") h = parts[i].value === "24" ? "00" : parts[i].value;
+        else if (parts[i].type === "minute") m = parts[i].value;
+        else if (parts[i].type === "second") s = parts[i].value;
+        else if (parts[i].type === "timeZoneName") zn = parts[i].value;
+      }}
+      clockEl.textContent = h + ":" + m + ":" + s + (zn ? " " + zn : "");
+      setTimeout(tick, 1000 - (Date.now() % 1000) + 15);
+    }}
+    tick();
+  }})();
+  (function () {{
+    var bar = document.getElementById("edu-freshness-bar");
+    var line = document.getElementById("edu-freshness-line");
+    var dot = document.getElementById("edu-health-dot");
+    var txt = document.getElementById("edu-freshness-text");
+    if (!bar || !line || !dot || !txt) return;
+    var apiUrl = bar.dataset.statusApi || "";
+    if (!apiUrl || window.location.protocol === "file:") return;
+    var inFlight = false;
+    function pollStatus() {{
+      if (inFlight || document.visibilityState === "hidden") return;
+      inFlight = true;
+      fetch(apiUrl, {{ credentials: "same-origin", cache: "no-store" }})
+        .then(function (r) {{ return r.ok ? r.json() : null; }})
+        .then(function (d) {{
+          if (!d || typeof d !== "object") return;
+          if (d.portal_line && txt.textContent !== d.portal_line) txt.textContent = d.portal_line;
+          if (d.health && d.health.state) {{
+            var st = String(d.health.state);
+            if (dot.dataset.health !== st) {{
+              dot.dataset.health = st;
+              dot.className = "edu-health-dot edu-health-dot-" + st;
+            }}
+          }}
+          if (d.health && d.health.tooltip && line.title !== d.health.tooltip) {{
+            line.title = d.health.tooltip;
+            line.setAttribute("aria-label", d.health.tooltip);
+          }}
+        }})
+        .catch(function () {{}})
+        .finally(function () {{ inFlight = false; }});
+    }}
+    setInterval(pollStatus, 15000);
+    document.addEventListener("visibilitychange", function () {{
+      if (document.visibilityState === "visible") pollStatus();
+    }});
   }})();
   </script>
 </body>

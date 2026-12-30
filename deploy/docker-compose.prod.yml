@@ -898,7 +898,7 @@ services:
     logging: *default_logging
     pids_limit: 256
     cpus: 1.5
-    mem_limit: 1536m
+    mem_limit: 2048m
     tmpfs:
       - /tmp:mode=1777
       - /app/logs:mode=1777
@@ -918,6 +918,8 @@ services:
     environment:
       <<: *elt_env
       DAGSTER_PATH_PREFIX: ${DAGSTER_PATH_PREFIX:-/dagster}
+      EDUOSS_DUCKDB_MEM_LIMIT: ${EDUOSS_DUCKDB_MEM_LIMIT:-1024MB}
+      EDUOSS_DUCKDB_TEMP_DIR: /var/lib/eduoss/dlt-staging/duckdb_tmp
     volumes:
       - ../data:/app/data:rw
       - ../workspace:/app/workspace:rw
@@ -944,7 +946,7 @@ services:
     logging: *default_logging
     pids_limit: 256
     cpus: 1.5
-    mem_limit: 1536m
+    mem_limit: 2560m
     tmpfs:
       - /tmp:mode=1777
       - /app/logs:mode=1777
@@ -963,6 +965,8 @@ services:
         required: false
     environment:
       <<: *elt_env
+      EDUOSS_DUCKDB_MEM_LIMIT: ${EDUOSS_DUCKDB_MEM_LIMIT:-1024MB}
+      EDUOSS_DUCKDB_TEMP_DIR: /var/lib/eduoss/dlt-staging/duckdb_tmp
       SUPERSET_USER: ${SUPERSET_USER:-admin}
       SUPERSET_PASSWORD: ${SUPERSET_PASSWORD:-}
       FRAPPE_USER: ${FRAPPE_USER:-Administrator}
