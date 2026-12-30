@@ -1638,7 +1638,7 @@ class ProjectsStore:
             ref_id="eduoss-executive-command-center",
             # Route reviewers straight to the certified enrollment command center.
             label="Superset: Certified Enrollment & Census",
-            url="/superset/superset/dashboard/eduoss-executive-command-center/",
+            url="/superset/dashboard/eduoss-executive-command-center/",
         )
         # Link the Dagster statutory export asset for lineage inspection.
         self.add_link(

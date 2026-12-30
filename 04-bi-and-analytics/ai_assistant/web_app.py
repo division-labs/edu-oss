@@ -1400,14 +1400,15 @@ def _submit_to_frappe(role: str, question: str, sql: str, superset_url: str | No
     # Route SQL to its owning Domain Steward and resolve the declarative display title.
     steward, queue = _resolve_steward_for_sql(sql)
     from frappe_client import render_ticket_brief_html, resolve_steward_title
+    from scripts.service_urls import resolve_service_url
 
     client = SharedFrappeClient(FRAPPE_URL, timeout=10)
     steward_name = resolve_steward_title(steward)
     # Build root-relative console links for the steward verification brief.
     links: list[tuple[str, str]] = [
-        ("Superset Certified Dashboard", "/superset/dashboard/eduoss-executive-command-center/"),
-        ("OpenMetadata Governance Catalog", "/governance/"),
-        ("Cookbook Verification Guide", "/cookbook/guides/eduai-self-service-and-verification/"),
+        ("Superset Certified Dashboard", resolve_service_url("superset", "/superset/dashboard/eduoss-executive-command-center/", context="ticket")),
+        ("OpenMetadata Governance Catalog", resolve_service_url("governance", "/governance/", context="ticket")),
+        ("Cookbook Verification Guide", resolve_service_url("cookbook", "/cookbook/guides/eduai-self-service-and-verification/", context="ticket")),
     ]
     # Prepend direct Superset SQL Lab draft link when supplied by caller.
     if superset_url:

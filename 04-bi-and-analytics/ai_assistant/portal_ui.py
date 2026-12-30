@@ -17,8 +17,8 @@ from scripts.brand_tokens import (
     KANBAN_STATUS_PILLS,
     render_corner_trigger_css,
     render_health_dot_css,
-    resolve_service_url,
 )
+from scripts.service_urls import resolve_service_url
 from scripts.statutory_vault import (
     evaluate_platform_health,
     format_campus_clock,

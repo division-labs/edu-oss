@@ -97,6 +97,7 @@ def assess_inbound_email_ferpa_risk(
     banner = ""
     if flagged:
         from kb_desk_loader import render_ticket_brief_html
+        from service_urls import resolve_service_url
 
         # Convert internal indicator codes into plain-English labels for the steward note.
         human_reasons = [
@@ -115,8 +116,12 @@ def assess_inbound_email_ferpa_risk(
                 "the steward requests a secure file transfer."
             ),
             details=(("Detected indicators", ", ".join(human_reasons)),),
-            # Attach root-relative FERPA policy link and machine-readable idempotency reference.
-            links=(("Data Classification & FERPA Guide", "/cookbook/governance/data-classification-and-ferpa/"),),
+            links=(
+                (
+                    "Data Classification & FERPA Guide",
+                    resolve_service_url("cookbook", "/cookbook/governance/data-classification-and-ferpa/", context="ticket"),
+                ),
+            ),
             closing="Reference: [FERPA / GLBA INTAKE NOTICE]",
         )
     return {"flagged": flagged, "reasons": reasons, "warning_banner": banner}

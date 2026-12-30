@@ -36,6 +36,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SCRIPTS_DIR = str(_REPO_ROOT / "scripts")
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
+from service_urls import resolve_service_url
 from runtime_env import (
     is_production_env as is_production_env,
     origin_for_prefixed_url as _origin_for_prefixed_url,
@@ -1977,8 +1978,7 @@ def _fetch_superset_saved_query_urls() -> dict[str, str]:
             return {}
         # Map each Saved Query label to its public `/sqllab/?savedQueryId=<id>` URL.
         return {
-            # Emit root-relative Superset SQL Lab links so remote browsers resolve cleanly.
-            str(item["label"]): f"/superset/sqllab/?savedQueryId={item['id']}"
+            str(item["label"]): resolve_service_url("superset", f"/sqllab/?savedQueryId={item['id']}", context="ticket")
             for item in r.json().get("result", [])
             # Continue building structured Frappe ticket payload and metadata fields.
             if item.get("label") and item.get("id")
@@ -2104,14 +2104,21 @@ def main() -> None:
 
     # Resolve live Superset Saved Query deep-links (best-effort) for ticket bodies.
     sq_urls = _fetch_superset_saved_query_urls()
-    sup_dash_url = "/superset/dashboard/eduoss-executive-command-center/"
-    # Map saved SQL Lab queries to root-relative paths with safe fallbacks.
-    sq_census_audit = sq_urls.get("Census Control Totals & Pell Career Audit", "/superset/sqllab/")
-    sq_census_hc = sq_urls.get("Official Census Headcount & SCH by Campus", "/superset/sqllab/")
-    # Continue building structured Frappe ticket payload and metadata fields.
-    sq_retention = sq_urls.get("Fall-to-Fall FTFT Retention (FERPA Suppressed)", "/superset/sqllab/")
-    sq_dfw = sq_urls.get("Gateway & Developmental Course DFW Bottlenecks", "/superset/sqllab/")
-    sq_ntr = sq_urls.get("Net Tuition Revenue (Unfunded Discount vs Endowed Aid)", "/superset/sqllab/")
+    sup_dash_url = resolve_service_url("superset", "/superset/dashboard/eduoss-executive-command-center/", context="ticket")
+    sup_sqllab_fallback = resolve_service_url("superset", "/sqllab/", context="ticket")
+    om_href = resolve_service_url("governance", "/governance/", context="ticket")
+    dagster_auto_href = resolve_service_url("dagster", "/dagster/automation", context="ticket")
+    eduai_href = resolve_service_url("eduai", "/eduai/", context="ticket")
+    hub_href = resolve_service_url("hub", "/hub/", context="ticket", use_demo_sso=False)
+    kanban_href = resolve_service_url("kanban", "/kanban/", context="ticket", use_demo_sso=False)
+    sq_census_audit = sq_urls.get("Census Control Totals & Pell Career Audit", sup_sqllab_fallback)
+    sq_census_hc = sq_urls.get("Official Census Headcount & SCH by Campus", sup_sqllab_fallback)
+    sq_retention = sq_urls.get("Fall-to-Fall FTFT Retention (FERPA Suppressed)", sup_sqllab_fallback)
+    sq_dfw = sq_urls.get("Gateway & Developmental Course DFW Bottlenecks", sup_sqllab_fallback)
+    sq_ntr = sq_urls.get("Net Tuition Revenue (Unfunded Discount vs Endowed Aid)", sup_sqllab_fallback)
+
+    def _cookbook_href(path: str) -> str:
+        return resolve_service_url("cookbook", path, context="ticket")
 
     # Seed realistic demo tickets only outside production/standup environments.
     created_tickets: list[str] = []
@@ -2165,9 +2172,9 @@ def main() -> None:
                     ),
                     # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
-                        ("Dagster Automation", "/dagster/automation"),
-                        ("Cookbook Quarantine & Incident Triage Runbook", "/cookbook/runbooks/incident-quarantine-and-drift-triage/"),
-                        ("OpenMetadata Catalog (SIS OLTP)", "/governance/"),
+                        ("Dagster Automation", dagster_auto_href),
+                        ("Cookbook Quarantine & Incident Triage Runbook", _cookbook_href("/cookbook/runbooks/incident-quarantine-and-drift-triage/")),
+                        ("OpenMetadata Catalog (SIS OLTP)", om_href),
                     ),
                 ),
                 # Urgent P1 ticket routed to `ir-core-analytics` in Open column.
@@ -2205,8 +2212,8 @@ def main() -> None:
                     # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
                         ("Superset SQL Lab: Census Control Audit", sq_census_audit),
-                        ("Cookbook: Snapshot & Restatement Policy", "/cookbook/architecture/snapshot-and-restatement/"),
-                        ("OpenMetadata: Census Control Totals", "/governance/"),
+                        ("Cookbook: Snapshot & Restatement Policy", _cookbook_href("/cookbook/architecture/snapshot-and-restatement/")),
+                        ("OpenMetadata: Census Control Totals", om_href),
                     ),
                 ),
                 # Map webhook SLA priority into Frappe priority enum; place `In Progress`.
@@ -2239,9 +2246,8 @@ def main() -> None:
                     links=(
                         ("Superset Certified Executive Dashboard", sup_dash_url),
                         ("Superset SQL Lab: Census Headcount & SCH", sq_census_hc),
-                        # Continue building structured Frappe ticket payload and metadata fields.
-                        ("Cookbook SOP-01: IPEDS Fall Enrollment", "/cookbook/runbooks/sop-01-ipeds-fall-enrollment/"),
-                        ("OpenMetadata: IPEDS Census & Retention", "/governance/"),
+                        ("Cookbook SOP-01: IPEDS Fall Enrollment", _cookbook_href("/cookbook/runbooks/sop-01-ipeds-fall-enrollment/")),
+                        ("OpenMetadata: IPEDS Census & Retention", om_href),
                     ),
                 ),
                 # High priority Provost request in QA waiting for final attestation.
@@ -2269,9 +2275,9 @@ def main() -> None:
                     ),
                     # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
-                        ("Dagster Quarantine & Drift Sensors", "/dagster/automation"),
-                        ("Cookbook: Quarantine & Drift Triage Runbook", "/cookbook/runbooks/incident-quarantine-and-drift-triage/"),
-                        ("OpenMetadata: Financial Aid Crosswalk", "/governance/"),
+                        ("Dagster Quarantine & Drift Sensors", dagster_auto_href),
+                        ("Cookbook: Quarantine & Drift Triage Runbook", _cookbook_href("/cookbook/runbooks/incident-quarantine-and-drift-triage/")),
+                        ("OpenMetadata: Financial Aid Crosswalk", om_href),
                     ),
                 ),
                 # Routed to Financial Aid steward queue in `On Hold` awaiting fund mapping.
@@ -2298,8 +2304,8 @@ def main() -> None:
                     ),
                     # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
-                        ("Cookbook: Data Classification & FERPA Policy", "/cookbook/governance/data-classification-and-ferpa/"),
-                        ("OpenMetadata: Financial Aid Awards View", "/governance/"),
+                        ("Cookbook: Data Classification & FERPA Policy", _cookbook_href("/cookbook/governance/data-classification-and-ferpa/")),
+                        ("OpenMetadata: Financial Aid Awards View", om_href),
                     ),
                 ),
                 # Routed to Financial Aid steward queue in `QA`.
@@ -2327,8 +2333,8 @@ def main() -> None:
                     ),
                     # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
-                        ("Cookbook: Quarantine & Drift Triage Runbook", "/cookbook/runbooks/incident-quarantine-and-drift-triage/"),
-                        ("OpenMetadata: Unmapped Programs Quarantine", "/governance/"),
+                        ("Cookbook: Quarantine & Drift Triage Runbook", _cookbook_href("/cookbook/runbooks/incident-quarantine-and-drift-triage/")),
+                        ("OpenMetadata: Unmapped Programs Quarantine", om_href),
                     ),
                 ),
                 # Routed to Curriculum steward queue and marked `Closed`.
@@ -2355,7 +2361,7 @@ def main() -> None:
                     # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
                         ("Superset Certified Dashboard", sup_dash_url),
-                        ("Cookbook FAQ: Census vs. Live Data", "/cookbook/guides/faq-census-vs-live-data/"),
+                        ("Cookbook FAQ: Census vs. Live Data", _cookbook_href("/cookbook/guides/faq-census-vs-live-data/")),
                         ("Helpdesk Requester Guide", kb_urls.get("How to Submit an Effective Data Request", "/help/")),
                     ),
                 ),
@@ -2387,9 +2393,9 @@ def main() -> None:
                     ),
                     # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
-                        ("Cookbook: Data Request Prioritization Policy", "/cookbook/guides/policy-data-request-prioritization/"),
-                        ("OpenMetadata: Survey Frame & Responses", "/governance/"),
-                        ("EduAI Assistant", "/eduai/"),
+                        ("Cookbook: Data Request Prioritization Policy", _cookbook_href("/cookbook/guides/policy-data-request-prioritization/")),
+                        ("OpenMetadata: Survey Frame & Responses", om_href),
+                        ("EduAI Assistant", eduai_href),
                     ),
                 ),
                 # Medium P3 survey request placed `On Hold` pending IRB schedule confirmation.
@@ -2416,7 +2422,7 @@ def main() -> None:
                     # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
                         ("Superset Certified Dashboard", sup_dash_url),
-                        ("Cookbook: Campus Data Literacy Guide", "/cookbook/guides/campus-data-literacy/"),
+                        ("Cookbook: Campus Data Literacy Guide", _cookbook_href("/cookbook/guides/campus-data-literacy/")),
                     ),
                 ),
                 # Medium P3 access request closed after `EduOSS_Dean_ENG` RLS validation.
@@ -2443,8 +2449,8 @@ def main() -> None:
                     # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
                         ("Superset SQL Lab: Gateway DFW Bottlenecks", sq_dfw),
-                        ("Cookbook Glossary: DFW Rate", "/cookbook/governance/business-glossary-and-metrics/#dfw_rate"),
-                        ("OpenMetadata: Course Bottlenecks Mart", "/governance/"),
+                        ("Cookbook Glossary: DFW Rate", _cookbook_href("/cookbook/governance/business-glossary-and-metrics/#dfw_rate")),
+                        ("OpenMetadata: Course Bottlenecks Mart", om_href),
                     ),
                 ),
                 # High P2 request `In Progress` under Curriculum steward queue.
@@ -2471,8 +2477,8 @@ def main() -> None:
                     # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
                         ("Superset SQL Lab: FTFT Retention", sq_retention),
-                        ("Cookbook: EduAI Self-Service & Verification Guide", "/cookbook/guides/eduai-self-service-and-verification/"),
-                        ("EduAI Assistant", "/eduai/"),
+                        ("Cookbook: EduAI Self-Service & Verification Guide", _cookbook_href("/cookbook/guides/eduai-self-service-and-verification/")),
+                        ("EduAI Assistant", eduai_href),
                     ),
                 ),
                 # Medium P3 verification request in `QA` column.
@@ -2499,7 +2505,7 @@ def main() -> None:
                     # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
                         ("Superset SQL Lab: Net Tuition Revenue", sq_ntr),
-                        ("Cookbook Glossary: Net Tuition Revenue", "/cookbook/governance/business-glossary-and-metrics/#net_tuition_revenue"),
+                        ("Cookbook Glossary: Net Tuition Revenue", _cookbook_href("/cookbook/governance/business-glossary-and-metrics/#net_tuition_revenue")),
                     ),
                 ),
                 # Medium P3 finance review `In Progress` under Financial Aid steward queue.
@@ -2525,11 +2531,10 @@ def main() -> None:
                     deliverable="Complete CISO HECVAT 4 review and finalize Bronze contract mapping for Slate CRM.",
                     # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
-                        ("EduOSS Hub", "/hub/"),
-                        ("EduOSS Kanban Board", "/kanban/"),
-                        # Continue building structured Frappe ticket payload and metadata fields.
+                        ("EduOSS Hub", hub_href),
+                        ("EduOSS Kanban Board", kanban_href),
                         ("Superset Admissions Funnel", sup_dash_url),
-                        ("OpenMetadata: Slate CRM API", "/governance/"),
+                        ("OpenMetadata: Slate CRM API", om_href),
                     ),
                 ),
                 # Low P4 strategic roadmap ticket in `Open` status.
@@ -2555,8 +2560,8 @@ def main() -> None:
                     deliverable="Passing automated Dagster exports with 10-rule SLDS validation and NSC H1/D1/T1 audit receipts.",
                     # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
-                        ("Cookbook SOP-02: State SLDS & NSC Exchange", "/cookbook/runbooks/sop-02-state-slds-and-nsc-exchange/"),
-                        ("Dagster Automation", "/dagster/automation"),
+                        ("Cookbook SOP-02: State SLDS & NSC Exchange", _cookbook_href("/cookbook/runbooks/sop-02-state-slds-and-nsc-exchange/")),
+                        ("Dagster Automation", dagster_auto_href),
                     ),
                 ),
                 # Low P4 Phase 6 automation ticket marked `Closed`.
@@ -2580,8 +2585,8 @@ def main() -> None:
                     ),
                     # Provide root-relative links to related consoles and Cookbook runbooks.
                     links=(
-                        ("Cookbook SOP-01: IPEDS Reporting", "/cookbook/runbooks/sop-01-ipeds-fall-enrollment/"),
-                        ("Dagster Automation", "/dagster/automation"),
+                        ("Cookbook SOP-01: IPEDS Reporting", _cookbook_href("/cookbook/runbooks/sop-01-ipeds-fall-enrollment/")),
+                        ("Dagster Automation", dagster_auto_href),
                     ),
                 ),
                 # High-priority Registrar steward queue ticket raised by Provost.
