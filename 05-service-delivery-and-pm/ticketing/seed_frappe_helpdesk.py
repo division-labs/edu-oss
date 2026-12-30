@@ -2107,17 +2107,22 @@ def main() -> None:
     sup_dash_url = resolve_service_url("superset", "/superset/dashboard/eduoss-executive-command-center/", context="ticket")
     sup_sqllab_fallback = resolve_service_url("superset", "/sqllab/", context="ticket")
     om_href = resolve_service_url("governance", "/governance/", context="ticket")
+    # Resolve topology-aware links for Dagster, EduAI, and internal Frappe workspaces.
     dagster_auto_href = resolve_service_url("dagster", "/dagster/automation", context="ticket")
     eduai_href = resolve_service_url("eduai", "/eduai/", context="ticket")
     hub_href = resolve_service_url("hub", "/hub/", context="ticket", use_demo_sso=False)
     kanban_href = resolve_service_url("kanban", "/kanban/", context="ticket", use_demo_sso=False)
+    # Map named Superset SQL Lab saved queries with safe fallback to `/sqllab/`.
     sq_census_audit = sq_urls.get("Census Control Totals & Pell Career Audit", sup_sqllab_fallback)
     sq_census_hc = sq_urls.get("Official Census Headcount & SCH by Campus", sup_sqllab_fallback)
     sq_retention = sq_urls.get("Fall-to-Fall FTFT Retention (FERPA Suppressed)", sup_sqllab_fallback)
+    # Resolve DFW bottleneck and Net Tuition Revenue SQL Lab deep-links.
     sq_dfw = sq_urls.get("Gateway & Developmental Course DFW Bottlenecks", sup_sqllab_fallback)
     sq_ntr = sq_urls.get("Net Tuition Revenue (Unfunded Discount vs Endowed Aid)", sup_sqllab_fallback)
 
     def _cookbook_href(path: str) -> str:
+        """Resolve a Cookbook page link in ticket context."""
+        # Delegate to shared service_urls resolver for path/subdomain/email portability.
         return resolve_service_url("cookbook", path, context="ticket")
 
     # Seed realistic demo tickets only outside production/standup environments.
@@ -2242,10 +2247,11 @@ def main() -> None:
                         ("Filing scope", "IPEDS EF1 and Common Data Set Sections B & C"),
                         ("Survey track", "Statutory filing (exempt from campus survey cooldown)"),
                     ),
-                    # Provide root-relative links to related consoles and Cookbook runbooks.
+                    # Provide ticket-context links to related consoles and Cookbook runbooks.
                     links=(
                         ("Superset Certified Executive Dashboard", sup_dash_url),
                         ("Superset SQL Lab: Census Headcount & SCH", sq_census_hc),
+                        # Link IPEDS SOP runbook and OpenMetadata census catalog.
                         ("Cookbook SOP-01: IPEDS Fall Enrollment", _cookbook_href("/cookbook/runbooks/sop-01-ipeds-fall-enrollment/")),
                         ("OpenMetadata: IPEDS Census & Retention", om_href),
                     ),
@@ -2529,10 +2535,11 @@ def main() -> None:
                     ),
                     # State the explicit deliverable required to close this ticket.
                     deliverable="Complete CISO HECVAT 4 review and finalize Bronze contract mapping for Slate CRM.",
-                    # Provide root-relative links to related consoles and Cookbook runbooks.
+                    # Provide ticket-context links to Hub, Kanban, Superset, and OpenMetadata.
                     links=(
                         ("EduOSS Hub", hub_href),
                         ("EduOSS Kanban Board", kanban_href),
+                        # Link admissions funnel dashboard and Slate CRM governance metadata.
                         ("Superset Admissions Funnel", sup_dash_url),
                         ("OpenMetadata: Slate CRM API", om_href),
                     ),

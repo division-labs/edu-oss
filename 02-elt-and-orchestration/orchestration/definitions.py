@@ -705,11 +705,12 @@ def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
             ("Run ID", run_id_str[:8]),
             ("Timestamp (UTC)", str(alert["timestamp_utc"])),
         ),
-        # Attach root-relative run log and triage runbook links for browser consoles.
+        # Attach ticket-context run log and triage runbook links via service_urls.py.
         "code_label": "Failure excerpt",
         "code_excerpt": err_str,
         "links": (
             ("Dagster Run Log", resolve_service_url("dagster", f"/dagster/runs/{run_id_str}", context="ticket")),
+            # Link the Cookbook quarantine and incident triage SOP.
             (
                 "Cookbook Incident & Quarantine Triage",
                 resolve_service_url("cookbook", "/cookbook/runbooks/incident-quarantine-and-drift-triage/", context="ticket"),
@@ -730,12 +731,15 @@ def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
         use_tls = os.getenv("SMTP_USE_STARTTLS", os.getenv("EMAIL_SMTP_STARTTLS", "false")).strip().lower() in {"1", "true", "yes"}
         smtp_user = os.getenv("SMTP_USER", "").strip()
         smtp_pw = get_secret("EMAIL_SMTP_PASSWORD", "")
+        # Resolve absolute HTTPS email-context links so external mail clients can open them directly.
         email_brief_kwargs = {
             **brief_kwargs,
             "links": (
                 ("Dagster Run Log", resolve_service_url("dagster", f"/dagster/runs/{run_id_str}", context="email")),
+                # Include absolute Cookbook triage SOP link for SMTP alerts.
                 (
                     "Cookbook Incident & Quarantine Triage",
+                    # Resolve via email context so the Cookbook link is always absolute HTTPS.
                     resolve_service_url(
                         "cookbook",
                         "/cookbook/runbooks/incident-quarantine-and-drift-triage/",
@@ -1268,12 +1272,13 @@ def evaluate_quarantine_triage(
                 ("Quarantined rows", str(cnt)),
                 ("Rule", code),
             ),
-            # Provide root-relative links to Cookbook triage, Dagster, and OpenMetadata.
+            # Provide ticket-context links to Cookbook triage, Dagster, and OpenMetadata.
             links=(
                 (
                     "Cookbook Incident & Quarantine Triage",
                     resolve_service_url("cookbook", "/cookbook/runbooks/incident-quarantine-and-drift-triage/", context="ticket"),
                 ),
+                # Link Dagster sensors and the OpenMetadata governance catalog.
                 ("Dagster Automation", resolve_service_url("dagster", "/dagster/automation", context="ticket")),
                 ("OpenMetadata Governance Catalog", resolve_service_url("governance", "/governance/", context="ticket")),
             ),
@@ -1489,6 +1494,7 @@ def evaluate_intake_governance(
                                     resolve_service_url("cookbook", "/cookbook/governance/survey-governance-and-cooldown/", context="ticket"),
                                 ),
                             ),
+                            # Quiet idempotency reference marker prevents duplicate cooldown comments.
                             closing="Reference: [SURVEY COOLDOWN / CALENDAR NOTICE]",
                         ),
                     }

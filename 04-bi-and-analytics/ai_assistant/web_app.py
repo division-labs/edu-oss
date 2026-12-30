@@ -1402,6 +1402,7 @@ def _submit_to_frappe(role: str, question: str, sql: str, superset_url: str | No
     from frappe_client import render_ticket_brief_html, resolve_steward_title
     from scripts.service_urls import resolve_service_url
 
+    # Initialize the shared Frappe client and resolve the human-readable steward title.
     client = SharedFrappeClient(FRAPPE_URL, timeout=10)
     steward_name = resolve_steward_title(steward)
     # Build root-relative console links for the steward verification brief.

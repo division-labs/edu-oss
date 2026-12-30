@@ -96,6 +96,7 @@ def assess_inbound_email_ferpa_risk(
     flagged = bool(reasons)
     banner = ""
     if flagged:
+        # Lazy-import shared TipTap brief renderer and topology-aware URL resolver.
         from kb_desk_loader import render_ticket_brief_html
         from service_urls import resolve_service_url
 
@@ -115,6 +116,7 @@ def assess_inbound_email_ferpa_risk(
                 "Domain Steward privacy review before triage. No action is needed from the requester unless "
                 "the steward requests a secure file transfer."
             ),
+            # Include detected indicators and the portable FERPA guide link.
             details=(("Detected indicators", ", ".join(human_reasons)),),
             links=(
                 (
@@ -122,6 +124,7 @@ def assess_inbound_email_ferpa_risk(
                     resolve_service_url("cookbook", "/cookbook/governance/data-classification-and-ferpa/", context="ticket"),
                 ),
             ),
+            # Append machine-readable notice marker for sensor idempotency.
             closing="Reference: [FERPA / GLBA INTAKE NOTICE]",
         )
     return {"flagged": flagged, "reasons": reasons, "warning_banner": banner}
