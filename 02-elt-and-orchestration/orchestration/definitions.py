@@ -48,7 +48,12 @@ if _SCRIPTS_DIR not in sys.path:
 _TICKETING_DIR = str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing")
 if _TICKETING_DIR not in sys.path:
     sys.path.insert(0, _TICKETING_DIR)
-from frappe_client import SharedFrappeClient
+from frappe_client import (
+    SharedFrappeClient,
+    render_ticket_brief_html,
+    render_ticket_brief_text,
+    resolve_steward_title,
+)
 from runtime_secrets import get_secret
 
 DBT_PROJECT_DIR = ELT_ROOT / "university_analytics"
@@ -483,6 +488,28 @@ def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
         context.log.info("ALERT_MODE=shadow active; skipping external webhook/SMTP/Frappe delivery.")
         return
 
+    run_id_str = str(alert["run_id"])
+    job_name_str = str(alert["job_name"])
+    err_str = str(alert["error"]).strip()[:1500]
+    brief_kwargs: dict[str, Any] = {
+        "summary": f"Scheduled job {job_name_str} failed on run {run_id_str[:8]} at {alert['timestamp_utc']}.",
+        "deliverable": (
+            "Identify and resolve the failing step, then re-run the job so BI snapshots and "
+            "Portal health status return to current."
+        ),
+        "details": (
+            ("Pipeline job", job_name_str),
+            ("Run ID", run_id_str[:8]),
+            ("Timestamp (UTC)", str(alert["timestamp_utc"])),
+        ),
+        "code_label": "Failure excerpt",
+        "code_excerpt": err_str,
+        "links": (
+            ("Dagster Run Log", f"/dagster/runs/{run_id_str}"),
+            ("Cookbook Incident & Quarantine Triage", "/cookbook/runbooks/incident-quarantine-and-drift-triage/"),
+        ),
+    }
+
     smtp_host = os.getenv("SMTP_HOST", os.getenv("EMAIL_SMTP_HOST", "")).strip()
     mail_to = os.getenv("ALERT_EMAIL_TO", os.getenv("EMAIL_INTAKE_ADDRESS", "")).strip()
     if smtp_host and mail_to:
@@ -493,11 +520,21 @@ def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
         use_tls = os.getenv("SMTP_USE_STARTTLS", os.getenv("EMAIL_SMTP_STARTTLS", "false")).strip().lower() in {"1", "true", "yes"}
         smtp_user = os.getenv("SMTP_USER", "").strip()
         smtp_pw = get_secret("EMAIL_SMTP_PASSWORD", "")
+        email_domain = os.getenv("EDUOSS_DOMAIN", "localhost").strip() or "localhost"
+        email_origin = f"https://{email_domain}"
+        email_brief_kwargs = {
+            **brief_kwargs,
+            "links": tuple(
+                (lbl, f"{email_origin}{href}" if href.startswith("/") else href)
+                for lbl, href in brief_kwargs["links"]
+            ),
+        }
         msg = EmailMessage()
-        msg["Subject"] = f"[edu-oss ALERT] Dagster job {alert['job_name']} failed ({str(alert['run_id'])[:8]})"
+        msg["Subject"] = f"[edu-oss] Pipeline attention needed: {job_name_str} ({run_id_str[:8]})"
         msg["From"] = os.getenv("MAIL_FROM", mail_to)
         msg["To"] = mail_to
-        msg.set_content(f"Dagster job `{alert['job_name']}` failed (run `{alert['run_id']}`):\n\n{alert['error']}")
+        msg.set_content(render_ticket_brief_text(**email_brief_kwargs))
+        msg.add_alternative(render_ticket_brief_html(**email_brief_kwargs), subtype="html")
         try:
             with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as client:
                 if use_tls:
@@ -514,7 +551,7 @@ def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
             requests.post(
                 webhook_url,
                 json={
-                    "text": f"[edu-oss ALERT] Dagster job `{alert['job_name']}` failed (run `{alert['run_id']}`): {alert['error']}"
+                    "text": f"[edu-oss] Pipeline {job_name_str} (run {run_id_str[:8]}) needs review: {err_str[:400]}"
                 },
                 timeout=10,
             ).raise_for_status()
@@ -525,8 +562,8 @@ def elt_failure_alert_sensor(context: RunFailureSensorContext) -> None:
     try:
         client = _open_frappe_client(frappe_url, timeout=10)
         client.create_ticket(
-            subject=f"[P1_Critical] Dagster Failure: {alert['job_name']} ({alert['run_id'][:8]})",
-            description=str(alert["error"]),
+            subject=f"[P1_Critical] Dagster Failure: {job_name_str} ({run_id_str[:8]})",
+            description=render_ticket_brief_html(**brief_kwargs),
             priority="Urgent",
             agent_group="ir-core-analytics",
             ticket_type="Dashboard Access or Bug",
@@ -831,10 +868,31 @@ def evaluate_quarantine_triage(
         ticket = route_alert(code, f"Detected {cnt} quarantined records in DuckDB main_quarantine.")
         if ticket["subject"] in existing:
             continue
+        steward_name = str(ticket.get("steward_title") or resolve_steward_title(str(ticket.get("assigned_steward") or "")))
+        friendly_desc = render_ticket_brief_html(
+            summary=(
+                f"Overnight data quality checks quarantined {cnt} unmapped record(s) under {code} "
+                "so official dashboards and statutory marts remain unaffected."
+            ),
+            deliverable=(
+                "Confirm the authoritative crosswalk mapping for the unmapped source code(s) and "
+                "re-run the pipeline to clear the quarantine table."
+            ),
+            details=(
+                ("Assigned steward", steward_name),
+                ("Quarantined rows", str(cnt)),
+                ("Rule", code),
+            ),
+            links=(
+                ("Cookbook Incident & Quarantine Triage", "/cookbook/runbooks/incident-quarantine-and-drift-triage/"),
+                ("Dagster Automation", "/dagster/automation"),
+                ("OpenMetadata Governance Catalog", "/governance/"),
+            ),
+        )
         tickets_to_create.append(
             {
                 "subject": str(ticket["subject"]),
-                "description": str(ticket["details"]),
+                "description": friendly_desc,
                 "priority": "High" if ticket["priority"] == "P2_Urgent" else "Medium",
                 "agent_group": str(ticket["queue"]),
                 "raised_by": "dagster-alerts@eduoss.local",
@@ -940,14 +998,24 @@ def evaluate_intake_governance(
                     {
                         "ticket_name": tname,
                         "comment_type": "Comment",
-                        "content": f"[SURVEY COOLDOWN / CALENDAR NOTICE] Invalid proposed survey window ({s_date}..{e_date}): {exc}",
+                        "content": render_ticket_brief_html(
+                            summary=(
+                                f"Automated survey calendar screening could not parse the proposed window "
+                                f"({s_date} to {e_date}): {exc}."
+                            ),
+                            deliverable="Reply with valid start and end dates in YYYY-MM-DD format so calendar screening can complete.",
+                            closing="Reference: [SURVEY COOLDOWN / CALENDAR NOTICE]",
+                        ),
                     }
                 )
                 continue
             conflicts = res.get("conflicts") or []
             if conflicts and isinstance(conflicts, list):
-                summary_lines = [
-                    f"- {c.get('conflict_type')}: {c.get('event_name')} ({c.get('window')})"
+                conflict_details = [
+                    (
+                        str(c.get("conflict_type") or "Calendar overlap").replace("_", " ").title(),
+                        f"{c.get('event_name')} ({c.get('window')})",
+                    )
                     for c in conflicts
                     if isinstance(c, dict)
                 ]
@@ -955,9 +1023,18 @@ def evaluate_intake_governance(
                     {
                         "ticket_name": tname,
                         "comment_type": "Comment",
-                        "content": (
-                            f"[SURVEY COOLDOWN / CALENDAR NOTICE] Proposed {inst_code} window ({s_date} .. {e_date}) "
-                            f"has {len(summary_lines)} calendar/cooldown conflict(s):\n" + "\n".join(summary_lines)
+                        "content": render_ticket_brief_html(
+                            summary=(
+                                f"The proposed {inst_code} survey window ({s_date} to {e_date}) overlaps with an "
+                                "existing campus event or 30-day student survey cooldown period."
+                            ),
+                            deliverable=(
+                                "Confirm revised launch dates or note whether an institutional exemption is requested "
+                                "for Registrar and IR review."
+                            ),
+                            details=conflict_details,
+                            links=(("Survey Governance & Cooldown Policy", "/cookbook/governance/survey-governance-and-cooldown/"),),
+                            closing="Reference: [SURVEY COOLDOWN / CALENDAR NOTICE]",
                         ),
                     }
                 )

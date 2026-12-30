@@ -698,6 +698,61 @@ def test_helpdesk_kb_templates_schema_tiptap_html_and_saved_reply_parity(tmp_pat
     assert "./frappe-brand.conf:/etc/nginx/sites-enabled/eduoss-brand.conf:ro" in compose_txt
 
 
+def test_friendly_tiptap_ticket_brief_and_zero_pipe_wall_regression() -> None:
+    """Verify shared TipTap process brief formatter, declarative intake steward titles, and root-relative links."""
+    import sys
+
+    sys.path.insert(0, str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing"))
+    import configure_email
+    from frappe_client import (
+        ensure_tiptap_html,
+        render_ticket_brief_html,
+        render_ticket_brief_text,
+        resolve_steward_title,
+    )
+
+    assert resolve_steward_title("IR_Director") == "Director of Institutional Research"
+    assert resolve_steward_title("Financial_Aid_Director") == "Director of Financial Aid"
+    assert resolve_steward_title("Custom_Dean_Office") == "Custom Dean Office"
+
+    html_out = render_ticket_brief_html(
+        summary="Fall 2025 census snapshot differs by +3 headcount.",
+        deliverable="Reconcile the 3-record variance and document dual-control sign-off.",
+        details=(("Assigned steward", "Director of Institutional Research"),),
+        next_steps=("Compare against live SIS totals in Superset SQL Lab.",),
+        links=(("Superset SQL Lab", "/superset/sqllab/?savedQueryId=5"),),
+    )
+    assert "<p>Fall 2025 census snapshot differs by +3 headcount.</p>" in html_out
+    assert "<p>Deliverable: Reconcile the 3-record variance and document dual-control sign-off.</p>" in html_out
+    assert "<ol>" in html_out and "<ul>" in html_out
+    assert 'href="/superset/sqllab/?savedQueryId=5"' in html_out
+    assert ";" not in html_out
+
+    txt_out = render_ticket_brief_text(
+        summary="Scheduled job eduoss_daily_elt_job failed on run abc12345.",
+        deliverable="Resolve the failing step and re-run.",
+        details=(("Run ID", "abc12345"),),
+        next_steps=("Check Dagster logs.",),
+        links=(("Dagster Run Log", "https://data.university.edu/dagster/runs/abc12345"),),
+    )
+    assert "Deliverable: Resolve the failing step and re-run." in txt_out
+    assert "1. Check Dagster logs." in txt_out
+
+    assert ensure_tiptap_html("Plain update text.") == "<p>Plain update text.</p>"
+    assert ensure_tiptap_html("<p>Already HTML</p>") == "<p>Already HTML</p>"
+
+    ferpa_res = configure_email.assess_inbound_email_ferpa_risk("Roster", "SSN 123-45-6789", ["roster.csv"])
+    assert ferpa_res["flagged"] is True
+    banner_html = str(ferpa_res["warning_banner"])
+    assert "Deliverable:" in banner_html and "[FERPA / GLBA INTAKE NOTICE]" in banner_html
+
+    seed_src = (REPO_ROOT / "05-service-delivery-and-pm/ticketing/seed_frappe_helpdesk.py").read_text(encoding="utf-8")
+    assert "Assigned Steward: {q_census" not in seed_src
+    assert "/sqllab/?savedQueryId=" in seed_src and "{SUPERSET_PUBLIC_ORIGIN}/sqllab/" not in seed_src
+    assert "render_ticket_brief_html" in seed_src
+
+
+
 
 
 
