@@ -1479,37 +1479,57 @@ def _submit_cookbook_cycle_to_frappe(
 
 
 def _projects_rbac_level(email: str, role: str) -> str:
-    """Resolve effective `/projects/` console access level from live `RbacPolicyStore`."""
+    """Resolve effective ``/projects/`` console access level from live ``RbacPolicyStore``.
+
+    Args:
+        email: Verified caller email address from OIDC headers.
+        role: Resolved EduOSS role identifier.
+
+    Returns:
+        Effective access level (``none``, ``read``, ``write_trigger``, or ``admin``).
+    """
+    # Query the live RBAC policy store first so `/settings/` overrides apply immediately.
     try:
         store = _get_rbac_store()
         eff = store.resolve_effective_access(email=email or role, groups=[role] if role else [])
         lvl = str(getattr(eff.permissions.consoles, "projects", "none") or "none").strip().lower()
+        # Honor explicit `none` policies for matched roles so Provost/Dean stay restricted.
         if lvl in {"none", "read", "write_trigger", "admin"} and (eff.role_ids or lvl != "none"):
             return lvl
     except (OSError, ValueError, RuntimeError):
         pass
+    # Fall back to canonical static defaults when the RBAC policy store is unavailable.
     if role == "admin":
         return "admin"
     if role == "ir_analyst_user":
         return "write_trigger"
+    # Auditors receive read-only inspection while Provost/Dean default to no access.
     if role == "internal_auditor":
         return "read"
     return "none"
 
 
 def _projects_ctx() -> _projects_api.ProjectsContext:
-    """Build explicit `ProjectsContext` reflecting current runtime paths and providers."""
+    """Build explicit ``ProjectsContext`` reflecting current runtime paths and providers.
+
+    Returns:
+        Populated ``ProjectsContext`` dependency container for ``/projects/`` routes.
+    """
+    # Bind live module-level paths, locks, and renderers so test monkeypatches flow cleanly.
     return _projects_api.ProjectsContext(
         store=_projects_store.ProjectsStore(),
         cookbook_store=COOKBOOK_STORE,
         cookbook_source_dir=COOKBOOK_SOURCE_DIR,
+        # Share the Cookbook edit lock and BI DuckDB snapshot path with Projects.
         cookbook_edit_lock=COOKBOOK_EDIT_LOCK,
         bi_duckdb_path=BI_DUCKDB_PATH,
         frappe_url=FRAPPE_URL,
         frappe_public_origin=FRAPPE_PUBLIC_ORIGIN,
+        # Attach Cookbook public URL, calendar provider, and structured logger.
         cookbook_public_url=COOKBOOK_PUBLIC_URL,
         calendar_provider=get_institutional_calendar_context,
         logger=LOGGER,
+        # Bind HTML workspace renderer and live RBAC console-level resolver.
         projects_ui_renderer=_projects_ui.render_projects_html,
         rbac_level_resolver=_projects_rbac_level,
     )
@@ -3024,10 +3044,12 @@ class AssistantHandler(BaseHTTPRequestHandler):
             # Emit JSON summary for vault status consumers.
             self._send_bytes(json.dumps(vault_payload, default=str).encode("utf-8"), "application/json")
             return
+        # Route Projects HTML workspace and JSON read endpoints to projects_api.
         if (clean_path in {"/projects", "/projects/"} or clean_path.startswith("/projects-api/")) and _projects_api.handle_projects_get(
             self, _projects_ctx(), clean_path, role
         ):
             return
+        # Route Cookbook CMS read endpoints to cookbook_api.
         if clean_path.startswith("/cookbook-api/") and _cookbook_api.handle_cookbook_get(self, _cookbook_ctx(), clean_path, role):
             return
         # Poll async EduAI job status/results scoped to the caller's role and email.
@@ -3255,12 +3277,14 @@ class AssistantHandler(BaseHTTPRequestHandler):
         if not role:
             self._send_bytes(b'{"error":"Missing verified OIDC identity or group assertion."}', "application/json", HTTPStatus.FORBIDDEN)
             return
-        # Route job cancellation requests to the fair-share DRR queue with caller ownership checks.
+        # Route job cancellation and Projects DELETE mutations with caller ownership checks.
         clean_path = self.path.split("?", 1)[0]
+        # Delegate `/projects-api/*` DELETE mutations before checking async job cancellations.
         if clean_path.startswith("/projects-api/") and _projects_api.handle_projects_mutation(
             self, _projects_ctx(), "DELETE", clean_path, role, {}
         ):
             return
+        # Cancel caller-owned EduAI jobs when targeting `/api/jobs/<id>`.
         if clean_path.startswith("/api/jobs/"):
             job_id = clean_path.split("/api/jobs/", 1)[1].strip("/")
             # Resolve caller email so users can only cancel their own jobs.
@@ -3272,24 +3296,36 @@ class AssistantHandler(BaseHTTPRequestHandler):
         self._send_bytes(b'{"error":"Not found."}', "application/json", HTTPStatus.NOT_FOUND)
 
     def _handle_put_or_patch(self, method: str) -> None:
+        """Handle authenticated PUT and PATCH mutations for ``/projects-api/*`` endpoints.
+
+        Args:
+            method: HTTP verb (``PUT`` or ``PATCH``).
+        """
+        # Bind request ID and enforce MFA claims before parsing mutation payloads.
         self._bind_request_id()
         mfa_ok, mfa_reason = verify_mfa_claims(self.headers)
         if not mfa_ok:
+            # Reject un-MFA'd PUT/PATCH mutations immediately with 403 Forbidden.
             self._send_bytes(json.dumps({"error": mfa_reason}).encode("utf-8"), "application/json", HTTPStatus.FORBIDDEN)
             return
+        # Parse bounded JSON request body and verify caller RBAC role.
         payload = self._parse_json_post_payload()
         if payload is None:
             return
         role = self._resolve_role()
+        # Fail closed (403) if verified OIDC identity or group headers are absent.
         if not role:
             self._send_bytes(
+                # Return structured JSON error for missing verified OIDC assertions.
                 b'{"error":"Missing verified OIDC identity or group assertion."}',
                 "application/json",
                 HTTPStatus.FORBIDDEN,
             )
             return
+        # Dispatch Projects PUT/PATCH mutations cleanly and return 404 for unknown routes.
         clean_path = self.path.split("?", 1)[0]
         if clean_path.startswith("/projects-api/") and _projects_api.handle_projects_mutation(
+            # Forward HTTP verb, clean path, verified role, and shallow payload copy.
             self, _projects_ctx(), method, clean_path, role, dict(payload)
         ):
             return
@@ -3330,11 +3366,14 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 HTTPStatus.FORBIDDEN,
             )
             return
+        # Dispatch Projects POST mutations before Cookbook CMS and EduAI API routes.
         clean_post_path = self.path.split("?", 1)[0]
         if clean_post_path.startswith("/projects-api/") and _projects_api.handle_projects_mutation(
+            # Pass clean path, verified role, and JSON body into projects_api.
             self, _projects_ctx(), "POST", clean_post_path, role, dict(payload)
         ):
             return
+        # Delegate Cookbook CMS write/cycle-run POST endpoints to cookbook_api.
         if self.path.startswith("/cookbook-api/") and _cookbook_api.handle_cookbook_post(self, _cookbook_ctx(), self.path, role, payload):
             return
         # Normalize optional `/eduai/api/...` prefix on POST API routes.

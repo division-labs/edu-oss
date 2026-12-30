@@ -274,6 +274,7 @@ def generate_compliance_report(
         # Inspect BI DuckDB sensitivity perimeter and stale sandbox retention.
         "bi_sensitivity_perimeter": inspect_bi_perimeter(bi_duckdb_path=bi_duckdb_path),
         "superset_stale_sandboxes": inspect_stale_superset_sandboxes(stale_days=stale_days),
+        # Include EduAI audit chain, standards ledger, and statutory retention/disposition status.
         "eduai_audit_summary": inspect_eduai_audit(audit_path=audit_path),
         "standards_verification_ledger": summarize_verification_ledger(v_ledger),
         "retention_and_disposition": summarize_retention_audit_status(),
@@ -289,10 +290,11 @@ def generate_compliance_report(
     pg = report["postgres_roles_and_pgaudit"]
     bi = report["bi_sensitivity_perimeter"]
     sb = report["superset_stale_sandboxes"]
-    # Bind EduAI audit chain and standards verification ledger summary blocks.
+    # Bind EduAI audit chain, standards ledger, and retention summary blocks.
     ai = report["eduai_audit_summary"]
     vl = report["standards_verification_ledger"]
     rd = report["retention_and_disposition"]
+    # Build Markdown executive summary lines for compliance leadership.
     md_lines = [
         f"# Quarterly FERPA & Security Compliance Audit ({stamp})",
         "",

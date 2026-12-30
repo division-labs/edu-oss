@@ -80,9 +80,10 @@ def render_editor_js(
     # Serialize editable page list and tab budget JSON for client-side injection.
     extra_editable_json = json.dumps(sorted(editable_set))
     tab_summary_json = json.dumps(tab_summary)
-    # Assemble ordered JS partials, substitute manifests, and wrap in an outer IIFE.
+    # Assemble shared edit-lock helper and ordered JS partials, substituting manifest placeholders.
     body = (
         render_edit_lock_client_js() + "\n"
+        # Inject editable page allowlist and tab budget summary into the editor bundle.
         + _load_partials(JS_PARTIALS)
         .replace("__EDITABLE_PAGES__", extra_editable_json)
         .replace("__TAB_SUMMARY__", tab_summary_json)

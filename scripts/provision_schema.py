@@ -1140,6 +1140,7 @@ def provision_to_env_overrides(
         "EDUOSS_TLS_MIN_PROTOCOL": crypto_pol.min_tls_protocol,
         "EDUOSS_TLS_CURVES": " ".join(crypto_pol.tls_curves),
         "EDUOSS_BACKUP_CIPHER_BACKEND": backup_cipher,
+        # Export declarative VPN/MDM vs. VDI egress posture for downstream enforcement.
         "EDUOSS_EGRESS_POSTURE": cfg.security.egress_posture,
         "EDUOSS_AUDIT_HASH_ALG": crypto_pol.audit_hash_algorithm,
         # OIDC JWS signing preference, internal TLS toggle, and file-secret enforcement.

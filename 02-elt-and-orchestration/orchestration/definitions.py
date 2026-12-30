@@ -948,32 +948,52 @@ def evaluate_recurring_filing_epics(
     target_date: str | None = None,
     within_days: int = 30,
 ) -> list[dict[str, object]]:
-    """Idempotently spawn `T - 30d` Recurring Filing Epics (`statutory_permanent`) from upcoming statutory deadlines (#301)."""
+    """Idempotently spawn T-30d Recurring Filing Epics from upcoming statutory deadlines.
+
+    Args:
+        duckdb_path: Path to the unified DuckDB lakehouse file.
+        projects_db_path: Optional override path to the Projects SQLite WAL store.
+        target_date: Optional ISO date string overriding ``CURRENT_DATE``.
+        within_days: Lookahead window in days before statutory submission deadlines.
+
+    Returns:
+        List of newly spawned Epic metadata dicts (empty when none are due).
+    """
+    # Query upcoming statutory deadlines inside the lookahead window.
     upcoming = evaluate_statutory_deadline_alerts(duckdb_path, target_date=target_date, within_days=within_days)
     if not upcoming:
         return []
+    # Add Phase 4 assistant directories so ProjectsStore resolves inside Dagster workers.
     bi_dir = str(REPO_ROOT / "04-bi-and-analytics")
     ai_dir = str(REPO_ROOT / "04-bi-and-analytics" / "ai_assistant")
     for p in (bi_dir, ai_dir):
         if p not in sys.path:
+            # Prepend missing directory to sys.path before importing ProjectsStore.
             sys.path.insert(0, p)
     from ai_assistant.projects_store import ProjectsStore
 
+    # Open the Projects store and collect newly created recurring filing Epics.
     store = ProjectsStore(projects_db_path)
     spawned: list[dict[str, object]] = []
     for ev in upcoming:
+        # Extract stable event slug, human label, and deadline date.
         ev_id = str(ev.get("event_id") or "statutory")
         ev_name = str(ev.get("event_name") or ev_id)
         end_dt = str(ev.get("end_date") or "")[:10]
+        # Skip incomplete calendar milestones lacking a target deadline date.
         if not end_dt:
             continue
+        # Map SLDS/NSC events to SOP-02 and IPEDS/federal cycles to SOP-01.
         sop_id = "SOP-02" if any(k in ev_name.lower() for k in ("slds", "nsc", "state")) else "SOP-01"
+        # Idempotently create or reuse the recurring filing Epic for this term window.
         epic, created = store.ensure_calendar_recurring_epic(
             cycle_code=ev_id,
+            # Pass deadline year and window date alongside SOP-01 or SOP-02 template ID.
             term_code=end_dt[:4],
             window_open_date=end_dt,
             sop_id=sop_id,
         )
+        # Record only newly created Epics for observability logging.
         if created:
             spawned.append({"epic_id": epic["epic_id"], "event_name": ev_name, "sop_id": sop_id})
     return spawned
@@ -981,7 +1001,12 @@ def evaluate_recurring_filing_epics(
 
 @sensor(job=full_elt_job)
 def academic_calendar_milestone_sensor() -> list[RunRequest] | SkipReason:
-    """Trigger snapshot & reporting builds and idempotent T-30d Recurring Filing Epics from calendar milestones."""
+    """Trigger snapshot & reporting builds and idempotent T-30d Recurring Filing Epics.
+
+    Returns:
+        List of Dagster ``RunRequest`` objects when milestones fire, or a ``SkipReason``.
+    """
+    # Best-effort spawn of upcoming T-30d statutory Epics before evaluating build triggers.
     try:
         evaluate_recurring_filing_epics(_duckdb_path())
     except (OSError, ValueError, ImportError, duckdb.Error):
@@ -1456,39 +1481,57 @@ def frappe_intake_governance_sensor(context: SensorEvaluationContext) -> SkipRea
     description="Daily 7-day Kanban sweep moving untouched Closed Frappe tickets to warm Archived status.",
 )
 def daily_kanban_archive_sweep(context: AssetExecutionContext) -> dict[str, Any]:
-    """Sweep `Closed` Frappe tickets untouched >= 7 days to warm `Archived` status (preserving 5 Kanban columns)."""
+    """Sweep ``Closed`` Frappe tickets untouched >= 7 days to warm ``Archived`` status.
+
+    Args:
+        context: Dagster asset execution context for structured logging.
+
+    Returns:
+        Summary dictionary with swept and eligible ticket counts.
+    """
+    # Load declarative retention policy and exit cleanly if Frappe is disabled.
     from scripts.retention_engine import load_retention_policy, sweep_closed_tickets_to_archived
 
     policy = load_retention_policy()
     frappe_url = os.getenv("FRAPPE_URL", "").strip().rstrip("/")
+    # Skip live Frappe REST calls when FRAPPE_URL is unset (dry-run mode).
     if not frappe_url:
         context.log.info("FRAPPE_URL unset; returning dry-run empty Kanban sweep summary.")
         return {"swept_count": 0, "eligible_count": 0, "dry_run": True}
 
+    # Resolve shared Frappe HTTP client and authenticate with runtime credentials.
     ticketing_dir = str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing")
     if ticketing_dir not in sys.path:
         sys.path.insert(0, ticketing_dir)
     from frappe_client import SharedFrappeClient, resolve_frappe_secret
 
+    # Initialize authenticated Frappe REST session for reading and updating HD Tickets.
     client = SharedFrappeClient(
         frappe_url,
         os.getenv("FRAPPE_USER", "Administrator"),
+        # Resolve Frappe password from secret files or environment with dev fallback.
         resolve_frappe_secret("FRAPPE_PASSWORD", "admin"),
         timeout=15,
     )
+    # Fetch all Closed tickets with close/resolution timestamps for 7-day age checks.
     rows = client.list_resource(
         "HD Ticket",
         fields=["name", "subject", "status", "modified", "resolution_date", "custom_closed_at"],
+        # Restrict query strictly to Closed tickets eligible for 7-day sweep.
         filters=[["status", "=", "Closed"]],
         limit_page_length=500,
     )
+    # Transition untouched tickets to warm Archived while preserving the 5 Kanban columns.
     summary = sweep_closed_tickets_to_archived(
         rows,
+        # Apply status=Archived patch via Frappe REST API for each eligible ticket.
         update_ticket_status=lambda tid, patch: client.session.put(
             f"{client.base_url}/api/resource/HD Ticket/{tid}",
+            # Transmit status transition payload with a 15-second HTTP timeout.
             json=patch,
             timeout=15,
         ).raise_for_status(),
+        # Honor configured kanban_sweep_after_days from retention_policy.json.
         policy=policy,
     )
     context.log.info(f"Daily Kanban sweep moved {summary['swept_count']} ticket(s) to Archived.")
@@ -1500,67 +1543,91 @@ def daily_kanban_archive_sweep(context: AssetExecutionContext) -> dict[str, Any]
     description="365-day Frappe warm Archive -> lossless DuckDB/Parquet SQL + MinIO WORM archive.",
 )
 def frappe_sql_archive_sweep(context: AssetExecutionContext) -> dict[str, Any]:
-    """Sweep `Archived` Frappe tickets older than 365 days into `archive_itsm.*` with SHA-256 parity."""
+    """Sweep ``Archived`` Frappe tickets older than 365 days into ``archive_itsm.*``.
+
+    Args:
+        context: Dagster asset execution context for structured logging.
+
+    Returns:
+        Summary dictionary with archived ticket counts and SHA-256 parity status.
+    """
+    # Load retention engine helpers and skip gracefully when Frappe is unconfigured.
     from scripts.retention_engine import (
         archive_warm_tickets_to_sql,
         build_minio_worm_uploader,
         load_retention_policy,
     )
 
+    # Return an empty verified summary when FRAPPE_URL is not configured.
     policy = load_retention_policy()
     frappe_url = os.getenv("FRAPPE_URL", "").strip().rstrip("/")
     if not frappe_url:
         return {"archived_ticket_count": 0, "parity_verified": True}
 
+    # Import shared Frappe client for authenticated warm-archive queries.
     ticketing_dir = str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing")
     if ticketing_dir not in sys.path:
         sys.path.insert(0, ticketing_dir)
     from frappe_client import SharedFrappeClient, resolve_frappe_secret
 
+    # Authenticate against Frappe REST API using resolved secret credentials.
     client = SharedFrappeClient(
         frappe_url,
         os.getenv("FRAPPE_USER", "Administrator"),
+        # Resolve Frappe password from secret files or environment with dev fallback.
         resolve_frappe_secret("FRAPPE_PASSWORD", "admin"),
         timeout=15,
     )
+    # Fetch warm Archived tickets with full flow, effort, and retention metadata.
     rows = client.list_resource(
         "HD Ticket",
         fields=[
+            # Core Frappe ticket identity, status, priority, and queue fields.
             "name",
             "subject",
             "status",
             "ticket_type",
+            # Priority, steward team, and lifecycle timestamps for SLA flow metrics.
             "priority",
             "agent_group",
             "creation",
             "first_responded_on",
+            # Resolution, hold duration, SLA fulfillment, and user tag fields.
             "resolution_date",
             "total_hold_time",
             "agreement_status",
             "_user_tags",
+            # Custom Projects, capacity sizing, and academic term linkage fields.
             "custom_closed_at",
             "custom_term_code",
             "custom_epic_id",
             "custom_effort_band",
+            # Custom work category, statutory retention class, Legal Hold, and SQL archive stamps.
             "custom_work_category",
             "custom_retention_class",
             "custom_retain_until_fy",
+            # Capture Legal Hold and prior SQL archive stamp to ensure idempotent archival.
             "custom_legal_hold",
             "custom_archived_to_sql_at",
         ],
+        # Query only warm Archived tickets (never active Kanban tickets).
         filters=[["status", "=", "Archived"]],
         limit_page_length=500,
     )
+    # Export aged tickets to DuckDB/Parquet + MinIO WORM and stamp Frappe only after SHA-256 parity.
     summary = archive_warm_tickets_to_sql(
         rows,
         policy=policy,
         upload_worm_fn=build_minio_worm_uploader(policy.itsm_archive_bucket),
+        # Record SQL archive UTC timestamp back on each verified Frappe ticket.
         stamp_frappe_fn=lambda tid, ts: client.session.put(
             f"{client.base_url}/api/resource/HD Ticket/{tid}",
+            # Convert ISO-8601 UTC timestamp to MariaDB/Frappe Datetime format.
             json={"custom_archived_to_sql_at": ts[:19].replace("T", " ")},
             timeout=15,
         ).raise_for_status(),
     )
+    # Emit Dagster execution metric log and return archive summary.
     context.log.info(f"Archived {summary['archived_ticket_count']} warm ticket(s) to archive_itsm.*.")
     return summary
 
@@ -1570,26 +1637,38 @@ def frappe_sql_archive_sweep(context: AssetExecutionContext) -> dict[str, Any]:
     description="Annual FY-close Statutory Retention & Defensible Disposition Review Manifest (`report_only` default).",
 )
 def annual_retention_disposition_review(context: AssetExecutionContext) -> dict[str, Any]:
-    """Generate annual FY-close Disposition Review Manifest honoring Legal Holds & GLBA 16 CFR 314.4(c)(6)(ii)."""
+    """Generate annual FY-close Disposition Review Manifest honoring Legal Holds and GLBA.
+
+    Args:
+        context: Dagster asset execution context for structured logging.
+
+    Returns:
+        Serialized ``DispositionReviewManifest`` dictionary.
+    """
+    # Load declarative retention policy and inspect the cold ITSM SQL archive if present.
     from scripts.retention_engine import (
         DEFAULT_ITSM_ARCHIVE_DB,
         evaluate_disposition_manifest,
         load_retention_policy,
     )
 
+    # Start with an empty candidate list if the cold archive DuckDB has not been created yet.
     policy = load_retention_policy()
     records: list[dict[str, Any]] = []
     if DEFAULT_ITSM_ARCHIVE_DB.is_file():
+        # Open the cold archive read-only and extract statutory evaluation attributes.
         con = duckdb.connect(str(DEFAULT_ITSM_ARCHIVE_DB), read_only=True)
         try:
             rows = con.execute(
                 "SELECT ticket_id, retention_class, closed_at, academic_term, owner_office, legal_hold FROM archive_itsm.tickets"
             ).fetchall()
+            # Map each cold archived ticket into the canonical disposition candidate dict.
             for tid, rcls, closed_at, term_c, office, lhold in rows:
                 records.append(
                     {
                         "record_id": f"ticket:{tid}",
                         "record_class": str(rcls or "general_helpdesk_tickets"),
+                        # Preserve close date, term, office, and per-record Legal Hold flag.
                         "anchor_date": str(closed_at or "")[:10],
                         "term_code": str(term_c or ""),
                         "owner_office": str(office or ""),
@@ -1597,12 +1676,16 @@ def annual_retention_disposition_review(context: AssetExecutionContext) -> dict[
                     }
                 )
         finally:
+            # Always release read-only DuckDB file lock after scanning archive rows.
             con.close()
+    # Evaluate statutory retention floors, Legal Holds, and archival appraisal candidates.
     manifest = evaluate_disposition_manifest(records, policy=policy)
     out_dir = REPO_ROOT / "data" / "audit"
     out_dir.mkdir(parents=True, exist_ok=True)
+    # Persist immutable Disposition Review Manifest JSON for dual-control counsel review.
     out_path = out_dir / f"disposition_review_{manifest.as_of_date}.json"
     out_path.write_text(manifest.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    # Log disposition counts and policy mode for Dagster run visibility.
     context.log.info(
         f"Disposition review manifest written to {out_path} "
         f"(eligible={manifest.eligible_count}, held={manifest.held_count}, mode={manifest.disposition_mode})."

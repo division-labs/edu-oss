@@ -109,11 +109,24 @@ def render_portal_html(
     ml_enabled = _is_mlflow_enabled() if ml_enabled_override is None else ml_enabled_override
 
     def svc_href(subpath: str, subdomain: str, subdomain_path: str = "/") -> str:
+        """Resolve a Portal card link consistently across path, demo SSO, and subdomain modes.
+
+        Args:
+            subpath: Canonical path-mode route.
+            subdomain: Logical service key registered in ``brand_tokens``.
+            subdomain_path: Optional path suffix when subdomain routing is active.
+
+        Returns:
+            Resolved href string safe for anchor tags.
+        """
+        # Pick the subdomain-relative path when subdomain routing is enabled.
         target = subdomain_path if subdomain_mode else subpath
+        # Delegate to the single-source URL resolver so SSO bridges stay root-relative.
         return resolve_service_url(
             subdomain,
             target if target.startswith("/") else f"/{target}",
             subdomain_mode=subdomain_mode,
+            # Pass validated domain and demo SSO toggle cleanly.
             domain=base_domain,
             use_demo_sso=use_demo_sso,
         )
@@ -164,6 +177,7 @@ def render_portal_html(
             "EduOSS Kanban",
             "Scrumban WIP limits, steward queues & triage",
             svc_href("/kanban/", "helpdesk", "/kanban/"),
+            # Kanban pill label, icon key, and authorized staff roles.
             "ITSM · Kanban",
             "kanban",
             {"admin", "ir_analyst_user"},
@@ -174,11 +188,13 @@ def render_portal_html(
             "EduOSS Hub",
             "Analyst workspace, KPI cards & steward shortcuts",
             svc_href("/hub/", "helpdesk", "/hub/"),
+            # Hub pill label, icon key, and authorized staff roles.
             "ITSM · Hub",
             "hub",
             {"admin", "ir_analyst_user"},
             None,
         ),
+        # OpenMetadata governance catalog and EduOSS Cookbook SOP documentation cards.
         ("OpenMetadata", "Catalog, Business Glossary, lineage & FERPA tags", svc_href("/governance/", "governance"), "Governance", "gov", {"admin", "provost_user", "ir_analyst_user"}, None),
         ("EduOSS Cookbook", "SQL recipes, data catalog, SOPs & live editor", svc_href("/cookbook/", "cookbook"), "Docs · SOPs", "docs", {"admin", "provost_user", "dean_eng_user", "ir_analyst_user"}, None),
     ]
@@ -613,11 +629,13 @@ def render_portal_html(
     p_low = KANBAN_STATUS_PILLS["low"]
     p_neu = KANBAN_STATUS_PILLS["neutral"]
 
+    # Gate the lower-left Projects corner trigger via live RBAC (Admin & IR Analyst by default).
     has_projects_access = (
         console_levels.get("projects", "none") != "none"
         if console_levels is not None
         else role in {"admin", "ir_analyst_user"}
     )
+    # Render subtle page-turn corner trigger when the caller can open `/projects/`.
     projects_corner_html = (
         f"""  <a class="edu-corner-trigger edu-corner-left" href="{html.escape(svc_href('/projects/', 'projects'))}" data-tip="Projects" aria-label="Projects">
     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -625,12 +643,15 @@ def render_portal_html(
       <path d="M8 9h5"/><path d="M8 13h8"/><path d="M8 17h4"/>
     </svg>
   </a>"""
+        # Omit the Projects corner trigger entirely for roles lacking console access.
         if has_projects_access
         else ""
     )
+    # Gate the lower-right Settings gear trigger strictly to authorized RBAC roles.
     has_settings_access = (
         console_levels.get("settings", "none") != "none"
         if console_levels is not None
+        # Default to admin-only Settings access when no explicit matrix is supplied.
         else role == "admin"
     )
     # Emit the floating Settings gear link only for principals authorized for `/settings/`.

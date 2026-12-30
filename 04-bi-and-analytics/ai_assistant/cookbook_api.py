@@ -1355,50 +1355,65 @@ def _handle_cycle_run(handler: _CookbookRequestHandler, ctx: CookbookContext, ro
         actor_role=role,
         office_id=office_id_for_path(ctx.source_dir, rel_path),
     )
-    # Synergy (#301): auto-link or spawn a matching /projects/ Epic for this Cookbook SOP cycle run.
+    # Auto-link or spawn a matching /projects/ Epic for this Cookbook SOP cycle run.
     linked_epic_id = req.epic_id
     try:
+        # Lazily import ProjectsStore to avoid circular module loading at startup.
         import projects_store as _projects_store
 
         pstore = _projects_store.ProjectsStore()
+        # Spawn a matching Epic automatically when the caller did not specify an existing epic_id.
         if not linked_epic_id:
             if resolved_meta.sop_id:
+                # Spawn from the canonical sop_specs.yaml template using root-relative Cookbook links.
                 spawned = pstore.spawn_epic_from_sop(
                     resolved_meta.sop_id,
                     cycle_label=cycle_label,
                     owner_office=office_id_for_path(ctx.source_dir, rel_path),
+                    # Attribute Epic creation to the verified caller email and RBAC role.
                     actor_email=actor,
                     actor_role=role,
                     cookbook_public_url="/cookbook",
                 )
             else:
+                # Spawn from a custom campus Cookbook page checklist when no sop_id is declared.
                 spawned = pstore.spawn_epic_from_sop(
                     cookbook_path=rel_path,
                     cookbook_title=page_title,
                     cycle_label=cycle_label,
+                    # Bind office ownership and actor attribution cleanly on the spawned Epic.
                     owner_office=office_id_for_path(ctx.source_dir, rel_path),
                     actor_email=actor,
                     actor_role=role,
+                    # Store root-relative /cookbook path so SQLite links work on any host.
                     cookbook_public_url="/cookbook",
                 )
+            # Capture the resolved Epic slug returned by spawn_epic_from_sop.
             linked_epic_id = str(spawned.get("epic_id") or "")
+        # Attach the newly spawned Frappe ticket to the Epic and mirror custom_epic_id in Frappe.
         if linked_epic_id and pstore.get_epic(linked_epic_id) is not None:
             pstore.add_link(
                 linked_epic_id,
+                # Identify link as a live Frappe ticket referencing ticket_id.
                 link_type="frappe_ticket",
                 ref_id=ticket_id,
+                # Store cycle title, ticket URL, and SLA metadata for Projects rollups.
                 label=f"{page_title} ({cycle_label})",
                 url=ticket_url,
                 meta={"priority": resolved_meta.priority, "status": "Open", "queue": resolved_meta.frappe_queue},
+                # Record actor email and RBAC role on the audit link mutation.
                 actor_email=actor,
                 actor_role=role,
             )
+            # Best-effort stamp of custom_epic_id back onto the live Frappe HD Ticket.
             import projects_api as _projects_api
 
             _projects_api._sync_frappe_ticket_epic_id(ctx.frappe_url, [ticket_id], linked_epic_id)
     except (OSError, ValueError, ImportError):
+        # Keep Cookbook cycle run resilient even if Projects SQLite or Frappe sync is unavailable.
         pass
     log_event(ctx.logger, logging.INFO, "Cookbook cycle run started", path=rel_path, cycle=cycle_label, ticket_id=ticket_id, role=role)
+    # Serialize the combined ticket, Kanban, Epic, and SOP provenance JSON response.
     handler._send_bytes(
         json.dumps(
             {
@@ -1410,9 +1425,11 @@ def _handle_cycle_run(handler: _CookbookRequestHandler, ctx: CookbookContext, ro
                 "ticket_id": ticket_id,
                 "ticket_url": ticket_url,
                 "kanban_url": f"{ctx.frappe_public_origin}/kanban/",
+                # Expose linked Projects Epic ID and workspace route for direct navigation.
                 "epic_id": linked_epic_id,
                 "projects_url": "/projects/",
                 "checklist_count": len(items),
+                # Return immutable template revision and SHA-256 provenance digest.
                 "template_revision": rev,
                 "template_sha256": tpl_sha,
                 # Return typed SOP ID, Frappe queue, priority, and stable checklist step IDs.

@@ -373,8 +373,10 @@ class FrappeClient(SharedFrappeClient):
         Returns:
             Frappe document name of the created or existing ``HD Article Category``.
         """
+        # Query existing HD Article Category by human-readable category_name.
         r = self.session.get(
             f"{self.base_url}/api/resource/HD Article Category",
+            # Filter by exact category_name so repeated seeding stays idempotent.
             params={"filters": json.dumps([["category_name", "=", category_name]])},
             timeout=15,
         )
@@ -415,9 +417,24 @@ class FrappeClient(SharedFrappeClient):
         placeholders: Mapping[str, str] | None = None,
         overwrite_existing: bool = True,
     ) -> str:
+        """Create or update a published ``HD Article`` rendered from Markdown to TipTap HTML.
+
+        Args:
+            title: Article heading used as natural lookup key.
+            markdown_text: Source Markdown body with optional template placeholders.
+            category: Target ``HD Article Category`` document name.
+            visibility: Frappe v16 visibility scope (``Customers`` or ``Private``).
+            placeholders: Optional placeholder map expanded before HTML conversion.
+            overwrite_existing: When ``False``, preserve existing live UI edits.
+
+        Returns:
+            Frappe document name of the created or existing ``HD Article``.
+        """
+        # Convert Markdown source into Frappe TipTap-compatible HTML and check for existing title.
         html_content = render_tiptap_html(markdown_text, placeholders=placeholders)
         r = self.session.get(
             f"{self.base_url}/api/resource/HD Article",
+            # Look up by exact article title to update in place or insert cleanly.
             params={"filters": json.dumps([["title", "=", title]])},
             timeout=15,
         )
@@ -431,26 +448,32 @@ class FrappeClient(SharedFrappeClient):
             "status": "Published",
             "visibility": visibility,
         }
+        # Update existing article only when overwrite is allowed by custody mode.
         if existing:
             art_name = str(existing[0]["name"])
             if overwrite_existing:
+                # Submit updated content, category, and visibility scope.
                 put_resp = self.session.put(
                     f"{self.base_url}/api/resource/HD Article/{art_name}",
+                    # Send TipTap HTML, category ID, and Customer/Private visibility.
                     json=payload,
                     timeout=15,
                 )
                 if put_resp.status_code == 417:
-                    # Frappe v16 forbids moving the last article out of a non-General category;
-                    # deleting the obsolete category moves its final article to General automatically.
+                    # Frappe v16 forbids moving the last article out of a non-General category.
+                    # Deleting the obsolete category moves its final article to General automatically.
                     cur_art = self.session.get(f"{self.base_url}/api/resource/HD Article/{art_name}", timeout=15)
                     old_cat = str((cur_art.json().get("data") or {}).get("category") or "") if cur_art.ok else ""
                     if old_cat and old_cat != category:
+                        # Remove the retired category first, then retry moving the article.
                         self.session.delete(f"{self.base_url}/api/resource/HD Article Category/{old_cat}", timeout=15)
                         put_resp = self.session.put(
                             f"{self.base_url}/api/resource/HD Article/{art_name}",
+                            # Retry moving the article into the target category cleanly.
                             json=payload,
                             timeout=15,
                         )
+                # Raise if the update still fails after category fallback handling.
                 put_resp.raise_for_status()
             return art_name
         # Insert new `Published` KB article when title does not exist yet.
@@ -472,12 +495,15 @@ class FrappeClient(SharedFrappeClient):
             if not idx_resp.ok:
                 print(f"Warning: helpdesk.search.build_index returned {idx_resp.status_code}: {idx_resp.text[:200]}")
             else:
+                # Warm both Gunicorn workers with representative Higher-Ed search queries.
                 for query in ("ferpa", "request"):
                     self.session.post(
+                        # Exercise the Customer Portal KB search endpoint directly.
                         f"{self.base_url}/api/method/helpdesk.api.article.search",
                         json={"query": query},
                         timeout=30,
                     )
+        # Keep seeding non-fatal if Redis search indexing is momentarily unavailable.
         except requests.RequestException as exc:
             print(f"Warning: helpdesk.search.build_index skipped: {exc}")
 
@@ -486,7 +512,11 @@ class FrappeClient(SharedFrappeClient):
         *,
         keep_categories: set[str] | None = None,
     ) -> None:
-        """Remove upstream Frappe boilerplate and legacy Cookbook-duplicated KB items (#298)."""
+        """Remove upstream Frappe boilerplate and legacy Cookbook-duplicated KB items.
+
+        Args:
+            keep_categories: Category names preserved from empty-category deletion.
+        """
         for subject in ("Welcome to Helpdesk",):
             # Search stock tickets matching boilerplate subject string.
             r = self.session.get(
@@ -521,27 +551,33 @@ class FrappeClient(SharedFrappeClient):
                 params={"filters": json.dumps([["title", "=", art_title]]), "fields": '["name","category"]'},
                 timeout=15,
             )
-            # Delete matching retired/boilerplate KB articles.
+            # Delete matching retired/boilerplate KB articles, archiving if Frappe refuses deletion.
             if r.ok:
                 for row in r.json().get("data", []):
                     art_id = str(row["name"])
                     del_resp = self.session.delete(f"{self.base_url}/api/resource/HD Article/{art_id}", timeout=15)
+                    # Fall back to Private Archived status when Frappe blocks hard delete.
                     if not del_resp.ok:
                         self.session.put(
+                            # Hide retired article from Customer Portal search and listings.
                             f"{self.base_url}/api/resource/HD Article/{art_id}",
                             json={"status": "Archived", "visibility": "Private"},
                             timeout=15,
                         )
 
+        # Remove retired legacy Saved Reply macros replaced by the Higher-Ed reply pack.
         for reply_title in RETIRED_SAVED_REPLY_TITLES:
             r = self.session.get(
                 f"{self.base_url}/api/resource/HD Saved Reply",
+                # Look up retired Saved Reply by exact document name.
                 params={"filters": json.dumps([["name", "=", reply_title]])},
                 timeout=15,
             )
+            # Delete matching retired Saved Reply document cleanly.
             if r.ok:
                 for row in r.json().get("data", []):
                     self.session.delete(
+                        # URL-encode Saved Reply title containing spaces or punctuation.
                         f"{self.base_url}/api/resource/HD Saved Reply/{url_quote(str(row['name']), safe='')}",
                         timeout=15,
                     )
@@ -586,6 +622,7 @@ class FrappeClient(SharedFrappeClient):
                 timeout=15,
             )
 
+        # Preserve requested seeded KB categories and remove any unused leftover categories.
         protected_cats = keep_categories if keep_categories is not None else {"General"}
         for cat_row in self.session.get(
             f"{self.base_url}/api/resource/HD Article Category",
@@ -593,8 +630,10 @@ class FrappeClient(SharedFrappeClient):
             params={"fields": '["name","category_name"]', "limit_page_length": 50},
             timeout=15,
         ).json().get("data", []):
+            # Skip protected categories before checking whether any articles remain linked.
             if str(cat_row.get("category_name") or "") not in protected_cats:
                 arts = self.session.get(
+                    # Query articles still assigned to this candidate unused category.
                     f"{self.base_url}/api/resource/HD Article",
                     params={"filters": json.dumps([["category", "=", cat_row["name"]]])},
                     timeout=15,
@@ -927,48 +966,57 @@ class FrappeClient(SharedFrappeClient):
                 cond_proj,
                 "",
             ),
-            # 6. /projects/ Epics, Gantt Timeline & Opt-In Work Sizing Fields (#301)
+            # 6. /projects/ Epics, Gantt Timeline & Opt-In Work Sizing Fields
             (
                 "HD Ticket-custom_epic_id",
                 "custom_epic_id",
                 "Linked Project Epic ID",
+                # Native link back to /projects/ Epics without hardcoded ticket numbers.
                 "Data",
                 "custom_hecvat_review_initiated",
                 "",
                 "",
             ),
             (
+                # Planned Epic start date synced from /projects/ schedule edits.
                 "HD Ticket-custom_start_date",
                 "custom_start_date",
                 "Planned Start Date",
                 "Date",
+                # Anchor start date immediately after custom_epic_id.
                 "custom_epic_id",
                 "",
                 "",
             ),
             (
+                # Planned Epic target completion date synced from /projects/.
                 "HD Ticket-custom_due_date",
                 "custom_due_date",
                 "Planned Due Date",
                 "Date",
+                # Anchor due date immediately after planned start date.
                 "custom_start_date",
                 "",
                 "",
             ),
             (
+                # Optional capacity effort band (XS/S/M/L) for calibration rollups.
                 "HD Ticket-custom_effort_band",
                 "custom_effort_band",
                 "Effort Band (Opt-In)",
                 "Select",
+                # Allow analysts to optionally tag effort band size on tickets.
                 "custom_due_date",
                 "",
                 "\nXS\nS\nM\nL",
             ),
             (
+                # Governed Higher-Ed work category sourced directly from WORK_CATEGORY_LABELS.
                 "HD Ticket-custom_work_category",
                 "custom_work_category",
                 "Work Category",
                 "Select",
+                # Populate select options from single-source API contract taxonomy.
                 "custom_effort_band",
                 "",
                 "\n" + "\n".join(WORK_CATEGORY_LABELS.keys()),
@@ -977,14 +1025,17 @@ class FrappeClient(SharedFrappeClient):
             ("HD Ticket-custom_closed_at", "custom_closed_at", "Closed At (UTC)", "Datetime", "custom_work_category", "", ""),
             ("HD Ticket-custom_term_code", "custom_term_code", "Academic Term Code", "Data", "custom_closed_at", "", ""),
             (
+                # Statutory retention class driving 365-day archival and annual disposition review.
                 "HD Ticket-custom_retention_class",
                 "custom_retention_class",
                 "Retention Class",
                 "Select",
+                # Select options aligned with deploy/retention_policy.json record classes.
                 "custom_term_code",
                 "",
                 "\ngeneral_helpdesk_tickets\nsurvey_frames_and_irb_records\nfinancial_aid_title_iv_grants\nfinancial_aid_direct_loans\nferpa_disclosures_and_foia\nstatutory_permanent",
             ),
+            # Retain-until fiscal year marker, unconditional Legal Hold flag, and SQL archive timestamp.
             ("HD Ticket-custom_retain_until_fy", "custom_retain_until_fy", "Retain Until FY", "Data", "custom_retention_class", "", ""),
             ("HD Ticket-custom_legal_hold", "custom_legal_hold", "Legal / Audit Hold", "Check", "custom_retain_until_fy", "", ""),
             ("HD Ticket-custom_archived_to_sql_at", "custom_archived_to_sql_at", "Archived To SQL At (UTC)", "Datetime", "custom_legal_hold", "", ""),
@@ -1193,26 +1244,41 @@ class FrappeClient(SharedFrappeClient):
         teams: list[str] | None = None,
         overwrite_existing: bool = True,
     ) -> None:
+        """Create or update a Frappe ``HD Saved Reply`` macro respecting dual-mode custody.
+
+        Args:
+            title: Saved Reply display title and document name.
+            message: TipTap-safe HTML reply body.
+            scope: Frappe scope (``Global`` or ``Team``).
+            teams: Optional list of ``HD Team`` names when ``scope == "Team"``.
+            overwrite_existing: When ``False``, preserve existing live UI edits.
+        """
+        # Look up existing Saved Reply by exact title before deciding POST vs. PUT.
         r = self.session.get(
-            # Send Saved Reply payload and enforce HTTP 2xx.
             f"{self.base_url}/api/resource/HD Saved Reply",
+            # Match by document name so updates stay idempotent across re-seeds.
             params={"filters": json.dumps([["name", "=", title]])},
             timeout=15,
         )
         r.raise_for_status()
+        # Assemble Saved Reply body and attach team rows when scoped to specific queues.
         payload: dict[str, Any] = {"title": title, "message": message, "scope": scope}
         if scope == "Team" and teams:
             payload["teams"] = [{"team": team_name} for team_name in teams]
+        # Update existing Saved Reply only when overwrite is enabled by custody mode.
         if r.json().get("data"):
             if overwrite_existing:
                 self.session.put(
+                    # URL-encode Saved Reply title and apply updated HTML body.
                     f"{self.base_url}/api/resource/HD Saved Reply/{url_quote(title, safe='')}",
                     json=payload,
                     timeout=15,
                 ).raise_for_status()
+            # Return early once existing Saved Reply has been handled.
             return
         # Insert new Saved Reply macro when not yet seeded.
         self.session.post(
+            # POST initial Saved Reply document to Frappe REST API.
             f"{self.base_url}/api/resource/HD Saved Reply",
             json=payload,
             timeout=15,
@@ -1361,9 +1427,11 @@ class FrappeClient(SharedFrappeClient):
                 {"label": "OpenMetadata Governance", "type": "URL", "url": om_shortcut_url},
                 {"label": "Zensical Data Cookbook", "type": "URL", "url": f"{COOKBOOK_PUBLIC_URL}/"},
                 {
+                    # Native Frappe DocType shortcut with live Archived ticket count badge.
                     "label": "Ticket Archive",
                     "type": "DocType",
                     "link_to": "HD Ticket",
+                    # Open native HD Ticket List View filtered strictly to Status = Archived.
                     "doc_view": "List",
                     "stats_filter": '{"status":"Archived"}',
                 },
@@ -1592,29 +1660,38 @@ class FrappeClient(SharedFrappeClient):
 
     def _ensure_helpdesk_polish(self) -> None:
         """Mark Helpdesk onboarding complete and apply configurable EduOSS Help Center branding."""
+        # Resolve customizable campus Help Center branding strings from environment variables.
         brand_name = os.getenv("EDUOSS_HELPDESK_BRAND_NAME", "EduOSS Helpdesk").strip() or "EduOSS Helpdesk"
         banner_title = os.getenv("EDUOSS_HELPDESK_BANNER_TITLE", "How can we help?").strip() or "How can we help?"
+        # Default banner subtitle highlights Higher-Ed request guides and FERPA policies.
         banner_subtitle = (
             os.getenv(
                 "EDUOSS_HELPDESK_BANNER_SUBTITLE",
+                # Fall back to concise Higher-Ed guidance subtitle when env override is unset.
                 "Request guides, FERPA policies, and calendar windows.",
             ).strip()
             or "Request guides, FERPA policies, and calendar windows."
         )
+        # Resolve Help Center search bar placeholder replacing upstream SaaS copy.
         search_placeholder = (
             os.getenv(
                 "EDUOSS_HELPDESK_SEARCH_PLACEHOLDER",
+                # Fall back to Higher-Ed placeholder when campus override is unset.
                 "Search data requests, FERPA policy, or census windows...",
             ).strip()
             or "Search data requests, FERPA policy, or census windows..."
         )
+        # Persist HD Settings branding and mark first-run setup wizard complete.
         self.session.put(
             f"{self.base_url}/api/resource/HD Settings/HD Settings",
             json={
+                # Mark Frappe onboarding wizard complete so agents land directly on Helpdesk.
                 "setup_complete": 1,
                 "initial_helpdesk_name_setup_skipped": 1,
+                # Apply campus Helpdesk brand title, Soft Grain banner, and Higher-Ed subtitle.
                 "brand_name": brand_name,
                 "banner_preset": "Soft Grain",
+                # Apply banner heading and concise Higher-Ed guidance subtitle.
                 "banner_title": banner_title,
                 "banner_subtitle": banner_subtitle,
             },
@@ -1623,20 +1700,25 @@ class FrappeClient(SharedFrappeClient):
         # Override upstream SaaS search placeholder via native Frappe Translation (zero image fork).
         src_placeholder = "Search articles (e.g. billing, integration, or general)"
         tr_resp = self.session.get(
+            # Query existing English Translation rows matching the upstream placeholder string.
             f"{self.base_url}/api/resource/Translation",
             params={"filters": json.dumps([["language", "=", "en"], ["source_text", "=", src_placeholder]])},
             timeout=15,
         )
+        # Upsert English Translation override when Frappe Translation endpoint responds cleanly.
         if tr_resp.ok:
             existing_tr = tr_resp.json().get("data", [])
             tr_payload = {
+                # Map stock English placeholder text to campus-configured Higher-Ed copy.
                 "language": "en",
                 "source_text": src_placeholder,
                 "translated_text": search_placeholder,
             }
+            # Update existing Translation record in place or create a new override row.
             if existing_tr:
                 self.session.put(
                     f"{self.base_url}/api/resource/Translation/{existing_tr[0]['name']}",
+                    # Persist updated English Translation text on existing Frappe row.
                     json=tr_payload,
                     timeout=15,
                 )
@@ -1928,12 +2010,15 @@ def main() -> None:
     client.ensure_kanban_board()
     client.ensure_pm_dashboard()
 
+    # Load Higher-Ed KB policy articles, Saved Replies, and synonyms (with optional campus overlay).
     blueprint_root = os.getenv("EDUOSS_BLUEPRINT_DIR", "").strip()
     kb_override_dir = (
         Path(blueprint_root) / "05-service-delivery-and-pm" / "ticketing" / "kb_templates"
+        # Use campus override directory only when EDUOSS_BLUEPRINT_DIR is configured.
         if blueprint_root
         else None
     )
+    # Merge core repository KB templates with any campus blueprint overrides.
     kb_bundle = load_kb_desk_bundle(
         REPO_ROOT / "05-service-delivery-and-pm" / "ticketing" / "kb_templates",
         override_dir=kb_override_dir,
@@ -1943,54 +2028,71 @@ def main() -> None:
     overwrite_kb = (state_mode == "gitops_locked") or (
         os.getenv("EDUOSS_FORCE_RESEED_KB", "").strip().lower() in {"1", "true", "yes"}
     )
+    # Build campus-configurable placeholder dictionary for KB articles and Saved Replies.
     kb_placeholders = {
         "COOKBOOK_PUBLIC_URL": COOKBOOK_PUBLIC_URL,
         "SUPERSET_PUBLIC_URL": SUPERSET_PUBLIC_URL,
         "EDUAI_PUBLIC_URL": EDUAI_PUBLIC_URL,
+        # Include Helpdesk and OpenMetadata links plus office contact emails.
         "FRAPPE_PUBLIC_ORIGIN": FRAPPE_PUBLIC_ORIGIN,
         "OPENMETADATA_PUBLIC_URL": OPENMETADATA_PUBLIC_URL,
         "PUBLIC_RECORDS_EMAIL": os.getenv("EDUOSS_PUBLIC_RECORDS_EMAIL", "").strip() or "[Public Records Contact Email]",
         "MEDIA_RELATIONS_EMAIL": os.getenv("EDUOSS_MEDIA_RELATIONS_EMAIL", "").strip() or "[Media Relations Contact]",
+        # Resolve Registrar, Financial Aid, IRB, and secure file-transfer placeholders.
         "REGISTRAR_EMAIL": os.getenv("EDUOSS_REGISTRAR_EMAIL", "").strip() or "[Registrar Contact]",
         "FINAID_EMAIL": os.getenv("EDUOSS_FINAID_EMAIL", "").strip() or "[Financial Aid Contact]",
         "IRB_EMAIL": os.getenv("EDUOSS_IRB_EMAIL", "").strip() or "[IRB Office Contact]",
+        # Point requesters to the institutional secure transfer drop rather than email attachments.
         "SECURE_TRANSFER_URL": (
             os.getenv("EDUOSS_SECURE_TRANSFER_URL", "").strip()
+            # Provide an institutional placeholder string when no transfer URL is configured.
             or "[Approved Secure Transfer Link or Office Drop Folder]"
         ),
     }
+    # Upsert all KB article categories first so articles bind to verified category IDs.
     cat_ids: dict[str, str] = {}
     for cat in kb_bundle.categories:
         cat_ids[cat.slug] = client.ensure_article_category(cat.category_name)
 
+    # Seed published Higher-Ed KB articles and map titles to public Help Center URLs.
     kb_ids: dict[str, str] = {}
     for art in kb_bundle.articles:
+        # Upsert each Markdown KB article into its resolved Frappe category.
         kb_ids[art.title] = client.ensure_article(
             art.title,
             art.markdown_body,
+            # Resolve target category ID and apply custody-aware overwrite policy.
             cat_ids[art.category_slug],
             visibility=art.visibility,
+            # Expand campus contact/URL placeholders and honor dual-mode custody flag.
             placeholders=kb_placeholders,
             overwrite_existing=overwrite_kb,
         )
+    # Build public Help Center article URL lookup for ticket cross-references.
     kb_urls = {title: f"{FRAPPE_PUBLIC_ORIGIN}/help/articles/{art_id}" for title, art_id in kb_ids.items()}
 
+    # Seed 1-click Higher-Ed Saved Replies rendered as TipTap-safe HTML.
     for reply in kb_bundle.saved_replies:
         client.ensure_saved_reply(
             reply.title,
             render_saved_reply_html(reply.markdown_body, placeholders=kb_placeholders),
+            # Preserve team scoping and dual-mode UI edit custody on Saved Replies.
             scope=reply.scope,
             teams=reply.teams,
+            # Honor gitops_locked vs ui_managed overwrite policy cleanly.
             overwrite_existing=overwrite_kb,
         )
 
+    # Seed Higher-Ed search synonyms for Customer Portal KB deflection.
     for syn in kb_bundle.synonyms:
         client.upsert_resource(
             "HD Synonyms",
+            # Upsert keyword synonym group into Frappe Helpdesk search dictionary.
             syn.word,
             {"word": syn.word, "synonyms": [{"synonym": term} for term in syn.synonyms]},
         )
 
+    # Clean up upstream boilerplate defaults while protecting active KB categories, then reindex search.
     keep_cat_names = {cat.category_name for cat in kb_bundle.categories}
     client.cleanup_upstream_defaults(keep_categories=keep_cat_names)
     client.rebuild_kb_search_index()
@@ -1998,6 +2100,7 @@ def main() -> None:
     # Resolve live Superset Saved Query deep-links (best-effort) for ticket bodies.
     sq_urls = _fetch_superset_saved_query_urls()
     sup_dash_url = f"{SUPERSET_PUBLIC_ORIGIN}/superset/dashboard/eduoss-executive-command-center/"
+    # Bind saved query shortcuts for Census control totals and campus headcount.
     sq_census_audit = sq_urls.get("Census Control Totals & Pell Career Audit", f"{SUPERSET_PUBLIC_ORIGIN}/sqllab/")
     sq_census_hc = sq_urls.get("Official Census Headcount & SCH by Campus", f"{SUPERSET_PUBLIC_ORIGIN}/sqllab/")
     # Fallback to `/sqllab/` when Superset hasn't been bootstrapped yet.
@@ -2005,6 +2108,7 @@ def main() -> None:
     sq_dfw = sq_urls.get("Gateway & Developmental Course DFW Bottlenecks", f"{SUPERSET_PUBLIC_ORIGIN}/sqllab/")
     sq_ntr = sq_urls.get("Net Tuition Revenue (Unfunded Discount vs Endowed Aid)", f"{SUPERSET_PUBLIC_ORIGIN}/sqllab/")
 
+    # Seed realistic demo tickets only outside production/standup environments.
     created_tickets: list[str] = []
     if not is_prod:
         # Load `frappe_webhook_router.py` via `runpy` to generate canonical quarantine subjects.
@@ -2318,6 +2422,7 @@ def main() -> None:
                 "All 10 SLDS edit checks and NSC H1/D1/T1 audit passing in automated Dagster exports.",
             ),
             (
+                # Prior-term IPEDS statutory compliance ticket swept to warm Archived status.
                 "[P1_Compliance] Prior-Term IPEDS Spring Completions & 12-Month Enrollment Sign-Off",
                 (
                     "Completed prior-term IPEDS Spring Collection upload and archived DCS confirmation receipt under "
@@ -2325,63 +2430,77 @@ def main() -> None:
                     f"- Data Cookbook SOP-01: {COOKBOOK_PUBLIC_URL}/runbooks/sop-01-ipeds-fall-enrollment/\n"
                     f"- Dagster Automation: {DAGSTER_PUBLIC_URL}/automation"
                 ),
+                # High-priority Registrar steward queue ticket raised by Provost.
                 "High",
                 "ir-steward-registrar",
                 "provost_user@eduoss.local",
                 "Archived",
+                # Classified as External Institutional Survey with permanent statutory retention.
                 "External Institutional Survey",
                 "Archived DCS receipt and manifest SHA-256 in MinIO WORM bucket; swept off active Kanban after 7-day grace window.",
                 "IPEDS Spring Completions and 12-Month Enrollment filings accepted by NCES DCS with zero edit errors.",
             ),
             (
+                # Prior-term Engineering DFW review ticket swept to warm Archived status.
                 "[P3_AdHoc] Prior-Term College of Engineering Course Bottleneck & DFW Review",
                 (
                     "Delivered prior-term gateway STEM DFW rate breakdown (with FERPA n < 10 suppression) for Dean's academic "
                     "planning retreat. Swept from Closed to warm Archived after 7 days untouched.\n\n"
                     f"- Superset Executive Dashboard: {sup_dash_url}"
                 ),
+                # Medium-priority Curriculum steward ticket raised by Engineering Dean.
                 "Medium",
                 "ir-steward-curriculum",
                 "dean_eng_user@eduoss.local",
                 "Archived",
+                # Standard ad-hoc request retained under general_helpdesk_tickets schedule.
                 "Ad-Hoc Data Request",
                 "Verified small-cell suppression across ENG gateway sections; swept to warm Ticket Archive after 7-day window.",
                 "Delivered suppressed ENG gateway course DFW summary; available in Superset Tab 3.",
             ),
         ]
 
+        # Map canonical subject substrings to native Frappe custom_epic_id bindings for /projects/.
         _STARTER_EPIC_BY_SUBJECT_KEY: tuple[tuple[str, str], ...] = (
             ("IPEDS Fall Enrollment (EF)", "ep-fall-ipeds-slds"),
             ("CENSUS_CONTROL_RECONCILIATION_VARIANCE", "ep-fall-ipeds-slds"),
             ("IPEDS Spring Completions", "ep-fall-ipeds-slds"),
+            # Gateway DFW, Engineering Program Review, and Slate onboarding Epic bindings.
             ("Gateway Calculus & Chemistry DFW Spike", "ep-gateway-dfw-alert"),
             ("Enable Engineering Dean RLS Role", "ep-eng-program-review"),
             ("Engineering Course Bottleneck & DFW Review", "ep-eng-program-review"),
             ("Slate CRM to Cloud Lakehouse Migration", "ep-slate-crm-onboarding"),
         )
 
+        # Seed every demo ticket, stamping native custom_epic_id and warm-archive retention metadata.
         for subj, desc, prio, queue, raised_by, status, ttype, comment_txt, reply_txt in ticket_specs:
             tid = client.ensure_ticket(subj, desc, prio, queue, raised_by, status, ttype)
             patch_fields: dict[str, str] = {}
+            # Bind native custom_epic_id whenever a seeded ticket matches a starter Epic.
             for marker, eid in _STARTER_EPIC_BY_SUBJECT_KEY:
                 if marker in subj:
                     patch_fields["custom_epic_id"] = eid
                     break
+            # Stamp retention class and prior-term close/archive timestamps on Archived demo tickets.
             if status == "Archived":
                 rcls = "statutory_permanent" if ttype == "External Institutional Survey" else "general_helpdesk_tickets"
                 patch_fields.update(
                     {
+                        # Record prior-term closed/archived timestamps for warm Ticket Archive realism.
                         "custom_retention_class": rcls,
                         "custom_closed_at": "2026-08-15 16:00:00",
                         "custom_archived_at": "2026-08-23 02:00:00",
                     }
                 )
+            # Apply custom field updates in one PUT call when any bindings or retention stamps exist.
             if patch_fields:
                 client.session.put(
+                    # Send custom_epic_id and retention metadata to the live HD Ticket record.
                     f"{client.base_url}/api/resource/HD%20Ticket/{tid}",
                     json=patch_fields,
                     timeout=30,
                 )
+            # Track seeded ticket ID and assign IR Analyst steward cleanly.
             created_tickets.append(tid)
             client.ensure_ticket_assignment(tid, "ir_analyst@eduoss.local")
             # Attach optional seeded internal steward comment and outbound email reply.
@@ -2390,6 +2509,7 @@ def main() -> None:
             if reply_txt:
                 client.ensure_ticket_reply(tid, subj, reply_txt, sender="ir_analyst@eduoss.local")
 
+    # Perform final cleanup of unused stock defaults after all demo artifacts exist.
     client.cleanup_upstream_defaults(keep_categories=keep_cat_names)
 
     # Print structured summary of seeded Frappe Helpdesk resources.

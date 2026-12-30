@@ -71,31 +71,52 @@ _DEMO_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1"})
 
 
 def resolve_lan_hostname() -> str:
-    """Resolve a lowercase RFC 3986 `.local` mDNS hostname for cross-device LAN development."""
+    """Resolve a lowercase RFC 3986 ``.local`` mDNS hostname for cross-device LAN development.
+
+    Returns:
+        Normalized lowercase mDNS hostname (or ``localhost`` when no LAN name is available).
+    """
+    # Prefer macOS Bonjour LocalHostName so mDNS matches Safari/Edge LAN resolution.
     raw = ""
     if sys.platform == "darwin":
+        # Invoke macOS scutil cleanly without raising on non-standard environments.
         res = subprocess.run(
             ["scutil", "--get", "LocalHostName"],
+            # Capture stdout text and tolerate non-zero return codes cleanly.
             capture_output=True,
             text=True,
             check=False,
         )
+        # Accept non-empty LocalHostName when scutil succeeds.
         if res.returncode == 0 and res.stdout.strip():
             raw = res.stdout.strip()
+    # Fall back to the short socket hostname on Linux/Windows or headless hosts.
     if not raw:
         raw = socket.gethostname().split(".", 1)[0].strip()
+    # Sanitize to lowercase RFC 3986 DNS label characters to avoid OIDC redirect mismatches.
     cleaned = re.sub(r"[^a-z0-9-]", "-", raw.lower()).strip("-") or "localhost"
     return cleaned if cleaned == "localhost" else f"{cleaned}.local"
 
 
 def sync_demo_localhost_redirect(domain: str, *, tls_dir: Path | None = None) -> Path:
-    """Maintain a demo-only `localhost -> https://<domain>` redirect when bound to a non-loopback host."""
+    """Maintain a demo-only ``localhost -> https://<domain>`` redirect when bound to a non-loopback host.
+
+    Args:
+        domain: Active demo hostname (e.g., ``localhost`` or a ``.local`` LAN host).
+        tls_dir: Optional override directory holding Caddy demo TLS config snippets.
+
+    Returns:
+        Path to the managed ``localhost-redirect.caddy`` snippet file.
+    """
+    # Ensure the Caddy demo-sites include directory exists before writing or pruning.
     target = (tls_dir or DEFAULT_DEMO_TLS_DIR).expanduser().resolve()
     sites_dir = target / "demo-sites"
     sites_dir.mkdir(parents=True, exist_ok=True)
     redir_file = sites_dir / "localhost-redirect.caddy"
+    # Emit a temporary 307 redirect when bound to a non-loopback LAN host, else prune it.
     norm = domain.strip().lower()
     if norm and norm not in _DEMO_LOOPBACK_HOSTS:
+        # Write Caddy virtual-host block forwarding localhost HTTPS traffic to the active host.
         redir_file.write_text(
             "localhost {\n"
             "\ttls internal\n"
@@ -103,9 +124,11 @@ def sync_demo_localhost_redirect(domain: str, *, tls_dir: Path | None = None) ->
             "}\n",
             encoding="utf-8",
         )
+        # Keep the Caddy config snippet world-readable inside the unprivileged Caddy container.
         if os.name != "nt":
             os.chmod(redir_file, 0o644)
     elif redir_file.exists():
+        # Remove stale redirect snippet when switching back to localhost.
         redir_file.unlink()
     return redir_file
 
@@ -1481,9 +1504,11 @@ def _resolve_demo_context(
     else:
         # Preserve exact manifest + CLI profile order when `--config` was supplied.
         merged_profiles = tuple(dict.fromkeys(raw_profiles))
+    # Normalize RFC 3986 hostnames and expand generic `HOST=lan` / `HOST=auto` shorthands.
     host_clean = (host or "").strip().lower()
     if host_clean in {"lan", "auto"}:
         host_clean = resolve_lan_hostname()
+    # Apply normalized hostname across Caddy site address and public OIDC origin overrides.
     if host_clean:
         provision_env = {
             **provision_env,
@@ -1688,10 +1713,19 @@ def ensure_demo_local_ca(
 
 
 def _is_loopback_or_lan_demo_host(domain: str) -> bool:
-    """Return True only for loopback, `.local` mDNS LAN hosts, or private RFC 1918 IPs (never public domains)."""
+    """Return ``True`` only for loopback, ``.local`` mDNS LAN hosts, or private RFC 1918 IPs.
+
+    Args:
+        domain: Target hostname or IP literal.
+
+    Returns:
+        ``True`` if local demo TLS is safe for this host, ``False`` for public campus domains.
+    """
+    # Allow loopback literals and `.localhost` / `.local` mDNS LAN hostnames.
     host = domain.strip().lower().strip("[]")
     if host in {"", "localhost", "127.0.0.1", "::1"} or host.endswith((".localhost", ".local")):
         return True
+    # Allow RFC 1918 private LAN IP addresses while rejecting public DNS names and public IPs.
     try:
         ip = ipaddress.ip_address(host)
         return ip.is_loopback or ip.is_private
@@ -1700,10 +1734,19 @@ def _is_loopback_or_lan_demo_host(domain: str) -> bool:
 
 
 def _is_demo_internal_tls(env: dict[str, str]) -> bool:
-    """Return True when running demo mode with internal TLS on loopback or a local LAN dev host."""
+    """Return ``True`` when running demo mode with internal TLS on loopback or a LAN dev host.
+
+    Args:
+        env: Effective Compose environment dictionary.
+
+    Returns:
+        ``True`` when the local demo TLS overlay should be mounted.
+    """
+    # Require demo env, demo security profile, internal TLS mode, and a local/LAN host.
     return (
         (env.get("EDUOSS_ENV") or "demo").strip().lower() == "demo"
         and (env.get("EDUOSS_SECURITY_PROFILE") or "demo").strip().lower() == "demo"
+        # Ensure TLS mode is internal and host is loopback or private LAN (never public DNS).
         and (env.get("EDUOSS_TLS_MODE") or "internal").strip().lower() == "internal"
         and _is_loopback_or_lan_demo_host(env.get("EDUOSS_DOMAIN") or "localhost")
     )
@@ -1715,6 +1758,16 @@ def _demo_tls_overlay_files(
     *,
     dry_run: bool = False,
 ) -> tuple[str, ...]:
+    """Return optional demo TLS Compose overlay path and sync the local CA and localhost redirect.
+
+    Args:
+        repo_root: Repository root directory.
+        env: Mutable Compose environment mapping updated with ``EDUOSS_DEMO_TLS_DIR``.
+        dry_run: When ``True``, skip filesystem mutations while still returning overlay files.
+
+    Returns:
+        Tuple containing ``deploy/docker-compose.demo-tls.yml`` when active, else empty tuple.
+    """
     if not _is_demo_internal_tls(env):
         return ()
     overlay_rel = "deploy/docker-compose.demo-tls.yml"
@@ -1724,11 +1777,12 @@ def _demo_tls_overlay_files(
     # Ensure Root CA exists unless dry-run, and export resolved `EDUOSS_DEMO_TLS_DIR`.
     tls_dir = Path(env.get("EDUOSS_DEMO_TLS_DIR") or DEFAULT_DEMO_TLS_DIR)
     if not dry_run:
-        # Generate or reuse persistent demo Root CA and export resolved path.
+        # Generate or reuse persistent demo Root CA and keep localhost redirect synced.
         paths = ensure_demo_local_ca(tls_dir)
         sync_demo_localhost_redirect(env.get("EDUOSS_DOMAIN", "localhost"), tls_dir=paths["dir"])
         env["EDUOSS_DEMO_TLS_DIR"] = str(paths["dir"])
     else:
+        # Populate fallback TLS dir variable without touching disk during dry-run plans.
         env.setdefault("EDUOSS_DEMO_TLS_DIR", str(tls_dir))
     return (overlay_rel,)
 

@@ -912,15 +912,22 @@ class RetentionPolicyRule(BaseModel):
     @field_validator("authority_verified_as_of")
     @classmethod
     def _validate_authority_date(cls, value: str) -> str:
+        """Validate optional per-rule regulatory verification date format."""
         if not _ISO_DATE_RE.fullmatch(value):
             raise ValueError("authority_verified_as_of must be YYYY-MM-DD or empty.")
         return value
 
     @model_validator(mode="after")
     def _validate_window(self) -> RetentionPolicyRule:
-        """Ensure optional maximum retention ceiling never precedes minimum statutory floor."""
+        """Ensure retention ceiling and permanent-protection rules remain internally consistent.
+
+        Returns:
+            Validated ``RetentionPolicyRule`` instance.
+        """
+        # Reject ceiling values shorter than the statutory minimum retention floor.
         if self.max_retention_days is not None and self.max_retention_days < self.min_retention_days:
             raise ValueError("max_retention_days cannot be less than min_retention_days.")
+        # Permanent records marked never_purge cannot request automated purge execution.
         if self.never_purge and self.disposition_action == "purge_verified":
             raise ValueError("never_purge=True cannot pair with disposition_action='purge_verified'.")
         return self
@@ -947,6 +954,7 @@ class LegalHoldSpec(BaseModel):
 
     @model_validator(mode="after")
     def _validate_release_audit(self) -> LegalHoldSpec:
+        """Ensure released legal holds always capture both approver and release timestamp."""
         if not self.active and (bool(self.released_by) != bool(self.released_at_utc)):
             raise ValueError("Released legal holds must record both released_by and released_at_utc.")
         return self
@@ -969,6 +977,7 @@ class RetentionPolicyConfig(BaseModel):
     @field_validator("policy_verified_as_of")
     @classmethod
     def _validate_policy_date(cls, value: str) -> str:
+        """Validate policy-level regulatory currency date in ISO YYYY-MM-DD format."""
         if not _ISO_DATE_RE.fullmatch(value):
             raise ValueError("policy_verified_as_of must be YYYY-MM-DD.")
         return value
@@ -1092,8 +1101,18 @@ class SanitizationCertificate(BaseModel):
     @field_validator("purged_record_ids")
     @classmethod
     def _reject_direct_pii_in_permanent_certificate(cls, values: list[str]) -> list[str]:
+        """Enforce zero-PII hygiene on permanent Certificates of Destruction.
+
+        Args:
+            values: List of opaque ticket IDs, partition keys, or salted digests.
+
+        Returns:
+            Validated list guaranteed free of raw email addresses and SSN tokens.
+        """
+        # Reject raw emails or SSN patterns so permanent certificates never leak PII.
         for item in values:
             if "@" in item or _SSN_RE.search(item):
+                # Raise a clear validation error guiding callers to opaque IDs or salted hashes.
                 raise ValueError(
                     "SanitizationCertificate.purged_record_ids must never contain raw PII "
                     "(emails or SSNs); record opaque ticket IDs, partition keys, or salted digests."

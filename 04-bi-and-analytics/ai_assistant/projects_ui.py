@@ -1,4 +1,4 @@
-"""Thin, replaceable `/projects/` Epics, Roadmaps & Interactive Gantt workspace renderer (#301).
+"""Thin, replaceable `/projects/` Epics, Roadmaps & Interactive Gantt workspace renderer.
 
 Built strictly on the locked-in EduOSS Settings shell (`242px` left rail, fixed top-right `x` close
 trigger back to Portal, `.va-header`, `.edu-sub-tabs`, `.list-card`, and `scripts/brand_tokens.py`),
@@ -61,38 +61,56 @@ def render_projects_html(
     portal_href: str = "/",
     initial_state: dict[str, Any] | None = None,
 ) -> str:
-    """Render the Settings-aligned `/projects/` workspace consuming `/projects-api/*`."""
+    """Render the Settings-aligned `/projects/` workspace consuming `/projects-api/*`.
+
+    Args:
+        principal_email: Authenticated campus user email shown in the left rail.
+        role: Effective platform role name (for example `admin` or `ir_analyst_user`).
+        access_level: Resolved Projects access tier (`read`, `write_trigger`, or `admin`).
+        portal_href: Destination URL for the top-right close button returning to the Portal.
+        initial_state: Hydrated `/projects-api/state` payload embedded for zero-flicker first paint.
+
+    Returns:
+        Complete standalone HTML5 document string containing inline styles, markup, and client script.
+    """
+    # Resolve shared brand color tokens and semantic status pills for visual parity across EduOSS apps.
     p = BRAND_PALETTE
     p_med = KANBAN_STATUS_PILLS["medium"]
     p_low = KANBAN_STATUS_PILLS["low"]
     p_high = KANBAN_STATUS_PILLS["high"]
+    # Fetch urgent severity styling and shared CSS/JS primitives so controls match the Settings shell.
     p_urg = KANBAN_STATUS_PILLS["urgent"]
     primitives_css = render_ui_primitives_css()
     scroll_stage_css = render_scroll_stage_css()
     edit_lock_js = render_edit_lock_client_js()
+    # Serialize initial workspace state safely, escaping `</` to prevent premature script-tag breakout.
     state = initial_state or {}
     state_json = json.dumps(state, default=str).replace("</", "<\\/")
     can_write = bool(state.get("can_write"))
     gitops_locked = bool(state.get("gitops_locked"))
+    # Count active and total epics from the hydrated payload for the left-rail status footer.
     raw_epics = state.get("epics")
     epics_list: list[Any] = raw_epics if isinstance(raw_epics, list) else []
     active_n = sum(1 for e in epics_list if isinstance(e, dict) and e.get("status") == "active")
     total_n = len(epics_list)
+    # Check Frappe Helpdesk connectivity and map custody mode to compact rail badge labels.
     frappe_connected = bool(state.get("frappe_connected"))
-
     custody_label = "GitOps Locked" if gitops_locked else ("UI Managed" if can_write else "View Only")
     custody_cls = "edu-pill edu-pill-warn" if gitops_locked else "edu-pill"
+    # Render a synced or local-fallback indicator for live Helpdesk ticket telemetry.
     frappe_html = (
         '<span style="color:var(--ok-fg);font-weight:500;">&#9679; Synced</span>'
         if frappe_connected
         else '<span style="color:var(--ink-subtle);font-weight:500;">&#9675; Local</span>'
     )
+    # Render a read-only notice banner whenever GitOps lock mode disables in-browser mutations.
     gitops_banner = (
         '<div class="notice-banner" role="status">GitOps Lock active (<code>gitops_locked</code>) — UI edits are read-only.</div>'
         if gitops_locked
         else ""
     )
 
+    # Assemble the full single-page workspace HTML document with hydrated initial state.
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>

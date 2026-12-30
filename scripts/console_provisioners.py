@@ -80,10 +80,12 @@ def ensure_minio_buckets() -> None:
         secret_key=_resolve_secret("MINIO_ROOT_PASSWORD", "change_me_local_minio"),
         secure=secure,
     )
-    # Idempotently create all six lakehouse/ML buckets, then enable versioning on Gold/Backup/ML.
+    # Idempotently create all required lakehouse, ML, statutory, and ITSM archive buckets.
     for bucket in MINIO_REQUIRED_BUCKETS:
         if not client.bucket_exists(bucket):
+            # Enable S3 Object Lock WORM at bucket creation for immutable vault/archive classes.
             client.make_bucket(bucket, object_lock=(bucket in MINIO_WORM_BUCKETS))
+    # Enable S3 versioning on Gold, backup, ML, statutory, and ITSM archive buckets.
     for bucket in MINIO_VERSIONED_BUCKETS:
         client.set_bucket_versioning(bucket, VersioningConfig(ENABLED))
 

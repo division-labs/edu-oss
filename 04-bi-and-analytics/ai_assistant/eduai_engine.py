@@ -2969,45 +2969,56 @@ def ask_eduai(
         return evaluate_prompt_decider(q, r, use_ollama=True)
 
     try:
+        # Execute role-scoped DuckDB Text-to-SQL when routed to analytical data mode.
         return generate_and_run_text_to_sql(
             question,
             role=role,
+            # Supply active LLM model and BI DuckDB read-only snapshot path.
             model=model,
             duckdb_path=duckdb_path,
+            # Reuse prefetched System-1 verdict to avoid a redundant Ollama call.
             decider_fn=_reuse_verdict if prefetched_verdict is not None else decider_fn,
             ollama_poster=ollama_poster,
             trace_path=trace_path,
             use_rag=use_rag,
+            # Forward RAG index and retrieval/rerank settings for SQL grounding.
             rag_index=rag_index,
             rag_top_k=rag_top_k,
             rag_mode=rag_mode,
+            # Include reranker mode and pinned SQL prompt recipe identifier.
             rerank_mode=rerank_mode,
             sql_recipe_id=sql_recipe_id,
         )
     except DeciderBlockedError as exc:
-        # In Auto mode, if the SQL generator only refused because a benign prompt asked for a
-        # conceptual definition rather than a table query (and passed PII/FERPA guardrails),
-        # fall back gracefully to Cookbook Guidance instead of showing a red RBAC error.
+        # In Auto mode, fall back to Cookbook Guidance if SQL refused solely as a conceptual
+        # definition while passing PII/FERPA guardrails (never bypass security blocks).
         if (
             force_mode is None
             and exc.verdict.get("source") == "sql_refuse_sentinel"
+            # Re-verify zero security markers and zero student-extraction patterns before fallback.
             and not _is_security_guardrail_error(str(exc))
             and is_policy_extraction_violation(question) is None
         ):
+            # Answer via grounded Cookbook RAG using the caller's role and retrieval settings.
             out = answer_cookbook_question(
                 question,
                 role=role,
+                # Pass active LLM model and shared SQLite FTS5/Hybrid RAG index.
                 model=model,
                 rag_index=rag_index,
+                # Preserve top-k, hybrid mode, reranker, and policy recipe configuration.
                 rag_top_k=rag_top_k,
                 rag_mode=rag_mode,
                 rerank_mode=rerank_mode,
+                # Forward pinned policy recipe ID and optional test poster override.
                 policy_recipe_id=policy_recipe_id,
                 ollama_poster=ollama_poster,
+                # Attach optional structured trace sink and preserve prefetched verdict metadata.
                 trace_path=trace_path,
             )
             if prefetched_verdict is not None:
                 out["decider"] = prefetched_verdict
+            # Return grounded Cookbook Q&A response instead of a false SQL refusal error.
             return out
         raise
 
