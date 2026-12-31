@@ -335,16 +335,98 @@ def load_governance_kpis_and_alerts(
             pass
 
 
+def discover_champion_mlflow_models(
+    tracking_uri: str,
+    *,
+    mlflow_public_url: str,
+) -> list[dict[str, object]]:
+    """Discover every `@champion` registered model from MLflow 3.x Registry with lineage & Fairlearn metadata."""
+    uri = tracking_uri.strip()
+    if not uri:
+        return []
+    if uri.startswith(("http://", "https://")):
+        try:
+            health = requests.get(f"{uri.rstrip('/')}/health", timeout=1.5)
+            if health.status_code >= 500:
+                return []
+        except requests.RequestException:
+            return []
+    try:
+        from mlflow import MlflowClient
+        from mlflow.exceptions import MlflowException
+
+        client = MlflowClient(tracking_uri=uri)
+        registered = client.search_registered_models()
+    except (ImportError, OSError, RuntimeError, ValueError, requests.RequestException, MlflowException):
+        return []
+
+    discovered: list[dict[str, object]] = []
+    for rm in registered:
+        model_name = str(getattr(rm, "name", "") or "").strip()
+        if not model_name:
+            continue
+        try:
+            ver = client.get_model_version_by_alias(model_name, "champion")
+        except (MlflowException, KeyError, ValueError, RuntimeError):
+            continue
+
+        run_metrics: dict[str, float] = {}
+        run_tags: dict[str, str] = {}
+        run_params: dict[str, str] = {}
+        run_id = str(getattr(ver, "run_id", "") or "").strip()
+        if run_id:
+            try:
+                run = client.get_run(run_id)
+                run_metrics = {str(k): float(v) for k, v in (run.data.metrics or {}).items()}
+                run_tags = {str(k): str(v) for k, v in (run.data.tags or {}).items()}
+                run_params = {str(k): str(v) for k, v in (run.data.params or {}).items()}
+            except (MlflowException, RuntimeError, ValueError):
+                pass
+
+        ver_tags = {str(k): str(v) for k, v in (getattr(ver, "tags", None) or {}).items()}
+        merged_tags = {**run_tags, **ver_tags}
+        raw_inputs = merged_tags.get("input_tables", "")
+        input_tables = [t.strip() for t in raw_inputs.split(",") if t.strip()]
+        output_table = merged_tags.get("output_table", "").strip()
+        dp_diff = run_metrics.get("demographic_parity_diff")
+        fairlearn_status = merged_tags.get("fairlearn_status") or (
+            "ALERT" if (dp_diff is not None and dp_diff > 0.15) else ("PASS" if dp_diff is not None else "UNAUDITED")
+        )
+        discovered.append(
+            {
+                "name": model_name,
+                "version": str(getattr(ver, "version", "1")),
+                "run_id": run_id,
+                "algorithm": merged_tags.get("algorithm") or run_params.get("algorithm") or "XGBoost",
+                "target": merged_tags.get("target") or "risk_score",
+                "description": str(getattr(ver, "description", "") or getattr(rm, "description", "") or "").strip(),
+                "input_tables": input_tables,
+                "output_table": output_table,
+                "domain_owner": merged_tags.get("domain_owner") or "Provost_Academic_Affairs",
+                "fairlearn_status": fairlearn_status,
+                "demographic_parity_diff": dp_diff,
+                "max_psi": run_metrics.get("max_psi"),
+                "roc_auc": run_metrics.get("roc_auc"),
+                "source_url": f"{mlflow_public_url.rstrip('/')}/#/models/{model_name}",
+                "storage": str(getattr(ver, "source", "") or f"s3://lakehouse-ml-models/{model_name}/"),
+            }
+        )
+    return discovered
+
+
 def load_ml_models(
     headers: dict[str, str],
     owners: dict[str, dict[str, str]],
     model_ids_by_name: dict[str, str],
     *,
     put_fn: PutFn = om_put,
+    tracking_uri: str | None = None,
 ) -> str:
-    """Register MLflow service, L2-isolated XGBoost DFW model entity, and table<->mlModel lineage (#123)."""
+    """Register MLflow service and dynamically sync all `@champion` MLflow models into OpenMetadata `/mlmodels` (#288)."""
     mlflow_public = os.getenv("MLFLOW_PUBLIC_URL", "https://localhost/mlflow").rstrip("/")
-    mlflow_internal = os.getenv("MLFLOW_TRACKING_URI", "http://mlflow:5000").rstrip("/")
+    mlflow_internal = (
+        tracking_uri if tracking_uri is not None else os.getenv("MLFLOW_TRACKING_URI", "http://mlflow:5000")
+    ).rstrip("/")
     put_fn(
         headers,
         "/services/mlmodelServices",
@@ -358,6 +440,64 @@ def load_ml_models(
             "connection": {"config": {"type": "Mlflow", "trackingUri": mlflow_internal, "registryUri": mlflow_internal}},
         },
     )
+
+    champions = discover_champion_mlflow_models(mlflow_internal, mlflow_public_url=mlflow_public)
+    registered_ids: dict[str, str] = {}
+
+    for champ in champions:
+        cname = str(champ["name"])
+        owner_key = str(champ["domain_owner"])
+        owner_ref = owners.get(owner_key) or owners["Provost_Academic_Affairs"]
+        hyperparams: list[dict[str, str]] = [
+            {"name": "registry_alias", "value": "champion"},
+            {"name": "registry_version", "value": str(champ["version"])},
+            {"name": "fairlearn_status", "value": str(champ["fairlearn_status"])},
+        ]
+        if champ["demographic_parity_diff"] is not None:
+            hyperparams.append({"name": "demographic_parity_diff", "value": f"{float(champ['demographic_parity_diff']):.4f}"})  # type: ignore[arg-type]
+        if champ["roc_auc"] is not None:
+            hyperparams.append({"name": "roc_auc", "value": f"{float(champ['roc_auc']):.4f}"})  # type: ignore[arg-type]
+        if champ["max_psi"] is not None:
+            hyperparams.append({"name": "max_psi", "value": f"{float(champ['max_psi']):.4f}"})  # type: ignore[arg-type]
+
+        desc = str(champ["description"]) or (
+            f"MLflow @champion model `{cname}` (v{champ['version']}, Fairlearn={champ['fairlearn_status']})."
+        )
+        res = put_fn(
+            headers,
+            "/mlmodels",
+            {
+                "name": cname,
+                "displayName": cname.replace("_", " ").title(),
+                "description": desc,
+                "algorithm": str(champ["algorithm"]),
+                "target": str(champ["target"]),
+                "mlHyperParameters": hyperparams,
+                "mlStore": {"storage": str(champ["storage"])},
+                "service": "eduoss_mlflow",
+                "domain": "Institutional_Reporting",
+                "owners": [owner_ref],
+                "tags": [
+                    {"tagFQN": "Sensitivity.L2_Internal", "source": "Classification"},
+                    {"tagFQN": "FERPA.T2_Deidentified_Suppressed", "source": "Classification"},
+                ],
+                "sourceUrl": str(champ["source_url"]),
+            },
+        )
+        mid = str(res["id"])
+        registered_ids[cname] = mid
+        for inp_tbl in champ["input_tables"]:  # type: ignore[attr-defined]
+            tbl_key = str(inp_tbl).split(".")[-1]
+            src_id = model_ids_by_name.get(tbl_key)
+            if src_id:
+                put_fn(headers, "/lineage", {"edge": {"fromEntity": {"id": src_id, "type": "table"}, "toEntity": {"id": mid, "type": "mlmodel"}}})
+        out_tbl = str(champ["output_table"]).split(".")[-1] if champ["output_table"] else ""
+        if out_tbl and out_tbl in model_ids_by_name:
+            put_fn(headers, "/lineage", {"edge": {"fromEntity": {"id": mid, "type": "mlmodel"}, "toEntity": {"id": model_ids_by_name[out_tbl], "type": "table"}}})
+
+    if "gateway_dfw_risk_xgboost" in registered_ids:
+        print(f"Synced {len(registered_ids)} MLflow @champion model(s) into OpenMetadata /mlmodels.")
+        return registered_ids["gateway_dfw_risk_xgboost"]
 
     bottlenecks_id = model_ids_by_name.get("mart_course_bottlenecks")
     retention_id = model_ids_by_name.get("mart_ipeds_retention")
@@ -411,7 +551,7 @@ def load_ml_models(
                 {"tagFQN": "Sensitivity.L2_Internal", "source": "Classification"},
                 {"tagFQN": "FERPA.T2_Deidentified_Suppressed", "source": "Classification"},
             ],
-            "sourceUrl": f"{mlflow_public}/",
+            "sourceUrl": f"{mlflow_public}/#/models/gateway_dfw_risk_xgboost",
         },
     )
     ml_id = str(ml_res["id"])
@@ -420,7 +560,7 @@ def load_ml_models(
             put_fn(headers, "/lineage", {"edge": {"fromEntity": {"id": src_id, "type": "table"}, "toEntity": {"id": ml_id, "type": "mlmodel"}}})
     if risk_mart_id:
         put_fn(headers, "/lineage", {"edge": {"fromEntity": {"id": ml_id, "type": "mlmodel"}, "toEntity": {"id": risk_mart_id, "type": "table"}}})
-    print("Loaded eduoss_mlflow service and gateway_dfw_risk_xgboost mlModel lineage into OpenMetadata.")
+    print(f"Loaded eduoss_mlflow service ({len(registered_ids)} dynamic @champion + baseline gateway_dfw_risk_xgboost) into OpenMetadata.")
     return ml_id
 
 

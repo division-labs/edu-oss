@@ -60,6 +60,7 @@ from ml.ml_common import (
     assert_no_direct_pii,
     audit_fairlearn_groups,
     compute_expected_calibration_error,
+    evaluate_feature_and_score_psi,
     generate_explainability_bundle,
     register_model_alias_if_fair,
     render_confusion_matrix_by_stage_png,
@@ -638,10 +639,41 @@ def run_student_retention_lifecycle_pipeline(
             )
         )
 
+        eot_feats = list(MILESTONE_FEATURES["eot"])
+        ref_drift_df = df.iloc[idx_train][eot_feats].copy()
+        cur_drift_df = df.iloc[idx_test][eot_feats].copy()
+        ref_drift_df["risk_prob"] = scored_eot_probs[idx_train]
+        cur_drift_df["risk_prob"] = scored_eot_probs[idx_test]
+        drift_report = evaluate_feature_and_score_psi(
+            ref_drift_df,
+            cur_drift_df,
+            eot_feats,
+            score_col="risk_prob",
+        )
+        drift_status_payload = {
+            "model_name": "student_retention_lifecycle_xgboost",
+            "run_id": run_id,
+            "calibration_ece": milestone_evals["eot"].expected_calibration_error,
+            **drift_report,
+        }
+        drift_status_path = out_dir / "retention_drift_status.json"
+        drift_status_path.write_text(json.dumps(drift_status_payload, indent=2) + "\n", encoding="utf-8")
+
         if mlflow_active and resolved_mlflow_uri is not None and eot_booster is not None:
-            eot_feats = list(MILESTONE_FEATURES["eot"])
             sample_df = df.iloc[idx_test[:5]][eot_feats]
             sig = infer_signature(sample_df, scored_eot_probs[idx_test[:5]])
+            mlflow.log_metric("max_psi", float(drift_report["max_psi"]))  # type: ignore[arg-type]
+            if drift_report["score_psi"] is not None:
+                mlflow.log_metric("score_psi", float(drift_report["score_psi"]))  # type: ignore[arg-type]
+            mlflow.log_metric("roc_auc", float(milestone_evals["eot"].roc_auc))
+            mlflow.log_metric("demographic_parity_diff", float(milestone_evals["eot"].pell_dp_diff))
+            mlflow.set_tag("algorithm", "XGBoost")
+            mlflow.set_tag("target", "attrited_y2")
+            mlflow.set_tag("input_tables", "int_student_term_cohort,mart_ipeds_retention")
+            mlflow.set_tag("output_table", "mart_ipeds_retention")
+            mlflow.set_tag("domain_owner", "Provost_Academic_Affairs")
+            mlflow.set_tag("fairlearn_status", "ALERT" if milestone_evals["eot"].fairness_alert else "PASS")
+            mlflow.set_tag("drift_status", str(drift_report["status"]))
             mlflow_xgboost.log_model(
                 eot_booster,
                 artifact_path="model",
@@ -657,6 +689,7 @@ def run_student_retention_lifecycle_pipeline(
                 ],
             )
             mlflow.log_artifact(str(card_path), artifact_path="model_card")
+            mlflow.log_artifact(str(drift_status_path), artifact_path="drift")
             mlflow.log_artifact(str(prog_png_path), artifact_path="plots")
             mlflow.log_artifact(str(cm_stage_png_path), artifact_path="plots")
             model_versions = MlflowClient(tracking_uri=resolved_mlflow_uri).search_model_versions(
@@ -669,6 +702,7 @@ def run_student_retention_lifecycle_pipeline(
                     "student_retention_lifecycle_xgboost",
                     str(latest_mv.version),
                     fairness_alert=milestone_evals["eot"].fairness_alert,
+                    drift_blocked=bool(drift_report["drift_detected"]),
                 )
 
     minio_logged = False

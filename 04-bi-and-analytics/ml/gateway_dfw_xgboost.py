@@ -526,6 +526,12 @@ def run_gateway_dfw_pipeline(
             mlflow.set_tag("sensitivity_level", "L2_Internal")
             mlflow.set_tag("ferpa_tier", "T2_Deidentified_Suppressed")
             mlflow.set_tag("fairness_alert", str(fairness_alert).lower())
+            mlflow.set_tag("fairlearn_status", "ALERT" if fairness_alert else "PASS")
+            mlflow.set_tag("algorithm", "XGBoost")
+            mlflow.set_tag("target", "high_dfw_risk")
+            mlflow.set_tag("input_tables", "mart_course_bottlenecks,mart_ipeds_retention")
+            mlflow.set_tag("output_table", "mart_ml_gateway_dfw_risk")
+            mlflow.set_tag("domain_owner", "Provost_Academic_Affairs")
             mlflow_xgboost.log_model(
                 booster,
                 artifact_path="model",
