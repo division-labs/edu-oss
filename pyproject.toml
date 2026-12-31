@@ -23,6 +23,7 @@ phase2 = [
   "dagster>=1.8",
   "dagster-dbt>=0.24",
   "dagster-webserver>=1.8",
+  "pandera[pandas]>=0.22",
 ]
 phase6 = [
   "pandas>=2.2",
@@ -37,6 +38,9 @@ ml = [
   "shap>=0.46",
   "fairlearn>=0.12",
   "statsmodels>=0.14",
+  "lifelines>=0.30",
+  "pandera[pandas]>=0.22",
+  "dice-ml>=0.12",
   "imbalanced-learn>=0.13",
   "seaborn>=0.13",
   "mlflow>=3.18.0",
@@ -93,8 +97,10 @@ extraPaths = [
   ".",
   "scripts",
   "02-elt-and-orchestration",
+  "02-elt-and-orchestration/ingestion",
   "03-data-governance/scripts",
   "04-bi-and-analytics",
+  "04-bi-and-analytics/ml",
   "05-service-delivery-and-pm/ticketing",
   "modules/public-collector",
 ]

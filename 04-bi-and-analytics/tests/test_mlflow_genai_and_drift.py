@@ -531,6 +531,8 @@ def test_sql_guard_hardening_and_financial_ratios_null_missing_balance_sheet(tmp
                 "1",
                 "--target-path",
                 str(tmp_path / "dbt_target"),
+                "--log-path",
+                str(tmp_path / "dbt_logs"),
                 "--project-dir",
                 str(DBT_DIR),
                 "--profiles-dir",
