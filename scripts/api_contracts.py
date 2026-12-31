@@ -844,14 +844,14 @@ class SanitizationCertificate(BaseModel):
 
 
 class MlflowExperimentSpec(BaseModel):
-    """Composable Pydantic v2 contract for MLflow experiment metadata and governance tags."""
+    """Composable Pydantic v2 contract for MLflow experiment metadata and taxonomy-resolved governance tags."""
 
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(..., min_length=1, max_length=128)
     description: str = Field(default="", max_length=1000)
-    sensitivity_level: str = Field(default="L2_Internal", max_length=64)
-    ferpa_tier: str = Field(default="T2_Deidentified_Suppressed", max_length=64)
+    sensitivity_level: str = Field(default="", max_length=64)
+    ferpa_tier: str = Field(default="", max_length=64)
     ml_family: str = Field(default="", max_length=64)
     domain_owner: str = Field(default="", max_length=96)
     extra_tags: dict[str, str] = Field(default_factory=dict)
@@ -892,6 +892,8 @@ class MlflowChampionModelRecord(BaseModel):
     input_tables: tuple[str, ...] = ()
     output_table: str = Field(default="", max_length=160)
     domain_owner: str = Field(default="", max_length=96)
+    sensitivity_level: str = Field(default="", max_length=64)
+    ferpa_tier: str = Field(default="", max_length=64)
     fairlearn_status: Literal["PASS", "ALERT", "UNAUDITED"] = "UNAUDITED"
     demographic_parity_diff: float | None = None
     max_psi: float | None = None

@@ -16,7 +16,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from scripts.api_contracts import MlflowChampionModelRecord, MlflowExperimentSpec
-from scripts.governance_manifest import resolve_domain_owner
+from scripts.governance_manifest import resolve_classification_tags, resolve_domain_owner
 from scripts.runtime_env import resolve_duckdb_path, resolve_mlflow_tracking_uri
 
 if TYPE_CHECKING:
@@ -378,6 +378,11 @@ def discover_mlflow_champion_models_rest(
                 fairlearn_status = "ALERT" if dp_diff > 0.15 else "PASS"
             else:
                 fairlearn_status = "UNAUDITED"
+            sens_tag, ferpa_tag = resolve_classification_tags(
+                output_table,
+                explicit_sensitivity=merged_tags.get("sensitivity_level", ""),
+                explicit_ferpa=merged_tags.get("ferpa_tier", ""),
+            )
             discovered.append(
                 MlflowChampionModelRecord(
                     name=model_name,
@@ -393,6 +398,8 @@ def discover_mlflow_champion_models_rest(
                         explicit_owner=merged_tags.get("domain_owner", ""),
                         env_var="EDUOSS_ML_DOMAIN_OWNER",
                     ),
+                    sensitivity_level=sens_tag,
+                    ferpa_tier=ferpa_tag,
                     fairlearn_status=fairlearn_status,
                     demographic_parity_diff=dp_diff,
                     max_psi=run_metrics.get("max_psi"),

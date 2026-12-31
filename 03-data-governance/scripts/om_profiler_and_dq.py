@@ -25,7 +25,11 @@ for _p in (str(REPO_ROOT), _SCRIPTS_DIR):
 from om_http_client import OM_BASE, OM_SESSION, om_put, put_test_case_result
 from runtime_secrets import get_pg_connect_kwargs
 from scripts.api_contracts import MlflowChampionModelRecord
-from scripts.governance_manifest import resolve_domain_owner
+from scripts.governance_manifest import (
+    load_classification_taxonomy,
+    resolve_classification_tags,
+    resolve_domain_owner,
+)
 from scripts.runtime_env import resolve_mlflow_tracking_uri
 from scripts.service_clients import discover_mlflow_champion_models_rest
 from structured_log import get_logger, log_event
@@ -37,8 +41,10 @@ TestResultFn = Callable[[dict[str, str], str, dict[str, Any]], None]
 
 
 def is_sample_data_allowed(sensitivity_level: str | None) -> bool:
-    """Only L1_Public and L2_Internal tables may export sample rows into OpenMetadata."""
-    return sensitivity_level in {"L1_Public", "L2_Internal"}
+    """Only sensitivity tiers flagged `bi_self_service_allowed` in active ClassificationTaxonomy may export sample rows."""
+    if not sensitivity_level:
+        return False
+    return sensitivity_level in load_classification_taxonomy().bi_allowed_sensitivity_tags()
 
 
 def map_dbt_test_to_openmetadata(
@@ -400,6 +406,11 @@ def discover_champion_mlflow_models(
             fairlearn_status = "ALERT" if dp_diff > 0.15 else "PASS"
         else:
             fairlearn_status = "UNAUDITED"
+        sens_tag, ferpa_tag = resolve_classification_tags(
+            output_table,
+            explicit_sensitivity=merged_tags.get("sensitivity_level", ""),
+            explicit_ferpa=merged_tags.get("ferpa_tier", ""),
+        )
         discovered.append(
             MlflowChampionModelRecord(
                 name=model_name,
@@ -415,6 +426,8 @@ def discover_champion_mlflow_models(
                     explicit_owner=merged_tags.get("domain_owner", ""),
                     env_var="EDUOSS_ML_DOMAIN_OWNER",
                 ),
+                sensitivity_level=sens_tag,
+                ferpa_tier=ferpa_tag,
                 fairlearn_status=fairlearn_status,
                 demographic_parity_diff=dp_diff,
                 max_psi=run_metrics.get("max_psi"),
@@ -451,6 +464,7 @@ def load_ml_models(
         svc_payload["owners"] = [svc_owner]
     put_fn(headers, "/services/mlmodelServices", svc_payload)
 
+    tax = load_classification_taxonomy()
     champions = discover_champion_mlflow_models(mlflow_internal, mlflow_public_url=mlflow_public)
     registered_ids: dict[str, str] = {}
 
@@ -463,6 +477,11 @@ def load_ml_models(
             env_var="EDUOSS_ML_DOMAIN_OWNER",
         )
         owner_ref = owners.get(owner_key) or svc_owner
+        champ_sens, champ_ferpa = resolve_classification_tags(
+            out_tbl,
+            explicit_sensitivity=champ.sensitivity_level,
+            explicit_ferpa=champ.ferpa_tier,
+        )
         hyperparams: list[dict[str, str]] = [
             {"name": "registry_alias", "value": "champion"},
             {"name": "registry_version", "value": champ.version},
@@ -489,8 +508,8 @@ def load_ml_models(
             "service": "eduoss_mlflow",
             "domain": "Institutional_Reporting",
             "tags": [
-                {"tagFQN": "Sensitivity.L2_Internal", "source": "Classification"},
-                {"tagFQN": "FERPA.T2_Deidentified_Suppressed", "source": "Classification"},
+                {"tagFQN": tax.openmetadata_tag_fqn("sensitivity", champ_sens), "source": "Classification"},
+                {"tagFQN": tax.openmetadata_tag_fqn("privacy", champ_ferpa), "source": "Classification"},
             ],
             "sourceUrl": champ.source_url,
         }
@@ -536,36 +555,37 @@ def load_ml_models(
         },
     ]
 
-    ml_res = put_fn(
-        headers,
-        "/mlmodels",
-        {
-            "name": "gateway_dfw_risk_xgboost",
-            "displayName": "Gateway & Developmental Course DFW Risk (XGBoost)",
-            "description": (
-                "Strictly L2-isolated XGBoost QuantileDMatrix + Platt-calibrated classifier predicting "
-                "high-DFW bottleneck risk (>=20% DFW) with TreeSHAP explainability and Pell fairness auditing."
-            ),
-            "algorithm": "XGBoost",
-            "target": "high_dfw_risk",
-            "mlFeatures": features,
-            "mlHyperParameters": [
-                {"name": "tree_method", "value": "hist"},
-                {"name": "max_depth", "value": "4"},
-                {"name": "learning_rate", "value": "0.08"},
-                {"name": "calibration", "value": "Platt_Logistic"},
-            ],
-            "mlStore": {"storage": "s3://lakehouse-ml-models/gateway_dfw/"},
-            "service": "eduoss_mlflow",
-            "domain": "Institutional_Reporting",
-            "owners": [owners["Provost_Academic_Affairs"]],
-            "tags": [
-                {"tagFQN": "Sensitivity.L2_Internal", "source": "Classification"},
-                {"tagFQN": "FERPA.T2_Deidentified_Suppressed", "source": "Classification"},
-            ],
-            "sourceUrl": f"{mlflow_public}/#/models/gateway_dfw_risk_xgboost",
-        },
-    )
+    dfw_owner_key = resolve_domain_owner("mart_ml_gateway_dfw_risk", env_var="EDUOSS_ML_DOMAIN_OWNER")
+    dfw_owner_ref = owners.get(dfw_owner_key) or svc_owner
+    dfw_sens, dfw_ferpa = resolve_classification_tags("mart_ml_gateway_dfw_risk")
+    dfw_payload: dict[str, Any] = {
+        "name": "gateway_dfw_risk_xgboost",
+        "displayName": "Gateway & Developmental Course DFW Risk (XGBoost)",
+        "description": (
+            "Strictly BI-isolated XGBoost QuantileDMatrix + Platt-calibrated classifier predicting "
+            "high-DFW bottleneck risk (>=20% DFW) with TreeSHAP explainability and Pell fairness auditing."
+        ),
+        "algorithm": "XGBoost",
+        "target": "high_dfw_risk",
+        "mlFeatures": features,
+        "mlHyperParameters": [
+            {"name": "tree_method", "value": "hist"},
+            {"name": "max_depth", "value": "4"},
+            {"name": "learning_rate", "value": "0.08"},
+            {"name": "calibration", "value": "Platt_Logistic"},
+        ],
+        "mlStore": {"storage": "s3://lakehouse-ml-models/gateway_dfw/"},
+        "service": "eduoss_mlflow",
+        "domain": "Institutional_Reporting",
+        "tags": [
+            {"tagFQN": tax.openmetadata_tag_fqn("sensitivity", dfw_sens), "source": "Classification"},
+            {"tagFQN": tax.openmetadata_tag_fqn("privacy", dfw_ferpa), "source": "Classification"},
+        ],
+        "sourceUrl": f"{mlflow_public}/#/models/gateway_dfw_risk_xgboost",
+    }
+    if dfw_owner_ref is not None:
+        dfw_payload["owners"] = [dfw_owner_ref]
+    ml_res = put_fn(headers, "/mlmodels", dfw_payload)
     ml_id = str(ml_res["id"])
     for src_id in (bottlenecks_id, retention_id):
         if src_id:
@@ -738,7 +758,7 @@ def sync_profiles_sample_data_and_usage(
                     put_fn(headers, f"/tables/{tid}/sampleData", {"columns": s_cols, "rows": sample_rows})
                     sampled += 1
 
-            if schema in {"main_gold", "main_semantic"} and sensitivity in {"L1_Public", "L2_Internal"}:
+            if schema in {"main_gold", "main_semantic"} and is_sample_data_allowed(sensitivity):
                 usage_count = 120 if schema == "main_semantic" else 65
                 OM_SESSION.post(
                     f"{OM_BASE}/usage/table/{tid}",

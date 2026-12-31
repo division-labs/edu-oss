@@ -67,6 +67,7 @@ from ml.ml_common import (
     register_model_alias_if_fair,
     render_confusion_matrix_by_stage_png,
     render_lifecycle_progression_png,
+    resolve_classification_tags,
     resolve_domain_owner,
     tune_and_fit_calibrated_xgb,
     upload_bytes_to_minio,
@@ -403,13 +404,14 @@ def run_student_retention_lifecycle_pipeline(
 
     mlflow_active = resolved_mlflow_uri is not None
     retention_owner = resolve_domain_owner("mart_ipeds_retention", env_var="EDUOSS_ML_DOMAIN_OWNER")
+    retention_sens, retention_ferpa = resolve_classification_tags("mart_ipeds_retention")
     if resolved_mlflow_uri is not None:
         ensure_mlflow_experiment(
             MlflowExperimentSpec(
                 name="eduoss-student-retention-lifecycle",
                 description="Longitudinal 4-milestone (ADM/CEN/MID/EOT) student attrition & retention model with Statsmodels Logit baseline, Fairlearn audit & PSI drift checks.",
-                sensitivity_level="L2_Internal",
-                ferpa_tier="T2_Deidentified_Suppressed",
+                sensitivity_level=retention_sens,
+                ferpa_tier=retention_ferpa,
                 ml_family="tabular_xgboost",
                 domain_owner=retention_owner,
             ),
@@ -431,8 +433,8 @@ def run_student_retention_lifecycle_pipeline(
                 }
             )
             mlflow.log_metric("logit_baseline_auc", logit_auc)
-            mlflow.set_tag("sensitivity_level", "L2_Internal")
-            mlflow.set_tag("ferpa_tier", "T2_Deidentified_Suppressed")
+            mlflow.set_tag("sensitivity_level", retention_sens)
+            mlflow.set_tag("ferpa_tier", retention_ferpa)
             mlflow.set_tag("fairness_framework", "fairlearn.metrics.MetricFrame")
             try:
                 ds_source = source_kind.split(":", 1)[1] if ":" in source_kind else source_kind
@@ -639,8 +641,8 @@ def run_student_retention_lifecycle_pipeline(
             "run_id": run_id,
             "generated_at_utc": datetime.now(UTC).isoformat(),
             "source_kind": source_kind,
-            "sensitivity_level": "L2_Internal",
-            "ferpa_tier": "T2_Deidentified_Suppressed",
+            "sensitivity_level": retention_sens,
+            "ferpa_tier": retention_ferpa,
             "protected_attributes_excluded_from_training": sorted(PROTECTED_ATTRIBUTES),
             "fairness_framework": "fairlearn.metrics.MetricFrame",
             "row_count": len(df),

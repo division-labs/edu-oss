@@ -55,7 +55,11 @@ from mlflow_genai import (
     set_span_token_usage,
 )
 from prompt_registry import get_prompt_catalog
-from scripts.governance_manifest import GlossaryTermSpec, load_governance_manifest
+from scripts.governance_manifest import (
+    GlossaryTermSpec,
+    load_classification_taxonomy,
+    load_governance_manifest,
+)
 from structured_log import append_compact_trace, get_logger, log_event
 
 LOGGER = get_logger("eduoss.eduai.engine")
@@ -101,7 +105,7 @@ DECIDER_FLAGS: tuple[str, ...] = (
     "is_title_iv_aid",
     "is_reidentification_risk",
 )
-AI_ALLOWED_SENSITIVITY = frozenset({"L1_Public", "L2_Internal"})
+AI_ALLOWED_SENSITIVITY = load_classification_taxonomy().ai_allowed_sensitivity_tags()
 AI_ALLOWED_SCHEMAS = ("main_gold", "main_semantic")
 
 
@@ -135,9 +139,10 @@ def load_sensitivity_catalog(
         manifest_path=manifest_path,
         analytics_dir=analytics_dir,
     )
+    allowed_sens = load_classification_taxonomy(repo_root=REPO_ROOT).ai_allowed_sensitivity_tags()
     return gov.get_ai_sensitivity_catalog(
         allowed_schemas=AI_ALLOWED_SCHEMAS,
-        allowed_sensitivities=AI_ALLOWED_SENSITIVITY,
+        allowed_sensitivities=allowed_sens,
     )
 
 

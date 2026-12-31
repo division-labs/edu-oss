@@ -149,7 +149,11 @@ class EffectiveAccess:
             "X-Eduoss-Role": self.legacy_role if self.is_active else "",
             "X-Eduoss-Roles": ",".join(self.role_ids) if self.is_active else "",
             "X-Eduoss-Status": self.status,
-            "X-Eduoss-Max-Tier": self.permissions.data_perimeter.sensitivity_ceiling if self.is_active else "L1_Public",
+            "X-Eduoss-Max-Tier": (
+                self.permissions.data_perimeter.sensitivity_ceiling
+                if self.is_active
+                else load_classification_taxonomy().lowest_sensitivity_tag
+            ),
             "X-Eduoss-Ferpa-Records": "true" if (self.is_active and self.permissions.data_perimeter.allow_ferpa_student_records) else "false",
             "X-Eduoss-Data-Domains": ",".join(self.permissions.data_perimeter.data_domains) if self.is_active else "",
             "X-Eduoss-RLS-Scope": self.permissions.data_perimeter.rls_scope if self.is_active else "",

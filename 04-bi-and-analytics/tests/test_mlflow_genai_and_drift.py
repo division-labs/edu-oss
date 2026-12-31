@@ -520,6 +520,91 @@ def test_domain_owner_resolution_is_configurable_and_never_baked_in(
     assert resolve_domain_owner("nonexistent_custom_model") == "Campus_Default_Steward"
 
 
+def test_custom_nm_classification_taxonomy_propagates_without_hardcoded_tiers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Custom 5-sensitivity x 5-privacy taxonomies (with extra directory flag) flow through MLflow & OpenMetadata sync."""
+    from scripts.governance_manifest import (
+        load_classification_taxonomy,
+        resolve_classification_tags,
+    )
+
+    blueprint = tmp_path / "custom_blueprint"
+    glossary_dir = blueprint / "03-data-governance" / "glossary"
+    glossary_dir.mkdir(parents=True)
+    (glossary_dir / "ferpa_classification_tags.yaml").write_text(
+        """version: "1.0"
+taxonomy:
+  name: custom_campus_5x5
+  sensitivity_axis_label: DataClass
+  privacy_axis_label: PrivacyStatus
+  sensitivity_levels:
+    - tag: P1_Open
+      level: 1
+      short_label: P1
+      ai_allowed: metadata_only_rls
+      bi_self_service_allowed: true
+    - tag: P2_Campus
+      level: 2
+      short_label: P2
+      ai_allowed: metadata_only_rls
+      bi_self_service_allowed: true
+    - tag: P3_Sensitive
+      level: 3
+      short_label: P3
+    - tag: P4_HighRisk
+      level: 4
+      short_label: P4
+    - tag: P5_StatutoryLock
+      level: 5
+      short_label: P5
+  privacy_tiers:
+    - tag: F1_NonStudent
+      level: 1
+      short_label: F1
+    - tag: F2_Suppressed
+      level: 2
+      short_label: F2
+    - tag: F3a_Directory_Public
+      level: 3
+      short_label: F3a
+    - tag: F3b_Directory_Flagged
+      level: 4
+      short_label: F3b
+    - tag: F4_EducationRecord
+      level: 5
+      short_label: F4
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("EDUOSS_BLUEPRINT_DIR", str(blueprint))
+
+    tax = load_classification_taxonomy()
+    assert len(tax.sensitivity_levels) == 5
+    assert len(tax.privacy_tiers) == 5
+    assert tax.bi_allowed_sensitivity_tags() == frozenset({"P1_Open", "P2_Campus"})
+    assert tax.tag_for_level("privacy", 4) == "F3b_Directory_Flagged"
+    assert tax.openmetadata_tag_fqn("sensitivity", "P2_Campus") == "DataClass.P2_Campus"
+    assert tax.openmetadata_tag_fqn("privacy", "F3b_Directory_Flagged") == "PrivacyStatus.F3b_Directory_Flagged"
+
+    sens_tag, priv_tag = resolve_classification_tags(default_sensitivity_rank=2, default_privacy_rank=4)
+    assert (sens_tag, priv_tag) == ("P2_Campus", "F3b_Directory_Flagged")
+
+    from scripts.governance_manifest import load_governance_manifest
+    from om_profiler_and_dq import is_sample_data_allowed
+
+    assert tax.ai_allowed_sensitivity_tags() == frozenset({"P1_Open", "P2_Campus"})
+    assert tax.analyst_allowed_sensitivity_tags(include_highest=False) == frozenset(
+        {"P1_Open", "P2_Campus", "P3_Sensitive", "P4_HighRisk"}
+    )
+    assert tax.analyst_allowed_sensitivity_tags(include_highest=True) == frozenset(
+        {"P1_Open", "P2_Campus", "P3_Sensitive", "P4_HighRisk", "P5_StatutoryLock"}
+    )
+    assert is_sample_data_allowed("P2_Campus") is True
+    assert is_sample_data_allowed("P3_Sensitive") is False
+    assert isinstance(load_governance_manifest(prefer_manifest=False).get_bi_eligible_models(), set)
+
+
 def test_sql_guard_hardening_and_financial_ratios_null_missing_balance_sheet(tmp_path: Path) -> None:
     """Verify AST edge cases, DuckDB engine external-access lock, and NULL scores on missing balance sheet rows."""
     import eduai_engine

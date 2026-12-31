@@ -16,7 +16,7 @@ import os
 from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 
@@ -92,6 +92,42 @@ class ClassificationTaxonomy:
 
     def rank_privacy(self, tag: str) -> int:
         return self.privacy_rank.get(tag, 0)
+
+    def tag_for_level(self, axis: Literal["sensitivity", "privacy"], target_level: int = 2) -> str:
+        """Return the configured tag at `target_level` (or nearest valid tier when custom N/M scales differ)."""
+        tiers = self.sensitivity_levels if axis == "sensitivity" else self.privacy_tiers
+        if not tiers:
+            return "L1_Public" if axis == "sensitivity" else "T1_Non_FERPA"
+        for tier in tiers:
+            if tier.level == target_level:
+                return tier.tag
+        idx = max(0, min(len(tiers) - 1, target_level - 1))
+        return tiers[idx].tag
+
+    def bi_allowed_sensitivity_tags(self) -> frozenset[str]:
+        """Return all sensitivity tags marked `bi_self_service_allowed` in the active taxonomy."""
+        allowed = frozenset(t.tag for t in self.sensitivity_levels if bool(t.bi_self_service_allowed))
+        return allowed or frozenset({self.lowest_sensitivity_tag})
+
+    def ai_allowed_sensitivity_tags(self) -> frozenset[str]:
+        """Return all sensitivity tags marked `ai_allowed` in the active taxonomy."""
+        allowed = frozenset(t.tag for t in self.sensitivity_levels if bool(t.ai_allowed))
+        return allowed or frozenset({self.lowest_sensitivity_tag})
+
+    def analyst_allowed_sensitivity_tags(self, *, include_highest: bool = False) -> frozenset[str]:
+        """Return all sensitivity tags accessible to analysts (excluding `highest_sensitivity_tag` unless `include_highest=True`)."""
+        if include_highest or len(self.sensitivity_levels) <= 1:
+            return frozenset(t.tag for t in self.sensitivity_levels)
+        top = self.highest_sensitivity_tag
+        return frozenset(t.tag for t in self.sensitivity_levels if t.tag != top)
+
+    def openmetadata_tag_fqn(self, axis: Literal["sensitivity", "privacy"], tag: str) -> str:
+        """Format an OpenMetadata classification tag FQN using the active axis label."""
+        prefix = self.sensitivity_axis_label if axis == "sensitivity" else self.privacy_axis_label
+        clean = tag.strip()
+        if "." in clean:
+            return clean
+        return f"{prefix}.{clean}"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -340,11 +376,12 @@ class GovernanceManifest:
         return out
 
     def get_bi_eligible_models(self) -> set[str]:
-        """Return `schema.table` names eligible for the Certified BI DuckDB snapshot (`L1_Public`/`L2_Internal`)."""
+        """Return `schema.table` names eligible for the Certified BI DuckDB snapshot per active ClassificationTaxonomy."""
+        allowed = load_classification_taxonomy().bi_allowed_sensitivity_tags()
         return set(
             self.filter_models(
                 schemas=BI_SCHEMAS,
-                sensitivities=BI_ALLOWED_SENSITIVITY,
+                sensitivities=allowed,
                 resource_types=frozenset({"model"}),
             ).keys()
         )
@@ -356,10 +393,11 @@ class GovernanceManifest:
         or ``""`` for institution-wide KPI views (``sem_enrollment_kpis``). Excludes ``CFO_Budget`` finance marts.
         """
         scoped: dict[str, str] = {}
+        allowed = load_classification_taxonomy().bi_allowed_sensitivity_tags()
         if "main_semantic.sem_enrollment_kpis" in self.models:
             scoped["main_semantic.sem_enrollment_kpis"] = ""
         for fq, spec in sorted(
-            self.filter_models(schemas=BI_SCHEMAS, sensitivities=BI_ALLOWED_SENSITIVITY).items()
+            self.filter_models(schemas=BI_SCHEMAS, sensitivities=allowed).items()
         ):
             if spec.domain_owner == "CFO_Budget":
                 continue
@@ -861,4 +899,36 @@ def resolve_domain_owner(
             if spec.name == clean_tbl and spec.domain_owner:
                 return spec.domain_owner
     return ""
+
+
+def resolve_classification_tags(
+    table_name: str = "",
+    *,
+    explicit_sensitivity: str = "",
+    explicit_ferpa: str = "",
+    default_sensitivity_rank: int = 2,
+    default_privacy_rank: int = 2,
+    repo_root: Path = REPO_ROOT,
+) -> tuple[str, str]:
+    """Resolve `(sensitivity_tag, privacy_tag)` dynamically from explicit values, GovernanceManifest, or ClassificationTaxonomy."""
+    sens = explicit_sensitivity.strip()
+    priv = explicit_ferpa.strip()
+    clean_tbl = table_name.strip().split(".")[-1]
+    if clean_tbl and (not sens or not priv):
+        gov = load_governance_manifest(repo_root=repo_root, prefer_manifest=False)
+        for spec in gov.models.values():
+            if spec.name == clean_tbl:
+                if not sens and spec.sensitivity_level:
+                    sens = spec.sensitivity_level
+                if not priv and spec.ferpa_tier:
+                    priv = spec.ferpa_tier
+                break
+    if not sens or not priv:
+        tax = load_classification_taxonomy(repo_root=repo_root)
+        if not sens:
+            sens = tax.tag_for_level("sensitivity", default_sensitivity_rank)
+        if not priv:
+            priv = tax.tag_for_level("privacy", default_privacy_rank)
+    return sens, priv
+
 

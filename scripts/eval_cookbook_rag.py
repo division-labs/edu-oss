@@ -54,7 +54,7 @@ from ai_assistant.cookbook_rag import (
     has_sufficient_grounding,
 )
 from scripts.api_contracts import MlflowExperimentSpec
-from scripts.governance_manifest import resolve_domain_owner
+from scripts.governance_manifest import resolve_classification_tags, resolve_domain_owner
 from scripts.service_clients import ensure_mlflow_experiment
 from ai_assistant.prompt_registry import clear_prompt_catalog_cache, get_prompt_catalog
 from runtime_env import resolve_blueprint_path, resolve_mlflow_tracking_uri
@@ -813,12 +813,13 @@ def log_report_to_mlflow(
     if uri.startswith("file://"):
         os.environ["MLFLOW_ALLOW_FILE_STORE"] = "true"
     try:
+        rag_sens, rag_ferpa = resolve_classification_tags(default_sensitivity_rank=1, default_privacy_rank=1)
         ensure_mlflow_experiment(
             MlflowExperimentSpec(
                 name=experiment_name,
                 description="Cookbook RAG stage/plugin & prompt benchmark comparisons against production system_baseline.",
-                sensitivity_level="L1_Public",
-                ferpa_tier="T1_Non_FERPA",
+                sensitivity_level=rag_sens,
+                ferpa_tier=rag_ferpa,
                 ml_family="rag_eval",
                 domain_owner=resolve_domain_owner(env_var="EDUOSS_GENAI_DOMAIN_OWNER"),
             ),

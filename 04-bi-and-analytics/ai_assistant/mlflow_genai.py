@@ -34,7 +34,11 @@ from audit_ledger import (
 )
 from prompt_registry import PromptRecipeCatalog, PromptRecipeSpec, PromptTask
 from scripts.api_contracts import MlflowExperimentSpec
-from scripts.governance_manifest import resolve_domain_owner
+from scripts.governance_manifest import (
+    load_classification_taxonomy,
+    resolve_classification_tags,
+    resolve_domain_owner,
+)
 from scripts.runtime_env import resolve_mlflow_tracking_uri
 from scripts.service_clients import ensure_mlflow_experiment, resolve_reachable_mlflow_uri
 
@@ -137,12 +141,13 @@ def _ensure_tracking_uri(uri: str) -> None:
 
 def _ensure_genai_experiment(uri: str, experiment_name: str) -> Any:
     """Create or activate an EduAI GenAI experiment via shared Pydantic `MlflowExperimentSpec`."""
+    sens_tag, ferpa_tag = resolve_classification_tags(default_sensitivity_rank=2, default_privacy_rank=1)
     return ensure_mlflow_experiment(
         MlflowExperimentSpec(
             name=experiment_name,
             description="EduAI System-1 Decider, Text-to-SQL & Cookbook RAG prompt versions, agent traces, and user feedback telemetry.",
-            sensitivity_level="L2_Internal",
-            ferpa_tier="T1_Non_FERPA",
+            sensitivity_level=sens_tag,
+            ferpa_tier=ferpa_tag,
             ml_family="genai_prompts",
             domain_owner=resolve_domain_owner(env_var="EDUOSS_GENAI_DOMAIN_OWNER"),
         ),
@@ -312,6 +317,7 @@ def register_eduai_agent_version(
                 pass
 
         if hasattr(mlflow, "create_external_model"):
+            bi_perim = ",".join(sorted(load_classification_taxonomy().bi_allowed_sensitivity_tags()))
             logged = mlflow.create_external_model(
                 name=agent_name,
                 model_type="agent",
@@ -319,7 +325,7 @@ def register_eduai_agent_version(
                 tags={
                     "eduoss.component": "eduai",
                     "eduoss.bundle_sha256": bundle_sha,
-                    "eduoss.sensitivity_perimeter": "L1_Public,L2_Internal",
+                    "eduoss.sensitivity_perimeter": bi_perim,
                 },
                 experiment_id=exp.experiment_id,
             )
@@ -404,12 +410,13 @@ def sync_benchmark_dataset_to_mlflow(
         if existing:
             ds = genai_datasets.get_dataset(dataset_id=existing[0].dataset_id)
         else:
+            bi_perim = ",".join(sorted(load_classification_taxonomy().bi_allowed_sensitivity_tags()))
             ds = genai_datasets.create_dataset(
                 name=dataset_name,
                 experiment_id=exp.experiment_id,
                 tags={
                     "eduoss.component": "eduai",
-                    "eduoss.sensitivity_perimeter": "L1_Public,L2_Internal",
+                    "eduoss.sensitivity_perimeter": bi_perim,
                 },
             )
         ds.merge_records(records)

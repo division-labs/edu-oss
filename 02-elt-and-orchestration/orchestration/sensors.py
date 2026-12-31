@@ -25,7 +25,7 @@ from orchestration.schedules import full_elt_job, intraday_bi_refresh_job
 from frappe_client import render_ticket_brief_html, render_ticket_brief_text, resolve_steward_title
 from runtime_secrets import get_secret
 from scripts.api_contracts import MlflowExperimentSpec
-from scripts.governance_manifest import resolve_domain_owner
+from scripts.governance_manifest import resolve_classification_tags, resolve_domain_owner
 from scripts.service_clients import ensure_mlflow_experiment, resolve_reachable_mlflow_uri
 from service_urls import resolve_service_url
 
@@ -724,12 +724,13 @@ def evaluate_ml_retention_drift(
             mlflow_logged = False
         else:
             try:
+                drift_sens, drift_ferpa = resolve_classification_tags(default_sensitivity_rank=2, default_privacy_rank=2)
                 ensure_mlflow_experiment(
                     MlflowExperimentSpec(
                         name="eduoss-ml-drift-monitoring",
                         description="Feature/score PSI drift and ECE calibration monitoring gates blocking unfair or drifted @champion promotion.",
-                        sensitivity_level="L2_Internal",
-                        ferpa_tier="T2_Deidentified_Suppressed",
+                        sensitivity_level=drift_sens,
+                        ferpa_tier=drift_ferpa,
                         ml_family="drift_monitoring",
                         domain_owner=resolve_domain_owner(env_var="EDUOSS_ML_DOMAIN_OWNER"),
                     ),
