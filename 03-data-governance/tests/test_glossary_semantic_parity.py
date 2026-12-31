@@ -384,3 +384,39 @@ def test_discover_champion_mlflow_models_degrades_cleanly_without_mlflow_package
     assert models[0].fairlearn_status == "PASS"
 
 
+def test_load_openmetadata_mlmodels_only_flag_syncs_against_existing_tables(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify load_openmetadata_governance.py --mlmodels-only syncs MLflow models without re-pushing 164 tables."""
+    import sys
+
+    if str(REPO_ROOT / "03-data-governance" / "scripts") not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT / "03-data-governance" / "scripts"))
+    import load_openmetadata_governance as lom
+
+    called: list[str] = []
+
+    class _TablesResp:
+        ok = True
+
+        def json(self) -> dict[str, object]:
+            return {
+                "data": [{"name": "mart_ipeds_retention", "id": "tbl-ret"}],
+                "paging": {},
+            }
+
+    monkeypatch.setattr(lom, "om_login", lambda: {"Authorization": "Bearer fake"})
+    monkeypatch.setattr(lom, "load_steward_teams", lambda _h: {"IR_Director": {"id": "team-ir", "type": "team"}})
+    monkeypatch.setattr(lom._OM_SESSION, "get", lambda *_a, **_kw: _TablesResp())
+    monkeypatch.setattr(
+        lom,
+        "load_ml_models",
+        lambda _h, _o, models: called.append(",".join(sorted(models))) or "ml-id",
+    )
+    monkeypatch.setattr(lom, "reindex_search", lambda _h: called.append("reindex"))
+    monkeypatch.setattr(lom, "harden_openmetadata_standup_admin", lambda _h: False)
+
+    lom.main(["--mlmodels-only"])
+    assert called == ["mart_ipeds_retention", "reindex"]
+
+

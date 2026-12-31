@@ -790,6 +790,100 @@ def _bootstrap_tabularis(
     _provision_tabularis_connections(repo_root, env, ui=ui, dev_mount=dev_mount)
 
 
+def _bootstrap_ml(
+    repo_root: Path,
+    env: dict[str, str],
+    ui: StepProgress | None = None,
+    *,
+    dev_mount: bool = False,
+) -> bool:
+    """Seed MLflow 3.x Model Registry (Gateway DFW + Retention Lifecycle), GenAI Prompts & RAG baseline."""
+    mlflow_ctr = _container_name("mlflow")
+    mlflow_probe = subprocess.run(
+        ["docker", "inspect", "--format", "{{.State.Status}}", mlflow_ctr],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if mlflow_probe.returncode != 0:
+        return False
+
+    _wait_for_container_healthy(mlflow_ctr, timeout_s=180)
+    ml_env = {
+        "DUCKDB_PATH": "/app/data/bi/university_lakehouse_bi.duckdb",
+        "MLFLOW_TRACKING_URI": "http://mlflow:5000/mlflow",
+        "MLFLOW_S3_ENDPOINT_URL": "http://minio:9000",
+        "MINIO_ENDPOINT": "http://minio:9000",
+        "MINIO_ML_PIPELINE_ACCESS_KEY": env.get("MINIO_ML_PIPELINE_ACCESS_KEY", ""),
+        "MINIO_ML_PIPELINE_SECRET_KEY": env.get("MINIO_ML_PIPELINE_SECRET_KEY", ""),
+    }
+    dag_ctr = _container_name("dagster-webserver")
+    eduai_ctr = _container_name("eduai")
+
+    ml_chk = _run_bootstrap(repo_root, env, ["check-mlflow"], check=False, dev_mount=dev_mount)
+    if ml_chk.returncode != 0:
+        if ui is not None:
+            ui.update("Seeding MLflow models (Gateway DFW & Retention Lifecycle)")
+        with ThreadPoolExecutor(max_workers=2) as ml_pool:
+            f_dfw = ml_pool.submit(
+                _docker_exec,
+                dag_ctr,
+                ["python", "/app/04-bi-and-analytics/ml/gateway_dfw_xgboost.py", "--no-write-to-duckdb"],
+                env_vars=ml_env,
+                check=False,
+                ui=ui,
+            )
+            ret_pq = repo_root / "data" / "exports" / "ml" / "student_retention_lifecycle.parquet"
+            f_ret = (
+                ml_pool.submit(
+                    _docker_exec,
+                    dag_ctr,
+                    [
+                        "python",
+                        "/app/04-bi-and-analytics/ml/student_retention_lifecycle_xgboost.py",
+                        "--parquet",
+                        "/app/data/exports/ml/student_retention_lifecycle.parquet",
+                    ],
+                    env_vars=ml_env,
+                    check=False,
+                    ui=ui,
+                )
+                if ret_pq.is_file()
+                else None
+            )
+            f_dfw.result()
+            if f_ret is not None:
+                f_ret.result()
+
+    if ui is not None:
+        ui.update("Syncing EduAI prompt catalog, agent version & RAG eval baseline into MLflow 3.x")
+    _docker_exec(
+        eduai_ctr,
+        [
+            "python",
+            "-c",
+            "import sys; sys.path.insert(0, '/app/04-bi-and-analytics/ai_assistant'); "
+            "from prompt_registry import get_prompt_catalog; "
+            "from mlflow_genai import register_eduai_agent_version, sync_catalog_to_mlflow_prompts; "
+            "cat = get_prompt_catalog(); "
+            "mid = register_eduai_agent_version(cat); "
+            "sync_catalog_to_mlflow_prompts(cat, alias='production', agent_model_id=mid)",
+        ],
+        env_vars={"MLFLOW_TRACKING_URI": "http://mlflow:5000/mlflow"},
+        check=False,
+        ui=ui,
+    )
+    if ml_chk.returncode != 0:
+        _docker_exec(
+            eduai_ctr,
+            ["python", "/app/scripts/eval_cookbook_rag.py", "--modes", "fts5", "--mlflow"],
+            env_vars={"MLFLOW_TRACKING_URI": "http://mlflow:5000/mlflow"},
+            check=False,
+            ui=ui,
+        )
+    return True
+
+
 def _bootstrap_consoles(
     repo_root: Path,
     env: dict[str, str],
@@ -799,19 +893,26 @@ def _bootstrap_consoles(
     dev_mount: bool = False,
 ) -> None:
     if ui is None:
-        print("==> [4/5] Bootstrapping Superset, OpenMetadata, Frappe Helpdesk & Tabularis in parallel...")
+        print("==> [4/5] Bootstrapping Superset, OpenMetadata, Frappe Helpdesk, Tabularis & MLflow in parallel...")
     else:
-        ui.update("Bootstrapping Superset, OpenMetadata, Frappe & Tabularis in parallel")
+        ui.update("Bootstrapping Superset, OpenMetadata, Frappe, Tabularis & MLflow in parallel")
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=5) as pool:
         futures = [
             pool.submit(_bootstrap_superset, repo_root, env, ui, dev_mount=dev_mount),
             pool.submit(_bootstrap_openmetadata, repo_root, env, ui, dev_mount=dev_mount),
             pool.submit(_bootstrap_frappe, repo_root, env, ui, dev_mount=dev_mount),
             pool.submit(_bootstrap_tabularis, repo_root, env, fresh_seed, ui, dev_mount=dev_mount),
         ]
+        f_ml = pool.submit(_bootstrap_ml, repo_root, env, ui, dev_mount=dev_mount)
         for fut in futures:
             fut.result()
+        ml_seeded = bool(f_ml.result())
+
+    if ml_seeded:
+        if ui is not None:
+            ui.update("Syncing MLflow @champion models into OpenMetadata /mlmodels")
+        _run_bootstrap(repo_root, env, ["sync-openmetadata-mlmodels"], check=False, dev_mount=dev_mount, ui=ui)
 
     if ui is not None:
         ui.update("Verifying EduOSS Cookbook static site")
@@ -821,53 +922,6 @@ def _bootstrap_consoles(
         check=False,
         ui=ui,
     )
-
-    mlflow_ctr = _container_name("mlflow")
-    mlflow_status = subprocess.run(
-        ["docker", "inspect", "--format", "{{.State.Health.Status}}", mlflow_ctr],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if mlflow_status.returncode == 0 and mlflow_status.stdout.strip() == "healthy":
-        ml_chk = _run_bootstrap(repo_root, env, ["check-mlflow"], check=False, dev_mount=dev_mount)
-        if ml_chk.returncode != 0:
-            if ui is not None:
-                ui.update("Seeding initial MLflow Model Registry run (gateway_dfw_risk_xgboost)")
-            _docker_exec(
-                _container_name("dagster-webserver"),
-                ["python", "/app/04-bi-and-analytics/ml/gateway_dfw_xgboost.py", "--no-write-to-duckdb"],
-                env_vars={
-                    "DUCKDB_PATH": "/app/data/bi/university_lakehouse_bi.duckdb",
-                    "MLFLOW_TRACKING_URI": "http://mlflow:5000/mlflow",
-                    "MLFLOW_S3_ENDPOINT_URL": "http://minio:9000",
-                    "MINIO_ENDPOINT": "http://minio:9000",
-                    "MINIO_ML_PIPELINE_ACCESS_KEY": env.get("MINIO_ML_PIPELINE_ACCESS_KEY", ""),
-                    "MINIO_ML_PIPELINE_SECRET_KEY": env.get("MINIO_ML_PIPELINE_SECRET_KEY", ""),
-                },
-                check=False,
-                ui=ui,
-            )
-        if ui is not None:
-            ui.update("Syncing EduAI prompt catalog & agent version into MLflow 3.x Registry")
-        _docker_exec(
-            _container_name("eduai"),
-            [
-                "python",
-                "-c",
-                "import sys; sys.path.insert(0, '/app/04-bi-and-analytics/ai_assistant'); "
-                "from prompt_registry import get_prompt_catalog; "
-                "from mlflow_genai import register_eduai_agent_version, sync_catalog_to_mlflow_prompts; "
-                "cat = get_prompt_catalog(); "
-                "mid = register_eduai_agent_version(cat); "
-                "sync_catalog_to_mlflow_prompts(cat, alias='production', agent_model_id=mid)",
-            ],
-            env_vars={
-                "MLFLOW_TRACKING_URI": "http://mlflow:5000/mlflow",
-            },
-            check=False,
-            ui=ui,
-        )
 
 
 def _provision_tabularis_connections(

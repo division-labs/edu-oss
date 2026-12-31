@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import sys
@@ -1566,9 +1567,45 @@ def sync_profiles_sample_data_and_usage(
     )
 
 
-def main() -> None:
+def _fetch_existing_table_ids(headers: dict[str, str]) -> dict[str, str]:
+    """Fetch existing OpenMetadata table `{name: id}` map with cursor pagination for incremental `/mlmodels` sync."""
+    table_ids: dict[str, str] = {}
+    after: str | None = None
+    while True:
+        params: dict[str, str | int] = {"limit": 200}
+        if after:
+            params["after"] = after
+        resp = _OM_SESSION.get(f"{OM_BASE}/tables", headers=headers, params=params, timeout=15)
+        if not resp.ok:
+            break
+        body = resp.json()
+        for entry in body.get("data") or []:
+            if isinstance(entry, dict) and entry.get("name") and entry.get("id"):
+                table_ids[str(entry["name"])] = str(entry["id"])
+        after = (body.get("paging") or {}).get("after")
+        if not after:
+            break
+    return table_ids
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Load governance tags, glossary, dbt lineage, and ML models into OpenMetadata.")
+    parser.add_argument(
+        "--mlmodels-only",
+        action="store_true",
+        help="Sync only MLflow @champion models and lineage edges against existing OpenMetadata tables.",
+    )
+    args = parser.parse_args(argv)
+
     hdrs = om_login()
     owners = load_steward_teams(hdrs)
+    if args.mlmodels_only:
+        existing_models = _fetch_existing_table_ids(hdrs)
+        load_ml_models(hdrs, owners, existing_models)
+        reindex_search(hdrs)
+        harden_openmetadata_standup_admin(hdrs)
+        return
+
     user_refs = load_persona_users(hdrs, owners)
     load_ferpa_tags(hdrs)
     load_domains_and_data_products(hdrs, owners)

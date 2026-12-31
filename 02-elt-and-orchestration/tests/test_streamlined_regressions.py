@@ -418,6 +418,7 @@ def test_demo_stack_stage_overlap_and_parallel_bootstrap_barrier(
         mp.setitem(g, "_bootstrap_openmetadata", _ok_om)
         mp.setitem(g, "_bootstrap_frappe", _ok_fr)
         mp.setitem(g, "_bootstrap_tabularis", _fail_tab)
+        mp.setitem(g, "_bootstrap_ml", lambda *_a, **_kw: False)
         mp.setitem(g, "_docker_exec", lambda *_a, **_kw: subprocess.CompletedProcess([], 0))
         with pytest.raises(RuntimeError, match="tabularis-sync-boom"):
             boot_fn(tmp_path, {}, False, None)
