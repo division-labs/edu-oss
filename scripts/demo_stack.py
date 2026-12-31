@@ -855,6 +855,7 @@ def _bootstrap_consoles(
             [
                 "python",
                 "-c",
+                "import sys; sys.path.insert(0, '/app/04-bi-and-analytics/ai_assistant'); "
                 "from prompt_registry import get_prompt_catalog; "
                 "from mlflow_genai import register_eduai_agent_version, sync_catalog_to_mlflow_prompts; "
                 "cat = get_prompt_catalog(); "
