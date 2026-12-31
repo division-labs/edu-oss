@@ -26,6 +26,7 @@ if str(REPO_ROOT) not in sys.path:
 from scripts.runtime_env import is_production_env as is_production_env
 from scripts.runtime_env import resolve_ods_topology
 from scripts.runtime_secrets import get_secret as _resolve_secret
+from scripts.service_clients import create_http_session
 
 MINIO_REQUIRED_BUCKETS: tuple[str, ...] = (
     "lakehouse-bronze",
@@ -201,17 +202,25 @@ def check_frappe_seeded() -> bool:
         return False
 
 
-def check_mlflow_ready(model_name: str = "gateway_dfw_risk_xgboost") -> bool:
-    """Return True when MLflow Model Registry contains the baseline registered model."""
+def check_mlflow_ready(
+    models: tuple[str, ...] = ("gateway_dfw_risk_xgboost", "student_retention_lifecycle_xgboost"),
+) -> bool:
+    """Return True when MLflow Model Registry contains all baseline registered models."""
+    sess = create_http_session(retries=0, default_timeout=(2.0, _PROBE_TIMEOUT_S))
     try:
-        resp = requests.get(
-            "http://mlflow:5000/mlflow/api/2.0/mlflow/registered-models/get",
-            params={"name": model_name},
-            timeout=_PROBE_TIMEOUT_S,
-        )
-        return bool(resp.ok and resp.json().get("registered_model", {}).get("name") == model_name)
+        for model_name in models:
+            resp = sess.get(
+                "http://mlflow:5000/mlflow/api/2.0/mlflow/registered-models/get",
+                params={"name": model_name},
+                timeout=_PROBE_TIMEOUT_S,
+            )
+            if not resp.ok or resp.json().get("registered_model", {}).get("name") != model_name:
+                return False
+        return True
     except (requests.RequestException, ValueError, KeyError, TypeError):
         return False
+    finally:
+        sess.close()
 
 
 def sync_tabularis_instance(
@@ -494,6 +503,7 @@ def main(argv: list[str] | None = None) -> int:
             "seed-superset",
             "check-openmetadata",
             "seed-openmetadata",
+            "sync-openmetadata-mlmodels",
             "check-frappe",
             "seed-frappe",
             "configure-frappe-oidc",
@@ -529,6 +539,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if check_openmetadata_ready() else 1
     if args.command == "seed-openmetadata":
         _run_repo_script("03-data-governance/scripts/load_openmetadata_governance.py")
+        return 0
+    if args.command == "sync-openmetadata-mlmodels":
+        _run_repo_script("03-data-governance/scripts/load_openmetadata_governance.py", ["--mlmodels-only"])
         return 0
     if args.command == "check-frappe":
         return 0 if check_frappe_seeded() else 1
