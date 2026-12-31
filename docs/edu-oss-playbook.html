@@ -741,7 +741,7 @@
         <tr>
           <td><strong>Governance &amp; Catalog</strong></td>
           <td>Collibra, Alation, Atlan, Informatica CDGC</td>
-          <td>OpenMetadata 1.5.10 (<code>L1</code>–<code>L4</code> &times; <code>T1</code>–<code>T4</code> + <code>mlModels</code>)</td>
+          <td>OpenMetadata 1.5.10 (<code>L1</code>–<code>L4</code> &amp; <code>T1</code>–<code>T4</code> + <code>mlModels</code>)</td>
           <td>Draft glossary definitions, suggest FERPA/PII tags, summarize lineage impacts</td>
         </tr>
         <tr>
@@ -1248,7 +1248,7 @@
       </ul>
     </li>
     <li><strong>Extensible Business Glossary &amp; CI Parity</strong> (<code>glossary/higher_ed_business_glossary.yaml</code>): Define explicit named variants (&ldquo;IPEDS Official Census Headcount&rdquo; vs. &ldquo;State Funding Headcount&rdquo;, <code>headcount_by_student_campus</code> vs. <code>sch_by_class_campus</code>, <code>amended_grade</code> vs. <code>final_grade</code>, <code>UNRESTRICTED_OP</code> vs. <code>RESTRICTED_ENDOW</code> aid), formulas, snapshot rules, dual-axis tags, and canonical Domain Owners across an extensible starter catalog (covering FTFT Cohort, Retention, 6-Year Graduation, Census Headcount, SCH, FTE, Dual-Enrolled High Schoolers, DFW Rate, NTR, Discount Rate, Pell/First-Gen, Equity Gap, Small-Cell Suppression, Calendar Spine, Admissions Funnel/Yield, IPEDS Race Rollup, ACTS Cohort, Survey Eligibility/Cooldown, and Snapshot Restatement), gated by CI parity across all Gold (<code>ir</code>, <code>federal</code>, <code>cds</code>) and <code>semantic</code> models.</li>
-    <li><strong>Dual-Axis Classification</strong> (<code>glossary/ferpa_classification_tags.yaml</code>): Grounded in U.S. Dept. of Education SPPO / NCES PTAC guidance (2012, 2015), NIST IR 8496 (IPD), UC BFB IS-3 (P1–P4), Penn State AD95, and UT Austin IRUSP Standard 9, <code>edu-oss</code> separates statute-agnostic operational sensitivity (security controls &amp; BI/AI perimeter) from statutory FERPA status (34 CFR Part 99). Because FERPA itself defines legal disclosure statuses rather than numbered security tiers, <code>T1</code>–<code>T4</code> serve as ordinal OpenMetadata sorting prefixes over those four statutory categories, independent of <code>L1</code>–<code>L4</code> (for example, <code>mart_net_tuition_aid</code> is <code>L2_Internal &times; T1_Non_FERPA</code> while <code>mart_ipeds_retention</code> is <code>L2_Internal &times; T2_Deidentified_Suppressed</code>):</li>
+    <li><strong>Independent Classification Axes</strong> (<code>glossary/ferpa_classification_tags.yaml</code>): Grounded in U.S. Dept. of Education SPPO / NCES PTAC guidance (2012, 2015), NIST IR 8496 (IPD), UC BFB IS-3 (P1–P4), Penn State AD95, and UT Austin IRUSP Standard 9, <code>edu-oss</code> separates statute-agnostic operational sensitivity (security controls &amp; BI/AI perimeter) from statutory FERPA status (34 CFR Part 99) as two independent, side-by-side tag axes. Because FERPA itself defines legal disclosure statuses rather than numbered security tiers, <code>T1</code>–<code>T4</code> serve as ordinal OpenMetadata sorting prefixes over those four statutory categories, independent of <code>L1</code>–<code>L4</code> (for example, <code>mart_net_tuition_aid</code> carries <code>L2_Internal</code> &middot; <code>T1_Non_FERPA</code> while <code>mart_ipeds_retention</code> carries <code>L2_Internal</code> &middot; <code>T2_Deidentified_Suppressed</code>):</li>
   </ol>
 
   <div class="table-wrap">
