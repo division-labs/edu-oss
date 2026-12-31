@@ -80,7 +80,11 @@ from scripts.api_contracts import MlflowExperimentSpec as MlflowExperimentSpec
 from scripts.governance_manifest import (
     BASELINE_DIRECT_PII_COLUMNS as FORBIDDEN_PII_COLUMNS,
 )
-from scripts.governance_manifest import load_governance_manifest, resolve_domain_owner
+from scripts.governance_manifest import (
+    load_governance_manifest,
+    resolve_classification_tags,
+    resolve_domain_owner,
+)
 from scripts.runtime_secrets import get_minio_client
 from scripts.service_clients import (
     ensure_mlflow_experiment,
@@ -1742,12 +1746,13 @@ def compute_longitudinal_term_metrics(
         )
 
     if tracking_uri and rows:
+        sens_tag, ferpa_tag = resolve_classification_tags(default_sensitivity_rank=2, default_privacy_rank=2)
         ensure_mlflow_experiment(
             MlflowExperimentSpec(
                 name=experiment_name,
                 description="Longitudinal calibration & Fairlearn parity backfill across realized academic term milestones.",
-                sensitivity_level="L2_Internal",
-                ferpa_tier="T2_Deidentified_Suppressed",
+                sensitivity_level=sens_tag,
+                ferpa_tier=ferpa_tag,
                 domain_owner=resolve_domain_owner(env_var="EDUOSS_ML_DOMAIN_OWNER"),
             ),
             tracking_uri=tracking_uri,

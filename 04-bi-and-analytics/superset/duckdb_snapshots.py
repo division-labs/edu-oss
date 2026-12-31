@@ -15,9 +15,8 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.governance_manifest import (
-    ANALYST_ALLOWED_SENSITIVITY,
-    BI_ALLOWED_SENSITIVITY,
     DEFAULT_COLUMN_CATALOG_REL,
+    load_classification_taxonomy,
     load_governance_manifest,
 )
 from scripts.runtime_env import resolve_blueprint_path
@@ -84,22 +83,23 @@ def get_bi_eligible_models(
     manifest_path: Path = DBT_MANIFEST,
     analytics_dir: Path = DBT_ANALYTICS_DIR,
 ) -> set[tuple[str, str]]:
-    """Return `(schema, table_name)` pairs strictly in `L1_Public` or `L2_Internal`."""
+    """Return `(schema, table_name)` pairs permitted for BI self-service per active ClassificationTaxonomy."""
     gov = load_governance_manifest(
         repo_root=REPO_ROOT,
         manifest_path=manifest_path,
         analytics_dir=analytics_dir,
     )
+    allowed = load_classification_taxonomy(repo_root=REPO_ROOT).bi_allowed_sensitivity_tags()
     eligible: set[tuple[str, str]] = {
         (spec.schema, spec.name)
         for spec in gov.filter_models(
             schemas=BI_SCHEMAS,
-            sensitivities=BI_ALLOWED_SENSITIVITY,
+            sensitivities=allowed,
             resource_types=frozenset({"model"}),
         ).values()
     }
     if not eligible:
-        raise RuntimeError("No L1_Public/L2_Internal Gold or Semantic models found for BI export.")
+        raise RuntimeError("No BI-eligible Gold or Semantic models found for BI export.")
     return eligible
 
 
@@ -157,7 +157,9 @@ def get_analyst_eligible_models(
         manifest_path=manifest_path,
         analytics_dir=analytics_dir,
     )
-    allowed_sens = ANALYST_ALLOWED_SENSITIVITY | {"L4_Restricted"} if allow_l4 else ANALYST_ALLOWED_SENSITIVITY
+    allowed_sens = load_classification_taxonomy(repo_root=REPO_ROOT).analyst_allowed_sensitivity_tags(
+        include_highest=allow_l4
+    )
     eligible: dict[str, set[str]] = {"main_snapshots": set(), "main_silver": set()}
 
     for spec in gov.models.values():

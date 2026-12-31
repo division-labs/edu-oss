@@ -55,6 +55,7 @@ from ml.ml_common import (
     generate_explainability_bundle,
     probe_mlflow_tracking_uri,
     register_model_alias_if_fair,
+    resolve_classification_tags,
     resolve_domain_owner,
     tune_and_fit_calibrated_xgb,
     upload_bytes_to_minio,
@@ -437,12 +438,13 @@ def run_gateway_dfw_pipeline(
             con_w.close()
 
     domain_owner = resolve_domain_owner("mart_ml_gateway_dfw_risk", env_var="EDUOSS_ML_DOMAIN_OWNER")
+    dfw_sens, dfw_ferpa = resolve_classification_tags("mart_ml_gateway_dfw_risk")
     model_card = {
         "model_name": "gateway_dfw_risk_xgboost",
         "run_id": run_id,
         "scored_at_utc": scored_utc,
-        "sensitivity_level": "L2_Internal",
-        "ferpa_tier": "T2_Deidentified_Suppressed",
+        "sensitivity_level": dfw_sens,
+        "ferpa_tier": dfw_ferpa,
         "domain_owner": domain_owner,
         "algorithm": "XGBoost QuantileDMatrix + Platt Calibration",
         "target_definition": f"dfw_rate_pct >= {HIGH_DFW_THRESHOLD_PCT}",
@@ -496,8 +498,8 @@ def run_gateway_dfw_pipeline(
             MlflowExperimentSpec(
                 name="eduoss-gateway-dfw-risk",
                 description="Calibrated XGBoost gateway course DFW bottleneck risk classifier with SHAP explainability & Fairlearn equity checks.",
-                sensitivity_level="L2_Internal",
-                ferpa_tier="T2_Deidentified_Suppressed",
+                sensitivity_level=dfw_sens,
+                ferpa_tier=dfw_ferpa,
                 ml_family="tabular_xgboost",
                 domain_owner=domain_owner,
             ),
@@ -519,8 +521,8 @@ def run_gateway_dfw_pipeline(
                     "equalized_opportunity_diff": eo_diff,
                 }
             )
-            mlflow.set_tag("sensitivity_level", "L2_Internal")
-            mlflow.set_tag("ferpa_tier", "T2_Deidentified_Suppressed")
+            mlflow.set_tag("sensitivity_level", dfw_sens)
+            mlflow.set_tag("ferpa_tier", dfw_ferpa)
             mlflow.set_tag("fairness_alert", str(fairness_alert).lower())
             mlflow.set_tag("fairlearn_status", "ALERT" if fairness_alert else "PASS")
             mlflow.set_tag("algorithm", "XGBoost")

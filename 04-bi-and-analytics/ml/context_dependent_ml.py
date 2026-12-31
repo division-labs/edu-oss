@@ -38,6 +38,7 @@ from ml.ml_common import (
     compute_expected_calibration_error,
     ensure_mlflow_experiment,
     probe_mlflow_tracking_uri,
+    resolve_classification_tags,
     resolve_domain_owner,
     tune_and_fit_calibrated_xgb,
 )
@@ -194,12 +195,13 @@ def train_calibrated_binary_classifier(
     mlflow_logged = False
     uri = probe_mlflow_tracking_uri(mlflow_tracking_uri) if mlflow_tracking_uri else None
     if uri:
+        ctx_sens, ctx_ferpa = resolve_classification_tags(default_sensitivity_rank=2, default_privacy_rank=2)
         ensure_mlflow_experiment(
             MlflowExperimentSpec(
                 name=experiment_name,
                 description="Calibrated Higher-Ed context-dependent binary classifier with Fairlearn equity audit.",
-                sensitivity_level="L2_Internal",
-                ferpa_tier="T2_Deidentified_Suppressed",
+                sensitivity_level=ctx_sens,
+                ferpa_tier=ctx_ferpa,
                 ml_family="tabular_xgboost",
                 domain_owner=resolve_domain_owner(env_var="EDUOSS_ML_DOMAIN_OWNER"),
             ),
