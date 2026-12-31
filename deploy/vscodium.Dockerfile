@@ -12,6 +12,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     VIRTUAL_ENV=/opt/eduoss-venv \
     JUPYTER_PATH=/opt/eduoss-venv/share/jupyter \
     JUPYTER_RUNTIME_DIR=/tmp/jupyter-runtime \
+    GIT_CONFIG_GLOBAL=/home/eduoss/.config/git/config \
     PATH="/opt/eduoss-venv/bin:${PATH}"
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -38,14 +39,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -f /tmp/vscodium.tar.gz /tmp/vscodium.sha256 \
     && groupadd --gid 1000 eduoss \
     && useradd --uid 1000 --gid eduoss --create-home --shell /bin/bash eduoss \
-    && mkdir -p /home/eduoss/workspace/projects /home/eduoss/workspace/ml /home/eduoss/workspace/ai_prompts /home/eduoss/workspace/statutory_reporting /home/eduoss/workspace/exports /home/eduoss/workspace/scratch /home/eduoss/.vscodium-server/data/User /home/eduoss/.vscodium-server/data/Machine \
+    && mkdir -p /home/eduoss/workspace/projects /home/eduoss/workspace/ml /home/eduoss/workspace/ai_prompts /home/eduoss/workspace/statutory_reporting /home/eduoss/workspace/exports /home/eduoss/workspace/scratch /home/eduoss/git-origin /home/eduoss/.vscodium-server/data/User /home/eduoss/.vscodium-server/data/Machine \
     && chown -R 1000:1000 /opt/vscodium /opt/eduoss-vscodium /opt/eduoss-venv /home/eduoss
 
 COPY deploy/vscodium/patch_webview.py /tmp/patch_webview.py
 RUN python3 /tmp/patch_webview.py && rm -f /tmp/patch_webview.py && chown -R 1000:1000 /opt/vscodium
 
 COPY deploy/vscodium/settings.json /opt/eduoss-vscodium/default-settings.json
-RUN printf '#!/bin/sh\nset -e\nmkdir -p /home/eduoss/.vscodium-server/data/Machine /home/eduoss/.vscodium-server/data/User\nmachine_cfg="/home/eduoss/.vscodium-server/data/Machine/settings.json"\nuser_cfg="/home/eduoss/.vscodium-server/data/User/settings.json"\nif [ -d "$machine_cfg" ]; then rmdir "$machine_cfg" 2>/dev/null || rm -rf "$machine_cfg"; fi\ncp /opt/eduoss-vscodium/default-settings.json "$machine_cfg"\nif [ -d "$user_cfg" ]; then rmdir "$user_cfg" 2>/dev/null || rm -rf "$user_cfg"; fi\nif [ ! -s "$user_cfg" ]; then printf "{}\\n" > "$user_cfg"; fi\nexec /opt/vscodium/bin/codium-server "$@"\n' > /opt/eduoss-vscodium/entrypoint.sh \
+RUN printf 'export PATH="/opt/eduoss-venv/bin:${PATH}"\n' > /etc/profile.d/eduoss-venv.sh \
+    && chmod 644 /etc/profile.d/eduoss-venv.sh \
+    && printf 'export PATH="/opt/eduoss-venv/bin:${PATH}"\n' >> /home/eduoss/.bashrc \
+    && chown 1000:1000 /home/eduoss/.bashrc \
+    && printf '#!/bin/sh\nset -e\nmkdir -p /home/eduoss/.vscodium-server/data/Machine /home/eduoss/.vscodium-server/data/User /home/eduoss/.config/git\nmachine_cfg="/home/eduoss/.vscodium-server/data/Machine/settings.json"\nuser_cfg="/home/eduoss/.vscodium-server/data/User/settings.json"\nif [ -d "$machine_cfg" ]; then rmdir "$machine_cfg" 2>/dev/null || rm -rf "$machine_cfg"; fi\ncp /opt/eduoss-vscodium/default-settings.json "$machine_cfg"\nif [ -d "$user_cfg" ]; then rmdir "$user_cfg" 2>/dev/null || rm -rf "$user_cfg"; fi\nif [ ! -s "$user_cfg" ]; then printf "{}\\n" > "$user_cfg"; fi\ngit config --global --add safe.directory "*"\ngit config --global init.defaultBranch main\ngit_email="${EDUOSS_WORKSPACE_USER:-analyst@eduoss.local}"\ngit_name="${git_email%%%%@*}"\ngit config --global user.email "$git_email"\ngit config --global user.name "$git_name"\nbare_origin="/home/eduoss/git-origin/campus-workspace.git"\nif [ -w "/home/eduoss/git-origin" ] && [ ! -f "$bare_origin/HEAD" ]; then\n  git init --bare --initial-branch=main "$bare_origin" >/dev/null 2>&1 || true\nfi\nexec /opt/vscodium/bin/codium-server "$@"\n' > /opt/eduoss-vscodium/entrypoint.sh \
     && chmod +x /opt/eduoss-vscodium/entrypoint.sh \
     && chown -R 1000:1000 /opt/eduoss-vscodium
 

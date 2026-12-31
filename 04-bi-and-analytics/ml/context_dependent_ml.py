@@ -13,13 +13,13 @@ import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol, cast
 
 import dice_ml
 import mlflow
 import numpy as np
 import pandas as pd
 import statsmodels.api as sm
-import xgboost as xgb
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import brier_score_loss, roc_auc_score
 from sklearn.model_selection import train_test_split
@@ -35,7 +35,8 @@ from ml_common import (
     FAIRNESS_PARITY_ALERT_THRESHOLD,
     audit_fairlearn_groups,
     compute_expected_calibration_error,
-    resolve_mlflow_tracking_uri,
+    probe_mlflow_tracking_uri,
+    tune_and_fit_calibrated_xgb,
 )
 from pandera_contracts import validate_ml_feature_dataframe
 
@@ -126,42 +127,6 @@ class CounterfactualExplanationSummary:
     counterfactuals_df: pd.DataFrame
 
 
-def _fit_calibrated_xgb(
-    x_train: np.ndarray,
-    y_train: np.ndarray,
-    x_test: np.ndarray,
-    feature_names: list[str],
-    *,
-    xgb_params: Mapping[str, object] | None = None,
-    num_boost_round: int = 60,
-    random_state: int = 42,
-) -> tuple[xgb.Booster, np.ndarray]:
-    """Train hist XGBoost and calibrate on raw log-odds (`output_margin=True`)."""
-    idx_sub = np.arange(x_train.shape[0])
-    i_fit, i_cal = train_test_split(
-        idx_sub,
-        test_size=0.25,
-        random_state=random_state,
-        stratify=y_train if np.unique(y_train).size == 2 else None,
-    )
-    dtrain = xgb.QuantileDMatrix(x_train[i_fit], label=y_train[i_fit], feature_names=feature_names)
-    dcal = xgb.DMatrix(x_train[i_cal], feature_names=feature_names)
-    dtest = xgb.DMatrix(x_test, feature_names=feature_names)
-    params = dict(DEFAULT_XGB_PARAMS)
-    if xgb_params:
-        params.update(xgb_params)
-    booster = xgb.train(params, dtrain, num_boost_round=num_boost_round)
-    if np.unique(y_train[i_cal]).size > 1:
-        m_cal = np.asarray(booster.predict(dcal, output_margin=True), dtype=np.float64)
-        m_test = np.asarray(booster.predict(dtest, output_margin=True), dtype=np.float64)
-        cal = LogisticRegression(solver="lbfgs")
-        cal.fit(m_cal.reshape(-1, 1), y_train[i_cal])
-        probs = np.asarray(cal.predict_proba(m_test.reshape(-1, 1))[:, 1], dtype=np.float64)
-    else:
-        probs = np.asarray(booster.predict(dtest), dtype=np.float64)
-    return booster, probs
-
-
 def train_calibrated_binary_classifier(
     df: pd.DataFrame,
     *,
@@ -169,8 +134,10 @@ def train_calibrated_binary_classifier(
     target_col: str,
     sensitive_col: str,
     bounds: Mapping[str, tuple[float | None, float | None]] | None = None,
+    tune_hyperparameters: bool = True,
+    param_distributions: Mapping[str, object] | None = None,
     xgb_params: Mapping[str, object] | None = None,
-    num_boost_round: int = 60,
+    num_boost_round: int = 75,
     test_size: float = 0.25,
     decision_threshold: float = 0.50,
     random_state: int = 42,
@@ -180,7 +147,7 @@ def train_calibrated_binary_classifier(
     extra_metrics: Mapping[str, float] | None = None,
     extra_tags: Mapping[str, str] | None = None,
 ) -> BinaryClassificationAuditReport:
-    """Validate, train, Platt-calibrate, Fairlearn-audit, and optionally log any binary Higher-Ed classifier."""
+    """Validate, tune via Successive Halving (`neg_log_loss`), Platt-calibrate, Fairlearn-audit, and log."""
     features = tuple(feature_cols)
     validate_ml_feature_dataframe(df, required_columns=(*features, target_col, sensitive_col), bounds=bounds)
     work = pd.DataFrame(df[[*features, target_col, sensitive_col]]).dropna().copy()
@@ -189,21 +156,31 @@ def train_calibrated_binary_classifier(
     sens_all = np.asarray(work[sensitive_col].astype(str), dtype=object)
 
     idx = np.arange(len(work))
-    i_tr, i_te = train_test_split(
+    i_tr_full, i_te = train_test_split(
         idx,
         test_size=test_size,
         random_state=random_state,
         stratify=y_all if np.unique(y_all).size == 2 else None,
     )
-    _, probs_te = _fit_calibrated_xgb(
-        x_all[i_tr],
-        y_all[i_tr],
-        x_all[i_te],
-        list(features),
+    i_fit, i_cal = train_test_split(
+        i_tr_full,
+        test_size=0.25,
+        random_state=random_state,
+        stratify=y_all[i_tr_full] if np.unique(y_all[i_tr_full]).size == 2 else None,
+    )
+    fitted = tune_and_fit_calibrated_xgb(
+        x_all[i_fit],
+        y_all[i_fit],
+        x_all[i_cal],
+        y_all[i_cal],
+        features,
+        tune_hyperparameters=tune_hyperparameters and xgb_params is None,
+        param_distributions=param_distributions,
         xgb_params=xgb_params,
         num_boost_round=num_boost_round,
         random_state=random_state,
     )
+    probs_te = fitted.predict_proba(x_all[i_te])
     preds_te = (probs_te >= decision_threshold).astype(np.int64)
     auc = round(float(np.asarray(roc_auc_score(y_all[i_te], probs_te)).item()), 6) if np.unique(y_all[i_te]).size == 2 else 0.5
     brier = round(float(brier_score_loss(y_all[i_te], probs_te)), 6)
@@ -212,7 +189,7 @@ def train_calibrated_binary_classifier(
     fairness_alert = dp_diff > FAIRNESS_PARITY_ALERT_THRESHOLD or eo_diff > FAIRNESS_PARITY_ALERT_THRESHOLD
 
     mlflow_logged = False
-    uri = resolve_mlflow_tracking_uri(mlflow_tracking_uri) if mlflow_tracking_uri else None
+    uri = probe_mlflow_tracking_uri(mlflow_tracking_uri) if mlflow_tracking_uri else None
     if uri:
         if mlflow.get_tracking_uri() != uri:
             mlflow.set_tracking_uri(uri)
@@ -421,6 +398,27 @@ def simulate_aid_yield_what_if(
     return scenarios
 
 
+class _DiceCounterfactualExample(Protocol):
+    final_cfs_df: pd.DataFrame | None
+
+
+class _DiceCounterfactualResult(Protocol):
+    cf_examples_list: Sequence[_DiceCounterfactualExample]
+
+
+class _DiceExplainerProtocol(Protocol):
+    def generate_counterfactuals(
+        self,
+        query_instances: pd.DataFrame,
+        *,
+        total_CFs: int,
+        desired_class: int | str,
+        features_to_vary: list[str] | str,
+        permitted_range: dict[str, list[float]] | None,
+        random_seed: int | None,
+    ) -> _DiceCounterfactualResult: ...
+
+
 def generate_tabular_counterfactuals(
     df: pd.DataFrame,
     query_instances: pd.DataFrame,
@@ -454,8 +452,8 @@ def generate_tabular_counterfactuals(
     validate_ml_feature_dataframe(df, required_columns=(*features_tuple, target_col), bounds=bounds)
     validate_ml_feature_dataframe(query_instances, required_columns=features_tuple, bounds=bounds)
 
-    train_df = df[[*features_tuple, target_col]].dropna().copy()
-    q_df = query_instances[list(features_tuple)].dropna().reset_index(drop=True).copy()
+    train_df = pd.DataFrame(df[[*features_tuple, target_col]]).dropna().copy()
+    q_df = pd.DataFrame(query_instances[list(features_tuple)]).dropna().reset_index(drop=True).copy()
     if q_df.empty:
         raise ValueError("query_instances contains zero complete rows.")
 
@@ -477,7 +475,7 @@ def generate_tabular_counterfactuals(
         outcome_name=target_col,
     )
     d_model = dice_ml.Model(model=clf, backend=backend)
-    explainer = dice_ml.Dice(d_data, d_model, method=method)
+    explainer = cast(_DiceExplainerProtocol, dice_ml.Dice(d_data, d_model, method=method))
 
     ranges = (
         {k: [float(v[0]), float(v[1])] for k, v in permitted_range.items()}
@@ -487,8 +485,8 @@ def generate_tabular_counterfactuals(
     cf_result = explainer.generate_counterfactuals(
         q_df,
         total_CFs=total_cfs,
-        desired_class=desired_class,  # type: ignore[arg-type]
-        features_to_vary=list(features_to_vary),  # type: ignore[arg-type]
+        desired_class=desired_class,
+        features_to_vary=list(features_to_vary),
         permitted_range=ranges,
         random_seed=random_seed,
     )

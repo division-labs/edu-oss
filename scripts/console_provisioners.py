@@ -436,10 +436,15 @@ def run_build_snapshots() -> None:
     bi_root = str(REPO_ROOT / "04-bi-and-analytics")
     if bi_root not in sys.path:
         sys.path.insert(0, bi_root)
-    from superset.duckdb_snapshots import build_analyst_duckdb_snapshot, build_bi_duckdb_snapshot
+    from superset.duckdb_snapshots import (
+        build_analyst_duckdb_snapshot,
+        build_bi_duckdb_snapshot,
+        materialize_workspace_sql_exports,
+    )
 
     build_bi_duckdb_snapshot()
     build_analyst_duckdb_snapshot()
+    materialize_workspace_sql_exports()
 
 
 def warm_frappe_workers() -> None:

@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import io
 import logging
+import math
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol, cast
 
 import matplotlib
 
@@ -15,9 +18,11 @@ matplotlib.use("Agg")
 import matplotlib.font_manager as fm
 import matplotlib.gridspec as gridspec
 import matplotlib.pyplot as plt
+import mlflow
 import numpy as np
 import requests
 import seaborn as sns
+import xgboost as xgb
 from fairlearn.metrics import (
     MetricFrame,
     count as fl_count,
@@ -30,12 +35,14 @@ from fairlearn.metrics import (
 from matplotlib.axes import Axes
 from matplotlib.colors import LinearSegmentedColormap, Normalize
 from matplotlib.patches import Rectangle
-from minio import Minio
 from minio.error import S3Error
 from mlflow import MlflowClient
-import mlflow
 from numpy.typing import NDArray
+from scipy.stats import loguniform, randint, uniform
+from sklearn.experimental import enable_halving_search_cv  # noqa: F401
+from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import average_precision_score, confusion_matrix, precision_recall_curve
+from sklearn.model_selection import HalvingRandomSearchCV, StratifiedGroupKFold, StratifiedKFold
 
 _PREFERRED_SANS = ("Inter", "Helvetica Neue", "Avenir Next", "Lato", "Arial", "DejaVu Sans")
 _AVAILABLE_FONTS = {f.name for f in fm.fontManager.ttflist}
@@ -57,47 +64,15 @@ plt.rcParams.update(
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+for _root_cand in (REPO_ROOT, Path("/app")):
+    if (_root_cand / "scripts").is_dir() and str(_root_cand) not in sys.path:
+        sys.path.insert(0, str(_root_cand))
 
-try:
-    from scripts.governance_manifest import (
-        BASELINE_DIRECT_PII_COLUMNS as _BASELINE_DIRECT_PII,
-    )
-    from scripts.governance_manifest import (
-        load_governance_manifest as _load_governance_manifest,
-    )
-    from scripts.runtime_secrets import get_secret as _get_secret
-except ImportError:
-    _BASELINE_DIRECT_PII = frozenset(
-        {
-            "person_id",
-            "canonical_person_id",
-            "university_id",
-            "constituent_id",
-            "ssn",
-            "plaintext_ssn",
-            "social_security_number",
-            "raw_ssn",
-            "ssn_hash",
-            "email",
-            "email_address",
-            "first_name",
-            "last_name",
-            "legal_first_name",
-            "legal_last_name",
-            "preferred_name",
-            "dob",
-            "birth_date",
-        }
-    )
-    _load_governance_manifest = None
-
-    def _get_secret(key: str, default: str = "") -> str:
-        fp = os.getenv(f"{key}_FILE", "").strip()
-        if fp and Path(fp).is_file():
-            return Path(fp).read_text(encoding="utf-8").strip()
-        return os.getenv(key, default).strip()
+from scripts.governance_manifest import (
+    BASELINE_DIRECT_PII_COLUMNS as FORBIDDEN_PII_COLUMNS,
+)
+from scripts.governance_manifest import load_governance_manifest
+from scripts.runtime_secrets import get_minio_client
 
 
 DEFAULT_EXPORT_DIR = (
@@ -113,7 +88,224 @@ FAIRNESS_PARITY_ALERT_THRESHOLD = 0.15
 PSI_MODERATE_THRESHOLD = 0.10
 PSI_ALERT_THRESHOLD = 0.20
 
-FORBIDDEN_PII_COLUMNS: frozenset[str] = _BASELINE_DIRECT_PII
+DEFAULT_XGB_BASE_PARAMS: dict[str, object] = {
+    "objective": "binary:logistic",
+    "eval_metric": "logloss",
+    "tree_method": "hist",
+    "max_depth": 4,
+    "learning_rate": 0.08,
+    "subsample": 0.85,
+    "colsample_bytree": 0.85,
+    "min_child_weight": 3.0,
+    "reg_lambda": 1.0,
+    "seed": 42,
+}
+
+
+def build_adaptive_xgb_search_space(
+    n_rows: int,
+    n_features: int,
+    min_class_count: int,
+    *,
+    cv_splits: int = 3,
+) -> tuple[dict[str, object], int, int, int]:
+    """Derive smooth XGBoost hyperparameter distributions from `(n_rows, n_features, min_class_count)`.
+
+    References:
+      - Random log-uniform sampling (Bergstra & Bengio, JMLR 2012).
+      - Successive Halving on `resource="n_samples"` (Jamieson & Talwalkar, AISTATS 2016;
+        scikit-learn `HalvingRandomSearchCV`).
+      - Tabular GBDT tunability priors (Probst, Boulesteix & Bischl, JMLR 2019;
+        Grinsztajn et al., NeurIPS 2022).
+
+    Sampling `n_estimators` jointly with `learning_rate` while halving on `resource="n_samples"`
+    evaluates slow and fast learning rates across full tree budgets without Round-1 early-iteration
+    bias, while `StratifiedGroupKFold` preserves strict group isolation when `cv_groups` are supplied.
+    Bounds scale smoothly via effective sample size `n_eff = min(n_rows, 4 * min_class_count)` and `p`.
+    """
+    n_eff = max(16, min(int(n_rows), int(min_class_count) * 4))
+    log2_n = math.log2(float(n_eff))
+    max_depth_hi = int(np.clip(math.floor(log2_n) - 4, 3, 8))
+    min_cw_hi = max(4.0, min(30.0, 0.02 * float(n_eff)))
+    l2_lo = max(0.05, min(2.0, 150.0 / float(n_eff)))
+    col_lo = max(0.55, min(0.95, 3.0 / float(max(n_features, 3))))
+    col_span = max(0.05, 1.0 - col_lo)
+    max_trees = int(np.clip(round(14.0 * log2_n), 80, 180))
+    n_candidates = int(np.clip(round(3.0 * log2_n), 18, 32))
+
+    distributions: dict[str, object] = {
+        "n_estimators": randint(60, max_trees + 1),
+        "max_depth": randint(2, max_depth_hi + 1),
+        "learning_rate": loguniform(0.02, 0.20),
+        "min_child_weight": loguniform(1.0, min_cw_hi),
+        "reg_lambda": loguniform(l2_lo, 20.0),
+        "reg_alpha": loguniform(1e-3, 5.0),
+        "subsample": uniform(0.65, 0.35),
+        "colsample_bytree": uniform(col_lo, col_span),
+    }
+    min_samples = min(int(n_rows), max(60, cv_splits * 12, int(math.ceil(n_rows / 4.0))))
+    return distributions, min_samples, int(n_rows), n_candidates
+
+
+class _HalvingSearchResult(Protocol):
+    best_params_: Mapping[str, object]
+    best_score_: float
+
+    def fit(
+        self,
+        X: NDArray[np.float64],
+        y: NDArray[np.int64],
+        *,
+        groups: NDArray[np.object_] | None = None,
+    ) -> _HalvingSearchResult: ...
+
+
+class _HalvingSearchCtor(Protocol):
+    def __call__(
+        self,
+        estimator: object,
+        param_distributions: Mapping[str, object],
+        *,
+        n_candidates: int | str,
+        factor: int,
+        resource: str,
+        min_resources: int | str,
+        max_resources: int | str,
+        scoring: str,
+        cv: object,
+        random_state: int,
+        n_jobs: int,
+    ) -> _HalvingSearchResult: ...
+
+
+_HALVING_RANDOM_SEARCH_CTOR: _HalvingSearchCtor = cast(_HalvingSearchCtor, HalvingRandomSearchCV)
+
+
+@dataclass(frozen=True)
+class CalibratedXgbModel:
+    """Unified tuned XGBoost booster with held-out Platt log-odds calibration (`output_margin=True`)."""
+
+    booster: xgb.Booster
+    calibrator: LogisticRegression | None
+    feature_names: tuple[str, ...]
+    best_params: dict[str, object]
+    num_boost_round: int
+    best_cv_log_loss: float | None
+    tuned: bool
+
+    def predict_proba(self, x_mat: NDArray[np.float64]) -> NDArray[np.float64]:
+        """Return Platt-calibrated positive-class probabilities clipped safely to `(0, 1)`."""
+        dmat = xgb.DMatrix(x_mat, feature_names=list(self.feature_names))
+        if self.calibrator is not None:
+            margins = np.asarray(self.booster.predict(dmat, output_margin=True), dtype=np.float64)
+            probs = np.asarray(self.calibrator.predict_proba(margins.reshape(-1, 1))[:, 1], dtype=np.float64)
+        else:
+            probs = np.asarray(self.booster.predict(dmat), dtype=np.float64)
+        return np.clip(probs, 0.0001, 0.9999)
+
+
+def tune_and_fit_calibrated_xgb(
+    x_train: NDArray[np.float64],
+    y_train: NDArray[np.int64],
+    x_cal: NDArray[np.float64],
+    y_cal: NDArray[np.int64],
+    feature_names: Sequence[str],
+    *,
+    tune_hyperparameters: bool = True,
+    param_distributions: Mapping[str, object] | None = None,
+    xgb_params: Mapping[str, object] | None = None,
+    num_boost_round: int = 75,
+    cv_groups: Sequence[object] | NDArray[np.object_] | None = None,
+    cv_splits: int = 3,
+    n_candidates: int | None = None,
+    min_resources: int | None = None,
+    max_resources: int | None = None,
+    factor: int = 2,
+    random_state: int = 42,
+) -> CalibratedXgbModel:
+    """Tune XGBoost via Successive Halving (`HalvingRandomSearchCV`, `resource="n_samples"`, `neg_log_loss`) + Platt calibration."""
+    feat_list = [str(f) for f in feature_names]
+    params: dict[str, object] = dict(DEFAULT_XGB_BASE_PARAMS)
+    params["seed"] = random_state
+    if xgb_params:
+        params.update(xgb_params)
+    eff_rounds = int(num_boost_round)
+    best_cv_logloss: float | None = None
+    did_tune = False
+
+    class_counts = np.bincount(y_train.astype(np.int64)) if y_train.size > 0 else np.array([], dtype=np.int64)
+    min_class_n = int(np.min(class_counts[class_counts > 0])) if class_counts.size >= 2 and np.count_nonzero(class_counts) >= 2 else 0
+    can_tune = tune_hyperparameters and x_train.shape[0] >= 60 and min_class_n >= max(cv_splits * 2, 6)
+
+    if can_tune:
+        groups_arr = np.asarray(cv_groups, dtype=object) if cv_groups is not None else None
+        use_groups = groups_arr is not None and len(groups_arr) == x_train.shape[0] and len(np.unique(groups_arr)) >= cv_splits
+        adaptive_dist, adaptive_min_r, adaptive_max_r, adaptive_n_cand = build_adaptive_xgb_search_space(
+            n_rows=int(x_train.shape[0]),
+            n_features=len(feat_list),
+            min_class_count=min_class_n,
+            cv_splits=cv_splits,
+        )
+        eff_dist = dict(param_distributions) if param_distributions is not None else adaptive_dist
+        eff_min_r = adaptive_min_r if min_resources is None else int(min_resources)
+        eff_max_r = adaptive_max_r if max_resources is None else int(max_resources)
+        eff_n_cand = adaptive_n_cand if n_candidates is None else int(n_candidates)
+        splitter = StratifiedGroupKFold(n_splits=cv_splits) if use_groups else StratifiedKFold(n_splits=cv_splits, shuffle=True, random_state=random_state)
+        est = xgb.XGBClassifier(
+            objective="binary:logistic",
+            eval_metric="logloss",
+            tree_method="hist",
+            random_state=random_state,
+            n_jobs=1,
+        )
+        search = _HALVING_RANDOM_SEARCH_CTOR(
+            est,
+            param_distributions=eff_dist,
+            n_candidates=eff_n_cand,
+            factor=factor,
+            resource="n_samples",
+            min_resources=min(eff_min_r, eff_max_r),
+            max_resources=eff_max_r,
+            scoring="neg_log_loss",
+            cv=splitter,
+            random_state=random_state,
+            n_jobs=1,
+        )
+        if use_groups and groups_arr is not None:
+            search.fit(x_train, y_train, groups=groups_arr)
+        else:
+            search.fit(x_train, y_train)
+        best_p = dict(search.best_params_)
+        raw_n_est = best_p.pop("n_estimators", eff_rounds)
+        if isinstance(raw_n_est, (int, float, np.integer, np.floating)):
+            eff_rounds = int(raw_n_est)
+        params.update(best_p)
+        best_cv_logloss = round(float(-search.best_score_), 6)
+        did_tune = True
+
+    dtrain = xgb.QuantileDMatrix(x_train, label=y_train, feature_names=feat_list)
+    booster = xgb.train(params, dtrain, num_boost_round=eff_rounds, verbose_eval=False)
+
+    calibrator: LogisticRegression | None = None
+    if x_cal.shape[0] > 0 and np.unique(y_cal).shape[0] >= 2:
+        cal_margins = np.asarray(
+            booster.predict(xgb.DMatrix(x_cal, feature_names=feat_list), output_margin=True),
+            dtype=np.float64,
+        )
+        if float(np.std(cal_margins)) > 1e-9:
+            cal = LogisticRegression(solver="lbfgs")
+            cal.fit(cal_margins.reshape(-1, 1), y_cal)
+            calibrator = cal
+
+    return CalibratedXgbModel(
+        booster=booster,
+        calibrator=calibrator,
+        feature_names=tuple(feat_list),
+        best_params=params,
+        num_boost_round=eff_rounds,
+        best_cv_log_loss=best_cv_logloss,
+        tuned=did_tune,
+    )
 
 
 def assert_no_direct_pii(columns: Sequence[str], *, repo_root: Path = REPO_ROOT) -> None:
@@ -122,12 +314,10 @@ def assert_no_direct_pii(columns: Sequence[str], *, repo_root: Path = REPO_ROOT)
     Preserves pseudonymous surrogate join keys (`student_key`, `person_key`) and
     governed geospatial quasi-identifiers (`home_county_fips`, `home_postal_prefix`).
     """
-    direct_pii = FORBIDDEN_PII_COLUMNS
-    if _load_governance_manifest is not None:
-        direct_pii = direct_pii | _load_governance_manifest(
-            repo_root=repo_root,
-            prefer_manifest=False,
-        ).direct_pii_columns
+    direct_pii = (
+        FORBIDDEN_PII_COLUMNS
+        | load_governance_manifest(repo_root=repo_root, prefer_manifest=False).direct_pii_columns
+    )
     leaked = direct_pii.intersection({c.strip().lower() for c in columns})
     if leaked:
         raise ValueError(f"Direct PII columns forbidden in ML feature table: {sorted(leaked)}")
@@ -183,7 +373,7 @@ def audit_fairlearn_groups(
     return dp_diff, eo_diff, by_group
 
 
-def resolve_mlflow_tracking_uri(tracking_uri: str) -> str | None:
+def probe_mlflow_tracking_uri(tracking_uri: str) -> str | None:
     """Return a reachable MLflow tracking URI (handling root or `/mlflow` static-prefix)."""
     base = tracking_uri.strip().rstrip("/")
     if not base:
@@ -203,30 +393,7 @@ def upload_bytes_to_minio(bucket: str, object_name: str, payload: bytes, content
     """Upload ML artifact bytes to MinIO using scoped `ml-pipeline-rw` credentials."""
     logger = logging.getLogger(__name__)
     try:
-        scripts_dir = REPO_ROOT / "scripts"
-        if (scripts_dir / "runtime_secrets.py").is_file():
-            if str(scripts_dir) not in sys.path:
-                sys.path.insert(0, str(scripts_dir))
-            from runtime_secrets import get_minio_client
-
-            client = get_minio_client("ml-pipeline-rw")
-        else:
-            endpoint = os.getenv("MINIO_ENDPOINT", "http://127.0.0.1:9000")
-            secure = endpoint.startswith("https://")
-            host = endpoint.replace("https://", "").replace("http://", "").rstrip("/")
-            access_key = (
-                os.getenv("MINIO_ML_PIPELINE_ACCESS_KEY")
-                or os.getenv("MINIO_GOLD_WRITER_ACCESS_KEY")
-                or os.getenv("AWS_ACCESS_KEY_ID")
-                or os.getenv("MINIO_ROOT_USER", "minioadmin")
-            )
-            secret_key = (
-                _get_secret("MINIO_ML_PIPELINE_SECRET_KEY", "")
-                or _get_secret("MINIO_GOLD_WRITER_SECRET_KEY", "")
-                or _get_secret("AWS_SECRET_ACCESS_KEY", "")
-                or _get_secret("MINIO_ROOT_PASSWORD", "change_me_local_minio")
-            )
-            client = Minio(host, access_key=access_key, secret_key=secret_key, secure=secure)
+        client = get_minio_client("ml-pipeline-rw")
         if not client.bucket_exists(bucket):
             client.make_bucket(bucket)
         buf = io.BytesIO(payload)
@@ -1577,117 +1744,26 @@ def compute_longitudinal_term_metrics(
         mlflow.set_experiment(experiment_name)
         with mlflow.start_run(run_name="longitudinal-realized-backfill"):
             for item in rows:
-                step = int(item["days_into_term"])  # type: ignore[arg-type]
+                raw_step = item["days_into_term"]
+                raw_brier = item["brier_score"]
+                raw_ece = item["ece"]
+                if not (
+                    isinstance(raw_step, (int, float))
+                    and isinstance(raw_brier, (int, float))
+                    and isinstance(raw_ece, (int, float))
+                ):
+                    continue
+                step = int(raw_step)
                 metrics_to_log: dict[str, float] = {
-                    "brier_score": float(item["brier_score"]),  # type: ignore[arg-type]
-                    "ece": float(item["ece"]),  # type: ignore[arg-type]
+                    "brier_score": float(raw_brier),
+                    "ece": float(raw_ece),
                 }
                 for opt_k in ("roc_auc", "demographic_parity_diff", "equal_opportunity_diff"):
-                    if item[opt_k] is not None:
-                        metrics_to_log[opt_k] = float(item[opt_k])  # type: ignore[arg-type]
+                    opt_val = item[opt_k]
+                    if isinstance(opt_val, (int, float)):
+                        metrics_to_log[opt_k] = float(opt_val)
                 mlflow.log_metrics(metrics_to_log, step=step)
     return rows
-
-
-def evaluate_advisor_intervention_lift(
-    df: object,
-    *,
-    treatment_col: str = "has_success_coach",
-    outcome_col: str = "retained_next_fall",
-    covariate_cols: Sequence[str] = (),
-    caliper: float = 0.05,
-) -> dict[str, object]:
-    """Estimate propensity-matched `SUCCESS_COACH` retention lift (ATT, 95% CI, p-value) via `statsmodels`."""
-    import pandas as pd
-    import statsmodels.api as sm
-
-    if not isinstance(df, pd.DataFrame):
-        raise TypeError("df must be a pandas DataFrame.")
-    if caliper <= 0.0 or caliper > 1.0:
-        raise ValueError(f"caliper must be in (0, 1], got {caliper}")
-    if not covariate_cols:
-        raise ValueError("covariate_cols must contain at least one baseline confounding covariate.")
-    for req in (treatment_col, outcome_col, *covariate_cols):
-        if req not in df.columns:
-            raise ValueError(f"Required column {req!r} missing from intervention DataFrame.")
-
-    work = pd.DataFrame(df[[treatment_col, outcome_col, *covariate_cols]]).dropna().copy()
-    t_vec = np.asarray(work[treatment_col].astype(int), dtype=np.int64)
-    if np.unique(t_vec).size < 2:
-        raise ValueError("treatment_col must contain both treated (1) and control (0) observations.")
-
-    x_cov = work[list(covariate_cols)].astype(float)
-    x_design = sm.add_constant(x_cov, has_constant="add")
-    logit_model = sm.Logit(t_vec, x_design)
-    logit_res = logit_model.fit(disp=False, maxiter=200)
-    work["propensity_score"] = np.clip(np.asarray(logit_res.predict(x_design), dtype=np.float64), 1e-6, 1.0 - 1e-6)
-
-    treated = pd.DataFrame(work.loc[work[treatment_col].astype(int) == 1]).reset_index(drop=True)
-    control = pd.DataFrame(work.loc[work[treatment_col].astype(int) == 0]).reset_index(drop=True)
-
-    used_ctrl: set[int] = set()
-    matched_t_idx: list[int] = []
-    matched_c_idx: list[int] = []
-    ctrl_scores = np.asarray(control["propensity_score"], dtype=np.float64)
-
-    for t_i, t_score in enumerate(np.asarray(treated["propensity_score"], dtype=np.float64)):
-        diffs = np.abs(ctrl_scores - float(t_score))
-        best_c = -1
-        best_d = caliper + 1.0
-        for c_i in np.argsort(diffs):
-            ci = int(c_i)
-            if ci in used_ctrl:
-                continue
-            d = float(diffs[ci])
-            if d <= caliper:
-                best_c = ci
-                best_d = d
-            break
-        if best_c >= 0 and best_d <= caliper:
-            used_ctrl.add(best_c)
-            matched_t_idx.append(t_i)
-            matched_c_idx.append(best_c)
-
-    if len(matched_t_idx) < 5:
-        raise ValueError(
-            f"Insufficient propensity-matched pairs ({len(matched_t_idx)}) within caliper={caliper}; "
-            "widen caliper or verify covariate overlap."
-        )
-
-    matched_t = treated.iloc[matched_t_idx]
-    matched_c = control.iloc[matched_c_idx]
-    matched_all = pd.concat([matched_t, matched_c], ignore_index=True)
-
-    smd_after: dict[str, float] = {}
-    for col in covariate_cols:
-        mt = float(matched_t[col].mean())
-        mc = float(matched_c[col].mean())
-        pooled_sd = float(np.sqrt(0.5 * (float(matched_t[col].var(ddof=1)) + float(matched_c[col].var(ddof=1)))))
-        smd_after[col] = round(abs(mt - mc) / pooled_sd, 4) if pooled_sd > 1e-12 else 0.0
-
-    y_matched = matched_all[outcome_col].astype(float).to_numpy(dtype=np.float64)
-    t_matched = matched_all[treatment_col].astype(float).to_numpy(dtype=np.float64)
-    ols_res = sm.OLS(y_matched, sm.add_constant(t_matched, has_constant="add")).fit()
-    att = float(ols_res.params[1])
-    se = float(ols_res.bse[1])
-    pval = float(ols_res.pvalues[1])
-    ci_low, ci_high = [float(v) for v in ols_res.conf_int()[1]]
-
-    return {
-        "matched_pairs_n": len(matched_t_idx),
-        "treated_n": int(len(treated)),
-        "control_n": int(len(control)),
-        "treated_outcome_rate": round(float(matched_t[outcome_col].mean()), 6),
-        "control_outcome_rate": round(float(matched_c[outcome_col].mean()), 6),
-        "att_retention_lift": round(att, 6),
-        "att_retention_lift_pp": round(att * 100.0, 2),
-        "std_error": round(se, 6),
-        "p_value": round(pval, 6),
-        "ci_95_low": round(ci_low, 6),
-        "ci_95_high": round(ci_high, 6),
-        "max_abs_smd_after": round(max(smd_after.values()), 4) if smd_after else 0.0,
-        "covariate_smd_after": smd_after,
-    }
 
 
 def register_model_alias_if_fair(

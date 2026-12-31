@@ -1410,6 +1410,7 @@ services:
       - tabularis_data:/backup/tabularis_data:ro
       - tabularis_analyst_data:/backup/tabularis_analyst_data:ro
       - vscodium_scratch:/backup/vscodium_scratch:ro
+      - vscodium_git_origin:/backup/vscodium_git_origin:ro
       - workspace_users:/backup/workspace_users:ro
       - workspace_offices:/backup/workspace_offices:ro
       - ../workspace:/backup/workspace_projects:ro
@@ -1625,6 +1626,7 @@ services:
       AWS_ACCESS_KEY_ID: ${MINIO_ML_PIPELINE_ACCESS_KEY:-}
       AWS_SECRET_ACCESS_KEY: ${MINIO_ML_PIPELINE_SECRET_KEY:-}
       AWS_DEFAULT_REGION: us-east-1
+      EDUOSS_CAMPUS_GIT_REMOTE: ${EDUOSS_CAMPUS_GIT_REMOTE:-}
     command:
       - --host
       - 0.0.0.0
@@ -1646,14 +1648,23 @@ services:
     volumes:
       - ../workspace:/home/eduoss/workspace/projects:rw
       - ../04-bi-and-analytics/ml:/home/eduoss/workspace/ml:rw
-      - ../04-bi-and-analytics/ai_assistant/prompt_recipes.yaml:/home/eduoss/workspace/ai_prompts/prompt_recipes.yaml:rw
-      - ../04-bi-and-analytics/ai_assistant/rag_eval_suite.yaml:/home/eduoss/workspace/ai_prompts/rag_eval_suite.yaml:rw
+      - ../04-bi-and-analytics/ai_assistant/prompt_recipes.yaml:/home/eduoss/workspace/ai_prompts/prompt_recipes.yaml:ro
+      - ../04-bi-and-analytics/ai_assistant/rag_eval_suite.yaml:/home/eduoss/workspace/ai_prompts/rag_eval_suite.yaml:ro
       - ../06-federal-reporting-accreditation-plan:/home/eduoss/workspace/statutory_reporting:ro
       - ../02-elt-and-orchestration/university_analytics:/home/eduoss/workspace/university_analytics:ro
       - ../data/exports/ml:/home/eduoss/workspace/exports:rw
       - ../data/exports/ml:/app/data/exports/ml:rw
       - ../data/bi:/app/data/bi:ro
+      - ../scripts:/app/scripts:ro
+      - ../04-bi-and-analytics/ai_assistant:/app/04-bi-and-analytics/ai_assistant:ro
+      - ../02-elt-and-orchestration/ingestion:/app/02-elt-and-orchestration/ingestion:ro
+      - ../contracts:/app/contracts:ro
+      - ../03-data-governance/glossary:/app/03-data-governance/glossary:ro
+      - ../05-service-delivery-and-pm/ticketing/cookbook_builder:/app/05-service-delivery-and-pm/ticketing/cookbook_builder:ro
+      - ../modules/public-collector:/app/modules/public-collector:ro
+      - ../docs/cookbook:/app/docs/cookbook:ro
       - vscodium_scratch:/home/eduoss/workspace/scratch:rw
+      - vscodium_git_origin:/home/eduoss/git-origin:rw
       - vscodium_data:/home/eduoss/.vscodium-server
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/ide/ >/dev/null || exit 1"]
@@ -1807,6 +1818,7 @@ volumes:
   tabularis_analyst_data:
   vscodium_data:
   vscodium_scratch:
+  vscodium_git_origin:
   workspace_users:
   workspace_offices:
   backup_scratch:

@@ -291,10 +291,10 @@ def test_benchmark_mlflow_logging_and_cookbook_prompt_sync(tmp_path: Path, monke
 
 def test_psi_drift_longitudinal_metrics_psm_lift_and_drift_sensor(tmp_path: Path) -> None:
     """Verify PSI drift detection, longitudinal term backfill, statsmodels PSM lift, and nightly drift sensor."""
+    from higher_ed_assessment import run_propensity_score_matching
     from ml_common import (
         compute_longitudinal_term_metrics,
         compute_population_stability_index,
-        evaluate_advisor_intervention_lift,
         evaluate_feature_and_score_psi,
     )
     from orchestration.sensors import evaluate_ml_retention_drift
@@ -387,11 +387,17 @@ def test_psi_drift_longitudinal_metrics_psm_lift_and_drift_sensor(tmp_path: Path
             "baseline_risk": risk,
         }
     )
-    lift = evaluate_advisor_intervention_lift(psm_df, covariate_cols=("prior_gpa", "baseline_risk"), caliper=0.05)
-    assert int(lift["matched_pairs_n"]) >= 200  # type: ignore[arg-type]
-    assert 0.05 <= float(lift["att_retention_lift"]) <= 0.20  # type: ignore[arg-type]
-    assert float(lift["p_value"]) < 0.05  # type: ignore[arg-type]
-    assert float(lift["max_abs_smd_after"]) < 0.25  # type: ignore[arg-type]
+    lift = run_propensity_score_matching(
+        psm_df,
+        treatment_col="has_success_coach",
+        outcome_col="retained_next_fall",
+        covariate_cols=("prior_gpa", "baseline_risk"),
+        caliper=0.05,
+    )
+    assert lift.matched_pairs_n >= 200
+    assert 0.05 <= lift.att <= 0.20
+    assert lift.p_value < 0.05
+    assert lift.max_abs_smd_after < 0.25
 
 
 def test_dynamic_mlflow_champion_to_openmetadata_sync(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -563,10 +569,8 @@ def test_sql_guard_hardening_and_financial_ratios_null_missing_balance_sheet(tmp
 
 def test_adversarial_mlflow_psi_psm_and_sensor_corner_cases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Adversarially probe NaN/inf PSI, extreme shifts, PSM failure modes, fail-closed retention, and unreachable MLflow."""
-    from ml_common import (
-        compute_population_stability_index,
-        evaluate_advisor_intervention_lift,
-    )
+    from higher_ed_assessment import run_propensity_score_matching
+    from ml_common import compute_population_stability_index
     from mlflow_genai import (
         aggregate_feedback_telemetry,
         eduai_trace_span,
@@ -598,11 +602,11 @@ def test_adversarial_mlflow_psi_psm_and_sensor_corner_cases(tmp_path: Path, monk
     # 2. PSM lift corner cases: single-arm data, invalid caliper, missing covariates, non-overlapping propensities.
     one_arm = pd.DataFrame({"has_success_coach": [1] * 20, "retained_next_fall": [1] * 20, "gpa": np.linspace(2.0, 4.0, 20)})
     with pytest.raises(ValueError):
-        evaluate_advisor_intervention_lift(one_arm, covariate_cols=("gpa",))
+        run_propensity_score_matching(one_arm, treatment_col="has_success_coach", outcome_col="retained_next_fall", covariate_cols=("gpa",))
     with pytest.raises(ValueError):
-        evaluate_advisor_intervention_lift(one_arm, covariate_cols=())
+        run_propensity_score_matching(one_arm, treatment_col="has_success_coach", outcome_col="retained_next_fall", covariate_cols=())
     with pytest.raises(ValueError):
-        evaluate_advisor_intervention_lift(one_arm, covariate_cols=("gpa",), caliper=0.0)
+        run_propensity_score_matching(one_arm, treatment_col="has_success_coach", outcome_col="retained_next_fall", covariate_cols=("gpa",), caliper=0.0)
 
     disjoint = pd.DataFrame(
         {
@@ -612,7 +616,7 @@ def test_adversarial_mlflow_psi_psm_and_sensor_corner_cases(tmp_path: Path, monk
         }
     )
     with pytest.raises(ValueError, match="Insufficient propensity-matched pairs"):
-        evaluate_advisor_intervention_lift(disjoint, covariate_cols=("gpa",), caliper=0.001)
+        run_propensity_score_matching(disjoint, treatment_col="has_success_coach", outcome_col="retained_next_fall", covariate_cols=("gpa",), caliper=0.001)
 
     # 3. Fail-closed production prompt retention: EDUOSS_ENV=production overrides 'full' -> 'redact_blocked'.
     monkeypatch.setenv("EDUOSS_ENV", "production")

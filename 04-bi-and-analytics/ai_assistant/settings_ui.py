@@ -470,6 +470,7 @@ def render_settings_html(
         {{key:'statutory_trigger',label:'Statutory Trigger'}},{{key:'statutory_download',label:'Statutory Download'}},
         {{key:'statutory_approve',label:'Statutory Approve'}},{{key:'restatement_dual_approve',label:'Dual-Control Restatement'}},
         {{key:'quarantine_resolve',label:'Quarantine Resolve'}},{{key:'ml_promote',label:'ML Promote'}},
+        {{key:'ai_algorithms_sandbox_author',label:'AI Algorithm Sandbox Author'}},
         {{key:'dbt_deploy',label:'dbt Deploy'}},{{key:'cookbook_publish',label:'Cookbook Publish'}}
       ],
       workspace_options: {{

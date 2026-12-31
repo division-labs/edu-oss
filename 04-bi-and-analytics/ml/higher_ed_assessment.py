@@ -12,8 +12,11 @@ Every estimator delegates strictly to peer-reviewed standard libraries (`lifelin
 
 from __future__ import annotations
 
+import logging
+import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Protocol, cast
 
 import numpy as np
 import pandas as pd
@@ -25,7 +28,9 @@ from numpy.typing import NDArray
 from scipy import stats
 from statsmodels.regression.mixed_linear_model import MixedLM
 from statsmodels.stats.multitest import multipletests
+from statsmodels.stats.outliers_influence import variance_inflation_factor
 from statsmodels.stats.power import TTestIndPower
+from statsmodels.tools.sm_exceptions import ConvergenceWarning, PerfectSeparationWarning
 
 
 @dataclass(frozen=True)
@@ -519,6 +524,7 @@ def run_hierarchical_icc(
     outcome_col: str,
     group_col: str,
     covariate_cols: Sequence[str] = (),
+    method: str = "powell",
 ) -> HierarchicalICCResult:
     """Fit a random-intercept Hierarchical Linear Model via `statsmodels.MixedLM` and compute ICC & Design Effect."""
     cols = [outcome_col, group_col, *covariate_cols]
@@ -534,7 +540,9 @@ def run_hierarchical_icc(
         else pd.DataFrame({"const": np.ones(len(work), dtype=np.float64)}, index=work.index)
     )
     mlm = MixedLM(endog, exog, groups=work[group_col])
-    res = mlm.fit(reml=True)
+    res = mlm.fit(reml=True, method=method)
+    if not bool(res.converged) and method != "powell":
+        res = mlm.fit(reml=True, method="powell")
     tau2 = max(0.0, float(np.asarray(res.cov_re).ravel()[0]))
     sigma2 = max(1e-12, float(res.scale))
     icc = tau2 / (tau2 + sigma2)
@@ -577,3 +585,369 @@ def compute_minimum_detectable_effect(
         raise ValueError(f"baseline_sd must be > 0, got {baseline_sd}")
     cohen_d = float(TTestIndPower().solve_power(nobs1=n_per_group, alpha=alpha, power=power, ratio=1.0))
     return round(cohen_d * float(baseline_sd), 6)
+
+
+@dataclass(frozen=True)
+class PropensityMatchResult:
+    """Propensity Score Matching ATT estimate with post-match covariate balance diagnostics."""
+
+    matched_pairs_n: int
+    treated_n: int
+    control_n: int
+    treated_outcome_mean: float
+    control_outcome_mean: float
+    att: float
+    std_error: float
+    p_value: float
+    ci_95_low: float
+    ci_95_high: float
+    max_abs_smd_after: float
+    covariate_smd_after: dict[str, float]
+
+
+class _StatsmodelsLogitResult(Protocol):
+    """Typed Protocol for statsmodels LogitResults and RegularizedResults."""
+
+    params: object
+
+    def predict(self, exog: object) -> object: ...
+
+
+@dataclass(frozen=True)
+class BinaryLogitFitResult:
+    """Binary logistic regression result with explicit separation diagnostics and solver transparency."""
+
+    result: _StatsmodelsLogitResult
+    feature_names: tuple[str, ...]
+    params: dict[str, float]
+    used_l2_regularization: bool
+    separated_features: tuple[str, ...]
+    fallback_reason: str | None
+
+    def predict_proba(self, x_df: pd.DataFrame) -> NDArray[np.float64]:
+        """Predict clipped positive-class probabilities for `x_df` aligned to `feature_names`."""
+        x_design = sm.add_constant(pd.DataFrame(x_df[list(self.feature_names)]).astype(float), has_constant="add")
+        return np.clip(np.asarray(self.result.predict(x_design), dtype=np.float64), 1e-6, 1.0 - 1e-6)
+
+
+def _extract_param_map(raw_params: object, feature_names: Sequence[str]) -> dict[str, float]:
+    if isinstance(raw_params, pd.Series):
+        return {str(k): float(v) for k, v in raw_params.items()}
+    vals = np.asarray(raw_params, dtype=np.float64).ravel()
+    names = ["const", *[str(c) for c in feature_names]]
+    return {name: float(val) for name, val in zip(names, vals, strict=False)}
+
+
+def _detect_univariate_separators(x_df: pd.DataFrame, y_vec: NDArray[np.int64]) -> tuple[str, ...]:
+    """Identify predictors exhibiting exact or quasi-complete univariate separation (Albert & Anderson, Biometrika 1984)."""
+    pos_mask = y_vec == 1
+    neg_mask = y_vec == 0
+    if not (bool(np.any(pos_mask)) and bool(np.any(neg_mask))):
+        return tuple(str(c) for c in x_df.columns)
+    separators: list[str] = []
+    for col in x_df.columns:
+        vals = np.asarray(x_df[col], dtype=np.float64)
+        uniq = np.unique(vals)
+        if uniq.size == 2:
+            for level in uniq:
+                lvl_mask = vals == level
+                if np.unique(y_vec[lvl_mask]).size < 2:
+                    separators.append(str(col))
+                    break
+        else:
+            pos_vals = vals[pos_mask]
+            neg_vals = vals[neg_mask]
+            if float(np.max(pos_vals)) <= float(np.min(neg_vals)) or float(np.max(neg_vals)) <= float(np.min(pos_vals)):
+                separators.append(str(col))
+    return tuple(separators)
+
+
+def fit_binary_logit(
+    y: NDArray[np.int64],
+    x_df: pd.DataFrame,
+    *,
+    l2_fallback_alpha: float = 1e-3,
+    maxiter: int = 200,
+) -> BinaryLogitFitResult:
+    """Fit binary logistic regression with separation detection and weakly-penalized L2 GLM fallback.
+
+    References:
+      - Existence and separation of MLE in logistic regression (Albert & Anderson, Biometrika 1984).
+      - Weakly informative L2 regularization for finite estimates under separation
+        (Gelman et al., Annals of Applied Statistics 2008; `statsmodels.GLM(..., Binomial).fit_regularized`).
+
+    On well-posed data, returns exact unpenalized `statsmodels.Logit` results with valid Wald p-values.
+    When separation makes unpenalized MLE non-existent or non-convergent, transitions cleanly to strictly
+    concave L2 Binomial GLM (`L1_wt=0.0`) and reports the exact `separated_features` and `fallback_reason`.
+    """
+    logger = logging.getLogger(__name__)
+    feat_names = tuple(str(c) for c in x_df.columns)
+    y_vec = np.asarray(y, dtype=np.int64)
+    x_design = sm.add_constant(pd.DataFrame(x_df).astype(float), has_constant="add")
+    separators = _detect_univariate_separators(x_df, y_vec)
+    if separators:
+        reason = f"Univariate separation detected on feature(s) {list(separators)}; applied L2 Binomial GLM (alpha={l2_fallback_alpha})."
+        logger.info(reason)
+        glm_res = cast(
+            _StatsmodelsLogitResult,
+            sm.GLM(y_vec, x_design, family=sm.families.Binomial()).fit_regularized(
+                alpha=l2_fallback_alpha,
+                L1_wt=0.0,
+            ),
+        )
+        return BinaryLogitFitResult(
+            result=glm_res,
+            feature_names=feat_names,
+            params=_extract_param_map(glm_res.params, feat_names),
+            used_l2_regularization=True,
+            separated_features=separators,
+            fallback_reason=reason,
+        )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", (ConvergenceWarning, PerfectSeparationWarning))
+        try:
+            res = sm.Logit(y_vec, x_design).fit(method="bfgs", disp=False, maxiter=maxiter)
+            converged = bool(getattr(res, "mle_retvals", {}).get("converged", True))
+            max_abs_coef = float(np.max(np.abs(np.asarray(res.params, dtype=np.float64))))
+            if converged and np.isfinite(max_abs_coef) and max_abs_coef <= 15.0:
+                typed_res = cast(_StatsmodelsLogitResult, res)
+                return BinaryLogitFitResult(
+                    result=typed_res,
+                    feature_names=feat_names,
+                    params=_extract_param_map(typed_res.params, feat_names),
+                    used_l2_regularization=False,
+                    separated_features=(),
+                    fallback_reason=None,
+                )
+            divergent = tuple(
+                str(col)
+                for col, val in zip(["const", *feat_names], np.asarray(res.params, dtype=np.float64), strict=True)
+                if str(col) != "const" and (not np.isfinite(val) or abs(float(val)) > 15.0)
+            )
+            reason = (
+                f"Unpenalized Logit MLE did not converge cleanly (divergent feature(s)={list(divergent)}); "
+                f"applied L2 Binomial GLM (alpha={l2_fallback_alpha})."
+            )
+        except (ValueError, np.linalg.LinAlgError) as exc:
+            divergent = ()
+            reason = f"Unpenalized Logit MLE failed ({exc}); applied L2 Binomial GLM (alpha={l2_fallback_alpha})."
+
+    logger.info(reason)
+    glm_res_fb = cast(
+        _StatsmodelsLogitResult,
+        sm.GLM(y_vec, x_design, family=sm.families.Binomial()).fit_regularized(
+            alpha=l2_fallback_alpha,
+            L1_wt=0.0,
+        ),
+    )
+    return BinaryLogitFitResult(
+        result=glm_res_fb,
+        feature_names=feat_names,
+        params=_extract_param_map(glm_res_fb.params, feat_names),
+        used_l2_regularization=True,
+        separated_features=divergent,
+        fallback_reason=reason,
+    )
+
+
+def run_propensity_score_matching(
+    df: pd.DataFrame,
+    *,
+    treatment_col: str,
+    outcome_col: str,
+    covariate_cols: Sequence[str],
+    caliper: float = 0.05,
+    min_pairs: int = 5,
+) -> PropensityMatchResult:
+    """Estimate ATT via canonical `statsmodels` propensity scores and 1:1 caliper matching."""
+    if caliper <= 0.0 or caliper > 1.0:
+        raise ValueError(f"caliper must be in (0, 1], got {caliper}")
+    if not covariate_cols:
+        raise ValueError("covariate_cols must contain at least one baseline confounding covariate.")
+    for req in (treatment_col, outcome_col, *covariate_cols):
+        if req not in df.columns:
+            raise ValueError(f"Required column {req!r} missing from DataFrame.")
+
+    work = pd.DataFrame(df[[treatment_col, outcome_col, *covariate_cols]]).dropna().copy()
+    t_vec = np.asarray(work[treatment_col].astype(int), dtype=np.int64)
+    if np.unique(t_vec).size < 2:
+        raise ValueError("treatment_col must contain both treated (1) and control (0) observations.")
+
+    x_cov = pd.DataFrame(work[list(covariate_cols)]).astype(float)
+    logit_fit = fit_binary_logit(t_vec, x_cov)
+    work["propensity_score"] = logit_fit.predict_proba(x_cov)
+
+    treated = pd.DataFrame(work.loc[work[treatment_col].astype(int) == 1]).reset_index(drop=True)
+    control = pd.DataFrame(work.loc[work[treatment_col].astype(int) == 0]).reset_index(drop=True)
+
+    used_ctrl: set[int] = set()
+    matched_t_idx: list[int] = []
+    matched_c_idx: list[int] = []
+    ctrl_scores = np.asarray(control["propensity_score"], dtype=np.float64)
+
+    for t_i, t_score in enumerate(np.asarray(treated["propensity_score"], dtype=np.float64)):
+        diffs = np.abs(ctrl_scores - float(t_score))
+        best_c = -1
+        best_d = caliper + 1.0
+        for c_i in np.argsort(diffs):
+            ci = int(c_i)
+            if ci in used_ctrl:
+                continue
+            d = float(diffs[ci])
+            if d <= caliper:
+                best_c = ci
+                best_d = d
+            break
+        if best_c >= 0 and best_d <= caliper:
+            used_ctrl.add(best_c)
+            matched_t_idx.append(t_i)
+            matched_c_idx.append(best_c)
+
+    if len(matched_t_idx) < min_pairs:
+        raise ValueError(
+            f"Insufficient propensity-matched pairs ({len(matched_t_idx)}) within caliper={caliper}; "
+            "widen caliper or verify covariate overlap."
+        )
+
+    matched_t = treated.iloc[matched_t_idx]
+    matched_c = control.iloc[matched_c_idx]
+    matched_all = pd.concat([matched_t, matched_c], ignore_index=True)
+
+    smd_after: dict[str, float] = {}
+    for col in covariate_cols:
+        t_vals = matched_t[col].astype(float)
+        c_vals = matched_c[col].astype(float)
+        mt = float(t_vals.mean())
+        mc = float(c_vals.mean())
+        pooled_sd = float(np.sqrt(0.5 * (float(t_vals.var(ddof=1)) + float(c_vals.var(ddof=1)))))
+        smd_after[col] = round(abs(mt - mc) / pooled_sd, 4) if pooled_sd > 1e-12 else 0.0
+
+    y_matched = matched_all[outcome_col].astype(float).to_numpy(dtype=np.float64)
+    t_matched = matched_all[treatment_col].astype(float).to_numpy(dtype=np.float64)
+    ols_res = sm.OLS(y_matched, sm.add_constant(t_matched, has_constant="add")).fit(cov_type="HC3")
+    att = float(ols_res.params[1])
+    se = float(ols_res.bse[1])
+    pval = float(ols_res.pvalues[1])
+    ci_low, ci_high = [float(v) for v in ols_res.conf_int()[1]]
+
+    return PropensityMatchResult(
+        matched_pairs_n=len(matched_t_idx),
+        treated_n=int(len(treated)),
+        control_n=int(len(control)),
+        treated_outcome_mean=round(float(matched_t[outcome_col].mean()), 6),
+        control_outcome_mean=round(float(matched_c[outcome_col].mean()), 6),
+        att=round(att, 6),
+        std_error=round(se, 6),
+        p_value=round(pval, 6),
+        ci_95_low=round(ci_low, 6),
+        ci_95_high=round(ci_high, 6),
+        max_abs_smd_after=round(max(smd_after.values()), 4) if smd_after else 0.0,
+        covariate_smd_after=smd_after,
+    )
+
+
+@dataclass(frozen=True)
+class CollinearityPruneResult:
+    """Iterative Variance Inflation Factor (VIF) screening result for linear/GLM stability."""
+
+    kept_features: tuple[str, ...]
+    dropped_features: tuple[tuple[str, float], ...]
+    final_vifs: dict[str, float]
+
+
+def prune_collinear_features_vif(
+    df: pd.DataFrame,
+    feature_cols: Sequence[str],
+    *,
+    vif_threshold: float = 10.0,
+    keep_priority: Sequence[str] = (),
+) -> CollinearityPruneResult:
+    """Iteratively prune zero-variance and high-VIF predictors via `statsmodels.variance_inflation_factor`.
+
+    When collinear twins tie near the maximum VIF (within 5% or both rank-deficient), prefers keeping
+    analyst-specified `keep_priority` columns, richer continuous/rate variables (more unique values),
+    and variables with lower mean absolute correlation against the remaining predictors.
+    """
+    if vif_threshold <= 1.0:
+        raise ValueError(f"vif_threshold must be > 1.0, got {vif_threshold}")
+    work = pd.DataFrame(df[list(feature_cols)]).astype(float).dropna().copy()
+    if work.empty:
+        return CollinearityPruneResult(kept_features=(), dropped_features=(), final_vifs={})
+
+    priority_set = {str(c) for c in keep_priority}
+    kept: list[str] = []
+    dropped: list[tuple[str, float]] = []
+    for col in feature_cols:
+        if float(np.std(work[col].to_numpy(dtype=np.float64))) <= 1e-8:
+            dropped.append((str(col), float("inf")))
+        else:
+            kept.append(str(col))
+
+    def _drop_winner(candidates: list[str], active_cols: list[str], vif_lookup: dict[str, float]) -> str:
+        corr = pd.DataFrame(work[active_cols]).corr().abs().fillna(0.0)
+        denom = max(1, len(active_cols) - 1)
+        return max(
+            candidates,
+            key=lambda col: (
+                0 if col in priority_set else 1,
+                -int(work[col].nunique(dropna=True)),
+                float((corr[col].sum() - 1.0) / denom),
+                vif_lookup.get(col, 0.0),
+            ),
+        )
+
+    def _standardized_matrix(cols: list[str]) -> NDArray[np.float64]:
+        arr = np.asarray(work[cols], dtype=np.float64)
+        means = np.mean(arr, axis=0)
+        stds = np.std(arr, axis=0)
+        return (arr - means) / np.where(stds > 1e-12, stds, 1.0)
+
+    # 1. Resolve exact / numerical rank deficiency via SVD null-space before computing VIFs
+    #    (Golub & Van Loan, Matrix Computations), avoiding singular OLS inversions inside VIF.
+    while len(kept) > 1:
+        x_std = _standardized_matrix(kept)
+        _, svals, vt = np.linalg.svd(x_std, full_matrices=False)
+        tol = max(x_std.shape) * float(np.finfo(np.float64).eps) * float(svals[0]) * 1e4
+        if float(svals[-1]) > tol:
+            break
+        null_vec = np.abs(vt[-1])
+        dep_cols = [kept[i] for i in range(len(kept)) if float(null_vec[i]) > 1e-4] or list(kept)
+        worst_dep = _drop_winner(dep_cols, kept, {c: float("inf") for c in dep_cols})
+        kept.remove(worst_dep)
+        dropped.append((worst_dep, float("inf")))
+
+    def _compute_vifs(cols: list[str]) -> dict[str, float]:
+        if len(cols) <= 1:
+            return {cols[0]: 1.0} if cols else {}
+        # VIF is invariant to affine scaling; standardizing avoids scale ill-conditioning.
+        x_std = _standardized_matrix(cols)
+        x_mat = np.column_stack([np.ones(x_std.shape[0], dtype=np.float64), x_std])
+        out: dict[str, float] = {}
+        for idx, col in enumerate(cols, start=1):
+            with np.errstate(divide="ignore", invalid="ignore"):
+                val = float(variance_inflation_factor(x_mat, idx))
+            out[col] = val if (np.isfinite(val) and val < 1e9) else float("inf")
+        return out
+
+    vifs = _compute_vifs(kept)
+    while len(kept) > 1:
+        max_vif = max(vifs.get(c, 0.0) for c in kept)
+        if max_vif <= vif_threshold:
+            break
+        if bool(np.isinf(max_vif)):
+            tied = [c for c in kept if bool(np.isinf(vifs.get(c, 0.0)))]
+        else:
+            tied = [c for c in kept if vifs.get(c, 0.0) >= max_vif * 0.95]
+
+        worst_col = _drop_winner(tied, kept, vifs)
+        worst_vif = vifs.get(worst_col, float("inf"))
+        kept.remove(worst_col)
+        dropped.append((worst_col, round(worst_vif, 2) if np.isfinite(worst_vif) else float("inf")))
+        vifs = _compute_vifs(kept)
+
+    return CollinearityPruneResult(
+        kept_features=tuple(kept),
+        dropped_features=tuple(dropped),
+        final_vifs={c: round(v, 4) for c, v in vifs.items()},
+    )

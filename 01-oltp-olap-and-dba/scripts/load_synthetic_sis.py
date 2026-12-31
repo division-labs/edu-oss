@@ -473,7 +473,8 @@ def main() -> None:
     person_rows = []
     # (base_ability, is_first_gen, is_pell_base, entry_idx, career_code, admit_type, is_adult, is_covid_hs, is_vet, home_state)
     person_traits: dict[int, tuple[float, bool, bool, int, str, str, bool, bool, bool, str]] = {}
-    fall_weighted = [3 if t[2] == "FALL" else 1 for t in terms[:-1]]
+    # Weight opening term (20183) higher to represent continuing upperclassmen already enrolled at warehouse start.
+    fall_weighted = [6 if idx == 0 else (3 if t[2] == "FALL" else 1) for idx, t in enumerate(terms[:-1])]
     state_weights = [28, 22, 18, 8, 6, 5, 4, 3, 3, 3]
 
     for pid in range(1, total_persons + 1):
@@ -1269,14 +1270,28 @@ def main() -> None:
             residency = None if rng.random() < 0.015 else rng.choices(["IN", "OUT", "REC", "INT"], weights=res_w)[0]
             is_pell = (career_code == "UG") and (is_pell_base or (aid_yr >= 2024 and rng.random() < 0.12))
             # Reflect realistic contemporaneous academic struggle ahead of Y1 stopout (except pure bursar-hold stopouts)
-            stopout_gpa_drag = -0.68 if (will_stopout_y1 and not has_bursar_hold_risk) else (-0.12 if will_stopout_y1 else 0.0)
-            term_gpa = round(clamp(base_ability + stopout_gpa_drag - (0.35 if is_wdrl else 0.08) + rng.gauss(0, 0.28), 0.5, 4.0), 3)
+            term_rng = random.Random(args.seed * 1000003 + pid * 97 + t_i * 31)
+            stopout_gpa_drag = -0.62 if (will_stopout_y1 and not has_bursar_hold_risk) else (-0.12 if will_stopout_y1 else 0.0)
+            term_gpa = round(clamp(base_ability + stopout_gpa_drag - (0.35 if is_wdrl else 0.08) + rng.gauss(0, 0.36), 0.5, 4.0), 3)
 
             pt_p = 0.85 if admit_type == "DUAL" else (0.58 if is_adult else (0.28 if will_stopout_y1 else 0.14))
             enr_load = "PT" if rng.random() < pt_p else "FT"
-            att_cr = 6.0 if admit_type == "DUAL" else (9.0 if enr_load == "PT" else 15.0)
+            if admit_type == "DUAL":
+                att_cr = float(term_rng.choices([3.0, 6.0], weights=[35, 65])[0])
+            elif enr_load == "PT":
+                att_cr = float(term_rng.choices([6.0, 9.0, 10.0, 11.0], weights=[25, 45, 15, 15])[0])
+            else:
+                ft_weights = [32, 16, 16, 20, 10, 4, 2] if will_stopout_y1 else [16, 12, 14, 32, 16, 6, 4]
+                att_cr = float(term_rng.choices([12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0], weights=ft_weights)[0])
             term_st_type = "CONT" if t_i > entry_idx else ("FTFT" if admit_type == "GRAD" else admit_type)
-            earned_drop = 6.0 if is_wdrl else (4.5 if (term_gpa < 2.0 or (will_stopout_y1 and term_gpa < 2.6)) else (3.0 if term_gpa < 2.3 else 0.0))
+            if is_wdrl:
+                earned_drop = float(term_rng.choice([3.0, 6.0, 9.0]))
+            elif term_gpa < 2.0 or (will_stopout_y1 and term_gpa < 2.6):
+                earned_drop = float(term_rng.choices([0.0, 3.0, 4.0, 6.0, 9.0], weights=[12, 34, 18, 26, 10])[0])
+            elif term_gpa < 2.4:
+                earned_drop = float(term_rng.choices([0.0, 3.0, 4.0], weights=[48, 38, 14])[0])
+            else:
+                earned_drop = float(term_rng.choices([0.0, 3.0], weights=[90, 10])[0])
             str_rows.append((
                 pid, cid, tcode, campus, term_st_type,
                 enr_status,
@@ -1367,26 +1382,40 @@ def main() -> None:
                         "ADVANCE_CRM", "adv_sync", now_ts, "adv_sync", now_ts, "adv_sync",
                     ))
 
-            n_courses = 2 if admit_type == "DUAL" else (3 if enr_load == "PT" else 4)
+            n_courses = 2 if admit_type == "DUAL" else (3 if enr_load == "PT" else (5 if att_cr >= 15.0 else 4))
             avail_secs = sec_keys[tcode]
             k_pick = min(n_courses, len(avail_secs))
-            # Students who later stop out tend to carry fewer in-person weekly contact hours (more ONLN/HYBR load)
-            if will_stopout_y1 and len(avail_secs) > k_pick:
-                onln_pool = [s for s in avail_secs if s[3] != "INPR"]
-                inpr_pool = [s for s in avail_secs if s[3] == "INPR"]
-                n_onln = min(len(onln_pool), max(1, k_pick - 1))
-                chosen_secs = rng.sample(onln_pool, k=n_onln) + rng.sample(inpr_pool, k=min(len(inpr_pool), k_pick - n_onln))
-            elif (not will_stopout_y1) and campus != "CAMP_ONL" and len(avail_secs) > k_pick:
-                inpr_pool = [s for s in avail_secs if s[3] == "INPR"]
-                other_pool = [s for s in avail_secs if s[3] != "INPR"]
-                n_inpr = min(len(inpr_pool), max(1, k_pick - 1))
-                chosen_secs = rng.sample(inpr_pool, k=n_inpr) + rng.sample(other_pool, k=min(len(other_pool), k_pick - n_inpr))
-            else:
-                chosen_secs = rng.sample(avail_secs, k=k_pick)
             is_covid_period = tcode in ("20203", "20211", "20213")
+            inpr_pool = [s for s in avail_secs if s[3] == "INPR"]
+            hybr_pool = [s for s in avail_secs if s[3] == "HYBR"]
+            onln_pool = [s for s in avail_secs if s[3] == "ONLN"]
+            # Probabilistic modality assignment: CAMP_ONL takes ONLN/HYBR; residential campuses draw INPR probabilistically
+            # with a realistic moderate engagement shift (no deterministic target leakage into weekly contact hours).
+            if campus == "CAMP_ONL" and (onln_pool or hybr_pool):
+                n_onln = sum(1 for _ in range(k_pick) if term_rng.random() < 0.90)
+                n_onln = min(len(onln_pool), n_onln)
+                n_hybr = min(len(hybr_pool), k_pick - n_onln)
+                chosen_secs = term_rng.sample(onln_pool, k=n_onln) + term_rng.sample(hybr_pool, k=n_hybr)
+                if len(chosen_secs) < k_pick:
+                    rem_pool = [s for s in (onln_pool + hybr_pool) if s not in chosen_secs]
+                    chosen_secs.extend(term_rng.sample(rem_pool, k=min(len(rem_pool), k_pick - len(chosen_secs))))
+            elif inpr_pool and (onln_pool or hybr_pool):
+                base_inpr_p = 0.48 if is_covid_period else (0.78 if acad_yr < 2020 else 0.70)
+                if will_stopout_y1:
+                    base_inpr_p = max(0.25, base_inpr_p - 0.14)
+                n_inpr = sum(1 for _ in range(k_pick) if term_rng.random() < base_inpr_p)
+                n_inpr = min(len(inpr_pool), n_inpr)
+                other_pool = hybr_pool + onln_pool
+                n_other = min(len(other_pool), k_pick - n_inpr)
+                chosen_secs = term_rng.sample(inpr_pool, k=n_inpr) + term_rng.sample(other_pool, k=n_other)
+                if len(chosen_secs) < k_pick:
+                    rem_pool = [s for s in avail_secs if s not in chosen_secs]
+                    chosen_secs.extend(term_rng.sample(rem_pool, k=min(len(rem_pool), k_pick - len(chosen_secs))))
+            else:
+                chosen_secs = term_rng.sample(avail_secs, k=k_pick)
             has_online_course = any(m == "ONLN" for _, _, _, m, _ in chosen_secs)
             for r_i, (crn, cr_hrs, base_dfw, _sec_method, sec_is_adj) in enumerate(chosen_secs):
-                reg_st = "WD" if (r_i == 0 and rng.random() < 0.05) else ("DD" if (r_i == 3 and rng.random() < 0.04) else "RE")
+                reg_st = "WD" if (r_i == 0 and term_rng.random() < 0.05) else ("DD" if (r_i == 3 and term_rng.random() < 0.04) else "RE")
                 cohort_dfw_shift = 0.05 if (is_covid_hs and t_i == entry_idx) else 0.0
                 period_dfw_shift = -0.04 if is_covid_period else 0.0
                 adj_dfw_shift = 0.035 if (sec_is_adj and cr_hrs >= 3) else 0.0
@@ -1394,33 +1423,33 @@ def main() -> None:
                 dfw_p = clamp(base_dfw + cohort_dfw_shift + period_dfw_shift + adj_dfw_shift + stopout_dfw_shift + (0.07 if is_pell else 0.0) - (base_ability - 3.0) * 0.12, 0.03, 0.60)
                 if reg_st != "RE":
                     f_grade = None
-                elif rng.random() < dfw_p:
-                    f_grade = rng.choice(["D", "F"])
+                elif term_rng.random() < dfw_p:
+                    f_grade = term_rng.choice(["D", "F"])
                 else:
                     g_weights = [34, 20, 18, 16, 6, 6] if is_covid_period else [24, 16, 18, 22, 10, 10]
-                    f_grade = rng.choices(["A", "A-", "B+", "B", "C+", "C"], weights=g_weights)[0]
+                    f_grade = term_rng.choices(["A", "A-", "B+", "B", "C+", "C"], weights=g_weights)[0]
 
                 # Correlate midterm progress grade with final outcome / impending stopout (realistic early-alert signal)
                 if f_grade in ("D", "F") or reg_st == "WD":
-                    mid_grade = rng.choices(["D", "F", "C", "B"], weights=[44, 26, 22, 8])[0]
+                    mid_grade = term_rng.choices(["D", "F", "C", "B"], weights=[44, 26, 22, 8])[0]
                 elif will_stopout_y1 and not has_bursar_hold_risk:
-                    mid_grade = rng.choices(["D", "C", "B", "A"], weights=[34, 36, 22, 8])[0]
+                    mid_grade = term_rng.choices(["D", "C", "B", "A"], weights=[34, 36, 22, 8])[0]
                 elif f_grade in ("A", "A-"):
-                    mid_grade = rng.choices(["A", "B", "C", "D"], weights=[62, 28, 8, 2])[0]
+                    mid_grade = term_rng.choices(["A", "B", "C", "D"], weights=[62, 28, 8, 2])[0]
                 else:
-                    mid_grade = rng.choices(["A", "B", "C", "D"], weights=[18, 44, 28, 10])[0]
+                    mid_grade = term_rng.choices(["A", "B", "C", "D"], weights=[18, 44, 28, 10])[0]
 
-                is_amend = (f_grade in ("D", "F", "C")) and (rng.random() < 0.04)
+                is_amend = (f_grade in ("D", "F", "C")) and (term_rng.random() < 0.04)
                 enr_ts = datetime.combine(start_dt - timedelta(days=20), datetime.min.time(), tzinfo=UTC)
                 reg_rows.append((
                     pid, cid, tcode, crn, reg_st, census_dt if reg_st == "RE" else start_dt + timedelta(days=3),
-                    cr_hrs, "PF" if (r_i == 2 and rng.random() < t_reg_p["pf_p"]) else "GR",
+                    cr_hrs, "PF" if (r_i == 2 and term_rng.random() < t_reg_p["pf_p"]) else "GR",
                     mid_grade, f_grade, start_dt + timedelta(days=108),
                     "B" if is_amend else None,
                     datetime.combine(start_dt + timedelta(days=120), datetime.min.time(), tzinfo=UTC) if is_amend else None,
                     "instructor_01" if is_amend else None,
                     "GRADE_APPEAL" if is_amend else None,
-                    "R" if (f_grade in ("D", "F") and rng.random() < 0.15) else "N", enr_ts,
+                    "R" if (f_grade in ("D", "F") and term_rng.random() < 0.15) else "N", enr_ts,
                     enr_ts + timedelta(days=23) if reg_st == "DD" else None,
                     datetime.combine(census_dt + timedelta(days=15), datetime.min.time(), tzinfo=UTC) if reg_st == "WD" else None,
                     census_dt + timedelta(days=12) if reg_st == "WD" else None,

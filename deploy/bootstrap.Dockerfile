@@ -34,6 +34,7 @@ COPY 03-data-governance/ /app/03-data-governance/
 COPY 04-bi-and-analytics/superset/ /app/04-bi-and-analytics/superset/
 COPY 04-bi-and-analytics/Campus-Data-Literacy-Guide.md /app/04-bi-and-analytics/Campus-Data-Literacy-Guide.md
 COPY 05-service-delivery-and-pm/ /app/05-service-delivery-and-pm/
+COPY workspace/sql/ /app/workspace/sql/
 COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md /usr/share/licenses/edu-oss/
 
 RUN groupadd --gid 10001 eduoss \
