@@ -36,9 +36,10 @@ def test_mlflow_genai_tracing_pii_scrubbing_and_prompt_registry(tmp_path: Path, 
         get_local_eduai_code_scorers,
         load_recipe_from_mlflow_registry,
         log_feedback_summary_to_mlflow,
+        log_trace_user_feedback,
         register_eduai_agent_version,
-        register_eduai_governance_judges,
         sanitize_prompt_for_trace,
+        set_span_token_usage,
         sync_benchmark_dataset_to_mlflow,
         sync_catalog_to_mlflow_prompts,
     )
@@ -85,8 +86,17 @@ def test_mlflow_genai_tracing_pii_scrubbing_and_prompt_registry(tmp_path: Path, 
             tracking_uri=tracking_uri,
             experiment_name="test-eduai-genai",
         ) as root:
+            with eduai_trace_span("schema_linker", span_type="RETRIEVER", tracking_uri=tracking_uri, experiment_name="test-eduai-genai") as s1:
+                s1.set_outputs({"allowed_table_count": 46})
+            # Pin regression: Prompt Registry lookup inside an active span must NEVER reset SpanProcessor.
+            _ = load_recipe_from_mlflow_registry("text_to_sql", fallback_recipe=fallback_recipe, alias="production", tracking_uri=tracking_uri)
+            with eduai_trace_span("sql_generate", span_type="LLM", tracking_uri=tracking_uri, experiment_name="test-eduai-genai") as s2:
+                set_span_token_usage(s2, {"prompt_eval_count": 412, "eval_count": 88})
+                s2.set_outputs({"sql_chars": 180})
             with eduai_trace_span("sqlglot_ast_guard", span_type="TOOL", tracking_uri=tracking_uri, experiment_name="test-eduai-genai") as child:
                 child.set_outputs({"passed": True})
+            with eduai_trace_span("duckdb_execute", span_type="TOOL", tracking_uri=tracking_uri, experiment_name="test-eduai-genai") as s4:
+                s4.set_outputs({"ok": True, "row_count": 4})
             root.set_outputs({"status": "ok", "row_count": 4})
 
         if hasattr(mlflow, "flush_trace_async_logging"):
@@ -96,6 +106,30 @@ def test_mlflow_genai_tracing_pii_scrubbing_and_prompt_registry(tmp_path: Path, 
         assert exp is not None
         traces = mlflow.search_traces(locations=[exp.experiment_id], return_type="list")
         assert len(traces) >= 1
+        # Pin regression: nested child spans must NEVER shut down the SpanProcessor or leave root IN_PROGRESS.
+        latest_trace = traces[0]
+        assert str(latest_trace.info.state).endswith("OK"), f"Expected OK trace state, got {latest_trace.info.state}"
+        span_names = {s.name for s in latest_trace.data.spans}
+        assert {"eduai_text_to_sql", "schema_linker", "sql_generate", "sqlglot_ast_guard", "duckdb_execute"}.issubset(span_names)
+        root_span_obj = next(s for s in latest_trace.data.spans if s.name == "eduai_text_to_sql")
+        assert root_span_obj.inputs and root_span_obj.outputs
+        assert root_span_obj.outputs.get("status") == "ok"
+
+        # Pin real HUMAN trace feedback attachment via mlflow.log_feedback (zero PII).
+        trace_id = str(latest_trace.info.trace_id)
+        assert log_trace_user_feedback(
+            trace_id=trace_id,
+            helpful=True,
+            mode="data_sql",
+            recipe_id=fallback_recipe.recipe_id,
+            model="gemma4:26b",
+            tracking_uri=tracking_uri,
+        ) is True
+
+        # Pin regression: MLflow 3.19 subpath guard in deploy/mlflow.Dockerfile prevents /#/ links escaping /mlflow/.
+        mlflow_dockerfile = (REPO_ROOT / "deploy" / "mlflow.Dockerfile").read_text(encoding="utf-8")
+        assert 'indexOf(\\"/#/\\")===0' in mlflow_dockerfile
+        assert "window.location.hash=h.slice(1)" in mlflow_dockerfile
 
         # 4. Bidirectional Prompt Registry sync + @production load (including native Model Config).
         synced = sync_catalog_to_mlflow_prompts(catalog, alias="production", tasks=("decider", "text_to_sql", "policy_qa"), tracking_uri=tracking_uri)
@@ -123,7 +157,7 @@ def test_mlflow_genai_tracing_pii_scrubbing_and_prompt_registry(tmp_path: Path, 
         assert loaded.system_template.strip() == fallback_recipe.system_template.strip()
         assert loaded.num_predict == fallback_recipe.num_predict
 
-        # 4b. Agent Version tracking + zero-RCE Guidelines Judges + local deterministic code scorers.
+        # 4b. Agent Version tracking + deterministic offline code scorers.
         agent_id = register_eduai_agent_version(
             catalog,
             model_name="gemma4:26b",
@@ -131,16 +165,6 @@ def test_mlflow_genai_tracing_pii_scrubbing_and_prompt_registry(tmp_path: Path, 
             experiment_name="test-eduai-genai",
         )
         assert agent_id is not None and len(agent_id) > 0
-        judges = register_eduai_governance_judges(
-            tracking_uri=tracking_uri,
-            experiment_name="test-eduai-genai",
-            judge_model="gemma4:26b",
-        )
-        assert set(judges) == {
-            "eduoss_ferpa_zero_pii_guidelines",
-            "eduoss_sql_perimeter_guidelines",
-            "eduoss_ir_governance_guidelines",
-        }
         code_scorers = get_local_eduai_code_scorers()
         assert len(code_scorers) == 3
 
@@ -178,7 +202,6 @@ def test_mlflow_genai_tracing_pii_scrubbing_and_prompt_registry(tmp_path: Path, 
         assert boot1["available"] is True
         assert boot1["agent_model_id"] == boot2["agent_model_id"]
         assert boot1["prompts"] == boot2["prompts"]
-        assert set(boot1["judges"]) == set(boot2["judges"])  # type: ignore[arg-type]
 
         # 5. Zero-PII feedback telemetry aggregation & MLflow logging.
         traces_jsonl = tmp_path / "eduai_traces.jsonl"
@@ -201,6 +224,8 @@ def test_mlflow_genai_tracing_pii_scrubbing_and_prompt_registry(tmp_path: Path, 
         fb_runs = log_feedback_summary_to_mlflow(traces_jsonl, tracking_uri=tracking_uri, experiment_name="test-feedback-ab")
         assert len(fb_runs) == 1
     finally:
+        if hasattr(mlflow, "clear_active_model"):
+            mlflow.clear_active_model()
         mlflow.set_tracking_uri(prev_uri)
 
 

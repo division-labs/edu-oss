@@ -52,6 +52,7 @@ from mlflow_genai import (
     eduai_trace_span,
     load_recipe_from_mlflow_registry,
     sanitize_prompt_for_trace,
+    set_span_token_usage,
 )
 from prompt_registry import get_prompt_catalog
 from scripts.governance_manifest import GlossaryTermSpec, load_governance_manifest
@@ -1768,6 +1769,7 @@ def generate_and_run_text_to_sql(
                         ) from exc
 
                     resp_json = resp.json()
+                    set_span_token_usage(gen_span, resp_json)
                     cand_sql = str(resp_json.get("response", "")).strip()
                     if attempt == 1 and _trace_thinking_enabled():
                         thinking_txt = str(resp_json.get("thinking") or "").strip()
@@ -1925,6 +1927,7 @@ def generate_and_run_text_to_sql(
                 )
             else:
                 result_rows = []
+            mlflow_trace_id = str(getattr(root_span, "request_id", "") or "")
             root_span.set_outputs({"status": "ok", "repaired": repaired, "row_count": len(result_rows)})
         finally:
             if con is not None:
@@ -1941,6 +1944,7 @@ def generate_and_run_text_to_sql(
         "preview": result_rows[:5],
         "citations": _serialize_citations(rag_hits),
         "decider": verdict,
+        "mlflow_trace_id": mlflow_trace_id,
     }
 
 
@@ -2153,6 +2157,12 @@ def ask_eduai(
     elif ollama_poster is None and _is_decider_enabled():
         extraction_err = is_policy_extraction_violation(question)
         if extraction_err:
+            with eduai_trace_span(
+                "eduai_preflight_block",
+                span_type="CHAIN",
+                inputs={"role": role, "model": model, **sanitize_prompt_for_trace(question, status="blocked")},
+            ) as blk_span:
+                blk_span.set_outputs({"status": "blocked_by_decider", "source": "deterministic_preflight"})
             raise DeciderBlockedError(
                 f"Request blocked by sensitivity guardrail ({extraction_err}).",
                 verdict={"allowed": False, "blocked_reasons": [extraction_err], "source": "deterministic_preflight"},

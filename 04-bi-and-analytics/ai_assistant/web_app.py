@@ -1762,6 +1762,9 @@ class EduAIJobQueue:
                 query_id = (req_id or job_id).strip().lower()
                 if isinstance(res, dict):
                     res = {**res, "query_id": query_id}
+                    trace_id_val = str(res.get("mlflow_trace_id") or "").strip()
+                    if query_id and trace_id_val:
+                        _record_query_trace_id(query_id, trace_id_val)
                 _append_ledger(
                     {
                         "timestamp_utc": datetime.now(UTC).isoformat(),
@@ -2698,6 +2701,20 @@ class AssistantHandler(BaseHTTPRequestHandler):
                 )
             except OSError as exc:
                 LOGGER.warning("Skipping eduai user_feedback trace append: %s", exc)
+            mapped_trace_id = _lookup_query_trace_id(fb.query_id)
+            if mapped_trace_id:
+                try:
+                    from mlflow_genai import log_trace_user_feedback
+
+                    log_trace_user_feedback(
+                        trace_id=mapped_trace_id,
+                        helpful=fb.helpful,
+                        mode=fb.mode,
+                        recipe_id=fb.recipe_id,
+                        model=fb.model,
+                    )
+                except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                    LOGGER.debug("Skipping MLflow trace feedback sync: %s", exc)
             self._send_bytes(b'{"recorded":true}', "application/json", HTTPStatus.OK)
             return
         if api_post_path == "/api/escalate":
@@ -2724,6 +2741,34 @@ class AssistantHandler(BaseHTTPRequestHandler):
         self._handle_eduai_query(role, q_req.question, force_mode=q_req.force_mode)
 
 
+_QUERY_TRACE_LOCK = threading.Lock()
+_QUERY_ID_TO_TRACE_ID: dict[str, str] = {}
+_QUERY_ID_RING: deque[str] = deque()
+_MAX_QUERY_TRACE_IDS = 500
+
+
+def _record_query_trace_id(query_id: str, trace_id: str) -> None:
+    key = query_id.strip().lower()
+    val = trace_id.strip()
+    if not key or not val:
+        return
+    with _QUERY_TRACE_LOCK:
+        if key not in _QUERY_ID_TO_TRACE_ID:
+            _QUERY_ID_RING.append(key)
+        _QUERY_ID_TO_TRACE_ID[key] = val
+        while len(_QUERY_ID_RING) > _MAX_QUERY_TRACE_IDS:
+            oldest = _QUERY_ID_RING.popleft()
+            _QUERY_ID_TO_TRACE_ID.pop(oldest, None)
+
+
+def _lookup_query_trace_id(query_id: str) -> str:
+    key = query_id.strip().lower()
+    if not key:
+        return ""
+    with _QUERY_TRACE_LOCK:
+        return _QUERY_ID_TO_TRACE_ID.get(key, "")
+
+
 def _bootstrap_mlflow_genai_background() -> None:
     """Non-blocking startup sync connecting EduAI to MLflow 3.x GenAI surfaces when `--profile ml` is active."""
     try:
@@ -2733,14 +2778,12 @@ def _bootstrap_mlflow_genai_background() -> None:
         res = bootstrap_eduai_mlflow_genai(get_prompt_catalog())
         if res.get("available"):
             raw_prompts = res.get("prompts")
-            raw_judges = res.get("judges")
             log_event(
                 LOGGER,
                 logging.INFO,
                 "Bootstrapped EduAI MLflow 3.x GenAI surfaces",
                 agent_model_id=res.get("agent_model_id"),
                 prompt_count=len(raw_prompts) if isinstance(raw_prompts, dict) else 0,
-                judge_count=len(raw_judges) if isinstance(raw_judges, list) else 0,
             )
     except (ImportError, OSError, RuntimeError, ValueError) as exc:
         log_event(LOGGER, logging.DEBUG, "Skipping EduAI MLflow GenAI startup bootstrap", error=str(exc))
