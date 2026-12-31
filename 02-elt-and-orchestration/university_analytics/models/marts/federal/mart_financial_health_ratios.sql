@@ -67,27 +67,49 @@ scored as (
         rona_ratio,
         net_operating_revenues_ratio,
         equity_ratio,
-        -- NACUBO CFI strength factors clamped to [-4.0, 10.0]
-        round(least(10.0, greatest(-4.0, primary_reserve_ratio / 0.133)), 3) as cfi_primary_reserve_strength,
-        round(least(10.0, greatest(-4.0, viability_ratio / 0.417)), 3) as cfi_viability_strength,
-        round(least(10.0, greatest(-4.0, rona_ratio / 0.020)), 3) as cfi_rona_strength,
-        round(least(10.0, greatest(-4.0, net_operating_revenues_ratio / 0.013)), 3) as cfi_nor_strength,
+        -- NACUBO CFI strength factors clamped to [-4.0, 10.0] (NULL when input ratio is NULL)
+        case
+            when primary_reserve_ratio is not null
+                then round(least(10.0, greatest(-4.0, primary_reserve_ratio / 0.133)), 3)
+        end as cfi_primary_reserve_strength,
+        case
+            when viability_ratio is not null
+                then round(least(10.0, greatest(-4.0, viability_ratio / 0.417)), 3)
+        end as cfi_viability_strength,
+        case
+            when rona_ratio is not null
+                then round(least(10.0, greatest(-4.0, rona_ratio / 0.020)), 3)
+        end as cfi_rona_strength,
+        case
+            when net_operating_revenues_ratio is not null
+                then round(least(10.0, greatest(-4.0, net_operating_revenues_ratio / 0.013)), 3)
+        end as cfi_nor_strength,
         -- ED 34 CFR 668.172 strength scores clamped to [-1.0, 3.0] (weights: 40% PR, 40% Equity, 20% Net Income)
-        round(least(3.0, greatest(-1.0, primary_reserve_ratio * 10.0)), 3) as ed_primary_reserve_score,
-        round(least(3.0, greatest(-1.0, equity_ratio * 6.0)), 3) as ed_equity_score,
-        round(
-            least(
-                3.0,
-                greatest(
-                    -1.0,
-                    case
-                        when net_operating_revenues_ratio >= 0.0 then 1.0 + (50.0 * net_operating_revenues_ratio)
-                        else 1.0 + (25.0 * net_operating_revenues_ratio)
-                    end
+        case
+            when primary_reserve_ratio is not null
+                then round(least(3.0, greatest(-1.0, primary_reserve_ratio * 10.0)), 3)
+        end as ed_primary_reserve_score,
+        case
+            when equity_ratio is not null
+                then round(least(3.0, greatest(-1.0, equity_ratio * 6.0)), 3)
+        end as ed_equity_score,
+        case
+            when net_operating_revenues_ratio is not null
+                then round(
+                    least(
+                        3.0,
+                        greatest(
+                            -1.0,
+                            case
+                                when net_operating_revenues_ratio >= 0.0
+                                    then 1.0 + (50.0 * net_operating_revenues_ratio)
+                                else 1.0 + (25.0 * net_operating_revenues_ratio)
+                            end
+                        )
+                    ),
+                    3
                 )
-            ),
-            3
-        ) as ed_net_income_score
+        end as ed_net_income_score
     from ratios
 )
 
@@ -116,19 +138,25 @@ select
     ed_primary_reserve_score,
     ed_equity_score,
     ed_net_income_score,
-    round(
-        (0.35 * cfi_primary_reserve_strength)
-        + (0.20 * cfi_viability_strength)
-        + (0.20 * cfi_rona_strength)
-        + (0.25 * cfi_nor_strength),
-        2
-    ) as nacubo_cfi_score,
-    round(
-        (0.40 * ed_primary_reserve_score)
-        + (0.40 * ed_equity_score)
-        + (0.20 * ed_net_income_score),
-        2
-    ) as ed_composite_score,
+    case
+        when balance_sheet_status = 'AUDITED_INPUTS_PRESENT'
+            then round(
+                (0.35 * cfi_primary_reserve_strength)
+                + (0.20 * cfi_viability_strength)
+                + (0.20 * cfi_rona_strength)
+                + (0.25 * cfi_nor_strength),
+                2
+            )
+    end as nacubo_cfi_score,
+    case
+        when balance_sheet_status = 'AUDITED_INPUTS_PRESENT'
+            then round(
+                (0.40 * ed_primary_reserve_score)
+                + (0.40 * ed_equity_score)
+                + (0.20 * ed_net_income_score),
+                2
+            )
+    end as ed_composite_score,
     case
         when balance_sheet_status <> 'AUDITED_INPUTS_PRESENT' then 'MISSING_BALANCE_SHEET_INPUTS'
         when ((0.40 * ed_primary_reserve_score) + (0.40 * ed_equity_score) + (0.20 * ed_net_income_score)) >= 1.5

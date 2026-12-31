@@ -110,6 +110,8 @@ DEFAULT_EXPORT_DIR = (
     )
 )
 FAIRNESS_PARITY_ALERT_THRESHOLD = 0.15
+PSI_MODERATE_THRESHOLD = 0.10
+PSI_ALERT_THRESHOLD = 0.20
 
 FORBIDDEN_PII_COLUMNS: frozenset[str] = _BASELINE_DIRECT_PII
 
@@ -1424,15 +1426,280 @@ def generate_explainability_bundle(
     return written
 
 
+def compute_population_stability_index(
+    expected: NDArray[np.float64] | Sequence[float],
+    actual: NDArray[np.float64] | Sequence[float],
+    *,
+    n_bins: int = 10,
+    eps: float = 1e-6,
+) -> float:
+    """Compute Population Stability Index (PSI) between reference (`expected`) and current (`actual`) arrays."""
+    if n_bins < 2:
+        raise ValueError(f"n_bins must be >= 2, got {n_bins}")
+    if eps <= 0.0:
+        raise ValueError(f"eps must be > 0, got {eps}")
+
+    exp_arr = np.asarray(expected, dtype=np.float64).ravel()
+    act_arr = np.asarray(actual, dtype=np.float64).ravel()
+    exp_arr = exp_arr[np.isfinite(exp_arr)]
+    act_arr = act_arr[np.isfinite(act_arr)]
+    if exp_arr.size == 0 or act_arr.size == 0:
+        raise ValueError("expected and actual must contain at least one finite observation.")
+
+    if float(np.min(exp_arr)) == float(np.max(exp_arr)):
+        ref_val = float(exp_arr[0])
+        return 0.0 if bool(np.allclose(act_arr, ref_val, rtol=1e-9, atol=1e-9)) else 1.0
+
+    quantiles = np.linspace(0.0, 1.0, n_bins + 1)
+    edges = np.unique(np.quantile(exp_arr, quantiles))
+    if edges.size < 2:
+        return 0.0
+    edges[0] = -np.inf
+    edges[-1] = np.inf
+
+    exp_counts, _ = np.histogram(exp_arr, bins=edges)
+    act_counts, _ = np.histogram(act_arr, bins=edges)
+    exp_share = np.clip(exp_counts.astype(np.float64) / float(exp_arr.size), eps, 1.0)
+    act_share = np.clip(act_counts.astype(np.float64) / float(act_arr.size), eps, 1.0)
+    psi = float(np.sum((act_share - exp_share) * np.log(act_share / exp_share)))
+    return round(max(0.0, psi), 6)
+
+
+def evaluate_feature_and_score_psi(
+    reference_df: object,
+    current_df: object,
+    feature_cols: Sequence[str],
+    *,
+    score_col: str | None = None,
+    alert_threshold: float = PSI_ALERT_THRESHOLD,
+    n_bins: int = 10,
+) -> dict[str, object]:
+    """Compute feature-level and predicted-score PSI drift against a point-in-time reference cohort."""
+    import pandas as pd
+
+    if not isinstance(reference_df, pd.DataFrame) or not isinstance(current_df, pd.DataFrame):
+        raise TypeError("reference_df and current_df must be pandas DataFrames.")
+
+    feature_psi: dict[str, float] = {}
+    for col in feature_cols:
+        if col not in reference_df.columns or col not in current_df.columns:
+            continue
+        ref_vals = pd.Series(pd.to_numeric(reference_df[col], errors="coerce")).dropna().to_numpy(dtype=np.float64)
+        cur_vals = pd.Series(pd.to_numeric(current_df[col], errors="coerce")).dropna().to_numpy(dtype=np.float64)
+        if ref_vals.size == 0 or cur_vals.size == 0:
+            continue
+        feature_psi[col] = compute_population_stability_index(ref_vals, cur_vals, n_bins=n_bins)
+
+    score_psi: float | None = None
+    if score_col and score_col in reference_df.columns and score_col in current_df.columns:
+        ref_scores = pd.Series(pd.to_numeric(reference_df[score_col], errors="coerce")).dropna().to_numpy(dtype=np.float64)
+        cur_scores = pd.Series(pd.to_numeric(current_df[score_col], errors="coerce")).dropna().to_numpy(dtype=np.float64)
+        if ref_scores.size > 0 and cur_scores.size > 0:
+            score_psi = compute_population_stability_index(ref_scores, cur_scores, n_bins=n_bins)
+
+    all_vals = list(feature_psi.values()) + ([score_psi] if score_psi is not None else [])
+    max_psi = round(max(all_vals), 6) if all_vals else 0.0
+    drift_detected = max_psi > alert_threshold
+    if drift_detected:
+        status = "DRIFT_ALERT"
+    elif max_psi >= PSI_MODERATE_THRESHOLD:
+        status = "MODERATE_SHIFT"
+    else:
+        status = "STABLE"
+
+    return {
+        "feature_psi": feature_psi,
+        "score_psi": score_psi,
+        "max_psi": max_psi,
+        "alert_threshold": float(alert_threshold),
+        "drift_detected": drift_detected,
+        "champion_promotion_blocked": drift_detected,
+        "status": status,
+    }
+
+
+def compute_longitudinal_term_metrics(
+    df: object,
+    *,
+    day_col: str = "days_into_term",
+    y_true_col: str = "y_true",
+    y_prob_col: str = "y_prob",
+    sensitive_col: str | None = None,
+    threshold: float = 0.30,
+    tracking_uri: str | None = None,
+    experiment_name: str = "eduoss-retention-longitudinal",
+) -> list[dict[str, object]]:
+    """Backfill realized ROC-AUC, Brier, ECE, and Fairlearn DP/EO grouped by `days_into_term`."""
+    import pandas as pd
+    from sklearn.metrics import brier_score_loss, roc_auc_score
+
+    if not isinstance(df, pd.DataFrame):
+        raise TypeError("df must be a pandas DataFrame.")
+    for req in (day_col, y_true_col, y_prob_col):
+        if req not in df.columns:
+            raise ValueError(f"Required column {req!r} missing from longitudinal cohort DataFrame.")
+
+    rows: list[dict[str, object]] = []
+    for day_val, grp in df.groupby(day_col, sort=True):
+        y_true = grp[y_true_col].to_numpy(dtype=np.int64)
+        y_prob = np.clip(grp[y_prob_col].to_numpy(dtype=np.float64), 0.0, 1.0)
+        y_pred = (y_prob >= threshold).astype(np.int64)
+        roc_auc: float | None = None
+        if np.unique(y_true).size >= 2:
+            raw_auc = roc_auc_score(y_true, y_prob)
+            roc_auc = round(float(np.asarray(raw_auc).item()), 6)
+        brier = round(float(brier_score_loss(y_true, y_prob)), 6)
+        ece = compute_expected_calibration_error(y_true, y_prob)
+        dp_diff: float | None = None
+        eo_diff: float | None = None
+        if sensitive_col and sensitive_col in grp.columns:
+            sens = grp[sensitive_col].astype(str).to_numpy(dtype=np.object_)
+            if np.unique(sens).size >= 2:
+                raw_dp = demographic_parity_difference(y_true, y_pred, sensitive_features=sens)
+                dp_diff = round(float(raw_dp if isinstance(raw_dp, (int, float)) else 0.0), 6)
+                if np.unique(y_true).size >= 2:
+                    raw_eo = equal_opportunity_difference(y_true, y_pred, sensitive_features=sens)
+                    eo_diff = round(float(raw_eo if isinstance(raw_eo, (int, float)) else 0.0), 6)
+        rows.append(
+            {
+                "days_into_term": int(str(day_val)),
+                "cohort_n": int(y_true.size),
+                "roc_auc": roc_auc,
+                "brier_score": brier,
+                "ece": ece,
+                "demographic_parity_diff": dp_diff,
+                "equal_opportunity_diff": eo_diff,
+            }
+        )
+
+    if tracking_uri and rows:
+        mlflow.set_tracking_uri(tracking_uri)
+        mlflow.set_experiment(experiment_name)
+        with mlflow.start_run(run_name="longitudinal-realized-backfill"):
+            for item in rows:
+                step = int(item["days_into_term"])  # type: ignore[arg-type]
+                metrics_to_log: dict[str, float] = {
+                    "brier_score": float(item["brier_score"]),  # type: ignore[arg-type]
+                    "ece": float(item["ece"]),  # type: ignore[arg-type]
+                }
+                for opt_k in ("roc_auc", "demographic_parity_diff", "equal_opportunity_diff"):
+                    if item[opt_k] is not None:
+                        metrics_to_log[opt_k] = float(item[opt_k])  # type: ignore[arg-type]
+                mlflow.log_metrics(metrics_to_log, step=step)
+    return rows
+
+
+def evaluate_advisor_intervention_lift(
+    df: object,
+    *,
+    treatment_col: str = "has_success_coach",
+    outcome_col: str = "retained_next_fall",
+    covariate_cols: Sequence[str] = (),
+    caliper: float = 0.05,
+) -> dict[str, object]:
+    """Estimate propensity-matched `SUCCESS_COACH` retention lift (ATT, 95% CI, p-value) via `statsmodels`."""
+    import pandas as pd
+    import statsmodels.api as sm
+
+    if not isinstance(df, pd.DataFrame):
+        raise TypeError("df must be a pandas DataFrame.")
+    if caliper <= 0.0 or caliper > 1.0:
+        raise ValueError(f"caliper must be in (0, 1], got {caliper}")
+    if not covariate_cols:
+        raise ValueError("covariate_cols must contain at least one baseline confounding covariate.")
+    for req in (treatment_col, outcome_col, *covariate_cols):
+        if req not in df.columns:
+            raise ValueError(f"Required column {req!r} missing from intervention DataFrame.")
+
+    work = pd.DataFrame(df[[treatment_col, outcome_col, *covariate_cols]]).dropna().copy()
+    t_vec = np.asarray(work[treatment_col].astype(int), dtype=np.int64)
+    if np.unique(t_vec).size < 2:
+        raise ValueError("treatment_col must contain both treated (1) and control (0) observations.")
+
+    x_cov = work[list(covariate_cols)].astype(float)
+    x_design = sm.add_constant(x_cov, has_constant="add")
+    logit_model = sm.Logit(t_vec, x_design)
+    logit_res = logit_model.fit(disp=False, maxiter=200)
+    work["propensity_score"] = np.clip(np.asarray(logit_res.predict(x_design), dtype=np.float64), 1e-6, 1.0 - 1e-6)
+
+    treated = pd.DataFrame(work.loc[work[treatment_col].astype(int) == 1]).reset_index(drop=True)
+    control = pd.DataFrame(work.loc[work[treatment_col].astype(int) == 0]).reset_index(drop=True)
+
+    used_ctrl: set[int] = set()
+    matched_t_idx: list[int] = []
+    matched_c_idx: list[int] = []
+    ctrl_scores = np.asarray(control["propensity_score"], dtype=np.float64)
+
+    for t_i, t_score in enumerate(np.asarray(treated["propensity_score"], dtype=np.float64)):
+        diffs = np.abs(ctrl_scores - float(t_score))
+        best_c = -1
+        best_d = caliper + 1.0
+        for c_i in np.argsort(diffs):
+            ci = int(c_i)
+            if ci in used_ctrl:
+                continue
+            d = float(diffs[ci])
+            if d <= caliper:
+                best_c = ci
+                best_d = d
+            break
+        if best_c >= 0 and best_d <= caliper:
+            used_ctrl.add(best_c)
+            matched_t_idx.append(t_i)
+            matched_c_idx.append(best_c)
+
+    if len(matched_t_idx) < 5:
+        raise ValueError(
+            f"Insufficient propensity-matched pairs ({len(matched_t_idx)}) within caliper={caliper}; "
+            "widen caliper or verify covariate overlap."
+        )
+
+    matched_t = treated.iloc[matched_t_idx]
+    matched_c = control.iloc[matched_c_idx]
+    matched_all = pd.concat([matched_t, matched_c], ignore_index=True)
+
+    smd_after: dict[str, float] = {}
+    for col in covariate_cols:
+        mt = float(matched_t[col].mean())
+        mc = float(matched_c[col].mean())
+        pooled_sd = float(np.sqrt(0.5 * (float(matched_t[col].var(ddof=1)) + float(matched_c[col].var(ddof=1)))))
+        smd_after[col] = round(abs(mt - mc) / pooled_sd, 4) if pooled_sd > 1e-12 else 0.0
+
+    y_matched = matched_all[outcome_col].astype(float).to_numpy(dtype=np.float64)
+    t_matched = matched_all[treatment_col].astype(float).to_numpy(dtype=np.float64)
+    ols_res = sm.OLS(y_matched, sm.add_constant(t_matched, has_constant="add")).fit()
+    att = float(ols_res.params[1])
+    se = float(ols_res.bse[1])
+    pval = float(ols_res.pvalues[1])
+    ci_low, ci_high = [float(v) for v in ols_res.conf_int()[1]]
+
+    return {
+        "matched_pairs_n": len(matched_t_idx),
+        "treated_n": int(len(treated)),
+        "control_n": int(len(control)),
+        "treated_outcome_rate": round(float(matched_t[outcome_col].mean()), 6),
+        "control_outcome_rate": round(float(matched_c[outcome_col].mean()), 6),
+        "att_retention_lift": round(att, 6),
+        "att_retention_lift_pp": round(att * 100.0, 2),
+        "std_error": round(se, 6),
+        "p_value": round(pval, 6),
+        "ci_95_low": round(ci_low, 6),
+        "ci_95_high": round(ci_high, 6),
+        "max_abs_smd_after": round(max(smd_after.values()), 4) if smd_after else 0.0,
+        "covariate_smd_after": smd_after,
+    }
+
+
 def register_model_alias_if_fair(
     tracking_uri: str,
     model_name: str,
     model_version: str,
     *,
     fairness_alert: bool,
+    drift_blocked: bool = False,
 ) -> str:
-    """Assign `@champion` in MLflow Registry when Fairlearn parity passes, else `@challenger`."""
-    alias = "challenger" if fairness_alert else "champion"
+    """Assign `@champion` in MLflow Registry when Fairlearn parity and PSI drift pass, else `@challenger`."""
+    alias = "challenger" if (fairness_alert or drift_blocked) else "champion"
     client = MlflowClient(tracking_uri=tracking_uri)
     client.set_registered_model_alias(model_name, alias, str(model_version))
     return alias

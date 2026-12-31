@@ -687,3 +687,156 @@ def frappe_intake_governance_sensor(context: SensorEvaluationContext) -> SkipRea
         except requests.RequestException:
             continue
     return SkipReason(f"Posted {posted} Frappe intake governance notice comment(s).")
+
+
+def evaluate_ml_retention_drift(
+    drift_report: dict[str, Any],
+    *,
+    calibration_ece: float | None = None,
+    psi_threshold: float = 0.20,
+    ece_threshold: float = 0.08,
+    tracking_uri: str | None = None,
+    model_name: str = "student_retention_lifecycle_xgb",
+) -> dict[str, Any]:
+    """Evaluate PSI drift & calibration degradation, log to MLflow if reachable, and build Frappe triage payload."""
+    max_psi = float(drift_report.get("max_psi") or 0.0)
+    score_psi_raw = drift_report.get("score_psi")
+    score_psi = float(score_psi_raw) if isinstance(score_psi_raw, (int, float)) else None
+    reasons: list[str] = []
+    if max_psi > psi_threshold:
+        reasons.append(f"Population Stability Index exceeded threshold (max_psi={max_psi:.4f} > {psi_threshold:.2f})")
+    if calibration_ece is not None and float(calibration_ece) > ece_threshold:
+        reasons.append(
+            f"Probability calibration degraded beyond threshold (ECE={float(calibration_ece):.4f} > {ece_threshold:.2f})"
+        )
+
+    should_alert = bool(reasons)
+    mlflow_logged = False
+    uri = (tracking_uri if tracking_uri is not None else os.getenv("MLFLOW_TRACKING_URI", "")).strip()
+    uri_reachable = bool(uri)
+    if uri.startswith(("http://", "https://")):
+        try:
+            health = requests.get(f"{uri.rstrip('/')}/health", timeout=1.5)
+            uri_reachable = health.status_code < 500
+        except requests.RequestException:
+            uri_reachable = False
+    if uri and uri_reachable:
+        try:
+            import mlflow
+            from mlflow.exceptions import MlflowException
+
+            mlflow.set_tracking_uri(uri)
+            mlflow.set_experiment("eduoss-ml-drift-monitoring")
+            with mlflow.start_run(run_name=f"drift-check-{model_name}"):
+                metrics: dict[str, float] = {"max_psi": max_psi}
+                if score_psi is not None:
+                    metrics["score_psi"] = score_psi
+                if calibration_ece is not None:
+                    metrics["calibration_ece"] = float(calibration_ece)
+                mlflow.log_metrics(metrics)
+                mlflow.set_tags(
+                    {
+                        "model_name": model_name,
+                        "drift_alert": str(should_alert).lower(),
+                        "champion_promotion_blocked": str(should_alert).lower(),
+                    }
+                )
+            mlflow_logged = True
+        except (ImportError, OSError, RuntimeError, ValueError, requests.RequestException, MlflowException):
+            mlflow_logged = False
+
+    ticket_subject = f"[ML Drift] {model_name}: Champion promotion blocked (PSI={max_psi:.3f})"
+    brief_kwargs: dict[str, Any] = {
+        "summary": (
+            f"Nightly drift evaluation flagged {model_name} and blocked @champion promotion. "
+            + " ".join(reasons)
+        ),
+        "deliverable": (
+            "Inspect shifted input features and probability calibration in MLflow, retrain or recalibrate "
+            "on fresh point-in-time cohort data, and verify PSI <= 0.20 before promoting @champion."
+        ),
+        "details": (
+            ("Model", model_name),
+            ("Max PSI", f"{max_psi:.4f} (threshold {psi_threshold:.2f})"),
+            ("Score PSI", f"{score_psi:.4f}" if score_psi is not None else "N/A"),
+            ("Calibration ECE", f"{float(calibration_ece):.4f}" if calibration_ece is not None else "N/A"),
+            ("Champion Promotion", "BLOCKED" if should_alert else "ALLOWED"),
+        ),
+        "links": (
+            ("MLflow Registry", resolve_service_url("mlflow", f"/mlflow/#/models/{model_name}", context="ticket")),
+            (
+                "Cookbook Incident & Drift Triage",
+                resolve_service_url("cookbook", "/cookbook/runbooks/incident-quarantine-and-drift-triage/", context="ticket"),
+            ),
+        ),
+    }
+    return {
+        "model_name": model_name,
+        "should_alert": should_alert,
+        "champion_promotion_blocked": should_alert,
+        "reasons": reasons,
+        "max_psi": max_psi,
+        "score_psi": score_psi,
+        "calibration_ece": calibration_ece,
+        "mlflow_logged": mlflow_logged,
+        "ticket_subject": ticket_subject,
+        "ticket_brief_kwargs": brief_kwargs,
+    }
+
+
+@sensor(
+    minimum_interval_seconds=86400,
+    default_status=DefaultSensorStatus.STOPPED,
+)
+def ml_retention_drift_sensor(context: SensorEvaluationContext) -> SkipReason:
+    """Nightly drift monitor logging PSI to MLflow and opening a Frappe triage ticket on PSI > 0.20."""
+    status_path = Path(
+        os.getenv("EDUOSS_ML_DRIFT_STATUS_PATH", str(REPO_ROOT / "data" / "exports" / "ml" / "retention_drift_status.json"))
+    )
+    if not status_path.is_file():
+        return SkipReason(f"No retention drift status file at {status_path}; skipping nightly check.")
+
+    try:
+        payload = json.loads(status_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return SkipReason(f"Unable to read retention drift status ({exc}).")
+
+    if not isinstance(payload, dict):
+        return SkipReason("Malformed retention drift status JSON.")
+
+    cal_ece_raw = payload.get("calibration_ece")
+    cal_ece = float(cal_ece_raw) if isinstance(cal_ece_raw, (int, float)) else None
+    model_name = str(payload.get("model_name") or "student_retention_lifecycle_xgb")
+    decision = evaluate_ml_retention_drift(
+        payload,
+        calibration_ece=cal_ece,
+        model_name=model_name,
+    )
+    if not decision["should_alert"]:
+        return SkipReason(f"Model {model_name} within PSI/calibration thresholds (max_psi={decision['max_psi']:.4f}).")
+
+    frappe_url = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
+    try:
+        client = _open_frappe_client(frappe_url, timeout=10)
+        existing = client.list_resource(
+            "HD Ticket",
+            fields=["name", "subject", "status"],
+            filters=[["status", "not in", ["Resolved", "Closed"]], ["subject", "like", f"[ML Drift] {model_name}%"]],
+            limit_page_length=10,
+        )
+        if existing:
+            return SkipReason(f"Open ML drift triage ticket already exists for {model_name}: {existing[0].get('name')}.")
+        html_body = render_ticket_brief_html(**decision["ticket_brief_kwargs"])
+        client.create_ticket(
+            subject=decision["ticket_subject"],
+            description=html_body,
+            priority="High",
+            agent_group="ir-core-analytics",
+            ticket_type="Dashboard Access or Bug",
+            raised_by="dagster-alerts@eduoss.local",
+        )
+    except (requests.RequestException, ValueError, RuntimeError) as exc:
+        context.log.warning(f"ML drift detected for {model_name} but Frappe ticket creation failed: {exc}")
+        return SkipReason(f"ML drift detected (max_psi={decision['max_psi']:.4f}); Frappe unreachable ({exc}).")
+
+    return SkipReason(f"Opened Frappe ML drift triage ticket for {model_name} (max_psi={decision['max_psi']:.4f}).")

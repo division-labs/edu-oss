@@ -67,12 +67,14 @@ from orchestration.sensors import (
     evaluate_calendar_milestones,
     evaluate_intake_governance,
     evaluate_intraday_census_delta,
+    evaluate_ml_retention_drift,
     evaluate_quarantine_triage,
     evaluate_recurring_filing_epics,
     evaluate_statutory_deadline_alerts,
     frappe_intake_governance_sensor,
     frappe_quarantine_triage_sensor,
     intraday_census_calendar_sensor,
+    ml_retention_drift_sensor,
 )
 
 __all__ = [
@@ -99,6 +101,7 @@ __all__ = [
     "evaluate_calendar_milestones",
     "evaluate_intake_governance",
     "evaluate_intraday_census_delta",
+    "evaluate_ml_retention_drift",
     "evaluate_quarantine_triage",
     "evaluate_recurring_filing_epics",
     "evaluate_statutory_deadline_alerts",
@@ -115,6 +118,7 @@ __all__ = [
     "intraday_census_tier1_delta_schedule",
     "load_verified_public_benchmarks_to_duckdb",
     "ml_gateway_dfw_scoring",
+    "ml_retention_drift_sensor",
     "monthly_nsc_cohort_schedule",
     "openmetadata_governance_sync",
     "phase6_statutory_and_sem_exports",
@@ -166,6 +170,7 @@ defs = Definitions(
         elt_failure_alert_sensor,
         frappe_quarantine_triage_sensor,
         frappe_intake_governance_sensor,
+        ml_retention_drift_sensor,
     ],
     resources={"dbt": DbtCliResource(project_dir=os.fspath(DBT_PROJECT_DIR), dbt_executable=_DBT_EXECUTABLE)},
 )
