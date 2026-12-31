@@ -287,10 +287,11 @@ def test_vscodium_container_mounts_internal_git_and_tabularis_parquet_handoff(tm
     backup_vols = {str(v) for v in compose["services"]["volume-backup"]["volumes"]}
     assert "vscodium_git_origin:/backup/vscodium_git_origin:ro" in backup_vols
 
-    # Dockerfile sets GIT_CONFIG_GLOBAL inside tmpfs (/home/eduoss/.config/git/config) and preserves venv PATH in login shells.
+    # Dockerfile sets GIT_CONFIG_GLOBAL inside tmpfs (/home/eduoss/.config/git/config), preserves venv PATH & PYTHONPATH in login shells.
     vsc_df = (REPO_ROOT / "deploy" / "vscodium.Dockerfile").read_text(encoding="utf-8")
     assert "GIT_CONFIG_GLOBAL=/home/eduoss/.config/git/config" in vsc_df
     assert "/etc/profile.d/eduoss-venv.sh" in vsc_df
+    assert 'PYTHONPATH="/app:/app/scripts:/app/02-elt-and-orchestration:/app/02-elt-and-orchestration/ingestion:' in vsc_df
     assert "safe.directory" in vsc_df
     assert "git init --bare" in vsc_df
 

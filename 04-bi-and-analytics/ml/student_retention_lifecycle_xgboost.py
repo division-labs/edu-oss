@@ -75,7 +75,9 @@ if _INGESTION_DIR not in sys.path:
 from pandera_contracts import build_daily_retention_scores_schema
 
 DEFAULT_RETENTION_PARQUET = DEFAULT_EXPORT_DIR / "student_retention_lifecycle.parquet"
-SQL_RECIPE_PATH = REPO_ROOT / "workspace" / "sql" / "02_student_retention_lifecycle_to_parquet.sql"
+_REPO_SQL_RECIPE = REPO_ROOT / "workspace" / "sql" / "02_student_retention_lifecycle_to_parquet.sql"
+_VSC_SQL_RECIPE = Path("/home/eduoss/workspace/projects/sql/02_student_retention_lifecycle_to_parquet.sql")
+SQL_RECIPE_PATH = _REPO_SQL_RECIPE if _REPO_SQL_RECIPE.is_file() else _VSC_SQL_RECIPE
 RISK_DECISION_THRESHOLD = 0.30
 
 # Protected attributes are strictly held out from model training and used ONLY for Fairlearn audits.
