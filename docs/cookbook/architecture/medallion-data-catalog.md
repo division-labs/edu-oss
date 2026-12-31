@@ -1,5 +1,5 @@
 ---
-brief: Generated dbt Medallion data catalog and orthogonal sensitivity/FERPA classification
+brief: Generated dbt Medallion data catalog and independent sensitivity/FERPA classification
   matrix synced to OpenMetadata.
 owner: IR Data Governance & Analytics Engineering
 frappe_queue: ir-core-analytics

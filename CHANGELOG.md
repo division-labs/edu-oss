@@ -172,7 +172,7 @@ Consolidates milestone pre-releases `v0.2.0-rc.1` through `v0.2.0-rc.4` plus `M0
   - Unified `university_analytics` dbt project (`6` seeds, `29` models across `staging/`, `intermediate/`, `quarantine/`, `marts/{ir,federal,cds}/`, `semantic/`, `2` SCD Type 2 snapshots, `33` data tests — `PASS=70 WARN=0 ERROR=0`).
   - Dagster OSS (`:3000`) with `62` assets, `03:30 AM` overnight schedule, `monthly_nsc_cohort_schedule`, `@run_failure_sensor`, `frappe_quarantine_triage_sensor`, and MAD-based `metadata_drift_profiler.py`.
 - **Phase 3 — Governance & 4-Level Sensitivity Taxonomy (`03-data-governance/`):**
-  - OpenMetadata (`:8585`) with `6` Domain Steward teams, `4` Domains, `2` Data Products, `59` lineage edges, Higher-Ed Business Glossary, orthogonal 4-tier `FERPA` (`T1_Non_FERPA`–`T4_FERPA_Record`) and 4-level `Sensitivity` (`L1_Public`–`L4_Restricted`) classifications, `33` synced dbt Data Quality results, and `4` API services.
+  - OpenMetadata (`:8585`) with `6` Domain Steward teams, `4` Domains, `2` Data Products, `59` lineage edges, Higher-Ed Business Glossary, independent 4-tier `FERPA` (`T1_Non_FERPA`–`T4_FERPA_Record`) and 4-level `Sensitivity` (`L1_Public`–`L4_Restricted`) classifications, `33` synced dbt Data Quality results, and `4` API services.
 - **Phase 4 — Certified BI & EduAI (`04-bi-and-analytics/`):**
   - Apache Superset + Redis (`:8088`) **5-tab / 14-chart** `edu-oss Institutional Analytics (Certified)` dashboard (Okabe-Ito WCAG 2.1 AA, `provost_user` vs. `dean_eng_user` RLS, `5` SQL Lab saved queries).
   - **EduAI (`:8502`):** Model-agnostic, sensitivity-gated local Ollama chat UI with server-enforced RBAC/RLS, 20-query history, glossary aliases, and one-click Frappe + Superset SQL Lab verification routing.

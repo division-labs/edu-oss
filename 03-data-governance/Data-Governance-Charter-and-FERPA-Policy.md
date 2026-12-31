@@ -33,7 +33,7 @@ Grounded in higher-education data stewardship standards (UT Austin IRUSP, Penn S
 
 ## 4. Dual-Axis Classification: Operational Data Sensitivity vs. Statutory FERPA Status
 
-Consistent with **U.S. Department of Education SPPO / NCES PTAC (2012, 2015)**, **NIST IR 8496 (IPD)**, **UC BFB IS-3 (P1–P4)**, **Penn State AD95**, and **UT Austin IRUSP Standard 9**, `edu-oss` separates **operational sensitivity** (`L1`–`L4`, which governs encryption, RBAC/RLS isolation, and BI/AI eligibility) from **statutory FERPA disclosure pathways** (`T1`–`T4` under 34 CFR Part 99) using two orthogonal, non-overlapping OpenMetadata classifications (`Sensitivity` and `FERPA`):
+Consistent with **U.S. Department of Education SPPO / NCES PTAC (2012, 2015)**, **NIST IR 8496 (IPD)**, **UC BFB IS-3 (P1–P4)**, **Penn State AD95**, and **UT Austin IRUSP Standard 9**, `edu-oss` separates **operational sensitivity** (`L1`–`L4`, which governs encryption, RBAC/RLS isolation, and BI/AI eligibility) from **statutory FERPA disclosure pathways** (`T1`–`T4` under 34 CFR Part 99) using two independent, non-overlapping OpenMetadata classifications (`Sensitivity` and `FERPA`):
 
 ### 4.1 Axis 1 — Mutually Exclusive 4-Level `Sensitivity` Classification (Security & BI/AI Controls)
 
@@ -44,7 +44,7 @@ Consistent with **U.S. Department of Education SPPO / NCES PTAC (2012, 2015)**, 
 | **Level 2** | `L2_Internal` | Campus-internal aggregated or departmental operational datasets, including internal financial/budget strategy (`mart_net_tuition_aid`), faculty HR (`sis_faculty_appointments`), and `n < 10`-suppressed Gold marts (`mart_ipeds_retention`, `mart_ipeds_fall_enrollment_gr`, `mart_course_bottlenecks`) | Campus auth + Superset RLS (`provost_user` vs. `dean_eng_user`); EduAI receives **metadata-only** schema + `:memory:` DuckDB RLS |
 | **Level 1** | `L1_Public` | Approved public institutional aggregates (`sem_enrollment_kpis`, `mart_census_control_totals`, `mart_cds_enrollment_admissions`, `mart_ipeds_ef_key_value_upload`), public calendars (`dim_academic_calendar`), and reference schedules (`ref_*`/`xw_*`) | Open internally & eligible for public/external reporting; EduAI metadata-only (`snapshot_type = 'census'`) |
 
-### 4.2 Axis 2 — Orthogonal 4-Tier `FERPA` Regulatory Tag (34 CFR Part 99 Status, Ordered `T1` → `T4`)
+### 4.2 Axis 2 — Independent 4-Tier `FERPA` Regulatory Tag (34 CFR Part 99 Status, Ordered `T1` → `T4`)
 
 > **Literature Note:** Federal FERPA statute/guidance (**34 CFR Part 99**; **NCES PTAC 2012 & 2015**) defines legal privacy statuses rather than numbered security tiers. In `edu-oss`, `T1`–`T4` provide an ascending ordinal OpenMetadata sorting prefix over those four statutory categories — completely independent of the `L1`–`L4` operational `Sensitivity` scale.
 

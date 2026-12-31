@@ -19,7 +19,7 @@ pages:
     priority: Medium
     review_cycle: annual
   architecture/medallion-data-catalog.md:
-    brief: Generated dbt Medallion data catalog and orthogonal sensitivity/FERPA classification matrix synced to OpenMetadata.
+    brief: Generated dbt Medallion data catalog and independent sensitivity/FERPA classification matrix synced to OpenMetadata.
     owner: IR Data Governance & Analytics Engineering
     frappe_queue: ir-core-analytics
     priority: Medium

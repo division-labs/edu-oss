@@ -186,7 +186,7 @@ sops:
         regulatory_track: "PLATFORM_READINESS"
       - step_id: ONB01-03
         section: "Days 1–30: Compliance, Environment & Foundations"
-        title: "Review the Higher-Ed Business Glossary & orthogonal Sensitivity (`L1`–`L4`) + FERPA (`T1`–`T4`) tags in OpenMetadata"
+        title: "Review the Higher-Ed Business Glossary & independent Sensitivity (`L1`–`L4`) + FERPA (`T1`–`T4`) tags in OpenMetadata"
         regulatory_track: "DATA_GOVERNANCE"
         model_refs:
           - sem_column_governance

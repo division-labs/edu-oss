@@ -128,7 +128,7 @@ Search for **`edu-oss Institutional Analytics (Certified)`** and open its **Line
 
 While exploring tables and domains:
 - **Sample Data & Profiler:** Live sample rows appear only for `L1_Public` and `L2_Internal` Gold tables. `L3_Confidential` and `L4_Restricted` tables remain excluded.
-- **Dual-Axis Tags:** Inspect **Govern -> Classification** for orthogonal `Sensitivity` (`L1_Public` through `L4_Restricted`) and statutory `FERPA` (`T1_Non_FERPA` through `T4_FERPA_Record`) classifications defined in [`Data-Governance-Charter-and-FERPA-Policy.md`](../03-data-governance/Data-Governance-Charter-and-FERPA-Policy.md).
+- **Dual-Axis Tags:** Inspect **Govern -> Classification** for independent `Sensitivity` (`L1_Public` through `L4_Restricted`) and statutory `FERPA` (`T1_Non_FERPA` through `T4_FERPA_Record`) classifications defined in [`Data-Governance-Charter-and-FERPA-Policy.md`](../03-data-governance/Data-Governance-Charter-and-FERPA-Policy.md).
 - **Domains & Teams:** Inspect **Govern -> Domains** and **Settings -> Teams** to see how Domain Steward teams (`University_Registrar`, `Financial_Aid_Director`, `Provost_Academic_Affairs`, `CFO_Budget`, `IR_Director`, `CISO_Security`) own schemas, tables, dashboards, and glossary terms.
 
 ### Higher-Ed Business Glossary
