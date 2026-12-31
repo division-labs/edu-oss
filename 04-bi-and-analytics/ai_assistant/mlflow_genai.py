@@ -157,7 +157,12 @@ def eduai_trace_span(
     try:
         import mlflow
         from mlflow.exceptions import MlflowException
+    except ImportError as exc:
+        LOG.debug("MLflow GenAI tracing unavailable (%s); continuing without trace.", exc)
+        yield _NoOpSpan()
+        return
 
+    try:
         _ensure_tracking_uri(uri)
         if mlflow.get_current_active_span() is None:
             mlflow.set_experiment(experiment_name)
@@ -165,7 +170,7 @@ def eduai_trace_span(
                 mlflow.set_active_model(name=agent_model_name)
             elif _ACTIVE_AGENT_MODEL_ID and hasattr(mlflow, "set_active_model"):
                 mlflow.set_active_model(model_id=_ACTIVE_AGENT_MODEL_ID)
-    except (ImportError, OSError, RuntimeError, ValueError, requests.RequestException, MlflowException) as exc:
+    except (OSError, RuntimeError, ValueError, requests.RequestException, MlflowException) as exc:
         LOG.debug("MLflow GenAI tracing unavailable (%s); continuing without trace.", exc)
         yield _NoOpSpan()
         return
@@ -215,7 +220,11 @@ def log_trace_user_feedback(
         import mlflow
         from mlflow.entities import AssessmentSource
         from mlflow.exceptions import MlflowException
+    except ImportError as exc:
+        LOG.debug("MLflow trace feedback skipped for %s (%s).", tid, exc)
+        return False
 
+    try:
         _ensure_tracking_uri(uri)
         mlflow.log_feedback(
             trace_id=tid,
@@ -229,7 +238,7 @@ def log_trace_user_feedback(
             },
         )
         return True
-    except (ImportError, OSError, RuntimeError, ValueError, requests.RequestException, MlflowException) as exc:
+    except (OSError, RuntimeError, ValueError, requests.RequestException, MlflowException) as exc:
         LOG.debug("MLflow trace feedback skipped for %s (%s).", tid, exc)
         return False
 
@@ -594,7 +603,11 @@ def load_recipe_from_mlflow_registry(
     try:
         import mlflow.genai as mlflow_genai_api
         from mlflow.exceptions import MlflowException
+    except ImportError as exc:
+        LOG.debug("MLflow Prompt Registry lookup skipped for %s@%s (%s); using local YAML recipe.", task, alias, exc)
+        return fallback_recipe
 
+    try:
         _ensure_tracking_uri(uri)
         prompt_name = mlflow_prompt_name(task)
         loaded = mlflow_genai_api.load_prompt(f"prompts:/{prompt_name}@{alias}")
@@ -619,7 +632,7 @@ def load_recipe_from_mlflow_registry(
             if isinstance(cfg_max, int) and 32 <= cfg_max <= 4096:
                 updates["num_predict"] = cfg_max
         return fallback_recipe.model_copy(update=updates)
-    except (ImportError, OSError, RuntimeError, ValueError, KeyError, requests.RequestException, MlflowException) as exc:
+    except (OSError, RuntimeError, ValueError, KeyError, requests.RequestException, MlflowException) as exc:
         LOG.debug("MLflow Prompt Registry lookup skipped for %s@%s (%s); using local YAML recipe.", task, alias, exc)
         return fallback_recipe
 

@@ -710,40 +710,40 @@ def evaluate_ml_retention_drift(
             f"Probability calibration degraded beyond threshold (ECE={float(calibration_ece):.4f} > {ece_threshold:.2f})"
         )
 
+    from scripts.runtime_env import resolve_mlflow_tracking_uri
+    from scripts.service_clients import probe_mlflow_health
+
     should_alert = bool(reasons)
     mlflow_logged = False
-    uri = (tracking_uri if tracking_uri is not None else os.getenv("MLFLOW_TRACKING_URI", "")).strip()
-    uri_reachable = bool(uri)
-    if uri.startswith(("http://", "https://")):
-        try:
-            health = requests.get(f"{uri.rstrip('/')}/health", timeout=1.5)
-            uri_reachable = health.status_code < 500
-        except requests.RequestException:
-            uri_reachable = False
+    uri = resolve_mlflow_tracking_uri(tracking_uri)
+    uri_reachable = probe_mlflow_health(uri) if uri else False
     if uri and uri_reachable:
         try:
             import mlflow
             from mlflow.exceptions import MlflowException
-
-            mlflow.set_tracking_uri(uri)
-            mlflow.set_experiment("eduoss-ml-drift-monitoring")
-            with mlflow.start_run(run_name=f"drift-check-{model_name}"):
-                metrics: dict[str, float] = {"max_psi": max_psi}
-                if score_psi is not None:
-                    metrics["score_psi"] = score_psi
-                if calibration_ece is not None:
-                    metrics["calibration_ece"] = float(calibration_ece)
-                mlflow.log_metrics(metrics)
-                mlflow.set_tags(
-                    {
-                        "model_name": model_name,
-                        "drift_alert": str(should_alert).lower(),
-                        "champion_promotion_blocked": str(should_alert).lower(),
-                    }
-                )
-            mlflow_logged = True
-        except (ImportError, OSError, RuntimeError, ValueError, requests.RequestException, MlflowException):
+        except ImportError:
             mlflow_logged = False
+        else:
+            try:
+                mlflow.set_tracking_uri(uri)
+                mlflow.set_experiment("eduoss-ml-drift-monitoring")
+                with mlflow.start_run(run_name=f"drift-check-{model_name}"):
+                    metrics: dict[str, float] = {"max_psi": max_psi}
+                    if score_psi is not None:
+                        metrics["score_psi"] = score_psi
+                    if calibration_ece is not None:
+                        metrics["calibration_ece"] = float(calibration_ece)
+                    mlflow.log_metrics(metrics)
+                    mlflow.set_tags(
+                        {
+                            "model_name": model_name,
+                            "drift_alert": str(should_alert).lower(),
+                            "champion_promotion_blocked": str(should_alert).lower(),
+                        }
+                    )
+                mlflow_logged = True
+            except (OSError, RuntimeError, ValueError, requests.RequestException, MlflowException):
+                mlflow_logged = False
 
     ticket_subject = f"[ML Drift] {model_name}: Champion promotion blocked (PSI={max_psi:.3f})"
     brief_kwargs: dict[str, Any] = {

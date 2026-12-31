@@ -235,3 +235,140 @@ def login_openmetadata(
             if isinstance(payload, dict) and payload.get("accessToken"):
                 return dict(payload)
     return {}
+
+
+def probe_mlflow_health(
+    tracking_uri: str,
+    *,
+    session: requests.Session | None = None,
+    timeout: float = 1.5,
+) -> bool:
+    """Return True when an MLflow tracking URI is reachable (HTTP 2xx `/health`, or non-HTTP local store)."""
+    uri = tracking_uri.strip().rstrip("/")
+    if not uri:
+        return False
+    if not uri.startswith(("http://", "https://")):
+        return True
+    sess = create_http_session(retries=0, default_timeout=(timeout, timeout)) if session is None else session
+    try:
+        resp = sess.get(f"{uri}/health", timeout=timeout)
+        return 200 <= resp.status_code < 300
+    except requests.RequestException:
+        return False
+    finally:
+        if session is None:
+            sess.close()
+
+
+def _extract_mlflow_kv_list(items: object) -> dict[str, str]:
+    out: dict[str, str] = {}
+    if not isinstance(items, list):
+        return out
+    for entry in items:
+        if isinstance(entry, dict) and entry.get("key") is not None:
+            out[str(entry["key"])] = str(entry.get("value", ""))
+    return out
+
+
+def discover_mlflow_champion_models_rest(
+    tracking_uri: str,
+    *,
+    mlflow_public_url: str,
+    session: requests.Session | None = None,
+    timeout: float = 5.0,
+) -> list[dict[str, object]]:
+    """Discover `@champion` MLflow 3.x models via REST API without requiring the `mlflow` Python SDK."""
+    uri = tracking_uri.strip().rstrip("/")
+    if not uri.startswith(("http://", "https://")):
+        return []
+    sess = create_http_session(retries=1, default_timeout=(2.0, timeout)) if session is None else session
+    try:
+        if not probe_mlflow_health(uri, session=sess, timeout=min(timeout, 2.0)):
+            return []
+        search_resp = sess.get(f"{uri}/api/2.0/mlflow/registered-models/search", timeout=timeout)
+        if not search_resp.ok:
+            return []
+        payload = search_resp.json()
+        raw_models = payload.get("registered_models") if isinstance(payload, dict) else None
+        if not isinstance(raw_models, list):
+            return []
+
+        discovered: list[dict[str, object]] = []
+        for rm in raw_models:
+            if not isinstance(rm, dict):
+                continue
+            model_name = str(rm.get("name") or "").strip()
+            if not model_name:
+                continue
+            alias_resp = sess.get(
+                f"{uri}/api/2.0/mlflow/registered-models/alias",
+                params={"name": model_name, "alias": "champion"},
+                timeout=timeout,
+            )
+            if not alias_resp.ok:
+                continue
+            alias_body = alias_resp.json()
+            ver = alias_body.get("model_version") if isinstance(alias_body, dict) else None
+            if not isinstance(ver, dict):
+                continue
+
+            run_metrics: dict[str, float] = {}
+            run_tags: dict[str, str] = {}
+            run_params: dict[str, str] = {}
+            run_id = str(ver.get("run_id") or "").strip()
+            if run_id:
+                run_resp = sess.get(
+                    f"{uri}/api/2.0/mlflow/runs/get",
+                    params={"run_id": run_id},
+                    timeout=timeout,
+                )
+                if run_resp.ok:
+                    run_body = run_resp.json()
+                    run_data = (
+                        run_body.get("run", {}).get("data", {})
+                        if isinstance(run_body, dict) and isinstance(run_body.get("run"), dict)
+                        else {}
+                    )
+                    if isinstance(run_data, dict):
+                        for m in run_data.get("metrics") or []:
+                            if isinstance(m, dict) and m.get("key") is not None:
+                                raw_val = m.get("value")
+                                if isinstance(raw_val, (int, float)):
+                                    run_metrics[str(m["key"])] = float(raw_val)
+                        run_tags = _extract_mlflow_kv_list(run_data.get("tags"))
+                        run_params = _extract_mlflow_kv_list(run_data.get("params"))
+
+            ver_tags = _extract_mlflow_kv_list(ver.get("tags"))
+            merged_tags = {**run_tags, **ver_tags}
+            raw_inputs = merged_tags.get("input_tables", "")
+            input_tables = [t.strip() for t in raw_inputs.split(",") if t.strip()]
+            output_table = merged_tags.get("output_table", "").strip()
+            dp_diff = run_metrics.get("demographic_parity_diff")
+            fairlearn_status = merged_tags.get("fairlearn_status") or (
+                "ALERT" if (dp_diff is not None and dp_diff > 0.15) else ("PASS" if dp_diff is not None else "UNAUDITED")
+            )
+            discovered.append(
+                {
+                    "name": model_name,
+                    "version": str(ver.get("version") or "1"),
+                    "run_id": run_id,
+                    "algorithm": merged_tags.get("algorithm") or run_params.get("algorithm") or "XGBoost",
+                    "target": merged_tags.get("target") or "risk_score",
+                    "description": str(ver.get("description") or rm.get("description") or "").strip(),
+                    "input_tables": input_tables,
+                    "output_table": output_table,
+                    "domain_owner": merged_tags.get("domain_owner") or "Provost_Academic_Affairs",
+                    "fairlearn_status": fairlearn_status,
+                    "demographic_parity_diff": dp_diff,
+                    "max_psi": run_metrics.get("max_psi"),
+                    "roc_auc": run_metrics.get("roc_auc"),
+                    "source_url": f"{mlflow_public_url.rstrip('/')}/#/models/{model_name}",
+                    "storage": str(ver.get("source") or f"s3://lakehouse-ml-models/{model_name}/"),
+                }
+            )
+        return discovered
+    except (requests.RequestException, ValueError):
+        return []
+    finally:
+        if session is None:
+            sess.close()

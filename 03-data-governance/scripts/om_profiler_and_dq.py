@@ -345,19 +345,18 @@ def discover_champion_mlflow_models(
     if not uri:
         return []
     if uri.startswith(("http://", "https://")):
-        try:
-            health = requests.get(f"{uri.rstrip('/')}/health", timeout=1.5)
-            if health.status_code >= 500:
-                return []
-        except requests.RequestException:
-            return []
+        from scripts.service_clients import discover_mlflow_champion_models_rest
+
+        return discover_mlflow_champion_models_rest(uri, mlflow_public_url=mlflow_public_url)
     try:
         from mlflow import MlflowClient
         from mlflow.exceptions import MlflowException
-
+    except ImportError:
+        return []
+    try:
         client = MlflowClient(tracking_uri=uri)
         registered = client.search_registered_models()
-    except (ImportError, OSError, RuntimeError, ValueError, requests.RequestException, MlflowException):
+    except (OSError, RuntimeError, ValueError, requests.RequestException, MlflowException):
         return []
 
     discovered: list[dict[str, object]] = []
@@ -423,10 +422,10 @@ def load_ml_models(
     tracking_uri: str | None = None,
 ) -> str:
     """Register MLflow service and dynamically sync all `@champion` MLflow models into OpenMetadata `/mlmodels` (#288)."""
+    from scripts.runtime_env import resolve_mlflow_tracking_uri
+
     mlflow_public = os.getenv("MLFLOW_PUBLIC_URL", "https://localhost/mlflow").rstrip("/")
-    mlflow_internal = (
-        tracking_uri if tracking_uri is not None else os.getenv("MLFLOW_TRACKING_URI", "http://mlflow:5000")
-    ).rstrip("/")
+    mlflow_internal = (resolve_mlflow_tracking_uri(tracking_uri) or "http://mlflow:5000/mlflow").rstrip("/")
     put_fn(
         headers,
         "/services/mlmodelServices",
