@@ -704,12 +704,16 @@ def log_feedback_summary_to_mlflow(
                     "model": str(row["model"]),
                 }
             )
+            helpful_n = row["helpful_n"]
+            unhelpful_n = row["unhelpful_n"]
+            total_feedback_n = row["total_feedback_n"]
+            helpful_rate_pct = row["helpful_rate_pct"]
             mlflow.log_metrics(
                 {
-                    "helpful_n": float(int(row["helpful_n"])),  # type: ignore[arg-type]
-                    "unhelpful_n": float(int(row["unhelpful_n"])),  # type: ignore[arg-type]
-                    "total_feedback_n": float(int(row["total_feedback_n"])),  # type: ignore[arg-type]
-                    "helpful_rate_pct": float(row["helpful_rate_pct"]),  # type: ignore[arg-type]
+                    "helpful_n": float(helpful_n) if isinstance(helpful_n, (int, float)) else 0.0,
+                    "unhelpful_n": float(unhelpful_n) if isinstance(unhelpful_n, (int, float)) else 0.0,
+                    "total_feedback_n": float(total_feedback_n) if isinstance(total_feedback_n, (int, float)) else 0.0,
+                    "helpful_rate_pct": float(helpful_rate_pct) if isinstance(helpful_rate_pct, (int, float)) else 0.0,
                 }
             )
             run_ids.append(str(run.info.run_id))

@@ -60,9 +60,17 @@ def resolve_prompt_retention_mode(
     sec_profile = (
         src.get("EDUOSS_SECURITY_PROFILE") or ("standup" if active_env == "production" else default_security_profile)
     ).strip().lower()
-    if raw_mode == "full" and (active_env == "production" or sec_profile == "standup"):
+    if raw_mode == "hash_only":
+        return "hash_only"
+    if raw_mode == "redact_blocked":
         return "redact_blocked"
-    return raw_mode  # type: ignore[return-value]
+    if raw_mode == "full":
+        if active_env == "production" or sec_profile == "standup":
+            return "redact_blocked"
+        return "full"
+    raise ValueError(
+        f"Invalid EDUOSS_AI_PROMPT_RETENTION={raw_mode!r}; expected one of {sorted(VALID_PROMPT_RETENTION_MODES)}."
+    )
 
 
 def contains_pii_indicator(text: str) -> bool:
@@ -154,7 +162,7 @@ def _resolve_audit_hash_alg() -> str:
     """Resolve active audit hash algorithm via centralized `scripts/crypto_policy.py` (default: sha256)."""
     profile = os.getenv("EDUOSS_CRYPTO_PROFILE", "classical_modern").strip().lower() or "classical_modern"
     try:
-        from crypto_policy import resolve_crypto_policy  # type: ignore[import-not-found]
+        from scripts.crypto_policy import resolve_crypto_policy
 
         return str(resolve_crypto_policy(profile).audit_hash_algorithm)
     except (ImportError, ValueError):

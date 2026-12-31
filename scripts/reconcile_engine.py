@@ -890,7 +890,8 @@ class PostgresOdsParityBackend:
                 detail=f"Expected mirrored tables in DuckDB schema(s): {candidate_schemas}.",
             )
 
-        current_db = str(con.execute("SELECT current_database()").fetchone()[0])  # type: ignore[index]
+        cur_db_row = con.execute("SELECT current_database()").fetchone()
+        current_db = str(cur_db_row[0]) if cur_db_row is not None else "memory"
         mismatches: list[str] = []
         pg_kwargs = _get_ods_pg_connect_kwargs()
         pg_con = psycopg2.connect(**pg_kwargs)
@@ -1051,7 +1052,13 @@ def select_transport_parity_backend(
     if not resolved_sql_uri and cfg.source_erp in {"banner", "peoplesoft", "jenzabar"} and os.getenv("CAMPUS_SQL_HOST", "").strip():
         from ingestion.connectors.sql_sis import build_sql_erp_connection_uri
 
-        resolved_sql_uri = build_sql_erp_connection_uri(cfg.source_erp)  # type: ignore[arg-type]
+        if cfg.source_erp == "banner":
+            erp_key: Literal["banner", "peoplesoft", "jenzabar"] = "banner"
+        elif cfg.source_erp == "peoplesoft":
+            erp_key = "peoplesoft"
+        else:
+            erp_key = "jenzabar"
+        resolved_sql_uri = build_sql_erp_connection_uri(erp_key)
 
     if resolved_sql_uri and cfg.source_erp in {"banner", "peoplesoft", "jenzabar"}:
         return SqlReportingOdsParityBackend(
@@ -1152,7 +1159,8 @@ def run_reconciliation(
         offramp = None
 
     with _open_duckdb_readonly_safe(db_path) as con:
-        target_catalog = str(con.execute("SELECT current_database()").fetchone()[0])  # type: ignore[index]
+        target_cat_row = con.execute("SELECT current_database()").fetchone()
+        target_catalog = str(target_cat_row[0]) if target_cat_row is not None else "memory"
         baseline_adapter: BaselineSourceAdapter | None = None
         if offramp is not None:
             baseline_adapter = FileOfframpBaselineAdapter(offramp)

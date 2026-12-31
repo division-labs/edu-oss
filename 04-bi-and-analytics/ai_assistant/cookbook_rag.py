@@ -19,8 +19,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _TICKETING_DIR = str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing")
-if _TICKETING_DIR not in sys.path:
-    sys.path.insert(0, _TICKETING_DIR)
+for _p in (str(REPO_ROOT), _TICKETING_DIR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 from algorithm_sandbox import (
     StagePluginBinding,
@@ -35,6 +36,7 @@ from cookbook_builder.metadata import (
     split_yaml_frontmatter,
 )
 from prompt_registry import get_prompt_catalog
+from scripts.sqlite_store import open_sqlite
 
 RagMode = Literal["fts5", "dense", "hybrid", "hybrid_rrf"]
 RerankMode = Literal["off", "systemone", "cross_encoder"]
@@ -851,11 +853,14 @@ class CookbookRagIndex:
         self.chunk_plugin: StagePluginBinding | None = chunk_plugin
 
     def _connect(self) -> sqlite3.Connection:
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        con = sqlite3.connect(str(self.db_path), timeout=5.0, isolation_level=None)
-        con.row_factory = sqlite3.Row
-        con.execute("PRAGMA journal_mode=WAL")
-        con.execute("PRAGMA busy_timeout=5000")
+        con = open_sqlite(
+            self.db_path,
+            timeout=5.0,
+            busy_timeout_ms=5000,
+            isolation_level=None,
+            foreign_keys=True,
+            store_name="cookbook_rag",
+        )
         ensure_rag_schema(con)
         return con
 

@@ -13,9 +13,11 @@ from pathlib import Path
 import audit_ledger as _audit_ledger
 import cookbook_rag as _cookbook_rag
 
-_TICKETING_DIR = str(Path(__file__).resolve().parents[2] / "05-service-delivery-and-pm" / "ticketing")
-if _TICKETING_DIR not in sys.path:
-    sys.path.insert(0, _TICKETING_DIR)
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_TICKETING_DIR = str(_REPO_ROOT / "05-service-delivery-and-pm" / "ticketing")
+for _p in (str(_REPO_ROOT), _TICKETING_DIR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 from cookbook_builder.markdown_utils import (
     extract_markdown_checklist_items,
@@ -24,6 +26,7 @@ from cookbook_builder.markdown_utils import (
 from cookbook_builder.markdown_utils import (
     slugify_heading as _slugify_heading,
 )
+from scripts.sqlite_store import open_sqlite
 
 __all__ = [
     "DocumentAuditStore",
@@ -51,12 +54,14 @@ class DocumentAuditStore:
         self._initialized = False
 
     def _connect(self) -> sqlite3.Connection:
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        con = sqlite3.connect(str(self.db_path), timeout=5.0, isolation_level=None)
-        con.row_factory = sqlite3.Row
-        con.execute("PRAGMA journal_mode=WAL")
-        con.execute("PRAGMA busy_timeout=5000")
-        con.execute("PRAGMA foreign_keys=ON")
+        con = open_sqlite(
+            self.db_path,
+            timeout=5.0,
+            busy_timeout_ms=5000,
+            isolation_level=None,
+            foreign_keys=True,
+            store_name="cookbook_audit",
+        )
         if not self._initialized:
             self._init_schema(con)
             self._initialized = True

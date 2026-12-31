@@ -1125,12 +1125,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.config is not None:
         cfg = load_config_file(args.config, cfg)
 
-    overrides: dict[str, object] = {}
     if args.institution_type is not None:
-        overrides["institution_type"] = args.institution_type
+        cfg = replace(cfg, institution_type=str(args.institution_type))
     parsed_owned = _parse_owned_towers(args.already_own)
     if parsed_owned is not None:
-        overrides["already_owned_saas_towers"] = parsed_owned
+        cfg = replace(cfg, already_owned_saas_towers=parsed_owned)
         if args.saas_si is None:
             full_sw = sum(
                 float(getattr(cfg, f"saas_{t}_annual")) for t in SOFTWARE_SBITA_TOWERS
@@ -1141,50 +1140,50 @@ def main(argv: list[str] | None = None) -> int:
                 if t not in parsed_owned
             )
             if full_sw > 0:
-                overrides["saas_si_year1"] = round((cfg.saas_si_year1 * (active_sw / full_sw)) / 500.0) * 500.0
+                cfg = replace(
+                    cfg,
+                    saas_si_year1=round((cfg.saas_si_year1 * (active_sw / full_sw)) / 500.0) * 500.0,
+                )
     if args.years is not None:
-        overrides["horizon_years"] = args.years
+        cfg = replace(cfg, horizon_years=int(args.years))
     if args.discount_rate is not None:
-        overrides["real_discount_rate"] = args.discount_rate
+        cfg = replace(cfg, real_discount_rate=float(args.discount_rate))
     if args.fringe_rate is not None:
-        overrides["fringe_rate"] = args.fringe_rate
+        cfg = replace(cfg, fringe_rate=float(args.fringe_rate))
     if args.labor_real_growth is not None:
-        overrides["labor_real_growth_rate"] = args.labor_real_growth
+        cfg = replace(cfg, labor_real_growth_rate=float(args.labor_real_growth))
     if args.edu_discount is not None:
-        overrides["saas_edu_discount_rate"] = args.edu_discount
+        cfg = replace(cfg, saas_edu_discount_rate=float(args.edu_discount))
     if args.saas_escalator is not None:
-        overrides["saas_annual_escalator"] = args.saas_escalator
+        cfg = replace(cfg, saas_annual_escalator=float(args.saas_escalator))
     if args.saas_si is not None:
-        overrides["saas_si_year1"] = args.saas_si
+        cfg = replace(cfg, saas_si_year1=float(args.saas_si))
     if args.viewers is not None:
-        overrides["saas_extra_viewers"] = args.viewers
+        cfg = replace(cfg, saas_extra_viewers=int(args.viewers))
     if args.oss_eng_fte is not None:
-        overrides["oss_eng_fte"] = args.oss_eng_fte
+        cfg = replace(cfg, oss_eng_fte=float(args.oss_eng_fte))
     if args.oss_eng_base is not None:
-        overrides["oss_eng_base_salary"] = args.oss_eng_base
+        cfg = replace(cfg, oss_eng_base_salary=float(args.oss_eng_base))
     if args.saas_admin_fte is not None:
-        overrides["saas_admin_fte"] = args.saas_admin_fte
+        cfg = replace(cfg, saas_admin_fte=float(args.saas_admin_fte))
     if args.central_it_oss_fte is not None:
-        overrides["central_it_oss_fte"] = args.central_it_oss_fte
+        cfg = replace(cfg, central_it_oss_fte=float(args.central_it_oss_fte))
     if args.oss_vm_annual is not None:
-        overrides["oss_vm_annual"] = args.oss_vm_annual
+        cfg = replace(cfg, oss_vm_annual=float(args.oss_vm_annual))
     if args.oss_y1_contractor is not None:
-        overrides["oss_y1_contractor"] = args.oss_y1_contractor
+        cfg = replace(cfg, oss_y1_contractor=float(args.oss_y1_contractor))
     if args.contingency_rate is not None:
-        overrides["oss_contingency_rate"] = args.contingency_rate
+        cfg = replace(cfg, oss_contingency_rate=float(args.contingency_rate))
     if args.ai_hardware is not None:
-        overrides["oss_ai_hardware_year1"] = args.ai_hardware
+        cfg = replace(cfg, oss_ai_hardware_year1=float(args.ai_hardware))
     if args.one_time_grant is not None:
-        overrides["oss_one_time_grant_offset"] = args.one_time_grant
+        cfg = replace(cfg, oss_one_time_grant_offset=float(args.one_time_grant))
     if args.parallel_run_terms is not None:
-        overrides["parallel_run_terms"] = args.parallel_run_terms
+        cfg = replace(cfg, parallel_run_terms=int(args.parallel_run_terms))
     if args.terms_per_year is not None:
-        overrides["terms_per_year"] = args.terms_per_year
+        cfg = replace(cfg, terms_per_year=int(args.terms_per_year))
     if args.enrollment_change is not None:
-        overrides["annual_enrollment_change"] = args.enrollment_change
-
-    if overrides:
-        cfg = replace(cfg, **overrides)  # type: ignore[arg-type]
+        cfg = replace(cfg, annual_enrollment_change=float(args.enrollment_change))
 
     cfg.validate()
 
