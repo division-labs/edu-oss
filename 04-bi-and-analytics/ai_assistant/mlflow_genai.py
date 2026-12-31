@@ -1,4 +1,4 @@
-"""MLflow 3.x GenAI tracing, Prompt Registry sync, and zero-PII feedback telemetry for EduAI (#288).
+"""MLflow 3.x GenAI tracing, Prompt Registry sync, and zero-PII feedback telemetry for EduAI.
 
 Designed for strict graceful degradation: when `MLFLOW_TRACKING_URI` is unset or unreachable
 (`--profile ml` disabled), every span and registry lookup degrades cleanly with zero latency
@@ -12,12 +12,18 @@ import hashlib
 import json
 import logging
 import os
+import re
+import sys
 import time
 from collections.abc import Generator, Mapping
 from pathlib import Path
 from typing import Any
 
 import requests
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
 from audit_ledger import (
     REDACTED_BLOCKED_PROMPT,
@@ -27,6 +33,7 @@ from audit_ledger import (
     strip_numbers_and_pii,
 )
 from prompt_registry import PromptRecipeCatalog, PromptRecipeSpec, PromptTask
+from scripts.runtime_env import resolve_mlflow_tracking_uri
 
 LOG = logging.getLogger(__name__)
 
@@ -52,12 +59,6 @@ class _NoOpSpan:
 
     def set_attribute(self, _key: str, _value: object) -> None:
         return None
-
-
-def resolve_mlflow_tracking_uri(explicit: str | None = None) -> str:
-    """Return active MLflow tracking URI or empty string when disabled."""
-    raw = (explicit if explicit is not None else os.getenv("MLFLOW_TRACKING_URI", "")).strip()
-    return raw
 
 
 def is_mlflow_genai_available(tracking_uri: str | None = None, *, timeout_s: float = 1.5) -> bool:
@@ -316,8 +317,6 @@ def register_eduai_agent_version(
 
 def _eduoss_ferpa_zero_pii_guard_fn(inputs: dict[str, object], outputs: dict[str, object]) -> bool:
     """Verify zero unredacted emails or SSNs appear in trace payloads."""
-    import re
-
     blob = f"{inputs!r} {outputs!r}"
     if re.search(r"\b\d{3}-\d{2}-\d{4}\b", blob):
         return False

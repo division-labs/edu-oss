@@ -106,7 +106,13 @@ COPY (
 
 -- 4. Multi-year gateway sections (classroom size >= 15 across full lookback window) for HLM / ICC & era trends
 COPY (
-    WITH sec_counts AS (
+    WITH term_years AS (
+        SELECT DISTINCT
+            term_code,
+            academic_year
+        FROM main_snapshots.dim_academic_calendar
+    ),
+    sec_counts AS (
         SELECT e.term_code || '-' || e.crn AS section_id
         FROM main_silver.stg_sis__enrollments AS e
         WHERE e.is_gateway_course = TRUE
@@ -118,15 +124,17 @@ COPY (
     )
     SELECT
         e.term_code,
-        CAST(LEFT(e.term_code, 4) AS INTEGER) AS academic_year,
+        ty.academic_year,
         CASE
-            WHEN CAST(LEFT(e.term_code, 4) AS INTEGER) < 2020 THEN 'Pre-COVID'
-            WHEN CAST(LEFT(e.term_code, 4) AS INTEGER) <= 2021 THEN 'COVID'
+            WHEN ty.academic_year < 2020 THEN 'Pre-COVID'
+            WHEN ty.academic_year <= 2021 THEN 'COVID'
             ELSE 'Post-COVID'
         END AS era,
         e.term_code || '-' || e.crn AS section_id,
         CAST(e.effective_grade_points AS DOUBLE) AS grade_pts
     FROM main_silver.stg_sis__enrollments AS e
+    INNER JOIN term_years AS ty
+        ON e.term_code = ty.term_code
     INNER JOIN sec_counts AS sc
         ON (e.term_code || '-' || e.crn) = sc.section_id
     WHERE e.counts_in_census = TRUE

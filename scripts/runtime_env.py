@@ -211,6 +211,11 @@ def origin_for_prefixed_url(url: str, path_prefix: str) -> str:
     return url.rstrip("/")
 
 
+def resolve_mlflow_tracking_uri(explicit: str | None = None) -> str:
+    """Resolve active MLflow tracking URI from an explicit argument or `MLFLOW_TRACKING_URI`."""
+    return (explicit if explicit is not None else os.getenv("MLFLOW_TRACKING_URI", "")).strip()
+
+
 def resolve_duckdb_path(
     repo_root: Path,
     default_rel: str = "data/university_lakehouse.duckdb",

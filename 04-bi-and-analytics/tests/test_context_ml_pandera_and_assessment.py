@@ -30,6 +30,7 @@ from context_dependent_ml import (
 from higher_ed_assessment import (
     adjust_multiple_comparisons,
     compute_minimum_detectable_effect,
+    prune_collinear_features_vif,
     run_cox_proportional_hazards,
     run_difference_in_differences,
     run_hierarchical_icc,
@@ -220,6 +221,33 @@ def test_lifelines_survival_and_canonical_higher_ed_assessment_methods() -> None
     assert rejected[0] is True and rejected[-1] is False
     assert adj_p[0] <= adj_p[1] <= adj_p[-1]
     assert compute_minimum_detectable_effect(200, baseline_sd=0.5) < compute_minimum_detectable_effect(30, baseline_sd=0.5)
+
+    # 7. Iterative VIF collinearity pruning (exact rank-deficiency + near-collinear pair + principled tie-breaking).
+    x_ft = rng.binomial(1, 0.7, 300).astype(float)
+    x_n_courses = rng.choice([3.0, 4.0, 5.0], size=300)
+    x_dfw_n = rng.integers(0, 3, size=300).astype(float)
+    x_dfw_rate = x_dfw_n / x_n_courses
+    x_gpa = np.clip(rng.normal(3.0, 0.5, 300), 1.0, 4.0)
+    vif_df = pd.DataFrame(
+        {
+            "is_full_time": x_ft,
+            "attempted_credits": 9.0 + 6.0 * x_ft,  # Exact linear combination (VIF = inf)
+            "eot_dfw_n": x_dfw_n,
+            "eot_dfw_rate": x_dfw_rate,  # Richer continuous rate twin
+            "term_gpa": x_gpa,
+            "const_zero": np.zeros(300),
+        }
+    )
+    vif_res = prune_collinear_features_vif(
+        vif_df,
+        ("is_full_time", "attempted_credits", "eot_dfw_n", "eot_dfw_rate", "term_gpa", "const_zero"),
+        vif_threshold=10.0,
+        keep_priority=("attempted_credits",),
+    )
+    assert "const_zero" not in vif_res.kept_features
+    assert "attempted_credits" in vif_res.kept_features and "is_full_time" not in vif_res.kept_features
+    assert "eot_dfw_rate" in vif_res.kept_features and "eot_dfw_n" not in vif_res.kept_features
+    assert all(v <= 10.0 for v in vif_res.final_vifs.values())
 
 
 def test_context_dependent_ml_daily_retention_store_and_mermaid_extension(tmp_path: Path) -> None:

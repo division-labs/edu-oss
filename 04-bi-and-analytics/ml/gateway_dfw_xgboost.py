@@ -31,7 +31,6 @@ import xgboost as xgb
 from mlflow import MlflowClient
 from mlflow.models import infer_signature
 from numpy.typing import NDArray
-from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import brier_score_loss, roc_auc_score
 from sklearn.model_selection import GroupShuffleSplit, train_test_split
 
@@ -52,8 +51,9 @@ from ml.ml_common import (
     audit_fairlearn_groups,
     compute_expected_calibration_error,
     generate_explainability_bundle,
+    probe_mlflow_tracking_uri,
     register_model_alias_if_fair,
-    resolve_mlflow_tracking_uri,
+    tune_and_fit_calibrated_xgb,
     upload_bytes_to_minio,
 )
 
@@ -149,7 +149,7 @@ def extract_l2_feature_table(duckdb_path: Path) -> pa.Table:
             CAST(b.dfw_rate_pct AS DOUBLE) AS dfw_rate_pct,
             CASE WHEN b.is_gateway_course THEN 1.0 ELSE 0.0 END AS is_gateway_course_num,
             CASE WHEN b.is_developmental THEN 1.0 ELSE 0.0 END AS is_developmental_num,
-            COALESCE(CAST(tc.is_summer_term_num AS DOUBLE), CASE WHEN RIGHT(b.term_code, 1) = '2' THEN 1.0 ELSE 0.0 END) AS is_summer_term_num,
+            COALESCE(CAST(tc.is_summer_term_num AS DOUBLE), 0.0) AS is_summer_term_num,
             COALESCE(CAST(cr.college_pell_share_pct AS DOUBLE), 25.0) AS college_pell_share_pct,
             COALESCE(CAST(cr.college_retention_rate_pct AS DOUBLE), 75.0) AS college_retention_rate_pct,
             COALESCE(CAST(tc.term_seq_num AS DOUBLE), CAST(b.term_code AS DOUBLE)) AS term_seq_num
@@ -194,18 +194,6 @@ def _build_feature_matrix(feature_table: pa.Table) -> tuple[NDArray[np.float64],
     dfw_arr = np.asarray(feature_table.column("dfw_rate_pct").to_numpy(zero_copy_only=False), dtype=np.float64)
     y_vec = (np.nan_to_num(dfw_arr, nan=0.0) >= HIGH_DFW_THRESHOLD_PCT).astype(np.int64)
     return x_mat, y_vec
-
-
-def _resolve_mlflow_tracking_uri(tracking_uri: str) -> str | None:
-    return resolve_mlflow_tracking_uri(tracking_uri)
-
-
-def _mlflow_reachable(tracking_uri: str) -> bool:
-    return resolve_mlflow_tracking_uri(tracking_uri) is not None
-
-
-def _upload_bytes_to_minio(bucket: str, object_name: str, payload: bytes, content_type: str) -> bool:
-    return upload_bytes_to_minio(bucket, object_name, payload, content_type)
 
 
 def _split_grouped_temporal_train_cal_test(
@@ -308,58 +296,53 @@ def run_gateway_dfw_pipeline(
 
     unique_classes = np.unique(y_vec)
     has_two_classes = unique_classes.shape[0] >= 2 and x_mat.shape[0] >= 10
-
-    xgb_params: dict[str, object] = {
-        "objective": "binary:logistic",
-        "eval_metric": "logloss",
-        "tree_method": "hist",
-        "max_depth": 4,
-        "learning_rate": 0.08,
-        "subsample": 0.85,
-        "colsample_bytree": 0.85,
-        "min_child_weight": 2.0,
-        "seed": 42,
-    }
+    tuned_xgb_params: dict[str, object] = {}
 
     if has_two_classes:
         idx_train, idx_cal, idx_val = _split_grouped_temporal_train_cal_test(feature_table, y_vec)
         x_train, x_cal = x_mat[idx_train], x_mat[idx_cal]
         y_train, y_cal = y_vec[idx_train], y_vec[idx_cal]
-        dtrain = xgb.QuantileDMatrix(x_train, label=y_train, feature_names=list(FEATURE_COLUMNS))
-        dcal = xgb.QuantileDMatrix(x_cal, label=y_cal, ref=dtrain, feature_names=list(FEATURE_COLUMNS))
-        booster = xgb.train(
-            xgb_params,
-            dtrain,
-            num_boost_round=60,
-            evals=[(dcal, "cal")],
-            verbose_eval=False,
+        course_groups = np.array(
+            [
+                f"{s}:{c}"
+                for s, c in zip(
+                    feature_table.column("subject_code").to_pylist(),
+                    feature_table.column("course_number").to_pylist(),
+                    strict=True,
+                )
+            ],
+            dtype=object,
+        )[idx_train]
+        fitted = tune_and_fit_calibrated_xgb(
+            x_train,
+            y_train,
+            x_cal,
+            y_cal,
+            FEATURE_COLUMNS,
+            cv_groups=course_groups,
+            random_state=42,
         )
-        raw_cal_margins = np.asarray(
-            booster.predict(xgb.DMatrix(x_cal, feature_names=list(FEATURE_COLUMNS)), output_margin=True),
-            dtype=np.float64,
-        )
-        raw_all_margins = np.asarray(
-            booster.predict(xgb.DMatrix(x_mat, feature_names=list(FEATURE_COLUMNS)), output_margin=True),
-            dtype=np.float64,
-        )
-        if np.unique(y_cal).shape[0] >= 2 and float(np.std(raw_cal_margins)) > 1e-9:
-            calibrator = LogisticRegression(random_state=42)
-            calibrator.fit(raw_cal_margins.reshape(-1, 1), y_cal)
-            calibrated_probs = np.asarray(
-                calibrator.predict_proba(raw_all_margins.reshape(-1, 1))[:, 1],
-                dtype=np.float64,
-            )
-        else:
-            calibrated_probs = np.asarray(
-                booster.predict(xgb.DMatrix(x_mat, feature_names=list(FEATURE_COLUMNS))),
-                dtype=np.float64,
-            )
+        booster = fitted.booster
+        tuned_xgb_params = {**fitted.best_params, "num_boost_round": fitted.num_boost_round, "tuned": fitted.tuned}
+        calibrated_probs = fitted.predict_proba(x_mat)
     else:
         idx_val = np.arange(x_mat.shape[0])
-        dtrain = xgb.QuantileDMatrix(x_mat, label=y_vec, feature_names=list(FEATURE_COLUMNS))
-        booster = xgb.train(xgb_params, dtrain, num_boost_round=15, verbose_eval=False)
+        fitted = tune_and_fit_calibrated_xgb(
+            x_mat,
+            y_vec,
+            x_mat[:0],
+            y_vec[:0],
+            FEATURE_COLUMNS,
+            tune_hyperparameters=False,
+            num_boost_round=15,
+            random_state=42,
+        )
+        booster = fitted.booster
+        tuned_xgb_params = {**fitted.best_params, "num_boost_round": fitted.num_boost_round, "tuned": False}
         prior = float(np.mean(y_vec))
         calibrated_probs = np.full(x_mat.shape[0], min(0.99, max(0.01, prior)), dtype=np.float64)
+
+    xgb_params = tuned_xgb_params
 
     calibrated_probs = np.clip(calibrated_probs, 0.0001, 0.9999)
 
@@ -502,7 +485,7 @@ def run_gateway_dfw_pipeline(
     tracking_uri = (
         mlflow_tracking_uri if mlflow_tracking_uri is not None else os.getenv("MLFLOW_TRACKING_URI", "")
     ).strip()
-    resolved_mlflow_uri = _resolve_mlflow_tracking_uri(tracking_uri)
+    resolved_mlflow_uri = probe_mlflow_tracking_uri(tracking_uri)
     mlflow_logged = False
     if resolved_mlflow_uri is not None:
         mlflow.set_tracking_uri(resolved_mlflow_uri)
@@ -566,19 +549,19 @@ def run_gateway_dfw_pipeline(
     if upload_to_minio:
         feat_bucket = os.getenv("MINIO_BUCKET_ML_FEATURES", "lakehouse-ml-features")
         mod_bucket = os.getenv("MINIO_BUCKET_ML_MODELS", "lakehouse-ml-models")
-        ok1 = _upload_bytes_to_minio(
+        ok1 = upload_bytes_to_minio(
             feat_bucket,
             "gateway_dfw/features.parquet",
             features_path.read_bytes(),
             "application/octet-stream",
         )
-        ok2 = _upload_bytes_to_minio(
+        ok2 = upload_bytes_to_minio(
             mod_bucket,
             f"gateway_dfw/{run_id}/model_card.json",
             model_card_bytes,
             "application/json",
         )
-        ok3 = _upload_bytes_to_minio(
+        ok3 = upload_bytes_to_minio(
             mod_bucket,
             "gateway_dfw/latest/predictions.parquet",
             predictions_path.read_bytes(),

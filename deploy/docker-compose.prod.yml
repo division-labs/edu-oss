@@ -1660,6 +1660,7 @@ services:
       - ../02-elt-and-orchestration/ingestion:/app/02-elt-and-orchestration/ingestion:ro
       - ../contracts:/app/contracts:ro
       - ../03-data-governance/glossary:/app/03-data-governance/glossary:ro
+      - ../05-service-delivery-and-pm/ticketing/cookbook_builder:/app/05-service-delivery-and-pm/ticketing/cookbook_builder:ro
       - ../modules/public-collector:/app/modules/public-collector:ro
       - ../docs/cookbook:/app/docs/cookbook:ro
       - vscodium_scratch:/home/eduoss/workspace/scratch:rw

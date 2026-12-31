@@ -504,6 +504,7 @@ def build_user_container_spec(
     mounts = [
         _make_mount_entry(cfg.users_mount, f"{uid}/ide/projects", "/home/eduoss/workspace/projects", read_only=False),
         _make_mount_entry(cfg.users_mount, f"{uid}/ide/scratch", "/home/eduoss/workspace/scratch", read_only=False),
+        _make_mount_entry(cfg.users_mount, f"{uid}/tabularis/exports", "/home/eduoss/workspace/exports", read_only=False),
         _make_mount_entry(cfg.users_mount, f"{uid}/ide/.vscodium-server", "/home/eduoss/.vscodium-server", read_only=False),
         _make_mount_entry(cfg.bi_data_mount, None, "/app/data/bi", read_only=True),
     ]
@@ -548,6 +549,7 @@ def build_user_container_spec(
         "EDUOSS_PRIVATE_STORAGE_GB": str(cfg.quotas.private_storage_gb),
         "AWS_EC2_METADATA_DISABLED": "true",
         "AWS_DEFAULT_REGION": "us-east-1",
+        "EDUOSS_CAMPUS_GIT_REMOTE": os.getenv("EDUOSS_CAMPUS_GIT_REMOTE", "").strip(),
     }
     if ak and sk:
         env_pairs["AWS_ACCESS_KEY_ID"] = ak

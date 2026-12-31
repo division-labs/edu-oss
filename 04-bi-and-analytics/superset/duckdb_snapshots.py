@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 import duckdb
@@ -366,24 +368,59 @@ def build_analyst_duckdb_snapshot(
 
 
 DEFAULT_ML_EXPORTS_DIR = REPO_ROOT / "data" / "exports" / "ml"
-DEFAULT_ASSESSMENT_EXPORT_SQL = REPO_ROOT / "workspace" / "sql" / "08_higher_ed_assessment_to_parquet.sql"
+DEFAULT_WORKSPACE_SQL_DIR = REPO_ROOT / "workspace" / "sql"
+_EXPORT_TARGET_RE = re.compile(r"TO\s+'/exports/ml/([^']+\.parquet)'", re.IGNORECASE)
+
+
+def discover_workspace_parquet_sql(
+    *,
+    sql_dir: Path = DEFAULT_WORKSPACE_SQL_DIR,
+    schema_prefix: str = "main_silver.",
+) -> tuple[Path, ...]:
+    """Discover `workspace/sql/*_to_parquet.sql` scripts targeting a given DuckDB schema layer."""
+    if not sql_dir.is_dir():
+        return ()
+    matched: list[Path] = []
+    for candidate in sorted(sql_dir.glob("*_to_parquet.sql")):
+        text = candidate.read_text(encoding="utf-8")
+        if _EXPORT_TARGET_RE.search(text) and schema_prefix.lower() in text.lower():
+            matched.append(candidate)
+    return tuple(matched)
 
 
 def materialize_workspace_sql_exports(
     *,
-    sql_path: Path = DEFAULT_ASSESSMENT_EXPORT_SQL,
-    analyst_duckdb: Path = ANALYST_DUCKDB,
+    sql_paths: Sequence[Path] | None = None,
+    source_duckdb: Path = ANALYST_DUCKDB,
     exports_dir: Path = DEFAULT_ML_EXPORTS_DIR,
+    schema_prefix: str = "main_silver.",
 ) -> list[Path]:
-    """Execute a canonical `workspace/sql/*_to_parquet.sql` script against Analyst DuckDB into `exports_dir`."""
-    if not sql_path.is_file() or not analyst_duckdb.is_file():
+    """Execute canonical `workspace/sql/*_to_parquet.sql` scripts against a read-only DuckDB snapshot."""
+    if not source_duckdb.is_file():
+        return []
+    scripts = (
+        tuple(sql_paths)
+        if sql_paths is not None
+        else discover_workspace_parquet_sql(schema_prefix=schema_prefix)
+    )
+    if not scripts:
         return []
     exports_dir.mkdir(parents=True, exist_ok=True)
-    raw_sql = sql_path.read_text(encoding="utf-8")
-    rewritten_sql = raw_sql.replace("/exports/ml/", f"{exports_dir.resolve().as_posix()}/")
-    con = duckdb.connect(str(analyst_duckdb), read_only=True)
+    export_prefix = f"{exports_dir.resolve().as_posix()}/"
+    exported: list[Path] = []
+    con = duckdb.connect(str(source_duckdb), read_only=True)
     try:
-        con.execute(rewritten_sql)
+        for script_path in scripts:
+            if not script_path.is_file():
+                continue
+            raw_sql = script_path.read_text(encoding="utf-8")
+            targets = _EXPORT_TARGET_RE.findall(raw_sql)
+            rewritten_sql = raw_sql.replace("/exports/ml/", export_prefix)
+            con.execute(rewritten_sql)
+            for rel_name in targets:
+                out_file = exports_dir / rel_name
+                if out_file.is_file() and out_file not in exported:
+                    exported.append(out_file)
     finally:
         con.close()
-    return sorted(exports_dir.glob("assessment_*.parquet"))
+    return sorted(exported)

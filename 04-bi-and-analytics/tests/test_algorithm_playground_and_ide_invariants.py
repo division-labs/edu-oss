@@ -277,6 +277,7 @@ def test_vscodium_container_mounts_internal_git_and_tabularis_parquet_handoff(tm
         "../04-bi-and-analytics/ai_assistant:/app/04-bi-and-analytics/ai_assistant:ro",
         "../02-elt-and-orchestration/ingestion:/app/02-elt-and-orchestration/ingestion:ro",
         "../contracts:/app/contracts:ro",
+        "../05-service-delivery-and-pm/ticketing/cookbook_builder:/app/05-service-delivery-and-pm/ticketing/cookbook_builder:ro",
         "../docs/cookbook:/app/docs/cookbook:ro",
     ):
         assert expected_ro in vol_set
@@ -286,20 +287,28 @@ def test_vscodium_container_mounts_internal_git_and_tabularis_parquet_handoff(tm
     backup_vols = {str(v) for v in compose["services"]["volume-backup"]["volumes"]}
     assert "vscodium_git_origin:/backup/vscodium_git_origin:ro" in backup_vols
 
-    # Dockerfile sets GIT_CONFIG_GLOBAL inside tmpfs (/home/eduoss/.config/git/config) for read_only: true compatibility.
+    # Dockerfile sets GIT_CONFIG_GLOBAL inside tmpfs (/home/eduoss/.config/git/config) and preserves venv PATH in login shells.
     vsc_df = (REPO_ROOT / "deploy" / "vscodium.Dockerfile").read_text(encoding="utf-8")
     assert "GIT_CONFIG_GLOBAL=/home/eduoss/.config/git/config" in vsc_df
+    assert "/etc/profile.d/eduoss-venv.sh" in vsc_df
     assert "safe.directory" in vsc_df
     assert "git init --bare" in vsc_df
+
+    # Workspace SQL exports remain calendar- and ERP-term-code-neutral (no hardcoded Banner '3' suffixes).
+    for sql_name in ("02_student_retention_lifecycle_to_parquet.sql", "08_higher_ed_assessment_to_parquet.sql"):
+        sql_txt = (REPO_ROOT / "workspace" / "sql" / sql_name).read_text(encoding="utf-8")
+        assert "RIGHT(" not in sql_txt and "LEFT(" not in sql_txt
+        assert "dim_academic_calendar" in sql_txt
 
     # Tabularis/Dagster SQL handoff exports 5 pseudonymized zero-PII Parquet datasets via materialize_workspace_sql_exports.
     analyst_db = REPO_ROOT / "data" / "analyst" / "university_lakehouse_analyst.duckdb"
     if analyst_db.is_file():
         from superset.duckdb_snapshots import materialize_workspace_sql_exports
 
-        exported_files = materialize_workspace_sql_exports(analyst_duckdb=analyst_db, exports_dir=tmp_path)
+        exported_files = materialize_workspace_sql_exports(source_duckdb=analyst_db, exports_dir=tmp_path)
         exported_names = {p.name for p in exported_files}
         for fname in (
+            "student_retention_lifecycle.parquet",
             "assessment_survival_cohort.parquet",
             "assessment_entry_cohort.parquet",
             "assessment_probation_rd.parquet",

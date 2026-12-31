@@ -25,7 +25,6 @@ from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 import duckdb
 import mlflow
@@ -35,14 +34,12 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 import sklearn
-import statsmodels.api as sm
 import xgboost as xgb
 from imblearn.under_sampling import TomekLinks
 from mlflow import MlflowClient
 from mlflow.data.pandas_dataset import from_pandas as mlflow_from_pandas
 from mlflow.models import infer_signature
 from numpy.typing import NDArray
-from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import brier_score_loss, roc_auc_score
 from sklearn.model_selection import train_test_split
 
@@ -54,6 +51,7 @@ _ML_PARENT = Path(__file__).resolve().parents[1]
 if str(_ML_PARENT) not in sys.path:
     sys.path.insert(0, str(_ML_PARENT))
 
+from ml.higher_ed_assessment import fit_binary_logit, prune_collinear_features_vif
 from ml.ml_common import (
     DEFAULT_EXPORT_DIR,
     FAIRNESS_PARITY_ALERT_THRESHOLD,
@@ -63,10 +61,11 @@ from ml.ml_common import (
     compute_expected_calibration_error,
     evaluate_feature_and_score_psi,
     generate_explainability_bundle,
+    probe_mlflow_tracking_uri,
     register_model_alias_if_fair,
     render_confusion_matrix_by_stage_png,
     render_lifecycle_progression_png,
-    resolve_mlflow_tracking_uri,
+    tune_and_fit_calibrated_xgb,
     upload_bytes_to_minio,
 )
 
@@ -232,7 +231,7 @@ def load_retention_feature_table(
     select_sql = _extract_select_from_copy_sql(SQL_RECIPE_PATH.read_text(encoding="utf-8"))
     con = duckdb.connect(str(db_path), read_only=True)
     try:
-        tbl = con.execute(select_sql).to_arrow_table()
+        tbl = con.sql(select_sql).to_arrow_table()
     finally:
         con.close()
     assert tbl is not None
@@ -333,17 +332,14 @@ def _fit_statsmodels_logit_baseline(
     x_test: pd.DataFrame,
     y_test: NDArray[np.int64],
 ) -> tuple[float, dict[str, float]]:
-    """Fit an interpretable `statsmodels` Logit baseline on EOT features for odds-ratio benchmarking."""
-    keep_cols = [c for c in x_train.columns if float(np.std(np.asarray(x_train[c], dtype=np.float64))) > 1e-8]
+    """Fit a VIF-screened `statsmodels` Logit baseline (with L2 GLM fallback under separation)."""
+    vif_res = prune_collinear_features_vif(x_train, list(x_train.columns), vif_threshold=10.0)
+    keep_cols = list(vif_res.kept_features)
     if not keep_cols:
         return 0.5, {}
-    x_tr_sm = sm.add_constant(x_train[keep_cols], has_constant="add")
-    x_te_sm = sm.add_constant(x_test[keep_cols], has_constant="add")
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            res = sm.Logit(y_train, x_tr_sm).fit(disp=False, maxiter=100)
-        probs = np.clip(np.asarray(res.predict(x_te_sm), dtype=np.float64), 0.0, 1.0)
+        logit_fit = fit_binary_logit(y_train, pd.DataFrame(x_train[keep_cols]))
+        probs = logit_fit.predict_proba(pd.DataFrame(x_test[keep_cols]))
         auc = (
             round(float(np.asarray(roc_auc_score(y_test, probs)).item()), 4)
             if np.unique(y_test).shape[0] > 1
@@ -351,7 +347,7 @@ def _fit_statsmodels_logit_baseline(
         )
         odds = {
             str(k): round(float(np.exp(np.clip(float(v), -10.0, 10.0))), 4)
-            for k, v in res.params.items()
+            for k, v in logit_fit.params.items()
             if str(k) != "const"
         }
         top_odds = dict(sorted(odds.items(), key=lambda kv: abs(kv[1] - 1.0), reverse=True)[:6])
@@ -384,7 +380,7 @@ def run_student_retention_lifecycle_pipeline(
     y_train, y_cal, y_test = y_all[idx_train], y_all[idx_cal], y_all[idx_test]
 
     tracking_uri_raw = mlflow_tracking_uri or os.getenv("MLFLOW_TRACKING_URI", "http://127.0.0.1:5000/mlflow")
-    resolved_mlflow_uri = resolve_mlflow_tracking_uri(tracking_uri_raw)
+    resolved_mlflow_uri = probe_mlflow_tracking_uri(tracking_uri_raw)
     mlflow_logged = False
 
     eot_cols = list(MILESTONE_FEATURES["eot"])
@@ -447,37 +443,17 @@ def run_student_retention_lifecycle_pipeline(
             x_te = df.iloc[idx_test][feat_list].to_numpy(dtype=np.float64)
             x_all = df[feat_list].to_numpy(dtype=np.float64)
 
-            dtrain = xgb.QuantileDMatrix(x_tr, label=y_tr_fit, feature_names=feat_list)
-            dcal = xgb.DMatrix(x_cal, feature_names=feat_list)
-            dtest = xgb.DMatrix(x_te, feature_names=feat_list)
-            dall = xgb.DMatrix(x_all, feature_names=feat_list)
-
-            params: dict[str, Any] = {
-                "objective": "binary:logistic",
-                "eval_metric": "logloss",
-                "tree_method": "hist",
-                "max_depth": 4,
-                "eta": 0.07,
-                "subsample": 0.8,
-                "colsample_bytree": 0.8,
-                "min_child_weight": 6,
-                "seed": 42,
-            }
-            booster = xgb.train(params, dtrain, num_boost_round=75)
-            # True Platt scaling operates on raw log-odds margins (output_margin=True).
-            margin_cal = np.asarray(booster.predict(dcal, output_margin=True), dtype=np.float64)
-            margin_test = np.asarray(booster.predict(dtest, output_margin=True), dtype=np.float64)
-            margin_all = np.asarray(booster.predict(dall, output_margin=True), dtype=np.float64)
-            raw_test = np.asarray(booster.predict(dtest), dtype=np.float64)
-            raw_all = np.asarray(booster.predict(dall), dtype=np.float64)
-
-            if np.unique(y_cal).shape[0] > 1:
-                cal = LogisticRegression(solver="lbfgs")
-                cal.fit(margin_cal.reshape(-1, 1), y_cal)
-                cal_test = np.asarray(cal.predict_proba(margin_test.reshape(-1, 1))[:, 1], dtype=np.float64)
-                cal_all = np.asarray(cal.predict_proba(margin_all.reshape(-1, 1))[:, 1], dtype=np.float64)
-            else:
-                cal_test, cal_all = raw_test, raw_all
+            fitted = tune_and_fit_calibrated_xgb(
+                x_tr,
+                y_tr_fit,
+                x_cal,
+                y_cal,
+                feat_list,
+                random_state=42,
+            )
+            booster = fitted.booster
+            cal_test = fitted.predict_proba(x_te)
+            cal_all = fitted.predict_proba(x_all)
 
             preds_test = (cal_test >= RISK_DECISION_THRESHOLD).astype(np.int64)
             auc = (
@@ -709,9 +685,12 @@ def run_student_retention_lifecycle_pipeline(
         if mlflow_active and resolved_mlflow_uri is not None and eot_booster is not None:
             sample_df = df.iloc[idx_test[:5]][eot_feats]
             sig = infer_signature(sample_df, scored_eot_probs[idx_test[:5]])
-            mlflow.log_metric("max_psi", float(drift_report["max_psi"]))  # type: ignore[arg-type]
-            if drift_report["score_psi"] is not None:
-                mlflow.log_metric("score_psi", float(drift_report["score_psi"]))  # type: ignore[arg-type]
+            raw_max_psi = drift_report.get("max_psi")
+            if isinstance(raw_max_psi, (int, float)):
+                mlflow.log_metric("max_psi", float(raw_max_psi))
+            raw_score_psi = drift_report.get("score_psi")
+            if isinstance(raw_score_psi, (int, float)):
+                mlflow.log_metric("score_psi", float(raw_score_psi))
             mlflow.log_metric("roc_auc", float(milestone_evals["eot"].roc_auc))
             mlflow.log_metric("demographic_parity_diff", float(milestone_evals["eot"].pell_dp_diff))
             mlflow.set_tag("algorithm", "XGBoost")

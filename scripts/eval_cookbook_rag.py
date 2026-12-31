@@ -472,11 +472,11 @@ def run_benchmark(
                         p_sync_ms = base_sync_ms
                         p_embed_ms = base_embed_ms
 
-                    variant_name = (
-                        f"plugin:{plugin_binding.stage}:{plugin_binding.name}"
-                        if plugin_binding is not None
-                        else f"recipes:{Path(recipes_override_path).stem}"  # type: ignore[arg-type]
-                    )
+                    if plugin_binding is not None:
+                        variant_name = f"plugin:{plugin_binding.stage}:{plugin_binding.name}"
+                    else:
+                        assert recipes_override_path is not None
+                        variant_name = f"recipes:{Path(recipes_override_path).stem}"
                     candidate_row = _evaluate_variant(
                         plug_idx,
                         variant=variant_name,
