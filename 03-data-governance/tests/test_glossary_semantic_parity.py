@@ -378,9 +378,9 @@ def test_discover_champion_mlflow_models_degrades_cleanly_without_mlflow_package
         session=cast(requests.Session, _FakeSession()),
     )
     assert len(models) == 1
-    assert models[0]["name"] == "gateway_dfw_risk_xgboost"
-    assert models[0]["version"] == "2"
-    assert models[0]["roc_auc"] == 0.91
-    assert models[0]["fairlearn_status"] == "PASS"
+    assert models[0].name == "gateway_dfw_risk_xgboost"
+    assert models[0].version == "2"
+    assert models[0].roc_auc == 0.91
+    assert models[0].fairlearn_status == "PASS"
 
 

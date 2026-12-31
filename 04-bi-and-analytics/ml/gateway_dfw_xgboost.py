@@ -47,6 +47,7 @@ from ml.ml_common import (
     FAIRNESS_PARITY_ALERT_THRESHOLD,
     FORBIDDEN_PII_COLUMNS as FORBIDDEN_PII_COLUMNS,
     REPO_ROOT,
+    MlflowExperimentSpec,
     assert_no_direct_pii,
     audit_fairlearn_groups,
     compute_expected_calibration_error,
@@ -491,18 +492,16 @@ def run_gateway_dfw_pipeline(
     resolved_mlflow_uri = probe_mlflow_tracking_uri(tracking_uri)
     mlflow_logged = False
     if resolved_mlflow_uri is not None:
-        exp_tags: dict[str, str] = {
-            "sensitivity_level": "L2_Internal",
-            "ferpa_tier": "T2_Deidentified_Suppressed",
-            "ml_family": "tabular_xgboost",
-        }
-        if domain_owner:
-            exp_tags["domain_owner"] = domain_owner
         ensure_mlflow_experiment(
-            "eduoss-gateway-dfw-risk",
+            MlflowExperimentSpec(
+                name="eduoss-gateway-dfw-risk",
+                description="Calibrated XGBoost gateway course DFW bottleneck risk classifier with SHAP explainability & Fairlearn equity checks.",
+                sensitivity_level="L2_Internal",
+                ferpa_tier="T2_Deidentified_Suppressed",
+                ml_family="tabular_xgboost",
+                domain_owner=domain_owner,
+            ),
             tracking_uri=resolved_mlflow_uri,
-            description="Calibrated XGBoost gateway course DFW bottleneck risk classifier with SHAP explainability & Fairlearn equity checks.",
-            tags=exp_tags,
         )
         logging.getLogger("mlflow.utils.environment").setLevel(logging.ERROR)
         sample_df = pd.DataFrame(x_mat[:5], columns=pd.Index(FEATURE_COLUMNS))

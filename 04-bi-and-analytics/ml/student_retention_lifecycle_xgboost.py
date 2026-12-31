@@ -56,6 +56,7 @@ from ml.ml_common import (
     DEFAULT_EXPORT_DIR,
     FAIRNESS_PARITY_ALERT_THRESHOLD,
     REPO_ROOT,
+    MlflowExperimentSpec,
     assert_no_direct_pii,
     audit_fairlearn_groups,
     compute_expected_calibration_error,
@@ -403,18 +404,16 @@ def run_student_retention_lifecycle_pipeline(
     mlflow_active = resolved_mlflow_uri is not None
     retention_owner = resolve_domain_owner("mart_ipeds_retention", env_var="EDUOSS_ML_DOMAIN_OWNER")
     if resolved_mlflow_uri is not None:
-        exp_tags: dict[str, str] = {
-            "sensitivity_level": "L2_Internal",
-            "ferpa_tier": "T2_Deidentified_Suppressed",
-            "ml_family": "tabular_xgboost",
-        }
-        if retention_owner:
-            exp_tags["domain_owner"] = retention_owner
         ensure_mlflow_experiment(
-            "eduoss-student-retention-lifecycle",
+            MlflowExperimentSpec(
+                name="eduoss-student-retention-lifecycle",
+                description="Longitudinal 4-milestone (ADM/CEN/MID/EOT) student attrition & retention model with Statsmodels Logit baseline, Fairlearn audit & PSI drift checks.",
+                sensitivity_level="L2_Internal",
+                ferpa_tier="T2_Deidentified_Suppressed",
+                ml_family="tabular_xgboost",
+                domain_owner=retention_owner,
+            ),
             tracking_uri=resolved_mlflow_uri,
-            description="Longitudinal 4-milestone (ADM/CEN/MID/EOT) student attrition & retention model with Statsmodels Logit baseline, Fairlearn audit & PSI drift checks.",
-            tags=exp_tags,
         )
         logging.getLogger("mlflow.utils.environment").setLevel(logging.ERROR)
 

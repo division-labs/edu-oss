@@ -76,6 +76,7 @@ for _root_cand in (
     if _root_cand.is_dir() and str(_root_cand) not in sys.path:
         sys.path.insert(0, str(_root_cand))
 
+from scripts.api_contracts import MlflowExperimentSpec as MlflowExperimentSpec
 from scripts.governance_manifest import (
     BASELINE_DIRECT_PII_COLUMNS as FORBIDDEN_PII_COLUMNS,
 )
@@ -1741,18 +1742,15 @@ def compute_longitudinal_term_metrics(
         )
 
     if tracking_uri and rows:
-        exp_tags: dict[str, str] = {
-            "sensitivity_level": "L2_Internal",
-            "ferpa_tier": "T2_Deidentified_Suppressed",
-        }
-        owner = resolve_domain_owner(env_var="EDUOSS_ML_DOMAIN_OWNER")
-        if owner:
-            exp_tags["domain_owner"] = owner
         ensure_mlflow_experiment(
-            experiment_name,
+            MlflowExperimentSpec(
+                name=experiment_name,
+                description="Longitudinal calibration & Fairlearn parity backfill across realized academic term milestones.",
+                sensitivity_level="L2_Internal",
+                ferpa_tier="T2_Deidentified_Suppressed",
+                domain_owner=resolve_domain_owner(env_var="EDUOSS_ML_DOMAIN_OWNER"),
+            ),
             tracking_uri=tracking_uri,
-            description="Longitudinal calibration & Fairlearn parity backfill across realized academic term milestones.",
-            tags=exp_tags,
         )
         with mlflow.start_run(run_name="longitudinal-realized-backfill"):
             for item in rows:

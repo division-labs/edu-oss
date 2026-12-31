@@ -15,6 +15,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from scripts.api_contracts import MlflowChampionModelRecord, MlflowExperimentSpec
 from scripts.governance_manifest import resolve_domain_owner
 from scripts.runtime_env import resolve_duckdb_path, resolve_mlflow_tracking_uri
 
@@ -300,7 +301,7 @@ def discover_mlflow_champion_models_rest(
     mlflow_public_url: str,
     session: requests.Session | None = None,
     timeout: float = 5.0,
-) -> list[dict[str, object]]:
+) -> list[MlflowChampionModelRecord]:
     """Discover `@champion` MLflow 3.x models via REST API without requiring the `mlflow` Python SDK."""
     uri = tracking_uri.strip().rstrip("/")
     if not uri.startswith(("http://", "https://")):
@@ -317,7 +318,7 @@ def discover_mlflow_champion_models_rest(
         if not isinstance(raw_models, list):
             return []
 
-        discovered: list[dict[str, object]] = []
+        discovered: list[MlflowChampionModelRecord] = []
         for rm in raw_models:
             if not isinstance(rm, dict):
                 continue
@@ -365,34 +366,40 @@ def discover_mlflow_champion_models_rest(
             ver_tags = _extract_mlflow_kv_list(ver.get("tags"))
             merged_tags = {**run_tags, **ver_tags}
             raw_inputs = merged_tags.get("input_tables", "")
-            input_tables = [t.strip() for t in raw_inputs.split(",") if t.strip()]
+            input_tables = tuple(t.strip() for t in raw_inputs.split(",") if t.strip())
             output_table = merged_tags.get("output_table", "").strip()
             dp_diff = run_metrics.get("demographic_parity_diff")
-            fairlearn_status = merged_tags.get("fairlearn_status") or (
-                "ALERT" if (dp_diff is not None and dp_diff > 0.15) else ("PASS" if dp_diff is not None else "UNAUDITED")
-            )
+            raw_fl = merged_tags.get("fairlearn_status", "").strip().upper()
+            if raw_fl == "PASS":
+                fairlearn_status: Literal["PASS", "ALERT", "UNAUDITED"] = "PASS"
+            elif raw_fl == "ALERT":
+                fairlearn_status = "ALERT"
+            elif dp_diff is not None:
+                fairlearn_status = "ALERT" if dp_diff > 0.15 else "PASS"
+            else:
+                fairlearn_status = "UNAUDITED"
             discovered.append(
-                {
-                    "name": model_name,
-                    "version": str(ver.get("version") or "1"),
-                    "run_id": run_id,
-                    "algorithm": merged_tags.get("algorithm") or run_params.get("algorithm") or "XGBoost",
-                    "target": merged_tags.get("target") or "risk_score",
-                    "description": str(ver.get("description") or rm.get("description") or "").strip(),
-                    "input_tables": input_tables,
-                    "output_table": output_table,
-                    "domain_owner": resolve_domain_owner(
+                MlflowChampionModelRecord(
+                    name=model_name,
+                    version=str(ver.get("version") or "1"),
+                    run_id=run_id,
+                    algorithm=merged_tags.get("algorithm") or run_params.get("algorithm") or "XGBoost",
+                    target=merged_tags.get("target") or "risk_score",
+                    description=str(ver.get("description") or rm.get("description") or "").strip(),
+                    input_tables=input_tables,
+                    output_table=output_table,
+                    domain_owner=resolve_domain_owner(
                         output_table,
                         explicit_owner=merged_tags.get("domain_owner", ""),
                         env_var="EDUOSS_ML_DOMAIN_OWNER",
                     ),
-                    "fairlearn_status": fairlearn_status,
-                    "demographic_parity_diff": dp_diff,
-                    "max_psi": run_metrics.get("max_psi"),
-                    "roc_auc": run_metrics.get("roc_auc"),
-                    "source_url": f"{mlflow_public_url.rstrip('/')}/#/models/{model_name}",
-                    "storage": str(ver.get("source") or f"s3://lakehouse-ml-models/{model_name}/"),
-                }
+                    fairlearn_status=fairlearn_status,
+                    demographic_parity_diff=dp_diff,
+                    max_psi=run_metrics.get("max_psi"),
+                    roc_auc=run_metrics.get("roc_auc"),
+                    source_url=f"{mlflow_public_url.rstrip('/')}/#/models/{model_name}",
+                    storage=str(ver.get("source") or f"s3://lakehouse-ml-models/{model_name}/"),
+                )
             )
         return discovered
     except (requests.RequestException, ValueError):
@@ -403,24 +410,37 @@ def discover_mlflow_champion_models_rest(
 
 
 def ensure_mlflow_experiment(
-    experiment_name: str,
+    experiment: str | MlflowExperimentSpec,
     *,
     tracking_uri: str | None = None,
     description: str = "",
     tags: Mapping[str, str] | None = None,
 ) -> Any:
-    """Create or activate an MLflow experiment using the unified tracking URI, attaching description and tags."""
+    """Create or activate an MLflow experiment using a validated `MlflowExperimentSpec` and unified URI."""
     import mlflow
     from mlflow.tracking import MlflowClient
+
+    if isinstance(experiment, MlflowExperimentSpec):
+        spec = experiment
+    else:
+        raw_tags = dict(tags or {})
+        spec = MlflowExperimentSpec(
+            name=experiment,
+            description=description,
+            sensitivity_level=raw_tags.get("sensitivity_level", ""),
+            ferpa_tier=raw_tags.get("ferpa_tier", ""),
+            ml_family=raw_tags.get("ml_family", ""),
+            domain_owner=raw_tags.get("domain_owner", ""),
+            extra_tags=raw_tags,
+        )
 
     uri = resolve_mlflow_tracking_uri(tracking_uri) or mlflow.get_tracking_uri()
     if uri and mlflow.get_tracking_uri() != uri:
         mlflow.set_tracking_uri(uri)
-    exp = mlflow.set_experiment(experiment_name)
+    exp = mlflow.set_experiment(spec.name)
     client = MlflowClient(tracking_uri=uri or None)
-    if description:
-        client.set_experiment_tag(exp.experiment_id, "mlflow.note.content", description)
-    if tags:
-        for k, v in tags.items():
-            client.set_experiment_tag(exp.experiment_id, str(k), str(v))
+    if spec.description:
+        client.set_experiment_tag(exp.experiment_id, "mlflow.note.content", spec.description)
+    for k, v in spec.to_experiment_tags().items():
+        client.set_experiment_tag(exp.experiment_id, str(k), str(v))
     return exp

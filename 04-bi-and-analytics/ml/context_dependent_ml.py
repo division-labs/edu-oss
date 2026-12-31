@@ -33,6 +33,7 @@ if str(_ML_PARENT) not in sys.path:
 from ml.ml_common import (
     FAIRNESS_PARITY_ALERT_THRESHOLD,
     REPO_ROOT as REPO_ROOT,
+    MlflowExperimentSpec,
     audit_fairlearn_groups,
     compute_expected_calibration_error,
     ensure_mlflow_experiment,
@@ -193,19 +194,16 @@ def train_calibrated_binary_classifier(
     mlflow_logged = False
     uri = probe_mlflow_tracking_uri(mlflow_tracking_uri) if mlflow_tracking_uri else None
     if uri:
-        exp_tags: dict[str, str] = {
-            "sensitivity_level": "L2_Internal",
-            "ferpa_tier": "T2_Deidentified_Suppressed",
-            "ml_family": "tabular_xgboost",
-        }
-        ctx_owner = resolve_domain_owner(env_var="EDUOSS_ML_DOMAIN_OWNER")
-        if ctx_owner:
-            exp_tags["domain_owner"] = ctx_owner
         ensure_mlflow_experiment(
-            experiment_name,
+            MlflowExperimentSpec(
+                name=experiment_name,
+                description="Calibrated Higher-Ed context-dependent binary classifier with Fairlearn equity audit.",
+                sensitivity_level="L2_Internal",
+                ferpa_tier="T2_Deidentified_Suppressed",
+                ml_family="tabular_xgboost",
+                domain_owner=resolve_domain_owner(env_var="EDUOSS_ML_DOMAIN_OWNER"),
+            ),
             tracking_uri=uri,
-            description="Calibrated Higher-Ed context-dependent binary classifier with Fairlearn equity audit.",
-            tags=exp_tags,
         )
         metrics: dict[str, float] = {
             "roc_auc": auc,

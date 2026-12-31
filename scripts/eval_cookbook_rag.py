@@ -53,6 +53,7 @@ from ai_assistant.cookbook_rag import (
     format_rag_context_block,
     has_sufficient_grounding,
 )
+from scripts.api_contracts import MlflowExperimentSpec
 from scripts.governance_manifest import resolve_domain_owner
 from scripts.service_clients import ensure_mlflow_experiment
 from ai_assistant.prompt_registry import clear_prompt_catalog_cache, get_prompt_catalog
@@ -812,19 +813,16 @@ def log_report_to_mlflow(
     if uri.startswith("file://"):
         os.environ["MLFLOW_ALLOW_FILE_STORE"] = "true"
     try:
-        eval_tags: dict[str, str] = {
-            "sensitivity_level": "L1_Public",
-            "ferpa_tier": "T1_Non_FERPA",
-            "ml_family": "rag_eval",
-        }
-        owner = resolve_domain_owner(env_var="EDUOSS_GENAI_DOMAIN_OWNER")
-        if owner:
-            eval_tags["domain_owner"] = owner
         ensure_mlflow_experiment(
-            experiment_name,
+            MlflowExperimentSpec(
+                name=experiment_name,
+                description="Cookbook RAG stage/plugin & prompt benchmark comparisons against production system_baseline.",
+                sensitivity_level="L1_Public",
+                ferpa_tier="T1_Non_FERPA",
+                ml_family="rag_eval",
+                domain_owner=resolve_domain_owner(env_var="EDUOSS_GENAI_DOMAIN_OWNER"),
+            ),
             tracking_uri=uri,
-            description="Cookbook RAG stage/plugin & prompt benchmark comparisons against production system_baseline.",
-            tags=eval_tags,
         )
     except (ImportError, OSError):
         # Fallback for local dev venvs with leftover MLflow 2.x Alembic scripts when no HTTP server is running.

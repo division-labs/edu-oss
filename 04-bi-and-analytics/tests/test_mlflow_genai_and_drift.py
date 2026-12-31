@@ -435,9 +435,9 @@ def test_dynamic_mlflow_champion_to_openmetadata_sync(tmp_path: Path, monkeypatc
 
         champions = discover_champion_mlflow_models(tracking_uri, mlflow_public_url="https://data.university.edu/mlflow")
         assert len(champions) == 1
-        assert champions[0]["name"] == "student_retention_lifecycle_xgb"
-        assert champions[0]["fairlearn_status"] == "PASS"
-        assert champions[0]["source_url"] == "https://data.university.edu/mlflow/#/models/student_retention_lifecycle_xgb"
+        assert champions[0].name == "student_retention_lifecycle_xgb"
+        assert champions[0].fairlearn_status == "PASS"
+        assert champions[0].source_url == "https://data.university.edu/mlflow/#/models/student_retention_lifecycle_xgb"
 
         captured: list[tuple[str, dict[str, object]]] = []
 

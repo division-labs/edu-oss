@@ -22,6 +22,7 @@ for _p in (str(REPO_ROOT), str(AI_DIR), str(REPO_ROOT / "scripts")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from scripts.api_contracts import MlflowExperimentSpec
 from scripts.governance_manifest import resolve_domain_owner
 from scripts.service_clients import ensure_mlflow_experiment
 
@@ -241,19 +242,16 @@ def log_benchmark_results_to_mlflow(
 
     import mlflow
 
-    bench_tags: dict[str, str] = {
-        "sensitivity_level": "L2_Internal",
-        "ferpa_tier": "T1_Non_FERPA",
-        "ml_family": "llm_benchmark",
-    }
-    owner = resolve_domain_owner(env_var="EDUOSS_GENAI_DOMAIN_OWNER")
-    if owner:
-        bench_tags["domain_owner"] = owner
     ensure_mlflow_experiment(
-        experiment_name,
+        MlflowExperimentSpec(
+            name=experiment_name,
+            description="EduAI local Ollama Text-to-SQL & FERPA guardrail benchmark evaluations across models and prompt recipes.",
+            sensitivity_level="L2_Internal",
+            ferpa_tier="T1_Non_FERPA",
+            ml_family="llm_benchmark",
+            domain_owner=resolve_domain_owner(env_var="EDUOSS_GENAI_DOMAIN_OWNER"),
+        ),
         tracking_uri=uri,
-        description="EduAI local Ollama Text-to-SQL & FERPA guardrail benchmark evaluations across models and prompt recipes.",
-        tags=bench_tags,
     )
     run_ids: list[str] = []
     for res in results:
