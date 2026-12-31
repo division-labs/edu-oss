@@ -2724,10 +2724,33 @@ class AssistantHandler(BaseHTTPRequestHandler):
         self._handle_eduai_query(role, q_req.question, force_mode=q_req.force_mode)
 
 
+def _bootstrap_mlflow_genai_background() -> None:
+    """Non-blocking startup sync connecting EduAI to MLflow 3.x GenAI surfaces when `--profile ml` is active."""
+    try:
+        from mlflow_genai import bootstrap_eduai_mlflow_genai
+        from prompt_registry import get_prompt_catalog
+
+        res = bootstrap_eduai_mlflow_genai(get_prompt_catalog())
+        if res.get("available"):
+            raw_prompts = res.get("prompts")
+            raw_judges = res.get("judges")
+            log_event(
+                LOGGER,
+                logging.INFO,
+                "Bootstrapped EduAI MLflow 3.x GenAI surfaces",
+                agent_model_id=res.get("agent_model_id"),
+                prompt_count=len(raw_prompts) if isinstance(raw_prompts, dict) else 0,
+                judge_count=len(raw_judges) if isinstance(raw_judges, list) else 0,
+            )
+    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+        log_event(LOGGER, logging.DEBUG, "Skipping EduAI MLflow GenAI startup bootstrap", error=str(exc))
+
+
 def main() -> None:
     host = os.getenv("IR_AI_HOST", "127.0.0.1")
     port = int(os.getenv("IR_AI_PORT", "8502"))
     job_queue = get_job_queue()
+    threading.Thread(target=_bootstrap_mlflow_genai_background, name="eduai-mlflow-bootstrap", daemon=True).start()
     server = ThreadingHTTPServer((host, port), AssistantHandler)
     stop_event = threading.Event()
 

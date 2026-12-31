@@ -331,6 +331,105 @@ def register_eduai_governance_judges(
     return registered
 
 
+def sync_benchmark_dataset_to_mlflow(
+    records: list[dict[str, object]],
+    *,
+    dataset_name: str = "eduoss_eduai_benchmark_v1",
+    tracking_uri: str | None = None,
+    experiment_name: str = "eduoss-eduai-genai",
+) -> str | None:
+    """Create or update an MLflow 3.x Evaluation Dataset (`Datasets` tab) from cleanroom benchmark cases."""
+    uri = resolve_mlflow_tracking_uri(tracking_uri)
+    if not records or not is_mlflow_genai_available(uri):
+        return None
+
+    import mlflow
+    import mlflow.genai.datasets as genai_datasets
+    from mlflow.exceptions import MlflowException
+
+    try:
+        mlflow.set_tracking_uri(uri)
+        exp = mlflow.set_experiment(experiment_name)
+        existing = genai_datasets.search_datasets(
+            experiment_ids=[exp.experiment_id],
+            filter_string=f"name = '{dataset_name}'",
+        )
+        if existing:
+            ds = genai_datasets.get_dataset(dataset_id=existing[0].dataset_id)
+        else:
+            ds = genai_datasets.create_dataset(
+                name=dataset_name,
+                experiment_id=exp.experiment_id,
+                tags={
+                    "eduoss.component": "eduai",
+                    "eduoss.sensitivity_perimeter": "L1_Public,L2_Internal",
+                },
+            )
+        ds.merge_records(records)
+        return str(ds.dataset_id)
+    except (ImportError, OSError, RuntimeError, ValueError, requests.RequestException, MlflowException) as exc:
+        LOG.debug("MLflow Evaluation Dataset sync skipped (%s).", exc)
+        return None
+
+
+def bootstrap_eduai_mlflow_genai(
+    catalog: PromptRecipeCatalog,
+    *,
+    benchmark_records: list[dict[str, object]] | None = None,
+    model_name: str | None = None,
+    alias: str = "production",
+    tracking_uri: str | None = None,
+    experiment_name: str = "eduoss-eduai-genai",
+    dataset_name: str = "eduoss_eduai_benchmark_v1",
+) -> dict[str, object]:
+    """Idempotently bootstrap all EduAI MLflow 3.x GenAI surfaces (Agent, Prompts, Judges, Dataset) in one call."""
+    uri = resolve_mlflow_tracking_uri(tracking_uri)
+    if not is_mlflow_genai_available(uri):
+        return {
+            "available": False,
+            "agent_model_id": None,
+            "prompts": {},
+            "judges": [],
+            "dataset_id": None,
+        }
+
+    agent_id = register_eduai_agent_version(
+        catalog,
+        model_name=model_name,
+        tracking_uri=uri,
+        experiment_name=experiment_name,
+    )
+    prompts = sync_catalog_to_mlflow_prompts(
+        catalog,
+        alias=alias,
+        tracking_uri=uri,
+        experiment_name=experiment_name,
+        agent_model_id=agent_id,
+    )
+    judges = register_eduai_governance_judges(
+        tracking_uri=uri,
+        experiment_name=experiment_name,
+        judge_model=model_name,
+    )
+    dataset_id = (
+        sync_benchmark_dataset_to_mlflow(
+            benchmark_records,
+            dataset_name=dataset_name,
+            tracking_uri=uri,
+            experiment_name=experiment_name,
+        )
+        if benchmark_records
+        else None
+    )
+    return {
+        "available": True,
+        "agent_model_id": agent_id,
+        "prompts": prompts,
+        "judges": judges,
+        "dataset_id": dataset_id,
+    }
+
+
 def mlflow_prompt_name(task: PromptTask) -> str:
     """Return canonical MLflow 3.x Prompt Registry name for an EduAI prompt task."""
     return f"{_PROMPT_NAME_PREFIX}{task}"
@@ -363,6 +462,8 @@ def sync_catalog_to_mlflow_prompts(
     alias: str = "production",
     tasks: tuple[PromptTask, ...] | None = None,
     tracking_uri: str | None = None,
+    experiment_name: str = "eduoss-eduai-genai",
+    agent_model_id: str | None = None,
 ) -> dict[str, int]:
     """Register active `prompt_recipes.yaml` templates and Model Config into MLflow 3.x Prompt Registry."""
     uri = resolve_mlflow_tracking_uri(tracking_uri)
@@ -371,8 +472,12 @@ def sync_catalog_to_mlflow_prompts(
 
     import mlflow
     import mlflow.genai as mlflow_genai_api
+    from mlflow.exceptions import MlflowException
+    from mlflow.tracking import MlflowClient
 
     mlflow.set_tracking_uri(uri)
+    exp = mlflow.set_experiment(experiment_name)
+    client = MlflowClient(tracking_uri=uri)
     target_tasks: tuple[PromptTask, ...] = tasks or (
         "decider",
         "reranker",
@@ -406,12 +511,32 @@ def sync_catalog_to_mlflow_prompts(
             },
             model_config=build_prompt_model_config(task, recipe),
         )
+        ver_int = int(prompt_ver.version)
         mlflow_genai_api.set_prompt_alias(
             name=prompt_name,
             alias=alias,
-            version=int(prompt_ver.version),
+            version=ver_int,
         )
-        registered_versions[prompt_name] = int(prompt_ver.version)
+        try:
+            existing_info = client.get_prompt(prompt_name)
+            existing_tags = (existing_info.tags or {}) if existing_info is not None else {}
+            raw_ids = str(existing_tags.get("_mlflow_experiment_ids", "")).strip(",")
+            exp_ids = [eid.strip() for eid in raw_ids.split(",") if eid.strip()]
+            if str(exp.experiment_id) not in exp_ids:
+                exp_ids.append(str(exp.experiment_id))
+                mlflow_genai_api.set_prompt_tag(
+                    name=prompt_name,
+                    key="_mlflow_experiment_ids",
+                    value=f",{','.join(exp_ids)},",
+                )
+        except (MlflowException, RuntimeError, ValueError):
+            pass
+        if agent_model_id:
+            try:
+                client.link_prompt_version_to_model(prompt_name, str(ver_int), agent_model_id)
+            except (MlflowException, RuntimeError, ValueError):
+                pass
+        registered_versions[prompt_name] = ver_int
     return registered_versions
 
 
@@ -445,8 +570,12 @@ def load_recipe_from_mlflow_registry(
         if fallback_recipe.system_template:
             updates["system_template"] = template
         if model_cfg is not None:
-            cfg_temp = getattr(model_cfg, "temperature", None)
-            cfg_max = getattr(model_cfg, "max_tokens", None)
+            if isinstance(model_cfg, Mapping):
+                cfg_temp = model_cfg.get("temperature")
+                cfg_max = model_cfg.get("max_tokens")
+            else:
+                cfg_temp = getattr(model_cfg, "temperature", None)
+                cfg_max = getattr(model_cfg, "max_tokens", None)
             if isinstance(cfg_temp, (int, float)):
                 updates["temperature"] = float(cfg_temp)
             if isinstance(cfg_max, int) and 32 <= cfg_max <= 4096:
