@@ -715,9 +715,17 @@ def load_governance_manifest(
 
     # 2. Overlay compiled dbt manifest.json when available (authoritative schema/alias/meta/columns)
     manifest_loaded = False
+    manifest: dict[str, Any] | None = None
     if prefer_manifest and eff_manifest.is_file():
-        manifest_loaded = True
-        manifest = json.loads(eff_manifest.read_text(encoding="utf-8"))
+        try:
+            parsed = json.loads(eff_manifest.read_text(encoding="utf-8"))
+            if isinstance(parsed, dict):
+                manifest = parsed
+                manifest_loaded = True
+        except (OSError, json.JSONDecodeError):
+            # Fall back to YAML schema contracts if dbt is mid-write on manifest.json.
+            manifest = None
+    if manifest is not None:
         manifest_nodes = manifest.get("nodes") or {}
         inferred_manifest_pks: dict[str, tuple[str, ...]] = {}
         uid_to_fq: dict[str, str] = {}

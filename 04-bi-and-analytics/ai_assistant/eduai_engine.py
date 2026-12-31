@@ -497,10 +497,9 @@ def validate_role_scoped_sql(
     manifest_path: Path = DBT_MANIFEST_PATH,
 ) -> None:
     r"""Parse DuckDB SQL via sqlglot AST to enforce single-statement read-only Certified table access."""
-    try:
-        allowed = get_allowed_tables_for_role(role, manifest_path=manifest_path)
-    except ValueError as exc:
-        raise ValueError(f"Unknown RBAC role: {role}") from exc
+    if role not in KNOWN_AI_ROLES:
+        raise ValueError(f"Unknown RBAC role: {role}")
+    allowed = get_allowed_tables_for_role(role, manifest_path=manifest_path)
     _, dynamic_restricted = load_sensitivity_catalog(manifest_path=manifest_path)
     forbidden_tables = FORBIDDEN_SQL_TABLES | dynamic_restricted
 

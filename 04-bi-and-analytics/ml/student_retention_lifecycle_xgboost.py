@@ -20,6 +20,7 @@ import logging
 import os
 import sys
 import warnings
+from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -69,6 +70,11 @@ from ml.ml_common import (
     upload_bytes_to_minio,
 )
 
+_INGESTION_DIR = str(REPO_ROOT / "02-elt-and-orchestration" / "ingestion")
+if _INGESTION_DIR not in sys.path:
+    sys.path.insert(0, _INGESTION_DIR)
+from pandera_contracts import build_daily_retention_scores_schema
+
 DEFAULT_RETENTION_PARQUET = DEFAULT_EXPORT_DIR / "student_retention_lifecycle.parquet"
 SQL_RECIPE_PATH = REPO_ROOT / "workspace" / "sql" / "02_student_retention_lifecycle_to_parquet.sql"
 RISK_DECISION_THRESHOLD = 0.30
@@ -83,8 +89,16 @@ PROTECTED_ATTRIBUTES: frozenset[str] = frozenset(
     }
 )
 
-# Context-dependent life-cycle feature stages (retire pre-college background after `adm` and
-# retire midterm proxies once official `eot` institutional performance posts).
+# Context-dependent life-cycle feature stages (retire pre-college & geospatial background after `adm`
+# and retire midterm proxies once official `eot` institutional performance posts).
+ADM_GEO_OPTIONAL_FEATURES: tuple[str, ...] = (
+    "miles_to_campus",
+    "is_rural",
+    "is_broadband_desert",
+    "median_household_income",
+    "pct_poverty",
+)
+
 MILESTONE_FEATURES: dict[str, tuple[str, ...]] = {
     "adm": (
         "is_transfer",
@@ -226,6 +240,28 @@ def load_retention_feature_table(
     return tbl, f"duckdb:{db_path}"
 
 
+def resolve_stage_for_days_into_term(days_into_term: int) -> str:
+    """Map calendar-censored `days_into_term` to its point-in-time retention lifecycle stage."""
+    if days_into_term <= 0:
+        return "adm"
+    if days_into_term <= 21:
+        return "cen"
+    if days_into_term <= 75:
+        return "mid"
+    return "eot"
+
+
+def resolve_stage_features(stage: str, available_columns: Sequence[str]) -> list[str]:
+    """Return active non-protected features for `stage`, adding ACS/RUCA context strictly in `adm`."""
+    base = list(MILESTONE_FEATURES[stage])
+    if stage == "adm":
+        avail = set(available_columns)
+        for geo_col in ADM_GEO_OPTIONAL_FEATURES:
+            if geo_col in avail and geo_col not in base:
+                base.append(geo_col)
+    return base
+
+
 def _prepare_dataframe(table: pa.Table) -> pd.DataFrame:
     """Convert Arrow table to a clean modeling DataFrame with encoded non-protected indicators."""
     assert_no_direct_pii(table.column_names)
@@ -233,13 +269,21 @@ def _prepare_dataframe(table: pa.Table) -> pd.DataFrame:
     df["is_transfer"] = (df["cohort_admit_type_code"].astype(str) == "TRNS").astype(np.float64)
     df["is_full_time"] = (df["enrollment_load_code"].astype(str) == "FT").astype(np.float64)
     df["is_out_of_state"] = (df["residency_code"].astype(str) != "IN").astype(np.float64)
-    df["is_online_campus"] = (df["entry_campus_code"].astype(str) == "CAMP_ONL").astype(np.float64)
+    if "online_course_share" in df.columns:
+        online_share_arr = np.nan_to_num(
+            np.asarray(pd.to_numeric(df["online_course_share"], errors="coerce"), dtype=np.float64),
+            nan=0.0,
+        )
+        df["is_online_campus"] = (online_share_arr >= 0.999).astype(np.float64)
+    else:
+        df["is_online_campus"] = np.zeros(len(df), dtype=np.float64)
     n_courses_arr = np.maximum(np.asarray(pd.to_numeric(df["n_courses"], errors="coerce"), dtype=np.float64), 1.0)
     mid_dfw_arr = np.nan_to_num(np.asarray(pd.to_numeric(df["midterm_dfw_n"], errors="coerce"), dtype=np.float64), nan=0.0)
     eot_dfw_arr = np.nan_to_num(np.asarray(pd.to_numeric(df["eot_dfw_n"], errors="coerce"), dtype=np.float64), nan=0.0)
     df["midterm_dfw_rate"] = np.clip(mid_dfw_arr / n_courses_arr, 0.0, 1.0)
     df["eot_dfw_rate"] = np.clip(eot_dfw_arr / n_courses_arr, 0.0, 1.0)
-    for col in set().union(*MILESTONE_FEATURES.values()):
+    all_feat_cols = set().union(*MILESTONE_FEATURES.values()) | {c for c in ADM_GEO_OPTIONAL_FEATURES if c in df.columns}
+    for col in all_feat_cols:
         assert col not in PROTECTED_ATTRIBUTES, f"Protected attribute leaked into feature set: {col}"
         col_vals = np.asarray(pd.to_numeric(df[col], errors="coerce"), dtype=np.float64)
         df[col] = np.nan_to_num(col_vals, nan=0.0)
@@ -391,8 +435,8 @@ def run_student_retention_lifecycle_pipeline(
                 pass
 
         stage_cm_rows: list[dict[str, int | str]] = []
-        for stage, feats in MILESTONE_FEATURES.items():
-            feat_list = list(feats)
+        for stage in MILESTONE_FEATURES:
+            feat_list = resolve_stage_features(stage, list(df.columns))
             x_tr = df.iloc[idx_train][feat_list].to_numpy(dtype=np.float64)
             y_tr_fit = y_train
             if use_tomek_links and x_tr.shape[0] >= 40 and np.unique(y_train).shape[0] == 2:
@@ -420,15 +464,18 @@ def run_student_retention_lifecycle_pipeline(
                 "seed": 42,
             }
             booster = xgb.train(params, dtrain, num_boost_round=75)
-            raw_cal = np.asarray(booster.predict(dcal), dtype=np.float64)
+            # True Platt scaling operates on raw log-odds margins (output_margin=True).
+            margin_cal = np.asarray(booster.predict(dcal, output_margin=True), dtype=np.float64)
+            margin_test = np.asarray(booster.predict(dtest, output_margin=True), dtype=np.float64)
+            margin_all = np.asarray(booster.predict(dall, output_margin=True), dtype=np.float64)
             raw_test = np.asarray(booster.predict(dtest), dtype=np.float64)
             raw_all = np.asarray(booster.predict(dall), dtype=np.float64)
 
             if np.unique(y_cal).shape[0] > 1:
                 cal = LogisticRegression(solver="lbfgs")
-                cal.fit(raw_cal.reshape(-1, 1), y_cal)
-                cal_test = np.asarray(cal.predict_proba(raw_test.reshape(-1, 1))[:, 1], dtype=np.float64)
-                cal_all = np.asarray(cal.predict_proba(raw_all.reshape(-1, 1))[:, 1], dtype=np.float64)
+                cal.fit(margin_cal.reshape(-1, 1), y_cal)
+                cal_test = np.asarray(cal.predict_proba(margin_test.reshape(-1, 1))[:, 1], dtype=np.float64)
+                cal_all = np.asarray(cal.predict_proba(margin_all.reshape(-1, 1))[:, 1], dtype=np.float64)
             else:
                 cal_test, cal_all = raw_test, raw_all
 
@@ -743,6 +790,71 @@ def run_student_retention_lifecycle_pipeline(
         predictions_parquet_path=str(preds_pq),
         model_card_path=str(card_path),
     )
+
+
+def write_daily_retention_scores_partition(
+    scored_df: pd.DataFrame,
+    *,
+    term_code: str,
+    score_date: str,
+    days_into_term: int,
+    model_version: str,
+    base_export_dir: Path = DEFAULT_EXPORT_DIR,
+    upload_to_minio: bool = False,
+) -> Path:
+    """Persist Pandera-validated append-only daily retention scores as Hive-partitioned Zstd Parquet."""
+    stage_key = resolve_stage_for_days_into_term(days_into_term)
+    part_dir = base_export_dir / "student_retention" / "daily_scores" / f"term_code={term_code}" / f"score_date={score_date}"
+    part_dir.mkdir(parents=True, exist_ok=True)
+    out_path = part_dir / "scores.parquet"
+
+    work = pd.DataFrame(scored_df[["student_key", "predicted_attrition_prob", "top_shap_drivers"]]).copy()
+    probs = np.clip(np.asarray(work["predicted_attrition_prob"], dtype=np.float64), 0.0, 1.0)
+    work["predicted_attrition_prob"] = np.round(probs, 6)
+    work["score_date"] = str(score_date)
+    work["term_code"] = str(term_code)
+    work["days_into_term"] = int(days_into_term)
+    work["stage_key"] = stage_key
+    work["risk_tier"] = np.where(probs >= 0.50, "HIGH", np.where(probs >= RISK_DECISION_THRESHOLD, "MODERATE", "LOW"))
+    work["model_version"] = str(model_version)
+
+    prior_delta = pd.Series(np.nan, index=work.index, dtype=np.float64)
+    term_root = base_export_dir / "student_retention" / "daily_scores" / f"term_code={term_code}"
+    prior_files = sorted(
+        p for p in term_root.glob("score_date=*/scores.parquet") if p.parent.name < f"score_date={score_date}"
+    )
+    if prior_files:
+        prev_df = pq.read_table(prior_files[-1]).to_pandas()[["student_key", "predicted_attrition_prob"]]
+        prev_map = dict(zip(prev_df["student_key"].astype(str), prev_df["predicted_attrition_prob"].astype(float), strict=True))
+        prior_delta = pd.Series(
+            [
+                round(float(p) - prev_map[str(sk)], 6) if str(sk) in prev_map else np.nan
+                for sk, p in zip(work["student_key"], work["predicted_attrition_prob"], strict=True)
+            ],
+            index=work.index,
+            dtype=np.float64,
+        )
+    work["prob_delta_7d"] = prior_delta
+
+    ordered_cols = [
+        "score_date",
+        "term_code",
+        "days_into_term",
+        "stage_key",
+        "student_key",
+        "predicted_attrition_prob",
+        "prob_delta_7d",
+        "risk_tier",
+        "top_shap_drivers",
+        "model_version",
+    ]
+    validated = build_daily_retention_scores_schema().validate(pd.DataFrame(work[ordered_cols]))
+    pq.write_table(pa.Table.from_pandas(validated, preserve_index=False), out_path, compression="zstd")
+
+    if upload_to_minio:
+        rel_key = f"student_retention/daily_scores/term_code={term_code}/score_date={score_date}/scores.parquet"
+        upload_bytes_to_minio("lakehouse-ml-models", rel_key, out_path.read_bytes(), "application/octet-stream")
+    return out_path
 
 
 def main() -> int:
