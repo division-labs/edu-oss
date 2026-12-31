@@ -363,3 +363,27 @@ def build_analyst_duckdb_snapshot(
 
     os.replace(tmp_duckdb, analyst_duckdb)
     return exported
+
+
+DEFAULT_ML_EXPORTS_DIR = REPO_ROOT / "data" / "exports" / "ml"
+DEFAULT_ASSESSMENT_EXPORT_SQL = REPO_ROOT / "workspace" / "sql" / "08_higher_ed_assessment_to_parquet.sql"
+
+
+def materialize_workspace_sql_exports(
+    *,
+    sql_path: Path = DEFAULT_ASSESSMENT_EXPORT_SQL,
+    analyst_duckdb: Path = ANALYST_DUCKDB,
+    exports_dir: Path = DEFAULT_ML_EXPORTS_DIR,
+) -> list[Path]:
+    """Execute a canonical `workspace/sql/*_to_parquet.sql` script against Analyst DuckDB into `exports_dir`."""
+    if not sql_path.is_file() or not analyst_duckdb.is_file():
+        return []
+    exports_dir.mkdir(parents=True, exist_ok=True)
+    raw_sql = sql_path.read_text(encoding="utf-8")
+    rewritten_sql = raw_sql.replace("/exports/ml/", f"{exports_dir.resolve().as_posix()}/")
+    con = duckdb.connect(str(analyst_duckdb), read_only=True)
+    try:
+        con.execute(rewritten_sql)
+    finally:
+        con.close()
+    return sorted(exports_dir.glob("assessment_*.parquet"))

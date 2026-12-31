@@ -1,10 +1,13 @@
 version: 1
-# Declarative EduAI RAG & Prompt A/B Evaluation Suite (#268 / #288).
+# Declarative EduAI RAG, Algorithm Sandbox & Prompt A/B Evaluation Suite.
 # Add campus-specific queries, decider probes, or A/B recipe matrices in
-# `$EDUOSS_BLUEPRINT_DIR/overrides/rag_eval_suite.yaml` (zero Python edits required).
+# `campus-overrides/rag_eval_suite.yaml` or `$EDUOSS_BLUEPRINT_DIR/overrides/rag_eval_suite.yaml`
+# (zero Python edits required). The live production `system_baseline` variant from
+# `prompt_recipes.yaml` (`rag_config`) is always evaluated alongside any matrix or plugin run.
 
 experiment_name: eduai_prompt_and_rag_ab
 default_ab_matrix:
+  include_system_baseline: true
   modes: [fts5, dense, hybrid_rrf, hybrid]
   chunk_modes: [section]
   policy_recipes: [policy_qa_v1_strict, policy_qa_v2_helpful]

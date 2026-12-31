@@ -43,6 +43,7 @@ REQUIRED_BACKUP_VOLUME_MOUNTS = frozenset(
         "tabularis_data",
         "tabularis_analyst_data",
         "vscodium_scratch",
+        "vscodium_git_origin",
         "workspace_users",
         "workspace_offices",
         "dagster_home",

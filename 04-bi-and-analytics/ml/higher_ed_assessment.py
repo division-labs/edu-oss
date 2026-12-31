@@ -519,6 +519,7 @@ def run_hierarchical_icc(
     outcome_col: str,
     group_col: str,
     covariate_cols: Sequence[str] = (),
+    method: str = "bfgs",
 ) -> HierarchicalICCResult:
     """Fit a random-intercept Hierarchical Linear Model via `statsmodels.MixedLM` and compute ICC & Design Effect."""
     cols = [outcome_col, group_col, *covariate_cols]
@@ -534,7 +535,9 @@ def run_hierarchical_icc(
         else pd.DataFrame({"const": np.ones(len(work), dtype=np.float64)}, index=work.index)
     )
     mlm = MixedLM(endog, exog, groups=work[group_col])
-    res = mlm.fit(reml=True)
+    res = mlm.fit(reml=True, method=method)
+    if not bool(res.converged) and method != "powell":
+        res = mlm.fit(reml=True, method="powell")
     tau2 = max(0.0, float(np.asarray(res.cov_re).ravel()[0]))
     sigma2 = max(1e-12, float(res.scale))
     icc = tau2 / (tau2 + sigma2)
@@ -577,3 +580,118 @@ def compute_minimum_detectable_effect(
         raise ValueError(f"baseline_sd must be > 0, got {baseline_sd}")
     cohen_d = float(TTestIndPower().solve_power(nobs1=n_per_group, alpha=alpha, power=power, ratio=1.0))
     return round(cohen_d * float(baseline_sd), 6)
+
+
+@dataclass(frozen=True)
+class PropensityMatchResult:
+    """Propensity Score Matching ATT estimate with post-match covariate balance diagnostics."""
+
+    matched_pairs_n: int
+    treated_n: int
+    control_n: int
+    treated_outcome_mean: float
+    control_outcome_mean: float
+    att: float
+    std_error: float
+    p_value: float
+    ci_95_low: float
+    ci_95_high: float
+    max_abs_smd_after: float
+    covariate_smd_after: dict[str, float]
+
+
+def run_propensity_score_matching(
+    df: pd.DataFrame,
+    *,
+    treatment_col: str,
+    outcome_col: str,
+    covariate_cols: Sequence[str],
+    caliper: float = 0.05,
+    min_pairs: int = 5,
+) -> PropensityMatchResult:
+    """Estimate ATT via canonical `statsmodels.Logit` propensity scores and 1:1 caliper matching."""
+    if caliper <= 0.0 or caliper > 1.0:
+        raise ValueError(f"caliper must be in (0, 1], got {caliper}")
+    if not covariate_cols:
+        raise ValueError("covariate_cols must contain at least one baseline confounding covariate.")
+    for req in (treatment_col, outcome_col, *covariate_cols):
+        if req not in df.columns:
+            raise ValueError(f"Required column {req!r} missing from DataFrame.")
+
+    work = pd.DataFrame(df[[treatment_col, outcome_col, *covariate_cols]]).dropna().copy()
+    t_vec = np.asarray(work[treatment_col].astype(int), dtype=np.int64)
+    if np.unique(t_vec).size < 2:
+        raise ValueError("treatment_col must contain both treated (1) and control (0) observations.")
+
+    x_cov = pd.DataFrame(work[list(covariate_cols)]).astype(float)
+    x_design = sm.add_constant(x_cov, has_constant="add")
+    logit_res = sm.Logit(t_vec, x_design).fit(disp=False, maxiter=200)
+    work["propensity_score"] = np.clip(np.asarray(logit_res.predict(x_design), dtype=np.float64), 1e-6, 1.0 - 1e-6)
+
+    treated = pd.DataFrame(work.loc[work[treatment_col].astype(int) == 1]).reset_index(drop=True)
+    control = pd.DataFrame(work.loc[work[treatment_col].astype(int) == 0]).reset_index(drop=True)
+
+    used_ctrl: set[int] = set()
+    matched_t_idx: list[int] = []
+    matched_c_idx: list[int] = []
+    ctrl_scores = np.asarray(control["propensity_score"], dtype=np.float64)
+
+    for t_i, t_score in enumerate(np.asarray(treated["propensity_score"], dtype=np.float64)):
+        diffs = np.abs(ctrl_scores - float(t_score))
+        best_c = -1
+        best_d = caliper + 1.0
+        for c_i in np.argsort(diffs):
+            ci = int(c_i)
+            if ci in used_ctrl:
+                continue
+            d = float(diffs[ci])
+            if d <= caliper:
+                best_c = ci
+                best_d = d
+            break
+        if best_c >= 0 and best_d <= caliper:
+            used_ctrl.add(best_c)
+            matched_t_idx.append(t_i)
+            matched_c_idx.append(best_c)
+
+    if len(matched_t_idx) < min_pairs:
+        raise ValueError(
+            f"Insufficient propensity-matched pairs ({len(matched_t_idx)}) within caliper={caliper}; "
+            "widen caliper or verify covariate overlap."
+        )
+
+    matched_t = treated.iloc[matched_t_idx]
+    matched_c = control.iloc[matched_c_idx]
+    matched_all = pd.concat([matched_t, matched_c], ignore_index=True)
+
+    smd_after: dict[str, float] = {}
+    for col in covariate_cols:
+        t_vals = matched_t[col].astype(float)
+        c_vals = matched_c[col].astype(float)
+        mt = float(t_vals.mean())
+        mc = float(c_vals.mean())
+        pooled_sd = float(np.sqrt(0.5 * (float(t_vals.var(ddof=1)) + float(c_vals.var(ddof=1)))))
+        smd_after[col] = round(abs(mt - mc) / pooled_sd, 4) if pooled_sd > 1e-12 else 0.0
+
+    y_matched = matched_all[outcome_col].astype(float).to_numpy(dtype=np.float64)
+    t_matched = matched_all[treatment_col].astype(float).to_numpy(dtype=np.float64)
+    ols_res = sm.OLS(y_matched, sm.add_constant(t_matched, has_constant="add")).fit(cov_type="HC3")
+    att = float(ols_res.params[1])
+    se = float(ols_res.bse[1])
+    pval = float(ols_res.pvalues[1])
+    ci_low, ci_high = [float(v) for v in ols_res.conf_int()[1]]
+
+    return PropensityMatchResult(
+        matched_pairs_n=len(matched_t_idx),
+        treated_n=int(len(treated)),
+        control_n=int(len(control)),
+        treated_outcome_mean=round(float(matched_t[outcome_col].mean()), 6),
+        control_outcome_mean=round(float(matched_c[outcome_col].mean()), 6),
+        att=round(att, 6),
+        std_error=round(se, 6),
+        p_value=round(pval, 6),
+        ci_95_low=round(ci_low, 6),
+        ci_95_high=round(ci_high, 6),
+        max_abs_smd_after=round(max(smd_after.values()), 4) if smd_after else 0.0,
+        covariate_smd_after=smd_after,
+    )

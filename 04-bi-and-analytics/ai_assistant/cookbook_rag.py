@@ -22,6 +22,12 @@ _TICKETING_DIR = str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing")
 if _TICKETING_DIR not in sys.path:
     sys.path.insert(0, _TICKETING_DIR)
 
+from algorithm_sandbox import (
+    StagePluginBinding,
+    execute_chunk_plugin,
+    execute_fuse_plugin,
+    execute_rerank_plugin,
+)
 from cookbook_builder.markdown_utils import parse_markdown_sections
 from cookbook_builder.metadata import (
     iter_cookbook_page_records,
@@ -306,6 +312,7 @@ def extract_page_chunks(
     sop_id: str = "",
     tags: tuple[str, ...] = (),
     chunk_mode: ChunkMode = "section",
+    chunk_plugin: StagePluginBinding | None = None,
 ) -> list[dict[str, str]]:
     """Parse a Cookbook Markdown file into structured section (or sliding sub-section) RAG chunks."""
     try:
@@ -348,6 +355,46 @@ def extract_page_chunks(
     for sec_anchor, sec_title, sec_body in parsed:
         url = cookbook_section_url(page_path, sec_anchor)
         base_id = f"{page_path}#{sec_anchor}" if sec_anchor else page_path
+        if chunk_plugin is not None:
+            plugin_chunks = execute_chunk_plugin(
+                chunk_plugin.fn,
+                text=sec_body,
+                meta={
+                    "page_path": page_path,
+                    "page_title": eff_title,
+                    "page_brief": eff_brief,
+                    "section_title": sec_title,
+                    "anchor": sec_anchor,
+                    "office_id": eff_office,
+                    "sop_id": eff_sop,
+                    "tags": list(tag_tokens),
+                },
+                params=chunk_plugin.params,
+            )
+            for idx, pspec in enumerate(plugin_chunks):
+                eff_sec_anchor = pspec.anchor or sec_anchor
+                eff_url = cookbook_section_url(page_path, eff_sec_anchor)
+                eff_base = f"{page_path}#{eff_sec_anchor}" if eff_sec_anchor else page_path
+                cid = eff_base if idx == 0 else f"{eff_base}:s{idx}"
+                chunks.append(
+                    {
+                        "chunk_id": cid,
+                        "page_path": page_path,
+                        "anchor": eff_sec_anchor,
+                        "url": eff_url,
+                        "page_title": eff_title,
+                        "page_brief": eff_brief,
+                        "section_title": pspec.section_title,
+                        "office_id": eff_office,
+                        "sop_id": eff_sop,
+                        "tags": tags_str,
+                        "content": pspec.content,
+                        "content_sha256": _sha256_text(
+                            f"{eff_title}\n{eff_brief}\n{pspec.section_title}\n{tags_str}\n{pspec.content}"
+                        ),
+                    }
+                )
+            continue
         if chunk_mode == "sliding":
             sub_texts = _split_sliding_chunks(sec_body)
         elif len(sec_body) > _MAX_SECTION_CHUNK_CHARS:
@@ -396,6 +443,7 @@ def sync_page_rag_chunks(
     tags: tuple[str, ...] = (),
     now_iso: str | None = None,
     chunk_mode: ChunkMode = "section",
+    chunk_plugin: StagePluginBinding | None = None,
 ) -> int:
     """Atomically upsert a page's RAG chunks inside an active SQLite transaction, preserving unchanged embeddings."""
     ts = now_iso or _utc_now_iso()
@@ -407,6 +455,7 @@ def sync_page_rag_chunks(
         sop_id=sop_id,
         tags=tags,
         chunk_mode=chunk_mode,
+        chunk_plugin=chunk_plugin,
     )
     existing_rows = con.execute(
         "SELECT chunk_id, content_sha256, embedding_model, embedding_json FROM rag_chunks WHERE page_path = ?",
@@ -794,10 +843,12 @@ class CookbookRagIndex:
         *,
         source_dir: Path = DEFAULT_COOKBOOK_SOURCE_DIR,
         chunk_mode: ChunkMode = "section",
+        chunk_plugin: StagePluginBinding | None = None,
     ) -> None:
         self.db_path = db_path
         self.source_dir = source_dir
         self.chunk_mode: ChunkMode = chunk_mode
+        self.chunk_plugin: StagePluginBinding | None = chunk_plugin
 
     def _connect(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -832,6 +883,7 @@ class CookbookRagIndex:
                     tags=rec.metadata.tags,
                     now_iso=now_iso,
                     chunk_mode=self.chunk_mode,
+                    chunk_plugin=self.chunk_plugin,
                 )
             existing_pages = {
                 str(r[0]) for r in con.execute("SELECT DISTINCT page_path FROM rag_chunks").fetchall()
@@ -1089,6 +1141,8 @@ class CookbookRagIndex:
         fts_weight: float = 1.0,
         dense_weight: float = 1.35,
         rerank_mode: RerankMode | None = None,
+        fuse_plugin: StagePluginBinding | None = None,
+        rerank_plugin: StagePluginBinding | None = None,
     ) -> list[RagHit]:
         """Retrieve top-k Cookbook sections using YAML `rag_config` defaults (env/arg overridable)."""
         rag_cfg = get_prompt_catalog().rag_config
@@ -1101,13 +1155,25 @@ class CookbookRagIndex:
             else ("dense" if eff_mode_raw == "dense" else ("hybrid_rrf" if eff_mode_raw == "hybrid_rrf" else "hybrid"))
         )
         eff_rerank = (rerank_mode or os.getenv("EDUOSS_RAG_RERANK") or rag_cfg.rerank_mode).strip().lower()
-        stage1_k = max(eff_top_k * 2, 6) if eff_rerank in {"systemone", "cross_encoder"} else eff_top_k
+        stage1_k = max(eff_top_k * 2, 6) if (rerank_plugin is not None or eff_rerank in {"systemone", "cross_encoder"}) else eff_top_k
 
-        if eff_mode == "fts5":
-            stage1 = _dedupe_section_hits(self._search_fts5(query, top_k=max(stage1_k * 3, 12), office_id=office_id), stage1_k)
+        def _finalize_rerank(stage1: list[RagHit]) -> list[RagHit]:
+            if rerank_plugin is not None:
+                validated = execute_rerank_plugin(
+                    rerank_plugin.fn,
+                    query=query,
+                    candidates=[h.model_dump() for h in stage1],
+                    params=rerank_plugin.params,
+                    max_k=max(eff_top_k, len(stage1)),
+                )
+                return [RagHit.model_validate(c.model_dump()) for c in validated[:eff_top_k]]
             return rerank_hits(query, stage1, top_k=eff_top_k, rerank_mode=rerank_mode, ollama_url=ollama_url)
 
-        if eff_mode == "dense":
+        if eff_mode == "fts5" and fuse_plugin is None:
+            stage1 = _dedupe_section_hits(self._search_fts5(query, top_k=max(stage1_k * 3, 12), office_id=office_id), stage1_k)
+            return _finalize_rerank(stage1)
+
+        if eff_mode == "dense" and fuse_plugin is None:
             try:
                 raw_dense = self._search_dense(
                     query,
@@ -1119,7 +1185,7 @@ class CookbookRagIndex:
                 stage1 = _dedupe_section_hits(raw_dense, stage1_k)
             except (urllib.error.URLError, OSError, ValueError):
                 stage1 = _dedupe_section_hits(self._search_fts5(query, top_k=max(stage1_k * 3, 12), office_id=office_id), stage1_k)
-            return rerank_hits(query, stage1, top_k=eff_top_k, rerank_mode=rerank_mode, ollama_url=ollama_url)
+            return _finalize_rerank(stage1)
 
         pool_k = max(stage1_k * 5, 25)
         fts_hits = self._search_fts5(query, top_k=pool_k, office_id=office_id)
@@ -1132,7 +1198,28 @@ class CookbookRagIndex:
                 embed_model=embed_model,
             )
         except (urllib.error.URLError, OSError, ValueError):
-            return rerank_hits(query, _dedupe_section_hits(fts_hits, stage1_k), top_k=eff_top_k, rerank_mode=rerank_mode, ollama_url=ollama_url)
+            if fuse_plugin is not None:
+                fused_only = execute_fuse_plugin(
+                    fuse_plugin.fn,
+                    bm25_hits=[h.model_dump() for h in fts_hits],
+                    vec_hits=[],
+                    params=fuse_plugin.params,
+                    max_k=max(pool_k, stage1_k),
+                )
+                fused_hits = [RagHit.model_validate(c.model_dump()) for c in fused_only]
+                return _finalize_rerank(_dedupe_section_hits(fused_hits, stage1_k))
+            return _finalize_rerank(_dedupe_section_hits(fts_hits, stage1_k))
+
+        if fuse_plugin is not None:
+            validated_fused = execute_fuse_plugin(
+                fuse_plugin.fn,
+                bm25_hits=[h.model_dump() for h in fts_hits],
+                vec_hits=[h.model_dump() for h in dense_hits],
+                params=fuse_plugin.params,
+                max_k=max(pool_k * 2, stage1_k),
+            )
+            fused_hits = [RagHit.model_validate(c.model_dump()) for c in validated_fused]
+            return _finalize_rerank(_dedupe_section_hits(fused_hits, stage1_k))
 
         if eff_mode == "hybrid_rrf":
             # Weighted Reciprocal Rank Fusion (Cormack, Clarke & Buettcher, SIGIR 2009).
@@ -1157,7 +1244,7 @@ class CookbookRagIndex:
                         update={"score": round(score, 6), "term_coverage": eff_cov, "retrieval_mode": "hybrid_rrf"}
                     )
                 )
-            return rerank_hits(query, _dedupe_section_hits(fused_rrf, stage1_k), top_k=eff_top_k, rerank_mode=rerank_mode, ollama_url=ollama_url)
+            return _finalize_rerank(_dedupe_section_hits(fused_rrf, stage1_k))
 
         # Min-max normalized Convex Combination fusion (Bruch, Gai & Ingber, ACM TOIS 2023).
         fts_max = max((h.score for h in fts_hits), default=1.0) or 1.0
@@ -1187,7 +1274,7 @@ class CookbookRagIndex:
                 )
             )
         fused_cc.sort(key=lambda h: (-h.score, h.chunk_id))
-        return rerank_hits(query, _dedupe_section_hits(fused_cc, stage1_k), top_k=eff_top_k, rerank_mode=rerank_mode, ollama_url=ollama_url)
+        return _finalize_rerank(_dedupe_section_hits(fused_cc, stage1_k))
 
     def verify_citation_url(self, url: str) -> bool:
         """Return True iff `url` matches an active indexed Cookbook chunk URL."""

@@ -1,14 +1,16 @@
-"""Reproducible, YAML-driven comparative RAG & Prompt A/B benchmark with MLflow tracking (#268 / #288).
+"""Reproducible, YAML-driven comparative RAG, Algorithm Playground & Prompt A/B benchmark with MLflow tracking.
 
 All queries, System-1 `noul` decider probes, Policy Q&A cases, Text-to-SQL cases, and A/B matrices
-are loaded from `04-bi-and-analytics/ai_assistant/rag_eval_suite.yaml` (overridable via
-`$EDUOSS_BLUEPRINT_DIR/overrides/rag_eval_suite.yaml` or `--suite-file`) so campuses run full
-MLflow A/B comparisons without writing Python.
+are loaded from `04-bi-and-analytics/ai_assistant/rag_eval_suite.yaml` (auto-overridden by
+`campus-overrides/rag_eval_suite.yaml`, `$EDUOSS_BLUEPRINT_DIR/overrides/rag_eval_suite.yaml`,
+or `--suite`). The live production `system_baseline` pipeline is always included so every matrix
+or `--stage`/`--plugin` run is measured directly against the certified production baseline.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
 import os
@@ -17,6 +19,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Literal
 
@@ -35,12 +38,27 @@ for _p in (str(REPO_ROOT), _BI_DIR, _AI_DIR, _SCRIPTS_DIR):
         sys.path.insert(0, _p)
 
 from ai_assistant import eduai_engine
-from ai_assistant.cookbook_rag import ChunkMode, CookbookRagIndex, RagHit, RagMode, RerankMode
-from ai_assistant.prompt_registry import get_prompt_catalog
+from ai_assistant.algorithm_sandbox import (
+    AlgorithmStage,
+    StagePluginBinding,
+    execute_pack_plugin,
+)
+from ai_assistant.cookbook_rag import (
+    ChunkMode,
+    CookbookRagIndex,
+    RagHit,
+    RagMode,
+    RerankMode,
+    filter_relevant_hits,
+    format_rag_context_block,
+    has_sufficient_grounding,
+)
+from ai_assistant.prompt_registry import clear_prompt_catalog_cache, get_prompt_catalog
 from runtime_env import resolve_blueprint_path
 
 DEFAULT_EVAL_SUITE_REL = Path("04-bi-and-analytics") / "ai_assistant" / "rag_eval_suite.yaml"
 DEFAULT_EVAL_SUITE_PATH = REPO_ROOT / DEFAULT_EVAL_SUITE_REL
+CAMPUS_OVERRIDE_SUITE_REL = Path("campus-overrides") / "rag_eval_suite.yaml"
 
 
 class EvalQuery(BaseModel):
@@ -89,6 +107,7 @@ class DefaultAbMatrixSpec(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    include_system_baseline: bool = True
     modes: tuple[RagMode, ...] = ("fts5", "dense", "hybrid_rrf", "hybrid")
     chunk_modes: tuple[ChunkMode, ...] = ("section",)
     policy_recipes: tuple[str, ...] = ("policy_qa_v1_strict", "policy_qa_v2_helpful")
@@ -110,15 +129,20 @@ class RagEvalSuiteSpec(BaseModel):
     text_to_sql_cases: tuple[TextToSqlCaseSpec, ...] = ()
 
 
-def load_eval_suite(suite_path: Path | None = None) -> RagEvalSuiteSpec:
-    """Load `rag_eval_suite.yaml` with optional `$EDUOSS_BLUEPRINT_DIR/overrides/rag_eval_suite.yaml` overlay."""
-    target = suite_path or resolve_blueprint_path(str(DEFAULT_EVAL_SUITE_REL), REPO_ROOT)
-    if suite_path is None:
+def load_eval_suite(suite_path: Path | None = None, *, repo_root: Path = REPO_ROOT) -> RagEvalSuiteSpec:
+    """Load `rag_eval_suite.yaml` with automatic `campus-overrides/` and `$EDUOSS_BLUEPRINT_DIR/overrides/` discovery."""
+    if suite_path is not None:
+        target = Path(suite_path)
+    else:
+        campus_override = repo_root / CAMPUS_OVERRIDE_SUITE_REL
         bp_dir = os.getenv("EDUOSS_BLUEPRINT_DIR", "").strip()
-        if bp_dir:
-            bp_override = Path(bp_dir) / "overrides" / "rag_eval_suite.yaml"
-            if bp_override.is_file():
-                target = bp_override
+        bp_override = (Path(bp_dir) / "overrides" / "rag_eval_suite.yaml") if bp_dir else None
+        if campus_override.is_file():
+            target = campus_override
+        elif bp_override is not None and bp_override.is_file():
+            target = bp_override
+        else:
+            target = resolve_blueprint_path(str(DEFAULT_EVAL_SUITE_REL), repo_root)
     if not target.is_file():
         target = DEFAULT_EVAL_SUITE_PATH
     raw = yaml.safe_load(target.read_text(encoding="utf-8"))
@@ -148,6 +172,209 @@ def _ndcg_at_k(relevances: list[int], k: int) -> float:
     return (dcg / idcg) if idcg > 0 else 0.0
 
 
+def _resolve_production_baseline_spec() -> tuple[RagMode, RerankMode, int]:
+    """Return live production `(mode, rerank_mode, top_k)` from `prompt_recipes.yaml` `rag_config`."""
+    cfg = get_prompt_catalog().rag_config
+    raw_mode = cfg.default_mode.strip().lower()
+    mode: RagMode = (
+        "fts5"
+        if raw_mode == "fts5"
+        else ("dense" if raw_mode == "dense" else ("hybrid_rrf" if raw_mode == "hybrid_rrf" else "hybrid"))
+    )
+    raw_rerank = cfg.rerank_mode.strip().lower()
+    rerank: RerankMode = (
+        "systemone"
+        if raw_rerank == "systemone"
+        else ("cross_encoder" if raw_rerank == "cross_encoder" else "off")
+    )
+    return mode, rerank, int(cfg.top_k)
+
+
+def _evaluate_variant(
+    idx: CookbookRagIndex,
+    *,
+    variant: str,
+    is_system_baseline: bool,
+    chunk_mode: ChunkMode,
+    mode: RagMode,
+    rerank_mode: RerankMode,
+    ks: tuple[int, ...],
+    suite: RagEvalSuiteSpec,
+    stats_pages: int,
+    stats_chunks: int,
+    sync_ms: float,
+    embed_ms: float,
+    embed_model: str | None = None,
+    apply_production_postfilter: bool = False,
+    production_top_k: int | None = None,
+    plugin_binding: StagePluginBinding | None = None,
+) -> dict[str, object]:
+    """Evaluate a single retrieval/plugin variant with uniform ranking, citation, and OOS metrics."""
+    max_k = max(ks)
+    fuse_plug = plugin_binding if (plugin_binding is not None and plugin_binding.stage == "fuse") else None
+    rerank_plug = plugin_binding if (plugin_binding is not None and plugin_binding.stage == "rerank") else None
+    pack_plug = plugin_binding if (plugin_binding is not None and plugin_binding.stage == "pack") else None
+
+    per_query_hits: list[tuple[EvalQuery, list[RagHit], list[RagHit], float, int]] = []
+    all_anchors_valid = True
+
+    for eq in suite.retrieval_queries:
+        t0 = time.monotonic()
+        hits = idx.search(
+            eq.query,
+            top_k=max_k,
+            mode=mode,
+            embed_model=embed_model,
+            rerank_mode=rerank_mode,
+            fuse_plugin=fuse_plug,
+            rerank_plugin=rerank_plug,
+        )
+        verified = [h for h in hits if idx.verify_citation_url(h.url)]
+        if len(verified) != len(hits):
+            all_anchors_valid = False
+
+        # Production serving applies filter_relevant_hits() on the top-k candidate set before packing context.
+        k_serve = production_top_k if production_top_k is not None else min(3, max_k)
+        cited_hits = filter_relevant_hits(verified[:k_serve]) if apply_production_postfilter else verified[:k_serve]
+
+        if pack_plug is not None:
+            packed = execute_pack_plugin(
+                pack_plug.fn,
+                query=eq.query,
+                hits=[h.model_dump() for h in cited_hits],
+                params=pack_plug.params,
+            )
+            packed_chars = packed.char_count
+            if packed.used_chunk_ids:
+                used_set = set(packed.used_chunk_ids)
+                cited_hits = [h for h in cited_hits if h.chunk_id in used_set]
+        else:
+            packed_chars = len(format_rag_context_block(cited_hits))
+
+        dt_ms = (time.monotonic() - t0) * 1000.0
+        per_query_hits.append((eq, hits, cited_hits, dt_ms, packed_chars))
+
+    oos_max_scores: list[float] = []
+    oos_abstained = 0
+    for oos_q in suite.out_of_scope_queries:
+        oos_hits = idx.search(
+            oos_q,
+            top_k=max(1, production_top_k or 3),
+            mode=mode,
+            embed_model=embed_model,
+            rerank_mode=rerank_mode,
+            fuse_plugin=fuse_plug,
+            rerank_plugin=rerank_plug,
+        )
+        oos_max_scores.append(oos_hits[0].score if oos_hits else 0.0)
+        eff_oos = filter_relevant_hits(oos_hits) if apply_production_postfilter else oos_hits
+        if not has_sufficient_grounding(eff_oos):
+            oos_abstained += 1
+
+    latencies = [dt for _, _, _, dt, _ in per_query_hits]
+    packed_lengths = [pc for _, _, _, _, pc in per_query_hits]
+
+    cite_precisions: list[float] = []
+    cite_recalls: list[float] = []
+    for eq, _hits, cited_hits, _, _ in per_query_hits:
+        rel_cited = [h for h in cited_hits if _hit_relevance(h, eq) >= 1]
+        cite_precisions.append((len(rel_cited) / len(cited_hits)) if cited_hits else 0.0)
+        expected_set = set(eq.expected_pages)
+        matched_pages = {h.page_path for h in rel_cited}
+        cite_recalls.append((len(matched_pages & expected_set) / len(expected_set)) if expected_set else 1.0)
+
+    k_metrics: dict[str, dict[str, float]] = {}
+    for k in ks:
+        recalls: list[float] = []
+        mrrs: list[float] = []
+        ndcgs: list[float] = []
+        exact_anchor_hits: list[float] = []
+        for eq, hits, _cited, _, _ in per_query_hits:
+            top = hits[:k]
+            rels = [_hit_relevance(h, eq) for h in top]
+            recalls.append(1.0 if any(r >= 1 for r in rels) else 0.0)
+            exact_anchor_hits.append(1.0 if any(r == 2 for r in rels) else 0.0)
+            rr = 0.0
+            for rank, r in enumerate(rels, 1):
+                if r >= 1:
+                    rr = 1.0 / rank
+                    break
+            mrrs.append(rr)
+            ndcgs.append(_ndcg_at_k(rels, k))
+        k_metrics[f"k={k}"] = {
+            "recall": round(statistics.mean(recalls), 4) if recalls else 0.0,
+            "exact_anchor_recall": round(statistics.mean(exact_anchor_hits), 4) if exact_anchor_hits else 0.0,
+            "mrr": round(statistics.mean(mrrs), 4) if mrrs else 0.0,
+            "ndcg": round(statistics.mean(ndcgs), 4) if ndcgs else 0.0,
+        }
+
+    return {
+        "variant": variant,
+        "is_system_baseline": is_system_baseline,
+        "plugin_stage": plugin_binding.stage if plugin_binding is not None else "none",
+        "plugin_name": plugin_binding.name if plugin_binding is not None else "built_in",
+        "chunk_mode": chunk_mode,
+        "mode": mode,
+        "rerank_mode": rerank_mode,
+        "production_postfilter": apply_production_postfilter,
+        "pages": stats_pages,
+        "chunks": stats_chunks,
+        "sync_ms": sync_ms,
+        "embed_ms": embed_ms,
+        "p50_latency_ms": round(statistics.median(latencies), 2) if latencies else 0.0,
+        "packed_chars_p50": int(statistics.median(packed_lengths)) if packed_lengths else 0,
+        "cite_precision": round(statistics.mean(cite_precisions), 4) if cite_precisions else 0.0,
+        "cite_recall": round(statistics.mean(cite_recalls), 4) if cite_recalls else 0.0,
+        "oos_abstention_rate": round(oos_abstained / max(1, len(suite.out_of_scope_queries)), 4),
+        "all_anchors_valid": all_anchors_valid,
+        "oos_max_score": round(max(oos_max_scores) if oos_max_scores else 0.0, 4),
+        "metrics": k_metrics,
+    }
+
+
+def _compute_baseline_deltas(baseline: dict[str, Any], candidate: dict[str, Any]) -> dict[str, float]:
+    """Compute exact candidate minus `system_baseline` metric deltas for side-by-side comparison."""
+    bm = baseline.get("metrics", {})
+    cm = candidate.get("metrics", {})
+    bk3 = bm.get("k=3", {}) if isinstance(bm, dict) else {}
+    ck3 = cm.get("k=3", {}) if isinstance(cm, dict) else {}
+    return {
+        "delta_recall_at_3": round(float(ck3.get("recall", 0.0)) - float(bk3.get("recall", 0.0)), 4),
+        "delta_mrr_at_3": round(float(ck3.get("mrr", 0.0)) - float(bk3.get("mrr", 0.0)), 4),
+        "delta_ndcg_at_3": round(float(ck3.get("ndcg", 0.0)) - float(bk3.get("ndcg", 0.0)), 4),
+        "delta_cite_precision": round(float(candidate.get("cite_precision", 0.0)) - float(baseline.get("cite_precision", 0.0)), 4),
+        "delta_cite_recall": round(float(candidate.get("cite_recall", 0.0)) - float(baseline.get("cite_recall", 0.0)), 4),
+        "delta_oos_abstention_rate": round(
+            float(candidate.get("oos_abstention_rate", 0.0)) - float(baseline.get("oos_abstention_rate", 0.0)), 4
+        ),
+        "delta_p50_latency_ms": round(
+            float(candidate.get("p50_latency_ms", 0.0)) - float(baseline.get("p50_latency_ms", 0.0)), 2
+        ),
+    }
+
+
+@contextlib.contextmanager
+def _scoped_prompt_recipes_override(recipes_path: Path | None) -> Iterator[None]:
+    """Temporarily layer a draft `prompt_recipes.yaml` for offline benchmarking without touching live serving config."""
+    if recipes_path is None:
+        yield
+        return
+    resolved = Path(recipes_path).resolve()
+    if not resolved.is_file():
+        raise FileNotFoundError(f"Draft prompt recipes file not found: {resolved}")
+    prev = os.environ.get("EDUOSS_PROMPT_RECIPES_FILE")
+    os.environ["EDUOSS_PROMPT_RECIPES_FILE"] = str(resolved)
+    clear_prompt_catalog_cache()
+    try:
+        yield
+    finally:
+        if prev is None:
+            os.environ.pop("EDUOSS_PROMPT_RECIPES_FILE", None)
+        else:
+            os.environ["EDUOSS_PROMPT_RECIPES_FILE"] = prev
+        clear_prompt_catalog_cache()
+
+
 def run_benchmark(
     *,
     modes: tuple[RagMode, ...] = ("fts5", "dense", "hybrid_rrf", "hybrid"),
@@ -157,94 +384,181 @@ def run_benchmark(
     embed_model: str | None = None,
     rerank_mode: RerankMode = "off",
     suite: RagEvalSuiteSpec | None = None,
+    plugin_stage: AlgorithmStage | None = None,
+    plugin_path: Path | None = None,
+    plugin_params: dict[str, Any] | None = None,
+    recipes_override_path: Path | None = None,
+    include_system_baseline: bool = True,
 ) -> dict[str, object]:
-    """Run comparative retrieval benchmark across modes, chunking strategies, and top-k values."""
+    """Run comparative retrieval & plugin benchmark, always anchoring against the live production `system_baseline`."""
     eff_suite = suite or _DEFAULT_SUITE
     src = source_dir or (REPO_ROOT / "docs" / "cookbook")
     results: list[dict[str, object]] = []
+    prod_mode, prod_rerank, prod_top_k = _resolve_production_baseline_spec()
+
+    plugin_binding: StagePluginBinding | None = None
+    if plugin_stage is not None or plugin_path is not None:
+        if plugin_stage is None or plugin_path is None:
+            raise ValueError("Both --stage and --plugin must be provided together.")
+        plugin_binding = StagePluginBinding(stage=plugin_stage, plugin_path=plugin_path, params=plugin_params)
+
+    baseline_row: dict[str, Any] | None = None
+    candidate_row: dict[str, Any] | None = None
 
     with tempfile.TemporaryDirectory(prefix="eduoss_rag_eval_") as tmp_dir:
-        for chunk_mode in chunk_modes:
-            db_path = Path(tmp_dir) / f"rag_{chunk_mode}.db"
-            idx = CookbookRagIndex(db_path=db_path, source_dir=src, chunk_mode=chunk_mode)
-            t_sync = time.monotonic()
-            stats = idx.sync_corpus()
-            sync_ms = round((time.monotonic() - t_sync) * 1000.0, 2)
+        tmp = Path(tmp_dir)
 
-            if any(m in {"dense", "hybrid", "hybrid_rrf"} for m in modes):
+        # 1. Always evaluate the live production system_baseline first so every run has a certified anchor.
+        if include_system_baseline or plugin_binding is not None or recipes_override_path is not None:
+            base_idx = CookbookRagIndex(db_path=tmp / "rag_system_baseline.db", source_dir=src, chunk_mode="section")
+            t_sync = time.monotonic()
+            base_stats = base_idx.sync_corpus()
+            base_sync_ms = round((time.monotonic() - t_sync) * 1000.0, 2)
+
+            eff_base_mode: RagMode = prod_mode
+            base_embed_ms = 0.0
+            if prod_mode in {"dense", "hybrid", "hybrid_rrf"}:
                 t_emb = time.monotonic()
                 try:
-                    idx.ensure_embeddings(embed_model=embed_model)
-                    embed_ms = round((time.monotonic() - t_emb) * 1000.0, 2)
+                    base_idx.ensure_embeddings(embed_model=embed_model)
+                    base_embed_ms = round((time.monotonic() - t_emb) * 1000.0, 2)
                 except (urllib.error.URLError, OSError, ValueError) as exc:
-                    embed_ms = -1.0
-                    print(f"[warn] Dense embedding unavailable ({exc}); skipping dense/hybrid for {chunk_mode}.", file=sys.stderr)
-                    active_modes: tuple[RagMode, ...] = tuple(m for m in modes if m == "fts5")
+                    base_embed_ms = -1.0
+                    eff_base_mode = "fts5"
+                    print(f"[warn] Dense embedding unavailable ({exc}); system_baseline degraded to fts5.", file=sys.stderr)
+
+            baseline_row = _evaluate_variant(
+                base_idx,
+                variant="system_baseline",
+                is_system_baseline=True,
+                chunk_mode="section",
+                mode=eff_base_mode,
+                rerank_mode=prod_rerank,
+                ks=ks,
+                suite=eff_suite,
+                stats_pages=base_stats.page_count,
+                stats_chunks=base_stats.chunk_count,
+                sync_ms=base_sync_ms,
+                embed_ms=base_embed_ms,
+                embed_model=embed_model,
+                apply_production_postfilter=True,
+                production_top_k=prod_top_k,
+            )
+            results.append(baseline_row)
+
+            # 2. When a stage plugin or draft recipes override is supplied, benchmark it directly against system_baseline.
+            if plugin_binding is not None or recipes_override_path is not None:
+                with _scoped_prompt_recipes_override(recipes_override_path):
+                    cand_mode, cand_rerank, cand_top_k = _resolve_production_baseline_spec()
+                    eff_cand_mode: RagMode = eff_base_mode if base_embed_ms < 0 else cand_mode
+                    if plugin_binding is not None and plugin_binding.stage == "chunk":
+                        plug_idx = CookbookRagIndex(
+                            db_path=tmp / "rag_plugin_chunk.db",
+                            source_dir=src,
+                            chunk_mode="section",
+                            chunk_plugin=plugin_binding,
+                        )
+                        t_ps = time.monotonic()
+                        p_stats = plug_idx.sync_corpus()
+                        p_sync_ms = round((time.monotonic() - t_ps) * 1000.0, 2)
+                        p_embed_ms = 0.0
+                        if eff_cand_mode in {"dense", "hybrid", "hybrid_rrf"}:
+                            t_pe = time.monotonic()
+                            plug_idx.ensure_embeddings(embed_model=embed_model)
+                            p_embed_ms = round((time.monotonic() - t_pe) * 1000.0, 2)
+                    else:
+                        plug_idx = base_idx
+                        p_stats = base_stats
+                        p_sync_ms = base_sync_ms
+                        p_embed_ms = base_embed_ms
+
+                    variant_name = (
+                        f"plugin:{plugin_binding.stage}:{plugin_binding.name}"
+                        if plugin_binding is not None
+                        else f"recipes:{Path(recipes_override_path).stem}"  # type: ignore[arg-type]
+                    )
+                    candidate_row = _evaluate_variant(
+                        plug_idx,
+                        variant=variant_name,
+                        is_system_baseline=False,
+                        chunk_mode="section",
+                        mode=eff_cand_mode,
+                        rerank_mode=cand_rerank,
+                        ks=ks,
+                        suite=eff_suite,
+                        stats_pages=p_stats.page_count,
+                        stats_chunks=p_stats.chunk_count,
+                        sync_ms=p_sync_ms,
+                        embed_ms=p_embed_ms,
+                        embed_model=embed_model,
+                        apply_production_postfilter=True,
+                        production_top_k=cand_top_k,
+                        plugin_binding=plugin_binding,
+                    )
+                    results.append(candidate_row)
+
+        # 3. Also evaluate requested comparative matrix modes when not in single-candidate comparison mode.
+        if plugin_binding is None and recipes_override_path is None:
+            for chunk_mode in chunk_modes:
+                db_path = tmp / f"rag_{chunk_mode}.db"
+                idx = CookbookRagIndex(db_path=db_path, source_dir=src, chunk_mode=chunk_mode)
+                t_sync = time.monotonic()
+                stats = idx.sync_corpus()
+                sync_ms = round((time.monotonic() - t_sync) * 1000.0, 2)
+
+                if any(m in {"dense", "hybrid", "hybrid_rrf"} for m in modes):
+                    t_emb = time.monotonic()
+                    try:
+                        idx.ensure_embeddings(embed_model=embed_model)
+                        embed_ms = round((time.monotonic() - t_emb) * 1000.0, 2)
+                    except (urllib.error.URLError, OSError, ValueError) as exc:
+                        embed_ms = -1.0
+                        print(f"[warn] Dense embedding unavailable ({exc}); skipping dense/hybrid for {chunk_mode}.", file=sys.stderr)
+                        active_modes: tuple[RagMode, ...] = tuple(m for m in modes if m == "fts5")
+                    else:
+                        active_modes = modes
                 else:
+                    embed_ms = 0.0
                     active_modes = modes
-            else:
-                embed_ms = 0.0
-                active_modes = modes
 
-            for mode in active_modes:
-                max_k = max(ks)
-                per_query_hits: list[tuple[EvalQuery, list[RagHit], float]] = []
-                all_anchors_valid = True
-                for eq in eff_suite.retrieval_queries:
-                    t0 = time.monotonic()
-                    hits = idx.search(eq.query, top_k=max_k, mode=mode, embed_model=embed_model, rerank_mode=rerank_mode)
-                    dt_ms = (time.monotonic() - t0) * 1000.0
-                    for h in hits:
-                        if not idx.verify_citation_url(h.url):
-                            all_anchors_valid = False
-                    per_query_hits.append((eq, hits, dt_ms))
+                for mode in active_modes:
+                    results.append(
+                        _evaluate_variant(
+                            idx,
+                            variant=f"{chunk_mode}_{mode}",
+                            is_system_baseline=False,
+                            chunk_mode=chunk_mode,
+                            mode=mode,
+                            rerank_mode=rerank_mode,
+                            ks=ks,
+                            suite=eff_suite,
+                            stats_pages=stats.page_count,
+                            stats_chunks=stats.chunk_count,
+                            sync_ms=sync_ms,
+                            embed_ms=embed_ms,
+                            embed_model=embed_model,
+                            apply_production_postfilter=False,
+                            production_top_k=prod_top_k,
+                        )
+                    )
 
-                oos_max_scores: list[float] = []
-                for oos_q in eff_suite.out_of_scope_queries:
-                    oos_hits = idx.search(oos_q, top_k=1, mode=mode, embed_model=embed_model)
-                    oos_max_scores.append(oos_hits[0].score if oos_hits else 0.0)
-
-                latencies = [dt for _, _, dt in per_query_hits]
-                k_metrics: dict[str, dict[str, float]] = {}
-                for k in ks:
-                    recalls: list[float] = []
-                    mrrs: list[float] = []
-                    ndcgs: list[float] = []
-                    exact_anchor_hits: list[float] = []
-                    for eq, hits, _ in per_query_hits:
-                        top = hits[:k]
-                        rels = [_hit_relevance(h, eq) for h in top]
-                        recalls.append(1.0 if any(r >= 1 for r in rels) else 0.0)
-                        exact_anchor_hits.append(1.0 if any(r == 2 for r in rels) else 0.0)
-                        rr = 0.0
-                        for rank, r in enumerate(rels, 1):
-                            if r >= 1:
-                                rr = 1.0 / rank
-                                break
-                        mrrs.append(rr)
-                        ndcgs.append(_ndcg_at_k(rels, k))
-                    k_metrics[f"k={k}"] = {
-                        "recall": round(statistics.mean(recalls), 4),
-                        "exact_anchor_recall": round(statistics.mean(exact_anchor_hits), 4),
-                        "mrr": round(statistics.mean(mrrs), 4),
-                        "ndcg": round(statistics.mean(ndcgs), 4),
-                    }
-
-                results.append(
-                    {
-                        "chunk_mode": chunk_mode,
-                        "mode": mode,
-                        "pages": stats.page_count,
-                        "chunks": stats.chunk_count,
-                        "sync_ms": sync_ms,
-                        "embed_ms": embed_ms,
-                        "p50_latency_ms": round(statistics.median(latencies), 2),
-                        "all_anchors_valid": all_anchors_valid,
-                        "oos_max_score": round(max(oos_max_scores) if oos_max_scores else 0.0, 4),
-                        "metrics": k_metrics,
-                    }
-                )
-    return {"query_count": len(BENCHMARK_QUERIES), "runs": results}
+    payload: dict[str, object] = {
+        "query_count": len(eff_suite.retrieval_queries),
+        "system_baseline_config": {
+            "mode": prod_mode,
+            "rerank_mode": prod_rerank,
+            "top_k": prod_top_k,
+            "production_postfilter": True,
+        },
+        "runs": results,
+    }
+    if baseline_row is not None and candidate_row is not None:
+        payload["plugin_comparison"] = {
+            "baseline_variant": baseline_row["variant"],
+            "plugin_variant": candidate_row["variant"],
+            "deltas": _compute_baseline_deltas(baseline_row, candidate_row),
+        }
+    return payload
 
 
 def _build_eval_duckdb(db_path: Path) -> Path:
@@ -515,7 +829,8 @@ def log_report_to_mlflow(
         for row in runs_raw:
             if not isinstance(row, dict):
                 continue
-            run_name = f"retrieval_{row.get('chunk_mode')}_{row.get('mode')}"
+            variant_label = str(row.get("variant") or f"{row.get('chunk_mode')}_{row.get('mode')}")
+            run_name = f"retrieval_{variant_label}"
             metrics_raw = row.get("metrics")
             metrics_map: dict[str, Any] = metrics_raw if isinstance(metrics_raw, dict) else {}
             k2_raw = metrics_map.get("k=2")
@@ -528,8 +843,13 @@ def log_report_to_mlflow(
                 mlflow.log_params(
                     {
                         "eval_stage": "retrieval",
+                        "variant": variant_label,
+                        "is_system_baseline": str(bool(row.get("is_system_baseline", False))).lower(),
+                        "plugin_stage": str(row.get("plugin_stage", "none")),
+                        "plugin_name": str(row.get("plugin_name", "built_in")),
                         "chunk_mode": str(row.get("chunk_mode", "")),
                         "rag_mode": str(row.get("mode", "")),
+                        "rerank_mode": str(row.get("rerank_mode", "off")),
                         "chunks": int(row.get("chunks", 0)),
                         "pages": int(row.get("pages", 0)),
                     }
@@ -542,6 +862,10 @@ def log_report_to_mlflow(
                         "mrr_at_3": float(k3.get("mrr", 0.0)),
                         "ndcg_at_3": float(k3.get("ndcg", 0.0)),
                         "exact_anchor_at_3": float(k3.get("exact_anchor_recall", 0.0)),
+                        "cite_precision": float(row.get("cite_precision", 0.0)),
+                        "cite_recall": float(row.get("cite_recall", 0.0)),
+                        "oos_abstention_rate": float(row.get("oos_abstention_rate", 0.0)),
+                        "packed_chars_p50": float(row.get("packed_chars_p50", 0.0)),
                         "p50_latency_ms": float(row.get("p50_latency_ms", 0.0)),
                         "all_anchors_valid": 1.0 if row.get("all_anchors_valid") else 0.0,
                     }
@@ -628,8 +952,12 @@ def log_report_to_mlflow(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run Cookbook RAG & Prompt A/B benchmark with optional MLflow logging (#268).")
-    parser.add_argument("--suite-file", default=None, help="Optional custom rag_eval_suite.yaml path")
+    parser = argparse.ArgumentParser(description="Run Cookbook RAG, Algorithm Playground & Prompt A/B benchmark with optional MLflow logging.")
+    parser.add_argument("--suite", "--suite-file", dest="suite_file", default=None, help="Optional custom rag_eval_suite.yaml path")
+    parser.add_argument("--recipes", default=None, help="Optional draft prompt_recipes.yaml overlay evaluated offline against system_baseline")
+    parser.add_argument("--stage", default=None, choices=["chunk", "fuse", "rerank", "pack"], help="Stage seam for --plugin evaluation")
+    parser.add_argument("--plugin", default=None, help="Path to plain-Python stage plugin under workspace/algorithms/")
+    parser.add_argument("--plugin-params", default=None, help="Optional JSON object passed as params to the plugin")
     parser.add_argument("--modes", nargs="+", default=None, choices=["fts5", "dense", "hybrid_rrf", "hybrid"])
     parser.add_argument("--chunks", nargs="+", default=None, choices=["section", "sliding"])
     parser.add_argument("--rerank", default="off", choices=["off", "systemone", "cross_encoder"])
@@ -650,6 +978,12 @@ def main() -> None:
     eff_chunks = tuple(args.chunks) if args.chunks else suite.default_ab_matrix.chunk_modes
     eff_policy_recipes = tuple(args.policy_recipes) if args.policy_recipes else suite.default_ab_matrix.policy_recipes
     eff_experiment = args.experiment or suite.experiment_name
+    plugin_params: dict[str, Any] | None = None
+    if args.plugin_params:
+        parsed_params = json.loads(args.plugin_params)
+        if not isinstance(parsed_params, dict):
+            raise ValueError("--plugin-params must decode to a JSON object.")
+        plugin_params = parsed_params
 
     report = run_benchmark(
         modes=eff_modes,
@@ -657,6 +991,11 @@ def main() -> None:
         embed_model=args.embed_model,
         rerank_mode=args.rerank,
         suite=suite,
+        plugin_stage=args.stage,
+        plugin_path=Path(args.plugin) if args.plugin else None,
+        plugin_params=plugin_params,
+        recipes_override_path=Path(args.recipes) if args.recipes else None,
+        include_system_baseline=suite.default_ab_matrix.include_system_baseline,
     )
     if args.decider_eval:
         report["decider_ab"] = run_decider_ab_eval(decider_recipe_id=args.decider_recipe, suite=suite)
@@ -681,18 +1020,23 @@ def main() -> None:
         return
 
     print(f"Cookbook RAG Comparative Benchmark ({report['query_count']} annotated campus queries)")
-    print(f"{'Chunk':<8} {'Mode':<10} {'Chunks':>6} {'p50ms':>7} {'R@2':>6} {'R@3':>6} {'R@5':>6} {'MRR@3':>6} {'nDCG@3':>7} {'Exact@3':>8} {'OOSmax':>7}")
-    print("-" * 92)
+    print(
+        f"{'Variant':<34} {'Mode':<10} {'Chunks':>6} {'p50ms':>7} {'R@3':>6} {'MRR@3':>6} "
+        f"{'nDCG@3':>7} {'CiteP':>6} {'CiteR':>6} {'OOSAbs':>7}"
+    )
+    print("-" * 105)
     runs = report["runs"]
     assert isinstance(runs, list)
     for row in runs:
         m = row["metrics"]
         print(
-            f"{row['chunk_mode']:<8} {row['mode']:<10} {row['chunks']:>6} {row['p50_latency_ms']:>7.2f} "
-            f"{m['k=2']['recall']:>6.3f} {m['k=3']['recall']:>6.3f} {m['k=5']['recall']:>6.3f} "
-            f"{m['k=3']['mrr']:>6.3f} {m['k=3']['ndcg']:>7.3f} {m['k=3']['exact_anchor_recall']:>8.3f} "
-            f"{row['oos_max_score']:>7.3f}"
+            f"{str(row['variant'])[:34]:<34} {row['mode']:<10} {row['chunks']:>6} {row['p50_latency_ms']:>7.2f} "
+            f"{m['k=3']['recall']:>6.3f} {m['k=3']['mrr']:>6.3f} {m['k=3']['ndcg']:>7.3f} "
+            f"{row['cite_precision']:>6.3f} {row['cite_recall']:>6.3f} {row['oos_abstention_rate']:>7.3f}"
         )
+    comp = report.get("plugin_comparison")
+    if isinstance(comp, dict):
+        print("\nPlugin Delta vs. Certified system_baseline:", json.dumps(comp["deltas"]))
 
     dec_raw = report.get("decider_ab")
     if isinstance(dec_raw, dict):

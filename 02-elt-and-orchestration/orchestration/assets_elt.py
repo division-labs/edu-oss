@@ -146,7 +146,11 @@ def bi_duckdb_snapshot(context: AssetExecutionContext) -> str:
     if bi_root not in sys.path:
         sys.path.insert(0, bi_root)
     from superset.client import SupersetClient
-    from superset.duckdb_snapshots import build_analyst_duckdb_snapshot, build_bi_duckdb_snapshot
+    from superset.duckdb_snapshots import (
+        build_analyst_duckdb_snapshot,
+        build_bi_duckdb_snapshot,
+        materialize_workspace_sql_exports,
+    )
 
     build_bi_duckdb_snapshot()
     context.log.info("Refreshed data/bi/university_lakehouse_bi.duckdb for Superset.")
@@ -154,6 +158,11 @@ def bi_duckdb_snapshot(context: AssetExecutionContext) -> str:
     context.log.info(
         f"Refreshed data/analyst/university_lakehouse_analyst.duckdb ({len(analyst_exported)} unit-record tables)."
     )
+    parquet_exports = materialize_workspace_sql_exports()
+    if parquet_exports:
+        context.log.info(
+            f"Materialized {len(parquet_exports)} pseudonymized Parquet assessment extracts to data/exports/ml/."
+        )
 
     stamp_path = REPO_ROOT / "data" / "bi" / ".snapshot_refreshed_at"
     stamp_path.write_text(datetime.now(UTC).isoformat() + "\n", encoding="utf-8")

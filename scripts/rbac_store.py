@@ -256,6 +256,7 @@ def _merge_permissions(
         "restatement_dual_approve",
         "quarantine_resolve",
         "ml_promote",
+        "ai_algorithms_sandbox_author",
         "dbt_deploy",
         "cookbook_publish",
     )
@@ -318,6 +319,27 @@ def _merge_permissions(
             eduai_quota_tier=best_quota,
         ),
     )
+
+
+CAPABILITY_WORKFLOW_MAP: dict[str, str] = {
+    "statutory.trigger": "statutory_trigger",
+    "statutory.download": "statutory_download",
+    "statutory.approve": "statutory_approve",
+    "restatement.dual_approve": "restatement_dual_approve",
+    "quarantine.resolve": "quarantine_resolve",
+    "ml.promote": "ml_promote",
+    "ai_algorithms.sandbox_author": "ai_algorithms_sandbox_author",
+    "dbt.deploy": "dbt_deploy",
+    "cookbook.publish": "cookbook_publish",
+}
+
+
+def has_capability(permissions: PermissionMatrix, capability: str) -> bool:
+    """Evaluate a canonical dotted capability (e.g., `ai_algorithms.sandbox_author`) against a `PermissionMatrix`."""
+    wf_field = CAPABILITY_WORKFLOW_MAP.get(capability.strip().lower())
+    if wf_field is None:
+        return False
+    return bool(getattr(permissions.workflows, wf_field, False))
 
 
 def _derive_legacy_role(
