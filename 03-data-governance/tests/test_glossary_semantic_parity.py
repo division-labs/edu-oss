@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -311,4 +312,75 @@ def test_all_dbt_and_glossary_tags_match_classification_taxonomy() -> None:
             invalid.append(f"glossary:{tid} ferpa_tier={f_tag!r}")
 
     assert invalid == [], "Unknown Sensitivity or FERPA tags would fail OpenMetadata sync:\n" + "\n".join(invalid)
+
+
+def test_discover_champion_mlflow_models_degrades_cleanly_without_mlflow_package(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Slim containers without `mlflow` installed degrade locally to [] and discover HTTP `@champion` models via REST."""
+    import sys
+    from typing import cast
+
+    import requests
+
+    if str(REPO_ROOT / "03-data-governance" / "scripts") not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT / "03-data-governance" / "scripts"))
+    import om_profiler_and_dq
+    from scripts.service_clients import discover_mlflow_champion_models_rest
+
+    monkeypatch.setitem(sys.modules, "mlflow", None)
+    monkeypatch.setitem(sys.modules, "mlflow.exceptions", None)
+    assert (
+        om_profiler_and_dq.discover_champion_mlflow_models(
+            "file:///tmp/unused", mlflow_public_url="https://localhost/mlflow"
+        )
+        == []
+    )
+
+    class _FakeResp:
+        def __init__(self, status_code: int, payload: object = None) -> None:
+            self.status_code = status_code
+            self.ok = 200 <= status_code < 300
+            self._payload = payload
+
+        def json(self) -> object:
+            return self._payload
+
+    class _FakeSession:
+        def get(self, url: str, *, params: dict[str, str] | None = None, timeout: float = 5.0) -> _FakeResp:
+            if url.endswith("/health"):
+                return _FakeResp(200)
+            if url.endswith("/registered-models/search"):
+                return _FakeResp(200, {"registered_models": [{"name": "gateway_dfw_risk_xgboost"}]})
+            if url.endswith("/registered-models/alias") and params == {"name": "gateway_dfw_risk_xgboost", "alias": "champion"}:
+                return _FakeResp(200, {"model_version": {"version": "2", "run_id": "r1", "source": "s3://models/v2"}})
+            if url.endswith("/runs/get") and params == {"run_id": "r1"}:
+                return _FakeResp(
+                    200,
+                    {
+                        "run": {
+                            "data": {
+                                "metrics": [{"key": "roc_auc", "value": 0.91}, {"key": "demographic_parity_diff", "value": 0.04}],
+                                "tags": [{"key": "input_tables", "value": "mart_course_dfw_analytics"}],
+                                "params": [],
+                            }
+                        }
+                    },
+                )
+            return _FakeResp(404)
+
+        def close(self) -> None:
+            pass
+
+    models = discover_mlflow_champion_models_rest(
+        "http://mlflow:5000/mlflow",
+        mlflow_public_url="https://localhost/mlflow",
+        session=cast(requests.Session, _FakeSession()),
+    )
+    assert len(models) == 1
+    assert models[0]["name"] == "gateway_dfw_risk_xgboost"
+    assert models[0]["version"] == "2"
+    assert models[0]["roc_auc"] == 0.91
+    assert models[0]["fairlearn_status"] == "PASS"
+
 
