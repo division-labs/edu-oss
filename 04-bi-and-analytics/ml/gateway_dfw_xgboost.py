@@ -1,4 +1,4 @@
-"""Gateway & Developmental Course DFW Risk XGBoost Pipeline (Issue #123).
+"""Gateway & Developmental Course DFW Risk XGBoost Pipeline.
 
 Implements strictly L2-de-identified Arrow zero-copy feature extraction from
 `main_gold.mart_course_bottlenecks`, `main_gold.mart_ipeds_retention`, and
@@ -96,7 +96,14 @@ class GatewayDfwMetrics:
 
 
 def resolve_duckdb_path(explicit_path: Path | None = None) -> Path:
-    """Resolve the active DuckDB path, preferring explicit path or `DUCKDB_PATH`."""
+    """Resolve the active DuckDB path, preferring explicit path or ``DUCKDB_PATH``.
+
+    Args:
+        explicit_path: Optional caller-supplied path to a DuckDB file.
+
+    Returns:
+        Resolved filesystem path to the target DuckDB database.
+    """
     if explicit_path is not None:
         return explicit_path.resolve()
     # Check the DUCKDB_PATH environment variable for containerized or CI overrides.
@@ -112,7 +119,14 @@ def resolve_duckdb_path(explicit_path: Path | None = None) -> Path:
 
 
 def extract_l2_feature_table(duckdb_path: Path) -> pa.Table:
-    """Extract strictly L2 de-identified course/cohort features via DuckDB Arrow zero-copy."""
+    """Extract strictly L2 de-identified course/cohort features via DuckDB Arrow.
+
+    Args:
+        duckdb_path: Path to the source DuckDB warehouse or BI snapshot.
+
+    Returns:
+        PyArrow ``Table`` of course bottleneck and college cohort features.
+    """
     if not duckdb_path.is_file():
         raise FileNotFoundError(f"DuckDB lakehouse not found: {duckdb_path}")
 
@@ -185,7 +199,16 @@ def compute_pell_fairness_metrics(
     y_prob: NDArray[np.float64],
     college_pell_share: NDArray[np.float64],
 ) -> tuple[float, float]:
-    """Compute Fairlearn Demographic Parity and Equal Opportunity across Pell-share cohorts."""
+    """Compute Fairlearn Demographic Parity and Equal Opportunity across Pell cohorts.
+
+    Args:
+        y_true: Binary ground-truth high-DFW labels.
+        y_prob: Calibrated predicted high-DFW probabilities.
+        college_pell_share: College-level Pell share percentages for cohort splitting.
+
+    Returns:
+        Tuple of ``(demographic_parity_diff, equalized_opportunity_diff)``.
+    """
     assert y_true.shape == y_prob.shape == college_pell_share.shape
     median_pell = float(np.median(college_pell_share))
     groups = np.where(college_pell_share >= median_pell, "high_pell", "low_pell").astype(object)
@@ -196,6 +219,14 @@ def compute_pell_fairness_metrics(
 
 
 def _build_feature_matrix(feature_table: pa.Table) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+    """Build dense float64 predictor matrix and binary high-DFW target vector.
+
+    Args:
+        feature_table: L2 PyArrow table extracted from ``mart_course_bottlenecks``.
+
+    Returns:
+        Tuple of ``(x_matrix, y_binary_labels)`` NumPy arrays.
+    """
     cols = [
         np.asarray(feature_table.column(name).to_numpy(zero_copy_only=False), dtype=np.float64)
         for name in FEATURE_COLUMNS
@@ -213,7 +244,15 @@ def _split_grouped_temporal_train_cal_test(
     feature_table: pa.Table,
     y_vec: NDArray[np.int64],
 ) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]:
-    """Split rows into non-leaking train / calibration / evaluation indices by course group or later term."""
+    """Split rows into non-leaking train, calibration, and evaluation indices.
+
+    Args:
+        feature_table: Extracted L2 course feature table with term and course keys.
+        y_vec: Binary high-DFW target array aligned with ``feature_table`` rows.
+
+    Returns:
+        Tuple of ``(train_idx, cal_idx, test_idx)`` index arrays.
+    """
     n_rows = y_vec.shape[0]
     idx_all = np.arange(n_rows, dtype=np.int64)
     colleges = feature_table.column("college_code").to_pylist()
@@ -300,7 +339,18 @@ def run_gateway_dfw_pipeline(
     upload_to_minio: bool = True,
     mlflow_tracking_uri: str | None = None,
 ) -> GatewayDfwMetrics:
-    """Train calibrated XGBoost QuantileDMatrix DFW risk model, explain via SHAP, audit fairness, and persist."""
+    """Train calibrated XGBoost DFW model, explain via SHAP, audit fairness, and persist.
+
+    Args:
+        duckdb_path: Optional source DuckDB path; defaults to active lakehouse/BI DB.
+        export_dir: Output directory for Parquet artifacts, model card JSON, and plots.
+        write_to_duckdb: Whether to materialize scored predictions back into DuckDB.
+        upload_to_minio: Whether to upload artifacts to configured MinIO buckets.
+        mlflow_tracking_uri: Optional MLflow tracking URI overriding env configuration.
+
+    Returns:
+        ``GatewayDfwMetrics`` summarizing evaluation, fairness, and artifact paths.
+    """
     resolved_db = resolve_duckdb_path(duckdb_path)
     should_write_duckdb = (
         write_to_duckdb
@@ -334,48 +384,59 @@ def run_gateway_dfw_pipeline(
         idx_train, idx_cal, idx_val = _split_grouped_temporal_train_cal_test(feature_table, y_vec)
         x_train, x_cal = x_mat[idx_train], x_mat[idx_cal]
         y_train, y_cal = y_vec[idx_train], y_vec[idx_cal]
+        # Build composite course identifiers for grouped cross-validation during tuning.
         course_groups = np.array(
             [
                 f"{s}:{c}"
                 for s, c in zip(
+                    # Combine subject and course number so sections stay grouped together.
                     feature_table.column("subject_code").to_pylist(),
                     feature_table.column("course_number").to_pylist(),
                     strict=True,
                 )
             ],
+            # Store group keys as object strings for sklearn GroupKFold compatibility.
             dtype=object,
         )[idx_train]
+        # Tune hyperparameters and fit Platt-calibrated XGBoost booster.
         fitted = tune_and_fit_calibrated_xgb(
             x_train,
             y_train,
             x_cal,
+            # Supply calibration target labels and canonical predictor column names.
             y_cal,
             FEATURE_COLUMNS,
             cv_groups=course_groups,
             random_state=42,
         )
+        # Score all course rows with calibrated probability predictions.
         booster = fitted.booster
         tuned_xgb_params = {**fitted.best_params, "num_boost_round": fitted.num_boost_round, "tuned": fitted.tuned}
         calibrated_probs = fitted.predict_proba(x_mat)
     else:
+        # Fallback for single-class inputs: fit uncalibrated baseline booster without CV.
         idx_val = np.arange(x_mat.shape[0])
         fitted = tune_and_fit_calibrated_xgb(
             x_mat,
+            # Supply single-class labels and empty calibration feature slice.
             y_vec,
             x_mat[:0],
+            # Pass empty calibration slice and fixed small boost round budget.
             y_vec[:0],
             FEATURE_COLUMNS,
             tune_hyperparameters=False,
+            # Limit uncalibrated baseline to 15 boosting rounds with fixed seed.
             num_boost_round=15,
             random_state=42,
         )
+        # Use clamped empirical base-rate probability when only one class exists.
         booster = fitted.booster
         tuned_xgb_params = {**fitted.best_params, "num_boost_round": fitted.num_boost_round, "tuned": False}
         prior = float(np.mean(y_vec))
         calibrated_probs = np.full(x_mat.shape[0], min(0.99, max(0.01, prior)), dtype=np.float64)
 
+    # Retain tuned hyperparameter dict and clip calibrated probabilities away from 0/1.
     xgb_params = tuned_xgb_params
-
     calibrated_probs = np.clip(calibrated_probs, 0.0001, 0.9999)
 
     # Compute exact TreeSHAP attributions for all rows in the feature matrix.
@@ -393,6 +454,7 @@ def run_gateway_dfw_pipeline(
     # Aggregate mean absolute SHAP magnitude per feature for the global model card summary.
     global_shap_importance = {
         FEATURE_COLUMNS[i]: round(float(np.mean(np.abs(shap_matrix[:, i]))), 6)
+        # Iterate across all eight canonical DFW feature columns.
         for i in range(len(FEATURE_COLUMNS))
     }
 
@@ -487,16 +549,20 @@ def run_gateway_dfw_pipeline(
         finally:
             con_w.close()
 
+    # Resolve domain stewardship and governance sensitivity/FERPA tags for the model card.
     domain_owner = resolve_domain_owner("mart_ml_gateway_dfw_risk", env_var="EDUOSS_ML_DOMAIN_OWNER")
     dfw_sens, dfw_ferpa = resolve_classification_tags("mart_ml_gateway_dfw_risk")
     model_card = {
         "model_name": "gateway_dfw_risk_xgboost",
+        # Stamp run ID and UTC scoring timestamp onto the governance model card.
         "run_id": run_id,
         "scored_at_utc": scored_utc,
+        # Attach data governance classification and stewardship metadata.
         "sensitivity_level": dfw_sens,
         "ferpa_tier": dfw_ferpa,
         "domain_owner": domain_owner,
         "algorithm": "XGBoost QuantileDMatrix + Platt Calibration",
+        # Document target threshold, feature list, and tuned hyperparameters.
         "target_definition": f"dfw_rate_pct >= {HIGH_DFW_THRESHOLD_PCT}",
         "feature_columns": list(FEATURE_COLUMNS),
         "hyperparameters": xgb_params,
@@ -551,20 +617,25 @@ def run_gateway_dfw_pipeline(
     tracking_uri = (
         mlflow_tracking_uri if mlflow_tracking_uri is not None else os.getenv("MLFLOW_TRACKING_URI", "")
     ).strip()
+    # Probe reachability and log experiment metadata only when server responds.
     resolved_mlflow_uri = probe_mlflow_tracking_uri(tracking_uri)
     mlflow_logged = False
     if resolved_mlflow_uri is not None:
+        # Ensure governed MLflow experiment exists with institutional metadata tags.
         ensure_mlflow_experiment(
             MlflowExperimentSpec(
                 name="eduoss-gateway-dfw-risk",
+                # Describe calibrated DFW classifier, SHAP, and Fairlearn checks.
                 description="Calibrated XGBoost gateway course DFW bottleneck risk classifier with SHAP explainability & Fairlearn equity checks.",
                 sensitivity_level=dfw_sens,
+                # Attach FERPA classification, model family, and domain owner.
                 ferpa_tier=dfw_ferpa,
                 ml_family="tabular_xgboost",
                 domain_owner=domain_owner,
             ),
             tracking_uri=resolved_mlflow_uri,
         )
+        # Suppress noisy MLflow environment inference warnings during logging.
         logging.getLogger("mlflow.utils.environment").setLevel(logging.ERROR)
         # Infer a typed MLflow model signature from a small sample DataFrame.
         sample_df = pd.DataFrame(x_mat[:5], columns=pd.Index(FEATURE_COLUMNS))
@@ -585,16 +656,20 @@ def run_gateway_dfw_pipeline(
                     "equalized_opportunity_diff": eo_diff,
                 }
             )
+            # Tag sensitivity, FERPA tier, fairness gate status, and pipeline metadata.
             mlflow.set_tag("sensitivity_level", dfw_sens)
             mlflow.set_tag("ferpa_tier", dfw_ferpa)
             mlflow.set_tag("fairness_alert", str(fairness_alert).lower())
             mlflow.set_tag("fairlearn_status", "ALERT" if fairness_alert else "PASS")
+            # Record algorithm, prediction target, and dbt mart lineage tags.
             mlflow.set_tag("algorithm", "XGBoost")
             mlflow.set_tag("target", "high_dfw_risk")
             mlflow.set_tag("input_tables", "mart_course_bottlenecks,mart_ipeds_retention")
+            # Tag output mart and optional domain owner on the MLflow run.
             mlflow.set_tag("output_table", "mart_ml_gateway_dfw_risk")
             if domain_owner:
                 mlflow.set_tag("domain_owner", domain_owner)
+            # Register XGBoost booster in UBJ format with inferred I/O signature.
             mlflow_xgboost.log_model(
                 booster,
                 artifact_path="model",
@@ -620,10 +695,11 @@ def run_gateway_dfw_pipeline(
                 "name='gateway_dfw_risk_xgboost'"
             )
             if model_versions:
+                # Select newest registered model version and apply fairness-gated alias.
                 latest_mv = max(model_versions, key=lambda mv: int(mv.version))
-                # Delegate alias assignment so unfair models are gated from production promotion.
                 register_model_alias_if_fair(
                     resolved_mlflow_uri,
+                    # Specify registered model name and newest version string.
                     "gateway_dfw_risk_xgboost",
                     str(latest_mv.version),
                     # Block champion alias promotion whenever a Pell parity alert is raised.
@@ -635,15 +711,18 @@ def run_gateway_dfw_pipeline(
     # Optionally publish features, model card, and latest predictions to MinIO object storage.
     minio_logged = False
     if upload_to_minio:
+        # Resolve MinIO bucket names from environment defaults and upload artifacts.
         feat_bucket = os.getenv("MINIO_BUCKET_ML_FEATURES", "lakehouse-ml-features")
         mod_bucket = os.getenv("MINIO_BUCKET_ML_MODELS", "lakehouse-ml-models")
+        # Upload Parquet features to the configured ML features MinIO bucket.
         ok1 = upload_bytes_to_minio(
             feat_bucket,
             "gateway_dfw/features.parquet",
+            # Read raw Parquet feature bytes and attach binary octet-stream MIME type.
             features_path.read_bytes(),
-            # Use binary octet-stream MIME type for Parquet payloads.
             "application/octet-stream",
         )
+        # Upload JSON governance model card keyed by run_id.
         ok2 = upload_bytes_to_minio(
             mod_bucket,
             f"gateway_dfw/{run_id}/model_card.json",
@@ -651,6 +730,7 @@ def run_gateway_dfw_pipeline(
             # Store model card with JSON content type for browser/API inspection.
             "application/json",
         )
+        # Upload latest scored predictions Parquet to MinIO models bucket.
         ok3 = upload_bytes_to_minio(
             mod_bucket,
             "gateway_dfw/latest/predictions.parquet",
@@ -685,6 +765,7 @@ def run_gateway_dfw_pipeline(
 
 
 def main() -> int:
+    """CLI entrypoint executing the Gateway DFW pipeline and printing JSON metrics."""
     metrics = run_gateway_dfw_pipeline()
     print(json.dumps(asdict(metrics), indent=2))
     return 0

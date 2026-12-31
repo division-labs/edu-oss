@@ -42,6 +42,11 @@ class ClassificationTier:
     bi_self_service_allowed: str | bool = False
 
     def to_dict(self) -> dict[str, Any]:
+        """Serialize classification tier attributes into a plain dictionary.
+
+        Returns:
+            Dictionary representation of this `ClassificationTier`.
+        """
         return {
             # Core ordinal identifier and display labels.
             "tag": self.tag,
@@ -96,13 +101,24 @@ class ClassificationTaxonomy:
         return self.privacy_rank.get(tag, 0)
 
     def tag_for_level(self, axis: Literal["sensitivity", "privacy"], target_level: int = 2) -> str:
-        """Return the configured tag at `target_level` (or nearest valid tier when custom N/M scales differ)."""
+        """Return the configured tag at `target_level` (or nearest valid tier).
+
+        Args:
+            axis: Classification axis (`sensitivity` or `privacy`).
+            target_level: Desired 1-based ordinal level on the selected axis.
+
+        Returns:
+            Canonical tag string at `target_level` or nearest bounded tier.
+        """
+        # Select configured tier sequence for the requested axis and handle empty fallback.
         tiers = self.sensitivity_levels if axis == "sensitivity" else self.privacy_tiers
         if not tiers:
             return "L1_Public" if axis == "sensitivity" else "T1_Non_FERPA"
+        # Return exact matching ordinal tier when present; otherwise clamp index to valid range.
         for tier in tiers:
             if tier.level == target_level:
                 return tier.tag
+        # Clamp out-of-range ordinal requests to nearest valid taxonomy tier.
         idx = max(0, min(len(tiers) - 1, target_level - 1))
         return tiers[idx].tag
 
@@ -117,21 +133,43 @@ class ClassificationTaxonomy:
         return allowed or frozenset({self.lowest_sensitivity_tag})
 
     def analyst_allowed_sensitivity_tags(self, *, include_highest: bool = False) -> frozenset[str]:
-        """Return all sensitivity tags accessible to analysts (excluding `highest_sensitivity_tag` unless `include_highest=True`)."""
+        """Return all sensitivity tags accessible to analysts.
+
+        Args:
+            include_highest: Whether to include `highest_sensitivity_tag` (e.g. `L4_Restricted`).
+
+        Returns:
+            Frozen set of permitted sensitivity tag names.
+        """
         if include_highest or len(self.sensitivity_levels) <= 1:
             return frozenset(t.tag for t in self.sensitivity_levels)
         top = self.highest_sensitivity_tag
         return frozenset(t.tag for t in self.sensitivity_levels if t.tag != top)
 
     def openmetadata_tag_fqn(self, axis: Literal["sensitivity", "privacy"], tag: str) -> str:
-        """Format an OpenMetadata classification tag FQN using the active axis label."""
+        """Format an OpenMetadata classification tag FQN using the active axis label.
+
+        Args:
+            axis: Classification axis (`sensitivity` or `privacy`).
+            tag: Raw tier tag or already-qualified FQN string.
+
+        Returns:
+            Fully-qualified `<AxisLabel>.<Tag>` OpenMetadata tag string.
+        """
+        # Resolve axis prefix and preserve already-qualified `Axis.Tag` strings.
         prefix = self.sensitivity_axis_label if axis == "sensitivity" else self.privacy_axis_label
         clean = tag.strip()
         if "." in clean:
             return clean
+        # Prefix unqualified tier tags with the resolved OpenMetadata axis name.
         return f"{prefix}.{clean}"
 
     def to_dict(self) -> dict[str, Any]:
+        """Serialize the classification taxonomy and both axes into a dictionary.
+
+        Returns:
+            Dictionary representation of the taxonomy axes and ordinal tiers.
+        """
         return {
             # Taxonomy identifier and display labels for both orthogonal axes.
             "name": self.name,
@@ -148,6 +186,11 @@ def _short_tier_label(tag: str) -> str:
 
 
 def _default_classification_taxonomy() -> ClassificationTaxonomy:
+    """Return built-in 4-tier Sensitivity (`L1`–`L4`) and FERPA (`T1`–`T4`) fallback taxonomy.
+
+    Returns:
+        Default `ClassificationTaxonomy` matching standard institutional tiers.
+    """
     return ClassificationTaxonomy(
         # Default taxonomy identifier and axis display labels.
         name="ferpa_classification_tags",
@@ -177,7 +220,15 @@ def load_classification_taxonomy(
     repo_root: Path = REPO_ROOT,
     taxonomy_path: Path | None = None,
 ) -> ClassificationTaxonomy:
-    """Load the active independent Sensitivity and FERPA tag taxonomy from YAML (honoring `$EDUOSS_BLUEPRINT_DIR` overrides)."""
+    """Load the active independent Sensitivity and FERPA tag taxonomy from YAML.
+
+    Args:
+        repo_root: Repository root directory used to resolve `ferpa_classification_tags.yaml`.
+        taxonomy_path: Optional explicit taxonomy YAML path override.
+
+    Returns:
+        Loaded `ClassificationTaxonomy` (falling back to built-in defaults on error).
+    """
     resolved = taxonomy_path or resolve_blueprint_path(DEFAULT_TAXONOMY_REL, repo_root)
     if not resolved.is_file():
         return _default_classification_taxonomy()
@@ -192,6 +243,14 @@ def load_classification_taxonomy(
         return _default_classification_taxonomy()
 
     def _parse_axis(entries: object) -> tuple[ClassificationTier, ...]:
+        """Parse and sort a list of YAML classification tier entries for one taxonomy axis.
+
+        Args:
+            entries: Raw YAML list of tier mapping entries.
+
+        Returns:
+            Tuple of `ClassificationTier` instances ordered by `(level, tag)`.
+        """
         if not isinstance(entries, list):
             return ()
         parsed: list[ClassificationTier] = []
@@ -384,7 +443,16 @@ class GovernanceManifest:
         sensitivities: Collection[str] | None = None,
         resource_types: Collection[str] = frozenset({"model"}),
     ) -> dict[str, ModelGovernanceSpec]:
-        """Filter models by schema, sensitivity level, and dbt resource type."""
+        """Filter models by schema, sensitivity level, and dbt resource type.
+
+        Args:
+            schemas: Optional collection of schema names to include.
+            sensitivities: Optional collection of sensitivity tier tags to include.
+            resource_types: Allowed dbt resource types (default `{"model"}`).
+
+        Returns:
+            Filtered dictionary of `{fq_name: ModelGovernanceSpec}`.
+        """
         out: dict[str, ModelGovernanceSpec] = {}
         for fq, spec in self.models.items():
             # Restrict to requested dbt resource types (for example model vs. snapshot).
@@ -400,41 +468,59 @@ class GovernanceManifest:
         return out
 
     def get_bi_eligible_models(self) -> set[str]:
-        """Return `schema.table` names eligible for the Certified BI DuckDB snapshot per active ClassificationTaxonomy."""
+        """Return `schema.table` names eligible for the Certified BI DuckDB snapshot.
+
+        Returns:
+            Set of lowercase `schema.table` names permitted in BI self-service.
+        """
+        # Resolve active BI-allowed sensitivity tags and filter BI schemas.
         allowed = load_classification_taxonomy().bi_allowed_sensitivity_tags()
         return set(
             # Restrict to certified BI schemas and L1/L2 sensitivity tiers for Superset/EduAI.
             self.filter_models(
                 schemas=BI_SCHEMAS,
+                # Apply taxonomy BI sensitivity allowlist and restrict to models.
                 sensitivities=allowed,
                 resource_types=frozenset({"model"}),
             ).keys()
         )
 
     def get_college_scoped_models(self) -> dict[str, str]:
-        """Dynamically discover BI/AI-eligible models accessible to College Deans and their RLS column.
+        """Discover BI/AI-eligible models accessible to College Deans and their RLS column.
 
-        Returns ``{fq_name: rls_col}`` where ``rls_col`` is ``"college_code"``, ``"entry_college_code"``,
-        or ``""`` for institution-wide KPI views (``sem_enrollment_kpis``). Excludes ``CFO_Budget`` finance marts.
+        Returns:
+            Mapping `{fq_name: rls_col}` where `rls_col` is `college_code`,
+            `entry_college_code`, or `""` for campus-wide KPI views (excluding `CFO_Budget`).
         """
+        # Start with campus-wide executive enrollment KPIs when materialized.
         scoped: dict[str, str] = {}
         allowed = load_classification_taxonomy().bi_allowed_sensitivity_tags()
         if "main_semantic.sem_enrollment_kpis" in self.models:
             scoped["main_semantic.sem_enrollment_kpis"] = ""
+        # Scan BI-eligible models sorted deterministically and exclude finance-restricted marts.
         for fq, spec in sorted(
+            # Filter BI schemas to active taxonomy BI-eligible sensitivity tiers.
             self.filter_models(schemas=BI_SCHEMAS, sensitivities=allowed).items()
         ):
+            # Exclude CFO_Budget finance marts from College Dean RLS access.
             if spec.domain_owner == "CFO_Budget":
                 continue
+            # Detect college-scoping column (`college_code` preferred over `entry_college_code`).
             col_names = set(spec.columns)
             if "college_code" in col_names:
                 scoped[fq] = "college_code"
+            # Fall back to `entry_college_code` for longitudinal retention/graduation marts.
             elif "entry_college_code" in col_names:
                 scoped[fq] = "entry_college_code"
+        # Return `{fq_name: rls_column}` mapping for College Dean row-level security.
         return scoped
 
     def get_finance_restricted_models(self) -> frozenset[str]:
-        """Dynamically return Gold model names owned by ``CFO_Budget`` (restricted from College Dean roles)."""
+        """Dynamically return Gold model names owned by `CFO_Budget` (restricted from Deans).
+
+        Returns:
+            Frozen set of `main_gold` model names stewarded by `CFO_Budget`.
+        """
         return frozenset(
             spec.name
             for spec in self.filter_models(schemas=("main_gold",)).values()
@@ -442,16 +528,27 @@ class GovernanceManifest:
         )
 
     def get_openmetadata_model_meta(self, model_name: str) -> tuple[str, str, str, str, str] | None:
-        """Resolve ``(om_domain, owner, ferpa_tier, sensitivity_level, description)`` dynamically from schema.yml."""
+        """Resolve `(om_domain, owner, ferpa_tier, sensitivity_level, description)` from schema.yml.
+
+        Args:
+            model_name: Unqualified dbt model name to inspect.
+
+        Returns:
+            5-tuple `(om_domain, domain_owner, ferpa_tier, sensitivity_level, description)` or `None`.
+        """
+        # Map non-reporting steward owners to OpenMetadata domain names.
         owner_to_domain = {
             "Financial_Aid_Director": "Financial_Aid",
             "University_Registrar": "Student_Records",
         }
+        # Match model by short name and infer OpenMetadata domain from schema/owner.
         for spec in self.models.values():
             if spec.name == model_name:
+                # Classify Gold/Semantic models under Institutional_Reporting domain.
                 om_domain = (
                     "Institutional_Reporting"
                     if spec.schema in ("main_gold", "main_semantic")
+                    # Fall back to owner-mapped domain for Silver/Snapshots tables.
                     else owner_to_domain.get(spec.domain_owner, "Institutional_Reporting")
                 )
                 return (om_domain, spec.domain_owner, spec.ferpa_tier, spec.sensitivity_level, spec.description)
@@ -463,7 +560,15 @@ class GovernanceManifest:
         allowed_schemas: Collection[str] = BI_SCHEMAS,
         allowed_sensitivities: Collection[str] = BI_ALLOWED_SENSITIVITY,
     ) -> tuple[dict[str, str], set[str]]:
-        """Return `(allowed_models, restricted_model_names)` for EduAI role-scoped SQL validation."""
+        """Return `(allowed_models, restricted_model_names)` for EduAI role-scoped SQL validation.
+
+        Args:
+            allowed_schemas: Schemas permitted inside the AI serving perimeter.
+            allowed_sensitivities: Sensitivity tiers permitted for EduAI queries.
+
+        Returns:
+            Tuple `(allowed_models_map, restricted_short_names)`.
+        """
         allowed: dict[str, str] = {}
         restricted: set[str] = set()
         for fq, spec in self.models.items():
@@ -484,7 +589,16 @@ class GovernanceManifest:
         include_snapshots: bool = True,
         include_l4_restricted: bool = False,
     ) -> dict[str, tuple[str, str]]:
-        """Return `{schema.table: (schema, sensitivity_level)}` eligible for `eduoss_duckdb_analyst`."""
+        """Return `{schema.table: (schema, sensitivity_level)}` eligible for `eduoss_duckdb_analyst`.
+
+        Args:
+            include_silver: Whether to include `main_silver` conformed tables.
+            include_snapshots: Whether to include `main_snapshots` SCD2 history tables.
+            include_l4_restricted: Whether to admit `L4_Restricted` tables.
+
+        Returns:
+            Mapping from `schema.table` to `(schema, sensitivity_level)`.
+        """
         allowed_sens = set(ANALYST_ALLOWED_SENSITIVITY)
         if include_l4_restricted:
             allowed_sens.add("L4_Restricted")
@@ -511,7 +625,11 @@ class GovernanceManifest:
         return eligible
 
     def models_by_layer(self) -> list[tuple[str, list[ModelGovernanceSpec]]]:
-        """Return governed models and documented sources grouped in canonical Medallion layer order."""
+        """Return governed models and documented sources grouped in canonical Medallion layer order.
+
+        Returns:
+            Ordered list of `(layer_title, [ModelGovernanceSpec, ...])` tuples.
+        """
         grouped: dict[str, list[ModelGovernanceSpec]] = {}
         for spec in (*self.models.values(), *self.sources.values()):
             # Skip unlayered nodes lacking a Cookbook Medallion section heading.
@@ -534,6 +652,15 @@ class GovernanceManifest:
 
 
 def _default_ferpa_for_sensitivity(sensitivity: str, *, manifest_default: bool = False) -> str:
+    """Infer default FERPA tier tag from sensitivity level when omitted in contract metadata.
+
+    Args:
+        sensitivity: Sensitivity tier tag (e.g. `L1_Public`, `L2_Internal`).
+        manifest_default: Whether inference applies to a compiled dbt `manifest.json` model.
+
+    Returns:
+        Default FERPA classification tier tag string.
+    """
     if sensitivity == "L1_Public":
         return "T2_Deidentified_Suppressed" if manifest_default else "T1_Non_FERPA"
     # Treat L2 internal aggregates in compiled manifests as de-identified suppressed.
@@ -543,6 +670,14 @@ def _default_ferpa_for_sensitivity(sensitivity: str, *, manifest_default: bool =
 
 
 def _default_sensitivity_for_schema(schema: str) -> str:
+    """Infer default sensitivity tier tag from dbt target schema name.
+
+    Args:
+        schema: Target dbt warehouse schema name.
+
+    Returns:
+        Default sensitivity tier tag string (`L1_Public`, `L2_Internal`, or `L3_Confidential`).
+    """
     if schema == "main_semantic":
         return "L1_Public"
     # Treat Silver conformed and Quarantine schemas as L3_Confidential by default.
@@ -552,6 +687,14 @@ def _default_sensitivity_for_schema(schema: str) -> str:
 
 
 def _load_column_catalog(catalog_path: Path) -> dict[str, dict[str, Any]]:
+    """Load lowercase-keyed column governance catalog entries from YAML.
+
+    Args:
+        catalog_path: Path to `column_governance_catalog.yaml`.
+
+    Returns:
+        Dictionary mapping lowercase column names to catalog metadata dicts.
+    """
     if not catalog_path.is_file():
         return {}
     # Parse YAML and validate the top-level columns mapping before normalizing keys.
@@ -564,6 +707,14 @@ def _load_column_catalog(catalog_path: Path) -> dict[str, dict[str, Any]]:
 
 
 def _load_glossary(glossary_path: Path) -> tuple[str, str, str, tuple[GlossaryTermSpec, ...], dict[str, tuple[str, str]]]:
+    """Load the higher-ed business glossary YAML and FQN tag parity index.
+
+    Args:
+        glossary_path: Path to `higher_ed_business_glossary.yaml`.
+
+    Returns:
+        Tuple `(glossary_name, committee, standard, terms_tuple, tag_fqn_map)`.
+    """
     if not glossary_path.is_file():
         return "higher_ed_business_glossary", "", "", (), {}
     # Extract glossary header metadata and initialize term and FQN tag accumulators.
@@ -629,6 +780,20 @@ def _build_column_spec(
     owner: str,
     col_catalog: dict[str, dict[str, Any]],
 ) -> ColumnSpec:
+    """Build an immutable `ColumnSpec` with monotonic catalog tag escalation.
+
+    Args:
+        col_name: Column name in the dbt contract or compiled manifest.
+        explicit_desc: Explicit column prose description from dbt YAML/manifest.
+        data_type: SQL column data type string.
+        table_sens: Owning table baseline sensitivity tier.
+        table_ferpa: Owning table baseline FERPA tier.
+        owner: Owning table domain steward identifier.
+        col_catalog: Lowercase column governance catalog lookup map.
+
+    Returns:
+        Populated `ColumnSpec` instance.
+    """
     cname = col_name.lower()
     cat_entry = col_catalog.get(cname) or {}
     raw_tags = cat_entry.get("tags")
@@ -674,7 +839,14 @@ def _build_column_spec(
 
 
 def _extract_yaml_primary_key(mod: dict[str, Any]) -> tuple[str, ...]:
-    """Infer primary key columns from dbt model YAML meta, model tests, or column unique tests."""
+    """Infer primary key columns from dbt model YAML meta, model tests, or column unique tests.
+
+    Args:
+        mod: Parsed dbt YAML model dictionary entry.
+
+    Returns:
+        Tuple of primary key column names, or empty tuple if none declared.
+    """
     meta_pk = (mod.get("meta") or {}).get("primary_key")
     if isinstance(meta_pk, list) and meta_pk:
         return tuple(str(c) for c in meta_pk)
@@ -710,7 +882,19 @@ def load_governance_manifest(
     glossary_path: Path | None = None,
     prefer_manifest: bool = True,
 ) -> GovernanceManifest:
-    """Load the single canonical governance manifest across dbt contracts, glossary, and column catalog."""
+    """Load canonical governance manifest across dbt contracts, glossary, and column catalog.
+
+    Args:
+        repo_root: Repository root directory.
+        manifest_path: Optional override path to compiled dbt `manifest.json`.
+        analytics_dir: Optional override path to the `university_analytics` dbt project.
+        catalog_path: Optional override path to `column_governance_catalog.yaml`.
+        glossary_path: Optional override path to `higher_ed_business_glossary.yaml`.
+        prefer_manifest: Whether to overlay compiled `target/manifest.json` when present.
+
+    Returns:
+        Unified `GovernanceManifest` snapshot across models, sources, glossary, and PII sets.
+    """
     eff_analytics = analytics_dir if analytics_dir is not None else repo_root / "02-elt-and-orchestration" / "university_analytics"
     eff_manifest = manifest_path if manifest_path is not None else eff_analytics / "target" / "manifest.json"
     # Resolve blueprint-overridable column governance catalog YAML path.
@@ -848,20 +1032,24 @@ def load_governance_manifest(
     manifest_loaded = False
     manifest: dict[str, Any] | None = None
     if prefer_manifest and eff_manifest.is_file():
+        # Parse compiled manifest.json safely; fall back to YAML contracts on corruption.
         try:
             parsed = json.loads(eff_manifest.read_text(encoding="utf-8"))
             if isinstance(parsed, dict):
                 manifest = parsed
+                # Record that compiled dbt manifest metadata was successfully loaded.
                 manifest_loaded = True
         except (OSError, json.JSONDecodeError):
             # Fall back to YAML schema contracts if dbt is mid-write on manifest.json.
             manifest = None
     if manifest is not None:
+        # Index compiled dbt nodes and test metadata to infer primary keys accurately.
         manifest_nodes = manifest.get("nodes") or {}
         inferred_manifest_pks: dict[str, tuple[str, ...]] = {}
         uid_to_fq: dict[str, str] = {}
         # Index compiled model/snapshot unique IDs to normalized `schema.alias` keys.
         for uid, node in manifest_nodes.items():
+            # Include only dbt models and snapshots in the catalog index.
             if not isinstance(node, dict) or node.get("resource_type") not in {"model", "snapshot"}:
                 continue
             # Normalize physical schema and alias to lowercase `schema.table` lookup key.
@@ -1001,23 +1189,38 @@ def resolve_domain_owner(
     env_var: str = "EDUOSS_DEFAULT_DOMAIN_OWNER",
     repo_root: Path = REPO_ROOT,
 ) -> str:
-    """Resolve a configurable domain owner from explicit input, env override, or dbt/glossary GovernanceManifest.
+    """Resolve a configurable domain owner from explicit input, env override, or GovernanceManifest.
 
     Never hardcodes institutional steward team names in runtime code; returns `""` when unconfigured.
+
+    Args:
+        table_name: Optional table or `schema.table` name to look up in `GovernanceManifest`.
+        explicit_owner: Explicit steward override string taking highest priority.
+        env_var: Environment variable name checked before `EDUOSS_DEFAULT_DOMAIN_OWNER`.
+        repo_root: Repository root directory for loading `GovernanceManifest`.
+
+    Returns:
+        Resolved domain owner string, or `""` when unconfigured.
     """
+    # Return explicit caller-supplied owner immediately when non-empty.
     if explicit_owner.strip():
         return explicit_owner.strip()
+    # Fall back to configured domain-owner environment variable overrides.
     for key in (env_var, "EDUOSS_DEFAULT_DOMAIN_OWNER"):
         if key:
+            # Return the first non-empty domain owner environment variable.
             env_val = os.getenv(key, "").strip()
             if env_val:
                 return env_val
+    # Look up steward metadata from dbt schema contracts when a table name is given.
     clean_tbl = table_name.strip().split(".")[-1]
     if clean_tbl:
         gov = load_governance_manifest(repo_root=repo_root, prefer_manifest=False)
         for spec in gov.models.values():
+            # Return configured domain owner when the model name matches.
             if spec.name == clean_tbl and spec.domain_owner:
                 return spec.domain_owner
+    # Return empty string when no owner is configured anywhere in env or contracts.
     return ""
 
 
@@ -1030,23 +1233,43 @@ def resolve_classification_tags(
     default_privacy_rank: int = 2,
     repo_root: Path = REPO_ROOT,
 ) -> tuple[str, str]:
-    """Resolve `(sensitivity_tag, privacy_tag)` dynamically from explicit values, GovernanceManifest, or ClassificationTaxonomy."""
+    """Resolve `(sensitivity_tag, privacy_tag)` from explicit values, GovernanceManifest, or taxonomy.
+
+    Args:
+        table_name: Optional table or `schema.table` name to look up in `GovernanceManifest`.
+        explicit_sensitivity: Explicit sensitivity tier override if already known.
+        explicit_ferpa: Explicit FERPA privacy tier override if already known.
+        default_sensitivity_rank: Ordinal fallback level on the sensitivity axis.
+        default_privacy_rank: Ordinal fallback level on the FERPA privacy axis.
+        repo_root: Repository root directory for loading manifest and taxonomy YAML.
+
+    Returns:
+        Tuple `(sensitivity_tag, privacy_tag)`.
+    """
+    # Normalize explicit caller overrides and look up table-level tags if either is blank.
     sens = explicit_sensitivity.strip()
     priv = explicit_ferpa.strip()
     clean_tbl = table_name.strip().split(".")[-1]
+    # Query governance manifest only when a table name is given and a tag is still missing.
     if clean_tbl and (not sens or not priv):
+        # Load YAML governance contracts (skipping compiled manifest) to resolve table tags.
         gov = load_governance_manifest(repo_root=repo_root, prefer_manifest=False)
         for spec in gov.models.values():
             if spec.name == clean_tbl:
+                # Fill missing sensitivity tag from the matching model governance contract.
                 if not sens and spec.sensitivity_level:
                     sens = spec.sensitivity_level
+                # Fill missing FERPA tag from the matching model governance contract.
                 if not priv and spec.ferpa_tier:
                     priv = spec.ferpa_tier
                 break
+    # Fall back to configured taxonomy ordinal defaults for any still-unresolved axis.
     if not sens or not priv:
         tax = load_classification_taxonomy(repo_root=repo_root)
+        # Resolve default sensitivity tag when still unset.
         if not sens:
             sens = tax.tag_for_level("sensitivity", default_sensitivity_rank)
+        # Resolve default privacy tag from taxonomy when still unset.
         if not priv:
             priv = tax.tag_for_level("privacy", default_privacy_rank)
     return sens, priv

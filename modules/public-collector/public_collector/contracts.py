@@ -60,39 +60,63 @@ ALLOWED_GEOCODER_INPUT_KEYS: frozenset[str] = frozenset(
 
 
 def validate_geocoder_input_row(row: dict[str, Any]) -> dict[str, str]:
-    """Fail closed if a batch geocoder input row contains non-allowlisted keys, PII, or a non-SHA256 address_hash."""
+    """Validate and sanitize one batch geocoder input row fail-closed.
+
+    Args:
+        row: Input mapping representing one de-identified address record.
+
+    Returns:
+        Normalized mapping containing only allowlisted lowercase string keys.
+    """
+    # Reject any column outside the strict de-identified geocoder allowlist.
     unknown = sorted({str(k).strip().lower() for k in row} - ALLOWED_GEOCODER_INPUT_KEYS)
     if unknown:
         raise ValueError(
             f"Blocked non-allowlisted geocoder input columns: {unknown}. "
+            # List exact permitted columns in error guidance.
             f"Only {sorted(ALLOWED_GEOCODER_INPUT_KEYS)} are permitted."
         )
     cleaned: dict[str, str] = {}
     for raw_k, raw_v in row.items():
+        # Normalize key/value strings and block SSN or email patterns.
         k = str(raw_k).strip().lower()
         v = str(raw_v or "").strip()
         for pat in _FORBIDDEN_VALUE_PATTERNS:
+            # Fail closed if any input value resembles an SSN or email address.
             if pat.search(v):
                 raise ValueError(f"Blocked PII-shaped value in geocoder input column {k!r}.")
+        # Require non-empty address_hash values to be valid 64-char SHA-256 hex digests.
         if k == "address_hash" and v and not _SHA256_HEX_RE.match(v):
             raise ValueError(
                 f"Invalid address_hash {v!r}: must be a 64-character lowercase SHA-256 hex digest."
             )
+        # Store sanitized string entry under lowercase key.
         cleaned[k] = v
     return cleaned
 
 
 def validate_bls_post_payload(payload: dict[str, Any]) -> dict[str, Any]:
-    """Fail closed if a BLS v2 POST body includes non-allowlisted fields or non-public series IDs."""
+    """Validate a BLS v2 POST payload against allowlisted fields and series IDs.
+
+    Args:
+        payload: Outbound BLS API v2 POST JSON dictionary.
+
+    Returns:
+        The validated ``payload`` dictionary when all checks pass.
+    """
+    # Reject unexpected top-level payload fields outside the BLS v2 contract.
     allowed_keys = {"seriesid", "startyear", "endyear", "registrationkey"}
     unknown = set(payload) - allowed_keys
     if unknown:
         raise ValueError(f"Blocked non-allowlisted BLS POST fields: {sorted(unknown)}")
+    # Require a non-empty list of recognized public BLS series identifiers.
     series_ids = payload.get("seriesid")
     if not isinstance(series_ids, list) or not series_ids:
         raise ValueError("BLS POST payload must include a non-empty list of public seriesid codes.")
+    # Validate every series identifier against the public BLS regex allowlist.
     for sid in series_ids:
         s_str = str(sid).strip()
+        # Fail closed on unrecognized or non-public BLS series codes.
         if not _BLS_SERIES_RE.match(s_str):
             raise ValueError(f"Blocked non-public BLS seriesid: {s_str!r}")
     return payload
@@ -104,29 +128,49 @@ _FORBIDDEN_VALUE_PATTERNS: tuple[re.Pattern[str], ...] = (
 
 
 def normalize_collector_mode(raw: str | None) -> CollectorMode:
-    """Normalize ``EDUOSS_ENABLE_PUBLIC_APIS`` into ``cached``, ``live``, or ``off``."""
+    """Normalize ``EDUOSS_ENABLE_PUBLIC_APIS`` into ``cached``, ``live``, or ``off``.
+
+    Args:
+        raw: Optional explicit mode string overriding the environment variable.
+
+    Returns:
+        Canonical ``CollectorMode`` literal (``"cached"``, ``"live"``, or ``"off"``).
+    """
+    # Read from env when raw is None and map off/live aliases, defaulting to cached.
     val = (raw if raw is not None else os.getenv("EDUOSS_ENABLE_PUBLIC_APIS", "cached")).strip().lower()
     if val in {"off", "false", "0", "no", "disabled"}:
         return "off"
+    # Treat truthy/live toggles as live mode and everything else as cached.
     if val in {"true", "1", "yes", "live"}:
         return "live"
     return "cached"
 
 
 def validate_public_query_params(params: dict[str, str]) -> dict[str, str]:
-    """Fail closed if an outbound public API request contains non-allowlisted keys or PII-shaped values."""
+    """Validate outbound public API query parameters against allowlists and PII patterns.
+
+    Args:
+        params: Query parameter mapping intended for an outbound public GET request.
+
+    Returns:
+        Sanitized parameter dictionary containing only allowlisted public keys.
+    """
+    # Check each parameter key against the public allowlist and scan values for PII.
     cleaned: dict[str, str] = {}
     for raw_key, raw_val in params.items():
         key = str(raw_key).strip()
         val = str(raw_val).strip()
+        # Block any non-allowlisted query key before inspecting parameter values.
         if key.lower() not in ALLOWED_QUERY_KEY_NAMES:
             raise ValueError(
                 f"Blocked outbound public API parameter {key!r}: only public geography, "
                 "institution, and CIP/SOC taxonomy parameters are allowed."
             )
+        # Reject any value matching SSN or email patterns before returning cleaned dict.
         for pat in _FORBIDDEN_VALUE_PATTERNS:
             if pat.search(val):
                 raise ValueError(f"Blocked PII-shaped value in outbound public API parameter {key!r}.")
+        # Record validated key-value pair.
         cleaned[key] = val
     return cleaned
 
@@ -209,6 +253,7 @@ class PublicCollectorConfig(BaseModel):
     @field_validator("acs_year")
     @classmethod
     def _validate_acs_year(cls, value: int) -> int:
+        """Ensure ``acs_year`` falls within the supported ACS 5-year vintage range."""
         if value < 2018 or value > 2035:
             raise ValueError(f"Unsupported ACS 5-year vintage: {value}")
         return value
@@ -216,6 +261,14 @@ class PublicCollectorConfig(BaseModel):
     @field_validator("census_api_key", "scorecard_api_key", "bls_api_key")
     @classmethod
     def _validate_api_keys(cls, value: str) -> str:
+        """Strip and validate optional public API key token characters.
+
+        Args:
+            value: Raw API key string configured via env or constructor.
+
+        Returns:
+            Stripped API key string if empty or matching ``_API_KEY_RE``.
+        """
         cleaned = value.strip()
         if cleaned and not _API_KEY_RE.match(cleaned):
             raise ValueError("Invalid public API key format: must be 8-128 characters [A-Za-z0-9_-].")

@@ -183,30 +183,37 @@ class ScenarioConfig:
         non_negative_fields = (
             "fall_headcount",
             "ir_team_fte",
+            # Commercial SaaS annual tower rates and one-time SI/training fields.
             "saas_compute_annual",
             "saas_dr_storage_annual",
             "saas_ingestion_annual",
             "saas_orchestration_annual",
+            # Remaining SaaS catalog, BI, ITSM, AI, and viewer pricing fields.
             "saas_catalog_annual",
             "saas_bi_annual",
             "saas_itsm_annual",
             "saas_ai_annual",
+            # SaaS implementation, training, and extra viewer counts/costs.
             "saas_si_year1",
             "saas_training_annual",
             "saas_extra_viewers",
             "saas_viewer_annual_cost",
+            # EduOSS non-labor VM, DR, AI hardware, backfill, and grant fields.
             "oss_vm_annual",
             "oss_dr_storage_annual",
             "oss_ai_hardware_year1",
             "oss_y1_contractor",
+            # OSS upskilling, grant offset, and internal staffing FTE/salary inputs.
             "oss_training_annual",
             "oss_one_time_grant_offset",
             "oss_eng_fte",
             "oss_eng_base_salary",
+            # SaaS admin, Central IT shared ops, and compliance reclaim inputs.
             "saas_admin_fte",
             "saas_admin_base_salary",
             "central_it_oss_fte",
             "central_it_saas_fte",
+            # Base salaries for Central IT and compliance capacity reclaim.
             "central_it_base_salary",
             "reclaimed_compliance_fte",
             "analyst_base_salary",
@@ -407,20 +414,32 @@ def present_value(cash_flows: list[float], discount_rate: float) -> float:
 
 
 def _saas_tower_base_annual(config: ScenarioConfig, tower: str) -> float:
-    """Return raw Year-1 annual SaaS cost for a tower, zeroed if already owned on campus."""
+    """Return raw Year-1 annual SaaS cost for a tower, zeroed if already owned.
+
+    Args:
+        config: Parameterized higher-education TCO scenario configuration.
+        tower: Canonical SaaS tower identifier from ``VALID_SAAS_TOWERS``.
+
+    Returns:
+        Year-1 commercial rate in constant dollars, or ``0.0`` if already owned.
+    """
     if tower in config.already_owned_saas_towers:
         return 0.0
-    # Map each canonical tower identifier to its annual Year-1 commercial rate
+    # Map each canonical tower identifier to its annual Year-1 commercial rate.
     mapping = {
         "compute": config.saas_compute_annual,
         "dr_storage": config.saas_dr_storage_annual,
+        # Include commercial CDC ingestion and transformation/orchestration rates.
         "ingestion": config.saas_ingestion_annual,
         "orchestration": config.saas_orchestration_annual,
+        # Include catalog, BI, ITSM, and AI assistant tower base rates.
         "catalog": config.saas_catalog_annual,
         "bi": config.saas_bi_annual,
         "itsm": config.saas_itsm_annual,
+        # Include AI hardware/assistant annual commercial rate.
         "ai": config.saas_ai_annual,
     }
+    # Return the base annual rate for the requested tower key.
     return mapping[tower]
 
 
@@ -442,7 +461,15 @@ def _evaluate_core(config: ScenarioConfig) -> tuple[
     float,
     int | None,
 ]:
-    """Compute tower totals, annual cash flows, PVCs, and color-of-money splits."""
+    """Compute tower totals, annual cash flows, PVCs, and color-of-money splits.
+
+    Args:
+        config: Parameterized higher-education TCO scenario configuration.
+
+    Returns:
+        Tuple containing TBM tower rows, yearly cash flows, undiscounted/PVC totals,
+        one-time vs. recurring buckets, SBITA exposure, and break-even fiscal year.
+    """
     config.validate()
     years = config.horizon_years
     fringe_mult = 1.0 + config.fringe_rate
@@ -562,6 +589,7 @@ def _evaluate_core(config: ScenarioConfig) -> tuple[
             YearlyCashFlow(
                 year=idx,
                 saas_cost=s_cf,
+                # Record Year-t EduOSS outlay, annual hard savings, and running sum.
                 oss_cost=o_cf,
                 annual_savings=diff,
                 cumulative_savings=cum,
@@ -573,10 +601,12 @@ def _evaluate_core(config: ScenarioConfig) -> tuple[
         "compute": config.oss_vm_annual * years,
         "dr_storage": config.oss_dr_storage_annual * years,
         "ingestion": 0.0,
+        # Open-source orchestration and data catalog carry zero software license fees.
         "orchestration": 0.0,
         "catalog": 0.0,
         "bi": 0.0,
         "itsm": 0.0,
+        # Local AI hardware is budgeted as a one-time Year-1 capital purchase.
         "ai": config.oss_ai_hardware_year1,
     }
     # Build side-by-side TBM comparison rows for each infrastructure and software tower
@@ -586,10 +616,12 @@ def _evaluate_core(config: ScenarioConfig) -> tuple[
         o_val = oss_tower_totals[key]
         # Flag towers excluded due to existing campus/system master agreements
         note = "Excluded (already owned on campus)" if key in config.already_owned_saas_towers else ""
+        # Append side-by-side TBM comparison row for the current tower.
         tower_rows.append(
             TowerRow(
                 key=key,
                 label=TOWER_LABELS[key],
+                # Record multi-year SaaS vs. EduOSS totals, net delta, and exclusion note.
                 saas_total=s_val,
                 oss_total=o_val,
                 delta=o_val - s_val,
@@ -602,6 +634,7 @@ def _evaluate_core(config: ScenarioConfig) -> tuple[
         TowerRow(
             key="platform_labor",
             label=f"Internal Platform Labor (incl. {config.fringe_rate * 100:.0f}% fringe)",
+            # Compare total loaded internal FTE costs across SaaS and EduOSS models.
             saas_total=labor_saas_total,
             oss_total=labor_oss_total,
             delta=labor_oss_total - labor_saas_total,
@@ -614,6 +647,7 @@ def _evaluate_core(config: ScenarioConfig) -> tuple[
         TowerRow(
             key="central_it",
             label="Central IT Shared Infra & Security Ops",
+            # Compare Central IT shared support allocations and net cost delta.
             saas_total=it_saas_total,
             oss_total=it_oss_total,
             delta=it_oss_total - it_saas_total,
@@ -624,10 +658,12 @@ def _evaluate_core(config: ScenarioConfig) -> tuple[
     # Append Year-1 implementation (SI vs. hiring-lag contractor) and ongoing training row
     impl_saas = config.saas_si_year1 + config.saas_training_annual * years
     impl_oss = config.oss_y1_contractor + config.oss_training_annual * years
+    # Add combined implementation & upskilling tower row to TBM table.
     tower_rows.append(
         TowerRow(
             key="implementation_training",
             label="Implementation (SI / Backfill) & Upskilling",
+            # Record Year-1 implementation/backfill plus multi-year training spend.
             saas_total=impl_saas,
             oss_total=impl_oss,
             delta=impl_oss - impl_saas,
@@ -656,10 +692,12 @@ def _evaluate_core(config: ScenarioConfig) -> tuple[
 
     # Append Forrester TEI risk contingency applied to OSS non-labor costs
     contingency_oss = oss_capex_contingency + oss_recurring_contingency * years
+    # Record OSS non-labor risk contingency as a dedicated TBM line item.
     tower_rows.append(
         TowerRow(
             key="contingency",
             label=f"Risk Contingency ({config.oss_contingency_rate * 100:.0f}% of OSS Non-Labor)",
+            # Apply risk reserve solely on EduOSS non-labor CapEx and OpEx items.
             saas_total=0.0,
             oss_total=contingency_oss,
             delta=contingency_oss,
@@ -669,10 +707,12 @@ def _evaluate_core(config: ScenarioConfig) -> tuple[
 
     # Include Year-1 capital reserve or Title III / modernization grant offset when active
     if grant_applied > 0.0:
+        # Credit applied Year-1 grant offset as a negative EduOSS tower line item.
         tower_rows.append(
             TowerRow(
                 key="grant_offset",
                 label="Year-1 Capital Reserve / Grant Offset",
+                # Credit applied Year-1 grant offset as a negative EduOSS cost row.
                 saas_total=0.0,
                 oss_total=-grant_applied,
                 delta=-grant_applied,
@@ -690,16 +730,20 @@ def _evaluate_core(config: ScenarioConfig) -> tuple[
     return (
         tuple(tower_rows),
         tuple(yearly_rows),
+        # Include total undiscounted SaaS and EduOSS multi-year expenditures.
         saas_total,
         oss_total,
+        # Include OMB A-94 present values and Year-1 one-time SI/CapEx totals.
         saas_pvc,
         oss_pvc,
         config.saas_si_year1,
         oss_one_time_gross,
+        # Include net Year-1 outlay, unapplied grant remainder, and recurring baselines.
         oss_one_time_net,
         grant_unapplied,
         saas_recurring_yr1,
         saas_recurring_end,
+        # Include EduOSS recurring endpoints, SBITA exposure, and break-even year.
         oss_recurring_yr1,
         oss_recurring_end,
         sbita_total,
@@ -708,22 +752,34 @@ def _evaluate_core(config: ScenarioConfig) -> tuple[
 
 
 def evaluate_scenario(config: ScenarioConfig) -> ScenarioResult:
-    """Evaluate a scenario along with its OMB Circular A-94 3-case sensitivity band."""
+    """Evaluate a scenario along with its OMB Circular A-94 3-case sensitivity band.
+
+    Args:
+        config: Parameterized higher-education TCO scenario configuration.
+
+    Returns:
+        ``ScenarioResult`` containing towers, cash flows, PVC, unit costs, and sensitivity.
+    """
+    # Compute base-case cost towers, cash flows, and OMB A-94 present values.
     (
         towers,
         cash_flows,
         saas_total,
         oss_total,
+        # Unpack discounted PVC totals and Year-1 one-time outlays.
         saas_pvc,
         oss_pvc,
         saas_one_time,
         oss_one_time_gross,
+        # Unpack net one-time outlay, grant overflow, and recurring endpoints.
         oss_one_time_net,
         grant_unapplied,
         saas_rec_yr1,
         saas_rec_end,
+        # Unpack EduOSS recurring figures, SBITA exposure, and break-even year.
         oss_rec_yr1,
         oss_rec_end,
+        # Unpack multi-year SBITA software exposure and break-even fiscal year.
         sbita_total,
         break_even_year,
     ) = _evaluate_core(config)
@@ -737,6 +793,7 @@ def evaluate_scenario(config: ScenarioConfig) -> ScenarioResult:
     # Build incremental Conservative stress config (steeper EDU discount + extra OSS engineering)
     conservative_cfg = replace(
         config,
+        # Cap total EDU discount at 60% and add stress-test engineering FTE.
         saas_edu_discount_rate=min(0.60, config.saas_edu_discount_rate + config.stress_edu_discount_rate),
         oss_eng_fte=config.oss_eng_fte + config.stress_extra_oss_eng_fte,
     )
@@ -744,6 +801,7 @@ def evaluate_scenario(config: ScenarioConfig) -> ScenarioResult:
     high_growth_cfg = replace(
         config,
         saas_annual_escalator=min(0.15, config.saas_annual_escalator + config.high_growth_saas_escalator),
+        # Skip adding incremental BI viewer fees when campus already owns BI.
         saas_extra_viewers=config.saas_extra_viewers + (
             0 if "bi" in config.already_owned_saas_towers else config.high_growth_extra_viewers
         ),
@@ -754,6 +812,7 @@ def evaluate_scenario(config: ScenarioConfig) -> ScenarioResult:
     for name, sub_cfg in (
         ("Conservative Stress Test", conservative_cfg),
         ("Base Case", config),
+        # Evaluate high-growth escalation and viewer expansion case.
         ("High-Growth / Viewer Expansion", high_growth_cfg),
     ):
         # Compute totals and savings percentages for this sensitivity branch
@@ -763,11 +822,14 @@ def evaluate_scenario(config: ScenarioConfig) -> ScenarioResult:
         # Compute OMB A-94 present-value savings percentage
         p_sav = s_pv - o_pv
         p_pct = (100.0 * p_sav / s_pv) if s_pv > 0 else 0.0
+        # Append sensitivity summary row for the current stress scenario.
         sensitivity_rows.append(
             SensitivityRow(
                 name=name,
+                # Store multi-year undiscounted SaaS and EduOSS scenario totals.
                 saas_total=s_tot,
                 oss_total=o_tot,
+                # Record undiscounted hard savings and OMB A-94 PVC savings.
                 hard_savings=h_sav,
                 hard_savings_pct=h_pct,
                 pvc_savings=p_sav,
@@ -779,6 +841,7 @@ def evaluate_scenario(config: ScenarioConfig) -> ScenarioResult:
     accounting_standard = (
         "GASB Statement No. 96 (Public SBITA right-to-use asset & liability)"
         if config.institution_type == "public"
+        # Use FASB ASC 350-40 cloud-hosting standard for private non-profit campuses.
         else "FASB ASC 350-40 (Private cloud hosting arrangement)"
     )
     # Compute non-additive staff capacity reclaim, SBITA share, and ending headcount
@@ -791,38 +854,53 @@ def evaluate_scenario(config: ScenarioConfig) -> ScenarioResult:
     return ScenarioResult(
         config=config,
         towers=towers,
+        # Attach fiscal-year cash-flow schedule and undiscounted SaaS total.
         cash_flows=cash_flows,
         saas_total=saas_total,
+        # Attach multi-year EduOSS total and hard-dollar savings metrics.
         oss_total=oss_total,
         hard_savings=hard_savings,
         hard_savings_pct=hard_pct,
         saas_pvc=saas_pvc,
+        # Attach OMB A-94 present-value totals and Year-1 one-time outlays.
         oss_pvc=oss_pvc,
         pvc_savings=pvc_savings,
         pvc_savings_pct=pvc_pct,
         saas_one_time_year1=saas_one_time,
+        # Attach net/gross OSS CapEx, unapplied grant remainder, and recurring E&G.
         oss_one_time_year1_gross=oss_one_time_gross,
         oss_one_time_year1_net=oss_one_time_net,
         grant_unapplied=grant_unapplied,
         saas_recurring_annual_yr1=saas_rec_yr1,
+        # Attach recurring savings, GASB/FASB SBITA exposure, and ending headcount.
         oss_recurring_annual=oss_rec_yr1,
         recurring_eg_annual_savings_yr1=saas_rec_yr1 - oss_rec_yr1,
         saas_sbita_exposure_total=sbita_total,
         saas_sbita_share_pct=sbita_share_pct,
+        # Attach per-student recurring unit costs across Year 1 and Year N.
         headcount_end=hc_end,
         saas_cost_per_student_yr1=saas_rec_yr1 / hc_yr1,
         saas_cost_per_student_end=saas_rec_end / hc_end,
         oss_cost_per_student_yr1=oss_rec_yr1 / hc_yr1,
+        # Attach accounting label, break-even year, capacity reclaim, and sensitivity band.
         oss_cost_per_student_end=oss_rec_end / hc_end,
         accounting_standard=accounting_standard,
         break_even_year=break_even_year,
+        # Include non-additive staff capacity reclaim and 3-scenario sensitivity band.
         reclaimed_capacity_annual_value=reclaimed_annual,
         sensitivity=tuple(sensitivity_rows),
     )
 
 
 def _usd(amount: float) -> str:
-    """Format a dollar value cleanly with sign before the currency symbol."""
+    """Format a dollar value cleanly with sign before the currency symbol.
+
+    Args:
+        amount: Dollar amount to format.
+
+    Returns:
+        Comma-separated USD string with leading minus sign when negative.
+    """
     rounded = round(amount)
     if rounded < 0:
         return f"-${abs(rounded):,}"
@@ -830,7 +908,14 @@ def _usd(amount: float) -> str:
 
 
 def _signed_usd(amount: float) -> str:
-    """Format a signed dollar delta (+$X / -$X / $0)."""
+    """Format a signed dollar delta (``+$X`` / ``-$X`` / ``$0``).
+
+    Args:
+        amount: Dollar delta value to format.
+
+    Returns:
+        Signed comma-separated USD string.
+    """
     rounded = round(amount)
     if rounded > 0:
         return f"+${rounded:,}"
@@ -841,7 +926,14 @@ def _signed_usd(amount: float) -> str:
 
 
 def format_text(result: ScenarioResult) -> str:
-    """Render a clean terminal summary tailored for higher-ed cabinet review."""
+    """Render a clean terminal summary tailored for higher-ed cabinet review.
+
+    Args:
+        result: Evaluated ``ScenarioResult`` containing towers, cash flows, and PVC.
+
+    Returns:
+        Multi-line terminal report string.
+    """
     cfg = result.config
     owned = ", ".join(cfg.already_owned_saas_towers) if cfg.already_owned_saas_towers else "none"
     be_text = f"Year {result.break_even_year} (immediate)" if result.break_even_year == 1 else (
@@ -853,26 +945,32 @@ def format_text(result: ScenarioResult) -> str:
         f"EduOSS Higher-Ed TCO Scenario: {cfg.label}",
         "=" * 84,
         f"Profile: {cfg.profile_name} | Sector: {cfg.institution_type.title()} | "
+        # Display institutional headcount and IR staffing context.
         f"Headcount: ~{cfg.fall_headcount:,} | IR Office: {cfg.ir_team_fte:g} FTE",
         f"Horizon: {cfg.horizon_years} yrs | OMB A-94 Real Discount: {cfg.real_discount_rate * 100:.1f}% | "
         f"Fringe: {cfg.fringe_rate * 100:.0f}% | Already-Owned SaaS: {owned}",
         f"Accounting: {result.accounting_standard}",
+        # Start Color-of-Money section comparing one-time vs. recurring E&G.
         "",
         "Color-of-Money Summary (Cabinet Budget View)",
         "-" * 84,
         f"  Year-1 One-Time Outlay     : SaaS {_usd(result.saas_one_time_year1):>11} | "
+        # Contrast SaaS SI outlay with net and gross EduOSS Year-1 CapEx.
         f"EduOSS {_usd(result.oss_one_time_year1_net):>11} (gross {_usd(result.oss_one_time_year1_gross)})",
         f"  Recurring Annual E&G (Y1)  : SaaS {_usd(result.saas_recurring_annual_yr1):>11} | "
         f"EduOSS {_usd(result.oss_recurring_annual):>11} | "
         f"Delta {_signed_usd(result.oss_recurring_annual - result.saas_recurring_annual_yr1)}/yr",
+        # Display total undiscounted multi-year TCO and percentage hard savings.
         f"  {cfg.horizon_years}-Yr Undiscounted Hard TCO : SaaS {_usd(result.saas_total):>11} | "
         f"EduOSS {_usd(result.oss_total):>11} | "
         f"Savings {_usd(result.hard_savings)} ({result.hard_savings_pct:.1f}%)",
         f"  OMB A-94 Present Value     : SaaS {_usd(result.saas_pvc):>11} | "
+        # Display OMB A-94 discounted present-value costs and break-even milestone.
         f"EduOSS {_usd(result.oss_pvc):>11} | "
         f"PV Savings {_usd(result.pvc_savings)} ({result.pvc_savings_pct:.1f}%)",
         f"  Break-Even                 : {be_text}",
         f"  SaaS Subscription Exposure : {_usd(result.saas_sbita_exposure_total)} over {cfg.horizon_years} yrs "
+        # Show SBITA/cloud commitment share of total commercial SaaS spend.
         f"({result.saas_sbita_share_pct:.1f}% of SaaS TCO)",
     ]
     # Surface any excess Year-1 grant amount that could not be credited to recurring E&G
@@ -885,9 +983,11 @@ def format_text(result: ScenarioResult) -> str:
     lines.append("")
     # Render enrollment trajectory and per-student unit costs only when headcount change is modeled
     if cfg.annual_enrollment_change != 0.0:
+        # Compute commercial SaaS recurring cost-per-student percentage change.
         saas_per_stu_chg = (
             100.0 * (result.saas_cost_per_student_end - result.saas_cost_per_student_yr1)
             / result.saas_cost_per_student_yr1
+            # Guard against zero Year-1 SaaS recurring cost per student.
             if result.saas_cost_per_student_yr1 > 0
             else 0.0
         )
@@ -896,16 +996,19 @@ def format_text(result: ScenarioResult) -> str:
             100.0 * (result.oss_cost_per_student_end - result.oss_cost_per_student_yr1)
             / result.oss_cost_per_student_yr1
             if result.oss_cost_per_student_yr1 > 0
+            # Guard against division by zero when Year-1 EduOSS unit cost is zero.
             else 0.0
         )
         lines.extend(
             [
                 f"Enrollment Trajectory & Recurring Unit Cost ({cfg.annual_enrollment_change * 100:+.1f}%/yr Headcount)",
                 "-" * 84,
+                # Compare Year-1 vs. Year-N headcount and per-student recurring unit costs.
                 f"  Projected Headcount        : Y1 {cfg.fall_headcount:,} -> Y{cfg.horizon_years} {result.headcount_end:,}",
                 f"  SaaS Recurring / Student   : Y1 ${result.saas_cost_per_student_yr1:,.2f} -> "
                 f"Y{cfg.horizon_years} ${result.saas_cost_per_student_end:,.2f} ({saas_per_stu_chg:+.1f}%)",
                 f"  EduOSS Recurring / Student : Y1 ${result.oss_cost_per_student_yr1:,.2f} -> "
+                # Finish enrollment section with EduOSS per-student cost comparison.
                 f"Y{cfg.horizon_years} ${result.oss_cost_per_student_end:,.2f} ({oss_per_stu_chg:+.1f}%)",
                 "",
             ]
@@ -915,6 +1018,7 @@ def format_text(result: ScenarioResult) -> str:
         [
             f"Full-Cost Towers ({cfg.horizon_years}-Year Constant Dollars)",
             "-" * 84,
+            # Align SaaS, EduOSS, and Delta currency columns across TBM rows.
             f"  {'TBM Cost Tower':<46} {'SaaS':>11} {'EduOSS':>11} {'Delta':>12}",
             "-" * 84,
         ]
@@ -932,13 +1036,17 @@ def format_text(result: ScenarioResult) -> str:
         [
             "-" * 84,
             f"  {'Total Undiscounted Hard TCO':<46} {_usd(result.saas_total):>11} "
+            # Show multi-year undiscounted delta alongside OMB A-94 present-value delta.
             f"{_usd(result.oss_total):>11} {_signed_usd(result.oss_total - result.saas_total):>12}",
             f"  {'OMB A-94 Present Value (' + f'{cfg.real_discount_rate * 100:.1f}%)':<46} "
             f"{_usd(result.saas_pvc):>11} {_usd(result.oss_pvc):>11} "
+            # Finish PVC summary row before opening the sensitivity table header.
             f"{_signed_usd(result.oss_pvc - result.saas_pvc):>12}",
+            # Start OMB Circular A-94 sensitivity table header.
             "",
             "OMB Circular A-94 Sensitivity Band",
             "-" * 84,
+            # Align scenario label and savings columns across sensitivity rows.
             f"  {'Scenario':<32} {'SaaS':>11} {'EduOSS':>11} {'Hard Savings':>14} {'PVC Savings':>13}",
             "-" * 84,
         ]
@@ -946,14 +1054,17 @@ def format_text(result: ScenarioResult) -> str:
     # Format Conservative, Base, and High-Growth sensitivity rows
     for s in result.sensitivity:
         lines.append(
+            # Align scenario name, total spend, hard savings %, and PVC savings %.
             f"  {s.name:<32} {_usd(s.saas_total):>11} {_usd(s.oss_total):>11} "
             f"{_usd(s.hard_savings) + f' ({s.hard_savings_pct:.1f}%)':>14} "
+            # Include discounted OMB A-94 present-value savings and percentage.
             f"{_usd(s.pvc_savings) + f' ({s.pvc_savings_pct:.1f}%)':>13}"
         )
     # Append non-additive staff capacity reclaim footnote
     lines.extend(
         [
             "",
+            # Report reclaimed FTE value separately from hard budget savings.
             f"Non-Additive Capacity Reclaim (not added to hard savings): "
             f"{cfg.reclaimed_compliance_fte:g} FTE/yr (~{_usd(result.reclaimed_capacity_annual_value)}/yr equivalent)",
         ]
@@ -962,24 +1073,37 @@ def format_text(result: ScenarioResult) -> str:
 
 
 def format_markdown(result: ScenarioResult) -> str:
-    """Render clean, restrained Markdown tables ready for Board Finance Committee memos."""
+    """Render clean, restrained Markdown tables ready for Board Finance Committee memos.
+
+    Args:
+        result: Evaluated ``ScenarioResult`` containing towers, cash flows, and PVC.
+
+    Returns:
+        Markdown-formatted multi-section summary string.
+    """
+    # Build scenario metadata bullets and Color-of-Money Markdown summary table.
     cfg = result.config
     owned = ", ".join(cfg.already_owned_saas_towers) if cfg.already_owned_saas_towers else "None"
+    # Initialize Markdown output with heading and blank separator line.
     lines = [
         f"## {cfg.label}",
         "",
+        # Summarize institutional profile, horizon, discounting, and SBITA exposure.
         f"- Profile: `{cfg.profile_name}` ({cfg.institution_type.title()}, ~{cfg.fall_headcount:,} Fall headcount, {cfg.ir_team_fte:g}-FTE IR office)",
         f"- Horizon & Discounting: {cfg.horizon_years} years at {cfg.real_discount_rate * 100:.1f}% real (OMB Circular A-94); fringe rate {cfg.fringe_rate * 100:.0f}%, real labor growth {cfg.labor_real_growth_rate * 100:+.1f}%/yr",
         f"- Already-Owned Campus SaaS Excluded: {owned}",
         f"- Accounting Treatment: {result.accounting_standard} ({_usd(result.saas_sbita_exposure_total)}, {result.saas_sbita_share_pct:.1f}% of SaaS TCO)",
+        # Emit Color-of-Money table separating Year-1 outlays from recurring E&G.
         "",
         "### Color-of-Money Summary (One-Time vs. Recurring E&G Base Budget)",
         "",
         "| Budget Bucket | Enterprise SaaS | EduOSS + Local AI | Annual / Total Delta |",
+        # Center-align numeric budget columns while left-aligning bucket labels.
         "| :--- | :---: | :---: | :---: |",
         f"| Year-1 One-Time Outlay (SI / CapEx, net of grants) | {_usd(result.saas_one_time_year1)} | {_usd(result.oss_one_time_year1_net)} | {_signed_usd(result.oss_one_time_year1_net - result.saas_one_time_year1)} |",
         f"| Recurring Annual E&G Base Budget (Year 1) | {_usd(result.saas_recurring_annual_yr1)}/yr | {_usd(result.oss_recurring_annual)}/yr | {_signed_usd(result.oss_recurring_annual - result.saas_recurring_annual_yr1)}/yr |",
         f"| {cfg.horizon_years}-Year Undiscounted Hard TCO | {_usd(result.saas_total)} | {_usd(result.oss_total)} | {_signed_usd(result.oss_total - result.saas_total)} ({result.hard_savings_pct:.1f}% savings) |",
+        # Finish Color-of-Money table with OMB Circular A-94 present value comparison.
         f"| OMB A-94 Present Value ({cfg.real_discount_rate * 100:.1f}% real) | {_usd(result.saas_pvc)} | {_usd(result.oss_pvc)} | {_signed_usd(result.oss_pvc - result.saas_pvc)} ({result.pvc_savings_pct:.1f}% PV savings) |",
     ]
     # Add italic note whenever an oversized Year-1 grant was capped at gross one-time CapEx
@@ -992,9 +1116,11 @@ def format_markdown(result: ScenarioResult) -> str:
         )
     # Render enrollment unit-cost Markdown table when enrollment trajectory is non-zero
     if cfg.annual_enrollment_change != 0.0:
+        # Compute commercial SaaS recurring cost-per-student percentage change.
         saas_per_stu_chg = (
             100.0 * (result.saas_cost_per_student_end - result.saas_cost_per_student_yr1)
             / result.saas_cost_per_student_yr1
+            # Guard against zero Year-1 SaaS recurring cost per student.
             if result.saas_cost_per_student_yr1 > 0
             else 0.0
         )
@@ -1003,15 +1129,18 @@ def format_markdown(result: ScenarioResult) -> str:
             100.0 * (result.oss_cost_per_student_end - result.oss_cost_per_student_yr1)
             / result.oss_cost_per_student_yr1
             if result.oss_cost_per_student_yr1 > 0
+            # Guard against division by zero when Year-1 EduOSS unit cost is zero.
             else 0.0
         )
         lines.extend(
             [
                 "",
                 f"### Enrollment Trajectory & Recurring Unit Cost ({cfg.annual_enrollment_change * 100:+.1f}%/yr Headcount)",
+                # Emit per-student recurring cost comparison table across Year 1 and Year N.
                 "",
                 f"| Metric | Year 1 ({cfg.fall_headcount:,} students) | Year {cfg.horizon_years} ({result.headcount_end:,} students) | Change |",
                 "| :--- | :---: | :---: | :---: |",
+                # Populate SaaS and EduOSS recurring unit-cost rows.
                 f"| Enterprise SaaS Recurring / Student | ${result.saas_cost_per_student_yr1:,.2f} | ${result.saas_cost_per_student_end:,.2f} | {saas_per_stu_chg:+.1f}% |",
                 f"| EduOSS Recurring / Student | ${result.oss_cost_per_student_yr1:,.2f} | ${result.oss_cost_per_student_end:,.2f} | {oss_per_stu_chg:+.1f}% |",
             ]
@@ -1021,6 +1150,7 @@ def format_markdown(result: ScenarioResult) -> str:
         [
             "",
             f"### {cfg.horizon_years}-Year Full-Cost Towers",
+            # Emit 4-column TBM cost-tower Markdown header.
             "",
             f"| TBM Cost Tower | Enterprise SaaS ({cfg.horizon_years}-Yr) | EduOSS + Local AI ({cfg.horizon_years}-Yr) | {cfg.horizon_years}-Yr Delta |",
             "| :--- | :---: | :---: | :---: |",
@@ -1037,8 +1167,10 @@ def format_markdown(result: ScenarioResult) -> str:
         [
             f"| {cfg.horizon_years}-Year Undiscounted Hard TCO | {_usd(result.saas_total)} | {_usd(result.oss_total)} | {_signed_usd(result.oss_total - result.saas_total)} ({result.hard_savings_pct:.1f}%) |",
             f"| OMB A-94 Present Value ({cfg.real_discount_rate * 100:.1f}%) | {_usd(result.saas_pvc)} | {_usd(result.oss_pvc)} | {_signed_usd(result.oss_pvc - result.saas_pvc)} ({result.pvc_savings_pct:.1f}%) |",
+            # Start OMB Circular A-94 3-case sensitivity table.
             "",
             "### OMB Circular A-94 Sensitivity Scenarios",
+            # Emit 5-column sensitivity table header.
             "",
             f"| Scenario | {cfg.horizon_years}-Yr SaaS | {cfg.horizon_years}-Yr EduOSS | {cfg.horizon_years}-Yr Hard Savings | OMB A-94 PVC Savings |",
             "| :--- | :---: | :---: | :---: | :---: |",
@@ -1048,6 +1180,7 @@ def format_markdown(result: ScenarioResult) -> str:
     for s in result.sensitivity:
         lines.append(
             f"| {s.name} | {_usd(s.saas_total)} | {_usd(s.oss_total)} | "
+            # Format both hard-dollar savings % and OMB A-94 present-value savings %.
             f"{_usd(s.hard_savings)} ({s.hard_savings_pct:.1f}%) | "
             f"{_usd(s.pvc_savings)} ({s.pvc_savings_pct:.1f}%) |"
         )
@@ -1062,7 +1195,15 @@ def format_markdown(result: ScenarioResult) -> str:
 
 
 def format_comparison(results: list[ScenarioResult], output_format: OutputFormat) -> str:
-    """Format side-by-side comparison across multiple higher-ed presets."""
+    """Format side-by-side comparison across multiple higher-ed presets.
+
+    Args:
+        results: List of evaluated ``ScenarioResult`` instances to compare.
+        output_format: Target rendering format (``"text"``, ``"markdown"``, or ``"json"``).
+
+    Returns:
+        Formatted comparison report string.
+    """
     if output_format == "json":
         return json.dumps([asdict(r) for r in results], indent=2)
 
@@ -1076,6 +1217,7 @@ def format_comparison(results: list[ScenarioResult], output_format: OutputFormat
         for r in results:
             lines.append(
                 f"| {r.config.label} | {_usd(r.saas_one_time_year1)} / {_usd(r.oss_one_time_year1_net)} | "
+                # Include recurring E&G delta, 5-year TCO pair, hard savings, and PVC savings.
                 f"{_signed_usd(r.oss_recurring_annual - r.saas_recurring_annual_yr1)}/yr | "
                 f"{_usd(r.saas_total)} / {_usd(r.oss_total)} | "
                 f"{_usd(r.hard_savings)} ({r.hard_savings_pct:.1f}%) | "
@@ -1087,6 +1229,7 @@ def format_comparison(results: list[ScenarioResult], output_format: OutputFormat
     lines = [
         "Higher-Education TCO Preset Comparison (5-Year Constant Dollars, OMB A-94 Real Discount)",
         "=" * 108,
+        # Align column headers for preset name, staffing, Y1 outlay, E&G, and 5-yr totals.
         f"{'Preset':<20} {'IR FTE':>6} {'Y1 One-Time':>12} {'Recurring E&G/yr':>17} {'5-Yr SaaS':>12} {'5-Yr EduOSS':>12} {'5-Yr Savings':>18}",
         "-" * 108,
     ]
@@ -1095,6 +1238,7 @@ def format_comparison(results: list[ScenarioResult], output_format: OutputFormat
         lines.append(
             f"{r.config.profile_name:<20} {r.config.ir_team_fte:>6g} "
             f"{_usd(r.oss_one_time_year1_net):>12} "
+            # Format recurring E&G delta, 5-year totals, and percentage hard savings.
             f"{_signed_usd(r.oss_recurring_annual - r.saas_recurring_annual_yr1):>17} "
             f"{_usd(r.saas_total):>12} {_usd(r.oss_total):>12} "
             f"{_usd(r.hard_savings) + f' ({r.hard_savings_pct:.1f}%)':>18}"
@@ -1103,7 +1247,15 @@ def format_comparison(results: list[ScenarioResult], output_format: OutputFormat
 
 
 def load_config_file(path: Path, base: ScenarioConfig) -> ScenarioConfig:
-    """Overlay JSON campus overrides onto a base ScenarioConfig."""
+    """Overlay JSON campus overrides onto a base ``ScenarioConfig``.
+
+    Args:
+        path: Path to a JSON file containing ``ScenarioConfig`` field overrides.
+        base: Baseline ``ScenarioConfig`` preset receiving the overrides.
+
+    Returns:
+        Updated ``ScenarioConfig`` with campus JSON overrides applied.
+    """
     raw = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError("JSON config file must contain a top-level object")
@@ -1119,7 +1271,14 @@ def load_config_file(path: Path, base: ScenarioConfig) -> ScenarioConfig:
 
 
 def _parse_owned_towers(value: str | None) -> tuple[str, ...] | None:
-    """Parse a comma-separated list of already-owned SaaS tower keys."""
+    """Parse a comma-separated list of already-owned SaaS tower keys.
+
+    Args:
+        value: Raw CLI flag string, or ``None`` if omitted.
+
+    Returns:
+        Tuple of trimmed tower keys, ``()`` for ``"none"``/empty, or ``None``.
+    """
     if value is None:
         return None
     stripped = value.strip().lower()
@@ -1130,7 +1289,11 @@ def _parse_owned_towers(value: str | None) -> tuple[str, ...] | None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Build CLI argument parser for standalone higher-ed TCO scenario modeling."""
+    """Build CLI argument parser for standalone higher-ed TCO scenario modeling.
+
+    Returns:
+        Configured ``argparse.ArgumentParser`` instance.
+    """
     parser = argparse.ArgumentParser(
         description="Higher-Education 5-Year TCO Calculator (EduOSS + Local AI vs. Commercial SaaS)",
     )
@@ -1138,6 +1301,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--profile",
         choices=tuple(PRESETS.keys()),
+        # Default to the canonical regional public university preset.
         default="regional-r2",
         help="Built-in higher-ed institutional preset (default: regional-r2)",
     )
@@ -1163,6 +1327,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--format",
         choices=("text", "markdown", "json"),
+        # Emit human-readable terminal summary unless Markdown or JSON is requested.
         default="text",
         help="Output format (default: text)",
     )
@@ -1207,7 +1372,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI entrypoint."""
+    """Run the standalone TCO calculator CLI and emit formatted scenario results.
+
+    Args:
+        argv: Optional argument list overriding ``sys.argv[1:]``.
+
+    Returns:
+        Exit status code (``0`` on success).
+    """
     parser = build_parser()
     args = parser.parse_args(argv)
     # Run all four built-in presets side by side when --compare-all is requested
@@ -1221,12 +1393,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.config is not None:
         cfg = load_config_file(args.config, cfg)
 
+    # Apply sector type and already-owned SaaS tower overrides from CLI flags.
     if args.institution_type is not None:
         cfg = replace(cfg, institution_type=str(args.institution_type))
+    # Parse comma-separated already-owned tower overrides if provided on CLI.
     parsed_owned = _parse_owned_towers(args.already_own)
     if parsed_owned is not None:
         cfg = replace(cfg, already_owned_saas_towers=parsed_owned)
+        # Scale Year-1 SaaS SI fee proportionally when not explicitly overridden.
         if args.saas_si is None:
+            # Sum full commercial software baseline across all SBITA-covered towers.
             full_sw = sum(
                 float(getattr(cfg, f"saas_{t}_annual")) for t in SOFTWARE_SBITA_TOWERS
             )
@@ -1242,47 +1418,58 @@ def main(argv: list[str] | None = None) -> int:
                     cfg,
                     saas_si_year1=round((cfg.saas_si_year1 * (active_sw / full_sw)) / 500.0) * 500.0,
                 )
+    # Apply planning horizon and OMB A-94 real discount rate overrides.
     if args.years is not None:
         cfg = replace(cfg, horizon_years=int(args.years))
     if args.discount_rate is not None:
         cfg = replace(cfg, real_discount_rate=float(args.discount_rate))
+    # Apply institutional fringe rate and real wage growth overrides.
     if args.fringe_rate is not None:
         cfg = replace(cfg, fringe_rate=float(args.fringe_rate))
     if args.labor_real_growth is not None:
         cfg = replace(cfg, labor_real_growth_rate=float(args.labor_real_growth))
+    # Apply SaaS EDU consortium discount and real annual renewal escalator overrides.
     if args.edu_discount is not None:
         cfg = replace(cfg, saas_edu_discount_rate=float(args.edu_discount))
     if args.saas_escalator is not None:
         cfg = replace(cfg, saas_annual_escalator=float(args.saas_escalator))
+    # Apply Year-1 commercial SI fee and Year 2+ BI viewer count overrides.
     if args.saas_si is not None:
         cfg = replace(cfg, saas_si_year1=float(args.saas_si))
     if args.viewers is not None:
         cfg = replace(cfg, saas_extra_viewers=int(args.viewers))
+    # Apply internal EduOSS data engineering FTE and base salary overrides.
     if args.oss_eng_fte is not None:
         cfg = replace(cfg, oss_eng_fte=float(args.oss_eng_fte))
     if args.oss_eng_base is not None:
         cfg = replace(cfg, oss_eng_base_salary=float(args.oss_eng_base))
+    # Apply commercial SaaS admin FTE and Central IT support FTE overrides.
     if args.saas_admin_fte is not None:
         cfg = replace(cfg, saas_admin_fte=float(args.saas_admin_fte))
     if args.central_it_oss_fte is not None:
         cfg = replace(cfg, central_it_oss_fte=float(args.central_it_oss_fte))
+    # Apply EduOSS VM compute and Year-1 implementation contractor overrides.
     if args.oss_vm_annual is not None:
         cfg = replace(cfg, oss_vm_annual=float(args.oss_vm_annual))
     if args.oss_y1_contractor is not None:
         cfg = replace(cfg, oss_y1_contractor=float(args.oss_y1_contractor))
+    # Apply non-labor risk contingency and Year-1 local AI hardware overrides.
     if args.contingency_rate is not None:
         cfg = replace(cfg, oss_contingency_rate=float(args.contingency_rate))
     if args.ai_hardware is not None:
         cfg = replace(cfg, oss_ai_hardware_year1=float(args.ai_hardware))
+    # Apply Year-1 capital/grant offset and Tick-Tock parallel shadow-run overlap overrides.
     if args.one_time_grant is not None:
         cfg = replace(cfg, oss_one_time_grant_offset=float(args.one_time_grant))
     if args.parallel_run_terms is not None:
         cfg = replace(cfg, parallel_run_terms=int(args.parallel_run_terms))
+    # Apply academic term cadence and enrollment headcount trajectory overrides.
     if args.terms_per_year is not None:
         cfg = replace(cfg, terms_per_year=int(args.terms_per_year))
     if args.enrollment_change is not None:
         cfg = replace(cfg, annual_enrollment_change=float(args.enrollment_change))
 
+    # Validate the resolved configuration before exporting or evaluating scenarios.
     cfg.validate()
 
     # Export resolved JSON campus configuration and exit early when requested

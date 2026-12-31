@@ -74,7 +74,15 @@ def _load_module(name: str, path: Path) -> Any:
 
 
 def build_redteam_plan(base_url: str, mode: Literal["demo", "standup"]) -> dict[str, object]:
-    """Return deterministic red-team probe plan without executing live network attacks."""
+    """Return deterministic red-team probe plan without executing live network attacks.
+
+    Args:
+        base_url: Target EduOSS portal base URL.
+        mode: Active security profile (`demo` or `standup`).
+
+    Returns:
+        Dictionary describing the planned target, mode, and ordered probe IDs.
+    """
     return {
         "base_url": base_url.rstrip("/"),
         "mode": mode,
@@ -96,6 +104,17 @@ def _probe_header_spoofing_and_edge_injection(
     env_map: dict[str, str],
     _project: str | None,
 ) -> tuple[bool, str]:
+    """Verify CRLF header sanitization, edge header stripping, and open-redirect defenses.
+
+    Args:
+        base_url: Target portal base URL to probe.
+        _mode: Security profile mode (unused by this probe).
+        env_map: Merged runtime environment variables.
+        _project: Active Compose project name if local (unused by this probe).
+
+    Returns:
+        Tuple of `(passed, summary_detail)`.
+    """
     # 1. Verify RFC 9110 header sanitization strips CR/LF/NUL and rejects invalid header names
     cleaned_hdr = sanitize_header_value("ok\r\nSet-Cookie: evil=1\x00")
     if "\r" in cleaned_hdr or "\n" in cleaned_hdr or "\x00" in cleaned_hdr:
@@ -164,6 +183,17 @@ def _probe_role_escalation_and_workspace_traversal(
     _env_map: dict[str, str],
     _project: str | None,
 ) -> tuple[bool, str]:
+    """Verify edge role gating, standup mail restrictions, and user-slug path traversal guards.
+
+    Args:
+        _base_url: Target portal base URL (unused).
+        _mode: Security profile mode (unused).
+        _env_map: Merged runtime environment variables (unused).
+        _project: Active Compose project name (unused).
+
+    Returns:
+        Tuple of `(passed, summary_detail)`.
+    """
     caddy_txt = (REPO_ROOT / "deploy" / "Caddyfile").read_text(encoding="utf-8")
     # Confirm non-admin/non-analyst roles (e.g., dean_eng) are excluded from restricted app routes
     for path_prefix in ("/dagster/*", "/dba/*", "/ide/*", "/mail/*"):
@@ -215,6 +245,17 @@ def _probe_duckdb_sql_and_prompt_injection(
     _env_map: dict[str, str],
     _project: str | None,
 ) -> tuple[bool, str]:
+    """Verify DuckDB SQL AST guardrails and FERPA small-cell suppression against injections.
+
+    Args:
+        _base_url: Target portal base URL (unused).
+        _mode: Security profile mode (unused).
+        _env_map: Merged runtime environment variables (unused).
+        _project: Active Compose project name (unused).
+
+    Returns:
+        Tuple of `(passed, summary_detail)`.
+    """
     eng = _load_module("_eduoss_redteam_eng", REPO_ROOT / "04-bi-and-analytics/ai_assistant/eduai_engine.py")
     validate_sql = eng.validate_role_scoped_sql
     suppress_cells = eng._suppress_small_cells
@@ -262,6 +303,17 @@ def _probe_ai_ddos_body_cap_and_drr_throttling(
     env_map: dict[str, str],
     _project: str | None,
 ) -> tuple[bool, str]:
+    """Verify AI residency defaults, 64KB body cap, unauth flood blocks, and queue throttling.
+
+    Args:
+        base_url: Target portal base URL to probe.
+        _mode: Security profile mode (unused).
+        env_map: Merged runtime environment variables.
+        _project: Active Compose project name (unused).
+
+    Returns:
+        Tuple of `(passed, summary_detail)`.
+    """
     # 1. Verify single-residency config defaults
     ai_cfg = AiRuntimeConfig()
     if ai_cfg.residency_policy != "single_residency" or ai_cfg.max_loaded_models != 1 or ai_cfg.num_parallel != 1:
@@ -318,6 +370,7 @@ def _probe_ai_ddos_body_cap_and_drr_throttling(
     executed_users: list[str] = []
 
     def _controlled_runner(question: str, _role: str) -> dict[str, object]:
+        """Block on the test event gate before returning a synthetic query result."""
         executed_users.append(question)
         gate.wait(timeout=2.0)
         return {"sql": "SELECT 1", "rows": [], "preview": [], "decider": {"verdict": "ALLOW"}}
@@ -372,6 +425,17 @@ def _probe_container_posture_ro_tamper_and_egress_isolation(
     _env_map: dict[str, str],
     project: str | None,
 ) -> tuple[bool, str]:
+    """Verify CIS/NIST Compose posture, read-only mounts, docker.sock absence, and egress blocks.
+
+    Args:
+        _base_url: Target portal base URL (unused).
+        _mode: Security profile mode (unused).
+        _env_map: Merged runtime environment variables (unused).
+        project: Active local Docker Compose project name, or None for remote runs.
+
+    Returns:
+        Tuple of `(passed, summary_detail)`.
+    """
     # 1. Static CIS/NIST Compose + Dockerfile hardening audit
     issues = audit_compose_hardening(REPO_ROOT)
     if issues:
@@ -440,6 +504,14 @@ REDTEAM_PROBES: tuple[tuple[str, RedTeamProbeFn], ...] = (
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI entrypoint for the EduOSS adversarial security red-team suite.
+
+    Args:
+        argv: Optional CLI argument list overriding `sys.argv[1:]`.
+
+    Returns:
+        Exit code `0` when all selected probes pass, or `1` otherwise.
+    """
     parser = argparse.ArgumentParser(description="Run the EduOSS Adversarial Security Red-Team Suite.")
     parser.add_argument("--base-url", default="", help="Target Center Node base URL (default from .env)")
     parser.add_argument("--mode", choices=("auto", "demo", "standup"), default="auto", help="Security profile mode")
@@ -465,6 +537,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(build_redteam_plan(base_url, eff_mode), indent=2))
         return 0
 
+    # Detect active local Compose project and filter requested probe IDs.
     project = detect_active_compose_project(target_base_url=base_url)
     only_set = set(args.only)
     selected = [(pid, fn) for pid, fn in REDTEAM_PROBES if not only_set or pid in only_set]
@@ -472,6 +545,7 @@ def main(argv: list[str] | None = None) -> int:
     # Map effective security mode to its corresponding verification attestation tier.
     ledger_p = Path(args.ledger_path)
     tier: AttestationTier = "tier3_operator_cutover" if eff_mode == "standup" else "tier2_live_local"
+    # Execute each selected red-team probe and optionally append ledger attestations.
     for pid, fn in selected:
         t0 = time.monotonic()
         # Capture unexpected probe exceptions as structured FAIL attestations.

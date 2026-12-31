@@ -1,4 +1,4 @@
-"""SQLite WAL + SHA-256 hash-chained store and scheduling/reporting engine for `/projects/` (#301)."""
+"""SQLite WAL + SHA-256 hash-chained store and scheduling/reporting engine for `/projects/`."""
 
 from __future__ import annotations
 
@@ -57,6 +57,15 @@ def _utc_now_iso() -> str:
 
 
 def _slugify(raw: str, prefix: str = "ep") -> str:
+    """Normalize arbitrary text into a URL-safe lowercase Epic or cycle slug.
+
+    Args:
+        raw: Source title or cycle identifier string.
+        prefix: Prefix applied when `raw` is empty or starts with non-alphanumeric text.
+
+    Returns:
+        Bounded slug string up to 52 characters (or `<prefix>-<hex>` fallback).
+    """
     cleaned = _SLUG_CLEAN_RE.sub("-", raw.strip().lower()).strip("-")[:52]
     if not cleaned:
         return f"{prefix}-{uuid.uuid4().hex[:8]}"
@@ -67,6 +76,15 @@ def _slugify(raw: str, prefix: str = "ep") -> str:
 
 
 def _percentile(values: list[float], pct: float) -> float:
+    """Compute a linearly interpolated percentile over numeric observations.
+
+    Args:
+        values: Sample duration values.
+        pct: Target quantile in `[0.0, 1.0]`.
+
+    Returns:
+        Rounded percentile value, or `0.0` when `values` is empty.
+    """
     if not values:
         return 0.0
     # Sort observations so rank-based quantiles are deterministic regardless of input order.
@@ -86,6 +104,15 @@ def _percentile(values: list[float], pct: float) -> float:
 
 
 def _add_business_days(start: date, business_days: int) -> date:
+    """Advance `start` forward by `business_days` Monday-Friday weekdays.
+
+    Args:
+        start: Anchor calendar date.
+        business_days: Non-negative weekday count to advance.
+
+    Returns:
+        Resulting weekday `date`.
+    """
     cur = start
     remaining = max(0, business_days)
     # Step one calendar day at a time and decrement only on weekdays (Mon=0 through Fri=4).
@@ -98,6 +125,15 @@ def _add_business_days(start: date, business_days: int) -> date:
 
 
 def _business_days_between(start_s: str, end_s: str) -> float:
+    """Count Monday-Friday weekdays elapsed between two ISO date strings.
+
+    Args:
+        start_s: ISO start date/timestamp string.
+        end_s: ISO end date/timestamp string.
+
+    Returns:
+        Elapsed weekday count as float (`0.0` if invalid or reversed).
+    """
     if not start_s or not end_s:
         return 0.0
     # Parse only the leading YYYY-MM-DD portion so full UTC timestamps are accepted cleanly.
@@ -121,7 +157,11 @@ def _business_days_between(start_s: str, end_s: str) -> float:
 
 
 def load_sop_catalog() -> list[dict[str, Any]]:
-    """Load declarative SOP runbook definitions via `cookbook_builder.metadata.load_sop_specs()`."""
+    """Load declarative SOP runbook definitions via `cookbook_builder.metadata.load_sop_specs()`.
+
+    Returns:
+        List of normalized SOP runbook dictionaries sorted by ID.
+    """
     ticketing_dir = str(REPO_ROOT / "05-service-delivery-and-pm" / "ticketing")
     if ticketing_dir not in sys.path:
         sys.path.insert(0, ticketing_dir)
@@ -171,6 +211,11 @@ class ProjectsStore:
     """SQLite WAL persistence layer with hash-chained audit history for `/projects/`."""
 
     def __init__(self, db_path: Path | None = None) -> None:
+        """Initialize the Projects SQLite WAL store and create missing schema tables.
+
+        Args:
+            db_path: Optional override path for the SQLite database file.
+        """
         self.db_path = (db_path or Path(os.getenv("EDUOSS_PROJECTS_DB", str(DEFAULT_PROJECTS_DB_PATH)))).resolve()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_schema()
@@ -179,6 +224,7 @@ class ProjectsStore:
         return open_sqlite(self.db_path, timeout=15.0, store_name="projects")
 
     def _init_schema(self) -> None:
+        """Create Projects tables and seed the default S/M/L EffortScaleConfig if absent."""
         with self._connect() as con:
             # Execute idempotent DDL covering Epics, dependencies, links, scales, and audit log.
             con.executescript(
@@ -292,6 +338,21 @@ class ProjectsStore:
         summary: str,
         payload: dict[str, Any],
     ) -> str:
+        """Append a SHA-256 hash-chained audit record inside an open SQLite transaction.
+
+        Args:
+            con: Open SQLite connection.
+            actor_email: Authenticated actor email address.
+            actor_role: Active RBAC role slug.
+            entity_type: Target entity type (`epic`, `effort_scale`, `epic_link`, etc.).
+            entity_id: Target entity identifier.
+            action: Mutation verb label.
+            summary: Concise human-readable activity summary.
+            payload: Structured mutation payload snapshot.
+
+        Returns:
+            Hexadecimal SHA-256 digest of the appended audit row.
+        """
         prev_row = con.execute("SELECT entry_sha256 FROM projects_audit_log ORDER BY seq DESC LIMIT 1").fetchone()
         prev_hash = str(prev_row["entry_sha256"]) if prev_row else "GENESIS"
         ts = _utc_now_iso()
@@ -327,7 +388,11 @@ class ProjectsStore:
         return entry_hash
 
     def verify_audit_chain(self) -> tuple[bool, int]:
-        """Verify integrity of the SHA-256 hash-chained `projects_audit_log`."""
+        """Verify integrity of the SHA-256 hash-chained `projects_audit_log`.
+
+        Returns:
+            Tuple of `(is_valid, total_entry_count)`.
+        """
         with self._connect() as con:
             rows = con.execute("SELECT * FROM projects_audit_log ORDER BY seq ASC").fetchall()
         expected_prev = "GENESIS"
@@ -361,7 +426,14 @@ class ProjectsStore:
         return True, len(rows)
 
     def get_effort_scale(self, scale_id: str = "default") -> EffortScaleConfig:
-        """Fetch an EffortScaleConfig by ID, falling back to `default`."""
+        """Fetch an EffortScaleConfig by ID, falling back to `default`.
+
+        Args:
+            scale_id: Effort scale identifier to look up.
+
+        Returns:
+            Validated `EffortScaleConfig` instance.
+        """
         with self._connect() as con:
             row = con.execute("SELECT config_json FROM effort_scales WHERE scale_id = ?", (scale_id,)).fetchone()
             if row is None and scale_id != "default":
@@ -372,7 +444,11 @@ class ProjectsStore:
         return EffortScaleConfig.model_validate_json(str(row["config_json"]))
 
     def list_effort_scales(self) -> list[dict[str, Any]]:
-        """List all configured EffortScaleConfig definitions with formatted band labels."""
+        """List all configured EffortScaleConfig definitions with formatted band labels.
+
+        Returns:
+            List of effort scale dictionaries ordered by `scale_id`.
+        """
         with self._connect() as con:
             rows = con.execute("SELECT config_json, updated_by, updated_at_utc FROM effort_scales ORDER BY scale_id").fetchall()
         out: list[dict[str, Any]] = []
@@ -394,7 +470,16 @@ class ProjectsStore:
         actor_email: str = "system",
         actor_role: str = "admin",
     ) -> dict[str, Any]:
-        """Persist a validated EffortScaleConfig and record a hash-chained audit entry."""
+        """Persist a validated EffortScaleConfig and record a hash-chained audit entry.
+
+        Args:
+            scale: Validated `EffortScaleConfig` payload to store.
+            actor_email: Authenticated actor email address.
+            actor_role: Active RBAC role slug.
+
+        Returns:
+            Serialized scale dictionary decorated with `band_labels`.
+        """
         now = _utc_now_iso()
         # Upsert the JSON configuration and write an audit event inside the same transaction.
         with self._connect() as con:
@@ -429,6 +514,16 @@ class ProjectsStore:
         return dump
 
     def _would_create_cycle(self, con: sqlite3.Connection, epic_id: str, new_deps: list[str]) -> bool:
+        """Check whether replacing `epic_id` dependencies with `new_deps` introduces a cycle.
+
+        Args:
+            con: Open SQLite connection.
+            epic_id: Target Epic identifier.
+            new_deps: Proposed predecessor Epic IDs.
+
+        Returns:
+            True if a dependency cycle would be created.
+        """
         # Check if epic_id is reachable from any node in new_deps via existing dependencies.
         adj: dict[str, list[str]] = defaultdict(list)
         for r in con.execute("SELECT epic_id, depends_on_epic_id FROM epic_dependencies").fetchall():
@@ -452,7 +547,11 @@ class ProjectsStore:
         return False
 
     def get_valid_tag_vocabulary(self) -> list[str]:
-        """Return sorted valid Epic tags derived from canonical defaults, `sop_specs.yaml`, and Effort Scales."""
+        """Return sorted valid Epic tags derived from canonical defaults, `sop_specs.yaml`, and Effort Scales.
+
+        Returns:
+            Sorted list of lowercase allowed Epic tag strings.
+        """
         vocab: set[str] = set(BASE_VALID_TAGS)
         for scale in self.list_effort_scales():
             for band in scale.get("bands") or []:
@@ -478,7 +577,18 @@ class ProjectsStore:
         depends_on: list[str] | None = None,
         expected_updated_at: str = "",
     ) -> dict[str, Any]:
-        """Validate via `EpicSpec`, persist Epic + optional dependencies, and append audit trail."""
+        """Validate via `EpicSpec`, persist Epic + optional dependencies, and append audit trail.
+
+        Args:
+            payload: Raw Epic attributes dictionary.
+            actor_email: Authenticated actor email address.
+            actor_role: Active RBAC role slug.
+            depends_on: Optional list of predecessor Epic IDs replacing existing edges.
+            expected_updated_at: Optional optimistic-concurrency timestamp guard.
+
+        Returns:
+            Hydrated Epic dictionary after persistence.
+        """
         raw = dict(payload)
         if not str(raw.get("epic_id") or "").strip():
             raw["epic_id"] = _slugify(str(raw.get("title") or "epic"))
@@ -668,7 +778,18 @@ class ProjectsStore:
         actor_email: str = "system",
         actor_role: str = "admin",
     ) -> dict[str, Any]:
-        """Update an Epic's timeline dates cleanly (used by Gantt drag-reschedule and edge-resize)."""
+        """Update an Epic's timeline dates cleanly (used by Gantt drag-reschedule and edge-resize).
+
+        Args:
+            epic_id: Target Epic identifier.
+            start_date: ISO-8601 start date string.
+            target_end_date: ISO-8601 end date string.
+            actor_email: Authenticated actor email address.
+            actor_role: Active RBAC role slug.
+
+        Returns:
+            Updated hydrated Epic dictionary.
+        """
         d0 = date.fromisoformat(start_date.strip())
         d1 = date.fromisoformat(target_end_date.strip())
         if d1 < d0:
@@ -701,7 +822,16 @@ class ProjectsStore:
         return self.get_epic(epic_id) or {}
 
     def delete_epic(self, epic_id: str, *, actor_email: str = "system", actor_role: str = "admin") -> tuple[bool, list[str]]:
-        """Delete a non-statutory Epic (blocking `statutory_permanent` hard-deletes) and return detached ticket IDs."""
+        """Delete a non-statutory Epic (blocking `statutory_permanent` hard-deletes) and return detached ticket IDs.
+
+        Args:
+            epic_id: Target Epic identifier.
+            actor_email: Authenticated actor email address.
+            actor_role: Active RBAC role slug.
+
+        Returns:
+            Tuple of `(deleted_bool, detached_frappe_ticket_ids)`.
+        """
         with self._connect() as con:
             # Fetch retention classification before deleting to protect statutory compliance records.
             row = con.execute(
@@ -743,7 +873,15 @@ class ProjectsStore:
         return True, linked_tids
 
     def get_checklist_overrides(self, epic_id: str, page_path: str) -> dict[int, bool]:
-        """Return per-Epic SOP checklist completion overrides (keeping Cookbook Markdown templates clean across cycles)."""
+        """Return per-Epic SOP checklist completion overrides (keeping Cookbook Markdown templates clean across cycles).
+
+        Args:
+            epic_id: Target Epic identifier.
+            page_path: Relative Cookbook SOP Markdown page path.
+
+        Returns:
+            Mapping of 0-based checklist item indices to boolean checked states.
+        """
         with self._connect() as con:
             # Scope lookup strictly by Epic ID and Cookbook page path.
             rows = con.execute(
@@ -764,7 +902,17 @@ class ProjectsStore:
         actor_email: str = "system",
         actor_role: str = "admin",
     ) -> None:
-        """Persist per-Epic checklist item state in SQLite WAL and append to tamper-evident audit chain."""
+        """Persist per-Epic checklist item state in SQLite WAL and append to tamper-evident audit chain.
+
+        Args:
+            epic_id: Target Epic identifier.
+            page_path: Relative Cookbook SOP Markdown page path.
+            item_index: 0-based checklist step index.
+            checked: Desired completion boolean.
+            item_text: Optional step label recorded in the audit summary.
+            actor_email: Authenticated actor email address.
+            actor_role: Active RBAC role slug.
+        """
         now = _utc_now_iso()
         with self._connect() as con:
             # Verify the parent Epic exists before writing checklist state.
@@ -799,7 +947,11 @@ class ProjectsStore:
             )
 
     def export_snapshot(self) -> dict[str, Any]:
-        """Emit lossless portable JSON snapshot of all Epics, scales, checklist state, and audit chain status (#349/#350)."""
+        """Emit lossless portable JSON snapshot of all Epics, scales, checklist state, and audit chain status.
+
+        Returns:
+            Versioned snapshot dictionary suitable for backup or migration export.
+        """
         ok_chain, audit_count = self.verify_audit_chain()
         with self._connect() as con:
             checks = [
@@ -840,7 +992,21 @@ class ProjectsStore:
         actor_email: str = "system",
         actor_role: str = "admin",
     ) -> dict[str, Any]:
-        """Attach a Frappe ticket, Cookbook SOP page, or platform artifact link to an Epic."""
+        """Attach a Frappe ticket, Cookbook SOP page, or platform artifact link to an Epic.
+
+        Args:
+            epic_id: Target Epic identifier.
+            link_type: Controlled artifact link category.
+            ref_id: External artifact or ticket identifier.
+            label: Optional display label.
+            url: Optional deep-link URL.
+            meta: Optional JSON metadata dictionary.
+            actor_email: Authenticated actor email address.
+            actor_role: Active RBAC role slug.
+
+        Returns:
+            Normalized link dictionary with assigned `link_id`.
+        """
         if link_type not in _VALID_LINK_TYPES:
             raise ValueError(f"Unsupported link_type {link_type!r}.")
         # Trim and cap ref_id length to prevent oversized keys in the unique link index.
@@ -911,7 +1077,17 @@ class ProjectsStore:
         actor_email: str = "system",
         actor_role: str = "admin",
     ) -> dict[str, str] | None:
-        """Detach a link from an Epic, record an audit entry, and return the removed link metadata."""
+        """Detach a link from an Epic, record an audit entry, and return the removed link metadata.
+
+        Args:
+            epic_id: Parent Epic identifier.
+            link_id: Link primary key to remove.
+            actor_email: Authenticated actor email address.
+            actor_role: Active RBAC role slug.
+
+        Returns:
+            Removed link metadata dictionary, or None if not found.
+        """
         with self._connect() as con:
             # Verify the link belongs to the specified Epic before deleting it.
             row = con.execute(
@@ -945,6 +1121,17 @@ class ProjectsStore:
         links: list[dict[str, Any]],
         scale: EffortScaleConfig,
     ) -> dict[str, Any]:
+        """Hydrate a SQLite `epics` row with dependencies, links, and derived schedule.
+
+        Args:
+            row: SQLite row from `epics`.
+            deps: Predecessor Epic IDs.
+            links: Attached artifact link dictionaries.
+            scale: Resolved `EffortScaleConfig` for schedule projection.
+
+        Returns:
+            Full hydrated Epic dictionary.
+        """
         tags = json.loads(str(row["tags_json"] or "[]"))
         epic_dict: dict[str, Any] = {
             # Populate primary slug identifier, display title, and narrative description.
@@ -986,7 +1173,14 @@ class ProjectsStore:
         return epic_dict
 
     def get_epic(self, epic_id: str) -> dict[str, Any] | None:
-        """Fetch a single Epic with dependencies, links, and derived schedule."""
+        """Fetch a single Epic with dependencies, links, and derived schedule.
+
+        Args:
+            epic_id: Target Epic identifier.
+
+        Returns:
+            Hydrated Epic dictionary, or None if absent.
+        """
         with self._connect() as con:
             # Look up the base Epic record and return early when absent.
             row = con.execute("SELECT * FROM epics WHERE epic_id = ?", (epic_id,)).fetchone()
@@ -1024,7 +1218,14 @@ class ProjectsStore:
         return self._row_to_epic(row, deps, links, scale)
 
     def list_epics(self, *, owner_office: str = "") -> list[dict[str, Any]]:
-        """List all Epics (optionally scoped to `owner_office`) ordered by start date."""
+        """List all Epics (optionally scoped to `owner_office`) ordered by start date.
+
+        Args:
+            owner_office: Optional institutional office filter (`all` or blank returns all).
+
+        Returns:
+            List of hydrated Epic dictionaries ordered by start date and title.
+        """
         with self._connect() as con:
             # Filter by owner_office while still including campus-wide Epics with blank ownership.
             if owner_office and owner_office != "all":
@@ -1070,7 +1271,15 @@ class ProjectsStore:
         return out
 
     def list_audit_events(self, *, entity_id: str = "", limit: int = 30) -> list[dict[str, Any]]:
-        """Return recent hash-chained audit entries (optionally filtered to one Epic)."""
+        """Return recent hash-chained audit entries (optionally filtered to one Epic).
+
+        Args:
+            entity_id: Optional Epic or scale identifier filter.
+            limit: Maximum number of audit rows to return (clamped to 1..200).
+
+        Returns:
+            List of audit event dictionaries ordered newest first.
+        """
         with self._connect() as con:
             # Query newest audit rows first, clamping page size to prevent unbounded responses.
             if entity_id:
@@ -1118,7 +1327,24 @@ class ProjectsStore:
         actor_role: str = "ir_analyst_user",
         cookbook_public_url: str = "/cookbook",
     ) -> dict[str, Any]:
-        """Instantiate an Epic from a `sop_specs.yaml` runbook or custom Cookbook checklist page."""
+        """Instantiate an Epic from a `sop_specs.yaml` runbook or custom Cookbook checklist page.
+
+        Args:
+            sop_id: Optional SOP identifier from `sop_specs.yaml`.
+            cookbook_path: Optional custom Cookbook page path when `sop_id` is omitted.
+            cookbook_title: Optional display title for custom Cookbook SOP cycles.
+            cycle_label: Term/cycle label used to build deterministic slug and title.
+            academic_term: Academic term code stored on the Epic.
+            owner_office: Institutional owner office slug.
+            start_date_s: Optional ISO start date override.
+            target_end_date_s: Optional ISO target end date override.
+            actor_email: Authenticated actor email address.
+            actor_role: Active RBAC role slug.
+            cookbook_public_url: Public Cookbook base URL prefix for SOP links.
+
+        Returns:
+            Hydrated Epic dictionary annotated with `already_exists` boolean.
+        """
         spec: dict[str, Any] | None = None
         # Resolve the SOP definition either from the canonical catalog or a custom Cookbook page.
         if sop_id.strip():
@@ -1229,7 +1455,18 @@ class ProjectsStore:
         sop_id: str = "SOP-01",
         actor_email: str = "dagster-sensor@eduoss.local",
     ) -> tuple[dict[str, Any], bool]:
-        """Idempotently spawn a `T - 30d` Recurring Filing Epic tagged `statutory_permanent` (#301 / #302)."""
+        """Idempotently spawn a `T - 30d` Recurring Filing Epic tagged `statutory_permanent`.
+
+        Args:
+            cycle_code: Statutory filing cycle identifier (e.g. `ipeds_ef`).
+            term_code: Academic term code for the filing cycle.
+            window_open_date: ISO opening date of the statutory filing window.
+            sop_id: SOP runbook identifier linked to this cycle.
+            actor_email: System/sensor actor email recorded in audit logs.
+
+        Returns:
+            Tuple of `(epic_dict, created_bool)`.
+        """
         slug = _slugify(f"{cycle_code}-{term_code}")
         existing = self.get_epic(slug)
         if existing is not None:
@@ -1287,7 +1524,14 @@ class ProjectsStore:
         return self.get_epic(slug) or epic, True
 
     def seed_starter_epics(self, *, force: bool = False) -> list[str]:
-        """Seed realistic Higher-Ed demo Epics linked to Frappe, Cookbook, Superset, and MLflow (skipped in prod)."""
+        """Seed realistic Higher-Ed demo Epics linked to Frappe, Cookbook, Superset, and MLflow (skipped in prod).
+
+        Args:
+            force: When True, seed starter Epics even in production or non-empty stores.
+
+        Returns:
+            List of seeded `epic_id` strings.
+        """
         if is_production_env() and not force:
             return []
         if not force and self.list_epics():
@@ -1544,7 +1788,14 @@ DEFAULT_ZOOM_FORWARD_DAYS: dict[str, int] = {"month": 30, "quarter": 90, "term":
 
 
 def _fiscal_quarter_bounds(today: date) -> tuple[date, date, str]:
-    """Return exact Higher-Ed fiscal quarter bounds (`Q1: Jul-Sep`, `Q2: Oct-Dec`, `Q3: Jan-Mar`, `Q4: Apr-Jun`)."""
+    """Return exact Higher-Ed fiscal quarter bounds (`Q1: Jul-Sep`, `Q2: Oct-Dec`, `Q3: Jan-Mar`, `Q4: Apr-Jun`).
+
+    Args:
+        today: Reference calendar date.
+
+    Returns:
+        Tuple of `(quarter_start_date, quarter_end_date, fy_quarter_label)`.
+    """
     fy_num = today.year + 1 if today.month >= 7 else today.year
     fy_q = ((today.month - 7 + 12) % 12) // 3 + 1
     q_start_months = {1: (today.year, 7), 2: (today.year, 10), 3: (today.year, 1), 4: (today.year, 4)}
@@ -1563,7 +1814,17 @@ def compute_calendar_zoom_windows(
     lookback_days: dict[str, int] | None = None,
     forward_days: dict[str, int] | None = None,
 ) -> dict[str, dict[str, str]]:
-    """Compute calendar-anchored `month`, `quarter`, `term`, and `year` windows with rolling lookback buffers."""
+    """Compute calendar-anchored `month`, `quarter`, `term`, and `year` windows with rolling lookback buffers.
+
+    Args:
+        today: Reference calendar date.
+        milestones: Institutional academic calendar milestone dictionaries.
+        lookback_days: Optional per-zoom lookback day overrides.
+        forward_days: Optional per-zoom forward horizon day overrides.
+
+    Returns:
+        Mapping of zoom keys (`month`, `quarter`, `term`, `year`) to `{start, end, label}`.
+    """
     lb = {**DEFAULT_ZOOM_LOOKBACK_DAYS, **(lookback_days or {})}
     fw = {**DEFAULT_ZOOM_FORWARD_DAYS, **(forward_days or {})}
 
@@ -1632,7 +1893,16 @@ def compute_report_window_bounds(
     window_kind: ReportWindowKind,
     milestones: list[dict[str, Any]] | None = None,
 ) -> tuple[date, date, str]:
-    """Resolve exact institutional reporting bounds (`Monthly`, `Quarterly`, `Term`, `Fiscal Year`) for Work Reports."""
+    """Resolve exact institutional reporting bounds (`Monthly`, `Quarterly`, `Term`, `Fiscal Year`) for Work Reports.
+
+    Args:
+        today: Reference calendar date.
+        window_kind: Reporting window mode (`monthly`, `quarterly`, `academic_term`, `fiscal_year`, `custom`).
+        milestones: Optional calendar milestones used to anchor `academic_term`.
+
+    Returns:
+        Tuple of `(window_start, window_end, period_label)`.
+    """
     if window_kind == "monthly":
         m_start = today.replace(day=1)
         # Advance to the first day of the following month while handling December rollover.
@@ -1663,7 +1933,16 @@ def compute_derived_schedule(
     *,
     blackout_dates: set[str] | None = None,
 ) -> dict[str, Any]:
-    """Compute `active_days = effort_days / epic_fte + coordination_buffer` and projected end date."""
+    """Compute `active_days = effort_days / epic_fte + coordination_buffer` and projected end date.
+
+    Args:
+        epic: Epic attributes dictionary.
+        scale: Active `EffortScaleConfig` sizing definition.
+        blackout_dates: Optional set of ISO campus blackout dates (`YYYY-MM-DD`).
+
+    Returns:
+        Dictionary of band label, effort days, buffer days, projected finish, and blackout count.
+    """
     band_name = str(epic.get("effort_band") or "").strip()
     band_spec = next((b for b in scale.bands if b.band.lower() == band_name.lower()), None)
     effort_days = band_spec.normalized_days(scale.conversions) if (band_spec and scale.mode != "none") else 0.0
@@ -1719,7 +1998,16 @@ def compute_epic_rollup(
     checklist_items: list[dict[str, Any]],
     status: str,
 ) -> dict[str, int]:
-    """Compute live `% complete` rollup across linked Frappe tickets and Cookbook SOP checkboxes."""
+    """Compute live `% complete` rollup across linked Frappe tickets and Cookbook SOP checkboxes.
+
+    Args:
+        ticket_items: Linked Frappe ticket metadata dictionaries.
+        checklist_items: Linked Cookbook SOP checklist step dictionaries.
+        status: Fallback Epic lifecycle status when no artifacts are linked.
+
+    Returns:
+        Dictionary containing total/completed counts, percentage, and ticket/checklist breakdowns.
+    """
     t_total = len(ticket_items)
     t_done = sum(
         1 for t in ticket_items if str(t.get("status") or "").lower() in {"closed", "resolved", "qa", "archived"}
@@ -1766,7 +2054,24 @@ def compute_work_report(
     milestones: list[dict[str, Any]] | None = None,
     as_of_date: date | None = None,
 ) -> WorkReportSummary:
-    """Compute zero-blame Office/Category/Tag executive Work Report scoped to the selected calendar window."""
+    """Compute zero-blame Office/Category/Tag executive Work Report scoped to the selected calendar window.
+
+    Args:
+        epics: Hydrated Epic dictionaries.
+        scale: Active `EffortScaleConfig` used for band calibration.
+        frappe_tickets: Optional Frappe Helpdesk ticket dictionaries.
+        window_kind: Reporting window granularity.
+        period_label: Optional custom period label override.
+        academic_term: Optional academic term label included in the report.
+        owner_office: Institutional office scope filter (`all` or office slug).
+        kb_deflection_views: Knowledge base self-service deflection view count.
+        small_bucket_threshold: Minimum count below which buckets roll into `Other (grouped)`.
+        milestones: Optional calendar milestones used to resolve academic term bounds.
+        as_of_date: Optional reference date override for deterministic reporting.
+
+    Returns:
+        Validated `WorkReportSummary` aggregate report model.
+    """
     today_dt = as_of_date or datetime.now(UTC).date()
     w_start, w_end, default_period_lbl = compute_report_window_bounds(today_dt, window_kind, milestones)
     # Replace generic dropdown placeholder strings with exact calendar date ranges.
@@ -1777,6 +2082,15 @@ def compute_work_report(
     )
 
     def _overlaps(start_s: str, end_s: str) -> bool:
+        """Return True if `[start_s, end_s]` intersects the active reporting window.
+
+        Args:
+            start_s: ISO start date/timestamp string.
+            end_s: ISO end date/timestamp string.
+
+        Returns:
+            True when the date span overlaps `[w_start, w_end]`.
+        """
         try:
             d0 = date.fromisoformat(start_s[:10]) if start_s else None
         except ValueError:
@@ -1913,6 +2227,14 @@ def compute_work_report(
 
     # Privacy-preserving bucket rollup for lean 2-FTE teams (`small_bucket_threshold`).
     def _mask_small_buckets(counts: Counter[str]) -> dict[str, int]:
+        """Group counts below `small_bucket_threshold` into `Other (grouped)` for privacy.
+
+        Args:
+            counts: Raw category/tag counter mapping.
+
+        Returns:
+            Privacy-masked dictionary of category counts.
+        """
         if small_bucket_threshold <= 0:
             return dict(counts)
         masked: dict[str, int] = {}

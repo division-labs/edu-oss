@@ -674,6 +674,7 @@ def default_rbac_starter_templates(preset: ShopPresetName = "regional_6_fte") ->
             # Axis 3: All statutory, dual-control, ML, dbt, and cookbook publishing gates.
             workflows=WorkflowGatesMatrix(
                 statutory_trigger=True, statutory_download=True, statutory_approve=True,
+                # Grant dual-control restatement, quarantine, ML promotion, and dbt deploy gates.
                 restatement_dual_approve=True, quarantine_resolve=True, ml_promote=True,
                 ai_algorithms_sandbox_author=True, dbt_deploy=True, cookbook_publish=True,
                 cookbook_offices=["all"], helpdesk_queues=["all"],

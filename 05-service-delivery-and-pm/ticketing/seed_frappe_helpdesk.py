@@ -57,7 +57,11 @@ COOKBOOK_URL = os.getenv("COOKBOOK_URL", "http://127.0.0.1:3080").rstrip("/")
 
 
 def resolve_public_urls() -> dict[str, str]:
-    """Resolve browser-facing public URLs, falling back to internal/local URLs in dev."""
+    """Resolve browser-facing public URLs, falling back to internal/local URLs in dev.
+
+    Returns:
+        Dictionary mapping service keys to normalized public base URLs.
+    """
     frappe_base = os.getenv("FRAPPE_URL", "http://127.0.0.1:8089").rstrip("/")
     superset_base = os.getenv("SUPERSET_URL", "http://127.0.0.1:8088").rstrip("/")
     dagster_base = os.getenv("DAGSTER_URL", "http://127.0.0.1:3000").rstrip("/")
@@ -116,6 +120,12 @@ class FrappeClient(SharedFrappeClient):
         super().__init__(base_url, username, password, timeout=30)
 
     def ensure_team(self, team_name: str, members: list[str] | None = None) -> None:
+        """Create or update an ``HD Team`` document and its assigned agent roster.
+
+        Args:
+            team_name: Unique Frappe Helpdesk team queue identifier.
+            members: Optional list of user email IDs assigned to the team.
+        """
         users = [{"user": u} for u in (members or ["Administrator"])]
         # Query existing `HD Team` document matching `team_name`.
         r = self.session.get(
@@ -157,6 +167,21 @@ class FrappeClient(SharedFrappeClient):
         *,
         overwrite_existing: bool = False,
     ) -> str:
+        """Idempotently ensure an ``HD Ticket`` exists for ``subject``.
+
+        Args:
+            subject: Ticket subject line used as the natural idempotency key.
+            description: HTML or plain-text ticket description body.
+            priority: Priority level (e.g., ``"Urgent"``, ``"High"``, ``"Medium"``, ``"Low"``).
+            agent_group: Assigned Domain Steward ``HD Team`` name.
+            raised_by: Requester email address.
+            status: Desired workflow column (``"Open"``, ``"In Progress"``, ``"On Hold"``, ``"QA"``, ``"Closed"``).
+            ticket_type: Frappe ``HD Ticket Type`` classification.
+            overwrite_existing: Whether to overwrite existing tickets in place.
+
+        Returns:
+            Frappe ``HD Ticket`` document name/ID.
+        """
         payload = {
             "subject": subject,
             "description": description,
@@ -215,6 +240,12 @@ class FrappeClient(SharedFrappeClient):
         return tname
 
     def ensure_ticket_assignment(self, ticket_id: str, assignee: str = "ir_analyst@eduoss.local") -> None:
+        """Assign ``ticket_id`` to an agent user via Frappe's ``assign_to.add`` RPC.
+
+        Args:
+            ticket_id: Target ``HD Ticket`` document name.
+            assignee: Agent user email assigned to the ticket.
+        """
         self.session.post(
             f"{self.base_url}/api/method/frappe.desk.form.assign_to.add",
             json={"doctype": "HD Ticket", "name": ticket_id, "assign_to": [assignee]},
@@ -228,6 +259,14 @@ class FrappeClient(SharedFrappeClient):
         commented_by: str = "ir_analyst@eduoss.local",
         is_pinned: int = 0,
     ) -> None:
+        """Idempotently attach an internal steward comment to ``ticket_id``.
+
+        Args:
+            ticket_id: Target ``HD Ticket`` document name.
+            content: Markdown or plain-text comment normalized to TipTap HTML.
+            commented_by: Author email recorded on the internal comment.
+            is_pinned: Whether to pin the comment atop the ticket activity stream.
+        """
         r = self.session.get(
             f"{self.base_url}/api/resource/HD Ticket Comment",
             # Filter existing internal comments belonging to `ticket_id`.
@@ -268,6 +307,15 @@ class FrappeClient(SharedFrappeClient):
         sender: str = "ir_analyst@eduoss.local",
         sent_or_received: str = "Sent",
     ) -> None:
+        """Idempotently post an email ``Communication`` reply on ``ticket_id``.
+
+        Args:
+            ticket_id: Target ``HD Ticket`` document name.
+            subject: Original ticket subject prefixed with ``"Re: "``.
+            content: Markdown or plain-text reply normalized to TipTap HTML.
+            sender: Email sender recorded on the ``Communication`` record.
+            sent_or_received: Direction flag (``"Sent"`` or ``"Received"``).
+        """
         r = self.session.get(
             f"{self.base_url}/api/resource/Communication",
             # Query Email/Communication records linked to `HD Ticket` `ticket_id`.
@@ -312,6 +360,16 @@ class FrappeClient(SharedFrappeClient):
         parent_article_category: str | None = None,
         is_group: int = 0,
     ) -> str:
+        """Upsert an ``HD Article Category`` node and optional parent hierarchy.
+
+        Args:
+            category_name: Display name of the Knowledge Base category.
+            parent_article_category: Optional parent category document name.
+            is_group: ``1`` if category acts as a group container, else ``0``.
+
+        Returns:
+            Frappe ``HD Article Category`` document name.
+        """
         r = self.session.get(
             f"{self.base_url}/api/resource/HD Article Category",
             # Filter by exact category_name so repeated seeding stays idempotent.
@@ -355,6 +413,19 @@ class FrappeClient(SharedFrappeClient):
         placeholders: Mapping[str, str] | None = None,
         overwrite_existing: bool = True,
     ) -> str:
+        """Publish or update a Knowledge Base ``HD Article`` rendered as TipTap HTML.
+
+        Args:
+            title: Exact KB article title used as idempotency lookup key.
+            markdown_text: Markdown article body rendered into TipTap HTML.
+            category: Target ``HD Article Category`` document name.
+            visibility: Frappe v16 visibility scope (``"Customers"`` or ``"Private"``).
+            placeholders: Optional template placeholder substitutions applied to body.
+            overwrite_existing: Whether to overwrite existing articles in place.
+
+        Returns:
+            Frappe ``HD Article`` document name.
+        """
         html_content = render_tiptap_html(markdown_text, placeholders=placeholders)
         r = self.session.get(
             f"{self.base_url}/api/resource/HD Article",
@@ -436,7 +507,11 @@ class FrappeClient(SharedFrappeClient):
         *,
         keep_categories: set[str] | None = None,
     ) -> None:
-        """Remove upstream Frappe boilerplate and legacy Cookbook-duplicated KB items (#298)."""
+        """Remove upstream Frappe boilerplate and legacy Cookbook-duplicated KB items.
+
+        Args:
+            keep_categories: Category names preserved during stale category cleanup.
+        """
         for subject in ("Welcome to Helpdesk",):
             # Search stock tickets matching boilerplate subject string.
             r = self.session.get(
@@ -1163,6 +1238,15 @@ class FrappeClient(SharedFrappeClient):
         teams: list[str] | None = None,
         overwrite_existing: bool = True,
     ) -> None:
+        """Create or update an ``HD Saved Reply`` macro template.
+
+        Args:
+            title: Unique saved reply template name.
+            message: HTML or Markdown reply macro body.
+            scope: Visibility scope (``"Global"`` or ``"Team"``).
+            teams: Optional team names when ``scope == "Team"``.
+            overwrite_existing: Whether to update existing saved replies in place.
+        """
         r = self.session.get(
             f"{self.base_url}/api/resource/HD Saved Reply",
             # Match by document name so updates stay idempotent across re-seeds.
@@ -1492,7 +1576,11 @@ class FrappeClient(SharedFrappeClient):
             ).raise_for_status()
 
     def ensure_persona_users(self) -> list[str]:
-        r"""Provision campus persona accounts with role-scoped Helpdesk vs. Agent permissions."""
+        r"""Provision campus persona accounts with role-scoped Helpdesk permissions.
+
+        Returns:
+            List of seeded persona email addresses.
+        """
         personas = [
             {
                 # IR Analyst Desk persona (`Agent` + `Agent Manager`).
@@ -1673,6 +1761,7 @@ class FrappeClient(SharedFrappeClient):
             )
 
     def ensure_kanban_board(self) -> None:
+        """Configure the 5-column ``EduOSS Kanban`` board and v16 layout script."""
         for field_name in ("agent_group", "ticket_type"):
             ps_name = f"HD Ticket-{field_name}-in_list_view"
             # Build Property Setter payload enabling `in_list_view` on `HD Ticket`.
@@ -1848,7 +1937,11 @@ class FrappeClient(SharedFrappeClient):
 
 
 def _fetch_superset_saved_query_urls() -> dict[str, str]:
-    """Resolve live Superset SQL Lab Saved Query URLs by label (best-effort)."""
+    """Resolve live Superset SQL Lab Saved Query URLs by label (best-effort).
+
+    Returns:
+        Mapping from Saved Query label to its public Superset SQL Lab URL.
+    """
     try:
         # Log in to Superset API with short 5s timeout (best-effort during seeding).
         sess = requests.Session()
@@ -1878,7 +1971,11 @@ def _fetch_superset_saved_query_urls() -> dict[str, str]:
 
 
 def resolve_kb_placeholders() -> dict[str, str]:
-    """Build KB article and Saved Reply URL/contact placeholders via scripts/service_urls.py."""
+    """Build KB article and Saved Reply URL/contact placeholders via ``service_urls``.
+
+    Returns:
+        Dictionary of placeholder keys mapped to public console URLs and contacts.
+    """
     frappe_help_url = resolve_service_url("helpdesk", "/helpdesk", context="ticket", use_demo_sso=False)
     frappe_origin = _origin_for_prefixed_url(frappe_help_url, "/helpdesk")
     return {
@@ -1904,6 +2001,7 @@ def resolve_kb_placeholders() -> dict[str, str]:
 
 
 def main() -> None:
+    """Seed Frappe Helpdesk teams, SLAs, KB articles, Kanban board, and tickets."""
     client = FrappeClient(FRAPPE_URL, FRAPPE_USER, FRAPPE_PASSWORD)
     client.ensure_system_settings_and_light_theme()
     is_prod = is_production_env()
@@ -2435,6 +2533,7 @@ def main() -> None:
                     links=(
                         ("Frappe Hub", hub_href),
                         ("Frappe Kanban Board", kanban_href),
+                        # Link directly to Superset admissions funnel and Slate CRM catalog entry.
                         ("Superset Admissions Funnel", sup_dash_url),
                         ("OpenMetadata: Slate CRM API", om_href),
                     ),
@@ -2473,6 +2572,7 @@ def main() -> None:
                 "Closed",
                 # Record strict-mode SLDS + OPEID parameterization completion.
                 "Strategic Project Proposal",
+                # Add steward comment and final closure reply for SLDS/NSC automation.
                 "Wired strict SLDS validation, dynamic term resolution, and OPEID parameterization into the export pipeline.",
                 "All 10 SLDS edit checks and NSC H1/D1/T1 validations are passing in automated Dagster exports.",
             ),

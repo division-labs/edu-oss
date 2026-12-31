@@ -85,7 +85,15 @@ def load_glossary_tag_map() -> dict[str, tuple[str, str]]:
 
 
 def resolve_retention_period(table_name: str, schema_name: str = "") -> tuple[str, str]:
-    """Return (ISO-8601 retentionPeriod, human-readable AACRAO/FERPA schedule)."""
+    """Return ISO-8601 retentionPeriod and AACRAO/FERPA schedule label.
+
+    Args:
+        table_name: Table or view name being registered in OpenMetadata.
+        schema_name: Optional schema name used for staging/quarantine tiers.
+
+    Returns:
+        Tuple ``(iso_duration, human_schedule_label)``.
+    """
     if table_name in {"dim_academic_calendar", "dim_institutional_calendar", "fct_institutional_planning_events", "sem_institutional_calendar", "fct_data_refresh_schedule", "dim_data_refresh_calendar", "sem_data_refresh_calendar", "mart_census_control_totals", "sem_enrollment_kpis", "sis_degree_completions", "sis_degree_completions_vw"} or table_name.startswith(("ref_", "xw_")):
         return "P99Y", "Permanent Institutional Census, Calendar & Conferral Archive (AACRAO)"
     # Ephemeral staging, quarantine, and append-only CDC event tables follow 3-year operational retention.
@@ -95,7 +103,11 @@ def resolve_retention_period(table_name: str, schema_name: str = "") -> tuple[st
 
 
 def ensure_table_custom_properties(headers: dict[str, str]) -> None:
-    """Register institutional custom properties on OpenMetadata's `table` metadata type."""
+    """Register institutional custom properties on OpenMetadata's ``table`` type.
+
+    Args:
+        headers: Authenticated OpenMetadata HTTP headers.
+    """
     tt = requests.get(f"{OM_BASE}/metadata/types/name/table?fields=customProperties", headers=headers, timeout=15)
     tt.raise_for_status()
     table_type_id = tt.json()["id"]
@@ -137,7 +149,21 @@ def enrich_column(
     table_sensitivity: str | None = None,
     glossary_tag_map: dict[str, tuple[str, str]] | None = None,
 ) -> dict[str, object]:
-    """Attach description, mutually-exclusive classification tags, glossary terms, and constraints."""
+    """Attach description, classification tags, glossary terms, and constraints.
+
+    Args:
+        col_obj: Mutable OpenMetadata column payload dictionary.
+        col_catalog: Canonical column metadata lookup keyed by lowercase name.
+        is_directory_table: Whether parent table permits FERPA directory info tags.
+        not_null_cols: Optional set of column names carrying NOT_NULL checks.
+        pk_cols: Optional set of primary key column names.
+        table_ferpa_tier: Parent table FERPA tier used to filter conflicting tags.
+        table_sensitivity: Parent table sensitivity tier for tag alignment.
+        glossary_tag_map: Mapping from glossary FQN to ``(ferpa_tier, sensitivity)``.
+
+    Returns:
+        Enriched OpenMetadata column dictionary.
+    """
     cname = str(col_obj["name"]).lower()
     entry = col_catalog.get(cname, {})
     # Backfill column description from canonical catalog only when dbt left it empty.
@@ -228,14 +254,21 @@ def harden_openmetadata_standup_admin(headers: dict[str, str]) -> bool:
 
 
 def om_put(headers: dict[str, str], path: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Execute an idempotent OpenMetadata REST PUT request."""
     return _client_om_put(headers, path, payload, OM_BASE)
 
 
 def _put_test_case_result(headers: dict[str, str], tc_fqn: str, payload: dict[str, Any]) -> None:
+    """Publish a Data Quality testCaseResult payload to OpenMetadata."""
     _client_put_test_case_result(headers, tc_fqn, payload, OM_BASE)
 
 
 def load_ferpa_tags(headers: dict[str, str]) -> None:
+    """Create FERPA (T1-T4) and Sensitivity (L1-L4) classifications and tags.
+
+    Args:
+        headers: Authenticated OpenMetadata HTTP headers.
+    """
     ferpa = yaml.safe_load(
         resolve_blueprint_path("03-data-governance/glossary/ferpa_classification_tags.yaml", REPO_ROOT).read_text(
             encoding="utf-8"
@@ -313,7 +346,15 @@ def load_ferpa_tags(headers: dict[str, str]) -> None:
 
 
 def resolve_tier_tag(schema_name: str, sensitivity_level: str) -> str:
-    """Assign OpenMetadata Tier.Tier1..3 based on Medallion layer and certification."""
+    """Assign ``Tier.Tier1..3`` based on Medallion layer and sensitivity.
+
+    Args:
+        schema_name: DuckDB or PostgreSQL schema name.
+        sensitivity_level: Sensitivity tier label for the model.
+
+    Returns:
+        OpenMetadata tier tag FQN (``Tier.Tier1``, ``Tier.Tier2``, or ``Tier.Tier3``).
+    """
     if schema_name == "main_semantic" or (
         schema_name == "main_gold" and sensitivity_level in {"L1_Public", "L2_Internal"}
     ):
@@ -325,7 +366,14 @@ def resolve_tier_tag(schema_name: str, sensitivity_level: str) -> str:
 
 
 def load_steward_teams(headers: dict[str, str]) -> dict[str, dict[str, str]]:
-    """Create Domain Steward teams in OpenMetadata for governance ownership."""
+    """Create Domain Steward teams in OpenMetadata for governance ownership.
+
+    Args:
+        headers: Authenticated OpenMetadata HTTP headers.
+
+    Returns:
+        Mapping from canonical steward team names to OpenMetadata entity references.
+    """
     stewards = [
         ("University_Registrar", "Office of the University Registrar", "Data Steward for student identity, careers, enrollments, census locks, and degree completions."),
         ("Financial_Aid_Director", "Office of Financial Aid & Scholarships", "Data Steward for Title IV eligibility, SAI, aid fund hierarchy, and R2T4/SAP compliance."),
@@ -358,6 +406,15 @@ def load_steward_teams(headers: dict[str, str]) -> dict[str, dict[str, str]]:
 def load_domains_and_data_products(
     headers: dict[str, str], owners: dict[str, dict[str, str]]
 ) -> dict[str, str]:
+    """Create institutional Aggregate Domains and Data Products in OpenMetadata.
+
+    Args:
+        headers: Authenticated OpenMetadata HTTP headers.
+        owners: Lookup mapping canonical steward names to OpenMetadata team refs.
+
+    Returns:
+        Mapping from Domain slug to OpenMetadata fully qualified domain name.
+    """
     domains = [
         ("Student_Records", "Student Records & Enrollment", "Registrar-owned student identity, career, term, stack, and registration records.", "University_Registrar"),
         ("Financial_Aid", "Financial Aid & Tuition", "Financial Aid & Bursar-owned awards, SAI, fund hierarchy, and tuition rates.", "Financial_Aid_Director"),
@@ -433,6 +490,7 @@ OWNER_TO_DOMAIN: dict[str, str] = {
 
 
 def resolve_owner_key(raw_owner: str | None, fallback: str = "IR_Director") -> str:
+    """Normalize short steward owner aliases to canonical OpenMetadata team keys."""
     if not raw_owner:
         return fallback
     return OWNER_ALIASES.get(raw_owner, raw_owner)
@@ -443,6 +501,16 @@ def load_glossary(
     owners: dict[str, dict[str, str]],
     reviewers: list[dict[str, str]],
 ) -> dict[str, list[str]]:
+    """Publish Business Glossary terms and two-pass ``relatedTerms`` links.
+
+    Args:
+        headers: Authenticated OpenMetadata HTTP headers.
+        owners: Lookup mapping canonical steward names to OpenMetadata team refs.
+        reviewers: OpenMetadata user entity refs assigned as glossary reviewers.
+
+    Returns:
+        Mapping from dbt model name to linked Business Glossary term FQNs.
+    """
     gov = load_governance_manifest(repo_root=REPO_ROOT, prefer_manifest=False)
     g_name = gov.glossary_name
     # Upsert the root glossary container before publishing individual terms.
@@ -513,6 +581,14 @@ def load_glossary(
 
 
 def map_pg_type(dt: str) -> str:
+    """Map PostgreSQL ``information_schema`` types to OpenMetadata enums.
+
+    Args:
+        dt: PostgreSQL ``data_type`` string from ``information_schema.columns``.
+
+    Returns:
+        Normalized OpenMetadata column data type enum string.
+    """
     u = dt.upper()
     # Map integer and fixed-point decimal SQL types first.
     if "INT" in u:
@@ -613,6 +689,16 @@ def load_postgres_and_dbt(
     model_to_terms: dict[str, list[str]],
     owners: dict[str, dict[str, str]],
 ) -> tuple[dict[str, str], list[dict[str, object]], dict[str, str]]:
+    """Sync PostgreSQL OLTP, raw_external, and dbt Medallion models into OpenMetadata.
+
+    Args:
+        headers: Authenticated OpenMetadata HTTP headers.
+        model_to_terms: Mapping from dbt model name to Glossary Term FQNs.
+        owners: Mapping from canonical steward names to OpenMetadata team refs.
+
+    Returns:
+        Tuple ``(model_ids_by_name, table_registry, ext_fqns)``.
+    """
     col_catalog = load_column_catalog()
     glossary_tag_map = load_glossary_tag_map()
     ensure_table_custom_properties(headers)
@@ -1294,33 +1380,41 @@ def load_postgres_and_dbt(
         ),
         (
             "federal_fvt_ge_readiness_screening",
+            # Query FVT/GE Debt-to-Earnings and Earnings Premium readiness per program.
             "Federal FVT/GE Program Readiness (34 CFR Part 668)",
             ("Program-level Debt-to-Earnings (<= 8% annual or <= 20% discretionary) and Earnings Premium vs state HS-grad median. "
             f"Superset Dashboard: {SUPERSET_DASHBOARD_PUBLIC_URL}"),
+            # Select FVT/GE debt-to-earnings ratios, earnings premium, and pass/fail status.
             ("SELECT program_code, plan_code, cip_code_6, median_earnings_4yr, median_debt,\n"
             "       annual_de_ratio_pct, discretionary_de_ratio_pct, earnings_premium_usd, fvt_ge_status\n"
             "FROM main_gold.mart_fvt_ge_readiness\nORDER BY fvt_ge_status, annual_de_ratio_pct DESC;"),
+            # Link query to `mart_fvt_ge_readiness` under IR Director stewardship.
             ["mart_fvt_ge_readiness"],
             "IR_Director",
         ),
         (
             "audited_financial_health_cfi_and_ed_score",
+            # Query NACUBO Composite Financial Index and ED Financial Responsibility score.
             "Audited Financial Health (NACUBO CFI & ED Composite Score)",
             ("Annual NACUBO Composite Financial Index and 34 CFR 668.172 Federal Financial Responsibility Composite Score. "
             f"Superset Dashboard: {SUPERSET_DASHBOARD_PUBLIC_URL}"),
+            # Select NACUBO CFI ratios and federal composite score band per fiscal year.
             ("SELECT fiscal_year, campus_code, balance_sheet_status, primary_reserve_ratio, viability_ratio,\n"
             "       rona_ratio, net_operating_revenues_ratio, nacubo_cfi_score, ed_composite_score, ed_financial_responsibility_band\n"
             "FROM main_gold.mart_financial_health_ratios\nORDER BY fiscal_year DESC, campus_code;"),
+            # Link query to `mart_financial_health_ratios` under CFO stewardship.
             ["mart_financial_health_ratios"],
             "CFO_Budget",
         ),
         (
             "scnc_near_completer_microgrant_opportunity",
+            # Query FERPA-suppressed SCNC near-completer re-enrollment & micro-grant cohorts.
             "SCNC Near-Completer Re-Enrollment & Micro-Grant Opportunity",
             ("FERPA-suppressed summary of stopped-out near-completers eligible for outreach and small-balance micro-grant clearance. "
             f"Superset Dashboard: {SUPERSET_DASHBOARD_PUBLIC_URL}"),
             ("SELECT college_code, dept_code, program_code, bursar_blocker_band, is_contact_eligible,\n"
             "       near_completer_n_suppressed, avg_earned_credits, small_balance_microgrant_cost_usd\n"
+            # Filter to contact-eligible near-completers ordered by suppressed cohort size.
             "FROM main_gold.mart_scnc_near_completers\n"
             "WHERE is_contact_eligible = TRUE\n"
             "ORDER BY near_completer_n_suppressed DESC NULLS LAST;"),
@@ -1392,7 +1486,13 @@ def load_superset_dashboards(
     model_ids_by_name: dict[str, str],
     owners: dict[str, dict[str, str]],
 ) -> None:
-    """Register Apache Superset service, charts, dashboard, and table->dashboard lineage."""
+    """Register Apache Superset service, charts, dashboard, and lineage.
+
+    Args:
+        headers: Authenticated OpenMetadata HTTP headers.
+        model_ids_by_name: Lookup mapping Gold table names to OpenMetadata UUIDs.
+        owners: Lookup mapping canonical steward names to OpenMetadata team refs.
+    """
     om_put(
         headers,
         "/services/dashboardServices",
@@ -1527,10 +1627,12 @@ def load_superset_dashboards(
     dash_id = str(dash["id"])
 
     dash_edges = 0
+    # Resolve BI-eligible Gold and Semantic models from the governance manifest.
     bi_model_names = {
         fq.split(".", maxsplit=1)[-1]
         for fq in load_governance_manifest().get_bi_eligible_models()
     }
+    # Emit table -> dashboard lineage edge for each materialized BI model.
     for src_model in sorted(bi_model_names & set(model_ids_by_name)):
         src_id = model_ids_by_name.get(src_model)
         # Emit lineage edge only for models materialized in the active tier/manifest.
@@ -1568,7 +1670,13 @@ def load_storage_containers(
     owners: dict[str, dict[str, str]],
     model_ids_by_name: dict[str, str],
 ) -> None:
-    """Register MinIO S3 storage service, buckets & Gold Parquet containers with lineage (#49)."""
+    """Register MinIO S3 storage service, buckets, and Gold Parquet containers.
+
+    Args:
+        headers: Authenticated OpenMetadata HTTP headers.
+        owners: Lookup mapping canonical steward names to OpenMetadata team refs.
+        model_ids_by_name: Lookup mapping Gold table names to OpenMetadata UUIDs.
+    """
     _impl_load_storage_containers(headers, owners, model_ids_by_name, put_fn=om_put)
 
 
@@ -1576,7 +1684,12 @@ def load_dagster_pipelines(
     headers: dict[str, str],
     owners: dict[str, dict[str, str]],
 ) -> None:
-    """Register Dagster OSS pipeline service and scheduled ELT/compliance jobs (#50)."""
+    """Register Dagster OSS pipeline service and scheduled ELT/compliance jobs.
+
+    Args:
+        headers: Authenticated OpenMetadata HTTP headers.
+        owners: Lookup mapping canonical steward names to OpenMetadata team refs.
+    """
     dag_public = os.getenv("DAGSTER_PUBLIC_URL", "https://localhost/dagster").rstrip("/")
     # Register `eduoss_dagster` pipelineService before upserting scheduled jobs.
     om_put(
@@ -1662,7 +1775,12 @@ def load_governance_kpis_and_alerts(
     headers: dict[str, str],
     owners: dict[str, dict[str, str]],
 ) -> None:
-    """Seed OpenMetadata 1.5.10 Data Insights KPIs (#53) and Data Quality failure alert subscription."""
+    """Seed OpenMetadata Data Insights KPIs and Data Quality failure alerts.
+
+    Args:
+        headers: Authenticated OpenMetadata HTTP headers.
+        owners: Lookup mapping canonical steward names to OpenMetadata team refs.
+    """
     _impl_load_governance_kpis_and_alerts(headers, owners, put_fn=om_put)
 
 
@@ -1671,7 +1789,13 @@ def load_api_services(
     owners: dict[str, dict[str, str]],
     ext_fqns: dict[str, str],
 ) -> None:
-    """Register external higher-ed API services, collections, and endpoints in OpenMetadata."""
+    """Register external higher-ed API services, collections, and endpoints.
+
+    Args:
+        headers: Authenticated OpenMetadata HTTP headers.
+        owners: Lookup mapping canonical steward names to OpenMetadata team refs.
+        ext_fqns: Mapping from ``raw_external`` table names to OpenMetadata UUIDs.
+    """
     lineage_targets = {
         "list_enrollments": [
             "canvas_enrollments",
@@ -1840,7 +1964,16 @@ def load_ml_models(
     owners: dict[str, dict[str, str]],
     model_ids_by_name: dict[str, str],
 ) -> str:
-    """Register MLflow service, L2-isolated XGBoost DFW model entity, and table<->mlModel lineage (#123)."""
+    """Register MLflow service, XGBoost model entity, and table<->mlModel lineage.
+
+    Args:
+        headers: Authenticated OpenMetadata HTTP headers.
+        owners: Lookup mapping canonical steward names to OpenMetadata team refs.
+        model_ids_by_name: Lookup mapping Gold table names to OpenMetadata UUIDs.
+
+    Returns:
+        OpenMetadata UUID of the baseline ``gateway_dfw_risk_xgboost`` model.
+    """
     return _impl_load_ml_models(headers, owners, model_ids_by_name, put_fn=om_put)
 
 
@@ -1848,7 +1981,15 @@ def load_ml_models(
 
 
 def load_persona_users(headers: dict[str, str], owners: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:
-    """Provision dev-only campus persona accounts in OpenMetadata (skipped in production)."""
+    """Provision dev-only campus persona accounts in OpenMetadata.
+
+    Args:
+        headers: Authenticated OpenMetadata HTTP headers.
+        owners: Lookup mapping canonical steward names to OpenMetadata team refs.
+
+    Returns:
+        Mapping from persona username to OpenMetadata user entity references.
+    """
     if is_production_env():
         print("Skipping OpenMetadata demo persona users (EDUOSS_ENV=production).")
         return {}
@@ -1886,6 +2027,11 @@ def load_persona_users(headers: dict[str, str], owners: dict[str, dict[str, str]
 
 
 def reindex_search(headers: dict[str, str]) -> None:
+    """Trigger OpenMetadata SearchIndexingApplication rebuild after load.
+
+    Args:
+        headers: Authenticated OpenMetadata HTTP headers.
+    """
     patch_hdr = {**headers, "Content-Type": "application/json-patch+json"}
     # Enable `recreateIndex=True` on OpenMetadata's SearchIndexingApplication first.
     requests.patch(
@@ -1909,7 +2055,12 @@ def sync_profiles_sample_data_and_usage(
     headers: dict[str, str],
     table_registry: list[dict[str, object]],
 ) -> None:
-    """Populate table/column profiles, L1/L2-only sample rows, and query usage telemetry."""
+    """Populate table/column profiles, L1/L2 sample rows, and query usage.
+
+    Args:
+        headers: Authenticated OpenMetadata HTTP headers.
+        table_registry: Metadata entries for every registered OpenMetadata table.
+    """
     _impl_sync_profiles_sample_data_and_usage(
         headers,
         table_registry,
@@ -1921,20 +2072,32 @@ def sync_profiles_sample_data_and_usage(
 
 
 def _fetch_existing_table_ids(headers: dict[str, str]) -> dict[str, str]:
-    """Fetch existing OpenMetadata table `{name: id}` map with cursor pagination for incremental `/mlmodels` sync."""
+    """Fetch existing OpenMetadata table ``{name: id}`` map via cursor pagination.
+
+    Args:
+        headers: Authenticated OpenMetadata HTTP headers.
+
+    Returns:
+        Mapping from OpenMetadata table name to entity UUID.
+    """
+    # Paginate OpenMetadata /tables endpoint using the `after` cursor.
     table_ids: dict[str, str] = {}
     after: str | None = None
     while True:
         params: dict[str, str | int] = {"limit": 200}
+        # Include cursor token on subsequent pages.
         if after:
             params["after"] = after
+        # Stop cleanly if OpenMetadata returns a non-OK response on any page.
         resp = _OM_SESSION.get(f"{OM_BASE}/tables", headers=headers, params=params, timeout=15)
         if not resp.ok:
             break
         body = resp.json()
+        # Index each valid table entry by short name -> OpenMetadata UUID.
         for entry in body.get("data") or []:
             if isinstance(entry, dict) and entry.get("name") and entry.get("id"):
                 table_ids[str(entry["name"])] = str(entry["id"])
+        # Advance cursor or terminate once OpenMetadata omits paging.after.
         after = (body.get("paging") or {}).get("after")
         if not after:
             break
@@ -1942,23 +2105,34 @@ def _fetch_existing_table_ids(headers: dict[str, str]) -> dict[str, str]:
 
 
 def main(argv: list[str] | None = None) -> None:
+    """CLI entrypoint loading governance metadata, lineage, and profiles.
+
+    Args:
+        argv: Optional list of CLI argument tokens; defaults to ``sys.argv``.
+    """
+    # Parse optional --mlmodels-only incremental sync flag.
     parser = argparse.ArgumentParser(description="Load governance tags, glossary, dbt lineage, and ML models into OpenMetadata.")
     parser.add_argument(
         "--mlmodels-only",
+        # Sync only MLflow @champion models when invoked post-training.
         action="store_true",
         help="Sync only MLflow @champion models and lineage edges against existing OpenMetadata tables.",
     )
     args = parser.parse_args(argv)
 
+    # Authenticate to OpenMetadata and ensure Steward teams exist.
     hdrs = om_login()
     owners = load_steward_teams(hdrs)
     if args.mlmodels_only:
+        # Run incremental MLflow @champion sync against existing OpenMetadata tables.
         existing_models = _fetch_existing_table_ids(hdrs)
         load_ml_models(hdrs, owners, existing_models)
+        # Rebuild search index and remove default basic-auth admin if OIDC active.
         reindex_search(hdrs)
         harden_openmetadata_standup_admin(hdrs)
         return
 
+    # Provision dev personas, dual-axis classification tags, domains, and glossary.
     user_refs = load_persona_users(hdrs, owners)
     load_ferpa_tags(hdrs)
     load_domains_and_data_products(hdrs, owners)

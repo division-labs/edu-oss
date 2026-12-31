@@ -53,7 +53,14 @@ class DiskHeadroomResult(TypedDict):
 
 
 def _macos_important_available_bytes(target_path: Path) -> int | None:
-    """Return macOS APFS available capacity including purgeable space via CoreFoundation, or None."""
+    """Return macOS APFS available capacity including purgeable space via CoreFoundation.
+
+    Args:
+        target_path: Existing filesystem path whose backing APFS volume is queried.
+
+    Returns:
+        Available capacity in bytes including purgeable space, or `None` if unavailable.
+    """
     try:
         cf_path = ctypes.util.find_library("CoreFoundation")
         if not cf_path:
@@ -115,7 +122,14 @@ def _macos_important_available_bytes(target_path: Path) -> int | None:
 
 
 def _available_disk_bytes(target_path: Path = REPO_ROOT) -> tuple[int, int]:
-    """Return `(free_bytes, total_bytes)`, accounting for macOS APFS purgeable capacity."""
+    """Return `(free_bytes, total_bytes)`, accounting for macOS APFS purgeable capacity.
+
+    Args:
+        target_path: Target directory on the filesystem being checked.
+
+    Returns:
+        Tuple `(free_bytes, total_bytes)` for the resolved filesystem volume.
+    """
     resolved = target_path if target_path.exists() else REPO_ROOT
     usage = shutil.disk_usage(resolved)
     free_bytes = usage.free
@@ -129,7 +143,15 @@ def _available_disk_bytes(target_path: Path = REPO_ROOT) -> tuple[int, int]:
 
 
 def check_disk_headroom(target_path: Path = REPO_ROOT, min_free_pct: float = 25.0) -> DiskHeadroomResult:
-    """Enforce >= `min_free_pct` free disk space before backups, checkpoints, or upgrades."""
+    """Enforce >= `min_free_pct` free disk space before backups, checkpoints, or upgrades.
+
+    Args:
+        target_path: Directory on the filesystem to inspect.
+        min_free_pct: Minimum required percentage of free disk capacity.
+
+    Returns:
+        Structured `DiskHeadroomResult` containing pass/fail flag and GiB headroom.
+    """
     free_bytes, total_bytes = _available_disk_bytes(target_path)
     free_pct = round((free_bytes / total_bytes) * 100.0, 2) if total_bytes > 0 else 0.0
     free_gib = round(free_bytes / (1024**3), 2)
@@ -153,7 +175,17 @@ def collect_runtime_fingerprint(
     env_map: dict[str, str] | None = None,
     cmd_runner: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None,
 ) -> dict[str, object]:
-    """Capture paired image tag, container @sha256 digests, and DB/dbt schema versions."""
+    """Capture paired image tag, container @sha256 digests, and DB/dbt schema versions.
+
+    Args:
+        repo_root: Repository root directory containing dbt target artifacts.
+        project_name: Docker Compose project label used to query running containers.
+        env_map: Optional environment variable mapping overriding `os.environ`.
+        cmd_runner: Optional subprocess runner override for unit tests.
+
+    Returns:
+        Dictionary pairing `image_tag`, `service_digests`, and `schema_versions`.
+    """
     src_env = dict(os.environ) if env_map is None else env_map
     runner = cmd_runner or _default_cmd_runner
 
@@ -219,7 +251,17 @@ def configure_backup_worm_and_replication(
     remote_s3_uri: str | None = None,
     dry_run: bool = False,
 ) -> dict[str, object]:
-    """Configure MinIO backup bucket versioning, Object Lock WORM retention, and off-site replication."""
+    """Configure MinIO backup bucket versioning, Object Lock WORM retention, and replication.
+
+    Args:
+        bucket: Target MinIO backup bucket name (defaults to `MINIO_BUCKET_BACKUP`).
+        worm_days: COMPLIANCE retention period in days.
+        remote_s3_uri: Optional off-site S3/MinIO replication destination URI.
+        dry_run: If True, return the planned configuration without calling MinIO.
+
+    Returns:
+        Summary dictionary reporting versioning, WORM policy, and replicated object count.
+    """
     target_bucket = bucket or os.getenv("MINIO_BUCKET_BACKUP", "lakehouse-backups")
     remote_uri = (remote_s3_uri if remote_s3_uri is not None else os.getenv("EDUOSS_BACKUP_REMOTE_S3_URI", "")).strip()
     # Return planned WORM/replication configuration without connecting to MinIO on dry-run.
@@ -328,7 +370,18 @@ def record_backup_heartbeat(
     notify_url: str = "",
     alert_mode: str | None = None,
 ) -> dict[str, object]:
-    r"""Record backup heartbeat JSON for /metrics & dead-man's-switch alerting."""
+    r"""Record backup heartbeat JSON for /metrics & dead-man's-switch alerting.
+
+    Args:
+        repo_root: Repository root directory under which heartbeat JSON is written.
+        status: Heartbeat status label (for example `ok` or `failed`).
+        archive_name: Backup archive filename associated with the heartbeat.
+        notify_url: Optional webhook URL override for dead-man's-switch notification.
+        alert_mode: Optional alert mode (`live` or `shadow`) overriding `ALERT_MODE`.
+
+    Returns:
+        Recorded heartbeat dictionary including delivery outcome and active `alert_mode`.
+    """
     hb_dir = repo_root / "data" / "audit" / "backup_heartbeats"
     hb_dir.mkdir(parents=True, exist_ok=True)
     # Build UTC timestamped heartbeat JSON payload.
@@ -367,7 +420,18 @@ def run_hot_pitr_snapshot(
     dry_run: bool = False,
     cmd_runner: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None,
 ) -> dict[str, object]:
-    """Capture hot PostgreSQL WAL switch/basebackup, MariaDB single-transaction dump & DuckDB PITR manifest."""
+    """Capture hot PostgreSQL WAL LSN, MariaDB dump, and DuckDB PITR snapshot manifest.
+
+    Args:
+        repo_root: Repository root directory containing `data/` DuckDB stores.
+        project_name: Docker Compose project prefix for database containers.
+        out_dir: Optional output directory overriding `data/backups/pitr/<ts>`.
+        dry_run: If True, return the planned PITR manifest without executing DB dumps.
+        cmd_runner: Optional subprocess runner override for unit tests.
+
+    Returns:
+        Dictionary summarizing WAL LSN, MariaDB dump status, DuckDB files, and `passed`.
+    """
     headroom = check_disk_headroom(repo_root)
     if not headroom["ok"] and not dry_run:
         raise RuntimeError(
@@ -490,7 +554,19 @@ def capture_upgrade_checkpoint(
     cmd_runner: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None,
     include_fingerprint: bool | None = None,
 ) -> dict[str, object]:
-    r"""Create a paired (image_tag + @sha256 digests + DuckDB/schema) pre-upgrade checkpoint."""
+    r"""Create a paired (image_tag + @sha256 digests + DuckDB/schema) pre-upgrade checkpoint.
+
+    Args:
+        repo_root: Repository root directory containing `data/` DuckDB stores.
+        project_name: Docker Compose project prefix for running containers.
+        target_tag: Release tag being deployed after the checkpoint.
+        dry_run: If True, return checkpoint metadata without mutating disk.
+        cmd_runner: Optional subprocess runner override for unit tests.
+        include_fingerprint: Optional override controlling live Docker digest collection.
+
+    Returns:
+        Checkpoint metadata dictionary including `checkpoint_id` and snapped DuckDB files.
+    """
     headroom = check_disk_headroom(repo_root)
     if not headroom["ok"] and not dry_run:
         raise RuntimeError(
@@ -553,7 +629,17 @@ def rollback_to_checkpoint(
     dry_run: bool = False,
     preserve_frozen_census: bool = True,
 ) -> dict[str, object]:
-    r"""Restore paired image tag, DuckDB snapshots & census locks from a pre-upgrade checkpoint."""
+    r"""Restore paired image tag, DuckDB snapshots & census locks from a pre-upgrade checkpoint.
+
+    Args:
+        repo_root: Repository root directory containing `data/backups/checkpoints`.
+        checkpoint_id: Specific checkpoint folder name, or empty string for latest.
+        dry_run: If True, report planned restores without overwriting DuckDB files.
+        preserve_frozen_census: Whether frozen statutory census locks remain preserved.
+
+    Returns:
+        Rollback confirmation dictionary listing restored tag and DuckDB snapshot paths.
+    """
     ckpt_root = repo_root / "data" / "backups" / "checkpoints"
     if not checkpoint_id:
         candidates = sorted(ckpt_root.glob("pre-upgrade-*")) if ckpt_root.is_dir() else []
@@ -620,7 +706,14 @@ def rollback_to_checkpoint(
 
 
 def check_safe_upgrade_window(repo_root: Path = REPO_ROOT) -> dict[str, object]:
-    """Inspect Data Refresh & Institutional Calendars for active statutory filings before upgrade (#151)."""
+    """Inspect Data Refresh & Institutional Calendars for active statutory filings before upgrade.
+
+    Args:
+        repo_root: Repository root directory containing `data/bi/university_lakehouse_bi.duckdb`.
+
+    Returns:
+        Dictionary indicating whether today falls in a campus break or statutory filing window.
+    """
     bi_db = repo_root / "data" / "bi" / "university_lakehouse_bi.duckdb"
     if not bi_db.is_file():
         return {"checked": False, "is_break_window": None, "active_statutory_filings": [], "advisory": "No BI snapshot on disk."}
@@ -676,7 +769,20 @@ def deploy_upgrade(
     health_check_fn: Callable[[], bool] | None = None,
     cmd_runner: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None,
 ) -> dict[str, object]:
-    """Run atomic upgrade: preflight -> checkpoint -> migrate/verify -> auto-rollback on failure."""
+    """Run atomic upgrade: preflight -> checkpoint -> migrate/verify -> auto-rollback on failure.
+
+    Args:
+        repo_root: Repository root directory.
+        project_name: Docker Compose project prefix.
+        target_tag: Target release tag being deployed.
+        dry_run: If True, preview checkpoint and calendar advisory without health checks.
+        simulate_failure: If True, force post-upgrade health failure to test auto-rollback.
+        health_check_fn: Optional callable overriding `run_doctor` post-upgrade verification.
+        cmd_runner: Optional subprocess runner override for unit tests.
+
+    Returns:
+        Upgrade execution summary including rollback details if verification failed.
+    """
     ckpt = capture_upgrade_checkpoint(
         repo_root=repo_root,
         project_name=project_name,
@@ -769,7 +875,17 @@ def restore_live(
     confirm: bool = False,
     dry_run: bool = False,
 ) -> dict[str, object]:
-    """Guarded live restore requiring explicit --confirm (with --dry-run preview)."""
+    """Guarded live restore requiring explicit --confirm (with --dry-run preview).
+
+    Args:
+        repo_root: Repository root directory (unused; reserved for consistent CLI signatures).
+        archive_path: Optional explicit encrypted backup archive path.
+        confirm: Must be True to authorize destructive live restore outside dry-run.
+        dry_run: If True, emit restore plan without requiring `--confirm`.
+
+    Returns:
+        Restore readiness summary listing target archive and covered stateful volumes.
+    """
     if not dry_run and not confirm:
         raise PermissionError("Refusing live destructive restore without explicit --confirm flag.")
     # Verify explicit archive file exists on disk when not in dry-run mode.
@@ -788,6 +904,14 @@ def restore_live(
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI entrypoint for WORM backup, hot PITR snapshots, upgrades, and rollbacks.
+
+    Args:
+        argv: Optional CLI argument list overriding `sys.argv[1:]`.
+
+    Returns:
+        Exit code `0` when the selected operation passes, or `1` on failure.
+    """
     parser = argparse.ArgumentParser(description="EduOSS WORM backup, PITR & atomic rollback CLI.")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -805,6 +929,7 @@ def main(argv: list[str] | None = None) -> int:
     # `deploy-upgrade`: Checkpoint digests/DuckDB and auto-rollback if health check fails.
     p_upg = sub.add_parser("deploy-upgrade", help="Checkpoint volumes/digests and run upgrade with auto-rollback")
     p_upg.add_argument("--project", default="eduoss_demo")
+    # Accept target image tag and dry-run/failure-simulation flags for upgrade verification.
     p_upg.add_argument("--target-tag", default="0.6.0")
     p_upg.add_argument("--dry-run", action="store_true")
     p_upg.add_argument("--simulate-failure", action="store_true")

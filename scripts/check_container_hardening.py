@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CIS Docker / NIST SP 800-190 hardening, network split, and credential isolation audit (#140)."""
+"""CIS Docker / NIST SP 800-190 hardening, network split, and credential isolation audit."""
 
 from __future__ import annotations
 
@@ -74,7 +74,15 @@ SERVICES_FORBIDDEN_MINIO_ROOT = frozenset(
 
 
 def _merge_compose_docs(base: dict[str, object], overlay: dict[str, object]) -> dict[str, object]:
-    """Merge a Compose overlay YAML mapping into a base Compose mapping."""
+    """Merge a Compose overlay YAML mapping into a base Compose mapping.
+
+    Args:
+        base: Parsed base Docker Compose YAML dictionary.
+        overlay: Parsed Compose overlay YAML dictionary to layer on top.
+
+    Returns:
+        Deep-copied merged Compose configuration dictionary.
+    """
     merged = copy.deepcopy(base)
     base_svcs = merged.setdefault("services", {})
     if not isinstance(base_svcs, dict):
@@ -111,7 +119,16 @@ def _audit_compose_doc(
     label: str,
     allow_dagster_egress: bool = False,
 ) -> list[str]:
-    """Audit a single or overlay-merged Compose document against CIS/NIST & network rules."""
+    """Audit a single or overlay-merged Compose document against CIS/NIST & network rules.
+
+    Args:
+        doc: Parsed Docker Compose configuration mapping to inspect.
+        label: Human-readable source label prefixed onto each violation message.
+        allow_dagster_egress: Whether Dagster services may attach to `eduoss_egress`.
+
+    Returns:
+        List of CIS, network-isolation, and credential-hygiene violation messages.
+    """
     violations: list[str] = []
     networks = doc.get("networks") or {}
     if not isinstance(networks, dict):
@@ -172,15 +189,18 @@ def _audit_compose_doc(
                 violations.append(f"[{label}] {svc_name}: must remain isolated from eduoss_ingress (found {svc_nets})")
             if "eduoss_egress" in svc_nets and not (allow_dagster_egress and svc_name in EGRESS_ALLOWED_SERVICES):
                 violations.append(f"[{label}] {svc_name}: must remain isolated from eduoss_egress (found {svc_nets})")
+            # Enforce exclusive egress network isolation for public-collector services.
             if svc_name in PUBLIC_COLLECTOR_SERVICES:
                 if set(svc_nets) != {"eduoss_public_collector_egress"}:
                     violations.append(
                         f"[{label}] {svc_name}: must attach ONLY to eduoss_public_collector_egress (never eduoss_data_internal), found {svc_nets}"
                     )
+            # Reject unauthorized attachment to the isolated public-collector network.
             elif "eduoss_public_collector_egress" in svc_nets:
                 violations.append(
                     f"[{label}] {svc_name}: must remain isolated from eduoss_public_collector_egress (found {svc_nets})"
                 )
+            # Require docker-socket-proxy to join the dedicated socket-proxy internal network.
             elif svc_name in SOCKET_HOLDER_SERVICES:
                 if "eduoss_socket_proxy" not in svc_nets:
                     violations.append(f"[{label}] {svc_name}: missing eduoss_socket_proxy network")
@@ -319,7 +339,14 @@ def _audit_compose_doc(
 
 
 def audit_compose_hardening(repo_root: Path = REPO_ROOT) -> list[str]:
-    """Validate network segmentation, container runtime hardening, and secret scope in prod Compose + overlays."""
+    """Validate network segmentation, container runtime hardening, and secret scope.
+
+    Args:
+        repo_root: Repository root directory containing `deploy/` Compose files and Dockerfiles.
+
+    Returns:
+        List of all hardening violations discovered across prod Compose, overlays, and Dockerfiles.
+    """
     violations: list[str] = []
     compose_path = repo_root / "deploy" / "docker-compose.prod.yml"
     raw_prod = compose_path.read_text(encoding="utf-8")
@@ -362,6 +389,11 @@ def audit_compose_hardening(repo_root: Path = REPO_ROOT) -> list[str]:
 
 
 def main() -> int:
+    """CLI entrypoint for auditing container hardening and network isolation.
+
+    Returns:
+        Exit code `0` when no violations are found, or `1` when violations exist.
+    """
     parser = argparse.ArgumentParser(description="Audit CIS/NIST container hardening and network split.")
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON output")
     args = parser.parse_args()

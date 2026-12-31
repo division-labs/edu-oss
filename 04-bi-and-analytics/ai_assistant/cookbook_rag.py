@@ -1,4 +1,4 @@
-"""Local SQLite FTS5 + optional Ollama Hybrid RRF RAG knowledge base over the EduOSS Data Cookbook (#268)."""
+"""Local SQLite FTS5 + optional Ollama Hybrid RRF RAG knowledge base over the EduOSS Data Cookbook."""
 
 from __future__ import annotations
 
@@ -200,7 +200,15 @@ def _utc_now_iso() -> str:
 
 
 def cookbook_section_url(page_path: str, anchor: str = "") -> str:
-    """Build the canonical Zensical `/cookbook/.../#anchor` deep-link for a Markdown source path."""
+    """Build the canonical Zensical `/cookbook/.../#anchor` deep-link for a Markdown source path.
+
+    Args:
+        page_path: Relative Markdown file path inside the Cookbook source tree.
+        anchor: Optional heading fragment slug without or with leading `#`.
+
+    Returns:
+        Root-relative Cookbook URL string.
+    """
     norm = page_path.strip().lstrip("/").replace("\\", "/")
     if norm.lower().endswith(".md"):
         norm = norm[:-3]
@@ -218,7 +226,11 @@ def cookbook_section_url(page_path: str, anchor: str = "") -> str:
 
 
 def ensure_rag_schema(con: sqlite3.Connection) -> None:
-    """Create `rag_chunks`, external-content `rag_chunks_fts` (porter unicode61), and atomic sync triggers."""
+    """Create `rag_chunks`, external-content `rag_chunks_fts` (porter unicode61), and atomic sync triggers.
+
+    Args:
+        con: Open SQLite connection to the Cookbook audit/RAG database.
+    """
     con.executescript(
         """
         CREATE TABLE IF NOT EXISTS rag_chunks (
@@ -278,6 +290,16 @@ _LONG_SECTION_STRIDE_CHARS = 980
 
 
 def _split_sliding_chunks(text: str, *, window_chars: int = 900, stride_chars: int = 650) -> list[str]:
+    """Split prose into overlapping sliding character windows snapped to word/paragraph breaks.
+
+    Args:
+        text: Input section body text.
+        window_chars: Maximum character length per window.
+        stride_chars: Minimum forward stride between successive windows.
+
+    Returns:
+        List of non-empty sliding text slices.
+    """
     cleaned = text.strip()
     if len(cleaned) <= window_chars:
         return [cleaned] if cleaned else []
@@ -327,7 +349,21 @@ def extract_page_chunks(
     chunk_mode: ChunkMode = "section",
     chunk_plugin: StagePluginBinding | None = None,
 ) -> list[dict[str, str]]:
-    """Parse a Cookbook Markdown file into structured section (or sliding sub-section) RAG chunks."""
+    """Parse a Cookbook Markdown file into structured section (or sliding sub-section) RAG chunks.
+
+    Args:
+        page_path: Relative Markdown page path.
+        raw_markdown: Raw UTF-8 Markdown file contents.
+        office_id: Optional owning institutional desk override.
+        page_title: Optional page title override.
+        sop_id: Optional SOP identifier override.
+        tags: Additional caller-supplied tag tokens.
+        chunk_mode: Built-in chunking strategy (`section` or `sliding`).
+        chunk_plugin: Optional sandboxed `chunk_section` plugin binding.
+
+    Returns:
+        List of chunk metadata and content dictionaries ready for SQLite upsert.
+    """
     try:
         fm, _raw_fm, body_md = split_yaml_frontmatter(raw_markdown)
         resolved = resolve_page_metadata(page_path, raw_markdown)
@@ -377,38 +413,54 @@ def extract_page_chunks(
     for sec_anchor, sec_title, sec_body in parsed:
         url = cookbook_section_url(page_path, sec_anchor)
         base_id = f"{page_path}#{sec_anchor}" if sec_anchor else page_path
+        # Use custom sandboxed `chunk_section` plugin when bound for playground evaluation.
         if chunk_plugin is not None:
+            # Delegate chunk splitting to the validated sandbox plugin with full section metadata.
             plugin_chunks = execute_chunk_plugin(
                 chunk_plugin.fn,
+                # Pass raw section Markdown text alongside page/section metadata.
                 text=sec_body,
+                # Assemble metadata dictionary describing parent page and section context.
                 meta={
+                    # Provide page hierarchy and governance identifiers to the plugin.
                     "page_path": page_path,
                     "page_title": eff_title,
                     "page_brief": eff_brief,
                     "section_title": sec_title,
+                    # Include heading anchor, office desk, SOP ID, and normalized tags.
                     "anchor": sec_anchor,
                     "office_id": eff_office,
                     "sop_id": eff_sop,
                     "tags": list(tag_tokens),
                 },
+                # Forward plugin runtime parameters cleanly.
                 params=chunk_plugin.params,
             )
+            # Materialize validated plugin chunks with deterministic IDs and content hashes.
             for idx, pspec in enumerate(plugin_chunks):
+                # Resolve chunk anchor and deep-link URL preserving section fallback.
                 eff_sec_anchor = pspec.anchor or sec_anchor
                 eff_url = cookbook_section_url(page_path, eff_sec_anchor)
+                # Build unique sub-chunk ID suffixed by `:s{idx}` for multi-chunk sections.
                 eff_base = f"{page_path}#{eff_sec_anchor}" if eff_sec_anchor else page_path
                 cid = eff_base if idx == 0 else f"{eff_base}:s{idx}"
+                # Append normalized chunk record matching the SQLite `rag_chunks` schema.
                 chunks.append(
                     {
                         "chunk_id": cid,
+                        # Bind source Markdown path, resolved anchor, and section URL.
                         "page_path": page_path,
                         "anchor": eff_sec_anchor,
                         "url": eff_url,
+                        # Preserve parent page titles and section heading from the plugin output.
                         "page_title": eff_title,
+                        # Include page brief, plugin section title, and owning office.
                         "page_brief": eff_brief,
                         "section_title": pspec.section_title,
                         "office_id": eff_office,
+                        # Include SOP identifier, merged tags, prose body, and SHA-256 digest.
                         "sop_id": eff_sop,
+                        # Store merged tags, chunk prose, and content SHA-256 digest.
                         "tags": tags_str,
                         "content": pspec.content,
                         "content_sha256": _sha256_text(
@@ -416,13 +468,16 @@ def extract_page_chunks(
                         ),
                     }
                 )
+            # Skip built-in section/sliding splitters once plugin chunks are emitted.
             continue
+        # Choose built-in sliding windowing or oversized-section splitting when no plugin is bound.
         if chunk_mode == "sliding":
             sub_texts = _split_sliding_chunks(sec_body)
         elif len(sec_body) > _MAX_SECTION_CHUNK_CHARS:
             # Sub-chunk oversized sections so long SOPs do not dilute dense vector embeddings.
             raw_parts = _split_sliding_chunks(
                 sec_body,
+                # Apply configured long-section window and stride lengths.
                 window_chars=_LONG_SECTION_WINDOW_CHARS,
                 stride_chars=_LONG_SECTION_STRIDE_CHARS,
             )
@@ -475,7 +530,23 @@ def sync_page_rag_chunks(
     chunk_mode: ChunkMode = "section",
     chunk_plugin: StagePluginBinding | None = None,
 ) -> int:
-    """Atomically upsert a page's RAG chunks inside an active SQLite transaction, preserving unchanged embeddings."""
+    """Atomically upsert a page's RAG chunks inside an active SQLite transaction, preserving unchanged embeddings.
+
+    Args:
+        con: Open SQLite connection inside a write transaction.
+        page_path: Relative Cookbook Markdown page path.
+        raw_markdown: Full UTF-8 Markdown file contents.
+        office_id: Optional owning institutional desk override.
+        page_title: Optional page title override.
+        sop_id: Optional SOP code override.
+        tags: Additional tag tokens attached to extracted chunks.
+        now_iso: Optional ISO-8601 UTC timestamp override.
+        chunk_mode: Built-in chunking mode (`section` or `sliding`).
+        chunk_plugin: Optional sandboxed `chunk_section` plugin binding.
+
+    Returns:
+        Total number of active chunks indexed for `page_path`.
+    """
     ts = now_iso or _utc_now_iso()
     chunks = extract_page_chunks(
         page_path,
@@ -569,7 +640,14 @@ def delete_tab_rag_chunks(con: sqlite3.Connection, tab_slug: str) -> None:
 
 
 def query_tokens(raw_query: str) -> list[str]:
-    """Tokenize and filter a natural-language question into safe lowercase search terms."""
+    """Tokenize and filter a natural-language question into safe lowercase search terms.
+
+    Args:
+        raw_query: Raw user question text.
+
+    Returns:
+        Deduplicated list of up to 24 filtered lowercase tokens.
+    """
     seen: set[str] = set()
     out: list[str] = []
     # Extract alphanumeric/underscore identifiers and drop conversational stopwords.
@@ -589,7 +667,14 @@ def query_tokens(raw_query: str) -> list[str]:
 
 
 def expand_domain_tokens(tokens: list[str]) -> list[str]:
-    """Expand base query tokens using YAML-declared `rag_config.domain_synonyms` (with fallback defaults)."""
+    """Expand base query tokens using YAML-declared `rag_config.domain_synonyms` (with fallback defaults).
+
+    Args:
+        tokens: Base query token list.
+
+    Returns:
+        Expanded token list bounded to 36 terms.
+    """
     syns = get_prompt_catalog().rag_config.domain_synonyms or _DOMAIN_SYNONYMS
     expanded = list(tokens)
     seen = set(expanded)
@@ -605,7 +690,14 @@ def expand_domain_tokens(tokens: list[str]) -> list[str]:
 
 
 def build_fts5_query(raw_query: str) -> str:
-    """Build an injection-proof SQLite FTS5 MATCH expression using quoted terms joined by OR."""
+    """Build an injection-proof SQLite FTS5 MATCH expression using quoted terms joined by OR.
+
+    Args:
+        raw_query: Raw user question text.
+
+    Returns:
+        Quoted FTS5 `OR` query expression, or empty string if no tokens remain.
+    """
     toks = expand_domain_tokens(query_tokens(raw_query))
     if not toks:
         fallback = [t.strip("_") for t in _TOKEN_RE.findall(raw_query.lower()) if t.strip("_")]
@@ -617,7 +709,15 @@ def build_fts5_query(raw_query: str) -> str:
 
 
 def sanitize_rag_snippet_for_prompt(text: str, *, max_chars: int = 1200) -> str:
-    """Neutralize indirect prompt-injection lines in Cookbook text before injecting into an LLM prompt."""
+    """Neutralize indirect prompt-injection lines in Cookbook text before injecting into an LLM prompt.
+
+    Args:
+        text: Retrieved Cookbook prose snippet.
+        max_chars: Maximum character budget for the sanitized snippet.
+
+    Returns:
+        Sanitized text truncated to `max_chars`.
+    """
     clean_lines: list[str] = []
     for line in text.splitlines():
         if _INJECTION_LINE_RE.search(line):
@@ -633,6 +733,15 @@ def sanitize_rag_snippet_for_prompt(text: str, *, max_chars: int = 1200) -> str:
 
 
 def _compact_snippet(text: str, max_chars: int = 240) -> str:
+    """Collapse Markdown headings and whitespace into a concise single-line snippet.
+
+    Args:
+        text: Raw Markdown chunk body.
+        max_chars: Maximum snippet length including ellipsis.
+
+    Returns:
+        Single-line preview string.
+    """
     flat = re.sub(r"\s+", " ", re.sub(r"^#+\s*", "", text, flags=re.MULTILINE)).strip()
     if len(flat) <= max_chars:
         return flat
@@ -640,6 +749,15 @@ def _compact_snippet(text: str, max_chars: int = 240) -> str:
 
 
 def _cosine_similarity(a: list[float], b: list[float]) -> float:
+    """Compute cosine similarity between two equal-length float vectors.
+
+    Args:
+        a: First embedding vector.
+        b: Second embedding vector.
+
+    Returns:
+        Cosine similarity in `[-1.0, 1.0]`, or `0.0` on empty/zero vectors.
+    """
     if not a or len(a) != len(b):
         return 0.0
     dot = sum(x * y for x, y in zip(a, b, strict=True))
@@ -652,6 +770,14 @@ def _cosine_similarity(a: list[float], b: list[float]) -> float:
 
 
 def _l2_normalize(vec: list[float]) -> list[float]:
+    """L2-normalize a vector and round components to 6 decimal places.
+
+    Args:
+        vec: Raw embedding vector.
+
+    Returns:
+        Unit-norm float vector (or unchanged zero vector).
+    """
     norm = math.sqrt(sum(v * v for v in vec))
     if norm <= 0.0:
         return vec
@@ -668,7 +794,20 @@ def format_embed_document(
     content: str,
     max_body_chars: int = 2800,
 ) -> str:
-    """Format a Cookbook chunk using model-appropriate asymmetric document task prefixes."""
+    """Format a Cookbook chunk using model-appropriate asymmetric document task prefixes.
+
+    Args:
+        model: Target embedding model identifier.
+        page_title: Cookbook page display title.
+        page_brief: Optional page brief summary.
+        section_title: Section heading title.
+        tags: Space-delimited normalized tag tokens.
+        content: Section prose body.
+        max_body_chars: Maximum body character slice included in embedding text.
+
+    Returns:
+        Formatted embedding prompt string.
+    """
     m = model.lower()
     title_str = f"{page_title} — {section_title}" if section_title and section_title != page_title else page_title
     brief_line = f"Summary: {page_brief}\n" if page_brief else ""
@@ -688,7 +827,15 @@ def format_embed_document(
 
 
 def format_embed_query(model: str, query: str) -> str:
-    """Format a user question using model-appropriate asymmetric retrieval query task prefixes."""
+    """Format a user question using model-appropriate asymmetric retrieval query task prefixes.
+
+    Args:
+        model: Target embedding model identifier.
+        query: Raw user question text.
+
+    Returns:
+        Formatted query string matching the document embedding space.
+    """
     m = model.lower()
     q = query.strip()
     if "embeddinggemma" in m:
@@ -708,7 +855,16 @@ def resolve_embedding_model(
     ollama_url: str | None = None,
     timeout: int = 4,
 ) -> str:
-    """Resolve an installed local Ollama embedding model (cached per `(url, requested)`)."""
+    """Resolve an installed local Ollama embedding model (cached per `(url, requested)`).
+
+    Args:
+        requested_model: Preferred embedding model name override.
+        ollama_url: Ollama base URL override.
+        timeout: HTTP `/api/tags` probe timeout in seconds.
+
+    Returns:
+        Resolved Ollama embedding model tag string.
+    """
     req_model = (requested_model or os.getenv("EDUOSS_RAG_EMBED_MODEL") or DEFAULT_EMBED_MODEL).strip()
     base = (ollama_url or os.getenv("OLLAMA_HOST") or DEFAULT_OLLAMA_URL).rstrip("/")
     cache_key = (base, req_model)
@@ -754,7 +910,22 @@ def rerank_hits(
     rerank_recipe_id: str | None = None,
     timeout: int = 20,
 ) -> list[RagHit]:
-    """Optional Stage-2 cross-attention reranker (`systemone` via YAML noul recipe or dedicated `cross_encoder`)."""
+    """Optional Stage-2 cross-attention reranker (`systemone` via YAML noul recipe or dedicated `cross_encoder`).
+
+    Args:
+        query: User query text.
+        candidates: Stage-1 retrieved `RagHit` candidates.
+        top_k: Maximum number of reranked hits to return.
+        rerank_mode: Reranker strategy (`off`, `systemone`, or `cross_encoder`).
+        ollama_url: Ollama/SystemOne base URL override.
+        rerank_model: Reranker model identifier override.
+        rerank_url: Dedicated cross-encoder `/rerank` endpoint URL.
+        rerank_recipe_id: Optional `prompt_recipes.yaml` reranker recipe ID.
+        timeout: HTTP timeout in seconds for the rerank request.
+
+    Returns:
+        Top-k reranked `RagHit` objects (or Stage-1 fallback on error).
+    """
     if not candidates:
         return []
     raw_mode = (rerank_mode or os.getenv("EDUOSS_RAG_RERANK", "off")).strip().lower()
@@ -876,7 +1047,17 @@ def embed_texts_ollama(
     model: str | None = None,
     timeout: int = 60,
 ) -> list[list[float]]:
-    """Compute L2-normalized dense embeddings via local Ollama `/api/embed` (batched, stdlib urllib)."""
+    """Compute L2-normalized dense embeddings via local Ollama `/api/embed` (batched, stdlib urllib).
+
+    Args:
+        texts: Non-empty list of input strings to embed.
+        ollama_url: Ollama base URL override.
+        model: Embedding model tag override.
+        timeout: HTTP request timeout in seconds.
+
+    Returns:
+        List of L2-normalized embedding float vectors aligned with `texts`.
+    """
     if not texts:
         return []
     base = (ollama_url or os.getenv("OLLAMA_HOST") or DEFAULT_OLLAMA_URL).rstrip("/")
@@ -902,7 +1083,14 @@ def embed_texts_ollama(
 
 
 def classify_eduai_intent(question: str) -> EduAiIntent:
-    """Deterministically route a prompt to `policy_qa` (Cookbook RAG) or `data_sql` (DuckDB Text-to-SQL)."""
+    """Deterministically route a prompt to `policy_qa` (Cookbook RAG) or `data_sql` (DuckDB Text-to-SQL).
+
+    Args:
+        question: User natural-language prompt.
+
+    Returns:
+        Intent label (`policy_qa` or `data_sql`).
+    """
     q = question.strip()
     if not q:
         return "data_sql"
@@ -927,7 +1115,14 @@ def classify_eduai_intent(question: str) -> EduAiIntent:
 
 
 def is_policy_extraction_violation(question: str) -> str | None:
-    """Return a violation reason if a policy-Q&A prompt attempts PII/student-row extraction."""
+    """Return a violation reason if a policy-Q&A prompt attempts PII/student-row extraction.
+
+    Args:
+        question: User natural-language prompt.
+
+    Returns:
+        Human-readable violation string if disallowed extraction is detected, else None.
+    """
     m = _POLICY_EXTRACTION_BLOCK_RE.search(question)
     if m:
         return f"'{m.group(0)}' (student-level extraction disallowed)"
@@ -945,25 +1140,48 @@ class CookbookRagIndex:
         chunk_mode: ChunkMode = "section",
         chunk_plugin: StagePluginBinding | None = None,
     ) -> None:
+        """Initialize the SQLite FTS5 and dense vector RAG index wrapper.
+
+        Args:
+            db_path: Path to the shared Cookbook SQLite WAL database.
+            source_dir: Directory containing Markdown Cookbook source files.
+            chunk_mode: Built-in chunking mode (`section` or `sliding`).
+            chunk_plugin: Optional sandboxed `chunk_section` plugin binding.
+        """
         self.db_path = db_path
         self.source_dir = source_dir
         self.chunk_mode: ChunkMode = chunk_mode
         self.chunk_plugin: StagePluginBinding | None = chunk_plugin
 
     def _connect(self) -> sqlite3.Connection:
+        """Open a SQLite WAL connection and ensure RAG tables/triggers exist.
+
+        Returns:
+            Configured `sqlite3.Connection` instance.
+        """
+        # Open shared SQLite WAL connection with autocommit for explicit transactions.
         con = open_sqlite(
             self.db_path,
             timeout=5.0,
             busy_timeout_ms=5000,
+            # Keep autocommit enabled so sync and embedding loops manage BEGIN IMMEDIATE.
             isolation_level=None,
             foreign_keys=True,
             store_name="cookbook_rag",
         )
+        # Ensure `rag_chunks`, `rag_chunks_fts`, and triggers exist before returning.
         ensure_rag_schema(con)
         return con
 
     def sync_corpus(self, source_dir: Path | None = None) -> RagIndexStats:
-        """Index all Cookbook Markdown pages via `iter_cookbook_page_records`, skipping unchanged chunks."""
+        """Index all Cookbook Markdown pages via `iter_cookbook_page_records`, skipping unchanged chunks.
+
+        Args:
+            source_dir: Optional Cookbook Markdown root directory override.
+
+        Returns:
+            Updated `RagIndexStats` summary after syncing.
+        """
         src = source_dir or self.source_dir
         if not src.is_dir():
             return self.stats()
@@ -1010,14 +1228,22 @@ class CookbookRagIndex:
         return self.stats()
 
     def ensure_synced(self) -> RagIndexStats:
-        """Ensure the index has been populated at least once when `source_dir` exists."""
+        """Ensure the index has been populated at least once when `source_dir` exists.
+
+        Returns:
+            Current or freshly synced `RagIndexStats`.
+        """
         st = self.stats()
         if st.chunk_count == 0 and self.source_dir.is_dir():
             return self.sync_corpus()
         return st
 
     def stats(self) -> RagIndexStats:
-        """Return page, chunk, and cached embedding counts for this index."""
+        """Return page, chunk, and cached embedding counts for this index.
+
+        Returns:
+            Populated `RagIndexStats` model.
+        """
         con = self._connect()
         try:
             # Compute all three corpus summary counts in a single SQLite scan.
@@ -1049,7 +1275,16 @@ class CookbookRagIndex:
         embed_model: str | None = None,
         batch_size: int = 24,
     ) -> int:
-        """Lazily populate L2-normalized asymmetric embeddings in SQLite for stale or missing chunks."""
+        """Lazily populate L2-normalized asymmetric embeddings in SQLite for stale or missing chunks.
+
+        Args:
+            ollama_url: Optional Ollama base URL override.
+            embed_model: Optional embedding model tag override.
+            batch_size: Number of chunks embedded per `/api/embed` HTTP call.
+
+        Returns:
+            Count of chunks whose embeddings were computed and persisted.
+        """
         eff_model = resolve_embedding_model(embed_model, ollama_url=ollama_url)
         model_key = f"{eff_model}@{EMBED_FORMAT_VERSION}"
         con = self._connect()
@@ -1113,6 +1348,16 @@ class CookbookRagIndex:
         return updated
 
     def _search_fts5(self, query: str, *, top_k: int, office_id: str = "") -> list[RagHit]:
+        """Search indexed Cookbook chunks via SQLite FTS5 BM25 and term-coverage weighting.
+
+        Args:
+            query: User natural-language query string.
+            top_k: Maximum number of lexical hits to return.
+            office_id: Optional office scope restricting results to shared or matching-office pages.
+
+        Returns:
+            Ranked list of lexical `RagHit` objects.
+        """
         fts_expr = build_fts5_query(query)
         if not fts_expr:
             return []
@@ -1207,6 +1452,18 @@ class CookbookRagIndex:
         ollama_url: str | None = None,
         embed_model: str | None = None,
     ) -> list[RagHit]:
+        """Search indexed Cookbook chunks via cosine similarity over cached Ollama embeddings.
+
+        Args:
+            query: User natural-language query string.
+            top_k: Maximum number of dense vector hits to return.
+            office_id: Optional office scope filter.
+            ollama_url: Optional Ollama base URL override.
+            embed_model: Optional embedding model tag override.
+
+        Returns:
+            Ranked list of dense `RagHit` objects.
+        """
         eff_model = resolve_embedding_model(embed_model, ollama_url=ollama_url)
         self.ensure_embeddings(ollama_url=ollama_url, embed_model=eff_model)
         formatted_q = format_embed_query(eff_model, query)
@@ -1298,7 +1555,26 @@ class CookbookRagIndex:
         fuse_plugin: StagePluginBinding | None = None,
         rerank_plugin: StagePluginBinding | None = None,
     ) -> list[RagHit]:
-        """Retrieve top-k Cookbook sections using YAML `rag_config` defaults (env/arg overridable)."""
+        """Retrieve top-k Cookbook sections using YAML `rag_config` defaults (env/arg overridable).
+
+        Args:
+            query: User natural-language query string.
+            top_k: Maximum number of returned section hits.
+            mode: Retrieval strategy (`fts5`, `dense`, `hybrid_rrf`, or `hybrid`).
+            office_id: Optional owning desk scope filter.
+            ollama_url: Optional Ollama base URL override.
+            embed_model: Optional embedding model tag override.
+            alpha: Convex combination weight on dense similarity (`hybrid` mode).
+            rrf_k: Reciprocal Rank Fusion constant `k`.
+            fts_weight: Lexical RRF weight.
+            dense_weight: Dense vector RRF weight.
+            rerank_mode: Stage-2 reranker strategy override.
+            fuse_plugin: Optional sandboxed `fuse_candidates` plugin binding.
+            rerank_plugin: Optional sandboxed `rerank_hits` plugin binding.
+
+        Returns:
+            Top-k deduplicated and optionally reranked `RagHit` objects.
+        """
         rag_cfg = get_prompt_catalog().rag_config
         eff_top_k = rag_cfg.top_k if top_k is None else top_k
         eff_alpha = rag_cfg.alpha if alpha is None else alpha
@@ -1314,24 +1590,38 @@ class CookbookRagIndex:
         stage1_k = max(eff_top_k * 2, 6) if (rerank_plugin is not None or eff_rerank in {"systemone", "cross_encoder"}) else eff_top_k
 
         def _finalize_rerank(stage1: list[RagHit]) -> list[RagHit]:
+            """Apply optional sandbox rerank plugin or built-in Stage-2 reranker.
+
+            Args:
+                stage1: Deduplicated Stage-1 `RagHit` candidates.
+
+            Returns:
+                Final top-k `RagHit` objects.
+            """
+            # Run sandboxed `rerank_hits` plugin when bound for playground evaluation.
             if rerank_plugin is not None:
                 validated = execute_rerank_plugin(
                     rerank_plugin.fn,
                     query=query,
+                    # Serialize Stage-1 hits into plain JSON-compatible dicts for the plugin.
                     candidates=[h.model_dump() for h in stage1],
                     params=rerank_plugin.params,
                     max_k=max(eff_top_k, len(stage1)),
                 )
+                # Convert validated plugin candidates back into `RagHit` models.
                 return [RagHit.model_validate(c.model_dump()) for c in validated[:eff_top_k]]
             return rerank_hits(query, stage1, top_k=eff_top_k, rerank_mode=rerank_mode, ollama_url=ollama_url)
 
         if eff_mode == "fts5" and fuse_plugin is None:
+            # Pure lexical FTS5 fast path without dense embeddings.
             stage1 = _dedupe_section_hits(self._search_fts5(query, top_k=max(stage1_k * 3, 12), office_id=office_id), stage1_k)
             return _finalize_rerank(stage1)
 
         if eff_mode == "dense" and fuse_plugin is None:
+            # Query cached Ollama dense embeddings directly, degrading to FTS5 if offline.
             try:
                 raw_dense = self._search_dense(
+                    # Request oversampled pool so section deduplication yields `stage1_k` hits.
                     query,
                     top_k=max(stage1_k * 3, 12),
                     # Forward office filter and Ollama overrides for scoped dense retrieval.
@@ -1360,26 +1650,32 @@ class CookbookRagIndex:
                 embed_model=embed_model,
             )
         except (urllib.error.URLError, OSError, ValueError):
+            # Fall back to BM25-only fusion via plugin or direct lexical hits if Ollama is offline.
             if fuse_plugin is not None:
                 fused_only = execute_fuse_plugin(
                     fuse_plugin.fn,
                     bm25_hits=[h.model_dump() for h in fts_hits],
+                    # Supply empty dense vector hits when Ollama is unreachable.
                     vec_hits=[],
                     params=fuse_plugin.params,
                     max_k=max(pool_k, stage1_k),
                 )
+                # Hydrate validated `ScoredCandidate` outputs back into `RagHit` models.
                 fused_hits = [RagHit.model_validate(c.model_dump()) for c in fused_only]
                 return _finalize_rerank(_dedupe_section_hits(fused_hits, stage1_k))
             return _finalize_rerank(_dedupe_section_hits(fts_hits, stage1_k))
 
+        # Delegate hybrid candidate fusion to the sandbox plugin when bound.
         if fuse_plugin is not None:
             validated_fused = execute_fuse_plugin(
                 fuse_plugin.fn,
                 bm25_hits=[h.model_dump() for h in fts_hits],
+                # Pass both lexical and dense candidate pools to the plugin.
                 vec_hits=[h.model_dump() for h in dense_hits],
                 params=fuse_plugin.params,
                 max_k=max(pool_k * 2, stage1_k),
             )
+            # Rehydrate validated candidates and proceed to optional reranking.
             fused_hits = [RagHit.model_validate(c.model_dump()) for c in validated_fused]
             return _finalize_rerank(_dedupe_section_hits(fused_hits, stage1_k))
 
@@ -1449,7 +1745,14 @@ class CookbookRagIndex:
         return _finalize_rerank(_dedupe_section_hits(fused_cc, stage1_k))
 
     def verify_citation_url(self, url: str) -> bool:
-        """Return True iff `url` matches an active indexed Cookbook chunk URL."""
+        """Return True iff `url` matches an active indexed Cookbook chunk URL.
+
+        Args:
+            url: Citation URL string to verify against indexed chunks.
+
+        Returns:
+            True if a matching chunk exists in `rag_chunks`.
+        """
         con = self._connect()
         try:
             row = con.execute("SELECT 1 FROM rag_chunks WHERE url = ? LIMIT 1", (url,)).fetchone()
@@ -1465,7 +1768,17 @@ def has_sufficient_grounding(
     min_fts_coverage: float | None = None,
     min_dense_score: float | None = None,
 ) -> bool:
-    """Return True iff the top retrieved Cookbook hit clears calibrated YAML `rag_config` grounding floors."""
+    """Return True iff the top retrieved Cookbook hit clears calibrated YAML `rag_config` grounding floors.
+
+    Args:
+        hits: Ranked list of `RagHit` candidates.
+        min_fts_score: Optional BM25 score floor override.
+        min_fts_coverage: Optional query-term coverage floor override.
+        min_dense_score: Optional cosine similarity floor override.
+
+    Returns:
+        True when top hit evidence is strong enough to ground an answer.
+    """
     if not hits:
         return False
     rag_cfg = get_prompt_catalog().rag_config
@@ -1486,7 +1799,15 @@ def has_sufficient_grounding(
 
 
 def _dedupe_section_hits(hits: list[RagHit], limit: int) -> list[RagHit]:
-    """Keep the highest-ranked sub-chunk per `(page_path, anchor)` so citations stay distinct."""
+    """Keep the highest-ranked sub-chunk per `(page_path, anchor)` so citations stay distinct.
+
+    Args:
+        hits: Ordered list of retrieved `RagHit` candidates.
+        limit: Maximum number of distinct sections to retain.
+
+    Returns:
+        Deduplicated list of up to `limit` section hits.
+    """
     out: list[RagHit] = []
     seen: set[tuple[str, str]] = set()
     # Preserve incoming rank order while collapsing sibling sub-chunks from the same `##` card.
@@ -1509,7 +1830,16 @@ def filter_relevant_hits(
     min_ratio: float | None = None,
     min_score: float | None = None,
 ) -> list[RagHit]:
-    """Prune low-relevance tail hits so weak filler citations are never promoted just to fill top_k slots."""
+    """Prune low-relevance tail hits so weak filler citations are never promoted just to fill top_k slots.
+
+    Args:
+        hits: Deduplicated list of ranked `RagHit` candidates.
+        min_ratio: Optional minimum score ratio relative to the top-1 hit.
+        min_score: Optional absolute normalized score floor for tail hits.
+
+    Returns:
+        Filtered list preserving high-relevance hits only.
+    """
     if len(hits) <= 1:
         return list(hits)
     # Resolve declarative cutoff thresholds from hot-reloadable `prompt_recipes.yaml` `rag_config`.
@@ -1540,7 +1870,16 @@ def prune_uncited_citations(
     *,
     only_cited: bool | None = None,
 ) -> tuple[str, list[dict[str, object]]]:
-    """Keep only citations actually referenced via inline `[n]` markers and renumber 1..k cleanly."""
+    """Keep only citations actually referenced via inline `[n]` markers and renumber 1..k cleanly.
+
+    Args:
+        answer_text: Generated answer prose containing optional `[n]` markers.
+        citations: Ordered citation metadata dictionaries matching 1-based indices.
+        only_cited: Optional override for `rag_config.only_cited_sources`.
+
+    Returns:
+        Tuple of `(renumbered_answer_text, pruned_citations)`.
+    """
     use_prune = get_prompt_catalog().rag_config.only_cited_sources if only_cited is None else only_cited
     if not use_prune or not citations:
         return answer_text, citations
@@ -1562,6 +1901,14 @@ def prune_uncited_citations(
     pruned = [citations[old_idx - 1] for old_idx in referenced]
 
     def _renumber(match: re.Match[str]) -> str:
+        """Remap an inline `[i, j]` citation group to contiguous `1..k` indices.
+
+        Args:
+            match: Regex match object capturing comma-separated citation numbers.
+
+        Returns:
+            Rewritten `[n]` marker string or empty string if unmapped.
+        """
         mapped: list[str] = []
         for tok in match.group(1).split(","):
             old_idx = int(tok.strip())
@@ -1582,7 +1929,16 @@ def format_rag_context_block(
     max_chars_per_hit: int = 1400,
     question: str = "",
 ) -> str:
-    """Format sanitized Cookbook hits inside explicit untrusted-reference delimiters for prompt injection."""
+    """Format sanitized Cookbook hits inside explicit untrusted-reference delimiters for prompt injection.
+
+    Args:
+        hits: Filtered `RagHit` evidence sections.
+        max_chars_per_hit: Maximum characters retained per section excerpt.
+        question: Optional user query used to center excerpt windows on matched terms.
+
+    Returns:
+        XML-delimited `<cookbook_reference>` prompt block, or empty string if `hits` is empty.
+    """
     if not hits:
         return ""
     # Center excerpt window on query-token matches as defense-in-depth if any chunk exceeds budget.

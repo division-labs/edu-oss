@@ -1136,22 +1136,38 @@ class MlflowExperimentSpec(BaseModel):
     @field_validator("name")
     @classmethod
     def _validate_name(cls, val: str) -> str:
+        """Strip whitespace and reject empty MLflow experiment names.
+
+        Args:
+            val: Candidate MLflow experiment name.
+
+        Returns:
+            Trimmed non-empty experiment name string.
+        """
         cleaned = val.strip()
         if not cleaned:
             raise ValueError("MLflow experiment name must be non-empty.")
         return cleaned
 
     def to_experiment_tags(self) -> dict[str, str]:
-        """Build canonical MLflow experiment tag dictionary omitting empty fields."""
+        """Build canonical MLflow experiment tag dictionary omitting empty fields.
+
+        Returns:
+            Mapping of normalized experiment tag keys to non-empty string values.
+        """
+        # Seed tags from caller-provided extra_tags while filtering blank values.
         tags: dict[str, str] = {str(k): str(v) for k, v in self.extra_tags.items() if str(v).strip()}
         if self.sensitivity_level.strip():
             tags.setdefault("sensitivity_level", self.sensitivity_level.strip())
+        # Populate FERPA tier tag if configured on the request payload.
         if self.ferpa_tier.strip():
             tags.setdefault("ferpa_tier", self.ferpa_tier.strip())
+        # Populate optional ML family and domain owner metadata when specified.
         if self.ml_family.strip():
             tags.setdefault("ml_family", self.ml_family.strip())
         if self.domain_owner.strip():
             tags.setdefault("domain_owner", self.domain_owner.strip())
+        # Return merged tag mapping ready for MLflow experiment metadata.
         return tags
 
 

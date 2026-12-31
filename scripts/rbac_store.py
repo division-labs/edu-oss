@@ -78,6 +78,14 @@ _DOWNSTREAM_TARGETS: tuple[str, ...] = (
 
 
 def _utc_now_iso(now: datetime | None = None) -> str:
+    """Format a UTC timestamp as an ISO-8601 string with trailing `Z`.
+
+    Args:
+        now: Optional `datetime` override (defaults to current UTC time).
+
+    Returns:
+        ISO-8601 UTC timestamp string truncated to whole seconds.
+    """
     dt = now if now is not None else datetime.now(UTC)
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=UTC)
@@ -85,6 +93,14 @@ def _utc_now_iso(now: datetime | None = None) -> str:
 
 
 def _parse_iso_utc(raw: str) -> datetime | None:
+    """Parse an ISO-8601 timestamp string into an aware UTC `datetime`, or `None`.
+
+    Args:
+        raw: ISO-8601 timestamp string (with or without trailing `Z`).
+
+    Returns:
+        Timezone-aware UTC `datetime`, or `None` when empty or unparseable.
+    """
     cleaned = raw.strip()
     if not cleaned:
         return None
@@ -103,6 +119,14 @@ def _parse_iso_utc(raw: str) -> datetime | None:
 
 
 def _is_demo_mode(env: Mapping[str, str] | None = None) -> bool:
+    """Return True when demo mode is active without standup or production hardening.
+
+    Args:
+        env: Optional environment mapping overriding `os.environ`.
+
+    Returns:
+        True if `EDUOSS_ENV=demo` and `EDUOSS_SECURITY_PROFILE != standup`.
+    """
     src = os.environ if env is None else env
     active_env = (src.get("EDUOSS_ENV") or "demo").strip().lower() or "demo"
     # Resolve security profile (defaulting to `standup` in production).
@@ -114,6 +138,11 @@ def _is_demo_mode(env: Mapping[str, str] | None = None) -> bool:
 
 
 def _resolve_hash_alg() -> str:
+    """Resolve the active cryptographic audit-chain hash algorithm from crypto policy.
+
+    Returns:
+        Hashlib algorithm identifier such as `sha256` or `sha384`.
+    """
     profile = os.getenv("EDUOSS_CRYPTO_PROFILE", "classical_modern").strip().lower() or "classical_modern"
     try:
         # Delegate algorithm resolution to the shared crypto policy module.
@@ -145,22 +174,29 @@ class EffectiveAccess:
 
     @property
     def is_admin(self) -> bool:
+        """Return True when the principal is active and holds Admin `/settings/` custody."""
         return self.is_active and (
             self.permissions.consoles.settings == "admin" or "admin" in self.role_ids
         )
 
     def to_headers(self) -> dict[str, str]:
-        """Serialize concise PDP authorization headers forwarded by Caddy to downstream apps."""
+        """Serialize concise PDP authorization headers forwarded by Caddy to downstream apps.
+
+        Returns:
+            Dictionary of `X-Eduoss-*` authorization headers reflecting active access.
+        """
         return {
             # Role identifiers, active/override status, and max sensitivity tier.
             "X-Eduoss-Role": self.legacy_role if self.is_active else "",
             "X-Eduoss-Roles": ",".join(self.role_ids) if self.is_active else "",
             "X-Eduoss-Status": self.status,
+            # Resolve max sensitivity tier ceiling (defaulting to lowest tier when inactive).
             "X-Eduoss-Max-Tier": (
                 self.permissions.data_perimeter.sensitivity_ceiling
                 if self.is_active
                 else load_classification_taxonomy().lowest_sensitivity_tag
             ),
+            # Serialize FERPA student-record flag, authorized domains, RLS scope, and offices.
             "X-Eduoss-Ferpa-Records": "true" if (self.is_active and self.permissions.data_perimeter.allow_ferpa_student_records) else "false",
             "X-Eduoss-Data-Domains": ",".join(self.permissions.data_perimeter.data_domains) if self.is_active else "",
             "X-Eduoss-RLS-Scope": self.permissions.data_perimeter.rls_scope if self.is_active else "",
@@ -168,6 +204,11 @@ class EffectiveAccess:
         }
 
     def to_dict(self) -> dict[str, Any]:
+        """Serialize effective access state, permissions, and matched assignment trace.
+
+        Returns:
+            Dictionary representation of `EffectiveAccess`.
+        """
         return {
             # Principal identity and override/kill-switch status fields.
             "principal_email": self.principal_email,
@@ -192,7 +233,16 @@ def _merge_permissions(
     scope_overrides: Sequence[str],
     taxonomy: ClassificationTaxonomy | None = None,
 ) -> PermissionMatrix:
-    """Monotonically merge multiple RoleDefinitions into a single EffectiveAccess PermissionMatrix."""
+    """Monotonically merge multiple RoleDefinitions into a single EffectiveAccess PermissionMatrix.
+
+    Args:
+        roles: Matched active `RoleDefinition` sequence to union monotonically.
+        scope_overrides: Assignment-level RLS scope overrides layered onto role scopes.
+        taxonomy: Optional `ClassificationTaxonomy` defining sensitivity rank order.
+
+    Returns:
+        Merged 4-axis `PermissionMatrix` taking the least-restrictive union across roles.
+    """
     tax = taxonomy or load_classification_taxonomy()
     if not roles:
         return PermissionMatrix(
@@ -269,6 +319,7 @@ def _merge_permissions(
     # Apply assignment-level RLS scope overrides on top of role-defined scopes.
     for sc_ov in scope_overrides:
         cleaned_ov = sc_ov.strip()
+        # Wildcard `'all'` overrides any college/department filter.
         if cleaned_ov == "all":
             rls_all = True
         # Append narrow scope override if not already present.
@@ -295,6 +346,7 @@ def _merge_permissions(
         "quarantine_resolve",
         "ml_promote",
         "ai_algorithms_sandbox_author",
+        # dbt deployment and Cookbook publishing workflow gates.
         "dbt_deploy",
         "cookbook_publish",
     )
@@ -303,8 +355,10 @@ def _merge_permissions(
         fname: any(getattr(r.permissions.workflows, fname) for r in roles) for fname in wf_bool_fields
     }
     # Union scoped Cookbook office desks and Helpdesk intake queues.
+    # Collect distinct normalized Cookbook office desk names.
     offices: list[str] = []
     offices_all = False
+    # Collect distinct Helpdesk intake queues alongside Cookbook offices.
     queues: list[str] = []
     queues_all = False
     # Scan each role's scoped office and queue lists.
@@ -393,7 +447,15 @@ CAPABILITY_WORKFLOW_MAP: dict[str, str] = {
 
 
 def has_capability(permissions: PermissionMatrix, capability: str) -> bool:
-    """Evaluate a canonical dotted capability (e.g., `ai_algorithms.sandbox_author`) against a `PermissionMatrix`."""
+    """Evaluate a canonical dotted capability against a `PermissionMatrix`.
+
+    Args:
+        permissions: Merged 4-axis `PermissionMatrix` for a principal.
+        capability: Dotted capability name (for example `ai_algorithms.sandbox_author`).
+
+    Returns:
+        True if the mapped workflow gate is enabled, False otherwise.
+    """
     wf_field = CAPABILITY_WORKFLOW_MAP.get(capability.strip().lower())
     if wf_field is None:
         return False
@@ -405,7 +467,16 @@ def _derive_legacy_role(
     permissions: PermissionMatrix,
     taxonomy: ClassificationTaxonomy | None = None,
 ) -> str:
-    """Derive canonical legacy role identifier for downstream Superset/EduAI compatibility."""
+    """Derive canonical legacy role identifier for downstream Superset/EduAI compatibility.
+
+    Args:
+        role_ids: Matched active role IDs for the principal.
+        permissions: Merged `PermissionMatrix` across matched roles.
+        taxonomy: Optional `ClassificationTaxonomy` for sensitivity rank lookup.
+
+    Returns:
+        Legacy role string (`admin`, `ir_analyst_user`, `provost_user`, `dean_eng_user`, or role ID).
+    """
     if not role_ids:
         return ""
     tax = taxonomy or load_classification_taxonomy()
@@ -435,7 +506,16 @@ def check_permission(
     *,
     taxonomy: ClassificationTaxonomy | None = None,
 ) -> tuple[bool, str]:
-    """Evaluate a declarative PDP permission expression against `effective` (fail-closed)."""
+    """Evaluate a declarative PDP permission expression against `effective` (fail-closed).
+
+    Args:
+        effective: Computed `EffectiveAccess` snapshot for the caller.
+        perm_expr: Declarative permission string (e.g. `console:eduai:read`, `workflow:dbt_deploy`).
+        taxonomy: Optional `ClassificationTaxonomy` for sensitivity/privacy tier lookups.
+
+    Returns:
+        Tuple `(allowed, reason_message)`.
+    """
     expr = perm_expr.strip().lower()
     if not effective.is_active:
         if effective.status == "revoked":
@@ -528,7 +608,14 @@ def check_permission(
 
 
 def verify_rbac_audit_chain(audit_path: Path) -> tuple[bool, int, str]:
-    """Verify the SHA-256/SHA-384 hash chain of `rbac_audit.jsonl`."""
+    """Verify the SHA-256/SHA-384 hash chain of `rbac_audit.jsonl`.
+
+    Args:
+        audit_path: Path to the RBAC JSONL audit ledger file.
+
+    Returns:
+        Tuple `(valid, verified_count, detail_message)`.
+    """
     if not audit_path.is_file():
         return True, 0, "Audit log not yet initialized"
     prev_hash = "0" * 64
@@ -572,6 +659,15 @@ class RbacPolicyStore:
         env: Mapping[str, str] | None = None,
         taxonomy: ClassificationTaxonomy | None = None,
     ) -> None:
+        """Initialize the SQLite RBAC store, schema tables, and initial starter bootstrap.
+
+        Args:
+            db_path: Optional SQLite store path overriding `EDUOSS_RBAC_DB_PATH`.
+            audit_path: Optional JSONL audit log path overriding `EDUOSS_RBAC_AUDIT_PATH`.
+            provision_path: Optional `eduoss.provision.json` path used for empty-store bootstrap.
+            env: Optional environment mapping overriding `os.environ`.
+            taxonomy: Optional `ClassificationTaxonomy` overriding YAML loading.
+        """
         self.env: Mapping[str, str] = os.environ if env is None else env
         self.db_path = db_path or Path(self.env.get("EDUOSS_RBAC_DB_PATH") or str(DEFAULT_RBAC_DB_PATH))
         self.audit_path = audit_path or Path(self.env.get("EDUOSS_RBAC_AUDIT_PATH") or str(DEFAULT_RBAC_AUDIT_PATH))
@@ -584,6 +680,11 @@ class RbacPolicyStore:
 
     @contextlib.contextmanager
     def _conn(self) -> Generator[sqlite3.Connection, None, None]:
+        """Open a WAL-mode SQLite connection with commit-on-exit and rollback-on-error.
+
+        Yields:
+            Active `sqlite3.Connection` bound to `self.db_path`.
+        """
         conn = open_sqlite(self.db_path, timeout=15.0, store_name="rbac")
         try:
             yield conn
@@ -596,6 +697,7 @@ class RbacPolicyStore:
             conn.close()
 
     def _init_schema(self) -> None:
+        """Create RBAC metadata, roles, assignments, overrides, and sync_status tables if absent."""
         with self._lock, self._conn() as conn:
             conn.executescript(
                 """
@@ -646,6 +748,7 @@ class RbacPolicyStore:
             )
 
     def _bootstrap_if_empty(self) -> None:
+        """Hydrate an empty RBAC store from `eduoss.provision.json` or starter shop presets."""
         with self._lock, self._conn() as conn:
             existing = conn.execute("SELECT COUNT(*) FROM roles").fetchone()[0]
             if existing > 0:
@@ -827,12 +930,28 @@ class RbacPolicyStore:
                 )
 
     def _env_bool(self, key: str, default: bool) -> bool:
+        """Parse a boolean environment setting with fallback default.
+
+        Args:
+            key: Environment variable name to inspect.
+            default: Fallback boolean returned when unset or blank.
+
+        Returns:
+            Parsed boolean value.
+        """
         raw = (self.env.get(key) or "").strip().lower()
         if not raw:
             return default
         return raw in {"1", "true", "yes", "on"}
 
     def _write_meta(self, conn: sqlite3.Connection, key: str, value: str) -> None:
+        """Upsert a policy metadata key-value entry inside the `meta` table.
+
+        Args:
+            conn: Active SQLite connection inside `self._lock`.
+            key: Metadata key string.
+            value: String value to persist.
+        """
         conn.execute(
             "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
             (key, value),
@@ -843,12 +962,22 @@ class RbacPolicyStore:
         return str(row["value"]) if row is not None else default
 
     def is_gitops_locked(self) -> bool:
+        """Return True when `EDUOSS_RBAC_MODE=gitops_locked` disables live UI mutations.
+
+        Returns:
+            Boolean indicating whether live RBAC mutations are locked to Git PRs.
+        """
         if (self.env.get("EDUOSS_RBAC_MODE") or "").strip().lower() == "gitops_locked":
             return True
         with self._lock, self._conn() as conn:
             return self._read_meta(conn, "gitops_locked", "false").lower() == "true"
 
     def allow_ui_l4_grant(self) -> bool:
+        """Return True when UI administrators may grant top-tier sensitivity roles.
+
+        Returns:
+            Boolean indicating whether UI L4 sensitivity elevation is permitted.
+        """
         env_raw = (self.env.get("EDUOSS_ALLOW_UI_L4_GRANT") or "").strip().lower()
         if env_raw in {"0", "false", "no", "off"}:
             return False
@@ -860,6 +989,7 @@ class RbacPolicyStore:
             return self._read_meta(conn, "allow_ui_l4_grant", "true").lower() == "true"
 
     def _require_mutable(self) -> None:
+        """Raise `PermissionError` if `gitops_locked` mode forbids live mutations."""
         if self.is_gitops_locked():
             raise PermissionError(
                 "RBAC policy is in gitops_locked mode; submit changes via Git PR to eduoss.provision.json."
@@ -873,7 +1003,17 @@ class RbacPolicyStore:
         target: str,
         detail: dict[str, Any],
     ) -> dict[str, Any]:
-        """Append a SHA-256/SHA-384 hash-chained entry to `rbac_audit.jsonl`."""
+        """Append a SHA-256/SHA-384 hash-chained entry to `rbac_audit.jsonl`.
+
+        Args:
+            action: Canonical audit action verb (for example `role.upsert`).
+            actor: Email or system identifier performing the mutation.
+            target: Target role ID, composite assignment, or principal identifier.
+            detail: Structured mutation metadata dictionary.
+
+        Returns:
+            Written audit entry dictionary including `prev_hash` and `entry_hash`.
+        """
         self.audit_path.parent.mkdir(parents=True, exist_ok=True)
         prev_hash = "0" * 64
         if self.audit_path.is_file():
@@ -908,6 +1048,11 @@ class RbacPolicyStore:
         return record
 
     def list_roles(self) -> list[RoleDefinition]:
+        """Return all stored `RoleDefinition` records ordered with system roles first.
+
+        Returns:
+            List of validated `RoleDefinition` objects.
+        """
         with self._lock, self._conn() as conn:
             rows = conn.execute(
                 # Order protected system roles ahead of custom roles alphabetically.
@@ -928,6 +1073,14 @@ class RbacPolicyStore:
             ]
 
     def get_role(self, role_id: str) -> RoleDefinition | None:
+        """Fetch a single `RoleDefinition` by canonical role slug, or `None` if absent.
+
+        Args:
+            role_id: Role identifier slug to retrieve.
+
+        Returns:
+            Matching `RoleDefinition` or `None`.
+        """
         with self._lock, self._conn() as conn:
             r = conn.execute(
                 # Select persisted columns for the requested canonical role slug.
@@ -949,7 +1102,14 @@ class RbacPolicyStore:
             )
 
     def _active_admin_principals(self, conn: sqlite3.Connection) -> set[tuple[str, str]]:
-        """Return active `(principal_type, principal_id)` pairs that currently hold an Admin role."""
+        """Return active `(principal_type, principal_id)` pairs that currently hold an Admin role.
+
+        Args:
+            conn: Active SQLite connection inside `self._lock`.
+
+        Returns:
+            Set of unblocked `(principal_type, principal_id)` tuples holding Admin custody.
+        """
         admin_roles = set()
         for row in conn.execute("SELECT role_id, permissions_json FROM roles").fetchall():
             perms = PermissionMatrix.model_validate_json(str(row["permissions_json"]))
@@ -982,6 +1142,15 @@ class RbacPolicyStore:
         return active
 
     def upsert_role(self, role: RoleDefinition, *, actor: str) -> RoleDefinition:
+        """Create or update a role definition after enforcing L4 UI and system-admin guards.
+
+        Args:
+            role: Validated `RoleDefinition` payload to persist.
+            actor: Acting administrator email recorded in the audit ledger.
+
+        Returns:
+            Persisted `RoleDefinition` with preserved `is_system` flag.
+        """
         self._require_mutable()
         top_sens = self.taxonomy.highest_sensitivity_tag
         with self._lock, self._conn() as conn:
@@ -1044,6 +1213,12 @@ class RbacPolicyStore:
             return saved
 
     def delete_role(self, role_id: str, *, actor: str) -> None:
+        """Delete a non-system role definition and cascade its assignments.
+
+        Args:
+            role_id: Role slug to delete.
+            actor: Acting administrator email recorded in the audit ledger.
+        """
         self._require_mutable()
         rid = role_id.strip().lower()
         with self._lock, self._conn() as conn:
@@ -1058,6 +1233,11 @@ class RbacPolicyStore:
             self._append_audit(action="role.delete", actor=actor, target=rid, detail={})
 
     def list_assignments(self) -> list[PrincipalAssignment]:
+        """Return all user and group role assignments ordered deterministically.
+
+        Returns:
+            List of validated `PrincipalAssignment` objects.
+        """
         with self._lock, self._conn() as conn:
             # Fetch sorted user/group role bindings from the `assignments` table.
             rows = conn.execute(
@@ -1088,6 +1268,15 @@ class RbacPolicyStore:
             ]
 
     def upsert_assignment(self, assignment: PrincipalAssignment, *, actor: str) -> PrincipalAssignment:
+        """Create or update a user/group role assignment with anti-lockout verification.
+
+        Args:
+            assignment: Validated `PrincipalAssignment` binding to persist.
+            actor: Acting administrator email recorded in the audit ledger.
+
+        Returns:
+            Normalized `PrincipalAssignment` record persisted to SQLite.
+        """
         self._require_mutable()
         pid = assignment.principal_id.strip().lower()
         rid = assignment.role_id.strip().lower()
@@ -1145,6 +1334,14 @@ class RbacPolicyStore:
             return saved
 
     def delete_assignment(self, principal_type: str, principal_id: str, role_id: str, *, actor: str) -> None:
+        """Remove a user or group role assignment after checking anti-lockout guards.
+
+        Args:
+            principal_type: Principal kind (`user` or `group`).
+            principal_id: Normalized user email or OIDC group name.
+            role_id: Bound role slug to unassign.
+            actor: Acting administrator email recorded in the audit ledger.
+        """
         self._require_mutable()
         ptype = principal_type.strip().lower()
         pid = principal_id.strip().lower()
@@ -1172,6 +1369,11 @@ class RbacPolicyStore:
             )
 
     def list_overrides(self) -> list[PrincipalOverride]:
+        """Return active Pause/Revoke principal overrides ordered newest-first.
+
+        Returns:
+            List of validated `PrincipalOverride` records.
+        """
         with self._lock, self._conn() as conn:
             rows = conn.execute(
                 # Order newest kill-switch overrides first for incident triage.
@@ -1204,6 +1406,18 @@ class RbacPolicyStore:
         actor: str,
         paused_until: str = "",
     ) -> PrincipalOverride:
+        """Apply a `paused` or `revoked` kill-switch override to a principal email.
+
+        Args:
+            principal_id: User email address to pause or revoke.
+            status: Override status (`paused` or `revoked`).
+            reason: Substantive audit rationale (>= 3 characters).
+            actor: Acting administrator email recorded in the audit ledger.
+            paused_until: Optional ISO-8601 UTC auto-resume timestamp for pauses.
+
+        Returns:
+            Persisted `PrincipalOverride` model.
+        """
         self._require_mutable()
         pid = principal_id.strip().lower()
         cleaned_reason = reason.strip()
@@ -1255,6 +1469,13 @@ class RbacPolicyStore:
             return ov
 
     def clear_override(self, principal_id: str, *, actor: str, reason: str = "Access resumed") -> None:
+        """Clear any active Pause/Revoke override for `principal_id` and audit resumption.
+
+        Args:
+            principal_id: User email address whose override is cleared.
+            actor: Acting administrator email recorded in the audit ledger.
+            reason: Audit rationale recorded upon resumption.
+        """
         self._require_mutable()
         pid = principal_id.strip().lower()
         with self._lock, self._conn() as conn:
@@ -1277,7 +1498,17 @@ class RbacPolicyStore:
         now_utc: datetime | None = None,
         preview_role_id: str | None = None,
     ) -> EffectiveAccess:
-        """Compute effective 4-axis permissions for `(email, groups)` with Pause/Revoke precedence."""
+        """Compute effective 4-axis permissions for `(email, groups)` with Pause/Revoke precedence.
+
+        Args:
+            email: Caller email identity.
+            groups: OIDC group claims associated with the caller.
+            now_utc: Optional UTC reference timestamp for deterministic expiry tests.
+            preview_role_id: Optional role slug to simulate single-role effective access.
+
+        Returns:
+            Computed `EffectiveAccess` snapshot (fail-closed if paused, revoked, or unassigned).
+        """
         now_dt = (now_utc if now_utc is not None else datetime.now(UTC)).astimezone(UTC)
         cleaned_email = email.strip().lower()
         cleaned_groups = tuple(sorted({g.strip().lower() for g in groups if g.strip()}))
@@ -1450,6 +1681,11 @@ class RbacPolicyStore:
         )
 
     def list_sync_status(self) -> list[dict[str, Any]]:
+        """Return downstream adapter synchronization status rows ordered by target name.
+
+        Returns:
+            List of sync telemetry dictionaries for each downstream target service.
+        """
         with self._lock, self._conn() as conn:
             rows = conn.execute(
                 # Fetch telemetry columns ordered alphabetically by target adapter slug.
@@ -1458,7 +1694,15 @@ class RbacPolicyStore:
             return [dict(r) for r in rows]
 
     def reconcile_downstream(self, *, actor: str, target: str | None = None) -> list[dict[str, Any]]:
-        """Reconcile canonical role definitions to downstream adapter profiles and record sync telemetry."""
+        """Reconcile canonical role definitions to downstream adapter profiles and record telemetry.
+
+        Args:
+            actor: Acting administrator email recorded in the audit ledger.
+            target: Optional single downstream target slug (`superset`, `frappe`, etc.).
+
+        Returns:
+            Updated sync status dictionaries for all reconciled targets.
+        """
         roles = self.list_roles()
         targets = (target.strip().lower(),) if target else _DOWNSTREAM_TARGETS
         now = _utc_now_iso()
@@ -1500,6 +1744,14 @@ class RbacPolicyStore:
         return results
 
     def list_audit_entries(self, *, limit: int = 100) -> list[dict[str, Any]]:
+        """Return newest-first RBAC audit ledger entries up to `limit`.
+
+        Args:
+            limit: Maximum number of trailing JSONL audit entries to decode.
+
+        Returns:
+            List of decoded audit event dictionaries ordered newest-first.
+        """
         if not self.audit_path.is_file():
             return []
         lines = [ln.strip() for ln in self.audit_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
@@ -1514,7 +1766,11 @@ class RbacPolicyStore:
         return out
 
     def export_provision_fragment(self) -> dict[str, Any]:
-        """Export deterministic `eduoss.provision.json` `rbac` fragment for GitOps PR commits."""
+        """Export deterministic `eduoss.provision.json` `rbac` fragment for GitOps PR commits.
+
+        Returns:
+            Dictionary containing a validated `{"rbac": ...}` provision fragment.
+        """
         with self._lock, self._conn() as conn:
             preset_raw = self._read_meta(conn, "shop_preset", "regional_6_fte")
             # Clamp stored preset string to one of the valid ShopPresetName literals.

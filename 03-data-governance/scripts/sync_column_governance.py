@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Synchronize OpenMetadata & dbt column classifications into downstream QA reference tables (#119)."""
+"""Synchronize OpenMetadata and dbt column classifications into QA seed tables."""
 
 from __future__ import annotations
 
@@ -58,6 +58,18 @@ def _extract_privacy_flags(
     table_sens: str,
     col_name: str,
 ) -> dict[str, bool]:
+    """Derive column privacy regime flags from catalog regimes and table tier.
+
+    Args:
+        regimes: Declared privacy regime labels for the column.
+        table_ferpa: Parent table FERPA tier tag.
+        table_sens: Parent table sensitivity tier tag.
+        col_name: Column name in lowercase or original case.
+
+    Returns:
+        Dictionary of boolean regime flags (``is_pii``, ``is_rhi``,
+        ``is_phi``, ``is_ferpa_record``, ``is_title_iv``).
+    """
     regime_set = {r.strip().lower() for r in regimes}
     lname = col_name.lower()
     # Flag direct PII, Racial/Health Information (RHI), PHI, Title IV aid, and FERPA records.
@@ -65,11 +77,13 @@ def _extract_privacy_flags(
     is_rhi = "rhi" in regime_set or "rhi" in lname or lname == "aapor_disposition_code"
     is_phi = "phi" in regime_set or "phi" in lname
     is_title_iv = "title_iv" in regime_set or lname in {"sai_index", "offered_amount", "accepted_amount", "disbursed_amount", "cancelled_amount", "cost_of_attendance", "is_pell_eligible"}
+    # Load taxonomy tiers to determine whether table sensitivity blocks BI use.
     tax = load_classification_taxonomy(repo_root=REPO_ROOT)
     bi_sens = tax.bi_allowed_sensitivity_tags()
     highest_priv = tax.highest_privacy_tag
     non_bi_sens = frozenset(t.tag for t in tax.sensitivity_levels if t.tag not in bi_sens)
 
+    # Mark columns as FERPA records only when both privacy and sensitivity are elevated.
     is_ferpa_rec = table_ferpa == highest_priv and table_sens in non_bi_sens
     return {
         # PII flags direct identity attributes; RHI/PHI track survey & health privacy.
@@ -83,7 +97,16 @@ def _extract_privacy_flags(
 
 
 def _collect_live_openmetadata_tags(om_base: str, headers: dict[str, str]) -> dict[tuple[str, str, str], dict[str, object]]:
-    """Optionally read live OpenMetadata table & column tags/descriptions when server is reachable."""
+    """Read live OpenMetadata table and column tags when the server is reachable.
+
+    Args:
+        om_base: Base OpenMetadata ``/api/v1`` URL.
+        headers: Authenticated HTTP headers for OpenMetadata requests.
+
+    Returns:
+        Mapping of ``(schema, table, column)`` tuples to tag, description, and
+        data type metadata dictionaries.
+    """
     overlay: dict[tuple[str, str, str], dict[str, object]] = {}
     after: str | None = None
     # Walk OpenMetadata cursor-paginated `/tables` endpoint (`after` cursor).
@@ -127,7 +150,16 @@ def build_column_governance_rows(
     manifest_path: Path = MANIFEST_PATH,
     om_overlay: dict[tuple[str, str, str], dict[str, object]] | None = None,
 ) -> list[dict[str, object]]:
-    """Build deterministic downstream column governance classification records."""
+    """Build deterministic downstream column governance classification records.
+
+    Args:
+        catalog_path: Path to ``column_governance_catalog.yaml``.
+        manifest_path: Path to dbt ``target/manifest.json``.
+        om_overlay: Optional live OpenMetadata column metadata overlay.
+
+    Returns:
+        Sorted list of column governance seed dictionaries.
+    """
     gov = load_governance_manifest(
         repo_root=REPO_ROOT,
         manifest_path=manifest_path,
@@ -139,20 +171,25 @@ def build_column_governance_rows(
     overlay = om_overlay or {}
     records: dict[tuple[str, str, str], dict[str, object]] = {}
 
+    # Load classification taxonomy tiers and axis prefixes for monotonic escalation.
     tax = load_classification_taxonomy(repo_root=REPO_ROOT)
     bi_sens = tax.bi_allowed_sensitivity_tags()
     non_bi_sens = frozenset(t.tag for t in tax.sensitivity_levels if t.tag not in bi_sens)
+    # Derive OpenMetadata tag prefixes for sensitivity and privacy axes.
     sens_axis_prefix = f"{tax.sensitivity_axis_label}."
     priv_axis_prefix = f"{tax.privacy_axis_label}."
     elevated_priv = frozenset(t.tag for t in tax.privacy_tiers if t.level >= 3)
 
+    # Iterate every cataloged dbt model and column to merge static and live tags.
     for mspec in gov.models.values():
         schema = mspec.schema
         table = mspec.name
+        # Resolve column-level classification and descriptions for each table column.
         for cname, cspec in mspec.columns.items():
             # Combine catalog tags and live OpenMetadata tags while preserving order.
             live = overlay.get((schema, table, cname))
             raw_live_tags = live.get("tags") if live else None
+            # Convert live OpenMetadata tag list to strings and deduplicate while preserving order.
             live_tags = [str(t) for t in raw_live_tags] if isinstance(raw_live_tags, list) else []
             merged_tags = list(dict.fromkeys([*cspec.tags, *live_tags]))
 
@@ -160,13 +197,16 @@ def build_column_governance_rows(
             eff_sens = cspec.sensitivity_level
             if mspec.sensitivity_level in non_bi_sens:
                 for t in merged_tags:
+                    # Compare live sensitivity tag ranks and retain the highest rank.
                     if t.startswith((sens_axis_prefix, "Sensitivity.")):
                         cand = t.split(".", 1)[1]
                         if tax.rank_sensitivity(cand) > tax.rank_sensitivity(eff_sens):
                             eff_sens = cand
+            # Escalate FERPA tier monotonically when the parent model is elevated.
             eff_ferpa = cspec.ferpa_tier
             if mspec.ferpa_tier in elevated_priv:
                 for t in merged_tags:
+                    # Compare live privacy tag ranks and retain the highest tier.
                     if t.startswith((priv_axis_prefix, "FERPA.")):
                         cand = t.split(".", 1)[1]
                         if tax.rank_privacy(cand) > tax.rank_privacy(eff_ferpa):
@@ -198,6 +238,7 @@ def build_column_governance_rows(
                 "sensitivity_rank": tax.rank_sensitivity(eff_sens) or len(tax.sensitivity_levels),
                 "ferpa_tier": eff_ferpa,
                 "ferpa_rank": tax.rank_privacy(eff_ferpa) or len(tax.privacy_tiers),
+                # Serialize PII, RHI, PHI, and FERPA-record booleans as lowercase strings.
                 "is_pii": "true" if flags["is_pii"] else "false",
                 "is_rhi": "true" if flags["is_rhi"] else "false",
                 "is_phi": "true" if flags["is_phi"] else "false",
@@ -219,7 +260,15 @@ def write_column_governance_seed(
     out_path: Path = SEED_OUT_PATH,
     rows: list[dict[str, object]] | None = None,
 ) -> Path:
-    """Write deterministic `seed_column_governance.csv` for dbt `dim_column_governance`."""
+    """Write deterministic ``seed_column_governance.csv`` for ``dim_column_governance``.
+
+    Args:
+        out_path: Destination CSV seed file path.
+        rows: Optional pre-computed governance rows; defaults to building rows.
+
+    Returns:
+        Path to the written CSV seed file.
+    """
     final_rows = rows if rows is not None else build_column_governance_rows()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     # Use LF line endings (`lineterminator="\n"`) so git diffs stay clean across OSes.
@@ -235,7 +284,16 @@ def compute_analysis_max_classification(
     rows: list[dict[str, object]],
     referenced: list[tuple[str, str] | tuple[str, str, str]],
 ) -> dict[str, object]:
-    """Compute the QA high-water-mark classification for an analyst's referenced tables/columns."""
+    """Compute QA high-water-mark classification for referenced tables/columns.
+
+    Args:
+        rows: Column governance rows produced by ``build_column_governance_rows``.
+        referenced: List of ``(schema, table)`` or ``(schema, table, column)`` tuples.
+
+    Returns:
+        Summary dictionary reporting matched column count, maximum sensitivity/FERPA
+        ranks and labels, and aggregated privacy regime flags.
+    """
     matched: list[dict[str, object]] = []
     # Collect all governance rows matching table-level or column-level query references.
     for ref in referenced:
@@ -268,6 +326,7 @@ def compute_analysis_max_classification(
             "any_ferpa_record": False,
             "any_title_iv": False,
         }
+    # Compute worst-case sensitivity and FERPA ranks across all matched columns.
     tax = load_classification_taxonomy(repo_root=REPO_ROOT)
     max_s = max(int(str(r["sensitivity_rank"])) for r in matched)
     max_f = max(int(str(r["ferpa_rank"])) for r in matched)
@@ -275,9 +334,11 @@ def compute_analysis_max_classification(
     return {
         "matched_columns": len(matched),
         "max_sensitivity_rank": max_s,
+        # Map maximum numeric ranks back to canonical taxonomy tags.
         "max_sensitivity_level": tax.tag_for_level("sensitivity", max_s),
         "max_ferpa_rank": max_f,
         "max_ferpa_tier": tax.tag_for_level("privacy", max_f),
+        # Aggregate direct identity and survey privacy flags across matched columns.
         "any_pii": any(str(r["is_pii"]).lower() == "true" for r in matched),
         "any_rhi": any(str(r["is_rhi"]).lower() == "true" for r in matched),
         # Aggregate boolean statutory flags with logical OR across all matched columns.
@@ -288,6 +349,14 @@ def compute_analysis_max_classification(
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI entrypoint synchronizing OpenMetadata/dbt governance into seed CSV.
+
+    Args:
+        argv: Optional CLI argument list; defaults to ``sys.argv``.
+
+    Returns:
+        Exit status code (``0`` on success, ``1`` on strict live sync failure).
+    """
     parser = argparse.ArgumentParser(description="Sync column governance classification seed from OpenMetadata/dbt.")
     parser.add_argument("--out", type=Path, default=SEED_OUT_PATH)
     parser.add_argument("--from-openmetadata", action="store_true")

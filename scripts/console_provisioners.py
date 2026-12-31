@@ -92,7 +92,14 @@ def ensure_minio_buckets() -> None:
 
 
 def check_lakehouse_complete(duckdb_path: str = "/app/data/university_lakehouse.duckdb") -> bool:
-    """Return True when the lakehouse DuckDB file contains all expected Bronze/Gold/Semantic tables."""
+    """Return True when the lakehouse DuckDB file contains all expected Bronze/Gold/Semantic tables.
+
+    Args:
+        duckdb_path: Path to the unified DuckDB warehouse file.
+
+    Returns:
+        True if the file exists and includes every required `(schema, table)` entry.
+    """
     if not Path(duckdb_path).is_file():
         return False
     con = duckdb.connect(duckdb_path, read_only=True)
@@ -114,7 +121,11 @@ _PROBE_TIMEOUT_S = 30
 
 
 def check_superset_ready() -> bool:
-    """Return True when Superset login succeeds and the certified dashboard exists."""
+    """Return True when Superset login succeeds and the certified dashboard exists.
+
+    Returns:
+        True when Superset responds to login and returns the certified executive dashboard.
+    """
     try:
         resp = requests.post(
             "http://superset:8088/api/v1/security/login",
@@ -149,7 +160,11 @@ def check_superset_ready() -> bool:
 
 
 def check_openmetadata_ready() -> bool:
-    """Return True when OpenMetadata has >= 50 cataloged tables and >= 50 indexed search hits."""
+    """Return True when OpenMetadata has >= 50 cataloged tables and >= 50 indexed search hits.
+
+    Returns:
+        True if OpenMetadata authentication, table count, and search index checks succeed.
+    """
     pw = base64.b64encode(_resolve_secret("OPENMETADATA_ADMIN_PASSWORD", "admin").encode("utf-8")).decode("ascii")
     tok = ""
     try:
@@ -203,7 +218,11 @@ REQUIRED_FRAPPE_SEED_RESOURCES: tuple[str, ...] = (
 )
 
 def check_frappe_seeded() -> bool:
-    """Return True when Frappe Helpdesk has core team, Default template, Kanban board, and EduOSS Hub seeded."""
+    """Return True when Frappe Helpdesk has core team, Default template, Kanban board, and EduOSS Hub seeded.
+
+    Returns:
+        True when Administrator login succeeds and all required Frappe seed resources exist.
+    """
     sess = requests.Session()
     try:
         login = sess.post(
@@ -237,21 +256,34 @@ def check_frappe_seeded() -> bool:
 def check_mlflow_ready(
     models: tuple[str, ...] = ("gateway_dfw_risk_xgboost", "student_retention_lifecycle_xgboost"),
 ) -> bool:
-    """Return True when MLflow Model Registry contains all baseline registered models."""
+    """Return True when MLflow Model Registry contains all baseline registered models.
+
+    Args:
+        models: Tuple of registered model names that must exist in MLflow.
+
+    Returns:
+        True when every baseline model resolves via MLflow's REST registry API.
+    """
+    # Open a zero-retry HTTP session with bounded connect/read timeouts for readiness polling.
     sess = create_http_session(retries=0, default_timeout=(2.0, _PROBE_TIMEOUT_S))
     try:
+        # Query MLflow REST registry for each required baseline model name.
         for model_name in models:
             resp = sess.get(
                 "http://mlflow:5000/mlflow/api/2.0/mlflow/registered-models/get",
+                # Supply registered model name query parameter.
                 params={"name": model_name},
                 timeout=_PROBE_TIMEOUT_S,
             )
+            # Fail readiness probe immediately if any expected registered model is absent.
             if not resp.ok or resp.json().get("registered_model", {}).get("name") != model_name:
                 return False
+        # Confirm all required baseline models resolved cleanly.
         return True
     except (requests.RequestException, ValueError, KeyError, TypeError):
         return False
     finally:
+        # Always release underlying HTTP socket pool after probing.
         sess.close()
 
 
@@ -264,7 +296,16 @@ def sync_tabularis_instance(
     proxy_secret: str,
     session_factory: Any | None = None,
 ) -> None:
-    """Sync managed Tabularis DB connections and enforce default light theme on an instance."""
+    """Sync managed Tabularis DB connections and enforce default light theme on an instance.
+
+    Args:
+        base: Internal Tabularis HTTP base URL.
+        user_email: Trusted proxy user email presented via `X-Tabularis-User`.
+        specs: Declarative Tabularis connection specifications to synchronize.
+        base_url: Public portal origin used for `Host`, `Origin`, and `Referer` headers.
+        proxy_secret: Shared `X-Tabularis-Proxy-Secret` header value.
+        session_factory: Optional callable returning a custom HTTP session for testing.
+    """
     host_hdr = urlparse(base_url).netloc or "localhost"
     sess = session_factory() if session_factory is not None else requests.Session()
     # Attach trusted proxy identity, secret, and origin headers onto session.
@@ -363,7 +404,25 @@ def build_tabularis_connection_specs(
     pg_port: int = 5432,
     pgbouncer_host: str = "sis-pgbouncer",
 ) -> list[dict[str, Any]]:
-    """Build declarative Tabularis connection specs for Admin or IR-Analyst instances."""
+    """Build declarative Tabularis connection specs for Admin or IR-Analyst instances.
+
+    Args:
+        role: Target Tabularis persona (`admin` or `analyst`).
+        pg_db: OLTP Postgres database name.
+        pg_user: Direct DBA username used when `allow_oltp_write` is enabled.
+        pg_pw: Direct DBA password.
+        analyst_user: Scoped RLS analyst database user for PgBouncer.
+        analyst_pw: Scoped RLS analyst database password.
+        capabilities: Optional explicit `TabularisCapabilities` policy override.
+        include_postgres: Whether PostgreSQL connections are enabled in this topology.
+        include_pgbouncer: Whether local PgBouncer pooled connection is included.
+        pg_host: Direct PostgreSQL hostname.
+        pg_port: Direct PostgreSQL port.
+        pgbouncer_host: PgBouncer hostname for analyst RLS connections.
+
+    Returns:
+        List of Tabularis connection specification dictionaries.
+    """
     caps = capabilities or TabularisCapabilities(allow_oltp_write=(role == "admin"))
     if role == "analyst" and caps.allow_oltp_write:
         raise ValueError("Analyst Tabularis specs must never enable direct OLTP write privileges.")
@@ -506,7 +565,12 @@ def _run_repo_script(relative_path: str, extra_args: list[str] | None = None) ->
 
 
 def run_seed_sis(scale: str = "full", seed: int = 42) -> None:
-    """Load synthetic SIS fixtures unless production/standup/campus mode disables Layer 3 demo data."""
+    """Load synthetic SIS fixtures unless production/standup/campus mode disables Layer 3 demo data.
+
+    Args:
+        scale: Dataset scale preset (`ci` or `full`).
+        seed: Deterministic random seed for synthetic fixture generation.
+    """
     if should_skip_synthetic_sis():
         print("Skipping synthetic SIS seeding (production/standup/campus mode active).")
         return
@@ -523,6 +587,7 @@ def run_build_snapshots() -> None:
     bi_root = str(REPO_ROOT / "04-bi-and-analytics")
     if bi_root not in sys.path:
         sys.path.insert(0, bi_root)
+    # Import snapshot materializers lazily after sys.path configuration.
     from superset.duckdb_snapshots import (
         build_analyst_duckdb_snapshot,
         build_bi_duckdb_snapshot,
@@ -556,6 +621,11 @@ def warm_frappe_workers() -> None:
             return
 
         def _warm_one(_: int) -> None:
+            """Issue Helpdesk article search and template lookups to warm one Gunicorn worker.
+
+            Args:
+                _: Unused worker iteration index from `ThreadPoolExecutor.map`.
+            """
             try:
                 sess.post(f"{base_url}/api/method/helpdesk.api.article.search", json={"query": "census"}, timeout=20)
                 # Populate HD Ticket Template Default metadata cache in the worker process.
@@ -576,6 +646,14 @@ def warm_frappe_workers() -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI entrypoint for container bootstrap and readiness subcommands.
+
+    Args:
+        argv: Optional CLI argument list overriding `sys.argv[1:]`.
+
+    Returns:
+        Exit code `0` on success or `1` when a readiness check or dispatch fails.
+    """
     parser = argparse.ArgumentParser(description="Run typed EduOSS control-plane bootstrap & probe commands.")
     parser.add_argument(
         "command",
@@ -593,6 +671,7 @@ def main(argv: list[str] | None = None) -> int:
             "seed-superset",
             "check-openmetadata",
             "seed-openmetadata",
+            # MLmodel metadata sync and Frappe Helpdesk readiness/seed verbs.
             "sync-openmetadata-mlmodels",
             "check-frappe",
             "seed-frappe",
@@ -642,9 +721,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "seed-openmetadata":
         _run_repo_script("03-data-governance/scripts/load_openmetadata_governance.py")
         return 0
+    # Sync MLflow model entries into OpenMetadata without reloading full table lineage.
     if args.command == "sync-openmetadata-mlmodels":
         _run_repo_script("03-data-governance/scripts/load_openmetadata_governance.py", ["--mlmodels-only"])
         return 0
+    # Probe Frappe Helpdesk for required teams, templates, Kanban board, and workspace.
     if args.command == "check-frappe":
         return 0 if check_frappe_seeded() else 1
     # Seed Frappe Helpdesk teams, SLAs, intake fields, Kanban v2, KB, and Hub.

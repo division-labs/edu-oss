@@ -259,6 +259,7 @@ def compile_pandera_schema(
     except ImportError:
         pa_df = importlib.import_module("pandera")
 
+    # Resolve canonical entity definition before building Pandera column validators.
     reg = load_canonical_entities() if registry is None else registry
     spec = reg.get_entity(entity_name)
     if spec is None:

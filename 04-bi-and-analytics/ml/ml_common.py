@@ -126,45 +126,64 @@ def build_adaptive_xgb_search_space(
     *,
     cv_splits: int = 3,
 ) -> tuple[dict[str, object], int, int, int]:
-    """Derive smooth XGBoost hyperparameter distributions from `(n_rows, n_features, min_class_count)`.
+    """Derive smooth XGBoost hyperparameter distributions from dataset dimensions.
 
     References:
       - Random log-uniform sampling (Bergstra & Bengio, JMLR 2012).
-      - Successive Halving on `resource="n_samples"` (Jamieson & Talwalkar, AISTATS 2016;
-        scikit-learn `HalvingRandomSearchCV`).
+      - Successive Halving on ``resource="n_samples"`` (Jamieson & Talwalkar, AISTATS 2016;
+        scikit-learn ``HalvingRandomSearchCV``).
       - Tabular GBDT tunability priors (Probst, Boulesteix & Bischl, JMLR 2019;
         Grinsztajn et al., NeurIPS 2022).
 
-    Sampling `n_estimators` jointly with `learning_rate` while halving on `resource="n_samples"`
-    evaluates slow and fast learning rates across full tree budgets without Round-1 early-iteration
-    bias, while `StratifiedGroupKFold` preserves strict group isolation when `cv_groups` are supplied.
-    Bounds scale smoothly via effective sample size `n_eff = min(n_rows, 4 * min_class_count)` and `p`.
+    Sampling ``n_estimators`` jointly with ``learning_rate`` while halving on
+    ``resource="n_samples"`` evaluates slow and fast learning rates across full tree budgets
+    without Round-1 early-iteration bias, while ``StratifiedGroupKFold`` preserves strict group
+    isolation when ``cv_groups`` are supplied. Bounds scale smoothly via effective sample size
+    ``n_eff = min(n_rows, 4 * min_class_count)`` and ``p``.
+
+    Args:
+        n_rows: Number of training observations available for cross-validation.
+        n_features: Number of predictor columns in the feature matrix.
+        min_class_count: Minimum positive/negative class count in ``y_train``.
+        cv_splits: Number of cross-validation folds used to floor ``min_samples``.
+
+    Returns:
+        Tuple of ``(distributions, min_samples, max_samples, n_candidates)``.
     """
+    # Scale regularization and tree depth ceilings smoothly with effective sample size.
     n_eff = max(16, min(int(n_rows), int(min_class_count) * 4))
     log2_n = math.log2(float(n_eff))
     max_depth_hi = int(np.clip(math.floor(log2_n) - 4, 3, 8))
     min_cw_hi = max(4.0, min(30.0, 0.02 * float(n_eff)))
+    # Derive L2 floor, column-subsample floor, tree budget, and candidate count.
     l2_lo = max(0.05, min(2.0, 150.0 / float(n_eff)))
     col_lo = max(0.55, min(0.95, 3.0 / float(max(n_features, 3))))
     col_span = max(0.05, 1.0 - col_lo)
+    # Cap tree count and candidate budget smoothly via log2(n_eff).
     max_trees = int(np.clip(round(14.0 * log2_n), 80, 180))
     n_candidates = int(np.clip(round(3.0 * log2_n), 18, 32))
 
+    # Construct continuous log-uniform and discrete search distributions for Halving CV.
     distributions: dict[str, object] = {
         "n_estimators": randint(60, max_trees + 1),
         "max_depth": randint(2, max_depth_hi + 1),
         "learning_rate": loguniform(0.02, 0.20),
+        # Sample child weight and L1/L2 penalties on log-uniform scales.
         "min_child_weight": loguniform(1.0, min_cw_hi),
         "reg_lambda": loguniform(l2_lo, 20.0),
         "reg_alpha": loguniform(1e-3, 5.0),
         "subsample": uniform(0.65, 0.35),
+        # Sample feature subsampling fraction using adaptive col_lo floor.
         "colsample_bytree": uniform(col_lo, col_span),
     }
+    # Floor minimum halving sample budget so every CV fold remains well-populated.
     min_samples = min(int(n_rows), max(60, cv_splits * 12, int(math.ceil(n_rows / 4.0))))
     return distributions, min_samples, int(n_rows), n_candidates
 
 
 class _HalvingSearchResult(Protocol):
+    """Typed Protocol for fitted ``HalvingRandomSearchCV`` search instances."""
+
     best_params_: Mapping[str, object]
     best_score_: float
 
@@ -174,10 +193,23 @@ class _HalvingSearchResult(Protocol):
         y: NDArray[np.int64],
         *,
         groups: NDArray[np.object_] | None = None,
-    ) -> _HalvingSearchResult: ...
+    ) -> _HalvingSearchResult:
+        """Fit Successive Halving cross-validation over training arrays and groups.
+
+        Args:
+            X: 2-D float64 training predictor matrix.
+            y: 1-D int64 binary target array.
+            groups: Optional group identifiers for ``StratifiedGroupKFold``.
+
+        Returns:
+            Fitted ``_HalvingSearchResult`` instance.
+        """
+        ...
 
 
 class _HalvingSearchCtor(Protocol):
+    """Callable Protocol typing the ``HalvingRandomSearchCV`` constructor."""
+
     def __call__(
         self,
         estimator: object,
@@ -192,7 +224,26 @@ class _HalvingSearchCtor(Protocol):
         cv: object,
         random_state: int,
         n_jobs: int,
-    ) -> _HalvingSearchResult: ...
+    ) -> _HalvingSearchResult:
+        """Instantiate a configured Successive Halving randomized search object.
+
+        Args:
+            estimator: Base scikit-learn compatible classifier instance.
+            param_distributions: Hyperparameter distributions sampled per candidate.
+            n_candidates: Initial number of hyperparameter candidates or ``"exhaust"``.
+            factor: Elimination factor between successive halving rungs.
+            resource: Resource dimension varied across halving iterations.
+            min_resources: Minimum resource budget in the initial halving round.
+            max_resources: Maximum resource budget in the final halving round.
+            scoring: Cross-validation scoring metric identifier.
+            cv: Cross-validation splitter instance.
+            random_state: Random seed governing candidate sampling.
+            n_jobs: Parallel worker count.
+
+        Returns:
+            Unfitted ``_HalvingSearchResult`` search object.
+        """
+        ...
 
 
 _HALVING_RANDOM_SEARCH_CTOR: _HalvingSearchCtor = cast(_HalvingSearchCtor, HalvingRandomSearchCV)
@@ -211,12 +262,22 @@ class CalibratedXgbModel:
     tuned: bool
 
     def predict_proba(self, x_mat: NDArray[np.float64]) -> NDArray[np.float64]:
-        """Return Platt-calibrated positive-class probabilities clipped safely to `(0, 1)`."""
+        """Return Platt-calibrated positive-class probabilities clipped safely to ``(0, 1)``.
+
+        Args:
+            x_mat: Dense 2-D float64 feature matrix aligned to ``feature_names``.
+
+        Returns:
+            1-D array of calibrated probabilities clipped to ``[0.0001, 0.9999]``.
+        """
+        # Wrap predictor array in DMatrix with canonical feature names.
         dmat = xgb.DMatrix(x_mat, feature_names=list(self.feature_names))
         if self.calibrator is not None:
+            # Apply Platt logistic scaler to raw booster log-odds margins.
             margins = np.asarray(self.booster.predict(dmat, output_margin=True), dtype=np.float64)
             probs = np.asarray(self.calibrator.predict_proba(margins.reshape(-1, 1))[:, 1], dtype=np.float64)
         else:
+            # Fall back to native XGBoost logistic probabilities when calibration is skipped.
             probs = np.asarray(self.booster.predict(dmat), dtype=np.float64)
         return np.clip(probs, 0.0001, 0.9999)
 
@@ -240,85 +301,131 @@ def tune_and_fit_calibrated_xgb(
     factor: int = 2,
     random_state: int = 42,
 ) -> CalibratedXgbModel:
-    """Tune XGBoost via Successive Halving (`HalvingRandomSearchCV`, `resource="n_samples"`, `neg_log_loss`) + Platt calibration."""
+    """Tune XGBoost via Successive Halving and fit Platt log-odds calibration.
+
+    Args:
+        x_train: Training predictor matrix.
+        y_train: Binary training outcome labels.
+        x_cal: Held-out calibration predictor matrix.
+        y_cal: Held-out binary calibration outcome labels.
+        feature_names: Ordered predictor names matching matrix columns.
+        tune_hyperparameters: Whether to run ``HalvingRandomSearchCV`` when eligible.
+        param_distributions: Optional custom parameter search space.
+        xgb_params: Optional explicit XGBoost parameter overrides.
+        num_boost_round: Default boosting rounds when tuning is skipped.
+        cv_groups: Optional grouping keys for ``StratifiedGroupKFold`` CV isolation.
+        cv_splits: Number of cross-validation folds.
+        n_candidates: Optional override for candidate count in Successive Halving.
+        min_resources: Optional minimum sample budget per halving round.
+        max_resources: Optional maximum sample budget per halving round.
+        factor: Successive Halving elimination factor.
+        random_state: Random seed for CV, tuning, and XGBoost training.
+
+    Returns:
+        ``CalibratedXgbModel`` bundling trained booster, Platt scaler, and tuning info.
+    """
+    # Merge baseline defaults with caller overrides and initialize boost round budget.
     feat_list = [str(f) for f in feature_names]
     params: dict[str, object] = dict(DEFAULT_XGB_BASE_PARAMS)
     params["seed"] = random_state
+    # Overlay caller-specified XGBoost parameters and initialize boosting rounds.
     if xgb_params:
         params.update(xgb_params)
     eff_rounds = int(num_boost_round)
+    # Initialize CV diagnostic fields before checking tuning eligibility.
     best_cv_logloss: float | None = None
     did_tune = False
 
+    # Check minimum sample size and minority class support before launching Halving CV.
     class_counts = np.bincount(y_train.astype(np.int64)) if y_train.size > 0 else np.array([], dtype=np.int64)
     min_class_n = int(np.min(class_counts[class_counts > 0])) if class_counts.size >= 2 and np.count_nonzero(class_counts) >= 2 else 0
     can_tune = tune_hyperparameters and x_train.shape[0] >= 60 and min_class_n >= max(cv_splits * 2, 6)
 
     if can_tune:
+        # Use StratifiedGroupKFold when valid group keys cover >= cv_splits unique groups.
         groups_arr = np.asarray(cv_groups, dtype=object) if cv_groups is not None else None
         use_groups = groups_arr is not None and len(groups_arr) == x_train.shape[0] and len(np.unique(groups_arr)) >= cv_splits
+        # Derive adaptive hyperparameter search bounds from dataset size and class balance.
         adaptive_dist, adaptive_min_r, adaptive_max_r, adaptive_n_cand = build_adaptive_xgb_search_space(
             n_rows=int(x_train.shape[0]),
             n_features=len(feat_list),
+            # Scale CV search space using minority class support and fold count.
             min_class_count=min_class_n,
             cv_splits=cv_splits,
         )
+        # Resolve effective search space and resource limits from adaptive defaults or overrides.
         eff_dist = dict(param_distributions) if param_distributions is not None else adaptive_dist
         eff_min_r = adaptive_min_r if min_resources is None else int(min_resources)
         eff_max_r = adaptive_max_r if max_resources is None else int(max_resources)
         eff_n_cand = adaptive_n_cand if n_candidates is None else int(n_candidates)
+        # Configure grouped or stratified CV splitter and deterministic XGBClassifier estimator.
         splitter = StratifiedGroupKFold(n_splits=cv_splits) if use_groups else StratifiedKFold(n_splits=cv_splits, shuffle=True, random_state=random_state)
         est = xgb.XGBClassifier(
             objective="binary:logistic",
             eval_metric="logloss",
+            # Use histogram tree method with deterministic seed and single thread.
             tree_method="hist",
             random_state=random_state,
             n_jobs=1,
         )
+        # Configure Successive Halving on n_samples optimizing negative log-loss.
         search = _HALVING_RANDOM_SEARCH_CTOR(
             est,
             param_distributions=eff_dist,
+            # Supply candidate budget and halving elimination factor.
             n_candidates=eff_n_cand,
             factor=factor,
+            # Allocate sample-size resources per halving rung and score via neg_log_loss.
             resource="n_samples",
             min_resources=min(eff_min_r, eff_max_r),
             max_resources=eff_max_r,
             scoring="neg_log_loss",
+            # Bind fold splitter, deterministic RNG seed, and single-worker execution.
             cv=splitter,
             random_state=random_state,
             n_jobs=1,
         )
+        # Fit search with explicit group keys when group isolation is enabled.
         if use_groups and groups_arr is not None:
             search.fit(x_train, y_train, groups=groups_arr)
         else:
             search.fit(x_train, y_train)
+        # Extract winning hyperparameters and separate n_estimators as num_boost_round.
         best_p = dict(search.best_params_)
         raw_n_est = best_p.pop("n_estimators", eff_rounds)
         if isinstance(raw_n_est, (int, float, np.integer, np.floating)):
             eff_rounds = int(raw_n_est)
+        # Merge tuned hyperparameters and record positive CV log-loss score.
         params.update(best_p)
         best_cv_logloss = round(float(-search.best_score_), 6)
         did_tune = True
 
+    # Train final native XGBoost booster via memory-efficient QuantileDMatrix.
     dtrain = xgb.QuantileDMatrix(x_train, label=y_train, feature_names=feat_list)
     booster = xgb.train(params, dtrain, num_boost_round=eff_rounds, verbose_eval=False)
 
+    # Fit out-of-fold Platt logistic calibrator on raw log-odds margins when dual-class.
     calibrator: LogisticRegression | None = None
     if x_cal.shape[0] > 0 and np.unique(y_cal).shape[0] >= 2:
+        # Compute uncalibrated log-odds margins on the held-out calibration fold.
         cal_margins = np.asarray(
             booster.predict(xgb.DMatrix(x_cal, feature_names=feat_list), output_margin=True),
             dtype=np.float64,
         )
+        # Guard against degenerate constant margins before fitting Platt scaling.
         if float(np.std(cal_margins)) > 1e-9:
             cal = LogisticRegression(solver="lbfgs")
             cal.fit(cal_margins.reshape(-1, 1), y_cal)
             calibrator = cal
 
+    # Package trained booster, optional Platt scaler, and tuning metadata.
     return CalibratedXgbModel(
         booster=booster,
         calibrator=calibrator,
+        # Preserve ordered feature names and merged XGBoost parameter dict.
         feature_names=tuple(feat_list),
         best_params=params,
+        # Include effective boosting rounds, CV log-loss, and tuned flag.
         num_boost_round=eff_rounds,
         best_cv_log_loss=best_cv_logloss,
         tuned=did_tune,
@@ -328,13 +435,19 @@ def tune_and_fit_calibrated_xgb(
 def assert_no_direct_pii(columns: Sequence[str], *, repo_root: Path = REPO_ROOT) -> None:
     """Enforce zero direct student PII columns before ML training or Parquet export.
 
-    Preserves pseudonymous surrogate join keys (`student_key`, `person_key`) and
-    governed geospatial quasi-identifiers (`home_county_fips`, `home_postal_prefix`).
+    Preserves pseudonymous surrogate join keys (``student_key``, ``person_key``) and
+    governed geospatial quasi-identifiers (``home_county_fips``, ``home_postal_prefix``).
+
+    Args:
+        columns: Column names present in an extracted dataframe or Arrow table.
+        repo_root: Repository root used to resolve governance manifest PII rules.
     """
+    # Combine baseline forbidden PII names with manifest-declared direct PII columns.
     direct_pii = (
         FORBIDDEN_PII_COLUMNS
         | load_governance_manifest(repo_root=repo_root, prefer_manifest=False).direct_pii_columns
     )
+    # Fail fast with explicit column list if any direct PII field appears.
     leaked = direct_pii.intersection({c.strip().lower() for c in columns})
     if leaked:
         raise ValueError(f"Direct PII columns forbidden in ML feature table: {sorted(leaked)}")
@@ -345,7 +458,16 @@ def compute_expected_calibration_error(
     y_prob: NDArray[np.float64],
     n_bins: int = 10,
 ) -> float:
-    """Compute binned Expected Calibration Error (ECE) on calibrated probabilities."""
+    """Compute binned Expected Calibration Error (ECE) on calibrated probabilities.
+
+    Args:
+        y_true: Binary ground-truth label array (0/1).
+        y_prob: Predicted positive-class probability array in ``[0, 1]``.
+        n_bins: Number of uniform probability bins across ``[0, 1]``.
+
+    Returns:
+        Scalar Expected Calibration Error rounded to six decimal places.
+    """
     assert y_true.shape[0] == y_prob.shape[0], "y_true and y_prob length mismatch"
     if y_true.shape[0] == 0:
         return 0.0
@@ -372,7 +494,16 @@ def audit_fairlearn_groups(
     y_pred: NDArray[np.int64],
     sensitive: NDArray[np.object_],
 ) -> tuple[float, float, dict[str, dict[str, float]]]:
-    """Run Microsoft Fairlearn MetricFrame + demographic parity & equal opportunity diffs."""
+    """Run Microsoft Fairlearn MetricFrame and compute parity and opportunity diffs.
+
+    Args:
+        y_true: Binary ground-truth label vector.
+        y_pred: Binary predicted decision vector.
+        sensitive: Subgroup membership label vector aligned with ``y_true``.
+
+    Returns:
+        Tuple of ``(demographic_parity_diff, equal_opportunity_diff, by_group_metrics)``.
+    """
     if len(np.unique(sensitive)) < 2:
         return 0.0, 0.0, {}
     # Evaluate core classification rates disaggregated by sensitive subgroup.
@@ -405,7 +536,17 @@ def probe_mlflow_tracking_uri(tracking_uri: str | None = None) -> str | None:
 
 
 def upload_bytes_to_minio(bucket: str, object_name: str, payload: bytes, content_type: str) -> bool:
-    """Upload ML artifact bytes to MinIO using scoped `ml-pipeline-rw` credentials."""
+    """Upload ML artifact bytes to MinIO using scoped ``ml-pipeline-rw`` credentials.
+
+    Args:
+        bucket: Destination MinIO bucket name.
+        object_name: Target object key inside ``bucket``.
+        payload: Raw artifact bytes to upload.
+        content_type: MIME content type stored on the MinIO object.
+
+    Returns:
+        ``True`` if upload succeeded, ``False`` if skipped due to connectivity/S3 error.
+    """
     logger = logging.getLogger(__name__)
     try:
         client = get_minio_client("ml-pipeline-rw")
@@ -478,7 +619,14 @@ _FEATURE_LABELS: dict[str, str] = {
 
 
 def format_feature_label(raw_name: str) -> str:
-    """Translate raw SQL/ML feature column names into clean executive chart labels."""
+    """Translate raw SQL/ML feature column names into clean executive chart labels.
+
+    Args:
+        raw_name: Raw SQL or model feature identifier.
+
+    Returns:
+        Human-readable label suitable for axis ticks and legends.
+    """
     if raw_name in _FEATURE_LABELS:
         return _FEATURE_LABELS[raw_name]
     # Normalize snake_case suffixes and restore higher-ed acronyms.
@@ -495,7 +643,19 @@ def render_confusion_matrix_png(
     subtitle: str | None = None,
     roc_auc: float | None = None,
 ) -> bytes:
-    """Render a calm, modern EduOSS-styled confusion matrix with soft tinted cells and metric strip."""
+    """Render an EduOSS-styled confusion matrix PNG with soft tinted cells and metric strip.
+
+    Args:
+        y_true: Binary ground-truth labels (0/1).
+        y_pred: Binary predicted labels (0/1).
+        title: Primary chart heading.
+        labels: Display names for negative (0) and positive (1) classes.
+        subtitle: Optional subtitle override beneath the main title.
+        roc_auc: Optional ROC-AUC score prepended to the bottom summary pill.
+
+    Returns:
+        PNG-encoded bytes of the rendered confusion matrix figure.
+    """
     cm = confusion_matrix(y_true, y_pred, labels=[0, 1])
     tn, fp, fn, tp = (int(cm[0, 0]), int(cm[0, 1]), int(cm[1, 0]), int(cm[1, 1]))
     total = max(tn + fp + fn + tp, 1)
@@ -642,7 +802,16 @@ def render_shap_drivers_png(
     *,
     subtitle: str | None = None,
 ) -> bytes:
-    """Render a refined, minimal horizontal SHAP feature-attribution chart matching EduOSS tokens."""
+    """Render a horizontal SHAP feature-attribution bar chart matching EduOSS tokens.
+
+    Args:
+        top_shap: Mapping from feature name to mean absolute SHAP magnitude.
+        title: Primary chart heading.
+        subtitle: Optional subtitle override beneath the main title.
+
+    Returns:
+        PNG-encoded bytes of the rendered SHAP driver bar chart.
+    """
     items = sorted(top_shap.items(), key=lambda kv: kv[1], reverse=True)[:8]
     fig_h = max(3.7, 1.45 + 0.42 * max(len(items), 1))
     fig, ax = plt.subplots(figsize=(6.9, fig_h), dpi=220, facecolor="#ffffff")
@@ -710,7 +879,21 @@ def render_calibration_curve_png(
     n_bins: int = 10,
     subtitle: str | None = None,
 ) -> bytes:
-    """Render a minimal two-panel reliability diagram + score distribution matching EduOSS tokens."""
+    """Render a two-panel reliability diagram and predicted-score distribution PNG.
+
+    Args:
+        y_true: Binary ground-truth labels (0/1).
+        y_prob: Calibrated positive-class probability predictions.
+        title: Primary chart heading.
+        brier_score: Precomputed Brier score displayed in the summary badge.
+        ece: Precomputed Expected Calibration Error displayed in the summary badge.
+        threshold: Active operating decision threshold marker.
+        n_bins: Number of probability bins along the reliability curve.
+        subtitle: Optional subtitle override beneath the main title.
+
+    Returns:
+        PNG-encoded bytes of the rendered calibration figure.
+    """
     probs = np.clip(np.asarray(y_prob, dtype=np.float64), 0.0, 1.0)
     truth = np.asarray(y_true, dtype=np.float64)
     edges = np.linspace(0.0, 1.0, n_bins + 1)
@@ -834,7 +1017,18 @@ def render_lifecycle_progression_png(
     *,
     fairness_threshold: float = FAIRNESS_PARITY_ALERT_THRESHOLD,
 ) -> bytes:
-    """Render a minimal two-panel summary of life-cycle AUC lift and Fairlearn subgroup parity."""
+    """Render a two-panel summary of life-cycle AUC lift and Fairlearn subgroup parity.
+
+    Args:
+        stage_rows: Ordered stage dictionaries with ``milestone``, ``roc_auc``,
+            ``pell_dp_diff``, and ``pell_eo_diff``.
+        logit_auc: Baseline ``statsmodels`` Logit ROC-AUC reference line.
+        title: Primary chart heading.
+        fairness_threshold: Disparity alert threshold drawn on the right panel.
+
+    Returns:
+        PNG-encoded bytes of the rendered progression chart.
+    """
     stage_captions: dict[str, str] = {
         "adm": "ADM\nPre-College",
         "cen": "CEN\nContact Hrs",
@@ -1004,7 +1198,17 @@ def render_confusion_matrix_by_stage_png(
     highlight_stage: str = "cen",
     subtitle: str | None = None,
 ) -> bytes:
-    """Render a minimal 4-panel small-multiples Confusion Matrix Trajectory chart (TN/FP/TP/FN)."""
+    """Render a 4-panel small-multiples Confusion Matrix Trajectory chart (TN/FP/TP/FN).
+
+    Args:
+        stage_cm_rows: Ordered stage dictionaries with ``label``, ``tn``, ``fp``, ``tp``, ``fn``.
+        title: Primary chart heading.
+        highlight_stage: Stage code shaded with a vertical highlight band.
+        subtitle: Optional subtitle override beneath the main title.
+
+    Returns:
+        PNG-encoded bytes of the rendered confusion matrix trajectory chart.
+    """
     stage_captions: dict[str, str] = {
         "adm": "ADM\nAdmissions",
         "cen": "CEN\n10th-Day Census",
@@ -1114,7 +1318,19 @@ def render_shap_beeswarm_png(
     max_features: int = 8,
     subtitle: str | None = None,
 ) -> bytes:
-    """Render a refined directional SHAP beeswarm plot showing both magnitude and feature-value direction."""
+    """Render a directional SHAP beeswarm plot showing magnitude and feature-value direction.
+
+    Args:
+        shap_values: 2-D TreeSHAP attribution matrix aligned with ``x_eval``.
+        x_eval: 2-D evaluation feature matrix matching ``feature_names``.
+        feature_names: Ordered predictor names corresponding to matrix columns.
+        title: Primary chart heading.
+        max_features: Maximum number of top drivers displayed.
+        subtitle: Optional subtitle override beneath the main title.
+
+    Returns:
+        PNG-encoded bytes of the rendered SHAP beeswarm figure.
+    """
     sv = np.asarray(shap_values, dtype=np.float64)
     xv = np.asarray(x_eval, dtype=np.float64)
     mean_abs = np.mean(np.abs(sv), axis=0)
@@ -1207,7 +1423,21 @@ def render_shap_waterfall_png(
     max_features: int = 7,
     subtitle: str | None = None,
 ) -> bytes:
-    """Render an individual-record SHAP waterfall decomposition from base log-odds to final risk."""
+    """Render an individual-record SHAP waterfall decomposition from base log-odds.
+
+    Args:
+        shap_row: 1-D SHAP attribution vector for a single evaluation record.
+        x_row: 1-D feature vector for the same record.
+        base_value: Explainer baseline expected log-odds.
+        pred_prob: Calibrated predicted probability displayed in the subtitle.
+        feature_names: Ordered predictor names matching ``shap_row``.
+        title: Primary chart heading.
+        max_features: Maximum individual features shown before grouping remainder.
+        subtitle: Optional subtitle override beneath the main title.
+
+    Returns:
+        PNG-encoded bytes of the rendered SHAP waterfall figure.
+    """
     sv = np.asarray(shap_row, dtype=np.float64).reshape(-1)
     xv = np.asarray(x_row, dtype=np.float64).reshape(-1)
     order = [int(i) for i in np.argsort(np.abs(sv))[::-1][:max_features]]
@@ -1309,7 +1539,18 @@ def render_shap_dependence_png(
     *,
     subtitle: str | None = None,
 ) -> bytes:
-    """Render a SHAP dependence scatter + binned trend curve for the #1 top driver."""
+    """Render a SHAP dependence scatter and binned trend curve for the top driver.
+
+    Args:
+        shap_values: 2-D TreeSHAP attribution matrix aligned with ``x_eval``.
+        x_eval: 2-D evaluation feature matrix matching ``feature_names``.
+        feature_names: Ordered predictor names corresponding to matrix columns.
+        title: Primary chart heading.
+        subtitle: Optional subtitle override beneath the main title.
+
+    Returns:
+        PNG-encoded bytes of the rendered SHAP dependence figure.
+    """
     sv = np.asarray(shap_values, dtype=np.float64)
     xv = np.asarray(x_eval, dtype=np.float64)
     mean_abs = np.mean(np.abs(sv), axis=0)
@@ -1408,7 +1649,17 @@ def render_precision_recall_gains_png(
     *,
     subtitle: str | None = None,
 ) -> bytes:
-    """Render a two-panel Precision-Recall curve + Cumulative Gains (Advisor Outreach Capacity) chart."""
+    """Render a two-panel Precision-Recall curve and Cumulative Gains chart.
+
+    Args:
+        y_true: Binary ground-truth labels (0/1).
+        y_prob: Calibrated positive-class probability predictions.
+        title: Primary chart heading.
+        subtitle: Optional subtitle override beneath the main title.
+
+    Returns:
+        PNG-encoded bytes of the rendered Precision-Recall and Gains figure.
+    """
     truth = np.asarray(y_true, dtype=np.int64)
     probs = np.clip(np.asarray(y_prob, dtype=np.float64), 0.0, 1.0)
     prevalence = float(np.mean(truth)) if truth.size else 0.0
@@ -1522,7 +1773,18 @@ def render_threshold_tradeoff_png(
     active_threshold: float = 0.30,
     subtitle: str | None = None,
 ) -> bytes:
-    """Render an actionable operating-threshold curve balancing Recall, Precision, and Outreach Volume."""
+    """Render an operating-threshold curve balancing Recall, Precision, and Volume.
+
+    Args:
+        y_true: Binary ground-truth labels (0/1).
+        y_prob: Calibrated positive-class probability predictions.
+        title: Primary chart heading.
+        active_threshold: Current production decision cutoff highlighted on the plot.
+        subtitle: Optional subtitle override beneath the main title.
+
+    Returns:
+        PNG-encoded bytes of the rendered threshold trade-off figure.
+    """
     truth = np.asarray(y_true, dtype=np.int64)
     probs = np.clip(np.asarray(y_prob, dtype=np.float64), 0.0, 1.0)
     thresholds = np.linspace(0.05, 0.85, 41)
@@ -1628,7 +1890,18 @@ def _plot_diverging_lollipop_panel(
     panel_title: str,
     data_cap: float | None = None,
 ) -> None:
-    """Plot a diverging lollipop panel with guaranteed outer-side non-overlapping value labels."""
+    """Plot a diverging lollipop panel with outer-side non-overlapping value labels.
+
+    Args:
+        ax: Target matplotlib ``Axes`` instance.
+        y_pos: Vertical row positions corresponding to subgroup entries.
+        values: Percentage values plotted for each subgroup.
+        mean_val: Unweighted subgroup mean drawn as the vertical reference line.
+        dot_color: Hex color applied to subgroup marker dots.
+        xlabel: Bottom horizontal axis label.
+        panel_title: Left-aligned panel heading.
+        data_cap: Optional upper bound cap (e.g., ``100.0`` for recall).
+    """
     vals = [float(v) for v in values]
     hi_data = max([*vals, mean_val, 10.0])
     upper = data_cap if data_cap is not None else min(100.0, hi_data * 1.15)
@@ -1675,7 +1948,17 @@ def render_fairlearn_subgroup_png(
     fairness_threshold: float = FAIRNESS_PARITY_ALERT_THRESHOLD,
     subtitle: str | None = None,
 ) -> bytes:
-    """Render a minimal Cleveland dot chart comparing Fairlearn subgroup flag rate & recall."""
+    """Render a Cleveland dot chart comparing Fairlearn subgroup flag rate and recall.
+
+    Args:
+        subgroup_metrics: Per-subgroup metric dictionary emitted by ``audit_fairlearn_groups``.
+        title: Primary chart heading.
+        fairness_threshold: Absolute disparity threshold triggering rose alert coloring.
+        subtitle: Optional subtitle override beneath the main title.
+
+    Returns:
+        PNG-encoded bytes of the rendered Fairlearn subgroup equity chart.
+    """
     groups = sorted(subgroup_metrics.keys())
     y_pos = np.arange(len(groups), dtype=np.float64)
     sel_rates = [float(subgroup_metrics[g].get("selection_rate", 0.0)) * 100.0 for g in groups]
@@ -1767,7 +2050,30 @@ def generate_explainability_bundle(
     subgroup_title: str = "Subgroup Equity Audit",
     mlflow_active: bool = False,
 ) -> dict[str, Path]:
-    """Generate and optionally log the complete modular EduOSS explainability & decision visual suite."""
+    """Generate and optionally log the modular EduOSS explainability visual suite.
+
+    Args:
+        prefix: Filename prefix applied to every generated PNG chart.
+        title_prefix: Human-readable title prefix shared across bundle plots.
+        out_dir: Output directory receiving the generated PNG files.
+        y_true: Binary holdout ground-truth labels.
+        y_prob: Calibrated positive-class probability predictions on holdout data.
+        x_eval: Evaluation feature matrix matching ``shap_values``.
+        shap_values: 2-D TreeSHAP attribution matrix for ``x_eval``.
+        base_value: Explainer baseline expected log-odds.
+        feature_names: Ordered predictor names matching ``x_eval`` columns.
+        threshold: Active binary decision cutoff.
+        roc_auc: Holdout ROC-AUC summary score.
+        brier_score: Holdout Brier calibration score.
+        ece: Holdout Expected Calibration Error.
+        labels: Negative and positive class display names.
+        subgroup_metrics: Optional Fairlearn per-group metrics enabling equity plot output.
+        subgroup_title: Title suffix for the optional Fairlearn subgroup chart.
+        mlflow_active: Whether to upload each generated PNG to the active MLflow run.
+
+    Returns:
+        Mapping from generated PNG filename to its written ``Path``.
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
     sv = np.asarray(shap_values, dtype=np.float64)
     xv = np.asarray(x_eval, dtype=np.float64)
@@ -1875,32 +2181,50 @@ def compute_population_stability_index(
     n_bins: int = 10,
     eps: float = 1e-6,
 ) -> float:
-    """Compute Population Stability Index (PSI) between reference (`expected`) and current (`actual`) arrays."""
+    """Compute Population Stability Index (PSI) between reference and current arrays.
+
+    Args:
+        expected: Reference/baseline numeric distribution array.
+        actual: Current/evaluation numeric distribution array.
+        n_bins: Number of quantile bins derived from ``expected``.
+        eps: Positive smoothing floor preventing division or log of zero.
+
+    Returns:
+        Non-negative scalar PSI rounded to six decimal places.
+    """
+    # Validate bin count and numerical smoothing floor.
     if n_bins < 2:
         raise ValueError(f"n_bins must be >= 2, got {n_bins}")
     if eps <= 0.0:
         raise ValueError(f"eps must be > 0, got {eps}")
 
+    # Flatten inputs, strip non-finite entries, and guard against empty arrays.
     exp_arr = np.asarray(expected, dtype=np.float64).ravel()
     act_arr = np.asarray(actual, dtype=np.float64).ravel()
     exp_arr = exp_arr[np.isfinite(exp_arr)]
+    # Retain finite values only and verify neither cohort array is empty.
     act_arr = act_arr[np.isfinite(act_arr)]
     if exp_arr.size == 0 or act_arr.size == 0:
         raise ValueError("expected and actual must contain at least one finite observation.")
 
+    # Handle constant reference distributions directly without quantile binning.
     if float(np.min(exp_arr)) == float(np.max(exp_arr)):
         ref_val = float(exp_arr[0])
         return 0.0 if bool(np.allclose(act_arr, ref_val, rtol=1e-9, atol=1e-9)) else 1.0
 
+    # Derive unique quantile edges from reference data with open outer tails.
     quantiles = np.linspace(0.0, 1.0, n_bins + 1)
     edges = np.unique(np.quantile(exp_arr, quantiles))
     if edges.size < 2:
         return 0.0
+    # Extend outer bin edges to +/- infinity so all actual observations fall into a bin.
     edges[0] = -np.inf
     edges[-1] = np.inf
 
+    # Compute smoothed bin proportions and sum KL-symmetric PSI contributions.
     exp_counts, _ = np.histogram(exp_arr, bins=edges)
     act_counts, _ = np.histogram(act_arr, bins=edges)
+    # Clip zero-count bin shares at eps before taking log-odds ratio.
     exp_share = np.clip(exp_counts.astype(np.float64) / float(exp_arr.size), eps, 1.0)
     act_share = np.clip(act_counts.astype(np.float64) / float(act_arr.size), eps, 1.0)
     psi = float(np.sum((act_share - exp_share) * np.log(act_share / exp_share)))
@@ -1916,43 +2240,65 @@ def evaluate_feature_and_score_psi(
     alert_threshold: float = PSI_ALERT_THRESHOLD,
     n_bins: int = 10,
 ) -> dict[str, object]:
-    """Compute feature-level and predicted-score PSI drift against a point-in-time reference cohort."""
+    """Compute feature-level and predicted-score PSI drift against a reference cohort.
+
+    Args:
+        reference_df: Baseline training/reference pandas ``DataFrame``.
+        current_df: Current scoring/evaluation pandas ``DataFrame``.
+        feature_cols: Predictor column names audited for feature drift.
+        score_col: Optional prediction probability column audited for score drift.
+        alert_threshold: PSI threshold above which ``drift_detected`` triggers.
+        n_bins: Number of quantile bins used per feature/score PSI calculation.
+
+    Returns:
+        Drift summary dictionary with per-feature PSI, ``max_psi``, and status flags.
+    """
     import pandas as pd
 
     if not isinstance(reference_df, pd.DataFrame) or not isinstance(current_df, pd.DataFrame):
         raise TypeError("reference_df and current_df must be pandas DataFrames.")
 
+    # Evaluate PSI per numeric feature present and populated in both cohorts.
     feature_psi: dict[str, float] = {}
     for col in feature_cols:
         if col not in reference_df.columns or col not in current_df.columns:
             continue
+        # Coerce feature values to finite float64 arrays before computing PSI.
         ref_vals = pd.Series(pd.to_numeric(reference_df[col], errors="coerce")).dropna().to_numpy(dtype=np.float64)
         cur_vals = pd.Series(pd.to_numeric(current_df[col], errors="coerce")).dropna().to_numpy(dtype=np.float64)
         if ref_vals.size == 0 or cur_vals.size == 0:
             continue
+        # Record per-column PSI against the baseline cohort.
         feature_psi[col] = compute_population_stability_index(ref_vals, cur_vals, n_bins=n_bins)
 
+    # Evaluate optional prediction score PSI when score_col exists in both cohorts.
     score_psi: float | None = None
     if score_col and score_col in reference_df.columns and score_col in current_df.columns:
         ref_scores = pd.Series(pd.to_numeric(reference_df[score_col], errors="coerce")).dropna().to_numpy(dtype=np.float64)
         cur_scores = pd.Series(pd.to_numeric(current_df[score_col], errors="coerce")).dropna().to_numpy(dtype=np.float64)
+        # Compute score PSI only when both score series contain finite samples.
         if ref_scores.size > 0 and cur_scores.size > 0:
             score_psi = compute_population_stability_index(ref_scores, cur_scores, n_bins=n_bins)
 
+    # Aggregate maximum PSI across features and scores to classify drift severity.
     all_vals = list(feature_psi.values()) + ([score_psi] if score_psi is not None else [])
     max_psi = round(max(all_vals), 6) if all_vals else 0.0
     drift_detected = max_psi > alert_threshold
+    # Map max_psi to STABLE, MODERATE_SHIFT, or DRIFT_ALERT status.
     if drift_detected:
         status = "DRIFT_ALERT"
     elif max_psi >= PSI_MODERATE_THRESHOLD:
         status = "MODERATE_SHIFT"
+    # Fall back to STABLE when PSI stays below moderate shift threshold.
     else:
         status = "STABLE"
 
+    # Return structured drift report gating champion alias promotion.
     return {
         "feature_psi": feature_psi,
         "score_psi": score_psi,
         "max_psi": max_psi,
+        # Surface policy threshold, alert booleans, and human-readable drift status.
         "alert_threshold": float(alert_threshold),
         "drift_detected": drift_detected,
         "champion_promotion_blocked": drift_detected,
@@ -1971,42 +2317,67 @@ def compute_longitudinal_term_metrics(
     tracking_uri: str | None = None,
     experiment_name: str = "eduoss-retention-longitudinal",
 ) -> list[dict[str, object]]:
-    """Backfill realized ROC-AUC, Brier, ECE, and Fairlearn DP/EO grouped by `days_into_term`."""
+    """Backfill realized ROC-AUC, Brier, ECE, and Fairlearn DP/EO by ``days_into_term``.
+
+    Args:
+        df: Longitudinal cohort pandas ``DataFrame`` containing day, truth, and scores.
+        day_col: Integer elapsed-days column used for grouping and MLflow step logging.
+        y_true_col: Binary realized outcome column name.
+        y_prob_col: Predicted positive-class probability column name.
+        sensitive_col: Optional subgroup column enabling longitudinal Fairlearn checks.
+        threshold: Operating probability cutoff for binary predictions.
+        tracking_uri: Optional MLflow tracking URI for step-indexed backfill logging.
+        experiment_name: Target MLflow experiment name when ``tracking_uri`` is set.
+
+    Returns:
+        List of per-day metric dictionaries ordered chronologically by ``day_col``.
+    """
     import pandas as pd
     from sklearn.metrics import brier_score_loss, roc_auc_score
 
+    # Validate DataFrame input and presence of required day, truth, and score columns.
     if not isinstance(df, pd.DataFrame):
         raise TypeError("df must be a pandas DataFrame.")
+    # Ensure day index, binary label, and score columns exist before grouping.
     for req in (day_col, y_true_col, y_prob_col):
         if req not in df.columns:
             raise ValueError(f"Required column {req!r} missing from longitudinal cohort DataFrame.")
 
+    # Compute discrimination, calibration, and optional parity metrics per day-of-term.
     rows: list[dict[str, object]] = []
     for day_val, grp in df.groupby(day_col, sort=True):
         y_true = grp[y_true_col].to_numpy(dtype=np.int64)
+        # Clip predicted probabilities to [0, 1] and apply operating decision cutoff.
         y_prob = np.clip(grp[y_prob_col].to_numpy(dtype=np.float64), 0.0, 1.0)
         y_pred = (y_prob >= threshold).astype(np.int64)
+        # Guard ROC-AUC when a single-day cohort contains only one realized class.
         roc_auc: float | None = None
         if np.unique(y_true).size >= 2:
             raw_auc = roc_auc_score(y_true, y_prob)
             roc_auc = round(float(np.asarray(raw_auc).item()), 6)
+        # Compute day-level Brier score and Expected Calibration Error.
         brier = round(float(brier_score_loss(y_true, y_prob)), 6)
         ece = compute_expected_calibration_error(y_true, y_prob)
+        # Optionally compute demographic parity and equal opportunity per milestone day.
         dp_diff: float | None = None
         eo_diff: float | None = None
         if sensitive_col and sensitive_col in grp.columns:
+            # Measure demographic parity across groups when at least two subgroups exist.
             sens = grp[sensitive_col].astype(str).to_numpy(dtype=np.object_)
             if np.unique(sens).size >= 2:
                 raw_dp = demographic_parity_difference(y_true, y_pred, sensitive_features=sens)
                 dp_diff = round(float(raw_dp if isinstance(raw_dp, (int, float)) else 0.0), 6)
+                # Equal opportunity requires both positive and negative ground-truth cases.
                 if np.unique(y_true).size >= 2:
                     raw_eo = equal_opportunity_difference(y_true, y_pred, sensitive_features=sens)
                     eo_diff = round(float(raw_eo if isinstance(raw_eo, (int, float)) else 0.0), 6)
+        # Append rounded longitudinal metrics for the current day_into_term bucket.
         rows.append(
             {
                 "days_into_term": int(str(day_val)),
                 "cohort_n": int(y_true.size),
                 "roc_auc": roc_auc,
+                # Include Brier score, calibration error, and Fairlearn disparities.
                 "brier_score": brier,
                 "ece": ece,
                 "demographic_parity_diff": dp_diff,
@@ -2014,38 +2385,49 @@ def compute_longitudinal_term_metrics(
             }
         )
 
+    # Optionally log step-indexed longitudinal metrics into MLflow.
     if tracking_uri and rows:
         sens_tag, ferpa_tag = resolve_classification_tags(default_sensitivity_rank=2, default_privacy_rank=2)
+        # Ensure target MLflow experiment exists with institutional governance tags.
         ensure_mlflow_experiment(
             MlflowExperimentSpec(
                 name=experiment_name,
+                # Document longitudinal calibration & parity backfill purpose.
                 description="Longitudinal calibration & Fairlearn parity backfill across realized academic term milestones.",
                 sensitivity_level=sens_tag,
+                # Attach FERPA tier and ML domain owner metadata.
                 ferpa_tier=ferpa_tag,
                 domain_owner=resolve_domain_owner(env_var="EDUOSS_ML_DOMAIN_OWNER"),
             ),
             tracking_uri=tracking_uri,
         )
+        # Stream per-day metric curves indexed by step=days_into_term.
         with mlflow.start_run(run_name="longitudinal-realized-backfill"):
             for item in rows:
                 raw_step = item["days_into_term"]
+                # Extract step index, Brier score, and ECE for numeric validation.
                 raw_brier = item["brier_score"]
                 raw_ece = item["ece"]
+                # Skip rows lacking valid numeric step, Brier, or ECE values.
                 if not (
                     isinstance(raw_step, (int, float))
                     and isinstance(raw_brier, (int, float))
+                    # Verify ECE is also numeric before logging step metrics.
                     and isinstance(raw_ece, (int, float))
                 ):
                     continue
+                # Assemble scalar metrics dict including optional AUC and Fairlearn diffs.
                 step = int(raw_step)
                 metrics_to_log: dict[str, float] = {
                     "brier_score": float(raw_brier),
                     "ece": float(raw_ece),
                 }
+                # Include optional AUC and subgroup disparity metrics when defined.
                 for opt_k in ("roc_auc", "demographic_parity_diff", "equal_opportunity_diff"):
                     opt_val = item[opt_k]
                     if isinstance(opt_val, (int, float)):
                         metrics_to_log[opt_k] = float(opt_val)
+                # Log metrics for this academic-term day step.
                 mlflow.log_metrics(metrics_to_log, step=step)
     return rows
 
@@ -2058,7 +2440,18 @@ def register_model_alias_if_fair(
     fairness_alert: bool,
     drift_blocked: bool = False,
 ) -> str:
-    """Assign `@champion` in MLflow Registry when Fairlearn parity and PSI drift pass, else `@challenger`."""
+    """Assign ``@champion`` in MLflow Registry when Fairlearn and PSI pass, else ``@challenger``.
+
+    Args:
+        tracking_uri: MLflow Model Registry tracking server URI.
+        model_name: Registered MLflow model name.
+        model_version: Registered model version string to tag with an alias.
+        fairness_alert: Whether Fairlearn parity audit exceeded policy threshold.
+        drift_blocked: Whether PSI drift check blocked champion promotion.
+
+    Returns:
+        Assigned alias string (``"champion"`` or ``"challenger"``).
+    """
     alias = "challenger" if (fairness_alert or drift_blocked) else "champion"
     client = MlflowClient(tracking_uri=tracking_uri)
     client.set_registered_model_alias(model_name, alias, str(model_version))

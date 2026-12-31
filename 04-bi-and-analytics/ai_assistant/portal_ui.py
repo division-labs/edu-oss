@@ -31,6 +31,11 @@ _MLFLOW_HEALTH_CACHE: tuple[float, bool] = (0.0, False)
 
 
 def _is_mlflow_enabled() -> bool:
+    """Return whether the optional MLflow profile is enabled and reachable.
+
+    Returns:
+        True when MLflow links should be rendered active; False otherwise.
+    """
     raw = os.getenv("EDUOSS_ML_ENABLED", "").strip().lower()
     if raw in {"0", "false", "no"}:
         return False
@@ -75,7 +80,23 @@ def render_portal_html(
     ml_enabled_override: bool | None = None,
     console_levels: dict[str, str] | None = None,
 ) -> str:
-    r"""Render the lightweight EduOSS Platform Landing Portal (`/` behind Caddy)."""
+    r"""Render the lightweight EduOSS Platform Landing Portal (`/` behind Caddy).
+
+    Args:
+        role: Active EduOSS persona role slug.
+        eduoss_env: Optional environment override (`demo` or `production`).
+        domain: Optional base domain override for URL resolution.
+        subdomain_mode: Whether services use dedicated subdomains instead of subpaths.
+        default_env: Fallback environment when `eduoss_env` and `EDUOSS_ENV` are unset.
+        default_security_profile: Fallback security profile when unset in env.
+        calendar_provider: Optional callable returning active institutional calendar data.
+        platform_status_provider: Optional callable returning platform health metadata.
+        ml_enabled_override: Optional override for MLflow availability state.
+        console_levels: Optional RBAC map of console names to access levels.
+
+    Returns:
+        Rendered HTML document string for the landing portal.
+    """
     active_env = (eduoss_env or os.getenv("EDUOSS_ENV", default_env)).strip().lower() or "demo"
     sec_prof = os.getenv("EDUOSS_SECURITY_PROFILE", "standup" if active_env == "production" else default_security_profile).strip().lower()
     use_demo_sso = active_env == "demo" and sec_prof != "standup"
@@ -87,6 +108,16 @@ def render_portal_html(
     ml_enabled = _is_mlflow_enabled() if ml_enabled_override is None else ml_enabled_override
 
     def svc_href(subpath: str, subdomain: str, subdomain_path: str = "/") -> str:
+        """Resolve a root-relative or subdomain URL for a portal console link.
+
+        Args:
+            subpath: Reverse-proxy subpath used in path routing mode.
+            subdomain: Service subdomain identifier.
+            subdomain_path: Path appended when subdomain routing is active.
+
+        Returns:
+            Resolved console URL string.
+        """
         target = subdomain_path if subdomain_mode else subpath
         # Delegate to the single-source URL resolver so SSO bridges stay root-relative.
         return resolve_service_url(
@@ -140,6 +171,7 @@ def render_portal_html(
             None,
         ),
         (
+            # Frappe Kanban board for WIP limits and steward triage.
             "Frappe Kanban",
             "Scrumban WIP limits, steward queues & triage",
             svc_href("/kanban/", "helpdesk", "/kanban/"),
@@ -150,6 +182,7 @@ def render_portal_html(
             None,
         ),
         (
+            # Frappe Hub analyst workspace and KPI card launcher.
             "Frappe Hub",
             "Analyst workspace, KPI cards & steward shortcuts",
             svc_href("/hub/", "helpdesk", "/hub/"),
@@ -230,6 +263,15 @@ def render_portal_html(
     }
 
     def _console_allowed(icon_key: str, allowed_roles: set[str]) -> bool:
+        """Check whether the active role may access the console identified by `icon_key`.
+
+        Args:
+            icon_key: Icon identifier mapped to a canonical console name.
+            allowed_roles: Legacy fallback set of permitted role slugs.
+
+        Returns:
+            True if the console is enabled and permitted for the current role.
+        """
         if icon_key == "ml" and not ml_enabled:
             return False
         # Prefer explicit composable RBAC console access levels when supplied by caller.
@@ -241,6 +283,11 @@ def render_portal_html(
         return role in allowed_roles
 
     def _render_hero_cards() -> str:
+        """Render HTML for the primary featured console cards.
+
+        Returns:
+            Newline-joined HTML markup for featured hero cards.
+        """
         out: list[str] = []
         for idx, (title, desc, href, tag, meta_note, icon_key, allowed_roles, _) in enumerate(featured_consoles):
             svg = icons.get(icon_key, "")
@@ -285,6 +332,14 @@ def render_portal_html(
         return "\n".join(out)
 
     def _render_list_rows(console_list: Sequence[tuple[str, str, str, str, str, set[str], tuple[str, str] | None]]) -> str:
+        """Render compact bento list rows for secondary workspace and engineering consoles.
+
+        Args:
+            console_list: Sequence of console descriptor tuples.
+
+        Returns:
+            Newline-joined HTML markup for bento console rows.
+        """
         out: list[str] = []
         for title, desc, href, tag, icon_key, allowed_roles, sub_action in console_list:
             svg = icons.get(icon_key, "")
@@ -400,6 +455,15 @@ def render_portal_html(
     ref_dt = _date.fromisoformat(str(cal_ctx.get("calendar_date", fallback_today)))
 
     def _fmt_short_range(start_s: str, end_s: str) -> str:
+        """Format an ISO date span into a compact month-day display label.
+
+        Args:
+            start_s: ISO-8601 start date string.
+            end_s: ISO-8601 end date string.
+
+        Returns:
+            Formatted date range label.
+        """
         try:
             # Parse ISO start/end strings and collapse identical or same-month dates.
             sd = _date.fromisoformat(start_s)
@@ -415,6 +479,16 @@ def render_portal_html(
             return f"{start_s} .. {end_s}"
 
     def _rel_badge(start_s: str, end_s: str, is_active: bool) -> tuple[str, bool]:
+        """Compute a relative countdown badge label and urgency flag for an event.
+
+        Args:
+            start_s: ISO-8601 event start date.
+            end_s: ISO-8601 event end date.
+            is_active: Whether the event is currently active.
+
+        Returns:
+            Tuple of `(badge_text, is_soon_or_urgent)`.
+        """
         try:
             # Parse ISO boundary dates to compute remaining or lead days vs `ref_dt`.
             sd = _date.fromisoformat(start_s)
@@ -454,6 +528,16 @@ def render_portal_html(
     }
 
     def _render_cal_chips(events_list: list[dict[str, object]], empty_msg: str, *, is_active: bool) -> str:
+        """Render up to three compact academic calendar event rows or an empty-state pill.
+
+        Args:
+            events_list: Ordered list of calendar event dictionaries.
+            empty_msg: Fallback text displayed when `events_list` is empty.
+            is_active: Whether rows represent active vs upcoming events.
+
+        Returns:
+            Rendered HTML fragment for the calendar column.
+        """
         if not events_list:
             return f'<span class="cal-empty">{html.escape(empty_msg)}</span>'
         items: list[str] = []

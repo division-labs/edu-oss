@@ -194,6 +194,15 @@ OUTCOME_SALARY_BY_PLAN = {
 
 
 def regime_params(term_code: str) -> dict[str, float]:
+    """Return historical enrollment/modality regime parameters for ``term_code``.
+
+    Args:
+        term_code: Academic term identifier (``YYYY1``/``YYYY2``/``YYYY3``).
+
+    Returns:
+        Dictionary of modality weights, test submission rates, withdrawal
+        probabilities, and Common App multipliers.
+    """
     yr = int(term_code[:4])
     if term_code in ("20203", "20211", "20213"):
         # COVID-19 shock: online/hybrid surge, test-optional drop, higher PF/WDRL, HEERF grants.
@@ -271,6 +280,17 @@ def copy_rows(
     columns: list[str],
     rows: Iterable[tuple[object, ...]],
 ) -> int:
+    """Bulk-load row tuples into PostgreSQL using ``COPY FROM STDIN``.
+
+    Args:
+        cur: Open psycopg2 cursor connected to the SIS OLTP database.
+        table: Target PostgreSQL table name.
+        columns: Ordered column names matching each tuple in ``rows``.
+        rows: Iterable of row tuples to serialize as CSV.
+
+    Returns:
+        Number of rows copied into ``table``.
+    """
     materialized = rows if isinstance(rows, list) else list(rows)
     count = len(materialized)
     if count == 0:
@@ -292,7 +312,11 @@ def clamp(val: float, lo: float, hi: float) -> float:
 
 
 def assert_not_campus_initialized(data_dir: Path) -> None:
-    r"""Abort synthetic seeding if `.campus_initialized` exists to protect real campus records."""
+    r"""Abort synthetic seeding if ``.campus_initialized`` exists.
+
+    Args:
+        data_dir: Lakehouse ``data/`` directory holding initialization markers.
+    """
     marker = data_dir / ".campus_initialized"
     if marker.exists():
         # Refuse to TRUNCATE/reseed when real campus cutover marker is present.
@@ -303,7 +327,16 @@ def assert_not_campus_initialized(data_dir: Path) -> None:
 
 
 def write_synthetic_marker(data_dir: Path, scale: str, seed: int) -> Path:
-    r"""Record a local `.synthetic_initialized` marker so production campus cutover cannot mix data."""
+    r"""Record a local ``.synthetic_initialized`` provenance marker file.
+
+    Args:
+        data_dir: Lakehouse ``data/`` directory where the marker is written.
+        scale: Synthetic dataset scale preset (``ci`` or ``full``).
+        seed: Deterministic PRNG seed used during generation.
+
+    Returns:
+        Path to the written ``.synthetic_initialized`` marker file.
+    """
     import json
 
     # Ensure `data/` exists and stamp JSON provenance marker for cutover/doctor checks.
@@ -330,6 +363,7 @@ def write_synthetic_marker(data_dir: Path, scale: str, seed: int) -> Path:
 
 
 def main() -> None:
+    """CLI entrypoint seeding deterministic synthetic SIS OLTP data."""
     parser = argparse.ArgumentParser(description="Load deterministic synthetic SIS data.")
     parser.add_argument("--scale", choices=["ci", "full"], default="ci")
     parser.add_argument("--seed", type=int, default=42)
@@ -933,6 +967,7 @@ def main() -> None:
     gc.collect()
 
     def _flush_student_batch() -> None:
+        """Bulk-copy and clear accumulated student-level batch buffers."""
         counts["persons"] += copy_rows(
             # Pass open cursor, target table, column list, and buffered career tuples.
             cur,
@@ -1312,6 +1347,14 @@ def main() -> None:
     gl_acc: dict[tuple[int, str], dict[str, float]] = {}
 
     def _gl_add(fy: int, camp: str, key: str, amt: float) -> None:
+        """Accumulate bursar/aid/auxiliary totals per ``(fiscal_year, campus)``.
+
+        Args:
+            fy: Fiscal year integer.
+            camp: Campus identifier code.
+            key: Ledger accumulator category key.
+            amt: Dollar amount to add to the bucket.
+        """
         bucket = gl_acc.setdefault(
             (fy, camp),
             {"tuition_gross": 0.0, "schol_allow": 0.0, "aux_rev": 0.0, "fed_grants": 0.0},
@@ -1602,19 +1645,25 @@ def main() -> None:
             # Determine FT vs PT load, attempted/earned credits, and student type (`FTFT`, `TRNS`, `CONT`).
             pt_p = 0.85 if admit_type == "DUAL" else (0.58 if is_adult else (0.28 if will_stopout_y1 else 0.14))
             enr_load = "PT" if rng.random() < pt_p else "FT"
+            # Sample attempted credit hours conditioned on dual-enrollment vs PT/FT load.
             if admit_type == "DUAL":
                 att_cr = float(term_rng.choices([3.0, 6.0], weights=[35, 65])[0])
             elif enr_load == "PT":
                 att_cr = float(term_rng.choices([6.0, 9.0, 10.0, 11.0], weights=[25, 45, 15, 15])[0])
             else:
+                # Full-time students draw 12-18 credits; stopout cohorts cluster at 12 credits.
                 ft_weights = [32, 16, 16, 20, 10, 4, 2] if will_stopout_y1 else [16, 12, 14, 32, 16, 6, 4]
+                # Sample full-time credit load from 12 to 18 credits.
                 att_cr = float(term_rng.choices([12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0], weights=ft_weights)[0])
             term_st_type = "CONT" if t_i > entry_idx else ("FTFT" if admit_type == "GRAD" else admit_type)
+            # Model credit-completion shortfall from withdrawal or low term GPA.
             if is_wdrl:
                 earned_drop = float(term_rng.choice([3.0, 6.0, 9.0]))
             elif term_gpa < 2.0 or (will_stopout_y1 and term_gpa < 2.6):
+                # Struggling or stopout terms frequently drop 3-9 credits.
                 earned_drop = float(term_rng.choices([0.0, 3.0, 4.0, 6.0, 9.0], weights=[12, 34, 18, 26, 10])[0])
             elif term_gpa < 2.4:
+                # Borderline GPA terms lose 0-4 credits occasionally.
                 earned_drop = float(term_rng.choices([0.0, 3.0, 4.0], weights=[48, 38, 14])[0])
             else:
                 earned_drop = float(term_rng.choices([0.0, 3.0], weights=[90, 10])[0])
@@ -1736,39 +1785,53 @@ def main() -> None:
                         "ADVANCE_CRM", "adv_sync", now_ts, "adv_sync", now_ts, "adv_sync",
                     ))
 
+            # Determine term course count from dual-enroll, part-time, or credit load.
             n_courses = 2 if admit_type == "DUAL" else (3 if enr_load == "PT" else (5 if att_cr >= 15.0 else 4))
             avail_secs = sec_keys[tcode]
+            # Cap sampled sections to available catalog count for the term.
             k_pick = min(n_courses, len(avail_secs))
+            # Partition available term sections by instructional modality for sampling.
             is_covid_period = tcode in ("20203", "20211", "20213")
+            # Separate in-person, hybrid, and fully online section pools.
             inpr_pool = [s for s in avail_secs if s[3] == "INPR"]
+            # Separate hybrid and fully online section pools for modality weighting.
             hybr_pool = [s for s in avail_secs if s[3] == "HYBR"]
             onln_pool = [s for s in avail_secs if s[3] == "ONLN"]
             # Probabilistic modality assignment: CAMP_ONL takes ONLN/HYBR; residential campuses draw INPR probabilistically
             # with a realistic moderate engagement shift (no deterministic target leakage into weekly contact hours).
             if campus == "CAMP_ONL" and (onln_pool or hybr_pool):
+                # Online-campus students draw ~90% ONLN sections and fill remainder with HYBR.
                 n_onln = sum(1 for _ in range(k_pick) if term_rng.random() < 0.90)
                 n_onln = min(len(onln_pool), n_onln)
                 n_hybr = min(len(hybr_pool), k_pick - n_onln)
+                # Sample chosen online and hybrid sections without replacement.
                 chosen_secs = term_rng.sample(onln_pool, k=n_onln) + term_rng.sample(hybr_pool, k=n_hybr)
                 if len(chosen_secs) < k_pick:
+                    # Top up schedule from remaining online/hybrid sections if pool ran short.
                     rem_pool = [s for s in (onln_pool + hybr_pool) if s not in chosen_secs]
                     chosen_secs.extend(term_rng.sample(rem_pool, k=min(len(rem_pool), k_pick - len(chosen_secs))))
             elif inpr_pool and (onln_pool or hybr_pool):
+                # Residential campuses shift INPR probability during COVID and for stopout cohorts.
                 base_inpr_p = 0.48 if is_covid_period else (0.78 if acad_yr < 2020 else 0.70)
                 if will_stopout_y1:
                     base_inpr_p = max(0.25, base_inpr_p - 0.14)
                 n_inpr = sum(1 for _ in range(k_pick) if term_rng.random() < base_inpr_p)
+                # Clamp in-person and hybrid/online counts to available section pool sizes.
                 n_inpr = min(len(inpr_pool), n_inpr)
                 other_pool = hybr_pool + onln_pool
                 n_other = min(len(other_pool), k_pick - n_inpr)
+                # Sample in-person and hybrid/online sections independently.
                 chosen_secs = term_rng.sample(inpr_pool, k=n_inpr) + term_rng.sample(other_pool, k=n_other)
                 if len(chosen_secs) < k_pick:
+                    # Fill any shortfall from remaining term sections across all modalities.
                     rem_pool = [s for s in avail_secs if s not in chosen_secs]
                     chosen_secs.extend(term_rng.sample(rem_pool, k=min(len(rem_pool), k_pick - len(chosen_secs))))
             else:
                 chosen_secs = term_rng.sample(avail_secs, k=k_pick)
+            # Track whether student enrolled in at least one fully online course this term.
             has_online_course = any(m == "ONLN" for _, _, _, m, _ in chosen_secs)
             for r_i, (crn, cr_hrs, base_dfw, _sec_method, sec_is_adj) in enumerate(chosen_secs):
+                # Assign registration status (`RE` vs early drop `DD` or withdrawal `WD`).
                 reg_st = "WD" if (r_i == 0 and term_rng.random() < 0.05) else ("DD" if (r_i == 3 and term_rng.random() < 0.04) else "RE")
                 cohort_dfw_shift = 0.05 if (is_covid_hs and t_i == entry_idx) else 0.0
                 period_dfw_shift = -0.04 if is_covid_period else 0.0
@@ -1790,12 +1853,15 @@ def main() -> None:
                 if f_grade in ("D", "F") or reg_st == "WD":
                     mid_grade = term_rng.choices(["D", "F", "C", "B"], weights=[44, 26, 22, 8])[0]
                 elif will_stopout_y1 and not has_bursar_hold_risk:
+                    # Y1 stopout trajectories skew toward D/C midterm early-alert grades.
                     mid_grade = term_rng.choices(["D", "C", "B", "A"], weights=[34, 36, 22, 8])[0]
                 elif f_grade in ("A", "A-"):
+                    # High final-grade students predominantly hold A/B midterm progress marks.
                     mid_grade = term_rng.choices(["A", "B", "C", "D"], weights=[62, 28, 8, 2])[0]
                 else:
                     mid_grade = term_rng.choices(["A", "B", "C", "D"], weights=[18, 44, 28, 10])[0]
 
+                # Simulate ~4% post-term grade appeals and pre-term registration timestamps.
                 is_amend = (f_grade in ("D", "F", "C")) and (term_rng.random() < 0.04)
                 enr_ts = datetime.combine(start_dt - timedelta(days=20), datetime.min.time(), tzinfo=UTC)
                 reg_rows.append((
@@ -1808,6 +1874,7 @@ def main() -> None:
                     datetime.combine(start_dt + timedelta(days=120), datetime.min.time(), tzinfo=UTC) if is_amend else None,
                     "instructor_01" if is_amend else None,
                     "GRADE_APPEAL" if is_amend else None,
+                    # Track repeat flag, enrollment timestamp, and drop/withdrawal dates.
                     "R" if (f_grade in ("D", "F") and term_rng.random() < 0.15) else "N", enr_ts,
                     enr_ts + timedelta(days=23) if reg_st == "DD" else None,
                     datetime.combine(census_dt + timedelta(days=15), datetime.min.time(), tzinfo=UTC) if reg_st == "WD" else None,

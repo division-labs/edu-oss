@@ -48,14 +48,24 @@ def _duckdb_path() -> Path:
 
 
 def _existing_gold_tables(duckdb_path: Path) -> set[str]:
-    """Return lowercase materialized table/view names present in ``main_gold``."""
+    """Return lowercase materialized table/view names present in ``main_gold``.
+
+    Args:
+        duckdb_path: Path to the DuckDB lakehouse database file.
+
+    Returns:
+        Set of lowercase table or view names in the ``main_gold`` schema.
+    """
+    # Return empty when the DuckDB file has not been materialized yet.
     if not duckdb_path.exists():
         return set()
     con = duckdb.connect(str(duckdb_path), read_only=True)
     try:
+        # Query information_schema for all tables and views under main_gold.
         rows = con.execute(
             "SELECT LOWER(table_name) FROM information_schema.tables WHERE LOWER(table_schema) = 'main_gold';"
         ).fetchall()
+        # Return normalized lowercase table names and always close connection.
         return {str(r[0]) for r in rows}
     finally:
         con.close()

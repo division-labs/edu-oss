@@ -196,7 +196,14 @@ class RetentionLifecycleReport:
 
 
 def resolve_analyst_duckdb_path(explicit_path: Path | None = None) -> Path:
-    """Resolve the governed Analyst Silver/Snapshots DuckDB path."""
+    """Resolve the governed Analyst Silver/Snapshots DuckDB path.
+
+    Args:
+        explicit_path: Optional caller-supplied path to the Analyst DuckDB file.
+
+    Returns:
+        Resolved filesystem path to the Analyst DuckDB snapshot.
+    """
     if explicit_path is not None:
         return explicit_path.resolve()
     # Fall back to ANALYST_DUCKDB_PATH when configured, resolving relative to REPO_ROOT.
@@ -209,7 +216,14 @@ def resolve_analyst_duckdb_path(explicit_path: Path | None = None) -> Path:
 
 
 def _extract_select_from_copy_sql(sql_text: str) -> str:
-    """Extract the inner SELECT query from the canonical Tabularis `COPY (...) TO` SQL file."""
+    """Extract the inner SELECT query from a ``COPY (...) TO`` SQL file.
+
+    Args:
+        sql_text: Raw SQL file text containing a ``COPY (...) TO`` statement.
+
+    Returns:
+        Inner SQL ``SELECT`` statement ready for DuckDB execution.
+    """
     cleaned_lines = [ln for ln in sql_text.splitlines() if not ln.lstrip().startswith("--")]
     body = "\n".join(cleaned_lines).strip()
     upper = body.upper()
@@ -227,7 +241,15 @@ def load_retention_feature_table(
     parquet_path: Path | None = None,
     analyst_duckdb_path: Path | None = None,
 ) -> tuple[pa.Table, str]:
-    """Load pseudonymized student-level retention features from Tabularis Parquet or Analyst DuckDB."""
+    """Load pseudonymized student-level retention features from Parquet or DuckDB.
+
+    Args:
+        parquet_path: Optional path to a Tabularis-exported Zstd Parquet file.
+        analyst_duckdb_path: Optional path to the read-only Analyst DuckDB snapshot.
+
+    Returns:
+        Tuple of ``(arrow_table, source_kind_label)``.
+    """
     if parquet_path is not None and parquet_path.is_file():
         tbl = pq.read_table(parquet_path)
         assert_no_direct_pii(tbl.column_names)
@@ -253,21 +275,42 @@ def load_retention_feature_table(
 
 
 def resolve_stage_for_days_into_term(days_into_term: int) -> str:
-    """Map calendar-censored `days_into_term` to its point-in-time retention lifecycle stage."""
+    """Map calendar-censored ``days_into_term`` to its retention lifecycle stage.
+
+    Args:
+        days_into_term: Elapsed days since term start (<= 0 indicates pre-start).
+
+    Returns:
+        Stage key among ``"adm"``, ``"cen"``, ``"mid"``, and ``"eot"``.
+    """
+    # Map pre-term, census (day 1-21), midterm (day 22-75), and end-of-term horizons.
     if days_into_term <= 0:
         return "adm"
     if days_into_term <= 21:
         return "cen"
+    # Switch from midterm proxies to EOT performance after day 75 of term.
     if days_into_term <= 75:
         return "mid"
     return "eot"
 
 
 def resolve_stage_features(stage: str, available_columns: Sequence[str]) -> list[str]:
-    """Return active non-protected features for `stage`, adding ACS/RUCA context strictly in `adm`."""
+    """Return active non-protected features for ``stage``.
+
+    Adds optional ACS/RUCA geospatial context features strictly during the ``adm`` stage.
+
+    Args:
+        stage: Lifecycle milestone identifier (``"adm"``, ``"cen"``, ``"mid"``, or ``"eot"``).
+        available_columns: Column names present in the prepared feature dataframe.
+
+    Returns:
+        Ordered list of feature names active at ``stage``.
+    """
+    # Start from the canonical milestone feature tuple and append adm-only geo columns.
     base = list(MILESTONE_FEATURES[stage])
     if stage == "adm":
         avail = set(available_columns)
+        # Include optional Census/RUCA context columns only when materialized upstream.
         for geo_col in ADM_GEO_OPTIONAL_FEATURES:
             if geo_col in avail and geo_col not in base:
                 base.append(geo_col)
@@ -275,7 +318,14 @@ def resolve_stage_features(stage: str, available_columns: Sequence[str]) -> list
 
 
 def _prepare_dataframe(table: pa.Table) -> pd.DataFrame:
-    """Convert Arrow table to a clean modeling DataFrame with encoded non-protected indicators."""
+    """Convert Arrow table to a clean modeling DataFrame with encoded indicators.
+
+    Args:
+        table: Pseudonymized student retention PyArrow table.
+
+    Returns:
+        Cleaned pandas ``DataFrame`` with finite numeric features and ``attrited_y2``.
+    """
     assert_no_direct_pii(table.column_names)
     df = table.to_pandas()
     # Binary-encode non-protected institutional admission, load, residency, and campus flags.
@@ -283,22 +333,27 @@ def _prepare_dataframe(table: pa.Table) -> pd.DataFrame:
     df["is_full_time"] = (df["enrollment_load_code"].astype(str) == "FT").astype(np.float64)
     df["is_out_of_state"] = (df["residency_code"].astype(str) != "IN").astype(np.float64)
     if "online_course_share" in df.columns:
+        # Mark fully online students when online course share meets or exceeds 99.9%.
         online_share_arr = np.nan_to_num(
             np.asarray(pd.to_numeric(df["online_course_share"], errors="coerce"), dtype=np.float64),
             nan=0.0,
         )
         df["is_online_campus"] = (online_share_arr >= 0.999).astype(np.float64)
     else:
+        # Default online campus flag to zero when online share is unavailable.
         df["is_online_campus"] = np.zeros(len(df), dtype=np.float64)
+    # Guard denominator at 1.0 course so DFW rate ratios remain well-defined.
     n_courses_arr = np.maximum(np.asarray(pd.to_numeric(df["n_courses"], errors="coerce"), dtype=np.float64), 1.0)
     mid_dfw_arr = np.nan_to_num(np.asarray(pd.to_numeric(df["midterm_dfw_n"], errors="coerce"), dtype=np.float64), nan=0.0)
     eot_dfw_arr = np.nan_to_num(np.asarray(pd.to_numeric(df["eot_dfw_n"], errors="coerce"), dtype=np.float64), nan=0.0)
     # Compute bounded [0, 1] midterm and end-of-term DFW shares.
     df["midterm_dfw_rate"] = np.clip(mid_dfw_arr / n_courses_arr, 0.0, 1.0)
     df["eot_dfw_rate"] = np.clip(eot_dfw_arr / n_courses_arr, 0.0, 1.0)
+    # Verify zero protected attributes leak into feature sets and sanitize NaNs.
     all_feat_cols = set().union(*MILESTONE_FEATURES.values()) | {c for c in ADM_GEO_OPTIONAL_FEATURES if c in df.columns}
     for col in all_feat_cols:
         assert col not in PROTECTED_ATTRIBUTES, f"Protected attribute leaked into feature set: {col}"
+        # Coerce non-numeric feature entries to 0.0 float64.
         col_vals = np.asarray(pd.to_numeric(df[col], errors="coerce"), dtype=np.float64)
         df[col] = np.nan_to_num(col_vals, nan=0.0)
     # Cast year-2 attrition target to clean integer labels.
@@ -310,7 +365,14 @@ def _prepare_dataframe(table: pa.Table) -> pd.DataFrame:
 def _split_temporal_train_cal_test(
     df: pd.DataFrame,
 ) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]:
-    """Split student cohorts temporally so future cohorts never leak into historical training."""
+    """Split cohorts temporally so future cohorts never leak into training.
+
+    Args:
+        df: Prepared student-term dataframe containing ``cohort_year`` and ``attrited_y2``.
+
+    Returns:
+        Tuple of ``(train_idx, cal_idx, test_idx)`` positional index arrays.
+    """
     year_arr = np.asarray(df["cohort_year"], dtype=np.int64)
     years = np.sort(np.unique(year_arr))
     idx_all = np.arange(len(df), dtype=np.int64)
@@ -355,16 +417,29 @@ def _fit_statsmodels_logit_baseline(
     x_test: pd.DataFrame,
     y_test: NDArray[np.int64],
 ) -> tuple[float, dict[str, float]]:
-    """Fit a VIF-screened `statsmodels` Logit baseline (with L2 GLM fallback under separation)."""
+    """Fit a VIF-screened ``statsmodels`` Logit baseline with L2 fallback under separation.
+
+    Args:
+        x_train: Training predictor dataframe.
+        y_train: Binary training outcome vector.
+        x_test: Holdout test predictor dataframe.
+        y_test: Binary holdout test outcome vector.
+
+    Returns:
+        Tuple of ``(test_roc_auc, top_odds_ratios_map)``.
+    """
+    # Prune collinear features above VIF=10 before fitting logistic regression.
     vif_res = prune_collinear_features_vif(x_train, list(x_train.columns), vif_threshold=10.0)
     keep_cols = list(vif_res.kept_features)
     if not keep_cols:
         return 0.5, {}
     try:
+        # Fit separation-safe binary logit and score holdout test probabilities.
         logit_fit = fit_binary_logit(y_train, pd.DataFrame(x_train[keep_cols]))
         probs = logit_fit.predict_proba(pd.DataFrame(x_test[keep_cols]))
         auc = (
             round(float(np.asarray(roc_auc_score(y_test, probs)).item()), 4)
+            # Fall back to chance 0.50 AUC when holdout test contains a single class.
             if np.unique(y_test).shape[0] > 1
             else 0.5
         )
@@ -391,7 +466,23 @@ def run_student_retention_lifecycle_pipeline(
     upload_to_minio: bool = True,
     mlflow_tracking_uri: str | None = None,
 ) -> RetentionLifecycleReport:
-    """Execute end-to-end 4-milestone life-cycle retention XGBoost + Fairlearn + MLflow pipeline."""
+    """Execute end-to-end 4-milestone life-cycle retention XGBoost pipeline.
+
+    Trains and evaluates ``adm``, ``cen``, ``mid``, and ``eot`` models with SHAP
+    explanations, Fairlearn subgroup equity audits, PSI drift checks, and optional
+    MLflow/MinIO artifact persistence.
+
+    Args:
+        parquet_path: Optional path to Tabularis-exported retention Parquet features.
+        analyst_duckdb_path: Optional path to the read-only Analyst DuckDB snapshot.
+        export_dir: Output directory for Parquet predictions, model card, and charts.
+        use_tomek_links: Whether to apply majority-class TomekLinks undersampling.
+        upload_to_minio: Whether to publish artifacts to configured MinIO buckets.
+        mlflow_tracking_uri: Optional MLflow tracking URI overriding env configuration.
+
+    Returns:
+        ``RetentionLifecycleReport`` summarizing baseline, milestone metrics, and artifacts.
+    """
     out_dir = export_dir or DEFAULT_EXPORT_DIR
     out_dir.mkdir(parents=True, exist_ok=True)
     run_id = f"xgb_ret_{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}"
@@ -433,15 +524,18 @@ def run_student_retention_lifecycle_pipeline(
     retention_owner = resolve_domain_owner("mart_ipeds_retention", env_var="EDUOSS_ML_DOMAIN_OWNER")
     retention_sens, retention_ferpa = resolve_classification_tags("mart_ipeds_retention")
     if resolved_mlflow_uri is not None:
+        # Create or load governed MLflow experiment for retention lifecycle tracking.
         ensure_mlflow_experiment(
             MlflowExperimentSpec(
                 name="eduoss-student-retention-lifecycle",
                 description="Longitudinal 4-milestone (ADM/CEN/MID/EOT) student attrition & retention model with Statsmodels Logit baseline, Fairlearn audit & PSI drift checks.",
+                # Attach sensitivity level, FERPA tier, model family, and domain owner.
                 sensitivity_level=retention_sens,
                 ferpa_tier=retention_ferpa,
                 ml_family="tabular_xgboost",
                 domain_owner=retention_owner,
             ),
+            # Point experiment registration at the probed MLflow server URI.
             tracking_uri=resolved_mlflow_uri,
         )
         logging.getLogger("mlflow.utils.environment").setLevel(logging.ERROR)
@@ -485,6 +579,7 @@ def run_student_retention_lifecycle_pipeline(
         # Collect per-stage confusion matrix counts while iterating through all four milestones.
         stage_cm_rows: list[dict[str, int | str]] = []
         for stage in MILESTONE_FEATURES:
+            # Resolve stage-specific feature list and optional TomekLinks resampling.
             feat_list = resolve_stage_features(stage, list(df.columns))
             x_tr = df.iloc[idx_train][feat_list].to_numpy(dtype=np.float64)
             y_tr_fit = y_train
@@ -498,18 +593,20 @@ def run_student_retention_lifecycle_pipeline(
             x_te = df.iloc[idx_test][feat_list].to_numpy(dtype=np.float64)
             x_all = df[feat_list].to_numpy(dtype=np.float64)
 
+            # Tune and fit Platt-calibrated XGBoost model for the active milestone.
             fitted = tune_and_fit_calibrated_xgb(
                 x_tr,
                 y_tr_fit,
                 x_cal,
+                # Pass calibration labels, milestone feature list, and deterministic seed.
                 y_cal,
                 feat_list,
                 random_state=42,
             )
+            # Score test and full-cohort calibrated attrition probabilities.
             booster = fitted.booster
             cal_test = fitted.predict_proba(x_te)
             cal_all = fitted.predict_proba(x_all)
-
             preds_test = (cal_test >= RISK_DECISION_THRESHOLD).astype(np.int64)
             # Fall back to 0.5 ROC-AUC if the holdout slice contains only one outcome class.
             auc = (
@@ -769,48 +866,63 @@ def run_student_retention_lifecycle_pipeline(
             )
         )
 
+        # Compute Population Stability Index (PSI) drift across EOT features and scores.
         eot_feats = list(MILESTONE_FEATURES["eot"])
         ref_drift_df = df.iloc[idx_train][eot_feats].copy()
         cur_drift_df = df.iloc[idx_test][eot_feats].copy()
+        # Attach reference training probabilities for predicted-score drift auditing.
         ref_drift_df["risk_prob"] = scored_eot_probs[idx_train]
+        # Attach test calibrated probabilities as the monitored prediction score column.
         cur_drift_df["risk_prob"] = scored_eot_probs[idx_test]
         drift_report = evaluate_feature_and_score_psi(
             ref_drift_df,
             cur_drift_df,
+            # Audit all EOT predictors and the calibrated predicted risk probability.
             eot_feats,
             score_col="risk_prob",
         )
+        # Persist JSON drift status artifact alongside calibration ECE for monitoring.
         drift_status_payload = {
             "model_name": "student_retention_lifecycle_xgboost",
             "run_id": run_id,
+            # Record EOT calibration error alongside PSI drift summary fields.
             "calibration_ece": milestone_evals["eot"].expected_calibration_error,
             **drift_report,
         }
         drift_status_path = out_dir / "retention_drift_status.json"
         drift_status_path.write_text(json.dumps(drift_status_payload, indent=2) + "\n", encoding="utf-8")
 
+        # Register final EOT booster, signature, PSI metrics, and plots to MLflow.
         if mlflow_active and resolved_mlflow_uri is not None and eot_booster is not None:
             sample_df = df.iloc[idx_test[:5]][eot_feats]
             sig = infer_signature(sample_df, scored_eot_probs[idx_test[:5]])
             raw_max_psi = drift_report.get("max_psi")
+            # Log numeric feature/score PSI drift summaries when available.
             if isinstance(raw_max_psi, (int, float)):
                 mlflow.log_metric("max_psi", float(raw_max_psi))
+            # Log predicted-score PSI metric when score_col drift was evaluated.
             raw_score_psi = drift_report.get("score_psi")
             if isinstance(raw_score_psi, (int, float)):
                 mlflow.log_metric("score_psi", float(raw_score_psi))
+            # Record top-level EOT AUC, Pell disparity, and lineage/governance tags.
             mlflow.log_metric("roc_auc", float(milestone_evals["eot"].roc_auc))
             mlflow.log_metric("demographic_parity_diff", float(milestone_evals["eot"].pell_dp_diff))
+            # Tag algorithm family and binary attrition outcome target.
             mlflow.set_tag("algorithm", "XGBoost")
             mlflow.set_tag("target", "attrited_y2")
+            # Stamp upstream dbt tables, Fairlearn audit status, and drift status tag.
             mlflow.set_tag("input_tables", "int_student_term_cohort,mart_ipeds_retention")
             mlflow.set_tag("output_table", "mart_ipeds_retention")
             if retention_owner:
                 mlflow.set_tag("domain_owner", retention_owner)
+            # Record Fairlearn equity alert status on the parent MLflow run.
             mlflow.set_tag("fairlearn_status", "ALERT" if milestone_evals["eot"].fairness_alert else "PASS")
+            # Attach drift status before logging the registered XGBoost UBJ artifact.
             mlflow.set_tag("drift_status", str(drift_report["status"]))
             mlflow_xgboost.log_model(
                 eot_booster,
                 artifact_path="model",
+                # Register the EOT retention model under its canonical MLflow registry name.
                 registered_model_name="student_retention_lifecycle_xgboost",
                 # Attach schema signature, sample payload, and portable UBJ serialization format.
                 signature=sig,
@@ -908,55 +1020,83 @@ def write_daily_retention_scores_partition(
     base_export_dir: Path = DEFAULT_EXPORT_DIR,
     upload_to_minio: bool = False,
 ) -> Path:
-    """Persist Pandera-validated append-only daily retention scores as Hive-partitioned Zstd Parquet."""
+    """Persist Pandera-validated daily retention scores as Hive-partitioned Parquet.
+
+    Args:
+        scored_df: Dataframe with ``student_key``, ``predicted_attrition_prob``, and SHAP JSON.
+        term_code: Academic term partition key (e.g., ``"202610"``).
+        score_date: ISO scoring date partition key (``YYYY-MM-DD``).
+        days_into_term: Elapsed days into term used to derive ``stage_key``.
+        model_version: Model run identifier stamped on each scored row.
+        base_export_dir: Base export root holding ``student_retention/daily_scores``.
+        upload_to_minio: Whether to upload the written partition Parquet to MinIO.
+
+    Returns:
+        Filesystem path to the written ``scores.parquet`` partition file.
+    """
+    # Resolve lifecycle stage key and create Hive-partitioned output directory.
     stage_key = resolve_stage_for_days_into_term(days_into_term)
     part_dir = base_export_dir / "student_retention" / "daily_scores" / f"term_code={term_code}" / f"score_date={score_date}"
     part_dir.mkdir(parents=True, exist_ok=True)
     out_path = part_dir / "scores.parquet"
 
+    # Clamp probabilities to [0, 1] and populate partition metadata and risk tiers.
     work = pd.DataFrame(scored_df[["student_key", "predicted_attrition_prob", "top_shap_drivers"]]).copy()
     probs = np.clip(np.asarray(work["predicted_attrition_prob"], dtype=np.float64), 0.0, 1.0)
     work["predicted_attrition_prob"] = np.round(probs, 6)
     work["score_date"] = str(score_date)
+    # Attach term, elapsed-days stage key, discrete risk tier, and model run stamp.
     work["term_code"] = str(term_code)
     work["days_into_term"] = int(days_into_term)
     work["stage_key"] = stage_key
+    # Map calibrated probabilities into HIGH / MODERATE / LOW daily risk tiers.
     work["risk_tier"] = np.where(probs >= 0.50, "HIGH", np.where(probs >= RISK_DECISION_THRESHOLD, "MODERATE", "LOW"))
     work["model_version"] = str(model_version)
 
+    # Compare against most recent prior partition in the same term for probability deltas.
     prior_delta = pd.Series(np.nan, index=work.index, dtype=np.float64)
     term_root = base_export_dir / "student_retention" / "daily_scores" / f"term_code={term_code}"
     prior_files = sorted(
+        # Discover earlier score_date partitions strictly preceding score_date.
         p for p in term_root.glob("score_date=*/scores.parquet") if p.parent.name < f"score_date={score_date}"
     )
     if prior_files:
+        # Join prior student risk probabilities by student_key to compute score drift.
         prev_df = pq.read_table(prior_files[-1]).to_pandas()[["student_key", "predicted_attrition_prob"]]
         prev_map = dict(zip(prev_df["student_key"].astype(str), prev_df["predicted_attrition_prob"].astype(float), strict=True))
+        # Compute 7-day/prior-run probability delta per matched student_key.
         prior_delta = pd.Series(
             [
                 round(float(p) - prev_map[str(sk)], 6) if str(sk) in prev_map else np.nan
+                # Iterate aligned student keys and current attrition probabilities.
                 for sk, p in zip(work["student_key"], work["predicted_attrition_prob"], strict=True)
             ],
+            # Align delta series to current dataframe index as float64.
             index=work.index,
             dtype=np.float64,
         )
     work["prob_delta_7d"] = prior_delta
 
+    # Order columns, validate against Pandera schema, and write Zstd Parquet.
     ordered_cols = [
         "score_date",
         "term_code",
         "days_into_term",
+        # Include stage key, pseudonymous key, risk score, and score delta.
         "stage_key",
         "student_key",
         "predicted_attrition_prob",
         "prob_delta_7d",
+        # Include discrete tier, SHAP driver JSON, and model version lineage.
         "risk_tier",
         "top_shap_drivers",
         "model_version",
     ]
+    # Validate ordered output frame against Pandera contract before Zstd write.
     validated = build_daily_retention_scores_schema().validate(pd.DataFrame(work[ordered_cols]))
     pq.write_table(pa.Table.from_pandas(validated, preserve_index=False), out_path, compression="zstd")
 
+    # Optionally mirror the Hive partition file to MinIO object storage.
     if upload_to_minio:
         rel_key = f"student_retention/daily_scores/term_code={term_code}/score_date={score_date}/scores.parquet"
         upload_bytes_to_minio("lakehouse-ml-models", rel_key, out_path.read_bytes(), "application/octet-stream")
@@ -964,6 +1104,11 @@ def write_daily_retention_scores_partition(
 
 
 def main() -> int:
+    """CLI entrypoint parsing inputs and running the retention lifecycle pipeline.
+
+    Returns:
+        Exit status code (``0`` on success).
+    """
     parser = argparse.ArgumentParser(description="Run individual-level life-cycle student retention XGBoost pipeline.")
     parser.add_argument("--parquet", type=Path, default=None, help="Path to Tabularis-exported Parquet feature file")
     parser.add_argument("--duckdb", type=Path, default=None, help="Path to Analyst DuckDB snapshot")

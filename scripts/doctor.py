@@ -67,6 +67,8 @@ class CheckResult:
 
 
 class CheckDict(TypedDict):
+    """JSON-serializable representation of a single doctor diagnostic check result."""
+
     category: str
     name: str
     status: str
@@ -75,6 +77,8 @@ class CheckDict(TypedDict):
 
 
 class DoctorSummary(TypedDict):
+    """Aggregate pass/warn/fail counters and boolean gate for a doctor run."""
+
     pass_count: int
     warn_count: int
     fail_count: int
@@ -82,6 +86,8 @@ class DoctorSummary(TypedDict):
 
 
 class DoctorReport(TypedDict):
+    """Top-level doctor diagnostic report payload emitted to CLI and alert sinks."""
+
     timestamp_utc: str
     eduoss_env: str
     source_mode: str
@@ -91,12 +97,18 @@ class DoctorReport(TypedDict):
 
 
 def _load_merged_env(repo_root: Path, env_override: dict[str, str] | None = None) -> dict[str, str]:
+    """Load merged `.env` defaults, process env, and caller overrides for doctor checks."""
     from scripts.runtime_env import load_merged_env
 
     return load_merged_env(repo_root, filenames=(".env",), env_override=env_override)
 
 
 def _detect_ram_gib() -> float | None:
+    """Detect total host physical RAM in GiB across macOS, Windows, and Linux.
+
+    Returns:
+        Detected physical RAM in binary GiB, or `None` if unsupported or unreadable.
+    """
     try:
         sys_name = platform.system()
         if sys_name == "Darwin":
@@ -107,6 +119,8 @@ def _detect_ram_gib() -> float | None:
             import ctypes
 
             class _MemoryStatusEx(ctypes.Structure):
+                """Win32 `MEMORYSTATUSEX` ctypes layout for `GlobalMemoryStatusEx`."""
+
                 _fields_ = [
                     ("dwLength", ctypes.c_ulong),
                     ("dwMemoryLoad", ctypes.c_ulong),
@@ -151,7 +165,16 @@ def check_host_and_env(
     env_map: dict[str, str],
     cmd_runner: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None,
 ) -> list[CheckResult]:
-    """Check Docker/Compose v2, disk space, RAM, .env presence, and Pydantic runtime config."""
+    """Check Docker/Compose v2, disk space, RAM, .env presence, and Pydantic runtime config.
+
+    Args:
+        repo_root: Repository root directory containing `.env` and `data/`.
+        env_map: Merged runtime environment dictionary.
+        cmd_runner: Optional subprocess runner override for unit tests.
+
+    Returns:
+        List of `CheckResult` entries for host prerequisites and environment validation.
+    """
     results: list[CheckResult] = []
     runner = cmd_runner or (
         lambda cmd: subprocess.run(cmd, capture_output=True, text=True, timeout=5, check=False)
@@ -289,15 +312,26 @@ def check_host_and_env(
 
 
 def _default_pg_inspector(env_map: dict[str, str]) -> tuple[list[tuple[str, bool, bool]], int]:
+    """Inspect Postgres analyst/dean roles and public-schema RLS policy count.
+
+    Args:
+        env_map: Merged runtime environment dictionary supplying Postgres credentials.
+
+    Returns:
+        Tuple `(roles, policy_count)` where `roles` lists `(rolname, rolsuper, rolbypassrls)`.
+    """
     from scripts.runtime_env import detect_active_compose_project, run_in_app_network
 
+    # Fail clearly when psycopg2 is absent in remote-qa or lakehouse-only environments.
     if _psycopg2 is None:
         raise RuntimeError("psycopg2 is not installed in the active environment (remote-qa or lakehouse-only mode).")
 
+    # Attempt direct host-side TCP connection to PostgreSQL first before in-network fallback.
     try:
         conn = _psycopg2.connect(
             host=env_map.get("SIS_POSTGRES_HOST", "127.0.0.1"),
             port=int(env_map.get("SIS_POSTGRES_PORT", "5432")),
+            # Connect to the configured OLTP database as DBA admin to inspect `pg_roles`.
             dbname=env_map.get("SIS_POSTGRES_DB", "sis_oltp"),
             # Authenticate with admin role to read `pg_roles` and `pg_policies`.
             user=env_map.get("SIS_POSTGRES_USER", "sis_admin"),
@@ -305,12 +339,14 @@ def _default_pg_inspector(env_map: dict[str, str]) -> tuple[list[tuple[str, bool
             connect_timeout=3,
         )
     except _psycopg2.OperationalError as exc:
+        # Fall back to an in-network probe when Postgres is isolated on `eduoss_data_internal`.
         proj = detect_active_compose_project()
         if not proj:
             raise
         # Run a self-contained read-only psycopg2 probe inside the active Compose network.
         probe = (
             "import json, os, psycopg2\n"
+            # Note: multiline string interiors are excluded from gap counting.
             "c = psycopg2.connect(host=os.getenv('SIS_POSTGRES_HOST','sis-postgres'),"
             "port=int(os.getenv('SIS_POSTGRES_PORT','5432')),"
             "dbname=os.getenv('SIS_POSTGRES_DB','sis_oltp'),"
@@ -365,7 +401,17 @@ def check_data_and_ferpa(
     pg_inspector: Callable[[dict[str, str]], tuple[list[tuple[str, bool, bool]], int]] | None = None,
     bronze_validator: Callable[[], object] | None = None,
 ) -> list[CheckResult]:
-    """Verify synthetic-vs-campus isolation, BI DuckDB L1/L2 perimeter, Bronze contract, and PG RLS."""
+    """Verify synthetic-vs-campus isolation, BI DuckDB L1/L2 perimeter, Bronze contract, and PG RLS.
+
+    Args:
+        repo_root: Repository root directory containing `data/`.
+        env_map: Merged runtime environment dictionary.
+        pg_inspector: Optional Postgres role/RLS inspector override for tests.
+        bronze_validator: Optional Bronze schema validator callback override.
+
+    Returns:
+        List of `CheckResult` entries covering data hygiene, FERPA perimeter, RLS, and audit chain.
+    """
     results: list[CheckResult] = []
     data_dir = repo_root / "data"
     eduoss_env = (env_map.get("EDUOSS_ENV") or "demo").strip().lower() or "demo"
@@ -620,6 +666,7 @@ def check_data_and_ferpa(
             )
         )
     else:
+        # Query live Postgres roles and `pg_policies` via caller override or default inspector.
         pg_error_cls: type[BaseException] = _psycopg2.Error if _psycopg2 is not None else RuntimeError
         inspector = pg_inspector or _default_pg_inspector
         try:
@@ -719,6 +766,15 @@ def check_data_and_ferpa(
 
 
 def _default_http_get(url: str, verify_tls: bool = True) -> int | None:
+    """Perform a 3-second non-redirecting HTTP GET probe and return status code or `None`.
+
+    Args:
+        url: Target HTTP/HTTPS URL to probe.
+        verify_tls: Whether to verify TLS certificates (False suppresses warnings).
+
+    Returns:
+        HTTP status code integer, or `None` on connection/timeout failure.
+    """
     import warnings
 
     try:
@@ -738,7 +794,16 @@ def check_ingress_and_services(
     env_map: dict[str, str],
     http_getter: Callable[[str, bool], int | None] | None = None,
 ) -> list[CheckResult]:
-    """Check zero-trust Compose port policy, Caddy TLS health, and live service endpoints."""
+    """Check zero-trust Compose port policy, Caddy TLS health, and live service endpoints.
+
+    Args:
+        repo_root: Repository root directory containing `deploy/`.
+        env_map: Merged runtime environment dictionary.
+        http_getter: Optional `(url, verify_tls) -> status_code` override for tests.
+
+    Returns:
+        List of `CheckResult` entries covering Compose hardening, Caddy, and service health.
+    """
     results: list[CheckResult] = []
     getter = http_getter or _default_http_get
     eduoss_env = (env_map.get("EDUOSS_ENV") or "demo").strip().lower() or "demo"
@@ -940,6 +1005,14 @@ def check_ingress_and_services(
 
 
 def _default_backup_inspector(env_map: dict[str, str]) -> tuple[bool, bool, datetime | None]:
+    """Inspect MinIO `lakehouse-backups` bucket existence, versioning, and newest object mtime.
+
+    Args:
+        env_map: Merged runtime environment dictionary supplying MinIO settings.
+
+    Returns:
+        Tuple `(bucket_exists, versioning_enabled, latest_modified_utc)`.
+    """
     from minio import Minio
 
     # Parse MinIO endpoint scheme and construct root client for backup bucket metadata.
@@ -1019,7 +1092,15 @@ def check_backup_readiness(
     env_map: dict[str, str],
     backup_inspector: Callable[[dict[str, str]], tuple[bool, bool, datetime | None]] | None = None,
 ) -> list[CheckResult]:
-    """Verify MinIO lakehouse-backups versioning and latest backup RPO recency."""
+    """Verify MinIO lakehouse-backups versioning and latest backup RPO recency.
+
+    Args:
+        env_map: Merged runtime environment dictionary.
+        backup_inspector: Optional `(env_map) -> (exists, versioned, latest_dt)` test override.
+
+    Returns:
+        Single-element `CheckResult` list reporting backup bucket readiness and RPO SLA status.
+    """
     eduoss_env = (env_map.get("EDUOSS_ENV") or "demo").strip().lower() or "demo"
     inspector = backup_inspector or _default_backup_inspector
     # Catch MinIO socket/S3 errors so offline dev boxes report WARN instead of crashing.
@@ -1104,7 +1185,15 @@ def check_oidc_and_mfa(
     env_map: dict[str, str],
     http_getter: Callable[[str, bool], int | None] | None = None,
 ) -> list[CheckResult]:
-    """Verify OIDC discovery reachability, MFA claim posture, and Redis session store readiness."""
+    """Verify OIDC discovery reachability, MFA claim posture, and Redis session store readiness.
+
+    Args:
+        env_map: Merged runtime environment dictionary.
+        http_getter: Optional `(url, verify_tls) -> status_code` override for tests.
+
+    Returns:
+        List of `CheckResult` entries for `mfa_posture` and `oidc_discovery`.
+    """
     results: list[CheckResult] = []
     getter = http_getter or _default_http_get
     eduoss_env = (env_map.get("EDUOSS_ENV") or "demo").strip().lower() or "demo"
@@ -1197,7 +1286,15 @@ def check_oidc_and_mfa(
 
 
 def _default_tls_inspector(base_url: str, env_map: dict[str, str] | None = None) -> tuple[float | None, str]:
-    """Inspect leaf TLS certificate remaining validity days using verified TLS >= 1.2."""
+    """Inspect leaf TLS certificate remaining validity days using verified TLS >= 1.2.
+
+    Args:
+        base_url: HTTPS portal origin URL to inspect.
+        env_map: Optional environment dictionary supplying local CA and crypto profile settings.
+
+    Returns:
+        Tuple `(remaining_days, subject_or_error)` where `remaining_days` is `None` on failure.
+    """
     from scripts.crypto_policy import resolve_crypto_policy
     from scripts.runtime_env import resolve_local_ca_verify
 
@@ -1240,7 +1337,15 @@ def _default_tls_inspector(base_url: str, env_map: dict[str, str] | None = None)
 
 
 def _default_jwks_inspector(issuer: str, verify_tls: bool) -> tuple[bool, int, str]:
-    """Fetch OIDC discovery -> jwks_uri and confirm at least one signing key is published."""
+    """Fetch OIDC discovery -> jwks_uri and confirm at least one signing key is published.
+
+    Args:
+        issuer: OIDC issuer base URL.
+        verify_tls: Whether to verify HTTPS TLS certificates during discovery/JWKS fetch.
+
+    Returns:
+        Tuple `(ok, key_count, jwks_uri_or_error)`.
+    """
     import warnings
 
     # Query standard OIDC discovery metadata to locate the authoritative JWKS endpoint.
@@ -1277,7 +1382,17 @@ def check_tls_and_jwks_expiry(
     tls_inspector: Callable[[str], tuple[float | None, str]] | None = None,
     jwks_inspector: Callable[[str, bool], tuple[bool, int, str]] | None = None,
 ) -> list[CheckResult]:
-    """Check HTTPS leaf TLS certificate expiry and OIDC JWKS signing-key availability."""
+    """Check HTTPS leaf TLS certificate expiry and OIDC JWKS signing-key availability.
+
+    Args:
+        env_map: Merged runtime environment dictionary.
+        http_getter: Optional HTTP getter override (presence skips unmocked TLS/JWKS calls).
+        tls_inspector: Optional `(base_url) -> (days_left, info)` test override.
+        jwks_inspector: Optional `(issuer, verify_tls) -> (ok, key_count, detail)` test override.
+
+    Returns:
+        List of `CheckResult` entries covering `tls_cert_expiry` and `oidc_jwks`.
+    """
     from scripts.runtime_env import resolve_portal_base_url
 
     # Resolve deployment environment, security profile, TLS mode, and portal base URL.
@@ -1413,7 +1528,16 @@ def check_wal_and_disk_saturation(
     *,
     disk_usage_fn: Callable[[Path], tuple[int, int, int]] | None = None,
 ) -> list[CheckResult]:
-    """Check filesystem saturation percentage and PostgreSQL WAL PITR archive readiness."""
+    """Check filesystem saturation percentage and PostgreSQL WAL PITR archive readiness.
+
+    Args:
+        repo_root: Repository root directory whose backing volume is checked.
+        env_map: Merged runtime environment dictionary.
+        disk_usage_fn: Optional `(path) -> (total, used, free)` test override.
+
+    Returns:
+        List of `CheckResult` entries covering `disk_saturation` and `wal_archive`.
+    """
     results: list[CheckResult] = []
     eduoss_env = (env_map.get("EDUOSS_ENV") or "demo").strip().lower() or "demo"
     # Derive security profile (`standup` in production, `demo` locally unless overridden).
@@ -1533,7 +1657,17 @@ def emit_doctor_alert(
     alert_log_path: Path | None = None,
     http_poster: Callable[[str, dict[str, object]], int] | None = None,
 ) -> dict[str, object]:
-    """Record a doctor failure event and deliver webhook alerts unless ALERT_MODE=shadow."""
+    """Record a doctor failure event and deliver webhook alerts unless ALERT_MODE=shadow.
+
+    Args:
+        report: Completed `DoctorReport` dictionary from `run_doctor`.
+        env_map: Merged runtime environment dictionary supplying alert webhook settings.
+        alert_log_path: Optional override path for the JSONL alert audit ledger.
+        http_poster: Optional `(url, payload) -> status_code` webhook override for tests.
+
+    Returns:
+        Recorded alert event dictionary including delivery status and failed check IDs.
+    """
     alert_mode = (env_map.get("ALERT_MODE") or "live").strip().lower() or "live"
     log_path = alert_log_path or (REPO_ROOT / "data" / "audit" / "doctor_alerts.jsonl")
     failed = [c for c in report["checks"] if c["status"] == STATUS_FAIL]
@@ -1584,7 +1718,23 @@ def run_doctor(
     jwks_inspector: Callable[[str, bool], tuple[bool, int, str]] | None = None,
     disk_usage_fn: Callable[[Path], tuple[int, int, int]] | None = None,
 ) -> DoctorReport:
-    """Execute all read-only diagnostic checks and return structured summary."""
+    """Execute all read-only diagnostic checks and return structured summary.
+
+    Args:
+        repo_root: Repository root directory.
+        env_override: Optional environment overrides layered above `.env` and `os.environ`.
+        cmd_runner: Optional subprocess runner override for Docker checks.
+        pg_inspector: Optional Postgres role/RLS inspector override.
+        bronze_validator: Optional Bronze contract validator override.
+        http_getter: Optional HTTP GET probe override.
+        backup_inspector: Optional MinIO backup readiness inspector override.
+        tls_inspector: Optional TLS certificate expiry probe override.
+        jwks_inspector: Optional OIDC JWKS key probe override.
+        disk_usage_fn: Optional disk saturation usage override.
+
+    Returns:
+        Complete `DoctorReport` dictionary with summary counts and individual checks.
+    """
     env_map = _load_merged_env(repo_root, env_override)
     alert_mode = (env_map.get("ALERT_MODE") or "live").strip().lower() or "live"
     checks = [
@@ -1633,6 +1783,11 @@ def run_doctor(
 
 
 def _print_human(report: DoctorReport) -> None:
+    """Print human-readable doctor check statuses, remediations, and summary totals.
+
+    Args:
+        report: Completed `DoctorReport` dictionary to format onto stdout.
+    """
     print(
         f"edu-oss doctor (EDUOSS_ENV={report['eduoss_env']}, "
         f"SOURCE_MODE={report['source_mode']}, ALERT_MODE={report['alert_mode']})"
@@ -1658,7 +1813,19 @@ def run_doctor_watch(
     runner_fn: Callable[[], DoctorReport] = run_doctor,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> int:
-    """Run doctor continuously (or for N bounded soak iterations) for live stability monitoring."""
+    """Run doctor continuously (or for N bounded soak iterations) for live stability monitoring.
+
+    Args:
+        interval_s: Poll interval in seconds between diagnostic sweeps.
+        iterations: Maximum number of cycles (`0` runs continuously until Ctrl+C).
+        as_json: If True, print one JSON report line per cycle.
+        notify: If True, emit alert events when any cycle fails.
+        runner_fn: Diagnostic sweep callable (defaults to `run_doctor`).
+        sleep_fn: Sleep function override for deterministic unit tests.
+
+    Returns:
+        Exit code `0` if every cycle passed, or `1` if any cycle reported a failure.
+    """
     cycle = 0
     any_failed = False
     env_map = _load_merged_env(REPO_ROOT, None)
@@ -1689,6 +1856,14 @@ def run_doctor_watch(
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI entrypoint for single-shot or continuous soak `--watch` health checks.
+
+    Args:
+        argv: Optional CLI argument list overriding `sys.argv[1:]`.
+
+    Returns:
+        Exit code `0` when all checks pass, or `1` on any failure.
+    """
     parser = argparse.ArgumentParser(description="Read-only EduOSS operator preflight and health diagnostic.")
     parser.add_argument("--json", action="store_true", help="Emit JSON report")
     parser.add_argument("--watch", action="store_true", help="Continuously poll health checks for soak testing")
