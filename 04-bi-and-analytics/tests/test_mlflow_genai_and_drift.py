@@ -32,8 +32,11 @@ def test_mlflow_genai_tracing_pii_scrubbing_and_prompt_registry(tmp_path: Path, 
     from mlflow_genai import (
         aggregate_feedback_telemetry,
         eduai_trace_span,
+        get_local_eduai_code_scorers,
         load_recipe_from_mlflow_registry,
         log_feedback_summary_to_mlflow,
+        register_eduai_agent_version,
+        register_eduai_governance_judges,
         sanitize_prompt_for_trace,
         sync_catalog_to_mlflow_prompts,
     )
@@ -92,10 +95,18 @@ def test_mlflow_genai_tracing_pii_scrubbing_and_prompt_registry(tmp_path: Path, 
         traces = mlflow.search_traces(locations=[exp.experiment_id], return_type="list")
         assert len(traces) >= 1
 
-        # 4. Bidirectional Prompt Registry sync + @production load.
-        synced = sync_catalog_to_mlflow_prompts(catalog, alias="production", tasks=("text_to_sql", "policy_qa"), tracking_uri=tracking_uri)
+        # 4. Bidirectional Prompt Registry sync + @production load (including native Model Config).
+        synced = sync_catalog_to_mlflow_prompts(catalog, alias="production", tasks=("decider", "text_to_sql", "policy_qa"), tracking_uri=tracking_uri)
+        assert synced["eduoss-eduai-decider"] >= 1
         assert synced["eduoss-eduai-text_to_sql"] >= 1
         assert synced["eduoss-eduai-policy_qa"] >= 1
+
+        import mlflow.genai as mlflow_genai_api
+
+        raw_decider = mlflow_genai_api.load_prompt("prompts:/eduoss-eduai-decider@production")
+        assert raw_decider.model_config is not None
+        assert raw_decider.model_config.provider == "ollama"
+        assert raw_decider.model_config.model_name == "pplx-decider-flash"
 
         loaded = load_recipe_from_mlflow_registry(
             "text_to_sql",
@@ -105,6 +116,28 @@ def test_mlflow_genai_tracing_pii_scrubbing_and_prompt_registry(tmp_path: Path, 
         )
         assert loaded.recipe_id == fallback_recipe.recipe_id
         assert loaded.system_template.strip() == fallback_recipe.system_template.strip()
+        assert loaded.num_predict == fallback_recipe.num_predict
+
+        # 4b. Agent Version tracking + zero-RCE Guidelines Judges + local deterministic code scorers.
+        agent_id = register_eduai_agent_version(
+            catalog,
+            model_name="gemma4:26b",
+            tracking_uri=tracking_uri,
+            experiment_name="test-eduai-genai",
+        )
+        assert agent_id is not None and len(agent_id) > 0
+        judges = register_eduai_governance_judges(
+            tracking_uri=tracking_uri,
+            experiment_name="test-eduai-genai",
+            judge_model="gemma4:26b",
+        )
+        assert set(judges) == {
+            "eduoss_ferpa_zero_pii_guidelines",
+            "eduoss_sql_perimeter_guidelines",
+            "eduoss_ir_governance_guidelines",
+        }
+        code_scorers = get_local_eduai_code_scorers()
+        assert len(code_scorers) == 3
 
         # 5. Zero-PII feedback telemetry aggregation & MLflow logging.
         traces_jsonl = tmp_path / "eduai_traces.jsonl"
