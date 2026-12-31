@@ -416,7 +416,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(build_redteam_plan(base_url, eff_mode), indent=2))
         return 0
 
-    project = detect_active_compose_project()
+    project = detect_active_compose_project(target_base_url=base_url)
     only_set = set(args.only)
     selected = [(pid, fn) for pid, fn in REDTEAM_PROBES if not only_set or pid in only_set]
     results: list[RedTeamResult] = []
