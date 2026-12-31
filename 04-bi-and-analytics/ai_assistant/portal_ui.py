@@ -117,7 +117,7 @@ def render_portal_html(
             None,
         ),
         (
-            "EduOSS Kanban",
+            "Frappe Kanban",
             "Scrumban WIP limits, steward queues & triage",
             svc_href("/kanban/", "helpdesk", "/kanban/"),
             "ITSM · Kanban",
@@ -126,7 +126,7 @@ def render_portal_html(
             None,
         ),
         (
-            "EduOSS Hub",
+            "Frappe Hub",
             "Analyst workspace, KPI cards & steward shortcuts",
             svc_href("/hub/", "helpdesk", "/hub/"),
             "ITSM · Hub",

@@ -455,7 +455,7 @@ def render_settings_html(
     const DEFAULT_CATALOG = {{
       consoles: [
         {{key:'eduai',label:'EduAI'}},{{key:'superset',label:'Apache Superset'}},{{key:'helpdesk',label:'Frappe Helpdesk'}},
-        {{key:'kanban',label:'EduOSS Kanban'}},{{key:'hub',label:'EduOSS Hub'}},{{key:'governance',label:'OpenMetadata'}},
+        {{key:'kanban',label:'Frappe Kanban'}},{{key:'hub',label:'Frappe Hub'}},{{key:'governance',label:'OpenMetadata'}},
         {{key:'cookbook',label:'EduOSS Cookbook'}},{{key:'dagster',label:'Dagster OSS'}},{{key:'tabularis',label:'Tabularis DBM'}},
         {{key:'vscodium',label:'VSCodium IDE'}},{{key:'mlflow',label:'MLflow'}},{{key:'minio',label:'MinIO Storage'}},{{key:'settings',label:'Platform Settings'}}
       ],

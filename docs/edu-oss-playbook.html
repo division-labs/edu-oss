@@ -753,7 +753,7 @@
         <tr>
           <td><strong>ITSM &amp; Ticketing</strong></td>
           <td>TeamDynamix, ServiceNow, Jira Service Management</td>
-          <td>Frappe Helpdesk (EduOSS Hub, EduOSS Kanban)</td>
+          <td>Frappe Helpdesk (Frappe Hub, Frappe Kanban)</td>
           <td>Auto-classify incoming campus tickets, draft saved replies, flag FERPA risks</td>
         </tr>
         <tr>
@@ -782,8 +782,8 @@
     (<code>https://</code>) and strong secrets while suppressing demo accounts and synthetic tickets.
   </p>
   <ul style="margin: 5px 0 11px 0;">
-    <li style="margin-bottom: 5px;"><strong><code>edu-oss</code> Platform Portal (<code>/</code>):</strong> Unified single-screen card landing page built with shared design tokens and paired scroll-stage controls (<code>scripts/brand_tokens.py</code>) across the Portal, <strong>Projects</strong> (<code>/projects/</code>), <strong>Platform Settings</strong> (<code>/settings/</code>), <strong>EduAI</strong>, <strong>EduOSS Kanban</strong>, and <strong>EduOSS Cookbook</strong>, surfacing role-aware console cards alongside a pinned <em>Where Are We Now?</em> integrated planning calendar widget, symmetric corner triggers for Projects and Settings, and a quiet <code>platform_status.json</code> freshness footer.</li>
-    <li style="margin-bottom: 5px;"><strong>4-Role Zero-Trust Access Perimeter:</strong> Verified OIDC groups map to <code>Provost</code> (Certified BI + EduAI), <code>Dean</code> (college-scoped BI + EduAI via RLS), <code>Analyst</code> (Superset BI, EduAI, Dagster scheduler, OpenMetadata catalog, Frappe Helpdesk &amp; EduOSS Kanban, read-only Tabularis SQL workbench, <code>L2</code>-isolated VSCodium code editor, and MLflow experiment tracker when <code>--profile ml</code> is active), and <code>Admin</code> (full DBM <code>tabularis</code>, MLflow, and ops consoles), backed by <code>/sso/frappe</code> and <code>/sso/openmetadata</code> JWT bridges and verified in <code>docs/CERTIFIED-PLATFORMS.md</code>.</li>
+    <li style="margin-bottom: 5px;"><strong><code>edu-oss</code> Platform Portal (<code>/</code>):</strong> Unified single-screen card landing page built with shared design tokens and paired scroll-stage controls (<code>scripts/brand_tokens.py</code>) across the Portal, <strong>Projects</strong> (<code>/projects/</code>), <strong>Platform Settings</strong> (<code>/settings/</code>), <strong>EduAI</strong>, <strong>Frappe Kanban</strong>, and <strong>EduOSS Cookbook</strong>, surfacing role-aware console cards alongside a pinned <em>Where Are We Now?</em> integrated planning calendar widget, symmetric corner triggers for Projects and Settings, and a quiet <code>platform_status.json</code> freshness footer.</li>
+    <li style="margin-bottom: 5px;"><strong>4-Role Zero-Trust Access Perimeter:</strong> Verified OIDC groups map to <code>Provost</code> (Certified BI + EduAI), <code>Dean</code> (college-scoped BI + EduAI via RLS), <code>Analyst</code> (Superset BI, EduAI, Dagster scheduler, OpenMetadata catalog, Frappe Helpdesk &amp; Frappe Kanban, read-only Tabularis SQL workbench, <code>L2</code>-isolated VSCodium code editor, and MLflow experiment tracker when <code>--profile ml</code> is active), and <code>Admin</code> (full DBM <code>tabularis</code>, MLflow, and ops consoles), backed by <code>/sso/frappe</code> and <code>/sso/openmetadata</code> JWT bridges and verified in <code>docs/CERTIFIED-PLATFORMS.md</code>.</li>
     <li><strong>Browser IDE &amp; Strict <code>L2</code> Isolation:</strong> Optional VSCodium (<code>--profile ide</code>, <code>/ide/</code>) provides a browser code and notebook editor using <code>patch_webview.py</code> over shared <code>workspace/</code>, <code>data/bi/</code>, <code>data/exports/ml/</code>, live hot-reloadable <code>ai_prompts/</code> YAML recipes, and read-only <code>statutory_reporting/</code> while keeping raw <code>L3</code>/<code>L4</code> <code>university_lakehouse.duckdb</code> unmounted.</li>
   </ul>
 
@@ -930,7 +930,7 @@
         <tr>
           <td><strong>IR, Registrar &amp; Technical Staff</strong></td>
           <td>Protection from chaotic ad-hoc pulls, zero-variance parallel validation, automated IPEDS/ACTS/State reporting workflows.</td>
-          <td><strong>Stand-Up Signoff, Parallel-Run Signoff &amp; Assessment Signoff:</strong> Bronze contract gate, <code>make reconcile</code> shadow validation, EduOSS Kanban, Zensical Cookbook &amp; SLDS edit-check pipelines.</td>
+          <td><strong>Stand-Up Signoff, Parallel-Run Signoff &amp; Assessment Signoff:</strong> Bronze contract gate, <code>make reconcile</code> shadow validation, Frappe Kanban, Zensical Cookbook &amp; SLDS edit-check pipelines.</td>
         </tr>
       </tbody>
     </table>
@@ -1491,7 +1491,7 @@
         <tr><td><code>FERPA</code></td><td>Family Educational Rights and Privacy Act — Federal law protecting the privacy of student education records and governing legitimate educational interest.</td></tr>
         <tr><td><code>FinOps</code></td><td>Cloud financial management practice combining engineering and finance controls (auto-suspend, query timeouts, partition pruning) to govern compute and storage spend.</td></tr>
         <tr><td><code>FOIA</code></td><td>Freedom of Information Act / State Sunshine Laws — Statutory public-records mandates requiring public universities to disclose non-exempt records while redacting FERPA-protected PII.</td></tr>
-        <tr><td><code>Frappe Helpdesk</code></td><td>Self-hosted open-source campus service desk (<code>/helpdesk/</code>) managing data-request intake, 4-tier SLAs, Knowledge Base articles, and the EduOSS Kanban board.</td></tr>
+        <tr><td><code>Frappe Helpdesk</code></td><td>Self-hosted open-source campus service desk (<code>/helpdesk/</code>) managing data-request intake, 4-tier SLAs, Knowledge Base articles, and the Frappe Kanban board.</td></tr>
         <tr><td><code>FTE</code></td><td>Full-Time Equivalent — Standardized enrollment and workload metric converting part-time headcount or credit hours into full-time student or faculty equivalents.</td></tr>
         <tr><td><code>FTFT</code></td><td>First-Time, Full-Time — Core IPEDS entering degree-seeking undergraduate cohort used to measure Fall-to-Fall retention and 4-/6-year graduation rates.</td></tr>
         <tr><td><code>GHCR</code></td><td>GitHub Container Registry — OCI registry distributing pre-built, pull-first multi-architecture (<code>linux/amd64</code> + <code>linux/arm64</code>) <code>eduoss-*</code> container images.</td></tr>

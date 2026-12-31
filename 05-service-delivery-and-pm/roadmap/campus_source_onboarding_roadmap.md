@@ -2,7 +2,7 @@
 
 Use this vendor-neutral template when onboarding a read-only upstream campus source (SIS, CRM, LMS, Financial Aid, or HR) into EduOSS. Adjust effort bands, handoff buffers, and assigned FTE to match your office's real capacity so forecasts stay honest.
 
-- **Board Platform:** Frappe Helpdesk (`EduOSS Kanban`) and GitHub Projects (`division-labs/edu-oss`)
+- **Board Platform:** Frappe Helpdesk (`Frappe Kanban`) and GitHub Projects (`division-labs/edu-oss`)
 - **Methodology:** Scrumban (2-week planning cadences with continuous pull-based flow)
 - **Kanban Columns:** `Open` -> `In Progress [WIP Limit: 2/analyst]` -> `On Hold` -> `QA` -> `Closed`
 - **Work Category & Reference Capacity:** `strategic_project` (~65-90 active work days plus cross-office review time, scaling directly with assigned office FTE and `dim_institutional_calendar` peak windows, typically 1-2 academic terms at `0.5-1.0 FTE`)
@@ -30,7 +30,7 @@ Use this vendor-neutral template when onboarding a read-only upstream campus sou
 
 ### Epic 2: Silver Identity Resolution & Quarantine Governance (~20-28 work days + steward sign-off)
 5. **ONB-201 [10-15d · L]:** Map source person and term keys onto canonical `person_key`, `student_key`, and `term_code` in dbt Silver staging and conformed models.
-6. **ONB-202 [2-3d · S]:** Route unmapped program, fund, or calendar codes to `main_quarantine` views and verify webhook ticket creation on `EduOSS Kanban`.
+6. **ONB-202 [2-3d · S]:** Route unmapped program, fund, or calendar codes to `main_quarantine` views and verify webhook ticket creation on `Frappe Kanban`.
 7. **ONB-203 [5-7d · M]:** Validate institutional crosswalks (`ref_*`, `xw_*`) and statutory field mappings (IPEDS demographics, residency, and academic level) with domain stewards.
 8. **ONB-204 [2-3d · S]:** Add dbt schema and singular tests (`not_null`, `unique`, `accepted_values`, and duplicate-key assertions) and verify `make dbt-build`.
 

@@ -330,7 +330,12 @@ def test_landing_portal_and_subdomain_caddyfile(monkeypatch: pytest.MonkeyPatch)
     assert "/helpdesk" in prod_html and "/governance/" in prod_html
     assert "Role-Scoped Evaluation Accounts" not in prod_html
     assert "provost_user@eduoss.local" not in prod_html
-    assert "Frappe Helpdesk" in admin_html and "EduOSS Kanban" in admin_html and "EduOSS Cookbook" in admin_html
+    assert (
+        "Frappe Helpdesk" in admin_html
+        and "Frappe Kanban" in admin_html
+        and "Frappe Hub" in admin_html
+        and "EduOSS Cookbook" in admin_html
+    )
 
     # 2. Subdomain Portal renders https://<svc>.<domain>/ links
     sub_html = web_app.render_portal_html(
