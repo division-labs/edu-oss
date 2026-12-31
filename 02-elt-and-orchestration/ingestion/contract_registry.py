@@ -228,10 +228,12 @@ def compile_pandera_schema(
         ImportError: If optional ``pandera`` package is not installed in the active venv.
         KeyError: If ``entity_name`` is absent from the registry.
     """
+    import importlib
+
     try:
-        import pandera.pandas as pa_df  # type: ignore[import-not-found]
+        pa_df = importlib.import_module("pandera.pandas")
     except ImportError:
-        import pandera as pa_df  # type: ignore[import-not-found]
+        pa_df = importlib.import_module("pandera")
 
     reg = load_canonical_entities() if registry is None else registry
     spec = reg.get_entity(entity_name)

@@ -17,6 +17,7 @@ import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 import duckdb
 import sqlglot
@@ -576,7 +577,13 @@ def probe_upstream_sources(
         probe_backend = "sql"
         import sqlalchemy as sa
 
-        for spec in get_table_specs_for_erp(cfg.source_erp, cfg.ingestion_tier):  # type: ignore[arg-type]
+        if cfg.source_erp == "banner":
+            sql_erp: Literal["banner", "peoplesoft", "jenzabar"] = "banner"
+        elif cfg.source_erp == "peoplesoft":
+            sql_erp = "peoplesoft"
+        else:
+            sql_erp = "jenzabar"
+        for spec in get_table_specs_for_erp(sql_erp, cfg.ingestion_tier):
             expected_map[spec.table_name.lower()] = {c.lower() for c in spec.included_columns}
         engine = sa.create_engine(resolved_sql_uri)
         try:

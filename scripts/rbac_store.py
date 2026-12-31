@@ -33,6 +33,7 @@ from scripts.provision_schema import (
     default_rbac_starter_templates,
     hydrate_legacy_rbac_from_provision,
 )
+from scripts.sqlite_store import open_sqlite
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_RBAC_DB_PATH = REPO_ROOT / "data" / "audit" / "rbac_policy.db"
@@ -495,11 +496,7 @@ class RbacPolicyStore:
 
     @contextlib.contextmanager
     def _conn(self) -> Generator[sqlite3.Connection, None, None]:
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(self.db_path), timeout=15.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA foreign_keys=ON")
+        conn = open_sqlite(self.db_path, timeout=15.0, store_name="rbac")
         try:
             yield conn
             conn.commit()

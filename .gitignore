@@ -62,6 +62,9 @@ logs/
 06-federal-reporting-accreditation-plan/state_slds/output/
 *.txt.log
 
+# Local MLflow scratch tracking runs
+mlruns/
+
 # Downloaded third-party copyrighted procurement/compliance templates (link-only in repo)
 07-executive-strategy-and-tco/*.xlsx
 07-executive-strategy-and-tco/*.docx

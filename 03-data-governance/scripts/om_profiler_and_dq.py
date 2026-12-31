@@ -453,12 +453,15 @@ def load_ml_models(
             {"name": "registry_version", "value": str(champ["version"])},
             {"name": "fairlearn_status", "value": str(champ["fairlearn_status"])},
         ]
-        if champ["demographic_parity_diff"] is not None:
-            hyperparams.append({"name": "demographic_parity_diff", "value": f"{float(champ['demographic_parity_diff']):.4f}"})  # type: ignore[arg-type]
-        if champ["roc_auc"] is not None:
-            hyperparams.append({"name": "roc_auc", "value": f"{float(champ['roc_auc']):.4f}"})  # type: ignore[arg-type]
-        if champ["max_psi"] is not None:
-            hyperparams.append({"name": "max_psi", "value": f"{float(champ['max_psi']):.4f}"})  # type: ignore[arg-type]
+        dp_val = champ["demographic_parity_diff"]
+        if isinstance(dp_val, (int, float)):
+            hyperparams.append({"name": "demographic_parity_diff", "value": f"{float(dp_val):.4f}"})
+        auc_val = champ["roc_auc"]
+        if isinstance(auc_val, (int, float)):
+            hyperparams.append({"name": "roc_auc", "value": f"{float(auc_val):.4f}"})
+        psi_val = champ["max_psi"]
+        if isinstance(psi_val, (int, float)):
+            hyperparams.append({"name": "max_psi", "value": f"{float(psi_val):.4f}"})
 
         desc = str(champ["description"]) or (
             f"MLflow @champion model `{cname}` (v{champ['version']}, Fairlearn={champ['fairlearn_status']})."
@@ -486,7 +489,9 @@ def load_ml_models(
         )
         mid = str(res["id"])
         registered_ids[cname] = mid
-        for inp_tbl in champ["input_tables"]:  # type: ignore[attr-defined]
+        raw_inputs = champ["input_tables"]
+        input_tables_iter = raw_inputs if isinstance(raw_inputs, (list, tuple)) else ()
+        for inp_tbl in input_tables_iter:
             tbl_key = str(inp_tbl).split(".")[-1]
             src_id = model_ids_by_name.get(tbl_key)
             if src_id:

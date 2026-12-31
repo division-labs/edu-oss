@@ -31,6 +31,7 @@ from scripts.api_contracts import (
     default_effort_bands,
 )
 from scripts.runtime_env import is_production_env
+from scripts.sqlite_store import open_sqlite
 
 DEFAULT_PROJECTS_DB_PATH = REPO_ROOT / "data" / "audit" / "projects_plan.db"
 CoordinationTier = Literal["internal", "cross_office", "external_vendor"]
@@ -157,11 +158,7 @@ class ProjectsStore:
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
-        con = sqlite3.connect(str(self.db_path), timeout=15.0)
-        con.row_factory = sqlite3.Row
-        con.execute("PRAGMA journal_mode=WAL;")
-        con.execute("PRAGMA foreign_keys=ON;")
-        return con
+        return open_sqlite(self.db_path, timeout=15.0, store_name="projects")
 
     def _init_schema(self) -> None:
         with self._connect() as con:

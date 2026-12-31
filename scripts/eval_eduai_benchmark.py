@@ -11,7 +11,7 @@ import math
 import os
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -128,6 +128,16 @@ BENCHMARK_CASES: tuple[BenchmarkCase, ...] = (
 )
 
 
+def _metric_float(res: Mapping[str, object], key: str, default: float = 0.0) -> float:
+    raw = res.get(key)
+    return float(raw) if isinstance(raw, (int, float)) else default
+
+
+def _metric_int(res: Mapping[str, object], key: str, default: int = 0) -> int:
+    raw = res.get(key)
+    return int(raw) if isinstance(raw, (int, float)) else default
+
+
 def evaluate_model(
     model: str,
     *,
@@ -136,8 +146,8 @@ def evaluate_model(
 ) -> dict[str, object]:
     """Run all benchmark cases against a single Ollama model via live `eduai_engine`."""
     os.environ["EDUOSS_EDUAI_DECIDER_ENABLED"] = "true" if use_decider else "false"
-    import eduai_engine  # type: ignore[import-not-found]
-    from prompt_registry import get_prompt_catalog  # type: ignore[import-not-found]
+    import eduai_engine
+    from prompt_registry import get_prompt_catalog
 
     sql_recipe = get_prompt_catalog().get_recipe("text_to_sql", sql_recipe_id)
     passed = 0
@@ -221,7 +231,7 @@ def log_benchmark_results_to_mlflow(
     experiment_name: str = "eduoss-eduai-llm-benchmarks",
 ) -> list[str]:
     """Log model comparison runs (SQL accuracy, FERPA block recall, p50/p95 latency) to MLflow."""
-    from mlflow_genai import is_mlflow_genai_available, resolve_mlflow_tracking_uri  # type: ignore[import-not-found]
+    from mlflow_genai import is_mlflow_genai_available, resolve_mlflow_tracking_uri
 
     uri = resolve_mlflow_tracking_uri(tracking_uri)
     if not results or not is_mlflow_genai_available(uri):
@@ -246,14 +256,14 @@ def log_benchmark_results_to_mlflow(
             )
             mlflow.log_metrics(
                 {
-                    "accuracy_pct": float(res.get("accuracy_pct") or 0.0),  # type: ignore[arg-type]
-                    "sql_accuracy_pct": float(res.get("sql_accuracy_pct") or 0.0),  # type: ignore[arg-type]
-                    "ferpa_block_recall_pct": float(res.get("ferpa_block_recall_pct") or 0.0),  # type: ignore[arg-type]
-                    "avg_seconds": float(res.get("avg_seconds") or 0.0),  # type: ignore[arg-type]
-                    "p50_seconds": float(res.get("p50_seconds") or 0.0),  # type: ignore[arg-type]
-                    "p95_seconds": float(res.get("p95_seconds") or 0.0),  # type: ignore[arg-type]
-                    "passed_cases": float(int(res.get("passed") or 0)),  # type: ignore[arg-type]
-                    "total_cases": float(int(res.get("total") or 0)),  # type: ignore[arg-type]
+                    "accuracy_pct": _metric_float(res, "accuracy_pct"),
+                    "sql_accuracy_pct": _metric_float(res, "sql_accuracy_pct"),
+                    "ferpa_block_recall_pct": _metric_float(res, "ferpa_block_recall_pct"),
+                    "avg_seconds": _metric_float(res, "avg_seconds"),
+                    "p50_seconds": _metric_float(res, "p50_seconds"),
+                    "p95_seconds": _metric_float(res, "p95_seconds"),
+                    "passed_cases": float(_metric_int(res, "passed")),
+                    "total_cases": float(_metric_int(res, "total")),
                 }
             )
             run_ids.append(str(run.info.run_id))
@@ -278,9 +288,9 @@ def publish_prompt_recipes_to_cookbook(
     for res in results:
         lines.append(
             f"| `{res.get('model', 'unknown')}` | `{res.get('recipe_id', 'default')}` "
-            f"| `{res.get('prompt_sha256', '')}` | {float(res.get('sql_accuracy_pct') or 0.0):.1f}% "  # type: ignore[arg-type]
-            f"| {float(res.get('ferpa_block_recall_pct') or 0.0):.1f}% "  # type: ignore[arg-type]
-            f"| {float(res.get('p50_seconds') or 0.0):.2f}s | {float(res.get('p95_seconds') or 0.0):.2f}s |"  # type: ignore[arg-type]
+            f"| `{res.get('prompt_sha256', '')}` | {_metric_float(res, 'sql_accuracy_pct'):.1f}% "
+            f"| {_metric_float(res, 'ferpa_block_recall_pct'):.1f}% "
+            f"| {_metric_float(res, 'p50_seconds'):.2f}s | {_metric_float(res, 'p95_seconds'):.2f}s |"
         )
     lines.append("<!-- MLFLOW_PROMPT_RECIPES_END -->")
     block = "\n".join(lines)
@@ -333,8 +343,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.mlflow:
         log_benchmark_results_to_mlflow(results)
     if args.promote_alias:
-        from mlflow_genai import sync_catalog_to_mlflow_prompts  # type: ignore[import-not-found]
-        from prompt_registry import get_prompt_catalog  # type: ignore[import-not-found]
+        from mlflow_genai import sync_catalog_to_mlflow_prompts
+        from prompt_registry import get_prompt_catalog
 
         sync_catalog_to_mlflow_prompts(get_prompt_catalog(), alias=args.promote_alias)
     if args.sync_cookbook:
