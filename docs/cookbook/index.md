@@ -37,7 +37,7 @@ review_cycle: semiannual
 
     ---
 
-    Orthogonal `Sensitivity` (`L1`–`L4`) × `FERPA` (`T1`–`T4`), canonical metric variants, `n < 10` masking, and IRB rules.
+    Independent `Sensitivity` (`L1`–`L4`) and `FERPA` (`T1`–`T4`) tags, canonical metric variants, `n < 10` masking, and IRB rules.
 
     [Business Glossary & Variants](governance/business-glossary-and-metrics.md) · [Dual-Axis Classification](governance/data-classification-and-ferpa.md)
 

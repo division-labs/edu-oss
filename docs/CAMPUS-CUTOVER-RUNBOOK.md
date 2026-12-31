@@ -147,7 +147,7 @@ Every certified institutional metric requires formal sign-off from its canonical
 
 1. **Review Lineage, Tags & Quality Tests in OpenMetadata:**
    - Verify end-to-end column lineage from `raw_<erp>` → `models/adapters/<erp>/` → `main_silver*` → `main_gold` / `main_semantic` → Superset charts.
-   - Confirm dual-axis classification tags (`L1_Public`–`L4_Restricted` Sensitivity × `T1_Non_FERPA`–`T4_FERPA_Record` FERPA) and verify `L3`/`L4` assets are absent from `university_lakehouse_bi.duckdb` and EduAI (`make doctor`).
+   - Confirm independent classification tags (`L1_Public`–`L4_Restricted` Sensitivity and `T1_Non_FERPA`–`T4_FERPA_Record` FERPA) and verify `L3`/`L4` assets are absent from `university_lakehouse_bi.duckdb` and EduAI (`make doctor`).
    - Confirm `higher_ed_business_glossary.yaml` variants, formulas, and snapshot rules (`census`, `midterm`, `eot`) reflect campus policy.
 2. **Record Formal Sign-Off in Frappe Helpdesk:**
    - Create a **Steward Sign-Off** `HD Ticket` (attaching `make reconcile` output and OpenMetadata glossary links) routed to the owning Domain Steward team (`University_Registrar`, `Financial_Aid_Director`, `IR_Director`, `Provost_Academic_Affairs`, `CFO_Budget`, or `CISO_Security`) with `ir_analyst` as operational reviewer.

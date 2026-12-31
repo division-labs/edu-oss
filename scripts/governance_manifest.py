@@ -54,7 +54,7 @@ class ClassificationTier:
 
 @dataclass(frozen=True)
 class ClassificationTaxonomy:
-    """Dynamic N x M dual-axis classification contract loaded from `ferpa_classification_tags.yaml`."""
+    """Independent Sensitivity (`L1`–`L4`) and FERPA (`T1`–`T4`) tag taxonomy loaded from `ferpa_classification_tags.yaml`."""
 
     name: str
     sensitivity_axis_label: str
@@ -131,7 +131,7 @@ def load_classification_taxonomy(
     repo_root: Path = REPO_ROOT,
     taxonomy_path: Path | None = None,
 ) -> ClassificationTaxonomy:
-    """Load the active N x M classification taxonomy from YAML (honoring `$EDUOSS_BLUEPRINT_DIR` overrides)."""
+    """Load the active independent Sensitivity and FERPA tag taxonomy from YAML (honoring `$EDUOSS_BLUEPRINT_DIR` overrides)."""
     resolved = taxonomy_path or resolve_blueprint_path(DEFAULT_TAXONOMY_REL, repo_root)
     if not resolved.is_file():
         return _default_classification_taxonomy()
