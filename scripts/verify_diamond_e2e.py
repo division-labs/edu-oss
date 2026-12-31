@@ -34,6 +34,7 @@ if str(REPO_ROOT) not in sys.path:
 from scripts.provision_schema import EduossProvisionConfig
 from scripts.runtime_env import (
     detect_active_compose_project,
+    is_remote_target as _is_remote_target,
     load_merged_env,
     resolve_local_ca_verify,
     resolve_portal_base_url,
@@ -194,12 +195,6 @@ def _check_ingress_oidc_and_remote_ws(
         ollama_note = f"external {host}:{ollama_port} blocked"
 
     return "PASS", tier, f"Caddy 200, OIDC discovery/JWKS valid, WS routes={route_statuses}, {ollama_note}"
-
-
-def _is_remote_target(base_url: str) -> bool:
-    """Return True when `base_url` targets a non-loopback remote Center Node."""
-    host = (urlparse(base_url.rstrip("/")).hostname or "localhost").strip().lower()
-    return host not in {"localhost", "127.0.0.1", "::1"}
 
 
 def _check_superset_tabs_filters_and_dean_rls(
@@ -536,7 +531,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(plan, indent=2))
         return 0
 
-    project = detect_active_compose_project()
+    project = detect_active_compose_project(target_base_url=base_url)
     only_set = set(args.only)
     selected = [(cid, fn) for cid, fn in DIAMOND_CHECKS if not only_set or cid in only_set]
     results: list[DiamondCheckResult] = []

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import platform
 import shutil
@@ -16,16 +17,21 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TypedDict
+from typing import Any, TypedDict
 from urllib.parse import urlparse
 
 import duckdb
-import psycopg2
 import requests
 import yaml
 from minio.error import S3Error
 from pydantic import ValidationError
 from urllib3.exceptions import HTTPError as Urllib3HTTPError
+
+_psycopg2: Any = None
+try:
+    _psycopg2 = importlib.import_module("psycopg2")
+except ImportError:
+    _psycopg2 = None
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -248,8 +254,11 @@ def check_host_and_env(
 def _default_pg_inspector(env_map: dict[str, str]) -> tuple[list[tuple[str, bool, bool]], int]:
     from scripts.runtime_env import detect_active_compose_project, run_in_app_network
 
+    if _psycopg2 is None:
+        raise RuntimeError("psycopg2 is not installed in the active environment (remote-qa or lakehouse-only mode).")
+
     try:
-        conn = psycopg2.connect(
+        conn = _psycopg2.connect(
             host=env_map.get("SIS_POSTGRES_HOST", "127.0.0.1"),
             port=int(env_map.get("SIS_POSTGRES_PORT", "5432")),
             dbname=env_map.get("SIS_POSTGRES_DB", "sis_oltp"),
@@ -257,7 +266,7 @@ def _default_pg_inspector(env_map: dict[str, str]) -> tuple[list[tuple[str, bool
             password=env_map.get("SIS_POSTGRES_PASSWORD", "change_me_local_oltp"),
             connect_timeout=3,
         )
-    except psycopg2.OperationalError as exc:
+    except _psycopg2.OperationalError as exc:
         proj = detect_active_compose_project()
         if not proj:
             raise
@@ -509,6 +518,7 @@ def check_data_and_ferpa(
             )
         )
     else:
+        pg_error_cls: type[BaseException] = _psycopg2.Error if _psycopg2 is not None else RuntimeError
         inspector = pg_inspector or _default_pg_inspector
         try:
             roles, policy_cnt = inspector(env_map)
@@ -542,7 +552,7 @@ def check_data_and_ferpa(
                         f"Verified {len(roles)} NOBYPASSRLS non-superuser roles and {policy_cnt} RLS policies",
                     )
                 )
-        except (OSError, RuntimeError, ValueError, psycopg2.Error) as exc:
+        except (OSError, RuntimeError, ValueError, pg_error_cls) as exc:
             st = STATUS_FAIL if eduoss_env in {"production", "sandbox"} else STATUS_WARN
             results.append(
                 CheckResult(

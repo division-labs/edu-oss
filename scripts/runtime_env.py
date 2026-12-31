@@ -424,11 +424,24 @@ def docker_exec(
     return subprocess.run(full, input=payload, text=True, check=check)
 
 
+def is_remote_target(base_url: str) -> bool:
+    """Return True when `base_url` points to a non-loopback remote Center Node."""
+    cleaned = base_url.strip()
+    if not cleaned:
+        return False
+    host = (urlparse(cleaned).hostname or "localhost").strip().lower()
+    return host not in _LOOPBACK_HOSTS
+
+
 def detect_active_compose_project(
     preferred: tuple[str, ...] = ("eduoss_demo", "eduoss_prod", "eduoss"),
     cmd_runner: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None,
+    *,
+    target_base_url: str | None = None,
 ) -> str | None:
-    """Detect a running zero-trust Compose project (with an active dagster-webserver helper container)."""
+    """Detect a running zero-trust Compose project on the local host (always None for remote targets)."""
+    if target_base_url and is_remote_target(target_base_url):
+        return None
     runner = cmd_runner or (lambda cmd: subprocess.run(cmd, capture_output=True, text=True, check=False))
     if cmd_runner is None and shutil.which("docker") is None:
         return None
