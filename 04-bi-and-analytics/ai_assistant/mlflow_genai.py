@@ -201,6 +201,22 @@ def register_eduai_agent_version(
         safe_llm = active_llm.replace(":", "-").replace("/", "-")
         agent_name = f"eduoss-eduai-{safe_llm}-{bundle_sha}"
 
+        if hasattr(mlflow, "search_logged_models"):
+            try:
+                existing_models = mlflow.search_logged_models(
+                    experiment_ids=[exp.experiment_id],
+                    filter_string=f"name = '{agent_name}'",
+                    output_format="list",
+                )
+                if existing_models:
+                    existing_id = str(getattr(existing_models[0], "model_id", ""))
+                    if existing_id:
+                        if hasattr(mlflow, "set_active_model"):
+                            mlflow.set_active_model(model_id=existing_id)
+                        return existing_id
+            except (MlflowException, RuntimeError, ValueError, TypeError):
+                pass
+
         if hasattr(mlflow, "create_external_model"):
             logged = mlflow.create_external_model(
                 name=agent_name,
@@ -284,13 +300,19 @@ def register_eduai_governance_judges(
 
     import mlflow
     from mlflow.exceptions import MlflowException
-    from mlflow.genai.scorers import Guidelines
+    from mlflow.genai.scorers import Guidelines, list_scorers
 
     try:
         mlflow.set_tracking_uri(uri)
         exp = mlflow.set_experiment(experiment_name)
     except (ImportError, OSError, RuntimeError, ValueError, requests.RequestException, MlflowException):
         return []
+
+    existing_judge_names: set[str] = set()
+    try:
+        existing_judge_names = {str(s.name) for s in list_scorers(experiment_id=exp.experiment_id)}
+    except (MlflowException, RuntimeError, ValueError, OSError):
+        existing_judge_names = set()
 
     ollama_tag = (judge_model or os.getenv("OLLAMA_MODEL", "gemma4:26b")).strip() or "gemma4:26b"
     model_ref = f"ollama:/{ollama_tag}"
@@ -323,6 +345,9 @@ def register_eduai_governance_judges(
 
     registered: list[str] = []
     for cand in judges:
+        if str(cand.name) in existing_judge_names:
+            registered.append(str(cand.name))
+            continue
         try:
             cand.register(name=cand.name, experiment_id=exp.experiment_id)
             registered.append(str(cand.name))
@@ -498,25 +523,43 @@ def sync_catalog_to_mlflow_prompts(
             continue
 
         prompt_name = mlflow_prompt_name(task)
-        prompt_ver = mlflow_genai_api.register_prompt(
-            name=prompt_name,
-            template=template_text,
-            commit_message=f"Sync recipe {recipe.recipe_id} ({recipe.prompt_sha256()}) from prompt_recipes.yaml",
-            tags={
-                "recipe_id": recipe.recipe_id,
-                "prompt_sha256": recipe.prompt_sha256(),
-                "task": task,
-                "temperature": str(recipe.temperature),
-                "num_predict": str(recipe.num_predict),
-            },
-            model_config=build_prompt_model_config(task, recipe),
-        )
-        ver_int = int(prompt_ver.version)
-        mlflow_genai_api.set_prompt_alias(
-            name=prompt_name,
-            alias=alias,
-            version=ver_int,
-        )
+        target_sha = recipe.prompt_sha256()
+        target_model_cfg = build_prompt_model_config(task, recipe)
+        ver_int: int | None = None
+        try:
+            current_ver = client.get_prompt_version_by_alias(prompt_name, alias)
+            cur_tags = (getattr(current_ver, "tags", None) or {}) if current_ver is not None else {}
+            cur_cfg = getattr(current_ver, "model_config", None)
+            cur_model = cur_cfg.get("model_name") if isinstance(cur_cfg, Mapping) else getattr(cur_cfg, "model_name", None)
+            if (
+                current_ver is not None
+                and str(cur_tags.get("prompt_sha256", "")) == target_sha
+                and str(cur_model or "") == str(target_model_cfg["model_name"])
+            ):
+                ver_int = int(current_ver.version)
+        except (MlflowException, RuntimeError, ValueError):
+            ver_int = None
+
+        if ver_int is None:
+            prompt_ver = mlflow_genai_api.register_prompt(
+                name=prompt_name,
+                template=template_text,
+                commit_message=f"Sync recipe {recipe.recipe_id} ({target_sha}) from prompt_recipes.yaml",
+                tags={
+                    "recipe_id": recipe.recipe_id,
+                    "prompt_sha256": target_sha,
+                    "task": task,
+                    "temperature": str(recipe.temperature),
+                    "num_predict": str(recipe.num_predict),
+                },
+                model_config=target_model_cfg,
+            )
+            ver_int = int(prompt_ver.version)
+            mlflow_genai_api.set_prompt_alias(
+                name=prompt_name,
+                alias=alias,
+                version=ver_int,
+            )
         try:
             existing_info = client.get_prompt(prompt_name)
             existing_tags = (existing_info.tags or {}) if existing_info is not None else {}

@@ -31,6 +31,7 @@ def test_mlflow_genai_tracing_pii_scrubbing_and_prompt_registry(tmp_path: Path, 
     """Verify MLflow 3.x GenAI spans honor audit_ledger retention, Prompt Registry round-trips, and degrades cleanly."""
     from mlflow_genai import (
         aggregate_feedback_telemetry,
+        bootstrap_eduai_mlflow_genai,
         eduai_trace_span,
         get_local_eduai_code_scorers,
         load_recipe_from_mlflow_registry,
@@ -160,6 +161,24 @@ def test_mlflow_genai_tracing_pii_scrubbing_and_prompt_registry(tmp_path: Path, 
             experiment_name="test-eduai-genai",
         )
         assert ds_id is not None and len(ds_id) > 0
+
+        # 4d. Strict restart-idempotency: repeated bootstrap calls create zero duplicate versions.
+        boot1 = bootstrap_eduai_mlflow_genai(
+            catalog,
+            model_name="gemma4:26b",
+            tracking_uri=tracking_uri,
+            experiment_name="test-eduai-genai",
+        )
+        boot2 = bootstrap_eduai_mlflow_genai(
+            catalog,
+            model_name="gemma4:26b",
+            tracking_uri=tracking_uri,
+            experiment_name="test-eduai-genai",
+        )
+        assert boot1["available"] is True
+        assert boot1["agent_model_id"] == boot2["agent_model_id"]
+        assert boot1["prompts"] == boot2["prompts"]
+        assert set(boot1["judges"]) == set(boot2["judges"])  # type: ignore[arg-type]
 
         # 5. Zero-PII feedback telemetry aggregation & MLflow logging.
         traces_jsonl = tmp_path / "eduai_traces.jsonl"
