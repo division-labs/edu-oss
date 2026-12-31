@@ -3781,4 +3781,310 @@ columns:
     description: Five-digit U.S. Census ZIP Code Tabulation Area identifier.
     glossary_terms:
     - higher_ed_business_glossary.admissions_funnel_yield
+  active_bursar_balance_usd:
+    description: Sum of currently active financial hold balances owed by the student in USD.
+    glossary_terms:
+    - higher_ed_business_glossary.scnc_near_completer_outreach
+    tags:
+    - FERPA.T4_FERPA_Record
+    - Sensitivity.L3_Confidential
+  avg_credits_lost_per_student:
+    description: Mean transfer credits attempted but not applied toward degree completion per student in the feeder segment.
+    glossary_terms:
+    - higher_ed_business_glossary.transfer_credit_mobility
+  avg_cum_gpa:
+    description: Mean cumulative GPA for stopped-out near-completers in the segment (FERPA-suppressed when n < 10).
+    glossary_terms:
+    - higher_ed_business_glossary.scnc_near_completer_outreach
+  avg_earned_credits:
+    description: Mean total earned credits (institutional plus degree-applied transfer) for stopped-out near-completers (FERPA-suppressed when n < 10).
+    glossary_terms:
+    - higher_ed_business_glossary.scnc_near_completer_outreach
+  avg_terms_stopped_out:
+    description: Mean number of major terms elapsed since last census enrollment for stopped-out near-completers (FERPA-suppressed when n < 10).
+    glossary_terms:
+    - higher_ed_business_glossary.scnc_near_completer_outreach
+  bursar_blocker_band:
+    description: Financial hold barrier band relative to the configurable micro-grant cap (NO_HOLD, SMALL_BALANCE_UNDER_CAP, LARGE_BALANCE_AT_OR_ABOVE_CAP, NON_FINANCIAL_HOLD).
+    glossary_terms:
+    - higher_ed_business_glossary.scnc_near_completer_outreach
+  credits_lost_excess_elective:
+    description: Accepted transfer credits that did not apply toward degree requirements (excess elective leakage).
+    glossary_terms:
+    - higher_ed_business_glossary.transfer_credit_mobility
+  credits_lost_unaccepted:
+    description: Attempted external transfer credits rejected during institutional articulation evaluation.
+    glossary_terms:
+    - higher_ed_business_glossary.transfer_credit_mobility
+  deferred_maintenance_per_asf_usd:
+    description: Building deferred maintenance backlog divided by room assignable square footage (USD per ASF).
+    glossary_terms:
+    - higher_ed_business_glossary.classroom_space_utilization
+  deferred_maintenance_per_weekly_hour_usd:
+    description: Building deferred maintenance backlog divided by weekly scheduled room instructional hours.
+    glossary_terms:
+    - higher_ed_business_glossary.classroom_space_utilization
+  has_registration_block_hold:
+    description: Boolean TRUE when the student carries any active hold blocking course registration.
+    glossary_terms:
+    - higher_ed_business_glossary.bursar_hold_persistence
+    tags:
+    - FERPA.T4_FERPA_Record
+    - Sensitivity.L3_Confidential
+  in_contact_cooldown_30d:
+    description: Boolean TRUE when the student was contacted within the configured institutional cooldown window.
+    glossary_terms:
+    - higher_ed_business_glossary.survey_eligibility_cooldown
+    tags:
+    - FERPA.T4_FERPA_Record
+    - Sensitivity.L3_Confidential
+  is_contact_eligible:
+    description: Boolean TRUE only when a stopped-out student has no FERPA directory opt-out and is outside the 30-day contact cooldown.
+    glossary_terms:
+    - higher_ed_business_glossary.scnc_near_completer_outreach
+  is_small_balance_blocker:
+    description: Boolean TRUE when active_bursar_balance_usd is positive and below the configurable institutional micro-grant cap.
+    glossary_terms:
+    - higher_ed_business_glossary.scnc_near_completer_outreach
+    tags:
+    - FERPA.T4_FERPA_Record
+    - Sensitivity.L3_Confidential
+  last_enrolled_term_code:
+    description: Authoritative term code of the most recent major term in which a stopped-out student was census-enrolled.
+    glossary_terms:
+    - higher_ed_business_glossary.scnc_near_completer_outreach
+  near_completer_n_suppressed:
+    description: FERPA n < 10 suppressed headcount of stopped-out near-completer students in the segment.
+    glossary_terms:
+    - higher_ed_business_glossary.small_cell_suppression
+  net_degree_credit_yield_pct:
+    description: End-to-end percentage of attempted transfer credits accepted and applied toward degree requirements.
+    glossary_terms:
+    - higher_ed_business_glossary.transfer_credit_mobility
+  off_peak_hours:
+    description: Cross-list deduplicated weekly room instructional hours scheduled outside prime-time blocks.
+    glossary_terms:
+    - higher_ed_business_glossary.classroom_space_utilization
+  off_peak_seat_fill_pct:
+    description: Mean enrolled-to-capacity seat fill percentage across off-peak scheduled section slots.
+    glossary_terms:
+    - higher_ed_business_glossary.classroom_space_utilization
+  off_peak_utilization_pct:
+    description: Off-peak weekly room hours expressed as a percentage of the configured off-peak scheduling window.
+    glossary_terms:
+    - higher_ed_business_glossary.classroom_space_utilization
+  outreach_exclusion_reason:
+    description: Contact eligibility disposition code (ELIGIBLE, FERPA_DIR_OPT_OUT, CONTACT_COOLDOWN_30D).
+    glossary_terms:
+    - higher_ed_business_glossary.scnc_near_completer_outreach
+    tags:
+    - FERPA.T4_FERPA_Record
+    - Sensitivity.L3_Confidential
+  person_research_hash:
+    description: Salted SHA-256 purpose-compartmentalized research pseudonym from int_person_pseudonym_crosswalk.
+    glossary_terms:
+    - higher_ed_business_glossary.scnc_near_completer_outreach
+    tags:
+    - FERPA.T4_FERPA_Record
+    - Sensitivity.L3_Confidential
+  prime_time_hours:
+    description: Cross-list deduplicated weekly room instructional hours scheduled during prime-time blocks.
+    glossary_terms:
+    - higher_ed_business_glossary.classroom_space_utilization
+  prime_time_seat_fill_pct:
+    description: Mean enrolled-to-capacity seat fill percentage across prime-time scheduled section slots.
+    glossary_terms:
+    - higher_ed_business_glossary.classroom_space_utilization
+  prime_time_utilization_pct:
+    description: Prime-time weekly room hours expressed as a percentage of the configured prime-time scheduling window.
+    glossary_terms:
+    - higher_ed_business_glossary.classroom_space_utilization
+  small_balance_microgrant_cost_usd:
+    description: Total USD required to clear small-balance bursar blockers below the institutional micro-grant cap for the segment (FERPA-suppressed when n < 10).
+    glossary_terms:
+    - higher_ed_business_glossary.scnc_near_completer_outreach
+  space_congestion_band:
+    description: Operational room utilization classification combining prime-time congestion, off-peak slack, and APPA Facility Condition Index.
+    glossary_terms:
+    - higher_ed_business_glossary.classroom_space_utilization
+  terms_stopped_out:
+    description: Count of major terms elapsed since the stopped-out student's last census-enrolled term.
+    glossary_terms:
+    - higher_ed_business_glossary.scnc_near_completer_outreach
+  total_bursar_balance_usd:
+    description: Total active financial hold balance across stopped-out near-completers in the segment (FERPA-suppressed when n < 10).
+    glossary_terms:
+    - higher_ed_business_glossary.scnc_near_completer_outreach
+  total_credits_lost:
+    description: Total attempted transfer credits not applied toward degree requirements (unaccepted plus excess elective).
+    glossary_terms:
+    - higher_ed_business_glossary.transfer_credit_mobility
+  total_earned_credits:
+    description: Sum of cumulative institutional earned credits and degree-applied transfer credits for the student.
+    glossary_terms:
+    - higher_ed_business_glossary.scnc_near_completer_outreach
+  transfer_applied_credits:
+    description: Sum of accepted transfer credits applied toward the student's degree requirements.
+    glossary_terms:
+    - higher_ed_business_glossary.transfer_credit_mobility
+  transfer_next_term_persistence_pct:
+    description: FERPA-suppressed percentage of transfer students from the feeder institution persisting into the next major term.
+    glossary_terms:
+    - higher_ed_business_glossary.transfer_credit_mobility
+  transfer_persisted_n_suppressed:
+    description: FERPA n < 10 suppressed headcount of transfer students persisting to the next major term.
+    glossary_terms:
+    - higher_ed_business_glossary.small_cell_suppression
+  action_status:
+    description: Implementation status of an SLO loop-closing action (PLANNED, IN_PROGRESS, IMPLEMENTED, VERIFIED_IMPROVED).
+    glossary_terms:
+    - higher_ed_business_glossary.slo_assessment_loop_closing
+  aspirational_goal_pct:
+    description: Institution-set aspirational target percentage for student achievement or licensure pass rate benchmarking.
+    glossary_terms:
+    - higher_ed_business_glossary.achievement_floors_and_licensure
+  assessed_students_n_suppressed:
+    description: FERPA n < 10 suppressed count of students assessed on a direct SLO rubric artifact.
+    glossary_terms:
+    - higher_ed_business_glossary.small_cell_suppression
+  assessment_domain:
+    description: Accreditor assessment scope classification (GEN_ED, PROGRAM_SLO, CO_CURRICULAR).
+    glossary_terms:
+    - higher_ed_business_glossary.slo_assessment_loop_closing
+  assessment_method:
+    description: Direct rubric, exam, capstone jury, or clinical simulation instrument used to measure SLO attainment.
+    glossary_terms:
+    - higher_ed_business_glossary.slo_assessment_loop_closing
+  attainment_pct:
+    description: Percentage of assessed students meeting or exceeding the direct SLO rubric benchmark (FERPA-suppressed when n < 10).
+    glossary_terms:
+    - higher_ed_business_glossary.slo_assessment_loop_closing
+  exam_code:
+    description: Standardized external licensure examination code (e.g., NCLEX_RN, PRAXIS_II, CPA_EXAM, FE_EXAM, BAR_EXAM).
+    glossary_terms:
+    - higher_ed_business_glossary.achievement_floors_and_licensure
+  exam_name:
+    description: Official external professional licensure examination title.
+    glossary_terms:
+    - higher_ed_business_glossary.achievement_floors_and_licensure
+  exception_signoff_by:
+    description: Academic officer or governance role approving a documented temporary faculty credential exception.
+    glossary_terms:
+    - higher_ed_business_glossary.faculty_credential_qualification
+  exception_signoff_date:
+    description: Calendar date on which a faculty credential exception or tested-experience waiver was approved.
+    glossary_terms:
+    - higher_ed_business_glossary.faculty_credential_qualification
+  first_time_pass_rate_pct:
+    description: Percentage of first-time licensure examinees passing the external professional exam (FERPA-suppressed when n < 10).
+    glossary_terms:
+    - higher_ed_business_glossary.achievement_floors_and_licensure
+  first_time_passers_n_suppressed:
+    description: FERPA n < 10 suppressed count of first-time examinees passing an external licensure examination.
+    glossary_terms:
+    - higher_ed_business_glossary.small_cell_suppression
+  first_time_takers_n_suppressed:
+    description: FERPA n < 10 suppressed count of first-time examinees sitting for an external licensure examination.
+    glossary_terms:
+    - higher_ed_business_glossary.small_cell_suppression
+  gap_vs_aspirational_goal_pp:
+    description: Percentage-point gap between observed licensure pass rate and the institution-set aspirational goal.
+    glossary_terms:
+    - higher_ed_business_glossary.achievement_floors_and_licensure
+  gap_vs_institution_floor_pp:
+    description: Percentage-point gap between observed licensure pass rate and the institution-set minimum achievement floor.
+    glossary_terms:
+    - higher_ed_business_glossary.achievement_floors_and_licensure
+  gap_vs_national_pp:
+    description: Percentage-point gap between institutional licensure pass rate and the national reporting agency benchmark.
+    glossary_terms:
+    - higher_ed_business_glossary.achievement_floors_and_licensure
+  gap_vs_target_pp:
+    description: Percentage-point gap between observed SLO rubric attainment and the program target benchmark.
+    glossary_terms:
+    - higher_ed_business_glossary.slo_assessment_loop_closing
+  governance_body:
+    description: Institutional faculty or executive governance committee responsible for ratifying achievement floors.
+    glossary_terms:
+    - higher_ed_business_glossary.achievement_floors_and_licensure
+  highest_degree:
+    description: Standardized highest earned academic degree code held by the section instructor (e.g., PHD, MFA, MS, DNP).
+    glossary_terms:
+    - higher_ed_business_glossary.faculty_credential_qualification
+  in_discipline_grad_credits:
+    description: Completed graduate semester credit hours in the teaching discipline evaluated against the HLC 3.C / SACSCOC 6.2a 18-credit floor.
+    glossary_terms:
+    - higher_ed_business_glossary.faculty_credential_qualification
+  institution_floor_pct:
+    description: Institution-set minimum acceptable student achievement or licensure pass-rate floor required by HLC 4.C and SACSCOC 8.1.
+    glossary_terms:
+    - higher_ed_business_glossary.achievement_floors_and_licensure
+  instructor_research_hash:
+    description: Purpose-compartmentalized salted SHA-256 instructor pseudonym enabling section-level qualification audits without direct PII.
+    glossary_terms:
+    - higher_ed_business_glossary.faculty_credential_qualification
+  loop_closed_flag:
+    description: Boolean TRUE when an SLO assessment cycle has a documented loop-closing action marked IMPLEMENTED or VERIFIED_IMPROVED.
+    glossary_terms:
+    - higher_ed_business_glossary.slo_assessment_loop_closing
+  loop_closing_action:
+    description: Documented curricular, pedagogical, or assessment change enacted in response to direct SLO attainment findings.
+    glossary_terms:
+    - higher_ed_business_glossary.slo_assessment_loop_closing
+  meets_accreditor_standard:
+    description: Boolean TRUE when a section instructor assignment satisfies HLC 3.C / SACSCOC 6.2a qualification criteria.
+    glossary_terms:
+    - higher_ed_business_glossary.faculty_credential_qualification
+  meets_target:
+    description: Boolean TRUE when observed direct SLO rubric attainment equals or exceeds the program target percentage.
+    glossary_terms:
+    - higher_ed_business_glossary.slo_assessment_loop_closing
+  national_benchmark_pct:
+    description: National first-time licensure exam pass rate published by the external credentialing agency.
+    glossary_terms:
+    - higher_ed_business_glossary.achievement_floors_and_licensure
+  outcome_code:
+    description: Canonical identifier for a General Education, Program SLO, or Co-Curricular learning outcome.
+    glossary_terms:
+    - higher_ed_business_glossary.slo_assessment_loop_closing
+  outcome_title:
+    description: Descriptive title of the assessed Student Learning Outcome.
+    glossary_terms:
+    - higher_ed_business_glossary.slo_assessment_loop_closing
+  qualification_status:
+    description: Accreditor faculty qualification status (QUALIFIED_TERMINAL_DEGREE, QUALIFIED_MASTERS_18_CREDITS, QUALIFIED_TESTED_EXPERIENCE, EXCEPTION_APPROVED, REQUIRES_CREDENTIAL_REVIEW).
+    glossary_terms:
+    - higher_ed_business_glossary.faculty_credential_qualification
+  reporting_agency:
+    description: External professional licensing or testing body publishing official pass-rate benchmarks (e.g., NCSBN, ETS, NASBA, NCEES).
+    glossary_terms:
+    - higher_ed_business_glossary.achievement_floors_and_licensure
+  resource_allocation_note:
+    description: Documented budget, staffing, equipment, or instructional support allocation tied to an SLO loop-closing action.
+    glossary_terms:
+    - higher_ed_business_glossary.slo_assessment_loop_closing
+  reviewed_by_role:
+    description: Institutional academic governance or administrative role signing off on the SLO assessment review cycle.
+    glossary_terms:
+    - higher_ed_business_glossary.slo_assessment_loop_closing
+  section_enrolled_n:
+    description: Census-enrolled primary-component student headcount registered in the course section.
+    glossary_terms:
+    - higher_ed_business_glossary.faculty_credential_qualification
+  state_benchmark_pct:
+    description: State-level first-time licensure exam pass rate published by the external credentialing board.
+    glossary_terms:
+    - higher_ed_business_glossary.achievement_floors_and_licensure
+  target_attainment_pct:
+    description: Faculty-defined target percentage of students expected to meet or exceed the direct SLO rubric benchmark.
+    glossary_terms:
+    - higher_ed_business_glossary.slo_assessment_loop_closing
+  tested_experience_approved:
+    description: Boolean TRUE when an instructor holds documented institutional tested-experience qualification approval under HLC 3.C.
+    glossary_terms:
+    - higher_ed_business_glossary.faculty_credential_qualification
+  threshold_status:
+    description: Achievement benchmark status comparing observed pass rate to institution floor and aspirational goal (EXCEEDS_ASPIRATIONAL_GOAL, MEETS_INSTITUTION_FLOOR, BELOW_INSTITUTION_FLOOR, FLOOR_NOT_CONFIGURED).
+    glossary_terms:
+    - higher_ed_business_glossary.achievement_floors_and_licensure
 

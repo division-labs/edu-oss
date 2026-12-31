@@ -386,6 +386,20 @@ models:
         description: "Percentage of attempted transfer credits accepted."
       - name: degree_applicability_pct
         description: "Percentage of accepted transfer credits applied to degree."
+      - name: credits_lost_unaccepted
+        description: "Attempted transfer credits not accepted by the receiving institution."
+      - name: credits_lost_excess_elective
+        description: "Accepted transfer credits not applied to degree requirements."
+      - name: total_credits_lost
+        description: "Total attempted transfer credits not applied toward degree completion."
+      - name: avg_credits_lost_per_student
+        description: "Mean transfer credits lost per student in the feeder segment."
+      - name: net_degree_credit_yield_pct
+        description: "End-to-end percentage of attempted transfer credits applied toward degree requirements."
+      - name: transfer_persisted_n_suppressed
+        description: "FERPA n < 10 suppressed count of transfer students persisting to the next major term."
+      - name: transfer_next_term_persistence_pct
+        description: "FERPA-suppressed next major term persistence rate for students from the feeder institution."
 
   - name: mart_student_risk_holds
     config:
@@ -463,9 +477,37 @@ models:
       - name: calendar_adjusted_utilization_pct
         description: "Weekly 40h room utilization weighted by active instructional weekday share."
       - name: prime_time_share_pct
-        description: "Percentage of weekly room hours scheduled during peak prime-time hours (10:00-14:00)."
+        description: "Percentage of weekly room hours scheduled during peak prime-time hours."
       - name: seat_fill_rate_pct
         description: "Mean enrolled-to-capacity ratio across scheduled slots."
+      - name: prime_time_hours
+        description: "Cross-list deduplicated weekly instructional hours scheduled during prime-time blocks."
+      - name: off_peak_hours
+        description: "Cross-list deduplicated weekly instructional hours scheduled outside prime-time blocks."
+      - name: prime_time_utilization_pct
+        description: "Prime-time weekly room hours as a percentage of the configured prime-time window."
+      - name: off_peak_utilization_pct
+        description: "Off-peak weekly room hours as a percentage of the configured off-peak window."
+      - name: prime_time_seat_fill_pct
+        description: "Mean seat fill percentage across prime-time scheduled slots."
+      - name: off_peak_seat_fill_pct
+        description: "Mean seat fill percentage across off-peak scheduled slots."
+      - name: deferred_maintenance_per_asf_usd
+        description: "Estimated deferred maintenance backlog divided by room assignable square footage."
+      - name: deferred_maintenance_per_weekly_hour_usd
+        description: "Estimated deferred maintenance backlog per weekly scheduled instructional hour."
+      - name: space_congestion_band
+        description: "Rule-based operational space utilization classification combining prime-time congestion, off-peak slack, and APPA FCI."
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - "PRIME_CONGESTED_OFFPEAK_IDLE"
+                  - "HIGH_UTILIZATION"
+                  - "UNDERUTILIZED_HIGH_DEFERRED_MAINT"
+                  - "UNDERUTILIZED"
+                  - "BALANCED"
 
   - name: mart_housing_auxiliary
     meta:
@@ -1176,5 +1218,216 @@ models:
           - not_null
       - name: headcount_n_suppressed
         description: "FERPA n < 10 suppressed distinct student headcount."
+
+  - name: fct_scnc_outreach_queue
+    config:
+      tags: ["tier2"]
+    meta:
+      ferpa_tier: T4_FERPA_Record
+      sensitivity_level: L3_Confidential
+      domain_owner: IR_Director
+      accreditation_standards: ["HLC_4C"]
+    description: "Authorized analyst-only Some College, No Credential (SCNC) near-completer outreach queue gated by NSC external degree exclusion, active bursar micro-grant band, FERPA directory opt-out, and 30-day contact cooldown (strictly excluded from BI and EduAI)."
+    columns:
+      - name: canonical_person_id
+        description: "Resolved master person_id following identity merge deduplication."
+        tests:
+          - not_null
+          - unique
+      - name: person_research_hash
+        description: "Purpose-compartmentalized salted SHA-256 research pseudonym from int_person_pseudonym_crosswalk."
+      - name: last_enrolled_term_code
+        description: "Most recent major term code in which the stopped-out student was census-enrolled."
+        tests:
+          - not_null
+      - name: bursar_blocker_band
+        description: "Financial hold barrier band relative to the institutional micro-grant cap."
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - "NO_HOLD"
+                  - "SMALL_BALANCE_UNDER_CAP"
+                  - "LARGE_BALANCE_AT_OR_ABOVE_CAP"
+                  - "NON_FINANCIAL_HOLD"
+      - name: outreach_exclusion_reason
+        description: "Privacy and contact fatigue gate disposition (ELIGIBLE, FERPA_DIR_OPT_OUT, CONTACT_COOLDOWN_30D)."
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - "ELIGIBLE"
+                  - "FERPA_DIR_OPT_OUT"
+                  - "CONTACT_COOLDOWN_30D"
+      - name: is_contact_eligible
+        description: "Boolean TRUE only when student has no FERPA directory opt-out and is outside the 30-day contact cooldown."
+        tests:
+          - not_null
+
+  - name: mart_scnc_near_completers
+    config:
+      tags: ["tier2"]
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      domain_owner: Provost_Academic_Affairs
+      accreditation_standards: ["HLC_4C"]
+    description: "FERPA-suppressed Some College, No Credential (SCNC) near-completer re-enrollment summary by college, department, program, and bursar micro-grant barrier band."
+    columns:
+      - name: last_enrolled_term_code
+        description: "Most recent major term in which stopped-out near-completers were enrolled."
+        tests:
+          - not_null
+      - name: college_code
+        description: "Academic college of the student's last active program (drives Dean RLS)."
+        tests:
+          - not_null
+      - name: dept_code
+        description: "Academic department of the student's last active program."
+        tests:
+          - not_null
+      - name: program_code
+        description: "Academic program of the student's last active enrollment."
+        tests:
+          - not_null
+      - name: bursar_blocker_band
+        description: "Financial hold barrier band relative to the institutional micro-grant cap."
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - "NO_HOLD"
+                  - "SMALL_BALANCE_UNDER_CAP"
+                  - "LARGE_BALANCE_AT_OR_ABOVE_CAP"
+                  - "NON_FINANCIAL_HOLD"
+      - name: near_completer_n_suppressed
+        description: "FERPA n < 10 suppressed count of stopped-out near-completer students."
+      - name: suppression_status
+        description: "Small-cell masking status."
+
+  - name: mart_faculty_credentials_roster
+    config:
+      tags: ["tier2"]
+    meta:
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L2_Internal
+      domain_owner: Provost_Academic_Affairs
+      accreditation_standards: ["HLC_3C", "SACSCOC_6_2a"]
+    description: "Pseudonymized section-level instructional qualification roster evaluating highest degree, >= 18 in-discipline graduate credits, tested-experience approvals, and Provost exception sign-offs for HLC 3.C and SACSCOC 6.2a."
+    columns:
+      - name: term_code
+        description: "Authoritative 5-character academic term key."
+        tests:
+          - not_null
+      - name: crn
+        description: "Course Reference Number for the instructional section."
+        tests:
+          - not_null
+      - name: college_code
+        description: "Academic college offering the section (drives Dean RLS)."
+        tests:
+          - not_null
+      - name: dept_code
+        description: "Academic department offering the section."
+        tests:
+          - not_null
+      - name: qualification_status
+        description: "Accreditor faculty qualification disposition code."
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - "QUALIFIED_TERMINAL_DEGREE"
+                  - "QUALIFIED_MASTERS_18_CREDITS"
+                  - "QUALIFIED_TESTED_EXPERIENCE"
+                  - "EXCEPTION_APPROVED"
+                  - "REQUIRES_CREDENTIAL_REVIEW"
+      - name: meets_accreditor_standard
+        description: "Boolean TRUE when the section assignment satisfies HLC 3.C / SACSCOC 6.2a qualification rules."
+        tests:
+          - not_null
+
+  - name: mart_slo_assessment_actions
+    config:
+      tags: ["tier2"]
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      domain_owner: Provost_Academic_Affairs
+      accreditation_standards: ["HLC_4B", "SACSCOC_8_2"]
+    description: "Direct Student Learning Outcomes (SLO) rubric attainment and documented loop-closing action log across General Education, Program SLO, and Co-Curricular domains (HLC 4.B / SACSCOC 8.2a-c, n < 10 suppressed)."
+    columns:
+      - name: academic_year
+        description: "Four-digit academic year of the assessment cycle."
+        tests:
+          - not_null
+      - name: assessment_domain
+        description: "Accreditor assessment domain (GEN_ED, PROGRAM_SLO, CO_CURRICULAR)."
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - "GEN_ED"
+                  - "PROGRAM_SLO"
+                  - "CO_CURRICULAR"
+      - name: college_code
+        description: "Academic college owning the outcome (drives Dean RLS)."
+        tests:
+          - not_null
+      - name: dept_code
+        description: "Academic department owning the outcome."
+        tests:
+          - not_null
+      - name: outcome_code
+        description: "Canonical General Education, Program SLO, or Co-Curricular outcome identifier."
+        tests:
+          - not_null
+      - name: loop_closed_flag
+        description: "Boolean TRUE when an improvement action is documented and marked IMPLEMENTED or VERIFIED_IMPROVED."
+        tests:
+          - not_null
+
+  - name: mart_licensure_outcomes
+    config:
+      tags: ["tier2"]
+    meta:
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      domain_owner: Provost_Academic_Affairs
+      accreditation_standards: ["HLC_4C", "SACSCOC_8_1"]
+    description: "External professional licensure exam pass rates (NCLEX, Praxis, Bar, CPA, FE) benchmarked against national/state norms and institution-set minimum achievement floors vs. aspirational goals (HLC 4.C / SACSCOC 8.1)."
+    columns:
+      - name: academic_year
+        description: "Four-digit reporting academic year."
+        tests:
+          - not_null
+      - name: exam_code
+        description: "Canonical external licensure examination code (e.g., NCLEX_RN, PRAXIS_II, CPA_EXAM, FE_EXAM, BAR_EXAM)."
+        tests:
+          - not_null
+      - name: college_code
+        description: "Academic college owning the licensure program (drives Dean RLS)."
+        tests:
+          - not_null
+      - name: dept_code
+        description: "Academic department owning the licensure program."
+        tests:
+          - not_null
+      - name: threshold_status
+        description: "Performance band relative to institution-set floor and aspirational goal."
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - "EXCEEDS_ASPIRATIONAL_GOAL"
+                  - "MEETS_INSTITUTION_FLOOR"
+                  - "BELOW_INSTITUTION_FLOOR"
+                  - "FLOOR_NOT_CONFIGURED"
 
 

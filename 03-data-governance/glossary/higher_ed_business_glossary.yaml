@@ -432,3 +432,43 @@ glossary:
       dbt_models: ["mart_program_portfolio_viability", "mart_enrollment_cliff_catchment"]
       related_terms: ["fvt_ge_readiness", "admissions_funnel_yield", "faculty_workload_delaware"]
       definition: "Transparent institutional program demand, completions, department DFW, faculty SCH per FTE, BLS regional labor demand, and HOME_ORIGIN catchment funnel metrics evaluated against campus-defined thresholds."
+
+    - id: scnc_near_completer_outreach
+      name: Some College, No Credential (SCNC) Near-Completer Re-Enrollment
+      domain_owner: Provost_Academic_Affairs
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      snapshot_rule: census
+      dbt_models: ["mart_scnc_near_completers", "fct_scnc_outreach_queue"]
+      related_terms: ["bursar_hold_persistence", "survey_eligibility_cooldown", "small_cell_suppression"]
+      definition: "Stopped-out students who meet configurable earned-credit and GPA thresholds without a local or National Student Clearinghouse credential, segmented by small-balance bursar micro-grant blockers and gated by FERPA directory opt-out and 30-day contact cooldown rules."
+
+    - id: faculty_credential_qualification
+      name: Faculty Instructional Qualification Roster (HLC 3.C / SACSCOC 6.2a)
+      domain_owner: Provost_Academic_Affairs
+      ferpa_tier: T1_Non_FERPA
+      sensitivity_level: L2_Internal
+      snapshot_rule: census
+      dbt_models: ["mart_faculty_credentials_roster"]
+      related_terms: ["faculty_workload_delaware"]
+      definition: "Section-level verification of instructor academic credentials, including terminal degree status, minimum 18 in-discipline graduate credits, approved tested experience, and documented exception sign-offs."
+
+    - id: slo_assessment_loop_closing
+      name: Student Learning Outcomes (SLO) Attainment & Loop-Closing Log (HLC 4.B / SACSCOC 8.2)
+      domain_owner: Provost_Academic_Affairs
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      snapshot_rule: census
+      dbt_models: ["mart_slo_assessment_actions"]
+      related_terms: ["small_cell_suppression"]
+      definition: "Direct rubric attainment rates compared against program targets across General Education, Program SLO, and Co-Curricular domains paired with documented curricular and resource loop-closing actions."
+
+    - id: achievement_floors_and_licensure
+      name: Institution-Set Achievement Floors & Licensure Exam Outcomes (HLC 4.C / SACSCOC 8.1)
+      domain_owner: Provost_Academic_Affairs
+      ferpa_tier: T2_Deidentified_Suppressed
+      sensitivity_level: L2_Internal
+      snapshot_rule: census
+      dbt_models: ["mart_licensure_outcomes"]
+      related_terms: ["small_cell_suppression"]
+      definition: "Institution-set minimum student achievement floors and aspirational goals evaluated alongside external professional licensure pass rates including NCLEX, Praxis, Bar, CPA, and FE exams."
