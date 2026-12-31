@@ -50,6 +50,7 @@ from ml.ml_common import (
     assert_no_direct_pii,
     audit_fairlearn_groups,
     compute_expected_calibration_error,
+    ensure_mlflow_experiment,
     generate_explainability_bundle,
     probe_mlflow_tracking_uri,
     register_model_alias_if_fair,
@@ -488,8 +489,17 @@ def run_gateway_dfw_pipeline(
     resolved_mlflow_uri = probe_mlflow_tracking_uri(tracking_uri)
     mlflow_logged = False
     if resolved_mlflow_uri is not None:
-        mlflow.set_tracking_uri(resolved_mlflow_uri)
-        mlflow.set_experiment("eduoss-gateway-dfw-risk")
+        ensure_mlflow_experiment(
+            "eduoss-gateway-dfw-risk",
+            tracking_uri=resolved_mlflow_uri,
+            description="Calibrated XGBoost gateway course DFW bottleneck risk classifier with SHAP explainability & Fairlearn equity checks.",
+            tags={
+                "domain_owner": "Provost_Academic_Affairs",
+                "sensitivity_level": "L2_Internal",
+                "ferpa_tier": "T2_Deidentified_Suppressed",
+                "ml_family": "tabular_xgboost",
+            },
+        )
         logging.getLogger("mlflow.utils.environment").setLevel(logging.ERROR)
         sample_df = pd.DataFrame(x_mat[:5], columns=pd.Index(FEATURE_COLUMNS))
         sig = infer_signature(sample_df, calibrated_probs[:5])

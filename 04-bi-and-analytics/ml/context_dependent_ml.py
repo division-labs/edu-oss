@@ -35,6 +35,7 @@ from ml.ml_common import (
     REPO_ROOT as REPO_ROOT,
     audit_fairlearn_groups,
     compute_expected_calibration_error,
+    ensure_mlflow_experiment,
     probe_mlflow_tracking_uri,
     tune_and_fit_calibrated_xgb,
 )
@@ -191,9 +192,17 @@ def train_calibrated_binary_classifier(
     mlflow_logged = False
     uri = probe_mlflow_tracking_uri(mlflow_tracking_uri) if mlflow_tracking_uri else None
     if uri:
-        if mlflow.get_tracking_uri() != uri:
-            mlflow.set_tracking_uri(uri)
-        mlflow.set_experiment(experiment_name)
+        ensure_mlflow_experiment(
+            experiment_name,
+            tracking_uri=uri,
+            description="Calibrated Higher-Ed context-dependent binary classifier with Fairlearn equity audit.",
+            tags={
+                "domain_owner": "Provost_Academic_Affairs",
+                "sensitivity_level": "L2_Internal",
+                "ferpa_tier": "T2_Deidentified_Suppressed",
+                "ml_family": "tabular_xgboost",
+            },
+        )
         metrics: dict[str, float] = {
             "roc_auc": auc,
             "brier_score": brier,

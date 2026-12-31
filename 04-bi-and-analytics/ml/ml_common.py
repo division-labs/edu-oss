@@ -20,7 +20,6 @@ import matplotlib.gridspec as gridspec
 import matplotlib.pyplot as plt
 import mlflow
 import numpy as np
-import requests
 import seaborn as sns
 import xgboost as xgb
 from fairlearn.metrics import (
@@ -82,6 +81,10 @@ from scripts.governance_manifest import (
 )
 from scripts.governance_manifest import load_governance_manifest
 from scripts.runtime_secrets import get_minio_client
+from scripts.service_clients import (
+    ensure_mlflow_experiment,
+    resolve_reachable_mlflow_uri,
+)
 
 
 DEFAULT_EXPORT_DIR = (
@@ -382,20 +385,9 @@ def audit_fairlearn_groups(
     return dp_diff, eo_diff, by_group
 
 
-def probe_mlflow_tracking_uri(tracking_uri: str) -> str | None:
-    """Return a reachable MLflow tracking URI (handling root or `/mlflow` static-prefix)."""
-    base = tracking_uri.strip().rstrip("/")
-    if not base:
-        return None
-    candidates = [base] if base.endswith("/mlflow") else [base, f"{base}/mlflow"]
-    for cand in candidates:
-        try:
-            resp = requests.get(f"{cand}/health", timeout=2)
-            if resp.ok:
-                return cand
-        except requests.RequestException:
-            continue
-    return None
+def probe_mlflow_tracking_uri(tracking_uri: str | None = None) -> str | None:
+    """Return a reachable MLflow tracking URI via `scripts.service_clients.resolve_reachable_mlflow_uri`."""
+    return resolve_reachable_mlflow_uri(tracking_uri)
 
 
 def upload_bytes_to_minio(bucket: str, object_name: str, payload: bytes, content_type: str) -> bool:
@@ -1749,8 +1741,16 @@ def compute_longitudinal_term_metrics(
         )
 
     if tracking_uri and rows:
-        mlflow.set_tracking_uri(tracking_uri)
-        mlflow.set_experiment(experiment_name)
+        ensure_mlflow_experiment(
+            experiment_name,
+            tracking_uri=tracking_uri,
+            description="Longitudinal calibration & Fairlearn parity backfill across realized academic term milestones.",
+            tags={
+                "domain_owner": "Provost_Academic_Affairs",
+                "sensitivity_level": "L2_Internal",
+                "ferpa_tier": "T2_Deidentified_Suppressed",
+            },
+        )
         with mlflow.start_run(run_name="longitudinal-realized-backfill"):
             for item in rows:
                 raw_step = item["days_into_term"]

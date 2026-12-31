@@ -53,8 +53,9 @@ from ai_assistant.cookbook_rag import (
     format_rag_context_block,
     has_sufficient_grounding,
 )
+from scripts.service_clients import ensure_mlflow_experiment
 from ai_assistant.prompt_registry import clear_prompt_catalog_cache, get_prompt_catalog
-from runtime_env import resolve_blueprint_path
+from runtime_env import resolve_blueprint_path, resolve_mlflow_tracking_uri
 
 DEFAULT_EVAL_SUITE_REL = Path("04-bi-and-analytics") / "ai_assistant" / "rag_eval_suite.yaml"
 DEFAULT_EVAL_SUITE_PATH = REPO_ROOT / DEFAULT_EVAL_SUITE_REL
@@ -120,7 +121,7 @@ class RagEvalSuiteSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     version: int = 1
-    experiment_name: str = "eduai_prompt_and_rag_ab"
+    experiment_name: str = "eduoss-eduai-prompt-and-rag-ab"
     default_ab_matrix: DefaultAbMatrixSpec = Field(default_factory=DefaultAbMatrixSpec)
     retrieval_queries: tuple[EvalQuery, ...] = ()
     out_of_scope_queries: tuple[str, ...] = ()
@@ -798,19 +799,29 @@ def log_report_to_mlflow(
     report: dict[str, object],
     *,
     tracking_uri: str | None = None,
-    experiment_name: str = "eduai_prompt_and_rag_ab",
+    experiment_name: str = "eduoss-eduai-prompt-and-rag-ab",
 ) -> list[str]:
     """Log retrieval, System-1 decider, Policy Q&A recipe A/B, and Text-to-SQL runs into MLflow."""
     default_db = (REPO_ROOT / "data" / "mlflow" / "mlflow.db").resolve()
-    uri = (tracking_uri or os.getenv("MLFLOW_TRACKING_URI") or "").strip()
+    uri = resolve_mlflow_tracking_uri(tracking_uri)
     if not uri:
         default_db.parent.mkdir(parents=True, exist_ok=True)
         uri = f"sqlite:///{default_db}"
+
     if uri.startswith("file://"):
         os.environ["MLFLOW_ALLOW_FILE_STORE"] = "true"
-    mlflow.set_tracking_uri(uri)
     try:
-        mlflow.set_experiment(experiment_name)
+        ensure_mlflow_experiment(
+            experiment_name,
+            tracking_uri=uri,
+            description="Cookbook RAG stage/plugin & prompt benchmark comparisons against production system_baseline.",
+            tags={
+                "domain_owner": "IR_Director",
+                "sensitivity_level": "L1_Public",
+                "ferpa_tier": "T1_Non_FERPA",
+                "ml_family": "rag_eval",
+            },
+        )
     except (ImportError, OSError):
         # Fallback for local dev venvs with leftover MLflow 2.x Alembic scripts when no HTTP server is running.
         fallback_dir = (
@@ -820,8 +831,7 @@ def log_report_to_mlflow(
         )
         fallback_dir.mkdir(parents=True, exist_ok=True)
         os.environ["MLFLOW_ALLOW_FILE_STORE"] = "true"
-        mlflow.set_tracking_uri(fallback_dir.as_uri())
-        mlflow.set_experiment(experiment_name)
+        ensure_mlflow_experiment(experiment_name, tracking_uri=fallback_dir.as_uri())
     run_ids: list[str] = []
 
     runs_raw = report.get("runs")

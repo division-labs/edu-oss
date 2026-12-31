@@ -5,7 +5,7 @@ version: 1
 # (zero Python edits required). The live production `system_baseline` variant from
 # `prompt_recipes.yaml` (`rag_config`) is always evaluated alongside any matrix or plugin run.
 
-experiment_name: eduai_prompt_and_rag_ab
+experiment_name: eduoss-eduai-prompt-and-rag-ab
 default_ab_matrix:
   include_system_baseline: true
   modes: [fts5, dense, hybrid_rrf, hybrid]

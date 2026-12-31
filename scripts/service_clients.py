@@ -8,14 +8,14 @@ import os
 import re
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlparse
 
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-from scripts.runtime_env import resolve_duckdb_path
+from scripts.runtime_env import resolve_duckdb_path, resolve_mlflow_tracking_uri
 
 if TYPE_CHECKING:
     import duckdb
@@ -237,27 +237,50 @@ def login_openmetadata(
     return {}
 
 
+def resolve_reachable_mlflow_uri(
+    tracking_uri: str | None = None,
+    *,
+    session: requests.Session | None = None,
+    timeout: float = 1.5,
+    allow_local_store: bool = True,
+) -> str | None:
+    """Resolve `MLFLOW_TRACKING_URI` and return the reachable tracking URI (supporting local stores and `/mlflow` prefix)."""
+    uri = resolve_mlflow_tracking_uri(tracking_uri).rstrip("/")
+    if not uri:
+        return None
+    if uri.startswith(("sqlite:", "file:")):
+        if not allow_local_store:
+            return None
+        if uri.startswith("file:"):
+            os.environ["MLFLOW_ALLOW_FILE_STORE"] = "true"
+        return uri
+    if not uri.startswith(("http://", "https://")):
+        return None
+
+    candidates = [uri] if uri.endswith("/mlflow") else [uri, f"{uri}/mlflow"]
+    sess = create_http_session(retries=0, default_timeout=(timeout, timeout)) if session is None else session
+    try:
+        for cand in candidates:
+            try:
+                resp = sess.get(f"{cand}/health", timeout=timeout)
+                if 200 <= resp.status_code < 300:
+                    return cand
+            except requests.RequestException:
+                continue
+        return None
+    finally:
+        if session is None:
+            sess.close()
+
+
 def probe_mlflow_health(
     tracking_uri: str,
     *,
     session: requests.Session | None = None,
     timeout: float = 1.5,
 ) -> bool:
-    """Return True when an MLflow tracking URI is reachable (HTTP 2xx `/health`, or non-HTTP local store)."""
-    uri = tracking_uri.strip().rstrip("/")
-    if not uri:
-        return False
-    if not uri.startswith(("http://", "https://")):
-        return True
-    sess = create_http_session(retries=0, default_timeout=(timeout, timeout)) if session is None else session
-    try:
-        resp = sess.get(f"{uri}/health", timeout=timeout)
-        return 200 <= resp.status_code < 300
-    except requests.RequestException:
-        return False
-    finally:
-        if session is None:
-            sess.close()
+    """Return True when an MLflow tracking URI is reachable (strict 2xx `/health`, or local store)."""
+    return resolve_reachable_mlflow_uri(tracking_uri, session=session, timeout=timeout) is not None
 
 
 def _extract_mlflow_kv_list(items: object) -> dict[str, str]:
@@ -372,3 +395,27 @@ def discover_mlflow_champion_models_rest(
     finally:
         if session is None:
             sess.close()
+
+
+def ensure_mlflow_experiment(
+    experiment_name: str,
+    *,
+    tracking_uri: str | None = None,
+    description: str = "",
+    tags: Mapping[str, str] | None = None,
+) -> Any:
+    """Create or activate an MLflow experiment using the unified tracking URI, attaching description and tags."""
+    import mlflow
+    from mlflow.tracking import MlflowClient
+
+    uri = resolve_mlflow_tracking_uri(tracking_uri) or mlflow.get_tracking_uri()
+    if uri and mlflow.get_tracking_uri() != uri:
+        mlflow.set_tracking_uri(uri)
+    exp = mlflow.set_experiment(experiment_name)
+    client = MlflowClient(tracking_uri=uri or None)
+    if description:
+        client.set_experiment_tag(exp.experiment_id, "mlflow.note.content", description)
+    if tags:
+        for k, v in tags.items():
+            client.set_experiment_tag(exp.experiment_id, str(k), str(v))
+    return exp

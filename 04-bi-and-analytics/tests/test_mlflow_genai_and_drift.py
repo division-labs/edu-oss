@@ -468,6 +468,38 @@ def test_dynamic_mlflow_champion_to_openmetadata_sync(tmp_path: Path, monkeypatc
         mlflow.set_tracking_uri(prev_uri)
 
 
+def test_mlflow_experiments_use_consistent_kebab_naming_and_metadata(tmp_path: Path) -> None:
+    """Verify unified MLflow URI & experiment helper populates descriptions, valid L1-L4/T1-T4 tags, and kebab-case names."""
+    from mlflow import MlflowClient
+    from mlflow_genai import _ensure_genai_experiment
+    from scripts.service_clients import ensure_mlflow_experiment, resolve_reachable_mlflow_uri
+
+    prev_uri = mlflow.get_tracking_uri()
+    uri = f"sqlite:///{tmp_path / 'meta.db'}"
+    try:
+        assert resolve_reachable_mlflow_uri(uri) == uri
+        exp_obj = ensure_mlflow_experiment(
+            "eduoss-student-retention-lifecycle",
+            tracking_uri=uri,
+            description="Retention lifecycle test",
+            tags={"sensitivity_level": "L2_Internal", "ferpa_tier": "T2_Deidentified_Suppressed"},
+        )
+        g_exp = _ensure_genai_experiment(uri, "eduoss-eduai-genai")
+        client = MlflowClient(tracking_uri=uri)
+        ml_exp = client.get_experiment(exp_obj.experiment_id)
+        assert ml_exp.name == "eduoss-student-retention-lifecycle"
+        assert ml_exp.tags["mlflow.note.content"] == "Retention lifecycle test"
+        assert ml_exp.tags["sensitivity_level"] == "L2_Internal"
+        assert ml_exp.tags["ferpa_tier"] == "T2_Deidentified_Suppressed"
+        genai_exp = client.get_experiment(g_exp.experiment_id)
+        assert genai_exp.name == "eduoss-eduai-genai"
+        assert "mlflow.note.content" in genai_exp.tags
+        assert genai_exp.tags["sensitivity_level"] == "L2_Internal"
+        assert genai_exp.tags["ferpa_tier"] == "T1_Non_FERPA"
+    finally:
+        mlflow.set_tracking_uri(prev_uri)
+
+
 def test_sql_guard_hardening_and_financial_ratios_null_missing_balance_sheet(tmp_path: Path) -> None:
     """Verify AST edge cases, DuckDB engine external-access lock, and NULL scores on missing balance sheet rows."""
     import eduai_engine
