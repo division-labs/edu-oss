@@ -140,7 +140,7 @@ class BrokerConfig:
             idle_timeout_minutes=int(os.getenv("EDUOSS_USER_IDLE_TIMEOUT_MINUTES", "45")),
         )
         registry = os.getenv("EDUOSS_IMAGE_REGISTRY", "ghcr.io/division-labs").strip().rstrip("/")
-        tag = os.getenv("EDUOSS_IMAGE_TAG", "0.6.0-rc.2").strip() or "0.6.0-rc.2"
+        tag = os.getenv("EDUOSS_IMAGE_TAG", "0.6.0").strip() or "0.6.0"
         default_vsc_img = f"{registry}/eduoss-vscodium:{tag}"
         default_tab_img = f"{registry}/eduoss-tabularis:{tag}"
 
@@ -734,7 +734,7 @@ def resolve_runtime_topology(cfg: BrokerConfig, docker: DockerSocketProxyClient)
     tab_img = cfg.tabularis_image
     if ":" in self_image and not os.getenv("EDUOSS_IMAGE_TAG", "").strip():
         _, running_tag = self_image.rsplit(":", 1)
-        legacy_tags = (":0.4.0", ":0.5.0", ":0.5.0-rc.4", ":0.6.0-rc.1", ":0.6.0-rc.2")
+        legacy_tags = (":0.4.0", ":0.5.0", ":0.5.0-rc.4", ":0.6.0-rc.1", ":0.6.0-rc.2", ":0.6.0")
         if ":" in vsc_img and vsc_img.endswith(legacy_tags) and running_tag:
             vsc_img = vsc_img.rsplit(":", 1)[0] + f":{running_tag}"
         if ":" in tab_img and tab_img.endswith(legacy_tags) and running_tag:
