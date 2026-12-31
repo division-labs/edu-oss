@@ -242,7 +242,7 @@ def submit_cookbook_cycle_to_frappe(
         next_steps=step_items,
         links=(
             (f"Cookbook SOP: {page_title}", cookbook_url),
-            ("EduOSS Kanban Board", kanban_url),
+            ("Frappe Kanban Board", kanban_url),
         ),
     )
 

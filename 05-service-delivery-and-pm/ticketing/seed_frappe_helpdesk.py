@@ -1973,8 +1973,8 @@ def main() -> None:
                     ),
                     deliverable="Complete CISO HECVAT 4 review and finalize Bronze contract mapping for Slate CRM.",
                     links=(
-                        ("EduOSS Hub", hub_href),
-                        ("EduOSS Kanban Board", kanban_href),
+                        ("Frappe Hub", hub_href),
+                        ("Frappe Kanban Board", kanban_href),
                         ("Superset Admissions Funnel", sup_dash_url),
                         ("OpenMetadata: Slate CRM API", om_href),
                     ),

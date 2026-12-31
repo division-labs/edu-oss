@@ -197,13 +197,13 @@ Open `/projects/` (or the lower-left **Projects** corner trigger on the Portal) 
 
 Open `/kanban/` to drag tickets across `Open` -> `In Progress` -> `On Hold` -> `QA` -> `Closed` while keeping analyst work-in-progress bounded (see [`campus_source_onboarding_roadmap.md`](../05-service-delivery-and-pm/roadmap/campus_source_onboarding_roadmap.md)). Automated quarantine webhooks ([`frappe_webhook_router.py`](../05-service-delivery-and-pm/ticketing/frappe_webhook_router.py)) route census variances, unmapped CIP/fund codes, orphan aid, and survey cooldown violations straight onto this board.
 
-![Frappe EduOSS Kanban](screenshots/frappe-kanban-board.png)
+![Frappe Kanban](screenshots/frappe-kanban-board.png)
 
 ### Analyst Launchpad (`https://localhost/hub/`)
 
 Open `/hub/` for the analyst workspace combining live workload charts, SLA counters, and one-click shortcuts into Superset, EduAI, Dagster, OpenMetadata, Kanban, and Cookbook.
 
-![Frappe EduOSS Hub Workspace](screenshots/frappe-eduoss-hub.png)
+![Frappe Hub Workspace](screenshots/frappe-eduoss-hub.png)
 
 ### EduOSS Data Cookbook (`https://localhost/cookbook/`)
 

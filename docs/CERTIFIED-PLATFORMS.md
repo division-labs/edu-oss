@@ -22,7 +22,7 @@ This ledger tracks which host platforms, container runtimes, remote access topol
 - [ ] **TLS & WebSocket (`wss://`) trust:** HTTPS page loads, WebSockets, Service Workers, and sandboxed subframes load cleanly with zero mixed-content or untrusted-cert failures (in demo mode on `localhost`, trusts `~/.eduoss/demo-tls/root.crt`)
 - [ ] **OIDC SSO & session cookies:** Dex / campus OIDC login, persona switching (sign out → sign in), and `oauth2-proxy` cookies work across `/`, `/superset/`, `/governance/`, `/helpdesk/`, `/app/`, `/dagster/`, `/dba/`, `/ide/`, `/mlflow/`, and `/cookbook/`
 - [ ] **BI & Governance rendering:** Superset 6-tab Command Center + college RLS / FERPA `< 10` suppression, OpenMetadata lineage/glossary, and EduOSS Cookbook WYSIWYG edit/save render without console errors
-- [ ] **Operations & DBA:** Frappe Helpdesk / EduOSS Kanban, Dagster runs, Tabularis (`admin` vs `ir_analyst` isolation), and MLflow experiment views load interactively
+- [ ] **Operations & DBA:** Frappe Helpdesk / Frappe Kanban, Dagster runs, Tabularis (`admin` vs `ir_analyst` isolation), and MLflow experiment views load interactively
 - [ ] **VSCodium & Jupyter Notebooks (`/ide/`):** Opens `/home/eduoss/workspace` with zero `Restricted Mode` prompt (`enableWorkspaceTrust: false`), renders `.ipynb` Markdown/code cells via same-origin webviews, discovers the `eduoss-venv` kernel (`/opt/eduoss-venv/bin/python`), and executes notebook cells to completion
 
 ### 4. Standards, Diamond Service-Delivery, Red-Team & Supply-Chain Checklist
