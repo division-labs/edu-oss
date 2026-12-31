@@ -1,0 +1,10 @@
+academic_year,exam_code,exam_name,college_code,dept_code,program_code,first_time_takers_n,first_time_passers_n,national_benchmark_pct,state_benchmark_pct,reporting_agency
+2025,NCLEX_RN,NCLEX-RN Registered Nurse Licensure,HLTH,NUR,BSN-HLTH,84,77,88.6,89.4,NCSBN
+2026,NCLEX_RN,NCLEX-RN Registered Nurse Licensure,HLTH,NUR,BSN-HLTH,91,86,89.2,90.1,NCSBN
+2025,PRAXIS_II,Praxis II Teacher Licensure Exam,EDU,TED,BS-EDU,52,46,84.0,85.5,ETS
+2026,PRAXIS_II,Praxis II Teacher Licensure Exam,EDU,TED,BS-EDU,58,53,84.5,86.0,ETS
+2025,CPA_EXAM,Uniform CPA Examination,BUS,ACC,BS-BUS,41,24,52.8,54.1,NASBA
+2026,CPA_EXAM,Uniform CPA Examination,BUS,ACC,BS-BUS,46,29,53.4,55.0,NASBA
+2025,FE_EXAM,NCEES Fundamentals of Engineering (Electrical),ENG,EE,BS-ENG,34,25,69.0,70.2,NCEES
+2026,FE_EXAM,NCEES Fundamentals of Engineering (Electrical),ENG,EE,BS-ENG,38,29,70.1,71.0,NCEES
+2026,FE_EXAM_ME,NCEES Fundamentals of Engineering (Mechanical),ENG,ME,BS-ENG,42,35,72.4,73.1,NCEES

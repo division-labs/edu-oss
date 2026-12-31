@@ -1070,6 +1070,19 @@ def load_postgres_and_dbt(
             "CFO_Budget",
         ),
         (
+            "scnc_near_completer_microgrant_opportunity",
+            "SCNC Near-Completer Re-Enrollment & Micro-Grant Opportunity",
+            ("FERPA-suppressed summary of stopped-out near-completers eligible for outreach and small-balance micro-grant clearance. "
+            f"Superset Dashboard: {SUPERSET_DASHBOARD_PUBLIC_URL}"),
+            ("SELECT college_code, dept_code, program_code, bursar_blocker_band, is_contact_eligible,\n"
+            "       near_completer_n_suppressed, avg_earned_credits, small_balance_microgrant_cost_usd\n"
+            "FROM main_gold.mart_scnc_near_completers\n"
+            "WHERE is_contact_eligible = TRUE\n"
+            "ORDER BY near_completer_n_suppressed DESC NULLS LAST;"),
+            ["mart_scnc_near_completers"],
+            "Provost_Academic_Affairs",
+        ),
+        (
             "cds_section_c_admissions_yield",
             "Common Data Set Section C Admissions Funnel & Yield",
             "Automated CDS applicants, admits, enrolled, admit_rate_pct, and yield_rate_pct trend.",

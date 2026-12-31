@@ -328,3 +328,49 @@ def quarterly_compliance_audit_report(context: AssetExecutionContext) -> str:
     eduai_summary = report.get("eduai_audit_summary")
     total_entries = eduai_summary.get("total_entries", 0) if isinstance(eduai_summary, dict) else 0
     return f"audit_generated:{total_entries}"
+
+
+@asset(
+    group_name="statutory_reporting",
+    deps=[university_analytics_dbt_assets, ml_gateway_dfw_scoring],
+)
+def program_review_packets(context: AssetExecutionContext) -> str:
+    """Render reproducible per-department Academic Program Review HTML/PDF packets and manifest."""
+    from scripts.render_program_review import generate_program_review_packets
+    from scripts.runtime_secrets import get_minio_client
+
+    output_dir = Path(os.getenv("EDUOSS_PROGRAM_REVIEW_DIR", str(REPO_ROOT / "data" / "program_reviews")))
+    mlflow_summary_env = os.getenv("EDUOSS_MLFLOW_SUMMARY_JSON", "").strip()
+    mlflow_summary_path = Path(mlflow_summary_env) if mlflow_summary_env else None
+    html_only = os.getenv("EDUOSS_PROGRAM_REVIEW_HTML_ONLY", "false").lower() == "true"
+
+    manifest_path = generate_program_review_packets(
+        _duckdb_path(),
+        output_dir,
+        mlflow_summary_path=mlflow_summary_path,
+        html_only=html_only,
+    )
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    packet_count = int(manifest.get("packet_count", 0))
+    context.log.info(
+        f"Rendered {packet_count} Academic Program Review packets (pdf={manifest.get('pdf_rendered')}) -> {manifest_path}"
+    )
+
+    try:
+        from minio.error import S3Error
+
+        client = get_minio_client("gold-writer")
+        bucket = os.getenv("MINIO_BUCKET_GOLD", "lakehouse-gold")
+        if client.bucket_exists(bucket):
+            client.fput_object(bucket, f"compliance/program_reviews/{manifest_path.name}", str(manifest_path))
+            for item in manifest.get("packets", []):
+                for key in ("html_file", "pdf_file"):
+                    rel = item.get(key)
+                    if not rel:
+                        continue
+                    local_file = output_dir / str(rel)
+                    if local_file.is_file():
+                        client.fput_object(bucket, f"compliance/program_reviews/{rel}", str(local_file))
+    except (S3Error, OSError, ConnectionError, TimeoutError, ValueError, RuntimeError) as exc:
+        context.log.warning(f"MinIO archival of program review packets skipped ({exc}).")
+    return f"program_reviews_rendered:{packet_count}"
