@@ -33,7 +33,10 @@ from audit_ledger import (
     strip_numbers_and_pii,
 )
 from prompt_registry import PromptRecipeCatalog, PromptRecipeSpec, PromptTask
+from scripts.api_contracts import MlflowExperimentSpec
+from scripts.governance_manifest import resolve_domain_owner
 from scripts.runtime_env import resolve_mlflow_tracking_uri
+from scripts.service_clients import ensure_mlflow_experiment, resolve_reachable_mlflow_uri
 
 LOG = logging.getLogger(__name__)
 
@@ -69,7 +72,7 @@ def is_mlflow_genai_available(tracking_uri: str | None = None, *, timeout_s: flo
     if not uri:
         return False
     if uri.startswith(("sqlite:", "file:")):
-        return True
+        return resolve_reachable_mlflow_uri(uri, timeout=timeout_s) is not None
     if not uri.startswith(("http://", "https://")):
         return False
 
@@ -78,12 +81,7 @@ def is_mlflow_genai_available(tracking_uri: str | None = None, *, timeout_s: flo
     if cached is not None and (now - cached[0]) < _REACHABILITY_TTL_S:
         return cached[1]
 
-    ok = False
-    try:
-        resp = requests.get(f"{uri.rstrip('/')}/health", timeout=timeout_s)
-        ok = resp.status_code < 500
-    except requests.RequestException:
-        ok = False
+    ok = resolve_reachable_mlflow_uri(uri, timeout=timeout_s) is not None
     _REACHABILITY_CACHE[uri] = (now, ok)
     return ok
 
@@ -137,6 +135,21 @@ def _ensure_tracking_uri(uri: str) -> None:
         mlflow.set_tracking_uri(uri)
 
 
+def _ensure_genai_experiment(uri: str, experiment_name: str) -> Any:
+    """Create or activate an EduAI GenAI experiment via shared Pydantic `MlflowExperimentSpec`."""
+    return ensure_mlflow_experiment(
+        MlflowExperimentSpec(
+            name=experiment_name,
+            description="EduAI System-1 Decider, Text-to-SQL & Cookbook RAG prompt versions, agent traces, and user feedback telemetry.",
+            sensitivity_level="L2_Internal",
+            ferpa_tier="T1_Non_FERPA",
+            ml_family="genai_prompts",
+            domain_owner=resolve_domain_owner(env_var="EDUOSS_GENAI_DOMAIN_OWNER"),
+        ),
+        tracking_uri=uri,
+    )
+
+
 @contextlib.contextmanager
 def eduai_trace_span(
     name: str,
@@ -165,7 +178,7 @@ def eduai_trace_span(
     try:
         _ensure_tracking_uri(uri)
         if mlflow.get_current_active_span() is None:
-            mlflow.set_experiment(experiment_name)
+            _ensure_genai_experiment(uri, experiment_name)
             if agent_model_name and hasattr(mlflow, "set_active_model"):
                 mlflow.set_active_model(name=agent_model_name)
             elif _ACTIVE_AGENT_MODEL_ID and hasattr(mlflow, "set_active_model"):
@@ -259,8 +272,7 @@ def register_eduai_agent_version(
     from mlflow.exceptions import MlflowException
 
     try:
-        _ensure_tracking_uri(uri)
-        exp = mlflow.set_experiment(experiment_name)
+        exp = _ensure_genai_experiment(uri, experiment_name)
         active_llm = (model_name or os.getenv("OLLAMA_MODEL", "gemma4:26b")).strip() or "gemma4:26b"
         decider_llm = resolve_task_model_name("decider")
         recipe_params: dict[str, str] = {
@@ -380,13 +392,11 @@ def sync_benchmark_dataset_to_mlflow(
     if not records or not is_mlflow_genai_available(uri):
         return None
 
-    import mlflow
     import mlflow.genai.datasets as genai_datasets
     from mlflow.exceptions import MlflowException
 
     try:
-        _ensure_tracking_uri(uri)
-        exp = mlflow.set_experiment(experiment_name)
+        exp = _ensure_genai_experiment(uri, experiment_name)
         existing = genai_datasets.search_datasets(
             experiment_ids=[exp.experiment_id],
             filter_string=f"name = '{dataset_name}'",
@@ -500,13 +510,11 @@ def sync_catalog_to_mlflow_prompts(
     if not is_mlflow_genai_available(uri):
         return {}
 
-    import mlflow
     import mlflow.genai as mlflow_genai_api
     from mlflow.exceptions import MlflowException
     from mlflow.tracking import MlflowClient
 
-    _ensure_tracking_uri(uri)
-    exp = mlflow.set_experiment(experiment_name)
+    exp = _ensure_genai_experiment(uri, experiment_name)
     client = MlflowClient(tracking_uri=uri)
     target_tasks: tuple[PromptTask, ...] = tasks or (
         "decider",
@@ -701,8 +709,7 @@ def log_feedback_summary_to_mlflow(
 
     import mlflow
 
-    _ensure_tracking_uri(uri)
-    mlflow.set_experiment(experiment_name)
+    _ensure_genai_experiment(uri, experiment_name)
     run_ids: list[str] = []
     for row in rows:
         run_name = f"feedback-{row['recipe_id']}-{row['model']}"

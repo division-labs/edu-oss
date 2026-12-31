@@ -12,6 +12,7 @@ and stays lightweight (stdlib + PyYAML only; zero DB or HTTP runtime dependencie
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
@@ -833,3 +834,31 @@ def load_governance_manifest(
         quasi_identifier_columns=QUASI_IDENTIFIER_COLUMNS,
         manifest_loaded=manifest_loaded,
     )
+
+
+def resolve_domain_owner(
+    table_name: str = "",
+    *,
+    explicit_owner: str = "",
+    env_var: str = "EDUOSS_DEFAULT_DOMAIN_OWNER",
+    repo_root: Path = REPO_ROOT,
+) -> str:
+    """Resolve a configurable domain owner from explicit input, env override, or dbt/glossary GovernanceManifest.
+
+    Never hardcodes institutional steward team names in runtime code; returns `""` when unconfigured.
+    """
+    if explicit_owner.strip():
+        return explicit_owner.strip()
+    for key in (env_var, "EDUOSS_DEFAULT_DOMAIN_OWNER"):
+        if key:
+            env_val = os.getenv(key, "").strip()
+            if env_val:
+                return env_val
+    clean_tbl = table_name.strip().split(".")[-1]
+    if clean_tbl:
+        gov = load_governance_manifest(repo_root=repo_root, prefer_manifest=False)
+        for spec in gov.models.values():
+            if spec.name == clean_tbl and spec.domain_owner:
+                return spec.domain_owner
+    return ""
+

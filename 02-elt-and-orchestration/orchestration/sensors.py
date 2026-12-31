@@ -24,6 +24,9 @@ from orchestration.context import REPO_ROOT, _duckdb_path, _open_frappe_client
 from orchestration.schedules import full_elt_job, intraday_bi_refresh_job
 from frappe_client import render_ticket_brief_html, render_ticket_brief_text, resolve_steward_title
 from runtime_secrets import get_secret
+from scripts.api_contracts import MlflowExperimentSpec
+from scripts.governance_manifest import resolve_domain_owner
+from scripts.service_clients import ensure_mlflow_experiment, resolve_reachable_mlflow_uri
 from service_urls import resolve_service_url
 
 
@@ -710,14 +713,10 @@ def evaluate_ml_retention_drift(
             f"Probability calibration degraded beyond threshold (ECE={float(calibration_ece):.4f} > {ece_threshold:.2f})"
         )
 
-    from scripts.runtime_env import resolve_mlflow_tracking_uri
-    from scripts.service_clients import probe_mlflow_health
-
     should_alert = bool(reasons)
     mlflow_logged = False
-    uri = resolve_mlflow_tracking_uri(tracking_uri)
-    uri_reachable = probe_mlflow_health(uri) if uri else False
-    if uri and uri_reachable:
+    uri = resolve_reachable_mlflow_uri(tracking_uri)
+    if uri:
         try:
             import mlflow
             from mlflow.exceptions import MlflowException
@@ -725,8 +724,17 @@ def evaluate_ml_retention_drift(
             mlflow_logged = False
         else:
             try:
-                mlflow.set_tracking_uri(uri)
-                mlflow.set_experiment("eduoss-ml-drift-monitoring")
+                ensure_mlflow_experiment(
+                    MlflowExperimentSpec(
+                        name="eduoss-ml-drift-monitoring",
+                        description="Feature/score PSI drift and ECE calibration monitoring gates blocking unfair or drifted @champion promotion.",
+                        sensitivity_level="L2_Internal",
+                        ferpa_tier="T2_Deidentified_Suppressed",
+                        ml_family="drift_monitoring",
+                        domain_owner=resolve_domain_owner(env_var="EDUOSS_ML_DOMAIN_OWNER"),
+                    ),
+                    tracking_uri=uri,
+                )
                 with mlflow.start_run(run_name=f"drift-check-{model_name}"):
                     metrics: dict[str, float] = {"max_psi": max_psi}
                     if score_psi is not None:

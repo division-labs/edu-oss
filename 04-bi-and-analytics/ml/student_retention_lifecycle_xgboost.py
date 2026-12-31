@@ -56,15 +56,18 @@ from ml.ml_common import (
     DEFAULT_EXPORT_DIR,
     FAIRNESS_PARITY_ALERT_THRESHOLD,
     REPO_ROOT,
+    MlflowExperimentSpec,
     assert_no_direct_pii,
     audit_fairlearn_groups,
     compute_expected_calibration_error,
+    ensure_mlflow_experiment,
     evaluate_feature_and_score_psi,
     generate_explainability_bundle,
     probe_mlflow_tracking_uri,
     register_model_alias_if_fair,
     render_confusion_matrix_by_stage_png,
     render_lifecycle_progression_png,
+    resolve_domain_owner,
     tune_and_fit_calibrated_xgb,
     upload_bytes_to_minio,
 )
@@ -399,9 +402,19 @@ def run_student_retention_lifecycle_pipeline(
     eot_booster: xgb.Booster | None = None
 
     mlflow_active = resolved_mlflow_uri is not None
+    retention_owner = resolve_domain_owner("mart_ipeds_retention", env_var="EDUOSS_ML_DOMAIN_OWNER")
     if resolved_mlflow_uri is not None:
-        mlflow.set_tracking_uri(resolved_mlflow_uri)
-        mlflow.set_experiment("eduoss_student_retention_lifecycle")
+        ensure_mlflow_experiment(
+            MlflowExperimentSpec(
+                name="eduoss-student-retention-lifecycle",
+                description="Longitudinal 4-milestone (ADM/CEN/MID/EOT) student attrition & retention model with Statsmodels Logit baseline, Fairlearn audit & PSI drift checks.",
+                sensitivity_level="L2_Internal",
+                ferpa_tier="T2_Deidentified_Suppressed",
+                ml_family="tabular_xgboost",
+                domain_owner=retention_owner,
+            ),
+            tracking_uri=resolved_mlflow_uri,
+        )
         logging.getLogger("mlflow.utils.environment").setLevel(logging.ERROR)
 
     parent_ctx = mlflow.start_run(run_name=run_id) if mlflow_active else nullcontext()
@@ -418,7 +431,8 @@ def run_student_retention_lifecycle_pipeline(
                 }
             )
             mlflow.log_metric("logit_baseline_auc", logit_auc)
-            mlflow.set_tag("sensitivity_level", "L2_Deidentified_Pseudonymous")
+            mlflow.set_tag("sensitivity_level", "L2_Internal")
+            mlflow.set_tag("ferpa_tier", "T2_Deidentified_Suppressed")
             mlflow.set_tag("fairness_framework", "fairlearn.metrics.MetricFrame")
             try:
                 ds_source = source_kind.split(":", 1)[1] if ":" in source_kind else source_kind
@@ -625,7 +639,8 @@ def run_student_retention_lifecycle_pipeline(
             "run_id": run_id,
             "generated_at_utc": datetime.now(UTC).isoformat(),
             "source_kind": source_kind,
-            "sensitivity_level": "L2_Deidentified_Pseudonymous",
+            "sensitivity_level": "L2_Internal",
+            "ferpa_tier": "T2_Deidentified_Suppressed",
             "protected_attributes_excluded_from_training": sorted(PROTECTED_ATTRIBUTES),
             "fairness_framework": "fairlearn.metrics.MetricFrame",
             "row_count": len(df),
@@ -699,7 +714,8 @@ def run_student_retention_lifecycle_pipeline(
             mlflow.set_tag("target", "attrited_y2")
             mlflow.set_tag("input_tables", "int_student_term_cohort,mart_ipeds_retention")
             mlflow.set_tag("output_table", "mart_ipeds_retention")
-            mlflow.set_tag("domain_owner", "Provost_Academic_Affairs")
+            if retention_owner:
+                mlflow.set_tag("domain_owner", retention_owner)
             mlflow.set_tag("fairlearn_status", "ALERT" if milestone_evals["eot"].fairness_alert else "PASS")
             mlflow.set_tag("drift_status", str(drift_report["status"]))
             mlflow_xgboost.log_model(

@@ -848,6 +848,26 @@ def _bootstrap_consoles(
                 check=False,
                 ui=ui,
             )
+        if ui is not None:
+            ui.update("Syncing EduAI prompt catalog & agent version into MLflow 3.x Registry")
+        _docker_exec(
+            _container_name("eduai"),
+            [
+                "python",
+                "-c",
+                "import sys; sys.path.insert(0, '/app/04-bi-and-analytics/ai_assistant'); "
+                "from prompt_registry import get_prompt_catalog; "
+                "from mlflow_genai import register_eduai_agent_version, sync_catalog_to_mlflow_prompts; "
+                "cat = get_prompt_catalog(); "
+                "mid = register_eduai_agent_version(cat); "
+                "sync_catalog_to_mlflow_prompts(cat, alias='production', agent_model_id=mid)",
+            ],
+            env_vars={
+                "MLFLOW_TRACKING_URI": "http://mlflow:5000/mlflow",
+            },
+            check=False,
+            ui=ui,
+        )
 
 
 def _provision_tabularis_connections(
